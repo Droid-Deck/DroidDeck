@@ -6,13 +6,15 @@ import android.util.Log
 import com.droiddeck.launcher.core.HostProcess
 import com.droiddeck.launcher.core.SessionPart
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 class VkBridgeComponent(private val socket: File, private val logFile: File) : SessionPart() {
     @Volatile private var pid = -1
     @Volatile private var exited = false
 
     override fun start() {
-        stop()
+        killServer()
+        claimSocket()
         val binary = File(app().applicationInfo.nativeLibraryDir, BINARY)
         if (!binary.isFile) {
             Log.e(TAG, "server missing at $binary; the session will have no Vulkan")
@@ -48,11 +50,28 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
     }
 
     override fun stop() {
+        killServer()
+        synchronized(owners) {
+            if (owners.remove(socket.absolutePath, this) && !VkBridgeNative.serving) socket.delete()
+        }
+    }
+
+    internal fun claim() {
+        synchronized(owners) { owners[socket.absolutePath] = this }
+    }
+
+    internal fun claimSocket() {
+        synchronized(owners) {
+            claim()
+            if (!VkBridgeNative.serving) socket.delete()
+        }
+    }
+
+    private fun killServer() {
         if (pid > 0) {
             Process.killProcess(pid)
             pid = -1
         }
-        if (!VkBridgeNative.serving) socket.delete()
     }
 
     override fun suspendPid(): Int = pid
@@ -61,6 +80,7 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
         private const val TAG = "VkBridge"
         private const val CACHE_DIR = "vkbridge-pipelines"
         private const val MODE_FILE = "mode"
+        private val owners = ConcurrentHashMap<String, VkBridgeComponent>()
 
         fun cacheDir(context: Context): File {
             val dir = File(context.filesDir, CACHE_DIR)
@@ -94,6 +114,9 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
             }
             Log.i(TAG, "bridge cache moved from $old to $dir")
         }
+
+        fun stopOrder(parts: List<SessionPart>): Pair<List<SessionPart>, List<SessionPart>> =
+            parts.reversed().partition { it !is VkBridgeComponent }
 
         const val BINARY = "libvkbridge_server.so"
         const val GUEST_ICD = "/usr/local/share/vkbridge/droidbridge_icd.json"
