@@ -11,10 +11,14 @@ import java.util.concurrent.ConcurrentHashMap
 class VkBridgeComponent(private val socket: File, private val logFile: File) : SessionPart() {
     @Volatile private var pid = -1
     @Volatile private var exited = false
+    @Volatile private var stopping = false
 
     override fun start() {
         killServer()
         claimSocket()
+        stopping = false
+        latest = this
+        killed = null
         val binary = File(app().applicationInfo.nativeLibraryDir, BINARY)
         if (!binary.isFile) {
             Log.e(TAG, "server missing at $binary; the session will have no Vulkan")
@@ -34,9 +38,16 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
             .joinToString(" ") { it.replace("\\", "\\\\").replace(" ", "\\ ") }
         val env = arrayOf("HOME=" + app().filesDir)
         pid = HostProcess.start(cmd, env, app().filesDir, { status ->
+            val byAndroid = isKilledBySystem(status, stopping)
+            val low = byAndroid && runCatching { lowMemoryAtEnd(logTail(logFile)) }.getOrDefault(false)
+            if (byAndroid && latest === this) killed = Killed(status, low)
             exited = true
             Log.w(TAG, "server exited with status $status")
-            runCatching { logFile.appendText("== vkbridge server exited with status $status\n") }
+            runCatching {
+                logFile.appendText("== vkbridge server exited with status $status\n")
+                if (byAndroid) logFile.appendText("== killed by the system while the session ran" +
+                    (if (low) ", with memory low" else "") + " (not stopped by the app)\n")
+            }
         }, { line -> Log.i(TAG, line) })
         val began = System.currentTimeMillis()
         val deadline = began + 15_000L
@@ -50,6 +61,7 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
     }
 
     override fun stop() {
+        stopping = true
         killServer()
         synchronized(owners) {
             if (owners.remove(socket.absolutePath, this) && !VkBridgeNative.serving) socket.delete()
@@ -69,6 +81,7 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
 
     private fun killServer() {
         if (pid > 0) {
+            stopping = true
             Process.killProcess(pid)
             pid = -1
         }
@@ -76,11 +89,71 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
 
     override fun suspendPid(): Int = pid
 
+    /** Waits up to [ms] for this server's exit to be noted when its process is already gone (the session can
+     *  end a moment before the exit callback runs). */
+    internal fun awaitExitNoted(ms: Long) {
+        val until = System.currentTimeMillis() + ms
+        while (!exited && !stopping && pid > 0 && !processAlive(pid) && System.currentTimeMillis() < until) {
+            try { Thread.sleep(25L) } catch (e: InterruptedException) { Thread.currentThread().interrupt(); return }
+        }
+    }
+
+    /** How the bridge server ended when the system killed it while the session ran: its exit status, and
+     *  whether its log said memory was low at the end. */
+    data class Killed(val status: Int, val lowMemory: Boolean)
+
     companion object {
         private const val TAG = "VkBridge"
         private const val CACHE_DIR = "vkbridge-pipelines"
         private const val MODE_FILE = "mode"
         private val owners = ConcurrentHashMap<String, VkBridgeComponent>()
+        private const val SIGKILL_STATUS = 128 + 9
+        @Volatile private var latest: VkBridgeComponent? = null
+        @Volatile private var killed: Killed? = null
+
+        /** The current session's bridge server, if the system killed it while the session ran (MaliBridge#18:
+         *  Android's low-memory killer takes the server, and the game goes with it). Waits briefly for an exit
+         *  that has happened but is not noted yet. */
+        fun killedDuringSession(waitMs: Long = 1_000L): Killed? {
+            latest?.awaitExitNoted(waitMs)
+            return killed
+        }
+
+        /** SIGKILL that the app did not send: Android's low-memory killer or its phantom-process limits. A crash
+         *  is another signal and has its own reports; the app's own stop kills with SIGKILL too. */
+        fun isKilledBySystem(status: Int, stopping: Boolean): Boolean = status == SIGKILL_STATUS && !stopping
+
+        /** True when the server's last word on memory was "low": the last `mem:` line marked `(low)`, or a
+         *  "memory low:" warning not followed by the line that says it is back. */
+        fun lowMemoryAtEnd(lines: Sequence<String>): Boolean {
+            var low = false
+            for (line in lines) {
+                when {
+                    line.contains(" mem: rss ") -> low = line.contains(" (low) |")
+                    line.contains(" memory low: ") -> low = true
+                    line.contains(" memory: ") && line.contains(" again") -> low = false
+                }
+            }
+            return low
+        }
+
+        private fun logTail(file: File, bytes: Long = 64L * 1024): Sequence<String> {
+            val size = file.length()
+            val text = java.io.RandomAccessFile(file, "r").use { f ->
+                val start = maxOf(0L, size - bytes)
+                f.seek(start)
+                val buf = ByteArray((size - start).toInt())
+                f.readFully(buf)
+                String(buf, Charsets.ISO_8859_1)
+            }
+            return text.lineSequence()
+        }
+
+        private fun processAlive(pid: Int): Boolean {
+            val stat = runCatching { File("/proc/$pid/stat").readText() }.getOrNull() ?: return false
+            val state = stat.substringAfterLast(')').trim().firstOrNull()
+            return state != null && state != 'Z' && state != 'X'
+        }
 
         fun cacheDir(context: Context): File {
             val dir = File(context.filesDir, CACHE_DIR)

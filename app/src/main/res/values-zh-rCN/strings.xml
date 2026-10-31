@@ -3825,6 +3825,8 @@
     <string name="tracking_recovery_look">在光线充足的房间内缓慢环顾四周。\n不要遮挡追踪摄像头，并面向家具等有明显细节的物体。</string>
     <string name="spatial_print_job">DroidDeck ChArUco 30 mm</string>
     <string name="session_end_steam_sigill">Steam 因非法指令（SIGILL）停止。这可能是 CPU 指令兼容问题，也可能是客户端崩溃。请分享日志并附上设备信息。</string>
+    <string name="session_end_bridge_low_memory">设备内存不足，Android 关闭了游戏。请关闭其他应用，或调低游戏的纹理质量或分辨率，然后再试。</string>
+    <string name="session_end_bridge_killed">游戏运行时 Android 停止了 MaliBridge 的图形服务，所以游戏关闭了。如果反复出现，请点按“将日志发送给 MaliBridge”。</string>
     <string name="session_end_steam_try_x64">可尝试“Steam 设置 → Steam 客户端 → x86-64（实验）”。此选项需要额外下载，运行速度也可能更慢。</string>
     <string name="session_end_vulkan_device">Linux 图形驱动未找到可用的 Vulkan 设备。请确认所选 Linux GPU 驱动支持这颗 GPU。</string>
     <string name="session_end_gpu_unsupported">当前配置缺少兼容这颗 GPU 的 Linux Vulkan 驱动，会话无法启动。Adreno Turnip 驱动不能为联发科／Mali GPU 增加支持。</string>
