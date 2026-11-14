@@ -283,6 +283,7 @@ class DrawerActions(
     val touchMode: String,
     val touchAuto: String,
     val pen: SessionPrefs.Pen? = null,
+    val penAuto: String = "",
     val onPen: (key: String, value: String) -> Unit = { _, _ -> },
     val fexPreset: String,
     val upscaler: Int = 0,
@@ -896,7 +897,7 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
             chipModifier = track("evdev-mouse"), onChange = a.onEvdevMouse)
         if (a.touchActive != SessionPrefs.TOUCH_PAD) RelativeMouseRow(host, a, track("relative-mouse"))
     }
-    a.pen?.let { PenSettingsGroup(host, it, track = track, onPick = a.onPen) }
+    a.pen?.let { PenSettingsGroup(host, it, stringResource(R.string.drawer_touch_auto, a.penAuto), track = track, onPick = a.onPen) }
     val backOrders = listOf(false to stringResource(SessionPrefs.BACK_MENU_THEN_QAM), true to stringResource(SessionPrefs.BACK_QAM_THEN_MENU))
     SettingsGroup(stringResource(R.string.shortcuts_title), key = "controller-shortcuts",
         detail = if (a.steam) summary(backOrders.labelOf(a.backActionsInverted), stringResource(R.string.back_tap_ms, a.backDoubleTapMs)) else null) {
