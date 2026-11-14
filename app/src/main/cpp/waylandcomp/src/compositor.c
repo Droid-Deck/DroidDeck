@@ -725,7 +725,7 @@ static struct active_touch g_touch_points[MAX_TOUCH_POINTS];
 #define PEN_TILT (1 << 6)
 #define PEN_BIT(button) (1 << ((button) - BTN_LEFT))
 enum pen_route { PEN_ROUTE_NONE, PEN_ROUTE_POINTER, PEN_ROUTE_TABLET };
-struct pen_state { int route, stroke, tool, buttons; double x, y; struct surface *target, *grab; };
+struct pen_state { int route, stroke, tool, buttons, warp_due, wants_tablet; double x, y; struct surface *target, *grab; };
 static struct pen_state g_pen;
 static atomic_int g_pen_caps;
 static void touch_cancel_surface(struct surface *surface);
@@ -4535,7 +4535,9 @@ static void publish_query_state(void) {
     }
     struct surface *pen_focus = g_pen.target ? g_pen.target : pen_target_at(g_pen.x, g_pen.y);
     struct wl_client *pen_client = pen_focus ? wl_resource_get_client(pen_focus->resource) : NULL;
-    int takes_tablet = pen_client && droiddeck_tablet_client_bound(pen_client) && !pen_tablet_refused(pen_client);
+    // While the pen asks for a tablet its route says what it gets; a client can keep its seat but drop the tool.
+    int takes_tablet = g_pen.wants_tablet ? g_pen.route == PEN_ROUTE_TABLET :
+                       pen_client && droiddeck_tablet_client_bound(pen_client) && !pen_tablet_refused(pen_client);
     int w = 0, h = 0, ow = 0, oh = 0, input_x = 0, input_y = 0, has_position = 0;
     scene_size(&w, &h);
     vkp_output_size(&ow, &oh);
@@ -4776,6 +4778,14 @@ static void pen_end_route(void) {
     g_pen.route = PEN_ROUTE_NONE;
 }
 
+static int pen_warp(void) {
+    if (pointer_locked_for_cursor()) return 0;
+    g_raw_valid = 0;
+    pointer_event(g_pen.x, g_pen.y, 0, 0);
+    g_raw_valid = 0;
+    return 1;
+}
+
 static void pen_pointer(const struct input_msg *m) {
     int held = pen_buttons(m->p1);
     if (g_pen.buttons) g_grab = g_pen.grab;
@@ -4806,7 +4816,9 @@ static void pen_tablet(const struct input_msg *m) {
 
 static void deliver_pen(const struct input_msg *m) {
     if (!(m->p1 & PEN_IN)) {
+        const int tablet = g_pen.route == PEN_ROUTE_TABLET;
         pen_end_route();
+        if (tablet) pen_warp();
         g_pen = (struct pen_state){.x = g_pen.x, .y = g_pen.y};
         publish_query_state();
         return;
@@ -4818,6 +4830,7 @@ static void deliver_pen(const struct input_msg *m) {
         droiddeck_tablet_ensure_tool(tool);
     }
     g_pen.tool = tool;
+    g_pen.wants_tablet = (m->p1 & PEN_TABLET) != 0;
     if (!g_pen.stroke) {
         struct surface *target = pen_target_at(g_pen.x, g_pen.y);
         struct wl_client *client = target ? wl_resource_get_client(target->resource) : NULL;
@@ -4826,6 +4839,9 @@ static void deliver_pen(const struct input_msg *m) {
         if (route != g_pen.route) {
             pen_end_route();
             if (route == PEN_ROUTE_POINTER) g_raw_valid = 0;
+            g_pen.warp_due = route == PEN_ROUTE_TABLET && !pen_warp();
+        } else if (g_pen.warp_due) {
+            g_pen.warp_due = !pen_warp();
         }
         g_pen.route = route;
         g_pen.target = target;
