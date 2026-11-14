@@ -790,7 +790,7 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
                 a.directHoldBehavior, chipModifier = track("long-press"), onPick = a.onDirectHoldBehavior)
         }
     }
-    a.pen?.let { PenSettingsGroup(host, it, stringResource(R.string.drawer_touch_auto, a.penAuto), track = track, onPick = a.onPen) }
+    a.pen?.let { PenSettingsGroup(host, it, stringResource(R.string.drawer_touch_auto, a.penAuto), a.desktop, track = track, onPick = a.onPen) }
     SettingsGroup(stringResource(R.string.drawer_section_mouse), key = "controller-mouse",
         detail = "${stringResource(R.string.drawer_evdev_mouse)} ${if (a.evdevMouse) on else off}") {
         ToggleRow(host, "evdev-mouse", stringResource(R.string.drawer_evdev_mouse), null, a.evdevMouse,
