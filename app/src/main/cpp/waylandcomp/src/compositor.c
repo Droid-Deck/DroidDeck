@@ -4823,12 +4823,16 @@ static void deliver_pen(const struct input_msg *m) {
         publish_query_state();
         return;
     }
-    const int tool = m->p1 & PEN_ERASER ? BTN_TOOL_RUBBER : BTN_TOOL_PEN;
+    int tool = m->p1 & PEN_ERASER ? BTN_TOOL_RUBBER : BTN_TOOL_PEN;
     input_output_to_scene(m->p2 / 256.0, m->p3 / 256.0, &g_pen.x, &g_pen.y);
     if ((m->p1 & PEN_TABLET) && (!g_pen.stroke || tool != g_pen.tool)) {
         droiddeck_tablet_set_capabilities(atomic_load(&g_pen_caps));
         droiddeck_tablet_ensure_tool(tool);
     }
+    // A stroke keeps its route, so it keeps its tool where the target's client has no tool to switch to.
+    if (g_pen.stroke && g_pen.route == PEN_ROUTE_TABLET && g_pen.target && tool != g_pen.tool &&
+        !droiddeck_tablet_client_has_tool(wl_resource_get_client(g_pen.target->resource), tool))
+        tool = g_pen.tool;
     g_pen.tool = tool;
     g_pen.wants_tablet = (m->p1 & PEN_TABLET) != 0;
     if (!g_pen.stroke) {

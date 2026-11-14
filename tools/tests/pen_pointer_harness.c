@@ -453,6 +453,17 @@ static void tool_switch(void) {
     pen(0, 1600);
     assert(nevents == 1 && motions == moved + 1);
     out(0);
+    tools_destroyed = tool_bit(BTN_TOOL_RUBBER);
+    pen(T | PEN_TIP, 1500);
+    pen(T | PEN_ERASER | PEN_TIP, 1500);
+    assert(nevents == 1 && last_pen.tool == BTN_TOOL_PEN && last_pen.down);
+    frame(0, &surface_b);
+    pen(T | PEN_ERASER, 1500);
+    assert(nevents == 1 && last_pen.tool == BTN_TOOL_PEN && !last_pen.down);
+    pen(T | PEN_ERASER, 1500);
+    assert(g_pen.route == PEN_ROUTE_POINTER && g_pen.tool == BTN_TOOL_RUBBER);
+    pen(0, 1500);
+    tools_destroyed = 0;
 }
 
 static void warp(void) {
