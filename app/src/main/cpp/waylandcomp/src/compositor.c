@@ -258,6 +258,7 @@ struct surface {
     int64_t waiting_since_ns;
     uint32_t *idle_px;
     int idle_w, idle_h;
+    int null_attached;
     struct wl_resource *xdg_surface, *xdg_toplevel;
     struct wl_resource *viewport;
 
@@ -1478,16 +1479,17 @@ static void surface_state_apply(struct surface *s, struct surface_state *st) {
         st->attach = 0;
 
         surface_drop_idle(s);
+        s->null_attached = !buffer;
         buf_trace_attach(buffer);
         dd_frame_acquire_clear(&s->frame_acquire);
-        if (s->role == ROLE_CURSOR) {
+        if (s->role == ROLE_CURSOR && s == g_cursor_surface) {
             if (!buffer) {
                 cursor_publish_hidden();
             } else {
                 cursor_publish_buffer(s, buffer);
                 send_buffer_release(buffer);
             }
-        } else if (s->role == ROLE_NONE) {
+        } else if (s->role == ROLE_NONE || s->role == ROLE_CURSOR) {
             if (buffer) surface_hold_idle(s, buffer);
         } else if (db) {
             take_dmabuf(s, db, buffer);
@@ -1958,8 +1960,7 @@ static void surface_resource_destroy(struct wl_resource *r) {
     touch_cancel_surface(s);
     if (g_cursor_surface == s) { g_cursor_surface = NULL; cursor_publish_hidden(); }
     if (g_cursor_shown == s) g_cursor_shown = NULL;
-    surface_take_idle(s);
-    surface_forget_idle_px(s);
+    surface_drop_idle(s);
     if (g_grab == s) g_grab = NULL;
     if (g_key_target == s) g_key_target = NULL;
     if (g_ime_click == s) g_ime_click = NULL;
@@ -3641,7 +3642,9 @@ static void pointer_set_cursor(struct wl_client *c, struct wl_resource *r, uint3
     g_cursor_hy = hy;
     pthread_mutex_unlock(&g_cursor_lock);
     struct wl_resource *buffer = surface_take_idle(s);
-    if (buffer) {
+    if (s->null_attached) {
+        cursor_publish_hidden();
+    } else if (buffer) {
         cursor_publish_buffer(s, buffer);
         send_buffer_release(buffer);
     } else if (g_cursor_shown == s) {
