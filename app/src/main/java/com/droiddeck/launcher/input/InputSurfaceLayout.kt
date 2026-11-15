@@ -38,18 +38,22 @@ data class InputSurfaceElement(
     val showLabel: Boolean = true,
     val alwaysShown: Boolean = false,
     val adaptiveCapture: Boolean? = null,
+    val repeat: Boolean = false,
 ) {
     // Old layouts encoded Adaptive sticks as Floating + Hide when idle.
     val adaptiveStick get() = kind == InputElementKind.STICK && floating && (adaptiveCapture ?: hideWhenIdle)
     val hideStickAtRest get() = hideWhenIdle && (adaptiveCapture != null || !adaptiveStick)
 
     val hasClick get() = kind == InputElementKind.STICK || kind == InputElementKind.TRACKPAD
+    val hasHold get() = kind == InputElementKind.BUTTON || kind == InputElementKind.TRIGGER
 
     fun bounded() = copy(x = x.coerceIn(0f, 0.97f), y = y.coerceIn(0f, 0.97f),
         width = width.coerceIn(0.03f, (1f - x.coerceIn(0f, 0.97f)).coerceAtLeast(0.03f)), height = height.coerceIn(0.03f, (1f - y.coerceIn(0f, 0.97f)).coerceAtLeast(0.03f)))
 }
 
 internal val QUICK_BUTTONS = listOf(InputCommand.STEAM, InputCommand.QUICK_ACCESS, InputCommand.KEYBOARD)
+
+internal fun InputSurfaceElement.tapElement() = hasHold && !toggle
 
 val InputSurfaceElement.quickButton: InputCommand? get() = when {
     id == "legacy:${InputControl.GUIDE.id}" -> InputCommand.STEAM

@@ -4202,4 +4202,16 @@
     <string name="theme_custom_rgb">RGB-modus</string>
     <string name="theme_custom_rgb_hint">Laat de primaire kleur en accentkleur door alle regenboogkleuren wisselen.</string>
     <string name="theme_custom_rgb_locked">Wordt geregeld door de RGB-modus zolang deze is ingeschakeld.</string>
+    <string name="input_hold_properties">Eigenschappen voor lang indrukken</string>
+    <string name="input_hold_name">%1$s · Lang indrukken</string>
+    <string name="input_double_properties">Eigenschappen voor dubbeltikken</string>
+    <string name="input_double_name">%1$s · Dubbeltikken</string>
+    <string name="input_repeat">Herhalen tijdens vasthouden</string>
+    <string name="input_record_keys">Opnemen</string>
+    <string name="input_recording">Opnemen…</string>
+    <string name="input_hold_delay">Vertraging voor lang indrukken</string>
+    <string name="input_double_window">Venster voor dubbeltikken</string>
+    <string name="input_millis">ms</string>
+    <string name="input_repeat_delay">Herhaalinterval</string>
+    <string name="input_export_dropped">Het layoutformaat van Steam bewaart geen lang indrukken, dubbeltikken of herhalen, dus deze layout heeft geen export.</string>
 </resources>
