@@ -4155,4 +4155,16 @@
     <string name="steam_store_linux_build">Bu oyun Linux sürümünü yükler. Steam\'den yükleyin.</string>
     <string name="game_zoom_title">Oyun yakınlaştırma</string>
     <string name="game_zoom_hint">Oyun yakınlaştırmasını %100 ile %300 arasında ayarlayın</string>
+    <string name="input_hold_properties">Uzun basma özellikleri</string>
+    <string name="input_hold_name">%1$s · Uzun basma</string>
+    <string name="input_double_properties">Çift dokunma özellikleri</string>
+    <string name="input_double_name">%1$s · Çift dokunma</string>
+    <string name="input_repeat">Basılı tutarken yinele</string>
+    <string name="input_record_keys">Kaydet</string>
+    <string name="input_recording">Kaydediliyor…</string>
+    <string name="input_hold_delay">Uzun basma gecikmesi</string>
+    <string name="input_double_window">Çift dokunma aralığı</string>
+    <string name="input_millis">ms</string>
+    <string name="input_repeat_delay">Yineleme aralığı</string>
+    <string name="input_export_dropped">Steam düzen biçimi uzun basmayı, çift dokunmayı ve yinelemeyi saklayamaz, bu yüzden bu düzen dışa aktarılamaz.</string>
 </resources>
