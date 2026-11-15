@@ -4276,6 +4276,7 @@
     <string name="theme_custom_rgb">Mode RGB</string>
     <string name="theme_custom_rgb_hint">Menggilir warna utama dan sorotan melalui seluruh spektrum pelangi.</string>
     <string name="theme_custom_rgb_locked">Dikendalikan oleh mode RGB saat aktif.</string>
+<<<<<<< HEAD
     <string name="shader_prep_title">Siapkan shader</string>
     <string name="shader_prep_complete">Selesai</string>
     <string name="shader_prep_waiting">Menunggu</string>
@@ -4981,4 +4982,18 @@
     <string name="comp_games_none">Belum ada game dengan pengaturan sendiri.</string>
     <string name="comp_games_add">Tambah game</string>
     <string name="comp_auto_other_protons">Auto punya build untuk %1$s</string>
+=======
+    <string name="input_hold_properties">Properti tekan lama</string>
+    <string name="input_hold_name">%1$s · Tekan lama</string>
+    <string name="input_double_properties">Properti ketuk dua kali</string>
+    <string name="input_double_name">%1$s · Ketuk dua kali</string>
+    <string name="input_repeat">Ulangi saat ditahan</string>
+    <string name="input_record_keys">Rekam</string>
+    <string name="input_recording">Merekam…</string>
+    <string name="input_hold_delay">Jeda tekan lama</string>
+    <string name="input_double_window">Jendela ketuk dua kali</string>
+    <string name="input_millis">ms</string>
+    <string name="input_repeat_delay">Interval pengulangan</string>
+    <string name="input_export_dropped">Format tata letak Steam tidak menyimpan tekan lama, ketuk dua kali, atau pengulangan, jadi tata letak ini tidak bisa diekspor.</string>
+>>>>>>> ff2eac3bb (feat(input): hold and double-tap actions, autofire, and physical button bindings for screen keys)
 </resources>
