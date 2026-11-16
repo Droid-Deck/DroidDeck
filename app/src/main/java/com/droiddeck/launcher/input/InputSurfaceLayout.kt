@@ -22,6 +22,10 @@ enum class InputElementKind(val control: InputControl) {
 
 enum class InputButtonShape { ROUNDED, PILL, CIRCLE, RECTANGLE }
 
+enum class InputStickShape { STICK, DPAD }
+
+enum class InputDpadWays { EIGHT, FOUR }
+
 data class InputSurfaceElement(
     val control: InputControl, val x: Float, val y: Float, val width: Float, val height: Float,
     val id: String = "legacy:${control.id}",
@@ -39,6 +43,8 @@ data class InputSurfaceElement(
     val alwaysShown: Boolean = false,
     val adaptiveCapture: Boolean? = null,
     val turbo: Boolean = false,
+    val stickShape: InputStickShape = InputStickShape.STICK,
+    val dpadWays: InputDpadWays = InputDpadWays.EIGHT,
 ) {
     // Old layouts encoded Adaptive sticks as Floating + Hide when idle.
     val adaptiveStick get() = kind == InputElementKind.STICK && floating && (adaptiveCapture ?: hideWhenIdle)
