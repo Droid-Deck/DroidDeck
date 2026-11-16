@@ -228,6 +228,15 @@ Without root an app cannot write its memory cgroup's `memory.reclaim` (owned by 
 and KGSL's per-process GPU reclaim `state` is root-only. Page-out therefore runs inside each
 process through the preload, and GPU memory itself cannot be compressed from userspace.
 
+## Read-back after a suspend
+
+A hidden or screen-off suspend pages the session out before it stops it. After the resume, the
+processes that were paged out are read back largest first, as long as their swap fits the
+budget: half of `MemAvailable`, while leaving the larger of 1 GiB and a tenth of RAM available.
+Processes
+that do not fit keep their memory in zram and fault it back on demand, so one large process no
+longer stops the read-back of every other one.
+
 ## CRAM and the bounded pager experiment
 
 [Meta's CRAM proposal](https://lpc.events/event/20/contributions/2424/) uses memory compression

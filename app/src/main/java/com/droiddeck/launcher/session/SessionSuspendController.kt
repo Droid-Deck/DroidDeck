@@ -616,9 +616,11 @@ internal class SessionSuspendController(
         pagedOutTargets = emptyList()
         val control = zramControl?.takeIf { it.isFile } ?: return
         if (targets.isEmpty() || closing) return
-        val before = memoryKb(targets).second
+        val swapKb = targets.associateWith { memoryKb(listOf(it)).second }
+        val before = swapKb.values.sum()
         val (total, available) = meminfoKb()
-        if (!canTake(before, total, available)) {
+        val chosen = readBackTargets(swapKb, total, available)
+        if (chosen.isEmpty()) {
             pagedIn(0, before, before, available, 0)
             return
         }
@@ -630,13 +632,13 @@ internal class SessionSuspendController(
             return
         }
         val start = nowMillis()
-        for (record in targets) send(record, SIGURG)
-        var swap = before
+        for (record in chosen) send(record, SIGURG)
+        var swap = memoryKb(chosen).second
         var unchanged = 0
         try {
             while (!closing && nowMillis() - start < READ_BACK_TIMEOUT_MS) {
                 sleep(READ_BACK_POLL_MS)
-                val current = memoryKb(targets).second
+                val current = memoryKb(chosen).second
                 unchanged = if (current == swap) unchanged + 1 else 0
                 swap = current
                 if (swap == 0L || unchanged >= READ_BACK_STABLE_POLLS) break
@@ -646,12 +648,22 @@ internal class SessionSuspendController(
         } finally {
             hold.delete()
         }
-        pagedIn(targets.size, swap, before, available, nowMillis() - start)
+        pagedIn(chosen.size, memoryKb(targets).second, before, available, nowMillis() - start)
     }
 
-    private fun canTake(swapKb: Long, totalKb: Long, availableKb: Long): Boolean =
-        availableKb >= swapKb * READ_BACK_AVAILABLE_FACTOR &&
-            availableKb - swapKb >= maxOf(READ_BACK_HEADROOM_KB, totalKb / READ_BACK_TOTAL_SHARE)
+    private fun readBackTargets(swapKb: Map<ProcessRecord, Long>, totalKb: Long, availableKb: Long): List<ProcessRecord> {
+        var budget = minOf(
+            availableKb / READ_BACK_AVAILABLE_FACTOR,
+            availableKb - maxOf(READ_BACK_HEADROOM_KB, totalKb / READ_BACK_TOTAL_SHARE),
+        )
+        val chosen = ArrayList<ProcessRecord>()
+        for ((record, swap) in swapKb.entries.sortedByDescending { it.value }) {
+            if (swap > budget) continue
+            chosen += record
+            budget -= swap
+        }
+        return chosen
+    }
 
     private fun meminfoKb(): Pair<Long, Long> = try {
         val values = HashMap<String, Long>()

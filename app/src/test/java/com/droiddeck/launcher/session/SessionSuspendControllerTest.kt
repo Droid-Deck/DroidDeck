@@ -687,6 +687,44 @@ class SessionSuspendControllerTest {
         assertEquals(listOf(Triple(0, 3_000_000L, 3_000_000L)), fixture.pagedIn)
     }
 
+    @Test fun readBackTakesTheLargestProcessesThatFitTheAvailableMemory() {
+        val fixture = fixture(17)
+        fixture.addService(2_000_000L)
+        fixture.control.writeText("0")
+        fixture.availableKb = 7_000_000L
+        fixture.controller.freeze(pageOut = true) { assertTrue(it) }
+        assertEquals(2, fixture.pagedOut.single().first)
+        val before = fixture.signals.size
+        fixture.controller.resume { assertTrue(it) }
+        assertEquals(listOf(GAME), fixture.signals.drop(before).filter { it.signal == URG }.map { it.pid })
+        assertEquals(listOf(Triple(1, 1_000_000L, 4_000_000L)), fixture.pagedIn)
+        assertEquals(1_000_000L, fixture.service.swap)
+    }
+
+    @Test fun aProcessTooLargeForTheBudgetDoesNotStopTheOthers() {
+        val fixture = fixture(17)
+        fixture.addService(2_000_000L)
+        fixture.control.writeText("0")
+        fixture.availableKb = 5_000_000L
+        fixture.controller.freeze(pageOut = true) { assertTrue(it) }
+        val before = fixture.signals.size
+        fixture.controller.resume { assertTrue(it) }
+        assertEquals(listOf(SERVICE), fixture.signals.drop(before).filter { it.signal == URG }.map { it.pid })
+        assertEquals(listOf(Triple(1, 3_000_000L, 4_000_000L)), fixture.pagedIn)
+        assertEquals(0L, fixture.service.swap)
+    }
+
+    @Test fun readBackTakesEveryProcessWhenMemoryAllows() {
+        val fixture = fixture(17)
+        fixture.addService(2_000_000L)
+        fixture.control.writeText("0")
+        fixture.controller.freeze(pageOut = true) { assertTrue(it) }
+        val before = fixture.signals.size
+        fixture.controller.resume { assertTrue(it) }
+        assertEquals(setOf(GAME, SERVICE), fixture.signals.drop(before).filter { it.signal == URG }.map { it.pid }.toSet())
+        assertEquals(listOf(Triple(2, 0L, 4_000_000L)), fixture.pagedIn)
+    }
+
     @Test fun readBackNeedsTwiceTheSwapAvailable() {
         val fixture = fixture(17)
         fixture.control.writeText("0")
@@ -1010,6 +1048,8 @@ class SessionSuspendControllerTest {
     )
     private data class SentSignal(val pid: Int, val signal: Int)
 
+    private class Paging(var resident: Long = 0L, var swap: Long = 0L, var out: Boolean = false, var into: Boolean = false)
+
     private class Fixture(val proc: File, tmp: File, count: Int, executor: QueueExecutor) {
         val root = Group(ROOT, 9000, 0, mutableListOf(Task(ROOT, 1000, 'S')))
         val game = Group(GAME, ROOT, ROOT, MutableList(count) { Task(GAME + it, 2000L + it, 'S') })
@@ -1017,6 +1057,14 @@ class SessionSuspendControllerTest {
         val other = Group(OTHER, ROOT, ROOT, mutableListOf(Task(OTHER, 4000, 'S')))
         var otherHeld = false
         var otherSilent = false
+
+        val service = Paging()
+
+        fun addService(residentKb: Long) {
+            groups += Group(SERVICE, ROOT, 0, mutableListOf(Task(SERVICE, 3000, 'S')))
+            service.resident = residentKb
+            sync()
+        }
 
         fun addSecondSpiller() {
             groups += other
@@ -1120,6 +1168,9 @@ class SessionSuspendControllerTest {
                     otherHeld = true
                     other.threads.forEach { it.state = 't' }
                 }
+            } else if (signal == URG && pid == SERVICE) {
+                if (request == "1") service.out = true
+                if (request == "0") service.into = true
             } else if (signal == URG) {
                 if (request?.startsWith("4") == true) {
                     if (!handlerReplaced) {
@@ -1242,6 +1293,17 @@ class SessionSuspendControllerTest {
                     pagingOut = false
                 }
             }
+            if (service.out) {
+                service.resident -= 1_000_000L
+                service.swap += 1_000_000L
+                service.out = service.resident > 1_000_000L
+                if (!service.out) File(control.parentFile, "${control.name}.ack.$SERVICE").writeText("1")
+            }
+            if (service.into) {
+                service.resident += service.swap
+                service.swap = 0L
+                service.into = false
+            }
             if (pagingIn) {
                 val moved = minOf(gameSwapKb, 1_000_000L)
                 gameSwapKb -= moved
@@ -1266,9 +1328,13 @@ class SessionSuspendControllerTest {
                 else stat.writeText(stat(group, group.threads.first()))
                 File(dir, "status").writeText(
                     "TracerPid: ${group.tracer}\n" +
-                        if (group == game) "VmRSS:\t$gameResidentKb kB\nVmSwap:\t$gameSwapKb kB\n" else "",
+                        when (group.pid) {
+                            GAME -> "VmRSS:\t$gameResidentKb kB\nVmSwap:\t$gameSwapKb kB\n"
+                            SERVICE -> "VmRSS:\t${service.resident} kB\nVmSwap:\t${service.swap} kB\n"
+                            else -> ""
+                        },
                 )
-                if (group == game || group == other || group.comm != null) File(dir, "maps").writeText("7f00000000-7f00001000 r-xp 00000000 fe:05 42  /usr/local/lib/libddsession.so\n")
+                if (group == game || group == other || group.pid == SERVICE || group.comm != null) File(dir, "maps").writeText("7f00000000-7f00001000 r-xp 00000000 fe:05 42  /usr/local/lib/libddsession.so\n")
                 group.comm?.let { File(dir, "comm").writeText("$it\n") }
                 val taskDir = File(dir, "task")
                 if (group == game && missingGameTasks) { taskDir.deleteRecursively(); continue }
@@ -1323,5 +1389,6 @@ class SessionSuspendControllerTest {
         const val RESTORE_DELAY_MS = 300L
         const val HELPER = 300
         const val OTHER = 400
+        const val SERVICE = 500
     }
 }
