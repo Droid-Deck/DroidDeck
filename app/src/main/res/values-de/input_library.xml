@@ -130,4 +130,13 @@
     <string name="input_import_failed">Die alten Bildschirmtasten konnten nicht automatisch importiert werden. Die ursprünglichen Einstellungen wurden beibehalten.</string>
     <string name="input_adaptive_capture">Adaptiver Touchbereich</string>
     <string name="input_library_recovery_saved">Die bisherigen Controller-Einstellungen wurden in einer Wiederherstellungskopie gesichert. Du kannst deine aktuellen Profile weiter bearbeiten.</string>
+    <string name="input_stick_shape">Stil</string>
+    <string name="input_stick_shape_stick">Stick</string>
+    <string name="input_stick_shape_dpad">Steuerkreuz</string>
+    <string name="input_dpad_ways">Richtungen</string>
+    <string name="input_dpad_4way">4-Wege</string>
+    <string name="input_dpad_8way">8-Wege</string>
+    <string name="input_dpad_style">Form</string>
+    <string name="input_dpad_style_cross">Kreuz</string>
+    <string name="input_dpad_style_buttons">Tasten</string>
 </resources>

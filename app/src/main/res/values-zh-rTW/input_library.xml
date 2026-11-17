@@ -130,4 +130,13 @@
     <string name="input_import_failed">無法自動匯入舊的螢幕按鍵。原設定已保留。</string>
     <string name="input_adaptive_capture">自適應觸控區域</string>
     <string name="input_library_recovery_saved">先前的控制器設定已儲存到復原副本中。你可以繼續編輯目前的設定檔。</string>
+    <string name="input_stick_shape">樣式</string>
+    <string name="input_stick_shape_stick">搖桿</string>
+    <string name="input_stick_shape_dpad">十字鍵</string>
+    <string name="input_dpad_ways">方向</string>
+    <string name="input_dpad_4way">四向</string>
+    <string name="input_dpad_8way">八向</string>
+    <string name="input_dpad_style">形狀</string>
+    <string name="input_dpad_style_cross">一體十字</string>
+    <string name="input_dpad_style_buttons">分離按鍵</string>
 </resources>

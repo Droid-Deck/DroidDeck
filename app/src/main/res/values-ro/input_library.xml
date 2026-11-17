@@ -130,4 +130,13 @@
     <string name="input_import_failed">Vechile taste de pe ecran nu au putut fi importate automat. Setările originale au fost păstrate.</string>
     <string name="input_adaptive_capture">Zonă tactilă adaptivă</string>
     <string name="input_library_recovery_saved">Setările anterioare ale controllerului au fost salvate într-o copie de recuperare. Poți continua să editezi profilele actuale.</string>
+    <string name="input_stick_shape">Stil</string>
+    <string name="input_stick_shape_stick">Manetă</string>
+    <string name="input_stick_shape_dpad">Cruce</string>
+    <string name="input_dpad_ways">Direcții</string>
+    <string name="input_dpad_4way">4 direcții</string>
+    <string name="input_dpad_8way">8 direcții</string>
+    <string name="input_dpad_style">Formă</string>
+    <string name="input_dpad_style_cross">Cruce</string>
+    <string name="input_dpad_style_buttons">Butoane</string>
 </resources>

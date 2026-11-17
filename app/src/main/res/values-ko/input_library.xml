@@ -130,4 +130,13 @@
     <string name="input_import_failed">이전 화면 키를 자동으로 가져올 수 없습니다. 원래 설정이 유지되었습니다.</string>
     <string name="input_adaptive_capture">적응형 터치 영역</string>
     <string name="input_library_recovery_saved">이전 컨트롤러 설정이 복구 사본에 저장되었습니다. 현재 프로필은 계속 편집할 수 있습니다.</string>
+    <string name="input_stick_shape">스타일</string>
+    <string name="input_stick_shape_stick">스틱</string>
+    <string name="input_stick_shape_dpad">십자키</string>
+    <string name="input_dpad_ways">방향</string>
+    <string name="input_dpad_4way">4방향</string>
+    <string name="input_dpad_8way">8방향</string>
+    <string name="input_dpad_style">모양</string>
+    <string name="input_dpad_style_cross">십자</string>
+    <string name="input_dpad_style_buttons">버튼</string>
 </resources>

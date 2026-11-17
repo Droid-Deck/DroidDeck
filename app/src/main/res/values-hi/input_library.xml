@@ -130,4 +130,13 @@
     <string name="input_import_failed">पुरानी स्क्रीन कुंजियाँ स्वचालित रूप से आयात नहीं हो सकीं। मूल सेटिंग्स रखी गई हैं।</string>
     <string name="input_adaptive_capture">अनुकूली टच क्षेत्र</string>
     <string name="input_library_recovery_saved">पिछली कंट्रोलर सेटिंग को रिकवरी कॉपी में सहेजा गया था। आप अपनी मौजूदा प्रोफ़ाइल में बदलाव जारी रख सकते हैं।</string>
+    <string name="input_stick_shape">स्टाइल</string>
+    <string name="input_stick_shape_stick">स्टिक</string>
+    <string name="input_stick_shape_dpad">डी-पैड</string>
+    <string name="input_dpad_ways">दिशाएँ</string>
+    <string name="input_dpad_4way">4-दिशा</string>
+    <string name="input_dpad_8way">8-दिशा</string>
+    <string name="input_dpad_style">आकार</string>
+    <string name="input_dpad_style_cross">क्रॉस</string>
+    <string name="input_dpad_style_buttons">बटन</string>
 </resources>

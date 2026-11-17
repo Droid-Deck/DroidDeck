@@ -130,4 +130,13 @@
     <string name="input_import_failed">As antigas teclas na tela não puderam ser importadas automaticamente. As configurações originais foram mantidas.</string>
     <string name="input_adaptive_capture">Área de toque adaptável</string>
     <string name="input_library_recovery_saved">As configurações de controle anteriores foram salvas em uma cópia de recuperação. Você pode continuar editando seus perfis atuais.</string>
+    <string name="input_stick_shape">Estilo</string>
+    <string name="input_stick_shape_stick">Analógico</string>
+    <string name="input_stick_shape_dpad">Direcional</string>
+    <string name="input_dpad_ways">Direções</string>
+    <string name="input_dpad_4way">4 direções</string>
+    <string name="input_dpad_8way">8 direções</string>
+    <string name="input_dpad_style">Forma</string>
+    <string name="input_dpad_style_cross">Cruz</string>
+    <string name="input_dpad_style_buttons">Botões</string>
 </resources>

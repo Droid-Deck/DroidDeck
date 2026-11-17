@@ -130,4 +130,13 @@
     <string name="input_import_failed">لم نتمكن من استيراد مفاتيح الشاشة القديمة تلقائيًا. تم الاحتفاظ بالإعدادات الأصلية.</string>
     <string name="input_adaptive_capture">منطقة لمس تكيفية</string>
     <string name="input_library_recovery_saved">تم حفظ إعدادات وحدة التحكم السابقة في نسخة استرداد. يمكنك متابعة تحرير ملفاتك الشخصية الحالية.</string>
+    <string name="input_stick_shape">النمط</string>
+    <string name="input_stick_shape_stick">عصا</string>
+    <string name="input_stick_shape_dpad">توجيه متقاطع</string>
+    <string name="input_dpad_ways">الاتجاهات</string>
+    <string name="input_dpad_4way">4 اتجاهات</string>
+    <string name="input_dpad_8way">8 اتجاهات</string>
+    <string name="input_dpad_style">الشكل</string>
+    <string name="input_dpad_style_cross">متقاطع</string>
+    <string name="input_dpad_style_buttons">أزرار</string>
 </resources>

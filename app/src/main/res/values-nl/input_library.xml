@@ -130,4 +130,13 @@
     <string name="input_import_failed">De oude schermtoetsen konden niet automatisch worden geïmporteerd. De oorspronkelijke instellingen zijn behouden.</string>
     <string name="input_adaptive_capture">Adaptief aanraakgebied</string>
     <string name="input_library_recovery_saved">De vorige controllerinstellingen zijn opgeslagen in een herstelkopie. Je kunt je huidige profielen blijven bewerken.</string>
+    <string name="input_stick_shape">Stijl</string>
+    <string name="input_stick_shape_stick">Stick</string>
+    <string name="input_stick_shape_dpad">Kruis</string>
+    <string name="input_dpad_ways">Richtingen</string>
+    <string name="input_dpad_4way">4 richtingen</string>
+    <string name="input_dpad_8way">8 richtingen</string>
+    <string name="input_dpad_style">Vorm</string>
+    <string name="input_dpad_style_cross">Kruis</string>
+    <string name="input_dpad_style_buttons">Knoppen</string>
 </resources>

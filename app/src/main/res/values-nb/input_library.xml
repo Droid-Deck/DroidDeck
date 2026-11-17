@@ -130,4 +130,13 @@
     <string name="input_import_failed">De gamle skjermtastene kunne ikke importeres automatisk. De opprinnelige innstillingene er beholdt.</string>
     <string name="input_adaptive_capture">Adaptivt berøringsområde</string>
     <string name="input_library_recovery_saved">De forrige kontrollerinnstillingene ble lagret i en gjenopprettingskopi. Du kan fortsette å redigere de gjeldende profilene dine.</string>
+    <string name="input_stick_shape">Stil</string>
+    <string name="input_stick_shape_stick">Stikke</string>
+    <string name="input_stick_shape_dpad">Retningskryss</string>
+    <string name="input_dpad_ways">Retninger</string>
+    <string name="input_dpad_4way">4 retninger</string>
+    <string name="input_dpad_8way">8 retninger</string>
+    <string name="input_dpad_style">Form</string>
+    <string name="input_dpad_style_cross">Kryss</string>
+    <string name="input_dpad_style_buttons">Knapper</string>
 </resources>

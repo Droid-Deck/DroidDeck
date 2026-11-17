@@ -130,4 +130,13 @@
     <string name="input_import_failed">无法自动导入旧的屏幕按键。原设置已保留。</string>
     <string name="input_adaptive_capture">自适应触控区域</string>
     <string name="input_library_recovery_saved">之前的控制器设置已保存到恢复副本中。你可以继续编辑当前的配置。</string>
+    <string name="input_stick_shape">样式</string>
+    <string name="input_stick_shape_stick">摇杆</string>
+    <string name="input_stick_shape_dpad">十字键</string>
+    <string name="input_dpad_ways">方向</string>
+    <string name="input_dpad_4way">四向</string>
+    <string name="input_dpad_8way">八向</string>
+    <string name="input_dpad_style">形状</string>
+    <string name="input_dpad_style_cross">一体十字</string>
+    <string name="input_dpad_style_buttons">分离按键</string>
 </resources>

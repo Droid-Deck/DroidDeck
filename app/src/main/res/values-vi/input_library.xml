@@ -130,4 +130,13 @@
     <string name="input_import_failed">Không thể nhập tự động các phím màn hình cũ. Cài đặt gốc được giữ nguyên.</string>
     <string name="input_adaptive_capture">Vùng chạm thích ứng</string>
     <string name="input_library_recovery_saved">Cài đặt tay cầm trước đó đã được lưu trong một bản sao khôi phục. Bạn có thể tiếp tục chỉnh sửa hồ sơ hiện tại.</string>
+    <string name="input_stick_shape">Kiểu</string>
+    <string name="input_stick_shape_stick">Cần</string>
+    <string name="input_stick_shape_dpad">Phím điều hướng</string>
+    <string name="input_dpad_ways">Hướng</string>
+    <string name="input_dpad_4way">4 hướng</string>
+    <string name="input_dpad_8way">8 hướng</string>
+    <string name="input_dpad_style">Dạng</string>
+    <string name="input_dpad_style_cross">Chữ thập</string>
+    <string name="input_dpad_style_buttons">Nút</string>
 </resources>

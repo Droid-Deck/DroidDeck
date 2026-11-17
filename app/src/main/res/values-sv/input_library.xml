@@ -130,4 +130,13 @@
     <string name="input_import_failed">De gamla skärmtangenterna kunde inte importeras automatiskt. De ursprungliga inställningarna har behållits.</string>
     <string name="input_adaptive_capture">Adaptivt pekområde</string>
     <string name="input_library_recovery_saved">De tidigare handkontrollsinställningarna sparades i en återställningskopia. Du kan fortsätta redigera dina nuvarande profiler.</string>
+    <string name="input_stick_shape">Stil</string>
+    <string name="input_stick_shape_stick">Spak</string>
+    <string name="input_stick_shape_dpad">Styrkors</string>
+    <string name="input_dpad_ways">Riktningar</string>
+    <string name="input_dpad_4way">4 riktningar</string>
+    <string name="input_dpad_8way">8 riktningar</string>
+    <string name="input_dpad_style">Form</string>
+    <string name="input_dpad_style_cross">Kors</string>
+    <string name="input_dpad_style_buttons">Knappar</string>
 </resources>

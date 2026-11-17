@@ -130,4 +130,13 @@
     <string name="input_import_failed">Старые экранные клавиши не удалось импортировать автоматически. Исходные настройки сохранены.</string>
     <string name="input_adaptive_capture">Адаптивная сенсорная область</string>
     <string name="input_library_recovery_saved">Предыдущие настройки контроллера сохранены в копии для восстановления. Вы можете продолжить редактирование текущих профилей.</string>
+    <string name="input_stick_shape">Стиль</string>
+    <string name="input_stick_shape_stick">Стик</string>
+    <string name="input_stick_shape_dpad">Крестовина</string>
+    <string name="input_dpad_ways">Направления</string>
+    <string name="input_dpad_4way">4 направления</string>
+    <string name="input_dpad_8way">8 направлений</string>
+    <string name="input_dpad_style">Форма</string>
+    <string name="input_dpad_style_cross">Крест</string>
+    <string name="input_dpad_style_buttons">Кнопки</string>
 </resources>
