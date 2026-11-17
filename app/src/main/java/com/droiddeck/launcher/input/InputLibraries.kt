@@ -335,7 +335,7 @@ object InputLibraries {
             .put("control", e.control.id).put("name", e.name).put("x", e.x.toDouble()).put("y", e.y.toDouble())
             .put("width", e.width.toDouble()).put("height", e.height.toDouble()).put("floating", e.floating).put("hideWhenIdle", e.hideWhenIdle).put("mouseGestures", e.mouseGestures).put("toggle", e.toggle).put("icon", e.icon).put("image", e.image)
             .put("elementOpacity", e.opacity.toDouble()).put("buttonShape", e.buttonShape.name).put("showLabel", e.showLabel).put("alwaysShown", e.alwaysShown)
-            .put("adaptiveCapture", e.adaptiveCapture).put("stickShape", e.stickShape.name).put("dpadWays", e.dpadWays.name))
+            .put("adaptiveCapture", e.adaptiveCapture).put("stickShape", e.stickShape.name).put("dpadWays", e.dpadWays.name).put("dpadStyle", e.dpadStyle.name))
     }
 
     private fun decodeElements(array: JSONArray) = array.objects(64).map { e ->
@@ -346,7 +346,8 @@ object InputLibraries {
             e.optDouble("elementOpacity", 1.0).toFloat(), InputButtonShape.valueOf(e.optString("buttonShape", InputButtonShape.ROUNDED.name)), e.optBoolean("showLabel", true), e.optBoolean("alwaysShown", false),
             if (e.isNull("adaptiveCapture")) null else e.optBoolean("adaptiveCapture", false),
             runCatching { InputStickShape.valueOf(e.optString("stickShape", InputStickShape.STICK.name)) }.getOrDefault(InputStickShape.STICK),
-            runCatching { InputDpadWays.valueOf(e.optString("dpadWays", InputDpadWays.EIGHT.name)) }.getOrDefault(InputDpadWays.EIGHT))
+            runCatching { InputDpadWays.valueOf(e.optString("dpadWays", InputDpadWays.EIGHT.name)) }.getOrDefault(InputDpadWays.EIGHT),
+            runCatching { InputDpadStyle.valueOf(e.optString("dpadStyle", InputDpadStyle.CROSS.name)) }.getOrDefault(InputDpadStyle.CROSS))
     }
 
     internal fun encode(library: InputLibrary): String {
