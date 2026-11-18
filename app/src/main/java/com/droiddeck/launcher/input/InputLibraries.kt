@@ -158,7 +158,7 @@ object InputLibraries {
                 if (layout.id != layoutId || !layout.editable) layout
                 else {
                     fun updateSticks(elements: List<InputSurfaceElement>) = elements.map {
-                        if (it.kind == InputElementKind.STICK) it.copy(floating = on, hideWhenIdle = it.hideStickAtRest, adaptiveCapture = on)
+                        if (it.kind == InputElementKind.STICK && it.stickShape == InputStickShape.STICK) it.copy(floating = on, hideWhenIdle = it.hideStickAtRest, adaptiveCapture = on)
                         else it
                     }
                     layout.copy(elements = updateSticks(layout.elements), rotated = updateSticks(layout.rotated))
@@ -331,11 +331,18 @@ object InputLibraries {
     })
 
     private fun encodeElements(list: List<InputSurfaceElement>) = JSONArray().also { elements ->
-        for (e in list) elements.put(JSONObject().put("id", e.id).put("kind", e.kind.name)
-            .put("control", e.control.id).put("name", e.name).put("x", e.x.toDouble()).put("y", e.y.toDouble())
-            .put("width", e.width.toDouble()).put("height", e.height.toDouble()).put("floating", e.floating).put("hideWhenIdle", e.hideWhenIdle).put("mouseGestures", e.mouseGestures).put("toggle", e.toggle).put("icon", e.icon).put("image", e.image)
-            .put("elementOpacity", e.opacity.toDouble()).put("buttonShape", e.buttonShape.name).put("buttonStyle", e.buttonStyle.name).put("showLabel", e.showLabel).put("alwaysShown", e.alwaysShown)
-            .put("adaptiveCapture", e.adaptiveCapture).put("stickShape", e.stickShape.name).put("dpadWays", e.dpadWays.name).put("dpadStyle", e.dpadStyle.name))
+        for (e in list) {
+            val o = JSONObject().put("id", e.id).put("kind", e.kind.name)
+                .put("control", e.control.id).put("name", e.name).put("x", e.x.toDouble()).put("y", e.y.toDouble())
+                .put("width", e.width.toDouble()).put("height", e.height.toDouble()).put("floating", e.floating).put("hideWhenIdle", e.hideWhenIdle).put("mouseGestures", e.mouseGestures).put("toggle", e.toggle).put("icon", e.icon).put("image", e.image)
+                .put("elementOpacity", e.opacity.toDouble()).put("buttonShape", e.buttonShape.name).put("showLabel", e.showLabel).put("alwaysShown", e.alwaysShown)
+            if (e.adaptiveCapture != null) o.put("adaptiveCapture", e.adaptiveCapture)
+            if (e.buttonStyle != InputButtonStyle.SOLID) o.put("buttonStyle", e.buttonStyle.name)
+            if (e.stickShape != InputStickShape.STICK) o.put("stickShape", e.stickShape.name)
+            if (e.dpadWays != InputDpadWays.EIGHT) o.put("dpadWays", e.dpadWays.name)
+            if (e.dpadStyle != InputDpadStyle.CROSS) o.put("dpadStyle", e.dpadStyle.name)
+            elements.put(o)
+        }
     }
 
     private fun decodeElements(array: JSONArray) = array.objects(64).map { e ->
@@ -403,12 +410,6 @@ object InputLibraries {
                 stored.none { it.id.startsWith("legacy:") || it.id == KIT_DPAD || it.id == KEYBOARD }
             if (followsGamepad) generated += id
             SavedInputLayout(id, layout.getString("name"), if (restore) stored.map { it.bounded() } else stored, InputLayoutTemplate.valueOf(layout.getString("template")),
-                    runCatching { InputStickShape.valueOf(e.optString("stickShape", InputStickShape.STICK.name)) }.getOrDefault(InputStickShape.STICK),
-                    runCatching { InputDpadWays.valueOf(e.optString("dpadWays", InputDpadWays.EIGHT.name)) }.getOrDefault(InputDpadWays.EIGHT),
-                    runCatching { InputDpadStyle.valueOf(e.optString("dpadStyle", InputDpadStyle.CROSS.name)) }.getOrDefault(InputDpadStyle.CROSS))
-            }
-            SavedInputLayout(layout.getString("id"), layout.getString("name"), elements, InputLayoutTemplate.valueOf(layout.getString("template")),
->>>>>>> 1b87bc74b (feat(input): outline fill option for on-screen buttons and triggers)
                 InputSurfaceStyle(if (!layout.has("tint")) ControllerPrefs.STEAM_BLUE else if (layout.isNull("tint")) null else layout.getInt("tint"), layout.optInt("opacity", 100),
                     layout.optJSONArray("hidden")?.let { hidden -> (0 until hidden.length()).map { InputCommand.valueOf(hidden.getString(it)) }.toSet() }.orEmpty()),
                 InputLayoutScreen.valueOf(layout.optString("screen", InputLayoutScreen.BOTH.name)), layout.optDouble("aspect", 0.0).toFloat(), origin,
