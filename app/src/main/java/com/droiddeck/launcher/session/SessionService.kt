@@ -597,6 +597,18 @@ class SessionService : Service() {
                 Log.w(TAG, "venus: off for this session - the phone's driver reports Vulkan $it and gamescope needs 1.2 or newer; the session uses the PanVK pair or the bridge")
             }
         }
+        val detailed = SessionPrefs.logsEnabled(this) &&
+            SessionPrefs.sessionLogLevel(this) == SessionPrefs.LOG_LEVEL_DETAILED
+        var prepMark = SystemClock.elapsedRealtime()
+        var capturing = false
+        val pendingPrep = ArrayList<String>()
+        fun prep(step: String) {
+            if (!detailed) return
+            val now = SystemClock.elapsedRealtime()
+            val line = "prep: $step ${now - prepMark}ms"
+            prepMark = now
+            if (capturing) Log.i(TAG, line) else pendingPrep.add(line)
+        }
         SessionTerminal.clear()
         com.droiddeck.launcher.gpu.TpUbwcHint.forThisDevice(this)
         try {
@@ -606,11 +618,13 @@ class SessionService : Service() {
             stopSession(-1, gen)
             return
         }
+        prep("terminal and accounts")
 
         val root = LinuxRuntime.rootDir(this)
         val sessionRoot = LinuxRuntime.sessionRoot(this).apply { mkdirs() }
         val runtimeDir = File(filesDir, ".wayland-rt").apply { mkdirs() }
         killStragglers()
+        prep("stray processes")
         val stillStarting = { gen == sessionGen && SessionState.running }
         val prootPack = LinuxRuntime.patchedProot(this) || AddonPack.PROOT.await(this, stillStarting)
         val directAudioPack = AddonPack.DIRECTAUDIO.await(this, stillStarting)
@@ -669,16 +683,19 @@ class SessionService : Service() {
             Log.i(TAG, "session stopped while its files were staging")
             return
         }
+        prep("runtime files")
         SessionArtifacts.awaitCollections()
         if (!stillStarting()) {
             Log.i(TAG, "session stopped while earlier session logs were being collected")
             return
         }
         SessionArtifacts.finishAbandoned(this, beforeGuestStart = true)
+        prep("earlier reports")
         VacDiagnostics.arm(this)
         com.droiddeck.launcher.agent.AgentGuest.reset(this, gameFocusListener)
         com.droiddeck.launcher.stores.gog.GogComet.begin()
         com.droiddeck.launcher.stores.StoreLaunchRequests.start(this)
+        prep("store hooks")
         com.droiddeck.launcher.discord.DiscordPresence.start(this)
 
         val sessionDir = openSessionFolder()
@@ -700,8 +717,14 @@ class SessionService : Service() {
         runCatching { sessionLog.appendText(prootLine + "\n") }
             .onFailure { Log.w(TAG, "could not write the proot line to ${sessionLog.path}", it) }
 
+        capturing = true
+        pendingPrep.forEach { Log.i(TAG, it) }
+        pendingPrep.clear()
+        prep("report and log capture")
+
         Log.i(TAG, SessionEvents.step("gpu-clock-pin") { GpuClockPin.start(this) })
         Log.i(TAG, SessionEvents.step("thread-hints") { GameThreadHints.start(this) })
+        prep("clock and thread hints")
         runCatching { com.droiddeck.launcher.power.PowerManager.onSessionStart(this) }.onFailure { Log.w(TAG, "power", it) }
 
         val size = SessionState.outputSize
@@ -729,8 +752,10 @@ class SessionService : Service() {
         }
         if (steamHere) guest.add("DD_EPIC_APP_ID=" + com.droiddeck.launcher.stores.epic.EpicClient.shortcutAppId)
         val fastPathAt = guest.size
+        prep("client environment")
 
         val pulse = SessionEvents.step("audio") { startAudio(guest, sessionDir, directAudioPack) }
+        prep("audio")
         SessionEvents.step("vk-bridge") { startVkBridge(guest, sessionDir) }
         val tegraSteam = SessionState.mode == MODE_STEAM && SessionPrefs.steamClientArch(this) == "arm64"
         val tegraVirglEnabled = android.provider.Settings.Global.getInt(contentResolver, "droiddeck_tegra_virgl", 0) == 1
@@ -782,14 +807,12 @@ class SessionService : Service() {
             guest.add("DXVK_HDR=1")
             Log.i(TAG, "hdr: gamescope --hdr-enabled, DXVK_HDR=1")
         }
-        guest.add("DROIDDECK_WSI_BYPASS_CHECK_MS=100")
-        guest.add("WINE_OFFSCREEN_CHECK_MS=100")
         guest.add("DD_REFRESH=" + Math.round(SessionState.refreshHz))
         guest.add("DD_DEVICE_NAME=" + android.os.Build.MODEL)
         com.droiddeck.launcher.gpu.SocNames.plainName().takeIf { it.isNotEmpty() }?.let { guest.add("DD_SOC_NAME=$it") }
         guest.add("DD_LOG=" + sessionLog.path)
+        if (detailed) guest.add("DD_LOG_LEVEL=detailed")
         guest.add("DD_DEBUG_DIR=" + sessionDir.path)
-        if (EnhancedDiagnostics.isActive(this, sessionDir)) guest.add("DROIDDECK_ENHANCED_DIAGNOSTICS=1")
 
         val fakeInputDir = File(sessionRoot, "dev/input").apply { mkdirs() }
         val controllersOn = !File(Environment.getExternalStorageDirectory(), NO_PAD_SWITCH).exists()
@@ -806,6 +829,7 @@ class SessionService : Service() {
             }
             SessionEvents.step("controller-sync") { SessionState.padBridge?.syncConnectedControllers() }
         }
+        prep("controllers")
         val noSteamGame = noSteamGame()
         if (noSteamGame) guest.add("DD_PIN_CORES=0")
         if ((steamHere || SessionState.program == NoSteamLaunch.EPIC) && com.droiddeck.launcher.stores.epic.EpicClient.read(this).installed) {
@@ -814,6 +838,7 @@ class SessionService : Service() {
             runCatching { SessionEvents.step("epic-install-dir") { com.droiddeck.launcher.stores.epic.EpicClient.prepareInstallDir(this) } }
                 .onFailure { Log.w(TAG, "Epic install directory setup failed", it) }
         }
+        prep("epic library")
         if (steamHere || noSteamGame) {
             val listing = if (steamHere) SessionEvents.step("added-games-listing") { com.droiddeck.launcher.frontend.AddedGamesPublisher.sessionListing(this) } else {
                 val added = SessionEvents.step("added-games-scan") { com.droiddeck.launcher.frontend.AddedGames.scan(this) }
@@ -827,6 +852,7 @@ class SessionService : Service() {
             if (OfflineMode.active(this)) guest.add("DD_STEAM_OFFLINE=1")
             if (com.droiddeck.launcher.gpu.Lossless.owned(this)) guest.add("DD_LOSSLESS_OWNED=1")
         }
+        prep("added games")
         guest.add("DD_LAUNCH_DIR=" + sessionRoot.path)
         // this session's worker number: the shared field may be a newer session's by the time it is used
         var ownWorkers = 0
@@ -932,6 +958,7 @@ class SessionService : Service() {
         synchronized(stopLock) {
             if (gen == sessionGen && SessionState.running) com.droiddeck.launcher.runtime.NativeGuest.sessionMode = nativeUserland
         }
+        prep("binds")
         val fastPathKey = if (fastPath) {
             val prootBinds = LinuxRuntime.binds(
                 this, sessionRoot, runtimeDir, sharedStorage, binds,
@@ -1040,6 +1067,7 @@ class SessionService : Service() {
             abandonStart(gen, sessionDir, started)
             return
         }
+        prep("components")
         // the guest's audio, and a thawed game's ring handed over by ddsnap, connect to the relay as they start
         components.firstNotNullOfOrNull { it as? DirectAudioRelayComponent }?.let { relay ->
             if (!SessionEvents.step("audio-relay") { relay.awaitListening(RELAY_LISTEN_TIMEOUT_MS) }) {
@@ -1083,6 +1111,7 @@ class SessionService : Service() {
             } else stopSession(if (saved) 0 else code, gen)
         }, null, sessionLog.takeIf { "PROOT_PROFILE=1" in hostEnv.asArray() }) }
         Log.i(TAG, "session pid $pid, log ${sessionLog.path}")
+        prep("proot spawn")
         if (gen != sessionGen || !SessionState.running) {
             Log.i(TAG, "session stopped while its guest was starting; taking it down")
             if (gen == sessionGen) {
@@ -1242,7 +1271,8 @@ class SessionService : Service() {
         if (EnhancedDiagnostics.isActive(this, sessionDir)) SessionEvents.record("diagnostics.enhanced", mapOf("schema" to 1))
         DeviceReport.write(this, File(sessionDir, "device.txt"), SessionState.mode)
         NetworkReport.write(this, File(sessionDir, "network.txt"))
-        SessionLogCapture.start(File(sessionDir, "app.log"), SessionPaths.startedAt(sessionDir))
+        SessionLogCapture.start(File(sessionDir, "app.log"), SessionPaths.startedAt(sessionDir),
+            SessionPrefs.sessionLogLevel(this) == SessionPrefs.LOG_LEVEL_DETAILED)
         MemoryLog.start()
         return sessionDir
     }
