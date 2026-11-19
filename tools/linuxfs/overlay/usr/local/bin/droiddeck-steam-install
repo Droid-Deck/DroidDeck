@@ -341,6 +341,7 @@ fetch_manifest() {
     "$(awk -F'"' '/^\t"/ && NF >= 3 && $4 == "" { printf "%s ", $2 }' "$work/manifest")" >&2
   return 1
 }
+<<<<<<< HEAD
 if [ -n "$sync" ]; then
   matched=""
   unchecked=()
@@ -363,6 +364,34 @@ if [ -n "$sync" ]; then
   fi
 elif ! fetch_manifest; then
   if [ -n "$pinned" ] || [ "$steam_channel" = "$stable_channel" ]; then
+=======
+
+# The CDN that answers the manifest first is not the fastest one, so measure the
+# opening of the largest component and take the source that actually moves bytes.
+rank_cdns() {
+  local probe_file fastest="" fastest_speed=0 candidate speed
+
+  probe_file=$(sort -k4 -rn "$work/parts" | head -1 | awk '{ print $2 }')
+  for candidate in $cdn_list; do
+    speed=$(curl -fsSL --connect-timeout 8 --max-time 8 -r 0-2097151 -o /dev/null \
+      -w '%{speed_download}' "$candidate/$probe_file" 2>/dev/null) || speed=0
+    speed=${speed%%.*}
+    case $speed in ''|*[!0-9]*) speed=0 ;; esac
+    if [ "$speed" -gt "$fastest_speed" ]; then
+      fastest_speed=$speed
+      fastest=$candidate
+    fi
+  done
+  [ -n "$fastest" ] || fastest=$cdn
+  echo "steam client source: ${fastest#https://} ($((fastest_speed / 1024)) KB/s)"
+  cdn_order=("$fastest")
+  for candidate in $cdn_list; do
+    [ "$candidate" = "$fastest" ] || cdn_order+=("$candidate")
+  done
+}
+if ! fetch_manifest; then
+  if [ -n "$sync" ] || [ -n "$pinned" ] || [ "$steam_channel" = "$stable_channel" ]; then
+>>>>>>> 2365c06aa (fix(steam): finish the CDN ranking the install measures, and keep the test fixtures intact)
     exit 1
   fi
   echo "== STEP $(date -u +%H:%M:%S) falling back to Valve's $stable_channel Steam client: $manifest has no arm64 client"
@@ -436,6 +465,7 @@ if [ -n "$sync" ]; then
   mkdir -p "$steam_root/package"
   echo "$version" > "$syncing"
 fi
+rank_cdns
 if [ -z "$applied" ]; then
 total=$(grep -c . "$work/parts" 2>/dev/null || echo 0)
 total_bytes=$(awk '{ n += $4 } END { print n + 0 }' "$work/parts")
@@ -474,7 +504,7 @@ done < "$work/parts"
 # The client fetches its own first-run update; it should use the source that moved bytes.
 echo "${cdn_order[0]#https://}/" > "$steam_root/package/droiddeck-cdn"
 # Steam verifies the archives in package/ by name and size before it unpacks them, so
-# leaving them there saves the client a first run that fetches the whole set again.
+# leaving the split packages there saves the client a first run that fetches them again.
 awk -F'"' '
   /^\t"/ && NF >= 3 && $4 == "" { block = $2 }
   $2 == "file" { file[block] = $4 }
@@ -487,8 +517,6 @@ awk -F'"' '
       if (vz[b] != "") {
         n = split(vz[b], part, "_")
         print b, vz[b], vzsha[b], part[n]
-      } else {
-        print b, file[b], sha[b], size[b]
       }
     }
   }
@@ -505,7 +533,10 @@ while read -r block name sum bytes; do
   echo "== STEP $(date -u +%H:%M:%S) downloading Steam: $block ($j/$packages)"
   fetched=""
   for host in "${cdn_order[@]}"; do
-    fetch_part "$host" "$name" "$sum" && { fetched=$host; break; }
+    if fetch "$host/$name" "$parts/$name" "$bytes" "$sum" "$block"; then
+      fetched=$host
+      break
+    fi
   done
   [ -n "$fetched" ] || { echo "droiddeck-steam-install: $name failed on every CDN" >&2; exit 1; }
   mv -f "$parts/$name" "$target"
