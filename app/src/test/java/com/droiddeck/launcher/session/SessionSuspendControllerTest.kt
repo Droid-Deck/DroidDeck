@@ -1080,6 +1080,7 @@ class SessionSuspendControllerTest {
         val helpers = mutableListOf<Int>()
         val signals = mutableListOf<SentSignal>()
         val held = mutableListOf<String?>()
+        val shared = mutableListOf<String?>()
         var rootPid = ROOT
         var now = 0L
         var audioSuspends = 0
@@ -1152,7 +1153,10 @@ class SessionSuspendControllerTest {
         private fun signal(pid: Int, signal: Int) {
             signals += SentSignal(pid, signal)
             helperStep()
-            val request = if (signal == URG) File(control.parentFile, "${control.name}.hold").takeIf { it.isFile }?.readText() else null
+            val sharedRequest = File(control.parentFile, "${control.name}.hold").takeIf { it.isFile }?.readText()
+            val ownRequest = File(control.parentFile, "${control.name}.hold.$pid").takeIf { it.isFile }?.readText()
+            val request = if (signal == URG) ownRequest ?: sharedRequest else null
+            if (signal == URG) shared += sharedRequest
             if (signal == URG) held += request
             val group = groups.first { it.pid == pid }
             if (signal == STOP) {
