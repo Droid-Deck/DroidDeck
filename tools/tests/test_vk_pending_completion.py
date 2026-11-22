@@ -93,6 +93,7 @@ struct vkp_image {
 };
 static void image_unregister(struct vkp_image *img) { (void)img; }
 static void blendp_forget_image(uintptr_t image) { (void)image; ++forgotten; }
+static const struct vkp_image *g_client_stalled;
 /* PRODUCTION_FUNCTIONS */
 static struct vkp_image *image(void) {
     struct vkp_image *p = calloc(1, sizeof(*p)); assert(p);
