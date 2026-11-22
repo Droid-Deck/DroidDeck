@@ -26,6 +26,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.droiddeck.launcher.frontend.Library
 import com.droiddeck.launcher.session.GpuClockPin
 import com.droiddeck.launcher.session.SessionPrefs
 
@@ -77,6 +78,7 @@ fun PerformancePage(
     onDismiss: () -> Unit,
     embedded: Boolean = false,
     memory: @Composable () -> Unit = {},
+    games: List<Library.SteamGame> = emptyList(),
 ) {
     val host = rememberMenuHost()
     val colors = MaterialTheme.colorScheme
@@ -138,6 +140,7 @@ fun PerformancePage(
             )
         }
         memory()
+        ShaderPrecompGroup(host, games)
         if (embedded) SettingsGroup(stringResource(R.string.setup_performance_advanced)) {
             ActionRow(
                 stringResource(R.string.setup_performance_compatibility), stringResource(R.string.setup_performance_compatibility_hint),
