@@ -89,11 +89,10 @@ struct vkp_image {
     int source_fd;
     uint8_t *recovery_pixels;
     struct vkp_image *next;
-    int client_fd, has_client_fd;
+    int client_fd, has_client_fd, client_stalled;
 };
 static void image_unregister(struct vkp_image *img) { (void)img; }
 static void blendp_forget_image(uintptr_t image) { (void)image; ++forgotten; }
-static const struct vkp_image *g_client_stalled;
 /* PRODUCTION_FUNCTIONS */
 static struct vkp_image *image(void) {
     struct vkp_image *p = calloc(1, sizeof(*p)); assert(p);
