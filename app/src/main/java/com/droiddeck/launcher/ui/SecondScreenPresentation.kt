@@ -301,6 +301,7 @@ class SecondScreenPresentation(
 
     private fun light(state: BottomScreenLight) {
         screen = state
+        BottomScreenLight.current.value = state
         val level = when (state) {
             BottomScreenLight.ON -> BottomBrightness.level(context) ?: state.brightness
             BottomScreenLight.OFF -> state.brightness
@@ -391,7 +392,7 @@ class SecondScreenPresentation(
                 attachKeyboard()
             }
             SecondScreenMode.IN_GAME_STATS, SecondScreenMode.DOWNLOADS, SecondScreenMode.SCREENSHOTS,
-            SecondScreenMode.CHAT_VOICE, SecondScreenMode.GUIDES, SecondScreenMode.MIRROR,
+            SecondScreenMode.CHAT_VOICE, SecondScreenMode.GUIDES, SecondScreenMode.MIRROR, SecondScreenMode.COMPANION,
             SecondScreenMode.STEAM_QAM, SecondScreenMode.ART -> renderPanel(mode)
             SecondScreenMode.DESKTOP -> {
                 root.addView(BottomDesktopPanel(context, onClose, onMenu,
@@ -446,7 +447,7 @@ class SecondScreenPresentation(
             }) + extras)
             SecondScreenMode.IN_GAME_STATS, SecondScreenMode.DOWNLOADS, SecondScreenMode.SCREENSHOTS,
             SecondScreenMode.CHAT_VOICE, SecondScreenMode.CUSTOM_CONTROLS, SecondScreenMode.GUIDES,
-            SecondScreenMode.ART -> model(extras)
+            SecondScreenMode.COMPANION, SecondScreenMode.ART -> model(extras)
             SecondScreenMode.TERMINAL -> model(listOf(BarExtra(context.getString(R.string.drawer_keyboard), icon = R.drawable.ic_bottom_keyboard,
                 tag = "bottom-keyboard") { terminalPanel?.showKeyboard() }) + extras)
             else -> null
@@ -529,7 +530,12 @@ private fun PresentationWindows(content: @androidx.compose.runtime.Composable ()
 
 internal enum class BottomScreenLight(val brightness: Float) {
     ON(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE),
-    OFF(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_OFF),
+    OFF(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_OFF);
+
+    companion object {
+        /** The bottom screen's light, so panels can drop live connections while it is off. */
+        val current = androidx.compose.runtime.mutableStateOf(ON)
+    }
 }
 
 /** Modes drawn with the bottom bar, which the pull tab can bring back. */
