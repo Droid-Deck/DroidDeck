@@ -173,6 +173,38 @@ static void *gone_forker(void *unused) {
   return NULL;  // the thread ends: its child goes to the main thread
 }
 
+// nothreadnested: a signal's handler waits, with no __WNOTHREAD, while it interrupts the main
+// thread's __WNOTHREAD wait; that wait still takes only the main thread's children afterwards
+static void nested_wait(int sig) {
+  (void)sig;
+  int status = 0;
+  int saved = errno;
+  waitpid(4194303, &status, WNOHANG);  // no such child: takes nothing
+  errno = saved;
+}
+
+// twowaits: one thread's wait has reaped the forked child (held there by the hook's test gate) when
+// another thread's wait takes the program's exit; the child is reported once
+static int two_in[2], two_out[2];
+
+static void *first_waiter(void *unused) {
+  (void)unused;
+  char gate[48];
+  snprintf(gate, sizeof(gate), "%d %d %d", two_in[0], two_out[1], (int)syscall(SYS_gettid));
+  setenv("DDH_TEST_WAIT_GATE", gate, 1);
+  int status = 0;
+  pid_t r = waitpid(-1, &status, 0);
+  printf("first\t%d\n", (int)r);
+  return NULL;
+}
+
+static void *releaser(void *unused) {
+  (void)unused;
+  usleep(300000);  // the other wait is under way by now
+  if (write(two_in[1], "1", 1) != 1) _exit(122);
+  return NULL;
+}
+
 static void *bystander(void *unused) {
   (void)unused;
   int status = 0;
@@ -243,6 +275,33 @@ int main(int argc, char **argv) {
     pid_t r = waitpid(nothread_child, &status, __WNOTHREAD);
     printf("own\t%d\n", r == nothread_child);
     if (WIFEXITED(status)) printf("exit\t%d\n", WEXITSTATUS(status));
+    return 0;
+  }
+  if (strcmp(argv[1], "nothreadnested") == 0) {
+    // the main thread's own program runs on; the other thread's has exited by the time it waits
+    pid_t own = fork();
+    if (own == 0) {
+      execl("/bin/target", "target", "sleep", (char *)NULL);
+      _exit(127);
+    }
+    nothread_arg = argv[2];
+    pthread_t forker;
+    pthread_create(&forker, NULL, nothread_forker, NULL);
+    nothread_await(1);
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = nested_wait;  // no SA_RESTART: the wait ends with EINTR after one more look
+    sigaction(SIGALRM, &sa, NULL);
+    alarm(1);
+    int status = 0;
+    errno = 0;
+    pid_t r = waitpid(-1, &status, __WNOTHREAD);
+    printf("outer\t%d\n", (int)r);
+    printf("eintr\t%d\n", r == -1 && errno == EINTR);
+    kill(own, SIGKILL);
+    printf("ownend\t%d\n", waitpid(own, &status, 0) == own && WIFSIGNALED(status));
+    nothread_go(2);
+    pthread_join(forker, NULL);
     return 0;
   }
   if (strcmp(argv[1], "nothread") == 0 || strcmp(argv[1], "nothreadwrap") == 0) {
@@ -328,6 +387,33 @@ int main(int argc, char **argv) {
     printf("again\t%d\n", (int)waitpid(-1, &status, WNOHANG));
     return 0;
   }
+  if (strcmp(argv[1], "twowaits") == 0) {
+    if (pipe(two_in) != 0 || pipe(two_out) != 0) return 1;
+    pthread_t first, release;
+    pthread_create(&first, NULL, first_waiter, NULL);
+    char c;
+    if (read(two_out[0], &c, 1) != 1) return 1;  // the first wait has reaped the forked child
+    kill(pid, SIGTERM);  // the program's: it ends, and its exit is ready
+    usleep(1000000);
+    pthread_create(&release, NULL, releaser, NULL);
+    pid_t r = -1;
+    for (int i = 0; i < 300 && (r = waitpid(-1, &status, WNOHANG)) == 0; i++) usleep(10000);
+    printf("second\t%d\n", (int)r);
+    printf("signal\t%d\n", r == pid && WIFSIGNALED(status) ? WTERMSIG(status) : -1);
+    pthread_join(release, NULL);
+    pthread_join(first, NULL);
+    printf("child\t%d\n", (int)pid);
+    return 0;
+  }
+  if (strcmp(argv[1], "stopclaim") == 0) {
+    // stopped while its handoff is with the app (the fake spawner holds its reply), then continued: by
+    // tgkill(), as a group's stop reaches it, where kill() would hold the signal for the program
+    usleep(300000);
+    syscall(SYS_tgkill, pid, pid, SIGSTOP);
+    printf("stopped\t%d\n", waitpid(pid, &status, WUNTRACED) == pid && WIFSTOPPED(status));
+    usleep(1500000);  // the reply has come meanwhile
+    syscall(SYS_tgkill, pid, pid, SIGCONT);
+  }
   if (strcmp(argv[1], "badopts") == 0) {
     usleep(1500000);  // the program has exited by now
     // refused (WNOWAIT is waitid()'s) or selecting no forked child (__WCLONE alone): the exit stays
@@ -335,6 +421,8 @@ int main(int argc, char **argv) {
     printf("nowait\t%d\n", (int)wait4(-1, &status, WNOHANG | WNOWAIT, NULL) == -1 && errno == EINVAL);
     printf("clone\t%d\n", (int)waitpid(pid, &status, WNOHANG | __WCLONE) != pid);
     printf("cloneall\t%d\n", (int)waitpid(-1, &status, WNOHANG | __WCLONE) != pid);
+    errno = 0;
+    printf("intmin\t%d\n", (int)waitpid(-2147483647 - 1, &status, WNOHANG) == -1 && errno == ESRCH);
   }
   int group = strcmp(argv[1], "group") == 0;
   if (group) {
@@ -411,7 +499,9 @@ int main(void) {
   printf("moved\t%d\n", (int)getppid());
   dup2(file, 901);  // the spare too: no pidfd left, /proc answers
   printf("again\t%d\n", (int)getppid());
-  syscall(SYS_close_range, 3, ~0U, 0);
+  long closed = syscall(SYS_close_range, 3, ~0U, 0);
+  printf("closerange\t%ld\n", closed);
+  printf("fileclosed\t%d\n", fcntl(file, F_GETFD) == -1);
   printf("closed\t%d\n", (int)getppid());
   return 0;
 }
@@ -483,8 +573,9 @@ int main(int argc, char **argv) {
 class FakeSpawner(threading.Thread):
     """Stands in for the app's spawn socket: runs the program and reports its exit into the table."""
 
-    def __init__(self, name, prefix, root, reports=True):
+    def __init__(self, name, prefix, root, reports=True, delay=0):
         super().__init__(daemon=True)
+        self.delay = delay  # seconds before the reply: the forked child waits with its entry claimed
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.bind("\0" + name)
         self.sock.listen(4)
@@ -519,6 +610,8 @@ class FakeSpawner(threading.Thread):
             self.requests.append(request)
             table = fds[request["table"]]
             program = str(self.root) + request["file"]
+            if self.delay:
+                threading.Event().wait(self.delay)
             # As a worker does: a process whose pid goes back first, which runs the program only
             # once the hook takes it on with "go"
             gate_r, gate_w = os.pipe()
@@ -607,9 +700,10 @@ class NativeHookHandoffTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def run_parent(self, *argv, handoff="target", hook=True, reports=True, pressure=None, as_shell=False, terminal=False):
+    def run_parent(self, *argv, handoff="target", hook=True, reports=True, pressure=None, as_shell=False, terminal=False,
+                   delay=0):
         name = "dd-handoff-test-%d-%s-%s-%d" % (os.getpid(), self.id().rsplit(".", 1)[-1], handoff, hook)
-        spawner = FakeSpawner(name, self.prefix or [], self.root, reports)
+        spawner = FakeSpawner(name, self.prefix or [], self.root, reports, delay)
         spawner.start()
         self.addCleanup(spawner.sock.close)
         hook_env = {"DDNATV_ROOT": str(self.root), "DD_SPAWN": name, "DD_HANDOFF": handoff}
@@ -660,8 +754,10 @@ class NativeHookHandoffTest(unittest.TestCase):
                 os.setsid()
                 fcntl.ioctl(fd, termios.TIOCSCTTY, 0)
         given = {"input": ""} if stdin == subprocess.PIPE else {"stdin": stdin}
+        # Without a terminal of its own, a session of its own: run from a terminal's foreground job, the
+        # fixture would otherwise be that job too, which keeps its children local near the limit.
         out = subprocess.run(cmd + [parent, *argv], env=env, stdout=subprocess.PIPE, stderr=stderr, preexec_fn=ctty,
-                             pass_fds=passed, text=True, timeout=120, **given)
+                             start_new_session=not terminal, pass_fds=passed, text=True, timeout=120, **given)
         result = dict(line.split("\t", 1) for line in out.stdout.splitlines() if "\t" in line)
         return result, spawner.requests, out
 
@@ -835,12 +931,37 @@ class NativeHookHandoffTest(unittest.TestCase):
         self.assertEqual("1", result.get("own"), out.stdout)
         self.assertEqual("7", result.get("exit"), out.stdout)
 
+    def test_two_waits_report_a_handed_off_child_once(self):
+        result, requests, out = self.run_parent("twowaits", "sleep")
+        self.assertEqual(1, len(requests), out.stderr)
+        child = result.get("child")
+        self.assertEqual(child, result.get("second"), out.stdout)
+        self.assertEqual(str(signal.SIGTERM.value), result.get("signal"), out.stdout)
+        self.assertEqual("-1", result.get("first"), out.stdout)
+
+    def test_a_stop_while_the_handoff_is_claimed_keeps_the_claim(self):
+        result, requests, out = self.run_parent("stopclaim", "6", delay=1.0)
+        self.assertEqual(1, len(requests), out.stderr)
+        self.assertEqual("1", result.get("stopped"), out.stdout)
+        self.assertEqual("1", result.get("same"), out.stdout)
+        self.assertEqual("6", result.get("exit"), out.stdout)
+
+    def test_a_wnothread_wait_a_handler_interrupts_keeps_to_its_thread(self):
+        result, requests, out = self.run_parent("nothreadnested", "7")
+        self.assertEqual(2, len(requests), out.stderr)
+        self.assertEqual("1", result.get("eintr"), out.stdout)
+        self.assertEqual("1", result.get("ownend"), out.stdout)
+        # the other thread's child is still its own
+        self.assertEqual("1", result.get("own"), out.stdout)
+        self.assertEqual("7", result.get("exit"), out.stdout)
+
     def test_a_wait_with_options_wait4_refuses_or_clone_only_leaves_the_exit(self):
         result, requests, out = self.run_parent("badopts", "5")
         self.assertEqual(1, len(requests), out.stderr)
         self.assertEqual("1", result.get("nowait"), out.stdout)
         self.assertEqual("1", result.get("clone"), out.stdout)
         self.assertEqual("1", result.get("cloneall"), out.stdout)
+        self.assertEqual("1", result.get("intmin"), out.stdout)
         self.assertEqual("1", result.get("same"), out.stdout)
         self.assertEqual("5", result.get("exit"), out.stdout)
 
@@ -1014,6 +1135,9 @@ class NativeHookHandoffTest(unittest.TestCase):
         self.assertEqual("1", result.get("pidfd"), out.stdout + out.stderr)
         self.assertEqual("1", result.get("nonew"), out.stdout)
         self.assertEqual("1", result.get("taken"), out.stdout)
+        # an ordinary fd in the range closed: the parent is still known after a real close_range()
+        self.assertEqual("0", result.get("closerange"), out.stdout)
+        self.assertEqual("1", result.get("fileclosed"), out.stdout)
         for step in ("moved", "again", "closed"):
             self.assertEqual(str(parent), result.get(step), out.stdout)
 
