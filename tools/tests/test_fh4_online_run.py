@@ -254,6 +254,32 @@ class NoEndpointTest(unittest.TestCase):
         # A bare domain would be just as much of a hardcoded endpoint.
         self.assertIsNone(re.search(r"\b[a-z0-9-]+\.(com|net|org|io)\b", body))
 
+    def test_no_tool_in_the_xbox_directory_names_an_endpoint(self):
+        """Every script in this workstream, prose included, not only the run script.
+
+        A diagnostic that carried a name to look for was added once, which is how a
+        literal can slip in while the run script stays clean: the guard has to cover
+        its neighbours, and they take names as arguments instead.
+
+        Scoped to the online scripts. Other tools in this directory legitimately
+        name their own download host, and that is not what this is about: the rule
+        is that nothing here may name a game service the title is supposed to find
+        for itself.
+        """
+        problems = []
+        paths = sorted((ROOT / "tools/xbox").glob("fh4-*.py"))
+        paths += sorted((ROOT / "tools/xbox").glob("inspect-*.py"))
+        self.assertTrue(paths, "no online scripts found to check")
+        for path in paths:
+            text = path.read_text(encoding="utf-8", errors="replace")
+            for scheme in ("http://", "https://", "wss://"):
+                if scheme in text:
+                    problems.append("%s carries %s" % (path.name, scheme))
+            for domain in re.finditer(r"\b[a-z0-9-]+\.(com|net|org|io|gg)\b", text):
+                problems.append("%s carries the domain %s"
+                                % (path.name, domain.group(0)))
+        self.assertEqual(problems, [], "\n".join(problems))
+
     def test_the_ocr_helper_is_beside_the_script(self):
         self.assertTrue(OCR.exists())
         text = OCR.read_text(encoding="utf-8")
