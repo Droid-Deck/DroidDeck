@@ -5,23 +5,21 @@ diff --git a/src/wlserver.hpp b/src/wlserver.hpp
  	double flFollowDY = 0.0;
  	double flSentDX = 0.0;
  	double flSentDY = 0.0;
-+	uint64_t ulTouchWarps = 0;
++	uint64_t ulTouchDownWarps = 0;
  	
  	bool button_held[ WLSERVER_BUTTON_COUNT ];
  	std::set <uint32_t> touch_down_ids;
 diff --git a/src/wlserver.cpp b/src/wlserver.cpp
 --- a/src/wlserver.cpp
 +++ b/src/wlserver.cpp
-@@ -3141,6 +3141,9 @@
- 		wlserver.bFollowClientPointer = false;
- 	}
+@@ -3429,6 +3429,7 @@
+ 			if ( eMode != gamescope::TouchClickModes::Trackpad )
+ 			{
+ 				wlserver_mousewarp( tx, ty, time, false, true );
++				wlserver.ulTouchDownWarps++;
+ 			}
  
-+	if ( bFromTouch )
-+		wlserver.ulTouchWarps++;
-+
- 	const double flStepX = x - wlserver.mouse_surface_cursorx;
- 	const double flStepY = y - wlserver.mouse_surface_cursory;
- 	if ( !bSynthetic && !bFromTouch && ( flStepX != 0.0 || flStepY != 0.0 ) && std::abs( flStepX ) < 256.0 && std::abs( flStepY ) < 256.0 )
+ 			uint32_t button = TouchClickModeToLinuxButton( eMode );
 diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
 --- a/src/steamcompmgr.cpp
 +++ b/src/steamcompmgr.cpp
@@ -29,7 +27,7 @@ diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
  	static bool s_bHinted = false;
  	static const steamcompmgr_win_t *s_pWindow = nullptr;
  	static const struct wlr_pointer_constraint_v1 *s_pConstraint = nullptr;
-+	static uint64_t s_ulTouchWarps = 0;
++	static uint64_t s_ulTouchDownWarps = 0;
  
  	wlserver_lock();
  	const double flX = wlserver.mouse_surface_cursorx;
@@ -37,11 +35,11 @@ diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
  	const struct wlr_pointer_constraint_v1 *pConstraint = wlserver.GetCursorConstraint();
  	wlserver.flSentDX = 0.0;
  	wlserver.flSentDY = 0.0;
-+	const uint64_t ulTouchWarps = wlserver.ulTouchWarps;
++	const uint64_t ulTouchDownWarps = wlserver.ulTouchDownWarps;
  	wlserver_unlock();
  
-+	const bool bTouchWarped = ulTouchWarps != s_ulTouchWarps;
-+	s_ulTouchWarps = ulTouchWarps;
++	const bool bTouchDown = ulTouchDownWarps != s_ulTouchDownWarps;
++	s_ulTouchDownWarps = ulTouchDownWarps;
 +
  	if ( !bConstrained || !pFocus->cursor )
  	{
@@ -57,7 +55,7 @@ diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
 +		s_Hold.bHeld = bHinted;
 +		s_bPointerHeld = bHinted;
 +	}
-+	else if ( !bTouchWarped )
++	else if ( !bTouchDown )
  	{
  		const xwayland_ctx_t *pCtx = pFocus->cursor->getCtx();
  		const double flReachX = pointer_reach( s_nRootX, flDX, pCtx->root_width );
