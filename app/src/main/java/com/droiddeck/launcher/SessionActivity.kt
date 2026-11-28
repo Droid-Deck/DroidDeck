@@ -1339,6 +1339,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     padBridge?.setInputEnabled(resumed && !menuOwnsController && !pcKeyboardOpen && !achievementsOpen && !gestureSettingsOpen && !inputSettingsOpen && !pipUi && !appTextFocus && !SessionState.suspended)
                     if (!drawerOpen && backTapOpenedDrawer) {
                         backTaps.cancel()
+                        backQamInput.cancel()
                         backTapOpenedDrawer = false
                     }
                     val otherPanel = pcKeyboardOpen || achievementsOpen || gestureSettingsOpen || inputSettingsOpen || pipUi || appTextFocus || SessionState.suspended
