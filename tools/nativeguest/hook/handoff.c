@@ -405,28 +405,34 @@ static void ddh_parent_pidfd_settle(int from, int done) {
     }
 }
 
-// Held from the move through the dup to the settling when a dup2()/dup3() targets the pidfd's
-// number (no other call takes it), with every signal blocked: a handler that calls dup2() itself
-// cannot run while it is held. ddh_parent_lives() only tries it. Released in a forked child.
+// Held by every dup2()/dup3() of a process that has had the pidfd, from the move through the dup to
+// the settling, and by fork() around the fork: no relocation can interleave with another. Every
+// signal is blocked while it is held, so a handler that calls dup2() never waits for it on its own
+// thread. ddh_parent_lives() only tries it. Released in a forked child.
 static pthread_mutex_t g_ddh_pidfd_lock = PTHREAD_MUTEX_INITIALIZER;
 static __thread uint64_t t_ddh_pidfd_mask;
+static int g_ddh_had_pidfd;
 
-static void ddh_pidfd_hold(void) { pthread_mutex_lock(&g_ddh_pidfd_lock); }
-static void ddh_pidfd_release(void) { pthread_mutex_unlock(&g_ddh_pidfd_lock); }
-
-static int ddh_parent_pidfd_lock(int target) {
-    int fd = __atomic_load_n(&g_ddh_parent_pidfd, __ATOMIC_ACQUIRE);
-    if (fd < 0 || target != fd) return 0;
+static void ddh_pidfd_hold(void) {
     uint64_t all = ~0ull;
     call_orig_syscall(SYS_rt_sigprocmask, SIG_SETMASK, (unsigned long)&all, (unsigned long)&t_ddh_pidfd_mask, 8, 0, 0);
+    pthread_mutex_lock(&g_ddh_pidfd_lock);
+}
+
+static void ddh_pidfd_release(void) {
+    pthread_mutex_unlock(&g_ddh_pidfd_lock);
+    call_orig_syscall(SYS_rt_sigprocmask, SIG_SETMASK, (unsigned long)&t_ddh_pidfd_mask, 0, 8, 0, 0);
+}
+
+static int ddh_parent_pidfd_lock(int target) {
+    (void)target;
+    if (!__atomic_load_n(&g_ddh_had_pidfd, __ATOMIC_ACQUIRE)) return 0;
     ddh_pidfd_hold();
     return 1;
 }
 
 static void ddh_parent_pidfd_unlock(int locked) {
-    if (!locked) return;
-    ddh_pidfd_release();
-    call_orig_syscall(SYS_rt_sigprocmask, SIG_SETMASK, (unsigned long)&t_ddh_pidfd_mask, 0, 8, 0, 0);
+    if (locked) ddh_pidfd_release();
 }
 
 // The line of /proc/PID/cgroup that names the app's per-process cgroup ("...:/uid_U/pid_P").
@@ -637,6 +643,7 @@ static void ddh_setup_report(void) {
         }
         ddh_keep(pidfd);
         g_ddh_parent_pidfd = pidfd;
+        __atomic_store_n(&g_ddh_had_pidfd, 1, __ATOMIC_RELEASE);
         pthread_atfork(ddh_pidfd_hold, ddh_pidfd_release, ddh_pidfd_release);
     }
     on_exit(ddh_report_exit, (void *)1);
