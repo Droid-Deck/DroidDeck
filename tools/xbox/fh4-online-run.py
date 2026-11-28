@@ -109,6 +109,13 @@ TRACE_NAMEFAIL = re.compile(r"err=12007")
 # The host of whichever URL the failing line mentions, without hardcoding any.
 TRACE_HOST = re.compile(r"https?://([^/\s\"]+)")
 
+# Sign-in that the platform layer was refused, and sign-in it did manage. The layer
+# has fallbacks, so these are reported separately rather than as one verdict.
+AUTH_REFUSED = ("sisu/authorize failed", "xsts/authorize failed",
+                "device/authenticate failed")
+AUTH_RECOVERED = ("acquired XSTS token", "acquired Xbox Live TitleToken",
+                  "acquired Xbox Live user token")
+
 # Where the shim writes its trace inside the guest, and where the launcher keeps
 # the shim it loads. Both are launcher-internal paths, not endpoints.
 TRACE_IN_GUEST = ("/data/user/0/com.droiddeck.launcher/files/linuxfs/root/.local/share/Steam/"
@@ -781,6 +788,29 @@ def network_summary(trace_text):
         "websocket": bool(TRACE_NET.search(trace_text)),
         "statuses": sorted(set(TRACE_STATUS.findall(trace_text))),
         "name_failures": failures_by_host(trace_text),
+        "auth": auth_summary(trace_text),
+    }
+
+
+def auth_summary(trace_text):
+    """Whether the platform layer's own sign-in was refused during the run.
+
+    The layer asks for tokens on the title's behalf, and it has fallbacks: a refused
+    sisu call can still leave a usable title token, and a refused xsts call a usable
+    user token. So a refusal is not automatically fatal, but a run where tokens were
+    refused must not be reported as a networking result. One such run got as far as
+    a verdict of "the published address is right, so this is not the address path"
+    while the title had never reached the quality-of-service stage at all -- it was
+    stopped earlier, at sign-in, and the report pointed at the wrong half of the
+    system.
+    """
+    refused = [line for line in trace_text.splitlines()
+               if any(mark in line for mark in AUTH_REFUSED)]
+    recovered = any(mark in trace_text for mark in AUTH_RECOVERED)
+    return {
+        "refused": len(refused),
+        "recovered": recovered,
+        "first": refused[0].split("uwp-auth:")[-1].strip()[:120] if refused else "",
     }
 
 
@@ -950,6 +980,12 @@ def report(run, outcome, text, trace_path):
     run.say("  published address is this device's: %s" % ("yes" if matches else "NO"))
     if foreign:
         run.say("  addresses that are not this device: %s" % ", ".join(foreign))
+    auth = net["auth"]
+    if auth["refused"]:
+        run.say("  sign-in refused: %d call(s), %s"
+                % (auth["refused"],
+                   "later recovered by a fallback" if auth["recovered"]
+                   else "no fallback succeeded"))
 
     run.say("")
     run.say("--- verdict ---")
@@ -959,8 +995,21 @@ def report(run, outcome, text, trace_path):
     if outcome == "joined" and not matches:
         run.say("  online: room joined, but the published address is not this device")
         return False
+    # A refused sign-in is reported before the address, because it is upstream of
+    # everything the address could explain: the title never got as far as asking for
+    # a session, so nothing in the network path was exercised.
+    if auth["refused"] and not auth["recovered"]:
+        run.say("  BLOCKED AT SIGN-IN, not on the network: the platform layer was")
+        run.say("  refused a token and no fallback succeeded, so the join never")
+        run.say("  started. First refusal: %s" % auth["first"])
+        return False
     if not matches:
         run.say("  offline: the room did not come up and the address published is wrong")
+        return False
+    if auth["refused"]:
+        run.say("  offline, and sign-in was refused before a fallback token was used:")
+        run.say("  the join may have been cut short by that rather than by the network.")
+        run.say("  First refusal: %s" % auth["first"])
         return False
     run.say("  offline: the address published is right, so this is not the address path")
     return False

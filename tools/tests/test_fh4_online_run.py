@@ -103,6 +103,34 @@ class TraceTest(unittest.TestCase):
         summary = RUN["network_summary"]("x uwp-xhr2: failed err=12007")
         self.assertEqual(summary["name_failures"], {"(unparsed)": 1})
 
+    def test_a_refused_sign_in_is_not_reported_as_a_network_result(self):
+        # A run in which the layer was refused a token and nothing recovered reads
+        # as "offline" by address alone, which points at the wrong half of the
+        # system: the join never started.
+        trace = "\n".join([
+            "0314 uwp-auth: sisu/authorize failed HTTP 401 (app=ms-app://S-1-15-2-x)",
+            "0314 uwp-auth: xsts/authorize failed HTTP 401 xerr=2148916254 for rp=http://xboxlive.com",
+        ])
+        auth = RUN["network_summary"](trace)["auth"]
+        self.assertEqual(auth["refused"], 2)
+        self.assertFalse(auth["recovered"])
+        self.assertIn("sisu/authorize failed", auth["first"])
+
+    def test_a_refusal_followed_by_a_fallback_is_marked_recovered(self):
+        # The layer has fallbacks, so a refusal that was worked around must not be
+        # reported as the reason the join ended.
+        trace = "\n".join([
+            "0314 uwp-auth: xsts/authorize failed HTTP 401 xerr=2148916254 for rp=http://xboxlive.com",
+            "0314 uwp-auth: acquired XSTS token rp=http://xboxlive.com has_xuid=1 token_len=2337",
+        ])
+        auth = RUN["network_summary"](trace)["auth"]
+        self.assertEqual(auth["refused"], 1)
+        self.assertTrue(auth["recovered"])
+
+    def test_a_clean_trace_records_no_refusal(self):
+        auth = RUN["network_summary"]("0314 uwp-auth: acquired XSTS token rp=x")["auth"]
+        self.assertEqual(auth["refused"], 0)
+
 
 class SockaddrTest(unittest.TestCase):
     """The peer socket parse decides which half of the join failed."""
