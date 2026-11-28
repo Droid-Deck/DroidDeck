@@ -331,6 +331,46 @@ class TouchpadGesturesTest {
         assertEquals(listOf("left down", "left up", "left down"), events)
     }
 
+    @Test fun aRestingFingerNeverDragsWhenHoldDragsAreOff() {
+        touchpad = TouchpadGestures(SLOP, listener, holdDrags = false)
+        touchpad.bounds = RectF(0f, 0f, 1920f, 1080f)
+        touchpad.place(960f, 540f)
+        touch(MotionEvent.ACTION_DOWN, 0, 1 to (400f to 300f))
+        advance(TouchTiming.HOLD_MS + 100)
+        touch(MotionEvent.ACTION_POINTER_DOWN, 1, 1 to (400f to 300f), 2 to (600f to 300f))
+        advance(10)
+        touch(MotionEvent.ACTION_MOVE, 0, 1 to (400f to 300f), 2 to (620f to 300f))
+        advance(10)
+        touch(MotionEvent.ACTION_MOVE, 0, 1 to (400f to 300f), 2 to (640f to 300f))
+        assertFalse(events.any { it.startsWith("left") || it == "long press" })
+    }
+
+    @Test fun tapsStillClickWhenHoldDragsAreOff() {
+        touchpad = TouchpadGestures(SLOP, listener, holdDrags = false)
+        tap()
+        assertEquals(listOf("left down"), events)
+    }
+
+    @Test fun aPhysicalButtonPressIsNotAlsoATap() {
+        touch(MotionEvent.ACTION_DOWN, 0, 1 to (400f to 300f))
+        touchpad.buttonPressed()
+        advance(80)
+        touch(MotionEvent.ACTION_UP, 0, 1 to (400f to 300f))
+        advance(TouchTiming.HOLD_MS + 100)
+        assertTrue(events.isEmpty())
+    }
+
+    @Test fun aPhysicalButtonPressDuringTwoFingersIsNotARightClick() {
+        touch(MotionEvent.ACTION_DOWN, 0, 1 to (400f to 300f))
+        advance(10)
+        touch(MotionEvent.ACTION_POINTER_DOWN, 1, 1 to (400f to 300f), 2 to (600f to 300f))
+        touchpad.buttonPressed()
+        advance(40)
+        touch(MotionEvent.ACTION_POINTER_UP, 1, 1 to (400f to 300f), 2 to (600f to 300f))
+        touch(MotionEvent.ACTION_UP, 0, 1 to (400f to 300f))
+        assertTrue(events.isEmpty())
+    }
+
     private fun tap() {
         touch(MotionEvent.ACTION_DOWN, 0, 1 to (400f to 300f))
         advance(80)

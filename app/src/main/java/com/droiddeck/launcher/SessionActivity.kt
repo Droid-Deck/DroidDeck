@@ -904,7 +904,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 onCapturedPointer(event) || super.dispatchCapturedPointerEvent(event)
             override fun dispatchPointerCaptureChanged(hasCapture: Boolean) {
                 super.dispatchPointerCaptureChanged(hasCapture)
-                com.droiddeck.launcher.input.PointerCapture.reset()
+                capturedTouchpad.cancel()
                 Log.i(TAG, "pointer capture " + if (hasCapture) "on" else "off")
                 if (hasCapture) {
                     pointerCaptureRefused = false
@@ -4153,6 +4153,27 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
     }
 
+    private val capturedTouchpadListener: PointerGestures.Listener = object : PointerGestures.Listener by pointerListener {
+        override fun onMove(x: Float, y: Float) {
+            val rect = drawnRect() ?: return
+            val scale = sceneScale(rect)
+            capturedTouchpad.place(CAPTURED_PAD_CENTRE, CAPTURED_PAD_CENTRE)
+            onRelativeMouse((x - CAPTURED_PAD_CENTRE) * scale, (y - CAPTURED_PAD_CENTRE) * scale)
+        }
+        override fun onButton(button: Int, pressed: Boolean, x: Float, y: Float) {
+            heldButtons.set(8, button, pressed)
+        }
+        override fun onThreeFingerTap(): Boolean = false
+    }
+
+    private val capturedTouchpad: TouchpadGestures by lazy {
+        TouchpadGestures(PointerGestures.slop(this), capturedTouchpadListener, holdDrags = false).apply {
+            bounds = android.graphics.RectF(0f, 0f, CAPTURED_PAD_CENTRE * 2f, CAPTURED_PAD_CENTRE * 2f)
+            place(CAPTURED_PAD_CENTRE, CAPTURED_PAD_CENTRE)
+        }
+    }
+    private val capturedPadMatrix = android.graphics.Matrix()
+
     private val scrollListener = object : ScrollTouchGestures.Listener {
         override fun onMove(x: Float, y: Float) {
             val rect = pointerSurfaceRect() ?: return
@@ -5594,7 +5615,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         isHardwareMouse(InputDevice.getDevice(id))
     }
 
-    /** A touchpad keeps Android's cursor and gestures until a game holds the pointer, so only a mouse is captured for the whole session. */
     private fun mouseAttached(): Boolean = usbMouse.active || InputDevice.getDeviceIds().any { id ->
         val d = InputDevice.getDevice(id)
         isHardwareMouse(d) && !isTouchpad(d)
@@ -5720,16 +5740,21 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun onCapturedPointer(event: MotionEvent): Boolean {
         if (!com.droiddeck.launcher.input.PointerCapture.accepts(event)) return false
-        com.droiddeck.launcher.input.PointerCapture.track(event)
         notePress(event)
+        val pad = com.droiddeck.launcher.input.PointerCapture.isTouchpad(event)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> {
+                if (pad && event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) capturedTouchpad.buttonPressed()
+                guestMouseButton(event.actionButton)?.let { heldButtons.set(8, it, event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) }
+            }
+            else -> if (pad) return onCapturedTouchpad(event)
+        }
         when (event.actionMasked) {
             MotionEvent.ACTION_MOVE -> {
-                if (com.droiddeck.launcher.input.PointerCapture.isTouchpad(event) && event.pointerCount > 1) return true
                 val delta = com.droiddeck.launcher.input.PointerCapture.delta(event)
                 onRelativeMouse(delta[0], delta[1])
             }
-            MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE ->
-                guestMouseButton(event.actionButton)?.let { heldButtons.set(8, it, event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) }
+            MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> {}
             MotionEvent.ACTION_SCROLL -> {
                 val v = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
                 if (v != 0f) sendSceneWheel(-Math.round(v))
@@ -5738,6 +5763,21 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             else -> return false
         }
         return true
+    }
+
+    private fun onCapturedTouchpad(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            val metrics = resources.displayMetrics
+            val scale = com.droiddeck.launcher.input.PointerCapture.touchpadScale(event, metrics.xdpi / 25.4f, metrics.widthPixels)
+            capturedPadMatrix.setScale(scale, scale)
+            capturedTouchpad.desktop = SessionState.mode == SessionService.MODE_DESKTOP
+            if (::touchpad.isInitialized) capturedTouchpad.sensitivity = touchpad.sensitivity
+        }
+        val scaled = MotionEvent.obtain(event)
+        scaled.transform(capturedPadMatrix)
+        val handled = capturedTouchpad.onTouch(scaled)
+        scaled.recycle()
+        return handled
     }
 
     private fun logInputDevice(what: String, deviceId: Int) {
@@ -7171,6 +7211,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         private const val PAD_SCROLL_POINTER_X = 0.985f
         private const val PAD_SCROLL_HEIGHTS_PER_S = 3f
         private const val AXIS_UNITS_PER_PIXEL = 3f
+        private const val CAPTURED_PAD_CENTRE = 1_000_000f
         private const val KEY_LEFTCTRL = 29
         private const val KEY_RIGHTCTRL = 97
         private const val KEY_A = 30

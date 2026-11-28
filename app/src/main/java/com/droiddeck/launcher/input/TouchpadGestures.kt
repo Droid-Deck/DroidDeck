@@ -9,6 +9,7 @@ import kotlin.math.hypot
 class TouchpadGestures(
     private val slopPx: Float,
     private val listener: PointerGestures.Listener,
+    private val holdDrags: Boolean = true,
 ) {
     var x = 0f
         private set
@@ -90,6 +91,13 @@ class TouchpadGestures(
         lastTapAt = 0L
     }
 
+    fun buttonPressed() {
+        handler.removeCallbacks(longPress)
+        travelled = slopPx + 1f
+        secondWasTap = false
+        lastTapAt = 0L
+    }
+
     fun place(px: Float, py: Float) {
         x = px.coerceIn(bounds.left, bounds.right)
         y = py.coerceIn(bounds.top, bounds.bottom)
@@ -123,7 +131,7 @@ class TouchpadGestures(
                     press(PointerGestures.BTN_LEFT)
                 } else {
                     dragging = false
-                    if (clicks) handler.postDelayed(longPress, TouchTiming.HOLD_MS)
+                    if (clicks && holdDrags) handler.postDelayed(longPress, TouchTiming.HOLD_MS)
                 }
                 return true
             }
@@ -153,7 +161,7 @@ class TouchpadGestures(
                 val mi = if (moverId == -1) -1 else event.findPointerIndex(moverId)
                 if (ai >= 0 && mi >= 0) {
                     val mx = event.getX(mi); val my = event.getY(mi)
-                    if (!holdDrag && !scrolled && !scrollLocked) {
+                    if (holdDrags && !holdDrag && !scrolled && !scrollLocked) {
                         val anchorMoved = abs(event.getX(ai) - anchorStartX) + abs(event.getY(ai) - anchorStartY)
                         val moverMoved = abs(mx - moverStartX) + abs(my - moverStartY)
                         if (anchorMoved >= slopPx) {
