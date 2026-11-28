@@ -117,13 +117,14 @@ static __thread pid_t t_ddh_only_thread;
 #define DDH_FORKS (1u << 22)  /* PID_MAX_LIMIT */
 static uint64_t *g_ddh_forks;
 
-// child << 42 | thread << 20 | the child's start time's low 20 bits: pids and thread ids are below
-// 2^22 (PID_MAX_LIMIT). The start time tells the record of one child from that of a later one given
-// the same pid: a handoff entry holds its forked child's start time (child_start), and a record that
-// does not match it is not that child's. 0: not read (any).
+// child << 42 | thread << 20 | known << 19 | the child's start time's low 19 bits: pids and thread
+// ids are below 2^22 (PID_MAX_LIMIT). The start time tells the record of one child from that of a
+// later one given the same pid: a handoff entry holds its forked child's start time (child_start),
+// and a record that does not match it is not that child's. Without the known bit it was not read,
+// and matches any; 19 bits are 2^19 clock ticks (87 minutes at 100 Hz) apart.
 static long ddh_start_time(pid_t pid);
 static uint64_t ddh_fork_record(pid_t child, pid_t thread, long start) {
-    uint64_t when = start > 0 ? (uint64_t)start & 0xfffff : 0;
+    uint64_t when = start > 0 ? ((uint64_t)start & 0x7ffff) | 0x80000 : 0;
     return (uint64_t)((uint32_t)child & 0x3fffff) << 42 | (uint64_t)((uint32_t)thread & 0x3fffff) << 20 | when;
 }
 static pid_t ddh_record_child(uint64_t r) { return (pid_t)(r >> 42); }
@@ -158,7 +159,7 @@ static pid_t ddh_forking_thread(pid_t child, long child_start) {
     uint64_t r = map && child > 0 ? __atomic_load_n(&map[(uint32_t)child % DDH_FORKS], __ATOMIC_ACQUIRE) : 0;
     if (!r || ddh_record_child(r) != child) return 0;
     uint64_t when = r & 0xfffff;
-    if (when && child_start > 0 && when != ((uint64_t)child_start & 0xfffff)) return 0;  // a later child's
+    if ((when & 0x80000) && child_start > 0 && (when & 0x7ffff) != ((uint64_t)child_start & 0x7ffff)) return 0;  // another child's
     return ddh_record_thread(r);
 }
 
