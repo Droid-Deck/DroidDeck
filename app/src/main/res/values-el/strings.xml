@@ -1319,6 +1319,8 @@
     <string name="ctrl_joycon_vr">Joy-Con ως χειριστήρια VR</string>
     <string name="ctrl_joycon_vr_hint">Όσο εκτελείται το SteamVR, κάθε Joy-Con γίνεται χέρι. Στρέψτε το μπροστά και κρατήστε πατημένο το Home ή το Capture για να το επανακεντράρετε.</string>
     <string name="setup_animations">Κινήσεις</string>
+    <string name="setup_frosted_background">Θολό φόντο</string>
+    <string name="setup_frosted_background_hint">Εμφανίζει την ταπετσαρία σας θολή πίσω από τον εκκινητή. Καταναλώνει περισσότερη μπαταρία.</string>
     <string name="setup_low_storage_warning">Προειδοποίηση για χαμηλό χώρο αποθήκευσης</string>
     <string name="setup_low_storage_warning_hint">Ερώτηση πριν από την εκκίνηση του Steam όταν ο ελεύθερος χώρος είναι κάτω από 10 GB.</string>
     <string name="ctrl_layout">Διάταξη</string>
