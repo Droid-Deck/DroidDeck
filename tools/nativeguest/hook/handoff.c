@@ -149,7 +149,18 @@ static void ddh_forked_by(pid_t child, pid_t thread) {
     int saved = errno;
     long start = ddh_start_time(child);
     errno = saved;
-    __atomic_store_n(&map[(uint32_t)child % DDH_FORKS], ddh_fork_record(child, thread, start), __ATOMIC_RELEASE);
+    uint64_t mine = ddh_fork_record(child, thread, start);
+    uint64_t *slot = &map[(uint32_t)child % DDH_FORKS];
+    uint64_t seen = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
+    for (;;) {
+        // A later child given the pid (this one reaped while its fork was being recorded) has
+        // recorded itself already: its record stays. Start times compared within their 19 bits.
+        if (seen && ddh_record_child(seen) == child && (seen & 0x80000) && (mine & 0x80000)) {
+            uint64_t theirs = seen & 0x7ffff, ours = mine & 0x7ffff;
+            if (theirs != ours && ((theirs - ours) & 0x7ffff) < 0x40000) return;
+        }
+        if (__atomic_compare_exchange_n(slot, &seen, mine, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
+    }
 }
 
 // The thread that forked child, by the record of the fork whose child started at child_start (-1:

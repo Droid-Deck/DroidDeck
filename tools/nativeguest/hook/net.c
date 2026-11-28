@@ -251,11 +251,13 @@ int close(int fd) {
 int dup2(int oldfd, int newfd) {
     static int (*orig_dup2)(int, int) = NULL;
     if (!orig_dup2) orig_dup2 = (int (*)(int, int))dlsym(RTLD_NEXT, "dup2");
-    int pidfd_from = -1, locked = ddh_parent_pidfd_lock(oldfd != newfd ? newfd : -1);
+    int pidfd_from = -1, locked = 0;
     if (oldfd != newfd) {
-        pidfd_from = ddh_parent_pidfd_moves(newfd);
+        // the bookkeeping's own locks before the pidfd's: its holder waits on nothing else
         clear_dns_redirect(newfd);
         set_chosen_port_fd(newfd, is_chosen_port_fd(oldfd));
+        locked = ddh_parent_pidfd_lock(newfd);
+        pidfd_from = ddh_parent_pidfd_moves(newfd);
     }
     int ret = orig_dup2 ? orig_dup2(oldfd, newfd) : -1;
     ddh_parent_pidfd_settle(pidfd_from, ret >= 0);
@@ -269,11 +271,13 @@ int dup2(int oldfd, int newfd) {
 int dup3(int oldfd, int newfd, int flags) {
     static int (*orig_dup3)(int, int, int) = NULL;
     if (!orig_dup3) orig_dup3 = (int (*)(int, int, int))dlsym(RTLD_NEXT, "dup3");
-    int pidfd_from = -1, locked = ddh_parent_pidfd_lock(oldfd != newfd ? newfd : -1);
+    int pidfd_from = -1, locked = 0;
     if (oldfd != newfd) {
-        pidfd_from = ddh_parent_pidfd_moves(newfd);
+        // the bookkeeping's own locks before the pidfd's: its holder waits on nothing else
         clear_dns_redirect(newfd);
         set_chosen_port_fd(newfd, is_chosen_port_fd(oldfd));
+        locked = ddh_parent_pidfd_lock(newfd);
+        pidfd_from = ddh_parent_pidfd_moves(newfd);
     }
     int ret = orig_dup3 ? orig_dup3(oldfd, newfd, flags) : -1;
     ddh_parent_pidfd_settle(pidfd_from, ret >= 0);
