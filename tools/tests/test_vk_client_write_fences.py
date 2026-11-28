@@ -138,6 +138,51 @@ class VkClientWriteFencesTest(unittest.TestCase):
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertEqual(run.stdout.strip(), 'PASS')
 
+    def test_quest_layer_keeps_the_overlay_while_a_client_write_runs(self):
+        compiler = shutil.which(os.environ.get('CC', 'cc'))
+        if not compiler:
+            self.skipTest('A host C compiler is required')
+        render = function(SOURCE.read_text(), 'vkp_render')
+        probe = r'''
+#include <stdio.h>
+struct vkp_draw { int unused; };
+struct vkp_hdr_frame;
+static int writes_done, overlay_hidden, presented;
+static int vkp_quest_layer_presentation(void) { return 1; }
+static int vkp_framegen_active(void) { return 0; }
+static int vkp_cardboard_active(void) { return 0; }
+static void vkp_apply_window_request(void) {}
+static int vkp_draws_client_writes_done(const struct vkp_draw *d, int n) { (void)d; (void)n; return writes_done; }
+static void sc_layer_hide_overlay(void) { overlay_hidden++; }
+static int sc_layer_present_pass(const struct vkp_draw *d, int n, int w, int h) {
+    (void)d; (void)n; (void)w; (void)h; presented++; return writes_done ? 0 : -1;
+}
+static void sc_layer_hide(void) {}
+static void droiddeck_log(const char *tag, const char *fmt, ...) { (void)tag; (void)fmt; }
+static int vkp_base_black(int w, int h) { (void)w; (void)h; return 0; }
+static int render_impl(int w, int h, const struct vkp_draw *d, int n, const struct vkp_hdr_frame *hf, int *how) {
+    (void)w; (void)h; (void)d; (void)n; (void)hf; (void)how; return 0;
+}
+RENDER
+int main(void) {
+    struct vkp_draw draw = {0};
+    writes_done = 0;
+    if (vkp_render(1280, 720, &draw, 1) != -1 || overlay_hidden || presented) { puts("FAIL pending"); return 1; }
+    writes_done = 1;
+    if (vkp_render(1280, 720, &draw, 1) != 0 || overlay_hidden != 1 || presented != 1) { puts("FAIL done"); return 1; }
+    puts("PASS");
+    return 0;
+}
+'''.replace('RENDER', render)
+        with tempfile.TemporaryDirectory(prefix='droiddeck-quest-overlay-') as temp:
+            folder = Path(temp)
+            (folder / 'probe.c').write_text(probe)
+            built = subprocess.run([compiler, '-std=gnu11', '-Wall', '-Wextra', str(folder / 'probe.c'),
+                                    '-o', str(folder / 'probe')], capture_output=True, text=True)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            run = subprocess.run([str(folder / 'probe')], capture_output=True, text=True, timeout=10)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertEqual(run.stdout.strip(), 'PASS')
 
 if __name__ == '__main__':
     unittest.main()

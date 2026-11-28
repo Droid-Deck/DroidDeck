@@ -2794,6 +2794,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
 int vkp_render(int scene_w, int scene_h, const struct vkp_draw *draws, int n) {
     if (vkp_quest_layer_presentation() && !vkp_framegen_active() && !vkp_cardboard_active()) {
         vkp_apply_window_request();
+        if (n > 0 && !vkp_draws_client_writes_done(draws, n)) return -1;
         sc_layer_hide_overlay();
         if (n > 0) {
             if (sc_layer_present_pass(draws, n, scene_w, scene_h) != 0) {
