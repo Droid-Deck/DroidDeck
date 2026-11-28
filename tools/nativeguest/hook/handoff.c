@@ -171,16 +171,18 @@ static void ddh_forked_by(pid_t child, pid_t thread) {
         // A later child given the pid (this one reaped while its fork was being recorded) has
         // recorded itself already: its record stays. It is that child's only while the process that
         // has the pid now started when it says; any other record of the pid is an earlier child's.
-        if (seen && ddh_record_child(seen) == child && (seen & 0x80000) && (mine & 0x80000) &&
-            (seen & 0x7ffff) != (mine & 0x7ffff)) {
+        // A record without a start time (this child was gone before it was read) matches any child of
+        // the pid, a later one's too.
+        if (seen && ddh_record_child(seen) == child && (seen & 0x80000) &&
+            (!(mine & 0x80000) || (seen & 0x7ffff) != (mine & 0x7ffff))) {
             saved = errno;
             long now = ddh_start_time(child);
             errno = saved;
             if (now > 0 && ((uint64_t)now & 0x7ffff) == (seen & 0x7ffff)) return;
             // Neither child has the pid now: one whose program still runs in a worker, its forked
             // child reaped by another thread, keeps its record unless this child's runs too.
-            if (!(now > 0 && ((uint64_t)now & 0x7ffff) == (mine & 0x7ffff)) &&
-                ddh_record_pending(seen) && !ddh_record_pending(mine)) return;
+            int now_mine = (mine & 0x80000) && now > 0 && ((uint64_t)now & 0x7ffff) == (mine & 0x7ffff);
+            if (!now_mine && ddh_record_pending(seen) && !ddh_record_pending(mine)) return;
         }
         if (__atomic_compare_exchange_n(slot, &seen, mine, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
     }
@@ -1489,8 +1491,20 @@ static void ddh_drop_stale(pid_t pid) {
     }
 }
 
+// Tests only ("FD TID"): holds the record of thread TID's forks until a byte can be read from FD, as a
+// parent thread descheduled between its fork and the record would be.
+static void ddh_record_gate(void) {
+    const char *gate = getenv("DDH_TEST_RECORD_GATE"), *tid = gate ? strchr(gate, ' ') : NULL;
+    if (!tid || atoi(tid + 1) != (int)syscall(SYS_gettid)) return;
+    int saved = errno;
+    char c;
+    while (syscall(SYS_read, atoi(gate), &c, 1) < 0 && errno == EINTR) {}
+    errno = saved;
+}
+
 static void ddh_child_created(pid_t pid) {
     if (pid <= 0) return;
+    ddh_record_gate();
     ddh_drop_stale(pid);
     // after the drop, whose release forgets the pid's old record; only where children can hand off,
     // and their waits forget them again

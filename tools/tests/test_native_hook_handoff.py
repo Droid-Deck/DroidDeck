@@ -7,6 +7,7 @@ import signal
 import socket
 import struct
 import subprocess
+import sys
 import tempfile
 import termios
 import threading
@@ -46,6 +47,7 @@ PARENT = r"""
 #include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
@@ -98,6 +100,63 @@ static void *nothread_forker(void *unused) {
   printf("own\t%d\n", r == pid);
   if (WIFEXITED(status)) printf("exit\t%d\n", WEXITSTATUS(status));
   return NULL;
+}
+
+// laterecord: this thread's fork is recorded only once the hook's test gate opens, by when its child
+// is gone and a later child of the main thread has its pid, handed off and its forked child reaped
+static int late_pid[2], late_hold[2], late_gate;
+
+static void *late_forker(void *unused) {
+  (void)unused;
+  char gate[32];
+  snprintf(gate, sizeof(gate), "%d %d", late_gate, (int)syscall(SYS_gettid));
+  setenv("DDH_TEST_RECORD_GATE", gate, 1);
+  pid_t pid = fork();
+  if (pid == 0) {
+    pid_t me = getpid();
+    _exit(write(late_pid[1], &me, sizeof(me)) == sizeof(me) ? 0 : 1);
+  }
+  char c;
+  if (read(late_hold[0], &c, 1) != 1) _exit(124);  // alive while the main thread's wait looks
+  return NULL;
+}
+
+static int late_record(const char *arg) {
+  int gate[2];
+  if (pipe(gate) != 0 || pipe(late_pid) != 0 || pipe(late_hold) != 0) return 1;
+  late_gate = gate[0];
+  pthread_t forker;
+  pthread_create(&forker, NULL, late_forker, NULL);
+  pid_t first = 0;
+  int status = 0;
+  if (read(late_pid[0], &first, sizeof(first)) != sizeof(first) || waitpid(first, &status, 0) != first) return 1;
+  // the next fork gets the pid again
+  FILE *f = fopen("/proc/sys/kernel/ns_last_pid", "w");
+  if (!f) return 1;
+  fprintf(f, "%d", (int)first - 1);
+  if (fclose(f) != 0) return 1;
+  pid_t pid = fork();
+  if (pid == 0) {
+    execl("/bin/target", "target", arg, (char *)NULL);
+    _exit(127);
+  }
+  printf("reused\t%d\n", pid == first);
+  // its forked child exits once the program runs: reaped here, the program's exit left alone
+  char path[64];
+  snprintf(path, sizeof(path), "/proc/%d", (int)pid);
+  for (int i = 0; i < 1000 && access(path, F_OK) == 0; i++) {
+    waitpid(-1, &status, WNOHANG);
+    usleep(10000);
+  }
+  printf("reaped\t%d\n", access(path, F_OK) != 0);
+  if (write(gate[1], "1", 1) != 1) return 1;
+  usleep(300000);  // the forking thread has recorded its own fork by now
+  printf("own\t%d\n", (int)waitpid(pid, &status, WNOHANG | __WNOTHREAD) == 0);
+  kill(pid, SIGKILL);
+  printf("ended\t%d\n", waitpid(pid, &status, 0) == pid && WIFSIGNALED(status));
+  if (write(late_hold[1], "1", 1) != 1) return 1;
+  pthread_join(forker, NULL);
+  return 0;
 }
 
 static void *gone_forker(void *unused) {
@@ -166,6 +225,7 @@ int main(int argc, char **argv) {
     nothread_go(1);
     pthread_exit(NULL);  // the main thread ends too; the others finish the process
   }
+  if (strcmp(argv[1], "laterecord") == 0) return late_record(argv[2]);
   if (strcmp(argv[1], "nothreadgone") == 0) {
     nothread_arg = argv[2];
     pthread_t forker;
@@ -683,6 +743,25 @@ class NativeHookHandoffTest(unittest.TestCase):
         self.assertEqual("-1", result.get("bystander"), out.stdout)
         self.assertEqual("1", result.get("own"), out.stdout)
         self.assertEqual("7", result.get("exit"), out.stdout)
+
+    def test_a_late_record_of_an_earlier_child_keeps_a_handed_off_childs_owner(self):
+        # the pid has to be given again, which only a pid namespace of the test's own allows
+        if not os.environ.get("DDH_TEST_PIDNS"):
+            unshare = shutil.which("unshare")
+            if not unshare or subprocess.run([unshare, "-Urpf", "--mount-proc", "true"], capture_output=True).returncode:
+                self.skipTest("no user and pid namespace for this test")
+            out = subprocess.run([unshare, "-Urpf", "--mount-proc", sys.executable, "-m", "unittest", self.id()],
+                                 env={**os.environ, "DDH_TEST_PIDNS": "1"}, cwd=Path(__file__).resolve().parents[2],
+                                 capture_output=True, text=True, timeout=300)
+            self.assertEqual(0, out.returncode, out.stderr)
+            self.assertNotIn("skipped", out.stderr, out.stderr)
+            return
+        result, requests, out = self.run_parent("laterecord", "sleep")
+        self.assertEqual("1", result.get("reused"), out.stdout + out.stderr)
+        self.assertEqual("1", result.get("reaped"), out.stdout)
+        self.assertEqual(1, len(requests), out.stderr)
+        self.assertEqual("1", result.get("own"), out.stdout)
+        self.assertEqual("1", result.get("ended"), out.stdout)
 
     def test_wnothread_takes_a_program_started_through_a_wrapper(self):
         if self.child_status != "3":
