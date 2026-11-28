@@ -149,9 +149,13 @@ static void ddh_forget(pid_t child) {
     if (!map || child <= 0) return;
     uint64_t *slot = &map[(uint32_t)child % DDH_FORKS];
     uint64_t seen = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
-    while (seen && ddh_record_child(seen) == child) {
-        if (__atomic_compare_exchange_n(slot, &seen, 0, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) break;
-    }
+    if (!seen || ddh_record_child(seen) != child) return;
+    // The child is reaped: a process that has the pid now is a later one, and a fork of ours that
+    // got it has recorded itself (or will, replacing this): only the record read here goes.
+    int saved = errno;
+    int again = syscall(SYS_kill, child, 0) == 0 || errno != ESRCH;
+    errno = saved;
+    if (!again) __atomic_compare_exchange_n(slot, &seen, 0, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
 }
 
 // In a forked child: the thread making the table did not come along, so the child may make its own.
@@ -1840,11 +1844,14 @@ static pid_t ddh_logical_pgrp(void) { return ddh_logical_group(getpgrp()); }
 // later process given the pid, which started after that child. child_start -1: not checked.
 // 1 yes, 0 no, -1 when /proc could not be read for another reason (out of fds, say).
 static int ddh_parent_lives(pid_t parent, long child_start) {
-    int fd = __atomic_load_n(&g_ddh_parent_pidfd, __ATOMIC_ACQUIRE);
+    // The dup2()/dup3() wrappers move the pidfd only under this lock, so no move falls between the
+    // look and the poll; when another thread holds it, /proc answers instead.
+    int locked = __atomic_load_n(&g_ddh_parent_pidfd, __ATOMIC_ACQUIRE) >= 0 && pthread_mutex_trylock(&g_ddh_pidfd_lock) == 0;
+    int fd = locked ? __atomic_load_n(&g_ddh_parent_pidfd, __ATOMIC_ACQUIRE) : -1;
     if (parent == g_ddh_report_parent && fd >= 0) {
         // No new fd, and exited counts whether reaped or not. Only while the number still is that
-        // pidfd, before and after the poll (a raw close() or another thread's dup2() can take it),
-        // and only a clear answer: anything else asks /proc.
+        // pidfd, before and after the poll (a raw close() can take it), and only a clear answer:
+        // anything else asks /proc.
         char path[32], before[32], after[32];
         snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
         int saved = errno;
@@ -1855,9 +1862,12 @@ static int ddh_parent_lives(pid_t parent, long child_start) {
         errno = saved;
         if (len > 0) before[len] = 0;
         if (len2 > 0) after[len2] = 0;
-        if (n >= 0 && len2 > 0 && strcmp(before, "anon_inode:[pidfd]") == 0 && strcmp(after, before) == 0 &&
-            __atomic_load_n(&g_ddh_parent_pidfd, __ATOMIC_ACQUIRE) == fd && !(p.revents & (POLLNVAL | POLLERR)))
-            return !(p.revents & POLLIN);
+        int clear = n >= 0 && len2 > 0 && strcmp(before, "anon_inode:[pidfd]") == 0 && strcmp(after, before) == 0 &&
+                    __atomic_load_n(&g_ddh_parent_pidfd, __ATOMIC_ACQUIRE) == fd && !(p.revents & (POLLNVAL | POLLERR));
+        pthread_mutex_unlock(&g_ddh_pidfd_lock);
+        if (clear) return !(p.revents & POLLIN);
+    } else if (locked) {
+        pthread_mutex_unlock(&g_ddh_pidfd_lock);
     }
     char path[48], stat[512];
     snprintf(path, sizeof(path), "/proc/%d/stat", (int)parent);

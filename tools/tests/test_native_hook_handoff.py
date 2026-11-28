@@ -133,6 +133,18 @@ static void *heir(void *unused) {
 static void *late_bystander(void *unused) {
   (void)unused;
   nothread_await(1);
+  // both waits only once the main thread has ended (its task a zombie)
+  char path[64], stat[256];
+  snprintf(path, sizeof(path), "/proc/self/task/%d/stat", (int)getpid());
+  for (int i = 0; i < 500; i++) {
+    FILE *f = fopen(path, "r");
+    size_t n = f ? fread(stat, 1, sizeof(stat) - 1, f) : 0;
+    if (f) fclose(f);
+    stat[n] = 0;
+    char *s = strrchr(stat, ')');
+    if (!f || (s && s[1] == ' ' && (s[2] == 'Z' || s[2] == 'X'))) break;
+    usleep(10000);
+  }
   int status = 0;
   printf("bystander\t%d\n", (int)waitpid(nothread_child, &status, WNOHANG | __WNOTHREAD));
   nothread_go(2);
