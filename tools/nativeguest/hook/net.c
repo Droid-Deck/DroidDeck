@@ -251,7 +251,7 @@ int close(int fd) {
 int dup2(int oldfd, int newfd) {
     static int (*orig_dup2)(int, int) = NULL;
     if (!orig_dup2) orig_dup2 = (int (*)(int, int))dlsym(RTLD_NEXT, "dup2");
-    int pidfd_from = -1, locked = ddh_parent_pidfd_lock();
+    int pidfd_from = -1, locked = ddh_parent_pidfd_lock(oldfd != newfd ? newfd : -1);
     if (oldfd != newfd) {
         pidfd_from = ddh_parent_pidfd_moves(newfd);
         clear_dns_redirect(newfd);
@@ -269,7 +269,7 @@ int dup2(int oldfd, int newfd) {
 int dup3(int oldfd, int newfd, int flags) {
     static int (*orig_dup3)(int, int, int) = NULL;
     if (!orig_dup3) orig_dup3 = (int (*)(int, int, int))dlsym(RTLD_NEXT, "dup3");
-    int pidfd_from = -1, locked = ddh_parent_pidfd_lock();
+    int pidfd_from = -1, locked = ddh_parent_pidfd_lock(oldfd != newfd ? newfd : -1);
     if (oldfd != newfd) {
         pidfd_from = ddh_parent_pidfd_moves(newfd);
         clear_dns_redirect(newfd);
