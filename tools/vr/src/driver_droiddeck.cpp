@@ -1614,7 +1614,8 @@ private:
                     if (fresh) PublishChaperone(xr);
                     if (haveLatch && !latchAdvanced) {
                         if (!(fresh && XrTrackingFile::Tracked(xr.head))) publishHead(XrHeadPose(xr, fresh));
-                        else if (headInvalid) publishHead(XrTrackingFile::Tracked(latched.head) ? XrHeadPose(latched, true) : XrHeadPose(xr, fresh));
+                        else if (!XrTrackingFile::Tracked(latched.head)) publishHead(XrHeadPose(xr, fresh));
+                        else if (headInvalid) publishHead(XrHeadPose(latched, true));
                     }
                     for (int hand = 0; hand < 2; hand++) if (CardboardController *pad = ActiveHand(hand)) {
                         DroidDeckXrHand state = fresh ? xr.hands[hand] : DroidDeckXrHand{};
