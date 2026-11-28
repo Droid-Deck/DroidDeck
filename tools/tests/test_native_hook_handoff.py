@@ -136,15 +136,17 @@ static void *late_bystander(void *unused) {
   // both waits only once the main thread has ended (its task a zombie)
   char path[64], stat[256];
   snprintf(path, sizeof(path), "/proc/self/task/%d/stat", (int)getpid());
-  for (int i = 0; i < 500; i++) {
+  int ended = 0;
+  for (int i = 0; i < 500 && !ended; i++) {
     FILE *f = fopen(path, "r");
     size_t n = f ? fread(stat, 1, sizeof(stat) - 1, f) : 0;
     if (f) fclose(f);
     stat[n] = 0;
     char *s = strrchr(stat, ')');
-    if (!f || (s && s[1] == ' ' && (s[2] == 'Z' || s[2] == 'X'))) break;
-    usleep(10000);
+    ended = f && s && s[1] == ' ' && (s[2] == 'Z' || s[2] == 'X');
+    if (!ended) usleep(10000);
   }
+  printf("mainended\t%d\n", ended);
   int status = 0;
   printf("bystander\t%d\n", (int)waitpid(nothread_child, &status, WNOHANG | __WNOTHREAD));
   nothread_go(2);
@@ -665,6 +667,9 @@ class NativeHookHandoffTest(unittest.TestCase):
         # (qemu-user has a thread of its own first) is what the same program shows without the hook.
         result, requests, out = self.run_parent("nothreadheir", "7")
         plain, _, plain_out = self.run_parent("nothreadheir", "7", hook=False)
+        # the waits ran only after the main thread had ended, in both runs
+        self.assertEqual("1", result.get("mainended"), out.stdout)
+        self.assertEqual("1", plain.get("mainended"), plain_out.stdout)
         self.assertEqual(1, len(requests), out.stderr)
         self.assertEqual(plain.get("bystander"), result.get("bystander"), (out.stdout, plain_out.stdout))
         self.assertEqual(plain.get("own"), result.get("own"), (out.stdout, plain_out.stdout))
