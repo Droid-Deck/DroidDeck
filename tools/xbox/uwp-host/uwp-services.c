@@ -1254,6 +1254,20 @@ static unsigned base64_decode(const char *text, unsigned char *out)
     return written;
 }
 
+/* Base64 with the URL-safe alphabet, which is what a JWT's payload uses. Translating
+   the two substituted characters is all that differs from the standard decoder, and
+   neither '-' nor '_' is valid in standard base64, so the mapping cannot corrupt a
+   normal string. */
+static unsigned base64url_decode(const char *text, unsigned char *out)
+{
+    char copy[2048];
+    unsigned i = 0;
+    for (; text[i] && i + 1 < sizeof copy; i++)
+        copy[i] = text[i] == '-' ? '+' : (text[i] == '_' ? '/' : text[i]);
+    copy[i] = 0;
+    return base64_decode(copy, out);
+}
+
 static unsigned hex_encode(const unsigned char *data, unsigned length, unsigned char *out)
 {
     static const char digits[] = "0123456789abcdef";
@@ -8596,6 +8610,86 @@ static void xbl_sda_rewrite_addresses(void);
 static void xbl_prepare_local_snapshot(void);
 extern const char *uwp_auth_device_token(void);
 
+/* Which identifiers the platform's own device token offers, by NAME only.
+ *
+ * The snapshot's host ID is currently a hash of the token. A hash is stable and
+ * device-unique, but it is not a name the platform could recognise: nothing maps it
+ * back to the credential it came from. If the token itself carries a device
+ * identifier claim, that is the honest value for this field, so this lists the
+ * claim names once and never the values -- a device token is a credential and does
+ * not belong in a log.
+ *
+ * The segments are not assumed to sit in header/payload/signature order. The second
+ * segment of this token decodes to 256 opaque bytes, which is the size of an RSA-2048
+ * signature and contains no JSON at all, so a reader that assumed the middle segment
+ * was the payload would find nothing and wrongly conclude the token names no device.
+ * Every segment is examined and whichever one holds JSON is the one reported.
+ */
+static unsigned xbl_claims_from_segment(const char *seg, unsigned seg_len, char *names,
+                                        unsigned names_size)
+{
+    char text[2048];
+    unsigned char decoded[2049];
+    unsigned len, i, n = 0;
+    int depth = 0, braces = 0, quotes = 0;
+
+    if (!seg_len || seg_len >= sizeof text) return 0;
+    memcpy(text, seg, seg_len);
+    text[seg_len] = 0;
+    len = base64url_decode(text, decoded);
+    if (!len || len >= sizeof decoded - 1) return 0;
+    for (i = 0; i < len; i++) {
+        if (decoded[i] == '{') braces++;
+        else if (decoded[i] == '"') quotes++;
+    }
+    if (!braces || !quotes) return 0; /* not JSON: it cannot carry claim names */
+    decoded[len] = 0;
+
+    for (i = 0; i < len; i++) {
+        char c = (char)decoded[i];
+        if (c == '{' || c == '[') { depth++; continue; }
+        if (c == '}' || c == ']') { depth--; continue; }
+        if (c != '"' || depth != 1) continue;
+        {
+            unsigned start = ++i;
+            unsigned at;
+            while (i < len && (char)decoded[i] != '"') i++;
+            if (i >= len) break;
+            if (i + 1 >= len || (char)decoded[i + 1] != ':') continue;
+            at = i - start;
+            if (at > 40) at = 40;
+            if (n + at + 2 >= names_size) continue;
+            if (n) names[n++] = ',';
+            memcpy(names + n, decoded + start, at);
+            n += at;
+            names[n] = 0;
+        }
+    }
+    return n;
+}
+
+static void xbl_trace_device_token_claims(const char *token)
+{
+    char names[256];
+    const char *seg;
+    unsigned seg_index = 0;
+
+    names[0] = 0;
+    if (!token || !token[0]) return;
+    seg = token;
+    while (seg && *seg && seg_index < 4) {
+        const char *dot = strchr(seg, '.');
+        unsigned seg_len = dot ? (unsigned)(dot - seg) : (unsigned)strlen(seg);
+        if (!names[0])
+            xbl_claims_from_segment(seg, seg_len, names, sizeof names);
+        if (!dot) break;
+        seg = dot + 1;
+        seg_index++;
+    }
+    svc_tracef("device token claims: %s",
+               names[0] ? names : "(no segment holds JSON, so it names no fields)");
+}
+
 /* Name this device from the device token Xbox Live actually issued it.
  *
  * The snapshot's host ID cannot be empty, but filling it with a chosen literal makes
@@ -8621,6 +8715,7 @@ static void xbl_name_device_once(void)
         InterlockedExchange(&done, 0); /* no token yet; try again on the next call */
         return;
     }
+    xbl_trace_device_token_claims(token);
     for (i = 0; token[i]; i++) {
         h ^= (unsigned char)token[i];
         h *= 1099511628211ULL;
@@ -9095,14 +9190,19 @@ static void xbl_parse_port_range(const char *s, UINT16 *lo, UINT16 *hi)
     if (a > 65535) a = 65535;
     if (b > 65535) b = 65535;
     if (b < a) b = a;
-    /* Report the declaration as written, including a zero.
+    /* BoundPort="0" is the manifest saying "any port", and what a range of any port
+       means in practice is the stack's ephemeral band. This used to be rewritten to
+       1-65535, which is not a band a title can bind from without landing below 1024
+       and failing, and it was briefly reported as a literal zero, which the title
+       stops on after reading it.
 
-       BoundPort="0" is the manifest saying "any port", and a port of 0 is precisely
-       how a socket asks the stack to choose an ephemeral one. That is what the title
-       does on a PC: a capture of a working join shows its QoS probes leaving from
-       49344, 53140 and 56470, all dynamic. Rewriting 0 into a range gives the title a
-       literal port to bind instead of the ephemeral behaviour it asked for, and the
-       rewritten value is what it then acts on. */
+       The band is not a guess. A capture of a working PC join shows the title's own
+       quality-of-service probes leaving from 49344, 53140 and 56470 -- every one of
+       them inside 49152-65535, which is where Windows hands out ephemeral ports. So
+       "any port" is reported as that band, which is both what the platform does and
+       where the observed probes actually come from. No server, host or address is
+       involved: this is the local port band only. */
+    if (a == 0 && b == 0) { a = 49152; b = 65535; }
     *lo = (UINT16)a;
     *hi = (UINT16)b;
 }
