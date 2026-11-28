@@ -444,3 +444,14 @@ starts there as before, but no motion is sent for it. The fake pointer position 
 With the patch, the Duo starts with only the bottom bar under the parked pointer hovered and controller focus on the
 first tile (4 of 4 starts), and returns from a game the same way (3 of 3). Making 0100 ignore the X server's initial
 pointer instead was tried and rejected: the centre motion still arrived, and the header or search bar ended up hovered.
+
+## 0143 wlserver: only the first finger drives the emulated mouse
+
+In the Hover, Left, Right, Middle and Trackpad touch click modes every finger warped the X pointer and any finger lifting
+released the click. With a second finger down the pointer jumped between both fingers on every frame while the button
+stayed held, so a dragged item followed whichever finger moved last, and lifting the second finger dropped it under the
+first. The first finger of a gesture now owns the emulated mouse: only it moves the pointer and only its lift releases the
+click. Fingers that land while it is down are ignored, and so are the others once it lifts, until every finger is up.
+Touches the click modes never claimed (Passthrough, Disabled, no focused surface) still release a held click when they
+lift, and the nested pointer (`bAlwaysWarpCursor`) moves the pointer as before. `tools/tests/test_gamescope_touch_click_owner.py`
+compiles the rule from this patch.
