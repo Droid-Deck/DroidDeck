@@ -465,3 +465,12 @@ kept turning into relative motion with no button held. The sent motion is now cl
 inside the X screen before it is compared, so motion into an edge counts as no motion. A recentring game is detected as
 before, since its pointer stays away from the edges. `tools/tests/test_gamescope_pointer_hold_edge.py` compiles the rule
 from this patch with the 0133 rule.
+
+## 0145 steamcompmgr: touch warps do not decide the pointer hold
+
+In click mode every touch-down and touch drag warps the X pointer to the finger. 0133 read that jump as the pointer not
+following the sent motion, so each new stroke on a drawn-cursor game restarted the 30 following frames needed to release
+the hold. Short strokes never released it, and taps kept landing at the relative pointer instead of under the finger.
+wlserver now counts the warps it makes for a touch, and a frame that contains one is left out of the hold decision.
+Mouse warps still count, and a recentring game is still held. `tools/tests/test_gamescope_pointer_hold_touch_warp.py`
+compiles the rule with the 0133 rule.
