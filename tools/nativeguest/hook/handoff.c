@@ -1239,13 +1239,17 @@ static int ddh_pressure_keeps(const char *filename, char *const argv[]) {
     return 0;
 }
 
-static int ddh_pressed(const char *filename, char *const argv[], char *const envp[]) {
+// Whether this child is a job a shell with job control runs: a child of a shell, in a process group
+// other than the shell's. The shell stops, continues and waits for it with WUNTRACED, and a
+// handed-off program's stops and continues never reach a wait (they happen to its worker, which is
+// not the shell's child), so such a job is never handed off, listed or not.
+static int ddh_job_control_job(void) {
     pid_t parent = (pid_t)syscall(SYS_getppid);
-    if (ddh_exec_stub(filename) || ddh_pressure_keeps(filename, argv) || !ddh_waiter(parent)) return 0;
-    // Not a job a shell with job control runs (in a process group of its own, not the shell's): the
-    // shell stops, continues and waits for it with WUNTRACED, and a handed-off program's stops and
-    // continues never reach a wait (they happen to its worker, which is not this process's child).
-    if ((pid_t)syscall(SYS_getpgid, 0) != (pid_t)syscall(SYS_getpgid, parent)) return 0;
+    return ddh_waiter(parent) && (pid_t)syscall(SYS_getpgid, 0) != (pid_t)syscall(SYS_getpgid, parent);
+}
+
+static int ddh_pressed(const char *filename, char *const argv[], char *const envp[]) {
+    if (ddh_exec_stub(filename) || ddh_pressure_keeps(filename, argv) || !ddh_waiter((pid_t)syscall(SYS_getppid))) return 0;
     // Not a job in the foreground of its controlling terminal: a handed-off program has none (the
     // worker's setsid()), so /dev/tty, ^C and job control would miss it, whatever its standard fds
     // are ("cmd | less", "less < file", output redirected). A job started with & from a shell without
@@ -1319,6 +1323,10 @@ static void ddh_try(const char *filename, char *const argv[], char *const envp[]
     }
     // Whatever this exec becomes can still hand off its own exec (a wrapper, a script).
     syscall(SYS_fcntl, table_fd, F_SETFD, 0);
+    if (ddh_job_control_job()) {
+        ddh_debug(envp, "a job-control job:", filename);
+        return;
+    }
     if (!ddh_program_listed(list, filename, argv) && !ddh_pressed(filename, argv, envp)) {
         ddh_debug(envp, "not listed:", filename);
         return;

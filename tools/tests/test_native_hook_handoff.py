@@ -1318,6 +1318,13 @@ class NativeHookHandoffTest(unittest.TestCase):
         # run here: 4, where a child can exec an aarch64 program, else the exec's 127
         self.assertEqual("4" if self.child_status == "3" else "127", result.get("exit"), out.stdout)
 
+    def test_a_listed_program_a_shell_runs_as_a_job_control_job_is_not(self):
+        # listed, and no pressure needed: in a process group of its own under a shell, still counted
+        result, requests, out = self.run_parent("group", "4", as_shell=True)
+        self.assertEqual([], requests, out.stderr)
+        self.assertEqual("1", result.get("same"), out.stdout)
+        self.assertEqual("4" if self.child_status == "3" else "127", result.get("exit"), out.stdout)
+
     def test_below_the_limit_a_shells_child_is_not(self):
         result, requests, out = self.run_parent("wait", "3", handoff="other", pressure=1000, as_shell=True)
         self.assertEqual([], requests)

@@ -478,7 +478,9 @@ the old behavior and the old requirement.
 - OEM ROMs with their own process managers (MIUI/HyperOS, ColorOS) are outside this.
 - A listed program's stops and continues (`kill -STOP`, `SIGCONT`) reach its worker, not a wait in
   its parent: `waitpid(…, WUNTRACED)` and `WCONTINUED` report none for it. Listed programs are the
-  session's own (Steam, Wine, game helpers), whose parents start them without job control. Reading
+  session's own (Steam, Wine, game helpers), whose parents start them without job control; one a
+  shell runs as a job-control job (`wine game.exe &` in an interactive terminal) stays counted, as
+  any such job does, so its shell gets its stops. Reading
   the worker's state from `/proc` instead was tried and dropped: a stop and a continue can both
   fall between two reads.
 
