@@ -8606,6 +8606,7 @@ static unsigned char g_xbl_local_ipv4[4];
 static unsigned char g_xbl_local_ipv6[16];
 static int g_xbl_local_ipv6_ok;
 static void xbl_detect_local_ipv4_once(void);
+static void xbl_detect_local_ipv6_from_stack(void);
 static void xbl_sda_rewrite_addresses(void);
 static void xbl_prepare_local_snapshot(void);
 extern const char *uwp_auth_device_token(void);
@@ -8947,6 +8948,108 @@ static void xbl_detect_local_ipv4_once(void)
             }
         }
         fn_close(s6);
+    }
+
+    /* With only link-local IPv6 the connect() above finds nothing, so ask the stack
+       for this host's actual addresses before falling back to a substitute. */
+    xbl_detect_local_ipv6_from_stack();
+}
+
+/* The device's real IPv6 address, from the stack's own address list.
+ *
+ * The connect() trick above only reports a global address, so on a LAN that hands out
+ * link-local IPv6 only it finds nothing -- and the snapshot then claimed an IPv4
+ * address in its IPv4-mapped form as if it were IPv6. That is not this device's IPv6
+ * address; it is the IPv4 one wearing a disguise. It matters in practice: with that
+ * published, the title bound its quality-of-service socket to the real link-local
+ * address (fe80::, visible in the device's own socket table) and then had no routable
+ * IPv6 to send to, so the socket stayed unaddressed and no probe left.
+ *
+ * So ask the stack what addresses this host actually has and report one of them, the
+ * real value rather than a substitute. A global address is preferred; a link-local one
+ * is still this device's own address and is reported when it is all there is.
+ */
+static void xbl_detect_local_ipv6_from_stack(void)
+{
+    typedef int (WINAPI *pfn_WSAStartup)(WORD, void *);
+    typedef UINT_PTR (WINAPI *pfn_socket)(int, int, int);
+    typedef int (WINAPI *pfn_ioctl)(UINT_PTR, DWORD, void *, DWORD, void *, DWORD, DWORD *,
+                                    void *, void *);
+    typedef int (WINAPI *pfn_closesocket)(UINT_PTR);
+    /* SIO_ADDRESS_LIST_QUERY: the documented way to ask for this host's addresses. */
+    const DWORD sio_address_list_query = 0x00040077u;
+    HMODULE ws2;
+    pfn_WSAStartup fn_start;
+    pfn_socket fn_sock;
+    pfn_ioctl fn_ioctl;
+    pfn_closesocket fn_close;
+    unsigned char wsa_data[512];
+    unsigned char list[2048];
+    DWORD bytes = 0;
+    UINT_PTR s;
+    int count, pass, i;
+
+    if (g_xbl_local_ipv6_ok) return; /* a global address was already found */
+    ws2 = GetModuleHandleW(L"ws2_32.dll");
+    if (!ws2) ws2 = LoadLibraryW(L"ws2_32.dll");
+    if (!ws2) return;
+    fn_start = (pfn_WSAStartup)(void *)GetProcAddress(ws2, "WSAStartup");
+    fn_sock = (pfn_socket)(void *)GetProcAddress(ws2, "socket");
+    fn_ioctl = (pfn_ioctl)(void *)GetProcAddress(ws2, "WSAIoctl");
+    fn_close = (pfn_closesocket)(void *)GetProcAddress(ws2, "closesocket");
+    if (!fn_start || !fn_sock || !fn_ioctl || !fn_close) return;
+    memset(wsa_data, 0, sizeof wsa_data);
+    fn_start(0x0202, wsa_data);
+
+    s = fn_sock(23 /* AF_INET6 */, 2 /* SOCK_DGRAM */, 0);
+    if (s == (UINT_PTR)-1) return;
+    if (fn_ioctl(s, sio_address_list_query, NULL, 0, list, sizeof list, &bytes,
+                 NULL, NULL) != 0) {
+        fn_close(s);
+        return;
+    }
+    fn_close(s);
+    if (bytes < sizeof(int)) return;
+
+    memcpy(&count, list, sizeof count);
+    /* SOCKET_ADDRESS_LIST is a count followed by { pointer, length } records, aligned
+       for the pointer size of the build. */
+    {
+        size_t stride = sizeof(void *) + sizeof(int);
+        int pad = (int)(sizeof(void *) - (stride % sizeof(void *))) % (int)sizeof(void *);
+        size_t base = sizeof(void *) == 8 ? 8 : 4;
+        stride += (size_t)pad;
+
+        for (pass = 0; pass < 2; pass++) {
+            for (i = 0; i < count; i++) {
+                unsigned char *rec = list + base + (size_t)i * stride;
+                void *sa = NULL;
+                int sa_len = 0;
+                unsigned char *a;
+                int is_loopback = 1, is_link_local, k;
+
+                if ((size_t)(rec - list) + stride > bytes) break;
+                memcpy(&sa, rec, sizeof(void *));
+                memcpy(&sa_len, rec + sizeof(void *), sizeof(int));
+                if (!sa || sa_len < 24) continue;
+                a = (unsigned char *)sa;
+                if (a[0] != 23 || a[1] != 0) continue; /* not AF_INET6 */
+                for (k = 8; k < 23; k++)
+                    if (a[k]) { is_loopback = 0; break; }
+                if (is_loopback) continue;
+                is_link_local = (a[8] == 0xfe && (a[9] & 0xc0) == 0x80);
+                /* First pass takes a globally routable address; the second takes the
+                   link-local one only when there is nothing better. */
+                if (pass == 0 && is_link_local) continue;
+                if (pass == 1 && !is_link_local) continue;
+                memcpy(g_xbl_local_ipv6, a + 8, 16);
+                g_xbl_local_ipv6_ok = 1;
+                svc_tracef("xbl_devaddr local ipv6=%02x%02x:%02x%02x:...: from address "
+                           "list%s", (unsigned)a[8], (unsigned)a[9], (unsigned)a[10],
+                           (unsigned)a[11], is_link_local ? " (link-local)" : "");
+                return;
+            }
+        }
     }
 }
 
@@ -9775,6 +9878,7 @@ static HRESULT __stdcall xbl_ept_get_Name(xbl_ept_object *self, hstring_t *out)
 {
     if (!out) return E_POINTER;
     *out = svc_string(self->name);
+    svc_tracef("xbl_ept_get_Name -> %ls", self->name);
     return S_OK;
 }
 static HRESULT __stdcall xbl_ept_get_SocketKind(xbl_ept_object *self, INT32 *out)
