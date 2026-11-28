@@ -183,6 +183,27 @@ static void nested_wait(int sig) {
   errno = saved;
 }
 
+// prepclose: another thread's close_range(799, 801) has looked at the kept fds, none of them the
+// table's yet, and waits on the hook's test gate while the first fork makes the table at 800
+static int prep_in[2], prep_out[2];
+static long prep_closed = -2;
+
+static void *prep_closer(void *unused) {
+  (void)unused;
+  char gate[48];
+  snprintf(gate, sizeof(gate), "%d %d %d", prep_in[0], prep_out[1], (int)syscall(SYS_gettid));
+  setenv("DDNATV_TEST_CLOSE_RANGE_GATE", gate, 1);
+  prep_closed = syscall(SYS_close_range, 799, 801, 0);
+  return NULL;
+}
+
+static void *prep_release(void *unused) {
+  (void)unused;
+  usleep(300000);  // the fork is making the table by now
+  if (write(prep_in[1], "1", 1) != 1) _exit(122);
+  return NULL;
+}
+
 // twowaits: one thread's wait has reaped the forked child (held there by the hook's test gate) when
 // another thread's wait takes the program's exit; the child is reported once
 static int two_in[2], two_out[2];
@@ -316,6 +337,30 @@ int main(int argc, char **argv) {
     printf("otherwait3\t%d\n", (int)wait3(&status, WNOHANG | __WNOTHREAD, NULL));
     nothread_go(2);
     pthread_join(forker, NULL);
+    return 0;
+  }
+  if (strcmp(argv[1], "prepclose") == 0) {
+    if (pipe(prep_in) != 0 || pipe(prep_out) != 0) return 1;
+    pthread_t closer, release;
+    pthread_create(&closer, NULL, prep_closer, NULL);
+    char c;
+    if (read(prep_out[0], &c, 1) != 1) return 1;  // it has looked
+    pthread_create(&release, NULL, prep_release, NULL);
+    pid_t pid = fork();
+    if (pid == 0) {
+      execl("/bin/target", "target", argv[2], (char *)NULL);
+      _exit(127);
+    }
+    pthread_join(release, NULL);
+    pthread_join(closer, NULL);
+    printf("ranged\t%ld\n", prep_closed);
+    char target[64];
+    ssize_t n = readlink("/proc/self/fd/800", target, sizeof(target) - 1);
+    if (n > 0) target[n] = 0;
+    printf("table\t%d\n", n > 0 && strncmp(target, "/memfd:ddnatv-handoff", 21) == 0);
+    int status = 0;
+    printf("same\t%d\n", waitpid(pid, &status, 0) == pid);
+    if (WIFEXITED(status)) printf("exit\t%d\n", WEXITSTATUS(status));
     return 0;
   }
   // waitidpid: the child holds before its exec until the parent's wait has begun
@@ -521,6 +566,7 @@ DUPRACE = r"""
 #include <unistd.h>
 
 static int in[2], out[2];
+static long closed = -2;
 
 static int is(int fd, const char *what) {
   char path[64], target[64];
@@ -536,13 +582,14 @@ static void *closer(void *unused) {
   char gate[48];
   snprintf(gate, sizeof(gate), "%d %d %d", in[0], out[1], (int)syscall(SYS_gettid));
   setenv("DDNATV_TEST_CLOSE_RANGE_GATE", gate, 1);
-  syscall(SYS_close_range, 899, 2000, 0);
+  closed = syscall(SYS_close_range, 899, 2000, 0);
   return NULL;
 }
 
 int main(void) {
   printf("kept\t%d\n", is(900, "anon_inode:[pidfd]") && is(901, "anon_inode:[pidfd]") && is(1000, "/memfd:"));
   int file = open("/dev/null", O_WRONLY);
+  if (dup2(file, 950) != 950) return 1;  // an ordinary fd in the range, which it closes
   if (pipe(in) != 0 || pipe(out) != 0) return 1;
   pthread_t thread;
   pthread_create(&thread, NULL, closer, NULL);
@@ -551,6 +598,8 @@ int main(void) {
   dup2(file, 900);
   if (write(in[1], "111", 3) != 3) return 1;  // one for each part
   pthread_join(thread, NULL);
+  printf("ranged\t%ld\n", closed);
+  printf("ordinary\t%d\n", fcntl(950, F_GETFD) == -1);
   printf("spare\t%d\n", is(901, "anon_inode:[pidfd]"));
   printf("table\t%d\n", is(1000, "/memfd:"));
   printf("parent\t%d\n", (int)getppid());
@@ -701,7 +750,7 @@ class NativeHookHandoffTest(unittest.TestCase):
         cls.tmp.cleanup()
 
     def run_parent(self, *argv, handoff="target", hook=True, reports=True, pressure=None, as_shell=False, terminal=False,
-                   delay=0):
+                   delay=0, extra_env=None):
         name = "dd-handoff-test-%d-%s-%s-%d" % (os.getpid(), self.id().rsplit(".", 1)[-1], handoff, hook)
         spawner = FakeSpawner(name, self.prefix or [], self.root, reports, delay)
         spawner.start()
@@ -711,6 +760,7 @@ class NativeHookHandoffTest(unittest.TestCase):
             hook_env["LD_PRELOAD"] = str(self.hook)
         if pressure is not None:
             hook_env["DD_HANDOFF_PRESSURE"] = str(pressure)
+        hook_env.update(extra_env or {})
         if "-L" in (self.prefix or []):
             # a dynamic program a child execs runs through binfmt_misc, whose qemu-user takes its sysroot from here
             hook_env["QEMU_LD_PREFIX"] = self.prefix[self.prefix.index("-L") + 1]
@@ -999,6 +1049,13 @@ class NativeHookHandoffTest(unittest.TestCase):
         self.assertEqual("7", result.get("exit"), out.stdout)
 
     def test_a_late_record_of_a_spawned_child_keeps_a_handoffs_owner(self):
+        self.late_record()
+
+    def test_a_late_record_keeps_an_owner_whose_start_was_not_read(self):
+        # the fork's child could not read its own start time: its record has none to be told by
+        self.late_record({"DDH_TEST_FORK_START_UNKNOWN": "1"})
+
+    def late_record(self, env=None):
         if self.child_status != "3":
             self.skipTest("a child here cannot exec an aarch64 program (no binfmt_misc), so nothing can be spawned")
         # the pid has to be given again, which only a pid namespace of the test's own allows
@@ -1015,7 +1072,7 @@ class NativeHookHandoffTest(unittest.TestCase):
             self.assertEqual(0, out.returncode, out.stderr)
             self.assertNotIn("skipped", out.stderr, out.stderr)
             return
-        result, requests, out = self.run_parent("laterecord", "sleep")
+        result, requests, out = self.run_parent("laterecord", "sleep", extra_env=env)
         self.assertEqual("1", result.get("reused"), out.stdout + out.stderr)
         self.assertEqual("0", result.get("spawned"), out.stdout)
         self.assertEqual("1", result.get("reaped"), out.stdout)
@@ -1126,9 +1183,21 @@ class NativeHookHandoffTest(unittest.TestCase):
         parent, result, out = self.run_worker_program("duprace", DUPRACE, table_fd=1000)
         self.assertEqual(0, out.returncode, out.stderr)
         self.assertEqual("1", result.get("kept"), out.stdout + out.stderr)
+        # the close_range() worked: an ordinary fd in its range is closed, the kept ones above 900 are not
+        self.assertEqual("0", result.get("ranged"), out.stdout)
+        self.assertEqual("1", result.get("ordinary"), out.stdout)
         self.assertEqual("1", result.get("spare"), out.stdout)
         self.assertEqual("1", result.get("table"), out.stdout)
         self.assertEqual(str(parent), result.get("parent"), out.stdout)
+
+    def test_a_table_made_while_a_close_range_runs_stays_open(self):
+        # made by the first fork, as when making it at the start failed
+        result, requests, out = self.run_parent("prepclose", "4", extra_env={"DDH_TEST_LATE_TABLE": "1"})
+        self.assertEqual("0", result.get("ranged"), out.stdout + out.stderr)
+        self.assertEqual("1", result.get("table"), out.stdout)
+        self.assertEqual(1, len(requests), out.stderr)
+        self.assertEqual("1", result.get("same"), out.stdout)
+        self.assertEqual("4", result.get("exit"), out.stdout)
 
     def test_a_dup2_onto_the_parents_pidfd_makes_no_descriptor_and_keeps_the_parent(self):
         parent, result, out = self.run_worker_program("dupover", DUPOVER)

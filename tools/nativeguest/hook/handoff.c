@@ -91,6 +91,7 @@ static void ddh_prepare_failed(const char *step) {
 }
 
 static void ddh_keep(int fd);
+static void ddh_unkeep(int fd);
 
 // An fd's target that is one of Android's binder devices (directly or through binderfs).
 static int ddh_is_binder(const char *target) {
@@ -169,6 +170,22 @@ static int ddh_record_pending(uint64_t r) {
     return 0;
 }
 
+// Whether child has a handoff whose program is running or whose exit is not yet reported, other than
+// one of a child that started at start (a time read for it, else any)
+static int ddh_pid_pending_other(pid_t child, long start) {
+    struct ddh_table *t = __atomic_load_n(&g_ddh, __ATOMIC_ACQUIRE);
+    if (!t) return 0;
+    pid_t me = getpid();
+    for (int i = 0; i < DDH_SLOTS; i++) {
+        struct ddh_entry *e = &t->e[i];
+        int st = __atomic_load_n(&e->state, __ATOMIC_ACQUIRE);
+        if ((st != DDH_HANDED && st != DDH_EXITED && st != DDH_TAKEN) || e->parent != me || e->child != child) continue;
+        if (!(start > 0 && e->child_start > 0 && ((uint64_t)e->child_start & DDH_REC_START) == ((uint64_t)start & DDH_REC_START)))
+            return 1;
+    }
+    return 0;
+}
+
 // The record of a posix_spawn() child, by the parent: by now the child may be gone, its pid another
 // child's.
 static void ddh_forked_by(pid_t child, pid_t thread) {
@@ -181,6 +198,11 @@ static void ddh_forked_by(pid_t child, pid_t thread) {
     uint64_t *slot = &map[(uint32_t)child % DDH_FORKS];
     uint64_t seen = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
     for (;;) {
+        // A fork child that could not read its own start time (out of fds, say) has no time to tell its
+        // record by: it stays while the pid has a handoff pending that is not this child's.
+        if (seen && ddh_record_child(seen) == child && (seen & DDH_REC_SELF) && !(seen & DDH_REC_KNOWN) &&
+            ddh_pid_pending_other(child, start))
+            return;
         if (seen && ddh_record_child(seen) == child && (seen & DDH_REC_KNOWN)) {
             // A child that recorded itself, started when the time read here says, has the pid: this
             // one is gone, and that time was the other child's.
@@ -225,13 +247,18 @@ static void ddh_forked(pid_t thread) {
     if (__atomic_load_n(&g_ddh, __ATOMIC_ACQUIRE)) {
         int saved = errno;
         pid_t me = (pid_t)syscall(SYS_getpid);
-        uint64_t mine = ddh_fork_record(me, thread, ddh_start_time(me), 1);
+        // tests only: as a child that cannot read its start time
+        long start = getenv("DDH_TEST_FORK_START_UNKNOWN") ? -1 : ddh_start_time(me);
+        uint64_t mine = ddh_fork_record(me, thread, start, 1);
         __atomic_store_n(&old[(uint32_t)me % DDH_FORKS], mine, __ATOMIC_RELEASE);
         errno = saved;
     }
     munmap(old, (size_t)DDH_FORKS * sizeof(uint64_t));
     ddh_forks(1);
 }
+
+static int ddh_prepare_table(void);
+static int ddh_is_table(int fd, const struct ddh_table *t);
 
 static void ddh_prepare(void) {
     // the parent records which thread forks each child (ddh_forked_by()); a child refuses a handoff
@@ -243,24 +270,29 @@ static void ddh_prepare(void) {
         __atomic_store_n(&g_ddh_preparing, 0, __ATOMIC_RELEASE);
         return;
     }
+    // a second try for a table another thread's close took before it was kept
+    for (int attempt = 0; attempt < 2 && !ddh_prepare_table(); attempt++) {}
+    __atomic_store_n(&g_ddh_preparing, 0, __ATOMIC_RELEASE);
+}
+
+// 1 when the table is made (g_ddh), 0 when its fd went to another thread's close before that one
+// could see it was kept; the other failures are logged and end the trying too (1).
+static int ddh_prepare_table(void) {
     int fd = (int)syscall(SYS_memfd_create, "ddnatv-handoff", 1 /* MFD_CLOEXEC */);
     if (fd < 0) {
         ddh_prepare_failed("memfd_create");
-        __atomic_store_n(&g_ddh_preparing, 0, __ATOMIC_RELEASE);
-        return;
+        return 1;
     }
     if (ftruncate(fd, sizeof(struct ddh_table)) != 0) {
         ddh_prepare_failed("ftruncate");
         close(fd);
-        __atomic_store_n(&g_ddh_preparing, 0, __ATOMIC_RELEASE);
-        return;
+        return 1;
     }
     struct ddh_table *p = mmap(NULL, sizeof(struct ddh_table), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (p == MAP_FAILED) {
         ddh_prepare_failed("mmap");
         close(fd);
-        __atomic_store_n(&g_ddh_preparing, 0, __ATOMIC_RELEASE);
-        return;
+        return 1;
     }
     // Out of the way of the numbers programs redirect, and kept open when a child closes every
     // inherited fd before exec (Python's subprocess does): the child needs it for its handoff.
@@ -277,11 +309,23 @@ static void ddh_prepare(void) {
         p->pad[1] = (int32_t)time(NULL);
         p->pad[2] = (int32_t)(intptr_t)p;
     }
+    // Another thread's close() or close_range() that looked at the kept fds before this one was among
+    // them may have closed it (and an open() taken the number): once those are over, it is still this
+    // table, or it is given up and made again.
+    int settled = kept_settle();
+    if (!settled || !ddh_is_table(fd, p)) {
+        int ours = ddh_is_table(fd, p);
+        ddh_unkeep(fd);
+        if (ours) syscall(SYS_close, fd);
+        munmap(p, sizeof(struct ddh_table));
+        return 0;
+    }
     g_ddh_fd = fd;
     g_ddh_owner = getpid();
     __atomic_store_n(&g_ddh, p, __ATOMIC_RELEASE);
-    __atomic_store_n(&g_ddh_preparing, 0, __ATOMIC_RELEASE);
+    return 1;
 }
+
 
 // Whether fd is still this table: a program may have put a file of its own at that number.
 static int ddh_is_table(int fd, const struct ddh_table *t) {
@@ -797,7 +841,8 @@ __attribute__((constructor)) static void ddh_init(void) {
     ddh_find_worker_binder();
     ddh_setup_report();
     ddh_find_parent_table();
-    ddh_prepare();
+    // tests only: as when the table could not be made here, and the first fork makes it
+    if (!getenv("DDH_TEST_LATE_TABLE")) ddh_prepare();
 }
 
 static int ddh_has_arg(char *const argv[], const char *prefix, size_t len) {

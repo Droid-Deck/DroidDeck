@@ -240,12 +240,20 @@ static void clear_dns_redirect(int fd) {
 int close(int fd) {
     static int (*orig_close)(int) = NULL;
     if (!orig_close) orig_close = (int (*)(int))dlsym(RTLD_NEXT, "close");
+    unsigned epoch = kept_close_begin();
     // The ARM translator's memory file (privileged.c): left open, as if it were closed
-    if (g_kept_fd_count > 0 && is_kept_fd(fd)) return 0;
+    if (g_kept_fd_count > 0 && is_kept_fd(fd)) {
+        kept_close_end(epoch);
+        return 0;
+    }
     clear_dns_redirect(fd);
     set_chosen_port_fd(fd, 0);
     forget_proc_root_fd(fd);
-    return orig_close ? orig_close(fd) : -1;
+    int r = orig_close ? orig_close(fd) : -1;
+    int saved = errno;
+    kept_close_end(epoch);
+    errno = saved;
+    return r;
 }
 
 int dup2(int oldfd, int newfd) {

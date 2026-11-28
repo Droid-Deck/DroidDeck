@@ -70,6 +70,36 @@ static int is_kept_fd(int fd) {
     return 0;
 }
 
+// Closes under way (close(), close_range()), counted by the epoch they began in: one that looked at
+// the list before a fd was added to it may still close that fd. A thread that makes and keeps a fd
+// while others run (hook/handoff.c's table) moves the epoch on afterwards, waits for the closes of
+// the one before (kept_settle()), and only then trusts the fd to be its own still.
+static unsigned g_close_epoch;
+static int g_closers[2];
+
+static unsigned kept_close_begin(void) {
+    for (;;) {
+        unsigned epoch = __atomic_load_n(&g_close_epoch, __ATOMIC_SEQ_CST) & 1;
+        __atomic_add_fetch(&g_closers[epoch], 1, __ATOMIC_SEQ_CST);
+        if ((__atomic_load_n(&g_close_epoch, __ATOMIC_SEQ_CST) & 1) == epoch) return epoch;
+        __atomic_sub_fetch(&g_closers[epoch], 1, __ATOMIC_SEQ_CST);
+    }
+}
+
+static void kept_close_end(unsigned epoch) { __atomic_sub_fetch(&g_closers[epoch], 1, __ATOMIC_SEQ_CST); }
+
+// 1 once every close that began before now has ended; 0 after a second without (one interrupted by
+// a signal whose handler is the caller, say): then nothing it made since can be trusted.
+static int kept_settle(void) {
+    unsigned old = __atomic_fetch_add(&g_close_epoch, 1, __ATOMIC_SEQ_CST) & 1;
+    for (int i = 0; i < 1000; i++) {
+        if (__atomic_load_n(&g_closers[old], __ATOMIC_SEQ_CST) == 0) return 1;
+        struct timespec pause = {0, 1000 * 1000};
+        nanosleep(&pause, NULL);
+    }
+    return 0;
+}
+
 // Calls fn for each part of [first, last] that leaves out the descriptors in kept (ascending);
 // the first nonzero answer of fn is returned, else 0.
 static int for_each_range_without(unsigned int first, unsigned int last, const int *kept, int nkept,
@@ -493,8 +523,9 @@ int setns(int fd, int nstype) {
 
 static int close_range_all(unsigned int first, unsigned int last, int flags);
 
-// Tests only ("IN OUT TID"): after each part it closes, thread TID's close_range() writes a byte to
-// OUT and waits for one on IN, as a thread descheduled between the parts would.
+// Tests only ("IN OUT TID"): before each part it closes, once it has looked at the kept fds, thread
+// TID's close_range() writes a byte to OUT and waits for one on IN, as a thread descheduled there
+// would.
 static void close_range_test_gate(void) {
     const char *gate = getenv("DDNATV_TEST_CLOSE_RANGE_GATE");
     int in, out, tid;
@@ -507,18 +538,16 @@ static void close_range_test_gate(void) {
 }
 
 static int close_range_part(unsigned int first, unsigned int last, void *flags) {
-    int r = close_range_all(first, last, *(int *)flags);
     close_range_test_gate();
-    return r;
+    return close_range_all(first, last, *(int *)flags);
 }
 
-int close_range(unsigned int first, unsigned int last, int flags) {
-    if (!(flags & CLOSE_RANGE_CLOEXEC)) forget_proc_root_range(first, last);
+static int close_range_kept(unsigned int first, unsigned int last, int flags) {
     // Close-on-exec only (CLOSE_RANGE_CLOEXEC) leaves the translator's files open
     int snapshot[DDNATV_MAX_KEPT_FDS];
     const int *kept = (flags & CLOSE_RANGE_CLOEXEC) ? g_cloexec_kept_fds : snapshot;
     int kept_count = (flags & CLOSE_RANGE_CLOEXEC) ? g_cloexec_kept_count : kept_snapshot(snapshot);
-    if (kept_count == 0) return close_range_all(first, last, flags);
+    if (kept_count == 0) return close_range_part(first, last, &flags);
     // The table is unshared once, even when every fd in the range is kept: the system call itself on
     // the one number no fd has (close_range_all() would emulate a missing call by closing fds)
     if (flags & CLOSE_RANGE_UNSHARE) {
@@ -532,6 +561,16 @@ int close_range(unsigned int first, unsigned int last, int flags) {
         flags &= ~CLOSE_RANGE_UNSHARE;
     }
     return for_each_range_without(first, last, kept, kept_count, close_range_part, &flags);
+}
+
+int close_range(unsigned int first, unsigned int last, int flags) {
+    if (!(flags & CLOSE_RANGE_CLOEXEC)) forget_proc_root_range(first, last);
+    unsigned epoch = kept_close_begin();
+    int r = close_range_kept(first, last, flags);
+    int saved = errno;
+    kept_close_end(epoch);
+    errno = saved;
+    return r;
 }
 
 // glibc's closefrom() makes the close_range system call itself, past the function above
