@@ -604,7 +604,7 @@ public final class PadBridge {
         return false;
     }
 
-    static boolean rightStickUsesRxRy(MotionEvent event, InputDevice device, Map<Integer, Boolean> layouts) {
+    public static boolean rightStickUsesRxRy(MotionEvent event, InputDevice device, Map<Integer, Boolean> layouts) {
         int source = event.getSource();
         if (wiredXboxLayout(device, source)) return true;
         boolean hasRxRy = hasAxis(device, source, MotionEvent.AXIS_RX)
