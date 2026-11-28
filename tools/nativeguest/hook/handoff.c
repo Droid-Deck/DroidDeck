@@ -1757,15 +1757,8 @@ static ddh_wait4_f ddh_real_wait4(void) {
 
 // A wait interrupted by a signal: as the real call, which a handler installed with SA_RESTART restarts.
 // The app's and the program's SIGCHLD are the usual ones.
-// Waits under way whose real call can reap a forked child that handed its program off, from before
-// that call until they have marked its entry (reaped) or let it be: another waiter's ECHILD for that
-// child means one of them has it, and the entry is that waiter's to mark first. Without this, both
-// would report the child: one with the program's status, the other with the forked child's own.
-static int g_ddh_reaping;
-static void ddh_reaping(int change) { __atomic_add_fetch(&g_ddh_reaping, change, __ATOMIC_ACQ_REL); }
-
-// Tests only ("IN OUT TID"): thread TID's wait, once its real call has reaped a child, writes a byte
-// to OUT and waits for one on IN, as a waiter descheduled before it looks at what it reaped would.
+// Tests only ("IN OUT TID"): thread TID's wait, once its look has found a child, writes a byte to OUT
+// and waits for one on IN, as a waiter descheduled before it takes that child would.
 static void ddh_wait_gate(void) {
     const char *gate = getenv("DDH_TEST_WAIT_GATE");
     int in, out, tid;
@@ -1778,22 +1771,12 @@ static void ddh_wait_gate(void) {
 }
 
 // The forked child of an entry whose program has exited: 1 once reaped (or already gone), 0 when it is
-// still exiting and WNOHANG was asked for, or the wait was interrupted.
+// still exiting and WNOHANG was asked for, or the wait was interrupted. Gone means another wait reaped
+// it, and that one never reports it (ddh_wait()).
 static int ddh_reap_shim(ddh_wait4_f real, struct ddh_entry *e, pid_t child, int options) {
+    (void)e;
     pid_t r = real(child, NULL, options & (WNOHANG | __WALL | __WNOTHREAD), NULL);
-    if (r == child) return 1;
-    if (r >= 0 || errno != ECHILD) return 0;
-    // Gone: reaped by another waiter, which marks e as soon as it has looked (waited for here: it is
-    // between its real call and the mark, and would report the child itself if e were released
-    // first), or by the kernel (SIGCHLD ignored), with no waiter under way to wait for. A second at
-    // most, for a waiter blocked in its real call meanwhile, which has reaped nothing of e's.
-    int saved = errno;
-    for (int i = 0; i < 1000 && !__atomic_load_n(&e->reaped, __ATOMIC_ACQUIRE) && __atomic_load_n(&g_ddh_reaping, __ATOMIC_ACQUIRE); i++) {
-        struct timespec pause = {0, 1000 * 1000};
-        nanosleep(&pause, NULL);
-    }
-    errno = saved;
-    return 1;
+    return r == child || (r < 0 && errno == ECHILD);
 }
 
 // The program of an exited entry a wait for pid takes: its pid and status, the entry released (or
@@ -1864,12 +1847,8 @@ static pid_t ddh_wait(pid_t pid, int *status, int options, struct rusage *ru) {
         struct ddh_entry *e = pid > 0 ? ddh_find(pid) : NULL;
         if (e && !ddh_selects(e, pid)) e = NULL;
         if (pid > 0 && e) {
-            if (!e->reaped) {
-                ddh_reaping(1);
-                if (real(pid, NULL, WNOHANG | (options & (__WALL | __WNOTHREAD)), NULL) == pid)
-                    __atomic_store_n(&e->reaped, 1, __ATOMIC_RELEASE);
-                ddh_reaping(-1);
-            }
+            if (!e->reaped && real(pid, NULL, WNOHANG | (options & (__WALL | __WNOTHREAD)), NULL) == pid)
+                __atomic_store_n(&e->reaped, 1, __ATOMIC_RELEASE);
             if (ddh_take_for(e, pid)) {
                 // the forked child is between its last write and its exit: reap it first, or a later
                 // wait() would report its pid a second time (not blocking for WNOHANG: then later)
@@ -1895,28 +1874,37 @@ static pid_t ddh_wait(pid_t pid, int *status, int options, struct rusage *ru) {
             return done;
         }
         int live = pid <= 0 && ddh_any_live(pid);
-        int wstatus = 0;
-        ddh_reaping(1);
-        pid_t r = real(pid, &wstatus, live ? options | WNOHANG : options, ru);
-        if (r > 0) {
+        // A look first (WNOWAIT), then the reap of the child it found alone. A forked child that
+        // handed its program off is only ever reaped here, never reported, however late this wait gets
+        // to it: another wait may have reported its program already.
+        idtype_t type = pid > 0 ? P_PID : pid == -1 ? P_ALL : P_PGID;
+        id_t id = pid > 0 ? (id_t)pid : pid == 0 ? (id_t)syscall(SYS_getpgid, 0) : (id_t)-pid;
+        int look = WEXITED | WNOWAIT | (options & (__WALL | __WNOTHREAD | __WCLONE)) |
+                   ((options & WUNTRACED) ? WSTOPPED : 0) | ((options & WCONTINUED) ? WCONTINUED : 0) |
+                   ((live || (options & WNOHANG)) ? WNOHANG : 0);
+        siginfo_t seen;
+        memset(&seen, 0, sizeof(seen));
+        pid_t r = (pid_t)call_orig_syscall(SYS_waitid, (unsigned long)type, (unsigned long)id, (unsigned long)&seen,
+                                           (unsigned long)look, 0, 0);
+        if (r == 0 && seen.si_pid > 0) {
+            pid_t child = seen.si_pid;
             ddh_wait_gate();
             // A stop or a continue reaps nothing: reported as it is, the entry and the claim left alone
-            int ended = WIFEXITED(wstatus) || WIFSIGNALED(wstatus);
-            struct ddh_entry *h = ended ? ddh_find(r) : NULL;
+            int ended = seen.si_code == CLD_EXITED || seen.si_code == CLD_KILLED || seen.si_code == CLD_DUMPED;
+            struct ddh_entry *h = ended ? ddh_find(child) : NULL;
             if (h && !h->reaped) {
+                real(child, NULL, WNOHANG | (options & (__WALL | __WNOTHREAD)), NULL);
                 __atomic_store_n(&h->reaped, 1, __ATOMIC_RELEASE);  // the forked child that handed its program off
-                ddh_reaping(-1);
                 continue;
             }
+            int wstatus = 0;
+            r = real(child, &wstatus, options | WNOHANG, ru);
+            if (r != child) continue;  // another wait took it
             // A forked child that died while handing its program off (a signal): its entry is done.
-            if (ended && !h && (h = ddh_claiming(r))) ddh_release(h, NULL);
-            ddh_reaping(-1);
+            if ((WIFEXITED(wstatus) || WIFSIGNALED(wstatus)) && (h = ddh_claiming(r))) ddh_release(h, NULL);
             if (status) *status = wstatus;
             return r;
         }
-        int err = errno;
-        ddh_reaping(-1);
-        errno = err;
         // No child left: a handoff may have claimed its entry since the look above, and another
         // waiter reaped its forked child. The program still runs, so this wait goes on.
         if (!live && r < 0 && errno == ECHILD) {
@@ -2017,10 +2005,8 @@ static int ddh_waitid(idtype_t idtype, id_t id, siginfo_t *info, int options) {
             int exited = seen.si_code == CLD_EXITED || seen.si_code == CLD_KILLED || seen.si_code == CLD_DUMPED;
             struct ddh_entry *h = exited ? ddh_find(child) : NULL;
             if (h && !h->reaped) {
-                ddh_reaping(1);
                 if (w4 && w4(child, NULL, WNOHANG | carried, NULL) == child)
                     __atomic_store_n(&h->reaped, 1, __ATOMIC_RELEASE);  // the forked child that handed its program off
-                ddh_reaping(-1);
                 continue;
             }
             if (options & WNOWAIT) {

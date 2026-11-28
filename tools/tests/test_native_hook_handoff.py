@@ -204,8 +204,9 @@ static void *prep_release(void *unused) {
   return NULL;
 }
 
-// twowaits: one thread's wait has reaped the forked child (held there by the hook's test gate) when
-// another thread's wait takes the program's exit; the child is reported once
+// twowaits: one thread's wait has found the forked child (held there by the hook's test gate, for
+// longer than any other wait would wait for it) when another thread's wait takes the program's exit;
+// the child is reported once
 static int two_in[2], two_out[2];
 
 static void *first_waiter(void *unused) {
@@ -221,7 +222,7 @@ static void *first_waiter(void *unused) {
 
 static void *releaser(void *unused) {
   (void)unused;
-  usleep(300000);  // the other wait is under way by now
+  usleep(1500000);  // the other wait is under way by now, and has had more than a second
   if (write(two_in[1], "1", 1) != 1) _exit(122);
   return NULL;
 }
