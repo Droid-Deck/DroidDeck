@@ -371,6 +371,32 @@ class TouchpadGesturesTest {
         assertTrue(events.isEmpty())
     }
 
+    @Test fun aSecondFingerAfterAPhysicalButtonPressIsNotARightClick() {
+        touch(MotionEvent.ACTION_DOWN, 0, 1 to (400f to 300f))
+        touchpad.buttonPressed()
+        advance(10)
+        touch(MotionEvent.ACTION_POINTER_DOWN, 1, 1 to (400f to 300f), 2 to (600f to 300f))
+        advance(40)
+        touch(MotionEvent.ACTION_POINTER_UP, 1, 1 to (400f to 300f), 2 to (600f to 300f))
+        touch(MotionEvent.ACTION_UP, 0, 1 to (400f to 300f))
+        advance(TouchTiming.HOLD_MS + 100)
+        assertTrue(events.isEmpty())
+        twoFingerTapStillRightClicks()
+    }
+
+    private fun twoFingerTapStillRightClicks() {
+        advance(1000)
+        events.clear()
+        touch(MotionEvent.ACTION_DOWN, 0, 1 to (400f to 300f))
+        advance(10)
+        touch(MotionEvent.ACTION_POINTER_DOWN, 1, 1 to (400f to 300f), 2 to (600f to 300f))
+        advance(40)
+        touch(MotionEvent.ACTION_POINTER_UP, 1, 1 to (400f to 300f), 2 to (600f to 300f))
+        touch(MotionEvent.ACTION_UP, 0, 1 to (400f to 300f))
+        advance(TouchTiming.HOLD_MS + 100)
+        assertTrue("right down" in events)
+    }
+
     private fun tap() {
         touch(MotionEvent.ACTION_DOWN, 0, 1 to (400f to 300f))
         advance(80)

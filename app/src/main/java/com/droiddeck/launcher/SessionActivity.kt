@@ -905,6 +905,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             override fun dispatchPointerCaptureChanged(hasCapture: Boolean) {
                 super.dispatchPointerCaptureChanged(hasCapture)
                 capturedTouchpad.cancel()
+                heldButtons.release(64)
                 Log.i(TAG, "pointer capture " + if (hasCapture) "on" else "off")
                 if (hasCapture) {
                     pointerCaptureRefused = false
@@ -4161,7 +4162,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onRelativeMouse((x - CAPTURED_PAD_CENTRE) * scale, (y - CAPTURED_PAD_CENTRE) * scale)
         }
         override fun onButton(button: Int, pressed: Boolean, x: Float, y: Float) {
-            heldButtons.set(8, button, pressed)
+            heldButtons.set(64, button, pressed)
         }
         override fun onThreeFingerTap(): Boolean = false
     }
@@ -5745,7 +5746,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         when (event.actionMasked) {
             MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> {
                 if (pad && event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) capturedTouchpad.buttonPressed()
-                guestMouseButton(event.actionButton)?.let { heldButtons.set(8, it, event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) }
+                guestMouseButton(event.actionButton)?.let { heldButtons.set(if (pad) 64 else 8, it, event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) }
             }
             else -> if (pad) return onCapturedTouchpad(event)
         }

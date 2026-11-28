@@ -34,6 +34,7 @@ class TouchpadGestures(
     private var held = false
     private var secondDownAt = 0L
     private var secondWasTap = false
+    private var pressed = false
     private var twoFingers = false
     private var scrollAnchorX = 0f
     private var scrollAnchorY = 0f
@@ -92,6 +93,7 @@ class TouchpadGestures(
     }
 
     fun buttonPressed() {
+        pressed = true
         handler.removeCallbacks(longPress)
         travelled = slopPx + 1f
         secondWasTap = false
@@ -123,7 +125,7 @@ class TouchpadGestures(
                 releaseClick()
                 lastX = event.x; lastY = event.y
                 downAt = event.eventTime
-                travelled = 0f; held = false; twoFingers = false; scrolled = false; secondWasTap = false
+                travelled = 0f; held = false; twoFingers = false; scrolled = false; secondWasTap = false; pressed = false
                 fingers = 1; pinching = false
                 anchorId = event.getPointerId(0); moverId = -1; holdDrag = false; scrollLocked = false
                 if (clicks && event.eventTime - lastTapAt < TouchTiming.DOUBLE_TAP_MS) {
@@ -150,7 +152,7 @@ class TouchpadGestures(
                 if (holdDrag) return true
                 twoFingers = true
                 secondDownAt = event.eventTime
-                secondWasTap = true
+                secondWasTap = !pressed
                 scrollAnchorX = (event.getX(0) + event.getX(1)) / 2f
                 scrollAnchorY = (event.getY(0) + event.getY(1)) / 2f
                 pinchSpan = span(event)
