@@ -1594,8 +1594,9 @@ private:
                 DroidDeckXrTracking latched;
                 const bool haveLatch = latch_.Read(&latched) && XrTrackingFile::Fresh(latched);
                 const auto now = std::chrono::steady_clock::now();
+                const bool latchAdvanced = haveLatch && latched.seq != lastLatch;
                 if (haveLatch) {
-                    if (latched.seq != lastLatch) {
+                    if (latchAdvanced) {
                         lastLatch = latched.seq;
                         DriverPose_t head = XrHeadPose(latched, true);
                         VRServerDriverHost()->TrackedDevicePoseUpdated(id_, head, sizeof(head));
@@ -1608,6 +1609,10 @@ private:
                     lastHands = now;
                     bool fresh = xr_.Read(&xr) && XrTrackingFile::Fresh(xr);
                     if (fresh) PublishChaperone(xr);
+                    if (haveLatch && !latchAdvanced && !(fresh && XrTrackingFile::Tracked(xr.head))) {
+                        DriverPose_t head = XrHeadPose(xr, fresh);
+                        VRServerDriverHost()->TrackedDevicePoseUpdated(id_, head, sizeof(head));
+                    }
                     for (int hand = 0; hand < 2; hand++) if (CardboardController *pad = ActiveHand(hand)) {
                         DroidDeckXrHand state = fresh ? xr.hands[hand] : DroidDeckXrHand{};
                         pad->UpdateXr(state, fresh ? xr.predicted_ns : 0);
