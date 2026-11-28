@@ -450,13 +450,22 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         return true
     }
     private val uiHandler = Handler(Looper.getMainLooper())
-    private var pendingBackAction: Runnable? = null
+    private var backTapOpenedDrawer = false
+    private val backTapsAtOnce: Boolean get() = SessionState.mode != SessionService.MODE_STEAM || !backActionsInverted
+    private val backTaps = com.droiddeck.launcher.input.BackTaps(
+        windowMs = { backDoubleTapMs.toLong() },
+        atOnce = { backTapsAtOnce },
+        onTap = { performBackAction(double = it) },
+        sameAction = { SessionState.mode != SessionService.MODE_STEAM },
+    )
     private val backQamInput = com.droiddeck.launcher.input.BackQamInput(
         setPressed = { padBridge?.setBackQamPressed(it) },
         onTap = { performBackAction(double = it) },
         doubleTapMs = { backDoubleTapMs.toLong() },
         onCancel = { padBridge?.cancelBackQam() },
         holds = { backHold },
+        atOnce = { backTapsAtOnce },
+        sameAction = { SessionState.mode != SessionService.MODE_STEAM },
     )
     private val mouseBackInput = com.droiddeck.launcher.input.MouseBackInput(
         sendRight = { down -> heldButtons.set(32, PointerGestures.BTN_RIGHT, down) },
@@ -1129,11 +1138,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 when {
                     ::loading.isInitialized && loading.ended -> finish()
                     inputSettingsOpen -> inputSettingsOpen = false
-                    dockedTouchOnly -> routeBackAction()
+                    dockedTouchOnly || backTaps.pending -> backTaps.tap()
                     drawerOpen -> drawerOpen = false
                     achievementsOpen -> closeAchievements()
                     pcKeyboardOpen -> pcKeyboardOpen = false
-                    else -> routeBackAction()
+                    else -> backTaps.tap()
                 }
             }
         })
@@ -1330,8 +1339,15 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 LaunchedEffect(drawerOpen, menuOwnsController, pcKeyboardOpen, achievementsOpen, gestureSettingsOpen, inputSettingsOpen, pipUi, SessionState.suspended, resumed, appTextFocus) {
                     updateOnScreenControls()
                     padBridge?.setInputEnabled(resumed && !menuOwnsController && !pcKeyboardOpen && !achievementsOpen && !gestureSettingsOpen && !inputSettingsOpen && !pipUi && !appTextFocus && !SessionState.suspended)
-                    if (drawerOpen || pcKeyboardOpen || achievementsOpen || gestureSettingsOpen || inputSettingsOpen || pipUi || appTextFocus || SessionState.suspended) {
-                        backQamInput.cancel()
+                    if (!drawerOpen && backTapOpenedDrawer) {
+                        backTaps.cancel()
+                        backQamInput.cancelTap()
+                        backTapOpenedDrawer = false
+                    }
+                    val otherPanel = pcKeyboardOpen || achievementsOpen || gestureSettingsOpen || inputSettingsOpen || pipUi || appTextFocus || SessionState.suspended
+                    if (drawerOpen || otherPanel) {
+                        if (otherPanel || !backTapOpenedDrawer) backTaps.cancel()
+                        backQamInput.cancel(keepTap = backTapOpenedDrawer && !otherPanel)
                         com.droiddeck.launcher.input.HomeButtonShortcuts.cancel(this@SessionActivity)
                         cancelTouchGestures()
                     }
@@ -1385,7 +1401,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     if (drawerOpen) {
                         syncLossless()
                         if (menuOwnsController) {
-                            releasePads()
+                            releasePads(keepBackTap = backTapOpenedDrawer)
                             androidx.compose.runtime.withFrameNanos { }
                             val requested = focusDrawer()
                             Log.i(TAG, "drawer root focus requested=$requested docked=$drawerDocked")
@@ -1424,6 +1440,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 LaunchedEffect(pcKeyboardOpen, drawerOpen, achievementsOpen) {
                     if (pcKeyboardOpen || drawerOpen || achievementsOpen) padMouse.reset()
                 }
+                val panelShown = panelOverGame
+                LaunchedEffect(panelShown) { boostGpuClock(panelShown && resumed) }
                 if (pcKeyboardOpen) com.droiddeck.launcher.ui.PcKeyboard(
                     sendKey = { code, down -> if (CompositorHost.isStarted) sendGuestKey(code, down, 32) },
                     onAndroidKeyboard = { pcKeyboardOpen = false; togglePrimaryKeyboard() },
@@ -2118,25 +2136,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         unfoldedPanel?.reload()
     }
 
-    private fun routeBackAction() {
-        pendingBackAction?.let { pending ->
-            uiHandler.removeCallbacks(pending)
-            pendingBackAction = null
-            performBackAction(double = true)
-            return
-        }
-        val pending = Runnable {
-            pendingBackAction = null
-            performBackAction(double = false)
-        }
-        pendingBackAction = pending
-        uiHandler.postDelayed(pending, backDoubleTapMs.toLong())
-    }
-
     private fun performBackAction(double: Boolean) {
         val isSteam = SessionState.mode == SessionService.MODE_STEAM
         val opensQam = isSteam && (double xor backActionsInverted)
-        if (opensQam) triggerSteamQam() else if (!dockedTouchOnly) drawerOpen = !drawerOpen
+        if (opensQam) triggerSteamQam() else if (!dockedTouchOnly) {
+            drawerOpen = !drawerOpen
+            backTapOpenedDrawer = drawerOpen && !double
+        }
     }
 
     private fun handleHomeGuideIntent(incoming: Intent?) {
@@ -2620,6 +2626,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun gpuClockHeld() = SessionPrefs.gpuClockPin(this) && !GpuClockPin.failed
+
+    private val panelOverGame: Boolean get() = ((drawerOpen && !drawerDocked) || achievementsOpen || gestureSettingsOpen || inputSettingsOpen) && !pipUi
+
+    private fun boostGpuClock(on: Boolean) {
+        if (!GpuClockPin.boost(on)) return
+        Thread { GpuClockPin.sync(applicationContext)?.let { Log.i(TAG, it) } }.start()
+    }
 
     private fun readPrefs() {
         pipAutoEnter = SessionPrefs.pipAutoEnter(this)
@@ -3489,11 +3502,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         focusEndedScreen()
     }
 
-    private fun releasePads() {
+    private fun releasePads(keepBackTap: Boolean = false) {
         inputMotion.stop()
         physicalInputBindings?.release()
         com.droiddeck.launcher.input.HomeButtonShortcuts.cancel(this)
-        backQamInput.cancel()
+        backQamInput.cancel(keepTap = keepBackTap)
         padBridge?.releaseAll()
         joyConVr?.releaseButtons()
     }
@@ -3653,8 +3666,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                         !pcKeyboardOpen && !achievementsOpen && !gestureSettingsOpen && !inputSettingsOpen,
                     steam = SessionState.mode == SessionService.MODE_STEAM,
                 ) { action ->
-                    pendingBackAction?.let(uiHandler::removeCallbacks)
-                    pendingBackAction = null
+                    backTaps.cancel()
                     if (!dockedMenuIdle) drawerControllerActive = true
                     Log.i(TAG, "physical shortcut ${action.name} device=${event.deviceId} key=${event.keyCode} scan=${event.scanCode}")
                     when (action) {
@@ -3686,16 +3698,23 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             }
         }
         if (mouseBackHandled) return true
-        val backToQam = !pipUi && !appTextFocus && !menuOwnsController && !pcKeyboardOpen && !achievementsOpen &&
+        val backToQam = !pipUi && !appTextFocus && (!menuOwnsController || backQamInput.awaitingTap) && !pcKeyboardOpen && !achievementsOpen &&
             !inputSettingsOpen && !gestureSettingsOpen &&
             SessionState.mode == SessionService.MODE_STEAM && SessionState.running && SessionState.firstFrameSeen &&
             !SessionState.suspended && padBridge?.canHoldQam() == true
         if (backQamInput.onKeyEvent(event, backToQam)) {
-            pendingBackAction?.let(uiHandler::removeCallbacks)
-            pendingBackAction = null
+            backTaps.cancel()
             return true
         }
         if (pipUi) return true
+        if (event.keyCode == KeyEvent.KEYCODE_BACK && backTapOpenedDrawer && backTaps.pending) {
+            when {
+                event.action == KeyEvent.ACTION_DOWN -> backTaps.hold()
+                event.action == KeyEvent.ACTION_UP && !event.isCanceled -> backTaps.tap()
+                event.action == KeyEvent.ACTION_UP -> backTaps.cancel()
+            }
+            return true
+        }
         val pad = com.droiddeck.launcher.input.JoyCon.normalize(event)
         if (pad !== event) return dispatchKeyEvent(pad)
         val fromController = PadBridge.isControllerKeyEvent(event)
@@ -6177,8 +6196,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             drawerOpen = false
             pcKeyboardOpen = false
             achievementsOpen = false
-            pendingBackAction?.let(uiHandler::removeCallbacks)
-            pendingBackAction = null
+            backTaps.cancel()
             releaseDrawerDirection()
             onScreenControls?.releaseAll()
             bottomInputControls?.releaseAll()
@@ -6341,6 +6359,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         onScreenControls?.reload()
         controllerSettings = ControllerPrefs.read(this)
         resumed = true
+        boostGpuClock(panelOverGame)
         updateKeyboardRoute()
         retryFieldKeyboard(hasWindowFocus())
         updateDesktopKeyboardButton()
@@ -6391,6 +6410,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (runtimeRemovalBlocked) return
         physicalShortcuts.clear()
         backQamInput.cancel()
+        backTaps.cancel()
         mouseBackInput.cancel()
         capturePausedFrame()
         padBridge?.setInputEnabled(false)
@@ -6424,6 +6444,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (::scrollTouch.isInitialized) scrollTouch.cancel()
         if (::padMouse.isInitialized) padMouse.reset()
         resumed = false
+        boostGpuClock(false)
         updateKeyboardRoute()
         updatePointerCapture()
         updatePadMotion()
@@ -7006,6 +7027,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus) com.droiddeck.launcher.input.HomeButtonShortcuts.cancel(this)
         if (!hasFocus) backQamInput.cancel()
+        if (!hasFocus) backTaps.cancel()
         if (!hasFocus) mouseBackInput.cancel()
         if (!hasFocus && ::padMouse.isInitialized) padMouse.reset()
         if (runtimeRemovalBlocked) return
@@ -7079,8 +7101,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (runtimeRemovalBlocked) { super.onDestroy(); return }
         watching = false
         releaseDrawerDirection()
-        pendingBackAction?.let(uiHandler::removeCallbacks)
-        pendingBackAction = null
+        backTaps.cancel()
         if (::pip.isInitialized) pip.destroyed()
         closeSecondScreen(reset = false)
         glassesScope.cancel()
