@@ -18,9 +18,54 @@ static int g_kept_fd_count = 0;
 static int g_cloexec_kept_fds[8]; // ascending
 static int g_cloexec_kept_count = 0;
 
+// The list can change while the program runs (hook/handoff.c keeps and lets go of its own fds): odd
+// while a change is under way, which kept_change_begin() and kept_change_end() bracket. Readers take
+// a whole copy (kept_snapshot()), so that another thread's close() or close_range() never works
+// from a list half moved, which could close a kept fd.
+static unsigned g_kept_seq;
+static pthread_mutex_t g_kept_lock = PTHREAD_MUTEX_INITIALIZER;
+static __thread uint64_t t_kept_mask;
+
+static int kept_snapshot(int *out) {
+    for (;;) {
+        unsigned seq = __atomic_load_n(&g_kept_seq, __ATOMIC_ACQUIRE);
+        if (seq & 1) continue;
+        int n = __atomic_load_n(&g_kept_fd_count, __ATOMIC_RELAXED);
+        if (n > DDNATV_MAX_KEPT_FDS) n = DDNATV_MAX_KEPT_FDS;
+        for (int i = 0; i < n; i++) out[i] = __atomic_load_n(&g_kept_fds[i], __ATOMIC_RELAXED);
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        if (__atomic_load_n(&g_kept_seq, __ATOMIC_RELAXED) == seq) return n;
+    }
+}
+
+static void kept_fork_prepare(void) { pthread_mutex_lock(&g_kept_lock); }
+static void kept_fork_done(void) { pthread_mutex_unlock(&g_kept_lock); }
+static void kept_register_fork(void) { pthread_atfork(kept_fork_prepare, kept_fork_done, kept_fork_done); }
+
+// Every signal blocked meanwhile, so that no handler on this thread reads the list half changed (it
+// would wait for the change forever) or changes it too; a fork() waits for the change to end, so a
+// child never starts with one under way.
+static void kept_change_begin(void) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, kept_register_fork);
+    uint64_t all = ~0ull;
+    call_orig_syscall(SYS_rt_sigprocmask, SIG_SETMASK, (unsigned long)&all, (unsigned long)&t_kept_mask, 8, 0, 0);
+    pthread_mutex_lock(&g_kept_lock);
+    __atomic_store_n(&g_kept_seq, g_kept_seq + 1, __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+}
+
+static void kept_change_end(void) {
+    __atomic_store_n(&g_kept_seq, g_kept_seq + 1, __ATOMIC_RELEASE);
+    pthread_mutex_unlock(&g_kept_lock);
+    call_orig_syscall(SYS_rt_sigprocmask, SIG_SETMASK, (unsigned long)&t_kept_mask, 0, 8, 0, 0);
+}
+
 static int is_kept_fd(int fd) {
-    for (int i = 0; i < g_kept_fd_count; i++) {
-        if (g_kept_fds[i] == fd) return 1;
+    int kept[DDNATV_MAX_KEPT_FDS];
+    int n = kept_snapshot(kept);
+    for (int i = 0; i < n; i++) {
+        if (kept[i] == fd) return 1;
     }
     return 0;
 }
@@ -448,15 +493,31 @@ int setns(int fd, int nstype) {
 
 static int close_range_all(unsigned int first, unsigned int last, int flags);
 
+// Tests only ("IN OUT TID"): after each part it closes, thread TID's close_range() writes a byte to
+// OUT and waits for one on IN, as a thread descheduled between the parts would.
+static void close_range_test_gate(void) {
+    const char *gate = getenv("DDNATV_TEST_CLOSE_RANGE_GATE");
+    int in, out, tid;
+    if (!gate || sscanf(gate, "%d %d %d", &in, &out, &tid) != 3 || tid != (int)syscall(SYS_gettid)) return;
+    int saved = errno;
+    char c = 1;
+    syscall(SYS_write, out, &c, 1);
+    while (syscall(SYS_read, in, &c, 1) < 0 && errno == EINTR) {}
+    errno = saved;
+}
+
 static int close_range_part(unsigned int first, unsigned int last, void *flags) {
-    return close_range_all(first, last, *(int *)flags);
+    int r = close_range_all(first, last, *(int *)flags);
+    close_range_test_gate();
+    return r;
 }
 
 int close_range(unsigned int first, unsigned int last, int flags) {
     if (!(flags & CLOSE_RANGE_CLOEXEC)) forget_proc_root_range(first, last);
     // Close-on-exec only (CLOSE_RANGE_CLOEXEC) leaves the translator's files open
-    const int *kept = (flags & CLOSE_RANGE_CLOEXEC) ? g_cloexec_kept_fds : g_kept_fds;
-    int kept_count = (flags & CLOSE_RANGE_CLOEXEC) ? g_cloexec_kept_count : g_kept_fd_count;
+    int snapshot[DDNATV_MAX_KEPT_FDS];
+    const int *kept = (flags & CLOSE_RANGE_CLOEXEC) ? g_cloexec_kept_fds : snapshot;
+    int kept_count = (flags & CLOSE_RANGE_CLOEXEC) ? g_cloexec_kept_count : kept_snapshot(snapshot);
     if (kept_count == 0) return close_range_all(first, last, flags);
     // The table is unshared once, even when every fd in the range is kept: the system call itself on
     // the one number no fd has (close_range_all() would emulate a missing call by closing fds)

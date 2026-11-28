@@ -355,24 +355,34 @@ static int g_ddh_binder[8];
 static int g_ddh_nbinder;
 static pid_t g_ddh_worker;
 
+// Both change the list only between kept_change_begin() and kept_change_end() (hook/privileged.c),
+// as other threads may be reading it.
 static void ddh_unkeep(int fd) {
-    for (int i = 0; i < g_kept_fd_count; i++) {
+    kept_change_begin();
+    int n = g_kept_fd_count;
+    for (int i = 0; i < n; i++) {
         if (g_kept_fds[i] != fd) continue;
-        memmove(&g_kept_fds[i], &g_kept_fds[i + 1], (size_t)(g_kept_fd_count - i - 1) * sizeof(int));
-        g_kept_fd_count--;
-        return;
+        for (int j = i; j + 1 < n; j++) __atomic_store_n(&g_kept_fds[j], g_kept_fds[j + 1], __ATOMIC_RELAXED);
+        __atomic_store_n(&g_kept_fd_count, n - 1, __ATOMIC_RELAXED);
+        break;
     }
+    kept_change_end();
 }
 
 static void ddh_keep(int fd) {
-    if (g_kept_fd_count >= DDNATV_MAX_KEPT_FDS || is_kept_fd(fd)) return;
-    int i = g_kept_fd_count;
-    while (i > 0 && g_kept_fds[i - 1] > fd) {
-        g_kept_fds[i] = g_kept_fds[i - 1];
-        i--;
+    kept_change_begin();
+    int n = g_kept_fd_count, found = 0;
+    for (int i = 0; i < n; i++) found |= g_kept_fds[i] == fd;
+    if (n < DDNATV_MAX_KEPT_FDS && !found) {
+        int i = n;
+        while (i > 0 && g_kept_fds[i - 1] > fd) {
+            __atomic_store_n(&g_kept_fds[i], g_kept_fds[i - 1], __ATOMIC_RELAXED);
+            i--;
+        }
+        __atomic_store_n(&g_kept_fds[i], fd, __ATOMIC_RELAXED);
+        __atomic_store_n(&g_kept_fd_count, n + 1, __ATOMIC_RELAXED);
     }
-    g_kept_fds[i] = fd;
-    g_kept_fd_count++;
+    kept_change_end();
 }
 
 // A dup2() or dup3() onto the parent's pidfd (ddh_parent_lives()) or its spare: the check goes on with

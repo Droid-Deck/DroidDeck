@@ -417,6 +417,57 @@ int main(void) {
 }
 """
 
+# A worker's program with its table at fd 1000 (kept, as 900 and 901 are): a dup2() onto the pidfd
+# lets go of 900 while another thread's close_range(899, 2000) is between its parts, held there by the
+# hook's test gate. The kept fds above 900 stay open.
+DUPRACE = r"""
+#define _GNU_SOURCE
+#include <fcntl.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
+static int in[2], out[2];
+
+static int is(int fd, const char *what) {
+  char path[64], target[64];
+  snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
+  ssize_t n = readlink(path, target, sizeof(target) - 1);
+  if (n <= 0) return 0;
+  target[n] = 0;
+  return strncmp(target, what, strlen(what)) == 0;
+}
+
+static void *closer(void *unused) {
+  (void)unused;
+  char gate[48];
+  snprintf(gate, sizeof(gate), "%d %d %d", in[0], out[1], (int)syscall(SYS_gettid));
+  setenv("DDNATV_TEST_CLOSE_RANGE_GATE", gate, 1);
+  syscall(SYS_close_range, 899, 2000, 0);
+  return NULL;
+}
+
+int main(void) {
+  printf("kept\t%d\n", is(900, "anon_inode:[pidfd]") && is(901, "anon_inode:[pidfd]") && is(1000, "/memfd:"));
+  int file = open("/dev/null", O_WRONLY);
+  if (pipe(in) != 0 || pipe(out) != 0) return 1;
+  pthread_t thread;
+  pthread_create(&thread, NULL, closer, NULL);
+  char c;
+  if (read(out[0], &c, 1) != 1) return 1;  // between the parts
+  dup2(file, 900);
+  if (write(in[1], "111", 3) != 3) return 1;  // one for each part
+  pthread_join(thread, NULL);
+  printf("spare\t%d\n", is(901, "anon_inode:[pidfd]"));
+  printf("table\t%d\n", is(1000, "/memfd:"));
+  printf("parent\t%d\n", (int)getppid());
+  return 0;
+}
+"""
+
 # An unlisted program that execs the next one, as env and shell wrappers do
 WRAP = r"""
 #include <unistd.h>
@@ -921,17 +972,23 @@ class NativeHookHandoffTest(unittest.TestCase):
     def test_any_other_program_has_its_real_parent(self):
         self.assertEqual(str(os.getpid()), self.ppid_in_worker(None))
 
-    def test_a_dup2_onto_the_parents_pidfd_makes_no_descriptor_and_keeps_the_parent(self):
+    def run_worker_program(self, name, source, table_fd=None):
+        # As a worker's program with a table of its own: slot 0 for a child that started after any
+        # parent, which is a live process here. Returns the parent's pid, what the program printed
+        # and the run.
         tmp = Path(self.tmp.name)
-        probe = tmp / "dupover"
-        (tmp / "dupover.c").write_text(DUPOVER)
-        subprocess.run([self.cc, "-O1", "-o", str(probe), str(tmp / "dupover.c")], check=True)
-        # a table for the worker's program: slot 0 for a child that started after any parent
+        probe = tmp / name
+        (tmp / (name + ".c")).write_text(source)
+        subprocess.run([self.cc, "-O1", "-pthread", "-o", str(probe), str(tmp / (name + ".c"))], check=True)
         table = os.memfd_create("ddh-test-table", 0)
         self.addCleanup(os.close, table)
         os.ftruncate(table, 64 + 1024 * 64)
         os.pwrite(table, struct.pack("<i", 0x6464686F), 0)
         os.pwrite(table, struct.pack("<q", 1 << 62), 64 + 40)
+        if table_fd is not None:
+            os.dup2(table, table_fd)
+            self.addCleanup(os.close, table_fd)
+            table = table_fd
         forker = subprocess.Popen(["sleep", "60"])
         self.addCleanup(forker.wait)
         self.addCleanup(forker.kill)
@@ -942,12 +999,23 @@ class NativeHookHandoffTest(unittest.TestCase):
         runner = " ".join(self.prefix) + " " + settings + " " + worker if self.prefix else "env " + settings + " " + worker
         out = subprocess.run(["sh", "-c", "exec %s %s" % (runner, probe)], capture_output=True, text=True, timeout=60,
                              pass_fds=(table,))
-        result = dict(line.split("\t", 1) for line in out.stdout.splitlines() if "\t" in line)
+        return forker.pid, dict(line.split("\t", 1) for line in out.stdout.splitlines() if "\t" in line), out
+
+    def test_a_dup2_onto_the_parents_pidfd_while_a_close_range_runs_closes_no_kept_fd(self):
+        parent, result, out = self.run_worker_program("duprace", DUPRACE, table_fd=1000)
+        self.assertEqual(0, out.returncode, out.stderr)
+        self.assertEqual("1", result.get("kept"), out.stdout + out.stderr)
+        self.assertEqual("1", result.get("spare"), out.stdout)
+        self.assertEqual("1", result.get("table"), out.stdout)
+        self.assertEqual(str(parent), result.get("parent"), out.stdout)
+
+    def test_a_dup2_onto_the_parents_pidfd_makes_no_descriptor_and_keeps_the_parent(self):
+        parent, result, out = self.run_worker_program("dupover", DUPOVER)
         self.assertEqual("1", result.get("pidfd"), out.stdout + out.stderr)
         self.assertEqual("1", result.get("nonew"), out.stdout)
         self.assertEqual("1", result.get("taken"), out.stdout)
         for step in ("moved", "again", "closed"):
-            self.assertEqual(str(forker.pid), result.get(step), out.stdout)
+            self.assertEqual(str(parent), result.get(step), out.stdout)
 
     def test_a_program_not_listed_is_a_normal_child(self):
         result, requests, out = self.run_parent("wait", "3", handoff="other")
