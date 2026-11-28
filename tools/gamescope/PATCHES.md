@@ -455,3 +455,13 @@ click. Fingers that land while it is down are ignored, and so are the others onc
 Touches the click modes never claimed (Passthrough, Disabled, no focused surface) still release a held click when they
 lift, and the nested pointer (`bAlwaysWarpCursor`) moves the pointer as before. `tools/tests/test_gamescope_touch_click_owner.py`
 compiles the rule from this patch.
+
+## 0144 steamcompmgr: motion into the screen edge does not decide the pointer hold
+
+0133 compares the motion gamescope sends with how the X pointer moves. At the edge of the X screen the pointer cannot move
+further, so a drawn-cursor game whose pointer sat at an edge while touch or mouse motion pushed outward counted as
+holding the pointer: the hold stayed on, every such frame restarted the 30 frames needed to release it, and touch drags
+kept turning into relative motion with no button held. The sent motion is now clamped to what the pointer can reach
+inside the X screen before it is compared, so motion into an edge counts as no motion. A recentring game is detected as
+before, since its pointer stays away from the edges. `tools/tests/test_gamescope_pointer_hold_edge.py` compiles the rule
+from this patch with the 0133 rule.
