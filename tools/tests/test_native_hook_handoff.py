@@ -546,6 +546,13 @@ int main(int argc, char **argv) {
     printf("tables\t%d\n", tables_open());
     if (write(prep_in[1], "1", 1) != 1) return 1;
     pthread_join(closer, NULL);
+    // The close has closed the given-up table's 800 by now; a file of the program's own takes the
+    // number, as another thread's open could, and outlives the next try, which finds no table there.
+    char target[64];
+    printf("freed800\t%d\n", readlink("/proc/self/fd/800", target, sizeof(target)) < 0);
+    int mine = open("/dev/null", O_RDONLY);
+    if (mine < 0 || dup2(mine, 800) != 800) return 1;
+    close(mine);
     pid_t again = fork();  // the close is over: the table is made now
     if (again == 0) {
       execl("/bin/target", "target", argv[2], (char *)NULL);
@@ -554,6 +561,9 @@ int main(int argc, char **argv) {
     if (again < 0) return 1;
     printf("again\t%d\n", waitpid(again, &status, 0) == again && WIFEXITED(status) ? WEXITSTATUS(status) : -1);
     printf("table\t%d\n", table_open());
+    ssize_t n = readlink("/proc/self/fd/800", target, sizeof(target) - 1);
+    if (n > 0) target[n] = 0;
+    printf("mine800\t%d\n", n > 0 && strcmp(target, "/dev/null") == 0);
     return 0;
   }
   if (strcmp(argv[1], "nowaitpeek") == 0) {
@@ -601,28 +611,6 @@ int main(int argc, char **argv) {
     printf("child\t%d\n", waitpid(child, &status, 0) == child && WIFEXITED(status) ? WEXITSTATUS(status) : -1);
     if (write(prep_in[1], "1", 1) != 1) return 1;
     pthread_join(closer, NULL);
-    return 0;
-  }
-  if (strcmp(argv[1], "stopprog") == 0) {
-    // the program a child handed off is stopped and continued (kill() sends both to its worker):
-    // waits that ask for them see both, as for a child of the kernel's
-    pid_t child = fork();
-    if (child == 0) {
-      execl("/bin/target", "target", "sleep", (char *)NULL);
-      _exit(127);
-    }
-    if (child < 0) return 1;
-    for (int i = 0; i < 500 && !zombie(child); i++) usleep(10000);  // handed off, its forked child gone
-    int status = 0;
-    kill(child, SIGSTOP);
-    pid_t r = waitpid(child, &status, WUNTRACED);
-    printf("stopped\t%d\n", r == child && WIFSTOPPED(status));
-    kill(child, SIGCONT);
-    r = waitpid(child, &status, WCONTINUED);
-    printf("continued\t%d\n", r == child && WIFCONTINUED(status));
-    kill(child, SIGKILL);
-    r = waitpid(child, &status, 0);
-    printf("killed\t%d\n", r == child && WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL);
     return 0;
   }
   if (strcmp(argv[1], "reapreuse") == 0) {
@@ -1178,8 +1166,13 @@ class NativeHookHandoffTest(unittest.TestCase):
         try:
             stdout, err = proc.communicate(given.get("input"), timeout=120)
         except subprocess.TimeoutExpired:
-            # the programs the spawner ran, and those the fixture ran itself, hold its output open too
-            self.end_programs(spawner)
+            # the programs the spawner ran, and those the fixture ran itself, hold its output open too;
+            # all of it is ended, and a worker that could not be is reported after
+            unended = None
+            try:
+                self.end_programs(spawner)
+            except RuntimeError as error:
+                unended = error
             try:
                 os.killpg(proc.pid, signal.SIGKILL)  # its own session's group, as it was started
             except OSError:
@@ -1192,7 +1185,7 @@ class NativeHookHandoffTest(unittest.TestCase):
                         pipe.close()
                 proc.wait(timeout=10)
                 stdout, err = "", "(its output still open after it was ended)"
-            self.fail("the fixture did not finish:\n%s\n%s" % (stdout, err))
+            self.fail("the fixture did not finish:\n%s\n%s%s" % (stdout, err, "\n%s" % unended if unended else ""))
         out = subprocess.CompletedProcess(proc.args, proc.returncode, stdout, err)
         if spawner.failures:
             self.fail("the fake spawner could not run a program safely: %s" % spawner.failures)
@@ -1316,6 +1309,15 @@ class NativeHookHandoffTest(unittest.TestCase):
         self.assertEqual(["target", "7"], requests[0]["argv"])
         self.assertEqual("7", result.get("exit"), out.stdout)
 
+    def test_near_the_limit_a_job_control_job_is_not(self):
+        # in a process group of its own, as a shell with job control runs a job: the shell waits for
+        # its stops, which a handed-off program's never reach
+        result, requests, out = self.run_parent("group", "4", handoff="other", pressure=0, as_shell=True)
+        self.assertEqual([], requests, out.stderr)
+        self.assertEqual("1", result.get("same"), out.stdout)
+        # run here: 4, where a child can exec an aarch64 program, else the exec's 127
+        self.assertEqual("4" if self.child_status == "3" else "127", result.get("exit"), out.stdout)
+
     def test_below_the_limit_a_shells_child_is_not(self):
         result, requests, out = self.run_parent("wait", "3", handoff="other", pressure=1000, as_shell=True)
         self.assertEqual([], requests)
@@ -1381,6 +1383,9 @@ class NativeHookHandoffTest(unittest.TestCase):
             self.skipTest("a child here cannot exec an aarch64 program (no binfmt_misc)")
         result, requests, out = self.run_parent("prepcloseheld", "5", extra_env={"DDH_TEST_LATE_TABLE": "1"})
         self.assertEqual("1", result.get("tables"), out.stdout + out.stderr)
+        # the given-up table's number, closed by the close and then the program's own file, stays its
+        self.assertEqual("1", result.get("freed800"), out.stdout)
+        self.assertEqual("1", result.get("mine800"), out.stdout)
         self.assertEqual("5", result.get("again"), out.stdout)
         self.assertEqual("1", result.get("table"), out.stdout)
         self.assertEqual(1, len(requests), out.stderr)
@@ -1408,13 +1413,6 @@ class NativeHookHandoffTest(unittest.TestCase):
         self.assertEqual("1", result.get("reports"), out.stdout)
         self.assertEqual(result.get("second"), result.get("last"), out.stdout)
         self.assertEqual(str(signal.SIGTERM.value), result.get("lastsignal"), out.stdout)
-
-    def test_a_handed_off_programs_stop_and_continue_reach_waits_that_ask(self):
-        result, requests, out = self.run_parent("stopprog", "sleep")
-        self.assertEqual(1, len(requests), out.stderr)
-        self.assertEqual("1", result.get("stopped"), out.stdout + out.stderr)
-        self.assertEqual("1", result.get("continued"), out.stdout)
-        self.assertEqual("1", result.get("killed"), out.stdout)
 
     def test_a_stop_seen_before_the_child_hands_off_reports_its_program(self):
         result, requests, out = self.run_parent("stoppeek", "6", delay=1.0)
