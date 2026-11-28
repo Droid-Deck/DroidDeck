@@ -384,6 +384,15 @@ class TouchpadGesturesTest {
         twoFingerTapStillRightClicks()
     }
 
+    @Test fun aPhysicalButtonPressReleasesAPendingTapClickFirst() {
+        tap()
+        assertEquals(listOf("left down"), events)
+        touchpad.buttonPressed()
+        assertEquals(listOf("left down", "left up"), events)
+        advance(TouchTiming.CLICK_MS + 100)
+        assertEquals(listOf("left down", "left up"), events)
+    }
+
     private fun twoFingerTapStillRightClicks() {
         advance(1000)
         events.clear()

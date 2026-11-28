@@ -5746,7 +5746,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         when (event.actionMasked) {
             MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> {
                 if (pad && event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) capturedTouchpad.buttonPressed()
-                guestMouseButton(event.actionButton)?.let { heldButtons.set(if (pad) 64 else 8, it, event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) }
+                guestMouseButton(event.actionButton)?.let { heldButtons.set(8, it, event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) }
             }
             else -> if (pad) return onCapturedTouchpad(event)
         }

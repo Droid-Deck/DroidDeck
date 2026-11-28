@@ -95,6 +95,7 @@ class TouchpadGestures(
     fun buttonPressed() {
         pressed = true
         handler.removeCallbacks(longPress)
+        releaseClick()
         travelled = slopPx + 1f
         secondWasTap = false
         lastTapAt = 0L
