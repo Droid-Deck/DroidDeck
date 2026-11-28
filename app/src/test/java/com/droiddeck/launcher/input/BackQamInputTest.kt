@@ -81,6 +81,19 @@ class BackQamInputTest {
         assertTrue(changes.isEmpty())
     }
 
+    @Test fun cancellingOnlyTheTapKeepsAPressThatIsAlreadyDown() {
+        val direct = BackQamInput(changes::add, taps::add, atOnce = { true })
+        fun press(action: Int) = direct.onKeyEvent(KeyEvent(action, KeyEvent.KEYCODE_BACK), true)
+        press(KeyEvent.ACTION_DOWN)
+        press(KeyEvent.ACTION_UP)
+        advance(100)
+        press(KeyEvent.ACTION_DOWN)
+        direct.cancelTap()
+        assertFalse(direct.awaitingTap)
+        press(KeyEvent.ACTION_UP)
+        assertEquals(listOf(false, false), taps)
+    }
+
     @Test fun anAtOnceTapStopsAwaitingWhenTheWindowEnds() {
         val direct = BackQamInput(changes::add, taps::add, atOnce = { true })
         direct.onKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK), true)

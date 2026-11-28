@@ -14,7 +14,7 @@ class BackQamInput(private val setPressed: (Boolean) -> Unit, private val onTap:
     private val taps = BackTaps(doubleTapMs, atOnce, onTap, sameAction)
     val awaitingTap: Boolean get() = taps.pending
 
-    private fun cancelTap() = taps.cancel()
+    fun cancelTap() = taps.cancel()
 
     fun onChordInput() {
         if (presses.isEmpty()) return
