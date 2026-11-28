@@ -375,9 +375,9 @@ static void ddh_keep(int fd) {
     g_kept_fd_count++;
 }
 
-// A dup2() or dup3() onto the parent's pidfd (ddh_parent_lives()): the pidfd moves to another number
-// first, so that the program gets the number it asked for and the check keeps its pidfd; if the call
-// then fails, the move is undone (ddh_parent_pidfd_settle()). Returns the number moved from, or -1.
+// A dup2() or dup3() onto the parent's pidfd (ddh_parent_lives()) or its spare: the check goes on with
+// the other, so that the program gets the number it asked for; if the call then fails, nothing has
+// changed (ddh_parent_pidfd_settle()). Returns the number the program takes over, or -1.
 static int ddh_parent_pidfd_moves(int target);
 static void ddh_parent_pidfd_settle(int from, int done);
 static int ddh_parent_pidfd_lock(int target);
@@ -428,55 +428,46 @@ static pid_t g_ddh_report_child;
 // The forked parent as a pidfd, opened at the start: readable once it has exited, reaped or not.
 static int g_ddh_parent_pidfd = -1;
 
-// Whether fd is a pidfd. Checked once it is kept: until then another thread's close() or
-// close_range() could close it (and an open() take its number), and once kept nothing of the program
-// closes it.
-static int ddh_is_pidfd(int fd) {
-    char path[32], target[32];
-    snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
-    int saved = errno;
-    long len = syscall(SYS_readlinkat, AT_FDCWD, path, target, sizeof(target) - 1);
-    errno = saved;
-    if (len <= 0) return 0;
-    target[len] = 0;
-    return strcmp(target, "anon_inode:[pidfd]") == 0;
-}
+// A second copy of it, made with it: a dup2() onto the pidfd's number moves the check to the spare,
+// and no descriptor is ever made later, when another thread's close() or close_range() could be
+// closing the number it would get. Both are kept (close() and close_range() leave them alone) from
+// the start, before the program runs. Without a spare (a second dup2() onto it), the pidfd is given
+// up and /proc answers.
+static int g_ddh_parent_spare = -1;
+// What the dup2() under way takes over: 1 the pidfd (the spare is the pidfd meanwhile), 2 the spare.
+// Only changed with g_ddh_pidfd_lock held.
+static int g_ddh_pidfd_move;
 
 static int ddh_parent_pidfd_moves(int target) {
     int fd = __atomic_load_n(&g_ddh_parent_pidfd, __ATOMIC_ACQUIRE);
-    if (fd < 0 || target != fd) return -1;
-    int moved = (int)call_orig_syscall(SYS_fcntl, (unsigned long)fd, F_DUPFD_CLOEXEC, 900, 0, 0, 0);
-    ddh_unkeep(fd);
-    __atomic_store_n(&g_ddh_parent_pidfd, moved, __ATOMIC_RELEASE);
-    if (moved < 0) return -1;  // no copy (out of fds): the pidfd is given up, /proc answers from now on
-    ddh_keep(moved);
-    if (!ddh_is_pidfd(moved)) {
-        // closed before it was kept: given up, the number left to whatever has it now
-        ddh_unkeep(moved);
-        __atomic_store_n(&g_ddh_parent_pidfd, -1, __ATOMIC_RELEASE);
-        return -1;
+    int spare = __atomic_load_n(&g_ddh_parent_spare, __ATOMIC_ACQUIRE);
+    if (target < 0 || (target != fd && target != spare)) return -1;
+    if (target == fd) {
+        __atomic_store_n(&g_ddh_parent_spare, -1, __ATOMIC_RELEASE);
+        __atomic_store_n(&g_ddh_parent_pidfd, spare, __ATOMIC_RELEASE);
+        g_ddh_pidfd_move = 1;
+    } else {
+        __atomic_store_n(&g_ddh_parent_spare, -1, __ATOMIC_RELEASE);
+        g_ddh_pidfd_move = 2;
     }
-    return fd;
+    return target;
 }
 
 static void ddh_parent_pidfd_settle(int from, int done) {
-    if (from < 0 || done) return;
-    // The dup failed and left the number as it was. If it still is the pidfd (no other thread's
-    // dup2() has put a file there since the move, nor closed it), the original is tracked again and
-    // the copy goes; otherwise, or with no room to keep the original, the copy stays the pidfd.
-    if (!ddh_is_pidfd(from)) return;
-    ddh_keep(from);
-    if (!is_kept_fd(from)) return;
-    if (!ddh_is_pidfd(from)) {
+    if (from < 0) return;
+    int move = g_ddh_pidfd_move;
+    g_ddh_pidfd_move = 0;
+    // the program's file now: its close() closes it
+    if (done) {
         ddh_unkeep(from);
         return;
     }
-    int moved = __atomic_exchange_n(&g_ddh_parent_pidfd, from, __ATOMIC_ACQ_REL);
-    if (moved >= 0 && moved != from) {
-        ddh_unkeep(moved);
-        int saved = errno;
-        syscall(SYS_close, moved);
-        errno = saved;
+    // the dup failed and left the number as it was, still the pidfd (or the spare) and still kept
+    if (move == 1) {
+        int spare = __atomic_exchange_n(&g_ddh_parent_pidfd, from, __ATOMIC_ACQ_REL);
+        __atomic_store_n(&g_ddh_parent_spare, spare, __ATOMIC_RELEASE);
+    } else if (move == 2) {
+        __atomic_store_n(&g_ddh_parent_spare, from, __ATOMIC_RELEASE);
     }
 }
 
@@ -717,7 +708,18 @@ static void ddh_setup_report(void) {
             pidfd = high;
         }
         ddh_keep(pidfd);
+        if (!is_kept_fd(pidfd)) {
+            // no room in the kept list: the program could close it, and /proc answers
+            syscall(SYS_close, pidfd);
+            pidfd = -1;
+        }
+    }
+    if (pidfd >= 0) {
         g_ddh_parent_pidfd = pidfd;
+        int spare = (int)call_orig_syscall(SYS_fcntl, (unsigned long)pidfd, F_DUPFD_CLOEXEC, 900, 0, 0, 0);
+        if (spare >= 0) ddh_keep(spare);
+        if (spare >= 0 && is_kept_fd(spare)) g_ddh_parent_spare = spare;
+        else if (spare >= 0) syscall(SYS_close, spare);
         __atomic_store_n(&g_ddh_had_pidfd, 1, __ATOMIC_RELEASE);
         pthread_atfork(ddh_pidfd_hold, ddh_pidfd_release, ddh_pidfd_release);
     }

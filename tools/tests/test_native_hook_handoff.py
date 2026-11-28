@@ -368,6 +368,55 @@ int main(int argc, char **argv) {
 }
 """
 
+# A worker's program that puts files where the hook keeps its parent's pidfd: it gets the numbers, the
+# hook makes no descriptor for it, and its parent stays known
+DUPOVER = r"""
+#define _GNU_SOURCE
+#include <dirent.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
+static int is(int fd, const char *what) {
+  char path[64], target[64];
+  snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
+  ssize_t n = readlink(path, target, sizeof(target) - 1);
+  if (n <= 0) return 0;
+  target[n] = 0;
+  return strcmp(target, what) == 0;
+}
+
+static unsigned long fds(void) {  // a sum over the open fds, the listing's own left out
+  DIR *d = opendir("/proc/self/fd");
+  unsigned long sum = 0;
+  struct dirent *e;
+  while (d && (e = readdir(d))) {
+    if (e->d_name[0] == '.' || atoi(e->d_name) == dirfd(d)) continue;
+    sum = sum * 31 + (unsigned long)atoi(e->d_name) + 1;
+  }
+  if (d) closedir(d);
+  return sum;
+}
+
+int main(void) {
+  printf("pidfd\t%d\n", is(900, "anon_inode:[pidfd]") && is(901, "anon_inode:[pidfd]"));
+  int file = open("/dev/null", O_WRONLY);
+  unsigned long before = fds();
+  dup2(file, 900);
+  printf("nonew\t%d\n", fds() == before);
+  printf("taken\t%d\n", is(900, "/dev/null"));
+  printf("moved\t%d\n", (int)getppid());
+  dup2(file, 901);  // the spare too: no pidfd left, /proc answers
+  printf("again\t%d\n", (int)getppid());
+  syscall(SYS_close_range, 3, ~0U, 0);
+  printf("closed\t%d\n", (int)getppid());
+  return 0;
+}
+"""
+
 # An unlisted program that execs the next one, as env and shell wrappers do
 WRAP = r"""
 #include <unistd.h>
@@ -868,6 +917,34 @@ class NativeHookHandoffTest(unittest.TestCase):
 
     def test_any_other_program_has_its_real_parent(self):
         self.assertEqual(str(os.getpid()), self.ppid_in_worker(None))
+
+    def test_a_dup2_onto_the_parents_pidfd_makes_no_descriptor_and_keeps_the_parent(self):
+        tmp = Path(self.tmp.name)
+        probe = tmp / "dupover"
+        (tmp / "dupover.c").write_text(DUPOVER)
+        subprocess.run([self.cc, "-O1", "-o", str(probe), str(tmp / "dupover.c")], check=True)
+        # a table for the worker's program: slot 0 for a child that started after any parent
+        table = os.memfd_create("ddh-test-table", 0)
+        self.addCleanup(os.close, table)
+        os.ftruncate(table, 64 + 1024 * 64)
+        os.pwrite(table, struct.pack("<i", 0x6464686F), 0)
+        os.pwrite(table, struct.pack("<q", 1 << 62), 64 + 40)
+        forker = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(forker.wait)
+        self.addCleanup(forker.kill)
+        env = {"LD_PRELOAD": str(self.hook), "DDNATV_ROOT": str(self.root), "DDH_TABLE": "%d:0:%d:0" % (table, forker.pid)}
+        settings = " ".join("-E %s=%s" % item for item in env.items()) if self.prefix else \
+            " ".join("%s=%s" % item for item in env.items())
+        worker = "-E DDH_WORKER_PID=$$" if self.prefix else "DDH_WORKER_PID=$$"
+        runner = " ".join(self.prefix) + " " + settings + " " + worker if self.prefix else "env " + settings + " " + worker
+        out = subprocess.run(["sh", "-c", "exec %s %s" % (runner, probe)], capture_output=True, text=True, timeout=60,
+                             pass_fds=(table,))
+        result = dict(line.split("\t", 1) for line in out.stdout.splitlines() if "\t" in line)
+        self.assertEqual("1", result.get("pidfd"), out.stdout + out.stderr)
+        self.assertEqual("1", result.get("nonew"), out.stdout)
+        self.assertEqual("1", result.get("taken"), out.stdout)
+        for step in ("moved", "again", "closed"):
+            self.assertEqual(str(forker.pid), result.get(step), out.stdout)
 
     def test_a_program_not_listed_is_a_normal_child(self):
         result, requests, out = self.run_parent("wait", "3", handoff="other")
