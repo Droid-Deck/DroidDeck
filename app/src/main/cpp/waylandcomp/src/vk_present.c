@@ -821,9 +821,12 @@ static int restore_client_image(struct vkp_image *img) {
     const int old_fd = img->source_fd;
     AHardwareBuffer *old_ahb = img->android_buffer;
     uint8_t *pixels = img->recovery_pixels;
+    const int client_fd = img->client_fd, has_client_fd = img->has_client_fd;
     image_unregister(replacement);
     *img = *replacement;
     img->next = next;
+    img->client_fd = client_fd;
+    img->has_client_fd = has_client_fd;
     free(replacement);
     if (old_type == VKP_IMAGE_SOURCE_DMABUF && old_fd >= 0) close(old_fd);
     if (old_ahb) AHardwareBuffer_release(old_ahb);
