@@ -2213,6 +2213,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var rightStickScrollAt = 0L
     private var rightStickScrollDeviceId = android.view.InputDevice.INVALID_DEVICE_ID
     private var rightStickScrollDeflection = 0f
+    private var rightStickScrollScheduled = false
     private val rightStickScrollTick = object : Runnable {
         override fun run() {
             val deviceId = rightStickScrollDeviceId
@@ -2222,8 +2223,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 stopRightStickScroll()
                 return
             }
+            rightStickScrollScheduled = false
             dispatchRightStickScroll(rightStickScrollDeflection, deviceId)
             rightStickScrollHandler.postDelayed(this, 130L)
+            rightStickScrollScheduled = true
         }
     }
 
@@ -2231,6 +2234,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         rightStickScrollHandler.removeCallbacks(rightStickScrollTick)
         rightStickScrollDeviceId = android.view.InputDevice.INVALID_DEVICE_ID
         rightStickScrollDeflection = 0f
+        rightStickScrollScheduled = false
     }
 
     private fun dispatchRightStickScroll(value: Float, deviceId: Int) {
@@ -2272,9 +2276,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         }
         rightStickScrollDeviceId = event.deviceId
         rightStickScrollDeflection = value
-        if (!rightStickScrollHandler.hasCallbacks(rightStickScrollTick)) {
+        if (!rightStickScrollScheduled) {
             dispatchRightStickScroll(value, event.deviceId)
             rightStickScrollHandler.postDelayed(rightStickScrollTick, 130L)
+            rightStickScrollScheduled = true
         }
         return true
     }
