@@ -12,6 +12,7 @@ The trace parsers are checked against the shapes a real uwp-host trace record ha
 rather than against the whole file.
 """
 
+import json
 import re
 import runpy
 import unittest
@@ -197,6 +198,53 @@ class SessionEndedTest(unittest.TestCase):
 
     def test_free_roam_is_not_a_dead_session(self):
         self.assertFalse(RUN["session_ended"]("SITE\nMPH\nCHAT\n59.6\nFPS\n"))
+
+
+class SocketTableTest(unittest.TestCase):
+    """Reading the device's UDP table, which is where a join's progress shows.
+
+    The check moved out of the session container, and this pins the table shape it
+    now reads. The header row is not a socket and must not be counted: a table with
+    only a header is the reason a stale check kept reporting "the title opened
+    nothing" -- it was reading a stub that never lists anything.
+    """
+
+    HEADER = ("  sl  local_address rem_address   st tx_queue rx_queue tr tm->when "
+              "retrnsmt   uid  timeout inode ref pointer drops\n")
+
+    def test_a_bound_socket_is_kept_with_an_empty_remote(self):
+        table = (self.HEADER +
+                 "  5467: 00000000:B26E 00000000:0000 07 00000000:00000000 00:00000000 "
+                 "00000000 10660        0 274209733 2 0000000000000000 0\n")
+        self.assertEqual(RUN["socket_table"](table),
+                         [("0.0.0.0:45678", "0.0.0.0:0", 10660)])
+
+    def test_an_addressed_socket_keeps_its_remote(self):
+        # A quality-of-service probe as the device prints it: this is the shape that
+        # says the title got as far as measuring the servers it was given.
+        table = (self.HEADER +
+                 " 11242: 6332A8C0:9C41 5A10DA44:0C03 01 00000000:00000000 00:00000000 "
+                 "00000000 10660        0 274209734 2 0000000000000000 0\n")
+        pairs = RUN["socket_table"](table)
+        self.assertEqual(len(pairs), 1)
+        local, remote, uid = pairs[0]
+        self.assertEqual(local, "192.168.50.99:40001")
+        self.assertEqual(remote, "68.218.16.90:3075")
+        self.assertEqual(uid, 10660)
+
+    def test_a_header_alone_yields_no_sockets(self):
+        # The stub's whole content. It proves nothing about the title, which is why
+        # the table is read on the device instead.
+        self.assertEqual(RUN["socket_table"](self.HEADER), [])
+
+    def test_the_uid_column_does_not_have_to_be_last(self):
+        # The kernel appends columns across versions; the parser reads by position
+        # from the left so a trailing field cannot shift anything it uses.
+        table = (self.HEADER +
+                 "  9009: 6332A8C0:0044 0132A8C0:0043 01 00000000:00001200 00:00000000 "
+                 "00000000  1073        0 64334 2 0000000000000000 0 extra\n")
+        self.assertEqual(RUN["socket_table"](table),
+                         [("192.168.50.99:68", "192.168.50.1:67", 1073)])
 
 
 class DialogTest(unittest.TestCase):

@@ -55,6 +55,7 @@ Exit status: 0 when the room came up and the published address is this device's,
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -129,7 +130,9 @@ class Run:
         self.dialog = ""
         self.diag = ""
         self.delta = None
-        self.peers = []
+        self.peers = {}
+        self.tcp_seen = {}
+        self.watch_verified = False
         self.session_ended = ""
 
     # ---- plumbing -------------------------------------------------------
@@ -461,12 +464,6 @@ def read_join_screen(run):
         time.sleep(5)
         path = run.shot("join")
         text = run.ocr(path)
-        # Collected while the attempt is in flight: a peer socket that opens and
-        # closes again is exactly the evidence worth keeping, and sampling only at
-        # the end would miss it.
-        for pair in udp_peers(run):
-            if pair not in run.peers:
-                run.peers.append(pair)
         if session_ended(text):
             # The title died while the join was in flight. Waiting out the rest of
             # the window would only produce reads of a dead screen, and the exit
@@ -603,27 +600,136 @@ def read_outcome(run):
     return "unknown", "", None
 
 
-def udp_peers(run):
-    """The device's live UDP sockets, as (local, remote) pairs, in dotted form.
+def socket_table(text):
+    """Every UDP socket in a /proc/net/udp dump, as (local, remote, uid).
 
-    This is the one part of a join that cannot be encrypted away. Every stage before
-    peer discovery is HTTP: config, sessions, tokens. Reaching the peers themselves
-    means UDP sockets to the quality-of-service servers and then to the other
-    players. So the presence or absence of those sockets says which half of the join
-    failed, without needing to read a single response body.
+    The column header is not hex and is skipped; a socket row starts with its slot
+    number followed by a colon. Unconnected sockets are kept: a quality-of-service
+    probe binds before it addresses anything, so an empty remote is the shape that
+    proves a probe was prepared.
     """
-    peers = []
-    for table in ("udp", "udp6"):
-        result = run.adb("shell", "cat", "/proc/net/" + table)
-        for line in result.stdout.splitlines()[1:]:
+    sockets = []
+    for line in text.splitlines():
+        if line.startswith("#"):
+            continue
+        fields = line.split()
+        if len(fields) < 8 or not fields[0].endswith(":"):
+            continue
+        if not re.match(r"^[0-9A-Fa-f]+:$", fields[0]):
+            continue
+        if not re.match(r"^[0-9A-Fa-f]{8,32}:[0-9A-Fa-f]{4}$", fields[1]):
+            continue
+        try:
+            uid = int(fields[7])
+        except ValueError:
+            uid = -1
+        sockets.append((_sockaddr(fields[1]), _sockaddr(fields[2]), uid))
+    return sockets
+
+
+class SocketWatch(object):
+    """Record the device's UDP sockets for the whole of a join attempt.
+
+    Read on the device, in one loop, rather than over adb from here: a probe socket
+    lives for well under a second, and each round trip costs about two, so polling
+    from outside samples the gaps and reports "no sockets" for a title that probed
+    happily. The loop runs until a sentinel file appears, so nothing has to be timed.
+
+    Read from Android, not from inside the session. The container's /proc/net is a
+    stub: it lists no sockets at all, not even one bound by a program running in it,
+    and /sys/class/net is unreadable there. A check that landed in that stub is what
+    reported "the title never prepared a probe" while the title was fine -- the
+    container shares Android's network namespace, which is why a socket bound inside
+    it is visible in the table read out here, from another uid entirely.
+
+    The loop is pushed as a file instead of being passed on the command line. Sent
+    as arguments it was word-split by the device shell, the redirect landed on the
+    wrong word, no file was ever written, and the run then reported a confident
+    "no sockets" from an empty read -- the same silent blind spot as before, one
+    layer down. `verified` is what stops that: the file is checked for growth before
+    any conclusion is drawn from what it holds.
+    """
+
+    SCRIPT = ("while [ ! -f %(stop)s ]; do\n"
+              "  echo '#udp'\n"
+              "  cat /proc/net/udp\n"
+              "  cat /proc/net/udp6\n"
+              "  echo '#tcp'\n"
+              "  cat /proc/net/tcp\n"
+              "  cat /proc/net/tcp6\n"
+              "  sleep 0.2\n"
+              "done >> %(file)s 2>&1\n")
+
+    def __init__(self, run):
+        self.run = run
+        self.file = "/data/local/tmp/udpwatch.txt"
+        self.stop = "/data/local/tmp/udpwatch-stop"
+        self.script = "/data/local/tmp/udpwatch.sh"
+        self.verified = False
+
+    def start(self):
+        self.run.adb("shell", "rm -f %s %s" % (self.file, self.stop))
+        local = self.run.out / "udpwatch.sh"
+        local.write_text("#!/system/bin/sh\n"
+                         + self.SCRIPT % {"file": self.file, "stop": self.stop})
+        self.run.adb("push", str(local), self.script)
+        self.run.adb("shell", "nohup sh %s > /dev/null 2>&1 &" % self.script)
+        # Growth, not existence: an empty file also exists, and an empty read is
+        # exactly the answer that must never be trusted. The first sample is usually
+        # 0 because the loop has not reached its first write yet, which is why the
+        # test is growth between the two reads rather than a non-zero size.
+        first = self._bytes()
+        time.sleep(1.5)
+        second = self._bytes()
+        self.verified = second > first and second > 0
+        return self
+
+    def _bytes(self):
+        result = self.run.adb("shell", "wc", "-c", self.file)
+        text = (result.stdout or "").strip().splitlines()
+        if not text:
+            return 0
+        try:
+            return int(text[-1].split()[0])
+        except (ValueError, IndexError):
+            return 0
+
+    def read(self):
+        """Stop the loop and return (udp pairs seen, {(table, uid): count}).
+
+        The TCP rows are the proof that this instrument can see sockets it is not
+        the one creating: whatever the title's HTTPS connections look like, they
+        appear here under the container's own uid. If TCP is visible and UDP is not,
+        the title really is not sending datagrams; if neither were visible, the
+        answer would be unknown rather than "none".
+        """
+        self.run.adb("shell", "touch", self.stop)
+        time.sleep(1.5)
+        result = self.run.adb("exec-out", "cat", self.file)
+        text = result.stdout or ""
+        peers, tcp = {}, {}
+        section = "?"
+        for line in text.splitlines():
+            if line.startswith("#"):
+                section = line.strip("#").strip()
+                continue
             fields = line.split()
-            if len(fields) < 4:
+            if len(fields) < 8 or not fields[0].endswith(":"):
                 continue
-            local, remote = fields[1], fields[2]
-            if remote.endswith(":0000") or remote.startswith("00000000:0000"):
+            if not re.match(r"^[0-9A-Fa-f]+:$", fields[0]):
                 continue
-            peers.append((_sockaddr(local), _sockaddr(remote)))
-    return peers
+            if not re.match(r"^[0-9A-Fa-f]{8,32}:[0-9A-Fa-f]{4}$", fields[1]):
+                continue
+            try:
+                uid = int(fields[7])
+            except ValueError:
+                uid = -1
+            if section.startswith("udp"):
+                pair = (_sockaddr(fields[1]), _sockaddr(fields[2]))
+                peers[pair] = peers.get(pair, 0) + 1
+            else:
+                tcp[(section, uid)] = tcp.get((section, uid), 0) + 1
+        return peers, tcp
 
 
 def _sockaddr(text):
@@ -780,16 +886,42 @@ def report(run, outcome, text, trace_path):
             run.say("    (nothing at all: the press may not have reached the title)")
 
     run.say("")
-    run.say("--- peer traffic ---")
-    if run.peers:
-        run.say("  UDP sockets to a peer or a qos server during the attempt: %d" % len(run.peers))
-        for local, remote in run.peers[:10]:
-            run.say("    %s -> %s" % (local, remote))
+    run.say("--- udp sockets during the attempt ---")
+    # The TCP rows are what make an empty UDP answer mean something. The title's
+    # HTTPS connections are its own sockets, in the container's uid, and they always
+    # appear; a watch that showed TCP but no UDP has watched the title and seen it
+    # send nothing. Without that, "no datagrams" and "blind instrument" look alike.
+    tcp_total = sum(run.tcp_seen.values()) if run.tcp_seen else 0
+    if tcp_total:
+        by_uid = {}
+        for (_table, uid), n in run.tcp_seen.items():
+            by_uid[uid] = by_uid.get(uid, 0) + n
+        busiest = sorted(by_uid.items(), key=lambda kv: -kv[1])[:3]
+        run.say("  the watch also saw %d TCP entries (uid %s), so it was reading the"
+                % (tcp_total, ", ".join("%d:%d" % kv for kv in busiest)))
+        run.say("  device's real table and not an empty one")
+    if not run.watch_verified:
+        # No conclusion at all is better than a confident wrong one. An unverified
+        # watch reads as empty whether the title probed or not.
+        run.say("  UNKNOWN: the socket watch never recorded a sample, so this says")
+        run.say("  nothing about the title. Fix the watch before reading anything")
+        run.say("  into a join that failed.")
+    elif run.peers:
+        bound = [pair for pair in run.peers if pair[1].endswith(":0")]
+        talking = [pair for pair in run.peers if not pair[1].endswith(":0")]
+        run.say("  distinct UDP sockets seen: %d" % len(run.peers))
+        run.say("    bound, not yet addressed: %d" % len(bound))
+        run.say("    addressed to somewhere: %d" % len(talking))
+        for pair, samples in sorted(run.peers.items(), key=lambda kv: -kv[1])[:12]:
+            run.say("    %-22s -> %-22s in %d samples" % (pair[0], pair[1], samples))
+        if bound and not talking:
+            run.say("  the title opened sockets and never addressed them: probes were")
+            run.say("  set up and then abandoned, so it stopped before reaching peers.")
     else:
-        run.say("  no UDP sockets to any peer")
-        run.say("    (the attempt stopped before peer discovery, so it failed in the")
-        run.say("     HTTP half of the join -- config, sessions or tokens -- not in a")
-        run.say("     peer that could not be reached)")
+        run.say("  no UDP sockets at all")
+        run.say("    (read on the device for the whole attempt, so this is not a")
+        run.say("     sampling gap: the title never prepared a probe and stopped")
+        run.say("     earlier, in the HTTP half of the join)")
 
     run.say("")
     run.say("--- what the shim published ---")
@@ -990,7 +1122,12 @@ def attempt_join(run, attempt):
         run.say("the pause list never appeared")
         return 2, False
     before = trace_size(run)
+    # Started before the press that begins the join: the probe sockets appear within
+    # a second of it, and anything started afterwards is already late.
+    watch = SocketWatch(run).start()
+    run.watch_verified = watch.verified
     if not start_join(run):
+        run.peers, run.tcp_seen = watch.read()
         run.say("no option in the pause list started a join")
         outcome, text, _ = read_outcome(run)
         trace_path = pull_trace(run)
@@ -998,6 +1135,8 @@ def attempt_join(run, attempt):
         report(run, outcome, text, trace_path)
         return 2, run.session_ended != ""
     run.dialog, run.diag = read_join_screen(run)
+    run.peers, run.tcp_seen = watch.read()
+    run.watch_verified = run.watch_verified or watch.verified
     trace_path = pull_trace(run)
     trace_delta(run, trace_path, before)
     if run.session_ended:
