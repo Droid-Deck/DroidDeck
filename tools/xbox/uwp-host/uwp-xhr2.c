@@ -568,7 +568,12 @@ static DWORD WINAPI xhr2_worker(LPVOID param)
     int decomp_ok = 0;
     HRESULT err_hr = S_OK;
     int com_inited;
-    char resp_dump[1201];
+    /* The whole body is kept, not just its first kilobyte. A response that lists
+       quality-of-service servers is longer than the trace line that prints it, so a
+       truncated copy cannot answer the only question worth asking of it -- whether
+       any server came with a secure device address to measure. The summary written
+       below is counted over this full copy; the printed excerpt stays short. */
+    char resp_dump[8193];
     char resp_hdr_dump[601];
     size_t resp_dump_len = 0;
     HANDLE dump_h = INVALID_HANDLE_VALUE;
@@ -942,13 +947,30 @@ static DWORD WINAPI xhr2_worker(LPVOID param)
                           wcsstr(safe_url, L"gameservices") ||
                           wcsstr(safe_url, L"xboxlive.com"))) {
         size_t k;
-        for (k = 0; k < resp_dump_len; k++) {
+        /* A quality-of-service server list carries one secure device address per
+           server, and an empty string where the service did not hand one out. A
+           title cannot measure a server it has no address for, so the counts below
+           answer "was there anything to probe" without printing a host, an address,
+           or anything else that would belong to a capture rather than to a trace. */
+        if (strstr(resp_dump, "serverSecureDeviceAddress") != NULL) {
+            const char *p = resp_dump;
+            unsigned servers = 0, empty_addr = 0;
+            while ((p = strstr(p, "\"serverFqdn\"")) != NULL) { servers++; p++; }
+            p = resp_dump;
+            while ((p = strstr(p, "\"serverSecureDeviceAddress\":\"\"")) != NULL) {
+                empty_addr++;
+                p++;
+            }
+            xhr2_tracef("qos servers: %u listed, %u with no address, %u with an address",
+                        servers, empty_addr, servers > empty_addr ? servers - empty_addr : 0);
+        }        for (k = 0; k < resp_dump_len; k++) {
             unsigned char c = (unsigned char)resp_dump[k];
             if (c < 0x20 || c > 0x7e) resp_dump[k] = (c == '\n' || c == '\t') ? ' ' : '.';
         }
-        xhr2_tracef("body[%ls %ls] %s", method ? method : L"",
-                    safe_url, resp_dump);
-    }
+        /* The excerpt stays the length it always was: the full body is only needed
+           for the counts, and a multi-kilobyte trace line is harder to read. */
+        xhr2_tracef("body[%ls %ls] %.1200s", method ? method : L"",
+                    safe_url, resp_dump);    }
 
     cb->lpVtbl->OnResponseReceived(cb, self, custom_stream ? (void *)custom_stream : (void *)mem_stream);
     xhr2_tracef("done %ls %ls -> %lu", method, safe_url, (unsigned long)status_code);

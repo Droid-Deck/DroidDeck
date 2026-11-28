@@ -9095,10 +9095,14 @@ static void xbl_parse_port_range(const char *s, UINT16 *lo, UINT16 *hi)
     if (a > 65535) a = 65535;
     if (b > 65535) b = 65535;
     if (b < a) b = a;
-    /* A manifest socket description of BoundPort="0" means "any port": Windows
-       reports the ephemeral range, not an empty range. A 0-0 template makes a
-       title reject the template before it ever creates an endpoint pair. */
-    if (a == 0 && b == 0) { a = 1; b = 65535; }
+    /* Report the declaration as written, including a zero.
+
+       BoundPort="0" is the manifest saying "any port", and a port of 0 is precisely
+       how a socket asks the stack to choose an ephemeral one. That is what the title
+       does on a PC: a capture of a working join shows its QoS probes leaving from
+       49344, 53140 and 56470, all dynamic. Rewriting 0 into a range gives the title a
+       literal port to bind instead of the ephemeral behaviour it asked for, and the
+       rewritten value is what it then acts on. */
     *lo = (UINT16)a;
     *hi = (UINT16)b;
 }
@@ -9621,7 +9625,10 @@ static HRESULT xbl_ept_create_pair_impl(xbl_ept_object *self, void *dev_addr,
     svc_AddRef(&self->base);
     pair->remote = (xbl_devaddr_object *)dev_addr;
     if (pair->remote) svc_AddRef(&pair->remote->base);
-    if (ip && ip[0]) wcsncpy(pair->local_port, ip, 15);
+    /* A requested initiator port of 0 means "you choose", the same way binding port 0
+       does, so the pair has to report the port the stack actually picked rather than
+       echo a zero back at a title that will then try to publish it. */
+    if (ip && ip[0] && wcscmp(ip, L"0") != 0) wcsncpy(pair->local_port, ip, 15);
     else {
         WORD picked = xbl_ep_pick_local_port(self->init_lower, self->init_upper);
         _snwprintf(pair->local_port, 15, L"%u", (unsigned)picked);
@@ -9677,26 +9684,25 @@ static HRESULT __stdcall xbl_ept_get_SocketKind(xbl_ept_object *self, INT32 *out
     svc_tracef("xbl_ept_get_SocketKind -> %d", (int)self->socket_kind);
     return S_OK;
 }
-/* A title reads the range it must stay inside before it opens any socket, so a
-   range it cannot bind from makes the whole QoS pass fail with no packet sent.
-   Recording the exact answer is the only way to tell a manifest value apart from
-   a host that picked the wrong end of it. */
+/* A title reads the range it must stay inside before it opens any socket, so what
+   this reports decides whether it opens one at all. It has to be the manifest's own
+   value: that is what the platform reports on Windows, and the manifest was authored
+   with the title in mind.
+
+   This used to report the range raised to 1024, because the host runs as an
+   unprivileged app uid and the kernel refuses to bind below 1024. That is true, and
+   it is also the wrong place to correct for it: what the platform *reports* and what
+   this host *binds* are separate, and the binder (xbl_ep_pick_local_port) already
+   asks the stack for an ephemeral port and walks the range when it must. Raising the
+   number here only told the title its QoS range started somewhere it does not, and
+   the two runs blamed for needing it were runs whose driver never reached the title
+   at all -- so the evidence for it was never evidence. A PC capture of a working join
+   settles it: that title probes from ephemeral ports, never from a low one. */
 static HRESULT __stdcall xbl_ept_get_InitiatorLower(xbl_ept_object *self, UINT16 *out)
 {
-    UINT16 value;
     if (!out) return E_POINTER;
-    /* Report the manifest range raised to the lowest port this host may bind.
-       The manifest opens at 1 because on Windows the Xbox Live service owns the
-       range and is privileged. Reporting the raw value was tested twice and both
-       times the title never reached an interactive pause menu: once in the original
-       investigation, and again after the driver was fixed enough to reach the title
-       and welcome reliably (10 start presses, no pause list, session FAILED). What
-       we bind is decided separately by xbl_ep_pick_local_port, which asks the stack
-       for an ephemeral port first; this value is what the title reads and acts on. */
-    value = self->init_lower;
-    if (value < 1024 && self->init_upper >= 1024) value = 1024;
-    *out = value;
-    svc_tracef("xbl_ept_get_InitiatorLower -> %u (manifest %u)", (unsigned)value,
+    *out = self->init_lower;
+    svc_tracef("xbl_ept_get_InitiatorLower -> %u (manifest, as declared)",
                (unsigned)self->init_lower);
     return S_OK;
 }
@@ -9725,10 +9731,14 @@ static HRESULT __stdcall xbl_ept_get_EndpointPairs(xbl_ept_object *self, void **
 {
     (void)self;
     if (!out) return E_POINTER;
-    svc_trace("xbl_ept_get_EndpointPairs");
-    *out = &package_deps;
-    svc_AddRef(&package_deps);
-    return S_OK;
+    *out = NULL;
+    /* This used to hand back `&package_deps` -- the vector of packages a title
+       depends on, which is an object of an entirely different type. Nothing has
+       called it yet, so it has not bitten, but an empty collection of the wrong type
+       is worse than a clean failure: a caller enumerating it would read garbage
+       rather than being told no. It says so plainly until a caller needs it. */
+    svc_trace("xbl_ept_get_EndpointPairs -> not implemented");
+    return E_NOTIMPL;
 }
 
 static const void *xbl_ept_vtable[] = {
