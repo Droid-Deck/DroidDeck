@@ -75,37 +75,47 @@ static int is_kept_fd(int fd) {
 // while others run (hook/handoff.c's table) moves the epoch on afterwards, waits for the closes of
 // the one before (kept_settle()), and only then trusts the fd to be its own still.
 static unsigned g_close_epoch;
-static int g_closers[2];
-// This thread's own, a close a signal's handler interrupted among them
-static __thread int t_closing[2];
+// Per epoch, generation << 32 | count, one word: every change is one compare-and-swap, so a fork from
+// a handler that interrupted a close's begin or end never splits one in two. A forked child moves the
+// generation on and starts from none (kept_close_forked()): an end whose generation is gone counts
+// nothing, and a begin whose swap failed takes the child's.
+static uint64_t g_closers[2];
 
-static unsigned kept_close_begin(void) {
+static void kept_close_end(uint64_t ticket);
+
+// The close's ticket: generation << 1 | epoch
+static uint64_t kept_close_begin(void) {
     for (;;) {
         unsigned epoch = __atomic_load_n(&g_close_epoch, __ATOMIC_SEQ_CST) & 1;
-        __atomic_add_fetch(&g_closers[epoch], 1, __ATOMIC_SEQ_CST);
-        if ((__atomic_load_n(&g_close_epoch, __ATOMIC_SEQ_CST) & 1) == epoch) {
-            t_closing[epoch]++;
-            return epoch;
-        }
-        __atomic_sub_fetch(&g_closers[epoch], 1, __ATOMIC_SEQ_CST);
+        uint64_t word = __atomic_load_n(&g_closers[epoch], __ATOMIC_SEQ_CST);
+        if (!__atomic_compare_exchange_n(&g_closers[epoch], &word, word + 1, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST))
+            continue;
+        uint64_t ticket = (word >> 32) << 1 | epoch;
+        if ((__atomic_load_n(&g_close_epoch, __ATOMIC_SEQ_CST) & 1) == epoch) return ticket;
+        kept_close_end(ticket);  // the epoch moved on meanwhile: counted in the new one instead
     }
 }
 
-static void kept_close_end(unsigned epoch) {
-    t_closing[epoch]--;
-    __atomic_sub_fetch(&g_closers[epoch], 1, __ATOMIC_SEQ_CST);
+static void kept_close_end(uint64_t ticket) {
+    unsigned epoch = (unsigned)(ticket & 1);
+    uint64_t word = __atomic_load_n(&g_closers[epoch], __ATOMIC_SEQ_CST);
+    while ((word >> 32) == (ticket >> 1) && (word & 0xffffffffu) != 0 &&
+           !__atomic_compare_exchange_n(&g_closers[epoch], &word, word - 1, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+    }
 }
 
-// In a forked child: the closes other threads of the parent were making did not come along, and
-// only the forking thread's own (one a handler interrupted to fork) end here.
+// In a forked child: the closes the parent's threads were making are not the child's to wait for.
+// (The forking thread's own, a close a handler interrupted to fork, then goes uncounted.)
 static void kept_close_forked(void) {
-    __atomic_store_n(&g_closers[0], t_closing[0], __ATOMIC_SEQ_CST);
-    __atomic_store_n(&g_closers[1], t_closing[1], __ATOMIC_SEQ_CST);
+    for (int epoch = 0; epoch < 2; epoch++) {
+        uint64_t word = __atomic_load_n(&g_closers[epoch], __ATOMIC_SEQ_CST);
+        __atomic_store_n(&g_closers[epoch], ((word >> 32) + 1) << 32, __ATOMIC_SEQ_CST);
+    }
 }
 
 static int kept_drained(unsigned epoch) {
     for (int i = 0; i < 1000; i++) {
-        if (__atomic_load_n(&g_closers[epoch], __ATOMIC_SEQ_CST) == 0) return 1;
+        if ((__atomic_load_n(&g_closers[epoch], __ATOMIC_SEQ_CST) & 0xffffffffu) == 0) return 1;
         struct timespec pause = {0, 1000 * 1000};
         nanosleep(&pause, NULL);
     }
@@ -588,10 +598,10 @@ static int close_range_kept(unsigned int first, unsigned int last, int flags) {
 
 int close_range(unsigned int first, unsigned int last, int flags) {
     if (!(flags & CLOSE_RANGE_CLOEXEC)) forget_proc_root_range(first, last);
-    unsigned epoch = kept_close_begin();
+    uint64_t ticket = kept_close_begin();
     int r = close_range_kept(first, last, flags);
     int saved = errno;
-    kept_close_end(epoch);
+    kept_close_end(ticket);
     errno = saved;
     return r;
 }

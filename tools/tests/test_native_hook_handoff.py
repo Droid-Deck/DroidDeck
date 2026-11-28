@@ -157,14 +157,16 @@ static int late_record(const char *arg, int live) {
   if (!f) return 1;
   fprintf(f, "%d", (int)first - 1);
   if (fclose(f) != 0) return 1;
-  int hold[2];
-  if (live == 2 && pipe(hold) != 0) return 1;
+  int hold[2], at[2];
+  if (live == 2 && (pipe(hold) != 0 || pipe(at) != 0)) return 1;
   pid_t pid = fork();
   if (pid == 0) {
     if (live == 2) {
-      char c;
+      // back from fork(), whose hook has recorded it: the parent's word to go on comes after the
+      // late record
+      char c = 1;
       close(hold[1]);
-      if (read(hold[0], &c, 1) != 1) _exit(126);  // recorded itself already, in the fork
+      if (write(at[1], &c, 1) != 1 || read(hold[0], &c, 1) != 1) _exit(126);
     }
     execl("/bin/target", "target", arg, (char *)NULL);
     _exit(127);
@@ -178,6 +180,10 @@ static int late_record(const char *arg, int live) {
     if (write(gate[1], "1", 1) != 1 || read(late_done[0], &err, sizeof(err)) != sizeof(err)) return 1;
   }
   if (live == 2) {
+    char c;
+    struct pollfd p = {at[0], POLLIN, 0};
+    int ready = poll(&p, 1, 10000) == 1 && read(at[0], &c, 1) == 1;
+    printf("recorded\t%d\n", ready);
     if (write(gate[1], "1", 1) != 1 || read(late_done[0], &err, sizeof(err)) != sizeof(err)) return 1;
     close(hold[0]);
     if (write(hold[1], "1", 1) != 1) return 1;
@@ -250,15 +256,38 @@ static void *prep_release(void *unused) {
   return NULL;
 }
 
-// Whether a table of the hook's is open here, at any number
-static int table_open(void) {
+// How many of the hook's tables are open here, at any numbers
+static int tables_open(void) {
   char path[32], target[64];
+  int count = 0;
   for (int fd = 3; fd < 4096; fd++) {
     snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
     ssize_t n = readlink(path, target, sizeof(target) - 1);
-    if (n > 0 && (target[n] = 0, strncmp(target, "/memfd:ddnatv-handoff", 21) == 0)) return 1;
+    if (n > 0 && (target[n] = 0, strncmp(target, "/memfd:ddnatv-handoff", 21) == 0)) count++;
   }
-  return 0;
+  return count;
+}
+
+static int table_open(void) { return tables_open() > 0; }
+
+// nowaitpeek: one thread's waitid(WNOWAIT) has seen the exit of a forked child that handed its
+// program off (held there by the hook's wait gate) when another wait takes the program's exit and
+// frees the entry; that look reports nothing, not the forked child's exit
+static int nowait_in[2], nowait_out[2];
+
+static void *nowait_waiter(void *unused) {
+  (void)unused;
+  char gate[48];
+  snprintf(gate, sizeof(gate), "%d %d %d", nowait_in[0], nowait_out[1], (int)syscall(SYS_gettid));
+  setenv("DDH_TEST_WAIT_GATE", gate, 1);
+  siginfo_t si;
+  memset(&si, 0, sizeof(si));
+  errno = 0;
+  int r = waitid(P_ALL, 0, &si, WEXITED | WNOWAIT);
+  printf("looked\t%d\n", r);
+  printf("echild\t%d\n", r == -1 && errno == ECHILD);
+  printf("lookedpid\t%d\n", r == 0 ? (int)si.si_pid : 0);
+  return NULL;
 }
 
 // twowaits: one thread's wait has found the forked child (held there by the hook's test gate, for
@@ -319,12 +348,25 @@ static void *peek_waiter(void *unused) {
   snprintf(gate, sizeof(gate), "%d %d %d", peek_in[0], peek_out[1], (int)syscall(SYS_gettid));
   setenv("DDH_TEST_WAIT_GATE", gate, 1);
   int status = 0;
+  // the stop is gone by the time it takes the event: this one wait reports the program's end
   pid_t r = waitpid(peek_child, &status, WUNTRACED);
-  // the stop is gone by the time it takes the event: what it reports is the program's end
-  if (r == peek_child && WIFSTOPPED(status)) r = waitpid(peek_child, &status, 0);
   printf("waited\t%d\n", r == peek_child);
-  printf("code\t%d\n", WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+  printf("stopped\t%d\n", r == peek_child && WIFSTOPPED(status));
+  printf("code\t%d\n", r == peek_child && WIFEXITED(status) ? WEXITSTATUS(status) : -1);
   return NULL;
+}
+
+// Whether pid is a zombie here, its exit not taken (the kernel's word, no wait of any kind)
+static int zombie(pid_t pid) {
+  char path[64], stat[256];
+  snprintf(path, sizeof(path), "/proc/%d/stat", (int)pid);
+  FILE *f = fopen(path, "r");
+  if (!f) return 0;
+  size_t n = fread(stat, 1, sizeof(stat) - 1, f);
+  fclose(f);
+  stat[n] = 0;
+  char *end = strrchr(stat, ')');
+  return end && end[1] == ' ' && end[2] == 'Z';
 }
 
 static void *bystander(void *unused) {
@@ -480,6 +522,51 @@ int main(int argc, char **argv) {
     printf("table\t%d\n", table_open());
     return 0;
   }
+  if (strcmp(argv[1], "prepcloseheld") == 0) {
+    // the close stays under way through three forks, each of whose tries gives the table up: one
+    // table's fd at most is left for it, tried again, not another made each time
+    if (pipe(prep_in) != 0 || pipe(prep_out) != 0) return 1;
+    pthread_t closer;
+    pthread_create(&closer, NULL, prep_closer, NULL);
+    char c;
+    if (read(prep_out[0], &c, 1) != 1) return 1;
+    int status = 0;
+    for (int i = 0; i < 3; i++) {
+      pid_t quick = fork();
+      if (quick == 0) _exit(0);
+      waitpid(quick, &status, 0);
+    }
+    printf("tables\t%d\n", tables_open());
+    if (write(prep_in[1], "1", 1) != 1) return 1;
+    pthread_join(closer, NULL);
+    pid_t again = fork();  // the close is over: the table is made now
+    if (again == 0) {
+      execl("/bin/target", "target", argv[2], (char *)NULL);
+      _exit(127);
+    }
+    printf("again\t%d\n", waitpid(again, &status, 0) == again && WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+    printf("table\t%d\n", table_open());
+    return 0;
+  }
+  if (strcmp(argv[1], "nowaitpeek") == 0) {
+    if (pipe(nowait_in) != 0 || pipe(nowait_out) != 0) return 1;
+    pid_t child = fork();
+    if (child == 0) {
+      execl("/bin/target", "target", "sleep", (char *)NULL);
+      _exit(127);
+    }
+    pthread_t waiter;
+    pthread_create(&waiter, NULL, nowait_waiter, NULL);
+    char c;
+    if (read(nowait_out[0], &c, 1) != 1) return 1;  // it has seen the forked child's exit
+    kill(child, SIGTERM);
+    int status = 0;
+    printf("taken\t%d\n", waitpid(child, &status, 0) == child && WIFSIGNALED(status) && WTERMSIG(status) == SIGTERM);
+    if (write(nowait_in[1], "1111", 4) != 4) return 1;
+    pthread_join(waiter, NULL);
+    printf("child\t%d\n", (int)child);
+    return 0;
+  }
   if (strcmp(argv[1], "forkclose") == 0) {
     // another thread's close_range() is under way (held on the test gate) when this forks a child,
     // which then makes a table of its own for a child of its own: it waits for no close of its parent's
@@ -547,7 +634,10 @@ int main(int argc, char **argv) {
     char c;
     if (read(peek_out[0], &c, 1) != 1) return 1;  // it has seen the stop
     syscall(SYS_tgkill, peek_child, peek_child, SIGCONT);
-    usleep(2000000);  // the reply has come, the program runs, the forked child has exited
+    // the reply has come, the program runs, the forked child has exited (its exit still not taken)
+    int gone = 0;
+    for (int i = 0; i < 500 && !(gone = zombie(peek_child)); i++) usleep(10000);
+    printf("shimexited\t%d\n", gone);
     if (write(peek_in[1], "11111111", 8) != 8) return 1;  // for each look
     pthread_join(waiter, NULL);
     return 0;
@@ -821,7 +911,9 @@ class FakeSpawner(threading.Thread):
         self.root = root
         self.reports = reports  # False: as an app that died with its worker, no exit report
         self.requests = []
-        self.pids = []  # the programs it ran, ended with the test whatever becomes of them
+        # The programs it ran, as pidfds: ended with the test whatever becomes of them, and never another
+        # process given a pid of theirs once they have been reaped
+        self.pidfds = []
 
     def run(self):
         while True:
@@ -856,7 +948,10 @@ class FakeSpawner(threading.Thread):
             gate_r, gate_w = os.pipe()
             pid = os.fork()
             if pid:
-                self.pids.append(pid)
+                try:
+                    self.pidfds.append(os.pidfd_open(pid))
+                except (AttributeError, OSError):
+                    pass  # no pidfds here: such a program is only ended by its own end
             if pid == 0:
                 os.close(gate_w)
                 if os.read(gate_r, 1) == b"1":
@@ -943,11 +1038,13 @@ class NativeHookHandoffTest(unittest.TestCase):
 
     @staticmethod
     def end_programs(spawner):
-        for pid in spawner.pids:
+        while spawner.pidfds:
+            fd = spawner.pidfds.pop()
             try:
-                os.kill(pid, signal.SIGKILL)
-            except ProcessLookupError:
+                signal.pidfd_send_signal(fd, signal.SIGKILL)
+            except (AttributeError, OSError):
                 pass
+            os.close(fd)
 
     def run_parent(self, *argv, handoff="target", hook=True, reports=True, pressure=None, as_shell=False, terminal=False,
                    delay=0, extra_env=None):
@@ -1013,10 +1110,20 @@ class NativeHookHandoffTest(unittest.TestCase):
         try:
             stdout, err = proc.communicate(given.get("input"), timeout=120)
         except subprocess.TimeoutExpired:
-            # the programs the spawner ran hold the fixture's output open too
+            # the programs the spawner ran, and those the fixture ran itself, hold its output open too
             self.end_programs(spawner)
-            proc.kill()
-            stdout, err = proc.communicate()
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)  # its own session's group, as it was started
+            except OSError:
+                proc.kill()
+            try:
+                stdout, err = proc.communicate(timeout=10)
+            except subprocess.TimeoutExpired:
+                for pipe in (proc.stdout, proc.stderr):
+                    if pipe:
+                        pipe.close()
+                proc.wait(timeout=10)
+                stdout, err = "", "(its output still open after it was ended)"
             self.fail("the fixture did not finish:\n%s\n%s" % (stdout, err))
         out = subprocess.CompletedProcess(proc.args, proc.returncode, stdout, err)
         result = dict(line.split("\t", 1) for line in out.stdout.splitlines() if "\t" in line)
@@ -1192,6 +1299,22 @@ class NativeHookHandoffTest(unittest.TestCase):
         self.assertEqual("1", result.get("own"), out.stdout)
         self.assertEqual("7", result.get("exit"), out.stdout)
 
+    def test_a_table_given_up_again_and_again_costs_one_fd(self):
+        if self.child_status != "3":
+            self.skipTest("a child here cannot exec an aarch64 program (no binfmt_misc)")
+        result, requests, out = self.run_parent("prepcloseheld", "5", extra_env={"DDH_TEST_LATE_TABLE": "1"})
+        self.assertEqual("1", result.get("tables"), out.stdout + out.stderr)
+        self.assertEqual("5", result.get("again"), out.stdout)
+        self.assertEqual("1", result.get("table"), out.stdout)
+        self.assertEqual(1, len(requests), out.stderr)
+
+    def test_a_waitid_nowait_reports_no_child_whose_entry_went_meanwhile(self):
+        result, requests, out = self.run_parent("nowaitpeek", "sleep")
+        self.assertEqual(1, len(requests), out.stderr)
+        self.assertEqual("1", result.get("taken"), out.stdout + out.stderr)
+        self.assertEqual("1", result.get("echild"), out.stdout)
+        self.assertEqual("0", result.get("lookedpid"), out.stdout)
+
     def test_a_forked_child_waits_for_no_close_of_its_parents(self):
         # no table in the parent (a close held across its tries), so the child makes one
         result, requests, out = self.run_parent("forkclose", "3", extra_env={"DDH_TEST_LATE_TABLE": "1"})
@@ -1209,7 +1332,10 @@ class NativeHookHandoffTest(unittest.TestCase):
     def test_a_stop_seen_before_the_child_hands_off_reports_its_program(self):
         result, requests, out = self.run_parent("stoppeek", "6", delay=1.0)
         self.assertEqual(1, len(requests), out.stderr)
-        self.assertEqual("1", result.get("waited"), out.stdout + out.stderr)
+        self.assertEqual("1", result.get("shimexited"), out.stdout + out.stderr)
+        # the one wait that saw the stop reports the program's end, not a stop and not the forked child's
+        self.assertEqual("1", result.get("waited"), out.stdout)
+        self.assertEqual("0", result.get("stopped"), out.stdout)
         self.assertEqual("6", result.get("code"), out.stdout)
 
     def test_two_waits_report_a_handed_off_child_once(self):
@@ -1317,6 +1443,8 @@ class NativeHookHandoffTest(unittest.TestCase):
         self.assertEqual("1", result.get("reused"), out.stdout + out.stderr)
         if live == "live":
             self.assertEqual("1", result.get("claimed"), out.stdout)
+        if live == "early":
+            self.assertEqual("1", result.get("recorded"), out.stdout)
         self.assertEqual("0", result.get("spawned"), out.stdout)
         self.assertEqual("1", result.get("reaped"), out.stdout)
         self.assertEqual(1, len(requests), out.stderr)

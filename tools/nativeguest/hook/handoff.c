@@ -51,6 +51,10 @@ struct ddh_table {
 };
 
 static struct ddh_table *g_ddh;   // this process's table, for the children it forks
+// A table given up while a close from before it was kept may still be under way: open, unkept, and
+// tried again (not another made) until that close is over, so a close that never ends costs one fd.
+static struct ddh_table *g_ddh_candidate;
+static int g_ddh_candidate_fd = -1;
 static int g_ddh_fd = -1;
 static pid_t g_ddh_owner;
 // The parent's table, when this image was exec'd by a child the parent forked (a wrapper such as
@@ -227,6 +231,9 @@ static pid_t ddh_forking_thread(pid_t child, long child_start) {
 // cannot map one, and then hands nothing off).
 static void ddh_forked(pid_t thread) {
     __atomic_store_n(&g_ddh_preparing, 0, __ATOMIC_RELAXED);
+    if (g_ddh_candidate) munmap(g_ddh_candidate, sizeof(struct ddh_table));  // its fd: close-on-exec
+    g_ddh_candidate = NULL;
+    g_ddh_candidate_fd = -1;
     uint64_t *old = __atomic_exchange_n(&g_ddh_forks, NULL, __ATOMIC_ACQ_REL);
     if (!old) return;
     if (__atomic_load_n(&g_ddh, __ATOMIC_ACQUIRE)) {
@@ -253,6 +260,7 @@ static void ddh_table_kept_gate(void) {
 }
 
 static int ddh_prepare_table(void);
+static int ddh_new_table(int *made_fd, struct ddh_table **made);
 static int ddh_is_table(int fd, const struct ddh_table *t);
 
 static void ddh_prepare(void) {
@@ -271,23 +279,58 @@ static void ddh_prepare(void) {
 }
 
 // 1 when the table is made (g_ddh), 0 when its fd went to another thread's close before that one
-// could see it was kept; the other failures are logged and end the trying too (1).
+// could see it was kept, or such a close was not over in time; the other failures are logged and end
+// the trying too (1).
 static int ddh_prepare_table(void) {
+    struct ddh_table *p = g_ddh_candidate;
+    int fd = g_ddh_candidate_fd;
+    g_ddh_candidate = NULL;
+    g_ddh_candidate_fd = -1;
+    if (p && ddh_is_table(fd, p)) {
+        ddh_keep(fd);
+    } else {
+        if (p) munmap(p, sizeof(struct ddh_table));  // closed since: a new one
+        if (!ddh_new_table(&fd, &p)) return 1;
+    }
+    // Another thread's close() or close_range() that looked at the kept fds before this one was among
+    // them may have closed it (and an open() taken the number): once those are over, it is still this
+    // table, or it is given up. Given up, the number is not closed here: a close still under way may
+    // close it any time, and another thread then reuse it before a close here would come.
+    ddh_table_kept_gate();
+    int settled = kept_settle();
+    if (!settled || !ddh_is_table(fd, p)) {
+        ddh_unkeep(fd);
+        if (!settled && ddh_is_table(fd, p)) {
+            g_ddh_candidate = p;
+            g_ddh_candidate_fd = fd;
+        } else {
+            munmap(p, sizeof(struct ddh_table));
+        }
+        return 0;
+    }
+    g_ddh_fd = fd;
+    g_ddh_owner = getpid();
+    __atomic_store_n(&g_ddh, p, __ATOMIC_RELEASE);
+    return 1;
+}
+
+// A new table, kept: 0 when one cannot be made (logged).
+static int ddh_new_table(int *made_fd, struct ddh_table **made) {
     int fd = (int)syscall(SYS_memfd_create, "ddnatv-handoff", 1 /* MFD_CLOEXEC */);
     if (fd < 0) {
         ddh_prepare_failed("memfd_create");
-        return 1;
+        return 0;
     }
     if (ftruncate(fd, sizeof(struct ddh_table)) != 0) {
         ddh_prepare_failed("ftruncate");
         close(fd);
-        return 1;
+        return 0;
     }
     struct ddh_table *p = mmap(NULL, sizeof(struct ddh_table), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (p == MAP_FAILED) {
         ddh_prepare_failed("mmap");
         close(fd);
-        return 1;
+        return 0;
     }
     // Out of the way of the numbers programs redirect, and kept open when a child closes every
     // inherited fd before exec (Python's subprocess does): the child needs it for its handoff.
@@ -304,21 +347,8 @@ static int ddh_prepare_table(void) {
         p->pad[1] = (int32_t)time(NULL);
         p->pad[2] = (int32_t)(intptr_t)p;
     }
-    // Another thread's close() or close_range() that looked at the kept fds before this one was among
-    // them may have closed it (and an open() taken the number): once those are over, it is still this
-    // table, or it is given up and made again.
-    // Given up, the number is not closed here: a close still under way may close it any time, and
-    // another thread then reuse it before a close here would come. Left to that close, or open and
-    // unkept, close-on-exec, until the program closes it or execs.
-    ddh_table_kept_gate();
-    if (!kept_settle() || !ddh_is_table(fd, p)) {
-        ddh_unkeep(fd);
-        munmap(p, sizeof(struct ddh_table));
-        return 0;
-    }
-    g_ddh_fd = fd;
-    g_ddh_owner = getpid();
-    __atomic_store_n(&g_ddh, p, __ATOMIC_RELEASE);
+    *made_fd = fd;
+    *made = p;
     return 1;
 }
 
@@ -1934,14 +1964,18 @@ static pid_t ddh_wait(pid_t pid, int *status, int options, struct rusage *ru) {
                 // Only the kind of event looked at: the child may have gone on since, handed its
                 // program off and exited, and a wait4() would take that exit, the forked child's.
                 siginfo_t got;
+                struct rusage usage;
                 memset(&got, 0, sizeof(got));
+                memset(&usage, 0, sizeof(usage));
                 int kind = seen.si_code == CLD_CONTINUED ? WCONTINUED : WSTOPPED;
                 if (call_orig_syscall(SYS_waitid, P_PID, (unsigned long)child, (unsigned long)&got,
-                                      (unsigned long)(kind | WNOHANG | (options & (__WALL | __WNOTHREAD))), 0, 0) != 0 ||
+                                      (unsigned long)(kind | WNOHANG | (options & (__WALL | __WNOTHREAD))), (unsigned long)&usage,
+                                      0) != 0 ||
                     got.si_pid != child)
                     continue;  // another wait took it
-                wstatus = got.si_code == CLD_CONTINUED ? 0xffff : ((got.si_status & 0xff) << 8) | 0x7f;
-                if (ru) memset(ru, 0, sizeof(*ru));
+                // as wait4() has it: a stop's whole code (a ptrace event's bits above the signal too)
+                wstatus = got.si_code == CLD_CONTINUED ? 0xffff : (got.si_status << 8) | 0x7f;
+                if (ru) *ru = usage;
                 if (status) *status = wstatus;
                 return child;
             }
@@ -2049,6 +2083,7 @@ static int ddh_waitid(idtype_t idtype, id_t id, siginfo_t *info, int options) {
             }
         } else if (seen.si_pid > 0) {
             pid_t child = seen.si_pid;
+            ddh_wait_gate();
             int exited = seen.si_code == CLD_EXITED || seen.si_code == CLD_KILLED || seen.si_code == CLD_DUMPED;
             struct ddh_entry *h = exited ? ddh_find(child) : NULL;
             int32_t gen = h ? ddh_gen_of(h, child) : 0;
@@ -2058,6 +2093,16 @@ static int ddh_waitid(idtype_t idtype, id_t id, siginfo_t *info, int options) {
                 continue;
             }
             if (options & WNOWAIT) {
+                // An exit with no entry found may be a forked child whose entry another wait has
+                // released since the look, taking it with its program's status: still there now, it
+                // is no such child (its entry would have been found), else the look starts over.
+                if (exited) {
+                    siginfo_t again;
+                    memset(&again, 0, sizeof(again));
+                    if (real(P_PID, (id_t)child, &again, WEXITED | WNOWAIT | WNOHANG | carried) < 0 || again.si_pid != child)
+                        continue;
+                    seen = again;
+                }
                 if (info) *info = seen;
                 return 0;
             }
