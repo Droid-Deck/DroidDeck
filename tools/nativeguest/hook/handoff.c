@@ -274,7 +274,12 @@ static void ddh_prepare(void) {
         return;
     }
     // a second try for a table another thread's close took before it was kept
+    // Not cancelled meanwhile (the wait for earlier closes sleeps, a cancellation point), which would
+    // leave the guard taken and the candidate's state half kept for every later fork.
+    int cancel = PTHREAD_CANCEL_ENABLE;
+    pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &cancel);
     for (int attempt = 0; attempt < 2 && !ddh_prepare_table(); attempt++) {}
+    pthread_setcancelstate(cancel, NULL);
     __atomic_store_n(&g_ddh_preparing, 0, __ATOMIC_RELEASE);
 }
 
@@ -1811,12 +1816,12 @@ static ddh_wait4_f ddh_real_wait4(void) {
 // The app's and the program's SIGCHLD are the usual ones.
 // Tests only ("IN OUT TID"): thread TID's wait, once its look has found a child, writes a byte to OUT
 // and waits for one on IN, as a waiter descheduled before it takes that child would.
-static void ddh_wait_gate(void) {
+static void ddh_wait_gate(int code) {
     const char *gate = getenv("DDH_TEST_WAIT_GATE");
     int in, out, tid;
     if (!gate || sscanf(gate, "%d %d %d", &in, &out, &tid) != 3 || tid != (int)syscall(SYS_gettid)) return;
     int saved = errno;
-    char c = 1;
+    char c = (char)code;  // the event it found (CLD_EXITED, CLD_STOPPED...)
     syscall(SYS_write, out, &c, 1);
     while (syscall(SYS_read, in, &c, 1) < 0 && errno == EINTR) {}
     errno = saved;
@@ -2006,7 +2011,7 @@ static pid_t ddh_wait(pid_t pid, int *status, int options, struct rusage *ru) {
                                                          (unsigned long)look, 0, 0);
         if (r == 0 && seen.si_pid > 0) {
             pid_t child = seen.si_pid;
-            ddh_wait_gate();
+            ddh_wait_gate(seen.si_code);
             // A stop or a continue reaps nothing: reported as it is, the entry and the claim left alone
             int ended = seen.si_code == CLD_EXITED || seen.si_code == CLD_KILLED || seen.si_code == CLD_DUMPED;
             struct ddh_entry *h = ended ? ddh_find(child) : NULL;
@@ -2154,7 +2159,7 @@ static int ddh_waitid(idtype_t idtype, id_t id, siginfo_t *info, int options) {
             }
         } else if (seen.si_pid > 0) {
             pid_t child = seen.si_pid;
-            ddh_wait_gate();
+            ddh_wait_gate(seen.si_code);
             int exited = seen.si_code == CLD_EXITED || seen.si_code == CLD_KILLED || seen.si_code == CLD_DUMPED;
             struct ddh_entry *h = exited ? ddh_find(child) : NULL;
             int32_t gen = h ? ddh_gen_of(h, child) : 0;

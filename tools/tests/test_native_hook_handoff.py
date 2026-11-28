@@ -674,7 +674,9 @@ int main(int argc, char **argv) {
     pthread_t waiter;
     pthread_create(&waiter, NULL, peek_waiter, NULL);
     char c;
-    if (read(peek_out[0], &c, 1) != 1) return 1;  // it has seen the stop
+    if (read(peek_out[0], &c, 1) != 1) return 1;  // it has seen an event: the gate says which
+    printf("peeked\t%d\n", c);
+    if (c != CLD_STOPPED) return 0;  // not the stop, so not the ordering this is about: the test fails
     syscall(SYS_tgkill, peek_child, peek_child, SIGCONT);
     // the reply has come, the program runs, the forked child has exited (its exit still not taken)
     int gone = 0;
@@ -955,8 +957,12 @@ class FakeSpawner(threading.Thread):
         self.reports = reports  # False: as an app that died with its worker, no exit report
         self.requests = []
         # The programs it ran, as pidfds: ended with the test whatever becomes of them, and never another
-        # process given a pid of theirs once they have been reaped
+        # process given a pid of theirs once they have been reaped. A program it could not have one for
+        # is never run (failures says so); none is started once the ending has begun (closed).
         self.pidfds = []
+        self.failures = []
+        self.closed = False
+        self.lock = threading.Lock()
 
     def run(self):
         while True:
@@ -988,33 +994,44 @@ class FakeSpawner(threading.Thread):
                 threading.Event().wait(self.delay)
             # As a worker does: a process whose pid goes back first, which runs the program only
             # once the hook takes it on with "go"
-            gate_r, gate_w = os.pipe()
-            pid = os.fork()
-            if pid:
-                try:
-                    self.pidfds.append(os.pidfd_open(pid))
-                except (AttributeError, OSError):
-                    pass  # no pidfds here: such a program is only ended by its own end
-            if pid == 0:
-                os.close(gate_w)
-                if os.read(gate_r, 1) == b"1":
-                    argv = list(self.prefix) + [program] + request["argv"][1:]
-                    os.execv(argv[0] if os.path.isabs(argv[0]) else shutil.which(argv[0]), argv)
-                os._exit(127)
-            os.close(gate_r)
-            conn.sendall(b"pid %d\n" % pid)
-            went = not request.get("ack") or self.read(conn, 3) == b"go\n"
-            for fd in fds:
-                if fd != table:
-                    os.close(fd)
-            if went:
-                if request.get("ack"):
-                    conn.sendall(b"ok\n")  # the app's last word, before the worker may run it
-                os.write(gate_w, b"1")
-            conn.close()
-            os.close(gate_w)
+            with self.lock:
+                pid, pidfd = -1, None
+                if not self.closed:
+                    gate_r, gate_w = os.pipe()
+                    pid = os.fork()
+                    if pid == 0:
+                        os.close(gate_w)
+                        if os.read(gate_r, 1) == b"1":
+                            argv = list(self.prefix) + [program] + request["argv"][1:]
+                            os.execv(argv[0] if os.path.isabs(argv[0]) else shutil.which(argv[0]), argv)
+                        os._exit(127)
+                    os.close(gate_r)
+                    try:
+                        pidfd = os.pidfd_open(pid)
+                        self.pidfds.append(pidfd)
+                    except (AttributeError, OSError) as error:
+                        self.failures.append("no pidfd for a worker: %s" % error)
+            went = False
+            try:
+                if pidfd is not None:
+                    conn.sendall(b"pid %d\n" % pid)
+                    went = not request.get("ack") or self.read(conn, 3) == b"go\n"
+                    if went and request.get("ack"):
+                        conn.sendall(b"ok\n")  # the app's last word, before the worker may run it
+                    if went:
+                        os.write(gate_w, b"1")
+            except OSError:
+                went = False  # the fixture went away mid-handshake
+            finally:
+                for fd in fds:
+                    if fd != table:
+                        os.close(fd)
+                conn.close()
+                if pid > 0:
+                    os.close(gate_w)  # a worker not told to go ends at once
             if not went:
-                os.waitpid(pid, 0)
+                if pid > 0:
+                    os.waitpid(pid, 0)
                 os.close(table)
                 continue
             threading.Thread(target=self.report if self.reports else self.reap, args=(pid, table, request), daemon=True).start()
@@ -1081,13 +1098,21 @@ class NativeHookHandoffTest(unittest.TestCase):
 
     @staticmethod
     def end_programs(spawner):
-        while spawner.pidfds:
-            fd = spawner.pidfds.pop()
+        with spawner.lock:
+            spawner.closed = True  # no program starts after this
+            pidfds, spawner.pidfds = spawner.pidfds, []
+        failed = []
+        for fd in pidfds:
             try:
                 signal.pidfd_send_signal(fd, signal.SIGKILL)
-            except (AttributeError, OSError):
-                pass
-            os.close(fd)
+            except ProcessLookupError:
+                pass  # gone already
+            except OSError as error:
+                failed.append(str(error))
+            finally:
+                os.close(fd)
+        if failed:
+            raise RuntimeError("workers that may still run: %s" % failed)
 
     def run_parent(self, *argv, handoff="target", hook=True, reports=True, pressure=None, as_shell=False, terminal=False,
                    delay=0, extra_env=None):
@@ -1169,6 +1194,8 @@ class NativeHookHandoffTest(unittest.TestCase):
                 stdout, err = "", "(its output still open after it was ended)"
             self.fail("the fixture did not finish:\n%s\n%s" % (stdout, err))
         out = subprocess.CompletedProcess(proc.args, proc.returncode, stdout, err)
+        if spawner.failures:
+            self.fail("the fake spawner could not run a program safely: %s" % spawner.failures)
         result = dict(line.split("\t", 1) for line in out.stdout.splitlines() if "\t" in line)
         return result, spawner.requests, out
 
@@ -1391,6 +1418,7 @@ class NativeHookHandoffTest(unittest.TestCase):
 
     def test_a_stop_seen_before_the_child_hands_off_reports_its_program(self):
         result, requests, out = self.run_parent("stoppeek", "6", delay=1.0)
+        self.assertEqual(str(os.CLD_STOPPED), result.get("peeked"), out.stdout + out.stderr)  # the look saw the stop
         self.assertEqual(1, len(requests), out.stderr)
         self.assertEqual("1", result.get("shimexited"), out.stdout + out.stderr)
         # the one wait that saw the stop reports the program's end, not a stop and not the forked child's
