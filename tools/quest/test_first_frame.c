@@ -9,6 +9,7 @@ static int vkp_quest_layer_presentation(void) { return quest; }
 static int vkp_framegen_active(void) { return framegen; }
 static int vkp_cardboard_active(void) { return cardboard; }
 static void vkp_apply_window_request(void) {}
+static int vkp_draws_client_writes_done(const struct vkp_draw *draws, int n) { return 1; }
 static void sc_layer_hide_overlay(void) {}
 static void sc_layer_hide(void) {}
 static void droiddeck_log(const char *tag, const char *message, ...) {}
