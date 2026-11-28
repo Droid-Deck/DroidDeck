@@ -76,17 +76,32 @@ static int is_kept_fd(int fd) {
 // the one before (kept_settle()), and only then trusts the fd to be its own still.
 static unsigned g_close_epoch;
 static int g_closers[2];
+// This thread's own, a close a signal's handler interrupted among them
+static __thread int t_closing[2];
 
 static unsigned kept_close_begin(void) {
     for (;;) {
         unsigned epoch = __atomic_load_n(&g_close_epoch, __ATOMIC_SEQ_CST) & 1;
         __atomic_add_fetch(&g_closers[epoch], 1, __ATOMIC_SEQ_CST);
-        if ((__atomic_load_n(&g_close_epoch, __ATOMIC_SEQ_CST) & 1) == epoch) return epoch;
+        if ((__atomic_load_n(&g_close_epoch, __ATOMIC_SEQ_CST) & 1) == epoch) {
+            t_closing[epoch]++;
+            return epoch;
+        }
         __atomic_sub_fetch(&g_closers[epoch], 1, __ATOMIC_SEQ_CST);
     }
 }
 
-static void kept_close_end(unsigned epoch) { __atomic_sub_fetch(&g_closers[epoch], 1, __ATOMIC_SEQ_CST); }
+static void kept_close_end(unsigned epoch) {
+    t_closing[epoch]--;
+    __atomic_sub_fetch(&g_closers[epoch], 1, __ATOMIC_SEQ_CST);
+}
+
+// In a forked child: the closes other threads of the parent were making did not come along, and
+// only the forking thread's own (one a handler interrupted to fork) end here.
+static void kept_close_forked(void) {
+    __atomic_store_n(&g_closers[0], t_closing[0], __ATOMIC_SEQ_CST);
+    __atomic_store_n(&g_closers[1], t_closing[1], __ATOMIC_SEQ_CST);
+}
 
 static int kept_drained(unsigned epoch) {
     for (int i = 0; i < 1000; i++) {

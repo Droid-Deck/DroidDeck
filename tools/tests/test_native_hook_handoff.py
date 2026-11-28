@@ -43,6 +43,7 @@ PARENT = r"""
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <spawn.h>
@@ -121,8 +122,25 @@ static void *late_spawner(void *unused) {
   return NULL;
 }
 
-// live: the late record is made while the later child is still handing its program off (the fake
-// spawner holds its reply), so the start time it reads is that child's
+// Whether the hook's table (at any number here) has child's entry claimed: its handoff is with the app
+static int claimed(pid_t child) {
+  char path[32], target[64];
+  for (int fd = 3; fd < 4096; fd++) {
+    snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
+    ssize_t n = readlink(path, target, sizeof(target) - 1);
+    if (n <= 0 || (target[n] = 0, strncmp(target, "/memfd:ddnatv-handoff", 21) != 0)) continue;
+    for (int slot = 0; slot < 1024; slot++) {
+      int32_t head[4];  // child, real, parent, state
+      if (pread(fd, head, sizeof(head), 64 + slot * 64) == (ssize_t)sizeof(head) && head[0] == child && head[3] == 3)
+        return 1;
+    }
+  }
+  return 0;
+}
+
+// live 1: the late record is made while the later child is still handing its program off (the fake
+// spawner holds its reply), so the start time it reads is that child's. live 2: made once the later
+// child has recorded itself, before it execs and starts its handoff.
 static int late_record(const char *arg, int live) {
   int gate[2];
   if (pipe(gate) != 0 || pipe(late_done) != 0 || pipe(late_hold) != 0) return 1;
@@ -139,16 +157,30 @@ static int late_record(const char *arg, int live) {
   if (!f) return 1;
   fprintf(f, "%d", (int)first - 1);
   if (fclose(f) != 0) return 1;
+  int hold[2];
+  if (live == 2 && pipe(hold) != 0) return 1;
   pid_t pid = fork();
   if (pid == 0) {
+    if (live == 2) {
+      char c;
+      close(hold[1]);
+      if (read(hold[0], &c, 1) != 1) _exit(126);  // recorded itself already, in the fork
+    }
     execl("/bin/target", "target", arg, (char *)NULL);
     _exit(127);
   }
   printf("reused\t%d\n", pid == first);
   int err = -1;
-  if (live) {
-    usleep(300000);  // its handoff is with the app
+  if (live == 1) {
+    int claim = 0;
+    for (int i = 0; i < 500 && !(claim = claimed(pid)); i++) usleep(10000);
+    printf("claimed\t%d\n", claim);
     if (write(gate[1], "1", 1) != 1 || read(late_done[0], &err, sizeof(err)) != sizeof(err)) return 1;
+  }
+  if (live == 2) {
+    if (write(gate[1], "1", 1) != 1 || read(late_done[0], &err, sizeof(err)) != sizeof(err)) return 1;
+    close(hold[0]);
+    if (write(hold[1], "1", 1) != 1) return 1;
   }
   // its forked child exits once the program runs: reaped here, the program's exit left alone
   char path[64];
@@ -203,20 +235,30 @@ static void *prep_closer(void *unused) {
   return NULL;
 }
 
-static int prep_hold_ms = 0;  // after the table's fd is there: past the hook's wait for the close
+static int prep_hold_ms = 0;  // after the table's fd is kept: past the hook's wait for the close
+static int prep_kept[2];       // the hook's word that it has kept the table's fd (DDH_TEST_TABLE_KEPT)
+static int prep_acked;
 
 static void *prep_release(void *unused) {
   (void)unused;
-  // once the first fork has made the table's fd, while it waits for the close to end
-  char target[64];
-  for (int i = 0; i < 1000; i++) {
-    ssize_t n = readlink("/proc/self/fd/800", target, sizeof(target) - 1);
-    if (n > 0 && (target[n] = 0, strncmp(target, "/memfd:ddnatv-handoff", 21) == 0)) break;
-    usleep(1000);
-  }
+  // once the first fork has made and kept the table's fd, while it waits for the close to end
+  struct pollfd p = {prep_kept[0], POLLIN, 0};
+  char c;
+  prep_acked = poll(&p, 1, 10000) == 1 && read(prep_kept[0], &c, 1) == 1;
   usleep(prep_hold_ms * 1000);
   if (write(prep_in[1], "1", 1) != 1) _exit(122);
   return NULL;
+}
+
+// Whether a table of the hook's is open here, at any number
+static int table_open(void) {
+  char path[32], target[64];
+  for (int fd = 3; fd < 4096; fd++) {
+    snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
+    ssize_t n = readlink(path, target, sizeof(target) - 1);
+    if (n > 0 && (target[n] = 0, strncmp(target, "/memfd:ddnatv-handoff", 21) == 0)) return 1;
+  }
+  return 0;
 }
 
 // twowaits: one thread's wait has found the forked child (held there by the hook's test gate, for
@@ -239,6 +281,49 @@ static void *releaser(void *unused) {
   (void)unused;
   usleep(1500000);  // the other wait is under way by now, and has had more than a second
   if (write(two_in[1], "1", 1) != 1) _exit(122);
+  return NULL;
+}
+
+// reapreuse: one thread's wait has reaped the first child's forked child and is held before it marks
+// the entry (the hook's reap gate), while the first child is collected, its slot freed, and a second
+// child takes the slot; that wait then reports the second child once, with its program's status
+static int reuse_in[2], reuse_out[2];
+
+static void *reuse_waiter(void *unused) {
+  (void)unused;
+  char gate[48];
+  snprintf(gate, sizeof(gate), "%d %d %d", reuse_in[0], reuse_out[1], (int)syscall(SYS_gettid));
+  setenv("DDH_TEST_REAP_GATE", gate, 1);
+  int status = 0, reports = 0, last = 0, sig = -1;
+  pid_t r;
+  while ((r = waitpid(-1, &status, 0)) > 0) {
+    reports++;
+    last = r;
+    sig = WIFSIGNALED(status) ? WTERMSIG(status) : -1;
+  }
+  printf("reports\t%d\n", reports);
+  printf("last\t%d\n", last);
+  printf("lastsignal\t%d\n", sig);
+  return NULL;
+}
+
+// stoppeek: one thread's wait for a child stopped while its handoff is with the app has seen the stop
+// (held there by the hook's wait gate) when the child goes on, hands its program off and its forked
+// child exits; that wait reports the program's exit, not the forked child's
+static int peek_in[2], peek_out[2];
+static pid_t peek_child;
+
+static void *peek_waiter(void *unused) {
+  (void)unused;
+  char gate[48];
+  snprintf(gate, sizeof(gate), "%d %d %d", peek_in[0], peek_out[1], (int)syscall(SYS_gettid));
+  setenv("DDH_TEST_WAIT_GATE", gate, 1);
+  int status = 0;
+  pid_t r = waitpid(peek_child, &status, WUNTRACED);
+  // the stop is gone by the time it takes the event: what it reports is the program's end
+  if (r == peek_child && WIFSTOPPED(status)) r = waitpid(peek_child, &status, 0);
+  printf("waited\t%d\n", r == peek_child);
+  printf("code\t%d\n", WIFEXITED(status) ? WEXITSTATUS(status) : -1);
   return NULL;
 }
 
@@ -285,6 +370,7 @@ static void *late_bystander(void *unused) {
 }
 
 int main(int argc, char **argv) {
+  setvbuf(stdout, NULL, _IONBF, 0);  // what it got to, also when it does not finish
   pid_t pid;
   if (strcmp(argv[1], "nothreadheir") == 0) {
     nothread_arg = argv[2];
@@ -299,6 +385,7 @@ int main(int argc, char **argv) {
   }
   if (strcmp(argv[1], "laterecord") == 0) return late_record(argv[2], 0);
   if (strcmp(argv[1], "laterecordlive") == 0) return late_record(argv[2], 1);
+  if (strcmp(argv[1], "laterecordearly") == 0) return late_record(argv[2], 2);
   if (strcmp(argv[1], "nothreadgone") == 0) {
     nothread_arg = argv[2];
     pthread_t forker;
@@ -361,7 +448,10 @@ int main(int argc, char **argv) {
     // makes the table then
     int late = argv[1][9] != 0;
     prep_hold_ms = late ? 1500 : 0;
-    if (pipe(prep_in) != 0 || pipe(prep_out) != 0) return 1;
+    if (pipe(prep_in) != 0 || pipe(prep_out) != 0 || pipe(prep_kept) != 0) return 1;
+    char kept[16];
+    snprintf(kept, sizeof(kept), "%d", prep_kept[1]);
+    setenv("DDH_TEST_TABLE_KEPT", kept, 1);
     pthread_t closer, release;
     pthread_create(&closer, NULL, prep_closer, NULL);
     char c;
@@ -386,10 +476,80 @@ int main(int argc, char **argv) {
       }
       printf("again\t%d\n", waitpid(again, &status, 0) == again && WIFEXITED(status) ? WEXITSTATUS(status) : -1);
     }
-    char target[64];
-    ssize_t n = readlink("/proc/self/fd/800", target, sizeof(target) - 1);
-    if (n > 0) target[n] = 0;
-    printf("table\t%d\n", n > 0 && strncmp(target, "/memfd:ddnatv-handoff", 21) == 0);
+    printf("acked\t%d\n", prep_acked);
+    printf("table\t%d\n", table_open());
+    return 0;
+  }
+  if (strcmp(argv[1], "forkclose") == 0) {
+    // another thread's close_range() is under way (held on the test gate) when this forks a child,
+    // which then makes a table of its own for a child of its own: it waits for no close of its parent's
+    if (pipe(prep_in) != 0 || pipe(prep_out) != 0) return 1;
+    pthread_t closer;
+    pthread_create(&closer, NULL, prep_closer, NULL);
+    char c;
+    if (read(prep_out[0], &c, 1) != 1) return 1;
+    pid_t child = fork();
+    if (child == 0) {
+      pid_t grandchild = fork();
+      if (grandchild == 0) {
+        execl("/bin/target", "target", argv[2], (char *)NULL);
+        _exit(127);
+      }
+      int status = 0;
+      if (waitpid(grandchild, &status, 0) != grandchild) _exit(124);
+      _exit(WIFEXITED(status) ? WEXITSTATUS(status) : 125);
+    }
+    int status = 0;
+    printf("child\t%d\n", waitpid(child, &status, 0) == child && WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+    if (write(prep_in[1], "1", 1) != 1) return 1;
+    pthread_join(closer, NULL);
+    return 0;
+  }
+  if (strcmp(argv[1], "reapreuse") == 0) {
+    if (pipe(reuse_in) != 0 || pipe(reuse_out) != 0) return 1;
+    pid_t first = fork();
+    if (first == 0) {
+      execl("/bin/target", "target", "sleep", (char *)NULL);
+      _exit(127);
+    }
+    pthread_t waiter;
+    pthread_create(&waiter, NULL, reuse_waiter, NULL);
+    char c;
+    if (read(reuse_out[0], &c, 1) != 1) return 1;  // it has reaped the first's forked child
+    kill(first, SIGTERM);
+    usleep(1000000);  // the program's end is reported
+    int status = 0;
+    printf("first\t%d\n", waitpid(first, &status, 0) == first && WIFSIGNALED(status));
+    pid_t second = fork();
+    if (second == 0) {
+      execl("/bin/target", "target", "sleep", (char *)NULL);
+      _exit(127);
+    }
+    usleep(1500000);  // handed off, its forked child exited
+    if (write(reuse_in[1], "1111", 4) != 4) return 1;  // for this reap and any after it
+    usleep(500000);
+    kill(second, SIGTERM);
+    pthread_join(waiter, NULL);
+    printf("second\t%d\n", (int)second);
+    return 0;
+  }
+  if (strcmp(argv[1], "stoppeek") == 0) {
+    if (pipe(peek_in) != 0 || pipe(peek_out) != 0) return 1;
+    peek_child = fork();
+    if (peek_child == 0) {
+      execl("/bin/target", "target", argv[2], (char *)NULL);
+      _exit(127);
+    }
+    usleep(300000);  // its handoff is with the app (the fake spawner holds its reply)
+    syscall(SYS_tgkill, peek_child, peek_child, SIGSTOP);
+    pthread_t waiter;
+    pthread_create(&waiter, NULL, peek_waiter, NULL);
+    char c;
+    if (read(peek_out[0], &c, 1) != 1) return 1;  // it has seen the stop
+    syscall(SYS_tgkill, peek_child, peek_child, SIGCONT);
+    usleep(2000000);  // the reply has come, the program runs, the forked child has exited
+    if (write(peek_in[1], "11111111", 8) != 8) return 1;  // for each look
+    pthread_join(waiter, NULL);
     return 0;
   }
   // waitidpid: the child holds before its exec until the parent's wait has begun
@@ -661,6 +821,7 @@ class FakeSpawner(threading.Thread):
         self.root = root
         self.reports = reports  # False: as an app that died with its worker, no exit report
         self.requests = []
+        self.pids = []  # the programs it ran, ended with the test whatever becomes of them
 
     def run(self):
         while True:
@@ -694,6 +855,8 @@ class FakeSpawner(threading.Thread):
             # once the hook takes it on with "go"
             gate_r, gate_w = os.pipe()
             pid = os.fork()
+            if pid:
+                self.pids.append(pid)
             if pid == 0:
                 os.close(gate_w)
                 if os.read(gate_r, 1) == b"1":
@@ -778,6 +941,14 @@ class NativeHookHandoffTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
+    @staticmethod
+    def end_programs(spawner):
+        for pid in spawner.pids:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
     def run_parent(self, *argv, handoff="target", hook=True, reports=True, pressure=None, as_shell=False, terminal=False,
                    delay=0, extra_env=None):
         name = "dd-handoff-test-%d-%s-%s-%d" % (os.getpid(), self.id().rsplit(".", 1)[-1], handoff, hook)
@@ -835,8 +1006,19 @@ class NativeHookHandoffTest(unittest.TestCase):
         given = {"input": ""} if stdin == subprocess.PIPE else {"stdin": stdin}
         # Without a terminal of its own, a session of its own: run from a terminal's foreground job, the
         # fixture would otherwise be that job too, which keeps its children local near the limit.
-        out = subprocess.run(cmd + [parent, *argv], env=env, stdout=subprocess.PIPE, stderr=stderr, preexec_fn=ctty,
-                             start_new_session=not terminal, pass_fds=passed, text=True, timeout=120, **given)
+        self.addCleanup(self.end_programs, spawner)
+        proc = subprocess.Popen(cmd + [parent, *argv], env=env, stdout=subprocess.PIPE, stderr=stderr, preexec_fn=ctty,
+                                start_new_session=not terminal, pass_fds=passed, text=True,
+                                stdin=subprocess.PIPE if "input" in given else given.get("stdin"))
+        try:
+            stdout, err = proc.communicate(given.get("input"), timeout=120)
+        except subprocess.TimeoutExpired:
+            # the programs the spawner ran hold the fixture's output open too
+            self.end_programs(spawner)
+            proc.kill()
+            stdout, err = proc.communicate()
+            self.fail("the fixture did not finish:\n%s\n%s" % (stdout, err))
+        out = subprocess.CompletedProcess(proc.args, proc.returncode, stdout, err)
         result = dict(line.split("\t", 1) for line in out.stdout.splitlines() if "\t" in line)
         return result, spawner.requests, out
 
@@ -1010,6 +1192,26 @@ class NativeHookHandoffTest(unittest.TestCase):
         self.assertEqual("1", result.get("own"), out.stdout)
         self.assertEqual("7", result.get("exit"), out.stdout)
 
+    def test_a_forked_child_waits_for_no_close_of_its_parents(self):
+        # no table in the parent (a close held across its tries), so the child makes one
+        result, requests, out = self.run_parent("forkclose", "3", extra_env={"DDH_TEST_LATE_TABLE": "1"})
+        self.assertEqual(1, len(requests), out.stdout + out.stderr)
+        self.assertEqual("3", result.get("child"), out.stdout)
+
+    def test_a_late_mark_of_a_reused_slot_leaves_the_new_child_once(self):
+        result, requests, out = self.run_parent("reapreuse", "sleep")
+        self.assertEqual(2, len(requests), out.stderr)
+        self.assertEqual("1", result.get("first"), out.stdout + out.stderr)
+        self.assertEqual("1", result.get("reports"), out.stdout)
+        self.assertEqual(result.get("second"), result.get("last"), out.stdout)
+        self.assertEqual(str(signal.SIGTERM.value), result.get("lastsignal"), out.stdout)
+
+    def test_a_stop_seen_before_the_child_hands_off_reports_its_program(self):
+        result, requests, out = self.run_parent("stoppeek", "6", delay=1.0)
+        self.assertEqual(1, len(requests), out.stderr)
+        self.assertEqual("1", result.get("waited"), out.stdout + out.stderr)
+        self.assertEqual("6", result.get("code"), out.stdout)
+
     def test_two_waits_report_a_handed_off_child_once(self):
         result, requests, out = self.run_parent("twowaits", "sleep")
         self.assertEqual(1, len(requests), out.stderr)
@@ -1086,9 +1288,14 @@ class NativeHookHandoffTest(unittest.TestCase):
 
     def test_a_late_record_reading_the_new_childs_start_keeps_its_owner(self):
         # made while the later child, which could not read its own start, still hands its program off
-        self.late_record({"DDH_TEST_FORK_START_UNKNOWN": "1"}, live=True)
+        self.late_record({"DDH_TEST_FORK_START_UNKNOWN": "1"}, live="live")
 
-    def late_record(self, env=None, live=False):
+    def test_a_late_record_before_the_new_child_execs_keeps_its_owner(self):
+        # made once the later child, which could not read its own start, has recorded itself and
+        # before it execs: no handoff of it yet to tell by
+        self.late_record({"DDH_TEST_FORK_START_UNKNOWN": "1"}, live="early")
+
+    def late_record(self, env=None, live=None):
         if self.child_status != "3":
             self.skipTest("a child here cannot exec an aarch64 program (no binfmt_misc), so nothing can be spawned")
         # the pid has to be given again, which only a pid namespace of the test's own allows
@@ -1105,9 +1312,11 @@ class NativeHookHandoffTest(unittest.TestCase):
             self.assertEqual(0, out.returncode, out.stderr)
             self.assertNotIn("skipped", out.stderr, out.stderr)
             return
-        result, requests, out = self.run_parent("laterecordlive" if live else "laterecord", "sleep", extra_env=env,
-                                                delay=1.0 if live else 0)
+        result, requests, out = self.run_parent("laterecord" + (live or ""), "sleep", extra_env=env,
+                                                delay=1.0 if live == "live" else 0)
         self.assertEqual("1", result.get("reused"), out.stdout + out.stderr)
+        if live == "live":
+            self.assertEqual("1", result.get("claimed"), out.stdout)
         self.assertEqual("0", result.get("spawned"), out.stdout)
         self.assertEqual("1", result.get("reaped"), out.stdout)
         self.assertEqual(1, len(requests), out.stderr)
@@ -1228,6 +1437,7 @@ class NativeHookHandoffTest(unittest.TestCase):
         # made by the first fork, as when making it at the start failed
         result, requests, out = self.run_parent("prepclose", "4", extra_env={"DDH_TEST_LATE_TABLE": "1"})
         self.assertEqual("0", result.get("ranged"), out.stdout + out.stderr)
+        self.assertEqual("1", result.get("acked"), out.stdout)
         self.assertEqual("1", result.get("table"), out.stdout)
         self.assertEqual(1, len(requests), out.stderr)
         self.assertEqual("1", result.get("same"), out.stdout)
@@ -1240,6 +1450,7 @@ class NativeHookHandoffTest(unittest.TestCase):
         # fork makes the table
         result, requests, out = self.run_parent("prepcloselate", "4", extra_env={"DDH_TEST_LATE_TABLE": "1"})
         self.assertEqual("0", result.get("ranged"), out.stdout + out.stderr)
+        self.assertEqual("1", result.get("acked"), out.stdout)
         self.assertEqual("1", result.get("same"), out.stdout)
         self.assertEqual("4", result.get("exit"), out.stdout)
         self.assertEqual("4", result.get("again"), out.stdout)
