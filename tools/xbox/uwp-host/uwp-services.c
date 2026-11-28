@@ -8969,88 +8969,107 @@ static void xbl_detect_local_ipv4_once(void)
  * real value rather than a substitute. A global address is preferred; a link-local one
  * is still this device's own address and is reported when it is all there is.
  */
+/* Enough of the adapter structures to reach the unicast address list. Only the
+   leading fields are declared, in the order the platform defines them, so the offsets
+   of what is read here match the real structures without restating all of them. */
+typedef struct {
+    void *sockaddr;
+    int sockaddr_len;
+} xbl_socket_address;
+
+typedef struct xbl_unicast_address {
+    union {
+        unsigned long long align;
+        struct { unsigned long length; unsigned long flags; } s;
+    } u;
+    struct xbl_unicast_address *next;
+    xbl_socket_address address;
+} xbl_unicast_address;
+
+typedef struct xbl_adapter_addresses {
+    union {
+        unsigned long long align;
+        struct { unsigned long length; unsigned long if_index; } s;
+    } u;
+    struct xbl_adapter_addresses *next;
+    char *adapter_name;
+    xbl_unicast_address *first_unicast;
+} xbl_adapter_addresses;
+
 static void xbl_detect_local_ipv6_from_stack(void)
 {
-    typedef int (WINAPI *pfn_WSAStartup)(WORD, void *);
-    typedef UINT_PTR (WINAPI *pfn_socket)(int, int, int);
-    typedef int (WINAPI *pfn_ioctl)(UINT_PTR, DWORD, void *, DWORD, void *, DWORD, DWORD *,
-                                    void *, void *);
-    typedef int (WINAPI *pfn_closesocket)(UINT_PTR);
-    /* SIO_ADDRESS_LIST_QUERY: the documented way to ask for this host's addresses. */
-    const DWORD sio_address_list_query = 0x00040077u;
-    HMODULE ws2;
-    pfn_WSAStartup fn_start;
-    pfn_socket fn_sock;
-    pfn_ioctl fn_ioctl;
-    pfn_closesocket fn_close;
-    unsigned char wsa_data[512];
-    unsigned char list[2048];
-    DWORD bytes = 0;
-    UINT_PTR s;
-    int count, pass, i;
+    typedef unsigned long (WINAPI *pfn_GetAdaptersAddresses)(unsigned long family,
+                                                             unsigned long flags,
+                                                             void *reserved,
+                                                             void *addresses,
+                                                             unsigned long *size);
+    /* AF_INET6, and skip the parts of each adapter that are not unicast addresses. */
+    const unsigned long af_inet6 = 23;
+    const unsigned long skip_extras = 0x2 | 0x4 | 0x8;
+    HMODULE iphlp;
+    pfn_GetAdaptersAddresses fn_adapters;
+    unsigned char *buffer;
+    unsigned long size = 16 * 1024;
+    unsigned long rc;
+    int pass;
 
     if (g_xbl_local_ipv6_ok) return; /* a global address was already found */
-    ws2 = GetModuleHandleW(L"ws2_32.dll");
-    if (!ws2) ws2 = LoadLibraryW(L"ws2_32.dll");
-    if (!ws2) return;
-    fn_start = (pfn_WSAStartup)(void *)GetProcAddress(ws2, "WSAStartup");
-    fn_sock = (pfn_socket)(void *)GetProcAddress(ws2, "socket");
-    fn_ioctl = (pfn_ioctl)(void *)GetProcAddress(ws2, "WSAIoctl");
-    fn_close = (pfn_closesocket)(void *)GetProcAddress(ws2, "closesocket");
-    if (!fn_start || !fn_sock || !fn_ioctl || !fn_close) return;
-    memset(wsa_data, 0, sizeof wsa_data);
-    fn_start(0x0202, wsa_data);
+    iphlp = GetModuleHandleW(L"iphlpapi.dll");
+    if (!iphlp) iphlp = LoadLibraryW(L"iphlpapi.dll");
+    if (!iphlp) return;
+    fn_adapters = (pfn_GetAdaptersAddresses)(void *)GetProcAddress(iphlp,
+                                                                   "GetAdaptersAddresses");
+    if (!fn_adapters) return;
 
-    s = fn_sock(23 /* AF_INET6 */, 2 /* SOCK_DGRAM */, 0);
-    if (s == (UINT_PTR)-1) return;
-    if (fn_ioctl(s, sio_address_list_query, NULL, 0, list, sizeof list, &bytes,
-                 NULL, NULL) != 0) {
-        fn_close(s);
-        return;
+    buffer = (unsigned char *)malloc(size);
+    if (!buffer) return;
+    for (;;) {
+        size = (unsigned long)(16 * 1024);
+        /* Windows reports the size it needs in ERROR_BUFFER_OVERFLOW, so ask again
+           with the larger buffer rather than assuming one will do. */
+        rc = fn_adapters(af_inet6, skip_extras, NULL, buffer, &size);
+        if (rc == 0) break;
+        if (rc != 111 /* ERROR_BUFFER_OVERFLOW */) {
+            free(buffer);
+            return;
+        }
+        {
+            unsigned char *bigger = (unsigned char *)realloc(buffer, size);
+            if (!bigger) { free(buffer); return; }
+            buffer = bigger;
+        }
     }
-    fn_close(s);
-    if (bytes < sizeof(int)) return;
 
-    memcpy(&count, list, sizeof count);
-    /* SOCKET_ADDRESS_LIST is a count followed by { pointer, length } records, aligned
-       for the pointer size of the build. */
-    {
-        size_t stride = sizeof(void *) + sizeof(int);
-        int pad = (int)(sizeof(void *) - (stride % sizeof(void *))) % (int)sizeof(void *);
-        size_t base = sizeof(void *) == 8 ? 8 : 4;
-        stride += (size_t)pad;
-
-        for (pass = 0; pass < 2; pass++) {
-            for (i = 0; i < count; i++) {
-                unsigned char *rec = list + base + (size_t)i * stride;
-                void *sa = NULL;
-                int sa_len = 0;
-                unsigned char *a;
+    for (pass = 0; pass < 2 && !g_xbl_local_ipv6_ok; pass++) {
+        xbl_adapter_addresses *adapter;
+        for (adapter = (xbl_adapter_addresses *)buffer; adapter; adapter = adapter->next) {
+            xbl_unicast_address *uni;
+            for (uni = adapter->first_unicast; uni; uni = uni->next) {
+                unsigned char *a = (unsigned char *)uni->address.sockaddr;
                 int is_loopback = 1, is_link_local, k;
-
-                if ((size_t)(rec - list) + stride > bytes) break;
-                memcpy(&sa, rec, sizeof(void *));
-                memcpy(&sa_len, rec + sizeof(void *), sizeof(int));
-                if (!sa || sa_len < 24) continue;
-                a = (unsigned char *)sa;
+                if (!a || uni->address.sockaddr_len < 24) continue;
                 if (a[0] != 23 || a[1] != 0) continue; /* not AF_INET6 */
                 for (k = 8; k < 23; k++)
                     if (a[k]) { is_loopback = 0; break; }
                 if (is_loopback) continue;
                 is_link_local = (a[8] == 0xfe && (a[9] & 0xc0) == 0x80);
                 /* First pass takes a globally routable address; the second takes the
-                   link-local one only when there is nothing better. */
+                   link-local one only when there is nothing better. Either is this
+                   device's own address, unlike an IPv4 one written into the IPv6
+                   record. */
                 if (pass == 0 && is_link_local) continue;
                 if (pass == 1 && !is_link_local) continue;
                 memcpy(g_xbl_local_ipv6, a + 8, 16);
                 g_xbl_local_ipv6_ok = 1;
-                svc_tracef("xbl_devaddr local ipv6=%02x%02x:%02x%02x:...: from address "
-                           "list%s", (unsigned)a[8], (unsigned)a[9], (unsigned)a[10],
+                svc_tracef("xbl_devaddr local ipv6=%02x%02x:%02x%02x:...: from adapters%s",
+                           (unsigned)a[8], (unsigned)a[9], (unsigned)a[10],
                            (unsigned)a[11], is_link_local ? " (link-local)" : "");
-                return;
+                break;
             }
+            if (g_xbl_local_ipv6_ok) break;
         }
     }
+    free(buffer);
 }
 
 static int xbl_ipv4_is_public(const unsigned char ip[4])
