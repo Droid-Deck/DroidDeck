@@ -88,16 +88,24 @@ static unsigned kept_close_begin(void) {
 
 static void kept_close_end(unsigned epoch) { __atomic_sub_fetch(&g_closers[epoch], 1, __ATOMIC_SEQ_CST); }
 
-// 1 once every close that began before now has ended; 0 after a second without (one interrupted by
-// a signal whose handler is the caller, say): then nothing it made since can be trusted.
-static int kept_settle(void) {
-    unsigned old = __atomic_fetch_add(&g_close_epoch, 1, __ATOMIC_SEQ_CST) & 1;
+static int kept_drained(unsigned epoch) {
     for (int i = 0; i < 1000; i++) {
-        if (__atomic_load_n(&g_closers[old], __ATOMIC_SEQ_CST) == 0) return 1;
+        if (__atomic_load_n(&g_closers[epoch], __ATOMIC_SEQ_CST) == 0) return 1;
         struct timespec pause = {0, 1000 * 1000};
         nanosleep(&pause, NULL);
     }
     return 0;
+}
+
+// 1 once every close that began before now has ended; 0 after a second without (one interrupted by
+// a signal whose handler is the caller, say): then nothing it made since can be trusted. The epoch
+// moves on only once the closes of the one before it are over too, so the two counts never mix one
+// that is still under way from an earlier settle that gave up with the current one.
+static int kept_settle(void) {
+    unsigned current = __atomic_load_n(&g_close_epoch, __ATOMIC_SEQ_CST) & 1;
+    if (!kept_drained(current ^ 1)) return 0;
+    unsigned old = __atomic_fetch_add(&g_close_epoch, 1, __ATOMIC_SEQ_CST) & 1;
+    return kept_drained(old);
 }
 
 // Calls fn for each part of [first, last] that leaves out the descriptors in kept (ascending);

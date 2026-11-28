@@ -121,7 +121,9 @@ static void *late_spawner(void *unused) {
   return NULL;
 }
 
-static int late_record(const char *arg) {
+// live: the late record is made while the later child is still handing its program off (the fake
+// spawner holds its reply), so the start time it reads is that child's
+static int late_record(const char *arg, int live) {
   int gate[2];
   if (pipe(gate) != 0 || pipe(late_done) != 0 || pipe(late_hold) != 0) return 1;
   late_gate = gate[0];
@@ -143,6 +145,11 @@ static int late_record(const char *arg) {
     _exit(127);
   }
   printf("reused\t%d\n", pid == first);
+  int err = -1;
+  if (live) {
+    usleep(300000);  // its handoff is with the app
+    if (write(gate[1], "1", 1) != 1 || read(late_done[0], &err, sizeof(err)) != sizeof(err)) return 1;
+  }
   // its forked child exits once the program runs: reaped here, the program's exit left alone
   char path[64];
   snprintf(path, sizeof(path), "/proc/%d", (int)pid);
@@ -151,8 +158,7 @@ static int late_record(const char *arg) {
     usleep(10000);
   }
   printf("reaped\t%d\n", access(path, F_OK) != 0);
-  int err = -1;
-  if (write(gate[1], "1", 1) != 1 || read(late_done[0], &err, sizeof(err)) != sizeof(err)) return 1;
+  if (!live && (write(gate[1], "1", 1) != 1 || read(late_done[0], &err, sizeof(err)) != sizeof(err))) return 1;
   printf("spawned\t%d\n", err);
   printf("own\t%d\n", (int)waitpid(pid, &status, WNOHANG | __WNOTHREAD) == 0);
   kill(pid, SIGKILL);
@@ -197,9 +203,18 @@ static void *prep_closer(void *unused) {
   return NULL;
 }
 
+static int prep_hold_ms = 0;  // after the table's fd is there: past the hook's wait for the close
+
 static void *prep_release(void *unused) {
   (void)unused;
-  usleep(300000);  // the fork is making the table by now
+  // once the first fork has made the table's fd, while it waits for the close to end
+  char target[64];
+  for (int i = 0; i < 1000; i++) {
+    ssize_t n = readlink("/proc/self/fd/800", target, sizeof(target) - 1);
+    if (n > 0 && (target[n] = 0, strncmp(target, "/memfd:ddnatv-handoff", 21) == 0)) break;
+    usleep(1000);
+  }
+  usleep(prep_hold_ms * 1000);
   if (write(prep_in[1], "1", 1) != 1) _exit(122);
   return NULL;
 }
@@ -282,7 +297,8 @@ int main(int argc, char **argv) {
     nothread_go(1);
     pthread_exit(NULL);  // the main thread ends too; the others finish the process
   }
-  if (strcmp(argv[1], "laterecord") == 0) return late_record(argv[2]);
+  if (strcmp(argv[1], "laterecord") == 0) return late_record(argv[2], 0);
+  if (strcmp(argv[1], "laterecordlive") == 0) return late_record(argv[2], 1);
   if (strcmp(argv[1], "nothreadgone") == 0) {
     nothread_arg = argv[2];
     pthread_t forker;
@@ -340,7 +356,11 @@ int main(int argc, char **argv) {
     pthread_join(forker, NULL);
     return 0;
   }
-  if (strcmp(argv[1], "prepclose") == 0) {
+  if (strcmp(argv[1], "prepclose") == 0 || strcmp(argv[1], "prepcloselate") == 0) {
+    // late: the close goes on past the hook's wait for it, through its second try; a later fork
+    // makes the table then
+    int late = argv[1][9] != 0;
+    prep_hold_ms = late ? 1500 : 0;
     if (pipe(prep_in) != 0 || pipe(prep_out) != 0) return 1;
     pthread_t closer, release;
     pthread_create(&closer, NULL, prep_closer, NULL);
@@ -355,13 +375,21 @@ int main(int argc, char **argv) {
     pthread_join(release, NULL);
     pthread_join(closer, NULL);
     printf("ranged\t%ld\n", prep_closed);
+    int status = 0;
+    printf("same\t%d\n", waitpid(pid, &status, 0) == pid);
+    if (WIFEXITED(status)) printf("exit\t%d\n", WEXITSTATUS(status));
+    if (late) {
+      pid_t again = fork();
+      if (again == 0) {
+        execl("/bin/target", "target", argv[2], (char *)NULL);
+        _exit(127);
+      }
+      printf("again\t%d\n", waitpid(again, &status, 0) == again && WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+    }
     char target[64];
     ssize_t n = readlink("/proc/self/fd/800", target, sizeof(target) - 1);
     if (n > 0) target[n] = 0;
     printf("table\t%d\n", n > 0 && strncmp(target, "/memfd:ddnatv-handoff", 21) == 0);
-    int status = 0;
-    printf("same\t%d\n", waitpid(pid, &status, 0) == pid);
-    if (WIFEXITED(status)) printf("exit\t%d\n", WEXITSTATUS(status));
     return 0;
   }
   // waitidpid: the child holds before its exec until the parent's wait has begun
@@ -1056,7 +1084,11 @@ class NativeHookHandoffTest(unittest.TestCase):
         # the fork's child could not read its own start time: its record has none to be told by
         self.late_record({"DDH_TEST_FORK_START_UNKNOWN": "1"})
 
-    def late_record(self, env=None):
+    def test_a_late_record_reading_the_new_childs_start_keeps_its_owner(self):
+        # made while the later child, which could not read its own start, still hands its program off
+        self.late_record({"DDH_TEST_FORK_START_UNKNOWN": "1"}, live=True)
+
+    def late_record(self, env=None, live=False):
         if self.child_status != "3":
             self.skipTest("a child here cannot exec an aarch64 program (no binfmt_misc), so nothing can be spawned")
         # the pid has to be given again, which only a pid namespace of the test's own allows
@@ -1073,7 +1105,8 @@ class NativeHookHandoffTest(unittest.TestCase):
             self.assertEqual(0, out.returncode, out.stderr)
             self.assertNotIn("skipped", out.stderr, out.stderr)
             return
-        result, requests, out = self.run_parent("laterecord", "sleep", extra_env=env)
+        result, requests, out = self.run_parent("laterecordlive" if live else "laterecord", "sleep", extra_env=env,
+                                                delay=1.0 if live else 0)
         self.assertEqual("1", result.get("reused"), out.stdout + out.stderr)
         self.assertEqual("0", result.get("spawned"), out.stdout)
         self.assertEqual("1", result.get("reaped"), out.stdout)
@@ -1199,6 +1232,19 @@ class NativeHookHandoffTest(unittest.TestCase):
         self.assertEqual(1, len(requests), out.stderr)
         self.assertEqual("1", result.get("same"), out.stdout)
         self.assertEqual("4", result.get("exit"), out.stdout)
+
+    def test_a_table_given_up_while_a_close_runs_past_the_wait_is_made_later(self):
+        if self.child_status != "3":
+            self.skipTest("a child here cannot exec an aarch64 program (no binfmt_misc), so the first runs nowhere")
+        # the close goes on past both tries of the first fork, whose child then runs here; the next
+        # fork makes the table
+        result, requests, out = self.run_parent("prepcloselate", "4", extra_env={"DDH_TEST_LATE_TABLE": "1"})
+        self.assertEqual("0", result.get("ranged"), out.stdout + out.stderr)
+        self.assertEqual("1", result.get("same"), out.stdout)
+        self.assertEqual("4", result.get("exit"), out.stdout)
+        self.assertEqual("4", result.get("again"), out.stdout)
+        self.assertEqual(1, len(requests), out.stderr)
+        self.assertEqual("1", result.get("table"), out.stdout)
 
     def test_a_dup2_onto_the_parents_pidfd_makes_no_descriptor_and_keeps_the_parent(self):
         parent, result, out = self.run_worker_program("dupover", DUPOVER)

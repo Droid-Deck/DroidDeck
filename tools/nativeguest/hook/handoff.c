@@ -164,14 +164,14 @@ static int ddh_record_pending(uint64_t r) {
     for (int i = 0; i < DDH_SLOTS; i++) {
         struct ddh_entry *e = &t->e[i];
         int st = __atomic_load_n(&e->state, __ATOMIC_ACQUIRE);
-        if ((st == DDH_HANDED || st == DDH_EXITED || st == DDH_TAKEN) && e->parent == me && e->child == child &&
-            ddh_record_started(r, (long)e->child_start)) return 1;
+        if ((st == DDH_CLAIMED || st == DDH_HANDED || st == DDH_EXITED || st == DDH_TAKEN) && e->parent == me &&
+            e->child == child && ddh_record_started(r, (long)e->child_start)) return 1;
     }
     return 0;
 }
 
-// Whether child has a handoff whose program is running or whose exit is not yet reported, other than
-// one of a child that started at start (a time read for it, else any)
+// Whether child has a handoff under way, whose program is running or whose exit is not yet reported,
+// other than one of a child that started at start (a time read for it; -1: any)
 static int ddh_pid_pending_other(pid_t child, long start) {
     struct ddh_table *t = __atomic_load_n(&g_ddh, __ATOMIC_ACQUIRE);
     if (!t) return 0;
@@ -179,7 +179,8 @@ static int ddh_pid_pending_other(pid_t child, long start) {
     for (int i = 0; i < DDH_SLOTS; i++) {
         struct ddh_entry *e = &t->e[i];
         int st = __atomic_load_n(&e->state, __ATOMIC_ACQUIRE);
-        if ((st != DDH_HANDED && st != DDH_EXITED && st != DDH_TAKEN) || e->parent != me || e->child != child) continue;
+        if ((st != DDH_CLAIMED && st != DDH_HANDED && st != DDH_EXITED && st != DDH_TAKEN) || e->parent != me || e->child != child)
+            continue;
         if (!(start > 0 && e->child_start > 0 && ((uint64_t)e->child_start & DDH_REC_START) == ((uint64_t)start & DDH_REC_START)))
             return 1;
     }
@@ -199,9 +200,11 @@ static void ddh_forked_by(pid_t child, pid_t thread) {
     uint64_t seen = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
     for (;;) {
         // A fork child that could not read its own start time (out of fds, say) has no time to tell its
-        // record by: it stays while the pid has a handoff pending that is not this child's.
+        // record by: it stays while the pid has any handoff under way. The time read here may be that
+        // child's, whose handoff it then is, so it tells nothing. (Two children of the pid with a
+        // handoff under way each, this one's too, is the limit of one record per pid.)
         if (seen && ddh_record_child(seen) == child && (seen & DDH_REC_SELF) && !(seen & DDH_REC_KNOWN) &&
-            ddh_pid_pending_other(child, start))
+            ddh_pid_pending_other(child, -1))
             return;
         if (seen && ddh_record_child(seen) == child && (seen & DDH_REC_KNOWN)) {
             // A child that recorded itself, started when the time read here says, has the pid: this
