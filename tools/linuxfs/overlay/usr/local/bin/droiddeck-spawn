@@ -75,7 +75,10 @@ def main():
         s.connect("\0" + name)
     except OSError:
         return fallback(args, wait, pid_file)
-    payload = json.dumps({"argv": args, "env": dict(os.environ), "cwd": os.getcwd(), "wait": wait}).encode()
+    request = {"argv": args, "env": dict(os.environ), "cwd": os.getcwd(), "wait": wait}
+    if os.environ.get("DD_SPAWN_SESSION", "").isdigit():
+        request["session"] = int(os.environ["DD_SPAWN_SESSION"])  # the session it belongs to
+    payload = json.dumps(request).encode()
     s.sendmsg([struct.pack(">I", len(payload)), payload],
               [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", [0, 1, 2]))])
     reply = s.makefile("r")

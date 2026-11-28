@@ -1439,6 +1439,12 @@ static void ddh_try(const char *filename, char *const argv[], char *const envp[]
         ddh_putint(&b, (long)mask);
         ddh_puts(&b, ",\"pgid\":");
         ddh_putint(&b, (long)group);
+        // the session it belongs to (DD_SPAWN_SESSION), which the app starts it for, not a later one
+        const char *session = ddh_env(envp, "DD_SPAWN_SESSION");
+        if (session && *session >= '1' && *session <= '9') {
+            ddh_puts(&b, ",\"session\":");
+            ddh_putint(&b, strtol(session, NULL, 10));
+        }
         ddh_puts(&b, ",\"sigmask\":");
         ddh_putint(&b, (long)blocked_bits);
         ddh_puts(&b, ",\"anchor\":");
@@ -1864,6 +1870,46 @@ static pid_t ddh_reap_exited(ddh_wait4_f real, pid_t pid, int *status, int keep,
     return 0;
 }
 
+// A process's state letter in /proc ('T' stopped, 't' stopped by its tracer), 0 when it is gone
+static char ddh_proc_state(pid_t pid) {
+    char path[48], stat[512];
+    snprintf(path, sizeof(path), "/proc/%d/stat", (int)pid);
+    int saved = errno;
+    long n = ddh_read_proc(path, stat, sizeof(stat));
+    errno = saved;
+    if (n <= 0) return 0;
+    char *end = strrchr(stat, ')');
+    return end && end[1] == ' ' ? end[2] : 0;
+}
+
+// A stop or a continue of a handed-off program that a wait for pid asks for (WUNTRACED, which is
+// waitid()'s WSTOPPED, or WCONTINUED): the program runs in its worker, a process of the app's, whose
+// state tells it, and kill() sends a stop or a continue there. Each is reported once (e->pad[0]: 1
+// while the stop is reported and its continue not; keep, as WNOWAIT, reports and leaves it), with
+// SIGSTOP for the signal, which /proc does not tell. The child, its wait status in *status, or 0.
+static pid_t ddh_job_event(pid_t pid, int options, int keep, int *status) {
+    struct ddh_table *t = __atomic_load_n(&g_ddh, __ATOMIC_ACQUIRE);
+    if (!t || !(options & (WUNTRACED | WCONTINUED))) return 0;
+    pid_t me = getpid();
+    for (int i = 0; i < DDH_SLOTS; i++) {
+        struct ddh_entry *e = &t->e[i];
+        if (__atomic_load_n(&e->state, __ATOMIC_ACQUIRE) != DDH_HANDED || e->parent != me || e->real <= 0 || !ddh_selects(e, pid))
+            continue;
+        char state = ddh_proc_state(e->real);
+        int stopped = state == 'T' || state == 't';
+        int32_t reported = __atomic_load_n(&e->pad[0], __ATOMIC_ACQUIRE);
+        int32_t want = -1;
+        if ((options & WUNTRACED) && stopped && reported == 0) want = 1;
+        else if ((options & WCONTINUED) && state && !stopped && reported == 1) want = 0;
+        if (want < 0) continue;
+        if (!keep && !__atomic_compare_exchange_n(&e->pad[0], &reported, want, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+            continue;  // another wait reported it
+        if (status) *status = want ? (SIGSTOP << 8) | 0x7f : 0xffff;
+        return e->child;
+    }
+    return 0;
+}
+
 // 20 ms, or -1 (EINTR) when a signal's handler interrupted it. The read of a timerfd restarts, as a
 // wait does, after a handler installed with SA_RESTART; nanosleep() never does.
 static int ddh_nap(void) {
@@ -1906,6 +1952,12 @@ static pid_t ddh_wait(pid_t pid, int *status, int options, struct rusage *ru) {
         struct ddh_entry *e = pid > 0 ? ddh_find(pid) : NULL;
         if (e && !ddh_selects(e, pid)) e = NULL;
         if (pid > 0 && e) {
+            int job = 0;
+            if (ddh_job_event(pid, options, 0, &job) == pid) {
+                if (ru) memset(ru, 0, sizeof(*ru));
+                if (status) *status = job;
+                return pid;
+            }
             int32_t gen = ddh_gen_of(e, pid);
             if (gen && !ddh_reaped(e) && real(pid, NULL, WNOHANG | (options & (__WALL | __WNOTHREAD)), NULL) == pid)
                 ddh_mark_reaped(e, gen);
@@ -1929,6 +1981,8 @@ static pid_t ddh_wait(pid_t pid, int *status, int options, struct rusage *ru) {
             continue;
         }
         pid_t done = pid <= 0 ? ddh_reap_exited(real, pid, status, 0, options & (__WALL | __WNOTHREAD)) : 0;
+        int job = 0;
+        if (done <= 0 && pid <= 0 && (done = ddh_job_event(pid, options, 0, &job)) > 0 && status) *status = job;
         if (done > 0) {
             if (ru) memset(ru, 0, sizeof(*ru));
             return done;
@@ -1944,8 +1998,12 @@ static pid_t ddh_wait(pid_t pid, int *status, int options, struct rusage *ru) {
                    ((live || (options & WNOHANG)) ? WNOHANG : 0);
         siginfo_t seen;
         memset(&seen, 0, sizeof(seen));
-        pid_t r = (pid_t)call_orig_syscall(SYS_waitid, (unsigned long)type, (unsigned long)id, (unsigned long)&seen,
-                                           (unsigned long)look, 0, 0);
+        // libc's waitid(): a blocking look stays a cancellation point, as the wait4() it stands for is
+        static int (*libc_waitid)(idtype_t, id_t, siginfo_t *, int);
+        if (!libc_waitid) libc_waitid = (int (*)(idtype_t, id_t, siginfo_t *, int))dlsym(RTLD_NEXT, "waitid");
+        pid_t r = libc_waitid ? libc_waitid(type, id, &seen, look)
+                              : (pid_t)call_orig_syscall(SYS_waitid, (unsigned long)type, (unsigned long)id, (unsigned long)&seen,
+                                                         (unsigned long)look, 0, 0);
         if (r == 0 && seen.si_pid > 0) {
             pid_t child = seen.si_pid;
             ddh_wait_gate();
@@ -2067,6 +2125,19 @@ static int ddh_waitid(idtype_t idtype, id_t id, siginfo_t *info, int options) {
                     info->si_code = WCOREDUMP(status) ? CLD_DUMPED : CLD_KILLED;
                     info->si_status = WTERMSIG(status);
                 }
+            }
+            return 0;
+        }
+        int job = 0;
+        pid_t stopped = ddh_job_event(which, options & (WSTOPPED | WCONTINUED), options & WNOWAIT, &job);
+        if (stopped > 0) {
+            if (info) {
+                memset(info, 0, sizeof(*info));
+                info->si_signo = SIGCHLD;
+                info->si_pid = stopped;
+                info->si_uid = (uid_t)call_orig_syscall(SYS_getuid, 0, 0, 0, 0, 0, 0);
+                info->si_code = job == 0xffff ? CLD_CONTINUED : CLD_STOPPED;
+                info->si_status = job == 0xffff ? SIGCONT : SIGSTOP;
             }
             return 0;
         }

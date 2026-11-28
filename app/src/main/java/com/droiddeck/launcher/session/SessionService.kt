@@ -712,7 +712,10 @@ class SessionService : Service() {
                 if (gen != sessionGen || !SessionState.running) 0
                 else com.droiddeck.launcher.runtime.GuestWorkers.serve(this).also { guestWorkerSession = it }
             }
-            if (ownWorkers > 0) guest.add("DD_SPAWN=" + com.droiddeck.launcher.runtime.GuestWorkers.socketName(this))
+            if (ownWorkers > 0) {
+                guest.add("DD_SPAWN=" + com.droiddeck.launcher.runtime.GuestWorkers.socketName(this))
+                guest.add("DD_SPAWN_SESSION=$ownWorkers")
+            }
         }
         // Proton builds up to 11.12 report X11 text fields under this name.
         guest.add("BL_LAUNCH_DIR=" + sessionRoot.path)

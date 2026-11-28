@@ -92,6 +92,7 @@ static void *nothread_forker(void *unused) {
     execl("/bin/target", "target", nothread_arg, (char *)NULL);
     _exit(127);
   }
+  if (pid < 0) _exit(121);
   nothread_child = pid;
   usleep(1500000);  // the program has exited by now
   nothread_go(1);
@@ -171,6 +172,7 @@ static int late_record(const char *arg, int live) {
     execl("/bin/target", "target", arg, (char *)NULL);
     _exit(127);
   }
+  if (pid < 0) return 1;
   printf("reused\t%d\n", pid == first);
   int err = -1;
   if (live == 1) {
@@ -213,6 +215,7 @@ static void *gone_forker(void *unused) {
     execl("/bin/target", "target", nothread_arg, (char *)NULL);
     _exit(127);
   }
+  if (pid < 0) _exit(121);
   nothread_child = pid;
   return NULL;  // the thread ends: its child goes to the main thread
 }
@@ -451,6 +454,7 @@ int main(int argc, char **argv) {
       execl("/bin/target", "target", "sleep", (char *)NULL);
       _exit(127);
     }
+    if (own < 0) return 1;
     nothread_arg = argv[2];
     pthread_t forker;
     pthread_create(&forker, NULL, nothread_forker, NULL);
@@ -504,6 +508,7 @@ int main(int argc, char **argv) {
       execl("/bin/target", "target", argv[2], (char *)NULL);
       _exit(127);
     }
+    if (pid < 0) return 1;
     pthread_join(release, NULL);
     pthread_join(closer, NULL);
     printf("ranged\t%ld\n", prep_closed);
@@ -516,6 +521,7 @@ int main(int argc, char **argv) {
         execl("/bin/target", "target", argv[2], (char *)NULL);
         _exit(127);
       }
+      if (again < 0) return 1;
       printf("again\t%d\n", waitpid(again, &status, 0) == again && WIFEXITED(status) ? WEXITSTATUS(status) : -1);
     }
     printf("acked\t%d\n", prep_acked);
@@ -534,6 +540,7 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 3; i++) {
       pid_t quick = fork();
       if (quick == 0) _exit(0);
+      if (quick < 0) return 1;
       waitpid(quick, &status, 0);
     }
     printf("tables\t%d\n", tables_open());
@@ -544,6 +551,7 @@ int main(int argc, char **argv) {
       execl("/bin/target", "target", argv[2], (char *)NULL);
       _exit(127);
     }
+    if (again < 0) return 1;
     printf("again\t%d\n", waitpid(again, &status, 0) == again && WIFEXITED(status) ? WEXITSTATUS(status) : -1);
     printf("table\t%d\n", table_open());
     return 0;
@@ -555,6 +563,7 @@ int main(int argc, char **argv) {
       execl("/bin/target", "target", "sleep", (char *)NULL);
       _exit(127);
     }
+    if (child < 0) return 1;
     pthread_t waiter;
     pthread_create(&waiter, NULL, nowait_waiter, NULL);
     char c;
@@ -582,14 +591,38 @@ int main(int argc, char **argv) {
         execl("/bin/target", "target", argv[2], (char *)NULL);
         _exit(127);
       }
+      if (grandchild < 0) _exit(123);
       int status = 0;
       if (waitpid(grandchild, &status, 0) != grandchild) _exit(124);
       _exit(WIFEXITED(status) ? WEXITSTATUS(status) : 125);
     }
+    if (child < 0) return 1;
     int status = 0;
     printf("child\t%d\n", waitpid(child, &status, 0) == child && WIFEXITED(status) ? WEXITSTATUS(status) : -1);
     if (write(prep_in[1], "1", 1) != 1) return 1;
     pthread_join(closer, NULL);
+    return 0;
+  }
+  if (strcmp(argv[1], "stopprog") == 0) {
+    // the program a child handed off is stopped and continued (kill() sends both to its worker):
+    // waits that ask for them see both, as for a child of the kernel's
+    pid_t child = fork();
+    if (child == 0) {
+      execl("/bin/target", "target", "sleep", (char *)NULL);
+      _exit(127);
+    }
+    if (child < 0) return 1;
+    for (int i = 0; i < 500 && !zombie(child); i++) usleep(10000);  // handed off, its forked child gone
+    int status = 0;
+    kill(child, SIGSTOP);
+    pid_t r = waitpid(child, &status, WUNTRACED);
+    printf("stopped\t%d\n", r == child && WIFSTOPPED(status));
+    kill(child, SIGCONT);
+    r = waitpid(child, &status, WCONTINUED);
+    printf("continued\t%d\n", r == child && WIFCONTINUED(status));
+    kill(child, SIGKILL);
+    r = waitpid(child, &status, 0);
+    printf("killed\t%d\n", r == child && WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL);
     return 0;
   }
   if (strcmp(argv[1], "reapreuse") == 0) {
@@ -599,6 +632,7 @@ int main(int argc, char **argv) {
       execl("/bin/target", "target", "sleep", (char *)NULL);
       _exit(127);
     }
+    if (first < 0) return 1;
     pthread_t waiter;
     pthread_create(&waiter, NULL, reuse_waiter, NULL);
     char c;
@@ -612,7 +646,14 @@ int main(int argc, char **argv) {
       execl("/bin/target", "target", "sleep", (char *)NULL);
       _exit(127);
     }
-    usleep(1500000);  // handed off, its forked child exited
+    if (second < 0) {
+      if (write(reuse_in[1], "1111", 4) != 4) return 1;  // the waiter let go before the fixture fails
+      return 1;
+    }
+    // handed off, its forked child exited (its exit not taken: the waiter is held)
+    int exited = 0;
+    for (int i = 0; i < 500 && !(exited = zombie(second)); i++) usleep(10000);
+    printf("secondexited\t%d\n", exited);
     if (write(reuse_in[1], "1111", 4) != 4) return 1;  // for this reap and any after it
     usleep(500000);
     kill(second, SIGTERM);
@@ -627,6 +668,7 @@ int main(int argc, char **argv) {
       execl("/bin/target", "target", argv[2], (char *)NULL);
       _exit(127);
     }
+    if (peek_child < 0) return 1;
     usleep(300000);  // its handoff is with the app (the fake spawner holds its reply)
     syscall(SYS_tgkill, peek_child, peek_child, SIGSTOP);
     pthread_t waiter;
@@ -679,6 +721,7 @@ int main(int argc, char **argv) {
     execl(argc > 3 ? argv[3] : "/bin/target", "target", argv[2], (char *)NULL);
     _exit(127);
   }
+  if (pid < 0) return 1;
   int status = 0;
   if (strcmp(argv[1], "waitidpid") == 0) {
     struct sigaction sa;
@@ -1146,6 +1189,13 @@ class NativeHookHandoffTest(unittest.TestCase):
         self.assertEqual("7", result.get("exit"), out.stdout)
         self.assertEqual("-1", result.get("again"), out.stdout)
 
+    def test_a_request_names_the_session_it_belongs_to(self):
+        # the app starts the program for that session, not a later one begun meanwhile
+        result, requests, out = self.run_parent("wait", "7", extra_env={"DD_SPAWN_SESSION": "12"})
+        self.assertEqual(1, len(requests), out.stderr)
+        self.assertEqual(12, requests[0].get("session"), requests[0])
+        self.assertEqual("7", result.get("exit"), out.stdout)
+
     def test_a_child_that_closed_its_inherited_fds_is_handed_off(self):
         result, requests, out = self.run_parent("closefds", "5")
         if result.get("closerange") != "0":
@@ -1324,10 +1374,20 @@ class NativeHookHandoffTest(unittest.TestCase):
     def test_a_late_mark_of_a_reused_slot_leaves_the_new_child_once(self):
         result, requests, out = self.run_parent("reapreuse", "sleep")
         self.assertEqual(2, len(requests), out.stderr)
+        # the second child took the first's slot, and had handed off before the late mark came
+        self.assertEqual(requests[0]["slot"], requests[1]["slot"], requests)
         self.assertEqual("1", result.get("first"), out.stdout + out.stderr)
+        self.assertEqual("1", result.get("secondexited"), out.stdout)
         self.assertEqual("1", result.get("reports"), out.stdout)
         self.assertEqual(result.get("second"), result.get("last"), out.stdout)
         self.assertEqual(str(signal.SIGTERM.value), result.get("lastsignal"), out.stdout)
+
+    def test_a_handed_off_programs_stop_and_continue_reach_waits_that_ask(self):
+        result, requests, out = self.run_parent("stopprog", "sleep")
+        self.assertEqual(1, len(requests), out.stderr)
+        self.assertEqual("1", result.get("stopped"), out.stdout + out.stderr)
+        self.assertEqual("1", result.get("continued"), out.stdout)
+        self.assertEqual("1", result.get("killed"), out.stdout)
 
     def test_a_stop_seen_before_the_child_hands_off_reports_its_program(self):
         result, requests, out = self.run_parent("stoppeek", "6", delay=1.0)
