@@ -1,5 +1,6 @@
 from pathlib import Path
 import os
+import signal
 import subprocess
 import tempfile
 import unittest
@@ -57,28 +58,58 @@ FORKER = r"""
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 static const char *name;
 static _Atomic int done;
+static _Atomic int parked_word;
+static _Atomic pid_t parked_tid;
+
+// the host's futex call: 202 on x86-64, where qemu-user runs, 98 on aarch64
+static int blocked_futex(const char *path, unsigned long *addr) {
+  unsigned long nr = 0;
+  FILE *f = fopen(path, "r");
+  int got = f && fscanf(f, "%lu %lx", &nr, addr) == 2;
+  if (f) fclose(f);
+  return got && (nr == 202 || nr == 98);
+}
+
+static void *park(void *arg) {
+  parked_tid = (pid_t)syscall(SYS_gettid);
+  while (!parked_word) syscall(SYS_futex, &parked_word, 0 /* FUTEX_WAIT */, 0, NULL, NULL, 0);
+  return arg;
+}
+
+// How far qemu-user moved the guest in the host's address space (its guest_base; 0 natively): a
+// thread parked on a futex this program knows shows that futex's host address in its syscall file,
+// which qemu-user passes through unlike /proc/self/maps.
+static long guest_base(void) {
+  char path[96];
+  unsigned long addr = 0;
+  while (!parked_tid) usleep(1000);
+  snprintf(path, sizeof(path), "/proc/%d/task/%d/syscall", (int)getpid(), (int)parked_tid);
+  for (int i = 0; i < 5000; i++) {
+    if (blocked_futex(path, &addr) && addr) return (long)(addr - (unsigned long)&parked_word);
+    usleep(1000);
+  }
+  return -1;
+}
 
 // A child that hangs in qemu-user itself: a fork while another thread is inside the emulator's
 // own locks (its mmap() handling) can leave the child waiting on a futex in qemu's memory, which no
 // guest lock is. The child's blocking call shows the host's address; under qemu-user this
-// program's /proc/self/maps lists the guest's mappings only, and a futex outside all of them is the
-// emulator's. Natively every futex is in the process's own mappings: never counted. Seen on x86
-// runners; there is no emulator on a device.
-static int stuck_in_emulator(pid_t pid) {
+// program's /proc/self/maps lists the guest's mappings only, and a futex outside all of them, once
+// moved back by the guest base, is the emulator's. Natively every futex is in the process's own
+// mappings: never counted. Seen on x86 runners; there is no emulator on a device.
+static int stuck_in_emulator(pid_t pid, long base) {
   char path[64], line[512];
-  unsigned long nr = 0, addr = 0;
+  unsigned long addr = 0;
   snprintf(path, sizeof(path), "/proc/%d/syscall", (int)pid);
-  FILE *f = fopen(path, "r");
-  int got = f && fscanf(f, "%lu %lx", &nr, &addr) == 2;
-  if (f) fclose(f);
-  // the host's futex call: 202 on x86-64, where qemu-user runs, 98 on aarch64
-  if (!got || (nr != 202 && nr != 98)) return 0;
-  f = fopen("/proc/self/maps", "r");
+  if (base < 0 || !blocked_futex(path, &addr)) return 0;
+  addr -= (unsigned long)base;
+  FILE *f = fopen("/proc/self/maps", "r");
   if (!f) return 0;
   int guest = 0;
   while (!guest && fgets(line, sizeof(line), f)) {
@@ -99,7 +130,10 @@ static void *churn(void *arg) {
 
 int main(int argc, char **argv) {
   name = argv[1];
-  pthread_t thread;
+  pthread_t parked, thread;
+  if (pthread_create(&parked, NULL, park, NULL) != 0) return 1;
+  long base = guest_base();
+  printf("base\t%ld\n", base);
   if (pthread_create(&thread, NULL, churn, NULL) != 0) return 1;
   int finished = 0, emulator = 0;
   for (int i = 0; i < 200; i++) {
@@ -113,7 +147,7 @@ int main(int argc, char **argv) {
     pid_t r;
     for (int waited = 0; (r = waitpid(pid, &status, WNOHANG)) == 0; waited++) {
       if (waited == 1000) {  // 10 s
-        stalled = stuck_in_emulator(pid);
+        stalled = stuck_in_emulator(pid, base);
         kill(pid, SIGKILL);
       }
       usleep(10000);
@@ -124,6 +158,9 @@ int main(int argc, char **argv) {
   }
   done = 1;
   pthread_join(thread, NULL);
+  parked_word = 1;
+  syscall(SYS_futex, &parked_word, 1 /* FUTEX_WAKE */, 1, NULL, NULL, 0);
+  pthread_join(parked, NULL);
   sem_unlink(name);
   printf("finished\t%d\n", finished);
   printf("emulator\t%d\n", emulator);
@@ -162,9 +199,17 @@ class NativeHookNamedSemaphoresTest(unittest.TestCase):
         else:
             cmd = []
             env.update(hook_env)
-        out = subprocess.run(cmd + [str(program), *args], env=env, capture_output=True, text=True, timeout=timeout)
-        self.assertEqual(out.returncode, 0, out.stderr)
-        return dict(line.split("\t") for line in out.stdout.splitlines())
+        # its own process group, so a timeout also ends a child still blocked once the program is gone
+        proc = subprocess.Popen(cmd + [str(program), *args], env=env, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, start_new_session=True)
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.communicate()
+            raise
+        self.assertEqual(proc.returncode, 0, stderr)
+        return dict(line.split("\t") for line in stdout.splitlines())
 
     def test_a_named_semaphore_lives_in_the_rootfs_and_is_shared_between_processes(self):
         name = f"/ddsem-{os.getpid()}"
@@ -184,6 +229,10 @@ class NativeHookNamedSemaphoresTest(unittest.TestCase):
         result = self.run_hooked(forker, name, timeout=300)
         # every child opened one, but for one now and then that hung in qemu-user itself (a fork during
         # the emulator's own locking), which a native run never has
+        if self.prefix:
+            self.assertNotEqual("-1", result.get("base"), result)
+        else:
+            self.assertEqual("0", result.get("base"), result)
         emulator = int(result.get("emulator", "0"))
         self.assertEqual(200, int(result.get("finished", "0")) + emulator, result)
         self.assertLessEqual(emulator, 0 if not self.prefix else 3, result)
