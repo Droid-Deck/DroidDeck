@@ -102,20 +102,20 @@ static void *nothread_forker(void *unused) {
   return NULL;
 }
 
-// laterecord: this thread's fork is recorded only once the hook's test gate opens, by when its child
-// is gone and a later child of the main thread has its pid, handed off and its forked child reaped
-static int late_pid[2], late_hold[2], late_gate;
+// laterecord: a program this thread spawns (not listed: glibc's posix_spawn(), recorded by the
+// parent) is recorded only once the hook's test gate opens, by when it is gone and a later child of
+// the main thread has its pid, handed off and its forked child reaped
+static int late_done[2], late_hold[2], late_gate;
 
-static void *late_forker(void *unused) {
+static void *late_spawner(void *unused) {
   (void)unused;
   char gate[32];
   snprintf(gate, sizeof(gate), "%d %d", late_gate, (int)syscall(SYS_gettid));
   setenv("DDH_TEST_RECORD_GATE", gate, 1);
-  pid_t pid = fork();
-  if (pid == 0) {
-    pid_t me = getpid();
-    _exit(write(late_pid[1], &me, sizeof(me)) == sizeof(me) ? 0 : 1);
-  }
+  pid_t pid = 0;
+  char *args[] = {"wrap", NULL};  // exits at once: nothing to wrap
+  int err = posix_spawn(&pid, "/bin/wrap", NULL, NULL, args, environ);
+  if (write(late_done[1], &err, sizeof(err)) != sizeof(err)) _exit(123);  // recorded
   char c;
   if (read(late_hold[0], &c, 1) != 1) _exit(124);  // alive while the main thread's wait looks
   return NULL;
@@ -123,13 +123,15 @@ static void *late_forker(void *unused) {
 
 static int late_record(const char *arg) {
   int gate[2];
-  if (pipe(gate) != 0 || pipe(late_pid) != 0 || pipe(late_hold) != 0) return 1;
+  if (pipe(gate) != 0 || pipe(late_done) != 0 || pipe(late_hold) != 0) return 1;
   late_gate = gate[0];
-  pthread_t forker;
-  pthread_create(&forker, NULL, late_forker, NULL);
+  pthread_t spawner;
+  pthread_create(&spawner, NULL, late_spawner, NULL);
+  // the spawned program, reaped: the only child yet
   pid_t first = 0;
   int status = 0;
-  if (read(late_pid[0], &first, sizeof(first)) != sizeof(first) || waitpid(first, &status, 0) != first) return 1;
+  for (int i = 0; i < 3000 && (first = waitpid(-1, &status, WNOHANG)) <= 0; i++) usleep(10000);
+  if (first <= 0) return 1;
   // the next fork gets the pid again
   FILE *f = fopen("/proc/sys/kernel/ns_last_pid", "w");
   if (!f) return 1;
@@ -149,13 +151,14 @@ static int late_record(const char *arg) {
     usleep(10000);
   }
   printf("reaped\t%d\n", access(path, F_OK) != 0);
-  if (write(gate[1], "1", 1) != 1) return 1;
-  usleep(300000);  // the forking thread has recorded its own fork by now
+  int err = -1;
+  if (write(gate[1], "1", 1) != 1 || read(late_done[0], &err, sizeof(err)) != sizeof(err)) return 1;
+  printf("spawned\t%d\n", err);
   printf("own\t%d\n", (int)waitpid(pid, &status, WNOHANG | __WNOTHREAD) == 0);
   kill(pid, SIGKILL);
   printf("ended\t%d\n", waitpid(pid, &status, 0) == pid && WIFSIGNALED(status));
   if (write(late_hold[1], "1", 1) != 1) return 1;
-  pthread_join(forker, NULL);
+  pthread_join(spawner, NULL);
   return 0;
 }
 
@@ -251,6 +254,7 @@ int main(int argc, char **argv) {
     int status = 0;
     printf("other\t%d\n", (int)waitpid(-1, &status, WNOHANG | __WNOTHREAD));
     printf("otherpid\t%d\n", (int)waitpid(nothread_child, &status, WNOHANG | __WNOTHREAD));
+    printf("otherwait3\t%d\n", (int)wait3(&status, WNOHANG | __WNOTHREAD, NULL));
     nothread_go(2);
     pthread_join(forker, NULL);
     return 0;
@@ -323,6 +327,14 @@ int main(int argc, char **argv) {
     printf("uid\t%d\n", (int)si.si_uid);
     printf("again\t%d\n", (int)waitpid(-1, &status, WNOHANG));
     return 0;
+  }
+  if (strcmp(argv[1], "badopts") == 0) {
+    usleep(1500000);  // the program has exited by now
+    // refused (WNOWAIT is waitid()'s) or selecting no forked child (__WCLONE alone): the exit stays
+    errno = 0;
+    printf("nowait\t%d\n", (int)wait4(-1, &status, WNOHANG | WNOWAIT, NULL) == -1 && errno == EINVAL);
+    printf("clone\t%d\n", (int)waitpid(pid, &status, WNOHANG | __WCLONE) != pid);
+    printf("cloneall\t%d\n", (int)waitpid(-1, &status, WNOHANG | __WCLONE) != pid);
   }
   int group = strcmp(argv[1], "group") == 0;
   if (group) {
@@ -719,8 +731,26 @@ class NativeHookHandoffTest(unittest.TestCase):
         self.assertEqual(1, len(requests), out.stderr)
         self.assertEqual("-1", result.get("other"), out.stdout)
         self.assertEqual("-1", result.get("otherpid"), out.stdout)
+        self.assertEqual("-1", result.get("otherwait3"), out.stdout)
         self.assertEqual("1", result.get("own"), out.stdout)
         self.assertEqual("7", result.get("exit"), out.stdout)
+
+    def test_a_wait_with_options_wait4_refuses_or_clone_only_leaves_the_exit(self):
+        result, requests, out = self.run_parent("badopts", "5")
+        self.assertEqual(1, len(requests), out.stderr)
+        self.assertEqual("1", result.get("nowait"), out.stdout)
+        self.assertEqual("1", result.get("clone"), out.stdout)
+        self.assertEqual("1", result.get("cloneall"), out.stdout)
+        self.assertEqual("1", result.get("same"), out.stdout)
+        self.assertEqual("5", result.get("exit"), out.stdout)
+
+    def test_a_posix_spawn_of_a_file_with_only_the_elf_magic_fails_as_it_would(self):
+        stub = self.root / "bin/stub"
+        stub.write_bytes(b"\x7fELF")
+        stub.chmod(0o755)
+        result, requests, out = self.run_parent("spawn", "6", "/bin/stub", handoff="stub")
+        self.assertEqual([], requests)
+        self.assertNotEqual("0", result.get("spawned"), out.stdout)
 
     def test_wnothread_child_goes_to_the_first_live_thread(self):
         # The forking thread and the main one both ended. Which thread the kernel gives the child to
@@ -744,7 +774,7 @@ class NativeHookHandoffTest(unittest.TestCase):
         self.assertEqual("1", result.get("own"), out.stdout)
         self.assertEqual("7", result.get("exit"), out.stdout)
 
-    def test_a_late_record_of_an_earlier_child_keeps_a_handed_off_childs_owner(self):
+    def test_a_late_record_of_a_spawned_child_keeps_a_handoffs_owner(self):
         # the pid has to be given again, which only a pid namespace of the test's own allows
         if not os.environ.get("DDH_TEST_PIDNS"):
             unshare = shutil.which("unshare")
@@ -756,8 +786,11 @@ class NativeHookHandoffTest(unittest.TestCase):
             self.assertEqual(0, out.returncode, out.stderr)
             self.assertNotIn("skipped", out.stderr, out.stderr)
             return
+        if self.child_status != "3":
+            self.skipTest("a child here cannot exec an aarch64 program (no binfmt_misc), so nothing can be spawned")
         result, requests, out = self.run_parent("laterecord", "sleep")
         self.assertEqual("1", result.get("reused"), out.stdout + out.stderr)
+        self.assertEqual("0", result.get("spawned"), out.stdout)
         self.assertEqual("1", result.get("reaped"), out.stdout)
         self.assertEqual(1, len(requests), out.stderr)
         self.assertEqual("1", result.get("own"), out.stdout)

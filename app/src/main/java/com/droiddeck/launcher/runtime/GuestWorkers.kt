@@ -714,7 +714,10 @@ object GuestWorkers {
             env["DDNATV_REAL_EXE"] = File(root, shell.removePrefix("/")).path
             // The hook restores these in the program (tools/nativeguest/hook/handoff.c).
             if (request.has("sigign")) env["DDH_SIGIGN"] = request.getLong("sigign").toString()
-            if (request.has("nofile")) env["DDH_NOFILE"] = request.getLong("nofile").toString()
+            if (request.has("nofile")) {
+                env["DDH_NOFILE"] = request.getLong("nofile").toString() +
+                    (if (request.has("nofilemax")) ":" + request.getLong("nofilemax") else "")
+            }
             if (request.has("umask")) env["DDH_UMASK"] = request.getLong("umask").toString()
             if (request.has("pgid")) env["DDH_PGID"] = request.getLong("pgid").toString()
             if (request.has("anchor")) env["DDH_ANCHOR"] = request.getLong("anchor").toString()

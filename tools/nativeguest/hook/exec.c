@@ -661,12 +661,13 @@ pid_t fork(void) {
         if (n == 1 || n >= DDNATV_FORKS_BEFORE_REHEARSAL) prepare_exec_in_parent(n >= DDNATV_FORKS_BEFORE_REHEARSAL ? 2 : 1);
     }
     ddh_prepare();
+    pid_t forker = (pid_t)syscall(SYS_gettid);
     pid_t pid = orig_fork();
     if (pid == 0) {
         ddh_drop_worker_binder();
-        ddh_forked();
+        ddh_forked(forker);
     } else if (pid > 0) {
-        ddh_child_created(pid);
+        ddh_child_created(pid, 1);
     }
     // A child forked from a signal handler that interrupted a rehearsal is not rehearsing: its
     // execve() is a real one (only read in the usual case, so no page is copied for it)
@@ -1265,7 +1266,7 @@ int posix_spawn(pid_t *pid, const char *path,
     pid_t child = 0;
     int ret = ddnatv_posix_spawn(&child, path, file_actions, attr, argv, envp, 0);
     if (ret == 0) {
-        ddh_child_created(child);
+        ddh_child_created(child, 0);
         if (pid) *pid = child;
     }
     return ret;
