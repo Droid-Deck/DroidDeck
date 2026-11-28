@@ -1394,7 +1394,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     if (drawerOpen) {
                         syncLossless()
                         if (menuOwnsController) {
-                            releasePads()
+                            releasePads(keepBackTap = backTapOpenedDrawer)
                             androidx.compose.runtime.withFrameNanos { }
                             val requested = focusDrawer()
                             Log.i(TAG, "drawer root focus requested=$requested docked=$drawerDocked")
@@ -3495,11 +3495,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         focusEndedScreen()
     }
 
-    private fun releasePads() {
+    private fun releasePads(keepBackTap: Boolean = false) {
         inputMotion.stop()
         physicalInputBindings?.release()
         com.droiddeck.launcher.input.HomeButtonShortcuts.cancel(this)
-        backQamInput.cancel()
+        backQamInput.cancel(keepTap = keepBackTap)
         padBridge?.releaseAll()
         joyConVr?.releaseButtons()
     }
@@ -6355,6 +6355,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (runtimeRemovalBlocked) return
         physicalShortcuts.clear()
         backQamInput.cancel()
+        backTaps.cancel()
         mouseBackInput.cancel()
         capturePausedFrame()
         padBridge?.setInputEnabled(false)
@@ -6971,6 +6972,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus) com.droiddeck.launcher.input.HomeButtonShortcuts.cancel(this)
         if (!hasFocus) backQamInput.cancel()
+        if (!hasFocus) backTaps.cancel()
         if (!hasFocus) mouseBackInput.cancel()
         if (!hasFocus && ::padMouse.isInitialized) padMouse.reset()
         if (runtimeRemovalBlocked) return

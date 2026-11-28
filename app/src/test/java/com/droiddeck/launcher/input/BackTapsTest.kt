@@ -119,5 +119,15 @@ class BackTapsTest {
         assertEquals(listOf(true), seen)
     }
 
+    @Test fun aHeldTapCancelledBeforeItsReleaseLeavesTheNextTapASingleTap() {
+        val coalesced = BackTaps({ window }, { atOnce }, seen::add, { true })
+        coalesced.tap()
+        coalesced.hold()
+        coalesced.cancel()
+        advance(5000)
+        coalesced.tap()
+        assertEquals(listOf(false, false), seen)
+    }
+
     private fun advance(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
 }
