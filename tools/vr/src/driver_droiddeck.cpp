@@ -1587,7 +1587,12 @@ private:
         bool haveJoyCons = false;
         auto lastSent = std::chrono::steady_clock::now();
         uint32_t lastLatch = 0;
+        bool headInvalid = false;
         auto lastHands = lastSent - std::chrono::seconds(1);
+        auto publishHead = [&](const DriverPose_t &head) {
+            headInvalid = !head.poseIsValid;
+            VRServerDriverHost()->TrackedDevicePoseUpdated(id_, head, sizeof(head));
+        };
         while (running_) {
             DroidDeckXrTracking xr;
             if (xrMode_) {
@@ -1598,20 +1603,18 @@ private:
                 if (haveLatch) {
                     if (latchAdvanced) {
                         lastLatch = latched.seq;
-                        DriverPose_t head = XrHeadPose(latched, true);
-                        VRServerDriverHost()->TrackedDevicePoseUpdated(id_, head, sizeof(head));
+                        publishHead(XrHeadPose(latched, true));
                     }
                 } else if (now - lastHands >= std::chrono::milliseconds(2)) {
-                    DriverPose_t head = GetPose();
-                    VRServerDriverHost()->TrackedDevicePoseUpdated(id_, head, sizeof(head));
+                    publishHead(GetPose());
                 }
                 if (now - lastHands >= std::chrono::milliseconds(2)) {
                     lastHands = now;
                     bool fresh = xr_.Read(&xr) && XrTrackingFile::Fresh(xr);
                     if (fresh) PublishChaperone(xr);
-                    if (haveLatch && !latchAdvanced && !(fresh && XrTrackingFile::Tracked(xr.head))) {
-                        DriverPose_t head = XrHeadPose(xr, fresh);
-                        VRServerDriverHost()->TrackedDevicePoseUpdated(id_, head, sizeof(head));
+                    if (haveLatch && !latchAdvanced) {
+                        if (!(fresh && XrTrackingFile::Tracked(xr.head))) publishHead(XrHeadPose(xr, fresh));
+                        else if (headInvalid) publishHead(XrHeadPose(latched, true));
                     }
                     for (int hand = 0; hand < 2; hand++) if (CardboardController *pad = ActiveHand(hand)) {
                         DroidDeckXrHand state = fresh ? xr.hands[hand] : DroidDeckXrHand{};
