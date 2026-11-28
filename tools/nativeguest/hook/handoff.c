@@ -143,6 +143,21 @@ static uint64_t *ddh_forks(int create) {
     return none;
 }
 
+// Whether the child a record names, started when it says, has a handoff whose program is running or
+// whose exit is not yet reported: such a child loses its __WNOTHREAD owner with its record.
+static int ddh_record_pending(uint64_t r) {
+    struct ddh_table *t = __atomic_load_n(&g_ddh, __ATOMIC_ACQUIRE);
+    if (!t || !(r & 0x80000)) return 0;
+    pid_t me = getpid(), child = ddh_record_child(r);
+    for (int i = 0; i < DDH_SLOTS; i++) {
+        struct ddh_entry *e = &t->e[i];
+        int st = __atomic_load_n(&e->state, __ATOMIC_ACQUIRE);
+        if ((st == DDH_HANDED || st == DDH_EXITED || st == DDH_TAKEN) && e->parent == me && e->child == child &&
+            e->child_start > 0 && ((uint64_t)e->child_start & 0x7ffff) == (r & 0x7ffff)) return 1;
+    }
+    return 0;
+}
+
 static void ddh_forked_by(pid_t child, pid_t thread) {
     uint64_t *map = ddh_forks(1);
     if (!map || child <= 0) return;
@@ -162,6 +177,10 @@ static void ddh_forked_by(pid_t child, pid_t thread) {
             long now = ddh_start_time(child);
             errno = saved;
             if (now > 0 && ((uint64_t)now & 0x7ffff) == (seen & 0x7ffff)) return;
+            // Neither child has the pid now: one whose program still runs in a worker, its forked
+            // child reaped by another thread, keeps its record unless this child's runs too.
+            if (!(now > 0 && ((uint64_t)now & 0x7ffff) == (mine & 0x7ffff)) &&
+                ddh_record_pending(seen) && !ddh_record_pending(mine)) return;
         }
         if (__atomic_compare_exchange_n(slot, &seen, mine, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
     }
