@@ -447,10 +447,35 @@ internal fun SetupPanel(
                                 if (s.theme == Themes.GRADIENT) GradientColorRows()
                                 if (s.theme == Themes.CUSTOM) CustomColorRows()
                                 if (s.theme == Themes.TRUE_BLACK) HighlightColorRow()
-                                if (s.frostSupported && s.theme != Themes.TRUE_BLACK) ToggleRow(
-                                    host, "launcher-frost", stringResource(R.string.setup_frosted_background),
-                                    stringResource(R.string.setup_frosted_background_hint), s.launcherFrost, onChange = a.onLauncherFrost,
-                                )
+                                if (s.frostSupported && s.theme != Themes.TRUE_BLACK) {
+                                    ToggleRow(
+                                        host, "launcher-frost", stringResource(R.string.setup_frosted_background),
+                                        stringResource(R.string.setup_frosted_background_hint), s.launcherFrost, onChange = a.onLauncherFrost,
+                                    )
+                                    if (s.launcherFrost) {
+                                        val ctx = androidx.compose.ui.platform.LocalContext.current
+                                        val percent: (Int) -> String = { ctx.getString(R.string.ctrl_percent, it) }
+                                        ToggleRow(
+                                            host, "launcher-frost-wallpaper", stringResource(R.string.setup_frosted_wallpaper), null,
+                                            s.frostWallpaper, onChange = a.onFrostWallpaper,
+                                        )
+                                        SliderRow(
+                                            stringResource(R.string.setup_frost_transparency), stringResource(R.string.setup_frost_transparency_hint),
+                                            s.frostTransparency, 0..FROST_MAX, step = FROST_STEP, enabled = s.frostWallpaper, format = percent,
+                                            onChange = a.onFrostTransparency,
+                                        )
+                                        ToggleRow(
+                                            host, "launcher-frost-cards", stringResource(R.string.setup_frosted_cards),
+                                            stringResource(if (s.frostWallpaper) R.string.setup_frosted_cards_hint else R.string.setup_frosted_cards_needs_wallpaper),
+                                            s.frostCards, enabled = s.frostWallpaper, onChange = a.onFrostCards,
+                                        )
+                                        SliderRow(
+                                            stringResource(R.string.setup_frost_card_transparency), stringResource(R.string.setup_frost_card_transparency_hint),
+                                            s.frostCardTransparency, 0..FROST_MAX, step = FROST_STEP, enabled = s.frostWallpaper && s.frostCards, format = percent,
+                                            onChange = a.onFrostCardTransparency,
+                                        )
+                                    }
+                                }
                                 ChoiceRow(
                                     host, "app-scale", stringResource(R.string.setup_app_scale), stringResource(R.string.setup_app_scale_hint),
                                     com.droiddeck.launcher.core.AppUiPrefs.scales.map { percent ->

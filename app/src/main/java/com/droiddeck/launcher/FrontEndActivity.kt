@@ -208,6 +208,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var homePage by mutableStateOf(com.droiddeck.launcher.core.AppUiPrefs.HOME_PAGE_STEAM)
     private var launcherFullscreen by mutableStateOf(true)
     private var launcherFrost by mutableStateOf(false)
+    private var frostWallpaper by mutableStateOf(true)
+    private var frostCards by mutableStateOf(true)
+    private var frostTransparency by mutableStateOf(com.droiddeck.launcher.ui.FROST_DEFAULT)
+    private var frostCardTransparency by mutableStateOf(com.droiddeck.launcher.ui.FROST_DEFAULT)
     private val frost = com.droiddeck.launcher.ui.LauncherFrost(this)
     private var controllerHaptics by mutableStateOf(true)
     private var downloadSource by mutableStateOf(DownloadSource.MODE_AUTO)
@@ -1375,8 +1379,12 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         homePage = com.droiddeck.launcher.core.AppUiPrefs.homePage(this)
         launcherFullscreen = SessionPrefs.launcherFullscreen(this)
         launcherFrost = SessionPrefs.launcherFrost(this)
+        frostWallpaper = SessionPrefs.frostWallpaper(this)
+        frostCards = SessionPrefs.frostCards(this)
+        frostTransparency = SessionPrefs.frostTransparency(this)
+        frostCardTransparency = SessionPrefs.frostCardTransparency(this)
         frost.start()
-        frost.prepare(launcherFrost)
+        frost.prepare(launcherFrost && frostWallpaper)
         frost.show(frostShown())
         controllerHaptics = SessionPrefs.controllerHaptics(this)
         downloadSource = DownloadSource.mode(this)
@@ -1404,11 +1412,11 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             androidx.compose.runtime.LaunchedEffect(appsTabShown) { if (appsTabShown && androidApps.isEmpty()) refreshAndroidApps() }
             val frostShown = frostShown()
             androidx.compose.runtime.LaunchedEffect(frostShown) { frost.show(frostShown) }
-            DroidDeckTheme(theme, appScale = appScale, frosted = frostShown) {
+            val frostChoice = if (frostShown) com.droiddeck.launcher.ui.FrostChoice(frost.wallpaper, frostTransparency, frostCards, frostCardTransparency) else null
+            DroidDeckTheme(theme, appScale = appScale, frost = frostChoice) {
             val palette = com.droiddeck.launcher.ui.LocalPalette.current
-            val veil = if (frostShown) com.droiddeck.launcher.ui.frostVeil(palette, frost.wallpaper) else null
+            val veil = com.droiddeck.launcher.ui.LocalFrost.current
             val ground = if (frost.prepared) androidx.compose.ui.Modifier.background(veil ?: palette.background) else androidx.compose.ui.Modifier
-            androidx.compose.runtime.CompositionLocalProvider(com.droiddeck.launcher.ui.LocalFrost provides veil) {
             com.droiddeck.launcher.ui.FocusGlideHost(androidx.compose.ui.Modifier.fillMaxSize().then(ground).exposeTestTags()) {
                 if (decky.deckyPendingZip != null) com.droiddeck.launcher.ui.DeckyZipWarningDialog(
                     onConfirm = { decky.confirmPluginZip() }, onCancel = { decky.cancelPluginZip() },
@@ -1486,6 +1494,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         homePage = homePage,
                         launcherFullscreen = launcherFullscreen,
                         launcherFrost = launcherFrost,
+                        frostWallpaper = frostWallpaper,
+                        frostCards = frostCards,
+                        frostTransparency = frostTransparency,
+                        frostCardTransparency = frostCardTransparency,
                         frostSupported = frost.supported,
                         controllerHaptics = controllerHaptics,
                         downloadSource = downloadSource,
@@ -1825,7 +1837,24 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         onLauncherFrost = { on ->
                             SessionPrefs.setLauncherFrost(this, on)
                             launcherFrost = on
+                            if (on && frostWallpaper && !frost.prepared) restartLauncher()
+                        },
+                        onFrostWallpaper = { on ->
+                            SessionPrefs.setFrostWallpaper(this, on)
+                            frostWallpaper = on
                             if (on && !frost.prepared) restartLauncher()
+                        },
+                        onFrostCards = { on ->
+                            SessionPrefs.setFrostCards(this, on)
+                            frostCards = on
+                        },
+                        onFrostTransparency = { percent ->
+                            SessionPrefs.setFrostTransparency(this, percent)
+                            frostTransparency = SessionPrefs.frostTransparency(this)
+                        },
+                        onFrostCardTransparency = { percent ->
+                            SessionPrefs.setFrostCardTransparency(this, percent)
+                            frostCardTransparency = SessionPrefs.frostCardTransparency(this)
                         },
                         onGameStoresSpeedTier = { tier -> SessionPrefs.setGameStoresSpeedTier(this, tier); gameStoresSpeedTier = tier },
                         onNavigated = { navRequest = null },
@@ -2010,7 +2039,6 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     )
                 }
             }
-            }
         }
         }
 
@@ -2135,7 +2163,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     private fun frostShown(): Boolean =
-        launcherFrost && frost.prepared && frost.available && theme != com.droiddeck.launcher.ui.Themes.TRUE_BLACK
+        launcherFrost && frostWallpaper && frost.prepared && frost.available && theme != com.droiddeck.launcher.ui.Themes.TRUE_BLACK
 
     private fun applyLauncherFullscreen() {
         @Suppress("DEPRECATION")
