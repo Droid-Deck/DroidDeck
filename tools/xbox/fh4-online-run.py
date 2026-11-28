@@ -67,6 +67,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 CTL = HERE.parent / "droiddeckctl"
 OCR_PS1 = HERE / "fh4-ocr.ps1"
+HIGHLIGHT_PS1 = HERE / "fh4-highlight.ps1"
 
 # The library id of Forza Horizon 4 (Xbox source), not a URL: droiddeckctl takes
 # it to pick the right title out of a library that also holds Forza Horizon 6.
@@ -80,8 +81,23 @@ PAUSE = ("HORIZON LIFE", "WORLD MAP", "PLAY ONLINE", "CONNECT TO HORIZON LIFE")
 # is deliberately not among them: once the room is up that item is gone.
 LIST_MARKS = ("HORIZON LIFE", "WORLD MAP", "PLAY ONLINE", "PLAYER LIST")
 NOT_IN_SESSION = ("NOT AVAILABLE", "CONNECT TO HORIZON LIFE")
+# Free roam, as OCR reads it: the HUD's own words, plus MPH from the speedometer.
+# This matters because a direction press in free roam does nothing useful and, when
+# the user is driving, takes the car away from them. Nothing may press a direction
+# unless the pause list is confirmed on screen first.
+IN_GAME_MARKS = ("MPH", "CHAT", "SITE")
+
+# Wording that only a full-screen pause submenu shows: Star Card, the map, an
+# event's own page. The list and the game show none of it. A submenu used to read
+# as "the menu closed", so a run that opened Star Card counted as a join.
+PANEL_MARKS = ("STAR CARD", "SUPERSTAR", "COMPLETE ALL", "Back")
 # Wording of the join-failure box. Only the complaint contains these.
 DIALOG_MARKS = ("UNABLE TO CONNECT", "LIVE CONFIGURATION", "NETWORK DIAGNOSTICS")
+# The launcher's own screen for a session that died. It is not the game and it is
+# not a join failure: the title process is gone, so no press can help and the run
+# has to stop and collect the logs instead of sampling a dead screen for a minute.
+SESSION_ENDED_MARKS = ("THE SESSION ENDED", "STOPPED UNEXPECTEDLY", "EXIT STATUS",
+                       "REPORT A PROBLEM")
 
 # Trace markers written by the shim and the compatible sockets layer.
 TRACE_IPV4 = re.compile(r"xbl_devaddr sda ipv4=(\d+\.\d+\.\d+\.\d+)")
@@ -113,6 +129,8 @@ class Run:
         self.dialog = ""
         self.diag = ""
         self.delta = None
+        self.peers = []
+        self.session_ended = ""
 
     # ---- plumbing -------------------------------------------------------
 
@@ -183,18 +201,8 @@ class Run:
         """
         if path is None:
             return ""
-        holder = self.windows_temp()
-        if holder is None:
-            self.say("  (no Windows temp directory; cannot read the screen)")
-            return ""
-        staged = str(Path(holder)) + os.sep + path.name
-        copy = subprocess.run(
-            ["powershell.exe", "-NoProfile", "-Command",
-             "Copy-Item -LiteralPath {} -Destination {} -Force".format(
-                 ps_quote(wsl_to_windows(path)), ps_quote(staged))],
-            capture_output=True, text=True, timeout=120)
-        if copy.returncode != 0:
-            self.say("  (could not stage %s for OCR)" % path.name)
+        staged = self.stage(path)
+        if staged is None:
             return ""
         for _ in range(2):
             result = subprocess.run(
@@ -212,6 +220,49 @@ class Run:
             time.sleep(0.5)
         self.say("  (ocr failed on %s)" % path.name)
         return ""
+
+    def stage(self, path):
+        """Copy a screenshot to a native Windows path and return it, or None.
+
+        WinRT's StorageFile cannot open a wsl.localhost path: the async call fails
+        and surfaces as a null task. Anything that reads a screenshot with a
+        Windows API therefore has to go through here first.
+        """
+        holder = self.windows_temp()
+        if holder is None:
+            self.say("  (no Windows temp directory; cannot read the screen)")
+            return None
+        staged = str(Path(holder)) + os.sep + path.name
+        copy = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-Command",
+             "Copy-Item -LiteralPath {} -Destination {} -Force".format(
+                 ps_quote(wsl_to_windows(path)), ps_quote(staged))],
+            capture_output=True, text=True, timeout=120)
+        if copy.returncode != 0:
+            self.say("  (could not stage %s)" % path.name)
+            return None
+        return staged
+
+    def luma(self, phrase, path):
+        """Mean brightness of the menu row labelled `phrase`, or None.
+
+        This is how the driver knows the cursor is on the item before pressing A:
+        the label alone cannot say so, because the row is on screen whether or not
+        the highlight is behind it.
+        """
+        if path is None:
+            return None
+        staged = self.stage(path)
+        if staged is None:
+            return None
+        result = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+             "-File", wsl_to_windows(HIGHLIGHT_PS1),
+             "-Path", staged, "-Phrase", phrase],
+            capture_output=True, text=True, timeout=120,
+            encoding="utf-8", errors="replace")
+        found = re.search(r"luma=([0-9.]+)", result.stdout or "")
+        return float(found.group(1)) if found else None
 
     def windows_temp(self):
         """A native Windows directory, for handing files to the OCR engine.
@@ -290,15 +341,35 @@ def reach_pause(run):
     while time.time() < deadline:
         path = run.shot("reach")
         text = run.ocr(path)
-        if any(mark in text for mark in PAUSE):
+        if in_menu(text):
             run.say("pause list up after %ds" % step)
             return True
+        if session_ended(text):
+            run.say("the session ended: %s" % first_line_containing(text, SESSION_ENDED_MARKS))
+            run.session_ended = first_line_containing(text, ("EXIT STATUS",))
+            return False
+        if in_panel(text):
+            # The session resumes wherever it was left, and a submenu is a common
+            # place for that: the game was left in Star Card once and every run
+            # after it started from that panel, three presses away from the list.
+            run.say("  backing out of the %s panel" % panel_name(text))
+            run.pad("b")
+            time.sleep(3)
+            step += 1
+            continue
         if any(mark in text for mark in TITLE):
             # The splash carries the accessibility notice, so this is not always
             # the real title screen; pressing A early is harmless, waiting is not.
             run.say("title screen; pressing A")
             run.pad("a")
             time.sleep(9)
+        elif in_game(text):
+            # Recognised free roam: the only press that is safe here is start, which
+            # opens the pause list. Directions are left alone so that a run never
+            # fights someone driving.
+            run.say("in free roam; opening the pause list")
+            run.pad("start")
+            time.sleep(3)
         elif "CONTINUE" in text:
             run.say("welcome panel; pressing A")
             run.pad("a")
@@ -307,7 +378,9 @@ def reach_pause(run):
             # Nothing here accepts a pad press; pressing only wastes the wait.
             time.sleep(8)
         elif step == 0:
-            # Fresh from the garage: back out to the world before pausing.
+            # Most likely the garage, which B backs out of into free roam. This is
+            # the one place a direction press is deliberately not used: B only.
+            run.say("leaving the garage")
             run.pad("b")
             time.sleep(4)
             run.pad("b")
@@ -322,35 +395,47 @@ def reach_pause(run):
 
 
 def start_join(run):
-    """Pick CONNECT TO HORIZON LIFE, and check the title actually left the menu.
+    """Pick CONNECT TO HORIZON LIFE the way it is done by hand: right, then A.
 
-    The pause list remembers its cursor between sessions, so a blind right press is
-    not always the connect item: if the cursor was already sitting on it, right
-    moves past it and A opens whatever is next -- in practice the Star Card panel,
-    which looks like a menu and leaves no trace of the join. One run spent two
-    minutes reading that panel, and the trace showed no Live calls at all, which is
-    what proves no attempt was made.
+    The pause list opens on its left column with HORIZON LIFE selected, so one right
+    press moves to the connect item and A starts the join. That is the sequence that
+    works, and it is the sequence used here -- no cursor clamping, which was an
+    attempt to out-guess the remembered position and only added presses that were
+    wrong when the list was not up.
 
-    So the press is verified: the pause list has to disappear for the attempt to
-    count, and if it does not, the cursor is assumed to have started elsewhere and
-    the neighbouring options are tried. Only positions are tried, never a key that
-    would commit to something irreversible.
+    What made this go wrong before was elsewhere: the pause list can be resumed from
+    a submenu (the game was once left in Star Card), and a submenu was being read as
+    "the menu closed", so a run counted a panel as a join. Both are now checked: the
+    list has to be confirmed before any direction is pressed, and what a press opened
+    is classified rather than assumed.
     """
-    # "as found" first: the cursor may already be on the item from last time.
-    for step in ((), ("right",), ("left",), ("right", "right")):
+    text = run.ocr(run.shot("before-join"))
+    if not in_menu(text):
+        run.say("not in the pause list; refusing to press directions")
+        run.say("  screen: %s" % ("free roam" if in_game(text) else
+                                 (panel_name(text) if in_panel(text) else "unrecognised")))
+        return False
+
+    for step in (("right",), (), ("right", "right"), ("down",), ("down", "right")):
         for button in step:
             run.pad(button)
-            time.sleep(1.2)
+            time.sleep(1.0)
         run.pad("a")
         time.sleep(6)
         text = run.ocr(run.shot("after-a"))
-        if not in_menu(text):
-            run.say("join started with %s" % (" then ".join(step + ("a",))))
+        if not in_menu(text) and not in_panel(text):
+            run.say("join started with %s" % " then ".join(step + ("a",)))
             return True
-        # Still in the menu: step back out so the next position starts from the list.
-        run.say("  %s did not start a join; backing out" % ("+".join(step) or "a"))
-        run.pad("b")
-        time.sleep(3)
+        if in_panel(text):
+            run.say("  %s opened the %s panel; backing out"
+                    % (" then ".join(step + ("a",)), panel_name(text)))
+            run.pad("b")
+            time.sleep(3)
+            continue
+        if in_game(text):
+            run.say("  %s left the menu into free roam with no join" % " then ".join(step + ("a",)))
+            return False
+        run.say("  %s did not leave the list" % " then ".join(step + ("a",)))
     return False
 
 
@@ -376,6 +461,20 @@ def read_join_screen(run):
         time.sleep(5)
         path = run.shot("join")
         text = run.ocr(path)
+        # Collected while the attempt is in flight: a peer socket that opens and
+        # closes again is exactly the evidence worth keeping, and sampling only at
+        # the end would miss it.
+        for pair in udp_peers(run):
+            if pair not in run.peers:
+                run.peers.append(pair)
+        if session_ended(text):
+            # The title died while the join was in flight. Waiting out the rest of
+            # the window would only produce reads of a dead screen, and the exit
+            # status in this message is the one useful thing the launcher prints.
+            run.say("  the session ended during the join: %s"
+                    % first_line_containing(text, SESSION_ENDED_MARKS))
+            run.session_ended = first_line_containing(text, ("EXIT STATUS",))
+            return text, ""
         if join_dialog(text):
             dialog = text
             run.say("  join error on screen: %s" % first_line_containing(text, DIALOG_MARKS))
@@ -402,18 +501,68 @@ def read_join_screen(run):
 
 
 def in_menu(text):
-    """Whether the pause list is still on screen.
+    """Whether the pause list itself is on screen.
 
-    Whatever follows A is judged by this: if the list is gone the title went back
-    to the game, and if it is still there the press landed on a menu item instead
-    of the connect option.
+    Two independent labels are required, and no submenu wording is allowed. A single
+    label is not enough: the Star Card panel keeps the HORIZON LIFE tab visible, so
+    a one-label check called that panel "the pause list" and drove from there.
     """
-    return any(mark in text for mark in PAUSE)
+    if in_panel(text):
+        return False
+    return sum(1 for mark in LIST_MARKS if mark in text) >= 2
+
+
+def in_panel(text):
+    """Whether a full-screen pause submenu is up instead of the list or the game."""
+    return any(mark in text for mark in PANEL_MARKS)
+
+
+def in_game(text):
+    """Whether the screen is free roam rather than any menu.
+
+    One marker is enough, and MPH is the reliable one: the speedometer only exists in
+    free roam, so a screen that reads MPH is the game. CHAT and SITE are HUD hints
+    that usually come with it.
+
+    Used as a guard: a direction press here is at best wasted and at worst takes the
+    car from whoever is driving it, so every direction press in this file is gated on
+    in_menu(). Reaching free roam means start, then nothing but the list.
+    """
+    if in_menu(text) or in_panel(text):
+        return False
+    return any(mark in text for mark in IN_GAME_MARKS)
+
+
+def panel_name(text):
+    for mark in PANEL_MARKS:
+        if mark in text:
+            return mark
+    return "a pause"
+
+
+def session_ended(text):
+    """Whether the launcher is reporting a dead session.
+
+    This has to be checked before anything waits: the title can die during a join,
+    leaving a screen that has no HUD, no menu and no complaint from the game itself,
+    so a sampler that only looks for a join dialog spends its whole window reading a
+    screen whose process is gone. The wording is the launcher's, not the game's.
+
+    Two markers are required so that a stray word in a HUD cannot end a run.
+    """
+    text = text.upper()
+    return sum(1 for mark in SESSION_ENDED_MARKS if mark in text) >= 2
 
 
 def first_line_containing(text, marks):
+    """The first line carrying one of `marks`.
+
+    Matched without regard to case, because a screen read is uppercased before the
+    markers see it but a caller can also pass the raw text.
+    """
     for line in text.splitlines():
-        if any(mark in line for mark in marks):
+        upper = line.upper()
+        if any(mark in upper for mark in marks):
             return line.strip()
     return ""
 
@@ -452,6 +601,44 @@ def read_outcome(run):
         run.pad("b")
         time.sleep(2)
     return "unknown", "", None
+
+
+def udp_peers(run):
+    """The device's live UDP sockets, as (local, remote) pairs, in dotted form.
+
+    This is the one part of a join that cannot be encrypted away. Every stage before
+    peer discovery is HTTP: config, sessions, tokens. Reaching the peers themselves
+    means UDP sockets to the quality-of-service servers and then to the other
+    players. So the presence or absence of those sockets says which half of the join
+    failed, without needing to read a single response body.
+    """
+    peers = []
+    for table in ("udp", "udp6"):
+        result = run.adb("shell", "cat", "/proc/net/" + table)
+        for line in result.stdout.splitlines()[1:]:
+            fields = line.split()
+            if len(fields) < 4:
+                continue
+            local, remote = fields[1], fields[2]
+            if remote.endswith(":0000") or remote.startswith("00000000:0000"):
+                continue
+            peers.append((_sockaddr(local), _sockaddr(remote)))
+    return peers
+
+
+def _sockaddr(text):
+    """Turn /proc/net/udp's little-endian hex into address:port."""
+    if ":" not in text:
+        return text
+    addr, _, port = text.rpartition(":")
+    try:
+        number = int(port, 16)
+    except ValueError:
+        return text
+    if len(addr) == 8:
+        octets = [int(addr[i:i + 2], 16) for i in range(0, 8, 2)][::-1]
+        return "%d.%d.%d.%d:%d" % (*octets, number)
+    return "%s:%d" % (addr, number)
 
 
 def classify(text):
@@ -562,7 +749,13 @@ def report(run, outcome, text, trace_path):
 
     run.say("")
     run.say("--- join attempt ---")
-    if run.dialog:
+    if run.session_ended:
+        run.say("  THE SESSION DIED during the join, so this is a crash, not a")
+        run.say("  refusal: the title process is gone and no press can recover it.")
+        if run.session_ended:
+            run.say("  launcher said: %s" % run.session_ended.strip()[:110])
+        run.say("  the trace below is what the title wrote before it died.")
+    elif run.dialog:
         for line in run.dialog.splitlines():
             if line.strip():
                 run.say("  said: %s" % line.strip()[:110])
@@ -585,6 +778,18 @@ def report(run, outcome, text, trace_path):
             run.say("    %4dx %s" % (count, host))
         if not lines:
             run.say("    (nothing at all: the press may not have reached the title)")
+
+    run.say("")
+    run.say("--- peer traffic ---")
+    if run.peers:
+        run.say("  UDP sockets to a peer or a qos server during the attempt: %d" % len(run.peers))
+        for local, remote in run.peers[:10]:
+            run.say("    %s -> %s" % (local, remote))
+    else:
+        run.say("  no UDP sockets to any peer")
+        run.say("    (the attempt stopped before peer discovery, so it failed in the")
+        run.say("     HTTP half of the join -- config, sessions or tokens -- not in a")
+        run.say("     peer that could not be reached)")
 
     run.say("")
     run.say("--- what the shim published ---")
@@ -630,6 +835,11 @@ def report(run, outcome, text, trace_path):
 
 
 def tidy(run):
+    """End of a run: battery first, then park the device.
+
+    Skipped entirely by read-only mode, which must leave the session exactly as it
+    found it.
+    """
     info = run.adb("shell", "dumpsys", "battery").stdout
     fields = {}
     for line in info.splitlines():
@@ -652,6 +862,37 @@ def tidy(run):
     run.adb("shell", "am", "force-stop", LAUNCHER)
     run.adb("shell", "input", "keyevent", "223")
     run.say("launcher stopped, device asleep")
+
+
+def detect(run):
+    """Read the screen and say which state it is in. Presses nothing, changes nothing.
+
+    This is the check that the classifier is right before it is trusted with the
+    pad, and it is safe to run while someone else is using the machine.
+    """
+    path = run.shot("detect")
+    text = run.ocr(path)
+    if in_menu(text):
+        state = "pause list"
+    elif in_panel(text):
+        state = "pause submenu: %s" % panel_name(text)
+    elif in_game(text):
+        state = "free roam"
+    elif session_ended(text):
+        state = "session ended (launcher: %s)" % first_line_containing(text, SESSION_ENDED_MARKS)
+    elif any(mark in text for mark in TITLE):
+        state = "title screen"
+    else:
+        state = "unrecognised"
+    run.say("state: %s" % state)
+    run.say("  hud marks: %s" % (", ".join(
+        mark for mark in IN_GAME_MARKS if mark in text) or "none"))
+    run.say("  list marks: %s" % (", ".join(
+        mark for mark in LIST_MARKS if mark in text) or "none"))
+    run.say("  a join would press: %s" % (
+        "start, then the list only" if state == "free roam" else
+        "the list only" if state == "pause list" else "nothing"))
+    return 0
 
 
 def check_dll(run):
@@ -689,6 +930,10 @@ def main(argv=None):
     parser.add_argument("--attempts", type=int, default=12, help="pause-list reads before giving up")
     parser.add_argument("--dialog-timeout", type=int, default=45,
                         help="seconds to wait for the join-failure box to appear")
+    parser.add_argument("--session-retries", type=int, default=2,
+                        help="launches to try if the session dies during a join")
+    parser.add_argument("--detect", action="store_true",
+                        help="read the screen and say which state it is in, pressing nothing")
     args = parser.parse_args(argv)
 
     if not CTL.exists():
@@ -700,33 +945,68 @@ def main(argv=None):
     if not check_dll(run):
         return 2
 
+    # Read-only mode exists so a screen someone else is using can be classified
+    # without the run taking anything away from them -- no presses, and no teardown
+    # either. It once shared the normal path's finally block and put the device to
+    # sleep in the middle of a session.
+    if args.detect:
+        return detect(run)
+
     # A pad press does not reach the power manager, so the display can time out
     # mid-run; the session runner treats that as the end of the session.
     run.adb("shell", "svc", "power", "stayon", "usb")
     run.ddctl("wake", timeout=120)
 
     try:
-        if not ensure_session(run):
-            return 2
-        if not reach_pause(run):
-            run.say("the pause list never appeared")
-            return 2
-        before = trace_size(run)
-        if not start_join(run):
-            run.say("no option in the pause list started a join")
-            outcome, text, _ = read_outcome(run)
-            trace_path = pull_trace(run)
-            trace_delta(run, trace_path, before)
-            report(run, outcome, text, trace_path)
-            return 2
-        run.dialog, run.diag = read_join_screen(run)
+        # A session can die mid-join -- it did, guest exit status 5, with no crash
+        # buffer and a trace that simply stops -- and the whole run then has nothing
+        # to read. Relaunching and going again is the difference between one dead
+        # session and a run that answers the question, so the attempt is bounded and
+        # repeated rather than abandoned.
+        for attempt in range(1, args.session_retries + 1):
+            if attempt > 1:
+                run.say("")
+                run.say("=== attempt %d of %d ===" % (attempt, args.session_retries))
+            code, crashed = attempt_join(run, attempt)
+            if not crashed:
+                return code
+            if attempt < args.session_retries:
+                run.say("the session died during the join; starting a new one")
+                run.adb("shell", "am", "force-stop", LAUNCHER)
+                time.sleep(5)
+        run.say("every attempt ended with a dead session")
+        return 1
+    finally:
+        tidy(run)
+
+
+def attempt_join(run, attempt):
+    """One launch-to-join attempt. Returns (exit code, whether the session died)."""
+    if not ensure_session(run):
+        return 2, False
+    if not reach_pause(run):
+        if run.session_ended:
+            return 2, True
+        run.say("the pause list never appeared")
+        return 2, False
+    before = trace_size(run)
+    if not start_join(run):
+        run.say("no option in the pause list started a join")
         outcome, text, _ = read_outcome(run)
         trace_path = pull_trace(run)
         trace_delta(run, trace_path, before)
-        ok = report(run, outcome, text, trace_path)
-        return 0 if ok else 1
-    finally:
-        tidy(run)
+        report(run, outcome, text, trace_path)
+        return 2, run.session_ended != ""
+    run.dialog, run.diag = read_join_screen(run)
+    trace_path = pull_trace(run)
+    trace_delta(run, trace_path, before)
+    if run.session_ended:
+        # Nothing to read off the game: its process is gone. The trace and the
+        # launcher's exit status are the whole story.
+        report(run, "crashed", run.dialog, trace_path)
+        return 1, True
+    outcome, text, _ = read_outcome(run)
+    return (0 if report(run, outcome, text, trace_path) else 1), False
 
 
 if __name__ == "__main__":

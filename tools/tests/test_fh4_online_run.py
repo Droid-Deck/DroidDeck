@@ -103,6 +103,102 @@ class TraceTest(unittest.TestCase):
         self.assertEqual(summary["name_failures"], {"(unparsed)": 1})
 
 
+class SockaddrTest(unittest.TestCase):
+    """The peer socket parse decides which half of the join failed."""
+
+    def test_little_endian_hex_becomes_a_dotted_address(self):
+        # /proc/net/udp prints the address in host order, so 0101A8C0 is 192.168.1.1.
+        self.assertEqual(RUN["_sockaddr"]("0101A8C0:1F90"), "192.168.1.1:8080")
+
+    def test_the_reported_lan_address_round_trips(self):
+        # 192.168.50.99 is 0x6332A8C0; this is the address the shim publishes, so a
+        # peer socket to the console itself must parse back to it.
+        self.assertEqual(RUN["_sockaddr"]("6332A8C0:0000"), "192.168.50.99:0")
+
+    def test_an_ipv6_entry_is_kept_readable_rather_than_dropped(self):
+        parsed = RUN["_sockaddr"]("00000000000000000000000000000000:1F90")
+        self.assertTrue(parsed.endswith(":8080"))
+
+
+class PanelTest(unittest.TestCase):
+    """A submenu must never read as a successful join.
+
+    The measured failure: right+A opened Star Card, which has no HORIZON LIFE label,
+    so "the pause list is gone" was true and the join counted as started. Two runs
+    then waited on a screen with no join on it at all.
+    """
+
+    # The frame as read from the device, HORIZON LIFE tab and all: that label is
+    # why a one-label check called this panel "the pause list".
+    STAR_CARD = ("STAR CARD\nHORIZON LIFE\nPERSTAR\nComplete all Star Card challenges to win:\n"
+                 "NEW GAMERTAG FLAIR\nSUPERSTAR STATUS NOT EARNED\nBack\n")
+
+    def test_star_card_is_a_panel_not_the_game(self):
+        self.assertFalse(RUN["in_menu"](self.STAR_CARD))
+        self.assertTrue(RUN["in_panel"](self.STAR_CARD))
+        self.assertEqual(RUN["panel_name"](self.STAR_CARD), "STAR CARD")
+
+    def test_the_pause_list_is_not_a_panel(self):
+        pause = "HORIZON LIFE\nPLAY ONLINE\nConnect to Horizon Life\nPLAYER LIST\nNot available\n"
+        self.assertTrue(RUN["in_menu"](pause))
+        self.assertFalse(RUN["in_panel"](pause))
+
+    def test_free_roam_is_neither(self):
+        driving = "59.6\nVKD3D\nFPS\nCloudy\nSunrise\n"
+        self.assertFalse(RUN["in_menu"](driving))
+        self.assertFalse(RUN["in_panel"](driving))
+
+    def test_free_roam_is_recognised_from_the_hud(self):
+        # As the user described it: the HUD reads SITE, MPH and CHAT.
+        hud = "SITE\nMPH\nCHAT\n59.6\nVKD3D\nFPS\nCloudy\n"
+        self.assertTrue(RUN["in_game"](hud))
+        self.assertFalse(RUN["in_menu"](hud))
+
+    def test_mph_alone_is_enough_for_free_roam(self):
+        # The speedometer only exists in free roam, so this one word identifies the
+        # game even when OCR misses the rest of the HUD.
+        self.assertTrue(RUN["in_game"]("SITE\nMPH\n"))
+
+    def test_a_menu_is_never_mistaken_for_free_roam(self):
+        pause = ("HORIZON LIFE\nWORLD MAP\nPLAY ONLINE\nPLAYER LIST\n"
+                 "Connect to Horizon Life\nNot available\nMPH\n")
+        self.assertTrue(RUN["in_menu"](pause))
+        self.assertFalse(RUN["in_game"](pause))
+
+    def test_an_unrecognised_screen_is_not_driven_as_free_roam(self):
+        # A loading frame or the garage: neither the HUD nor the list. Guessing here
+        # is what turned a run into stray left presses.
+        garage = "CHANGE CAR\nDELIVER CAR TO CURRENT LOCATION\nLEVEL 1\nBlueprinter\n"
+        self.assertFalse(RUN["in_game"](garage))
+        self.assertFalse(RUN["in_menu"](garage))
+
+
+class SessionEndedTest(unittest.TestCase):
+    """The launcher's dead-session screen, as it was actually read off the device.
+
+    The title died mid-join and the run kept sampling this screen for the rest of its
+    window, because the only thing it looked for was a complaint from the game.
+    """
+
+    ENDED = ("The session ended\n"
+             "Forza Horizon 4 stopped unexpectedly. Share the logs with a bug report, or try\n"
+             "again.\nExit status 5\nReport a problem\nBack\n")
+
+    def test_the_ended_screen_is_recognised(self):
+        self.assertTrue(RUN["session_ended"](self.ENDED))
+
+    def test_it_is_not_confused_with_a_join_failure(self):
+        self.assertFalse(RUN["join_dialog"](self.ENDED))
+        self.assertFalse(RUN["in_game"](self.ENDED))
+
+    def test_the_exit_status_is_recoverable(self):
+        self.assertEqual(RUN["first_line_containing"](self.ENDED, ("EXIT STATUS",)),
+                         "Exit status 5")
+
+    def test_free_roam_is_not_a_dead_session(self):
+        self.assertFalse(RUN["session_ended"]("SITE\nMPH\nCHAT\n59.6\nFPS\n"))
+
+
 class DialogTest(unittest.TestCase):
     """The join-failure box is what says why, so it must be recognised."""
 
