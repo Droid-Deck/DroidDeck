@@ -141,14 +141,28 @@ static int any_virtual_pad(void) {
   return 0;
 }
 
+static int sdl_id_list_has_ring(const char *list) {
+  char text[4096];
+  size_t length;
+  FILE *file;
+
+  if (list[0] != '@') return strcasestr(list, RING_SDL_ID) != NULL;
+  file = fopen(list + 1, "re");
+  if (file == NULL) return 0;
+  length = fread(text, 1, sizeof(text) - 1, file);
+  fclose(file);
+  text[length] = '\0';
+  return strcasestr(text, RING_SDL_ID) != NULL;
+}
+
 static int sdl_bus_skips_ring_pad(void) {
   const char *steam_virtual = getenv("FAKE_EVDEV_STEAM_VIRTUAL");
   const char *except = getenv("SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT");
   const char *ignore = getenv("SDL_GAMECONTROLLER_IGNORE_DEVICES");
 
   if (steam_virtual != NULL && atoi(steam_virtual) != 0) return 1;
-  if (except != NULL) return strcasestr(except, RING_SDL_ID) == NULL;
-  return ignore != NULL && strcasestr(ignore, RING_SDL_ID) != NULL;
+  if (except != NULL) return !sdl_id_list_has_ring(except);
+  return ignore != NULL && sdl_id_list_has_ring(ignore);
 }
 
 static const char *ring_uevent_format(void) {
