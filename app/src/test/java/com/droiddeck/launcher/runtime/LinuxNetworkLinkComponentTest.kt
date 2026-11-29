@@ -219,6 +219,24 @@ class LinuxNetworkLinkComponentTest {
     }
 
     @Test
+    fun hostsKeepsTheUsersLinesAfterAStartMarkerWithoutAnEnd() {
+        val broken = "127.0.0.1 localhost\n# DroidDeck: Unity telemetry is refused (start)\n10.0.0.5 nas.lan\n"
+        val once = LinuxNetworkLinkComponent.hostsText(broken)
+        assertTrue(once.contains("10.0.0.5 nas.lan\n"))
+        assertEquals(1, once.lines().count { it == "# DroidDeck: Unity telemetry is refused (start)" })
+        val twice = LinuxNetworkLinkComponent.hostsText(once)
+        assertTrue(twice.contains("10.0.0.5 nas.lan\n"))
+        assertEquals(once, twice)
+    }
+
+    @Test
+    fun hostsDropsAStrayEndMarker() {
+        val text = LinuxNetworkLinkComponent.hostsText("127.0.0.1 localhost\n# DroidDeck: Unity telemetry is refused (end)\n10.0.0.5 nas.lan\n")
+        assertTrue(text.startsWith("127.0.0.1 localhost\n10.0.0.5 nas.lan\n"))
+        assertEquals(1, text.lines().count { it == "# DroidDeck: Unity telemetry is refused (end)" })
+    }
+
+    @Test
     fun hostsAddsLocalhostOnlyWhenItIsMissing() {
         assertTrue(LinuxNetworkLinkComponent.hostsText("10.0.0.5 nas.lan\n").startsWith("127.0.0.1 localhost\n::1 localhost\n10.0.0.5 nas.lan\n"))
         assertEquals(1, LinuxNetworkLinkComponent.hostsText("127.0.0.1 localhost\n").lines().count { "localhost" in it })

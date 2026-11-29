@@ -350,11 +350,21 @@ class LinuxNetworkLinkComponent(
         )
 
         internal fun hostsText(existing: String?): String {
-            val lines = existing.orEmpty().lines()
-            val start = lines.indexOf(HOSTS_BLOCK_START)
-            val end = lines.indexOf(HOSTS_BLOCK_END)
-            val kept = (if (start >= 0 && end > start) lines.subList(0, start) + lines.subList(end + 1, lines.size) else lines)
-                .filter { it.isNotBlank() }
+            val kept = mutableListOf<String>()
+            var block: MutableList<String>? = null
+            for (line in existing.orEmpty().lines()) {
+                when {
+                    line == HOSTS_BLOCK_START -> {
+                        block?.let(kept::addAll)
+                        block = mutableListOf()
+                    }
+                    line == HOSTS_BLOCK_END -> block = null
+                    block != null -> block!!.add(line)
+                    else -> kept.add(line)
+                }
+            }
+            block?.let(kept::addAll)
+            kept.removeAll { it.isBlank() }
             return buildString {
                 if (kept.none { it.substringBefore('#').contains("localhost") }) append("127.0.0.1 localhost\n::1 localhost\n")
                 kept.forEach { append(it).append('\n') }
