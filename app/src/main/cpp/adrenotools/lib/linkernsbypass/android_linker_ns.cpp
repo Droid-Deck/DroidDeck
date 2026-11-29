@@ -163,8 +163,10 @@ __attribute__((constructor)) static void resolve_linker_symbols() {
         return;
 
     auto libdlAndroidHandle{loader_dlopen("libdl_android.so", RTLD_LAZY, reinterpret_cast<void *>(&dlopen))};
+    // Android 9 (API 28) has no libdl_android.so, but its linker exports the same __loader_*
+    // symbols through ld-android.so, so custom drivers can still be loaded there.
     if (!libdlAndroidHandle)
-        return;
+        libdlAndroidHandle = ldHandle;
 
     loader_android_create_namespace = reinterpret_cast<loader_android_create_namespace_t>(dlsym(libdlAndroidHandle, "__loader_android_create_namespace"));
     if (!loader_android_create_namespace)
