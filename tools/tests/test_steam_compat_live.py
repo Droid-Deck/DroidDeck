@@ -1003,13 +1003,15 @@ class SwitchToDesktopTest(unittest.TestCase):
             self.assertEqual(patched["launch_steamvr"].call_count, 2)
 
     def test_vr_launch_runs_helper_without_shell_in_background(self):
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": tmp}):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"HOME": tmp}):
             with mock.patch.object(self.globals["subprocess"], "Popen") as popen:
                 LIVE["launch_steamvr"]()
                 self.assertEqual(popen.call_args.args, ([LIVE["VR_HELPER"], "launch"],))
                 self.assertTrue(popen.call_args.kwargs["start_new_session"])
                 self.assertNotIn("shell", popen.call_args.kwargs)
-            self.assertTrue((Path(tmp) / "droiddeck-steamvr/library-launch.log").exists())
+                self.assertEqual(popen.call_args.kwargs["stdout"].name,
+                                 str(Path(tmp) / ".local/share/Steam/logs/droiddeck-steamvr-launch.log"))
+            self.assertTrue((Path(tmp) / ".local/share/Steam/logs/droiddeck-steamvr-launch.log").exists())
 
     def test_the_request_goes_to_steamos_session_select(self):
         helper = LIVE["Helper"]("/steam", 1)

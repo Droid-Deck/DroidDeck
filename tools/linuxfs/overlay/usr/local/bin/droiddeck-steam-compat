@@ -546,10 +546,10 @@ VR_JS = r"""
 
 def launch_steamvr():
     say("SteamVR library launch: using the DroidDeck ARM64 helper")
-    state = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "droiddeck-steamvr")
+    logs = os.path.join(os.path.expanduser("~"), ".local/share/Steam/logs")
     try:
-        os.makedirs(state, exist_ok=True)
-        with open(os.path.join(state, "library-launch.log"), "a") as log:
+        os.makedirs(logs, exist_ok=True)
+        with open(os.path.join(logs, "droiddeck-steamvr-launch.log"), "a") as log:
             return subprocess.Popen([VR_HELPER, "launch"], stdin=subprocess.DEVNULL,
                                     stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     except OSError as e:
