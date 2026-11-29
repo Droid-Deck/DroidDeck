@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.AtomicFile
 import android.util.Log
 import com.droiddeck.launcher.core.GameEnvironment
+import com.droiddeck.launcher.gpu.GpuInfo
 import com.droiddeck.launcher.core.TextureFiltering
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import org.json.JSONObject
@@ -114,7 +115,21 @@ object GameEnvironmentStore {
     ) {
         publishGameCores(context)
         val stored = config ?: read(context)
-        val resolved = stored.copy(shared = GameEnvironment.defaults(SessionPrefs.fexPreset(context), SessionPrefs.forceSsbs(context)) + stored.shared)
+        val defaults = GameEnvironment.defaults(SessionPrefs.fexPreset(context), SessionPrefs.forceSsbs(context))
+        val resolved = stored.copy(shared = defaults + stored.shared).let { environment ->
+            val gpu = GpuInfo.detect()
+            if (gpu.family != GpuInfo.Family.A6XX || gpu.model !in 600..699) environment
+            else {
+                fun enableStorage8bit(entries: Map<String, String?>): Map<String, String?> {
+                    val features = entries["FD_DEV_FEATURES"].orEmpty().split(',').filter(String::isNotBlank)
+                    return entries + ("FD_DEV_FEATURES" to (features + "storage_8bit=1").distinct().joinToString(","))
+                }
+                environment.copy(
+                    shared = enableStorage8bit(environment.shared),
+                    games = environment.games.mapValues { (_, entries) -> enableStorage8bit(entries) },
+                )
+            }
+        }
         val json = encode(resolved)
         val dxvk = TextureFiltering.dxvkOptions(
             SessionPrefs.textureAnisotropy(context), SessionPrefs.textureLodBias(context),
