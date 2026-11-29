@@ -256,6 +256,7 @@ static struct fx_target g_t[2], g_mid, g_smaa_edges, g_smaa_weights;
  * Old set (or no buffer): nis.frag on the scene, P_NIS_LUMA unused. */
 static struct fx_target g_nissrc;
 static int g_nis_fast;
+static int g_upscale_half;
 static VkDescriptorSetLayout g_coef_dsl;
 static VkPipelineLayout g_pl_nis;
 static VkDescriptorPool g_coef_pool;
@@ -700,6 +701,7 @@ static int objects_ensure(void) {
 #define MKL(slot, code, name, layout) do { g_pipe[slot] = post_pipeline_for_renderpass(vert, code, sizeof(code), g_rp, name, layout); if (!g_pipe[slot]) { g_vk.DestroyShaderModule(g_dev, vert, NULL); goto fail; } } while (0)
 #define MK(slot, code, name) MKL(slot, code, name, g_pl)
     const int half = upscale_half_set();
+    g_upscale_half = half;
     g_nis_fast = 0;
     if (half && !fx_alpha_holds_luma(g_fx_fmt))
         droiddeck_log("effects", "NIS uses nis.frag: the chain format has no 8-bit alpha for the luma prepass");
@@ -880,7 +882,7 @@ VkImage vkp_effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int sce
     }
     const int nfx = effect_count(s);
     const int effects_ready = (spatial || nfx) && objects_ensure() == 0;
-    int nis_compute = effects_ready && spatial == 7 && g_nis_compute_pipe && g_fx_fmt == FX_FORMAT && !g_scene_is_pq && nis_compute_format_supported() && vkp_compute_queue_supported();
+    int nis_compute = effects_ready && spatial == 7 && g_upscale_half && g_nis_compute_pipe && g_fx_fmt == FX_FORMAT && !g_scene_is_pq && nis_compute_format_supported() && vkp_compute_queue_supported();
     const int resize = cw != scene_w || ch != scene_h;
     const int fuse_toon_color = s->toon && s->color_on && g_fx_fmt == FX_FORMAT;
     const int fuse_fxaa_toon = 0;
