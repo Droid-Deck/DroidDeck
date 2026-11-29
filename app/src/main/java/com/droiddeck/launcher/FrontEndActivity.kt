@@ -2265,7 +2265,6 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         val device = event.device ?: return
         val rxRy = com.droiddeck.launcher.input.PadBridge.rightStickUsesRxRy(event, device, rightStickLayouts)
             ?: run {
-                // Do not keep repeating scrolls with a stale deflection when the layout is ambiguous.
                 if (rightStickScrollDeviceId == event.deviceId) stopRightStickScroll()
                 return
             }
