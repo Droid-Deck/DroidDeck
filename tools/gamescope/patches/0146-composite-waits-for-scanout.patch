@@ -35,7 +35,7 @@ index 0000000..193d9de
 +            return { image, pending };
 +        }
 +    }
-+    return { first, false };
++    return { first, busy( first ) };
 +}
 +
 +inline bool DmabufScanoutPending( int fd )

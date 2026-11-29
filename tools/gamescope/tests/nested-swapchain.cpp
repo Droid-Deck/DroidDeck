@@ -170,11 +170,13 @@ int main()
     pick = PickOutputImage(5, 2, 1, 0, heldTwo, scanningAll);
     assert(pick.image == 3 && pick.scanoutPending);
     auto heldAll = [](uint32_t) { return true; };
+    auto scanningOne = [](uint32_t i) { return i == 1; };
     pick = PickOutputImage(5, 2, 1, 0, heldAll, none);
     assert(pick.image == 2 && !pick.scanoutPending);
+    pick = PickOutputImage(5, 1, 0, 1, heldAll, scanningOne);
+    assert(pick.image == 1 && pick.scanoutPending);
     pick = PickOutputImage(3, 1, 0, 2, none, none);
     assert(pick.image == 1 && !pick.scanoutPending);
-    auto scanningOne = [](uint32_t i) { return i == 1; };
     pick = PickOutputImage(3, 1, 0, 2, none, scanningOne);
     assert(pick.image == 2 && !pick.scanoutPending);
 
