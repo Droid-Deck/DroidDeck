@@ -781,7 +781,15 @@ static void pass_nis_compute(VkCommandBuffer cmd, struct fx_target *dst, const s
     VkMemoryBarrier prior = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
                              .srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
                              .dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT};
-    g_vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+    /* The reused post-process target can have prior transfer, fragment,
+     * colour-attachment, or compute accesses. Keep those dependencies, but
+     * avoid ALL_COMMANDS so unrelated pipeline stages need not be stalled. */
+    const VkPipelineStageFlags prior_stages =
+        VK_PIPELINE_STAGE_TRANSFER_BIT |
+        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+    g_vk.CmdPipelineBarrier(cmd, prior_stages,
                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
                             1, &prior, 0, NULL, 0, NULL);
     barrier(cmd, dst->img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
