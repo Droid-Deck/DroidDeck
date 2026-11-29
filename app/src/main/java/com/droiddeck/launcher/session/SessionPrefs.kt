@@ -1134,7 +1134,11 @@ object SessionPrefs {
         return trimmed.takeIf { Regex("[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?").matches(it) }
     }
 
-    fun tuSysmem(context: Context): Boolean = prefs(context).getBoolean("tuSysmem", true)
+    internal fun defaultTuSysmem(gpu: com.droiddeck.launcher.gpu.GpuInfo = com.droiddeck.launcher.gpu.GpuInfo.detect()): Boolean =
+        !(gpu.family == com.droiddeck.launcher.gpu.GpuInfo.Family.A8XX ||
+            (gpu.family == com.droiddeck.launcher.gpu.GpuInfo.Family.A7XX && gpu.model >= 730))
+
+    fun tuSysmem(context: Context): Boolean = prefs(context).getBoolean("tuSysmem", defaultTuSysmem())
 
     fun setTuSysmem(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("tuSysmem", on).apply()

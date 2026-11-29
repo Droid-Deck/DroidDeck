@@ -1111,6 +1111,8 @@ class SessionService : Service() {
         val extra = extraEnv() + agentEnvironment
         guest.addAll(TurnipEnvironment.gameEnvironment(tuOverride, tuDriver, SessionPrefs.tuSysmem(this), extra))
         if (extra.none { it.startsWith("MESA_NO_ERROR=") }) guest.add("${GAME_PREFIX}MESA_NO_ERROR=")
+        if (extra.none { it.startsWith("DXVK_LOG_LEVEL=") }) guest.add("${GAME_PREFIX}DXVK_LOG_LEVEL=none")
+        if (extra.none { it.startsWith("DXVK_STATE_CACHE=") }) guest.add("${GAME_PREFIX}DXVK_STATE_CACHE=1")
         extra.forEach { guest.add(it) }
         com.droiddeck.launcher.gpu.TpUbwcHint.forThisDevice(this)?.let { guest.add("${com.droiddeck.launcher.gpu.TpUbwcHint.ENV}=$it") }
         val clientPinned = steamHere && SessionPrefs.clientCpusOverride(this)
