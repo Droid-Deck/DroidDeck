@@ -69,10 +69,16 @@ class RumbleComponent : SessionPart() {
         if (!enabled) {
             cancelAll()
         } else if (limitsChanged && !quiet) {
+            val now = SystemClock.uptimeMillis()
             for (effect in effects.values.toList()) {
                 effect.invalidate()
                 handler?.removeCallbacks(effect)
-                play(effect)
+                if (effect.hold) {
+                    play(effect)
+                } else {
+                    val remaining = effect.remainingMs(now)
+                    if (remaining > 0L) play(effect, overrideDurationMs = remaining)
+                }
             }
         }
     }
@@ -161,7 +167,7 @@ class RumbleComponent : SessionPart() {
         if (wait > 0) handler.postDelayed(effect, wait) else play(effect)
     }
 
-    @Synchronized private fun play(effect: Effect, keepalive: Boolean = false) {
+    @Synchronized private fun play(effect: Effect, keepalive: Boolean = false, overrideDurationMs: Long? = null) {
         val target = playing[effect.slot]
         if (target == null || effects[effect.slot] !== effect) return
         if (keepalive && effect.hold && effect.armed) effect.orphaned()?.let { why ->
@@ -170,7 +176,8 @@ class RumbleComponent : SessionPart() {
             forget(effect.slot)
             return
         }
-        val duration = if (effect.hold) HOLD_EFFECT_MS else effect.ms.toLong().coerceIn(1L, 5000L)
+        val duration = overrideDurationMs?.coerceIn(1L, 5000L)
+            ?: if (effect.hold) HOLD_EFFECT_MS else effect.ms.toLong().coerceIn(1L, 5000L)
         try {
             target.play(effect.strong, effect.weak, duration)
             effect.played(SystemClock.uptimeMillis(), duration)
@@ -262,6 +269,8 @@ class RumbleComponent : SessionPart() {
         fun want(strong: Int, weak: Int, ms: Int) { this.strong = strong; this.weak = weak; this.ms = ms }
 
         fun invalidate() { playedMs = 0 }
+
+        fun remainingMs(now: Long): Long = if (until > now) until - now else 0L
 
         fun playing(now: Long) = playedMs != 0 && playedStrong == strong && playedWeak == weak && playedMs == ms &&
             (hold || now < until)

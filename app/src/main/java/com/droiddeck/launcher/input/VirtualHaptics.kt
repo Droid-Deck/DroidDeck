@@ -120,7 +120,7 @@ object VirtualHaptics {
         }
         val clampedAmp = amp.coerceIn(1, 255)
         val clampedMs = ms.toLong().coerceIn(1L, 50L)
-        val usePrimitive = preferPrimitive && Build.VERSION.SDK_INT >= 30 && supportsPrimitiveTick(vibrator)
+        val usePrimitive = preferPrimitive && supportsPrimitiveTick(vibrator)
         val effect = when {
             usePrimitive ->
                 VibrationEffect.startComposition()
@@ -128,7 +128,7 @@ object VirtualHaptics {
                     .compose()
             vibrator.hasAmplitudeControl() ->
                 VibrationEffect.createOneShot(clampedMs, clampedAmp)
-            Build.VERSION.SDK_INT >= 30 && supportsPrimitiveTick(vibrator) ->
+            supportsPrimitiveTick(vibrator) ->
                 VibrationEffect.startComposition()
                     .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, clampedAmp / 255f)
                     .compose()
@@ -166,7 +166,7 @@ object VirtualHaptics {
         else @Suppress("DEPRECATION") context.getSystemService(Vibrator::class.java)
 
     private fun supportsPrimitiveTick(vibrator: Vibrator): Boolean =
-        Build.VERSION.SDK_INT >= 30 &&
+        Build.VERSION.SDK_INT >= 31 &&
             runCatching { vibrator.arePrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK).firstOrNull() == true }
                 .getOrDefault(false)
 }
