@@ -205,6 +205,7 @@ static void test_handle_map_null_key(void)
 
 static int zink_instance_table;
 static struct object mock_zink_instance = {&zink_instance_table};
+static struct object mock_arm = {&instance_table};
 static struct object mock_zink_arm = {&zink_instance_table}, mock_zink_other = {&zink_instance_table};
 
 static VkResult VKAPI_CALL mock_create_instance(const VkInstanceCreateInfo *info, const VkAllocationCallbacks *allocator,
@@ -241,7 +242,8 @@ static void VKAPI_CALL mock_properties(VkPhysicalDevice physical, VkPhysicalDevi
 {
     memset(properties, 0, sizeof(*properties));
     strcpy(properties->deviceName, "mock");
-    properties->vendorID = physical == (VkPhysicalDevice)&mock_zink_arm ? 0x13b5 : 0;
+    bool arm = physical == (VkPhysicalDevice)&mock_arm || physical == (VkPhysicalDevice)&mock_zink_arm;
+    properties->vendorID = arm ? 0x13b5 : 0;
     properties->limits.maxFragmentDualSrcAttachments = physical == (VkPhysicalDevice)&mock_capable;
 }
 
@@ -398,8 +400,15 @@ static void test_geometry_shader_hidden_from_zink(void)
     VkPhysicalDeviceFeatures features;
     PFN_vkGetPhysicalDeviceFeatures plain_features =
         (PFN_vkGetPhysicalDeviceFeatures)layer_gipa((VkInstance)&mock_instance, "vkGetPhysicalDeviceFeatures");
+    PFN_vkGetPhysicalDeviceFeatures2 plain_features2 =
+        (PFN_vkGetPhysicalDeviceFeatures2)layer_gipa((VkInstance)&mock_instance, "vkGetPhysicalDeviceFeatures2");
+    VkPhysicalDeviceFeatures2 queried = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
     plain_features((VkPhysicalDevice)&mock_lacking, &features);
     assert(features.geometryShader);
+    plain_features((VkPhysicalDevice)&mock_arm, &features);
+    assert(features.geometryShader);
+    plain_features2((VkPhysicalDevice)&mock_arm, &queried);
+    assert(queried.features.geometryShader);
 
     VkApplicationInfo app = {.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pEngineName = "mesa zink"};
     VkLayerInstanceLink link = {NULL, mock_gipa, NULL};
@@ -415,7 +424,6 @@ static void test_geometry_shader_hidden_from_zink(void)
         (PFN_vkGetPhysicalDeviceFeatures2)layer_gipa(zink, "vkGetPhysicalDeviceFeatures2");
     zink_features((VkPhysicalDevice)&mock_zink_arm, &features);
     assert(!features.geometryShader && features.dualSrcBlend);
-    VkPhysicalDeviceFeatures2 queried = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
     zink_features2((VkPhysicalDevice)&mock_zink_arm, &queried);
     assert(!queried.features.geometryShader && queried.features.dualSrcBlend);
     zink_features((VkPhysicalDevice)&mock_zink_other, &features);
