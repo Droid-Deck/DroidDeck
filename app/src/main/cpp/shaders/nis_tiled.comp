@@ -140,12 +140,26 @@ float calcLTI(float p0, float p1, float p2, float p3, float p4, float p5, int ph
 }
 
 float evalPoly6(float pxl[6], int phase_int) {
+    int coefBase = phase_int * 2;
+    vec4 scale0 = nisCoef.coefScale[coefBase];
+    vec4 scale1 = nisCoef.coefScale[coefBase + 1];
+    vec4 usm0 = nisCoef.coefUsm[coefBase];
+    vec4 usm1 = nisCoef.coefUsm[coefBase + 1];
+
     float y = 0.0;
     float y_usm = 0.0;
-    for (int i = 0; i < 6; ++i) {
-        y += getCoefScale(phase_int * 8 + i) * pxl[i];
-        y_usm += getCoefUsm(phase_int * 8 + i) * pxl[i];
-    }
+    y += scale0.x * pxl[0];
+    y_usm += usm0.x * pxl[0];
+    y += scale0.y * pxl[1];
+    y_usm += usm0.y * pxl[1];
+    y += scale0.z * pxl[2];
+    y_usm += usm0.z * pxl[2];
+    y += scale0.w * pxl[3];
+    y_usm += usm0.w * pxl[3];
+    y += scale1.x * pxl[4];
+    y_usm += usm1.x * pxl[4];
+    y += scale1.y * pxl[5];
+    y_usm += usm1.y * pxl[5];
 
     // piece-wise ramp based on luma (NIS_SCALE_FLOAT == 1)
     float y_scale = 1.0 - clamp((y - kSharpStartY) * kSharpScaleY, 0.0, 1.0);
