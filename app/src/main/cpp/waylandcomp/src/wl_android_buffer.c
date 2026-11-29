@@ -63,12 +63,16 @@ static const struct android_wlegl_handle_interface handle_impl = {
 
 static void create_handle(struct wl_client *client, struct wl_resource *resource,
                            uint32_t id, int32_t fds, struct wl_array *ints) {
-    droiddeck_log("display", "android_wlegl create_handle: fds=%d bytes=%zu", fds, ints->size);
     if (fds < 0 || fds > MAX_HANDLE_FDS || ints->size % sizeof(int32_t) ||
         ints->size > MAX_HANDLE_INTS * sizeof(int32_t)) {
         wl_resource_post_error(resource, ANDROID_WLEGL_ERROR_BAD_VALUE, "invalid native handle size");
         return;
     }
+    /* Report large vendor metadata once, not on every imported buffer. */
+    static bool logged_large_handle;
+    if (ints->size > 256 * sizeof(int32_t) &&
+        !__atomic_exchange_n(&logged_large_handle, true, __ATOMIC_RELAXED))
+        droiddeck_log("display", "android_wlegl large handle: fds=%d bytes=%zu", fds, ints->size);
     struct wire_handle *wire = calloc(1, sizeof(*wire));
     if (!wire) { wl_client_post_no_memory(client); return; }
     wire->handle = calloc(1, sizeof(*wire->handle) + (size_t)fds * sizeof(int32_t) + ints->size);
