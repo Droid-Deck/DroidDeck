@@ -35,7 +35,7 @@ diff --git a/src/wlserver.cpp b/src/wlserver.cpp
 +static constexpr uint64_t k_ulTouchClickHoldNs = 50'000'000ul;
 +static constexpr double k_flTouchClickSlop = 16.0;
 +
-+enum class TouchClickStep { None, Press, Release };
++enum class TouchClickStep { Idle, Press, Release };
 +
 +struct TouchClickTap
 +{
@@ -107,7 +107,7 @@ diff --git a/src/wlserver.cpp b/src/wlserver.cpp
 +		tap = TouchClickTap{};
 +		return TouchClickStep::Release;
 +	}
-+	return TouchClickStep::None;
++	return TouchClickStep::Idle;
 +}
 +
 +static uint32_t touch_click_tap_time( const TouchClickTap &tap, uint64_t ulNow )

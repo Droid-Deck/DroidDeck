@@ -24,6 +24,7 @@ PREAMBLE = r'''
 #include <cassert>
 #include <cmath>
 #include <cstdint>
+#define None 0L
 '''
 
 MAIN = r'''
@@ -49,7 +50,7 @@ int main() {
     assert(delay == k_ulTouchClickHoldNs);
     assert(touch_click_tap_time(tap, 134 * MS) == 44);
     assert(touch_click_tap_fire(tap, 184 * MS, &delay) == TouchClickStep::Release);
-    assert(touch_click_tap_fire(tap, 200 * MS, &delay) == TouchClickStep::None);
+    assert(touch_click_tap_fire(tap, 200 * MS, &delay) == TouchClickStep::Idle);
 
     assert(touch_click_tap_down(tap, 272, 10, 100 * MS, 50.0, 60.0, false) == 0);
     assert(!tap.bPressPending);
@@ -59,7 +60,7 @@ int main() {
 
     assert(touch_click_tap_down(tap, 273, 10, 100 * MS, 0.0, 0.0, false) == 0);
     assert(!touch_click_tap_up(tap, 90, 180 * MS, &delay));
-    assert(touch_click_tap_fire(tap, 190 * MS, &delay) == TouchClickStep::None);
+    assert(touch_click_tap_fire(tap, 190 * MS, &delay) == TouchClickStep::Idle);
     return 0;
 }
 '''
