@@ -121,8 +121,14 @@ object GameEnvironmentStore {
             if (gpu.family != GpuInfo.Family.A6XX || gpu.model !in 600..699) environment
             else {
                 fun enableStorage8bit(entries: Map<String, String?>): Map<String, String?> {
-                    val features = entries["FD_DEV_FEATURES"].orEmpty().split(',').filter(String::isNotBlank)
-                    return entries + ("FD_DEV_FEATURES" to (features + "storage_8bit=1").distinct().joinToString(","))
+                    if (!entries.containsKey("FD_DEV_FEATURES")) {
+                        return entries + ("FD_DEV_FEATURES" to "storage_8bit=1")
+                    }
+                    val value = entries["FD_DEV_FEATURES"] ?: return entries
+                    if (value.isBlank()) return entries
+                    val features = value.split(',')
+                    if (features.any { it.trim() == "storage_8bit=1" }) return entries
+                    return entries + ("FD_DEV_FEATURES" to (features.filter(String::isNotBlank) + "storage_8bit=1").joinToString(","))
                 }
                 val shared = enableStorage8bit(environment.shared)
                 environment.copy(
