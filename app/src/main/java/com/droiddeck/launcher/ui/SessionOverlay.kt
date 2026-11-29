@@ -258,6 +258,9 @@ class DrawerActions(
     val upscaleSharpness: Int = 75,
     val integerScaling: Boolean = false,
     val onIntegerScaling: (Boolean) -> Unit = {},
+    val gameZoomAvailable: Boolean = false,
+    val gameZoom: Float = 1.0f,
+    val onGameZoom: (Float) -> Unit = {},
     val effects: ScreenEffects = ScreenEffects.OFF,
     val screenEffectsTarget: String = "auto",
     val screenEffectsTargets: List<Pair<String, String>> = emptyList(),
@@ -315,6 +318,7 @@ class DrawerActions(
     val onOsc: (String) -> Unit,
     val onEditSteamTouch: (() -> Unit)? = null,
     val controller: com.droiddeck.launcher.input.ControllerPrefs.Settings? = null,
+    val onControllerSize: (Int) -> Unit = {},
     val onRumble: (Boolean) -> Unit = {},
     val onSuspendPolicy: (String) -> Unit,
     val onSteamDownloadsInBackground: (Boolean) -> Unit = {},
@@ -664,6 +668,45 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                         SessionDrawerPage.HUD -> DroidDeckHudSettings(host, a) { key -> focus.track(page, key) }
                         SessionDrawerPage.DISPLAY -> {
                             SettingsGroup(stringResource(R.string.drawer_page_display)) {
+                                if (a.gameZoomAvailable) SettingsRow(
+                                    stringResource(R.string.game_zoom_title),
+                                    stringResource(R.string.game_zoom_hint),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        val zoomOutEnabled = a.gameZoom > 1.0f
+                                        val zoomInEnabled = a.gameZoom < 3.0f
+                                        val zoomResetEnabled = a.gameZoom > 1.0f
+                                        val zoomOut = { a.onGameZoom((a.gameZoom - 0.25f).coerceAtLeast(1.0f)) }
+                                        val zoomIn = { a.onGameZoom((a.gameZoom + 0.25f).coerceAtMost(3.0f)) }
+                                        val zoomReset = { a.onGameZoom(1.0f) }
+
+                                        OutlinedButton(
+                                            onClick = zoomOut,
+                                            enabled = zoomOutEnabled,
+                                            modifier = focus.track(page, "game-zoom-out").width(42.dp)
+                                                .controllerConfirm(enabled = zoomOutEnabled, onClick = zoomOut),
+                                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                        ) { Text("−") }
+                                        Text("${(a.gameZoom * 100.0f).toInt()}%", fontSize = 12.sp)
+                                        OutlinedButton(
+                                            onClick = zoomIn,
+                                            enabled = zoomInEnabled,
+                                            modifier = focus.track(page, "game-zoom-in").width(42.dp)
+                                                .controllerConfirm(enabled = zoomInEnabled, onClick = zoomIn),
+                                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                        ) { Text("+") }
+                                        OutlinedButton(
+                                            onClick = zoomReset,
+                                            enabled = zoomResetEnabled,
+                                            modifier = focus.track(page, "game-zoom-reset").width(48.dp)
+                                                .controllerConfirm(enabled = zoomResetEnabled, onClick = zoomReset),
+                                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp),
+                                        ) { Text("1×") }
+                                    }
+                                }
                                 val fgOpen = host.open == "fg"
                                 val offLabel = stringResource(R.string.frame_gen_off)
                                 val fgLabel = FrameGen.label(LocalContext.current, a.frameGen)
@@ -749,9 +792,11 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                                         type, chipModifier = focus.track(page, "pad-type"), onPick = a.onPadType)
                                 }
                                 a.controller?.let { c ->
+                                    SliderRow(stringResource(R.string.ctrl_size), null, c.size, 80..125, step = 5,
+                                        format = { "$it%" }, modifier = focus.track(page, "controller-size"),
+                                        onChange = a.onControllerSize)
                                     ToggleRow(host, "rumble", stringResource(R.string.ctrl_rumble), null, c.rumble,
                                         chipModifier = focus.track(page, "rumble"), onChange = a.onRumble)
-
                                 }
                             }
                             SettingsGroup(stringResource(R.string.input_touchscreen)) {
@@ -1430,10 +1475,13 @@ private fun SteamVrRow(a: DrawerActions) {
     }
 }
 
-internal fun secondScreenModes(none: Boolean, deckPad: Boolean, dashboard: Boolean, desktop: Boolean): List<SecondScreenMode> =
+internal fun secondScreenModes(none: Boolean, deckPad: Boolean, dashboard: Boolean, desktop: Boolean,
+    steam: Boolean = com.droiddeck.launcher.session.SessionState.mode == com.droiddeck.launcher.session.SessionService.MODE_STEAM): List<SecondScreenMode> =
     (if (none) listOf(SecondScreenMode.NONE) else emptyList()) + listOf(SecondScreenMode.KEYBOARD_TRACKPAD, SecondScreenMode.TERMINAL) +
         (if (deckPad) listOf(SecondScreenMode.DECK_CONTROLS) else emptyList()) + listOf(SecondScreenMode.CUSTOM_CONTROLS) +
         (if (dashboard) listOf(SecondScreenMode.DASHBOARD) else emptyList()) +
+        (if (dashboard && steam) listOf(SecondScreenMode.STEAM_QAM, SecondScreenMode.ART) else emptyList()) +
+        (if (dashboard) listOf(SecondScreenMode.GUIDES, SecondScreenMode.MIRROR) else emptyList()) +
         (if (desktop) listOf(SecondScreenMode.DESKTOP) else emptyList())
 
 private val DRAWER_MIN_WIDTH = 300.dp

@@ -224,15 +224,23 @@ if [ -n "${DD_VK_DRIVER:-}" ]; then
   unset dd_icd_lib
 fi
 dd_webhelper_layout() {
+  local layout
   if [ -n "${DD_VKBRIDGE_WEBHELPER_ARGS:-}" ]; then
     printf '%s\n' "$DD_VKBRIDGE_WEBHELPER_ARGS"
-  elif [ -z "${DD_VKBRIDGE_CEF_ANGLE:-}" ]; then
-    echo stock
-  elif [ "$DD_VKBRIDGE_CEF_ANGLE" = vulkan ] && [ "${DD_VKBRIDGE_CEF_VULKAN:-1}" != 0 ]; then
-    echo "--use-gl=angle --use-angle=vulkan +Vulkan +VulkanFromANGLE +DefaultANGLEVulkan"
-  else
-    echo "--use-gl=angle --use-angle=$DD_VKBRIDGE_CEF_ANGLE"
+    return
   fi
+  if [ -z "${DD_VKBRIDGE_CEF_ANGLE:-}" ]; then
+    echo stock
+    return
+  fi
+  # ANGLE switches must not replace the helper's stable single-process layout.
+  layout="--no-zygote --in-process-gpu -AudioServiceOutOfProcess"
+  if [ "$DD_VKBRIDGE_CEF_ANGLE" = vulkan ] && [ "${DD_VKBRIDGE_CEF_VULKAN:-1}" != 0 ]; then
+    layout="$layout --use-gl=angle --use-angle=vulkan +Vulkan +VulkanFromANGLE +DefaultANGLEVulkan"
+  else
+    layout="$layout --use-gl=angle --use-angle=$DD_VKBRIDGE_CEF_ANGLE"
+  fi
+  printf '%s\n' "$layout"
 }
 dd_now_ms() {
   if [ -n "${EPOCHREALTIME:-}" ]; then
@@ -778,7 +786,7 @@ case $mode in
           for _d in /proc/[0-9]*; do
             [ "${_d##*/}" != "$BASHPID" ] || continue
             _args=()
-            while IFS= read -r -d '' _c; do _args+=("$_c"); done 2>/dev/null < "$_d/cmdline" || true
+            mapfile -d '' -t _args 2>/dev/null < "$_d/cmdline" || true
             [ "${#_args[@]}" -gt 0 ] || continue
             _name=${_args[0]} _fex=0
             if [ "${#_args[@]}" -gt 1 ]; then
@@ -1169,7 +1177,10 @@ case $mode in
         "${DD_X64_HOME:-$HOME/.droiddeck-x64}/.local/share/Steam" &&
         echo "$DD_SHADER_PRECACHE" > "$HOME/.dd-shader-precache-applied" || true
     fi
-    if [ "$steam_x64" = 0 ] && [ ! -f "$steam_root/steamapps/appmanifest_4427310.acf" ]; then
+    if [ "$steam_x64" = 0 ] && [ ! -f "$steam_root/steamapps/appmanifest_4427310.acf" ] &&
+      ! steam-compatibility "$steam_root" --valve-proton-needed; then
+      step "leaving Valve's ARM64 Proton until a title needs it"
+    elif [ "$steam_x64" = 0 ] && [ ! -f "$steam_root/steamapps/appmanifest_4427310.acf" ]; then
       step "asking the client to fetch the ARM64 Proton"
       set -- "$@" steam://install/4427310
       (
