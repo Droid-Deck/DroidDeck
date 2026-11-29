@@ -124,9 +124,17 @@ object GameEnvironmentStore {
                     val features = entries["FD_DEV_FEATURES"].orEmpty().split(',').filter(String::isNotBlank)
                     return entries + ("FD_DEV_FEATURES" to (features + "storage_8bit=1").distinct().joinToString(","))
                 }
+                val shared = enableStorage8bit(environment.shared)
                 environment.copy(
-                    shared = enableStorage8bit(environment.shared),
-                    games = environment.games.mapValues { (_, entries) -> enableStorage8bit(entries) },
+                    shared = shared,
+                    games = environment.games.mapValues { (_, entries) ->
+                        val effectiveEntries = if (entries.containsKey("FD_DEV_FEATURES")) {
+                            entries
+                        } else {
+                            entries + ("FD_DEV_FEATURES" to shared["FD_DEV_FEATURES"])
+                        }
+                        enableStorage8bit(effectiveEntries)
+                    },
                 )
             }
         }
