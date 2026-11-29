@@ -530,7 +530,7 @@ public final class PadBridge {
         float lx = event.getAxisValue(MotionEvent.AXIS_X);
         float ly = event.getAxisValue(MotionEvent.AXIS_Y);
         boolean wired = wiredXboxLayout(device, event.getSource());
-        boolean rxRyStick = rightStickUsesRxRy(event, device, rightStickLayouts);
+        boolean rxRyStick = Boolean.TRUE.equals(rightStickUsesRxRy(event, device, rightStickLayouts));
         float rx = event.getAxisValue(rxRyStick ? MotionEvent.AXIS_RX : MotionEvent.AXIS_Z);
         float ry = event.getAxisValue(rxRyStick ? MotionEvent.AXIS_RY : MotionEvent.AXIS_RZ);
         retainStick(slot, JoyCon.LEFT, lx, ly);
@@ -604,14 +604,14 @@ public final class PadBridge {
         return false;
     }
 
-    static boolean rightStickUsesRxRy(MotionEvent event, InputDevice device, Map<Integer, Boolean> layouts) {
+    public static Boolean rightStickUsesRxRy(MotionEvent event, InputDevice device, Map<Integer, Boolean> layouts) {
         int source = event.getSource();
         if (wiredXboxLayout(device, source)) return true;
         boolean hasRxRy = hasAxis(device, source, MotionEvent.AXIS_RX)
                 && hasAxis(device, source, MotionEvent.AXIS_RY);
         boolean hasZRz = hasAxis(device, source, MotionEvent.AXIS_Z)
                 && hasAxis(device, source, MotionEvent.AXIS_RZ);
-        if (!hasRxRy) return false;
+        if (!hasRxRy) return hasZRz ? false : null;
         if (!hasZRz) return true;
         Boolean cached = layouts.get(event.getDeviceId());
         if (cached != null) return cached;
@@ -619,7 +619,7 @@ public final class PadBridge {
                 && nearCentre(device, source, event, MotionEvent.AXIS_RX, MotionEvent.AXIS_RY);
         boolean zRzEvidence = atMinimum(device, source, event, MotionEvent.AXIS_RX, MotionEvent.AXIS_RY)
                 && nearCentre(device, source, event, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ);
-        if (rxRyEvidence == zRzEvidence) return false;
+        if (rxRyEvidence == zRzEvidence) return null;
         boolean useRxRy = rxRyEvidence;
         layouts.put(event.getDeviceId(), useRxRy);
         return useRxRy;
