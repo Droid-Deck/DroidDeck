@@ -54,6 +54,37 @@ class PointerCaptureTest {
         }
     }
 
+    @Test fun aHoveringMouseOrTouchpadDrivesThePointer() {
+        listOf(
+            event(MotionEvent.ACTION_HOVER_MOVE, InputDevice.SOURCE_MOUSE, x = 640f, y = 360f),
+            event(MotionEvent.ACTION_BUTTON_PRESS, InputDevice.SOURCE_MOUSE, x = 640f, y = 360f),
+            event(MotionEvent.ACTION_SCROLL, InputDevice.SOURCE_MOUSE, x = 640f, y = 360f),
+            event(MotionEvent.ACTION_HOVER_MOVE, InputDevice.SOURCE_TOUCHPAD, x = 640f, y = 360f),
+        ).forEach { event ->
+            try {
+                assertTrue(PointerCapture.isMouse(event))
+            } finally {
+                event.recycle()
+            }
+        }
+    }
+
+    @Test fun touchesPensControllersAndCapturedMiceAreNotAHoveringMouse() {
+        listOf(
+            InputDevice.SOURCE_TOUCHSCREEN,
+            InputDevice.SOURCE_STYLUS,
+            InputDevice.SOURCE_JOYSTICK,
+            InputDevice.SOURCE_MOUSE_RELATIVE,
+        ).forEach { source ->
+            val event = event(MotionEvent.ACTION_MOVE, source, x = 640f, y = 360f)
+            try {
+                assertFalse(PointerCapture.isMouse(event))
+            } finally {
+                event.recycle()
+            }
+        }
+    }
+
     @Test fun touchpadTravelMatchesTheSameDistanceOnScreen() {
         assertEquals(0.5f, PointerCapture.touchpadScale(unitsPerMm = 20f, padWidth = 2000f, pixelsPerMm = 10f, screenWidth = 1920), 0.001f)
     }
