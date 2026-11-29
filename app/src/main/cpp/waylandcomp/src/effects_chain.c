@@ -407,7 +407,8 @@ static int target0_ensure_for_nis(int w, int h, int *compute) {
             failed_storage_ms = now_ms;
         }
         *compute = 0;
-        droiddeck_log("effects", "NIS compute output unavailable; using fragment NIS");
+        if (!retry_suppressed)
+            droiddeck_log("effects", "NIS compute output unavailable; using fragment NIS");
     }
     return target_ensure(&g_t[0], w, h, FX_TARGET_USAGE, "chain");
 }
