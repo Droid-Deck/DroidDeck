@@ -8,7 +8,7 @@ object NpuInfo {
         V68("v68", 4), V69("v69", 4), V73("v73", 4), V75("v75", 8), V79("v79", 8), V81("v81", 8),
     }
 
-    enum class Access { OPEN, NO_NODE, DENIED }
+    enum class Access { OPEN, BROKERED, NO_NODE, DENIED }
 
     data class Status(
         val hexagon: Hexagon?,
@@ -16,7 +16,7 @@ object NpuInfo {
         val access: Access,
         val qnnRuntime: Boolean,
     ) {
-        val usable: Boolean get() = hexagon != null && access == Access.OPEN && qnnRuntime
+        val usable: Boolean get() = hexagon != null && (access == Access.OPEN || access == Access.BROKERED) && qnnRuntime
     }
 
     private val BY_MODEL = mapOf(
@@ -31,6 +31,8 @@ object NpuInfo {
 
     // The compute DSP is the one that runs HTP graphs; /dev/adsprpc-smd is the pre-5.x name of the same service.
     internal val NODES = listOf("/dev/fastrpc-cdsp", "/dev/adsprpc-smd", "/dev/cdsprpc-smd")
+    // Qualcomm's dspservice hands an app a FastRPC fd over binder when the node itself is closed to apps.
+    internal const val DSP_SERVICE_MANIFEST = "/vendor/etc/vintf/manifest/vendor.qti.hardware.dsp-service.xml"
     internal val QNN_LIBS = listOf("libQnnHtp.so", "libQnnSystem.so")
 
     fun hexagon(
@@ -39,9 +41,14 @@ object NpuInfo {
     ): Hexagon? = BY_MODEL[SocNames.normalizedModel(model)] ?: BY_PLATFORM[platform.trim().lowercase()]
 
     /** `canWrite` is access(2) for the app's own uid, so it answers for DAC but not SELinux. */
-    internal fun access(nodes: List<File>): Pair<File?, Access> {
+    internal fun access(nodes: List<File>, broker: File = File(DSP_SERVICE_MANIFEST)): Pair<File?, Access> {
         val present = nodes.firstOrNull { it.exists() } ?: return null to Access.NO_NODE
-        return present to if (present.canRead() && present.canWrite()) Access.OPEN else Access.DENIED
+        val access = when {
+            present.canRead() && present.canWrite() -> Access.OPEN
+            broker.exists() -> Access.BROKERED
+            else -> Access.DENIED
+        }
+        return present to access
     }
 
     fun detect(nativeLibDir: File?, hexagon: Hexagon? = hexagon()): Status {
@@ -55,6 +62,7 @@ object NpuInfo {
         add("FastRPC node" to when (status.access) {
             Access.NO_NODE -> "none found"
             Access.OPEN -> "${status.node} (app can open it)"
+            Access.BROKERED -> "${status.node} (closed to apps; the DSP service can hand over a descriptor)"
             Access.DENIED -> "${status.node} (app cannot open it)"
         })
         add("QNN runtime" to if (status.qnnRuntime) "bundled" else "not bundled")

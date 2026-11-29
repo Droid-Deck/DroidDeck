@@ -24,12 +24,17 @@ class NpuInfoTest {
         val node = tmp.newFile("fastrpc-cdsp")
         assertEquals(NpuInfo.Access.OPEN, NpuInfo.access(listOf(File(tmp.root, "nope"), node)).second)
         node.setWritable(false)
-        if (!node.canWrite()) assertEquals(NpuInfo.Access.DENIED, NpuInfo.access(listOf(node)).second)
+        val absent = File(tmp.root, "no-broker")
+        if (!node.canWrite()) {
+            assertEquals(NpuInfo.Access.DENIED, NpuInfo.access(listOf(node), absent).second)
+            assertEquals(NpuInfo.Access.BROKERED, NpuInfo.access(listOf(node), tmp.newFile("dsp-service.xml")).second)
+        }
     }
 
     @Test fun usableNeedsChipNodeAndRuntime() {
         val ok = NpuInfo.Status(NpuInfo.Hexagon.V79, "/dev/fastrpc-cdsp", NpuInfo.Access.OPEN, true)
         assertTrue(ok.usable)
+        assertTrue(ok.copy(access = NpuInfo.Access.BROKERED).usable)
         assertFalse(ok.copy(access = NpuInfo.Access.DENIED).usable)
         assertFalse(ok.copy(qnnRuntime = false).usable)
         assertFalse(ok.copy(hexagon = null).usable)
