@@ -140,6 +140,7 @@ float calcLTI(float p0, float p1, float p2, float p3, float p4, float p5, int ph
 }
 
 float evalPoly6(float pxl[6], int phase_int) {
+    phase_int = clamp(phase_int, 0, 63);
     int coefBase = phase_int * 2;
     vec4 scale0 = nisCoef.coefScale[coefBase];
     vec4 scale1 = nisCoef.coefScale[coefBase + 1];
