@@ -24,6 +24,15 @@ class CiChecksTest(unittest.TestCase):
         gradle = (ROOT / 'app/build.gradle').read_text()
         self.assertIn("gitValue(['show', '-s', '--format=%ct', '--end-of-options', sourceCommit])", gradle)
 
+    def test_robolectric_cache_saves_and_restores_the_same_absolute_path(self):
+        steps = yaml.safe_load((ROOT / '.github/workflows/build.yml').read_text())['jobs']['build']['steps']
+        caches = [step['with'] for step in steps if step.get('uses', '').startswith('actions/cache')]
+        for cache in caches:
+            for path in cache['path'].split('\n'):
+                self.assertNotIn('..', path.split('/'))
+        robolectric = [cache['path'] for cache in caches if cache['key'].startswith('robolectric-')]
+        self.assertEqual(robolectric, ['${{ steps.robolectric-jars.outputs.path }}'] * 2)
+
     def test_report_comment_lookup_ignores_human_marker(self):
         if not shutil.which('jq'):
             self.skipTest('jq required to execute comment selection')
