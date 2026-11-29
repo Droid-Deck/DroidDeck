@@ -6,6 +6,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tools.tests.test_game_environment import arm64ec_program_image
+
 BIN = Path(__file__).resolve().parents[1] / "linuxfs/overlay/usr/local/bin"
 MODULE = runpy.run_path(str(BIN / "droiddeck-wincomponents"))
 GAME_ENV = runpy.run_path(str(BIN / "droiddeck-game-env"))
@@ -168,6 +170,22 @@ class WinComponentsTest(unittest.TestCase):
         self.assertEqual(placed, ["msvcp140"])
         self.assertEqual(MODULE["pe_machine"](self.pfx / "system32/msvcp140.dll"), 0x8664)
         self.assertEqual(MODULE["pe_machine"](self.pfx / "system32/vcruntime140.dll"), 0x8664)
+
+    def test_x64_runtime_an_arm64ec_game_imports_is_not_placed(self):
+        proton = self.proton()
+        game = Path(self.tmp.name) / "common/Game/Game/Binaries/Win64"
+        game.mkdir(parents=True)
+        (game / "Game-Win64-Shippingarm64ec.exe").write_bytes(arm64ec_program_image(["MSVCP140.dll", "VCRUNTIME140.dll"]))
+        names = ["concrt140", "msvcp140", "vcruntime140"]
+        self.component("vc", names, {"system32/%s.dll" % name: self.pe_image(0x8664) for name in names})
+        self.pick("vc")
+        env = {"STEAM_COMPAT_INSTALL_PATH": str(game.parents[2])}
+        for _ in range(2):
+            placed, _ = self.apply(proton, env)
+            self.assertEqual(placed, ["concrt140"])
+            self.assertEqual(MODULE["pe_machine"](self.pfx / "system32/concrt140.dll"), 0x8664)
+            self.assertFalse((self.pfx / "system32/msvcp140.dll").exists())
+            self.assertFalse((self.pfx / "system32/vcruntime140.dll").exists())
 
     def test_deselected_component_restores_the_saved_x64_dll(self):
         proton = self.proton()

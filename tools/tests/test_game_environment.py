@@ -3499,6 +3499,16 @@ def program_image(machine, imports):
     return bytes(image)
 
 
+def arm64ec_program_image(imports):
+    image = bytearray(program_image(0x8664, imports))
+    directory = 68 + 20 + 112 + 10 * 8
+    image[directory:directory + 4] = (0x1100).to_bytes(4, "little")
+    image[directory + 4:directory + 8] = (0xD0).to_bytes(4, "little")
+    image[0x300:0x304] = (0xD0).to_bytes(4, "little")
+    image[0x3C8:0x3D0] = (0x10000000).to_bytes(8, "little")
+    return bytes(image)
+
+
 def bytes_path(folder, data):
     path = folder / "image.exe"
     path.write_bytes(data)
@@ -3572,6 +3582,63 @@ class ForeignSystemDllTest(unittest.TestCase):
             for name in names[:-1]:
                 self.assertFalse((windows / "system32" / name).is_symlink())
                 self.assertEqual(0x8664, MODULE["pe_machine"](windows / "system32" / name))
+
+    def arm64ec_game(self, tmp, shipping):
+        game = Path(tmp) / "common/Game"
+        binaries = game / "Game/Binaries/Win64"
+        binaries.mkdir(parents=True)
+        (game / "Game.exe").write_bytes(program_image(0x8664, ["kernel32.dll"]))
+        (binaries / "Game-Win64-Shipping.exe").write_bytes(shipping)
+        (binaries / "plugin.dll").write_bytes(program_image(0x8664, ["concrt140.dll"]))
+        return {"STEAM_COMPAT_INSTALL_PATH": str(game)}
+
+    def visual_cpp_prefix(self, tmp):
+        proton, compat, windows = self.prefix(tmp)
+        builtins = proton.parent / "files/lib/wine/aarch64-windows"
+        for name in ("vcruntime140.dll", "msvcp140.dll", "concrt140.dll", "vulkan-1.dll"):
+            (builtins / name).write_bytes(program_image(0xAA64, []))
+            (windows / "system32" / name.upper()).write_bytes(pe_image(0x8664))
+        return proton, compat, windows
+
+    def test_x64_runtime_an_arm64ec_game_image_imports_is_replaced_by_the_builtin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton, compat, windows = self.visual_cpp_prefix(tmp)
+            env = self.arm64ec_game(tmp, arm64ec_program_image(["VCRUNTIME140.dll", "MSVCP140.dll", "vulkan-1.dll"]))
+            fixed = MODULE["repair_foreign_system_dlls"](str(compat), str(proton), env)
+            self.assertEqual(["system32/MSVCP140.DLL (machine 0x8664)", "system32/VCRUNTIME140.DLL (machine 0x8664)"], fixed)
+            for name in ("CONCRT140.DLL", "VULKAN-1.DLL"):
+                self.assertFalse((windows / "system32" / name).is_symlink())
+                self.assertEqual(0x8664, MODULE["pe_machine"](windows / "system32" / name))
+            self.assertEqual([], MODULE["restore_compatible_system_dlls"](str(compat), str(proton), env))
+            self.assertEqual([], MODULE["repair_foreign_system_dlls"](str(compat), str(proton), env))
+            restored = MODULE["restore_compatible_system_dlls"](str(compat), str(proton))
+            self.assertEqual(2, len(restored))
+            self.assertFalse((windows / "system32/VCRUNTIME140.DLL").is_symlink())
+
+    def test_x64_runtime_stays_for_x64_games_and_launches_without_a_game_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton, compat, windows = self.visual_cpp_prefix(tmp)
+            env = self.arm64ec_game(tmp, program_image(0x8664, ["VCRUNTIME140.dll", "MSVCP140.dll"]))
+            self.assertEqual([], MODULE["repair_foreign_system_dlls"](str(compat), str(proton), env))
+            self.assertEqual([], MODULE["repair_foreign_system_dlls"](str(compat), str(proton), {}))
+            self.assertEqual([], MODULE["repair_foreign_system_dlls"](
+                str(compat), str(proton), {"STEAM_COMPAT_INSTALL_PATH": str(Path(tmp) / "missing")}))
+            for name in ("VCRUNTIME140.DLL", "MSVCP140.DLL"):
+                self.assertFalse((windows / "system32" / name).is_symlink())
+
+    def test_arm64ec_images_below_the_scanned_depth_are_ignored(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton, compat, windows = self.visual_cpp_prefix(tmp)
+            game = Path(tmp) / "common/Deep"
+            deep = game.joinpath(*("d%d" % level for level in range(MODULE["PE"]["GAME_DEPTH"] + 2)))
+            deep.mkdir(parents=True)
+            (deep / "tool.exe").write_bytes(arm64ec_program_image(["VCRUNTIME140.dll"]))
+            env = {"STEAM_COMPAT_INSTALL_PATH": str(game)}
+            self.assertEqual([], MODULE["repair_foreign_system_dlls"](str(compat), str(proton), env))
+            (deep.parent / "tool.exe").write_bytes(arm64ec_program_image(["VCRUNTIME140.dll"]))
+            MODULE["PE"]["GAME_IMPORTS"].clear()
+            self.assertEqual(["system32/VCRUNTIME140.DLL (machine 0x8664)"],
+                             MODULE["repair_foreign_system_dlls"](str(compat), str(proton), env))
 
     def test_repaired_dll_proton_programs_do_not_import_gets_its_native_copy_back(self):
         with tempfile.TemporaryDirectory() as tmp:
