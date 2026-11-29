@@ -1259,6 +1259,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     private fun startAfterSession(next: Intent) {
+        if (com.droiddeck.launcher.stores.steam.SteamStore.blocksSession(next)) {
+            android.widget.Toast.makeText(this, R.string.steam_store_session_wait, android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
         SessionService.stop(this)
         awaitSessionEnd(next, android.os.SystemClock.uptimeMillis() + SESSION_SWITCH_WAIT_MS)
     }
@@ -1345,6 +1349,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         val shortcutsFilter = android.content.IntentFilter(SteamIntegration.SHORTCUTS_STATUS)
         if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(shortcutsInstallStatus, shortcutsFilter, RECEIVER_NOT_EXPORTED)
         else registerReceiver(shortcutsInstallStatus, shortcutsFilter)
+        if (GameLaunchIntent.accepts(intent.action) &&
+            GameLaunchIntent.replayed(intent, savedInstanceState != null, savedInstanceState?.getString(STATE_PROCESS), PROCESS))
+            clearGameLinkIntent(intent)
         readGameIntent(intent)
         // A Lab build is usually the agent's work, so the app comes back where the agent is.
         if (savedInstanceState == null && navRequest == null && com.droiddeck.launcher.lab.LabOverlay.promoted && com.droiddeck.launcher.agent.AgentTab.visible) navRequest = "agent"
@@ -2104,7 +2111,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus) triggerKeys.cancel()
+        if (!hasFocus) {
+            triggerKeys.cancel()
+            stopRightStickScroll()
+        }
         if (hasFocus) {
             com.droiddeck.launcher.ui.DualScreenPanel.yieldTo(taskId, false)
             applyLauncherFullscreen()
@@ -2201,15 +2211,96 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     private val triggerKeys = com.droiddeck.launcher.input.TriggerKeys { dispatchKeyEvent(it) }
+    private val rightStickLayouts = HashMap<Int, Boolean>()
+    private val rightStickScrollHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var rightStickScrollDeviceId = -1
+    private var rightStickScrollDeflection = 0f
+    private var rightStickScrollScheduled = false
+    private var rightStickNextDispatchAt = 0L
+    private val rightStickScrollTick = object : Runnable {
+        override fun run() {
+            val deviceId = rightStickScrollDeviceId
+            if (!hasWindowFocus() || (compatLaunch != null && !compatLaunch!!.loading.ended) ||
+                deviceId == -1 ||
+                android.view.InputDevice.getDevice(deviceId) == null ||
+                kotlin.math.abs(rightStickScrollDeflection) < 0.55f) {
+                stopRightStickScroll()
+                return
+            }
+            rightStickScrollScheduled = false
+            dispatchRightStickScroll(rightStickScrollDeflection, deviceId)
+            rightStickNextDispatchAt = android.os.SystemClock.uptimeMillis() + 130L
+            rightStickScrollHandler.postDelayed(this, 130L)
+            rightStickScrollScheduled = true
+        }
+    }
+
+    private fun stopRightStickScroll() {
+        rightStickScrollHandler.removeCallbacks(rightStickScrollTick)
+        rightStickScrollDeviceId = -1
+        rightStickScrollDeflection = 0f
+        rightStickScrollScheduled = false
+    }
+
+    private fun dispatchRightStickScroll(value: Float, deviceId: Int) {
+        val now = android.os.SystemClock.uptimeMillis()
+        val root = window.decorView
+        if (root.width <= 0 || root.height <= 0) return
+        val properties = android.view.MotionEvent.PointerProperties().apply {
+            id = 0
+            toolType = android.view.MotionEvent.TOOL_TYPE_MOUSE
+        }
+        val coordinates = android.view.MotionEvent.PointerCoords().apply {
+            x = root.width * 0.65f
+            y = root.height * 0.5f
+            setAxisValue(android.view.MotionEvent.AXIS_VSCROLL, -value * 3f)
+        }
+        val scroll = android.view.MotionEvent.obtain(
+            now, now, android.view.MotionEvent.ACTION_SCROLL, 1,
+            arrayOf(properties), arrayOf(coordinates), 0, 0, 1f, 1f,
+            deviceId, 0, android.view.InputDevice.SOURCE_MOUSE, 0,
+        )
+        try {
+            super.dispatchGenericMotionEvent(scroll)
+        } finally {
+            scroll.recycle()
+        }
+    }
+
+    private fun scrollPageWithRightStick(event: android.view.MotionEvent) {
+        if (event.actionMasked != android.view.MotionEvent.ACTION_MOVE ||
+            !com.droiddeck.launcher.input.PadBridge.isControllerMotionEvent(event)) return
+        val device = event.device ?: return
+        val rxRy = com.droiddeck.launcher.input.PadBridge.rightStickUsesRxRy(event, device, rightStickLayouts)
+            ?: return
+        val axis = if (rxRy) android.view.MotionEvent.AXIS_RY else android.view.MotionEvent.AXIS_RZ
+        val value = event.getAxisValue(axis)
+        if (kotlin.math.abs(value) < 0.55f) {
+            if (rightStickScrollDeviceId == event.deviceId) stopRightStickScroll()
+            return
+        }
+        rightStickScrollDeviceId = event.deviceId
+        rightStickScrollDeflection = value
+        if (!rightStickScrollScheduled) {
+            val delay = (rightStickNextDispatchAt - android.os.SystemClock.uptimeMillis()).coerceAtLeast(0L)
+            rightStickScrollHandler.postDelayed(rightStickScrollTick, delay)
+            rightStickScrollScheduled = true
+        }
+    }
 
     override fun dispatchGenericMotionEvent(event: android.view.MotionEvent): Boolean {
         if (compatLaunch != null && !compatLaunch!!.loading.ended &&
-            com.droiddeck.launcher.input.PadBridge.isControllerMotionEvent(event)) return true
+            com.droiddeck.launcher.input.PadBridge.isControllerMotionEvent(event)) {
+            stopRightStickScroll()
+            return true
+        }
         triggerKeys.onMotion(event)
+        scrollPageWithRightStick(event)
         return super.dispatchGenericMotionEvent(event)
     }
 
     override fun onPause() {
+        stopRightStickScroll()
         compatLaunchVisible = false
         if (android.os.Build.VERSION.SDK_INT >= 29) com.droiddeck.launcher.ui.DualScreenPanel.ownerPaused(taskId, true)
         super.onPause()
@@ -2308,6 +2399,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     private fun saveLauncherState(outState: Bundle) {
+        outState.putString(STATE_PROCESS, PROCESS)
         outState.putBoolean(STATE_HOME_CHOICE_OPEN, homeChoiceOpen)
         outState.putBoolean(STATE_GAME_SPACE_OFFERED, gameSpaceOffered)
         pendingSessionLogExport?.let { outState.putString(KEY_PENDING_SESSION_LOG_EXPORT, it.absolutePath) }
@@ -3096,6 +3188,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     return
                 }
                 val target = com.droiddeck.launcher.frontend.GameRemoval.steamFiles(g) ?: return
+                if (Library.fromSteamClient(g)) {
+                    com.droiddeck.launcher.stores.steam.SteamStore.uninstall(this, g.appId, target.manifest, fallback = { com.droiddeck.launcher.frontend.GameRemoval.delete(target) }) { refreshAddedGames(); refresh() }
+                    return
+                }
                 Thread({
                     com.droiddeck.launcher.frontend.GameRemoval.delete(target)
                     ui.post { refreshAddedGames(); refresh() }
@@ -3471,6 +3567,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             android.widget.Toast.makeText(this, R.string.storage_cleanup_busy, android.widget.Toast.LENGTH_SHORT).show()
             return false
         }
+        if (!SessionState.running && com.droiddeck.launcher.stores.steam.SteamStore.blocksSession(intent)) {
+            android.widget.Toast.makeText(this, R.string.steam_store_session_wait, android.widget.Toast.LENGTH_SHORT).show()
+            return false
+        }
         refreshPhantomStatus()
         if (steamSession && PhantomProcessLimit.blocksSteam(phantomProcessStatus)) {
             if (queueIfBlocked) queuedLaunch.queue(intent, System.currentTimeMillis())
@@ -3533,9 +3633,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         retryMs = GATE_LAUNCH_RETRY_MS,
     )
 
-    /** The conditions under which a Steam start waits instead of being refused: setup, a runtime or desktop install, or a storage cleanup. */
+    /** The conditions under which a Steam start waits instead of being refused: setup, a runtime or desktop install, a storage cleanup, or a Steam store download. */
     private fun steamStartBusy(): Boolean = busy || LinuxRuntimeInstaller.isBusy() || com.droiddeck.launcher.session.Onboarding.settling() ||
-        (SessionState.installing != null && !SessionState.running) || com.droiddeck.launcher.storage.StorageState.cleaning
+        (SessionState.installing != null && !SessionState.running) || com.droiddeck.launcher.storage.StorageState.cleaning ||
+        (!SessionState.running && com.droiddeck.launcher.stores.steam.SteamStore.downloading())
 
     private fun refreshPhantomStatus() {
         phantomProcessStatus = PhantomProcessLimit.read(this)
@@ -3671,6 +3772,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     companion object {
+        private val PROCESS = java.util.UUID.randomUUID().toString()
+        private const val STATE_PROCESS = "process"
         private const val REQUEST_NOTIFICATIONS = 7103
         private const val EXTRA_RESTARTED = "com.droiddeck.launcher.extra.RESTARTED"
         private const val STATE_HOME_CHOICE_OPEN = "home_choice_open"
