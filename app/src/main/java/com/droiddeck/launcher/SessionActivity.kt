@@ -6716,7 +6716,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         updateOnScreenPad()
         updatePointerCapture()
         if (bottomOutputActive) bottomRecoveries = 0
-        if (CompositorHost.isStarted) WaylandCompositor.nativeSetCursorComposite(glassesOutputActive || bottomOutputActive)
+        if (CompositorHost.isStarted) {
+            WaylandCompositor.nativeSetCursorComposite(glassesOutputActive || bottomOutputActive)
+            WaylandCompositor.nativeSetLowLatencyPresent(bottomOutputActive && bottomGame?.display?.let { !com.droiddeck.launcher.input.DualScreen.builtIn(it) } == true)
+        }
         surfaceView.visibility = if (glassesOutputActive || bottomOutputActive) View.INVISIBLE else View.VISIBLE
         Log.i(TAG, "compositor output attached: " +
             if (glassesOutputActive) "glasses display ${glassesScreen?.display?.displayId}"
@@ -6778,7 +6781,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         if (shown != null) {
             closeSecondScreen(reset = false)
-            val screen = com.droiddeck.launcher.ui.BottomGameScreen(this, shown, this, ::onBottomGameTouch, ::onBottomGameHover)
+            val screen = com.droiddeck.launcher.ui.BottomGameScreen(this, shown, this, ::onBottomGameTouch, ::onBottomGameHover,
+                sessionHeight = if (SessionState.followScreen || resolutionChoice() == com.droiddeck.launcher.session.SessionDisplay.MATCH_SCREEN) 0
+                    else outputSize().second)
             bottomGame = screen
             surfaceW = 0
             surfaceH = 0
