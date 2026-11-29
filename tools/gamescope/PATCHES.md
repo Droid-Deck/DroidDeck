@@ -416,3 +416,61 @@ changed focus. In a nested session with no other window the SDL window stayed hi
 on screen. Focus is now chosen again whenever a window's opacity crosses zero in either direction; a change between
 two visible opacities leaves focus alone. `tools/tests/test_gamescope_focus_opacity.py` compiles the rule from this
 patch and checks the property handler applies it.
+
+## 0141 wlserver: the nested mouse moves the pointer while touch is Disabled
+
+The nested Wayland pointer reaches wlserver as touch 0 (`bAlwaysWarpCursor`, see 0111), and in the Disabled touch click
+mode `wlserver_touchmotion` returned before anything moved. Buttons take `wlserver_mousebutton`, so they still arrived,
+at a pointer that never left the top-left corner. Steam picks Disabled for some games (Don't Starve Together): the drawn
+cursor followed the mouse while every click landed at (0,0). In Disabled the nested pointer now warps the X pointer as
+in the other modes; real fingers are still ignored. `tools/tests/test_gamescope_disabled_touch_mouse.py` compiles the
+branch from this patch.
+
+## 0142 Steam is entered at the corner it is reset to
+
+When Steam's window takes focus with `bResetToCorner`, gamescope parks the pointer in its bottom-right corner so
+nothing in Big Picture is hovered and the controller owns the UI. Upstream fe7f21c (3.16.24) moved
+`wlserver_mousefocus` ahead of that reset, so the window is first entered under the current pointer, then warped to
+its centre (`wlserver_mousewarp`, synthetic), then moved to the corner. SteamOS's 3.16.23 still resets before focus,
+so its motions reach no window and the X pointer stays at (0,0). On upstream 3.16.29 they reach Steam: on a Steam Deck
+the pointer is at (1279,799) right after focus. The Deck shows no hover because Big Picture's page exists about 1 s
+before the reset. On a Retroid Pocket Duo the page is created at the same moment, Chromium keeps the centre position
+as its hover, and the second library tile stayed highlighted on every start (4 of 4).
+
+Steam is now entered at the corner. The centre is still stored in `mouse_surface_cursorx/y`, so the gamepad cursor
+starts there as before, but no motion is sent for it. The fake pointer position stays in the corner. Only the
+`bResetToCorner` path changes. Other windows are entered under the pointer as upstream does.
+
+With the patch, the Duo starts with only the bottom bar under the parked pointer hovered and controller focus on the
+first tile (4 of 4 starts), and returns from a game the same way (3 of 3). Making 0100 ignore the X server's initial
+pointer instead was tried and rejected: the centre motion still arrived, and the header or search bar ended up hovered.
+
+## 0143 wlserver: only the first finger drives the emulated mouse
+
+In the Hover, Left, Right, Middle and Trackpad touch click modes every finger warped the X pointer and any finger lifting
+released the click. With a second finger down the pointer jumped between both fingers on every frame while the button
+stayed held, so a dragged item followed whichever finger moved last, and lifting the second finger dropped it under the
+first. The first finger of a gesture now owns the emulated mouse: only it moves the pointer and only its lift releases the
+click. Fingers that land while it is down are ignored, and so are the others once it lifts, until every finger is up.
+Touches the click modes never claimed (Passthrough, Disabled, no focused surface) still release a held click when they
+lift, and the nested pointer (`bAlwaysWarpCursor`) moves the pointer as before. `tools/tests/test_gamescope_touch_click_owner.py`
+compiles the rule from this patch.
+
+## 0144 steamcompmgr: motion into the screen edge does not decide the pointer hold
+
+0133 compares the motion gamescope sends with how the X pointer moves. At the edge of the X screen the pointer cannot move
+further, so a drawn-cursor game whose pointer sat at an edge while touch or mouse motion pushed outward counted as
+holding the pointer: the hold stayed on, every such frame restarted the 30 frames needed to release it, and touch drags
+kept turning into relative motion with no button held. The sent motion is now clamped to what the pointer can reach
+inside the X screen before it is compared, so motion into an edge counts as no motion. A recentring game is detected as
+before, since its pointer stays away from the edges. `tools/tests/test_gamescope_pointer_hold_edge.py` compiles the rule
+from this patch with the 0133 rule.
+
+## 0145 steamcompmgr: touch-down warps do not decide the pointer hold
+
+In click mode every touch-down warps the X pointer to the finger. 0133 read that jump as the pointer not following the
+sent motion, so each new stroke on a drawn-cursor game restarted the 30 following frames needed to release the hold.
+Short strokes never released it, and taps kept landing at the relative pointer instead of under the finger. wlserver now
+counts its touch-down warps, and a frame that contains one is left out of the hold decision. Touch drags, mouse motion
+and mouse warps still count, so a drag on a game that follows the pointer releases the hold and a recentring game is
+still held. `tools/tests/test_gamescope_pointer_hold_touch_down.py` compiles the rule with the 0133 rule.

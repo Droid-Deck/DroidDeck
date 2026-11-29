@@ -237,6 +237,7 @@ struct surface {
     int drawn;
     int64_t next_release_ns;
     int releases_pending;
+    int release_pace_open;
 
     enum surface_role role;
     struct wl_resource *idle_buffer;
@@ -288,6 +289,7 @@ static int g_scene_queues;
 static int g_tick_held;
 static int64_t g_hold_missed_ns;
 #define HOLD_RETRY_NS 1000000000LL
+#define RELEASE_PACE_DEPTH 8
 #define PACE_BUFFERS 32
 static struct {
     unsigned ticks, ticks_late_2ms, renders, commit_renders, null_attaches, reattaches, presented, replaced, undrawn, distinct;
@@ -548,13 +550,25 @@ static int on_release_timer(int fd, uint32_t mask, void *data) {
     return 0;
 }
 
+static void describe(const struct surface *s, char *out, size_t size);
+
 static void release_buffer(struct surface *s, struct wl_resource *buffer, int64_t since_ns, struct surface *holder) {
     /* No allocation or immediate-release fallback is allowed for a quarantined
      * DMA-BUF. Existing queued releases stay held; their timer is disarmed. */
     if (buffer_release_blocked(buffer)) return;
     const int limit = g_fps_limit;
     const int64_t interval = limit > 0 ? 1000000000LL / limit : g_refresh_ns;
-    const int paced = !g_release_unpaced && interval > 0 && g_release_timer_fd >= 0;
+    int paced = !g_release_unpaced && interval > 0 && g_release_timer_fd >= 0;
+    if (paced && s->releases_pending >= RELEASE_PACE_DEPTH) {
+        paced = 0;
+        if (!s->release_pace_open) {
+            char name[160];
+            describe(s, name, sizeof(name));
+            droiddeck_log("pace", "%s keeps drawing into new buffers instead of waiting for releases: "
+                       "its releases beyond %d are no longer held for the frame limit", name, RELEASE_PACE_DEPTH);
+            s->release_pace_open = 1;
+        }
+    }
     if (!paced && !holder) { send_buffer_release(buffer); perf_note_release(since_ns); return; }
     int64_t now = now_ns();
     int64_t at = now;
@@ -620,7 +634,8 @@ static void cursor_publish_shown(void) {
 
 static void cursor_publish_hidden(void) {
     pthread_mutex_lock(&g_cursor_lock);
-    if (!g_cursor_hidden) { g_cursor_hidden = 1; g_cursor_serial++; }
+    // A client that hides the cursor before ever showing one (gamescope drawing its own) must still be reported.
+    if (!g_cursor_hidden || g_cursor_serial == 0) { g_cursor_hidden = 1; g_cursor_serial++; }
     pthread_mutex_unlock(&g_cursor_lock);
 }
 
@@ -681,6 +696,8 @@ static struct surface *g_key_target;
 static struct surface *g_ime_click;
 static int g_input_pipe[2] = {-1, -1};
 struct input_msg { int type; int p1; int p2; int p3; int p4; };
+static atomic_int g_zoom_request_percent = 100;
+static atomic_int g_zoom_request_pending = 0;
 
 struct surface;
 static void constraints_surface_gone(struct surface *s);
@@ -1183,6 +1200,14 @@ static uint32_t nominal_refresh_ns(void) {
     return (uint32_t)(1000000000000LL / (int64_t)mhz);
 }
 
+static uint32_t feedback_refresh_ns(void) {
+    const int limit = g_fps_limit;
+    const uint32_t panel = nominal_refresh_ns();
+    if (limit <= 0 || g_release_unpaced) return panel;
+    const uint32_t paced = (uint32_t)(1000000000LL / limit);
+    return paced > panel ? paced : panel;
+}
+
 static int64_t presented_ns(int64_t render_ns) {
     int64_t tick = g_tick_vsync_ns;
     int64_t refresh = (int64_t)nominal_refresh_ns();
@@ -1201,7 +1226,7 @@ static void feedback_present_all(struct wl_list *list, int64_t t) {
     uint32_t nsec = (uint32_t)(t % 1000000000LL);
     wl_resource_for_each_safe(fb, tmp, list) {
         wp_presentation_feedback_send_presented(fb, (uint32_t)(sec >> 32), (uint32_t)sec, nsec,
-                                                nominal_refresh_ns(), 0, 0,
+                                                feedback_refresh_ns(), 0, 0,
                                                 WP_PRESENTATION_FEEDBACK_KIND_VSYNC);
         wl_resource_destroy(fb);
         g_pace.presented++;
@@ -3521,6 +3546,15 @@ static void pointer_input(double x, double y, int relative, uint32_t button, int
         if (k) confine_clamp(k, &x, &y);
         g_ptr_x = x; g_ptr_y = y;
         g_ptr_known = 1;
+        if (relative && !button && (dx != 0.0 || dy != 0.0)) {
+            int ow, oh;
+            double ox, oy;
+            vkp_output_size(&ow, &oh);
+            if (ow > 0 && oh > 0 &&
+                    vkp_scene_to_output(g_ptr_x, g_ptr_y, &ox, &oy) &&
+                    vkp_zoom_pan_cursor(ox, oy))
+                schedule_render();
+        }
         if (atomic_load(&g_cursor_composite)) schedule_render();
         if (k) {
             target = k->surface;
@@ -3589,15 +3623,38 @@ static void pointer_button(uint32_t button, int pressed) {
 }
 
 static void deliver_pointer(const struct input_msg *m) {
+    static int last_x, last_y, last_valid;
     int w, h, ow, oh;
     double x, y;
+    int moved = last_valid && (m->p2 != last_x || m->p3 != last_y);
+    last_x = m->p2;
+    last_y = m->p3;
+    last_valid = 1;
     scene_size(&w, &h);
     vkp_output_size(&ow, &oh);
-    if (ow <= 0 || oh <= 0 ||
-        !vkp_output_to_scene((double)m->p2 * ow / INPUT_SPACE_W, (double)m->p3 * oh / INPUT_SPACE_H, &x, &y)) {
+
+    if (ow <= 0 || oh <= 0) {
         x = (double)m->p2 * w / INPUT_SPACE_W;
         y = (double)m->p3 * h / INPUT_SPACE_H;
+    } else {
+        double ox = (double)m->p2 * ow / INPUT_SPACE_W;
+        double oy = (double)m->p3 * oh / INPUT_SPACE_H;
+        if (m->p1 == 1 && !pointer_locked_for_cursor() &&
+                (moved || ox <= 0.0 || oy <= 0.0 || ox >= ow || oy >= oh) &&
+                vkp_zoom_pan_cursor(ox, oy))
+            schedule_render();
+        if (!vkp_output_to_scene(ox, oy, &x, &y)) {
+            schedule_render();
+            if (g_ptr_known) {
+                x = g_ptr_x;
+                y = g_ptr_y;
+            } else {
+                x = (double)m->p2 * w / INPUT_SPACE_W;
+                y = (double)m->p3 * h / INPUT_SPACE_H;
+            }
+        }
     }
+
     if (x < 0) x = 0;
     if (y < 0) y = 0;
     if (x > w - 1) x = w - 1;
@@ -3609,6 +3666,7 @@ static void input_output_to_scene(double px, double py, double *x, double *y) {
     int w, h, ow, oh;
     scene_size(&w, &h);
     vkp_output_size(&ow, &oh);
+
     if (ow <= 0 || oh <= 0 ||
         !vkp_output_to_scene(px * ow / INPUT_SPACE_W, py * oh / INPUT_SPACE_H, x, y)) {
         *x = px * w / INPUT_SPACE_W;
@@ -3832,12 +3890,63 @@ static void touch_up(int id, double x, double y) {
 }
 
 static void deliver_touch(const struct input_msg *m) {
+    static int last_x[MAX_TOUCH_POINTS], last_y[MAX_TOUCH_POINTS];
+    static int pan_start_x[MAX_TOUCH_POINTS], pan_start_y[MAX_TOUCH_POINTS];
+    static unsigned char last_valid[MAX_TOUCH_POINTS];
+    static unsigned char pan_started[MAX_TOUCH_POINTS];
     double x, y;
+    int id = m->p2;
+    int valid_id = id >= 0 && id < MAX_TOUCH_POINTS;
+
+    if (valid_id && m->p1 == 0) {
+        pan_start_x[id] = m->p3;
+        pan_start_y[id] = m->p4;
+        pan_started[id] = 0;
+    }
+    if (valid_id && g_touch_points[id].surface &&
+            m->p1 == 1 && last_valid[id] && !pan_started[id]) {
+        int dx = m->p3 - pan_start_x[id];
+        int dy = m->p4 - pan_start_y[id];
+        if (dx * dx + dy * dy >= 400)
+            pan_started[id] = 1;
+    }
+    if (valid_id && g_touch_points[id].surface &&
+            m->p1 == 1 && pan_started[id] && last_valid[id] &&
+            (m->p3 != last_x[id] || m->p4 != last_y[id])) {
+        int ow, oh;
+        vkp_output_size(&ow, &oh);
+        if (ow > 0 && oh > 0 &&
+                vkp_zoom_pan_cursor((double)m->p3 * ow / INPUT_SPACE_W,
+                                    (double)m->p4 * oh / INPUT_SPACE_H))
+            schedule_render();
+    }
+
     input_output_to_scene(m->p3, m->p4, &x, &y);
-    if (m->p1 == 0) touch_down(m->p2, x, y);
-    else if (m->p1 == 1) touch_motion(m->p2, x, y);
-    else if (m->p1 == 2) touch_up(m->p2, x, y);
-    else if (m->p1 == 3) touch_cancel_all();
+    if (m->p1 == 0) {
+        if (valid_id) {
+            last_x[id] = m->p3;
+            last_y[id] = m->p4;
+            last_valid[id] = 1;
+        }
+        touch_down(id, x, y);
+    } else if (m->p1 == 1) {
+        if (valid_id) {
+            last_x[id] = m->p3;
+            last_y[id] = m->p4;
+            last_valid[id] = 1;
+        }
+        touch_motion(id, x, y);
+    } else if (m->p1 == 2) {
+        touch_up(id, x, y);
+        if (valid_id) {
+            last_valid[id] = 0;
+            pan_started[id] = 0;
+        }
+    } else if (m->p1 == 3) {
+        touch_cancel_all();
+        memset(last_valid, 0, sizeof(last_valid));
+        memset(pan_started, 0, sizeof(pan_started));
+    }
     publish_query_state();
 }
 
@@ -4044,11 +4153,19 @@ static int on_input_readable(int fd, uint32_t mask, void *data) {
         case 11: axis_event(m.p1, m.p2, 0); break;
         case 12: axis_event(m.p1, m.p2, 1); break;
         case 13: deliver_pen(&m); break;
+        case 14:
+            atomic_store(&g_zoom_request_pending, 1);
+            break;
         case 20: stream_take(); break;
         case 21: if (!m.p1) stream_forget_all(); schedule_render(); break;
         case 22: schedule_render(); break;
         default: deliver_pointer(&m); break;
         }
+    }
+    if (atomic_exchange(&g_zoom_request_pending, 0)) {
+        int zoom_percent = atomic_load(&g_zoom_request_percent);
+        vk_present_set_zoom((float)zoom_percent / 100.0f);
+        schedule_render();
     }
     if (atomic_exchange(&g_output_refresh_pending, 0) &&
             atomic_load(&g_output_refresh_mhz) != g_output_announced_refresh_mhz) {
@@ -4070,6 +4187,23 @@ void droiddeck_wayland_set_scale_mode(int mode, int alignment) {
     }
     struct input_msg m = { 9, mode, alignment, 0, 0 };
     ssize_t n = write(g_input_pipe[1], &m, sizeof(m));
+    (void)n;
+}
+
+void droiddeck_wayland_set_zoom(int zoom_percent) {
+    if (zoom_percent < 100) zoom_percent = 100;
+    if (zoom_percent > 300) zoom_percent = 300;
+    if (g_input_pipe[1] < 0) {
+        vk_present_set_zoom((float)zoom_percent / 100.0f);
+        return;
+    }
+    atomic_store(&g_zoom_request_percent, zoom_percent);
+    atomic_store(&g_zoom_request_pending, 1);
+    struct input_msg m = { 14, zoom_percent, 0, 0, 0 };
+    ssize_t n;
+    do {
+        n = write(g_input_pipe[1], &m, sizeof(m));
+    } while (n < 0 && errno == EINTR);
     (void)n;
 }
 

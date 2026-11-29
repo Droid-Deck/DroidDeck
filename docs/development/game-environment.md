@@ -134,6 +134,11 @@ spaces, quotes, or shell characters stay literal. Existing arguments and
 settings on the next launch. It does not change Steam probes or native Linux
 programs, whose ordinary output remains in the session log.
 
+Proton's log is held to its first 64 MiB, whichever setting turned it on: a
+watcher checks `steam-<appid>.log` and `steam-proton.log` every second while the game runs and
+cuts them back, and later output continues after the cut. A game stuck in an exception loop
+otherwise writes gigabytes per run.
+
 After reproducing once, stop the session and use **Latest session logs > Share
 logs**. The archive includes the generated Wine/Proton and graphics logs. Debug
 logging can reduce performance and consume storage; disable it after collecting
@@ -211,6 +216,12 @@ is `DOOMx64.exe` for a GOG install). It asks for exactly two images and stops wi
 more, so its fix removes both variables, also from its launch options, and sets
 `vk_x11_strict_image_count=true`, the option Mesa's driconf gives the game. A
 per-game value in the environment editor still wins.
+
+Dragon Quest Monsters 4 does not draw slime bodies at its default monster mesh
+detail, leaving only their tips. Before each launch, DroidDeck sets
+`r.SkeletalMeshLODBias=-4` and `r.SkeletalMeshLODRadiusScale=0.25` under
+`[SystemSettings]` in the game's `Engine.ini`. It does this every time because the
+game ignores `-ini:` overrides and deletes a writable `Engine.ini` after reading it.
 
 ## Defaults and available suggestions
 
