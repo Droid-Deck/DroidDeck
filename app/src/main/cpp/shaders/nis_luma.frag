@@ -11,8 +11,10 @@
 //  Luma weights = nis.frag getY() (NVIDIA NIS, SDR: BT.709).
 // =============================================================================
 
+// DD_HALF: colour and luma in mediump; the texel address from gl_FragCoord stays highp
+// (no default mediump: a 16-bit gl_FragCoord rounds pixel centres past x = 1024, e.g.
+// 1279.5 -> 1280, and texelFetch then reads the wrong or an outside texel).
 #ifdef DD_HALF
-precision mediump float;
 #define BL_MP mediump
 #else
 #define BL_MP
@@ -25,9 +27,10 @@ layout(push_constant) uniform PC {
 } pc;
 
 layout(location = 0) in  highp vec2 fragTexCoord;
-layout(location = 0) out vec4 outColor;
+layout(location = 0) out BL_MP vec4 outColor;
 
 void main() {
-    vec3 c = texelFetch(InputTexture, ivec2(gl_FragCoord.xy), 0).rgb;
+    highp ivec2 p = ivec2(gl_FragCoord.xy);
+    BL_MP vec3 c = texelFetch(InputTexture, p, 0).rgb;
     outColor = vec4(c, 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b);
 }

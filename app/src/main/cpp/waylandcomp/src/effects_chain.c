@@ -454,6 +454,13 @@ fail:
     return -1;
 }
 
+/* nis_luma keeps luma in the target's alpha: only formats with at least 8 alpha bits (not the
+ * 2-bit alpha of the 10-bit HDR composition format) can hold it. */
+static int fx_alpha_holds_luma(VkFormat f) {
+    return f == VK_FORMAT_R8G8B8A8_UNORM || f == VK_FORMAT_B8G8R8A8_UNORM ||
+           f == VK_FORMAT_R16G16B16A16_SFLOAT || f == VK_FORMAT_R16G16B16A16_UNORM;
+}
+
 /* The half-precision upscaler set unless debug.droiddeck.upscale.shaders is "old" (the fp32
  * shaders, for A/B comparisons). */
 static int upscale_half_set(void) {
@@ -560,17 +567,31 @@ static int objects_ensure(void) {
 #define MKL(slot, code, name, layout) do { g_pipe[slot] = post_pipeline_for_renderpass(vert, code, sizeof(code), g_rp, name, layout); if (!g_pipe[slot]) { g_vk.DestroyShaderModule(g_dev, vert, NULL); goto fail; } } while (0)
 #define MK(slot, code, name) MKL(slot, code, name, g_pl)
     const int half = upscale_half_set();
-    g_nis_fast = half && coef_create() == 0;
-    if (half && !g_nis_fast) droiddeck_log("effects", "NIS coefficient buffer unavailable; NIS uses nis.frag");
+    g_nis_fast = 0;
+    if (half && !fx_alpha_holds_luma(g_fx_fmt))
+        droiddeck_log("effects", "NIS uses nis.frag: the chain format has no 8-bit alpha for the luma prepass");
+    else if (half && coef_create() != 0)
+        droiddeck_log("effects", "NIS coefficient buffer unavailable; NIS uses nis.frag");
+    else if (half)
+        g_nis_fast = 1;
     if (half) {
         MK(P_SGSR, sgsr_half_code, "sgsr_half");
         MK(P_SGSR_HQ, sgsr_quality_half_code, "sgsr_quality_half");
         if (g_nis_fast) {
-            MKL(P_NIS, nis3_half_code, "nis3_half", g_pl_nis);
-            MK(P_NIS_LUMA, nis_luma_half_code, "nis_luma_half");
-        } else {
-            MK(P_NIS, nis_code, "nis");
+            /* optional: a driver that rejects either fast NIS pipeline gets nis.frag, not a dead chain */
+            g_pipe[P_NIS] = post_pipeline_for_renderpass(vert, nis3_half_code, sizeof(nis3_half_code), g_rp, "nis3_half", g_pl_nis);
+            g_pipe[P_NIS_LUMA] = g_pipe[P_NIS]
+                ? post_pipeline_for_renderpass(vert, nis_luma_half_code, sizeof(nis_luma_half_code), g_rp, "nis_luma_half", g_pl)
+                : VK_NULL_HANDLE;
+            if (!g_pipe[P_NIS] || !g_pipe[P_NIS_LUMA]) {
+                if (g_pipe[P_NIS]) g_vk.DestroyPipeline(g_dev, g_pipe[P_NIS], NULL);
+                g_pipe[P_NIS] = VK_NULL_HANDLE;
+                coef_destroy();
+                g_nis_fast = 0;
+                droiddeck_log("effects", "fast NIS pipelines failed to build; NIS uses nis.frag");
+            }
         }
+        if (!g_nis_fast) MK(P_NIS, nis_code, "nis");
         MK(P_EASU, fsr_easu_half_code, "fsr_easu_half");
         MK(P_RCAS, fsr_rcas_half_code, "fsr_rcas_half");
         MK(P_CAS, cas_ffx_half_code, "cas_ffx_half");
@@ -705,8 +726,7 @@ VkImage vkp_effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int sce
     if ((spatial || nfx) && objects_ensure() == 0 && scene_ensure(scene, scene_w, scene_h) == 0 &&
         target_ensure(&g_t[0], cw, ch, FX_TARGET_USAGE, "chain") == 0 && (chain_passes < 2 || target_ensure(&g_t[1], cw, ch, FX_TARGET_USAGE, "chain") == 0) &&
         (!(spatial == 4 || spatial == 5) || s->sharp_pct == 0 ||
-         target_ensure(&g_mid, cw, ch, FX_SCRATCH_USAGE, "EASU") == 0) &&
-        (!(spatial == 7 && g_nis_fast) || target_ensure(&g_nissrc, scene_w, scene_h, FX_SCRATCH_USAGE, "NIS luma") == 0)) {
+         target_ensure(&g_mid, cw, ch, FX_SCRATCH_USAGE, "EASU") == 0)) {
         if (s->aa_mode == 2 &&
             (target_ensure_format(&g_smaa_edges, cw, ch, FX_SCRATCH_USAGE,
                                   "SMAA edges", FX_FORMAT, g_smaa_rp) != 0 ||
@@ -739,7 +759,17 @@ VkImage vkp_effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int sce
                 pc.vp[2] = (float)scene_w;        pc.vp[3] = (float)scene_h;
                 pc.edge = spatial == 7 ? sharp01 : 0.5f + sharp01 * 4.0f;
                 VkDescriptorSet src = g_scene.ds;
-                if (spatial == 7 && g_nis_fast) {
+                int nis_pipe = P_NIS;
+                if (spatial == 7 && g_nis_fast &&
+                    target_ensure(&g_nissrc, scene_w, scene_h, FX_SCRATCH_USAGE, "NIS luma") != 0) {
+                    /* nis3 needs the prepass image; without it this frame takes SGSR from the scene
+                     * instead of dropping every effect */
+                    static int warned;
+                    if (!__atomic_exchange_n(&warned, 1, __ATOMIC_RELAXED))
+                        droiddeck_log("error", "effects: NIS luma target allocation failed; SGSR instead");
+                    nis_pipe = P_SGSR;
+                    pc.edge = 0.5f + sharp01 * 4.0f;
+                } else if (spatial == 7 && g_nis_fast) {
                     /* NIS prepass: scene -> g_nissrc 1:1 (rgb + luma in alpha); only ndc is read. */
                     struct pc_res pl = {0};
                     SET_NDC(pl);
@@ -752,7 +782,7 @@ VkImage vkp_effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int sce
                     g_vk.CmdSetScissor(cmd, 0, 1, &chain_sc);
                     src = g_nissrc.ds;
                 }
-                pass(cmd, g_pipe[spatial == 3 ? P_SGSR : spatial == 8 ? P_SGSR_HQ : P_NIS], dst, src, &pc, sizeof(pc));
+                pass(cmd, g_pipe[spatial == 3 ? P_SGSR : spatial == 8 ? P_SGSR_HQ : nis_pipe], dst, src, &pc, sizeof(pc));
             } else if (spatial == 6) {
                 struct pc_rcas pc = {0};
                 SET_NDC(pc);
