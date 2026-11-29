@@ -527,8 +527,9 @@ fun FileManagerScreen(
     LaunchedEffect(currentDir, storageTick) {
         if (!AllFilesAccess.missing()) {
             if (accessWasMissing) { accessWasMissing = false; loadDirectory(currentDir, resetScroll = false, record = false) }
-        } else if (!accessDeclined && accessDrive == null && AllFilesAccess.covers(currentDir.path)) {
-            accessDrive = drives.firstOrNull { currentDir.path.startsWith(it.dir.path) }?.label ?: context.getString(R.string.fm_drive_internal)
+        } else {
+            accessWasMissing = true
+            if (!accessDeclined && accessDrive == null && AllFilesAccess.covers(currentDir.path)) accessDrive = drives.firstOrNull { currentDir.path.startsWith(it.dir.path) }?.label ?: context.getString(R.string.fm_drive_internal)
         }
     }
     val linuxRoot = remember(storageTick) {
