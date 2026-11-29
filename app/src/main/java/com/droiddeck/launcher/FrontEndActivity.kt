@@ -2213,7 +2213,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private val triggerKeys = com.droiddeck.launcher.input.TriggerKeys { dispatchKeyEvent(it) }
     private val rightStickLayouts = HashMap<Int, Boolean>()
     private val rightStickScrollHandler = android.os.Handler(android.os.Looper.getMainLooper())
-    private var rightStickScrollDeviceId = android.view.InputDevice.INVALID_DEVICE_ID
+    private var rightStickScrollDeviceId = -1
     private var rightStickScrollDeflection = 0f
     private var rightStickScrollScheduled = false
     private var rightStickNextDispatchAt = 0L
@@ -2221,7 +2221,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         override fun run() {
             val deviceId = rightStickScrollDeviceId
             if (!hasWindowFocus() || (compatLaunch != null && !compatLaunch!!.loading.ended) ||
-                deviceId == android.view.InputDevice.INVALID_DEVICE_ID ||
+                deviceId == -1 ||
                 android.view.InputDevice.getDevice(deviceId) == null ||
                 kotlin.math.abs(rightStickScrollDeflection) < 0.55f) {
                 stopRightStickScroll()
@@ -2237,7 +2237,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     private fun stopRightStickScroll() {
         rightStickScrollHandler.removeCallbacks(rightStickScrollTick)
-        rightStickScrollDeviceId = android.view.InputDevice.INVALID_DEVICE_ID
+        rightStickScrollDeviceId = -1
         rightStickScrollDeflection = 0f
         rightStickScrollScheduled = false
     }
