@@ -3,7 +3,6 @@ package com.droiddeck.launcher.ui
 import android.app.Activity
 import android.app.Presentation
 import android.graphics.Color
-import android.os.Build
 import android.os.Bundle
 import android.view.Display
 import android.view.KeyEvent
@@ -21,7 +20,7 @@ class BottomGameScreen(
     private val callback: SurfaceHolder.Callback,
     private val onTouch: (MotionEvent) -> Boolean,
     private val onHover: (MotionEvent) -> Boolean,
-    private val sessionHeight: Int,
+    private val modeId: Int,
 ) : Presentation(activity, display) {
     val surfaceView = SurfaceView(getContext())
     val holder: SurfaceHolder get() = surfaceView.holder
@@ -46,16 +45,13 @@ class BottomGameScreen(
             or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
             or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
             or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
-        if (!com.droiddeck.launcher.input.DualScreen.builtIn(display)) {
-            val best = MonitorMode.preferred(display)
-            window?.attributes = window?.attributes?.apply { preferredDisplayModeId = best.modeId }
-            if (Build.VERSION.SDK_INT >= 30) window?.setPreferMinimalPostProcessing(true)
-            MonitorMode.bufferSize(best, sessionHeight)?.let { (w, h) -> surfaceView.holder.setFixedSize(w, h) }
-            android.util.Log.i("BottomGameScreen", "monitor ${display.name}: ${MonitorMode.label(display.mode)} -> ${MonitorMode.label(best)}, " +
-                "modes ${display.supportedModes.joinToString { MonitorMode.label(it) }}")
-        }
+        requestMode(modeId)
         surfaceView.setOnTouchListener { _, event -> onTouch(event) }
         surfaceView.holder.addCallback(callback)
+    }
+
+    fun requestMode(id: Int) {
+        window?.attributes = window?.attributes?.apply { preferredDisplayModeId = id }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean =
@@ -77,31 +73,12 @@ object GameScreenSwap {
 }
 
 object MonitorMode {
-    private const val SMOOTH_HZ = 60f
-    private const val MAX_BUFFER_HEIGHT = 1440
-
-    // Monitors often default to 4K@30, or to 60 Hz below their fastest rate: keep the current resolution at its
-    // fastest rate, and change resolution only when it cannot reach 60 Hz.
-    fun preferred(display: Display): Display.Mode {
-        val current = display.mode
-        val fastest = display.supportedModes.maxOfOrNull { it.refreshRate } ?: return current
-        val smooth = display.supportedModes.filter { it.refreshRate >= minOf(fastest, SMOOTH_HZ) - 1f }
-        return smooth.filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }
-            .maxByOrNull { it.refreshRate }
-            ?: smooth.maxWithOrNull(
-                compareBy<Display.Mode> { it.physicalWidth.toLong() * it.physicalHeight }.thenBy { Math.round(it.refreshRate) }
-            ) ?: current
-    }
-
-    // Compositing above 1440 lines costs more GPU than the system scaler; a taller explicit session keeps its size.
-    fun bufferSize(mode: Display.Mode, sessionHeight: Int): Pair<Int, Int>? {
-        val w = mode.physicalWidth
-        val h = mode.physicalHeight
-        if (w <= 0 || h <= MAX_BUFFER_HEIGHT) return null
-        val height = maxOf(sessionHeight, MAX_BUFFER_HEIGHT).coerceAtMost(h)
-        return if (height == h) null else (w.toLong() * height / h).toInt() to height
-    }
+    fun modes(display: Display): List<Display.Mode> = display.supportedModes.sortedWith(
+        compareByDescending<Display.Mode> { it.physicalWidth.toLong() * it.physicalHeight }.thenByDescending { it.refreshRate }
+    )
 
     fun label(m: Display.Mode): String =
-        "${m.physicalWidth}x${m.physicalHeight}@${"%.2f".format(java.util.Locale.ROOT, m.refreshRate)}"
+        "${m.physicalWidth} × ${m.physicalHeight} @ ${"%.2f".format(java.util.Locale.ROOT, m.refreshRate).trimEnd('0').trimEnd('.')} Hz"
+
+    fun id(display: Display, label: String?): Int = display.supportedModes.firstOrNull { label(it) == label }?.modeId ?: 0
 }

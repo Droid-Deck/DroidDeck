@@ -23,7 +23,6 @@
 #include <time.h>
 #include <pthread.h>
 #include <stdarg.h>
-#include <stdatomic.h>
 #include <android/log.h>
 #include <android/hardware_buffer.h>
 
@@ -167,8 +166,6 @@ static VkSemaphore *g_rnds;
 static uint32_t g_rnd_count;
 static VkFence g_fence;
 static int g_swap_extra;
-static atomic_int g_low_latency_want;
-static int g_low_latency;
 #define SCENE_FMT VK_FORMAT_R8G8B8A8_UNORM
 static VkPhysicalDeviceMemoryProperties g_memprops;
 
@@ -1120,9 +1117,9 @@ static void release_lost_device(void) {
 
     for (int i = 0; i < MAX_PRESENTS; i++) {
         if (g_acqs[i]) g_vk.DestroySemaphore(g_dev, g_acqs[i], NULL);
-        g_acqs[i] = VK_NULL_HANDLE;
+        if (g_rnds[i]) g_vk.DestroySemaphore(g_dev, g_rnds[i], NULL);
+        g_acqs[i] = g_rnds[i] = VK_NULL_HANDLE;
     }
-    destroy_present_semaphores();
     if (g_wait_sem) g_vk.DestroySemaphore(g_dev, g_wait_sem, NULL);
     g_wait_sem = VK_NULL_HANDLE;
     if (g_fence) g_vk.DestroyFence(g_dev, g_fence, NULL);
@@ -1371,10 +1368,7 @@ static int swap_init_locked(void) {
         g_extent.height = ANativeWindow_getHeight(g_window);
     }
     g_swap_extra = vkp_framegen_extra_images();
-    g_low_latency = atomic_load(&g_low_latency_want);
     uint32_t want = caps.minImageCount + 1 + (uint32_t)g_swap_extra;
-    // Frame generation queues several presents per frame and needs the spare image.
-    if (g_low_latency && !g_swap_extra) want = caps.minImageCount;
     if (caps.maxImageCount && want > caps.maxImageCount) want = caps.maxImageCount;
 
     VkSurfaceTransformFlagBitsKHR pretrans =
@@ -1431,8 +1425,7 @@ static int swap_init_locked(void) {
         return -1;
     }
 
-    droiddeck_log("gpu", "screen output %ux%u, %u buffers, vsync%s%s", g_extent.width, g_extent.height, g_nimg,
-               g_low_latency && !g_swap_extra ? ", shortest queue" : "",
+    droiddeck_log("gpu", "screen output %ux%u, %u buffers, vsync%s", g_extent.width, g_extent.height, g_nimg,
                g_swap_extra ? " (frame generation: several presents per frame)" : "");
     droiddeck_log("gpu", "present synchronization: %u render-finished semaphores, one per swapchain image",
                   g_rnd_count);
@@ -2707,11 +2700,6 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
     check_surface_changed();
     if (dev_init() != 0 || !g_window || scene_w <= 0 || scene_h <= 0) return -1;
 
-    if (g_swapchain && atomic_load(&g_low_latency_want) != g_low_latency) {
-        droiddeck_log("gpu", "low-latency presentation %s: rebuilding the swapchain",
-                   atomic_load(&g_low_latency_want) ? "on" : "off");
-        destroy_swapchain();
-    }
     if (g_swapchain && vkp_framegen_extra_images() != g_swap_extra) {
         droiddeck_log("gpu", "frame generation now wants %d present%s per frame: rebuilding the swapchain",
                    1 + vkp_framegen_extra_images(), vkp_framegen_extra_images() ? "s" : "");
@@ -3535,5 +3523,3 @@ void vkp_pass_abort(void) {
     if (g_dev_state == 1)
         g_vk.EndCommandBuffer(g_cmds[0]);
 }
-
-void vkp_set_low_latency(int on) { atomic_store(&g_low_latency_want, on ? 1 : 0); }
