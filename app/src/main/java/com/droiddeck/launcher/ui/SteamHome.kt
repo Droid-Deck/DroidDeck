@@ -409,10 +409,11 @@ private fun CapsuleFan(games: List<Library.SteamGame>) {
         FanSlot(0.70f, 0.24f, 0.56f, 5f),
         FanSlot(0.40f, 0.30f, 0.50f, -17f),
     )
+    // A tall page sizes the cards from its width, so they fit any aspect; heights are fractions of the width.
     val portrait = listOf(
-        FanSlot(0.27f, 0.11f, 0.40f, -9f),
-        FanSlot(0.55f, 0.19f, 0.36f, 5f),
-        FanSlot(0.04f, 0.26f, 0.32f, -17f),
+        FanSlot(0.27f, 0.11f, 0.70f, -9f),
+        FanSlot(0.55f, 0.19f, 0.64f, 5f),
+        FanSlot(0.04f, 0.26f, 0.56f, -17f),
     )
     BoxWithConstraints(
         Modifier.fillMaxSize().drawBehind {
@@ -426,16 +427,22 @@ private fun CapsuleFan(games: List<Library.SteamGame>) {
         },
     ) {
         val radius = with(density) { 14.dp.toPx() }
-        val slots = if (maxHeight > maxWidth) portrait else landscape
+        val tall = maxHeight > maxWidth
+        val slots = if (tall) portrait else landscape
         for (i in games.indices.reversed()) {
             val slot = slots[i]
-            val h = maxHeight * slot.height
+            val h = if (tall) maxWidth * slot.height else maxHeight * slot.height
+            val x = if (tall) {
+                // The lean and the float swing the corners out by about h/2 * sin(angle).
+                val swing = h * kotlin.math.sin(Math.toRadians(kotlin.math.abs(slot.lean) + 2.0)).toFloat() / 2f
+                (maxWidth * slot.x).coerceIn(swing, (maxWidth - h * 2f / 3f - swing).coerceAtLeast(swing))
+            } else maxWidth * slot.x
             val v: State<Float> = floats[i]
             val look = WallCapsule(artBrush(hueOf(games[i].name)), games[i].art)
             val art = look.art?.let { rememberCapsuleArt(it, with(density) { Size((h * 2f / 3f).toPx(), h.toPx()) }, radius) }
             Spacer(
                 Modifier
-                    .offset(x = maxWidth * slot.x, y = maxHeight * slot.y)
+                    .offset(x = x, y = maxHeight * slot.y)
                     .size(h * 2f / 3f, h)
                     .graphicsLayer {
                         val t = if (still) 0f else v.value
