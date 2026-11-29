@@ -996,6 +996,7 @@ object SessionPrefs {
 
     fun setClientCpusOverride(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("clientCpusOverride", on).apply()
+        GameEnvironmentStore.publishGameCores(context)
     }
 
     fun clientCpus(context: Context): String = prefs(context).getString("clientCpus", "").orEmpty()
@@ -1009,6 +1010,13 @@ object SessionPrefs {
     fun setGameCpus(context: Context, list: String) {
         prefs(context).edit().putString("gameCpus", list).apply()
         GameEnvironmentStore.publishGameCores(context)
+    }
+
+    fun effectiveGameCpus(context: Context, sustainedOverride: String? = null): String {
+        val explicit = gameCpus(context)
+        if (explicit.isNotEmpty()) return com.droiddeck.launcher.core.CpuCores.restrictionOrEmpty(explicit)
+        if (clientCpusOverride(context) || !paceCores(context)) return ""
+        return sustainedOverride ?: com.droiddeck.launcher.core.CpuCores.sustainedCores()
     }
 
     fun noXalia(context: Context): Boolean = prefs(context).getBoolean("noXalia", true)
@@ -1073,6 +1081,7 @@ object SessionPrefs {
 
     fun setPaceCores(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("paceCores", on).apply()
+        GameEnvironmentStore.publishGameCores(context)
     }
 
     fun gamescopeRealtime(context: Context): Boolean = prefs(context).getBoolean("gamescopeRealtime", false)

@@ -1116,11 +1116,21 @@ class SessionService : Service() {
         extra.forEach { guest.add(it) }
         com.droiddeck.launcher.gpu.TpUbwcHint.forThisDevice(this)?.let { guest.add("${com.droiddeck.launcher.gpu.TpUbwcHint.ENV}=$it") }
         val clientPinned = steamHere && SessionPrefs.clientCpusOverride(this)
+        val sustained = if (!clientPinned && SessionPrefs.gameCpus(this).isEmpty() && SessionPrefs.paceCores(this)) {
+            CpuCores.sustainedCores()
+        } else ""
         if (clientPinned) {
             guest.add("DD_CLIENT_CPUS=" + CpuCores.listOrAll(SessionPrefs.clientCpus(this)))
+        } else if (sustained.isNotEmpty()) {
+            guest.add("DD_CLIENT_CPUS=$sustained")
         }
-        CpuCores.gameLaunchList(SessionPrefs.gameCpus(this), clientPinned)
-            .takeIf { it.isNotEmpty() }?.let { guest.add("DD_GAME_CPUS=$it") }
+        val gameCpus = CpuCores.gameLaunchList(SessionPrefs.gameCpus(this), clientPinned).ifEmpty { sustained }
+        if (gameCpus.isNotEmpty()) {
+            guest.add("DD_GAME_CPUS=$gameCpus")
+        }
+        if (sustained.isNotEmpty()) {
+            Log.i(TAG, "sustained cores: pinning client and games to $sustained (4+ GHz prime cores reserved)")
+        }
     }
 
     private fun startVkBridge(guest: MutableList<String>, sessionDir: File) {
