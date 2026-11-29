@@ -177,13 +177,20 @@ float evalPoly6(float pxl[6], int phase_int) {
 float filterNormal(float p[6][6], int phase_x_int, int phase_y_int) {
     phase_x_int = clamp(phase_x_int, 0, 63);
     phase_y_int = clamp(phase_y_int, 0, 63);
+    vec4 coefY0 = nisCoef.coefScale[phase_y_int * 2];
+    vec4 coefY1 = nisCoef.coefScale[phase_y_int * 2 + 1];
+    vec4 coefX0 = nisCoef.coefScale[phase_x_int * 2];
+    vec4 coefX1 = nisCoef.coefScale[phase_x_int * 2 + 1];
+
     float h_acc = 0.0;
     for (int j = 0; j < 6; ++j) {
+        float coefX = j < 4 ? coefX0[j] : coefX1[j - 4];
         float v_acc = 0.0;
         for (int i = 0; i < 6; ++i) {
-            v_acc += p[i][j] * getCoefScale(phase_y_int * 8 + i);
+            float coefY = i < 4 ? coefY0[i] : coefY1[i - 4];
+            v_acc += p[i][j] * coefY;
         }
-        h_acc += v_acc * getCoefScale(phase_x_int * 8 + j);
+        h_acc += v_acc * coefX;
     }
     return h_acc;
 }
