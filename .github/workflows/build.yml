@@ -780,7 +780,7 @@ jobs:
           for wait in 60 180 0; do
             status=0
             ./gradlew testReleaseUnitTest --console=plain --info --stacktrace -Drobolectric.logging=stderr -PndkVersion="$NDK_VERSION" 2>&1 | tee app/build/unit-tests.log || status=$?
-            if [ "$status" = 0 ] || [ "$wait" = 0 ] || ! grep -q 'response code: 429 for URL: https://repo' app/build/unit-tests.log; then
+            if [ "$status" = 0 ] || [ "$wait" = 0 ] || ! grep -Eiq 'response code: 429 for URL: https://repo|Received status code 429 from server|HTTP[^[:alnum:]]*429|Too Many Requests' app/build/unit-tests.log; then
               exit "$status"
             fi
             echo "::warning::Maven Central answered 429; running the unit tests again in ${wait}s"
