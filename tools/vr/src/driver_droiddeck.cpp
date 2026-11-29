@@ -530,6 +530,9 @@ bool JoyConLive(const droiddeck_joycon_hand &hand, int64_t nowNs) {
            nowNs - hand.time_ns < kJoyConStaleNs && hand.time_ns - nowNs < kJoyConStaleNs;
 }
 
+// Older SteamVR games pick Touch or Vive controls from the tracking system name and treat anything but "oculus" as Vive.
+static const char *TrackingSystemName(bool quest) { return quest ? "oculus" : "droiddeck"; }
+
 class HandController : public ITrackedDeviceServerDriver {
 public:
     explicit HandController(bool right) : right_(right), arm_(right), camera_(right), luma_(right) {}
@@ -1041,7 +1044,8 @@ public:
         const char *model = touch_ ? "DroidDeck Quest Touch" : index_ ? "DroidDeck Index Hand" : "DroidDeck Pad Hand";
         VRProperties()->SetStringProperty(c, Prop_ModelNumber_String, model);
         VRProperties()->SetStringProperty(c, Prop_ManufacturerName_String, touch_ ? "Meta" : index_ ? "Valve" : "DroidDeck");
-        VRProperties()->SetStringProperty(c, Prop_TrackingSystemName_String, "droiddeck");
+        VRProperties()->SetStringProperty(c, Prop_TrackingSystemName_String, TrackingSystemName(xrMode_));
+        VRProperties()->SetStringProperty(c, Prop_ActualTrackingSystemName_String, "droiddeck");
         VRProperties()->SetStringProperty(c, Prop_RenderModelName_String, touch_ ?
             (right_ ? "oculus_quest_plus_controller_right" : "oculus_quest_plus_controller_left") :
             (right_ ? "{indexcontroller}valve_controller_knu_1_0_right" : "{indexcontroller}valve_controller_knu_1_0_left"));
@@ -1378,7 +1382,8 @@ public:
         sentAspect_ = eyeAspect_;
         VRProperties()->SetStringProperty(c, Prop_ModelNumber_String, xrMode_ ? "DroidDeck Quest OpenXR" : "DroidDeck Cardboard");
         VRProperties()->SetStringProperty(c, Prop_ManufacturerName_String, "DroidDeck");
-        VRProperties()->SetStringProperty(c, Prop_TrackingSystemName_String, "droiddeck");
+        VRProperties()->SetStringProperty(c, Prop_TrackingSystemName_String, TrackingSystemName(xrMode_));
+        VRProperties()->SetStringProperty(c, Prop_ActualTrackingSystemName_String, "droiddeck");
         VRProperties()->SetFloatProperty(c, Prop_UserIpdMeters_Float, 0.064f);
         if (xrMode_) {
             VRServerDriverHost()->SetDisplayEyeToHead(id_, XrEyeToHead(xr.head, xr.eyes[0].pose), XrEyeToHead(xr.head, xr.eyes[1].pose));
@@ -1766,7 +1771,7 @@ private:
             if (!poses[i].bDeviceIsConnected) continue;
             PropertyContainerHandle_t c = VRProperties()->TrackedDeviceToPropertyContainer(i);
             if (VRProperties()->GetInt32Property(c, Prop_DeviceClass_Int32) != TrackedDeviceClass_Controller) continue;
-            if (VRProperties()->GetStringProperty(c, Prop_TrackingSystemName_String) != "droiddeck") return true;
+            if (VRProperties()->GetStringProperty(c, Prop_SerialNumber_String).rfind("droiddeck-", 0) != 0) return true;
         }
         return false;
     }
