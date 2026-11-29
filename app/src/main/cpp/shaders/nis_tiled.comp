@@ -140,7 +140,6 @@ float calcLTI(float p0, float p1, float p2, float p3, float p4, float p5, int ph
 }
 
 float evalPoly6(float pxl[6], int phase_int) {
-    phase_int = clamp(phase_int, 0, 63);
     float y = 0.0;
     float y_usm = 0.0;
     for (int i = 0; i < 6; ++i) {
@@ -161,8 +160,6 @@ float evalPoly6(float pxl[6], int phase_int) {
 }
 
 float filterNormal(float p[6][6], int phase_x_int, int phase_y_int) {
-    phase_x_int = clamp(phase_x_int, 0, 63);
-    phase_y_int = clamp(phase_y_int, 0, 63);
     float h_acc = 0.0;
     for (int j = 0; j < 6; ++j) {
         float v_acc = 0.0;
