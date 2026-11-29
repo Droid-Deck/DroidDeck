@@ -243,7 +243,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val inputMotion = InputMotion { inputRouter }
     private val heldKeys = HeldInput { code, down -> WaylandCompositor.nativeSendKey(code, if (down) 1 else 0) }
     private val heldButtons = HeldInput(::sendSceneButton)
-    private var capturedButtons = 0
+    private val mouseButtonMasks = com.droiddeck.launcher.input.MouseButtonMasks { changed, buttons ->
+        for (button in intArrayOf(MotionEvent.BUTTON_PRIMARY, MotionEvent.BUTTON_SECONDARY, MotionEvent.BUTTON_TERTIARY)) {
+            if ((changed and button) == 0) continue
+            val guest = guestMouseButton(button) ?: continue
+            heldButtons.set(8, guest, (buttons and button) != 0)
+        }
+    }
     private val inputOutput = object : InputOutput {
         override fun key(code: Int, down: Boolean) { heldKeys.set(4, code, down) }
         override fun button(code: Int, down: Boolean) { heldButtons.set(4, code, down) }
@@ -496,14 +502,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         override fun onButton(index: Int, down: Boolean) {
             if (down) lastUserPressMs = android.os.SystemClock.uptimeMillis()
-            heldButtons.set(8, USB_MOUSE_BUTTONS[index], down)
+            heldButtons.set(128, USB_MOUSE_BUTTONS[index], down)
             usbMenuHold.onButton(index, down)
         }
         override fun onWheel(steps: Int) = sendSceneWheel(-steps)
         override fun onChanged() = updatePointerCapture()
         override fun onLost() {
             usbMenuHold.reset()
-            heldButtons.release(8)
+            heldButtons.release(128)
             updatePointerCapture()
             requestRelativeMouse()
         }
@@ -822,6 +828,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             refreshSecondScreenDisplays()
         }
         override fun onInputDeviceRemoved(deviceId: Int) {
+            syncHeldButtons(deviceId, 0)
             physicalShortcuts.onDeviceRemoved(deviceId)
             penStream.deviceRemoved(deviceId)
             Log.i(TAG, "input device $deviceId disconnected")
@@ -5292,8 +5299,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             com.droiddeck.launcher.input.FakeInputWriter.MOUSE_SLOT,
         ).also { mouseWriter = it }
         if (!writer.open()) return
-        heldButtons.clear()
-        capturedButtons = 0
+        clearHeldButtons()
         evdevMouseActive = true
         lastMouseX = Float.NaN
         lastMouseY = Float.NaN
@@ -5302,8 +5308,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun closeEvdevMouse(): Unit = synchronized(heldButtons) {
         if (!evdevMouseActive) return
-        heldButtons.clear()
-        capturedButtons = 0
+        clearHeldButtons()
         mouseWriter?.softRelease()
         evdevMouseActive = false
         Log.i(TAG, "raw mouse channel idle")
@@ -5312,8 +5317,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun releaseEvdevMouse(): Unit = synchronized(heldButtons) {
         uiHandler.removeCallbacks(evdevMouseRetry)
         if (evdevMouseActive) {
-            heldButtons.clear()
-            capturedButtons = 0
+            clearHeldButtons()
         }
         evdevMouseActive = false
         mouseWriter?.destroy()
@@ -5658,12 +5662,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 if (evdevMouseActive) sendMouseDelta(event.x, event.y) else movePointer(event.x, event.y, fromMouse = true)
             MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> {
                 if (evdevMouseActive) sendMouseDelta(event.x, event.y) else movePointer(event.x, event.y, fromMouse = true)
-                guestMouseButton(event.actionButton)?.let { heldButtons.set(8, it, event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) }
-                capturedButtons = if (event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) {
-                    capturedButtons or event.actionButton
-                } else {
-                    capturedButtons and event.actionButton.inv()
-                }
+                syncButtonEdge(event.deviceId, event.actionButton, event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS)
             }
             MotionEvent.ACTION_SCROLL -> {
                 val v = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
@@ -5676,9 +5675,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     event.actionMasked == MotionEvent.ACTION_DOWN -> MotionEvent.BUTTON_PRIMARY
                     else -> 0
                 }
-                syncHeldButtons(state)
+                syncHeldButtons(event.deviceId, state)
             }
-            MotionEvent.ACTION_CANCEL -> syncHeldButtons(0)
+            MotionEvent.ACTION_CANCEL -> syncHeldButtons(event.deviceId, 0)
             else -> return false
         }
         return true
@@ -5705,16 +5704,18 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
      * Some ROMs never turn a buttonState change into ACTION_BUTTON_PRESS while the pointer is captured,
      * and a mouse without pointer capture reports presses as ACTION_DOWN/ACTION_UP.
      */
-    private fun syncHeldButtons(buttons: Int) {
-        val changed = buttons xor capturedButtons
-        if (changed == 0) return
-        capturedButtons = buttons
-        for (button in intArrayOf(MotionEvent.BUTTON_PRIMARY, MotionEvent.BUTTON_SECONDARY, MotionEvent.BUTTON_TERTIARY)) {
-            if ((changed and button) == 0) continue
-            val guest = guestMouseButton(button) ?: continue
-            val down = (buttons and button) != 0
-            heldButtons.set(8, guest, down)
-        }
+    private fun syncHeldButtons(device: Int, buttons: Int): Unit = synchronized(heldButtons) {
+        mouseButtonMasks.update(device, buttons and (MotionEvent.BUTTON_PRIMARY or MotionEvent.BUTTON_SECONDARY or MotionEvent.BUTTON_TERTIARY))
+    }
+
+    private fun syncButtonEdge(device: Int, button: Int, down: Boolean): Unit = synchronized(heldButtons) {
+        if (button == MotionEvent.BUTTON_PRIMARY || button == MotionEvent.BUTTON_SECONDARY || button == MotionEvent.BUTTON_TERTIARY)
+            mouseButtonMasks.edge(device, button, down)
+    }
+
+    private fun clearHeldButtons(): Unit = synchronized(heldButtons) {
+        heldButtons.clear()
+        mouseButtonMasks.clear()
     }
 
     private fun pointerAttached(): Boolean = usbMouse.active || InputDevice.getDeviceIds().any { id ->
@@ -5749,7 +5750,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             view.requestPointerCapture()
         } else {
             view.releasePointerCapture()
-            syncHeldButtons(0)
+            synchronized(heldButtons) {
+                heldButtons.release(8)
+                mouseButtonMasks.clear()
+            }
         }
     }
 
@@ -5759,8 +5763,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             if (usbMouse.active) {
                 usbMouse.release()
                 usbMenuHold.reset()
-                heldButtons.release(8)
-                capturedButtons = 0
+                heldButtons.release(128)
             }
             return
         }
@@ -5858,15 +5861,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> {
                 val down = event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS
                 if (pad && down) capturedTouchpad.buttonPressed()
-                guestMouseButton(event.actionButton)?.let { heldButtons.set(8, it, down) }
-                if (!pad) capturedButtons = if (down) capturedButtons or event.actionButton else capturedButtons and event.actionButton.inv()
+                syncButtonEdge(event.deviceId, event.actionButton, down)
             }
             else -> if (pad) return onCapturedTouchpad(event)
         }
         when (event.actionMasked) {
             MotionEvent.ACTION_MOVE -> {
                 val delta = com.droiddeck.launcher.input.PointerCapture.delta(event)
-                syncHeldButtons(event.buttonState)
+                syncHeldButtons(event.deviceId, event.buttonState)
                 onRelativeMouse(delta[0], delta[1])
             }
             MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> {}
@@ -5880,9 +5882,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     event.actionMasked == MotionEvent.ACTION_DOWN -> MotionEvent.BUTTON_PRIMARY
                     else -> 0
                 }
-                syncHeldButtons(state)
+                syncHeldButtons(event.deviceId, state)
             }
-            MotionEvent.ACTION_CANCEL -> syncHeldButtons(0)
+            MotionEvent.ACTION_CANCEL -> syncHeldButtons(event.deviceId, 0)
             else -> return false
         }
         return true
@@ -6114,8 +6116,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun releaseHeldPointerInput() {
         mouseBackInput.cancel()
         cancelPen(releaseKey = true)
-        heldButtons.release(1 or 2 or 8 or 16)
-        capturedButtons = 0
+        synchronized(heldButtons) {
+            heldButtons.release(1 or 2 or 8 or 16 or 128)
+            mouseButtonMasks.clear()
+        }
     }
 
     private fun releaseHeldKeys() {
@@ -6312,7 +6316,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             cancelPen()
             guestKeysDown.toList().forEach { sendGuestKey(it, false) }
             heldKeys.clear()
-            heldButtons.clear()
+            clearHeldButtons()
             hidePrimaryKeyboard()
             sessionClipboard.stop()
             padMotion?.stop()
@@ -6544,7 +6548,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         releasePads()
         heldKeys.clear()
-        heldButtons.clear()
+        clearHeldButtons()
         if (!screenOff) {
             val menuUp = menuShownOnBottom()
             drawerOpen = false
@@ -7239,7 +7243,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         inputRouter = null
         cancelPen()
         heldKeys.clear()
-        heldButtons.clear()
+        clearHeldButtons()
         steamController?.stop()
         if (SessionState.padBridge === padBridge) SessionState.padBridge = null
         padMotion?.stop()
