@@ -697,15 +697,6 @@ internal object EnhancedSessionLogShare {
                 Category.GAMES, "DROIDDECK_DIAGNOSTICS event=game_",
             )
         }
-        if (SessionPaths.current()?.canonicalFile == folder.canonicalFile && !File(folder, "steam").exists()) {
-            val steam = File(SessionPrefs.activeSteamRoot(context), "logs")
-            val scan = directFiles(steam, remaining(maxFiles, out.size))
-            truncated = truncated || scan.truncated
-            partial = partial || scan.partial
-            scan.files.forEach {
-                add(it, steam, "${folder.name}/steam/${it.name}", "live-steam")
-            }
-        }
         val logs = LinuxRuntime.logDir(context)
         for ((name, root) in listOf(SessionLogShare.STORES_DIR to File(logs, SessionLogShare.STORES_DIR), SessionPaths.TOOLS_DIR to File(logs, SessionPaths.TOOLS_DIR))) {
             val scan = directFiles(root, STORE_LOG_SCAN)
@@ -741,6 +732,15 @@ internal object EnhancedSessionLogShare {
                 .let { folder.toPath().toAbsolutePath().normalize().relativize(it).joinToString("/") }
             if (relative == EnhancedDiagnostics.MANIFEST_FILE) return@forEach
             add(file, folder, "${folder.name}/$relative", "session")
+        }
+        if (SessionPaths.current()?.canonicalFile == folder.canonicalFile && !File(folder, "steam").exists()) {
+            val steam = File(SessionPrefs.activeSteamRoot(context), "logs")
+            val scan = directFiles(steam, remaining(maxFiles, out.size))
+            truncated = truncated || scan.truncated
+            partial = partial || scan.partial
+            scan.files.forEach {
+                add(it, steam, "${folder.name}/steam/${it.name}", "live-steam")
+            }
         }
         return CollectionResult(out.values.toList(), truncated, partial)
     }
