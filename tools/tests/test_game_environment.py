@@ -1824,6 +1824,10 @@ class GameEnvironmentTest(unittest.TestCase):
             config_path.parent.mkdir(parents=True)
             config_path.write_text(json.dumps({"version": 1, "shared": {"WINEESYNC": "1"}}))
             self.assertEqual(run_verb(installers[0]), stability)
+            config_path.write_text(json.dumps({"version": 1, "games": {"42": {"FEX_MULTIBLOCK": "1"}}}))
+            self.assertEqual(run_verb(installers[0]), {**stability, "FEX_MULTIBLOCK": "1"})
+            config_path.write_text(json.dumps({"version": 1, "games": {"42": {"FEX_MULTIBLOCK": None}}}))
+            self.assertNotIn("FEX_MULTIBLOCK", run_verb(installers[0]))
 
     def test_d3dgear_capture_hook_beside_the_game_is_turned_off(self):
         with tempfile.TemporaryDirectory() as tmp:

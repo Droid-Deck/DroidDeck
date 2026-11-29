@@ -1585,7 +1585,12 @@ def main():
             try:
                 with path.open(encoding="utf-8") as source:
                     config = json.load(source)
-                env = apply_config(env, sync_config(config, app_id), app_id, installer)
+                synced = sync_config(config, app_id)
+                if installer:
+                    # A FEX preset chosen for the game itself still wins, as on every other launch path.
+                    game = config.get("games", {}).get(app_id, {})
+                    synced["games"][app_id].update({k: v for k, v in game.items() if k in STABILITY_FEX})
+                env = apply_config(env, synced, app_id, installer)
             except FileNotFoundError:
                 env = dict(env, **installer)
             except (OSError, ValueError, TypeError, AttributeError):
