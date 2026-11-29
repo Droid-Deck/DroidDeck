@@ -1097,7 +1097,8 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("gpuClockPin", on).apply()
     }
 
-    fun gameThreadHints(context: Context): Boolean = prefs(context).getBoolean("gameThreadHints", true)
+    fun gameThreadHints(context: Context): Boolean =
+        prefs(context).getBoolean("gameThreadHints", android.os.Build.VERSION.SDK_INT >= 31 && android.os.Build.SOC_MODEL == "CQ8725S")
 
     fun thermalGovernor(context: Context): Boolean = prefs(context).getBoolean("thermalGovernor", true)
 
