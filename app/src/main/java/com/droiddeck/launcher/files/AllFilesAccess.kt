@@ -11,6 +11,11 @@ object AllFilesAccess {
     fun missing(sdk: Int = Build.VERSION.SDK_INT, granted: () -> Boolean = { Environment.isExternalStorageManager() }): Boolean =
         sdk >= Build.VERSION_CODES.R && !granted()
 
+    /** Whether reading [path] takes all-files access: shared storage, outside the per-app folders Android always lets the app use. */
+    fun covers(path: String): Boolean =
+        (path.startsWith("/storage/") || path.startsWith("/sdcard")) &&
+            !path.contains("/Android/data/") && !path.contains("/Android/obb/")
+
     fun open(context: Context) {
         val app = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + context.packageName))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
