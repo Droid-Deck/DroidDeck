@@ -80,14 +80,17 @@ object MonitorMode {
     private const val SMOOTH_HZ = 60f
     private const val MAX_BUFFER_HEIGHT = 1440
 
-    // Monitors often list 4K@30 as their native mode; prefer the largest mode that still runs at 60 Hz.
+    // Monitors often default to 4K@30, or to 60 Hz below their fastest rate: keep the current resolution at its
+    // fastest rate, and change resolution only when it cannot reach 60 Hz.
     fun preferred(display: Display): Display.Mode {
-        val modes = display.supportedModes
-        val fastest = modes.maxOfOrNull { it.refreshRate } ?: return display.mode
-        val smooth = minOf(fastest, SMOOTH_HZ) - 1f
-        return modes.filter { it.refreshRate >= smooth }.maxWithOrNull(
-            compareBy<Display.Mode> { it.physicalWidth.toLong() * it.physicalHeight }.thenBy { Math.round(it.refreshRate) }
-        ) ?: display.mode
+        val current = display.mode
+        val fastest = display.supportedModes.maxOfOrNull { it.refreshRate } ?: return current
+        val smooth = display.supportedModes.filter { it.refreshRate >= minOf(fastest, SMOOTH_HZ) - 1f }
+        return smooth.filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }
+            .maxByOrNull { it.refreshRate }
+            ?: smooth.maxWithOrNull(
+                compareBy<Display.Mode> { it.physicalWidth.toLong() * it.physicalHeight }.thenBy { Math.round(it.refreshRate) }
+            ) ?: current
     }
 
     // Compositing above 1440 lines costs more GPU than the system scaler; a taller explicit session keeps its size.

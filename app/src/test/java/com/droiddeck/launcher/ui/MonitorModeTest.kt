@@ -51,12 +51,29 @@ class MonitorModeTest {
         assertEquals(qhd72.modeId, MonitorMode.preferred(display).modeId)
     }
 
-    @Test fun aDisplayWithoutSixtyHertzStillGetsItsFastestLargestMode() {
+    @Test fun aDisplayWithoutSixtyHertzKeepsItsResolution() {
         val uhd30 = mode(1, 3840, 2160, 30f)
         val hd30 = mode(2, 1920, 1080, 30f)
         val display = display(hd30, arrayOf(hd30, uhd30))
 
-        assertEquals(uhd30.modeId, MonitorMode.preferred(display).modeId)
+        assertEquals(hd30.modeId, MonitorMode.preferred(display).modeId)
+    }
+
+    @Test fun anUltrawideDefaultingToSixtyHertzGetsItsFastestRate() {
+        val uw60 = mode(1, 3440, 1440, 60f)
+        val uw120 = mode(2, 3440, 1440, 120f)
+        val qhd144 = mode(3, 2560, 1440, 144f)
+        val display = display(uw60, arrayOf(uw60, uw120, qhd144))
+
+        assertEquals(uw120.modeId, MonitorMode.preferred(display).modeId)
+    }
+
+    @Test fun aTvKeepsItsNativeFourKOverTheWiderCinemaMode() {
+        val uhd60 = mode(1, 3840, 2160, 60f)
+        val dci60 = mode(2, 4096, 2160, 60f)
+        val display = display(uhd60, arrayOf(uhd60, dci60))
+
+        assertEquals(uhd60.modeId, MonitorMode.preferred(display).modeId)
     }
 
     @Test fun fourKIsDrawnAt1440AndScaledByTheSystem() {
@@ -71,12 +88,12 @@ class MonitorModeTest {
         assertEquals(null, MonitorMode.bufferSize(mode(2, 1920, 1080, 60f), 1080))
     }
 
-    @Test fun keepsTheLargestResolutionWhenEveryModeHasTheSameRate() {
+    @Test fun keepsTheCurrentResolutionWhenItRunsAtSixtyHertz() {
         val hd60 = mode(1, 1920, 1080, 60f)
         val uhd60 = mode(2, 3840, 2160, 60f)
         val display = display(hd60, arrayOf(hd60, uhd60))
 
-        assertEquals(uhd60.modeId, MonitorMode.preferred(display).modeId)
+        assertEquals(hd60.modeId, MonitorMode.preferred(display).modeId)
     }
 
     @Test fun aMonitorRequestsThePreferredModeOnItsWindow() {
@@ -86,7 +103,7 @@ class MonitorModeTest {
         val screen = BottomGameScreen(activity, display(hd30, arrayOf(hd30, hd60, uhd60)), callback, { false }, { false }, 0)
             .apply { create() }
 
-        assertEquals(uhd60.modeId, screen.window!!.attributes.preferredDisplayModeId)
+        assertEquals(hd60.modeId, screen.window!!.attributes.preferredDisplayModeId)
     }
 
     private val activity get() = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
