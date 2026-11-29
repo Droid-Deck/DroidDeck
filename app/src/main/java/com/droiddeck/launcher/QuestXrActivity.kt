@@ -52,18 +52,17 @@ class QuestXrActivity : NativeActivity() {
                         if (!closing) leaveXr("SteamVR start failed", sessionAlive())
                         return@Thread
                     }
-                    val startupDeadline = SystemClock.elapsedRealtime() + 30_000
-                    var lastRunning: Long? = null
+                    val watch = QuestSteamVrWatch(SystemClock.elapsedRealtime())
                     while (!closing) {
                         if (!sessionAlive()) {
                             leaveXr("Steam session ended", false)
                             break
                         }
-                        steamVrStatus = SteamVr.status(this)
-                        val now = SystemClock.elapsedRealtime()
-                        if (steamVrStatus == SteamVr.Status.RUNNING) lastRunning = now
-                        val deadline = lastRunning?.plus(5_000) ?: startupDeadline
-                        if (steamVrStatus != SteamVr.Status.RUNNING && now >= deadline) {
+                        val pausedBefore = guestPaused()
+                        val status = SteamVr.status(this)
+                        val paused = pausedBefore || guestPaused()
+                        if (!paused) steamVrStatus = status
+                        if (watch.stopped(SystemClock.elapsedRealtime(), status, paused)) {
                             leaveXr("SteamVR stopped or did not finish starting", true)
                             break
                         }
@@ -80,6 +79,8 @@ class QuestXrActivity : NativeActivity() {
             }, "quest-steamvr-start").start()
         }
     }
+
+    private fun guestPaused() = SessionState.suspending || SessionState.suspended || SessionState.resuming
 
     private fun sessionAlive() = SessionState.running && !SessionState.stopRequested &&
         sessionId != null && SessionState.sessionId == sessionId
