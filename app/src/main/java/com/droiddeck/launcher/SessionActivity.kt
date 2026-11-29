@@ -6792,6 +6792,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 if (bottomGame === screen) {
                     restoreTopOutput(screen)
                     refreshSecondScreenDisplays()
+                    // Android 11 cancels a Presentation whose display changes resolution, as the requested mode does.
+                    uiHandler.post { updateBottomGame() }
                 }
             }
             try {
