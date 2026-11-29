@@ -54,13 +54,27 @@ class RumbleComponent : SessionPart() {
     @Synchronized private fun refreshEnabled() {
         val ctx = app()
         enabled = ctx?.let { ControllerPrefs.rumbleEnabled(it) } == true
+        var limitsChanged = false
         if (ctx != null) {
-            leftMin = ControllerPrefs.rumbleLeftMin(ctx)
-            leftMax = ControllerPrefs.rumbleLeftMax(ctx)
-            rightMin = ControllerPrefs.rumbleRightMin(ctx)
-            rightMax = ControllerPrefs.rumbleRightMax(ctx)
+            val newLeftMin = ControllerPrefs.rumbleLeftMin(ctx)
+            val newLeftMax = ControllerPrefs.rumbleLeftMax(ctx)
+            val newRightMin = ControllerPrefs.rumbleRightMin(ctx)
+            val newRightMax = ControllerPrefs.rumbleRightMax(ctx)
+            limitsChanged = newLeftMin != leftMin || newLeftMax != leftMax || newRightMin != rightMin || newRightMax != rightMax
+            leftMin = newLeftMin
+            leftMax = newLeftMax
+            rightMin = newRightMin
+            rightMax = newRightMax
         }
-        if (!enabled) cancelAll()
+        if (!enabled) {
+            cancelAll()
+        } else if (limitsChanged && !quiet) {
+            for (effect in effects.values.toList()) {
+                effect.invalidate()
+                handler?.removeCallbacks(effect)
+                play(effect)
+            }
+        }
     }
 
     @Synchronized fun quiet(on: Boolean) {
@@ -246,6 +260,8 @@ class RumbleComponent : SessionPart() {
         }
 
         fun want(strong: Int, weak: Int, ms: Int) { this.strong = strong; this.weak = weak; this.ms = ms }
+
+        fun invalidate() { playedMs = 0 }
 
         fun playing(now: Long) = playedMs != 0 && playedStrong == strong && playedWeak == weak && playedMs == ms &&
             (hold || now < until)

@@ -69,12 +69,15 @@ object VirtualHaptics {
                 else -> defaultByControl[element.control] ?: FALLBACK_DEFAULT
             }
         }
+        if (element.kind == InputElementKind.DPAD) return defaultByControl[InputControl.UP] ?: FALLBACK_DEFAULT
         return defaultByControl[element.control] ?: FALLBACK_DEFAULT
     }
 
     fun effectiveSpec(element: InputSurfaceElement, click: Boolean = false): Spec {
         val base = defaultFor(element, click)
-        if (click && element.hapticAmplitude == null && element.hapticDurationMs == null) return base
+        // For click-capable controls (sticks & trackpads), touch stays at its non-click default (silent)
+        // while saved overrides apply to click / committed-gesture feedback.
+        if (element.hasClick && !click) return base
         val amp = (element.hapticAmplitude ?: base.amp).coerceIn(0, 255)
         val ms = (element.hapticDurationMs ?: base.ms).coerceIn(MIN_MS, MAX_MS)
         return Spec(amp, ms)
@@ -107,6 +110,7 @@ object VirtualHaptics {
         amp: Int,
         ms: Int,
         fallbackType: Int = HapticFeedbackConstants.VIRTUAL_KEY,
+        preferPrimitive: Boolean = true,
     ) {
         if (amp <= 0) return
         val vibrator = vibrator(context)
@@ -116,13 +120,18 @@ object VirtualHaptics {
         }
         val clampedAmp = amp.coerceIn(1, 255)
         val clampedMs = ms.toLong().coerceIn(1L, 50L)
+        val usePrimitive = preferPrimitive && Build.VERSION.SDK_INT >= 30 && supportsPrimitiveTick(vibrator)
         val effect = when {
-            Build.VERSION.SDK_INT >= 30 && supportsPrimitiveTick(vibrator) ->
+            usePrimitive ->
                 VibrationEffect.startComposition()
                     .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, clampedAmp / 255f)
                     .compose()
             vibrator.hasAmplitudeControl() ->
                 VibrationEffect.createOneShot(clampedMs, clampedAmp)
+            Build.VERSION.SDK_INT >= 30 && supportsPrimitiveTick(vibrator) ->
+                VibrationEffect.startComposition()
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, clampedAmp / 255f)
+                    .compose()
             Build.VERSION.SDK_INT >= 29 ->
                 VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
             else -> {
@@ -147,7 +156,9 @@ object VirtualHaptics {
     ) {
         if (!ControllerPrefs.virtualHapticsEnabled(context)) return
         val spec = if (element != null) effectiveSpec(element, click) else FALLBACK_DEFAULT
-        play(context, view, spec.amp, spec.ms, fallbackType)
+        // Honor custom duration via duration-aware OneShot when the user explicitly overrides duration.
+        val preferPrimitive = element?.hapticDurationMs == null
+        play(context, view, spec.amp, spec.ms, fallbackType, preferPrimitive = preferPrimitive)
     }
 
     private fun vibrator(context: Context): Vibrator? =

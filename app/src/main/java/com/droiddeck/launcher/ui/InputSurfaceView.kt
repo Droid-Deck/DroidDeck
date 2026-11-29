@@ -482,7 +482,7 @@ class InputSurfaceView(
             }
             override fun onButton(button: Int, pressed: Boolean, x: Float, y: Float) { source?.gestureButton(button, pressed) }
             override fun onWheel(steps: Int) { source?.gestureWheel(steps) }
-            override fun onLongPress() { feedback(this@TrackpadView, HapticFeedbackConstants.LONG_PRESS) }
+            override fun onLongPress() { feedback(this@TrackpadView, HapticFeedbackConstants.LONG_PRESS, click = true) }
         }).apply { bounds = RectF(-1e9f, -1e9f, 1e9f, 1e9f) }
 
         private var touching = false

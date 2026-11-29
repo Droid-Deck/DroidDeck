@@ -81,13 +81,14 @@ internal fun InputElementProperties(element: InputSurfaceElement, action: InputA
 
     // Per-button virtual haptics (amplitude step=10, duration step=2ms, presets + heavier/lighter)
     val hapticContext = LocalContext.current
-    val effectiveHaptic = VirtualHaptics.effectiveSpec(element)
-    val defaultHaptic = VirtualHaptics.defaultFor(element)
-    fun applyHaptic(amp: Int, ms: Int) {
+    val editClick = element.hasClick
+    val effectiveHaptic = VirtualHaptics.effectiveSpec(element, click = editClick)
+    val defaultHaptic = VirtualHaptics.defaultFor(element, click = editClick)
+    fun applyHaptic(amp: Int, ms: Int, preferPrimitive: Boolean = false) {
         val clampedAmp = amp.coerceIn(0, 255)
         val clampedMs = ms.coerceIn(2, 40)
         onChange(element.copy(hapticAmplitude = clampedAmp, hapticDurationMs = clampedMs))
-        if (clampedAmp > 0) VirtualHaptics.play(hapticContext, null, clampedAmp, clampedMs)
+        if (clampedAmp > 0) VirtualHaptics.play(hapticContext, null, clampedAmp, clampedMs, preferPrimitive = preferPrimitive)
     }
     Spacer(Modifier.height(8.dp))
     Text(stringResource(R.string.input_haptics_title, defaultHaptic.amp, defaultHaptic.ms),
