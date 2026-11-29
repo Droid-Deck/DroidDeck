@@ -26,10 +26,9 @@ before and after it and `AHardwareBuffer` for the hand-off.
 - `/dev/fastrpc-cdsp` is `crw-rw-r-- system system`. The DroidDeck app uid (10120 here) fails `access(W_OK)`, so an
   unprivileged app cannot open a FastRPC session on the compute DSP on this firmware, whatever it bundles. The
   reference fork targets devices where the node is world-writable. `NpuInfo` reports this as "app cannot open it".
-- The AYANEO Pocket FIT Elite (SM8750P, stock, no root) has the same node, same `0664 system:system`, and the same
-  DAC result for a non-`system` uid, so this is the stock 8 Elite layout and not a Retroid quirk. The check was done as
-  the adb shell uid, which has the same "other" bits as an app uid; DroidDeck's own uid has not run it on the FIT Elite
-  because the fast deploy loop needs `tools/build_local.sh` first.
+- The AYANEO Pocket FIT Elite (SM8750P, stock firmware, no root) has the same node, `0664 system:system`. Tested as a
+  real app uid (`run-as` on the reference fork's debug APK, uid 10185): `access(W_OK)` fails. The two `-secure` nodes are
+  `0644` and not writable either. So this is the stock 8 Elite layout and not a Retroid quirk.
 - The vendor partition has `libcdsprpc.so` but no QNN libraries, so the runtime has to be bundled or downloaded.
 - SELinux is permissive on this unit (Magisk), so it says nothing about a stock device. The DAC check is the
   conclusion that holds.
