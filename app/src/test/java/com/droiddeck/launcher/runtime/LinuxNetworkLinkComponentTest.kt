@@ -188,4 +188,39 @@ class LinuxNetworkLinkComponentTest {
         ReflectionHelpers.callInstanceMethod<Unit>(component, "replace", from(java.io.File::class.java, file), from(String::class.java, "nameserver 8.8.8.8\n"))
         assertEquals("nameserver 8.8.8.8\n", file.readText())
     }
+
+    private val telemetryLine = "0.0.0.0 " + LinuxNetworkLinkComponent.UNITY_TELEMETRY_HOSTS.joinToString(" ")
+
+    @Test
+    fun newHostsFileHasLocalhostAndRefusesUnityTelemetry() {
+        val text = LinuxNetworkLinkComponent.hostsText(null)
+        assertTrue(text.startsWith("127.0.0.1 localhost\n::1 localhost\n"))
+        assertTrue(text.contains("$telemetryLine\n"))
+        assertTrue("stats.unity3d.com" in LinuxNetworkLinkComponent.UNITY_TELEMETRY_HOSTS)
+    }
+
+    @Test
+    fun hostsKeepsTheUsersLinesAndWritesTheBlockOnce() {
+        val user = "127.0.0.1 localhost\n::1 localhost\n10.0.0.5 nas.lan\n"
+        val once = LinuxNetworkLinkComponent.hostsText(user)
+        assertTrue(once.startsWith(user))
+        assertEquals(once, LinuxNetworkLinkComponent.hostsText(once))
+        assertEquals(1, once.lines().count { it == telemetryLine })
+    }
+
+    @Test
+    fun hostsReplacesAnOlderBlockWithTheCurrentList() {
+        val old = "127.0.0.1 localhost\n# DroidDeck: Unity telemetry is refused (start)\n0.0.0.0 old.example\n" +
+            "# DroidDeck: Unity telemetry is refused (end)\n10.0.0.5 nas.lan\n"
+        val text = LinuxNetworkLinkComponent.hostsText(old)
+        assertFalse(text.contains("old.example"))
+        assertTrue(text.contains("10.0.0.5 nas.lan\n"))
+        assertTrue(text.contains("$telemetryLine\n"))
+    }
+
+    @Test
+    fun hostsAddsLocalhostOnlyWhenItIsMissing() {
+        assertTrue(LinuxNetworkLinkComponent.hostsText("10.0.0.5 nas.lan\n").startsWith("127.0.0.1 localhost\n::1 localhost\n10.0.0.5 nas.lan\n"))
+        assertEquals(1, LinuxNetworkLinkComponent.hostsText("127.0.0.1 localhost\n").lines().count { "localhost" in it })
+    }
 }
