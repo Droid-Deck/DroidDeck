@@ -852,6 +852,7 @@ static ASurfaceControl *swap_sc_begin(struct layer *l) {
     if (!win || win != l->win) return NULL;
     ASurfaceControl *fresh = api.createFromWindow(win, l->name);
     if (!fresh) {
+        l->recreate_pending = 1;
         droiddeck_log("error", "layer: %s: composition recovery could not create a new SurfaceControl", l->name);
         return NULL;
     }
