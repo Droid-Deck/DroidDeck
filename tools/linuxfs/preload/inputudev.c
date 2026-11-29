@@ -34,6 +34,8 @@
   "NAME=\"Xbox 360 Controller (%d)\"\n"                                                            \
   "PHYS=\"usb-fakeinput/input%d\"\n"
 
+#define RING_SDL_ID "0x045e/0x028e"
+
 #define PARENT_NAME "droiddeck-input"
 #define PARENT_SYSPATH_FORMAT "/sys/devices/droiddeck%d/" PARENT_NAME "%d"
 #define EVENT_SYSPATH_FORMAT PARENT_SYSPATH_FORMAT "/event%d"
@@ -48,6 +50,8 @@ struct pad {
   int parent;
   int live;
 };
+
+static const char *ring_uevent_format(void);
 
 static struct pad pads[PAD_MAX];
 static struct pad parents[PAD_MAX];
@@ -89,7 +93,7 @@ static void discover_pads(void) {
         snprintf(pad->syspath, sizeof(pad->syspath), EVENT_SYSPATH_FORMAT, (int)slot, (int)slot,
                  (int)slot);
         snprintf(pad->devnode, sizeof(pad->devnode), "/dev/input/event%ld", slot);
-        snprintf(pad->uevent, sizeof(pad->uevent), PAD_UEVENT_FORMAT, (int)slot, (int)slot);
+        snprintf(pad->uevent, sizeof(pad->uevent), ring_uevent_format(), (int)slot, (int)slot);
         pad->devnum = makedev(13, EVENT_MINOR_BASE + (unsigned int)slot);
         pad->node = (int)slot;
         pad->live = 1;
@@ -137,6 +141,21 @@ static int any_virtual_pad(void) {
   return 0;
 }
 
+static int sdl_bus_skips_ring_pad(void) {
+  const char *steam_virtual = getenv("FAKE_EVDEV_STEAM_VIRTUAL");
+  const char *except = getenv("SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT");
+  const char *ignore = getenv("SDL_GAMECONTROLLER_IGNORE_DEVICES");
+
+  if (steam_virtual != NULL && atoi(steam_virtual) != 0) return 1;
+  if (except != NULL) return strcasestr(except, RING_SDL_ID) == NULL;
+  return ignore != NULL && strcasestr(ignore, RING_SDL_ID) != NULL;
+}
+
+static const char *ring_uevent_format(void) {
+  if (uinput_enabled() && any_virtual_pad()) return PAD_PHYSICAL_UEVENT_FORMAT;
+  return sdl_bus_skips_ring_pad() ? PAD_UEVENT_FORMAT : PAD_PHYSICAL_UEVENT_FORMAT;
+}
+
 static void refresh_locked(int node) {
   struct pad *pad = &pads[node];
 
@@ -167,9 +186,7 @@ static void refresh_locked(int node) {
     } else {
       snprintf(pad->devnode, sizeof(pad->devnode), "/dev/input/event%d", node);
       pad->live = 1;
-      if (uinput_enabled())
-        snprintf(pad->uevent, sizeof(pad->uevent),
-                 any_virtual_pad() ? PAD_PHYSICAL_UEVENT_FORMAT : PAD_UEVENT_FORMAT, node, node);
+      snprintf(pad->uevent, sizeof(pad->uevent), ring_uevent_format(), node, node);
     }
   }
   sync_parent(node);
@@ -441,11 +458,46 @@ static void *next_symbol(const char *name) {
 char *dd_cached_realpath(const char *path, char *resolved, char *(*real)(const char *, char *))
     __attribute__((visibility("hidden")));
 
-static int caller_is_winebus(void *caller) {
+static int caller_in_library(void *caller, const char *library) {
   Dl_info info;
 
   if (dladdr(caller, &info) == 0 || info.dli_fname == NULL) return 0;
-  return strstr(info.dli_fname, "winebus.so") != NULL;
+  return strstr(info.dli_fname, library) != NULL;
+}
+
+static int caller_is_winebus(void *caller) { return caller_in_library(caller, "winebus.so"); }
+
+typedef int (*sdl_rumble_fn)(void *, uint16_t, uint16_t, uint32_t);
+static _Atomic(sdl_rumble_fn) real_sdl_rumble;
+static atomic_int winebus_drives_sdl;
+
+static int winebus_sdl_rumble(void *joystick, uint16_t low, uint16_t high, uint32_t duration) {
+  sdl_rumble_fn real = atomic_load_explicit(&real_sdl_rumble, memory_order_acquire);
+
+  if (caller_is_winebus(__builtin_return_address(0))) {
+    atomic_store_explicit(&winebus_drives_sdl, 1, memory_order_release);
+    if (low != 0 || high != 0) duration = 0;
+  }
+  return real(joystick, low, high, duration);
+}
+
+static void *winebus_sdl_rumble_dlsym(void *handle, const char *name) {
+  (void)handle;
+  (void)name;
+  return (void *)winebus_sdl_rumble;
+}
+
+static void *sdl_rumble_target(void *handle, void *(*forward)(void *, const char *)) {
+  sdl_rumble_fn expected = NULL;
+  sdl_rumble_fn found;
+
+  if (handle == RTLD_NEXT || handle == RTLD_DEFAULT) return NULL;
+  found = (sdl_rumble_fn)forward(handle, "SDL_JoystickRumble");
+  if (found == NULL) return NULL;
+  atomic_compare_exchange_strong_explicit(&real_sdl_rumble, &expected, found, memory_order_acq_rel,
+                                          memory_order_acquire);
+  if (atomic_load_explicit(&real_sdl_rumble, memory_order_acquire) != found) return NULL;
+  return (void *)winebus_sdl_rumble_dlsym;
 }
 
 __attribute__((visibility("hidden"))) int dd_winebus_rumble_ioctl(int (*real)(int, unsigned long, void *), int fd,
@@ -454,7 +506,10 @@ __attribute__((visibility("hidden"))) int dd_winebus_rumble_ioctl(int (*real)(in
   struct ff_effect *effect = arg;
   __u16 length;
 
-  if (request != EVIOCSFF || effect == NULL || effect->type != FF_RUMBLE || !caller_is_winebus(caller)) return 0;
+  if (request != EVIOCSFF || effect == NULL || effect->type != FF_RUMBLE) return 0;
+  if (!caller_is_winebus(caller) && !(atomic_load_explicit(&winebus_drives_sdl, memory_order_acquire) &&
+                                      caller_in_library(caller, "libSDL")))
+    return 0;
   length = effect->replay.length;
   effect->replay.length = 0;
   *rc = real(fd, request, arg);
@@ -1195,7 +1250,10 @@ static void *own_dlsym(void *handle, const char *name) {
 __attribute__((visibility("hidden"), used)) void *inputudev_dlsym_target(void *handle, const char *name) {
   void *forward = real_dlsym();
 
-  (void)handle;
+  if (forward != NULL && name != NULL && strcmp(name, "SDL_JoystickRumble") == 0) {
+    void *rumble = sdl_rumble_target(handle, forward);
+    if (rumble != NULL) return rumble;
+  }
   if (name != NULL && strncmp(name, "udev_", 5) == 0 && own_udev_symbol(name) != NULL &&
       !steam_client_process())
     return (void *)own_dlsym;
