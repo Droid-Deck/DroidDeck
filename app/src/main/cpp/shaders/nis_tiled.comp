@@ -330,7 +330,7 @@ void main() {
     int fx_int = int(fx * float(kPhaseCount));
     int fy_int = int(fy * float(kPhaseCount));
 
-    ivec2 tileOffset = ivec2(int(fsx), int(fsy)) - tileOrigin - ivec2(2);
+    ivec2 tileOffset = ivec2(int(fsx), int(fsy)) - baseSrcFloor;
     float p[6][6];
     for (int i = 0; i < 6; ++i) {
         for (int j = 0; j < 6; ++j) {
