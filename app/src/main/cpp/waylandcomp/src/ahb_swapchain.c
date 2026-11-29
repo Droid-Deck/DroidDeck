@@ -200,10 +200,16 @@ int ahb_swapchain_present(struct dmabuf_buffer *b, struct surface *s, int scene_
     } else {
         if (!g_export_failed_logged) {
             g_export_failed_logged = 1;
-            droiddeck_log("layer", "zero-copy: no acquire fence from the game's dma-buf (%s): its frames are copied instead",
-                       dmabuf_fd >= 0 ? strerror(errno) : "no dma-buf fd");
+            droiddeck_log("layer", "zero-copy: no acquire fence from the game's dma-buf (%s): %s",
+                       dmabuf_fd >= 0 ? strerror(errno) : "no dma-buf fd",
+                       draw ? "its frames are copied instead" : "it cannot be copied, so each frame is waited for on the CPU");
         }
-        return -1;
+        if (dmabuf_fd >= 0) {
+            struct pollfd p = {.fd = dmabuf_fd, .events = POLLIN};
+            int r;
+            do { r = poll(&p, 1, 100); } while (r < 0 && errno == EINTR);
+        }
+        if (draw) return -1;
     }
     int r = sc_layer_present_ahb(ab->ahb, ab->w, ab->h, acquire, (void *)(uintptr_t)ab->id, scene_w, scene_h, draw,
                                  s ? droiddeck_surface_color(s) : NULL, ab->format);
