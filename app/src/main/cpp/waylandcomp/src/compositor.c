@@ -914,6 +914,7 @@ int droiddeck_hud_frame_times(float *out, int len, int64_t *total) {
     return (int)n;
 }
 static uint64_t g_game_frames;
+static _Atomic int64_t g_scene_work_ns;
 extern void droiddeck_on_game_surface(const char *window, const char *gpu);
 extern void droiddeck_on_game_frame(void);
 extern void droiddeck_on_compositor_frame(void);
@@ -1103,6 +1104,8 @@ static void note_game_frame_gap(void) {
 }
 
 uint64_t droiddeck_game_frames(void) { return g_game_frames; }
+int64_t droiddeck_scene_work_ns(void) { return atomic_load_explicit(&g_scene_work_ns, memory_order_relaxed); }
+int droiddeck_content_fps(void) { return g_content_fps; }
 
 struct dmabuf_buffer *droiddeck_dmabuf_from_resource(struct wl_resource *buffer) { return get_dmabuf(buffer); }
 int droiddeck_dmabuf_fd(const struct dmabuf_buffer *b) { return b && b->n_planes > 0 ? b->fd[0] : -1; }
@@ -2735,6 +2738,9 @@ static void render_scene(void) {
     const int64_t scene_ns = now_ns() - t_scene;
     g_perf.scene_ns += scene_ns;
     if (scene_ns > g_perf.scene_max_ns) g_perf.scene_max_ns = scene_ns;
+    const int64_t prev_work = atomic_load_explicit(&g_scene_work_ns, memory_order_relaxed);
+    const int64_t ema_work = prev_work > 0 ? (prev_work * 3 + scene_ns) / 4 : scene_ns;
+    atomic_store_explicit(&g_scene_work_ns, ema_work, memory_order_relaxed);
 }
 
 static int on_fallback_timer(void *data) {

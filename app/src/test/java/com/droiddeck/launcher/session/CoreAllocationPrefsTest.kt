@@ -31,4 +31,12 @@ class CoreAllocationPrefsTest {
         assertEquals("7", SessionPrefs.clientCpus(app))
         assertEquals("3,4,5,6", SessionPrefs.gameCpus(app))
     }
+
+    @Test fun sustainedCoresIsolates4GhzPrimeClusterWhenSixPerformanceCoresExist() {
+        val sm8750 = mapOf(0 to 3.53, 1 to 3.53, 2 to 3.53, 3 to 3.53, 4 to 3.53, 5 to 3.53, 6 to 4.47, 7 to 4.47)
+        assertEquals("0,1,2,3,4,5", com.droiddeck.launcher.core.CpuCores.sustainedCores(sm8750))
+
+        val sm8550 = mapOf(0 to 2.02, 1 to 2.02, 2 to 2.02, 3 to 2.80, 4 to 2.80, 5 to 2.80, 6 to 2.80, 7 to 3.20)
+        assertEquals("", com.droiddeck.launcher.core.CpuCores.sustainedCores(sm8550))
+    }
 }

@@ -996,6 +996,7 @@ object SessionPrefs {
 
     fun setClientCpusOverride(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("clientCpusOverride", on).apply()
+        GameEnvironmentStore.publishGameCores(context)
     }
 
     fun clientCpus(context: Context): String = prefs(context).getString("clientCpus", "").orEmpty()
@@ -1009,6 +1010,13 @@ object SessionPrefs {
     fun setGameCpus(context: Context, list: String) {
         prefs(context).edit().putString("gameCpus", list).apply()
         GameEnvironmentStore.publishGameCores(context)
+    }
+
+    fun effectiveGameCpus(context: Context, sustainedOverride: String? = null): String {
+        val explicit = gameCpus(context)
+        if (explicit.isNotEmpty()) return com.droiddeck.launcher.core.CpuCores.restrictionOrEmpty(explicit)
+        if (clientCpusOverride(context) || !paceCores(context)) return ""
+        return sustainedOverride ?: com.droiddeck.launcher.core.CpuCores.sustainedCores()
     }
 
     fun noXalia(context: Context): Boolean = prefs(context).getBoolean("noXalia", true)
@@ -1073,6 +1081,7 @@ object SessionPrefs {
 
     fun setPaceCores(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("paceCores", on).apply()
+        GameEnvironmentStore.publishGameCores(context)
     }
 
     fun gamescopeRealtime(context: Context): Boolean = prefs(context).getBoolean("gamescopeRealtime", false)
@@ -1088,7 +1097,14 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("gpuClockPin", on).apply()
     }
 
-    fun gameThreadHints(context: Context): Boolean = prefs(context).getBoolean("gameThreadHints", true)
+    fun gameThreadHints(context: Context): Boolean =
+        prefs(context).getBoolean("gameThreadHints", android.os.Build.VERSION.SDK_INT >= 31 && android.os.Build.SOC_MODEL == "CQ8725S")
+
+    fun thermalGovernor(context: Context): Boolean = prefs(context).getBoolean("thermalGovernor", true)
+
+    fun setThermalGovernor(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("thermalGovernor", on).apply()
+    }
 
     /** Whether the phone's shared storage (/sdcard) is mounted into the Linux container. */
     @JvmStatic
@@ -1142,7 +1158,11 @@ object SessionPrefs {
         return trimmed.takeIf { Regex("[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?").matches(it) }
     }
 
-    fun tuSysmem(context: Context): Boolean = prefs(context).getBoolean("tuSysmem", true)
+    internal fun defaultTuSysmem(gpu: com.droiddeck.launcher.gpu.GpuInfo = com.droiddeck.launcher.gpu.GpuInfo.detect()): Boolean =
+        !(gpu.family == com.droiddeck.launcher.gpu.GpuInfo.Family.A8XX ||
+            (gpu.family == com.droiddeck.launcher.gpu.GpuInfo.Family.A7XX && gpu.model >= 730))
+
+    fun tuSysmem(context: Context): Boolean = prefs(context).getBoolean("tuSysmem", defaultTuSysmem())
 
     fun setTuSysmem(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("tuSysmem", on).apply()

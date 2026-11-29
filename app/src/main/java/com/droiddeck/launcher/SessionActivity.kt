@@ -3178,6 +3178,16 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun mirrorRefreshLimit(): Int =
         GlassesRendering.mirrorRefreshLimit(glassesSettings, glasses, glassesScreen != null)
 
+    private fun effectiveRefreshLimit(): Int =
+        com.droiddeck.launcher.session.ThermalGovernor.minNonZero(
+            mirrorRefreshLimit(),
+            com.droiddeck.launcher.session.ThermalGovernor.refreshCapHz(),
+        )
+
+    private val thermalListener: () -> Unit = {
+        uiHandler.post { if (!isDestroyed) applyOutputPacing() }
+    }
+
     private fun outputFpsLimit(): Int = outputFpsLimit(pipUi)
 
     private fun outputFpsLimit(pip: Boolean): Int =
@@ -3207,12 +3217,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             PerfMode.pacedRate(ownLimit, guestFrameRate, guestRefresh, contentCadence.rate),
             frameGen?.outputFactor ?: 1, frameGen?.target ?: 0,
         )
-        Log.i(TAG, "perf: " + PerfMode.apply(this, content, mirrorRefreshLimit(), if (ownLimit > 0) 0 else guestRefresh, panelHeld))
+        val refreshCap = effectiveRefreshLimit()
+        Log.i(TAG, "perf: " + PerfMode.apply(this, content, refreshCap, if (ownLimit > 0) 0 else guestRefresh, panelHeld))
         uiHandler.removeCallbacks(panelHeldCheck)
         if (!panelHeld) uiHandler.postDelayed(panelHeldCheck, PANEL_HELD_CHECK_MS)
         if (CompositorHost.isStarted) {
             WaylandCompositor.nativeSetPanelRates(
-                if (glassesScreen == null && !bottomOutputActive) PerfMode.panelRates(this, mirrorRefreshLimit(), panelHeld)
+                if (glassesScreen == null && !bottomOutputActive) PerfMode.panelRates(this, refreshCap, panelHeld)
                 else IntArray(0),
             )
             val hz = refreshHz()
@@ -4089,7 +4100,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val contentRateListener = WaylandCompositor.ContentRateListener { fps ->
         runOnUiThread {
             if (isDestroyed) return@runOnUiThread
-            val changed = if (fps > 0) contentCadence.note(fps, PerfMode.panelRates(this, mirrorRefreshLimit(), panelHeld))
+            val changed = if (fps > 0) contentCadence.note(fps, PerfMode.panelRates(this, effectiveRefreshLimit(), panelHeld))
                           else contentCadence.reset()
             if (changed) {
                 Log.i(TAG, "perf: steady content rate " + contentCadence.rate + " fps")
@@ -6362,6 +6373,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     override fun onResume() {
         super.onResume()
+        com.droiddeck.launcher.session.ThermalGovernor.addListener(thermalListener)
         drawerGameInventoryRevision++
         com.droiddeck.launcher.input.SystemKeyCapture.attach(this, { hasWindowFocus() && !appUiOwnsPointer() && CompositorHost.isStarted }) { event ->
             com.droiddeck.launcher.input.GuestKeys.send(event) { code, down -> sendGuestKey(code, down, 8) }
@@ -6430,8 +6442,18 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     override fun onPause() {
+        com.droiddeck.launcher.session.ThermalGovernor.removeListener(thermalListener)
         departureCleanup()
         super.onPause()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        com.droiddeck.launcher.session.ThermalGovernor.onTrimMemory(level)
+        @Suppress("DEPRECATION")
+        if (level >= TRIM_MEMORY_RUNNING_LOW && !SessionState.suspended) {
+            pausedFrame = null
+        }
     }
 
     private fun departureCleanup() {

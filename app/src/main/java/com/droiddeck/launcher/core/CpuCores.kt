@@ -26,4 +26,13 @@ object CpuCores {
         val cores = parse(list)
         return if (cores.isEmpty() || cores.size >= all.size) "" else format(cores)
     }
+
+    fun sustainedCores(
+        speeds: Map<Int, Double> = all.mapNotNull { core -> maxGhz(core)?.let { core to it } }.toMap(),
+    ): String {
+        if (speeds.size < 8) return ""
+        val perf = speeds.filterValues { it in 2.8..3.95 }.keys
+        val prime = speeds.filterValues { it >= 4.0 }.keys
+        return if (perf.size >= 6 && prime.isNotEmpty()) format(perf) else ""
+    }
 }

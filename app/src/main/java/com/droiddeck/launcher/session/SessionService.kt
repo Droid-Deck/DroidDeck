@@ -609,6 +609,7 @@ class SessionService : Service() {
 
         Log.i(TAG, SessionEvents.step("gpu-clock-pin") { GpuClockPin.start(this) })
         Log.i(TAG, SessionEvents.step("thread-hints") { GameThreadHints.start(this) })
+        Log.i(TAG, SessionEvents.step("thermal-governor") { ThermalGovernor.start(this) })
 
         val size = SessionState.outputSize
         val guest = ArrayList<String>()
@@ -952,6 +953,7 @@ class SessionService : Service() {
             components.clear()
             GpuClockPin.stop(this)
             GameThreadHints.stop()
+            ThermalGovernor.stop()
             com.droiddeck.launcher.stores.StoreLaunchRequests.stop()
             MemoryLog.stop()
             val ended = synchronized(SessionPaths) {
@@ -1113,14 +1115,26 @@ class SessionService : Service() {
         val extra = extraEnv() + agentEnvironment
         guest.addAll(TurnipEnvironment.gameEnvironment(tuOverride, tuDriver, SessionPrefs.tuSysmem(this), extra))
         if (extra.none { it.startsWith("MESA_NO_ERROR=") }) guest.add("${GAME_PREFIX}MESA_NO_ERROR=")
+        if (extra.none { it.startsWith("DXVK_LOG_LEVEL=") }) guest.add("${GAME_PREFIX}DXVK_LOG_LEVEL=none")
+        if (extra.none { it.startsWith("DXVK_STATE_CACHE=") }) guest.add("${GAME_PREFIX}DXVK_STATE_CACHE=1")
         extra.forEach { guest.add(it) }
         com.droiddeck.launcher.gpu.TpUbwcHint.forThisDevice(this)?.let { guest.add("${com.droiddeck.launcher.gpu.TpUbwcHint.ENV}=$it") }
         val clientPinned = steamHere && SessionPrefs.clientCpusOverride(this)
+        val sustained = if (!clientPinned && SessionPrefs.gameCpus(this).isEmpty() && SessionPrefs.paceCores(this)) {
+            CpuCores.sustainedCores()
+        } else ""
         if (clientPinned) {
             guest.add("DD_CLIENT_CPUS=" + CpuCores.listOrAll(SessionPrefs.clientCpus(this)))
+        } else if (sustained.isNotEmpty()) {
+            guest.add("DD_CLIENT_CPUS=$sustained")
         }
-        CpuCores.gameLaunchList(SessionPrefs.gameCpus(this), clientPinned)
-            .takeIf { it.isNotEmpty() }?.let { guest.add("DD_GAME_CPUS=$it") }
+        val gameCpus = CpuCores.gameLaunchList(SessionPrefs.gameCpus(this), clientPinned).ifEmpty { sustained }
+        if (gameCpus.isNotEmpty()) {
+            guest.add("DD_GAME_CPUS=$gameCpus")
+        }
+        if (sustained.isNotEmpty()) {
+            Log.i(TAG, "sustained cores: pinning client and games to $sustained (4+ GHz prime cores reserved)")
+        }
     }
 
     private fun startVkBridge(guest: MutableList<String>, sessionDir: File) {
@@ -2350,6 +2364,7 @@ class SessionService : Service() {
         SessionState.stopRequested = false
         GpuClockPin.stop(this)
         GameThreadHints.stop()
+        ThermalGovernor.stop()
         suspendOperationPending = false
         freezePending = false
         SessionState.suspending = false
@@ -2432,9 +2447,15 @@ class SessionService : Service() {
         super.onTaskRemoved(rootIntent)
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        ThermalGovernor.onTrimMemory(level)
+    }
+
     override fun onDestroy() {
         stopSession(0)
         GameThreadHints.stop()
+        ThermalGovernor.stop()
         if (screenReceiverRegistered) {
             unregisterReceiver(screenReceiver)
             screenReceiverRegistered = false
