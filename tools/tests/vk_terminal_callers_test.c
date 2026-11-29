@@ -7,7 +7,7 @@ struct vk_api g_vk;
 static unsigned operations, acquires, submits, markers, waits, idle_calls, resets;
 static unsigned destroys, releases, lost_notifications, presented_notifications;
 static VkResult idle_answer, fence_answer, acquire_answer, present_answer;
-static unsigned fail_acquire_at;
+static unsigned fail_acquire_at, fence_timeouts;
 static int generated;
 
 /* Every work-issuing callback is an oracle: no GPU operation after a terminal
@@ -19,7 +19,9 @@ static VkResult acquire(VkDevice d, VkSwapchainKHR s, uint64_t t, VkSemaphore a,
 }
 static VkResult idle(VkDevice d) { live(); ++idle_calls; return idle_answer; }
 static VkResult wait_fences(VkDevice d, uint32_t n, const VkFence *f, VkBool32 all, uint64_t t) {
-    live(); ++waits; return fence_answer;
+    live(); ++waits;
+    if (fence_timeouts) { --fence_timeouts; return VK_TIMEOUT; }
+    return fence_answer;
 }
 static VkResult submit(VkQueue q, uint32_t n, const VkSubmitInfo *s, VkFence f) {
     live(); ++submits; if (!s->commandBufferCount) ++markers; return VK_SUCCESS;
@@ -235,7 +237,7 @@ static void acquire_failure(int later, VkResult result) {
     free(g_images); /* test-owned fake resources only */
 }
 
-static void upload_timeout(int single_pixel) {
+static void upload_wait_error(int single_pixel) {
     setup(0);
     uint8_t bytes[48], saved[48], data[16];
     memset(bytes, 0xa5, sizeof(bytes)); memset(data, 0x3c, sizeof(data));
@@ -251,7 +253,7 @@ static void upload_timeout(int single_pixel) {
     assert(bytes[3] == 0x3c && bytes[0] == 0xa5 && releases == 1);
     memcpy(saved, bytes, sizeof(saved));
     struct vkp_image dst = {.image = (VkImage)(uintptr_t)9, .blit_dst = 1, .w = img->w, .h = img->h};
-    fence_answer = VK_TIMEOUT;
+    fence_answer = VK_ERROR_OUT_OF_HOST_MEMORY;
     assert(vkp_blit_image(img, &dst, -1) == -1);
     assert(g_dev_state == -3 && submits == 1 && waits == 1);
     memset(data, 0x7e, sizeof(data));
@@ -279,8 +281,8 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "first-surface-lost")) acquire_failure(0, VK_ERROR_SURFACE_LOST_KHR);
     else if (!strcmp(name, "later-out-of-date")) acquire_failure(1, VK_ERROR_OUT_OF_DATE_KHR);
     else if (!strcmp(name, "later-surface-lost")) acquire_failure(1, VK_ERROR_SURFACE_LOST_KHR);
-    else if (!strcmp(name, "shm-timeout")) upload_timeout(0);
-    else if (!strcmp(name, "pixel-timeout")) upload_timeout(1);
+    else if (!strcmp(name, "shm-wait-error")) upload_wait_error(0);
+    else if (!strcmp(name, "pixel-wait-error")) upload_wait_error(1);
     else if (!strcmp(name, "lost-shm-upload")) {
         setup(0);
         uint8_t bytes[64], data[16];
@@ -295,6 +297,17 @@ int main(int argc, char **argv) {
         free(img.recovery_pixels);
         free(g_images);
     } else if (!strcmp(name, "pass-terminal")) { setup(0); g_dev_state = -3; assert_stopped(); free(g_images); }
+    else if (!strcmp(name, "blit-delayed")) {
+        setup(0);
+        struct vkp_image src = {.image = (VkImage)(uintptr_t)7, .w = 1, .h = 1};
+        struct vkp_image dst = {.image = (VkImage)(uintptr_t)8, .w = 1, .h = 1, .blit_dst = 1};
+        fence_timeouts = 3;
+        assert(vkp_blit_image(&src, &dst, -1) == 0);
+        assert(g_dev_state == 1 && submits == 1 && waits == 4 && destroys == 0);
+        assert(vkp_blit_image(&src, &dst, -1) == 0);
+        assert(g_dev_state == 1 && submits == 2 && waits == 5 && destroys == 0);
+        free(g_images);
+    }
     else if (!strcmp(name, "normal") || !strcmp(name, "framegen")) {
         int extra = !strcmp(name, "framegen"); setup(extra);
         assert(vkp_render(64, 64, NULL, 0) == 0 && g_dev_state == 1);
