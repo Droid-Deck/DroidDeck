@@ -474,7 +474,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
     /** A pair is installed for this Mali: the route Auto switched on in its place goes off again. */
     private fun endMaliFallback() {
         when (SessionPrefs.maliFallbackByAuto(activity)) {
-            "venus" -> SessionPrefs.setVenus(activity, false)
+            "venus" -> SessionPrefs.clearVenus(activity)
             "bridge" -> SessionPrefs.setVkBridge(activity, false)
             else -> return
         }
