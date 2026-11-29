@@ -484,3 +484,14 @@ not wait on fences attached to a dma-buf, so the composite now checks each outpu
 It picks the next image that is neither held by the host nor still being scanned out. Only when every free image is
 still on the display does it wait for one, up to 100 ms. On kernels that cannot attach the fence, the host keeps
 waiting itself and nothing changes. `tools/gamescope/tests/nested-swapchain.cpp` covers the choice and the busy check.
+
+## 0147 wlserver: a touch click presses after the pointer has moved to the finger
+
+In the Left, Right and Middle touch click modes a touch-down warped the pointer to the finger and pressed the button in
+the same instant. A game that handles the press before it updates the hovered item on that frame acted on the item
+under the previous tap. When the touch-down moves the pointer, the press now waits 34 ms, about one frame at 30 fps, so
+the game sees the hover first. A tap that lifts sooner, or within 50 ms of the press, keeps the button down for 50 ms,
+so the game still sees a press and a release on separate frames. A finger that moves more than 16 pixels before the
+press presses at once where it touched, so drags start under the finger. A new touch first finishes the previous tap.
+A touch that does not move the pointer, and trackpad mode, press at once as before.
+`tools/tests/test_gamescope_touch_click_hover.py` compiles the rule from this patch.
