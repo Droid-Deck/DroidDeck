@@ -444,3 +444,33 @@ starts there as before, but no motion is sent for it. The fake pointer position 
 With the patch, the Duo starts with only the bottom bar under the parked pointer hovered and controller focus on the
 first tile (4 of 4 starts), and returns from a game the same way (3 of 3). Making 0100 ignore the X server's initial
 pointer instead was tried and rejected: the centre motion still arrived, and the header or search bar ended up hovered.
+
+## 0143 wlserver: only the first finger drives the emulated mouse
+
+In the Hover, Left, Right, Middle and Trackpad touch click modes every finger warped the X pointer and any finger lifting
+released the click. With a second finger down the pointer jumped between both fingers on every frame while the button
+stayed held, so a dragged item followed whichever finger moved last, and lifting the second finger dropped it under the
+first. The first finger of a gesture now owns the emulated mouse: only it moves the pointer and only its lift releases the
+click. Fingers that land while it is down are ignored, and so are the others once it lifts, until every finger is up.
+Touches the click modes never claimed (Passthrough, Disabled, no focused surface) still release a held click when they
+lift, and the nested pointer (`bAlwaysWarpCursor`) moves the pointer as before. `tools/tests/test_gamescope_touch_click_owner.py`
+compiles the rule from this patch.
+
+## 0144 steamcompmgr: motion into the screen edge does not decide the pointer hold
+
+0133 compares the motion gamescope sends with how the X pointer moves. At the edge of the X screen the pointer cannot move
+further, so a drawn-cursor game whose pointer sat at an edge while touch or mouse motion pushed outward counted as
+holding the pointer: the hold stayed on, every such frame restarted the 30 frames needed to release it, and touch drags
+kept turning into relative motion with no button held. The sent motion is now clamped to what the pointer can reach
+inside the X screen before it is compared, so motion into an edge counts as no motion. A recentring game is detected as
+before, since its pointer stays away from the edges. `tools/tests/test_gamescope_pointer_hold_edge.py` compiles the rule
+from this patch with the 0133 rule.
+
+## 0145 steamcompmgr: touch-down warps do not decide the pointer hold
+
+In click mode every touch-down warps the X pointer to the finger. 0133 read that jump as the pointer not following the
+sent motion, so each new stroke on a drawn-cursor game restarted the 30 following frames needed to release the hold.
+Short strokes never released it, and taps kept landing at the relative pointer instead of under the finger. wlserver now
+counts its touch-down warps, and a frame that contains one is left out of the hold decision. Touch drags, mouse motion
+and mouse warps still count, so a drag on a game that follows the pointer releases the hold and a recentring game is
+still held. `tools/tests/test_gamescope_pointer_hold_touch_down.py` compiles the rule with the 0133 rule.
