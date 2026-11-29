@@ -477,7 +477,7 @@ static void coef_destroy(void) {
 /* nis3's coefficient banks: a 4 KB host-visible uniform buffer (scale then usm), filled once. 0 = ok. */
 static int coef_create(void) {
     VkDescriptorSetLayoutBinding b = {.binding = 0, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-                                      .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT};
+                                      .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT};
     VkDescriptorSetLayoutCreateInfo dli = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 1, .pBindings = &b};
     if (g_vk.CreateDescriptorSetLayout(g_dev, &dli, NULL, &g_coef_dsl) != VK_SUCCESS) goto fail;
     VkDescriptorSetLayout sets[2] = {g_dsl, g_coef_dsl};
@@ -615,7 +615,10 @@ static void nis_compute_objects_ensure(void) {
     if (!g_vk.CreateComputePipelines || !g_vk.CmdDispatch || !g_vk.GetPhysicalDeviceFormatProperties ||
         g_vk.CreateDescriptorSetLayout(g_dev, &dli, NULL, &g_compute_dsl) != VK_SUCCESS) goto fail;
     VkPushConstantRange pcr = {.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT, .offset = 0, .size = sizeof(struct pc_nis_compute)};
-    VkPipelineLayoutCreateInfo pli = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1, .pSetLayouts = &g_compute_dsl, .pushConstantRangeCount = 1, .pPushConstantRanges = &pcr};
+    if (!g_coef_ds && coef_create() != 0) goto fail;
+    if (!g_coef_dsl || !g_coef_ds) goto fail;
+    VkDescriptorSetLayout compute_sets[2] = {g_compute_dsl, g_coef_dsl};
+    VkPipelineLayoutCreateInfo pli = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 2, .pSetLayouts = compute_sets, .pushConstantRangeCount = 1, .pPushConstantRanges = &pcr};
     if (g_vk.CreatePipelineLayout(g_dev, &pli, NULL, &g_compute_pl) != VK_SUCCESS) goto fail;
     VkDescriptorPoolSize sizes[2] = {
         {.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 2},
@@ -796,7 +799,8 @@ static void pass_nis_compute(VkCommandBuffer cmd, struct fx_target *dst, const s
             VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0,
             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
     g_vk.CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_nis_compute_pipe);
-    g_vk.CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_compute_pl, 0, 1, &dst->compute_ds, 0, NULL);
+    VkDescriptorSet compute_sets[2] = {dst->compute_ds, g_coef_ds};
+    g_vk.CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_compute_pl, 0, 2, compute_sets, 0, NULL);
     g_vk.CmdPushConstants(cmd, g_compute_pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(*pc), pc);
     g_vk.CmdDispatch(cmd, ((uint32_t)dst->w + 7u) / 8u, ((uint32_t)dst->h + 7u) / 8u, 1);
     barrier(cmd, dst->img, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
