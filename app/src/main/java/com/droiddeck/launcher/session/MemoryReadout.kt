@@ -104,7 +104,9 @@ object MemoryLog {
         if (thread != null) return
         thread = Thread({
             while (!Thread.currentThread().isInterrupted) {
-                runCatching { MemoryReadout.device()?.let { android.util.Log.i(TAG, line(it, MemoryReadout.split())) } }
+                if (!SessionState.suspended) {
+                    runCatching { MemoryReadout.device()?.let { android.util.Log.i(TAG, line(it, MemoryReadout.split())) } }
+                }
                 try { Thread.sleep(PERIOD_MS) } catch (e: InterruptedException) { break }
             }
         }, "memory-log").apply { isDaemon = true; start() }
