@@ -34,7 +34,7 @@
   "NAME=\"Xbox 360 Controller (%d)\"\n"                                                            \
   "PHYS=\"usb-fakeinput/input%d\"\n"
 
-#define RING_SDL_ID "0x045e/0x028e"
+#define RING_SDL_ID 0x045e028eu
 
 #define PARENT_NAME "droiddeck-input"
 #define PARENT_SYSPATH_FORMAT "/sys/devices/droiddeck%d/" PARENT_NAME "%d"
@@ -141,28 +141,61 @@ static int any_virtual_pad(void) {
   return 0;
 }
 
-static int sdl_id_list_has_ring(const char *list) {
-  char text[4096];
-  size_t length;
+static char *sdl_id_list_text(const char *list) {
+  char *text = NULL;
+  char *grown;
+  size_t length = 0;
+  size_t got;
   FILE *file;
 
-  if (list[0] != '@') return strcasestr(list, RING_SDL_ID) != NULL;
+  if (list[0] != '@') return strdup(list);
   file = fopen(list + 1, "re");
-  if (file == NULL) return 0;
-  length = fread(text, 1, sizeof(text) - 1, file);
+  if (file == NULL) return NULL;
+  do {
+    grown = realloc(text, length + 4097);
+    if (grown == NULL) {
+      free(text);
+      fclose(file);
+      return NULL;
+    }
+    text = grown;
+    got = fread(text + length, 1, 4096, file);
+    length += got;
+  } while (got > 0);
   fclose(file);
   text[length] = '\0';
-  return strcasestr(text, RING_SDL_ID) != NULL;
+  return text;
+}
+
+static int sdl_id_list_entries(const char *list, int *has_ring) {
+  char *text = sdl_id_list_text(list);
+  char *spot = text;
+  uint32_t entry;
+  int entries = 0;
+
+  *has_ring = 0;
+  if (text == NULL) return 0;
+  while ((spot = strstr(spot, "0x")) != NULL) {
+    entry = (uint32_t)(uint16_t)strtol(spot, &spot, 0) << 16;
+    spot = strstr(spot, "0x");
+    if (spot == NULL) break;
+    entry |= (uint16_t)strtol(spot, &spot, 0);
+    entries++;
+    if (entry == RING_SDL_ID) *has_ring = 1;
+  }
+  free(text);
+  return entries;
 }
 
 static int sdl_bus_skips_ring_pad(void) {
   const char *steam_virtual = getenv("FAKE_EVDEV_STEAM_VIRTUAL");
   const char *except = getenv("SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT");
   const char *ignore = getenv("SDL_GAMECONTROLLER_IGNORE_DEVICES");
+  int has_ring;
 
   if (steam_virtual != NULL && atoi(steam_virtual) != 0) return 1;
-  if (except != NULL) return !sdl_id_list_has_ring(except);
-  return ignore != NULL && sdl_id_list_has_ring(ignore);
+  if (except != NULL && sdl_id_list_entries(except, &has_ring) > 0) return !has_ring;
+  return ignore != NULL && sdl_id_list_entries(ignore, &has_ring) > 0 && has_ring;
 }
 
 static const char *ring_uevent_format(void) {
