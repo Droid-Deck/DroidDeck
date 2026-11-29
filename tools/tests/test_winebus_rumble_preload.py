@@ -150,6 +150,8 @@ class WinebusRumblePreloadTest(unittest.TestCase):
 
     def test_sdl_rumble_from_other_code_keeps_its_duration_and_length(self):
         self.assertEqual(self.sdl("p"), ["sdl 65535 32768 duration 1000", "shim type %d length 65535" % 0x50])
+        self.assertEqual(self.sdl("wp"), ["sdl 65535 32768 duration 0", "shim type %d length 0" % 0x50,
+                                          "sdl 65535 32768 duration 1000", "shim type %d length 65535" % 0x50])
 
     def test_winebus_rumble_reaches_the_shim_held_and_comes_back_unchanged(self):
         self.assertEqual(self.upload("winebus"), ["shim type %d length 0" % 0x50, "caller length 1000"])

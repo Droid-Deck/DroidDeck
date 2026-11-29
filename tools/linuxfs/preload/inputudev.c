@@ -469,16 +469,18 @@ static int caller_is_winebus(void *caller) { return caller_in_library(caller, "w
 
 typedef int (*sdl_rumble_fn)(void *, uint16_t, uint16_t, uint32_t);
 static _Atomic(sdl_rumble_fn) real_sdl_rumble;
-static atomic_int winebus_drives_sdl;
+static __thread int winebus_sdl_call;
 
 static int winebus_sdl_rumble(void *joystick, uint16_t low, uint16_t high, uint32_t duration) {
   sdl_rumble_fn real = atomic_load_explicit(&real_sdl_rumble, memory_order_acquire);
+  int result;
 
-  if (caller_is_winebus(__builtin_return_address(0))) {
-    atomic_store_explicit(&winebus_drives_sdl, 1, memory_order_release);
-    if (low != 0 || high != 0) duration = 0;
-  }
-  return real(joystick, low, high, duration);
+  if (!caller_is_winebus(__builtin_return_address(0))) return real(joystick, low, high, duration);
+  if (low != 0 || high != 0) duration = 0;
+  winebus_sdl_call = 1;
+  result = real(joystick, low, high, duration);
+  winebus_sdl_call = 0;
+  return result;
 }
 
 static void *winebus_sdl_rumble_dlsym(void *handle, const char *name) {
@@ -507,9 +509,7 @@ __attribute__((visibility("hidden"))) int dd_winebus_rumble_ioctl(int (*real)(in
   __u16 length;
 
   if (request != EVIOCSFF || effect == NULL || effect->type != FF_RUMBLE) return 0;
-  if (!caller_is_winebus(caller) && !(atomic_load_explicit(&winebus_drives_sdl, memory_order_acquire) &&
-                                      caller_in_library(caller, "libSDL")))
-    return 0;
+  if (!caller_is_winebus(caller) && !(winebus_sdl_call && caller_in_library(caller, "libSDL"))) return 0;
   length = effect->replay.length;
   effect->replay.length = 0;
   *rc = real(fd, request, arg);
