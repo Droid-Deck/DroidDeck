@@ -41,7 +41,20 @@ Copyright (c) 2022 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 
 SPDX-License-Identifier: MIT
 
-The MIT License text above applies to both AMD FidelityFX FSR 1.0 and NVIDIA Image Scaling (NIS).
+The NIS luma prepass (nis_luma.frag), the gather-based NIS pass (nis3.frag) and its
+coefficient banks (nis_coef.h) are from the same NVIDIA reference.
+
+AMD FidelityFX CAS (Contrast Adaptive Sharpening)
+-------------------------------------------------
+The CAS fragment shader (cas_ffx.frag) is ported from AMD's reference header
+GPUOpen-Effects/FidelityFX-CAS ffx-cas/ffx_cas.h (v1.0.2).
+
+Copyright (c) 2017-2019 Advanced Micro Devices, Inc. All rights reserved.
+
+SPDX-License-Identifier: MIT
+
+The MIT License text above applies to AMD FidelityFX FSR 1.0, AMD FidelityFX CAS and
+NVIDIA Image Scaling (NIS).
 
 Snapdragon Game Super Resolution 1 (SGSR1)
 ------------------------------------------

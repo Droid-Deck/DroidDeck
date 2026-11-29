@@ -27,6 +27,18 @@
 #include "ntsc_frag.h"
 #include "crt_frag.h"
 #include "deband_frag.h"
+/* Half-precision upscaler/CAS set (shaders/gen_shaders.sh -DDD_HALF=1), ported from Bannerlator. */
+#include "sgsr_half_frag.h"
+#include "sgsr_quality_half_frag.h"
+#include "nis_luma_half_frag.h"
+#include "nis3_half_frag.h"
+#include "nis_coef.h"
+#include "fsr_easu_half_frag.h"
+#include "fsr_rcas_half_frag.h"
+#include "cas_ffx_half_frag.h"
+#ifdef __ANDROID__
+#include <sys/system_properties.h>
+#endif
 
 #define FX_FORMAT VK_FORMAT_R8G8B8A8_UNORM
 
@@ -221,9 +233,21 @@ static VkDescriptorSetLayout g_dsl;
 static VkPipelineLayout g_pl;
 static VkDescriptorPool g_dpool;
 static VkSampler g_sampler;
-enum { P_SGSR, P_SGSR_HQ, P_NIS, P_EASU, P_RCAS, P_CAS, P_COLOR, P_FXAA, P_FXAA_TOON, P_SMAA_EDGE, P_SMAA_WEIGHTS, P_SMAA_BLEND, P_TOON, P_TOON_COLOR, P_HDR, P_NTSC, P_CRT, P_DEBAND, P_COUNT };
+enum { P_SGSR, P_SGSR_HQ, P_NIS, P_EASU, P_RCAS, P_CAS, P_COLOR, P_FXAA, P_FXAA_TOON, P_SMAA_EDGE, P_SMAA_WEIGHTS, P_SMAA_BLEND, P_TOON, P_TOON_COLOR, P_HDR, P_NTSC, P_CRT, P_DEBAND, P_NIS_LUMA, P_COUNT };
 static VkPipeline g_pipe[P_COUNT];
 static struct fx_target g_t[2], g_mid, g_smaa_edges, g_smaa_weights;
+/* Half set: NIS = nis_luma prepass (scene rgb + luma in alpha, scene size) into g_nissrc, then
+ * nis3 gathers its luma from that alpha, its coefficient banks (nis_coef.h) in a uniform buffer
+ * at descriptor set 1 (g_pl_nis = {g_dsl, g_coef_dsl}, same push-constant range as g_pl).
+ * Old set (or no buffer): nis.frag on the scene, P_NIS_LUMA unused. */
+static struct fx_target g_nissrc;
+static int g_nis_fast;
+static VkDescriptorSetLayout g_coef_dsl;
+static VkPipelineLayout g_pl_nis;
+static VkDescriptorPool g_coef_pool;
+static VkDescriptorSet g_coef_ds;
+static VkBuffer g_coef_buf;
+static VkDeviceMemory g_coef_mem;
 
 static struct { VkImage img; VkImageView view; VkDescriptorSet ds; int w, h; } g_scene;
 
@@ -344,7 +368,7 @@ static VkShaderModule shader(const uint32_t *code, size_t size) {
 
 static VkPipeline post_pipeline_for_renderpass(VkShaderModule vert,
         const uint32_t *frag_code, size_t frag_size, VkRenderPass render_pass,
-        const char *name) {
+        const char *name, VkPipelineLayout layout) {
     VkShaderModule frag = shader(frag_code, frag_size);
     if (!frag) { droiddeck_log("error", "effects: %s: vkCreateShaderModule failed", name); return VK_NULL_HANDLE; }
     VkPipelineShaderStageCreateInfo st[2] = {
@@ -369,7 +393,7 @@ static VkPipeline post_pipeline_for_renderpass(VkShaderModule vert,
     VkGraphicsPipelineCreateInfo pi = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .stageCount = 2,
                                        .pStages = st, .pVertexInputState = &vi, .pInputAssemblyState = &ia,
                                        .pViewportState = &vp, .pRasterizationState = &rs, .pMultisampleState = &ms,
-                                       .pColorBlendState = &cb, .pDynamicState = &ds, .layout = g_pl,
+                                       .pColorBlendState = &cb, .pDynamicState = &ds, .layout = layout,
                                        .renderPass = render_pass, .subpass = 0};
     VkPipeline p = VK_NULL_HANDLE;
     VkResult r = g_vk.CreateGraphicsPipelines(g_dev, VK_NULL_HANDLE, 1, &pi, NULL, &p);
@@ -378,19 +402,84 @@ static VkPipeline post_pipeline_for_renderpass(VkShaderModule vert,
     return p;
 }
 
-static VkPipeline post_pipeline(VkShaderModule vert, const uint32_t *frag_code,
-                                size_t frag_size, const char *name) {
-    return post_pipeline_for_renderpass(vert, frag_code, frag_size, g_rp, name);
+static void coef_destroy(void) {
+    if (g_coef_pool) g_vk.DestroyDescriptorPool(g_dev, g_coef_pool, NULL);   /* frees g_coef_ds */
+    if (g_coef_buf) g_vk.DestroyBuffer(g_dev, g_coef_buf, NULL);
+    if (g_coef_mem) g_vk.FreeMemory(g_dev, g_coef_mem, NULL);
+    if (g_pl_nis) g_vk.DestroyPipelineLayout(g_dev, g_pl_nis, NULL);
+    if (g_coef_dsl) g_vk.DestroyDescriptorSetLayout(g_dev, g_coef_dsl, NULL);
+    g_coef_pool = VK_NULL_HANDLE; g_coef_ds = VK_NULL_HANDLE; g_coef_buf = VK_NULL_HANDLE;
+    g_coef_mem = VK_NULL_HANDLE; g_pl_nis = VK_NULL_HANDLE; g_coef_dsl = VK_NULL_HANDLE;
+}
+
+/* nis3's coefficient banks: a 4 KB host-visible uniform buffer (scale then usm), filled once. 0 = ok. */
+static int coef_create(void) {
+    VkDescriptorSetLayoutBinding b = {.binding = 0, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+                                      .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT};
+    VkDescriptorSetLayoutCreateInfo dli = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 1, .pBindings = &b};
+    if (g_vk.CreateDescriptorSetLayout(g_dev, &dli, NULL, &g_coef_dsl) != VK_SUCCESS) goto fail;
+    VkDescriptorSetLayout sets[2] = {g_dsl, g_coef_dsl};
+    VkPushConstantRange pcr = {.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, .offset = 0, .size = PC_MAX_SIZE};
+    VkPipelineLayoutCreateInfo pli = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 2, .pSetLayouts = sets,
+                                      .pushConstantRangeCount = 1, .pPushConstantRanges = &pcr};
+    if (g_vk.CreatePipelineLayout(g_dev, &pli, NULL, &g_pl_nis) != VK_SUCCESS) goto fail;
+    VkBufferCreateInfo bci = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 4096,
+                              .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
+    if (g_vk.CreateBuffer(g_dev, &bci, NULL, &g_coef_buf) != VK_SUCCESS) goto fail;
+    VkMemoryRequirements req;
+    g_vk.GetBufferMemoryRequirements(g_dev, g_coef_buf, &req);
+    int idx = memtype(req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    if (idx < 0) goto fail;
+    VkMemoryAllocateInfo mai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = req.size, .memoryTypeIndex = (uint32_t)idx};
+    if (g_vk.AllocateMemory(g_dev, &mai, NULL, &g_coef_mem) != VK_SUCCESS) goto fail;
+    if (g_vk.BindBufferMemory(g_dev, g_coef_buf, g_coef_mem, 0) != VK_SUCCESS) goto fail;
+    void *p = NULL;
+    if (g_vk.MapMemory(g_dev, g_coef_mem, 0, 4096, 0, &p) != VK_SUCCESS || !p) goto fail;
+    memcpy(p, kNisCoefScale, sizeof(kNisCoefScale));
+    memcpy((char *)p + sizeof(kNisCoefScale), kNisCoefUsm, sizeof(kNisCoefUsm));
+    g_vk.UnmapMemory(g_dev, g_coef_mem);
+    VkDescriptorPoolSize ps = {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1};
+    VkDescriptorPoolCreateInfo dpi = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 1, .poolSizeCount = 1, .pPoolSizes = &ps};
+    if (g_vk.CreateDescriptorPool(g_dev, &dpi, NULL, &g_coef_pool) != VK_SUCCESS) goto fail;
+    VkDescriptorSetAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = g_coef_pool,
+                                      .descriptorSetCount = 1, .pSetLayouts = &g_coef_dsl};
+    if (g_vk.AllocateDescriptorSets(g_dev, &ai, &g_coef_ds) != VK_SUCCESS) goto fail;
+    VkDescriptorBufferInfo bi = {.buffer = g_coef_buf, .offset = 0, .range = 4096};
+    VkWriteDescriptorSet wr = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g_coef_ds, .dstBinding = 0,
+                               .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .pBufferInfo = &bi};
+    g_vk.UpdateDescriptorSets(g_dev, 1, &wr, 0, NULL);
+    return 0;
+fail:
+    coef_destroy();
+    return -1;
+}
+
+/* nis_luma keeps luma in the target's alpha: only formats with at least 8 alpha bits (not the
+ * 2-bit alpha of the 10-bit HDR composition format) can hold it. */
+static int fx_alpha_holds_luma(VkFormat f) {
+    return f == VK_FORMAT_R8G8B8A8_UNORM || f == VK_FORMAT_B8G8R8A8_UNORM ||
+           f == VK_FORMAT_R16G16B16A16_SFLOAT || f == VK_FORMAT_R16G16B16A16_UNORM;
+}
+
+/* The half-precision upscaler set unless debug.droiddeck.upscale.shaders is "old" (the fp32
+ * shaders, for A/B comparisons). */
+static int upscale_half_set(void) {
+#ifdef __ANDROID__
+    char v[PROP_VALUE_MAX] = {0};
+    if (__system_property_get("debug.droiddeck.upscale.shaders", v) > 0 && strcmp(v, "old") == 0) return 0;
+#endif
+    return 1;
 }
 
 static void objects_destroy(void) {
     if (!g_dev) return;
     scene_release();
     target_destroy(&g_t[0]); target_destroy(&g_t[1]); target_destroy(&g_mid);
-    target_destroy(&g_smaa_edges); target_destroy(&g_smaa_weights);
+    target_destroy(&g_smaa_edges); target_destroy(&g_smaa_weights); target_destroy(&g_nissrc);
     for (int i = 0; i < P_COUNT; i++) { if (g_pipe[i]) g_vk.DestroyPipeline(g_dev, g_pipe[i], NULL); g_pipe[i] = VK_NULL_HANDLE; }
     if (g_dpool) g_vk.DestroyDescriptorPool(g_dev, g_dpool, NULL);
     if (g_pl) g_vk.DestroyPipelineLayout(g_dev, g_pl, NULL);
+    coef_destroy();
     if (g_dsl) g_vk.DestroyDescriptorSetLayout(g_dev, g_dsl, NULL);
     if (g_sampler) g_vk.DestroySampler(g_dev, g_sampler, NULL);
     if (g_smaa_rp) g_vk.DestroyRenderPass(g_dev, g_smaa_rp, NULL);
@@ -467,29 +556,61 @@ static int objects_ensure(void) {
     VkPipelineLayoutCreateInfo pli = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 2, .pSetLayouts = set_layouts,
                                       .pushConstantRangeCount = 1, .pPushConstantRanges = &pcr};
     if (g_vk.CreatePipelineLayout(g_dev, &pli, NULL, &g_pl) != VK_SUCCESS) goto fail;
-    VkDescriptorPoolSize ps = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 8};
+    VkDescriptorPoolSize ps = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 10};
     VkDescriptorPoolCreateInfo dpi = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-                                      .flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT, .maxSets = 8,
+                                      .flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT, .maxSets = 10,
                                       .poolSizeCount = 1, .pPoolSizes = &ps};
     if (g_vk.CreateDescriptorPool(g_dev, &dpi, NULL, &g_dpool) != VK_SUCCESS) goto fail;
 
     VkShaderModule vert = shader(upscale_vert_code, sizeof(upscale_vert_code));
     if (!vert) goto fail;
-#define MK(slot, code, name) do { g_pipe[slot] = post_pipeline(vert, code, sizeof(code), name); if (!g_pipe[slot]) { g_vk.DestroyShaderModule(g_dev, vert, NULL); goto fail; } } while (0)
-    MK(P_SGSR, sgsr_code, "sgsr");
-    MK(P_SGSR_HQ, sgsr_quality_code, "sgsr_quality");
-    MK(P_NIS, nis_code, "nis");
-    MK(P_EASU, fsr_easu_code, "fsr_easu");
-    MK(P_RCAS, fsr_rcas_code, "fsr_rcas");
-    MK(P_CAS, cas_code, "cas");
+#define MKL(slot, code, name, layout) do { g_pipe[slot] = post_pipeline_for_renderpass(vert, code, sizeof(code), g_rp, name, layout); if (!g_pipe[slot]) { g_vk.DestroyShaderModule(g_dev, vert, NULL); goto fail; } } while (0)
+#define MK(slot, code, name) MKL(slot, code, name, g_pl)
+    const int half = upscale_half_set();
+    g_nis_fast = 0;
+    if (half && !fx_alpha_holds_luma(g_fx_fmt))
+        droiddeck_log("effects", "NIS uses nis.frag: the chain format has no 8-bit alpha for the luma prepass");
+    else if (half && coef_create() != 0)
+        droiddeck_log("effects", "NIS coefficient buffer unavailable; NIS uses nis.frag");
+    else if (half)
+        g_nis_fast = 1;
+    if (half) {
+        MK(P_SGSR, sgsr_half_code, "sgsr_half");
+        MK(P_SGSR_HQ, sgsr_quality_half_code, "sgsr_quality_half");
+        if (g_nis_fast) {
+            /* optional: a driver that rejects either fast NIS pipeline gets nis.frag, not a dead chain */
+            g_pipe[P_NIS] = post_pipeline_for_renderpass(vert, nis3_half_code, sizeof(nis3_half_code), g_rp, "nis3_half", g_pl_nis);
+            g_pipe[P_NIS_LUMA] = g_pipe[P_NIS]
+                ? post_pipeline_for_renderpass(vert, nis_luma_half_code, sizeof(nis_luma_half_code), g_rp, "nis_luma_half", g_pl)
+                : VK_NULL_HANDLE;
+            if (!g_pipe[P_NIS] || !g_pipe[P_NIS_LUMA]) {
+                if (g_pipe[P_NIS]) g_vk.DestroyPipeline(g_dev, g_pipe[P_NIS], NULL);
+                g_pipe[P_NIS] = VK_NULL_HANDLE;
+                coef_destroy();
+                g_nis_fast = 0;
+                droiddeck_log("effects", "fast NIS pipelines failed to build; NIS uses nis.frag");
+            }
+        }
+        if (!g_nis_fast) MK(P_NIS, nis_code, "nis");
+        MK(P_EASU, fsr_easu_half_code, "fsr_easu_half");
+        MK(P_RCAS, fsr_rcas_half_code, "fsr_rcas_half");
+        MK(P_CAS, cas_ffx_half_code, "cas_ffx_half");
+    } else {
+        MK(P_SGSR, sgsr_code, "sgsr");
+        MK(P_SGSR_HQ, sgsr_quality_code, "sgsr_quality");
+        MK(P_NIS, nis_code, "nis");
+        MK(P_EASU, fsr_easu_code, "fsr_easu");
+        MK(P_RCAS, fsr_rcas_code, "fsr_rcas");
+        MK(P_CAS, cas_code, "cas");
+    }
     MK(P_COLOR, color_code, "color");
     MK(P_FXAA, fxaa_code, "fxaa");
     MK(P_FXAA_TOON, fxaa_toon_code, "fxaa_toon");
     g_pipe[P_SMAA_EDGE] = post_pipeline_for_renderpass(
-        vert, smaa_edge_code, sizeof(smaa_edge_code), g_smaa_rp, "smaa_edge");
+        vert, smaa_edge_code, sizeof(smaa_edge_code), g_smaa_rp, "smaa_edge", g_pl);
     if (!g_pipe[P_SMAA_EDGE]) { g_vk.DestroyShaderModule(g_dev, vert, NULL); goto fail; }
     g_pipe[P_SMAA_WEIGHTS] = post_pipeline_for_renderpass(
-        vert, smaa_weights_code, sizeof(smaa_weights_code), g_smaa_rp, "smaa_weights");
+        vert, smaa_weights_code, sizeof(smaa_weights_code), g_smaa_rp, "smaa_weights", g_pl);
     if (!g_pipe[P_SMAA_WEIGHTS]) { g_vk.DestroyShaderModule(g_dev, vert, NULL); goto fail; }
     MK(P_SMAA_BLEND, smaa_blend_code, "smaa_blend");
     MK(P_TOON, toon_code, "toon");
@@ -499,9 +620,11 @@ static int objects_ensure(void) {
     MK(P_CRT, crt_code, "crt");
     MK(P_DEBAND, deband_code, "deband");
 #undef MK
+#undef MKL
     g_vk.DestroyShaderModule(g_dev, vert, NULL);
     g_ready = 1;
-    droiddeck_log("effects", "chain ready: 16 pipelines (SGSR, SGSR HQ, NIS, FSR EASU+RCAS, CAS, colour, FXAA, SMAA edge/weights/blend, Toon, HDR, NTSC, CRT, deband) on %s", vkp_gpu_name());
+    droiddeck_log("effects", "chain ready: 16 pipelines (SGSR, SGSR HQ, NIS, FSR EASU+RCAS, CAS, colour, FXAA, SMAA edge/weights/blend, Toon, HDR, NTSC, CRT, deband), %s upscalers%s, on %s",
+               half ? "half-precision" : "old fp32", g_nis_fast ? " + NIS luma prepass" : "", vkp_gpu_name());
     return 0;
 fail:
     objects_destroy();
@@ -529,6 +652,8 @@ static void pass_renderpass(VkCommandBuffer cmd, VkRenderPass render_pass,
     g_vk.CmdBeginRenderPass(cmd, &rpi, VK_SUBPASS_CONTENTS_INLINE);
     g_vk.CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
     g_vk.CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, g_pl, 0, 1, &src, 0, NULL);
+    if (g_nis_fast && p == g_pipe[P_NIS] && g_coef_ds) /* nis3: coefficient banks at set 1 */
+        g_vk.CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, g_pl_nis, 1, 1, &g_coef_ds, 0, NULL);
     g_vk.CmdPushConstants(cmd, g_pl, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, pcsz, pc);
     g_vk.CmdDraw(cmd, 4, 1, 0, 0);
     g_vk.CmdEndRenderPass(cmd);
@@ -633,7 +758,31 @@ VkImage vkp_effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int sce
                 pc.vp[0] = 1.0f / (float)scene_w; pc.vp[1] = 1.0f / (float)scene_h;
                 pc.vp[2] = (float)scene_w;        pc.vp[3] = (float)scene_h;
                 pc.edge = spatial == 7 ? sharp01 : 0.5f + sharp01 * 4.0f;
-                pass(cmd, g_pipe[spatial == 3 ? P_SGSR : spatial == 8 ? P_SGSR_HQ : P_NIS], dst, g_scene.ds, &pc, sizeof(pc));
+                VkDescriptorSet src = g_scene.ds;
+                int nis_pipe = P_NIS;
+                if (spatial == 7 && g_nis_fast &&
+                    target_ensure(&g_nissrc, scene_w, scene_h, FX_SCRATCH_USAGE, "NIS luma") != 0) {
+                    /* nis3 needs the prepass image; without it this frame takes SGSR from the scene
+                     * instead of dropping every effect */
+                    static int warned;
+                    if (!__atomic_exchange_n(&warned, 1, __ATOMIC_RELAXED))
+                        droiddeck_log("error", "effects: NIS luma target allocation failed; SGSR instead");
+                    nis_pipe = P_SGSR;
+                    pc.edge = 0.5f + sharp01 * 4.0f;
+                } else if (spatial == 7 && g_nis_fast) {
+                    /* NIS prepass: scene -> g_nissrc 1:1 (rgb + luma in alpha); only ndc is read. */
+                    struct pc_res pl = {0};
+                    SET_NDC(pl);
+                    VkViewport scene_vp = {0, 0, (float)scene_w, (float)scene_h, 0, 1};
+                    VkRect2D scene_sc = {{0, 0}, {(uint32_t)scene_w, (uint32_t)scene_h}};
+                    g_vk.CmdSetViewport(cmd, 0, 1, &scene_vp);
+                    g_vk.CmdSetScissor(cmd, 0, 1, &scene_sc);
+                    pass(cmd, g_pipe[P_NIS_LUMA], &g_nissrc, g_scene.ds, &pl, sizeof(pl.ndc));
+                    g_vk.CmdSetViewport(cmd, 0, 1, &chain_vp);
+                    g_vk.CmdSetScissor(cmd, 0, 1, &chain_sc);
+                    src = g_nissrc.ds;
+                }
+                pass(cmd, g_pipe[spatial == 3 ? P_SGSR : spatial == 8 ? P_SGSR_HQ : nis_pipe], dst, src, &pc, sizeof(pc));
             } else if (spatial == 6) {
                 struct pc_rcas pc = {0};
                 SET_NDC(pc);
