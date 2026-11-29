@@ -47,11 +47,15 @@ object MaliGraphics {
         else -> MaliGraphicsMode.AUTO
     }
 
-    fun resolve(context: Context, choice: MaliGraphicsMode = SessionPrefs.maliGraphicsMode(context)): MaliGraphicsMode {
-        if (!DeviceSupport.mali()) return MaliGraphicsMode.AUTO
+    fun resolve(context: Context, choice: MaliGraphicsMode? = null): MaliGraphicsMode {
+        if (!DeviceSupport.mali()) return when {
+            VenusComponent.wanted(context) -> MaliGraphicsMode.VENUS
+            DeviceSupport.vkBridge(context) -> MaliGraphicsMode.BRIDGE
+            else -> MaliGraphicsMode.AUTO
+        }
         val drivers = LinuxVulkanDriverManager(context)
         return resolve(
-            choice,
+            choice ?: SessionPrefs.maliGraphicsMode(context),
             selectedDriver = drivers.isMaliCompatible(SessionPrefs.linuxDriver(context)),
             venus = VenusComponent.available(context) && VenusComponent.hostVulkanTooOld(context) == null,
             bridgeUsable = DeviceSupport.bridgeUsable() && bridgeBinaryPresent(context),

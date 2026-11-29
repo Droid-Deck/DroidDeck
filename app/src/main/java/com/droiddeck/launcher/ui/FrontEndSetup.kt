@@ -229,7 +229,7 @@ internal fun SetupPanel(
     val runtimeOk = s.ready && !s.busy && !s.removalPending
     val checks = listOf(gpuOk, runtimeOk, !limitBlocks, signedIn)
     val passing = checks.count { it }
-    var showChecks by rememberSaveable { mutableStateOf(DeviceSupport.mali()) }
+    var showChecks by rememberSaveable { mutableStateOf(DeviceSupport.mali() || s.vkBridge) }
     Rise(0, Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier.fillMaxSize().bumpers(
@@ -283,14 +283,29 @@ internal fun SetupPanel(
                                     else stringResource(R.string.setup_gpu_unsupported_detail, gpuName)
                                 },
                                 divider = divider || bridgeModeRow,
-                                action = if (!DeviceSupport.mali()) null else { {
-                                    ChoiceChip(
-                                        host, "mali-graphics", stringResource(R.string.mali_path_choice),
-                                        com.droiddeck.launcher.session.MaliGraphicsMode.entries.map { it to stringResource(it.label) },
-                                        s.maliGraphicsMode, enabled = !s.sessionRunning && !s.runtimeActionsBlocked,
-                                        onPick = a.onMaliGraphicsMode,
-                                    )
-                                } },
+                                action = when {
+                                    s.adreno -> null
+                                    DeviceSupport.mali() -> { {
+                                        ChoiceChip(
+                                            host, "mali-graphics", stringResource(R.string.mali_path_choice),
+                                            com.droiddeck.launcher.session.MaliGraphicsMode.entries.map { it to stringResource(it.label) },
+                                            s.maliGraphicsMode, enabled = !s.sessionRunning && !s.runtimeActionsBlocked,
+                                            onPick = a.onMaliGraphicsMode,
+                                        )
+                                    } }
+                                    else -> { {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            SecondaryButton(
+                                                stringResource(if (s.venus) R.string.setup_gpu_venus_on else R.string.setup_gpu_venus_off),
+                                                enabled = !s.sessionRunning, compact = true, onClick = { a.onVenus(!s.venus) },
+                                            )
+                                            SecondaryButton(
+                                                stringResource(if (s.vkBridge) R.string.setup_gpu_bridge_on else R.string.setup_gpu_bridge_off),
+                                                enabled = !s.sessionRunning, compact = true, onClick = { a.onVkBridge(!s.vkBridge) },
+                                            )
+                                        }
+                                    } }
+                                },
                             )
                             if (bridgeModeRow) CheckRow(
                                 CheckState.OK,

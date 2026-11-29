@@ -3,6 +3,7 @@ package com.droiddeck.launcher.session
 import android.content.Context
 import android.os.Process
 import android.util.Log
+import com.droiddeck.launcher.core.DeviceSupport
 import com.droiddeck.launcher.core.FileUtils
 import com.droiddeck.launcher.core.HostProcess
 import com.droiddeck.launcher.core.SessionPart
@@ -43,7 +44,7 @@ class VenusComponent(private val logFile: File?) : SessionPart() {
             Log.i(TAG, line)
             out?.let { synchronized(it) { it.println(line); it.flush() } }
         })
-        check(pid > 0) { context.getString(com.droiddeck.launcher.R.string.mali_venus_start_failed) }
+        if (DeviceSupport.mali()) check(pid > 0) { context.getString(com.droiddeck.launcher.R.string.mali_venus_start_failed) }
         Log.i(TAG, "vtest server pid $pid on $socket")
     }
 
@@ -61,7 +62,8 @@ class VenusComponent(private val logFile: File?) : SessionPart() {
 
         @JvmStatic
         fun wanted(context: Context): Boolean =
-            SessionPrefs.venus(context)
+            if (DeviceSupport.mali()) SessionPrefs.venus(context)
+            else DeviceSupport.bridgeUsable() && SessionPrefs.venus(context) && available(context) && hostVulkanTooOld(context) == null
 
         /** The phone driver's Vulkan version when it is below 1.2: gamescope skips such a device, so Venus cannot run. */
         @JvmStatic

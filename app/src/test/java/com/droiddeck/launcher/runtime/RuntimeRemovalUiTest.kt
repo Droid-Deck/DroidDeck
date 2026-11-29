@@ -2,6 +2,8 @@ package com.droiddeck.launcher.runtime
 
 import com.droiddeck.launcher.FrontEndActivity
 import com.droiddeck.launcher.SessionActivity
+import com.droiddeck.launcher.gpu.GpuInfo
+import com.droiddeck.launcher.gpu.ShadowGpuInfo
 import com.droiddeck.launcher.session.MaliGraphicsMode
 import com.droiddeck.launcher.session.SessionPhase
 import com.droiddeck.launcher.session.SessionPrefs
@@ -54,7 +56,9 @@ class RuntimeRemovalUiTest {
         assertFalse(LinuxRuntimeInstaller.isBusy())
     }
 
+    @Config(instrumentedPackages = ["com.droiddeck.launcher.gpu.GpuInfo"], shadows = [ShadowGpuInfo::class])
     @Test fun maliGraphicsModeCannotBeChangedDuringSessionStartupOrRuntimeRemoval() {
+        ShadowGpuInfo.setGpu(GpuInfo.Family.MALI_OTHER, "Mali-G1-Ultra")
         val activity = Robolectric.buildActivity(FrontEndActivity::class.java).get()
         val pick = FrontEndActivity::class.java.getDeclaredMethod("pickMaliGraphicsMode", MaliGraphicsMode::class.java)
             .apply { isAccessible = true }

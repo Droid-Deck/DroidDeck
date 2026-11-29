@@ -1611,6 +1611,16 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         onRemovePackage = { id -> removePackage(id) },
                         onRuntime = { onRuntimeButton() },
                         onMaliGraphicsMode = ::pickMaliGraphicsMode,
+                        onVkBridge = { on ->
+                            SessionPrefs.setVkBridge(this, on)
+                            vkBridge = on
+                            if (!on) com.droiddeck.launcher.session.ComponentsManager.settleAutoDxvk(this)
+                        },
+                        onVenus = { on ->
+                            SessionPrefs.setVenus(this, on)
+                            venus = on
+                            if (on && !com.droiddeck.launcher.core.DeviceSupport.adreno()) queryVenusHostVulkan()
+                        },
                         onVkBridgeSafe = { on -> SessionPrefs.setVkBridgeSafe(this, on); vkBridgeSafe = on },
                         onBridgeProtonDxvk = { on ->
                             SessionPrefs.setBridgeProtonDxvk(this, on); bridgeProtonDxvk = on
@@ -3344,7 +3354,11 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         SessionPrefs.setMaliGraphicsMode(this, choice)
         refreshCores()
         com.droiddeck.launcher.session.ComponentsManager.settleAutoDxvk(this)
-        if (choice == MaliGraphicsMode.VENUS) Thread({
+        if (choice == MaliGraphicsMode.VENUS) queryVenusHostVulkan()
+    }
+
+    private fun queryVenusHostVulkan() {
+        Thread({
             com.droiddeck.launcher.gpu.VulkanInfo.query()["api"]?.let { SessionPrefs.setHostVulkanApi(this, it) }
             runOnUiThread { venusHostVulkan = com.droiddeck.launcher.session.VenusComponent.hostVulkanTooOld(this) }
         }, "venus-host-vulkan").start()

@@ -501,8 +501,12 @@ class SessionService : Service() {
 
     private fun runSession(gen: Int) {
         SessionPrefs.ensurePowerVrAutoDriversAfterGpuQuery(this)
-        if (!com.droiddeck.launcher.core.DeviceSupport.adreno()) {
+        val isMali = DeviceSupport.mali()
+        if (!DeviceSupport.adreno()) {
             com.droiddeck.launcher.gpu.VulkanInfo.query()["api"]?.let { SessionPrefs.setHostVulkanApi(this, it) }
+            if (!isMali && SessionPrefs.venus(this)) VenusComponent.hostVulkanTooOld(this)?.let {
+                Log.w(TAG, "venus: off for this session - the phone's driver reports Vulkan $it and gamescope needs 1.2 or newer; the session uses the PanVK pair or the bridge")
+            }
         }
         SessionTerminal.clear()
         com.droiddeck.launcher.gpu.TpUbwcHint.forThisDevice(this)
@@ -618,16 +622,16 @@ class SessionService : Service() {
                 .onSuccess { if (it != null) Log.i(TAG, it) }
                 .onFailure { Log.w(TAG, "forced components", it) }
         }
-        val maliChoice = if (com.droiddeck.launcher.core.DeviceSupport.mali()) SessionPrefs.maliGraphicsMode(this) else MaliGraphicsMode.AUTO
-        val maliRoute = MaliGraphics.resolve(this, maliChoice)
-        MaliGraphics.problem(this, maliRoute)?.let { message ->
+        val maliChoice = if (isMali) SessionPrefs.maliGraphicsMode(this) else null
+        val graphicsRoute = MaliGraphics.resolve(this, maliChoice)
+        maliChoice?.let { MaliGraphics.problem(this, graphicsRoute) }?.let { message ->
             failSession(gen, "MALI_GRAPHICS_FAILED", message, -1)
             stopSession(-1, gen)
             abandonStart(gen, sessionDir)
             return
         }
         try {
-            SessionEvents.step("client-environment") { addClientEnvironment(guest, steamHere, agentEnvironment, maliChoice, maliRoute) }
+            SessionEvents.step("client-environment") { addClientEnvironment(guest, steamHere, agentEnvironment, maliChoice, graphicsRoute) }
         } catch (e: IllegalStateException) {
             Log.e(TAG, "Could not resolve the selected Linux Vulkan driver", e)
             failSession(gen, "VULKAN_DRIVER_UNAVAILABLE", e.message ?: "Selected Linux Vulkan driver is unavailable", -1)
@@ -639,10 +643,7 @@ class SessionService : Service() {
         val fastPathAt = guest.size
 
         val pulse = SessionEvents.step("audio") { startAudio(guest, sessionDir, directAudioPack) }
-        if (maliRoute == MaliGraphicsMode.BRIDGE) SessionEvents.step("vk-bridge") { startVkBridge(guest, sessionDir) }
-        if (maliRoute == MaliGraphicsMode.VENUS) {
-            components.add(VenusComponent(File(sessionDir, "venus.log")).also { it.attach(this) })
-        }
+        addGraphicsComponents(guest, sessionDir, graphicsRoute)
         if (steamHere) {
             val encoder = VideoEncodeBridge(File(filesDir, "venc/venc.sock"))
             encoder.attach(this)
@@ -852,7 +853,7 @@ class SessionService : Service() {
                 }
                 started.add(part)
                 try { part.start() } catch (e: Exception) {
-                    if (part is VenusComponent) failSession(gen, "MALI_GRAPHICS_FAILED", e.message ?: getString(R.string.mali_venus_start_failed), -1)
+                    if (isMali && part is VenusComponent) failSession(gen, "MALI_GRAPHICS_FAILED", e.message ?: getString(R.string.mali_venus_start_failed), -1)
                     throw e
                 }
             }
@@ -1001,7 +1002,7 @@ class SessionService : Service() {
         return com.droiddeck.launcher.input.GesturePrefs.read(this, game).relativeMouseMode
     }
 
-    private fun addClientEnvironment(guest: MutableList<String>, steamHere: Boolean, agentEnvironment: List<String>, maliChoice: MaliGraphicsMode, maliRoute: MaliGraphicsMode) {
+    private fun addClientEnvironment(guest: MutableList<String>, steamHere: Boolean, agentEnvironment: List<String>, maliChoice: MaliGraphicsMode?, graphicsRoute: MaliGraphicsMode) {
         guest.add("/usr/bin/env")
         guest.add("-i")
         guest.add("DROIDDECK_BWRAP_SOCKET=" + com.droiddeck.launcher.runtime.BwrapSpawner.socket(this))
@@ -1031,8 +1032,8 @@ class SessionService : Service() {
         guest.add("MESA_LOADER_DRIVER_OVERRIDE=zink")
         guest.add("GALLIUM_DRIVER=zink")
         guest.add("LIBGL_KOPPER_DRI2=true")
-        guest.add("DD_MALI_GRAPHICS_MODE=" + maliChoice.id)
-        val venus = maliRoute == MaliGraphicsMode.VENUS
+        if (maliChoice != null) guest.add("DD_MALI_GRAPHICS_MODE=" + maliChoice.id)
+        val venus = graphicsRoute == MaliGraphicsMode.VENUS
         if (venus) {
             VenusComponent.guestEnv(this).forEach { guest.add(it) }
         } else {
@@ -1046,7 +1047,7 @@ class SessionService : Service() {
                 ?: SessionPrefs.androidDriver(this),
             linuxDriverId,
         )
-        val bridge = maliRoute == MaliGraphicsMode.BRIDGE
+        val bridge = graphicsRoute == MaliGraphicsMode.BRIDGE
         if (!bridge && !venus && SystemVulkanDriver.usesDefault(linuxDriverId)) {
             SystemVulkanDriver.addEnvironment(this, guest)
         }
@@ -1120,7 +1121,7 @@ class SessionService : Service() {
             guest.add("DD_ZRAM=1")
         }
         guest.add("AUDIO_DIRECT_DECAY=0")
-        val extra = MaliGraphics.diagnosticOverrides(maliChoice, extraEnv() + agentEnvironment)
+        val extra = MaliGraphics.diagnosticOverrides(maliChoice ?: MaliGraphicsMode.AUTO, extraEnv() + agentEnvironment)
         guest.addAll(TurnipEnvironment.gameEnvironment(tuOverride, tuDriver, SessionPrefs.tuSysmem(this), extra))
         if (extra.none { it.startsWith("MESA_NO_ERROR=") }) guest.add("${GAME_PREFIX}MESA_NO_ERROR=")
         extra.forEach { guest.add(it) }
@@ -1131,6 +1132,15 @@ class SessionService : Service() {
         }
         CpuCores.gameLaunchList(SessionPrefs.gameCpus(this), clientPinned)
             .takeIf { it.isNotEmpty() }?.let { guest.add("DD_GAME_CPUS=$it") }
+    }
+
+    private fun addGraphicsComponents(guest: MutableList<String>, sessionDir: File, route: MaliGraphicsMode) {
+        SessionEvents.step("vk-bridge") {
+            if (route == MaliGraphicsMode.BRIDGE) startVkBridge(guest, sessionDir)
+        }
+        if (route == MaliGraphicsMode.VENUS) {
+            components.add(VenusComponent(File(sessionDir, "venus.log")).also { it.attach(this) })
+        }
     }
 
     private fun startVkBridge(guest: MutableList<String>, sessionDir: File) {

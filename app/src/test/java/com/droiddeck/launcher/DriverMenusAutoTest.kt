@@ -6,6 +6,8 @@ import android.os.Handler
 import android.os.Looper
 import com.droiddeck.launcher.session.QuestExperimental
 import com.droiddeck.launcher.session.SessionPrefs
+import com.droiddeck.launcher.gpu.GpuInfo
+import com.droiddeck.launcher.gpu.ShadowGpuInfo
 import com.droiddeck.launcher.gpu.TpUbwcHint
 import com.droiddeck.launcher.gpu.TurnipDriver
 import com.droiddeck.launcher.gpu.TurnipReleases
@@ -32,7 +34,10 @@ import org.robolectric.util.ReflectionHelpers
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE, shadows = [DriverMenusAutoTest.XclipseDriver::class])
 class DriverMenusAutoTest {
+    @Config(instrumentedPackages = ["com.droiddeck.launcher.gpu.GpuInfo"], shadows = [ShadowGpuInfo::class])
     @Test fun overallDriverModeChangesPreserveEveryMaliChoice() {
+        ShadowGpuInfo.setGpu(GpuInfo.Family.MALI_OTHER, "Mali-G1-Ultra")
+        ReflectionHelpers.setStaticField(VulkanInfo::class.java, "cached", mapOf("device" to "Mali-G1-Ultra"))
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         val menus = DriverMenus(activity, Handler(Looper.getMainLooper()))
         for (choice in com.droiddeck.launcher.session.MaliGraphicsMode.entries) {

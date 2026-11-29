@@ -237,6 +237,8 @@ class FrontEndActions(
     val onRemovePackage: (String) -> Unit,
     val onRuntime: () -> Unit,
     val onMaliGraphicsMode: (com.droiddeck.launcher.session.MaliGraphicsMode) -> Unit = {},
+    val onVkBridge: (Boolean) -> Unit = {},
+    val onVenus: (Boolean) -> Unit = {},
     val onVkBridgeSafe: (Boolean) -> Unit = {},
     val onBridgeProtonDxvk: (Boolean) -> Unit = {},
     val onFrameGenPick: (FrameGen.Mode) -> Unit,

@@ -6,6 +6,7 @@ import android.content.ContextWrapper
 import android.content.SharedPreferences
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.core.DeviceSupport
+import com.droiddeck.launcher.core.SessionPart
 import com.droiddeck.launcher.gpu.DriverBundle
 import com.droiddeck.launcher.gpu.GpuInfo
 import com.droiddeck.launcher.gpu.LinuxVulkanDriverManager
@@ -26,6 +27,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.util.ReflectionHelpers
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
@@ -114,6 +116,63 @@ class MaliGraphicsPrefsTest {
         assertEquals("venus", prefs.getString("maliGraphicsMode", null))
         prefs.edit().apply { prefs.all.keys.filter(SettingsReset::isSessionSetting).forEach { remove(it) } }.commit()
         assertEquals(MaliGraphicsMode.AUTO, SessionPrefs.maliGraphicsMode(context))
+    }
+
+    @Config(shadows = [CompositorShadow::class])
+    @Test fun bridgeCapableNonMaliKeepsItsSwitchAndLaunchesTheBridgeOnlyWhenEnabled() {
+        ShadowGpuInfo.setGpu(GpuInfo.Family.NOT_ADRENO, "Maleoon 920")
+        assertFalse(DeviceSupport.mali())
+        assertTrue(DeviceSupport.bridgeUsable())
+        assertFalse(SessionPrefs.vkBridge(context))
+        assertFalse(SessionPrefs.venus(context))
+        assertNull(launchEnvironment()["DD_VKBRIDGE"])
+        assertFalse(prefs.contains("maliGraphicsMode"))
+
+        prefs.edit().putBoolean("vkBridge", true).putBoolean("venus", false)
+            .putString("maliFallbackByAuto", "bridge").commit()
+        assertEquals(MaliGraphicsMode.AUTO, SessionPrefs.maliGraphicsMode(context))
+        assertTrue(SessionPrefs.vkBridge(context))
+        assertFalse(SessionPrefs.venus(context))
+
+        val service = Robolectric.buildService(SessionService::class.java).get()
+        val guest = launchEnvironment(service)
+        assertEquals("1", guest["DD_VKBRIDGE"])
+        assertEquals(File(context.filesDir, "vkbridge/server.sock").path, guest["VKBRIDGE_SOCKET"])
+        assertNull(guest["DD_MALI_GRAPHICS_MODE"])
+        assertTrue(ReflectionHelpers.getField<List<SessionPart>>(service, "components").single() is VkBridgeComponent)
+        assertTrue(prefs.getBoolean("vkBridge", false))
+        assertFalse(prefs.getBoolean("venus", true))
+        assertEquals("bridge", prefs.getString("maliFallbackByAuto", null))
+        assertFalse(prefs.contains("maliGraphicsMode"))
+
+        SessionPrefs.setVkBridge(context, false)
+        assertNull(launchEnvironment()["DD_VKBRIDGE"])
+        SessionPrefs.setVkBridge(context, true)
+        BridgeHostShadow.usable = false
+        assertNull(launchEnvironment()["DD_VKBRIDGE"])
+        assertTrue(SessionPrefs.vkBridge(context))
+    }
+
+    @Config(
+        instrumentedPackages = ["com.droiddeck.launcher.session.VenusComponent"],
+        shadows = [CompositorShadow::class, VenusAssetShadow::class],
+    )
+    @Test fun nonMaliVenusTakesPriorityOnlyWhenUsable() {
+        ShadowGpuInfo.setGpu(GpuInfo.Family.NOT_ADRENO, "Maleoon 920")
+        SessionPrefs.setVkBridge(context, true)
+        SessionPrefs.setVenus(context, true)
+        assertFalse(VenusComponent.wanted(context))
+        assertEquals("1", launchEnvironment()["DD_VKBRIDGE"])
+
+        SessionPrefs.setHostVulkanApi(context, "1.2.0")
+        assertTrue(VenusComponent.wanted(context))
+        assertFalse(DeviceSupport.vkBridge(context))
+        val guest = launchEnvironment()
+        assertEquals("1", guest["DD_VENUS"])
+        assertNull(guest["DD_VKBRIDGE"])
+        assertTrue(SessionPrefs.vkBridge(context))
+        assertTrue(SessionPrefs.venus(context))
+        assertFalse(prefs.contains("maliGraphicsMode"))
     }
 
     @Test fun selectedRuntimeDoesNotOverrideFixedComponentsOrRewriteAuto() {
@@ -267,13 +326,16 @@ class MaliGraphicsPrefsTest {
         try { block(dir) } finally { dir.deleteRecursively() }
     }
 
-    private fun launchEnvironment(): Map<String, String> {
-        val service = Robolectric.buildService(SessionService::class.java).get()
+    private fun launchEnvironment(service: SessionService = Robolectric.buildService(SessionService::class.java).get()): Map<String, String> {
         val guest = mutableListOf<String>()
-        val choice = SessionPrefs.maliGraphicsMode(context)
+        val choice = if (DeviceSupport.mali()) SessionPrefs.maliGraphicsMode(context) else null
+        val route = MaliGraphics.resolve(context, choice)
         SessionService::class.java.getDeclaredMethod("addClientEnvironment", MutableList::class.java,
             Boolean::class.javaPrimitiveType, List::class.java, MaliGraphicsMode::class.java, MaliGraphicsMode::class.java)
-            .apply { isAccessible = true }.invoke(service, guest, false, emptyList<String>(), choice, MaliGraphics.resolve(context, choice))
+            .apply { isAccessible = true }.invoke(service, guest, false, emptyList<String>(), choice, route)
+        SessionService::class.java.getDeclaredMethod("addGraphicsComponents", MutableList::class.java,
+            File::class.java, MaliGraphicsMode::class.java)
+            .apply { isAccessible = true }.invoke(service, guest, temporary.newFolder(), route)
         return guest.filter { '=' in it }.associate { it.substringBefore('=') to it.substringAfter('=') }
     }
 
@@ -309,6 +371,11 @@ class MaliGraphicsPrefsTest {
         }
     }
 
+    @Implements(value = VenusComponent.Companion::class, isInAndroidSdk = false)
+    class VenusAssetShadow {
+        @Implementation fun available(context: Context) = true
+    }
+
     @Test fun automaticFallbackStatusDoesNotTakeOwnershipOfTheChoice() {
         val activity = Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
         val menus = com.droiddeck.launcher.DriverMenus(activity, android.os.Handler(android.os.Looper.getMainLooper()))
@@ -327,6 +394,7 @@ class MaliGraphicsPrefsTest {
 @Implements(value = DeviceSupport::class, isInAndroidSdk = false)
 class BridgeHostShadow {
     @Implementation fun bridgeUsable() = usable
+    @Implementation fun mali() = GpuInfo.detect().family.mali
 
     companion object {
         var usable = true
