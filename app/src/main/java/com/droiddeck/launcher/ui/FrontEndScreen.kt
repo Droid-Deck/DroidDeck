@@ -658,6 +658,11 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
     LaunchedEffect(SetupTabs.openSection) {
         if (SetupTabs.openSection != null && (railSelection != "setup" || s.pageKey != null)) showRailPage("setup", true)
     }
+    LaunchedEffect(DevPreview.openSteam) {
+        if (!DevPreview.openSteam) return@LaunchedEffect
+        DevPreview.openSteam = false
+        showRailPage("steam", true)
+    }
     LaunchedEffect(DevPreview.openLibrary) {
         if (!DevPreview.openLibrary) return@LaunchedEffect
         DevPreview.openLibrary = false

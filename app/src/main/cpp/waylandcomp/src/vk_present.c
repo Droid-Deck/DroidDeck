@@ -232,6 +232,16 @@ static VkResult timed_wait(VkFence fence, uint64_t timeout) {
         return g_dev_state == -2 ? VK_ERROR_DEVICE_LOST : VK_ERROR_UNKNOWN;
     int64_t t0 = perf_now();
     VkResult r = g_vk.WaitForFences(g_dev, 1, &fence, VK_TRUE, timeout);
+    if (r == VK_TIMEOUT) {
+        droiddeck_log("gpu", "GPU fence delayed: retaining frame resources until completion");
+        /* A scheduling delay does not invalidate the device. Keep this submission's
+         * resources and call stack alive, as the main render path already does. */
+        do {
+            r = g_vk.WaitForFences(g_dev, 1, &fence, VK_TRUE, UINT64_MAX);
+        } while (r == VK_TIMEOUT);
+        if (r == VK_SUCCESS)
+            droiddeck_log("gpu", "GPU fence completed: continuing presentation");
+    }
     perf_add(&g_perf.wait_ns, &g_perf.wait_max_ns, &g_perf.waits, perf_now() - t0);
     if (r != VK_SUCCESS && r != VK_ERROR_DEVICE_LOST)
         quarantine_pending_work(r, "fence wait");

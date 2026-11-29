@@ -474,3 +474,13 @@ Short strokes never released it, and taps kept landing at the relative pointer i
 counts its touch-down warps, and a frame that contains one is left out of the hold decision. Touch drags, mouse motion
 and mouse warps still count, so a drag on a game that follows the pointer releases the hold and a recentring game is
 still held. `tools/tests/test_gamescope_pointer_hold_touch_down.py` compiles the rule with the 0133 rule.
+
+## 0146 rendervulkan: composite only into output images the display has finished scanning out
+
+The host compositor now releases a zero-copy display buffer as soon as the display latches the next one, and attaches
+the display's release fence to the buffer's dma-buf instead of waiting for it on the CPU. That wait had held every
+release back by about one refresh, so a chain of three buffers ran at two thirds of the refresh rate. KGSL Turnip does
+not wait on fences attached to a dma-buf, so the composite now checks each output image's dma-buf with `poll(POLLOUT)`.
+It picks the next image that is neither held by the host nor still being scanned out. Only when every free image is
+still on the display does it wait for one, up to 100 ms. On kernels that cannot attach the fence, the host keeps
+waiting itself and nothing changes. `tools/gamescope/tests/nested-swapchain.cpp` covers the choice and the busy check.
