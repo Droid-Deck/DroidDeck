@@ -11,10 +11,27 @@
 #include <fcntl.h>
 #include <sys/ioctl.h>
 #include <string.h>
+#include <dlfcn.h>
+#include <stdlib.h>
 #include <sys/stat.h>
 #define L(...) do { char b[600]; snprintf(b, sizeof b, __VA_ARGS__); __android_log_write(ANDROID_LOG_INFO, "NPUPROBE", b); } while (0)
 static void *oc(void *a){return a;} static void od(void *a){} static binder_status_t ot(AIBinder *b, transaction_code_t c, const AParcel *i, AParcel *o){return STATUS_UNKNOWN_TRANSACTION;}
 
+
+typedef uint32_t remote_handle;
+/* Route A: what BananaNative does: dlopen the vendor libcdsprpc from the app namespace. */
+static void route_dlopen(void) {
+    void *h = dlopen("libcdsprpc.so", RTLD_NOW | RTLD_LOCAL);
+    L("A dlopen(libcdsprpc.so) = %s", h ? "ok" : dlerror());
+    if (!h) return;
+    int (*ctl)(int, void *, uint32_t) = dlsym(h, "remote_handle_control");
+    int (*cap)(int, uint32_t, uint32_t *) = dlsym(h, "fastrpc_get_cap");
+    int (*opn)(int, const char *, remote_handle *) = dlsym(h, "remote_handle_open_domain");
+    L("A syms control=%p get_cap=%p open_domain=%p", ctl, cap, opn);
+    if (ctl) { struct { uint32_t domain, enable; } req = {3, 1}; L("A unsigned-pd control r=%d", ctl(4, &req, sizeof req)); }
+    if (cap) for (uint32_t i = 0; i < 3; i++) { uint32_t v = 0xdead; int r = cap(3, i, &v); L("A get_cap(cdsp,%u) r=0x%x v=%u", i, r, v); }
+    if (opn) { remote_handle rh = 0; errno = 0; int r = opn(3, "file:///libhalide_hexagon_remote_skel.so?halide_hexagon_initialize_kernels&_modver=1.0", &rh); L("A open_domain r=0x%x errno=%d", r, errno); }
+}
 static void dump_dev(AParcel *r) {
     int32_t v[16]; int n = 0;
     int32_t pos = AParcel_getDataPosition(r), size = AParcel_getDataSize(r);
@@ -24,6 +41,9 @@ static void dump_dev(AParcel *r) {
 
 void ANativeActivity_onCreate(ANativeActivity *a, void *s, size_t n) {
     L("uid=%d", getuid());
+    route_dlopen();
+    {   const char *nodes[] = {"/dev/fastrpc-cdsp", "/dev/adsprpc-smd"};
+        for (int i = 0; i < 2; i++) { int f = open(nodes[i], O_RDWR | O_CLOEXEC); L("direct open(%s) fd=%d errno=%d", nodes[i], f, errno); if (f >= 0) close(f); } }
     const char *name = "vendor.qti.hardware.dsp.IDspService/default";
     AIBinder *(*chk)(const char *) = dlsym(RTLD_DEFAULT, "AServiceManager_checkService");
     L("dlsym checkService=%p", chk);

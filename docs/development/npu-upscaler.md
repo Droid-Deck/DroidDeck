@@ -46,6 +46,29 @@ Wire format that worked (transaction codes are the AIDL order): `IDspService` 1 
 the compute DSP. The reply is `[status][1][size][int][int][NativeHandle: size, fd count, fds, int count]`.
 `tools/experiments/npu-fastrpc-probe` reproduces all of it; results go to logcat tag `NPUPROBE`.
 
+### AYN Thor (QCS8550, Hexagon v73, Android 13, release-keys): closed
+
+- `/dev/adsprpc-smd` is `0664 system:system` and `open(O_RDWR)` from an app gives `EACCES`. There is no
+  `/dev/fastrpc-cdsp`.
+- There is no `IDspService` here. `checkService` returns null, and SELinux logs a `find` denial for
+  `untrusted_app` on `default_android_service`.
+- `dlopen("libcdsprpc.so")` fails with "not found" even with `<uses-native-library>` declared.
+- So no route was found on this device without root. SELinux is enforcing here, which is the case the 8 Elite tests
+  could not cover.
+
+### How BananaNative's PR (moceure/BananaNative #703) gets in
+
+It declares `<uses-native-library android:name="libcdsprpc.so" android:required="false"/>`, then
+`dlopen("libcdsprpc.so")`, `remote_handle_control(4, {domain 3, enable 1})` to request an unsigned PD, and an
+`ADSP_LIBRARY_PATH` that puts the app's own `adsp` directory first so the DSP can load the HTP skel from the app.
+That only works on firmware that exposes the vendor library to apps; its logs are from a Xiaomi phone on a v81 SoC.
+It does not work on the three Qualcomm-reference style builds tried here (Duo, FIT Elite, Thor), where the library is
+invisible to app namespaces. Useful from it, if the NPU path goes ahead: a process-wide ref-counted QNN HTP runtime
+shared by two users, zero-copy `AHardwareBuffer` DMA-BUF registration, a thermal power tier (turbo, balanced, low)
+with hysteresis, and clamping the ADPF target duration to the frame-generated output period so the PowerHAL does not
+halve a 2x frame-generated game. Its MIT-licensed GLSL for flow, splat and blend is a possible reference for DD-FG.
+Its QNN graph binaries come from a companion repo; where they derive from is a licence question.
+
 Caveats:
 
 - SELinux is permissive on both devices (dev-keys builds). On an enforcing production build, `untrusted_app` may not
@@ -67,7 +90,7 @@ Caveats:
    be built as the app's own `libcdsprpc.so`, with the device open replaced by the binder call above. QNN stubs
    resolve `libcdsprpc.so` from the app's library directory, so they would pick it up unchanged.
 2. Run a QNN HTP graph with the user's own QAIRT libraries (v79 skel for the 8 Elite) to prove an end-to-end NPU run.
-3. Check the binder route on an enforcing build and on an 8 Elite Gen 5 device.
+3. Check the binder route on an enforcing 8 Elite build and on an 8 Elite Gen 5 device. Thor (v73) has no route at all.
 4. Decide the hook point. Guest-side (Winlator's approach) is the only one that can run FSR 4; compositor-side
    limits it to spatial super-resolution.
 5. GPU-only FSR 4.1 Lite (DP4a) behind the hook, since it needs no NPU access and exercises the same plumbing.
