@@ -65,8 +65,8 @@ float gSharpLimitScale;
 float getCoefScale(int idx);
 
 layout(set = 1, binding = 0, std140) uniform NISCoefficients {
-    vec4 coefScale[96];
-    vec4 coefUsm[96];
+    vec4 coefScale[128];
+    vec4 coefUsm[128];
 } nisCoef;
 
 float getCoefScale(int idx) {
@@ -143,8 +143,8 @@ float evalPoly6(float pxl[6], int phase_int) {
     float y = 0.0;
     float y_usm = 0.0;
     for (int i = 0; i < 6; ++i) {
-        y += getCoefScale(phase_int * 6 + i) * pxl[i];
-        y_usm += getCoefUsm(phase_int * 6 + i) * pxl[i];
+        y += getCoefScale(phase_int * 8 + i) * pxl[i];
+        y_usm += getCoefUsm(phase_int * 8 + i) * pxl[i];
     }
 
     // piece-wise ramp based on luma (NIS_SCALE_FLOAT == 1)
@@ -164,9 +164,9 @@ float filterNormal(float p[6][6], int phase_x_int, int phase_y_int) {
     for (int j = 0; j < 6; ++j) {
         float v_acc = 0.0;
         for (int i = 0; i < 6; ++i) {
-            v_acc += p[i][j] * getCoefScale(phase_y_int * 6 + i);
+            v_acc += p[i][j] * getCoefScale(phase_y_int * 8 + i);
         }
-        h_acc += v_acc * getCoefScale(phase_x_int * 6 + j);
+        h_acc += v_acc * getCoefScale(phase_x_int * 8 + j);
     }
     return h_acc;
 }
