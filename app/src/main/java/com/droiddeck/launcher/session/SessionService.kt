@@ -608,6 +608,7 @@ class SessionService : Service() {
 
         Log.i(TAG, SessionEvents.step("gpu-clock-pin") { GpuClockPin.start(this) })
         Log.i(TAG, SessionEvents.step("thread-hints") { GameThreadHints.start(this) })
+        Log.i(TAG, SessionEvents.step("thermal-governor") { ThermalGovernor.start(this) })
 
         val size = SessionState.outputSize
         val guest = ArrayList<String>()
@@ -950,6 +951,7 @@ class SessionService : Service() {
             components.clear()
             GpuClockPin.stop(this)
             GameThreadHints.stop()
+            ThermalGovernor.stop()
             com.droiddeck.launcher.stores.StoreLaunchRequests.stop()
             MemoryLog.stop()
             val ended = synchronized(SessionPaths) {
@@ -2359,6 +2361,7 @@ class SessionService : Service() {
         SessionState.stopRequested = false
         GpuClockPin.stop(this)
         GameThreadHints.stop()
+        ThermalGovernor.stop()
         suspendOperationPending = false
         freezePending = false
         SessionState.suspending = false
@@ -2441,9 +2444,15 @@ class SessionService : Service() {
         super.onTaskRemoved(rootIntent)
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        ThermalGovernor.onTrimMemory(level)
+    }
+
     override fun onDestroy() {
         stopSession(0)
         GameThreadHints.stop()
+        ThermalGovernor.stop()
         if (screenReceiverRegistered) {
             unregisterReceiver(screenReceiver)
             screenReceiverRegistered = false

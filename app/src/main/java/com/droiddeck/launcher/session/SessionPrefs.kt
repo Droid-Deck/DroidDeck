@@ -1099,6 +1099,12 @@ object SessionPrefs {
 
     fun gameThreadHints(context: Context): Boolean = prefs(context).getBoolean("gameThreadHints", true)
 
+    fun thermalGovernor(context: Context): Boolean = prefs(context).getBoolean("thermalGovernor", true)
+
+    fun setThermalGovernor(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("thermalGovernor", on).apply()
+    }
+
     fun prootNoSeccomp(context: Context): Boolean = prefs(context).getBoolean("prootNoSeccomp", false)
 
     fun setProotNoSeccomp(context: Context, on: Boolean) {
