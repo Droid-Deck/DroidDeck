@@ -1232,13 +1232,11 @@ static int hide_layer(struct layer *l) {
     if (!l->sc || !l->shown || api.state != 1) return 0;
     ASurfaceTransaction *tx = api.txCreate();
     if (!tx) return -1;
-    replace_with_blank(tx, l);
     api.setVisibility(tx, l->sc, ASC_VISIBILITY_HIDE);
     if (add_complete(tx, l, l->cur_slot, l->cur_token, 0) != 0) {
         /*
-         * Hiding does not require a release callback. Apply the visibility
-         * change now, but keep the current slot/token pinned until a later
-         * presentation or retirement can attach a completion callback.
+         * Keep the current buffer attached when its release callback cannot
+         * be allocated. The hide can still apply without releasing the slot.
          */
         api.txApply(tx);
         api.txDelete(tx);
@@ -1246,6 +1244,7 @@ static int hide_layer(struct layer *l) {
         droiddeck_log("layer", "%s: hidden; buffer release deferred because its callback could not be allocated", l->name);
         return 0;
     }
+    replace_with_blank(tx, l);
     api.txApply(tx); api.txDelete(tx);
     l->shown = 0; l->cur_slot = -1; l->cur_token = NULL;
     return 0;
