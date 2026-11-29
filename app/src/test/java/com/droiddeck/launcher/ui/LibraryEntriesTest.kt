@@ -27,6 +27,17 @@ class LibraryEntriesTest {
         assertNull(entries[2].game)
     }
 
+    @Test fun ownedSteamGamesJoinTheSteamTabAndAnInstalledOneShowsOnce() {
+        val games = listOf(Library.SteamGame(440, "Team Fortress 2", null, "Steam library"))
+        val library = mapOf(Store.STEAM to listOf(owned(Store.STEAM, "440", "Team Fortress 2"), owned(Store.STEAM, "620", "Portal 2")))
+        val entries = libraryEntries(games, library, emptySet())
+        assertEquals(listOf("app:440", "app:steamstore:620"), entries.map { it.key })
+        assertEquals(listOf(Library.SOURCE_STEAM, Library.SOURCE_STEAM), entries.map { it.source })
+        assertFalse(entries[1].installed)
+        assertEquals("app:620", entries[1].favoriteKey)
+        assertEquals(listOf("steam"), librarySources(entries, listOf(Store.STEAM.id, "epic")))
+    }
+
     @Test fun theEpicLauncherIsNotAGame() {
         val launcher = Library.SteamGame(0, Library.EPIC_LAUNCHER_NAME, null, Library.EPIC_LAUNCHER)
         assertEquals(emptyList<String>(), libraryEntries(listOf(launcher), emptyMap(), emptySet()).map { it.key })
@@ -77,11 +88,64 @@ class LibraryEntriesTest {
         assertEquals(listOf("b", "d", "a", "c"), installedFirst(entries).map { it.key })
     }
 
+    @Test fun librarySourcesFollowTheConfiguredStoreOrderWithSteamFirstAndAddedLast() {
+        val entries = listOf("added", "gog", "steam", "epic", "xbox").map { LibraryEntry(it, it, it, null, null, true) }
+        assertEquals(listOf("steam", "xbox", "epic", "gog", "added"), librarySources(entries, listOf("xbox", "epic", "gog")))
+    }
+
+    @Test fun theLibrarysOwnTabsSitAfterTheTabTheyFollow() {
+        val entries = listOf("added", "gog", "steam", "epic", "xbox").map { LibraryEntry(it, it, it, null, null, true) }
+        val order = listOf("xbox", "epic", "gog")
+        assertEquals(listOf("steam", "xbox", "added", "epic", "gog"), librarySources(entries, order, places = listOf("added" to "xbox")))
+        assertEquals(listOf("added", "steam", "xbox", "epic", "gog"), librarySources(entries, order, places = listOf("added" to "", "favorites" to "added", "steam" to "favorites")))
+        assertEquals(listOf("xbox", "epic", "steam", "gog", "added"), librarySources(entries, order, places = listOf("favorites" to "epic", "steam" to "favorites", "added" to "nope")))
+    }
+
+    @Test fun hidingTheTabALibraryTabFollowsKeepsItInPlace() {
+        val entries = listOf("added", "gog", "epic", "xbox").map { LibraryEntry(it, it, it, null, null, true) }
+        assertEquals(listOf("xbox", "added", "gog"), librarySources(entries, listOf("xbox", "epic", "gog"), places = listOf("added" to "epic"), offStores = setOf("epic")))
+    }
+
+    @Test fun placesRoundTripThroughTheirOrder() {
+        val order = listOf("epic", "steam", "favorites", LIBRARY_HIDDEN, "gog", "xbox", "added")
+        assertEquals(order, placeLibraryTabs(listOf("epic", "gog", "xbox"), libraryPlacesOf(order)))
+        assertEquals(listOf("favorites", "steam", "epic", "gog", "added", LIBRARY_HIDDEN), placeLibraryTabs(listOf("epic", "gog"), emptyList()))
+    }
+
+    @Test fun librarySourcesIgnoreUnknownAndDuplicateOrderEntriesAndAppendNewStores() {
+        val entries = listOf("epic", "gog", "battlenet").map { LibraryEntry(it, it, it, null, null, false) }
+        assertEquals(listOf("epic", "gog", "battlenet"), librarySources(entries, listOf("missing", "epic", "epic", "amazon")))
+    }
+
+    @Test fun aSignedInStoreWithNoGamesKeepsItsPlaceInTheStoreOrder() {
+        val entries = listOf("steam", "xbox").map { LibraryEntry(it, it, it, null, null, true) }
+        assertEquals(listOf("steam", "xbox", "itch", "gamejolt"), librarySources(entries, listOf("xbox", "itch", "gamejolt"), setOf("itch", "gamejolt")))
+    }
+
     @Test fun gameKeysNameEitherAnAppOrAStoreProduct() {
         GameRef.parse("app:440").let { assertEquals(440, it.appId); assertNull(it.store) }
         GameRef.parse("app:-12").let { assertEquals(-12, it.appId) }
         GameRef.parse("app:gog:1207658924").let { assertEquals(Store.GOG, it.store); assertEquals("1207658924", it.storeId); assertNull(it.appId) }
         GameRef.parse("xbox:9NBLGGH4R315").let { assertEquals(Store.XBOX, it.store); assertEquals("9NBLGGH4R315", it.storeId) }
         GameRef.parse("app:nope:1").let { assertNull(it.store); assertNull(it.appId) }
+    }
+
+    @Test fun aCollectionKeepsItsInstalledGamesAndListsTheRestAsNotInstalled() {
+        val games = listOf(
+            Library.SteamGame(440, "Team Fortress 2", null, "Steam library"),
+            Library.SteamGame(-5, "Celeste", null, Library.ADDED, source = "itch", storeId = "a/celeste"),
+            Library.SteamGame(-6, "Other", null, Library.ADDED, source = "itch", storeId = "a/other"),
+        )
+        val library = mapOf(Store.ITCH to listOf(owned(Store.ITCH, "a/celeste"), owned(Store.ITCH, "a/other"), owned(Store.ITCH, "b/owned")))
+        val all = libraryEntries(games, library, setOf("itch:a/celeste", "itch:a/other"))
+        val collection = listOf(owned(Store.ITCH, "a/celeste"), owned(Store.ITCH, "b/owned"), owned(Store.ITCH, "c/new"))
+        val out = collectionEntries(all, collection)
+        assertEquals(listOf("app:-5", "app:itch:b/owned", "app:itch:c/new"), out.map { it.key })
+        assertEquals(listOf(true, false, false), out.map { it.installed })
+    }
+
+    @Test fun anEmptyCollectionHidesEveryGame() {
+        val all = libraryEntries(listOf(Library.SteamGame(440, "Team Fortress 2", null, "Steam library")), emptyMap(), emptySet())
+        assertEquals(emptyList<String>(), collectionEntries(all, emptyList()).map { it.key })
     }
 }

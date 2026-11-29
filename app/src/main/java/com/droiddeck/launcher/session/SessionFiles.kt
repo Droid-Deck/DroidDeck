@@ -14,6 +14,9 @@ import com.droiddeck.launcher.runtime.ProotFastPath
 import java.io.File
 
 object SessionFiles {
+    // Session start and Flatpak staging can both rewrite Steam's config.vdf; one writer at a time.
+    internal val STEAM_CONFIG = Any()
+
     private const val TAG = "SessionFiles"
     private const val NO_PAD_SWITCH = "Download/droiddeck-no-pad"
     const val DIRECTAUDIO_DIR = "usr/local/lib/directaudio"
@@ -22,31 +25,104 @@ object SessionFiles {
 
     internal val DESKTOP_FILES = arrayOf(
         "usr/local/bin/droiddeck-desktop" to "usr/local/bin/droiddeck-desktop",
+        "usr/local/bin/droiddeck-bottom-desktop" to "usr/local/bin/droiddeck-bottom-desktop",
         "usr/local/bin/droiddeck-gpu" to "usr/local/bin/droiddeck-gpu",
         "usr/local/bin/droiddeck-desktop-gpu" to "usr/local/bin/droiddeck-desktop-gpu",
+        "usr/local/bin/droiddeck-device-info" to "usr/local/bin/droiddeck-device-info",
         "usr/local/bin/droiddeck-desktop-window-rules" to "usr/local/bin/droiddeck-desktop-window-rules",
+        "usr/local/bin/droiddeck-library-perms" to "usr/local/bin/droiddeck-library-perms",
+        "usr/local/bin/droiddeck-ime" to "usr/local/bin/droiddeck-ime",
         "usr/local/bin/kwin_wayland_wrapper" to "usr/local/bin/kwin_wayland_wrapper",
         "usr/lib/firefox/defaults/pref/droiddeck.js" to "usr/lib/firefox/defaults/pref/droiddeck.js",
         "etc/xdg/autostart/droiddeck-clipboard.desktop" to "etc/xdg/autostart/droiddeck-clipboard.desktop",
+        "etc/xdg/fastfetch/config.jsonc" to "etc/xdg/fastfetch/config.jsonc",
     )
 
-    /** Puts the session's files in place; [startsSession] is true only for the call that starts the Steam session. */
-    fun stage(context: Context, root: File, startsSession: Boolean = false) {
-        if (DesktopCatalog.desktopInstalled(root)) try { DesktopCatalog.cleanLegacy(context) }
+    private val SERVICE_PACKS = mapOf(
+        AddonPack.UBISOFT to "usr/local/lib/droiddeck-ubisoft",
+        AddonPack.ROCKSTAR to "usr/local/lib/droiddeck-rockstar",
+        AddonPack.EPIC to "usr/local/lib/droiddeck-epic",
+        AddonPack.DIRT to "usr/local/lib/droiddeck-dirt",
+    )
+
+    /** Fetches the Ubisoft pack and, once it lands, stages the service so a running session gets it without restarting. */
+    fun ensureUbisoftService(context: Context) = ensureStoreService(context, AddonPack.UBISOFT)
+
+    fun ensureRockstarService(context: Context) = ensureStoreService(context, AddonPack.ROCKSTAR)
+
+    fun ensureEpicParent(context: Context) = ensureStoreService(context, AddonPack.EPIC)
+
+    /** The DiRT 3 / DiRT Showdown ws2_32 stand-in; droiddeck-game-env applies it only when it is staged. */
+    fun ensureDirtStandIn(context: Context) = ensureStoreService(context, AddonPack.DIRT)
+
+    private fun ensureStoreService(context: Context, pack: AddonPack) {
+        pack.ensure(context) { app ->
+            com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(app).takeIf { it.isDirectory }
+                ?.let { stageStoreService(app, it, pack, null) }
+        }
+    }
+
+    /** Blocks until the store's service pack is installed and staged in [root]; false when it could not be fetched. */
+    fun awaitStoreService(context: Context, store: String, root: File): Boolean {
+        val pack = SERVICE_PACKS.keys.firstOrNull { it.name == store } ?: return false
+        if (!pack.await(context)) return false
+        return stageStoreService(context, root, pack, null)
+    }
+
+    @Synchronized
+    private fun stageStoreService(context: Context, root: File, pack: AddonPack, ledger: StageLedger?): Boolean {
+        val dir = pack.takeIf { it.installed(context) }?.dir(context) ?: return false
+        val base = SERVICE_PACKS.getValue(pack)
+        var all = true
+        for (file in dir.listFiles().orEmpty().filter { it.isFile && it.name != AddonPack.COMPLETE }.sortedBy { it.name }) {
+            val relative = "$base/${file.name}"
+            val target = File(root, relative)
+            if (ledger?.current(relative, target) == true) continue
+            val staged = File(target.parentFile, target.name + ".staged")
+            var installed = false
+            try {
+                target.parentFile?.mkdirs()
+                file.inputStream().use { input ->
+                    staged.outputStream().use { output -> FileUtils.copy(input, output) }
+                }
+                installed = staged.setExecutable(true, false) && staged.renameTo(target)
+            } catch (e: Exception) {
+                Log.w(TAG, "could not stage the ${pack.name} pack", e)
+            } finally {
+                if (!installed) staged.delete()
+            }
+            if (installed) ledger?.staged(relative, target) else Log.e(TAG, "$relative NOT staged")
+            all = all && installed
+        }
+        return all
+    }
+
+    private val STAGE_LOCK = Any()
+
+    fun stage(context: Context, root: File, startsSession: Boolean = false) = synchronized(STAGE_LOCK) { stageNow(context, root, startsSession) }
+
+    private fun stageNow(context: Context, root: File, startsSession: Boolean) {
+        if (DesktopCatalog.desktopInstalled(root) && !DesktopCatalog.desktopFromPack(root)) try { DesktopCatalog.cleanLegacy(context) }
         catch (e: Exception) { Log.w(TAG, "LXQt cleanup will retry next session", e) }
         GameEnvironmentStore.publish(context)
         WinComponents.publish(context)
         val files = arrayOf(
             "usr/local/bin/droiddeck-game-env" to "usr/local/bin/droiddeck-game-env",
+            "usr/local/bin/droiddeck-game-debug" to "usr/local/bin/droiddeck-game-debug",
+            "usr/local/bin/droiddeck-game-gpu" to "usr/local/bin/droiddeck-game-gpu",
+            "usr/local/bin/droiddeck-diagnostic-inventory" to "usr/local/bin/droiddeck-diagnostic-inventory",
             "usr/local/bin/droiddeck-wincomponents" to "usr/local/bin/droiddeck-wincomponents",
+            "usr/local/bin/droiddeck-wine-pe" to "usr/local/bin/droiddeck-wine-pe",
             "usr/local/bin/droiddeck-msi-install" to "usr/local/bin/droiddeck-msi-install",
             "usr/local/bin/droiddeck-esync" to "usr/local/bin/droiddeck-esync",
             "usr/local/bin/droiddeck-steam-compat" to "usr/local/bin/droiddeck-steam-compat",
+            "usr/local/bin/droiddeck-steam-taskset" to "usr/local/libexec/droiddeck-steam/taskset",
             "usr/local/bin/droiddeck-fex" to "usr/local/bin/droiddeck-fex",
-            "libblsession.so" to "usr/local/lib/libblsession.so",
+            "libddsession.so" to "usr/local/lib/libddsession.so",
             "libfakeinput.so" to "usr/local/lib/libfakeinput.so",
-            "libblfastpath.so" to "usr/local/lib/libblfastpath.so",
-            "libblaudit.so" to "usr/local/lib/libblaudit.so",
+            "libddfastpath.so" to "usr/local/lib/libddfastpath.so",
+            "libddnatv-hook.so" to "usr/lib/libddnatv-hook.so",
+            "libddaudit.so" to "usr/local/lib/libddaudit.so",
             "libssbs.so" to "usr/local/lib/libssbs.so",
             "usr/local/bin/droiddeck-session" to "usr/local/bin/droiddeck-session",
             "usr/local/bin/droiddeck-fonts" to "usr/local/bin/droiddeck-fonts",
@@ -56,6 +132,7 @@ object SessionFiles {
             "usr/local/bin/droiddeck-desktop-clipboard" to "usr/local/bin/droiddeck-desktop-clipboard",
             "usr/local/bin/droiddeck-gpu-window" to "usr/local/bin/droiddeck-gpu-window",
             "usr/local/bin/droiddeck-steam-install" to "usr/local/bin/droiddeck-steam-install",
+            "usr/local/bin/droiddeck-steam-preapply" to "usr/local/bin/droiddeck-steam-preapply",
             "usr/local/bin/droiddeck-steam-ui-scale" to "usr/local/bin/droiddeck-steam-ui-scale",
             "usr/local/bin/droiddeck-steam-language" to "usr/local/bin/droiddeck-steam-language",
             "usr/local/bin/droiddeck-steam-shaders" to "usr/local/bin/droiddeck-steam-shaders",
@@ -64,16 +141,32 @@ object SessionFiles {
             "usr/local/bin/droiddeck-steam-share" to "usr/local/bin/droiddeck-steam-share",
             "usr/local/bin/droiddeck-seed-redists" to "usr/local/bin/droiddeck-seed-redists",
             "usr/local/bin/droiddeck-launcher-cores" to "usr/local/bin/droiddeck-launcher-cores",
+            "usr/local/bin/droiddeck-pace-cores" to "usr/local/bin/droiddeck-pace-cores",
             "usr/local/bin/droiddeck-proton-extra" to "usr/local/bin/droiddeck-proton-extra",
             "usr/local/bin/droiddeck-netmanager" to "usr/local/bin/droiddeck-netmanager",
             "usr/local/bin/droiddeck-login1" to "usr/local/bin/droiddeck-login1",
+            "usr/local/bin/droiddeck-documents" to "usr/local/bin/droiddeck-documents",
             "usr/local/bin/droiddeck-steam-launch" to "usr/local/bin/droiddeck-steam-launch",
+            "usr/local/bin/droiddeck-qam-relay" to "usr/local/bin/droiddeck-qam-relay",
             "usr/local/bin/droiddeck-desktop-games" to "usr/local/bin/droiddeck-desktop-games",
+            "usr/local/bin/droiddeck-desktop-programs" to "usr/local/bin/droiddeck-desktop-programs",
             "usr/local/bin/droiddeck-desktop-bookmarks" to "usr/local/bin/droiddeck-desktop-bookmarks",
+            "usr/local/bin/droiddeck-downloads" to "usr/local/bin/droiddeck-downloads",
+            "usr/local/bin/droiddeck-root" to "usr/local/bin/droiddeck-root",
+            "usr/local/bin/droiddeck-text" to "usr/local/bin/droiddeck-text",
+            "usr/local/bin/droiddeck-snapd" to "usr/local/bin/droiddeck-snapd",
+            "usr/local/bin/droiddeck-emulators" to "usr/local/bin/droiddeck-emulators",
+            "usr/local/bin/droiddeck-snap-run" to "usr/local/bin/droiddeck-snap-run",
+            "usr/local/bin/droiddeck-snap-confine" to "usr/local/bin/droiddeck-snap-confine",
+            "usr/local/bin/droiddeck-diversion-stub" to "usr/local/bin/droiddeck-diversion-stub",
+            "usr/local/bin/droiddeck-snapctl" to "usr/local/bin/droiddeck-snapctl",
+            "usr/local/bin/droiddeck-systemd-run" to "usr/local/bin/systemd-run",
+            "usr/local/bin/droiddeck-snap-cli" to "usr/local/bin/snap",
             "usr/local/bin/droiddeck-steam-shim" to "usr/local/bin/droiddeck-steam-shim",
             "usr/local/bin/droiddeck-steam-shortcuts" to "usr/local/bin/droiddeck-steam-shortcuts",
             "usr/local/bin/droiddeck-xbox" to "usr/local/bin/droiddeck-xbox",
             "usr/local/bin/droiddeck-store-launch" to "usr/local/bin/droiddeck-store-launch",
+            "usr/local/bin/droiddeck-gog-maintenance" to "usr/local/bin/droiddeck-gog-maintenance",
             "usr/local/bin/droiddeck-battlenet" to "usr/local/bin/droiddeck-battlenet",
             "usr/local/bin/droiddeck-epic" to "usr/local/bin/droiddeck-epic",
             "usr/local/bin/droiddeck-epic-steam" to "usr/local/bin/droiddeck-epic-steam",
@@ -81,6 +174,7 @@ object SessionFiles {
             "usr/local/bin/droiddeck-steam-games" to "usr/local/bin/droiddeck-steam-games",
             "usr/local/bin/droiddeck-pad-defaults" to "usr/local/bin/droiddeck-pad-defaults",
             "usr/local/bin/droiddeck-steam-x64" to "usr/local/bin/droiddeck-steam-x64",
+            "usr/local/bin/droiddeck-fex-update" to "usr/local/bin/droiddeck-fex-update",
             "usr/local/bin/droiddeck-steamrt-shim" to "usr/local/bin/droiddeck-steamrt-shim",
             "usr/local/bin/droiddeck-x64-arm-proton" to "usr/local/bin/droiddeck-x64-arm-proton",
             "usr/local/bin/droiddeck-x64-arm-webhelper" to "usr/local/bin/droiddeck-x64-arm-webhelper",
@@ -95,6 +189,9 @@ object SessionFiles {
             "usr/local/bin/droiddeck-flatpak-setup" to "usr/local/bin/droiddeck-flatpak-setup",
             "usr/local/bin/droiddeck-flatpak-run" to "usr/local/bin/droiddeck-flatpak-run",
             "usr/local/bin/droiddeck-appimage-run" to "usr/local/bin/droiddeck-appimage-run",
+            "usr/local/bin/droiddeck-appimage-exec" to "usr/local/bin/droiddeck-appimage-exec",
+            "usr/local/bin/droiddeck-curseforge" to "usr/local/bin/droiddeck-curseforge",
+            "usr/local/bin/droiddeck-headless" to "usr/local/bin/droiddeck-headless",
             "usr/local/bin/droiddeck-script-run" to "usr/local/bin/droiddeck-script-run",
             "usr/local/bin/droiddeck-open" to "usr/local/bin/droiddeck-open",
             "usr/local/bin/droiddeck-proton-run" to "usr/local/bin/droiddeck-proton-run",
@@ -127,6 +224,8 @@ object SessionFiles {
             "usr/local/lib/mangoapp/libtraceevent.so.1",
             "usr/local/lib/mangoapp/libtracefs.so.1",
         ).map { it to it }
+        val xclipse = listOf("libVkLayer_droiddeck_xclipse.so", "VkLayer_droiddeck_xclipse.json")
+            .map { "usr/local/lib/droiddeck-xclipse/$it" }
         val msitools = listOf("msiinfo", "cabextract", "7z", "7z.so", "libmsi-1.0.so.0", "libgsf-1.so.114", "libgcab-1.0.so.0")
             .map { "usr/local/lib/droiddeck-msitools/$it" } +
             listOf("NOTICE", "GPL-2", "GPL-3", "LGPL-2.1", "7zip-License", "7zip-unRarLicense").map { "usr/local/share/licenses/droiddeck-msitools/$it" }
@@ -146,17 +245,34 @@ object SessionFiles {
         ) + handModels).map { "usr/local/lib/droiddeck-vr/$it" to "usr/local/lib/droiddeck-vr/$it" } +
             listOf("usr/local/lib/droiddeck-vr/layer/VK_LAYER_DROIDDECK_vr_implicit.json" to
                 "usr/share/vulkan/implicit_layer.d/droiddeck_vr.json")
+        // HUD GPU load where Android hides it (GpuStatsComponent.guestEnv turns the layer on).
+        val gpuLoad = listOf(
+            "usr/local/lib/droiddeck-gpuload/libVkLayer_droiddeck_gpuload.so" to "usr/local/lib/droiddeck-gpuload/libVkLayer_droiddeck_gpuload.so",
+            "usr/local/lib/droiddeck-gpuload/VK_LAYER_DROIDDECK_gpu_load.json" to "usr/share/vulkan/implicit_layer.d/droiddeck_gpu_load.json",
+        )
         val fexPreloads = listOf("x86_64", "i386").flatMap { arch ->
-            listOf("libblsession.so", "libfakeinput.so", "libfaultreport.so").map { "$arch/$it" to "usr/local/lib/droiddeck-fex/$arch/$it" }
+            listOf("libddsession.so", "libfakeinput.so", "libfaultreport.so").map { "$arch/$it" to "usr/local/lib/droiddeck-fex/$arch/$it" }
         } + listOf("libvulkan-thunk.so", "libwebkitinput.so").map { "x86_64/$it" to "usr/local/lib/droiddeck-fex/x86_64/$it" }
+        // The Mali compatibility layer (tools/venus/layer, David Cimo): an implicit Vulkan layer that
+        // fills in the features DXVK requires and Mali lacks. Idle outside Wine and on GPUs that have them.
+        // Never staged on an Adreno: an implicit layer is loaded into every Vulkan program there.
+        val maliCompat = if (com.droiddeck.launcher.core.DeviceSupport.adreno()) emptyList() else listOf(
+            "usr/local/lib/droiddeck-mali/libVkLayer_droiddeck_mali_compat.so",
+            "usr/local/share/vulkan/implicit_layer.d/VkLayer_droiddeck_mali_compat.json",
+        ).map { it to it }
         val optional = (arrayOf(
             "usr/local/bin/gamescope" to "usr/local/bin/gamescope",
-            // The gamescope pack carries its own WSI layer (patch 0117); it replaces the runtime's stock copy.
+            "usr/local/bin/droiddeck-glprobe" to "usr/local/bin/droiddeck-glprobe",
             "usr/lib/libVkLayer_FROG_gamescope_wsi_aarch64.so" to "usr/lib/libVkLayer_FROG_gamescope_wsi_aarch64.so",
+            "usr/local/lib/vkbridge/libvulkan_droidbridge.so" to "usr/local/lib/vkbridge/libvulkan_droidbridge.so",
+            "usr/local/share/vkbridge/droidbridge_icd.json" to "usr/local/share/vkbridge/droidbridge_icd.json",
+            "usr/local/bin/droiddeck-vkbridge-smoke" to "usr/local/bin/droiddeck-vkbridge-smoke",
             "usr/local/lib/droiddeck/uruntime" to "usr/local/lib/droiddeck/uruntime",
+            "usr/local/lib/droiddeck/dwarfsextract" to "usr/local/lib/droiddeck/dwarfsextract",
             "usr/local/lib/droiddeck-pipewire.tzst" to "usr/local/lib/droiddeck-pipewire.tzst",
+            "usr/local/share/licenses/dwarfs/LICENSE" to "usr/local/share/licenses/dwarfs/LICENSE",
             "usr/local/share/licenses/uruntime/LICENSE" to "usr/local/share/licenses/uruntime/LICENSE",
-        ) + mangoapp + msitools.map { it to it } + vr + fexPreloads).filter { (asset, _) ->
+        ) + mangoapp + xclipse.map { it to it } + maliCompat + msitools.map { it to it } + vr + gpuLoad + fexPreloads).filter { (asset, _) ->
             val dir = asset.substringBeforeLast('/')
             runCatching { context.assets.list("linuxfs/$dir")?.contains(asset.substringAfterLast('/')) == true }.getOrDefault(false)
         }
@@ -181,8 +297,11 @@ object SessionFiles {
             if (installed) ledger.staged(relative, target) else Log.e(TAG, "$relative NOT staged")
         }
         File(root, "usr/local/bin/bannerlator-steam-compat").delete()
+        File(root, "usr/local/lib/droiddeck-gpuload/libVkLayer_droiddeck_vramcap.so").delete()
+        File(root, "usr/share/vulkan/implicit_layer.d/droiddeck_vram_cap.json").delete()
         LegacyNames.migrateRootfs(root)
         ComponentsManager.migrateLaunchDir(context)
+        runCatching { ComponentsManager.migrateBattleNetFex(context) }.onFailure { Log.w(TAG, "Battle.net FEX selection", it) }
         EsyncPacks.stageBundled(context, root)
         val directAudio = arrayOf(
             "aarch64-unix/winedirectaudio.so",
@@ -211,18 +330,23 @@ object SessionFiles {
             }
             if (installed) ledger.staged(key, target) else Log.e(TAG, "DirectAudio $set/$relative NOT staged")
         }
+        for (pack in SERVICE_PACKS.keys) stageStoreService(context, root, pack, ledger)
         ledger.save()
         for (old in arrayOf("aarch64-unix", "aarch64-windows", "i386-windows")) File(root, "$DIRECTAUDIO_DIR/lib/wine/$old").deleteRecursively()
-        val preload = StringBuilder("/usr/local/lib/libblsession.so\n")
+        val preload = StringBuilder("/usr/local/lib/libddsession.so\n")
         if (!File(Environment.getExternalStorageDirectory(), NO_PAD_SWITCH).exists()) {
             preload.append("/usr/local/lib/libfakeinput.so\n")
         }
+        val nativeUserland = SessionPrefs.nativeUserland(context)
+        if (nativeUserland) com.droiddeck.launcher.runtime.NativeGuest.prepare(context, root)
         if (ProotFastPath.enabled(context)) {
             val library = com.droiddeck.launcher.agent.AgentEnv.fastPathLibrary(context)
             preload.append(library + "\n")
             if (startsSession && library != ProotFastPath.LIBRARY) Log.i(TAG, "fast path preload: $library (debugging override)")
         }
         val etc = File(root, "etc").apply { mkdirs() }
+        File(etc, "droiddeck").mkdirs()
+        FileUtils.writeString(File(etc, "droiddeck/native-preload"), preload.toString())
         val staged = File(etc, "ld.so.preload.staged")
         if (!FileUtils.writeString(staged, preload.toString())
             || !staged.renameTo(File(etc, "ld.so.preload"))) {
@@ -233,12 +357,19 @@ object SessionFiles {
             Log.e(TAG, "could not write steam-compatibility-label")
         }
         writeCjkFontConfig(root, etc)
+        writeDesktopStrings(context, File(etc, "droiddeck").apply { mkdirs() })
         val droiddeckEtc = File(etc, "droiddeck").apply { mkdirs() }
         val stagedSocket = File(droiddeckEtc, "bwrap-socket.staged")
         if (!FileUtils.writeString(stagedSocket, BwrapSpawner.socket(context) + "\n")
             || !stagedSocket.renameTo(File(droiddeckEtc, "bwrap-socket"))) {
             stagedSocket.delete()
             Log.e(TAG, "could not write bwrap-socket")
+        }
+        val stagedRoot = File(droiddeckEtc, "root-socket.staged")
+        if (!FileUtils.writeString(stagedRoot, com.droiddeck.launcher.runtime.RootSpawner.socket(context) + "\n")
+            || !stagedRoot.renameTo(File(droiddeckEtc, "root-socket"))) {
+            stagedRoot.delete()
+            Log.e(TAG, "could not write root-socket")
         }
 
         BootMovie.syncFromSteam(context)
@@ -254,7 +385,6 @@ object SessionFiles {
             val movieDir = File(home, "config/uioverrides/movies")
             val config = File(home, "config/config.vdf")
             if (startupMovie == null) {
-                // Nothing to play (a movie whose volume could not be set is never played at another volume), so no earlier copy plays either.
                 for (name in listOf("bigpicture_startup.webm", "steam_os_startup.webm")) {
                     File(movieDir, name).delete()
                     File(movieDir, ".$name.source").delete()
@@ -269,44 +399,48 @@ object SessionFiles {
                 "stage session=$startsSession pending=$force choice=${SessionPrefs.bootMovie(context)} movie=${startupMovie?.path} " +
                     "staged=$bigPictureMovieInstalled done=$done steam=${home.path} config: $before -> ${startupMoviePath(config)}",
             )
+            if (startsSession) {
+                synchronized(STEAM_CONFIG) {
+                    val shuffle = SessionPrefs.bootMovieShuffle(context)
+                    setStartupMovieShuffle(config, shuffle)
+                    if (startupMovieShuffle(config) == shuffle) SessionPrefs.setBootMovieShuffleSeen(context, config, shuffle)
+                }
+                disableIdleSleep(home)
+                seedUserDefaults(home)
+            }
             if (!done) allDone = false
             if (!bigPictureMovieInstalled) allInstalled = false
             if (done && home.path.contains(".droiddeck-x64") == activeIsX64) seen = if (bigPictureMovieInstalled) BOOT_MOVIE_PATH else ""
         }
-        // A pick made in the app is done once a session started with every Steam client's config having it; guest commands run
-        // before that, and a Steam that is already running writes its own choice back when it exits.
         if (force && allDone && allInstalled && startsSession) SessionPrefs.setBootMovieApplyNext(context, false)
         seen?.let { SessionPrefs.setBootMovieSteamSeen(context, it) }
     }
 
-    /**
-     * Points Steam's startup movie back at its own default when it names a movie that is gone: DroidDeck's staged copy that
-     * could not be prepared, or (when a pick here is waiting) a movie removed from Steam's folder. True when Steam's config
-     * no longer names a missing movie.
-     */
     internal fun resetMissingStartupMovie(config: File, force: Boolean): Boolean {
-        if (!config.isFile) return true
-        val text = runCatching { config.readText() }.getOrElse {
-            Log.w(TAG, "could not read Steam config to reset the startup movie", it)
-            return false
-        }
-        val movie = activeStartupMovie(text) ?: return true
-        val block = text.substring(movie.keyStart, movie.close + 1)
-        val path = scalar(block, "LocalPath").orEmpty()
-        if (path.isEmpty()) return true
-        val missing = File(config.parentFile, "uioverrides/movies/" + path.removePrefix(BOOT_MOVIES_DIR))
-        val gone = path.startsWith(BOOT_MOVIES_DIR) && !missing.isFile && (force || path == BOOT_MOVIE_PATH)
-        if (!gone) return false
-        val newline = if (text.contains("\r\n")) "\r\n" else "\n"
-        val updated = setScalar(setScalar(block, "MovieID", "0", newline), "LocalPath", "", newline)
-        val staged = File(config.parentFile, config.name + ".staged")
-        return try {
-            staged.writeText(text.replaceRange(movie.keyStart, movie.close + 1, updated))
-            (staged.renameTo(config)).also { if (!it) staged.delete() }
-        } catch (e: Exception) {
-            staged.delete()
-            Log.w(TAG, "could not reset Steam startup movie selection", e)
-            false
+        synchronized(STEAM_CONFIG) {
+            if (!config.isFile) return true
+            val text = runCatching { config.readText() }.getOrElse {
+                Log.w(TAG, "could not read Steam config to reset the startup movie", it)
+                return false
+            }
+            val movie = activeStartupMovie(text) ?: return true
+            val block = text.substring(movie.keyStart, movie.close + 1)
+            val path = scalar(block, "LocalPath").orEmpty()
+            if (path.isEmpty()) return true
+            val missing = File(config.parentFile, "uioverrides/movies/" + path.removePrefix(BOOT_MOVIES_DIR))
+            val gone = path.startsWith(BOOT_MOVIES_DIR) && !missing.isFile && (force || path == BOOT_MOVIE_PATH)
+            if (!gone) return false
+            val newline = if (text.contains("\r\n")) "\r\n" else "\n"
+            val updated = setScalar(setScalar(block, "MovieID", "0", newline), "LocalPath", "", newline)
+            val staged = File(config.parentFile, config.name + ".staged")
+            return try {
+                staged.writeText(text.replaceRange(movie.keyStart, movie.close + 1, updated))
+                (staged.renameTo(config)).also { if (!it) staged.delete() }
+            } catch (e: Exception) {
+                staged.delete()
+                Log.w(TAG, "could not reset Steam startup movie selection", e)
+                false
+            }
         }
     }
 
@@ -362,7 +496,6 @@ object SessionFiles {
             installed = staged.setReadable(true, false) && staged.renameTo(movie)
             if (installed) {
                 FileUtils.writeString(stamp, identity)
-                // Steam's picker draws its preview from this picture and does not redraw it when the movie changes.
                 File(directory, name.removeSuffix(".webm") + ".jpg").delete()
             }
         } catch (e: Exception) {
@@ -379,10 +512,6 @@ object SessionFiles {
     internal const val BOOT_MOVIES_DIR = "/uioverrides/movies/"
     internal const val BOOT_MOVIE_PATH = "/uioverrides/movies/bigpicture_startup.webm"
 
-    /**
-     * Steam's startup movie setting is the `StartupMovie` section inside its `Customization` section; the one under the Steam
-     * settings is where older clients kept it, and DroidDeck still keeps it in step.
-     */
     private fun customizationMovie(text: String): VdfBlock? {
         var from = 0
         while (true) {
@@ -392,7 +521,6 @@ object SessionFiles {
         }
     }
 
-    /** The older `StartupMovie` section: the first one that is not inside `Customization`. */
     private fun olderMovie(text: String): VdfBlock? {
         val inside = customizationMovie(text)
         var from = 0
@@ -403,10 +531,8 @@ object SessionFiles {
         }
     }
 
-    /** The section Steam reads: the one under `Customization` when there is one. */
     private fun activeStartupMovie(text: String): VdfBlock? = customizationMovie(text) ?: olderMovie(text)
 
-    /** The movie Steam's config selects, as a path like `/uioverrides/movies/x.webm`; null when none is named. */
     internal fun startupMoviePath(config: File): String? = startupMovieLocalPath(config)?.takeIf { it.isNotEmpty() }
 
     internal fun startupMovieLocalPath(config: File): String? {
@@ -415,7 +541,42 @@ object SessionFiles {
         return scalar(text.substring(movie.keyStart, movie.close + 1), "LocalPath")
     }
 
-    /** Both `StartupMovie` sections of Steam's config as written there, for the report; null when there is none. */
+    internal fun startupMovieShuffle(config: File): Boolean? {
+        val text = runCatching { config.readText() }.getOrNull() ?: return null
+        val movie = activeStartupMovie(text) ?: return false
+        return scalar(text.substring(movie.keyStart, movie.close + 1), "Shuffle") == "1"
+    }
+
+    internal fun withStartupMovieShuffle(text: String, on: Boolean): String {
+        val newline = if (text.contains("\r\n")) "\r\n" else "\n"
+        val value = if (on) "1" else "0"
+        return listOfNotNull(customizationMovie(text), olderMovie(text)).sortedByDescending { it.keyStart }.fold(text) { acc, movie ->
+            val block = acc.substring(movie.keyStart, movie.close + 1)
+            if (!on && scalar(block, "Shuffle") == null) acc else acc.replaceRange(movie.keyStart, movie.close + 1, setScalar(block, "Shuffle", value, newline))
+        }
+    }
+
+    internal fun setStartupMovieShuffle(config: File, on: Boolean): Boolean {
+        synchronized(STEAM_CONFIG) {
+            if (!config.isFile) return false
+            val text = runCatching { config.readText() }.getOrElse {
+                Log.w(TAG, "could not read Steam config to set the startup movie shuffle", it)
+                return false
+            }
+            val updated = withStartupMovieShuffle(text, on)
+            if (updated == text) return true
+            val staged = File(config.parentFile, config.name + ".staged")
+            return try {
+                staged.writeText(updated)
+                staged.renameTo(config).also { if (!it) staged.delete() }
+            } catch (e: Exception) {
+                staged.delete()
+                Log.w(TAG, "could not set Steam startup movie shuffle", e)
+                false
+            }
+        }
+    }
+
     internal fun startupMovieBlock(config: File): String? {
         val text = runCatching { config.readText() }.getOrNull() ?: return null
         val parts = listOfNotNull(
@@ -425,7 +586,6 @@ object SessionFiles {
         return parts.takeIf { it.isNotEmpty() }?.joinToString("\n")
     }
 
-    /** The `Customization` section of Steam's config with the lines before it, for the report; null when there is none. */
     internal fun customizationBlock(config: File): String? {
         val text = runCatching { config.readText() }.getOrNull() ?: return null
         val customization = findObject(text, "Customization", 0, text.length) ?: return null
@@ -438,76 +598,196 @@ object SessionFiles {
         return text.replaceRange(movie.keyStart, movie.close + 1, setScalar(setScalar(block, "MovieID", "0", newline), "LocalPath", path, newline))
     }
 
-    /** True when Steam's config selects DroidDeck's staged movie once this returns. */
     internal fun ensureStartupMovieDefault(config: File, force: Boolean = false): Boolean {
-        val path = BOOT_MOVIE_PATH
-        val legacyPath = "/uioverrides/movies/droiddeck-startup.webm"
-        var text = if (config.isFile) runCatching { config.readText() }.getOrElse {
-            Log.w(TAG, "could not read Steam config for startup movie", it)
-            return false
-        } else ""
-        val newline = if (text.contains("\r\n")) "\r\n" else "\n"
-        val custom = customizationMovie(text)
-        val active = custom ?: olderMovie(text)
-        if (active != null) {
-            val block = text.substring(active.keyStart, active.close + 1)
-            val selectedId = scalar(block, "MovieID")
-            val selectedPath = scalar(block, "LocalPath")
-            if (selectedPath == path && custom != null) {
-                Log.i(TAG, "Steam startup movie is set to DroidDeck")
-                return true
-            }
-            val legacyDefault = selectedId == "0" && selectedPath == legacyPath
-            val hasExplicitSelection =
-                (!selectedId.isNullOrEmpty() && selectedId != "0") || !selectedPath.isNullOrEmpty()
-            if (!force && !legacyDefault && hasExplicitSelection && selectedPath != path) {
-                Log.i(TAG, "Steam startup movie selection preserved")
+        synchronized(STEAM_CONFIG) {
+            val path = BOOT_MOVIE_PATH
+            val legacyPath = "/uioverrides/movies/droiddeck-startup.webm"
+            var text = if (config.isFile) runCatching { config.readText() }.getOrElse {
+                Log.w(TAG, "could not read Steam config for startup movie", it)
                 return false
-            }
-        }
-        // Later sections first, so the positions of earlier ones stay valid.
-        val targets = listOfNotNull(customizationMovie(text), olderMovie(text)).sortedByDescending { it.keyStart }
-        for (target in targets) text = pointAt(text, target, path, newline)
-        if (olderMovie(text) == null) {
-            val steam = findSteamBlock(text)
-            if (steam == null) {
-                if (text.isNotBlank() && customizationMovie(text) == null) {
-                    Log.w(TAG, "Steam config has no Steam settings block; startup movie default not set")
+            } else ""
+            val newline = if (text.contains("\r\n")) "\r\n" else "\n"
+            val custom = customizationMovie(text)
+            val active = custom ?: olderMovie(text)
+            if (active != null) {
+                val block = text.substring(active.keyStart, active.close + 1)
+                val selectedId = scalar(block, "MovieID")
+                val selectedPath = scalar(block, "LocalPath")
+                if (selectedPath == path && custom != null) {
+                    Log.i(TAG, "Steam startup movie is set to DroidDeck")
+                    return true
+                }
+                val legacyDefault = selectedId == "0" && selectedPath == legacyPath
+                val hasExplicitSelection =
+                    (!selectedId.isNullOrEmpty() && selectedId != "0") || !selectedPath.isNullOrEmpty()
+                if (!force && !legacyDefault && hasExplicitSelection && selectedPath != path) {
+                    Log.i(TAG, "Steam startup movie selection preserved")
                     return false
                 }
-                if (text.isBlank()) {
-                    text = "\"InstallConfigStore\"${newline}{${newline}\t\"Software\"${newline}\t{${newline}\t\t\"Valve\"${newline}\t\t{${newline}\t\t\t\"Steam\"${newline}\t\t\t{${newline}"
-                    val section = startupMovieSection("\t\t\t\t", path, newline)
-                    text += section + newline + "\t\t\t}" + newline + "\t\t}" + newline + "\t}" + newline + "}"
+            }
+            val targets = listOfNotNull(customizationMovie(text), olderMovie(text)).sortedByDescending { it.keyStart }
+            for (target in targets) text = pointAt(text, target, path, newline)
+            if (olderMovie(text) == null) {
+                val steam = findSteamBlock(text)
+                if (steam == null) {
+                    if (text.isNotBlank() && customizationMovie(text) == null) {
+                        Log.w(TAG, "Steam config has no Steam settings block; startup movie default not set")
+                        return false
+                    }
+                    if (text.isBlank()) {
+                        text = "\"InstallConfigStore\"${newline}{${newline}\t\"Software\"${newline}\t{${newline}\t\t\"Valve\"${newline}\t\t{${newline}\t\t\t\"Steam\"${newline}\t\t\t{${newline}"
+                        val section = startupMovieSection("\t\t\t\t", path, newline)
+                        text += section + newline + "\t\t\t}" + newline + "\t\t}" + newline + "\t}" + newline + "}"
+                    }
+                } else {
+                    val lineStart = text.lastIndexOf('\n', steam.close).let { if (it < 0) 0 else it + 1 }
+                    val indent = text.substring(lineStart, steam.close).takeWhile { it == '\t' || it == ' ' }
+                    val section = startupMovieSection(indent + "\t", path, newline)
+                    text = text.substring(0, lineStart) + section + newline + indent + text.substring(lineStart)
                 }
-            } else {
-                val lineStart = text.lastIndexOf('\n', steam.close).let { if (it < 0) 0 else it + 1 }
-                val indent = text.substring(lineStart, steam.close).takeWhile { it == '\t' || it == ' ' }
-                val section = startupMovieSection(indent + "\t", path, newline)
-                text = text.substring(0, lineStart) + section + newline + indent + text.substring(lineStart)
             }
-        }
-        if (customizationMovie(text) == null) text = withCustomization(text, path, newline)
-        val staged = File(config.parentFile, config.name + ".staged")
-        return try {
-            config.parentFile?.mkdirs()
-            staged.writeText(text)
-            if (!staged.renameTo(config)) {
+            if (customizationMovie(text) == null) text = withCustomization(text, path, newline)
+            val staged = File(config.parentFile, config.name + ".staged")
+            return try {
+                config.parentFile?.mkdirs()
+                staged.writeText(text)
+                if (!staged.renameTo(config)) {
+                    staged.delete()
+                    Log.e(TAG, "could not write Steam startup movie selection")
+                    false
+                } else {
+                    Log.i(TAG, "Steam startup movie default selected")
+                    true
+                }
+            } catch (e: Exception) {
                 staged.delete()
-                Log.e(TAG, "could not write Steam startup movie selection")
+                Log.w(TAG, "could not write Steam startup movie selection", e)
                 false
-            } else {
-                Log.i(TAG, "Steam startup movie default selected")
-                true
             }
-        } catch (e: Exception) {
-            staged.delete()
-            Log.w(TAG, "could not write Steam startup movie selection", e)
-            false
         }
     }
 
-    /** Adds the `Customization` section Steam reads, next to the `Software` section, when the config has none. */
+    private const val USER_DEFAULTS_MARKER = "droiddeck-user-defaults-initialized"
+    private const val BATTERY_PREFERENCES = "CachedBatteryPreferences"
+    private const val UI_STATE = "UIStoreLocalSteamUIState"
+    private const val SORT_RECENT_OFF = "\\\"bSortedByRecent\\\":false"
+    private const val SORT_RECENT_ON = "\\\"bSortedByRecent\\\":true"
+    private const val LIBRARY_BIG_ART = "LibraryHomeBigArt"
+    private const val BATTERY_PERCENT_ON = "{\\\"bShowBatteryPercentage\\\":true}"
+
+    /**
+     * Seeds opinionated first-run defaults into each Steam account's localconfig.vdf: battery percentage shown and
+     * download speeds in bytes rather than bits, and the library sorted by recently played. A value is written once per account and only when the key is
+     * absent, so a later choice made in Steam is never overridden. Runs while Steam is stopped, as it keeps the
+     * file in memory and rewrites it.
+     */
+    internal fun seedUserDefaults(steamHome: File) {
+        val users = File(steamHome, "userdata").listFiles { f -> f.isDirectory && f.name.all(Char::isDigit) && f.name != "0" } ?: return
+        for (user in users) {
+            val configDir = File(user, "config")
+            val marker = File(configDir, USER_DEFAULTS_MARKER)
+            val file = File(configDir, "localconfig.vdf")
+            if (marker.exists() || !file.isFile) continue
+            try {
+                val text = file.readText()
+                val updated = withUserDefaults(text) ?: continue
+                if (updated != text) {
+                    val staged = File(configDir, file.name + ".staged")
+                    staged.writeText(updated)
+                    if (!staged.renameTo(file)) { staged.delete(); continue }
+                }
+                marker.writeText("1\n")
+            } catch (e: Exception) {
+                Log.w(TAG, "could not seed Steam user defaults", e)
+            }
+        }
+    }
+
+    internal fun withUserDefaults(text: String): String? {
+        val newline = if (text.contains("\r\n")) "\r\n" else "\n"
+        val root = findObject(text, "UserLocalConfigStore", 0, text.length) ?: return null
+        var out = text
+        val system = findObject(out, "system", root.open + 1, root.close)
+        if (system == null) {
+            out = insertInto(out, root, listOf("\"system\"", "{", "\t\"displayratesasbits\"\t\t\"0\"", "}"), newline)
+        } else if (!hasKey(out.substring(system.keyStart, system.close + 1), "displayratesasbits")) {
+            val block = out.substring(system.keyStart, system.close + 1)
+            out = out.replaceRange(system.keyStart, system.close + 1, setScalar(block, "displayratesasbits", "0", newline))
+        }
+        val reroot = findObject(out, "UserLocalConfigStore", 0, out.length) ?: return out
+        val web = findObject(out, "WebStorage", reroot.open + 1, reroot.close)
+        if (web == null) {
+            out = insertInto(out, reroot, listOf("\"WebStorage\"", "{", "\t\"$BATTERY_PREFERENCES\"\t\t\"$BATTERY_PERCENT_ON\"", "}"), newline)
+        } else if (!hasKey(out.substring(web.keyStart, web.close + 1), BATTERY_PREFERENCES)) {
+            val block = out.substring(web.keyStart, web.close + 1)
+            out = out.replaceRange(web.keyStart, web.close + 1, setScalar(block, BATTERY_PREFERENCES, BATTERY_PERCENT_ON, newline))
+        }
+        out = seedRecentSort(out, newline)
+        val last = findObject(out, "UserLocalConfigStore", 0, out.length) ?: return out
+        if (!hasKey(out.substring(last.open + 1, last.close), LIBRARY_BIG_ART)) {
+            out = insertInto(out, last, listOf("\"$LIBRARY_BIG_ART\"\t\t\"1\""), newline)
+        }
+        return out
+    }
+
+    // The library sort lives inside a JSON string; Steam writes bSortedByRecent:false until the player picks a sort,
+    // so the first seed flips it once and the marker file keeps a later choice.
+    private fun seedRecentSort(text: String, newline: String): String {
+        val root = findObject(text, "UserLocalConfigStore", 0, text.length) ?: return text
+        val web = findObject(text, "WebStorage", root.open + 1, root.close) ?: return text
+        val block = text.substring(web.keyStart, web.close + 1)
+        if (!hasKey(block, UI_STATE)) {
+            return text.replaceRange(web.keyStart, web.close + 1,
+                setScalar(block, UI_STATE, "{\\\"nVersion\\\":1,$SORT_RECENT_ON}", newline))
+        }
+        return text.replaceRange(web.keyStart, web.close + 1, block.replace(SORT_RECENT_OFF, SORT_RECENT_ON))
+    }
+
+    private fun hasKey(block: String, key: String) = Regex("(?m)^[\\t ]*\"${Regex.escape(key)}\"[\\t ]").containsMatchIn(block)
+
+    private fun insertInto(text: String, parent: VdfBlock, lines: List<String>, newline: String): String {
+        val lineStart = text.lastIndexOf('\n', parent.close).let { if (it < 0) 0 else it + 1 }
+        val before = text.substring(lineStart, parent.close)
+        val indent = before.takeWhile { it == '\t' || it == ' ' } + "\t"
+        val section = lines.joinToString(newline) { indent + it } + newline
+        if (before.isBlank()) return text.substring(0, lineStart) + section + text.substring(lineStart)
+        return text.substring(0, parent.close) + newline + section + text.substring(parent.close)
+    }
+
+    private val IDLE_SLEEP_TIMERS = listOf("IdleSuspendBatterySeconds", "IdleSuspendACSeconds")
+
+    internal fun disableIdleSleep(steamHome: File): Boolean {
+        synchronized(STEAM_CONFIG) {
+            val config = File(steamHome, "config/config.vdf")
+            val text = runCatching { config.readText() }.getOrNull() ?: return false
+            val newline = if (text.contains("\r\n")) "\r\n" else "\n"
+            val steam = findSteamBlock(text) ?: return false
+            val system = findObject(text, "system", steam.open + 1, steam.close)
+            val updated = if (system != null) {
+                val block = text.substring(system.keyStart, system.close + 1)
+                text.replaceRange(system.keyStart, system.close + 1, IDLE_SLEEP_TIMERS.fold(block) { acc, key -> setScalar(acc, key, "0", newline) })
+            } else {
+                val lineStart = text.lastIndexOf('\n', steam.close).let { if (it < 0) 0 else it + 1 }
+                val indent = text.substring(lineStart, steam.close).takeWhile { it == '\t' || it == ' ' } + "\t"
+                val section = (listOf(indent + "\"system\"", indent + "{") +
+                    IDLE_SLEEP_TIMERS.map { "$indent\t\"$it\"\t\t\"0\"" } + (indent + "}")).joinToString(newline) + newline
+                text.substring(0, lineStart) + section + text.substring(lineStart)
+            }
+            val staged = File(config.parentFile, config.name + ".staged")
+            return try {
+                if (updated != text) {
+                    staged.writeText(updated)
+                    if (!staged.renameTo(config)) { staged.delete(); return false }
+                }
+                true
+            } catch (e: Exception) {
+                staged.delete()
+                Log.w(TAG, "could not disable Steam's idle sleep", e)
+                false
+            }
+        }
+    }
+
     private fun withCustomization(text: String, path: String, newline: String): String {
         val root = findObject(text, "InstallConfigStore", 0, text.length) ?: return text
         val lineStart = text.lastIndexOf('\n', root.close).let { if (it < 0) 0 else it + 1 }
@@ -556,7 +836,7 @@ object SessionFiles {
     }
 
     private fun setScalar(block: String, key: String, value: String, newline: String): String {
-        val pattern = Regex("(?m)^([\\t ]*\"${Regex.escape(key)}\"[\\t ]+)\"[^\"\\r\\n]*\"([\\t ]*)$")
+        val pattern = Regex("(?m)^([\\t ]*\"${Regex.escape(key)}\"[\\t ]+)\"[^\"\\r\\n]*\"([\\t ]*(?://[^\\r\\n]*)?)$")
         val match = pattern.find(block)
         if (match != null) return block.replaceRange(match.range, match.groupValues[1] + "\"" + value + "\"" + match.groupValues[2])
         val close = block.lastIndexOf('}')
@@ -577,13 +857,28 @@ object SessionFiles {
 
     fun logDirectory(context: Context): File = LinuxRuntime.logDir(context).apply { mkdirs() }
 
-    /**
-     * Registers the Android system fonts (which include CJK faces such as Noto Sans CJK /
-     * MiSans) with the container's fontconfig, so the Steam Deck UI (CEF/webkit renderer)
-     * resolves Chinese/Japanese glyphs instead of showing tofu / mojibake.
-     * The fonts themselves are bind-mounted by LinuxRuntime.bindSystemFonts() into
-     * /usr/local/share/fonts/android; here we only need to point fontconfig at them.
-     */
+    private val DESKTOP_STRINGS = listOf(
+        "desktop_restore_title" to R.string.desktop_restore_title,
+        "desktop_restore_body" to R.string.desktop_restore_body,
+        "desktop_restore_done_title" to R.string.desktop_restore_done_title,
+        "desktop_restore_done_body" to R.string.desktop_restore_done_body,
+        "desktop_restore_failed_title" to R.string.desktop_restore_failed_title,
+        "desktop_restore_failed_body" to R.string.desktop_restore_failed_body,
+    )
+
+    private fun writeDesktopStrings(context: Context, dir: File) {
+        val text = DESKTOP_STRINGS.joinToString("") { (key, id) ->
+            key + "=" + context.getString(id).replace("\\", "\\\\").replace("%", "%%").replace("\n", "\\n") + "\n"
+        }
+        val target = File(dir, "strings")
+        if (FileUtils.readString(target) == text) return
+        val staged = File(dir, "strings.staged")
+        if (!FileUtils.writeString(staged, text) || !staged.renameTo(target)) {
+            staged.delete()
+            Log.e(TAG, "could not write desktop strings")
+        }
+    }
+
     private fun writeCjkFontConfig(root: File, etc: File) {
         try {
             val confDir = File(etc, "fonts/conf.d").apply { mkdirs() }

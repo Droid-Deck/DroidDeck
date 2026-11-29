@@ -38,10 +38,18 @@ object SessionState {
     var installing: String? = null
 
     @Volatile
+    var installCancellation: com.droiddeck.launcher.core.Downloader.Cancellation? = null
+
+    @Volatile
     var stopRequested = false
+
+    val startLock = Any()
 
     @Volatile
     var running = false
+    /** Zoom level retained across activity recreation for the active session. */
+    @Volatile
+    var gameZoom = 1.0f
     @Volatile
     var activityDisplayId = 0
     @Volatile
@@ -51,8 +59,11 @@ object SessionState {
     var suspended by mutableStateOf(false)
     var resumeRequested by mutableStateOf(false)
     var resuming by mutableStateOf(false)
+    /** A freeze has begun and has not finished; it already chose which processes it stops. */
+    @Volatile var suspending = false
     var resumeFailures by mutableIntStateOf(0)
     var resumeFailed by mutableStateOf(false)
+    var manualPause by mutableStateOf(false)
     @Volatile var pipActive = false
     @Volatile
     var program: String? = null
@@ -66,11 +77,50 @@ object SessionState {
     var steamUrl: String? = null
     @Volatile
     var steamClientArch: String? = null
-    // A Play SteamVR request can arrive while an existing session is visible.
-    // Wake the status/launch effect even if no glasses surface has attached yet.
     var steamVr by mutableStateOf(false)
+    @Volatile
     var relaunch: android.content.Intent? = null
+    @Volatile
+    private var relaunchSessionId: String? = null
+    @Volatile
+    private var relaunchStopRequested = false
+
+    fun queueRelaunch(intent: android.content.Intent) {
+        synchronized(this) {
+            relaunch = intent
+            relaunchSessionId = sessionId
+            relaunchStopRequested = false
+        }
+    }
+
+    fun confirmRelaunchStop() {
+        synchronized(this) {
+            relaunchStopRequested = relaunch != null && relaunchSessionId == sessionId
+        }
+    }
+
+    fun takeRelaunch(): android.content.Intent? = synchronized(this) {
+        val next = relaunch
+        val valid = relaunchStopRequested && relaunchSessionId == sessionId
+        relaunch = null
+        relaunchSessionId = null
+        relaunchStopRequested = false
+        next.takeIf { valid }
+    }
+
+    fun clearRelaunch() {
+        synchronized(this) {
+            relaunch = null
+            relaunchSessionId = null
+            relaunchStopRequested = false
+        }
+    }
+
     @JvmStatic var hdr = false
+
+    @JvmStatic var hdrCapable = false
+
+    @JvmStatic var hdrDisplay = false
 
     @Volatile private var deckPadValue = false
     @JvmStatic var deckPad: Boolean
@@ -86,7 +136,14 @@ object SessionState {
     @Volatile var padBridge: com.droiddeck.launcher.input.PadBridge? = null
 
     @Volatile var secondScreenMode = com.droiddeck.launcher.input.SecondScreenMode.NONE
+    @Volatile var bottomMenu = false
     @Volatile var secondScreenDisplay = -1
+    @Volatile var secondScreenAutoOpened = false
+    @Volatile var secondScreenProvisional = false
+    @Volatile var secondScreenAutomatic = false
+    @Volatile var gameOnBottom = false
+
+    @Volatile var steamLibraryMounts: Map<String, java.io.File> = emptyMap()
 
     @Volatile
     var mode = "steam"
@@ -95,7 +152,11 @@ object SessionState {
     var outputSize: Pair<Int, Int> = Pair(1920, 1080)
 
     @Volatile
+    var followScales: Pair<Float?, Float?> = null to null
+
+    @Volatile
     var followScreen = false
+    var followScale = 1f
 
     @Volatile
     var refreshHz: Float = 60f
@@ -105,9 +166,6 @@ object SessionState {
 
     @Volatile
     var fpsLimit: Int = 0
-
-    @Volatile
-    var performanceMode = false
 
     @Volatile
     var firstFrameSeen = false

@@ -1,4 +1,3 @@
-"""The guest agent: its request files, exec, errors and the DevTools client, without a session."""
 import base64
 import hashlib
 import importlib.machinery
@@ -26,7 +25,6 @@ loader.exec_module(agent)
 
 
 class FakeDevTools(threading.Thread):
-    """GET /json lists one target; its WebSocket answers Runtime.evaluate the way Chromium does."""
 
     def __init__(self, answer):
         super().__init__(daemon=True)
@@ -205,7 +203,7 @@ class AgentTest(unittest.TestCase):
 
     def tag(self, wins, arch="arm64"):
         snap = {"displays": {":0": [], ":1": wins}}
-        with patch.dict(os.environ, {"DISPLAY": ":0", "BL_STEAM_CLIENT_ARCH": arch}), \
+        with patch.dict(os.environ, {"DISPLAY": ":0", "DD_STEAM_CLIENT_ARCH": arch}), \
                 patch.object(agent.subprocess, "run") as run, patch.object(agent, "log"):
             run.return_value.returncode = 0
             tagged = agent.tag_game_windows(snap, proc=self.dir / "proc")
@@ -350,8 +348,47 @@ class AgentTest(unittest.TestCase):
                 self.assertEqual("INVALID_TARGET", caught.exception.code)
                 connect.assert_not_called()
 
+    def test_one_shot_inspector_eval_prints_the_session_answer_without_a_launch_dir(self):
+        import contextlib
+        import io
+        url = "ws://127.0.0.1:43117/0f8fad5b-d9cb-469f-a165-70867728950e"
+        seen = {}
+
+        def evaluate(agent_dir, expression, target=None, await_promise=True, timeout=15, inspector=None, command_line_api=False):
+            seen.update(expression=expression, timeout=timeout, inspector=inspector, api=command_line_api)
+            return {"target": "inspector", "type": "string", "value": "ok", "description": None}
+
+        out = io.StringIO()
+        with patch.dict(os.environ, {}, clear=False), patch.object(agent, "cdp_eval", evaluate), contextlib.redirect_stdout(out):
+            os.environ.pop("DD_LAUNCH_DIR", None)
+            self.assertEqual(0, agent.main(["--cdp-inspector", url, "12.5", "1 + 1"]))
+        self.assertEqual({"target": "inspector", "type": "string", "value": "ok", "description": None, "ok": True}, json.loads(out.getvalue()))
+        self.assertEqual({"expression": "1 + 1", "timeout": 12.5, "inspector": url, "api": True}, seen)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(0, agent.main(["--cdp-inspector", "ws://example.com:9229/x", "5", "1"]))
+        self.assertEqual("INVALID_REQUEST", json.loads(out.getvalue())["error"]["code"])
+        self.assertEqual(2, agent.main(["--cdp-inspector", url]))
+
+    def test_a_devtools_endpoint_lost_while_sending_is_reported_as_gone(self):
+        class Lost:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def send(self, text):
+                raise BrokenPipeError("closed")
+
+            def close(self):
+                pass
+
+        with patch.object(agent, "WebSocket", Lost), patch.object(
+                agent, "cdp_targets", return_value=[{"title": "SharedJSContext", "webSocketDebuggerUrl": "ws://127.0.0.1:1/x"}]):
+            with self.assertRaises(agent.AgentError) as caught:
+                agent.cdp_eval(str(self.dir), "1")
+        self.assertEqual("DEVTOOLS_UNREACHABLE", caught.exception.code)
+
     def test_cdp_without_a_port(self):
-        os.environ.pop("BL_CDP_PORT", None)
+        os.environ.pop("DD_CDP_PORT", None)
         self.assertEqual("NO_DEVTOOLS", self.ask({"kind": "cdp", "expression": "1"})["error"]["code"])
 
     def test_cdp_eval(self):
@@ -369,6 +406,22 @@ class AgentTest(unittest.TestCase):
         self.assertEqual("SharedJSContext", targets["targets"][0]["title"])
         missing = self.ask({"kind": "cdp", "expression": "1", "target": "Nope"})
         self.assertEqual("NO_TARGET", missing["error"]["code"])
+
+    def test_cdp_eval_on_a_secret_inspector_url(self):
+        server = FakeDevTools({"result": {"result": {"type": "string", "value": "ok"}}})
+        server.start()
+        self.addCleanup(server.server.close)
+        os.environ.pop("DD_CDP_PORT", None)
+        url = "ws://127.0.0.1:%d/0f8fad5b-d9cb-469f-a165-70867728950e" % server.port
+        answer = self.ask({"kind": "cdp", "expression": "require('electron')", "inspector": url, "commandLineApi": True})
+        self.assertTrue(answer["ok"], answer)
+        self.assertEqual("inspector", answer["target"])
+        self.assertTrue(server.seen[0]["params"]["includeCommandLineAPI"])
+
+    def test_cdp_refuses_inspector_urls_without_a_session_id(self):
+        for url in ("ws://127.0.0.1:9229/", "ws://127.0.0.1:9229/json/list", "ws://10.0.0.2:9229/0f8fad5b-d9cb-469f-a165-70867728950e",
+                    "ws://127.0.0.1:80/0f8fad5b-d9cb-469f-a165-70867728950e", "ws://127.0.0.1:9229/0f8fad5b-d9cb-469f-a165-70867728950e/x", 9229):
+            self.assertEqual("INVALID_REQUEST", self.ask({"kind": "cdp", "expression": "1", "inspector": url})["error"]["code"])
 
     def test_steam_selection(self):
         with patch.object(agent, "cdp_eval", return_value={"value": "3180310"}) as evaluate:
@@ -450,7 +503,7 @@ class AgentTest(unittest.TestCase):
     def test_shortcut_state_command_exits_with_the_state(self):
         game_id = str((3333273269 << 32) | 0x02000000)
         launch = self.dir.parent
-        with patch.dict(os.environ, {"BL_LAUNCH_DIR": str(launch)}):
+        with patch.dict(os.environ, {"DD_LAUNCH_DIR": str(launch)}):
             for state, code in (("ready", 0), ("missing", 4), ("not-shortcut", 3), ("loading", 1)):
                 with self.subTest(state=state), patch.object(agent, "steam_shortcut_state", return_value=state) as ask:
                     self.assertEqual(code, agent.main(["--steam-shortcut-state", game_id, "2"]))
@@ -459,8 +512,28 @@ class AgentTest(unittest.TestCase):
                 self.assertEqual(1, agent.main(["--steam-shortcut-state", game_id]))
             self.assertEqual(2, agent.main(["--steam-shortcut-state"]))
 
+    def test_steam_ready_uses_steams_initialized_store(self):
+        with patch.object(agent, "cdp_eval", return_value={"value": True}) as evaluate:
+            self.assertTrue(agent.steam_ready(self.dir))
+        self.assertIn("m_bIsInitialized", evaluate.call_args.args[1])
+        with patch.object(agent, "cdp_eval", return_value={"value": False}):
+            self.assertFalse(agent.steam_ready(self.dir))
+
+    def test_pending_interstitial_is_continued_by_steam(self):
+        with patch.object(agent, "cdp_eval", return_value={"value": True}) as evaluate:
+            self.assertTrue(agent.steam_clear_pending_interstitial(self.dir, "3551182975"))
+        expression = evaluate.call_args.args[1]
+        self.assertIn("ContinueGameAction", expression)
+        self.assertIn("ShowInterstitials", expression)
+        self.assertIn('"3551182975"', expression)
+        self.assertIn("await apps.GetActiveGameActions()", expression)
+        with patch.object(agent, "cdp_eval", return_value={"value": False}):
+            self.assertFalse(agent.steam_clear_pending_interstitial(self.dir, "3551182975"))
+        with self.assertRaises(agent.AgentError):
+            agent.steam_clear_pending_interstitial(self.dir, "0")
+
     def test_asleep_command_reports_steams_own_sleep_state(self):
-        with patch.dict(os.environ, {"BL_LAUNCH_DIR": str(self.dir.parent)}):
+        with patch.dict(os.environ, {"DD_LAUNCH_DIR": str(self.dir.parent)}):
             for value, code in (("yes", 0), ("no", 5), ("unknown", 1), (None, 1)):
                 with self.subTest(value=value), patch.object(agent, "cdp_eval", return_value={"value": value}) as ask:
                     self.assertEqual(code, agent.main(["--steam-asleep"]))
@@ -470,7 +543,7 @@ class AgentTest(unittest.TestCase):
                 self.assertEqual(1, agent.main(["--steam-asleep"]))
 
     def test_supports_vr_command_separates_vr_flat_and_unknown_apps(self):
-        with patch.dict(os.environ, {"BL_LAUNCH_DIR": str(self.dir.parent)}):
+        with patch.dict(os.environ, {"DD_LAUNCH_DIR": str(self.dir.parent)}):
             for value, code in ((True, 0), (False, 5), (None, 1)):
                 with self.subTest(value=value), patch.object(agent, "cdp_eval", return_value={"value": value}) as ask:
                     self.assertEqual(code, agent.main(["--steam-supports-vr", "204360"]))
@@ -482,7 +555,7 @@ class AgentTest(unittest.TestCase):
                 self.assertEqual(2, agent.main(["--steam-supports-vr"] + bad))
 
     def test_idle_inhibit_command_reports_whether_steam_reached_the_state(self):
-        with patch.dict(os.environ, {"BL_LAUNCH_DIR": str(self.dir.parent)}):
+        with patch.dict(os.environ, {"DD_LAUNCH_DIR": str(self.dir.parent)}):
             for value, code in ((True, 0), (False, 1), (None, 1)):
                 with self.subTest(value=value), patch.object(agent, "cdp_eval", return_value={"value": value}) as ask:
                     self.assertEqual(code, agent.main(["--steam-idle-inhibit", "on"]))
@@ -504,7 +577,7 @@ class AgentTest(unittest.TestCase):
             self.assertEqual(900, agent.steam_idle_suspend_seconds(self.dir, vpower))
         with patch.object(agent, "cdp_eval", return_value={"value": None}):
             self.assertIsNone(agent.steam_idle_suspend_seconds(self.dir, vpower))
-        with patch.dict(os.environ, {"BL_LAUNCH_DIR": str(self.dir.parent)}), \
+        with patch.dict(os.environ, {"DD_LAUNCH_DIR": str(self.dir.parent)}), \
                 patch.object(agent, "steam_idle_suspend_seconds", return_value=None):
             self.assertEqual(1, agent.main(["--steam-idle-suspend-seconds"]))
 
@@ -520,7 +593,7 @@ class AgentTest(unittest.TestCase):
 
     def test_serve_answers_request_files(self):
         server = subprocess.Popen([sys.executable, str(SCRIPT), "--no-focus"],
-                                  env=dict(os.environ, BL_LAUNCH_DIR=str(self.dir)),
+                                  env=dict(os.environ, DD_LAUNCH_DIR=str(self.dir)),
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         def stop_server():
             server.terminate()
@@ -635,6 +708,165 @@ class SteamKeyboardTest(unittest.TestCase):
         self.assertFalse(watcher.attached)
         self.assertEqual(3, log.call_count)
 
+    def test_requests_and_route_files(self):
+        watcher = agent.KeyboardWatcher(self.dir)
+        watcher.request()
+        watcher.request()
+        self.assertEqual({"seq": 2}, json.loads((self.dir / "keyboard-request.json").read_text()))
+        self.assertFalse(watcher.wanted_route())
+        (self.dir / "keyboard-route").write_text("bottom")
+        self.assertTrue(watcher.wanted_route())
+        (self.dir / "keyboard-route").write_text("top")
+        self.assertFalse(watcher.wanted_route())
+        watcher.event({"method": "Runtime.bindingCalled", "params": {"name": agent.KEYBOARD_BINDING, "payload": "request"}})
+        self.assertEqual({"seq": 3}, json.loads((self.dir / "keyboard-request.json").read_text()))
+        self.assertIsNone(self.state())
+
+    def test_dismissals_are_written_for_the_app(self):
+        watcher = agent.KeyboardWatcher(self.dir)
+        watcher.event({"method": "Runtime.bindingCalled", "params": {"name": agent.KEYBOARD_BINDING, "payload": "dismiss"}})
+        watcher.event({"method": "Runtime.bindingCalled", "params": {"name": agent.KEYBOARD_BINDING, "payload": "dismiss"}})
+        self.assertEqual({"seq": 2}, json.loads((self.dir / "keyboard-dismiss.json").read_text()))
+        self.assertFalse((self.dir / "keyboard-request.json").exists())
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_page_script_reports_when_the_routed_field_loses_focus(self):
+        harness = r"""
+const assert = require('assert');
+globalThis.window = globalThis;
+const fs = require('fs');
+const script = fs.readFileSync(process.argv[2], 'utf8');
+const route = fs.readFileSync(process.argv[3], 'utf8');
+const calls = [];
+window.droiddeckSteamKeyboard = value => calls.push(value);
+const open = { m_currentValue: false };
+const vkm = {
+  m_currentVirtualKeyboardRef: null,
+  IsShowingVirtualKeyboard: { m_currentValue: false },
+  m_bIsInlineVirtualKeyboardOpen: open,
+  m_bIsVirtualKeyboardModal: { m_currentValue: false },
+  BUseVRKeyboard: () => false,
+  m_Instance: { IsDesktopOverlayWindow: () => false },
+  SetActiveVirtualKeyboardTarget(ref, props) { this.m_currentVirtualKeyboardRef = ref; },
+  SetVirtualKeyboardHidden() { open.m_currentValue = false; this.m_currentVirtualKeyboardRef = null; },
+  ShowVirtualKeyboard(ref, props, modal) { this.m_currentVirtualKeyboardRef = ref; open.m_currentValue = true; },
+};
+globalThis.SteamUIStore = { WindowStore: { SteamUIWindows: [{ VirtualKeyboardManager: vkm }] } };
+eval(script);
+vkm.ShowVirtualKeyboard('a', {}, false);
+eval(route.replace('__ROUTE__', 'true'));
+assert.strictEqual(open.m_currentValue, false);
+assert.strictEqual(vkm.m_currentVirtualKeyboardRef, 'a');
+const wait = ms => new Promise(done => setTimeout(done, ms));
+(async () => {
+  await wait(500);
+  assert.deepStrictEqual(calls.filter(c => c === 'dismiss'), []);
+  vkm.m_currentVirtualKeyboardRef = null;
+  await wait(500);
+  assert.deepStrictEqual(calls.filter(c => c === 'dismiss'), ['dismiss']);
+  vkm.ShowVirtualKeyboard('b', {}, false);
+  assert.strictEqual(open.m_currentValue, false);
+  vkm.m_currentVirtualKeyboardRef = null;
+  await wait(160);
+  vkm.ShowVirtualKeyboard('c', {}, false);
+  await wait(500);
+  assert.deepStrictEqual(calls.filter(c => c === 'dismiss'), ['dismiss']);
+  vkm.m_currentVirtualKeyboardRef = null;
+  await wait(500);
+  assert.deepStrictEqual(calls.filter(c => c === 'dismiss'), ['dismiss', 'dismiss']);
+  let focused = false;
+  vkm.ShowVirtualKeyboard({ BIsElementValidForInput: () => focused }, {}, false);
+  await wait(500);
+  assert.deepStrictEqual(calls.filter(c => c === 'dismiss'), ['dismiss', 'dismiss']);
+  focused = true;
+  await wait(500);
+  assert.deepStrictEqual(calls.filter(c => c === 'dismiss'), ['dismiss', 'dismiss']);
+  focused = false;
+  await wait(500);
+  assert.deepStrictEqual(calls.filter(c => c === 'dismiss'), ['dismiss', 'dismiss', 'dismiss']);
+  const doc = { activeElement: { tagName: 'INPUT', type: 'text' } };
+  vkm.m_ownerWindow = { document: doc };
+  vkm.ShowVirtualKeyboard({ BIsElementValidForInput: () => false }, {}, false);
+  await wait(500);
+  assert.deepStrictEqual(calls.filter(c => c === 'dismiss'), ['dismiss', 'dismiss', 'dismiss']);
+  doc.activeElement = { tagName: 'DIV' };
+  await wait(500);
+  assert.deepStrictEqual(calls.filter(c => c === 'dismiss'), ['dismiss', 'dismiss', 'dismiss', 'dismiss']);
+  clearInterval(window.__droiddeckKeyboard.timer);
+})().catch(e => { console.error(e); process.exit(1); });
+"""
+        (self.dir / "keyboard.js").write_text(agent.KEYBOARD_JS)
+        (self.dir / "route.js").write_text(agent.KEYBOARD_ROUTE_JS)
+        (self.dir / "harness.js").write_text(harness)
+        result = subprocess.run(["node", str(self.dir / "harness.js"), str(self.dir / "keyboard.js"), str(self.dir / "route.js")],
+                                capture_output=True, text=True, timeout=20)
+        self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_route_is_applied_once_per_change(self):
+        watcher = agent.KeyboardWatcher(self.dir)
+        sent = []
+        with patch.object(watcher, "call", side_effect=lambda ws, method, params: sent.append(params["expression"]) or {}):
+            watcher.apply_route(None)
+            watcher.apply_route(None)
+            (self.dir / "keyboard-route").write_text("bottom")
+            watcher.apply_route(None)
+            watcher.apply_route(None, force=True)
+        self.assertEqual(3, len(sent))
+        self.assertTrue(sent[0].rstrip().endswith("(false)"))
+        self.assertTrue(sent[1].rstrip().endswith("(true)"))
+        self.assertNotIn("__ROUTE__", sent[2])
+        self.assertNotIn("__BINDING__", sent[2])
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_page_script_routes_the_keyboard_to_the_app(self):
+        harness = r"""
+const assert = require('assert');
+globalThis.window = globalThis;
+const fs = require('fs');
+const script = fs.readFileSync(process.argv[2], 'utf8');
+const route = fs.readFileSync(process.argv[3], 'utf8');
+const calls = [];
+window.droiddeckSteamKeyboard = value => calls.push(value);
+const shown = [], targets = [];
+const open = { m_currentValue: false };
+const vkm = {
+  IsShowingVirtualKeyboard: { m_currentValue: false },
+  m_bIsInlineVirtualKeyboardOpen: open,
+  m_bIsVirtualKeyboardModal: { m_currentValue: false },
+  BUseVRKeyboard: () => false,
+  m_Instance: { IsDesktopOverlayWindow: () => false },
+  SetActiveVirtualKeyboardTarget(ref, props) { targets.push(ref); },
+  SetVirtualKeyboardHidden() { open.m_currentValue = false; },
+  ShowVirtualKeyboard(ref, props, modal) { shown.push(ref); open.m_currentValue = true; },
+};
+globalThis.SteamUIStore = { WindowStore: { SteamUIWindows: [{ VirtualKeyboardManager: vkm }] } };
+eval(script);
+vkm.ShowVirtualKeyboard('a', {}, false);
+assert.deepStrictEqual(shown, ['a']);
+assert.strictEqual(eval(route.replace('__ROUTE__', 'true')), true);
+assert.strictEqual(open.m_currentValue, false);
+assert.deepStrictEqual(calls.filter(c => c === 'request'), ['request']);
+vkm.ShowVirtualKeyboard('b', {}, false);
+assert.deepStrictEqual(shown, ['a']);
+assert.deepStrictEqual(targets, ['b']);
+assert.deepStrictEqual(calls.filter(c => c === 'request'), ['request', 'request']);
+vkm.ShowVirtualKeyboard('c', {}, true);
+assert.deepStrictEqual(shown, ['a', 'c']);
+eval(script);
+vkm.ShowVirtualKeyboard('d', {}, false);
+assert.deepStrictEqual(targets, ['b', 'd']);
+eval(route.replace('__ROUTE__', 'false'));
+vkm.ShowVirtualKeyboard('e', {}, false);
+assert.deepStrictEqual(shown, ['a', 'c', 'e']);
+clearInterval(window.__droiddeckKeyboard.timer);
+"""
+        (self.dir / "keyboard.js").write_text(agent.KEYBOARD_JS)
+        (self.dir / "route.js").write_text(agent.KEYBOARD_ROUTE_JS)
+        (self.dir / "harness.js").write_text(harness)
+        result = subprocess.run(["node", str(self.dir / "harness.js"), str(self.dir / "keyboard.js"), str(self.dir / "route.js")],
+                                capture_output=True, text=True, timeout=20)
+        self.assertEqual(0, result.returncode, result.stderr)
+
     def test_no_shared_context_yet(self):
         with patch.object(agent, "cdp_targets", return_value=[{"title": "Steam", "webSocketDebuggerUrl": "ws://127.0.0.1:1/x"}]):
             with self.assertRaises(agent.AgentError) as caught:
@@ -690,6 +922,82 @@ const value = subscribe => {
             return e
 
 
+class FocusSnapshotTest(unittest.TestCase):
+    def test_publication_failure_retries_unknown_and_recovers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'focus.json'
+            watcher = agent.FocusWatcher(path)
+            watcher.publish({'focusedApp': 42})
+            write_json = agent.write_json
+            writes = []
+
+            def write(path, value):
+                writes.append(value)
+                if len(writes) == 1:
+                    raise OSError('unavailable')
+                write_json(path, value)
+
+            with patch.object(threading.Thread, 'start'), \
+                 patch.object(watcher.changed, 'wait', side_effect=[True, True, True, StopIteration]), \
+                 patch.object(agent, 'vr_scene_app', return_value=None), \
+                 patch.object(agent, 'focus_snapshot', side_effect=[OSError('unavailable'), OSError('unavailable'), {'focusedApp': 42}]), \
+                 patch.object(agent, 'write_json', side_effect=write), \
+                 patch.object(agent.time, 'sleep'), \
+                 patch.object(agent, 'log'):
+                with self.assertRaises(StopIteration):
+                    watcher.run()
+            self.assertEqual(writes, [{'seq': 2}, {'seq': 2}, {'focusedApp': 42, 'seq': 3}])
+            self.assertEqual(json.loads(path.read_text()), {'focusedApp': 42, 'seq': 3})
+
+    def test_successful_snapshot_write_failure_retries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'focus.json'
+            watcher = agent.FocusWatcher(path)
+            with patch.object(agent, 'write_json', side_effect=OSError('unavailable')), patch.object(agent, 'log'):
+                watcher.publish({'focusedApp': 42})
+            self.assertIsNone(watcher.last)
+            self.assertEqual(watcher.seq, 0)
+            self.assertTrue(watcher.changed.is_set())
+            watcher.publish({'focusedApp': 42})
+            self.assertEqual(json.loads(path.read_text()), {'focusedApp': 42, 'seq': 1})
+
+    def test_collection_failure_invalidates_and_recovery_republishes(self):
+        for error in (OSError('unavailable'), agent.AgentError('X', 'unavailable')):
+            with self.subTest(error=type(error).__name__), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / 'focus.json'
+                watcher = agent.FocusWatcher(path)
+                snapshot = {'focusedApp': 42, 't': 1}
+                watcher.publish(snapshot)
+                observed = []
+
+                def collect():
+                    observed.append(json.loads(path.read_text()))
+                    if len(observed) == 1:
+                        raise error
+                    return dict(snapshot, t=2)
+
+                with patch.object(threading.Thread, 'start'), \
+                     patch.object(watcher.changed, 'wait', side_effect=[True, True, StopIteration]), \
+                     patch.object(agent, 'vr_scene_app', return_value=None), \
+                     patch.object(agent, 'focus_snapshot', side_effect=collect), \
+                     patch.object(agent.time, 'sleep'), \
+                     patch.object(agent, 'log'):
+                    with self.assertRaises(StopIteration):
+                        watcher.run()
+                self.assertEqual(observed, [dict(snapshot, seq=1), {'seq': 2}])
+                self.assertEqual(json.loads(path.read_text()), {'focusedApp': 42, 't': 2, 'seq': 3})
+
+    def test_unchanged_successful_focus_stays_valid(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'focus.json'
+            watcher = agent.FocusWatcher(path)
+            watcher.publish({'focusedApp': 769, 't': 1})
+            with patch.object(agent, 'write_json') as write:
+                watcher.publish({'focusedApp': 769, 't': 100})
+            write.assert_not_called()
+            self.assertEqual(json.loads(path.read_text()), {'focusedApp': 769, 't': 1, 'seq': 1})
+
+
 class VrFocusTest(unittest.TestCase):
     def test_scene_dashboard_and_external_focus_changes(self):
         focus = agent.VrSceneFocus()
@@ -698,7 +1006,6 @@ class VrFocusTest(unittest.TestCase):
         self.assertEqual(focus.order([42, 9, 7], [7, 42], None), [9, 7])
         self.assertIsNone(focus.order([9, 7], [7], 42))
         self.assertEqual(focus.order([9, 7], [7, 42], 42), [42, 9, 7])
-        # Do not overwrite a different focus order installed after our last write.
         self.assertIsNone(focus.order([123, 7], [7, 42], None))
 
     def test_scene_requires_live_server_and_game_environment(self):

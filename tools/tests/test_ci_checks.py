@@ -48,48 +48,105 @@ class CiChecksTest(unittest.TestCase):
 
     def test_independent_jobs_wait_only_for_the_pinned_source(self):
         jobs = yaml.safe_load((ROOT / '.github/workflows/build.yml').read_text())['jobs']
-        for name in ('xbox', 'components', 'python-tests'):
+        for name in ('xbox', 'python-tests', 'components-runner'):
             self.assertEqual(jobs[name]['needs'], 'source')
-        self.assertEqual(set(jobs['build']['needs']), {'source', 'components', 'xbox'})
+        self.assertEqual(set(jobs['components']['needs']), {'source', 'components-runner'})
+        self.assertEqual(jobs['build-runner']['needs'], ['components'])
+        self.assertEqual(set(jobs['build']['needs']), {'source', 'components', 'xbox', 'build-runner'})
 
     def test_dependency_update_errors_block_installation(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             sudo = root / 'sudo'
-            sudo.write_text('#!/bin/bash\nprintf "%s\\n" "$*" >> "$APT_LOG"\nexit "${APT_RESULT:-0}"\n')
+            sudo.write_text('#!/bin/bash\nprintf "%s\\n" "$*" >> "$APT_LOG"\n'
+                            'for arg; do case "$arg" in Dir::Etc::sourcelist=*) '
+                            'grep -hE "^(URIs|Suites):" "${arg#*=}" >> "$APT_LOG.mirrors";; esac; done\n'
+                            'exit "${APT_RESULT:-0}"\n')
             sudo.chmod(0o755)
             query = root / 'dpkg-query'
             query.write_text('#!/bin/sh\nexit 1\n')
             query.chmod(0o755)
+            dpkg = root / 'dpkg'
+            dpkg.write_text('#!/bin/sh\necho "${DPKG_ARCH:-amd64}"\n')
+            dpkg.chmod(0o755)
             log = root / 'apt.log'
-            env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'], APT_LOG=str(log))
+            sources = root / 'ubuntu.sources'
+            sources.write_text('URIs: http://mirror.invalid/ubuntu\n')
+            env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'], APT_LOG=str(log),
+                       UBUNTU_SOURCES_FILE=str(sources))
             installer = ROOT / 'tools/ci/install-ubuntu-packages.sh'
             result = subprocess.run(['bash', str(installer), 'qemu-user'], env=dict(env, APT_RESULT='17'))
             self.assertEqual(result.returncode, 17)
-            self.assertEqual(len(log.read_text().splitlines()), 2)
+            self.assertEqual(len(log.read_text().splitlines()), 3)
+            mirrors = Path(str(log) + '.mirrors')
+            self.assertEqual(mirrors.read_text().splitlines(), [
+                'URIs: http://mirror.invalid/ubuntu',
+                'URIs: https://archive.ubuntu.com/ubuntu',
+                'URIs: https://mirrors.edge.kernel.org/ubuntu',
+            ])
             log.unlink()
+            mirrors.unlink()
+            result = subprocess.run(['bash', str(installer), 'qemu-user'], env=dict(env, APT_RESULT='17', DPKG_ARCH='arm64'))
+            self.assertEqual(result.returncode, 17)
+            self.assertEqual(mirrors.read_text().splitlines()[1:], [
+                'URIs: https://ports.ubuntu.com/ubuntu-ports',
+                'URIs: https://mirrors.ocf.berkeley.edu/ubuntu-ports',
+            ])
+            log.unlink()
+            mirrors.unlink()
             subprocess.run(['bash', str(installer), 'qemu-user'], env=env, check=True)
             update, install = log.read_text().splitlines()
             for command in (update, install):
                 self.assertIn('Dir::Etc::sourceparts=-', command)
+                self.assertIn(f'Dir::Etc::sourcelist={sources}', command)
                 self.assertIn('Acquire::https::Timeout=15', command)
                 self.assertIn('Acquire::Retries=1', command)
             self.assertIn('APT::Update::Error-Mode=any', update)
             self.assertIn('install -y -q --no-install-recommends qemu-user', install)
 
+            log.unlink()
+            mirrors.unlink()
+            release = root / 'os-release'
+            release.write_text('ID=ubuntu\n')
+            absent = dict(env, UBUNTU_SOURCES_FILE=str(root / 'missing.sources'), APT_RESULT='17',
+                          OS_RELEASE_FILE=str(release))
+            result = subprocess.run(['bash', str(installer), 'qemu-user'], env=absent)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(len(log.read_text().splitlines()), 1)
+            self.assertNotIn('Dir::Etc::sourceparts', log.read_text())
+
+            log.unlink()
+            release.write_text('ID=ubuntu\nVERSION_CODENAME=noble\nUBUNTU_CODENAME=noble\n')
+            result = subprocess.run(['bash', str(installer), 'qemu-user'], env=absent)
+            self.assertEqual(result.returncode, 17)
+            first, *fallbacks = log.read_text().splitlines()
+            self.assertNotIn('Dir::Etc::sourcelist', first)
+            self.assertEqual(len(fallbacks), 2)
+            for command in (first, *fallbacks):
+                self.assertIn('Acquire::Retries=1', command)
+                self.assertIn('Acquire::https::Timeout=15', command)
+            for command in fallbacks:
+                self.assertIn('Dir::Etc::sourceparts=-', command)
+            self.assertEqual(mirrors.read_text().splitlines(), [
+                'URIs: https://archive.ubuntu.com/ubuntu',
+                'Suites: noble noble-updates noble-security',
+                'URIs: https://mirrors.edge.kernel.org/ubuntu',
+                'Suites: noble noble-updates noble-security',
+            ])
+
     def test_required_status_rejects_failed_cancelled_or_skipped_test_jobs(self):
         jobs = yaml.safe_load((ROOT / '.github/workflows/build.yml').read_text())['jobs']
         gate = jobs['checks']
         self.assertEqual(gate['name'], 'Compile and test APK')
-        self.assertEqual(set(gate['needs']), {'build', 'python-tests'})
-        self.assertIn('always()', gate['if'])
-        for build, python in itertools.product(('success', 'failure', 'cancelled', 'skipped'), repeat=2):
-            with self.subTest(build=build, python=python):
+        self.assertEqual(set(gate['needs']), {'build', 'python-tests', 'store-tests'})
+        self.assertIn('!cancelled()', gate['if'])
+        for build, python, store in itertools.product(('success', 'failure', 'cancelled', 'skipped'), repeat=3):
+            with self.subTest(build=build, python=python, store=store):
                 result = subprocess.run(
                     ['bash', '-c', gate['steps'][0]['run']],
-                    env=dict(os.environ, BUILD_RESULT=build, PYTHON_RESULT=python),
+                    env=dict(os.environ, BUILD_RESULT=build, PYTHON_RESULT=python, STORE_RESULT=store),
                     capture_output=True)
-                self.assertEqual(result.returncode == 0, build == python == 'success')
+                self.assertEqual(result.returncode == 0, build == python == store == 'success')
         for publisher in ('sign', 'packs'):
             self.assertIn('checks', jobs[publisher]['needs'])
 

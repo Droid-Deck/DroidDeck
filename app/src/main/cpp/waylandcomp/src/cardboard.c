@@ -34,7 +34,6 @@ void cardboard_clamp(struct cardboard_params *p) {
     p->screen_width_m = clampf(p->screen_width_m, 0.2f, 60.0f);
     p->k1 = clampf(p->k1, -1.0f, 2.0f);
     p->k2 = clampf(p->k2, -1.0f, 2.0f);
-    // Optical vertical FOV on supported glasses can be as low as ~22 degrees.
     p->fov_deg = clampf(p->fov_deg, 20.0f, 140.0f);
     p->lens_inset = clampf(p->lens_inset, -0.25f, 0.25f);
     p->chroma = clampf(p->chroma, 0.0f, 0.05f);
@@ -186,6 +185,13 @@ int vkp_cardboard_active(void) {
     return on;
 }
 
+int vkp_cardboard_source(void) {
+    pthread_mutex_lock(&g_lock);
+    const int source = g_set.enabled ? g_set.source : CARDBOARD_SOURCE_SCREEN;
+    pthread_mutex_unlock(&g_lock);
+    return source;
+}
+
 int vkp_cardboard_pose_changed(void) {
     if (!g_changed) return 0;
     g_changed = 0;
@@ -303,6 +309,16 @@ static void objects_destroy(void) {
     if (g_rp) g_vk.DestroyRenderPass(g_dev, g_rp, NULL);
     g_pipe = VK_NULL_HANDLE; g_dpool = VK_NULL_HANDLE; g_pl = VK_NULL_HANDLE;
     g_dsl = VK_NULL_HANDLE; g_sampler = VK_NULL_HANDLE; g_rp = VK_NULL_HANDLE;
+}
+
+void vkp_cardboard_destroy(void) {
+    if (g_dev) objects_destroy();
+    g_dev = VK_NULL_HANDLE;
+    g_ready = 0;
+    memset(&g_t, 0, sizeof(g_t));
+    memset(g_src, 0, sizeof(g_src));
+    g_nsrc = 0;
+    memset(&g_mp, 0, sizeof(g_mp));
 }
 
 static int objects_ensure(void) {

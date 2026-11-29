@@ -8,7 +8,7 @@
 
 #include <android/log.h>
 
-#include "VulkanRendererContext.h"
+#include "VkDispatchTable.h"
 #include "lsfg/lsfg_engine.h"
 #include "lsfg/lsfg_probe.h"
 #include "lsfg/lsfg_vkd.h"
@@ -124,6 +124,23 @@ void fge_device_ready(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysica
     g_ready = true;
     ELOG("device ready: lsfg caps '%s', storage on ring format %d", g_caps.reason,
          (int)g_caps.storageOnSwapchainFormat);
+}
+
+void fge_device_lost(void) {
+    g_lsfg.reset();
+    g_ddfg.reset();
+    g_kind = -1;
+    g_dev = VK_NULL_HANDLE;
+    g_queue = VK_NULL_HANDLE;
+    g_pd = VK_NULL_HANDLE;
+    g_qfam = 0;
+    g_ready = false;
+    g_probed = false;
+    g_table = {};
+    g_caps = {};
+    g_v12 = {};
+    g_f2 = {};
+    g_build[0] = 0;
 }
 
 int fge_caps_ok(int kind) {

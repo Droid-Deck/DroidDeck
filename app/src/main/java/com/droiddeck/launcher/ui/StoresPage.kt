@@ -13,6 +13,7 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.SdCard
 import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -91,6 +92,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.automirrored.filled.Login
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Download
@@ -130,6 +132,7 @@ import coil.compose.AsyncImage
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.stores.CatalogItem
+import com.droiddeck.launcher.stores.gamejolt.GameJoltBrowseState
 import com.droiddeck.launcher.stores.itch.ItchBrowseState
 import com.droiddeck.launcher.stores.Store
 import com.droiddeck.launcher.stores.StoreTab
@@ -141,7 +144,6 @@ import com.droiddeck.launcher.stores.formatBytes
 import androidx.compose.runtime.setValue
 
 
-private const val DOWNLOADS = "downloads"
 
 private data class PaneKey(val chip: String, val signedIn: Boolean, val accountsLoaded: Boolean)
 
@@ -152,41 +154,10 @@ internal fun StoresPage(s: FrontEndState, a: FrontEndActions, modifier: Modifier
     val focusManager = LocalFocusManager.current
     val narrow = LocalNarrowPane.current
     val padH = if (narrow) 14.dp else 22.dp
-    val tabs = remember {
-        androidx.compose.runtime.mutableStateListOf<StoreTab>().apply {
-            addAll(arrangeStoreTabs(SessionPrefs.storesTabOrder(ctx), SessionPrefs.storesTabHidden(ctx)))
-        }
-    }
+    remember { StoreTabsState.load(ctx) }
+    val tabs = StoreTabsState.tabs
     var chip by rememberSaveable { mutableStateOf(tabs.firstOrNull { it.shown }?.store?.id ?: Store.GOG.id) }
-    var arranging by remember { mutableStateOf(false) }
     val shownStores = tabs.filter { it.shown }.map { it.store }
-    fun commitTabs() {
-        SessionPrefs.setStoresTabOrder(ctx, tabs.map { it.store.id })
-        SessionPrefs.setStoresTabHidden(ctx, tabs.filterNot { it.shown }.map { it.store.id }.toSet())
-    }
-    fun shiftTab(store: Store, delta: Int) {
-        val from = tabs.indexOfFirst { it.store == store }
-        val to = from + delta
-        if (from < 0 || to !in tabs.indices) return
-        tabs.add(to, tabs.removeAt(from))
-        commitTabs()
-    }
-    fun moveTab(store: Store, to: Int) {
-        val from = tabs.indexOfFirst { it.store == store }
-        if (from < 0) return
-        val target = to.coerceIn(0, tabs.lastIndex)
-        if (target == from) return
-        tabs.add(target, tabs.removeAt(from))
-        commitTabs()
-    }
-    fun toggleTab(store: Store) {
-        val i = tabs.indexOfFirst { it.store == store }
-        if (i < 0) return
-        val show = !tabs[i].shown
-        if (!show && tabs.count { it.shown } <= 1) return
-        tabs[i] = tabs[i].copy(shown = show)
-        commitTabs()
-    }
     LaunchedEffect(tabs.map { it.store to it.shown }, chip) {
         val picked = Store.byId(chip) ?: return@LaunchedEffect
         if (tabs.none { it.store == picked && it.shown }) chip = tabs.firstOrNull { it.shown }?.store?.id ?: chip
@@ -194,10 +165,9 @@ internal fun StoresPage(s: FrontEndState, a: FrontEndActions, modifier: Modifier
     var query by rememberSaveable { mutableStateOf("") }
     var openGame by rememberSaveable { mutableStateOf<String?>(null) }
     val liveState = androidx.compose.runtime.rememberUpdatedState(s)
-    LaunchedEffect(StoresState.openDownloads) { if (StoresState.openDownloads) { chip = DOWNLOADS; StoresState.openDownloads = false } }
     val store = Store.byId(chip)
     LaunchedEffect(tabs.toList()) {
-        if (chip != DOWNLOADS && Store.byId(chip) !in shownStores) chip = shownStores.firstOrNull()?.id ?: DOWNLOADS
+        if (Store.byId(chip) !in shownStores) chip = shownStores.firstOrNull()?.id ?: chip
     }
     val pane = PaneKey(
         chip,
@@ -253,22 +223,16 @@ internal fun StoresPage(s: FrontEndState, a: FrontEndActions, modifier: Modifier
         val ids = tabs.filter { it.shown }.map { it.store.id }
         if (ids.isEmpty()) return
         val at = ids.indexOf(chip)
-        pickChip(ids[if (at < 0) (if (step > 0) 0 else ids.size - 1) else (at + step + ids.size) % ids.size])
+        val id = ids[if (at < 0) (if (step > 0) 0 else ids.size - 1) else (at + step + ids.size) % ids.size]
+        chip = id; openGame = null; query = ""
+        move("item:storechip:$id")
     }
     fun openModes(st: Store) {
         if (chip != st.id) pickChip(st.id) else move("first")
     }
     BackHandler(enabled = openGame != null) { closeGame() }
-    BackHandler(enabled = arranging) { arranging = false }
-    LaunchedEffect(arranging) {
-        val focus = ff ?: return@LaunchedEffect
-        if (!arranging || inputMode.inputMode != androidx.compose.ui.input.InputMode.Keyboard) return@LaunchedEffect
-        repeat(45) {
-            androidx.compose.runtime.withFrameNanos { }
-            val req = tabs.firstOrNull()?.let { focus.items["storechip:${it.store.id}"] } ?: return@repeat
-            if (runCatching { req.requestFocus() }.isSuccess) return@LaunchedEffect
-        }
-    }
+    var contentFocused by remember { mutableStateOf(false) }
+    BackHandler(enabled = contentFocused && openGame == null) { move("item:storechip:$chip") }
     val scroll = rememberScrollState()
     val detailScroll = rememberScrollState()
     LaunchedEffect(chip) { scroll.scrollTo(0); grid.scrollToItem(0) }
@@ -311,30 +275,17 @@ internal fun StoresPage(s: FrontEndState, a: FrontEndActions, modifier: Modifier
     val backLabel = stringResource(R.string.common_back)
     Box(modifier.onGloballyPositioned { hostAt = it.positionInRoot() }) {
     Column(
-        modifier = Modifier.fillMaxSize().padding(horizontal = padH, vertical = if (narrow) 10.dp else 14.dp)
-            .then(if (openGame != null && !arranging) Modifier else Modifier.bumpers(
-                onPrevious = {
-                    val picked = Store.byId(focusedChip)
-                    if (arranging) { if (picked != null) shiftTab(picked, -1) } else cycleStore(-1)
-                },
-                onNext = {
-                    val picked = Store.byId(focusedChip)
-                    if (arranging) { if (picked != null) shiftTab(picked, 1) } else cycleStore(1)
-                },
-            )),
+        modifier = Modifier.fillMaxSize().padding(horizontal = padH).padding(top = if (narrow) 10.dp else 14.dp)
+            .then(if (openGame != null) Modifier else Modifier.bumpers(onPrevious = { cycleStore(-1) }, onNext = { cycleStore(1) })),
     ) {
         Box(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
             StoreTheme(Store.byId(focusedChip ?: chip)) {
                 Rise(0) {
                     StoreChips(
-                        chip, focusedChip, s.storeDownloadsActive, tabs, arranging,
+                        chip, focusedChip, tabs,
                         onStore = { st -> openModes(st) },
-                        onDownloads = { if (chip != DOWNLOADS) pickChip(DOWNLOADS) else move("first") },
                         onFocusChip = { focusedChip = it },
-                        onArrangeDone = { arranging = false },
-                        onMoveTab = { st, to -> moveTab(st, to) },
-                        onToggleTab = { toggleTab(it) },
-                        onSettings = { at -> if (at != null) StoresMotion.ask(storesSettingsStep(at, liveState, a, pal.signal) { arranging = true }) },
+                        onSettings = { at -> if (at != null) StoresMotion.ask(storesSettingsStep(at, liveState, a, pal.signal) { ManageStores.custom = false; ManageStores.open = true }) },
                     )
                 }
             }
@@ -348,7 +299,8 @@ internal fun StoresPage(s: FrontEndState, a: FrontEndActions, modifier: Modifier
                 else scroll.value > 0
             },
             onDetailFocus = { detailFocused = it },
-            modifier = Modifier.fillMaxWidth().weight(1f).onSizeChanged { viewportH = with(density) { it.height.toDp() } },
+            modifier = Modifier.fillMaxWidth().weight(1f).onFocusChanged { contentFocused = it.hasFocus }.onSizeChanged { viewportH = with(density) { it.height.toDp() } },
+            bleedHorizontal = padH,
             wrap = { key, content -> StoreTheme(Store.byId(key.substringBefore(':')) ?: store) { content() } },
             grid = {
                 AnimatedContent(
@@ -371,7 +323,6 @@ internal fun StoresPage(s: FrontEndState, a: FrontEndActions, modifier: Modifier
                                   .focusGroup(),
                           ) {
                             when {
-                                k.chip == DOWNLOADS -> Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(top = 4.dp, bottom = 16.dp)) { StoresDownloadsPane(s, a) }
                                 st == null -> {}
                                 !k.accountsLoaded -> Box(Modifier.fillMaxWidth().padding(top = 16.dp)) {
                                     androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp))
@@ -384,28 +335,19 @@ internal fun StoresPage(s: FrontEndState, a: FrontEndActions, modifier: Modifier
                     }
                 }
             },
-        ) { key -> GameDetail(key, s, a, heroFocus, backLabel, hopRail = null, onBack = { closeGame() }) }
+        ) { key -> GameDetail(key, s, a, heroFocus, backLabel, hopRail = null, onBack = { closeGame() }, inStore = true) }
     }
-    FlightLayer(hostAt)
     StoresMotion.step?.let { ask ->
         key(ask) {
             StepOut(
-                open = StoresMotion.stepOpen, pill = ask.anchor.translate(-hostAt), side = ask.side, accent = ask.accent,
+                open = StoresMotion.stepOpen, pill = ask.anchor.translate(-hostAt), preferredSide = ask.side, accent = ask.accent,
                 onDismiss = { StoresMotion.fold() }, onClosed = { StoresMotion.closed(ask) },
                 pillCorner = ask.pillCorner, maxWidth = ask.maxWidth, items = ask.items, handle = ask.handle, content = ask.content,
             )
         }
     }
-    SignInFloodLayer(hostAt)
     }
-    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { StoresMotion.drop() } }
-    val activeKeys = StoresState.downloads.filter { it.isActive }.map { it.key }.toSet()
-    val seenActive = remember { mutableSetOf<String>().also { it.addAll(activeKeys) } }
-    LaunchedEffect(activeKeys) {
-        val fresh = activeKeys - seenActive
-        seenActive.clear(); seenActive.addAll(activeKeys)
-        if (fresh.isNotEmpty()) StoresMotion.takeInstall()?.let { StoresMotion.fly(it) }
-    }
+    androidx.compose.runtime.DisposableEffect(Unit) { val page = Any(); StoresMotion.hosting(page); onDispose { StoresMotion.release(page) } }
 }
 
 @Composable
@@ -463,14 +405,14 @@ internal fun InstallWhere(item: CatalogItem) {
 }
 
 @Composable
-private fun SignInFloodLayer(hostAt: Offset) {
+internal fun SignInFloodLayer(hostAt: Offset) {
     val f = StoresMotion.signIn ?: return
     val ctx = LocalContext.current
     val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
     val density = androidx.compose.ui.platform.LocalDensity.current
     key(f) {
         var paused by remember { mutableStateOf(false) }
-        fun back() { if (f.drainTo == null) f.drainTo = if (StoresState.isSignedIn(f.store)) StoresMotion.dots[f.store] ?: f.from else f.from }
+        fun back() { if (f.drainTo == null) f.drainTo = f.home ?: if (StoresState.isSignedIn(f.store)) StoresMotion.dots[f.store] ?: f.from else f.from }
         androidx.compose.runtime.DisposableEffect(lifecycle) {
             val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
                 if (e == androidx.lifecycle.Lifecycle.Event.ON_PAUSE && f.away) paused = true
@@ -498,13 +440,6 @@ private fun SignInFloodLayer(hostAt: Offset) {
 }
 
 
-private class ChipDrag {
-    var store by mutableStateOf<Store?>(null)
-    var from by mutableIntStateOf(-1)
-    var target by mutableIntStateOf(-1)
-    var x by mutableFloatStateOf(0f)
-}
-
 @Composable
 private fun StoreDot(store: Store, signedIn: Boolean) {
     val c = sourceColours(store.id)
@@ -516,106 +451,30 @@ private fun StoreDot(store: Store, signedIn: Boolean) {
     )
 }
 
-@Composable
-private fun RowScope.ArrangeStoreChip(
-    tab: StoreTab, index: Int, last: Int, gapPx: Float, drag: ChipDrag,
-    onFocusChip: (String?) -> Unit, onMoveTab: (Store, Int) -> Unit, onToggleTab: (Store) -> Unit,
-) {
-    val store = tab.store
-    val box = remember(store) { mutableFloatStateOf(0f) }
-    val pitch = box.floatValue + gapPx
-    val held = drag.store == store
-    val lift by animateFloatAsState(if (held) 1f else 0f, Motion.sp(0.7f, Spring.StiffnessMediumLow), label = "chipLift")
-    val shift by animateFloatAsState(
-        when {
-            drag.store == null || held -> 0f
-            drag.from < index && drag.target >= index -> -pitch
-            drag.from > index && drag.target <= index -> pitch
-            else -> 0f
-        },
-        Motion.sp(0.6f, Spring.StiffnessMediumLow), label = "chipShift",
-    )
-    val pill = remember { RoundedCornerShape(99.dp) }
-    val signedIn = StoresState.isSignedIn(store) && StoresState.expired[store] != true
-    fun reset() {
-        drag.store = null
-        drag.from = -1
-        drag.target = -1
-        drag.x = 0f
-    }
-    fun commit() {
-        val from = drag.from
-        val to = drag.target
-        reset()
-        if (from >= 0 && to >= 0 && to != from) onMoveTab(store, to)
-    }
-    StoreChip(
-        label = store.shortLabel, on = false, under = false, key = store.id, mark = sourceColours(store.id).dot, lift = lift,
-        modifier = Modifier.weight(1f)
-            .zIndex(if (held) 2f else 0f)
-            .onSizeChanged { box.floatValue = it.width.toFloat() }
-            .graphicsLayer {
-                translationX = if (held) drag.x else shift
-                shadowElevation = 14.dp.toPx() * lift
-                shape = pill
-                clip = false
-            }
-            .pointerInput(store, index) {
-                detectDragGestures(
-                    onDragStart = {
-                        drag.store = store
-                        drag.from = index
-                        drag.target = index
-                        drag.x = 0f
-                    },
-                    onDragEnd = { commit() },
-                    onDragCancel = { reset() },
-                ) { change, amount ->
-                    change.consume()
-                    val step = box.floatValue + gapPx
-                    if (step <= 0f) return@detectDragGestures
-                    drag.x = (drag.x + amount.x).coerceIn(-drag.from * step, (last - drag.from) * step)
-                    drag.target = (drag.from + (drag.x / step).roundToInt()).coerceIn(0, last)
-                }
-            }
-            .alpha(if (tab.shown) 1f else 0.32f),
-        lead = { StoreDot(store, signedIn) },
-        onFocused = onFocusChip,
-    ) { onToggleTab(store) }
-}
-
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun StoreChips(
-    selected: String, focused: String?, active: Int, tabs: List<StoreTab>, arranging: Boolean,
-    onStore: (Store) -> Unit, onDownloads: () -> Unit, onSettings: (Rect?) -> Unit, onFocusChip: (String?) -> Unit,
-    onArrangeDone: () -> Unit, onMoveTab: (Store, Int) -> Unit, onToggleTab: (Store) -> Unit,
+    selected: String, focused: String?, tabs: List<StoreTab>,
+    onStore: (Store) -> Unit, onSettings: (Rect?) -> Unit, onFocusChip: (String?) -> Unit,
 ) {
     val pal = LocalPalette.current
-    val keys = tabs.filter { it.shown }.map { it.store.id } + DOWNLOADS
+    val keys = tabs.filter { it.shown }.map { it.store.id }
     val bounds = remember { androidx.compose.runtime.mutableStateMapOf<String, Rect>() }
     val highlighted = focused ?: selected
     val inputMode = androidx.compose.ui.platform.LocalInputModeManager.current.inputMode
-    val fillShown = inputMode != androidx.compose.ui.input.InputMode.Keyboard && !arranging
+    val fillShown = inputMode != androidx.compose.ui.input.InputMode.Keyboard
     val tint = androidx.compose.animation.animateColorAsState(
         Store.byId(highlighted)?.let { sourceColours(it.id).dot } ?: pal.signal, Motion.tw(160), label = "chipTint",
     )
     val gap = 8.dp
-    val gapPx = with(androidx.compose.ui.platform.LocalDensity.current) { gap.toPx() }
-    val drag = remember { ChipDrag() }
     val tabScroll = rememberScrollState()
     Box(Modifier.fillMaxWidth()) {
         Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Box(Modifier.weight(1f).then(if (arranging) Modifier else Modifier.edgeFade(tabScroll).horizontalScroll(tabScroll))) {
-                Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically,
-                    modifier = (if (arranging) Modifier.fillMaxWidth() else Modifier).focusGroup(),
-                ) {
+            Box(Modifier.weight(1f).edgeFade(tabScroll).horizontalScroll(tabScroll)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.focusGroup()) {
                     for (tab in tabs) {
                         val store = tab.store
-                        if (arranging) {
-                            val index = tabs.indexOfFirst { it.store == store }
-                            key(store) { ArrangeStoreChip(tab, index, tabs.lastIndex, gapPx, drag, onFocusChip, onMoveTab, onToggleTab) }
-                        } else if (tab.shown) {
+                        if (tab.shown) {
                             val signedIn = StoresState.isSignedIn(store) && StoresState.expired[store] != true
                             key(store) {
                                 val reveal = remember { BringIntoViewRequester() }
@@ -631,39 +490,21 @@ private fun StoreChips(
                         }
                     }
                 }
-                ChipGlide(keys.indexOf(highlighted), bounds[highlighted], tint, visible = fillShown && highlighted != DOWNLOADS)
+                ChipGlide(keys.indexOf(highlighted), bounds[highlighted], tint, visible = fillShown)
             }
-            if (arranging) {
-                IconChip(Icons.Filled.Check, stringResource(R.string.stores_tabs_arrange_done)) { onArrangeDone() }
-            } else {
-                Box {
-                    StoreChip(
-                        label = null, on = selected == DOWNLOADS, under = fillShown && highlighted == DOWNLOADS, key = DOWNLOADS, mark = pal.signal,
-                        modifier = Modifier.onGloballyPositioned {
-                            bounds[DOWNLOADS] = it.boundsInParent()
-                            StoresMotion.downloadsChip = it.boundsInRoot()
-                        },
-                        lead = { Icon(Icons.Outlined.Download, null, modifier = Modifier.size(18.dp)) },
-                        trail = if (active > 0) { { CountPill(active) } } else null,
-                        description = stringResource(R.string.stores_tab_downloads),
-                        onFocused = onFocusChip,
-                    ) { onDownloads() }
-                    ChipGlide(keys.indexOf(DOWNLOADS), bounds[DOWNLOADS], tint, visible = fillShown && highlighted == DOWNLOADS)
-                }
-                var cogAt by remember { mutableStateOf<Rect?>(null) }
-                Box(Modifier.onGloballyPositioned { cogAt = it.boundsInRoot() }) {
-                    IconChip(Icons.Filled.Settings, stringResource(R.string.stores_settings)) { onSettings(cogAt) }
-                }
+            var cogAt by remember { mutableStateOf<Rect?>(null) }
+            Box(Modifier.onGloballyPositioned { cogAt = it.boundsInRoot() }) {
+                IconChip(Icons.Filled.Settings, stringResource(R.string.stores_settings)) { onSettings(cogAt) }
             }
         }
     }
 }
 
 @Composable
-private fun StoreChip(
+internal fun StoreChip(
     label: String?, on: Boolean, under: Boolean, key: String, mark: Color, modifier: Modifier, lead: @Composable () -> Unit,
     trail: (@Composable () -> Unit)? = null, description: String? = null, lift: Float = 0f,
-    onFocused: (String?) -> Unit = {}, onClick: () -> Unit,
+    onFocused: (String?) -> Unit = {}, paneKey: String = "storechip:$key", onClick: () -> Unit,
 ) {
     val inputMode = androidx.compose.ui.platform.LocalInputModeManager.current
     val colors = MaterialTheme.colorScheme
@@ -682,7 +523,7 @@ private fun StoreChip(
     }
     Row(
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-        modifier = modifier.paneItem("storechip:$key")
+        modifier = modifier.paneItem(paneKey)
             .onFocusChanged { f ->
                 if (f.isFocused && inputMode.inputMode == androidx.compose.ui.input.InputMode.Keyboard) onFocused(key)
                 else if (!f.isFocused) onFocused(null)
@@ -730,62 +571,66 @@ internal fun CountPill(count: Int) {
 
 
 @Composable
-private fun SignInCard(store: Store, height: Dp) {
+/** [inert]: shown in a Library preview, where signing in would act on the real account; the button only says so. */
+internal fun SignInCard(store: Store, height: Dp, inert: Boolean = false) {
     val ctx = LocalContext.current
-    val colors = MaterialTheme.colorScheme
-    val pal = LocalPalette.current
-    val narrow = LocalNarrowPane.current
-    val c = sourceColours(store.id)
     LaunchedEffect(store) { StoresState.preview(ctx, store) }
     val art = remember(StoresState.shelves[store]) {
         val shelves = StoresState.shelves[store]
-        val urls = (shelves?.art?.takeIf { it.isNotEmpty() }
-            ?: shelves?.all.orEmpty().filter { !it.mature && !it.owned }.mapNotNull { it.tallImageUrl ?: it.imageUrl }).distinct().take(48)
-        when {
-            urls.size >= 8 -> urls
-            urls.size >= 4 -> urls + urls.drop(urls.size / 2) + urls.take(urls.size / 2)
-            else -> emptyList()
-        }
+        wallTiles(
+            shelves?.art?.takeIf { it.isNotEmpty() }
+                ?: shelves?.all.orEmpty().filter { !it.mature && !it.owned }.mapNotNull { it.tallImageUrl ?: it.imageUrl },
+        )
     }
+    HeroWallCard(store.label, art, sourceColours(store.id), height) { SignInButton(store, large = true, inert = inert) }
+}
+
+/** Repeats a short cover list so the wall has enough tiles to drift; too few covers leave it to the blank capsules. */
+internal fun wallTiles(urls: List<Any>): List<Any> {
+    val u = urls.distinct().take(48)
+    return when {
+        u.size >= 8 -> u
+        u.size >= 4 -> u + u.drop(u.size / 2) + u.take(u.size / 2)
+        else -> emptyList()
+    }
+}
+
+/** Full-height splash used where a tab has nothing to list yet: a drifting cover wall, the shared wall fade, a title and one action. */
+@Composable
+internal fun HeroWallCard(title: String, art: List<Any>, c: SourceColours, height: Dp, modifier: Modifier = Modifier, action: @Composable () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val pal = LocalPalette.current
+    val narrow = LocalNarrowPane.current
     val shape = RoundedCornerShape(20.dp)
     val blank = WallCapsule(Brush.linearGradient(listOf(c.fill, colors.background)), edge = c.dot.copy(alpha = 0.22f))
     val ground = SolidColor(c.fill)
-    Box(Modifier.fillMaxWidth().heightIn(min = height.coerceAtLeast(0.dp)).clip(shape).background(colors.background).border(1.dp, pal.line, shape)) {
-        androidx.compose.animation.Crossfade(art, animationSpec = Motion.tw(600), label = "signInWall", modifier = Modifier.matchParentSize()) { tiles ->
+    Box(modifier.fillMaxWidth().heightIn(min = height.coerceAtLeast(0.dp)).clip(shape).background(colors.background).border(1.dp, pal.line, shape)) {
+        androidx.compose.animation.Crossfade(art, animationSpec = Motion.tw(600), label = "heroWall", modifier = Modifier.matchParentSize()) { tiles ->
             TiltedWall(tiles.size, if (tiles.isEmpty()) 75_000 else 50_000) { i -> if (tiles.isEmpty()) blank else WallCapsule(ground, tiles[i]) }
         }
-        Box(
-            Modifier.matchParentSize().background(
-                Brush.horizontalGradient(
-                    0f to colors.background.copy(alpha = 0.97f), 0.45f to colors.background.copy(alpha = 0.9f),
-                    0.78f to colors.background.copy(alpha = 0.35f), 1f to colors.background.copy(alpha = 0.15f),
-                ),
-            ),
-        )
-        Box(Modifier.matchParentSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to colors.background.copy(alpha = 0.92f))))
+        WallFade(Modifier.matchParentSize())
         Box(
             Modifier.matchParentSize().drawBehind {
                 drawRect(Brush.radialGradient(listOf(c.dot.copy(alpha = 0.22f), Color.Transparent), center = Offset(size.width * 0.16f, size.height * 0.9f), radius = size.height * 0.75f))
             },
         )
         Column(
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
             modifier = Modifier.align(Alignment.BottomStart).padding(start = if (narrow) 20.dp else 40.dp, bottom = if (narrow) 20.dp else 36.dp, end = 20.dp),
         ) {
             Rise(2) {
                 Text(
-                    store.label, fontSize = if (narrow) 30.sp else 42.sp, lineHeight = if (narrow) 34.sp else 46.sp,
+                    title, fontSize = if (narrow) 30.sp else 42.sp, lineHeight = if (narrow) 34.sp else 46.sp,
                     fontWeight = FontWeight.Black, color = colors.onBackground,
                 )
             }
-            Spacer(Modifier.height(6.dp))
-            Rise(3) { SignInButton(store, large = true) }
+            Rise(3) { action() }
         }
     }
 }
 
 @Composable
-private fun SignInButton(store: Store, large: Boolean = false) {
+private fun SignInButton(store: Store, large: Boolean = false, inert: Boolean = false) {
     val ctx = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val placed = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
@@ -793,21 +638,9 @@ private fun SignInButton(store: Store, large: Boolean = false) {
     if (askKey) ItchKeyDialog { askKey = false }
     Box(Modifier.onGloballyPositioned { placed[0] = it }) {
         PrimaryButton(stringResource(R.string.stores_signin), main = true, large = large, icon = if (large) Icons.AutoMirrored.Filled.Login else null) {
-            if (store == Store.ITCH) askKey = true
-            else {
-                val at = placed[0]?.takeIf { it.isAttached }?.boundsInRoot()
-                if (at == null || Motion.scale == 0f || StoresMotion.signIn != null) StoresState.signIn(ctx, store)
-                else StoresMotion.signIn = SignInFlood(store, at, colors.primary, sourceColours(store.id).dot)
-            }
+            if (inert) android.widget.Toast.makeText(ctx, R.string.dev_preview_read_only, android.widget.Toast.LENGTH_SHORT).show()
+            else startStoreSignIn(ctx, store, placed[0]?.takeIf { it.isAttached }?.boundsInRoot(), colors.primary) { askKey = true }
         }
-    }
-}
-
-@Composable
-internal fun StoreLogo(store: Store, size: Dp) {
-    val c = sourceColours(store.id)
-    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(size).clip(Shape14).background(c.fill).border(1.dp, c.dot.copy(alpha = 0.5f), Shape14)) {
-        Text(store.shortLabel, fontSize = (size.value / 4).sp, fontWeight = FontWeight.Black, color = c.ink, maxLines = 1)
     }
 }
 
@@ -830,10 +663,14 @@ private fun Storefront(
     fun shown(i: CatalogItem) = s.storesShowMature || !i.mature || i.accessible
     fun shelf(l: List<CatalogItem>?) = l?.filter(::shown)
     LaunchedEffect(store, q) { StoresState.search(ctx, store, q) }
-    val browsing = store == Store.ITCH && q.isEmpty() && ItchBrowseState.active
-    val browseItems = if (browsing) ItchBrowseState.items else emptyList()
-    val visible = remember(found, library, shelves, q, s.storesShowMature, browsing, browseItems) {
-        if (browsing) {
+    val gameJolt = store == Store.GAMEJOLT
+    LaunchedEffect(gameJolt, s.storesShowMature) { if (gameJolt) GameJoltBrowseState.sync(ctx, s.storesShowMature) }
+    val browsing = q.isEmpty() && (store == Store.ITCH || gameJolt)
+    val browseItems = if (!browsing) emptyList() else if (gameJolt) GameJoltBrowseState.items else ItchBrowseState.items
+    val catalog = store == Store.BATTLENET && q.isEmpty()
+    val visible = remember(found, library, shelves, q, s.storesShowMature, browsing, browseItems, catalog) {
+        if (catalog) shelf(shelves?.trending) ?: emptyList()
+        else if (browsing) {
             val owned = library.associateBy { it.id }
             browseItems.map { owned[it.id] ?: it }.filter(::shown)
         } else if (q.isEmpty()) emptyList()
@@ -841,21 +678,27 @@ private fun Storefront(
             .filter { (it.title.lowercase().contains(q) || it.key in foundKeys) && shown(it) }
     }
     val nothing = stringResource(when {
-        browsing && ItchBrowseState.loading -> R.string.stores_shelves_loading
-        browsing && ItchBrowseState.failed -> R.string.stores_itch_browse_failed
+        browsing && gameJolt && GameJoltBrowseState.loading -> R.string.stores_shelves_loading
+        browsing && gameJolt && GameJoltBrowseState.failed -> R.string.stores_gamejolt_browse_failed
+        browsing && !gameJolt && ItchBrowseState.loading -> R.string.stores_shelves_loading
+        browsing && !gameJolt && ItchBrowseState.failed -> R.string.stores_itch_browse_failed
+        catalog && shelves == null -> R.string.stores_shelves_loading
         else -> R.string.stores_nothing_matches
     })
     var firstPlaced = false
     var columns by remember { mutableIntStateOf(1) }
     val density = androidx.compose.ui.platform.LocalDensity.current
+    val displayContext = LocalContext.current
+    remember { LibraryDisplay.load(displayContext) }
+    val tileWidth = libraryTileWidth()
     val focus = LocalFrontFocus.current
     val scope = rememberCoroutineScope()
-    val searching = q.isNotEmpty() || browsing
-    // A bar only while there is nothing else to look at: no shelves yet and no search results.
+    val searching = q.isNotEmpty() || browsing || catalog
     val bareTab = if (searching) visible.isEmpty() else shelves == null || shelves.isEmpty
     val barLine = StoresState.status[store]?.takeIf { bareTab && syncCount(it) != null }
     val itchBar = store == Store.ITCH && q.isEmpty()
-    val headerItems = 2 + (if (barLine != null) 1 else 0) + (if (StoresState.problems[store] != null) 1 else 0) + (if (itchBar) 1 else 0)
+    val gameJoltBar = gameJolt && q.isEmpty()
+    val headerItems = 2 + (if (barLine != null) 1 else 0) + (if (StoresState.problems[store] != null) 1 else 0) + (if (itchBar || gameJoltBar) 1 else 0) + (if (catalog) 1 else 0)
     val card: @Composable (CatalogItem) -> Unit = { item ->
         val first = if (searching) item.key == visible.firstOrNull()?.key else !firstPlaced
         firstPlaced = true
@@ -878,7 +721,7 @@ private fun Storefront(
                         val visibleTarget = grid.layoutInfo.visibleItemsInfo.any { it.index == targetIndex }
                         if (!visibleTarget || (focus.attached[target] ?: 0) == 0 ||
                             runCatching { focus.items.getValue(target).requestFocus() }.isFailure) scope.launch {
-                            grid.scrollToItem(targetIndex)
+                            launch { grid.revealRow(headerItems + index, targetIndex, direction, with(density) { 10.dp.toPx() }) }
                             focusWithinFrames({ focus.last == target }) { focus.items[target] ?: androidx.compose.ui.focus.FocusRequester.Default }
                         }
                     }
@@ -889,9 +732,9 @@ private fun Storefront(
         GameCard(item, store, installedKeys, onOpen, first, navigation)
     }
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(CardWidth), state = grid, modifier = Modifier.fillMaxSize().focusGroup().onSizeChanged {
+        columns = GridCells.Adaptive(tileWidth), state = grid, modifier = Modifier.fillMaxSize().focusGroup().onSizeChanged {
             val gap = with(density) { 10.dp.roundToPx() }
-            val minimum = with(density) { CardWidth.roundToPx() }
+            val minimum = with(density) { tileWidth.roundToPx() }
             columns = ((it.width + gap) / (minimum + gap)).coerceAtLeast(1)
         },
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -899,20 +742,25 @@ private fun Storefront(
     ) {
         item(key = "profile", span = { GridItemSpan(maxLineSpan) }) { Rise(1) { ProfileStrip(store, library.size, StoresState.library.containsKey(store), s, a) } }
         item(key = "search", span = { GridItemSpan(maxLineSpan) }) {
-            Rise(2) { ModeHeader(store.label, query, onQuery, placeholder = stringResource(R.string.stores_search_catalog, store.label), clearSearchFocus = clearSearchFocus) {} }
+            Rise(2) { ModeHeader(store.label, query, onQuery, placeholder = stringResource(R.string.stores_search_catalog, store.label), clearSearchFocus = clearSearchFocus, inlineWhenStacked = true) { DisplayButton() } }
         }
         barLine?.let { line -> item(key = "sync", span = { GridItemSpan(maxLineSpan) }) { Rise(3) { SyncBar(line) } } }
         StoresState.problems[store]?.let { line -> item(key = "problem", span = { GridItemSpan(maxLineSpan) }) { Rise(3) { Box(Modifier.padding(bottom = 8.dp)) { Note(line) } } } }
         if (itchBar) item(key = "itch-browse-bar", span = { GridItemSpan(maxLineSpan) }) { ItchBrowseBar() }
+        if (gameJoltBar) item(key = "gamejolt-browse-bar", span = { GridItemSpan(maxLineSpan) }) { GameJoltBrowseBar(s.storesShowMature) }
+        if (catalog) item(key = "catalog-label", span = { GridItemSpan(maxLineSpan) }) {
+            Box(Modifier.padding(top = 10.dp)) { SectionLabel(stringResource(R.string.bnet_store)) }
+        }
         if (searching) {
             storeGrid(visible, nothing, card)
-            if (browsing) item(key = "itch-more", span = { GridItemSpan(maxLineSpan) }) { ItchLoadMore() }
+            if (browsing && gameJolt) item(key = "gamejolt-more", span = { GridItemSpan(maxLineSpan) }) { GameJoltLoadMore() }
+            else if (browsing) item(key = "itch-more", span = { GridItemSpan(maxLineSpan) }) { ItchLoadMore() }
         } else item(key = "shelves", span = { GridItemSpan(maxLineSpan) }) {
             Column {
                 Shelf(stringResource(R.string.stores_shelf_new), shelf(shelves?.whatsNew), card)
                 Shelf(stringResource(R.string.stores_shelf_deals), shelf(shelves?.deals), card)
                 Shelf(stringResource(R.string.stores_shelf_free), shelf(shelves?.free), card)
-                Shelf(stringResource(if (store == Store.BATTLENET) R.string.bnet_store else R.string.stores_shelf_trending), shelf(shelves?.trending), card)
+                Shelf(stringResource(R.string.stores_shelf_trending), shelf(shelves?.trending), card)
                 if (shelves == null) Rise(4) { Box(Modifier.padding(top = 8.dp)) { Note(stringResource(R.string.stores_shelves_loading)) } }
                 else if (shelves.isEmpty && store == Store.AMAZON) Rise(4) { Box(Modifier.padding(top = 8.dp)) { Note(stringResource(R.string.stores_amazon_no_catalog)) } }
             }
@@ -940,16 +788,13 @@ private fun ProfileStrip(store: Store, owned: Int, loaded: Boolean, s: FrontEndS
             }
             Column(Modifier.weight(1f)) {
                 Text(name.ifEmpty { store.label }, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = colors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    if (loaded) store.shortLabel + " · " + androidx.compose.ui.res.pluralStringResource(R.plurals.mode_added_count, owned, owned) else store.label,
-                    fontSize = 12.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Actions {
-                SmallTextButton(stringResource(R.string.stores_owned_in_library), key = "owned-in-library") {
-                    LibraryView.showOwned(store)
+                if (loaded) OwnedLink(store.shortLabel + " · " + androidx.compose.ui.res.pluralStringResource(R.plurals.mode_added_count, owned, owned)) {
+                    LibraryView.showOwned(ctx, store)
                     show("games")
                 }
+                else Text(store.label, fontSize = 12.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Actions {
                 SmallTextButton(stringResource(R.string.stores_refresh)) { StoresState.open(ctx, store, force = true) }
                 if (store == Store.XBOX) SmallTextButton(stringResource(R.string.stores_xbox_cloud_settings), key = "xbox-cloud-settings") {
                     ctx.startActivity(android.content.Intent(ctx, com.droiddeck.launcher.stores.xbox.XboxCloudSettingsActivity::class.java))
@@ -959,6 +804,28 @@ private fun ProfileStrip(store: Store, owned: Int, loaded: Boolean, s: FrontEndS
         }
         if (store == Store.EPIC) EpicLauncherRow(s, a)
         if (store == Store.BATTLENET) BattleNetLauncherRow(s, a)
+    }
+}
+
+@Composable
+private fun OwnedLink(label: String, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val pal = LocalPalette.current
+    val src = remember { MutableInteractionSource() }
+    val hot = rememberHot(src)
+    val shape = RoundedCornerShape(8.dp)
+    val description = stringResource(R.string.stores_owned_in_library)
+    Row(
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = Modifier.paneItem("owned-in-library").testTag("owned-in-library").clip(shape)
+            .background(if (hot) pal.signal.copy(alpha = 0.14f) else Color.Transparent)
+            .glideBorder(hot, shape, pal.signal, Color.Transparent)
+            .hoverable(src).clickable(interactionSource = src, indication = LocalIndication.current, role = Role.Button, onClickLabel = description, onClick = onClick)
+            .controllerConfirm(onClick = onClick)
+            .padding(start = 2.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+    ) {
+        Text(label, fontSize = 12.sp, color = if (hot) colors.onBackground else colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, description, tint = if (hot) pal.signal else colors.onSurfaceVariant, modifier = Modifier.size(16.dp))
     }
 }
 
@@ -1052,48 +919,105 @@ internal fun SectionLabel(title: String) {
 internal fun ModeHeader(
     title: String, query: String, onQuery: (String) -> Unit, placeholder: String,
     clearSearchFocus: Boolean = false,
-    lead: (@Composable () -> Unit)? = null, trailing: @Composable () -> Unit,
+    lead: (@Composable () -> Unit)? = null, inlineWhenStacked: Boolean = false, trailing: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
     var searching by remember { mutableStateOf(query.isNotEmpty()) }
     var focusOnOpen by remember { mutableStateOf(false) }
+    var focusTap by remember { mutableStateOf(0) }
+    var fieldFocused by remember { mutableStateOf(false) }
+    CancelPendingFocus(focusOnOpen, focusTap, fieldFocused) {
+        focusOnOpen = false
+        if (query.isEmpty()) searching = false
+    }
     val open by animateFloatAsState(if (searching) 1f else 0f, Motion.sp(0.75f, 420f), label = "searchOpen")
+    // Closing takes the field away with focus still in it; the search button gets it once it is back on screen.
+    val searchIcon = remember { FocusRequester() }
+    var toIcon by remember { mutableStateOf(false) }
     val close = {
         searching = false
         focusOnOpen = false
+        toIcon = true
         if (query.isNotEmpty()) onQuery("")
     }
     BackHandler(enabled = searching && !clearSearchFocus) { close() }
-    Column(Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(vertical = 4.dp)) {
-            if (lead != null) lead()
-            else Text(
-                title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = colors.onBackground, maxLines = 1,
-                modifier = Modifier.padding(start = 4.dp, end = 4.dp),
-            )
-            BoxWithConstraints(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                if (searching || open > 0.01f) {
-                    val closable = maxWidth >= 80.dp
-                    val w = androidx.compose.ui.unit.lerp(44.dp, (maxWidth - if (closable) 36.dp else 0.dp).coerceIn(44.dp, 520.dp), open)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Box(Modifier.width(w).graphicsLayer { alpha = (open * 1.6f).coerceAtMost(1f) }) {
-                            AdbTextField(
-                                value = query, onValueChange = onQuery, label = "", keyboardType = KeyboardType.Text, imeAction = ImeAction.Search,
-                                placeholder = placeholder, compact = true, focusOnShow = focusOnOpen,
-                                clearFocus = clearSearchFocus || !searching,
-                                onFocusChange = { focused -> if (!focused && query.isEmpty()) { searching = false; focusOnOpen = false } },
-                            )
-                        }
-                        if (searching && closable) SmallIconButton(Icons.Filled.Close, stringResource(R.string.common_close), tint = colors.onSurfaceVariant, onClick = close)
-                    }
-                } else SearchIcon(stringResource(R.string.stores_search_open)) { searching = true; focusOnOpen = true }
+    LaunchedEffect(toIcon, searching, open <= 0.01f) {
+        if (searching) toIcon = false
+        else if (toIcon && open <= 0.01f) { focusSoon { searchIcon }; toIcon = false }
+    }
+    val heading: @Composable () -> Unit = {
+        if (lead != null) lead()
+        else Text(
+            title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = colors.onBackground, maxLines = 1,
+            modifier = Modifier.padding(start = 4.dp, end = 4.dp),
+        )
+    }
+    val searchField: @Composable (Modifier) -> Unit = { modifier ->
+        BoxWithConstraints(modifier, contentAlignment = Alignment.CenterStart) {
+            val closable = maxWidth >= 80.dp
+            val w = androidx.compose.ui.unit.lerp(44.dp, (maxWidth - if (closable) 36.dp else 0.dp).coerceIn(44.dp, 520.dp), open)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Box(Modifier.width(w).graphicsLayer { alpha = (open * 1.6f).coerceAtMost(1f) }) {
+                    AdbTextField(
+                        value = query, onValueChange = onQuery, label = "", keyboardType = KeyboardType.Text, imeAction = ImeAction.Search,
+                        placeholder = placeholder, compact = true, showLabel = false, focusOnShow = focusOnOpen, focusAtTap = focusTap,
+                        clearFocus = clearSearchFocus || !searching,
+                        onFocusChange = { focused ->
+                            fieldFocused = focused
+                            if (!focused && query.isEmpty()) { searching = false; focusOnOpen = false }
+                        },
+                    )
+                }
+                if (searching && closable) SmallIconButton(Icons.Filled.Close, stringResource(R.string.common_close), tint = colors.onSurfaceVariant, onClick = close)
             }
-            trailing()
         }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(pal.line))
+    }
+    val searchButton: @Composable () -> Unit = {
+        Box(Modifier.focusRequester(searchIcon)) { SearchIcon(stringResource(R.string.stores_search_open)) { focusTap = ScreenTaps.count; searching = true; focusOnOpen = true } }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val stacked = maxWidth < NarrowPaneWidth
+        val inline = stacked && inlineWhenStacked && maxWidth >= 440.dp
+        Column(Modifier.fillMaxWidth()) {
+            if (inline && !(searching || open > 0.01f)) Row(
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(vertical = 4.dp),
+            ) {
+                heading()
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    ) {
+                        searchButton()
+                        trailing()
+                    }
+                }
+            } else if (stacked) {
+                Box(Modifier.padding(vertical = 4.dp)) { heading() }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).heightIn(min = 52.dp).padding(vertical = 4.dp),
+                ) {
+                    searchButton()
+                    trailing()
+                }
+                if (searching || open > 0.01f) searchField(Modifier.fillMaxWidth().padding(bottom = 6.dp))
+            } else Row(
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(vertical = 4.dp),
+            ) {
+                heading()
+                if (searching || open > 0.01f) searchField(Modifier.weight(1f))
+                else Box(Modifier.weight(1f)) { searchButton() }
+                trailing()
+            }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(pal.line))
+        }
     }
 }
+
 
 internal fun storePalette(base: Palette, store: Store?): Palette {
     val (accent, deep) = when (store) {
@@ -1102,7 +1026,12 @@ internal fun storePalette(base: Palette, store: Store?): Palette {
         Store.AMAZON -> Color(0xFFFF9900) to Color(0xFFE07800)
         Store.XBOX -> Color(0xFF70C850) to Color(0xFF107C10)
         Store.ITCH -> Color(0xFFFF5C5C) to Color(0xFFD93B3B)
+        Store.GAMEJOLT -> Color(0xFFCCFF00) to Color(0xFFA3CC00)
         Store.BATTLENET -> Color(0xFF148EFF) to Color(0xFF0B6BD3)
+        Store.UBISOFT -> Color(0xFF2E7DFF) to Color(0xFF1A5BD6)
+        Store.EA -> Color(0xFFFF4747) to Color(0xFFE03030)
+        Store.ROCKSTAR -> Color(0xFFFCAF17) to Color(0xFFD98E00)
+        Store.STEAM -> Color(0xFF1A9FFF) to Color(0xFF0F6FC0)
         null -> return base
     }
     val on = if (accent.luminance() > 0.18f) Color(0xFF0B0B0D) else Color.White
@@ -1206,7 +1135,7 @@ private fun Shelf(title: String, items: List<CatalogItem>?, card: @Composable (C
     if (items.isNullOrEmpty()) return
     Box(Modifier.padding(top = 10.dp, bottom = 8.dp)) { SectionLabel(title) }
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 2.dp)) {
-        for (item in items.take(24)) key(item.key) { Box(Modifier.width(CardWidth)) { card(item) } }
+        for (item in items.take(24)) key(item.key) { Box(Modifier.width(libraryTileWidth())) { card(item) } }
     }
 }
 
@@ -1238,7 +1167,7 @@ private fun GameCard(
     val placed = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
     val corner = with(androidx.compose.ui.platform.LocalDensity.current) { 10.dp.toPx() }
     val open = {
-        placed[0]?.takeIf { it.isAttached }?.let { StoresMotion.markCard(CardMark(item.key, it.boundsInRoot(), corner, item.imageUrl ?: item.tallImageUrl)) }
+        placed[0]?.takeIf { it.isAttached }?.let { StoresMotion.markCard(CardMark(item.key, it.boundsInRoot(), corner, item.imageUrl ?: item.tallImageUrl, item.imageUrl ?: item.tallImageUrl)) }
         onOpen(item.key)
     }
     val screen = with(androidx.compose.ui.platform.LocalDensity.current) { androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp.toPx() }
@@ -1256,7 +1185,19 @@ private fun GameCard(
             .clip(RoundedCornerShape(10.dp)).glideBorder(hot, RoundedCornerShape(10.dp), pal.signal, pal.line)
             .hoverable(src).clickable(role = androidx.compose.ui.semantics.Role.Button, interactionSource = src, indication = LocalIndication.current, onClick = open).controllerConfirm(onClick = open),
     ) {
-        CardFace(item.title, item.imageUrl, item.tallImageUrl, download, hot) { CardMarker(item, installed, download) }
+        val chip = when {
+            download != null -> "${download.percent}%"
+            item.accessible && StoresState.isUnfinished(item) -> stringResource(R.string.stores_resume)
+            item.store == Store.GOG && installed && com.droiddeck.launcher.stores.gog.GogMaintenance.checks[item.id]?.state == com.droiddeck.launcher.stores.gog.GogMaintenance.State.AVAILABLE -> stringResource(R.string.common_update)
+            else -> null
+        }
+        val priced = installed || item.isFree || item.isDiscounted || item.hasPrice
+        val pill: (@Composable BoxScope.() -> Unit)? = if (priced && !LibraryDisplay.size && !hot) ({
+            Box(Modifier.align(Alignment.TopStart).padding(6.dp).clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.82f)).padding(horizontal = 6.dp, vertical = 2.dp)) {
+                CardMarker(item, installed, download, compact = true, status = false)
+            }
+        }) else null
+        ArtCard(item.title, item.imageUrl, item.tallImageUrl, download, hot, capsule = false, chip = chip, badge = pill) { CardMarker(item, installed, download, status = false) }
     }
 }
 
@@ -1278,8 +1219,6 @@ internal fun SyncBar(line: String) {
     }
 }
 
-private val CardStrip = 26.dp
-
 @Composable
 internal fun cardArtRequest(url: Any?, cover: Any?): coil.request.ImageRequest? {
     val ctx = LocalContext.current
@@ -1289,66 +1228,15 @@ internal fun cardArtRequest(url: Any?, cover: Any?): coil.request.ImageRequest? 
     }
 }
 
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-internal fun CardFace(
-    title: String, wide: Any?, tall: Any?, download: com.droiddeck.launcher.stores.download.DownloadEntry?, hot: Boolean, capsule: Boolean = false,
-    dim: Boolean = false, badge: (@Composable BoxScope.() -> Unit)? = null, marker: @Composable () -> Unit,
-) {
-    val url = if (capsule) tall ?: wide else wide ?: tall
-    val art = cardArtRequest(url, tall)
-    val blurs = android.os.Build.VERSION.SDK_INT >= 31
-    var landscape by remember(url) { mutableStateOf(false) }
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val total = if (capsule) maxWidth * 7f / 5f + CardStrip else maxWidth * 9f / 16f + CardStrip
-        Box(Modifier.fillMaxWidth().height(total).background(Color(0xFF101318)).then(if (url == null) Modifier.background(artBrush(hueOf(title))) else Modifier)) {
-            if (art != null && capsule && landscape) {
-                // Stores without portrait covers (itch) would lose most of the art to a portrait crop.
-                AsyncImage(model = art, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize().blur(24.dp))
-                Spacer(Modifier.matchParentSize().background(Color.Black.copy(alpha = if (blurs) 0.35f else 0.7f)))
-                AsyncImage(model = art, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.matchParentSize().padding(bottom = CardStrip))
-            } else if (art != null) AsyncImage(
-                model = art, contentDescription = null, contentScale = if (capsule) ContentScale.Fit else ContentScale.Crop,
-                modifier = Modifier.matchParentSize().padding(bottom = if (capsule) CardStrip else 0.dp),
-                onSuccess = { r ->
-                    val drawn = r.result.drawable
-                    if (capsule && drawn.intrinsicWidth > 0 && drawn.intrinsicHeight > 0) landscape = drawn.intrinsicWidth > drawn.intrinsicHeight * 0.95f
-                },
-            )
-            if (dim) Spacer(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.5f)))
-            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(CardStrip).clipToBounds()) {
-                if (art != null) AsyncImage(
-                    model = art, contentDescription = null, contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxWidth().wrapContentHeight(Alignment.Bottom, unbounded = true).height(total).blur(24.dp),
-                )
-                Spacer(Modifier.matchParentSize().background(Color.Black.copy(alpha = if (blurs) 0.45f else 0.7f)))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.matchParentSize().padding(horizontal = 8.dp),
-                ) {
-                    Text(
-                        title, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1,
-                        overflow = if (hot) TextOverflow.Clip else TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f).then(if (hot) Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 700, velocity = 40.dp) else Modifier),
-                    )
-                    marker()
-                }
-            }
-            Spacer(Modifier.align(Alignment.BottomCenter).padding(bottom = CardStrip).fillMaxWidth().height(14.dp).background(Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.35f))))
-            if (download != null) Box(Modifier.align(Alignment.BottomCenter).padding(start = 6.dp, end = 6.dp, bottom = CardStrip + 5.dp)) {
-                ProgressBarThin(download.fraction, paused = download.state == DownloadState.PAUSED, verify = download.stage == DownloadStage.VERIFY)
-            }
-            badge?.invoke(this)
-        }
-    }
-}
-
-@Composable
-private fun CardMarker(item: CatalogItem, installed: Boolean, download: com.droiddeck.launcher.stores.download.DownloadEntry?, compact: Boolean = false) {
+private fun CardMarker(item: CatalogItem, installed: Boolean, download: com.droiddeck.launcher.stores.download.DownloadEntry?, compact: Boolean = false, status: Boolean = true) {
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
     val small = 10.sp
     when {
+        status && item.store == Store.GOG && download != null -> Text("${download.percent}%", fontSize = small, fontWeight = FontWeight.Bold, color = pal.signal, maxLines = 1)
+        status && item.store == Store.GOG && installed && com.droiddeck.launcher.stores.gog.GogMaintenance.checks[item.id]?.state == com.droiddeck.launcher.stores.gog.GogMaintenance.State.AVAILABLE ->
+            Text(stringResource(R.string.common_update), fontSize = small, fontWeight = FontWeight.Bold, color = pal.signal, maxLines = 1)
         installed -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             val ctx = LocalContext.current
             val game = StoresState.installedGame(item.store, item.id)
@@ -1356,8 +1244,8 @@ private fun CardMarker(item: CatalogItem, installed: Boolean, download: com.droi
             if (!compact) com.droiddeck.launcher.stores.StoreSizes.onDisk[item.key]?.let { Text(formatBytes(it), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1) }
             Icon(Icons.Filled.Check, stringResource(R.string.stores_installed_chip), tint = pal.good, modifier = Modifier.size(11.dp))
         }
-        download != null -> Text("${download.percent}%", fontSize = small, fontWeight = FontWeight.Bold, color = pal.signal, maxLines = 1)
-        item.accessible && StoresState.isUnfinished(item) -> Text(stringResource(R.string.stores_resume), fontSize = small, fontWeight = FontWeight.Bold, color = pal.signal, maxLines = 1)
+        status && download != null -> Text("${download.percent}%", fontSize = small, fontWeight = FontWeight.Bold, color = pal.signal, maxLines = 1)
+        status && item.accessible && StoresState.isUnfinished(item) -> Text(stringResource(R.string.stores_resume), fontSize = small, fontWeight = FontWeight.Bold, color = pal.signal, maxLines = 1)
         item.accessible && compact -> Unit
         item.accessible -> com.droiddeck.launcher.stores.StoreSizes.size(item).takeIf { it > 0 }?.let { Text(formatBytes(it), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1) }
         item.isFree -> Text(stringResource(R.string.stores_free), fontSize = small, fontWeight = FontWeight.Bold, color = pal.good, maxLines = 1)
@@ -1387,12 +1275,34 @@ internal fun ProgressBarThin(fraction: Float, paused: Boolean = false, verify: B
 internal fun downloadLabel(d: com.droiddeck.launcher.stores.download.DownloadEntry): String = when (d.state) {
     DownloadState.PAUSED -> stringResource(R.string.stores_dl_paused)
     DownloadState.QUEUED -> stringResource(R.string.stores_dl_queued)
-    else -> if (d.stageFraction >= 0f) stringResource(R.string.stores_dl_active_percent, activeStageLabel(d), d.percent) else activeStageLabel(d)
+    else -> when {
+        d.streaming -> stringResource(R.string.stores_dl_active_percent, stringResource(R.string.stores_stage_installing), (d.installFraction * 100).toInt())
+        d.stageFraction >= 0f -> stringResource(R.string.stores_dl_active_percent, activeStageLabel(d), d.percent)
+        else -> activeStageLabel(d)
+    }
+}
+
+@Composable
+internal fun steadyProgress(d: com.droiddeck.launcher.stores.download.DownloadEntry): Float {
+    val best = androidx.compose.runtime.remember(d.key) { floatArrayOf(0f) }
+    best[0] = maxOf(best[0], d.overallFraction)
+    return best[0]
+}
+
+@Composable
+internal fun steadyLabel(d: com.droiddeck.launcher.stores.download.DownloadEntry, progress: Float): String = when (d.state) {
+    DownloadState.QUEUED -> stringResource(R.string.stores_dl_queued)
+    DownloadState.PAUSED -> stringResource(R.string.stores_dl_active_percent, stringResource(R.string.stores_dl_paused), (progress * 100).toInt())
+    else -> stringResource(R.string.stores_dl_active_percent, stringResource(R.string.stores_stage_installing), (progress * 100).toInt())
 }
 
 @Composable
 internal fun activeStageLabel(d: com.droiddeck.launcher.stores.download.DownloadEntry): String = when (d.stage) {
-    DownloadStage.MANIFEST -> if (d.stageItemsTotal > 0) stringResource(R.string.stores_stage_checking) else stringResource(R.string.stores_stage_manifest)
+    DownloadStage.MANIFEST -> when {
+        d.store == Store.BATTLENET && d.detail.isNotBlank() -> d.detail
+        d.stageItemsTotal > 0 -> stringResource(R.string.stores_stage_checking)
+        else -> stringResource(R.string.stores_stage_manifest)
+    }
     DownloadStage.DOWNLOAD -> stringResource(R.string.stores_stage_downloading)
     DownloadStage.VERIFY -> stringResource(R.string.stores_stage_verifying)
     DownloadStage.INSTALL -> stringResource(R.string.stores_stage_installing)
@@ -1406,15 +1316,6 @@ internal fun ConfirmButton(label: String, confirm: String, compact: Boolean = fa
     SecondaryButton(if (armed) confirm else label, compact = compact) { if (!armed) armed = true else { armed = false; onConfirm() } }
 }
 
-@Composable
-internal fun stageLabel(stage: DownloadStage): String = when (stage) {
-    DownloadStage.MANIFEST -> stringResource(R.string.stores_stage_manifest)
-    DownloadStage.DOWNLOAD -> stringResource(R.string.stores_stage_download)
-    DownloadStage.VERIFY -> stringResource(R.string.stores_stage_verify)
-    DownloadStage.INSTALL -> stringResource(R.string.stores_stage_install)
-    DownloadStage.DONE -> stringResource(R.string.stores_stage_done)
-}
-
 internal fun openStoreUrl(ctx: android.content.Context, item: CatalogItem) = openUrl(ctx, item.storeUrl)
 
 internal fun openUrl(ctx: android.content.Context, url: String) {
@@ -1422,18 +1323,7 @@ internal fun openUrl(ctx: android.content.Context, url: String) {
     runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
 }
 
-internal fun launchStoreGame(ctx: android.content.Context, store: Store, id: String, s: FrontEndState, a: FrontEndActions) {
-    val game = s.steamGames.firstOrNull { it.source == store.id && it.storeId == id }
-    if (game != null) {
-        a.onSteamGame(game)
-        return
-    }
-    val app = ctx.applicationContext
-    Thread({
-        val installed = runCatching { com.droiddeck.launcher.stores.StoreLaunch.installedGame(app, store, id) }.getOrNull()
-        StoresState.post {
-            if (installed == null) android.widget.Toast.makeText(ctx, R.string.stores_launch_not_registered, android.widget.Toast.LENGTH_LONG).show()
-            else a.onSteamGame(installed)
-        }
-    }, "store-play").start()
+internal fun launchStoreGame(store: Store, id: String, s: FrontEndState, a: FrontEndActions) {
+    val game = GameRef(null, store, id).game(s.steamGames)
+    if (game != null) a.onSteamGame(game) else a.onStoreGame(store, id)
 }
