@@ -113,7 +113,8 @@ internal fun SteamHome(s: FrontEndState, a: FrontEndActions, modifier: Modifier)
     }
     val owned = remember(ownedAll, concealed) { ownedAll.filter { it.first.toLong() !in concealed } }
     val featured = remember(featuredAll, concealed) { featuredAll.filter { it.appId.toLong() !in concealed } }
-    val games = remember(s.steamGames, LibraryHidden.keys, LibraryHidden.steam) { s.steamGames.filterNot { LibraryHidden.isHidden(hideKey(it), it) }.sortedWith(compareByDescending<Library.SteamGame> { it.lastPlayed }.thenBy { it.gameId }) }
+    val previewing = DevPreview.steamHome
+    val games = remember(s.steamGames, previewing, LibraryHidden.keys, LibraryHidden.steam) { (if (previewing == SteamHomePreview.OFF) s.steamGames else sampleSteamHomeGames(previewing.games)).filterNot { LibraryHidden.isHidden(hideKey(it), it) }.sortedWith(compareByDescending<Library.SteamGame> { it.lastPlayed }.thenBy { it.gameId }) }
     val narrow = LocalNarrowPane.current
     var words by remember { mutableStateOf<Rect?>(null) }
     val mode = com.droiddeck.launcher.session.SessionService.MODE_STEAM
@@ -163,12 +164,12 @@ internal fun SteamHome(s: FrontEndState, a: FrontEndActions, modifier: Modifier)
                 games.isEmpty() -> EmptyLibrary(
                     avoid = words,
                     wall = if (owned.isEmpty() && featured.isEmpty()) null else { { CapsuleWall(emptyList(), owned = owned, featured = featured) } },
-                ) { Box(Modifier.fillMaxSize().graphicsLayer { scaleX = 1.06f; scaleY = 1.06f }) { WallFade() } }
+                ) { Box(Modifier.fillMaxSize().graphicsLayer { scaleX = 1.06f; scaleY = 1.06f }) { WallFade(bottomWhenTall = true) } }
                 games.size < WALL_MIN_GAMES -> CapsuleFan(games)
                 else -> CapsuleWall(games, owned = owned, featured = featured)
             }
         },
-        scrim = { if (games.size >= WALL_MIN_GAMES) WallFade() },
+        scrim = { if (games.size >= WALL_MIN_GAMES) WallFade(bottomWhenTall = true) },
         words = {
             val onboardingActive by com.droiddeck.launcher.session.Onboarding.active.collectAsState()
             val onboardingFailed by com.droiddeck.launcher.session.Onboarding.failed.collectAsState()
@@ -232,19 +233,35 @@ internal fun Modifier.overhang(by: androidx.compose.ui.unit.Dp = 4.dp): Modifier
 }
 
 @Composable
-internal fun WallFade(modifier: Modifier = Modifier.fillMaxSize().overhang()) {
+internal fun WallFade(modifier: Modifier = Modifier.fillMaxSize().overhang(), bottomWhenTall: Boolean = false) {
     val colors = MaterialTheme.colorScheme
-    Box(
-        modifier.background(
-            Brush.horizontalGradient(
-                0f to colors.background.copy(alpha = 0.86f),
-                0.34f to colors.background.copy(alpha = 0.6f),
-                0.68f to colors.background.copy(alpha = 0.14f),
-                1f to colors.background.copy(alpha = 0.04f),
-            ),
-        ),
-    )
-    Box(modifier.background(Brush.verticalGradient(0.6f to Color.Transparent, 1f to colors.background.copy(alpha = 0.75f))))
+    BoxWithConstraints(modifier) {
+        if (bottomWhenTall && maxHeight > maxWidth) {
+            // The words sit at the bottom of a tall page, so the art stays clear above them and darkens only behind them.
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        0f to colors.background.copy(alpha = 0.12f),
+                        0.5f to colors.background.copy(alpha = 0.18f),
+                        0.72f to colors.background.copy(alpha = 0.72f),
+                        1f to colors.background.copy(alpha = 0.94f),
+                    ),
+                ),
+            )
+        } else {
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.horizontalGradient(
+                        0f to colors.background.copy(alpha = 0.86f),
+                        0.34f to colors.background.copy(alpha = 0.6f),
+                        0.68f to colors.background.copy(alpha = 0.14f),
+                        1f to colors.background.copy(alpha = 0.04f),
+                    ),
+                ),
+            )
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.6f to Color.Transparent, 1f to colors.background.copy(alpha = 0.75f))))
+        }
+    }
 }
 
 @Composable
@@ -387,31 +404,45 @@ private fun CapsuleFan(games: List<Library.SteamGame>) {
         transition.animateFloat(0f, 1f, infiniteRepeatable(tween(ms, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "float")
     }
     val still = Motion.scale == 0f
-    val slots = listOf(
+    val landscape = listOf(
         FanSlot(0.54f, 0.14f, 0.62f, -9f),
         FanSlot(0.70f, 0.24f, 0.56f, 5f),
         FanSlot(0.40f, 0.30f, 0.50f, -17f),
+    )
+    // A tall page sizes the cards from its width, so they fit any aspect; heights are fractions of the width.
+    val portrait = listOf(
+        FanSlot(0.27f, 0.11f, 0.70f, -9f),
+        FanSlot(0.55f, 0.19f, 0.64f, 5f),
+        FanSlot(0.04f, 0.26f, 0.56f, -17f),
     )
     BoxWithConstraints(
         Modifier.fillMaxSize().drawBehind {
             drawRect(
                 Brush.radialGradient(
                     listOf(pal.signal.copy(alpha = 0.14f), Color.Transparent),
-                    center = Offset(size.width * 0.68f, size.height * 0.45f), radius = size.height * 0.6f,
+                    center = if (size.height > size.width) Offset(size.width * 0.55f, size.height * 0.28f) else Offset(size.width * 0.68f, size.height * 0.45f),
+                    radius = if (size.height > size.width) size.width * 0.9f else size.height * 0.6f,
                 ),
             )
         },
     ) {
         val radius = with(density) { 14.dp.toPx() }
+        val tall = maxHeight > maxWidth
+        val slots = if (tall) portrait else landscape
         for (i in games.indices.reversed()) {
             val slot = slots[i]
-            val h = maxHeight * slot.height
+            val h = if (tall) maxWidth * slot.height else maxHeight * slot.height
+            val x = if (tall) {
+                // The lean and the float swing the corners out by about h/2 * sin(angle).
+                val swing = h * kotlin.math.sin(Math.toRadians(kotlin.math.abs(slot.lean) + 2.0)).toFloat() / 2f
+                (maxWidth * slot.x).coerceIn(swing, (maxWidth - h * 2f / 3f - swing).coerceAtLeast(swing))
+            } else maxWidth * slot.x
             val v: State<Float> = floats[i]
             val look = WallCapsule(artBrush(hueOf(games[i].name)), games[i].art)
             val art = look.art?.let { rememberCapsuleArt(it, with(density) { Size((h * 2f / 3f).toPx(), h.toPx()) }, radius) }
             Spacer(
                 Modifier
-                    .offset(x = maxWidth * slot.x, y = maxHeight * slot.y)
+                    .offset(x = x, y = maxHeight * slot.y)
                     .size(h * 2f / 3f, h)
                     .graphicsLayer {
                         val t = if (still) 0f else v.value
