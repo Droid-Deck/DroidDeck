@@ -30,7 +30,7 @@ class WebhelperLayoutTest(unittest.TestCase):
         self.assertEqual(self.layout(DD_VKBRIDGE_CEF_ANGLE="vulkan"),
                          BASE + " --use-gl=angle --use-angle=vulkan +Vulkan +VulkanFromANGLE +DefaultANGLEVulkan")
 
-    def test_vulkan_compositing_can_be_left_off(self):
+    def test_vulkan_compositing_can_be_left_off_without_zygotes(self):
         self.assertEqual(self.layout(DD_VKBRIDGE_CEF_ANGLE="vulkan", DD_VKBRIDGE_CEF_VULKAN="0"),
                          BASE + " --use-gl=angle --use-angle=vulkan")
 
