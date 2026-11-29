@@ -4,6 +4,8 @@ import android.content.Intent
 import android.content.ClipboardManager
 import android.text.Selection
 import android.text.Spannable
+import io.noties.markwon.core.spans.CodeBlockSpan
+import io.noties.markwon.core.spans.CodeSpan
 import io.noties.markwon.ext.tables.TableRowSpan
 import android.graphics.Color
 import android.text.Spanned
@@ -23,7 +25,7 @@ import org.robolectric.annotation.Config
 @ConscryptMode(ConscryptMode.Mode.OFF)
 class AgentMarkdownTest {
     private val context get() = RuntimeEnvironment.getApplication()
-    private val renderer get() = agentMarkdownRenderer(context, Color.BLUE, Color.DKGRAY)
+    private val renderer get() = agentMarkdownRenderer(context, AgentMarkdownTheme(context).apply { codeBackground = Color.DKGRAY })
     private fun Spanned.links() = getSpans(0, length, ClickableSpan::class.java).toList()
 
     @Test fun namedPullRequestLinksKeepTheirLabelsAndOpenAnExternalBrowser() {
@@ -85,27 +87,47 @@ class AgentMarkdownTest {
         renderer.render(root)
     }
 
-    @Test fun colorChangesPreserveSelectionAndRefreshLinkSpans() {
+    @Test fun rendererChangesPreserveSelectionAndLinksFollowTheViewLinkColor() {
         val source = "Read [the PR](https://github.com/owner/repo/pull/1)"
         val view = TextView(context).apply { setTextIsSelectable(true) }
         val original = renderer
         setAgentMarkdown(view, original, original.toMarkdown(source))
         Selection.setSelection(view.text as Spannable, 5, 11)
-        val updated = agentMarkdownRenderer(context, Color.RED, Color.LTGRAY)
+        val updated = agentMarkdownRenderer(context, AgentMarkdownTheme(context).apply { codeBackground = Color.LTGRAY })
         val rendered = updated.toMarkdown(source)
         setAgentMarkdown(view, updated, rendered)
         assertEquals(5, view.selectionStart)
         assertEquals(11, view.selectionEnd)
         assertSame(rendered, view.tag)
-        val paint = android.text.TextPaint()
+        view.setLinkTextColor(Color.RED)
+        val paint = android.text.TextPaint().apply { set(view.paint) }
         (view.text as Spanned).links().single().updateDrawState(paint)
         assertEquals(Color.RED, paint.color)
+    }
+
+    @Test fun codeBackgroundsFollowTheThemeWithoutRenderingAgain() {
+        val theme = AgentMarkdownTheme(context).apply { codeBackground = Color.DKGRAY }
+        val rendered = agentMarkdownRenderer(context, theme).toMarkdown("Run `inline`\n\n~~~\nblock\n~~~\n\n    indented")
+        theme.codeBackground = Color.RED
+        val inline = android.text.TextPaint()
+        rendered.getSpans(0, rendered.length, CodeSpan::class.java).single().updateDrawState(inline)
+        assertEquals(Color.RED, inline.bgColor)
+        val blocks = rendered.getSpans(0, rendered.length, CodeBlockSpan::class.java)
+        assertEquals(2, blocks.size)
+        for (block in blocks) {
+            var filled = 0
+            val canvas = object : android.graphics.Canvas(android.graphics.Bitmap.createBitmap(10, 10, android.graphics.Bitmap.Config.ARGB_8888)) {
+                override fun drawRect(rect: android.graphics.Rect, paint: android.graphics.Paint) { filled = paint.color }
+            }
+            block.drawLeadingMargin(canvas, android.graphics.Paint(), 0, 1, 0, 5, 10, rendered, 0, 1, true, null)
+            assertEquals(Color.RED, filled)
+        }
     }
 
     @Test fun reversedSelectionsAndCursorsSurviveColorChangesButNotContentChanges() {
         val view = TextView(context).apply { setTextIsSelectable(true) }
         val original = renderer
-        val updated = agentMarkdownRenderer(context, Color.RED, Color.LTGRAY)
+        val updated = agentMarkdownRenderer(context, AgentMarkdownTheme(context).apply { codeBackground = Color.LTGRAY })
         setAgentMarkdown(view, original, original.toMarkdown("A long reply"))
         for ((start, end) in listOf(8 to 2, 4 to 4)) {
             Selection.setSelection(view.text as Spannable, start, end)
