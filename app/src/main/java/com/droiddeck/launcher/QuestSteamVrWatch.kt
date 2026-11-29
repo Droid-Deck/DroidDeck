@@ -6,16 +6,22 @@ internal class QuestSteamVrWatch(start: Long) {
     private var startupDeadline = start + STARTUP_MS
     private var lastRunning: Long? = null
     private var graceUntil = start
+    private var wasPaused = false
 
     // A frozen guest cannot answer the status call, so a status read during a freeze, or one that
     // started before it, says nothing about SteamVR.
     fun stopped(now: Long, status: SteamVr.Status, paused: Boolean): Boolean {
         if (paused) {
-            graceUntil = now + RESUME_GRACE_MS
+            wasPaused = true
             return false
+        }
+        if (wasPaused) {
+            wasPaused = false
+            graceUntil = now + RESUME_GRACE_MS
         }
         if (status == SteamVr.Status.RUNNING) {
             lastRunning = now
+            graceUntil = now
             return false
         }
         val deadline = lastRunning?.plus(RUNNING_GRACE_MS) ?: startupDeadline

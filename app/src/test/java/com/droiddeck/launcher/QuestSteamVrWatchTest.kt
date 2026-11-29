@@ -29,13 +29,13 @@ class QuestSteamVrWatchTest {
     }
 
     @Test
-    fun aResumedGuestGetsTimeToAnswerBeforeCountingAsStopped() {
+    fun aResumedGuestGetsTheFullGraceFromItsFirstAnswerAfterTheFreeze() {
         val watch = QuestSteamVrWatch(0)
         watch.stopped(10_000, Status.RUNNING, paused = false)
         watch.stopped(300_000, Status.UNAVAILABLE, paused = true)
         assertFalse(watch.stopped(310_000, Status.UNAVAILABLE, paused = false))
-        assertFalse(watch.stopped(314_999, Status.UNAVAILABLE, paused = false))
-        assertTrue(watch.stopped(315_000, Status.UNAVAILABLE, paused = false))
+        assertFalse(watch.stopped(324_999, Status.UNAVAILABLE, paused = false))
+        assertTrue(watch.stopped(325_000, Status.UNAVAILABLE, paused = false))
     }
 
     @Test
