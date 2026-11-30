@@ -351,7 +351,7 @@ object StoresState {
         if (game.sidecar.store == Store.BATTLENET) {
             val listed = com.droiddeck.launcher.runtime.BattleNet.games(app).any { it.folder.absolutePath == game.folder.absolutePath }
             // A registration we could not read is not the same as no registration: keep the folder.
-            if (listed || !com.droiddeck.launcher.runtime.BattleNet.registrationsReadable(app)) {
+            if (listed || com.droiddeck.launcher.runtime.BattleNet.folderHasRegistrations(app, game.folder) != false) {
                 main.post { uninstalling.remove(key); onDone() }
                 return
             }

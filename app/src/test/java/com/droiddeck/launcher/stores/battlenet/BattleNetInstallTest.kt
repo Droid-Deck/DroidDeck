@@ -166,7 +166,7 @@ class BattleNetInstallTest {
             assertEquals(2, scheduled.size)
             assertEquals(60_000L, scheduled[1].second)
 
-            var next = 2
+            var next = 1
             repeat(4) {
                 if (next < scheduled.size) {
                     scheduled[next].first()

@@ -223,10 +223,8 @@ object BattleNet {
      */
     fun launchCode(context: Context, uid: String, folder: File?): String? {
         if (folder == null) return runCatching { games(context) }.getOrNull()?.let { launchCode(it, uid, null) }
-        // games() keeps one copy per launch code; the registrations of this folder are authoritative.
-        runCatching { registrationsAt(context, uid, folder) }.getOrNull()?.firstOrNull()
-            ?.let { registered -> title(registered)?.code?.let { return it } }
-        return runCatching { games(context) }.getOrNull()?.let { launchCode(it, uid, folder) }
+        if (!folder.isDirectory) return null
+        return runCatching { installedRegistrationAt(context, uid, folder) }.getOrNull()?.second?.code
     }
 
     /**
@@ -245,7 +243,7 @@ object BattleNet {
         val pfx = File(prefix(context), "pfx")
         val agent = File(pfx, "drive_c/ProgramData/Battle.net/Agent/product.db")
         val registry = File(pfx, "system.reg")
-        if (agent.isFile && runCatching { agent.readBytes() }.isFailure) return false
+        if (agent.exists() && runCatching { productDbRegistrations(agent.readBytes()) }.getOrNull() == null) return false
         if (registry.isFile && runCatching { registry.useLines { uninstallEntries(it) } }.isFailure) return false
         return true
     }
@@ -256,6 +254,44 @@ object BattleNet {
         if (folder != null) return same.firstOrNull { it.folder.absolutePath == folder.absolutePath }?.code
         return same.singleOrNull()?.code ?: title(uid)?.code
     }
+
+    internal fun installedRegistrationAt(context: Context, id: String, folder: File): Pair<String, Title>? {
+        if (!folder.isDirectory) return null
+        val pfx = File(prefix(context), "pfx")
+        val agentFile = File(pfx, "drive_c/ProgramData/Battle.net/Agent/product.db")
+        val registryFile = File(pfx, "system.reg")
+        val agent = if (agentFile.exists()) {
+            val bytes = agentFile.readBytes()
+            if (productDbRegistrations(bytes) == null) return null
+            productDbInstalls(bytes).orEmpty()
+        } else null
+        val registry = if (registryFile.exists()) registryFile.useLines { uninstallEntries(it) } else emptyList()
+        val candidates = if (agent == null) registry.map { AgentInstall(it.first, it.second, "") }
+        else agent
+        return candidates.firstNotNullOfOrNull { row ->
+            val found = title(row.uid) ?: titleForProduct(row.product) ?: return@firstNotNullOfOrNull null
+            if (!sameTitle(found.uid, id)) return@firstNotNullOfOrNull null
+            val registered = hostFolder(context, row.path) ?: return@firstNotNullOfOrNull null
+            if (registered.absolutePath != folder.absolutePath &&
+                (found.flavor != folder.name || registered.absolutePath != folder.parentFile?.absolutePath)
+            ) return@firstNotNullOfOrNull null
+            row.uid to found
+        }
+    }
+
+    /** A registration for any title in this tree makes recursive deletion unsafe. */
+    internal fun folderHasRegistrations(context: Context, folder: File): Boolean? = runCatching {
+        val pfx = File(prefix(context), "pfx")
+        val agentFile = File(pfx, "drive_c/ProgramData/Battle.net/Agent/product.db")
+        val registryFile = File(pfx, "system.reg")
+        val agent = if (agentFile.exists()) productDbRegistrations(agentFile.readBytes()) ?: return null else emptyList()
+        val registry = if (registryFile.exists()) registryFile.useLines { uninstallEntries(it) } else emptyList()
+        val target = folder.canonicalFile.toPath()
+        (agent.map { it.path } + registry.map { it.second }).any { path ->
+            val registered = hostFolder(context, path)?.canonicalFile?.toPath() ?: return null
+            registered.startsWith(target)
+        }
+    }.getOrNull()
 
     internal fun registrationsAt(context: Context, id: String, folder: File): List<String>? {
         val pfx = File(prefix(context), "pfx")

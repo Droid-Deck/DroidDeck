@@ -472,6 +472,34 @@ class BattleNetTest {
         assertEquals("Fen", BattleNet.launchCode(context, "fen", folder))
     }
 
+    @Test fun aMissingInstallFolderCannotLaunchEvenWhenRegistered() {
+        val pfx = File(BattleNet.prefix(context), "pfx")
+        val db = File(pfx, "drive_c/ProgramData/Battle.net/Agent/product.db").apply { parentFile!!.mkdirs() }
+        val folder = File(pfx, "drive_c/Games/D3")
+        db.writeBytes(message(field(1, message(field(1, "d3cn"), field(3, message(field(1, "C:/Games/D3")))))))
+        assertNull(BattleNet.launchCode(context, "diablo3", folder))
+        assertEquals(true, BattleNet.folderHasRegistrations(context, folder))
+    }
+
+    @Test fun anUnreadableAgentDatabaseDoesNotAuthorizeFolderDeletion() {
+        val pfx = File(BattleNet.prefix(context), "pfx")
+        val db = File(pfx, "drive_c/ProgramData/Battle.net/Agent/product.db").apply { parentFile!!.mkdirs() }
+        val folder = File(pfx, "drive_c/Games/D3").apply { mkdirs() }
+        db.writeBytes(byteArrayOf(0x0a, 0x7f))
+        assertFalse(BattleNet.registrationsReadable(context))
+        assertNull(BattleNet.folderHasRegistrations(context, folder))
+    }
+
+    @Test fun productFallbackResolvesBothLaunchCodeAndManagementUid() {
+        val pfx = File(BattleNet.prefix(context), "pfx")
+        val db = File(pfx, "drive_c/ProgramData/Battle.net/Agent/product.db").apply { parentFile!!.mkdirs() }
+        val folder = File(pfx, "drive_c/Games/WoW").apply { mkdirs() }
+        db.writeBytes(message(field(1, message(field(1, "wowf_live"), field(2, "wowf"), field(3, message(field(1, "C:/Games/WoW")))))))
+        assertEquals("WoWF", BattleNet.launchCode(context, "wow_forever", folder))
+        val sidecar = StoreGameSidecar(Store.BATTLENET, "wow_forever", "World of Warcraft", "")
+        assertEquals("wowf_live", BattleNetInstall.installUid(context, InstalledStoreGame(sidecar, folder)))
+    }
+
     @Test fun aRegistrationForAMissingFolderStillCountsAsPreexisting() {
         val pfx = File(BattleNet.prefix(context), "pfx").apply { mkdirs() }
         File(pfx, "drive_c/ProgramData/Battle.net/Agent").mkdirs()

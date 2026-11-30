@@ -155,7 +155,7 @@ object BattleNetInstall {
 
     /** The registration of this folder: games() keeps one copy per launch code, so a second copy is not in it. */
     internal fun installUid(context: Context, game: InstalledStoreGame): String? =
-        runCatching { BattleNet.registrationsAt(context, game.sidecar.id, game.folder) }.getOrNull()?.firstOrNull()
+        runCatching { BattleNet.installedRegistrationAt(context, game.sidecar.id, game.folder) }.getOrNull()?.first
 
     fun uninstall(context: Context, game: InstalledStoreGame): Boolean {
         if (product(game.sidecar.id) == null || !BattleNet.installed(context)) return false

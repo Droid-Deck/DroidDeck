@@ -345,10 +345,10 @@ object DownloadQueue {
             item = items[key] ?: return
             if (item.entry.state == DownloadState.RUNNING || item.entry.state == DownloadState.QUEUED) return
             if (item.entry.state == DownloadState.FAILED || item.entry.state == DownloadState.PAUSED) {
-                cleanup = beginCleanup(key)
-                if (cleanup) {
-                    val candidate = item.entry.cleanupKey?.takeIf { item.factory != null }
-                    if (candidate != null && cancelling.add(candidate)) cleanupKey = candidate
+                val candidate = item.entry.cleanupKey?.takeIf { item.factory != null }
+                if (candidate == null || cancelling.add(candidate)) {
+                    cleanup = beginCleanup(key)
+                    if (cleanup) cleanupKey = candidate else cleanupFinished(candidate)
                 }
             }
             items.remove(key)
