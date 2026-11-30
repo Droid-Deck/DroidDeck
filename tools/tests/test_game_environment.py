@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 import runpy
@@ -29,7 +30,8 @@ class UpscalerSettingsTest(unittest.TestCase):
         self.root = tempfile.mkdtemp()
         Path(self.root, "bridges/x86_64-windows").mkdir(parents=True)
         Path(self.root, "bridges/x86_64-windows/libxess.dll").write_bytes(b"MZ")
-        self.patch = patch.dict(MODULE["upscale_settings"].__globals__, {"UPSCALE_ROOT": self.root})
+        self.run = os.path.join(self.root, "run")
+        self.patch = patch.dict(MODULE["upscale_settings"].__globals__, {"UPSCALE_ROOT": self.root, "UPSCALE_RUN": self.run})
         self.patch.start()
 
     def tearDown(self):
@@ -69,6 +71,41 @@ class UpscalerSettingsTest(unittest.TestCase):
         result, notes = MODULE["upscale_settings"](env, None)
         self.assertEqual(env, result)
         self.assertTrue(notes)
+
+    def test_the_control_file_follows_this_games_settings(self):
+        Path(self.run).mkdir()
+        Path(self.run, "ctrl").write_text("enabled=0\nbackend=fsr4_1_lite_gpu\nsharpness=0.55\nnpu_sync=0\n")
+        _, notes = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr", "DROIDDECK_UPSCALE_ENGINE": "xess3_gpu",
+                                               "DROIDDECK_UPSCALE_SHARPNESS": "40"}, None)
+        self.assertEqual("enabled=1\nbackend=xess3_gpu\nsharpness=0.40\nnpu_sync=0\n", Path(self.run, "ctrl").read_text())
+        self.assertFalse([n for n in notes if "control file" in n])
+
+    def test_the_xess_runtime_goes_into_any_upscaler_game_once_downloaded(self):
+        prefix = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, prefix, True)
+        Path(prefix, "pfx/drive_c/windows/system32").mkdir(parents=True)
+        source = Path(self.root, "data/xess", MODULE["UPSCALE_XESS"])
+        source.parent.mkdir(parents=True)
+        source.write_bytes(b"MZ-xess")
+        MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr", "DROIDDECK_UPSCALE_ENGINE": "fsr4_1_lite_gpu"}, prefix)
+        target = Path(prefix, "pfx/drive_c/windows/system32", MODULE["UPSCALE_XESS"])
+        self.assertEqual(b"MZ-xess", target.read_bytes())
+        self.assertEqual(source.stat().st_ino, target.stat().st_ino)
+
+    def test_a_game_started_on_xess_without_the_runtime_says_so(self):
+        prefix = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, prefix, True)
+        Path(prefix, "pfx/drive_c/windows/system32").mkdir(parents=True)
+        _, notes = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr", "DROIDDECK_UPSCALE_ENGINE": "xess3_gpu"}, prefix)
+        self.assertTrue([n for n in notes if "XeSS runtime not downloaded" in n])
+
+    def test_the_app_stages_every_dll_the_bridge_build_makes(self):
+        repo = Path(__file__).resolve().parents[2]
+        build = (repo / "tools/upscale/bridges/build.sh").read_text()
+        built = set(re.search(r"names=\(([^)]*)\)", build).group(1).split())
+        kotlin = (repo / "app/src/main/java/com/droiddeck/launcher/session/UpscaleComponent.kt").read_text()
+        staged = set(re.findall(r'"([A-Za-z0-9_]+\.dll)"', kotlin[kotlin.index("BRIDGE_NAMES"):kotlin.index("BRIDGE_FILES")]))
+        self.assertEqual(built, staged)
 
     def test_ngx_registry_entries_are_added_once(self):
         prefix = tempfile.mkdtemp()

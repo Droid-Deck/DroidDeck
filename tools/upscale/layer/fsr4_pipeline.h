@@ -79,6 +79,7 @@ typedef struct WlVkDispatch {
     PFN_vkCmdPipelineBarrier                   CmdPipelineBarrier;
     PFN_vkCmdPipelineBarrier2                  CmdPipelineBarrier2;
     PFN_vkCmdClearColorImage                   CmdClearColorImage;
+    PFN_vkCmdClearDepthStencilImage            CmdClearDepthStencilImage;
     PFN_vkCmdFillBuffer                        CmdFillBuffer;
     PFN_vkCmdCopyBuffer                        CmdCopyBuffer;
     PFN_vkCmdCopyImageToBuffer                 CmdCopyImageToBuffer;

@@ -1240,7 +1240,7 @@ static VkResult VKAPI_CALL hook_vkCreateDevice(VkPhysicalDevice pd,
     LOAD_V(CmdBindPipeline); LOAD_V(CmdPushConstants); LOAD_V(CmdDispatch);
     LOAD_V(CmdPipelineBarrier); LOAD_V(CmdPipelineBarrier2);
     if (!v->CmdPipelineBarrier2) v->CmdPipelineBarrier2 = (PFN_vkCmdPipelineBarrier2)next_gdpa(*pDevice, "vkCmdPipelineBarrier2KHR");
-    LOAD_V(CmdClearColorImage); LOAD_V(CmdFillBuffer);
+    LOAD_V(CmdClearColorImage); LOAD_V(CmdClearDepthStencilImage); LOAD_V(CmdFillBuffer);
     LOAD_V(CmdCopyBuffer); LOAD_V(CmdCopyImageToBuffer); LOAD_V(CmdCopyBufferToImage);
     LOAD_V(CmdBlitImage); LOAD_V(CmdCopyImage); LOAD_V(DeviceWaitIdle);
     LOAD_V(CreateEvent); LOAD_V(DestroyEvent); LOAD_V(SetEvent); LOAD_V(ResetEvent); LOAD_V(GetEventStatus);

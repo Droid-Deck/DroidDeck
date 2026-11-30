@@ -132,6 +132,8 @@ struct WlFsr4Pipeline {
     f4_buf scratch_buf;
 
     f4_img img_hist, img_reproj, img_recurrent, img_out;
+    /* Stand-in depth for callers that send none (XeSS makes depth optional): D32, cleared to "far". */
+    VkImage blank_depth; VkDeviceMemory blank_depth_mem; uint32_t blank_depth_w, blank_depth_h; int blank_depth_far_zero;
     f4_img img_exp_out, img_exp_at, img_exp_mip;
 
     f4_preset presets[2];
@@ -349,6 +351,51 @@ static void img_bar2(WlFsr4Pipeline *p, VkCommandBuffer cb, VkImage img, VkImage
     VkDependencyInfo dep = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &b};
     p->vk.CmdPipelineBarrier2(cb, &dep);
 }
+
+static void blank_depth_free(WlFsr4Pipeline *p) {
+    if (p->blank_depth) p->vk.DestroyImage(p->vk.device, p->blank_depth, NULL);
+    if (p->blank_depth_mem) p->vk.FreeMemory(p->vk.device, p->blank_depth_mem, NULL);
+    p->blank_depth = VK_NULL_HANDLE; p->blank_depth_mem = VK_NULL_HANDLE;
+    p->blank_depth_w = p->blank_depth_h = 0;
+}
+
+/* A render-sized D32 depth image cleared to the far plane (0 with inverted depth, 1 otherwise), left in
+ * SHADER_READ_ONLY_OPTIMAL like a game's depth input. Only for callers that pass no depth at all: FSR 4
+ * then reconstructs from colour and motion alone instead of being skipped. */
+static VkImage blank_depth_get(WlFsr4Pipeline *p, VkCommandBuffer cb, uint32_t w, uint32_t h, int inverted) {
+    if (p->blank_depth && p->blank_depth_w == w && p->blank_depth_h == h && p->blank_depth_far_zero == inverted)
+        return p->blank_depth;
+    blank_depth_free(p);
+    VkImageCreateInfo ici = {
+        VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+        .imageType = VK_IMAGE_TYPE_2D, .format = VK_FORMAT_D32_SFLOAT, .extent = {w, h, 1}, .mipLevels = 1,
+        .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
+        .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+    };
+    if (p->vk.CreateImage(p->vk.device, &ici, NULL, &p->blank_depth) != VK_SUCCESS) { p->blank_depth = VK_NULL_HANDLE; return VK_NULL_HANDLE; }
+    VkMemoryRequirements mr;
+    p->vk.GetImageMemoryRequirements(p->vk.device, p->blank_depth, &mr);
+    uint32_t mt = pick_mem_type(&p->memp, mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size, .memoryTypeIndex = mt};
+    if (mt == UINT32_MAX || p->vk.AllocateMemory(p->vk.device, &ai, NULL, &p->blank_depth_mem) != VK_SUCCESS ||
+        p->vk.BindImageMemory(p->vk.device, p->blank_depth, p->blank_depth_mem, 0) != VK_SUCCESS) {
+        blank_depth_free(p);
+        return VK_NULL_HANDLE;
+    }
+    VkImageSubresourceRange range = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+    img_bar2(p, cb, p->blank_depth, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+             VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    VkClearDepthStencilValue far = {inverted ? 0.0f : 1.0f, 0};
+    p->vk.CmdClearDepthStencilImage(cb, p->blank_depth, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &far, 1, &range);
+    img_bar2(p, cb, p->blank_depth, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+             VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT);
+    p->blank_depth_w = w; p->blank_depth_h = h; p->blank_depth_far_zero = inverted;
+    F4_LOGI("the game sends no depth; a %ux%u stand-in (far = %d) is used", w, h, inverted ? 0 : 1);
+    return p->blank_depth;
+}
+
 
 static void mem_bar2(WlFsr4Pipeline *p, VkCommandBuffer cb,
                      VkPipelineStageFlags2 src_s, VkAccessFlags2 src_a,
@@ -859,6 +906,7 @@ void wl_fsr4_pipe_destroy(WlFsr4Pipeline *p) {
     if (p->fsr411_full) { wl_fsr411_full_gpu_destroy(p->fsr411_full); p->fsr411_full = NULL; }
     if (p->fsr3_gpu) { wl_fsr3_gpu_destroy(p->fsr3_gpu); p->fsr3_gpu = NULL; }
     f4_cleanup_npu(p);
+    blank_depth_free(p);
     for (uint32_t i = 0; i < F4_VIEW_CACHE; i++) {
         if (p->view_cache[i].view) p->vk.DestroyImageView(p->vk.device, p->view_cache[i].view, NULL);
     }
@@ -1189,6 +1237,11 @@ int wl_fsr4_pipe_dispatch(WlFsr4Pipeline *p, VkCommandBuffer cb,
         wl_fsr4_lookup_image_info(p->vk.device, mv_img, &mv_fmt, NULL, NULL, NULL);
     }
     if (!rw || !rh || !ow || !oh) return 0;
+
+    if (!dep_img) {
+        dep_img = blank_depth_get(p, cb, rw, rh, (frame->flags & WLFSR4_FLAG_DEPTH_INVERTED) != 0);
+        if (dep_img) dep_fmt = VK_FORMAT_D32_SFLOAT;
+    }
 
     VkImageLayout src_lay = frame->color.vk_layout ? (VkImageLayout)frame->color.vk_layout : VK_IMAGE_LAYOUT_GENERAL;
     VkImageLayout dep_lay = frame->depth.vk_layout ? (VkImageLayout)frame->depth.vk_layout : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
