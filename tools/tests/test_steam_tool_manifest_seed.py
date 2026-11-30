@@ -99,18 +99,72 @@ class SteamToolManifestSeedTest(unittest.TestCase):
         self.assertEqual((other / ("steamapps/appmanifest_%s.acf" % SCOUT_ID)).read_text(), installed)
 
     def test_a_failed_write_leaves_no_manifest_behind(self):
-        real_replace = COMPAT["os"].replace
+        real_link = COMPAT["os"].link
 
         def fail_for_scout(source, target):
             if SCOUT_ID in str(target):
                 raise OSError("disk full")
-            return real_replace(source, target)
+            return real_link(source, target)
 
-        with mock.patch.object(COMPAT["os"], "replace", side_effect=fail_for_scout):
+        with mock.patch.object(COMPAT["os"], "link", side_effect=fail_for_scout):
             self.assertEqual(self.seed(), [EAC_ID])
         self.assertFalse(self.manifest(SCOUT_ID).exists())
         self.assertEqual(sorted(p.name for p in (self.steam / "steamapps").iterdir()),
                          ["appmanifest_%s.acf" % EAC_ID])
+        self.assertEqual(self.seed(), [SCOUT_ID])
+        self.assertEqual(self.manifest(SCOUT_ID).read_text(),
+                         COMPAT["manifest_text"](SCOUT_ID, SCOUT_NAME, SCOUT_NAME, True))
+
+    def test_new_manifest_publication_preserves_a_concurrent_install(self):
+        real_link = COMPAT["os"].link
+        installed = COMPAT["manifest_text"](SCOUT_ID, "Existing tool", "Existing", False)
+
+        def publish(source, target):
+            if SCOUT_ID in str(target):
+                Path(target).write_text(installed)
+            return real_link(source, target)
+
+        with mock.patch.object(COMPAT["os"], "link", side_effect=publish):
+            self.assertEqual(self.seed(), [EAC_ID])
+        self.assertEqual(self.manifest(SCOUT_ID).read_text(), installed)
+        self.assertEqual(self.seed(), [])
+        self.assertFalse(list((self.steam / "steamapps").glob(".appmanifest_*")))
+
+    def test_partial_staged_write_is_not_published_and_retry_repairs(self):
+        real_temporary = COMPAT["tempfile"].NamedTemporaryFile
+
+        def temporary(*args, **kwargs):
+            output = real_temporary(*args, **kwargs)
+            real_write = output.write
+
+            def write(text):
+                if SCOUT_ID in text:
+                    real_write(text[:text.index('    "installdir"')])
+                    output.flush()
+                    raise OSError("disk full")
+                return real_write(text)
+
+            output.write = write
+            return output
+
+        with mock.patch.object(COMPAT["tempfile"], "NamedTemporaryFile", side_effect=temporary):
+            self.assertEqual(self.seed(), [EAC_ID])
+        self.assertFalse(self.manifest(SCOUT_ID).exists())
+        self.assertFalse(list((self.steam / "steamapps").glob(".appmanifest_*")))
+        self.assertEqual(self.seed(), [SCOUT_ID])
+        self.assertEqual(self.manifest(SCOUT_ID).read_text(),
+                         COMPAT["manifest_text"](SCOUT_ID, SCOUT_NAME, SCOUT_NAME, True))
+
+    def test_failed_replacement_preserves_partial_manifest_and_retry_repairs(self):
+        partial = '"AppState" { "appid" "%s" "StateFlags" "2" }' % SCOUT_ID
+        self.manifest(SCOUT_ID).write_text(partial)
+        with mock.patch.object(COMPAT["os"], "replace", side_effect=OSError("disk full")):
+            self.assertEqual(self.seed(), [EAC_ID])
+        self.assertEqual(self.manifest(SCOUT_ID).read_text(), partial)
+        self.assertFalse(list((self.steam / "steamapps").glob(".appmanifest_*")))
+        self.assertEqual(self.seed(), [SCOUT_ID])
+        self.assertEqual(self.manifest(SCOUT_ID).read_text(),
+                         COMPAT["manifest_text"](SCOUT_ID, SCOUT_NAME, SCOUT_NAME, True))
 
     def test_tools_with_an_arm64_depot_are_skipped(self):
         entries = dict(self.entries)

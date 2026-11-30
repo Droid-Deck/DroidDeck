@@ -5,6 +5,7 @@ import re
 import runpy
 import shutil
 import sys
+import tempfile
 
 TOOL = "droiddeck-proton-arm64"
 TOOL_11 = "droiddeck-proton-11-arm64"
@@ -1064,18 +1065,26 @@ def seed_unavailable_arm64_tools(steam_root):
         name = (entry or {}).get("name") or display
         installdir = (entry or {}).get("installdir") or name
         path = existing[0] if existing else os.path.join(steamapps, "appmanifest_%s.acf" % app)
-        temporary = path + ".droiddeck"
+        temporary = None
         try:
-            with open(temporary, "w", encoding="utf-8") as f:
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8",
+                                             dir=os.path.dirname(path),
+                                             prefix=".appmanifest_", delete=False) as f:
+                temporary = f.name
                 f.write(manifest_text(app, name, installdir, True))
-            os.replace(temporary, path)
+            if existing:
+                os.replace(temporary, path)
+            else:
+                os.link(temporary, path)
         except OSError as e:
-            try:
-                os.unlink(temporary)
-            except OSError:
-                pass
             print("steam-compatibility: could not mark %s installed (%s)" % (app, e))
             continue
+        finally:
+            if temporary is not None:
+                try:
+                    os.unlink(temporary)
+                except OSError:
+                    pass
         seeded.append(app)
     return seeded
 
