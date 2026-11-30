@@ -430,6 +430,12 @@ class SessionService : Service() {
             stopSession(0)
             return START_NOT_STICKY
         }
+        val trimGen = gen
+        PageCacheTrim.start(
+            roots = { listOfNotNull(File(filesDir, "linuxfs"), GameStorage.effective(applicationContext)?.let { File(it.path) }) },
+            alive = { SessionState.running && sessionGen == trimGen },
+            report = { message -> SessionEvents.record("session.page_cache_trim", mapOf("detail" to message)) },
+        )
         if (SessionState.mode == MODE_STEAM || SessionState.mode == MODE_DESKTOP) RivalClients.stopBeforeSession(this)
         SessionState.firstFrameSeen = false
         SessionState.guestPid = -1

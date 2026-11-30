@@ -85,6 +85,18 @@ session log says so once a minute.
 With no shortage nothing is compressed. A game that fits in memory is never touched, and Steam
 is no longer compressed on a timer.
 
+## File page cache
+
+Android can still kill the app while clean file pages DroidDeck itself read are cached: they are
+reclaimable, but not counted as free by `lmkd`. While a session runs, a separate thread reads
+`MemFree` and the `Active(file)` plus `Inactive(file)` totals every three seconds. When `MemFree`
+is under 2.5 GiB and the file LRU has grown by 768 MiB since the last pass, or under 1 GiB with
+128 MiB of growth, it calls `posix_fadvise(DONTNEED)` on regular files of at least 8 MiB under the
+session's Linux root and the selected game storage. The file list is rescanned every two minutes,
+a pass runs at most once every 30 seconds, and only files DroidDeck owns are dropped. The pass
+stops at the same message in the session log and in `events.jsonl`. Other apps' page cache, mapped
+pages, anonymous memory and GPU memory are untouched.
+
 ## Reading the client back
 
 Once the client has been compressed, it is read back in one request when the game has exited,
