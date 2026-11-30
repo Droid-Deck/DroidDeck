@@ -67,7 +67,6 @@ static void client_destroys(struct wl_resource *r) {
     if (r->listener) { struct wl_listener *l = r->listener; r->listener = NULL; l->notify(l, r); }
 }
 
-/* fds 10..19 are dma-bufs, ready[] says whether their writes are done; dups get 40+ and follow the original. */
 static int ready[64], dup_of[64], next_dup = 40, closed[64];
 static int poll(struct pollfd *p, unsigned n, int timeout) {
     if (n != 1 || timeout != 0 || p->events != POLLIN) { puts("FAIL poll args"); exit(1); }
@@ -94,7 +93,6 @@ static struct wl_event_source *wl_event_loop_add_timer(struct wl_event_loop *l, 
 }
 static int wl_event_source_timer_update(struct wl_event_source *s, int ms) { s->armed_ms = ms; return 0; }
 static int wl_event_source_remove(struct wl_event_source *s) { s->removed = 1; return 0; }
-/* One pass of the event loop: readable fds, then timers that ran out. */
 static void dispatch(int timers_expire) {
     for (int i = 0; i < n_sources; i++) {
         struct wl_event_source *s = &sources[i];
@@ -140,7 +138,6 @@ static struct surface surf;
 
 STATE_STRUCT
 
-/* What reached the screen: the applied commits. */
 static int applies, applied_attach, applied_frames, applied_opaque, applied_damage;
 static struct wl_resource *applied_buffer;
 static void surface_state_apply(struct surface *s, struct surface_state *st);
@@ -181,12 +178,10 @@ int main(void) {
     struct dmabuf_buffer d1 = {{10, -1}, 1, 0}, d2 = {{11, -1}, 1, 0}, d3 = {{12, -1}, 1, 0}, dz = {{13, -1}, 1, 1};
     struct wl_resource b1 = {.db = &d1}, b2 = {.db = &d2}, b3 = {.db = &d3}, bz = {.db = &dz};
 
-    /* written already: shown at once */
     ready[10] = 1;
     attach(&b1); frame(); commit();
     CHECK(applies == 1 && applied_buffer == &b1 && applied_frames == 1 && !surf.waiting && n_sources == 0, "ready buffer");
 
-    /* still being written: held, frame callbacks too, until the dma-buf polls readable */
     ready[11] = 0;
     clock_ns = 1000000;
     attach(&b2); frame(); damage(5); commit();
@@ -201,7 +196,6 @@ int main(void) {
     CHECK(closed[40] == 1 && sources[0].removed && sources[1].removed, "wait cleaned up");
     CHECK(g_perf.commit_waits == 1 && g_perf.commit_wait_max_ns == 3000000, "wait counted");
 
-    /* a newer frame while one waits: the waiting buffer goes back unshown, callbacks move on */
     ready[11] = 0; ready[12] = 0;
     attach(&b2); frame(); damage(7); commit();
     attach(&b3); frame(); damage(9); commit();
@@ -211,7 +205,6 @@ int main(void) {
     CHECK(applies == 3 && applied_buffer == &b3 && applied_frames == 2 && applied_damage == 2, "newest shown with both callbacks");
     CHECK(g_perf.commit_waits == 2, "merged wait counted once");
 
-    /* a commit without a buffer keeps the waiting one and adds its state */
     ready[11] = 0;
     attach(&b2); commit();
     surf.pending_opaque[2] = 640; surf.pending_opaque_set = 1; frame(); commit();
@@ -220,11 +213,9 @@ int main(void) {
     dispatch(0);
     CHECK(applies == 4 && applied_buffer == &b2 && applied_opaque == 640 && applied_frames == 1, "buffer kept, opaque applied");
 
-    /* a droiddeck-ahb buffer on a surface the last scene showed zero-copy goes on: SurfaceFlinger waits for it */
     g_zero_copy_shown = &surf;
     attach(&bz); commit();
     CHECK(applies == 5 && applied_buffer == &bz && !surf.waiting && g_unwaited == &surf, "zero-copy buffer");
-    /* once its next buffer was waited for, nothing is left unwaited */
     g_zero_copy_shown = NULL;
     ready[13] = 0;
     attach(&bz); commit();
@@ -234,7 +225,6 @@ int main(void) {
     CHECK(applies == 6 && !g_unwaited, "waited buffer clears the mark");
     ready[13] = 0;
 
-    /* the client destroys a waiting buffer: what is on screen stays */
     ready[10] = 0;
     attach(&b1); frame(); commit();
     client_destroys(&b1);
@@ -242,7 +232,6 @@ int main(void) {
     dispatch(0);
     CHECK(applies == 7 && !applied_attach && applied_frames == 1, "destroyed buffer dropped from the commit");
 
-    /* writes that never end: shown after the limit */
     ready[11] = 0;
     attach(&b2); commit();
     dispatch(1);

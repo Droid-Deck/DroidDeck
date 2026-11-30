@@ -852,7 +852,6 @@ static void on_pending_buffer_destroyed(struct wl_listener *l, void *data) {
     s->pending_buffer = NULL;
 }
 
-/* What one wl_surface.commit carries, taken out of the surface's pending state so it can be applied later. */
 struct surface_state {
     struct wl_resource *buffer;
     struct wl_listener buffer_destroy;
@@ -1500,11 +1499,8 @@ static void surface_state_apply(struct surface *s, struct surface_state *st) {
 
 #define COMMIT_WAIT_LIMIT_MS 1000
 
-/* The surface the last scene showed zero-copy, and the one whose buffer went on screen with its writes unfinished. */
 static struct surface *g_zero_copy_shown, *g_unwaited;
 
-/* A dma-buf polls readable once the writes fenced on it are done. The buffer the last scene showed zero-copy
- * is not held: SurfaceFlinger waits for its acquire fence itself. */
 static int state_unfinished_fd(const struct surface *s, const struct surface_state *st, int *unwaited) {
     struct dmabuf_buffer *db = st->attach ? get_dmabuf(st->buffer) : NULL;
     int fd = -1;
@@ -1523,7 +1519,6 @@ static int state_unfinished_fd(const struct surface *s, const struct surface_sta
     return fd;
 }
 
-/* Before a scene reads that buffer itself rather than handing it to SurfaceFlinger. */
 static void settle_unwaited(void) {
     struct surface *s = g_unwaited;
     if (!s) return;
@@ -1549,7 +1544,6 @@ static void surface_state_discard(struct surface_state *st) {
     free(st);
 }
 
-/* [newer] takes what [older] set and it did not; [older] is freed. */
 static void surface_state_merge(struct surface_state *older, struct surface_state *newer) {
     if (older->attach && !newer->attach) {
         newer->attach = 1;
