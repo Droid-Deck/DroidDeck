@@ -242,6 +242,8 @@ static struct fx_target g_t[2], g_mid, g_smaa_edges, g_smaa_weights;
  * Old set (or no buffer): nis.frag on the scene, P_NIS_LUMA unused. */
 static struct fx_target g_nissrc;
 static int g_nis_fast;
+static int g_nis_attempted;
+static int g_upscale_half;
 static VkDescriptorSetLayout g_coef_dsl;
 static VkPipelineLayout g_pl_nis;
 static VkDescriptorPool g_coef_pool;
@@ -486,6 +488,7 @@ static void objects_destroy(void) {
     if (g_rp) g_vk.DestroyRenderPass(g_dev, g_rp, NULL);
     g_dpool = VK_NULL_HANDLE; g_pl = VK_NULL_HANDLE; g_dsl = VK_NULL_HANDLE;
     g_sampler = VK_NULL_HANDLE; g_rp = VK_NULL_HANDLE; g_smaa_rp = VK_NULL_HANDLE;
+    g_nis_fast = 0; g_nis_attempted = 0; g_upscale_half = 0;
     g_ready = 0;
 }
 
@@ -562,75 +565,106 @@ static int objects_ensure(void) {
                                       .poolSizeCount = 1, .pPoolSizes = &ps};
     if (g_vk.CreateDescriptorPool(g_dev, &dpi, NULL, &g_dpool) != VK_SUCCESS) goto fail;
 
-    VkShaderModule vert = shader(upscale_vert_code, sizeof(upscale_vert_code));
-    if (!vert) goto fail;
-#define MKL(slot, code, name, layout) do { g_pipe[slot] = post_pipeline_for_renderpass(vert, code, sizeof(code), g_rp, name, layout); if (!g_pipe[slot]) { g_vk.DestroyShaderModule(g_dev, vert, NULL); goto fail; } } while (0)
-#define MK(slot, code, name) MKL(slot, code, name, g_pl)
-    const int half = upscale_half_set();
+    g_upscale_half = upscale_half_set();
     g_nis_fast = 0;
-    if (half && !fx_alpha_holds_luma(g_fx_fmt))
-        droiddeck_log("effects", "NIS uses nis.frag: the chain format has no 8-bit alpha for the luma prepass");
-    else if (half && coef_create() != 0)
-        droiddeck_log("effects", "NIS coefficient buffer unavailable; NIS uses nis.frag");
-    else if (half)
-        g_nis_fast = 1;
-    if (half) {
-        MK(P_SGSR, sgsr_half_code, "sgsr_half");
-        MK(P_SGSR_HQ, sgsr_quality_half_code, "sgsr_quality_half");
-        if (g_nis_fast) {
-            /* optional: a driver that rejects either fast NIS pipeline gets nis.frag, not a dead chain */
-            g_pipe[P_NIS] = post_pipeline_for_renderpass(vert, nis3_half_code, sizeof(nis3_half_code), g_rp, "nis3_half", g_pl_nis);
-            g_pipe[P_NIS_LUMA] = g_pipe[P_NIS]
-                ? post_pipeline_for_renderpass(vert, nis_luma_half_code, sizeof(nis_luma_half_code), g_rp, "nis_luma_half", g_pl)
-                : VK_NULL_HANDLE;
-            if (!g_pipe[P_NIS] || !g_pipe[P_NIS_LUMA]) {
-                if (g_pipe[P_NIS]) g_vk.DestroyPipeline(g_dev, g_pipe[P_NIS], NULL);
-                g_pipe[P_NIS] = VK_NULL_HANDLE;
-                coef_destroy();
-                g_nis_fast = 0;
-                droiddeck_log("effects", "fast NIS pipelines failed to build; NIS uses nis.frag");
-            }
-        }
-        if (!g_nis_fast) MK(P_NIS, nis_code, "nis");
-        MK(P_EASU, fsr_easu_half_code, "fsr_easu_half");
-        MK(P_RCAS, fsr_rcas_half_code, "fsr_rcas_half");
-        MK(P_CAS, cas_ffx_half_code, "cas_ffx_half");
-    } else {
-        MK(P_SGSR, sgsr_code, "sgsr");
-        MK(P_SGSR_HQ, sgsr_quality_code, "sgsr_quality");
-        MK(P_NIS, nis_code, "nis");
-        MK(P_EASU, fsr_easu_code, "fsr_easu");
-        MK(P_RCAS, fsr_rcas_code, "fsr_rcas");
-        MK(P_CAS, cas_code, "cas");
-    }
-    MK(P_COLOR, color_code, "color");
-    MK(P_FXAA, fxaa_code, "fxaa");
-    MK(P_FXAA_TOON, fxaa_toon_code, "fxaa_toon");
-    g_pipe[P_SMAA_EDGE] = post_pipeline_for_renderpass(
-        vert, smaa_edge_code, sizeof(smaa_edge_code), g_smaa_rp, "smaa_edge", g_pl);
-    if (!g_pipe[P_SMAA_EDGE]) { g_vk.DestroyShaderModule(g_dev, vert, NULL); goto fail; }
-    g_pipe[P_SMAA_WEIGHTS] = post_pipeline_for_renderpass(
-        vert, smaa_weights_code, sizeof(smaa_weights_code), g_smaa_rp, "smaa_weights", g_pl);
-    if (!g_pipe[P_SMAA_WEIGHTS]) { g_vk.DestroyShaderModule(g_dev, vert, NULL); goto fail; }
-    MK(P_SMAA_BLEND, smaa_blend_code, "smaa_blend");
-    MK(P_TOON, toon_code, "toon");
-    MK(P_TOON_COLOR, toon_color_code, "toon_color");
-    MK(P_HDR, hdr_code, "hdr");
-    MK(P_NTSC, ntsc_code, "ntsc");
-    MK(P_CRT, crt_code, "crt");
-    MK(P_DEBAND, deband_code, "deband");
-#undef MK
-#undef MKL
-    g_vk.DestroyShaderModule(g_dev, vert, NULL);
+    g_nis_attempted = 0;
     g_ready = 1;
-    droiddeck_log("effects", "chain ready: 16 pipelines (SGSR, SGSR HQ, NIS, FSR EASU+RCAS, CAS, colour, FXAA, SMAA edge/weights/blend, Toon, HDR, NTSC, CRT, deband), %s upscalers%s, on %s",
-               half ? "half-precision" : "old fp32", g_nis_fast ? " + NIS luma prepass" : "", vkp_gpu_name());
+    droiddeck_log("effects", "shared resources ready on %s; effect pipelines are created when needed", vkp_gpu_name());
     return 0;
 fail:
     objects_destroy();
     g_ready = -1;
     droiddeck_log("error", "effects: the screen-effect chain could not be built on this driver; effects are off for this session");
     return -1;
+}
+
+static int chain_failed(void) {
+    objects_destroy();
+    g_ready = -1;
+    droiddeck_log("error", "effects: the screen-effect chain could not be built on this driver; effects are off for this session");
+    return -1;
+}
+
+static int pipelines_ensure(int spatial, const struct fx_settings *s) {
+    VkShaderModule vert = VK_NULL_HANDLE;
+#define MKL(needed, slot, code, name, render_pass, layout) do { \
+    if ((needed) && !g_pipe[slot]) { \
+        if (!vert && !(vert = shader(upscale_vert_code, sizeof(upscale_vert_code)))) goto fail; \
+        g_pipe[slot] = post_pipeline_for_renderpass(vert, code, sizeof(code), render_pass, name, layout); \
+        if (!g_pipe[slot]) goto fail; \
+    } \
+} while (0)
+#define MK(needed, slot, code, name) MKL(needed, slot, code, name, g_rp, g_pl)
+    if (spatial == 3) {
+        if (g_upscale_half) MK(1, P_SGSR, sgsr_half_code, "sgsr_half");
+        else MK(1, P_SGSR, sgsr_code, "sgsr");
+    }
+    if (spatial == 8) {
+        if (g_upscale_half) MK(1, P_SGSR_HQ, sgsr_quality_half_code, "sgsr_quality_half");
+        else MK(1, P_SGSR_HQ, sgsr_quality_code, "sgsr_quality");
+    }
+    if (spatial == 4 || spatial == 5) {
+        if (g_upscale_half) MK(1, P_EASU, fsr_easu_half_code, "fsr_easu_half");
+        else MK(1, P_EASU, fsr_easu_code, "fsr_easu");
+        if (s->sharp_pct != 0) {
+            if (g_upscale_half) MK(1, P_RCAS, fsr_rcas_half_code, "fsr_rcas_half");
+            else MK(1, P_RCAS, fsr_rcas_code, "fsr_rcas");
+        }
+    }
+    if (spatial == 6) {
+        if (g_upscale_half) MK(1, P_RCAS, fsr_rcas_half_code, "fsr_rcas_half");
+        else MK(1, P_RCAS, fsr_rcas_code, "fsr_rcas");
+    }
+    if (spatial == 7) {
+        if (g_upscale_half && !g_nis_attempted) {
+            g_nis_attempted = 1;
+            if (!fx_alpha_holds_luma(g_fx_fmt))
+                droiddeck_log("effects", "NIS uses nis.frag: the chain format has no 8-bit alpha for the luma prepass");
+            else if (coef_create() != 0)
+                droiddeck_log("effects", "NIS coefficient buffer unavailable; NIS uses nis.frag");
+            else {
+                if (!vert && !(vert = shader(upscale_vert_code, sizeof(upscale_vert_code)))) goto fail;
+                g_pipe[P_NIS] = post_pipeline_for_renderpass(vert, nis3_half_code, sizeof(nis3_half_code), g_rp, "nis3_half", g_pl_nis);
+                if (g_pipe[P_NIS])
+                    g_pipe[P_NIS_LUMA] = post_pipeline_for_renderpass(vert, nis_luma_half_code, sizeof(nis_luma_half_code), g_rp, "nis_luma_half", g_pl);
+                if (g_pipe[P_NIS] && g_pipe[P_NIS_LUMA]) g_nis_fast = 1;
+                else {
+                    if (g_pipe[P_NIS]) g_vk.DestroyPipeline(g_dev, g_pipe[P_NIS], NULL);
+                    if (g_pipe[P_NIS_LUMA]) g_vk.DestroyPipeline(g_dev, g_pipe[P_NIS_LUMA], NULL);
+                    g_pipe[P_NIS] = VK_NULL_HANDLE;
+                    g_pipe[P_NIS_LUMA] = VK_NULL_HANDLE;
+                    coef_destroy();
+                    droiddeck_log("effects", "fast NIS pipelines failed to build; NIS uses nis.frag");
+                }
+            }
+        }
+        if (!g_nis_fast) MK(1, P_NIS, nis_code, "nis");
+        else if (g_upscale_half) MK(1, P_SGSR, sgsr_half_code, "sgsr_half");
+    }
+    if (cas_active(s)) {
+        if (g_upscale_half) MK(1, P_CAS, cas_ffx_half_code, "cas_ffx_half");
+        else MK(1, P_CAS, cas_code, "cas");
+    }
+    if (s->color_on && !(s->toon && g_fx_fmt == FX_FORMAT)) MK(1, P_COLOR, color_code, "color");
+    if (s->aa_mode == 1 || s->aa_mode == 2) MK(1, P_FXAA, fxaa_code, "fxaa");
+    if (s->aa_mode == 2) {
+        MKL(1, P_SMAA_EDGE, smaa_edge_code, "smaa_edge", g_smaa_rp, g_pl);
+        MKL(1, P_SMAA_WEIGHTS, smaa_weights_code, "smaa_weights", g_smaa_rp, g_pl);
+        MK(1, P_SMAA_BLEND, smaa_blend_code, "smaa_blend");
+    }
+    if (s->toon && s->color_on && g_fx_fmt == FX_FORMAT) MK(1, P_TOON_COLOR, toon_color_code, "toon_color");
+    else if (s->toon) MK(1, P_TOON, toon_code, "toon");
+    if (s->hdr_on) MK(1, P_HDR, hdr_code, "hdr");
+    if (s->ntsc) MK(1, P_NTSC, ntsc_code, "ntsc");
+    if (s->crt) MK(1, P_CRT, crt_code, "crt");
+    if (deband_active(s)) MK(1, P_DEBAND, deband_code, "deband");
+#undef MK
+#undef MKL
+    if (vert) g_vk.DestroyShaderModule(g_dev, vert, NULL);
+    return 0;
+fail:
+    if (vert) g_vk.DestroyShaderModule(g_dev, vert, NULL);
+    return chain_failed();
 }
 
 
@@ -723,7 +757,7 @@ VkImage vkp_effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int sce
         effect_count(s) - (fuse_toon_color ? 1 : 0) -
         (fuse_fxaa_toon ? 1 : 0);
 
-    if ((spatial || nfx) && objects_ensure() == 0 && scene_ensure(scene, scene_w, scene_h) == 0 &&
+    if ((spatial || nfx) && objects_ensure() == 0 && pipelines_ensure(spatial, s) == 0 && scene_ensure(scene, scene_w, scene_h) == 0 &&
         target_ensure(&g_t[0], cw, ch, FX_TARGET_USAGE, "chain") == 0 && (chain_passes < 2 || target_ensure(&g_t[1], cw, ch, FX_TARGET_USAGE, "chain") == 0) &&
         (!(spatial == 4 || spatial == 5) || s->sharp_pct == 0 ||
          target_ensure(&g_mid, cw, ch, FX_SCRATCH_USAGE, "EASU") == 0)) {
