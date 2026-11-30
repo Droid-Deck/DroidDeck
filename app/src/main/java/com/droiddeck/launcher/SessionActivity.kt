@@ -4620,13 +4620,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun showSecondScreen(requested: SecondScreenMode) {
         if (pipUi || !started) return
-        val mode = when {
+        val mode = availablePanel(when {
             requested == SecondScreenMode.MENU ->
                 secondScreenMode.takeIf { it != SecondScreenMode.NONE && it != SecondScreenMode.MENU } ?: SecondScreenMode.KEYBOARD_TRACKPAD
             requested == SecondScreenMode.DECK_CONTROLS && !SessionState.deckPad -> openingSurface()
-            requested == SecondScreenMode.DESKTOP && !com.droiddeck.launcher.session.BottomDesktop.available(this) -> openingSurface()
             else -> requested
-        }
+        })
         val target = displayManager.getDisplay(selectedSecondScreenDisplay)
         if (target == null || !target.isValid || (target.flags and Display.FLAG_PRESENTATION) == 0) {
             closeSecondScreen(reset = false)
@@ -5204,7 +5203,18 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
     }
 
-    private fun panelMode(mode: SecondScreenMode) {
+    private fun availablePanel(mode: SecondScreenMode): SecondScreenMode =
+        if (mode == SecondScreenMode.DESKTOP && !com.droiddeck.launcher.session.BottomDesktop.available(this)) openingSurface() else mode
+
+    private fun refreshAvailablePanel() {
+        val mode = availablePanel(secondScreenMode)
+        if (mode == secondScreenMode) return
+        panelMode(mode)
+        secondScreenPresentation?.showMode(mode)
+    }
+
+    private fun panelMode(requested: SecondScreenMode) {
+        val mode = availablePanel(requested)
         val rebind = secondScreenMode.panel(this) != mode.panel(this)
         secondScreenMode = mode
         SessionState.secondScreenMode = mode
@@ -6300,6 +6310,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         for (name in arrayOf("peak_refresh_rate", "min_refresh_rate")) {
             contentResolver.registerContentObserver(android.provider.Settings.System.getUriFor(name), false, refreshSettingObserver)
         }
+        refreshAvailablePanel()
         reconcileDock(shownOnDisplayId)
         settleDualScreenControls()
         refreshSecondScreenDisplays()

@@ -1999,8 +1999,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         saved?.let { state ->
             restoreCompatLaunch(state)
             pendingSwitch = savedIntent(state, KEY_PENDING_SWITCH)
-            com.droiddeck.launcher.session.DesktopLock.handoff(state.getString(KEY_UNLOCK_MODE),
-                state.getString(KEY_UNLOCK_UI), state.getString(KEY_UNLOCK_URL))?.copy(source = state.getString(KEY_UNLOCK_SOURCE))?.let(::askHandoff)
+            restorePendingUnlock(state)
             savedIntent(state, KEY_SWITCHING_TO)?.let { awaitSessionEnd(it, state.getLong(KEY_SWITCH_DEADLINE)) }
         }
 
@@ -2050,6 +2049,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     /** A replacement activity intent supersedes anything this activity has not dispatched yet. */
     private fun supersedeUncommittedLaunch() {
         launchCoordinator.cancelAll()
+        pinAsk = null
+        pendingUnlock = null
     }
 
     private var soundtrackLaunch = false
@@ -2076,13 +2077,13 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         get() = activePinAsk
         set(value) { pinGeneration++; activePinAsk = value }
 
-    private fun pinWork(work: () -> Boolean, done: (Boolean) -> Unit) {
+    private fun pinWork(work: () -> Boolean, onFailure: () -> Unit = {}, done: (Boolean) -> Unit) {
         val generation = pinGeneration
         Thread({
             val result = runCatching(work)
             ui.post {
                 if (!isDestroyed && !isFinishing && generation == pinGeneration) {
-                    result.fold(done) { pinToast(R.string.game_env_error) }
+                    result.fold(done) { onFailure(); pinToast(R.string.game_env_error) }
                 }
             }
         }, "desktop-pin").start()
@@ -2103,11 +2104,16 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     private fun askHandoff(request: com.droiddeck.launcher.session.DesktopLock.Handoff) {
-        if (!com.droiddeck.launcher.session.DesktopLock.enabled(this)) return
+        if (!com.droiddeck.launcher.session.DesktopLock.enabled(this)) {
+            pendingUnlock = null
+            return
+        }
         pendingUnlock = request
         pinAsk = PinAsk(R.string.desktop_lock_enter, onCancel = { if (pendingUnlock === request) pendingUnlock = null }) { pin ->
-            if (pendingUnlock === request) pendingUnlock = null
-            pinWork({ com.droiddeck.launcher.session.DesktopLock.matches(this, pin) }) { matched ->
+            pinWork({ com.droiddeck.launcher.session.DesktopLock.matches(this, pin) },
+                onFailure = { if (pendingUnlock === request) pendingUnlock = null }) { matched ->
+                if (pendingUnlock !== request) return@pinWork
+                pendingUnlock = null
                 if (!matched) pinToast(R.string.desktop_lock_wrong)
                 else if (com.droiddeck.launcher.session.DesktopLock.currentSession(request.source, SessionState.sessionId, SessionState.running)) {
                     SessionService.stop(this, request.source)
@@ -2483,6 +2489,20 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         refreshSecondScreenDisplays()
         getSystemService(android.content.pm.LauncherApps::class.java).registerCallback(packageCallback, ui)
         HomeWidgets.startListening(this)
+        resumePinPrompt()
+    }
+
+    private fun restorePendingUnlock(state: Bundle) {
+        com.droiddeck.launcher.session.DesktopLock.handoff(state.getString(KEY_UNLOCK_MODE),
+            state.getString(KEY_UNLOCK_UI), state.getString(KEY_UNLOCK_URL))?.copy(source = state.getString(KEY_UNLOCK_SOURCE))?.let(::askHandoff)
+    }
+
+    private fun resumePinPrompt() {
+        pendingUnlock?.let(::askHandoff)
+    }
+
+    private fun stopPinPrompt() {
+        pinAsk = null
     }
 
     @Suppress("OVERRIDE_DEPRECATION")
@@ -2564,7 +2584,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     override fun onStop() {
-        pinGeneration++
+        stopPinPrompt()
         if (!homeChoiceOpen) HomeApp.releaseUnusedHomeEntry(this)
         unregisterReceiver(wifiLocationReceiver)
         unregisterReceiver(dateReceiver)
