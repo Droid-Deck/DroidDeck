@@ -1,0 +1,17 @@
+{
+    "file_format_version": "1.2.0",
+    "layer": {
+        "name": "VK_LAYER_DROIDDECK_upscale",
+        "type": "GLOBAL",
+        "library_path": "libVkLayer_droiddeck_upscale.so",
+        "api_version": "1.3.275",
+        "implementation_version": "1",
+        "description": "In-game upscaler: FSR 4 / FSR 3.1 / XeSS / DLSS calls from the Windows bridge DLLs run on the GPU or the Hexagon NPU",
+        "enable_environment": {
+            "DROIDDECK_UPSCALE": "1"
+        },
+        "disable_environment": {
+            "DROIDDECK_UPSCALE_DISABLE": "1"
+        }
+    }
+}

@@ -7,17 +7,17 @@
 #include "fsr3_gpu.h"
 #include "fsr_gpu_timer.h"
 
-#include <android/log.h>
+#include "dd_upscale_compat.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
-#define F3_TAG "WinlatorFSR3GPU"
-#define F3_LOGI(...) __android_log_print(ANDROID_LOG_INFO, F3_TAG, __VA_ARGS__)
-#define F3_LOGW(...) __android_log_print(ANDROID_LOG_WARN, F3_TAG, __VA_ARGS__)
-#define F3_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, F3_TAG, __VA_ARGS__)
+#define F3_TAG "DroidDeckUpscaleFSR3"
+#define F3_LOGI(...) dd_upscale_log(DD_LOG_INFO, F3_TAG, __VA_ARGS__)
+#define F3_LOGW(...) dd_upscale_log(DD_LOG_WARN, F3_TAG, __VA_ARGS__)
+#define F3_LOGE(...) dd_upscale_log(DD_LOG_ERROR, F3_TAG, __VA_ARGS__)
 
 typedef struct {
     VkImage img;

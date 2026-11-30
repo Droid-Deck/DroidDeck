@@ -7,13 +7,15 @@ Every op uses standard QNN qti.aisw NHWC / HWIO layouts, group=1 Conv2d,
 UFIXED_POINT_8 (offset=-128) weights/activations, SFIXED_POINT_32 biases,
 and 1x1 Conv2d + DepthToSpace(DCR, 2x2) for exact 2x2 stride-2 ConvTranspose.
 """
+import os
 import sys
 import struct
 import hashlib
 from pathlib import Path
 import numpy as np
 
-FSR4_HEX_ROOT = Path(r"C:\Users\omeru\OneDrive\Desktop\print\fsr4-hexagon-master")
+# Checkout of puzzled-pancake/fsr4-hexagon (provides model/sim/fsr4_sim.py).
+FSR4_HEX_ROOT = Path(os.environ.get("FSR4_HEXAGON_ROOT", "fsr4-hexagon"))
 sys.path.insert(0, str(FSR4_HEX_ROOT / "model/sim"))
 import fsr4_sim as S
 
@@ -333,6 +335,6 @@ def build_pack(out_path: Path, pass0_raw_path: Path):
 
 
 if __name__ == "__main__":
-    out_file = Path(r"C:\Users\omeru\OneDrive\Desktop\print\Winlator-Ludashi-5.0\app\src\main\assets\fsr4\fsr4_v07_i8.wpack")
-    pass0_raw = Path(r"C:\Users\omeru\.gemini\antigravity\brain\d95b54c2-7fc5-4d0c-85a5-442132a5aeab\scratch\fsr4_seeds\pass0_wb.raw")
-    build_pack(out_file, pass0_raw)
+    if len(sys.argv) != 3:
+        sys.exit("usage: FSR4_HEXAGON_ROOT=<fsr4-hexagon checkout> pack_fsr4_weights.py OUT.wpack PASS0_WB.raw")
+    build_pack(Path(sys.argv[1]), Path(sys.argv[2]))

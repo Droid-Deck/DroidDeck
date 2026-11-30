@@ -8,7 +8,7 @@
 #include "fsr4_qnn.h"
 #include "fsr_gpu_timer.h"
 
-#include <android/log.h>
+#include "dd_upscale_compat.h"
 #include <errno.h>
 #include <math.h>
 #include <pthread.h>
@@ -18,10 +18,10 @@
 #include <time.h>
 #include <unistd.h>
 
-#define L4_TAG "WinlatorFSR412Lite"
-#define L4_LOGI(...) __android_log_print(ANDROID_LOG_INFO, L4_TAG, __VA_ARGS__)
-#define L4_LOGW(...) __android_log_print(ANDROID_LOG_WARN, L4_TAG, __VA_ARGS__)
-#define L4_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, L4_TAG, __VA_ARGS__)
+#define L4_TAG "DroidDeckUpscaleFSR412"
+#define L4_LOGI(...) dd_upscale_log(DD_LOG_INFO, L4_TAG, __VA_ARGS__)
+#define L4_LOGW(...) dd_upscale_log(DD_LOG_WARN, L4_TAG, __VA_ARGS__)
+#define L4_LOGE(...) dd_upscale_log(DD_LOG_ERROR, L4_TAG, __VA_ARGS__)
 
 enum {
     L4_OUT_W         = 1920u,
@@ -454,7 +454,7 @@ static VkPipeline l4_load_pipe(const WlVkDispatch *vk, const char *dir, const ch
 static void *l4_npu_init_worker(void *arg) {
     WlFsr412Lite *c = (WlFsr412Lite *)arg;
     wl_fsr4_qnn *q = wl_fsr4_qnn_init_wpack(c->dir, "fsr412_lite/fsr412_lite_i8.wpack",
-                                             "v81/fsr412_lite_i8_cache.bin", "fsr412_lite_i8",
+                                             "fsr412_lite_i8_cache.bin", "fsr412_lite_i8",
                                              c->power_mode, WL_FSR4_LITE_IN_BYTES, WL_FSR4_LITE_OUT_BYTES);
     if (!q) {
         snprintf(c->npu_fail_reason, sizeof c->npu_fail_reason, "%s", wl_fsr4_qnn_last_error());

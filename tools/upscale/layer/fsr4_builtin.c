@@ -1,13 +1,13 @@
 // Built-in self-contained AMD FSR 4.0.2 INT8 + Qualcomm Hexagon HTP v81/v79 NPU pipeline.
 // Compiles the verified 103-op FSR 4.0.2 INT8 U-Net on a background thread on first launch
-// via Qualcomm libQnnHtpPrepare.so, caches the binary to filesDir/fsr4/v81/fsr4_v07_i8_cache.bin,
+// via Qualcomm libQnnHtpPrepare.so, caches the binary to <data dir>/<htp arch>/fsr4_v07_i8_cache.bin,
 // and executes zero-copy AHardwareBuffer GPU <-> Hexagon HTP inference inside the game's VkCommandBuffer.
 #define _GNU_SOURCE
 #include "fsr4_builtin.h"
 #include "fsr4_qnn.h"
 #include "fsr_gpu_timer.h"
 
-#include <android/log.h>
+#include "dd_upscale_compat.h"
 #include <errno.h>
 #include <math.h>
 #include <pthread.h>
@@ -17,10 +17,10 @@
 #include <time.h>
 #include <unistd.h>
 
-#define F4_TAG "WinlatorFSR4Builtin"
-#define F4_LOGI(...) __android_log_print(ANDROID_LOG_INFO, F4_TAG, __VA_ARGS__)
-#define F4_LOGW(...) __android_log_print(ANDROID_LOG_WARN, F4_TAG, __VA_ARGS__)
-#define F4_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, F4_TAG, __VA_ARGS__)
+#define F4_TAG "DroidDeckUpscaleFSR40"
+#define F4_LOGI(...) dd_upscale_log(DD_LOG_INFO, F4_TAG, __VA_ARGS__)
+#define F4_LOGW(...) dd_upscale_log(DD_LOG_WARN, F4_TAG, __VA_ARGS__)
+#define F4_LOGE(...) dd_upscale_log(DD_LOG_ERROR, F4_TAG, __VA_ARGS__)
 
 #define BI_OS_W 1920u
 #define BI_OS_H 1080u

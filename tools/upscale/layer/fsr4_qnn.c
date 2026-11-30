@@ -1,12 +1,25 @@
-// Clean-room Qualcomm QNN HTP v81 runtime management and zero-copy AHardwareBuffer/dmabuf
-// shared tensor binding for Winlator Ludashi FSR 4.1.1 NPU upscaling.
+// Clean-room Qualcomm QNN HTP (v79/v81) runtime management and zero-copy AHardwareBuffer/dmabuf
+// shared tensor binding for the DroidDeck upscaler layer (ported from Winlator-NeuralScale).
 // Adapted from BananaNative's verified SM8850 (Adreno 840 / Hexagon HTP v81) runtime.
+// DD_UPSCALE_NO_ANDROID builds (glibc) compile only the stubs at the end: every NPU init fails
+// with "npu_unavailable" and the callers keep their GPU paths.
 #define _GNU_SOURCE
 #include "fsr4_qnn.h"
+#include "dd_upscale_compat.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#define F4_TAG "DroidDeckUpscaleNPU"
+#define F4_LOGI(...) dd_upscale_log(DD_LOG_INFO, F4_TAG, __VA_ARGS__)
+#define F4_LOGW(...) dd_upscale_log(DD_LOG_WARN, F4_TAG, __VA_ARGS__)
+#define F4_LOGE(...) dd_upscale_log(DD_LOG_ERROR, F4_TAG, __VA_ARGS__)
+
+#ifndef DD_UPSCALE_NO_ANDROID
 
 #include <android/dlext.h>
 #include <android/hardware_buffer.h>
-#include <android/log.h>
+#include <ctype.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <pthread.h>
@@ -16,13 +29,9 @@
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/system_properties.h>
 #include <time.h>
 #include <unistd.h>
-
-#define F4_TAG "WinlatorFSR4NPU"
-#define F4_LOGI(...) __android_log_print(ANDROID_LOG_INFO, F4_TAG, __VA_ARGS__)
-#define F4_LOGW(...) __android_log_print(ANDROID_LOG_WARN, F4_TAG, __VA_ARGS__)
-#define F4_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, F4_TAG, __VA_ARGS__)
 
 typedef struct {
     int version;
@@ -43,6 +52,7 @@ typedef struct {
     int refs;
     char power_mode[32];
     void *lib_cdsp, *lib_sys, *lib_htp, *lib_prep;
+    void *lib_stub[2];
     const QnnSystemInterface_ImplV1_11_t *S;
     const QnnInterface_ImplV2_36_t *Q;
     Qnn_LogHandle_t logger;
@@ -132,7 +142,7 @@ static void civac_range(const void *ptr, size_t bytes, size_t line) {
 }
 
 static int qnn_log_verbose(void) {
-    const char *e = getenv("WINLATOR_FSR4_LOG");
+    const char *e = dd_upscale_env("LOG");
     return e && atoi(e) >= 2;
 }
 
@@ -146,6 +156,107 @@ static void qnn_log_cb(const char *fmt, uint32_t level, uint64_t ts, va_list arg
     while (n > 0 && (msg[n - 1] == '\n' || msg[n - 1] == '\r')) msg[--n] = 0;
     if (level <= QNN_LOG_LEVEL_ERROR) F4_LOGE("QNN: %s", msg);
     else F4_LOGI("QNN: %s", msg);
+}
+
+// ---- Hexagon HTP arch of this SoC: names the folder that holds compiled context caches ----
+// A context binary only loads on the arch it was finalized for, so caches live in <dir>/<arch>/.
+static char g_htp_arch[8];
+static pthread_mutex_t g_htp_arch_mu = PTHREAD_MUTEX_INITIALIZER;
+static int g_htp_soc_checked;
+static int g_htp_rt_up;               // a QNN device exists, so libQnnHtp.so has mapped its stub
+static int g_htp_stubs_preloaded_all; // both stubs mapped by us: /proc/self/maps says nothing
+
+static int htp_arch_valid(const char *a) {
+    size_t n = a ? strlen(a) : 0;
+    if (n < 2 || n > 4 || a[0] != 'v') return 0;
+    for (size_t i = 1; i < n; i++) if (!isdigit((unsigned char)a[i])) return 0;
+    return 1;
+}
+
+static const char *htp_arch_from_soc(void) {
+    // SoCs whose HTP skel ships with the layer's data files (adsp/libQnnHtpV79Skel.so, V81Skel.so).
+    static const struct { const char *model_prefix, *platform, *arch; } k_socs[] = {
+        {"SM8750", "sun", "v79"},   // Snapdragon 8 Elite
+        {"SM8850", "canoe", "v81"}, // Snapdragon 8 Elite Gen 5
+    };
+    char v[PROP_VALUE_MAX];
+    static const char *const model_props[] = {"ro.soc.model", "ro.vendor.qti.soc_model"};
+    static const char *const platform_props[] = {"ro.vendor.qti.soc_name", "ro.board.platform"};
+    for (size_t p = 0; p < sizeof model_props / sizeof model_props[0]; p++) {
+        if (__system_property_get(model_props[p], v) <= 0) continue;
+        for (size_t i = 0; i < sizeof k_socs / sizeof k_socs[0]; i++)
+            if (!strncasecmp(v, k_socs[i].model_prefix, strlen(k_socs[i].model_prefix))) return k_socs[i].arch;
+    }
+    for (size_t p = 0; p < sizeof platform_props / sizeof platform_props[0]; p++) {
+        if (__system_property_get(platform_props[p], v) <= 0) continue;
+        for (size_t i = 0; i < sizeof k_socs / sizeof k_socs[0]; i++)
+            if (!strcasecmp(v, k_socs[i].platform)) return k_socs[i].arch;
+    }
+    return NULL;
+}
+
+// libQnnHtp.so maps the arch stub (libQnnHtpVNNStub.so) once a device exists.
+static int htp_arch_from_maps(char *out, size_t out_sz) {
+    FILE *f = fopen("/proc/self/maps", "r");
+    if (!f) return 0;
+    char line[1024];
+    int found = 0;
+    while (!found && fgets(line, sizeof line, f)) {
+        const char *m = strstr(line, "libQnnHtpV");
+        size_t skip = 10;
+        if (!m) { m = strstr(line, "libQairtHtpV"); skip = 12; }
+        if (!m) continue;
+        const char *d = m + skip;
+        size_t n = 0;
+        while (n < 3 && isdigit((unsigned char)d[n])) n++;
+        if (n >= 2 && !strncmp(d + n, "Stub.so", 7)) {
+            snprintf(out, out_sz, "v%.*s", (int)n, d);
+            found = 1;
+        }
+    }
+    fclose(f);
+    return found;
+}
+
+static const char *htp_arch_from_skels(const char *fsr4_dir) {
+    if (!fsr4_dir) return NULL;
+    char p79[640], p81[640];
+    snprintf(p79, sizeof p79, "%s/adsp/libQnnHtpV79Skel.so", fsr4_dir);
+    snprintf(p81, sizeof p81, "%s/adsp/libQnnHtpV81Skel.so", fsr4_dir);
+    int has79 = access(p79, R_OK) == 0, has81 = access(p81, R_OK) == 0;
+    if (has79 != has81) return has79 ? "v79" : "v81";
+    return NULL;
+}
+
+// Order: HTP_ARCH env, SoC properties, mapped stub (once a QNN device exists), the only skel in
+// <dir>/adsp, else "htp". A hit from the first three is kept for the process.
+static const char *htp_arch_for_dir(const char *fsr4_dir) {
+    pthread_mutex_lock(&g_htp_arch_mu);
+    if (!g_htp_arch[0] && !g_htp_soc_checked) {
+        g_htp_soc_checked = 1;
+        const char *env = dd_upscale_env("HTP_ARCH");
+        const char *a = htp_arch_valid(env) ? env : htp_arch_from_soc();
+        if (a) snprintf(g_htp_arch, sizeof g_htp_arch, "%s", a);
+    }
+    if (!g_htp_arch[0] && g_htp_rt_up && !g_htp_stubs_preloaded_all) {
+        char mapped[8];
+        if (htp_arch_from_maps(mapped, sizeof mapped)) snprintf(g_htp_arch, sizeof g_htp_arch, "%s", mapped);
+    }
+    const char *out = g_htp_arch[0] ? g_htp_arch : NULL;
+    pthread_mutex_unlock(&g_htp_arch_mu);
+    if (out) return out;
+    const char *a = htp_arch_from_skels(fsr4_dir);
+    return a ? a : "htp";
+}
+
+int wl_fsr4_qnn_cache_path(const char *fsr4_dir, const char *name, char *out, size_t out_sz) {
+    if (!fsr4_dir || !*fsr4_dir || !name || !out || !out_sz) return 0;
+    int n = snprintf(out, out_sz, "%s/%s/%s", fsr4_dir, htp_arch_for_dir(fsr4_dir), name);
+    return n > 0 && (size_t)n < out_sz;
+}
+
+static void cache_rel_path(const char *fsr4_dir, const char *name, char *out, size_t out_sz) {
+    snprintf(out, out_sz, "%s/%s", htp_arch_for_dir(fsr4_dir), name);
 }
 
 static void ensure_adsp_path(const char *fsr4_dir) {
@@ -196,9 +307,9 @@ static int resolve_qnn_lib_path(const char *fsr4_dir, const char *soname, char *
     // 2. <fsr4_dir>/<soname>
     snprintf(out, out_sz, "%s/%s", fsr4_dir, soname);
     if (access(out, R_OK) == 0) return 1;
-    // 3. <WINLATOR_FSR4_NATIVELIB_DIR>/<soname>
-    const char *nld = getenv("WINLATOR_FSR4_NATIVELIB_DIR");
-    if (nld && *nld) {
+    // 3. <DROIDDECK_UPSCALE_NATIVELIB_DIR>/<soname>
+    const char *nld = dd_upscale_env("NATIVELIB_DIR");
+    if (nld) {
         snprintf(out, out_sz, "%s/%s", nld, soname);
         if (access(out, R_OK) == 0) return 1;
     }
@@ -245,6 +356,28 @@ static void *dlopen_cdsprpc(void) {
     if (!h) h = dlopen("/system/vendor/lib64/libcdsprpc.so", RTLD_NOW | RTLD_GLOBAL);
     if (!h) h = dlopen("libcdsprpc.so", RTLD_NOW | RTLD_GLOBAL);
     return h;
+}
+
+// libQnnHtp.so dlopens libQnnHtpV<arch>Stub.so by name. Loading the stub first from the same
+// search list (DIR/jni/arm64-v8a, DIR, NATIVELIB_DIR, LD_LIBRARY_PATH) lets that lookup find it
+// without LD_LIBRARY_PATH. Unknown arch: every stub that is present gets loaded.
+static void preload_htp_stubs(qnn_rt *rt, const char *fsr4_dir) {
+    static const char *const k_arch[2] = {"v79", "v81"};
+    static const char *const k_stubs[2] = {"libQnnHtpV79Stub.so", "libQnnHtpV81Stub.so"};
+    const char *arch = htp_arch_for_dir(fsr4_dir);
+    int known = !strcmp(arch, k_arch[0]) || !strcmp(arch, k_arch[1]);
+    for (int i = 0; i < 2; i++) {
+        if (known && strcmp(arch, k_arch[i]) != 0) continue;
+        char full[640];
+        if (!resolve_qnn_lib_path(fsr4_dir, k_stubs[i], full, sizeof full)) continue;
+        rt->lib_stub[i] = dlopen_qnn_lib_flags(fsr4_dir, k_stubs[i], RTLD_NOW | RTLD_GLOBAL);
+        if (!rt->lib_stub[i]) F4_LOGW("preload %s failed: %s", full, dlerror());
+    }
+    if (!known && rt->lib_stub[0] && rt->lib_stub[1]) {
+        pthread_mutex_lock(&g_htp_arch_mu);
+        g_htp_stubs_preloaded_all = 1;
+        pthread_mutex_unlock(&g_htp_arch_mu);
+    }
 }
 
 static void request_unsigned_pd(qnn_rt *rt) {
@@ -498,8 +631,13 @@ static void rt_teardown_locked(void) {
     if (rt->lib_prep) dlclose(rt->lib_prep);
     if (rt->lib_htp) dlclose(rt->lib_htp);
     if (rt->lib_sys) dlclose(rt->lib_sys);
+    for (int i = 0; i < 2; i++) if (rt->lib_stub[i]) dlclose(rt->lib_stub[i]);
     if (rt->lib_cdsp) dlclose(rt->lib_cdsp);
     memset(rt, 0, sizeof *rt);
+    pthread_mutex_lock(&g_htp_arch_mu);
+    g_htp_rt_up = 0;
+    g_htp_stubs_preloaded_all = 0;
+    pthread_mutex_unlock(&g_htp_arch_mu);
 }
 
 static int rt_acquire_locked(const char *fsr4_dir, const char *power_mode) {
@@ -513,6 +651,7 @@ static int rt_acquire_locked(const char *fsr4_dir, const char *power_mode) {
 
     ensure_adsp_path(fsr4_dir);
     request_unsigned_pd(&g_rt);
+    preload_htp_stubs(&g_rt, fsr4_dir);
 
     g_rt.lib_sys = dlopen_qnn_lib(fsr4_dir, "libQnnSystem.so");
     if (!g_rt.lib_sys) {
@@ -592,11 +731,14 @@ static int rt_acquire_locked(const char *fsr4_dir, const char *power_mode) {
     }
 
     if (apply_power_profile(&g_rt, g_rt.power_mode) == 0)
-        F4_LOGI("HTP v81 runtime initialized (power=%s)", g_rt.power_mode);
+        F4_LOGI("HTP %s runtime initialized (power=%s)", htp_arch_for_dir(fsr4_dir), g_rt.power_mode);
     else
-        F4_LOGI("HTP v81 runtime initialized without perf vote");
+        F4_LOGI("HTP %s runtime initialized without perf vote", htp_arch_for_dir(fsr4_dir));
 
     g_rt.refs = 1;
+    pthread_mutex_lock(&g_htp_arch_mu);
+    g_htp_rt_up = 1;
+    pthread_mutex_unlock(&g_htp_arch_mu);
     return 1;
 }
 
@@ -867,7 +1009,7 @@ static int graph_load_locked(qnn_graph *g, const char *dir, const char *file, co
 
     g->nslots = nslots;
     g->ready = 1;
-    F4_LOGI("loaded HTP v81 graph %s (%s)", file, gname_copy);
+    F4_LOGI("loaded HTP graph %s (%s)", file, gname_copy);
     return 1;
 }
 
@@ -1288,10 +1430,14 @@ static int compile_wpack_attempt_locked(const char *fsr4_dir, const uint8_t *wpk
                 if (bin_out) {
                     rc = g_rt.Q->contextGetBinary(ctx, bin_out, bsz, &written);
                     if (rc == QNN_SUCCESS_CODE && written > 0) {
-                        char v81_dir[600], dst_path[640], tmp_path[660];
-                        snprintf(v81_dir, sizeof v81_dir, "%s/v81", fsr4_dir);
-                        mkdir(v81_dir, 0755);
+                        char arch_dir[600], dst_path[640], tmp_path[660];
                         snprintf(dst_path, sizeof dst_path, "%s/%s", fsr4_dir, cache_rel);
+                        snprintf(arch_dir, sizeof arch_dir, "%s", dst_path);
+                        char *slash = strrchr(arch_dir, '/');
+                        if (slash && slash > arch_dir + strlen(fsr4_dir)) {
+                            *slash = '\0';
+                            mkdir(arch_dir, 0755);
+                        }
                         snprintf(tmp_path, sizeof tmp_path, "%s.tmp", dst_path);
                         FILE *f = fopen(tmp_path, "wb");
                         if (f && fwrite(bin_out, 1, (size_t)written, f) == (size_t)written) {
@@ -1336,11 +1482,11 @@ static int compile_wpack_to_cache_locked(const char *fsr4_dir, const uint8_t *wp
 }
 
 wl_fsr4_qnn *wl_fsr4_qnn_init_wpack(const char *fsr4_dir, const char *wpack_rel,
-                                    const char *cache_rel, const char *graph_name,
+                                    const char *cache_name, const char *graph_name,
                                     const char *power_mode,
                                     uint32_t in_bytes, uint32_t out_bytes) {
     set_qnn_err("none");
-    if (!fsr4_dir || !*fsr4_dir || !wpack_rel || !cache_rel) { set_qnn_err("qnn_nodir"); return NULL; }
+    if (!fsr4_dir || !*fsr4_dir || !wpack_rel || !cache_name) { set_qnn_err("qnn_nodir"); return NULL; }
     char wpk_path[640];
     snprintf(wpk_path, sizeof wpk_path, "%s/%s", fsr4_dir, wpack_rel);
     size_t wpk_sz = 0;
@@ -1383,6 +1529,8 @@ wl_fsr4_qnn *wl_fsr4_qnn_init_wpack(const char *fsr4_dir, const char *wpack_rel,
     }
     q->has_rt = 1;
 
+    char cache_rel[96];
+    cache_rel_path(q->dir, cache_name, cache_rel, sizeof cache_rel);
     int ok = graph_load_locked(&q->presets[0], q->dir, cache_rel, &q->buf, 2, in_offs, out_offs);
     if (!ok) {
         if (compile_wpack_to_cache_locked(q->dir, wpk, wpk_sz, cache_rel, graph_name)) {
@@ -1397,7 +1545,7 @@ wl_fsr4_qnn *wl_fsr4_qnn_init_wpack(const char *fsr4_dir, const char *wpack_rel,
         return NULL;
     }
     F4_LOGI("On-device QNN HTP graph '%s' ready (ahb=%zu B, dmabuf=%d)",
-            graph_name ? graph_name : cache_rel, ahb_bytes, q->buf.dmabuf_fd);
+            graph_name ? graph_name : cache_name, ahb_bytes, q->buf.dmabuf_fd);
     return q;
 }
 
@@ -1464,7 +1612,6 @@ wl_fsr4_qnn *wl_fsr4_qnn_init_builtin(const char *fsr4_dir, const char *power_mo
         return NULL;
     }
 
-    const char *cache_rel = "v81/fsr4_v07_i8_cache.bin";
     uint64_t in_offs[2]  = { 0u, (uint64_t)WL_FSR4_BUILTIN_IN_BYTES };
     uint64_t out_offs[2] = { 2u * (uint64_t)WL_FSR4_BUILTIN_IN_BYTES,
                              2u * (uint64_t)WL_FSR4_BUILTIN_IN_BYTES + (uint64_t)WL_FSR4_BUILTIN_OUT_BYTES };
@@ -1478,6 +1625,8 @@ wl_fsr4_qnn *wl_fsr4_qnn_init_builtin(const char *fsr4_dir, const char *power_mo
     }
     q->has_rt = 1;
 
+    char cache_rel[96];
+    cache_rel_path(q->dir, "fsr4_v07_i8_cache.bin", cache_rel, sizeof cache_rel);
     int ok = graph_load_locked(&q->presets[0], q->dir, cache_rel, &q->buf, 2, in_offs, out_offs);
     if (!ok) {
         // Compile on-device via libQnnHtpPrepare.so and cache to disk
@@ -1537,3 +1686,62 @@ void wl_fsr4_qnn_free(wl_fsr4_qnn *q) {
     qnn_ahb_free(&q->buf);
     free(q);
 }
+
+#else /* DD_UPSCALE_NO_ANDROID: no FastRPC, AHardwareBuffer or QNN on glibc */
+
+static const char *const k_no_npu = "npu_unavailable";
+
+const char *wl_fsr4_qnn_last_error(void) { return k_no_npu; }
+
+int wl_fsr4_qnn_cache_path(const char *fsr4_dir, const char *name, char *out, size_t out_sz) {
+    if (!fsr4_dir || !*fsr4_dir || !name || !out || !out_sz) return 0;
+    int n = snprintf(out, out_sz, "%s/htp/%s", fsr4_dir, name);
+    return n > 0 && (size_t)n < out_sz;
+}
+
+wl_fsr4_qnn *wl_fsr4_qnn_init(const char *fsr4_dir, int preset, const char *power_mode) {
+    (void)fsr4_dir; (void)preset; (void)power_mode;
+    return NULL;
+}
+
+wl_fsr4_qnn *wl_fsr4_qnn_init_builtin(const char *fsr4_dir, const char *power_mode,
+                                      uint8_t out_pass0_wb[WL_FSR4_PASS0_WB_BYTES]) {
+    (void)fsr4_dir; (void)power_mode; (void)out_pass0_wb;
+    return NULL;
+}
+
+wl_fsr4_qnn *wl_fsr4_qnn_init_wpack(const char *fsr4_dir, const char *wpack_rel,
+                                    const char *cache_name, const char *graph_name,
+                                    const char *power_mode,
+                                    uint32_t in_bytes, uint32_t out_bytes) {
+    (void)fsr4_dir; (void)wpack_rel; (void)cache_name; (void)graph_name;
+    (void)power_mode; (void)in_bytes; (void)out_bytes;
+    return NULL;
+}
+
+int wl_fsr4_qnn_load_preset(wl_fsr4_qnn *q, int preset) { (void)q; (void)preset; return 0; }
+void *wl_fsr4_qnn_ahb(const wl_fsr4_qnn *q) { (void)q; return NULL; }
+void *wl_fsr4_qnn_mapped(const wl_fsr4_qnn *q) { (void)q; return NULL; }
+int wl_fsr4_qnn_dmabuf_fd(const wl_fsr4_qnn *q) { (void)q; return -1; }
+
+int wl_fsr4_qnn_exec(wl_fsr4_qnn *q, int preset, int slot, double *out_ms) {
+    (void)q; (void)preset; (void)slot;
+    if (out_ms) *out_ms = 0.0;
+    return 0;
+}
+
+int wl_fsr4_qnn_exec_builtin(wl_fsr4_qnn *q, int slot, double *out_ms) {
+    (void)q; (void)slot;
+    if (out_ms) *out_ms = 0.0;
+    return 0;
+}
+
+int wl_fsr4_qnn_exec_custom(wl_fsr4_qnn *q, int slot, uint32_t in_bytes, uint32_t out_bytes, double *out_ms) {
+    (void)q; (void)slot; (void)in_bytes; (void)out_bytes;
+    if (out_ms) *out_ms = 0.0;
+    return 0;
+}
+
+void wl_fsr4_qnn_free(wl_fsr4_qnn *q) { (void)q; }
+
+#endif /* DD_UPSCALE_NO_ANDROID */

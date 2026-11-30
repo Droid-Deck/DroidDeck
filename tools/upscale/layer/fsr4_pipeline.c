@@ -12,7 +12,7 @@
 #include "fsr3_gpu.h"
 #include "fsr4_qnn.h"
 
-#include <android/log.h>
+#include "dd_upscale_compat.h"
 #include <float.h>
 #include <math.h>
 #include <pthread.h>
@@ -23,10 +23,10 @@
 #include <time.h>
 #include <unistd.h>
 
-#define F4_TAG "WinlatorFSR4NPU"
-#define F4_LOGI(...) __android_log_print(ANDROID_LOG_INFO, F4_TAG, __VA_ARGS__)
-#define F4_LOGW(...) __android_log_print(ANDROID_LOG_WARN, F4_TAG, __VA_ARGS__)
-#define F4_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, F4_TAG, __VA_ARGS__)
+#define F4_TAG "DroidDeckUpscalePipe"
+#define F4_LOGI(...) dd_upscale_log(DD_LOG_INFO, F4_TAG, __VA_ARGS__)
+#define F4_LOGW(...) dd_upscale_log(DD_LOG_WARN, F4_TAG, __VA_ARGS__)
+#define F4_LOGE(...) dd_upscale_log(DD_LOG_ERROR, F4_TAG, __VA_ARGS__)
 
 enum {
     F4_UW            = 1920u,
@@ -163,14 +163,14 @@ struct WlFsr4Pipeline {
 static uint32_t round_up(uint32_t v, uint32_t m) { return (v + m - 1u) / m * m; }
 static uint32_t div_up(uint32_t v, uint32_t d) { return (v + d - 1u) / d; }
 
-static int env_int(const char *name, int def) {
-    const char *v = getenv(name);
-    return (v && *v) ? atoi(v) : def;
+static int env_int(const char *key, int def) {
+    const char *v = dd_upscale_env(key);
+    return v ? atoi(v) : def;
 }
 
-static float env_float(const char *name, float def) {
-    const char *v = getenv(name);
-    return (v && *v) ? (float)atof(v) : def;
+static float env_float(const char *key, float def) {
+    const char *v = dd_upscale_env(key);
+    return v ? (float)atof(v) : def;
 }
 
 static uint32_t pick_mem_type(const VkPhysicalDeviceMemoryProperties *mp, uint32_t bits, VkMemoryPropertyFlags want) {
@@ -440,7 +440,7 @@ static void *npu_worker_main(void *arg) {
         __atomic_store_n(&p->npu_ready_slot, slot, __ATOMIC_RELEASE);
         __atomic_store_n(&p->npu_busy_slot, -1, __ATOMIC_RELEASE);
 
-        if (n == 1u || (n % 240u) == 0u || env_int("WINLATOR_FSR4_LOG", 0) >= 2) {
+        if (n == 1u || (n % 240u) == 0u || env_int("LOG", 0) >= 2) {
             F4_LOGI("HTP v81 dispatch #%llu preset=%s slot=%d htp=%.2f ms",
                     (unsigned long long)n, preset == WL_FSR4_PRESET_ULTRAPERF ? "ultraperf" : "perf", slot, htp_ms);
         }
@@ -563,18 +563,17 @@ static int f4_ensure_ready(WlFsr4Pipeline *p, int initial_preset) {
         return 0;
     }
 
-    const char *dir = getenv("WINLATOR_FSR4_DIR");
-    if (!dir || !*dir) dir = getenv("DM_FSR4_DIR");
-    if (!dir || !*dir) {
-        F4_LOGW("WINLATOR_FSR4_DIR is not set; using GPU blit fallback");
+    const char *dir = dd_upscale_dir();
+    if (!dir) {
+        F4_LOGW("DROIDDECK_UPSCALE_DIR is not set; using GPU blit fallback");
         snprintf(p->last_fail_reason, sizeof p->last_fail_reason, "missing_assets");
         p->state = -1;
         return 0;
     }
     snprintf(p->dir, sizeof p->dir, "%s", dir);
 
-    const char *pwr = getenv("WINLATOR_FSR4_POWER");
-    if (!pwr || !*pwr) pwr = "turbo";
+    const char *pwr = dd_upscale_env("POWER");
+    if (!pwr) pwr = "turbo";
 
     p->qnn = wl_fsr4_qnn_init(p->dir, initial_preset, pwr);
     if (!p->qnn) {
@@ -822,16 +821,14 @@ WlFsr4Pipeline *wl_fsr4_pipe_create(const WlVkDispatch *vk) {
     return p;
 }
 
+// NULL when no data dir is set: every backend create then fails and frames take the blit fallback.
 static const char *resolve_fsr4_dir(void) {
-    const char *dir = getenv("WINLATOR_FSR4_DIR");
-    if (!dir || !*dir) dir = getenv("DM_FSR4_DIR");
-    if (!dir || !*dir) dir = "/data/user/0/com.winlator.cmod/files/fsr4";
-    return dir;
+    return dd_upscale_dir();
 }
 
 static const char *resolve_power_mode(void) {
-    const char *pwr = getenv("WINLATOR_FSR4_POWER");
-    return (pwr && *pwr) ? pwr : "turbo";
+    const char *pwr = dd_upscale_env("POWER");
+    return pwr ? pwr : "turbo";
 }
 
 static const char *backend_display_name(int b) {
@@ -938,11 +935,15 @@ void wl_fsr4_pipe_diag(const WlFsr4Pipeline *p, const char **out_ahb, const char
                     ahb = p->vk.has_ext_ahb ? "zc_avail" : "staging_avail";
                     const char *dir = resolve_fsr4_dir();
                     char cache_p[640], wpk_p[640];
-                    snprintf(cache_p, sizeof cache_p, "%s/v81/fsr4_v07_i8_cache.bin", dir);
-                    snprintf(wpk_p, sizeof wpk_p, "%s/fsr4_v07_i8.wpack", dir);
-                    if (access(cache_p, R_OK) == 0) npu = "cached";
-                    else if (access(wpk_p, R_OK) == 0) npu = "ready_to_compile";
-                    else npu = "no_pack";
+                    if (!dir) {
+                        npu = "no_pack";
+                    } else {
+                        wl_fsr4_qnn_cache_path(dir, "fsr4_v07_i8_cache.bin", cache_p, sizeof cache_p);
+                        snprintf(wpk_p, sizeof wpk_p, "%s/fsr4_v07_i8.wpack", dir);
+                        if (access(cache_p, R_OK) == 0) npu = "cached";
+                        else if (access(wpk_p, R_OK) == 0) npu = "ready_to_compile";
+                        else npu = "no_pack";
+                    }
                 }
                 break;
         }
@@ -1235,7 +1236,7 @@ int wl_fsr4_pipe_dispatch(WlFsr4Pipeline *p, VkCommandBuffer cb,
 
     // Pick preset (performance 2x or ultraperf 3x)
     int preset = WL_FSR4_PRESET_PERF;
-    const char *penv = getenv("WINLATOR_FSR4_PRESET");
+    const char *penv = dd_upscale_env("PRESET");
     if (frame->preset_hint == WLFSR4_PRESET_ULTRAPERF ||
         frame->quality_mode == WLFSR4_QUALITY_ULTRA_PERF ||
         (penv && !strcmp(penv, "ultraperf"))) {
@@ -1383,10 +1384,10 @@ int wl_fsr4_pipe_dispatch(WlFsr4Pipeline *p, VkCommandBuffer cb,
     int first_imgs = !p->imgs_inited;
     int reset = first_imgs || (frame->flags & WLFSR4_FLAG_RESET) || (p->last_preset >= 0 && p->last_preset != preset) || dt_ms > 250.f;
     float pe = (isfinite(frame->pre_exposure) && frame->pre_exposure > 0.f) ? frame->pre_exposure : 1.f;
-    float jx = frame->jitter_x * env_float("WINLATOR_FSR4_JX", 1.0f);
-    float jy = frame->jitter_y * env_float("WINLATOR_FSR4_JY", 1.0f);
-    float mx = frame->mv_scale_x * env_float("WINLATOR_FSR4_MX", 1.0f) / (float)rw;
-    float my = frame->mv_scale_y * env_float("WINLATOR_FSR4_MY", 1.0f) / (float)rh;
+    float jx = frame->jitter_x * env_float("JX", 1.0f);
+    float jy = frame->jitter_y * env_float("JY", 1.0f);
+    float mx = frame->mv_scale_x * env_float("MX", 1.0f) / (float)rw;
+    float my = frame->mv_scale_y * env_float("MY", 1.0f) / (float)rh;
 
     f4_consts k;
     memset(&k, 0, sizeof k);

@@ -1,5 +1,5 @@
-// Clean-room C declaration of the Qualcomm QNN HTP v81 interface subset and shared-buffer
-// helpers for Winlator Ludashi FSR 4.1.1 NPU upscaling.
+// Clean-room C declaration of the Qualcomm QNN HTP (v79/v81) interface subset and shared-buffer
+// helpers for the DroidDeck upscaler layer (ported from Winlator-NeuralScale).
 // Struct layouts match the QAIRT 2.47+ C ABI so builds need zero external QNN headers.
 #pragma once
 
@@ -39,8 +39,9 @@ typedef struct wl_fsr4_qnn wl_fsr4_qnn;
 wl_fsr4_qnn *wl_fsr4_qnn_init(const char *fsr4_dir, int preset, const char *power_mode);
 wl_fsr4_qnn *wl_fsr4_qnn_init_builtin(const char *fsr4_dir, const char *power_mode,
                                       uint8_t out_pass0_wb[WL_FSR4_PASS0_WB_BYTES]);
+// cache_name is a file name only; the compiled context lives in <fsr4_dir>/<htp arch>/<cache_name>.
 wl_fsr4_qnn *wl_fsr4_qnn_init_wpack(const char *fsr4_dir, const char *wpack_rel,
-                                    const char *cache_rel, const char *graph_name,
+                                    const char *cache_name, const char *graph_name,
                                     const char *power_mode,
                                     uint32_t in_bytes, uint32_t out_bytes);
 int          wl_fsr4_qnn_load_preset(wl_fsr4_qnn *q, int preset);
@@ -52,6 +53,8 @@ int          wl_fsr4_qnn_exec_builtin(wl_fsr4_qnn *q, int slot, double *out_ms);
 int          wl_fsr4_qnn_exec_custom(wl_fsr4_qnn *q, int slot, uint32_t in_bytes, uint32_t out_bytes, double *out_ms);
 const char  *wl_fsr4_qnn_last_error(void);
 void         wl_fsr4_qnn_free(wl_fsr4_qnn *q);
+// Writes <fsr4_dir>/<htp arch>/<name>; returns 0 when it does not fit or an argument is missing.
+int          wl_fsr4_qnn_cache_path(const char *fsr4_dir, const char *name, char *out, size_t out_sz);
 
 // ---- Clean-room QNN C ABI definitions (QAIRT 2.47+ / HTP v81) ----
 

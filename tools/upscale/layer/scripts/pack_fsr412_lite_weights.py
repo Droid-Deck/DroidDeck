@@ -8,14 +8,16 @@ shaders (0002.comp, 0005.comp, 0007.comp) and genuine 27,392-byte weights.bin.
 Verifies numerical equivalence against a numpy reference matching the exact shader integer math!
 """
 import re
+import sys
 import struct
 import hashlib
 from pathlib import Path
 import numpy as np
 
-VELA_LITE_DIR = Path(r"c:\Users\omeru\OneDrive\Desktop\print\refs\vela\provider\spirv-sources\lite\converted")
-WEIGHTS_BIN   = Path(r"c:\Users\omeru\OneDrive\Desktop\print\Winlator-Ludashi-5.0\app\src\main\assets\fsr4\fsr412_lite\weights.bin")
-OUT_WPACK     = Path(r"c:\Users\omeru\OneDrive\Desktop\print\Winlator-Ludashi-5.0\app\src\main\assets\fsr4\fsr412_lite\fsr412_lite_i8.wpack")
+# Set from the command line: vela provider/spirv-sources/lite/converted, fsr412_lite/weights.bin, output.
+VELA_LITE_DIR = None
+WEIGHTS_BIN   = None
+OUT_WPACK     = None
 
 WPK_MAGIC   = 0x314B505734525346  # "FSR4WPK1"
 WPK_VERSION = 1
@@ -345,4 +347,7 @@ def build_pack():
 
 
 if __name__ == "__main__":
+    if len(sys.argv) != 4:
+        sys.exit("usage: pack_fsr412_lite_weights.py VELA_LITE_CONVERTED_DIR WEIGHTS.bin OUT.wpack")
+    VELA_LITE_DIR, WEIGHTS_BIN, OUT_WPACK = (Path(a) for a in sys.argv[1:4])
     build_pack()

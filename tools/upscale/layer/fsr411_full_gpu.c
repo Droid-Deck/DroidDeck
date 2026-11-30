@@ -4,16 +4,16 @@
 #include "fsr411_full_gpu.h"
 #include "fsr_gpu_timer.h"
 
-#include <android/log.h>
+#include "dd_upscale_compat.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define F411_TAG "WinlatorFSR411FullGPU"
-#define F411_LOGI(...) __android_log_print(ANDROID_LOG_INFO, F411_TAG, __VA_ARGS__)
-#define F411_LOGW(...) __android_log_print(ANDROID_LOG_WARN, F411_TAG, __VA_ARGS__)
-#define F411_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, F411_TAG, __VA_ARGS__)
+#define F411_TAG "DroidDeckUpscaleFSR411"
+#define F411_LOGI(...) dd_upscale_log(DD_LOG_INFO, F411_TAG, __VA_ARGS__)
+#define F411_LOGW(...) dd_upscale_log(DD_LOG_WARN, F411_TAG, __VA_ARGS__)
+#define F411_LOGE(...) dd_upscale_log(DD_LOG_ERROR, F411_TAG, __VA_ARGS__)
 
 enum {
     F411_UW            = 1920u,
