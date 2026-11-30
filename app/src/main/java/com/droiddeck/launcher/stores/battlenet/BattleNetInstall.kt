@@ -223,7 +223,7 @@ object BattleNetInstall {
                     continue
                 }
                 if (found.isEmpty()) {
-                    if (pending.createdFolder && pending.folder.exists() && (BattleNet.folderHasRegistrations(app, pending.folder) != false || !deleteFolder(pending.folder))) {
+                    if (pending.createdFolder && pending.folder.exists() && (BattleNet.folderHasRegistrations(context, pending.folder) != false || !deleteFolder(pending.folder))) {
                         retry(context, pending, "the folder could not be deleted")
                         continue
                     }
@@ -241,7 +241,7 @@ object BattleNetInstall {
                     retry(context, pending, "the registration in ${pending.folder.path} is still there")
                     continue
                 }
-                if (pending.createdFolder && pending.folder.exists() && (BattleNet.folderHasRegistrations(app, pending.folder) != false || !deleteFolder(pending.folder))) {
+                if (pending.createdFolder && pending.folder.exists() && (BattleNet.folderHasRegistrations(context, pending.folder) != false || !deleteFolder(pending.folder))) {
                     retry(context, pending, "the folder could not be deleted")
                     continue
                 }
