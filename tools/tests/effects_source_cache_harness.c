@@ -84,6 +84,9 @@ static void check_generated_settings_and_layout(void) {
     g_vk.CmdBindPipeline = bind_pipeline; g_vk.CmdBindDescriptorSets = bind_sets;
     g_vk.CmdPushConstants = push; g_vk.CmdDraw = draw; g_vk.CmdEndRenderPass = end_pass;
     g_vk.CmdBlitImage = blit;
+    g_rp = (VkRenderPass)(uintptr_t)5;
+    g_pipe[P_SGSR] = (VkPipeline)(uintptr_t)6;
+    g_pipe[P_COLOR] = (VkPipeline)(uintptr_t)7;
     g_ready = 1;
     for (int k = 0; k < 2; k++) {
         struct fx_target *t = &g_contexts[1].targets[k];
