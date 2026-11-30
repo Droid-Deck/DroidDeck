@@ -1402,20 +1402,25 @@ object ComponentsManager {
             }
         }
         for ((rule, auto, covers, replaces, label, overridesUpdater) in rules) {
-            val state = loadState(context)
-            val targets = installed.filter { p ->
+            fun wanted(state: JSONObject, p: Proton): Boolean {
                 val active = state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(rule.comp)
                 val current = active?.optString("protonVersion") == p.version
-                covers(p) && (forcedPackageWanted(active?.optString("file"), current) ||
+                val queuedByPlayer = state.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(rule.comp)
+                    ?.let { !it.optBoolean("auto") } == true
+                return covers(p) && (forcedPackageWanted(active?.optString("file"), current) ||
                     (auto && autoChoiceStale(active, rule.file)) || (replaces != null && current && active?.optString("file") == replaces) ||
-                    (overridesUpdater && current && updaterChoiceStale(active, rule.file, updaterApplied[p.id].orEmpty())))
+                    (overridesUpdater && current && !queuedByPlayer && updaterChoiceStale(active, rule.file, updaterApplied[p.id].orEmpty())))
             }
-            if (targets.isEmpty()) continue
+            val found = loadState(context).let { state -> installed.filter { wanted(state, it) } }
+            if (found.isEmpty()) continue
             val missing = missingPackage(context, rule, lookup, fetch)
             if (missing != null) {
                 lines.add(missing)
                 continue
             }
+            // A download can take long enough for the player to pick a build in the meantime.
+            val targets = if (overridesUpdater) loadState(context).let { state -> found.filter { wanted(state, it) } } else found
+            if (targets.isEmpty()) continue
             if (label != null) lines.add(label)
             lines.add(targets.joinToString("; ") { p -> if (auto) each(p) { applyAuto(p.id, rule.file) } else apply(p.id, rule.file) })
         }
