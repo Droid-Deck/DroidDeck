@@ -242,6 +242,7 @@ struct surface {
     enum surface_role role;
     struct wl_resource *idle_buffer;
     struct wl_listener idle_buffer_destroy;
+    struct dmabuf_buffer *cursor_db;
     uint32_t *idle_px;
     int idle_w, idle_h;
     struct wl_resource *xdg_surface, *xdg_toplevel;
@@ -1285,27 +1286,30 @@ static void surface_set_input(struct wl_client *c, struct wl_resource *r,
 
 static void send_toplevel_configure(struct surface *s);
 
+static int cursor_publish_dmabuf(struct surface *s, struct dmabuf_buffer *db) {
+    if (db->n_planes < 1 || db->width <= 0 || db->height <= 0 || (int64_t)db->width * db->height > CURSOR_MAX_PX)
+        return 0;
+    if (!db->img && !db->import_failed) {
+        db->img = import_dmabuf(db);
+        if (!db->img) db->import_failed = 1;
+    }
+    if (!db->img) return 0;
+    const unsigned deferrals = vkp_client_write_deferrals();
+    if (vkp_image_readback(db->img, g_cursor_rb, CURSOR_MAX_PX) != 0)
+        return vkp_client_write_deferrals() != deferrals;
+    const int row = vkp_image_width(db->img);
+    cursor_publish_pixels((const uint8_t *)g_cursor_rb, db->width, db->height,
+                          (size_t)(row > db->width ? row : db->width) * 4, g_cursor_hx, g_cursor_hy);
+    g_cursor_shown = s;
+    return 0;
+}
+
 static int cursor_publish_buffer(struct surface *s, struct wl_resource *buffer) {
     struct dmabuf_buffer *db = get_dmabuf(buffer);
     struct wl_shm_buffer *shm = db ? NULL : wl_shm_buffer_get(buffer);
-    if (shm) {
-        cursor_publish_shm(shm, g_cursor_hx, g_cursor_hy);
-    } else if (db && db->n_planes >= 1 && db->width > 0 && db->height > 0 &&
-               (int64_t)db->width * db->height <= CURSOR_MAX_PX) {
-        if (!db->img && !db->import_failed) {
-            db->img = import_dmabuf(db);
-            if (!db->img) db->import_failed = 1;
-        }
-        if (!db->img) return 0;
-        const unsigned deferrals = vkp_client_write_deferrals();
-        if (vkp_image_readback(db->img, g_cursor_rb, CURSOR_MAX_PX) != 0)
-            return vkp_client_write_deferrals() != deferrals;
-        const int row = vkp_image_width(db->img);
-        cursor_publish_pixels((const uint8_t *)g_cursor_rb, db->width, db->height,
-                              (size_t)(row > db->width ? row : db->width) * 4, g_cursor_hx, g_cursor_hy);
-    } else {
-        return 0;
-    }
+    if (db) return cursor_publish_dmabuf(s, db);
+    if (!shm) return 0;
+    cursor_publish_shm(shm, g_cursor_hx, g_cursor_hy);
     g_cursor_shown = s;
     return 0;
 }
@@ -1359,7 +1363,15 @@ static struct wl_resource *surface_take_idle(struct surface *s) {
     return buffer;
 }
 
+static void surface_hold_cursor_db(struct surface *s, struct dmabuf_buffer *db) {
+    if (s->cursor_db == db) return;
+    if (db) db->refs++;
+    dmabuf_buffer_unref(s->cursor_db);
+    s->cursor_db = db;
+}
+
 static void surface_drop_idle(struct surface *s) {
+    surface_hold_cursor_db(s, NULL);
     surface_forget_idle_px(s);
     struct wl_resource *buffer = surface_take_idle(s);
     if (buffer) send_buffer_release(buffer);
@@ -1368,21 +1380,29 @@ static void surface_drop_idle(struct surface *s) {
 static struct wl_event_source *g_cursor_retry;
 static int on_cursor_retry(void *data);
 
-static void cursor_publish_or_hold(struct surface *s, struct wl_resource *buffer) {
-    if (!cursor_publish_buffer(s, buffer)) { send_buffer_release(buffer); return; }
+static int cursor_retry_later(void) {
     if (!g_cursor_retry)
         g_cursor_retry = wl_event_loop_add_timer(wl_display_get_event_loop(g_display), on_cursor_retry, NULL);
-    if (!g_cursor_retry) { send_buffer_release(buffer); return; }
+    return g_cursor_retry && wl_event_source_timer_update(g_cursor_retry, 16) == 0;
+}
+
+static void cursor_publish_or_hold(struct surface *s, struct wl_resource *buffer) {
+    if (!cursor_publish_buffer(s, buffer) || !cursor_retry_later()) {
+        surface_hold_cursor_db(s, NULL);
+        send_buffer_release(buffer);
+        return;
+    }
+    surface_hold_cursor_db(s, get_dmabuf(buffer));
     surface_hold_idle(s, buffer);
-    wl_event_source_timer_update(g_cursor_retry, 16);
 }
 
 static int on_cursor_retry(void *data) {
     struct surface *s = g_cursor_surface;
-    struct wl_resource *buffer = s && s->role == ROLE_CURSOR ? surface_take_idle(s) : NULL;
-    if (!buffer) return 0;
-    cursor_publish_or_hold(s, buffer);
-    if (s->idle_buffer != buffer && atomic_load(&g_cursor_composite)) schedule_render();
+    if (!s || s->role != ROLE_CURSOR || !s->cursor_db) return 0;
+    struct wl_resource *buffer = surface_take_idle(s);
+    if (buffer) cursor_publish_or_hold(s, buffer);
+    else if (!cursor_publish_dmabuf(s, s->cursor_db) || !cursor_retry_later()) surface_hold_cursor_db(s, NULL);
+    if (!s->cursor_db && atomic_load(&g_cursor_composite)) schedule_render();
     return 0;
 }
 
@@ -1519,6 +1539,7 @@ static void surface_resource_destroy(struct wl_resource *r) {
     if (g_cursor_surface == s) { g_cursor_surface = NULL; cursor_publish_hidden(); }
     if (g_cursor_shown == s) g_cursor_shown = NULL;
     surface_take_idle(s);
+    surface_hold_cursor_db(s, NULL);
     surface_forget_idle_px(s);
     if (g_grab == s) g_grab = NULL;
     if (g_key_target == s) g_key_target = NULL;

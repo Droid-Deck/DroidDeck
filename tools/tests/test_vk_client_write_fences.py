@@ -11,6 +11,7 @@ import tempfile
 import unittest
 
 SOURCE = Path(__file__).resolve().parents[2] / 'app/src/main/cpp/waylandcomp/src/vk_present.c'
+COMPOSITOR = SOURCE.with_name('compositor.c')
 
 
 def function(text, name):
@@ -179,6 +180,124 @@ int main(void) {
             (folder / 'probe.c').write_text(probe)
             built = subprocess.run([compiler, '-std=gnu11', '-Wall', '-Wextra', str(folder / 'probe.c'),
                                     '-o', str(folder / 'probe')], capture_output=True, text=True)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            run = subprocess.run([str(folder / 'probe')], capture_output=True, text=True, timeout=10)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertEqual(run.stdout.strip(), 'PASS')
+
+    def test_a_waiting_dmabuf_cursor_outlives_its_wl_buffer(self):
+        compiler = shutil.which(os.environ.get('CC', 'cc'))
+        if not compiler:
+            self.skipTest('A host C compiler is required')
+        source = COMPOSITOR.read_text()
+        functions = '\n'.join(function(source, name) for name in
+                              ('surface_forget_idle_px', 'on_idle_buffer_destroyed', 'surface_hold_idle', 'surface_take_idle',
+                               'surface_hold_cursor_db', 'surface_drop_idle', 'cursor_publish_buffer', 'cursor_retry_later',
+                               'cursor_publish_or_hold', 'on_cursor_retry'))
+        probe = r'''
+#include <stdatomic.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#define CURSOR_MAX_PX (256 * 256)
+struct wl_list { struct wl_list *prev, *next; };
+struct wl_listener { struct wl_list link; void (*notify)(struct wl_listener *, void *); };
+static void wl_list_init(struct wl_list *l) { l->prev = l->next = l; }
+static void wl_list_remove(struct wl_list *l) { l->prev->next = l->next; l->next->prev = l->prev; }
+#define wl_container_of(ptr, sample, member) (__typeof__(sample))((char *)(ptr) - offsetof(__typeof__(*sample), member))
+struct dmabuf_buffer { int n_planes, width, height, refs, freed; };
+struct wl_resource { struct wl_listener *listener; struct dmabuf_buffer *db; int released; };
+struct wl_shm_buffer;
+struct wl_event_source { int ms; };
+struct wl_display;
+struct wl_event_loop;
+static struct wl_display *g_display;
+static struct wl_event_source timer;
+static atomic_int g_cursor_composite = 1;
+static int g_cursor_hx, g_cursor_hy, write_done, published, renders;
+enum surface_role { ROLE_NONE, ROLE_CURSOR };
+struct surface {
+    enum surface_role role;
+    struct wl_resource *idle_buffer;
+    struct wl_listener idle_buffer_destroy;
+    struct dmabuf_buffer *cursor_db;
+    uint32_t *idle_px;
+    int idle_w, idle_h;
+};
+static struct surface *g_cursor_surface, *g_cursor_shown;
+static void wl_resource_add_destroy_listener(struct wl_resource *r, struct wl_listener *l) {
+    r->listener = l; wl_list_init(&l->link);
+}
+static struct wl_shm_buffer *wl_shm_buffer_get(struct wl_resource *r) { (void)r; return NULL; }
+static int32_t wl_shm_buffer_get_width(struct wl_shm_buffer *b) { (void)b; return 0; }
+static int32_t wl_shm_buffer_get_height(struct wl_shm_buffer *b) { (void)b; return 0; }
+static int32_t wl_shm_buffer_get_stride(struct wl_shm_buffer *b) { (void)b; return 0; }
+static void wl_shm_buffer_begin_access(struct wl_shm_buffer *b) { (void)b; }
+static void wl_shm_buffer_end_access(struct wl_shm_buffer *b) { (void)b; }
+static void *wl_shm_buffer_get_data(struct wl_shm_buffer *b) { (void)b; return NULL; }
+static struct wl_event_loop *wl_display_get_event_loop(struct wl_display *d) { (void)d; return NULL; }
+static struct wl_event_source *wl_event_loop_add_timer(struct wl_event_loop *l, int (*f)(void *), void *data) {
+    (void)l; (void)f; (void)data; return &timer;
+}
+static int wl_event_source_timer_update(struct wl_event_source *s, int ms) { s->ms = ms; return 0; }
+static void dmabuf_buffer_unref(struct dmabuf_buffer *b) { if (b && --b->refs == 0) b->freed = 1; }
+static struct dmabuf_buffer *get_dmabuf(struct wl_resource *r) { return r->db; }
+static void cursor_publish_shm(struct wl_shm_buffer *shm, int hx, int hy) { (void)shm; (void)hx; (void)hy; }
+static void send_buffer_release(struct wl_resource *r) { r->released++; }
+static void schedule_render(void) { renders++; }
+static int cursor_publish_dmabuf(struct surface *s, struct dmabuf_buffer *db) {
+    if (db->freed) { puts("FAIL read a freed buffer"); exit(1); }
+    if (!write_done) return 1;
+    published++; g_cursor_shown = s; return 0;
+}
+/* A client destroys its wl_buffer: the listener runs, then the resource drops its reference. */
+static void client_destroys(struct wl_resource *r) {
+    if (r->listener) { struct wl_listener *l = r->listener; r->listener = NULL; l->notify(l, r); }
+    dmabuf_buffer_unref(r->db);
+}
+static struct wl_event_source *g_cursor_retry;
+static int on_cursor_retry(void *data);
+FUNCTIONS
+#define CHECK(c, what) do { if (!(c)) { puts("FAIL " what); return 1; } } while (0)
+int main(void) {
+    struct surface s = {.role = ROLE_CURSOR};
+    g_cursor_surface = &s;
+
+    struct dmabuf_buffer db = {.n_planes = 1, .width = 64, .height = 64, .refs = 1};
+    struct wl_resource buf = {.db = &db};
+    cursor_publish_or_hold(&s, &buf);
+    CHECK(!buf.released && s.cursor_db == &db && db.refs == 2 && timer.ms == 16, "held");
+    client_destroys(&buf);
+    CHECK(!s.idle_buffer && db.refs == 1 && !db.freed, "kept after wl_buffer destroy");
+    on_cursor_retry(NULL);
+    CHECK(!published && s.cursor_db == &db, "still waiting");
+    write_done = 1;
+    on_cursor_retry(NULL);
+    CHECK(published == 1 && g_cursor_shown == &s && !s.cursor_db && db.freed && renders == 1, "published after destroy");
+
+    write_done = 0;
+    struct dmabuf_buffer db2 = {.n_planes = 1, .width = 64, .height = 64, .refs = 1};
+    struct wl_resource buf2 = {.db = &db2};
+    cursor_publish_or_hold(&s, &buf2);
+    surface_drop_idle(&s);
+    CHECK(buf2.released == 1 && !s.cursor_db && db2.refs == 1, "replaced");
+
+    write_done = 1;
+    struct dmabuf_buffer db3 = {.n_planes = 1, .width = 64, .height = 64, .refs = 1};
+    struct wl_resource buf3 = {.db = &db3};
+    cursor_publish_or_hold(&s, &buf3);
+    CHECK(buf3.released == 1 && !s.cursor_db && db3.refs == 1 && published == 2, "immediate");
+    puts("PASS");
+    return 0;
+}
+'''.replace('FUNCTIONS', functions)
+        with tempfile.TemporaryDirectory(prefix='droiddeck-cursor-retry-') as temp:
+            folder = Path(temp)
+            (folder / 'probe.c').write_text(probe)
+            built = subprocess.run([compiler, '-std=gnu11', '-Wall', '-Wextra', '-Wno-unused-function',
+                                    str(folder / 'probe.c'), '-o', str(folder / 'probe')], capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             run = subprocess.run([str(folder / 'probe')], capture_output=True, text=True, timeout=10)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
