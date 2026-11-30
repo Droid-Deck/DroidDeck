@@ -4,16 +4,13 @@
 #   jniLibs/arm64-v8a/  libvirgl_test_server.so, libvirgl_render_server.so, libvirglrenderer.so,
 #                       libepoxy.so (bionic: the vtest server the app runs over the phone's Vulkan)
 #   assets/venus/       libvulkan_virtio.so (glibc: Mesa's Venus ICD for the session)
-#   assets/linuxfs/usr/local/...  the Mali compatibility layer and its manifest
 # Needs: docker (Debian trixie for the glibc parts), the NDK in $ANDROID_NDK_HOME, meson, ninja.
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 W=${WORK:-$PWD/venus-work}
 OUT=$W/out
-rm -rf "$OUT" && mkdir -p "$OUT/jniLibs/arm64-v8a" "$OUT/assets/venus" \
-  "$OUT/assets/linuxfs/usr/local/lib/droiddeck-mali" "$OUT/assets/linuxfs/usr/local/share/vulkan/implicit_layer.d"
+rm -rf "$OUT" && mkdir -p "$OUT/jniLibs/arm64-v8a" "$OUT/assets/venus"
 
-# --- Linux side: Mesa 26.2.5's Venus ICD and the Mali compatibility layer (aarch64 glibc) ---
 docker run --rm --platform linux/amd64 -v "$W":/w -v "$REPO/tools/venus":/venus:ro -w /tmp debian:trixie bash -c '
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
@@ -52,17 +49,6 @@ meson setup venus-build mesa --cross-file /tmp/arm64.ini --prefix=/usr --libdir=
 ninja -C venus-build src/virtio/vulkan/libvulkan_virtio.so
 aarch64-linux-gnu-strip --strip-unneeded -o /w/out/assets/venus/libvulkan_virtio.so venus-build/src/virtio/vulkan/libvulkan_virtio.so
 echo "venus icd min glibc: $(aarch64-linux-gnu-objdump -T /w/out/assets/venus/libvulkan_virtio.so | grep -o "GLIBC_[0-9.]*" | sort -Vu | tail -1)"
-SDK=vulkan-sdk-1.4.357.0
-git -c advice.detachedHead=false clone -q --depth 1 -b $SDK https://github.com/KhronosGroup/Vulkan-Headers.git /tmp/vulkan
-git -c advice.detachedHead=false clone -q --depth 1 -b $SDK https://github.com/KhronosGroup/SPIRV-Headers.git /tmp/spirv
-mkdir -p /tmp/bcdec
-curl -sSfL -o /tmp/bcdec/bcdec.h https://raw.githubusercontent.com/iOrange/bcdec/80859ed3b7afb1c527a2a99d70c61457bea72d0c/bcdec.h
-L=/w/out/assets/linuxfs/usr/local
-aarch64-linux-gnu-gcc -shared -fPIC -O2 -Wall -Wextra -Wno-unused-parameter -fvisibility=hidden -pthread \
-  -I/tmp/vulkan/include -I/tmp/spirv/include -I/tmp/bcdec \
-  -o $L/lib/droiddeck-mali/libVkLayer_droiddeck_mali_compat.so /venus/layer/*.c
-aarch64-linux-gnu-strip --strip-unneeded $L/lib/droiddeck-mali/libVkLayer_droiddeck_mali_compat.so
-cp /venus/layer/VkLayer_droiddeck_mali_compat.json $L/share/vulkan/implicit_layer.d/
 chmod -R a+rwX /w/out
 '
 
