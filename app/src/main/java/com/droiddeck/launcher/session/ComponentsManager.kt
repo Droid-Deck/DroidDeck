@@ -1316,7 +1316,6 @@ object ComponentsManager {
     internal fun autoChoiceStale(entry: JSONObject?, wantedFile: String?): Boolean =
         entry != null && entry.optBoolean("auto") && entry.optString("file") != wantedFile
 
-    // Component updates stop managing DXVK once the bridge needs its own, but leave their last nightly in place.
     internal fun updaterChoiceStale(entry: JSONObject?, wantedFile: String, updaterFiles: Set<String>): Boolean =
         entry != null && !entry.optBoolean("auto") && entry.optString("file").let { it != wantedFile && it in updaterFiles }
 
@@ -1418,7 +1417,6 @@ object ComponentsManager {
                 lines.add(missing)
                 continue
             }
-            // A download can take long enough for the player to pick a build in the meantime.
             val targets = if (overridesUpdater) loadState(context).let { state -> found.filter { wanted(state, it) } } else found
             if (targets.isEmpty()) continue
             if (label != null) lines.add(label)
