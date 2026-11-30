@@ -298,4 +298,6 @@ bool FrameGen::destroy() {
     return true;
 }
 
+}
+
 #include "record_impl.inc"
