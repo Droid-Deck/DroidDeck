@@ -1297,6 +1297,7 @@ object ComponentsManager {
         val covers: (Proton) -> Boolean,
         val replaces: String? = null,
         val label: String? = null,
+        val overridesUpdater: Boolean = false,
     )
 
     internal fun autoDxvkUndoWanted(bridgeSession: Boolean, keepProtonDxvk: Boolean, vulkan: AppVulkan?, bridgeRule: ForcedPackage?): Boolean =
@@ -1315,6 +1316,10 @@ object ComponentsManager {
     internal fun autoChoiceStale(entry: JSONObject?, wantedFile: String?): Boolean =
         entry != null && entry.optBoolean("auto") && entry.optString("file") != wantedFile
 
+    // Component updates stop managing DXVK once the bridge needs its own, but leave their last nightly in place.
+    internal fun updaterChoiceStale(entry: JSONObject?, wantedFile: String, updaterFiles: Set<String>): Boolean =
+        entry != null && !entry.optBoolean("auto") && entry.optString("file").let { it != wantedFile && it in updaterFiles }
+
     internal fun catalogMatch(items: List<CatalogItem>, file: String, release: String): CatalogItem? =
         items.firstOrNull { it.file == file && it.release == release }
 
@@ -1332,6 +1337,7 @@ object ComponentsManager {
         keepProtonDxvk = SessionPrefs.bridgeProtonDxvk(context),
         autoPossible = !com.droiddeck.launcher.core.DeviceSupport.adreno(),
         dxvkAuto = pinnedAutoDxvk(context) != null,
+        updaterApplied = ComponentUpdater.appliedChoices(context),
     ) }
 
     fun settleAutoDxvk(context: Context) {
@@ -1373,6 +1379,7 @@ object ComponentsManager {
         autoPossible: Boolean = true,
         dxvkAuto: Boolean = false,
         follows: (Proton) -> Boolean = ComponentUpdates::follows,
+        updaterApplied: Map<String, Set<String>> = emptyMap(),
     ): String? {
         val chooseDxvk = bridgeSession && !keepProtonDxvk
         val bridgeRule = if (chooseDxvk) bridgeDxvk(vulkan) else null
@@ -1380,7 +1387,7 @@ object ComponentsManager {
         val pinned = if (dxvkAuto) family.mapNotNull { base -> base.autoRule()?.let { base to it } } else emptyList()
         val rules = family.map { base -> ForcedRule(base, false, if (pinned.any { it.first == base }) { p -> !follows(p) } else { _ -> true }) } +
             pinned.map { (base, rule) -> ForcedRule(rule, true, follows, replaces = base.file) } +
-            listOfNotNull(bridgeRule?.let { ForcedRule(it, true, { true }, label = "${vulkan?.label}: DXVK ${it.file}") })
+            listOfNotNull(bridgeRule?.let { ForcedRule(it, true, { true }, label = "${vulkan?.label}: DXVK ${it.file}", overridesUpdater = true) })
         if (rules.isEmpty() && !autoPossible) return null
         val installed = protons(context)
         val lines = mutableListOf<String>()
@@ -1394,13 +1401,14 @@ object ComponentsManager {
                 if (autoChoiceStale(entry, null)) lines.add(each(p) { undoAuto(p.id, "dxvk") })
             }
         }
-        for ((rule, auto, covers, replaces, label) in rules) {
+        for ((rule, auto, covers, replaces, label, overridesUpdater) in rules) {
             val state = loadState(context)
             val targets = installed.filter { p ->
                 val active = state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(rule.comp)
                 val current = active?.optString("protonVersion") == p.version
                 covers(p) && (forcedPackageWanted(active?.optString("file"), current) ||
-                    (auto && autoChoiceStale(active, rule.file)) || (replaces != null && current && active?.optString("file") == replaces))
+                    (auto && autoChoiceStale(active, rule.file)) || (replaces != null && current && active?.optString("file") == replaces) ||
+                    (overridesUpdater && current && updaterChoiceStale(active, rule.file, updaterApplied[p.id].orEmpty())))
             }
             if (targets.isEmpty()) continue
             val missing = missingPackage(context, rule, lookup, fetch)

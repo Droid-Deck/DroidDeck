@@ -270,6 +270,18 @@ object ComponentUpdater {
         save(context, state)
     }
 
+    fun appliedChoices(context: Context): Map<String, Set<String>> = applied(load(context))
+
+    internal fun applied(state: JSONObject): Map<String, Set<String>> {
+        val lines = state.optJSONObject("lines") ?: return emptyMap()
+        val byProton = HashMap<String, MutableSet<String>>()
+        for (key in lines.keys()) {
+            val applied = lines.optJSONObject(key)?.optJSONObject("applied") ?: continue
+            for (id in applied.keys()) applied.optString(id).takeIf { it.isNotEmpty() }?.let { byProton.getOrPut(id) { HashSet() } += it }
+        }
+        return byProton
+    }
+
     internal fun placed(state: JSONObject): Set<String> {
         val remembered = state.strings(HAND_BACK_FILES)
         val lines = state.optJSONObject("lines") ?: return remembered - state.strings(IMPORTED)
