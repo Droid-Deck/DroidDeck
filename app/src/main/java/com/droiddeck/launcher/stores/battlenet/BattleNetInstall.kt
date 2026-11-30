@@ -223,7 +223,7 @@ object BattleNetInstall {
                     continue
                 }
                 if (found.isEmpty()) {
-                    if (pending.createdFolder && pending.folder.exists() && !deleteFolder(pending.folder)) {
+                    if (pending.createdFolder && pending.folder.exists() && (BattleNet.folderHasRegistrations(app, pending.folder) != false || !deleteFolder(pending.folder))) {
                         retry(context, pending, "the folder could not be deleted")
                         continue
                     }
@@ -241,7 +241,7 @@ object BattleNetInstall {
                     retry(context, pending, "the registration in ${pending.folder.path} is still there")
                     continue
                 }
-                if (pending.createdFolder && pending.folder.exists() && !deleteFolder(pending.folder)) {
+                if (pending.createdFolder && pending.folder.exists() && (BattleNet.folderHasRegistrations(app, pending.folder) != false || !deleteFolder(pending.folder))) {
                     retry(context, pending, "the folder could not be deleted")
                     continue
                 }
@@ -544,7 +544,7 @@ internal class BattleNetInstaller(
                     if (created == null) {
                         pending(createdFolder, "the registrations could not be read")
                     } else if (created.isEmpty()) {
-                        if (createdFolder && !BattleNetInstall.deleteFolder(folder)) {
+                        if (createdFolder && (BattleNet.folderHasRegistrations(app, folder) != false || !BattleNetInstall.deleteFolder(folder))) {
                             pending(createdFolder, "the folder could not be deleted")
                         } else {
                             BattleNetCleanup.mark(app, folder, item.id, createdFolder, BattleNetCleanup.WATCHING)
@@ -556,7 +556,7 @@ internal class BattleNetInstaller(
                         val left = registrationsGoneHere(cleanupVerifyMs)
                         if (left == null || left.isNotEmpty()) {
                             pending(createdFolder, "the registration in ${folder.path} is still there")
-                        } else if (createdFolder && !BattleNetInstall.deleteFolder(folder)) {
+                        } else if (createdFolder && (BattleNet.folderHasRegistrations(app, folder) != false || !BattleNetInstall.deleteFolder(folder))) {
                             pending(createdFolder, "the folder could not be deleted")
                         } else {
                             BattleNetCleanup.clear(app, folder)

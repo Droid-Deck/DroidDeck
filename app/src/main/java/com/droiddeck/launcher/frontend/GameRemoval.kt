@@ -43,7 +43,7 @@ object GameRemoval {
         val store = Store.byId(game.source)
         val id = game.storeId
         if (store != null && id != null) StoresState.installedGame(store, id, folder)?.let { return it }
-        val sidecar = StoreGameSidecar.read(folder)?.takeIf { it.isInstalled } ?: return null
+        val sidecar = StoreGameSidecar.read(folder)?.takeIf { it.isInstalled && it.store == store && it.id == id } ?: return null
         return InstalledStoreGame(sidecar, folder)
     }
 

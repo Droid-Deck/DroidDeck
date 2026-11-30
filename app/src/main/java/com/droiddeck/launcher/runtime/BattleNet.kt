@@ -260,14 +260,16 @@ object BattleNet {
         val pfx = File(prefix(context), "pfx")
         val agentFile = File(pfx, "drive_c/ProgramData/Battle.net/Agent/product.db")
         val registryFile = File(pfx, "system.reg")
-        val agent = if (agentFile.exists()) {
-            val bytes = agentFile.readBytes()
-            if (productDbRegistrations(bytes) == null) return null
-            productDbInstalls(bytes).orEmpty()
-        } else null
+        val bytes = if (agentFile.exists()) agentFile.readBytes() else null
+        val registrations = if (bytes != null) productDbRegistrations(bytes) ?: return null else emptyList()
+        val agent = bytes?.let(::productDbInstalls).orEmpty()
         val registry = if (registryFile.exists()) registryFile.useLines { uninstallEntries(it) } else emptyList()
-        val candidates = if (agent == null) registry.map { AgentInstall(it.first, it.second, "") }
-        else agent
+        // Agent rows take precedence for a UID, including unfinished installs.
+        // Registry-only titles remain valid when Agent has no corresponding row.
+        val registeredUids = registrations.map { it.uid.lowercase() }.toSet()
+        val candidates = agent + registry.filter { (uid, _) ->
+            uid.lowercase() !in registeredUids
+        }.map { AgentInstall(it.first, it.second, "") }
         return candidates.firstNotNullOfOrNull { row ->
             val found = title(row.uid) ?: titleForProduct(row.product) ?: return@firstNotNullOfOrNull null
             if (!sameTitle(found.uid, id)) return@firstNotNullOfOrNull null
