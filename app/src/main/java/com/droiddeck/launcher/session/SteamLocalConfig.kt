@@ -13,10 +13,16 @@ object SteamLocalConfig {
     }
 
     internal fun appStats(text: String, appId: Int): AppStats? {
-        val apps = blocks(text, "apps").firstNotNullOfOrNull { blocks(it, appId.toString(), topLevel = true).firstOrNull() } ?: return null
-        val minutes = PLAYTIME.find(apps)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
-        val last = LAST_PLAYED.find(apps)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
-        return AppStats(minutes, last)
+        var from = 0
+        while (true) {
+            val apps = blockSpan(text, "apps", from = from) ?: return null
+            val content = text.substring(apps.start, apps.end)
+            val app = blockSpan(content, appId.toString(), topLevel = true)?.let { content.substring(it.start, it.end) }
+            if (app != null) return AppStats(
+                PLAYTIME.find(app)?.groupValues?.get(1)?.toLongOrNull() ?: 0L,
+                LAST_PLAYED.find(app)?.groupValues?.get(1)?.toLongOrNull() ?: 0L)
+            from = apps.end
+        }
     }
 
     /** Writes minutes into the signed-appid block under "apps", creating the block when missing.
@@ -36,7 +42,7 @@ object SteamLocalConfig {
         return text.substring(0, apps.start) + updated + text.substring(apps.end)
     }
 
-    /** Updates Steam's copy, keeping a .bak next to it, writing through a renamed temp file. */
+    /** Updates Steam's copy, writing through a renamed temp file like the other localconfig writers. */
     fun setPlaytime(steamRoot: File, appId: Int, minutes: Long): Boolean {
         val config = AddedGames.accountConfig(steamRoot) ?: return false
         val file = File(config, "localconfig.vdf")
@@ -44,10 +50,9 @@ object SteamLocalConfig {
         val next = setPlaytime(text, appId, minutes) ?: return false
         if (next == text) return false
         return runCatching {
-            runCatching { file.copyTo(File(config, "localconfig.vdf.bak"), overwrite = true) }
-            val tmp = File(config, "localconfig.vdf.tmp")
-            tmp.writeText(next)
-            if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
+            val staged = File(config, "localconfig.vdf.staged")
+            staged.writeText(next)
+            if (!staged.renameTo(file)) { file.delete(); staged.renameTo(file) }
             true
         }.getOrDefault(false)
     }
@@ -110,16 +115,6 @@ object SteamLocalConfig {
             i++
         }
         return null
-    }
-
-    private fun blocks(text: String, key: String, topLevel: Boolean = false): List<String> {
-        val out = mutableListOf<String>()
-        var from = 0
-        while (true) {
-            val span = blockSpan(text, key, topLevel, from) ?: return out
-            out += text.substring(span.start, span.end)
-            from = span.end
-        }
     }
 
     private fun matching(text: String, open: Int): Int {

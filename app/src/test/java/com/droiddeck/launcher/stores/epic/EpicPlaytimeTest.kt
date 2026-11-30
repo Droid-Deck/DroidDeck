@@ -73,16 +73,16 @@ class EpicPlaytimeTest {
     @Test
     fun sessionEndUploadsMinutesSinceTheLastSync() {
         // plain session: 60 minutes played, nothing on the server grew
-        assertEquals(EpicPlaytime.EndPlan(null, 100L, 60L), EpicPlaytime.endPlan(baseKnown = true, base = 100L, current = 160L, epic = 100L))
+        assertEquals(EpicPlaytime.EndPlan(null, 60L), EpicPlaytime.endPlan(base = 100L, current = 160L, epic = 100L))
         // failed upload earlier: 60 + 30 go out together
-        assertEquals(EpicPlaytime.EndPlan(null, 100L, 90L), EpicPlaytime.endPlan(baseKnown = true, base = 100L, current = 190L, epic = 100L))
+        assertEquals(EpicPlaytime.EndPlan(null, 90L), EpicPlaytime.endPlan(base = 100L, current = 190L, epic = 100L))
     }
 
     @Test
     fun sessionEndAdoptsServerGrowthAndUploadsTheResidual() {
         // the PC added 20 while this device played 30: write 150, upload the 30 played here
-        assertEquals(EpicPlaytime.EndPlan(150L, 120L, 30L), EpicPlaytime.endPlan(baseKnown = true, base = 100L, current = 130L, epic = 120L))
+        assertEquals(EpicPlaytime.EndPlan(150L, 30L), EpicPlaytime.endPlan(base = 100L, current = 130L, epic = 120L))
         // nothing happened at all
-        assertEquals(EpicPlaytime.EndPlan(null, 1721L, 0L), EpicPlaytime.endPlan(baseKnown = true, base = 1721L, current = 1721L, epic = 1721L))
+        assertEquals(EpicPlaytime.EndPlan(null, 0L), EpicPlaytime.endPlan(base = 1721L, current = 1721L, epic = 1721L))
     }
 }
