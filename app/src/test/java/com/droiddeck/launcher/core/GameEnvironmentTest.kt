@@ -20,6 +20,24 @@ class GameEnvironmentTest {
         assertEquals("1", GameEnvironment.effective(config, "", "43", forceSsbs = true)[GameEnvironment.FORCE_SSBS])
     }
 
+    @Test fun knownGameFixesBeatSharedSettingsButNotTheGamesOwn() {
+        val shared = GameEnvironment.Config(shared = mapOf("FEX_X87REDUCEDPRECISION" to "1"))
+        assertEquals("0", GameEnvironment.effective(shared, "PERFORMANCE_TSO", "12100")["FEX_X87REDUCEDPRECISION"])
+        assertEquals("1", GameEnvironment.effective(shared, "PERFORMANCE_TSO", "12110")["FEX_X87REDUCEDPRECISION"])
+        val own = shared.withEntries("12100", mapOf("FEX_X87REDUCEDPRECISION" to "1"))
+        assertEquals("1", GameEnvironment.effective(own, "PERFORMANCE_TSO", "12100")["FEX_X87REDUCEDPRECISION"])
+        assertEquals("1", GameEnvironment.withKnownGames(own).games["12100"]?.get("FEX_X87REDUCEDPRECISION"))
+        assertEquals("0", GameEnvironment.withKnownGames(shared).games["12100"]?.get("FEX_X87REDUCEDPRECISION"))
+    }
+
+    @Test fun aGamePresetKeepsTheGamesKnownFix() {
+        val picked = GameEnvironment.withGameFexPreset(GameEnvironment.Config(), "12100", "PERFORMANCE")
+        assertEquals("0", GameEnvironment.effective(picked, "PERFORMANCE_TSO", "12100")["FEX_X87REDUCEDPRECISION"])
+        assertEquals("PERFORMANCE", GameEnvironment.gameFexPreset(picked, "12100"))
+        val other = GameEnvironment.withGameFexPreset(GameEnvironment.Config(), "12110", "PERFORMANCE")
+        assertEquals("1", GameEnvironment.effective(other, "PERFORMANCE_TSO", "12110")["FEX_X87REDUCEDPRECISION"])
+    }
+
     @Test fun gameOverridesSharedAndPresetWithoutLeakingToOtherGames() {
         val config = GameEnvironment.Config(
             shared = mapOf("FEX_MULTIBLOCK" to "0", "VKD3D_FEATURE_LEVEL" to "12_2"),
@@ -134,12 +152,12 @@ class GameEnvironmentTest {
             assertEquals("1", chosen.games["42"]!!["FEX_TSOENABLED"])
         }
         val ntsync = GameEnvironment.withGameSync(base, "42", "ntsync").games["42"]!!
-        assertEquals(listOf("1", "0", "1"), listOf(ntsync["BL_SYNC"], ntsync["BL_FSYNC_FIRST"], ntsync["BL_SYNC_FALLBACK"]))
+        assertEquals(listOf("1", "0", "1"), listOf(ntsync["DD_SYNC"], ntsync["DD_FSYNC_FIRST"], ntsync["DD_SYNC_FALLBACK"]))
         assertFalse(ntsync.containsKey("PROTON_NO_ESYNC"))
         val fsync = GameEnvironment.withGameSync(base, "42", "fsync").games["42"]!!
-        assertEquals(listOf("0", "1", "1", "1"), listOf(fsync["BL_SYNC"], fsync["BL_FSYNC_FIRST"], fsync["BL_SYNC_FALLBACK"], fsync["PROTON_NO_ESYNC"]))
+        assertEquals(listOf("0", "1", "1", "1"), listOf(fsync["DD_SYNC"], fsync["DD_FSYNC_FIRST"], fsync["DD_SYNC_FALLBACK"], fsync["PROTON_NO_ESYNC"]))
         val wineserver = GameEnvironment.withGameSync(base, "42", "wineserver").games["42"]!!
-        assertEquals(listOf("0", "0", "0"), listOf(wineserver["BL_SYNC"], wineserver["BL_FSYNC_FIRST"], wineserver["BL_SYNC_FALLBACK"]))
+        assertEquals(listOf("0", "0", "0"), listOf(wineserver["DD_SYNC"], wineserver["DD_FSYNC_FIRST"], wineserver["DD_SYNC_FALLBACK"]))
         val inherited = GameEnvironment.withGameSync(base, "42", null)
         assertNull(GameEnvironment.gameSync(inherited, "42"))
         assertEquals(mapOf("FEX_TSOENABLED" to "1"), inherited.games["42"])
