@@ -115,9 +115,17 @@ class SteamLocalConfigTest {
     }
 
     @Test
-    fun rejectsNonPositiveMinutesAndMissingApps() {
-        assertNull(SteamLocalConfig.setPlaytime(shortcutFixture(true, true), signed.toInt(), 0L))
+    fun zeroesAnExistingPlaytimeBlock() {
+        val next = SteamLocalConfig.setPlaytime(shortcutFixture(true, true), signed.toInt(), 0L)!!
+        assertTrue(next.contains("\"Playtime\"\t\t\"0\""))
+        assertEquals(0L, SteamLocalConfig.appStats(next, signed.toInt())?.playtimeMinutes)
+        assertTrue(next.contains("\"Playtime2wks\"\t\t\"120\""))
+    }
+
+    @Test
+    fun rejectsNegativeMinutesAndMissingApps() {
         assertNull(SteamLocalConfig.setPlaytime(shortcutFixture(true, true), signed.toInt(), -5L))
+        assertNull(SteamLocalConfig.setPlaytime(shortcutFixture(false, false), signed.toInt(), 0L))
         assertNull(SteamLocalConfig.setPlaytime("nothing here", signed.toInt(), 10L))
     }
 

@@ -2265,6 +2265,7 @@ class SessionService : Service() {
                 com.droiddeck.launcher.agent.AgentGuest.stop()
                 com.droiddeck.launcher.stores.StoreLaunchRequests.stop()
                 Thread({ com.droiddeck.launcher.stores.CloudSaves.uploadAllDirty(applicationContext, "session-end", running = false) }, "cloud-session-end").start()
+                Thread({ com.droiddeck.launcher.stores.epic.EpicPlaytime.syncAfterSession(applicationContext) }, "epic-playtime-end").start()
                 runCatching { com.droiddeck.launcher.agent.AgentEnv.endSession(this) }
                     .onFailure { Log.w(TAG, "clearing the agent's session environment", it) }
                 releaseLocks()

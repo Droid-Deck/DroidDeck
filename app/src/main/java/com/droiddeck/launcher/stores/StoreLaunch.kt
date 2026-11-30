@@ -169,7 +169,7 @@ object StoreLaunch {
             val code = epicCode(app, id)
             // The Steam session is not up yet, so this is a safe window to update localconfig.vdf;
             // only in the EOS path, where Epic is reachable anyway and the launch already waits on a request.
-            if (code.written) com.droiddeck.launcher.stores.epic.EpicPlaytime.pull(app)
+            if (code.written) com.droiddeck.launcher.stores.epic.EpicPlaytime.pull(app, id)
             StoresState.post(onReady)
         }, "stores-launch-prep").start()
     }

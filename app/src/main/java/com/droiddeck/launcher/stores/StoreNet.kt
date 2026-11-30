@@ -59,6 +59,31 @@ internal object StoreNet {
         }
     }
 
+    fun putJson(url: String, body: String, bearer: String? = null, userAgent: String = BROWSER_UA, timeoutMs: Int = 25_000, headers: Map<String, String> = emptyMap()): String? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = timeoutMs
+                readTimeout = timeoutMs
+                requestMethod = "PUT"
+                doOutput = true
+                setRequestProperty("User-Agent", userAgent)
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Accept", "application/json")
+                if (bearer != null) setRequestProperty("Authorization", "Bearer $bearer")
+                headers.forEach { (k, v) -> setRequestProperty(k, v) }
+            }
+            OutputStreamWriter(conn.outputStream, "UTF-8").use { it.write(body) }
+            val code = conn.responseCode
+            if (code !in 200..299) { Log.w(TAG, "PUT $code ${StoreLog.redactUrl(url)}"); null } else readAll(conn)
+        } catch (e: Exception) {
+            Log.w(TAG, "PUT failed ${StoreLog.redactUrl(url)}: ${e.javaClass.simpleName}")
+            null
+        } finally {
+            runCatching { conn?.disconnect() }
+        }
+    }
+
     fun sgdbPoster(title: String): String = try {
         val enc = java.net.URLEncoder.encode(title, "UTF-8")
         val search = get("https://www.steamgriddb.com/api/v2/search/autocomplete/$enc", bearer = SGDB_KEY)

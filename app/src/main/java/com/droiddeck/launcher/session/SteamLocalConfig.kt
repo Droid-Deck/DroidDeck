@@ -19,15 +19,21 @@ object SteamLocalConfig {
         return AppStats(minutes, last)
     }
 
-    /** Writes minutes into the signed-appid block under "apps", creating the block when missing. Returns null when the layout is not editable. */
+    /** Writes minutes into the signed-appid block under "apps", creating the block when missing.
+     *  Zero only updates an existing block (Steam never starts from a written zero); returns null otherwise. */
     internal fun setPlaytime(text: String, appId: Int, minutes: Long): String? {
-        if (minutes <= 0) return null
+        if (minutes < 0) return null
         val apps = blockSpan(text, "apps") ?: return null
         val child = childIndent(text, apps.start - 1) ?: return null
         val content = text.substring(apps.start, apps.end)
         val app = blockSpan(content, appId.toString(), topLevel = true)
-        val updated = if (app == null) withAppBlock(content, appId.toString(), minutes, child) else withPlaytime(content, app, minutes)
-        return updated?.let { text.substring(0, apps.start) + it + text.substring(apps.end) }
+        if (app == null) {
+            if (minutes == 0L) return null
+            return withAppBlock(content, appId.toString(), minutes, child)
+                ?.let { text.substring(0, apps.start) + it + text.substring(apps.end) }
+        }
+        val updated = withPlaytime(content, app, minutes) ?: return null
+        return text.substring(0, apps.start) + updated + text.substring(apps.end)
     }
 
     /** Updates Steam's copy, keeping a .bak next to it, writing through a renamed temp file. */
