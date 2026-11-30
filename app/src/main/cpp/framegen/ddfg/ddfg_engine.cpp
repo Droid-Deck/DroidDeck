@@ -27,12 +27,30 @@ VkImageMemoryBarrier bar(VkImage img, VkImageLayout from, VkImageLayout to,
 }
 
 Engine::Engine() = default;
-Engine::~Engine() {
-    if (fg_.destroy()) {
-        destroyRing(true);
-    } else {
+Engine::~Engine() { (void)destroy(); }
+
+bool Engine::destroy() {
+    if (!fg_.destroy()) {
         DDFG_LOGE("native: retaining the input ring because GPU completion is unknown");
+        return false;
     }
+    if (!destroyRing(true)) {
+        DDFG_LOGE("native: could not release the input ring during teardown");
+        return false;
+    }
+    dev_ = VK_NULL_HANDLE;
+    unavailable_ = true;
+    return true;
+}
+
+void Engine::abandon() {
+    fg_.abandon();
+    ring_[0] = Slot{};
+    ring_[1] = Slot{};
+    dev_ = VK_NULL_HANDLE;
+    queue_ = VK_NULL_HANDLE;
+    phys_ = VK_NULL_HANDLE;
+    unavailable_ = true;
 }
 
 bool Engine::init(const VkTable& table, VkPhysicalDevice phys, VkDevice dev,
