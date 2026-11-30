@@ -36,13 +36,11 @@ enum gap {
     GAP_DEPTH_OP = 1u << 10,
 };
 
-/* What a graphics pipeline fixes of the depth test (pipeline.c), kept for every pipeline whose
- * fragment shader state is known, its own or a library's. */
 enum static_depth {
     STATIC_DEPTH_KNOWN = 1,
-    STATIC_DEPTH_TEST = 2,    /* depthTestEnable is static, */
-    STATIC_DEPTH_TEST_ON = 4, /* and on */
-    STATIC_DEPTH_OP = 8,      /* depthCompareOp is static */
+    STATIC_DEPTH_TEST = 2,
+    STATIC_DEPTH_TEST_ON = 4,
+    STATIC_DEPTH_OP = 8,
 };
 
 #define GAPS_SHADER (GAP_CLIP_DISTANCE | GAP_CULL_DISTANCE)
@@ -182,7 +180,7 @@ struct device {
     struct staging_block *free_staging;
     struct handle_map templates;       /* VkDescriptorUpdateTemplate -> struct template_info (draw.c) */
     struct handle_map depth_states;    /* VkCommandBuffer -> packed depth test state (draw.c) */
-    struct handle_map depth_pipelines; /* VkPipeline -> what it fixes of the depth test, enum static_depth */
+    struct handle_map depth_pipelines;
     /* nullDescriptor stand-ins (draw.c): 0 not made yet, 1 ready, -1 failed. */
     int null_ready;
     VkBuffer null_buffer;

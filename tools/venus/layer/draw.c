@@ -10,8 +10,6 @@
  *   buffer: its format is not known here, but Zink leaves them unbound and never reads them.
  * - depthCompareOp with the depth test off (GAP_DEPTH_OP): the driver is given ALWAYS while a
  *   command buffer has the test off, and the application's op again once it turns the test on.
- *   While a pipeline with a static test enable is bound, that value counts instead, and a
- *   pipeline with a static op is given no dynamic one.
  */
 #include <stdlib.h>
 #include <string.h>
@@ -457,13 +455,6 @@ VKAPI_ATTR void VKAPI_CALL CmdBindVertexBuffers2(VkCommandBuffer cmd, uint32_t f
 
 /* --- depthCompareOp while the depth test is off --- */
 
-/*
- * Per command buffer, packed into the map's value pointer so it is never NULL: bit 0 always set,
- * bit 1 the application set the test enable, bit 2 to on, bit 3 the application set an op, bits
- * 4-6 that op, bit 7 the driver holds a dynamic op, bits 8-10 that op, bits 11-13 the bound
- * pipeline has a static op, a static test enable, and that test on. The application's values stay
- * while such a pipeline is bound: one that leaves the depth state out does not change them.
- */
 enum {
     DEPTH_VALID = 1,
     DEPTH_KNOWN = 2,
@@ -489,7 +480,6 @@ static VkCompareOp depth_op(uintptr_t state, unsigned shift)
     return (VkCompareOp)((state >> shift) & DEPTH_OP_MASK);
 }
 
-/* Whether draws see the depth test off: the bound pipeline's static value, else the application's. */
 static bool depth_off(uintptr_t state)
 {
     if (state & DEPTH_STATIC_TEST)
@@ -509,12 +499,6 @@ void depth_state_forget(struct device *dev, VkCommandBuffer cmd)
     pthread_mutex_unlock(&dev->lock);
 }
 
-/*
- * Binding a pipeline sets what it fixes: its test enable, and its op in place of the driver's
- * dynamic one. A dynamic op stays, so the driver gets ALWAYS or the application's op again when
- * the bind changed which of the two it needs. Nothing is sent for a pipeline whose depth state is
- * unknown.
- */
 VKAPI_ATTR void VKAPI_CALL CmdBindPipeline(VkCommandBuffer cmd, VkPipelineBindPoint point, VkPipeline pipeline)
 {
     struct device *dev = device_from_handle(cmd);
@@ -548,8 +532,6 @@ VKAPI_ATTR void VKAPI_CALL CmdSetDepthTestEnable(VkCommandBuffer cmd, VkBool32 e
     pthread_mutex_lock(&dev->lock);
     uintptr_t state = depth_state(dev, cmd);
     uintptr_t next = (state & ~(uintptr_t)DEPTH_ON) | DEPTH_KNOWN | (enable ? DEPTH_ON : 0);
-    /* No dynamic op while the bound pipeline has a static one (VUID-vkCmdDraw-None-08608), nor
-     * while its static test enable counts instead of this one. */
     bool send = !(state & (DEPTH_STATIC_OP | DEPTH_STATIC_TEST)) && (!enable || (state & DEPTH_OP));
     VkCompareOp op = enable ? depth_op(state, DEPTH_OP_SHIFT) : VK_COMPARE_OP_ALWAYS;
     if (send)

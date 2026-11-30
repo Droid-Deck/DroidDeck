@@ -590,7 +590,6 @@ static VkPipeline create_depth_pipeline(VkDevice device, const void *next,
     return pipeline;
 }
 
-/* Pipelines that make only one of the two depth states dynamic, built directly or from libraries. */
 static void test_depth_static_pipeline_state(void)
 {
     VkDevice device;
@@ -619,7 +618,6 @@ static void test_depth_static_pipeline_state(void)
     VkPipeline dynamic = create_depth_pipeline(device, NULL, &depth, both, 2);
     VkPipeline no_depth = create_depth_pipeline(device, NULL, NULL, NULL, 0);
 
-    /* A linked pipeline takes the depth state of the library with the fragment shader state. */
     VkGraphicsPipelineLibraryCreateInfoEXT vertex_subset = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT,
                                                             NULL, VK_GRAPHICS_PIPELINE_LIBRARY_VERTEX_INPUT_INTERFACE_BIT_EXT};
     VkGraphicsPipelineLibraryCreateInfoEXT fragment_subset = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT,
@@ -643,7 +641,6 @@ static void test_depth_static_pipeline_state(void)
     VkCommandBufferBeginInfo begin_info = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     const VkPipelineBindPoint graphics = VK_PIPELINE_BIND_POINT_GRAPHICS;
 
-    /* A pipeline with a static op is given no dynamic one, neither ALWAYS nor the application's op. */
     assert(begin(cmd, &begin_info) == VK_SUCCESS);
     set_op(cmd, VK_COMPARE_OP_GREATER);
     bind(cmd, graphics, static_op);
@@ -655,23 +652,19 @@ static void test_depth_static_pipeline_state(void)
     bind(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, (VkPipeline)(uintptr_t)0x9000);
     set_test(cmd, VK_FALSE);
     assert(driver_depth_op_calls == 0);
-    /* Back on a dynamic op the driver gets ALWAYS, since the test is still off. */
     bind(cmd, graphics, dynamic);
     assert(driver_depth_op_calls == 1 && driver_depth_op == VK_COMPARE_OP_ALWAYS);
     set_op(cmd, VK_COMPARE_OP_LESS);
     assert(driver_depth_op_calls == 2 && driver_depth_op == VK_COMPARE_OP_ALWAYS);
-    /* Both states dynamic, as Zink has them: binding adds nothing. */
     bind(cmd, graphics, dynamic);
     assert(driver_depth_op_calls == 2);
 
-    /* A static test enable counts: the test off and then a pipeline that has it on. */
     assert(begin(cmd, &begin_info) == VK_SUCCESS);
     bind(cmd, graphics, dynamic);
     set_test(cmd, VK_FALSE);
     bind(cmd, graphics, static_on);
     set_op(cmd, VK_COMPARE_OP_LESS);
     assert(driver_depth_op == VK_COMPARE_OP_LESS);
-    /* An op set while the test was off reaches the driver once a pipeline has it on, and the other way round. */
     bind(cmd, graphics, dynamic);
     set_test(cmd, VK_FALSE);
     set_op(cmd, VK_COMPARE_OP_GREATER);
@@ -683,9 +676,6 @@ static void test_depth_static_pipeline_state(void)
     set_op(cmd, VK_COMPARE_OP_LESS);
     assert(driver_depth_op == VK_COMPARE_OP_ALWAYS);
 
-    /* After a pipeline that fixes both states with the test off: a linked pipeline that fixes them
-     * as well gets no op, nor does one whose depth state is unknown. One with both dynamic gets
-     * ALWAYS like any other. */
     assert(begin(cmd, &begin_info) == VK_SUCCESS);
     bind(cmd, graphics, dynamic);
     set_test(cmd, VK_FALSE);
@@ -699,8 +689,6 @@ static void test_depth_static_pipeline_state(void)
     bind(cmd, graphics, linked_dynamic);
     assert(driver_depth_op_calls == 1 && driver_depth_op == VK_COMPARE_OP_ALWAYS);
 
-    /* A pipeline without depth-stencil state leaves the application's values alone: the op set
-     * before it reaches the driver again once a pipeline has the test on. */
     assert(begin(cmd, &begin_info) == VK_SUCCESS);
     bind(cmd, graphics, dynamic);
     set_test(cmd, VK_TRUE);
@@ -710,12 +698,9 @@ static void test_depth_static_pipeline_state(void)
     assert(driver_depth_op == VK_COMPARE_OP_ALWAYS);
     bind(cmd, graphics, static_on);
     assert(driver_depth_op == VK_COMPARE_OP_LESS);
-    /* Nor does it fix the op: turning the test off while it is bound gives the driver ALWAYS. */
     bind(cmd, graphics, no_depth);
     set_test(cmd, VK_FALSE);
     assert(driver_depth_op == VK_COMPARE_OP_ALWAYS);
-    /* So does a pipeline whose depth-stencil state is ignored, for example one without a depth
-     * attachment. The layer cannot tell, so the application's values stay under every pipeline. */
     assert(begin(cmd, &begin_info) == VK_SUCCESS);
     bind(cmd, graphics, dynamic);
     set_test(cmd, VK_TRUE);

@@ -436,8 +436,6 @@ static void undo_rewrite(struct device *dev, struct pipeline_rewrite *rw)
     free(rw->attachments);
 }
 
-/* What a pipeline's own fragment shader state fixes of the depth test. Without depth-stencil
- * state it fixes nothing, and binding it leaves the command buffer's state alone. */
 static uintptr_t static_depth_of(const VkGraphicsPipelineCreateInfo *info)
 {
     uintptr_t fixed = STATIC_DEPTH_KNOWN;
@@ -457,10 +455,6 @@ static uintptr_t static_depth_of(const VkGraphicsPipelineCreateInfo *info)
     return fixed;
 }
 
-/*
- * The depth test is fragment shader state. A pipeline that has it itself is read directly; one
- * that links it from a library takes what was kept for that library. 0 when it is not known.
- */
 static uintptr_t resolve_static_depth(struct device *dev, const VkGraphicsPipelineCreateInfo *info)
 {
     const VkGraphicsPipelineLibraryCreateInfoEXT *subsets = NULL;
@@ -472,8 +466,6 @@ static uintptr_t resolve_static_depth(struct device *dev, const VkGraphicsPipeli
             libraries = (const VkPipelineLibraryCreateInfoKHR *)s;
     }
     uint32_t library_count = libraries ? libraries->libraryCount : 0;
-    /* Without the subset structure, a library or a linked pipeline has no state of its own and
-     * any other pipeline has all of it. */
     bool own = subsets ? (subsets->flags & VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT) != 0
                        : !(info->flags & VK_PIPELINE_CREATE_LIBRARY_BIT_KHR) && !library_count;
     if (own)
