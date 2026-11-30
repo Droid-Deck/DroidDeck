@@ -108,6 +108,10 @@ static bool buildSetLayout(const DeviceDispatch* dd, VkDevice dev,
 
 bool FrameGen::init(const DeviceDispatch* dd, const InstanceDispatch* id,
                     VkPhysicalDevice phys, VkDevice dev, uint32_t queueFamily, VkQueue queue) {
+    if (device_ || completionUnknown_ || deviceLost_) {
+        DDFG_LOGE("framegen: refusing to initialize an instance that still owns device resources");
+        return false;
+    }
     dd_ = dd; id_ = id; phys_ = phys; device_ = dev; queueFamily_ = queueFamily; queue_ = queue;
     id_->GetPhysicalDeviceMemoryProperties(phys_, &memProps_);
 
@@ -166,16 +170,19 @@ static VkExtent2D levelExtent(VkExtent2D e, int l) {
 }
 
 bool FrameGen::onResize(VkExtent2D extent, VkFormat  , bool force) {
-
-
-    if (!force && ready_ && extent.width == extent_.width && extent.height == extent_.height) return true;
-    if (ready_) {
-        const VkResult idleResult = dd_->DeviceWaitIdle(device_);
-        if (idleResult != VK_SUCCESS) {
-            DDFG_LOGE("framegen resize: DeviceWaitIdle failed (%d); keeping existing images", (int)idleResult);
-            return false;
-        }
+    if (completionUnknown_ || deviceLost_) return false;
+    if (!device_) {
+        DDFG_LOGE("framegen: cannot resize before device initialization");
+        return false;
     }
+    if (!force && ready_ && extent.width == extent_.width && extent.height == extent_.height) return true;
+    if (ready_ && !waitIdle("resize")) return false;
+    if (scratch_ && scratch_->ownerDevice != VK_NULL_HANDLE && !destroyScratchResources()) {
+        DDFG_LOGE("framegen resize: scratch cleanup failed; retaining the previous image set");
+        return false;
+    }
+
+    ready_ = false;
     ++imageGeneration_;
     for (auto& i : pyrA_) destroyImage(i); pyrA_.clear();
     for (auto& i : pyrB_) destroyImage(i); pyrB_.clear();
@@ -183,7 +190,17 @@ bool FrameGen::onResize(VkExtent2D extent, VkFormat  , bool force) {
     for (auto& i : flowLvl_) destroyImage(i); flowLvl_.clear();
     destroyImage(flowExpA_); destroyImage(flowExpB_);
     destroyImage(flowRegA_); destroyImage(flowRegB_);
-    extent_ = extent; ready_ = false;
+    extent_ = extent;
+
+    for (int i = 0; i < 6; ++i) gmRun_[i] = 0.0;
+    for (int s = 0; s < kGmSlots; ++s) {
+        gmSlotValid_[s] = false;
+        for (int i = 0; i < 6; ++i) gmLinAt_[s][i] = 0.0;
+    }
+    gmHaveEst_ = false;
+    gmEngaged_ = false;
+    gmStableCount_ = 0;
+    gmLastTransPx_ = 0.0f;
 
     const VkImageUsageFlags lumaUsage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
     const VkImageUsageFlags flowUsage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
@@ -234,21 +251,29 @@ void FrameGen::initializeImage(VkCommandBuffer cmd, VkImage img, VkImageLayout t
 }
 
 
-void FrameGen::destroy() {
-    if (!device_) return;
-    const VkResult idleResult = dd_->DeviceWaitIdle(device_);
-    if (idleResult != VK_SUCCESS && idleResult != VK_ERROR_DEVICE_LOST) {
-        DDFG_LOGE("framegen destroy: DeviceWaitIdle failed (%d); preserving resources for safe retry", (int)idleResult);
-        return;
+bool FrameGen::destroy() {
+    if (!device_) return true;
+    if (completionUnknown_) return false;
+    if (!deviceLost_) {
+        const VkResult idleResult = dd_->DeviceWaitIdle(device_);
+        if (idleResult != VK_SUCCESS) {
+            ready_ = false;
+            if (idleResult == VK_ERROR_DEVICE_LOST) {
+                deviceLost_ = true;
+                DDFG_LOGE("framegen destroy: device lost; releasing owned resources without waiting");
+            } else {
+                completionUnknown_ = true;
+                DDFG_LOGE("framegen destroy: DeviceWaitIdle failed (%d); preserving resources because GPU completion is unknown",
+                          (int)idleResult);
+                return false;
+            }
+        }
     }
-    if (idleResult == VK_ERROR_DEVICE_LOST) {
-        // A lost device cannot become idle again. Still explicitly destroy its
-        // child objects; skip descriptor-pool reset and release scratch ownership.
-        DDFG_LOGE("framegen destroy: device lost; releasing owned resources without waiting");
-        destroyScratchResources(false);
-    } else {
-        destroyScratchResources();
-    }
+
+    ready_ = false;
+    if (descPool_) dd_->DestroyDescriptorPool(device_, descPool_, nullptr);
+    descPool_ = VK_NULL_HANDLE;
+    releaseScratch();
     for (auto& i : pyrA_) destroyImage(i); pyrA_.clear();
     for (auto& i : pyrB_) destroyImage(i); pyrB_.clear();
     for (auto& i : pyrAs_) destroyImage(i); pyrAs_.clear();
@@ -260,17 +285,17 @@ void FrameGen::destroy() {
     destroyPipe(pGmReduce_); destroyPipe(pGmPrewarp_);
     destroyPipe(pFlowReg_);
     for (int s = 0; s < kGmSlots; ++s) {
-        if (gmSsboMem_[s]) dd_->UnmapMemory(device_, gmSsboMem_[s]);
+        if (gmSsboPtr_[s] && gmSsboMem_[s]) dd_->UnmapMemory(device_, gmSsboMem_[s]);
         if (gmSsbo_[s]) dd_->DestroyBuffer(device_, gmSsbo_[s], nullptr);
         if (gmSsboMem_[s]) dd_->FreeMemory(device_, gmSsboMem_[s], nullptr);
         gmSsbo_[s] = VK_NULL_HANDLE; gmSsboMem_[s] = VK_NULL_HANDLE; gmSsboPtr_[s] = nullptr;
     }
     gmBuffersReady_ = false;
-    if (descPool_) dd_->DestroyDescriptorPool(device_, descPool_, nullptr);
     if (linear_) dd_->DestroySampler(device_, linear_, nullptr);
-    descPool_ = VK_NULL_HANDLE; linear_ = VK_NULL_HANDLE; device_ = VK_NULL_HANDLE; ready_ = false;
-}
-
+    linear_ = VK_NULL_HANDLE;
+    device_ = VK_NULL_HANDLE;
+    ready_ = false;
+    return true;
 }
 
 #include "record_impl.inc"
