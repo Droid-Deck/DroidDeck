@@ -44,11 +44,10 @@ class EpicPlaytimeTest {
     }
 
     @Test
-    fun firstSyncAdoptsTheServerTotalOnlyWhenAhead() {
-        // Steam has local-only minutes (120) while the server has more: raise to the server's total
+    fun firstSyncOverwritesToTheServerTotalIgnoringLocalHistory() {
         assertEquals(EpicPlaytime.SyncPlan(1721L, 1721L), EpicPlaytime.syncPlan(switched = false, baseKnown = false, base = 0L, current = 120L, epic = 1721L))
-        // Steam is ahead of a server that never saw this account play: local wins, remember the server level
-        assertEquals(EpicPlaytime.SyncPlan(null, 60L), EpicPlaytime.syncPlan(switched = false, baseKnown = false, base = 0L, current = 120L, epic = 60L))
+        // minutes the server never saw are dropped rather than smuggled in as an upload later
+        assertEquals(EpicPlaytime.SyncPlan(60L, 60L), EpicPlaytime.syncPlan(switched = false, baseKnown = false, base = 0L, current = 120L, epic = 60L))
     }
 
     @Test

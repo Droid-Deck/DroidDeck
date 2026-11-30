@@ -75,7 +75,9 @@ internal object StoreNet {
             }
             OutputStreamWriter(conn.outputStream, "UTF-8").use { it.write(body) }
             val code = conn.responseCode
-            if (code !in 200..299) { Log.w(TAG, "PUT $code ${StoreLog.redactUrl(url)}"); null } else readAll(conn)
+            if (code !in 200..299) { Log.w(TAG, "PUT $code ${StoreLog.redactUrl(url)}"); null }
+            else if (code == 204 || code == 205) "" // no body; reading the empty stream fails on some implementations
+            else readAll(conn)
         } catch (e: Exception) {
             Log.w(TAG, "PUT failed ${StoreLog.redactUrl(url)}: ${e.javaClass.simpleName}")
             null

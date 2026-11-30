@@ -36,6 +36,7 @@ object EpicPlaytime {
     private const val PUT_TIMEOUT_MS = 10_000
 
     /** Called on a background thread before the Steam session starts; [appName] is the Epic app name of the launching game. */
+    @Synchronized
     fun pull(context: Context, appName: String) {
         val app = context.applicationContext
         val account = EpicCredentialStore.load(app)?.accountId?.takeIf { it.isNotEmpty() } ?: return
@@ -51,19 +52,23 @@ object EpicPlaytime {
         val baseKey = baseKey(dirKey, account, appName)
         val plan = syncPlan(switched = knownAccount(prefs, dirKey) != null && knownAccount(prefs, dirKey) != account,
             baseKnown = prefs.contains(baseKey), base = prefs.getLong(baseKey, 0L), current = current, epic = epic)
-        if (plan.writeMinutes != null && plan.writeMinutes != current) {
-            val written = SteamLocalConfig.setPlaytime(root, appId, plan.writeMinutes)
-            Log.i(TAG, "pull app $appName: $current -> ${plan.writeMinutes} min (${if (written) "written" else "write failed"})")
+        val needWrite = plan.writeMinutes != null && plan.writeMinutes != current
+        var writeOk = !needWrite
+        if (needWrite) {
+            writeOk = SteamLocalConfig.setPlaytime(root, appId, plan.writeMinutes)
+            Log.i(TAG, "pull app $appName: $current -> ${plan.writeMinutes} min (${if (writeOk) "written" else "write failed"})")
         }
-        prefs.edit()
-            .putString(accountKey(dirKey), account)
-            .putLong(baseKey, plan.newBase)
+        val editor = prefs.edit()
             .putString(lastArtifactKey(dirKey), appName)
             .putInt(lastAppIdKey(dirKey), appId)
-            .apply()
+        // The base may only move to a value the file actually holds: when the write failed the
+        // account marker and the base stay untouched, so the next launch re-runs this exact plan.
+        if (writeOk) editor.putString(accountKey(dirKey), account).putLong(baseKey, plan.newBase)
+        editor.apply()
     }
 
     /** Called on a background thread after the Steam session ended; uploads what this device played since the last sync. */
+    @Synchronized
     fun syncAfterSession(context: Context) {
         val app = context.applicationContext
         val account = EpicCredentialStore.load(app)?.accountId?.takeIf { it.isNotEmpty() } ?: return
@@ -79,11 +84,19 @@ object EpicPlaytime {
         val epic = steamMinutes(totals[artifact] ?: 0L)
         val current = SteamLocalConfig.appStats(root, appId)?.playtimeMinutes ?: 0L
         val plan = endPlan(baseKnown = true, base = prefs.getLong(baseKey, 0L), current = current, epic = epic)
-        if (plan.writeMinutes != null && plan.writeMinutes != current) {
-            val written = SteamLocalConfig.setPlaytime(root, appId, plan.writeMinutes)
-            Log.i(TAG, "end app $artifact: adopt server total ${plan.writeMinutes} min (${if (written) "written" else "write failed"})")
+        val needWrite = plan.writeMinutes != null && plan.writeMinutes != current
+        var fileValue = current
+        var writeOk = !needWrite
+        if (needWrite) {
+            writeOk = SteamLocalConfig.setPlaytime(root, appId, plan.writeMinutes)
+            if (writeOk) fileValue = plan.writeMinutes!!
+            Log.i(TAG, "end app $artifact: adopt server total ${plan.writeMinutes} min (${if (writeOk) "written" else "write failed"})")
         }
-        if (plan.uploadMinutes <= 0) return
+        if (plan.uploadMinutes <= 0) {
+            // the file may have been restored from the server's total; remember that level
+            if (writeOk) prefs.edit().putLong(baseKey, fileValue).apply()
+            return
+        }
         val machine = prefs.getString(MACHINE_KEY, null) ?: UUID.randomUUID().toString().also { prefs.edit().putString(MACHINE_KEY, it).apply() }
         val now = System.currentTimeMillis()
         val payload = JSONObject().put("playtimeAddList", JSONArray().put(JSONObject()
@@ -92,19 +105,24 @@ object EpicPlaytime {
             .put("startTime", iso(now - plan.uploadMinutes * 60_000L))
             .put("endTime", iso(now))))
         val answer = StoreNet.putJson(BULK_URL.format(account), payload.toString(), bearer = token, userAgent = USER_AGENT, timeoutMs = PUT_TIMEOUT_MS)
-        if (answer == null) {
-            Log.w(TAG, "upload app $artifact: ${plan.uploadMinutes} min failed; base stays at ${plan.newBase}")
-            prefs.edit().putLong(baseKey, plan.newBase).apply()
-        } else {
-            Log.i(TAG, "upload app $artifact: ${plan.uploadMinutes} min ok")
-            prefs.edit().putLong(baseKey, plan.writeMinutes ?: current).apply()
+        // The base only moves to a value the file actually holds, so a failed upload retries the
+        // exact same minutes and a failed adoption leaves the previous base untouched.
+        val nextBase = when {
+            answer != null -> fileValue
+            writeOk -> fileValue - plan.uploadMinutes
+            else -> prefs.getLong(baseKey, 0L)
         }
+        prefs.edit().putLong(baseKey, nextBase).apply()
+        if (answer == null) Log.w(TAG, "upload app $artifact: ${plan.uploadMinutes} min failed; base stays at $nextBase")
+        else Log.i(TAG, "upload app $artifact: ${plan.uploadMinutes} min ok")
     }
 
-    /** Steam minutes to write after a pull, plus the base to remember. */
+    /** Steam minutes to write after a pull, plus the base to remember.
+     *  A first sync for this account + game overwrites outright: history that the server does not
+     *  know about is deliberately ignored, so it can never leak back in as an upload later. */
     internal fun syncPlan(switched: Boolean, baseKnown: Boolean, base: Long, current: Long, epic: Long): SyncPlan = when {
         switched -> SyncPlan(epic, epic)
-        !baseKnown -> SyncPlan(if (epic > current) epic else null, epic)
+        !baseKnown -> SyncPlan(epic, epic)
         epic >= base -> SyncPlan((epic + (current - base).coerceAtLeast(0L)).takeIf { it != current }, epic)
         else -> SyncPlan(null, base)
     }
