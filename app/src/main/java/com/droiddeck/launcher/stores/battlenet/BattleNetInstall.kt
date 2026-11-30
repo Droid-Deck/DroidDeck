@@ -212,6 +212,7 @@ object BattleNetInstall {
             reason == null -> "exit $code"
             reason == "client" -> return context.getString(R.string.bnet_dl_client_first)
             reason == STALLED -> return context.getString(R.string.bnet_dl_stalled)
+            reason == "agent 703" || reason?.contains("(error 703)") == true -> return context.getString(R.string.bnet_dl_folder_access)
             reason.startsWith("agent ") -> context.getString(R.string.bnet_dl_agent_error, reason.removePrefix("agent "))
             else -> reason.removePrefix("stopped ")
         }

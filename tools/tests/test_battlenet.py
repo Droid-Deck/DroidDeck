@@ -1493,6 +1493,49 @@ class AgentTest(Temp):
         self.assertIn('var patch = zone == "cn" ? "cn.patch.battlenet.com.cn" : zone + ".patch.battle.net";', script)
         self.assertIn("+ patch + ':1119/'", script)
 
+    def test_the_driver_maps_game_dir_errors_to_readable_reasons(self):
+        script = BNET["AGENT_SCRIPT"]
+        self.assertIn('if (code == 703) reason = "Battle.net could not access the game folder (error 703)";', script)
+        self.assertIn('if (code == 800) reason = "the game folder already holds a game";', script)
+
+
+class InstallFolderHealTest(Temp):
+    def test_stale_owners_in_the_install_folder_are_cleared(self):
+        roots, notes = [], []
+
+        def heal(root):
+            roots.append(root)
+            return ["Data"], [".", "Data"]
+
+        with mock.patch.object(BNET["runpy"], "run_path", return_value={"heal_shared_data_locked": heal}), \
+                mock.patch.dict(BNET, {"say": notes.append}):
+            BNET["heal_install_folder"]("/Games/Battle.net/World of Warcraft")
+        self.assertEqual(roots, [Path("/Games/Battle.net/World of Warcraft")])
+        self.assertEqual(notes, ["cleared 2 stale Windows owners in the game folder; unlocked: Data"])
+
+    def test_a_folder_that_cannot_be_checked_does_not_stop_the_install(self):
+        for error in (OSError("xattrs"), KeyError("heal_shared_data_locked")):
+            with self.subTest(error=error), mock.patch.object(BNET["runpy"], "run_path", side_effect=error):
+                self.assertIsNone(BNET["heal_install_folder"]("/Games/Battle.net/World of Warcraft"))
+
+    def test_unreadable_install_folder_entries_are_made_writable(self):
+        folder = self.tmp / "Games" / "Battle.net" / "World of Warcraft"
+        data = folder / "Data"
+        data.mkdir(parents=True)
+        blocked = data / "data"
+        blocked.write_bytes(b"x")
+        os.chmod(blocked, 0o400)
+        os.chmod(data, 0o500)
+        os.chmod(folder, 0o500)
+        with mock.patch.object(BNET["runpy"], "run_path", return_value={"heal_shared_data_locked": lambda root: ([], [])}):
+            BNET["heal_install_folder"](str(folder))
+        self.assertTrue(os.access(folder, os.W_OK | os.X_OK))
+        self.assertTrue(os.access(data, os.W_OK | os.X_OK))
+        self.assertTrue(os.access(blocked, os.W_OK))
+        os.chmod(folder, 0o700)
+        os.chmod(data, 0o700)
+        os.chmod(blocked, 0o600)
+
 
 class AgentJobTest(Harness):
     def setUp(self):
@@ -1520,6 +1563,7 @@ class AgentJobTest(Harness):
                                          "stop_leftovers": lambda pfx: True, "CACHE": str(self.tmp / "cache")})
         patcher.start()
         self.addCleanup(patcher.stop)
+        self.child = Child
         popen = mock.patch.object(BNET["subprocess"], "Popen", Child)
         popen.start()
         self.addCleanup(popen.stop)
@@ -1546,6 +1590,25 @@ class AgentJobTest(Harness):
         self.assertEqual(cmd[cmd.index("--") + 2:-1], ["agent-serve", "install", "gryphon", "gryphon", "Z:" + folder, "enUS", "USA", "US"])
         self.assertEqual([kind for kind, _ in self.lines], ["STATE", "PROGRESS", "DONE"])
         self.assertEqual(json.loads(self.lines[-1][1]), {"install_dir": "Z:" + folder, "exe": "WarcraftRumble.exe", "version": "16.1.2.119725"})
+
+    def test_an_install_heals_stale_owners_before_it_starts_the_agent(self):
+        self.install()
+        folder = str(self.tmp / "Games/Battle.net/World of Warcraft")
+        self.files = {".json": json.dumps({"state": 1004, "download_complete": True}),
+                      ".game": json.dumps({"installed": True, "playable": True, "install_dir": "Z:" + folder,
+                                           "local_version": "1"})}
+        events = []
+
+        class Recording(self.child):
+            def __init__(self, cmd, **kwargs):
+                events.append("popen")
+                super().__init__(cmd, **kwargs)
+
+        with mock.patch.dict(BNET, {"heal_install_folder": lambda path: events.append(("heal", path))}), \
+                mock.patch.object(BNET["subprocess"], "Popen", Recording):
+            code = BNET["agent_job"](self.root, "install", "wow", "wow", folder, "enUS", "USA", "US", poll=0)
+        self.assertEqual(code, 0)
+        self.assertEqual(events, [("heal", folder), "popen"])
 
     def test_an_install_on_another_volume_is_handed_over_by_its_drive_once_the_prefix_is_stopped(self):
         self.install()
