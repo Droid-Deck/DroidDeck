@@ -1249,6 +1249,11 @@
     <string name="agent_action_prepare">Подготви</string>
     <string name="agent_connection_off">Безжичното отстраняване на грешки не е достъпно; сдвояването го включва</string>
     <string name="agent_action_pair">Сдвой</string>
+    <string name="agent_step_connection_quest_hint">Quest няма екран за сдвояване. От компютър изпълнете веднъж: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS и adb tcpip 5555. След това докоснете „Разреши“ и приемете запитването в шлема</string>
+    <string name="agent_action_allow">Разреши</string>
+    <string name="agent_connection_quest_waiting">Приемете „Разрешаване на отстраняването на грешки?“ в шлема с отметка „Винаги разрешавай“</string>
+    <string name="agent_connection_quest_failed">Неуспешно свързване. Приемете запитването за отстраняване на грешки в шлема, а ако не се е появило, изпълнете adb tcpip 5555 от компютър и опитайте отново</string>
+    <string name="agent_connection_quest_off">Безжичното отстраняване на грешки не е достъпно. Докоснете „Разреши“, за да го настроите отново</string>
     <string name="agent_action_install">Инсталирай</string>
     <string name="agent_action_sign_in">Влез</string>
     <string name="upd_pr">PR #%1$d</string>
@@ -1460,6 +1465,7 @@
     <string name="rail_percent">%1$d%%</string>
     <string name="rail_resume_named">Продължаване на %1$s</string>
     <string name="roms_text">Показва се като /root/ROMs във всяка сесия. Вътрешната памет е на /root/Storage.</string>
+    <string name="roms_text_unmounted">Показва се като /root/ROMs във всяка сесия.</string>
     <string name="roms_none">Няма избрана папка</string>
     <string name="roms_applies">Прилага се от следващата сесия. SD картите работят.</string>
     <string name="roms_choose">Избор на папка</string>
@@ -3221,6 +3227,8 @@
     <string name="storage_default_group">Място за инсталиране</string>
     <string name="storage_default_title">Хранилище по подразбиране</string>
     <string name="storage_default_hint">Новите инсталации от магазини отиват в избраното място. Съществуващите игри остават, където са. Библиотеките на Steam запазват собствената си настройка.</string>
+    <string name="storage_shared_mount">Хранилище на телефона в Linux</string>
+    <string name="storage_shared_mount_hint">Монтира вътрешната памет на телефона ви в /root/Storage. Когато е изключено, се монтират само папките с игри, които сте добавили от нея. SD картите не се засягат. Прилага се от следващата сесия.</string>
     <string name="storage_default_ask">Питане всеки път</string>
     <string name="storage_default_ask_detail">Избор на място за всяка инсталация</string>
     <string name="storage_default_internal">Вътрешна памет</string>
@@ -4147,4 +4155,6 @@
     <string name="steam_store_close_steam">Първо затворете Steam</string>
     <string name="steam_store_session_wait">Първо поставете на пауза изтеглянето от Steam</string>
     <string name="steam_store_linux_build">Тази игра инсталира версията си за Linux. Инсталирайте я от Steam.</string>
+    <string name="game_zoom_title">Мащабиране на играта</string>
+    <string name="game_zoom_hint">Регулирайте увеличението на играта от 100% до 300%</string>
 </resources>

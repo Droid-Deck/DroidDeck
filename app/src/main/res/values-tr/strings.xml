@@ -1241,6 +1241,11 @@
     <string name="agent_action_prepare">Hazırla</string>
     <string name="agent_connection_off">Kablosuz hata ayıklamaya ulaşılamıyor; Eşleştir ile açılır</string>
     <string name="agent_action_pair">Eşleştir</string>
+    <string name="agent_step_connection_quest_hint">Quest\'te eşleme ekranı yok. Bir bilgisayardan bir kez çalıştırın: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS ve adb tcpip 5555. Ardından İzin ver\'e dokunun ve kulaklıktaki istemi kabul edin</string>
+    <string name="agent_action_allow">İzin ver</string>
+    <string name="agent_connection_quest_waiting">Kulaklıkta “Hata ayıklamaya izin verilsin mi?” istemini Her zaman izin ver işaretliyken kabul edin</string>
+    <string name="agent_connection_quest_failed">Bağlanılamadı. Kulaklıktaki hata ayıklama istemini kabul edin veya istem görünmediyse bir bilgisayardan adb tcpip 5555 çalıştırıp tekrar deneyin</string>
+    <string name="agent_connection_quest_off">Kablosuz hata ayıklamaya ulaşılamıyor. Yeniden ayarlamak için İzin ver\'e dokunun</string>
     <string name="agent_action_install">Yükle</string>
     <string name="agent_action_sign_in">Giriş yap</string>
     <string name="upd_pr">PR #%1$d</string>
@@ -1452,6 +1457,7 @@
     <string name="rail_percent">%%%1$d</string>
     <string name="rail_resume_named">Devam et: %1$s</string>
     <string name="roms_text">Her oturumda /root/ROMs olarak görünür. Dahili depolama /root/Storage konumundadır.</string>
+    <string name="roms_text_unmounted">Her oturumda /root/ROMs olarak görünür.</string>
     <string name="roms_none">Klasör seçilmedi</string>
     <string name="roms_applies">Sonraki oturumda uygulanır. SD kartlar da çalışır.</string>
     <string name="roms_choose">Klasör seç</string>
@@ -3221,6 +3227,8 @@
     <string name="storage_default_group">Yükleme konumu</string>
     <string name="storage_default_title">Varsayılan depolama</string>
     <string name="storage_default_hint">Yeni mağaza yüklemeleri seçilen konuma gider. Mevcut oyunlar yerinde kalır. Steam kütüphaneleri kendi ayarlarını korur.</string>
+    <string name="storage_shared_mount">Linux\'ta telefon depolaması</string>
+    <string name="storage_shared_mount_hint">Telefonunuzun dahili depolamasını /root/Storage konumuna bağlar. Kapalıyken yalnızca oradan eklediğiniz oyun klasörleri bağlanır. SD kartlar etkilenmez. Sonraki oturumda uygulanır.</string>
     <string name="storage_default_ask">Her seferinde sor</string>
     <string name="storage_default_ask_detail">Her yükleme için bir hedef seçin</string>
     <string name="storage_default_internal">Dahili depolama</string>
@@ -4147,4 +4155,6 @@
     <string name="steam_store_close_steam">Önce Steam\'i kapatın</string>
     <string name="steam_store_session_wait">Önce Steam indirmesini duraklatın</string>
     <string name="steam_store_linux_build">Bu oyun Linux sürümünü yükler. Steam\'den yükleyin.</string>
+    <string name="game_zoom_title">Oyun yakınlaştırma</string>
+    <string name="game_zoom_hint">Oyun yakınlaştırmasını %100 ile %300 arasında ayarlayın</string>
 </resources>

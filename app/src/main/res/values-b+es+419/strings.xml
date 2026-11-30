@@ -1280,6 +1280,11 @@
     <string name="agent_action_prepare">Preparar</string>
     <string name="agent_connection_off">No se puede acceder a la depuración inalámbrica; Vincular la activa</string>
     <string name="agent_action_pair">Vincular</string>
+    <string name="agent_step_connection_quest_hint">Quest no tiene pantalla de vinculación. Desde una computadora, ejecuta una vez: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS y adb tcpip 5555. Luego toca Permitir y acepta el aviso en el visor</string>
+    <string name="agent_action_allow">Permitir</string>
+    <string name="agent_connection_quest_waiting">Acepta «¿Permitir depuración?» en el visor, con Permitir siempre marcado</string>
+    <string name="agent_connection_quest_failed">No se pudo conectar. Acepta el aviso de depuración en el visor o, si no apareció, ejecuta adb tcpip 5555 desde una computadora y vuelve a intentarlo</string>
+    <string name="agent_connection_quest_off">No se puede acceder a la depuración inalámbrica. Toca Permitir para configurarla de nuevo</string>
     <string name="agent_action_install">Instalar</string>
     <string name="agent_action_sign_in">Iniciar sesión</string>
     <string name="upd_pr">PR #%1$d</string>
@@ -1538,6 +1543,7 @@
     <string name="rail_percent">%1$d%%</string>
     <string name="rail_resume_named">Reanudar %1$s</string>
     <string name="roms_text">Aparece como /root/ROMs en cada sesión. El almacenamiento interno está en /root/Storage.</string>
+    <string name="roms_text_unmounted">Aparece como /root/ROMs en cada sesión.</string>
     <string name="roms_none">Ninguna carpeta elegida</string>
     <string name="roms_applies">Se aplica en la próxima sesión. Las tarjetas SD funcionan.</string>
     <string name="roms_choose">Elegir carpeta</string>
@@ -3217,6 +3223,8 @@
     <string name="storage_default_group">Ubicación de instalación</string>
     <string name="storage_default_title">Almacenamiento predeterminado</string>
     <string name="storage_default_hint">Las nuevas instalaciones de las tiendas van a la ubicación seleccionada. Los juegos existentes se quedan donde están. Las bibliotecas de Steam conservan su propio ajuste.</string>
+    <string name="storage_shared_mount">Almacenamiento del teléfono en Linux</string>
+    <string name="storage_shared_mount_hint">Monta el almacenamiento interno de tu teléfono en /root/Storage. Si está desactivado, solo se montan las carpetas de juegos que agregaste desde ahí. No afecta a las tarjetas SD. Se aplica en la próxima sesión.</string>
     <string name="storage_default_ask">Preguntar siempre</string>
     <string name="storage_default_ask_detail">Elige un destino para cada instalación</string>
     <string name="storage_default_internal">Almacenamiento interno</string>

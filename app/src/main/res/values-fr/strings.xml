@@ -1252,6 +1252,11 @@
     <string name="agent_action_prepare">Préparer</string>
     <string name="agent_connection_off">Le débogage sans fil n\'est pas accessible ; « Associer » l\'active</string>
     <string name="agent_action_pair">Associer</string>
+    <string name="agent_step_connection_quest_hint">Le Quest n\'a pas d\'écran d\'association. Depuis un ordinateur, exécutez une fois : adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS et adb tcpip 5555. Touchez ensuite Autoriser et acceptez la demande dans le casque</string>
+    <string name="agent_action_allow">Autoriser</string>
+    <string name="agent_connection_quest_waiting">Acceptez « Autoriser le débogage ? » dans le casque, avec Toujours autoriser coché</string>
+    <string name="agent_connection_quest_failed">Connexion impossible. Acceptez la demande de débogage dans le casque ou, si elle n\'est pas apparue, exécutez adb tcpip 5555 depuis un ordinateur et réessayez</string>
+    <string name="agent_connection_quest_off">Le débogage sans fil est injoignable. Touchez Autoriser pour le configurer à nouveau</string>
     <string name="agent_action_install">Installer</string>
     <string name="agent_action_sign_in">Se connecter</string>
     <string name="upd_pr">PR #%1$d</string>
@@ -1467,6 +1472,7 @@
     <string name="rail_percent">%1$d%%</string>
     <string name="rail_resume_named">Reprendre %1$s</string>
     <string name="roms_text">Affiché comme /root/ROMs dans chaque session. Le stockage interne se trouve dans /root/Storage.</string>
+    <string name="roms_text_unmounted">Affiché comme /root/ROMs dans chaque session.</string>
     <string name="roms_none">Aucun dossier sélectionné</string>
     <string name="roms_applies">Prendra effet à la prochaine session. Prend en charge les cartes SD.</string>
     <string name="roms_choose">Choisir un dossier</string>
@@ -3250,6 +3256,8 @@
     <string name="storage_default_group">Emplacement d\'installation</string>
     <string name="storage_default_title">Stockage par défaut</string>
     <string name="storage_default_hint">Les nouvelles installations depuis les boutiques vont à l\'emplacement sélectionné. Les jeux existants restent où ils sont. Les bibliothèques Steam gardent leur propre réglage.</string>
+    <string name="storage_shared_mount">Stockage du téléphone dans Linux</string>
+    <string name="storage_shared_mount_hint">Monte le stockage interne de votre téléphone dans /root/Storage. Désactivé, seuls les dossiers de jeux que vous y avez ajoutés sont montés. Les cartes SD ne sont pas concernées. S\'applique à la prochaine session.</string>
     <string name="storage_default_ask">Toujours demander</string>
     <string name="storage_default_ask_detail">Choisir une destination pour chaque installation</string>
     <string name="storage_default_internal">Stockage interne</string>
@@ -4186,4 +4194,6 @@
     <string name="steam_store_close_steam">Fermez d\'abord Steam</string>
     <string name="steam_store_session_wait">Mettez d\'abord en pause le téléchargement Steam</string>
     <string name="steam_store_linux_build">Ce jeu installe sa version Linux. Installez-le depuis Steam.</string>
+    <string name="game_zoom_title">Zoom du jeu</string>
+    <string name="game_zoom_hint">Réglez le grossissement du jeu de 100 % à 300 %</string>
 </resources>

@@ -1249,6 +1249,11 @@
     <string name="agent_action_prepare">Voorbereiden</string>
     <string name="agent_connection_off">Draadloze foutopsporing is niet bereikbaar; Koppelen schakelt dit in</string>
     <string name="agent_action_pair">Koppelen</string>
+    <string name="agent_step_connection_quest_hint">Quest heeft geen koppelscherm. Voer vanaf een computer één keer uit: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS en adb tcpip 5555. Tik daarna op Toestaan en accepteer de melding in de headset</string>
+    <string name="agent_action_allow">Toestaan</string>
+    <string name="agent_connection_quest_waiting">Accepteer ‘Foutopsporing toestaan?’ in de headset, met Altijd toestaan aangevinkt</string>
+    <string name="agent_connection_quest_failed">Verbinden mislukt. Accepteer de foutopsporingsmelding in de headset, of voer adb tcpip 5555 uit vanaf een computer en probeer het opnieuw als er geen verscheen</string>
+    <string name="agent_connection_quest_off">Draadloze foutopsporing is niet bereikbaar. Tik op Toestaan om het opnieuw in te stellen</string>
     <string name="agent_action_install">Installeren</string>
     <string name="agent_action_sign_in">Inloggen</string>
     <string name="upd_pr">PR #%1$d</string>
@@ -1460,6 +1465,7 @@
     <string name="rail_percent">%1$d%%</string>
     <string name="rail_resume_named">%1$s hervatten</string>
     <string name="roms_text">Verschijnt in elke sessie als /root/ROMs. Interne opslag staat op /root/Storage.</string>
+    <string name="roms_text_unmounted">Verschijnt in elke sessie als /root/ROMs.</string>
     <string name="roms_none">Geen map gekozen</string>
     <string name="roms_applies">Geldt vanaf de volgende sessie. SD-kaarten werken ook.</string>
     <string name="roms_choose">Map kiezen</string>
@@ -3221,6 +3227,8 @@
     <string name="storage_default_group">Installatielocatie</string>
     <string name="storage_default_title">Standaardopslag</string>
     <string name="storage_default_hint">Nieuwe winkelinstallaties gaan naar de gekozen locatie. Bestaande games blijven waar ze zijn. Steam-bibliotheken houden hun eigen instelling.</string>
+    <string name="storage_shared_mount">Telefoonopslag in Linux</string>
+    <string name="storage_shared_mount_hint">Koppelt de interne opslag van je telefoon aan /root/Storage. Als dit uit staat, worden alleen gamemappen gekoppeld die je daaruit hebt toegevoegd. SD-kaarten veranderen niet. Geldt vanaf de volgende sessie.</string>
     <string name="storage_default_ask">Elke keer vragen</string>
     <string name="storage_default_ask_detail">Kies voor elke installatie een doel</string>
     <string name="storage_default_internal">Interne opslag</string>
@@ -4147,4 +4155,6 @@
     <string name="steam_store_close_steam">Sluit eerst Steam</string>
     <string name="steam_store_session_wait">Pauzeer eerst de Steam-download</string>
     <string name="steam_store_linux_build">Deze game installeert zijn Linux-versie. Installeer hem via Steam.</string>
+    <string name="game_zoom_title">Gamezoom</string>
+    <string name="game_zoom_hint">Pas de spelvergroting aan van 100% tot 300%</string>
 </resources>

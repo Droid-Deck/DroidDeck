@@ -24,6 +24,28 @@ class CiChecksTest(unittest.TestCase):
         gradle = (ROOT / 'app/build.gradle').read_text()
         self.assertIn("gitValue(['show', '-s', '--format=%ct', '--end-of-options', sourceCommit])", gradle)
 
+    def test_robolectric_cache_saves_and_restores_the_same_absolute_path(self):
+        steps = yaml.safe_load((ROOT / '.github/workflows/build.yml').read_text())['jobs']['build']['steps']
+        caches = [step['with'] for step in steps if step.get('uses', '').startswith('actions/cache')]
+        for cache in caches:
+            for path in cache['path'].split('\n'):
+                self.assertNotIn('..', path.split('/'))
+        robolectric = [cache['path'] for cache in caches if cache['key'].startswith('robolectric-')]
+        self.assertEqual(robolectric, ['${{ steps.robolectric-jars.outputs.path }}'] * 2)
+
+    def test_unit_test_retry_requires_maven_exception(self):
+        steps = yaml.safe_load((ROOT / '.github/workflows/build.yml').read_text())['jobs']['build']['steps']
+        run = next(step['run'] for step in steps if step.get('id') == 'unit-tests')
+        line = next(line for line in run.splitlines() if 'grep -Eq' in line)
+        pattern = shlex.split(line)[shlex.split(line).index('-Eq') + 1]
+        for log, expected in (
+            ("Caused by: org.gradle.internal.resource.transport.http.HttpErrorStatusCodeException: Could not GET 'https://repo.maven.apache.org/maven2/a.jar'. Received status code 429 from server: Too Many Requests", 0),
+            ("Caused by: java.io.IOException: Server returned HTTP response code: 429 for URL: https://repo.maven.apache.org/maven2/a.jar", 0),
+            ("SomeTest > test FAILED: Too Many Requests", 1),
+            ("Caused by: java.lang.AssertionError: HTTP 429", 1),
+        ):
+            self.assertEqual(subprocess.run(['grep', '-Eq', pattern], input=log, text=True).returncode, expected)
+
     def test_report_comment_lookup_ignores_human_marker(self):
         if not shutil.which('jq'):
             self.skipTest('jq required to execute comment selection')
@@ -60,7 +82,7 @@ class CiChecksTest(unittest.TestCase):
             sudo = root / 'sudo'
             sudo.write_text('#!/bin/bash\nprintf "%s\\n" "$*" >> "$APT_LOG"\n'
                             'for arg; do case "$arg" in Dir::Etc::sourcelist=*) '
-                            'grep -h "^URIs:" "${arg#*=}" >> "$APT_LOG.mirrors";; esac; done\n'
+                            'grep -hE "^(URIs|Suites):" "${arg#*=}" >> "$APT_LOG.mirrors";; esac; done\n'
                             'exit "${APT_RESULT:-0}"\n')
             sudo.chmod(0o755)
             query = root / 'dpkg-query'
@@ -105,11 +127,34 @@ class CiChecksTest(unittest.TestCase):
             self.assertIn('install -y -q --no-install-recommends qemu-user', install)
 
             log.unlink()
-            absent = dict(env, UBUNTU_SOURCES_FILE=str(root / 'missing.sources'), APT_RESULT='17')
+            mirrors.unlink()
+            release = root / 'os-release'
+            release.write_text('ID=ubuntu\n')
+            absent = dict(env, UBUNTU_SOURCES_FILE=str(root / 'missing.sources'), APT_RESULT='17',
+                          OS_RELEASE_FILE=str(release))
             result = subprocess.run(['bash', str(installer), 'qemu-user'], env=absent)
             self.assertEqual(result.returncode, 1)
             self.assertEqual(len(log.read_text().splitlines()), 1)
             self.assertNotIn('Dir::Etc::sourceparts', log.read_text())
+
+            log.unlink()
+            release.write_text('ID=ubuntu\nVERSION_CODENAME=noble\nUBUNTU_CODENAME=noble\n')
+            result = subprocess.run(['bash', str(installer), 'qemu-user'], env=absent)
+            self.assertEqual(result.returncode, 17)
+            first, *fallbacks = log.read_text().splitlines()
+            self.assertNotIn('Dir::Etc::sourcelist', first)
+            self.assertEqual(len(fallbacks), 2)
+            for command in (first, *fallbacks):
+                self.assertIn('Acquire::Retries=1', command)
+                self.assertIn('Acquire::https::Timeout=15', command)
+            for command in fallbacks:
+                self.assertIn('Dir::Etc::sourceparts=-', command)
+            self.assertEqual(mirrors.read_text().splitlines(), [
+                'URIs: https://archive.ubuntu.com/ubuntu',
+                'Suites: noble noble-updates noble-security',
+                'URIs: https://mirrors.edge.kernel.org/ubuntu',
+                'Suites: noble noble-updates noble-security',
+            ])
 
     def test_required_status_rejects_failed_cancelled_or_skipped_test_jobs(self):
         jobs = yaml.safe_load((ROOT / '.github/workflows/build.yml').read_text())['jobs']

@@ -1246,6 +1246,11 @@
     <string name="agent_action_prepare">Siapkan</string>
     <string name="agent_connection_off">Debug nirkabel tidak dapat dijangkau; Pasangkan menyalakannya</string>
     <string name="agent_action_pair">Pasangkan</string>
+    <string name="agent_step_connection_quest_hint">Quest tidak memiliki layar penyambungan. Dari komputer, jalankan sekali: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS dan adb tcpip 5555. Lalu ketuk Izinkan dan terima permintaan di headset</string>
+    <string name="agent_action_allow">Izinkan</string>
+    <string name="agent_connection_quest_waiting">Terima “Izinkan debugging?” di headset, dengan Selalu izinkan dicentang</string>
+    <string name="agent_connection_quest_failed">Tidak dapat terhubung. Terima permintaan debugging di headset, atau jika tidak muncul, jalankan adb tcpip 5555 dari komputer lalu coba lagi</string>
+    <string name="agent_connection_quest_off">Debugging nirkabel tidak dapat dijangkau. Ketuk Izinkan untuk menyiapkannya lagi</string>
     <string name="agent_action_install">Pasang</string>
     <string name="agent_action_sign_in">Masuk</string>
     <string name="upd_pr">PR #%1$d</string>
@@ -1453,6 +1458,7 @@
     <string name="rail_percent">%1$d%%</string>
     <string name="rail_resume_named">Lanjutkan %1$s</string>
     <string name="roms_text">Muncul sebagai /root/ROMs di setiap sesi. Penyimpanan internal berada di /root/Storage.</string>
+    <string name="roms_text_unmounted">Muncul sebagai /root/ROMs di setiap sesi.</string>
     <string name="roms_none">Belum ada folder yang dipilih</string>
     <string name="roms_applies">Berlaku pada sesi berikutnya. Kartu SD juga bisa.</string>
     <string name="roms_choose">Pilih folder</string>
@@ -3192,6 +3198,8 @@
     <string name="storage_default_group">Lokasi instalasi</string>
     <string name="storage_default_title">Penyimpanan default</string>
     <string name="storage_default_hint">Instalasi toko baru akan disimpan di lokasi yang dipilih. Game yang sudah ada tetap di lokasinya. Library Steam memakai pengaturannya sendiri.</string>
+    <string name="storage_shared_mount">Penyimpanan ponsel di Linux</string>
+    <string name="storage_shared_mount_hint">Memasang penyimpanan internal ponsel Anda di /root/Storage. Jika nonaktif, hanya folder game yang Anda tambahkan dari sana yang dipasang. Kartu SD tidak terpengaruh. Berlaku pada sesi berikutnya.</string>
     <string name="storage_default_ask">Tanyakan setiap kali</string>
     <string name="storage_default_ask_detail">Pilih target untuk setiap instalasi</string>
     <string name="storage_default_internal">Penyimpanan internal</string>
@@ -4117,4 +4125,6 @@
     <string name="steam_store_close_steam">Tutup Steam terlebih dahulu</string>
     <string name="steam_store_session_wait">Jeda unduhan Steam terlebih dahulu</string>
     <string name="steam_store_linux_build">Game ini memasang versi Linux-nya. Pasang dari Steam.</string>
+    <string name="game_zoom_title">Zoom game</string>
+    <string name="game_zoom_hint">Sesuaikan pembesaran game dari 100% hingga 300%</string>
 </resources>

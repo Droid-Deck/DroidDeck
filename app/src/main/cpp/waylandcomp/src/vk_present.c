@@ -161,7 +161,9 @@ static uint32_t g_qfam;
 static VkCommandPool g_pool;
 #define MAX_PRESENTS (1 + VKP_FG_MAX_GENERATIONS)
 static VkCommandBuffer g_cmds[MAX_PRESENTS];
-static VkSemaphore g_acqs[MAX_PRESENTS], g_rnds[MAX_PRESENTS];
+static VkSemaphore g_acqs[MAX_PRESENTS];
+static VkSemaphore *g_rnds;
+static uint32_t g_rnd_count;
 static VkFence g_fence;
 static int g_swap_extra;
 #define SCENE_FMT VK_FORMAT_R8G8B8A8_UNORM
@@ -230,6 +232,16 @@ static VkResult timed_wait(VkFence fence, uint64_t timeout) {
         return g_dev_state == -2 ? VK_ERROR_DEVICE_LOST : VK_ERROR_UNKNOWN;
     int64_t t0 = perf_now();
     VkResult r = g_vk.WaitForFences(g_dev, 1, &fence, VK_TRUE, timeout);
+    if (r == VK_TIMEOUT) {
+        droiddeck_log("gpu", "GPU fence delayed: retaining frame resources until completion");
+        /* A scheduling delay does not invalidate the device. Keep this submission's
+         * resources and call stack alive, as the main render path already does. */
+        do {
+            r = g_vk.WaitForFences(g_dev, 1, &fence, VK_TRUE, UINT64_MAX);
+        } while (r == VK_TIMEOUT);
+        if (r == VK_SUCCESS)
+            droiddeck_log("gpu", "GPU fence completed: continuing presentation");
+    }
     perf_add(&g_perf.wait_ns, &g_perf.wait_max_ns, &g_perf.waits, perf_now() - t0);
     if (r != VK_SUCCESS && r != VK_ERROR_DEVICE_LOST)
         quarantine_pending_work(r, "fence wait");
@@ -268,13 +280,16 @@ static pthread_cond_t g_req_condition = PTHREAD_COND_INITIALIZER;
 
 
 static volatile int g_mode = VKP_MODE_STRETCH, g_align = VKP_ALIGN_CENTER;
+static volatile float g_zoom = 1.0f;
 
 static struct {
     int scene_w, scene_h, out_w, out_h, mode, align;
     float kx, ky, off_x, off_y;
+    float base_kx, base_ky, base_off_x, base_off_y, zoom;
     int rx, ry, rw, rh;
     int valid;
 } g_map;
+static pthread_mutex_t g_map_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_game_picture_lock = PTHREAD_MUTEX_INITIALIZER;
 static float g_game_picture_rect[4];
 static int g_game_picture_placed;
@@ -320,10 +335,42 @@ static void reset_sync(void) {
     VkSemaphoreCreateInfo semci = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
     for (int k = 0; k < MAX_PRESENTS; k++) {
         if (g_acqs[k]) g_vk.DestroySemaphore(g_dev, g_acqs[k], NULL);
-        if (g_rnds[k]) g_vk.DestroySemaphore(g_dev, g_rnds[k], NULL);
-        g_vk.CreateSemaphore(g_dev, &semci, NULL, &g_acqs[k]);
-        g_vk.CreateSemaphore(g_dev, &semci, NULL, &g_rnds[k]);
+        g_acqs[k] = VK_NULL_HANDLE;
+        if (g_vk.CreateSemaphore(g_dev, &semci, NULL, &g_acqs[k]) != VK_SUCCESS)
+            droiddeck_log("error", "present: failed to recreate acquire semaphore %d", k);
     }
+}
+
+static void destroy_present_semaphores(void) {
+    if (g_dev && g_vk.DestroySemaphore) {
+        for (uint32_t i = 0; i < g_rnd_count; i++)
+            if (g_rnds[i]) g_vk.DestroySemaphore(g_dev, g_rnds[i], NULL);
+    }
+    free(g_rnds);
+    g_rnds = NULL;
+    g_rnd_count = 0;
+}
+
+static int create_present_semaphores(void) {
+    if (!g_nimg) return -1;
+    VkSemaphore *sems = calloc(g_nimg, sizeof(*sems));
+    if (!sems) return -1;
+    VkSemaphoreCreateInfo semci = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+    for (uint32_t i = 0; i < g_nimg; i++) {
+        VkResult r = g_vk.CreateSemaphore(g_dev, &semci, NULL, &sems[i]);
+        if (r != VK_SUCCESS) {
+            droiddeck_log("error", "present: failed to create image semaphore %u (%s)",
+                          i, vk_result_name(r));
+            for (uint32_t j = 0; j < i; j++)
+                if (sems[j]) g_vk.DestroySemaphore(g_dev, sems[j], NULL);
+            free(sems);
+            return -1;
+        }
+    }
+    destroy_present_semaphores();
+    g_rnds = sems;
+    g_rnd_count = g_nimg;
+    return 0;
 }
 
 static void destroy_swapchain(void) {
@@ -335,10 +382,11 @@ static void destroy_swapchain(void) {
         else quarantine_pending_work(idle, "swapchain idle");
         return;
     }
-    reset_sync();
     for (uint32_t i = 0; i < g_nimg; i++) blendp_forget_image(g_images[i]);
     if (g_swapchain) g_vk.DestroySwapchainKHR(g_dev, g_swapchain, NULL);
     g_swapchain = VK_NULL_HANDLE;
+    destroy_present_semaphores();
+    reset_sync();
     g_swap_md_identity = 0;
     if (g_surface) g_vk.DestroySurfaceKHR(g_inst, g_surface, NULL);
     g_surface = VK_NULL_HANDLE;
@@ -429,8 +477,21 @@ int vkp_completion_unknown(void) { return g_dev_state == -3; }
 void vk_present_set_scale_mode(int mode, int alignment) {
     if (mode < VKP_MODE_OFF || mode > VKP_MODE_INTEGER) mode = VKP_MODE_FIT;
     if (alignment < VKP_ALIGN_CENTER || alignment > VKP_ALIGN_PICTURE_RIGHT) alignment = VKP_ALIGN_CENTER;
+    pthread_mutex_lock(&g_map_lock);
     g_mode = mode;
     g_align = alignment;
+    pthread_mutex_unlock(&g_map_lock);
+}
+
+void vk_present_set_zoom(float zoom) {
+    if (!(zoom >= 1.0f)) zoom = 1.0f;
+    if (zoom > 3.0f) zoom = 3.0f;
+    zoom = 1.0f + roundf((zoom - 1.0f) * 4.0f) * 0.25f;
+    pthread_mutex_lock(&g_map_lock);
+    if (g_zoom != zoom) {
+        g_zoom = zoom;
+    }
+    pthread_mutex_unlock(&g_map_lock);
 }
 
 static const char *mode_name(int m) {
@@ -456,13 +517,18 @@ static const char *align_name(int a) {
 }
 
 static void update_map(int scene_w, int scene_h) {
+    pthread_mutex_lock(&g_map_lock);
     int mode = g_mode, align = g_align;
+    float zoom = g_zoom;
     int W = (int)g_extent.width, H = (int)g_extent.height;
     if (g_map.valid && g_map.scene_w == scene_w && g_map.scene_h == scene_h && g_map.out_w == W &&
-        g_map.out_h == H && g_map.mode == mode && g_map.align == align)
+        g_map.out_h == H && g_map.mode == mode && g_map.align == align && g_map.zoom == zoom) {
+        pthread_mutex_unlock(&g_map_lock);
         return;
+    }
+    g_map.valid = 0;
     g_map.scene_w = scene_w; g_map.scene_h = scene_h; g_map.out_w = W; g_map.out_h = H;
-    g_map.mode = mode; g_map.align = align;
+    g_map.mode = mode; g_map.align = align; g_map.zoom = zoom;
 
     int half = H / 2;
     switch (align) {
@@ -495,6 +561,82 @@ static void update_map(int scene_w, int scene_h) {
     else if (align == VKP_ALIGN_PICTURE_BOTTOM) g_map.off_y = H - scene_h * g_map.ky;
     else if (align == VKP_ALIGN_PICTURE_LEFT) g_map.off_x = 0;
     else if (align == VKP_ALIGN_PICTURE_RIGHT) g_map.off_x = W - scene_w * g_map.kx;
+
+    g_map.base_kx = g_map.kx;
+    g_map.base_ky = g_map.ky;
+    g_map.base_off_x = g_map.off_x;
+    g_map.base_off_y = g_map.off_y;
+
+    if (!(g_map.base_kx > 0.0f) || !(g_map.base_ky > 0.0f) ||
+        !isfinite(g_map.base_kx) || !isfinite(g_map.base_ky) ||
+        !isfinite(g_map.base_off_x) || !isfinite(g_map.base_off_y)) {
+        pthread_mutex_lock(&g_game_picture_lock);
+        g_game_picture_placed = 0;
+        pthread_mutex_unlock(&g_game_picture_lock);
+        pthread_mutex_unlock(&g_map_lock);
+        return;
+    }
+
+    if (zoom > 1.0f) {
+        float cx = (float)g_map.rx + (float)g_map.rw * 0.5f;
+        float cy = (float)g_map.ry + (float)g_map.rh * 0.5f;
+        float image_w, image_h;
+
+        g_map.kx = g_map.base_kx * zoom;
+        g_map.ky = g_map.base_ky * zoom;
+        image_w = scene_w * g_map.kx;
+        image_h = scene_h * g_map.ky;
+
+        g_map.off_x = cx + (g_map.base_off_x - cx) * zoom;
+        g_map.off_y = cy + (g_map.base_off_y - cy) * zoom;
+
+        if (image_w >= g_map.rw) {
+            float min_x = (float)g_map.rx + g_map.rw - image_w;
+            if (g_map.off_x < min_x) g_map.off_x = min_x;
+            if (g_map.off_x > g_map.rx) g_map.off_x = (float)g_map.rx;
+        } else {
+            g_map.off_x = (float)g_map.rx + (g_map.rw - image_w) * 0.5f;
+        }
+
+        if (image_h >= g_map.rh) {
+            float min_y = (float)g_map.ry + g_map.rh - image_h;
+            if (g_map.off_y < min_y) g_map.off_y = min_y;
+            if (g_map.off_y > g_map.ry) g_map.off_y = (float)g_map.ry;
+        } else {
+            g_map.off_y = (float)g_map.ry + (g_map.rh - image_h) * 0.5f;
+        }
+    }
+
+    if (zoom > 1.0f &&
+        (!(g_map.kx > 0.0f) || !(g_map.ky > 0.0f) ||
+         !isfinite(g_map.kx) || !isfinite(g_map.ky) ||
+         !isfinite(g_map.off_x) || !isfinite(g_map.off_y))) {
+        if (g_map.base_kx > 0.0f && g_map.base_ky > 0.0f &&
+            isfinite(g_map.base_kx) && isfinite(g_map.base_ky) &&
+            isfinite(g_map.base_off_x) && isfinite(g_map.base_off_y)) {
+            g_map.kx = g_map.base_kx;
+            g_map.ky = g_map.base_ky;
+            g_map.off_x = g_map.base_off_x;
+            g_map.off_y = g_map.base_off_y;
+        } else {
+            pthread_mutex_lock(&g_game_picture_lock);
+            g_game_picture_placed = 0;
+            pthread_mutex_unlock(&g_game_picture_lock);
+            pthread_mutex_unlock(&g_map_lock);
+            return;
+        }
+    }
+
+    if (!(g_map.kx > 0.0f) || !(g_map.ky > 0.0f) ||
+        !isfinite(g_map.kx) || !isfinite(g_map.ky) ||
+        !isfinite(g_map.off_x) || !isfinite(g_map.off_y)) {
+        pthread_mutex_lock(&g_game_picture_lock);
+        g_game_picture_placed = 0;
+        pthread_mutex_unlock(&g_game_picture_lock);
+        pthread_mutex_unlock(&g_map_lock);
+        return;
+    }
+
     g_map.valid = 1;
     pthread_mutex_lock(&g_game_picture_lock);
     g_game_picture_placed = mode == VKP_MODE_INTEGER || align == VKP_ALIGN_PICTURE_TOP || align == VKP_ALIGN_PICTURE_BOTTOM || align == VKP_ALIGN_PICTURE_LEFT || align == VKP_ALIGN_PICTURE_RIGHT;
@@ -507,6 +649,7 @@ static void update_map(int scene_w, int scene_h) {
                mode_name(mode), align_name(align), scene_w, scene_h,
                (int)(scene_w * g_map.kx + 0.5f), (int)(scene_h * g_map.ky + 0.5f),
                (int)g_map.off_x, (int)g_map.off_y, W, H);
+    pthread_mutex_unlock(&g_map_lock);
 }
 
 int vkp_game_picture_rect(float rect[4]) {
@@ -518,22 +661,125 @@ int vkp_game_picture_rect(float rect[4]) {
 }
 
 int vkp_output_to_scene(double ox, double oy, double *sx, double *sy) {
-    if (!g_map.valid || g_map.kx <= 0 || g_map.ky <= 0) return 0;
+    pthread_mutex_lock(&g_map_lock);
+    if (!g_map.valid || g_map.kx <= 0 || g_map.ky <= 0) {
+        pthread_mutex_unlock(&g_map_lock);
+        return 0;
+    }
     *sx = (ox - g_map.off_x) / g_map.kx;
     *sy = (oy - g_map.off_y) / g_map.ky;
+    pthread_mutex_unlock(&g_map_lock);
     return 1;
 }
 
 int vkp_scene_to_output(double sx, double sy, double *ox, double *oy) {
-    if (!g_map.valid || g_map.kx <= 0 || g_map.ky <= 0) return 0;
+    pthread_mutex_lock(&g_map_lock);
+    if (!g_map.valid || g_map.kx <= 0 || g_map.ky <= 0) {
+        pthread_mutex_unlock(&g_map_lock);
+        return 0;
+    }
     *ox = sx * g_map.kx + g_map.off_x;
     *oy = sy * g_map.ky + g_map.off_y;
+    pthread_mutex_unlock(&g_map_lock);
     return 1;
 }
 
 void vkp_output_size(int *w, int *h) {
     *w = (int)g_extent.width;
     *h = (int)g_extent.height;
+}
+
+int vkp_zoom_pan_cursor(double ox, double oy) {
+    double cursor_x, cursor_y;
+    float next_x, next_y;
+    float image_w, image_h;
+    int changed;
+
+    pthread_mutex_lock(&g_map_lock);
+    if (!g_map.valid || g_map.zoom != g_zoom || g_map.mode != g_mode ||
+        g_map.align != g_align || g_zoom <= 1.0f || g_zoom > 3.0f ||
+        g_map.scene_w <= 0 || g_map.scene_h <= 0 ||
+        g_map.rw <= 0 || g_map.rh <= 0 ||
+        g_map.base_kx <= 0.0f || g_map.base_ky <= 0.0f ||
+        g_map.kx <= 0.0f || g_map.ky <= 0.0f ||
+        !isfinite(g_map.base_kx) || !isfinite(g_map.base_ky) ||
+        !isfinite(g_map.kx) || !isfinite(g_map.ky) ||
+        !isfinite(g_map.off_x) || !isfinite(g_map.off_y)) {
+        pthread_mutex_unlock(&g_map_lock);
+        return 0;
+    }
+
+    if (!isfinite(ox) || !isfinite(oy)) {
+        pthread_mutex_unlock(&g_map_lock);
+        return 0;
+    }
+
+    cursor_x = (ox - g_map.off_x) / g_map.kx;
+    cursor_y = (oy - g_map.off_y) / g_map.ky;
+
+    if (cursor_x < 0.0) cursor_x = 0.0;
+    if (cursor_y < 0.0) cursor_y = 0.0;
+    if (cursor_x > g_map.scene_w - 1) cursor_x = g_map.scene_w - 1;
+    if (cursor_y > g_map.scene_h - 1) cursor_y = g_map.scene_h - 1;
+
+    next_x = g_map.off_x;
+    next_y = g_map.off_y;
+    image_w = g_map.scene_w * g_map.kx;
+    image_h = g_map.scene_h * g_map.ky;
+
+    if (image_w > g_map.rw) {
+        float left = ((float)g_map.rx - g_map.off_x) / g_map.kx;
+        float right = ((float)(g_map.rx + g_map.rw) - g_map.off_x) / g_map.kx;
+        float margin = (right - left) * 0.2f;
+
+        if (cursor_x < left + margin)
+            next_x += (float)(left + margin - cursor_x) * g_map.kx * 0.5f;
+        else if (cursor_x > right - margin)
+            next_x -= (float)(cursor_x - (right - margin)) * g_map.kx * 0.5f;
+
+        float min_x = (float)g_map.rx + g_map.rw - image_w;
+        if (next_x < min_x) next_x = min_x;
+        if (next_x > g_map.rx) next_x = (float)g_map.rx;
+    }
+
+    if (image_h > g_map.rh) {
+        float top = ((float)g_map.ry - g_map.off_y) / g_map.ky;
+        float bottom = ((float)(g_map.ry + g_map.rh) - g_map.off_y) / g_map.ky;
+        float margin = (bottom - top) * 0.2f;
+
+        if (cursor_y < top + margin)
+            next_y += (float)(top + margin - cursor_y) * g_map.ky * 0.5f;
+        else if (cursor_y > bottom - margin)
+            next_y -= (float)(cursor_y - (bottom - margin)) * g_map.ky * 0.5f;
+
+        float min_y = (float)g_map.ry + g_map.rh - image_h;
+        if (next_y < min_y) next_y = min_y;
+        if (next_y > g_map.ry) next_y = (float)g_map.ry;
+    }
+
+    if (!isfinite(next_x) || !isfinite(next_y)) {
+        pthread_mutex_unlock(&g_map_lock);
+        return 0;
+    }
+
+    changed = fabsf(next_x - g_map.off_x) >= 0.5f ||
+              fabsf(next_y - g_map.off_y) >= 0.5f;
+    if (!changed) {
+        pthread_mutex_unlock(&g_map_lock);
+        return 0;
+    }
+
+    g_map.off_x = next_x;
+    g_map.off_y = next_y;
+
+    pthread_mutex_lock(&g_game_picture_lock);
+    g_game_picture_rect[0] = g_map.off_x;
+    g_game_picture_rect[1] = g_map.off_y;
+    g_game_picture_rect[2] = g_map.off_x + g_map.scene_w * g_map.kx;
+    g_game_picture_rect[3] = g_map.off_y + g_map.scene_h * g_map.ky;
+    pthread_mutex_unlock(&g_game_picture_lock);
+    pthread_mutex_unlock(&g_map_lock);
+    return 1;
 }
 
 static void init_black_image(void);
@@ -1164,12 +1410,35 @@ static int swap_init_locked(void) {
         SWLOGE("present: vkCreateSwapchainKHR failed (%d)", (int)cr);
         return -1;
     }
-    g_vk.GetSwapchainImagesKHR(g_dev, g_swapchain, &g_nimg, NULL);
+    cr = g_vk.GetSwapchainImagesKHR(g_dev, g_swapchain, &g_nimg, NULL);
+    if (cr != VK_SUCCESS || !g_nimg) {
+        SWLOGE("present: vkGetSwapchainImagesKHR count failed (%s)", vk_result_name(cr));
+        g_nimg = 0;
+        return -1;
+    }
     g_images = calloc(g_nimg, sizeof(VkImage));
-    g_vk.GetSwapchainImagesKHR(g_dev, g_swapchain, &g_nimg, g_images);
+    if (!g_images) {
+        SWLOGE("present: failed to allocate swapchain image list");
+        g_nimg = 0;
+        return -1;
+    }
+    cr = g_vk.GetSwapchainImagesKHR(g_dev, g_swapchain, &g_nimg, g_images);
+    if (cr != VK_SUCCESS) {
+        SWLOGE("present: vkGetSwapchainImagesKHR failed (%s)", vk_result_name(cr));
+        free(g_images);
+        g_images = NULL;
+        g_nimg = 0;
+        return -1;
+    }
+    if (create_present_semaphores() != 0) {
+        SWLOGE("present: failed to initialize per-image present semaphores");
+        return -1;
+    }
 
     droiddeck_log("gpu", "screen output %ux%u, %u buffers, vsync%s", g_extent.width, g_extent.height, g_nimg,
                g_swap_extra ? " (frame generation: several presents per frame)" : "");
+    droiddeck_log("gpu", "present synchronization: %u render-finished semaphores, one per swapchain image",
+                  g_rnd_count);
     return 0;
 }
 
@@ -2490,6 +2759,21 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
         pass_n = 1;
         overlay_start = source_end;
     }
+    const int upscale_w = (int)(scene_w * g_map.kx + 0.5f);
+    const int upscale_h = (int)(scene_h * g_map.ky + 0.5f);
+    const int post_upscale = fx && fg && !hf && !cb && vkp_effects_upscaling() &&
+                             vkp_effects_prepare_generated() &&
+                             (upscale_w > input_w || upscale_h > input_h);
+    if (post_upscale) {
+        static int last_input_w, last_input_h, last_output_w, last_output_h;
+        if (input_w != last_input_w || input_h != last_input_h ||
+            upscale_w != last_output_w || upscale_h != last_output_h) {
+            droiddeck_log("framegen", "post-upscale: interpolate %dx%d, spatial filter each present to %dx%d",
+                          input_w, input_h, upscale_w, upscale_h);
+            last_input_w = input_w; last_input_h = input_h;
+            last_output_w = upscale_w; last_output_h = upscale_h;
+        }
+    }
     const int deep = hf && n > 0 && fg && g_swap_is_hdr && !hf->tonemap && vkp_framegen_format_ok(FG_HDR_FMT) &&
                      ensure_img(&g_fgscene, scene_w, scene_h, FG_HDR_FMT,
                                 VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
@@ -2625,8 +2909,11 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
         if (fx) {
             int mapped_w = (int)(scene_w * g_map.kx + 0.5f), mapped_h = (int)(scene_h * g_map.ky + 0.5f);
             if (fg && !vkp_effects_sharpening()) { mapped_w = scene_w; mapped_h = scene_h; }
+            if (post_upscale) { mapped_w = input_w; mapped_h = input_h; }
             vkp_effects_set_formats(scene_fmt, scene_fmt, hdr_how == 1 || hdr_unconverted);
-            result = vkp_effects_run(cmd, scene_img, input_w, input_h, mapped_w, mapped_h, &rw, &rh);
+            result = post_upscale
+                         ? vkp_effects_run_before_generated(cmd, scene_img, input_w, input_h, &rw, &rh)
+                         : vkp_effects_run(cmd, scene_img, input_w, input_h, mapped_w, mapped_h, &rw, &rh);
             effects_overlay_draws(cmd, result, rw, rh, scene_w, scene_h,
                                   draws ? draws + overlay_start : NULL, n - overlay_start);
             release_external_client_draws(cmd, draws, n);
@@ -2649,7 +2936,12 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
             if (ngen > VKP_FG_MAX_GENERATIONS) ngen = VKP_FG_MAX_GENERATIONS;
         }
 
-        record_screen_blit(cmd, ngen ? gens[0] : result, rw, rh, scene_w, scene_h, img, blit_filter, cb);
+        VkImage screen = ngen ? gens[0] : result;
+        int screen_w = rw, screen_h = rh;
+        if (post_upscale)
+            screen = vkp_effects_run_generated(cmd, screen, rw, rh, upscale_w, upscale_h,
+                                               0, &screen_w, &screen_h);
+        record_screen_blit(cmd, screen, screen_w, screen_h, scene_w, scene_h, img, blit_filter, cb);
     }
     g_vk.EndCommandBuffer(cmd);
 
@@ -2673,14 +2965,27 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
             VkCommandBuffer ck = g_cmds[k];
             g_vk.ResetCommandBuffer(ck, 0);
             g_vk.BeginCommandBuffer(ck, &bi);
-            record_screen_blit(ck, k < ngen ? gens[k] : result, rw, rh, scene_w, scene_h, img, blit_filter, cb);
+            VkImage screen = k < ngen ? gens[k] : result;
+            int screen_w = rw, screen_h = rh;
+            if (post_upscale)
+                screen = vkp_effects_run_generated(ck, screen, rw, rh, upscale_w, upscale_h,
+                                                   k, &screen_w, &screen_h);
+            record_screen_blit(ck, screen, screen_w, screen_h, scene_w, scene_h, img, blit_filter, cb);
             g_vk.EndCommandBuffer(ck);
         }
         const int last = (k + 1 == presents);
         VkPipelineStageFlags wait = VK_PIPELINE_STAGE_TRANSFER_BIT;
+        /* A present-wait semaphore is reused only after this exact swapchain image
+         * has been acquired again; a frame-slot fence cannot prove present completion. */
+        if (img >= g_rnd_count || !g_rnds[img]) {
+            droiddeck_log("error", "present: image index %u exceeds semaphore count %u",
+                          img, g_rnd_count);
+            destroy_swapchain();
+            return -1;
+        }
         VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .waitSemaphoreCount = 1,
                            .pWaitSemaphores = &g_acqs[k], .pWaitDstStageMask = &wait, .commandBufferCount = 1,
-                           .pCommandBuffers = &g_cmds[k], .signalSemaphoreCount = 1, .pSignalSemaphores = &g_rnds[k]};
+                           .pCommandBuffers = &g_cmds[k], .signalSemaphoreCount = 1, .pSignalSemaphores = &g_rnds[img]};
         VkResult qr = g_vk.QueueSubmit(g_queue, 1, &si, last ? g_fence : VK_NULL_HANDLE);
         if (qr != VK_SUCCESS) {
             if (qr == VK_ERROR_DEVICE_LOST) device_lost("submit");
@@ -2690,7 +2995,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
         }
         fence_submitted = last;
         VkPresentInfoKHR pi = {.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .waitSemaphoreCount = 1,
-                               .pWaitSemaphores = &g_rnds[k], .swapchainCount = 1,
+                               .pWaitSemaphores = &g_rnds[img], .swapchainCount = 1,
                                .pSwapchains = &g_swapchain, .pImageIndices = &img};
         const int64_t t_pres = perf_now();
         pr = g_vk.QueuePresentKHR(g_queue, &pi);
@@ -2711,6 +3016,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
     VkResult fr = timed_wait(g_fence, UINT64_MAX);
     if (fr == VK_ERROR_DEVICE_LOST || pr == VK_ERROR_DEVICE_LOST) { device_lost("present"); return -1; }
     if (fr != VK_SUCCESS) return -1;
+    vkp_effects_release_generated_sources();
     if (fg) vkp_framegen_presented(presented_gen);
     if (pr == VK_ERROR_OUT_OF_DATE_KHR || pr == VK_ERROR_SURFACE_LOST_KHR) {
         droiddeck_log("gpu", "screen surface %s on present: rebuilding the swapchain", vk_result_name(pr));

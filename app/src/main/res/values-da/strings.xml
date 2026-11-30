@@ -1249,6 +1249,11 @@
     <string name="agent_action_prepare">Forbered</string>
     <string name="agent_connection_off">Trådløs fejlfinding kan ikke nås; Par slår den til</string>
     <string name="agent_action_pair">Par</string>
+    <string name="agent_step_connection_quest_hint">Quest har ingen parringsskærm. Kør én gang fra en computer: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS og adb tcpip 5555. Tryk derefter på Tillad, og godkend prompten i headsettet</string>
+    <string name="agent_action_allow">Tillad</string>
+    <string name="agent_connection_quest_waiting">Godkend “Tillad fejlretning?” i headsettet med Tillad altid markeret</string>
+    <string name="agent_connection_quest_failed">Kunne ikke oprette forbindelse. Godkend fejlretningsprompten i headsettet, eller kør adb tcpip 5555 fra en computer og prøv igen, hvis den ikke dukkede op</string>
+    <string name="agent_connection_quest_off">Trådløs fejlretning kan ikke nås. Tryk på Tillad for at konfigurere den igen</string>
     <string name="agent_action_install">Installer</string>
     <string name="agent_action_sign_in">Log ind</string>
     <string name="upd_pr">PR #%1$d</string>
@@ -1460,6 +1465,7 @@
     <string name="rail_percent">%1$d%%</string>
     <string name="rail_resume_named">Genoptag %1$s</string>
     <string name="roms_text">Vises som /root/ROMs i hver session. Intern lagerplads er på /root/Storage.</string>
+    <string name="roms_text_unmounted">Vises som /root/ROMs i hver session.</string>
     <string name="roms_none">Ingen mappe valgt</string>
     <string name="roms_applies">Gælder fra næste session. SD-kort fungerer.</string>
     <string name="roms_choose">Vælg mappe</string>
@@ -3221,6 +3227,8 @@
     <string name="storage_default_group">Installationsplacering</string>
     <string name="storage_default_title">Standardlager</string>
     <string name="storage_default_hint">Nye butiksinstallationer går til den valgte placering. Eksisterende spil bliver, hvor de er. Steam-biblioteker har deres egen indstilling.</string>
+    <string name="storage_shared_mount">Telefonens lager i Linux</string>
+    <string name="storage_shared_mount_hint">Monterer telefonens interne lager på /root/Storage. Når det er slået fra, monteres kun de spilmapper, du har tilføjet derfra. SD-kort påvirkes ikke. Træder i kraft ved næste session.</string>
     <string name="storage_default_ask">Spørg hver gang</string>
     <string name="storage_default_ask_detail">Vælg en placering for hver installation</string>
     <string name="storage_default_internal">Internt lager</string>
@@ -4147,4 +4155,6 @@
     <string name="steam_store_close_steam">Luk Steam først</string>
     <string name="steam_store_session_wait">Sæt Steam-downloaden på pause først</string>
     <string name="steam_store_linux_build">Dette spil installerer sin Linux-version. Installer det fra Steam.</string>
+    <string name="game_zoom_title">Spilzoom</string>
+    <string name="game_zoom_hint">Juster spillets forstørrelse fra 100 % til 300 %</string>
 </resources>

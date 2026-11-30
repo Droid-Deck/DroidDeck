@@ -1253,6 +1253,11 @@
     <string name="agent_action_prepare">Pregătește</string>
     <string name="agent_connection_off">Depanarea fără fir nu este accesibilă; „Asociază” o activează</string>
     <string name="agent_action_pair">Asociază</string>
+    <string name="agent_step_connection_quest_hint">Quest nu are ecran de asociere. De pe un computer, rulează o dată: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS și adb tcpip 5555. Apoi atinge Permite și acceptă solicitarea în cască</string>
+    <string name="agent_action_allow">Permite</string>
+    <string name="agent_connection_quest_waiting">Acceptă „Permiți remedierea erorilor?” în cască, cu Permite întotdeauna bifat</string>
+    <string name="agent_connection_quest_failed">Conectarea a eșuat. Acceptă solicitarea de remediere a erorilor în cască sau, dacă nu a apărut, rulează adb tcpip 5555 de pe un computer și încearcă din nou</string>
+    <string name="agent_connection_quest_off">Remedierea wireless a erorilor nu este accesibilă. Atinge Permite pentru a o configura din nou</string>
     <string name="agent_action_install">Instalează</string>
     <string name="agent_action_sign_in">Conectați-vă</string>
     <string name="upd_pr">PR #%1$d</string>
@@ -1468,6 +1473,7 @@
     <string name="rail_percent">%1$d%%</string>
     <string name="rail_resume_named">Reluare %1$s</string>
     <string name="roms_text">Apare ca /root/ROMs în fiecare sesiune. Stocarea internă este la /root/Storage.</string>
+    <string name="roms_text_unmounted">Apare ca /root/ROMs în fiecare sesiune.</string>
     <string name="roms_none">Niciun folder ales</string>
     <string name="roms_applies">Se aplică la sesiunea următoare. Cardurile SD funcționează.</string>
     <string name="roms_choose">Alege folderul</string>
@@ -3251,6 +3257,8 @@
     <string name="storage_default_group">Locație de instalare</string>
     <string name="storage_default_title">Stocare implicită</string>
     <string name="storage_default_hint">Instalările noi din magazine merg în locația selectată. Jocurile existente rămân unde sunt. Bibliotecile Steam își păstrează propria setare.</string>
+    <string name="storage_shared_mount">Stocarea telefonului în Linux</string>
+    <string name="storage_shared_mount_hint">Montează stocarea internă a telefonului în /root/Storage. Când este dezactivat, se montează doar folderele de jocuri pe care le-ați adăugat de acolo. Cardurile SD nu sunt afectate. Se aplică din următoarea sesiune.</string>
     <string name="storage_default_ask">Întreabă de fiecare dată</string>
     <string name="storage_default_ask_detail">Alege o destinație pentru fiecare instalare</string>
     <string name="storage_default_internal">Stocare internă</string>
@@ -4187,4 +4195,6 @@
     <string name="steam_store_close_steam">Închide mai întâi Steam</string>
     <string name="steam_store_session_wait">Pune mai întâi pe pauză descărcarea Steam</string>
     <string name="steam_store_linux_build">Acest joc își instalează versiunea pentru Linux. Instalează-l din Steam.</string>
+    <string name="game_zoom_title">Zoom joc</string>
+    <string name="game_zoom_hint">Reglați mărirea jocului între 100% și 300%</string>
 </resources>

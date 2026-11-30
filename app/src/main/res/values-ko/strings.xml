@@ -1246,6 +1246,11 @@
     <string name="agent_action_prepare">준비</string>
     <string name="agent_connection_off">무선 디버깅에 연결할 수 없습니다. 페어링하면 켜집니다</string>
     <string name="agent_action_pair">페어링</string>
+    <string name="agent_step_connection_quest_hint">Quest에는 페어링 화면이 없습니다. 컴퓨터에서 한 번 실행하세요: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS 및 adb tcpip 5555. 그런 다음 허용을 탭하고 헤드셋에서 요청을 수락하세요</string>
+    <string name="agent_action_allow">허용</string>
+    <string name="agent_connection_quest_waiting">헤드셋에서 \'디버깅을 허용하시겠습니까?\'를 항상 허용을 선택한 채로 수락하세요</string>
+    <string name="agent_connection_quest_failed">연결하지 못했습니다. 헤드셋에서 디버깅 요청을 수락하거나, 요청이 나타나지 않았다면 컴퓨터에서 adb tcpip 5555를 실행한 뒤 다시 시도하세요</string>
+    <string name="agent_connection_quest_off">무선 디버깅에 연결할 수 없습니다. 허용을 탭해 다시 설정하세요</string>
     <string name="agent_action_install">설치</string>
     <string name="agent_action_sign_in">로그인</string>
     <string name="upd_pr">PR #%1$d</string>
@@ -1453,6 +1458,7 @@
     <string name="rail_percent">%1$d%%</string>
     <string name="rail_resume_named">%1$s 재개</string>
     <string name="roms_text">각 세션에서 /root/ROMs로 표시됩니다. 내부 저장 공간은 /root/Storage에 있습니다.</string>
+    <string name="roms_text_unmounted">각 세션에서 /root/ROMs로 표시됩니다.</string>
     <string name="roms_none">선택된 폴더 없음</string>
     <string name="roms_applies">다음 세션에 적용됩니다. SD 카드를 지원합니다.</string>
     <string name="roms_choose">폴더 선택</string>
@@ -3192,6 +3198,8 @@
     <string name="storage_default_group">설치 위치</string>
     <string name="storage_default_title">기본 저장소</string>
     <string name="storage_default_hint">새 스토어 설치는 선택한 위치에 저장됩니다. 기존 게임은 그대로 유지됩니다. Steam 라이브러리는 자체 설정을 따릅니다.</string>
+    <string name="storage_shared_mount">Linux에서 휴대폰 저장소</string>
+    <string name="storage_shared_mount_hint">휴대폰 내부 저장소를 /root/Storage에 마운트합니다. 끄면 그곳에서 추가한 게임 폴더만 마운트됩니다. SD 카드에는 영향이 없습니다. 다음 세션부터 적용됩니다.</string>
     <string name="storage_default_ask">매번 묻기</string>
     <string name="storage_default_ask_detail">설치할 때마다 위치 선택</string>
     <string name="storage_default_internal">내부 저장소</string>
@@ -4117,4 +4125,6 @@
     <string name="steam_store_close_steam">먼저 Steam을 닫으세요</string>
     <string name="steam_store_session_wait">먼저 Steam 다운로드를 일시 중지하세요</string>
     <string name="steam_store_linux_build">이 게임은 Linux 버전을 설치합니다. Steam에서 설치하세요.</string>
+    <string name="game_zoom_title">게임 확대</string>
+    <string name="game_zoom_hint">게임 확대율을 100%에서 300%까지 조정합니다</string>
 </resources>

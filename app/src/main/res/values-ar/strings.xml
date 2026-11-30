@@ -1265,6 +1265,11 @@
     <string name="agent_action_prepare">تحضير</string>
     <string name="agent_connection_off">تعذّر الوصول إلى تصحيح الأخطاء اللاسلكي؛ زر الاقتران يشغّله</string>
     <string name="agent_action_pair">اقتران</string>
+    <string name="agent_step_connection_quest_hint">لا يحتوي Quest على شاشة اقتران. من حاسوب، شغّل مرة واحدة: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS و adb tcpip 5555. ثم اضغط «السماح» واقبل الطلب في النظارة</string>
+    <string name="agent_action_allow">السماح</string>
+    <string name="agent_connection_quest_waiting">اقبل «السماح بتصحيح الأخطاء؟» في النظارة مع تحديد «السماح دائمًا»</string>
+    <string name="agent_connection_quest_failed">تعذّر الاتصال. اقبل طلب تصحيح الأخطاء في النظارة، وإن لم يظهر، شغّل adb tcpip 5555 من حاسوب ثم حاول مجددًا</string>
+    <string name="agent_connection_quest_off">تعذّر الوصول إلى تصحيح الأخطاء اللاسلكي. اضغط «السماح» لإعداده من جديد</string>
     <string name="agent_action_install">تثبيت</string>
     <string name="agent_action_sign_in">تسجيل الدخول</string>
     <string name="upd_pr">PR #%1$d</string>
@@ -1492,6 +1497,7 @@
     <string name="rail_percent">%1$d%%</string>
     <string name="rail_resume_named">استئناف %1$s</string>
     <string name="roms_text">يظهر باسم /root/ROMs في كل جلسة. مساحة التخزين الداخلية متاحة في /root/Storage.</string>
+    <string name="roms_text_unmounted">يظهر باسم /root/ROMs في كل جلسة.</string>
     <string name="roms_none">لم يتم اختيار مجلد</string>
     <string name="roms_applies">يُطبَّق في الجلسة التالية. بطاقات SD مدعومة.</string>
     <string name="roms_choose">اختيار مجلد</string>
@@ -3341,6 +3347,8 @@
     <string name="storage_default_group">موقع التثبيت</string>
     <string name="storage_default_title">التخزين الافتراضي</string>
     <string name="storage_default_hint">تُثبَّت ألعاب المتاجر الجديدة في الموقع المحدد. تبقى الألعاب الحالية في مكانها. تحتفظ مكتبات Steam بإعدادها الخاص.</string>
+    <string name="storage_shared_mount">مساحة تخزين الهاتف في Linux</string>
+    <string name="storage_shared_mount_hint">يربط مساحة التخزين الداخلية لهاتفك في /root/Storage. عند إيقافه، تُربط فقط مجلدات الألعاب التي أضفتها منها. لا تتأثر بطاقات SD. يُطبَّق في الجلسة التالية.</string>
     <string name="storage_default_ask">السؤال في كل مرة</string>
     <string name="storage_default_ask_detail">اختر وجهة لكل تثبيت</string>
     <string name="storage_default_internal">مساحة التخزين الداخلية</string>
@@ -4307,4 +4315,6 @@
     <string name="steam_store_close_steam">أغلق Steam أولاً</string>
     <string name="steam_store_session_wait">أوقف تنزيل Steam مؤقتًا أولاً</string>
     <string name="steam_store_linux_build">تثبّت هذه اللعبة إصدار Linux الخاص بها. ثبّتها من Steam.</string>
+    <string name="game_zoom_title">تكبير اللعبة</string>
+    <string name="game_zoom_hint">اضبط تكبير اللعبة من 100% إلى 300%</string>
 </resources>

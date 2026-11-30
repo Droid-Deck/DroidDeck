@@ -1257,6 +1257,11 @@
     <string name="agent_action_prepare">Przygotuj</string>
     <string name="agent_connection_off">Debugowanie bezprzewodowe jest niedostępne; Paruj, aby je włączyć</string>
     <string name="agent_action_pair">Paruj</string>
+    <string name="agent_step_connection_quest_hint">Quest nie ma ekranu parowania. Na komputerze uruchom raz: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS oraz adb tcpip 5555. Następnie dotknij Zezwól i zaakceptuj monit w goglach</string>
+    <string name="agent_action_allow">Zezwól</string>
+    <string name="agent_connection_quest_waiting">Zaakceptuj „Zezwolić na debugowanie?” w goglach z zaznaczonym Zawsze zezwalaj</string>
+    <string name="agent_connection_quest_failed">Nie udało się połączyć. Zaakceptuj monit debugowania w goglach, a jeśli się nie pojawił, uruchom adb tcpip 5555 na komputerze i spróbuj ponownie</string>
+    <string name="agent_connection_quest_off">Debugowanie bezprzewodowe jest nieosiągalne. Dotknij Zezwól, aby skonfigurować je ponownie</string>
     <string name="agent_action_install">Zainstaluj</string>
     <string name="agent_action_sign_in">Zaloguj się</string>
     <string name="upd_pr">PR #%1$d</string>
@@ -1476,6 +1481,7 @@
     <string name="rail_percent">%1$d%%</string>
     <string name="rail_resume_named">Wznów %1$s</string>
     <string name="roms_text">W każdej sesji widoczny jako /root/ROMs. Pamięć wewnętrzna jest w /root/Storage.</string>
+    <string name="roms_text_unmounted">W każdej sesji widoczny jako /root/ROMs.</string>
     <string name="roms_none">Nie wybrano folderu</string>
     <string name="roms_applies">Zadziała od następnej sesji. Karty SD są obsługiwane.</string>
     <string name="roms_choose">Wybierz folder</string>
@@ -3281,6 +3287,8 @@
     <string name="storage_default_group">Miejsce instalacji</string>
     <string name="storage_default_title">Domyślna pamięć</string>
     <string name="storage_default_hint">Nowe instalacje ze sklepów trafiają do wybranego miejsca. Istniejące gry zostają, gdzie są. Biblioteki Steam mają własne ustawienie.</string>
+    <string name="storage_shared_mount">Pamięć telefonu w Linuksie</string>
+    <string name="storage_shared_mount_hint">Montuje pamięć wewnętrzną telefonu w /root/Storage. Po wyłączeniu montowane są tylko dodane z niej foldery gier. Nie dotyczy kart SD. Działa od następnej sesji.</string>
     <string name="storage_default_ask">Pytaj za każdym razem</string>
     <string name="storage_default_ask_detail">Wybieraj miejsce przy każdej instalacji</string>
     <string name="storage_default_internal">Pamięć wewnętrzna</string>
@@ -4227,4 +4235,6 @@
     <string name="steam_store_close_steam">Najpierw zamknij Steam</string>
     <string name="steam_store_session_wait">Najpierw wstrzymaj pobieranie ze Steam</string>
     <string name="steam_store_linux_build">Ta gra instaluje swoją wersję dla Linuksa. Zainstaluj ją ze Steama.</string>
+    <string name="game_zoom_title">Powiększenie gry</string>
+    <string name="game_zoom_hint">Dostosuj powiększenie gry w zakresie od 100% do 300%</string>
 </resources>

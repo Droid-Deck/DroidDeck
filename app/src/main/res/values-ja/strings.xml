@@ -1246,6 +1246,11 @@
     <string name="agent_action_prepare">準備</string>
     <string name="agent_connection_off">ワイヤレスデバッグに接続できません。ペアリングで有効になります</string>
     <string name="agent_action_pair">ペアリング</string>
+    <string name="agent_step_connection_quest_hint">Quest にはペア設定画面がありません。パソコンから一度だけ adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS と adb tcpip 5555 を実行し、[許可] をタップしてヘッドセットの確認を承認してください</string>
+    <string name="agent_action_allow">許可</string>
+    <string name="agent_connection_quest_waiting">ヘッドセットで「デバッグを許可しますか？」を、[常に許可] にチェックを入れて承認してください</string>
+    <string name="agent_connection_quest_failed">接続できませんでした。ヘッドセットでデバッグの確認を承認してください。表示されなかった場合は、パソコンから adb tcpip 5555 を実行してもう一度お試しください</string>
+    <string name="agent_connection_quest_off">ワイヤレス デバッグに接続できません。[許可] をタップして設定し直してください</string>
     <string name="agent_action_install">インストール</string>
     <string name="agent_action_sign_in">サインイン</string>
     <string name="upd_pr">PR #%1$d</string>
@@ -1453,6 +1458,7 @@
     <string name="rail_percent">%1$d%%</string>
     <string name="rail_resume_named">%1$sを再開</string>
     <string name="roms_text">各セッションで /root/ROMs として表示されます。内部ストレージは /root/Storage にあります。</string>
+    <string name="roms_text_unmounted">各セッションで /root/ROMs として表示されます。</string>
     <string name="roms_none">フォルダが選択されていません</string>
     <string name="roms_applies">次回のセッションで有効になります。SDカードをサポートしています。</string>
     <string name="roms_choose">フォルダを選択</string>
@@ -3192,6 +3198,8 @@
     <string name="storage_default_group">インストール先</string>
     <string name="storage_default_title">デフォルトのストレージ</string>
     <string name="storage_default_hint">ストアからの新しいインストールは選択した場所に保存されます。既存のゲームはそのままです。Steamライブラリは独自の設定を使用します。</string>
+    <string name="storage_shared_mount">Linux でのスマホのストレージ</string>
+    <string name="storage_shared_mount_hint">スマホの内部ストレージを /root/Storage にマウントします。オフにすると、そこから追加したゲームフォルダーだけがマウントされます。SD カードには影響しません。次のセッションから適用されます。</string>
     <string name="storage_default_ask">毎回確認する</string>
     <string name="storage_default_ask_detail">インストールごとに保存先を選択します</string>
     <string name="storage_default_internal">内部ストレージ</string>
@@ -4117,4 +4125,6 @@
     <string name="steam_store_close_steam">先に Steam を閉じてください</string>
     <string name="steam_store_session_wait">先に Steam のダウンロードを一時停止してください</string>
     <string name="steam_store_linux_build">このゲームは Linux 版をインストールします。Steam からインストールしてください。</string>
+    <string name="game_zoom_title">ゲームズーム</string>
+    <string name="game_zoom_hint">ゲームの拡大率を100%から300%の間で調整します</string>
 </resources>
