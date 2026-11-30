@@ -1246,6 +1246,11 @@
     <string name="agent_action_prepare">Chuẩn bị</string>
     <string name="agent_connection_off">Không truy cập được gỡ lỗi không dây; Ghép đôi sẽ bật tính năng này</string>
     <string name="agent_action_pair">Ghép đôi</string>
+    <string name="agent_step_connection_quest_hint">Quest không có màn hình ghép nối. Từ máy tính, chạy một lần: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS và adb tcpip 5555. Sau đó nhấn Cho phép và chấp nhận lời nhắc trong kính</string>
+    <string name="agent_action_allow">Cho phép</string>
+    <string name="agent_connection_quest_waiting">Chấp nhận “Cho phép gỡ lỗi?” trong kính, với Luôn cho phép được chọn</string>
+    <string name="agent_connection_quest_failed">Không thể kết nối. Chấp nhận lời nhắc gỡ lỗi trong kính, hoặc nếu không thấy lời nhắc, hãy chạy adb tcpip 5555 từ máy tính rồi thử lại</string>
+    <string name="agent_connection_quest_off">Không thể kết nối gỡ lỗi không dây. Nhấn Cho phép để thiết lập lại</string>
     <string name="agent_action_install">Cài đặt</string>
     <string name="agent_action_sign_in">Đăng nhập</string>
     <string name="upd_pr">PR #%1$d</string>

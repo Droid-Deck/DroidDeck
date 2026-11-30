@@ -1249,6 +1249,11 @@
     <string name="agent_action_prepare">Forbered</string>
     <string name="agent_connection_off">Trådløs fejlfinding kan ikke nås; Par slår den til</string>
     <string name="agent_action_pair">Par</string>
+    <string name="agent_step_connection_quest_hint">Quest har ingen parringsskærm. Kør én gang fra en computer: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS og adb tcpip 5555. Tryk derefter på Tillad, og godkend prompten i headsettet</string>
+    <string name="agent_action_allow">Tillad</string>
+    <string name="agent_connection_quest_waiting">Godkend “Tillad fejlretning?” i headsettet med Tillad altid markeret</string>
+    <string name="agent_connection_quest_failed">Kunne ikke oprette forbindelse. Godkend fejlretningsprompten i headsettet, eller kør adb tcpip 5555 fra en computer og prøv igen, hvis den ikke dukkede op</string>
+    <string name="agent_connection_quest_off">Trådløs fejlretning kan ikke nås. Tryk på Tillad for at konfigurere den igen</string>
     <string name="agent_action_install">Installer</string>
     <string name="agent_action_sign_in">Log ind</string>
     <string name="upd_pr">PR #%1$d</string>

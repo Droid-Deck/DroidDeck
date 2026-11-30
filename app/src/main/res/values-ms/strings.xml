@@ -1246,6 +1246,11 @@
     <string name="agent_action_prepare">Sediakan</string>
     <string name="agent_connection_off">Penyahpepijatan wayarles tidak dapat dicapai; Pasangkan menghidupkannya</string>
     <string name="agent_action_pair">Pasangkan</string>
+    <string name="agent_step_connection_quest_hint">Quest tiada skrin pasangan. Dari komputer, jalankan sekali: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS dan adb tcpip 5555. Kemudian ketik Benarkan dan terima gesaan dalam set kepala</string>
+    <string name="agent_action_allow">Benarkan</string>
+    <string name="agent_connection_quest_waiting">Terima “Benarkan penyahpepijatan?” dalam set kepala, dengan Sentiasa benarkan ditanda</string>
+    <string name="agent_connection_quest_failed">Tidak dapat bersambung. Terima gesaan penyahpepijatan dalam set kepala, atau jika tiada, jalankan adb tcpip 5555 dari komputer dan cuba lagi</string>
+    <string name="agent_connection_quest_off">Penyahpepijatan wayarles tidak dapat dicapai. Ketik Benarkan untuk menyediakannya semula</string>
     <string name="agent_action_install">Pasang</string>
     <string name="agent_action_sign_in">Log masuk</string>
     <string name="upd_pr">PR #%1$d</string>
