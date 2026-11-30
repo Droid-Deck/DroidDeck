@@ -17,7 +17,7 @@ failures, so two such entries at the head stop all slab reclaim for the
 screen: every later small buffer gets a fresh 2 MB slab and nothing is ever
 freed.
 
-Wine's WineD3D (Gothic II through Proton 11, Zink on Venus) can hit this
+WineD3D through Proton 11 with Zink on Venus can hit this
 as soon as it enters the 3D world: about 0.2 new slabs per frame,
 gigabytes of GPU memory after a few minutes, until Android kills the
 session. Clear the usage the same way bo_destroy_or_cache() does.
@@ -31,12 +31,10 @@ MR !41936), which relies on the per-BO submit_count tracking added in
 diff --git a/src/gallium/drivers/zink/zink_bo.c b/src/gallium/drivers/zink/zink_bo.c
 --- a/src/gallium/drivers/zink/zink_bo.c
 +++ b/src/gallium/drivers/zink/zink_bo.c
-@@ -185,6 +185,10 @@
+@@ -185,6 +185,8 @@
     struct zink_bo *bo = zink_bo(pbuf);
  
     assert(!bo->mem);
-+   /* no batch references the entry any more: any usage left is stale and
-+    * would keep it out of reclaim forever (see bo_destroy_or_cache) */
 +   bo->reads.u = NULL;
 +   bo->writes.u = NULL;
  
