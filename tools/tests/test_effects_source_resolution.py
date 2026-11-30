@@ -599,24 +599,30 @@ static void check_allocation(void) {
     assert(recorded_blits[1].dstOffsets[1].x == 1920 && recorded_blits[1].dstOffsets[1].y == 1080);
     assert(target_w == 1920 && target_h == 1080);
 }
-static void check_framegen_output(int scaling, int cas, int grading, int panel) {
+static void check_framegen_output(int scaling, int cas, int grading, int panel, int post_upscale) {
     reset(); framegen = 1; postprocessing = grading;
     g_cur = (struct fx_settings){scaling, cas, cas ? 60 : 0};
     g_extent = (VkExtent2D){2880, 1620};
     struct vkp_draw draw = fullscreen();
     run_path(0, &draw, 1, NULL);
     assert(effects_count == 1);
-    assert(output_w == (panel ? 2880 : 1920) && output_h == (panel ? 1620 : 1080));
+    if (post_upscale) {
+        assert(output_w == 1280 && output_h == 720);
+        assert(screen_count == 1);
+        assert(screen_widths[0] == 2880 && screen_heights[0] == 1620);
+    } else {
+        assert(output_w == (panel ? 2880 : 1920) && output_h == (panel ? 1620 : 1080));
+    }
 }
 static void check_framegen_sharpening(void) {
-    check_framegen_output(4, 0, 0, 1);
-    check_framegen_output(3, 0, 0, 1);
-    check_framegen_output(8, 0, 0, 1);
-    check_framegen_output(0, 1, 1, 1);
-    check_framegen_output(1, 1, 1, 1);
-    check_framegen_output(0, 0, 1, 0);
-    check_framegen_output(6, 0, 0, 0);
-    check_framegen_output(2, 0, 1, 0);
+    check_framegen_output(4, 0, 0, 1, 1);
+    check_framegen_output(3, 0, 0, 1, 1);
+    check_framegen_output(8, 0, 0, 1, 1);
+    check_framegen_output(0, 1, 1, 1, 0);
+    check_framegen_output(1, 1, 1, 1, 0);
+    check_framegen_output(0, 0, 1, 0, 0);
+    check_framegen_output(6, 0, 0, 0, 0);
+    check_framegen_output(2, 0, 1, 0, 0);
 }
 static void check_framegen_upscale(void) {
     for (int count = 0; count <= VKP_FG_MAX_GENERATIONS; count++) {
