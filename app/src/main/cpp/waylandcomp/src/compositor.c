@@ -1368,7 +1368,6 @@ static void surface_drop_idle(struct surface *s) {
 static struct wl_event_source *g_cursor_retry;
 static int on_cursor_retry(void *data);
 
-/* A cursor buffer whose client write is unfinished is held rather than released, and read again later. */
 static void cursor_publish_or_hold(struct surface *s, struct wl_resource *buffer) {
     if (!cursor_publish_buffer(s, buffer)) { send_buffer_release(buffer); return; }
     if (!g_cursor_retry)
@@ -2523,7 +2522,6 @@ static int64_t scene_next_due(int64_t now, int64_t due, int limit) {
     return due > 0 && now - due < interval ? due + interval : now + interval;
 }
 
-/* A copy that would wait for an unfinished client write keeps the layers on screen. */
 static int copy_ready(const struct draw_list *dl) { return vkp_draws_client_writes_done(dl->d, dl->n); }
 
 static void render_scene(void) {

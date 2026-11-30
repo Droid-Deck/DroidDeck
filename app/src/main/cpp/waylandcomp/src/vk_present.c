@@ -1634,11 +1634,6 @@ static void release_external_client_draws(VkCommandBuffer cmd, const struct vkp_
     }
 }
 
-/* Clients commit a dma-buf as soon as their GPU work is queued, and nothing here offers explicit sync, so
- * reads of a client's buffer first wait for the write fences the client's driver attached to it. The wait
- * runs on the CPU before anything is recorded: a write still running at the deadline skips the frame, and
- * the fences stay on the buffer for the next attempt. Until that write finishes, its image is only checked,
- * so fallback paths and retries do not block again. */
 #define CLIENT_WRITE_WAIT_NS 100000000LL
 static unsigned g_client_write_deferrals;
 

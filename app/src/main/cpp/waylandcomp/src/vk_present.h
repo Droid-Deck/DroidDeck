@@ -46,10 +46,8 @@ struct vkp_image *vkp_image_import_dmabuf(int fd, uint32_t drm_format, uint64_t 
 int vkp_image_is_dmabuf(const struct vkp_image *img);
 struct AHardwareBuffer;
 int vkp_can_import_ahb(void);
-/* The fd stays the caller's and must outlive the image. */
 void vkp_image_track_client_writes(struct vkp_image *img, int dmabuf_fd);
 int vkp_image_client_writes_done(struct vkp_image *img);
-/* Counts reads skipped because a client write was still running; such a frame keeps what is on screen. */
 unsigned vkp_client_write_deferrals(void);
 void vkp_note_client_write_deferral(void);
 struct vkp_image *vkp_image_import_ahb(struct AHardwareBuffer *ahb, char *info, size_t info_n);
