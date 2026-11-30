@@ -237,6 +237,8 @@ static int64_t now_ns(void) {
     return (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
 }
 
+static void pacer_timeline_published(int64_t grid_ns, int64_t lead_ns, int64_t period_ns);
+
 void sc_layer_frame_timeline(int64_t present_ns, int64_t deadline_ns, int64_t period_ns) {
     pthread_mutex_lock(&g_timeline_lock);
     g_timeline_present_ns = present_ns;
@@ -244,6 +246,7 @@ void sc_layer_frame_timeline(int64_t present_ns, int64_t deadline_ns, int64_t pe
     g_timeline_period_ns = period_ns;
     pthread_mutex_unlock(&g_timeline_lock);
     present_cadence_set_timeline(present_ns, deadline_ns, period_ns, now_ns());
+    pacer_timeline_published(present_ns, present_ns - deadline_ns, period_ns);
 }
 
 static int64_t cadence_target(int64_t now, int64_t earliest, int64_t period) {
@@ -378,6 +381,7 @@ static pthread_mutex_t g_pacer_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_pacer_cond;
 static pthread_once_t g_pacer_once = PTHREAD_ONCE_INIT;
 static int g_pacer_ok;
+static atomic_int g_pacer_running;
 static struct pacer_item g_pacer_q[PACER_QUEUE];
 static int g_pacer_head, g_pacer_n;
 static int64_t g_pacer_fill_until_ns;
@@ -511,8 +515,28 @@ static void pacer_init(void) {
     pthread_t thread;
     g_pacer_ok = pthread_create(&thread, &ta, pacer_main, NULL) == 0;
     pthread_attr_destroy(&ta);
+    atomic_store(&g_pacer_running, g_pacer_ok);
     if (g_pacer_ok) pthread_setname_np(thread, "dd-present");
     else droiddeck_log("layer", "presenter thread could not start: game frames are applied as soon as they are ready");
+}
+
+/* The presenter sleeps until the deadline it planned for; a refresh that moved wakes it to plan
+ * again. Runs on the screen tick's thread. */
+static void pacer_timeline_published(int64_t grid_ns, int64_t lead_ns, int64_t period_ns) {
+    static int64_t last_grid, last_lead, last_period;
+    if (period_ns <= 0) return;
+    const int64_t on_last_grid =
+        last_period ? present_cadence_vsync_at_or_after(grid_ns - period_ns / 2, last_grid, period_ns) : 0;
+    const int moved = !last_period || llabs(period_ns - last_period) > last_period / 16 ||
+                      llabs(lead_ns - last_lead) > PRESENT_CADENCE_APPLY_NS / 2 ||
+                      llabs(grid_ns - on_last_grid) > PRESENT_CADENCE_APPLY_NS / 2;
+    last_grid = grid_ns;
+    last_lead = lead_ns;
+    last_period = period_ns;
+    if (!moved || !atomic_load(&g_pacer_running)) return;
+    pthread_mutex_lock(&g_pacer_lock);
+    pthread_cond_signal(&g_pacer_cond);
+    pthread_mutex_unlock(&g_pacer_lock);
 }
 
 static void pacer_lock(void) {
@@ -1157,16 +1181,17 @@ void sc_layer_cadence_take(struct present_cadence_stats *out) {
 }
 
 static int64_t fence_signal_ns(int fd) {
-    struct sync_fence_info fi[4];
     struct sync_file_info info;
-    memset(fi, 0, sizeof(fi));
     memset(&info, 0, sizeof(info));
-    info.num_fences = 4;
+    if (ioctl(fd, SYNC_IOC_FILE_INFO, &info) != 0 || info.status != 1 || info.num_fences == 0) return 0;
+    struct sync_fence_info *fi = calloc(info.num_fences, sizeof(*fi));
+    if (!fi) return 0;
     info.sync_fence_info = (uint64_t)(uintptr_t)fi;
-    if (ioctl(fd, SYNC_IOC_FILE_INFO, &info) != 0 || info.status != 1) return 0;
     int64_t t = 0;
-    for (uint32_t i = 0; i < info.num_fences && i < 4; i++)
-        if ((int64_t)fi[i].timestamp_ns > t) t = (int64_t)fi[i].timestamp_ns;
+    if (ioctl(fd, SYNC_IOC_FILE_INFO, &info) == 0 && info.status == 1)
+        for (uint32_t i = 0; i < info.num_fences; i++)
+            if ((int64_t)fi[i].timestamp_ns > t) t = (int64_t)fi[i].timestamp_ns;
+    free(fi);
     return t;
 }
 
@@ -1175,13 +1200,15 @@ static int64_t g_ready_ref_ns;
 
 /* A zero-copy frame is committed before the client's GPU work on it is done, and SurfaceFlinger
  * only takes it once its fence has signalled. The planner learns that wait from the fence's signal
- * time, read when the next frame arrives. */
+ * time, read when a later frame arrives; while the fence is pending, later frames are not sampled. */
 static void zero_copy_ready(int64_t ref_ns, int fd) {
     if (g_ready_fd >= 0) {
-        const int64_t now = now_ns();
-        int64_t done = fence_signal_ns(g_ready_fd);
-        if (!done) done = now;
-        if (g_ready_ref_ns && done - g_ready_ref_ns < PRESENT_CADENCE_MAX_AHEAD_NS)
+        const int64_t done = fence_signal_ns(g_ready_fd);
+        if (!done && now_ns() - g_ready_ref_ns < PRESENT_CADENCE_MAX_AHEAD_NS) {
+            if (fd >= 0) close(fd);
+            return;
+        }
+        if (done && done - g_ready_ref_ns < PRESENT_CADENCE_MAX_AHEAD_NS)
             present_cadence_note_wait(&g_cadence, done - g_ready_ref_ns);
         close(g_ready_fd);
     }

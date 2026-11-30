@@ -2589,8 +2589,11 @@ static void render_scene(void) {
         vkp_apply_window_request();
         sc_layer_hide_overlay();
         const void *hdr_frame = NULL;
-        for (int i = dl.n - 1; i >= 0 && !hdr_frame; i--)
-            if (hs.is_hdr && hs.is_hdr[i]) hdr_frame = dl.d[i].img;
+        int64_t hdr_area = -1;
+        for (int i = dl.n - 1; i >= 0; i--) {
+            const int64_t area = (int64_t)dl.d[i].dw * dl.d[i].dh;
+            if (hs.is_hdr && hs.is_hdr[i] && area > hdr_area) { hdr_frame = dl.d[i].img; hdr_area = area; }
+        }
         const int generated = framegen ? sc_layer_present_generated(dl.d, dl.n, &hs.hf, w, h, 1, hs.color) : 0;
         if (framegen) g_framegen_layer = generated >= 0;
         if (generated > 0 && g_framegen_layer_said != 3) {
@@ -4417,7 +4420,7 @@ static int on_stats_timer(void *data) {
             droiddeck_log("pacing", "last 10 s: %u game frames held to a steady cadence (every %u refreshes at the end), "
                        "%.2f/%.2f ms planned from arrival to screen, %u ready too late for their refresh, %u shown unpaced | "
                        "presenter: %u filler refreshes, %u refreshes left empty, %u frames past their refresh, %u late wake-ups, "
-                       "frames applied %.2f ms before SurfaceFlinger's deadline, %.2f ms before their refresh",
+                       "planned timing: %.2f ms before SurfaceFlinger's deadline, %.2f ms before their refresh",
                        cs.paced, cs.interval, cs.paced ? (double)cs.latency_ns / 1e6 / cs.paced : 0.0,
                        (double)cs.latency_max_ns / 1e6, cs.late, cs.unpaced, cs.fillers, cs.skipped, cs.overdue, cs.woke_late,
                        (double)PRESENT_CADENCE_APPLY_NS / 1e6, (double)cs.lead_ns / 1e6);
