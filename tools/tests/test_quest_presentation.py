@@ -56,6 +56,20 @@ int AHardwareBuffer_lock(AHardwareBuffer *, uint64_t, int32_t, const ARect *, vo
 int AHardwareBuffer_unlock(AHardwareBuffer *, int32_t *);
 void AHardwareBuffer_release(AHardwareBuffer *);
 ''')
+            vulkan = work / 'vulkan'
+            vulkan.mkdir()
+            (vulkan / 'vulkan.h').write_text('''#pragma once
+#include <stdint.h>
+typedef void *VkInstance;
+typedef void *VkPhysicalDevice;
+typedef void *VkDevice;
+typedef void *VkQueue;
+typedef void *VkCommandBuffer;
+typedef void *VkImage;
+typedef void *VkImageView;
+typedef int VkFormat;
+typedef void (*PFN_vkGetInstanceProcAddr)(void);
+''')
             binary = work / 'test-presentation'
             subprocess.run(['cc', '-std=c11', '-O1', '-g', '-Wall', '-Wextra',
                             '-Wno-unused-parameter', '-Wno-unused-function',

@@ -3013,14 +3013,23 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
 }
 
 int vkp_render(int scene_w, int scene_h, const struct vkp_draw *draws, int n) {
-    if (vkp_quest_layer_presentation() && !vkp_framegen_active() && !vkp_cardboard_active()) {
+    if (vkp_quest_layer_presentation() && !vkp_cardboard_active()) {
         vkp_apply_window_request();
         sc_layer_hide_overlay();
         if (n > 0) {
-            if (sc_layer_present_pass(draws, n, scene_w, scene_h) != 0) {
+            const int fg = vkp_framegen_active();
+            const int generated = fg
+                ? sc_layer_present_generated(draws, n, NULL, scene_w, scene_h, 1, NULL) : 0;
+            const int r = fg ? (generated >= 0 ? 0 : -1)
+                             : sc_layer_present_pass(draws, n, scene_w, scene_h);
+            if (r != 0) {
                 static int said;
                 if (!said) { said = 1; droiddeck_log("error", "Quest scene layer unavailable; retaining the previous frame rather than using the corrupt Android swapchain"); }
                 return -1;
+            }
+            if (fg && generated > 0) {
+                static int said;
+                if (!said) { said = 1; droiddeck_log("framegen", "generated frames go on the Quest display layer"); }
             }
         } else {
             sc_layer_hide();
