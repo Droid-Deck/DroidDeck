@@ -5,6 +5,9 @@
 #include <linux/futex.h>
 #include <stdatomic.h>
 #include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -34,10 +37,35 @@ Java_com_droiddeck_launcher_session_PageCacheNative_fadviseDontNeed(JNIEnv *env,
     (void)clazz;
     const char *chars = (*env)->GetStringUTFChars(env, path, NULL);
     if (!chars) return ENOMEM;
-    int fd = open(chars, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    char *copy = strdup(chars);
     (*env)->ReleaseStringUTFChars(env, path, chars);
-    if (fd < 0) return errno;
-    int rc = posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
-    close(fd);
+    if (!copy) return ENOMEM;
+    int rc = EINVAL;
+    int fd = -1;
+    if (copy[0] != '/') goto done;
+    fd = open("/", O_RDONLY | O_CLOEXEC | O_DIRECTORY);
+    if (fd < 0) { rc = errno; goto done; }
+    char *part = copy + 1;
+    while (*part) {
+        char *slash = strchr(part, '/');
+        if (slash) *slash = '\0';
+        if (!*part || !strcmp(part, ".") || !strcmp(part, "..")) goto done;
+        int next = openat(fd, part, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK |
+                          (slash ? O_DIRECTORY : 0));
+        if (next < 0) { rc = errno; goto done; }
+        close(fd);
+        fd = next;
+        if (!slash) {
+            struct stat st;
+            if (fstat(fd, &st) < 0) { rc = errno; goto done; }
+            if (!S_ISREG(st.st_mode) || st.st_size < (8LL << 20)) goto done;
+            rc = posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
+            break;
+        }
+        part = slash + 1;
+    }
+done:
+    free(copy);
+    if (fd >= 0) close(fd);
     return rc;
 }

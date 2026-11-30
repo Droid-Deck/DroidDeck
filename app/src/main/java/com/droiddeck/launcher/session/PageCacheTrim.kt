@@ -38,41 +38,79 @@ internal object PageCacheTrim {
             "${trim.files} file(s), ${trim.failed} failed, ${trim.ms} ms"
     }
 
+    internal class Worker(
+        private val roots: () -> List<File>,
+        private val alive: () -> Boolean,
+        private val readMem: () -> Mem?,
+        private val clock: () -> Long,
+        private val advise: (String) -> Int,
+        private val report: (String) -> Unit,
+    ) {
+        private var baseline: Long? = null
+        private var files = emptyList<File>()
+        private var scanned: Long? = null
+        private var trimmed: Long? = null
+
+        fun poll() {
+            if (!alive()) return
+            val before = readMem() ?: return
+            val base = baseline
+            if (base == null) {
+                baseline = before.fileKb
+                return
+            }
+            val now = clock()
+            if (!shouldTrim(before, base) || trimmed?.let { now - it < MIN_TRIM_MS } == true) return
+            val began = now
+            if (scanned?.let { now - it >= RESCAN_MS } != false) {
+                val found = mutableListOf<File>()
+                for (root in roots()) {
+                    if (!alive()) return
+                    if (Files.isSymbolicLink(root.toPath())) continue
+                    val directory = root.canonicalFile
+                    for (file in directory.walkTopDown().onEnter {
+                        alive() && !Files.isSymbolicLink(it.toPath())
+                    }) {
+                        if (!alive()) return
+                        if (!Files.isSymbolicLink(file.toPath()) && file.isFile && file.length() >= MIN_FILE_BYTES) {
+                            found.add(file)
+                        }
+                    }
+                }
+                files = found.distinctBy { it.path }
+                scanned = clock()
+            }
+            var failed = 0
+            for (file in files) {
+                if (!alive()) return
+                if (advise(file.path) != 0) failed++
+            }
+            if (!alive()) return
+            val after = readMem()
+            if (!alive()) return
+            baseline = after?.fileKb ?: before.fileKb
+            val completed = clock()
+            trimmed = completed
+            report(describe(Trim(before, after, files.size, failed, completed - began)))
+        }
+    }
+
     fun start(roots: () -> List<File>, alive: () -> Boolean, report: (String) -> Unit = {}) {
         Thread({
-            var baseline = 0L
-            var files = emptyList<File>()
-            var scanned = 0L
-            var trimmed = 0L
+            val worker = Worker(
+                roots, alive,
+                { parse(File("/proc/meminfo").readText()) },
+                { System.nanoTime() / 1_000_000 },
+                PageCacheNative::fadviseDontNeed,
+                { message -> Log.i(TAG, message); report(message) },
+            )
             var failureLogged = false
             while (alive()) {
-                runCatching {
-                    val before = parse(File("/proc/meminfo").readText()) ?: return@runCatching
-                    val now = System.currentTimeMillis()
-                    if (!shouldTrim(before, baseline) || now - trimmed < MIN_TRIM_MS) return@runCatching
-                    if (now - scanned >= RESCAN_MS) {
-                        files = roots().asSequence().filter { root ->
-                            root.isDirectory && !Files.isSymbolicLink(root.toPath())
-                        }.flatMap { root ->
-                            root.walkTopDown().onEnter { !Files.isSymbolicLink(it.toPath()) }
-                        }.filter { file ->
-                            file.isFile && !Files.isSymbolicLink(file.toPath()) && file.length() >= MIN_FILE_BYTES
-                        }.toList()
-                        if (files.isNotEmpty()) scanned = now
-                    }
-                    val began = System.nanoTime()
-                    var failed = 0
-                    files.forEach { if (PageCacheNative.fadviseDontNeed(it.path) != 0) failed++ }
-                    val after = parse(File("/proc/meminfo").readText())
-                    baseline = after?.fileKb ?: before.fileKb
-                    trimmed = now
-                    val message = describe(Trim(before, after, files.size, failed, (System.nanoTime() - began) / 1_000_000))
-                    Log.i(TAG, message)
-                    report(message)
-                }.onFailure {
+                runCatching { worker.poll() }.onFailure {
                     if (!failureLogged) Log.w(TAG, "file cache trim failed: $it")
                     failureLogged = true
                 }
+                if (!alive()) break
                 Thread.sleep(POLL_MS)
             }
         }, "page-cache-trim").apply { isDaemon = true }.start()
