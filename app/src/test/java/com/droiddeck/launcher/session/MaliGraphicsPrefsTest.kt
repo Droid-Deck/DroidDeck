@@ -175,6 +175,35 @@ class MaliGraphicsPrefsTest {
         assertFalse(prefs.contains("maliGraphicsMode"))
     }
 
+    @Config(
+        instrumentedPackages = ["com.droiddeck.launcher.session.VenusComponent"],
+        shadows = [CompositorShadow::class, VenusAssetShadow::class],
+    )
+    @Test fun g2UltraAutoSkipsVenusButAllowsFixedVenus() {
+        SessionPrefs.setHostVulkanApi(context, "1.2.0")
+        assertEquals(MaliGraphicsMode.VENUS, MaliGraphics.resolve(context, MaliGraphicsMode.AUTO))
+        ShadowGpuInfo.setGpu(GpuInfo.Family.MALI_OTHER, "Mali-G2-Ultra-NX MC16")
+        prefs.edit().putBoolean("venus", true).putString("maliFallbackByAuto", "venus").commit()
+        assertEquals(MaliGraphicsMode.AUTO, SessionPrefs.maliGraphicsMode(context))
+
+        withRuntime("libvulkan_panfrost.so") {
+            assertEquals(MaliGraphicsMode.AUTO, MaliGraphics.resolve(context))
+        }
+        val bridged = launchEnvironment()
+        assertEquals("1", bridged["DD_VKBRIDGE"])
+        assertNull(bridged["DD_VENUS"])
+
+        assertTrue(bridgeBinary.delete())
+        val fallback = launchEnvironment()
+        assertNull(fallback["DD_VKBRIDGE"])
+        assertNull(fallback["DD_VENUS"])
+        assertEquals(MaliGraphicsMode.AUTO, SessionPrefs.maliGraphicsMode(context))
+
+        SessionPrefs.setMaliGraphicsMode(context, MaliGraphicsMode.VENUS)
+        assertNull(MaliGraphics.problem(context, MaliGraphics.resolve(context)))
+        assertEquals("1", launchEnvironment()["DD_VENUS"])
+    }
+
     @Test fun selectedRuntimeDoesNotOverrideFixedComponentsOrRewriteAuto() {
         val dir = File(context.filesDir, "${LinuxVulkanDriverManager.DIR_NAME}/selected").apply { mkdirs() }
         File(dir, "icd.json").writeText("{}")

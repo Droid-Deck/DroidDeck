@@ -3,6 +3,7 @@ package com.droiddeck.launcher.session
 import android.content.Context
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.core.DeviceSupport
+import com.droiddeck.launcher.gpu.GpuInfo
 import com.droiddeck.launcher.gpu.LinuxVulkanDriverManager
 import com.droiddeck.launcher.gpu.VkBridgeComponent
 import java.io.File
@@ -54,10 +55,13 @@ object MaliGraphics {
             else -> MaliGraphicsMode.AUTO
         }
         val drivers = LinuxVulkanDriverManager(context)
+        // Steam's webhelper stalls through Venus on G2-Ultra (#2879).
+        val venus = VenusComponent.available(context) && VenusComponent.hostVulkanTooOld(context) == null &&
+            !GpuInfo.detect().name.contains("G2-Ultra", ignoreCase = true)
         return resolve(
             choice ?: SessionPrefs.maliGraphicsMode(context),
             selectedDriver = drivers.isMaliCompatible(SessionPrefs.linuxDriver(context)),
-            venus = VenusComponent.available(context) && VenusComponent.hostVulkanTooOld(context) == null,
+            venus = venus,
             bridgeUsable = DeviceSupport.bridgeUsable() && bridgeBinaryPresent(context),
         )
     }

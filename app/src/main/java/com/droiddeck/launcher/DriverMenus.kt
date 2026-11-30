@@ -22,10 +22,13 @@ import com.droiddeck.launcher.gpu.LinuxVulkanDriverManager
 import com.droiddeck.launcher.gpu.SystemVulkanDriver
 import com.droiddeck.launcher.gpu.TurnipDriver
 import com.droiddeck.launcher.gpu.TurnipReleases
+import com.droiddeck.launcher.session.MaliGraphics
+import com.droiddeck.launcher.session.MaliGraphicsMode
 import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.QuestExperimental
 import com.droiddeck.launcher.session.SessionState
+import com.droiddeck.launcher.session.VenusComponent
 import com.droiddeck.launcher.ui.DriverRow
 import com.droiddeck.launcher.ui.DriverSlot
 import com.droiddeck.launcher.ui.GPU_MODE_AUTO
@@ -401,16 +404,16 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
 
     private fun useMaliFallback(missing: String?): String {
         val choice = SessionPrefs.maliGraphicsMode(activity)
-        if (choice != com.droiddeck.launcher.session.MaliGraphicsMode.AUTO)
+        val route = MaliGraphics.resolve(activity, choice)
+        if (choice != MaliGraphicsMode.AUTO || route == MaliGraphicsMode.AUTO)
             return activity.getString(R.string.mali_path_selected, activity.getString(choice.label))
-        val oldVulkan = com.droiddeck.launcher.session.VenusComponent.hostVulkanTooOld(activity)
-        val venus = oldVulkan == null && com.droiddeck.launcher.session.VenusComponent.available(activity)
-        if (oldVulkan != null) Log.i(TAG, "auto: Mali driver reports Vulkan $oldVulkan; Venus needs 1.2, the bridge stands in")
-        val route = activity.getString(if (venus) R.string.drivers_route_venus else R.string.drivers_route_bridge)
-        Log.i(TAG, "auto: Mali stand-in route $route (missing pair: ${missing ?: "none covers ${gpu.name}"})")
-        if (oldVulkan != null) return activity.getString(R.string.drivers_mali_old_vulkan_bridge, missing ?: gpu.name, oldVulkan)
-        return if (missing == null) activity.getString(R.string.drivers_mali_no_pair_auto, route)
-        else activity.getString(R.string.drivers_mali_unpublished_auto, missing, route)
+        val routeName = activity.getString(if (route == MaliGraphicsMode.VENUS) R.string.drivers_route_venus else R.string.drivers_route_bridge)
+        Log.i(TAG, "auto: Mali stand-in route $routeName (missing pair: ${missing ?: "none covers ${gpu.name}"})")
+        if (route == MaliGraphicsMode.BRIDGE) VenusComponent.hostVulkanTooOld(activity)?.let {
+            return activity.getString(R.string.drivers_mali_old_vulkan_bridge, missing ?: gpu.name, it)
+        }
+        return if (missing == null) activity.getString(R.string.drivers_mali_no_pair_auto, routeName)
+        else activity.getString(R.string.drivers_mali_unpublished_auto, missing, routeName)
     }
 
     /** Neither an installed open Linux driver nor Venus or the bridge: the runtime's Turnip would run. */

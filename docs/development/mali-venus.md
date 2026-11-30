@@ -12,10 +12,11 @@ and installation never rewrite this preference.
 
 Auto uses a compatible selected Linux driver from the existing Drivers menu,
 whether imported alone or as part of a bundle. Without one, it uses Venus when
-available with host Vulkan 1.2 or newer, then MaliBridge if the host supports it.
-If Venus is unavailable and the host cannot run MaliBridge, Auto follows the
-normal Linux startup path without a bridge. This is resolved at launch without
-saving a fixed choice. Compatibility requires an installed ICD and the stored
+available with host Vulkan 1.2 or newer. Auto skips Venus on Mali-G2-Ultra
+because Steam's webhelper stalls on that route (#2879). Auto then tries
+MaliBridge if the host supports it and the binary is present. If neither
+component is usable, Auto follows the normal Linux startup path. The choice is
+resolved at launch without saving a fixed choice. Compatibility requires an installed ICD and the stored
 `libvulkan_panfrost.so`; unrelated imports do not suppress the component routes.
 Compatible standalone imports use the existing open-driver environment and
 device-node handling.
@@ -190,6 +191,19 @@ The SPIR-V version the driver gets:
   only taken out where the layer emulates them. `DROIDDECK_MALI_COMPAT=0` turns both off.
 - This is what Dawn ("Disable SPIR-V 1.4 on Android ARM"), ANGLE (`supportsSPIRV14`) and naga
   (`AVOID_SPIRV_COPY_LOGICAL`) do for a proprietary compiler they cannot trust.
+
+Geometry shaders:
+- The Mali-G610's driver (r38p1) crashes compiling Zink's geometry shaders, always at the same
+  place (SIGSEGV at 0x40 in `cmpbe_v2_compile_multiple_shaders`): its shader for `GL_QUADS`, and
+  a GLSL geometry shader that only passes triangles on.
+- A geometry shader that only passes triangles on, from a plain Vulkan program, does not crash it
+  but draws nothing, in SPIR-V 1.0, 1.3 and 1.6, with and without the layer.
+- Zink writes them in SPIR-V 1.6 with the Vulkan memory model, which the version cap leaves alone.
+  Lowering them would not help, since the plain shader draws nothing at 1.0 and 1.3 either.
+- On ARM GPUs the layer reports no `geometryShader` to Zink (engine name `mesa zink`). Mesa then
+  splits quads into triangles itself, and Zink still offers OpenGL 3.2. DXVK keeps the feature: it
+  needs it for D3D10 and 11.
+- `DROIDDECK_MALI_COMPAT_NO_GS=0` keeps the feature for Zink, `=1` hides it from every application.
 
 Files:
 - `layer.c`: loader plumbing, feature and limit reporting, device creation, the hook table.
