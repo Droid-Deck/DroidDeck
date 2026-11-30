@@ -142,7 +142,18 @@ static void mulAff(const double A[3][3], const double B[3][3], double out[3][3])
 
 namespace ddfg {
 
-
+static bool ensureScratch(ScratchState& S, FrameGen* fg, const DeviceDispatch* dd, VkDevice dev,
+                          const VkPhysicalDeviceMemoryProperties& mp, VkDescriptorPool pool,
+                          VkSampler samp, VkExtent2D ext,
+                          std::vector<FrameGen::Img>& pyrA, std::vector<FrameGen::Img>& pyrB,
+                          std::vector<FrameGen::Img>& pyrAs,
+                          std::vector<FrameGen::Img>& flowLvl, FrameGen::Img& expA, FrameGen::Img& expB,
+                          const FrameGen::Pipe& pLuma, const FrameGen::Pipe& pDown,
+                          const FrameGen::Pipe& pFlow, const FrameGen::Pipe& pExpand,
+                          const FrameGen::Pipe& pSynth, const FrameGen::Pipe& pGmReduce,
+                          const FrameGen::Pipe& pGmPrewarp, const FrameGen::Pipe& pFlowReg,
+                          FrameGen::Img& flowRegA, FrameGen::Img& flowRegB, VkBuffer* gmSsbo,
+                          int kLevels, const Config& cfg, uint64_t imageGeneration);
 
 bool FrameGen::waitIdle(const char* operation) {
     if (completionUnknown_ || deviceLost_ || !device_) return false;
