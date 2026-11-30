@@ -4376,6 +4376,10 @@
     <string name="dev_ui_zoo_open">Open</string>
     <string name="dev_ui_zoo_show">Show</string>
     <string name="dev_ui_zoo_note">Previews change nothing real: nothing is installed, removed or signed out, and the menu\'s switches save nothing. A Library preview stays until you end it from its pill or restart.</string>
+    <string name="dev_preview_steam_home">Steam home</string>
+    <string name="dev_preview_steam_none">No games installed</string>
+    <string name="dev_preview_steam_few">3 games installed</string>
+    <string name="dev_preview_steam_many">12 games installed</string>
     <string name="dev_preview_library">Library</string>
     <string name="dev_preview_library_nothing_installed">Nothing installed</string>
     <string name="dev_preview_library_signed_out">Signed out of every store</string>

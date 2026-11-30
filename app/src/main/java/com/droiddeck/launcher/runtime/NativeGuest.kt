@@ -112,8 +112,9 @@ object NativeGuest {
         File(BwrapSpawner.hostPath(binds.map { BwrapSpawner.Bind.parse(it) }, root.path, cwd)).takeIf { it.isDirectory } ?: root
 
     /** A process for [guest] (argv) started as proot would with [binds], in guest directory [cwd]. */
-    fun processBuilder(context: Context, root: File, binds: List<String>, guest: List<String>, cwd: String = "/root"): ProcessBuilder =
-        ProcessBuilder(command(root, guest.first(), guest.drop(1)))
+    fun processBuilder(context: Context, root: File, binds: List<String>, guest: List<String>, cwd: String = "/root"): ProcessBuilder {
+        if (sessionMode == null) prepare(context, root)
+        return ProcessBuilder(command(root, guest.first(), guest.drop(1)))
             .directory(workingDirectory(root, binds, cwd))
             .also { builder ->
                 builder.environment().apply {
@@ -121,6 +122,7 @@ object NativeGuest {
                     putAll(sessionEnvironment(root, binds, guest.first(), SessionPrefs.guestHostname(context)))
                 }
             }
+    }
 
     private const val RUNPATH_CONF = "etc/ld.so.conf.d/zz-droiddeck-native.conf"
     private val SCAN_DIRS = listOf("usr/lib", "usr/local/lib", "opt")
@@ -149,6 +151,7 @@ object NativeGuest {
     }
 
     /** What a rootfs needs before anything runs in it natively; cheap once done. */
+    @Synchronized
     fun prepare(context: Context, root: File) {
         val relinked = relinkAbsoluteSymlinks(context, root)
         if (relinked > 0) android.util.Log.i(TAG, "native userland: $relinked absolute symlinks made relative")

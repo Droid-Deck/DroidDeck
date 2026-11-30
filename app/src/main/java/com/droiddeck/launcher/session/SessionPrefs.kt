@@ -960,12 +960,6 @@ object SessionPrefs {
 
     fun micAsked(context: Context): Boolean = prefs(context).getBoolean("micAsked", false)
 
-    fun allFilesAsked(context: Context): Boolean = prefs(context).getBoolean("allFilesAsked", false)
-
-    fun setAllFilesAsked(context: Context) {
-        prefs(context).edit().putBoolean("allFilesAsked", true).apply()
-    }
-
     fun bluetoothAsked(context: Context): Boolean = prefs(context).getBoolean("bluetoothAsked", false)
 
     fun setBluetoothAsked(context: Context) {
@@ -1233,6 +1227,11 @@ object SessionPrefs {
 
     fun setVenus(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("venus", on).apply()
+    }
+
+    /** Venus off with no choice stored, so that Auto turning it off does not read as the user's own choice. */
+    fun clearVenus(context: Context) {
+        prefs(context).edit().remove("venus").apply()
     }
 
     fun setVkBridge(context: Context, on: Boolean) {

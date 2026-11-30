@@ -224,15 +224,23 @@ if [ -n "${DD_VK_DRIVER:-}" ]; then
   unset dd_icd_lib
 fi
 dd_webhelper_layout() {
+  local layout
   if [ -n "${DD_VKBRIDGE_WEBHELPER_ARGS:-}" ]; then
     printf '%s\n' "$DD_VKBRIDGE_WEBHELPER_ARGS"
-  elif [ -z "${DD_VKBRIDGE_CEF_ANGLE:-}" ]; then
-    echo stock
-  elif [ "$DD_VKBRIDGE_CEF_ANGLE" = vulkan ] && [ "${DD_VKBRIDGE_CEF_VULKAN:-1}" != 0 ]; then
-    echo "--use-gl=angle --use-angle=vulkan +Vulkan +VulkanFromANGLE +DefaultANGLEVulkan"
-  else
-    echo "--use-gl=angle --use-angle=$DD_VKBRIDGE_CEF_ANGLE"
+    return
   fi
+  if [ -z "${DD_VKBRIDGE_CEF_ANGLE:-}" ]; then
+    echo stock
+    return
+  fi
+  # ANGLE switches must not replace the helper's stable single-process layout.
+  layout="--no-zygote --in-process-gpu -AudioServiceOutOfProcess"
+  if [ "$DD_VKBRIDGE_CEF_ANGLE" = vulkan ] && [ "${DD_VKBRIDGE_CEF_VULKAN:-1}" != 0 ]; then
+    layout="$layout --use-gl=angle --use-angle=vulkan +Vulkan +VulkanFromANGLE +DefaultANGLEVulkan"
+  else
+    layout="$layout --use-gl=angle --use-angle=$DD_VKBRIDGE_CEF_ANGLE"
+  fi
+  printf '%s\n' "$layout"
 }
 dd_now_ms() {
   if [ -n "${EPOCHREALTIME:-}" ]; then
@@ -1141,6 +1149,7 @@ case $mode in
     droiddeck-steam-library "$steam_root" || true
     step "setting up the ARM64 Proton compatibility tool"
     steam-compatibility "$steam_root" || true
+    steam-compatibility "$steam_root" --seed-arm64-tools || true
     if [ -z "${DD_DESKTOP:-}" ] && [ "${DD_STEAM_UI:-}" != desktop ]; then
       droiddeck-steam-ui-scale "$steam_root" "${DD_WIDTH:-1280}" "${DD_HEIGHT:-720}" || true
     fi
