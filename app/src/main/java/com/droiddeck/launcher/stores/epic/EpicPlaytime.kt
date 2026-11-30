@@ -41,9 +41,11 @@ internal object EpicPlaytime {
     private const val LAST_SCOPE_KEY = "playLastScope"
     private const val MACHINE_KEY = "playMachine"
 
-    /** Called on a background thread before the Steam session starts; [appName] is the Epic app name of the launching game. */
+    /** Called on a background thread before the Steam session starts; [appName] is the Epic app name of the launching game.
+     *  Skipped while a Steam session is up: Steam keeps the file in memory and would overwrite the edit on exit. */
     @Synchronized
     fun pull(context: Context, appName: String, fetch: (String, String) -> String? = ::fetchTotals) {
+        if (com.droiddeck.launcher.session.SessionState.phase != com.droiddeck.launcher.session.SessionPhase.IDLE) return
         val sync = open(context) ?: return
         val appId = sync.steamAppId(appName) ?: return
         val key = sync.shortcutKey(appName, appId)
