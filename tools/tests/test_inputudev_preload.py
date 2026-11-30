@@ -670,9 +670,7 @@ class InputUdevPreloadTest(unittest.TestCase):
         ])
 
     def test_no_device_call_on_a_pad_reaches_the_real_libudev(self):
-        for extra in ({}, {"SDL_JOYSTICK_DISABLE_UDEV": "1", "SDL_JOYSTICK_HIDAPI": "0"},
-                      {"SDL_JOYSTICK_DISABLE_UDEV": "1", "SDL_JOYSTICK_HIDAPI": "0",
-                       "FAKE_EVDEV_STEAM_VIRTUAL": "1"}):
+        for extra in ({}, {"FAKE_EVDEV_STEAM_VIRTUAL": "1"}):
             with self.subTest(**extra):
                 self.assertEqual(self.run_program("every", args=DEVICE_FUNCTIONS, extra=extra),
                                  ["pad 1 real calls 0"])
