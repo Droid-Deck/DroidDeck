@@ -351,7 +351,7 @@ def install_path(root, library):
 
 def _heal_install_permissions(folder):
     root = Path(folder)
-    if root.is_symlink() or not root.exists():
+    if any(path.is_symlink() for path in (root, *root.parents)) or not root.exists():
         return
     pending = [root]
     while pending:
@@ -366,36 +366,39 @@ def _heal_install_permissions(folder):
         wanted = mode | stat.S_IRUSR | stat.S_IWUSR
         if stat.S_ISDIR(st.st_mode):
             wanted |= stat.S_IXUSR
-            try:
-                with os.scandir(path) as entries:
-                    for entry in entries:
-                        try:
-                            if entry.is_symlink():
-                                continue
-                            pending.append(Path(entry.path))
-                        except OSError:
-                            continue
-            except OSError:
-                pass
         if wanted != mode:
             try:
                 os.chmod(path, wanted, follow_symlinks=False)
             except OSError:
-                pass
+                continue
+        if stat.S_ISDIR(st.st_mode):
+            try:
+                with os.scandir(path) as entries:
+                    for entry in entries:
+                        try:
+                            if not entry.is_symlink():
+                                pending.append(Path(entry.path))
+                        except OSError:
+                            continue
+            except OSError:
+                continue
 
 
 def heal_install_folder(folder):
+    folder = Path(folder).absolute()
+    try:
+        if any(path.is_symlink() for path in (folder, *folder.parents)):
+            return
+        _heal_install_permissions(folder)
+    except (OSError, RuntimeError, ValueError):
+        return
     try:
         game_env = runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), "droiddeck-game-env"))
-        unlocked, cleared = game_env["heal_shared_data_locked"](Path(folder))
+        unlocked, cleared = game_env["heal_shared_data_locked"](folder)
     except (OSError, KeyError, TypeError, ValueError):
         unlocked, cleared = [], []
     if cleared:
         say("cleared %d stale Windows owners in the game folder; unlocked: %s" % (len(cleared), ", ".join(unlocked) or "none"))
-    try:
-        _heal_install_permissions(folder)
-    except (OSError, RuntimeError, ValueError):
-        return
 
 
 def keeps_open(root):
