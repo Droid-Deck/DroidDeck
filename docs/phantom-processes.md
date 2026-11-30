@@ -410,6 +410,48 @@ Quitting the game (also from Steam), stopping the session (no worker is left) an
 again all work. Started from the front end with the limit on, Setup shows "Child-process limit
 handled by DroidDeck" and Steam starts.
 
+### The bionic runtime
+
+DroidDeck-Bionic runs Wine on Android's libc, outside the glibc root, so the native hook never sees
+its processes: with the handoff on, a bionic game's Wine programs (the game, `services.exe`,
+`winedevice.exe`, `plugplay.exe`, `svchost.exe`, `lsass.exe`, `explorer.exe`, `rpcss.exe`) all stayed
+under the worker that runs the tool's `launch.sh` and were counted. The same handoff is built into
+the runtime's exec shim (`tools/bionic-runtime/handoff.c`, part of `libexecshim.so`, which every Wine
+process preloads): it includes `hook/handoff.c` and `hook/kept.c` (the descriptors `close()` and
+`close_range()` leave open, moved out of `privileged.c` for this) and adds what the native hook's
+other parts do around them (`fork()`, `close()`, `close_range()`, `dup2()`, `dup3()`, and `exit()` for
+the `on_exit()` bionic lacks). What differs on bionic:
+
+- **bionic's `execv()`, `execvp()` and `execl*()`** make the execve system call inside libc, past an
+  interposed `execve()`. Wine starts its preloader with `execv()`, so the shim defines them on top
+  of its `execve()`.
+- **A start through the system linker** (`/system/bin/linker64 PROGRAM ARGS`, which the shim makes
+  of a dynamic program in app data, and which Wine sometimes makes itself) is listed by PROGRAM
+  (`ddh_try_as()` matches one program and sends another).
+- **The app starts a handed-off program from the glibc root's `bash`** (GuestWorkers), which cannot
+  load the runtime's `LD_PRELOAD` and `LD_LIBRARY_PATH` (bionic libraries: "libdl.so: cannot open
+  shared object file"). The request carries those two as arguments of `/system/bin/env` instead,
+  which `bash` execs and which puts them back for the program; the worker's main process is the
+  program all the same.
+- `launch.sh` keeps `DD_SPAWN`, `DD_SPAWN_SESSION`, `DD_HANDOFF*`, `DDH_*` and `DDNATV_ROOT` (it drops
+  the glibc guest's environment otherwise). The "can't open /proc/N/environ: Permission denied"
+  lines its prefix checks printed came from idle workers (zygote forks, not dumpable), not from
+  handed-off programs, which are readable; the redirect is now quiet.
+
+Measured on an AYANEO Pocket FIT (Snapdragon G3 Gen 3, Adreno 750, Android 14), DroidDeck-Bionic 14.1-r67 with this shim and
+launcher, handoff on, max counted in the app's cgroups:
+
+| | Brawlhalla | DiRT Showdown | whole run | other apps' processes trimmed (limit on) |
+|---|---|---|---|---|
+| bionic, before | 25 | 24–27 | 28 | yes (Discord, a logcat, BatteryLog's `su`) |
+| bionic, with the shim | 17 | 16 | 19–20 | none |
+| DroidDeck-Proton 11-14.2 | 12–13 | 12–15 | 15–17 | none |
+
+DiRT's benchmark held 75 fps average either way; quit through Steam, stop and restart worked with
+Android's limit on, with no DroidDeck process killed. Still counted on bionic: what `launch.sh`
+itself starts (the game's first Wine process, `gstag`, the wait loop's `sleep`), since Android's
+`sh` has no hook, and `wineserver`'s daemon fork.
+
 ### Cost
 
 Measured on the Thor, Bully under Proton, the handoff on (`childProcessHandoff`) against off, two
