@@ -639,13 +639,14 @@ static int pipelines_ensure(int spatial, const struct fx_settings *s) {
             }
         }
         if (!g_nis_fast) MK(1, P_NIS, nis_code, "nis");
+        else if (g_upscale_half) MK(1, P_SGSR, sgsr_half_code, "sgsr_half");
     }
     if (cas_active(s)) {
         if (g_upscale_half) MK(1, P_CAS, cas_ffx_half_code, "cas_ffx_half");
         else MK(1, P_CAS, cas_code, "cas");
     }
     if (s->color_on && !(s->toon && g_fx_fmt == FX_FORMAT)) MK(1, P_COLOR, color_code, "color");
-    if (s->aa_mode == 1) MK(1, P_FXAA, fxaa_code, "fxaa");
+    if (s->aa_mode == 1 || s->aa_mode == 2) MK(1, P_FXAA, fxaa_code, "fxaa");
     if (s->aa_mode == 2) {
         MKL(1, P_SMAA_EDGE, smaa_edge_code, "smaa_edge", g_smaa_rp, g_pl);
         MKL(1, P_SMAA_WEIGHTS, smaa_weights_code, "smaa_weights", g_smaa_rp, g_pl);
