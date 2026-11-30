@@ -46,6 +46,7 @@ import androidx.compose.ui.platform.testTag
 import com.droiddeck.launcher.agent.AgentSetup.Status
 import com.droiddeck.launcher.agent.AgentSetup.Step
 import com.droiddeck.launcher.core.WirelessAdbPairingService
+import com.droiddeck.launcher.session.QuestExperimental
 
 @Composable
 internal fun AgentSetupView(modifier: Modifier, firstControl: Modifier = Modifier, onDone: () -> Unit = {}) {
@@ -258,7 +259,9 @@ internal fun agentStorageWarning(item: AgentStorage.Item) = when (item) {
 
 @Composable
 private fun labels(step: Step, harness: String, keyed: Boolean = false): Pair<String, String> = when (step) {
-    Step.CONNECTION -> stringResource(R.string.agent_step_connection) to stringResource(R.string.agent_step_connection_hint)
+    Step.CONNECTION -> stringResource(R.string.agent_step_connection) to
+        if (QuestExperimental.isSupported()) stringResource(R.string.agent_step_connection_quest_hint, LocalContext.current.packageName)
+        else stringResource(R.string.agent_step_connection_hint)
     Step.INSTALL -> stringResource(R.string.agent_step_install, harness) to stringResource(R.string.agent_step_install_hint)
     Step.SIGN_IN -> stringResource(R.string.agent_step_sign_in, harness) to stringResource(if (keyed) R.string.agent_step_sign_in_key_hint else R.string.agent_step_sign_in_hint)
     Step.GITHUB -> stringResource(R.string.agent_step_github) to stringResource(R.string.agent_step_github_hint)
@@ -267,7 +270,7 @@ private fun labels(step: Step, harness: String, keyed: Boolean = false): Pair<St
 }
 
 private fun action(step: Step): Int = when (step) {
-    Step.CONNECTION -> R.string.agent_action_pair
+    Step.CONNECTION -> if (QuestExperimental.isSupported()) R.string.agent_action_allow else R.string.agent_action_pair
     Step.INSTALL -> R.string.agent_action_install
     Step.SIGN_IN, Step.GITHUB -> R.string.agent_action_sign_in
     Step.BUILD_TOOLS -> R.string.agent_action_install
@@ -276,6 +279,7 @@ private fun action(step: Step): Int = when (step) {
 
 /** The pairing DroidDeck already uses for the phantom process fix; the agent reuses its key. */
 private fun pair(context: android.content.Context) {
+    if (QuestExperimental.isSupported()) return AgentSetup.trustOnDevice(context)
     if (!WirelessAdbPairingService.notificationsEnabled(context)) {
         context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
             .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)

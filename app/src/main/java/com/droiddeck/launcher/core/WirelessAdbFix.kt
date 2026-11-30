@@ -22,6 +22,8 @@ object WirelessAdbFix {
     private const val HOST_FILE = "wireless-adb-host.txt"
     private const val CONNECTION_FILE = "wireless-adb-connection.txt"
     const val LOOPBACK = "127.0.0.1"
+    private const val TCP_PORT = 5555
+    private const val WIRELESS_START_MS = 2_000L
 
     private data class SavedConnection(val host: String, val port: Int?)
 
@@ -55,6 +57,20 @@ object WirelessAdbFix {
         writeAtomically(context, File(context.noBackupFilesDir, CONNECTION_FILE), ByteArray(0))
     }
 
+    /**
+     * Quest has no pairing screen. adbd in TCP mode (`adb tcpip 5555`) asks "Allow debugging?" for an
+     * unknown key, and Wireless debugging accepts a key allowed there, so this stands in for pairing.
+     * Blocks until the prompt is answered or times out.
+     */
+    fun trustOnDevice(context: Context) {
+        val app = context.applicationContext
+        GlobalSettings.turnOnWirelessDebugging(app)
+        loadOrCreateIdentity(app)
+        Kadb.create(LOOPBACK, TCP_PORT, 2_000, 120_000).use { check(it.shell("true").exitCode == 0) }
+        writeAtomically(app, File(app.noBackupFilesDir, HOST_FILE), LOOPBACK.toByteArray())
+        writeAtomically(app, File(app.noBackupFilesDir, CONNECTION_FILE), ByteArray(0))
+    }
+
     private fun savedConnection(context: Context): SavedConnection? {
         val directory = context.applicationContext.noBackupFilesDir
         if (!File(directory, CERT_FILE).isFile || !File(directory, KEY_FILE).isFile) return null
@@ -78,6 +94,7 @@ object WirelessAdbFix {
     fun liveConnectAddress(context: Context): String? {
         val app = context.applicationContext
         val saved = savedConnection(app) ?: return null
+        if (GlobalSettings.turnOnWirelessDebugging(app)) Thread.sleep(WIRELESS_START_MS)
         val host = if (':' in saved.host) "[${saved.host}]" else saved.host
         saved.port?.takeIf { answers(saved.host, it) }?.let { return "$host:$it" }
         val loopback = runCatching { InetAddress.getByName(saved.host).isLoopbackAddress }.getOrDefault(false)

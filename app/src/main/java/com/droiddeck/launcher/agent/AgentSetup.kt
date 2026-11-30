@@ -8,8 +8,11 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.droiddeck.launcher.R
+import com.droiddeck.launcher.core.WirelessAdbFix
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.session.OrphanReaper
+import com.droiddeck.launcher.session.QuestExperimental
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -141,6 +144,21 @@ object AgentSetup {
     /** Runs [step]'s action. [CONNECTION] is the app's own pairing flow, so the caller opens it. */
     fun run(context: Context, step: Step) = run(context, step, null)
 
+    /** The [Step.CONNECTION] action on a Quest, which has no pairing screen; see [WirelessAdbFix.trustOnDevice]. */
+    fun trustOnDevice(context: Context) {
+        val app = context.applicationContext
+        status[Step.CONNECTION] = Status.WORKING
+        detail[Step.CONNECTION] = app.getString(R.string.agent_connection_quest_waiting)
+        Thread({
+            val ok = runCatching { WirelessAdbFix.trustOnDevice(app) }.isSuccess
+            main.post {
+                status[Step.CONNECTION] = if (ok) Status.DONE else Status.FAILED
+                if (ok) detail.remove(Step.CONNECTION) else detail[Step.CONNECTION] = app.getString(R.string.agent_connection_quest_failed)
+                if (ok) check(app)
+            }
+        }, "agent-quest-trust").start()
+    }
+
     /** Opens the page where a provider's key is made, as the sign-in of a harness that takes pasted keys. */
     fun openKeyPage(context: Context, page: String) = run(context, Step.SIGN_IN, listOf("/root/.local/bin/android-open", page))
 
@@ -236,7 +254,8 @@ object AgentSetup {
             val last = output.lines().lastOrNull { it.isNotBlank() && !noise(it.trim()) }?.trim()?.take(160)
             when {
                 ok -> detail.remove(step)
-                step == Step.CONNECTION -> detail[step] = app.getString(com.droiddeck.launcher.R.string.agent_connection_off)
+                step == Step.CONNECTION -> detail[step] = app.getString(
+                    if (QuestExperimental.isSupported()) R.string.agent_connection_quest_off else R.string.agent_connection_off)
                 step.required && last != null -> detail[step] = last
             }
             if (ready) AgentHost.prefs(app).edit().putBoolean(completedKey(harness), true).apply()
