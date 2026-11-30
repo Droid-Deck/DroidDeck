@@ -113,6 +113,8 @@ internal fun AgentSetupView(modifier: Modifier, firstControl: Modifier = Modifie
                         harness.providers.filter { it.id in AgentSetup.keys }.joinToString(" · ") { it.name }.ifEmpty { stringResource(R.string.agent_step_free_models) }
                     // The Quest hint holds the one-time commands, so it stays under the status until the step passes.
                     questConnection -> AgentSetup.detail[step]?.let { "$it\n$hint" } ?: hint
+                    // The Quest hint is setup instructions; once connected, the row says what it is for.
+                    step == Step.CONNECTION && QuestExperimental.isSupported() -> AgentSetup.detail[step] ?: stringResource(R.string.agent_step_connection_hint)
                     else -> AgentSetup.detail[step] ?: hint
                 }
                 // Shown while the sign-in is pending, so it is still there after a trip to the browser for the key.
