@@ -23,6 +23,7 @@ public:
                 VkImageView outView, float alpha, uint32_t gmSlot = 0,
                 uint32_t synthSlot = 0, bool reuseFlow = false);
     bool destroy();
+    void abandon();
     bool valid() const { return device_ != VK_NULL_HANDLE && ready_; }
     const Config& config() const { return cfg_; }
 
