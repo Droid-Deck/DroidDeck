@@ -533,6 +533,9 @@ bool JoyConLive(const droiddeck_joycon_hand &hand, int64_t nowNs) {
            nowNs - hand.time_ns < kJoyConStaleNs && hand.time_ns - nowNs < kJoyConStaleNs;
 }
 
+// Older SteamVR games pick Touch or Vive controls from the tracking system name and treat anything but "oculus" as Vive.
+static const char *TrackingSystemName(bool quest) { return quest ? "oculus" : "droiddeck"; }
+
 class HandController : public ITrackedDeviceServerDriver {
 public:
     explicit HandController(bool right) : right_(right), arm_(right), camera_(right), luma_(right) {}
@@ -1052,7 +1055,8 @@ public:
         const char *model = touch_ ? "DroidDeck Quest Touch" : index_ ? "DroidDeck Index Hand" : "DroidDeck Pad Hand";
         VRProperties()->SetStringProperty(c, Prop_ModelNumber_String, androidXrHands_ ? "DroidDeck Tracked Hand" : androidXr_ ? "DroidDeck XR Controller" : model);
         VRProperties()->SetStringProperty(c, Prop_ManufacturerName_String, androidXr_ ? "DroidDeck" : touch_ ? "Meta" : index_ ? "Valve" : "DroidDeck");
-        VRProperties()->SetStringProperty(c, Prop_TrackingSystemName_String, "droiddeck");
+        VRProperties()->SetStringProperty(c, Prop_TrackingSystemName_String, TrackingSystemName(xrMode_));
+        VRProperties()->SetStringProperty(c, Prop_ActualTrackingSystemName_String, "droiddeck");
         VRProperties()->SetStringProperty(c, Prop_RenderModelName_String, androidXrHands_ ?
             (right_ ? "{droiddeck}droiddeck_hand_right_xr" : "{droiddeck}droiddeck_hand_left_xr") : touch_ ?
             (right_ ? "oculus_quest_plus_controller_right" : "oculus_quest_plus_controller_left") :
@@ -1477,7 +1481,8 @@ public:
         sentAspect_ = eyeAspect_;
         VRProperties()->SetStringProperty(c, Prop_ModelNumber_String, androidXr_ ? "DroidDeck Android XR" : xrMode_ ? "DroidDeck Quest OpenXR" : "DroidDeck Cardboard");
         VRProperties()->SetStringProperty(c, Prop_ManufacturerName_String, "DroidDeck");
-        VRProperties()->SetStringProperty(c, Prop_TrackingSystemName_String, "droiddeck");
+        VRProperties()->SetStringProperty(c, Prop_TrackingSystemName_String, TrackingSystemName(xrMode_));
+        VRProperties()->SetStringProperty(c, Prop_ActualTrackingSystemName_String, "droiddeck");
         VRProperties()->SetFloatProperty(c, Prop_UserIpdMeters_Float, 0.064f);
         if (xrMode_) {
             VRServerDriverHost()->SetDisplayEyeToHead(id_, XrEyeToHead(xr.head, xr.eyes[0].pose), XrEyeToHead(xr.head, xr.eyes[1].pose));
@@ -1546,6 +1551,22 @@ public:
 
     DriverPose_t GetPose() override { return GetPose(nullptr); }
 
+    static DriverPose_t XrHeadPose(const DroidDeckXrTracking &xr, bool fresh) {
+        DriverPose_t p = {};
+        p.qWorldFromDriverRotation.w = 1;
+        p.qDriverFromHeadRotation.w = 1;
+        p.qRotation.w = 1;
+        p.deviceIsConnected = true;
+        p.poseIsValid = fresh && XrTrackingFile::Tracked(xr.head);
+        p.result = p.poseIsValid ? TrackingResult_Running_OK : TrackingResult_Running_OutOfRange;
+        if (p.poseIsValid) {
+            p.qRotation = {xr.head.orientation[3], xr.head.orientation[0], xr.head.orientation[1], xr.head.orientation[2]};
+            for (int axis = 0; axis < 3; axis++) p.vecPosition[axis] = xr.head.position[axis];
+            p.poseTimeOffset = XrTrackingFile::PoseTimeOffset(xr.predicted_ns, XrTrackingFile::Now());
+        }
+        return p;
+    }
+
     DriverPose_t GetPose(droiddeck_spatialpose *snapshot) {
         std::lock_guard<std::mutex> lock(spatialMutex_);
         DriverPose_t p = {};
@@ -1554,17 +1575,7 @@ public:
         p.qRotation.w = 1;
         DroidDeckXrTracking xr;
         bool freshXr = xr_.Read(&xr) && XrTrackingFile::Fresh(xr);
-        if (freshXr || xrMode_) {
-            p.deviceIsConnected = true;
-            p.poseIsValid = freshXr && XrTrackingFile::Tracked(xr.head);
-            p.result = p.poseIsValid ? TrackingResult_Running_OK : TrackingResult_Running_OutOfRange;
-            if (p.poseIsValid) {
-                p.qRotation = {xr.head.orientation[3], xr.head.orientation[0], xr.head.orientation[1], xr.head.orientation[2]};
-                for (int axis = 0; axis < 3; axis++) p.vecPosition[axis] = xr.head.position[axis];
-                p.poseTimeOffset = XrTrackingFile::PoseTimeOffset(xr.predicted_ns, XrTrackingFile::Now());
-            }
-            return p;
-        }
+        if (freshXr || xrMode_) return XrHeadPose(xr, freshXr);
         p.vecPosition[1] = 1.6;
         droiddeck_headpose hp;
         bool ok = pose_.Read(&hp);
@@ -1679,48 +1690,73 @@ private:
         droiddeck_joycon joyCons = {};
         bool haveJoyCons = false;
         auto lastSent = std::chrono::steady_clock::now();
+        uint32_t lastLatch = 0;
+        bool headInvalid = false;
+        auto lastHands = lastSent - std::chrono::seconds(1);
+        auto publishHead = [&](const DriverPose_t &head) {
+            headInvalid = !head.poseIsValid;
+            VRServerDriverHost()->TrackedDevicePoseUpdated(id_, head, sizeof(head));
+        };
         while (running_) {
             DroidDeckXrTracking xr;
             if (xrMode_) {
-                bool fresh = xr_.Read(&xr) && XrTrackingFile::Fresh(xr);
-                if (fresh) PublishChaperone(xr);
-                DriverPose_t head = GetPose();
-                VRServerDriverHost()->TrackedDevicePoseUpdated(id_, head, sizeof(head));
-                if (androidXr_) {
-                    DroidDeckXrInputV2 input{};
-                    const int64_t now = xr_monotonic_ns();
-                    xrInput_.read("/run/droiddeck/" DROIDDECK_XR_INPUT_V2_FILE, input);
-                    if (droiddeck::xr::inputFresh(input, now))
-                        xrHandMode_ = (input.flags & DROIDDECK_XR_INPUT_HAND_MODE) != 0;
-                    DroidDeckXrSkeleton skeleton{};
-                    if (!xrSkeleton_.read("/run/droiddeck/" DROIDDECK_XR_SKELETON_FILE, skeleton)) skeleton = {};
-                    const bool handMenu = xrDashboard_.update(input, now);
-                    const bool gamepadMenu = xrGamepadMenu_.update(input, now);
-                    if (handMenu || gamepadMenu) {
-                        xrDashboardAt_ = now;
-                        Log("%s: dashboard request, releasing triggers first", gamepadMenu ? "gamepad" : "hands");
+                DroidDeckXrTracking latched;
+                const bool haveLatch = latch_.Read(&latched) && XrTrackingFile::Fresh(latched);
+                const auto now = std::chrono::steady_clock::now();
+                const bool latchAdvanced = haveLatch && latched.seq != lastLatch;
+                if (haveLatch) {
+                    if (latchAdvanced) {
+                        lastLatch = latched.seq;
+                        publishHead(XrHeadPose(latched, true));
                     }
-                    if (!droiddeck::xr::inputFresh(input, now) || !(input.flags & DROIDDECK_XR_INPUT_FOCUSED)) xrDashboardAt_ = 0;
-                    const auto menu = droiddeck::xr::handMenuButtons(xrDashboardAt_, now, xrDashboard_.held());
-                    for (int hand = 0; hand < 2; hand++) if (CardboardController *pad = ActiveHand(hand)) {
-                        if (pad->AndroidXrHands() != xrHandMode_) { pad->Disconnect(); continue; }
-                        if (xrHandMode_) pad->UpdateXrHand(input, skeleton, now, menu.system, menu.suppress);
-                        else {
+                } else if (now - lastHands >= std::chrono::milliseconds(2)) {
+                    publishHead(GetPose());
+                }
+                if (now - lastHands >= std::chrono::milliseconds(2)) {
+                    lastHands = now;
+                    bool fresh = xr_.Read(&xr) && XrTrackingFile::Fresh(xr);
+                    if (fresh) PublishChaperone(xr);
+                    if (haveLatch && !latchAdvanced) {
+                        if (!(fresh && XrTrackingFile::Tracked(xr.head))) publishHead(XrHeadPose(xr, fresh));
+                        else if (!XrTrackingFile::Tracked(latched.head)) publishHead(XrHeadPose(xr, fresh));
+                        else if (headInvalid) publishHead(XrHeadPose(latched, true));
+                    }
+                    if (androidXr_) {
+                        DroidDeckXrInputV2 input{};
+                        const int64_t xrNow = xr_monotonic_ns();
+                        xrInput_.read("/run/droiddeck/" DROIDDECK_XR_INPUT_V2_FILE, input);
+                        if (droiddeck::xr::inputFresh(input, xrNow))
+                            xrHandMode_ = (input.flags & DROIDDECK_XR_INPUT_HAND_MODE) != 0;
+                        DroidDeckXrSkeleton skeleton{};
+                        if (!xrSkeleton_.read("/run/droiddeck/" DROIDDECK_XR_SKELETON_FILE, skeleton)) skeleton = {};
+                        const bool handMenu = xrDashboard_.update(input, xrNow);
+                        const bool gamepadMenu = xrGamepadMenu_.update(input, xrNow);
+                        if (handMenu || gamepadMenu) {
+                            xrDashboardAt_ = xrNow;
+                            Log("%s: dashboard request, releasing triggers first", gamepadMenu ? "gamepad" : "hands");
+                        }
+                        if (!droiddeck::xr::inputFresh(input, xrNow) || !(input.flags & DROIDDECK_XR_INPUT_FOCUSED)) xrDashboardAt_ = 0;
+                        const auto menu = droiddeck::xr::handMenuButtons(xrDashboardAt_, xrNow, xrDashboard_.held());
+                        for (int hand = 0; hand < 2; hand++) if (CardboardController *pad = ActiveHand(hand)) {
+                            if (pad->AndroidXrHands() != xrHandMode_) { pad->Disconnect(); continue; }
+                            if (xrHandMode_) pad->UpdateXrHand(input, skeleton, xrNow, menu.system, menu.suppress);
+                            else {
+                                DroidDeckXrHand state = fresh ? xr.hands[hand] : DroidDeckXrHand{};
+                                auto buttons = xr_touch_input(state, hand == 1);
+                                if (menu.suppress) { buttons.trigger = buttons.grip = 0; buttons.triggerClick = buttons.gripClick = false; }
+                                if (menu.system && hand == 0) { buttons.systemClick = true; state.active = true; }
+                                pad->UpdateXr(state, fresh ? xr.predicted_ns : 0, &buttons);
+                            }
+                        }
+                    } else {
+                        for (int hand = 0; hand < 2; hand++) if (CardboardController *pad = ActiveHand(hand)) {
                             DroidDeckXrHand state = fresh ? xr.hands[hand] : DroidDeckXrHand{};
-                            auto buttons = xr_touch_input(state, hand == 1);
-                            if (menu.suppress) { buttons.trigger = buttons.grip = 0; buttons.triggerClick = buttons.gripClick = false; }
-                            if (menu.system && hand == 0) { buttons.systemClick = true; state.active = true; }
-                            pad->UpdateXr(state, fresh ? xr.predicted_ns : 0, &buttons);
+                            pad->UpdateXr(state, fresh ? xr.predicted_ns : 0);
                         }
                     }
-                } else {
-                    for (int hand = 0; hand < 2; hand++) if (CardboardController *pad = ActiveHand(hand)) {
-                        DroidDeckXrHand state = fresh ? xr.hands[hand] : DroidDeckXrHand{};
-                        pad->UpdateXr(state, fresh ? xr.predicted_ns : 0);
-                    }
+                    VRDriverInput()->UpdateBooleanComponent(proximity_, fresh, 0);
                 }
-                VRDriverInput()->UpdateBooleanComponent(proximity_, fresh, 0);
-                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                std::this_thread::sleep_for(std::chrono::microseconds(500));
                 continue;
             }
             droiddeck_headpose hp;
@@ -1863,7 +1899,7 @@ private:
             if (!poses[i].bDeviceIsConnected) continue;
             PropertyContainerHandle_t c = VRProperties()->TrackedDeviceToPropertyContainer(i);
             if (VRProperties()->GetInt32Property(c, Prop_DeviceClass_Int32) != TrackedDeviceClass_Controller) continue;
-            if (VRProperties()->GetStringProperty(c, Prop_TrackingSystemName_String) != "droiddeck") return true;
+            if (VRProperties()->GetStringProperty(c, Prop_SerialNumber_String).rfind("droiddeck-", 0) != 0) return true;
         }
         return false;
     }
@@ -1905,6 +1941,7 @@ private:
     droiddeck::xr::HandDashboardChord xrDashboard_;
     droiddeck::xr::GamepadDashboardRequests xrGamepadMenu_;
     int64_t xrDashboardAt_ = 0;
+    XrTrackingFile latch_{"/run/droiddeck/" DROIDDECK_XR_LATCH_FILE};
     XrChaperoneOrigin chaperone_;
     bool xrMode_ = false;
     PadRing pad_;

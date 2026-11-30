@@ -740,7 +740,8 @@ jobs:
           echo "version=$(grep -o "org.robolectric:robolectric:[0-9.]*" app/build.gradle | cut -d: -f3)" >> "$GITHUB_OUTPUT"
       # Robolectric downloads these from Maven Central on first use without retrying, and 429s fail whole test classes.
       # The cache path sits beside the workspace because runner homes are at different depths from it, and
-      # actions/cache stores paths relative to the workspace. Runners that keep their own ~/.m2 skip the cache.
+      # actions/cache stores paths relative to the workspace. It is passed as an absolute path: the save action rejects
+      # "..". Runners that keep their own ~/.m2 skip the cache.
       - name: Place Robolectric's Android jars beside the workspace
         id: robolectric-jars
         run: |
@@ -751,7 +752,9 @@ jobs:
             echo "cache=false" >> "$GITHUB_OUTPUT"
           else
             mkdir -p "$jars" "$(dirname "$m2")"
-            ln -sfn "$(cd "$jars" && pwd)" "$m2"
+            jars=$(cd "$jars" && pwd)
+            ln -sfn "$jars" "$m2"
+            echo "path=$jars" >> "$GITHUB_OUTPUT"
             echo "cache=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Restore Robolectric's Android jars
@@ -759,7 +762,7 @@ jobs:
         if: steps.robolectric-jars.outputs.cache == 'true'
         uses: actions/cache/restore@v4
         with:
-          path: ../robolectric-jars
+          path: ${{ steps.robolectric-jars.outputs.path }}
           key: robolectric-android-all-v3-${{ steps.robolectric.outputs.version }}-${{ github.run_id }}
           restore-keys: robolectric-android-all-v3-${{ steps.robolectric.outputs.version }}-
       - name: Count the restored Robolectric jars
@@ -773,7 +776,16 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p app/build
-          ./gradlew testReleaseUnitTest --console=plain --info --stacktrace -Drobolectric.logging=stderr -PndkVersion="$NDK_VERSION" 2>&1 | tee app/build/unit-tests.log
+          # A Maven 429 fails every test class that needs the missing jar. The jars an attempt did get stay for the next.
+          for wait in 60 180 0; do
+            status=0
+            ./gradlew testReleaseUnitTest --console=plain --info --stacktrace -Drobolectric.logging=stderr -PndkVersion="$NDK_VERSION" 2>&1 | tee app/build/unit-tests.log || status=$?
+            if [ "$status" = 0 ] || [ "$wait" = 0 ] || ! grep -Eq '^[[:space:]]*(Caused by: org\.gradle\.internal\.resource\.transport\.http\.HttpErrorStatusCodeException: Could not GET .*https://repo\.maven\.apache\.org/.*Received status code 429 from server|Caused by: java\.io\.IOException: Server returned HTTP response code: 429 for URL: https://repo\.maven\.apache\.org/)' app/build/unit-tests.log; then
+              exit "$status"
+            fi
+            echo "::warning::Maven Central answered 429; running the unit tests again in ${wait}s"
+            sleep "$wait"
+          done
 
       # actions/cache only saves when the job succeeds, so a run whose tests died on a Maven 429 never filled the cache.
       # Save the complete jars even after a failed test step, when this run added some; a partial download is dropped first.
@@ -800,7 +812,7 @@ jobs:
         if: always() && steps.robolectric-jars-final.outputs.save == 'true'
         uses: actions/cache/save@v4
         with:
-          path: ../robolectric-jars
+          path: ${{ steps.robolectric-jars.outputs.path }}
           key: robolectric-android-all-v3-${{ steps.robolectric.outputs.version }}-${{ github.run_id }}
 
       - name: Upload unit test diagnostics
