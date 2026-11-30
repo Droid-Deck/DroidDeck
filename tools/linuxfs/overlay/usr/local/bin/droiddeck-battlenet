@@ -351,6 +351,7 @@ def keeps_open(root):
 
 
 def chosen_folder(root, current, library):
+    current = current.strip()
     folder = windows_path(root, current) if current else None
     if not folder or rootfs_drive(root, current) or not os.path.isdir(folder):
         return False

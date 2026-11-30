@@ -306,6 +306,14 @@ class DriveTest(Temp):
         self.assertIsNone(BNET["write_config"](self.root, str(self.library)))
         self.assertEqual(json.loads(path.read_text())["Client"]["Install"]["DefaultInstallPath"], "D:\\Battle.net")
 
+    def test_a_chosen_folder_inside_the_native_rootfs_is_not_kept_whatever_its_spacing(self):
+        BNET["write_config"](self.root, str(self.library))
+        rootfs = self.card / "files/linuxfs"
+        (rootfs / "Games").mkdir(parents=True)
+        with mock.patch.dict(os.environ, {"DDNATV_ROOT": str(rootfs)}):
+            for current in ("D:\\files\\linuxfs\\Games", "  D:\\files\\linuxfs\\Games"):
+                self.assertFalse(BNET["chosen_folder"](self.root, current, str(self.library)))
+
     def test_a_folder_on_another_drive_or_missing_moves_to_the_library(self):
         path = Path(BNET["drive_c"](self.root)).joinpath(*BNET["CONFIG"])
         BNET["write_config"](self.root, str(self.library))
