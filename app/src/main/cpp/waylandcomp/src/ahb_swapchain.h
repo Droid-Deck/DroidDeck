@@ -14,7 +14,7 @@ void ahb_swapchain_set_mode(int on, int live);
 int ahb_swapchain_last_frame_age_ms(void);
 int ahb_swapchain_has_ahb(const struct dmabuf_buffer *b);
 int ahb_swapchain_adopt(struct wl_client *c, struct wl_resource *buffer, struct dmabuf_buffer *b, AHardwareBuffer *ahb,
-                        uint64_t modifier);
+                        uint64_t modifier, int client_allocated);
 AHardwareBuffer *ahb_swapchain_display_buffer(const struct dmabuf_buffer *b);
 int ahb_swapchain_present(struct dmabuf_buffer *b, struct surface *s, int scene_w, int scene_h, const struct vkp_draw *draw);
 int ahb_swapchain_defer_release(struct dmabuf_buffer *b, struct wl_resource *buffer, struct surface *s, int paced);

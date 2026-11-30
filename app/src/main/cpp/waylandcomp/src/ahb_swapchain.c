@@ -39,6 +39,7 @@ struct ahb_buf {
     struct wl_resource *resource;
     struct wl_listener resource_destroy;
     int display;
+    int client_allocated;
     int on_layer;
     int release_pending;
     int64_t deferred_ns;
@@ -133,10 +134,11 @@ static void handle_released(uint64_t id, int fd) {
     if (fd >= 0) {
         struct droiddeck_dma_buf_sync_file imp = {.flags = DROIDDECK_DMA_BUF_SYNC_READ, .fd = fd};
         int dmabuf_fd = droiddeck_dmabuf_fd(ab->b);
-        if (dmabuf_fd >= 0 && ioctl(dmabuf_fd, DROIDDECK_DMA_BUF_IOCTL_IMPORT_SYNC_FILE, &imp) == 0) {
+        const int at_latch = !ab->display || ab->client_allocated;
+        if (at_latch && dmabuf_fd >= 0 && ioctl(dmabuf_fd, DROIDDECK_DMA_BUF_IOCTL_IMPORT_SYNC_FILE, &imp) == 0) {
             close(fd);
         } else {
-            if (!g_import_failed_logged) {
+            if (at_latch && !g_import_failed_logged) {
                 g_import_failed_logged = 1;
                 droiddeck_log("layer", "zero-copy: DMA_BUF_IOCTL_IMPORT_SYNC_FILE failed (%s): releases wait for the display's fence here instead",
                            strerror(errno));
@@ -300,11 +302,13 @@ static int adopt(struct wl_client *c, struct wl_resource *buffer, struct dmabuf_
 }
 
 int ahb_swapchain_adopt(struct wl_client *c, struct wl_resource *buffer, struct dmabuf_buffer *b, AHardwareBuffer *ahb,
-                        uint64_t modifier) {
+                        uint64_t modifier, int client_allocated) {
     if (!g_advertised || *droiddeck_dmabuf_ahb_slot(b)) return -1;
     AHardwareBuffer_acquire(ahb);
     if (adopt(c, buffer, b, ahb, 0, 0, modifier) != 0) { AHardwareBuffer_release(ahb); return -1; }
-    ((struct ahb_buf *)*droiddeck_dmabuf_ahb_slot(b))->display = 1;
+    struct ahb_buf *ab = *droiddeck_dmabuf_ahb_slot(b);
+    ab->display = 1;
+    ab->client_allocated = client_allocated;
     return 0;
 }
 

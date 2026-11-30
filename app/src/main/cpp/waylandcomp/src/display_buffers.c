@@ -312,8 +312,13 @@ void display_buffers_match(struct wl_client *c, struct wl_resource *buffer, stru
                                         : (b->modifier == MOD_LINEAR || b->modifier == MOD_INVALID) &&
                                           e->stride == b->stride[0];
         if (laid_out && e->format == ahb_format_of(b->format, e->modifier) && b->width > 0 && b->height > 0 &&
-            (uint32_t)b->width <= d.width && (uint32_t)b->height <= d.height)
-            ahb_swapchain_adopt(c, buffer, b, e->ahb, e->modifier);
+            (uint32_t)b->width <= d.width && (uint32_t)b->height <= d.height) {
+            pid_t pid = 0;
+            uid_t uid;
+            gid_t gid;
+            wl_client_get_credentials(c, &pid, &uid, &gid);
+            ahb_swapchain_adopt(c, buffer, b, e->ahb, e->modifier, pid == e->peer->pid);
+        }
         return;
     }
 }
