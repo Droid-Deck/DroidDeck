@@ -670,7 +670,12 @@ class InputUdevPreloadTest(unittest.TestCase):
         ])
 
     def test_no_device_call_on_a_pad_reaches_the_real_libudev(self):
-        self.assertEqual(self.run_program("every", args=DEVICE_FUNCTIONS), ["pad 1 real calls 0"])
+        for extra in ({}, {"SDL_JOYSTICK_DISABLE_UDEV": "1", "SDL_JOYSTICK_HIDAPI": "0"},
+                      {"SDL_JOYSTICK_DISABLE_UDEV": "1", "SDL_JOYSTICK_HIDAPI": "0",
+                       "FAKE_EVDEV_STEAM_VIRTUAL": "1"}):
+            with self.subTest(**extra):
+                self.assertEqual(self.run_program("every", args=DEVICE_FUNCTIONS, extra=extra),
+                                 ["pad 1 real calls 0"])
 
     def test_a_handle_keeps_its_strings_after_the_pad_goes_away(self):
         self.assertEqual(self.run_program("stable", pads=self.pad_dir("stable", "event0")), [
