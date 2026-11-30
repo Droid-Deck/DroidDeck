@@ -42,7 +42,7 @@ private:
                   VkImageView view = VK_NULL_HANDLE; bool valid = false; };
     bool  makeSlot(Slot& s, uint32_t w, uint32_t h, VkFormat fmt);
     void  destroySlot(Slot& s);
-    void  destroyRing();
+    bool  destroyRing(bool deviceIdleConfirmed = false);
     uint32_t memType(uint32_t bits, VkMemoryPropertyFlags props) const;
 
     DeviceDispatch   dd_{};
