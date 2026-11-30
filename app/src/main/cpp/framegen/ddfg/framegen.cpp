@@ -330,6 +330,33 @@ bool FrameGen::destroy() {
     return true;
 }
 
+void FrameGen::abandon() {
+    device_ = VK_NULL_HANDLE;
+    dd_ = nullptr;
+    id_ = nullptr;
+    phys_ = VK_NULL_HANDLE;
+    queue_ = VK_NULL_HANDLE;
+    linear_ = VK_NULL_HANDLE;
+    descPool_ = VK_NULL_HANDLE;
+    scratch_.reset();
+    pyrA_.clear(); pyrB_.clear(); pyrAs_.clear(); flowLvl_.clear();
+    flowExpA_ = Img{}; flowExpB_ = Img{};
+    flowRegA_ = Img{}; flowRegB_ = Img{};
+    pLuma_ = Pipe{}; pDown_ = Pipe{}; pFlow_ = Pipe{}; pFlowM4_ = Pipe{};
+    pExpand_ = Pipe{}; pExpandM4_ = Pipe{}; pSynth_ = Pipe{};
+    pGmReduce_ = Pipe{}; pGmPrewarp_ = Pipe{}; pFlowReg_ = Pipe{};
+    for (int s = 0; s < kGmSlots; ++s) {
+        gmSsbo_[s] = VK_NULL_HANDLE;
+        gmSsboMem_[s] = VK_NULL_HANDLE;
+        gmSsboPtr_[s] = nullptr;
+        gmSlotValid_[s] = false;
+    }
+    gmBuffersReady_ = false;
+    ready_ = false;
+    completionUnknown_ = false;
+    deviceLost_ = false;
+}
+
 }
 
 #include "record_impl.inc"
