@@ -1361,6 +1361,8 @@ class SessionService : Service() {
                 File(LinuxRuntime.rootDir(this), root.guest.removePrefix("/")).mkdirs()
                 binds.add(root.host.path + ":" + root.guest)
                 Log.i(TAG, "added games: ${root.host} -> ${root.guest}")
+                if (com.droiddeck.launcher.files.AllFilesAccess.hidesFilesIn(root.host.path))
+                    Log.w(TAG, "added games: ${root.host} needs All files access; without it Android hides its .exe files from the session")
             } else {
                 Log.w(TAG, "added games: ${root.host} is not a readable folder this session")
             }
