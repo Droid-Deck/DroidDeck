@@ -191,6 +191,7 @@ if reuse_ci_components; then
 else
     rm -rf -- "${linuxfs_dir}"
     mkdir -p "${linuxfs_dir}"
+    bash "${repo_root}/tools/venus/build-layer.sh" headers "${repo_root}/build/layer-deps"
 
     docker run --rm --platform "${docker_platform}" \
         --user "$(id -u):$(id -g)" \
@@ -225,6 +226,7 @@ else
             external/MaliBridge/scripts/build-client-linux.sh "$d" aarch64-linux-gnu-gcc
             aarch64-linux-gnu-gcc -O2 -Wall -o "$d/usr/local/bin/droiddeck-glprobe" tools/venus/glprobe.c -ldl
             aarch64-linux-gnu-strip --strip-unneeded "$d/usr/local/bin/droiddeck-glprobe"
+            bash tools/venus/build-layer.sh build build/layer-deps "$d"
             aarch64-linux-gnu-gcc -O2 -Wall -Wextra -o "$d/usr/local/bin/droiddeck-clipboard" tools/linuxfs/clipboard/clipboard.c -ldl
             aarch64-linux-gnu-strip --strip-unneeded "$d/usr/local/bin/droiddeck-clipboard"
             for script in tools/linuxfs/overlay/usr/local/bin/droiddeck-* tools/linuxfs/overlay/usr/local/bin/steam-compatibility; do
