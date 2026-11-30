@@ -1130,9 +1130,9 @@ static void release_lost_device(void) {
 
     for (int i = 0; i < MAX_PRESENTS; i++) {
         if (g_acqs[i]) g_vk.DestroySemaphore(g_dev, g_acqs[i], NULL);
-        if (g_rnds[i]) g_vk.DestroySemaphore(g_dev, g_rnds[i], NULL);
-        g_acqs[i] = g_rnds[i] = VK_NULL_HANDLE;
+        g_acqs[i] = VK_NULL_HANDLE;
     }
+    destroy_present_semaphores();
     if (g_wait_sem) g_vk.DestroySemaphore(g_dev, g_wait_sem, NULL);
     g_wait_sem = VK_NULL_HANDLE;
     if (g_fence) g_vk.DestroyFence(g_dev, g_fence, NULL);
