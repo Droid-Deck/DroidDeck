@@ -4150,4 +4150,5 @@
     <string name="steam_store_linux_build">यह गेम अपना Linux संस्करण इंस्टॉल करता है। इसे Steam से इंस्टॉल करें।</string>
     <string name="game_zoom_title">गेम ज़ूम</string>
     <string name="game_zoom_hint">गेम का ज़ूम 100% से 300% तक समायोजित करें</string>
+    <string name="game_steam_offline_uncached">Steam ऑफ़लाइन मोड में है और उसने अभी तक %1$s लोड नहीं किया है। इसे खेलने के लिए Steam में एक बार ऑनलाइन जाएँ।</string>
 </resources>

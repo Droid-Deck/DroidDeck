@@ -4189,4 +4189,5 @@
     <string name="steam_store_linux_build">Questo gioco installa la sua versione Linux. Installalo da Steam.</string>
     <string name="game_zoom_title">Zoom del gioco</string>
     <string name="game_zoom_hint">Regola l\'ingrandimento del gioco dal 100% al 300%</string>
+    <string name="game_steam_offline_uncached">Steam è in modalità offline e non ha ancora caricato %1$s. Vai online in Steam una volta per giocarci.</string>
 </resources>

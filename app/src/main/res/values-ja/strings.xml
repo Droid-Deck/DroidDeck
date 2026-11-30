@@ -4120,4 +4120,5 @@
     <string name="steam_store_linux_build">このゲームは Linux 版をインストールします。Steam からインストールしてください。</string>
     <string name="game_zoom_title">ゲームズーム</string>
     <string name="game_zoom_hint">ゲームの拡大率を100%から300%の間で調整します</string>
+    <string name="game_steam_offline_uncached">Steam はオフラインモードのため、%1$s をまだ読み込んでいません。プレイするには Steam で一度オンラインにしてください。</string>
 </resources>

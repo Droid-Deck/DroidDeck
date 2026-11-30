@@ -4150,4 +4150,5 @@
     <string name="steam_store_linux_build">Tämä peli asentaa Linux-versionsa. Asenna se Steamista.</string>
     <string name="game_zoom_title">Pelin zoomaus</string>
     <string name="game_zoom_hint">Säädä pelin suurennusta välillä 100–300 %</string>
+    <string name="game_steam_offline_uncached">Steam on offline-tilassa eikä ole vielä ladannut peliä %1$s. Siirry Steamissa kerran online-tilaan pelataksesi sitä.</string>
 </resources>

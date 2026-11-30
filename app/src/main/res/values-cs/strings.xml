@@ -4230,4 +4230,5 @@
     <string name="steam_store_linux_build">Tato hra instaluje svou verzi pro Linux. Nainstalujte ji ze Steamu.</string>
     <string name="game_zoom_title">Přiblížení hry</string>
     <string name="game_zoom_hint">Nastavte zvětšení hry od 100 % do 300 %</string>
+    <string name="game_steam_offline_uncached">Steam je v režimu offline a %1$s ještě nenačetl. Jednou se ve Steamu připojte online, abyste ji mohli hrát.</string>
 </resources>

@@ -4150,4 +4150,5 @@
     <string name="steam_store_linux_build">Тази игра инсталира версията си за Linux. Инсталирайте я от Steam.</string>
     <string name="game_zoom_title">Мащабиране на играта</string>
     <string name="game_zoom_hint">Регулирайте увеличението на играта от 100% до 300%</string>
+    <string name="game_steam_offline_uncached">Steam е в офлайн режим и още не е заредил %1$s. Свържете Steam онлайн веднъж, за да я играете.</string>
 </resources>

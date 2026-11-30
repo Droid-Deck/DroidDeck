@@ -4190,4 +4190,5 @@
     <string name="steam_store_linux_build">Acest joc își instalează versiunea pentru Linux. Instalează-l din Steam.</string>
     <string name="game_zoom_title">Zoom joc</string>
     <string name="game_zoom_hint">Reglați mărirea jocului între 100% și 300%</string>
+    <string name="game_steam_offline_uncached">Steam este în modul offline și nu a încărcat încă %1$s. Treci o dată online în Steam ca să îl joci.</string>
 </resources>
