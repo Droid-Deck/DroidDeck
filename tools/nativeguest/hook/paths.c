@@ -975,6 +975,20 @@ static size_t guest_path_of_mount_source(char *buf, size_t len, size_t cap, int 
     return best->dst_len + rest;
 }
 
+static char *guest_path_of_allocated_mount_source(char *res) {
+    size_t len = strlen(res);
+    char tmp[PATH_MAX];
+    if (len >= sizeof(tmp)) return res;
+    memcpy(tmp, res, len + 1);
+    int converted = 0;
+    size_t n = guest_path_of_mount_source(tmp, len, sizeof(tmp), &converted);
+    if (!converted) return res;
+    char *grown = realloc(res, n + 1);
+    if (!grown) return res;
+    memcpy(grown, tmp, n + 1);
+    return grown;
+}
+
 static ssize_t postprocess_readlink(const char *linkpath, char *buf, ssize_t ret, size_t bufsiz) {
     if (ret <= 0) return ret;
     if ((size_t)ret < bufsiz) {
