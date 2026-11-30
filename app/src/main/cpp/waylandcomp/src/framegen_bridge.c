@@ -121,10 +121,12 @@ void vkp_framegen_set_tuning(float flow_scale, float refresh_hz) {
     if (flow_scale < 0.25f) flow_scale = 0.25f;
     if (flow_scale > 1.0f) flow_scale = 1.0f;
     pthread_mutex_lock(&g_lock);
+    int flow_changed = flow_scale != g_flow;
     g_flow = flow_scale;
     g_refresh_hz = refresh_hz > 1.0f ? refresh_hz : 0.0f;
     pthread_mutex_unlock(&g_lock);
     atomic_store(&g_cfg_dirty, 1);
+    if (flow_changed) atomic_store(&g_failed_kind, -1);
 }
 
 void vkp_framegen_set_ddfg_tuning(int model, int perf_preset) {
