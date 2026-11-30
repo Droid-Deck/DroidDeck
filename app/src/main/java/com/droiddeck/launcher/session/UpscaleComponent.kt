@@ -1,0 +1,352 @@
+package com.droiddeck.launcher.session
+
+import android.content.Context
+import android.os.Environment
+import android.util.Log
+import com.droiddeck.launcher.core.AddonPack
+import com.droiddeck.launcher.core.Downloader
+import com.droiddeck.launcher.core.GameEnvironment
+import com.droiddeck.launcher.core.GameUpscaler
+import com.droiddeck.launcher.gpu.SocNames
+import com.droiddeck.launcher.runtime.LinuxRuntime
+import java.io.File
+import java.security.MessageDigest
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * The in-game upscaler's files on the device (see [GameUpscaler]):
+ * - the bridge DLLs, built from tools/upscale/bridges, come in the "upscale" add-on pack;
+ * - the Vulkan layer is in the APK (bionic games) and in the Linux runtime (PRoot games);
+ * - the parts with no source to build from (AMD's FSR 4 SPIR-V and weights, Intel's XeSS 3 runtime, Qualcomm's
+ *   QNN libraries for the Hexagon NPU) are fetched from Winlator-NeuralScale at a pinned commit and checked against
+ *   the SHA-256 listed here, or copied from a folder of the same files under Download.
+ * Everything lands under [GUEST_ROOT] in the rootfs, where both PRoot and bionic games read it.
+ */
+object UpscaleComponent {
+    private const val TAG = "UpscaleComponent"
+    const val UPSTREAM = "michaelisomer-cyber/Winlator-NeuralScale"
+    const val UPSTREAM_COMMIT = "a0ab6b0f770e1a6786b4e68def46b4edb8baafd0"
+    const val GUEST_ROOT = "/usr/local/lib/droiddeck-upscale"
+    const val GUEST_RUN = "/run/droiddeck-hud/upscale"
+    private const val LOCAL_COPY = "droiddeck-upscale"
+    private const val LAYER_LIBRARY = "libVkLayer_droiddeck_upscale.so"
+    private const val BRIDGES_STAMP = ".pack"
+
+    enum class Group { CORE, XESS, NPU }
+
+    data class DataFile(val group: Group, val relative: String, val upstreamPath: String, val sha256: String, val size: Long) {
+        val url get() = "https://raw.githubusercontent.com/$UPSTREAM/$UPSTREAM_COMMIT/$upstreamPath"
+    }
+
+    val FILES = listOf(
+        DataFile(Group.CORE, "fsr4/fsr3_accumulate.spv", "app/src/main/assets/fsr4/fsr3_accumulate.spv", "06334f81fee9afff829085612bbedee4fae06a1d7cca62c0ce62fc4c49e11c85", 12168L),
+        DataFile(Group.CORE, "fsr4/fsr3_prepare.spv", "app/src/main/assets/fsr4/fsr3_prepare.spv", "a9bf26007c37daf775036558cf00af70e69d12c0b2e0d0c12b0372b085149c78", 8308L),
+        DataFile(Group.CORE, "fsr4/fsr3_rcas.spv", "app/src/main/assets/fsr4/fsr3_rcas.spv", "80d54b9a3b29626fee7c57ff24f5e5e0bb288c40375462bcd4f3a1e26f30aac3", 6312L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/performance/initializers.bin", "app/src/main/assets/fsr4/fsr411_full/performance/initializers.bin", "a54e552ff69a3f7199861417f7ae461d1f67f636ab532c6ec9d8ea5d2963735a", 131072L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/performance/pass-00.spv", "app/src/main/assets/fsr4/fsr411_full/performance/pass-00.spv", "d6a01100a56327713d2f7c1a768e41f8a31f2cadce5f37b7dac81630722ff5a2", 33116L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/performance/pass-01.spv", "app/src/main/assets/fsr4/fsr411_full/performance/pass-01.spv", "759396dc2eccd731bebac13e8818568c8cc410150d24ed4cc01aa8b5ea873fbb", 58172L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/performance/pass-02.spv", "app/src/main/assets/fsr4/fsr411_full/performance/pass-02.spv", "bdabc7c28f18c31ac8574856a386a268ae4d866f68a65e72b59bf3bad2235132", 3208L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/performance/pass-03.spv", "app/src/main/assets/fsr4/fsr411_full/performance/pass-03.spv", "bcb4d1d01e33114c68bb13059577c280bb05b5a3af7218fdbc38e99883e0632d", 108840L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/performance/pass-04.spv", "app/src/main/assets/fsr4/fsr411_full/performance/pass-04.spv", "d85b605d066d89178994ba835b6c3b267ed771de530117a5b9e6103d49e866e7", 3244L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/performance/pass-05.spv", "app/src/main/assets/fsr4/fsr411_full/performance/pass-05.spv", "e44f0ccd272e4a85ad38894a38db7adae019d18660b166e6c28e82b328d7cc84", 109048L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/performance/pass-06.spv", "app/src/main/assets/fsr4/fsr411_full/performance/pass-06.spv", "df469b6481234bf7b964a7c0ecf8a5829d84d1bc34fdb7c72e87014f82e31326", 3208L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/performance/pass-07.spv", "app/src/main/assets/fsr4/fsr411_full/performance/pass-07.spv", "a873b766b2b8923aeb7d325a61cbea251cbac6450e708a23a7714c553ce577ff", 132572L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/performance/pass-08.spv", "app/src/main/assets/fsr4/fsr411_full/performance/pass-08.spv", "c4aba5b9cd11100308aa2e3d8a4d39e66713c46c35edbe6496552764459a2228", 3580L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/performance/pass-09.spv", "app/src/main/assets/fsr4/fsr411_full/performance/pass-09.spv", "d757fd28efbd09259f82918de5d3765784933d5b26eea56babe45fd6fefc5cfa", 190032L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/performance/pass-10.spv", "app/src/main/assets/fsr4/fsr411_full/performance/pass-10.spv", "295873b3ecbd9db40cc4c50ecf15a72964d5846b96642d2e4743a9333382b557", 3580L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/performance/pass-11.spv", "app/src/main/assets/fsr4/fsr411_full/performance/pass-11.spv", "73e05c6727408d5b1f472112c5d68060e9db9aaf918e892055e6619d5f0e4edc", 190032L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/performance/pass-12.spv", "app/src/main/assets/fsr4/fsr411_full/performance/pass-12.spv", "007315c42072370919ac393b63a04a0ac025a802f927b490a6749bd6034c15fd", 3596L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/performance/pass-13.spv", "app/src/main/assets/fsr4/fsr411_full/performance/pass-13.spv", "020929f63d8a70f90bd628a92c50b4049db89155d5e062bf03eb1e8cb8ee7c60", 497604L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/performance/pass-14.spv", "app/src/main/assets/fsr4/fsr411_full/performance/pass-14.spv", "f26dc72bbe9ccc70e2cc2dc1f4b2a868baf3c2e470b4e76994f98c50674ec3d8", 4268L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/performance/pass-15.spv", "app/src/main/assets/fsr4/fsr411_full/performance/pass-15.spv", "9487c52cec7e259f4cb212335e84db43c52902b4e3243afcd34305b95ad1b83b", 79128L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/performance/pass-16.spv", "app/src/main/assets/fsr4/fsr411_full/performance/pass-16.spv", "55c48a8b7627343d996f7818ee6055e143d3b956b8f65911d6b6c337bd8f72ca", 4268L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/performance/pass-17.spv", "app/src/main/assets/fsr4/fsr411_full/performance/pass-17.spv", "810636645f52d5b8c019206deb046e954af730fc13edaa6a00ebf66e686c3ac0", 79128L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/performance/pass-18.spv", "app/src/main/assets/fsr4/fsr411_full/performance/pass-18.spv", "a3d130ad8fc6438766f3cdeb7e062d03291a25f6a5e439f71b905795cfc856ec", 4268L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/performance/pass-19.spv", "app/src/main/assets/fsr4/fsr411_full/performance/pass-19.spv", "e1b576f7e8cedc46615a90f5d2026a43a525a2e43cfc66b62def8e700f55688a", 84476L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/performance/pass-20.spv", "app/src/main/assets/fsr4/fsr411_full/performance/pass-20.spv", "70c2b7b4e55d665591b2dca3efddb6e99e6d393020722cec635fb8df3bd81bf1", 3596L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/performance/pass-21.spv", "app/src/main/assets/fsr4/fsr411_full/performance/pass-21.spv", "bb1798794d6c8b0ad3760059bf36e2c396594226c0835202040a4a515a8beb01", 189952L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/performance/pass-22.spv", "app/src/main/assets/fsr4/fsr411_full/performance/pass-22.spv", "b0545fc4c1886fa0a6252029eb6e3a2f999974bc0bc89539c8d6005c184d8a6f", 3580L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/performance/pass-23.spv", "app/src/main/assets/fsr4/fsr411_full/performance/pass-23.spv", "e9aee05cec78f0659fa570bfc0f495a51d00d2bc80c4e99cde4106a3df51c35e", 61308L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/performance/pass-24.spv", "app/src/main/assets/fsr4/fsr411_full/performance/pass-24.spv", "1e93b681a9264afc07f0ab41086474b3afaa2ff8d37b5b75c9ceae005e21e558", 3260L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/performance/pass-25.spv", "app/src/main/assets/fsr4/fsr411_full/performance/pass-25.spv", "6292dd68a4da9370c7dabb3b192fe6958b1a12daffd92b7fa80ed6fe231e1e5d", 109064L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/performance/pass-26.spv", "app/src/main/assets/fsr4/fsr411_full/performance/pass-26.spv", "abc2426ff739d25cba4d271cad08ec9f25056ae197a9727b7b7e72467ba49d28", 3224L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/performance/pass-27.spv", "app/src/main/assets/fsr4/fsr411_full/performance/pass-27.spv", "fa5fc1de4625915c25a637b091f26f32c398f4985a14392a48505cfac111aaea", 125196L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/quality/initializers.bin", "app/src/main/assets/fsr4/fsr411_full/quality/initializers.bin", "a54e552ff69a3f7199861417f7ae461d1f67f636ab532c6ec9d8ea5d2963735a", 131072L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/quality/pass-00.spv", "app/src/main/assets/fsr4/fsr411_full/quality/pass-00.spv", "d6a01100a56327713d2f7c1a768e41f8a31f2cadce5f37b7dac81630722ff5a2", 33116L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/quality/pass-01.spv", "app/src/main/assets/fsr4/fsr411_full/quality/pass-01.spv", "759396dc2eccd731bebac13e8818568c8cc410150d24ed4cc01aa8b5ea873fbb", 58172L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/quality/pass-02.spv", "app/src/main/assets/fsr4/fsr411_full/quality/pass-02.spv", "bdabc7c28f18c31ac8574856a386a268ae4d866f68a65e72b59bf3bad2235132", 3208L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/quality/pass-03.spv", "app/src/main/assets/fsr4/fsr411_full/quality/pass-03.spv", "bcb4d1d01e33114c68bb13059577c280bb05b5a3af7218fdbc38e99883e0632d", 108840L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/quality/pass-04.spv", "app/src/main/assets/fsr4/fsr411_full/quality/pass-04.spv", "d85b605d066d89178994ba835b6c3b267ed771de530117a5b9e6103d49e866e7", 3244L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/quality/pass-05.spv", "app/src/main/assets/fsr4/fsr411_full/quality/pass-05.spv", "e44f0ccd272e4a85ad38894a38db7adae019d18660b166e6c28e82b328d7cc84", 109048L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/quality/pass-06.spv", "app/src/main/assets/fsr4/fsr411_full/quality/pass-06.spv", "df469b6481234bf7b964a7c0ecf8a5829d84d1bc34fdb7c72e87014f82e31326", 3208L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/quality/pass-07.spv", "app/src/main/assets/fsr4/fsr411_full/quality/pass-07.spv", "a873b766b2b8923aeb7d325a61cbea251cbac6450e708a23a7714c553ce577ff", 132572L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/quality/pass-08.spv", "app/src/main/assets/fsr4/fsr411_full/quality/pass-08.spv", "c4aba5b9cd11100308aa2e3d8a4d39e66713c46c35edbe6496552764459a2228", 3580L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/quality/pass-09.spv", "app/src/main/assets/fsr4/fsr411_full/quality/pass-09.spv", "d757fd28efbd09259f82918de5d3765784933d5b26eea56babe45fd6fefc5cfa", 190032L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/quality/pass-10.spv", "app/src/main/assets/fsr4/fsr411_full/quality/pass-10.spv", "295873b3ecbd9db40cc4c50ecf15a72964d5846b96642d2e4743a9333382b557", 3580L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/quality/pass-11.spv", "app/src/main/assets/fsr4/fsr411_full/quality/pass-11.spv", "73e05c6727408d5b1f472112c5d68060e9db9aaf918e892055e6619d5f0e4edc", 190032L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/quality/pass-12.spv", "app/src/main/assets/fsr4/fsr411_full/quality/pass-12.spv", "007315c42072370919ac393b63a04a0ac025a802f927b490a6749bd6034c15fd", 3596L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/quality/pass-13.spv", "app/src/main/assets/fsr4/fsr411_full/quality/pass-13.spv", "020929f63d8a70f90bd628a92c50b4049db89155d5e062bf03eb1e8cb8ee7c60", 497604L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/quality/pass-14.spv", "app/src/main/assets/fsr4/fsr411_full/quality/pass-14.spv", "f26dc72bbe9ccc70e2cc2dc1f4b2a868baf3c2e470b4e76994f98c50674ec3d8", 4268L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/quality/pass-15.spv", "app/src/main/assets/fsr4/fsr411_full/quality/pass-15.spv", "9487c52cec7e259f4cb212335e84db43c52902b4e3243afcd34305b95ad1b83b", 79128L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/quality/pass-16.spv", "app/src/main/assets/fsr4/fsr411_full/quality/pass-16.spv", "55c48a8b7627343d996f7818ee6055e143d3b956b8f65911d6b6c337bd8f72ca", 4268L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/quality/pass-17.spv", "app/src/main/assets/fsr4/fsr411_full/quality/pass-17.spv", "810636645f52d5b8c019206deb046e954af730fc13edaa6a00ebf66e686c3ac0", 79128L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/quality/pass-18.spv", "app/src/main/assets/fsr4/fsr411_full/quality/pass-18.spv", "a3d130ad8fc6438766f3cdeb7e062d03291a25f6a5e439f71b905795cfc856ec", 4268L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/quality/pass-19.spv", "app/src/main/assets/fsr4/fsr411_full/quality/pass-19.spv", "e1b576f7e8cedc46615a90f5d2026a43a525a2e43cfc66b62def8e700f55688a", 84476L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/quality/pass-20.spv", "app/src/main/assets/fsr4/fsr411_full/quality/pass-20.spv", "70c2b7b4e55d665591b2dca3efddb6e99e6d393020722cec635fb8df3bd81bf1", 3596L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/quality/pass-21.spv", "app/src/main/assets/fsr4/fsr411_full/quality/pass-21.spv", "bb1798794d6c8b0ad3760059bf36e2c396594226c0835202040a4a515a8beb01", 189952L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/quality/pass-22.spv", "app/src/main/assets/fsr4/fsr411_full/quality/pass-22.spv", "b0545fc4c1886fa0a6252029eb6e3a2f999974bc0bc89539c8d6005c184d8a6f", 3580L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/quality/pass-23.spv", "app/src/main/assets/fsr4/fsr411_full/quality/pass-23.spv", "e9aee05cec78f0659fa570bfc0f495a51d00d2bc80c4e99cde4106a3df51c35e", 61308L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/quality/pass-24.spv", "app/src/main/assets/fsr4/fsr411_full/quality/pass-24.spv", "1e93b681a9264afc07f0ab41086474b3afaa2ff8d37b5b75c9ceae005e21e558", 3260L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/quality/pass-25.spv", "app/src/main/assets/fsr4/fsr411_full/quality/pass-25.spv", "6292dd68a4da9370c7dabb3b192fe6958b1a12daffd92b7fa80ed6fe231e1e5d", 109064L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/quality/pass-26.spv", "app/src/main/assets/fsr4/fsr411_full/quality/pass-26.spv", "abc2426ff739d25cba4d271cad08ec9f25056ae197a9727b7b7e72467ba49d28", 3224L),
+        DataFile(Group.CORE, "fsr4/fsr411_full/quality/pass-27.spv", "app/src/main/assets/fsr4/fsr411_full/quality/pass-27.spv", "fa5fc1de4625915c25a637b091f26f32c398f4985a14392a48505cfac111aaea", 125196L),
+        DataFile(Group.CORE, "fsr4/fsr412_lite/0000.spv", "app/src/main/assets/fsr4/fsr412_lite/0000.spv", "2ec08c00ba47d5812078073c68622101158762b2e885ae965afee39596243840", 97808L),
+        DataFile(Group.CORE, "fsr4/fsr412_lite/0001.spv", "app/src/main/assets/fsr4/fsr412_lite/0001.spv", "71c2571ccc5ad447a0d41da49472aaf1c5a2b19dcfe3f871dca53b8c42cc53ed", 3456L),
+        DataFile(Group.CORE, "fsr4/fsr412_lite/0002.spv", "app/src/main/assets/fsr4/fsr412_lite/0002.spv", "5b07b9b4ea0597811e069d684929ce0f74a0ab111665c83f5fdda97ef68b1a34", 120964L),
+        DataFile(Group.CORE, "fsr4/fsr412_lite/0003.spv", "app/src/main/assets/fsr4/fsr412_lite/0003.spv", "6dd4ceef841a8aedf2e3222e23ef1b7a83788ff5eed3a4baf02cce2d9bd334c3", 3492L),
+        DataFile(Group.CORE, "fsr4/fsr412_lite/0004.spv", "app/src/main/assets/fsr4/fsr412_lite/0004.spv", "61c63223e337584361af1ab8f28cc1bd3a9b1713608985dcb41d9255c734d1b1", 3928L),
+        DataFile(Group.CORE, "fsr4/fsr412_lite/0005.spv", "app/src/main/assets/fsr4/fsr412_lite/0005.spv", "2cb371b67efc07da60d6c30a9fc4239d4d194306dbf4fb7bd90f82039968a8b7", 201880L),
+        DataFile(Group.CORE, "fsr4/fsr412_lite/0006.spv", "app/src/main/assets/fsr4/fsr412_lite/0006.spv", "96aab40505a5fa1992cd02d9cd32b6ee799858e896b6a357a2cce09fd58f7c23", 3892L),
+        DataFile(Group.CORE, "fsr4/fsr412_lite/0007.spv", "app/src/main/assets/fsr4/fsr412_lite/0007.spv", "20ec164ffc3f6269bc4f50e53825503188e157715989ae1841a8f485999d0a30", 279304L),
+        DataFile(Group.CORE, "fsr4/fsr412_lite/0008.spv", "app/src/main/assets/fsr4/fsr412_lite/0008.spv", "a2c57206f1f8b79366b42497de16533a3e679d43bed97eee4fbaf695ce104b7f", 3508L),
+        DataFile(Group.CORE, "fsr4/fsr412_lite/0009.spv", "app/src/main/assets/fsr4/fsr412_lite/0009.spv", "35453061b2637f1e4837d2dd1026b1b262ceabbda6911411829d716169220c60", 104052L),
+        DataFile(Group.CORE, "fsr4/fsr412_lite/0010.spv", "app/src/main/assets/fsr4/fsr412_lite/0010.spv", "a60c0492e22ae608ba9b7e9d479db03ad198a8d9523edb7b65cc0eaef5829a29", 28988L),
+        DataFile(Group.CORE, "fsr4/fsr412_lite/0013.spv", "app/src/main/assets/fsr4/fsr412_lite/0013.spv", "f34905ea5d71368dd3e85be79424a94f68dfdf866e38d33bc9954701ebd0e64d", 57232L),
+        DataFile(Group.CORE, "fsr4/fsr412_lite/fsr412_lite_i8.wpack", "app/src/main/assets/fsr4/fsr412_lite/fsr412_lite_i8.wpack", "7de72e7bdcade967a4a64d81e4d625384ee8e0575c355dca432dc72db23d7adc", 27104L),
+        DataFile(Group.CORE, "fsr4/fsr412_lite/lite_npu_pack.spv", "app/src/main/assets/fsr4/fsr412_lite/lite_npu_pack.spv", "1b369e959ded731f4cfff895c9e7e5d045469742fb3a6db6a6fd3f039a076404", 1412L),
+        DataFile(Group.CORE, "fsr4/fsr412_lite/lite_npu_unpack.spv", "app/src/main/assets/fsr4/fsr412_lite/lite_npu_unpack.spv", "e2de130c7024667b57b0cbf12c3a62f6860b5954c0e03add6d44c5794034982a", 1712L),
+        DataFile(Group.CORE, "fsr4/fsr412_lite/weights.bin", "app/src/main/assets/fsr4/fsr412_lite/weights.bin", "4b9898da719dc2dca5dc45fd71dec5f80bdb9886a580fe3038af59efe637d55e", 27392L),
+        DataFile(Group.CORE, "fsr4/fsr4_builtin_post_a.spv", "app/src/main/assets/fsr4/fsr4_builtin_post_a.spv", "aca1e6ae4e9a303b8ce8c6b066266ea6ef64857bd5f6a97ac9ab818809fb5e24", 7764L),
+        DataFile(Group.CORE, "fsr4/fsr4_builtin_post_b.spv", "app/src/main/assets/fsr4/fsr4_builtin_post_b.spv", "898cc07bc0b175778264ec2dc1ef8df5b3a1ed463befaaf08e5f5686235d5963", 9076L),
+        DataFile(Group.CORE, "fsr4/fsr4_builtin_pre.spv", "app/src/main/assets/fsr4/fsr4_builtin_pre.spv", "314273b20839952b0829b8aa51bb3d5a23a5c11d620c239f99dd2f9c41b30458", 45340L),
+        DataFile(Group.CORE, "fsr4/fsr4_v07_i8.wpack", "app/src/main/assets/fsr4/fsr4_v07_i8.wpack", "a34d8b9fb5bb7dc8ff0fabf143f8cdc989ee412b3c80561107844ec768d90a58", 169624L),
+        DataFile(Group.NPU, "fsr4/adsp/libQnnHtpV79Skel.so", "app/src/main/assets/fsr4/adsp/libQnnHtpV79Skel.so", "974583f0cdc3d42de7a0633c9b987b160ad033a4cd53be30f9b5480b7e5a3213", 11702104L),
+        DataFile(Group.NPU, "fsr4/adsp/libQnnHtpV81Skel.so", "app/src/main/assets/fsr4/adsp/libQnnHtpV81Skel.so", "a0b9750d900a0afbba240e3506ba63ba91ec0e7f1b3a44de9afbb6818a665a32", 12606648L),
+        DataFile(Group.NPU, "jni/libQnnHtp.so", "app/src/main/jniLibs/arm64-v8a/libQnnHtp.so", "6e6da5284060ca4369bb6fd3c6f2b661a9cebabb2cf4cf695cd77f558082265f", 3760136L),
+        DataFile(Group.NPU, "jni/libQnnHtpNetRunExtensions.so", "app/src/main/jniLibs/arm64-v8a/libQnnHtpNetRunExtensions.so", "9776e906cff859504e9e5fd5f9cbb0ec592d9ae6be312ef0650cb95eb8e3aef6", 1383928L),
+        DataFile(Group.NPU, "jni/libQnnHtpPrepare.so", "app/src/main/jniLibs/arm64-v8a/libQnnHtpPrepare.so", "cd31f94ae79ad402312e75262297d1e1073f85927d95f7905357a10b1d32a263", 87913152L),
+        DataFile(Group.NPU, "jni/libQnnHtpV79Stub.so", "app/src/main/jniLibs/arm64-v8a/libQnnHtpV79Stub.so", "b3b4cca02e1f2cb5778ef9f18850814358d62a0b90123b25bb2806731a6af8b3", 754480L),
+        DataFile(Group.NPU, "jni/libQnnHtpV81Stub.so", "app/src/main/jniLibs/arm64-v8a/libQnnHtpV81Stub.so", "16188365d86ef09a9067e8e04b7fa1c604729d1870219b1bbf04ee904e6c3ffa", 777848L),
+        DataFile(Group.NPU, "jni/libQnnSystem.so", "app/src/main/jniLibs/arm64-v8a/libQnnSystem.so", "4cd077547a939b131c4733391545d64bdc4f9d0c86de78793335ddd18348789e", 4052904L),
+        DataFile(Group.XESS, "xess/wl_xess_official.dll", "app/src/main/assets/fsr4_bridge/wl_xess_official.dll", "251659dd84a3e84de67c886a4186e01f3eca49b00641906fe38bb6b807e5d5b7", 77795704L),
+    )
+
+    sealed interface State {
+        data object Missing : State
+        data class Downloading(val progress: Float) : State
+        data object Ready : State
+        data class Failed(val message: String) : State
+    }
+
+    private val mutableState = MutableStateFlow<State>(State.Missing)
+    val state: StateFlow<State> = mutableState.asStateFlow()
+    private val lock = Any()
+    @Volatile private var busy = false
+
+    fun root(context: Context) = File(LinuxRuntime.rootDir(context), GUEST_ROOT.removePrefix("/"))
+    fun dataDir(context: Context) = File(root(context), "data")
+    fun bridgesDir(context: Context) = File(root(context), "bridges")
+    fun runDir(context: Context) = File(LinuxRuntime.rootDir(context), GUEST_RUN.removePrefix("/"))
+
+    /** The Hexagon NPU generation the bundled QNN files serve, or null: v79 on the Snapdragon 8 Elite, v81 on the 8 Elite Gen 5. */
+    fun npuArch(model: String = SocNames.model()): String? {
+        val soc = SocNames.normalizedModel(model)
+        val arch = when {
+            soc.startsWith("SM8750") -> "v79"
+            soc.startsWith("SM8850") || soc.startsWith("SM8845") -> "v81"
+            else -> null
+        } ?: return null
+        val fastrpc = listOf("/dev/fastrpc-cdsp", "/dev/fastrpc-cdsp-secure", "/dev/adsprpc-smd").any { File(it).exists() }
+        return arch.takeIf { fastrpc }
+    }
+
+    fun groups(engine: GameUpscaler.Engine, npu: Boolean = npuArch() != null): Set<Group> = buildSet {
+        add(Group.CORE)
+        if (engine == GameUpscaler.Engine.XESS) add(Group.XESS)
+        if (engine.npu && npu) add(Group.NPU)
+    }
+
+    fun ready(context: Context, groups: Set<Group>): Boolean =
+        FILES.filter { it.group in groups }.all { f -> File(dataDir(context), f.relative).let { it.isFile && it.length() == f.size } }
+
+    fun bridgesReady(context: Context): Boolean = File(bridgesDir(context), "x86_64-windows/libxess.dll").isFile
+
+    /** Fetches what [groups] still lack (and the bridge pack) in the background. */
+    fun ensure(context: Context, groups: Set<Group>, onDone: (Boolean) -> Unit = {}) {
+        val app = context.applicationContext
+        ensureBridges(app)
+        if (ready(app, groups)) {
+            mutableState.value = State.Ready
+            onDone(true)
+            return
+        }
+        synchronized(lock) {
+            if (busy) return
+            busy = true
+        }
+        Thread({
+            val ok = try {
+                download(app, groups)
+            } catch (e: Exception) {
+                Log.w(TAG, "upscaler files not fetched", e)
+                mutableState.value = State.Failed(e.message ?: e.javaClass.simpleName)
+                false
+            } finally {
+                synchronized(lock) { busy = false }
+            }
+            onDone(ok)
+        }, "upscale-files").start()
+    }
+
+    private fun download(context: Context, groups: Set<Group>): Boolean {
+        val wanted = FILES.filter { it.group in groups }
+        val missing = wanted.filter { f -> File(dataDir(context), f.relative).let { !it.isFile || it.length() != f.size } }
+        val total = missing.sumOf { it.size }.coerceAtLeast(1L)
+        var done = 0L
+        mutableState.value = State.Downloading(0f)
+        for (f in missing) {
+            val target = File(dataDir(context), f.relative)
+            target.parentFile?.mkdirs()
+            val part = File(target.path + ".part")
+            val ok = copyLocal(f, part) || Downloader.downloadFile(f.url, part, true, f.sha256) { p ->
+                mutableState.value = State.Downloading(((done + p * f.size) / total).coerceIn(0f, 1f))
+            }
+            if (!ok || !part.renameTo(target)) {
+                part.delete()
+                val reason = Downloader.lastFailure() ?: "could not fetch ${f.relative}"
+                mutableState.value = State.Failed(reason)
+                Log.w(TAG, "upscaler file ${f.relative} not fetched: $reason")
+                return false
+            }
+            if (f.group == Group.NPU) {
+                target.setReadable(true, false)
+                target.setExecutable(true, false)
+            }
+            done += f.size
+            mutableState.value = State.Downloading((done.toFloat() / total).coerceIn(0f, 1f))
+        }
+        mutableState.value = State.Ready
+        Log.i(TAG, "upscaler files ready (${wanted.size} files, groups $groups)")
+        return true
+    }
+
+    /** A copy of the same file under Download/droiddeck-upscale (same relative path), used when its SHA-256 matches. */
+    private fun copyLocal(f: DataFile, part: File): Boolean = runCatching {
+        @Suppress("DEPRECATION")
+        val local = File(Environment.getExternalStorageDirectory(), "Download/$LOCAL_COPY/${f.relative}")
+        if (!local.isFile || local.length() != f.size || sha256(local) != f.sha256) return false
+        local.inputStream().use { input -> part.outputStream().use { output -> input.copyTo(output, 1 shl 20) } }
+        sha256(part) == f.sha256
+    }.getOrDefault(false)
+
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(1 shl 20)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                digest.update(buffer, 0, n)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    fun ensureBridges(context: Context) {
+        val app = context.applicationContext
+        if (!AddonPack.UPSCALE.available) return
+        AddonPack.UPSCALE.ensure(app) { stageBridges(it) }
+    }
+
+    /** Copies the add-on pack's bridges/ tree into the rootfs (once per pack version). */
+    @Synchronized
+    fun stageBridges(context: Context): Boolean {
+        val pack = AddonPack.UPSCALE.takeIf { it.installed(context) }?.dir(context) ?: return bridgesReady(context)
+        val source = File(pack, "bridges")
+        if (!source.isDirectory) return false
+        val target = bridgesDir(context)
+        val stamp = File(target, BRIDGES_STAMP)
+        if (bridgesReady(context) && runCatching { stamp.readText() }.getOrNull() == pack.name) return true
+        var ok = true
+        source.walkTopDown().filter { it.isFile }.forEach { file ->
+            val out = File(target, file.relativeTo(source).path)
+            out.parentFile?.mkdirs()
+            val staged = File(out.path + ".staged")
+            ok = runCatching {
+                file.inputStream().use { input -> staged.outputStream().use { output -> input.copyTo(output) } }
+                staged.renameTo(out)
+            }.getOrDefault(false) && ok
+            staged.delete()
+        }
+        if (ok) runCatching { stamp.writeText(pack.name) }
+        Log.i(TAG, "upscaler bridges staged from pack ${pack.name}: $ok")
+        return ok
+    }
+
+    /** The bionic layer's manifest (the layer itself is the APK's native library). */
+    fun bionicLayerDir(context: Context): File {
+        val dir = File(context.filesDir, "upscale/layer")
+        val library = File(context.applicationInfo.nativeLibraryDir, LAYER_LIBRARY)
+        val manifest = """{
+  "file_format_version": "1.0.0",
+  "layer": {
+    "name": "VK_LAYER_DROIDDECK_upscale",
+    "type": "GLOBAL",
+    "library_path": "${library.absolutePath}",
+    "api_version": "1.3.275",
+    "implementation_version": "1",
+    "description": "DroidDeck in-game upscaler (FSR 4, XeSS 3, Hexagon NPU)",
+    "enable_environment": { "DROIDDECK_UPSCALE": "1" },
+    "disable_environment": { "DROIDDECK_UPSCALE_DISABLE": "1" }
+  }
+}
+"""
+        runCatching {
+            dir.mkdirs()
+            val file = File(dir, "VK_LAYER_DROIDDECK_upscale.json")
+            if (!file.isFile || file.readText() != manifest) file.writeText(manifest)
+        }.onFailure { Log.w(TAG, "could not write the upscaler layer manifest", it) }
+        return dir
+    }
+
+    /** Session-wide guest variables: whether NPU engines can run here, and the bionic layer's manifest folder. */
+    fun guestEnv(context: Context): List<String> {
+        runCatching { runDir(context).mkdirs() }
+        return listOf(
+            "DROIDDECK_UPSCALE_NPU=" + (if (npuArch() != null) "1" else "0"),
+            "DROIDDECK_UPSCALE_LAYER=" + bionicLayerDir(context).absolutePath,
+        )
+    }
+
+    /** Fetches what the games set to use the upscaler need, at session start. */
+    fun prepare(context: Context) {
+        val config = runCatching { GameEnvironmentStore.read(context) }.getOrNull() ?: return
+        val choices = config.games.keys.mapNotNull { GameUpscaler.choice(config, it) }
+        if (choices.isEmpty()) return
+        val npu = npuArch() != null
+        ensure(context, choices.flatMap { groups(it.engine, npu) }.toSet())
+    }
+
+    /** Live switch while a game runs: the layer polls this file (fsr4_layer.c read_live_ctrl). */
+    fun writeControl(context: Context, engine: GameUpscaler.Engine, sharpness: Int, npuSync: Boolean, enabled: Boolean = true) {
+        runCatching {
+            val dir = runDir(context).apply { mkdirs() }
+            val ctrl = File(dir, "ctrl")
+            val staged = File(dir, "ctrl.tmp")
+            val effective = GameUpscaler.effectiveEngine(engine, npuArch() != null)
+            staged.writeText(GameUpscaler.controlText(effective, sharpness, npuSync, enabled))
+            staged.renameTo(ctrl)
+        }.onFailure { Log.w(TAG, "could not write the upscaler control file", it) }
+    }
+
+    /** What the layer reports, if it wrote in the last few seconds. */
+    fun status(context: Context, nowMs: Long = System.currentTimeMillis()): GameUpscaler.Status? {
+        val file = File(runDir(context), "status")
+        if (!file.isFile || nowMs - file.lastModified() > 5000) return null
+        return runCatching { GameUpscaler.parseStatus(file.readText()) }.getOrNull()
+    }
+
+    fun anyGame(config: GameEnvironment.Config): Boolean = config.games.keys.any { GameUpscaler.choice(config, it) != null }
+}

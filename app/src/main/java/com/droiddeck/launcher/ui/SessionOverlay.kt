@@ -937,6 +937,7 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                             Text(stringResource(R.string.fex_next_launch), fontSize = 12.sp,
                                 color = colors.onSurfaceVariant, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
                             TextureFilteringGroup(host, a) { key -> focus.track(page, key) }
+                            if (a.steam || a.direct) DrawerUpscalerGroup(host, a) { key -> focus.track(page, key) }
                             if (a.steam || a.direct) SettingsGroup(stringResource(R.string.game_settings_title)) {
                                 DrawerFexPresetRow(host, a, focus.track(page, "fex"))
                                 DrawerNoSteamRow(host, a, focus.track(page, "no-steam"))
@@ -1649,6 +1650,51 @@ private fun TextureFilteringGroup(host: MenuHost, a: DrawerActions, track: (Stri
         ChoiceRow(host, "texture-sharpness", stringResource(R.string.drawer_texture_sharpness), null,
             lodBiasChoices, a.textureLodBias, note = stringResource(R.string.drawer_texture_sharpness_note),
             chipModifier = track("texture-sharpness"), onPick = a.onTextureLodBias)
+    }
+}
+
+/** The selected game's in-game upscaler: engine and sharpness switch live (the layer polls its control file). */
+@Composable
+private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String) -> Modifier) {
+    val appId = a.selectedGameProfileId ?: return
+    val context = LocalContext.current.applicationContext
+    val scope = appId.toString()
+    var choice by remember(scope) {
+        mutableStateOf(runCatching { com.droiddeck.launcher.core.GameUpscaler.choice(com.droiddeck.launcher.session.GameEnvironmentStore.read(context), scope) }.getOrNull())
+    }
+    val current = choice ?: return
+    val npuHere = remember { com.droiddeck.launcher.session.UpscaleComponent.npuArch() != null }
+    var status by remember { mutableStateOf<com.droiddeck.launcher.core.GameUpscaler.Status?>(null) }
+    LaunchedEffect(scope) {
+        while (true) {
+            status = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.droiddeck.launcher.session.UpscaleComponent.status(context) }
+            delay(1000)
+        }
+    }
+    val engines = com.droiddeck.launcher.core.GameUpscaler.Engine.entries.filter { !it.npu || npuHere }.map { engine ->
+        engine to stringResource(when (engine) {
+            com.droiddeck.launcher.core.GameUpscaler.Engine.FSR4_LITE_GPU -> R.string.game_upscaler_engine_fsr4_lite
+            com.droiddeck.launcher.core.GameUpscaler.Engine.FSR4_FULL_GPU -> R.string.game_upscaler_engine_fsr4_full
+            com.droiddeck.launcher.core.GameUpscaler.Engine.XESS -> R.string.game_upscaler_engine_xess
+            com.droiddeck.launcher.core.GameUpscaler.Engine.BASIC -> R.string.game_upscaler_engine_basic
+            com.droiddeck.launcher.core.GameUpscaler.Engine.FSR4_NPU -> R.string.game_upscaler_engine_fsr4_npu
+            com.droiddeck.launcher.core.GameUpscaler.Engine.FSR4_LITE_NPU -> R.string.game_upscaler_engine_fsr4_lite_npu
+        })
+    }
+    val sharpness = com.droiddeck.launcher.core.GameUpscaler.sharpnessSteps.map { it to stringResource(R.string.game_upscaler_sharpness_value, it) }
+    fun applyChoice(next: com.droiddeck.launcher.core.GameUpscaler.Choice) {
+        choice = next
+        Thread({
+            com.droiddeck.launcher.session.UpscaleComponent.writeControl(context, next.engine, next.sharpness, next.npuSync)
+            runCatching { com.droiddeck.launcher.session.GameEnvironmentStore.setGameUpscaler(context, scope, next) }
+        }, "upscale-live").start()
+    }
+    SettingsGroup(stringResource(R.string.game_upscaler_title)) {
+        ChoiceRow(host, "upscale-engine", stringResource(R.string.game_upscaler_engine),
+            status?.let { "${it.backendTag} · ${it.render} → ${it.output} · " + String.format(java.util.Locale.ROOT, "%.1f ms", if (it.npu) it.npuMs else it.gpuMs) },
+            engines, current.engine, chipModifier = track("upscale-engine")) { engine -> applyChoice(current.copy(engine = engine)) }
+        ChoiceRow(host, "upscale-sharpness", stringResource(R.string.game_upscaler_sharpness), null,
+            sharpness, current.sharpness, chipModifier = track("upscale-sharpness")) { value -> applyChoice(current.copy(sharpness = value)) }
     }
 }
 

@@ -24,6 +24,67 @@ STATE = tempfile.TemporaryDirectory()
 COMPAT["main"].__globals__["COMPAT_DIR"] = STATE.name
 
 
+class UpscalerSettingsTest(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        Path(self.root, "bridges/x86_64-windows").mkdir(parents=True)
+        Path(self.root, "bridges/x86_64-windows/libxess.dll").write_bytes(b"MZ")
+        self.patch = patch.dict(MODULE["upscale_settings"].__globals__, {"UPSCALE_ROOT": self.root})
+        self.patch.start()
+
+    def tearDown(self):
+        self.patch.stop()
+        shutil.rmtree(self.root)
+
+    def test_off_leaves_the_environment_alone(self):
+        env = {"DROIDDECK_UPSCALE_MODE": "off", "WINEDLLOVERRIDES": "dxgi=n"}
+        self.assertEqual((env, []), MODULE["upscale_settings"](env, None))
+
+    def test_fsr_mode_overrides_the_upscaler_dlls_without_spoofing(self):
+        env, _ = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr", "WINEDLLOVERRIDES": "dxgi=n"}, None)
+        self.assertEqual("1", env["DROIDDECK_UPSCALE"])
+        self.assertTrue(env["WINEDLLOVERRIDES"].startswith("dxgi=n;libxess=b,n;"))
+        self.assertNotIn("nvapi64", env["WINEDLLOVERRIDES"])
+        self.assertNotIn("DXVK_CONFIG", env)
+        self.assertEqual(self.root + "/bridges", env["WINEDLLPATH"])
+        self.assertEqual("off", env["DROIDDECK_UPSCALE_GPU_SPOOF"])
+
+    def test_dlss_mode_spoofs_an_nvidia_gpu(self):
+        env, _ = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "dlss", "DXVK_CONFIG": "a = 1"}, None)
+        self.assertIn("nvngx=b,n", env["WINEDLLOVERRIDES"])
+        self.assertIn("nvapi64=b,n", env["WINEDLLOVERRIDES"])
+        self.assertEqual("1", env["PROTON_ENABLE_NVAPI"])
+        self.assertTrue(env["DXVK_CONFIG"].startswith("a = 1; dxgi.hideNvidiaGpu = False; dxgi.customVendorId = 10de"))
+
+    def test_npu_engines_fall_back_to_the_gpu_without_an_npu(self):
+        env, notes = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr", "DROIDDECK_UPSCALE_ENGINE": "fsr4_1_lite_npu"}, None)
+        self.assertEqual("fsr4_1_lite_gpu", env["DROIDDECK_UPSCALE_BACKEND"])
+        env, _ = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr", "DROIDDECK_UPSCALE_ENGINE": "fsr4_1_lite_npu",
+                                             "DROIDDECK_UPSCALE_NPU": "1"}, None)
+        self.assertEqual("fsr4_1_lite_npu", env["DROIDDECK_UPSCALE_BACKEND"])
+
+    def test_without_the_bridge_pack_the_game_starts_without_the_upscaler(self):
+        os.unlink(os.path.join(self.root, "bridges/x86_64-windows/libxess.dll"))
+        env = {"DROIDDECK_UPSCALE_MODE": "fsr"}
+        result, notes = MODULE["upscale_settings"](env, None)
+        self.assertEqual(env, result)
+        self.assertTrue(notes)
+
+    def test_ngx_registry_entries_are_added_once(self):
+        prefix = tempfile.mkdtemp()
+        try:
+            Path(prefix, "pfx").mkdir()
+            Path(prefix, "pfx/system.reg").write_text("WINE REGISTRY Version 2\n\n[Software\\\\Wine] 1\n")
+            self.assertTrue(MODULE["upscale_registry"](prefix))
+            self.assertFalse(MODULE["upscale_registry"](prefix))
+            text = Path(prefix, "pfx/system.reg").read_text()
+            self.assertIn("[Software\\\\NVIDIA Corporation\\\\Global\\\\NGXCore]", text)
+            self.assertIn('"FullPath"="C:\\\\windows\\\\system32"', text)
+            self.assertNotIn("CurrentControlSet", text)
+        finally:
+            shutil.rmtree(prefix)
+
+
 class SupergiantDotnetReporterTest(unittest.TestCase):
     def test_allows_the_builtin_mscoree_for_supergiant_reporter(self):
         game = mock.Mock(files={"basecampbugreporter.native.dll"})

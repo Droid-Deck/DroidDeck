@@ -1080,6 +1080,153 @@ def directaudio_settings(env):
     return env
 
 
+# The in-game upscaler (tools/upscale, ported from Winlator-NeuralScale, GPL-3.0): bridge DLLs stand in for the
+# game's DLSS / FidelityFX / FSR 2/3 / XeSS DLLs and hand each frame to VK_LAYER_DROIDDECK_upscale. The app keeps
+# the game's choice in DROIDDECK_UPSCALE_MODE (fsr, dlss, native) and DROIDDECK_UPSCALE_ENGINE/_SHARPNESS/_NPU_SYNC.
+UPSCALE_ROOT = "/usr/local/lib/droiddeck-upscale"
+UPSCALE_RUN = "/run/droiddeck-hud/upscale"
+UPSCALE_MODES = ("fsr", "dlss", "native")
+UPSCALE_ENGINES = ("fsr4_1_lite_gpu", "fsr4_1_full_gpu", "xess3_gpu", "fsr3_gpu", "fsr4_0_npu", "fsr4_1_lite_npu")
+UPSCALE_NPU_FALLBACK = {"fsr4_0_npu": "fsr4_1_full_gpu", "fsr4_1_lite_npu": "fsr4_1_lite_gpu"}
+UPSCALE_FSR_DLLS = ("libxess", "ffx_fsr3upscaler_x64", "ffx_fsr2_api_x64", "amd_fidelityfx_vk", "amd_fidelityfx_dx12",
+                    "amd_fidelityfx_upscaler_vk", "amd_fidelityfx_upscaler_dx12", "amd_fidelityfx_loader_dx12")
+UPSCALE_DLSS_DLLS = ("nvngx", "_nvngx", "nvngx_dlss", "nvapi64")
+UPSCALE_XESS = "wl_xess_official.dll"
+NV_SIGNATURE_OVERRIDE = "{41FCC608-8496-4DEF-B43E-7D9BD675A6FF}"
+# CurrentControlSet is a link to ControlSet001 in Wine's registry, so only ControlSet001 is written.
+NGX_KEYS = ("Software\\NVIDIA Corporation\\Global\\NGXCore",
+            "System\\ControlSet001\\Services\\nvlddmkm\\NGXCore")
+NGX_SIGNATURE_KEYS = ("Software\\NVIDIA Corporation\\Global",
+                      "System\\ControlSet001\\Services\\nvlddmkm")
+
+
+def upscale_registry(prefix):
+    """NVIDIA's NGX core location and its signature override, which DLSS games read to load nvngx.dll (DLSS mode only)."""
+    path = os.path.join(prefix, "pfx", "system.reg")
+    if not os.path.isfile(path):
+        return False
+    with open(path, encoding="utf-8", errors="replace") as reg:
+        text = reg.read()
+    # Section names in Wine's registry files double their backslashes.
+    present = {line[1:line.find("]")].replace("\\\\", "\\").lower()
+               for line in text.splitlines() if line.startswith("[") and "]" in line}
+    stamp = int(time_now())
+    added = []
+    for key in NGX_KEYS:
+        if key.lower() not in present:
+            added.append("[%s] %d\n\"Enable\"=dword:00000001\n\"FullPath\"=\"C:\\\\windows\\\\system32\"\n"
+                         "\"NGXPath\"=\"C:\\\\windows\\\\system32\"\n" % (key.replace("\\", "\\\\"), stamp))
+    for key in NGX_SIGNATURE_KEYS:
+        if key.lower() not in present:
+            added.append("[%s] %d\n\"%s\"=hex:01\n" % (key.replace("\\", "\\\\"), stamp, NV_SIGNATURE_OVERRIDE))
+    if not added:
+        return False
+    with open(path, "a", encoding="utf-8") as reg:
+        reg.write("\n" + "\n".join(added))
+    return True
+
+
+def time_now():
+    import time
+    return time.time()
+
+
+def upscale_xess(prefix, data):
+    """Intel's XeSS runtime beside the bridge: libxess.dll loads wl_xess_official.dll from system32."""
+    source = os.path.join(data, "xess", UPSCALE_XESS)
+    if not os.path.isfile(source):
+        return "XeSS runtime not downloaded"
+    target = os.path.join(prefix, "pfx", "drive_c", "windows", "system32", UPSCALE_XESS)
+    if os.path.isfile(target) and os.path.getsize(target) == os.path.getsize(source):
+        return None
+    staged = target + ".droiddeck-tmp"
+    with open(source, "rb") as src, open(staged, "wb") as dst:
+        while True:
+            chunk = src.read(1 << 20)
+            if not chunk:
+                break
+            dst.write(chunk)
+    os.replace(staged, target)
+    return None
+
+
+def upscale_settings(env, prefix):
+    """The game's upscaler choice -> DLL overrides, bridge folder, layer switch and the files the layer reads."""
+    mode = (env.get("DROIDDECK_UPSCALE_MODE") or "").strip().lower()
+    if mode not in UPSCALE_MODES:
+        return env, []
+    notes = []
+    bridges = UPSCALE_ROOT + "/bridges"
+    data = UPSCALE_ROOT + "/data"
+    if not os.path.isfile(os.path.join(bridges, "x86_64-windows", "libxess.dll")):
+        return env, ["in-game upscaler chosen but its bridge pack is not installed; launched without it"]
+    result = dict(env)
+    engine = (env.get("DROIDDECK_UPSCALE_ENGINE") or "").strip().lower()
+    if engine not in UPSCALE_ENGINES:
+        engine = "fsr4_1_lite_gpu"
+    if engine in UPSCALE_NPU_FALLBACK and env.get("DROIDDECK_UPSCALE_NPU") != "1":
+        notes.append("no usable NPU on this device: %s runs as %s" % (engine, UPSCALE_NPU_FALLBACK[engine]))
+        engine = UPSCALE_NPU_FALLBACK[engine]
+    try:
+        sharpness = min(100, max(0, int(env.get("DROIDDECK_UPSCALE_SHARPNESS") or "55")))
+    except ValueError:
+        sharpness = 55
+    result["DROIDDECK_UPSCALE"] = "1"
+    result["DROIDDECK_UPSCALE_DIR"] = data + "/fsr4"
+    result["DROIDDECK_UPSCALE_BACKEND"] = engine
+    result["DROIDDECK_UPSCALE_ENGINE"] = engine
+    result["DROIDDECK_UPSCALE_SHARPNESS"] = "%.2f" % (sharpness / 100.0)
+    result["DROIDDECK_UPSCALE_NPU_SYNC"] = "sync" if env.get("DROIDDECK_UPSCALE_NPU_SYNC") == "1" else "async"
+    result["DROIDDECK_UPSCALE_PRESET"] = "auto"
+    result["DROIDDECK_UPSCALE_POWER"] = env.get("DROIDDECK_UPSCALE_POWER") or "balanced"
+    result["DROIDDECK_UPSCALE_CTRL_FILE"] = UPSCALE_RUN + "/ctrl"
+    result["DROIDDECK_UPSCALE_STATUS_FILE"] = UPSCALE_RUN + "/status"
+    result["DROIDDECK_UPSCALE_NATIVELIB_DIR"] = data + "/jni"
+    result["DROIDDECK_UPSCALE_VRAM_OVERRIDE"] = "0"
+    result["ADSP_LIBRARY_PATH"] = data + "/fsr4/adsp;/vendor/dsp/cdsp;/vendor/lib/rfsa/adsp;/system/lib/rfsa/adsp"
+    own = result.get("WINEDLLPATH")
+    result["WINEDLLPATH"] = bridges + (":" + own if own else "")
+    overrides = ["%s=b,n" % name for name in UPSCALE_FSR_DLLS] + ["wl_xess_official=n"]
+    dxvk = None
+    if mode == "dlss":
+        overrides += ["%s=b,n" % name for name in UPSCALE_DLSS_DLLS]
+        result["DROIDDECK_UPSCALE_SPOOF_DLSS"] = "1"
+        result["DROIDDECK_UPSCALE_GPU_SPOOF"] = "rtx"
+        result["PROTON_ENABLE_NVAPI"] = "1"
+        result["DXVK_ENABLE_NVAPI"] = "1"
+        result["WINE_HIDE_NVIDIA_GPU"] = "0"
+        dxvk = 'dxgi.hideNvidiaGpu = False; dxgi.customVendorId = 10de; dxgi.customDeviceId = 1f08; dxgi.customDeviceDesc = "NVIDIA GeForce RTX 2060"'
+        if env.get("DROIDDECK_UPSCALE_SIGFIX") == "1":
+            result["DROIDDECK_UPSCALE_SIGFIX"] = "1"
+        try:
+            if prefix and upscale_registry(prefix):
+                notes.append("NVIDIA NGX registry entries added to the prefix (DLSS mode)")
+        except OSError as error:
+            notes.append("NGX registry entries not written (%s)" % error)
+    elif mode == "native":
+        result["DROIDDECK_UPSCALE_SPOOF_DLSS"] = "0"
+        result["DROIDDECK_UPSCALE_GPU_SPOOF"] = "rdna4"
+        result.setdefault("VKD3D_SHADER_MODEL", "6_8")
+        dxvk = 'dxgi.customVendorId = 1002; dxgi.customDeviceId = 7550; dxgi.customDeviceDesc = "AMD Radeon RX 9070 XT"'
+    else:
+        result["DROIDDECK_UPSCALE_SPOOF_DLSS"] = "0"
+        result["DROIDDECK_UPSCALE_GPU_SPOOF"] = "off"
+    if dxvk:
+        current = result.get("DXVK_CONFIG", "").strip().rstrip(";").strip()
+        result["DXVK_CONFIG"] = current + "; " + dxvk if current else dxvk
+    own = result.get("WINEDLLOVERRIDES")
+    result["WINEDLLOVERRIDES"] = (own + ";" if own else "") + ";".join(overrides)
+    if engine == "xess3_gpu" and prefix:
+        try:
+            problem = upscale_xess(prefix, data)
+        except OSError as error:
+            problem = str(error)
+        if problem:
+            notes.append("XeSS: %s; the layer falls back to FSR" % problem)
+    notes.append("in-game upscaler: mode %s, engine %s, sharpness %d%%" % (mode, engine, sharpness))
+    return result, notes
+
+
 DIRT_GAMES = {"dirt3_game": "dirt3", "showdown": "dirtshowdown", "showdown_avx": "dirtshowdown"}
 DIRT_WS2 = "/usr/local/lib/droiddeck-dirt/ws2_32.dll"
 DIRT_MARKER = b"droiddeck-dirt-ws2_32"
@@ -1771,6 +1918,9 @@ def main():
                 env = dict(env, **installer)
                 print("droiddeck-game-env: invalid configuration; using inherited environment", file=sys.stderr)
         if waiting:
+            env, upscale_notes = upscale_settings(env, prefix_path)
+            for note in upscale_notes:
+                print("droiddeck-game-env: " + note, file=sys.stderr)
             before_debug = env
             env = apply_game_debug_logs(env, config, debug_dir)
             if env is not before_debug:
