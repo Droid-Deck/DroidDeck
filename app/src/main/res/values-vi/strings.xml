@@ -1453,6 +1453,7 @@
     <string name="rail_percent">%1$d%%</string>
     <string name="rail_resume_named">Tiếp tục %1$s</string>
     <string name="roms_text">Hiển thị như /root/ROMs trong mỗi phiên. Bộ nhớ trong ở /root/Storage.</string>
+    <string name="roms_text_unmounted">Hiển thị như /root/ROMs trong mỗi phiên.</string>
     <string name="roms_none">Chưa chọn thư mục</string>
     <string name="roms_applies">Áp dụng từ phiên sau. Thẻ SD hoạt động được.</string>
     <string name="roms_choose">Chọn thư mục</string>
@@ -3190,6 +3191,8 @@
     <string name="storage_default_group">Vị trí cài đặt</string>
     <string name="storage_default_title">Bộ nhớ mặc định</string>
     <string name="storage_default_hint">Các bản cài mới từ cửa hàng sẽ vào vị trí đã chọn. Game hiện có vẫn ở nguyên chỗ. Thư viện Steam giữ thiết lập riêng.</string>
+    <string name="storage_shared_mount">Bộ nhớ điện thoại trong Linux</string>
+    <string name="storage_shared_mount_hint">Gắn bộ nhớ trong của điện thoại tại /root/Storage. Khi tắt, chỉ các thư mục trò chơi bạn đã thêm từ đó được gắn. Thẻ SD không bị ảnh hưởng. Áp dụng từ phiên tiếp theo.</string>
     <string name="storage_default_ask">Luôn hỏi</string>
     <string name="storage_default_ask_detail">Chọn nơi lưu cho mỗi lần cài</string>
     <string name="storage_default_internal">Bộ nhớ trong</string>
@@ -4115,4 +4118,6 @@
     <string name="steam_store_close_steam">Hãy đóng Steam trước</string>
     <string name="steam_store_session_wait">Hãy tạm dừng tải xuống Steam trước</string>
     <string name="steam_store_linux_build">Trò chơi này cài bản dành cho Linux. Hãy cài từ Steam.</string>
+    <string name="game_zoom_title">Thu phóng trò chơi</string>
+    <string name="game_zoom_hint">Điều chỉnh độ phóng đại trò chơi từ 100% đến 300%</string>
 </resources>
