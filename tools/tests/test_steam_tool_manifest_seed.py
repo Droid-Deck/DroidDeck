@@ -85,6 +85,33 @@ class SteamToolManifestSeedTest(unittest.TestCase):
         self.assertIn('"StateFlags" "4"',
                       (other / ("steamapps/appmanifest_%s.acf" % SCOUT_ID)).read_text())
 
+    def test_a_real_install_in_any_library_wins_over_a_partial_one(self):
+        other = self.root / "SD"
+        (other / "steamapps").mkdir(parents=True)
+        partial = '"AppState"\n{\n\t"appid"\t"%s"\n\t"StateFlags"\t"2"\n}\n' % SCOUT_ID
+        installed = '"AppState"\n{\n\t"appid"\t"%s"\n\t"StateFlags"\t"4"\n}\n' % SCOUT_ID
+        self.manifest(SCOUT_ID).write_text(partial)
+        (other / ("steamapps/appmanifest_%s.acf" % SCOUT_ID)).write_text(installed)
+        (self.steam / "steamapps/libraryfolders.vdf").write_text(
+            '"libraryfolders"\n{\n\t"0"\n\t{\n\t\t"path"\t\t"%s"\n\t}\n}\n' % other)
+        self.assertEqual(self.seed(), [EAC_ID])
+        self.assertEqual(self.manifest(SCOUT_ID).read_text(), partial)
+        self.assertEqual((other / ("steamapps/appmanifest_%s.acf" % SCOUT_ID)).read_text(), installed)
+
+    def test_a_failed_write_leaves_no_manifest_behind(self):
+        real_replace = COMPAT["os"].replace
+
+        def fail_for_scout(source, target):
+            if SCOUT_ID in str(target):
+                raise OSError("disk full")
+            return real_replace(source, target)
+
+        with mock.patch.object(COMPAT["os"], "replace", side_effect=fail_for_scout):
+            self.assertEqual(self.seed(), [EAC_ID])
+        self.assertFalse(self.manifest(SCOUT_ID).exists())
+        self.assertEqual(sorted(p.name for p in (self.steam / "steamapps").iterdir()),
+                         ["appmanifest_%s.acf" % EAC_ID])
+
     def test_tools_with_an_arm64_depot_are_skipped(self):
         entries = dict(self.entries)
         entries[SCOUT] = tool(SCOUT_NAME, osarch="arm64")
