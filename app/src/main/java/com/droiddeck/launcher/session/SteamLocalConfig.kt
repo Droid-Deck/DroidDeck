@@ -6,9 +6,12 @@ import java.io.File
 object SteamLocalConfig {
     class AppStats(val playtimeMinutes: Long, val lastPlayed: Long)
 
+    internal fun configFile(steamRoot: File): File? =
+        AddedGames.accountConfig(steamRoot)?.let { File(it, "localconfig.vdf") }
+
     fun appStats(steamRoot: File, appId: Int): AppStats? {
-        val config = AddedGames.accountConfig(steamRoot) ?: return null
-        val text = runCatching { File(config, "localconfig.vdf").readText() }.getOrNull() ?: return null
+        val file = configFile(steamRoot) ?: return null
+        val text = runCatching { file.readText() }.getOrNull() ?: return null
         return appStats(text, appId)
     }
 
@@ -43,9 +46,8 @@ object SteamLocalConfig {
     }
 
     /** Updates Steam's copy, writing through a renamed temp file like the other localconfig writers. */
-    fun setPlaytime(steamRoot: File, appId: Int, minutes: Long): Boolean {
-        val config = AddedGames.accountConfig(steamRoot) ?: return false
-        val file = File(config, "localconfig.vdf")
+    internal fun writePlaytime(file: File, appId: Int, minutes: Long): Boolean {
+        val config = file.parentFile ?: return false
         val text = runCatching { file.readText() }.getOrNull() ?: return false
         val next = setPlaytime(text, appId, minutes) ?: return false
         if (next == text) return false
