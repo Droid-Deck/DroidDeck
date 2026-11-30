@@ -91,6 +91,8 @@ object AgentSetup {
     private fun completedKey(harness: AgentHarness) = "setup_completed_${harness.id}"
 
     private val main = Handler(Looper.getMainLooper())
+    /** Advanced by every Allow, so a connection check started before it cannot overwrite what it found. */
+    private var connectionGeneration = 0
     private const val REPO = "https://github.com/Droid-Deck/DroidDeck.git"
     private const val CHECKOUT = "/root/DroidDeck"
     private val HELPERS = listOf("android-open", "dd-gh-login", "droiddeckctl", "droiddeck-scenario")
@@ -107,6 +109,7 @@ object AgentSetup {
         val harness = AgentHost.harness
         keys = harness.keys(LinuxRuntime.rootDir(app))
         val probes = mutableListOf<Pair<Step, List<String>>>()
+        val generation = connectionGeneration
         for (step in Step.entries) if (status[step] != Status.WORKING) {
             when (step) {
                 Step.INSTALL -> set(step, if (harness.files.all { AgentHost.guestFileExists(app, it) }) Status.DONE else Status.TODO)
@@ -117,7 +120,9 @@ object AgentSetup {
                     detail.remove(step)
                     Thread({
                         val live = com.droiddeck.launcher.core.WirelessAdbFix.liveConnectAddress(app) != null
-                        main.post { if (status[step] != Status.WORKING) status[step] = if (live) Status.DONE else Status.TODO }
+                        main.post {
+                            if (generation == connectionGeneration && status[step] != Status.WORKING) status[step] = if (live) Status.DONE else Status.TODO
+                        }
                     }, "agent-connection").start()
                 } else probes += step to listOf("sh", "-c",
                     "for i in 1 2 3; do adb connect \"\$ADB_SERIAL\" >/dev/null 2>&1; " +
@@ -126,7 +131,7 @@ object AgentSetup {
                 Step.GITHUB -> probes += step to listOf("gh", "auth", "status")
             }
         }
-        Thread({ for ((step, command) in probes) probe(app, harness, step, command) }, "agent-checks").start()
+        Thread({ for ((step, command) in probes) probe(app, harness, step, command, generation) }, "agent-checks").start()
     }
 
     /** The last failed refresh ends the script: the installs after it would run from stale indexes and could report success. */
@@ -147,6 +152,7 @@ object AgentSetup {
     /** The [Step.CONNECTION] action on a Quest, which has no pairing screen; see [WirelessAdbFix.trustOnDevice]. */
     fun trustOnDevice(context: Context) {
         val app = context.applicationContext
+        connectionGeneration++
         status[Step.CONNECTION] = Status.WORKING
         detail[Step.CONNECTION] = app.getString(R.string.agent_connection_quest_waiting)
         Thread({
@@ -234,7 +240,7 @@ object AgentSetup {
         detail.clear()
     }
 
-    private fun probe(app: Context, harness: AgentHarness, step: Step, command: List<String>) {
+    private fun probe(app: Context, harness: AgentHarness, step: Step, command: List<String>, generation: Int) {
         var output = ""
         val ok = runCatching {
             val child = AgentHost.guest(app, command, connectAdb = step == Step.CONNECTION).start()
@@ -250,6 +256,8 @@ object AgentSetup {
         }.onFailure { output = it.message.orEmpty() }.getOrDefault(false)
         main.post {
             if (AgentHost.harness != harness) return@post
+            // A running or newer Allow owns the row, including the instructions it shows while it waits.
+            if (step == Step.CONNECTION && (generation != connectionGeneration || status[step] == Status.WORKING)) return@post
             if (status[step] != Status.WORKING) status[step] = if (ok) Status.DONE else Status.TODO
             val last = output.lines().lastOrNull { it.isNotBlank() && !noise(it.trim()) }?.trim()?.take(160)
             when {
