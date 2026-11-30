@@ -105,11 +105,14 @@ internal fun AgentSetupView(modifier: Modifier, firstControl: Modifier = Modifie
                 var keyOpen by rememberSaveable(harness.id) { mutableStateOf(false) }
                 val (title, hint) = labels(step, harness.name, keyed)
                 val lab = AgentHost.lab?.takeIf { it.prepare && it.running }
+                val questConnection = step == Step.CONNECTION && status != Status.DONE && QuestExperimental.isSupported()
                 val detail = when {
                     step == Step.PREPARE && lab != null ->
                         stringResource(R.string.agent_prepare_progress, lab.permille / 10, clock(lab.etaSeconds.toLong().coerceAtLeast(0)))
                     keyed && status == Status.DONE && AgentSetup.detail[step] == null ->
                         harness.providers.filter { it.id in AgentSetup.keys }.joinToString(" · ") { it.name }.ifEmpty { stringResource(R.string.agent_step_free_models) }
+                    // The Quest hint holds the one-time commands, so it stays under the status until the step passes.
+                    questConnection -> AgentSetup.detail[step]?.let { "$it\n$hint" } ?: hint
                     else -> AgentSetup.detail[step] ?: hint
                 }
                 // Shown while the sign-in is pending, so it is still there after a trip to the browser for the key.
@@ -122,6 +125,7 @@ internal fun AgentSetupView(modifier: Modifier, firstControl: Modifier = Modifie
                         Status.TODO, Status.FAILED -> CheckState.WARN
                     },
                     title, detail, divider = index < steps.lastIndex && !showKey,
+                    detailLines = if (questConnection) Int.MAX_VALUE else 2,
                 ) {
                     val blocked = (step in setOf(Step.SIGN_IN, Step.GITHUB, Step.BUILD_TOOLS) && AgentSetup.status[Step.INSTALL] != Status.DONE) ||
                         (step == Step.PREPARE && AgentSetup.status[Step.BUILD_TOOLS] != Status.DONE)

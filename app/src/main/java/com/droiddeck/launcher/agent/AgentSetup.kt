@@ -117,7 +117,7 @@ object AgentSetup {
                     detail.remove(step)
                     Thread({
                         val live = com.droiddeck.launcher.core.WirelessAdbFix.liveConnectAddress(app) != null
-                        set(step, if (live) Status.DONE else Status.TODO)
+                        main.post { if (status[step] != Status.WORKING) status[step] = if (live) Status.DONE else Status.TODO }
                     }, "agent-connection").start()
                 } else probes += step to listOf("sh", "-c",
                     "for i in 1 2 3; do adb connect \"\$ADB_SERIAL\" >/dev/null 2>&1; " +
