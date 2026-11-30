@@ -7,11 +7,18 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "upscale_vert.h"
 #include "sgsr_frag.h"
 #include "sgsr_quality_frag.h"
 #include "nis_frag.h"
+#if defined(__has_include)
+#if __has_include("nis_tiled_comp.h")
+#include "nis_tiled_comp.h"
+#define NIS_COMPUTE_SHADER_AVAILABLE 1
+#endif
+#endif
 #include "fsr_easu_frag.h"
 #include "fsr_rcas_frag.h"
 #include "cas_frag.h"
@@ -221,6 +228,9 @@ static void rcas_con(struct pc_rcas *r, float scale01) {
 
 struct fx_target {
     VkImage img; VkDeviceMemory mem; VkImageView view; VkFramebuffer fb; VkDescriptorSet ds;
+    VkDescriptorSet compute_ds;
+    VkImageView compute_src_view;
+    VkImageUsageFlags usage;
     int w, h;
 };
 
@@ -233,6 +243,10 @@ static VkDescriptorSetLayout g_dsl;
 static VkPipelineLayout g_pl;
 static VkDescriptorPool g_dpool;
 static VkSampler g_sampler;
+static VkDescriptorSetLayout g_compute_dsl;
+static VkPipelineLayout g_compute_pl;
+static VkDescriptorPool g_compute_dpool;
+static VkPipeline g_nis_compute_pipe;
 enum { P_SGSR, P_SGSR_HQ, P_NIS, P_EASU, P_RCAS, P_CAS, P_COLOR, P_FXAA, P_FXAA_TOON, P_SMAA_EDGE, P_SMAA_WEIGHTS, P_SMAA_BLEND, P_TOON, P_TOON_COLOR, P_HDR, P_NTSC, P_CRT, P_DEBAND, P_NIS_LUMA, P_COUNT };
 static VkPipeline g_pipe[P_COUNT];
 static struct fx_target g_t[2], g_mid, g_smaa_edges, g_smaa_weights;
@@ -242,6 +256,7 @@ static struct fx_target g_t[2], g_mid, g_smaa_edges, g_smaa_weights;
  * Old set (or no buffer): nis.frag on the scene, P_NIS_LUMA unused. */
 static struct fx_target g_nissrc;
 static int g_nis_fast;
+static int g_upscale_half;
 static VkDescriptorSetLayout g_coef_dsl;
 static VkPipelineLayout g_pl_nis;
 static VkDescriptorPool g_coef_pool;
@@ -286,6 +301,7 @@ static VkImageView make_view(VkImage img, VkFormat fmt) {
 }
 
 static void target_destroy(struct fx_target *t) {
+    if (t->compute_ds && g_compute_dpool) g_vk.FreeDescriptorSets(g_dev, g_compute_dpool, 1, &t->compute_ds);
     if (t->img) blendp_forget_image(t->img);
     if (t->ds) g_vk.FreeDescriptorSets(g_dev, g_dpool, 1, &t->ds);
     if (t->fb) g_vk.DestroyFramebuffer(g_dev, t->fb, NULL);
@@ -302,7 +318,7 @@ static void target_destroy(struct fx_target *t) {
 static int target_ensure_format(struct fx_target *t, int w, int h,
                                 VkImageUsageFlags usage, const char *what,
                                 VkFormat format, VkRenderPass render_pass) {
-    if (t->img && t->w == w && t->h == h) return 0;
+    if (t->img && t->w == w && t->h == h && t->usage == usage) return 0;
     target_destroy(t);
     VkImageCreateInfo ii = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
                             .flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT, .imageType = VK_IMAGE_TYPE_2D,
@@ -324,14 +340,18 @@ static int target_ensure_format(struct fx_target *t, int w, int h,
                    (unsigned long long)req.size, (int)r);
         target_destroy(t); return -1;
     }
-    g_vk.BindImageMemory(g_dev, t->img, t->mem, 0);
+    r = g_vk.BindImageMemory(g_dev, t->img, t->mem, 0);
+    if (r != VK_SUCCESS) {
+        droiddeck_log("error", "effects: %s image %dx%d: vkBindImageMemory %d", what, w, h, (int)r);
+        target_destroy(t); return -1;
+    }
     if (!(t->view = make_view(t->img, format))) { target_destroy(t); return -1; }
     VkFramebufferCreateInfo fi = {.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = render_pass,
                                   .attachmentCount = 1, .pAttachments = &t->view, .width = (uint32_t)w,
                                   .height = (uint32_t)h, .layers = 1};
     if (g_vk.CreateFramebuffer(g_dev, &fi, NULL, &t->fb) != VK_SUCCESS) { target_destroy(t); return -1; }
     if (!(t->ds = alloc_ds(t->view))) { target_destroy(t); return -1; }
-    t->w = w; t->h = h;
+    t->w = w; t->h = h; t->usage = usage;
     return 0;
 }
 
@@ -341,6 +361,11 @@ static int target_ensure(struct fx_target *t, int w, int h,
 }
 
 static void scene_release(void) {
+    if (g_scene.view) {
+        for (size_t i = 0; i < sizeof(g_t) / sizeof(g_t[0]); i++)
+            if (g_t[i].compute_src_view == g_scene.view)
+                g_t[i].compute_src_view = VK_NULL_HANDLE;
+    }
     if (g_scene.ds) g_vk.FreeDescriptorSets(g_dev, g_dpool, 1, &g_scene.ds);
     if (g_scene.view) g_vk.DestroyImageView(g_dev, g_scene.view, NULL);
     memset(&g_scene, 0, sizeof(g_scene));
@@ -350,6 +375,44 @@ void vkp_effects_forget_image(VkImage img) {
     if (img && g_scene.img == img) scene_release();
 }
 
+static int target0_ensure_for_nis(int w, int h, int *compute) {
+    static int failed_storage_w, failed_storage_h;
+    static int64_t failed_storage_ms;
+    const VkImageUsageFlags storage_usage = FX_TARGET_USAGE | VK_IMAGE_USAGE_STORAGE_BIT;
+    if (*compute) {
+        if (g_t[0].img && g_t[0].w == w && g_t[0].h == h && g_t[0].usage == storage_usage)
+            return 0;
+        const int fragment_target_ready = g_t[0].img && g_t[0].w == w && g_t[0].h == h &&
+                                          g_t[0].usage == FX_TARGET_USAGE;
+        struct timespec now;
+        int64_t now_ms = 0;
+        if (clock_gettime(CLOCK_MONOTONIC, &now) == 0)
+            now_ms = (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+        const int retry_suppressed = fragment_target_ready &&
+            failed_storage_w == w && failed_storage_h == h &&
+            now_ms > 0 && now_ms >= failed_storage_ms &&
+            now_ms - failed_storage_ms < 5000;
+        if (!retry_suppressed) {
+            struct fx_target replacement = {0};
+            if (target_ensure_format(&replacement, w, h, storage_usage, "NIS compute",
+                                     g_fx_fmt, g_rp) == 0) {
+                target_destroy(&g_t[0]);
+                g_t[0] = replacement;
+                failed_storage_w = failed_storage_h = 0;
+                failed_storage_ms = 0;
+                return 0;
+            }
+            target_destroy(&replacement);
+            failed_storage_w = w;
+            failed_storage_h = h;
+            failed_storage_ms = now_ms;
+        }
+        *compute = 0;
+        if (!retry_suppressed)
+            droiddeck_log("effects", "NIS compute output unavailable; using fragment NIS");
+    }
+    return target_ensure(&g_t[0], w, h, FX_TARGET_USAGE, "chain");
+}
 static int scene_ensure(VkImage img, int w, int h) {
     if (g_scene.img == img && g_scene.w == w && g_scene.h == h && g_scene.ds) return 0;
     scene_release();
@@ -415,7 +478,7 @@ static void coef_destroy(void) {
 /* nis3's coefficient banks: a 4 KB host-visible uniform buffer (scale then usm), filled once. 0 = ok. */
 static int coef_create(void) {
     VkDescriptorSetLayoutBinding b = {.binding = 0, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-                                      .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT};
+                                      .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT};
     VkDescriptorSetLayoutCreateInfo dli = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 1, .pBindings = &b};
     if (g_vk.CreateDescriptorSetLayout(g_dev, &dli, NULL, &g_coef_dsl) != VK_SUCCESS) goto fail;
     VkDescriptorSetLayout sets[2] = {g_dsl, g_coef_dsl};
@@ -477,6 +540,10 @@ static void objects_destroy(void) {
     target_destroy(&g_t[0]); target_destroy(&g_t[1]); target_destroy(&g_mid);
     target_destroy(&g_smaa_edges); target_destroy(&g_smaa_weights); target_destroy(&g_nissrc);
     for (int i = 0; i < P_COUNT; i++) { if (g_pipe[i]) g_vk.DestroyPipeline(g_dev, g_pipe[i], NULL); g_pipe[i] = VK_NULL_HANDLE; }
+    if (g_nis_compute_pipe) g_vk.DestroyPipeline(g_dev, g_nis_compute_pipe, NULL);
+    if (g_compute_dpool) g_vk.DestroyDescriptorPool(g_dev, g_compute_dpool, NULL);
+    if (g_compute_pl) g_vk.DestroyPipelineLayout(g_dev, g_compute_pl, NULL);
+    if (g_compute_dsl) g_vk.DestroyDescriptorSetLayout(g_dev, g_compute_dsl, NULL);
     if (g_dpool) g_vk.DestroyDescriptorPool(g_dev, g_dpool, NULL);
     if (g_pl) g_vk.DestroyPipelineLayout(g_dev, g_pl, NULL);
     coef_destroy();
@@ -485,6 +552,8 @@ static void objects_destroy(void) {
     if (g_smaa_rp) g_vk.DestroyRenderPass(g_dev, g_smaa_rp, NULL);
     if (g_rp) g_vk.DestroyRenderPass(g_dev, g_rp, NULL);
     g_dpool = VK_NULL_HANDLE; g_pl = VK_NULL_HANDLE; g_dsl = VK_NULL_HANDLE;
+    g_compute_dpool = VK_NULL_HANDLE; g_compute_pl = VK_NULL_HANDLE; g_compute_dsl = VK_NULL_HANDLE;
+    g_nis_compute_pipe = VK_NULL_HANDLE;
     g_sampler = VK_NULL_HANDLE; g_rp = VK_NULL_HANDLE; g_smaa_rp = VK_NULL_HANDLE;
     g_ready = 0;
 }
@@ -510,6 +579,71 @@ void vkp_effects_set_formats(VkFormat scene_fmt, VkFormat target_fmt, int scene_
     }
 }
 
+struct pc_nis_compute { float ndc[4]; float vp[4]; float sharpness; uint32_t pad; int32_t output_size[2]; };
+_Static_assert(sizeof(struct pc_nis_compute) == 48, "NIS compute push constants layout mismatch");
+
+static int nis_compute_format_supported(void) {
+    VkFormatProperties props;
+    g_vk.GetPhysicalDeviceFormatProperties(g_pd, FX_FORMAT, &props);
+    return (props.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0;
+}
+
+static int nis_compute_ds_ensure(struct fx_target *dst, VkImageView src_view) {
+    if (!g_compute_dpool || !g_compute_dsl || !dst->view || !src_view) return -1;
+    if (dst->compute_ds && dst->compute_src_view == src_view) return 0;
+    if (!dst->compute_ds) {
+        VkDescriptorSetAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = g_compute_dpool, .descriptorSetCount = 1, .pSetLayouts = &g_compute_dsl};
+        if (g_vk.AllocateDescriptorSets(g_dev, &ai, &dst->compute_ds) != VK_SUCCESS) return -1;
+    }
+    VkDescriptorImageInfo input = {.sampler = g_sampler, .imageView = src_view, .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    VkDescriptorImageInfo output = {.imageView = dst->view, .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
+    VkWriteDescriptorSet writes[2] = {
+        {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = dst->compute_ds, .dstBinding = 0, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &input},
+        {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = dst->compute_ds, .dstBinding = 1, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, .pImageInfo = &output}
+    };
+    g_vk.UpdateDescriptorSets(g_dev, 2, writes, 0, NULL);
+    dst->compute_src_view = src_view;
+    return 0;
+}
+
+static void nis_compute_objects_ensure(void) {
+#ifdef NIS_COMPUTE_SHADER_AVAILABLE
+    VkDescriptorSetLayoutBinding bindings[2] = {
+        {.binding = 0, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT},
+        {.binding = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT}
+    };
+    VkDescriptorSetLayoutCreateInfo dli = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 2, .pBindings = bindings};
+    if (!g_vk.CreateComputePipelines || !g_vk.CmdDispatch || !g_vk.GetPhysicalDeviceFormatProperties ||
+        g_vk.CreateDescriptorSetLayout(g_dev, &dli, NULL, &g_compute_dsl) != VK_SUCCESS) goto fail;
+    VkPushConstantRange pcr = {.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT, .offset = 0, .size = sizeof(struct pc_nis_compute)};
+    if (!g_coef_ds && coef_create() != 0) goto fail;
+    if (!g_coef_dsl || !g_coef_ds) goto fail;
+    VkDescriptorSetLayout compute_sets[2] = {g_compute_dsl, g_coef_dsl};
+    VkPipelineLayoutCreateInfo pli = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 2, .pSetLayouts = compute_sets, .pushConstantRangeCount = 1, .pPushConstantRanges = &pcr};
+    if (g_vk.CreatePipelineLayout(g_dev, &pli, NULL, &g_compute_pl) != VK_SUCCESS) goto fail;
+    VkDescriptorPoolSize sizes[2] = {
+        {.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 2},
+        {.type = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, .descriptorCount = 2}
+    };
+    VkDescriptorPoolCreateInfo dpi = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT, .maxSets = 2, .poolSizeCount = 2, .pPoolSizes = sizes};
+    if (g_vk.CreateDescriptorPool(g_dev, &dpi, NULL, &g_compute_dpool) != VK_SUCCESS) goto fail;
+    VkShaderModule module = shader(nis_tiled_comp_code, sizeof(nis_tiled_comp_code));
+    if (!module) goto fail;
+    VkComputePipelineCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = module, .pName = "main"}, .layout = g_compute_pl};
+    VkResult result = g_vk.CreateComputePipelines(g_dev, VK_NULL_HANDLE, 1, &ci, NULL, &g_nis_compute_pipe);
+    g_vk.DestroyShaderModule(g_dev, module, NULL);
+    if (result != VK_SUCCESS) goto fail;
+    droiddeck_log("effects", "NIS tiled compute pipeline available");
+    return;
+fail:
+    if (g_nis_compute_pipe) g_vk.DestroyPipeline(g_dev, g_nis_compute_pipe, NULL);
+    if (g_compute_dpool) g_vk.DestroyDescriptorPool(g_dev, g_compute_dpool, NULL);
+    if (g_compute_pl) g_vk.DestroyPipelineLayout(g_dev, g_compute_pl, NULL);
+    if (g_compute_dsl) g_vk.DestroyDescriptorSetLayout(g_dev, g_compute_dsl, NULL);
+    g_nis_compute_pipe = VK_NULL_HANDLE; g_compute_dpool = VK_NULL_HANDLE; g_compute_pl = VK_NULL_HANDLE; g_compute_dsl = VK_NULL_HANDLE;
+    droiddeck_log("effects", "NIS tiled compute unavailable; fragment NIS remains active");
+#endif
+}
 static int objects_ensure(void) {
     if (g_ready) return g_ready == 1 ? 0 : -1;
     if (!g_dev || !g_vk.CreateGraphicsPipelines) { g_ready = -1; droiddeck_log("error", "effects: no device for the chain"); return -1; }
@@ -567,6 +701,7 @@ static int objects_ensure(void) {
 #define MKL(slot, code, name, layout) do { g_pipe[slot] = post_pipeline_for_renderpass(vert, code, sizeof(code), g_rp, name, layout); if (!g_pipe[slot]) { g_vk.DestroyShaderModule(g_dev, vert, NULL); goto fail; } } while (0)
 #define MK(slot, code, name) MKL(slot, code, name, g_pl)
     const int half = upscale_half_set();
+    g_upscale_half = half;
     g_nis_fast = 0;
     if (half && !fx_alpha_holds_luma(g_fx_fmt))
         droiddeck_log("effects", "NIS uses nis.frag: the chain format has no 8-bit alpha for the luma prepass");
@@ -622,6 +757,7 @@ static int objects_ensure(void) {
 #undef MK
 #undef MKL
     g_vk.DestroyShaderModule(g_dev, vert, NULL);
+    nis_compute_objects_ensure();
     g_ready = 1;
     droiddeck_log("effects", "chain ready: 16 pipelines (SGSR, SGSR HQ, NIS, FSR EASU+RCAS, CAS, colour, FXAA, SMAA edge/weights/blend, Toon, HDR, NTSC, CRT, deband), %s upscalers%s, on %s",
                half ? "half-precision" : "old fp32", g_nis_fast ? " + NIS luma prepass" : "", vkp_gpu_name());
@@ -644,6 +780,35 @@ static void barrier(VkCommandBuffer cmd, VkImage img, VkImageLayout from, VkImag
     g_vk.CmdPipelineBarrier(cmd, src_stage, dst_stage, 0, 0, NULL, 0, NULL, 1, &b);
 }
 
+static void pass_nis_compute(VkCommandBuffer cmd, struct fx_target *dst, const struct pc_nis_compute *pc) {
+    /* Order prior uses before the overwrite, then discard the old image contents
+     * with a valid UNDEFINED -> GENERAL layout transition. */
+    VkMemoryBarrier prior = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                             .srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                             .dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT};
+    /* The reused post-process target can have prior transfer, fragment,
+     * colour-attachment, or compute accesses. Keep those dependencies, but
+     * avoid ALL_COMMANDS so unrelated pipeline stages need not be stalled. */
+    const VkPipelineStageFlags prior_stages =
+        VK_PIPELINE_STAGE_TRANSFER_BIT |
+        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+    g_vk.CmdPipelineBarrier(cmd, prior_stages,
+                            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
+                            1, &prior, 0, NULL, 0, NULL);
+    barrier(cmd, dst->img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
+            VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+    g_vk.CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_nis_compute_pipe);
+    VkDescriptorSet compute_sets[2] = {dst->compute_ds, g_coef_ds};
+    g_vk.CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_compute_pl, 0, 2, compute_sets, 0, NULL);
+    g_vk.CmdPushConstants(cmd, g_compute_pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(*pc), pc);
+    g_vk.CmdDispatch(cmd, ((uint32_t)dst->w + 7u) / 8u, ((uint32_t)dst->h + 7u) / 8u, 1);
+    barrier(cmd, dst->img, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+}
 static void pass_renderpass(VkCommandBuffer cmd, VkRenderPass render_pass,
                  VkPipeline p, struct fx_target *dst, VkDescriptorSet src,
                  const void *pc, uint32_t pcsz) {
@@ -716,6 +881,8 @@ VkImage vkp_effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int sce
         droiddeck_log("effects", "NIS supported again; NIS active");
     }
     const int nfx = effect_count(s);
+    const int effects_ready = (spatial || nfx) && objects_ensure() == 0;
+    int nis_compute = effects_ready && spatial == 7 && g_upscale_half && g_nis_compute_pipe && g_fx_fmt == FX_FORMAT && !g_scene_is_pq && nis_compute_format_supported() && vkp_compute_queue_supported();
     const int resize = cw != scene_w || ch != scene_h;
     const int fuse_toon_color = s->toon && s->color_on && g_fx_fmt == FX_FORMAT;
     const int fuse_fxaa_toon = 0;
@@ -723,8 +890,8 @@ VkImage vkp_effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int sce
         effect_count(s) - (fuse_toon_color ? 1 : 0) -
         (fuse_fxaa_toon ? 1 : 0);
 
-    if ((spatial || nfx) && objects_ensure() == 0 && scene_ensure(scene, scene_w, scene_h) == 0 &&
-        target_ensure(&g_t[0], cw, ch, FX_TARGET_USAGE, "chain") == 0 && (chain_passes < 2 || target_ensure(&g_t[1], cw, ch, FX_TARGET_USAGE, "chain") == 0) &&
+    if (effects_ready && scene_ensure(scene, scene_w, scene_h) == 0 &&
+        target0_ensure_for_nis(cw, ch, &nis_compute) == 0 && (chain_passes < 2 || target_ensure(&g_t[1], cw, ch, FX_TARGET_USAGE, "chain") == 0) &&
         (!(spatial == 4 || spatial == 5) || s->sharp_pct == 0 ||
          target_ensure(&g_mid, cw, ch, FX_SCRATCH_USAGE, "EASU") == 0)) {
         if (s->aa_mode == 2 &&
@@ -739,8 +906,13 @@ VkImage vkp_effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int sce
 
         VkDescriptorSet cur_ds;
         struct fx_target *cur = NULL;
+        int cur_compute_writer = 0;
 #define FREE_TARGET() ((cur == &g_t[0]) ? &g_t[1] : &g_t[0])
         const float sharp01 = (float)s->sharp_pct / 100.0f;
+        if (nis_compute && nis_compute_ds_ensure(&g_t[0], g_scene.view) != 0) {
+            nis_compute = 0;
+            droiddeck_log("effects", "NIS compute descriptors unavailable; using fragment NIS");
+        }
 
         VkViewport chain_vp = {0, 0, (float)cw, (float)ch, 0, 1};
         VkRect2D chain_sc = {{0, 0}, {(uint32_t)cw, (uint32_t)ch}};
@@ -750,9 +922,18 @@ VkImage vkp_effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int sce
         if (spatial) {
             barrier(cmd, scene, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                     VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
-                    VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+                    nis_compute ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                    VK_ACCESS_SHADER_READ_BIT);
             struct fx_target *dst = FREE_TARGET();
-            if (spatial == 3 || spatial == 8 || spatial == 7) {
+            if (spatial == 7 && nis_compute) {
+                struct pc_nis_compute pc = {0};
+                SET_NDC(pc);
+                pc.vp[0] = 1.0f / (float)scene_w; pc.vp[1] = 1.0f / (float)scene_h;
+                pc.vp[2] = (float)scene_w;        pc.vp[3] = (float)scene_h;
+                pc.sharpness = sharp01;
+                pc.output_size[0] = cw; pc.output_size[1] = ch;
+                pass_nis_compute(cmd, dst, &pc);
+            } else if (spatial == 3 || spatial == 8 || spatial == 7) {
                 struct pc_sgsr pc = {0};
                 SET_NDC(pc);
                 pc.vp[0] = 1.0f / (float)scene_w; pc.vp[1] = 1.0f / (float)scene_h;
@@ -807,6 +988,7 @@ VkImage vkp_effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int sce
                 }
             }
             cur = dst; cur_ds = dst->ds;
+            cur_compute_writer = spatial == 7 && nis_compute;
         } else if (resize) {
             struct fx_target *dst = FREE_TARGET();
             barrier(cmd, scene, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
@@ -822,6 +1004,7 @@ VkImage vkp_effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int sce
                     VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
                     VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
             cur = dst; cur_ds = dst->ds;
+            cur_compute_writer = 0;
         } else {
             barrier(cmd, scene, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                     VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
@@ -891,12 +1074,14 @@ VkImage vkp_effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int sce
             case FX_DEBAND: pr.extra = (float)s->deband_pct / 100.0f; pass(cmd, g_pipe[P_DEBAND], dst, cur_ds, &pr, sizeof(pr)); break;
             }
             cur = dst; cur_ds = dst->ds;
+            cur_compute_writer = 0;
         }
 
 #undef FREE_TARGET
         if (cur) {
             barrier(cmd, cur->img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                    VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                    cur_compute_writer ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                    cur_compute_writer ? VK_ACCESS_SHADER_WRITE_BIT : VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
                     VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
             *res_w = cur->w; *res_h = cur->h;
             return cur->img;

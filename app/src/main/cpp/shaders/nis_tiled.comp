@@ -1,0 +1,363 @@
+#version 450
+
+// =============================================================================
+//  NVIDIA Image Scaling (NIS) - NVScaler spatial upscaler + adaptive sharpen.
+//
+//  Ported from NVIDIA's reference NVScaler:
+//    NVIDIAGameWorks/NVIDIAImageScaling  NIS/NIS_Scaler.h  (+ NIS_Config.h)
+//
+//  The MIT License (MIT)
+//  Copyright (c) 2022 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+//  SPDX-License-Identifier: MIT
+//
+//  Experimental compute-shader rewrite of the fragment implementation:
+//   - One 8x8 output workgroup cooperatively loads a 16x16 shared luminance tile.
+//   - Each output invocation reuses that tile for its 6x6 NIS support window,
+//     instead of issuing 36 independent texture sampling instructions.
+//   - Input support texels are fetched at integer texel centers with clamping,
+//     matching the existing linear sampler's behavior at those coordinates.
+//   - The final color tap remains a filtered texture sample.
+//   - The compositor can dispatch this path when the embedded shader is available
+//     and the selected queue and output format support compute. Runtime image-quality
+//     and performance testing is still needed.
+//   - The coefficient banks and SDR math are retained from the fragment shader.
+//   - fp32 only; HDR mode remains SDR, matching the existing NIS path.
+//
+//  Conventions match sgsr.frag / cas.frag: combined-image-sampler at binding 0,
+//  push-constant block leads with vec4 ndc (offset 0, consumed by upscale.vert),
+//  then ViewportInfo (xy = 1/inputSize texel size, zw = inputSize px) + sharpness.
+// =============================================================================
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+layout(binding = 0) uniform sampler2D InputTexture;
+layout(binding = 1, rgba8) uniform writeonly image2D OutputImage;
+
+layout(push_constant) uniform PC {
+    vec4  ndc;          // retained for compatible host-side parameter packing
+    vec4  ViewportInfo; // xy = 1/inputSize, zw = inputSize in pixels
+    float sharpness;
+    ivec2 outputSize;   // destination image dimensions
+} pc;
+
+// 8x8 output workgroup; at supported upscaling ratios, 16x16 source luma tile
+// covers the full 6x6 support plus the output group's source-space footprint.
+shared float lumaTile[16][16];
+
+// ---- SDR (HDR mode None) constants, from NVScalerUpdateConfig -----------------
+const float kDetectRatio      = 2.0 * 1127.0 / 1024.0; // 2.201171875
+const float kDetectThres      = 64.0 / 1024.0;         // 0.0625
+const float kMinContrastRatio = 2.0;
+const float kMaxContrastRatio = 10.0;
+const float kRatioNorm        = 1.0 / (kMaxContrastRatio - kMinContrastRatio); // 0.125
+const float kContrastBoost    = 1.0;
+const float kEps              = 1.0 / 255.0;
+const float kSharpStartY      = 0.45;
+const float kSharpEndY        = 0.9;
+const float kSharpScaleY      = 1.0 / (kSharpEndY - kSharpStartY); // 2.222...
+const int   kPhaseCount       = 64;
+
+// Sharpness-derived params (recomputed in main from pc.sharpness, read here).
+float gSharpStrengthMin;
+float gSharpStrengthScale;
+float gSharpLimitMin;
+float gSharpLimitScale;
+
+float getCoefScale(int idx);
+
+layout(set = 1, binding = 0, std140) uniform NISCoefficients {
+    vec4 coefScale[128];
+    vec4 coefUsm[128];
+} nisCoef;
+
+float getCoefScale(int idx) {
+    return nisCoef.coefScale[idx >> 2][idx & 3];
+}
+float getCoefUsm(int idx) {
+    return nisCoef.coefUsm[idx >> 2][idx & 3];
+}
+
+float getY(vec3 rgb) {
+    return dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+}
+
+// GetEdgeMap on a 3x3 luma window (pRC: R=row 0=top, C=col 0=left).
+vec4 edgeAt(float p00, float p01, float p02,
+            float p10, float p11, float p12,
+            float p20, float p21, float p22) {
+    float g_0   = abs(p00 + p01 + p02 - p20 - p21 - p22);
+    float g_45  = abs(p10 + p00 + p01 - p21 - p22 - p12);
+    float g_90  = abs(p00 + p10 + p20 - p02 - p12 - p22);
+    float g_135 = abs(p10 + p20 + p21 - p01 - p02 - p12);
+
+    float g_0_90_max   = max(g_0, g_90);
+    float g_0_90_min   = min(g_0, g_90);
+    float g_45_135_max = max(g_45, g_135);
+    float g_45_135_min = min(g_45, g_135);
+
+    if (g_0_90_max + g_45_135_max == 0.0) {
+        return vec4(0.0);
+    }
+
+    float e_0_90   = g_0_90_max / (g_0_90_max + g_45_135_max);
+    float e_45_135 = 1.0 - e_0_90;
+
+    bool c_0_90    = (g_0_90_max > (g_0_90_min * kDetectRatio)) && (g_0_90_max > kDetectThres) && (g_0_90_max > g_45_135_min);
+    bool c_45_135  = (g_45_135_max > (g_45_135_min * kDetectRatio)) && (g_45_135_max > kDetectThres) && (g_45_135_max > g_0_90_min);
+    bool c_g_0_90  = (g_0_90_max == g_0);
+    bool c_g_45_135= (g_45_135_max == g_45);
+
+    float f_e_0_90   = (c_0_90 && c_45_135) ? e_0_90 : 1.0;
+    float f_e_45_135 = (c_0_90 && c_45_135) ? e_45_135 : 1.0;
+
+    float w0   = (c_0_90 && c_g_0_90)     ? f_e_0_90   : 0.0;
+    float w90  = (c_0_90 && !c_g_0_90)    ? f_e_0_90   : 0.0;
+    float w45  = (c_45_135 && c_g_45_135) ? f_e_45_135 : 0.0;
+    float w135 = (c_45_135 && !c_g_45_135)? f_e_45_135 : 0.0;
+
+    return vec4(w0, w90, w45, w135);
+}
+
+vec4 getInterpEdgeMap(vec4 e00, vec4 e01, vec4 e10, vec4 e11, float fx, float fy) {
+    vec4 h0 = mix(e00, e01, fx);
+    vec4 h1 = mix(e10, e11, fx);
+    return mix(h0, h1, fy);
+}
+
+float calcLTI(float p0, float p1, float p2, float p3, float p4, float p5, int phase_index) {
+    bool selector = (phase_index <= kPhaseCount / 2);
+    float sel = selector ? p0 : p3;
+    float a_min = min(min(p1, p2), sel);
+    float a_max = max(max(p1, p2), sel);
+    sel = selector ? p2 : p5;
+    float b_min = min(min(p3, p4), sel);
+    float b_max = max(max(p3, p4), sel);
+
+    float a_cont = a_max - a_min;
+    float b_cont = b_max - b_min;
+
+    float cont_ratio = max(a_cont, b_cont) / (min(a_cont, b_cont) + kEps);
+    return (1.0 - clamp((cont_ratio - kMinContrastRatio) * kRatioNorm, 0.0, 1.0)) * kContrastBoost;
+}
+
+float evalPoly6(float pxl[6], int phase_int) {
+    phase_int = clamp(phase_int, 0, 63);
+    int coefBase = phase_int * 2;
+    vec4 scale0 = nisCoef.coefScale[coefBase];
+    vec4 scale1 = nisCoef.coefScale[coefBase + 1];
+    vec4 usm0 = nisCoef.coefUsm[coefBase];
+    vec4 usm1 = nisCoef.coefUsm[coefBase + 1];
+
+    float y = 0.0;
+    float y_usm = 0.0;
+    y += scale0.x * pxl[0];
+    y_usm += usm0.x * pxl[0];
+    y += scale0.y * pxl[1];
+    y_usm += usm0.y * pxl[1];
+    y += scale0.z * pxl[2];
+    y_usm += usm0.z * pxl[2];
+    y += scale0.w * pxl[3];
+    y_usm += usm0.w * pxl[3];
+    y += scale1.x * pxl[4];
+    y_usm += usm1.x * pxl[4];
+    y += scale1.y * pxl[5];
+    y_usm += usm1.y * pxl[5];
+
+    // piece-wise ramp based on luma (NIS_SCALE_FLOAT == 1)
+    float y_scale = 1.0 - clamp((y - kSharpStartY) * kSharpScaleY, 0.0, 1.0);
+    float y_sharpness = y_scale * gSharpStrengthScale + gSharpStrengthMin;
+    y_usm *= y_sharpness;
+
+    float y_sharpness_limit = (y_scale * gSharpLimitScale + gSharpLimitMin) * y;
+    y_usm = min(y_sharpness_limit, max(-y_sharpness_limit, y_usm));
+    y_usm *= calcLTI(pxl[0], pxl[1], pxl[2], pxl[3], pxl[4], pxl[5], phase_int);
+
+    return y + y_usm;
+}
+
+float filterNormal(float p[6][6], int phase_x_int, int phase_y_int) {
+    phase_x_int = clamp(phase_x_int, 0, 63);
+    phase_y_int = clamp(phase_y_int, 0, 63);
+    vec4 coefY0 = nisCoef.coefScale[phase_y_int * 2];
+    vec4 coefY1 = nisCoef.coefScale[phase_y_int * 2 + 1];
+    vec4 coefX0 = nisCoef.coefScale[phase_x_int * 2];
+    vec4 coefX1 = nisCoef.coefScale[phase_x_int * 2 + 1];
+
+    float h_acc = 0.0;
+    for (int j = 0; j < 6; ++j) {
+        float coefX = j < 4 ? coefX0[j] : coefX1[j - 4];
+        float v_acc = 0.0;
+        for (int i = 0; i < 6; ++i) {
+            float coefY = i < 4 ? coefY0[i] : coefY1[i - 4];
+            v_acc += p[i][j] * coefY;
+        }
+        h_acc += v_acc * coefX;
+    }
+    return h_acc;
+}
+
+float addDirFilters(float p[6][6], float phase_x_frac, float phase_y_frac,
+                    int phase_x_frac_int, int phase_y_frac_int, vec4 w) {
+    float f = 0.0;
+    if (w.x > 0.0) {
+        // 0 deg filter
+        float interp0Deg[6];
+        for (int i = 0; i < 6; ++i) {
+            interp0Deg[i] = mix(p[i][2], p[i][3], phase_x_frac);
+        }
+        f += evalPoly6(interp0Deg, phase_y_frac_int) * w.x;
+    }
+    if (w.y > 0.0) {
+        // 90 deg filter
+        float interp90Deg[6];
+        for (int i = 0; i < 6; ++i) {
+            interp90Deg[i] = mix(p[2][i], p[3][i], phase_y_frac);
+        }
+        f += evalPoly6(interp90Deg, phase_x_frac_int) * w.y;
+    }
+    if (w.z > 0.0) {
+        // 45 deg filter
+        float pphase_b45 = 0.5 + 0.5 * (phase_x_frac - phase_y_frac);
+
+        float temp_interp45Deg[7];
+        temp_interp45Deg[1] = mix(p[2][1], p[1][2], pphase_b45);
+        temp_interp45Deg[3] = mix(p[3][2], p[2][3], pphase_b45);
+        temp_interp45Deg[5] = mix(p[4][3], p[3][4], pphase_b45);
+        {
+            pphase_b45 = pphase_b45 - 0.5;
+            float a = (pphase_b45 >= 0.0) ? p[0][2] : p[2][0];
+            float b = (pphase_b45 >= 0.0) ? p[1][3] : p[3][1];
+            float c = (pphase_b45 >= 0.0) ? p[2][4] : p[4][2];
+            float d = (pphase_b45 >= 0.0) ? p[3][5] : p[5][3];
+            temp_interp45Deg[0] = mix(p[1][1], a, abs(pphase_b45));
+            temp_interp45Deg[2] = mix(p[2][2], b, abs(pphase_b45));
+            temp_interp45Deg[4] = mix(p[3][3], c, abs(pphase_b45));
+            temp_interp45Deg[6] = mix(p[4][4], d, abs(pphase_b45));
+        }
+
+        float interp45Deg[6];
+        float pphase_p45 = phase_x_frac + phase_y_frac;
+        if (pphase_p45 >= 1.0) {
+            for (int i = 0; i < 6; ++i) {
+                interp45Deg[i] = temp_interp45Deg[i + 1];
+            }
+            pphase_p45 = pphase_p45 - 1.0;
+        } else {
+            for (int i = 0; i < 6; ++i) {
+                interp45Deg[i] = temp_interp45Deg[i];
+            }
+        }
+
+        f += evalPoly6(interp45Deg, int(pphase_p45 * 64.0)) * w.z;
+    }
+    if (w.w > 0.0) {
+        // 135 deg filter
+        float pphase_b135 = 0.5 * (phase_x_frac + phase_y_frac);
+
+        float temp_interp135Deg[7];
+        temp_interp135Deg[1] = mix(p[3][1], p[4][2], pphase_b135);
+        temp_interp135Deg[3] = mix(p[2][2], p[3][3], pphase_b135);
+        temp_interp135Deg[5] = mix(p[1][3], p[2][4], pphase_b135);
+        {
+            pphase_b135 = pphase_b135 - 0.5;
+            float a = (pphase_b135 >= 0.0) ? p[5][2] : p[3][0];
+            float b = (pphase_b135 >= 0.0) ? p[4][3] : p[2][1];
+            float c = (pphase_b135 >= 0.0) ? p[3][4] : p[1][2];
+            float d = (pphase_b135 >= 0.0) ? p[2][5] : p[0][3];
+            temp_interp135Deg[0] = mix(p[4][1], a, abs(pphase_b135));
+            temp_interp135Deg[2] = mix(p[3][2], b, abs(pphase_b135));
+            temp_interp135Deg[4] = mix(p[2][3], c, abs(pphase_b135));
+            temp_interp135Deg[6] = mix(p[1][4], d, abs(pphase_b135));
+        }
+
+        float interp135Deg[6];
+        float pphase_p135 = 1.0 + (phase_x_frac - phase_y_frac);
+        if (pphase_p135 >= 1.0) {
+            for (int i = 0; i < 6; ++i) {
+                interp135Deg[i] = temp_interp135Deg[i + 1];
+            }
+            pphase_p135 = pphase_p135 - 1.0;
+        } else {
+            for (int i = 0; i < 6; ++i) {
+                interp135Deg[i] = temp_interp135Deg[i];
+            }
+        }
+
+        f += evalPoly6(interp135Deg, int(pphase_p135 * 64.0)) * w.w;
+    }
+    return f;
+}
+
+void main() {
+    float sharpness = clamp(pc.sharpness, 0.0, 1.0);
+    float sharpenSlider = sharpness - 0.5;
+    float maxScale = sharpenSlider >= 0.0 ? 1.25 : 1.75;
+    float minScale = sharpenSlider >= 0.0 ? 1.25 : 1.0;
+    float limitScale = minScale;
+    gSharpStrengthMin = max(0.0, 0.4 + sharpenSlider * minScale * 1.2);
+    float sharpStrengthMax = 1.6 + sharpenSlider * maxScale * 1.8;
+    gSharpStrengthScale = sharpStrengthMax - gSharpStrengthMin;
+    gSharpLimitMin = max(0.1, 0.14 + sharpenSlider * limitScale * 0.32);
+    float sharpLimitMax = 0.5 + sharpenSlider * limitScale * 0.6;
+    gSharpLimitScale = sharpLimitMax - gSharpLimitMin;
+
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 lid = ivec2(gl_LocalInvocationID.xy);
+    ivec2 groupBase = ivec2(gl_WorkGroupID.xy) * ivec2(8);
+
+    vec2 inSize = pc.ViewportInfo.zw;
+    vec2 baseSrc = (vec2(groupBase) + vec2(0.5)) * inSize / vec2(pc.outputSize) - 0.5;
+    ivec2 baseSrcFloor = ivec2(floor(baseSrc));
+    ivec2 tileOrigin = baseSrcFloor - ivec2(2);
+
+    // Cooperatively load 256 source luminance texels. Clamp exactly like the
+    // original CLAMP_TO_EDGE sampler for support samples outside the image.
+    for (int oy = 0; oy < 2; ++oy) {
+        for (int ox = 0; ox < 2; ++ox) {
+            ivec2 tilePos = lid + ivec2(ox * 8, oy * 8);
+            ivec2 srcPos = clamp(tileOrigin + tilePos, ivec2(0), ivec2(pc.ViewportInfo.zw) - ivec2(1));
+            lumaTile[tilePos.y][tilePos.x] = getY(texelFetch(InputTexture, srcPos, 0).rgb);
+        }
+    }
+    barrier();
+
+    if (gid.x >= pc.outputSize.x || gid.y >= pc.outputSize.y) return;
+
+    vec2 fragTexCoord = (vec2(gid) + vec2(0.5)) / vec2(pc.outputSize);
+    vec2 srcCoord = (vec2(gid) + vec2(0.5)) * inSize / vec2(pc.outputSize) - 0.5;
+    // Reuse the group's exact base coordinate on its first row and column.
+    // This keeps floor(srcCoord) aligned with tileOrigin despite rounding.
+    if (gid.x == groupBase.x) srcCoord.x = baseSrc.x;
+    if (gid.y == groupBase.y) srcCoord.y = baseSrc.y;
+    float srcX = srcCoord.x;
+    float srcY = srcCoord.y;
+    float fsx = floor(srcX);
+    float fsy = floor(srcY);
+    float fx = srcX - fsx;
+    float fy = srcY - fsy;
+    int fx_int = int(fx * float(kPhaseCount));
+    int fy_int = int(fy * float(kPhaseCount));
+
+    ivec2 tileOffset = ivec2(int(fsx), int(fsy)) - baseSrcFloor;
+    float p[6][6];
+    for (int i = 0; i < 6; ++i) {
+        for (int j = 0; j < 6; ++j) {
+            p[i][j] = lumaTile[tileOffset.y + i][tileOffset.x + j];
+        }
+    }
+
+    vec4 e00 = edgeAt(p[1][1], p[1][2], p[1][3],  p[2][1], p[2][2], p[2][3],  p[3][1], p[3][2], p[3][3]);
+    vec4 e01 = edgeAt(p[1][2], p[1][3], p[1][4],  p[2][2], p[2][3], p[2][4],  p[3][2], p[3][3], p[3][4]);
+    vec4 e10 = edgeAt(p[2][1], p[2][2], p[2][3],  p[3][1], p[3][2], p[3][3],  p[4][1], p[4][2], p[4][3]);
+    vec4 e11 = edgeAt(p[2][2], p[2][3], p[2][4],  p[3][2], p[3][3], p[3][4],  p[4][2], p[4][3], p[4][4]);
+    vec4 w = getInterpEdgeMap(e00, e01, e10, e11, fx, fy);
+
+    float baseWeight = 1.0 - w.x - w.y - w.z - w.w;
+    float opY = filterNormal(p, fx_int, fy_int) * baseWeight;
+    opY += addDirFilters(p, fx, fy, fx_int, fy_int, w);
+
+    vec4 op = textureLod(InputTexture, fragTexCoord, 0.0);
+    float y = getY(op.rgb);
+    float corr = opY - y;
+    op.rgb += vec3(corr);
+    imageStore(OutputImage, gid, vec4(clamp(op.rgb, 0.0, 1.0), 1.0));
+}
