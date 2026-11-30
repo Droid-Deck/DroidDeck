@@ -3,7 +3,6 @@
  *
  * - multiDrawIndirect: an indirect draw with drawCount > 1 is recorded as drawCount single draws
  *   at offset + i * stride. Mali-G57 (Bifrost/Valhall v9) has none, and DXVK refuses the device.
- * - render passes without attachments (GAP_EMPTY_PASS): at most 4096x4096 and one layer.
  * - robustness2's nullDescriptor: VK_NULL_HANDLE buffers, image views and vertex buffers in
  *   descriptor writes (plain, template and push) and vertex-buffer binds are replaced with small
  *   stand-ins the layer owns. robustBufferAccess2 itself maps to robustBufferAccess (layer.c).
@@ -43,8 +42,6 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirect(VkCommandBuffer cmd, VkBuffer 
         dev->CmdDrawIndexedIndirect(cmd, buffer, offset + (VkDeviceSize)i * stride, 1, stride);
 }
 
-/* --- render passes without attachments --- */
-
 #define EMPTY_PASS_SIZE 4096u
 
 static bool has_attachments(const VkRenderingInfo *info)
@@ -57,8 +54,6 @@ static bool has_attachments(const VkRenderingInfo *info)
            (info->pStencilAttachment && info->pStencilAttachment->imageView != VK_NULL_HANDLE);
 }
 
-/* Such a pass only has side effects (occlusion queries, storage writes). 4096x4096 holds any phone
- * screen's viewport; a draw outside it loses those fragments. */
 VKAPI_ATTR void VKAPI_CALL CmdBeginRendering(VkCommandBuffer cmd, const VkRenderingInfo *info)
 {
     struct device *dev = device_from_handle(cmd);

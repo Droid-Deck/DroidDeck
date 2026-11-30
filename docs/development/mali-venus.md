@@ -131,7 +131,7 @@ What it does, per feature:
 What it changes on every device it looks after, though nothing is missing:
 - Render passes without attachments get at most 4096×4096 and one layer (`draw.c`).
   - DXVK begins them at the largest framebuffer size: 32768×32768 with 256 layers on a Mali-G610.
-  - The tiler sets up for all of it. In Skyrim the render server grew by 1.1 GB within one to two seconds, until the kernel ended the context (`Not allocating new chunk for heap`) and the device was lost.
+  - The tiler sets up for all of it. In one D3D9 game the render server grew by 1.1 GB within one to two seconds, until the kernel ended the context (`Not allocating new chunk for heap`) and the device was lost.
   - Such a pass only has side effects (occlusion queries, storage writes). Draws outside 4096×4096 lose them.
 
 The SPIR-V version the driver gets:
