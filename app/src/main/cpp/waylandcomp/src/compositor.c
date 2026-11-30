@@ -849,6 +849,55 @@ static void on_pending_buffer_destroyed(struct wl_listener *l, void *data) {
     s->pending_buffer = NULL;
 }
 
+/* What one wl_surface.commit carries, taken out of the surface's pending state so it can be applied later. */
+struct surface_state {
+    struct wl_resource *buffer;
+    struct wl_listener buffer_destroy;
+    int attach;
+    int src_set, dst_set, opaque_set;
+    float src[4];
+    int dst[2], opaque[4];
+    struct damage_list damage_buf, damage_local;
+    struct wl_list frames, feedback;
+};
+
+static void on_state_buffer_destroyed(struct wl_listener *l, void *data) {
+    struct surface_state *st = wl_container_of(l, st, buffer_destroy);
+    wl_list_remove(&st->buffer_destroy.link);
+    wl_list_init(&st->buffer_destroy.link);
+    st->buffer = NULL;
+}
+
+static void surface_state_take(struct surface *s, struct surface_state *st) {
+    st->attach = s->pending_attach;
+    st->buffer = s->pending_buffer;
+    wl_list_init(&st->buffer_destroy.link);
+    if (st->buffer) {
+        wl_list_remove(&s->pending_buffer_destroy.link);
+        wl_list_init(&s->pending_buffer_destroy.link);
+        st->buffer_destroy.notify = on_state_buffer_destroyed;
+        wl_resource_add_destroy_listener(st->buffer, &st->buffer_destroy);
+    }
+    s->pending_buffer = NULL;
+    s->pending_attach = 0;
+    st->src_set = s->pending_src_set;
+    memcpy(st->src, s->pending_src, sizeof(st->src));
+    st->dst_set = s->pending_dst_set;
+    memcpy(st->dst, s->pending_dst, sizeof(st->dst));
+    st->opaque_set = s->pending_opaque_set;
+    memcpy(st->opaque, s->pending_opaque, sizeof(st->opaque));
+    s->pending_src_set = s->pending_dst_set = s->pending_opaque_set = 0;
+    st->damage_buf = s->pending_damage_buf;
+    st->damage_local = s->pending_damage_local;
+    s->pending_damage_buf.n = s->pending_damage_local.n = 0;
+    wl_list_init(&st->frames);
+    wl_list_insert_list(&st->frames, &s->pending_frames);
+    wl_list_init(&s->pending_frames);
+    wl_list_init(&st->feedback);
+    wl_list_insert_list(&st->feedback, &s->pending_feedback);
+    wl_list_init(&s->pending_feedback);
+}
+
 static void fire_frames(struct wl_list *frames) {
     struct wl_resource *cb, *tmp;
     uint32_t t;
@@ -1410,35 +1459,23 @@ static int on_cursor_retry(void *data) {
     return 0;
 }
 
-static void surface_commit(struct wl_client *c, struct wl_resource *r) {
-    struct surface *s = wl_resource_get_user_data(r);
+static void surface_state_apply(struct surface *s, struct surface_state *st) {
     struct surface *child;
 
-    if (s->xdg_toplevel && !s->toplevel_committed) {
-        s->toplevel_committed = 1;
-        send_toplevel_configure(s);
+    if (st->src_set) {
+        s->src_set = st->src[2] > 0;
+        memcpy(s->src, st->src, sizeof(s->src));
     }
+    if (st->dst_set) {
+        s->dst_set = st->dst[0] > 0;
+        memcpy(s->dst, st->dst, sizeof(s->dst));
+    }
+    if (st->opaque_set) memcpy(s->opaque, st->opaque, sizeof(s->opaque));
 
-    if (s->pending_src_set) {
-        s->src_set = s->pending_src[2] > 0;
-        memcpy(s->src, s->pending_src, sizeof(s->src));
-        s->pending_src_set = 0;
-    }
-    if (s->pending_dst_set) {
-        s->dst_set = s->pending_dst[0] > 0;
-        memcpy(s->dst, s->pending_dst, sizeof(s->dst));
-        s->pending_dst_set = 0;
-    }
-    if (s->pending_opaque_set) {
-        memcpy(s->opaque, s->pending_opaque, sizeof(s->opaque));
-        s->pending_opaque_set = 0;
-    }
-
-    s->damage_buf = s->pending_damage_buf;
-    s->damage_local = s->pending_damage_local;
-    s->pending_damage_buf.n = s->pending_damage_local.n = 0;
-    if (s->pending_attach) {
-        struct wl_resource *buffer = s->pending_buffer;
+    s->damage_buf = st->damage_buf;
+    s->damage_local = st->damage_local;
+    if (st->attach) {
+        struct wl_resource *buffer = st->buffer;
         struct dmabuf_buffer *db = get_dmabuf(buffer);
         struct wl_shm_buffer *shm = buffer && !db ? wl_shm_buffer_get(buffer) : NULL;
         uint8_t pixel[4];
@@ -1447,12 +1484,10 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r) {
         if (!buffer) g_pace.null_attaches++;
         else if (!db) s->last_dmabuf = NULL;
 
-        if (buffer) {
-            wl_list_remove(&s->pending_buffer_destroy.link);
-            wl_list_init(&s->pending_buffer_destroy.link);
-        }
-        s->pending_buffer = NULL;
-        s->pending_attach = 0;
+        wl_list_remove(&st->buffer_destroy.link);
+        wl_list_init(&st->buffer_destroy.link);
+        st->buffer = NULL;
+        st->attach = 0;
 
         surface_drop_idle(s);
         buf_trace_attach(buffer);
@@ -1488,10 +1523,10 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r) {
         }
     }
 
-    wl_list_insert_list(s->frames.prev, &s->pending_frames);
-    wl_list_init(&s->pending_frames);
-    wl_list_insert_list(s->feedback.prev, &s->pending_feedback);
-    wl_list_init(&s->pending_feedback);
+    wl_list_insert_list(s->frames.prev, &st->frames);
+    wl_list_init(&st->frames);
+    wl_list_insert_list(s->feedback.prev, &st->feedback);
+    wl_list_init(&st->feedback);
     constraints_surface_commit(s);
     droiddeck_color_commit(s->resource);
 
@@ -1500,6 +1535,18 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r) {
         else unmap_toplevel(s);
     }
     schedule_render();
+}
+
+static void surface_commit(struct wl_client *c, struct wl_resource *r) {
+    struct surface *s = wl_resource_get_user_data(r);
+    struct surface_state st;
+
+    if (s->xdg_toplevel && !s->toplevel_committed) {
+        s->toplevel_committed = 1;
+        send_toplevel_configure(s);
+    }
+    surface_state_take(s, &st);
+    surface_state_apply(s, &st);
 }
 static void surface_set_buffer_transform(struct wl_client *c, struct wl_resource *r, int32_t t) {}
 static void surface_set_buffer_scale(struct wl_client *c, struct wl_resource *r, int32_t s) {}
