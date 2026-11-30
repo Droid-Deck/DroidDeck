@@ -242,7 +242,6 @@ struct surface {
     enum surface_role role;
     struct wl_resource *idle_buffer;
     struct wl_listener idle_buffer_destroy;
-    struct dmabuf_buffer *cursor_db;
     struct surface_state *waiting;
     struct wl_event_source *waiting_source, *waiting_timer;
     int waiting_fd;
@@ -735,10 +734,8 @@ const struct wl_buffer_interface dbuf_buffer_impl = {
 static struct vkp_image *import_dmabuf(struct dmabuf_buffer *b) {
     AHardwareBuffer *ahb = ahb_swapchain_display_buffer(b);
     struct vkp_image *img = ahb ? vkp_image_from_ahb(ahb) : NULL;
-    if (!img) img = vkp_image_from_dmabuf(b->fd[0], b->format, b->modifier, b->width, b->height, b->stride[0],
-                                          b->offset[0]);
-    vkp_image_track_client_writes(img, b->fd[0]);
-    return img;
+    return img ? img : vkp_image_from_dmabuf(b->fd[0], b->format, b->modifier, b->width, b->height, b->stride[0],
+                                             b->offset[0]);
 }
 
 static struct dmabuf_buffer *get_dmabuf(struct wl_resource *buffer) {
@@ -1342,32 +1339,29 @@ static void surface_set_input(struct wl_client *c, struct wl_resource *r,
 
 static void send_toplevel_configure(struct surface *s);
 
-static int cursor_publish_dmabuf(struct surface *s, struct dmabuf_buffer *db) {
-    if (db->n_planes < 1 || db->width <= 0 || db->height <= 0 || (int64_t)db->width * db->height > CURSOR_MAX_PX)
-        return 0;
-    if (!db->img && !db->import_failed) {
-        db->img = import_dmabuf(db);
-        if (!db->img) db->import_failed = 1;
-    }
-    if (!db->img) return 0;
-    const unsigned deferrals = vkp_client_write_deferrals();
-    if (vkp_image_readback(db->img, g_cursor_rb, CURSOR_MAX_PX) != 0)
-        return vkp_client_write_deferrals() != deferrals;
-    const int row = vkp_image_width(db->img);
-    cursor_publish_pixels((const uint8_t *)g_cursor_rb, db->width, db->height,
-                          (size_t)(row > db->width ? row : db->width) * 4, g_cursor_hx, g_cursor_hy);
-    g_cursor_shown = s;
-    return 0;
-}
-
-static int cursor_publish_buffer(struct surface *s, struct wl_resource *buffer) {
+static void cursor_publish_buffer(struct surface *s, struct wl_resource *buffer) {
     struct dmabuf_buffer *db = get_dmabuf(buffer);
     struct wl_shm_buffer *shm = db ? NULL : wl_shm_buffer_get(buffer);
-    if (db) return cursor_publish_dmabuf(s, db);
-    if (!shm) return 0;
-    cursor_publish_shm(shm, g_cursor_hx, g_cursor_hy);
+    if (shm) {
+        cursor_publish_shm(shm, g_cursor_hx, g_cursor_hy);
+    } else if (db && db->n_planes >= 1 && db->width > 0 && db->height > 0 &&
+               (int64_t)db->width * db->height <= CURSOR_MAX_PX) {
+        if (!db->img && !db->import_failed) {
+            db->img = import_dmabuf(db);
+            if (!db->img) db->import_failed = 1;
+        }
+        if (!db->img) return;
+        struct pollfd p = {.fd = db->fd[0], .events = POLLIN};
+        int r;
+        do { r = poll(&p, 1, 100); } while (r < 0 && errno == EINTR);
+        if (vkp_image_readback(db->img, g_cursor_rb, CURSOR_MAX_PX) != 0) return;
+        const int row = vkp_image_width(db->img);
+        cursor_publish_pixels((const uint8_t *)g_cursor_rb, db->width, db->height,
+                              (size_t)(row > db->width ? row : db->width) * 4, g_cursor_hx, g_cursor_hy);
+    } else {
+        return;
+    }
     g_cursor_shown = s;
-    return 0;
 }
 
 static void surface_forget_idle_px(struct surface *s) {
@@ -1419,51 +1413,10 @@ static struct wl_resource *surface_take_idle(struct surface *s) {
     return buffer;
 }
 
-static void surface_hold_cursor_db(struct surface *s, struct dmabuf_buffer *db) {
-    if (s->cursor_db == db) return;
-    if (db) db->refs++;
-    dmabuf_buffer_unref(s->cursor_db);
-    s->cursor_db = db;
-}
-
 static void surface_drop_idle(struct surface *s) {
-    surface_hold_cursor_db(s, NULL);
     surface_forget_idle_px(s);
     struct wl_resource *buffer = surface_take_idle(s);
     if (buffer) send_buffer_release(buffer);
-}
-
-static struct wl_event_source *g_cursor_retry;
-static int on_cursor_retry(void *data);
-
-static int cursor_retry_later(void) {
-    if (!g_cursor_retry)
-        g_cursor_retry = wl_event_loop_add_timer(wl_display_get_event_loop(g_display), on_cursor_retry, NULL);
-    return g_cursor_retry && wl_event_source_timer_update(g_cursor_retry, 16) == 0;
-}
-
-static void cursor_publish_or_hold(struct surface *s, struct wl_resource *buffer) {
-    if (!cursor_publish_buffer(s, buffer) || !cursor_retry_later()) {
-        surface_hold_cursor_db(s, NULL);
-        send_buffer_release(buffer);
-        return;
-    }
-    surface_hold_cursor_db(s, get_dmabuf(buffer));
-    surface_hold_idle(s, buffer);
-}
-
-static void cursor_publish_held(struct surface *s) {
-    struct wl_resource *buffer = surface_take_idle(s);
-    if (buffer) cursor_publish_or_hold(s, buffer);
-    else if (!cursor_publish_dmabuf(s, s->cursor_db) || !cursor_retry_later()) surface_hold_cursor_db(s, NULL);
-}
-
-static int on_cursor_retry(void *data) {
-    struct surface *s = g_cursor_surface;
-    if (!s || s->role != ROLE_CURSOR || !s->cursor_db) return 0;
-    cursor_publish_held(s);
-    if (!s->cursor_db && atomic_load(&g_cursor_composite)) schedule_render();
-    return 0;
 }
 
 static void surface_state_apply(struct surface *s, struct surface_state *st) {
@@ -1502,7 +1455,8 @@ static void surface_state_apply(struct surface *s, struct surface_state *st) {
             if (!buffer) {
                 cursor_publish_hidden();
             } else {
-                cursor_publish_or_hold(s, buffer);
+                cursor_publish_buffer(s, buffer);
+                send_buffer_release(buffer);
             }
         } else if (s->role == ROLE_NONE) {
             if (buffer) surface_hold_idle(s, buffer);
@@ -1546,19 +1500,45 @@ static void surface_state_apply(struct surface *s, struct surface_state *st) {
 
 #define COMMIT_WAIT_LIMIT_MS 1000
 
-/* A dma-buf polls readable once the writes fenced on it are done. Buffers SurfaceFlinger takes directly
- * (droiddeck-ahb) carry their own acquire fence there and are not held. */
-static int state_unfinished_fd(const struct surface_state *st) {
+/* The surface the last scene showed zero-copy, and the one whose buffer went on screen with its writes unfinished. */
+static struct surface *g_zero_copy_shown, *g_unwaited;
+
+/* A dma-buf polls readable once the writes fenced on it are done. The buffer the last scene showed zero-copy
+ * is not held: SurfaceFlinger waits for its acquire fence itself. */
+static int state_unfinished_fd(const struct surface *s, const struct surface_state *st, int *unwaited) {
     struct dmabuf_buffer *db = st->attach ? get_dmabuf(st->buffer) : NULL;
-    if (!db || ahb_swapchain_has_ahb(db)) return -1;
-    for (int i = 0; i < db->n_planes; i++) {
+    int fd = -1;
+    *unwaited = 0;
+    for (int i = 0; db && fd < 0 && i < db->n_planes; i++) {
         if (db->fd[i] < 0) continue;
         struct pollfd p = {.fd = db->fd[i], .events = POLLIN};
         int r;
         do { r = poll(&p, 1, 0); } while (r < 0 && errno == EINTR);
-        if (r == 0) return db->fd[i];
+        if (r == 0) fd = db->fd[i];
     }
-    return -1;
+    if (fd >= 0 && s == g_zero_copy_shown && ahb_swapchain_has_ahb(db)) {
+        *unwaited = 1;
+        return -1;
+    }
+    return fd;
+}
+
+/* Before a scene reads that buffer itself rather than handing it to SurfaceFlinger. */
+static void settle_unwaited(void) {
+    struct surface *s = g_unwaited;
+    if (!s) return;
+    g_unwaited = NULL;
+    struct dmabuf_buffer *db = s->dmabuf_buf;
+    const int64_t deadline = now_ns() + 100000000LL;
+    for (int i = 0; db && i < db->n_planes; i++) {
+        if (db->fd[i] < 0) continue;
+        struct pollfd p = {.fd = db->fd[i], .events = POLLIN};
+        for (;;) {
+            const int64_t left = deadline - now_ns();
+            const int r = poll(&p, 1, left > 0 ? (int)((left + 999999) / 1000000) : 0);
+            if (r >= 0 || errno != EINTR || left <= 0) break;
+        }
+    }
 }
 
 static void surface_state_discard(struct surface_state *st) {
@@ -1627,6 +1607,7 @@ static void surface_wait_end(struct surface *s, int over_limit) {
     g_perf.commit_wait_ns += waited;
     if (waited > g_perf.commit_wait_max_ns) g_perf.commit_wait_max_ns = waited;
     if (over_limit) g_perf.commit_wait_limits++;
+    if (st->attach && g_unwaited == s) g_unwaited = NULL;
     surface_state_apply(s, st);
     free(st);
 }
@@ -1682,17 +1663,23 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r) {
         surface_state_merge(s->waiting, st);
         s->waiting = NULL;
     }
-    const int fd = state_unfinished_fd(st);
+    int unwaited;
+    const int fd = state_unfinished_fd(s, st, &unwaited);
     if (fd >= 0 && surface_wait_start(s, fd) == 0) {
         if (!was_waiting) s->waiting_since_ns = now_ns();
         s->waiting = st;
-    } else if (was_waiting) {
+        return;
+    }
+    const int attaches = st->attach;
+    if (was_waiting) {
         s->waiting = st;
         surface_wait_end(s, 0);
     } else {
         surface_state_apply(s, st);
         free(st);
     }
+    if (unwaited) g_unwaited = s;
+    else if (attaches && g_unwaited == s) g_unwaited = NULL;
 }
 static void surface_set_buffer_transform(struct wl_client *c, struct wl_resource *r, int32_t t) {}
 static void surface_set_buffer_scale(struct wl_client *c, struct wl_resource *r, int32_t s) {}
@@ -1736,7 +1723,6 @@ static void surface_resource_destroy(struct wl_resource *r) {
     if (g_cursor_surface == s) { g_cursor_surface = NULL; cursor_publish_hidden(); }
     if (g_cursor_shown == s) g_cursor_shown = NULL;
     surface_take_idle(s);
-    surface_hold_cursor_db(s, NULL);
     surface_forget_idle_px(s);
     if (g_grab == s) g_grab = NULL;
     if (g_key_target == s) g_key_target = NULL;
@@ -1761,6 +1747,8 @@ static void surface_resource_destroy(struct wl_resource *r) {
         surface_state_discard(s->waiting);
         s->waiting = NULL;
     }
+    if (g_zero_copy_shown == s) g_zero_copy_shown = NULL;
+    if (g_unwaited == s) g_unwaited = NULL;
     pending_releases_forget_surface(s);
     drop_dmabuf(s, 0);
     ahb_swapchain_surface_gone(s);
@@ -2746,11 +2734,15 @@ static int64_t scene_next_due(int64_t now, int64_t due, int limit) {
     return due > 0 && now - due < interval ? due + interval : now + interval;
 }
 
-static int copy_ready(const struct draw_list *dl) { return vkp_draws_client_writes_done(dl->d, dl->n); }
-
 static void render_scene(void) {
     g_scene_due_ns = scene_next_due(now_ns(), g_scene_due_ns, g_fps_limit);
-    if (atomic_load(&g_stream_on)) { g_dirty_since_ns = 0; render_stream(); return; }
+    if (atomic_load(&g_stream_on)) {
+        g_dirty_since_ns = 0;
+        g_zero_copy_shown = NULL;
+        settle_unwaited();
+        render_stream();
+        return;
+    }
     struct draw_list dl = {0};
     struct surface *s;
     int w, h;
@@ -2824,21 +2816,22 @@ static void render_scene(void) {
     } else {
         cursor_hdr_said = 0;
     }
-    const unsigned deferrals = vkp_client_write_deferrals();
+    g_zero_copy_shown = NULL;
+    if (hdr_route == 1 || hdr_route == 2) settle_unwaited();
     if (hdr_route == 1) {
         static int fell_back;
         vkp_apply_window_request();
+        sc_layer_hide_overlay();
         const int generated = framegen ? sc_layer_present_generated(dl.d, dl.n, &hs.hf, w, h, 1, hs.color) : 0;
-        if (framegen && (generated >= 0 || vkp_client_write_deferrals() == deferrals)) g_framegen_layer = generated >= 0;
+        if (framegen) g_framegen_layer = generated >= 0;
         if (generated > 0 && g_framegen_layer_said != 3) {
             g_framegen_layer_said = 3;
             droiddeck_log("framegen", "generated frames and the composed HDR picture go on the game's display layer");
         }
         if (framegen ? generated >= 0 : sc_layer_present_hdr_scene(dl.d, dl.n, &hs.hf, w, h, hs.color) == 0) {
-            sc_layer_hide_overlay();
             rendered = vkp_base_black(w, h) == 0;
             if (fell_back) { fell_back = 0; droiddeck_log("color", "the composed picture is on the game's display layer again"); }
-        } else if (vkp_client_write_deferrals() == deferrals) {
+        } else {
             hdr_route = 2;
             if (!fell_back) {
                 fell_back = 1;
@@ -2849,10 +2842,8 @@ static void render_scene(void) {
     }
     if (hdr_route == 2) {
         int how = 0;
-        if (copy_ready(&dl)) {
-            sc_layer_hide();
-            rendered = vkp_render_hdr(w, h, dl.d, dl.n, &hs.hf, &how) == 0;
-        }
+        sc_layer_hide();
+        rendered = vkp_render_hdr(w, h, dl.d, dl.n, &hs.hf, &how) == 0;
         copy = 1;
         if (rendered && how == 1) droiddeck_color_frame_shown(hs.color, DROIDDECK_HDR_SWAPCHAIN, 0);
         else if (rendered && how == 2) droiddeck_color_frame_shown(hs.color, DROIDDECK_HDR_TONEMAPPED, 0);
@@ -2860,6 +2851,7 @@ static void render_scene(void) {
     }
     if (hdr_route == 0 && vkp_quest_layer_presentation() && !framegen && !cardboard && !cursor_on &&
         !ahb_only) {
+        settle_unwaited();
         rendered = vkp_render(w, h, dl.d, dl.n) == 0;
     } else if (hdr_route == 0 || hdr_route == 3) {
     const int pass_on = fx_on || framegen;
@@ -2909,6 +2901,7 @@ static void render_scene(void) {
         vkp_apply_window_request();
         int r = -1;
         const int fg_pass = framegen && fx_on && li >= 0;
+        if (framegen && li >= 0) settle_unwaited();
         const int generated = (framegen && li >= 0)
                                   ? sc_layer_present_generated(&dl.d[li], 1, NULL, w, h, fg_pass,
                                                                ls ? droiddeck_surface_color(ls) : NULL) : 0;
@@ -2922,7 +2915,9 @@ static void render_scene(void) {
             r = generated >= 0 ? 0 : -1;
         else if (generated >= 0 && !(fx_on && li >= 0) && ls && ls->dmabuf_buf && ahb_swapchain_has_ahb(ls->dmabuf_buf))
             r = ahb_swapchain_present(ls->dmabuf_buf, ls, w, h, ld);
-        if (!fg_pass && generated >= 0 && r != 0 && li >= 0 && vkp_client_write_deferrals() == deferrals)
+        if (r == 0 && !fg_pass) g_zero_copy_shown = ls;
+        else settle_unwaited();
+        if (!fg_pass && generated >= 0 && r != 0 && li >= 0)
             r = fx_on ? sc_layer_present_pass(&dl.d[li], 1, w, h)
                       : sc_layer_present(dl.d[li].img, w, h, ld, ls ? droiddeck_surface_color(ls) : NULL);
         if (r == 0) {
@@ -2930,28 +2925,28 @@ static void render_scene(void) {
             int go[8], ov = 0;
             if (over == 1 && li >= 0 && vkp_map_draw(&dl.d[li + 1], go))
                 ov = sc_layer_present_overlay(dl.d[li + 1].img, go, dl.d[li + 1].blend) == 0 ? 1 : -1;
-            const int held = ov < 0 && (vkp_client_write_deferrals() != deferrals || !copy_ready(&dl));
-            if (ov <= 0 && !held) sc_layer_hide_overlay();
-            if (ov < 0 && !held) {
+            if (ov <= 0) sc_layer_hide_overlay();
+            if (ov < 0) {
+                settle_unwaited();
                 sc_layer_hide();
                 rendered = vkp_render(w, h, dl.d, dl.n) == 0;
                 copy = 1;
                 hdr_copy = "the overlay layer refused the window above it";
-            } else if (!held) {
+            } else {
                 rendered = vkp_base_black(w, h) == 0;
                 g_scene_queues = sc_layer_queues();
             }
-        } else if (vkp_client_write_deferrals() == deferrals && copy_ready(&dl)) {
+        } else {
+            settle_unwaited();
             sc_layer_hide();
             rendered = vkp_render(w, h, dl.d, dl.n) == 0;
             copy = 1;
             hdr_copy = "its display layer was unavailable this frame";
         }
     } else {
-        if (copy_ready(&dl)) {
-            sc_layer_hide();
-            rendered = vkp_render(w, h, dl.d, dl.n) == 0;
-        }
+        settle_unwaited();
+        sc_layer_hide();
+        rendered = vkp_render(w, h, dl.d, dl.n) == 0;
         copy = 1;
         hdr_copy = ov_blocks ? "a window is above it and this display cannot compose a second layer in hardware"
                  : fx_blocks ? "a window is above it and screen effects need the whole scene"
@@ -3158,10 +3153,10 @@ static void pointer_set_cursor(struct wl_client *c, struct wl_resource *r, uint3
     g_cursor_hx = hx;
     g_cursor_hy = hy;
     pthread_mutex_unlock(&g_cursor_lock);
-    if (s->cursor_db) {
-        cursor_publish_held(s);
-    } else if (s->idle_buffer) {
-        cursor_publish_or_hold(s, surface_take_idle(s));
+    struct wl_resource *buffer = surface_take_idle(s);
+    if (buffer) {
+        cursor_publish_buffer(s, buffer);
+        send_buffer_release(buffer);
     } else if (g_cursor_shown == s) {
         cursor_publish_shown();
     } else if (s->idle_px) {
@@ -4601,7 +4596,7 @@ static int on_stats_timer(void *data) {
         if (g_perf.scenes || vp.presents || g_perf.releases || drops || g_perf.commit_waits)
             droiddeck_log("perf", "last 10 s: %u ticks, %u scenes, %u on screen (copy %u, zero-copy %u, layer copy %u) | "
                        "render_scene %.2f/%.2f ms | base %u black kept, %u presented | acquire %.2f/%.2f ms | "
-                       "present %.2f/%.2f ms (%u) | fence wait %.2f/%.2f ms (%u, %u GPU release waits, %u client write waits) | "
+                       "present %.2f/%.2f ms (%u) | fence wait %.2f/%.2f ms (%u, %u GPU release waits) | "
                        "release %.2f/%.2f ms (%u, %u held) | commits held for client writes %.2f/%.2f ms (%u, %u past the limit) | "
                        "%u pool drops | layer frames timed for the next refresh %u, "
                        "the one after %u, held to an even step %u",
@@ -4611,7 +4606,6 @@ static int on_stats_timer(void *data) {
                        PERF_MS(vp.acquire_ns, vp.acquires), (double)vp.acquire_max_ns / 1e6,
                        PERF_MS(vp.present_ns, vp.presents), (double)vp.present_max_ns / 1e6, vp.presents,
                        PERF_MS(vp.wait_ns, vp.waits), (double)vp.wait_max_ns / 1e6, vp.waits, vp.gpu_release_waits,
-                       vp.client_write_waits,
                        PERF_MS(g_perf.release_ns, g_perf.releases), (double)g_perf.release_max_ns / 1e6,
                        g_perf.releases, g_perf.releases_held,
                        PERF_MS(g_perf.commit_wait_ns, g_perf.commit_waits), (double)g_perf.commit_wait_max_ns / 1e6,

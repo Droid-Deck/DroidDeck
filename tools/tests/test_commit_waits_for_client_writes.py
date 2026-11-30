@@ -220,9 +220,19 @@ int main(void) {
     dispatch(0);
     CHECK(applies == 4 && applied_buffer == &b2 && applied_opaque == 640 && applied_frames == 1, "buffer kept, opaque applied");
 
-    /* a buffer SurfaceFlinger takes with its fence is never held */
+    /* a droiddeck-ahb buffer on a surface the last scene showed zero-copy goes on: SurfaceFlinger waits for it */
+    g_zero_copy_shown = &surf;
     attach(&bz); commit();
-    CHECK(applies == 5 && applied_buffer == &bz && !surf.waiting, "droiddeck-ahb buffer");
+    CHECK(applies == 5 && applied_buffer == &bz && !surf.waiting && g_unwaited == &surf, "zero-copy buffer");
+    /* once its next buffer was waited for, nothing is left unwaited */
+    g_zero_copy_shown = NULL;
+    ready[13] = 0;
+    attach(&bz); commit();
+    CHECK(applies == 5 && surf.waiting, "a droiddeck-ahb buffer not shown zero-copy waits");
+    ready[13] = 1;
+    dispatch(0);
+    CHECK(applies == 6 && !g_unwaited, "waited buffer clears the mark");
+    ready[13] = 0;
 
     /* the client destroys a waiting buffer: what is on screen stays */
     ready[10] = 0;
@@ -230,13 +240,13 @@ int main(void) {
     client_destroys(&b1);
     ready[10] = 1;
     dispatch(0);
-    CHECK(applies == 6 && !applied_attach && applied_frames == 1, "destroyed buffer dropped from the commit");
+    CHECK(applies == 7 && !applied_attach && applied_frames == 1, "destroyed buffer dropped from the commit");
 
     /* writes that never end: shown after the limit */
     ready[11] = 0;
     attach(&b2); commit();
     dispatch(1);
-    CHECK(applies == 7 && applied_buffer == &b2 && g_perf.commit_wait_limits == 1 && logged == 1 && !surf.waiting, "limit");
+    CHECK(applies == 8 && applied_buffer == &b2 && g_perf.commit_wait_limits == 1 && logged == 1 && !surf.waiting, "limit");
     puts("PASS");
     return 0;
 }
@@ -249,7 +259,8 @@ class CommitWaitsForClientWritesTest(unittest.TestCase):
         if not compiler:
             self.skipTest('A host C compiler is required')
         source = SOURCE.read_text()
-        functions = re.search(r'^#define COMMIT_WAIT_LIMIT_MS .*$', source, re.M).group(0) + '\n' + '\n'.join(
+        functions = '\n'.join(re.search(pattern, source, re.M).group(0) for pattern in
+                              (r'^#define COMMIT_WAIT_LIMIT_MS .*$', r'^static struct surface \*g_zero_copy_shown, \*g_unwaited;$')) + '\n' + '\n'.join(
             function(source, name) for name in
             ('note_damage', 'on_state_buffer_destroyed', 'surface_state_take', 'state_unfinished_fd',
              'surface_state_discard', 'surface_state_merge', 'surface_wait_stop', 'surface_wait_end', 'on_commit_ready',
@@ -267,6 +278,16 @@ class CommitWaitsForClientWritesTest(unittest.TestCase):
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertEqual(run.stdout.strip(), 'PASS')
 
+    def test_scenes_settle_an_unwaited_buffer_before_copying_it(self):
+        body = function(SOURCE.read_text(), 'render_scene').splitlines()
+        copies = [i for i, line in enumerate(body) if 'vkp_render(w, h, dl.d, dl.n)' in line]
+        self.assertGreaterEqual(len(copies), 4)
+        for i in copies:
+            self.assertTrue(any('settle_unwaited();' in line for line in body[max(0, i - 3):i]), body[i])
+        text = '\n'.join(body)
+        self.assertIn('if (hdr_route == 1 || hdr_route == 2) settle_unwaited();', text)
+        self.assertIn('settle_unwaited();\n        render_stream();', text)
+        self.assertIn('if (r == 0 && !fg_pass) g_zero_copy_shown = ls;\n        else settle_unwaited();', text)
 
 if __name__ == '__main__':
     unittest.main()
