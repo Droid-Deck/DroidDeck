@@ -4840,7 +4840,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun gameSource(): android.view.SurfaceView? = if (glassesOutputActive) glassesScreen?.surfaceView
-        else if (bottomOutputActive) bottomGame?.surfaceView else if (::surfaceView.isInitialized) surfaceView else null
+        else if (bottomOutputActive) bottomGame?.surfaceView
+        else if (externalOutputActive) externalScreen?.surfaceView
+        else if (::surfaceView.isInitialized) surfaceView else null
 
     private fun copyGameRegion(region: android.graphics.RectF?, outWidth: Int, outHeight: Int, onFrame: (android.graphics.Bitmap?) -> Unit) {
         val source = gameSource()
@@ -7164,6 +7166,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun restorePhoneFromExternal(screen: com.droiddeck.launcher.ui.ExternalOutputScreen) {
         if (externalScreen !== screen) return
+        cancelOutputTouches()
         externalScreen = null
         externalOutputActive = false
         CompositorHost.detach(screen.holder.surface)
