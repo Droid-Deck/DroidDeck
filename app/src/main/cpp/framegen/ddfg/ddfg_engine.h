@@ -36,6 +36,8 @@ public:
                       uint32_t width, uint32_t height);
 
     void reset();
+    bool destroy();
+    void abandon();
 
 private:
     struct Slot { VkImage img = VK_NULL_HANDLE; VkDeviceMemory mem = VK_NULL_HANDLE;
