@@ -501,12 +501,17 @@ int main(int argc, char **argv) {
                     assert(!fg.onResize({width, height}, VK_FORMAT_R8G8B8A8_UNORM));
                     cfg.perfPreset = (preset + 1) % 3;
                     fg.configure(cfg);
-                    fg.destroy();
-                    assert(idle_calls == prior_waits);
+                    if (mode == "destroy-failure") {
+                        idle_result = VK_SUCCESS;
+                        assert(fg.destroy());
+                    } else {
+                        fg.destroy();
+                        assert(idle_calls == prior_waits + 1);
+                    }
                 }
             }
         }
-        if (mode == "reset-failure" || mode == "partial") check_empty();
+        if (mode == "reset-failure" || mode == "partial" || mode == "destroy-failure") check_empty();
         else assert(gpu_pending && !images.empty() && !buffers.empty() && !descriptors.empty());
         std::puts("PASS lifecycle=failure-containment");
         return 0;
