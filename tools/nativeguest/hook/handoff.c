@@ -1285,7 +1285,11 @@ static void ddh_debug(char *const envp[], const char *what, const char *filename
     ddh_log(debug, line, b.len);
 }
 
-static void ddh_try(const char *filename, char *const argv[], char *const envp[]) {
+// match_file and match_argv are what DD_HANDOFF is matched against; the request carries filename and
+// argv. They differ where the exec itself is a start through the system linker (the bionic runtime:
+// "/system/bin/linker64 PROGRAM ARGS", tools/bionic-runtime/handoff.c), which is listed by PROGRAM.
+static void ddh_try_as(const char *filename, char *const argv[], char *const envp[], const char *match_file,
+                       char *const match_argv[]) {
     struct ddh_table *table;
     int table_fd;
     // one look: the fields are read only once the table is seen published
@@ -1327,7 +1331,7 @@ static void ddh_try(const char *filename, char *const argv[], char *const envp[]
         ddh_debug(envp, "a job-control job:", filename);
         return;
     }
-    if (!ddh_program_listed(list, filename, argv) && !ddh_pressed(filename, argv, envp)) {
+    if (!ddh_program_listed(list, match_file, match_argv) && !ddh_pressed(match_file, match_argv, envp)) {
         ddh_debug(envp, "not listed:", filename);
         return;
     }
@@ -1561,6 +1565,10 @@ static void ddh_try(const char *filename, char *const argv[], char *const envp[]
     // the app may already have written DDH_EXITED for a program that ended at once
     __atomic_compare_exchange_n(&e->state, &expected, DDH_HANDED, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
     syscall(SYS_exit_group, 0);
+}
+
+static void ddh_try(const char *filename, char *const argv[], char *const envp[]) {
+    ddh_try_as(filename, argv, envp, filename, argv);
 }
 
 // ---- the parent's side -----------------------------------------------------------------------

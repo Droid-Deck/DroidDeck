@@ -77,6 +77,7 @@
 #include "hook/files.c"
 #include "hook/fileops.c"
 #include "hook/identity.c"
+#include "hook/kept.c"
 #include "hook/privileged.c"
 #include "hook/env.c"
 #include "hook/exec_probe.c"
