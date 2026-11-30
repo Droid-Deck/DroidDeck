@@ -39,13 +39,15 @@ Healthy destruction releases the descriptor pool, mapped scratch buffers and
 images. The native engine releases its input ring only after the chain confirms
 completion, so an input image is not destroyed before the wait.
 
-If `vkDeviceWaitIdle` fails, the affected instance becomes unusable: further
-recording, rebuilding and destruction issue no GPU work or repeated waits, and
-its Vulkan resources and input ring are intentionally retained. This is local
-DD-FG containment, not compositor-wide GPU recovery. It does not claim that a
-session or engine restart can recover a faulted device; an app process restart
-may be required. A descriptor-pool reset failure also stops that resize without
-releasing the resources, but healthy teardown can still release them.
+If `vkDeviceWaitIdle` fails with an error other than
+`VK_ERROR_DEVICE_LOST`, the affected instance becomes unusable: further
+recording and rebuilding stop, and its Vulkan resources and input ring are
+intentionally retained because GPU completion is unknown. Device loss follows
+a separate teardown path: `FrameGen::destroy()` releases its owned resources
+without another wait and returns true, allowing the Engine to release the
+input ring. This is local DD-FG containment, not compositor-wide GPU recovery.
+A descriptor-pool reset failure also stops that resize without releasing the
+resources, but healthy teardown can still release them.
 
 ## Validation
 
