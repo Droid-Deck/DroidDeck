@@ -305,7 +305,7 @@ static VkImage vkp_effects_run_generated(int cmd, int source, int w, int h, int 
 static void record_screen_blit(int cmd, int result, int w, int h, int sw, int sh, int image, int filter, int cb) {
     assert(screen_count < 4);
     screen_widths[screen_count] = w; screen_heights[screen_count] = h;
-    screen_images[screen_count] = image;
+    screen_images[screen_count] = result;
     screen_count++; logical_w = sw; logical_h = sh;
 }
 static void device_lost(const char *reason) {}
