@@ -59,6 +59,10 @@ int present_cadence_slot_order(int64_t target_ns, int64_t slot_ns, int64_t perio
  * deadline may move earlier by up to half that margin, or later by less than a refresh. */
 int present_cadence_slot_unchanged(int64_t slot_ns, int64_t lead_ns, int64_t period_ns, int64_t grid_now_ns,
                                    int64_t lead_now_ns, int64_t period_now_ns);
+/* Whether a new timeline sample moves the refreshes' deadlines by more than half of
+ * PRESENT_CADENCE_APPLY_NS from the last one, or changes the period. */
+int present_cadence_timeline_moved(int64_t last_grid_ns, int64_t last_lead_ns, int64_t last_period_ns,
+                                   int64_t grid_ns, int64_t lead_ns, int64_t period_ns);
 
 void present_cadence_set_timeline(int64_t expected_present_ns, int64_t deadline_ns, int64_t period_ns,
                                   int64_t now_ns);

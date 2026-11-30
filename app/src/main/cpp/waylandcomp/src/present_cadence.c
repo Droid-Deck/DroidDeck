@@ -49,6 +49,13 @@ int present_cadence_slot_unchanged(int64_t slot_ns, int64_t lead_ns, int64_t per
     return wake + PRESENT_CADENCE_APPLY_NS / 2 <= deadline && wake > deadline - period_now_ns;
 }
 
+int present_cadence_timeline_moved(int64_t last_grid_ns, int64_t last_lead_ns, int64_t last_period_ns,
+                                   int64_t grid_ns, int64_t lead_ns, int64_t period_ns) {
+    if (last_period_ns <= 0 || llabs(period_ns - last_period_ns) > last_period_ns / 16) return 1;
+    const int64_t on_last_grid = present_cadence_vsync_at_or_after(grid_ns - last_period_ns / 2, last_grid_ns, last_period_ns);
+    return llabs((grid_ns - lead_ns) - (on_last_grid - last_lead_ns)) > PRESENT_CADENCE_APPLY_NS / 2;
+}
+
 int present_cadence_slot_order(int64_t target_ns, int64_t slot_ns, int64_t period_ns) {
     if (target_ns < slot_ns - period_ns / 2) return -1;
     return target_ns < slot_ns + period_ns / 2 ? 0 : 1;

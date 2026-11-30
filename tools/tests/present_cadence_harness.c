@@ -240,6 +240,18 @@ static void test_presenter_notices_a_moved_refresh(void) {
     assert(!present_cadence_slot_unchanged(slot, lead, p, slot, lead, 2 * p));
 }
 
+static void test_timeline_moves_wake_the_presenter(void) {
+    const int64_t p = P120, grid = 1030 * MS, lead = 7 * MS;
+    assert(present_cadence_timeline_moved(0, 0, 0, grid, lead, p));
+    assert(!present_cadence_timeline_moved(grid, lead, p, grid + p, lead, p));
+    assert(!present_cadence_timeline_moved(grid, lead, p, grid + 5 * p + 100000, lead + 200000, p));
+    assert(present_cadence_timeline_moved(grid, lead, p, grid - 400000, lead + 400000, p));
+    assert(present_cadence_timeline_moved(grid, lead, p, grid + p - 600000, lead, p));
+    assert(present_cadence_timeline_moved(grid, lead, p, grid, lead + 600000, p));
+    assert(!present_cadence_timeline_moved(grid, lead, p, grid + 300000, lead + 300000, p));
+    assert(present_cadence_timeline_moved(grid, lead, p, grid, lead, 2 * p));
+}
+
 static void test_timeline(void) {
     int64_t grid, lead, period;
     present_cadence_set_timeline(0, 0, 0, 0);
@@ -291,6 +303,7 @@ int main(int argc, char **argv) {
     test_pause_and_missing_timeline_start_over();
     test_slot_order_tolerates_grid_drift();
     test_presenter_notices_a_moved_refresh();
+    test_timeline_moves_wake_the_presenter();
     test_timeline();
     puts("PASS");
     return 0;

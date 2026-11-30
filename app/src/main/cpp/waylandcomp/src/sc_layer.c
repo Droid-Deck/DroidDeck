@@ -525,11 +525,7 @@ static void pacer_init(void) {
 static void pacer_timeline_published(int64_t grid_ns, int64_t lead_ns, int64_t period_ns) {
     static int64_t last_grid, last_lead, last_period;
     if (period_ns <= 0) return;
-    const int64_t on_last_grid =
-        last_period ? present_cadence_vsync_at_or_after(grid_ns - period_ns / 2, last_grid, period_ns) : 0;
-    const int moved = !last_period || llabs(period_ns - last_period) > last_period / 16 ||
-                      llabs(lead_ns - last_lead) > PRESENT_CADENCE_APPLY_NS / 2 ||
-                      llabs(grid_ns - on_last_grid) > PRESENT_CADENCE_APPLY_NS / 2;
+    const int moved = present_cadence_timeline_moved(last_grid, last_lead, last_period, grid_ns, lead_ns, period_ns);
     last_grid = grid_ns;
     last_lead = lead_ns;
     last_period = period_ns;
