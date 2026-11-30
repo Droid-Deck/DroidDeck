@@ -68,7 +68,7 @@ class CiChecksTest(unittest.TestCase):
         self.assertIn("outputs.doNotCacheIf('CI executes the test suite on every run') { true }", gradle)
         self.assertIn('outputs.upToDateWhen { false }', gradle)
 
-    def test_unit_tests_retry_only_robolectric_maven_rate_limits(self):
+    def test_unit_tests_switch_mirrors_only_for_robolectric_rate_limits(self):
         jobs = yaml.safe_load((ROOT / '.github/workflows/build.yml').read_text())['jobs']
         script = next(step['run'] for step in jobs['build']['steps'] if step.get('id') == 'unit-tests')
         central = 'https://repo.maven.apache.org/maven2/'
@@ -98,6 +98,41 @@ class CiChecksTest(unittest.TestCase):
                 self.assertNotIn(mirror, calls[0])
                 if attempts == 2:
                     self.assertEqual(calls[1].split(), [*calls[0].split(), mirror])
+
+    def test_unit_tests_back_off_on_maven_central_rate_limits(self):
+        steps = yaml.safe_load((ROOT / '.github/workflows/build.yml').read_text())['jobs']['build']['steps']
+        script = next(step['run'] for step in steps if step.get('id') == 'unit-tests')
+        rate_limit = (
+            "Caused by: org.gradle.internal.resource.transport.http.HttpErrorStatusCodeException: "
+            "Could not GET 'https://repo.maven.apache.org/maven2/junit/junit/4.13.2/junit-4.13.2.jar'. "
+            "Received status code 429 from server: Too Many Requests"
+        )
+        for exit_codes, expected_status, expected_events in (
+            ([7, 0], 0, ['gradle', 'sleep 60', 'gradle']),
+            ([7, 9, 23, 0], 23, ['gradle', 'sleep 60', 'gradle', 'sleep 180', 'gradle']),
+        ):
+            with self.subTest(exit_codes=exit_codes), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / 'statuses').write_text(''.join(f'{code}\n' for code in exit_codes))
+                gradle = root / 'gradlew'
+                gradle.write_text('#!/bin/sh\n'
+                                  'echo gradle >> events\n'
+                                  'echo "$*" >> gradle-args\n'
+                                  'attempt=$(wc -l < gradle-args)\n'
+                                  'status=$(sed -n "${attempt}p" statuses)\n'
+                                  'if [ "$status" != 0 ]; then echo "$MAVEN_ERROR"; fi\n'
+                                  'exit "${status:-99}"\n')
+                gradle.chmod(0o755)
+                sleep = root / 'sleep'
+                sleep.write_text('#!/bin/sh\necho "sleep $*" >> events\n')
+                sleep.chmod(0o755)
+                env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'],
+                           NDK_VERSION='test', MAVEN_ERROR=rate_limit)
+                result = subprocess.run(['bash', '-e', '-c', script], cwd=root, env=env,
+                                        capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode, expected_status, result.stdout + result.stderr)
+                self.assertEqual((root / 'events').read_text().splitlines(), expected_events)
+                self.assertNotIn('-ProbolectricMavenMirror=', (root / 'gradle-args').read_text())
 
     def test_independent_jobs_wait_only_for_the_pinned_source(self):
         jobs = yaml.safe_load((ROOT / '.github/workflows/build.yml').read_text())['jobs']
