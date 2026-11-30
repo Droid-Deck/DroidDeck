@@ -71,7 +71,7 @@ bool Engine::prepare(uint32_t w, uint32_t h, VkFormat fmt) {
         unavailable_ = true;
         return false;
     }
-    if (!destroyRing(true)) {
+    if (!destroyRing()) {
         DDFG_LOGE("native: could not safely release the previous input ring");
         unavailable_ = true;
         return false;

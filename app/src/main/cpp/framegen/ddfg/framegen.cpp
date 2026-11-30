@@ -326,6 +326,7 @@ bool FrameGen::destroy() {
     linear_ = VK_NULL_HANDLE;
     device_ = VK_NULL_HANDLE;
     ready_ = false;
+    deviceLost_ = false;
     return true;
 }
 
