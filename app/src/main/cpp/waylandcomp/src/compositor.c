@@ -1396,12 +1396,16 @@ static void cursor_publish_or_hold(struct surface *s, struct wl_resource *buffer
     surface_hold_idle(s, buffer);
 }
 
-static int on_cursor_retry(void *data) {
-    struct surface *s = g_cursor_surface;
-    if (!s || s->role != ROLE_CURSOR || !s->cursor_db) return 0;
+static void cursor_publish_held(struct surface *s) {
     struct wl_resource *buffer = surface_take_idle(s);
     if (buffer) cursor_publish_or_hold(s, buffer);
     else if (!cursor_publish_dmabuf(s, s->cursor_db) || !cursor_retry_later()) surface_hold_cursor_db(s, NULL);
+}
+
+static int on_cursor_retry(void *data) {
+    struct surface *s = g_cursor_surface;
+    if (!s || s->role != ROLE_CURSOR || !s->cursor_db) return 0;
+    cursor_publish_held(s);
     if (!s->cursor_db && atomic_load(&g_cursor_composite)) schedule_render();
     return 0;
 }
@@ -2626,7 +2630,7 @@ static void render_scene(void) {
         static int fell_back;
         vkp_apply_window_request();
         const int generated = framegen ? sc_layer_present_generated(dl.d, dl.n, &hs.hf, w, h, 1, hs.color) : 0;
-        if (framegen) g_framegen_layer = generated >= 0;
+        if (framegen && (generated >= 0 || vkp_client_write_deferrals() == deferrals)) g_framegen_layer = generated >= 0;
         if (generated > 0 && g_framegen_layer_said != 3) {
             g_framegen_layer_said = 3;
             droiddeck_log("framegen", "generated frames and the composed HDR picture go on the game's display layer");
@@ -2955,9 +2959,10 @@ static void pointer_set_cursor(struct wl_client *c, struct wl_resource *r, uint3
     g_cursor_hx = hx;
     g_cursor_hy = hy;
     pthread_mutex_unlock(&g_cursor_lock);
-    struct wl_resource *buffer = surface_take_idle(s);
-    if (buffer) {
-        cursor_publish_or_hold(s, buffer);
+    if (s->cursor_db) {
+        cursor_publish_held(s);
+    } else if (s->idle_buffer) {
+        cursor_publish_or_hold(s, surface_take_idle(s));
     } else if (g_cursor_shown == s) {
         cursor_publish_shown();
     } else if (s->idle_px) {

@@ -193,7 +193,7 @@ int main(void) {
         functions = '\n'.join(function(source, name) for name in
                               ('surface_forget_idle_px', 'on_idle_buffer_destroyed', 'surface_hold_idle', 'surface_take_idle',
                                'surface_hold_cursor_db', 'surface_drop_idle', 'cursor_publish_buffer', 'cursor_retry_later',
-                               'cursor_publish_or_hold', 'on_cursor_retry'))
+                               'cursor_publish_or_hold', 'cursor_publish_held', 'on_cursor_retry'))
         probe = r'''
 #include <stdatomic.h>
 #include <stddef.h>
@@ -210,7 +210,7 @@ static void wl_list_remove(struct wl_list *l) { l->prev->next = l->next; l->next
 struct dmabuf_buffer { int n_planes, width, height, refs, freed; };
 struct wl_resource { struct wl_listener *listener; struct dmabuf_buffer *db; int released; };
 struct wl_shm_buffer;
-struct wl_event_source { int ms; };
+struct wl_event_source { int (*fire)(void *); void *data; int armed; };
 struct wl_display;
 struct wl_event_loop;
 static struct wl_display *g_display;
@@ -239,9 +239,15 @@ static void wl_shm_buffer_end_access(struct wl_shm_buffer *b) { (void)b; }
 static void *wl_shm_buffer_get_data(struct wl_shm_buffer *b) { (void)b; return NULL; }
 static struct wl_event_loop *wl_display_get_event_loop(struct wl_display *d) { (void)d; return NULL; }
 static struct wl_event_source *wl_event_loop_add_timer(struct wl_event_loop *l, int (*f)(void *), void *data) {
-    (void)l; (void)f; (void)data; return &timer;
+    (void)l; timer.fire = f; timer.data = data; return &timer;
 }
-static int wl_event_source_timer_update(struct wl_event_source *s, int ms) { s->ms = ms; return 0; }
+static int wl_event_source_timer_update(struct wl_event_source *s, int ms) { s->armed = ms; return 0; }
+/* The event loop fires an armed timer once; a callback that wants another try arms it again. */
+static void tick(void) {
+    if (!timer.armed) return;
+    timer.armed = 0;
+    timer.fire(timer.data);
+}
 static void dmabuf_buffer_unref(struct dmabuf_buffer *b) { if (b && --b->refs == 0) b->freed = 1; }
 static struct dmabuf_buffer *get_dmabuf(struct wl_resource *r) { return r->db; }
 static void cursor_publish_shm(struct wl_shm_buffer *shm, int hx, int hy) { (void)shm; (void)hx; (void)hy; }
@@ -268,14 +274,32 @@ int main(void) {
     struct dmabuf_buffer db = {.n_planes = 1, .width = 64, .height = 64, .refs = 1};
     struct wl_resource buf = {.db = &db};
     cursor_publish_or_hold(&s, &buf);
-    CHECK(!buf.released && s.cursor_db == &db && db.refs == 2 && timer.ms == 16, "held");
+    CHECK(!buf.released && s.cursor_db == &db && db.refs == 2 && timer.armed == 16, "held");
     client_destroys(&buf);
     CHECK(!s.idle_buffer && db.refs == 1 && !db.freed, "kept after wl_buffer destroy");
-    on_cursor_retry(NULL);
-    CHECK(!published && s.cursor_db == &db, "still waiting");
+    tick();
+    CHECK(!published && s.cursor_db == &db && timer.armed == 16, "still waiting, retry armed again");
     write_done = 1;
-    on_cursor_retry(NULL);
-    CHECK(published == 1 && g_cursor_shown == &s && !s.cursor_db && db.freed && renders == 1, "published after destroy");
+    tick();
+    CHECK(published == 1 && g_cursor_shown == &s && !s.cursor_db && db.freed && renders == 1 && !timer.armed,
+          "published after destroy");
+
+    /* Another surface takes the cursor while one waits; selecting the waiting one again resumes it. */
+    write_done = 0;
+    struct surface other = {.role = ROLE_CURSOR};
+    struct dmabuf_buffer dbr = {.n_planes = 1, .width = 64, .height = 64, .refs = 1};
+    struct wl_resource bufr = {.db = &dbr};
+    cursor_publish_or_hold(&s, &bufr);
+    client_destroys(&bufr);
+    g_cursor_surface = &other;
+    tick();
+    CHECK(!timer.armed && s.cursor_db == &dbr, "waiting while not selected");
+    g_cursor_surface = &s;
+    cursor_publish_held(&s);
+    CHECK(s.cursor_db == &dbr && timer.armed == 16, "reselected, retry armed");
+    write_done = 1;
+    tick();
+    CHECK(published == 2 && !s.cursor_db && dbr.freed, "published after reselection");
 
     write_done = 0;
     struct dmabuf_buffer db2 = {.n_planes = 1, .width = 64, .height = 64, .refs = 1};
@@ -288,7 +312,7 @@ int main(void) {
     struct dmabuf_buffer db3 = {.n_planes = 1, .width = 64, .height = 64, .refs = 1};
     struct wl_resource buf3 = {.db = &db3};
     cursor_publish_or_hold(&s, &buf3);
-    CHECK(buf3.released == 1 && !s.cursor_db && db3.refs == 1 && published == 2, "immediate");
+    CHECK(buf3.released == 1 && !s.cursor_db && db3.refs == 1 && published == 3, "immediate");
     puts("PASS");
     return 0;
 }
