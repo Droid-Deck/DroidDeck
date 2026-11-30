@@ -71,8 +71,14 @@ bool Engine::prepare(uint32_t w, uint32_t h, VkFormat fmt) {
         unavailable_ = true;
         return false;
     }
-    if (!destroyRing()) {
+    bool deviceLost = false;
+    if (!destroyRing(false, &deviceLost)) {
         DDFG_LOGE("native: could not safely release the previous input ring");
+        unavailable_ = true;
+        return false;
+    }
+    if (deviceLost) {
+        DDFG_LOGE("native: device lost while releasing the input ring");
         unavailable_ = true;
         return false;
     }
@@ -192,7 +198,8 @@ void Engine::destroySlot(Slot& s) {
     s = Slot{};
 }
 
-bool Engine::destroyRing(bool deviceIdleConfirmed) {
+bool Engine::destroyRing(bool deviceIdleConfirmed, bool* deviceLost) {
+    if (deviceLost) *deviceLost = false;
     const bool hasResources = ring_[0].img || ring_[0].mem || ring_[0].view ||
                               ring_[1].img || ring_[1].mem || ring_[1].view;
     if (!hasResources) {
@@ -209,7 +216,10 @@ bool Engine::destroyRing(bool deviceIdleConfirmed) {
             return false;
         }
         const VkResult result = dd_.DeviceWaitIdle(dev_);
-        if (result != VK_SUCCESS && result != VK_ERROR_DEVICE_LOST) {
+        if (result == VK_ERROR_DEVICE_LOST) {
+            if (deviceLost) *deviceLost = true;
+            unavailable_ = true;
+        } else if (result != VK_SUCCESS) {
             DDFG_LOGE("native: DeviceWaitIdle failed (%d); retaining the input ring", (int)result);
             unavailable_ = true;
             return false;
