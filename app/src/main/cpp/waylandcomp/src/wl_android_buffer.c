@@ -68,7 +68,6 @@ static void create_handle(struct wl_client *client, struct wl_resource *resource
         wl_resource_post_error(resource, ANDROID_WLEGL_ERROR_BAD_VALUE, "invalid native handle size");
         return;
     }
-    /* Report large vendor metadata once, not on every imported buffer. */
     static bool logged_large_handle;
     if (ints->size > 256 * sizeof(int32_t) &&
         !__atomic_exchange_n(&logged_large_handle, true, __ATOMIC_RELAXED))
