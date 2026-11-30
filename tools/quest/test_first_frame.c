@@ -7,6 +7,8 @@ struct vkp_hdr_frame;
 struct droiddeck_color;
 static int quest, framegen, cardboard, pass_result, gen_result, base_result, pass_shown, gen_shown;
 static int first_frames, pass_calls, gen_calls, base_calls, fallback_calls;
+static int settled, g_framegen_layer;
+static void settle_unwaited(void) { settled++; }
 static int vkp_quest_layer_presentation(void) { return quest; }
 static int vkp_framegen_active(void) { return framegen; }
 static int vkp_cardboard_active(void) { return cardboard; }
@@ -27,7 +29,7 @@ static int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws,
     (void)w; (void)h;
     assert(composed == 1 && hf == NULL && color == NULL);
     gen_calls++;
-    if (gen_result == 0 && gen_shown) vkp_signal_first_frame();
+    if (gen_result >= 0 && gen_shown) vkp_signal_first_frame();
     return gen_result;
 }
 static int render_impl(int w, int h, const struct vkp_draw *draws, int n,
@@ -35,8 +37,19 @@ static int render_impl(int w, int h, const struct vkp_draw *draws, int n,
 
 #include "vkp_render_under_test.inc"
 
+static int compositor_route(int hdr_route, int cursor_on, int ahb_only,
+                            const struct vkp_draw *draws) {
+    const int w = 1280, h = 720;
+    const struct { const struct vkp_draw *d; int n; } dl = {draws, 1};
+    int rendered = -2;
+#include "quest_route_under_test.inc"
+    return rendered;
+}
+
 static void reset(void) {
     quest = 1;
+    settled = 0;
+    g_framegen_layer = -1;
     framegen = cardboard = pass_result = gen_result = base_result = pass_shown = gen_shown = 0;
     first_frames = pass_calls = gen_calls = base_calls = fallback_calls = 0;
 }
@@ -94,6 +107,51 @@ int main(void) {
     framegen = 0;
     assert(vkp_render(1280, 720, &draw, 1) == 0);
     assert(gen_calls == 1 && pass_calls == 1 && fallback_calls == 0 && first_frames == 0);
+    for (int count = 1; count <= 2; count++) {
+        for (int shown = 0; shown <= 1; shown++) {
+            reset(); framegen = 1; gen_result = count; gen_shown = shown;
+            assert(vkp_render(1280, 720, &draw, 1) == 0);
+            assert(gen_calls == 1 && pass_calls == 0 && fallback_calls == 0);
+            assert(base_calls == 1 && first_frames == shown);
+            assert(vkp_render(1280, 720, NULL, 0) == 0);
+            assert(gen_calls == 1 && base_calls == 2 && first_frames == shown);
+        }
+        reset(); framegen = 1; gen_result = count; gen_shown = 1; base_result = -1;
+        assert(vkp_render(1280, 720, &draw, 1) == -1);
+        assert(gen_calls == 1 && base_calls == 1 && first_frames == 1);
+        assert(pass_calls == 0 && fallback_calls == 0);
+    }
+
+    for (int route = 0; route <= 3; route++) {
+        for (int flags = 0; flags < 32; flags++) {
+            reset();
+            quest = flags & 1;
+            framegen = (flags >> 1) & 1;
+            cardboard = (flags >> 2) & 1;
+            const int cursor = (flags >> 3) & 1;
+            const int ahb = (flags >> 4) & 1;
+            const int selected = route == 0 && quest && !cardboard && !cursor && !ahb;
+            gen_result = 2; gen_shown = pass_shown = 1;
+            assert(compositor_route(route, cursor, ahb, &draw) == (selected ? 1 : -2));
+            assert(settled == selected && base_calls == selected);
+            assert(gen_calls == (selected && framegen));
+            assert(pass_calls == (selected && !framegen));
+            assert(first_frames == selected && fallback_calls == 0);
+            assert(g_framegen_layer == (selected ? framegen : -1));
+            assert(quest == (flags & 1));
+            assert(framegen == ((flags >> 1) & 1));
+            assert(cardboard == ((flags >> 2) & 1));
+        }
+    }
+    reset(); framegen = 1; gen_result = 2;
+    assert(compositor_route(0, 0, 0, &draw) == 1);
+    assert(g_framegen_layer == 1);
+    framegen = 0;
+    assert(compositor_route(0, 0, 0, &draw) == 1);
+    assert(g_framegen_layer == 0 && gen_calls == 1 && pass_calls == 1 && base_calls == 2);
+    reset(); framegen = 1; gen_result = -1;
+    assert(compositor_route(0, 0, 0, &draw) == 0);
+    assert(settled == 1 && gen_calls == 1 && base_calls == 0 && fallback_calls == 0);
     puts("PASS: Quest first-frame notification and display-layer frame generation");
     return 0;
 }

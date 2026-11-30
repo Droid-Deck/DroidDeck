@@ -16,6 +16,11 @@ class QuestBackdropTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             work = Path(folder)
             (work / 'vkp_render_under_test.inc').write_text(source[start:end])
+            compositor = (ROOT / 'app/src/main/cpp/waylandcomp/src/compositor.c').read_text()
+            route_start = compositor.index('    if (hdr_route == 0 && vkp_quest_layer_presentation()')
+            route_end = compositor.index('    } else if (hdr_route == 0 || hdr_route == 3)', route_start)
+            (work / 'quest_route_under_test.inc').write_text(
+                compositor[route_start:route_end] + '    }\n')
             binary = work / 'test-first-frame'
             subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra',
                             '-Wno-unused-parameter', '-Wno-unused-function', f'-I{work}',
