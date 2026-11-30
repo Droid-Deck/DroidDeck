@@ -11,7 +11,7 @@ objdump=x86_64-w64-mingw32-objdump
 for tool in "$cc" "$objdump"; do
   command -v "$tool" >/dev/null || { echo "upscale-bridges: $tool not found (apt install gcc-mingw-w64-x86-64)" >&2; exit 1; }
 done
-cflags=(-O2 -shared -s -Wall -Wextra -Wno-unused-function -static-libgcc -I"$here"
+cflags=(-O2 -fno-ipa-icf -shared -s -Wall -Wextra -Wno-unused-function -static-libgcc -I"$here"
         -ffile-prefix-map="$here"=. -Wl,--no-insert-timestamp)
 
 build() {
