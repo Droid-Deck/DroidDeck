@@ -27,11 +27,23 @@ class LiveGameCpusTest(unittest.TestCase):
         if live is not None:
             self.live.write_bytes(live.encode())
         setup = COMPAT["DD_GAME_CPUS_SETUP"].replace("/root/.config/droiddeck/game-cores", str(self.live))
-        script = setup + '\ndd_game_cpus\necho "taskset=${DD_TASKSET:-}"\necho "cpus=${DD_GAME_CPUS-unset}"\n'
+        script = setup + '\ndd_game_cpus\nif (( ${#DD_TASKSET[@]} )); then echo "taskset=taskset -c ${DD_TASKSET[4]}"; else echo "taskset="; fi\necho "cpus=${DD_GAME_CPUS-unset}"\n'
         env = {key: value for key, value in os.environ.items() if not key.startswith("DD_")}
         env.update(PATH=self.path, **extra)
         result = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, check=True)
         return result.stdout.splitlines()
+
+    def test_refused_affinity_still_runs_the_requested_program(self):
+        taskset = Path(self.path.split(os.pathsep)[0]) / "taskset"
+        for status in (0, 1):
+            taskset.write_text(f"#!/bin/sh\nexit {status}\n")
+            setup = COMPAT["DD_GAME_CPUS_SETUP"].replace("/root/.config/droiddeck/game-cores", str(self.live))
+            script = setup + '''\ndd_game_cpus\n"${DD_TASKSET[@]}" bash -c 'printf "%s\\n" "$@"' -- "first argument" second\n'''
+            env = {key: value for key, value in os.environ.items() if not key.startswith("DD_")}
+            env.update(PATH=self.path, DD_GAME_CPUS="2,3")
+            result = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, check=True)
+            self.assertEqual(result.stdout.splitlines(), ["first argument", "second"])
+            self.assertEqual("CPU affinity refused" in result.stderr, status != 0)
 
     def test_a_change_made_during_the_session_wins_over_the_session_value(self):
         self.assertEqual(self.run_setup("6,7\n", DD_GAME_CPUS="3,4,5,6,7"),

@@ -1571,15 +1571,21 @@ class AppInfoTest(unittest.TestCase):
             tool, bin_dir = Path(tmp) / "droiddeck-fex", Path(tmp) / "bin"
             self.COMPAT["build_fex_tool"](str(tool))
             bin_dir.mkdir()
-            (bin_dir / "taskset").write_text('#!/bin/sh\necho "taskset $*"\n')
+            affinity = Path(tmp) / "affinity"
+            (bin_dir / "taskset").write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" > "{affinity}"\n')
             (bin_dir / "taskset").chmod(0o755)
+            fex = bin_dir / "fex"
+            fex.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+            fex.chmod(0o755)
+            launcher = tool / "droiddeck-fex-tool"
+            launcher.write_text(launcher.read_text().replace("/usr/local/bin/droiddeck-fex", str(fex)))
             env = dict(os.environ, PATH="%s:%s" % (bin_dir, os.environ.get("PATH", "")), DD_GAME_CPUS="2-7")
-            run = subprocess.run([str(tool / "droiddeck-fex-tool"), "waitforexitandrun", "/games/a/game"],
-                                 env=env, capture_output=True, text=True, timeout=10)
-            self.assertEqual(run.stdout,
-                             "taskset -c 2-7 /usr/local/bin/droiddeck-fex steam waitforexitandrun /games/a/game\n")
+            run = subprocess.run([str(launcher), "waitforexitandrun", "/games/a/game"],
+                                 env=env, capture_output=True, text=True, timeout=10, check=True)
+            self.assertRegex(affinity.read_text(), r"^-cp 2-7 [0-9]+\n$")
+            self.assertEqual(run.stdout.splitlines(), ["steam", "waitforexitandrun", "/games/a/game"])
             self.assertIn("game cores 2-7", run.stderr)
-            self.assertIn('exec /usr/local/bin/droiddeck-steamvr-game ${DD_TASKSET:-} '
+            self.assertIn('exec /usr/local/bin/droiddeck-steamvr-game "${DD_TASKSET[@]}" '
                           '/usr/local/bin/droiddeck-fex steam "$verb" "$@"', self.COMPAT["FEX_LAUNCHER_SH"])
 
 
