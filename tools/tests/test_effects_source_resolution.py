@@ -287,7 +287,7 @@ static VkImage vkp_effects_run_before_generated(int cmd, int source, int w, int 
     return vkp_effects_run(cmd, source, w, h, w, h, rw, rh);
 }
 static int generations, post_count, fg_w, fg_h;
-static int post_sources[4], screen_widths[4], screen_heights[4];
+static int post_sources[4], screen_widths[4], screen_heights[4], screen_images[4];
 static int vkp_framegen_run(int cmd, int result, int depth, int w, int h, int format, int *generated) {
     fg_w = w; fg_h = h;
     for (int i = 0; i < generations; i++) generated[i] = 20 + i;
@@ -300,11 +300,12 @@ static VkImage vkp_effects_run_generated(int cmd, int source, int w, int h, int 
     assert(w == fg_w && h == fg_h);
     post_sources[post_count++] = source;
     *rw = fail_effects ? w : ow; *rh = fail_effects ? h : oh;
-    return source;
+    return fail_effects ? source : 40 + slot;
 }
 static void record_screen_blit(int cmd, int result, int w, int h, int sw, int sh, int image, int filter, int cb) {
     assert(screen_count < 4);
     screen_widths[screen_count] = w; screen_heights[screen_count] = h;
+    screen_images[screen_count] = image;
     screen_count++; logical_w = sw; logical_h = sh;
 }
 static void device_lost(const char *reason) {}
@@ -637,6 +638,7 @@ static void check_framegen_upscale(void) {
         for (int k = 0; k < screen_count; k++) {
             assert(screen_widths[k] == 1920 && screen_heights[k] == 1080);
             assert(post_sources[k] == (k < count ? 20 + k : 4));
+            assert(screen_images[k] == 40 + k);
         }
     }
     for (int mode = 0; mode <= 8; mode++) {
@@ -649,6 +651,7 @@ static void check_framegen_upscale(void) {
     struct vkp_draw draw = fullscreen();
     run_path(0, &draw, 1, NULL);
     assert(post_count == 1 && screen_widths[0] == 1280 && screen_heights[0] == 720);
+    assert(screen_images[0] == 1);
     reset(); framegen = 1; postprocessing = 1;
     run_path(0, &draw, 1, NULL); assert(post_count == 0);
     reset(); framegen = 1; cardboard = 1;
