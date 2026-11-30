@@ -886,7 +886,8 @@ internal fun RemoveButton(title: String, game: Library.SteamGame?, installed: In
     }
     val g = game ?: return
     val kind = GameRemoval.kind(g)
-    if (kind == GameRemoval.Kind.LAUNCHER || g.gameFiles?.isDirectory != true) return
+    val leftover = remember(g) { g.gameFiles == null && GameRemoval.steamFiles(g) != null }
+    if (kind == GameRemoval.Kind.LAUNCHER || (g.gameFiles?.isDirectory != true && !leftover)) return
     var asking by remember(g.gameId) { mutableStateOf(false) }
     val shortcut = kind == GameRemoval.Kind.SHORTCUT
     val label = stringResource(if (shortcut) R.string.edit_remove else R.string.common_uninstall)

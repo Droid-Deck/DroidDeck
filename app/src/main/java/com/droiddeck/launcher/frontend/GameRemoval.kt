@@ -16,10 +16,10 @@ object GameRemoval {
         else -> Kind.STORE
     }
 
-    class SteamFiles(val dir: File, val manifest: File, val partial: File?)
+    class SteamFiles(val dir: File?, val manifest: File, val partial: File?)
 
     fun steamFiles(game: Library.SteamGame): SteamFiles? {
-        val dir = game.gameFiles ?: return null
+        val dir = game.gameFiles ?: return leftover(game)
         val common = dir.parentFile ?: return null
         if (common.name != (if (game.soundtrack) "music" else "common")) return null
         val steamapps = common.parentFile ?: return null
@@ -31,8 +31,10 @@ object GameRemoval {
     }
 
     fun delete(target: SteamFiles): Boolean {
-        StoreInstalls.deleteTree(target.dir)
-        if (target.dir.exists()) return false
+        target.dir?.let { dir ->
+            StoreInstalls.deleteTree(dir)
+            if (dir.exists()) return false
+        }
         target.partial?.let { StoreInstalls.deleteTree(it) }
         target.manifest.delete()
         return !target.manifest.exists()
@@ -45,6 +47,12 @@ object GameRemoval {
         if (store != null && id != null) StoresState.installedGame(store, id)?.let { return it }
         val sidecar = StoreGameSidecar.read(folder)?.takeIf { it.isInstalled } ?: return null
         return InstalledStoreGame(sidecar, folder)
+    }
+
+    private fun leftover(game: Library.SteamGame): SteamFiles? {
+        val manifest = game.manifest?.takeIf { it.isFile && declares(it, game.appId) } ?: return null
+        val steamapps = manifest.parentFile ?: return null
+        return SteamFiles(null, manifest, File(steamapps, "downloading/${game.appId}"))
     }
 
     private fun declares(manifest: File, appId: Int): Boolean =
