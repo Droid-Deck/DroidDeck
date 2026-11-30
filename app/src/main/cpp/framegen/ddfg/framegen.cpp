@@ -278,8 +278,9 @@ void FrameGen::initializeImage(VkCommandBuffer cmd, VkImage img, VkImageLayout t
 
 bool FrameGen::destroy() {
     if (!device_) return true;
-    if (completionUnknown_) return false;
     if (!deviceLost_) {
+        // A previous wait failure leaves completion unknown, but a later
+        // teardown attempt may safely retry the wait before releasing resources.
         if (!dd_ || !dd_->DeviceWaitIdle) {
             ready_ = false;
             completionUnknown_ = true;
@@ -287,6 +288,7 @@ bool FrameGen::destroy() {
             return false;
         }
         const VkResult idleResult = dd_->DeviceWaitIdle(device_);
+        if (idleResult == VK_SUCCESS) completionUnknown_ = false;
         if (idleResult != VK_SUCCESS) {
             ready_ = false;
             if (idleResult == VK_ERROR_DEVICE_LOST) {
