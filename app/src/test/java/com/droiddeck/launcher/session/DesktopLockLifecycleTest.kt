@@ -36,8 +36,8 @@ class DesktopLockLifecycleTest {
 
     @Test fun unavailableDesktopFallsBackWithoutChangingSavedChoice() {
         val remembered = SecondScreenMode.DESKTOP.id
-        assertEquals(SecondScreenMode.DECK_CONTROLS, SecondScreenMode.opening(remembered, true, bottomDesktop = false))
-        assertEquals(SecondScreenMode.KEYBOARD_TRACKPAD, SecondScreenMode.opening(remembered, false, bottomDesktop = false))
+        assertEquals(SecondScreenMode.MENU, SecondScreenMode.opening(remembered, true, bottomDesktop = false))
+        assertEquals(SecondScreenMode.MENU, SecondScreenMode.opening(remembered, false, bottomDesktop = false))
         assertEquals(SecondScreenMode.DESKTOP, SecondScreenMode.opening(remembered, true, bottomDesktop = true))
         assertEquals(SecondScreenMode.TERMINAL, SecondScreenMode.opening("terminal", true, bottomDesktop = false))
     }

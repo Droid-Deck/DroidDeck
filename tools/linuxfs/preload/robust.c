@@ -100,7 +100,12 @@ static long path_statx(int dirfd, const char *path, int flags, unsigned int mask
   return next_statx(dirfd, path, flags, mask, out);
 }
 
+void bl_inputudev_note_dlopen(const char *path, void *handle, void *(*open)(const char *, int))
+    __attribute__((weak, visibility("hidden")));
+
 void *dlopen(const char *filename, int flags) {
+  void *handle;
+
   if (!real_dlopen) {
     real_dlopen = (void *(*)(const char *, int))dlsym(RTLD_NEXT, "dlopen");
   }
@@ -109,7 +114,9 @@ void *dlopen(const char *filename, int flags) {
   if (basename && strcmp(basename, "vrclient.so") == 0) {
     flags &= ~RTLD_DEEPBIND;
   }
-  return real_dlopen(filename, flags);
+  handle = real_dlopen != NULL ? real_dlopen(filename, flags) : NULL;
+  if (handle != NULL && bl_inputudev_note_dlopen != NULL) bl_inputudev_note_dlopen(filename, handle, real_dlopen);
+  return handle;
 }
 
 int dd_fsync_syscall(long number, const long *args, long *ret) __attribute__((visibility("hidden")));

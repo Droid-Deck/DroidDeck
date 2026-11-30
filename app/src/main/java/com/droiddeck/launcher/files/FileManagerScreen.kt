@@ -191,6 +191,7 @@ fun FileManagerScreen(
     var compactRows by remember { mutableStateOf(browsePrefs.getBoolean("fmCompactRows", false)) }
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<File?>(null) }
+    var editingTarget by remember { mutableStateOf<File?>(null) }
     var propertiesTarget by remember { mutableStateOf<File?>(null) }
     var isOperationRunning by remember { mutableStateOf(false) }
     var operationLabel by remember { mutableStateOf("") }
@@ -294,7 +295,7 @@ fun FileManagerScreen(
         if (isOperationActive()) pendingNavigation = action else navigate(action)
     }
 
-    BackHandler(enabled = operationActive || cancellingNavigation || showFavorites || currentDir != currentRoot || history.isNotEmpty()) {
+    BackHandler(enabled = editingTarget == null && (operationActive || cancellingNavigation || showFavorites || currentDir != currentRoot || history.isNotEmpty())) {
         requestNavigation(FileManagerNavigation.BACK)
     }
 
@@ -503,13 +504,15 @@ fun FileManagerScreen(
     }
     val drives = remember(storageTick) { StorageRoots.list(context) }
     var accessDrive by remember { mutableStateOf<String?>(null) }
+    var accessWasMissing by remember { mutableStateOf(AllFilesAccess.missing()) }
+    var accessDeclined by remember { mutableStateOf(false) }
     fun unreadable(drive: StorageRoot) {
         if (AllFilesAccess.missing()) accessDrive = drive.label
         else Toast.makeText(context, context.getString(R.string.fm_drive_not_readable, drive.label), Toast.LENGTH_SHORT).show()
     }
     accessDrive?.let { label ->
         OutlinedAlertDialog(
-            onDismissRequest = { accessDrive = null },
+            onDismissRequest = { accessDrive = null; accessDeclined = true },
             title = { Text(stringResource(R.string.fm_drive_access_title, label)) },
             text = { Text(stringResource(R.string.fm_drive_access_text)) },
             confirmButton = {
@@ -518,8 +521,16 @@ fun FileManagerScreen(
                     AllFilesAccess.open(context)
                 }, modifier = Modifier.focusGlide(CircleShape)) { Text(stringResource(R.string.upd_open_settings)) }
             },
-            dismissButton = { TextButton(onClick = { accessDrive = null }, modifier = Modifier.focusGlide(CircleShape)) { Text(stringResource(R.string.common_cancel)) } },
+            dismissButton = { TextButton(onClick = { accessDrive = null; accessDeclined = true }, modifier = Modifier.focusGlide(CircleShape)) { Text(stringResource(R.string.common_cancel)) } },
         )
+    }
+    LaunchedEffect(currentDir, storageTick) {
+        if (!AllFilesAccess.missing()) {
+            if (accessWasMissing) { accessWasMissing = false; loadDirectory(currentDir, resetScroll = false, record = false) }
+        } else {
+            accessWasMissing = true
+            if (!accessDeclined && accessDrive == null && AllFilesAccess.covers(currentDir.path)) accessDrive = drives.firstOrNull { currentDir.path.startsWith(it.dir.path) }?.label ?: context.getString(R.string.fm_drive_internal)
+        }
     }
     val linuxRoot = remember(storageTick) {
         com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context).takeIf { File(it, "usr").isDirectory }
@@ -696,6 +707,14 @@ fun FileManagerScreen(
 
     val compactToolbar = LocalConfiguration.current.screenWidthDp < 600
     Column(modifier = Modifier.fillMaxSize()) {
+        editingTarget?.let { target ->
+            TextEditorScreen(
+                file = target,
+                onExit = { editingTarget = null },
+                modifier = Modifier.fillMaxSize(),
+            )
+            return@Column
+        }
         if (pickMode && !pickerTitle.isNullOrEmpty()) {
             Text(
                 text = pickerTitle,
@@ -1194,6 +1213,8 @@ fun FileManagerScreen(
                                         pickPrefs.edit().putString("lastFilePickerDir", currentDir.absolutePath).apply()
                                         onPick?.invoke(file)
                                     }
+                                } else {
+                                    editingTarget = file
                                 }
                             },
                             onMenu = { showMenuFor = file },
@@ -1205,6 +1226,7 @@ fun FileManagerScreen(
                                 selectedPaths = selectedPaths + file.absolutePath
                                 showMenuFor = null
                             },
+                            onOpen = { editingTarget = file; showMenuFor = null },
                             onRename = { renameTarget = file; showMenuFor = null },
                             onCopy = { clipboardFiles = listOf(file); isCutOperation = false; showMenuFor = null },
                             onCut = { clipboardFiles = listOf(file); isCutOperation = true; showMenuFor = null },
@@ -1273,6 +1295,8 @@ fun FileManagerScreen(
                                         pickPrefs.edit().putString("lastFilePickerDir", currentDir.absolutePath).apply()
                                         onPick?.invoke(file)
                                     }
+                                } else {
+                                    editingTarget = file
                                 }
                             },
                             onMenu = { showMenuFor = file },
@@ -1286,6 +1310,7 @@ fun FileManagerScreen(
                             onCopy = { clipboardFiles = listOf(file); isCutOperation = false; showMenuFor = null },
                             onCut = { clipboardFiles = listOf(file); isCutOperation = true; showMenuFor = null },
                             onDelete = { selectedEntry = file; showMenuFor = null },
+                            onOpen = { editingTarget = file; showMenuFor = null },
                             onRename = { renameTarget = file; showMenuFor = null },
                             isFavorite = isFav,
                             onToggleFavorite = {

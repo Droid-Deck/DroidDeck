@@ -26,7 +26,7 @@ class EffectsSourceResolutionTest(unittest.TestCase):
         header = (REPO / 'app/src/main/cpp/waylandcomp/src/vk_present.h').read_text()
         effects = (REPO / 'app/src/main/cpp/waylandcomp/src/effects_chain.c').read_text()
         functions = '\n'.join(function(source, signature) for signature in (
-            'static void release_external_client_image(', 'static void release_external_client_draws(',
+            'static int foreign_image(', 'static void release_external_client_image(', 'static void release_external_client_draws(',
             'static int map_draw(', 'static int draw_to_blit(',
             'static int draw_to_scene_blit(', 'static int effects_source_draw(',
             'static void effects_source_note(',
@@ -113,7 +113,7 @@ TYPES = r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-typedef int VkImage, VkDeviceMemory, VkFormat, VkCommandBuffer, VkResult, VkFilter;
+typedef int VkImage, VkDeviceMemory, VkFormat, VkCommandBuffer, VkResult, VkFilter, VkBuffer;
 typedef int VkImageLayout, VkPipelineStageFlags, VkImageUsageFlags;
 typedef uint64_t VkDeviceSize;
 typedef struct { unsigned width, height; } VkExtent2D;
@@ -126,6 +126,13 @@ typedef struct {
     VkImageSubresourceLayers dstSubresource;
     VkOffset3D dstOffsets[2];
 } VkImageBlit;
+typedef struct {
+    VkDeviceSize bufferOffset;
+    unsigned bufferRowLength, bufferImageHeight;
+    VkImageSubresourceLayers imageSubresource;
+    VkOffset3D imageOffset;
+    struct { unsigned width, height, depth; } imageExtent;
+} VkBufferImageCopy;
 typedef struct { int sType, flags; } VkCommandBufferBeginInfo;
 typedef struct {
     int sType, oldLayout, newLayout, srcQueueFamilyIndex, dstQueueFamilyIndex;
@@ -156,11 +163,21 @@ typedef struct {
 #define droiddeck_log(...) ((void)0)
 #define LOGE(...) ((void)0)
 struct droiddeck_color { uint32_t identity; };
+enum vkp_image_source {
+    VKP_IMAGE_SOURCE_NONE = 0,
+    VKP_IMAGE_SOURCE_DMABUF,
+    VKP_IMAGE_SOURCE_AHB_WLEGL,
+    VKP_IMAGE_SOURCE_AHB_SOURCE,
+    VKP_IMAGE_SOURCE_AHB_TARGET,
+    VKP_IMAGE_SOURCE_SHM
+};
 typedef struct AHardwareBuffer AHardwareBuffer;
 '''
 
 
 STUBS = r'''
+static void stage_linear_dmabufs(VkCommandBuffer cmd, const struct vkp_draw *draws, int count) { (void)cmd; (void)draws; (void)count; }
+static int vkp_linear_dmabuf_foreign_image(int dmabuf, int staged) { return dmabuf && !staged; }
 static void quarantine_pending_work(VkResult result, const char *where) { (void)result; (void)where; }
 static int noop(int handle, ...) { return VK_SUCCESS; }
 static VkImageMemoryBarrier recorded_barriers[64];
@@ -187,14 +204,14 @@ static int g_dev_state = 1, g_window = 1, g_swapchain, g_swap_extra;
 static int g_colorspace_ext, g_swap_hdr_unavailable, g_swap_is_hdr, g_swap_hdr_want;
 static int g_plain_frame, g_first_frame_done, g_base_black;
 static int g_qfam, g_queue, g_dev, g_fence, g_swap_fmt = SCENE_FMT;
-static int g_cmds[3], g_acqs[3], g_rnds[3], images[1] = {2}, *g_images = images;
+static int g_cmds[3], g_acqs[3], g_rnds[3] = {11, 12, 13}, g_rnd_count = 3, images[1] = {2}, *g_images = images;
 static uint32_t g_swap_md_identity;
 static VkExtent2D g_extent = {1920, 1080};
 static struct { float kx, ky, off_x, off_y; int rx, ry, rw, rh; } g_map;
 static struct { VkImage img; int w, h; } g_scene;
 struct vkp_img_slot { VkImage img; int w, h; };
 static struct vkp_img_slot g_hdrscene, g_fgscene;
-static struct { int active, rw, rh; VkImage result; } g_pass;
+static struct { int active, rw, rh, ngen; VkImage result; VkImage gens[VKP_FG_MAX_GENERATIONS]; } g_pass;
 static struct { int64_t present_ns, present_max_ns; unsigned presents; } g_perf;
 static int effects_active = 1, framegen, cardboard;
 struct fx_settings { int scaling, cas_on, cas_pct; };
@@ -253,7 +270,7 @@ static void record_draw(int cmd, const struct vkp_draw *draw, const VkImageBlit 
     copy_count++; copied = *blit;
     copied_w = draw->dw; copied_h = draw->dh; target_w = w; target_h = h;
 }
-static void vkp_effects_set_formats(int input, int output) {}
+static void vkp_effects_set_formats(int input, int output, int scene_is_pq) {}
 static VkImage vkp_effects_run(int cmd, int source, int w, int h, int ow, int oh, int *rw, int *rh) {
     effects_count++; effects_w = w; effects_h = h; output_w = ow; output_h = oh;
     if (!hdr_count) assert(g_scene.w == w && g_scene.h == h);
@@ -359,7 +376,7 @@ static void run_path(int offscreen, const struct vkp_draw *draw, int n, const st
     assert(n > 0 && n <= 4);
     memcpy(before, draw, n * sizeof(*draw));
     int rw = 0, rh = 0;
-    assert((offscreen ? pass_begin_impl(1920, 1080, draw, n, hdr, &rw, &rh)
+    assert((offscreen ? pass_begin_impl(1920, 1080, draw, n, hdr, 0, &rw, &rh)
                       : render_impl(1920, 1080, draw, n, hdr, NULL)) == 0);
     assert(memcmp(draw, before, n * sizeof(*draw)) == 0);
     if (offscreen) assert(rw == (fail_effects ? effects_w : (int)g_extent.width) &&
@@ -384,7 +401,7 @@ static void check_path(int offscreen) {
     run_path(offscreen, &draw, 1, NULL); check_input(1280, 720);
     reset(); draw = fullscreen(); draw.dw = 1280; draw.dh = 720;
     int rw, rh;
-    assert((offscreen ? pass_begin_impl(1280, 720, &draw, 1, NULL, &rw, &rh)
+    assert((offscreen ? pass_begin_impl(1280, 720, &draw, 1, NULL, 0, &rw, &rh)
                       : render_impl(1280, 720, &draw, 1, NULL, NULL)) == 0);
     check_input(1280, 720);
 }

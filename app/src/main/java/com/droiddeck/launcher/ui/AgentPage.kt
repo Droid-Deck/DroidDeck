@@ -2,6 +2,7 @@ package com.droiddeck.launcher.ui
 
 import android.app.Activity
 import android.content.ContextWrapper
+import android.os.Build
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.compose.LocalActivityResultRegistryOwner
@@ -10,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
@@ -30,6 +32,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -39,6 +42,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -120,6 +124,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogWindowProvider
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.agent.AgentAttachments
+import com.droiddeck.launcher.agent.AgentDraft
 import com.droiddeck.launcher.agent.AgentHost
 import com.droiddeck.launcher.agent.AgentHost.Entry
 import com.droiddeck.launcher.agent.AgentSetup
@@ -128,7 +133,7 @@ import kotlinx.coroutines.launch
 internal enum class AgentPanel { NONE, MODEL, USAGE, HISTORY, PROCESSES, TOOLS }
 
 /** Slash commands the app handles itself; others go to the CLI, which has its own. */
-private val LOCAL_COMMANDS = listOf("/new", "/model", "/plan", "/history", "/processes", "/stop")
+private val LOCAL_COMMANDS = listOf("/new", "/model", "/permissions", "/plan", "/history", "/processes", "/stop")
 private val CLI_COMMANDS = listOf("/compact", "/cost", "/review", "/init")
 
 /**
@@ -181,7 +186,11 @@ private fun AgentPageContent(
             ?: generateSequence(view.context) { (it as? ContextWrapper)?.baseContext }
                 .filterIsInstance<Activity>().firstOrNull()?.window
         val previousMode = window?.attributes?.softInputMode
+        // A window fitted to the system bars with ADJUST_NOTHING reports no keyboard height to Compose.
+        // It stays unfitted after the page leaves: fitting it again insets the other pages twice.
+        val edgeToEdge = visible && hidesPet && !drawer && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
         if (visible) window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+        if (edgeToEdge) window?.setDecorFitsSystemWindows(false)
         onDispose {
             if (visible && previousMode != null) window?.setSoftInputMode(previousMode)
         }
@@ -205,9 +214,9 @@ private fun AgentPageContent(
     }
     remember { AgentSetup.check(context) }
     var setup by rememberSaveable { mutableStateOf(false) }
-    val draft = rememberSaveable { mutableStateOf("") }
+    val draft = remember { AgentDraft.state(context) }
     if (setup || AgentHost.state == AgentHost.State.MISSING || !(AgentSetup.ready || AgentSetup.completed(context))) {
-        AgentSetupView(modifier, onDone = { setup = false })
+        AgentSetupView(modifier, firstControl = inputModifier, onDone = { setup = false })
         return
     }
     var panel by rememberSaveable { mutableStateOf(AgentPanel.NONE) }
@@ -220,8 +229,14 @@ private fun AgentPageContent(
     }
     val topBar: @Composable () -> Unit = { AgentTopBar(panel, togglePanel, inputModifier, menu) }
     val inlineControls: (@Composable () -> Unit)? = if (inline) ({
-        ModelChip(panel, togglePanel, inputModifier, compact = true)
-        ContextRing("agent-usage", onClick = { togglePanel(AgentPanel.USAGE) })
+        // The open menu needs the row's width for its own buttons.
+        androidx.compose.animation.AnimatedVisibility(!menuOpen, enter = expandHorizontally(expandFrom = Alignment.Start) + fadeIn(),
+            exit = shrinkHorizontally(shrinkTowards = Alignment.Start) + fadeOut()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ModelChip(panel, togglePanel, inputModifier, compact = true)
+                ContextRing("agent-usage", onClick = { togglePanel(AgentPanel.USAGE) })
+            }
+        }
         menu()
     }) else null
     // A host with a title bar shows the top bar there.
@@ -233,8 +248,15 @@ private fun AgentPageContent(
     // The keyboard leaves too little height for a panel and the editor together, so typing closes the panel.
     val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     LaunchedEffect(keyboardOpen) { if (keyboardOpen && (panel == AgentPanel.MODEL || panel == AgentPanel.USAGE)) panel = AgentPanel.NONE }
+    // History, processes and tools take the whole page, which would hide an approval the turn is waiting on.
+    LaunchedEffect(AgentHost.approvals.size, panel) {
+        if (AgentHost.approvals.isNotEmpty() && (panel == AgentPanel.HISTORY || panel == AgentPanel.PROCESSES || panel == AgentPanel.TOOLS)) panel = AgentPanel.NONE
+    }
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxSize()) {
+    // On a short page the picker would take it all and leave no conversation, so it scrolls within a share of the page.
+    val panelMax = maxHeight * 0.5f
     Column(
-        modifier.fillMaxSize().imePadding().onPreviewKeyEvent { e ->
+        Modifier.fillMaxSize().imePadding().onPreviewKeyEvent { e ->
             val k = e.nativeKeyEvent
             if (k.keyCode != KeyEvent.KEYCODE_BUTTON_Y || composer.focused) return@onPreviewKeyEvent false
             if (k.action == KeyEvent.ACTION_UP) composer.open()
@@ -257,8 +279,8 @@ private fun AgentPageContent(
             else -> {
                 if (menuSlot == null && !inline) Box(Modifier.padding(bottom = 6.dp)) { topBar() }
                 when (panel) {
-                    AgentPanel.MODEL -> Box(Modifier.padding(bottom = 8.dp)) { AgentModelPicker() }
-                    AgentPanel.USAGE -> Box(Modifier.padding(bottom = 8.dp)) { AgentUsage() }
+                    AgentPanel.MODEL -> Box(Modifier.heightIn(max = panelMax).verticalScroll(rememberScrollState()).padding(bottom = 8.dp)) { AgentModelPicker() }
+                    AgentPanel.USAGE -> Box(Modifier.heightIn(max = panelMax).verticalScroll(rememberScrollState()).padding(bottom = 8.dp)) { AgentUsage() }
                     else -> Unit
                 }
                 val list = rememberLazyListState()
@@ -279,7 +301,8 @@ private fun AgentPageContent(
                     readingBack = false
                     scope.launch { list.scrollToItem(maxOf(0, list.layoutInfo.totalItemsCount - 1), Int.MAX_VALUE / 2) }
                 }
-                val hidden = !composer.focused && !composer.hasUnconsumedFocusRequest() && readingBack && AgentHost.entries.isNotEmpty()
+                val hidden = !composer.focused && !composer.hasUnconsumedFocusRequest() && readingBack && AgentHost.entries.isNotEmpty() &&
+                    AgentHost.approvals.isEmpty()
                 var listHeight by remember { mutableIntStateOf(0) }
                 Box(
                     Modifier.weight(1f).fillMaxWidth().clipToBounds().nestedScroll(dragBack).onGloballyPositioned {
@@ -309,10 +332,11 @@ private fun AgentPageContent(
                     }
                 }
                 androidx.compose.animation.AnimatedVisibility(!hidden, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                    AgentComposer(composer, draft, visible && started, inlineControls, onPanel = { panel = it }, onSent = toLatest)
+                    AgentComposer(composer, draft, visible && started, inlineControls, onPanel = { panel = it }, onSent = toLatest, hideAttach = inline && menuOpen)
                 }
             }
         }
+    }
     }
 }
 
@@ -354,7 +378,7 @@ private fun AgentTopBar(panel: AgentPanel, onPanel: (AgentPanel) -> Unit, firstC
     }
 }
 
-/** The harness, model, effort and plan mode, opening the model picker; [compact] names only the model. */
+/** The harness, model, effort, a permission mode other than asking first and plan mode, opening the model picker; [compact] names only the model. */
 @Composable
 private fun ModelChip(panel: AgentPanel, onPanel: (AgentPanel) -> Unit, firstControl: Modifier, modifier: Modifier = Modifier, compact: Boolean = false) {
     val context = LocalContext.current
@@ -365,8 +389,12 @@ private fun ModelChip(panel: AgentPanel, onPanel: (AgentPanel) -> Unit, firstCon
         modifier = modifier.then(if (compact) Modifier.widthIn(max = 120.dp) else Modifier).height(36.dp).clip(Shape12).then(firstControl)
             .clickable { onPanel(AgentPanel.MODEL) }.padding(horizontal = 8.dp).testTag("agent-model"),
     ) {
-        val parts = if (compact) listOf(model)
-        else listOfNotNull(AgentHost.harness.name, model, AgentHost.effort, stringResource(R.string.agent_plan_short).takeIf { AgentHost.plan && AgentHost.harness.plans })
+        val mode = AgentHost.harness.permissions.drop(1).firstOrNull { it.id == AgentHost.permission }?.let { stringResource(it.label) }
+        val parts = if (compact) listOfNotNull(mode ?: model)
+        else listOfNotNull(
+            AgentHost.harness.name, model, AgentHost.effort, mode,
+            stringResource(R.string.agent_plan_short).takeIf { AgentHost.plan && AgentHost.harness.plans },
+        )
         Text(parts.joinToString(" · "), fontSize = 13.sp, color = if (panel == AgentPanel.MODEL) pal.primary else pal.onSurfaceVariant,
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
         Icon(Icons.Outlined.ExpandMore, null, tint = pal.onSurfaceVariant, modifier = Modifier.size(16.dp))
@@ -380,10 +408,12 @@ private fun AgentMenu(open: Boolean, onOpen: (Boolean) -> Unit, onPanel: (AgentP
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
     val working = AgentHost.state == AgentHost.State.WORKING
+    // Closed, the outline sits flush against the lone button.
+    val shape = if (open) Shape16 else Shape12
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.clip(Shape16).background(colors.surface.copy(alpha = if (open) 0.97f else 0.88f))
-            .border(1.dp, pal.line, Shape16).padding(end = 2.dp),
+        modifier = Modifier.clip(shape).background(colors.surface.copy(alpha = if (open) 0.97f else 0.88f))
+            .border(1.dp, pal.line, shape).then(if (open) Modifier.padding(top = 3.dp, bottom = 3.dp, end = 4.dp) else Modifier),
     ) {
         androidx.compose.animation.AnimatedVisibility(open, enter = expandHorizontally(expandFrom = Alignment.End) + fadeIn(),
             exit = shrinkHorizontally(shrinkTowards = Alignment.End) + fadeOut()) {
@@ -406,7 +436,7 @@ private fun AgentMenu(open: Boolean, onOpen: (Boolean) -> Unit, onPanel: (AgentP
                 }
             }
         }
-        HeaderAction(Icons.Outlined.MoreHoriz, stringResource(R.string.agent_more), selected = open, size = 36.dp, tag = "agent-menu") { onOpen(!open) }
+        HeaderAction(Icons.Outlined.MoreHoriz, stringResource(R.string.agent_more), selected = open, size = 36.dp, tag = "agent-menu", startPadding = if (open) null else 0.dp) { onOpen(!open) }
     }
 }
 
@@ -420,12 +450,13 @@ private fun AgentPanelBar(title: String, onClose: () -> Unit) {
 
 @Composable
 internal fun HeaderAction(
-    icon: ImageVector, label: String, enabled: Boolean = true, selected: Boolean = false, tag: String? = null, size: Dp = 44.dp, onClick: () -> Unit,
+    icon: ImageVector, label: String, enabled: Boolean = true, selected: Boolean = false, tag: String? = null, size: Dp = 44.dp,
+    startPadding: Dp? = null, onClick: () -> Unit,
 ) {
     val pal = LocalPalette.current
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier.padding(start = if (size < 44.dp) 4.dp else 8.dp).size(size).clip(Shape12)
+        modifier = Modifier.padding(start = startPadding ?: if (size < 44.dp) 4.dp else 8.dp).size(size).clip(Shape12)
             .background(if (selected) pal.primary.copy(alpha = 0.2f) else pal.surfaceVariant)
             .clickable(enabled = enabled, onClick = onClick)
             .then(if (tag != null) Modifier.testTag(tag) else Modifier),
@@ -520,6 +551,39 @@ internal fun clock(seconds: Long): String {
         s < 60 -> "${s}s"
         s < 3600 -> "${s / 60}m ${s % 60}s"
         else -> "${s / 3600}h ${s % 3600 / 60}m"
+    }
+}
+
+/** The oldest tool call that waits for the user; tapping its input shows all of it. */
+@Composable
+private fun AgentApprovalCard(approval: AgentHost.Approval, more: Int) {
+    val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
+    val pal = LocalPalette.current
+    var open by remember(approval.id) { mutableStateOf(false) }
+    Column(
+        Modifier.fillMaxWidth().padding(top = 8.dp).clip(Shape14).background(colors.surface).border(1.dp, AttentionAmber, Shape14)
+            .padding(horizontal = 14.dp, vertical = 10.dp).testTag("agent-approval"),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.agent_approval_title, approval.tool), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground)
+                if (more > 0) Text(stringResource(R.string.agent_approval_more, more), fontSize = 12.5.sp, color = pal.onSurfaceVariant)
+            }
+            SecondaryButton(stringResource(R.string.agent_approval_deny), compact = true, modifier = Modifier.testTag("agent-approval-deny")) {
+                AgentHost.answer(context, approval, allow = false)
+            }
+            PrimaryButton(stringResource(R.string.agent_approval_allow), compact = true, modifier = Modifier.testTag("agent-approval-allow")) {
+                AgentHost.answer(context, approval, allow = true)
+            }
+        }
+        val body = approval.input.ifBlank { approval.detail }
+        val shown = Modifier.fillMaxWidth().padding(top = 6.dp)
+            .then(if (open) Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState()) else Modifier).clickable { open = !open }
+        if (body.isNotBlank()) Text(
+            body, fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = pal.onSurfaceVariant,
+            maxLines = if (open) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis, modifier = shown,
+        )
     }
 }
 
@@ -665,7 +729,7 @@ internal fun liveUsed(limit: AgentHost.Limit) = if (limit.resetsAt > 0 && limit.
 @Composable
 private fun AgentComposer(
     composer: ComposerState, draftState: MutableState<String>, visible: Boolean, controls: (@Composable () -> Unit)?,
-    onPanel: (AgentPanel) -> Unit, onSent: () -> Unit,
+    onPanel: (AgentPanel) -> Unit, onSent: () -> Unit, hideAttach: Boolean = false,
 ) {
     val context = LocalContext.current
     var draft by draftState
@@ -675,7 +739,7 @@ private fun AgentComposer(
         val text = draft.trim()
         when (text.substringBefore(' ')) {
             "/new" -> AgentHost.forget(context)
-            "/model" -> onPanel(AgentPanel.MODEL)
+            "/model", "/permissions" -> onPanel(AgentPanel.MODEL)
             "/plan" -> AgentHost.choosePlan(context, !AgentHost.plan)
             "/history" -> onPanel(AgentPanel.HISTORY)
             "/processes" -> onPanel(AgentPanel.PROCESSES)
@@ -692,17 +756,18 @@ private fun AgentComposer(
     val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     Column(Modifier.fillMaxWidth().padding(bottom = if (keyboardOpen) 4.dp else 8.dp)) {
         if (labOpen) AgentLabCard()
+        AgentHost.approvals.firstOrNull()?.let { AgentApprovalCard(it, AgentHost.approvals.size - 1) }
         if (hasActivity()) Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.padding(top = 8.dp).fillMaxWidth().horizontalScroll(rememberScrollState()),
         ) { AgentActivity(labOpen) { labOpen = !labOpen } }
-        AgentEditor(composer, draftState, visible, controls, send)
+        AgentEditor(composer, draftState, visible, controls, send, hideAttach)
     }
 }
 
 /** The text with attach, stop and send beside it, and [controls] while the text is not being typed in. */
 @Composable
-private fun AgentEditor(composer: ComposerState, draftState: MutableState<String>, visible: Boolean, controls: (@Composable () -> Unit)?, send: () -> Unit) {
+private fun AgentEditor(composer: ComposerState, draftState: MutableState<String>, visible: Boolean, controls: (@Composable () -> Unit)?, send: () -> Unit, hideAttach: Boolean = false) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
@@ -801,14 +866,14 @@ private fun AgentEditor(composer: ComposerState, draftState: MutableState<String
         if (stacked) Column {
             text(Modifier.fillMaxWidth())
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                if (attach) AttachButton()
-                if (AgentAttachments.gameFrame != null) GameFrameButton()
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f).height(42.dp)) { if (controls != null && !focused) controls() }
+                AnimatedVisibility(attach && !hideAttach, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) { AttachButton() }
+                AnimatedVisibility(AgentAttachments.gameFrame != null && !hideAttach, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) { GameFrameButton() }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f).height(42.dp).horizontalScroll(rememberScrollState(), reverseScrolling = true)) { if (controls != null && !focused) controls() }
                 actions()
             }
         } else Row(verticalAlignment = Alignment.Bottom) {
-            if (attach) AttachButton()
-            if (AgentAttachments.gameFrame != null) GameFrameButton()
+            AnimatedVisibility(attach && !hideAttach, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) { AttachButton() }
+            AnimatedVisibility(AgentAttachments.gameFrame != null && !hideAttach, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) { GameFrameButton() }
             text(Modifier.weight(1f))
             if (controls != null && !focused) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(42.dp)) { controls() }
             actions()
