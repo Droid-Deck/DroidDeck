@@ -24,6 +24,7 @@ object WirelessAdbFix {
     const val LOOPBACK = "127.0.0.1"
     private const val TCP_PORT = 5555
     private const val WIRELESS_START_MS = 2_000L
+    private const val NETWORK_PROMPT_MS = 30_000L
 
     private data class SavedConnection(val host: String, val port: Int?)
 
@@ -64,6 +65,9 @@ object WirelessAdbFix {
      */
     fun trustOnDevice(context: Context) {
         val app = context.applicationContext
+        // Already trusted, as after a reboot: Wireless debugging takes the key, and port 5555 is closed by then.
+        val live = if (savedConnection(app) != null) liveConnectAddress(app) else null
+        if (live != null && acceptsKey(app, live.substringBeforeLast(':').trim('[', ']'), live.substringAfterLast(':').toInt())) return
         GlobalSettings.turnOnWirelessDebugging(app)
         loadOrCreateIdentity(app)
         Kadb.create(LOOPBACK, TCP_PORT, 2_000, 120_000).use { check(it.shell("true").exitCode == 0) }
@@ -94,11 +98,17 @@ object WirelessAdbFix {
     fun liveConnectAddress(context: Context): String? {
         val app = context.applicationContext
         val saved = savedConnection(app) ?: return null
-        if (GlobalSettings.turnOnWirelessDebugging(app)) Thread.sleep(WIRELESS_START_MS)
+        val turnedOn = GlobalSettings.turnOnWirelessDebugging(app)
         val host = if (':' in saved.host) "[${saved.host}]" else saved.host
-        saved.port?.takeIf { answers(saved.host, it) }?.let { return "$host:$it" }
+        if (!turnedOn) saved.port?.takeIf { answers(saved.host, it) }?.let { return "$host:$it" }
         val loopback = runCatching { InetAddress.getByName(saved.host).isLoopbackAddress }.getOrDefault(false)
-        val port = if (loopback) loopbackAdbPort(app) else findConnectPort(app, saved.host, accept = { answers(saved.host, it) })
+        // Turning it on can first ask "Allow wireless debugging on this network?", so keep looking while that is answered.
+        val deadline = android.os.SystemClock.elapsedRealtime() + if (turnedOn) NETWORK_PROMPT_MS else 0L
+        var port: Int?
+        do {
+            if (turnedOn) Thread.sleep(WIRELESS_START_MS)
+            port = if (loopback) loopbackAdbPort(app) else findConnectPort(app, saved.host, accept = { answers(saved.host, it) })
+        } while (port == null && android.os.SystemClock.elapsedRealtime() < deadline)
         port ?: return null
         saveConnection(app, saved.host, port)
         return "$host:$port"
@@ -122,10 +132,12 @@ object WirelessAdbFix {
                 }
             }.apply { start() }
         }.forEach { it.join() }
+        return open.sorted().firstOrNull { port -> acceptsKey(app, LOOPBACK, port) }
+    }
+
+    private fun acceptsKey(app: Context, host: String, port: Int): Boolean {
         loadOrCreateIdentity(app)
-        return open.sorted().firstOrNull { port ->
-            runCatching { Kadb.create(LOOPBACK, port, 1_000, 3_000).use { it.shell("true").exitCode == 0 } }.getOrDefault(false)
-        }
+        return runCatching { Kadb.create(host, port, 1_000, 3_000).use { it.shell("true").exitCode == 0 } }.getOrDefault(false)
     }
 
     private val EPHEMERAL_PORTS = 32768..60999
