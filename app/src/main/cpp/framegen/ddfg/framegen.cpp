@@ -255,6 +255,12 @@ bool FrameGen::destroy() {
     if (!device_) return true;
     if (completionUnknown_) return false;
     if (!deviceLost_) {
+        if (!dd_ || !dd_->DeviceWaitIdle) {
+            ready_ = false;
+            completionUnknown_ = true;
+            DDFG_LOGE("framegen destroy: vkDeviceWaitIdle is unavailable; preserving GPU resources");
+            return false;
+        }
         const VkResult idleResult = dd_->DeviceWaitIdle(device_);
         if (idleResult != VK_SUCCESS) {
             ready_ = false;
