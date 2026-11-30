@@ -6,9 +6,6 @@ import android.net.Uri
 import android.util.Log
 import android.widget.Toast
 import androidx.annotation.StringRes
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.frontend.Library
 import com.droiddeck.launcher.session.SessionService
@@ -45,8 +42,6 @@ internal object SteamStore {
     private val REFUSED = Regex("logon_failed: eresult=(-?\\d+).*")
     /** InvalidPassword, AccessDenied, AccountNotFound, Revoked, Expired, AccountLogonDenied. */
     private val REFUSALS = setOf(5, 15, 18, 26, 27, 63)
-
-    var picking by mutableStateOf<CatalogItem?>(null)
 
     class Plan(val installDir: String, val downloadBytes: Long, val installBytes: Long, val buildId: String, val linuxBuild: Boolean) {
         companion object {
@@ -222,7 +217,7 @@ internal object SteamStore {
             toast(context, R.string.steam_store_close_steam)
             return
         }
-        picking = item
+        StoresState.steamPicking = item
     }
 
     fun install(context: Context, item: CatalogItem, target: SteamClient.Target) {
