@@ -275,12 +275,15 @@ class LinuxNetworkLinkComponent(
      * crash or power cut can keep the rename and lose the data, leaving a file of NUL bytes.
      */
     private fun replace(file: File, text: String) {
-        val staged = File(file.path + ".staged")
-        java.io.FileOutputStream(staged).use { out ->
-            out.write(text.toByteArray())
-            out.fd.sync()
+        synchronized(WRITES) {
+            if (runCatching { file.isFile && file.readText() == text }.getOrDefault(false)) return
+            val staged = File(file.path + ".staged")
+            java.io.FileOutputStream(staged).use { out ->
+                out.write(text.toByteArray())
+                out.fd.sync()
+            }
+            if (!staged.renameTo(file)) throw IOException("Could not replace $file")
         }
-        if (!staged.renameTo(file)) throw IOException("Could not replace $file")
     }
 
     private fun writeResolver(properties: LinkProperties?) {
@@ -299,9 +302,9 @@ class LinuxNetworkLinkComponent(
             val etc = File(rootDir, "etc")
             replace(File(etc, "resolv.conf"), text)
             val hosts = File(etc, "hosts")
-            if (!hosts.isFile || !hosts.readText().contains("localhost")) {
-                hosts.writeText("127.0.0.1 localhost\n::1 localhost\n")
-            }
+            val existing = if (hosts.isFile) hosts.readText() else null
+            val wanted = hostsText(existing)
+            if (wanted != existing) replace(hosts, wanted)
             Log.i(TAG, "resolver: " + servers.joinToString(" "))
         } catch (e: IOException) {
             Log.w(TAG, "Could not write the resolver", e)
@@ -333,6 +336,44 @@ class LinuxNetworkLinkComponent(
         seededMac { Settings.Secure.getString(appContext.contentResolver, Settings.Secure.ANDROID_ID) }
 
     companion object {
+        private val WRITES = Any()
+
+        private const val HOSTS_BLOCK_START = "# DroidDeck: Unity telemetry is refused (start)"
+        private const val HOSTS_BLOCK_END = "# DroidDeck: Unity telemetry is refused (end)"
+
+        // Unity 5's player seeds its bundled OpenSSL before its first HTTPS request, and that code jumps
+        // to a bad address under FEX (Windlands, 428370). Refusing these telemetry hosts makes the request
+        // fail before TLS starts; the games run without them.
+        internal val UNITY_TELEMETRY_HOSTS = listOf(
+            "config.uca.cloud.unity3d.com", "api.uca.cloud.unity3d.com", "cdp.cloud.unity3d.com",
+            "stats.unity3d.com", "perf-events.cloud.unity3d.com",
+        )
+
+        internal fun hostsText(existing: String?): String {
+            val kept = mutableListOf<String>()
+            var block: MutableList<String>? = null
+            for (line in existing.orEmpty().lines()) {
+                when {
+                    line == HOSTS_BLOCK_START -> {
+                        block?.let(kept::addAll)
+                        block = mutableListOf()
+                    }
+                    line == HOSTS_BLOCK_END -> block = null
+                    block != null -> block!!.add(line)
+                    else -> kept.add(line)
+                }
+            }
+            block?.let(kept::addAll)
+            kept.removeAll { it.isBlank() }
+            return buildString {
+                if (kept.none { it.substringBefore('#').contains("localhost") }) append("127.0.0.1 localhost\n::1 localhost\n")
+                kept.forEach { append(it).append('\n') }
+                append(HOSTS_BLOCK_START).append('\n')
+                append("0.0.0.0 ").append(UNITY_TELEMETRY_HOSTS.joinToString(" ")).append('\n')
+                append(HOSTS_BLOCK_END).append('\n')
+            }
+        }
+
         internal fun gateways(properties: LinkProperties?, capabilities: NetworkCapabilities?): List<InetAddress> =
             listOf(Inet4Address::class.java, Inet6Address::class.java).mapNotNull { family ->
                 properties?.routes.orEmpty()
