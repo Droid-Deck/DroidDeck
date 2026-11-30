@@ -106,6 +106,9 @@ class EffectsSourceResolutionTest(unittest.TestCase):
     def test_frame_generation_keeps_upscaling_and_sharpening_at_panel_size(self):
         self.check_case('framegen-sharpening')
 
+    def test_frame_generation_runs_spatial_post_upscale(self):
+        self.check_case('framegen-upscale')
+
 
 TYPES = r'''
 #include <assert.h>
