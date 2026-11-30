@@ -1621,7 +1621,7 @@ static int on_commit_wait_limit(void *data) {
     return 0;
 }
 
-static int surface_wait_start(struct surface *s, int fd) {
+static int surface_wait_start(struct surface *s, int fd, int timeout_ms) {
     struct wl_event_loop *loop = wl_display_get_event_loop(g_display);
     s->waiting_fd = fcntl(fd, F_DUPFD_CLOEXEC, 0);
     if (s->waiting_fd >= 0) {
@@ -1629,7 +1629,7 @@ static int surface_wait_start(struct surface *s, int fd) {
         s->waiting_timer = wl_event_loop_add_timer(loop, on_commit_wait_limit, s);
     }
     if (!s->waiting_source || !s->waiting_timer ||
-        wl_event_source_timer_update(s->waiting_timer, COMMIT_WAIT_LIMIT_MS) != 0) {
+        wl_event_source_timer_update(s->waiting_timer, timeout_ms) != 0) {
         surface_wait_stop(s);
         return -1;
     }
@@ -1659,15 +1659,16 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r) {
     }
     int unwaited;
     const int fd = state_unfinished_fd(s, st, &unwaited);
-    if (fd >= 0 && surface_wait_start(s, fd) == 0) {
-        if (!was_waiting) s->waiting_since_ns = now_ns();
+    if (!was_waiting) s->waiting_since_ns = now_ns();
+    const int64_t left_ms = COMMIT_WAIT_LIMIT_MS - (now_ns() - s->waiting_since_ns) / 1000000;
+    if (fd >= 0 && left_ms > 0 && surface_wait_start(s, fd, (int)left_ms) == 0) {
         s->waiting = st;
         return;
     }
     const int attaches = st->attach;
     if (was_waiting) {
         s->waiting = st;
-        surface_wait_end(s, 0);
+        surface_wait_end(s, fd >= 0 && left_ms <= 0);
     } else {
         surface_state_apply(s, st);
         free(st);

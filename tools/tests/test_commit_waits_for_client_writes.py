@@ -236,6 +236,17 @@ int main(void) {
     attach(&b2); commit();
     dispatch(1);
     CHECK(applies == 8 && applied_buffer == &b2 && g_perf.commit_wait_limits == 1 && logged == 1 && !surf.waiting, "limit");
+
+    ready[11] = 0; ready[12] = 0;
+    clock_ns = 10000000000;
+    attach(&b2); commit();
+    CHECK(applies == 8 && sources[n_sources - 1].armed_ms == 1000, "held again");
+    clock_ns += 600000000;
+    attach(&b3); commit();
+    CHECK(applies == 8 && surf.waiting && sources[n_sources - 1].armed_ms == 400, "a newer commit keeps the first deadline");
+    clock_ns += 500000000;
+    attach(&b2); commit();
+    CHECK(applies == 9 && applied_buffer == &b2 && g_perf.commit_wait_limits == 2 && !surf.waiting, "commits past the deadline are applied at once");
     puts("PASS");
     return 0;
 }
