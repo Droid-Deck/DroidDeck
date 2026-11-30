@@ -55,6 +55,9 @@ for v in $(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p'); do
     *) unset "$v" 2>/dev/null ;;
   esac
 done
+# DROIDDECK_BIONIC_KEEP may preserve variables inherited from the parent session. Make sure
+# the WSI layer really tests its normal eligibility checks instead of retaining a forced bypass.
+unset GAMESCOPE_WSI_FORCE_BYPASS
 export PATH=/system/bin:/system/xbin
 # DISPLAY: the X server Steam gives games. DroidDeck's gamescope runs two (Steam's UI on :0, games on
 # STEAM_GAME_DISPLAY_0), so Steam's menus do not take X focus from the game.
@@ -86,10 +89,9 @@ RTD=$APP/.wayland-rt
 export VK_ICD_FILENAMES=$PACK/adapter/icd.json ADRENOTOOLS_DRIVER_PATH=$DRVDIR/ ADRENOTOOLS_HOOKS_PATH=$PACK/lib
 export ADRENOTOOLS_DRIVER_NAME=$(drvlib "$DRVDIR")
 export VK_ADD_IMPLICIT_LAYER_PATH=$PACK/layer ENABLE_GAMESCOPE_WSI=1 GAMESCOPE_WAYLAND_DISPLAY=${GAMESCOPE_WAYLAND_DISPLAY:-gamescope-0}
-# Keep the Gamescope WSI XWayland bypass forced for Bionic. The test build without this
-# flag switches from an XR24 gralloc-backed frame to an XB24 dma-buf without gralloc after
-# the first frame, sending subsequent frames through the compositor's layer-copy path.
-export XDG_RUNTIME_DIR=$RTD DROIDDECK_WSI_BYPASS_CHECK_MS=100 GAMESCOPE_WSI_FORCE_BYPASS=1
+# Do not force the Gamescope WSI XWayland bypass for Bionic; let its normal eligibility
+# checks choose the presentation path.
+export XDG_RUNTIME_DIR=$RTD DROIDDECK_WSI_BYPASS_CHECK_MS=100
 [ -e "$RTD/droiddeck-gamescope-limiter" ] && export GAMESCOPE_LIMITER_FILE=$RTD/droiddeck-gamescope-limiter
 
 # Wine: DXVK/VKD3D over the builtins, X11 inside gamescope (winewayland would pick DroidDeck's compositor),
