@@ -129,8 +129,10 @@ def acquire(path, block=True):
             with _HELD_GUARD:
                 _HELD[key] = (fd, 1)
             return fd
-        if deadline is None or time.monotonic() >= deadline:
+        if deadline is None:
             return None
+        if time.monotonic() >= deadline:
+            raise TimeoutError("%s stayed locked for %g s" % (path, ACQUIRE_WAIT))
         time.sleep(delay)
         delay = min(delay * 2, 2.0)
 
@@ -647,9 +649,7 @@ def ensure_dist(root, tool_dir, pack, cache=None):
     name = dist_name(pack["id"], stock)
     dist = os.path.join(folder, name)
     pack_dir = os.path.join(root, "packs", pack["id"])
-    with locked(dist + ".lock") as fd:
-        if fd is None:
-            raise OSError("%s is still being built by another launch" % name)
+    with locked(dist + ".lock"):
         record = read_record(dist)
         if record is not None and record.get("pack") == pack["id"] and record.get("stock") == stock:
             previous = record.get("tool")
