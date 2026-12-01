@@ -32,6 +32,7 @@ class SteamColdLaunchTest(unittest.TestCase):
         xprop.write_text(
             "#!/bin/sh\n"
             "n=$(cat \"$FOCUS_COUNT\" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > \"$FOCUS_COUNT\"\n"
+            "[ ! -f \"$HOME/overview-focus\" ] || { echo \"GAMESCOPE_FOCUSED_APP(CARDINAL) = $(cat \"$HOME/overview-focus\")\"; exit; }\n"
             "i=0; last=769\n"
             "for f in $FOCUS; do i=$((i + 1)); last=$f; [ \"$i\" -eq \"$n\" ] && break; done\n"
             "echo \"GAMESCOPE_FOCUSED_APP(CARDINAL) = $last\"\n")
@@ -42,6 +43,7 @@ class SteamColdLaunchTest(unittest.TestCase):
             "printf '%s\n' \"$@\" > \"$AGENT_ARGS\"\n"
             "n=$(cat \"$AGENT_COUNT\" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > \"$AGENT_COUNT\"\n"
             "[ \"$1\" = --steam-ready ] && exit \"${READY_STATUS:-0}\"\n"
+            "if [ \"$1\" = --wait-steam-shortcut-overview ] && [ -n \"$OVERVIEW_FOCUS\" ]; then echo \"$OVERVIEW_FOCUS\" > \"$HOME/overview-focus\"; fi\n"
             "exit \"$AGENT_STATUS\"\n")
         agent.chmod(0o755)
         sleep = self.bin / "sleep"
@@ -56,13 +58,13 @@ class SteamColdLaunchTest(unittest.TestCase):
         pgrep.chmod(0o755)
         self.block = LAUNCH_BLOCK.replace("/usr/local/bin/droiddeck-agent", str(agent))
 
-    def run_launch(self, target, focus="769", helper_status=0, running_after=999, ready_status=0):
+    def run_launch(self, target, focus="769", helper_status=0, running_after=999, ready_status=0, overview_focus=""):
         env = dict(os.environ, HOME=str(self.root), DD_LAUNCH_DIR=str(self.launch_dir),
                    PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
                    AGENT_ARGS=str(self.agent_args), SLEEP_ARGS=str(self.sleep_args),
                    AGENT_COUNT=str(self.agent_count), AGENT_STATUS=str(helper_status),
                    FOCUS=focus, FOCUS_COUNT=str(self.focus_count), RUNNING_AFTER=str(running_after),
-                   READY_STATUS=str(ready_status))
+                   READY_STATUS=str(ready_status), OVERVIEW_FOCUS=overview_focus)
         script = self.block + "\nprintf 'ARG:%s\n' \"$@\"\nwait\n"
         url = target if target.startswith("steam://") else "steam://rungameid/" + target
         result = subprocess.run(["bash", "-c", script, "cold-launch", url],
@@ -85,7 +87,7 @@ class SteamColdLaunchTest(unittest.TestCase):
         self.assertEqual(1, len(self.hand_offs(result)), result.stdout)
         self.assertIn("clearing the pending launch interstitial", result.stdout)
         self.assertEqual(["--steam-clear-pending-interstitial", "3551182975"], self.agent_args.read_text().splitlines())
-        self.assertEqual(["1"] * 20, self.sleep_args.read_text().split())
+        self.assertEqual(["1"] * 120, self.sleep_args.read_text().split())
 
     def test_a_timed_out_overview_still_gets_one_more_hand_off(self):
         result = self.run_launch(SHORTCUT, focus="769", helper_status=1)
@@ -97,7 +99,7 @@ class SteamColdLaunchTest(unittest.TestCase):
         result = self.run_launch("413150", ready_status=1)
         self.assertEqual("413150", (self.launch_dir / "steam-game").read_text().strip())
         self.assertEqual(1, len(self.hand_offs(result)), result.stdout)
-        self.assertEqual(["1"] * 30, self.sleep_args.read_text().split())
+        self.assertEqual(["1"] * 150, self.sleep_args.read_text().split())
 
     def test_a_focus_change_does_not_end_the_readiness_wait(self):
         result = self.run_launch("413150", focus="769 4242", ready_status=1)
@@ -107,7 +109,7 @@ class SteamColdLaunchTest(unittest.TestCase):
     def test_a_game_still_starting_without_a_window_is_not_launched_twice(self):
         result = self.run_launch(SHORTCUT, running_after=1)
         self.assertEqual(1, len(self.hand_offs(result)), result.stdout)
-        self.assertIn("--steam-ready", self.agent_args.read_text())
+        self.assertEqual(["--steam-clear-pending-interstitial", "3551182975"], self.agent_args.read_text().splitlines())
         self.assertEqual(["-f", "reaper SteamLaunch AppId=3551182975( |$)"],
                          (self.root / "pgrep-args").read_text().splitlines())
         self.assertIn("already starting", result.stdout)
@@ -119,18 +121,24 @@ class SteamColdLaunchTest(unittest.TestCase):
         self.assertIn("started while waiting", result.stdout)
 
     def test_a_game_that_takes_focus_during_the_overview_wait_is_not_started_twice(self):
-        focus = " ".join(["769"] * 23) + " 4242"
-        result = self.run_launch(SHORTCUT, focus=focus, helper_status=0)
+        result = self.run_launch(SHORTCUT, helper_status=0, overview_focus="4242")
         self.assertEqual(1, len(self.hand_offs(result)), result.stdout)
         self.assertNotIn("clearing the pending launch interstitial", result.stdout)
         self.assertNotIn("launching the requested game again", result.stdout)
 
-    def test_native_app_id_keeps_the_short_delay_and_is_handed_over_once(self):
+    def test_native_app_id_recovers_pending_steps_without_relaunching(self):
         result = self.run_launch("413150")
         self.assertEqual("413150", (self.launch_dir / "steam-game").read_text().strip())
         self.assertEqual(1, len(self.hand_offs(result)), result.stdout)
-        self.assertFalse(self.sleep_args.exists())
-        self.assertIn("--steam-ready", self.agent_args.read_text())
+        self.assertEqual(["1"] * 120, self.sleep_args.read_text().split())
+        self.assertEqual(["--steam-clear-pending-interstitial", "413150"], self.agent_args.read_text().splitlines())
+        self.assertEqual(121, int(self.agent_count.read_text()))
+
+    def test_native_app_recovery_does_not_stop_for_an_install_script_or_repeat_a_failed_launch(self):
+        result = self.run_launch("413150", helper_status=1, running_after=1)
+        self.assertEqual(1, len(self.hand_offs(result)), result.stdout)
+        self.assertEqual(121, int(self.agent_count.read_text()))
+        self.assertEqual(["--steam-clear-pending-interstitial", "413150"], self.agent_args.read_text().splitlines())
 
     def test_a_restart_for_a_game_uses_the_same_hand_off(self):
         loop = SOURCE[SOURCE.index('      if [ -s "$HOME/.dd-restart-game" ]; then'):SOURCE.index('      if [ -f "$HOME/.dd-restart-once" ]; then')]
