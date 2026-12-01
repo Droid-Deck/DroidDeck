@@ -76,6 +76,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import com.droiddeck.launcher.session.SessionPrefs
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -122,7 +123,7 @@ internal fun BottomBar(
             Box(Modifier.fillMaxWidth().edgeFade(scroll).horizontalScroll(scroll).onPlaced { content[0] = it }) {
                 if (shown in keys) ChipGlide(keys.indexOf(shown), bounds[shown], tint, GlideAxis.Horizontal, corner = 14.dp, fill = 0.14f, outline = 0f)
                 Row(Modifier.selectableGroup().padding(vertical = 4.dp), horizontalArrangement = Arrangement.Center) {
-                    NavigationItems(s, shown, compact = true, iconOnly = iconOnly, height = if (iconOnly) 48.dp else 56.dp, width = itemWidth,
+                    NavigationItems(s, shown, compact = true, iconOnly = iconOnly, height = if (iconOnly) 48.dp else 56.dp, width = itemWidth, vertical = false,
                         place = { key -> Modifier.onGloballyPositioned { item -> content[0]?.let { bounds[key] = it.localBoundingBoxOf(item) }; Hops.railBounds[key] = item.boundsInRoot() } },
                         onSelect = onSelect, onFocusSelect = onFocusSelect)
                 }
@@ -210,7 +211,7 @@ internal fun SideRail(
                     Hops.railBounds[key] = item.boundsInRoot()
                 }
             }
-            NavigationItems(s, shown, compact, iconOnly, fit, if (iconOnly) 52.dp else 80.dp, place, onSelect, onFocusSelect)
+            NavigationItems(s, shown, compact, iconOnly, fit, if (iconOnly) 52.dp else 80.dp, vertical = true, place, onSelect, onFocusSelect)
         }
         }
         }
@@ -264,7 +265,7 @@ internal fun railCount(s: FrontEndState, key: String): Int = when (key) {
 
 @Composable
 private fun NavigationItems(
-    s: FrontEndState, shown: String, compact: Boolean, iconOnly: Boolean, height: Dp, width: Dp,
+    s: FrontEndState, shown: String, compact: Boolean, iconOnly: Boolean, height: Dp, width: Dp, vertical: Boolean,
     place: (String) -> Modifier, onSelect: (String) -> Unit, onFocusSelect: (String) -> Unit,
 ) {
     val setupNeedsAttention = setupNeedsAttention(s)
@@ -273,7 +274,7 @@ private fun NavigationItems(
         val (label, base) = railLabelIcon(key)
         val icon = if (key == NavTabs.MORE && MoreTabs.inside) Icons.AutoMirrored.Outlined.ArrowBack else base
         key(key) {
-            RailItem(stringResource(label), icon, key, shown == key, compact, iconOnly, height, width,
+            RailItem(stringResource(label), icon, key, shown == key, compact, iconOnly, height, width, vertical,
                 badge = railBadge(s, key, setupNeedsAttention),
                 count = railCount(s, key),
                 place = { k -> if (k == downloadsAt) place(k).onGloballyPositioned { StoresMotion.downloadsChip = it.boundsInRoot() } else place(k) },
@@ -285,7 +286,7 @@ private fun NavigationItems(
 @Composable
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 private fun RailItem(
-    label: String, icon: ImageVector, key: String, current: Boolean, compact: Boolean, iconOnly: Boolean, height: Dp, width: Dp,
+    label: String, icon: ImageVector, key: String, current: Boolean, compact: Boolean, iconOnly: Boolean, height: Dp, width: Dp, vertical: Boolean,
     badge: Boolean = false,
     count: Int = 0,
     place: (String) -> Modifier = { Modifier },
@@ -315,7 +316,20 @@ private fun RailItem(
     )
     val scale by animateFloatAsState(if (pressed) 0.95f else 1f, Motion.sp(0.5f, Spring.StiffnessMedium), label = "railScale")
     val bringIntoView = remember { BringIntoViewRequester() }
-    LaunchedEffect(current) { if (current) bringIntoView.bringIntoView() }
+    val density = LocalDensity.current
+    LaunchedEffect(current, focused) {
+        if (!current && !focused) return@LaunchedEffect
+        // One neighbour's length on each side keeps the tab clear of the rail's edge fade.
+        with(density) {
+            val w = width.toPx()
+            val h = height.toPx()
+            val gap = 4.dp.toPx()
+            bringIntoView.bringIntoView(
+                if (vertical) androidx.compose.ui.geometry.Rect(0f, -h - gap, w, 2 * h + gap)
+                else androidx.compose.ui.geometry.Rect(-w - gap, 0f, 2 * w + gap, h),
+            )
+        }
+    }
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
