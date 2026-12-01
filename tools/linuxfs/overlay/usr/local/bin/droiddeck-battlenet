@@ -979,7 +979,7 @@ def launched(argv):
 
 
 def shares_sign_in(argv):
-    return "-sso" in (arg.lower() for arg in argv[1:])
+    return any(arg.lower() in ("-sso", "-launcherlogin") for arg in argv[1:])
 
 
 def agent_up(processes):
