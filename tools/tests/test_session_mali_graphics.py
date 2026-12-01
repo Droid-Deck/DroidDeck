@@ -158,7 +158,8 @@ timeout() {
         for mode, expected in (("venus", 69), ("auto", 0)):
             result = self.run_graphics(mode=mode, path="venus", gl_status=1)
             self.assertEqual(expected, result.returncode, result.stderr + result.stdout)
-            if mode == "auto": self.assertIn("gl=llvmpipe", result.stdout)
+            if mode == "auto":
+                self.assertIn("gl=llvmpipe", result.stdout)
 
     def test_missing_socket_fails_fixed_choices_but_stop_is_cancellation(self):
         self.vulkaninfo.unlink()
