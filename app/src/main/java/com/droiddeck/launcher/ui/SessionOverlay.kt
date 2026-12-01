@@ -671,7 +671,6 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                         SessionDrawerPage.FRAMEGEN -> {
                             SettingsGroup(stringResource(R.string.frame_gen_title)) {
                                     val fgOpen = host.open == "fg"
-                                    val offLabel = stringResource(R.string.frame_gen_off)
                                     val fgLabel = FrameGen.label(LocalContext.current, a.frameGen)
                                     SettingsRow(
                                         stringResource(R.string.frame_gen_title),
