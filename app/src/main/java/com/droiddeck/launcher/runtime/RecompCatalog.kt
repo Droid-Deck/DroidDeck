@@ -22,8 +22,10 @@ object RecompCatalog {
     val RECOMP_LAUNCHER = Feed("recomp-launcher", "Recomp Launcher", "https://recomplauncher.com/pc-catalog.json")
     val RECOMPA = Feed("recompa", "Recompa", "https://recompa.app/index.json")
 
-    // Off until Decomp Buddy's author agrees to DroidDeck reading her catalog and download copies.
-    const val DECOMP_BUDDY_ENABLED = false
+    const val DECOMP_BUDDY_ENABLED = true
+
+    // Decomp Buddy also keeps copies of projects taken down by a legal notice; using them is off until that is decided.
+    const val DECOMP_BUDDY_MIRROR = false
 
     val FEEDS = listOfNotNull(DECOMP_BUDDY.takeIf { DECOMP_BUDDY_ENABLED }, RECOMP_LAUNCHER, RECOMPA)
     private val DOWNLOADS = listOfNotNull(
@@ -34,7 +36,7 @@ object RecompCatalog {
     // donation-funded, so the copy is used only when the project's own download is gone.
     fun mirrorUrl(sha256: String, name: String) = "https://files.decompbuddy.com/$sha256/${android.net.Uri.encode(name)}"
 
-    val mirrorEnabled get() = DECOMP_BUDDY_ENABLED
+    val mirrorEnabled get() = DECOMP_BUDDY_ENABLED && DECOMP_BUDDY_MIRROR
 
     enum class Platform(val key: String) {
         LINUX_ARM64("linux-arm64"), LINUX_X64("linux-x64"), WINDOWS_X64("windows-x64"), ANDROID("android");
@@ -70,6 +72,7 @@ object RecompCatalog {
         val repo: String, val license: String, val homepage: String, val art: String?,
         val builds: List<Build>, val data: Data,
         val sources: List<String>, val popularity: Long = 0, val setup: String? = null, val igdb: String? = null,
+        val cover: String? = null, val updated: String = "", val listed: String = "",
     ) {
         fun build(platform: Platform) = builds.firstOrNull { it.platform == platform }
 
@@ -219,6 +222,7 @@ object RecompCatalog {
             id, g.str("title") ?: id, first.gameTitle ?: g.str("title") ?: id, origin,
             if ("recomp" in repo.lowercase()) "recomp" else "port", repo, "", g.str("repoUrl") ?: "https://github.com/$repo",
             g.str("iconUrl") ?: g.str("boxartUrl"), builds, data, listOf(DECOMP_BUDDY.id), g.optLong("downloads"),
+            cover = g.str("boxartUrl"), updated = g.str("updatedAt").orEmpty(), listed = g.str("listedAt").orEmpty(),
         )
     }
 
@@ -268,6 +272,7 @@ object RecompCatalog {
             "https://github.com/$repo", a.str("icon") ?: a.str("cover"), builds,
             if (what != null) Data(DataKind.DUMP, what, note = a.str("blurb").orEmpty(), file = check) else Data(DataKind.NONE, ""),
             listOf(RECOMP_LAUNCHER.id), a.optLong("downloads"), setup, igdb,
+            cover = a.str("cover"), updated = published, listed = a.str("added").orEmpty(),
         )
     }
 
@@ -309,8 +314,9 @@ object RecompCatalog {
         val id = p.str("id") ?: return null
         return Entry(
             id, fork.str("name") ?: p.str("name") ?: id, p.str("game") ?: p.str("name") ?: id, origin(platform), p.str("type") ?: "port",
-            repo, "", "https://github.com/$repo", p.optJSONObject("art")?.str("cover"), listOf(android), data,
+            repo, "", "https://github.com/$repo", p.optJSONObject("art")?.str("icon") ?: p.optJSONObject("art")?.str("cover"), listOf(android), data,
             listOf(RECOMPA.id), fork.optLong("downloads"),
+            cover = p.optJSONObject("art")?.str("cover"), updated = release.str("published_at").orEmpty(),
         )
     }
 
@@ -323,7 +329,7 @@ object RecompCatalog {
             if (!e.pc || e.igdb != null) e
             else slugs[RecompData.norm(e.game)]?.let { slug ->
                 Entry(e.id, e.name, e.game, e.origin, e.type, e.repo, e.license, e.homepage, e.art, e.builds, e.data, e.sources,
-                    e.popularity, e.setup, slug)
+                    e.popularity, e.setup, slug, e.cover, e.updated, e.listed)
             } ?: e
         }
     }
@@ -351,6 +357,7 @@ object RecompCatalog {
                 base.id, base.name, base.game, base.origin.ifEmpty { e.origin }, base.type, base.repo, base.license.ifEmpty { e.license },
                 base.homepage, base.art ?: e.art, builds, data,
                 (base.sources + e.sources).distinct(), maxOf(base.popularity, e.popularity), base.setup ?: e.setup, base.igdb ?: e.igdb,
+                base.cover ?: e.cover, maxOf(base.updated, e.updated), listOf(base.listed, e.listed).filter { it.isNotEmpty() }.minOrNull().orEmpty(),
             )
         }
         return out.values.toList()

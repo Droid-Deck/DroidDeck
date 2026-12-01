@@ -287,9 +287,8 @@ class RecompsTest {
         assertNull(RecompData.hashOf(f, "whirlpool"))
     }
 
-    @Test fun decompBuddyStaysOffUntilItsAuthorAgrees() {
-        assertTrue(!RecompCatalog.DECOMP_BUDDY_ENABLED)
-        assertEquals(listOf(RecompCatalog.RECOMP_LAUNCHER, RecompCatalog.RECOMPA), RecompCatalog.FEEDS)
+    @Test fun decompBuddyIsReadButItsTakenDownCopiesAreNotUsed() {
+        assertEquals(listOf(RecompCatalog.DECOMP_BUDDY, RecompCatalog.RECOMP_LAUNCHER, RecompCatalog.RECOMPA), RecompCatalog.FEEDS)
         assertTrue(!RecompCatalog.mirrorEnabled)
     }
 
