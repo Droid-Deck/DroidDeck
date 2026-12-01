@@ -491,10 +491,11 @@ class GogGameExeTest {
     fun taskArgumentsWithBatchCharactersStayOneArgument() {
         withFolder { root ->
             root.exe("dosbox/DOSBOX.EXE", 4096)
-            val sidecar = StoreGameSidecar(Store.GOG, "1", "Game", "dosbox/DOSBOX.EXE", args = listOf("-conf", "base&extra.conf", "-noconsole"))
+            val sidecar = StoreGameSidecar(Store.GOG, "1", "Game", "dosbox/DOSBOX.EXE", args = listOf("-conf", "base&extra.conf", "-noconsole", "-savedir", "C:\\My Saves\\", "-windowed"))
             StoreLaunch.writeLauncher(root, sidecar)
             val text = File(root, StoreLaunch.LAUNCHER).readText()
             assertTrue(text.contains("-conf ^\"base^&extra.conf^\" -noconsole"))
+            assertTrue(text.contains("-savedir ^\"C:\\My Saves\\\\^\" -windowed"))
         }
     }
 }
