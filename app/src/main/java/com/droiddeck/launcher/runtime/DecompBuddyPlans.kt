@@ -8,7 +8,10 @@ import java.io.Reader
 // Decomp Buddy's plans.json (about 16 MB) holds, per repo and platform, the release file to download, the
 // program in it and the game files it needs. It is read as a stream, keeping only those fields.
 object DecompBuddyPlans {
-    class GameFile(val label: String, val filename: String?, val how: String?, val kind: String?)
+    class GameFile(
+        val label: String, val filename: String?, val how: String?, val kind: String?,
+        val hashes: List<Pair<String, String>> = emptyList(), val size: Long = 0,
+    )
 
     class Target(
         val gameTitle: String?, val method: String?, val asset: String?, val tag: String?, val executable: String?,
@@ -108,16 +111,30 @@ object DecompBuddyPlans {
                 while (r.hasNext()) {
                     if (r.peek() != JsonToken.BEGIN_OBJECT) { r.skipValue(); continue }
                     var label = ""; var name: String? = null; var how: String? = null; var kind: String? = null
+                    val hashes = mutableListOf<Pair<String, String>>(); var size = 0L
                     r.beginObject()
                     while (r.hasNext()) when (r.nextName()) {
                         "label" -> label = r.str().orEmpty()
                         "expected_filename" -> name = r.str()
                         "how_provided" -> how = r.str()
                         "kind" -> kind = r.str()
+                        "expected_size" -> size = if (r.peek() == JsonToken.NUMBER) r.nextLong() else { r.skipValue(); 0L }
+                        "expected_hashes" -> if (r.peek() != JsonToken.BEGIN_ARRAY) r.skipValue() else {
+                            r.beginArray()
+                            while (r.hasNext()) {
+                                if (r.peek() != JsonToken.BEGIN_OBJECT) { r.skipValue(); continue }
+                                var algo: String? = null; var value: String? = null
+                                r.beginObject()
+                                while (r.hasNext()) when (r.nextName()) { "algo" -> algo = r.str(); "value" -> value = r.str(); else -> r.skipValue() }
+                                r.endObject()
+                                if (algo != null && value != null) hashes += algo to value
+                            }
+                            r.endArray()
+                        }
                         else -> r.skipValue()
                     }
                     r.endObject()
-                    files += GameFile(label, name, how, kind)
+                    files += GameFile(label, name, how, kind, hashes, size)
                 }
                 r.endArray()
             }

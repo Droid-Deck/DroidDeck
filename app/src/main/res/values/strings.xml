@@ -4422,6 +4422,10 @@
     <string name="recomps_build_none">No build DroidDeck can run</string>
     <string name="recomps_android_too">Android app too</string>
     <string name="recomps_data_found">Installed on %1$s</string>
+    <string name="recomps_data_found_checked">Installed on %1$s · files checked</string>
+    <string name="recomps_data_found_by_name">Installed on %1$s · matched by name</string>
+    <string name="recomps_data_missing_file">Installed on %1$s, but %2$s is missing</string>
+    <string name="recomps_data_wrong_version">Installed on %1$s, but %2$s is a different version</string>
     <string name="recomps_data_owned">You own it on %1$s. Install it first</string>
     <string name="recomps_data_bring">Needs your own %1$s</string>
     <string name="recomps_data_folder">Game folder: %1$s</string>

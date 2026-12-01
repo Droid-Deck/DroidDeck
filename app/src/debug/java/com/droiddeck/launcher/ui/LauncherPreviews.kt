@@ -102,8 +102,8 @@ private fun RecompsTab(): Unit {
         )
         val states: Map<String, RecompData.State> = mapOf(
             "zelda64recomp" to RecompData.State.BringYourOwn(list[0].data),
-            "ironwail" to RecompData.State.Found(Store.STEAM, java.io.File("/q"), "/root/.local/share/Steam/steamapps/common/Quake"),
-            "fallout2-ce" to RecompData.State.Owned(Store.GOG, null),
+            "ironwail" to RecompData.State.Found(Store.STEAM, java.io.File("/q"), "/root/.local/share/Steam/steamapps/common/Quake", exact = true, checked = true),
+            "fallout2-ce" to RecompData.State.Owned(Store.GOG, null, exact = true),
             "shipwright" to RecompData.State.BringYourOwn(list[3].data),
         )
         val installed = mapOf("zelda64recomp" to com.droiddeck.launcher.runtime.RecompInstaller.Installed(

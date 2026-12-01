@@ -64,7 +64,7 @@ internal fun recompRows(): List<RecompRow> = RecompsState.entries.map { e ->
 
 internal fun RecompRow.matches(filter: RecompFilter): Boolean = when (filter) {
     RecompFilter.ALL -> true
-    RecompFilter.OWNED -> data is RecompData.State.Found || data is RecompData.State.Owned
+    RecompFilter.OWNED -> data is RecompData.State.Found || data is RecompData.State.Owned || data is RecompData.State.Incomplete
     RecompFilter.INSTALLED -> installed != null
     RecompFilter.NATIVE -> (installed?.platform?.let { RecompCatalog.Platform.of(it) } ?: entry.preferred()?.platform) in NATIVE
 }
@@ -82,7 +82,7 @@ private fun RecompRow.onSystem(system: String?) = system == null || entry.origin
 internal fun RecompRow.rank(): Int = when {
     installed != null -> 0
     data is RecompData.State.Found -> 1
-    data is RecompData.State.Owned -> 2
+    data is RecompData.State.Owned || data is RecompData.State.Incomplete -> 2
     else -> 3
 }
 
@@ -201,7 +201,15 @@ private fun sourceName(source: String): String? = when (source) {
 @Composable
 private fun dataLine(data: RecompData.State): Pair<String, Boolean>? = when (data) {
     RecompData.State.NotNeeded -> null
-    is RecompData.State.Found -> stringResource(R.string.recomps_data_found, storeName(data.store)) to true
+    is RecompData.State.Found -> when {
+        data.checked -> stringResource(R.string.recomps_data_found_checked, storeName(data.store)) to true
+        data.exact -> stringResource(R.string.recomps_data_found, storeName(data.store)) to true
+        else -> stringResource(R.string.recomps_data_found_by_name, storeName(data.store)) to false
+    }
+    is RecompData.State.Incomplete -> stringResource(
+        if (data.wrongVersion) R.string.recomps_data_wrong_version else R.string.recomps_data_missing_file,
+        storeName(data.store), data.file.substringAfterLast('/'),
+    ) to false
     is RecompData.State.Owned -> stringResource(R.string.recomps_data_owned, storeName(data.store)) to false
     is RecompData.State.BringYourOwn -> stringResource(R.string.recomps_data_bring, data.data.label.replace(Regex("^(your own |your )", RegexOption.IGNORE_CASE), "")) to false
 }

@@ -48,14 +48,20 @@ object RecompCatalog {
 
     enum class DataKind { ROM, DUMP, NONE }
 
-    // [file] is the name a plan expects inside the game's folder, which finds the folder in a store install.
-    class Data(val kind: DataKind, val label: String, val sha1: List<String> = emptyList(), val note: String = "", val file: String? = null)
+    class Hash(val algo: String, val value: String)
+
+    // [file] is a file the port needs inside the game's folder (a relative path), which finds that folder in a
+    // store install; [hashes] and [size], when a catalog gives them, tell the right version of it from another.
+    class Data(
+        val kind: DataKind, val label: String, val sha1: List<String> = emptyList(), val note: String = "", val file: String? = null,
+        val hashes: List<Hash> = emptyList(), val size: Long = 0,
+    )
 
     class Entry(
         val id: String, val name: String, val game: String, val origin: String, val type: String,
         val repo: String, val license: String, val homepage: String, val art: String?,
         val builds: List<Build>, val data: Data,
-        val sources: List<String>, val popularity: Long = 0, val setup: String? = null,
+        val sources: List<String>, val popularity: Long = 0, val setup: String? = null, val igdb: String? = null,
     ) {
         fun build(platform: Platform) = builds.firstOrNull { it.platform == platform }
 
@@ -75,11 +81,11 @@ object RecompCatalog {
         fun <T> read(feed: Feed, parse: (File) -> List<T>): List<T> =
             files[feed]?.let { f -> runCatching { parse(f) }.onFailure { Log.w(TAG, "${feed.id}: $it") }.getOrNull() }.orEmpty()
         val plans = files[DECOMP_BUDDY_PLANS]?.let { f -> runCatching { DecompBuddyPlans.read(f) }.onFailure { Log.w(TAG, "plans: $it") }.getOrNull() }.orEmpty()
-        val list = merge(
+        val list = shareIgdb(merge(
             read(DECOMP_BUDDY) { fromDecompBuddy(JSONObject(it.readText()), plans) },
             read(RECOMP_LAUNCHER) { fromRecompLauncher(JSONObject(it.readText())) },
             read(RECOMPA) { fromRecompa(JSONObject(it.readText())) },
-        )
+        ))
         if (list.isNotEmpty()) cached = list
         return list
     }
@@ -130,6 +136,20 @@ object RecompCatalog {
     private fun origin(code: String) = code.lowercase().let { ORIGINS[it] ?: if (it == "other") "" else it.uppercase() }
 
     private fun safeName(s: String?) = s?.takeIf { it.isNotEmpty() && '/' !in it && it != "." && it != ".." }
+
+    // A file path inside the game's folder: relative, forward slashes, no parent steps.
+    internal fun safePath(s: String?): String? = s?.replace('\\', '/')?.trim('/')
+        ?.takeIf { p -> p.isNotEmpty() && p.split('/').none { it.isEmpty() || it == "." || it == ".." } && ':' !in p }
+
+    private val HASH_ALGOS = mapOf("sha1" to 40, "sha256" to 64, "md5" to 32, "crc32" to 8)
+
+    internal fun hash(algo: String?, value: String?): Hash? {
+        val a = algo?.lowercase() ?: return null
+        val v = value?.lowercase()?.takeIf { HASH_ALGOS[a] == it.length && it.all { c -> c in "0123456789abcdef" } } ?: return null
+        return Hash(a, v)
+    }
+
+    private val IGDB_URL = Regex("^https?://(?:www\\.)?igdb\\.com/games/([a-z0-9-]+)/?$")
 
     private fun sha256(s: String?) = s?.lowercase()?.takeIf { SHA256.matches(it) }
 
@@ -183,7 +203,8 @@ object RecompCatalog {
         val data = when {
             needs == null -> Data(DataKind.NONE, "")
             else -> Data(if (origin in PC_ORIGINS) DataKind.DUMP else DataKind.ROM, needs.label, note = g.str("description").orEmpty(),
-                file = needs.filename?.takeIf { needs.how == "folder" || needs.how == "command_line" }?.let { safeName(it) })
+                file = needs.filename?.takeIf { needs.how == "folder" || needs.how == "command_line" }?.let { safePath(it) },
+                hashes = needs.hashes.mapNotNull { (a, v) -> hash(a, v) }, size = needs.size)
         }
         val id = g.str("slug") ?: return null
         return Entry(
@@ -224,6 +245,11 @@ object RecompCatalog {
         }
         if (builds.isEmpty()) return null
         val what = boot.optJSONObject("files")?.str("what") ?: a.str("needs")
+        val inputs = a.optJSONObject("launcher")?.optJSONArray("inputs")
+        val game = (0 until (inputs?.length() ?: 0)).mapNotNull { inputs!!.optJSONObject(it) }
+            .firstOrNull { (it.str("role") ?: "game") == "game" || it.str("id") == "game" }
+        val check = game?.optJSONObject("check")?.str("file")?.let { safePath(it) }
+        val igdb = a.optJSONObject("about")?.str("url")?.let { IGDB_URL.find(it)?.groupValues?.get(1) }
         val steps = a.optJSONArray("setup_steps")
         val id = a.str("id") ?: return null
         val setup = if (!a.optBoolean("setup_required")) null
@@ -232,8 +258,8 @@ object RecompCatalog {
             id, a.str("name") ?: id, a.str("game") ?: a.str("name") ?: id, origin(a.str("origin").orEmpty()),
             if ("recomp" in (id + repo).lowercase()) "recomp" else "port", repo, a.str("license").orEmpty(),
             "https://github.com/$repo", a.str("icon") ?: a.str("cover"), builds,
-            if (what != null) Data(DataKind.DUMP, what, note = a.str("blurb").orEmpty()) else Data(DataKind.NONE, ""),
-            listOf(RECOMP_LAUNCHER.id), a.optLong("downloads"), setup,
+            if (what != null) Data(DataKind.DUMP, what, note = a.str("blurb").orEmpty(), file = check) else Data(DataKind.NONE, ""),
+            listOf(RECOMP_LAUNCHER.id), a.optLong("downloads"), setup, igdb,
         )
     }
 
@@ -280,6 +306,20 @@ object RecompCatalog {
         )
     }
 
+    // An IGDB slug names the game, not the port, so other ports of a PC game take it from the one that has it,
+    // when the game's title leads to a single slug.
+    internal fun shareIgdb(list: List<Entry>): List<Entry> {
+        val slugs = list.filter { it.pc && it.igdb != null }.groupBy { RecompData.norm(it.game) }
+            .mapValues { (_, v) -> v.mapNotNull { it.igdb }.distinct().singleOrNull() }
+        return list.map { e ->
+            if (!e.pc || e.igdb != null) e
+            else slugs[RecompData.norm(e.game)]?.let { slug ->
+                Entry(e.id, e.name, e.game, e.origin, e.type, e.repo, e.license, e.homepage, e.art, e.builds, e.data, e.sources,
+                    e.popularity, e.setup, slug)
+            } ?: e
+        }
+    }
+
     // An earlier catalog wins every field it sets; a later one with the same repo (or id) adds builds it lacks.
     internal fun merge(vararg catalogs: List<Entry>): List<Entry> {
         val out = LinkedHashMap<String, Entry>()
@@ -294,15 +334,15 @@ object RecompCatalog {
             val builds = base.builds.map { b ->
                 e.build(b.platform)?.takeIf { b.platform == Platform.ANDROID && b.signer == null && it.signer != null && it.pkg == b.pkg } ?: b
             } + e.builds.filter { b -> base.builds.none { it.platform == b.platform } }
-            val data = when {
-                base.data.kind == DataKind.NONE -> e.data
-                base.data.sha1.isEmpty() && e.data.sha1.isNotEmpty() -> Data(base.data.kind, base.data.label, e.data.sha1, base.data.note, base.data.file)
-                else -> base.data
-            }
+            val b = base.data
+            val data = if (b.kind == DataKind.NONE) e.data else Data(
+                b.kind, b.label, b.sha1.ifEmpty { e.data.sha1 }, b.note,
+                b.file ?: e.data.file, if (b.file != null) b.hashes else e.data.hashes, if (b.file != null) b.size else e.data.size,
+            )
             out[base.id] = Entry(
                 base.id, base.name, base.game, base.origin.ifEmpty { e.origin }, base.type, base.repo, base.license.ifEmpty { e.license },
                 base.homepage, base.art ?: e.art, builds, data,
-                (base.sources + e.sources).distinct(), maxOf(base.popularity, e.popularity), base.setup ?: e.setup,
+                (base.sources + e.sources).distinct(), maxOf(base.popularity, e.popularity), base.setup ?: e.setup, base.igdb ?: e.igdb,
             )
         }
         return out.values.toList()

@@ -26,7 +26,7 @@ class RecompsTest {
          "needs":"Your own copy of The Legend of Zelda: Majora's Mask","boot":{"kind":"portable","start":"Zelda64Recompiled.exe"}},
         {"id":"ironwail","name":"Ironwail","game":"Quake","origin":"pc","repo":"andrei-drexler/ironwail","tag":"v0.8.2","downloads":10,
          "assets":{"linux":"ironwail-*-linux-x64.tar.gz","windows":"ironwail-*-win32.zip"},"boot":{"start_linux":"ironwail"},
-         "needs":"Your Quake id1 folder"},
+         "needs":"Your Quake id1 folder","about":{"igdb":333,"url":"https://www.igdb.com/games/quake"}},
         {"id":"otherm","name":"Other M","origin":"wii","repo":"o/otherm","tag":"1.0","assets":{"windows":"OtherM.zip","linux":"OtherM-Flatpak.zip"},
          "setup_required":true,"setup_steps":["Run setup.bat once.","Then play."]},
         {"id":"gone","name":"Gone","repo":"o/gone","archived":true,"assets":{"windows":"g.zip"}},
@@ -110,13 +110,13 @@ class RecompsTest {
     }
 
     @Test fun pcPortsMatchOwnedGamesByTitleAndConsoleRecompsNever() {
-        val steam = RecompData.Install(Store.STEAM, "Quake", temporary.newFolder("Quake"), "/root/.local/share/Steam/steamapps/common/Quake")
+        val steam = RecompData.Install(Store.STEAM, "2310", "Quake", temporary.newFolder("Quake"), "/root/.local/share/Steam/steamapps/common/Quake")
         val found = RecompData.resolve(entry("ironwail"), RecompData.Inputs(listOf(steam), emptyList()))
         assertEquals("/root/.local/share/Steam/steamapps/common/Quake", (found as RecompData.State.Found).guest)
         val item = CatalogItem(Store.GOG, "1", "Quake", null)
-        assertTrue(RecompData.resolve(entry("ironwail"), RecompData.Inputs(emptyList(), listOf(RecompData.Owner(Store.GOG, "Quake™ GOTY Edition", item)))) is RecompData.State.Owned)
-        assertTrue(RecompData.resolve(entry("ironwail"), RecompData.Inputs(emptyList(), listOf(RecompData.Owner(Store.GOG, "Quake II", item)))) is RecompData.State.BringYourOwn)
-        val majora = RecompData.Install(Store.STEAM, "The Legend of Zelda: Majora's Mask", temporary.root, "/x")
+        assertTrue(RecompData.resolve(entry("ironwail"), RecompData.Inputs(emptyList(), listOf(RecompData.Owner(Store.GOG, "1", "Quake™ GOTY Edition", item)))) is RecompData.State.Owned)
+        assertTrue(RecompData.resolve(entry("ironwail"), RecompData.Inputs(emptyList(), listOf(RecompData.Owner(Store.GOG, "2", "Quake II", item)))) is RecompData.State.BringYourOwn)
+        val majora = RecompData.Install(Store.STEAM, "1", "The Legend of Zelda: Majora's Mask", temporary.root, "/x")
         assertTrue(RecompData.resolve(entry("zelda64recomp"), RecompData.Inputs(listOf(majora), emptyList())) is RecompData.State.BringYourOwn)
     }
 
@@ -143,7 +143,8 @@ class RecompsTest {
         "github:diasurgical/devilutionx":{"tag":"1.5.5","generatedAt":"g","targets":{
           "linux":{"redirect_repo":null,"games":[{"game_title":"Diablo","console":"PC","build":{"method":"release","release_asset":"devilutionx-linux-x86_64.tar.xz",
              "release_tag":"1.5.5","executable":"devilutionx","scanned":{"sha256":"${"1".repeat(64)}","size":1}},
-             "game_files":[{"label":"DIABDAT.MPQ from Diablo","expected_filename":"DIABDAT.MPQ","how_provided":"folder","kind":"game","accepted_formats":[".mpq"]}],
+             "game_files":[{"label":"DIABDAT.MPQ from Diablo","expected_filename":"DIABDAT.MPQ","how_provided":"folder","kind":"game","accepted_formats":[".mpq"],
+               "expected_hashes":[{"algo":"MD5","value":"5D41402ABC4B2A76B9719D911017C592"},{"algo":"sha1","value":"not-a-hash"}],"expected_size":5}],
              "first_run":["a"],"notes":[],"mods":{"supported":false}}]},
           "windows":{"games":[{"game_title":"Diablo","build":{"method":"release","release_asset":"devilutionx-windows-x86_64.zip","release_tag":"1.5.5",
              "executable":"bin\\devilutionx.exe","scanned":{"sha256":"${"2".repeat(64)}"}},"game_files":[]}]},
@@ -191,12 +192,99 @@ class RecompsTest {
         val d = RecompCatalog.fromDecompBuddy(decompBuddyFeed, plans).single()
         val gog = temporary.newFolder("Diablo GOG")
         File(gog, "hellfire").mkdirs()
-        File(gog, "hellfire/diabdat.mpq").writeText("x")
-        val install = RecompData.Install(Store.GOG, "Diablo + Hellfire".substringBefore(" +"), gog, "/root/Games/Stores/GOG/Diablo")
+        File(gog, "hellfire/diabdat.mpq").writeText("hello")
+        val install = RecompData.Install(Store.GOG, "1412601690", "Diablo + Hellfire".substringBefore(" +"), gog, "/root/Games/Stores/GOG/Diablo")
         val found = RecompData.resolve(d, RecompData.Inputs(listOf(install), emptyList()))
-        assertEquals("/root/Games/Stores/GOG/Diablo/hellfire", (found as RecompData.State.Found).guest)
+        found as RecompData.State.Found
+        assertEquals("/root/Games/Stores/GOG/Diablo/hellfire", found.guest)
+        assertTrue(found.checked)
+        File(gog, "hellfire/diabdat.mpq").writeText("jello")
+        val other = RecompData.resolve(d, RecompData.Inputs(listOf(install), emptyList()))
+        assertTrue((other as RecompData.State.Incomplete).wrongVersion)
         File(gog, "hellfire/diabdat.mpq").delete()
-        assertTrue(RecompData.resolve(d, RecompData.Inputs(listOf(install), emptyList())) is RecompData.State.BringYourOwn)
+        val missing = RecompData.resolve(d, RecompData.Inputs(listOf(install), emptyList())) as RecompData.State.Incomplete
+        assertEquals("DIABDAT.MPQ", missing.file)
+        assertTrue(!missing.wrongVersion)
+    }
+
+    @Test fun catalogsGiveTheIgdbSlugTheNeededFileAndItsHashes() {
+        assertEquals("quake", entry("ironwail").igdb)
+        val plans = DecompBuddyPlans.read(java.io.StringReader(decompBuddyPlans))
+        val d = RecompCatalog.fromDecompBuddy(decompBuddyFeed, plans).single().data
+        assertEquals(listOf("md5" to "5d41402abc4b2a76b9719d911017c592"), d.hashes.map { it.algo to it.value })
+        assertEquals(5L, d.size)
+        val rl = RecompCatalog.fromRecompLauncher(JSONObject("""{"apps":[{"id":"f117","name":"F-117A","origin":"pc","repo":"o/f117","tag":"1",
+            "assets":{"windows":"f.zip"},"needs":"Your F-117A","launcher":{"inputs":[{"id":"game","label":"Your F-117A folder","check":{"file":"Data\\VGAME.EXE"}}]}}]}""")).single()
+        assertEquals("Data/VGAME.EXE", rl.data.file)
+        assertNull(RecompCatalog.safePath("../etc/passwd"))
+        assertNull(RecompCatalog.hash("sha1", "abc"))
+    }
+
+    @Test fun wikidataAndGogAnswersParseToStoreIds() {
+        val ids = RecompStoreIds.parseSparql("""{"results":{"bindings":[
+            {"igdb":{"value":"the-elder-scrolls-iii-morrowind"},"steam":{"value":"22320"},"gog":{"value":"game/the_elder_scrolls_iii_morrowind_goty_edition"},"epic":{"value":"morrowind-aa49c4"}},
+            {"igdb":{"value":"the-elder-scrolls-iii-morrowind"},"steam":{"value":"22330"}},
+            {"igdb":{"value":"diablo"},"gog":{"value":"game/diablo"}}]}}""")
+        val m = ids.getValue("the-elder-scrolls-iii-morrowind")
+        assertEquals(setOf("22320", "22330"), m.steam)
+        assertEquals(setOf("the_elder_scrolls_iii_morrowind_goty_edition"), m.gog)
+        assertEquals(setOf("morrowind-aa49c4"), m.epic)
+        assertTrue(ids.getValue("diablo").steam.isEmpty())
+        assertTrue("\"quake\"" in RecompStoreIds.sparql(listOf("quake", "bad\" } evil")))
+        assertTrue("evil" !in RecompStoreIds.sparql(listOf("quake", "bad\" } evil")))
+        assertEquals(mapOf("1440163901" to "the_elder_scrolls_iii_morrowind_goty_edition", "1412601690" to "diablo"),
+            RecompStoreIds.parseGogProducts("""[{"id":1440163901,"slug":"the_elder_scrolls_iii_morrowind_goty_edition"},{"id":1412601690,"slug":"diablo"}]"""))
+    }
+
+    @Test fun aKnownStoreIdIsMatchedExactlyAndATitleAloneIsNotEnoughThere() {
+        val quake = entry("ironwail")
+        val ids = mapOf("quake" to RecompStoreIds.Ids(setOf("2310"), setOf("quake_the_offering"), emptySet()))
+        fun state(vararg installs: RecompData.Install, owned: List<RecompData.Owner> = emptyList(), slugs: Map<String, String> = emptyMap()) =
+            RecompData.resolve(quake, RecompData.Inputs(installs.toList(), owned, ids, slugs))
+        val dir = temporary.newFolder("q")
+        val right = state(RecompData.Install(Store.STEAM, "2310", "Quake (Original)", dir, "/s/Quake"))
+        assertTrue((right as RecompData.State.Found).exact)
+        assertTrue(state(RecompData.Install(Store.STEAM, "9999", "Quake", dir, "/s/QuakeRemake")) is RecompData.State.BringYourOwn)
+        val gog = state(RecompData.Install(Store.GOG, "1", "Quake The Offering", dir, "/g/Quake"), slugs = mapOf("1" to "quake_the_offering"))
+        assertTrue((gog as RecompData.State.Found).exact)
+        val owned = state(owned = listOf(RecompData.Owner(Store.STEAM, "2310", "Something Else", null)))
+        assertTrue((owned as RecompData.State.Owned).exact)
+        val epicByName = state(RecompData.Install(Store.EPIC, "Quake", "Quake", dir, "/e/Quake"))
+        assertTrue(!(epicByName as RecompData.State.Found).exact)
+    }
+
+    @Test fun aNeededFileCanSitInASubfolderPath() {
+        val e = RecompCatalog.Entry("openmw", "OpenMW", "The Elder Scrolls III: Morrowind", "PC", "port", "o/openmw", "", "", null,
+            listOf(RecompCatalog.Build(RecompCatalog.Platform.LINUX_X64, Regex("x"))),
+            RecompCatalog.Data(RecompCatalog.DataKind.DUMP, "Morrowind", file = "Data Files/Morrowind.esm"), listOf("recomp-launcher"))
+        val root = temporary.newFolder("Morrowind")
+        File(root, "data files").mkdirs()
+        File(root, "data files/MORROWIND.ESM").writeText("x")
+        val install = RecompData.Install(Store.STEAM, "22320", "The Elder Scrolls III: Morrowind GOTY Edition", root, "/s/Morrowind")
+        val found = RecompData.resolve(e, RecompData.Inputs(listOf(install), emptyList())) as RecompData.State.Found
+        assertEquals("/s/Morrowind", found.guest)
+        assertTrue(found.checked && !found.exact)
+    }
+
+    @Test fun otherPortsOfAPcGameShareItsIgdbSlugOnlyWhenTheTitleIsUnambiguous() {
+        fun e(id: String, game: String, igdb: String?, origin: String = "PC") = RecompCatalog.Entry(id, id, game, origin, "port", "o/$id", "", "", null,
+            listOf(RecompCatalog.Build(RecompCatalog.Platform.LINUX_X64, Regex("x"))), RecompCatalog.Data(RecompCatalog.DataKind.NONE, ""), listOf("x"), igdb = igdb)
+        val out = RecompCatalog.shareIgdb(listOf(
+            e("ironwail", "Quake", "quake"), e("vkquake", "QUAKE", null),
+            e("doom-a", "Doom", "doom"), e("doom-b", "Doom", "doom--2"), e("doom-c", "Doom", null),
+            e("n64", "Quake", null, origin = "N64"),
+        )).associateBy { it.id }
+        assertEquals("quake", out.getValue("vkquake").igdb)
+        assertNull(out.getValue("doom-c").igdb)
+        assertNull(out.getValue("n64").igdb)
+    }
+
+    @Test fun fileHashesUseTheCatalogsAlgorithms() {
+        val f = temporary.newFile("h").apply { writeText("hello") }
+        assertEquals("5d41402abc4b2a76b9719d911017c592", RecompData.hashOf(f, "md5"))
+        assertEquals("aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d", RecompData.hashOf(f, "sha1"))
+        assertEquals("3610a686", RecompData.hashOf(f, "crc32"))
+        assertNull(RecompData.hashOf(f, "whirlpool"))
     }
 
     @Test fun theArm64TwinOfAnX64FileKeepsItsName() {

@@ -53,8 +53,9 @@ object RecompsState {
             // Catalogs can rename an entry; an install also belongs to the entry with its repo.
             val byRepo = found.values.filter { it.repo != null }.associateBy { it.repo!!.lowercase() }
             val have = list.mapNotNull { e -> (found[e.id] ?: byRepo[e.repo.lowercase()])?.let { e.id to it } }.toMap()
-            val inputs = runCatching { RecompData.inputs(app, steamOwned) }.getOrNull()
+            val inputs = runCatching { RecompData.inputs(app, steamOwned, list) }.getOrNull()
             val states = list.associate { e -> e.id to (inputs?.let { RecompData.resolve(e, it) } ?: RecompData.State.BringYourOwn(e.data)) }
+            inputs?.done?.invoke()
             main.post {
                 if (n != seq) return@post
                 entries = list; installed = have; data = states; loading = false
