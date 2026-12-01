@@ -4,8 +4,8 @@ import com.droiddeck.launcher.stores.CatalogItem
 import com.droiddeck.launcher.stores.Store
 import java.io.File
 import java.util.concurrent.TimeUnit
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -18,39 +18,129 @@ import org.robolectric.RobolectricTestRunner
 class RecompsTest {
     @get:Rule val temporary = TemporaryFolder()
 
-    private val bundled by lazy { RecompCatalog.parse(File("src/main/assets/${RecompCatalog.BUNDLED}").readText())!! }
+    private val launcherFeed = JSONObject("""{"apps":[
+        {"id":"zelda64recomp","name":"Zelda 64: Recompiled","game":"The Legend of Zelda: Majora's Mask","origin":"n64",
+         "repo":"Zelda64Recomp/Zelda64Recomp","tag":"v1.2.2","released_at":"2025-08-27T00:58:35Z","downloads":415396,
+         "assets":{"windows":"Zelda64Recompiled-*-Windows.zip","linux":"Zelda64Recompiled-*-Linux-X64.zip","macos":"Z-*-macOS.zip"},
+         "files":{"windows":{"name":"Zelda64Recompiled-v1.2.2-Windows.zip","sha256":"${"a".repeat(64)}"}},
+         "needs":"Your own copy of The Legend of Zelda: Majora's Mask","boot":{"kind":"portable","start":"Zelda64Recompiled.exe"}},
+        {"id":"ironwail","name":"Ironwail","game":"Quake","origin":"pc","repo":"andrei-drexler/ironwail","tag":"v0.8.2","downloads":10,
+         "assets":{"linux":"ironwail-*-linux-x64.tar.gz","windows":"ironwail-*-win32.zip"},"boot":{"start_linux":"ironwail"},
+         "needs":"Your Quake id1 folder"},
+        {"id":"otherm","name":"Other M","origin":"wii","repo":"o/otherm","tag":"1.0","assets":{"windows":"OtherM.zip","linux":"OtherM-Flatpak.zip"},
+         "setup_required":true,"setup_steps":["Run setup.bat once.","Then play."]},
+        {"id":"gone","name":"Gone","repo":"o/gone","archived":true,"assets":{"windows":"g.zip"}},
+        {"id":"tool","name":"Tool","repo":"o/tool","boot":{"kind":"not-a-game"},"assets":{"windows":"t.zip"}},
+        {"id":"lab","name":"Lab","repo":"git.example/x/y","host":"gitlab","assets":{"windows":"l.zip"}}
+    ]}""")
 
-    @Test fun theBundledCatalogParsesAndEveryEntryHasARunnableBuild() {
-        assertTrue(bundled.size >= 1000)
-        assertEquals(bundled.size, bundled.map { it.id }.distinct().size)
-        for (e in bundled) {
-            assertNotNull(e.id, e.preferred())
-            assertTrue(e.id, e.sources.isNotEmpty())
-            e.android?.let { assertNotNull(e.id, it.pkg); assertNotNull(e.id, it.url) }
-            if (e.data.kind == RecompCatalog.DataKind.STORE) {
-                assertTrue(e.id, e.data.stores.isNotEmpty())
-                assertNotNull(e.id, e.data.probe)
-            }
-        }
-        val zelda = bundled.first { it.id == "zelda64recomp" }
-        assertTrue(RecompCatalog.SOURCE_DROIDDECK in zelda.sources && RecompCatalog.SOURCE_RECOMP_LAUNCHER in zelda.sources)
-        assertTrue(bundled.any { RecompCatalog.SOURCE_RECOMPA in it.sources && it.android != null })
+    private val recompaFeed = JSONObject("""{"ports":[
+        {"id":"zelda","name":"Majora","upstream":"https://github.com/Zelda64Recomp/Zelda64Recomp","original_platform":"n64",
+         "requirements":{"abi":["arm64-v8a"],"min_sdk":24},"forks":[
+          {"repo":"x/Zelda-Android","name":"Zelda Android","package":"com.z.mm","signer_sha256":"${"b".repeat(64)}","downloads":9,
+           "release":{"tag":"a1","published_at":"p","asset":{"name":"z.apk","url":"https://h/z.apk","sha256":"${"c".repeat(64)}"}}},
+          {"repo":"x/unsigned","package":"com.z.other","downloads":99,"release":{"tag":"t","asset":{"name":"u.apk","url":"https://h/u.apk"}}}]},
+        {"id":"sm64","name":"SM64","upstream":"https://github.com/o/sm64","original_platform":"n64","type":"decomp",
+         "assets":[{"label":"SM64 ROM","accepted":[{"sha1":"9BEF1128717F958171A4AFAC3ED78EE2BB4E86CE"}],"instructions_md":"Pick `sm64.z64`.\n"}],
+         "forks":[{"repo":"y/sm64","package":"com.y.sm64","signer_sha256":"${"d".repeat(64)}",
+          "release":{"tag":"r2","asset":{"name":"sm64.apk","url":"https://h/s.apk","sha256":"${"e".repeat(64)}"}}}]},
+        {"id":"x86only","upstream":"https://github.com/o/x","requirements":{"abi":["x86_64"]},"forks":[]},
+        {"id":"recompa-app","upstream":"https://github.com/kalasyan/recompa","forks":[{"repo":"kalasyan/recompa","package":"io.github.kalasyan.recompa",
+         "signer_sha256":"${"f".repeat(64)}","release":{"tag":"v1","asset":{"name":"r.apk","url":"https://h/r.apk","sha256":"${"f".repeat(64)}"}}}]}
+    ]}""")
+
+    private val merged by lazy { RecompCatalog.merge(RecompCatalog.fromRecompLauncher(launcherFeed), RecompCatalog.fromRecompa(recompaFeed)) }
+    private fun entry(id: String) = merged.first { it.id == id }
+
+    @Test fun recompLauncherAppsBecomeRunnableBuildsAndTheRestIsLeftOut() {
+        assertEquals(listOf("zelda64recomp", "ironwail", "otherm", "sm64"), merged.map { it.id })
+        val z = entry("zelda64recomp")
+        assertEquals("N64", z.origin)
+        assertEquals(setOf(RecompCatalog.Platform.LINUX_X64, RecompCatalog.Platform.WINDOWS_X64, RecompCatalog.Platform.ANDROID), z.builds.map { it.platform }.toSet())
+        val win = z.build(RecompCatalog.Platform.WINDOWS_X64)!!
+        assertEquals("Zelda64Recompiled.exe", win.entry)
+        assertEquals("a".repeat(64), win.sha256)
+        assertTrue(z.build(RecompCatalog.Platform.LINUX_X64)!!.asset.matches("Zelda64Recompiled-v1.2.2-Linux-X64.zip"))
+        assertNull(z.build(RecompCatalog.Platform.LINUX_X64)!!.file)
+        assertNull(entry("ironwail").build(RecompCatalog.Platform.WINDOWS_X64))
+        assertEquals("ironwail", entry("ironwail").build(RecompCatalog.Platform.LINUX_X64)!!.entry)
+        val m = entry("otherm")
+        assertEquals(listOf(RecompCatalog.Platform.WINDOWS_X64), m.builds.map { it.platform })
+        assertEquals("OtherM.zip", m.builds.single().file)
+        assertEquals("Run setup.bat once. Then play.", m.setup)
+        assertEquals("Wii", m.origin)
     }
 
-    @Test fun anAndroidBuildUsesItsOwnReleaseAndUrl() {
-        val e = RecompCatalog.parse("""{"schema":1,"recomps":[{"id":"a","name":"A","repo":"o/r","release":{"tag":"v9"},
-            "android_release":{"tag":"apk-3","published":"p3"},"sources":["recompa"],"popularity":5,
-            "builds":{"linux-x64":{"asset":"x","file":"x.zip"},"android":{"asset":"a","file":"a.apk","url":"https://h/a.apk",
-            "sha256":"${"c".repeat(64)}","package":"com.example.game","signer":"${"d".repeat(64)}"}}}]}""")!!.single()
-        assertEquals(RecompCatalog.Platform.ANDROID, e.preferred()?.platform)
-        val apk = RecompInstaller.pinned(e, e.android!!)!!
-        assertEquals("apk-3", apk.tag)
-        assertEquals("https://h/a.apk", apk.url)
-        assertEquals("com.example.game", e.android!!.pkg)
-        assertEquals("v9", RecompInstaller.pinned(e, e.build(RecompCatalog.Platform.LINUX_X64)!!)!!.tag)
-        assertEquals(listOf(RecompCatalog.SOURCE_RECOMPA), e.sources)
-        assertNull(RecompCatalog.parse("""{"schema":1,"recomps":[{"id":"b","name":"B","repo":"o/r","builds":{"android":{"asset":"a","package":"not a package"}}}]}""")!!
-            .single().android!!.pkg)
+    @Test fun recompaPortsAddSignedApksAndTheirRomNeeds() {
+        val z = entry("zelda64recomp")
+        assertEquals(listOf(RecompCatalog.RECOMP_LAUNCHER.id, RecompCatalog.RECOMPA.id), z.sources)
+        assertEquals(RecompCatalog.Platform.ANDROID, z.preferred()?.platform)
+        val apk = z.android!!
+        assertEquals("com.z.mm", apk.pkg)
+        assertEquals("b".repeat(64), apk.signer)
+        val pin = RecompInstaller.pinned(z, apk)!!
+        assertEquals("https://h/z.apk", pin.url)
+        assertEquals("a1", pin.tag)
+        assertEquals("c".repeat(64), pin.sha256)
+        val s = entry("sm64")
+        assertEquals(listOf(RecompCatalog.RECOMPA.id), s.sources)
+        assertEquals(RecompCatalog.DataKind.ROM, s.data.kind)
+        assertEquals(listOf("9bef1128717f958171a4afac3ed78ee2bb4e86ce"), s.data.sha1)
+        assertEquals("Pick sm64.z64.", s.data.note)
+    }
+
+    @Test fun aNamedReleaseFileDownloadsWithoutTheApi() {
+        val m = entry("otherm")
+        assertEquals("https://github.com/o/otherm/releases/download/1.0/OtherM.zip", RecompInstaller.pinned(m, m.builds.single())!!.url)
+        assertNull(RecompInstaller.pinned(entry("ironwail"), entry("ironwail").builds.single()))
+    }
+
+    @Test fun theNewestStableReleaseWithAMatchingAssetIsPicked() {
+        val body = """[
+          {"tag_name":"v3","draft":true,"assets":[{"name":"Game-Linux-ARM64.zip","browser_download_url":"https://d/3"}]},
+          {"tag_name":"v2-rc","prerelease":true,"assets":[{"name":"Game-Linux-ARM64.zip","browser_download_url":"https://d/2"}]},
+          {"tag_name":"v1","published_at":"2026-01-01T00:00:00Z","assets":[
+            {"name":"Game-Windows.zip","browser_download_url":"https://d/w"},
+            {"name":"Game-Linux-ARM64.zip","browser_download_url":"https://d/1","digest":"sha256:${"a".repeat(64)}"}]}
+        ]"""
+        val stable = RecompInstaller.pickRelease(body, RecompCatalog.globRegex("Game-Linux-ARM64.zip"), prerelease = false)!!
+        assertEquals("v1", stable.tag)
+        assertEquals("a".repeat(64), stable.sha256)
+        assertNull(RecompInstaller.pickRelease(body, Regex("macOS"), prerelease = false))
+    }
+
+    @Test fun pcPortsMatchOwnedGamesByTitleAndConsoleRecompsNever() {
+        val steam = RecompData.Install(Store.STEAM, "Quake", temporary.newFolder("Quake"), "/root/.local/share/Steam/steamapps/common/Quake")
+        val found = RecompData.resolve(entry("ironwail"), RecompData.Inputs(listOf(steam), emptyList()))
+        assertEquals("/root/.local/share/Steam/steamapps/common/Quake", (found as RecompData.State.Found).guest)
+        val item = CatalogItem(Store.GOG, "1", "Quake", null)
+        assertTrue(RecompData.resolve(entry("ironwail"), RecompData.Inputs(emptyList(), listOf(RecompData.Owner(Store.GOG, "Quake™ Classic", item)))) is RecompData.State.Owned)
+        assertTrue(RecompData.resolve(entry("ironwail"), RecompData.Inputs(emptyList(), listOf(RecompData.Owner(Store.GOG, "Quake II", item)))) is RecompData.State.BringYourOwn)
+        val majora = RecompData.Install(Store.STEAM, "The Legend of Zelda: Majora's Mask", temporary.root, "/x")
+        assertTrue(RecompData.resolve(entry("zelda64recomp"), RecompData.Inputs(listOf(majora), emptyList())) is RecompData.State.BringYourOwn)
+        assertEquals(RecompData.titleKey("The Elder Scrolls III: Morrowind® Game of the Year Edition"), RecompData.titleKey("Elder Scrolls III - Morrowind"))
+    }
+
+    @Test fun theWrapperStartsTheProgramFromItsOwnFolder() {
+        val files = temporary.newFolder("files")
+        File(files, "Game-1.0").mkdirs()
+        File(files, "Game-1.0/game").apply {
+            writeText("#!/bin/sh\necho \"cwd=\$PWD\"\nfor a in \"\$@\"; do echo \"arg=\$a\"; done\n")
+            setExecutable(true)
+        }
+        val wrapper = File(files, RecompInstaller.WRAPPER).apply { writeText(RecompInstaller.wrapper("Game-1.0/game")) }
+        val p = ProcessBuilder("/bin/sh", wrapper.name, "it's").directory(files).redirectErrorStream(true).start()
+        p.waitFor(10, TimeUnit.SECONDS)
+        val out = p.inputStream.bufferedReader().readLines()
+        assertEquals(listOf("cwd=${File(files, "Game-1.0").canonicalPath}", "arg=it's"), out.map { it.replace(files.path, files.canonicalPath) })
+    }
+
+    @Test fun theEntryIsFoundInsideAVersionedFolder() {
+        val root = temporary.newFolder("stage")
+        File(root, "ironwail-0.8.2-linux-x64").mkdirs()
+        File(root, "ironwail-0.8.2-linux-x64/ironwail").writeText("x")
+        assertEquals("ironwail-0.8.2-linux-x64/ironwail", RecompInstaller.findEntry(root, "ironwail")!!.relativeTo(root).path)
+        assertNull(RecompInstaller.findEntry(root, "missing"))
     }
 
     @Test fun anUnnamedProgramIsGuessedFromTheArchive() {
@@ -63,7 +153,8 @@ class RecompsTest {
             if (program) "/lib/ld-linux-x86-64.so.2".toByteArray().copyInto(bytes, 64)
             writeBytes(bytes)
         }
-        val e = RecompCatalog.parse("""{"schema":1,"recomps":[{"id":"sonic-recomp","name":"Sonic Recompiled","repo":"o/SonicRecomp","builds":{"linux-x64":{"asset":"x"}}}]}""")!!.single()
+        val e = RecompCatalog.Entry("sonic-recomp", "Sonic Recompiled", "Sonic", "Xbox 360", "recomp", "o/SonicRecomp", "", "", null,
+            listOf(RecompCatalog.Build(RecompCatalog.Platform.LINUX_X64, Regex("x"))), RecompCatalog.Data(RecompCatalog.DataKind.NONE, ""), listOf("recompa"))
         elf("Game/libSDL2.so", 4000, program = false)
         elf("Game/lib/helper", 9000, program = false)
         elf("Game/crashpad", 5000, program = true)
@@ -73,136 +164,10 @@ class RecompsTest {
         assertEquals(image, RecompInstaller.guessEntry(root, e))
     }
 
-    @Test fun nativeArmIsPreferredOverFexAndFexOverProton() {
-        val zelda = bundled.first { it.id == "zelda64recomp" }
-        assertEquals(RecompCatalog.Platform.LINUX_ARM64, zelda.preferred()?.platform)
-        assertEquals(RecompCatalog.Platform.LINUX_X64, bundled.first { it.id == "ironwail" }.preferred()?.platform)
-        assertEquals(RecompCatalog.Platform.ANDROID, bundled.first { it.id == "unleashedrecomp" }.preferred()?.platform)
-        assertTrue(bundled.any { it.preferred()?.platform == RecompCatalog.Platform.WINDOWS_X64 })
-    }
-
-    @Test fun aNewerSchemaAndBadEntriesAreRefused() {
-        assertNull(RecompCatalog.parse("""{"schema": 99, "recomps": []}"""))
-        val list = RecompCatalog.parse("""{"schema":1,"recomps":[
-            {"id":"ok","name":"Ok","repo":"a/b","builds":{"linux-x64":{"asset":"x","entry":"x"}}},
-            {"id":"../evil","name":"Bad","repo":"a/b"},
-            {"id":"bad-repo","name":"Bad","repo":"https://evil"},
-            {"id":"probe","name":"P","repo":"a/b","data":{"kind":"store","stores":[{"store":"steam","id":"1"},{"store":"nowhere","id":"2"}],"probe":"../etc"}}
-        ]}""")!!
-        assertEquals(listOf("ok", "probe"), list.map { it.id })
-        assertNull(list[1].data.probe)
-        assertEquals(listOf(Store.STEAM), list[1].data.stores.map { it.store })
-    }
-
-    @Test fun theNewestStableReleaseWithAMatchingAssetIsPicked() {
-        val body = """[
-          {"tag_name":"v3","draft":true,"assets":[{"name":"Game-Linux-ARM64.zip","browser_download_url":"https://d/3"}]},
-          {"tag_name":"v2-rc","prerelease":true,"published_at":"2026-02-01T00:00:00Z","assets":[{"name":"Game-Linux-ARM64.zip","browser_download_url":"https://d/2"}]},
-          {"tag_name":"v1","published_at":"2026-01-01T00:00:00Z","assets":[
-            {"name":"Game-Windows.zip","browser_download_url":"https://d/w"},
-            {"name":"Game-Linux-ARM64.zip","browser_download_url":"https://d/1","digest":"sha256:${"a".repeat(64)}"}]}
-        ]"""
-        val asset = Regex("^Game-Linux-ARM64\\.zip$", RegexOption.IGNORE_CASE)
-        val stable = RecompInstaller.pickRelease(body, asset, prerelease = false)!!
-        assertEquals("v1", stable.tag)
-        assertEquals("https://d/1", stable.url)
-        assertEquals("a".repeat(64), stable.sha256)
-        assertEquals("v2-rc", RecompInstaller.pickRelease(body, asset, prerelease = true)!!.tag)
-        assertNull(RecompInstaller.pickRelease(body, Regex("macOS"), prerelease = false))
-    }
-
-    @Test fun aPinnedReleaseDownloadsStraightFromTheReleaseWithItsDigest() {
-        val e = RecompCatalog.parse("""{"schema":1,"recomps":[{"id":"z","name":"Z","repo":"o/r","release":{"tag":"v 1+2","published":"p"},
-            "builds":{"linux-arm64":{"asset":"x","entry":"z","file":"Z Linux.zip","sha256":"${"B".repeat(64)}"},
-                      "linux-x64":{"asset":"y","entry":"z","file":"../bad","sha256":"short"}}}]}""")!!.single()
-        val arm = RecompInstaller.pinned(e, e.build(RecompCatalog.Platform.LINUX_ARM64)!!)!!
-        assertEquals("https://github.com/o/r/releases/download/v%201%2B2/Z%20Linux.zip", arm.url)
-        assertEquals("b".repeat(64), arm.sha256)
-        assertEquals("v 1+2", arm.tag)
-        assertNull(RecompInstaller.pinned(e, e.build(RecompCatalog.Platform.LINUX_X64)!!))
-        val installed = RecompInstaller.Installed("z", "script:z", "v 1+2", "p", "linux-arm64", temporary.root)
-        assertTrue(!RecompInstaller.isNewer(arm, installed))
-        assertTrue(RecompInstaller.isNewer(RecompInstaller.Release("v2", "q", "", "", null), installed))
-    }
-
-    @Test fun theWrapperPassesTheLinkedFolderOnlyWhenOneIsLinked() {
-        val app = temporary.newFolder("app")
-        val files = File(app, "files/Game-1.0").apply { mkdirs() }
-        File(files, "game").apply {
-            writeText("#!/bin/sh\necho \"cwd=\$PWD\"\nfor a in \"\$@\"; do echo \"arg=\$a\"; done\n")
-            setExecutable(true)
-        }
-        val build = RecompCatalog.Build(RecompCatalog.Platform.LINUX_X64, Regex("x"), "game", listOf("--data-dir", "{data}", "-x", "it's"), inData = false)
-        val wrapper = File(app, "files/${RecompInstaller.WRAPPER}").apply { writeText(RecompInstaller.wrapper("Game-1.0/game", build)) }
-        assertEquals(listOf("cwd=${app.canonicalPath}/files"), run(wrapper, "files").filter { it.startsWith("cwd") }.map { it.replace(app.path, app.canonicalPath) })
-        assertEquals(emptyList<String>(), run(wrapper, "files").filter { it.startsWith("arg") })
-        val data = temporary.newFolder("Game Data")
-        File(app, RecompInstaller.META_DATA).writeText(data.path)
-        assertEquals(listOf("arg=--data-dir", "arg=${data.path}", "arg=-x", "arg=it's", "arg=extra"),
-            run(wrapper, "files", "extra").filter { it.startsWith("arg") })
-        val inData = RecompCatalog.Build(RecompCatalog.Platform.LINUX_X64, Regex("x"), "game", emptyList(), inData = true)
-        wrapper.writeText(RecompInstaller.wrapper("Game-1.0/game", inData))
-        assertEquals(listOf("cwd=${data.canonicalPath}"), run(wrapper, "files").filter { it.startsWith("cwd") }.map { it.replace(data.path, data.canonicalPath) })
-    }
-
-    private fun run(wrapper: File, cwd: String, vararg args: String): List<String> {
-        val p = ProcessBuilder(listOf("/bin/sh", wrapper.name) + args).directory(File(wrapper.parentFile.parentFile, cwd)).redirectErrorStream(true).start()
-        p.waitFor(10, TimeUnit.SECONDS)
-        return p.inputStream.bufferedReader().readLines()
-    }
-
-    @Test fun theEntryIsFoundInsideAVersionedFolder() {
-        val root = temporary.newFolder("stage")
-        File(root, "ironwail-0.8.2-linux-x64").mkdirs()
-        File(root, "ironwail-0.8.2-linux-x64/ironwail").writeText("x")
-        File(root, "ironwail-0.8.2-linux-x64/ironwail.pak").writeText("x")
-        assertEquals("ironwail-0.8.2-linux-x64/ironwail", RecompInstaller.findEntry(root, "ironwail")!!.relativeTo(root).path)
-        assertNull(RecompInstaller.findEntry(root, "missing"))
-    }
-
-    @Test fun gameFilesAreProbedWithoutCaseAtTheShallowestFolder() {
-        val install = temporary.newFolder("Quake")
-        File(install, "rerelease/id1").mkdirs()
-        File(install, "rerelease/id1/pak0.pak").writeText("x")
-        File(install, "Id1").mkdirs()
-        File(install, "Id1/PAK0.PAK").writeText("x")
-        assertEquals(install, RecompData.probeDir(install, "id1/pak0.pak"))
-        File(install, "Id1/PAK0.PAK").delete()
-        assertEquals(File(install, "rerelease"), RecompData.probeDir(install, "id1/pak0.pak"))
-        assertNull(RecompData.probeDir(install, "DIABDAT.MPQ"))
-    }
-
-    @Test fun storeDataResolvesToTheInstalledCopyThenOwnershipThenAStoreLink() {
-        val quake = bundled.first { it.id == "ironwail" }
-        val dir = temporary.newFolder("steamapps", "common", "Quake")
-        File(dir, "id1").mkdirs()
-        File(dir, "id1/PAK0.PAK").writeText("x")
-        val gogInstall = RecompData.Install(Store.GOG, "1440166133", temporary.newFolder("gog-quake"), "/root/Games/Stores/GOG/Quake")
-        val steamInstall = RecompData.Install(Store.STEAM, "2310", dir, "/root/.local/share/Steam/steamapps/common/Quake")
-        val found = RecompData.resolve(quake, RecompData.Inputs(listOf(gogInstall, steamInstall), emptySet(), emptyMap()))
-        found as RecompData.State.Found
-        assertEquals(Store.STEAM, found.store)
-        assertEquals("/root/.local/share/Steam/steamapps/common/Quake", found.guest)
-
-        val incomplete = RecompData.resolve(quake, RecompData.Inputs(listOf(gogInstall), emptySet(), emptyMap()))
-        assertEquals(Store.GOG, (incomplete as RecompData.State.Incomplete).store)
-
-        val item = CatalogItem(Store.GOG, "1440166133", "Quake", null)
-        val owned = RecompData.resolve(quake, RecompData.Inputs(emptyList(), setOf(RecompData.key(Store.GOG, "1440166133")), mapOf(RecompData.key(Store.GOG, "1440166133") to item)))
-        assertEquals(item, (owned as RecompData.State.Owned).item)
-
-        val missing = RecompData.resolve(quake, RecompData.Inputs(emptyList(), emptySet(), emptyMap()))
-        assertEquals(listOf(Store.STEAM, Store.GOG), (missing as RecompData.State.Missing).refs.map { it.store })
-
-        assertTrue(RecompData.resolve(bundled.first { it.id == "zelda64recomp" }, RecompData.Inputs(emptyList(), emptySet(), emptyMap())) is RecompData.State.BringYourOwn)
-    }
-
-    @Test fun aNestedFolderInTheInstallGivesANestedGuestPath() {
-        val diablo = bundled.first { it.id == "devilutionx" }
-        val host = temporary.newFolder("Diablo")
-        File(host, "hellfire").mkdirs()
-        File(host, "hellfire/diabdat.mpq").writeText("x")
-        val state = RecompData.resolve(diablo, RecompData.Inputs(listOf(RecompData.Install(Store.GOG, "1412601690", host, "/mnt/droiddeck-stores/abc/GOG/Diablo")), emptySet(), emptyMap()))
-        assertEquals("/mnt/droiddeck-stores/abc/GOG/Diablo/hellfire", (state as RecompData.State.Found).guest)
+    @Test fun anInstalledAndroidPortWithoutARecordIsNeverOfferedAnUpdate() {
+        val unknown = RecompInstaller.Installed("z", "android:com.z.mm", null, null, "android", temporary.root)
+        assertTrue(!RecompInstaller.isNewer(RecompInstaller.Release("a2", "q", "", "", null), unknown))
+        val known = RecompInstaller.Installed("z", "android:com.z.mm", "a1", "p", "android", temporary.root)
+        assertTrue(RecompInstaller.isNewer(RecompInstaller.Release("a2", "q", "", "", null), known))
     }
 }

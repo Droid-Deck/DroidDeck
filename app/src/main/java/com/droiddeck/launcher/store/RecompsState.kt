@@ -27,7 +27,7 @@ object RecompsState {
         private set
     private var seq = 0
     private var checked = false
-    private var lastSteam: List<Int> = emptyList()
+    private var lastSteam: List<Pair<Int, String>> = emptyList()
     internal var fixed = false
         private set
 
@@ -39,7 +39,7 @@ object RecompsState {
         entries = list; installed = have; data = states; updates = newer; loading = false
     }
 
-    fun refresh(context: Context, steamOwned: Collection<Int>, reloadCatalog: Boolean = false) {
+    fun refresh(context: Context, steamOwned: Collection<Pair<Int, String>>, reloadCatalog: Boolean = false) {
         if (fixed) return
         val app = context.applicationContext
         lastSteam = steamOwned.toList()
@@ -51,8 +51,7 @@ object RecompsState {
             val have = runCatching { RecompAndroid.installed(app, list) }.getOrDefault(emptyMap()) +
                 runCatching { RecompInstaller.installed(app) }.getOrDefault(emptyMap())
             val inputs = runCatching { RecompData.inputs(app, steamOwned) }.getOrNull()
-            val states = list.associate { e -> e.id to (inputs?.let { RecompData.resolve(e, it) } ?: RecompData.State.Missing(e.data.stores)) }
-            have.forEach { (id, i) -> RecompInstaller.link(i, (states[id] as? RecompData.State.Found)?.guest) }
+            val states = list.associate { e -> e.id to (inputs?.let { RecompData.resolve(e, it) } ?: RecompData.State.BringYourOwn(e.data)) }
             main.post {
                 if (n != seq) return@post
                 entries = list; installed = have; data = states; loading = false
@@ -71,7 +70,7 @@ object RecompsState {
         }, "recomps-refresh").start()
     }
 
-    fun install(context: Context, entry: RecompCatalog.Entry, steamOwned: Collection<Int>, release: RecompInstaller.Release? = null) {
+    fun install(context: Context, entry: RecompCatalog.Entry, steamOwned: Collection<Pair<Int, String>>, release: RecompInstaller.Release? = null) {
         val build = installed[entry.id]?.platform?.let { RecompCatalog.Platform.of(it) }?.let { entry.build(it) } ?: entry.preferred() ?: return
         val done = if (build.platform == RecompCatalog.Platform.ANDROID) R.string.recomps_android_started else R.string.recomps_installed
         UserAppsState.run(context, entry.name, done, after = {

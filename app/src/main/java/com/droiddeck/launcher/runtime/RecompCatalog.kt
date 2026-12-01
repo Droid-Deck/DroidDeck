@@ -2,16 +2,23 @@ package com.droiddeck.launcher.runtime
 
 import android.content.Context
 import android.util.Log
-import com.droiddeck.launcher.core.Downloader
-import com.droiddeck.launcher.stores.Store
-import org.json.JSONArray
+import com.droiddeck.launcher.core.FileUtils
 import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 
+// The list is Recomp Launcher's and Recompa's own catalogs, read as their apps publish them. DroidDeck keeps
+// no catalog of its own: it caches each feed, revalidates it with its ETag, and merges them by GitHub repo.
 object RecompCatalog {
     private const val TAG = "RecompCatalog"
-    const val SCHEMA = 1
-    const val CATALOG_URL = "https://raw.githubusercontent.com/Droid-Deck/DroidDeck-Components/main/recomps.json"
-    const val BUNDLED = "recomps/catalog.json"
+    private const val MAX_AGE_MS = 6L * 60 * 60 * 1000
+
+    class Feed(val id: String, val name: String, val url: String)
+
+    val RECOMP_LAUNCHER = Feed("recomp-launcher", "Recomp Launcher", "https://recomplauncher.com/pc-catalog.json")
+    val RECOMPA = Feed("recompa", "Recompa", "https://recompa.app/index.json")
+    val FEEDS = listOf(RECOMP_LAUNCHER, RECOMPA)
 
     enum class Platform(val key: String) {
         LINUX_ARM64("linux-arm64"), LINUX_X64("linux-x64"), WINDOWS_X64("windows-x64"), ANDROID("android");
@@ -24,115 +31,205 @@ object RecompCatalog {
     // Native arm64 Linux first, then an Android APK, then x86-64 Linux through FEX, then Windows through Proton.
     val PREFERENCE = listOf(Platform.LINUX_ARM64, Platform.ANDROID, Platform.LINUX_X64, Platform.WINDOWS_X64)
 
-    const val SOURCE_DROIDDECK = "droiddeck"
-    const val SOURCE_RECOMP_LAUNCHER = "recomp-launcher"
-    const val SOURCE_RECOMPA = "recompa"
-
     class Build(
-        val platform: Platform, val asset: Regex, val entry: String, val args: List<String>, val inData: Boolean,
+        val platform: Platform, val asset: Regex, val entry: String = "",
         val file: String? = null, val sha256: String? = null, val url: String? = null,
-        val pkg: String? = null, val signer: String? = null,
+        val pkg: String? = null, val signer: String? = null, val tag: String? = null, val published: String = "",
     )
 
-    enum class DataKind { STORE, ROM, DUMP, NONE }
+    enum class DataKind { ROM, DUMP, NONE }
 
-    class StoreRef(val store: Store, val id: String)
-
-    class Data(
-        val kind: DataKind, val label: String, val stores: List<StoreRef>, val probe: String?,
-        val sha1: List<String>, val note: String,
-    )
+    class Data(val kind: DataKind, val label: String, val sha1: List<String> = emptyList(), val note: String = "")
 
     class Entry(
         val id: String, val name: String, val game: String, val origin: String, val type: String,
         val repo: String, val license: String, val homepage: String, val art: String?,
-        val builds: List<Build>, val data: Data, val prerelease: Boolean,
-        val tag: String? = null, val published: String = "",
-        val sources: List<String> = listOf(SOURCE_DROIDDECK), val popularity: Long = 0, val setup: String? = null,
-        val androidTag: String? = null, val androidPublished: String = "",
+        val builds: List<Build>, val data: Data,
+        val sources: List<String>, val popularity: Long = 0, val setup: String? = null,
     ) {
         fun build(platform: Platform) = builds.firstOrNull { it.platform == platform }
 
         fun preferred(): Build? = PREFERENCE.firstNotNullOfOrNull { build(it) }
 
-        fun tagFor(platform: Platform) = if (platform == Platform.ANDROID) androidTag ?: tag else tag
-
-        fun publishedFor(platform: Platform) = if (platform == Platform.ANDROID && androidTag != null) androidPublished else published
-
         val android get() = build(Platform.ANDROID)
+
+        val pc get() = origin.equals("PC", ignoreCase = true)
     }
 
     @Volatile private var cached: List<Entry>? = null
 
     fun load(context: Context, refresh: Boolean = false): List<Entry> {
         if (!refresh) cached?.let { return it }
-        val remote = Downloader.downloadString(CATALOG_URL)?.let { parse(it) }?.takeIf { it.isNotEmpty() }
-        val list = remote ?: bundled(context)
-        cached = list
+        val dir = File(context.filesDir, "recomps").apply { mkdirs() }
+        val bodies = FEEDS.associateWith { feed -> runCatching { fetch(feed, dir, refresh) }.onFailure { Log.w(TAG, "${feed.id}: $it") }.getOrNull() }
+        val list = merge(
+            bodies[RECOMP_LAUNCHER]?.let { runCatching { fromRecompLauncher(JSONObject(it)) }.getOrNull() }.orEmpty(),
+            bodies[RECOMPA]?.let { runCatching { fromRecompa(JSONObject(it)) }.getOrNull() }.orEmpty(),
+        )
+        if (list.isNotEmpty()) cached = list
         return list
     }
 
-    fun bundled(context: Context): List<Entry> =
-        runCatching { context.assets.open(BUNDLED).use { it.readBytes().decodeToString() } }.getOrNull()?.let { parse(it) }.orEmpty()
-
-    fun parse(body: String): List<Entry>? = try {
-        val json = JSONObject(body)
-        if (json.optInt("schema", 0) > SCHEMA) {
-            Log.w(TAG, "catalog schema ${json.optInt("schema")} is newer than $SCHEMA")
-            null
-        } else {
-            val arr = json.getJSONArray("recomps")
-            (0 until arr.length()).mapNotNull { i -> runCatching { entry(arr.getJSONObject(i)) }.onFailure { Log.w(TAG, "entry $i: $it") }.getOrNull() }
-                .distinctBy { it.id }
+    private fun fetch(feed: Feed, dir: File, force: Boolean): String? {
+        val file = File(dir, "${feed.id}.json")
+        val etag = File(dir, "${feed.id}.etag")
+        if (!force && file.isFile && System.currentTimeMillis() - file.lastModified() < MAX_AGE_MS) return file.readText()
+        val conn = (URL(feed.url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15_000; readTimeout = 60_000
+            setRequestProperty("User-Agent", "DroidDeck")
+            if (file.isFile) FileUtils.readString(etag)?.trim()?.takeIf { it.isNotEmpty() }?.let { setRequestProperty("If-None-Match", it) }
         }
-    } catch (e: Exception) {
-        Log.w(TAG, "catalog: $e"); null
+        return try {
+            when (conn.responseCode) {
+                HttpURLConnection.HTTP_NOT_MODIFIED -> { file.setLastModified(System.currentTimeMillis()); file.readText() }
+                HttpURLConnection.HTTP_OK -> {
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    val tmp = File(dir, "${feed.id}.json.part")
+                    tmp.writeText(body)
+                    tmp.renameTo(file)
+                    conn.getHeaderField("ETag")?.let { FileUtils.writeString(etag, it) }
+                    body
+                }
+                else -> file.takeIf { it.isFile }?.readText()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "${feed.id}: $e")
+            file.takeIf { it.isFile }?.readText()
+        } finally {
+            conn.disconnect()
+        }
     }
 
-    private fun strings(arr: JSONArray?): List<String> = (0 until (arr?.length() ?: 0)).map { arr!!.getString(it) }
+    private val ORIGINS = mapOf(
+        "pc" to "PC", "n64" to "N64", "x360" to "Xbox 360", "xbox360" to "Xbox 360", "xbox" to "Xbox", "ps1" to "PS1", "ps2" to "PS2",
+        "ps3" to "PS3", "ps4" to "PS4", "switch" to "Switch", "switch2" to "Switch 2", "snes" to "SNES", "nes" to "NES", "gc" to "GameCube",
+        "wii" to "Wii", "gba" to "GBA", "nds" to "DS", "ds" to "DS", "3ds" to "3DS", "arcade" to "Arcade", "dreamcast" to "Dreamcast",
+        "saturn" to "Saturn", "genesis" to "Genesis", "psp" to "PSP", "vita" to "Vita", "gb" to "Game Boy", "gbc" to "Game Boy Color",
+    )
+    private val ARCHIVE = Regex("\\.(zip|7z|tar|tgz|tar\\.(gz|xz|bz2|zst)|appimage|exe)$", RegexOption.IGNORE_CASE)
+    private val REPO = Regex("[\\w.-]+/[\\w.-]+")
+    private val SHA256 = Regex("[0-9a-f]{64}")
+    private val SHA1 = Regex("[0-9a-f]{40}")
+    private val PACKAGE = Regex("[A-Za-z][\\w]*(\\.[A-Za-z][\\w]*)+")
+    private val GITHUB = Regex("^https?://github\\.com/([\\w.-]+/[\\w.-]+?)(?:\\.git)?/?$")
+    private val HUBS = setOf("io.github.kalasyan.recompa")
 
-    private fun entry(o: JSONObject): Entry {
-        val id = o.getString("id")
-        require(Regex("[a-z0-9][a-z0-9-]{0,47}").matches(id)) { "bad id $id" }
-        val repo = o.getString("repo")
-        require(Regex("[\\w.-]+/[\\w.-]+").matches(repo)) { "bad repo $repo" }
-        val builds = o.optJSONObject("builds")?.let { b ->
-            b.keys().asSequence().mapNotNull { key ->
-                val platform = Platform.of(key) ?: return@mapNotNull null
-                val spec = b.getJSONObject(key)
-                Build(platform, Regex(spec.getString("asset"), RegexOption.IGNORE_CASE),
-                    spec.optString("entry").takeIf { '/' !in it && it != "." && it != ".." }.orEmpty(), strings(spec.optJSONArray("args")),
-                    spec.optString("workdir") == "data",
-                    spec.optString("file").takeIf { it.isNotEmpty() && '/' !in it && it != "." && it != ".." },
-                    spec.optString("sha256").lowercase().takeIf { Regex("[0-9a-f]{64}").matches(it) },
-                    spec.optString("url").takeIf { it.startsWith("https://") },
-                    spec.optString("package").takeIf { Regex("[A-Za-z][\\w]*(\\.[A-Za-z][\\w]*)+").matches(it) },
-                    spec.optString("signer").lowercase().takeIf { Regex("[0-9a-f]{64}").matches(it) })
-            }.toList()
-        }.orEmpty()
-        val d = o.optJSONObject("data") ?: JSONObject()
-        val kind = runCatching { DataKind.valueOf(d.optString("kind", "none").uppercase()) }.getOrDefault(DataKind.NONE)
-        val stores = d.optJSONArray("stores")?.let { arr ->
-            (0 until arr.length()).mapNotNull { i ->
-                val s = arr.getJSONObject(i)
-                val store = Store.entries.firstOrNull { it.name.equals(s.getString("store"), ignoreCase = true) } ?: return@mapNotNull null
-                StoreRef(store, s.getString("id"))
+    private fun origin(code: String) = code.lowercase().let { ORIGINS[it] ?: if (it == "other") "" else it.uppercase() }
+
+    private fun safeName(s: String?) = s?.takeIf { it.isNotEmpty() && '/' !in it && it != "." && it != ".." }
+
+    private fun sha256(s: String?) = s?.lowercase()?.takeIf { SHA256.matches(it) }
+
+    internal fun globRegex(glob: String) =
+        Regex("^" + glob.split('*').joinToString(".*") { Regex.escape(it) } + "$", RegexOption.IGNORE_CASE)
+
+    private fun JSONObject.str(key: String) = optString(key).takeIf { it.isNotEmpty() && it != "null" }
+
+    internal fun fromRecompLauncher(json: JSONObject): List<Entry> {
+        val apps = json.optJSONArray("apps") ?: return emptyList()
+        return (0 until apps.length()).mapNotNull { i -> runCatching { recompLauncherApp(apps.getJSONObject(i)) }.getOrNull() }
+    }
+
+    private fun recompLauncherApp(a: JSONObject): Entry? {
+        if (a.optBoolean("archived") || a.optBoolean("soon")) return null
+        if ((a.str("host") ?: "github") != "github") return null
+        val repo = a.str("repo")?.takeIf { REPO.matches(it) } ?: return null
+        val boot = a.optJSONObject("boot") ?: JSONObject()
+        if (boot.str("kind") in setOf("installer", "not-a-game", "source")) return null
+        val assets = a.optJSONObject("assets") ?: return null
+        val files = a.optJSONObject("files") ?: JSONObject()
+        val tag = a.str("tag")
+        val published = a.str("released_at").orEmpty()
+        val builds = listOf("linux", "windows").mapNotNull { os ->
+            val glob = assets.str(os) ?: return@mapNotNull null
+            if (glob.contains("flatpak", ignoreCase = true) || !ARCHIVE.containsMatchIn(glob)) return@mapNotNull null
+            val platform = when {
+                os == "linux" && Regex("aarch64|arm64", RegexOption.IGNORE_CASE).containsMatchIn(glob) -> Platform.LINUX_ARM64
+                os == "linux" -> Platform.LINUX_X64
+                Regex("arm64|aarch64|win32|x86(?![_-]64)", RegexOption.IGNORE_CASE).containsMatchIn(glob) -> return@mapNotNull null
+                else -> Platform.WINDOWS_X64
             }
-        }.orEmpty()
+            val start = if (os == "linux") boot.str("start_linux") else boot.str("start")?.takeIf { it.endsWith(".exe", ignoreCase = true) }
+            val pin = files.optJSONObject(os)
+            val file = safeName(pin?.str("name")) ?: safeName(glob.takeIf { '*' !in it && tag != null })
+            Build(platform, globRegex(glob), safeName(start).orEmpty(), file, sha256(pin?.str("sha256")), tag = tag, published = published)
+        }
+        if (builds.isEmpty()) return null
+        val what = boot.optJSONObject("files")?.str("what") ?: a.str("needs")
+        val steps = a.optJSONArray("setup_steps")
+        val id = a.str("id") ?: return null
+        val setup = if (!a.optBoolean("setup_required")) null
+            else (0 until (steps?.length() ?: 0)).take(2).joinToString(" ") { steps!!.getString(it) }.ifEmpty { "" }
         return Entry(
-            id, o.getString("name"), o.optString("game", o.getString("name")), o.optString("origin"), o.optString("type", "recomp"),
-            repo, o.optString("license"), o.optString("homepage", "https://github.com/$repo"), o.optString("art").takeIf { it.startsWith("https://") },
-            builds,
-            Data(kind, d.optString("label"), stores, d.optString("probe").takeIf { it.isNotEmpty() && ".." !in it && !it.startsWith("/") },
-                strings(d.optJSONArray("sha1")).map { it.lowercase() }, d.optString("note")),
-            o.optBoolean("prerelease", false),
-            o.optJSONObject("release")?.optString("tag")?.takeIf { it.isNotEmpty() },
-            o.optJSONObject("release")?.optString("published").orEmpty(),
-            strings(o.optJSONArray("sources")).ifEmpty { listOf(SOURCE_DROIDDECK) },
-            o.optLong("popularity", 0),
-            o.optString("setup").takeIf { it.isNotEmpty() },
-            o.optJSONObject("android_release")?.optString("tag")?.takeIf { it.isNotEmpty() },
-            o.optJSONObject("android_release")?.optString("published").orEmpty(),
+            id, a.str("name") ?: id, a.str("game") ?: a.str("name") ?: id, origin(a.str("origin").orEmpty()),
+            if ("recomp" in (id + repo).lowercase()) "recomp" else "port", repo, a.str("license").orEmpty(),
+            "https://github.com/$repo", a.str("icon") ?: a.str("cover"), builds,
+            if (what != null) Data(DataKind.DUMP, what, note = a.str("blurb").orEmpty()) else Data(DataKind.NONE, ""),
+            listOf(RECOMP_LAUNCHER.id), a.optLong("downloads"), setup,
         )
+    }
+
+    internal fun fromRecompa(json: JSONObject): List<Entry> {
+        val ports = json.optJSONArray("ports") ?: return emptyList()
+        return (0 until ports.length()).mapNotNull { i -> runCatching { recompaPort(ports.getJSONObject(i)) }.getOrNull() }
+    }
+
+    private fun recompaPort(p: JSONObject): Entry? {
+        val req = p.optJSONObject("requirements") ?: JSONObject()
+        val abi = req.optJSONArray("abi")
+        if (abi != null && abi.length() > 0 && (0 until abi.length()).none { abi.getString(it) == "arm64-v8a" }) return null
+        if (req.optInt("min_sdk", 0) > android.os.Build.VERSION.SDK_INT) return null
+        val forks = p.optJSONArray("forks") ?: return null
+        val fork = (0 until forks.length()).map { forks.getJSONObject(it) }.filter { f ->
+            val asset = f.optJSONObject("release")?.optJSONObject("asset")
+            sha256(asset?.str("sha256")) != null && sha256(f.str("signer_sha256")) != null &&
+                f.str("package")?.let { PACKAGE.matches(it) } == true && asset?.str("url")?.startsWith("https://") == true
+        }.maxByOrNull { it.optLong("downloads") } ?: return null
+        if (fork.getString("package") in HUBS) return null
+        val release = fork.getJSONObject("release")
+        val asset = release.getJSONObject("asset")
+        val android = Build(
+            Platform.ANDROID, Regex("^" + Regex.escape(asset.getString("name")) + "$"), "", safeName(asset.str("name")),
+            sha256(asset.str("sha256")), asset.getString("url"), fork.getString("package"), sha256(fork.str("signer_sha256")),
+            release.str("tag"), release.str("published_at").orEmpty(),
+        )
+        val platform = p.str("original_platform").orEmpty()
+        val needs = p.optJSONArray("assets")?.optJSONObject(0)
+        val data = if (needs == null) Data(DataKind.NONE, "") else {
+            val accepted = needs.optJSONArray("accepted")
+            Data(
+                if (platform == "pc" || platform == "other") DataKind.DUMP else DataKind.ROM, needs.str("label").orEmpty(),
+                (0 until (accepted?.length() ?: 0)).mapNotNull { accepted!!.optJSONObject(it)?.str("sha1")?.lowercase()?.takeIf { s -> SHA1.matches(s) } },
+                needs.str("instructions_md")?.replace(Regex("[`*_#>\\[\\]]"), "")?.trim()?.lineSequence()?.firstOrNull().orEmpty(),
+            )
+        }
+        val repo = p.str("upstream")?.let { GITHUB.find(it)?.groupValues?.get(1) } ?: fork.str("repo")?.takeIf { REPO.matches(it) } ?: return null
+        val id = p.str("id") ?: return null
+        return Entry(
+            id, fork.str("name") ?: p.str("name") ?: id, p.str("game") ?: p.str("name") ?: id, origin(platform), p.str("type") ?: "port",
+            repo, "", "https://github.com/$repo", p.optJSONObject("art")?.str("cover"), listOf(android), data,
+            listOf(RECOMPA.id), fork.optLong("downloads"),
+        )
+    }
+
+    // Recomp Launcher's entry wins every field it sets; a Recompa port of the same repo (or id) adds its APK.
+    internal fun merge(launcher: List<Entry>, recompa: List<Entry>): List<Entry> {
+        val out = LinkedHashMap<String, Entry>()
+        val byRepo = HashMap<String, String>()
+        for (e in launcher + recompa) {
+            val base = (byRepo[e.repo.lowercase()] ?: e.id.takeIf { it in out })?.let { out[it] }
+            if (base == null) {
+                out[e.id] = e
+                byRepo.putIfAbsent(e.repo.lowercase(), e.id)
+                continue
+            }
+            val builds = base.builds + e.builds.filter { b -> base.builds.none { it.platform == b.platform } }
+            out[base.id] = Entry(
+                base.id, base.name, base.game, base.origin.ifEmpty { e.origin }, base.type, base.repo, base.license.ifEmpty { e.license },
+                base.homepage, base.art ?: e.art, builds, if (base.data.kind == DataKind.NONE) e.data else base.data,
+                (base.sources + e.sources).distinct(), maxOf(base.popularity, e.popularity), base.setup,
+            )
+        }
+        return out.values.toList()
     }
 }

@@ -4420,10 +4420,8 @@
     <string name="recomps_build_windows_x64">Windows · Proton</string>
     <string name="recomps_build_none">No build DroidDeck can run</string>
     <string name="recomps_android_too">Android app too</string>
-    <string name="recomps_data_found">Game files found (%1$s)</string>
+    <string name="recomps_data_found">Installed on %1$s</string>
     <string name="recomps_data_owned">You own it on %1$s. Install it first</string>
-    <string name="recomps_data_incomplete">Installed on %1$s, but the needed files are missing</string>
-    <string name="recomps_data_missing">Needs %1$s</string>
     <string name="recomps_data_bring">Needs your own %1$s</string>
     <string name="recomps_data_folder">Game folder: %1$s</string>
     <string name="recomps_install">Install</string>
@@ -4432,7 +4430,6 @@
     <string name="recomps_update">Update to %1$s</string>
     <string name="recomps_remove">Remove</string>
     <string name="recomps_install_game">Install game</string>
-    <string name="recomps_store_page">Store page</string>
     <string name="recomps_project">Project page</string>
     <string name="recomps_installed">%1$s installed</string>
     <string name="recomps_removed">%1$s removed</string>
@@ -4447,7 +4444,7 @@
     <string name="recomps_search">Search recomps</string>
     <string name="recomps_setup">Needs setup first</string>
     <string name="recomps_via">via %1$s</string>
-    <string name="recomps_credits">The list combines DroidDeck\'s own entries with the Recomp Launcher catalog (recomplauncher.com, by elripalda and contributors) and the Recompa catalog (recompa.app, by kalasyan). Each game\'s build comes from its own developers.</string>
+    <string name="recomps_credits">This list is the Recomp Launcher catalog (recomplauncher.com, by elripalda, Xarishark and contributors) and the Recompa catalog (recompa.app, by kalasyan), read from their sites. Each game\'s build comes from its own developers.</string>
     <string name="recomps_more_results">Showing %1$d of %2$d. Search to narrow the list.</string>
     <string name="recomps_add_failed">The Windows build couldn\'t be added to your games</string>
     <string name="decky_tab_installed">Installed · %1$d</string>

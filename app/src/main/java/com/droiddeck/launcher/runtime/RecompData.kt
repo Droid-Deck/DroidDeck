@@ -9,41 +9,46 @@ import com.droiddeck.launcher.stores.steam.SteamClient
 import com.droiddeck.launcher.stores.steam.SteamLibraryFolders
 import java.io.File
 
+// The catalogs name the game a PC port needs but not its store ids, so ownership is matched by title against
+// the player's own libraries. Console recomps need a dump, which no store sells, and are never matched.
 object RecompData {
-    private const val PROBE_DEPTH = 3
-
     sealed class State {
         object NotNeeded : State()
         class BringYourOwn(val data: RecompCatalog.Data) : State()
         class Found(val store: Store, val host: File, val guest: String) : State()
         class Owned(val store: Store, val item: CatalogItem?) : State()
-        class Missing(val refs: List<RecompCatalog.StoreRef>) : State()
-        class Incomplete(val store: Store, val host: File) : State()
     }
 
-    class Install(val store: Store, val id: String, val host: File, val guest: String)
+    class Install(val store: Store, val title: String, val host: File, val guest: String)
 
-    class Inputs(val installs: List<Install>, val owned: Set<String>, val items: Map<String, CatalogItem>)
+    class Owner(val store: Store, val title: String, val item: CatalogItem?)
 
-    fun key(store: Store, id: String) = "${store.name}:$id"
+    class Inputs(val installs: List<Install>, val owned: List<Owner>)
 
-    // Scans the folders that the store installs and the Steam client libraries cover; called off the main thread.
-    fun inputs(context: Context, steamOwned: Collection<Int>): Inputs {
+    private val EDITION = Regex(
+        "\\b(game of the year|goty|definitive|enhanced|complete|classic|gold|anniversary|special|deluxe|ultimate|remastered)( edition)?\\b|\\bedition\\b",
+    )
+
+    internal fun titleKey(title: String): String =
+        title.lowercase().replace(Regex("[™®©]"), "").replace(Regex("[:\\-–—_'’.,!?&()\\[\\]]"), " ")
+            .replace(EDITION, " ").replace(Regex("^the "), "").filter { it.isLetterOrDigit() }
+
+    fun inputs(context: Context, steamOwned: Collection<Pair<Int, String>>): Inputs {
         val root = LinuxRuntime.rootDir(context)
         val installs = mutableListOf<Install>()
         StoresState.installed.forEach { game ->
-            installs += Install(game.sidecar.store, game.sidecar.id, game.folder, guestPath(context, root, game.folder))
+            installs += Install(game.sidecar.store, game.sidecar.title, game.folder, guestPath(context, root, game.folder))
         }
         runCatching {
-            SteamLibraryFolders.installed(SteamClient.libraries(context)).forEach { (appId, app) ->
+            SteamLibraryFolders.installed(SteamClient.libraries(context)).forEach { (_, app) ->
                 val dir = app.installDir ?: return@forEach
-                installs += Install(Store.STEAM, appId.toString(), File(app.library.host, "steamapps/common/$dir"),
+                installs += Install(Store.STEAM, app.name, File(app.library.host, "steamapps/common/$dir"),
                     "${app.library.guest.trimEnd('/')}/steamapps/common/$dir")
             }
         }
-        val items = StoresState.library.flatMap { (store, list) -> list.filter { it.accessible }.map { key(store, it.id) to it } }.toMap()
-        val owned = items.keys + steamOwned.map { key(Store.STEAM, it.toString()) }
-        return Inputs(installs, owned, items)
+        val owned = StoresState.library.flatMap { (store, list) -> list.filter { it.accessible }.map { Owner(store, it.title, it) } } +
+            steamOwned.map { (_, name) -> Owner(Store.STEAM, name, null) }
+        return Inputs(installs, owned)
     }
 
     private fun guestPath(context: Context, root: File, host: File): String {
@@ -52,53 +57,14 @@ object RecompData {
         return if (h.startsWith("$r/")) h.removePrefix(r) else StoreInstallRoot.guestPath(context, host)
     }
 
-    fun resolve(entry: RecompCatalog.Entry, inputs: Inputs, probe: (File, String) -> File? = ::probeDir): State {
-        val data = entry.data
-        return when (data.kind) {
-            RecompCatalog.DataKind.NONE -> State.NotNeeded
-            RecompCatalog.DataKind.ROM, RecompCatalog.DataKind.DUMP -> State.BringYourOwn(data)
-            RecompCatalog.DataKind.STORE -> {
-                var incomplete: State.Incomplete? = null
-                for (ref in data.stores) {
-                    val install = inputs.installs.firstOrNull { it.store == ref.store && it.id == ref.id } ?: continue
-                    val pattern = data.probe ?: return State.Found(ref.store, install.host, install.guest)
-                    val dir = probe(install.host, pattern)
-                    if (dir != null) {
-                        val rel = dir.relativeTo(install.host).invariantSeparatorsPath.trim('/')
-                        return State.Found(ref.store, dir, if (rel.isEmpty()) install.guest else "${install.guest.trimEnd('/')}/$rel")
-                    }
-                    incomplete = incomplete ?: State.Incomplete(ref.store, install.host)
-                }
-                incomplete?.let { return it }
-                data.stores.firstOrNull { key(it.store, it.id) in inputs.owned }?.let { ref ->
-                    return State.Owned(ref.store, inputs.items[key(ref.store, ref.id)])
-                }
-                State.Missing(data.stores)
+    fun resolve(entry: RecompCatalog.Entry, inputs: Inputs): State {
+        if (entry.pc) {
+            val key = titleKey(entry.game).takeIf { it.length >= 3 }
+            if (key != null) {
+                inputs.installs.firstOrNull { titleKey(it.title) == key }?.let { return State.Found(it.store, it.host, it.guest) }
+                inputs.owned.firstOrNull { titleKey(it.title) == key }?.let { return State.Owned(it.store, it.item) }
             }
         }
-    }
-
-    // Returns the shallowest folder under [root] that holds [relative], matching each path part without case,
-    // because Windows store builds ship names such as PAK0.PAK or DIABDAT.MPQ in any case.
-    fun probeDir(root: File, relative: String): File? {
-        val parts = relative.split('/').filter { it.isNotEmpty() }
-        if (parts.isEmpty()) return null
-        var level = listOf(root)
-        repeat(PROBE_DEPTH + 1) {
-            level.firstOrNull { resolveParts(it, parts) != null }?.let { return it }
-            level = level.flatMap { dir -> dir.listFiles()?.filter { it.isDirectory }?.sortedBy { it.name }.orEmpty() }
-        }
-        return null
-    }
-
-    private fun resolveParts(base: File, parts: List<String>): File? {
-        var cur = base
-        for ((i, part) in parts.withIndex()) {
-            val next = File(cur, part).takeIf { it.exists() }
-                ?: cur.listFiles()?.firstOrNull { it.name.equals(part, ignoreCase = true) } ?: return null
-            if (i < parts.lastIndex && !next.isDirectory) return null
-            cur = next
-        }
-        return cur
+        return if (entry.data.kind == RecompCatalog.DataKind.NONE) State.NotNeeded else State.BringYourOwn(entry.data)
     }
 }

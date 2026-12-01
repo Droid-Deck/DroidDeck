@@ -59,12 +59,12 @@ internal class RecompRow(
 )
 
 internal fun recompRows(): List<RecompRow> = RecompsState.entries.map { e ->
-    RecompRow(e, RecompsState.data[e.id] ?: RecompData.State.Missing(e.data.stores), RecompsState.installed[e.id], RecompsState.updates[e.id])
+    RecompRow(e, RecompsState.data[e.id] ?: RecompData.State.BringYourOwn(e.data), RecompsState.installed[e.id], RecompsState.updates[e.id])
 }
 
 internal fun RecompRow.matches(filter: RecompFilter): Boolean = when (filter) {
     RecompFilter.ALL -> true
-    RecompFilter.OWNED -> data is RecompData.State.Found || data is RecompData.State.Owned || data is RecompData.State.Incomplete
+    RecompFilter.OWNED -> data is RecompData.State.Found || data is RecompData.State.Owned
     RecompFilter.BRING -> data is RecompData.State.BringYourOwn
     RecompFilter.INSTALLED -> installed != null
 }
@@ -73,7 +73,7 @@ internal fun RecompRow.matches(filter: RecompFilter): Boolean = when (filter) {
 internal fun RecompRow.rank(): Int = when {
     installed != null -> 0
     data is RecompData.State.Found -> 1
-    data is RecompData.State.Owned || data is RecompData.State.Incomplete -> 2
+    data is RecompData.State.Owned -> 2
     else -> 3
 }
 
@@ -86,7 +86,7 @@ private const val SHOWN_LIMIT = 300
 @Composable
 internal fun RecompsPage(s: FrontEndState, a: FrontEndActions, onSelect: (String) -> Unit, modifier: Modifier) {
     val ctx = LocalContext.current
-    val steamOwned = s.steamGames.filter { it.source == Library.SOURCE_STEAM }.map { it.appId }
+    val steamOwned = s.steamGames.filter { it.source == Library.SOURCE_STEAM }.map { it.appId to it.name }
     LaunchedEffect(steamOwned.size, StoresState.installed.size, StoresState.library.size) {
         RecompsState.refresh(ctx, steamOwned)
         UserAppsState.refresh(ctx)
@@ -177,9 +177,7 @@ private fun buildLabel(platform: RecompCatalog.Platform?) = stringResource(when 
 private fun storeName(store: Store) = store.shortLabel
 
 private fun sourceName(source: String): String? = when (source) {
-    RecompCatalog.SOURCE_RECOMP_LAUNCHER -> "Recomp Launcher"
-    RecompCatalog.SOURCE_RECOMPA -> "Recompa"
-    else -> null
+    else -> RecompCatalog.FEEDS.firstOrNull { it.id == source }?.name
 }
 
 @Composable
@@ -187,21 +185,13 @@ private fun dataLine(data: RecompData.State): Pair<String, Boolean>? = when (dat
     RecompData.State.NotNeeded -> null
     is RecompData.State.Found -> stringResource(R.string.recomps_data_found, storeName(data.store)) to true
     is RecompData.State.Owned -> stringResource(R.string.recomps_data_owned, storeName(data.store)) to false
-    is RecompData.State.Incomplete -> stringResource(R.string.recomps_data_incomplete, storeName(data.store)) to false
-    is RecompData.State.Missing -> stringResource(R.string.recomps_data_missing, data.refs.map { storeName(it.store) }.distinct().joinToString(" / ")) to false
     is RecompData.State.BringYourOwn -> stringResource(R.string.recomps_data_bring, data.data.label.removePrefix("Your ").removePrefix("your ")) to false
-}
-
-internal fun storeUrl(ref: RecompCatalog.StoreRef, game: String): String = when (ref.store) {
-    Store.STEAM -> "https://store.steampowered.com/app/${ref.id}/"
-    Store.GOG -> "https://www.gog.com/en/games?query=" + Uri.encode(game)
-    else -> "https://www.google.com/search?q=" + Uri.encode("${ref.store.shortLabel} $game")
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RecompCard(
-    row: RecompRow, s: FrontEndState, a: FrontEndActions, onSelect: (String) -> Unit, first: Boolean, steamOwned: List<Int>, modifier: Modifier,
+    row: RecompRow, s: FrontEndState, a: FrontEndActions, onSelect: (String) -> Unit, first: Boolean, steamOwned: List<Pair<Int, String>>, modifier: Modifier,
 ) {
     val ctx = LocalContext.current
     val colors = MaterialTheme.colorScheme
@@ -265,11 +255,6 @@ private fun RecompCard(
             when (val d = row.data) {
                 is RecompData.State.Owned -> if (d.item != null) SecondaryButton(stringResource(R.string.recomps_install_game), compact = true) {
                     StoresState.requestInstall(ctx, d.item)
-                } else SecondaryButton(stringResource(R.string.recomps_store_page), compact = true) {
-                    e.data.stores.firstOrNull { it.store == d.store }?.let { open(storeUrl(it, e.game)) }
-                }
-                is RecompData.State.Missing -> d.refs.firstOrNull()?.let { ref ->
-                    SecondaryButton(stringResource(R.string.recomps_store_page), compact = true) { open(storeUrl(ref, e.game)) }
                 }
                 else -> {}
             }

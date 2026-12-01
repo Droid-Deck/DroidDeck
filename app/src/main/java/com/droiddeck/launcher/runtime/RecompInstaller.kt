@@ -18,7 +18,6 @@ object RecompInstaller {
     const val META_TAG = "recomp-tag"
     const val META_PUBLISHED = "recomp-published"
     const val META_PLATFORM = "recomp-platform"
-    const val META_DATA = "recomp-data"
     const val WRAPPER = "droiddeck-recomp"
     private const val WINDOWS_DIR = "Recomps"
     private const val NESTED_LIMIT = 2
@@ -53,24 +52,18 @@ object RecompInstaller {
 
     private fun read(dir: File, name: String) = FileUtils.readString(File(dir, name))?.trim()?.takeIf { it.isNotEmpty() }
 
-    // The wrapper reads the linked folder at launch, so relinking a store install never needs a reinstall.
-    fun link(installed: Installed, guest: String?) {
-        val file = File(installed.dir, META_DATA)
-        if (guest == null) file.delete() else if (read(installed.dir, META_DATA) != guest) FileUtils.writeString(file, guest)
-    }
-
-    // The catalog pins a release so installs download straight from the release, which GitHub does not
-    // rate-limit; the releases API, limited to 60 unauthenticated calls an hour per address, only finds newer ones.
+    // A feed that names the release file lets the install skip the releases API, which allows 60
+    // unauthenticated calls an hour per address, shared by every device on it.
     fun pinned(entry: RecompCatalog.Entry, build: RecompCatalog.Build): Release? {
-        val tag = entry.tagFor(build.platform) ?: return null
+        val tag = build.tag ?: return null
         val file = build.file ?: return null
         val url = build.url ?: "https://github.com/${entry.repo}/releases/download/${android.net.Uri.encode(tag)}/${android.net.Uri.encode(file)}"
-        return Release(tag, entry.publishedFor(build.platform), file, url, build.sha256)
+        return Release(tag, build.published, file, url, build.sha256)
     }
 
     fun latest(entry: RecompCatalog.Entry, build: RecompCatalog.Build): Release? {
         val body = Downloader.downloadString("https://api.github.com/repos/${entry.repo}/releases?per_page=15") ?: return null
-        return pickRelease(body, build.asset, entry.prerelease)
+        return pickRelease(body, build.asset, false)
     }
 
     internal fun pickRelease(body: String, asset: Regex, prerelease: Boolean): Release? {
@@ -103,7 +96,7 @@ object RecompInstaller {
             onProgress(context.getString(R.string.user_apps_github_checking, entry.repo), -1)
             val body = Downloader.downloadString("https://api.github.com/repos/${entry.repo}/releases?per_page=15")
                 ?: return context.getString(R.string.user_apps_github_unreachable, entry.repo)
-            pickRelease(body, build.asset, entry.prerelease) ?: return context.getString(R.string.recomps_no_build, entry.repo)
+            pickRelease(body, build.asset, false) ?: return context.getString(R.string.recomps_no_build, entry.repo)
         }
         val work = File(context.cacheDir, "recomps").apply { mkdirs() }
         val download = File(work, release.asset)
@@ -134,17 +127,13 @@ object RecompInstaller {
                         if (!stage.renameTo(files)) throw IllegalStateException(context.getString(R.string.user_apps_failed))
                         markExecutables(files)
                         val rel = found.relativeTo(stage).invariantSeparatorsPath
-                        FileUtils.writeString(File(files, WRAPPER), wrapper(rel, build))
+                        FileUtils.writeString(File(files, WRAPPER), wrapper(rel))
                         File(files, WRAPPER).setExecutable(true, false)
                         WRAPPER
                     }
                 }
             }
-            if (problem == null && previous != null && previous.dir != windowsTarget(context, entry)) {
-                val data = read(previous.dir, META_DATA)
-                FileUtils.delete(previous.dir)
-                installed(context)[entry.id]?.let { link(it, data) }
-            }
+            if (problem == null && previous != null && previous.dir != windowsTarget(context, entry)) FileUtils.delete(previous.dir)
             return problem
         } catch (e: Exception) {
             return e.message ?: context.getString(R.string.user_apps_failed)
@@ -247,14 +236,10 @@ object RecompInstaller {
 
     private fun quote(s: String) = "'" + s.replace("'", "'\\''") + "'"
 
-    internal fun wrapper(entry: String, build: RecompCatalog.Build): String {
-        val program = "\"\$here\"/" + quote(entry)
-        val args = build.args.joinToString(" ") { arg ->
-            if ("{data}" in arg) arg.split("{data}").joinToString("\"\$data\"") { if (it.isEmpty()) "" else quote(it) } else quote(arg)
-        }
-        val enter = if (build.inData) "  cd \"\$data\" || exit 1\n" else ""
-        return "#!/bin/sh\nhere=\$PWD\ndata=\$(cat ../$META_DATA 2>/dev/null)\n" +
-            "if [ -n \"\$data\" ]; then\n$enter  exec $program${if (args.isEmpty()) "" else " $args"} \"\$@\"\nfi\n" +
-            "exec $program \"\$@\"\n"
+    // The program starts from its own folder, as it would after unpacking the release by hand.
+    internal fun wrapper(entry: String): String {
+        val dir = entry.substringBeforeLast('/', "")
+        val enter = if (dir.isEmpty()) "" else "cd ${quote(dir)} || exit 127\n"
+        return "#!/bin/sh\n$enter" + "exec ./${quote(entry.substringAfterLast('/'))} \"\$@\"\n"
     }
 }

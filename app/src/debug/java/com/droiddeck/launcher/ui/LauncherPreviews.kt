@@ -85,20 +85,27 @@ internal val previewCases: List<PreviewCase> = listOf(
     PreviewCase("bottom-panel-bar") { BottomPanelBar() },
 )
 
-/** The Recomps tab with one recomp installed, one game found on Steam, one owned but not installed and one to buy. */
+/** The Recomps tab with one recomp installed, one game installed from Steam, one owned on GOG and an Android port. */
 @Composable
 private fun RecompsTab(): Unit {
-    val ctx = androidx.compose.ui.platform.LocalContext.current
     androidx.compose.runtime.remember {
-        val list = com.droiddeck.launcher.runtime.RecompCatalog.bundled(ctx)
-        val states: Map<String, RecompData.State> = list.associate { e ->
-            e.id to when (e.id) {
-                "ironwail" -> RecompData.State.Found(Store.STEAM, java.io.File("/q"), "/root/.local/share/Steam/steamapps/common/Quake")
-                "fallout2-ce" -> RecompData.State.Owned(Store.GOG, null)
-                "devilutionx" -> RecompData.State.Incomplete(Store.GOG, java.io.File("/d"))
-                else -> if (e.data.kind == com.droiddeck.launcher.runtime.RecompCatalog.DataKind.STORE) RecompData.State.Missing(e.data.stores) else RecompData.State.BringYourOwn(e.data)
-            }
-        }
+        fun entry(id: String, name: String, game: String, origin: String, platform: com.droiddeck.launcher.runtime.RecompCatalog.Platform,
+                  needs: String, sources: List<String>) =
+            com.droiddeck.launcher.runtime.RecompCatalog.Entry(id, name, game, origin, if (origin == "PC") "port" else "recomp", "o/$id", "", "",
+                null, listOf(com.droiddeck.launcher.runtime.RecompCatalog.Build(platform, Regex("x"))),
+                com.droiddeck.launcher.runtime.RecompCatalog.Data(com.droiddeck.launcher.runtime.RecompCatalog.DataKind.ROM, needs), sources)
+        val list = listOf(
+            entry("zelda64recomp", "Zelda 64: Recompiled", "The Legend of Zelda: Majora's Mask", "N64", com.droiddeck.launcher.runtime.RecompCatalog.Platform.LINUX_ARM64, "Majora's Mask (USA) N64 ROM", listOf("recomp-launcher")),
+            entry("ironwail", "Ironwail", "Quake", "PC", com.droiddeck.launcher.runtime.RecompCatalog.Platform.LINUX_X64, "Quake's id1 folder", listOf("recomp-launcher")),
+            entry("fallout2-ce", "Fallout 2 Community Edition", "Fallout 2", "PC", com.droiddeck.launcher.runtime.RecompCatalog.Platform.WINDOWS_X64, "Fallout 2's master.dat", listOf("recomp-launcher", "recompa")),
+            entry("shipwright", "Ship of Harkinian", "The Legend of Zelda: Ocarina of Time", "N64", com.droiddeck.launcher.runtime.RecompCatalog.Platform.ANDROID, "Ocarina of Time ROM", listOf("recompa")),
+        )
+        val states: Map<String, RecompData.State> = mapOf(
+            "zelda64recomp" to RecompData.State.BringYourOwn(list[0].data),
+            "ironwail" to RecompData.State.Found(Store.STEAM, java.io.File("/q"), "/root/.local/share/Steam/steamapps/common/Quake"),
+            "fallout2-ce" to RecompData.State.Owned(Store.GOG, null),
+            "shipwright" to RecompData.State.BringYourOwn(list[3].data),
+        )
         val installed = mapOf("zelda64recomp" to com.droiddeck.launcher.runtime.RecompInstaller.Installed(
             "zelda64recomp", "script:zelda-64-recompiled", "v1.2.1", "", "linux-arm64", java.io.File("/z")))
         val newer = mapOf("zelda64recomp" to com.droiddeck.launcher.runtime.RecompInstaller.Release("v1.2.2", "", "", "", null))
