@@ -2640,7 +2640,8 @@ class SessionService : Service() {
         for (id in android.view.InputDevice.getDeviceIds()) {
             val d = android.view.InputDevice.getDevice(id) ?: continue
             if (!com.droiddeck.launcher.input.PadBridge.isFromController(d)) continue
-            pads.add(String.format(java.util.Locale.ROOT, "\"%s\" (%04x:%04x)", d.name, d.vendorId, d.productId))
+            pads.add(String.format(java.util.Locale.ROOT, "\"%s\" (%04x:%04x, sources 0x%x, keyboard type %d)",
+                d.name, d.vendorId, d.productId, d.sources, d.keyboardType))
         }
         Log.i(TAG, "controllers at start: " + (if (pads.isEmpty()) "none" else pads.joinToString(", ")) +
             "; presented to the guest as " + if (SessionState.deckPad) "switchable, starting as " + SessionPrefs.steamController(this)

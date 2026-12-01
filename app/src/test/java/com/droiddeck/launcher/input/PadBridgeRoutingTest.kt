@@ -47,7 +47,31 @@ class PadBridgeRoutingTest {
 
     @Test fun aJoystickWithoutKeyboardCapabilitiesRemainsAController() {
         assertTrue(PadBridge.isFromController(device(InputDevice.SOURCE_JOYSTICK, InputDevice.KEYBOARD_TYPE_NONE)))
-        assertTrue(PadBridge.isFromController(device(COMPOSITE, InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC)))
+        assertTrue(PadBridge.isFromController(device(InputDevice.SOURCE_JOYSTICK or InputDevice.SOURCE_KEYBOARD or InputDevice.SOURCE_DPAD,
+            InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC)))
+    }
+
+    @Test fun aMouseReceiverWithIncidentalJoystickBitsIsNotAController() {
+        for (type in listOf(InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC, InputDevice.KEYBOARD_TYPE_NONE)) {
+            val receiver = device(COMPOSITE, type, keys = intArrayOf(KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_VOLUME_UP),
+                name = "CX Wireless mouse -1k dongle Mouse")
+            assertFalse(PadBridge.isFromController(receiver))
+            assertTrue(MouseBackInput.isExternalMouse(receiver))
+            for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+                assertFalse(PadBridge.isControllerKeyEvent(key(receiver, KeyEvent.KEYCODE_BACK, action)))
+            }
+        }
+        assertFalse(PadBridge.anyControllerConnected())
+    }
+
+    @Test fun aControllerWithAPointerInterfaceRemainsAController() {
+        val type = InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC
+        for (axis in listOf(MotionEvent.AXIS_X, MotionEvent.AXIS_RZ, MotionEvent.AXIS_HAT_X, MotionEvent.AXIS_LTRIGGER)) {
+            assertTrue(PadBridge.isFromController(device(COMPOSITE, type, rangeSource = InputDevice.SOURCE_JOYSTICK, axis = axis)))
+        }
+        assertTrue(PadBridge.isFromController(device(COMPOSITE, type, keys = intArrayOf(KeyEvent.KEYCODE_BUTTON_A))))
+        assertTrue(PadBridge.isFromController(device(COMPOSITE or InputDevice.SOURCE_GAMEPAD, type)))
+        assertTrue(PadBridge.isFromController(device(InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_MOUSE, InputDevice.KEYBOARD_TYPE_NONE)))
     }
 
     @Test fun joystickRangesDistinguishAHybridFromIncidentalSourceBits() {
