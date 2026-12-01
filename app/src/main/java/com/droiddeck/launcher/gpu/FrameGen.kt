@@ -10,11 +10,13 @@ object FrameGen {
     const val ENGINE_DDFG = "ddfg"
     private const val LEGACY_ENGINE_WINFG = "winfg"
     const val ENGINE_LSFG = "lsfg"
+    const val ENGINE_ZEROFG = "zerofg"
 
     private const val DDFG_PERF_PRESET = 2
     private const val DDFG_MODEL = 4
     private const val FLOW_SCALE_DDFG = 0.60f
     private const val FLOW_SCALE_LSFG = 0.80f
+    private const val FLOW_SCALE_ZEROFG = 1.0f
 
     val ADAPTIVE_TARGETS = listOf(120, 90, 60)
 
@@ -80,6 +82,7 @@ object FrameGen {
         mode.engine == ENGINE_DDFG -> context.getString(R.string.frame_gen_ddfg, mode.multiplier)
         mode.engine == ENGINE_LSFG && mode.target > 0 -> context.getString(R.string.frame_gen_lsfg_adaptive, mode.target)
         mode.engine == ENGINE_LSFG -> context.getString(R.string.frame_gen_lsfg, mode.multiplier)
+        mode.engine == ENGINE_ZEROFG -> context.getString(R.string.frame_gen_zerofg, mode.multiplier)
         else -> context.getString(R.string.frame_gen_off)
     }
 
@@ -125,6 +128,11 @@ object FrameGen {
                 WaylandCompositor.nativeSetFrameGenEngine(WaylandCompositor.FG_ENGINE_DDFG)
                 WaylandCompositor.nativeSetDdFgTuning(DDFG_MODEL, DDFG_PERF_PRESET)
                 WaylandCompositor.nativeSetFrameGenTuning(FLOW_SCALE_DDFG, refreshHz)
+                WaylandCompositor.nativeSetFrameGenArmed(true, mode.multiplier, 0)
+            }
+            ENGINE_ZEROFG -> {
+                WaylandCompositor.nativeSetFrameGenEngine(WaylandCompositor.FG_ENGINE_ZEROFG)
+                WaylandCompositor.nativeSetFrameGenTuning(FLOW_SCALE_ZEROFG, refreshHz)
                 WaylandCompositor.nativeSetFrameGenArmed(true, mode.multiplier, 0)
             }
             else -> WaylandCompositor.nativeSetFrameGenArmed(false, 0, 0)

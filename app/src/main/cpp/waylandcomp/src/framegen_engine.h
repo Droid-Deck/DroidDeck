@@ -16,8 +16,9 @@ void fge_device_lost(void);
 void fge_device_ready(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysicalDevice pd,
                       VkDevice dev, VkQueue queue, uint32_t qfam, int features_enabled);
 int fge_caps_ok(int kind);
-const char *fge_caps_reason(void);
-int fge_format_ok(VkFormat fmt);
+const char *fge_caps_reason(int kind);
+int fge_format_ok(int kind, VkFormat fmt);
+int fge_engine_available(int kind);
 
 int fge_start(int kind, const char *cache_path);
 void fge_stop(void);
@@ -26,7 +27,8 @@ void fge_configure(uint32_t multiplier, uint32_t target_fps, float flow_scale, f
                    int model, int perf_preset);
 int fge_prepare(uint32_t w, uint32_t h, VkFormat fmt);
 uint32_t fge_plan(uint32_t capacity, uint64_t source_frames, float presented_rate);
-void fge_process(VkCommandBuffer cmd, VkImage source, uint32_t w, uint32_t h, uint32_t gens);
+void fge_process(VkCommandBuffer cmd, VkImage source, VkImageView source_view,
+                  uint32_t w, uint32_t h, VkFormat fmt, uint64_t sequence, uint32_t gens);
 void fge_generate(VkCommandBuffer cmd, uint32_t g, uint32_t count, VkImage img, VkImageView view,
                   uint32_t w, uint32_t h);
 void fge_forget_targets(void);
