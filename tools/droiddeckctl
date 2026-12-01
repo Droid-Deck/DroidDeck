@@ -750,13 +750,16 @@ def uinput_commands(samples: list[dict], tool: str, viewport: dict) -> list[dict
         return {"code": code, "info": {"value": 0, "minimum": low, "maximum": high, "fuzz": 0, "flat": 0, "resolution": 0}}
 
     commands = [
-        {"id": 1, "command": "register", "name": "DroidDeck agent pen", "bus": "virtual", "configuration": [
+        # The bus comes after the codes: a `uinput` without the virtual bus fails on it with no "Error reading in
+        # object", while symbolic codes read first produce that message and send the script round again as numbers.
+        {"id": 1, "command": "register", "name": "DroidDeck agent pen", "configuration": [
             {"type": "UI_SET_EVBIT", "data": ["EV_KEY", "EV_ABS"]},
             {"type": "UI_SET_KEYBIT", "data": ["BTN_TOOL_PEN", "BTN_TOOL_RUBBER", "BTN_TOUCH", "BTN_STYLUS", "BTN_STYLUS2"]},
             {"type": "UI_SET_ABSBIT", "data": ["ABS_X", "ABS_Y", "ABS_PRESSURE", "ABS_DISTANCE", "ABS_TILT_X", "ABS_TILT_Y"]},
             {"type": "UI_SET_PROPBIT", "data": ["INPUT_PROP_DIRECT"]},
         ], "abs_info": [axis("ABS_X", 0, width - 1), axis("ABS_Y", 0, height - 1), axis("ABS_PRESSURE", 0, UINPUT_PRESSURE),
-                        axis("ABS_DISTANCE", 0, UINPUT_DISTANCE), axis("ABS_TILT_X", -90, 90), axis("ABS_TILT_Y", -90, 90)]},
+                        axis("ABS_DISTANCE", 0, UINPUT_DISTANCE), axis("ABS_TILT_X", -90, 90), axis("ABS_TILT_Y", -90, 90)],
+         "bus": "virtual"},
         {"id": 1, "command": "delay", "duration": UINPUT_REGISTER_MS},
     ]
     sent = {tool_key: 0, "BTN_TOUCH": 0, "BTN_STYLUS": 0, "BTN_STYLUS2": 0}
@@ -792,27 +795,91 @@ def uinput_commands(samples: list[dict], tool: str, viewport: dict) -> list[dict
                        {"id": 1, "command": "sync", "syncToken": UINPUT_SYNC}]
 
 
-def uinput_check(adb: str, serial: str) -> None:
+def uinput_check(adb: str, serial: str) -> int:
+    """Checks the device can inject through `uinput` and returns its SDK level."""
     probe = run_adb(adb, serial, "shell",
-                    "command -v uinput >/dev/null 2>&1 || echo no-uinput; [ -w /dev/uinput ] || echo no-dev-uinput")
+                    "command -v uinput >/dev/null 2>&1 || echo no-uinput; [ -w /dev/uinput ] || echo no-dev-uinput; "
+                    "echo sdk=$(getprop ro.build.version.sdk)")
     if probe.returncode != 0:
         raise ControlError((probe.stdout + probe.stderr).decode(errors="replace").strip() or "adb shell failed", "ADB_FAILED")
-    missing = probe.stdout.decode(errors="replace").split()
-    if "no-uinput" in missing:
+    words = probe.stdout.decode(errors="replace").split()
+    if "no-uinput" in words:
         raise ControlError("This device's shell has no `uinput` command", "UINPUT_UNAVAILABLE")
-    if "no-dev-uinput" in missing:
+    if "no-dev-uinput" in words:
         raise ControlError("The ADB shell cannot write /dev/uinput on this device", "UINPUT_UNAVAILABLE")
+    sdk = next((w[4:] for w in words if w.startswith("sdk=")), "")
+    return int(sdk) if sdk.isdigit() else UINPUT_NAMED_SDK
+
+
+# Android 14 QPR2 taught `uinput` symbolic event names, the `sync` command and the virtual bus. Earlier versions stop at
+# the register line with "Error reading in object" before any device exists, so their scripts carry Linux's numeric
+# codes, register on the USB bus and end without `sync`. SDK 34 covers both sides of QPR2, so it is tried named first.
+UINPUT_NAMED_SDK = 34
+UINPUT_REJECTED = "Error reading in object"
+UINPUT_CODES = {
+    "EV_SYN": 0, "EV_KEY": 1, "EV_ABS": 3, "SYN_REPORT": 0, "INPUT_PROP_DIRECT": 1,
+    "BTN_SOUTH": 304, "BTN_EAST": 305, "BTN_NORTH": 307, "BTN_WEST": 308, "BTN_TL": 310, "BTN_TR": 311,
+    "BTN_SELECT": 314, "BTN_START": 315, "BTN_MODE": 316, "BTN_THUMBL": 317, "BTN_THUMBR": 318,
+    "BTN_TOOL_PEN": 320, "BTN_TOOL_RUBBER": 321, "BTN_TOUCH": 330, "BTN_STYLUS": 331, "BTN_STYLUS2": 332,
+    "ABS_X": 0, "ABS_Y": 1, "ABS_RX": 3, "ABS_RY": 4, "ABS_HAT0X": 16, "ABS_HAT0Y": 17,
+    "ABS_PRESSURE": 24, "ABS_DISTANCE": 25, "ABS_TILT_X": 26, "ABS_TILT_Y": 27,
+}
+UINPUT_CONFIG_CODES = {"UI_SET_EVBIT": 100, "UI_SET_KEYBIT": 101, "UI_SET_ABSBIT": 103, "UI_SET_PROPBIT": 110}
+
+
+def uinput_script(commands: list[dict], legacy: bool) -> str:
+    """The `uinput -` input: as written, or for [legacy] `uinput` numeric, on the USB bus and without `sync`."""
+    if legacy:
+        def code(value):
+            return UINPUT_CODES[value] if isinstance(value, str) else value
+
+        numeric = []
+        for command in commands:
+            if command["command"] == "sync":
+                continue
+            command = dict(command)
+            if command["command"] == "register":
+                if command.get("bus") == "virtual":
+                    command["bus"] = "usb"
+                command["configuration"] = [{"type": UINPUT_CONFIG_CODES[c["type"]], "data": [code(d) for d in c["data"]]}
+                                            for c in command["configuration"]]
+                command["abs_info"] = [dict(a, code=code(a["code"])) for a in command.get("abs_info", [])]
+            elif command["command"] == "inject":
+                command["events"] = [code(e) for e in command["events"]]
+            numeric.append(command)
+        commands = numeric
+    return "".join(json.dumps(command) + "\n" for command in commands)
+
+
+def uinput_finished(result: subprocess.CompletedProcess, token: str, legacy: bool) -> bool:
+    """Whether `uinput` ran the whole script: by its sync token, or for [legacy] `uinput` by a clean exit."""
+    out = result.stdout.decode(errors="replace")
+    if not legacy:
+        return token in out
+    text = out + (result.stderr or b"").decode(errors="replace")
+    return result.returncode == 0 and "Error" not in text and "Exception" not in text
+
+
+def uinput_run(adb: str, serial: str, sdk: int, commands: list[dict], token: str,
+               timeout: float) -> tuple[subprocess.CompletedProcess, bool]:
+    """Runs [commands] through `uinput -` in the form the device reads; returns the result and whether it finished."""
+    legacy = sdk < UINPUT_NAMED_SDK
+    result = run_adb(adb, serial, "shell", "uinput", "-", stdin=uinput_script(commands, legacy).encode(), timeout=timeout)
+    out = result.stdout.decode(errors="replace")
+    if not legacy and UINPUT_REJECTED in out and token not in out:
+        legacy = True
+        result = run_adb(adb, serial, "shell", "uinput", "-", stdin=uinput_script(commands, legacy).encode(), timeout=timeout)
+    return result, uinput_finished(result, token, legacy)
 
 
 def pen_uinput(adb: str, serial: str, samples: list[dict], tool: str) -> dict:
-    uinput_check(adb, serial)
+    sdk = uinput_check(adb, serial)
     viewport = input_viewport(run_adb(adb, serial, "shell", "dumpsys", "input").stdout.decode(errors="replace"))
-    script = "".join(json.dumps(command) + "\n" for command in uinput_commands(samples, tool, viewport))
     started = time.monotonic()
-    result = run_adb(adb, serial, "shell", "uinput", "-", stdin=script.encode(),
-                     timeout=(UINPUT_REGISTER_MS + samples[-1]["t"] + UINPUT_TAIL_MS) / 1000 + 30)
+    result, finished = uinput_run(adb, serial, sdk, uinput_commands(samples, tool, viewport), UINPUT_SYNC,
+                                  (UINPUT_REGISTER_MS + samples[-1]["t"] + UINPUT_TAIL_MS) / 1000 + 30)
     elapsed = round((time.monotonic() - started) * 1000)
-    if UINPUT_SYNC not in result.stdout.decode(errors="replace"):
+    if not finished:
         detail = (result.stderr or result.stdout).decode(errors="replace").strip()[-400:]
         raise ControlError(f"uinput stopped before the end of the gesture (exit {result.returncode})"
                            + (f": {detail}" if detail else "") + "; `adb logcat -s UINPUT UinputDevice` tells why",
@@ -869,13 +936,12 @@ def gamepad_commands(buttons: list[str], hold: int, gap: int) -> list[dict]:
 
 def gamepad_uinput(adb: str, serial: str, buttons: list[str], hold: int, gap: int) -> dict:
     commands = gamepad_commands(buttons, hold, gap)
-    uinput_check(adb, serial)
-    script = "".join(json.dumps(command) + "\n" for command in commands)
+    sdk = uinput_check(adb, serial)
     started = time.monotonic()
-    result = run_adb(adb, serial, "shell", "uinput", "-", stdin=script.encode(),
-                     timeout=(UINPUT_REGISTER_MS + len(buttons) * (hold + gap) + UINPUT_TAIL_MS) / 1000 + 30)
+    result, finished = uinput_run(adb, serial, sdk, commands, GAMEPAD_SYNC,
+                                  (UINPUT_REGISTER_MS + len(buttons) * (hold + gap) + UINPUT_TAIL_MS) / 1000 + 30)
     elapsed = round((time.monotonic() - started) * 1000)
-    if GAMEPAD_SYNC not in result.stdout.decode(errors="replace"):
+    if not finished:
         detail = (result.stderr or result.stdout).decode(errors="replace").strip()[-400:]
         raise ControlError(f"uinput stopped before the last button (exit {result.returncode})"
                            + (f": {detail}" if detail else "") + "; `adb logcat -s UINPUT UinputDevice` tells why",
