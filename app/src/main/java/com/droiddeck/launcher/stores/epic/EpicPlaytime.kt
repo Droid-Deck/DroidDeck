@@ -3,7 +3,9 @@ package com.droiddeck.launcher.stores.epic
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
+import com.droiddeck.launcher.session.SessionPhase
 import com.droiddeck.launcher.session.SessionPrefs
+import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.session.SteamLocalConfig
 import com.droiddeck.launcher.stores.Store
 import com.droiddeck.launcher.stores.StoreGameSidecar
@@ -19,14 +21,6 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
 
-/**
- * Keeps Steam's per-shortcut "Playtime" minutes aligned with the signed-in Epic account's totals,
- * and pushes this device's newly played minutes back to Epic after a session.
- *
- * The Steam value is a projection of the current Epic account: switching accounts rewrites it
- * outright (zeros included), same-account syncs raise it when the server grew, and the minutes
- * played here are uploaded as one session covering everything since the last successful sync.
- */
 internal object EpicPlaytime {
     private const val TAG = "EpicPlaytime"
     private const val ALL_URL = "https://library-service.live.use1a.on.epicgames.com/library/api/public/playtime/account/%s/all"
@@ -41,11 +35,9 @@ internal object EpicPlaytime {
     private const val LAST_SCOPE_KEY = "playLastScope"
     private const val MACHINE_KEY = "playMachine"
 
-    /** Called on a background thread before the Steam session starts; [appName] is the Epic app name of the launching game.
-     *  Skipped while a Steam session is up: Steam keeps the file in memory and would overwrite the edit on exit. */
     @Synchronized
     fun pull(context: Context, appName: String, fetch: (String, String) -> String? = ::fetchTotals) {
-        if (com.droiddeck.launcher.session.SessionState.phase != com.droiddeck.launcher.session.SessionPhase.IDLE) return
+        if (!steamStopped()) return
         val sync = open(context) ?: return
         val appId = sync.steamAppId(appName) ?: return
         val key = sync.shortcutKey(appName, appId)
@@ -58,23 +50,24 @@ internal object EpicPlaytime {
         editor.apply()
 
         val epic = sync.totalMinutes(appName, fetch) ?: return
-        val current = sync.current(appId) ?: return
-        val plan = syncPlan(base, current, epic)
-        if (plan.writeMinutes != null) {
-            val written = SteamLocalConfig.writePlaytime(sync.file, appId, plan.writeMinutes)
-            Log.i(TAG, "pull app $appName: $current -> ${plan.writeMinutes} min (${if (written) "written" else "write failed"})")
-            if (!written) return
+        if (base != null && epic < base) return
+        synchronized(SessionState.startLock) {
+            if (!steamStopped()) return
+            val text = sync.readConfig() ?: return
+            val current = playtime(text, appId)
+            val target = epic + (base?.let { (current - it).coerceAtLeast(0L) } ?: 0L)
+            if (sync.writeMinutes(text, appId, current, target) != target) return
+            prefs.edit().putString(OWNER_PREFIX + key, sync.account).putLong(BASE_PREFIX + key, epic).apply()
         }
-        prefs.edit().putString(OWNER_PREFIX + key, sync.account).putLong(BASE_PREFIX + key, plan.newBase).apply()
     }
 
-    /** Called on a background thread after the Steam session ended; uploads what this device played since the last sync. */
     @Synchronized
     fun syncAfterSession(
         context: Context,
         fetch: (String, String) -> String? = ::fetchTotals,
         upload: (String, String, String) -> Boolean = ::uploadSession,
     ) {
+        if (!steamStopped()) return
         val sync = open(context) ?: return
         val prefs = sync.prefs
         if (prefs.getString(LAST_SCOPE_KEY, null) != sync.accountFileKey) return
@@ -83,65 +76,55 @@ internal object EpicPlaytime {
         val key = sync.shortcutKey(artifact, appId)
         val base = sync.baseMinutes(key) ?: return
         val epic = sync.totalMinutes(artifact, fetch) ?: return
-        val current = sync.current(appId) ?: return
-        val plan = endPlan(base, current, epic)
-        var fileValue = current
-        var uploadOk = true
-        if (plan.writeMinutes != null) {
-            val written = SteamLocalConfig.writePlaytime(sync.file, appId, plan.writeMinutes)
-            if (written) fileValue = plan.writeMinutes
-            Log.i(TAG, "end app $artifact: adopt server total ${plan.writeMinutes} min (${if (written) "written" else "write failed"})")
+        val minutesPlayed: Long
+        val fileValue = synchronized(SessionState.startLock) {
+            if (!steamStopped()) return
+            val text = sync.readConfig() ?: return
+            val current = playtime(text, appId)
+            minutesPlayed = (current - base).coerceAtLeast(0L)
+            sync.writeMinutes(text, appId, current, maxOf(base, epic) + minutesPlayed)
         }
-        if (plan.uploadMinutes > 0) {
-            val machine = prefs.getString(MACHINE_KEY, null) ?: UUID.randomUUID().toString().also { prefs.edit().putString(MACHINE_KEY, it).apply() }
-            val now = System.currentTimeMillis()
-            val payload = JSONObject().put("playtimeAddList", JSONArray().put(JSONObject()
-                .put("machineId", machine)
-                .put("artifactId", artifact)
-                .put("startTime", iso(now - plan.uploadMinutes * 60_000L))
-                .put("endTime", iso(now))))
-            uploadOk = upload(sync.account, sync.token, payload.toString())
+        val uploaded = minutesPlayed == 0L || upload(sync.account, sync.token, payload(prefs, artifact, minutesPlayed))
+        val newBase = if (uploaded) fileValue else fileValue - minutesPlayed
+        prefs.edit().putLong(BASE_PREFIX + key, newBase).apply()
+        if (minutesPlayed > 0L) {
+            Log.i(TAG, "upload app $artifact: $minutesPlayed min (${if (uploaded) "ok" else "failed"})")
         }
-        // The base only moves to a value the file actually holds, so a failed upload retries the exact same minutes.
-        prefs.edit().putLong(BASE_PREFIX + key, if (uploadOk) fileValue else fileValue - plan.uploadMinutes).apply()
-        if (!uploadOk) Log.w(TAG, "upload app $artifact: ${plan.uploadMinutes} min failed; base stays at ${fileValue - plan.uploadMinutes}")
-        else if (plan.uploadMinutes > 0) Log.i(TAG, "upload app $artifact: ${plan.uploadMinutes} min ok")
     }
 
-    internal fun syncPlan(base: Long?, current: Long, epic: Long): SyncPlan = when {
-        base == null -> SyncPlan(epic.takeIf { it != current }, epic)
-        epic >= base -> SyncPlan((epic + (current - base).coerceAtLeast(0L)).takeIf { it != current }, epic)
-        else -> SyncPlan(null, base)
+    private fun payload(prefs: SharedPreferences, artifact: String, minutes: Long): String {
+        val machine = prefs.getString(MACHINE_KEY, null) ?: UUID.randomUUID().toString().also {
+            prefs.edit().putString(MACHINE_KEY, it).apply()
+        }
+        val now = System.currentTimeMillis()
+        val session = JSONObject()
+            .put("machineId", machine)
+            .put("artifactId", artifact)
+            .put("startTime", iso(now - minutes * 60_000L))
+            .put("endTime", iso(now))
+        return JSONObject().put("playtimeAddList", JSONArray().put(session)).toString()
     }
 
-    /** Server adoption plus the minutes to upload for this device's play since the last sync. */
-    internal fun endPlan(base: Long, current: Long, epic: Long): EndPlan {
-        val ours = (current - base).coerceAtLeast(0L)
-        return EndPlan((maxOf(base, epic) + ours).takeIf { it != current }, ours)
-    }
+    private fun steamStopped(): Boolean =
+        !SessionState.running && (SessionState.phase == SessionPhase.IDLE || SessionState.phase == SessionPhase.FAILED)
 
-    internal data class SyncPlan(val writeMinutes: Long?, val newBase: Long)
-    internal data class EndPlan(val writeMinutes: Long?, val uploadMinutes: Long)
+    private fun playtime(text: String, appId: Int): Long = SteamLocalConfig.appStats(text, appId)?.playtimeMinutes ?: 0L
 
-    /** Epic counts seconds; Steam's "Playtime" counts minutes. */
-    internal fun steamMinutes(totalSeconds: Long): Long = totalSeconds / 60
-
-    internal fun parseMinutes(text: String): Map<String, Long>? = runCatching {
+    private fun parseMinutes(text: String, appName: String): Long? = runCatching {
         val reader = JSONTokener(text)
         val array = reader.nextValue()
         require(array is JSONArray && reader.nextClean() == '\u0000')
-        buildMap(array.length()) {
-            for (i in 0 until array.length()) {
-                val record = array.getJSONObject(i)
-                val artifact = record.opt("artifactId") as? String
-                val seconds = record.optString("totalTime").toLongOrNull()
-                require(!artifact.isNullOrBlank() && seconds != null && seconds >= 0)
-                put(artifact, steamMinutes(seconds))
-            }
+        var minutes = 0L
+        for (i in 0 until array.length()) {
+            val record = array.getJSONObject(i)
+            val artifact = record.opt("artifactId") as? String
+            val seconds = record.optString("totalTime").toLongOrNull()
+            require(!artifact.isNullOrBlank() && seconds != null && seconds >= 0)
+            if (artifact == appName) minutes = seconds / 60
         }
+        minutes
     }.getOrNull()
 
-    /** The signed-in account, its token, and the active Steam side; null when any of them is missing. */
     private fun open(context: Context): Sync? {
         val app = context.applicationContext
         val token = EpicCredentialStore.getValidAccessToken(app) ?: return null
@@ -160,13 +143,16 @@ internal object EpicPlaytime {
             .takeIf { it >= 0 && prefs.getString(OWNER_PREFIX + key, null) == account }
 
         fun totalMinutes(artifact: String, fetch: (String, String) -> String?): Long? =
-            fetch(account, token)?.let(::parseMinutes)?.let { it[artifact] ?: 0L }
+            fetch(account, token)?.let { parseMinutes(it, artifact) }
 
-        fun current(appId: Int): Long? = runCatching { file.readText() }.getOrNull()?.let {
-            SteamLocalConfig.appStats(it, appId)?.playtimeMinutes ?: 0L
+        fun readConfig(): String? = runCatching { file.readText() }.getOrNull()
+
+        fun writeMinutes(text: String, appId: Int, current: Long, target: Long): Long {
+            if (current == target) return current
+            val updated = SteamLocalConfig.setPlaytime(text, appId, target) ?: return current
+            return if (SteamLocalConfig.writeConfig(file, text, updated)) target else current
         }
 
-        /** The Steam app id DroidDeck assigned to the game, for an Epic sidecar id. */
         fun steamAppId(appName: String): Int? {
             val folder = StoreInstallRoot.gameFolders(app).firstOrNull { f ->
                 StoreGameSidecar.read(f)?.let { it.store == Store.EPIC && it.id == appName } == true
@@ -179,7 +165,7 @@ internal object EpicPlaytime {
         StoreNet.get(ALL_URL.format(account), bearer = token, userAgent = USER_AGENT, timeoutMs = TIMEOUT_MS)
 
     private fun uploadSession(account: String, token: String, payload: String): Boolean =
-        StoreNet.putJson(BULK_URL.format(account), payload, bearer = token, userAgent = USER_AGENT, timeoutMs = PUT_TIMEOUT_MS) != null
+        StoreNet.putJson(BULK_URL.format(account), payload, bearer = token, userAgent = USER_AGENT, timeoutMs = PUT_TIMEOUT_MS)
 
     private fun iso(epochMillis: Long): String = ISO.format(Date(epochMillis))
 

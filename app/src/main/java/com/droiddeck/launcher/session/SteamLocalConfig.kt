@@ -1,9 +1,17 @@
 package com.droiddeck.launcher.session
 
+import android.util.Log
 import com.droiddeck.launcher.frontend.AddedGames
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 
 object SteamLocalConfig {
+    private const val TAG = "SteamLocalConfig"
+    internal val ROOT = listOf("UserLocalConfigStore")
+    internal val STEAM = ROOT + listOf("Software", "Valve", "Steam")
+
     class AppStats(val playtimeMinutes: Long, val lastPlayed: Long)
 
     internal fun configFile(steamRoot: File): File? =
@@ -16,129 +24,172 @@ object SteamLocalConfig {
     }
 
     internal fun appStats(text: String, appId: Int): AppStats? {
-        var from = 0
-        while (true) {
-            val apps = blockSpan(text, "apps", from = from) ?: return null
-            val content = text.substring(apps.start, apps.end)
-            val app = blockSpan(content, appId.toString(), topLevel = true)?.let { content.substring(it.start, it.end) }
-            if (app != null) return AppStats(
-                PLAYTIME.find(app)?.groupValues?.get(1)?.toLongOrNull() ?: 0L,
-                LAST_PLAYED.find(app)?.groupValues?.get(1)?.toLongOrNull() ?: 0L)
-            from = apps.end
-        }
+        val steam = appSection(text, appId, STEAM)
+        val root = appSection(text, appId, ROOT)
+        if (steam == null && root == null) return null
+        fun stat(key: String): Long = (value(text, steam, key) ?: value(text, root, key))?.toLongOrNull() ?: 0L
+        return AppStats(stat("Playtime"), stat("LastPlayed"))
     }
 
-    /** Writes minutes into the signed-appid block under "apps", creating the block when missing.
-     *  Zero only updates an existing block (Steam never starts from a written zero); returns null otherwise. */
     internal fun setPlaytime(text: String, appId: Int, minutes: Long): String? {
         if (minutes < 0) return null
-        val apps = blockSpan(text, "apps") ?: return null
-        val child = childIndent(text, apps.start - 1) ?: return null
-        val content = text.substring(apps.start, apps.end)
-        val app = blockSpan(content, appId.toString(), topLevel = true)
-        if (app == null) {
-            if (minutes == 0L) return null
-            return withAppBlock(content, appId.toString(), minutes, child)
-                ?.let { text.substring(0, apps.start) + it + text.substring(apps.end) }
+        val base = when {
+            appValue(text, appId, "Playtime", STEAM) != null -> STEAM
+            appValue(text, appId, "Playtime", ROOT) != null -> ROOT
+            hasSection(text, STEAM) -> STEAM
+            else -> ROOT
         }
-        val updated = withPlaytime(content, app, minutes) ?: return null
-        return text.substring(0, apps.start) + updated + text.substring(apps.end)
+        if (minutes == 0L && appSection(text, appId, base) == null) return null
+        return withAppValue(text, appId, "Playtime", minutes.toString(), base)
     }
 
-    /** Updates Steam's copy, writing through a renamed temp file like the other localconfig writers. */
-    internal fun writePlaytime(file: File, appId: Int, minutes: Long): Boolean {
-        val config = file.parentFile ?: return false
-        val text = runCatching { file.readText() }.getOrNull() ?: return false
-        val next = setPlaytime(text, appId, minutes) ?: return false
-        if (next == text) return false
-        return runCatching {
-            val staged = File(config, "localconfig.vdf.staged")
-            staged.writeText(next)
-            if (!staged.renameTo(file)) { file.delete(); staged.renameTo(file) }
+    @Synchronized
+    internal fun writeConfig(config: File, text: String, updated: String): Boolean {
+        var staged: File? = null
+        return try {
+            if (updated == text) return config.readText() == text
+            staged = File.createTempFile(config.name, ".staged", config.parentFile)
+            staged.writeText(updated)
+            if (config.readText() != text) return false
+            Files.move(staged.toPath(), config.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
             true
-        }.getOrDefault(false)
-    }
-
-    private fun withPlaytime(content: String, app: Span, minutes: Long): String? {
-        val body = content.substring(app.start, app.end)
-        if (PLAYTIME_VALUE.containsMatchIn(body)) {
-            val replaced = PLAYTIME_VALUE.replace(body, "\"Playtime\"\t\t\"$minutes\"")
-            return content.substring(0, app.start) + replaced + content.substring(app.end)
+        } catch (e: Exception) {
+            Log.w(TAG, "could not write Steam settings to ${config.path}", e)
+            false
+        } finally {
+            staged?.delete()
         }
-        val indent = childIndent(content, app.start - 1) ?: return null
-        val at = content.indexOf('\n', app.start).takeIf { it >= 0 } ?: return null
-        val line = "$indent\"Playtime\"\t\t\"$minutes\"\n"
-        return content.substring(0, at + 1) + line + content.substring(at + 1)
     }
 
-    private fun withAppBlock(content: String, key: String, minutes: Long, child: String): String {
-        var end = content.length
-        while (end > 0 && content[end - 1] in "\n\t ") end--
-        val tail = content.substring(end)
-        val head = content.substring(0, end)
-        val block = "$child\"$key\"\n$child{\n$child\t\"Playtime\"\t\t\"$minutes\"\n$child}"
-        val separator = if (tail.startsWith("\n")) "" else "\n"
-        return "$head\n$block$separator$tail"
+    internal fun hasSection(text: String, path: List<String>): Boolean = section(text, path) != null
+
+    private fun appSection(text: String, appId: Int, base: List<String>): Entry? =
+        section(text, base + "apps" + appId.toString())
+
+    private fun value(text: String, app: Entry?, key: String): String? {
+        app ?: return null
+        return entries(text, app.valueStart, app.end).firstOrNull { !it.section && it.key.equals(key, true) }
+            ?.let { unescape(text.substring(it.valueStart + 1, it.end)) }
     }
 
-    /** The tabs before a block's opening brace, plus one more level. */
-    private fun childIndent(text: String, braceAt: Int): String? {
-        if (braceAt < 0 || braceAt >= text.length) return null
-        val lineStart = text.lastIndexOf('\n', braceAt - 1) + 1
-        var i = lineStart
-        while (i < braceAt && text[i] == '\t') i++
-        if (i != braceAt) return null
-        return "\t".repeat(i - lineStart + 1)
+    internal fun appValue(text: String, appId: Int, key: String, base: List<String> = STEAM): String? =
+        value(text, appSection(text, appId, base), key)
+
+    internal fun withAppValue(text: String, appId: Int, key: String, rawValue: String, base: List<String> = STEAM): String? {
+        val newline = if (text.contains("\r\n")) "\r\n" else "\n"
+        var updated = text
+        var path = base
+        for (pathPart in listOf("apps", appId.toString())) {
+            updated = withSection(updated, section(updated, path) ?: return null, pathPart, newline) ?: return null
+            path = path + pathPart
+        }
+        val app = section(updated, path) ?: return null
+        val value = "\"" + escape(rawValue) + "\""
+        entries(updated, app.valueStart, app.end).firstOrNull { !it.section && it.key.equals(key, true) }?.let {
+            return updated.replaceRange(it.valueStart, it.end + 1, value)
+        }
+        val lineStart = closingLine(updated, app) ?: return null
+        val indent = updated.substring(lineStart, app.end) + "\t"
+        return updated.substring(0, lineStart) + indent + "\"${escape(key)}\"\t\t" + value + newline + updated.substring(lineStart)
     }
 
-    private class Span(val start: Int, val end: Int)
+    internal fun withoutAppValue(text: String, appId: Int, key: String, base: List<String> = STEAM): String {
+        val app = appSection(text, appId, base) ?: return text
+        val entry = entries(text, app.valueStart, app.end).firstOrNull { !it.section && it.key.equals(key, true) } ?: return text
+        val lineStart = text.lastIndexOf('\n', entry.start - 1) + 1
+        val lineEnd = text.indexOf('\n', entry.end + 1).let { if (it < 0) text.length else it }
+        val onlyEntryOnLine = text.substring(lineStart, entry.start).all(Char::isWhitespace) &&
+            text.substring(entry.end + 1, lineEnd).all(Char::isWhitespace)
+        return if (onlyEntryOnLine) {
+            text.removeRange(lineStart, if (lineEnd < text.length) lineEnd + 1 else lineEnd)
+        } else {
+            text.removeRange(entry.start, entry.end + 1)
+        }
+    }
 
-    private fun blockSpan(text: String, key: String, topLevel: Boolean = false, from: Int = 0): Span? {
-        val quoted = "\"$key\""
-        var depth = 0
-        var i = from
-        while (i < text.length) {
-            when (val c = text[i]) {
-                '{' -> depth++
-                '}' -> depth--
-                '"' -> {
-                    val end = text.indexOf('"', i + 1).takeIf { it > 0 } ?: return null
-                    if ((!topLevel || depth == 0) && text.regionMatches(i, quoted, 0, quoted.length) && end == i + quoted.length - 1) {
-                        val open = text.indexOfFirst(end + 1) { !it.isWhitespace() }
-                        if (open >= 0 && text[open] == '{') {
-                            val close = matching(text, open)
-                            if (close > open) return Span(open + 1, close)
-                        }
+    private class Entry(val key: String, val start: Int, val valueStart: Int, val end: Int, val section: Boolean)
+
+    private fun section(text: String, path: List<String>): Entry? {
+        var found: Entry? = null
+        for (key in path) {
+            found = entries(text, found?.valueStart ?: -1, found?.end ?: text.length)
+                .firstOrNull { it.section && it.key.equals(key, true) } ?: return null
+        }
+        return found
+    }
+
+    private fun entries(text: String, open: Int, close: Int): List<Entry> {
+        val found = ArrayList<Entry>()
+        var key: String? = null
+        var keyStart = -1
+        var i = open + 1
+        while (i < close) {
+            when {
+                text[i] == '"' -> {
+                    val end = stringEnd(text, i) ?: return found
+                    if (key == null) {
+                        key = unescape(text.substring(i + 1, end))
+                        keyStart = i
+                    } else {
+                        found += Entry(key, keyStart, i, end, false)
+                        key = null
+                        keyStart = -1
                     }
-                    i = end
+                    i = end + 1
                 }
-                else -> if (c == '/' && text.startsWith("//", i)) i = text.indexOf('\n', i).takeIf { it > 0 } ?: text.length
+                text[i] == '{' -> {
+                    val end = sectionEnd(text, i) ?: return found
+                    key?.let { found += Entry(it, keyStart, i, end, true) }
+                    key = null
+                    keyStart = -1
+                    i = end + 1
+                }
+                text.startsWith("//", i) -> i = text.indexOf('\n', i).let { if (it < 0) close else it }
+                else -> i++
+            }
+        }
+        return found
+    }
+
+    private fun stringEnd(text: String, open: Int): Int? {
+        var i = open + 1
+        while (i < text.length) {
+            when (text[i]) {
+                '\\' -> i += 2
+                '"' -> return i
+                else -> i++
+            }
+        }
+        return null
+    }
+
+    private fun sectionEnd(text: String, open: Int): Int? {
+        var depth = 0
+        var i = open
+        while (i < text.length) {
+            when (text[i]) {
+                '"' -> i = stringEnd(text, i) ?: return null
+                '{' -> depth++
+                '}' -> if (--depth == 0) return i
             }
             i++
         }
         return null
     }
 
-    private fun matching(text: String, open: Int): Int {
-        var depth = 0
-        var i = open
-        while (i < text.length) {
-            when (text[i]) {
-                '{' -> depth++
-                '}' -> if (--depth == 0) return i
-                '"' -> i = text.indexOf('"', i + 1).takeIf { it > 0 } ?: return -1
-            }
-            i++
-        }
-        return -1
+    private fun withSection(text: String, parent: Entry, key: String, newline: String): String? {
+        if (entries(text, parent.valueStart, parent.end).any { it.section && it.key.equals(key, true) }) return text
+        val lineStart = closingLine(text, parent) ?: return null
+        val indent = text.substring(lineStart, parent.end) + "\t"
+        return text.substring(0, lineStart) + "$indent\"$key\"$newline$indent{$newline$indent}$newline" + text.substring(lineStart)
     }
 
-    private inline fun String.indexOfFirst(from: Int, predicate: (Char) -> Boolean): Int {
-        for (i in from until length) if (predicate(this[i])) return i
-        return -1
+    private fun closingLine(text: String, section: Entry): Int? {
+        val lineStart = text.lastIndexOf('\n', section.end - 1) + 1
+        return lineStart.takeIf { lineStart > section.valueStart && text.substring(lineStart, section.end).all { it == '\t' || it == ' ' } }
     }
 
-    private val PLAYTIME = Regex(""""Playtime"\s*"(\d+)"""")
-    private val PLAYTIME_VALUE = Regex(""""Playtime"\s*"\d+"""")
-    private val LAST_PLAYED = Regex(""""LastPlayed"\s*"(\d+)"""")
+    private fun escape(value: String) = value.replace("\\", "\\\\").replace("\"", "\\\"")
+
+    private fun unescape(value: String) = value.replace(Regex("\\\\(.)"), "$1")
 }

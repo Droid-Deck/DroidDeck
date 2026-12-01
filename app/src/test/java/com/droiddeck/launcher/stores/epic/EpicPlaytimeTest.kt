@@ -1,13 +1,14 @@
 package com.droiddeck.launcher.stores.epic
 
 import android.app.Application
+import com.droiddeck.launcher.session.SessionPhase
 import com.droiddeck.launcher.session.SessionPrefs
+import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.session.SteamLocalConfig
 import com.droiddeck.launcher.stores.Store
 import com.droiddeck.launcher.stores.StoreGameSidecar
 import com.droiddeck.launcher.stores.StoreInstallRoot
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -24,81 +25,6 @@ class EpicPlaytimeTest {
     private val app get() = RuntimeEnvironment.getApplication()
 
     @Test
-    fun floorsSecondsToMinutes() {
-        assertEquals(1721L, EpicPlaytime.steamMinutes(103279L))
-        assertEquals(2L, EpicPlaytime.steamMinutes(120L))
-        assertEquals(0L, EpicPlaytime.steamMinutes(59L))
-        assertEquals(0L, EpicPlaytime.steamMinutes(0L))
-    }
-
-    @Test
-    fun parsesTheAllEndpointArray() {
-        val totals = EpicPlaytime.parseMinutes(
-            """
-            [
-              {"accountId": "a", "artifactId": "e8bbb84be35640cda646233152ff3428", "totalTime": 103279},
-              {"accountId": "a", "artifactId": "Catnip", "totalTime": 647},
-              {"accountId": "a", "artifactId": "NoTime", "totalTime": 0}
-            ]
-            """.trimIndent(),
-        )!!
-        assertEquals(1721L, totals["e8bbb84be35640cda646233152ff3428"])
-        assertEquals(10L, totals["Catnip"])
-        assertEquals(0L, totals["NoTime"])
-        assertEquals(null, totals["missing"])
-    }
-
-    @Test
-    fun distinguishesInvalidResponsesFromAnEmptyLibrary() {
-        assertEquals(emptyMap<String, Long>(), EpicPlaytime.parseMinutes("[]"))
-        for (invalid in listOf("", "not json", "{}", "[] invalid", "[1]", """[{"artifactId":"A"}]""")) {
-            assertNull(EpicPlaytime.parseMinutes(invalid))
-        }
-    }
-
-    @Test
-    fun firstSyncOverwritesToTheServerTotalIgnoringLocalHistory() {
-        assertEquals(EpicPlaytime.SyncPlan(1721L, 1721L), EpicPlaytime.syncPlan(base = null, current = 120L, epic = 1721L))
-        assertEquals(EpicPlaytime.SyncPlan(60L, 60L), EpicPlaytime.syncPlan(base = null, current = 120L, epic = 60L))
-    }
-
-    @Test
-    fun firstSyncCanSaveABaseWithoutWritingTheFile() {
-        assertEquals(EpicPlaytime.SyncPlan(null, 0L), EpicPlaytime.syncPlan(base = null, current = 0L, epic = 0L))
-        assertEquals(EpicPlaytime.SyncPlan(null, 60L), EpicPlaytime.syncPlan(base = null, current = 60L, epic = 60L))
-    }
-
-    @Test
-    fun serverGrowthCarriesLocalResidualForward() {
-        // server grew by 20 (PC) while 30 local minutes were never uploaded: 120 + 20 = 140
-        assertEquals(EpicPlaytime.SyncPlan(140L, 120L), EpicPlaytime.syncPlan(base = 100L, current = 120L, epic = 120L))
-        // steady state writes nothing
-        assertEquals(EpicPlaytime.SyncPlan(null, 1721L), EpicPlaytime.syncPlan(base = 1721L, current = 1721L, epic = 1721L))
-    }
-
-    @Test
-    fun restoresASteamFileThatLostItsValue() {
-        // cloud rollback / wiped file: the server still knows 1721, restore it
-        assertEquals(EpicPlaytime.SyncPlan(1721L, 1721L), EpicPlaytime.syncPlan(base = 1721L, current = 0L, epic = 1721L))
-    }
-
-    @Test
-    fun sessionEndUploadsMinutesSinceTheLastSync() {
-        // plain session: 60 minutes played, nothing on the server grew
-        assertEquals(EpicPlaytime.EndPlan(null, 60L), EpicPlaytime.endPlan(base = 100L, current = 160L, epic = 100L))
-        // failed upload earlier: 60 + 30 go out together
-        assertEquals(EpicPlaytime.EndPlan(null, 90L), EpicPlaytime.endPlan(base = 100L, current = 190L, epic = 100L))
-    }
-
-    @Test
-    fun sessionEndAdoptsServerGrowthAndUploadsTheResidual() {
-        // the PC added 20 while this device played 30: write 150, upload the 30 played here
-        assertEquals(EpicPlaytime.EndPlan(150L, 30L), EpicPlaytime.endPlan(base = 100L, current = 130L, epic = 120L))
-        // nothing happened at all
-        assertEquals(EpicPlaytime.EndPlan(null, 0L), EpicPlaytime.endPlan(base = 1721L, current = 1721L, epic = 1721L))
-    }
-
-    @Test
     fun pullAndSessionEndUseTheParsedMinutes() {
         signIn("A")
         val appId = install("game", 2154891481L)
@@ -109,6 +35,9 @@ class EpicPlaytimeTest {
         assertEquals(1721L, minutes(file, appId))
 
         writeConfig(file, appId to 1736L)
+        server.reply = totals("game" to 103879)
+        server.pull("game")
+        assertEquals(1746L, minutes(file, appId))
         server.reply = totals("game" to 104479)
         server.end()
 
@@ -132,7 +61,7 @@ class EpicPlaytimeTest {
         writeConfig(file, appId to 130L)
         val afterPlaying = file.readText()
 
-        for (failed in listOf(null, "{\"error\":\"unavailable\"}")) {
+        for (failed in listOf(null, "{}", "[] invalid", """[{"artifactId":"game"}]""")) {
             server.reply = failed
             server.pull("game")
             server.end()
@@ -140,9 +69,13 @@ class EpicPlaytimeTest {
             assertTrue(server.uploads.isEmpty())
         }
 
-        server.reply = totals("game" to 6000)
+        server.reply = totals("game" to 7200)
+        server.acceptUpload = false
         server.end()
-        assertEquals(listOf(Upload("A", "game", 30)), server.uploads)
+        assertEquals(150L, minutes(file, appId))
+        server.acceptUpload = true
+        server.end()
+        assertEquals(List(2) { Upload("A", "game", 30) }, server.uploads)
     }
 
     @Test
@@ -251,6 +184,22 @@ class EpicPlaytimeTest {
         assertTrue(server.uploads.isEmpty())
     }
 
+    @Test
+    fun skipsDiskEditsIfSteamStartsDuringTheRequest() {
+        signIn("A")
+        val appId = install("game", 2154891481L)
+        val file = steamFile().also { writeConfig(it, appId to 100L) }
+        try {
+            EpicPlaytime.pull(app, "game") { _, _ ->
+                SessionState.phase = SessionPhase.STARTING_GUEST
+                totals("game" to 7200)
+            }
+            assertEquals(100L, minutes(file, appId))
+        } finally {
+            SessionState.phase = SessionPhase.IDLE
+        }
+    }
+
     private fun signIn(account: String) {
         EpicCredentialStore.save(app, EpicCredentialStore.TokenResult("token-$account", null, account, account, 0), merge = false)
     }
@@ -289,6 +238,7 @@ class EpicPlaytimeTest {
 
     private inner class Server {
         var reply: String? = "[]"
+        var acceptUpload = true
         val uploads = mutableListOf<Upload>()
 
         fun pull(artifact: String) = EpicPlaytime.pull(app, artifact, ::fetch)
@@ -299,7 +249,7 @@ class EpicPlaytimeTest {
             val start = Instant.parse(session.getString("startTime"))
             val end = Instant.parse(session.getString("endTime"))
             uploads.add(Upload(account, session.getString("artifactId"), (end.epochSecond - start.epochSecond) / 60))
-            true
+            acceptUpload
         }
 
         private fun fetch(account: String, token: String): String? {

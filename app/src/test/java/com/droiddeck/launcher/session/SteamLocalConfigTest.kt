@@ -4,7 +4,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class SteamLocalConfigTest {
     private val config = """
@@ -39,23 +41,36 @@ class SteamLocalConfigTest {
         }
     """.trimIndent()
 
-    // the layout Steam itself writes for a non-Steam shortcut: tabs, BadgeData under the unsigned id,
-    // playtime under the signed one (2154891481 wraps to -2140075815)
-    private val unsigned = 2154891481L
-    private val signed = -2140075815L
+    @get:Rule val temporary = TemporaryFolder()
 
-    private fun shortcutFixture(hasSignedBlock: Boolean, hasPlaytime: Boolean): String = buildString {
-        append("\"UserLocalConfigStore\"\n{\n\t\"Software\"\n\t{\n\t\t\"Valve\"\n\t\t{\n")
-        append("\t\t\t\"Steam\"\n\t\t\t{\n\t\t\t\t\"apps\"\n\t\t\t\t{\n")
-        append("\t\t\t\t\t\"$unsigned\"\n\t\t\t\t\t{\n")
-        append("\t\t\t\t\t\t\"BadgeData\"\t\t\"020000000808\"\n\t\t\t\t\t}\n")
-        if (hasSignedBlock) {
-            append("\t\t\t\t\t\"$signed\"\n\t\t\t\t\t{\n")
-            if (hasPlaytime) append("\t\t\t\t\t\t\"Playtime2wks\"\t\t\"120\"\n\t\t\t\t\t\t\"Playtime\"\t\t\"120\"\n")
-            append("\t\t\t\t\t}\n")
+    private val signed = -2140075815
+    private val shortcut = """
+        "UserLocalConfigStore"
+        {
+            "apps"
+            {
+                "2154891481" { "BadgeData" "020000000808" }
+                "$signed" { "UseSteamControllerConfig" "2" }
+            }
+            "Software"
+            {
+                "Valve"
+                {
+                    "Steam"
+                    {
+                        "apps"
+                        {
+                            "$signed"
+                            {
+                                "Playtime2wks" "120"
+                                "Playtime" "120"
+                            }
+                        }
+                    }
+                }
+            }
         }
-        append("\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n")
-    }
+    """.trimIndent()
 
     @Test
     fun readsPlaytimeAndLastPlayedPastNestedBlocks() {
@@ -78,65 +93,29 @@ class SteamLocalConfigTest {
     }
 
     @Test
-    fun updatesAnExistingPlaytimeValueInPlace() {
-        val text = shortcutFixture(hasSignedBlock = true, hasPlaytime = true)
-        val next = SteamLocalConfig.setPlaytime(text, signed.toInt(), 1721L)!!
-        assertTrue(next.contains("\"Playtime\"\t\t\"1721\""))
-        assertFalse(next.contains("\"Playtime\"\t\t\"120\""))
-        // the rest of the file, including Playtime2wks and BadgeData, is untouched
-        assertEquals(text, next.replace("\"1721\"", "\"120\""))
-        assertEquals(1721L, SteamLocalConfig.appStats(next, signed.toInt())?.playtimeMinutes)
+    fun zeroesPlaytimeInItsOwnSectionWithoutChangingOtherValues() {
+        val updated = SteamLocalConfig.setPlaytime(shortcut, signed, 0L)!!
+        assertEquals(shortcut.replace("\"Playtime\" \"120\"", "\"Playtime\" \"0\""), updated)
+        assertEquals(0L, SteamLocalConfig.appStats(updated, signed)?.playtimeMinutes)
     }
 
     @Test
-    fun doesNotTouchPlaytime2wks() {
-        val next = SteamLocalConfig.setPlaytime(shortcutFixture(true, true), signed.toInt(), 5L)!!
-        assertTrue(next.contains("\"Playtime2wks\"\t\t\"120\""))
-        assertEquals(5L, SteamLocalConfig.appStats(next, signed.toInt())?.playtimeMinutes)
+    fun createsSignedPlaytimeBlockUnderSteam() {
+        val text = shortcut.replace(signed.toString(), "123456")
+        val updated = SteamLocalConfig.setPlaytime(text, signed, 90L)!!
+        assertEquals(90L, SteamLocalConfig.appStats(updated, signed)?.playtimeMinutes)
+        assertEquals(120L, SteamLocalConfig.appStats(updated, 123456)?.playtimeMinutes)
+        assertEquals(text.substringBefore("\"Software\""), updated.substringBefore("\"Software\""))
+        assertNull(SteamLocalConfig.setPlaytime(text, signed, 0L))
     }
 
     @Test
-    fun insertsPlaytimeIntoAnEmptyAppBlock() {
-        val text = shortcutFixture(hasSignedBlock = true, hasPlaytime = false)
-        val next = SteamLocalConfig.setPlaytime(text, signed.toInt(), 45L)!!
-        assertTrue(next.contains("\"Playtime\"\t\t\"45\""))
-        assertEquals(45L, SteamLocalConfig.appStats(next, signed.toInt())?.playtimeMinutes)
-        assertTrue(next.contains("\"BadgeData\"\t\t\"020000000808\""))
-    }
-
-    @Test
-    fun createsTheAppBlockWhenSteamHasNone() {
-        val text = shortcutFixture(hasSignedBlock = false, hasPlaytime = false)
-        val next = SteamLocalConfig.setPlaytime(text, signed.toInt(), 90L)!!
-        assertTrue(next.contains("\"$signed\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"Playtime\"\t\t\"90\"\n\t\t\t\t\t}"))
-        assertEquals(90L, SteamLocalConfig.appStats(next, signed.toInt())?.playtimeMinutes)
-        // everything except the inserted block is untouched
-        assertEquals(text, next.replace("\n\t\t\t\t\t\"$signed\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"Playtime\"\t\t\"90\"\n\t\t\t\t\t}", ""))
-    }
-
-    @Test
-    fun zeroesAnExistingPlaytimeBlock() {
-        val next = SteamLocalConfig.setPlaytime(shortcutFixture(true, true), signed.toInt(), 0L)!!
-        assertTrue(next.contains("\"Playtime\"\t\t\"0\""))
-        assertEquals(0L, SteamLocalConfig.appStats(next, signed.toInt())?.playtimeMinutes)
-        assertTrue(next.contains("\"Playtime2wks\"\t\t\"120\""))
-    }
-
-    @Test
-    fun rejectsNegativeMinutesAndMissingApps() {
-        assertNull(SteamLocalConfig.setPlaytime(shortcutFixture(true, true), signed.toInt(), -5L))
-        assertNull(SteamLocalConfig.setPlaytime(shortcutFixture(false, false), signed.toInt(), 0L))
-        assertNull(SteamLocalConfig.setPlaytime("nothing here", signed.toInt(), 10L))
-    }
-
-    @Test
-    fun otherAppBlocksSurviveAnEdit() {
-        val text = shortcutFixture(true, true).replace(
-            "\t\t\t\t\t\"$unsigned\"\n",
-            "\t\t\t\t\t\"123456\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"Playtime\"\t\t\"7\"\n\t\t\t\t\t}\n\t\t\t\t\t\"$unsigned\"\n",
-        )
-        val next = SteamLocalConfig.setPlaytime(text, signed.toInt(), 1721L)!!
-        assertEquals(7L, SteamLocalConfig.appStats(next, 123456)?.playtimeMinutes)
-        assertEquals(1721L, SteamLocalConfig.appStats(next, signed.toInt())?.playtimeMinutes)
+    fun configWriteKeepsTheNewerFile() {
+        val file = temporary.newFile("localconfig.vdf")
+        file.writeText(shortcut)
+        val updated = SteamLocalConfig.setPlaytime(shortcut, signed, 90L)!!
+        assertTrue(SteamLocalConfig.writeConfig(file, shortcut, updated))
+        assertFalse(SteamLocalConfig.writeConfig(file, shortcut, shortcut))
+        assertEquals(updated, file.readText())
     }
 }

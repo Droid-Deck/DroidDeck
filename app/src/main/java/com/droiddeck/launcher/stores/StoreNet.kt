@@ -34,38 +34,19 @@ internal object StoreNet {
         }
     }
 
-    fun postJson(url: String, body: String, bearer: String? = null, userAgent: String = BROWSER_UA, timeoutMs: Int = 25_000, headers: Map<String, String> = emptyMap()): String? {
-        var conn: HttpURLConnection? = null
-        return try {
-            conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                connectTimeout = timeoutMs
-                readTimeout = timeoutMs
-                requestMethod = "POST"
-                doOutput = true
-                setRequestProperty("User-Agent", userAgent)
-                setRequestProperty("Content-Type", "application/json")
-                setRequestProperty("Accept", "application/json")
-                if (bearer != null) setRequestProperty("Authorization", "Bearer $bearer")
-                headers.forEach { (k, v) -> setRequestProperty(k, v) }
-            }
-            OutputStreamWriter(conn.outputStream, "UTF-8").use { it.write(body) }
-            val code = conn.responseCode
-            if (code !in 200..299) { Log.w(TAG, "POST $code ${StoreLog.redactUrl(url)}"); null } else readAll(conn)
-        } catch (e: Exception) {
-            Log.w(TAG, "POST failed ${StoreLog.redactUrl(url)}: ${e.javaClass.simpleName}")
-            null
-        } finally {
-            runCatching { conn?.disconnect() }
-        }
-    }
+    fun postJson(url: String, body: String, bearer: String? = null, userAgent: String = BROWSER_UA, timeoutMs: Int = 25_000, headers: Map<String, String> = emptyMap()): String? =
+        sendJson("POST", url, body, bearer, userAgent, timeoutMs, headers)
 
-    fun putJson(url: String, body: String, bearer: String? = null, userAgent: String = BROWSER_UA, timeoutMs: Int = 25_000, headers: Map<String, String> = emptyMap()): String? {
+    fun putJson(url: String, body: String, bearer: String?, userAgent: String, timeoutMs: Int): Boolean =
+        sendJson("PUT", url, body, bearer, userAgent, timeoutMs, emptyMap()) != null
+
+    private fun sendJson(method: String, url: String, body: String, bearer: String?, userAgent: String, timeoutMs: Int, headers: Map<String, String>): String? {
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = timeoutMs
                 readTimeout = timeoutMs
-                requestMethod = "PUT"
+                requestMethod = method
                 doOutput = true
                 setRequestProperty("User-Agent", userAgent)
                 setRequestProperty("Content-Type", "application/json")
@@ -75,11 +56,16 @@ internal object StoreNet {
             }
             OutputStreamWriter(conn.outputStream, "UTF-8").use { it.write(body) }
             val code = conn.responseCode
-            if (code !in 200..299) { Log.w(TAG, "PUT $code ${StoreLog.redactUrl(url)}"); null }
-            else if (code == 204 || code == 205) "" // no body; reading the empty stream fails on some implementations
-            else readAll(conn)
+            when {
+                code !in 200..299 -> {
+                    Log.w(TAG, "$method $code ${StoreLog.redactUrl(url)}")
+                    null
+                }
+                method == "PUT" || code == 204 || code == 205 -> ""
+                else -> readAll(conn)
+            }
         } catch (e: Exception) {
-            Log.w(TAG, "PUT failed ${StoreLog.redactUrl(url)}: ${e.javaClass.simpleName}")
+            Log.w(TAG, "$method failed ${StoreLog.redactUrl(url)}: ${e.javaClass.simpleName}")
             null
         } finally {
             runCatching { conn?.disconnect() }
