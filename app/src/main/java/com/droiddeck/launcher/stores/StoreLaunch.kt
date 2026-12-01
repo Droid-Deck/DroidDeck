@@ -141,6 +141,7 @@ object StoreLaunch {
     }
 
     fun adopt(folder: File, sidecar: StoreGameSidecar): StoreGameSidecar {
+        if (sidecar.store == Store.GOG) return com.droiddeck.launcher.stores.gog.GogBackend.adoptPlayTask(folder, sidecar)
         if (sidecar.store !in listOf(Store.UBISOFT, Store.ROCKSTAR) || !sidecar.isInstalled) return sidecar
         if (sidecar.store == Store.ROCKSTAR && java.nio.file.Files.isSymbolicLink(File(folder, LAUNCHER).toPath())) return sidecar.copy(launcher = null)
         val wrongExe = !sidecar.exeFile(folder).isFile || sidecar.exe.contains("installer", ignoreCase = true) || sidecar.exe.contains("autorun", ignoreCase = true)

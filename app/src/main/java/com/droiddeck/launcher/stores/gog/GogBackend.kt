@@ -10,6 +10,7 @@ import com.droiddeck.launcher.stores.StoreGameSidecar
 import com.droiddeck.launcher.stores.StoreInstallRoot
 import com.droiddeck.launcher.stores.StoreInstalls
 import com.droiddeck.launcher.stores.StoreLanguage
+import com.droiddeck.launcher.stores.StoreLaunch
 import com.droiddeck.launcher.stores.StoreLoginActivity
 import com.droiddeck.launcher.stores.StoreNet
 import com.droiddeck.launcher.stores.StoresState
@@ -21,6 +22,15 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 object GogBackend : StoreBackend {
+    const val PLAY_TASK_READ = "gogPlayTaskRead"
+
+    fun adoptPlayTask(folder: File, sidecar: StoreGameSidecar): StoreGameSidecar {
+        if (sidecar.store != Store.GOG || !sidecar.isInstalled || PLAY_TASK_READ in sidecar.extra) return sidecar
+        val task = runCatching { GogDownloadManager.pickTask(folder, sidecar.id, null, sidecar.title) }.getOrNull()
+        val next = if (task != null && task.args.isNotEmpty()) sidecar.copy(exe = task.path, workdir = task.workDir, args = task.args) else sidecar
+        return runCatching { StoreLaunch.writeLauncher(folder, next.copy(extra = next.extra + (PLAY_TASK_READ to "1"))).also { it.write(folder) } }.getOrDefault(sidecar)
+    }
+
     override val store: Store = Store.GOG
 
     override fun signIn(context: Context) {
@@ -142,7 +152,7 @@ object GogBackend : StoreBackend {
                 logo = item.logoUrl ?: fetchLogo(game.gameId),
                 extra = mapOf(com.droiddeck.launcher.frontend.WinCompSources.GOG_DEPENDENCIES to result.dependencies.joinToString(","))
                     + (if (result.dependenciesRead) mapOf(com.droiddeck.launcher.frontend.WinCompSources.LIST_READ to "1") else emptyMap())
-                    + mapOf(StoreLanguage.EXTRA to installedLanguage),
+                    + mapOf(StoreLanguage.EXTRA to installedLanguage, PLAY_TASK_READ to "1"),
             )
             if (sidecar.exe.isEmpty()) handle.log("gog: no exe found in ${folder.name}; pick one in Steam settings › Added games")
             StoreInstalls.complete(app, folder, onStep = { done, steps -> handle.stageProgress(done.toLong(), steps.toLong()) }, sidecar = if (sidecar.exe.isEmpty()) sidecar.copy(exe = "game.exe") else sidecar)

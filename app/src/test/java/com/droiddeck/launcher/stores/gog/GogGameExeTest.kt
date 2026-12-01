@@ -416,4 +416,40 @@ class GogGameExeTest {
             assertEquals(emptyList<String>(), GogDownloadManager.pickTask(root, null, null, "Blood Omen: Legacy of Kain").args)
         }
     }
+
+    @Test
+    fun anInstalledGameWithoutItsTaskArgumentsIsRepairedOnce() {
+        withFolder { root ->
+            root.exe("RIVA.EXE", 65536)
+            root.exe("dosbox/DOSBOX.EXE", 4096)
+            File(root, "goggame-1207658797.info").writeText(dosboxManifest)
+            val stale = StoreGameSidecar(Store.GOG, "1207658797", "Realms of Arkania 3", "RIVA.EXE")
+            stale.write(root)
+            val adopted = StoreLaunch.adopt(root, stale)
+            assertEquals("dosbox/DOSBOX.EXE", adopted.exe)
+            assertEquals("dosbox", adopted.workdir)
+            assertEquals("-noconsole", adopted.args[4])
+            assertEquals(StoreLaunch.LAUNCHER, adopted.launcher)
+            assertTrue(File(root, StoreLaunch.LAUNCHER).readText().contains("DOSBOX.EXE\" -conf"))
+            val saved = StoreGameSidecar.read(root)!!
+            assertEquals("dosbox/DOSBOX.EXE", saved.exe)
+            assertEquals(adopted.args, saved.args)
+            assertEquals("1", saved.extra[GogBackend.PLAY_TASK_READ])
+            assertTrue(StoreLaunch.adopt(root, saved) === saved)
+        }
+    }
+
+    @Test
+    fun anInstalledGameWhoseTaskHasNoArgumentsKeepsItsExe() {
+        withFolder { root ->
+            root.exe("bin/game.exe", 4096)
+            root.exe("other.exe", 65536)
+            File(root, "goggame-1.info").writeText("""{"playTasks":[{"category":"game","isPrimary":true,"path":"bin\\game.exe","type":"FileTask"}]}""")
+            val sidecar = StoreGameSidecar(Store.GOG, "1", "Game", "other.exe")
+            val adopted = StoreLaunch.adopt(root, sidecar)
+            assertEquals("other.exe", adopted.exe)
+            assertTrue(adopted.args.isEmpty())
+            assertEquals("1", adopted.extra[GogBackend.PLAY_TASK_READ])
+        }
+    }
 }
