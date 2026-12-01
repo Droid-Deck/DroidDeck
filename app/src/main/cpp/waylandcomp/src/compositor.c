@@ -2973,7 +2973,7 @@ static void render_scene(void) {
             r = generated >= 0 ? 0 : -1;
         else if (generated >= 0 && !(fx_on && li >= 0) && ls && ls->dmabuf_buf && ahb_swapchain_has_ahb(ls->dmabuf_buf))
             r = ahb_swapchain_present(ls->dmabuf_buf, ls, w, h, ld);
-        if (!fg_pass && generated >= 0 && !fx_on && !framegen && li >= 0 && r != 0) {
+        if (!fg_pass && generated >= 0 && !fx_on && !framegen && r != 0) {
             if (!ls || !ls->dmabuf_buf)
                 note_zero_copy_fallback(ls, NULL, ZERO_COPY_NO_SURFACE_BUFFER, w, h);
             else if (!ahb_swapchain_has_ahb(ls->dmabuf_buf))
