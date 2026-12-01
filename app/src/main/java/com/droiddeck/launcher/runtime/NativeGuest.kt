@@ -112,8 +112,9 @@ object NativeGuest {
         File(BwrapSpawner.hostPath(binds.map { BwrapSpawner.Bind.parse(it) }, root.path, cwd)).takeIf { it.isDirectory } ?: root
 
     /** A process for [guest] (argv) started as proot would with [binds], in guest directory [cwd]. */
-    fun processBuilder(context: Context, root: File, binds: List<String>, guest: List<String>, cwd: String = "/root"): ProcessBuilder =
-        ProcessBuilder(command(root, guest.first(), guest.drop(1)))
+    fun processBuilder(context: Context, root: File, binds: List<String>, guest: List<String>, cwd: String = "/root"): ProcessBuilder {
+        if (sessionMode == null) prepare(context, root)
+        return ProcessBuilder(command(root, guest.first(), guest.drop(1)))
             .directory(workingDirectory(root, binds, cwd))
             .also { builder ->
                 builder.environment().apply {
@@ -121,6 +122,7 @@ object NativeGuest {
                     putAll(sessionEnvironment(root, binds, guest.first(), SessionPrefs.guestHostname(context)))
                 }
             }
+    }
 
     private const val RUNPATH_CONF = "etc/ld.so.conf.d/zz-droiddeck-native.conf"
     private val SCAN_DIRS = listOf("usr/lib", "usr/local/lib", "opt")
@@ -149,6 +151,7 @@ object NativeGuest {
     }
 
     /** What a rootfs needs before anything runs in it natively; cheap once done. */
+    @Synchronized
     fun prepare(context: Context, root: File) {
         val relinked = relinkAbsoluteSymlinks(context, root)
         if (relinked > 0) android.util.Log.i(TAG, "native userland: $relinked absolute symlinks made relative")
@@ -169,8 +172,15 @@ object NativeGuest {
                 }
             }
 
+    private const val RELINK_STAMP = "etc/droiddeck/native-symlinks"
+
+    @JvmStatic
+    fun relinkAfterProot(root: File) {
+        File(root, RELINK_STAMP).delete()
+    }
+
     private val HOST_LINK_TARGETS = listOf("/proc", "/dev", "/sys", "/sdcard", "/storage", "/data", "/system", "/vendor", "/apex",
-        "/system_ext", "/product", "/odm", "/linkerconfig", "/mnt")
+        "/system_ext", "/product", "/odm", "/linkerconfig", "/mnt", "/root/Storage")
 
     /**
      * Symbolic links the kernel follows by itself (ld.so, Steam, anything that skips the hook) read
@@ -178,9 +188,9 @@ object NativeGuest {
      * which reads the target inside the rootfs, so each is rewritten as a relative link, which
      * resolves the same way under proot and without it. Rerun when the runtime changes.
      */
-    fun relinkAbsoluteSymlinks(context: Context, root: File): Int {
-        val stamp = File(root, "etc/droiddeck/native-symlinks")
-        val version = com.droiddeck.launcher.runtime.LinuxRuntimeInstaller.installedVersion(context).orEmpty() + "/2"
+    fun relinkAbsoluteSymlinks(context: Context, root: File, commands: () -> Sequence<List<String>> = ::procCommands): Int {
+        val stamp = File(root, RELINK_STAMP)
+        val version = com.droiddeck.launcher.runtime.LinuxRuntimeInstaller.installedVersion(context).orEmpty() + "/3"
         if (stamp.isFile && stamp.readText() == version) return 0
         val rootPath = root.toPath()
         var rewritten = 0
@@ -206,10 +216,19 @@ object NativeGuest {
 
             override fun visitFileFailed(file: java.nio.file.Path, exc: java.io.IOException) = java.nio.file.FileVisitResult.CONTINUE
         })
-        stamp.parentFile?.mkdirs()
-        stamp.writeText(version)
+        if (!prootRunning(LinuxRuntime.prootBinary(context).path, commands())) {
+            stamp.parentFile?.mkdirs()
+            stamp.writeText(version)
+        }
         return rewritten
     }
+
+    internal fun prootRunning(proot: String, commands: Sequence<List<String>>): Boolean =
+        commands.any { args -> args.take(2).any { it == proot } }
+
+    private fun procCommands(): Sequence<List<String>> = (File("/proc").listFiles() ?: emptyArray()).asSequence()
+        .filter { it.name.all(Char::isDigit) }
+        .mapNotNull { runCatching { File(it, "cmdline").readText().split('\u0000') }.getOrNull() }
 
     /**
      * The guest path that host path [target] stands for in a session with [binds] ("src:dst"), or null

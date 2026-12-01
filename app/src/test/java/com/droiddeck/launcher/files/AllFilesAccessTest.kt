@@ -21,4 +21,20 @@ class AllFilesAccessTest {
         assertTrue(AllFilesAccess.missing(sdk = 35) { false })
         assertFalse(AllFilesAccess.missing(sdk = 35) { true })
     }
+
+    @Test
+    fun onlySharedStorageNeedsIt() {
+        assertTrue(AllFilesAccess.covers("/storage/emulated/0"))
+        assertTrue(AllFilesAccess.covers("/storage/1A2B-3C4D/Games"))
+        assertTrue(AllFilesAccess.covers("/sdcard/Download"))
+        assertFalse(AllFilesAccess.covers("/storage/emulated/0/Android/data"))
+        assertFalse(AllFilesAccess.covers("/storage/1A2B-3C4D/Android/obb"))
+        assertTrue(AllFilesAccess.covers("/storage/emulated/0/Android"))
+        assertTrue(AllFilesAccess.covers("/storage/emulated/0/Android/database"))
+        assertTrue(AllFilesAccess.covers("/storage/emulated/0/Download/Android/data"))
+        assertTrue(AllFilesAccess.covers("/storage/1A2B-3C4D/Games/Android/obb/x"))
+        assertFalse(AllFilesAccess.covers("/storage/emulated/0/Android/data/com.droiddeck.launcher/files"))
+        assertFalse(AllFilesAccess.covers("/storage/1A2B-3C4D/Android/obb/com.droiddeck.launcher"))
+        assertFalse(AllFilesAccess.covers("/data/user/0/com.droiddeck.launcher/files"))
+    }
 }
