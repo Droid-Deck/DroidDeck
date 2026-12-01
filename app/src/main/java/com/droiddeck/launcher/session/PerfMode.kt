@@ -82,6 +82,16 @@ object PerfMode {
     internal fun panelHeld(requestedHz: Float, activeHz: Float): Boolean =
         requestedHz > 1f && activeHz > 1f && Math.abs(requestedHz - activeHz) > 0.5f
 
+    fun frameRateVote(a: Activity, activeHz: Float): Float = try {
+        val display = if (Build.VERSION.SDK_INT >= 30) a.display else @Suppress("DEPRECATION") a.windowManager.defaultDisplay
+        val wanted = a.window.attributes.preferredDisplayModeId
+        val requested = display?.supportedModes?.firstOrNull { wanted != 0 && it.modeId == wanted }
+        frameRateVote(requested?.refreshRate ?: 0f, activeHz)
+    } catch (t: Throwable) { Log.w(TAG, "frame rate vote", t); activeHz }
+
+    internal fun frameRateVote(requestedHz: Float, activeHz: Float): Float =
+        requestedHz.takeIf { it > 1f } ?: activeHz
+
     fun pacedRate(ownLimit: Int, limiterRate: Int, limiterRefresh: Int, steadyRate: Int): Int = when {
         ownLimit > 0 -> ownLimit
         limiterRate <= 0 -> steadyRate
