@@ -2272,6 +2272,69 @@ static void bind_output(struct wl_client *c, void *data, uint32_t ver, uint32_t 
 
 struct draw_list { struct vkp_draw *d; int n, cap; };
 
+#define ZERO_COPY_FALLBACK_SIGNATURES 32u
+enum zero_copy_fallback_reason {
+    ZERO_COPY_NO_SURFACE_BUFFER = 1,
+    ZERO_COPY_NO_GRALLOC_AHB = 2,
+    ZERO_COPY_AHB_PRESENT_FAILED = 3
+};
+struct zero_copy_fallback_signature {
+    uint32_t reason, format, stride, offset;
+    int width, height;
+    uint64_t modifier;
+};
+static struct zero_copy_fallback_signature g_zero_copy_fallbacks[ZERO_COPY_FALLBACK_SIGNATURES];
+static uint32_t g_zero_copy_fallback_count;
+static int g_zero_copy_fallback_limit_logged;
+
+static int zero_copy_fallback_should_log(const struct dmabuf_buffer *b, uint32_t reason) {
+    const struct zero_copy_fallback_signature key = {
+        .reason = reason, .format = b ? b->format : 0,
+        .stride = b && b->n_planes ? b->stride[0] : 0,
+        .offset = b && b->n_planes ? b->offset[0] : 0,
+        .width = b ? b->width : 0, .height = b ? b->height : 0,
+        .modifier = b ? b->modifier : 0};
+    for (uint32_t i = 0; i < g_zero_copy_fallback_count; i++) {
+        const struct zero_copy_fallback_signature *seen = &g_zero_copy_fallbacks[i];
+        if (seen->reason == key.reason && seen->format == key.format && seen->stride == key.stride &&
+            seen->offset == key.offset && seen->width == key.width && seen->height == key.height &&
+            seen->modifier == key.modifier)
+            return 0;
+    }
+    if (g_zero_copy_fallback_count >= ZERO_COPY_FALLBACK_SIGNATURES) {
+        if (!g_zero_copy_fallback_limit_logged) {
+            g_zero_copy_fallback_limit_logged = 1;
+            droiddeck_log("layer", "zero-copy: further fallback diagnostics suppressed after %u distinct buffer signatures",
+                          ZERO_COPY_FALLBACK_SIGNATURES);
+        }
+        return 0;
+    }
+    g_zero_copy_fallbacks[g_zero_copy_fallback_count++] = key;
+    return 1;
+}
+
+static void note_zero_copy_fallback(struct surface *s, const struct dmabuf_buffer *b, uint32_t reason,
+                                    int scene_w, int scene_h) {
+    if (!zero_copy_fallback_should_log(b, reason)) return;
+    char name[160] = "unknown surface";
+    if (s) describe(s, name, sizeof(name));
+    if (reason == ZERO_COPY_NO_SURFACE_BUFFER) {
+        droiddeck_log("layer", "zero-copy: layer candidate %s has no associated Wayland surface buffer; using the layer-copy path",
+                      name);
+    } else {
+        droiddeck_log("layer", "zero-copy: %s buffer %c%c%c%c %dx%d stride %u offset %u modifier 0x%llx %s; "
+                      "scene %dx%d will use the layer-copy path",
+                      name, b->format & 0xff, (b->format >> 8) & 0xff, (b->format >> 16) & 0xff,
+                      (b->format >> 24) & 0xff, b->width, b->height,
+                      b->n_planes ? b->stride[0] : 0, b->n_planes ? b->offset[0] : 0,
+                      (unsigned long long)b->modifier,
+                      reason == ZERO_COPY_NO_GRALLOC_AHB
+                          ? "has no registered gralloc AHardwareBuffer"
+                          : "has a registered gralloc AHardwareBuffer but direct presentation failed",
+                      scene_w, scene_h);
+    }
+}
+
 static int add_cursor(struct draw_list *dl, int scene_w);
 
 static struct vkp_image *surface_image(struct surface *s) {
@@ -2910,6 +2973,14 @@ static void render_scene(void) {
             r = generated >= 0 ? 0 : -1;
         else if (generated >= 0 && !(fx_on && li >= 0) && ls && ls->dmabuf_buf && ahb_swapchain_has_ahb(ls->dmabuf_buf))
             r = ahb_swapchain_present(ls->dmabuf_buf, ls, w, h, ld);
+        if (!fg_pass && generated >= 0 && !fx_on && li >= 0 && r != 0) {
+            if (!ls || !ls->dmabuf_buf)
+                note_zero_copy_fallback(ls, NULL, ZERO_COPY_NO_SURFACE_BUFFER, w, h);
+            else if (!ahb_swapchain_has_ahb(ls->dmabuf_buf))
+                note_zero_copy_fallback(ls, ls->dmabuf_buf, ZERO_COPY_NO_GRALLOC_AHB, w, h);
+            else
+                note_zero_copy_fallback(ls, ls->dmabuf_buf, ZERO_COPY_AHB_PRESENT_FAILED, w, h);
+        }
         if (r == 0 && !fg_pass) g_zero_copy_shown = ls;
         else settle_unwaited();
         if (!fg_pass && generated >= 0 && r != 0 && li >= 0)
