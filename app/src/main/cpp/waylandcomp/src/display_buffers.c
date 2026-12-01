@@ -299,9 +299,19 @@ static int on_listen(int fd, uint32_t mask, void *data) {
 }
 
 void display_buffers_match(struct wl_client *c, struct wl_resource *buffer, struct dmabuf_buffer *b) {
+    static int invalid_logged, identity_miss_logged, layout_miss_logged;
     struct stat st;
     struct entry *e;
-    if (!g_loop || wl_list_empty(&g_entries) || b->n_planes != 1 || b->offset[0] != 0 || fstat(b->fd[0], &st) != 0) return;
+    if (!g_loop || wl_list_empty(&g_entries)) return;
+    if (b->n_planes != 1 || b->offset[0] != 0 || fstat(b->fd[0], &st) != 0) {
+        if (!invalid_logged) {
+            invalid_logged = 1;
+            droiddeck_log("layer", "display buffers: cannot associate %s's DMA-BUF with gralloc (planes %u, offset %u, fstat %s)",
+                       droiddeck_client_name(c), b->n_planes, b->offset[0],
+                       fcntl(b->fd[0], F_GETFD) < 0 ? strerror(errno) : "ok");
+        }
+        return;
+    }
     wl_list_for_each(e, &g_entries, link) {
         if (e->dev != st.st_dev || e->ino != st.st_ino) continue;
         AHardwareBuffer_Desc d;
@@ -311,10 +321,28 @@ void display_buffers_match(struct wl_client *c, struct wl_resource *buffer, stru
                                           (uint32_t)b->height == e->height
                                         : (b->modifier == MOD_LINEAR || b->modifier == MOD_INVALID) &&
                                           e->stride == b->stride[0];
-        if (laid_out && e->format == ahb_format_of(b->format, e->modifier) && b->width > 0 && b->height > 0 &&
-            (uint32_t)b->width <= d.width && (uint32_t)b->height <= d.height)
+        const uint32_t expected_format = ahb_format_of(b->format, e->modifier);
+        const int dimensions = b->width > 0 && b->height > 0 &&
+                              (uint32_t)b->width <= d.width && (uint32_t)b->height <= d.height;
+        if (laid_out && e->format == expected_format && dimensions) {
             ahb_swapchain_adopt(c, buffer, b, e->ahb, e->modifier);
+        } else if (!layout_miss_logged) {
+            layout_miss_logged = 1;
+            droiddeck_log("layer", "display buffers: gralloc DMA-BUF identity matched but layout was rejected for %s: %c%c%c%c %dx%d stride %u offset %u modifier 0x%llx; gralloc %ux%u stride %u format 0x%x, expected format 0x%x (layout %s, dimensions %s)",
+                       droiddeck_client_name(c), b->format & 0xff, (b->format >> 8) & 0xff,
+                       (b->format >> 16) & 0xff, (b->format >> 24) & 0xff, b->width, b->height,
+                       b->stride[0], b->offset[0], (unsigned long long)b->modifier,
+                       e->width, e->height, e->stride, e->format, expected_format,
+                       laid_out ? "ok" : "mismatch", dimensions ? "ok" : "mismatch");
+        }
         return;
+    }
+    if (!identity_miss_logged) {
+        identity_miss_logged = 1;
+        droiddeck_log("layer", "display buffers: no registered gralloc allocation matches %s's DMA-BUF identity: %c%c%c%c %dx%d stride %u offset %u modifier 0x%llx; imported normally, copy path only",
+                   droiddeck_client_name(c), b->format & 0xff, (b->format >> 8) & 0xff,
+                   (b->format >> 16) & 0xff, (b->format >> 24) & 0xff, b->width, b->height,
+                   b->stride[0], b->offset[0], (unsigned long long)b->modifier);
     }
 }
 
