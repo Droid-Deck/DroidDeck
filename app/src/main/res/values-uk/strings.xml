@@ -1257,6 +1257,11 @@
     <string name="agent_action_prepare">Підготувати</string>
     <string name="agent_connection_off">Бездротове налагодження недоступне; «Сполучити» увімкне його</string>
     <string name="agent_action_pair">Сполучити</string>
+    <string name="agent_step_connection_quest_hint">У Quest немає екрана підключення. Один раз виконайте на комп’ютері: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS і adb tcpip 5555. Потім торкніться «Дозволити» й підтвердьте запит у шоломі</string>
+    <string name="agent_action_allow">Дозволити</string>
+    <string name="agent_connection_quest_waiting">Підтвердьте «Дозволити налагодження?» у шоломі, позначивши «Завжди дозволяти»</string>
+    <string name="agent_connection_quest_failed">Не вдалося підключитися. Підтвердьте запит на налагодження в шоломі, а якщо його не було, виконайте adb tcpip 5555 на комп’ютері й спробуйте ще раз</string>
+    <string name="agent_connection_quest_off">Бездротове налагодження недоступне. Торкніться «Дозволити», щоб налаштувати його знову</string>
     <string name="agent_action_install">Установити</string>
     <string name="agent_action_sign_in">Увійти</string>
     <string name="upd_pr">PR #%1$d</string>

@@ -1993,11 +1993,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         }
         }
 
-        val askAllFiles = Build.VERSION.SDK_INT >= 30 && com.droiddeck.launcher.files.AllFilesAccess.missing() &&
-            !SessionPrefs.allFilesAsked(this)
-        if (savedInstanceState == null) {
-            if (!askAllFiles) ui.post { startSteamAtStartupIfEnabled(cold = true) }
-        }
+        if (savedInstanceState == null) ui.post { startSteamAtStartupIfEnabled(cold = true) }
         saved?.let { state ->
             restoreCompatLaunch(state)
             pendingSwitch = savedIntent(state, KEY_PENDING_SWITCH)
@@ -2005,13 +2001,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         }
 
         val wanted = ArrayList<String>()
-        if (Build.VERSION.SDK_INT >= 30) {
-            // From targetSdk 30, shared storage outside the app's own folders is all-files access or nothing.
-            if (askAllFiles) {
-                SessionPrefs.setAllFilesAsked(this)
-                com.droiddeck.launcher.files.AllFilesAccess.open(this)
-            }
-        } else if (checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+        // From Android 11, shared storage outside the app's own folders is all-files access, which the file picker asks for when a shared drive is opened.
+        if (Build.VERSION.SDK_INT < 30 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
             wanted.add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         }
         if (SessionPrefs.micEnabled(this) && !SessionPrefs.micAsked(this)
@@ -2020,6 +2011,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             SessionPrefs.setMicAsked(this)
         }
         if (wanted.isNotEmpty()) requestPermissions(wanted.toTypedArray(), 1)
+        com.droiddeck.launcher.session.Onboarding.onFirstRunReady = firstRunReady
         Thread({ com.droiddeck.launcher.stores.StoreAccounts.encryptAll(this) }, "store-credentials").start()
         if (!SessionState.running) Thread({
             com.droiddeck.launcher.session.LogMigration.run(this)
@@ -2272,7 +2264,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             !com.droiddeck.launcher.input.PadBridge.isControllerMotionEvent(event)) return
         val device = event.device ?: return
         val rxRy = com.droiddeck.launcher.input.PadBridge.rightStickUsesRxRy(event, device, rightStickLayouts)
-            ?: return
+            ?: run {
+                if (rightStickScrollDeviceId == event.deviceId) stopRightStickScroll()
+                return
+            }
         val axis = if (rxRy) android.view.MotionEvent.AXIS_RY else android.view.MotionEvent.AXIS_RZ
         val value = event.getAxisValue(axis)
         if (kotlin.math.abs(value) < 0.55f) {
@@ -2299,7 +2294,22 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         return super.dispatchGenericMotionEvent(event)
     }
 
+    @Volatile private var inFront = false
+    private var autoSteamPending = false
+
+    /** Runs on the worker thread that finishes setup, so the foreground state is read as setup completes, not when the UI thread gets to it. */
+    private val firstRunReady: () -> Unit = {
+        val front = inFront
+        runOnUiThread { if (front) autoStartSteam() }
+    }
+
+    private fun autoStartSteam() {
+        if (isFinishing || isDestroyed || SessionState.running || !inFront) return
+        if (busy) autoSteamPending = true else playSteam()
+    }
+
     override fun onPause() {
+        inFront = false
         stopRightStickScroll()
         compatLaunchVisible = false
         if (android.os.Build.VERSION.SDK_INT >= 29) com.droiddeck.launcher.ui.DualScreenPanel.ownerPaused(taskId, true)
@@ -2308,6 +2318,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     override fun onResume() {
         super.onResume()
+        inFront = true
         if (!homeChoiceOpen) {
             HomeApp.releaseUnusedHomeEntry(this)
             refreshHomeAppState()
@@ -2443,6 +2454,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     override fun onDestroy() {
         // The queued launch was saved before this; a restored activity keeps its copy, and this one must not start it too.
+        if (com.droiddeck.launcher.session.Onboarding.onFirstRunReady === firstRunReady) com.droiddeck.launcher.session.Onboarding.onFirstRunReady = null
         queuedLaunchRunner.destroy()
         triggerKeys.cancel()
         launchCoordinator.cancelAll()
@@ -3742,6 +3754,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 refresh()
                 com.droiddeck.launcher.agent.AgentHost.refresh(this)
                 if (ok == true && LinuxRuntime.isInstalled(this)) { protons.checkUpdates(); protons.ensureSteamClient() }
+                if (autoSteamPending) { autoSteamPending = false; autoStartSteam() }
             }
         }, "runtime-operation").start()
     }

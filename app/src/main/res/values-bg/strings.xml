@@ -1249,6 +1249,11 @@
     <string name="agent_action_prepare">Подготви</string>
     <string name="agent_connection_off">Безжичното отстраняване на грешки не е достъпно; сдвояването го включва</string>
     <string name="agent_action_pair">Сдвой</string>
+    <string name="agent_step_connection_quest_hint">Quest няма екран за сдвояване. От компютър изпълнете веднъж: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS и adb tcpip 5555. След това докоснете „Разреши“ и приемете запитването в шлема</string>
+    <string name="agent_action_allow">Разреши</string>
+    <string name="agent_connection_quest_waiting">Приемете „Разрешаване на отстраняването на грешки?“ в шлема с отметка „Винаги разрешавай“</string>
+    <string name="agent_connection_quest_failed">Неуспешно свързване. Приемете запитването за отстраняване на грешки в шлема, а ако не се е появило, изпълнете adb tcpip 5555 от компютър и опитайте отново</string>
+    <string name="agent_connection_quest_off">Безжичното отстраняване на грешки не е достъпно. Докоснете „Разреши“, за да го настроите отново</string>
     <string name="agent_action_install">Инсталирай</string>
     <string name="agent_action_sign_in">Влез</string>
     <string name="upd_pr">PR #%1$d</string>

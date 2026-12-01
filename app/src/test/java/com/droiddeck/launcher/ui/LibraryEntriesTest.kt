@@ -122,6 +122,19 @@ class LibraryEntriesTest {
         assertEquals(listOf("steam", "xbox", "itch", "gamejolt"), librarySources(entries, listOf("xbox", "itch", "gamejolt"), setOf("itch", "gamejolt")))
     }
 
+    @Test fun everySignedInStoreKeepsItsTabWhenItsLibraryIsEmptyOrFailedToLoad() {
+        val entries = listOf(LibraryEntry("epic:1", "epic", "Game", null, null, true))
+        val order = listOf("epic", Store.ROCKSTAR.id, "gog")
+        val always = alwaysLibraryTabs(listOf(Store.STEAM, Store.ROCKSTAR), stores = true, soundMode = false)
+        assertEquals(listOf("steam", "epic", "rockstar", "battlenet", "added"), librarySources(entries, order, always))
+    }
+
+    @Test fun signedOutStoresAndSoundtrackModeDoNotGainEmptyTabs() {
+        assertEquals(setOf("added", "battlenet"), alwaysLibraryTabs(emptyList(), stores = true, soundMode = false))
+        assertEquals(setOf("added", "battlenet"), alwaysLibraryTabs(listOf(Store.STEAM, Store.ROCKSTAR), stores = true, soundMode = true))
+        assertEquals(emptySet<String>(), alwaysLibraryTabs(emptyList(), stores = false, soundMode = false))
+    }
+
     @Test fun gameKeysNameEitherAnAppOrAStoreProduct() {
         GameRef.parse("app:440").let { assertEquals(440, it.appId); assertNull(it.store) }
         GameRef.parse("app:-12").let { assertEquals(-12, it.appId) }

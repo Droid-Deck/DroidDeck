@@ -7,6 +7,7 @@ import com.droiddeck.launcher.R
 import com.droiddeck.launcher.frontend.AddedGames
 import com.droiddeck.launcher.runtime.BattleNet
 import com.droiddeck.launcher.runtime.LinuxRuntime
+import com.droiddeck.launcher.session.GameStorage
 import com.droiddeck.launcher.stores.CatalogItem
 import com.droiddeck.launcher.stores.InstalledStoreGame
 import com.droiddeck.launcher.stores.Store
@@ -130,13 +131,13 @@ object BattleNetClient {
         StoresState.post { opener?.invoke(args) }
     }
 
-    fun library(context: Context, root: File = preferred(context)): List<String> =
-        AddedGames.guestPath(context, StoreInstallRoot.storeDir(root, Store.BATTLENET))?.let { listOf("--library", it) }.orEmpty()
+    fun library(context: Context, root: File? = preferred(context)): List<String> =
+        root?.let { AddedGames.guestPath(context, StoreInstallRoot.storeDir(it, Store.BATTLENET)) }?.let { listOf("--library", it) }.orEmpty()
 
-    internal fun preferred(context: Context): File {
+    internal fun preferred(context: Context): File? {
         val second = StoreInstallRoot.libraryRoot(context)?.absolutePath
         return StoreInstallRoot.targets(context).firstOrNull { it.root.absolutePath == second && (it.root.isDirectory || it.root.mkdirs()) }?.root
-            ?: StoreInstallRoot.internalRoot(context)
+            ?: StoreInstallRoot.internalRoot(context).takeIf { second == null && !GameStorage.disconnected(context) }
     }
 
     fun installGame(context: Context, uid: String, root: File) {

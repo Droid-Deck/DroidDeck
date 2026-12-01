@@ -1257,6 +1257,11 @@
     <string name="agent_action_prepare">Przygotuj</string>
     <string name="agent_connection_off">Debugowanie bezprzewodowe jest niedostępne; Paruj, aby je włączyć</string>
     <string name="agent_action_pair">Paruj</string>
+    <string name="agent_step_connection_quest_hint">Quest nie ma ekranu parowania. Na komputerze uruchom raz: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS oraz adb tcpip 5555. Następnie dotknij Zezwól i zaakceptuj monit w goglach</string>
+    <string name="agent_action_allow">Zezwól</string>
+    <string name="agent_connection_quest_waiting">Zaakceptuj „Zezwolić na debugowanie?” w goglach z zaznaczonym Zawsze zezwalaj</string>
+    <string name="agent_connection_quest_failed">Nie udało się połączyć. Zaakceptuj monit debugowania w goglach, a jeśli się nie pojawił, uruchom adb tcpip 5555 na komputerze i spróbuj ponownie</string>
+    <string name="agent_connection_quest_off">Debugowanie bezprzewodowe jest nieosiągalne. Dotknij Zezwól, aby skonfigurować je ponownie</string>
     <string name="agent_action_install">Zainstaluj</string>
     <string name="agent_action_sign_in">Zaloguj się</string>
     <string name="upd_pr">PR #%1$d</string>

@@ -1252,6 +1252,11 @@
     <string name="agent_action_prepare">Préparer</string>
     <string name="agent_connection_off">Le débogage sans fil n\'est pas accessible ; « Associer » l\'active</string>
     <string name="agent_action_pair">Associer</string>
+    <string name="agent_step_connection_quest_hint">Le Quest n\'a pas d\'écran d\'association. Depuis un ordinateur, exécutez une fois : adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS et adb tcpip 5555. Touchez ensuite Autoriser et acceptez la demande dans le casque</string>
+    <string name="agent_action_allow">Autoriser</string>
+    <string name="agent_connection_quest_waiting">Acceptez « Autoriser le débogage ? » dans le casque, avec Toujours autoriser coché</string>
+    <string name="agent_connection_quest_failed">Connexion impossible. Acceptez la demande de débogage dans le casque ou, si elle n\'est pas apparue, exécutez adb tcpip 5555 depuis un ordinateur et réessayez</string>
+    <string name="agent_connection_quest_off">Le débogage sans fil est injoignable. Touchez Autoriser pour le configurer à nouveau</string>
     <string name="agent_action_install">Installer</string>
     <string name="agent_action_sign_in">Se connecter</string>
     <string name="upd_pr">PR #%1$d</string>

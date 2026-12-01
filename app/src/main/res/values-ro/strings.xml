@@ -1253,6 +1253,11 @@
     <string name="agent_action_prepare">Pregătește</string>
     <string name="agent_connection_off">Depanarea fără fir nu este accesibilă; „Asociază” o activează</string>
     <string name="agent_action_pair">Asociază</string>
+    <string name="agent_step_connection_quest_hint">Quest nu are ecran de asociere. De pe un computer, rulează o dată: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS și adb tcpip 5555. Apoi atinge Permite și acceptă solicitarea în cască</string>
+    <string name="agent_action_allow">Permite</string>
+    <string name="agent_connection_quest_waiting">Acceptă „Permiți remedierea erorilor?” în cască, cu Permite întotdeauna bifat</string>
+    <string name="agent_connection_quest_failed">Conectarea a eșuat. Acceptă solicitarea de remediere a erorilor în cască sau, dacă nu a apărut, rulează adb tcpip 5555 de pe un computer și încearcă din nou</string>
+    <string name="agent_connection_quest_off">Remedierea wireless a erorilor nu este accesibilă. Atinge Permite pentru a o configura din nou</string>
     <string name="agent_action_install">Instalează</string>
     <string name="agent_action_sign_in">Conectați-vă</string>
     <string name="upd_pr">PR #%1$d</string>

@@ -7,6 +7,7 @@
 #include "droiddeck-ahb-v1-server-protocol.h"
 #include <android/hardware_buffer.h>
 #include <errno.h>
+#include <linux/sync_file.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
@@ -133,10 +134,10 @@ static void handle_released(uint64_t id, int fd) {
     if (fd >= 0) {
         struct droiddeck_dma_buf_sync_file imp = {.flags = DROIDDECK_DMA_BUF_SYNC_READ, .fd = fd};
         int dmabuf_fd = droiddeck_dmabuf_fd(ab->b);
-        if (!ab->display && dmabuf_fd >= 0 && ioctl(dmabuf_fd, DROIDDECK_DMA_BUF_IOCTL_IMPORT_SYNC_FILE, &imp) == 0) {
+        if (dmabuf_fd >= 0 && ioctl(dmabuf_fd, DROIDDECK_DMA_BUF_IOCTL_IMPORT_SYNC_FILE, &imp) == 0) {
             close(fd);
         } else {
-            if (!ab->display && !g_import_failed_logged) {
+            if (!g_import_failed_logged) {
                 g_import_failed_logged = 1;
                 droiddeck_log("layer", "zero-copy: DMA_BUF_IOCTL_IMPORT_SYNC_FILE failed (%s): releases wait for the display's fence here instead",
                            strerror(errno));
@@ -145,6 +146,12 @@ static void handle_released(uint64_t id, int fd) {
             if (poll(&p, 1, 0) > 0) {
                 close(fd);
             } else {
+                if (ab->fence_src) {
+                    struct sync_merge_data m = {.name = "droiddeck-release", .fd2 = fd};
+                    if (ioctl(ab->fence_fd, SYNC_IOC_MERGE, &m) == 0) { close(fd); fd = m.fence; }
+                    wl_event_source_remove(ab->fence_src);
+                    close(ab->fence_fd);
+                }
                 ab->fence_fd = fd;
                 ab->fence_src = wl_event_loop_add_fd(g_loop, fd, WL_EVENT_READABLE, on_fence_readable, ab);
                 if (!ab->fence_src) { close(fd); ab->fence_fd = -1; }
@@ -152,6 +159,7 @@ static void handle_released(uint64_t id, int fd) {
             }
         }
     }
+    if (ab->fence_src) return;
     send_deferred_release(ab);
     maybe_free(ab);
 }

@@ -24,6 +24,28 @@ class CiChecksTest(unittest.TestCase):
         gradle = (ROOT / 'app/build.gradle').read_text()
         self.assertIn("gitValue(['show', '-s', '--format=%ct', '--end-of-options', sourceCommit])", gradle)
 
+    def test_robolectric_cache_saves_and_restores_the_same_absolute_path(self):
+        steps = yaml.safe_load((ROOT / '.github/workflows/build.yml').read_text())['jobs']['build']['steps']
+        caches = [step['with'] for step in steps if step.get('uses', '').startswith('actions/cache')]
+        for cache in caches:
+            for path in cache['path'].split('\n'):
+                self.assertNotIn('..', path.split('/'))
+        robolectric = [cache['path'] for cache in caches if cache['key'].startswith('robolectric-')]
+        self.assertEqual(robolectric, ['${{ steps.robolectric-jars.outputs.path }}'] * 2)
+
+    def test_unit_test_retry_requires_maven_exception(self):
+        steps = yaml.safe_load((ROOT / '.github/workflows/build.yml').read_text())['jobs']['build']['steps']
+        run = next(step['run'] for step in steps if step.get('id') == 'unit-tests')
+        line = next(line for line in run.splitlines() if 'grep -Eq' in line)
+        pattern = shlex.split(line)[shlex.split(line).index('-Eq') + 1]
+        for log, expected in (
+            ("Caused by: org.gradle.internal.resource.transport.http.HttpErrorStatusCodeException: Could not GET 'https://repo.maven.apache.org/maven2/a.jar'. Received status code 429 from server: Too Many Requests", 0),
+            ("Caused by: java.io.IOException: Server returned HTTP response code: 429 for URL: https://repo.maven.apache.org/maven2/a.jar", 0),
+            ("SomeTest > test FAILED: Too Many Requests", 1),
+            ("Caused by: java.lang.AssertionError: HTTP 429", 1),
+        ):
+            self.assertEqual(subprocess.run(['grep', '-Eq', pattern], input=log, text=True).returncode, expected)
+
     def test_report_comment_lookup_ignores_human_marker(self):
         if not shutil.which('jq'):
             self.skipTest('jq required to execute comment selection')
