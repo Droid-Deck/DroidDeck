@@ -1249,6 +1249,11 @@
     <string name="agent_action_prepare">Forbered</string>
     <string name="agent_connection_off">Trådløs feilsøking er ikke tilgjengelig; Par slår den på</string>
     <string name="agent_action_pair">Par</string>
+    <string name="agent_step_connection_quest_hint">Quest har ingen sammenkoblingsskjerm. Kjør én gang fra en datamaskin: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS og adb tcpip 5555. Trykk deretter på Tillat og godta spørsmålet i hodesettet</string>
+    <string name="agent_action_allow">Tillat</string>
+    <string name="agent_connection_quest_waiting">Godta «Vil du tillate feilsøking?» i hodesettet med Tillat alltid avkrysset</string>
+    <string name="agent_connection_quest_failed">Kunne ikke koble til. Godta feilsøkingsspørsmålet i hodesettet, eller kjør adb tcpip 5555 fra en datamaskin og prøv igjen hvis det ikke dukket opp</string>
+    <string name="agent_connection_quest_off">Trådløs feilsøking kan ikke nås. Trykk på Tillat for å sette den opp på nytt</string>
     <string name="agent_action_install">Installer</string>
     <string name="agent_action_sign_in">Logg inn</string>
     <string name="upd_pr">PR #%1$d</string>

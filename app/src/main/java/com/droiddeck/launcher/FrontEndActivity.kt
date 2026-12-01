@@ -2264,7 +2264,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             !com.droiddeck.launcher.input.PadBridge.isControllerMotionEvent(event)) return
         val device = event.device ?: return
         val rxRy = com.droiddeck.launcher.input.PadBridge.rightStickUsesRxRy(event, device, rightStickLayouts)
-            ?: return
+            ?: run {
+                if (rightStickScrollDeviceId == event.deviceId) stopRightStickScroll()
+                return
+            }
         val axis = if (rxRy) android.view.MotionEvent.AXIS_RY else android.view.MotionEvent.AXIS_RZ
         val value = event.getAxisValue(axis)
         if (kotlin.math.abs(value) < 0.55f) {

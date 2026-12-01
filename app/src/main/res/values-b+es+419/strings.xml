@@ -1280,6 +1280,11 @@
     <string name="agent_action_prepare">Preparar</string>
     <string name="agent_connection_off">No se puede acceder a la depuración inalámbrica; Vincular la activa</string>
     <string name="agent_action_pair">Vincular</string>
+    <string name="agent_step_connection_quest_hint">Quest no tiene pantalla de vinculación. Desde una computadora, ejecuta una vez: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS y adb tcpip 5555. Luego toca Permitir y acepta el aviso en el visor</string>
+    <string name="agent_action_allow">Permitir</string>
+    <string name="agent_connection_quest_waiting">Acepta «¿Permitir depuración?» en el visor, con Permitir siempre marcado</string>
+    <string name="agent_connection_quest_failed">No se pudo conectar. Acepta el aviso de depuración en el visor o, si no apareció, ejecuta adb tcpip 5555 desde una computadora y vuelve a intentarlo</string>
+    <string name="agent_connection_quest_off">No se puede acceder a la depuración inalámbrica. Toca Permitir para configurarla de nuevo</string>
     <string name="agent_action_install">Instalar</string>
     <string name="agent_action_sign_in">Iniciar sesión</string>
     <string name="upd_pr">PR #%1$d</string>

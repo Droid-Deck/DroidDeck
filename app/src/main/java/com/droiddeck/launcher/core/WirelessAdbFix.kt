@@ -22,6 +22,9 @@ object WirelessAdbFix {
     private const val HOST_FILE = "wireless-adb-host.txt"
     private const val CONNECTION_FILE = "wireless-adb-connection.txt"
     const val LOOPBACK = "127.0.0.1"
+    private const val TCP_PORT = 5555
+    private const val WIRELESS_START_MS = 2_000L
+    private const val NETWORK_PROMPT_MS = 30_000L
 
     private data class SavedConnection(val host: String, val port: Int?)
 
@@ -55,6 +58,23 @@ object WirelessAdbFix {
         writeAtomically(context, File(context.noBackupFilesDir, CONNECTION_FILE), ByteArray(0))
     }
 
+    /**
+     * Quest has no pairing screen. adbd in TCP mode (`adb tcpip 5555`) asks "Allow debugging?" for an
+     * unknown key, and Wireless debugging accepts a key allowed there, so this stands in for pairing.
+     * Blocks until the prompt is answered or times out.
+     */
+    fun trustOnDevice(context: Context) {
+        val app = context.applicationContext
+        // Already trusted, as after a reboot: Wireless debugging takes the key, and port 5555 is closed by then.
+        val live = if (savedConnection(app) != null) liveConnectAddress(app) else null
+        if (live != null && acceptsKey(app, live.substringBeforeLast(':').trim('[', ']'), live.substringAfterLast(':').toInt())) return
+        GlobalSettings.turnOnWirelessDebugging(app)
+        loadOrCreateIdentity(app)
+        Kadb.create(LOOPBACK, TCP_PORT, 2_000, 120_000).use { check(it.shell("true").exitCode == 0) }
+        writeAtomically(app, File(app.noBackupFilesDir, HOST_FILE), LOOPBACK.toByteArray())
+        writeAtomically(app, File(app.noBackupFilesDir, CONNECTION_FILE), ByteArray(0))
+    }
+
     private fun savedConnection(context: Context): SavedConnection? {
         val directory = context.applicationContext.noBackupFilesDir
         if (!File(directory, CERT_FILE).isFile || !File(directory, KEY_FILE).isFile) return null
@@ -78,10 +98,17 @@ object WirelessAdbFix {
     fun liveConnectAddress(context: Context): String? {
         val app = context.applicationContext
         val saved = savedConnection(app) ?: return null
+        val turnedOn = GlobalSettings.turnOnWirelessDebugging(app)
         val host = if (':' in saved.host) "[${saved.host}]" else saved.host
-        saved.port?.takeIf { answers(saved.host, it) }?.let { return "$host:$it" }
+        if (!turnedOn) saved.port?.takeIf { answers(saved.host, it) }?.let { return "$host:$it" }
         val loopback = runCatching { InetAddress.getByName(saved.host).isLoopbackAddress }.getOrDefault(false)
-        val port = if (loopback) loopbackAdbPort(app) else findConnectPort(app, saved.host, accept = { answers(saved.host, it) })
+        // Turning it on can first ask "Allow wireless debugging on this network?", so keep looking while that is answered.
+        val deadline = android.os.SystemClock.elapsedRealtime() + if (turnedOn) NETWORK_PROMPT_MS else 0L
+        var port: Int?
+        do {
+            if (turnedOn) Thread.sleep(WIRELESS_START_MS)
+            port = if (loopback) loopbackAdbPort(app) else findConnectPort(app, saved.host, accept = { answers(saved.host, it) })
+        } while (port == null && android.os.SystemClock.elapsedRealtime() < deadline)
         port ?: return null
         saveConnection(app, saved.host, port)
         return "$host:$port"
@@ -105,10 +132,12 @@ object WirelessAdbFix {
                 }
             }.apply { start() }
         }.forEach { it.join() }
+        return open.sorted().firstOrNull { port -> acceptsKey(app, LOOPBACK, port) }
+    }
+
+    private fun acceptsKey(app: Context, host: String, port: Int): Boolean {
         loadOrCreateIdentity(app)
-        return open.sorted().firstOrNull { port ->
-            runCatching { Kadb.create(LOOPBACK, port, 1_000, 3_000).use { it.shell("true").exitCode == 0 } }.getOrDefault(false)
-        }
+        return runCatching { Kadb.create(host, port, 1_000, 3_000).use { it.shell("true").exitCode == 0 } }.getOrDefault(false)
     }
 
     private val EPHEMERAL_PORTS = 32768..60999

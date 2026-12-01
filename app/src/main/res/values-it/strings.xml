@@ -1244,6 +1244,11 @@
     <string name="agent_action_prepare">Prepara</string>
     <string name="agent_connection_off">Il debug wireless non è raggiungibile; Associa lo attiva</string>
     <string name="agent_action_pair">Associa</string>
+    <string name="agent_step_connection_quest_hint">Quest non ha una schermata di accoppiamento. Da un computer, esegui una volta: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS e adb tcpip 5555. Poi tocca Consenti e accetta la richiesta nel visore</string>
+    <string name="agent_action_allow">Consenti</string>
+    <string name="agent_connection_quest_waiting">Accetta «Consentire il debug?» nel visore, con Consenti sempre selezionato</string>
+    <string name="agent_connection_quest_failed">Impossibile connettersi. Accetta la richiesta di debug nel visore oppure, se non è comparsa, esegui adb tcpip 5555 da un computer e riprova</string>
+    <string name="agent_connection_quest_off">Il debug wireless non è raggiungibile. Tocca Consenti per configurarlo di nuovo</string>
     <string name="agent_action_install">Installa</string>
     <string name="agent_action_sign_in">Accedi</string>
     <string name="upd_pr">PR #%1$d</string>

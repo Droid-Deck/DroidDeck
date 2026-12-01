@@ -1257,6 +1257,11 @@
     <string name="agent_action_prepare">Подготовить</string>
     <string name="agent_connection_off">Беспроводная отладка недоступна; «Сопряжение» включит её</string>
     <string name="agent_action_pair">Сопряжение</string>
+    <string name="agent_step_connection_quest_hint">В Quest нет экрана сопряжения. Один раз выполните на компьютере: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS и adb tcpip 5555. Затем нажмите «Разрешить» и подтвердите запрос в шлеме</string>
+    <string name="agent_action_allow">Разрешить</string>
+    <string name="agent_connection_quest_waiting">Подтвердите «Разрешить отладку?» в шлеме, отметив «Всегда разрешать»</string>
+    <string name="agent_connection_quest_failed">Не удалось подключиться. Подтвердите запрос на отладку в шлеме, а если он не появился, выполните adb tcpip 5555 на компьютере и повторите попытку</string>
+    <string name="agent_connection_quest_off">Беспроводная отладка недоступна. Нажмите «Разрешить», чтобы настроить её заново</string>
     <string name="agent_action_install">Установить</string>
     <string name="agent_action_sign_in">Войти</string>
     <string name="upd_pr">PR #%1$d</string>

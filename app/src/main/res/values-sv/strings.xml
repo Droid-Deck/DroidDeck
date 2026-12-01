@@ -1249,6 +1249,11 @@
     <string name="agent_action_prepare">Förbered</string>
     <string name="agent_connection_off">Trådlös felsökning kan inte nås; Para slår på den</string>
     <string name="agent_action_pair">Para</string>
+    <string name="agent_step_connection_quest_hint">Quest har ingen parkopplingsskärm. Kör en gång från en dator: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS och adb tcpip 5555. Tryck sedan på Tillåt och godkänn frågan i headsetet</string>
+    <string name="agent_action_allow">Tillåt</string>
+    <string name="agent_connection_quest_waiting">Godkänn ”Tillåt felsökning?” i headsetet med Tillåt alltid markerat</string>
+    <string name="agent_connection_quest_failed">Det gick inte att ansluta. Godkänn felsökningsfrågan i headsetet, eller kör adb tcpip 5555 från en dator och försök igen om ingen visades</string>
+    <string name="agent_connection_quest_off">Trådlös felsökning går inte att nå. Tryck på Tillåt för att konfigurera den igen</string>
     <string name="agent_action_install">Installera</string>
     <string name="agent_action_sign_in">Logga in</string>
     <string name="upd_pr">PR #%1$d</string>
