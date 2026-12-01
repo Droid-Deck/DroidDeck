@@ -48,11 +48,15 @@ object RecompsState {
         loading = entries.isEmpty()
         Thread({
             val list = runCatching { RecompCatalog.load(app, reloadCatalog) }.getOrDefault(emptyList())
-            val found = runCatching { RecompAndroid.installed(app, list) }.getOrDefault(emptyMap()) +
-                runCatching { RecompInstaller.installed(app) }.getOrDefault(emptyMap())
+            val apps = runCatching { RecompAndroid.installed(app, list) }.getOrDefault(emptyMap())
+            val files = runCatching { RecompInstaller.installed(app) }.getOrDefault(emptyMap())
             // Catalogs can rename an entry; an install also belongs to the entry with its repo.
-            val byRepo = found.values.filter { it.repo != null }.associateBy { it.repo!!.lowercase() }
-            val have = list.mapNotNull { e -> (found[e.id] ?: byRepo[e.repo.lowercase()])?.let { e.id to it } }.toMap()
+            val byRepo = files.values.filter { it.repo != null }.associateBy { it.repo!!.lowercase() }
+            val chosen = choices(app)
+            val have = list.mapNotNull { e ->
+                val both = listOfNotNull(files[e.id] ?: byRepo[e.repo.lowercase()], apps[e.id])
+                (both.firstOrNull { it.platform == chosen[e.id] } ?: both.firstOrNull())?.let { e.id to it }
+            }.toMap()
             val inputs = runCatching { RecompData.inputs(app, steamOwned, list) }.getOrNull()
             val states = list.associate { e -> e.id to (inputs?.let { RecompData.resolve(e, it) } ?: RecompData.State.BringYourOwn(e.data)) }
             inputs?.done?.invoke()
@@ -74,13 +78,31 @@ object RecompsState {
         }, "recomps-refresh").start()
     }
 
-    fun install(context: Context, entry: RecompCatalog.Entry, steamOwned: Collection<Pair<Int, String>>, release: RecompInstaller.Release? = null) {
-        val build = installed[entry.id]?.platform?.let { RecompCatalog.Platform.of(it) }?.let { buildFor(entry, it) } ?: entry.preferred() ?: return
+    // [chosen] is a build the player picked; it is installed as it is, without swapping in an arm64 twin.
+    fun install(
+        context: Context, entry: RecompCatalog.Entry, steamOwned: Collection<Pair<Int, String>>, release: RecompInstaller.Release? = null,
+        chosen: RecompCatalog.Build? = null,
+    ) {
+        val build = chosen ?: installed[entry.id]?.platform?.let { RecompCatalog.Platform.of(it) }?.let { buildFor(entry, it) } ?: entry.preferred() ?: return
         val done = if (build.platform == RecompCatalog.Platform.ANDROID) R.string.recomps_android_started else R.string.recomps_installed
+        if (chosen != null) choose(context, entry.id, chosen.platform)
         UserAppsState.run(context, entry.name, done, after = {
             updates = updates - entry.id
             refresh(context, steamOwned)
-        }) { app, progress -> RecompInstaller.install(app, entry, build, release, progress) }
+        }) { app, progress -> RecompInstaller.install(app, entry, build, release, progress, allowTwin = chosen == null) }
+    }
+
+    private fun choicesFile(context: Context) = java.io.File(java.io.File(context.filesDir, "recomps").apply { mkdirs() }, "choices.json")
+
+    private fun choices(context: Context): Map<String, String> = runCatching {
+        val o = org.json.JSONObject(choicesFile(context).readText())
+        o.keys().asSequence().associateWith { o.getString(it) }
+    }.getOrDefault(emptyMap())
+
+    // The build the player last picked shows on the card when two builds of a recomp are installed.
+    private fun choose(context: Context, id: String, platform: RecompCatalog.Platform) {
+        val o = runCatching { org.json.JSONObject(choicesFile(context).readText()) }.getOrDefault(org.json.JSONObject())
+        com.droiddeck.launcher.core.FileUtils.writeString(choicesFile(context), o.put(id, platform.key).toString())
     }
 
     // An arm64 install found as the twin of an x86-64 Linux release updates through that release.

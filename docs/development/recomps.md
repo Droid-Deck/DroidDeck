@@ -163,8 +163,11 @@ The page follows the Library.
   title/detail toggles.
 - **Filter:** multi-select, each choice with its count: Installed, You own the game, Runs natively
   (the build that would install is arm64 Linux or an APK), Android app, Update available, Ready without
-  setup. Filters in use show as removable chips under the header, with "Clear all", and the Filter
+  setup ("No setup steps"). Filters in use show as removable chips under the header, with "Clear all", and the Filter
   button gets a dot.
+- **Build filters:** "Has a build for" Linux ARM64, Linux x86-64, Windows or Android, in their own group
+  of the Filter menu. Like every filter they combine with AND, so all three desktop builds ticked leaves
+  only projects that publish all three.
 - **Sort:** Best for you (installed, then found in a store install, then owned, then native, each by
   popularity), Most popular, Recently updated, Newly listed, A–Z.
 - **Systems:** a row of the original systems in the current results, most entries first.
@@ -175,7 +178,12 @@ The page follows the Library.
   - Cover, name, game and kind, chips for how it runs and its data state.
   - Actions: Install, Play or Open in Games, Update, Install game, Project page, Remove.
   - "What it needs": the folder found, or the file it looks for, or the catalog's note.
-  - "Builds": every build, with the one that installs ticked.
+  - "Builds": every build as a choice. The one that would install is selected. Picking another changes
+    the main button to "Install <build>", or "Install <build> instead" when a different build is
+    installed. A picked build installs exactly as listed, with no arm64 twin swapped in.
+  - Switching replaces the old install, except an Android app, which Android asks the player to remove.
+    The last pick is kept in `files/recomps/choices.json`, so the card shows that build when two are
+    installed.
   - "About": repo, licence, sources.
   - Back returns to the grid.
 - **Kept in memory** (`RecompsView`): search, filters, sort and system, so leaving the tab keeps your place.

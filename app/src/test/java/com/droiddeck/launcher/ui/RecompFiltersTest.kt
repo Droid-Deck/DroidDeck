@@ -61,4 +61,17 @@ class RecompFiltersTest {
         assertEquals(listOf("banjo"), ids(query = "ban", system = "N64"))
         assertEquals(emptyList<String>(), ids(filters = setOf(RecompFilter.INSTALLED)))
     }
+
+    @Test fun buildFiltersKeepOnlyProjectsWithEveryTickedBuild() {
+        val rows = listOf(
+            row("all3", "N64", RecompCatalog.Platform.LINUX_ARM64, RecompCatalog.Platform.LINUX_X64, RecompCatalog.Platform.WINDOWS_X64),
+            row("pc", "PC", RecompCatalog.Platform.LINUX_X64, RecompCatalog.Platform.WINDOWS_X64),
+            row("apk", "N64", RecompCatalog.Platform.ANDROID, RecompCatalog.Platform.WINDOWS_X64),
+        )
+        fun ids(vararg f: RecompFilter) = visibleRecomps(rows, "", f.toSet(), null, RecompSort.TITLE).map { it.entry.id }
+        assertEquals(listOf("all3"), ids(RecompFilter.HAS_LINUX_ARM64, RecompFilter.HAS_LINUX_X64, RecompFilter.HAS_WINDOWS))
+        assertEquals(listOf("all3", "pc"), ids(RecompFilter.HAS_LINUX_X64, RecompFilter.HAS_WINDOWS))
+        assertEquals(listOf("all3", "apk", "pc"), ids(RecompFilter.HAS_WINDOWS))
+        assertEquals(listOf("apk"), ids(RecompFilter.HAS_ANDROID, RecompFilter.HAS_WINDOWS))
+    }
 }

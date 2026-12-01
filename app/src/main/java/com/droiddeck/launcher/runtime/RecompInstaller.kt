@@ -51,6 +51,17 @@ object RecompInstaller {
         FileUtils.delete(installed.dir)
     }
 
+    // The build being replaced by another one. An Android app is left for the player to remove, since its
+    // uninstall needs their confirmation.
+    private fun uninstall(context: Context, inst: Installed) {
+        when {
+            inst.appKey.startsWith("added:") -> remove(context, inst)
+            inst.appKey.startsWith("android:") -> {}
+            else -> UserApps.list(context).firstOrNull { it.key == inst.appKey }?.let { UserApps.remove(context, it) { _, _ -> } }
+                ?: FileUtils.delete(inst.dir)
+        }
+    }
+
     private fun read(dir: File, name: String) = FileUtils.readString(File(dir, name))?.trim()?.takeIf { it.isNotEmpty() }
 
     // A feed that names the release file lets the install skip the releases API, which allows 60
@@ -112,6 +123,7 @@ object RecompInstaller {
 
     fun install(
         context: Context, entry: RecompCatalog.Entry, build: RecompCatalog.Build, wanted: Release?, onProgress: (String, Int) -> Unit,
+        allowTwin: Boolean = true,
     ): String? {
         val android = build.platform == RecompCatalog.Platform.ANDROID
         if (!android && !LinuxRuntime.isInstalled(context)) return context.getString(R.string.user_apps_runtime_required)
@@ -121,7 +133,7 @@ object RecompInstaller {
                 ?: return context.getString(R.string.user_apps_github_unreachable, entry.repo)
             pickRelease(body, build.asset, false) ?: return context.getString(R.string.recomps_no_build, entry.repo)
         }
-        val twin = if (build.platform == RecompCatalog.Platform.LINUX_X64) armTwin(entry, release) else null
+        val twin = if (allowTwin && build.platform == RecompCatalog.Platform.LINUX_X64) armTwin(entry, release) else null
         val platform = if (twin != null) RecompCatalog.Platform.LINUX_ARM64 else build.platform
         return fetchAndInstall(context, entry, build, platform, twin ?: release, onProgress)
     }
@@ -170,7 +182,10 @@ object RecompInstaller {
                     }
                 }
             }
-            if (problem == null && previous != null && previous.dir != windowsTarget(context, entry)) FileUtils.delete(previous.dir)
+            if (problem == null && previous != null) {
+                if (previous.platform != platform.key) uninstall(context, previous)
+                else if (previous.dir != windowsTarget(context, entry)) FileUtils.delete(previous.dir)
+            }
             return problem
         } catch (e: Exception) {
             return e.message ?: context.getString(R.string.user_apps_failed)

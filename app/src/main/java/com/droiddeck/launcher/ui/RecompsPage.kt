@@ -76,7 +76,13 @@ import com.droiddeck.launcher.store.UserAppsState
 import com.droiddeck.launcher.stores.Store
 import com.droiddeck.launcher.stores.StoresState
 
-internal enum class RecompFilter { INSTALLED, OWNED, NATIVE, ANDROID, UPDATE, NO_SETUP }
+// The first five narrow by your state; the HAS_ ones by which builds a project publishes. Every ticked filter must
+// hold, so Linux ARM64 + Linux x86-64 + Windows leaves only projects with all three.
+internal enum class RecompFilter(val build: RecompCatalog.Platform? = null) {
+    INSTALLED, OWNED, NATIVE, UPDATE, NO_SETUP,
+    HAS_LINUX_ARM64(RecompCatalog.Platform.LINUX_ARM64), HAS_LINUX_X64(RecompCatalog.Platform.LINUX_X64),
+    HAS_WINDOWS(RecompCatalog.Platform.WINDOWS_X64), HAS_ANDROID(RecompCatalog.Platform.ANDROID),
+}
 
 internal enum class RecompSort { BEST, POPULAR, UPDATED, LISTED, TITLE }
 
@@ -108,9 +114,9 @@ internal fun RecompRow.matches(filter: RecompFilter): Boolean = when (filter) {
     RecompFilter.INSTALLED -> installed != null
     RecompFilter.OWNED -> owned()
     RecompFilter.NATIVE -> platform in NATIVE
-    RecompFilter.ANDROID -> entry.android != null
     RecompFilter.UPDATE -> update != null
     RecompFilter.NO_SETUP -> entry.setup == null
+    else -> entry.build(filter.build!!) != null
 }
 
 internal fun RecompRow.matches(query: String): Boolean = query.isBlank() || query.trim().split(Regex("\\s+")).all { word ->
@@ -230,9 +236,12 @@ private fun filterLabel(f: RecompFilter) = stringResource(when (f) {
     RecompFilter.INSTALLED -> R.string.recomps_filter_installed
     RecompFilter.OWNED -> R.string.recomps_filter_owned
     RecompFilter.NATIVE -> R.string.recomps_filter_native
-    RecompFilter.ANDROID -> R.string.recomps_filter_android
     RecompFilter.UPDATE -> R.string.recomps_filter_update
     RecompFilter.NO_SETUP -> R.string.recomps_filter_no_setup
+    RecompFilter.HAS_LINUX_ARM64 -> R.string.recomps_has_linux_arm64
+    RecompFilter.HAS_LINUX_X64 -> R.string.recomps_has_linux_x64
+    RecompFilter.HAS_WINDOWS -> R.string.recomps_has_windows
+    RecompFilter.HAS_ANDROID -> R.string.recomps_has_android
 })
 
 @Composable
@@ -254,18 +263,24 @@ private fun RecompFilterButton(rows: List<RecompRow>) {
         HeaderIconButton(title, Icons.Filled.FilterAlt, "recomps-filter") {
             val from = at ?: return@HeaderIconButton
             Steps.ask(StepAsk(
-                anchor = from, side = StepSide.Left, accent = pal.signal, pillCorner = 8.dp, items = RecompFilter.entries.size,
+                anchor = from, side = StepSide.Left, accent = pal.signal, pillCorner = 8.dp, items = RecompFilter.entries.size + 2,
                 handle = { Icon(Icons.Filled.FilterAlt, null, tint = pal.signal, modifier = Modifier.size(18.dp)) },
             ) {
                 StepTitle(title)
                 StepList {
-                    RecompFilter.entries.forEachIndexed { i, f ->
-                        StepChoice(
-                            filterLabel(f), selected = f in RecompsView.filters, enabled = open, trailing = counts[f]?.toString(),
-                            modifier = Modifier.fillMaxWidth().stepItem(i).testTag("recomps-filter-${f.name.lowercase()}")
-                                .then(if (i == 0) Modifier.focusRequester(first) else Modifier),
-                        ) {
-                            RecompsView.filters = if (f in RecompsView.filters) RecompsView.filters - f else RecompsView.filters + f
+                    var item = 0
+                    listOf(R.string.recomps_filter_show to RecompFilter.entries.filter { it.build == null },
+                        R.string.recomps_filter_builds to RecompFilter.entries.filter { it.build != null }).forEach { (heading, group) ->
+                        Text(stringResource(heading), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.stepItem(item++).padding(start = 4.dp, top = 8.dp, bottom = 2.dp))
+                        group.forEach { f ->
+                            StepChoice(
+                                filterLabel(f), selected = f in RecompsView.filters, enabled = open, trailing = counts[f]?.toString(),
+                                modifier = Modifier.fillMaxWidth().stepItem(item++).testTag("recomps-filter-${f.name.lowercase()}")
+                                    .then(if (f.ordinal == 0) Modifier.focusRequester(first) else Modifier),
+                            ) {
+                                RecompsView.filters = if (f in RecompsView.filters) RecompsView.filters - f else RecompsView.filters + f
+                            }
                         }
                     }
                 }
@@ -414,6 +429,7 @@ private fun RecompDetail(
     val pal = LocalPalette.current
     val e = row.entry
     val open: (String) -> Unit = { url -> runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+    var picked by remember(e.id, row.installed?.platform) { mutableStateOf<RecompCatalog.Platform?>(null) }
     BoxWithConstraints(modifier) {
         val stacked = maxWidth < 640.dp
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp).testTag("recomp-detail-${e.id}")) {
@@ -436,7 +452,7 @@ private fun RecompDetail(
                         if (e.setup != null) Chip(stringResource(R.string.recomps_setup), ok = false)
                     }
                     Spacer(Modifier.height(4.dp))
-                    RecompActions(row, s, a, onSelect, steamOwned, open)
+                    RecompActions(row, s, a, onSelect, steamOwned, open, picked)
                 }
             }
             if (stacked) Column(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(top = 8.dp)) { cover(); heading() }
@@ -458,10 +474,18 @@ private fun RecompDetail(
                 e.setup?.takeIf { it.isNotBlank() }?.let { DetailText(it) }
             }
             DetailSection(stringResource(R.string.recomps_section_builds)) {
+                val installedAs = row.installed?.platform?.let { RecompCatalog.Platform.of(it) }
                 e.builds.sortedBy { RecompCatalog.PREFERENCE.indexOf(it.platform).let { i -> if (i < 0) 99 else i } }.forEach { b ->
-                    val used = b.platform == row.platform
-                    DetailText(buildLabel(b.platform) + (b.tag?.let { " · $it" } ?: "") + if (used) " ✓" else "", strong = used)
+                    val status = when {
+                        installedAs == b.platform -> stringResource(R.string.recomps_build_installed)
+                        installedAs == RecompCatalog.Platform.LINUX_ARM64 && b.platform == RecompCatalog.Platform.LINUX_X64 &&
+                            e.build(RecompCatalog.Platform.LINUX_ARM64) == null -> stringResource(R.string.recomps_build_installed_arm)
+                        else -> b.tag
+                    }
+                    BuildChoice(buildLabel(b.platform), status, selected = (picked ?: row.platform) == b.platform,
+                        modifier = Modifier.testTag("recomp-build-${b.platform.key}")) { picked = b.platform }
                 }
+                DetailText(stringResource(R.string.recomps_builds_hint))
             }
             DetailSection(stringResource(R.string.recomps_section_about)) {
                 DetailText(e.repo)
@@ -490,20 +514,28 @@ private fun DetailText(text: String, strong: Boolean = false) =
 @Composable
 private fun RecompActions(
     row: RecompRow, s: FrontEndState, a: FrontEndActions, onSelect: (String) -> Unit, steamOwned: List<Pair<Int, String>>, open: (String) -> Unit,
+    picked: RecompCatalog.Platform?,
 ) {
     val ctx = LocalContext.current
     val e = row.entry
     val busy = UserAppsState.working
     val mine = busy == e.name
     val inst = row.installed
+    val chosen = picked?.let { e.build(it) }
+    val switching = inst != null && chosen != null && picked != row.platform
     val progress = if (mine) UserAppsState.percent.takeIf { it >= 0 }?.let { it / 100f } else null
     val focus = Modifier.paneEntry()
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         when {
-            inst == null -> PrimaryButton(stringResource(R.string.recomps_install), enabled = row.platform != null && busy == null && s.ready, main = true,
-                progress = progress, modifier = focus.testTag("recomp-install-${e.id}")) {
-                RecompsState.install(ctx, e, steamOwned)
-            }
+            inst == null || switching -> PrimaryButton(
+                when {
+                    switching -> stringResource(R.string.recomps_install_instead, buildLabel(picked))
+                    picked != null -> stringResource(R.string.recomps_install_build, buildLabel(picked))
+                    else -> stringResource(R.string.recomps_install)
+                },
+                enabled = (chosen ?: e.preferred()) != null && busy == null && s.ready, main = true,
+                progress = progress, modifier = focus.testTag("recomp-install-${e.id}"),
+            ) { RecompsState.install(ctx, e, steamOwned, chosen = chosen) }
             inst.appKey.startsWith("android:") -> PrimaryButton(stringResource(R.string.recomps_play), main = true,
                 modifier = focus.testTag("recomp-play-${e.id}")) { RecompAndroid.launch(ctx, inst.appKey.removePrefix("android:")) }
             inst.appKey.startsWith("added:") -> PrimaryButton(stringResource(R.string.recomps_open_games), main = true, modifier = focus) { onSelect("games") }
@@ -530,5 +562,31 @@ private fun RecompActions(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun BuildChoice(label: String, status: String?, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val pal = LocalPalette.current
+    val src = remember { MutableInteractionSource() }
+    val hot = rememberHot(src)
+    val shape = RoundedCornerShape(10.dp)
+    Row(
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = modifier.fillMaxWidth().clip(shape)
+            .background(if (selected) pal.signal.copy(alpha = 0.12f) else Color.Transparent)
+            .glideBorder(hot, shape, pal.signal, if (selected) pal.signal.copy(alpha = 0.5f) else pal.line)
+            .hoverable(src).clickable(interactionSource = src, indication = LocalIndication.current, role = Role.RadioButton, onClick = onClick)
+            .controllerConfirm(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Box(Modifier.size(18.dp).clip(CircleShape).background(if (selected) pal.signal else Color.Transparent)
+            .glideBorder(false, CircleShape, pal.signal, if (selected) pal.signal else colors.onSurfaceVariant), contentAlignment = Alignment.Center) {
+            if (selected) Box(Modifier.size(7.dp).clip(CircleShape).background(colors.background))
+        }
+        Text(label, fontSize = 14.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, color = colors.onBackground,
+            modifier = Modifier.weight(1f))
+        if (!status.isNullOrEmpty()) Text(status, fontSize = 12.sp, color = colors.onSurfaceVariant, maxLines = 1)
     }
 }
