@@ -12,7 +12,10 @@ class GameFactsTest {
     private val saved = Locale.getDefault()
 
     @Before fun english() = Locale.setDefault(Locale.US)
-    @After fun restore() = Locale.setDefault(saved)
+    @After fun restore() {
+        Locale.setDefault(saved)
+        GameFacts.clearCompatibilityCacheForTest()
+    }
 
     @Test fun theSameNameMatchesWhateverItsMarksAndPunctuation() {
         assertEquals(3, TitleMatch.score("The Witcher 3: Wild Hunt", "The Witcher 3: Wild Hunt"))
@@ -86,7 +89,32 @@ class GameFactsTest {
         assertEquals(2560, GameFacts.parseMinRamMb("<li><strong>Memory:</strong> 2,5 GB RAM</li>"))
         assertEquals(4 * 1024, GameFacts.parseMinRamMb("RAM: 4096 MB"))
         assertNull(GameFacts.parseMinRamMb("<li><strong>Graphics:</strong> 8 GB VRAM</li><li><strong>Storage:</strong> 75 GB available space</li>"))
+        assertNull(GameFacts.parseMinRamMb("<li><strong>Memory:</strong><br>8 GB video memory</li>"))
         assertNull(GameFacts.parseMinRamMb(""))
+    }
+
+    @Test fun strictTitleMatchRejectsSubtitleOnlyMatches() {
+        assertNull(TitleMatch.pick("Foo", listOf("Foo: Bar"), minScore = 2) { listOf(it) })
+        assertEquals("Control", TitleMatch.pick("Control Ultimate Edition", listOf("Control"), minScore = 2) { listOf(it) })
+    }
+
+    @Test fun peekCompatibilityRespectsTtlAndLocalFallback() {
+        val now = System.currentTimeMillis()
+        val sample = GameFacts.Compatibility(GameFacts.ControllerSupport.FULL, 8 * 1024)
+        GameFacts.seedCompatibilityCacheForTest("FreshGame", value = sample, at = now - 1000L)
+        assertEquals(Lookup.Found(sample), GameFacts.peekCompatibility("FreshGame"))
+
+        val expiredHitAt = now - 15L * 24 * 60 * 60 * 1000
+        GameFacts.seedCompatibilityCacheForTest("StaleGame", value = sample, at = expiredHitAt)
+        assertNull(GameFacts.peekCompatibility("StaleGame"))
+
+        val expiredMissAt = now - 3L * 24 * 60 * 60 * 1000
+        GameFacts.seedCompatibilityCacheForTest("StaleMiss", value = null, at = expiredMissAt)
+        assertNull(GameFacts.peekCompatibility("StaleMiss"))
+
+        val local = GameFacts.Compatibility(GameFacts.ControllerSupport.PARTIAL, null)
+        GameFacts.seedCompatibilityCacheForTest("LocalSteam", steamAppId = 205100, value = null, at = now - 1000L, fallback = local)
+        assertEquals(Lookup.Found(local), GameFacts.peekCompatibility("LocalSteam", steamAppId = 205100))
     }
 
     @Test fun controllerSupportLabelParsesKnownValues() {

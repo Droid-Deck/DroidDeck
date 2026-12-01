@@ -41,12 +41,36 @@ object GameFacts {
     }
 
     private val memory = ConcurrentHashMap<String, Entry<*>>()
+    private val localCompatFallback = ConcurrentHashMap<String, Compatibility>()
     @Volatile private var cachedTotalRamBytes: Long = -1L
 
     fun peekMetacritic(title: String): Lookup<Metacritic>? = peek("metacritic", title)
     fun peekHltb(title: String): Lookup<Hltb>? = peek("hltb", title)
-    fun peekCompatibility(title: String, steamAppId: Int? = null): Lookup<Compatibility>? =
-        peek("compat", compatCacheKey(title, steamAppId))
+    @Suppress("UNCHECKED_CAST")
+    fun peekCompatibility(title: String, steamAppId: Int? = null): Lookup<Compatibility>? {
+        val k = key("compat", compatCacheKey(title, steamAppId))
+        val e = memory[k] as Entry<Compatibility>? ?: return null
+        if (!e.fresh(System.currentTimeMillis())) return null
+        val effective = e.value ?: localCompatFallback[k]
+        return effective?.let { Lookup.Found(it) } ?: Lookup.None
+    }
+
+    internal fun seedCompatibilityCacheForTest(
+        title: String,
+        steamAppId: Int? = null,
+        value: Compatibility?,
+        at: Long,
+        fallback: Compatibility? = null,
+    ) {
+        val k = key("compat", compatCacheKey(title, steamAppId))
+        memory[k] = Entry(value, at)
+        if (fallback != null) localCompatFallback[k] = fallback else localCompatFallback.remove(k)
+    }
+
+    internal fun clearCompatibilityCacheForTest() {
+        memory.keys.removeIf { it.startsWith("compat:") }
+        localCompatFallback.clear()
+    }
 
     fun metacritic(context: Context, title: String): Metacritic? =
         remembered(context, "metacritic", title,
@@ -62,7 +86,9 @@ object GameFacts {
 
     fun compatibility(context: Context, title: String, steamAppId: Int? = null): Compatibility? {
         val validAppId = steamAppId?.takeIf { it > 0 }
-        val found = remembered(context, "compat", compatCacheKey(title, validAppId),
+        val cacheName = compatCacheKey(title, validAppId)
+        val memKey = key("compat", cacheName)
+        val found = remembered(context, "compat", cacheName,
             read = { o ->
                 val ctrl = o.optString("controller").takeIf { it.isNotEmpty() }?.let { runCatching { ControllerSupport.valueOf(it) }.getOrNull() }
                 val ram = o.optInt("minRamMb", 0).takeIf { it > 0 }
@@ -73,11 +99,17 @@ object GameFacts {
                 v.minRamMb?.let { o.put("minRamMb", it) }
             },
         ) { fetchSteamCompatibility(title, validAppId) }
-        if (found != null) return found
+        if (found != null) {
+            localCompatFallback.remove(memKey)
+            return found
+        }
         if (validAppId != null) {
             val localCtrl = parseControllerLabel(SteamAppInfo.info(context, validAppId)?.controllerSupport)
-            if (localCtrl != null) return Compatibility(localCtrl, null)
+            if (localCtrl != null) {
+                return Compatibility(localCtrl, null).also { localCompatFallback[memKey] = it }
+            }
         }
+        localCompatFallback.remove(memKey)
         return null
     }
 
@@ -177,7 +209,7 @@ object GameFacts {
             val items = JSONObject(body).optJSONArray("items") ?: JSONArray()
             val apps = (0 until items.length()).mapNotNull { items.optJSONObject(it) }
                 .filter { it.optString("type") == "app" }
-            Fetched.Answer(TitleMatch.pick(title, apps) { listOf(it.optString("name")) }?.optLong("id")?.takeIf { it > 0 })
+            Fetched.Answer(TitleMatch.pick(title, apps, minScore = 2) { listOf(it.optString("name")) }?.optLong("id")?.takeIf { it > 0 })
         }.getOrElse { Fetched.Failed }
     }
 
@@ -227,7 +259,11 @@ object GameFacts {
             val line = lines[i]
             if (!MEM_LABEL.containsMatchIn(line) || NON_SYS_RAM.containsMatchIn(line)) continue
             val candidate = if (RAM_AMOUNT.containsMatchIn(line)) line
-            else if (i + 1 < lines.size) "$line ${lines[i + 1]}" else line
+            else if (i + 1 < lines.size) {
+                val next = lines[i + 1]
+                if (NON_SYS_RAM.containsMatchIn(next)) continue
+                "$line $next"
+            } else line
             val maxMb = RAM_AMOUNT.findAll(candidate).mapNotNull { m ->
                 val value = m.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return@mapNotNull null
                 val mb = if (m.groupValues[2].equals("gb", ignoreCase = true)) (value * 1024.0).roundToInt() else value.roundToInt()
@@ -367,9 +403,9 @@ internal object TitleMatch {
     private fun heads(title: String): Set<String> =
         SUBTITLE.findAll(title).map { normalize(title.substring(0, it.range.first)) }.filter { it.isNotEmpty() }.toSet()
 
-    fun <T> pick(want: String, items: List<T>, names: (T) -> List<String>): T? {
+    fun <T> pick(want: String, items: List<T>, minScore: Int = 1, names: (T) -> List<String>): T? {
         var best: T? = null
-        var bestScore = 0
+        var bestScore = minScore - 1
         for (item in items) {
             val s = names(item).filter { it.isNotBlank() }.maxOfOrNull { score(want, it.trim()) } ?: 0
             if (s > bestScore) { best = item; bestScore = s }
