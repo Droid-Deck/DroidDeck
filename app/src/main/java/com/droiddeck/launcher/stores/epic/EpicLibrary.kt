@@ -83,7 +83,7 @@ object EpicLibrary {
                 thirdPartyManagedApp = o.optString("thirdPartyManagedApp", ""),
             )
         }
-        return tidy(games)
+        return tidy(games.filterNot { it.title == it.appName && it.appName.matches(Regex("[0-9a-fA-F]{32}")) })
     }
 
     private fun tidy(games: List<EpicGame>): List<EpicGame> =
@@ -131,7 +131,7 @@ object EpicLibrary {
             appName = appName,
             namespace = record.optString("namespace"),
             catalogItemId = record.optString("catalogItemId"),
-            title = pick("title", before?.title?.takeIf { it != appName } ?: appName),
+            title = d.optString("title", "").takeIf { it.isNotBlank() } ?: before?.title?.takeIf { it != appName } ?: appName,
             artCover = pick("tall", before?.artCover.orEmpty()),
             artSquare = pick("wide", before?.artSquare.orEmpty()),
             developer = pick("developer", before?.developer.orEmpty()),
@@ -151,6 +151,10 @@ object EpicLibrary {
         val base = games.filterNot { it.isDlc }
         return tidy(if (base.isEmpty()) games else base)
     }
+
+    internal fun hasCatalogTitle(details: JSONObject?, before: EpicGame?): Boolean =
+        details?.optString("title", "")?.isNotBlank() == true ||
+            (before != null && before.title.isNotBlank() && before.title != before.appName)
 
     fun sync(context: Context, force: Boolean, status: (String) -> Unit): SyncResult {
         if (!running.compareAndSet(false, true)) return SyncResult.Busy
@@ -182,7 +186,8 @@ object EpicLibrary {
                 val record = records.optJSONObject(i) ?: continue
                 if (i % 5 == 0) status(app.getString(R.string.stores_sync_details, i, total))
                 val details = EpicApiClient.catalogDetails(token, record.optString("namespace"), record.optString("catalogItemId"))
-                games += gameFrom(record, details, before[record.optString("appName")])
+                val previous = before[record.optString("appName")]
+                if (hasCatalogTitle(details, previous)) games += gameFrom(record, details, previous)
             }
             val shown = visible(games)
             prefs.edit().putString(KEY_CACHE, toCacheJson(shown)).putLong(KEY_SYNCED_AT, System.currentTimeMillis()).apply()
