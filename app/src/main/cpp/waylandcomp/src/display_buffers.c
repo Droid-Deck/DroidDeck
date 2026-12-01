@@ -306,9 +306,8 @@ void display_buffers_match(struct wl_client *c, struct wl_resource *buffer, stru
     if (b->n_planes != 1 || b->offset[0] != 0 || fstat(b->fd[0], &st) != 0) {
         if (!invalid_logged) {
             invalid_logged = 1;
-            droiddeck_log("layer", "display buffers: cannot associate %s's DMA-BUF with gralloc (planes %u, offset %u, fstat %s)",
-                       droiddeck_client_name(c), b->n_planes, b->offset[0],
-                       fcntl(b->fd[0], F_GETFD) < 0 ? strerror(errno) : "ok");
+            droiddeck_log("layer", "display buffers: cannot associate %s's DMA-BUF with gralloc (plane count %u; expected one plane at offset 0, or fstat failed)",
+                       droiddeck_client_name(c), b->n_planes);
         }
         return;
     }
