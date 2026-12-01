@@ -2524,16 +2524,16 @@ static void note_copy_scene(const struct draw_list *dl, int scene_w, int scene_h
 static struct surface *surface_for_image(const struct vkp_image *img);
 
 static void note_layer_candidate_rejected(const struct draw_list *dl, int scene_w, int scene_h) {
-    static int seen[32][16];
+    static int seen[32][14];
     static unsigned seen_count;
     static int limit_logged;
     const struct vkp_draw *a = dl->n > 0 ? &dl->d[dl->n - 1] : NULL;
     const struct vkp_draw *b = dl->n > 1 ? &dl->d[dl->n - 2] : NULL;
     struct surface *sa = a ? surface_for_image(a->img) : NULL;
     struct surface *sb = b ? surface_for_image(b->img) : NULL;
-    const int now[16] = {
+    const int now[14] = {
         dl->n, scene_w, scene_h,
-        a ? a->dx : 0, a ? a->dy : 0, a ? a->dw : 0, a ? a->dh : 0,
+        a ? a->dw : 0, a ? a->dh : 0,
         a ? vkp_image_width(a->img) : 0, a ? vkp_image_height(a->img) : 0,
         a ? vkp_image_is_dmabuf(a->img) : 0, a ? a->blend : 0, sa && sa->dmabuf_buf ? 1 : 0,
         b ? b->dw : 0, b ? b->dh : 0, b ? vkp_image_is_dmabuf(b->img) : 0, sb && sb->dmabuf_buf ? 1 : 0
