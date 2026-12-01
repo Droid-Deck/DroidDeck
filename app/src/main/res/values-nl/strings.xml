@@ -1249,6 +1249,11 @@
     <string name="agent_action_prepare">Voorbereiden</string>
     <string name="agent_connection_off">Draadloze foutopsporing is niet bereikbaar; Koppelen schakelt dit in</string>
     <string name="agent_action_pair">Koppelen</string>
+    <string name="agent_step_connection_quest_hint">Quest heeft geen koppelscherm. Voer vanaf een computer één keer uit: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS en adb tcpip 5555. Tik daarna op Toestaan en accepteer de melding in de headset</string>
+    <string name="agent_action_allow">Toestaan</string>
+    <string name="agent_connection_quest_waiting">Accepteer ‘Foutopsporing toestaan?’ in de headset, met Altijd toestaan aangevinkt</string>
+    <string name="agent_connection_quest_failed">Verbinden mislukt. Accepteer de foutopsporingsmelding in de headset, of voer adb tcpip 5555 uit vanaf een computer en probeer het opnieuw als er geen verscheen</string>
+    <string name="agent_connection_quest_off">Draadloze foutopsporing is niet bereikbaar. Tik op Toestaan om het opnieuw in te stellen</string>
     <string name="agent_action_install">Installeren</string>
     <string name="agent_action_sign_in">Inloggen</string>
     <string name="upd_pr">PR #%1$d</string>

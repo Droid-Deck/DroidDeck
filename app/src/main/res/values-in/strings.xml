@@ -1246,6 +1246,11 @@
     <string name="agent_action_prepare">Siapkan</string>
     <string name="agent_connection_off">Debug nirkabel tidak dapat dijangkau; Pasangkan menyalakannya</string>
     <string name="agent_action_pair">Pasangkan</string>
+    <string name="agent_step_connection_quest_hint">Quest tidak memiliki layar penyambungan. Dari komputer, jalankan sekali: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS dan adb tcpip 5555. Lalu ketuk Izinkan dan terima permintaan di headset</string>
+    <string name="agent_action_allow">Izinkan</string>
+    <string name="agent_connection_quest_waiting">Terima “Izinkan debugging?” di headset, dengan Selalu izinkan dicentang</string>
+    <string name="agent_connection_quest_failed">Tidak dapat terhubung. Terima permintaan debugging di headset, atau jika tidak muncul, jalankan adb tcpip 5555 dari komputer lalu coba lagi</string>
+    <string name="agent_connection_quest_off">Debugging nirkabel tidak dapat dijangkau. Ketuk Izinkan untuk menyiapkannya lagi</string>
     <string name="agent_action_install">Pasang</string>
     <string name="agent_action_sign_in">Masuk</string>
     <string name="upd_pr">PR #%1$d</string>

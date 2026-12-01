@@ -1246,6 +1246,11 @@
     <string name="agent_action_prepare">準備</string>
     <string name="agent_connection_off">ワイヤレスデバッグに接続できません。ペアリングで有効になります</string>
     <string name="agent_action_pair">ペアリング</string>
+    <string name="agent_step_connection_quest_hint">Quest にはペア設定画面がありません。パソコンから一度だけ adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS と adb tcpip 5555 を実行し、[許可] をタップしてヘッドセットの確認を承認してください</string>
+    <string name="agent_action_allow">許可</string>
+    <string name="agent_connection_quest_waiting">ヘッドセットで「デバッグを許可しますか？」を、[常に許可] にチェックを入れて承認してください</string>
+    <string name="agent_connection_quest_failed">接続できませんでした。ヘッドセットでデバッグの確認を承認してください。表示されなかった場合は、パソコンから adb tcpip 5555 を実行してもう一度お試しください</string>
+    <string name="agent_connection_quest_off">ワイヤレス デバッグに接続できません。[許可] をタップして設定し直してください</string>
     <string name="agent_action_install">インストール</string>
     <string name="agent_action_sign_in">サインイン</string>
     <string name="upd_pr">PR #%1$d</string>

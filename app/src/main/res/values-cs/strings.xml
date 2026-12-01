@@ -1257,6 +1257,11 @@
     <string name="agent_action_prepare">Připravit</string>
     <string name="agent_connection_off">Bezdrátové ladění není dostupné; Spárovat ho zapne</string>
     <string name="agent_action_pair">Spárovat</string>
+    <string name="agent_step_connection_quest_hint">Quest nemá obrazovku párování. Z počítače jednou spusťte: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS a adb tcpip 5555. Pak klepněte na Povolit a potvrďte výzvu v headsetu</string>
+    <string name="agent_action_allow">Povolit</string>
+    <string name="agent_connection_quest_waiting">V headsetu potvrďte „Povolit ladění?“ se zaškrtnutým Vždy povolit</string>
+    <string name="agent_connection_quest_failed">Nepodařilo se připojit. Potvrďte výzvu k ladění v headsetu, a pokud se neobjevila, spusťte z počítače adb tcpip 5555 a zkuste to znovu</string>
+    <string name="agent_connection_quest_off">Bezdrátové ladění není dostupné. Klepnutím na Povolit ho nastavíte znovu</string>
     <string name="agent_action_install">Instalovat</string>
     <string name="agent_action_sign_in">Přihlásit se</string>
     <string name="upd_pr">PR #%1$d</string>
