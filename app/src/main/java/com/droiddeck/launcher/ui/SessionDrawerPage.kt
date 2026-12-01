@@ -9,7 +9,7 @@ import com.droiddeck.launcher.session.SessionPrefs
 internal enum class SessionDrawerPage(val firstControl: String) {
     CONTROLLER("input-profile"),
     GLASSES("glasses-game"),
-    DISPLAY("game-zoom-out"),
+    DISPLAY("upscaler"),
     FRAMEGEN("fg"),
     HUD("hud"),
     EFFECTS("look"),
