@@ -140,6 +140,7 @@ internal class MenuStream {
     /** Connects to [path] and starts its screencast; false when the page cannot be reached. */
     fun connect(port: Int, path: String): Boolean {
         page?.close()
+        page = null
         live.set(false)
         val p = runCatching {
             CdpPage(port, path) { method, params ->
@@ -256,7 +257,7 @@ internal fun SteamQamPanel() {
                             }
                             ensureActive()
                         }
-                        reached = qam.page != null
+                        reached = qam.page?.closed == false
                         val wide = !held.top && (QamFit.current(context) == QamFit.FULL || split)
                         qam.refresh(QamLayout.contentScript(wide, parked = !held.top))
                         val path = mainPath[0]
