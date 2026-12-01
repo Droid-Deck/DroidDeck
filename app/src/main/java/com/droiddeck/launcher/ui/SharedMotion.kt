@@ -212,17 +212,23 @@ internal fun FlightDot(f: Flight, origin: Offset, onDone: () -> Unit) {
     }
 }
 
-internal fun Modifier.edgeFade(scroll: androidx.compose.foundation.ScrollState, width: Dp = 28.dp): Modifier =
+internal fun Modifier.edgeFade(scroll: androidx.compose.foundation.ScrollState, width: Dp = 28.dp, vertical: Boolean = false): Modifier =
     this.graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
         .drawWithContent {
             drawContent()
-            val w = width.toPx().coerceAtMost(size.width / 3f)
+            val length = if (vertical) size.height else size.width
+            val w = width.toPx().coerceAtMost(length / 3f)
+            val band = if (vertical) Size(size.width, w) else Size(w, size.height)
+            fun fade(from: Color, to: Color, start: Float) =
+                if (vertical) androidx.compose.ui.graphics.Brush.verticalGradient(0f to from, 1f to to, startY = start, endY = start + w)
+                else androidx.compose.ui.graphics.Brush.horizontalGradient(0f to from, 1f to to, startX = start, endX = start + w)
             if (scroll.value > 0) drawRect(
-                androidx.compose.ui.graphics.Brush.horizontalGradient(0f to Color.Transparent, 1f to Color.Black, startX = 0f, endX = w),
-                size = Size(w, size.height), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+                fade(Color.Transparent, Color.Black, 0f),
+                size = band, blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
             )
             if (scroll.value < scroll.maxValue) drawRect(
-                androidx.compose.ui.graphics.Brush.horizontalGradient(0f to Color.Black, 1f to Color.Transparent, startX = size.width - w, endX = size.width),
-                topLeft = Offset(size.width - w, 0f), size = Size(w, size.height), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+                fade(Color.Black, Color.Transparent, length - w),
+                topLeft = if (vertical) Offset(0f, length - w) else Offset(length - w, 0f), size = band,
+                blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
             )
         }
