@@ -136,6 +136,7 @@ object GogBackend : StoreBackend {
             val sidecar = StoreGameSidecar(
                 Store.GOG, game.gameId, game.title, exe = result.exeRelative.ifEmpty { "" },
                 workdir = result.workDir,
+                args = result.args,
                 installVersion = result.buildId, installedAt = System.currentTimeMillis(),
                 cover = item.tallImageUrl ?: item.imageUrl, hero = item.imageUrl,
                 logo = item.logoUrl ?: fetchLogo(game.gameId),

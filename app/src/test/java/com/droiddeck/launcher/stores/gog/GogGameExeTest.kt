@@ -1,7 +1,11 @@
 package com.droiddeck.launcher.stores.gog
 
 import java.io.File
+import com.droiddeck.launcher.stores.Store
+import com.droiddeck.launcher.stores.StoreGameSidecar
+import com.droiddeck.launcher.stores.StoreLaunch
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -334,6 +338,82 @@ class GogGameExeTest {
             val task = GogDownloadManager.pickTask(root, "1207658924", null, "The Witcher: Enhanced Edition")
             assertEquals("System/witcher.exe", task.path)
             assertEquals("System", task.workDir)
+        }
+    }
+
+    private val dosboxManifest = """{"playTasks":[
+        {"category":"game","isPrimary":true,"path":"DOSBOX\\DOSBox.exe","workingDir":"DOSBOX","type":"FileTask",
+         "arguments":"-conf \"..\\dosboxRiva.conf\" -conf \"..\\dosboxRiva_single.conf\" -noconsole -c \"exit\""}]}"""
+
+    @Test
+    fun aCaseMismatchedDosboxTaskWinsOverTheDosExe() {
+        withFolder { root ->
+            root.exe("RIVA.EXE", 65536)
+            root.exe("dosbox/DOSBOX.EXE", 4096)
+            File(root, "goggame-1207658797.info").writeText(dosboxManifest)
+            val task = GogDownloadManager.pickTask(root, "1207658797", null, "Realms of Arkania 3")
+            assertEquals("dosbox/DOSBOX.EXE", task.path)
+        }
+    }
+
+    @Test
+    fun aTasksArgumentsAndWorkingDirectoryAreCarriedThrough() {
+        withFolder { root ->
+            root.exe("RIVA.EXE", 65536)
+            root.exe("dosbox/DOSBOX.EXE", 4096)
+            File(root, "goggame-1207658797.info").writeText(dosboxManifest)
+            val task = GogDownloadManager.pickTask(root, "1207658797", null, "Realms of Arkania 3")
+            assertEquals("dosbox", task.workDir)
+            assertEquals(
+                listOf("-conf", "..\\dosboxRiva.conf", "-conf", "..\\dosboxRiva_single.conf", "-noconsole", "-c", "exit"),
+                task.args,
+            )
+        }
+    }
+
+    @Test
+    fun aTasksArgumentsReachTheLauncherScript() {
+        withFolder { root ->
+            root.exe("dosbox/DOSBOX.EXE", 4096)
+            File(root, "goggame-1207658797.info").writeText(dosboxManifest)
+            val task = GogDownloadManager.pickTask(root, "1207658797", null, "Realms of Arkania 3")
+            val sidecar = StoreGameSidecar(Store.GOG, "1207658797", "Realms of Arkania 3", task.path, workdir = task.workDir, args = task.args)
+            val script = StoreLaunch.launcherText(sidecar)
+            assertTrue(script, script.contains("cd /d \"%~dp0dosbox\""))
+            assertTrue(script, script.contains("\"%~dp0dosbox\\DOSBOX.EXE\" -conf ..\\dosboxRiva.conf -conf ..\\dosboxRiva_single.conf -noconsole -c exit"))
+        }
+    }
+
+    @Test
+    fun anArgumentWithSpacesIsKeptAsOneArgument() {
+        withFolder { root ->
+            root.exe("game.exe", 4096)
+            File(root, "goggame-7.info").writeText(
+                """{"playTasks":[{"category":"game","isPrimary":true,"path":"game.exe","arguments":"-cfg \"my config.ini\" -windowed"}]}""",
+            )
+            assertEquals(listOf("-cfg", "my config.ini", "-windowed"), GogDownloadManager.pickTask(root, "7", null, "Some Game").args)
+        }
+    }
+
+    @Test
+    fun aTaskWithoutArgumentsKeepsNoneAndItsExactCasePath() {
+        withFolder { root ->
+            root.exe("System/witcher.exe", 4096)
+            File(root, "goggame-1207658924.info").writeText(
+                """{"playTasks":[{"category":"game","isPrimary":true,"path":"System\\witcher.exe","workingDir":"System","type":"FileTask"}]}""",
+            )
+            val task = GogDownloadManager.pickTask(root, "1207658924", null, "The Witcher: Enhanced Edition")
+            assertEquals("System/witcher.exe", task.path)
+            assertEquals("System", task.workDir)
+            assertEquals(emptyList<String>(), task.args)
+        }
+    }
+
+    @Test
+    fun aSearchedExecutableHasNoArguments() {
+        withFolder { root ->
+            root.exe("kain.exe", 4096)
+            assertEquals(emptyList<String>(), GogDownloadManager.pickTask(root, null, null, "Blood Omen: Legacy of Kain").args)
         }
     }
 }

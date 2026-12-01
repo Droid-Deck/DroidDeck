@@ -397,6 +397,7 @@ internal object GogMaintenance {
         val task = GogDownloadManager.pickTask(folder, game.gameId, GogContent.tempExecutable(target.manifest), game.title)
         val result = GogDownloadManager.Result(task?.path ?: "", build.id, disk)
         result.workDir = task?.workDir
+        result.args = task?.args.orEmpty()
         result.language = target.language
         result.dependencies = target.manifest.optJSONArray("dependencies")?.strings().orEmpty()
         result.dependenciesRead = true
