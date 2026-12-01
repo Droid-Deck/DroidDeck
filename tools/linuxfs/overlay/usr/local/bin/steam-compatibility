@@ -1233,10 +1233,15 @@ def plan_mapping(current, installed, runnable, default, auto, native=None, picks
     for app in sorted((set(current) | installed | picks | set(auto) | set(overrides) | native_choices | set(tools)) - {"0"}, key=app_order):
         name = current.get(app, "")
         if app in tools and "linux" in tools[app]:
-            if "windows" in tools[app]:
-                if name and name == auto.get(app):
+            if "windows" not in tools[app]:
+                if name and (name.lower() in runnable or "proton" in name.lower()):
                     changes[app] = None
-            elif name and (name.lower() in runnable or "proton" in name.lower()):
+                continue
+            if app in overrides:
+                target = overrides[app]
+                if target is not DEFERRED_GAME_TOOL and (target or None) != (name or None):
+                    changes[app] = target or None
+            elif name and (name == auto.get(app) or unrunnable(name, runnable) or name.lower() in removed):
                 changes[app] = None
             continue
         if app in overrides:

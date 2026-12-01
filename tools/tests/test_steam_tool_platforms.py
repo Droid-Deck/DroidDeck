@@ -105,6 +105,24 @@ class ToolPlatformsTest(unittest.TestCase):
                 changes, auto = self.plan({"0": TOOL, "900007": name}, {"976730": TOOL})
                 self.assertNotIn("900007", changes)
 
+    def test_stale_tool_on_a_tool_with_a_linux_build_is_cleared(self):
+        self.add_launch_only_linux_tool()
+        for name, removed in (("GE-Proton11-7", ("GE-Proton11-7",)), ("proton_9", ())):
+            with self.subTest(name=name):
+                changes, auto = self.plan({"0": TOOL, "900007": name}, removed=removed)
+                self.assertIsNone(changes["900007"])
+                self.assertNotIn("900007", auto)
+
+    def test_explicit_request_on_a_tool_with_a_linux_build_is_applied(self):
+        self.add_launch_only_linux_tool()
+        changes, auto = self.plan({"0": TOOL}, overrides={"900007": TOOL})
+        self.assertEqual(changes["900007"], TOOL)
+        changes, auto = self.plan({"0": TOOL, "900007": TOOL}, overrides={"900007": None})
+        self.assertIsNone(changes["900007"])
+        changes, auto = self.plan({"0": TOOL, "900007": TOOL}, overrides={"900007": TOOL})
+        self.assertNotIn("900007", changes)
+        self.assertNotIn("900007", auto)
+
     def test_removed_ge_proton_is_cleared_with_or_without_saved_ownership(self):
         for saved in ({}, {"1826330": "GE-Proton11-7"}):
             with self.subTest(saved=saved):
