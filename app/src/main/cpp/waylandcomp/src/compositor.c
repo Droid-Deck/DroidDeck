@@ -2485,6 +2485,8 @@ static void note_copy_scene(const struct draw_list *dl, int scene_w, int scene_h
                    vkp_image_is_dmabuf(t->img) ? "GPU" : "memory", t->blend ? ", translucent" : "");
 }
 
+static struct surface *surface_for_image(const struct vkp_image *img);
+
 static void note_layer_candidate_rejected(const struct draw_list *dl, int scene_w, int scene_h) {
     static int said[16];
     const struct vkp_draw *a = dl->n > 0 ? &dl->d[dl->n - 1] : NULL;
