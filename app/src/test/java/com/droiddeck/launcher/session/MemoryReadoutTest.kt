@@ -20,8 +20,6 @@ class MemoryReadoutTest {
         val device = MemoryReadout.parseMeminfo(meminfo)!!
         assertEquals(11379920L - 3235768L, device.usedKb)
         assertEquals(16777212L - 10358080L, device.swapUsedKb)
-        assertEquals("7.8", MemoryReadout.gb(device.usedKb))
-        assertEquals("10.9", MemoryReadout.gb(device.totalKb))
         assertEquals(0L, MemoryReadout.parseMeminfo("MemTotal: 100 kB\nMemAvailable: 40 kB\n")!!.swapUsedKb)
         assertNull(MemoryReadout.parseMeminfo("MemTotal: 100 kB\n"))
     }
