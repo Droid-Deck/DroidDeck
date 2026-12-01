@@ -1,17 +1,13 @@
 package com.droiddeck.launcher.frontend
 
 import android.content.Context
-import android.util.Log
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.stores.SteamLiveShortcuts
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 
 object SteamLaunchOptions {
-    private const val TAG = "SteamLaunchOptions"
     private val STEAM = listOf("UserLocalConfigStore", "Software", "Valve", "Steam")
     // Steam keeps per-game settings such as UseSteamControllerConfig in the root apps section, and launch options under Software/Valve/Steam.
     private val ROOT = listOf("UserLocalConfigStore")
@@ -45,7 +41,7 @@ object SteamLaunchOptions {
         val config = AddedGames.accountConfig(steamHome)?.let { File(it, "localconfig.vdf") } ?: return false
         val text = runCatching { config.readText() }.getOrNull() ?: return false
         val updated = withLaunchOptions(text, appId, options) ?: return false
-        return writeConfig(config, text, updated)
+        return com.droiddeck.launcher.session.SteamLocalConfig.writeConfig(config, text, updated)
     }
 
     internal fun steamAppSetting(steamHome: File, appId: Int, key: String, default: String): String? {
@@ -66,25 +62,7 @@ object SteamLaunchOptions {
         if (section(text, ROOT) == null || (settingValue(text, appId, key) ?: default) != expected) return false
         val updated = (if (value == null) withoutAppValue(text, appId, key, ROOT) else withAppValue(text, appId, key, value, ROOT))
             ?.let { withoutAppValue(it, appId, key, STEAM) } ?: return false
-        return writeConfig(config, text, updated)
-    }
-
-    private fun writeConfig(config: File, text: String, updated: String): Boolean {
-        if (updated == text) return true
-        val staged = File(config.parentFile, config.name + ".staged")
-        return try {
-            staged.writeText(updated)
-            if (config.readText() != text) {
-                staged.delete()
-                return false
-            }
-            Files.move(staged.toPath(), config.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-            true
-        } catch (e: Exception) {
-            staged.delete()
-            Log.w(TAG, "could not write Steam app settings to ${config.path}", e)
-            false
-        }
+        return com.droiddeck.launcher.session.SteamLocalConfig.writeConfig(config, text, updated)
     }
 
     internal fun launchOptions(text: String, appId: Int): String? {
