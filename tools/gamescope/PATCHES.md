@@ -485,3 +485,14 @@ not wait on fences attached to a dma-buf, so the composite now checks each outpu
 It picks the next image that is neither held by the host nor still being scanned out. Only when every free image is
 still on the display does it wait for one, up to 100 ms. On kernels that cannot attach the fence, the host keeps
 waiting itself and nothing changes. `tools/gamescope/tests/nested-swapchain.cpp` covers the choice and the busy check.
+
+## 0147 Wayland backend: a forwarded client buffer goes back to its client only after scanout
+
+When no composite is needed, gamescope hands a client's own buffer to the host compositor as a plane. The host now
+releases a buffer as soon as the display latches the next one and leaves its release fence on the buffer's dma-buf.
+gamescope returned the buffer to the client on that release, and a client whose Vulkan driver does not wait on
+fences attached to a dma-buf then drew into it while the display was still scanning it out, which showed as black
+tiles in compressed buffers. A forwarded client buffer now stays held until `poll(POLLOUT)` on its dma-buf reports
+that the display has finished with it, on a waiter thread so nothing else blocks. A release that arrives after the
+buffer was shown again is dropped, so the later release decides. Composite output images keep the 0146 path, and a
+host that waits for the fence itself releases buffers that are already idle, so nothing changes there.
