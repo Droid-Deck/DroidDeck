@@ -100,7 +100,8 @@ static void tap_unheld_key(uint32_t key) {
 }
 
 static void select_game_field(int copy) {
-    /* A raw Ctrl release can arrive before this ordered command is dispatched. */
+    /* Apply pending raw releases before using the compositor's held-key state. */
+    droiddeck_dispatch_pending_input();
     int temporary_ctrl = !droiddeck_key_is_down(KEY_LEFTCTRL) && !droiddeck_key_is_down(KEY_RIGHTCTRL);
     if (temporary_ctrl) droiddeck_inject_key(KEY_LEFTCTRL, 1);
     tap_unheld_key(KEY_A);

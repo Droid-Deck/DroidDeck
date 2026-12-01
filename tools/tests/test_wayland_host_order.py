@@ -72,6 +72,7 @@ struct ev { int kind; uint32_t a; int b; char text[64]; };
 static struct ev g_ev[32];
 static int g_n;
 static int g_native_key_down[KEY_CNT];
+static uint32_t g_pending_raw_release;
 static int g_display_stub;
 static int g_loop_stub;
 static int g_fallback_accept;
@@ -127,6 +128,13 @@ void droiddeck_inject_key(uint32_t k, int s)
         g_ev[g_n].text[0] = 0;
         g_n++;
     }
+}
+
+void droiddeck_dispatch_pending_input(void)
+{
+    if (!g_pending_raw_release) return;
+    droiddeck_inject_key(g_pending_raw_release, 0);
+    g_pending_raw_release = 0;
 }
 
 void clipboard_init(struct wl_display *d) { (void)d; }
@@ -306,6 +314,24 @@ int main(void)
     CHECK(droiddeck_key_is_down(KEY_RIGHTCTRL));
     droiddeck_inject_key(KEY_RIGHTCTRL, 0);
     CHECK(g_head == NULL && g_tail == NULL);
+
+    for (int copy = 0; copy <= 1; ++copy) {
+        uint32_t key = copy ? KEY_C : KEY_A;
+        g_n = 0;
+        droiddeck_inject_key(key, 1);
+        g_pending_raw_release = key;
+        droiddeck_host_select_game_field(copy);
+        droiddeck_host_text_commit("body", 4);
+        CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+        CHECK(g_pending_raw_release == 0);
+        CHECK(g_n == (copy ? 9 : 7));
+        CHECK(g_ev[1].kind == 2 && g_ev[1].a == key && g_ev[1].b == 0);
+        CHECK(g_ev[2].kind == 2 && g_ev[2].a == KEY_LEFTCTRL && g_ev[2].b == 1);
+        CHECK(g_ev[3].kind == 2 && g_ev[3].a == KEY_A && g_ev[3].b == 1);
+        if (copy) CHECK(g_ev[5].kind == 2 && g_ev[5].a == KEY_C && g_ev[5].b == 1);
+        CHECK(g_ev[g_n - 1].kind == 1 && strcmp(g_ev[g_n - 1].text, "body") == 0);
+        CHECK(!droiddeck_key_is_down(key));
+    }
 
     close(g_wake[0]);
     close(g_wake[1]);

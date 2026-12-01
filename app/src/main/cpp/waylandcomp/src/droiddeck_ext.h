@@ -16,6 +16,7 @@ struct wl_resource *droiddeck_ime_target(void);
 void droiddeck_surface_scene_origin(struct wl_resource *surface, int *x, int *y);
 void droiddeck_inject_key(uint32_t evdev, int pressed);
 int droiddeck_key_is_down(uint32_t evdev);
+void droiddeck_dispatch_pending_input(void);
 
 void droiddeck_on_clipboard_text(const char *utf8, int len);
 int droiddeck_on_text_input_fallback(const char *utf8, int len, int token);
