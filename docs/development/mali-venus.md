@@ -21,12 +21,13 @@ resolved at launch without saving a fixed choice. Compatibility requires an inst
 Compatible standalone imports use the existing open-driver environment and
 device-node handling.
 
-Fixed MaliBridge and Venus override the selected Linux runtime. Missing components
-or an incompatible host produce a startup error. Existing Bridge self-test failures
-stop a fixed Bridge launch instead of falling back to another driver. Fixed Venus stops on
-a failed Vulkan probe, missing nullDescriptor, or a failed Steam Zink probe instead
-of switching to software GL. `vulkaninfo` remains optional; the Zink probe only runs
-in the Steam branch when `droiddeck-glprobe` is available and GL uses Zink.
+Fixed MaliBridge and Venus override the selected Linux runtime. Missing required
+components or an incompatible host produce a startup error. Fixed MaliBridge runs
+the optional `droiddeck-vkbridge-smoke` tool when executable and stops if the self-test
+fails. Fixed Venus stops on a failed Vulkan probe, missing nullDescriptor, or a failed
+Steam Zink probe instead of switching to software GL. `vulkaninfo` remains optional.
+The Zink probe only runs in the Steam branch when `droiddeck-glprobe` is available
+and GL uses Zink.
 Failures use the existing session log, failure message and Steam child exit status.
 
 For fixed choices, the private `droiddeck-env` and agent environment cannot override

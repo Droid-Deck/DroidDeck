@@ -304,9 +304,10 @@ if [ "${DD_VKBRIDGE:-0}" = 1 ]; then
     fi
     export VKD3D_FEATURE_LEVEL=${VKD3D_FEATURE_LEVEL:-12_0}
     unset TU_DEBUG
-    if [ -z "${DD_INSIDE:-}" ]; then
+    dd_vkb_smoke_bin=/usr/local/bin/droiddeck-vkbridge-smoke
+    if [ -z "${DD_INSIDE:-}" ] && { [ "${DD_MALI_GRAPHICS_MODE:-auto}" != bridge ] || [ -x "$dd_vkb_smoke_bin" ]; }; then
       step "vkbridge self-test"
-      dd_vkb_smoke=$(timeout 60 /usr/local/bin/droiddeck-vkbridge-smoke 2>&1)
+      dd_vkb_smoke=$(timeout 60 "$dd_vkb_smoke_bin" 2>&1)
       dd_vkb_status=$?
       printf '%s\n' "$dd_vkb_smoke" | sed 's/^/== vkbridge: /'
       dd_vkb_why=
@@ -333,9 +334,9 @@ if [ "${DD_VKBRIDGE:-0}" = 1 ]; then
       fi
       unset dd_vkb_why
       unset dd_vkb_smoke
-      if command -v vulkaninfo >/dev/null 2>&1; then
-        timeout 30 vulkaninfo --summary 2>&1 | sed -n '/^Devices:/,$p' | head -40 | sed 's/^/== vulkaninfo: /'
-      fi
+    fi
+    if [ -z "${DD_INSIDE:-}" ] && command -v vulkaninfo >/dev/null 2>&1; then
+      timeout 30 vulkaninfo --summary 2>&1 | sed -n '/^Devices:/,$p' | head -40 | sed 's/^/== vulkaninfo: /'
     fi
     [ "${DD_VKBRIDGE:-0}" = 1 ] && echo "== vulkan driver: Mali bridge ($dd_vkb_icd, server at $VKBRIDGE_SOCKET)"
   else
@@ -343,7 +344,7 @@ if [ "${DD_VKBRIDGE:-0}" = 1 ]; then
     [ "${DD_MALI_GRAPHICS_MODE:-auto}" != bridge ] || mali_graphics_failed "MaliBridge is unavailable (missing:$dd_vkb_missing)."
     [ -n "${DD_INSIDE:-}" ] || exit 69
   fi
-  unset dd_vkb_icd dd_vkb_missing
+  unset dd_vkb_icd dd_vkb_missing dd_vkb_smoke_bin
 fi
 if [ "${DD_VENUS:-0}" = 1 ] && [ -z "${DD_INSIDE:-}" ] && [ "${DD_MALI_GRAPHICS_MODE:-auto}" = venus ]; then
   vkbridge_wait_socket "${VTEST_SOCKET_NAME:-}" "${DD_VENUS_WAIT_MS:-10000}"

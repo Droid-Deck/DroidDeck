@@ -23,6 +23,9 @@ class MaliGraphicsSessionTest(unittest.TestCase):
         self.icd.touch()
         self.lib = self.root / "bridge.so"
         self.lib.touch()
+        self.smoke = self.bin / "droiddeck-vkbridge-smoke"
+        self.smoke.write_text('#!/bin/bash\nprintf "%s\\n" "$SMOKE_OUTPUT"\nexit "$SMOKE_STATUS"\n')
+        self.smoke.chmod(0o755)
         self.vulkaninfo = self.bin / "vulkaninfo"
         self.vulkaninfo.write_text('#!/bin/bash\nprintf "%s\\n" "$VULKAN_INFO"\nexit "$VULKAN_STATUS"\n')
         self.vulkaninfo.chmod(0o755)
@@ -42,12 +45,13 @@ exit "$GL_STATUS"
         self.graphics = text[text.index("dd_now_ms() {"):text.index('if [ "${DD_GAME_LOGS:-0}" = 1 ]')]
         self.graphics = self.graphics.replace("/usr/local/share/vkbridge/droidbridge_icd.json", shlex.quote(str(self.icd)))
         self.graphics = self.graphics.replace("/usr/local/lib/vkbridge/libvulkan_droidbridge.so", shlex.quote(str(self.lib)))
+        self.graphics = self.graphics.replace("/usr/local/bin/droiddeck-vkbridge-smoke", shlex.quote(str(self.smoke)))
         self.gl = text[text.index('    if [ "${DD_VENUS:-0}" = 1 ]'):text.index('    rm -f "$HOME/.dd-restart-game"')]
         self.gl = self.gl.replace("/usr/local/bin/droiddeck-glprobe", shlex.quote(str(self.glprobe)))
         self.gamescope = text[text.index("run_gamescope() ("):text.index("collect_steam_logs() {")]
         self.stop_trap = text[text.index("collect_steam_logs() {"):text.index('if [ -n "${DD_VK_DRIVER:-}" ]; then')]
 
-    def run_graphics(self, mode="bridge", path="bridge", smoke_status=1, vulkan_status=0,
+    def run_graphics(self, mode="bridge", path="bridge", smoke_status=1, smoke_output="", vulkan_status=0,
                      info="nullDescriptor = true", gl_status=None, variant="", verbose=False,
                      missing_socket=False, stopping=False, nested=False, stop_during_probe=False):
         exit_file = self.root / "steam-exit"
@@ -58,7 +62,8 @@ exit "$GL_STATUS"
                    DD_DEBUG_DIR=str(self.root), DD_STEAM_EXIT_FILE=str(exit_file),
                    DD_VKBRIDGE_FALLBACK_ICD=str(self.icd), VKBRIDGE_SOCKET=sock, VTEST_SOCKET_NAME=sock,
                    DD_VENUS_WAIT_MS="100", DD_VKBRIDGE_WAIT_MS="100", dd_stopping="1" if stopping else "",
-                   SMOKE_STATUS=str(smoke_status), VULKAN_STATUS=str(vulkan_status), VULKAN_INFO=info,
+                   SMOKE_STATUS=str(smoke_status), SMOKE_OUTPUT=smoke_output,
+                   VULKAN_STATUS=str(vulkan_status), VULKAN_INFO=info,
                    STOP_DURING_PROBE=str(int(stop_during_probe)),
                    GALLIUM_DRIVER="zink", LIBGL_ALWAYS_SOFTWARE="0", ZINK_DESCRIPTORS="lazy",
                    GL_STATUS=str(gl_status), GL_VARIANT=variant, GL_VERBOSE=str(int(verbose)))
@@ -68,16 +73,12 @@ exit "$GL_STATUS"
             else:
                 env.pop(flag, None)
         stubs = '''
-step() { :; }
+step() { echo "STEP $*"; }
 timeout() {
   if [ "$STOP_DURING_PROBE" = 1 ]; then
     echo "$2" > "$DD_DEBUG_DIR/probe-started"
     kill -TERM "$$"
     return 143
-  fi
-  if [ "$2" = /usr/local/bin/droiddeck-vkbridge-smoke ]; then
-    [ "$SMOKE_STATUS" = 0 ] || echo 'FAIL memory sharing'
-    return "$SMOKE_STATUS"
   fi
   command timeout "$@"
 }
@@ -93,11 +94,14 @@ timeout() {
         return subprocess.run(["/bin/bash", "-uc", script], env=env, capture_output=True, text=True, timeout=5)
 
     def test_fixed_bridge_stops_where_auto_keeps_existing_fallback(self):
-        for status in (1, 124):
-            result = self.run_graphics(smoke_status=status)
-            self.assertEqual(69, result.returncode, result.stderr + result.stdout)
-            self.assertIn("MaliBridge self-test failed", result.stdout)
-        result = self.run_graphics(mode="auto")
+        for status, output, reason in ((1, "", "exit 1"), (124, "", "exit 124"),
+                                       (0, "FAIL memory sharing", "memory"), (0, "FAIL draw", "draw")):
+            with self.subTest(status=status, output=output):
+                result = self.run_graphics(smoke_status=status, smoke_output=output)
+                self.assertEqual(69, result.returncode, result.stderr + result.stdout)
+                self.assertIn(f"MaliBridge self-test failed ({reason})", result.stdout)
+                self.assertEqual("69\n", (self.root / "steam-exit").read_text())
+        result = self.run_graphics(mode="auto", smoke_output="FAIL memory sharing")
         self.assertEqual(0, result.returncode, result.stderr + result.stdout)
         self.assertIn("CONTINUED bridge=0", result.stdout)
 
@@ -108,9 +112,19 @@ timeout() {
         self.assertNotIn("vkbridge:", result.stdout)
 
     def test_fixed_bridge_success_keeps_bridge(self):
-        result = self.run_graphics(smoke_status=0)
+        result = self.run_graphics(smoke_status=0, smoke_output="PASS")
         self.assertEqual(0, result.returncode, result.stderr + result.stdout)
+        self.assertIn("== vkbridge: PASS", result.stdout)
         self.assertIn("CONTINUED bridge=1", result.stdout)
+
+    def test_missing_optional_smoke_keeps_fixed_bridge(self):
+        self.smoke.unlink()
+        result = self.run_graphics()
+        self.assertEqual(0, result.returncode, result.stderr + result.stdout)
+        self.assertIn("server socket ready", result.stdout)
+        self.assertIn("CONTINUED bridge=1", result.stdout)
+        self.assertNotIn("STEP vkbridge self-test", result.stdout)
+        self.assertFalse((self.root / "steam-exit").exists())
 
     def test_child_failure_survives_gamescope_success(self):
         result = self.run_graphics(mode="venus", path="venus", gl_status=1, nested=True)
@@ -156,7 +170,7 @@ timeout() {
             self.assertNotIn("mali graphics failed", result.stdout)
 
     def test_stop_during_fixed_graphics_probe_exits_cleanly(self):
-        for path, probe in (("bridge", "/usr/local/bin/droiddeck-vkbridge-smoke"), ("venus", "vulkaninfo")):
+        for path, probe in (("bridge", str(self.smoke)), ("venus", "vulkaninfo")):
             with self.subTest(path=path):
                 result = self.run_graphics(mode=path, path=path, stop_during_probe=True)
                 self.assertEqual(probe, (self.root / "probe-started").read_text().strip())
