@@ -135,11 +135,16 @@ from 820 dp and one below. Controller focus enters on the first card's primary b
 - Zelda 64: Recompiled v1.2.2, linux-arm64, on the Retroid Pocket Duo: Install from the card,
   Play, and it reached its own Select ROM screen natively. The top screen shows the page; the
   bottom screen's rail is labelled Recomps.
-- Pocket FIT Elite (portrait 1080×1920): the More tile and the single-column page. Installing an
-  x86-64 build (Ironwail) failed there before pinning, because the releases API answered 403
-  (rate limit). That failure led to the pinned downloads.
-- Unit tests: `RecompsTest`, which runs the wrapper under `/bin/sh` and covers release picking,
-  data probing and resolution and catalog validation, and `NavTabsTest`.
+- Ironwail v0.8.2 (Quake), linux-x64, on the Duo through FEX: pinned install in about 5 s, then
+  launch. With no Quake install linked, it asks for `-basedir`, which is the argument the
+  wrapper passes once Steam or GOG Quake is found.
+- Pocket FIT Elite (portrait 1080×1920): the More tile and the single-column page. The first
+  install attempt there got 403 from the releases API (rate limit), which led to the pinned
+  downloads. After pinning, the install worked. Launching then stopped with exit 126: FEX needs
+  the Steam Linux Runtime (sniper), and that device had never opened Steam. This applies to
+  every x86 Linux app in DroidDeck; the card should say so (see below).
+- Unit tests: `RecompsTest`, which runs the wrapper under `/bin/sh` and covers release picking
+  and pinning, data probing and resolution, and catalog validation, and `NavTabsTest`.
 
 ## Not done yet
 
@@ -155,6 +160,8 @@ from 820 dp and one below. Controller focus enters on the first card's primary b
 - **Linking your own folder.** For data copied from a PC: a folder picker that sets `recomp-data`
   by hand.
 - **ROM checks.** Hash a chosen ROM against `sha1` and say whether it is the right one.
+- **x86 runtime hint.** A linux-x64 build needs Steam opened once so the FEX runtime (sniper) is
+  installed. Show that on the card, or fall back to the Windows build.
 - **Steam ownership** relies on the Steam page's library or the Steam store sign-in. A game
   installed by the Steam client counts as Found regardless.
 - **Recomp setup steps.** Some recomps build themselves from the player's data with bundled

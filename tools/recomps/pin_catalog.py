@@ -18,12 +18,13 @@ DEFAULT = os.path.join(os.path.dirname(__file__), "..", "..", "app", "src", "mai
 def releases(repo):
     token = os.environ.get("GITHUB_TOKEN")
     url = f"https://api.github.com/repos/{repo}/releases?per_page=15"
-    if token:
-        req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
-        with urllib.request.urlopen(req, timeout=30) as r:
-            return json.load(r)
-    out = subprocess.run(["gh", "api", url.removeprefix("https://api.github.com/")], capture_output=True, text=True, check=True)
-    return json.loads(out.stdout)
+    if not token:
+        out = subprocess.run(["gh", "api", url.removeprefix("https://api.github.com/")], capture_output=True, text=True)
+        if out.returncode == 0:
+            return json.loads(out.stdout)
+    headers = {"Accept": "application/vnd.github+json"} | ({"Authorization": f"Bearer {token}"} if token else {})
+    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as r:
+        return json.load(r)
 
 
 def pick(rels, pattern, prerelease):
