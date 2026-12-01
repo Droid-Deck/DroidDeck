@@ -12,7 +12,7 @@ import subprocess
 import sys
 import urllib.request
 
-DEFAULT = os.path.join(os.path.dirname(__file__), "..", "..", "app", "src", "main", "assets", "recomps", "catalog.json")
+DEFAULT = os.path.join(os.path.dirname(__file__), "curated.json")
 
 
 def releases(repo):

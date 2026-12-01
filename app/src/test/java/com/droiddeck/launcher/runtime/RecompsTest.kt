@@ -21,25 +21,64 @@ class RecompsTest {
     private val bundled by lazy { RecompCatalog.parse(File("src/main/assets/${RecompCatalog.BUNDLED}").readText())!! }
 
     @Test fun theBundledCatalogParsesAndEveryEntryHasARunnableBuild() {
-        assertTrue(bundled.size >= 8)
+        assertTrue(bundled.size >= 1000)
         assertEquals(bundled.size, bundled.map { it.id }.distinct().size)
         for (e in bundled) {
             assertNotNull(e.id, e.preferred())
-            for (b in e.builds.filter { it.platform != RecompCatalog.Platform.ANDROID && it.platform != RecompCatalog.Platform.WINDOWS_X64 }) {
-                assertTrue("${e.id} ${b.platform} needs an entry or an AppImage", b.entry.isNotEmpty() || b.asset.pattern.contains("AppImage", ignoreCase = true))
-            }
+            assertTrue(e.id, e.sources.isNotEmpty())
+            e.android?.let { assertNotNull(e.id, it.pkg); assertNotNull(e.id, it.url) }
             if (e.data.kind == RecompCatalog.DataKind.STORE) {
                 assertTrue(e.id, e.data.stores.isNotEmpty())
                 assertNotNull(e.id, e.data.probe)
             }
         }
+        val zelda = bundled.first { it.id == "zelda64recomp" }
+        assertTrue(RecompCatalog.SOURCE_DROIDDECK in zelda.sources && RecompCatalog.SOURCE_RECOMP_LAUNCHER in zelda.sources)
+        assertTrue(bundled.any { RecompCatalog.SOURCE_RECOMPA in it.sources && it.android != null })
+    }
+
+    @Test fun anAndroidBuildUsesItsOwnReleaseAndUrl() {
+        val e = RecompCatalog.parse("""{"schema":1,"recomps":[{"id":"a","name":"A","repo":"o/r","release":{"tag":"v9"},
+            "android_release":{"tag":"apk-3","published":"p3"},"sources":["recompa"],"popularity":5,
+            "builds":{"linux-x64":{"asset":"x","file":"x.zip"},"android":{"asset":"a","file":"a.apk","url":"https://h/a.apk",
+            "sha256":"${"c".repeat(64)}","package":"com.example.game","signer":"${"d".repeat(64)}"}}}]}""")!!.single()
+        assertEquals(RecompCatalog.Platform.ANDROID, e.preferred()?.platform)
+        val apk = RecompInstaller.pinned(e, e.android!!)!!
+        assertEquals("apk-3", apk.tag)
+        assertEquals("https://h/a.apk", apk.url)
+        assertEquals("com.example.game", e.android!!.pkg)
+        assertEquals("v9", RecompInstaller.pinned(e, e.build(RecompCatalog.Platform.LINUX_X64)!!)!!.tag)
+        assertEquals(listOf(RecompCatalog.SOURCE_RECOMPA), e.sources)
+        assertNull(RecompCatalog.parse("""{"schema":1,"recomps":[{"id":"b","name":"B","repo":"o/r","builds":{"android":{"asset":"a","package":"not a package"}}}]}""")!!
+            .single().android!!.pkg)
+    }
+
+    @Test fun anUnnamedProgramIsGuessedFromTheArchive() {
+        val root = temporary.newFolder("guess")
+        fun elf(path: String, size: Int, program: Boolean) = File(root, path).apply {
+            parentFile.mkdirs()
+            val bytes = ByteArray(size)
+            byteArrayOf(0x7f, 'E'.code.toByte(), 'L'.code.toByte(), 'F'.code.toByte(), 2, 1).copyInto(bytes)
+            bytes[16] = 3
+            if (program) "/lib/ld-linux-x86-64.so.2".toByteArray().copyInto(bytes, 64)
+            writeBytes(bytes)
+        }
+        val e = RecompCatalog.parse("""{"schema":1,"recomps":[{"id":"sonic-recomp","name":"Sonic Recompiled","repo":"o/SonicRecomp","builds":{"linux-x64":{"asset":"x"}}}]}""")!!.single()
+        elf("Game/libSDL2.so", 4000, program = false)
+        elf("Game/lib/helper", 9000, program = false)
+        elf("Game/crashpad", 5000, program = true)
+        val main = elf("Game/SonicRecompiled", 3000, program = true)
+        assertEquals(main, RecompInstaller.guessEntry(root, e))
+        val image = File(root, "Game/Sonic.AppImage").apply { writeText("x") }
+        assertEquals(image, RecompInstaller.guessEntry(root, e))
     }
 
     @Test fun nativeArmIsPreferredOverFexAndFexOverProton() {
         val zelda = bundled.first { it.id == "zelda64recomp" }
         assertEquals(RecompCatalog.Platform.LINUX_ARM64, zelda.preferred()?.platform)
         assertEquals(RecompCatalog.Platform.LINUX_X64, bundled.first { it.id == "ironwail" }.preferred()?.platform)
-        assertEquals(RecompCatalog.Platform.WINDOWS_X64, bundled.first { it.id == "unleashedrecomp" }.preferred()?.platform)
+        assertEquals(RecompCatalog.Platform.ANDROID, bundled.first { it.id == "unleashedrecomp" }.preferred()?.platform)
+        assertTrue(bundled.any { it.preferred()?.platform == RecompCatalog.Platform.WINDOWS_X64 })
     }
 
     @Test fun aNewerSchemaAndBadEntriesAreRefused() {

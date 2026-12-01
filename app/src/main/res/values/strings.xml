@@ -4440,6 +4440,15 @@
     <string name="recomps_unpacking">Unpacking %1$s</string>
     <string name="recomps_unpack_failed">Unpacking failed (exit %1$d)</string>
     <string name="recomps_entry_missing">The download has no %1$s</string>
+    <string name="recomps_android_started">%1$s downloaded. Confirm the install.</string>
+    <string name="recomps_apk_mismatch">The APK isn\'t the app the catalog lists, so it wasn\'t installed</string>
+    <string name="recomps_allow_installs">Allow DroidDeck to install apps, then press Install again</string>
+    <string name="recomps_build_android">Android app</string>
+    <string name="recomps_search">Search recomps</string>
+    <string name="recomps_setup">Needs setup first</string>
+    <string name="recomps_via">via %1$s</string>
+    <string name="recomps_credits">The list combines DroidDeck\'s own entries with the Recomp Launcher catalog (recomplauncher.com, by elripalda and contributors) and the Recompa catalog (recompa.app, by kalasyan). Each game\'s build comes from its own developers.</string>
+    <string name="recomps_more_results">Showing %1$d of %2$d. Search to narrow the list.</string>
     <string name="recomps_add_failed">The Windows build couldn\'t be added to your games</string>
     <string name="decky_tab_installed">Installed · %1$d</string>
     <string name="decky_tab_store">Store</string>

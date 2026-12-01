@@ -21,13 +21,17 @@ object RecompCatalog {
         }
     }
 
-    // A build DroidDeck can run, in the order it is preferred: native arm64 Linux, x86-64 Linux through FEX,
-    // then Windows through Proton. Android APKs are listed but installed by the system package installer.
-    val PREFERENCE = listOf(Platform.LINUX_ARM64, Platform.LINUX_X64, Platform.WINDOWS_X64)
+    // Native arm64 Linux first, then an Android APK, then x86-64 Linux through FEX, then Windows through Proton.
+    val PREFERENCE = listOf(Platform.LINUX_ARM64, Platform.ANDROID, Platform.LINUX_X64, Platform.WINDOWS_X64)
+
+    const val SOURCE_DROIDDECK = "droiddeck"
+    const val SOURCE_RECOMP_LAUNCHER = "recomp-launcher"
+    const val SOURCE_RECOMPA = "recompa"
 
     class Build(
         val platform: Platform, val asset: Regex, val entry: String, val args: List<String>, val inData: Boolean,
-        val file: String? = null, val sha256: String? = null,
+        val file: String? = null, val sha256: String? = null, val url: String? = null,
+        val pkg: String? = null, val signer: String? = null,
     )
 
     enum class DataKind { STORE, ROM, DUMP, NONE }
@@ -44,10 +48,16 @@ object RecompCatalog {
         val repo: String, val license: String, val homepage: String, val art: String?,
         val builds: List<Build>, val data: Data, val prerelease: Boolean,
         val tag: String? = null, val published: String = "",
+        val sources: List<String> = listOf(SOURCE_DROIDDECK), val popularity: Long = 0, val setup: String? = null,
+        val androidTag: String? = null, val androidPublished: String = "",
     ) {
         fun build(platform: Platform) = builds.firstOrNull { it.platform == platform }
 
         fun preferred(): Build? = PREFERENCE.firstNotNullOfOrNull { build(it) }
+
+        fun tagFor(platform: Platform) = if (platform == Platform.ANDROID) androidTag ?: tag else tag
+
+        fun publishedFor(platform: Platform) = if (platform == Platform.ANDROID && androidTag != null) androidPublished else published
 
         val android get() = build(Platform.ANDROID)
     }
@@ -90,10 +100,14 @@ object RecompCatalog {
             b.keys().asSequence().mapNotNull { key ->
                 val platform = Platform.of(key) ?: return@mapNotNull null
                 val spec = b.getJSONObject(key)
-                Build(platform, Regex(spec.getString("asset"), RegexOption.IGNORE_CASE), spec.optString("entry"), strings(spec.optJSONArray("args")),
+                Build(platform, Regex(spec.getString("asset"), RegexOption.IGNORE_CASE),
+                    spec.optString("entry").takeIf { '/' !in it && it != "." && it != ".." }.orEmpty(), strings(spec.optJSONArray("args")),
                     spec.optString("workdir") == "data",
                     spec.optString("file").takeIf { it.isNotEmpty() && '/' !in it && it != "." && it != ".." },
-                    spec.optString("sha256").lowercase().takeIf { Regex("[0-9a-f]{64}").matches(it) })
+                    spec.optString("sha256").lowercase().takeIf { Regex("[0-9a-f]{64}").matches(it) },
+                    spec.optString("url").takeIf { it.startsWith("https://") },
+                    spec.optString("package").takeIf { Regex("[A-Za-z][\\w]*(\\.[A-Za-z][\\w]*)+").matches(it) },
+                    spec.optString("signer").lowercase().takeIf { Regex("[0-9a-f]{64}").matches(it) })
             }.toList()
         }.orEmpty()
         val d = o.optJSONObject("data") ?: JSONObject()
@@ -114,6 +128,11 @@ object RecompCatalog {
             o.optBoolean("prerelease", false),
             o.optJSONObject("release")?.optString("tag")?.takeIf { it.isNotEmpty() },
             o.optJSONObject("release")?.optString("published").orEmpty(),
+            strings(o.optJSONArray("sources")).ifEmpty { listOf(SOURCE_DROIDDECK) },
+            o.optLong("popularity", 0),
+            o.optString("setup").takeIf { it.isNotEmpty() },
+            o.optJSONObject("android_release")?.optString("tag")?.takeIf { it.isNotEmpty() },
+            o.optJSONObject("android_release")?.optString("published").orEmpty(),
         )
     }
 }

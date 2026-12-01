@@ -7,6 +7,7 @@ import com.droiddeck.launcher.core.Downloader
 import com.droiddeck.launcher.core.FileUtils
 import com.droiddeck.launcher.core.Hashes
 import com.droiddeck.launcher.frontend.AddedGames
+import com.droiddeck.launcher.frontend.GameExePicker
 import com.droiddeck.launcher.stores.StoreInstallRoot
 import org.json.JSONArray
 import java.io.File
@@ -61,10 +62,10 @@ object RecompInstaller {
     // The catalog pins a release so installs download straight from the release, which GitHub does not
     // rate-limit; the releases API, limited to 60 unauthenticated calls an hour per address, only finds newer ones.
     fun pinned(entry: RecompCatalog.Entry, build: RecompCatalog.Build): Release? {
-        val tag = entry.tag ?: return null
+        val tag = entry.tagFor(build.platform) ?: return null
         val file = build.file ?: return null
-        return Release(tag, entry.published, file,
-            "https://github.com/${entry.repo}/releases/download/${android.net.Uri.encode(tag)}/${android.net.Uri.encode(file)}", build.sha256)
+        val url = build.url ?: "https://github.com/${entry.repo}/releases/download/${android.net.Uri.encode(tag)}/${android.net.Uri.encode(file)}"
+        return Release(tag, entry.publishedFor(build.platform), file, url, build.sha256)
     }
 
     fun latest(entry: RecompCatalog.Entry, build: RecompCatalog.Build): Release? {
@@ -87,7 +88,7 @@ object RecompInstaller {
     }
 
     fun isNewer(release: Release, installed: Installed): Boolean =
-        release.tag != installed.tag && isAfter(release, installed)
+        installed.tag != null && release.tag != installed.tag && isAfter(release, installed)
 
     private fun isAfter(release: Release, installed: Installed): Boolean =
         if (!installed.published.isNullOrEmpty() && release.published.isNotEmpty()) release.published > installed.published
@@ -96,7 +97,8 @@ object RecompInstaller {
     fun install(
         context: Context, entry: RecompCatalog.Entry, build: RecompCatalog.Build, wanted: Release?, onProgress: (String, Int) -> Unit,
     ): String? {
-        if (!LinuxRuntime.isInstalled(context)) return context.getString(R.string.user_apps_runtime_required)
+        val android = build.platform == RecompCatalog.Platform.ANDROID
+        if (!android && !LinuxRuntime.isInstalled(context)) return context.getString(R.string.user_apps_runtime_required)
         val release = wanted ?: pinned(entry, build) ?: run {
             onProgress(context.getString(R.string.user_apps_github_checking, entry.repo), -1)
             val body = Downloader.downloadString("https://api.github.com/repos/${entry.repo}/releases?per_page=15")
@@ -111,6 +113,7 @@ object RecompInstaller {
             val ok = Downloader.downloadFile(release.url, download, true, release.sha256) { f -> onProgress(label, if (f < 0) -1 else Math.round(f * 100f)) }
             if (!ok) return context.getString(R.string.user_apps_download_failed)
             val meta = mapOf(META_ID to entry.id, META_TAG to release.tag, META_PUBLISHED to release.published, META_PLATFORM to build.platform.key)
+            if (android) return RecompAndroid.install(context, entry, build, release, download)
             val previous = installed(context)[entry.id]
             val problem = if (build.platform == RecompCatalog.Platform.WINDOWS_X64) {
                 installWindows(context, entry, build, download, meta, previous, onProgress)
@@ -121,7 +124,8 @@ object RecompInstaller {
                 stage.mkdirs()
                 onProgress(context.getString(R.string.recomps_unpacking, release.asset), -1)
                 unpack(context, download, stage)
-                val found = findEntry(stage, build.entry) ?: return context.getString(R.string.recomps_entry_missing, build.entry)
+                val found = (if (build.entry.isEmpty()) guessEntry(stage, entry) else findEntry(stage, build.entry))
+                    ?: return context.getString(R.string.recomps_entry_missing, build.entry.ifEmpty { entry.name })
                 if (found.name.endsWith(".appimage", ignoreCase = true)) {
                     AppImageManager.import(context, found, entry.name, null, meta) { onProgress(it, -1) }
                 } else {
@@ -161,7 +165,8 @@ object RecompInstaller {
         onProgress(context.getString(R.string.recomps_unpacking, download.name), -1)
         if (download.name.endsWith(".exe", ignoreCase = true)) download.copyTo(File(target, download.name), true)
         else unpack(context, download, target)
-        val exe = findEntry(target, build.entry.ifEmpty { download.name }) ?: return context.getString(R.string.recomps_entry_missing, build.entry)
+        val exe = (if (build.entry.isNotEmpty()) findEntry(target, build.entry) else GameExePicker.rank(target).exes.firstOrNull())
+            ?: return context.getString(R.string.recomps_entry_missing, build.entry.ifEmpty { entry.name })
         meta.forEach { (k, v) -> FileUtils.writeString(File(target, k), v) }
         return when (AddedGames.addExe(context, exe)) {
             is AddedGames.AddResult.Added, is AddedGames.AddResult.Existing, is AddedGames.AddResult.Switched -> null
@@ -185,6 +190,40 @@ object RecompInstaller {
             file = only
         }
     }
+
+    // Catalogs that do not name the program: an AppImage if there is one, else the executable ELF (not a
+    // shared library) whose name is closest to the project's, nearest the top, then the largest.
+    internal fun guessEntry(root: File, entry: RecompCatalog.Entry): File? {
+        val files = root.walkTopDown().maxDepth(4).filter { it.isFile && !java.nio.file.Files.isSymbolicLink(it.toPath()) }.toList()
+        files.filter { it.name.endsWith(".appimage", ignoreCase = true) }.minByOrNull { it.path.length }?.let { return it }
+        val words = listOf(entry.id, entry.name, entry.repo.substringAfter('/')).map { key(it) }.filter { it.isNotEmpty() }
+        return files.filter { !Regex("\\.so(\\.|$)").containsMatchIn(it.name) && isElf(it) && elfType(it) != SHARED_OBJECT_ONLY }
+            .sortedWith(compareByDescending<File> { f -> val n = key(f.name); words.count { w -> n.isNotEmpty() && (w.contains(n) || n.contains(w)) } }
+                .thenBy { it.relativeTo(root).path.count { c -> c == '/' } }
+                .thenByDescending { it.length() })
+            .firstOrNull()
+    }
+
+    private const val SHARED_OBJECT_ONLY = -1
+
+    private fun key(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
+
+    // ET_DYN libraries without a program interpreter are shared objects, not programs.
+    private fun elfType(f: File): Int = runCatching {
+        RandomAccessFile(f, "r").use { raf ->
+            val head = ByteArray(64)
+            if (raf.read(head) < 64) return@use 0
+            val little = head[5].toInt() == 1
+            fun u16(o: Int) = if (little) (head[o].toInt() and 0xff) or ((head[o + 1].toInt() and 0xff) shl 8) else ((head[o].toInt() and 0xff) shl 8) or (head[o + 1].toInt() and 0xff)
+            val type = u16(16)
+            if (type != 3) return@use type
+            val bytes = raf.length().coerceAtMost(1L shl 16).toInt()
+            raf.seek(0)
+            val buf = ByteArray(bytes)
+            raf.readFully(buf)
+            if (String(buf, Charsets.ISO_8859_1).contains("/ld-linux")) type else SHARED_OBJECT_ONLY
+        }
+    }.getOrDefault(0)
 
     internal fun findEntry(root: File, name: String): File? {
         if (name.isEmpty()) return null
