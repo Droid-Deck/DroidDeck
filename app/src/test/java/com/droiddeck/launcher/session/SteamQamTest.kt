@@ -91,6 +91,9 @@ class SteamQamTest {
         assertTrue(script.contains("if (press !== g.__ddQamPress) {"))
         assertTrue(QamLayout.contentScript(true).contains("max-width: none !important"))
         assertFalse(QamLayout.contentScript(false).contains("max-width: none"))
+        // The empty in-game button-hint footer is hidden only while the menu is parked, in every layout.
+        assertTrue(QamLayout.contentScript(false, parked = true).contains("#Footer { display: none !important; }"))
+        assertFalse(QamLayout.contentScript(false).contains("#Footer"))
     }
 
     @Test fun theMenuIsLaidOutAtThePanelsShapeOnlyWhileHeld() {

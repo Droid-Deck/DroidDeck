@@ -96,6 +96,7 @@ internal enum class QamFit(val id: String, @StringRes val label: Int, val icon: 
 
 internal object QamLayout {
     private const val WIDE_CSS = "div.BasicUI { width: 100% !important; } div[class*=\\\"tab_\\\"] { max-width: none !important; }"
+    private const val PARKED_CSS = " #Footer { display: none !important; }"
 
     /** Scale and left edge of the menu in a box; [align] -1, 0 or 1 places a narrower menu left, centred or right. */
     fun fit(boxWidth: Float, boxHeight: Float, contentRight: Float, cssHeight: Float, align: Int = 0): Pair<Float, Float> {
@@ -106,10 +107,13 @@ internal object QamLayout {
     fun toCss(x: Float, y: Float, scale: Float, left: Float): Pair<Float, Float> = (x - left) / scale to y / scale
 
     /** Makes the menu follow the panel-shaped view (Steam sizes it once, on open) and lifts each tab's 300 px cap, then measures where the content ends. */
-    /** [wide] is false while the menu is shown on the top screen, where it keeps Steam's own layout. */
-    fun contentScript(wide: Boolean): String = "(() => { let s = document.getElementById('dd-qam-wide'); " +
+    /**
+     * [wide] is false while the menu is shown on the top screen, where it keeps Steam's own layout. [parked] hides the
+     * button-hint footer Steam draws in a game, which stays an empty black strip while the controller is not on the menu.
+     */
+    fun contentScript(wide: Boolean, parked: Boolean = wide): String = "(() => { let s = document.getElementById('dd-qam-wide'); " +
         "if (!s) { s = document.createElement('style'); s.id = 'dd-qam-wide'; document.head.appendChild(s); } " +
-        "const css = '${if (wide) WIDE_CSS else ""}'; " +
+        "const css = '${(if (wide) WIDE_CSS else "") + (if (parked) PARKED_CSS else "")}'; " +
         "if (s.textContent !== css) s.textContent = css; if (document.scrollingElement.scrollLeft) document.scrollingElement.scrollLeft = 0; " +
         "const w = innerWidth; let right = 0; for (const e of document.body.querySelectorAll('*')) { " +
         "const r = e.getBoundingClientRect(); const tab = /(^| )tab_/.test(String(e.className)); " +
@@ -254,7 +258,7 @@ internal fun SteamQamPanel() {
                         }
                         reached = qam.page != null
                         val wide = !held.top && (QamFit.current(context) == QamFit.FULL || split)
-                        qam.refresh(QamLayout.contentScript(wide))
+                        qam.refresh(QamLayout.contentScript(wide, parked = !held.top))
                         val path = mainPath[0]
                         if (split && path != null) {
                             if (mainMenu.page?.closed != false) mainMenu.connect(relay[0], path)
