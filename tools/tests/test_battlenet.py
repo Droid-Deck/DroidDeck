@@ -895,6 +895,33 @@ class TidyTest(unittest.TestCase):
                              (5, [self.AGENT, game]), (20, [self.AGENT, game])])
         self.assertEqual(self.stopped, [[3]])
 
+    def test_sign_in_helpers_are_reclaimed_after_a_post_settle_client_exit(self):
+        for flag in ("-sso", "-launcherlogin"):
+            with self.subTest(flag=flag):
+                self.stopped.clear()
+                game = (6, ["C:\\Games\\Example.exe", flag, "-uid", "example"])
+                tidy = BNET["Tidy"](settle=20, gone=30)
+                up = [self.CLIENT, self.PAGE, self.AGENT, self.WINE, game]
+                remaining = [self.AGENT, self.WINE, game]
+                closed = self.run_tidy(tidy, [(0, up), (20, up), (29, up), (30, remaining),
+                                              (40, remaining)])
+                self.assertEqual(closed, [False, False, False, True, False])
+                self.assertEqual(self.stopped, [[3]])
+                self.assertEqual(self.notified, [])
+
+    def test_stay_open_preference_preserves_helpers_after_a_post_settle_client_exit(self):
+        for flag in ("-sso", "-launcherlogin"):
+            with self.subTest(flag=flag):
+                game = (6, ["C:\\Games\\Example.exe", flag, "-uid", "example"])
+                tidy = BNET["Tidy"](settle=20, gone=30)
+                up = [self.CLIENT, self.AGENT, game]
+                with mock.patch.dict(BNET, {"keeps_open": lambda root: True}):
+                    closed = self.run_tidy(tidy, [(0, up), (20, up), (30, [self.AGENT, game]),
+                                                  (120, [self.AGENT, game])])
+                self.assertEqual(closed, [False, False, False, False])
+                self.assertEqual(self.stopped, [])
+                self.assertEqual(self.notified, [])
+
     def test_what_battle_net_left_beside_such_a_game_once_closed_itself_is_stopped(self):
         d4 = (6, ["C:\\Program Files (x86)\\Diablo IV\\Diablo IV.exe", "-sso", "-launch", "-uid", "fenris"])
         tidy = BNET["Tidy"](settle=20, gone=30)
