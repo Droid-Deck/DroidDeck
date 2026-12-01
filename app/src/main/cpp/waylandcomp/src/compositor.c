@@ -2527,35 +2527,48 @@ static void note_layer_candidate_rejected(const struct draw_list *dl, int scene_
     static int seen[32][14];
     static unsigned seen_count;
     static int limit_logged;
+    static time_t window_start;
+    struct timespec now_ts;
     const struct vkp_draw *a = dl->n > 0 ? &dl->d[dl->n - 1] : NULL;
     const struct vkp_draw *b = dl->n > 1 ? &dl->d[dl->n - 2] : NULL;
     struct surface *sa = a ? surface_for_image(a->img) : NULL;
     struct surface *sb = b ? surface_for_image(b->img) : NULL;
-    const int now[14] = {
+    const int signature[14] = {
         dl->n, scene_w, scene_h,
         a ? a->dw : 0, a ? a->dh : 0,
         a ? vkp_image_width(a->img) : 0, a ? vkp_image_height(a->img) : 0,
         a ? vkp_image_is_dmabuf(a->img) : 0, a ? a->blend : 0, sa && sa->dmabuf_buf ? 1 : 0,
         b ? b->dw : 0, b ? b->dh : 0, b ? vkp_image_is_dmabuf(b->img) : 0, sb && sb->dmabuf_buf ? 1 : 0
     };
+    clock_gettime(CLOCK_MONOTONIC, &now_ts);
+    if (!window_start || now_ts.tv_sec - window_start >= 30) {
+        seen_count = 0;
+        limit_logged = 0;
+        window_start = now_ts.tv_sec;
+    }
     for (unsigned i = 0; i < seen_count; i++)
-        if (!memcmp(now, seen[i], sizeof(now))) return;
+        if (!memcmp(signature, seen[i], sizeof(signature))) return;
     if (seen_count >= 32) {
-        if (!limit_logged++) droiddeck_log("layer", "zero-copy: further fullscreen-candidate rejection details suppressed after 32 signatures");
+        if (!limit_logged++) droiddeck_log("layer", "zero-copy: further fullscreen-candidate rejection details suppressed after 32 signatures in 30 seconds");
         return;
     }
-    memcpy(seen[seen_count++], now, sizeof(now));
+    memcpy(seen[seen_count++], signature, sizeof(signature));
+    char below[48];
+    if (b)
+        snprintf(below, sizeof(below), "%s %dx%d",
+                 vkp_image_is_dmabuf(b->img) ? "DMA-BUF" : "non-DMA-BUF", b->dw, b->dh);
+    else
+        snprintf(below, sizeof(below), "none");
     droiddeck_log("layer", "zero-copy: no eligible fullscreen DMA-BUF layer candidate: scene %dx%d, %d draws; "
                   "top draw %dx%d at %d,%d image %dx%d %s%s surface=%s dmabuf=%s; "
-                  "draw below %s %dx%d",
+                  "draw below %s",
                   scene_w, scene_h, dl->n, a ? a->dw : 0, a ? a->dh : 0, a ? a->dx : 0, a ? a->dy : 0,
                   a ? vkp_image_width(a->img) : 0, a ? vkp_image_height(a->img) : 0,
                   a && vkp_image_is_dmabuf(a->img) ? "DMA-BUF" : "non-DMA-BUF",
                   a && a->blend ? " blended" : "",
                   sa ? "associated" : "unassociated",
                   sa && sa->dmabuf_buf ? "yes" : "no",
-                  b && vkp_image_is_dmabuf(b->img) ? "DMA-BUF" : "non-DMA-BUF",
-                  b ? b->dw : 0, b ? b->dh : 0);
+                  below);
 }
 
 static struct surface *surface_for_image(const struct vkp_image *img) {
