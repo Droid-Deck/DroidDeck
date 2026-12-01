@@ -902,7 +902,13 @@ class SessionService : Service() {
             return
         }
         sessionPid = pid
-        com.droiddeck.launcher.runtime.GuestWorkers.sessionRootUncounted = com.droiddeck.launcher.runtime.GuestWorkers.runsInWorker(pid)
+        // Under the lock Stop clears it with, and only while this session still runs: a Stop since the
+        // check above has cleared it already, and this would set it again for no running session.
+        val uncounted = com.droiddeck.launcher.runtime.GuestWorkers.runsInWorker(pid)
+        synchronized(stopLock) {
+            if (gen == sessionGen && SessionState.running)
+                com.droiddeck.launcher.runtime.GuestWorkers.sessionRootUncounted = uncounted
+        }
         if (pid > 1) {
             raiseTracer(pid, gen)
             SessionEvents.guestStarted(pid)
