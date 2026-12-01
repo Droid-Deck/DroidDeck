@@ -531,13 +531,10 @@ internal fun LibraryPage(s: FrontEndState, a: FrontEndActions, selected: String,
     val grid = remember { LazyGridState() }
     val detailScroll = rememberScrollState()
     var cycled by remember { mutableIntStateOf(0) }
-    var gridFocused by remember { mutableStateOf(false) }
     LaunchedEffect(source, sort) { grid.scrollToItem(0) }
     LaunchedEffect(cycled) {
         if (cycled == 0 || ff == null || inputMode.inputMode != androidx.compose.ui.input.InputMode.Keyboard) return@LaunchedEffect
-        focusWithinFrames({ gridFocused }) {
-            if (ff.firstTileAttached > 0) ff.firstTile else ff.items["libchip:$source"] ?: FocusRequester.Default
-        }
+        focusSoon { ff.items["libchip:$source"] ?: FocusRequester.Default }
     }
     CardDetailHost(
         open, detailScroll,
@@ -563,7 +560,7 @@ internal fun LibraryPage(s: FrontEndState, a: FrontEndActions, selected: String,
                     else { focusManager.clearFocus(force = true); onSelect(it) }
                 },
                 searchCleared = open != null,
-                onFocus = { gridFocused = it },
+                onFocus = {},
                 soundMode = soundMode,
                 wallArt = { wallTiles(all.filterNot(concealed).mapNotNull { entryArt(it, tall = true) }) },
                 emptyText = when {
