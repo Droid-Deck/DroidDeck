@@ -137,7 +137,8 @@ object RecompInstaller {
         try {
             val label = context.getString(R.string.user_apps_downloading, release.asset)
             val progress = java.util.function.Consumer<Float> { f -> onProgress(label, if (f < 0) -1 else Math.round(f * 100f)) }
-            val mirror = release.sha256?.takeIf { build.mirrored && release.asset == build.file }?.let { RecompCatalog.mirrorUrl(it, release.asset) }
+            val mirror = release.sha256?.takeIf { RecompCatalog.mirrorEnabled && build.mirrored && release.asset == build.file }
+                ?.let { RecompCatalog.mirrorUrl(it, release.asset) }
             val ok = Downloader.downloadFile(release.url, download, true, release.sha256, progress) ||
                 mirror != null && Downloader.downloadFile(mirror, download.also { it.delete() }, false, release.sha256, progress)
             if (!ok) return context.getString(R.string.user_apps_download_failed)

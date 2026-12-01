@@ -4449,7 +4449,7 @@
     <string name="recomps_search">Search recomps</string>
     <string name="recomps_setup">Needs setup first</string>
     <string name="recomps_via">via %1$s</string>
-    <string name="recomps_credits">This list is the Decomp Buddy catalog (decompbuddy.com, by Maddie at Tanooki Studios), the Recomp Launcher catalog (recomplauncher.com, by elripalda, Xarishark and contributors) and the Recompa catalog (recompa.app, by kalasyan), read from their sites. Each game\'s build comes from its own developers.</string>
+    <string name="recomps_credits">This list is the Recomp Launcher catalog (recomplauncher.com, by elripalda, Xarishark and contributors) and the Recompa catalog (recompa.app, by kalasyan), read from their sites. Each game\'s build comes from its own developers.</string>
     <string name="recomps_more_results">Showing %1$d of %2$d. Search to narrow the list.</string>
     <string name="recomps_add_failed">The Windows build couldn\'t be added to your games</string>
     <string name="decky_tab_installed">Installed · %1$d</string>

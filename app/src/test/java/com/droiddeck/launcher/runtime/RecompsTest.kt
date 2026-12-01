@@ -287,6 +287,12 @@ class RecompsTest {
         assertNull(RecompData.hashOf(f, "whirlpool"))
     }
 
+    @Test fun decompBuddyStaysOffUntilItsAuthorAgrees() {
+        assertTrue(!RecompCatalog.DECOMP_BUDDY_ENABLED)
+        assertEquals(listOf(RecompCatalog.RECOMP_LAUNCHER, RecompCatalog.RECOMPA), RecompCatalog.FEEDS)
+        assertTrue(!RecompCatalog.mirrorEnabled)
+    }
+
     @Test fun theArm64TwinOfAnX64FileKeepsItsName() {
         assertEquals(listOf("Game-aarch64.tar.gz", "Game-arm64.tar.gz", "Game-ARM64.tar.gz"), RecompInstaller.armNames("Game-x86_64.tar.gz"))
         assertEquals(listOf("Zelda64Recompiled-v1.2.2-Linux-aarch64.zip", "Zelda64Recompiled-v1.2.2-Linux-arm64.zip", "Zelda64Recompiled-v1.2.2-Linux-ARM64.zip"),

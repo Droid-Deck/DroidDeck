@@ -41,6 +41,12 @@ DroidDeck keeps no catalog. `RecompCatalog` downloads three community catalogs, 
 earlier catalog wins every field it sets; a later one with the same GitHub repo (or id) adds builds the
 entry lacks.
 
+> **Decomp Buddy is turned off** (`RecompCatalog.DECOMP_BUDDY_ENABLED = false`) until its author agrees to
+> DroidDeck reading her catalog and using her download copies. While it is off, the app reads only Recomp
+> Launcher and Recompa, and never uses the mirror fallback. The parsing code and its tests stay. The
+> title rules and the arm64 twin lookup, which follow Decomp Buddy's code, stay on. The figures below
+> are with it on.
+
 1. **Decomp Buddy** (`TanookiStudios/decomp-buddy`, GPL-3.0):
    - `https://tanookistudios.com/decomp-buddy/catalog.json`, about 4,900 games.
    - `plans.json`, about 32 MB. `DecompBuddyPlans` reads it as a stream and keeps only the `windows`,

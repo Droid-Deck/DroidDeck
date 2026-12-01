@@ -21,12 +21,20 @@ object RecompCatalog {
     val DECOMP_BUDDY_PLANS = Feed("decomp-buddy-plans", "Decomp Buddy", "https://tanookistudios.com/decomp-buddy/plans.json")
     val RECOMP_LAUNCHER = Feed("recomp-launcher", "Recomp Launcher", "https://recomplauncher.com/pc-catalog.json")
     val RECOMPA = Feed("recompa", "Recompa", "https://recompa.app/index.json")
-    val FEEDS = listOf(DECOMP_BUDDY, RECOMP_LAUNCHER, RECOMPA)
-    private val DOWNLOADS = listOf(DECOMP_BUDDY, DECOMP_BUDDY_PLANS, RECOMP_LAUNCHER, RECOMPA)
+
+    // Off until Decomp Buddy's author agrees to DroidDeck reading her catalog and download copies.
+    const val DECOMP_BUDDY_ENABLED = false
+
+    val FEEDS = listOfNotNull(DECOMP_BUDDY.takeIf { DECOMP_BUDDY_ENABLED }, RECOMP_LAUNCHER, RECOMPA)
+    private val DOWNLOADS = listOfNotNull(
+        DECOMP_BUDDY.takeIf { DECOMP_BUDDY_ENABLED }, DECOMP_BUDDY_PLANS.takeIf { DECOMP_BUDDY_ENABLED }, RECOMP_LAUNCHER, RECOMPA,
+    )
 
     // Decomp Buddy keeps a malware-scanned copy of each release file it plans, named by sha256. It is
     // donation-funded, so the copy is used only when the project's own download is gone.
     fun mirrorUrl(sha256: String, name: String) = "https://files.decompbuddy.com/$sha256/${android.net.Uri.encode(name)}"
+
+    val mirrorEnabled get() = DECOMP_BUDDY_ENABLED
 
     enum class Platform(val key: String) {
         LINUX_ARM64("linux-arm64"), LINUX_X64("linux-x64"), WINDOWS_X64("windows-x64"), ANDROID("android");
