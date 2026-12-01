@@ -60,9 +60,11 @@ static uint64_t hash(uint64_t key)
     return key;
 }
 
+/* Key 0 marks an empty slot, so VK_NULL_HANDLE is never looked up, stored or removed. Destroying a
+ * null handle is valid Vulkan, and map_remove(0) would otherwise match an empty slot and drop count. */
 void *map_get(const struct handle_map *map, uint64_t key)
 {
-    if (!map->capacity)
+    if (!map->capacity || !key)
         return NULL;
     for (uint32_t i = hash(key) & (map->capacity - 1);; i = (i + 1) & (map->capacity - 1)) {
         if (map->keys[i] == key)
@@ -90,6 +92,8 @@ static void map_grow(struct handle_map *map)
 
 void map_put(struct handle_map *map, uint64_t key, void *value)
 {
+    if (!key)
+        return;
     if ((map->count + 1) * 4 > map->capacity * 3)
         map_grow(map);
     uint32_t i = hash(key) & (map->capacity - 1);
@@ -103,7 +107,7 @@ void map_put(struct handle_map *map, uint64_t key, void *value)
 
 void *map_remove(struct handle_map *map, uint64_t key)
 {
-    if (!map->capacity)
+    if (!map->capacity || !key)
         return NULL;
     uint32_t mask = map->capacity - 1;
     uint32_t i = hash(key) & mask;
@@ -212,6 +216,8 @@ uint32_t physical_device_gaps(struct instance *inst, VkPhysicalDevice physical_d
         gaps |= GAP_ROBUSTNESS2;
     if (!features.features.multiDrawIndirect)
         gaps |= GAP_MULTI_DRAW;
+    if (!features.features.dualSrcBlend)
+        gaps |= GAP_DUAL_SRC_BLEND;
     if (!has_extension(inst, physical_device, VK_EXT_DEPTH_CLIP_ENABLE_EXTENSION_NAME))
         gaps |= GAP_DEPTH_CLIP;
     /* No robustness2 at all: the extension is offered with robustBufferAccess2 (as robustBufferAccess)
@@ -284,6 +290,8 @@ static void report_features(VkPhysicalDeviceFeatures *features, uint32_t gaps)
         features->textureCompressionBC = VK_TRUE;
     if (gaps & GAP_MULTI_DRAW)
         features->multiDrawIndirect = VK_TRUE;
+    if (gaps & GAP_DUAL_SRC_BLEND)
+        features->dualSrcBlend = VK_TRUE;
 }
 
 /* Which made-up features the application asked for, and off with them before the driver sees them. */
@@ -314,6 +322,10 @@ static uint32_t take_features(VkPhysicalDeviceFeatures *features, uint32_t gaps)
         requested |= GAP_MULTI_DRAW;
         features->multiDrawIndirect = VK_FALSE;
     }
+    if ((gaps & GAP_DUAL_SRC_BLEND) && features->dualSrcBlend) {
+        requested |= GAP_DUAL_SRC_BLEND;
+        features->dualSrcBlend = VK_FALSE;
+    }
     return requested;
 }
 
@@ -323,11 +335,30 @@ static void report_limits(VkPhysicalDeviceLimits *limits, uint32_t gaps)
         limits->maxViewports = 16;
     if ((gaps & GAP_MULTI_DRAW) && limits->maxDrawIndirectCount < (1u << 30))
         limits->maxDrawIndirectCount = 1u << 30;
+    if ((gaps & GAP_DUAL_SRC_BLEND) && !limits->maxFragmentDualSrcAttachments)
+        limits->maxFragmentDualSrcAttachments = 1;
     if (gaps & GAPS_SHADER) {
         limits->maxClipDistances = 8;
         limits->maxCullDistances = 8;
         limits->maxCombinedClipAndCullDistances = 8;
     }
+}
+
+/* Mali's driver crashes compiling Zink's geometry shaders (SIGSEGV at 0x40 in
+ * cmpbe_v2_compile_multiple_shaders) and takes the render server and the application with it; a plain
+ * one draws nothing. Zink draws GL_QUADS through one; without the feature Mesa splits quads into
+ * triangles itself. DXVK needs the feature for D3D10 and 11, so only Zink loses it.
+ * DROIDDECK_MALI_COMPAT_NO_GS=0 keeps it for Zink, =1 hides it from every application. */
+static bool hide_geometry_shader(struct instance *inst, VkPhysicalDevice physical_device)
+{
+    const char *setting = getenv("DROIDDECK_MALI_COMPAT_NO_GS");
+    if (setting && *setting)
+        return strcmp(setting, "1") == 0;
+    if (!inst->zink)
+        return false;
+    VkPhysicalDeviceProperties properties;
+    inst->GetPhysicalDeviceProperties(physical_device, &properties);
+    return properties.vendorID == 0x13b5; /* ARM */
 }
 
 static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceFeatures(VkPhysicalDevice physical_device,
@@ -336,6 +367,8 @@ static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceFeatures(VkPhysicalDevice phy
     struct instance *inst = instance_from_handle(physical_device);
     inst->GetPhysicalDeviceFeatures(physical_device, features);
     report_features(features, physical_device_gaps(inst, physical_device));
+    if (hide_geometry_shader(inst, physical_device))
+        features->geometryShader = VK_FALSE;
 }
 
 static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceFeatures2(VkPhysicalDevice physical_device,
@@ -349,6 +382,8 @@ static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceFeatures2(VkPhysicalDevice ph
     inst->GetPhysicalDeviceFeatures2(physical_device, features);
     relink(dropped, dropped_count);
     report_features(&features->features, gaps);
+    if (hide_geometry_shader(inst, physical_device))
+        features->features.geometryShader = VK_FALSE;
     if (tracing()) {
         char chain[512] = "";
         size_t used = 0;
@@ -449,6 +484,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo 
     inst->key = dispatch_key(*instance);
     inst->handle = *instance;
     inst->active = wanted();
+    const char *engine = info->pApplicationInfo ? info->pApplicationInfo->pEngineName : NULL;
+    inst->zink = engine && strcmp(engine, "mesa zink") == 0;
     inst->gipa = gipa;
     pthread_mutex_init(&inst->lock, NULL);
 #define LOAD(name) inst->name = (PFN_vk##name)gipa(*instance, "vk" #name);
@@ -592,7 +629,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
     dev->key = dispatch_key(*device);
     dev->handle = *device;
     dev->gdpa = gdpa;
-    dev->emulated = requested;
+    dev->emulated = requested | (gaps ? GAP_DEPTH_OP : 0);
     pthread_mutex_init(&dev->lock, NULL);
 #define LOAD(name) \
     dev->name = (PFN_vk##name)gdpa(*device, "vk" #name); \
@@ -605,10 +642,14 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
     inst->GetPhysicalDeviceMemoryProperties(physical_device, &dev->memory_properties);
     VkPhysicalDeviceProperties properties;
     inst->GetPhysicalDeviceProperties(physical_device, &properties);
+    dev->active = inst->active && (requested != 0 || properties.apiVersion >= VK_API_VERSION_1_2);
     uint32_t components = properties.limits.maxVertexOutputComponents;
     if (properties.limits.maxFragmentInputComponents < components)
         components = properties.limits.maxFragmentInputComponents;
     dev->max_varying_locations = components / 4;
+    if (inst->active && hide_geometry_shader(inst, physical_device))
+        layer_log("geometryShader is hidden from %s: the driver crashes compiling geometry shaders",
+                  inst->zink ? "Zink" : "every application");
 
     pthread_mutex_lock(&global_lock);
     dev->next = devices;
@@ -616,7 +657,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
     pthread_mutex_unlock(&global_lock);
 
     if (requested) {
-        layer_log("emulating%s%s%s%s%s%s%s%s%s for %s", (requested & GAP_FILL_MODE) ? " fillModeNonSolid" : "",
+        layer_log("emulating%s%s%s%s%s%s%s%s%s%s for %s", (requested & GAP_FILL_MODE) ? " fillModeNonSolid" : "",
                   (requested & GAP_MULTI_VIEWPORT) ? " multiViewport" : "",
                   (requested & GAP_CLIP_DISTANCE) ? " shaderClipDistance" : "",
                   (requested & GAP_CULL_DISTANCE) ? " shaderCullDistance" : "",
@@ -624,8 +665,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
                   (requested & GAP_BC) ? " textureCompressionBC" : "",
                   (requested & GAP_MULTI_DRAW) ? " multiDrawIndirect" : "",
                   (requested & GAP_DEPTH_CLIP) ? " depthClipEnable" : "",
-                  (requested & GAP_NULL_DESCRIPTOR) ? " nullDescriptor" : "", properties.deviceName);
+                  (requested & GAP_NULL_DESCRIPTOR) ? " nullDescriptor" : "",
+                  (requested & GAP_DUAL_SRC_BLEND) ? " dualSrcBlend" : "", properties.deviceName);
     }
+    if (dev->emulated & GAP_DEPTH_OP)
+        layer_log("depthCompareOp becomes ALWAYS while the depth test is off");
     return VK_SUCCESS;
 }
 
@@ -653,6 +697,7 @@ static VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device, const VkAllocat
         }
     }
     map_free(&dev->shader_modules);
+    map_free(&dev->depth_states);
     pthread_mutex_destroy(&dev->lock);
     free(dev);
 }
@@ -661,21 +706,29 @@ struct hook {
     const char *name;
     PFN_vkVoidFunction function;
     uint32_t gaps;
+    bool always;
 };
 
-#define HOOK(name, gaps) {"vk" #name, (PFN_vkVoidFunction)name, gaps}
-#define HOOK_ALIAS(name, alias, gaps) {"vk" #alias, (PFN_vkVoidFunction)name, gaps}
+#define HOOK(name, gaps) {"vk" #name, (PFN_vkVoidFunction)name, gaps, false}
+#define HOOK_ALIAS(name, alias, gaps) {"vk" #alias, (PFN_vkVoidFunction)name, gaps, false}
+#define HOOK_ALWAYS(name) {"vk" #name, (PFN_vkVoidFunction)name, 0, true}
 
 static const struct hook device_hooks[] = {
-    HOOK(CreateShaderModule, GAPS_SHADER),
-    HOOK(DestroyShaderModule, GAPS_SHADER),
-    HOOK(CreateGraphicsPipelines, GAPS_PIPELINE),
+    HOOK_ALWAYS(CreateShaderModule),
+    HOOK_ALWAYS(DestroyShaderModule),
+    HOOK_ALWAYS(CreateGraphicsPipelines),
+    HOOK_ALWAYS(CreateComputePipelines),
     HOOK(CmdSetViewport, GAP_MULTI_VIEWPORT),
     HOOK(CmdSetScissor, GAP_MULTI_VIEWPORT),
     HOOK(CmdSetViewportWithCount, GAP_MULTI_VIEWPORT),
     HOOK_ALIAS(CmdSetViewportWithCount, CmdSetViewportWithCountEXT, GAP_MULTI_VIEWPORT),
     HOOK(CmdSetScissorWithCount, GAP_MULTI_VIEWPORT),
     HOOK_ALIAS(CmdSetScissorWithCount, CmdSetScissorWithCountEXT, GAP_MULTI_VIEWPORT),
+    HOOK(CmdSetColorBlendEquationEXT, GAP_DUAL_SRC_BLEND),
+    HOOK(CmdSetDepthTestEnable, GAP_DEPTH_OP),
+    HOOK_ALIAS(CmdSetDepthTestEnable, CmdSetDepthTestEnableEXT, GAP_DEPTH_OP),
+    HOOK(CmdSetDepthCompareOp, GAP_DEPTH_OP),
+    HOOK_ALIAS(CmdSetDepthCompareOp, CmdSetDepthCompareOpEXT, GAP_DEPTH_OP),
     HOOK(CreateImage, GAP_BC),
     HOOK(DestroyImage, GAP_BC),
     HOOK(CreateImageView, GAP_BC),
@@ -707,7 +760,7 @@ static const struct hook device_hooks[] = {
     HOOK_ALIAS(UnmapMemory2, UnmapMemory2KHR, GAP_BC),
     HOOK(AllocateCommandBuffers, GAP_BC),
     HOOK(FreeCommandBuffers, GAP_BC),
-    HOOK(BeginCommandBuffer, GAP_BC),
+    HOOK(BeginCommandBuffer, GAP_BC | GAP_DEPTH_OP),
     HOOK(ResetCommandBuffer, GAP_BC),
     HOOK(ResetCommandPool, GAP_BC),
     HOOK(DestroyCommandPool, GAP_BC),
@@ -744,7 +797,8 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDeviceProcAddr(VkDevice devic
     if (!next)
         return NULL;
     for (size_t i = 0; i < sizeof(device_hooks) / sizeof(device_hooks[0]); i++) {
-        if ((dev->emulated & device_hooks[i].gaps) && !strcmp(name, device_hooks[i].name))
+        bool installed = device_hooks[i].always ? dev->active : (dev->emulated & device_hooks[i].gaps) != 0;
+        if (installed && !strcmp(name, device_hooks[i].name))
             return device_hooks[i].function;
     }
     return next;
