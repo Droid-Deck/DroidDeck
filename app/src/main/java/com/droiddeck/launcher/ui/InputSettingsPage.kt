@@ -340,8 +340,8 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                             for (e in elements) {
                                 InputNavigationRow(e.name, actionLabel(preset.action(e)), Modifier.testTag("input-element-${e.id}")) { edit = InputBindingEdit(preset.id, e.control, e) }
                                 if (e.hasClick) InputNavigationRow(stringResource(R.string.input_click_name, e.name), actionLabel(preset.clickAction(e)), Modifier.testTag("input-click-${e.id}")) { edit = InputBindingEdit(preset.id, InputControl.A, e, part = ElementSource.CLICK) }
-                                if (e.hasHold) InputNavigationRow(stringResource(R.string.input_hold_name, e.name), actionLabel(preset.holdAction(e)), Modifier.testTag("input-hold-${e.id}")) { edit = InputBindingEdit(preset.id, InputControl.A, e, part = ElementSource.HOLD) }
-                                if (e.hasHold) InputNavigationRow(stringResource(R.string.input_double_name, e.name), actionLabel(preset.doubleAction(e)), Modifier.testTag("input-double-${e.id}")) { edit = InputBindingEdit(preset.id, InputControl.A, e, part = ElementSource.DOUBLE) }
+                                if (e.hasHold && !e.toggle) InputNavigationRow(stringResource(R.string.input_hold_name, e.name), actionLabel(preset.holdAction(e)), Modifier.testTag("input-hold-${e.id}")) { edit = InputBindingEdit(preset.id, InputControl.A, e, part = ElementSource.HOLD) }
+                                if (e.hasHold && !e.toggle) InputNavigationRow(stringResource(R.string.input_double_name, e.name), actionLabel(preset.doubleAction(e)), Modifier.testTag("input-double-${e.id}")) { edit = InputBindingEdit(preset.id, InputControl.A, e, part = ElementSource.DOUBLE) }
                             }
                         } else {
                             Box(Modifier.padding(horizontal = 12.dp, vertical = 12.dp)) {
