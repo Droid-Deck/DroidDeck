@@ -271,16 +271,51 @@ static void handle_alloc(struct peer *p, const struct display_buffers_request *q
     } else {
         if (ahb) AHardwareBuffer_release(ahb);
         fd = -1;
-        if (sized && wanted && (compressed || !g_refused_logged)) {
-            g_refused_logged = 1;
-            droiddeck_log(compressed ? "error" : "layer", "display buffers: no gralloc buffer matches pid %d's %ux%u "
-                       "%c%c%c%c %s layout (stride %u bytes, pixels at %u, %llu bytes; gralloc's layout has pixels at "
-                       "%llu, %llu bytes): %s", (int)p->pid, q->width, q->height,
-                       q->format & 0xff, (q->format >> 8) & 0xff, (q->format >> 16) & 0xff, (q->format >> 24) & 0xff,
-                       compressed ? "UBWC" : "linear", q->stride, q->offset, (unsigned long long)q->size,
-                       (unsigned long long)(compressed ? ubwc_meta_size(q->width, q->height) : 0),
-                       (unsigned long long)(compressed ? ubwc_size(q->width, q->height, q->stride) : q->size),
-                       compressed ? "its compressed frames cannot be shown" : "its frames keep the copy path");
+        static struct {
+            pid_t pid;
+            uint32_t width, height, format, stride, offset, reason;
+            uint64_t size, modifier;
+        } refused[32];
+        static unsigned refused_count;
+        static int refused_limit_logged;
+        uint32_t reason = !sized ? 1u : !sane ? 2u : !wanted ? 3u :
+                          !ahb_swapchain_advertised() ? 4u :
+                          p->count >= DISPLAY_BUFFERS_MAX_PER_CLIENT ? 5u : 6u;
+        int seen = 0;
+        for (unsigned i = 0; i < refused_count; i++) {
+            if (refused[i].pid == p->pid && refused[i].width == q->width && refused[i].height == q->height &&
+                refused[i].format == q->format && refused[i].stride == q->stride && refused[i].offset == q->offset &&
+                refused[i].size == q->size && refused[i].modifier == q->modifier && refused[i].reason == reason) {
+                seen = 1;
+                break;
+            }
+        }
+        if (!seen && refused_count < 32) {
+            refused[refused_count].pid = p->pid;
+            refused[refused_count].width = q->width;
+            refused[refused_count].height = q->height;
+            refused[refused_count].format = q->format;
+            refused[refused_count].stride = q->stride;
+            refused[refused_count].offset = q->offset;
+            refused[refused_count].size = q->size;
+            refused[refused_count].modifier = q->modifier;
+            refused[refused_count].reason = reason;
+            refused_count++;
+            const char *why = reason == 1 ? "invalid dimensions, format, or stride" :
+                              reason == 2 ? "size/offset/layout sanity check failed" :
+                              reason == 3 ? "zero-copy or UBWC offering is disabled" :
+                              reason == 4 ? "AHardwareBuffer swapchain is not advertised" :
+                              reason == 5 ? "per-client allocation limit reached" :
+                                            "gralloc allocation/fd/size validation failed";
+            droiddeck_log(compressed ? "error" : "layer",
+                          "display buffers: allocation refused for pid %d: %s; request %ux%u %c%c%c%c %s stride=%u offset=%u size=%llu modifier=0x%llx (client has %d allocations)",
+                          (int)p->pid, why, q->width, q->height,
+                          q->format & 0xff, (q->format >> 8) & 0xff, (q->format >> 16) & 0xff, (q->format >> 24) & 0xff,
+                          compressed ? "UBWC" : "linear", q->stride, q->offset,
+                          (unsigned long long)q->size, (unsigned long long)q->modifier, p->count);
+        } else if (!seen && !refused_limit_logged) {
+            refused_limit_logged = 1;
+            droiddeck_log("layer", "display buffers: further allocation-refusal diagnostics suppressed after 32 signatures");
         }
     }
     if (reply(p, &r, fd) != 0 && e) entry_free(e);
