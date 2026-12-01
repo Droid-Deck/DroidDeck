@@ -26,7 +26,8 @@ internal fun DroidDeckHudSettings(host: MenuHost, a: DrawerActions, track: (Stri
     fun on(key: String) = cfg[key] == "1"
     fun int(key: String, fallback: Int) = cfg[key]?.toIntOrNull() ?: fallback
 
-    SettingsGroup(stringResource(R.string.drawer_hud)) {
+    SettingsGroup(stringResource(R.string.drawer_hud), key = "performance-hud",
+        detail = stringResource(if (a.hudOn) R.string.widgets_on else R.string.widgets_off)) {
         ToggleRow(host, "hud", stringResource(R.string.drawer_hud), null, a.hudOn, chipModifier = track("hud"), onChange = a.onHud)
         if (a.hudOn) ToggleRow(
             host, "hud-only-during-game", stringResource(R.string.hud_only_during_game),
