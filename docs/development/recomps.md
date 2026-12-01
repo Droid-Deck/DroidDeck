@@ -168,6 +168,13 @@ same code.
   installed in about 5 s and started natively to its own "Cannot find a game IWAD" screen. With all
   three catalogs the FIT loaded 4,764 entries in 6 s.
 
+- AYN Thor:
+  - With all three catalogs: 4,764 entries in 11 s, 1,003 running natively.
+  - Sonic Mania, installed on Steam on the SD card, was matched to the Sonic Mania decomp, showing
+    `/mnt/droiddeck-sd/steamapps/common/Sonic Mania`.
+  - Zelda 64: Recompiled v1.2.2 installed from Decomp Buddy's `linux-arm64` plan in about 5 s and
+    reached its Select ROM screen natively.
+
 ## Not done yet
 
 - **Recompa delivery rules.** Hand a chosen ROM to an Android port the way Recompa's `delivery`
