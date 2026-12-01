@@ -134,7 +134,7 @@ index 2c2f4a9..c002a84 100644
     struct {
        VkExternalMemoryHandleTypeFlagBits renderer_handle_type;
 diff --git a/src/virtio/vulkan/vn_queue.c b/src/virtio/vulkan/vn_queue.c
-index 057842a..dee1244 100644
+index 057842a..ae6f4a8 100644
 --- a/src/virtio/vulkan/vn_queue.c
 +++ b/src/virtio/vulkan/vn_queue.c
 @@ -1049,11 +1049,16 @@ vn_queue_submission_init_syncs(struct vn_queue_submission *submit)
@@ -178,6 +178,55 @@ index 057842a..dee1244 100644
     return vn_result(dev->instance, result);
  }
  
+@@ -1281,7 +1291,13 @@ vn_QueueSubmit(VkQueue queue,
+    vn_tls_set_async_pipeline_create();
+    vn_wsi_flush(queue);
+ 
++   bool empty = true;
+    for (uint32_t i = 0; i < submitCount; i++) {
++      if (pSubmits[i].commandBufferCount ||
++          pSubmits[i].waitSemaphoreCount ||
++          pSubmits[i].signalSemaphoreCount) {
++         empty = false;
++      }
+       struct vn_queue_submission submit = {
+          .batch_type = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+          .queue_handle = queue,
+@@ -1303,7 +1319,7 @@ vn_QueueSubmit(VkQueue queue,
+       });
+    }
+ 
+-   return VK_SUCCESS;
++   return empty ? VK_SUCCESS : vn_wsi_fence_wait(queue, fence);
+ }
+ 
+ static VkResult
+@@ -1479,7 +1495,13 @@ vn_QueueSubmit2(VkQueue queue,
+    vn_tls_set_async_pipeline_create();
+    vn_wsi_flush(queue);
+ 
++   bool empty = true;
+    for (uint32_t i = 0; i < submitCount; i++) {
++      if (pSubmits[i].commandBufferInfoCount ||
++          pSubmits[i].waitSemaphoreInfoCount ||
++          pSubmits[i].signalSemaphoreInfoCount) {
++         empty = false;
++      }
+       VkResult result = vn_queue_submit_2(
+          queue, &pSubmits[i], i == submitCount - 1 ? fence : VK_NULL_HANDLE);
+       if (result != VK_SUCCESS)
+@@ -1495,7 +1517,10 @@ vn_QueueSubmit2(VkQueue queue,
+       });
+    }
+ 
+-   return vn_wsi_fence_wait(queue);
++   /* An empty batch (e.g. WSI's second submit for a present fence) has no
++    * work of its own to wait on.
++    */
++   return empty ? VK_SUCCESS : vn_wsi_fence_wait(queue, fence);
+ }
+ 
+ VKAPI_ATTR VkResult VKAPI_CALL
 diff --git a/src/virtio/vulkan/vn_queue.h b/src/virtio/vulkan/vn_queue.h
 index 3ea6d9d..4160e56 100644
 --- a/src/virtio/vulkan/vn_queue.h
@@ -352,7 +401,7 @@ index ee0a539..4687520 100644
        fd = vn_renderer_sync_export_syncobj(dev->renderer, payload->sync,
                                             sync_file);
 diff --git a/src/virtio/vulkan/vn_wsi.c b/src/virtio/vulkan/vn_wsi.c
-index e73ab48..f0b41b1 100644
+index e73ab48..216e0ba 100644
 --- a/src/virtio/vulkan/vn_wsi.c
 +++ b/src/virtio/vulkan/vn_wsi.c
 @@ -287,6 +287,53 @@ vn_wsi_memory_info_init(struct vn_device_memory *mem,
@@ -409,11 +458,76 @@ index e73ab48..f0b41b1 100644
  static uint32_t
  vn_modifier_plane_count(struct vn_physical_device *physical_dev,
                          VkFormat format,
+@@ -388,7 +435,7 @@ vn_wsi_validate_image_format_info(struct vn_physical_device *physical_dev,
+ }
+ 
+ VkResult
+-vn_wsi_fence_wait(VkQueue queue_handle)
++vn_wsi_fence_wait(VkQueue queue_handle, VkFence submit_fence)
+ {
+    struct vn_queue *queue = vn_queue_from_handle(queue_handle);
+    struct vn_device *dev = vn_device_from_vk(queue->base.vk.base.device);
+@@ -406,22 +453,27 @@ vn_wsi_fence_wait(VkQueue queue_handle)
+        queue->async_present.tid != vn_gettid())
+       return VK_SUCCESS;
+ 
+-   /* lazily create wsi wait fence for present fence waiting */
+    VkDevice dev_handle = vn_device_to_handle(dev);
+    VkResult result;
+-   if (queue->async_present.fence == VK_NULL_HANDLE) {
+-      const VkFenceCreateInfo create_info = {
+-         .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
+-      };
+-      result = vn_CreateFence(dev_handle, &create_info, NULL,
+-                              &queue->async_present.fence);
++   VkFence fence = submit_fence;
++   if (fence == VK_NULL_HANDLE) {
++      /* lazily create wsi wait fence for present fence waiting */
++      if (queue->async_present.fence == VK_NULL_HANDLE) {
++         const VkFenceCreateInfo create_info = {
++            .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
++         };
++         result = vn_CreateFence(dev_handle, &create_info, NULL,
++                                 &queue->async_present.fence);
++         if (result != VK_SUCCESS)
++            return result;
++      }
++
++      result = vn_QueueSubmit(queue_handle, 0, NULL, queue->async_present.fence);
+       if (result != VK_SUCCESS)
+          return result;
+-   }
+ 
+-   result = vn_QueueSubmit(queue_handle, 0, NULL, queue->async_present.fence);
+-   if (result != VK_SUCCESS)
+-      return result;
++      fence = queue->async_present.fence;
++   }
+ 
+    /* Common wsi does queue submit for each chain, so here we can only safely
+     * unlock the queue mutex if presenting to a single chain.
+@@ -432,14 +484,13 @@ vn_wsi_fence_wait(VkQueue queue_handle)
+       simple_mtx_unlock(&queue->async_present.queue_mutex);
+    vn_wsi_chains_unlock(dev, queue->async_present.info, /*all=*/false);
+ 
+-   result = vn_WaitForFences(dev_handle, 1, &queue->async_present.fence, true,
+-                             UINT64_MAX);
++   result = vn_WaitForFences(dev_handle, 1, &fence, true, UINT64_MAX);
+ 
+    vn_wsi_chains_lock(dev, queue->async_present.info, /*all=*/false);
+    if (can_unlock_queue)
+       simple_mtx_lock(&queue->async_present.queue_mutex);
+ 
+-   if (result != VK_SUCCESS)
++   if (result != VK_SUCCESS || submit_fence != VK_NULL_HANDLE)
+       return result;
+ 
+    return vn_ResetFences(dev_handle, 1, &queue->async_present.fence);
 diff --git a/src/virtio/vulkan/vn_wsi.h b/src/virtio/vulkan/vn_wsi.h
-index 2231556..1429feb 100644
+index 2231556..e393031 100644
 --- a/src/virtio/vulkan/vn_wsi.h
 +++ b/src/virtio/vulkan/vn_wsi.h
-@@ -34,6 +34,10 @@ void
+@@ -34,13 +34,17 @@ void
  vn_wsi_memory_info_init(struct vn_device_memory *mem,
                          const VkMemoryAllocateInfo *alloc_info);
  
@@ -424,6 +538,14 @@ index 2231556..1429feb 100644
  bool
  vn_wsi_validate_image_format_info(
     struct vn_physical_device *physical_dev,
+    const VkPhysicalDeviceImageFormatInfo2 *info);
+ 
+ VkResult
+-vn_wsi_fence_wait(VkQueue queue_handle);
++vn_wsi_fence_wait(VkQueue queue_handle, VkFence submit_fence);
+ 
+ void
+ vn_wsi_sync_wait(struct vn_device *dev, int fd);
 @@ -77,6 +81,13 @@ vn_wsi_memory_info_init(struct vn_device_memory *mem,
  {
  }
@@ -438,6 +560,15 @@ index 2231556..1429feb 100644
  static inline bool
  vn_wsi_validate_image_format_info(struct vn_physical_device *physical_dev,
                                    const VkPhysicalDeviceImageFormatInfo2 *info)
+@@ -85,7 +96,7 @@ vn_wsi_validate_image_format_info(struct vn_physical_device *physical_dev,
+ }
+ 
+ static inline VkResult
+-vn_wsi_fence_wait(VkQueue queue_handle)
++vn_wsi_fence_wait(VkQueue queue_handle, VkFence submit_fence)
+ {
+    return VK_SUCCESS;
+ }
 diff --git a/src/vulkan/wsi/wsi_common.c b/src/vulkan/wsi/wsi_common.c
 index 411ee3e..ae38115 100644
 --- a/src/vulkan/wsi/wsi_common.c

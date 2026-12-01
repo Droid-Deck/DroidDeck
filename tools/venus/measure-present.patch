@@ -1,5 +1,5 @@
 diff --git a/src/virtio/vulkan/vn_wsi.c b/src/virtio/vulkan/vn_wsi.c
-index f0b41b1..5c08312 100644
+index 216e0ba..fd70623 100644
 --- a/src/virtio/vulkan/vn_wsi.c
 +++ b/src/virtio/vulkan/vn_wsi.c
 @@ -23,6 +23,33 @@
@@ -44,19 +44,18 @@ index f0b41b1..5c08312 100644
     return readback_type;
  }
  
-@@ -479,8 +507,11 @@ vn_wsi_fence_wait(VkQueue queue_handle)
+@@ -484,7 +512,10 @@ vn_wsi_fence_wait(VkQueue queue_handle, VkFence submit_fence)
        simple_mtx_unlock(&queue->async_present.queue_mutex);
     vn_wsi_chains_unlock(dev, queue->async_present.info, /*all=*/false);
  
 +   int64_t measure_start = os_time_get_nano();
-    result = vn_WaitForFences(dev_handle, 1, &queue->async_present.fence, true,
-                              UINT64_MAX);
+    result = vn_WaitForFences(dev_handle, 1, &fence, true, UINT64_MAX);
 +   VN_MEASURE_ADD(fence, os_time_get_nano() - measure_start);
 +   vn_measure.fence_waits++;
  
     vn_wsi_chains_lock(dev, queue->async_present.info, /*all=*/false);
     if (can_unlock_queue)
-@@ -537,8 +568,11 @@ vn_wsi_flush(VkQueue queue_handle)
+@@ -541,8 +572,11 @@ vn_wsi_flush(VkQueue queue_handle)
     /* Being able to acquire the lock ensures async present queue access
      * has completed.
      */
@@ -68,7 +67,7 @@ index f0b41b1..5c08312 100644
  }
  
  static VkPresentInfoKHR *
-@@ -811,9 +845,11 @@ vn_wsi_present_thread(void *data)
+@@ -815,9 +849,11 @@ vn_wsi_present_thread(void *data)
  
        queue->async_present.pending = false;
  
