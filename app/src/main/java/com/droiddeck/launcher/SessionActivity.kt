@@ -5141,15 +5141,15 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun endGameField() {
-        WaylandCompositor.nativeSendKey(KEY_END, 1)
-        WaylandCompositor.nativeSendKey(KEY_END, 0)
+        orderedImeKeySender(KEY_END, true)
+        orderedImeKeySender(KEY_END, false)
     }
 
     private fun selectGameField(vararg then: Int) {
-        heldKeys.set(256, KEY_LEFTCTRL, true)
+        heldKeys.set(256, KEY_LEFTCTRL, true, orderedImeKeySender)
         try {
             for (key in intArrayOf(KEY_A) + then) {
-                heldKeys.set(256, key, true)
+                heldKeys.set(256, key, true, orderedImeKeySender)
                 heldKeys.set(256, key, false)
             }
         } finally { heldKeys.release(256) }
