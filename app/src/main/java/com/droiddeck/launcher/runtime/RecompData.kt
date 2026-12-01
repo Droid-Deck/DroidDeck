@@ -32,7 +32,7 @@ object RecompData {
     class Inputs(
         val installs: List<Install>, val owned: List<Owner>,
         val ids: Map<String, RecompStoreIds.Ids> = emptyMap(), val gogSlugs: Map<String, String> = emptyMap(),
-        val hasher: (File, String) -> String? = ::hashOf, val done: () -> Unit = {},
+        val hasher: (File, String) -> String? = ::hashOf, val done: () -> Unit = {}, val cachedOnly: Boolean = false,
     )
 
     // Decomp Buddy's rules (src/stores.js): "Fallout 2: A Post Nuclear Role Playing Game" is Fallout 2, "Fallout 2" is
@@ -91,10 +91,16 @@ object RecompData {
         return dir
     }
 
-    private fun rightVersion(data: RecompCatalog.Data, file: File, hasher: (File, String) -> String?): Boolean {
+    // null: a hash is needed but not known yet (the bulk pass reads only hashes already cached).
+    private fun rightVersion(data: RecompCatalog.Data, file: File, inputs: Inputs): Boolean? {
         if (data.size > 0 && file.length() != data.size) return false
         if (data.hashes.isEmpty()) return true
-        return data.hashes.any { h -> hasher(file, h.algo)?.equals(h.value, ignoreCase = true) == true }
+        var unknown = false
+        for (h in data.hashes) {
+            val got = inputs.hasher(file, h.algo)
+            if (got == null) unknown = true else if (got.equals(h.value, ignoreCase = true)) return true
+        }
+        return if (unknown && inputs.cachedOnly) null else false
     }
 
     fun resolve(entry: RecompCatalog.Entry, inputs: Inputs): State {
@@ -110,14 +116,15 @@ object RecompData {
                     incomplete = incomplete ?: State.Incomplete(install.store, install.host, file, wrongVersion = false)
                     continue
                 }
-                if (!rightVersion(entry.data, found, inputs.hasher)) {
+                val right = rightVersion(entry.data, found, inputs)
+                if (right == false) {
                     incomplete = State.Incomplete(install.store, install.host, file, wrongVersion = true)
                     continue
                 }
                 val dir = folderOf(found, file)
                 val rel = dir.relativeTo(install.host).invariantSeparatorsPath.trim('/')
                 return State.Found(install.store, dir, if (rel.isEmpty() || rel == ".") install.guest else "${install.guest.trimEnd('/')}/$rel",
-                    how == Match.EXACT, checked = true)
+                    how == Match.EXACT, checked = right == true)
             }
             incomplete?.let { return it }
             inputs.owned.mapNotNull { o -> match(entry, inputs, o.store, o.id, o.title)?.let { o to it } }.minByOrNull { it.second.ordinal }
@@ -126,7 +133,10 @@ object RecompData {
         return if (entry.data.kind == RecompCatalog.DataKind.NONE) State.NotNeeded else State.BringYourOwn(entry.data)
     }
 
-    fun inputs(context: Context, steamOwned: Collection<Pair<Int, String>>, entries: List<RecompCatalog.Entry>, offline: Boolean = false): Inputs {
+    fun inputs(
+        context: Context, steamOwned: Collection<Pair<Int, String>>, entries: List<RecompCatalog.Entry>, offline: Boolean = false,
+        cachedOnly: Boolean = false,
+    ): Inputs {
         val root = LinuxRuntime.rootDir(context)
         val installs = mutableListOf<Install>()
         StoresState.installed.forEach { game ->
@@ -145,7 +155,7 @@ object RecompData {
         val gogIds = installs.filter { it.store == Store.GOG }.mapNotNull { it.id } + owned.filter { it.store == Store.GOG }.mapNotNull { it.id }
         val gogSlugs = if (ids.values.any { it.gog.isNotEmpty() }) runCatching { RecompStoreIds.gogSlugs(context, gogIds, offline) }.getOrDefault(emptyMap()) else emptyMap()
         val hashes = HashCache(File(File(context.filesDir, "recomps"), "hashes.json"))
-        return Inputs(installs, owned, ids, gogSlugs, { f, algo -> hashes.get(f, algo) }, hashes::save)
+        return Inputs(installs, owned, ids, gogSlugs, { f, algo -> if (cachedOnly) hashes.cached(f, algo) else hashes.get(f, algo) }, hashes::save, cachedOnly)
     }
 
     private fun guestPath(context: Context, root: File, host: File): String {
@@ -170,6 +180,8 @@ object RecompData {
     private class HashCache(private val file: File) {
         private val json = runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject())
         private var dirty = false
+
+        fun cached(f: File, algo: String): String? = json.optString("${f.absolutePath}|${f.length()}|${f.lastModified()}|$algo").takeIf { it.isNotEmpty() }
 
         fun get(f: File, algo: String): String? {
             val key = "${f.absolutePath}|${f.length()}|${f.lastModified()}|$algo"

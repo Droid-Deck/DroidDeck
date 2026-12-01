@@ -187,6 +187,19 @@ class RecompsTest {
         assertEquals(listOf("diablo-pc", "zelda64recomp", "ironwail", "otherm"), all.map { it.id })
     }
 
+    @Test fun theBulkPassNeverHashesAndLeavesTheCheckOpen() {
+        val plans = DecompBuddyPlans.read(java.io.StringReader(decompBuddyPlans))
+        val d = RecompCatalog.fromDecompBuddy(decompBuddyFeed, plans).single()
+        val gog = temporary.newFolder("Diablo bulk")
+        File(gog, "diabdat.mpq").writeText("hello")
+        val install = RecompData.Install(Store.GOG, "1412601690", "Diablo", gog, "/g")
+        var hashed = 0
+        val bulk = RecompData.Inputs(listOf(install), emptyList(), hasher = { _, _ -> hashed++; null }, cachedOnly = true)
+        val found = RecompData.resolve(d, bulk) as RecompData.State.Found
+        assertTrue(!found.checked)
+        assertTrue(hashed > 0)
+    }
+
     @Test fun theNeededFileFindsTheFolderInsideAStoreInstall() {
         val plans = DecompBuddyPlans.read(java.io.StringReader(decompBuddyPlans))
         val d = RecompCatalog.fromDecompBuddy(decompBuddyFeed, plans).single()

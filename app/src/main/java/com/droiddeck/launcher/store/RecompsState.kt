@@ -55,17 +55,24 @@ object RecompsState {
         val n = ++seq
         loading = entries.isEmpty()
         Thread({
+          synchronized(refreshLock) {
+            if (n != seq) return@Thread
             val list = runCatching { RecompCatalog.load(app, reloadCatalog) }.getOrDefault(emptyList())
             val apps = runCatching { RecompAndroid.installed(app, list) }.getOrDefault(emptyMap())
             val files = runCatching { RecompInstaller.installed(app) }.getOrDefault(emptyMap())
             // Catalogs can rename an entry; an install also belongs to the entry with its repo.
             val byRepo = files.values.filter { it.repo != null }.associateBy { it.repo!!.lowercase() }
             val chosen = choices(app)
+            // Installs from before the shortcut work, or whose art download failed, get their cover now.
+            list.forEach { e -> (files[e.id] ?: byRepo[e.repo.lowercase()])?.let { inst -> runCatching { com.droiddeck.launcher.runtime.RecompShortcuts.prepare(e, inst) } } }
             val have = list.mapNotNull { e ->
                 val both = listOfNotNull(files[e.id] ?: byRepo[e.repo.lowercase()], apps[e.id])
                 (both.firstOrNull { it.platform == chosen[e.id] } ?: both.firstOrNull())?.let { e.id to it }
             }.toMap()
-            val inputs = runCatching { RecompData.inputs(app, steamOwned, list) }.getOrNull()
+            // The list shows as soon as the catalog is read; game-file checks follow without hashing anything new.
+            main.post { if (n == seq && entries.isEmpty()) { entries = list; installed = have; loading = false } }
+            if (n != seq) return@Thread
+            val inputs = runCatching { RecompData.inputs(app, steamOwned, list, cachedOnly = true) }.getOrNull()
             val states = list.associate { e -> e.id to (inputs?.let { RecompData.resolve(e, it) } ?: RecompData.State.BringYourOwn(e.data)) }
             inputs?.done?.invoke()
             val apks = runCatching { RecompAndroid.incompatible(app) }.getOrDefault(emptySet())
@@ -84,7 +91,22 @@ object RecompsState {
                 }.toMap()
                 main.post { updates = found }
             }
+          }
         }, "recomps-refresh").start()
+    }
+
+    private val refreshLock = Any()
+
+    // Checks one recomp's game files against the catalog's hashes, which can take a while for large files.
+    fun verify(context: Context, entry: RecompCatalog.Entry, steamOwned: Collection<Pair<Int, String>>) {
+        if (fixed || !entry.pc || data[entry.id].let { it is RecompData.State.Found && it.checked }) return
+        val app = context.applicationContext
+        Thread({
+            val inputs = runCatching { RecompData.inputs(app, steamOwned, listOf(entry)) }.getOrNull() ?: return@Thread
+            val state = RecompData.resolve(entry, inputs)
+            inputs.done()
+            main.post { data = data + (entry.id to state) }
+        }, "recomps-verify").start()
     }
 
     // [chosen] is a build the player picked; it is installed as it is, without swapping in an arm64 twin.

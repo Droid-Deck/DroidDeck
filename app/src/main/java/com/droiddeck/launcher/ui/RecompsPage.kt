@@ -433,6 +433,7 @@ private fun RecompDetail(
     val e = row.entry
     val open: (String) -> Unit = { url -> runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
     var picked by remember(e.id, row.installed?.platform) { mutableStateOf<RecompCatalog.Platform?>(null) }
+    LaunchedEffect(e.id) { RecompsState.verify(ctx, e, steamOwned) }
     BoxWithConstraints(modifier) {
         val stacked = maxWidth < 640.dp
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp).testTag("recomp-detail-${e.id}")) {
