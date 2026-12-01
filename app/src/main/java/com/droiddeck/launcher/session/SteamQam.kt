@@ -22,8 +22,11 @@ object SteamQam {
     /** Steam's own width for the main menu; quick access takes the rest of the panel. */
     const val MAIN_CSS_WIDTH = 240
 
+    /** Holds the parked main menu in place and spreads its item rows (not dividers) over the full height, at most 80 px each. */
     private const val MAIN_PARKED_CSS =
-        ".BasicUI > .Panel { transform: none !important; width: 100% !important; height: 100% !important; margin: 0 !important; }"
+        ".BasicUI > .Panel { transform: none !important; width: 100% !important; height: 100% !important; margin: 0 !important; } " +
+            ".BasicUI > .Panel > :has(> .Focusable) { flex: 1 1 0 !important; height: auto !important; max-height: 80px; } " +
+            ".BasicUI > .Panel > :has(> .Focusable) > .Panel { height: 100% !important; }"
     const val LEASE_MS = 5_000
     private const val TAG = "SteamQam"
     private const val EVAL_MS = 6_000L
