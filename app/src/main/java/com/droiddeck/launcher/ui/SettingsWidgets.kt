@@ -152,14 +152,34 @@ internal fun Modifier.blockTouches(): Modifier = pointerInput(Unit) { detectTapG
 internal fun Modifier.tapOutside(onTap: () -> Unit): Modifier =
     pointerInput(onTap) { detectTapGestures(onTap = { onTap() }) }
 
-internal fun Modifier.bumpers(onPrevious: () -> Unit, onNext: () -> Unit): Modifier = onPreviewKeyEvent { event ->
-    val keyEvent = event.nativeKeyEvent
-    val previous = keyEvent.keyCode == KeyEvent.KEYCODE_BUTTON_L1
-    if (!previous && keyEvent.keyCode != KeyEvent.KEYCODE_BUTTON_R1) {
-        false
-    } else {
-        if (keyEvent.action == KeyEvent.ACTION_DOWN && keyEvent.repeatCount == 0) { if (previous) onPrevious() else onNext() }
-        true
+internal fun Modifier.bumpers(onPrevious: () -> Unit, onNext: () -> Unit): Modifier = this then BumpersElement(onPrevious, onNext)
+
+private data class BumpersElement(val onPrevious: () -> Unit, val onNext: () -> Unit) :
+    androidx.compose.ui.node.ModifierNodeElement<BumpersNode>() {
+    override fun create() = BumpersNode(onPrevious, onNext)
+    override fun update(node: BumpersNode) {
+        node.onPrevious = onPrevious
+        node.onNext = onNext
+    }
+}
+
+internal class BumpersNode(var onPrevious: () -> Unit, var onNext: () -> Unit) :
+    Modifier.Node(), androidx.compose.ui.input.key.KeyInputModifierNode {
+    override fun onAttach() { PageBumpers.attached += this }
+    override fun onDetach() { PageBumpers.attached -= this }
+    override fun onPreKeyEvent(event: androidx.compose.ui.input.key.KeyEvent): Boolean = PageBumpers.handle(event.nativeKeyEvent, this)
+    override fun onKeyEvent(event: androidx.compose.ui.input.key.KeyEvent): Boolean = false
+}
+
+/** LB and RB reach the newest bumper area on screen even when the focus is outside it, as LT and RT reach the rail. */
+internal object PageBumpers {
+    val attached = ArrayList<BumpersNode>()
+
+    fun handle(event: KeyEvent, node: BumpersNode? = attached.lastOrNull()): Boolean {
+        val previous = event.keyCode == KeyEvent.KEYCODE_BUTTON_L1
+        if (node == null || (!previous && event.keyCode != KeyEvent.KEYCODE_BUTTON_R1)) return false
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) { if (previous) node.onPrevious() else node.onNext() }
+        return true
     }
 }
 

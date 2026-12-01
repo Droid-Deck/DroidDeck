@@ -2247,7 +2247,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             return true
         }
         return try {
-            super.dispatchKeyEvent(event)
+            super.dispatchKeyEvent(event) || com.droiddeck.launcher.ui.PageBumpers.handle(event)
         } catch (e: IllegalStateException) {
             if (e.message?.contains("active focus target") != true) throw e
             android.util.Log.w("MainActivity", "key ${event.keyCode} dropped: ${e.message}")

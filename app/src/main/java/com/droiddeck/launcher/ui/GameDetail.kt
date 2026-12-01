@@ -243,7 +243,7 @@ internal fun GameDetail(
         val at = tabs.indexOf(tab).coerceAtLeast(0)
         val next = tabs[(at + step + tabs.size) % tabs.size]
         picked = next
-        if (inPage) steppedTo = next
+        steppedTo = next
     }
     val art: Any? = game?.hero ?: item?.imageUrl ?: installed?.sidecar?.hero ?: installed?.sidecar?.cover
     val artModel: Any? = if (art is String) cardArtRequest(art, item?.tallImageUrl) else art
