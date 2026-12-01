@@ -394,6 +394,10 @@ internal fun Modifier.shine(trigger: Boolean, strength: Float = 0.22f): Modifier
     }
 }
 
+private class RailTurn(var bottom: Boolean) {
+    var focused: String? = null
+}
+
 internal class FrontFocus {
     val rail = HashMap<String, FocusRequester>()
     val primary = FocusRequester()
@@ -709,6 +713,17 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
             .onFocusChanged { anyFocused = it.hasFocus },
     ) {
         val bottomNavigation = maxHeight > maxWidth
+        val railTurn = remember { RailTurn(bottomNavigation) }
+        if (railTurn.bottom != bottomNavigation) {
+            railTurn.bottom = bottomNavigation
+            railTurn.focused = frontFocus.focusedRail
+        }
+        LaunchedEffect(bottomNavigation) {
+            val key = railTurn.focused ?: return@LaunchedEffect
+            railTurn.focused = null
+            if (inputModeManager.inputMode != InputMode.Keyboard) return@LaunchedEffect
+            focusSoon { frontFocus.railFor(key) }
+        }
         LaunchedEffect(processSettingsPageVisible) {
             if (processSettingsPageVisible) return@LaunchedEffect
             snapshotFlow { window.isWindowFocused }.first { it }
