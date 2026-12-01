@@ -267,6 +267,10 @@ private fun Content(
         SteamTabPage(selected, a, modifier.padding(horizontal = padH).padding(top = padV))
         return
     }
+    if (selected == "recomps") {
+        RecompsPage(s, a, onSelect, modifier.padding(horizontal = padH).padding(top = padV))
+        return
+    }
     if (selected == "updates") {
         UpdatesPage(s, a, modifier.padding(horizontal = padH).padding(top = padV))
         return

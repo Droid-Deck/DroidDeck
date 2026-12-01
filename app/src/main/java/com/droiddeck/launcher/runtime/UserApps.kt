@@ -74,7 +74,7 @@ object UserApps {
 
     class ScriptPlan(val folder: File, val copy: Boolean, val bytes: Long)
 
-    private fun root(context: Context) = File(LinuxRuntime.rootDir(context), GUEST_DIR.substring(1))
+    internal fun root(context: Context) = File(LinuxRuntime.rootDir(context), GUEST_DIR.substring(1))
 
     private fun overrides(context: Context, flatpakId: String) = File(root(context), "$FLATPAK_OVERRIDES/$flatpakId")
 
@@ -244,6 +244,27 @@ object UserApps {
             File(dir, "files").takeIf { !plan.copy }?.delete()
             FileUtils.delete(dir)
             return e.message ?: context.getString(R.string.user_apps_failed)
+        }
+    }
+
+    // [prepare] fills the new app folder's `files` and returns the entry's name there, or throws.
+    internal fun addPrepared(context: Context, name: String, icon: File?, meta: Map<String, String>, prepare: (File) -> String): String? {
+        if (!LinuxRuntime.isInstalled(context)) return context.getString(R.string.user_apps_runtime_required)
+        val base = root(context).apply { mkdirs() }
+        val dir = File(base, AppImageManager.idFor(name, base.list()?.toSet() ?: emptySet()))
+        return try {
+            dir.mkdirs()
+            val entry = prepare(dir)
+            FileUtils.writeString(File(dir, "entry"), entry)
+            FileUtils.writeString(File(dir, "name"), name)
+            if (icon != null && !saveIcon(icon, File(dir, "icon.png"))) Log.w(TAG, "icon ${icon.path} could not be read")
+            meta.forEach { (k, v) -> FileUtils.writeString(File(dir, k), v) }
+            writeScriptEntry(context, dir)
+            null
+        } catch (e: Exception) {
+            Log.e(TAG, "prepared $name", e)
+            FileUtils.delete(dir)
+            e.message ?: context.getString(R.string.user_apps_failed)
         }
     }
 

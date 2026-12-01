@@ -1,0 +1,208 @@
+{
+  "schema": 1,
+  "recomps": [
+    {
+      "id": "zelda64recomp",
+      "name": "Zelda 64: Recompiled",
+      "game": "The Legend of Zelda: Majora's Mask",
+      "origin": "N64",
+      "type": "recomp",
+      "repo": "Zelda64Recomp/Zelda64Recomp",
+      "license": "GPL-3.0",
+      "art": "https://raw.githubusercontent.com/Zelda64Recomp/Zelda64Recomp/dev/icons/512.png",
+      "builds": {
+        "linux-arm64": { "asset": "^Zelda64Recompiled-.*-Linux-ARM64\\.zip$", "entry": "Zelda64Recompiled" },
+        "linux-x64": { "asset": "^Zelda64Recompiled-.*-Linux-X64\\.zip$", "entry": "Zelda64Recompiled" },
+        "windows-x64": { "asset": "^Zelda64Recompiled-.*-Windows\\.zip$", "entry": "Zelda64Recompiled.exe" }
+      },
+      "data": {
+        "kind": "rom",
+        "label": "Majora's Mask (USA) N64 ROM",
+        "sha1": ["d6133ace5afaa0882cf214cf88daba39e266c078"],
+        "note": "Choose the ROM from the recomp's own start screen."
+      }
+    },
+    {
+      "id": "starfox64recomp",
+      "name": "Starfox 64: Recompiled",
+      "game": "Star Fox 64",
+      "origin": "N64",
+      "type": "recomp",
+      "repo": "sonicdcer/Starfox64Recomp",
+      "license": "GPL-3.0",
+      "art": "https://raw.githubusercontent.com/sonicdcer/Starfox64Recomp/main/icons/512.png",
+      "builds": {
+        "linux-arm64": { "asset": "^Starfox64Recompiled-.*-Linux-ARM64-Release\\.zip$", "entry": "Starfox64Recompiled" },
+        "linux-x64": { "asset": "^Starfox64Recompiled-.*-Linux-X64-Release\\.zip$", "entry": "Starfox64Recompiled" },
+        "windows-x64": { "asset": "^Starfox64Recompiled-.*-Windows-.*\\.zip$", "entry": "Starfox64Recompiled.exe" }
+      },
+      "data": {
+        "kind": "rom",
+        "label": "Star Fox 64 (USA) N64 ROM",
+        "note": "Choose the ROM from the recomp's own start screen."
+      }
+    },
+    {
+      "id": "banjorecomp",
+      "name": "Banjo: Recompiled",
+      "game": "Banjo-Kazooie",
+      "origin": "N64",
+      "type": "recomp",
+      "repo": "BanjoRecomp/BanjoRecomp",
+      "license": "GPL-3.0",
+      "art": "https://raw.githubusercontent.com/BanjoRecomp/BanjoRecomp/main/icons/app.png",
+      "builds": {
+        "linux-arm64": { "asset": "^BanjoRecompiled-.*-Linux-ARM64\\.tar\\.gz$", "entry": "BanjoRecompiled" },
+        "linux-x64": { "asset": "^BanjoRecompiled-.*-Linux-X64\\.tar\\.gz$", "entry": "BanjoRecompiled" },
+        "windows-x64": { "asset": "^BanjoRecompiled-.*-Windows\\.zip$", "entry": "BanjoRecompiled.exe" }
+      },
+      "data": {
+        "kind": "rom",
+        "label": "Banjo-Kazooie (USA) N64 ROM",
+        "note": "Choose the ROM from the recomp's own start screen."
+      }
+    },
+    {
+      "id": "2ship2harkinian",
+      "name": "2 Ship 2 Harkinian",
+      "game": "The Legend of Zelda: Majora's Mask",
+      "origin": "N64",
+      "type": "port",
+      "repo": "2ship2harkinian/2ship2harkinian",
+      "license": "CC0-1.0",
+      "art": "https://raw.githubusercontent.com/2ship2harkinian/2ship2harkinian/develop/mm/linux/2s2hIcon.png",
+      "builds": {
+        "linux-x64": { "asset": "^2Ship-.*-Linux\\.zip$", "entry": "2ship.appimage" },
+        "windows-x64": { "asset": "^2Ship-.*-Win64\\.zip$", "entry": "2ship.exe" }
+      },
+      "data": {
+        "kind": "rom",
+        "label": "Majora's Mask (USA) N64 ROM",
+        "sha1": ["d6133ace5afaa0882cf214cf88daba39e266c078"],
+        "note": "The port asks for the ROM on first start and builds its asset archive from it."
+      }
+    },
+    {
+      "id": "unleashedrecomp",
+      "name": "Unleashed Recompiled",
+      "game": "Sonic Unleashed",
+      "origin": "Xbox 360",
+      "type": "recomp",
+      "repo": "hedge-dev/UnleashedRecomp",
+      "license": "GPL-3.0",
+      "builds": {
+        "windows-x64": { "asset": "^UnleashedRecomp-Windows\\.zip$", "entry": "UnleashedRecomp.exe" }
+      },
+      "data": {
+        "kind": "dump",
+        "label": "Sonic Unleashed Xbox 360 game files and title update",
+        "note": "The installer inside the recomp asks for your dumped game, update and DLC folders."
+      }
+    },
+    {
+      "id": "devilutionx",
+      "name": "DevilutionX",
+      "game": "Diablo",
+      "origin": "PC",
+      "type": "port",
+      "repo": "diasurgical/DevilutionX",
+      "license": "Sustainable Use License",
+      "art": "https://raw.githubusercontent.com/diasurgical/DevilutionX/master/Packaging/resources/icon.png",
+      "builds": {
+        "linux-arm64": { "asset": "^devilutionx-linux-aarch64\\.tar\\.xz$", "entry": "devilutionx", "args": ["--data-dir", "{data}"] },
+        "linux-x64": { "asset": "^devilutionx-linux-x86_64\\.tar\\.xz$", "entry": "devilutionx", "args": ["--data-dir", "{data}"] },
+        "windows-x64": { "asset": "^devilutionx-windows-x86_64\\.zip$", "entry": "devilutionx.exe" },
+        "android": { "asset": "^devilutionx-android\\.apk$" }
+      },
+      "data": {
+        "kind": "store",
+        "label": "Diablo (GOG)",
+        "stores": [{ "store": "gog", "id": "1412601690" }],
+        "probe": "DIABDAT.MPQ"
+      }
+    },
+    {
+      "id": "ironwail",
+      "name": "Ironwail",
+      "game": "Quake",
+      "origin": "PC",
+      "type": "port",
+      "repo": "andrei-drexler/ironwail",
+      "license": "GPL-2.0",
+      "art": "https://shared.steamstatic.com/store_item_assets/steam/apps/2310/library_600x900.jpg",
+      "builds": {
+        "linux-x64": { "asset": "^ironwail-.*-linux-x64\\.tar\\.gz$", "entry": "ironwail", "args": ["-basedir", "{data}"] },
+        "windows-x64": { "asset": "^ironwail-.*-win64\\.zip$", "entry": "ironwail.exe" }
+      },
+      "data": {
+        "kind": "store",
+        "label": "Quake (Steam or GOG)",
+        "stores": [{ "store": "steam", "id": "2310" }, { "store": "gog", "id": "1440166133" }],
+        "probe": "id1/pak0.pak"
+      }
+    },
+    {
+      "id": "openrct2",
+      "name": "OpenRCT2",
+      "game": "RollerCoaster Tycoon 2",
+      "origin": "PC",
+      "type": "port",
+      "repo": "OpenRCT2/OpenRCT2",
+      "license": "GPL-3.0",
+      "art": "https://shared.steamstatic.com/store_item_assets/steam/apps/285330/library_600x900.jpg",
+      "builds": {
+        "linux-x64": { "asset": "^OpenRCT2-.*-linux-x86_64\\.AppImage$" },
+        "windows-x64": { "asset": "^OpenRCT2-.*-windows-portable-x64\\.zip$", "entry": "openrct2.exe" },
+        "android": { "asset": "^OpenRCT2-.*-android\\.apk$" }
+      },
+      "data": {
+        "kind": "store",
+        "label": "RollerCoaster Tycoon 2 (Steam or GOG)",
+        "stores": [{ "store": "steam", "id": "285330" }, { "store": "gog", "id": "1207658957" }],
+        "probe": "Data/g1.dat",
+        "note": "OpenRCT2 asks for this folder on first start."
+      }
+    },
+    {
+      "id": "fallout2-ce",
+      "name": "Fallout 2 Community Edition",
+      "game": "Fallout 2",
+      "origin": "PC",
+      "type": "port",
+      "repo": "alexbatalov/fallout2-ce",
+      "license": "Sustainable Use License",
+      "art": "https://shared.steamstatic.com/store_item_assets/steam/apps/38410/library_600x900.jpg",
+      "builds": {
+        "linux-x64": { "asset": "^fallout2-ce-linux-x64\\.tar\\.gz$", "entry": "fallout2-ce", "workdir": "data" },
+        "windows-x64": { "asset": "^fallout2-ce-windows-x64\\.zip$", "entry": "fallout2-ce.exe" },
+        "android": { "asset": "^fallout2-ce-android\\.apk$" }
+      },
+      "data": {
+        "kind": "store",
+        "label": "Fallout 2 (Steam or GOG)",
+        "stores": [{ "store": "steam", "id": "38410" }, { "store": "gog", "id": "1440166436" }],
+        "probe": "master.dat"
+      }
+    },
+    {
+      "id": "openmw",
+      "name": "OpenMW",
+      "game": "The Elder Scrolls III: Morrowind",
+      "origin": "PC",
+      "type": "engine",
+      "repo": "OpenMW/openmw",
+      "license": "GPL-3.0",
+      "art": "https://shared.steamstatic.com/store_item_assets/steam/apps/22320/library_600x900.jpg",
+      "builds": {
+        "linux-x64": { "asset": "^openmw-[0-9.]+-Linux-64Bit\\.tar\\.gz$", "entry": "openmw-launcher" }
+      },
+      "data": {
+        "kind": "store",
+        "label": "Morrowind GOTY (Steam or GOG)",
+        "stores": [{ "store": "steam", "id": "22320" }, { "store": "gog", "id": "1440163901" }],
+        "probe": "Data Files/Morrowind.esm",
+        "note": "The OpenMW launcher's install wizard asks for the Morrowind folder."
+      }
+    }
+  ]
+}

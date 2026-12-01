@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.ui
 
+import com.droiddeck.launcher.runtime.RecompData
+import com.droiddeck.launcher.stores.Store
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -70,6 +72,7 @@ internal val previewCases: List<PreviewCase> = listOf(
     PreviewCase("library-empty", storesLoaded) { Launcher("games", games = emptyList()) },
     PreviewCase("stores", storesLoaded) { Launcher("stores") },
     PreviewCase("downloads") { Launcher("downloads") },
+    PreviewCase("recomps") { RecompsTab() },
     PreviewCase("settings") { Launcher("setup") },
     PreviewCase("runtime-missing") { Launcher("setup", ready = false) },
     PreviewCase("session-menu-controller") { SessionMenu(SessionDrawerPage.CONTROLLER) },
@@ -81,3 +84,27 @@ internal val previewCases: List<PreviewCase> = listOf(
     PreviewCase("session-menu-docked-display") { DockedMenu(SessionDrawerPage.DISPLAY) },
     PreviewCase("bottom-panel-bar") { BottomPanelBar() },
 )
+
+/** The Recomps tab with one recomp installed, one game found on Steam, one owned but not installed and one to buy. */
+@Composable
+private fun RecompsTab(): Unit {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.runtime.remember {
+        val list = com.droiddeck.launcher.runtime.RecompCatalog.bundled(ctx)
+        val states: Map<String, RecompData.State> = list.associate { e ->
+            e.id to when (e.id) {
+                "ironwail" -> RecompData.State.Found(Store.STEAM, java.io.File("/q"), "/root/.local/share/Steam/steamapps/common/Quake")
+                "fallout2-ce" -> RecompData.State.Owned(Store.GOG, null)
+                "devilutionx" -> RecompData.State.Incomplete(Store.GOG, java.io.File("/d"))
+                else -> if (e.data.kind == com.droiddeck.launcher.runtime.RecompCatalog.DataKind.STORE) RecompData.State.Missing(e.data.stores) else RecompData.State.BringYourOwn(e.data)
+            }
+        }
+        val installed = mapOf("zelda64recomp" to com.droiddeck.launcher.runtime.RecompInstaller.Installed(
+            "zelda64recomp", "script:zelda-64-recompiled", "v1.2.1", "", "linux-arm64", java.io.File("/z")))
+        val newer = mapOf("zelda64recomp" to com.droiddeck.launcher.runtime.RecompInstaller.Release("v1.2.2", "", "", "", null))
+        com.droiddeck.launcher.store.RecompsState.show(list, installed, states, newer)
+    }
+    Launcher("recomps")
+}
+
+@DroidDeckPreviews @Composable private fun RecompsTabPreview() = RecompsTab()

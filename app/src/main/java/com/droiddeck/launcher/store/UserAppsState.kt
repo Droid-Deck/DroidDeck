@@ -69,7 +69,7 @@ object UserAppsState {
             UserApps.update(app, target, release, progress).also { if (it == null) main.post { updates = updates - target.key } }
         }
 
-    private fun run(context: Context, label: String, done: Int, work: (Context, (String, Int) -> Unit) -> String?) {
+    internal fun run(context: Context, label: String, done: Int, after: () -> Unit = {}, work: (Context, (String, Int) -> Unit) -> String?) {
         if (working != null) return
         val app = context.applicationContext
         working = label; stage = null; percent = -1; lastError = null
@@ -85,6 +85,7 @@ object UserAppsState {
                 if (problem == null) Toast.makeText(app, app.getString(done, label), Toast.LENGTH_SHORT).show()
                 refresh(app)
                 StoreState.refresh(app)
+                after()
             }
         }, "user-apps-work").start()
     }
