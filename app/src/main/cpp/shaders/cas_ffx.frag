@@ -64,8 +64,7 @@ layout(location = 0) in  highp vec2 fragTexCoord;
 layout(location = 0) out vec4 outColor;
 
 vec3 CasLoad(ivec2 p) {
-    highp ivec2 sz = textureSize(InputTexture, 0);
-    highp vec2 uv = (vec2(clamp(p, ivec2(0), sz - ivec2(1))) + 0.5) / vec2(sz);
+    highp vec2 uv = (vec2(p) + 0.5) / pc.resolution;
     return textureLod(InputTexture, uv, 0.0).rgb;
 }
 
