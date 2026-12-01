@@ -176,6 +176,12 @@ class SteamQamTest {
         assertTrue(script.contains("inst.__ddQamGlass.call(this, ours() ? 0 : e)"))
     }
 
+    @Test fun mainMenuDiscoveryRecoversAfterFailedProbes() {
+        val script = SteamQam.script(true, 1.3f, owner = 3, split = true)
+        assertTrue(script.contains("if (split() !== !!g.__ddQamSplitOn) { g.__ddQamSplitOn = split(); if (split()) g.__ddMainProbes = 0; }"))
+        assertTrue(script.contains("if ((g.__ddMainProbes || 0) >= 3 && Date.now() - (g.__ddMainProbeLast || 0) > 30000) g.__ddMainProbes = 0;"))
+    }
+
     @Test fun theMainMenuStaysInPlaceOnlyWhileParked() {
         val script = SteamQam.script(true, 0.5f, owner = 3, split = true)
         assertTrue(script.contains("transform: none !important"))

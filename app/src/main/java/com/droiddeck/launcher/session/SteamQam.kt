@@ -228,10 +228,15 @@ object SteamQam {
                 }
                 g.__ddQamTop = false;
             }
+            // Each Split activation gets a fresh probe budget, and a spent one refills after a backoff, so a Steam that was
+            // still loading does not leave the main menu undiscovered for good.
+            if (split() !== !!g.__ddQamSplitOn) { g.__ddQamSplitOn = split(); if (split()) g.__ddMainProbes = 0; }
             if (split() && !mv) {
                 if (probing()) return;
+                if ((g.__ddMainProbes || 0) >= 3 && Date.now() - (g.__ddMainProbeLast || 0) > 30000) g.__ddMainProbes = 0;
                 if ((g.__ddMainProbes || 0) < 3 && m.m_eOpenSideMenu !== MAIN) {
                     g.__ddMainProbes = (g.__ddMainProbes || 0) + 1;
+                    g.__ddMainProbeLast = Date.now();
                     g.__ddMainProbe = Date.now() + 1500;
                     m.OpenMainMenu();
                     c.EnsureCorrectComposition?.();
