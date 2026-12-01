@@ -750,13 +750,16 @@ def uinput_commands(samples: list[dict], tool: str, viewport: dict) -> list[dict
         return {"code": code, "info": {"value": 0, "minimum": low, "maximum": high, "fuzz": 0, "flat": 0, "resolution": 0}}
 
     commands = [
-        {"id": 1, "command": "register", "name": "DroidDeck agent pen", "bus": "virtual", "configuration": [
+        # The bus comes after the codes: a `uinput` without the virtual bus fails on it with no "Error reading in
+        # object", while symbolic codes read first produce that message and send the script round again as numbers.
+        {"id": 1, "command": "register", "name": "DroidDeck agent pen", "configuration": [
             {"type": "UI_SET_EVBIT", "data": ["EV_KEY", "EV_ABS"]},
             {"type": "UI_SET_KEYBIT", "data": ["BTN_TOOL_PEN", "BTN_TOOL_RUBBER", "BTN_TOUCH", "BTN_STYLUS", "BTN_STYLUS2"]},
             {"type": "UI_SET_ABSBIT", "data": ["ABS_X", "ABS_Y", "ABS_PRESSURE", "ABS_DISTANCE", "ABS_TILT_X", "ABS_TILT_Y"]},
             {"type": "UI_SET_PROPBIT", "data": ["INPUT_PROP_DIRECT"]},
         ], "abs_info": [axis("ABS_X", 0, width - 1), axis("ABS_Y", 0, height - 1), axis("ABS_PRESSURE", 0, UINPUT_PRESSURE),
-                        axis("ABS_DISTANCE", 0, UINPUT_DISTANCE), axis("ABS_TILT_X", -90, 90), axis("ABS_TILT_Y", -90, 90)]},
+                        axis("ABS_DISTANCE", 0, UINPUT_DISTANCE), axis("ABS_TILT_X", -90, 90), axis("ABS_TILT_Y", -90, 90)],
+         "bus": "virtual"},
         {"id": 1, "command": "delay", "duration": UINPUT_REGISTER_MS},
     ]
     sent = {tool_key: 0, "BTN_TOUCH": 0, "BTN_STYLUS": 0, "BTN_STYLUS2": 0}
