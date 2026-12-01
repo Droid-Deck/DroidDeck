@@ -31,6 +31,7 @@ bool g_probed = false, g_ready = false;
 
 std::unique_ptr<lsfg::Engine> g_lsfg;
 std::unique_ptr<ddfg::Engine> g_ddfg;
+std::vector<std::unique_ptr<ddfg::Engine>> g_retained_ddfg;
 int g_kind = -1;
 char g_build[96] = "";
 
@@ -126,6 +127,30 @@ void fge_device_ready(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysica
          (int)g_caps.storageOnSwapchainFormat);
 }
 
+void fge_device_lost(void) {
+    g_lsfg.reset();
+    if (g_ddfg) {
+        if (g_ddfg->destroy()) g_ddfg.reset();
+        else g_retained_ddfg.push_back(std::move(g_ddfg));
+    }
+    // The device is being torn down. Unknown-completion resources must not be
+    // passed to Vulkan destruction calls; the VkDevice teardown reclaims them.
+    for (auto& engine : g_retained_ddfg) engine->abandon();
+    g_retained_ddfg.clear();
+    g_kind = -1;
+    g_dev = VK_NULL_HANDLE;
+    g_queue = VK_NULL_HANDLE;
+    g_pd = VK_NULL_HANDLE;
+    g_qfam = 0;
+    g_ready = false;
+    g_probed = false;
+    g_table = {};
+    g_caps = {};
+    g_v12 = {};
+    g_f2 = {};
+    g_build[0] = 0;
+}
+
 int fge_caps_ok(int kind) {
     if (!g_ready) return 0;
     if (kind == 1) return g_caps.storageOnSwapchainFormat ? 1 : 0;
@@ -176,9 +201,21 @@ int fge_start(int kind, const char *cache_path) {
 }
 
 void fge_stop(void) {
-    if ((g_lsfg || g_ddfg) && g_table.DeviceWaitIdle && g_dev) g_table.DeviceWaitIdle(g_dev);
-    g_lsfg.reset();
-    g_ddfg.reset();
+    if (g_lsfg) {
+        if (g_table.DeviceWaitIdle && g_dev) g_table.DeviceWaitIdle(g_dev);
+        g_lsfg.reset();
+    }
+    for (auto it = g_retained_ddfg.begin(); it != g_retained_ddfg.end();) {
+        if ((*it)->destroy()) it = g_retained_ddfg.erase(it);
+        else ++it;
+    }
+    if (g_ddfg) {
+        if (g_ddfg->destroy()) g_ddfg.reset();
+        else {
+            ELOGE("ddfg-native: retaining engine until GPU completion is known or device teardown");
+            g_retained_ddfg.push_back(std::move(g_ddfg));
+        }
+    }
     g_kind = -1;
 }
 

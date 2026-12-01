@@ -39,11 +39,13 @@ import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material.icons.automirrored.outlined.ExitToApp
 import androidx.compose.material.icons.outlined.Settings
@@ -94,6 +96,14 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.unit.Dp
+import androidx.compose.runtime.rememberUpdatedState
+import android.view.KeyEvent
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.droiddeck.launcher.HomeApp
@@ -173,6 +183,7 @@ internal val SessionDrawerPage.title: Int get() = when (this) {
     SessionDrawerPage.GAMES -> R.string.game_settings_title
     SessionDrawerPage.AGENT -> R.string.rail_agent
     SessionDrawerPage.SESSION -> R.string.mode_session
+    SessionDrawerPage.MORE -> R.string.drawer_page_more
 }
 
 internal val SessionDrawerPage.icon get() = when (this) {
@@ -185,6 +196,7 @@ internal val SessionDrawerPage.icon get() = when (this) {
     SessionDrawerPage.GAMES -> Icons.Outlined.Layers
     SessionDrawerPage.AGENT -> Icons.Outlined.Terminal
     SessionDrawerPage.SESSION -> Icons.Outlined.Settings
+    SessionDrawerPage.MORE -> Icons.Outlined.MoreHoriz
 }
 
 private class DrawerFocus {
@@ -230,6 +242,8 @@ class DrawerActions(
     val onMicEnabled: (Boolean) -> Unit = {},
     val backHold: Boolean = true,
     val onBackHold: (Boolean) -> Unit = {},
+    val dockedMenuController: Boolean = false,
+    val onDockedMenuController: (Boolean) -> Unit = {},
     val backActionsInverted: Boolean,
     val backDoubleTapMs: Int = 500,
     val onBackDoubleTapMs: (Int) -> Unit = {},
@@ -244,6 +258,9 @@ class DrawerActions(
     val upscaleSharpness: Int = 75,
     val integerScaling: Boolean = false,
     val onIntegerScaling: (Boolean) -> Unit = {},
+    val gameZoomAvailable: Boolean = false,
+    val gameZoom: Float = 1.0f,
+    val onGameZoom: (Float) -> Unit = {},
     val effects: ScreenEffects = ScreenEffects.OFF,
     val screenEffectsTarget: String = "auto",
     val screenEffectsTargets: List<Pair<String, String>> = emptyList(),
@@ -258,6 +275,8 @@ class DrawerActions(
     val textureLodBias: String? = TextureFiltering.LOD_BIAS_OFF,
     val secondScreenMode: SecondScreenMode,
     val secondScreenNone: Boolean = true,
+    val dualScreenMode: String = com.droiddeck.launcher.input.DualScreen.MODE_AUTO,
+    val onDualScreenMode: (String) -> Unit = {},
     val gameOnBottom: Boolean = false,
     val gameSwapAvailable: Boolean = false,
     val gameSwapBuiltIn: Boolean = true,
@@ -267,6 +286,7 @@ class DrawerActions(
     val secondScreenDisplays: List<SecondScreenDisplay>,
     val selectedSecondScreenDisplay: Int,
     val onHud: (Boolean) -> Unit,
+    val onHudOnlyDuringGame: (Boolean) -> Unit = {},
     val onHudSetting: (String, String) -> Unit = { _, _ -> },
     val onGpuClockPin: (Boolean) -> Unit = {},
     val onHudOrder: (Map<String, Boolean>, List<String>) -> Unit = { _, _ -> },
@@ -298,6 +318,7 @@ class DrawerActions(
     val onOsc: (String) -> Unit,
     val onEditSteamTouch: (() -> Unit)? = null,
     val controller: com.droiddeck.launcher.input.ControllerPrefs.Settings? = null,
+    val onControllerSize: (Int) -> Unit = {},
     val onRumble: (Boolean) -> Unit = {},
     val onSuspendPolicy: (String) -> Unit,
     val onSteamDownloadsInBackground: (Boolean) -> Unit = {},
@@ -332,6 +353,7 @@ class DrawerActions(
     val onSteamVr: (String) -> Unit = {},
     val onTextureAnisotropy: (Int?) -> Unit = {},
     val onTextureLodBias: (String?) -> Unit = {},
+    val onSelectMenuMode: () -> Unit = {},
     val onSecondScreenMode: (SecondScreenMode) -> Unit,
     val onSecondScreenDisplay: (Int) -> Unit,
     val onLaunchAndroidApp: (HomeApp.LaunchableApp, Int?) -> Unit,
@@ -340,6 +362,10 @@ class DrawerActions(
     val pipAutoEnter: Boolean = false,
     val onPip: () -> Unit = {},
     val onPause: () -> Unit = {},
+    val paused: Boolean = false,
+    val orientation: Int = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
+    val onOrientation: (Int) -> Unit = {},
+    val onResume: () -> Unit = {},
     val onPipAutoEnter: (Boolean) -> Unit = {},
     val unfoldedControls: Boolean? = null,
     val adaptiveSticks: Boolean? = null,
@@ -410,6 +436,8 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
     var appToChooseDisplay by remember { mutableStateOf<HomeApp.LaunchableApp?>(null) }
     var confirmStop by remember { mutableStateOf(false) }
     var sheetCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val widthContext = LocalContext.current
+    var savedWidth by remember { mutableStateOf(SessionPrefs.drawerWidthDp(widthContext)) }
     var stopCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val pageScroll = remember { SessionDrawerPage.entries.associateWith { ScrollState(0) } }
     LaunchedEffect(glassesTab) {
@@ -420,11 +448,17 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
     val focus = remember { DrawerFocus() }
     val inputModeManager = LocalInputModeManager.current
     val focusManager = LocalFocusManager.current
+    // A page kept inside More is one step deeper than the strip: back returns to More before it closes the menu.
+    val insideMore = page in pages.inMore()
     BackHandler(enabled = open) {
-        if (host.open != null) host.open = null else a.onClose()
+        when {
+            host.open != null -> host.open = null
+            insideMore -> onPageChange(SessionDrawerPage.MORE)
+            else -> a.onClose()
+        }
     }
     BackHandler(enabled = open && confirmStop) { confirmStop = false }
-    val layerOpen = open && (host.open != null || appToChooseDisplay != null || confirmStop)
+    val layerOpen = open && (host.open != null || appToChooseDisplay != null || confirmStop || insideMore)
     LaunchedEffect(layerOpen) { onLayerChange(layerOpen) }
     var seenBackRequest by remember { mutableStateOf(backRequest) }
     LaunchedEffect(backRequest) {
@@ -434,9 +468,10 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
             confirmStop -> confirmStop = false
             appToChooseDisplay != null -> appToChooseDisplay = null
             host.open != null -> host.open = null
+            insideMore -> onPageChange(SessionDrawerPage.MORE)
         }
     }
-    LaunchedEffect(page) { host.open = null; appToChooseDisplay = null }
+    LaunchedEffect(page) { host.open = null; appToChooseDisplay = null; managing = false }
     LaunchedEffect(a.selectedGameProfileId) {
         if (host.open == "fex") host.open = null
     }
@@ -498,17 +533,22 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
     }
     androidx.compose.foundation.layout.BoxWithConstraints(modifier = Modifier.fillMaxSize().exposeTestTags(), contentAlignment = Alignment.CenterEnd) {
         val short = maxHeight < 440.dp
-        val sheetWidth = if (docked) maxWidth else minOf(420.dp, maxWidth * 0.92f)
+        // The handle keeps a strip on the left free, so a sheet dragged wide can always be dragged back.
+        val maxSheet = (maxWidth - DRAWER_EDGE_GAP).coerceAtLeast(0.dp)
+        val minSheet = minOf(DRAWER_MIN_WIDTH, maxSheet)
+        val defaultSheet = minOf(420.dp, maxWidth * 0.92f)
+        val sheetWidth = if (docked) maxWidth else (savedWidth?.dp ?: defaultSheet).coerceIn(minSheet, maxSheet)
         val narrow = sheetWidth < 320.dp
         AnimatedVisibility(
             open,
             enter = if (docked) fadeIn(Motion.tw(160)) else slideInHorizontally(Motion.sp(0.8f, Spring.StiffnessLow)) { it } + fadeIn(Motion.tw(220)),
             exit = if (docked) fadeOut(Motion.tw(140)) else slideOutHorizontally(Motion.tw(240)) { it } + fadeOut(Motion.tw(200)),
         ) {
-            FocusGlideHost(Modifier.fillMaxHeight().width(sheetWidth)) { Box(Modifier.fillMaxSize().onGloballyPositioned { sheetCoords = it }) {
+            FocusGlideHost(Modifier.fillMaxHeight().width(if (docked) sheetWidth else sheetWidth + DRAWER_HANDLE_STRIP)) { Box(Modifier.fillMaxSize().onGloballyPositioned { sheetCoords = it }) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .padding(start = if (docked) 0.dp else DRAWER_HANDLE_STRIP)
                     .background(if (docked) pal.background else pal.background.copy(alpha = 0.97f))
                     .blockTouches()
                     .focusGroup()
@@ -519,6 +559,7 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                                 DrawerPages.rearrange(drawerContext, held)
                                 releaseSignal++
                             } ?: run { managing = false }
+                            insideMore -> onPageChange(SessionDrawerPage.MORE)
                             else -> a.onClose()
                         }
                     }
@@ -541,14 +582,15 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                             ScreenPicker(
                                 secondScreenModes(a.secondScreenNone, com.droiddeck.launcher.session.SessionState.deckPad, a.dashboardAvailable, a.desktopAvailable),
                                 a.secondScreenMode, onPick = { host.open = null; a.onSecondScreenMode(it) },
-                                onMenu = if (docked) ({ host.open = null }) else null, menuShown = docked,
+                                onMenu = if (docked) ({ host.open = null; a.onSelectMenuMode() }) else null, menuShown = docked,
                             ),
                             focus.track(page, "screen").testTag("drawer-screen-picker"),
                         )
                     } else if (roomyHeader) Spacer(Modifier.weight(1f))
                     SteamActionPill(
-                        stringResource(R.string.stores_dl_pause), Icons.Outlined.Pause, focus.track(page, "pause"),
-                    ) { host.open = null; a.onPause() }
+                        stringResource(if (a.paused) R.string.resume_session else R.string.stores_dl_pause),
+                        if (a.paused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause, focus.track(page, "pause"),
+                    ) { host.open = null; if (a.paused) a.onResume() else a.onPause() }
                     if (a.pipSupported) SteamActionPill(
                         stringResource(R.string.pip_title), Icons.Outlined.PictureInPictureAlt, focus.track(page, "pip"),
                     ) { host.open = null; a.onPip() }
@@ -595,16 +637,14 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                     modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                 ) {
                     DrawerBumper("LB", stringResource(R.string.drawer_prev_page), modifier = focus.track(page, "prev")) {
-                        host.open = null; onPageChange(pages.step(page, -1))
+                        host.open = null; onPageChange(pages.strip().step(pages.tabFor(page), -1))
                     }
-                    DrawerPageTabs(page = page, pages = pages, compact = true, modifier = Modifier.weight(1f)) { index -> host.open = null; onPageChange(index) }
+                    DrawerPageTabs(page = pages.tabFor(page), pages = pages.strip(), compact = true, modifier = Modifier.weight(1f)) { index -> host.open = null; onPageChange(index) }
                     DrawerBumper("RB", stringResource(R.string.drawer_next_page), modifier = focus.track(page, "next")) {
-                        host.open = null; onPageChange(pages.step(page, 1))
+                        host.open = null; onPageChange(pages.strip().step(pages.tabFor(page), 1))
                     }
-                    SmallIconButton(
-                        Icons.Outlined.Tune, stringResource(R.string.drawer_manage_pages), colors.onSurfaceVariant,
-                    ) { host.open = null; managing = !managing }
                 }
+                if (insideMore && !managing) DrawerMoreBack(stringResource(page.title), focus.track(page, "more-back")) { host.open = null; onPageChange(SessionDrawerPage.MORE) }
                 if (managing) ManageDrawerPages(
                     offeredDrawerPages(a.glassesPresent),
                     Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp, start = 14.dp, end = 14.dp),
@@ -628,6 +668,45 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                         SessionDrawerPage.HUD -> DroidDeckHudSettings(host, a) { key -> focus.track(page, key) }
                         SessionDrawerPage.DISPLAY -> {
                             SettingsGroup(stringResource(R.string.drawer_page_display)) {
+                                if (a.gameZoomAvailable) SettingsRow(
+                                    stringResource(R.string.game_zoom_title),
+                                    stringResource(R.string.game_zoom_hint),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        val zoomOutEnabled = a.gameZoom > 1.0f
+                                        val zoomInEnabled = a.gameZoom < 3.0f
+                                        val zoomResetEnabled = a.gameZoom > 1.0f
+                                        val zoomOut = { a.onGameZoom((a.gameZoom - 0.25f).coerceAtLeast(1.0f)) }
+                                        val zoomIn = { a.onGameZoom((a.gameZoom + 0.25f).coerceAtMost(3.0f)) }
+                                        val zoomReset = { a.onGameZoom(1.0f) }
+
+                                        OutlinedButton(
+                                            onClick = zoomOut,
+                                            enabled = zoomOutEnabled,
+                                            modifier = focus.track(page, "game-zoom-out").width(42.dp)
+                                                .controllerConfirm(enabled = zoomOutEnabled, onClick = zoomOut),
+                                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                        ) { Text("−") }
+                                        Text("${(a.gameZoom * 100.0f).toInt()}%", fontSize = 12.sp)
+                                        OutlinedButton(
+                                            onClick = zoomIn,
+                                            enabled = zoomInEnabled,
+                                            modifier = focus.track(page, "game-zoom-in").width(42.dp)
+                                                .controllerConfirm(enabled = zoomInEnabled, onClick = zoomIn),
+                                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                        ) { Text("+") }
+                                        OutlinedButton(
+                                            onClick = zoomReset,
+                                            enabled = zoomResetEnabled,
+                                            modifier = focus.track(page, "game-zoom-reset").width(48.dp)
+                                                .controllerConfirm(enabled = zoomResetEnabled, onClick = zoomReset),
+                                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp),
+                                        ) { Text("1×") }
+                                    }
+                                }
                                 val fgOpen = host.open == "fg"
                                 val offLabel = stringResource(R.string.frame_gen_off)
                                 val fgLabel = FrameGen.label(LocalContext.current, a.frameGen)
@@ -663,6 +742,11 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                                         a.onQam?.invoke()
                                     }
                                 }
+                            }
+                            SettingsGroup(stringResource(R.string.setup_orientation)) {
+                                ChoiceRow(host, "orientation", stringResource(R.string.setup_session_orientation), null,
+                                    SessionPrefs.orientationOptions.map { (value, label) -> value to stringResource(label) },
+                                    a.orientation, chipModifier = focus.track(page, "orientation"), onPick = a.onOrientation)
                             }
                             SettingsGroup(stringResource(R.string.display_image_scaling)) {
                                 if (a.steam) SettingsRow(stringResource(R.string.display_integer_scaling), null) {
@@ -708,9 +792,11 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                                         type, chipModifier = focus.track(page, "pad-type"), onPick = a.onPadType)
                                 }
                                 a.controller?.let { c ->
+                                    SliderRow(stringResource(R.string.ctrl_size), null, c.size, 80..125, step = 5,
+                                        format = { "$it%" }, modifier = focus.track(page, "controller-size"),
+                                        onChange = a.onControllerSize)
                                     ToggleRow(host, "rumble", stringResource(R.string.ctrl_rumble), null, c.rumble,
                                         chipModifier = focus.track(page, "rumble"), onChange = a.onRumble)
-
                                 }
                             }
                             SettingsGroup(stringResource(R.string.input_touchscreen)) {
@@ -780,6 +866,9 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                                     SessionPrefs.BACK_DOUBLE_TAP_MS_OPTIONS.map { it to stringResource(R.string.back_tap_ms, it) },
                                     a.backDoubleTapMs, chipModifier = focus.track(page, "back-double-tap"), onPick = a.onBackDoubleTapMs)
                                 PhysicalShortcutRows(modifierFor = { focus.track(page, "physical-shortcut-${it.name}") })
+                                if (a.secondScreenDisplays.isNotEmpty()) ToggleRow(host, "docked-menu-controller", stringResource(R.string.drawer_docked_menu_controller),
+                                    null, a.dockedMenuController,
+                                    chipModifier = focus.track(page, "docked-menu-controller"), onChange = a.onDockedMenuController)
                                 ToggleRow(host, "corner-tap", stringResource(R.string.drawer_corner_tap),
                                     stringResource(R.string.drawer_corner_tap_hint), a.cornerTap,
                                     chipModifier = focus.track(page, "corner-tap"), onChange = a.onCornerTap)
@@ -871,6 +960,7 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                             )
                         }
                         SessionDrawerPage.AGENT -> Unit
+                        SessionDrawerPage.MORE -> DrawerMorePage(host, pages.inMore(), { host.open = null; onPageChange(it) }, { host.open = null; managing = true }) { key -> focus.track(page, key) }
                         SessionDrawerPage.SESSION -> {
                             SettingsGroup(stringResource(R.string.drawer_support)) {
                                 SettingsRow(stringResource(R.string.report_problem), stringResource(R.string.report_problem_hint)) {
@@ -948,6 +1038,12 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                 } }
                 }
             }
+            if (!docked) DrawerResizeHandle(
+                width = sheetWidth, min = minSheet, max = maxSheet,
+                onWidth = { savedWidth = it.value.roundToInt() },
+                onCommit = { savedWidth?.let { SessionPrefs.setDrawerWidthDp(widthContext, it) } },
+                modifier = Modifier.align(Alignment.CenterStart).then(focus.track(page, "resize")),
+            )
             StopConfirm(
                 open = confirmStop,
                 pill = sheetCoords?.let { sc -> stopCoords?.takeIf { it.isAttached && sc.isAttached }?.let { sc.localBoundingBoxOf(it, clipBounds = false) } },
@@ -1135,6 +1231,70 @@ private fun DrawerPageTabs(page: SessionDrawerPage, pages: List<SessionDrawerPag
 
 private const val LOOK_CUSTOM = "custom"
 
+/** The row above a page kept inside More that goes back to the More list. */
+@Composable
+private fun DrawerMoreBack(title: String, modifier: Modifier, onBack: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val pal = LocalPalette.current
+    val source = remember { MutableInteractionSource() }
+    val hot = source.collectIsFocusedAsState().value || source.collectIsHoveredAsState().value
+    val shape = RoundedCornerShape(12.dp)
+    val label = stringResource(R.string.drawer_more_back, stringResource(R.string.drawer_page_more))
+    Row(
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier.padding(top = 8.dp, start = 14.dp, end = 14.dp).fillMaxWidth().heightIn(min = 44.dp).clip(shape)
+            .background(if (hot) pal.signal.copy(alpha = 0.12f) else Color.Transparent)
+            .glideBorder(hot, shape, pal.signal)
+            .testTag("drawer-more-back")
+            .hoverable(source)
+            .clickable(interactionSource = source, indication = null, role = androidx.compose.ui.semantics.Role.Button, onClick = onBack)
+            .controllerConfirm(onClick = onBack)
+            .semantics { contentDescription = label }
+            .padding(horizontal = 8.dp),
+    ) {
+        Icon(Icons.AutoMirrored.Outlined.ArrowBack, null, tint = colors.onSurfaceVariant, modifier = Modifier.size(22.dp))
+        Text(stringResource(R.string.drawer_page_more), fontSize = 13.sp, color = colors.onSurfaceVariant)
+        Text("·", fontSize = 13.sp, color = colors.onSurfaceVariant)
+        Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground, maxLines = 1)
+    }
+}
+
+/** The pages kept inside More, and the way into arranging which pages sit on the strip and which here. */
+@Composable
+private fun DrawerMorePage(host: MenuHost, pages: List<SessionDrawerPage>, onOpen: (SessionDrawerPage) -> Unit, onEdit: () -> Unit, track: (String) -> Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val pal = LocalPalette.current
+    SettingsGroup(stringResource(R.string.drawer_page_more)) {
+        if (pages.isEmpty()) Text(
+            stringResource(R.string.drawer_more_empty), fontSize = 13.sp, color = colors.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+        )
+        for (item in pages) {
+            val source = remember { MutableInteractionSource() }
+            val hot = source.collectIsFocusedAsState().value || source.collectIsHoveredAsState().value
+            val shape = RoundedCornerShape(12.dp)
+            val open = { onOpen(item) }
+            Row(
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape)
+                    .background(if (hot) pal.signal.copy(alpha = 0.12f) else Color.Transparent)
+                    .glideBorder(hot, shape, pal.signal)
+                    .then(track("more-${item.name.lowercase()}"))
+                    .testTag("drawer-more-${item.name.lowercase()}")
+                    .hoverable(source)
+                    .clickable(interactionSource = source, indication = null, role = androidx.compose.ui.semantics.Role.Button, onClick = open)
+                    .controllerConfirm(onClick = open)
+                    .padding(horizontal = 14.dp),
+            ) {
+                Icon(item.icon, null, tint = colors.onSurfaceVariant, modifier = Modifier.size(22.dp))
+                Text(stringResource(item.title), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground, modifier = Modifier.weight(1f))
+            }
+        }
+    }
+    Spacer(Modifier.height(10.dp))
+    DrawerOutlineButton(stringResource(R.string.drawer_manage_pages), modifier = track("more-edit").testTag("drawer-more-edit"), onClick = onEdit)
+}
+
 @Composable
 private fun ScreenEffectsGroup(
     host: MenuHost, a: DrawerActions, advancedExpanded: Boolean, onAdvancedToggle: () -> Unit,
@@ -1315,18 +1475,102 @@ private fun SteamVrRow(a: DrawerActions) {
     }
 }
 
-internal fun secondScreenModes(none: Boolean, deckPad: Boolean, dashboard: Boolean, desktop: Boolean): List<SecondScreenMode> =
+internal fun secondScreenModes(none: Boolean, deckPad: Boolean, dashboard: Boolean, desktop: Boolean,
+    steam: Boolean = com.droiddeck.launcher.session.SessionState.mode == com.droiddeck.launcher.session.SessionService.MODE_STEAM): List<SecondScreenMode> =
     (if (none) listOf(SecondScreenMode.NONE) else emptyList()) + listOf(SecondScreenMode.KEYBOARD_TRACKPAD, SecondScreenMode.TERMINAL) +
         (if (deckPad) listOf(SecondScreenMode.DECK_CONTROLS) else emptyList()) + listOf(SecondScreenMode.CUSTOM_CONTROLS) +
         (if (dashboard) listOf(SecondScreenMode.DASHBOARD) else emptyList()) +
+        (if (dashboard && steam) listOf(SecondScreenMode.STEAM_QAM, SecondScreenMode.ART) else emptyList()) +
+        (if (dashboard) listOf(SecondScreenMode.GUIDES, SecondScreenMode.MIRROR) else emptyList()) +
         (if (desktop) listOf(SecondScreenMode.DESKTOP) else emptyList())
+
+private val DRAWER_MIN_WIDTH = 300.dp
+private val DRAWER_HANDLE_STRIP = 24.dp
+private val DRAWER_EDGE_GAP = 80.dp
+
+/** A grip on the sheet's left edge: dragging it, or pressing left and right on a controller, resizes the sheet. */
+@Composable
+private fun DrawerResizeHandle(width: Dp, min: Dp, max: Dp, onWidth: (Dp) -> Unit, onCommit: () -> Unit, modifier: Modifier) {
+    val pal = LocalPalette.current
+    val density = LocalDensity.current
+    val source = remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    var dragging by remember { mutableStateOf(false) }
+    var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val current by rememberUpdatedState(width)
+    val lower by rememberUpdatedState(min)
+    val upper by rememberUpdatedState(max)
+    val change by rememberUpdatedState(onWidth)
+    val commit by rememberUpdatedState(onCommit)
+    val hot = focused || dragging
+    val label = stringResource(R.string.drawer_resize)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier.width(24.dp).height(96.dp)
+            .onGloballyPositioned { coords = it }
+            .focusable(true, source)
+            .onPreviewKeyEvent { event ->
+                val key = event.nativeKeyEvent
+                val wider = key.keyCode == KeyEvent.KEYCODE_DPAD_LEFT
+                if (!wider && key.keyCode != KeyEvent.KEYCODE_DPAD_RIGHT) false
+                else {
+                    if (key.action == KeyEvent.ACTION_DOWN) {
+                        change((current + if (wider) 24.dp else (-24).dp).coerceIn(lower, upper))
+                        commit()
+                    }
+                    true
+                }
+            }
+            // The handle moves with the finger as the sheet resizes, so the drag is measured on the screen.
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    var last = (coords?.positionInRoot()?.x ?: 0f) + down.position.x
+                    // Several moves can arrive before the sheet recomposes, so the width is accumulated here.
+                    var live = current
+                    dragging = true
+                    do {
+                        val event = awaitPointerEvent()
+                        val pointer = event.changes.firstOrNull() ?: break
+                        val x = (coords?.positionInRoot()?.x ?: 0f) + pointer.position.x
+                        val delta = with(density) { (x - last).toDp() }
+                        last = x
+                        if (delta != 0.dp) {
+                            live = (live - delta).coerceIn(lower, upper)
+                            change(live)
+                        }
+                        pointer.consume()
+                    } while (event.changes.any { it.pressed })
+                    dragging = false
+                    commit()
+                }
+            }
+            .semantics {
+                contentDescription = label
+                stateDescription = "${width.value.roundToInt()} dp"
+            },
+    ) {
+        Box(
+            Modifier.width(if (hot) 6.dp else 4.dp).height(56.dp).clip(CircleShape)
+                .background(if (hot) pal.signal else pal.onSurfaceVariant.copy(alpha = 0.55f)),
+        )
+    }
+}
 
 @Composable
 private fun SecondScreenGroup(host: MenuHost, a: DrawerActions, track: (String) -> Modifier) {
     val choosesDisplay = a.secondScreenDisplays.size > 1
     val swapsGame = a.gameSwapAvailable || a.gameOnBottom
-    if (!choosesDisplay && !swapsGame) return
+    val hasSecondScreen = a.secondScreenDisplays.isNotEmpty()
+    if (!hasSecondScreen && !choosesDisplay && !swapsGame) return
     SettingsGroup(stringResource(R.string.drawer_second_screen)) {
+        if (hasSecondScreen) ChoiceRow(host, "dual-screen-mode", stringResource(R.string.setup_dual_screen_sessions), null,
+            listOf(
+                com.droiddeck.launcher.input.DualScreen.MODE_AUTO to stringResource(R.string.setup_dual_screen_auto),
+                com.droiddeck.launcher.input.DualScreen.MODE_ON to stringResource(R.string.setup_dual_screen_on),
+                com.droiddeck.launcher.input.DualScreen.MODE_SWAPPED to stringResource(R.string.setup_dual_screen_swapped),
+                com.droiddeck.launcher.input.DualScreen.MODE_OFF to stringResource(R.string.setup_dual_screen_off),
+            ), a.dualScreenMode, chipModifier = track("dual-screen-mode"), onPick = a.onDualScreenMode)
         if (swapsGame) ChoiceRow(host, "game-screen", stringResource(R.string.swap_game_screen), null,
             if (a.gameSwapBuiltIn) listOf(false to stringResource(R.string.swap_game_screen_top), true to stringResource(R.string.swap_game_screen_bottom))
             else listOf(false to stringResource(R.string.main_primary), true to stringResource(R.string.main_secondary)),
@@ -1591,12 +1835,15 @@ private fun ComponentsDrawerPage(host: MenuHost, a: DrawerActions, track: (Strin
                 chipModifier = track("cmp-proton"),
                 onPick = { id -> a.onGameProton(gameProfile.appId, id) },
             )
+            val gameTool = snap.protons.firstOrNull { it.proton.id == gameProfile.protonId }?.proton?.dir?.name
             for (comp in ComponentsManager.COMPONENTS) {
                 val value = gameProfile.components.getValue(comp)
                 val managedDxvk = ComponentsManager.runtimeManaged(comp, a.systemPowerVr)
                 val options: List<Pair<String?, String>> =
                     listOf(null to stringResource(R.string.comp_game_use_general)) +
-                        if (managedDxvk) emptyList() else snap.packages.filter { it.comp == comp }.map { it.file to it.version }
+                        if (managedDxvk) emptyList() else ComponentsManager.forTool(
+                            comp, gameTool, snap.packages.filter { it.comp == comp }, gameProfile.componentFiles[comp],
+                        ) { it.file }.map { it.file to it.version }
                 DrawerStackedChoice(
                     host = host,
                     key = "game-cmp-$comp",
@@ -1679,7 +1926,7 @@ private fun ComponentsDrawerPage(host: MenuHost, a: DrawerActions, track: (Strin
             val managedDxvk = ComponentsManager.runtimeManaged(comp, a.systemPowerVr)
             val originals = view.originals.filter { it.comp == comp }
             val options = originals.map { "orig:${it.protonVersion}" to (if (it.protonVersion == build) originalLabel else stringResource(R.string.comp_original, it.protonVersion)) } +
-                snap.packages.filter { it.comp == comp }.map { it.file to it.version }
+                ComponentsManager.forTool(comp, p.dir.name, snap.packages.filter { it.comp == comp }, st.activeFile) { it.file }.map { it.file to it.version }
             if (options.isEmpty() && !managedDxvk) continue
             val current = st.activeFile ?: "orig:$build"
             val shown = options.firstOrNull { it.first == current }?.second

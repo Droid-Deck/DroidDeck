@@ -5,7 +5,7 @@ import android.graphics.Rect
 import kotlin.math.*
 
 internal class LegacyGamepadLayout(private val context: Context, private val width: Int, private val height: Int, private val safe: Rect = Rect(),
-    private val scale: Float = 1f) {
+    private val scale: Float = 1f, private val sizeOverride: Int? = null) {
     private val resources get() = context.resources
     private val settings = ControllerPrefs.read(context)
     private var fit = 1f
@@ -41,7 +41,7 @@ internal class LegacyGamepadLayout(private val context: Context, private val wid
 
     private fun dp(value: Float) = value * resources.displayMetrics.density
 
-    private fun scaled(value: Float) = dp(value) * settings.size / 100f * scale * fit
+    private fun scaled(value: Float) = dp(value) * (sizeOverride ?: settings.size) / 100f * scale * fit
 
     private fun fitScale(): Float {
         val metrics = resources.displayMetrics
@@ -334,7 +334,6 @@ internal class LegacyGamepadLayout(private val context: Context, private val wid
         const val STICK_REACH = 1.25f
         const val LEGACY_DPAD_RADIUS_DP = 26f
         const val LEGACY_DPAD_OFFSET_DP = 52f
-        val DPAD = setOf(InputControl.UP, InputControl.RIGHT, InputControl.DOWN, InputControl.LEFT)
         const val KEYBOARD_ID = "builtin:keyboard"
         const val KEYBOARD_RADIUS_DP = 18f
         const val KEYBOARD_X_DP = 90f
