@@ -535,13 +535,7 @@ internal fun LibraryPage(s: FrontEndState, a: FrontEndActions, selected: String,
     LaunchedEffect(cycled) {
         if (cycled == 0 || ff == null || inputMode.inputMode != androidx.compose.ui.input.InputMode.Keyboard) return@LaunchedEffect
         val chip = "libchip:$source"
-        val since = MainTabSteps.otherKeys
-        // Held until the next key, as the rail holds after LT and RT: something else entered the grid when the step came from the rail.
-        repeat(30) {
-            androidx.compose.runtime.withFrameNanos { }
-            if (MainTabSteps.otherKeys != since) return@LaunchedEffect
-            if (it == 0 || ff.last != chip) runCatching { ff.items[chip]?.requestFocus() }
-        }
+        holdFocus({ ff.last == chip }) { ff.items[chip] }
     }
     CardDetailHost(
         open, detailScroll,

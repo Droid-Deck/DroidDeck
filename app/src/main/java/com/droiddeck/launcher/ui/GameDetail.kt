@@ -235,7 +235,7 @@ internal fun GameDetail(
             steppedTo = null
             return@LaunchedEffect
         }
-        focusSoon { tabFocus.getValue(t) }
+        holdFocus({ onStrip }) { tabFocus.getValue(t) }
         steppedTo = null
     }
     fun cycle(step: Int) {

@@ -457,6 +457,16 @@ internal suspend fun focusWithinFrames(done: () -> Boolean, target: () -> FocusR
     }
 }
 
+/** Keeps the focus on [target] until the next key, as the rail does after LT and RT, so a page that drops or redirects it on the same step does not win. */
+internal suspend fun holdFocus(held: () -> Boolean, target: () -> FocusRequester?) {
+    val since = MainTabSteps.otherKeys
+    repeat(RAIL_HOLD_FRAMES) { frame ->
+        androidx.compose.runtime.withFrameNanos { }
+        if (MainTabSteps.otherKeys != since) return
+        if (frame == 0 || !held()) runCatching { target()?.requestFocus() }
+    }
+}
+
 internal suspend fun focusSoon(target: () -> FocusRequester) {
     repeat(30) {
         androidx.compose.runtime.withFrameNanos { }
