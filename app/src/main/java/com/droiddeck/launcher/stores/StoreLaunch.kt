@@ -48,7 +48,7 @@ object StoreLaunch {
         if (sidecar.store != Store.ROCKSTAR) lines += "rem Written by DroidDeck for ${sidecar.store.label}: ${sidecar.title}. Steam's shortcut runs this file."
         lines += "cd /d \"%~dp0$dir\""
         for ((k, v) in sidecar.env) if (ENV_NAME.matches(k)) lines += "set \"$k=${v.replace("\"", "")}\""
-        val args = sidecar.args.joinToString(" ") { if (sidecar.store == Store.ROCKSTAR) batchArg(it) else quoteArg(it) }
+        val args = sidecar.args.joinToString(" ") { if (sidecar.store == Store.ROCKSTAR || it.any { c -> c in BATCH_META }) batchArg(it) else quoteArg(it) }
         val run = "\"%~dp0$exe\"" + (if (args.isNotEmpty()) " $args" else "")
         if (sidecar.store == Store.EPIC || sidecar.store == Store.UBISOFT) {
             lines += "set \"$ROOT_VAR=Z:\""
@@ -104,6 +104,8 @@ object StoreLaunch {
         }
         return lines.joinToString("\r\n") + "\r\n"
     }
+
+    private const val BATCH_META = "%^&|<>()\""
 
     private val ENV_NAME = Regex("[A-Za-z_][A-Za-z0-9_]*")
 

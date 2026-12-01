@@ -5,6 +5,7 @@ import com.droiddeck.launcher.stores.Store
 import com.droiddeck.launcher.stores.StoreGameSidecar
 import com.droiddeck.launcher.stores.StoreLaunch
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -450,6 +451,50 @@ class GogGameExeTest {
             assertEquals("other.exe", adopted.exe)
             assertTrue(adopted.args.isEmpty())
             assertEquals("1", adopted.extra[GogBackend.PLAY_TASK_READ])
+        }
+    }
+
+    @Test
+    fun anUnreadableManifestIsRetriedOnceItReadsAgain() {
+        withFolder { root ->
+            root.exe("RIVA.EXE", 65536)
+            root.exe("dosbox/DOSBOX.EXE", 4096)
+            val manifest = File(root, "goggame-1207658797.info")
+            manifest.writeText(dosboxManifest.take(40))
+            val stale = StoreGameSidecar(Store.GOG, "1207658797", "Realms of Arkania 3", "RIVA.EXE")
+            stale.write(root)
+            assertTrue(StoreLaunch.adopt(root, stale) === stale)
+            assertFalse(GogBackend.PLAY_TASK_READ in StoreGameSidecar.read(root)!!.extra)
+            manifest.writeText(dosboxManifest)
+            val adopted = StoreLaunch.adopt(root, StoreGameSidecar.read(root)!!)
+            assertEquals("dosbox/DOSBOX.EXE", adopted.exe)
+            assertEquals("1", adopted.extra[GogBackend.PLAY_TASK_READ])
+        }
+    }
+
+    @Test
+    fun anUpdatedBuildTakesItsNewPlayTask() {
+        withFolder { root ->
+            root.exe("bin/game.exe", 4096)
+            root.exe("old.exe", 65536)
+            File(root, "goggame-1.info").writeText("""{"playTasks":[{"category":"game","isPrimary":true,"path":"bin\\game.exe","arguments":"-a b","type":"FileTask"}]}""")
+            val read = StoreGameSidecar(Store.GOG, "1", "Game", "old.exe", extra = mapOf(GogBackend.PLAY_TASK_READ to "1"))
+            val updated = GogBackend.withPlayTask(root, read, replaceExe = true)
+            assertEquals("bin/game.exe", updated.exe)
+            assertEquals(listOf("-a", "b"), updated.args)
+            File(root, "goggame-1.info").writeText("{")
+            assertFalse(GogBackend.PLAY_TASK_READ in GogBackend.withPlayTask(root, read, replaceExe = true).extra)
+        }
+    }
+
+    @Test
+    fun taskArgumentsWithBatchCharactersStayOneArgument() {
+        withFolder { root ->
+            root.exe("dosbox/DOSBOX.EXE", 4096)
+            val sidecar = StoreGameSidecar(Store.GOG, "1", "Game", "dosbox/DOSBOX.EXE", args = listOf("-conf", "base&extra.conf", "-noconsole"))
+            StoreLaunch.writeLauncher(root, sidecar)
+            val text = File(root, StoreLaunch.LAUNCHER).readText()
+            assertTrue(text.contains("-conf ^\"base^&extra.conf^\" -noconsole"))
         }
     }
 }

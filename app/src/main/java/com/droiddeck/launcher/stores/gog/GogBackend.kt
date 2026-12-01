@@ -24,11 +24,18 @@ import java.util.concurrent.atomic.AtomicBoolean
 object GogBackend : StoreBackend {
     const val PLAY_TASK_READ = "gogPlayTaskRead"
 
+    fun withPlayTask(folder: File, sidecar: StoreGameSidecar, replaceExe: Boolean): StoreGameSidecar {
+        if (!runCatching { GogDownloadManager.manifestsReadable(folder) }.getOrDefault(false)) return sidecar.copy(extra = sidecar.extra - PLAY_TASK_READ)
+        val task = runCatching { GogDownloadManager.declaredGameTask(folder, sidecar.id) }.getOrNull()?.takeIf { replaceExe || it.args.isNotEmpty() }
+        val next = if (task != null) sidecar.copy(exe = task.path, workdir = task.workDir, args = task.args) else sidecar
+        return next.copy(extra = next.extra + (PLAY_TASK_READ to "1"))
+    }
+
     fun adoptPlayTask(folder: File, sidecar: StoreGameSidecar): StoreGameSidecar {
         if (sidecar.store != Store.GOG || !sidecar.isInstalled || PLAY_TASK_READ in sidecar.extra) return sidecar
-        val task = runCatching { GogDownloadManager.pickTask(folder, sidecar.id, null, sidecar.title) }.getOrNull()
-        val next = if (task != null && task.args.isNotEmpty()) sidecar.copy(exe = task.path, workdir = task.workDir, args = task.args) else sidecar
-        return runCatching { StoreLaunch.writeLauncher(folder, next.copy(extra = next.extra + (PLAY_TASK_READ to "1"))).also { it.write(folder) } }.getOrDefault(sidecar)
+        val next = withPlayTask(folder, sidecar, replaceExe = false)
+        if (PLAY_TASK_READ !in next.extra) return sidecar
+        return runCatching { StoreLaunch.writeLauncher(folder, next).also { it.write(folder) } }.getOrDefault(sidecar)
     }
 
     override val store: Store = Store.GOG

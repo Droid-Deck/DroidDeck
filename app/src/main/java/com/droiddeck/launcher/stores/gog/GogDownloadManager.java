@@ -759,7 +759,7 @@ public final class GogDownloadManager {
      * one; any other {@code goggame-*.info} in the folder is only the fallback. Builds without a
      * manifest fall through to the hint and search below.
      */
-    private static GameTask declaredGameTask(File installPath, String gameId) {
+    static GameTask declaredGameTask(File installPath, String gameId) {
         File own = gameId == null || gameId.isEmpty() ? null : new File(installPath, "goggame-" + gameId + ".info");
         if (own != null && !own.isFile()) own = null;
         List<File> others = new ArrayList<>();
@@ -781,6 +781,20 @@ public final class GogDownloadManager {
             if (task != null && (best == null || task.rank > best.rank)) best = task;
         }
         return best;
+    }
+
+    static boolean manifestsReadable(File installPath) {
+        File[] files = installPath.listFiles();
+        if (files == null) return false;
+        for (File f : files) {
+            if (!f.isFile() || !f.getName().startsWith("goggame-") || !f.getName().endsWith(".info")) continue;
+            try {
+                new JSONObject(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
+            } catch (Exception e) {
+                return false;
+            }
+        }
+        return true;
     }
 
     static final class GameTask {
