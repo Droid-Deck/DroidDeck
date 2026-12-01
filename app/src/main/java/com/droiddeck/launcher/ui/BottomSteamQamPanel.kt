@@ -226,6 +226,9 @@ internal fun SteamQamPanel() {
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             var misses = 0
+            // The main menu page backs off on its own, so Quick Access stays available while its neighbour cannot connect.
+            var mainMisses = 0
+            var mainRetryAt = 0L
             fun split() = QamFit.current(context) == QamFit.SPLIT
             // The lease is renewed on its own, so slow discovery or a retry backoff never lets the held menu lapse.
             val renew = launch {
@@ -262,7 +265,15 @@ internal fun SteamQamPanel() {
                         qam.refresh(QamLayout.contentScript(wide, parked = !held.top))
                         val path = mainPath[0]
                         if (split && path != null) {
-                            if (mainMenu.page?.closed != false) mainMenu.connect(relay[0], path)
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            if (mainMenu.page?.closed != false && now >= mainRetryAt) {
+                                if (mainMenu.connect(relay[0], path)) {
+                                    mainMisses = 0
+                                } else {
+                                    mainMisses++
+                                    mainRetryAt = now + minOf(TICK_MS shl minOf(mainMisses - 1, 2), MAX_RETRY_MS)
+                                }
+                            }
                             mainMenu.refresh(MainMenuLayout.CONTENT_SCRIPT)
                         } else if (!split) {
                             mainMenu.stop(MainMenuLayout.CONTENT_SCRIPT)
@@ -273,7 +284,7 @@ internal fun SteamQamPanel() {
                     misses = if (reached) 0 else misses + 1
                     val wait = when {
                         !reached -> minOf(TICK_MS shl minOf(misses - 1, 2), MAX_RETRY_MS)
-                        qam.live.get() && (!split || mainMenu.live.get()) -> TICK_MS
+                        qam.live.get() && (!split || mainMenu.live.get() || mainMenu.page?.closed != false) -> TICK_MS
                         else -> FAST_TICK_MS
                     }
                     val used = QamFit.current(context)
