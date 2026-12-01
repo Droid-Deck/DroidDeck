@@ -2524,7 +2524,9 @@ static void note_copy_scene(const struct draw_list *dl, int scene_w, int scene_h
 static struct surface *surface_for_image(const struct vkp_image *img);
 
 static void note_layer_candidate_rejected(const struct draw_list *dl, int scene_w, int scene_h) {
-    static int said[16];
+    static int seen[32][16];
+    static unsigned seen_count;
+    static int limit_logged;
     const struct vkp_draw *a = dl->n > 0 ? &dl->d[dl->n - 1] : NULL;
     const struct vkp_draw *b = dl->n > 1 ? &dl->d[dl->n - 2] : NULL;
     struct surface *sa = a ? surface_for_image(a->img) : NULL;
@@ -2536,8 +2538,13 @@ static void note_layer_candidate_rejected(const struct draw_list *dl, int scene_
         a ? vkp_image_is_dmabuf(a->img) : 0, a ? a->blend : 0, sa && sa->dmabuf_buf ? 1 : 0,
         b ? b->dw : 0, b ? b->dh : 0, b ? vkp_image_is_dmabuf(b->img) : 0, sb && sb->dmabuf_buf ? 1 : 0
     };
-    if (!memcmp(now, said, sizeof(said))) return;
-    memcpy(said, now, sizeof(said));
+    for (unsigned i = 0; i < seen_count; i++)
+        if (!memcmp(now, seen[i], sizeof(now))) return;
+    if (seen_count >= 32) {
+        if (!limit_logged++) droiddeck_log("layer", "zero-copy: further fullscreen-candidate rejection details suppressed after 32 signatures");
+        return;
+    }
+    memcpy(seen[seen_count++], now, sizeof(now));
     droiddeck_log("layer", "zero-copy: no eligible fullscreen DMA-BUF layer candidate: scene %dx%d, %d draws; "
                   "top draw %dx%d at %d,%d image %dx%d %s%s surface=%s dmabuf=%s; "
                   "draw below %s %dx%d",
