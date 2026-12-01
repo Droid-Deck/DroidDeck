@@ -1038,6 +1038,28 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             onHandled()
             return
         }
+        // A Linux recomp starts as the Linux app it is, whether or not Steam would launch it.
+        if (game.source == com.droiddeck.launcher.runtime.RecompShortcuts.SOURCE) {
+            launchCoordinator.releaseHandling(request)
+            onHandled()
+            val key = game.storeId
+            Thread({
+                val app = com.droiddeck.launcher.store.UserAppsState.items.firstOrNull { it.key == key }
+                    ?: runCatching { com.droiddeck.launcher.runtime.UserApps.list(this).firstOrNull { it.key == key } }.getOrNull()
+                ui.post {
+                    if (app == null) android.widget.Toast.makeText(this, R.string.recomps_launch_missing, android.widget.Toast.LENGTH_SHORT).show()
+                    else {
+                        Library.recordPlayed(this, game)
+                        startActivity(Intent(this, SessionActivity::class.java)
+                            .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_RUN)
+                            .putExtra(SessionService.EXTRA_PROGRAM, app.program)
+                            .putExtra(SessionService.EXTRA_PROGRAM_ARGS, app.args.toTypedArray()))
+                        onSettled()
+                    }
+                }
+            }, "recomp-launch").start()
+            return
+        }
         val files = game.gameFiles
         if (game.source != com.droiddeck.launcher.stores.Store.XBOX.id || files == null) {
             if (startGame(game, returnHome, onHandled, request)) onSettled()

@@ -248,11 +248,14 @@ object Library {
                     AddedGames.guestPath(context, g.folder).let { it == null || it !in claimed })
         }
         val played = shortcutsLastPlayed(SessionPrefs.steamRoot(context, arch))
-        return (steam + own.map { g -> addedGame(context, g, roots, played[g.appId] ?: 0L) }).distinctBy { it.gameId }
+        val recomps = com.droiddeck.launcher.runtime.RecompShortcuts.library(context) { appId, gameId ->
+            maxOf(played[appId] ?: 0L, recordedPlay(context, gameId))
+        }
+        return (steam + own.map { g -> addedGame(context, g, roots, played[g.appId] ?: 0L) } + recomps).distinctBy { it.gameId }
     }
 
     fun recordPlayed(context: Context, game: SteamGame) {
-        if (game.library == ADDED) recordPlayed(context, game.gameIdString)
+        if (game.library == ADDED || game.library == com.droiddeck.launcher.runtime.RecompShortcuts.SOURCE) recordPlayed(context, game.gameIdString)
     }
 
     fun recordPlayed(context: Context, gameId: String) {

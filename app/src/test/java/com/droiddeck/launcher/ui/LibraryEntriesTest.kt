@@ -107,9 +107,9 @@ class LibraryEntriesTest {
     }
 
     @Test fun placesRoundTripThroughTheirOrder() {
-        val order = listOf("epic", "steam", "favorites", LIBRARY_HIDDEN, "gog", "xbox", "added")
+        val order = listOf("epic", "steam", "favorites", LIBRARY_HIDDEN, "gog", "xbox", "added", "recomp")
         assertEquals(order, placeLibraryTabs(listOf("epic", "gog", "xbox"), libraryPlacesOf(order)))
-        assertEquals(listOf("favorites", "steam", "epic", "gog", "added", LIBRARY_HIDDEN), placeLibraryTabs(listOf("epic", "gog"), emptyList()))
+        assertEquals(listOf("favorites", "steam", "epic", "gog", "added", "recomp", LIBRARY_HIDDEN), placeLibraryTabs(listOf("epic", "gog"), emptyList()))
     }
 
     @Test fun librarySourcesIgnoreUnknownAndDuplicateOrderEntriesAndAppendNewStores() {

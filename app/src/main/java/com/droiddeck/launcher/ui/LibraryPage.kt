@@ -935,6 +935,7 @@ private fun LibraryFilters(sources: List<String>, source: String, onSource: (Str
                         val label = when (id) {
                             LIBRARY_ALL -> stringResource(R.string.stores_tab_all)
                             Library.ADDED -> stringResource(R.string.library_custom_games)
+                            com.droiddeck.launcher.runtime.RecompShortcuts.SOURCE -> stringResource(R.string.rail_recomps)
                             LIBRARY_FAVORITES -> stringResource(R.string.soundtracks_favorites)
                             LIBRARY_HIDDEN -> stringResource(R.string.apps_filter_hidden)
                             else -> store?.shortLabel ?: sourceLabel(id)
@@ -967,6 +968,7 @@ private fun LibraryFilters(sources: List<String>, source: String, onSource: (Str
 private fun sourceTitle(src: String): String = when (src) {
     LIBRARY_ALL -> stringResource(R.string.library_all_games)
     Library.ADDED -> stringResource(R.string.library_custom_games)
+    com.droiddeck.launcher.runtime.RecompShortcuts.SOURCE -> stringResource(R.string.rail_recomps)
     LIBRARY_FAVORITES -> stringResource(R.string.soundtracks_favorites)
     LIBRARY_HIDDEN -> stringResource(R.string.apps_filter_hidden)
     else -> Store.byId(src)?.label ?: sourceLabel(src)

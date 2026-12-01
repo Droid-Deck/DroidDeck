@@ -78,6 +78,10 @@ object RecompCatalog {
 
         fun preferred(): Build? = PREFERENCE.firstNotNullOfOrNull { build(it) }
 
+        // The preferred build, passing over an Android one whose package cannot install on this device.
+        fun preferred(incompatible: Set<String>): Build? =
+            PREFERENCE.firstNotNullOfOrNull { p -> build(p)?.takeIf { it.pkg == null || it.pkg !in incompatible } }
+
         val android get() = build(Platform.ANDROID)
 
         val pc get() = origin in PC_ORIGINS

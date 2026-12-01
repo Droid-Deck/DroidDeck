@@ -25,6 +25,11 @@ object RecompsState {
         private set
     var loading by mutableStateOf(false)
         private set
+    var incompatible by mutableStateOf<Set<String>>(emptySet())
+        private set
+    // The last install failure of each recomp, kept on its page until the next attempt.
+    var errors by mutableStateOf<Map<String, String>>(emptyMap())
+        private set
     private var seq = 0
     private var checked = false
     private var lastSteam: List<Pair<Int, String>> = emptyList()
@@ -44,6 +49,9 @@ object RecompsState {
         val app = context.applicationContext
         lastSteam = steamOwned.toList()
         RecompAndroid.onChanged = { main.post { refresh(app, lastSteam) } }
+        RecompAndroid.onFailed = { pkg, message ->
+            main.post { entries.filter { it.android?.pkg == pkg }.forEach { errors = errors + (it.id to message) } }
+        }
         val n = ++seq
         loading = entries.isEmpty()
         Thread({
@@ -60,9 +68,10 @@ object RecompsState {
             val inputs = runCatching { RecompData.inputs(app, steamOwned, list) }.getOrNull()
             val states = list.associate { e -> e.id to (inputs?.let { RecompData.resolve(e, it) } ?: RecompData.State.BringYourOwn(e.data)) }
             inputs?.done?.invoke()
+            val apks = runCatching { RecompAndroid.incompatible(app) }.getOrDefault(emptySet())
             main.post {
                 if (n != seq) return@post
-                entries = list; installed = have; data = states; loading = false
+                entries = list; installed = have; data = states; incompatible = apks; loading = false
             }
             if (!checked && have.isNotEmpty()) {
                 checked = true
@@ -83,13 +92,34 @@ object RecompsState {
         context: Context, entry: RecompCatalog.Entry, steamOwned: Collection<Pair<Int, String>>, release: RecompInstaller.Release? = null,
         chosen: RecompCatalog.Build? = null,
     ) {
-        val build = chosen ?: installed[entry.id]?.platform?.let { RecompCatalog.Platform.of(it) }?.let { buildFor(entry, it) } ?: entry.preferred() ?: return
+        val build = chosen ?: installed[entry.id]?.platform?.let { RecompCatalog.Platform.of(it) }?.let { buildFor(entry, it) }
+            ?: entry.preferred(incompatible) ?: return
+        errors = errors - entry.id
         val done = if (build.platform == RecompCatalog.Platform.ANDROID) R.string.recomps_android_started else R.string.recomps_installed
         if (chosen != null) choose(context, entry.id, chosen.platform)
         UserAppsState.run(context, entry.name, done, after = {
             updates = updates - entry.id
+            UserAppsState.lastError?.takeIf { it.startsWith(entry.name + ":") }?.let { errors = errors + (entry.id to it.removePrefix(entry.name + ":").trim()) }
             refresh(context, steamOwned)
+            com.droiddeck.launcher.frontend.AddedGamesPublisher.later(context) { com.droiddeck.launcher.runtime.RecompShortcuts.addLive(context.applicationContext, entry.id) }
         }) { app, progress -> RecompInstaller.install(app, entry, build, release, progress, allowTwin = chosen == null) }
+    }
+
+    // Removes an installed recomp and, once it is gone, its non-Steam shortcut.
+    fun remove(context: Context, entry: RecompCatalog.Entry, steamOwned: Collection<Pair<Int, String>>, inst: RecompInstaller.Installed) {
+        val app = context.applicationContext
+        if (inst.appKey.startsWith("android:")) {
+            RecompAndroid.uninstall(app, inst.appKey.removePrefix("android:"))
+            return
+        }
+        val shortcut = runCatching { com.droiddeck.launcher.runtime.RecompShortcuts.all(app).firstOrNull { it.appKey == inst.appKey }?.appId }.getOrNull()
+        UserAppsState.run(app, entry.name, R.string.recomps_removed, after = {
+            refresh(app, steamOwned)
+            com.droiddeck.launcher.frontend.AddedGamesPublisher.later(app) { shortcut?.let { com.droiddeck.launcher.runtime.RecompShortcuts.removeLive(app, it) } }
+        }) { c, p ->
+            if (inst.appKey.startsWith("added:")) { RecompInstaller.remove(c, inst); null }
+            else com.droiddeck.launcher.runtime.UserApps.list(c).firstOrNull { it.key == inst.appKey }?.let { com.droiddeck.launcher.runtime.UserApps.remove(c, it, p) }
+        }
     }
 
     private fun choicesFile(context: Context) = java.io.File(java.io.File(context.filesDir, "recomps").apply { mkdirs() }, "choices.json")

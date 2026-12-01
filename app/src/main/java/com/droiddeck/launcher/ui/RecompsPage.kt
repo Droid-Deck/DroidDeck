@@ -97,13 +97,16 @@ internal object RecompsView {
 
 internal class RecompRow(
     val entry: RecompCatalog.Entry, val data: RecompData.State, val installed: RecompInstaller.Installed?,
-    val update: RecompInstaller.Release?,
+    val update: RecompInstaller.Release?, val incompatible: Set<String> = emptySet(),
 ) {
-    val platform get() = installed?.platform?.let { RecompCatalog.Platform.of(it) } ?: entry.preferred()?.platform
+    val platform get() = installed?.platform?.let { RecompCatalog.Platform.of(it) } ?: entry.preferred(incompatible)?.platform
+
+    fun runs(build: RecompCatalog.Build) = build.pkg == null || build.pkg !in incompatible
 }
 
 internal fun recompRows(): List<RecompRow> = RecompsState.entries.map { e ->
-    RecompRow(e, RecompsState.data[e.id] ?: RecompData.State.BringYourOwn(e.data), RecompsState.installed[e.id], RecompsState.updates[e.id])
+    RecompRow(e, RecompsState.data[e.id] ?: RecompData.State.BringYourOwn(e.data), RecompsState.installed[e.id], RecompsState.updates[e.id],
+        RecompsState.incompatible)
 }
 
 private val NATIVE = setOf(RecompCatalog.Platform.LINUX_ARM64, RecompCatalog.Platform.ANDROID)
@@ -166,7 +169,7 @@ internal fun RecompsPage(s: FrontEndState, a: FrontEndActions, onSelect: (String
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    val rows = remember(RecompsState.entries, RecompsState.data, RecompsState.installed, RecompsState.updates) { recompRows() }
+    val rows = remember(RecompsState.entries, RecompsState.data, RecompsState.installed, RecompsState.updates, RecompsState.incompatible) { recompRows() }
     val opened = RecompsView.open?.let { id -> rows.firstOrNull { it.entry.id == id } }
     if (opened != null) {
         BackHandler { RecompsView.open = null }
@@ -459,6 +462,7 @@ private fun RecompDetail(
             else Row(horizontalArrangement = Arrangement.spacedBy(22.dp), modifier = Modifier.padding(top = 8.dp)) {
                 cover(); Box(Modifier.weight(1f)) { heading() }
             }
+            RecompsState.errors[e.id]?.let { Box(Modifier.padding(top = 12.dp).testTag("recomp-error")) { Note(it) } }
             if (UserAppsState.working == e.name && UserAppsState.stage != null) {
                 Text(UserAppsState.stage.orEmpty(), fontSize = 12.sp, color = pal.signal, modifier = Modifier.padding(top = 10.dp))
             }
@@ -478,6 +482,7 @@ private fun RecompDetail(
                 e.builds.sortedBy { RecompCatalog.PREFERENCE.indexOf(it.platform).let { i -> if (i < 0) 99 else i } }.forEach { b ->
                     val status = when {
                         installedAs == b.platform -> stringResource(R.string.recomps_build_installed)
+                        !row.runs(b) -> stringResource(R.string.recomps_not_for_device)
                         installedAs == RecompCatalog.Platform.LINUX_ARM64 && b.platform == RecompCatalog.Platform.LINUX_X64 &&
                             e.build(RecompCatalog.Platform.LINUX_ARM64) == null -> stringResource(R.string.recomps_build_installed_arm)
                         else -> b.tag
@@ -550,17 +555,7 @@ private fun RecompActions(
         }
         SecondaryButton(stringResource(R.string.recomps_project)) { open(e.homepage) }
         if (inst != null) SecondaryButton(stringResource(R.string.recomps_remove), enabled = busy == null) {
-            when {
-                inst.appKey.startsWith("android:") -> RecompAndroid.uninstall(ctx, inst.appKey.removePrefix("android:"))
-                inst.appKey.startsWith("added:") -> UserAppsState.run(ctx, e.name, R.string.recomps_removed, after = { RecompsState.refresh(ctx, steamOwned) }) { app, _ ->
-                    RecompInstaller.remove(app, inst); null
-                }
-                else -> UserAppsState.items.firstOrNull { it.key == inst.appKey }?.let { app ->
-                    UserAppsState.run(ctx, e.name, R.string.recomps_removed, after = { RecompsState.refresh(ctx, steamOwned) }) { c, p ->
-                        com.droiddeck.launcher.runtime.UserApps.remove(c, app, p)
-                    }
-                }
-            }
+            RecompsState.remove(ctx, e, steamOwned, inst)
         }
     }
 }

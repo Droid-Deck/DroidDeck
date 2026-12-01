@@ -35,7 +35,7 @@ object RecompInstaller {
             out[id] = Installed(id, "$prefix:${dir.name}", read(dir, META_TAG), read(dir, META_PUBLISHED), read(dir, META_PLATFORM), dir, read(dir, META_REPO))
         }
         scan(UserApps.root(context), "script")
-        AppImageManager.dir(context, "").parentFile?.let { scan(it, "appimage") }
+        AppImageManager.dir(context, "x").parentFile?.let { scan(it, "appimage") }
         windowsRoots(context).forEach { scan(it, "added") }
         return out
     }
@@ -185,6 +185,9 @@ object RecompInstaller {
             if (problem == null && previous != null) {
                 if (previous.platform != platform.key) uninstall(context, previous)
                 else if (previous.dir != windowsTarget(context, entry)) FileUtils.delete(previous.dir)
+            }
+            if (problem == null && platform != RecompCatalog.Platform.WINDOWS_X64) {
+                installed(context)[entry.id]?.let { runCatching { RecompShortcuts.prepare(entry, it) } }
             }
             return problem
         } catch (e: Exception) {

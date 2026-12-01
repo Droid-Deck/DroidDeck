@@ -49,6 +49,7 @@ internal fun sourceColours(source: String): SourceColours = when (source) {
 internal fun sourceLabel(source: String): String = when (source) {
     Library.SOURCE_STEAM, Store.STEAM.id -> stringResource(R.string.source_steam)
     Library.SOURCE_COLLECTION -> stringResource(R.string.soundtracks_collections)
+    com.droiddeck.launcher.runtime.RecompShortcuts.SOURCE -> stringResource(R.string.rail_recomps)
     Store.GOG.id -> Store.GOG.label
     Store.EPIC.id -> Store.EPIC.label
     Store.AMAZON.id -> Store.AMAZON.label
