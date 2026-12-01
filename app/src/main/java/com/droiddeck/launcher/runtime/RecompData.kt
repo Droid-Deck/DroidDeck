@@ -25,13 +25,33 @@ object RecompData {
 
     class Inputs(val installs: List<Install>, val owned: List<Owner>)
 
-    private val EDITION = Regex(
-        "\\b(game of the year|goty|definitive|enhanced|complete|classic|gold|anniversary|special|deluxe|ultimate|remastered)( edition)?\\b|\\bedition\\b",
-    )
+    // Decomp Buddy's rules (src/stores.js): "Fallout 2: A Post Nuclear Role Playing Game" is Fallout 2, "Fallout 2" is
+    // not Fallout, a possessive in front ("Sid Meier's Civilization II") is dropped, and only store editions such as
+    // GOTY or Gold may follow the title.
+    private val EDITION = Regex("^ (?:goty|game of the year|gold|complete|deluxe|definitive|anniversary|steam)(?: edition)?$")
 
-    internal fun titleKey(title: String): String =
-        title.lowercase().replace(Regex("[™®©]"), "").replace(Regex("[:\\-–—_'’.,!?&()\\[\\]]"), " ")
-            .replace(EDITION, " ").replace(Regex("^the "), "").filter { it.isLetterOrDigit() }
+    internal fun norm(title: String): String = title.lowercase().replace(Regex("[™®©]"), "").replace("&", " and ")
+        .replace(Regex("\\([^)]*\\)"), " ").replace(Regex("^[\\w.]+(?: [\\w.]+)?'s "), "")
+        .replace(Regex("[^a-z0-9:–-]+"), " ").replace(Regex("\\s+"), " ").trim()
+
+    internal fun sameGame(wanted: String, store: String): Boolean {
+        val t = norm(wanted).takeIf { it.isNotEmpty() } ?: return false
+        val n = norm(store)
+        return n == t || listOf(":", " -", " –", " :").any { n.startsWith(t + it) } || (n.startsWith("$t ") && EDITION.matches(n.substring(t.length)))
+    }
+
+    // The folder holding [name] (any case, up to 4 folders down), which is where the port expects to be pointed.
+    internal fun folderWith(dir: File, name: String): File? {
+        val want = name.lowercase()
+        val stack = ArrayDeque(listOf(dir to 0))
+        while (stack.isNotEmpty()) {
+            val (d, depth) = stack.removeLast()
+            val entries = d.listFiles() ?: continue
+            if (entries.any { it.name.lowercase() == want }) return d
+            if (depth < 4) entries.filter { it.isDirectory }.forEach { stack.addLast(it to depth + 1) }
+        }
+        return null
+    }
 
     fun inputs(context: Context, steamOwned: Collection<Pair<Int, String>>): Inputs {
         val root = LinuxRuntime.rootDir(context)
@@ -59,11 +79,13 @@ object RecompData {
 
     fun resolve(entry: RecompCatalog.Entry, inputs: Inputs): State {
         if (entry.pc) {
-            val key = titleKey(entry.game).takeIf { it.length >= 3 }
-            if (key != null) {
-                inputs.installs.firstOrNull { titleKey(it.title) == key }?.let { return State.Found(it.store, it.host, it.guest) }
-                inputs.owned.firstOrNull { titleKey(it.title) == key }?.let { return State.Owned(it.store, it.item) }
+            val file = entry.data.file
+            for (install in inputs.installs.filter { sameGame(entry.game, it.title) }) {
+                val dir = if (file == null) install.host else folderWith(install.host, file) ?: continue
+                val rel = dir.relativeTo(install.host).invariantSeparatorsPath.trim('/')
+                return State.Found(install.store, dir, if (rel.isEmpty()) install.guest else "${install.guest.trimEnd('/')}/$rel")
             }
+            inputs.owned.firstOrNull { sameGame(entry.game, it.title) }?.let { return State.Owned(it.store, it.item) }
         }
         return if (entry.data.kind == RecompCatalog.DataKind.NONE) State.NotNeeded else State.BringYourOwn(entry.data)
     }

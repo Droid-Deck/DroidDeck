@@ -114,11 +114,96 @@ class RecompsTest {
         val found = RecompData.resolve(entry("ironwail"), RecompData.Inputs(listOf(steam), emptyList()))
         assertEquals("/root/.local/share/Steam/steamapps/common/Quake", (found as RecompData.State.Found).guest)
         val item = CatalogItem(Store.GOG, "1", "Quake", null)
-        assertTrue(RecompData.resolve(entry("ironwail"), RecompData.Inputs(emptyList(), listOf(RecompData.Owner(Store.GOG, "Quake™ Classic", item)))) is RecompData.State.Owned)
+        assertTrue(RecompData.resolve(entry("ironwail"), RecompData.Inputs(emptyList(), listOf(RecompData.Owner(Store.GOG, "Quake™ GOTY Edition", item)))) is RecompData.State.Owned)
         assertTrue(RecompData.resolve(entry("ironwail"), RecompData.Inputs(emptyList(), listOf(RecompData.Owner(Store.GOG, "Quake II", item)))) is RecompData.State.BringYourOwn)
         val majora = RecompData.Install(Store.STEAM, "The Legend of Zelda: Majora's Mask", temporary.root, "/x")
         assertTrue(RecompData.resolve(entry("zelda64recomp"), RecompData.Inputs(listOf(majora), emptyList())) is RecompData.State.BringYourOwn)
-        assertEquals(RecompData.titleKey("The Elder Scrolls III: Morrowind® Game of the Year Edition"), RecompData.titleKey("Elder Scrolls III - Morrowind"))
+    }
+
+    @Test fun titlesFollowDecompBuddysRules() {
+        assertTrue(RecompData.sameGame("Fallout 2", "Fallout 2: A Post Nuclear Role Playing Game"))
+        assertTrue(RecompData.sameGame("The Elder Scrolls III: Morrowind", "The Elder Scrolls III: Morrowind® Game of the Year Edition"))
+        assertTrue(RecompData.sameGame("Civilization II", "Sid Meier's Civilization II"))
+        assertTrue(RecompData.sameGame("Diablo", "Diablo + Hellfire".replace(" + Hellfire", " Gold")))
+        assertTrue(!RecompData.sameGame("Fallout", "Fallout 2"))
+        assertTrue(!RecompData.sameGame("Quake", "Quake II"))
+        assertTrue(!RecompData.sameGame("", "Quake"))
+    }
+
+    private val decompBuddyFeed = JSONObject("""{"schema":1,"games":[
+        {"id":"github:diasurgical/devilutionx","slug":"diablo-pc","title":"Diablo","console":"PC (Windows)","repo":"diasurgical/DevilutionX",
+         "host":"github","repoUrl":"https://github.com/diasurgical/DevilutionX","iconUrl":"https://i/d.png","downloads":50,"updatedAt":"2026-11-01T00:00:00Z",
+         "platforms":["Windows","Linux","Linux (ARM)","Android"]},
+        {"id":"github:zelda64recomp/zelda64recomp","slug":"majoras-mask-n64","title":"Majora's Mask","console":"Nintendo 64","repo":"Zelda64Recomp/Zelda64Recomp","host":"github"},
+        {"id":"github:o/noplan","slug":"no-plan","title":"No Plan","console":"Xbox","repo":"o/noplan","host":"github"},
+        {"id":"gitlab:o/lab","slug":"lab","title":"Lab","console":"PC (Windows)","repo":"o/lab","host":"gitlab"}
+    ]}""")
+
+    private val decompBuddyPlans = """{"updatedAt":"x","plans":{
+        "github:diasurgical/devilutionx":{"tag":"1.5.5","generatedAt":"g","targets":{
+          "linux":{"redirect_repo":null,"games":[{"game_title":"Diablo","console":"PC","build":{"method":"release","release_asset":"devilutionx-linux-x86_64.tar.xz",
+             "release_tag":"1.5.5","executable":"devilutionx","scanned":{"sha256":"${"1".repeat(64)}","size":1}},
+             "game_files":[{"label":"DIABDAT.MPQ from Diablo","expected_filename":"DIABDAT.MPQ","how_provided":"folder","kind":"game","accepted_formats":[".mpq"]}],
+             "first_run":["a"],"notes":[],"mods":{"supported":false}}]},
+          "windows":{"games":[{"game_title":"Diablo","build":{"method":"release","release_asset":"devilutionx-windows-x86_64.zip","release_tag":"1.5.5",
+             "executable":"bin\\devilutionx.exe","scanned":{"sha256":"${"2".repeat(64)}"}},"game_files":[]}]},
+          "android":{"games":[{"build":{"method":"release","release_asset":"devilutionx-android.apk","release_tag":"1.5.5","package_id":"org.diasurgical.devilutionx",
+             "scanned":{"sha256":"${"3".repeat(64)}"}},"game_files":[]}]},
+          "macos-arm64":{"games":[{"build":{"method":"release","release_asset":"d.dmg"}}]}}},
+        "github:zelda64recomp/zelda64recomp":{"tag":"v1.2.2","targets":{"windows":{"games":[{"build":{"method":"source","release_asset":"x.zip"}}]}}}
+    }}"""
+
+    @Test fun decompBuddyPlansStreamIntoBuildsWithTheirProgramChecksumAndNeededFile() {
+        val plans = DecompBuddyPlans.read(java.io.StringReader(decompBuddyPlans))
+        assertEquals(setOf("linux", "windows", "android"), plans.getValue("github:diasurgical/devilutionx").targets.keys)
+        val list = RecompCatalog.fromDecompBuddy(decompBuddyFeed, plans)
+        assertEquals(listOf("diablo-pc"), list.map { it.id })
+        val d = list.single()
+        assertEquals("PC", d.origin)
+        assertTrue(d.pc)
+        val linux = d.build(RecompCatalog.Platform.LINUX_X64)!!
+        assertEquals("devilutionx", linux.entry)
+        assertEquals("devilutionx-linux-x86_64.tar.xz", linux.file)
+        assertTrue(linux.mirrored)
+        assertEquals("devilutionx.exe", d.build(RecompCatalog.Platform.WINDOWS_X64)!!.entry)
+        assertEquals("org.diasurgical.devilutionx", d.android!!.pkg)
+        assertNull(d.android!!.signer)
+        assertEquals("DIABDAT.MPQ", d.data.file)
+        assertEquals("https://github.com/diasurgical/DevilutionX/releases/download/1.5.5/devilutionx-linux-x86_64.tar.xz", RecompInstaller.pinned(d, linux)!!.url)
+        assertEquals("https://files.decompbuddy.com/${"1".repeat(64)}/devilutionx-linux-x86_64.tar.xz", RecompCatalog.mirrorUrl("1".repeat(64), linux.file!!))
+    }
+
+    @Test fun decompBuddyComesFirstAndRecompaAddsItsSignerToTheSameApk() {
+        val plans = DecompBuddyPlans.read(java.io.StringReader(decompBuddyPlans))
+        val recompa = JSONObject("""{"ports":[{"id":"devilutionx","upstream":"https://github.com/diasurgical/devilutionX","forks":[{"repo":"diasurgical/devilutionX",
+            "package":"org.diasurgical.devilutionx","signer_sha256":"${"9".repeat(64)}","downloads":1,
+            "release":{"tag":"1.5.5","asset":{"name":"devilutionx-android.apk","url":"https://h/d.apk","sha256":"${"3".repeat(64)}"}}}]}]}""")
+        val all = RecompCatalog.merge(RecompCatalog.fromDecompBuddy(decompBuddyFeed, plans), RecompCatalog.fromRecompLauncher(launcherFeed), RecompCatalog.fromRecompa(recompa))
+        val d = all.first { it.id == "diablo-pc" }
+        assertEquals(listOf(RecompCatalog.DECOMP_BUDDY.id, RecompCatalog.RECOMPA.id), d.sources)
+        assertEquals("9".repeat(64), d.android!!.signer)
+        assertEquals("Diablo", d.name)
+        assertEquals(listOf("diablo-pc", "zelda64recomp", "ironwail", "otherm"), all.map { it.id })
+    }
+
+    @Test fun theNeededFileFindsTheFolderInsideAStoreInstall() {
+        val plans = DecompBuddyPlans.read(java.io.StringReader(decompBuddyPlans))
+        val d = RecompCatalog.fromDecompBuddy(decompBuddyFeed, plans).single()
+        val gog = temporary.newFolder("Diablo GOG")
+        File(gog, "hellfire").mkdirs()
+        File(gog, "hellfire/diabdat.mpq").writeText("x")
+        val install = RecompData.Install(Store.GOG, "Diablo + Hellfire".substringBefore(" +"), gog, "/root/Games/Stores/GOG/Diablo")
+        val found = RecompData.resolve(d, RecompData.Inputs(listOf(install), emptyList()))
+        assertEquals("/root/Games/Stores/GOG/Diablo/hellfire", (found as RecompData.State.Found).guest)
+        File(gog, "hellfire/diabdat.mpq").delete()
+        assertTrue(RecompData.resolve(d, RecompData.Inputs(listOf(install), emptyList())) is RecompData.State.BringYourOwn)
+    }
+
+    @Test fun theArm64TwinOfAnX64FileKeepsItsName() {
+        assertEquals(listOf("Game-aarch64.tar.gz", "Game-arm64.tar.gz", "Game-ARM64.tar.gz"), RecompInstaller.armNames("Game-x86_64.tar.gz"))
+        assertEquals(listOf("Zelda64Recompiled-v1.2.2-Linux-aarch64.zip", "Zelda64Recompiled-v1.2.2-Linux-arm64.zip", "Zelda64Recompiled-v1.2.2-Linux-ARM64.zip"),
+            RecompInstaller.armNames("Zelda64Recompiled-v1.2.2-Linux-X64.zip"))
+        assertEquals(emptyList<String>(), RecompInstaller.armNames("Game-Linux.zip"))
     }
 
     @Test fun theWrapperStartsTheProgramFromItsOwnFolder() {

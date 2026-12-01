@@ -18,20 +18,21 @@ object RecompInstaller {
     const val META_TAG = "recomp-tag"
     const val META_PUBLISHED = "recomp-published"
     const val META_PLATFORM = "recomp-platform"
+    const val META_REPO = "recomp-repo"
     const val WRAPPER = "droiddeck-recomp"
     private const val WINDOWS_DIR = "Recomps"
-    private const val NESTED_LIMIT = 2
-    private val ARCHIVE = Regex("\\.(zip|7z|tar|tgz|tar\\.(gz|xz|bz2|zst))$", RegexOption.IGNORE_CASE)
+    private const val NESTED_LIMIT = 3
+    private val ARCHIVE = Regex("\\.(zip|7z|tar|tgz|deb|tar\\.(gz|xz|bz2|zst))$", RegexOption.IGNORE_CASE)
 
     class Release(val tag: String, val published: String, val asset: String, val url: String, val sha256: String?)
 
-    class Installed(val id: String, val appKey: String, val tag: String?, val published: String?, val platform: String?, val dir: File)
+    class Installed(val id: String, val appKey: String, val tag: String?, val published: String?, val platform: String?, val dir: File, val repo: String? = null)
 
     fun installed(context: Context): Map<String, Installed> {
         val out = HashMap<String, Installed>()
         fun scan(root: File, prefix: String) = root.listFiles()?.forEach { dir ->
             val id = FileUtils.readString(File(dir, META_ID))?.trim()?.takeIf { it.isNotEmpty() } ?: return@forEach
-            out[id] = Installed(id, "$prefix:${dir.name}", read(dir, META_TAG), read(dir, META_PUBLISHED), read(dir, META_PLATFORM), dir)
+            out[id] = Installed(id, "$prefix:${dir.name}", read(dir, META_TAG), read(dir, META_PUBLISHED), read(dir, META_PLATFORM), dir, read(dir, META_REPO))
         }
         scan(UserApps.root(context), "script")
         AppImageManager.dir(context, "").parentFile?.let { scan(it, "appimage") }
@@ -59,6 +60,28 @@ object RecompInstaller {
         val file = build.file ?: return null
         val url = build.url ?: "https://github.com/${entry.repo}/releases/download/${android.net.Uri.encode(tag)}/${android.net.Uri.encode(file)}"
         return Release(tag, build.published, file, url, build.sha256)
+    }
+
+    // The arm64 file released beside an x86-64 Linux one under the same name with the other CPU (Decomp Buddy's
+    // armSibling rule), found with a plain request to the release download, which is not rate-limited.
+    internal fun armNames(name: String): List<String> =
+        listOf(Regex("x86[-_]64", RegexOption.IGNORE_CASE), Regex("amd64", RegexOption.IGNORE_CASE), Regex("\\bx64\\b", RegexOption.IGNORE_CASE))
+            .filter { it.containsMatchIn(name) }.flatMap { re -> listOf("aarch64", "arm64", "ARM64").map { name.replace(re, it) } }.distinct()
+
+    private fun armTwin(entry: RecompCatalog.Entry, release: Release): Release? {
+        if (!release.url.startsWith("https://github.com/")) return null
+        val base = release.url.substringBeforeLast('/')
+        for (name in armNames(release.asset)) {
+            val url = "$base/${android.net.Uri.encode(name)}"
+            val found = runCatching {
+                val c = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                    requestMethod = "HEAD"; connectTimeout = 10_000; readTimeout = 10_000; instanceFollowRedirects = true
+                }
+                try { c.responseCode == 200 } finally { c.disconnect() }
+            }.getOrDefault(false)
+            if (found) return Release(release.tag, release.published, name, url, null)
+        }
+        return null
     }
 
     fun latest(entry: RecompCatalog.Entry, build: RecompCatalog.Build): Release? {
@@ -98,17 +121,30 @@ object RecompInstaller {
                 ?: return context.getString(R.string.user_apps_github_unreachable, entry.repo)
             pickRelease(body, build.asset, false) ?: return context.getString(R.string.recomps_no_build, entry.repo)
         }
+        val twin = if (build.platform == RecompCatalog.Platform.LINUX_X64) armTwin(entry, release) else null
+        val platform = if (twin != null) RecompCatalog.Platform.LINUX_ARM64 else build.platform
+        return fetchAndInstall(context, entry, build, platform, twin ?: release, onProgress)
+    }
+
+    private fun fetchAndInstall(
+        context: Context, entry: RecompCatalog.Entry, build: RecompCatalog.Build, platform: RecompCatalog.Platform, release: Release,
+        onProgress: (String, Int) -> Unit,
+    ): String? {
+        val android = platform == RecompCatalog.Platform.ANDROID
         val work = File(context.cacheDir, "recomps").apply { mkdirs() }
         val download = File(work, release.asset)
         val stage = File(work, "stage-${entry.id}")
         try {
             val label = context.getString(R.string.user_apps_downloading, release.asset)
-            val ok = Downloader.downloadFile(release.url, download, true, release.sha256) { f -> onProgress(label, if (f < 0) -1 else Math.round(f * 100f)) }
+            val progress = java.util.function.Consumer<Float> { f -> onProgress(label, if (f < 0) -1 else Math.round(f * 100f)) }
+            val mirror = release.sha256?.takeIf { build.mirrored && release.asset == build.file }?.let { RecompCatalog.mirrorUrl(it, release.asset) }
+            val ok = Downloader.downloadFile(release.url, download, true, release.sha256, progress) ||
+                mirror != null && Downloader.downloadFile(mirror, download.also { it.delete() }, false, release.sha256, progress)
             if (!ok) return context.getString(R.string.user_apps_download_failed)
-            val meta = mapOf(META_ID to entry.id, META_TAG to release.tag, META_PUBLISHED to release.published, META_PLATFORM to build.platform.key)
+            val meta = mapOf(META_ID to entry.id, META_TAG to release.tag, META_PUBLISHED to release.published, META_PLATFORM to platform.key, META_REPO to entry.repo)
             if (android) return RecompAndroid.install(context, entry, build, release, download)
             val previous = installed(context)[entry.id]
-            val problem = if (build.platform == RecompCatalog.Platform.WINDOWS_X64) {
+            val problem = if (platform == RecompCatalog.Platform.WINDOWS_X64) {
                 installWindows(context, entry, build, download, meta, previous, onProgress)
             } else if (download.name.endsWith(".appimage", ignoreCase = true)) {
                 AppImageManager.import(context, download, entry.name, null, meta) { onProgress(it, -1) }
@@ -175,6 +211,13 @@ object RecompInstaller {
             }
             if (code != 0) throw IllegalStateException(context.getString(R.string.recomps_unpack_failed, code) + tail.joinToString(" | ", ": "))
             if (depth > 0) file.delete()
+            // A .deb unpacks to debian-binary, control.tar.* and data.tar.*; the program is in data.tar.
+            val debData = into.listFiles()?.takeIf { files -> files.any { it.name == "debian-binary" } }?.firstOrNull { it.name.startsWith("data.tar") }
+            if (debData != null) {
+                into.listFiles()?.filter { it.name == "debian-binary" || it.name.startsWith("control.tar") }?.forEach { it.delete() }
+                file = debData
+                return@repeat
+            }
             val only = into.listFiles()?.singleOrNull()?.takeIf { it.isFile && ARCHIVE.containsMatchIn(it.name) } ?: return
             file = only
         }

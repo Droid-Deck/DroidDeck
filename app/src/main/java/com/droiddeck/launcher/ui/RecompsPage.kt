@@ -203,7 +203,7 @@ private fun dataLine(data: RecompData.State): Pair<String, Boolean>? = when (dat
     RecompData.State.NotNeeded -> null
     is RecompData.State.Found -> stringResource(R.string.recomps_data_found, storeName(data.store)) to true
     is RecompData.State.Owned -> stringResource(R.string.recomps_data_owned, storeName(data.store)) to false
-    is RecompData.State.BringYourOwn -> stringResource(R.string.recomps_data_bring, data.data.label.removePrefix("Your ").removePrefix("your ")) to false
+    is RecompData.State.BringYourOwn -> stringResource(R.string.recomps_data_bring, data.data.label.replace(Regex("^(your own |your )", RegexOption.IGNORE_CASE), "")) to false
 }
 
 @OptIn(ExperimentalLayoutApi::class)

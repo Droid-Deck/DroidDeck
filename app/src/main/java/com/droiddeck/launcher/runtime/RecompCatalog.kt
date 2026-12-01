@@ -8,17 +8,25 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
-// The list is Recomp Launcher's and Recompa's own catalogs, read as their apps publish them. DroidDeck keeps
-// no catalog of its own: it caches each feed, revalidates it with its ETag, and merges them by GitHub repo.
+// The list is Decomp Buddy's, Recomp Launcher's and Recompa's own catalogs, read as their apps publish them.
+// DroidDeck keeps no catalog of its own: it caches each feed, revalidates it with its ETag, and merges them by
+// GitHub repo, in that order of precedence.
 object RecompCatalog {
     private const val TAG = "RecompCatalog"
     private const val MAX_AGE_MS = 6L * 60 * 60 * 1000
 
     class Feed(val id: String, val name: String, val url: String)
 
+    val DECOMP_BUDDY = Feed("decomp-buddy", "Decomp Buddy", "https://tanookistudios.com/decomp-buddy/catalog.json")
+    val DECOMP_BUDDY_PLANS = Feed("decomp-buddy-plans", "Decomp Buddy", "https://tanookistudios.com/decomp-buddy/plans.json")
     val RECOMP_LAUNCHER = Feed("recomp-launcher", "Recomp Launcher", "https://recomplauncher.com/pc-catalog.json")
     val RECOMPA = Feed("recompa", "Recompa", "https://recompa.app/index.json")
-    val FEEDS = listOf(RECOMP_LAUNCHER, RECOMPA)
+    val FEEDS = listOf(DECOMP_BUDDY, RECOMP_LAUNCHER, RECOMPA)
+    private val DOWNLOADS = listOf(DECOMP_BUDDY, DECOMP_BUDDY_PLANS, RECOMP_LAUNCHER, RECOMPA)
+
+    // Decomp Buddy keeps a malware-scanned copy of each release file it plans, named by sha256. It is
+    // donation-funded, so the copy is used only when the project's own download is gone.
+    fun mirrorUrl(sha256: String, name: String) = "https://files.decompbuddy.com/$sha256/${android.net.Uri.encode(name)}"
 
     enum class Platform(val key: String) {
         LINUX_ARM64("linux-arm64"), LINUX_X64("linux-x64"), WINDOWS_X64("windows-x64"), ANDROID("android");
@@ -35,11 +43,13 @@ object RecompCatalog {
         val platform: Platform, val asset: Regex, val entry: String = "",
         val file: String? = null, val sha256: String? = null, val url: String? = null,
         val pkg: String? = null, val signer: String? = null, val tag: String? = null, val published: String = "",
+        val mirrored: Boolean = false,
     )
 
     enum class DataKind { ROM, DUMP, NONE }
 
-    class Data(val kind: DataKind, val label: String, val sha1: List<String> = emptyList(), val note: String = "")
+    // [file] is the name a plan expects inside the game's folder, which finds the folder in a store install.
+    class Data(val kind: DataKind, val label: String, val sha1: List<String> = emptyList(), val note: String = "", val file: String? = null)
 
     class Entry(
         val id: String, val name: String, val game: String, val origin: String, val type: String,
@@ -53,7 +63,7 @@ object RecompCatalog {
 
         val android get() = build(Platform.ANDROID)
 
-        val pc get() = origin.equals("PC", ignoreCase = true)
+        val pc get() = origin in PC_ORIGINS
     }
 
     @Volatile private var cached: List<Entry>? = null
@@ -61,19 +71,23 @@ object RecompCatalog {
     fun load(context: Context, refresh: Boolean = false): List<Entry> {
         if (!refresh) cached?.let { return it }
         val dir = File(context.filesDir, "recomps").apply { mkdirs() }
-        val bodies = FEEDS.associateWith { feed -> runCatching { fetch(feed, dir, refresh) }.onFailure { Log.w(TAG, "${feed.id}: $it") }.getOrNull() }
+        val files = DOWNLOADS.associateWith { feed -> runCatching { fetch(feed, dir, refresh) }.onFailure { Log.w(TAG, "${feed.id}: $it") }.getOrNull() }
+        fun <T> read(feed: Feed, parse: (File) -> List<T>): List<T> =
+            files[feed]?.let { f -> runCatching { parse(f) }.onFailure { Log.w(TAG, "${feed.id}: $it") }.getOrNull() }.orEmpty()
+        val plans = files[DECOMP_BUDDY_PLANS]?.let { f -> runCatching { DecompBuddyPlans.read(f) }.onFailure { Log.w(TAG, "plans: $it") }.getOrNull() }.orEmpty()
         val list = merge(
-            bodies[RECOMP_LAUNCHER]?.let { runCatching { fromRecompLauncher(JSONObject(it)) }.getOrNull() }.orEmpty(),
-            bodies[RECOMPA]?.let { runCatching { fromRecompa(JSONObject(it)) }.getOrNull() }.orEmpty(),
+            read(DECOMP_BUDDY) { fromDecompBuddy(JSONObject(it.readText()), plans) },
+            read(RECOMP_LAUNCHER) { fromRecompLauncher(JSONObject(it.readText())) },
+            read(RECOMPA) { fromRecompa(JSONObject(it.readText())) },
         )
         if (list.isNotEmpty()) cached = list
         return list
     }
 
-    private fun fetch(feed: Feed, dir: File, force: Boolean): String? {
+    private fun fetch(feed: Feed, dir: File, force: Boolean): File? {
         val file = File(dir, "${feed.id}.json")
         val etag = File(dir, "${feed.id}.etag")
-        if (!force && file.isFile && System.currentTimeMillis() - file.lastModified() < MAX_AGE_MS) return file.readText()
+        if (!force && file.isFile && System.currentTimeMillis() - file.lastModified() < MAX_AGE_MS) return file
         val conn = (URL(feed.url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 15_000; readTimeout = 60_000
             setRequestProperty("User-Agent", "DroidDeck")
@@ -81,20 +95,19 @@ object RecompCatalog {
         }
         return try {
             when (conn.responseCode) {
-                HttpURLConnection.HTTP_NOT_MODIFIED -> { file.setLastModified(System.currentTimeMillis()); file.readText() }
+                HttpURLConnection.HTTP_NOT_MODIFIED -> { file.setLastModified(System.currentTimeMillis()); file }
                 HttpURLConnection.HTTP_OK -> {
-                    val body = conn.inputStream.bufferedReader().use { it.readText() }
                     val tmp = File(dir, "${feed.id}.json.part")
-                    tmp.writeText(body)
+                    conn.inputStream.use { input -> tmp.outputStream().use { input.copyTo(it) } }
                     tmp.renameTo(file)
                     conn.getHeaderField("ETag")?.let { FileUtils.writeString(etag, it) }
-                    body
+                    file
                 }
-                else -> file.takeIf { it.isFile }?.readText()
+                else -> file.takeIf { it.isFile }
             }
         } catch (e: Exception) {
             Log.w(TAG, "${feed.id}: $e")
-            file.takeIf { it.isFile }?.readText()
+            file.takeIf { it.isFile }
         } finally {
             conn.disconnect()
         }
@@ -124,6 +137,61 @@ object RecompCatalog {
         Regex("^" + glob.split('*').joinToString(".*") { Regex.escape(it) } + "$", RegexOption.IGNORE_CASE)
 
     private fun JSONObject.str(key: String) = optString(key).takeIf { it.isNotEmpty() && it != "null" }
+
+    private val PC_ORIGINS = setOf("PC", "DOS")
+
+    private val CONSOLES = mapOf(
+        "PC (Windows)" to "PC", "IBM PC (MS-DOS)" to "DOS", "PlayStation" to "PS1", "PlayStation 2" to "PS2", "PlayStation 3" to "PS3",
+        "PlayStation 4" to "PS4", "PlayStation Portable" to "PSP", "PlayStation Vita" to "Vita", "Nintendo 64" to "N64",
+        "Nintendo Switch" to "Switch", "Nintendo Switch 2" to "Switch 2", "Game Boy Advance" to "GBA", "Game Boy" to "Game Boy",
+        "Game Boy Color" to "Game Boy Color", "Nintendo DS" to "DS", "Nintendo 3DS" to "3DS", "Others" to "",
+    )
+
+    // Decomp Buddy's games with a published plan: the plan names the exact release file, its program and the
+    // game files it needs. Linux plans name the x86-64 file; its arm64 twin is looked for at install.
+    internal fun fromDecompBuddy(json: JSONObject, plans: Map<String, DecompBuddyPlans.Plan>): List<Entry> {
+        val games = json.optJSONArray("games") ?: return emptyList()
+        return (0 until games.length()).mapNotNull { i -> runCatching { decompBuddyGame(games.getJSONObject(i), plans) }.getOrNull() }
+    }
+
+    private fun decompBuddyGame(g: JSONObject, plans: Map<String, DecompBuddyPlans.Plan>): Entry? {
+        if (g.str("host") != "github") return null
+        val repo = g.str("repo")?.takeIf { REPO.matches(it) } ?: return null
+        val plan = plans[g.str("id")?.lowercase() ?: return null] ?: return null
+        fun build(platform: Platform, t: DecompBuddyPlans.Target?): Build? {
+            t ?: return null
+            if (t.method != "release") return null
+            val file = safeName(t.asset) ?: return null
+            if (platform == Platform.ANDROID && !file.endsWith(".apk", ignoreCase = true)) return null
+            if (platform == Platform.WINDOWS_X64 && Regex("arm64|aarch64|win32|x86(?![_-]64)|i[36]86", RegexOption.IGNORE_CASE).containsMatchIn(file)) return null
+            val exe = t.executable?.substringAfterLast('/')?.substringAfterLast('\\')
+            return Build(platform, Regex("^" + Regex.escape(file) + "$", RegexOption.IGNORE_CASE), safeName(exe).orEmpty(), file,
+                sha256(t.sha256), pkg = t.pkg?.takeIf { platform == Platform.ANDROID && PACKAGE.matches(it) },
+                tag = t.tag ?: plan.tag, published = g.str("updatedAt").orEmpty(), mirrored = sha256(t.sha256) != null)
+        }
+        val targets = plan.targets
+        val builds = listOfNotNull(
+            build(Platform.LINUX_ARM64, targets["linux-arm64"]),
+            build(Platform.LINUX_X64, targets["linux"])?.takeIf { b -> !Regex("arm64|aarch64", RegexOption.IGNORE_CASE).containsMatchIn(b.file!!) },
+            build(Platform.WINDOWS_X64, targets["windows"]),
+            build(Platform.ANDROID, targets["android"])?.takeIf { it.pkg != null },
+        )
+        if (builds.isEmpty()) return null
+        val first = targets["linux"] ?: targets["windows"] ?: targets.values.first()
+        val needs = first.files.firstOrNull { it.kind == null || it.kind == "game" }
+        val origin = g.str("console").orEmpty().let { CONSOLES[it] ?: it }
+        val data = when {
+            needs == null -> Data(DataKind.NONE, "")
+            else -> Data(if (origin in PC_ORIGINS) DataKind.DUMP else DataKind.ROM, needs.label, note = g.str("description").orEmpty(),
+                file = needs.filename?.takeIf { needs.how == "folder" || needs.how == "command_line" }?.let { safeName(it) })
+        }
+        val id = g.str("slug") ?: return null
+        return Entry(
+            id, g.str("title") ?: id, first.gameTitle ?: g.str("title") ?: id, origin,
+            if ("recomp" in repo.lowercase()) "recomp" else "port", repo, "", g.str("repoUrl") ?: "https://github.com/$repo",
+            g.str("iconUrl") ?: g.str("boxartUrl"), builds, data, listOf(DECOMP_BUDDY.id), g.optLong("downloads"),
+        )
+    }
 
     internal fun fromRecompLauncher(json: JSONObject): List<Entry> {
         val apps = json.optJSONArray("apps") ?: return emptyList()
@@ -212,22 +280,29 @@ object RecompCatalog {
         )
     }
 
-    // Recomp Launcher's entry wins every field it sets; a Recompa port of the same repo (or id) adds its APK.
-    internal fun merge(launcher: List<Entry>, recompa: List<Entry>): List<Entry> {
+    // An earlier catalog wins every field it sets; a later one with the same repo (or id) adds builds it lacks.
+    internal fun merge(vararg catalogs: List<Entry>): List<Entry> {
         val out = LinkedHashMap<String, Entry>()
         val byRepo = HashMap<String, String>()
-        for (e in launcher + recompa) {
+        for (e in catalogs.flatMap { it }) {
             val base = (byRepo[e.repo.lowercase()] ?: e.id.takeIf { it in out })?.let { out[it] }
             if (base == null) {
                 out[e.id] = e
                 byRepo.putIfAbsent(e.repo.lowercase(), e.id)
                 continue
             }
-            val builds = base.builds + e.builds.filter { b -> base.builds.none { it.platform == b.platform } }
+            val builds = base.builds.map { b ->
+                e.build(b.platform)?.takeIf { b.platform == Platform.ANDROID && b.signer == null && it.signer != null && it.pkg == b.pkg } ?: b
+            } + e.builds.filter { b -> base.builds.none { it.platform == b.platform } }
+            val data = when {
+                base.data.kind == DataKind.NONE -> e.data
+                base.data.sha1.isEmpty() && e.data.sha1.isNotEmpty() -> Data(base.data.kind, base.data.label, e.data.sha1, base.data.note, base.data.file)
+                else -> base.data
+            }
             out[base.id] = Entry(
                 base.id, base.name, base.game, base.origin.ifEmpty { e.origin }, base.type, base.repo, base.license.ifEmpty { e.license },
-                base.homepage, base.art ?: e.art, builds, if (base.data.kind == DataKind.NONE) e.data else base.data,
-                (base.sources + e.sources).distinct(), maxOf(base.popularity, e.popularity), base.setup,
+                base.homepage, base.art ?: e.art, builds, data,
+                (base.sources + e.sources).distinct(), maxOf(base.popularity, e.popularity), base.setup ?: e.setup,
             )
         }
         return out.values.toList()
