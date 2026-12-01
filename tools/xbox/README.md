@@ -147,6 +147,33 @@ separate content roots and checks its parent identity after download. These
 flows still require game/account validation; runtime API presence does not
 establish that they work on Thor.
 
+## Horizon Life and the Live Configuration service
+
+Forza Horizon 4's online mode asks its own Live Configuration service for a
+matchmaking configuration. The endpoint is a literal in the title's executable, so
+nothing in this backend or on the device supplies it; find it with
+`tools/xbox/inspect-live-endpoint.py <title.exe> maelstrom`, which prints the
+title's own endpoint table without this repository storing any address.
+
+That name currently answers NXDOMAIN to every resolver asked, including the one on
+a PC that plays online normally, and the route POST it is used for fails on the
+device and on that PC alike (`err=12007`, `0x80072ee7`). It is therefore **not**
+the reason a join stalls: the failure is present in traces that go on to complete
+the rest of the matchmaking sequence.
+
+What the traces do show, and what is still unexplained, is how far the sequence
+gets. Lobby creation and host assignment succeed (`201`, then `412`/`200`),
+presence and the RTA WebSocket are up, `serviceconfigs`/`sessionTemplates` traffic
+continues, `gameserverds` deployments and `xplatqosservers` are fetched, and the
+`InsecureQosTraffic` endpoint pair template is looked up — but the QoS server list
+comes back with no device addresses attached, and no QoS probe is sent to any
+server FQDN. So the stall sits between the QoS server list and the first probe,
+not at the Live Configuration POST.
+
+`tools/xbox/fh4-online-run.py` reports this state as `not_joined`; joining needs a
+working reference trace from a PC on the same account before the difference can be
+named.
+
 Upstream contribution restrictions are respected: these are launcher, storage,
 build and file-lifecycle adapters in DroidDeck, not submitted reverse-engineering
 contributions to Xodus.

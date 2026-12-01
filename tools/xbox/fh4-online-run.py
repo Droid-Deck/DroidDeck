@@ -14,18 +14,14 @@ The sequence, which is the only one that has worked:
     3. welcome panel -> A
     4. back out of the garage (B twice) and let the world load
     5. start until the pause list is on screen
-    6. right, then A: that is CONNECT TO HORIZON LIFE, and it drops back into the game
-    7. read the screen before touching anything: a failed join raises a box saying
-       why, and its own network diagnostics are opened on X
+    6. identify the selected tile from screenshot evidence before pressing A
+    7. read the screen after a verified Connect to Horizon Life selection; a failed
+       join raises a box saying why, and its own network diagnostics are opened on X
     8. start again, and read what PLAYER LIST says
 
-Step 7 matters as much as the join itself. Opening the pause list straight after
-step 6 hides the error box, which is how earlier runs reported a bare "not joined"
-with no reason attached -- the one thing that would say what to fix.
-
-Step 6 is the part that was missing for so long. The pause list opens on the
-Horizon Life tab, so one right press lands on CONNECT TO HORIZON LIFE and A starts
-the join. No amount of pressing A where the cursor already was would do it.
+The auto-join sequence was verified in game from the driving HUD: start, right,
+A on PLAY ONLINE. Do not change this setup sequence; stop rather than guessing
+when the expected screens are not visible.
 
 The run then answers two independent questions and prints both:
 
@@ -77,6 +73,11 @@ LAUNCHER = "com.droiddeck.launcher"
 
 # Labels printed by the game. These are screen text, never network endpoints.
 TITLE = ("START GAM", "START GEM", "ACCESSIBILITY")
+# The first-run/welcome panel's own wording. OCR loses letters here -- a capture of
+# it read "WELSOME" -- so the misspellings are listed as well as the label; without
+# this the run sat on the panel until its unknown-screen bound expired.
+WELCOME = ("CONTINUE", "WELCOME", "WELSOME")
+MARKETPLACE_ERROR = ("MARKETPLACE ERROR", "FAILED TO DOWNLOAD REQUIRED MARKETPLACE DATA")
 PAUSE = ("HORIZON LIFE", "WORLD MAP", "PLAY ONLINE", "CONNECT TO HORIZON LIFE")
 # Enough to know the pause list is on screen after a join. CONNECT TO HORIZON LIFE
 # is deliberately not among them: once the room is up that item is gone.
@@ -85,7 +86,11 @@ NOT_IN_SESSION = ("NOT AVAILABLE", "CONNECT TO HORIZON LIFE")
 # Free roam, as OCR reads it: the HUD's own words, plus MPH from the speedometer.
 # This matters because a direction press in free roam does nothing useful and, when
 # the user is driving, takes the car away from them. Nothing may press a direction
-# unless the pause list is confirmed on screen first.
+# unless the pause list is confirmed on screen first. MPH is the reliable marker but
+# the speedometer is small and the overlay sits over it on some captures, so a read
+# that finds CHAT without MPH is still free roam -- the taps that follow are the
+# same ones, and refusing there would mean pressing nothing on a screen the title
+# has already put the player in.
 IN_GAME_MARKS = ("MPH", "CHAT", "SITE")
 
 # Wording that only a full-screen pause submenu shows: Star Card, the map, an
@@ -348,11 +353,38 @@ def reach_pause(run):
     """
     deadline = time.time() + run.args.reach_timeout
     step = 0
+    opened_from_hud = False
+    # A screen that reads as nothing at all is normal while the title boots: the
+    # Playground Games logo and the engine's own loading frames carry no HUD, no
+    # menu and no launcher wording, so OCR returns a handful of stray glyphs. That
+    # is a screen to wait on, not a reason to end the run -- a cold boot passed
+    # through it three seconds in and the run stopped there, forty seconds before
+    # the title screen would have appeared. The wait is bounded, and nothing is
+    # ever pressed on an unrecognised screen, so a genuinely stuck screen still
+    # fails instead of being driven blind.
+    unknown_since = None
+    welcome_acked = False
+    backed_out = False
+    closed_menu = 0
     while time.time() < deadline:
         path = run.shot("reach")
         text = run.ocr(path)
         if in_menu(text):
-            run.say("pause list up after %ds" % step)
+            if not opened_from_hud and run.args.no_launch and closed_menu < 2:
+                # Attaching to a session someone else left on the pause list: the
+                # menu was not opened by this run, so the guard below would refuse
+                # every attach run. Back out to free roam and let the sequence open
+                # it from the HUD, which is the state the guard is there to require.
+                run.say("pause list was already open on attach; backing out to free roam")
+                run.pad("b")
+                time.sleep(4)
+                closed_menu += 1
+                step += 1
+                continue
+            if not opened_from_hud:
+                run.say("pause menu was not opened from the driving HUD; refusing auto-join")
+                return False
+            run.say("pause list opened from driving HUD")
             return True
         if session_ended(text):
             run.say("the session ended: %s" % first_line_containing(text, SESSION_ENDED_MARKS))
@@ -370,83 +402,102 @@ def reach_pause(run):
         if any(mark in text for mark in TITLE):
             # The splash carries the accessibility notice, so this is not always
             # the real title screen; pressing A early is harmless, waiting is not.
+            unknown_since = None
             run.say("title screen; pressing A")
             run.pad("a")
             time.sleep(9)
-        elif in_game(text):
-            # Recognised free roam: the only press that is safe here is start, which
-            # opens the pause list. Directions are left alone so that a run never
-            # fights someone driving.
-            run.say("in free roam; opening the pause list")
+        elif any(mark in text for mark in IN_GAME_MARKS):
+            # AUTO-JOIN SETUP: DO NOT MODIFY. Verified in game: MPH -> start -> right -> A.
+            unknown_since = None
+            run.say("%s HUD confirmed; opening the pause menu"
+                    % next(mark for mark in IN_GAME_MARKS if mark in text))
             run.pad("start")
+            opened_from_hud = True
             time.sleep(3)
-        elif "CONTINUE" in text:
+        elif any(mark in text for mark in WELCOME):
+            unknown_since = None
+            welcome_acked = True
             run.say("welcome panel; pressing A")
             run.pad("a")
             time.sleep(10)
         elif "GETTING THE DESKTOP READY" in text or "STARTING FORZA" in text:
             # Nothing here accepts a pad press; pressing only wastes the wait.
+            unknown_since = None
             time.sleep(8)
-        elif step == 0:
-            # Most likely the garage, which B backs out of into free roam. This is
-            # the one place a direction press is deliberately not used: B only.
-            run.say("leaving the garage")
+        elif welcome_acked and not backed_out:
+            # The welcome panel hands over to the garage, whose screen carries no
+            # wording this reader can key on: a car, a dim frame, no labels. The
+            # documented way out is B twice, and reaching free roam is what makes
+            # the rest of the sequence possible. Pressed once per run and only after
+            # the welcome panel was acknowledged, so a screen that is merely slow is
+            # never driven blind.
+            backed_out = True
+            unknown_since = None
+            run.say("backing out of the garage (B twice)")
             run.pad("b")
-            time.sleep(4)
-            run.pad("b")
-            time.sleep(4)
-            run.pad("start")
             time.sleep(3)
+            run.pad("b")
+            time.sleep(10)
+        elif (unknown_since is not None
+              and time.time() - unknown_since > run.args.unknown_timeout):
+            run.say("unrecognised screen for %ds; stopping rather than sending speculative inputs"
+                    % run.args.unknown_timeout)
+            return False
         else:
-            run.pad("start")
-            time.sleep(4)
+            if unknown_since is None:
+                unknown_since = time.time()
+                run.say("unrecognised screen; waiting for the title to draw")
+            time.sleep(8)
         step += 1
     return False
 
 
-def start_join(run):
-    """Pick CONNECT TO HORIZON LIFE the way it is done by hand: right, then A.
+def play_online_highlighted(path):
+    """Fail closed unless the HOME Play Online tile has its selection border.
 
-    The pause list opens on its left column with HORIZON LIFE selected, so one right
-    press moves to the connect item and A starts the join. That is the sequence that
-    works, and it is the sequence used here -- no cursor clamping, which was an
-    attempt to out-guess the remembered position and only added presses that were
-    wrong when the list was not up.
-
-    What made this go wrong before was elsewhere: the pause list can be resumed from
-    a submenu (the game was once left in Star Card), and a submenu was being read as
-    "the menu closed", so a run counted a panel as a join. Both are now checked: the
-    list has to be confirmed before any direction is pressed, and what a press opened
-    is classified rather than assumed.
+    The game draws a pink/orange frame around the selected tile. Its HOME tile
+    occupies the upper-right region; OCR alone sees the label even when unselected.
+    Scale coordinates with the capture and require both horizontal frame edges.
     """
-    text = run.ocr(run.shot("before-join"))
-    if not in_menu(text):
-        run.say("not in the pause list; refusing to press directions")
-        run.say("  screen: %s" % ("free roam" if in_game(text) else
-                                 (panel_name(text) if in_panel(text) else "unrecognised")))
+    try:
+        from PIL import Image
+        with Image.open(path) as image:
+            image = image.convert("RGB")
+            width, height = image.size
+            def edge(y0, y1):
+                for y in range(int(height * y0), int(height * y1)):
+                    count = 0
+                    for x in range(int(width * .69), int(width * .91)):
+                        r, g, b = image.getpixel((x, y))
+                        if r > 200 and g < 150 and (b > 90 or g > 45):
+                            count += 1
+                    if count > width * .08:
+                        return True
+                return False
+            return edge(.30, .36) and edge(.52, .58)
+    except (ImportError, OSError, TypeError):
         return False
 
-    for step in (("right",), (), ("right", "right"), ("down",), ("down", "right")):
-        for button in step:
-            run.pad(button)
-            time.sleep(1.0)
-        run.pad("a")
-        time.sleep(6)
-        text = run.ocr(run.shot("after-a"))
-        if not in_menu(text) and not in_panel(text):
-            run.say("join started with %s" % " then ".join(step + ("a",)))
-            return True
-        if in_panel(text):
-            run.say("  %s opened the %s panel; backing out"
-                    % (" then ".join(step + ("a",)), panel_name(text)))
-            run.pad("b")
-            time.sleep(3)
-            continue
-        if in_game(text):
-            run.say("  %s left the menu into free roam with no join" % " then ".join(step + ("a",)))
-            return False
-        run.say("  %s did not leave the list" % " then ".join(step + ("a",)))
-    return False
+
+def start_join(run):
+    """Start the verified in-game Play Online sequence from the driving HUD."""
+    # AUTO-JOIN SETUP: DO NOT MODIFY. Verified on the device: MPH HUD -> start,
+    # HOME pause menu -> right -> A on PLAY ONLINE (Connect to Horizon Life).
+    text = run.ocr(run.shot("before-join"))
+    if not in_menu(text) or "PLAY ONLINE" not in text or any(mark in text for mark in MARKETPLACE_ERROR):
+        run.say("expected HOME pause menu and PLAY ONLINE not visible; refusing input")
+        return False
+    run.pad("right")
+    time.sleep(2)
+    selected = run.shot("play-online-selected")
+    text = run.ocr(selected)
+    if ("PLAY ONLINE" not in text or any(mark in text for mark in MARKETPLACE_ERROR)
+            or not play_online_highlighted(selected)):
+        run.say("PLAY ONLINE selection not verified after right; refusing confirm")
+        return False
+    run.say("PLAY ONLINE selection verified; starting join")
+    run.pad("a")
+    return True
 
 
 def read_join_screen(run):
@@ -1108,6 +1159,8 @@ def main(argv=None):
                         help="seconds to wait for the title's window")
     parser.add_argument("--reach-timeout", type=int, default=300,
                         help="seconds to spend getting from the current screen to the pause list")
+    parser.add_argument("--unknown-timeout", type=int, default=150,
+                        help="seconds to wait on a screen with no recognisable text before giving up")
     parser.add_argument("--attempts", type=int, default=12, help="pause-list reads before giving up")
     parser.add_argument("--dialog-timeout", type=int, default=45,
                         help="seconds to wait for the join-failure box to appear")

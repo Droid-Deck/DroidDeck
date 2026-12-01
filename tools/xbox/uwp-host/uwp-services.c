@@ -8498,6 +8498,12 @@ static HRESULT __stdcall xbl_devaddr_get_IsValid(xbl_devaddr_object *self, BOOLE
 {
     if (!out) return E_POINTER;
     *out = self->is_valid;
+    /* A title that finds a device address invalid decides there is nothing to
+       measure, and says nothing about it: no pair, no socket, no error. Logging
+       the answer is the only way to tell that apart from a title that never
+       asked, and the length is what makes the answer explainable. */
+    svc_tracef("xbl_devaddr IsValid -> %d (snapshot_len=%u)",
+               (int)self->is_valid, self->snapshot_len);
     return S_OK;
 }
 
@@ -8583,6 +8589,11 @@ static HRESULT __stdcall xbl_devaddr_CreateFromSnapshotBase64(svc_object *self, 
     for (i = 0; i < 1399 && wide && wide[i]; i++) narrow[i] = (char)wide[i];
     narrow[i] = 0;
     len = base64_decode(narrow, decoded);
+    /* An empty snapshot is the shape a quality-of-service server entry takes when
+       the service hands out no secure device address, and it is exactly the case
+       that has no visible consequence. Record the ask and the decoded length. */
+    svc_tracef("xbl_devaddr CreateFromSnapshotBase64 chars=%u decoded=%u",
+               (unsigned)i, (unsigned)len);
     return xbl_devaddr_from_bytes(decoded, len, out);
 }
 
@@ -9536,8 +9547,8 @@ static HRESULT __stdcall xbl_ep_GetRemoteSocketAddressBytes(xbl_ep_object *self,
                    (unsigned)ip.ip4[2], (unsigned)ip.ip4[3], (unsigned)port);
     } else {
         svc_tracef("xbl_ep GetRemoteSocketAddressBytes len=%u remote_len=%u (no decoded ip)",
-                   len, self->remote ? self->remote->snapshot_len : 0);
-        if (buf && len) memset(buf, 0, len);
+               len, self->remote ? self->remote->snapshot_len : 0);
+    if (buf && len) memset(buf, 0, len);
     }
     return S_OK;
 }
@@ -12959,19 +12970,27 @@ static DWORD WINAPI msg_ws_connect_thread(LPVOID param)
     obj->h_session = h_sess;
     obj->h_connect = h_conn;
     obj->h_ws = h_ws;
-    h_sess = h_conn = h_ws = NULL;
-    LeaveCriticalSection(&obj->lock);
 
-    svc_tracef("msg_ws connected ok (%s)", uri_utf8);
-    hr = S_OK;
-
-    /* Start background receive loop before finishing ConnectAsync */
+    /* Keep ownership under the lock until the receive thread exists. */
     svc_AddRef(&obj->base);
     {
         HANDLE rt = CreateThread(NULL, 0, msg_ws_recv_thread, obj, 0, NULL);
-        if (rt) CloseHandle(rt);
-        else msg_ws_Release(&obj->base);
+        if (!rt) {
+            DWORD e = GetLastError();
+            obj->h_session = obj->h_connect = obj->h_ws = NULL;
+            LeaveCriticalSection(&obj->lock);
+            msg_ws_Release(&obj->base);
+            hr = e ? HRESULT_FROM_WIN32(e) : E_FAIL;
+            svc_tracef("msg_ws receive thread creation failed err=%lu", (unsigned long)e);
+            goto done;
+        }
+        h_sess = h_conn = h_ws = NULL;
+        LeaveCriticalSection(&obj->lock);
+        CloseHandle(rt);
     }
+
+    svc_tracef("msg_ws connected ok (%s)", uri_utf8);
+    hr = S_OK;
 
 done:
     if (ws_http.ready) {
