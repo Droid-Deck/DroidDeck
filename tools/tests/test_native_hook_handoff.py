@@ -919,6 +919,59 @@ int main(void) {
 }
 """
 
+# A worker's program where one thread gives itself a table of its own (close_range() with
+# CLOSE_RANGE_UNSHARE) and takes the parent's pidfd number over with dup2(), then closes it there.
+# The first thread's table still holds the pidfd, which its close() leaves open.
+SPLIT = r"""
+#define _GNU_SOURCE
+#include <fcntl.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
+#ifndef CLOSE_RANGE_UNSHARE
+#define CLOSE_RANGE_UNSHARE (1U << 1)
+#endif
+
+static int split_closed, own_closed;
+
+static int is(int fd, const char *what) {
+  char path[64], target[64];
+  snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
+  ssize_t n = readlink(path, target, sizeof(target) - 1);
+  if (n <= 0) return 0;
+  target[n] = 0;
+  return strcmp(target, what) == 0;
+}
+
+static void *splitter(void *file) {
+  long r = syscall(SYS_close_range, 950, 950, CLOSE_RANGE_UNSHARE);
+  split_closed = r == 0 && fcntl(950, F_GETFD) == -1;
+  dup2(*(int *)file, 900);
+  close(900);
+  own_closed = fcntl(900, F_GETFD) == -1;
+  return NULL;
+}
+
+int main(void) {
+  printf("kept\t%d\n", is(900, "anon_inode:[pidfd]") && is(901, "anon_inode:[pidfd]"));
+  int file = open("/dev/null", O_WRONLY);
+  if (dup2(file, 950) != 950) return 1;
+  pthread_t thread;
+  pthread_create(&thread, NULL, splitter, &file);
+  pthread_join(thread, NULL);
+  printf("split\t%d\n", split_closed);
+  printf("own\t%d\n", own_closed);
+  printf("shared\t%d\n", is(950, "/dev/null"));
+  close(900);
+  printf("pidfd\t%d\n", is(900, "anon_inode:[pidfd]") && is(901, "anon_inode:[pidfd]"));
+  printf("parent\t%d\n", (int)getppid());
+  return 0;
+}
+"""
+
 # An unlisted program that execs the next one, as env and shell wrappers do
 WRAP = r"""
 #include <unistd.h>
@@ -1652,6 +1705,17 @@ class NativeHookHandoffTest(unittest.TestCase):
         self.assertEqual("1", result.get("ordinary"), out.stdout)
         self.assertEqual("1", result.get("spare"), out.stdout)
         self.assertEqual("1", result.get("table"), out.stdout)
+        self.assertEqual(str(parent), result.get("parent"), out.stdout)
+
+    def test_a_thread_with_a_table_of_its_own_takes_the_pidfd_number_there_only(self):
+        parent, result, out = self.run_worker_program("split", SPLIT)
+        self.assertEqual(0, out.returncode, out.stderr)
+        self.assertEqual("1", result.get("kept"), out.stdout + out.stderr)
+        # the split thread closed its own copies, the first thread's table is untouched
+        self.assertEqual("1", result.get("split"), out.stdout)
+        self.assertEqual("1", result.get("own"), out.stdout)
+        self.assertEqual("1", result.get("shared"), out.stdout)
+        self.assertEqual("1", result.get("pidfd"), out.stdout)
         self.assertEqual(str(parent), result.get("parent"), out.stdout)
 
     def test_a_table_made_while_a_close_range_runs_stays_open(self):

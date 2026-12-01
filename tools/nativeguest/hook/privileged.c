@@ -428,24 +428,31 @@ static int close_range_part(unsigned int first, unsigned int last, void *flags) 
     return close_range_all(first, last, *(int *)flags);
 }
 
+// The system call itself on the one number no fd has (close_range_all() would emulate a missing call
+// by closing fds)
+static int close_range_unshare(void) {
+    static long (*raw_syscall)(long, ...) = NULL;
+    if (!raw_syscall) raw_syscall = (long (*)(long, ...))dlsym(RTLD_NEXT, "syscall");
+    if (!raw_syscall) {
+        errno = ENOSYS;
+        return -1;
+    }
+    return raw_syscall(__NR_close_range, ~0U, ~0U, CLOSE_RANGE_UNSHARE) == 0 ? 0 : -1;
+}
+
 static int close_range_kept(unsigned int first, unsigned int last, int flags) {
+    // The table is unshared first, once, even when every fd in the range is kept, and this thread
+    // goes on with its own copy of the kept list (kept_split()). Without the system call, it is
+    // emulated where nothing is kept, and refused otherwise.
+    if (flags & CLOSE_RANGE_UNSHARE) {
+        if (kept_split(close_range_unshare) == 0) flags &= ~CLOSE_RANGE_UNSHARE;
+        else if (errno != ENOSYS || kept_any() > 0) return -1;
+    }
     // Close-on-exec only (CLOSE_RANGE_CLOEXEC) leaves the translator's files open
     int snapshot[DDNATV_MAX_KEPT_FDS];
     const int *kept = (flags & CLOSE_RANGE_CLOEXEC) ? g_cloexec_kept_fds : snapshot;
     int kept_count = (flags & CLOSE_RANGE_CLOEXEC) ? g_cloexec_kept_count : kept_snapshot(snapshot);
     if (kept_count == 0) return close_range_part(first, last, &flags);
-    // The table is unshared once, even when every fd in the range is kept: the system call itself on
-    // the one number no fd has (close_range_all() would emulate a missing call by closing fds)
-    if (flags & CLOSE_RANGE_UNSHARE) {
-        static long (*raw_syscall)(long, ...) = NULL;
-        if (!raw_syscall) raw_syscall = (long (*)(long, ...))dlsym(RTLD_NEXT, "syscall");
-        if (!raw_syscall) {
-            errno = ENOSYS;
-            return -1;
-        }
-        if (raw_syscall(__NR_close_range, ~0U, ~0U, CLOSE_RANGE_UNSHARE) != 0) return -1;
-        flags &= ~CLOSE_RANGE_UNSHARE;
-    }
     return for_each_range_without(first, last, kept, kept_count, close_range_part, &flags);
 }
 

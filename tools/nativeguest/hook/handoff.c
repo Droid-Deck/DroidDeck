@@ -267,7 +267,8 @@ static void ddh_prepare(void) {
     // the parent records which thread forks each child (ddh_forked_by()); a child refuses a handoff
     // when it cannot (ddh_try())
     if (getenv("DD_SPAWN")) ddh_forks(1);
-    if (__atomic_load_n(&g_ddh, __ATOMIC_ACQUIRE) || !getenv("DD_SPAWN")) return;
+    // A thread with a table of its own makes none: its fd would be in no other thread's table.
+    if (__atomic_load_n(&g_ddh, __ATOMIC_ACQUIRE) || !getenv("DD_SPAWN") || t_kept_split) return;
     // Not cancelled from taking the guard to giving it back (the wait for earlier closes sleeps, a
     // cancellation point, and asynchronous cancellation could strike anywhere), which would leave the
     // guard taken and the candidate's state half kept for every later fork. The guard goes back
@@ -430,14 +431,16 @@ static int g_ddh_nbinder;
 static pid_t g_ddh_worker;
 
 // Both change the list only between kept_change_begin() and kept_change_end() (hook/privileged.c),
-// as other threads may be reading it.
+// as other threads may be reading it. A thread with a table of its own changes its own copy.
 static void ddh_unkeep(int fd) {
     kept_change_begin();
-    int n = g_kept_fd_count;
+    int *fds = t_kept_split ? t_kept_fds : g_kept_fds;
+    int *count = t_kept_split ? &t_kept_count : &g_kept_fd_count;
+    int n = *count;
     for (int i = 0; i < n; i++) {
-        if (g_kept_fds[i] != fd) continue;
-        for (int j = i; j + 1 < n; j++) __atomic_store_n(&g_kept_fds[j], g_kept_fds[j + 1], __ATOMIC_RELAXED);
-        __atomic_store_n(&g_kept_fd_count, n - 1, __ATOMIC_RELAXED);
+        if (fds[i] != fd) continue;
+        for (int j = i; j + 1 < n; j++) __atomic_store_n(&fds[j], fds[j + 1], __ATOMIC_RELAXED);
+        __atomic_store_n(count, n - 1, __ATOMIC_RELAXED);
         break;
     }
     kept_change_end();
@@ -445,16 +448,18 @@ static void ddh_unkeep(int fd) {
 
 static void ddh_keep(int fd) {
     kept_change_begin();
-    int n = g_kept_fd_count, found = 0;
-    for (int i = 0; i < n; i++) found |= g_kept_fds[i] == fd;
+    int *fds = t_kept_split ? t_kept_fds : g_kept_fds;
+    int *count = t_kept_split ? &t_kept_count : &g_kept_fd_count;
+    int n = *count, found = 0;
+    for (int i = 0; i < n; i++) found |= fds[i] == fd;
     if (n < DDNATV_MAX_KEPT_FDS && !found) {
         int i = n;
-        while (i > 0 && g_kept_fds[i - 1] > fd) {
-            __atomic_store_n(&g_kept_fds[i], g_kept_fds[i - 1], __ATOMIC_RELAXED);
+        while (i > 0 && fds[i - 1] > fd) {
+            __atomic_store_n(&fds[i], fds[i - 1], __ATOMIC_RELAXED);
             i--;
         }
-        __atomic_store_n(&g_kept_fds[i], fd, __ATOMIC_RELAXED);
-        __atomic_store_n(&g_kept_fd_count, n + 1, __ATOMIC_RELAXED);
+        __atomic_store_n(&fds[i], fd, __ATOMIC_RELAXED);
+        __atomic_store_n(count, n + 1, __ATOMIC_RELAXED);
     }
     kept_change_end();
 }
@@ -523,6 +528,9 @@ static int g_ddh_parent_spare = -1;
 static int g_ddh_pidfd_move;
 
 static int ddh_parent_pidfd_moves(int target) {
+    // In a table of its own, a kept number the program takes over is let go of in this thread's copy
+    // only: the other threads' pidfd stays where it is.
+    if (t_kept_split) return target >= 0 && is_kept_fd(target) ? target : -1;
     int fd = __atomic_load_n(&g_ddh_parent_pidfd, __ATOMIC_ACQUIRE);
     int spare = __atomic_load_n(&g_ddh_parent_spare, __ATOMIC_ACQUIRE);
     if (target < 0 || (target != fd && target != spare)) return -1;
@@ -539,6 +547,10 @@ static int ddh_parent_pidfd_moves(int target) {
 
 static void ddh_parent_pidfd_settle(int from, int done) {
     if (from < 0) return;
+    if (t_kept_split) {
+        if (done) ddh_unkeep(from);
+        return;
+    }
     int move = g_ddh_pidfd_move;
     g_ddh_pidfd_move = 0;
     // the program's file now: its close() closes it
@@ -1302,6 +1314,13 @@ static void ddh_try_as(const char *filename, char *const argv[], char *const env
         table = g_ddh_up;
         table_fd = g_ddh_up_fd;
     } else {
+        table = NULL;
+        table_fd = -1;
+    }
+    // After a split (here or in the thread that forked this process), the table's number is this
+    // table's only while it is still kept here: one made later by another thread is in no copy.
+    if (table_fd >= 0 && (t_kept_split || g_kept_split) && !is_kept_fd(table_fd)) table_fd = -1;
+    if (table_fd < 0) {
         if (ddh_env(envp, "DD_HANDOFF_DEBUG")) {
             char why[160];
             snprintf(why, sizeof(why), "not a child its parent can track (table %d owner %d up %d up-owner %d ppid %d):",
@@ -2231,13 +2250,19 @@ static int ddh_parent_lives(pid_t parent, long child_start) {
     int blocked = __atomic_load_n(&g_ddh_parent_pidfd, __ATOMIC_ACQUIRE) >= 0 &&
                   call_orig_syscall(SYS_rt_sigprocmask, SIG_SETMASK, (unsigned long)&all, (unsigned long)&mask, 8, 0, 0) == 0;
     int locked = blocked && pthread_mutex_trylock(&g_ddh_pidfd_lock) == 0;
-    int fd = locked ? __atomic_load_n(&g_ddh_parent_pidfd, __ATOMIC_ACQUIRE) : -1;
+    int held = locked ? __atomic_load_n(&g_ddh_parent_pidfd, __ATOMIC_ACQUIRE) : -1;
+    int fd = held;
+    if (fd >= 0 && t_kept_split && !is_kept_fd(fd)) {
+        // a table of its own, where the program took that number over: the spare, if still there
+        int spare = __atomic_load_n(&g_ddh_parent_spare, __ATOMIC_ACQUIRE);
+        fd = spare >= 0 && is_kept_fd(spare) ? spare : -1;
+    }
     if (parent == g_ddh_report_parent && fd >= 0) {
         // No new fd, and exited counts whether reaped or not. Only while the number still is that
         // pidfd, before and after the poll (a raw close() can take it), and only a clear answer:
-        // anything else asks /proc.
-        char path[32], before[32], after[32];
-        snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
+        // anything else asks /proc. This thread's table, which is not the first thread's after a split.
+        char path[40], before[32], after[32];
+        snprintf(path, sizeof(path), "/proc/thread-self/fd/%d", fd);
         int saved = errno;
         long len = syscall(SYS_readlinkat, AT_FDCWD, path, before, sizeof(before) - 1);
         struct pollfd p = {fd, POLLIN, 0};
@@ -2247,7 +2272,7 @@ static int ddh_parent_lives(pid_t parent, long child_start) {
         if (len > 0) before[len] = 0;
         if (len2 > 0) after[len2] = 0;
         int clear = n >= 0 && len2 > 0 && strcmp(before, "anon_inode:[pidfd]") == 0 && strcmp(after, before) == 0 &&
-                    __atomic_load_n(&g_ddh_parent_pidfd, __ATOMIC_ACQUIRE) == fd && !(p.revents & (POLLNVAL | POLLERR));
+                    __atomic_load_n(&g_ddh_parent_pidfd, __ATOMIC_ACQUIRE) == held && !(p.revents & (POLLNVAL | POLLERR));
         pthread_mutex_unlock(&g_ddh_pidfd_lock);
         call_orig_syscall(SYS_rt_sigprocmask, SIG_SETMASK, (unsigned long)&mask, 0, 8, 0, 0);
         if (clear) return !(p.revents & POLLIN);

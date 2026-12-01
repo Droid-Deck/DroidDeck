@@ -242,7 +242,7 @@ int close(int fd) {
     if (!orig_close) orig_close = (int (*)(int))dlsym(RTLD_NEXT, "close");
     uint64_t ticket = kept_close_begin();
     // The ARM translator's memory file (privileged.c): left open, as if it were closed
-    if (g_kept_fd_count > 0 && is_kept_fd(fd)) {
+    if (kept_any() > 0 && is_kept_fd(fd)) {
         kept_close_end(ticket);
         return 0;
     }

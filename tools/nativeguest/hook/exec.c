@@ -665,6 +665,7 @@ pid_t fork(void) {
     pid_t forker = (pid_t)syscall(SYS_gettid);
     pid_t pid = orig_fork();
     if (pid == 0) {
+        kept_forked();
         kept_close_forked();
         ddh_drop_worker_binder();
         ddh_forked(forker);

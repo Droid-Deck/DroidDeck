@@ -24,7 +24,23 @@ static unsigned g_kept_seq;
 static pthread_mutex_t g_kept_lock = PTHREAD_MUTEX_INITIALIZER;
 static __thread uint64_t t_kept_mask;
 
+// A thread that split its descriptor table from the others' (close_range() with
+// CLOSE_RANGE_UNSHARE) goes on with a copy of the list made at the split, which only it reads and
+// changes: the shared list keeps describing the other threads' table, so a kept fd this thread's
+// program takes over (a dup2() onto the parent's pidfd) stays kept there. A child it forks takes the
+// copy over as its list (kept_forked()).
+static __thread int t_kept_split;
+static __thread int t_kept_fds[DDNATV_MAX_KEPT_FDS];
+static __thread int t_kept_count;
+// In a process forked from such a thread: numbers published for the shared table (the handoff table's)
+// may name other files here, or none.
+static int g_kept_split;
+
 static int kept_snapshot(int *out) {
+    if (t_kept_split) {
+        for (int i = 0; i < t_kept_count; i++) out[i] = t_kept_fds[i];
+        return t_kept_count;
+    }
     for (;;) {
         unsigned seq = __atomic_load_n(&g_kept_seq, __ATOMIC_ACQUIRE);
         if (seq & 1) continue;
@@ -57,6 +73,59 @@ static void kept_change_end(void) {
     __atomic_store_n(&g_kept_seq, g_kept_seq + 1, __ATOMIC_RELEASE);
     pthread_mutex_unlock(&g_kept_lock);
     call_orig_syscall(SYS_rt_sigprocmask, SIG_SETMASK, (unsigned long)&t_kept_mask, 0, 8, 0, 0);
+}
+
+static int kept_any(void) {
+    return t_kept_split ? t_kept_count : __atomic_load_n(&g_kept_fd_count, __ATOMIC_RELAXED);
+}
+
+// The process's threads (/proc/self/stat), or 0 when it cannot be read.
+static int kept_threads(void) {
+    char buf[512];
+    int fd = (int)call_orig_syscall(SYS_openat, (unsigned long)AT_FDCWD, (unsigned long)"/proc/self/stat",
+                                    O_RDONLY | O_CLOEXEC, 0, 0, 0);
+    if (fd < 0) return 0;
+    long n = call_orig_syscall(SYS_read, (unsigned long)fd, (unsigned long)buf, sizeof(buf) - 1, 0, 0, 0);
+    call_orig_syscall(SYS_close, (unsigned long)fd, 0, 0, 0, 0, 0);
+    if (n <= 0) return 0;
+    buf[n] = 0;
+    char *p = strrchr(buf, ')');
+    // after the name: state, then 16 fields to num_threads
+    for (int field = 0; p && field < 18; field++) p = strchr(p + 1, ' ');
+    return p ? atoi(p + 1) : 0;
+}
+
+// The calling thread's table split by split() (0, or -1 with errno), with the list copied for it in
+// the same step: no keep or let-go of another thread falls between the copy and the split. A process
+// with one thread keeps one table (the system copies only a shared one), and so one list. Threads that
+// a thread with a table of its own starts later share that table but not its copy: not followed.
+static int kept_split(int (*split)(void)) {
+    if (t_kept_split) return split();
+    uint64_t all = ~0ull, mask = 0;
+    call_orig_syscall(SYS_rt_sigprocmask, SIG_SETMASK, (unsigned long)&all, (unsigned long)&mask, 8, 0, 0);
+    pthread_mutex_lock(&g_kept_lock);
+    int shared = kept_threads() != 1;
+    int r = split();
+    int saved = errno;
+    if (r == 0 && shared) {
+        int n = g_kept_fd_count;
+        for (int i = 0; i < n; i++) t_kept_fds[i] = g_kept_fds[i];
+        t_kept_count = n;
+        t_kept_split = 1;
+    }
+    pthread_mutex_unlock(&g_kept_lock);
+    call_orig_syscall(SYS_rt_sigprocmask, SIG_SETMASK, (unsigned long)&mask, 0, 8, 0, 0);
+    errno = saved;
+    return r;
+}
+
+// In a forked child, whose only thread is the one that forked: a split thread's table is the child's.
+static void kept_forked(void) {
+    if (!t_kept_split) return;
+    for (int i = 0; i < t_kept_count; i++) g_kept_fds[i] = t_kept_fds[i];
+    g_kept_fd_count = t_kept_count;
+    t_kept_split = 0;
+    g_kept_split = 1;
 }
 
 static int is_kept_fd(int fd) {
