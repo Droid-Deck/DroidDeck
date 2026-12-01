@@ -2454,17 +2454,53 @@ static int black_fill_below(const struct draw_list *dl, int n) {
     return 1;
 }
 
+#define LAYER_CANDIDATE_DIAGNOSTICS 32u
+static unsigned g_layer_candidate_diag_count;
+static int g_layer_candidate_diag_limit;
+
+static void note_layer_candidate_skip(const struct vkp_draw *d, int index, int reason,
+                                      int scene_w, int scene_h) {
+    static int seen[LAYER_CANDIDATE_DIAGNOSTICS][8];
+    const int key[8] = {index, reason, scene_w, scene_h, d->dx, d->dy, d->dw, d->dh};
+    for (unsigned i = 0; i < g_layer_candidate_diag_count; i++)
+        if (!memcmp(seen[i], key, sizeof(key))) return;
+    if (g_layer_candidate_diag_count >= LAYER_CANDIDATE_DIAGNOSTICS) {
+        if (!g_layer_candidate_diag_limit++) droiddeck_log("layer", "zero-copy: further candidate-rejection details suppressed after %u signatures",
+                                                           LAYER_CANDIDATE_DIAGNOSTICS);
+        return;
+    }
+    memcpy(seen[g_layer_candidate_diag_count++], key, sizeof(key));
+    const char *why = reason == 1 ? "translucent draw" :
+                      reason == 2 ? "image is not DMA-BUF" :
+                      reason == 3 ? "source rectangle is outside/invalid" :
+                      reason == 4 ? "draw rectangle is outside scene or invalid" :
+                                    "not fullscreen and no black backing below";
+    droiddeck_log("layer", "zero-copy: candidate draw %d rejected: %s; scene %dx%d, dst %dx%d at %d,%d, src %.2f,%.2f %.2fx%.2f, image %dx%d",
+                  index, why, scene_w, scene_h, d->dw, d->dh, d->dx, d->dy,
+                  d->sx, d->sy, d->sw, d->sh, vkp_image_width(d->img), vkp_image_height(d->img));
+}
+
 static int layer_candidate(const struct draw_list *dl, int scene_w, int scene_h) {
     for (int i = dl->n - 1; i >= 0 && i >= dl->n - 2; i--) {
         const struct vkp_draw *d = &dl->d[i];
-        if (d->blend) continue;
-        if (!vkp_image_is_dmabuf(d->img)) continue;
+        if (d->blend) { note_layer_candidate_skip(d, i, 1, scene_w, scene_h); continue; }
+        if (!vkp_image_is_dmabuf(d->img)) { note_layer_candidate_skip(d, i, 2, scene_w, scene_h); continue; }
         if (d->sx < 0 || d->sy < 0 || d->sw < 1.0f || d->sh < 1.0f ||
             d->sx + d->sw >= vkp_image_width(d->img) + 1.0f ||
-            d->sy + d->sh >= vkp_image_height(d->img) + 1.0f) continue;
+            d->sy + d->sh >= vkp_image_height(d->img) + 1.0f) {
+            note_layer_candidate_skip(d, i, 3, scene_w, scene_h);
+            continue;
+        }
         if (d->dx == 0 && d->dy == 0 && d->dw == scene_w && d->dh == scene_h) return i;
         if (d->dx < 0 || d->dy < 0 || d->dw <= 0 || d->dh <= 0 || d->dx + d->dw > scene_w ||
-            d->dy + d->dh > scene_h || !black_fill_below(dl, i)) continue;
+            d->dy + d->dh > scene_h) {
+            note_layer_candidate_skip(d, i, 4, scene_w, scene_h);
+            continue;
+        }
+        if (!black_fill_below(dl, i)) {
+            note_layer_candidate_skip(d, i, 5, scene_w, scene_h);
+            continue;
+        }
         return i;
     }
     return -1;
