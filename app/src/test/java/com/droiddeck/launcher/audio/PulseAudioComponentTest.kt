@@ -230,8 +230,10 @@ class PulseAudioComponentTest {
         val generation = host.begin()
         assertTrue(host.launch(generation) { 31700 })
         val first = host.token()
-        assertTrue(host.exited(generation))
         val next = host.begin()
+        // Before the replacement launches, token still equals launches, but pid is stopped.
+        host.markLowLatencyFailed(first)
+        assertFalse(host.preferStandardPerformanceMode())
         assertTrue(host.launch(next) { 31701 })
         host.markLowLatencyFailed(first)
         assertFalse(host.preferStandardPerformanceMode())

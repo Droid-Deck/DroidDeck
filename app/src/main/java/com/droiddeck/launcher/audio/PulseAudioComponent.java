@@ -110,7 +110,7 @@ public class PulseAudioComponent extends SessionPart {
         }
 
         synchronized void markLowLatencyFailed(long token) {
-            if (token == launches) preferStandardPerformanceMode = true;
+            if (token == launches && pid > 1) preferStandardPerformanceMode = true;
         }
 
         synchronized void markSinkReady(long token) {
@@ -340,7 +340,7 @@ public class PulseAudioComponent extends SessionPart {
                     host.markSinkReady(token);
                     line = "== client sink: DirectAudio did not come up at start; retried and got " + loadedAs;
                 } else if (!host.live(token)) {
-                    line = "== client sink: audio host exited during sink recovery; replacement host will retry with standard AAudio mode";
+                    line = "== client sink: audio host exited during sink recovery";
                 } else {
                     line = "== client sink: DirectAudio did not come up and the AAudio fallback failed too after 5 retries - no client sound."
                             + " If audio.log shows AAUDIO_ERROR_DISCONNECTED, Android refused the audio output: rebooting the phone usually fixes this";
