@@ -1586,9 +1586,11 @@ static void ddh_try_as(const char *filename, char *const argv[], char *const env
     // Tests only ("FD"): the forked child waits for a byte on FD before it exits, as one descheduled
     // here would, while its program's exit may already be in the table.
     const char *hold = ddh_env(envp, "DDH_TEST_SHIM_HOLD");
-    if (hold) {
+    char *end = NULL;
+    long hold_fd = hold && *hold ? strtol(hold, &end, 10) : -1;
+    if (hold_fd > 0 && hold_fd < INT_MAX && end && *end == 0) {
         char c;
-        while (syscall(SYS_read, atoi(hold), &c, 1) < 0 && errno == EINTR) {}
+        while (syscall(SYS_read, (int)hold_fd, &c, 1) < 0 && errno == EINTR) {}
     }
     syscall(SYS_exit_group, 0);
 }
