@@ -13,9 +13,11 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -37,6 +39,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -112,6 +115,7 @@ internal fun BottomBar(
     remember { RailLabels.load(barContext) }
     val iconOnly = !RailLabels.shown
     Row(modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface), verticalAlignment = Alignment.CenterVertically) {
+        TriggerHint("LT", vertical = false)
         BoxWithConstraints(Modifier.weight(1f)) {
             val itemWidth = (maxWidth / keys.size).coerceIn(56.dp, 88.dp)
             Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).onPlaced { content[0] = it }) {
@@ -123,11 +127,36 @@ internal fun BottomBar(
                 }
             }
         }
+        TriggerHint("RT", vertical = false)
         if (s.running != null) ResumeRailItem(s.running, compact = true, iconOnly = true, a.onResume)
     }
 }
 
 internal fun navigationKeys(s: FrontEndState) = NavTabs.bar(s)
+
+internal object PadHints {
+    var shown by mutableStateOf(false)
+}
+
+@Composable
+private fun TriggerHint(label: String, vertical: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    val line = LocalPalette.current.line2
+    AnimatedVisibility(
+        PadHints.shown,
+        enter = (if (vertical) expandVertically(Motion.tw(220)) else expandHorizontally(Motion.tw(220))) + fadeIn(Motion.tw(220)),
+        exit = (if (vertical) shrinkVertically(Motion.tw(180)) else shrinkHorizontally(Motion.tw(180))) + fadeOut(Motion.tw(160)),
+    ) {
+        Text(
+            label, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = colors.onSurfaceVariant, maxLines = 1,
+            modifier = Modifier.padding(if (vertical) PaddingValues(vertical = 6.dp) else PaddingValues(horizontal = 8.dp))
+                .clip(TriggerHintShape).background(colors.surfaceVariant).border(1.dp, line, TriggerHintShape)
+                .padding(horizontal = 8.dp, vertical = 3.dp),
+        )
+    }
+}
+
+private val TriggerHintShape = RoundedCornerShape(8.dp)
 
 internal object RailLabels {
     var shown by mutableStateOf(true)
@@ -157,6 +186,7 @@ internal fun SideRail(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier.width(if (iconOnly) 64.dp else 92.dp).background(colors.surface).padding(vertical = if (compact) 8.dp else 12.dp),
     ) {
+        TriggerHint("LT", vertical = true)
         val count = navigationKeys(s).size
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
         val fit = (maxHeight / count - 4.dp).coerceIn(44.dp, if (iconOnly) 48.dp else if (compact) 52.dp else 60.dp)
@@ -182,6 +212,7 @@ internal fun SideRail(
         }
         }
         }
+        TriggerHint("RT", vertical = true)
         var lastRunning by remember { mutableStateOf("") }
         if (s.running != null) lastRunning = s.running
         AnimatedVisibility(

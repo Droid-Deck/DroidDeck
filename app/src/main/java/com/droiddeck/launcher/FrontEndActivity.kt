@@ -2144,6 +2144,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 com.droiddeck.launcher.ui.ScreenTaps.count++
+                if (event.isFromSource(android.view.InputDevice.SOURCE_TOUCHSCREEN)) com.droiddeck.launcher.ui.PadHints.shown = false
                 touchDownX = event.rawX
                 touchDownY = event.rawY
                 touchDragged = false
@@ -2177,6 +2178,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE)) return true
         }
         if (!triggerKeys.synthesizing && triggerKeys.nativeKey(event)) return true
+        if (event.action == KeyEvent.ACTION_DOWN && com.droiddeck.launcher.ui.ControllerHaptics.fromController(event)) com.droiddeck.launcher.ui.PadHints.shown = true
         val tabStep = com.droiddeck.launcher.ui.dualPageStep(event)
         val tabs = com.droiddeck.launcher.ui.MainTabSteps.handler
         if (tabStep == null && event.action == KeyEvent.ACTION_DOWN) com.droiddeck.launcher.ui.MainTabSteps.otherKeys++
