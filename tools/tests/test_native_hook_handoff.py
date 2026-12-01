@@ -372,6 +372,203 @@ static int zombie(pid_t pid) {
   return end && end[1] == ' ' && end[2] == 'Z';
 }
 
+// A thread's state letter (R, S, Z...), or 0
+static char thread_state(pid_t tid) {
+  char path[64], stat[256];
+  snprintf(path, sizeof(path), "/proc/self/task/%d/stat", (int)tid);
+  FILE *f = fopen(path, "r");
+  if (!f) return 0;
+  size_t n = fread(stat, 1, sizeof(stat) - 1, f);
+  fclose(f);
+  stat[n] = 0;
+  char *end = strrchr(stat, ')');
+  return end && end[1] == ' ' ? end[2] : 0;
+}
+
+// The state of the hook's table entry for child (any table here), or -1 when it has none: a forked
+// child of this process when child is 0 (its pid in *found)
+static int entry_state_of(pid_t child, pid_t *found) {
+  char path[32], target[64];
+  for (int fd = 3; fd < 4096; fd++) {
+    snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
+    ssize_t n = readlink(path, target, sizeof(target) - 1);
+    if (n <= 0 || (target[n] = 0, strncmp(target, "/memfd:ddnatv-handoff", 21) != 0)) continue;
+    for (int slot = 0; slot < 1024; slot++) {
+      int32_t head[4];  // child, real, parent, state
+      if (pread(fd, head, sizeof(head), 64 + slot * 64) != (ssize_t)sizeof(head) || head[3] == 0) continue;
+      if (child ? head[0] == child : head[2] == getpid()) {
+        if (found) *found = head[0];
+        return head[3];
+      }
+    }
+  }
+  return -1;
+}
+
+// Whether the app's report of child's program (status, child: 32 bytes into its entry) is in the table
+static int reported(pid_t child) {
+  char path[32], target[64];
+  for (int fd = 3; fd < 4096; fd++) {
+    snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
+    ssize_t n = readlink(path, target, sizeof(target) - 1);
+    if (n <= 0 || (target[n] = 0, strncmp(target, "/memfd:ddnatv-handoff", 21) != 0)) continue;
+    for (int slot = 0; slot < 1024; slot++) {
+      int32_t head[1], report[2];
+      if (pread(fd, head, sizeof(head), 64 + slot * 64) == (ssize_t)sizeof(head) && head[0] == child &&
+          pread(fd, report, sizeof(report), 64 + slot * 64 + 32) == (ssize_t)sizeof(report) && report[1] == child)
+        return 1;
+    }
+  }
+  return 0;
+}
+
+// nohangtwo: a handed-off child whose program has exited while its forked child is held (the hook's
+// test switch), and an ordinary child that has exited: a WNOHANG wait for any child reports the latter
+static int nohang_two(const char *arg) {
+  int hold[2];
+  if (pipe(hold) != 0) return 1;
+  char fd[16];
+  snprintf(fd, sizeof(fd), "%d", hold[0]);
+  setenv("DDH_TEST_SHIM_HOLD", fd, 1);
+  pid_t a = fork();
+  if (a == 0) {
+    execl("/bin/target", "target", arg, (char *)NULL);
+    _exit(127);
+  }
+  if (a < 0) return 1;
+  unsetenv("DDH_TEST_SHIM_HOLD");
+  int done = 0;
+  for (int i = 0; i < 1000 && !(done = reported(a) || entry_state_of(a, NULL) == 2); i++) usleep(10000);
+  printf("aexited\t%d\n", done);
+  pid_t b = fork();
+  if (b == 0) _exit(5);
+  if (b < 0) return 1;
+  int ready = 0;
+  for (int i = 0; i < 500 && !(ready = zombie(b)); i++) usleep(10000);
+  printf("bwaitable\t%d\n", ready);
+  char path[32];
+  snprintf(path, sizeof(path), "/proc/%d", (int)a);
+  printf("aheld\t%d\n", access(path, F_OK) == 0 && !zombie(a));
+  int status = 0;
+  pid_t r = waitpid(-1, &status, WNOHANG);
+  printf("first\t%d\n", r == b);
+  printf("firstexit\t%d\n", r == b && WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+  if (write(hold[1], "1", 1) != 1) return 1;
+  r = waitpid(-1, &status, 0);
+  printf("second\t%d\n", r == a);
+  printf("exit\t%d\n", r == a && WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+  printf("again\t%d\n", (int)waitpid(-1, &status, WNOHANG));
+  return 0;
+}
+
+// reapbeforerecord: a thread forks a listed child and is held before its fork is recorded (the hook's
+// record gate); meanwhile another thread's blocking wait reaps the child's forked child and must go
+// on waiting for the program, not drop it when the record is made
+static int rbr_gate[2];
+static volatile pid_t rbr_tid;
+static volatile pid_t rbr_pid;
+static volatile pid_t rbr_got = -2;
+static int rbr_status;
+
+static void *rbr_forker(void *arg) {
+  char gate[32];
+  snprintf(gate, sizeof(gate), "%d %d", rbr_gate[0], (int)syscall(SYS_gettid));
+  setenv("DDH_TEST_RECORD_GATE", gate, 1);
+  rbr_tid = (pid_t)syscall(SYS_gettid);
+  pid_t pid = fork();
+  if (pid == 0) {
+    execl("/bin/target", "target", (const char *)arg, (char *)NULL);
+    _exit(127);
+  }
+  rbr_pid = pid;
+  return NULL;
+}
+
+static void *rbr_waiter(void *unused) {
+  (void)unused;
+  int status = 0;
+  pid_t r = waitpid(-1, &status, 0);
+  rbr_status = status;
+  rbr_got = r;
+  return NULL;
+}
+
+static int reap_before_record(const char *arg) {
+  if (pipe(rbr_gate) != 0) return 1;
+  pthread_t forker, waiter;
+  pthread_create(&forker, NULL, rbr_forker, (void *)arg);
+  pid_t child = 0;
+  int st = -1;
+  for (int i = 0; i < 1000 && (st = entry_state_of(0, &child)) != 1; i++) usleep(10000);
+  int exited = 0;
+  for (int i = 0; st == 1 && i < 500 && !(exited = zombie(child)); i++) usleep(10000);
+  printf("handed\t%d\n", st == 1 && exited);
+  pthread_create(&waiter, NULL, rbr_waiter, NULL);
+  char path[32];
+  snprintf(path, sizeof(path), "/proc/%d", (int)child);
+  int reaped = 0;
+  for (int i = 0; i < 500 && !(reaped = access(path, F_OK) != 0); i++) usleep(10000);
+  printf("shimreaped\t%d\n", reaped);
+  printf("unrecorded\t%d\n", rbr_pid == 0);
+  if (write(rbr_gate[1], "1", 1) != 1) return 1;
+  pthread_join(forker, NULL);
+  printf("forked\t%d\n", rbr_pid == child);
+  usleep(500000);
+  printf("waiting\t%d\n", rbr_got == -2);
+  kill(child, SIGTERM);
+  pthread_join(waiter, NULL);
+  printf("got\t%d\n", rbr_got == child);
+  printf("signal\t%d\n", rbr_got == child && WIFSIGNALED(rbr_status) ? WTERMSIG(rbr_status) : -1);
+  return 0;
+}
+
+// waitidblocked: the child holds before its exec until the parent's waitid(P_PID) has been seen blocked
+// (its thread asleep) with no entry claimed yet, so the wait begins before the handoff exists
+static siginfo_t wb_info;
+static volatile int wb_done = -2;
+static pid_t wb_child;
+static volatile pid_t wb_tid;
+
+static void *wb_waiter(void *unused) {
+  (void)unused;
+  wb_tid = (pid_t)syscall(SYS_gettid);
+  memset(&wb_info, 0, sizeof(wb_info));
+  wb_done = waitid(P_PID, (id_t)wb_child, &wb_info, WEXITED);
+  return NULL;
+}
+
+static int waitid_blocked(const char *arg) {
+  int go[2];
+  if (pipe(go) != 0) return 1;
+  wb_child = fork();
+  if (wb_child == 0) {
+    char c;
+    close(go[1]);
+    if (read(go[0], &c, 1) != 1) _exit(126);
+    execl("/bin/target", "target", arg, (char *)NULL);
+    _exit(127);
+  }
+  if (wb_child < 0) return 1;
+  close(go[0]);
+  pthread_t waiter;
+  pthread_create(&waiter, NULL, wb_waiter, NULL);
+  int asleep = 0;
+  for (int i = 0; i < 500 && asleep < 10; i++) {
+    usleep(20000);
+    asleep = wb_tid && wb_done == -2 && thread_state(wb_tid) == 'S' ? asleep + 1 : 0;
+  }
+  printf("blocked\t%d\n", asleep >= 10);
+  printf("unclaimed\t%d\n", entry_state_of(wb_child, NULL) < 0);
+  if (write(go[1], "1", 1) != 1) return 1;
+  pthread_join(waiter, NULL);
+  printf("same\t%d\n", wb_done == 0 && wb_info.si_pid == wb_child);
+  printf("code\t%d\n", wb_info.si_code);
+  printf("exit\t%d\n", wb_info.si_status);
+  int status = 0;
+  printf("again\t%d\n", (int)waitpid(-1, &status, WNOHANG));
+  return 0;
+}
+
 static void *bystander(void *unused) {
   (void)unused;
   int status = 0;
@@ -428,6 +625,9 @@ int main(int argc, char **argv) {
     nothread_go(1);
     pthread_exit(NULL);  // the main thread ends too; the others finish the process
   }
+  if (strcmp(argv[1], "nohangtwo") == 0) return nohang_two(argv[2]);
+  if (strcmp(argv[1], "reapbeforerecord") == 0) return reap_before_record(argv[2]);
+  if (strcmp(argv[1], "waitidblocked") == 0) return waitid_blocked(argv[2]);
   if (strcmp(argv[1], "laterecord") == 0) return late_record(argv[2], 0);
   if (strcmp(argv[1], "laterecordlive") == 0) return late_record(argv[2], 1);
   if (strcmp(argv[1], "laterecordearly") == 0) return late_record(argv[2], 2);
@@ -967,6 +1167,22 @@ int main(void) {
   printf("shared\t%d\n", is(950, "/dev/null"));
   close(900);
   printf("pidfd\t%d\n", is(900, "anon_inode:[pidfd]") && is(901, "anon_inode:[pidfd]"));
+  printf("parent\t%d\n", (int)getppid());
+  return 0;
+}
+"""
+
+# A worker's program that checks its parent through the hook's pidfd (kept at 900) when it has one
+PIDFDPPID = r"""
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+int main(void) {
+  char target[64];
+  ssize_t n = readlink("/proc/self/fd/900", target, sizeof(target) - 1);
+  target[n > 0 ? n : 0] = 0;
+  printf("pidfd\t%d\n", strcmp(target, "anon_inode:[pidfd]") == 0);
   printf("parent\t%d\n", (int)getppid());
   return 0;
 }
@@ -1664,10 +1880,72 @@ class NativeHookHandoffTest(unittest.TestCase):
         self.assertEqual("1", self.ppid_in_worker(forker.pid))
         self.assertEqual("Z", stat.read_text().rsplit(")", 1)[1].split()[0])
 
+    def test_through_its_pidfd_a_handed_off_programs_live_parent_is_its_parent(self):
+        parent, result, out = self.run_worker_program("pidfdlive", PIDFDPPID)
+        self.assertEqual("1", result.get("pidfd"), out.stdout + out.stderr)
+        self.assertEqual(str(parent), result.get("parent"), out.stdout)
+
+    def test_through_its_pidfd_a_handed_off_programs_unreaped_parent_is_gone(self):
+        forker = subprocess.Popen(["true"])
+        self.addCleanup(forker.wait)
+        stat = Path("/proc/%d/stat" % forker.pid)
+        pause = threading.Event()
+        for _ in range(100):
+            if stat.read_text().rsplit(")", 1)[1].split()[0] == "Z":
+                break
+            pause.wait(0.05)
+        self.assertEqual("Z", stat.read_text().rsplit(")", 1)[1].split()[0])
+        # a pidfd opens for an exited parent that is not reaped, and reads as exited
+        _, result, out = self.run_worker_program("pidfdzombie", PIDFDPPID, parent=forker.pid)
+        self.assertEqual("1", result.get("pidfd"), out.stdout + out.stderr)
+        self.assertEqual("1", result.get("parent"), out.stdout)
+        self.assertEqual("Z", stat.read_text().rsplit(")", 1)[1].split()[0])
+
+    def test_without_a_pidfd_a_handed_off_programs_gone_parent_is_init(self):
+        # no process has the pid, so no pidfd: /proc answers
+        _, result, out = self.run_worker_program("pidfdgone", PIDFDPPID, parent=4194303)
+        self.assertEqual("0", result.get("pidfd"), out.stdout + out.stderr)
+        self.assertEqual("1", result.get("parent"), out.stdout)
+
+    def test_wnohang_reports_a_ready_child_while_a_handoffs_forked_child_runs(self):
+        result, requests, out = self.run_parent("nohangtwo", "3")
+        self.assertEqual(1, len(requests), out.stderr)
+        # the state this is about: the program's exit in the table, its forked child alive, the other ready
+        self.assertEqual("1", result.get("aexited"), out.stdout + out.stderr)
+        self.assertEqual("1", result.get("bwaitable"), out.stdout)
+        self.assertEqual("1", result.get("aheld"), out.stdout)
+        self.assertEqual("1", result.get("first"), out.stdout)
+        self.assertEqual("5", result.get("firstexit"), out.stdout)
+        self.assertEqual("1", result.get("second"), out.stdout)
+        self.assertEqual("3", result.get("exit"), out.stdout)
+        self.assertEqual("-1", result.get("again"), out.stdout)
+
+    def test_a_wait_reaping_an_unrecorded_forked_child_gets_the_program(self):
+        result, requests, out = self.run_parent("reapbeforerecord", "sleep")
+        self.assertEqual(1, len(requests), out.stderr)
+        self.assertEqual("1", result.get("handed"), out.stdout + out.stderr)
+        # the ordering this is about: reaped by the other thread's wait while the fork is not recorded
+        self.assertEqual("1", result.get("shimreaped"), out.stdout)
+        self.assertEqual("1", result.get("unrecorded"), out.stdout)
+        self.assertEqual("1", result.get("forked"), out.stdout)
+        self.assertEqual("1", result.get("waiting"), out.stdout)
+        self.assertEqual("1", result.get("got"), out.stdout)
+        self.assertEqual(str(signal.SIGTERM.value), result.get("signal"), out.stdout)
+
+    def test_a_waitid_blocked_before_the_childs_claim_reports_the_program(self):
+        result, requests, out = self.run_parent("waitidblocked", "7")
+        self.assertEqual(1, len(requests), out.stderr)
+        self.assertEqual("1", result.get("blocked"), out.stdout + out.stderr)
+        self.assertEqual("1", result.get("unclaimed"), out.stdout)
+        self.assertEqual("1", result.get("same"), out.stdout)
+        self.assertEqual(str(CLD_EXITED), result.get("code"), out.stdout)
+        self.assertEqual("7", result.get("exit"), out.stdout)
+        self.assertEqual("-1", result.get("again"), out.stdout)
+
     def test_any_other_program_has_its_real_parent(self):
         self.assertEqual(str(os.getpid()), self.ppid_in_worker(None))
 
-    def run_worker_program(self, name, source, table_fd=None):
+    def run_worker_program(self, name, source, table_fd=None, parent=None):
         # As a worker's program with a table of its own: slot 0 for a child that started after any
         # parent, which is a live process here. Returns the parent's pid, what the program printed
         # and the run.
@@ -1684,17 +1962,19 @@ class NativeHookHandoffTest(unittest.TestCase):
             os.dup2(table, table_fd)
             self.addCleanup(os.close, table_fd)
             table = table_fd
-        forker = subprocess.Popen(["sleep", "60"])
-        self.addCleanup(forker.wait)
-        self.addCleanup(forker.kill)
-        env = {"LD_PRELOAD": str(self.hook), "DDNATV_ROOT": str(self.root), "DDH_TABLE": "%d:0:%d:0" % (table, forker.pid)}
+        if parent is None:
+            forker = subprocess.Popen(["sleep", "60"])
+            self.addCleanup(forker.wait)
+            self.addCleanup(forker.kill)
+            parent = forker.pid
+        env = {"LD_PRELOAD": str(self.hook), "DDNATV_ROOT": str(self.root), "DDH_TABLE": "%d:0:%d:0" % (table, parent)}
         settings = " ".join("-E %s=%s" % item for item in env.items()) if self.prefix else \
             " ".join("%s=%s" % item for item in env.items())
         worker = "-E DDH_WORKER_PID=$$" if self.prefix else "DDH_WORKER_PID=$$"
         runner = " ".join(self.prefix) + " " + settings + " " + worker if self.prefix else "env " + settings + " " + worker
         out = subprocess.run(["sh", "-c", "exec %s %s" % (runner, probe)], capture_output=True, text=True, timeout=60,
                              pass_fds=(table,))
-        return forker.pid, dict(line.split("\t", 1) for line in out.stdout.splitlines() if "\t" in line), out
+        return parent, dict(line.split("\t", 1) for line in out.stdout.splitlines() if "\t" in line), out
 
     def test_a_dup2_onto_the_parents_pidfd_while_a_close_range_runs_closes_no_kept_fd(self):
         parent, result, out = self.run_worker_program("duprace", DUPRACE, table_fd=1000)

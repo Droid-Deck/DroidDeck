@@ -1583,6 +1583,13 @@ static void ddh_try_as(const char *filename, char *const argv[], char *const env
     int expected = DDH_CLAIMED;
     // the app may already have written DDH_EXITED for a program that ended at once
     __atomic_compare_exchange_n(&e->state, &expected, DDH_HANDED, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
+    // Tests only ("FD"): the forked child waits for a byte on FD before it exits, as one descheduled
+    // here would, while its program's exit may already be in the table.
+    const char *hold = ddh_env(envp, "DDH_TEST_SHIM_HOLD");
+    if (hold) {
+        char c;
+        while (syscall(SYS_read, atoi(hold), &c, 1) < 0 && errno == EINTR) {}
+    }
     syscall(SYS_exit_group, 0);
 }
 
