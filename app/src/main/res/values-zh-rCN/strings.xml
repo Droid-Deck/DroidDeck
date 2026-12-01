@@ -2189,6 +2189,7 @@
     <string name="bottom_qam_layout_left">左侧</string>
     <string name="bottom_qam_layout_center">居中</string>
     <string name="bottom_qam_layout_right">右侧</string>
+    <string name="bottom_qam_layout_split">分屏</string>
     <string name="bottom_qam_unavailable">Steam 快速访问菜单暂不可用。</string>
     <string name="bottom_page_telemetry">游戏内数据</string>
     <string name="bottom_hud_group">下屏 HUD</string>

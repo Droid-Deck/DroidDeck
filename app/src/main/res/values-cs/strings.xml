@@ -2186,6 +2186,7 @@
     <string name="bottom_qam_layout_left">Vlevo</string>
     <string name="bottom_qam_layout_center">Na střed</string>
     <string name="bottom_qam_layout_right">Vpravo</string>
+    <string name="bottom_qam_layout_split">Rozděleno</string>
     <string name="bottom_qam_unavailable">Nabídka rychlého přístupu Steamu zatím není k dispozici.</string>
     <string name="bottom_page_telemetry">Statistiky ve hře</string>
     <string name="bottom_hud_group">HUD na spodní obrazovce</string>

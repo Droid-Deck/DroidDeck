@@ -2112,6 +2112,7 @@
     <string name="bottom_qam_layout_left">Kiri</string>
     <string name="bottom_qam_layout_center">Tengah</string>
     <string name="bottom_qam_layout_right">Kanan</string>
+    <string name="bottom_qam_layout_split">Terbahagi</string>
     <string name="bottom_qam_unavailable">Menu Akses Pantas Steam belum tersedia.</string>
     <string name="bottom_page_telemetry">Statistik dalam permainan</string>
     <string name="bottom_hud_group">HUD skrin bawah</string>

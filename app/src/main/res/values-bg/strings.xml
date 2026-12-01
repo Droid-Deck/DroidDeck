@@ -2136,6 +2136,7 @@
     <string name="bottom_qam_layout_left">Вляво</string>
     <string name="bottom_qam_layout_center">В центъра</string>
     <string name="bottom_qam_layout_right">Вдясно</string>
+    <string name="bottom_qam_layout_split">Разделено</string>
     <string name="bottom_qam_unavailable">Менюто за бърз достъп на Steam още не е налично.</string>
     <string name="bottom_page_telemetry">Статистика в играта</string>
     <string name="bottom_hud_group">HUD на долния екран</string>
