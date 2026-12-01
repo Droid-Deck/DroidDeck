@@ -45,19 +45,21 @@ exit "$GL_STATUS"
         self.gl = text[text.index('    if [ "${DD_VENUS:-0}" = 1 ]'):text.index('    rm -f "$HOME/.dd-restart-game"')]
         self.gl = self.gl.replace("/usr/local/bin/droiddeck-glprobe", shlex.quote(str(self.glprobe)))
         self.gamescope = text[text.index("run_gamescope() ("):text.index("collect_steam_logs() {")]
+        self.stop_trap = text[text.index("collect_steam_logs() {"):text.index('if [ -n "${DD_VK_DRIVER:-}" ]; then')]
 
     def run_graphics(self, mode="bridge", path="bridge", smoke_status=1, vulkan_status=0,
                      info="nullDescriptor = true", gl_status=None, variant="", verbose=False,
-                     missing_socket=False, stopping=False, nested=False):
+                     missing_socket=False, stopping=False, nested=False, stop_during_probe=False):
         exit_file = self.root / "steam-exit"
         exit_file.unlink(missing_ok=True)
         sock = str(self.root / ("absent.sock" if missing_socket else "server.sock"))
-        env = dict(os.environ, PATH=str(self.bin), XDG_RUNTIME_DIR=str(self.root), DD_INSIDE="",
+        env = dict(os.environ, PATH=str(self.bin), HOME=str(self.root), XDG_RUNTIME_DIR=str(self.root), DD_INSIDE="",
                    DD_MALI_GRAPHICS_MODE=mode,
                    DD_DEBUG_DIR=str(self.root), DD_STEAM_EXIT_FILE=str(exit_file),
                    DD_VKBRIDGE_FALLBACK_ICD=str(self.icd), VKBRIDGE_SOCKET=sock, VTEST_SOCKET_NAME=sock,
                    DD_VENUS_WAIT_MS="100", DD_VKBRIDGE_WAIT_MS="100", dd_stopping="1" if stopping else "",
                    SMOKE_STATUS=str(smoke_status), VULKAN_STATUS=str(vulkan_status), VULKAN_INFO=info,
+                   STOP_DURING_PROBE=str(int(stop_during_probe)),
                    GALLIUM_DRIVER="zink", LIBGL_ALWAYS_SOFTWARE="0", ZINK_DESCRIPTORS="lazy",
                    GL_STATUS=str(gl_status), GL_VARIANT=variant, GL_VERBOSE=str(int(verbose)))
         for flag, component in (("DD_VKBRIDGE", "bridge"), ("DD_VENUS", "venus")):
@@ -68,6 +70,11 @@ exit "$GL_STATUS"
         stubs = '''
 step() { :; }
 timeout() {
+  if [ "$STOP_DURING_PROBE" = 1 ]; then
+    echo "$2" > "$DD_DEBUG_DIR/probe-started"
+    kill -TERM "$$"
+    return 143
+  fi
   if [ "$2" = /usr/local/bin/droiddeck-vkbridge-smoke ]; then
     [ "$SMOKE_STATUS" = 0 ] || echo 'FAIL memory sharing'
     return "$SMOKE_STATUS"
@@ -75,7 +82,7 @@ timeout() {
   command timeout "$@"
 }
 '''
-        script = stubs + self.graphics + (self.gl if gl_status is not None else "")
+        script = stubs + self.stop_trap + self.graphics + (self.gl if gl_status is not None else "")
         if nested:
             child = self.root / "child.sh"
             child.write_text(script)
@@ -147,6 +154,16 @@ timeout() {
             result = self.run_graphics(mode=path, path=path, missing_socket=True, stopping=True)
             self.assertEqual(0, result.returncode, result.stderr + result.stdout)
             self.assertNotIn("mali graphics failed", result.stdout)
+
+    def test_stop_during_fixed_graphics_probe_exits_cleanly(self):
+        for path, probe in (("bridge", "/usr/local/bin/droiddeck-vkbridge-smoke"), ("venus", "vulkaninfo")):
+            with self.subTest(path=path):
+                result = self.run_graphics(mode=path, path=path, stop_during_probe=True)
+                self.assertEqual(probe, (self.root / "probe-started").read_text().strip())
+                self.assertEqual(0, result.returncode, result.stderr + result.stdout)
+                self.assertNotIn("mali graphics failed", result.stdout + result.stderr)
+                self.assertNotIn("CONTINUED", result.stdout)
+                self.assertFalse((self.root / "steam-exit").exists())
 
 
 if __name__ == "__main__":

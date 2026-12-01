@@ -277,6 +277,7 @@ vkbridge_wait_socket() {
   done
 }
 mali_graphics_failed() {
+  [ -z "${dd_stopping:-}" ] || exit 0
   echo "== mali graphics failed: $*"
   [ -z "${DD_STEAM_EXIT_FILE:-}" ] || printf '69\n' > "$DD_STEAM_EXIT_FILE"
   exit 69
