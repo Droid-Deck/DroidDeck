@@ -282,7 +282,7 @@ internal fun StoresPage(s: FrontEndState, a: FrontEndActions, modifier: Modifier
             StoreTheme(Store.byId(focusedChip ?: chip)) {
                 Rise(0) {
                     StoreChips(
-                        chip, focusedChip, tabs,
+                        chip, focusedChip, tabs, bumpers = openGame == null,
                         onStore = { st -> openModes(st) },
                         onFocusChip = { focusedChip = it },
                         onSettings = { at -> if (at != null) StoresMotion.ask(storesSettingsStep(at, liveState, a, pal.signal) { ManageStores.custom = false; ManageStores.open = true }) },
@@ -454,7 +454,7 @@ private fun StoreDot(store: Store, signedIn: Boolean) {
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun StoreChips(
-    selected: String, focused: String?, tabs: List<StoreTab>,
+    selected: String, focused: String?, tabs: List<StoreTab>, bumpers: Boolean,
     onStore: (Store) -> Unit, onSettings: (Rect?) -> Unit, onFocusChip: (String?) -> Unit,
 ) {
     val pal = LocalPalette.current
@@ -470,6 +470,8 @@ private fun StoreChips(
     val tabScroll = rememberScrollState()
     Box(Modifier.fillMaxWidth()) {
         Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            val hints = bumpers && keys.size > 1
+            if (hints) PadHint("LB", vertical = false, inset = 0.dp)
             Box(Modifier.weight(1f).edgeFade(tabScroll).horizontalScroll(tabScroll)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.focusGroup()) {
                     for (tab in tabs) {
@@ -492,6 +494,7 @@ private fun StoreChips(
                 }
                 ChipGlide(keys.indexOf(highlighted), bounds[highlighted], tint, visible = fillShown)
             }
+            if (hints) PadHint("RB", vertical = false, inset = 0.dp)
             var cogAt by remember { mutableStateOf<Rect?>(null) }
             Box(Modifier.onGloballyPositioned { cogAt = it.boundsInRoot() }) {
                 IconChip(Icons.Filled.Settings, stringResource(R.string.stores_settings)) { onSettings(cogAt) }
