@@ -1571,20 +1571,33 @@ class AppInfoTest(unittest.TestCase):
             tool, bin_dir = Path(tmp) / "droiddeck-fex", Path(tmp) / "bin"
             self.COMPAT["build_fex_tool"](str(tool))
             bin_dir.mkdir()
-            affinity = Path(tmp) / "affinity"
-            (bin_dir / "taskset").write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" > "{affinity}"\n')
-            (bin_dir / "taskset").chmod(0o755)
+            real_taskset = shutil.which("taskset")
+            self.assertIsNotNone(real_taskset)
+            inherited = sorted(os.sched_getaffinity(0))
+            self.assertGreater(len(inherited), 1)
+            chosen = str(inherited[0])
+            (bin_dir / "taskset").symlink_to(real_taskset)
             fex = bin_dir / "fex"
-            fex.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+            fex.write_text('#!' + sys.executable + '\nimport json, os, sys\nprint(json.dumps([sorted(os.sched_getaffinity(0)), sys.argv[1:]]))\nsys.exit(37)\n')
             fex.chmod(0o755)
             launcher = tool / "droiddeck-fex-tool"
             launcher.write_text(launcher.read_text().replace("/usr/local/bin/droiddeck-fex", str(fex)))
-            env = dict(os.environ, PATH="%s:%s" % (bin_dir, os.environ.get("PATH", "")), DD_GAME_CPUS="2-7")
-            run = subprocess.run([str(launcher), "waitforexitandrun", "/games/a/game"],
-                                 env=env, capture_output=True, text=True, timeout=10, check=True)
-            self.assertRegex(affinity.read_text(), r"^-cp 2-7 [0-9]+\n$")
-            self.assertEqual(run.stdout.splitlines(), ["steam", "waitforexitandrun", "/games/a/game"])
-            self.assertIn("game cores 2-7", run.stderr)
+            env = {key: value for key, value in os.environ.items() if not key.startswith("DD_")}
+            env.update(PATH="%s:%s" % (bin_dir, os.environ.get("PATH", "")), DD_GAME_CPUS=chosen)
+            for refused in (False, True):
+                with self.subTest(refused=refused):
+                    if refused:
+                        (bin_dir / "taskset").unlink()
+                        (bin_dir / "taskset").write_text("#!/bin/sh\nexit 1\n")
+                        (bin_dir / "taskset").chmod(0o755)
+                    run = subprocess.run([str(launcher), "waitforexitandrun", "/games/a game", "", "*; argument"],
+                                         env=env, capture_output=True, text=True, timeout=10)
+                    self.assertEqual(run.returncode, 37, run.stderr)
+                    self.assertEqual(json.loads(run.stdout),
+                                     [inherited if refused else [inherited[0]],
+                                      ["steam", "waitforexitandrun", "/games/a game", "", "*; argument"]])
+                    self.assertIn("game cores " + chosen, run.stderr)
+                    self.assertEqual("CPU affinity refused" in run.stderr, refused)
             self.assertIn('exec /usr/local/bin/droiddeck-steamvr-game "${DD_TASKSET[@]}" '
                           '/usr/local/bin/droiddeck-fex steam "$verb" "$@"', self.COMPAT["FEX_LAUNCHER_SH"])
 
