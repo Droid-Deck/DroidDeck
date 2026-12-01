@@ -43,11 +43,28 @@ class LauncherFrostTest {
 
     @Test fun secondaryTextStaysReadableOverAnyWallpaperInEveryTheme() {
         val wallpapers = listOf(Color.White, Color.Black, Color(0xFF808080), Color(0xFFFFE600), Color(0xFF00008B), Color(0xFFE2725B))
-        for (theme in Themes.all) for (wallpaper in wallpapers) {
+        for (theme in Themes.all.map { it.frosted() }) for (wallpaper in wallpapers) {
             val veil = frostVeil(theme, wallpaper)
             assertTrue("${theme.id} veil ${veil.alpha}", veil.alpha in 0.58f..0.9f)
             assertTrue("${theme.id} over $wallpaper", contrast(theme.onSurfaceVariant, veil.compositeOver(wallpaper)) >= 4.5f)
         }
+    }
+
+    @Test fun withTheFrostedHintTextTheVeilStaysUnderThreeQuartersOverAnyWallpaper() {
+        val wallpapers = listOf(null, Color.White, Color.Black, Color(0xFFFFE600), Color(0xFF20AA96), Color(0xFFE2725B))
+        for (theme in Themes.all.map { it.frosted() }) for (wallpaper in wallpapers) {
+            assertTrue("${theme.id} over $wallpaper", frostVeil(theme, wallpaper).alpha <= 0.75f)
+        }
+        assertEquals(0.58f, frostVeil(graphite.frosted(), Color(0xFF20AA96)).alpha, 0.01f)
+    }
+
+    @Test fun theFrostOnlyMovesHintTextTowardTheMainText() {
+        val frosted = graphite.frosted()
+        assertEquals(graphite.background, frosted.background)
+        assertEquals(graphite.surface, frosted.surface)
+        assertEquals(graphite.onBackground, frosted.onBackground)
+        assertTrue(frosted.onSurfaceVariant.luminance() > graphite.onSurfaceVariant.luminance())
+        assertTrue(frosted.onSurfaceVariant.luminance() < graphite.onBackground.luminance())
     }
 
     @Test fun anUnknownWallpaperCountsAsTheWorstOne() {

@@ -15,6 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import java.util.function.Consumer
 
@@ -27,6 +28,7 @@ private const val FROST_TINT_STEP = 0.04f
 private const val FROST_PANE_DARK = 0.46f
 private const val FROST_PANE_LIGHT = 0.62f
 private const val FROST_BLUR_DP = 28
+private const val FROST_TEXT_LIFT = 0.5f
 
 internal fun frostVeil(palette: Palette, wallpaper: Color?): Color {
     val light = palette.background.luminance() > 0.5f
@@ -37,6 +39,14 @@ internal fun frostVeil(palette: Palette, wallpaper: Color?): Color {
     ) alpha += FROST_TINT_STEP
     return palette.background.copy(alpha = alpha.coerceAtMost(FROST_TINT_MAX))
 }
+
+internal fun Palette.frosted(): Palette = Palette(
+    id, label, detail,
+    background = background, surface = surface, surfaceVariant = surfaceVariant, line = line, line2 = line2,
+    onBackground = onBackground, onSurfaceVariant = lerp(onSurfaceVariant, onBackground, FROST_TEXT_LIFT),
+    primary = primary, primary2 = primary2, onPrimary = onPrimary, signal = signal,
+    good = good, error = error, warning = warning,
+)
 
 @Composable
 internal fun frostedPane(color: Color): Color =
