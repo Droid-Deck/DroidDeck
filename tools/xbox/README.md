@@ -170,9 +170,22 @@ comes back with no device addresses attached, and no QoS probe is sent to any
 server FQDN. So the stall sits between the QoS server list and the first probe,
 not at the Live Configuration POST.
 
+The omission is on the remote side, not the local one. The title does serialize
+its own address — `xbl_devaddr GetLocal`, then `GetSnapshotAsBase64 len=72
+valid=1` — from this device's link-local IPv6 and its LAN IPv4, and after each of
+the two `GameSession` queries that come back empty it looks the
+`InsecureQosTraffic` template up again. What it never calls is
+`CreateFromSnapshotBase64`, the call that turns a QoS entry's address into a peer
+to measure: with no address on any entry there is nothing to build, so no pair is
+created and no probe leaves. The lobby it created also carries an empty member
+record (`PUT .../LobbySession/sessions/<id>` with `{"members":{"me":null}}`,
+`membersInfo count 0`), and a list of candidates with no address is the same
+absence one layer up.
+
 `tools/xbox/fh4-online-run.py` reports this state as `not_joined`; joining needs a
 working reference trace from a PC on the same account before the difference can be
-named.
+named — specifically whether that PC's `xplatqosservers` response carries a
+non-empty `serverSecureDeviceAddress` and what request differs when it does.
 
 Upstream contribution restrictions are respected: these are launcher, storage,
 build and file-lifecycle adapters in DroidDeck, not submitted reverse-engineering
