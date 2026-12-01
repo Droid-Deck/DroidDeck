@@ -2559,16 +2559,56 @@ static struct surface *surface_for_image(const struct vkp_image *img) {
 }
 
 static struct surface *ahb_layer_only_candidate(int scene_w, int scene_h) {
+    static struct {
+        const struct surface *surface;
+        int reason, scene_w, scene_h, w, h, buf_w, buf_h, x, y, src_set, dst_set, children;
+    } seen[32];
+    static unsigned seen_count;
+    static int limit_logged;
     struct surface *s;
-    int w, h;
+    int w = 0, h = 0, reason = 0;
     if (wl_list_empty(&g_toplevels)) return NULL;
     s = wl_container_of(g_toplevels.prev, s, toplevel_link);
-    if (!s->dmabuf_buf || s->dmabuf_buf->img || !ahb_swapchain_has_ahb(s->dmabuf_buf)) return NULL;
-    if ((g_desktop && !s->placed) || s->x != 0 || s->y != 0 || s->src_set || s->dst_set) return NULL;
-    if (!wl_list_empty(&s->children)) return NULL;
-    if (g_hide_shell && !strcmp(client_name(wl_resource_get_client(s->resource)), "explorer.exe")) return NULL;
+    if (!s->dmabuf_buf) reason = 1;
+    else if (s->dmabuf_buf->img) reason = 2;
+    else if (!ahb_swapchain_has_ahb(s->dmabuf_buf)) reason = 3;
+    else if ((g_desktop && !s->placed) || s->x != 0 || s->y != 0 || s->src_set || s->dst_set) reason = 4;
+    else if (!wl_list_empty(&s->children)) reason = 5;
+    else if (g_hide_shell && !strcmp(client_name(wl_resource_get_client(s->resource)), "explorer.exe")) reason = 6;
     surface_size(s, &w, &h);
-    if (w != scene_w || h != scene_h || s->buf_w != scene_w || s->buf_h != scene_h) return NULL;
+    if (!reason && (w != scene_w || h != scene_h || s->buf_w != scene_w || s->buf_h != scene_h)) reason = 7;
+    if (reason) {
+        int found = 0;
+        for (unsigned i = 0; i < seen_count; i++) {
+            if (seen[i].surface == s && seen[i].reason == reason && seen[i].scene_w == scene_w &&
+                seen[i].scene_h == scene_h && seen[i].w == w && seen[i].h == h &&
+                seen[i].buf_w == s->buf_w && seen[i].buf_h == s->buf_h && seen[i].x == s->x &&
+                seen[i].y == s->y && seen[i].src_set == s->src_set && seen[i].dst_set == s->dst_set &&
+                seen[i].children == !wl_list_empty(&s->children)) { found = 1; break; }
+        }
+        if (!found && seen_count < 32) {
+            seen[seen_count].surface = s; seen[seen_count].reason = reason;
+            seen[seen_count].scene_w = scene_w; seen[seen_count].scene_h = scene_h;
+            seen[seen_count].w = w; seen[seen_count].h = h; seen[seen_count].buf_w = s->buf_w; seen[seen_count].buf_h = s->buf_h;
+            seen[seen_count].x = s->x; seen[seen_count].y = s->y; seen[seen_count].src_set = s->src_set;
+            seen[seen_count].dst_set = s->dst_set; seen[seen_count].children = !wl_list_empty(&s->children);
+            seen_count++;
+            const char *why = reason == 1 ? "no DMA-BUF buffer" :
+                              reason == 2 ? "buffer is already importable by Vulkan" :
+                              reason == 3 ? "no registered gralloc AHardwareBuffer" :
+                              reason == 4 ? "surface is positioned/cropped/scaled" :
+                              reason == 5 ? "surface has child surfaces" :
+                              reason == 6 ? "hidden shell surface" : "surface or buffer dimensions differ from scene";
+            char name[160]; describe(s, name, sizeof(name));
+            droiddeck_log("layer", "zero-copy: AHardwareBuffer-only candidate rejected: %s; %s, scene %dx%d, surface %dx%d at %d,%d, buffer %dx%d, crop=%d destination=%d children=%d",
+                          why, name, scene_w, scene_h, w, h, s->x, s->y, s->buf_w, s->buf_h,
+                          s->src_set, s->dst_set, !wl_list_empty(&s->children));
+        } else if (!found && !limit_logged) {
+            limit_logged = 1;
+            droiddeck_log("layer", "zero-copy: further AHardwareBuffer-only candidate diagnostics suppressed after 32 signatures");
+        }
+        return NULL;
+    }
     return s;
 }
 
