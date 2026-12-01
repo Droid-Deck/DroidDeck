@@ -2485,6 +2485,34 @@ static void note_copy_scene(const struct draw_list *dl, int scene_w, int scene_h
                    vkp_image_is_dmabuf(t->img) ? "GPU" : "memory", t->blend ? ", translucent" : "");
 }
 
+static void note_layer_candidate_rejected(const struct draw_list *dl, int scene_w, int scene_h) {
+    static int said[16];
+    const struct vkp_draw *a = dl->n > 0 ? &dl->d[dl->n - 1] : NULL;
+    const struct vkp_draw *b = dl->n > 1 ? &dl->d[dl->n - 2] : NULL;
+    struct surface *sa = a ? surface_for_image(a->img) : NULL;
+    struct surface *sb = b ? surface_for_image(b->img) : NULL;
+    const int now[16] = {
+        dl->n, scene_w, scene_h,
+        a ? a->dx : 0, a ? a->dy : 0, a ? a->dw : 0, a ? a->dh : 0,
+        a ? vkp_image_width(a->img) : 0, a ? vkp_image_height(a->img) : 0,
+        a ? vkp_image_is_dmabuf(a->img) : 0, a ? a->blend : 0, sa && sa->dmabuf_buf ? 1 : 0,
+        b ? b->dw : 0, b ? b->dh : 0, b ? vkp_image_is_dmabuf(b->img) : 0, sb && sb->dmabuf_buf ? 1 : 0
+    };
+    if (!memcmp(now, said, sizeof(said))) return;
+    memcpy(said, now, sizeof(said));
+    droiddeck_log("layer", "zero-copy: no eligible fullscreen DMA-BUF layer candidate: scene %dx%d, %d draws; "
+                  "top draw %dx%d at %d,%d image %dx%d %s%s surface=%s dmabuf=%s; "
+                  "draw below %s %dx%d",
+                  scene_w, scene_h, dl->n, a ? a->dw : 0, a ? a->dh : 0, a ? a->dx : 0, a ? a->dy : 0,
+                  a ? vkp_image_width(a->img) : 0, a ? vkp_image_height(a->img) : 0,
+                  a && vkp_image_is_dmabuf(a->img) ? "DMA-BUF" : "non-DMA-BUF",
+                  a && a->blend ? " blended" : "",
+                  sa ? "associated" : "unassociated",
+                  sa && sa->dmabuf_buf ? "yes" : "no",
+                  b && vkp_image_is_dmabuf(b->img) ? "DMA-BUF" : "non-DMA-BUF",
+                  b ? b->dw : 0, b ? b->dh : 0);
+}
+
 static struct surface *surface_for_image(const struct vkp_image *img) {
     struct surface *s;
     wl_list_for_each(s, &g_surfaces, link)
@@ -2945,7 +2973,10 @@ static void render_scene(void) {
     struct surface *ls = li >= 0 ? surface_for_image(dl.d[li].img) : NULL;
     const struct vkp_draw *ld = li >= 0 ? &dl.d[li] : NULL;
     if (li < 0) ls = layer_only;
-    if (g_zero_copy && li < 0 && !ls && !blocked && !cardboard) note_copy_scene(&dl, w, h, cursor_on);
+    if (g_zero_copy && li < 0 && !ls && !blocked && !cardboard) {
+        if (!cursor_on && !bfi) note_layer_candidate_rejected(&dl, w, h);
+        note_copy_scene(&dl, w, h, cursor_on);
+    }
     if (cardboard) ls = NULL;
     if (cursor_on) ls = NULL;
     if (bfi) ls = NULL;
