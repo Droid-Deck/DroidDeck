@@ -113,7 +113,11 @@ Console recomps are never matched, because no store sells their dumps.
 ## UI
 
 - **Top of the page:** a header, one line saying what the tab does, a search box (name, game,
-  origin, repo), and filter chips with counts: All, You own the game, Bring your own files, Installed.
+  origin, repo), filter chips with counts (All, Installed, You own the game, Runs natively), and a
+  row of system chips built from the origins in the list, with the most entries first.
+  - "Runs natively" means the build that would install is arm64 Linux or an Android APK.
+  - Almost every entry needs the player's own game files, so that is shown on each card, not offered
+    as a filter.
 - **List:** a lazy grid, two columns from 820 dp and one below, capped at 300 cards until the player
   searches. Cards are sorted installed first, then games installed from a store, then owned games,
   then the rest by download count.

@@ -51,7 +51,7 @@ import com.droiddeck.launcher.store.UserAppsState
 import com.droiddeck.launcher.stores.Store
 import com.droiddeck.launcher.stores.StoresState
 
-internal enum class RecompFilter { ALL, OWNED, BRING, INSTALLED }
+internal enum class RecompFilter { ALL, INSTALLED, OWNED, NATIVE }
 
 internal class RecompRow(
     val entry: RecompCatalog.Entry, val data: RecompData.State, val installed: RecompInstaller.Installed?,
@@ -65,9 +65,18 @@ internal fun recompRows(): List<RecompRow> = RecompsState.entries.map { e ->
 internal fun RecompRow.matches(filter: RecompFilter): Boolean = when (filter) {
     RecompFilter.ALL -> true
     RecompFilter.OWNED -> data is RecompData.State.Found || data is RecompData.State.Owned
-    RecompFilter.BRING -> data is RecompData.State.BringYourOwn
     RecompFilter.INSTALLED -> installed != null
+    RecompFilter.NATIVE -> (installed?.platform?.let { RecompCatalog.Platform.of(it) } ?: entry.preferred()?.platform) in NATIVE
 }
+
+private val NATIVE = setOf(RecompCatalog.Platform.LINUX_ARM64, RecompCatalog.Platform.ANDROID)
+
+// The original systems present in the list, most entries first; a system with one entry is not worth a chip.
+internal fun recompSystems(rows: List<RecompRow>): List<Pair<String, Int>> =
+    rows.groupingBy { it.entry.origin }.eachCount().filter { (origin, n) -> origin.isNotEmpty() && n > 1 }
+        .toList().sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first })
+
+private fun RecompRow.onSystem(system: String?) = system == null || entry.origin == system
 
 // Installed first, then the ones whose game you already own, then the rest, each by popularity.
 internal fun RecompRow.rank(): Int = when {
@@ -100,12 +109,14 @@ internal fun RecompsPage(s: FrontEndState, a: FrontEndActions, onSelect: (String
         onDispose { lifecycle.removeObserver(observer) }
     }
     var filter by rememberSaveable { mutableStateOf(RecompFilter.ALL) }
+    var system by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     val rows = androidx.compose.runtime.remember(RecompsState.entries, RecompsState.data, RecompsState.installed, RecompsState.updates) {
         recompRows().sortedWith(compareBy<RecompRow> { it.rank() }.thenByDescending { it.entry.popularity }.thenBy { it.entry.name.lowercase() })
     }
     val searched = rows.filter { it.matches(query) }
-    val shown = searched.filter { it.matches(filter) }
+    val shown = searched.filter { it.matches(filter) && it.onSystem(system) }
+    val systems = recompSystems(searched.filter { it.matches(filter) })
     BoxWithConstraints(modifier) {
         val columns = if (maxWidth >= 820.dp) 2 else 1
         val full: androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> androidx.compose.foundation.lazy.grid.GridItemSpan =
@@ -127,8 +138,15 @@ internal fun RecompsPage(s: FrontEndState, a: FrontEndActions, onSelect: (String
                     )
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         RecompFilter.entries.forEach { f ->
-                            val count = searched.count { it.matches(f) }
+                            val count = searched.count { it.matches(f) && it.onSystem(system) }
                             TabChip("${filterLabel(f)} · $count", filter == f, Modifier.testTag("recomps-filter-${f.name.lowercase()}")) { filter = f }
+                        }
+                    }
+                    if (systems.size > 1) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TabChip(stringResource(R.string.recomps_every_system), system == null, Modifier.testTag("recomps-system-all")) { system = null }
+                        systems.forEach { (origin, n) ->
+                            TabChip("$origin · $n", system == origin, Modifier.testTag("recomps-system-$origin")) { system = if (system == origin) null else origin }
                         }
                     }
                     UserAppsState.lastError?.let { Box(Modifier.padding(top = 10.dp)) { Note(it) } }
@@ -161,8 +179,8 @@ internal fun RecompsPage(s: FrontEndState, a: FrontEndActions, onSelect: (String
 private fun filterLabel(f: RecompFilter) = stringResource(when (f) {
     RecompFilter.ALL -> R.string.recomps_filter_all
     RecompFilter.OWNED -> R.string.recomps_filter_owned
-    RecompFilter.BRING -> R.string.recomps_filter_bring
     RecompFilter.INSTALLED -> R.string.recomps_filter_installed
+    RecompFilter.NATIVE -> R.string.recomps_filter_native
 })
 
 @Composable

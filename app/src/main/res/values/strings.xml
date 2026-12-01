@@ -4409,7 +4409,8 @@
     <string name="recomps_lede">PC builds of classic games, made by recompiling or reimplementing them. DroidDeck installs the build and finds the game files you already own. It never downloads ROMs or game files.</string>
     <string name="recomps_filter_all">All</string>
     <string name="recomps_filter_owned">You own the game</string>
-    <string name="recomps_filter_bring">Bring your own files</string>
+    <string name="recomps_filter_native">Runs natively</string>
+    <string name="recomps_every_system">Every system</string>
     <string name="recomps_filter_installed">Installed</string>
     <string name="recomps_empty">The recomp list couldn\'t be loaded.</string>
     <string name="recomps_none_here">Nothing here yet.</string>
