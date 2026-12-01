@@ -422,9 +422,11 @@ static int reported(pid_t child) {
   return 0;
 }
 
-// nohangtwo: a handed-off child whose program has exited while its forked child is held (the hook's
-// test switch), and an ordinary child that has exited: a WNOHANG wait for any child reports the latter
-static int nohang_two(const char *arg) {
+// nohangtwo: a handed-off child A whose program has exited while its forked child is held (the hook's
+// test switch), and a child B that is ready: a WNOHANG wait reports B. kind 0: B ordinary, any child;
+// 1: B handed off too (its program exited, its forked child free to go); 2: a wait for our group
+// (waitpid(0)), with B ordinary and an exited child D in a group of its own, which it must not take.
+static int nohang_two(const char *arg, int kind) {
   int hold[2];
   if (pipe(hold) != 0) return 1;
   char fd[16];
@@ -446,23 +448,48 @@ static int nohang_two(const char *arg) {
     if (!done) usleep(10000);
   }
   printf("aexited\t%d\n", done);
+  pid_t d = 0;
+  if (kind == 2) {
+    d = fork();
+    if (d == 0) {
+      setpgid(0, 0);
+      _exit(6);
+    }
+    if (d < 0) return 1;
+  }
   pid_t b = fork();
-  if (b == 0) _exit(5);
+  if (b == 0) {
+    if (kind == 1) {
+      execl("/bin/target", "target", "5", (char *)NULL);
+      _exit(127);
+    }
+    _exit(5);
+  }
   if (b < 0) return 1;
   int ready = 0;
-  for (int i = 0; i < 500 && !(ready = zombie(b)); i++) usleep(10000);
+  for (int i = 0; i < 1000 && !ready; i++) {
+    int st = kind == 1 ? entry_state_of(b, NULL) : 0;
+    // a handed-off B: its exit in the table and its forked child exited, so nothing holds it back
+    ready = zombie(b) && (kind != 1 || st == 2 || (st == 1 && reported(b))) && (!d || zombie(d));
+    if (!ready) usleep(10000);
+  }
   printf("bwaitable\t%d\n", ready);
   char path[32];
   snprintf(path, sizeof(path), "/proc/%d", (int)a);
   printf("aheld\t%d\n", access(path, F_OK) == 0 && !zombie(a));
+  pid_t which = kind == 2 ? 0 : -1;
   int status = 0;
-  pid_t r = waitpid(-1, &status, WNOHANG);
+  pid_t r = waitpid(which, &status, WNOHANG);
   printf("first\t%d\n", r == b);
   printf("firstexit\t%d\n", r == b && WIFEXITED(status) ? WEXITSTATUS(status) : -1);
   if (write(hold[1], "1", 1) != 1) return 1;
-  r = waitpid(-1, &status, 0);
+  r = waitpid(which, &status, 0);
   printf("second\t%d\n", r == a);
   printf("exit\t%d\n", r == a && WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+  if (d) {
+    r = waitpid(d, &status, WNOHANG);
+    printf("other\t%d\n", r == d && WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+  }
   printf("again\t%d\n", (int)waitpid(-1, &status, WNOHANG));
   return 0;
 }
@@ -638,7 +665,9 @@ int main(int argc, char **argv) {
     nothread_go(1);
     pthread_exit(NULL);  // the main thread ends too; the others finish the process
   }
-  if (strcmp(argv[1], "nohangtwo") == 0) return nohang_two(argv[2]);
+  if (strcmp(argv[1], "nohangtwo") == 0) return nohang_two(argv[2], 0);
+  if (strcmp(argv[1], "nohangtwohanded") == 0) return nohang_two(argv[2], 1);
+  if (strcmp(argv[1], "nohangtwogroup") == 0) return nohang_two(argv[2], 2);
   if (strcmp(argv[1], "reapbeforerecord") == 0) return reap_before_record(argv[2]);
   if (strcmp(argv[1], "waitidblocked") == 0) return waitid_blocked(argv[2]);
   if (strcmp(argv[1], "laterecord") == 0) return late_record(argv[2], 0);
@@ -1945,6 +1974,83 @@ class NativeHookHandoffTest(unittest.TestCase):
         self.assertEqual("1", result.get("second"), out.stdout)
         self.assertEqual("3", result.get("exit"), out.stdout)
         self.assertEqual("-1", result.get("again"), out.stdout)
+
+    def test_wnohang_reports_a_ready_handoff_while_another_ones_forked_child_runs(self):
+        result, requests, out = self.run_parent("nohangtwohanded", "3")
+        self.assertEqual(2, len(requests), out.stderr)
+        self.assertEqual("1", result.get("aexited"), out.stdout + out.stderr)
+        self.assertEqual("1", result.get("bwaitable"), out.stdout)
+        self.assertEqual("1", result.get("aheld"), out.stdout)
+        self.assertEqual("1", result.get("first"), out.stdout)
+        self.assertEqual("5", result.get("firstexit"), out.stdout)
+        self.assertEqual("1", result.get("second"), out.stdout)
+        self.assertEqual("3", result.get("exit"), out.stdout)
+        self.assertEqual("-1", result.get("again"), out.stdout)
+
+    def test_wnohang_for_the_group_reports_its_ready_child_while_a_forked_child_runs(self):
+        result, requests, out = self.run_parent("nohangtwogroup", "3")
+        self.assertEqual(1, len(requests), out.stderr)
+        self.assertEqual("1", result.get("aexited"), out.stdout + out.stderr)
+        self.assertEqual("1", result.get("bwaitable"), out.stdout)
+        self.assertEqual("1", result.get("aheld"), out.stdout)
+        # the group's ready child, not the exited one of another group
+        self.assertEqual("1", result.get("first"), out.stdout)
+        self.assertEqual("5", result.get("firstexit"), out.stdout)
+        self.assertEqual("1", result.get("second"), out.stdout)
+        self.assertEqual("3", result.get("exit"), out.stdout)
+        self.assertEqual("6", result.get("other"), out.stdout)
+        self.assertEqual("-1", result.get("again"), out.stdout)
+
+    def start_worker_exit(self, name, parent, state):
+        # A worker's program that exits with 9 at once, its entry (slot 0) given parent and state, as
+        # the parent's check of a gone worker leaves it while it holds it (TAKEN). Returns the run and
+        # the table.
+        tmp = Path(self.tmp.name)
+        probe = tmp / name
+        (tmp / (name + ".c")).write_text("int main(void) { return 9; }\n")
+        subprocess.run([self.cc, "-O1", "-o", str(probe), str(tmp / (name + ".c"))], check=True)
+        table = os.memfd_create("ddh-test-table", 0)
+        self.addCleanup(os.close, table)
+        os.ftruncate(table, 64 + 1024 * 64)
+        os.pwrite(table, struct.pack("<i", 0x6464686F), 0)
+        os.pwrite(table, struct.pack("<ii", parent, state), 64 + 8)
+        os.pwrite(table, struct.pack("<q", 1 << 62), 64 + 40)
+        env = {"LD_PRELOAD": str(self.hook), "DDNATV_ROOT": str(self.root), "DDH_TABLE": "%d:0:%d:0" % (table, parent)}
+        settings = " ".join("-E %s=%s" % item for item in env.items()) if self.prefix else \
+            " ".join("%s=%s" % item for item in env.items())
+        worker = "-E DDH_WORKER_PID=$$" if self.prefix else "DDH_WORKER_PID=$$"
+        runner = " ".join(self.prefix) + " " + settings + " " + worker if self.prefix else "env " + settings + " " + worker
+        run = subprocess.Popen(["sh", "-c", "exec %s %s" % (runner, probe)], pass_fds=(table,),
+                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(run.wait)
+        self.addCleanup(lambda: run.poll() is None and run.kill())
+        return run, table
+
+    def test_an_exit_waits_while_a_live_parent_holds_the_entry_and_reports_once_given_back(self):
+        forker = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(forker.wait)
+        self.addCleanup(forker.kill)
+        run, table = self.start_worker_exit("takenlive", forker.pid, 4)  # TAKEN
+        with self.assertRaises(subprocess.TimeoutExpired):
+            run.wait(timeout=2)  # held while the parent that took the entry lives
+        self.assertEqual(4, struct.unpack("<i", os.pread(table, 4, 64 + 12))[0])
+        os.pwrite(table, struct.pack("<i", 1), 64 + 12)  # given back, HANDED
+        self.assertEqual(9, run.wait(timeout=30))
+        state, status = struct.unpack("<ii", os.pread(table, 8, 64 + 12))
+        self.assertEqual(2, state)  # EXITED
+        self.assertEqual(9 << 8, status)
+
+    def test_an_exit_stops_waiting_once_the_parent_holding_the_entry_has_exited(self):
+        forker = subprocess.Popen(["sleep", "1"])
+        self.addCleanup(forker.wait)  # not reaped until the end: a zombie meanwhile
+        run, table = self.start_worker_exit("takengone", forker.pid, 4)  # TAKEN
+        run.wait(timeout=30)
+        stat = Path("/proc/%d/stat" % forker.pid).read_text().rsplit(")", 1)[1].split()[0]
+        self.assertEqual("Z", stat)
+        # nothing written into an entry another process holds, and no wait past the parent's exit
+        state, status = struct.unpack("<ii", os.pread(table, 8, 64 + 12))
+        self.assertEqual(4, state)
+        self.assertEqual(0, status)
 
     def test_a_wait_reaping_an_unrecorded_forked_child_gets_the_program(self):
         result, requests, out = self.run_parent("reapbeforerecord", "sleep")
