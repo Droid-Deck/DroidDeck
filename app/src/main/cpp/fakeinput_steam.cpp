@@ -4130,13 +4130,20 @@ EXPORT ssize_t read(int fd, void *buf, size_t count) {
   return read_input(fd, buf, count);
 }
 
+// glibc's fortify failure; bionic (DroidDeck-Bionic preloads this library into its Wine processes) has no
+// __chk_fail, and a library naming it there cannot be loaded, which stops every Wine program from starting.
+#if defined(__BIONIC__)
+[[noreturn]] static void fakeinput_chk_fail(void) { abort(); }
+#else
 extern "C" [[noreturn]] void __chk_fail(void);
+[[noreturn]] static void fakeinput_chk_fail(void) { __chk_fail(); }
+#endif
 
 /* Programs built with _FORTIFY_SOURCE (Flatpak runtimes among them) call these instead of read, poll
  * and ppoll, and glibc's versions go straight to the kernel. */
 EXPORT ssize_t __read_chk(int fd, void *buf, size_t count, size_t buflen) {
   static auto next_read_chk = reinterpret_cast<ssize_t (*)(int, void *, size_t, size_t)>(dlsym(RTLD_NEXT, "__read_chk"));
-  if (count > buflen) __chk_fail();
+  if (count > buflen) fakeinput_chk_fail();
   if (next_read_chk && !is_fake_input_fd(fd)) return next_read_chk(fd, buf, count, buflen);
   return read_input(fd, buf, count);
 }
@@ -4390,13 +4397,13 @@ EXPORT int ppoll(struct pollfd *fds, nfds_t nfds,
 }
 
 EXPORT int __poll_chk(struct pollfd *fds, nfds_t nfds, int timeout, size_t fdslen) {
-  if (fdslen / sizeof(*fds) < nfds) __chk_fail();
+  if (fdslen / sizeof(*fds) < nfds) fakeinput_chk_fail();
   return poll(fds, nfds, timeout);
 }
 
 EXPORT int __ppoll_chk(struct pollfd *fds, nfds_t nfds, const struct timespec *timeout,
                        const sigset_t *sigmask, size_t fdslen) {
-  if (fdslen / sizeof(*fds) < nfds) __chk_fail();
+  if (fdslen / sizeof(*fds) < nfds) fakeinput_chk_fail();
   return ppoll(fds, nfds, timeout, sigmask);
 }
 
