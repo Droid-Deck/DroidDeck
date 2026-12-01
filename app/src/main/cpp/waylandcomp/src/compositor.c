@@ -2314,7 +2314,7 @@ static int zero_copy_fallback_should_log(const struct dmabuf_buffer *b, uint32_t
 }
 
 static void note_zero_copy_fallback(struct surface *s, const struct dmabuf_buffer *b, uint32_t reason,
-                                    int scene_w, int scene_h) {
+                                    int scene_w, int scene_h, int present_result) {
     if (!zero_copy_fallback_should_log(b, reason)) return;
     char name[160] = "unknown surface";
     if (s) describe(s, name, sizeof(name));
@@ -2323,7 +2323,7 @@ static void note_zero_copy_fallback(struct surface *s, const struct dmabuf_buffe
                       name);
     } else {
         droiddeck_log("layer", "zero-copy: %s buffer %c%c%c%c %dx%d stride %u offset %u modifier 0x%llx %s; "
-                      "scene %dx%d will use the layer-copy path",
+                      "scene %dx%d will use the layer-copy path (direct-present result %d)",
                       name, b->format & 0xff, (b->format >> 8) & 0xff, (b->format >> 16) & 0xff,
                       (b->format >> 24) & 0xff, b->width, b->height,
                       b->n_planes ? b->stride[0] : 0, b->n_planes ? b->offset[0] : 0,
@@ -2331,7 +2331,7 @@ static void note_zero_copy_fallback(struct surface *s, const struct dmabuf_buffe
                       reason == ZERO_COPY_NO_GRALLOC_AHB
                           ? "has no registered gralloc AHardwareBuffer"
                           : "has a registered gralloc AHardwareBuffer but direct presentation failed",
-                      scene_w, scene_h);
+                      scene_w, scene_h, present_result);
     }
 }
 
@@ -3044,11 +3044,11 @@ static void render_scene(void) {
             r = ahb_swapchain_present(ls->dmabuf_buf, ls, w, h, ld);
         if (!fg_pass && generated >= 0 && !fx_on && !framegen && r != 0) {
             if (!ls || !ls->dmabuf_buf)
-                note_zero_copy_fallback(ls, NULL, ZERO_COPY_NO_SURFACE_BUFFER, w, h);
+                note_zero_copy_fallback(ls, NULL, ZERO_COPY_NO_SURFACE_BUFFER, w, h, r);
             else if (!ahb_swapchain_has_ahb(ls->dmabuf_buf))
-                note_zero_copy_fallback(ls, ls->dmabuf_buf, ZERO_COPY_NO_GRALLOC_AHB, w, h);
+                note_zero_copy_fallback(ls, ls->dmabuf_buf, ZERO_COPY_NO_GRALLOC_AHB, w, h, r);
             else
-                note_zero_copy_fallback(ls, ls->dmabuf_buf, ZERO_COPY_AHB_PRESENT_FAILED, w, h);
+                note_zero_copy_fallback(ls, ls->dmabuf_buf, ZERO_COPY_AHB_PRESENT_FAILED, w, h, r);
         }
         if (r == 0 && !fg_pass) g_zero_copy_shown = ls;
         else settle_unwaited();
