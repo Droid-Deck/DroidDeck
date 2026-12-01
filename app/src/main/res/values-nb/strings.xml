@@ -2136,6 +2136,7 @@
     <string name="bottom_qam_layout_left">Venstre</string>
     <string name="bottom_qam_layout_center">Midten</string>
     <string name="bottom_qam_layout_right">Høyre</string>
+    <string name="bottom_qam_layout_split">Delt</string>
     <string name="bottom_qam_unavailable">Steams hurtigtilgangsmeny er ikke tilgjengelig ennå.</string>
     <string name="bottom_page_telemetry">Statistikk i spillet</string>
     <string name="bottom_hud_group">HUD på bunnskjermen</string>

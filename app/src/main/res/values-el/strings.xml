@@ -2136,6 +2136,7 @@
     <string name="bottom_qam_layout_left">Αριστερά</string>
     <string name="bottom_qam_layout_center">Κέντρο</string>
     <string name="bottom_qam_layout_right">Δεξιά</string>
+    <string name="bottom_qam_layout_split">Διαιρεμένο</string>
     <string name="bottom_qam_unavailable">Το μενού γρήγορης πρόσβασης του Steam δεν είναι ακόμη διαθέσιμο.</string>
     <string name="bottom_page_telemetry">Στατιστικά παιχνιδιού</string>
     <string name="bottom_hud_group">HUD κάτω οθόνης</string>

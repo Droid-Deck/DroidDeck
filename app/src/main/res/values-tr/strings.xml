@@ -2128,6 +2128,7 @@
     <string name="bottom_qam_layout_left">Sol</string>
     <string name="bottom_qam_layout_center">Orta</string>
     <string name="bottom_qam_layout_right">Sağ</string>
+    <string name="bottom_qam_layout_split">Bölünmüş</string>
     <string name="bottom_qam_unavailable">Steam Hızlı Erişim menüsü henüz kullanılamıyor.</string>
     <string name="bottom_page_telemetry">Oyun içi istatistikler</string>
     <string name="bottom_hud_group">Alt ekrandaki HUD</string>

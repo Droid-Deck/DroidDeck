@@ -2112,6 +2112,7 @@
     <string name="bottom_qam_layout_left">左</string>
     <string name="bottom_qam_layout_center">中央</string>
     <string name="bottom_qam_layout_right">右</string>
+    <string name="bottom_qam_layout_split">分割</string>
     <string name="bottom_qam_unavailable">Steam のクイックアクセスメニューはまだ使えません。</string>
     <string name="bottom_page_telemetry">ゲーム内統計</string>
     <string name="bottom_hud_group">下部画面の HUD</string>

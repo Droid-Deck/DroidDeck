@@ -2136,6 +2136,7 @@
     <string name="bottom_qam_layout_left">Vänster</string>
     <string name="bottom_qam_layout_center">Mitten</string>
     <string name="bottom_qam_layout_right">Höger</string>
+    <string name="bottom_qam_layout_split">Delad</string>
     <string name="bottom_qam_unavailable">Steams snabbåtkomstmeny är inte tillgänglig än.</string>
     <string name="bottom_page_telemetry">Statistik i spelet</string>
     <string name="bottom_hud_group">HUD på nedre skärmen</string>
