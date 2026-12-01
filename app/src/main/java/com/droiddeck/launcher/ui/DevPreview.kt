@@ -57,12 +57,17 @@ import com.droiddeck.launcher.stores.StoresState
 /** What the Library pretends while a developer previews it. Nothing here is saved: a restart always comes back to [OFF]. */
 internal enum class LibraryPreview { OFF, NOTHING_INSTALLED, SIGNED_OUT, SAMPLE }
 
+/** How many games the Steam home pretends are installed. Nothing here is saved. */
+internal enum class SteamHomePreview(val games: Int) { OFF(-1), NONE(0), FEW(3), MANY(12) }
+
 internal enum class DrawerPreview { STEAM, DESKTOP, GAME }
 
 /** Developer tools' preview states: screens that are otherwise hard to reach, shown without changing anything real. */
 internal object DevPreview {
     var library by mutableStateOf(LibraryPreview.OFF)
     var drawer by mutableStateOf<DrawerPreview?>(null)
+    var steamHome by mutableStateOf(SteamHomePreview.OFF)
+    var openSteam by mutableStateOf(false)
     /** The UI zoo sheet: where previews are picked, one at a time, only when asked for. */
     var zoo by mutableStateOf(false)
     /** Opt-in: a preview button where its state lives (the Library's toolbar), for switching states without the zoo. */
@@ -86,6 +91,41 @@ internal fun sampleOwned(store: Store): List<CatalogItem> =
 
 internal fun sampleInstalled(owned: Map<Store, List<CatalogItem>>): Set<String> =
     owned.values.flatMap { items -> items.take(SAMPLE_INSTALLED).map { it.key } }.toSet()
+
+/** The Steam home's games while a developer previews it: this many invented titles, no art, nothing installed. */
+internal fun sampleSteamHomeGames(count: Int): List<com.droiddeck.launcher.frontend.Library.SteamGame> = listOf(
+    "Portal 2", "Hades", "Celeste", "Stardew Valley", "Hollow Knight", "Balatro",
+    "Dead Cells", "Terraria", "Vampire Survivors", "Slay the Spire", "Cuphead", "Inscryption",
+).take(count).mapIndexed { i, name ->
+    com.droiddeck.launcher.frontend.Library.SteamGame(1000 + i, name, art = null, library = "steam", lastPlayed = 1_700_000_000_000L - i * 86_400_000L)
+}
+
+/** The pill a previewed Steam home shows, so the fake state is never mistaken for the real one. */
+@Composable
+internal fun SteamHomePreviewPill(modifier: Modifier = Modifier) {
+    val preview = DevPreview.steamHome
+    if (preview == SteamHomePreview.OFF) return
+    val colors = MaterialTheme.colorScheme
+    val pal = LocalPalette.current
+    val label = stringResource(
+        when (preview) {
+            SteamHomePreview.NONE -> R.string.dev_preview_steam_none
+            SteamHomePreview.FEW -> R.string.dev_preview_steam_few
+            else -> R.string.dev_preview_steam_many
+        },
+    )
+    val end = stringResource(R.string.dev_preview_end)
+    Row(
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = modifier.background(colors.surface, CircleShape).border(1.dp, pal.signal, CircleShape)
+            .clickable(role = Role.Button, onClickLabel = end) { DevPreview.steamHome = SteamHomePreview.OFF }
+            .padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 8.dp).testTag("dev-preview-steam-end"),
+    ) {
+        Icon(Icons.Outlined.Visibility, null, tint = pal.signal, modifier = Modifier.size(18.dp))
+        Text(stringResource(R.string.dev_preview_banner, label), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground)
+        Icon(Icons.Filled.Close, end, tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
+    }
+}
 
 /** The pill a previewed Library shows, so the fake state is never mistaken for the real one. */
 @Composable
@@ -214,6 +254,17 @@ internal fun UiZooSheet() {
                     DrawerPreview.DESKTOP to R.string.rail_desktop,
                     DrawerPreview.GAME to R.string.session_title_game,
                 )) ActionRow(stringResource(label), null, show, onClick = { close(); DevPreview.drawer = mode }, modifier = Modifier.testTag("zoo-drawer-${mode.name.lowercase()}"))
+            }
+            SettingsGroup(stringResource(R.string.dev_preview_steam_home)) {
+                for ((mode, label) in listOf(
+                    SteamHomePreview.NONE to R.string.dev_preview_steam_none,
+                    SteamHomePreview.FEW to R.string.dev_preview_steam_few,
+                    SteamHomePreview.MANY to R.string.dev_preview_steam_many,
+                )) ActionRow(
+                    stringResource(label), null, show,
+                    onClick = { close(); DevPreview.steamHome = mode; DevPreview.openSteam = true },
+                    modifier = Modifier.testTag("zoo-steam-${mode.name.lowercase()}"),
+                )
             }
             SettingsGroup(stringResource(R.string.dev_preview_library)) {
                 for ((mode, label) in listOf(

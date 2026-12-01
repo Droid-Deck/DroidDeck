@@ -43,18 +43,34 @@ object GameStorage {
         }
     }
 
+    fun isFat32(path: String): Boolean = runCatching { isFat32(path, File("/proc/mounts").readText()) }.getOrDefault(false)
+
+    /** Android mounts FAT32 as vfat and exFAT as exfat; /storage is a FUSE view, so the lookup uses the raw mount. */
+    internal fun isFat32(path: String, mounts: String): Boolean {
+        val raw = UsbLink.rawPath(path)
+        return mounts.lineSequence().map { it.split(' ') }
+            .filter { it.size >= 3 }
+            .filter { val point = it[1].replace("\\040", " "); raw == point || raw.startsWith("${point.trimEnd('/')}/") }
+            .maxByOrNull { it[1].length }?.get(2) == "vfat"
+    }
+
     fun effective(context: Context): Option? {
         val pref = SessionPrefs.gameStorage(context)
         return when {
             pref == SessionPrefs.GAME_STORAGE_OFF -> null
             pref.isEmpty() -> options(context).firstOrNull()?.let { Option(it.name, it.path) }
-            else -> Option(SessionPrefs.gameStorageLabel(context), pref).takeIf { attached(File(pref)) }
+            else -> reachable(pref).let { path -> Option(SessionPrefs.gameStorageLabel(context), path).takeIf { attached(File(path)) } }
         }
     }
 
     fun disconnected(context: Context): Boolean {
         val pref = SessionPrefs.gameStorage(context)
-        return pref.isNotEmpty() && pref != SessionPrefs.GAME_STORAGE_OFF && !attached(File(pref))
+        return pref.isNotEmpty() && pref != SessionPrefs.GAME_STORAGE_OFF && !attached(File(reachable(pref)))
+    }
+
+    internal fun reachable(path: String, usable: (File) -> Boolean = { it.isDirectory && it.canWrite() }): String {
+        val alias = UsbLink.storagePath(path)
+        return if (alias != path && !usable(File(path)) && usable(File(alias))) alias else path
     }
 
     internal fun attached(

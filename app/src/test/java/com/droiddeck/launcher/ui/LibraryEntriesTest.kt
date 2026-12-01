@@ -27,6 +27,17 @@ class LibraryEntriesTest {
         assertNull(entries[2].game)
     }
 
+    @Test fun ownedSteamGamesJoinTheSteamTabAndAnInstalledOneShowsOnce() {
+        val games = listOf(Library.SteamGame(440, "Team Fortress 2", null, "Steam library"))
+        val library = mapOf(Store.STEAM to listOf(owned(Store.STEAM, "440", "Team Fortress 2"), owned(Store.STEAM, "620", "Portal 2")))
+        val entries = libraryEntries(games, library, emptySet())
+        assertEquals(listOf("app:440", "app:steamstore:620"), entries.map { it.key })
+        assertEquals(listOf(Library.SOURCE_STEAM, Library.SOURCE_STEAM), entries.map { it.source })
+        assertFalse(entries[1].installed)
+        assertEquals("app:620", entries[1].favoriteKey)
+        assertEquals(listOf("steam"), librarySources(entries, listOf(Store.STEAM.id, "epic")))
+    }
+
     @Test fun theEpicLauncherIsNotAGame() {
         val launcher = Library.SteamGame(0, Library.EPIC_LAUNCHER_NAME, null, Library.EPIC_LAUNCHER)
         assertEquals(emptyList<String>(), libraryEntries(listOf(launcher), emptyMap(), emptySet()).map { it.key })
@@ -109,6 +120,19 @@ class LibraryEntriesTest {
     @Test fun aSignedInStoreWithNoGamesKeepsItsPlaceInTheStoreOrder() {
         val entries = listOf("steam", "xbox").map { LibraryEntry(it, it, it, null, null, true) }
         assertEquals(listOf("steam", "xbox", "itch", "gamejolt"), librarySources(entries, listOf("xbox", "itch", "gamejolt"), setOf("itch", "gamejolt")))
+    }
+
+    @Test fun everySignedInStoreKeepsItsTabWhenItsLibraryIsEmptyOrFailedToLoad() {
+        val entries = listOf(LibraryEntry("epic:1", "epic", "Game", null, null, true))
+        val order = listOf("epic", Store.ROCKSTAR.id, "gog")
+        val always = alwaysLibraryTabs(listOf(Store.STEAM, Store.ROCKSTAR), stores = true, soundMode = false)
+        assertEquals(listOf("steam", "epic", "rockstar", "battlenet", "added"), librarySources(entries, order, always))
+    }
+
+    @Test fun signedOutStoresAndSoundtrackModeDoNotGainEmptyTabs() {
+        assertEquals(setOf("added", "battlenet"), alwaysLibraryTabs(emptyList(), stores = true, soundMode = false))
+        assertEquals(setOf("added", "battlenet"), alwaysLibraryTabs(listOf(Store.STEAM, Store.ROCKSTAR), stores = true, soundMode = true))
+        assertEquals(emptySet<String>(), alwaysLibraryTabs(emptyList(), stores = false, soundMode = false))
     }
 
     @Test fun gameKeysNameEitherAnAppOrAStoreProduct() {
