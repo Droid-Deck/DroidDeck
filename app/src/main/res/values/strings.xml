@@ -713,7 +713,6 @@
     <string name="drawer_section_pacing">Frame pacing</string>
     <string name="drawer_section_mouse">Mouse</string>
     <string name="drawer_section_keyboard_layout">Keyboard layout</string>
-    <string name="drawer_section_session">Session</string>
     <string name="drawer_section_input">Input profile</string>
     <string name="drawer_section_compat">Compatibility</string>
     <string name="drawer_section_tuning">Fine tuning</string>
@@ -723,9 +722,7 @@
     <string name="drawer_tag_custom">custom look</string>
     <string name="drawer_tag_attached">attached</string>
     <string name="drawer_tag_downloading">downloading</string>
-    <string name="drawer_pause_game">Pause game</string>
-    <string name="drawer_pip_enter">Enter</string>
-    <string name="drawer_more_back">Back to %1$s</string>
+    <string name="drawer_pause_game">Pause game</string>    <string name="drawer_more_back">Back to %1$s</string>
     <string name="drawer_more_empty">Nothing is kept here. Arrange pages and move one below the More row.</string>
     <string name="drawer_pages_reset">Reset</string>
     <string name="drawer_pages_done">Done</string>
