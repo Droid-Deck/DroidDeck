@@ -365,11 +365,15 @@ object InputLibraries {
             val holds = JSONObject(); b.holds.forEach { (id, a) -> holds.put(id, InputProfiles.encode(a)) }
             val doubles = JSONObject(); b.doubles.forEach { (id, a) -> doubles.put(id, InputProfiles.encode(a)) }
             val keys = JSONArray()
-            b.keys.forEach { binding -> keys.put(JSONObject().put("device", binding.key.device).put("name", binding.key.name)
-                .put("keyCode", binding.key.keyCode).put("scanCode", binding.key.scanCode).put("action", InputProfiles.encode(binding.action))
-                .put("part", binding.part?.name ?: JSONObject.NULL).put("repeat", binding.repeat)) }
+            val keyGestures = JSONArray()
+            b.keys.forEach { binding ->
+                val entry = JSONObject().put("device", binding.key.device).put("name", binding.key.name)
+                    .put("keyCode", binding.key.keyCode).put("scanCode", binding.key.scanCode)
+                    .put("action", InputProfiles.encode(binding.action)).put("repeat", binding.repeat)
+                if (binding.part == null) keys.put(entry) else keyGestures.put(entry.put("part", binding.part!!.name))
+            }
             bindings.put(JSONObject().put("id", b.id).put("name", b.name).put("physical", b.physical)
-                .put("layout", b.layoutId).put("controls", controls).put("elements", elements).put("keys", keys).put("clicks", clicks)
+                .put("layout", b.layoutId).put("controls", controls).put("elements", elements).put("keys", keys).put("keyGestures", keyGestures).put("clicks", clicks)
                 .put("holds", holds).put("doubles", doubles))
         }
         val profiles = JSONArray()
@@ -412,11 +416,14 @@ object InputLibraries {
         }
         val bindings = doc.getJSONArray("bindings").objects(512).map { b ->
             val controls = b.getJSONObject("controls").actions(28).mapKeys { requireNotNull(InputControl.fromId(it.key)) }
-            val keys = b.getJSONArray("keys").objects(64).map { k ->
-                val part = if (k.isNull("part") || k.optString("part").isEmpty()) null else ElementSource.valueOf(k.getString("part"))
-                PhysicalInputBinding(
+            fun key(k: JSONObject, part: ElementSource?): PhysicalInputBinding {
+                val stored = if (part == null && k.optString("part").isNotEmpty()) ElementSource.valueOf(k.getString("part")) else part
+                return PhysicalInputBinding(
                     PhysicalInputKey(k.getString("device"), k.getString("name"), k.getInt("keyCode"), k.getInt("scanCode")),
-                    requireNotNull(InputProfiles.decode(k.getJSONObject("action"))), part, k.optBoolean("repeat")) }
+                    requireNotNull(InputProfiles.decode(k.getJSONObject("action"))), stored, k.optBoolean("repeat"))
+            }
+            val keys = b.getJSONArray("keys").objects(64).map { key(it, null) } +
+                b.optJSONArray("keyGestures")?.objects(64).orEmpty().map { key(it, ElementSource.valueOf(it.getString("part"))) }
             SavedInputBindings(b.getString("id"), b.getString("name"), b.getBoolean("physical"), b.optionalString("layout"),
                 controls, b.getJSONObject("elements").actions(64), keys, b.optJSONObject("clicks")?.actions(64).orEmpty(),
                 b.optJSONObject("holds")?.actions(64).orEmpty(), b.optJSONObject("doubles")?.actions(64).orEmpty())
