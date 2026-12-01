@@ -587,7 +587,11 @@ internal fun LibraryPage(
                 },
                 searchCleared = open != null,
                 onFocus = {},
-                onMenu = { e -> if (e.app != null) appMenu = e },
+                onMenu = { e ->
+                    // Its Favorites and Remove would change the real Library behind the pretend one.
+                    if (preview != LibraryPreview.OFF) android.widget.Toast.makeText(ctx, R.string.dev_preview_read_only, android.widget.Toast.LENGTH_SHORT).show()
+                    else if (e.app != null) appMenu = e
+                },
                 soundMode = soundMode,
                 wallArt = { wallTiles(all.filterNot(concealed).mapNotNull { entryArt(it, tall = true) }) },
                 emptyText = when {
@@ -607,7 +611,7 @@ internal fun LibraryPage(
         if (soundMode || (!s.soundtracksEnabled && s.soundtracks.any { GameRef.key(it) == key })) SoundtrackDetail(key, s, a, lead, backLabel, onBack = back)
         else GameDetail(key, s, a, lead, backLabel, hopRail = "games", onBack = back)
     }
-    appMenu?.let { entry ->
+    appMenu?.takeIf { preview == LibraryPreview.OFF }?.let { entry ->
         val app = entry.app
         if (app != null) AndroidEntryDialog(
             app, favorite = entry.favoriteKey in LibraryFavorites.keys,
