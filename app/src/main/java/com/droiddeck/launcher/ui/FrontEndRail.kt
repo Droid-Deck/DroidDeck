@@ -116,7 +116,7 @@ internal fun BottomBar(
     remember { RailLabels.load(barContext) }
     val iconOnly = !RailLabels.shown
     Row(modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface), verticalAlignment = Alignment.CenterVertically) {
-        TriggerHint("LT", vertical = false)
+        PadHint("LT", vertical = false)
         BoxWithConstraints(Modifier.weight(1f)) {
             val itemWidth = (maxWidth / keys.size).coerceIn(56.dp, 88.dp)
             val scroll = rememberScrollState()
@@ -129,7 +129,7 @@ internal fun BottomBar(
                 }
             }
         }
-        TriggerHint("RT", vertical = false)
+        PadHint("RT", vertical = false)
         if (s.running != null) ResumeRailItem(s.running, compact = true, iconOnly = true, a.onResume)
     }
 }
@@ -141,7 +141,7 @@ internal object PadHints {
 }
 
 @Composable
-private fun TriggerHint(label: String, vertical: Boolean) {
+internal fun PadHint(label: String, vertical: Boolean, inset: Dp = 8.dp) {
     val colors = MaterialTheme.colorScheme
     val line = LocalPalette.current.line2
     AnimatedVisibility(
@@ -151,14 +151,14 @@ private fun TriggerHint(label: String, vertical: Boolean) {
     ) {
         Text(
             label, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = colors.onSurfaceVariant, maxLines = 1,
-            modifier = Modifier.padding(if (vertical) PaddingValues(vertical = 6.dp) else PaddingValues(horizontal = 8.dp))
-                .clip(TriggerHintShape).background(colors.surfaceVariant).border(1.dp, line, TriggerHintShape)
+            modifier = Modifier.padding(if (vertical) PaddingValues(vertical = 6.dp) else PaddingValues(horizontal = inset))
+                .clip(PadHintShape).background(colors.surfaceVariant).border(1.dp, line, PadHintShape)
                 .padding(horizontal = 8.dp, vertical = 3.dp),
         )
     }
 }
 
-private val TriggerHintShape = RoundedCornerShape(8.dp)
+private val PadHintShape = RoundedCornerShape(8.dp)
 
 internal object RailLabels {
     var shown by mutableStateOf(true)
@@ -188,7 +188,7 @@ internal fun SideRail(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier.width(if (iconOnly) 64.dp else 92.dp).background(colors.surface).padding(vertical = if (compact) 8.dp else 12.dp),
     ) {
-        TriggerHint("LT", vertical = true)
+        PadHint("LT", vertical = true)
         val count = navigationKeys(s).size
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
         val fit = (maxHeight / count - 4.dp).coerceIn(44.dp, if (iconOnly) 48.dp else if (compact) 52.dp else 60.dp)
@@ -215,7 +215,7 @@ internal fun SideRail(
         }
         }
         }
-        TriggerHint("RT", vertical = true)
+        PadHint("RT", vertical = true)
         var lastRunning by remember { mutableStateOf("") }
         if (s.running != null) lastRunning = s.running
         AnimatedVisibility(

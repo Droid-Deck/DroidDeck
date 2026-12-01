@@ -241,7 +241,13 @@ internal fun SetupPanel(
                 SettingsPillSearch(
                     m, searching, query, { query = it },
                     onOpen = { searching = true }, onClose = { searching = false; query = "" },
-                ) { SheetChips(tabs, tab, chipFocus, onPick = pick) }
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        PadHint("LB", vertical = false, inset = 0.dp)
+                        Box(Modifier.weight(1f)) { SheetChips(tabs, tab, chipFocus, onPick = pick) }
+                        PadHint("RB", vertical = false, inset = 0.dp)
+                    }
+                }
             }
             val portrait = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
             if (portrait) {
