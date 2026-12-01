@@ -62,7 +62,6 @@ struct entry {
 static struct wl_list g_entries;
 static struct wl_event_loop *g_loop;
 static uint64_t g_next_id = 1;
-static int g_refused_logged;
 static int g_ubwc_promised;
 
 #define DISPLAY_BUFFER_MISMATCH_SIGNATURES 64u
