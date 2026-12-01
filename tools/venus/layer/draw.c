@@ -67,9 +67,9 @@ static uint32_t memory_type(const struct device *dev, uint32_t bits, VkMemoryPro
 /* Made once per device, under its lock, the first time a null descriptor is seen. */
 static bool null_resources(struct device *dev)
 {
-    if (dev->null_ready)
-        return dev->null_ready > 0;
-    dev->null_ready = -1;
+    int ready = __atomic_load_n(&dev->null_ready, __ATOMIC_ACQUIRE);
+    if (ready)
+        return ready > 0;
 
     VkBufferCreateInfo binfo = {
         .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
@@ -80,7 +80,7 @@ static bool null_resources(struct device *dev)
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
     };
     if (dev->CreateBuffer(dev->handle, &binfo, NULL, &dev->null_buffer) != VK_SUCCESS)
-        return false;
+        goto fail;
     VkMemoryRequirements breq;
     dev->GetBufferMemoryRequirements(dev->handle, dev->null_buffer, &breq);
     VkMemoryAllocateInfo balloc = {
@@ -90,7 +90,7 @@ static bool null_resources(struct device *dev)
                                        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT),
     };
     if (dev->AllocateMemory(dev->handle, &balloc, NULL, &dev->null_buffer_memory) != VK_SUCCESS)
-        return false;
+        goto fail;
     dev->BindBufferMemory(dev->handle, dev->null_buffer, dev->null_buffer_memory, 0);
     /* A null buffer reads as zeros. */
     void *data = NULL;
@@ -114,7 +114,7 @@ static bool null_resources(struct device *dev)
         .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
     };
     if (dev->CreateImage(dev->handle, &iinfo, NULL, &dev->null_image) != VK_SUCCESS)
-        return false;
+        goto fail;
     VkMemoryRequirements ireq;
     dev->GetImageMemoryRequirements(dev->handle, dev->null_image, &ireq);
     VkMemoryAllocateInfo ialloc = {
@@ -123,7 +123,7 @@ static bool null_resources(struct device *dev)
         .memoryTypeIndex = memory_type(dev, ireq.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT),
     };
     if (dev->AllocateMemory(dev->handle, &ialloc, NULL, &dev->null_image_memory) != VK_SUCCESS)
-        return false;
+        goto fail;
     dev->BindImageMemory(dev->handle, dev->null_image, dev->null_image_memory, 0);
     VkImageViewCreateInfo vinfo = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
@@ -133,7 +133,7 @@ static bool null_resources(struct device *dev)
         .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
     };
     if (dev->CreateImageView(dev->handle, &vinfo, NULL, &dev->null_view) != VK_SUCCESS)
-        return false;
+        goto fail;
     /* Texel views are optional: a write that needs one and has none keeps its null. */
     VkBufferViewCreateInfo tinfo = {
         .sType = VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO,
@@ -146,9 +146,24 @@ static bool null_resources(struct device *dev)
     tinfo.format = VK_FORMAT_R32_UINT;
     if (dev->CreateBufferView(dev->handle, &tinfo, NULL, &dev->null_storage_texel) != VK_SUCCESS)
         dev->null_storage_texel = VK_NULL_HANDLE;
-    dev->null_ready = 1;
+    __atomic_store_n(&dev->null_ready, 1, __ATOMIC_RELEASE);
     layer_log("nullDescriptor: stand-in buffer and 1x1 image ready");
     return true;
+
+fail:
+    __atomic_store_n(&dev->null_ready, -1, __ATOMIC_RELEASE);
+    return false;
+}
+
+static bool ensure_null_resources(struct device *dev)
+{
+    int ready = __atomic_load_n(&dev->null_ready, __ATOMIC_ACQUIRE);
+    if (ready)
+        return ready > 0;
+    pthread_mutex_lock(&dev->lock);
+    bool ok = null_resources(dev);
+    pthread_mutex_unlock(&dev->lock);
+    return ok;
 }
 
 void null_resources_destroy(struct device *dev)
@@ -189,14 +204,14 @@ static bool is_texel_type(VkDescriptorType t)
 
 static void fix_texel(struct device *dev, VkDescriptorType t, VkBufferView *view)
 {
-    if (*view != VK_NULL_HANDLE || !null_resources(dev))
+    if (*view != VK_NULL_HANDLE)
         return;
     *view = t == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER ? dev->null_storage_texel : dev->null_uniform_texel;
 }
 
 static void fix_buffer(struct device *dev, VkDescriptorBufferInfo *info)
 {
-    if (info->buffer != VK_NULL_HANDLE || !null_resources(dev))
+    if (info->buffer != VK_NULL_HANDLE)
         return;
     info->buffer = dev->null_buffer;
     info->offset = 0;
@@ -205,7 +220,7 @@ static void fix_buffer(struct device *dev, VkDescriptorBufferInfo *info)
 
 static void fix_image(struct device *dev, VkDescriptorImageInfo *info)
 {
-    if (info->imageView != VK_NULL_HANDLE || !null_resources(dev))
+    if (info->imageView != VK_NULL_HANDLE)
         return;
     info->imageView = dev->null_view;
 }
@@ -227,7 +242,7 @@ static VkWriteDescriptorSet *fix_writes(struct device *dev, uint32_t count, cons
             if (is_texel_type(w->descriptorType) && w->pTexelBufferView && w->pTexelBufferView[j] == VK_NULL_HANDLE)
                 null_found = true;
         }
-        if (!null_found)
+        if (!null_found || !ensure_null_resources(dev))
             continue;
         if (!copies) {
             copies = malloc(count * sizeof(*copies));
@@ -271,11 +286,9 @@ VKAPI_ATTR void VKAPI_CALL UpdateDescriptorSets(VkDevice device, uint32_t write_
                                                 uint32_t copy_count, const VkCopyDescriptorSet *copies)
 {
     struct device *dev = device_from_handle(device);
-    pthread_mutex_lock(&dev->lock);
     void **scratch = NULL;
     uint32_t scratch_count = 0;
     VkWriteDescriptorSet *fixed = fix_writes(dev, write_count, writes, &scratch, &scratch_count);
-    pthread_mutex_unlock(&dev->lock);
     dev->UpdateDescriptorSets(device, write_count, fixed ? fixed : writes, copy_count, copies);
     free(fixed);
     free_scratch(scratch, scratch_count);
@@ -286,11 +299,9 @@ VKAPI_ATTR void VKAPI_CALL CmdPushDescriptorSet(VkCommandBuffer cmd, VkPipelineB
                                                 const VkWriteDescriptorSet *writes)
 {
     struct device *dev = device_from_handle(cmd);
-    pthread_mutex_lock(&dev->lock);
     void **scratch = NULL;
     uint32_t scratch_count = 0;
     VkWriteDescriptorSet *fixed = fix_writes(dev, write_count, writes, &scratch, &scratch_count);
-    pthread_mutex_unlock(&dev->lock);
     dev->CmdPushDescriptorSet(cmd, bind_point, layout, set, write_count, fixed ? fixed : writes);
     free(fixed);
     free_scratch(scratch, scratch_count);
@@ -370,6 +381,10 @@ static void *fix_template_data(struct device *dev, VkDescriptorUpdateTemplate tm
                                            : ((const VkDescriptorImageInfo *)src)->imageView == VK_NULL_HANDLE;
                 if (!null_handle)
                     continue;
+                if (!null_resources(dev)) {
+                    i = t->count;
+                    break;
+                }
                 if (!copy) {
                     copy = malloc(t->size);
                     memcpy(copy, data, t->size);
@@ -418,9 +433,7 @@ VKAPI_ATTR void VKAPI_CALL CmdBindVertexBuffers(VkCommandBuffer cmd, uint32_t fi
         dev->CmdBindVertexBuffers(cmd, first, count, buffers, offsets);
         return;
     }
-    pthread_mutex_lock(&dev->lock);
-    bool ready = null_resources(dev);
-    pthread_mutex_unlock(&dev->lock);
+    bool ready = ensure_null_resources(dev);
     for (uint32_t i = 0; i < count; i++) {
         fixed[i] = buffers[i] == VK_NULL_HANDLE && ready ? dev->null_buffer : buffers[i];
         fixed_offsets[i] = buffers[i] == VK_NULL_HANDLE ? 0 : offsets[i];
@@ -441,9 +454,7 @@ VKAPI_ATTR void VKAPI_CALL CmdBindVertexBuffers2(VkCommandBuffer cmd, uint32_t f
         dev->CmdBindVertexBuffers2(cmd, first, count, buffers, offsets, sizes, strides);
         return;
     }
-    pthread_mutex_lock(&dev->lock);
-    bool ready = null_resources(dev);
-    pthread_mutex_unlock(&dev->lock);
+    bool ready = ensure_null_resources(dev);
     for (uint32_t i = 0; i < count; i++) {
         bool null_buffer = buffers[i] == VK_NULL_HANDLE;
         fixed[i] = null_buffer && ready ? dev->null_buffer : buffers[i];
@@ -459,28 +470,35 @@ VKAPI_ATTR void VKAPI_CALL CmdBindVertexBuffers2(VkCommandBuffer cmd, uint32_t f
  * bit 1 the test enable is known, bit 2 the test is on, bit 3 an op was set, bits 4 and up that op. */
 enum { DEPTH_VALID = 1, DEPTH_KNOWN = 2, DEPTH_ON = 4, DEPTH_OP = 8 };
 
-static uintptr_t depth_state(struct device *dev, VkCommandBuffer cmd)
+static struct depth_bucket *depth_bucket(struct device *dev, VkCommandBuffer cmd)
 {
-    uintptr_t state = (uintptr_t)map_get(&dev->depth_states, (uint64_t)(uintptr_t)cmd);
+    return &dev->depth_states[((uintptr_t)cmd >> 4) & (DEPTH_BUCKETS - 1)];
+}
+
+static uintptr_t depth_state(const struct handle_map *map, VkCommandBuffer cmd)
+{
+    uintptr_t state = (uintptr_t)map_get(map, (uint64_t)(uintptr_t)cmd);
     return state ? state : DEPTH_VALID;
 }
 
 void depth_state_forget(struct device *dev, VkCommandBuffer cmd)
 {
-    pthread_mutex_lock(&dev->lock);
-    map_remove(&dev->depth_states, (uint64_t)(uintptr_t)cmd);
-    pthread_mutex_unlock(&dev->lock);
+    struct depth_bucket *b = depth_bucket(dev, cmd);
+    pthread_mutex_lock(&b->lock);
+    map_remove(&b->map, (uint64_t)(uintptr_t)cmd);
+    pthread_mutex_unlock(&b->lock);
 }
 
 VKAPI_ATTR void VKAPI_CALL CmdSetDepthTestEnable(VkCommandBuffer cmd, VkBool32 enable)
 {
     struct device *dev = device_from_handle(cmd);
     dev->CmdSetDepthTestEnable(cmd, enable);
-    pthread_mutex_lock(&dev->lock);
-    uintptr_t state = depth_state(dev, cmd);
+    struct depth_bucket *b = depth_bucket(dev, cmd);
+    pthread_mutex_lock(&b->lock);
+    uintptr_t state = depth_state(&b->map, cmd);
     uintptr_t next = (state & ~(uintptr_t)DEPTH_ON) | DEPTH_KNOWN | (enable ? DEPTH_ON : 0);
-    map_put(&dev->depth_states, (uint64_t)(uintptr_t)cmd, (void *)next);
-    pthread_mutex_unlock(&dev->lock);
+    map_put(&b->map, (uint64_t)(uintptr_t)cmd, (void *)next);
+    pthread_mutex_unlock(&b->lock);
     if (!enable)
         dev->CmdSetDepthCompareOp(cmd, VK_COMPARE_OP_ALWAYS);
     else if (state & DEPTH_OP)
@@ -490,11 +508,12 @@ VKAPI_ATTR void VKAPI_CALL CmdSetDepthTestEnable(VkCommandBuffer cmd, VkBool32 e
 VKAPI_ATTR void VKAPI_CALL CmdSetDepthCompareOp(VkCommandBuffer cmd, VkCompareOp op)
 {
     struct device *dev = device_from_handle(cmd);
-    pthread_mutex_lock(&dev->lock);
-    uintptr_t state = depth_state(dev, cmd);
+    struct depth_bucket *b = depth_bucket(dev, cmd);
+    pthread_mutex_lock(&b->lock);
+    uintptr_t state = depth_state(&b->map, cmd);
     uintptr_t next = (state & (uintptr_t)(DEPTH_VALID | DEPTH_KNOWN | DEPTH_ON)) | DEPTH_OP | ((uintptr_t)op << 4);
-    map_put(&dev->depth_states, (uint64_t)(uintptr_t)cmd, (void *)next);
-    pthread_mutex_unlock(&dev->lock);
+    map_put(&b->map, (uint64_t)(uintptr_t)cmd, (void *)next);
+    pthread_mutex_unlock(&b->lock);
     bool off = (state & DEPTH_KNOWN) && !(state & DEPTH_ON);
     dev->CmdSetDepthCompareOp(cmd, off ? VK_COMPARE_OP_ALWAYS : op);
 }

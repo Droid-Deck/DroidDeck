@@ -149,6 +149,13 @@ struct instance {
 
 struct staging_block;
 
+#define DEPTH_BUCKETS 16
+
+struct depth_bucket {
+    pthread_mutex_t lock;
+    struct handle_map map;
+};
+
 struct device {
     void *key;
     VkDevice handle;
@@ -170,7 +177,7 @@ struct device {
     struct handle_map command_buffers; /* VkCommandBuffer -> struct command_buffer */
     struct staging_block *free_staging;
     struct handle_map templates;       /* VkDescriptorUpdateTemplate -> struct template_info (draw.c) */
-    struct handle_map depth_states;    /* VkCommandBuffer -> packed depth test state (draw.c) */
+    struct depth_bucket depth_states[DEPTH_BUCKETS]; /* VkCommandBuffer -> packed depth test state (draw.c) */
     /* nullDescriptor stand-ins (draw.c): 0 not made yet, 1 ready, -1 failed. */
     int null_ready;
     VkBuffer null_buffer;
