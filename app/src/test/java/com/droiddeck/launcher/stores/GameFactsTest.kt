@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.stores
 
+import com.droiddeck.launcher.frontend.SteamAppInfo
 import java.util.Locale
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -66,5 +67,75 @@ class GameFactsTest {
         assertEquals("51½", GameFacts.hours(51 * 3600 + 1900))
         assertEquals("1", GameFacts.hours(3600))
         assertNull(GameFacts.hours(2_400))
+    }
+
+    @Test fun minRamParsesSteamRequirementHtmlVariants() {
+        assertEquals(
+            16 * 1024,
+            GameFacts.parseMinRamMb("<strong>Minimum:</strong><br><ul class=\"bb_ul\"><li><strong>Memory:</strong> 16 GB RAM<br></li><li><strong>Graphics:</strong> GTX 1070 8 GB</li></ul>"),
+        )
+        assertEquals(
+            8 * 1024,
+            GameFacts.parseMinRamMb("<ul><li><strong>Memory:</strong></li><li>8 GB RAM</li></ul>"),
+        )
+        assertEquals(
+            2 * 1024,
+            GameFacts.parseMinRamMb("<li><strong>Memory:</strong> 1.5 GB Windows XP / 2 GB Windows Vista - Windows 7</li>"),
+        )
+        assertEquals(512, GameFacts.parseMinRamMb("<li><strong>Memory:</strong> 512 MB RAM</li>"))
+        assertEquals(2560, GameFacts.parseMinRamMb("<li><strong>Memory:</strong> 2,5 GB RAM</li>"))
+        assertEquals(4 * 1024, GameFacts.parseMinRamMb("RAM: 4096 MB"))
+        assertNull(GameFacts.parseMinRamMb("<li><strong>Graphics:</strong> 8 GB VRAM</li><li><strong>Storage:</strong> 75 GB available space</li>"))
+        assertNull(GameFacts.parseMinRamMb(""))
+    }
+
+    @Test fun controllerSupportLabelParsesKnownValues() {
+        assertEquals(GameFacts.ControllerSupport.FULL, GameFacts.parseControllerLabel("full"))
+        assertEquals(GameFacts.ControllerSupport.PARTIAL, GameFacts.parseControllerLabel("Partial"))
+        assertEquals(GameFacts.ControllerSupport.NONE, GameFacts.parseControllerLabel("none"))
+        assertNull(GameFacts.parseControllerLabel(""))
+        assertNull(GameFacts.parseControllerLabel(null))
+
+        assertEquals(GameFacts.ControllerSupport.FULL, GameFacts.resolveController(setOf(2, 28), null))
+        assertEquals(GameFacts.ControllerSupport.PARTIAL, GameFacts.resolveController(setOf(2, 18), ""))
+        assertEquals(GameFacts.ControllerSupport.NONE, GameFacts.resolveController(setOf(2), ""))
+        assertEquals(GameFacts.ControllerSupport.NONE, GameFacts.resolveController(emptySet(), null))
+        assertNull(GameFacts.resolveController(null, null))
+    }
+
+    @Test fun ramFitAccountsForKernelReservedMemoryAndSharedVram() {
+        val gib = 1024L * 1024L * 1024L
+        val phone8Gb = (7.45 * gib).toLong()
+        val phone12Gb = (11.2 * gib).toLong()
+        val phone16Gb = (15.1 * gib).toLong()
+
+        assertEquals(8 * 1024, GameFacts.nominalRamMb(phone8Gb))
+        assertEquals(12 * 1024, GameFacts.nominalRamMb(phone12Gb))
+        assertEquals(16 * 1024, GameFacts.nominalRamMb(phone16Gb))
+
+        assertEquals(GameFacts.RamFit.OK, GameFacts.ramFit(4 * 1024, phone8Gb))
+        assertEquals(GameFacts.RamFit.TIGHT, GameFacts.ramFit(8 * 1024, phone8Gb))
+        assertEquals(GameFacts.RamFit.LOW, GameFacts.ramFit(12 * 1024, phone8Gb))
+
+        assertEquals(GameFacts.RamFit.OK, GameFacts.ramFit(8 * 1024, phone12Gb))
+        assertEquals(GameFacts.RamFit.TIGHT, GameFacts.ramFit(12 * 1024, phone12Gb))
+        assertEquals(GameFacts.RamFit.LOW, GameFacts.ramFit(16 * 1024, phone12Gb))
+
+        assertEquals(GameFacts.RamFit.OK, GameFacts.ramFit(8 * 1024, phone16Gb))
+        assertEquals(GameFacts.RamFit.TIGHT, GameFacts.ramFit(16 * 1024, phone16Gb))
+        assertEquals(GameFacts.RamFit.LOW, GameFacts.ramFit(24 * 1024, phone16Gb))
+    }
+
+    @Test fun ramFormatUsesMbBelowOneGbAndGbAbove() {
+        assertEquals("512 MB", GameFacts.formatRam(512))
+        assertEquals("1.5 GB", GameFacts.formatRam(1536))
+        assertEquals("16 GB", GameFacts.formatRam(16 * 1024))
+    }
+
+    @Test fun steamAppInfoExtractsControllerSupport() {
+        val full = SteamAppInfo.infoOf(mapOf("common" to mapOf("name" to "Avowed", "controller_support" to "full")))
+        assertEquals("full", full.controllerSupport)
+        val none = SteamAppInfo.infoOf(mapOf("common" to mapOf("name" to "AC2")))
+        assertNull(none.controllerSupport)
     }
 }
