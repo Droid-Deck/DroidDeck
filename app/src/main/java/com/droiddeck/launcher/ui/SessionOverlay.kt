@@ -177,6 +177,7 @@ internal val SessionDrawerPage.title: Int get() = when (this) {
     SessionDrawerPage.CONTROLLER -> R.string.drawer_page_controller
     SessionDrawerPage.GLASSES -> R.string.drawer_page_glasses
     SessionDrawerPage.DISPLAY -> R.string.drawer_page_display
+    SessionDrawerPage.FRAMEGEN -> R.string.frame_gen_title
     SessionDrawerPage.HUD -> R.string.drawer_hud
     SessionDrawerPage.VR -> R.string.vr_title
     SessionDrawerPage.EFFECTS -> R.string.drawer_page_effects
@@ -190,6 +191,7 @@ internal val SessionDrawerPage.icon get() = when (this) {
     SessionDrawerPage.CONTROLLER -> Icons.Outlined.SportsEsports
     SessionDrawerPage.GLASSES -> GlassesIcon
     SessionDrawerPage.DISPLAY -> Icons.Outlined.DesktopWindows
+    SessionDrawerPage.FRAMEGEN -> Icons.Outlined.Layers
     SessionDrawerPage.HUD -> Icons.Outlined.Speed
     SessionDrawerPage.VR -> VrHeadsetIcon
     SessionDrawerPage.EFFECTS -> Icons.Outlined.AutoFixHigh
@@ -666,6 +668,31 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                 ) { CompositionLocalProvider(LocalChipMinWidth provides 96.dp, LocalCompactSettings provides true) {
                     when (page) {
                         SessionDrawerPage.HUD -> DroidDeckHudSettings(host, a) { key -> focus.track(page, key) }
+                        SessionDrawerPage.FRAMEGEN -> {
+                            SettingsGroup(stringResource(R.string.frame_gen_title)) {
+                                    val fgOpen = host.open == "fg"
+                                    val offLabel = stringResource(R.string.frame_gen_off)
+                                    val fgLabel = FrameGen.label(LocalContext.current, a.frameGen)
+                                    SettingsRow(
+                                        stringResource(R.string.frame_gen_title),
+                                        if (a.frameGenTargetGameId != null)
+                                            "${stringResource(R.string.frame_gen_scope_game)} · ${a.frameGenTargetGameName ?: "ID ${a.frameGenTargetGameId}"}"
+                                        else stringResource(R.string.frame_gen_scope_global),
+                                        highlighted = fgOpen
+                                    ) {
+                                        Box {
+                                            ValueChip(fgLabel, fgOpen, modifier = focus.track(page, "fg")) { host.open = if (fgOpen) null else "fg" }
+                                            FrameGenMenu(
+                                                host, a.frameGen, a.lossless, a.onFrameGenPick, a.onImportLossless,
+                                                gameProfileId = a.frameGenTargetGameId,
+                                                hasGameOverride = a.hasGameOverride,
+                                                onResetGame = a.onFrameGenReset,
+                                            )
+                                        }
+                                    }
+
+                            }
+                        }
                         SessionDrawerPage.DISPLAY -> {
                             SettingsGroup(stringResource(R.string.drawer_page_display)) {
                                 if (a.gameZoomAvailable) SettingsRow(
@@ -707,26 +734,7 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                                         ) { Text("1×") }
                                     }
                                 }
-                                val fgOpen = host.open == "fg"
                                 val offLabel = stringResource(R.string.frame_gen_off)
-                                val fgLabel = FrameGen.label(LocalContext.current, a.frameGen)
-                                SettingsRow(
-                                    stringResource(R.string.frame_gen_title),
-                                    if (a.frameGenTargetGameId != null)
-                                        "${stringResource(R.string.frame_gen_scope_game)} · ${a.frameGenTargetGameName ?: "ID ${a.frameGenTargetGameId}"}"
-                                    else stringResource(R.string.frame_gen_scope_global),
-                                    highlighted = fgOpen
-                                ) {
-                                    Box {
-                                        ValueChip(fgLabel, fgOpen, modifier = focus.track(page, "fg")) { host.open = if (fgOpen) null else "fg" }
-                                        FrameGenMenu(
-                                            host, a.frameGen, a.lossless, a.onFrameGenPick, a.onImportLossless,
-                                            gameProfileId = a.frameGenTargetGameId,
-                                            hasGameOverride = a.hasGameOverride,
-                                            onResetGame = a.onFrameGenReset,
-                                        )
-                                    }
-                                }
                                 if (a.direct) SliderRow(
                                     stringResource(R.string.drawer_frame_limit), stringResource(R.string.drawer_frame_limit_note),
                                     a.fpsLimit.takeIf { it > 0 } ?: SessionPrefs.FPS_LIMIT_OFF,

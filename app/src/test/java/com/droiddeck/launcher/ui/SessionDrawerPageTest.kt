@@ -4,12 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SessionDrawerPageTest {
-    @Test fun navigationStartsWithControllerAndGoesStraightToDisplay() {
+    @Test fun navigationStartsWithControllerAndHasDedicatedFrameGenerationPage() {
         val pages = sessionDrawerPages(hasAgent = false)
         assertEquals(SessionDrawerPage.CONTROLLER, pages.first())
         assertEquals(SessionDrawerPage.DISPLAY, pages.step(SessionDrawerPage.CONTROLLER, 1))
         assertEquals(SessionDrawerPage.VR, pages.step(SessionDrawerPage.CONTROLLER, -1))
-        assertEquals(SessionDrawerPage.HUD, pages.step(SessionDrawerPage.DISPLAY, 1))
+        assertEquals(SessionDrawerPage.FRAMEGEN, pages.step(SessionDrawerPage.DISPLAY, 1))
+        assertEquals(SessionDrawerPage.HUD, pages.step(SessionDrawerPage.FRAMEGEN, 1))
         assertEquals(SessionDrawerPage.EFFECTS, pages.step(SessionDrawerPage.HUD, 1))
         assertEquals(SessionDrawerPage.GAMES, pages.step(SessionDrawerPage.EFFECTS, 1))
         assertEquals(SessionDrawerPage.SESSION, pages.step(SessionDrawerPage.GAMES, 1))
