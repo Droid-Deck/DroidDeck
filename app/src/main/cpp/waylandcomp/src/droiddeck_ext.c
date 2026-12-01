@@ -6,12 +6,13 @@
 #include <pthread.h>
 #include <stdatomic.h>
 #include <limits.h>
+#include <linux/input-event-codes.h>
 #include <android/log.h>
 #include "droiddeck_ext.h"
 #include "ahb_swapchain.h"
 #include "droiddeck_color.h"
 
-enum host_kind { HOST_CLIPBOARD = 1, HOST_TEXT_COMMIT, HOST_TEXT_PREEDIT, HOST_TEXT_DELETE, HOST_ZERO_COPY, HOST_HDR_OUTPUT, HOST_KEY };
+enum host_kind { HOST_CLIPBOARD = 1, HOST_TEXT_COMMIT, HOST_TEXT_PREEDIT, HOST_TEXT_DELETE, HOST_ZERO_COPY, HOST_HDR_OUTPUT, HOST_KEY, HOST_SELECT_GAME_FIELD };
 
 struct host_msg {
     enum host_kind kind;
@@ -88,6 +89,25 @@ void droiddeck_host_key(int evdev, int state) {
     host_post(HOST_KEY, NULL, 0, evdev, state);
 }
 
+void droiddeck_host_select_game_field(int copy) {
+    host_post(HOST_SELECT_GAME_FIELD, NULL, 0, copy, 0);
+}
+
+static void tap_unheld_key(uint32_t key) {
+    if (droiddeck_key_is_down(key)) return;
+    droiddeck_inject_key(key, 1);
+    droiddeck_inject_key(key, 0);
+}
+
+static void select_game_field(int copy) {
+    /* A raw Ctrl release can arrive before this ordered command is dispatched. */
+    int temporary_ctrl = !droiddeck_key_is_down(KEY_LEFTCTRL) && !droiddeck_key_is_down(KEY_RIGHTCTRL);
+    if (temporary_ctrl) droiddeck_inject_key(KEY_LEFTCTRL, 1);
+    tap_unheld_key(KEY_A);
+    if (copy) tap_unheld_key(KEY_C);
+    if (temporary_ctrl) droiddeck_inject_key(KEY_LEFTCTRL, 0);
+}
+
 static void restore_deferred_to_front(void) {
     if (g_deferred_head) {
         g_deferred_tail->next = g_head;
@@ -120,7 +140,8 @@ static int on_wake(int fd, uint32_t mask, void *data) {
         if (!m) break;
         if (g_pending_token != 0 &&
             (m->kind == HOST_TEXT_COMMIT || m->kind == HOST_TEXT_PREEDIT ||
-             m->kind == HOST_TEXT_DELETE || m->kind == HOST_KEY)) {
+             m->kind == HOST_TEXT_DELETE || m->kind == HOST_KEY ||
+             m->kind == HOST_SELECT_GAME_FIELD)) {
             if (g_fallback_failed) {
                 if (m->kind == HOST_KEY && m->b == 0) {
                     int k = m->a;
@@ -165,6 +186,9 @@ static int on_wake(int fd, uint32_t mask, void *data) {
             break;
         case HOST_HDR_OUTPUT:
             droiddeck_color_set_output(m->a);
+            break;
+        case HOST_SELECT_GAME_FIELD:
+            select_game_field(m->a);
             break;
         case HOST_KEY:
             if (m->b == 1) {

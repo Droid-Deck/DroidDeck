@@ -399,6 +399,12 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSendKeyOrdered(
     droiddeck_host_key(evdev, state);
 }
 
+JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSelectGameField(
+        JNIEnv *env, jclass clazz, jboolean copy) {
+    droiddeck_host_select_game_field(copy);
+}
+
 JNIEXPORT jboolean JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeFocusTakesTouch(
         JNIEnv *env, jclass clazz) {

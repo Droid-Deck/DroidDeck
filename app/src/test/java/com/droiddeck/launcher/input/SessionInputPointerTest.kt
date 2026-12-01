@@ -251,8 +251,8 @@ class SessionInputPointerTest {
     @Test fun wowFieldSelectionPreservesCtrlHeldByTheInputProfile() {
         output.key(29, true)
         ReflectionHelpers.callInstanceMethod<Unit>(activity, "selectGameField",
-            ReflectionHelpers.ClassParameter.from(IntArray::class.java, intArrayOf(46)))
-        assertEquals(listOf("key:30:1", "key:30:0", "key:46:1", "key:46:0"), CompositorShadow.ordered)
+            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, true))
+        assertEquals(listOf("select:true"), CompositorShadow.ordered)
         assertEquals(listOf(29 to 1), CompositorShadow.keys)
         output.key(29, false)
         assertEquals(listOf(29 to 1, 29 to 0), CompositorShadow.keys)
@@ -265,7 +265,7 @@ class SessionInputPointerTest {
             ReflectionHelpers.ClassParameter.from(String::class.java, "中文"),
             ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType!!, replace))
         send(true)
-        assertEquals(listOf("key:29:1", "key:30:1", "key:30:0", "key:29:0", "text:中文", "text:\r"),
+        assertEquals(listOf("select:false", "text:中文", "text:\r"),
             CompositorShadow.ordered)
         CompositorShadow.ordered.clear()
         send(false)
@@ -335,6 +335,7 @@ class SessionInputPointerTest {
             @JvmStatic @Implementation fun nativeSendSceneInput(type: Int, code: Int, value: Int) { events += Triple(type, code, value) }
             @JvmStatic @Implementation fun nativeSendKey(code: Int, value: Int) { keys += code to value }
             @JvmStatic @Implementation fun nativeSendKeyOrdered(code: Int, value: Int) { ordered += "key:$code:$value" }
+            @JvmStatic @Implementation fun nativeSelectGameField(copy: Boolean) { ordered += "select:$copy" }
             @JvmStatic @Implementation fun textInputCommit(text: String) { ordered += "text:$text" }
         }
     }

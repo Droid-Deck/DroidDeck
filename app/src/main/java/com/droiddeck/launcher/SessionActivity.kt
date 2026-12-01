@@ -5145,15 +5145,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         orderedImeKeySender(KEY_END, false)
     }
 
-    private fun selectGameField(vararg then: Int) {
-        heldKeys.set(256, KEY_LEFTCTRL, true, orderedImeKeySender)
-        try {
-            for (key in intArrayOf(KEY_A) + then) {
-                heldKeys.set(256, key, true, orderedImeKeySender)
-                heldKeys.set(256, key, false)
-            }
-        } finally { heldKeys.release(256) }
-    }
+    private fun selectGameField(copy: Boolean = false) { WaylandCompositor.nativeSelectGameField(copy) }
 
     private fun readGameField(done: (String?) -> Unit) {
         val opened = wowChat.request
@@ -5162,7 +5154,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             if (text != null && stillOpen()) endGameField()
             done(text)
         }
-        selectGameField(KEY_C)
+        selectGameField(copy = true)
     }
 
     private fun cancelWowChat() {

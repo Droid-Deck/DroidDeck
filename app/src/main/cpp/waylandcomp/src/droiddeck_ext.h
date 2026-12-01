@@ -15,6 +15,7 @@ struct wl_display *droiddeck_get_display(void);
 struct wl_resource *droiddeck_ime_target(void);
 void droiddeck_surface_scene_origin(struct wl_resource *surface, int *x, int *y);
 void droiddeck_inject_key(uint32_t evdev, int pressed);
+int droiddeck_key_is_down(uint32_t evdev);
 
 void droiddeck_on_clipboard_text(const char *utf8, int len);
 int droiddeck_on_text_input_fallback(const char *utf8, int len, int token);
@@ -28,6 +29,7 @@ void droiddeck_host_text_delete(int before, int after);
 void droiddeck_host_zero_copy(int on, int live);
 void droiddeck_host_hdr_output(int on);
 void droiddeck_host_key(int evdev, int state);
+void droiddeck_host_select_game_field(int copy);
 void droiddeck_host_text_input_fallback_complete(int token);
 
 void clipboard_init(struct wl_display *display);

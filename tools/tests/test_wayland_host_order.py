@@ -71,6 +71,7 @@ PROGRAM = """
 struct ev { int kind; uint32_t a; int b; char text[64]; };
 static struct ev g_ev[32];
 static int g_n;
+static int g_native_key_down[KEY_CNT];
 static int g_display_stub;
 static int g_loop_stub;
 static int g_fallback_accept;
@@ -110,8 +111,15 @@ int droiddeck_on_text_input_fallback(const char *u, int n, int token)
     return 1;
 }
 
+int droiddeck_key_is_down(uint32_t k)
+{
+    return k < KEY_CNT && g_native_key_down[k];
+}
+
 void droiddeck_inject_key(uint32_t k, int s)
 {
+    if (k < KEY_CNT)
+        g_native_key_down[k] = s;
     if (g_n < 32) {
         g_ev[g_n].kind = 2;
         g_ev[g_n].a = k;
@@ -235,6 +243,7 @@ int main(void)
     CHECK(g_n == saved + 1);
     CHECK(g_ev[saved].kind == 2 && g_ev[saved].a == 29u && g_ev[saved].b == 1);
     droiddeck_host_text_commit("x11", 3);
+    droiddeck_host_select_game_field(0);
     droiddeck_host_text_commit("discard", 7);
     droiddeck_host_key(29, 0);
     droiddeck_host_key(32, 1);
@@ -260,6 +269,44 @@ int main(void)
     CHECK(g_n == saved + 3);
     CHECK(g_ev[saved + 2].kind == 1 && strcmp(g_ev[saved + 2].text, "resume") == 0);
     CHECK(g_head == NULL && g_tail == NULL);
+    for (int pending = 0; pending <= 1; ++pending) {
+        g_n = 0;
+        droiddeck_inject_key(KEY_LEFTCTRL, 1);
+        if (pending)
+            droiddeck_host_text_commit("x11", 3);
+        droiddeck_host_select_game_field(0);
+        droiddeck_host_text_commit("body", 4);
+        if (pending) {
+            CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+            CHECK(g_n == 1);
+        }
+        droiddeck_inject_key(KEY_LEFTCTRL, 0);
+        if (pending)
+            droiddeck_host_text_input_fallback_complete(g_fallback_token);
+        CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+        CHECK(g_n == 7);
+        CHECK(g_ev[2].kind == 2 && g_ev[2].a == KEY_LEFTCTRL && g_ev[2].b == 1);
+        CHECK(g_ev[3].kind == 2 && g_ev[3].a == KEY_A && g_ev[3].b == 1);
+        CHECK(g_ev[4].kind == 2 && g_ev[4].a == KEY_A && g_ev[4].b == 0);
+        CHECK(g_ev[5].kind == 2 && g_ev[5].a == KEY_LEFTCTRL && g_ev[5].b == 0);
+        CHECK(g_ev[6].kind == 1 && strcmp(g_ev[6].text, "body") == 0);
+        CHECK(!droiddeck_key_is_down(KEY_LEFTCTRL));
+        CHECK(g_head == NULL && g_tail == NULL);
+    }
+
+    g_n = 0;
+    droiddeck_inject_key(KEY_RIGHTCTRL, 1);
+    droiddeck_host_select_game_field(1);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 5);
+    CHECK(g_ev[1].kind == 2 && g_ev[1].a == KEY_A && g_ev[1].b == 1);
+    CHECK(g_ev[2].kind == 2 && g_ev[2].a == KEY_A && g_ev[2].b == 0);
+    CHECK(g_ev[3].kind == 2 && g_ev[3].a == KEY_C && g_ev[3].b == 1);
+    CHECK(g_ev[4].kind == 2 && g_ev[4].a == KEY_C && g_ev[4].b == 0);
+    CHECK(droiddeck_key_is_down(KEY_RIGHTCTRL));
+    droiddeck_inject_key(KEY_RIGHTCTRL, 0);
+    CHECK(g_head == NULL && g_tail == NULL);
+
     close(g_wake[0]);
     close(g_wake[1]);
     return 0;

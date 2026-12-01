@@ -274,6 +274,7 @@ public final class WaylandCompositor {
 
     // Ordered delivery: key events share the host queue with text commits so keys cannot overtake pending text.
     public static native void nativeSendKeyOrdered(int evdev, int state);
+    public static native void nativeSelectGameField(boolean copy);
 
     public static native boolean nativeFocusTakesTouch();
 
