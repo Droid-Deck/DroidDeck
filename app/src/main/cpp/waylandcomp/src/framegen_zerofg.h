@@ -30,6 +30,9 @@ void zfg_generate(VkCommandBuffer command_buffer, uint32_t index, uint32_t count
                   VkImage output, VkImageView output_view,
                   uint32_t width, uint32_t height);
 void zfg_forget_targets(void);
+void zfg_commit_history_update(void);
+void zfg_discard_history_update(void);
+int zfg_output_is_fallback(uint32_t index);
 #ifdef __cplusplus
 }
 #endif
