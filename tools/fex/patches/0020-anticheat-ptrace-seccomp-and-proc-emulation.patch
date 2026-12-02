@@ -1,3 +1,7 @@
+From: StonkGuy <68372320+StonkGuy@users.noreply.github.com>
+Subject: [PATCH] x86-64 ptrace, seccomp and /proc emulation for anti-cheat launchers
+
+Author: StonkGuy (https://github.com/StonkGuy/FEX)
 Source: https://github.com/StonkGuy/FEX branch eac-2611 (tag eac-2611.1)
 Copyright (c) StonkGuy and FEX contributors, MIT licence
 
