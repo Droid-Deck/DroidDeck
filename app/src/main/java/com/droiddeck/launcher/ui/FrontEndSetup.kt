@@ -711,7 +711,7 @@ internal fun SetupPanel(
                                 ToggleRow(host, "agent-pet", stringResource(R.string.setup_agent_pet), stringResource(R.string.setup_agent_pet_hint), AgentPet.enabled) {
                                     AgentPet.set(agentContext, it)
                                 }
-                                if (AgentPet.enabled && !AgentPet.allowed) ActionRow(
+                                if (AgentPet.enabled && !AgentPet.allowed && AgentPet.usesOverlayWindows(com.droiddeck.launcher.session.QuestExperimental.isSupported())) ActionRow(
                                     stringResource(R.string.setup_agent_pet_float), stringResource(R.string.setup_agent_pet_float_hint),
                                     stringResource(R.string.setup_agent_pet_allow), onClick = { AgentPet.requestFloating(agentContext) },
                                 )

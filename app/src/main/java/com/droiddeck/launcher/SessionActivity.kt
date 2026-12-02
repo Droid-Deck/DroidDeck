@@ -162,7 +162,8 @@ import kotlin.math.abs
 private const val SCREEN_EFFECTS_TARGET_AUTO = "auto"
 private const val SCREEN_EFFECTS_TARGET_GLOBAL = "global"
 
-class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droiddeck.launcher.ui.AgentPetHost {
+class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droiddeck.launcher.ui.AgentPetHost,
+    com.droiddeck.launcher.session.xr.XrMenuHost {
     override fun attachBaseContext(newBase: android.content.Context) {
         super.attachBaseContext(newBase)
         com.droiddeck.launcher.core.AppLanguage.applyTo(this, newBase)
@@ -546,6 +547,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var drawerOpenState by mutableStateOf(false)
     private var typingReturnMode: SecondScreenMode? = null
     private var drawerDocked by mutableStateOf(false)
+    /** The menu is open as a floating panel in the immersive Quest view instead of over this window. */
+    private var drawerXr by mutableStateOf(false)
     private var drawerPinned by mutableStateOf(false)
     private var drawerLayerOpen = false
     private var drawerBackRequests by mutableIntStateOf(0)
@@ -563,9 +566,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             drawerPinned = false
             if (value) {
                 releaseHeldKeys()
-                drawerDocked = dockDrawer() && openDockedMenu()
+                drawerXr = com.droiddeck.launcher.session.xr.XrPanels.showMenu()
+                drawerDocked = !drawerXr && dockDrawer() && openDockedMenu()
             }
             drawerOpenState = value
+            if (!value && drawerXr) {
+                drawerXr = false
+                com.droiddeck.launcher.session.xr.XrPanels.hideMenu()
+            }
             if (!value && drawerDocked) closeDockedMenu()
         }
     private val dockedMenuIdle: Boolean get() = com.droiddeck.launcher.input.DualScreen.menuIdleOnBottom(drawerOpen, drawerDocked, drawerPinned, dockedMenuController)
@@ -850,6 +858,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.droiddeck.launcher.session.xr.XrPanels.setMenuHost(this)
         AgentGuest.readyListener = agentReadyListener
         com.droiddeck.launcher.agent.AgentAttachments.gameFrame = gameFrame
         if (com.droiddeck.launcher.runtime.LinuxRuntimeInstaller.isRemoving() ||
@@ -1193,7 +1202,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             val cursorHidden = cursorHiddenByUi()
             androidx.compose.runtime.SideEffect {
                 com.droiddeck.launcher.glasses.GlassesMenuMirror.setSessionMenuVisible(this@SessionActivity,
-                    (drawerOpen || achievementsOpen || pcKeyboardOpen) && !pipUi && steamVrStatus != SteamVr.Status.RUNNING)
+                    (drawerOpen || achievementsOpen || pcKeyboardOpen) && !pipUi && !drawerXr && steamVrStatus != SteamVr.Status.RUNNING)
             }
             androidx.compose.runtime.SideEffect { applyPlatformPointer(uiPointer) }
             androidx.compose.runtime.DisposableEffect(Unit) {
@@ -1475,7 +1484,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     onAndroidKeyboard = { pcKeyboardOpen = false; togglePrimaryKeyboard() },
                     onClose = { pcKeyboardOpen = false },
                 )
-                if (!drawerDocked) SessionMenu(
+                if (!drawerDocked && !drawerXr) SessionMenu(
                     docked = false,
                     effectsEditorProfileId = effectsEditorProfileId,
                     effectsEditorTarget = effectsEditorTarget,
@@ -1526,6 +1535,39 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         }
         }
+    }
+
+    @androidx.compose.runtime.Composable
+    override fun XrMenuContent() {
+        val activeEffectsProfileId = currentScreenEffectsProfileId()
+        val effectsEditorTarget = if (drawerOpen) screenEffectsTarget else null
+        val effectsEditorProfileId = activeEffectsProfileId.takeIf { effectsEditorTarget == SCREEN_EFFECTS_TARGET_AUTO }
+        androidx.compose.runtime.LaunchedEffect(effectsEditorTarget, effectsEditorProfileId) {
+            when (effectsEditorTarget) {
+                SCREEN_EFFECTS_TARGET_AUTO -> syncActiveScreenEffectsProfile()
+                null -> Unit
+                else -> syncScreenEffectsTarget(effectsEditorTarget)
+            }
+        }
+        SessionMenu(docked = true, effectsEditorProfileId = effectsEditorProfileId, effectsEditorTarget = effectsEditorTarget)
+    }
+
+    override fun xrSetMenuOpen(open: Boolean) {
+        if (open != drawerOpen) drawerOpen = open
+    }
+
+    /**
+     * In the immersive Quest view, Stop takes the user back to this window with the session still
+     * running, and Stop SteamVR leaves at once instead of after the stop is noticed.
+     */
+    private fun leaveXrMenu() {
+        if (!drawerXr) return
+        drawerOpen = false
+        com.droiddeck.launcher.session.xr.XrPanels.leaveImmersive()
+    }
+
+    override fun xrMenuBack() {
+        if (drawerLayerOpen) drawerBackRequests++ else drawerOpen = false
     }
 
     @androidx.compose.runtime.Composable
@@ -2005,18 +2047,26 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onUnfoldedControlsWithController = ::chooseUnfoldedControlsWithController,
             onBackground = { drawerOpen = false; pip.background(); moveTaskToBack(true) },
             onShareLogs = { drawerOpen = false; shareCurrentSessionLogs() },
-            onStop = { drawerOpen = false; SessionService.stop(this@SessionActivity); finish() },
+            onStop = {
+                if (drawerXr) leaveXrMenu() else {
+                    drawerOpen = false
+                    SessionService.stop(this@SessionActivity)
+                    finish()
+                }
+            },
             onStopFrom = { onScreen ->
-                drawerOpen = false
-                if (onScreen == null || com.droiddeck.launcher.ui.Motion.scale == 0f || quitFrom != null) {
-                    if (quitFrom == null) { SessionService.stop(this@SessionActivity); finish() }
-                } else {
-                    val at = IntArray(2).also { sessionOverlay.getLocationOnScreen(it) }
-                    quitFrom = onScreen.translate(-at[0].toFloat(), -at[1].toFloat())
+                if (drawerXr) leaveXrMenu() else {
+                    drawerOpen = false
+                    if (onScreen == null || com.droiddeck.launcher.ui.Motion.scale == 0f || quitFrom != null) {
+                        if (quitFrom == null) { SessionService.stop(this@SessionActivity); finish() }
+                    } else {
+                        val at = IntArray(2).also { sessionOverlay.getLocationOnScreen(it) }
+                        quitFrom = onScreen.translate(-at[0].toFloat(), -at[1].toFloat())
+                    }
                 }
             },
             onClose = { drawerOpen = false },
-            onDismissScreen = if (docked) ({ selectSecondScreenMode(SecondScreenMode.NONE) }) else null,
+            onDismissScreen = if (docked && !drawerXr) ({ selectSecondScreenMode(SecondScreenMode.NONE) }) else null,
             components = drawerComponents,
             onComponentsRefresh = {
                 refreshDrawerComponents()
@@ -2094,7 +2144,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             }) else null,
             onKeyboard = { togglePrimaryKeyboard() },
             onSessionMenu = { drawerOpen = true },
-            onStopSteamVr = if (vr) ({ steamVrAction("stop") }) else null,
+            onStopSteamVr = if (vr) ({ leaveXrMenu(); steamVrAction("stop") }) else null,
             brightness = glasses.brightness,
             brightnessMax = glasses.brightnessMax,
             onBrightness = if (glasses.canControl && glasses.hardwareControls) Glasses::setBrightness else null,
@@ -7150,6 +7200,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     override fun onDestroy() {
+        com.droiddeck.launcher.session.xr.XrPanels.clearMenuHost(this)
+        if (drawerXr) com.droiddeck.launcher.session.xr.XrPanels.hideMenu()
         uiHandler.removeCallbacks(panelHeldCheck)
         uiHandler.removeCallbacks(panelHeldRetry)
         synchronized(frameGenGlobalLock) {

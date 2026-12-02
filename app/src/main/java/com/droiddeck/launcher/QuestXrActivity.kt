@@ -4,14 +4,17 @@ import android.app.NativeActivity
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
+import android.view.Surface
 import android.widget.Toast
 import com.droiddeck.launcher.gpu.SteamVr
 import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionState
+import com.droiddeck.launcher.session.xr.XrLayerSource
+import com.droiddeck.launcher.session.xr.XrPanels
 import com.droiddeck.launcher.wayland.CompositorHost
 import com.droiddeck.launcher.wayland.WaylandCompositor
 
-class QuestXrActivity : NativeActivity() {
+class QuestXrActivity : NativeActivity(), XrLayerSource {
     private var steamVrStarted = false
     @Volatile private var closing = false
     @Volatile private var steamVrStatus = SteamVr.Status.UNAVAILABLE
@@ -100,8 +103,30 @@ class QuestXrActivity : NativeActivity() {
 
     fun onXrStatus(): Int = steamVrStatus.ordinal
 
+    fun onXrHostBuffers(state: java.nio.ByteBuffer, control: java.nio.ByteBuffer) {
+        runOnUiThread { if (!closing) XrPanels.attach(this, state, control) }
+    }
+
+    fun onXrHostFrame() = XrPanels.frame()
+
+    override val context: android.content.Context get() = this
+    override fun createLayer(width: Int, height: Int) = nativeCreateLayer(width, height)
+    override fun layerSurface(id: Int) = nativeLayerSurface(id)
+    override fun destroyLayer(id: Int) = nativeDestroyLayer(id)
+    override fun setOrbImage(image: android.graphics.Bitmap) = nativeSetOrbImage(image)
+    override fun leave() {
+        closing = true
+        finish()
+    }
+
+    private external fun nativeCreateLayer(width: Int, height: Int): Int
+    private external fun nativeLayerSurface(id: Int): Surface?
+    private external fun nativeDestroyLayer(id: Int)
+    private external fun nativeSetOrbImage(image: android.graphics.Bitmap)
+
     override fun onDestroy() {
         closing = true
+        XrPanels.detach()
         SessionService.setXrActivityVisible(this, false)
         super.onDestroy()
     }
@@ -112,6 +137,10 @@ class QuestXrActivity : NativeActivity() {
     }
 
     companion object {
+        init {
+            System.loadLibrary("droiddeckxr")
+        }
+
         private val steamVrLock = Any()
         private var steamVrOwner: QuestXrActivity? = null
     }
