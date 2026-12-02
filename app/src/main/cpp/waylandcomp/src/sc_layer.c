@@ -1078,12 +1078,14 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
     if (hf && hf->tonemap) color = NULL;
     int n = vkp_pass_begin_generate(scene_w, scene_h, draws, n_draws, hf, &rw, &rh);
     if (n < 0) return -1;
+    int out_w = rw, out_h = rh;
+    vkp_pass_output_size(&out_w, &out_h);
     const int mapped = vkp_map_rect(rw, rh, (const int[4]){0, 0, scene_w, scene_h}, r);
     if (!mapped) n = 0;
     if (composed) {
         if (!mapped) { vkp_pass_abort(); sc_layer_hide(); return 0; }
-        idx[VKP_FG_MAX_GENERATIONS] = deep ? take_hdr_slot(l, rw, rh, &first_fd)
-                                           : take_free_slot(l, rw, rh, AHB_RGBA8, &first_fd);
+        idx[VKP_FG_MAX_GENERATIONS] = deep ? take_hdr_slot(l, out_w, out_h, &first_fd)
+                                           : take_free_slot(l, out_w, out_h, AHB_RGBA8, &first_fd);
         if (idx[VKP_FG_MAX_GENERATIONS] < 0) { vkp_pass_abort(); log_drop(l); return g_alloc_failed ? -1 : 0; }
         pthread_mutex_lock(&g_lock);
         l->slots[idx[VKP_FG_MAX_GENERATIONS]].busy = 1;
@@ -1093,7 +1095,7 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
     }
     for (; m < n; m++) {
         int fd;
-        idx[m] = take_free_slot(l, rw, rh, deep ? g_hdr_pool_fmt : AHB_RGBA8, &fd);
+        idx[m] = take_free_slot(l, out_w, out_h, deep ? g_hdr_pool_fmt : AHB_RGBA8, &fd);
         if (idx[m] < 0) { log_drop(l); break; }
         if (have_fd && fd >= 0) {
             if (fence_wait(fd, 100) == 0) { slot_keep_fence(&l->slots[idx[m]], fd); log_drop(l); break; }
