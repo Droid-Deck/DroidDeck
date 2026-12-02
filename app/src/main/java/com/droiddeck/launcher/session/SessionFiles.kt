@@ -130,6 +130,8 @@ object SessionFiles {
             "usr/local/bin/droiddeck-agent" to "usr/local/bin/droiddeck-agent",
             "usr/local/bin/steam-compatibility" to "usr/local/bin/steam-compatibility",
             "usr/local/bin/droiddeck-clipboard" to "usr/local/bin/droiddeck-clipboard",
+            "usr/local/bin/droiddeck-spawn" to "usr/local/bin/droiddeck-spawn",
+            "usr/local/bin/droiddeck-log-writer" to "usr/local/bin/droiddeck-log-writer",
             "usr/local/bin/droiddeck-desktop-clipboard" to "usr/local/bin/droiddeck-desktop-clipboard",
             "usr/local/bin/droiddeck-gpu-window" to "usr/local/bin/droiddeck-gpu-window",
             "usr/local/bin/droiddeck-steam-install" to "usr/local/bin/droiddeck-steam-install",
@@ -154,6 +156,7 @@ object SessionFiles {
             "usr/local/bin/droiddeck-desktop-bookmarks" to "usr/local/bin/droiddeck-desktop-bookmarks",
             "usr/local/bin/droiddeck-downloads" to "usr/local/bin/droiddeck-downloads",
             "usr/local/bin/droiddeck-root" to "usr/local/bin/droiddeck-root",
+            "usr/local/bin/droiddeck-user" to "usr/local/bin/droiddeck-user",
             "usr/local/bin/droiddeck-text" to "usr/local/bin/droiddeck-text",
             "usr/local/bin/droiddeck-snapd" to "usr/local/bin/droiddeck-snapd",
             "usr/local/bin/droiddeck-emulators" to "usr/local/bin/droiddeck-emulators",
@@ -358,6 +361,7 @@ object SessionFiles {
             Log.e(TAG, "could not write steam-compatibility-label")
         }
         writeCjkFontConfig(root, etc)
+        writeSessionBusPolicy(etc)
         writeDesktopStrings(context, File(etc, "droiddeck").apply { mkdirs() })
         val droiddeckEtc = File(etc, "droiddeck").apply { mkdirs() }
         val stagedSocket = File(droiddeckEtc, "bwrap-socket.staged")
@@ -878,6 +882,24 @@ object SessionFiles {
             staged.delete()
             Log.e(TAG, "could not write desktop strings")
         }
+    }
+
+    /**
+     * A session bus admits only its owner, and with droiddeck-user (the native hook's ordinary
+     * user) a root process and a user's share the bus while the kernel sees one Android uid.
+     */
+    private fun writeSessionBusPolicy(etc: File) {
+        val xml = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <policy context="default">
+    <allow user="*"/>
+  </policy>
+</busconfig>
+"""
+        val conf = File(etc, "dbus-1/session.d/droiddeck-users.conf")
+        conf.parentFile?.mkdirs()
+        if (!FileUtils.writeString(conf, xml)) Log.e(TAG, "could not write the session bus policy")
     }
 
     private fun writeCjkFontConfig(root: File, etc: File) {

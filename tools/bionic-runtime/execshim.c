@@ -25,6 +25,9 @@ typedef struct __posix_spawn_file_actions *posix_spawn_file_actions_t;
 
 #define LINKER "/system/bin/linker64"
 
+// handoff.c: returns unless the exec was handed to one of the app's worker processes
+void ddh_bionic_exec(const char *file, char *const args[], char *const envp[], const char *path, char *const argv[]);
+
 enum kind { PASS, VIA_LINKER, VIA_INTERP };
 
 // What starting `path` needs; for scripts, the interpreter and its optional argument.
@@ -205,6 +208,8 @@ int execve(const char *path, char *const argv[], char *const envp[]) {
     char storage[6 * PATH_MAX];  // stack only: this may run in posix_spawn's vfork-like child (where it passes)
     const char *file = path;
     char **args = rewrite(path, argv, &file, storage);
+    // the app may run it in a worker instead (handoff.c): matched by the program, sent as the start below
+    ddh_bionic_exec(file, args ? args : argv, envp, path, argv);
     int ret = real(file, args ? args : argv, envp);
     int saved = errno;
     free(args);
