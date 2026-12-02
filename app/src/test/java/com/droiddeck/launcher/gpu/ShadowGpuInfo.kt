@@ -15,7 +15,7 @@ class ShadowGpuInfo {
             detectedGpu = GpuInfo(name, model, family, "", false)
         }
 
-        // Tests call this from @After because Robolectric runs resetters through a generated ShadowProvider.
+        // Robolectric dispatches @Resetter through a generated ShadowProvider, which this test shadow lacks.
         fun reset() {
             detectedGpu = null
         }

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mali_path_choice">Grafis Mali</string>
+    <string name="mali_path_selected">Grafis Mali: %1$s</string>
+    <string name="mali_bridge_unsupported">MaliBridge memerlukan node perangkat GPU Mali yang dapat digunakan pada perangkat ini.</string>
+    <string name="mali_bridge_missing">Server MaliBridge tidak tersedia. Instal ulang DroidDeck dengan dukungan MaliBridge.</string>
+    <string name="mali_venus_missing">Driver atau perender Venus tidak tersedia. Instal ulang DroidDeck dengan dukungan Venus.</string>
+    <string name="mali_venus_old_vulkan">Venus memerlukan Vulkan 1.2 atau lebih baru pada sistem host. Perangkat ini melaporkan versi %1$s. Pilih opsi grafis Mali yang lain.</string>
+    <string name="mali_venus_start_failed">Perender Venus tidak dapat dimulai. Lihat log sesi.</string>
+</resources>

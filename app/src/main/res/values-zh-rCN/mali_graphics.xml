@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="mali_path_choice">Mali 图形</string>
-    <string name="mali_path_bridge">MaliBridge</string>
-    <string name="mali_path_venus">Venus</string>
     <string name="mali_path_selected">Mali 图形：%1$s</string>
     <string name="mali_bridge_unsupported">MaliBridge 需要设备上存在可用的 Mali GPU 节点。</string>
     <string name="mali_bridge_missing">缺少 MaliBridge 服务端，请重新安装包含 MaliBridge 支持的 DroidDeck。</string>

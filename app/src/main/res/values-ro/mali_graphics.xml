@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mali_path_choice">Grafică Mali</string>
+    <string name="mali_path_selected">Grafică Mali: %1$s</string>
+    <string name="mali_bridge_unsupported">MaliBridge necesită un nod de dispozitiv utilizabil pentru GPU-ul Mali pe acest dispozitiv.</string>
+    <string name="mali_bridge_missing">Lipsește serverul MaliBridge. Reinstalează DroidDeck cu suport pentru MaliBridge.</string>
+    <string name="mali_venus_missing">Lipsește driverul sau motorul de randare Venus. Reinstalează DroidDeck cu suport pentru Venus.</string>
+    <string name="mali_venus_old_vulkan">Venus necesită Vulkan 1.2 sau o versiune mai nouă pe sistemul gazdă. Acest dispozitiv raportează versiunea %1$s. Alege altă opțiune pentru grafica Mali.</string>
+    <string name="mali_venus_start_failed">Motorul de randare Venus nu a putut porni. Consultă jurnalele sesiunii.</string>
+</resources>

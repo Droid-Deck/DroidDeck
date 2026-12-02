@@ -1203,7 +1203,7 @@ object SessionPrefs {
         if (!com.droiddeck.launcher.core.DeviceSupport.mali()) return MaliGraphicsMode.AUTO
         val saved = prefs(context)
         MaliGraphicsMode.fromId(saved.getString("maliGraphicsMode", null))?.let { return it }
-        // Auto wrote both switches; false and absent keys cannot establish a fixed choice.
+        // Legacy Auto routing also wrote these switches.
         val legacyChoice = MaliGraphics.migrate(
             if (saved.contains("vkBridge")) saved.getBoolean("vkBridge", false) else null,
             if (saved.contains("venus")) saved.getBoolean("venus", false) else null,

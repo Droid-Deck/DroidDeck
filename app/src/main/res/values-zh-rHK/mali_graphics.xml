@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mali_path_choice">Mali 圖形</string>
+    <string name="mali_path_selected">Mali 圖形：%1$s</string>
+    <string name="mali_bridge_unsupported">MaliBridge 需要此裝置有可用的 Mali GPU 裝置節點。</string>
+    <string name="mali_bridge_missing">缺少 MaliBridge 伺服器。請重新安裝支援 MaliBridge 的 DroidDeck。</string>
+    <string name="mali_venus_missing">缺少 Venus 驅動程式或渲染器。請重新安裝支援 Venus 的 DroidDeck。</string>
+    <string name="mali_venus_old_vulkan">Venus 需要主機支援 Vulkan 1.2 或更新版本。此裝置顯示的版本為 %1$s。請選擇其他 Mali 圖形選項。</string>
+    <string name="mali_venus_start_failed">無法啟動 Venus 渲染器。請查看會話記錄。</string>
+</resources>

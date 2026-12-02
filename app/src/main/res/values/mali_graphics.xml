@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="mali_path_choice">Mali graphics</string>
-    <string name="mali_path_bridge">MaliBridge</string>
-    <string name="mali_path_venus">Venus</string>
+    <string name="mali_path_bridge" translatable="false">MaliBridge</string>
+    <string name="mali_path_venus" translatable="false">Venus</string>
     <string name="mali_path_selected">Mali graphics: %1$s</string>
     <string name="mali_bridge_unsupported">MaliBridge requires a usable Mali GPU node on this device.</string>
     <string name="mali_bridge_missing">MaliBridge server is missing. Reinstall DroidDeck with MaliBridge support.</string>

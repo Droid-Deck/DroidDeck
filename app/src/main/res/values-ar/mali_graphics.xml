@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mali_path_choice">رسوميات Mali</string>
+    <string name="mali_path_selected">رسوميات Mali: %1$s</string>
+    <string name="mali_bridge_unsupported">يتطلب MaliBridge وجود عقدة جهاز صالحة للاستخدام لوحدة معالجة الرسوميات Mali على هذا الجهاز.</string>
+    <string name="mali_bridge_missing">خادم MaliBridge مفقود. أعد تثبيت DroidDeck مع دعم MaliBridge.</string>
+    <string name="mali_venus_missing">برنامج تشغيل Venus أو مكوّن التصيير مفقود. أعد تثبيت DroidDeck مع دعم Venus.</string>
+    <string name="mali_venus_old_vulkan">يتطلب Venus توفر Vulkan 1.2 أو إصدار أحدث على النظام المضيف. الإصدار الذي يبلّغ عنه هذا الجهاز هو %1$s. اختر خيارًا آخر لرسوميات Mali.</string>
+    <string name="mali_venus_start_failed">تعذّر بدء تشغيل مكوّن التصيير Venus. راجع سجلات الجلسة.</string>
+</resources>
