@@ -220,6 +220,35 @@ drive_z() {
   rm -f "$z" && ln -s / "$z" && echo "$(date +%H:%M:%S) drive z: -> / (was ${old:-missing})"
 }
 
+merge_into() { # clashing entries stay in $1
+  for e in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+    [ -e "$e" ] || [ -L "$e" ] || continue
+    t=$2/${e##*/}
+    if [ ! -e "$t" ] && [ ! -L "$t" ]; then mv "$e" "$t"
+    elif [ -d "$e" ] && [ ! -L "$e" ] && [ -d "$t" ] && [ ! -L "$t" ]; then merge_into "$e" "$t"; fi
+  done
+}
+
+# This layer's Wine uses C:\users\xuser, Proton uses C:\users\steamuser, so one links to the other.
+# Steam Cloud writes saves into steamuser before the first start, so a prefix from the template can hold both as folders.
+# Steam Cloud tracks steamuser, so its files win a clash.
+link_profiles() {
+  U=$COMPAT/pfx/drive_c/users
+  if [ -d "$U/steamuser" ] && [ ! -L "$U/steamuser" ] && [ -d "$U/xuser" ] && [ ! -L "$U/xuser" ]; then
+    merge_into "$U/xuser" "$U/steamuser"
+    kept=
+    find "$U/xuser" -depth -type d -exec rmdir {} + 2>/dev/null
+    if [ -e "$U/xuser" ]; then
+      kept=$U/xuser.unlinked
+      [ -e "$kept" ] && kept=$kept.$$
+      mv "$U/xuser" "$kept"
+    fi
+    echo "$(date +%H:%M:%S) profiles xuser and steamuser were both folders: merged into steamuser${kept:+, clashing files kept in ${kept##*/}}"
+  fi
+  if [ -d "$U/steamuser" ] && [ ! -e "$U/xuser" ]; then ln -s steamuser "$U/xuser"
+  elif [ -d "$U/xuser" ] && [ ! -L "$U/xuser" ] && [ ! -e "$U/steamuser" ]; then ln -s xuser "$U/steamuser"; fi
+}
+
 prepare_prefix() {
   P=$COMPAT/pfx
   drive_z "$P"
@@ -238,11 +267,7 @@ prepare_prefix() {
     link_dir "$F/lib/wine/$c/aarch64-windows" "$W/system32"
     link_dir "$F/lib/wine/$c/i386-windows" "$W/syswow64"
   done
-  # This layer's Wine always uses the profile C:\users\xuser, Proton's is C:\users\steamuser: one links to the
-  # other so saves and settings are the same whichever tool runs the game.
-  U=$P/drive_c/users
-  if [ -d "$U/steamuser" ] && [ ! -e "$U/xuser" ]; then ln -s steamuser "$U/xuser"
-  elif [ -d "$U/xuser" ] && [ ! -L "$U/xuser" ] && [ ! -e "$U/steamuser" ]; then ln -s xuser "$U/steamuser"; fi
+  link_profiles
   [ -e "$P/dosdevices/c:" ] || ln -s ../drive_c "$P/dosdevices/c:"
   [ -e "$P/dosdevices/z:" ] || ln -s / "$P/dosdevices/z:"
   wine_ regedit /S "$(winpath "$TOOL/bionic/desktop.reg")"
@@ -339,6 +364,7 @@ if [ $dead -gt 0 ]; then
   echo "$(date +%H:%M:%S) removed $dead dead link(s) from the prefix; relinking and Wine's update follow"
 fi
 
+prefix_busy || link_profiles
 prepare_prefix
 
 # FEX keeps translated code per program in the prefix (AppData/Local/fex-emu/DiskCache) and reuses it with whatever FEX

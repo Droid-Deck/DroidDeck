@@ -191,6 +191,80 @@ class PrefixFromProton(unittest.TestCase):
         self.assertIn('export WINE_NEW_NDIS=${WINE_NEW_NDIS:-1}', LAUNCH.read_text())
 
 
+class Profiles(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.compat = Path(self.tmp.name) / 'compatdata/1030300'
+        self.users = self.compat / 'pfx/drive_c/users'
+        self.users.mkdir(parents=True)
+
+    def link_profiles(self):
+        text = LAUNCH.read_text()
+        functions = text[text.index('merge_into() {'):text.index('prepare_prefix() {')]
+        return subprocess.run(['sh', '-c', functions + 'link_profiles'], env=dict(os.environ, COMPAT=str(self.compat)),
+                              capture_output=True, text=True, check=True).stdout
+
+    def write(self, path, text):
+        path = self.users / path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def read(self, path):
+        return (self.users / path).read_text()
+
+    def test_a_cloud_save_written_before_the_first_start_reaches_the_game(self):
+        save = 'AppData/LocalLow/Team Cherry/Hollow Knight Silksong/55176538/user1.dat'
+        self.write('steamuser/' + save, 'cloud')
+        self.write('xuser/AppData/LocalLow/Team Cherry/Hollow Knight Silksong/Player.log', 'log')
+        self.write('xuser/AppData/Local/fex-emu/DiskCache/game', 'cache')
+        self.write('xuser/Documents/.hidden', 'hidden')
+        out = self.link_profiles()
+        self.assertEqual('steamuser', os.readlink(self.users / 'xuser'))
+        self.assertFalse((self.users / 'steamuser').is_symlink())
+        self.assertEqual(('cloud', 'log', 'cache', 'hidden'),
+                         (self.read('xuser/' + save), self.read('xuser/AppData/LocalLow/Team Cherry/Hollow Knight Silksong/Player.log'),
+                          self.read('xuser/AppData/Local/fex-emu/DiskCache/game'), self.read('xuser/Documents/.hidden')))
+        self.assertFalse((self.users / 'xuser.unlinked').exists())
+        self.assertIn('merged into steamuser\n', out)
+
+    def test_steamusers_file_wins_and_xusers_is_kept(self):
+        self.write('steamuser/AppData/Roaming/Game/save.dat', 'cloud')
+        self.write('xuser/AppData/Roaming/Game/save.dat', 'local')
+        self.write('xuser/AppData/Roaming/Game/settings.ini', 'settings')
+        out = self.link_profiles()
+        self.assertEqual(('cloud', 'settings', 'local'),
+                         (self.read('xuser/AppData/Roaming/Game/save.dat'), self.read('xuser/AppData/Roaming/Game/settings.ini'),
+                          self.read('xuser.unlinked/AppData/Roaming/Game/save.dat')))
+        self.assertEqual(['save.dat'], os.listdir(self.users / 'xuser.unlinked/AppData/Roaming/Game'))
+        self.assertIn('clashing files kept in xuser.unlinked', out)
+
+    def test_one_profile_gets_a_link_to_it(self):
+        for real, link in (('steamuser', 'xuser'), ('xuser', 'steamuser')):
+            with self.subTest(real=real):
+                shutil.rmtree(self.users)
+                self.write(real + '/AppData/LocalLow/save', real)
+                self.assertEqual('', self.link_profiles())
+                self.assertEqual(real, os.readlink(self.users / link))
+                self.assertEqual(real, self.read(link + '/AppData/LocalLow/save'))
+
+    def test_linked_profiles_are_left_alone(self):
+        self.write('steamuser/AppData/LocalLow/save', 'cloud')
+        os.symlink('steamuser', self.users / 'xuser')
+        before = sorted(str(p.relative_to(self.users)) for p in self.users.rglob('*'))
+        self.assertEqual('', self.link_profiles())
+        self.assertEqual(before, sorted(str(p.relative_to(self.users)) for p in self.users.rglob('*')))
+
+    def test_a_prefix_without_profiles_is_left_alone(self):
+        shutil.rmtree(self.users)
+        self.assertEqual('', self.link_profiles())
+        self.assertFalse(self.users.exists())
+
+    def test_every_launch_links_the_profiles_not_only_a_new_prefix(self):
+        text = LAUNCH.read_text()
+        self.assertLess(text.index('\nprefix_busy || link_profiles\n'), text.index('\nprepare_prefix\n'))
+
+
 class StorePaths(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
