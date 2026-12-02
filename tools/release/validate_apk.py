@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -51,6 +52,14 @@ def latest_run(repo, workflow, sha, source_event):
     runs = api(f"repos/{repo}/actions/workflows/{workflow}/runs?{query}")["workflow_runs"]
     runs = [item for item in runs if item["head_sha"] == sha]
     return max(runs, key=lambda item: item["id"]) if runs else None
+
+
+def pull_request_run_base(run, sha):
+    # A PR can reopen at the same head SHA after main advances. Do not mix results
+    # from different event snapshots, even if both workflows individually passed.
+    title = run.get("display_title") or ""
+    match = re.search(rf" on {re.escape(sha)} against ([0-9a-f]{{40}})$", title)
+    return match[1] if match else None
 
 
 def combined_state(build, tests):
@@ -156,6 +165,13 @@ def main():
             target = latest["html_url"]
         tests = latest_run(repo, "unit-tests.yml", sha, source_event)
         if tests:
+            if pr and latest and build_state == "success":
+                build_base = pull_request_run_base(latest, sha)
+                tests_base = pull_request_run_base(tests, sha)
+                if not build_base or build_base != tests_base:
+                    state = "pending"
+                    description = "APK and unit tests must run against the same main commit"
+                    return
             tests_state = run_state(tests)
             if tests_state == "failure" and build_state != "failure":
                 target = tests["html_url"]

@@ -28,7 +28,7 @@ class ValidateApkTest(unittest.TestCase):
     def git(self, *args):
         return subprocess.check_output(["git", "-C", self.root, *args], text=True).strip()
 
-    def validate(self, message="Source change", body="", result="success", stale=False, completed=False, filename="source.kt", permission="write", role_name="write", fork=False, tests="success"):
+    def validate(self, message="Source change", body="", result="success", stale=False, completed=False, filename="source.kt", permission="write", role_name="write", fork=False, tests="success", build_base="a" * 40, tests_base="a" * 40):
         (self.root / filename).parent.mkdir(parents=True, exist_ok=True)
         (self.root / filename).write_text(message)
         self.git("add", filename)
@@ -56,12 +56,15 @@ class ValidateApkTest(unittest.TestCase):
             if path.endswith("/pulls?state=open&head=contributor%3Afix%2Fbranch"):
                 return [pr]
             if "workflows/build.yml/runs?" in path:
-                return {"workflow_runs": [{"id": 7, "head_sha": sha, "status": "completed", "html_url": "https://example.org/build"}]}
+                title = f"building pr 1 on {sha}" + (f" against {build_base}" if build_base else "")
+                return {"workflow_runs": [{"id": 7, "head_sha": sha, "status": "completed",
+                                           "display_title": title, "html_url": "https://example.org/build"}]}
             if "workflows/unit-tests.yml/runs?" in path:
                 if tests is None:
                     return {"workflow_runs": []}
+                title = f"unit tests for pr 1 on {sha}" + (f" against {tests_base}" if tests_base else "")
                 return {"workflow_runs": [{"id": 9, "head_sha": sha, "html_url": "https://example.org/tests",
-                                           "status": "in_progress" if tests == "pending" else "completed",
+                                           "display_title": title, "status": "in_progress" if tests == "pending" else "completed",
                                            "conclusion": None if tests == "pending" else tests}]}
             if path.endswith("/jobs?per_page=100"):
                 return {"jobs": [{"name": "Compile and test APK", "status": "in_progress" if result == "pending" else "completed", "conclusion": result}]}
@@ -97,6 +100,13 @@ class ValidateApkTest(unittest.TestCase):
                 self.validate(tests=tests)
                 self.assertEqual(self.statuses[-1]["state"], state)
         self.assertEqual(self.statuses[-1]["target_url"], "https://example.org/tests")
+
+    def test_successful_runs_must_use_the_same_pr_base(self):
+        for build_base, tests_base in (("a" * 40, "b" * 40), ("a" * 40, None), (None, "a" * 40)):
+            with self.subTest(build_base=build_base, tests_base=tests_base):
+                self.validate(build_base=build_base, tests_base=tests_base)
+                self.assertEqual(self.statuses[-1]["state"], "pending")
+                self.assertIn("same main commit", self.statuses[-1]["description"])
 
     def test_a_compile_failure_is_reported_before_test_results(self):
         self.validate(result="failure", tests="failure")

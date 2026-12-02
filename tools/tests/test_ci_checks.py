@@ -41,6 +41,10 @@ class CiChecksTest(unittest.TestCase):
         for log, expected in (
             ("Caused by: org.gradle.internal.resource.transport.http.HttpErrorStatusCodeException: Could not GET 'https://repo.maven.apache.org/maven2/a.jar'. Received status code 429 from server: Too Many Requests", 0),
             ("Caused by: java.io.IOException: Server returned HTTP response code: 429 for URL: https://repo.maven.apache.org/maven2/a.jar", 0),
+            ("Caused by: org.gradle.internal.resource.transport.http.HttpErrorStatusCodeException: Could not GET 'https://repo1.maven.org/maven2/a.jar'. Received status code 429 from server: Too Many Requests", 0),
+            ("Caused by: java.io.IOException: Server returned HTTP response code: 429 for URL: https://repo1.maven.org/maven2/a.pom.sha512", 0),
+            ("Caused by: java.io.IOException: Server returned HTTP response code: 429 for URL: https://example.org/a.jar", 1),
+            ("Caused by: java.io.IOException: Server returned HTTP response code: 500 for URL: https://repo1.maven.org/maven2/a.jar", 1),
             ("SomeTest > test FAILED: Too Many Requests", 1),
             ("Caused by: java.lang.AssertionError: HTTP 429", 1),
         ):
@@ -85,6 +89,19 @@ class CiChecksTest(unittest.TestCase):
         self.assertIn('unit-tests.yml', (ROOT / '.github/workflows/release.yml').read_text())
         run = next(step['run'] for step in tests['jobs']['unit-tests']['steps'] if step.get('id') == 'unit-tests')
         self.assertIn('-PunitTestsOnly=true', run)
+
+    def test_apk_and_unit_tests_pin_the_same_pr_event_base(self):
+        for filename, job, name in (
+            ("build.yml", "source", "Pin and merge the APK source"),
+            ("unit-tests.yml", "unit-tests", "Merge the pinned APK base"),
+        ):
+            with self.subTest(workflow=filename):
+                workflow = yaml.safe_load((ROOT / ".github/workflows" / filename).read_text())
+                step = next(step for step in workflow["jobs"][job]["steps"] if step.get("name") == name)
+                self.assertEqual(step["env"]["PR_BASE_SHA"], "${{ github.event.pull_request.base.sha }}")
+                self.assertIn('git fetch --no-tags origin "$PR_BASE_SHA"', step["run"])
+                self.assertIn("git merge --no-ff --no-edit FETCH_HEAD", step["run"])
+                self.assertIn("github.event.pull_request.base.sha", workflow["run-name"])
 
     def test_independent_jobs_wait_only_for_the_pinned_source(self):
         jobs = yaml.safe_load((ROOT / '.github/workflows/build.yml').read_text())['jobs']
