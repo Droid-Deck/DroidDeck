@@ -124,6 +124,8 @@ static int pacer_wanted(int64_t now) {
     return atomic_load(&g_pacer_on) || prop_on;
 }
 
+int vkp_framegen_output_is_fallback(int k) { return k >= 0 && fge_output_is_fallback((uint32_t)k); }
+
 void vkp_framegen_output_meta(int k, int gens, int64_t *issue, int64_t *content, int64_t *planned) {
     *issue = g_out_issue;
     if (k < 0 || k >= gens || k >= g_out_gens) {
