@@ -47,6 +47,7 @@
     <string name="suspend_now">Felfüggesztés most</string>
     <string name="stop_session">Munkamenet leállítása</string>
     <string name="frame_gen_title">Képkocka-generálás</string>
+    <string name="frame_gen_pacer">Képkockaütemező</string>
     <string name="frame_gen_scope_game">A játék beállításai</string>
     <string name="frame_gen_scope_global">Alapértelmezett beállítások</string>
     <string name="frame_gen_hint">Válassza ki a képkocka-generálás módját</string>

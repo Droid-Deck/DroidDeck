@@ -47,6 +47,7 @@
     <string name="suspend_now">Wstrzymaj teraz</string>
     <string name="stop_session">Zatrzymaj sesję</string>
     <string name="frame_gen_title">Generowanie klatek</string>
+    <string name="frame_gen_pacer">Synchronizator klatek</string>
     <string name="frame_gen_scope_game">Ustawienia tej gry</string>
     <string name="frame_gen_scope_global">Ustawienia domyślne</string>
     <string name="frame_gen_hint">Wybierz tryb generowania klatek</string>

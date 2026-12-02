@@ -1,4 +1,5 @@
 #include "framegen_zerofg.h"
+#include "sc_layer.h"
 
 #include <algorithm>
 #include <array>
@@ -134,21 +135,17 @@ uint32_t pair_capacity(uint32_t wanted) {
 // max(k, round(k * gap / (count + 1))) refreshes after the first, a group every game frame interval.
 float layer_phase(uint32_t index, uint32_t count, uint64_t period) {
     const float even = static_cast<float>(index + 1) / static_cast<float>(count + 1);
-    const uint64_t gap = typical_interval_ns();
-    if (g_pair_interval_ns) {
-        const double span = static_cast<double>(g_pair_interval_ns) +
-            (static_cast<double>(count) - static_cast<double>(g_prev_count)) * static_cast<double>(period);
-        if (span > static_cast<double>(period) * (count + 1)) {
-            const double phase = 1.0 - static_cast<double>(count - index) * static_cast<double>(period) / span;
-            return static_cast<float>(std::clamp(phase, 0.05, 0.95));
-        }
-        return even;
-    }
+    int64_t cadence_gap = 0;
+    int cadence_frames = 0;
+    sc_layer_cadence_info(&cadence_gap, &cadence_frames);
+    const uint64_t gap = cadence_gap > 0 ? static_cast<uint64_t>(cadence_gap) : typical_interval_ns();
+    const uint32_t group_frames = cadence_frames > static_cast<int>(count)
+        ? static_cast<uint32_t>(cadence_frames) : count + 1;
     if (!gap) return even;
     const int64_t slots = static_cast<int64_t>((gap + period / 2) / period);
-    if (slots < static_cast<int64_t>(count) + 1) return even;
+    if (slots < static_cast<int64_t>(group_frames)) return even;
     const auto step = [&](uint32_t k) {
-        const int64_t s = static_cast<int64_t>((static_cast<uint64_t>(k) * gap / (count + 1) + period / 2) / period);
+        const int64_t s = static_cast<int64_t>((static_cast<uint64_t>(k) * gap / group_frames + period / 2) / period);
         return std::max<int64_t>(s, k);
     };
     const double phase = static_cast<double>(step(index) - step(count) + slots) / static_cast<double>(slots);

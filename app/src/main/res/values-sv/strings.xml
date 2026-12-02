@@ -47,6 +47,7 @@
     <string name="suspend_now">Pausa nu</string>
     <string name="stop_session">Stoppa sessionen</string>
     <string name="frame_gen_title">Bildrutegenerering</string>
+    <string name="frame_gen_pacer">Bildpacer</string>
     <string name="frame_gen_scope_game">Inställningar för det här spelet</string>
     <string name="frame_gen_scope_global">Standardinställningar</string>
     <string name="frame_gen_hint">Välj läge för bildrutegenerering</string>

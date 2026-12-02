@@ -47,6 +47,7 @@
     <string name="suspend_now">تعليق الآن</string>
     <string name="stop_session">إيقاف الجلسة</string>
     <string name="frame_gen_title">توليد الإطارات</string>
+    <string name="frame_gen_pacer">منظّم الإطارات</string>
     <string name="frame_gen_scope_game">إعدادات هذه اللعبة</string>
     <string name="frame_gen_scope_global">الإعدادات الافتراضية</string>
     <string name="frame_gen_hint">اختر وضع توليد الإطارات</string>

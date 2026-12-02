@@ -10,6 +10,8 @@ void fge_device_ready(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysica
     (void)gipa; (void)inst; (void)pd; (void)dev; (void)queue; (void)qfam; (void)features_enabled;
 }
 void fge_device_lost(void) {}
+void zfg_discard_history_update(void) {}
+void zfg_commit_history_update(void) {}
 int fge_caps_ok(int kind) { (void)kind; return 0; }
 const char *fge_caps_reason(int kind) { (void)kind; return "frame-generation engines not built into this compositor"; }
 int fge_format_ok(int kind, VkFormat fmt) { (void)kind; (void)fmt; return 0; }

@@ -295,6 +295,11 @@ void sc_layer_timeline(int64_t *present_ns, int64_t *period_ns) {
     pthread_mutex_unlock(&g_timeline_lock);
 }
 
+void sc_layer_cadence_info(int64_t *gap_ns, int *group_frames) {
+    if (gap_ns) *gap_ns = g_cadence_gap_ns;
+    if (group_frames) *group_frames = g_group_frames;
+}
+
 static void apply_present_time(ASurfaceTransaction *tx, int game) {
     pthread_mutex_lock(&g_lock);
     struct dprobe_meta *probe = game ? g_probe_ctx : NULL;
@@ -368,7 +373,7 @@ static int add_complete_on(ASurfaceTransaction *tx, struct layer *l, ASurfaceCon
         pthread_mutex_unlock(&g_lock);
     }
     ctx->prev_token = prev_token; ctx->retire = retire;
-    if (l == &g_layers[SC_LAYER_GAME] && !retire && dprobe_take_next(&ctx->probe)) ctx->has_probe = 1;
+    if (l == &g_layers[SC_LAYER_GAME] && (!retire || sc != l->sc) && dprobe_take_next(&ctx->probe)) ctx->has_probe = 1;
     pthread_mutex_lock(&g_lock);
     if (ctx->has_probe) g_probe_ctx = &ctx->probe;
     g_pending_cb++;

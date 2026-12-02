@@ -71,6 +71,14 @@ object FrameGen {
             .putString("engine", mode.engine).putInt("multiplier", mode.multiplier).putInt("target", mode.target).apply()
     }
 
+    fun pacerEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("pacer", false)
+
+    fun setPacer(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("pacer", enabled).apply()
+        WaylandCompositor.nativeSetFrameGenPacer(enabled)
+    }
+
     fun clearGlobal(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .remove("engine").remove("multiplier").remove("target").apply()
@@ -107,6 +115,7 @@ object FrameGen {
 
     fun applyPrepared(context: Context, prepared: PreparedApply, refreshHz: Float): String? {
         val mode = prepared.mode
+        WaylandCompositor.nativeSetFrameGenPacer(pacerEnabled(context))
         when (mode.engine) {
             ENGINE_LSFG -> {
                 val status = prepared.lsfgStatus ?: LsfgNative.STATUS_NOT_INSTALLED

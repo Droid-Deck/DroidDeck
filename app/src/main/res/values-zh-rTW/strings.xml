@@ -47,6 +47,7 @@
     <string name="suspend_now">立即暫停</string>
     <string name="stop_session">結束此工作階段</string>
     <string name="frame_gen_title">影格生成</string>
+    <string name="frame_gen_pacer">幀節奏同步</string>
     <string name="frame_gen_scope_game">此遊戲的設定</string>
     <string name="frame_gen_scope_global">預設設定</string>
     <string name="frame_gen_hint">請選擇你要使用的影格生成模式</string>

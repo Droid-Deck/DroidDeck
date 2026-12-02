@@ -119,6 +119,7 @@ TYPES = r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 typedef int VkImage, VkDeviceMemory, VkFormat, VkCommandBuffer, VkResult, VkFilter, VkBuffer;
 typedef int VkImageLayout, VkPipelineStageFlags, VkImageUsageFlags;
 typedef uint64_t VkDeviceSize;
@@ -182,6 +183,8 @@ typedef struct AHardwareBuffer AHardwareBuffer;
 
 
 STUBS = r'''
+static void zfg_discard_history_update(void) {}
+static void zfg_commit_history_update(void) {}
 static void stage_linear_dmabufs(VkCommandBuffer cmd, const struct vkp_draw *draws, int count) { (void)cmd; (void)draws; (void)count; }
 static int vkp_linear_dmabuf_foreign_image(int dmabuf, int staged) { return dmabuf && !staged; }
 static void quarantine_pending_work(VkResult result, const char *where) { (void)result; (void)where; }
@@ -300,11 +303,13 @@ static void vkp_effects_release_generated_sources(void) {}
 static void vkp_framegen_set_layer_timing(int layer) {}
 static int g_wait_sem, blit_count, blit_src_w[4], blit_src_h[4], blit_dst_w[4], blit_dst_h[4];
 static VkImage blit_src_images[4], blit_dst_images[4];
+static VkImageLayout blit_layouts[4];
 static int take_wait_fd(int fd) { return fd < 0 ? 0 : fd; }
 static void blit_to_layer(int cmd, VkImage src, VkImageLayout layout, struct vkp_image *dst,
                           const VkImageBlit *blit, VkFilter filter) {
     assert(blit_count < 4);
     blit_src_images[blit_count] = src; blit_dst_images[blit_count] = dst->image;
+    blit_layouts[blit_count] = layout;
     blit_src_w[blit_count] = blit->srcOffsets[1].x; blit_src_h[blit_count] = blit->srcOffsets[1].y;
     blit_dst_w[blit_count] = blit->dstOffsets[1].x; blit_dst_h[blit_count] = blit->dstOffsets[1].y;
     blit_count++;
@@ -692,7 +697,11 @@ static void check_framegen_layer_upscale(void) {
     assert(vkp_pass_copy_generated(generated_ptrs, 2, &real_dst, -1) == 0);
     assert(post_count == 3 && blit_count == 3);
     assert(post_sources[0] == 20 && post_sources[1] == 21 && post_sources[2] == 4);
-    assert(blit_src_images[0] != blit_src_images[1] && blit_src_images[1] != blit_src_images[2]);
+    for (int i = 0; i < 3; i++) {
+        assert(blit_src_images[i] == 40 + i);
+        assert(blit_dst_images[i] == 50 + i);
+        assert(blit_layouts[i] == VK_IMAGE_LAYOUT_GENERAL);
+    }
     for (int i = 0; i < 3; i++) {
         assert(blit_src_w[i] == 1920 && blit_src_h[i] == 1080);
         assert(blit_dst_w[i] == 1920 && blit_dst_h[i] == 1080);
