@@ -55,14 +55,14 @@ Frosted wallpaper shows the device's wallpaper, blurred, behind the launcher. An
 is see-through and carries `FLAG_SHOW_WALLPAPER` and `FLAG_BLUR_BEHIND`, so the app never reads the wallpaper and needs
 no permission (`ui/LauncherFrost.kt`). It works with any theme except True black, which keeps the page unlit.
 
-Over the wallpaper sits one veil of the theme's `background` (`frostLook`). At 50 % it is the game page's tint (0.58 on
-a dark theme, 0.7 on the light one); 0 % is nearly solid and 100 % shows the most wallpaper. While the frost shows, the
-theme moves `onSurfaceVariant` toward `onBackground` (`Palette.frosted`): halfway up to 50 %, and further above it, all
-the way at 100 %. The veil grows past the chosen transparency only as far as that hint text needs to keep 4.5:1, on the
-page and on a card (the rail and the bottom bar are cards here), against the wallpaper's main colour, as far as the theme's own colours allow: a Custom
-theme whose hint text matches its background stays unreadable with or without the frost. A wallpaper whose colours Android does not report counts as
-the brightest one under a dark theme and the darkest under a light one; at the default even that keeps the veil under
-three quarters.
+Over the wallpaper sits one veil of the theme's `background` (`frostLook`). 0 % is nearly solid and 100 % shows the most
+wallpaper. While the frost shows, the theme moves `onSurfaceVariant` toward `onBackground` (`Palette.frosted`): halfway
+up to 50 %, and further above it, all the way at 100 %. The veil grows past the chosen transparency only as far as that
+hint text needs to keep 4.5:1, on the page and on a card (the rail and the bottom bar are cards here), as far as the
+theme's own colours allow: a Custom theme whose hint text matches its background stays unreadable with or without the
+frost. Android reports only a wallpaper's main colours, and any part of it can sit behind text, so the check takes the
+worst wallpaper there is: white under a dark theme and black under the light one. The veil is then about 0.7 at 50 % and
+0.6 at 100 % on a dark theme, and 0.7 and 0.52 on the light one.
 
 `LocalFrost` carries the veil and the launcher's root steps aside. With Frosted cards on, the theme hands out `surface`
 and `surfaceVariant` see-through by the card transparency (0.6 on a dark theme and 0.74 on the light one at 50 %, solid at 0 %), and dialogs, popups, menus and

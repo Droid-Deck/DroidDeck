@@ -31,65 +31,45 @@ class LauncherFrostTest {
 
     private fun contrast(a: Color, b: Color) = (maxOf(a.luminance(), b.luminance()) + 0.05f) / (minOf(a.luminance(), b.luminance()) + 0.05f)
 
-    private val wallpapers = listOf(null, Color.White, Color.Black, Color(0xFF808080), Color(0xFFFFE600), Color(0xFF00008B), Color(0xFF20AA96), Color(0xFFE2725B))
+    private val wallpapers = listOf(Color.White, Color.Black, Color(0xFF808080), Color(0xFFFFE600), Color(0xFF00008B), Color(0xFF20AA96), Color(0xFFE2725B))
 
     private val steps = (0..FROST_MAX step FROST_STEP).toList()
 
-    private fun look(theme: Palette, wallpaper: Color?, transparency: Int = FROST_DEFAULT, cards: Boolean = false, cardTransparency: Int = FROST_DEFAULT) =
-        frostLook(theme, FrostChoice(wallpaper, transparency, cards, cardTransparency))
+    private fun look(theme: Palette, transparency: Int = FROST_DEFAULT, cards: Boolean = false, cardTransparency: Int = FROST_DEFAULT) =
+        frostLook(theme, FrostChoice(transparency, cards, cardTransparency))
 
-    private fun behind(theme: Palette, wallpaper: Color?) = wallpaper ?: if (theme.background.luminance() > 0.5f) Color.Black else Color.White
-
-    @Test fun overADarkWallpaperTheVeilIsTheGamePagesTint() {
-        assertEquals(0.58f, look(graphite, Color(0xFF101820)).veil.alpha, 0.01f)
-        assertEquals(0.7f, look(whiteRed, Color(0xFFF2F2F2)).veil.alpha, 0.01f)
-    }
-
-    @Test fun aBrightWallpaperGetsAStrongerVeilUnderADarkThemeAndADarkOneNoWeakerUnderTheLightTheme() {
-        assertTrue(look(graphite, Color.White).veil.alpha > look(graphite, Color(0xFF101820)).veil.alpha)
-        assertTrue(look(whiteRed, Color.Black).veil.alpha >= look(whiteRed, Color(0xFFF2F2F2)).veil.alpha)
-    }
-
-    @Test fun hintTextStaysReadableOnThePageAndOnCardsAtEveryTransparency() {
-        for (theme in Themes.all) for (wallpaper in wallpapers) for (t in steps) for (c in listOf(0, FROST_DEFAULT, FROST_MAX)) {
-            val look = look(theme, wallpaper, t, cards = true, cardTransparency = c)
+    @Test fun hintTextStaysReadableOnThePageAndOnCardsOverAnyPartOfAnyWallpaper() {
+        for (theme in Themes.all) for (t in steps) for (c in listOf(0, FROST_DEFAULT, FROST_MAX)) {
+            val look = look(theme, t, cards = true, cardTransparency = c)
             val frosted = theme.frosted(look)
-            val page = look.veil.compositeOver(behind(theme, wallpaper))
-            val card = frosted.surface.compositeOver(page)
-            val at = "${theme.id} $t/$c over $wallpaper"
-            assertTrue("$at veil ${look.veil.alpha}", look.veil.alpha in 0.31f..0.95f)
-            assertTrue("$at page", contrast(frosted.onSurfaceVariant, page) >= 4.5f)
-            assertTrue("$at card", contrast(frosted.onSurfaceVariant, card) >= 4.5f)
+            assertTrue("${theme.id} $t/$c veil ${look.veil.alpha}", look.veil.alpha in 0.31f..0.95f)
+            for (wallpaper in wallpapers) {
+                val page = look.veil.compositeOver(wallpaper)
+                val card = frosted.surface.compositeOver(page)
+                val at = "${theme.id} $t/$c over $wallpaper"
+                assertTrue("$at page", contrast(frosted.onSurfaceVariant, page) >= 4.5f)
+                assertTrue("$at card", contrast(frosted.onSurfaceVariant, card) >= 4.5f)
+            }
         }
     }
 
-    @Test fun atTheDefaultTransparencyTheVeilStaysUnderThreeQuartersOverAnyWallpaper() {
-        for (theme in Themes.all) for (wallpaper in wallpapers) {
-            assertTrue("${theme.id} over $wallpaper", look(theme, wallpaper, cards = true).veil.alpha <= 0.75f)
-        }
-        assertEquals(0.58f, look(graphite, Color(0xFF20AA96)).veil.alpha, 0.01f)
+    @Test fun atTheDefaultTransparencyTheVeilStaysUnderThreeQuarters() {
+        for (theme in Themes.all) assertTrue(theme.id, look(theme, cards = true).veil.alpha <= 0.75f)
     }
 
     @Test fun moreTransparencyNeverThickensTheVeilOrTheCards() {
-        for (theme in Themes.all) for (wallpaper in wallpapers) {
-            val veils = steps.map { look(theme, wallpaper, it).veil.alpha }
-            assertTrue("${theme.id} over $wallpaper: $veils", veils.zipWithNext().all { (a, b) -> b <= a + 0.005f })
-            val cards = steps.map { look(theme, wallpaper, cards = true, cardTransparency = it).cardAlpha }
-            assertTrue("${theme.id} cards over $wallpaper: $cards", cards.zipWithNext().all { (a, b) -> b <= a })
+        for (theme in Themes.all) {
+            val veils = steps.map { look(theme, it).veil.alpha }
+            assertTrue("${theme.id}: $veils", veils.zipWithNext().all { (a, b) -> b <= a + 0.005f })
+            val cards = steps.map { look(theme, cards = true, cardTransparency = it).cardAlpha }
+            assertTrue("${theme.id} cards: $cards", cards.zipWithNext().all { (a, b) -> b <= a })
         }
-        assertTrue(look(graphite, Color(0xFF20AA96), FROST_MAX).veil.alpha < look(graphite, Color(0xFF20AA96)).veil.alpha)
-        assertTrue(look(graphite, null, FROST_MAX).veil.alpha < look(graphite, null).veil.alpha)
-    }
-
-    @Test fun anUnknownWallpaperCountsAsTheWorstOne() {
-        for (t in steps) {
-            assertEquals(look(graphite, Color.White, t).veil, look(graphite, null, t).veil)
-            assertEquals(look(whiteRed, Color.Black, t).veil, look(whiteRed, null, t).veil)
-        }
+        assertTrue(look(graphite, FROST_MAX).veil.alpha < look(graphite).veil.alpha)
+        assertTrue(look(whiteRed, FROST_MAX).veil.alpha < look(whiteRed).veil.alpha)
     }
 
     @Test fun withoutCardsTheFrostOnlyMovesHintTextTowardTheMainText() {
-        val frosted = graphite.frosted(look(graphite, Color(0xFF20AA96)))
+        val frosted = graphite.frosted(look(graphite))
         assertEquals(graphite.background, frosted.background)
         assertEquals(graphite.surface, frosted.surface)
         assertEquals(graphite.surfaceVariant, frosted.surfaceVariant)
@@ -100,11 +80,11 @@ class LauncherFrostTest {
 
     @Test fun cardsGoSeeThroughByTheirOwnTransparencyAndAreSolidAtZero() {
         for (theme in Themes.all) {
-            val frosted = theme.frosted(look(theme, Color(0xFF808080), cards = true))
+            val frosted = theme.frosted(look(theme, cards = true))
             assertTrue(theme.id, frosted.surface.alpha in 0.5f..0.8f && frosted.surfaceVariant.alpha == frosted.surface.alpha)
             assertEquals(theme.surface, frosted.surface.copy(alpha = 1f))
             assertEquals(theme.background, frosted.background)
-            assertEquals(1f, look(theme, Color(0xFF808080), cards = true, cardTransparency = 0).cardAlpha)
+            assertEquals(1f, look(theme, cards = true, cardTransparency = 0).cardAlpha)
         }
     }
 

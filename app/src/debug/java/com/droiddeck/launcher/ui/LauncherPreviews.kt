@@ -33,7 +33,7 @@ private fun Launcher(tab: String, games: List<com.droiddeck.launcher.frontend.Li
 /** [content] over a stand-in wallpaper as the frost shows it, with see-through [cards] or solid ones. */
 @Composable
 private fun Frosted(transparency: Int = FROST_DEFAULT, cards: Boolean = false, cardTransparency: Int = FROST_DEFAULT, content: @Composable () -> Unit) =
-    DroidDeckTheme(frost = FrostChoice(Color(0xFF7A4BC2), transparency, cards, cardTransparency)) {
+    DroidDeckTheme(frost = FrostChoice(transparency, cards, cardTransparency)) {
         val wallpaper = Brush.linearGradient(listOf(Color(0xFFE2725B), Color(0xFF7A4BC2), Color(0xFF2A9D8F)))
         Box(Modifier.fillMaxSize().background(wallpaper).background(LocalFrost.current ?: Color.Transparent)) { content() }
     }
