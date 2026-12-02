@@ -1951,7 +1951,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onResume = { SessionService.resume(this@SessionActivity) },
             orientation = sessionOrientation,
             onOrientation = { value ->
-                SessionPrefs.setOrientation(this@SessionActivity, value)
+                when (SessionState.mode) {
+                    SessionService.MODE_STEAM, SessionService.MODE_RUN ->
+                        SessionPrefs.setOrientation(this@SessionActivity, "steam", value)
+                    SessionService.MODE_DESKTOP ->
+                        SessionPrefs.setOrientation(this@SessionActivity, "desktop", value)
+                    else -> SessionPrefs.setOrientation(this@SessionActivity, value)
+                }
                 sessionOrientation = value
                 applyFollowOrientation(resources.configuration)
             },
