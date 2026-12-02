@@ -33,6 +33,7 @@
 #include "render_models.h"
 #include "input_focus.h"
 #include "controller_reference_renderer.h"
+#include "xr_shutdown.h"
 
 static void check(XrResult result, const char *operation) {
     if (XR_FAILED(result)) throw std::runtime_error(std::string(operation) + ": " + std::to_string(result));
@@ -61,7 +62,10 @@ static std::string jsonText(const char *text) {
 class QuestXR : private OpenXrApi {
 public:
     explicit QuestXR(android_app *app) : app_(app) {}
-    ~QuestXR() { cleanup(); }
+    ~QuestXR() {
+        shutdown_.complete(app_->destroyRequested, [this] { cleanup(); }, [this] { finishAfterCleanup(); });
+        if (env_) app_->activity->vm->DetachCurrentThread();
+    }
 
     void run() {
         initialize();
@@ -75,11 +79,18 @@ public:
                 if (app_->destroyRequested) break;
                 pollTimeout = 0;
             }
+            if (app_->destroyRequested) break;
+            if (env_->CallBooleanMethod(app_->activity->clazz, exitRequestedCallback_))
+                shutdown_.requestExit(XrShutdown::Clock::now());
+            if (env_->ExceptionCheck()) {
+                env_->ExceptionClear(); throw std::runtime_error("XR exit request bridge failed");
+            }
+            if (advanceShutdown()) break;
             receiveFrame();
             pollEvents();
-            if (running_ && !app_->destroyRequested) frame();
+            if (exit_ || advanceShutdown()) break;
+            if (running_) frame();
         }
-        if (exit_ && !app_->destroyRequested) ANativeActivity_finish(app_->activity);
     }
 
     void health(const char *error = "") {
@@ -207,7 +218,8 @@ private:
     XrControllerLocation handTracking_[2], aimTracking_[2];
     XrTime poseTime_ = 0;
     bool handActive_[2]{};
-    bool running_ = false, exit_ = false, quitRequested_ = false;
+    bool running_ = false, exit_ = false;
+    XrShutdown shutdown_;
     bool guestAttached_ = false, verifyPixels_ = false;
     XrFrameReceiver receiver_;
     QuestGpuFrames gpuFrames_;
@@ -223,6 +235,8 @@ private:
     jmethodID statusCallback_ = nullptr;
     jmethodID preparationCallback_ = nullptr;
     jmethodID failureCallback_ = nullptr;
+    jmethodID exitRequestedCallback_ = nullptr;
+    jmethodID shutdownCallback_ = nullptr;
     DroidDeckXrTracking *tracking_ = nullptr;
     DroidDeckXrHaptics *haptics_ = nullptr;
     uint64_t lastPulse_[2]{};
@@ -489,21 +503,68 @@ private:
         return result;
     }
 
+    bool advanceShutdown() {
+        const auto progress = shutdown_.poll(session_ != XR_NULL_HANDLE, running_, state_,
+            app_->destroyRequested, XrShutdown::Clock::now(), [this] { return xrRequestExitSession(session_); });
+        if (progress == XrShutdown::Progress::RequestFailed)
+            __android_log_print(ANDROID_LOG_ERROR, "DroidDeckXR", "exit request failed: %d", shutdown_.result());
+        else if (progress == XrShutdown::Progress::TimedOut)
+            __android_log_print(ANDROID_LOG_WARN, "DroidDeckXR", "OpenXR exit timed out; destroying session in state=%d", state_);
+        return progress != XrShutdown::Progress::Continue;
+    }
+
+    void finishAfterCleanup() {
+        if (!env_ && app_->activity->vm->AttachCurrentThread(&env_, nullptr) != JNI_OK) env_ = nullptr;
+        if (env_) {
+            jclass activityClass = env_->GetObjectClass(app_->activity->clazz);
+            if (activityClass && !env_->ExceptionCheck() && !shutdownCallback_)
+                shutdownCallback_ = env_->GetMethodID(activityClass, "onXrShutdownComplete", "()V");
+            if (env_->ExceptionCheck()) env_->ExceptionClear();
+            if (shutdownCallback_) {
+                env_->CallVoidMethod(app_->activity->clazz, shutdownCallback_);
+                if (!env_->ExceptionCheck()) {
+                    if (activityClass) env_->DeleteLocalRef(activityClass);
+                    return;
+                }
+                env_->ExceptionDescribe(); env_->ExceptionClear();
+            }
+            if (activityClass) {
+                jfieldID completed = env_->GetFieldID(activityClass, "xrShutdownComplete", "Z");
+                if (completed && !env_->ExceptionCheck())
+                    env_->SetBooleanField(app_->activity->clazz, completed, JNI_TRUE);
+                if (env_->ExceptionCheck()) env_->ExceptionClear();
+                env_->DeleteLocalRef(activityClass);
+            }
+        }
+        __android_log_print(ANDROID_LOG_WARN, "DroidDeckXR", "XR shutdown callback unavailable; finishing after cleanup");
+        ANativeActivity_finish(app_->activity);
+    }
+
     void initialize() {
         app_->userData = this;
         app_->onInputEvent = [](android_app *app, AInputEvent *event) -> int32_t {
             if (AInputEvent_getType(event) != AINPUT_EVENT_TYPE_KEY || AKeyEvent_getKeyCode(event) != AKEYCODE_BACK
                 || AKeyEvent_getAction(event) != AKEY_EVENT_ACTION_UP) return 0;
             auto *runtime = static_cast<QuestXR *>(app->userData);
-            if (runtime->running_) {
-                XrResult result = runtime->xrRequestExitSession(runtime->session_);
-                if (XR_SUCCEEDED(result)) runtime->quitRequested_ = true;
-                else __android_log_print(ANDROID_LOG_ERROR, "DroidDeckXR", "exit request failed: %d", result);
-            } else ANativeActivity_finish(app->activity);
+            runtime->shutdown_.requestExit(XrShutdown::Clock::now());
             return 1;
         };
-        app_->activity->vm->AttachCurrentThread(&env_, nullptr);
+        if (app_->activity->vm->AttachCurrentThread(&env_, nullptr) != JNI_OK || !env_) {
+            env_ = nullptr;
+            throw std::runtime_error("XR Java VM attachment failed");
+        }
         jclass activityClass = env_->GetObjectClass(app_->activity->clazz);
+        if (!activityClass || env_->ExceptionCheck()) {
+            env_->ExceptionClear(); throw std::runtime_error("XR activity class unavailable");
+        }
+        shutdownCallback_ = env_->GetMethodID(activityClass, "onXrShutdownComplete", "()V");
+        if (!shutdownCallback_ || env_->ExceptionCheck()) {
+            env_->ExceptionClear(); throw std::runtime_error("XR shutdown callback unavailable");
+        }
+        exitRequestedCallback_ = env_->GetMethodID(activityClass, "onXrExitRequested", "()Z");
+        if (!exitRequestedCallback_ || env_->ExceptionCheck()) {
+            env_->ExceptionClear(); throw std::runtime_error("XR exit request callback unavailable");
+        }
         jmethodID getIntent = env_->GetMethodID(activityClass, "getIntent", "()Landroid/content/Intent;");
         jobject intent = env_->CallObjectMethod(app_->activity->clazz, getIntent);
         jclass intentClass = env_->GetObjectClass(intent);
@@ -1028,8 +1089,8 @@ private:
                         }
                     }
                 } else if (state_ == XR_SESSION_STATE_STOPPING) {
-                    check(xrEndSession(session_), "xrEndSession"); running_ = false;
-                    if (quitRequested_) exit_ = true;
+                    check(shutdown_.endStoppingSession(state_, running_, [this] { return xrEndSession(session_); }),
+                        "xrEndSession");
                 } else if (state_ == XR_SESSION_STATE_LOSS_PENDING) {
                     exit_ = true;
                     health("OpenXR session loss pending");
@@ -1267,6 +1328,8 @@ private:
     }
 
     void cleanup() {
+        app_->onInputEvent = nullptr;
+        app_->userData = nullptr;
         receiver_.Stop();
         gpuFrames_.Stop();
         try { attachGuest(false); } catch (const std::exception &error) {
@@ -1300,7 +1363,6 @@ private:
             if (context_ != EGL_NO_CONTEXT) eglDestroyContext(display_, context_);
             eglTerminate(display_);
         }
-        if (env_) app_->activity->vm->DetachCurrentThread();
     }
 };
 
@@ -1346,11 +1408,19 @@ Java_com_droiddeck_launcher_session_OpenXrRuntime_nativeProbe(JNIEnv *env, jobje
 }
 
 void android_main(android_app *app) {
-    QuestXR runtime(app);
-    try { runtime.run(); }
-    catch (const std::exception &error) {
-        __android_log_print(ANDROID_LOG_ERROR, "DroidDeckXR", "%s", error.what());
-        runtime.health(error.what());
-        ANativeActivity_finish(app->activity);
+    {
+        QuestXR runtime(app);
+        try { runtime.run(); }
+        catch (const std::exception &error) {
+            __android_log_print(ANDROID_LOG_ERROR, "DroidDeckXR", "%s", error.what());
+            runtime.health(error.what());
+        }
+    }
+    // NativeActivity waits for window/input acknowledgements before issuing APP_CMD_DESTROY.
+    while (!app->destroyRequested) {
+        int events = 0;
+        android_poll_source *source = nullptr;
+        ALooper_pollOnce(-1, nullptr, &events, reinterpret_cast<void **>(&source));
+        if (source) source->process(app, source);
     }
 }

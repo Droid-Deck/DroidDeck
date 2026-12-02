@@ -13,8 +13,14 @@ import com.droiddeck.launcher.wayland.WaylandCompositor
 
 open class QuestXrActivity : NativeActivity() {
     protected open val keepDesktopPanel = false
+    protected open val removeTaskOnFinish = false
     private var steamVrStarted = false
     @Volatile private var closing = false
+    @Volatile private var xrExitRequested = false
+    @Volatile private var xrShutdownComplete = false
+    private var destroying = false
+    private var finishIssued = false
+    private var removeTaskRequested = false
     @Volatile private var steamVrStatus = SteamVr.Status.UNAVAILABLE
     private var sessionId: String? = null
     private var xrOwner = 0L
@@ -130,12 +136,44 @@ open class QuestXrActivity : NativeActivity() {
     fun onXrFailure(error: String) =
         com.droiddeck.launcher.session.OpenXrRuntime.sessionFailed(runtimeAttempt, error)
 
+    final override fun finish() = requestXrExit(false)
+
+    final override fun finishAndRemoveTask() = requestXrExit(true)
+
+    private fun requestXrExit(removeTask: Boolean) {
+        closing = true
+        runOnUiThread {
+            removeTaskRequested = removeTaskRequested || removeTask
+            if (!destroying) {
+                xrExitRequested = true
+                if (xrShutdownComplete) finishActivity()
+            }
+        }
+    }
+
+    fun onXrExitRequested(): Boolean = xrExitRequested
+
+    fun onXrShutdownComplete() {
+        closing = true
+        runOnUiThread {
+            xrShutdownComplete = true
+            finishActivity()
+        }
+    }
+
+    private fun finishActivity() {
+        if (destroying || finishIssued) return
+        finishIssued = true
+        if (removeTaskOnFinish || removeTaskRequested) super.finishAndRemoveTask() else super.finish()
+    }
+
     private fun reportVisible(visible: Boolean) {
         SessionService.setXrActivityVisible(this, visible, sessionId, xrOwner)
         Log.i("DroidDeckXR", "activity=${javaClass.simpleName} task=$taskId owner=$xrOwner visible=$visible")
     }
 
     override fun onDestroy() {
+        destroying = true
         closing = true
         com.droiddeck.launcher.session.XrControllerModels.end(runtimeAttempt)
         com.droiddeck.launcher.session.OpenXrRuntime.sessionEnded(runtimeAttempt)

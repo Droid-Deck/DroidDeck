@@ -7,6 +7,7 @@ import com.droiddeck.launcher.session.SessionTaskLabels
 
 class OpenXrActivity : QuestXrActivity() {
     override val keepDesktopPanel = true
+    override val removeTaskOnFinish = true
     private var owner = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -22,8 +23,6 @@ class OpenXrActivity : QuestXrActivity() {
         super.onResume()
         SessionTaskLabels.steamVr(this)
     }
-
-    override fun finish() = finishAndRemoveTask()
 
     override fun startSteamVr() = SteamVrSession.start(this, owner)
 
