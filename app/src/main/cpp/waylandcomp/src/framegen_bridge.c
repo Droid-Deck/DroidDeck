@@ -292,10 +292,11 @@ static int engine_usable(void) {
 }
 
 int vkp_framegen_format_ok(VkFormat fmt) {
-    if (atomic_load(&g_kind) == VKP_FG_ENGINE_ZEROFG) return fge_format_ok(VKP_FG_ENGINE_ZEROFG, fmt);
-    if (fmt == VK_FORMAT_R8G8B8A8_UNORM) return 1;
     if (!g_dev_ready || g_dev_lost || format_refused(fmt)) return 0;
-    return fge_format_ok(atomic_load(&g_kind), fmt);
+    int kind = atomic_load(&g_kind);
+    if (kind == VKP_FG_ENGINE_ZEROFG) return fge_format_ok(VKP_FG_ENGINE_ZEROFG, fmt);
+    if (fmt == VK_FORMAT_R8G8B8A8_UNORM) return 1;
+    return fge_format_ok(kind, fmt);
 }
 
 static void refuse_format(VkFormat fmt, int kind, int w, int h, const char *what) {
