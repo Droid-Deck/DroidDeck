@@ -87,9 +87,6 @@ static void check_generated_settings_and_layout(void) {
     g_rp = (VkRenderPass)(uintptr_t)5;
     g_pipe[P_SGSR] = (VkPipeline)(uintptr_t)6;
     g_pipe[P_COLOR] = (VkPipeline)(uintptr_t)7;
-    g_rp = (VkRenderPass)(uintptr_t)5;
-    g_pipe[P_SGSR] = (VkPipeline)(uintptr_t)6;
-    g_pipe[P_COLOR] = (VkPipeline)(uintptr_t)7;
     g_ready = 1;
     for (int k = 0; k < 2; k++) {
         struct fx_target *t = &g_contexts[1].targets[k];

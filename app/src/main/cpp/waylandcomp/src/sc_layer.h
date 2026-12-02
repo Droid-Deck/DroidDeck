@@ -51,6 +51,12 @@ void sc_layer_window_gone(void);
 
 void sc_layer_frame_timeline(int64_t present_ns, int64_t deadline_ns, int64_t period_ns);
 void sc_layer_aim_take(unsigned *next, unsigned *later, unsigned *even);
+/* Frames timed by frame generation's pacer since the last call. */
+unsigned sc_layer_planned_take(void);
+/* The refresh the next game-layer frame is timed for, instead of the layer's own spacing (0: the layer's). */
+void sc_layer_set_planned(int64_t present_ns);
+/* The display's frame timeline: the next expected present and the refresh period (0 until known). */
+void sc_layer_timeline(int64_t *present_ns, int64_t *period_ns);
 unsigned sc_layer_frames_take(void);
 unsigned sc_layer_drops_take(void);
 

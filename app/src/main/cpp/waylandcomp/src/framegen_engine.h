@@ -32,6 +32,17 @@ void fge_process(VkCommandBuffer cmd, VkImage source, VkImageView source_view,
 void fge_generate(VkCommandBuffer cmd, uint32_t g, uint32_t count, VkImage img, VkImageView view,
                   uint32_t w, uint32_t h);
 void fge_forget_targets(void);
+void fge_set_layer_timing(int layer);
+/* The phases the pacer chose for the next pair's generated frames (engines that can take any phase). */
+void fge_set_phases(const float *phases, uint32_t count);
+/* The phase generated frame [index] of [count] shows. */
+float fge_phase(uint32_t index, uint32_t count);
+
+uint32_t fge_pacer_plan(uint32_t multiplier, int64_t period_ns, int64_t vsync_ns, int64_t issue_ns, uint32_t max_generated,
+                        int64_t *present_ns, float *phases);
+void fge_pacer_completed(int64_t issue_ns, int64_t done_ns);
+void fge_pacer_shown(int64_t planned_ns, int64_t shown_ns);
+void fge_pacer_reset(void);
 void fge_telemetry(float *accepted, float *source_rate, float *thermal);
 const char *fge_engine_name(int kind);
 const char *fge_build_info(void);

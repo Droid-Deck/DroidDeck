@@ -2931,6 +2931,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
                                 0, 0, NULL, 0, NULL, 1, &b_general);
 
         if (fg) {
+            vkp_framegen_set_layer_timing(0);
             ngen = vkp_framegen_run(cmd, result, VK_NULL_HANDLE, rw, rh, scene_fmt, gens);
             if (ngen < 0) ngen = 0;
             if (ngen > VKP_FG_MAX_GENERATIONS) ngen = VKP_FG_MAX_GENERATIONS;
@@ -3334,17 +3335,12 @@ static struct {
     int active;
     VkImage result;
     int rw, rh;
+    /* The layer buffers' size: rw x rh, or the spatial filter's output when it runs on each frame after generation. */
+    int ow, oh;
+    int post_upscale;
     int ngen;
-    int post_upscale, out_w, out_h;
     VkImage gens[VKP_FG_MAX_GENERATIONS];
 } g_pass;
-
-void vkp_pass_output_size(int *w, int *h) {
-    const int out_w = g_pass.post_upscale ? g_pass.out_w : g_pass.rw;
-    const int out_h = g_pass.post_upscale ? g_pass.out_h : g_pass.rh;
-    if (w) *w = out_w;
-    if (h) *h = out_h;
-}
 
 static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draws, int n,
                            const struct vkp_hdr_frame *hf, int generate, int *rw, int *rh);
@@ -3369,9 +3365,6 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
                            const struct vkp_hdr_frame *hf, int generate, int *rw, int *rh) {
     if (g_pass.active) vkp_pass_abort();
     g_pass.ngen = 0;
-    g_pass.post_upscale = 0;
-    g_pass.out_w = scene_w;
-    g_pass.out_h = scene_h;
     if (vkp_update_map(scene_w, scene_h) != 0) return -1;
     int input_w = scene_w, input_h = scene_h;
     int pass_n = n, overlay_start = n;
@@ -3483,23 +3476,30 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
         if (vkp_effects_active()) vkp_effects_set_formats(VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM, 0);
     }
 
-    const int fx = vkp_effects_active();
-    const int upscale_w = (int)(scene_w * g_map.kx + 0.5f);
-    const int upscale_h = (int)(scene_h * g_map.ky + 0.5f);
-    const int post_upscale = generate && fx && !hf && vkp_effects_upscaling() &&
-                             vkp_effects_prepare_generated() &&
-                             (upscale_w > input_w || upscale_h > input_h);
     int mapped_w = (int)(scene_w * g_map.kx + 0.5f), mapped_h = (int)(scene_h * g_map.ky + 0.5f);
+    g_pass.post_upscale = generate && !hf && vkp_effects_active() && vkp_effects_upscaling() &&
+                          vkp_effects_prepare_generated() && (mapped_w > input_w || mapped_h > input_h);
+    if (g_pass.post_upscale) {
+        static int last_input_w, last_input_h, last_output_w, last_output_h;
+        if (input_w != last_input_w || input_h != last_input_h || mapped_w != last_output_w || mapped_h != last_output_h) {
+            droiddeck_log("framegen", "post-upscale on the display layer: interpolate %dx%d, spatial filter each "
+                          "frame to %dx%d", input_w, input_h, mapped_w, mapped_h);
+            last_input_w = input_w; last_input_h = input_h;
+            last_output_w = mapped_w; last_output_h = mapped_h;
+        }
+    }
     if (generate && !vkp_effects_sharpening()) { mapped_w = scene_w; mapped_h = scene_h; }
-    if (post_upscale) { mapped_w = input_w; mapped_h = input_h; }
     g_pass.rw = input_w; g_pass.rh = input_h;
-    g_pass.post_upscale = post_upscale;
-    g_pass.out_w = upscale_w; g_pass.out_h = upscale_h;
-    g_pass.result = post_upscale
-                        ? vkp_effects_run_before_generated(cmd, scene_img, input_w, input_h,
-                                                          &g_pass.rw, &g_pass.rh)
-                        : vkp_effects_run(cmd, scene_img, input_w, input_h, mapped_w, mapped_h,
-                                          &g_pass.rw, &g_pass.rh);
+    if (g_pass.post_upscale) {
+        g_pass.ow = (int)(scene_w * g_map.kx + 0.5f);
+        g_pass.oh = (int)(scene_h * g_map.ky + 0.5f);
+        g_pass.result = vkp_effects_run_before_generated(cmd, scene_img, input_w, input_h, &g_pass.rw, &g_pass.rh);
+    } else {
+        g_pass.result = vkp_effects_run(cmd, scene_img, input_w, input_h, mapped_w, mapped_h,
+                                        &g_pass.rw, &g_pass.rh);
+        g_pass.ow = g_pass.rw;
+        g_pass.oh = g_pass.rh;
+    }
     effects_overlay_draws(cmd, g_pass.result, g_pass.rw, g_pass.rh, scene_w, scene_h,
                           draws ? draws + overlay_start : NULL, n - overlay_start);
     release_external_client_draws(cmd, draws, n);
@@ -3514,18 +3514,19 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
         g_vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                                 VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                                 0, 0, NULL, 0, NULL, 1, &b);
+        vkp_framegen_set_layer_timing(1);
         int ngen = vkp_framegen_run(cmd, g_pass.result, VK_NULL_HANDLE, g_pass.rw, g_pass.rh, scene_fmt, g_pass.gens);
         if (ngen < 0) ngen = 0;
         g_pass.ngen = ngen > VKP_FG_MAX_GENERATIONS ? VKP_FG_MAX_GENERATIONS : ngen;
     }
     g_pass.active = 1;
-    if (rw) *rw = g_pass.rw;
-    if (rh) *rh = g_pass.rh;
+    if (rw) *rw = g_pass.ow;
+    if (rh) *rh = g_pass.oh;
     return 0;
 }
 
 static int pass_finish(const VkImage *srcs, VkImageLayout src_layout, struct vkp_image *const *dsts, int n,
-                       int real_index, int wait_fd) {
+                       int wait_fd) {
     if (!g_pass.active) { if (wait_fd >= 0) close(wait_fd); return -1; }
     g_pass.active = 0;
     if (g_dev_state != 1) { if (wait_fd >= 0) close(wait_fd); return -1; }
@@ -3536,64 +3537,21 @@ static int pass_finish(const VkImage *srcs, VkImageLayout src_layout, struct vkp
         g_vk.EndCommandBuffer(cmd);
         return -1;
     }
-    if (g_pass.post_upscale) {
-        if (g_pass.out_w <= 0 || g_pass.out_h <= 0 || real_index >= n ||
-            (real_index >= 0 && real_index != n - 1)) {
-            droiddeck_log("framegen", "post-upscale aborted: invalid target %dx%d or real-frame index %d/%d",
-                          g_pass.out_w, g_pass.out_h, real_index, n);
-            if (wait_fd >= 0) close(wait_fd);
-            g_vk.EndCommandBuffer(cmd);
-            return -1;
-        }
-        for (int i = 0; i < n; i++) {
-            const int slot = i == real_index ? g_pass.ngen : i;
-            struct vkp_image *dst = dsts[i];
-            if (slot < 0 || slot > VKP_FG_MAX_GENERATIONS || !dst ||
-                dst->w != g_pass.out_w || dst->h != g_pass.out_h) {
-                droiddeck_log("framegen", "post-upscale aborted: effect slot %d/%d, buffer %dx%d, expected %dx%d",
-                              slot, VKP_FG_MAX_GENERATIONS, dst ? dst->w : 0, dst ? dst->h : 0,
-                              g_pass.out_w, g_pass.out_h);
-                if (wait_fd >= 0) close(wait_fd);
-                g_vk.EndCommandBuffer(cmd);
-                return -1;
-            }
-        }
-        static int logged_w, logged_h, logged_ngen = -1, logged_real_index = -2;
-        if (logged_w != g_pass.out_w || logged_h != g_pass.out_h ||
-            logged_ngen != g_pass.ngen || logged_real_index != real_index) {
-            droiddeck_log("framegen", "post-upscale validated: %d generated slot(s), real index %d uses effect slot %d; all layer buffers %dx%d",
-                          g_pass.ngen, real_index, real_index >= 0 ? g_pass.ngen : -1,
-                          g_pass.out_w, g_pass.out_h);
-            logged_w = g_pass.out_w; logged_h = g_pass.out_h;
-            logged_ngen = g_pass.ngen; logged_real_index = real_index;
-        }
-    }
     const int gpu_wait = take_wait_fd(wait_fd);
     if (gpu_wait < 0) { g_vk.EndCommandBuffer(cmd); return -1; }
+    const int post_upscale = g_pass.post_upscale && src_layout == VK_IMAGE_LAYOUT_GENERAL;
     for (int i = 0; i < n; i++) {
         struct vkp_image *dst = dsts[i];
         VkImage src = srcs[i];
-        int src_w = g_pass.rw, src_h = g_pass.rh;
-        VkImageLayout layout = src_layout;
-        if (g_pass.post_upscale) {
-            int out_w = src_w, out_h = src_h;
-            /* Generated outputs keep their own effects slots; the real frame uses the reserved slot after them. */
-            const int slot = i == real_index ? g_pass.ngen : i;
-            src = vkp_effects_run_generated(cmd, src, src_w, src_h, g_pass.out_w, g_pass.out_h,
-                                            slot, &out_w, &out_h);
-            if (out_w != g_pass.out_w || out_h != g_pass.out_h) {
-                droiddeck_log("framegen", "post-upscale returned %dx%d for slot %d; expected %dx%d",
-                              out_w, out_h, slot, g_pass.out_w, g_pass.out_h);
-            }
-            src_w = out_w; src_h = out_h;
-            layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-        }
+        int sw = g_pass.rw, sh = g_pass.rh;
+        if (post_upscale)
+            src = vkp_effects_run_generated(cmd, src, g_pass.rw, g_pass.rh, g_pass.ow, g_pass.oh, i, &sw, &sh);
         VkImageBlit blit = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
-                            .srcOffsets = {{0, 0, 0}, {src_w, src_h, 1}},
+                            .srcOffsets = {{0, 0, 0}, {sw, sh, 1}},
                             .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
                             .dstOffsets = {{0, 0, 0}, {dst->w, dst->h, 1}}};
-        blit_to_layer(cmd, src, layout, dst, &blit,
-                      (src_w == dst->w && src_h == dst->h) ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
+        blit_to_layer(cmd, src, src_layout, dst, &blit,
+                      (sw == dst->w && sh == dst->h) ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
     }
     g_vk.EndCommandBuffer(cmd);
 
@@ -3611,11 +3569,13 @@ static int pass_finish(const VkImage *srcs, VkImageLayout src_layout, struct vkp
     VkResult fr = timed_wait(g_fence, 1000000000ULL);
     if (fr == VK_ERROR_DEVICE_LOST) { device_lost("layer pass"); return -1; }
     if (fr != VK_SUCCESS) { LOGE("layer: effects pass fence wait -> %s", vk_result_name(fr)); return -1; }
+    if (post_upscale) vkp_effects_release_generated_sources();
+    vkp_framegen_completed();
     return 0;
 }
 
 int vkp_pass_copy_to(struct vkp_image *dst, int wait_fd) {
-    return pass_finish(&g_pass.result, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, &dst, 1, -1, wait_fd);
+    return pass_finish(&g_pass.result, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, &dst, 1, wait_fd);
 }
 
 int vkp_pass_copy_generated(struct vkp_image *const *dsts, int n, struct vkp_image *real, int wait_fd) {
@@ -3624,7 +3584,7 @@ int vkp_pass_copy_generated(struct vkp_image *const *dsts, int n, struct vkp_ima
     if (n > g_pass.ngen) n = g_pass.ngen;
     for (int i = 0; i < n; i++) { srcs[i] = g_pass.gens[i]; all[i] = dsts[i]; }
     if (real) { srcs[n] = g_pass.result; all[n] = real; }
-    return pass_finish(srcs, VK_IMAGE_LAYOUT_GENERAL, all, n + (real ? 1 : 0), real ? n : -1, wait_fd);
+    return pass_finish(srcs, VK_IMAGE_LAYOUT_GENERAL, all, n + (real ? 1 : 0), wait_fd);
 }
 
 void vkp_pass_abort(void) {

@@ -1,6 +1,9 @@
 #include "framegen_zerofg.h"
 
 #include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <memory>
 
@@ -48,6 +51,116 @@ VkImage g_current = VK_NULL_HANDLE;
 VkImageView g_current_view = VK_NULL_HANDLE;
 uint64_t g_current_sequence = 0;
 bool g_pair_pending = false;
+
+// Pacing. The compositor presents a pair's generated frames and its real frame back to back in FIFO,
+// so they reach the panel on consecutive refreshes right after the tick that drew them.
+constexpr uint64_t kBreakNs = 250000000ull;
+constexpr size_t kIntervalWindow = 8;
+constexpr size_t kMinIntervals = 4;
+constexpr double kSlotTolerance = 0.15;
+uint32_t g_multiplier = 2;
+float g_refresh_hz = 0.0f;
+bool g_layer_timing = false;
+// The phases the pacer chose for this pair (count 0: none, the timing above decides).
+std::array<float, 4> g_external_phases{};
+uint32_t g_external_count = 0;
+uint64_t g_last_sequence = 0;
+uint64_t g_last_issue_ns = 0;
+uint64_t g_pair_interval_ns = 0;
+uint32_t g_prev_count = 0, g_pair_count = 0;
+std::array<uint64_t, kIntervalWindow> g_intervals{};
+size_t g_interval_count = 0, g_interval_next = 0;
+
+uint64_t now_ns() {
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+
+void reset_pacing() {
+    g_last_issue_ns = 0;
+    g_pair_interval_ns = 0;
+    g_prev_count = g_pair_count = 0;
+    g_interval_count = g_interval_next = 0;
+}
+
+uint64_t period_ns() {
+    return g_refresh_hz > 1.0f ? static_cast<uint64_t>(1e9 / static_cast<double>(g_refresh_hz)) : 0;
+}
+
+uint64_t typical_interval_ns() {
+    if (g_interval_count < kMinIntervals) return 0;
+    std::array<uint64_t, kIntervalWindow> sorted = g_intervals;
+    std::sort(sorted.begin(), sorted.begin() + g_interval_count);
+    return sorted[g_interval_count / 2];
+}
+
+// A new real frame reached the compositor: the interval to the one before is the pair's.
+void note_sequence(uint64_t sequence) {
+    if (sequence == g_last_sequence) return;
+    const uint64_t now = now_ns();
+    if (sequence < g_last_sequence) {
+        // The frame counter changed source (game frames vs compositor scenes): no pair across it.
+        g_history_valid = false;
+        g_history_sequence = 0;
+        reset_pacing();
+    } else if (g_last_issue_ns && now > g_last_issue_ns) {
+        const uint64_t interval = now - g_last_issue_ns;
+        if (interval > kBreakNs) {
+            reset_pacing();
+        } else {
+            g_pair_interval_ns = interval;
+            g_intervals[g_interval_next] = interval;
+            g_interval_next = (g_interval_next + 1) % kIntervalWindow;
+            g_interval_count = std::min(g_interval_count + 1, kIntervalWindow);
+        }
+    }
+    g_last_sequence = sequence;
+    g_last_issue_ns = now;
+}
+
+// Generated frames a pair can show without its presents queueing past the next game frame:
+// one refresh each, the real frame one more, all inside the game's typical frame interval.
+uint32_t pair_capacity(uint32_t wanted) {
+    const uint64_t period = period_ns();
+    const uint64_t typical = typical_interval_ns();
+    if (!period || !typical) return wanted;
+    const double slots = std::floor(static_cast<double>(typical) / static_cast<double>(period) + kSlotTolerance);
+    return slots < 2.0 ? 0u : std::min<uint32_t>(wanted, static_cast<uint32_t>(slots) - 1u);
+}
+
+// The scene layer (sc_layer.c) shows a group of [count] generated frames and then B, frame k of the group
+// max(k, round(k * gap / (count + 1))) refreshes after the first, a group every game frame interval.
+// The phase is where the generated frame's refresh falls between A's and B's refreshes.
+float layer_phase(uint32_t index, uint32_t count, uint64_t period) {
+    const float even = static_cast<float>(index + 1) / static_cast<float>(count + 1);
+    const uint64_t gap = typical_interval_ns();
+    if (!gap) return even;
+    const int64_t slots = static_cast<int64_t>((gap + period / 2) / period);
+    if (slots < static_cast<int64_t>(count) + 1) return even;
+    const auto step = [&](uint32_t k) {
+        const int64_t s = static_cast<int64_t>((static_cast<uint64_t>(k) * gap / (count + 1) + period / 2) / period);
+        return std::max<int64_t>(s, k);
+    };
+    const double phase = static_cast<double>(step(index) - step(count) + slots) / static_cast<double>(slots);
+    return static_cast<float>(std::clamp(phase, 0.05, 0.95));
+}
+
+// Through the swapchain the compositor presents the group back to back in FIFO: generated frame
+// [index] is shown (count - index) refreshes before B, and B (count_A - count) refreshes later after A
+// than their ticks are apart. The phase is where its refresh falls between A's and B's.
+float pair_phase(uint32_t index, uint32_t count) {
+    if (g_external_count == count && index < count) return std::clamp(g_external_phases[index], 0.01f, 0.99f);
+    const float even = static_cast<float>(index + 1) / static_cast<float>(count + 1);
+    const uint64_t period = period_ns();
+    if (!period) return even;
+    if (g_layer_timing) return layer_phase(index, count, period);
+    if (!g_pair_interval_ns) return even;
+    const double span = static_cast<double>(g_pair_interval_ns) +
+        (static_cast<double>(count) - static_cast<double>(g_prev_count)) * static_cast<double>(period);
+    if (span <= static_cast<double>(period) * (count + 1)) return even;
+    const double phase = 1.0 - static_cast<double>(count - index) * static_cast<double>(period) / span;
+    return static_cast<float>(std::clamp(phase, 0.05, 0.95));
+}
 
 void load_device_functions() {
     if (g_gipa && g_instance) {
@@ -324,6 +437,8 @@ int zfg_start(void) {
 void zfg_stop(void) {
     g_interpolator.reset();
     destroy_history();
+    reset_pacing();
+    g_last_sequence = 0;
     g_failed = false;
 }
 int zfg_unavailable(void) { return g_failed || !g_interpolator ? 1 : 0; }
@@ -371,9 +486,31 @@ int zfg_prepare(uint32_t width, uint32_t height, VkFormat format) {
     return 1;
 }
 
+void zfg_configure(uint32_t multiplier, float refresh_hz) {
+    g_multiplier = std::clamp<uint32_t>(multiplier, 2, 4);
+    g_refresh_hz = refresh_hz > 1.0f ? refresh_hz : 0.0f;
+}
+
+void zfg_set_layer_timing(int layer) { g_layer_timing = layer != 0; }
+
+void zfg_set_phases(const float *phases, uint32_t count) {
+    g_external_count = phases ? std::min<uint32_t>(count, static_cast<uint32_t>(g_external_phases.size())) : 0;
+    for (uint32_t i = 0; i < g_external_count; i++) g_external_phases[i] = phases[i];
+}
+
+float zfg_phase(uint32_t index, uint32_t count) { return pair_phase(index, count); }
+
 uint32_t zfg_plan(uint32_t capacity, uint64_t sequence) {
-    if (!g_interpolator || g_failed || !g_history_valid || sequence <= g_history_sequence) return 0;
-    return std::min<uint32_t>(capacity, 3);
+    if (!g_interpolator || g_failed) return 0;
+    note_sequence(sequence);
+    if (!g_history_valid || sequence <= g_history_sequence || !g_pair_interval_ns) return 0;
+    return pair_capacity(std::min<uint32_t>({capacity, 3u, g_multiplier - 1}));
+}
+
+void zfg_telemetry(float *generated, float *source_rate) {
+    const uint64_t typical = typical_interval_ns();
+    *generated = static_cast<float>(g_pair_count);
+    *source_rate = typical ? static_cast<float>(1e9 / static_cast<double>(typical)) : 0.0f;
 }
 
 void zfg_process(VkCommandBuffer cmd, VkImage source, VkImageView source_view,
@@ -382,6 +519,10 @@ void zfg_process(VkCommandBuffer cmd, VkImage source, VkImageView source_view,
     g_pair_pending = false;
     if (!g_interpolator || g_failed || !source || !g_history ||
         format != g_format || width != g_width || height != g_height) return;
+    if (sequence > g_history_sequence) {
+        g_prev_count = g_pair_count;
+        g_pair_count = generations;
+    }
     if (generations == 0 || !g_history_valid || sequence <= g_history_sequence) {
         copy_current_to_history(cmd, source, width, height, sequence);
         return;
@@ -396,8 +537,7 @@ void zfg_process(VkCommandBuffer cmd, VkImage source, VkImageView source_view,
 void zfg_generate(VkCommandBuffer cmd, uint32_t index, uint32_t count,
                   VkImage output, VkImageView output_view, uint32_t width, uint32_t height) {
     if (!g_pair_pending || !g_interpolator || !g_history_valid || index >= count || !output || !output_view) return;
-    const float phase = count == 1 ? 0.5f :
-        static_cast<float>(index + 1) / static_cast<float>(count + 1);
+    const float phase = pair_phase(index, count);
     zerofg::Image previous{};
     previous.image = g_history; previous.view = g_history_view;
     previous.layout = VK_IMAGE_LAYOUT_GENERAL; previous.format = g_format;
@@ -433,5 +573,6 @@ void zfg_forget_targets(void) {
     g_pair_pending = false;
     g_history_valid = false;
     g_history_sequence = 0;
+    reset_pacing();
 }
 }  // extern "C"

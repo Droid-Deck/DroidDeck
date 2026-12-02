@@ -3,6 +3,7 @@
 #include "framegen_engine.h"
 #include "effects_chain.h"
 #include "vk_loader.h"
+#include "sc_layer.h"
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -10,6 +11,7 @@
 #include <string.h>
 #include <time.h>
 #include <android/log.h>
+#include <sys/system_properties.h>
 
 void droiddeck_log(const char *tag, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 uint64_t droiddeck_game_frames(void);
@@ -87,6 +89,60 @@ static int64_t now_ns(void) {
     return (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
 }
 
+/* The pair the last run made, for the display probe and the pacer: when its real frame reached the
+ * compositor, the game moment each generated frame shows, and the refresh the pacer timed each for. */
+static _Atomic int g_pacer_on;
+static int g_layer_path;
+static int64_t g_out_issue, g_prev_issue;
+static int g_out_gens;
+static int64_t g_out_content[VKP_FG_MAX_GENERATIONS];
+static int64_t g_out_planned[VKP_FG_MAX_GENERATIONS + 1];
+static int64_t g_completion_issue;
+
+void vkp_framegen_set_pacer(int on) {
+    if (atomic_exchange(&g_pacer_on, on ? 1 : 0) != (on ? 1 : 0)) {
+        fge_pacer_reset();
+        FGLOG("ZeroFG pacer %s", on ? "on: frame generation times its frames itself" : "off: the display layer times them");
+    }
+}
+
+/* TEST ONLY until the frame generation menu carries the per-game switch: adb shell setprop debug.droiddeck.fg_pacer 1 */
+static int pacer_wanted(int64_t now) {
+    static int64_t checked_ns;
+    static int prop_on;
+    if (now - checked_ns >= 1000000000LL) {
+        checked_ns = now;
+        char v[PROP_VALUE_MAX] = "";
+        __system_property_get("debug.droiddeck.fg_pacer", v);
+        const int on = v[0] == '1';
+        if (on != prop_on) {
+            prop_on = on;
+            fge_pacer_reset();
+            FGLOG("ZeroFG pacer %s by debug.droiddeck.fg_pacer", on ? "on" : "off");
+        }
+    }
+    return atomic_load(&g_pacer_on) || prop_on;
+}
+
+void vkp_framegen_output_meta(int k, int gens, int64_t *issue, int64_t *content, int64_t *planned) {
+    *issue = g_out_issue;
+    if (k < 0 || k >= gens || k >= g_out_gens) {
+        *content = g_out_issue;
+        *planned = g_out_planned[g_out_gens];
+    } else {
+        *content = g_out_content[k];
+        *planned = g_out_planned[k];
+    }
+}
+
+void vkp_framegen_completed(void) {
+    if (!g_completion_issue) return;
+    fge_pacer_completed(g_completion_issue, now_ns());
+    g_completion_issue = 0;
+}
+
+void vkp_framegen_real_shown(int64_t planned_ns, int64_t shown_ns) { fge_pacer_shown(planned_ns, shown_ns); }
+
 
 void vkp_framegen_set_engine(int kind) {
     if (kind != VKP_FG_ENGINE_LSFG && kind != VKP_FG_ENGINE_DDFG && kind != VKP_FG_ENGINE_ZEROFG) kind = VKP_FG_ENGINE_LSFG;
@@ -116,6 +172,11 @@ void vkp_framegen_set_lsfg_cache_path(const char *path) {
         atomic_fetch_add(&g_cache_gen, 1);
     }
     pthread_mutex_unlock(&g_lock);
+}
+
+void vkp_framegen_set_layer_timing(int layer) {
+    g_layer_path = layer;
+    fge_set_layer_timing(layer);
 }
 
 void vkp_framegen_set_tuning(float flow_scale, float refresh_hz) {
@@ -385,6 +446,11 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
     int armed = atomic_load(&g_armed);
     int mult = atomic_load(&g_mult);
     g_planned = 0;
+    const int64_t issue = now_ns();
+    g_out_issue = issue;
+    g_out_gens = 0;
+    memset(g_out_planned, 0, sizeof(g_out_planned));
+    g_completion_issue = issue;
     if (!armed || !engine_usable() || w <= 0 || h <= 0) { log_arm_transition(0, kind, mult); return 0; }
     if (!ensure_engine(kind)) { log_arm_transition(0, kind, mult); return 0; }
     log_arm_transition(1, kind, mult);
@@ -426,8 +492,7 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
 
     ++g_source_frames;
     const uint64_t game_frames = droiddeck_game_frames();
-    const uint64_t planning_sequence = kind == VKP_FG_ENGINE_ZEROFG
-        ? g_source_frames : (game_frames ? game_frames : g_source_frames);
+    const uint64_t planning_sequence = game_frames ? game_frames : g_source_frames;
     uint32_t n_gen = fge_plan(g_ring_n, planning_sequence, g_presented_rate);
     if (n_gen > g_ring_n) n_gen = g_ring_n;
     if (kind == VKP_FG_ENGINE_ZEROFG && n_gen > 0 && !scene_view) {
@@ -436,6 +501,20 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
             static int view_warning;
             if (!view_warning++) FGLOG("ZeroFG could not create a view for the source image; showing real frames only");
             n_gen = 0;
+        }
+    }
+    fge_set_phases(NULL, 0);
+    if (pacer_wanted(issue) && g_layer_path) {
+        int64_t vsync = 0, period = 0;
+        sc_layer_timeline(&vsync, &period);
+        int64_t planned[VKP_FG_MAX_GENERATIONS + 1];
+        float phases[VKP_FG_MAX_GENERATIONS + 1];
+        const uint32_t count = period > 0
+            ? fge_pacer_plan((uint32_t)mult, period, vsync, issue, n_gen, planned, phases) : 0;
+        if (count >= 1 && count - 1 <= n_gen) {
+            n_gen = count - 1;
+            for (uint32_t i = 0; i < count; i++) g_out_planned[i] = planned[i];
+            fge_set_phases(phases, n_gen);
         }
     }
     g_planned = n_gen;
@@ -465,7 +544,7 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
                           VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                           0, 0, NULL, 0, NULL, nb, bars);
 
-    fge_process(cmd, scene, scene_view, (uint32_t)w, (uint32_t)h, fmt, g_source_frames, n_gen);
+    fge_process(cmd, scene, scene_view, (uint32_t)w, (uint32_t)h, fmt, planning_sequence, n_gen);
     for (uint32_t g = 0; g < n_gen; g++) {
         fge_generate(cmd, g, n_gen, g_ring[g].img, g_ring[g].view, (uint32_t)w, (uint32_t)h);
         gens[g] = g_ring[g].img;
@@ -493,6 +572,11 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
                   fmt == VK_FORMAT_R16G16B16A16_SFLOAT ? ", FP16: the HDR picture" : "");
         }
     }
+    g_out_gens = (int)n_gen;
+    for (uint32_t g = 0; g < n_gen; g++)
+        g_out_content[g] = g_prev_issue && issue > g_prev_issue
+            ? g_prev_issue + (int64_t)((double)fge_phase(g, n_gen) * (double)(issue - g_prev_issue)) : issue;
+    g_prev_issue = issue;
     return (int)n_gen;
 }
 

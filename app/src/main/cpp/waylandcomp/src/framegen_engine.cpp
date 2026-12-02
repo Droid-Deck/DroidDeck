@@ -15,6 +15,8 @@
 #include "ddfg/ddfg_engine.h"
 #include "framegen_zerofg.h"
 
+#include <zerofg/inline_pacer.h>
+
 #define ELOG(...) __android_log_print(ANDROID_LOG_INFO, "DroidDeckWayland", "framegen: " __VA_ARGS__)
 #define ELOGE(...) __android_log_print(ANDROID_LOG_ERROR, "DroidDeckWayland", "framegen: " __VA_ARGS__)
 
@@ -31,6 +33,8 @@ VkQueue g_queue = VK_NULL_HANDLE;
 uint32_t g_qfam = 0;
 bool g_probed = false, g_ready = false;
 bool g_zero_supported = false, g_zero_enabled = false;
+zerofg::InlinePacer g_pacer;
+zerofg::InlineReadiness g_readiness;
 
 std::unique_ptr<lsfg::Engine> g_lsfg;
 std::unique_ptr<ddfg::Engine> g_ddfg;
@@ -290,7 +294,7 @@ int fge_unavailable(void) {
 void fge_configure(uint32_t multiplier, uint32_t target_fps, float flow_scale, float refresh_hz,
                    int model, int perf_preset) {
     if (multiplier < 2) multiplier = 2;
-    if (g_kind == 2) return;
+    if (g_kind == 2) { zfg_configure(multiplier, refresh_hz); return; }
     if (g_kind == 1 && g_ddfg) g_ddfg->configure(multiplier, model, perf_preset, flow_scale);
     else if (g_lsfg) g_lsfg->configure(multiplier, target_fps, flow_scale, refresh_hz);
 }
@@ -328,6 +332,45 @@ void fge_generate(VkCommandBuffer cmd, uint32_t g, uint32_t count, VkImage img, 
     if (g_lsfg) g_lsfg->generateInto(cmd, g, g, img, view, w, h);
 }
 
+void fge_set_layer_timing(int layer) { zfg_set_layer_timing(layer); }
+
+void fge_set_phases(const float *phases, uint32_t count) { zfg_set_phases(phases, count); }
+
+float fge_phase(uint32_t index, uint32_t count) {
+    if (g_kind == 2) return zfg_phase(index, count);
+    return static_cast<float>(index + 1) / static_cast<float>(count + 1);
+}
+
+uint32_t fge_pacer_plan(uint32_t multiplier, int64_t period_ns, int64_t vsync_ns, int64_t issue_ns, uint32_t max_generated,
+                        int64_t *present_ns, float *phases) {
+    if (period_ns <= 0 || issue_ns <= 0) return 0;
+    g_pacer.SetMultiplier(multiplier);
+    g_pacer.ObserveVsync(static_cast<uint64_t>(period_ns), static_cast<uint64_t>(vsync_ns > 0 ? vsync_ns : 0));
+    const uint64_t issue = static_cast<uint64_t>(issue_ns);
+    const zerofg::InlinePacer::Plan plan =
+        g_pacer.PlanPair(issue, issue + g_readiness.MarginNs(static_cast<uint64_t>(period_ns)), max_generated + 1);
+    for (uint32_t i = 0; i < plan.count; i++) {
+        present_ns[i] = static_cast<int64_t>(plan.outputs[i].present_ns);
+        phases[i] = plan.outputs[i].phase;
+    }
+    return plan.count;
+}
+
+void fge_pacer_completed(int64_t issue_ns, int64_t done_ns) {
+    if (issue_ns > 0 && done_ns > issue_ns)
+        g_readiness.ObserveCompleted(static_cast<uint64_t>(issue_ns), static_cast<uint64_t>(done_ns));
+}
+
+void fge_pacer_shown(int64_t planned_ns, int64_t shown_ns) {
+    if (planned_ns > 0 && shown_ns > 0)
+        g_pacer.ObserveRealShown(static_cast<uint64_t>(planned_ns), static_cast<uint64_t>(shown_ns));
+}
+
+void fge_pacer_reset(void) {
+    g_pacer.Reset();
+    g_readiness.Reset();
+}
+
 void fge_forget_targets(void) {
     if (g_kind == 2) { zfg_forget_targets(); return; }
     if (g_lsfg) g_lsfg->forgetTargets();
@@ -339,6 +382,8 @@ void fge_telemetry(float *accepted, float *source_rate, float *thermal) {
         *accepted = (float)g_lsfg->acceptedGenerations();
         *source_rate = g_lsfg->sourceRate();
         *thermal = (float)g_lsfg->thermalStatus();
+    } else if (g_kind == 2) {
+        zfg_telemetry(accepted, source_rate);
     }
 }
 

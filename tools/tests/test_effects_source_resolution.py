@@ -109,6 +109,9 @@ class EffectsSourceResolutionTest(unittest.TestCase):
     def test_frame_generation_runs_spatial_post_upscale(self):
         self.check_case('framegen-upscale')
 
+    def test_display_layer_interpolates_before_the_spatial_upscale(self):
+        self.check_case('framegen-layer-upscale')
+
 
 TYPES = r'''
 #include <assert.h>
@@ -214,7 +217,7 @@ static struct { float kx, ky, off_x, off_y; int rx, ry, rw, rh; } g_map;
 static struct { VkImage img; int w, h; } g_scene;
 struct vkp_img_slot { VkImage img; int w, h; };
 static struct vkp_img_slot g_hdrscene, g_fgscene;
-static struct { int active, rw, rh, ngen; VkImage result; VkImage gens[VKP_FG_MAX_GENERATIONS]; } g_pass;
+static struct { int active, rw, rh, ow, oh, post_upscale, ngen; VkImage result; VkImage gens[VKP_FG_MAX_GENERATIONS]; } g_pass;
 static struct { int64_t present_ns, present_max_ns; unsigned presents; } g_perf;
 static int effects_active = 1, framegen, cardboard;
 struct fx_settings { int scaling, cas_on, cas_pct; };
@@ -294,6 +297,7 @@ static int vkp_framegen_run(int cmd, int result, int depth, int w, int h, int fo
     return generations;
 }
 static void vkp_effects_release_generated_sources(void) {}
+static void vkp_framegen_set_layer_timing(int layer) {}
 static VkImage vkp_effects_run_generated(int cmd, int source, int w, int h, int ow, int oh,
                                          int slot, int *rw, int *rh) {
     assert(slot == post_count && slot < 4);
@@ -660,6 +664,24 @@ static void check_framegen_upscale(void) {
     struct vkp_hdr_frame hdr = {0};
     run_path(0, &draw, 1, &hdr); assert(post_count == 0);
 }
+static void check_framegen_layer_upscale(void) {
+    reset(); framegen = 1; generations = 2;
+    struct vkp_draw draw = fullscreen();
+    int rw = 0, rh = 0;
+    assert(pass_begin_impl(1920, 1080, &draw, 1, NULL, 1, &rw, &rh) == 0);
+    assert(effects_count == 1 && output_w == 1280 && output_h == 720);
+    assert(fg_w == 1280 && fg_h == 720);
+    assert(g_pass.post_upscale && g_pass.rw == 1280 && g_pass.rh == 720);
+    assert(rw == 1920 && rh == 1080);
+    reset(); framegen = 1; postprocessing = 1;
+    draw = fullscreen();
+    assert(pass_begin_impl(1920, 1080, &draw, 1, NULL, 1, &rw, &rh) == 0);
+    assert(!g_pass.post_upscale && rw == g_pass.rw && rh == g_pass.rh);
+    reset(); framegen = 1;
+    draw = fullscreen();
+    assert(pass_begin_impl(1920, 1080, &draw, 1, NULL, 0, &rw, &rh) == 0);
+    assert(!g_pass.post_upscale);
+}
 int main(int argc, char **argv) {
     assert(argc == 2); reset();
     if (!strcmp(argv[1], "helper")) check_helper();
@@ -677,6 +699,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "postprocessing")) check_postprocessing();
     else if (!strcmp(argv[1], "framegen-sharpening")) check_framegen_sharpening();
     else if (!strcmp(argv[1], "framegen-upscale")) check_framegen_upscale();
+    else if (!strcmp(argv[1], "framegen-layer-upscale")) check_framegen_layer_upscale();
     else assert(0);
     puts("PASS");
 }

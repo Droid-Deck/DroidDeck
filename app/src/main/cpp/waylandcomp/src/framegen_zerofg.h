@@ -17,7 +17,12 @@ void zfg_stop(void);
 int zfg_unavailable(void);
 int zfg_format_ok(VkFormat format);
 int zfg_prepare(uint32_t width, uint32_t height, VkFormat format);
+void zfg_configure(uint32_t multiplier, float refresh_hz);
+void zfg_set_layer_timing(int layer);
+void zfg_set_phases(const float *phases, uint32_t count);
+float zfg_phase(uint32_t index, uint32_t count);
 uint32_t zfg_plan(uint32_t capacity, uint64_t sequence);
+void zfg_telemetry(float *generated, float *source_rate);
 void zfg_process(VkCommandBuffer command_buffer, VkImage source, VkImageView source_view,
                  uint32_t width, uint32_t height, VkFormat format,
                  uint64_t sequence, uint32_t generations);

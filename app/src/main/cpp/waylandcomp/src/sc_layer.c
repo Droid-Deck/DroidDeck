@@ -4,6 +4,7 @@
 #include "droiddeck_color.h"
 #include "vk_present.h"
 #include "framegen_bridge.h"
+#include "display_probe.h"
 #include <android/hardware_buffer.h>
 #include <android/native_window.h>
 #include <android/rect.h>
@@ -58,7 +59,7 @@ static struct {
     void (*reparent)(ASurfaceTransaction *, ASurfaceControl *, ASurfaceControl *);
     void (*setOnComplete)(ASurfaceTransaction *, void *, sc_complete_fn);
     int (*prevReleaseFence)(ASurfaceTransactionStats *, ASurfaceControl *);
-    int64_t (*getLatchTime)(ASurfaceTransactionStats *);
+    int (*presentFence)(ASurfaceTransactionStats *);
     void (*setFrameRate)(ASurfaceTransaction *, ASurfaceControl *, float, int8_t);
     void (*setFrameRateStrategy)(ASurfaceTransaction *, ASurfaceControl *, float, int8_t, int8_t);
     void (*setBufferDataSpace)(ASurfaceTransaction *, ASurfaceControl *, int32_t);
@@ -103,7 +104,7 @@ static int load_api(void) {
     SYM(reparent, "ASurfaceTransaction_reparent");
     SYM(setOnComplete, "ASurfaceTransaction_setOnComplete");
     SYM(prevReleaseFence, "ASurfaceTransactionStats_getPreviousReleaseFenceFd");
-    SYM(getLatchTime, "ASurfaceTransactionStats_getLatchTime");
+    SYM(presentFence, "ASurfaceTransactionStats_getPresentFenceFd");
     SYM(setFrameRate, "ASurfaceTransaction_setFrameRate");
     SYM(setFrameRateStrategy, "ASurfaceTransaction_setFrameRateWithChangeStrategy");
     SYM(setBufferDataSpace, "ASurfaceTransaction_setBufferDataSpace");
@@ -195,22 +196,10 @@ static int g_pending_cb;
 static unsigned g_stat_layer_frames;
 static pthread_mutex_t g_timeline_lock = PTHREAD_MUTEX_INITIALIZER;
 static int64_t g_timeline_present_ns, g_timeline_deadline_ns, g_timeline_period_ns;
-static int64_t g_feedback_present_ns, g_feedback_period_ns, g_feedback_sample_ns;
-
-#ifndef DDFG_TIMING_PROBE
-#define DDFG_TIMING_PROBE 1 /* TEST ONLY: remove before merge. */
-#endif
-struct timing_probe_state {
-    uint64_t displayed, generated, real, age_samples, intervals, off_phase;
-    int64_t age_sum_ns, interval_sum_ns, interval_min_ns, interval_max_ns;
-    int64_t last_present_ns, window_start_ns;
-};
-static struct timing_probe_state g_timing_probe;
-static pthread_mutex_t g_timing_probe_lock = PTHREAD_MUTEX_INITIALIZER;
 static int g_timeline_late;
 static int64_t g_cadence_seen_ns, g_cadence_gap_ns, g_cadence_target_ns;
 static int g_group_frames = 1, g_group_index;
-static unsigned g_stat_aimed_next, g_stat_aimed_later, g_stat_aimed_even;
+static unsigned g_stat_aimed_next, g_stat_aimed_later, g_stat_aimed_even, g_stat_aimed_planned;
 static int g_two_logged;
 static AHardwareBuffer *g_blank;
 static ASurfaceControl *g_base_sc;
@@ -241,10 +230,8 @@ struct complete_ctx {
     uint64_t prev_generation;
     void *prev_token;
     int retire;
-    int probe_kind;
-    int64_t source_present_ns;
-    int64_t planned_present_ns;
-    int64_t planned_period_ns;
+    int has_probe;
+    struct dprobe_meta probe;
 };
 
 static int64_t now_ns(void) {
@@ -281,23 +268,29 @@ static int64_t cadence_target(int64_t now, int64_t earliest, int64_t period) {
     return target;
 }
 
-static int64_t apply_present_time(ASurfaceTransaction *tx, int game, int64_t *period_out) {
-    if (period_out) *period_out = 0;
-    if (!api.setDesiredPresentTime) return 0;
+static struct dprobe_meta *g_probe_ctx;
+static int64_t g_planned_next_ns;
+
+void sc_layer_set_planned(int64_t present_ns) { g_planned_next_ns = present_ns; }
+
+void sc_layer_timeline(int64_t *present_ns, int64_t *period_ns) {
     pthread_mutex_lock(&g_timeline_lock);
-    int64_t present = g_timeline_present_ns;
-    const int64_t deadline = g_timeline_deadline_ns, period = g_timeline_period_ns;
-    const int64_t feedback_present = g_feedback_present_ns, feedback_period = g_feedback_period_ns;
-    const int64_t feedback_sample = g_feedback_sample_ns;
+    *present_ns = g_timeline_present_ns;
+    *period_ns = g_timeline_period_ns;
+    pthread_mutex_unlock(&g_timeline_lock);
+}
+
+static void apply_present_time(ASurfaceTransaction *tx, int game) {
+    struct dprobe_meta *probe = g_probe_ctx;
+    const int64_t planned = game ? g_planned_next_ns : 0;
+    g_probe_ctx = NULL;
+    if (game) g_planned_next_ns = 0;
+    if (!api.setDesiredPresentTime) return;
+    pthread_mutex_lock(&g_timeline_lock);
+    const int64_t present = g_timeline_present_ns, deadline = g_timeline_deadline_ns, period = g_timeline_period_ns;
     pthread_mutex_unlock(&g_timeline_lock);
     const int64_t now = now_ns();
-    if (period <= 0 || now - deadline > 4 * period) return 0;
-    if (feedback_present > 0 && feedback_period > 0 && feedback_sample > 0 && now >= feedback_sample &&
-        now - feedback_sample <= 2000000000LL && llabs(feedback_period - period) <= period / 50) {
-        const int64_t delta = feedback_present - present;
-        const int64_t turns = (int64_t)llround((double)delta / (double)period);
-        present += delta - turns * period;
-    }
+    if (period <= 0 || now - deadline > 4 * period) return;
     int64_t ahead = now > deadline ? (now - deadline + period - 1) / period : -((deadline - now) / period);
     const int64_t slack = deadline + ahead * period - now;
     g_timeline_late = slack < (g_timeline_late ? period * 5 / 8 : period / 8);
@@ -311,88 +304,16 @@ static int64_t apply_present_time(ASurfaceTransaction *tx, int game, int64_t *pe
         target = cadence_target(now, target, period);
     }
     if (game && g_group_frames > 1 && ++g_group_index >= g_group_frames) { g_group_index = 0; g_group_frames = 1; }
+    if (planned > 0) {
+        target = planned;
+        g_stat_aimed_planned++;
+    }
+    if (probe) probe->planned_ns = target;
     api.setDesiredPresentTime(tx, target - period / 2);
-    if (period_out) *period_out = period;
-    return target;
-}
-
-static void timing_probe_record(const struct complete_ctx *ctx, int64_t displayed_ns, int64_t period_ns,
-                                int64_t callback_ns) {
-#if DDFG_TIMING_PROBE
-    if (!ctx || ctx->probe_kind == 0 || displayed_ns <= 0 || period_ns <= 0) return;
-    struct timing_probe_state report = {0};
-    int should_log = 0;
-    pthread_mutex_lock(&g_timing_probe_lock);
-    if (!g_timing_probe.window_start_ns) g_timing_probe.window_start_ns = callback_ns;
-    g_timing_probe.displayed++;
-    if (ctx->probe_kind == 1) g_timing_probe.generated++;
-    if (ctx->probe_kind == 2) {
-        g_timing_probe.real++;
-        if (ctx->source_present_ns > 0) {
-            g_timing_probe.age_sum_ns += displayed_ns - ctx->source_present_ns;
-            g_timing_probe.age_samples++;
-        }
-    }
-    if (g_timing_probe.last_present_ns > 0) {
-        const int64_t interval = displayed_ns - g_timing_probe.last_present_ns;
-        if (interval > 0) {
-            g_timing_probe.interval_sum_ns += interval;
-            g_timing_probe.intervals++;
-            if (!g_timing_probe.interval_min_ns || interval < g_timing_probe.interval_min_ns)
-                g_timing_probe.interval_min_ns = interval;
-            if (interval > g_timing_probe.interval_max_ns) g_timing_probe.interval_max_ns = interval;
-        }
-    }
-    g_timing_probe.last_present_ns = displayed_ns;
-    if (ctx->planned_present_ns > 0 && ctx->planned_period_ns > 0 &&
-        llabs(displayed_ns - ctx->planned_present_ns) > ctx->planned_period_ns / 2)
-        g_timing_probe.off_phase++;
-    if (callback_ns - g_timing_probe.window_start_ns >= 10000000000LL) {
-        report = g_timing_probe;
-        const int64_t last_present_ns = g_timing_probe.last_present_ns;
-        memset(&g_timing_probe, 0, sizeof(g_timing_probe));
-        g_timing_probe.last_present_ns = last_present_ns;
-        g_timing_probe.window_start_ns = callback_ns;
-        should_log = 1;
-    }
-    pthread_mutex_unlock(&g_timing_probe_lock);
-    if (should_log) {
-        const double avg_interval_ms = report.intervals
-            ? (double)report.interval_sum_ns / (double)report.intervals / 1000000.0 : -1.0;
-        const double min_interval_ms = report.interval_min_ns ? (double)report.interval_min_ns / 1000000.0 : -1.0;
-        const double max_interval_ms = report.interval_max_ns ? (double)report.interval_max_ns / 1000000.0 : -1.0;
-        const double avg_real_age_ms = report.age_samples
-            ? (double)report.age_sum_ns / (double)report.age_samples / 1000000.0 : -1.0;
-        droiddeck_log("framegen", "TEST ONLY 10s timing probe: displayed=%llu generated=%llu real=%llu "
-                      "interval_avg/min/max_ms=%.3f/%.3f/%.3f real_age_avg_ms=%.3f off_planned_refresh=%llu "
-                      "motion_error=n/a(no timestamp-matched ground truth)",
-                      (unsigned long long)report.displayed, (unsigned long long)report.generated,
-                      (unsigned long long)report.real, avg_interval_ms, min_interval_ms, max_interval_ms,
-                      avg_real_age_ms, (unsigned long long)report.off_phase);
-    }
-#else
-    (void)ctx; (void)displayed_ns; (void)period_ns; (void)callback_ns;
-#endif
 }
 
 static void on_complete(void *context, ASurfaceTransactionStats *stats) {
     struct complete_ctx *ctx = context;
-    const int64_t callback_ns = now_ns();
-    const int64_t latch_ns = (stats && api.getLatchTime) ? api.getLatchTime(stats) : -1;
-    if (ctx->layer == SC_LAYER_GAME && latch_ns > 0) {
-        pthread_mutex_lock(&g_timeline_lock);
-        const int64_t period_ns = g_timeline_period_ns;
-        pthread_mutex_unlock(&g_timeline_lock);
-        if (period_ns > 0 && callback_ns >= latch_ns && callback_ns - latch_ns <= 2000000000LL) {
-            const int64_t displayed_ns = latch_ns + period_ns;
-            pthread_mutex_lock(&g_timeline_lock);
-            g_feedback_present_ns = displayed_ns;
-            g_feedback_period_ns = period_ns;
-            g_feedback_sample_ns = callback_ns;
-            pthread_mutex_unlock(&g_timeline_lock);
-            timing_probe_record(ctx, displayed_ns, period_ns, callback_ns);
-        }
-    }
     pthread_mutex_lock(&g_lock);
     if (ctx->layer >= 0 && ctx->layer < SC_LAYER_COUNT && ctx->prev_slot >= 0 && ctx->prev_slot < POOL_MAX) {
         struct slot *s = &g_layers[ctx->layer].slots[ctx->prev_slot];
@@ -411,14 +332,13 @@ static void on_complete(void *context, ASurfaceTransactionStats *stats) {
         int fd = (stats && ctx->sc) ? api.prevReleaseFence(stats, ctx->sc) : -1;
         ahb_swapchain_layer_released(ctx->prev_token, fd);
     }
+    if (ctx->has_probe) dprobe_complete(&ctx->probe, stats && api.presentFence ? api.presentFence(stats) : -1);
     if (ctx->retire && ctx->sc) api.release(ctx->sc);
     free(ctx);
 }
 
 static int add_complete_on(ASurfaceTransaction *tx, struct layer *l, ASurfaceControl *sc,
-                           int prev_slot, void *prev_token, int retire, int probe_kind,
-                           int64_t source_present_ns, struct complete_ctx **out_ctx) {
-    if (out_ctx) *out_ctx = NULL;
+                           int prev_slot, void *prev_token, int retire) {
     struct complete_ctx *ctx = calloc(1, sizeof(*ctx));
     if (!ctx) return -1;
     ctx->sc = sc; ctx->layer = (int)(l - g_layers); ctx->prev_slot = prev_slot;
@@ -428,8 +348,10 @@ static int add_complete_on(ASurfaceTransaction *tx, struct layer *l, ASurfaceCon
         pthread_mutex_unlock(&g_lock);
     }
     ctx->prev_token = prev_token; ctx->retire = retire;
-    ctx->probe_kind = probe_kind; ctx->source_present_ns = source_present_ns;
-    if (out_ctx) *out_ctx = ctx;
+    if (l == &g_layers[SC_LAYER_GAME] && dprobe_take_next(&ctx->probe)) {
+        ctx->has_probe = 1;
+        g_probe_ctx = &ctx->probe;
+    }
     pthread_mutex_lock(&g_lock);
     g_pending_cb++;
     l->pending_callbacks++;
@@ -439,7 +361,7 @@ static int add_complete_on(ASurfaceTransaction *tx, struct layer *l, ASurfaceCon
 }
 
 static int add_complete(ASurfaceTransaction *tx, struct layer *l, int prev_slot, void *prev_token, int retire) {
-    return add_complete_on(tx, l, l->sc, prev_slot, prev_token, retire, 0, 0, NULL);
+    return add_complete_on(tx, l, l->sc, prev_slot, prev_token, retire);
 }
 
 static AHardwareBuffer *blank_buffer(void) {
@@ -991,7 +913,7 @@ static void rollback_swap_sc(struct layer *l, ASurfaceControl *old, int was_show
 }
 
 static int present_slot(struct layer *l, int idx, const int r[8], const struct droiddeck_color *color,
-                        int translucent, int probe_kind, int64_t source_present_ns) {
+                        int translucent) {
     struct slot *s = &l->slots[idx];
     ASurfaceTransaction *tx = api.txCreate();
     if (!tx) return -1;
@@ -1007,9 +929,7 @@ static int present_slot(struct layer *l, int idx, const int r[8], const struct d
                               translucent ? ASC_TRANSPARENCY_TRANSLUCENT : ASC_TRANSPARENCY_OPAQUE);
     if (!l->shown) api.setVisibility(tx, l->sc, ASC_VISIBILITY_SHOW);
     if (old) retire_ops(tx, old);
-    struct complete_ctx *ctx = NULL;
-    if (add_complete_on(tx, l, old ? old : l->sc, l->cur_slot, l->cur_token, old ? 1 : 0,
-                        probe_kind, source_present_ns, &ctx) != 0) {
+    if (add_complete_on(tx, l, old ? old : l->sc, l->cur_slot, l->cur_token, old ? 1 : 0) != 0) {
         api.txDelete(tx);
         rollback_swap_sc(l, old, was_shown, ds_applied, md_applied, hr_applied);
         droiddeck_log("layer", "%s: frame transition skipped because its release callback could not be allocated", l->name);
@@ -1021,8 +941,7 @@ static int present_slot(struct layer *l, int idx, const int r[8], const struct d
     pthread_mutex_lock(&g_lock);
     s->busy = 1;
     pthread_mutex_unlock(&g_lock);
-    if (ctx) ctx->planned_present_ns = apply_present_time(tx, l == &g_layers[SC_LAYER_GAME],
-                                                           &ctx->planned_period_ns);
+    apply_present_time(tx, l == &g_layers[SC_LAYER_GAME]);
     api.txApply(tx);
     api.txDelete(tx);
     l->cur_slot = idx;
@@ -1084,8 +1003,13 @@ int sc_layer_present_ahb(AHardwareBuffer *ahb, int w, int h, int acquire_fd, voi
     api.setBufferTransparency(tx, l->sc, ASC_TRANSPARENCY_OPAQUE);
     if (!l->shown) api.setVisibility(tx, l->sc, ASC_VISIBILITY_SHOW);
     if (old) retire_ops(tx, old);
+    dprobe_poll();
+    {
+        const int64_t now = now_ns();
+        dprobe_set_next(DPROBE_REAL, now, now);
+    }
     if (add_complete_on(tx, l, old ? old : l->sc, l->cur_slot,
-                        l->cur_token == token ? NULL : l->cur_token, old ? 1 : 0, 0, 0, NULL) != 0) {
+                        l->cur_token == token ? NULL : l->cur_token, old ? 1 : 0) != 0) {
         api.txDelete(tx);
         rollback_swap_sc(l, old, was_shown, ds_applied, md_applied, hr_applied);
         droiddeck_log("layer", "zero-copy: frame transition skipped because its release callback could not be allocated");
@@ -1094,7 +1018,7 @@ int sc_layer_present_ahb(AHardwareBuffer *ahb, int w, int h, int acquire_fd, voi
     apply_geometry(tx, l, r);
     apply_frame_rate(tx, l);
     apply_colour(tx, l, color);
-    (void)apply_present_time(tx, 1, NULL);
+    apply_present_time(tx, 1);
     api.txApply(tx);
     api.txDelete(tx);
     l->cur_slot = -1;
@@ -1123,7 +1047,7 @@ int sc_layer_present(struct vkp_image *src, int scene_w, int scene_h, const stru
     int idx = take_free_slot(l, sw, sh, AHB_RGBA8, &wait_fd);
     if (idx < 0) { log_drop(l); return g_alloc_failed ? -1 : 0; }
     if (vkp_blit_image(src, l->slots[idx].img, wait_fd) != 0) return -1;
-    if (present_slot(l, idx, r, color, 0, 0, 0) != 0) return -1;
+    if (present_slot(l, idx, r, color, 0) != 0) return -1;
     if (color && color->dataspace) droiddeck_color_frame_shown(color, DROIDDECK_HDR_LAYER_COPY, AHB_RGBA8);
     if (!l->first_logged) {
         l->first_logged = 1;
@@ -1138,6 +1062,7 @@ int sc_layer_present(struct vkp_image *src, int scene_w, int scene_h, const stru
 int sc_layer_present_pass(const struct vkp_draw *draws, int n, int scene_w, int scene_h) {
     struct layer *l = layer_of(SC_LAYER_GAME);
     int rw = 0, rh = 0, r[8];
+    const int64_t issue = now_ns();
     if (!draws || n <= 0 || ensure_sc(l) != 0) return -1;
     if (vkp_update_map(scene_w, scene_h) != 0) return -1;
     if (vkp_pass_begin(scene_w, scene_h, draws, n, &rw, &rh) != 0) return -1;
@@ -1146,7 +1071,9 @@ int sc_layer_present_pass(const struct vkp_draw *draws, int n, int scene_w, int 
     int idx = take_free_slot(l, rw, rh, AHB_RGBA8, &wait_fd);
     if (idx < 0) { vkp_pass_abort(); log_drop(l); return g_alloc_failed ? -1 : 0; }
     if (vkp_pass_copy_to(l->slots[idx].img, wait_fd) != 0) return -1;
-    if (present_slot(l, idx, r, NULL, 0, 0, 0) != 0) return -1;
+    dprobe_poll();
+    dprobe_set_next(DPROBE_REAL, issue, issue);
+    if (present_slot(l, idx, r, NULL, 0) != 0) return -1;
     if (!l->first_logged) {
         l->first_logged = 1;
         droiddeck_log("layer", "presenting %dx%d frames on their own SurfaceControl layer (%s pool, %d buffers); "
@@ -1181,10 +1108,6 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
     struct layer *l = layer_of(SC_LAYER_GAME);
     int rw = 0, rh = 0, r[8], idx[VKP_FG_MAX_GENERATIONS + 1], m = 0, first_fd = -1, have_fd = 0;
     struct vkp_image *dst[VKP_FG_MAX_GENERATIONS], *real = NULL;
-    int64_t source_present_ns;
-    pthread_mutex_lock(&g_timeline_lock);
-    source_present_ns = g_timeline_present_ns;
-    pthread_mutex_unlock(&g_timeline_lock);
     g_group_index = 0;
     g_group_frames = 1;
     if (!draws || n_draws <= 0 || ensure_sc(l) != 0) return -1;
@@ -1194,14 +1117,12 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
     if (hf && hf->tonemap) color = NULL;
     int n = vkp_pass_begin_generate(scene_w, scene_h, draws, n_draws, hf, &rw, &rh);
     if (n < 0) return -1;
-    int out_w = rw, out_h = rh;
-    vkp_pass_output_size(&out_w, &out_h);
     const int mapped = vkp_map_rect(rw, rh, (const int[4]){0, 0, scene_w, scene_h}, r);
     if (!mapped) n = 0;
     if (composed) {
         if (!mapped) { vkp_pass_abort(); sc_layer_hide(); return 0; }
-        idx[VKP_FG_MAX_GENERATIONS] = deep ? take_hdr_slot(l, out_w, out_h, &first_fd)
-                                           : take_free_slot(l, out_w, out_h, AHB_RGBA8, &first_fd);
+        idx[VKP_FG_MAX_GENERATIONS] = deep ? take_hdr_slot(l, rw, rh, &first_fd)
+                                           : take_free_slot(l, rw, rh, AHB_RGBA8, &first_fd);
         if (idx[VKP_FG_MAX_GENERATIONS] < 0) { vkp_pass_abort(); log_drop(l); return g_alloc_failed ? -1 : 0; }
         pthread_mutex_lock(&g_lock);
         l->slots[idx[VKP_FG_MAX_GENERATIONS]].busy = 1;
@@ -1211,7 +1132,7 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
     }
     for (; m < n; m++) {
         int fd;
-        idx[m] = take_free_slot(l, out_w, out_h, deep ? g_hdr_pool_fmt : AHB_RGBA8, &fd);
+        idx[m] = take_free_slot(l, rw, rh, deep ? g_hdr_pool_fmt : AHB_RGBA8, &fd);
         if (idx[m] < 0) { log_drop(l); break; }
         if (have_fd && fd >= 0) {
             if (fence_wait(fd, 100) == 0) { slot_keep_fence(&l->slots[idx[m]], fd); log_drop(l); break; }
@@ -1229,8 +1150,13 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
         return -1;
     }
     g_group_frames = m + 1;
+    dprobe_poll();
     for (int k = 0; k < m; k++) {
-        if (present_slot(l, idx[k], r, color, 0, 1, source_present_ns) == 0) continue;
+        int64_t issue, content, planned;
+        vkp_framegen_output_meta(k, m, &issue, &content, &planned);
+        dprobe_set_next(DPROBE_GENERATED, issue, content);
+        sc_layer_set_planned(planned);
+        if (present_slot(l, idx[k], r, color, 0) == 0) continue;
         slots_idle(l, idx, k, m);
         if (real) slots_idle(l, idx, VKP_FG_MAX_GENERATIONS, VKP_FG_MAX_GENERATIONS + 1);
         g_group_index = 0;
@@ -1239,7 +1165,11 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
     }
     vkp_framegen_presented(m);
     if (real) {
-        if (present_slot(l, idx[VKP_FG_MAX_GENERATIONS], r, color, 0, 2, source_present_ns) != 0) {
+        int64_t issue, content, planned;
+        vkp_framegen_output_meta(m, m, &issue, &content, &planned);
+        dprobe_set_next(DPROBE_REAL, issue, content);
+        sc_layer_set_planned(planned);
+        if (present_slot(l, idx[VKP_FG_MAX_GENERATIONS], r, color, 0) != 0) {
             slots_idle(l, idx, VKP_FG_MAX_GENERATIONS, VKP_FG_MAX_GENERATIONS + 1);
             g_group_index = 0;
             g_group_frames = 1;
@@ -1267,7 +1197,7 @@ int sc_layer_present_hdr_scene(const struct vkp_draw *draws, int n, const struct
     int idx = tm ? take_free_slot(l, rw, rh, AHB_RGBA8, &wait_fd) : take_hdr_slot(l, rw, rh, &wait_fd);
     if (idx < 0) { vkp_pass_abort(); log_drop(l); return g_alloc_failed ? -1 : 0; }
     if (vkp_pass_copy_to(l->slots[idx].img, wait_fd) != 0) return -1;
-    if (present_slot(l, idx, r, tm ? NULL : color, 0, 0, 0) != 0) return -1;
+    if (present_slot(l, idx, r, tm ? NULL : color, 0) != 0) return -1;
     if (color && color->dataspace)
         droiddeck_color_frame_shown(color, tm ? DROIDDECK_HDR_TONEMAPPED : DROIDDECK_HDR_COMPOSED, tm ? AHB_RGBA8 : g_hdr_pool_fmt);
     static int said = -1;
@@ -1338,7 +1268,7 @@ int sc_layer_present_overlay(struct vkp_image *src, const int geo[8], int transl
     int idx = take_free_slot(l, sw, sh, AHB_RGBA8, &wait_fd);
     if (idx < 0) { log_drop(l); return g_alloc_failed ? -1 : 0; }
     if (vkp_blit_image(src, l->slots[idx].img, wait_fd) != 0) return -1;
-    if (present_slot(l, idx, geo, NULL, translucent, 0, 0) != 0) return -1;
+    if (present_slot(l, idx, geo, NULL, translucent) != 0) return -1;
     if (!l->first_logged) {
         l->first_logged = 1;
         log_layer_count();
@@ -1402,6 +1332,12 @@ void sc_layer_aim_take(unsigned *next, unsigned *later, unsigned *even) {
     *later = g_stat_aimed_later;
     *even = g_stat_aimed_even;
     g_stat_aimed_next = g_stat_aimed_later = g_stat_aimed_even = 0;
+}
+
+unsigned sc_layer_planned_take(void) {
+    const unsigned n = g_stat_aimed_planned;
+    g_stat_aimed_planned = 0;
+    return n;
 }
 
 unsigned sc_layer_frames_take(void) {
