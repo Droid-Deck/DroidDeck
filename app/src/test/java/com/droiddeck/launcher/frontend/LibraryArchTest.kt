@@ -3,6 +3,7 @@ package com.droiddeck.launcher.frontend
 import com.droiddeck.launcher.session.SessionPrefs
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -48,5 +49,21 @@ class LibraryArchTest {
         val other = File(app.filesDir, "games/Other").apply { mkdirs() }
         val second = AddedGames.Game(other, "Other", File(other, "Other.exe"), "/g/Other.exe", "/g", 0x81234567L, (0x81234567L shl 32) or 0x02000000L, emptyList())
         assertEquals(listOf("Example" to "internal", "Other" to Library.ADDED), Library.launchableGames(app, added = listOf(added, second), arch = "arm64").map { it.name to it.library })
+    }
+
+    @Test fun anotherProgramPickedInASteamGamesFolderIsListedBesideTheSteamGame() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        SessionPrefs.setAddedGamesDirs(app, emptyList())
+        SessionPrefs.setSteamClientArch(app, "arm64")
+        val apps = File(SessionPrefs.steamRoot(app, "arm64"), "steamapps").apply { mkdirs() }
+        val folder = File(apps, "common/Example").apply { mkdirs() }
+        val main = File(folder, "Example.exe").apply { writeBytes(ByteArray(16)) }
+        val launcher = File(folder, "ModLauncher.exe").apply { writeBytes(ByteArray(16)) }
+        File(apps, "appmanifest_42.acf").writeText("\"AppState\"\n{\n\t\"appid\"\t\t\"42\"\n\t\"name\"\t\t\"Example\"\n\t\"StateFlags\"\t\t\"4\"\n\t\"installdir\"\t\t\"Example\"\n}\n")
+        fun listed() = Library.launchableGames(app, arch = "arm64").map { it.library to it.gameFiles }
+        assertTrue(AddedGames.addExe(app, launcher) is AddedGames.AddResult.Added)
+        assertEquals(listOf("internal" to folder, Library.ADDED to folder), listed())
+        assertTrue(AddedGames.addExe(app, main) is AddedGames.AddResult.Switched)
+        assertEquals(listOf("internal" to folder), listed())
     }
 }
