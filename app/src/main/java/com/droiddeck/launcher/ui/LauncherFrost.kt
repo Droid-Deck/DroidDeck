@@ -20,6 +20,7 @@ internal val LocalFrost = staticCompositionLocalOf<Color?> { null }
 internal const val FROST_MAX = 100
 internal const val FROST_STEP = 10
 internal const val FROST_DEFAULT = 50
+internal const val FROST_WALLPAPER_DEFAULT = 80
 private const val FROST_TEXT_LIFT = 0.5f
 private const val FROST_LIFT_STEPS = 5
 private const val FROST_TINT_MAX = 0.9f
@@ -40,7 +41,7 @@ private val CARD_LIGHT = FrostScale(1f, 0.74f, 0.45f)
 private val TEXT_LIFT_MAX = FrostScale(FROST_TEXT_LIFT, FROST_TEXT_LIFT, 1f)
 
 class FrostChoice(
-    val transparency: Int = FROST_DEFAULT,
+    val transparency: Int = FROST_WALLPAPER_DEFAULT,
     val cards: Boolean = false,
     val cardTransparency: Int = FROST_DEFAULT,
 )

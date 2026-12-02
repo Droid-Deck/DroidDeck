@@ -47,7 +47,7 @@ app only when the colour visibly moves; a slow cycle costs few recompositions.
 Setup › Launcher › Frosted (`SessionPrefs.launcherFrost`, off by default) is the master switch. Under it, while it is
 on, sit Frosted wallpaper and Frosted cards (`frostWallpaper`, `frostCards`, both on by default, so the first time
 Frosted is turned on both apply at their defaults), each with its own transparency from 0 to 100 % in steps of 10
-(`frostTransparency`, `frostCardTransparency`, default 50 %). Frosted cards is greyed out while Frosted wallpaper is
+(`frostTransparency` from 80 %, `frostCardTransparency` from 50 %). Frosted cards is greyed out while Frosted wallpaper is
 off, since a card can only show the wallpaper the page behind it shows; each slider stays in place and is greyed out
 while it has nothing to set.
 
@@ -61,8 +61,9 @@ up to 50 %, and further above it, all the way at 100 %. The veil grows past the 
 hint text needs to keep 4.5:1, on the page and on a card (the rail and the bottom bar are cards here), as far as the
 theme's own colours allow: a Custom theme whose hint text matches its background stays unreadable with or without the
 frost. Android reports only a wallpaper's main colours, and any part of it can sit behind text, so the check takes the
-worst wallpaper there is: white under a dark theme and black under the light one. The veil is then about 0.7 at 50 % and
-0.6 at 100 % on a dark theme, and 0.7 and 0.52 on the light one.
+worst wallpaper there is: white under a dark theme and black under the light one. The veil is then about 0.7 at 50 %,
+0.63 at 80 % and 0.6 at 100 % on a dark theme, and 0.7, 0.57 and 0.52 on the light one. The wallpaper slider starts at
+80 % so the wallpaper shows about as much as the game page's glass (0.58) does.
 
 `LocalFrost` carries the veil and the launcher's root steps aside. With Frosted cards on, the theme hands out `surface`
 and `surfaceVariant` see-through by the card transparency (0.6 on a dark theme and 0.74 on the light one at 50 %, solid at 0 %), and dialogs, popups, menus and

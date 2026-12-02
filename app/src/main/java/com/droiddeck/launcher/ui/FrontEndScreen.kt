@@ -180,7 +180,7 @@ class FrontEndState(
     val launcherFrost: Boolean = false,
     val frostWallpaper: Boolean = true,
     val frostCards: Boolean = true,
-    val frostTransparency: Int = FROST_DEFAULT,
+    val frostTransparency: Int = FROST_WALLPAPER_DEFAULT,
     val frostCardTransparency: Int = FROST_DEFAULT,
     val frostSupported: Boolean = false,
     val controllerHaptics: Boolean = true,

@@ -35,7 +35,7 @@ class LauncherFrostTest {
 
     private val steps = (0..FROST_MAX step FROST_STEP).toList()
 
-    private fun look(theme: Palette, transparency: Int = FROST_DEFAULT, cards: Boolean = false, cardTransparency: Int = FROST_DEFAULT) =
+    private fun look(theme: Palette, transparency: Int = FROST_WALLPAPER_DEFAULT, cards: Boolean = false, cardTransparency: Int = FROST_DEFAULT) =
         frostLook(theme, FrostChoice(transparency, cards, cardTransparency))
 
     @Test fun hintTextStaysReadableOnThePageAndOnCardsOverAnyPartOfAnyWallpaper() {
@@ -92,7 +92,7 @@ class LauncherFrostTest {
         assertFalse(SessionPrefs.launcherFrost(app))
         assertTrue(SessionPrefs.frostWallpaper(app))
         assertTrue(SessionPrefs.frostCards(app))
-        assertEquals(FROST_DEFAULT, SessionPrefs.frostTransparency(app))
+        assertEquals(FROST_WALLPAPER_DEFAULT, SessionPrefs.frostTransparency(app))
         assertEquals(FROST_DEFAULT, SessionPrefs.frostCardTransparency(app))
         SessionPrefs.setLauncherFrost(app, true)
         SessionPrefs.setFrostWallpaper(app, false)

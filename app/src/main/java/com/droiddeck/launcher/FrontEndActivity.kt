@@ -210,7 +210,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var launcherFrost by mutableStateOf(false)
     private var frostWallpaper by mutableStateOf(true)
     private var frostCards by mutableStateOf(true)
-    private var frostTransparency by mutableStateOf(com.droiddeck.launcher.ui.FROST_DEFAULT)
+    private var frostTransparency by mutableStateOf(com.droiddeck.launcher.ui.FROST_WALLPAPER_DEFAULT)
     private var frostCardTransparency by mutableStateOf(com.droiddeck.launcher.ui.FROST_DEFAULT)
     private val frost = com.droiddeck.launcher.ui.LauncherFrost(this)
     private var controllerHaptics by mutableStateOf(true)
