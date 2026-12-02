@@ -1316,6 +1316,16 @@
     <string name="ctrl_joycon_vr">Joy-Con sebagai pengawal VR</string>
     <string name="ctrl_joycon_vr_hint">Semasa SteamVR berjalan, setiap Joy-Con menjadi tangan. Halakan ke hadapan dan tahan Home atau Capture untuk memusatkannya semula.</string>
     <string name="setup_animations">Animasi</string>
+    <string name="setup_frosted_background">Kabur</string>
+    <string name="setup_frosted_background_hint">Memaparkan kertas dinding anda yang dikaburkan di belakang pelancar. Menggunakan lebih banyak bateri.</string>
+    <string name="setup_frosted_wallpaper">Kertas dinding kabur</string>
+    <string name="setup_frosted_cards">Kad kabur</string>
+    <string name="setup_frosted_cards_hint">Kad dan kumpulan menampakkan sedikit kertas dinding. Menu dan dialog kekal padu.</string>
+    <string name="setup_frosted_cards_needs_wallpaper">Memerlukan kertas dinding kabur.</string>
+    <string name="setup_frost_transparency">Ketelusan kertas dinding</string>
+    <string name="setup_frost_transparency_hint">Berapa banyak kertas dinding yang kelihatan.</string>
+    <string name="setup_frost_card_transparency">Ketelusan kad</string>
+    <string name="setup_frost_card_transparency_hint">Berapa banyak kertas dinding yang kelihatan melalui kad.</string>
     <string name="setup_low_storage_warning">Beri amaran apabila storan rendah</string>
     <string name="setup_low_storage_warning_hint">Tanya sebelum memulakan Steam apabila ruang kosong kurang daripada 10 GB.</string>
     <string name="ctrl_layout">Susun atur</string>

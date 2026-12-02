@@ -1322,6 +1322,16 @@
     <string name="ctrl_joycon_vr">Joy-Conok VR-kontrollerként</string>
     <string name="ctrl_joycon_vr_hint">Amíg a SteamVR fut, minden Joy-Con egy kéz lesz. Irányítsa előre, és tartsa lenyomva a Home vagy a Capture gombot az újraközpontosításhoz.</string>
     <string name="setup_animations">Animációk</string>
+    <string name="setup_frosted_background">Matt</string>
+    <string name="setup_frosted_background_hint">A háttérképet elmosva jeleníti meg az indítóalkalmazás mögött. Több akkumulátort használ.</string>
+    <string name="setup_frosted_wallpaper">Matt háttérkép</string>
+    <string name="setup_frosted_cards">Matt kártyák</string>
+    <string name="setup_frosted_cards_hint">A kártyák és csoportok átengednek egy kicsit a háttérképből. A menük és párbeszédablakok átlátszatlanok maradnak.</string>
+    <string name="setup_frosted_cards_needs_wallpaper">Matt háttérkép szükséges hozzá.</string>
+    <string name="setup_frost_transparency">Háttérkép átlátszósága</string>
+    <string name="setup_frost_transparency_hint">Mennyi látszik át a háttérképből.</string>
+    <string name="setup_frost_card_transparency">Kártyák átlátszósága</string>
+    <string name="setup_frost_card_transparency_hint">Mennyi látszik a háttérképből a kártyákon át.</string>
     <string name="setup_low_storage_warning">Figyelmeztetés kevés tárhely esetén</string>
     <string name="setup_low_storage_warning_hint">Rákérdezés a Steam indítása előtt, ha 10 GB-nál kevesebb a szabad hely.</string>
     <string name="ctrl_layout">Elrendezés</string>

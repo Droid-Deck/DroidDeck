@@ -1322,6 +1322,16 @@
     <string name="ctrl_joycon_vr">Joy-Con ως χειριστήρια VR</string>
     <string name="ctrl_joycon_vr_hint">Όσο εκτελείται το SteamVR, κάθε Joy-Con γίνεται χέρι. Στρέψτε το μπροστά και κρατήστε πατημένο το Home ή το Capture για να το επανακεντράρετε.</string>
     <string name="setup_animations">Κινήσεις</string>
+    <string name="setup_frosted_background">Θαμπό</string>
+    <string name="setup_frosted_background_hint">Εμφανίζει την ταπετσαρία σας θολή πίσω από τον εκκινητή. Καταναλώνει περισσότερη μπαταρία.</string>
+    <string name="setup_frosted_wallpaper">Θαμπή ταπετσαρία</string>
+    <string name="setup_frosted_cards">Θαμπές κάρτες</string>
+    <string name="setup_frosted_cards_hint">Οι κάρτες και οι ομάδες αφήνουν να φαίνεται λίγη από την ταπετσαρία. Τα μενού και οι διάλογοι μένουν συμπαγείς.</string>
+    <string name="setup_frosted_cards_needs_wallpaper">Χρειάζεται θαμπή ταπετσαρία.</string>
+    <string name="setup_frost_transparency">Διαφάνεια ταπετσαρίας</string>
+    <string name="setup_frost_transparency_hint">Πόση από την ταπετσαρία φαίνεται.</string>
+    <string name="setup_frost_card_transparency">Διαφάνεια καρτών</string>
+    <string name="setup_frost_card_transparency_hint">Πόση από την ταπετσαρία φαίνεται μέσα από τις κάρτες.</string>
     <string name="setup_low_storage_warning">Προειδοποίηση για χαμηλό χώρο αποθήκευσης</string>
     <string name="setup_low_storage_warning_hint">Ερώτηση πριν από την εκκίνηση του Steam όταν ο ελεύθερος χώρος είναι κάτω από 10 GB.</string>
     <string name="ctrl_layout">Διάταξη</string>

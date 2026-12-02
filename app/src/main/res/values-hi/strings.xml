@@ -1322,6 +1322,16 @@
     <string name="ctrl_joycon_vr">Joy-Con को VR कंट्रोलर की तरह</string>
     <string name="ctrl_joycon_vr_hint">SteamVR चलते समय हर Joy-Con एक हाथ बन जाता है। उसे सामने की ओर करें और फिर से केंद्रित करने के लिए Home या Capture दबाए रखें।</string>
     <string name="setup_animations">एनिमेशन</string>
+    <string name="setup_frosted_background">फ़्रॉस्टेड</string>
+    <string name="setup_frosted_background_hint">लॉन्चर के पीछे आपका वॉलपेपर धुंधला दिखाता है। ज़्यादा बैटरी खर्च होती है।</string>
+    <string name="setup_frosted_wallpaper">फ़्रॉस्टेड वॉलपेपर</string>
+    <string name="setup_frosted_cards">फ़्रॉस्टेड कार्ड</string>
+    <string name="setup_frosted_cards_hint">कार्ड और समूह वॉलपेपर का थोड़ा हिस्सा दिखाते हैं। मेन्यू और डायलॉग ठोस रहते हैं।</string>
+    <string name="setup_frosted_cards_needs_wallpaper">फ़्रॉस्टेड वॉलपेपर ज़रूरी है।</string>
+    <string name="setup_frost_transparency">वॉलपेपर की पारदर्शिता</string>
+    <string name="setup_frost_transparency_hint">वॉलपेपर कितना दिखता है।</string>
+    <string name="setup_frost_card_transparency">कार्ड की पारदर्शिता</string>
+    <string name="setup_frost_card_transparency_hint">कार्ड के पार वॉलपेपर कितना दिखता है।</string>
     <string name="setup_low_storage_warning">स्टोरेज कम होने पर चेतावनी दें</string>
     <string name="setup_low_storage_warning_hint">खाली जगह 10 GB से कम होने पर Steam शुरू करने से पहले पूछें।</string>
     <string name="ctrl_layout">लेआउट</string>

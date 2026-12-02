@@ -1336,6 +1336,16 @@
     <string name="ctrl_joycon_vr">Joy-Cony jako kontrolery VR</string>
     <string name="ctrl_joycon_vr_hint">Gdy działa SteamVR, każdy Joy-Con staje się dłonią. Skieruj go przed siebie i przytrzymaj Home lub Capture, aby go wyśrodkować.</string>
     <string name="setup_animations">Animacje</string>
+    <string name="setup_frosted_background">Matowe</string>
+    <string name="setup_frosted_background_hint">Pokazuje rozmytą tapetę za aplikacją. Zużywa więcej baterii.</string>
+    <string name="setup_frosted_wallpaper">Matowa tapeta</string>
+    <string name="setup_frosted_cards">Matowe karty</string>
+    <string name="setup_frosted_cards_hint">Karty i grupy przepuszczają trochę tapety. Menu i okna dialogowe pozostają nieprzezroczyste.</string>
+    <string name="setup_frosted_cards_needs_wallpaper">Wymaga matowej tapety.</string>
+    <string name="setup_frost_transparency">Przezroczystość tapety</string>
+    <string name="setup_frost_transparency_hint">Ile tapety prześwituje.</string>
+    <string name="setup_frost_card_transparency">Przezroczystość kart</string>
+    <string name="setup_frost_card_transparency_hint">Ile tapety prześwituje przez karty.</string>
     <string name="setup_low_storage_warning">Ostrzegaj o małej ilości miejsca</string>
     <string name="setup_low_storage_warning_hint">Pytaj przed uruchomieniem Steam, gdy wolne miejsce wynosi mniej niż 10 GB.</string>
     <string name="ctrl_layout">Układ</string>

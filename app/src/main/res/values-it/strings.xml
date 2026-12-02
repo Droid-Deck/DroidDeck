@@ -1320,6 +1320,16 @@
     <string name="ctrl_joycon_vr">Joy-Con come controller VR</string>
     <string name="ctrl_joycon_vr_hint">Mentre SteamVR è in esecuzione, ogni Joy-Con diventa una mano. Puntalo in avanti e tieni premuto Home o Capture per ricentrarlo.</string>
     <string name="setup_animations">Animazioni</string>
+    <string name="setup_frosted_background">Satinato</string>
+    <string name="setup_frosted_background_hint">Mostra il tuo sfondo sfocato dietro il launcher. Consuma più batteria.</string>
+    <string name="setup_frosted_wallpaper">Sfondo satinato</string>
+    <string name="setup_frosted_cards">Schede satinate</string>
+    <string name="setup_frosted_cards_hint">Schede e gruppi lasciano trasparire un po’ dello sfondo. Menu e finestre di dialogo restano opachi.</string>
+    <string name="setup_frosted_cards_needs_wallpaper">Richiede lo sfondo satinato.</string>
+    <string name="setup_frost_transparency">Trasparenza dello sfondo</string>
+    <string name="setup_frost_transparency_hint">Quanto dello sfondo si vede attraverso.</string>
+    <string name="setup_frost_card_transparency">Trasparenza delle schede</string>
+    <string name="setup_frost_card_transparency_hint">Quanto dello sfondo si vede attraverso le schede.</string>
     <string name="setup_low_storage_warning">Avvisa quando lo spazio è scarso</string>
     <string name="setup_low_storage_warning_hint">Chiedi conferma prima di avviare Steam quando lo spazio libero è inferiore a 10 GB.</string>
     <string name="ctrl_layout">Layout</string>

@@ -1322,6 +1322,16 @@
     <string name="ctrl_joycon_vr">Joy-Cons als VR-controllers</string>
     <string name="ctrl_joycon_vr_hint">Zolang SteamVR draait, wordt elke Joy-Con een hand. Richt hem naar voren en houd Home of Capture ingedrukt om hem opnieuw te centreren.</string>
     <string name="setup_animations">Animaties</string>
+    <string name="setup_frosted_background">Matglas</string>
+    <string name="setup_frosted_background_hint">Toont je achtergrond wazig achter de launcher. Verbruikt meer batterij.</string>
+    <string name="setup_frosted_wallpaper">Matglazen achtergrond</string>
+    <string name="setup_frosted_cards">Matglazen kaarten</string>
+    <string name="setup_frosted_cards_hint">Kaarten en groepen laten iets van de achtergrond door. Menu’s en dialogen blijven dekkend.</string>
+    <string name="setup_frosted_cards_needs_wallpaper">Vereist de matglazen achtergrond.</string>
+    <string name="setup_frost_transparency">Transparantie van de achtergrond</string>
+    <string name="setup_frost_transparency_hint">Hoeveel van de achtergrond doorschijnt.</string>
+    <string name="setup_frost_card_transparency">Transparantie van de kaarten</string>
+    <string name="setup_frost_card_transparency_hint">Hoeveel van de achtergrond door de kaarten schijnt.</string>
     <string name="setup_low_storage_warning">Waarschuwen bij weinig opslagruimte</string>
     <string name="setup_low_storage_warning_hint">Vragen voordat Steam start als er minder dan 10 GB vrij is.</string>
     <string name="ctrl_layout">Indeling</string>

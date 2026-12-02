@@ -1316,6 +1316,16 @@
     <string name="ctrl_joycon_vr">Joy-Con sebagai pengontrol VR</string>
     <string name="ctrl_joycon_vr_hint">Saat SteamVR berjalan, setiap Joy-Con menjadi tangan. Arahkan ke depan lalu tahan Home atau Capture untuk memusatkannya kembali.</string>
     <string name="setup_animations">Animasi</string>
+    <string name="setup_frosted_background">Buram</string>
+    <string name="setup_frosted_background_hint">Menampilkan wallpaper Anda yang diburamkan di belakang peluncur. Memakai lebih banyak baterai.</string>
+    <string name="setup_frosted_wallpaper">Wallpaper buram</string>
+    <string name="setup_frosted_cards">Kartu buram</string>
+    <string name="setup_frosted_cards_hint">Kartu dan grup menampilkan sedikit wallpaper. Menu dan dialog tetap solid.</string>
+    <string name="setup_frosted_cards_needs_wallpaper">Memerlukan wallpaper buram.</string>
+    <string name="setup_frost_transparency">Transparansi wallpaper</string>
+    <string name="setup_frost_transparency_hint">Seberapa banyak wallpaper yang terlihat.</string>
+    <string name="setup_frost_card_transparency">Transparansi kartu</string>
+    <string name="setup_frost_card_transparency_hint">Seberapa banyak wallpaper yang terlihat melalui kartu.</string>
     <string name="setup_low_storage_warning">Peringatkan saat penyimpanan hampir penuh</string>
     <string name="setup_low_storage_warning_hint">Tanya sebelum memulai Steam saat ruang kosong di bawah 10 GB.</string>
     <string name="ctrl_layout">Tata letak</string>

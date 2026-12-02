@@ -1493,6 +1493,16 @@
     <string name="ctrl_joycon_vr">Joy-Cons as VR controllers</string>
     <string name="ctrl_joycon_vr_hint">While SteamVR runs, each Joy-Con becomes a hand. Point it ahead and hold Home or Capture to recenter it.</string>
     <string name="setup_animations">Animations</string>
+    <string name="setup_frosted_background">Frosted</string>
+    <string name="setup_frosted_background_hint">Shows your wallpaper, blurred, behind the launcher. Uses more battery.</string>
+    <string name="setup_frosted_wallpaper">Frosted wallpaper</string>
+    <string name="setup_frosted_cards">Frosted cards</string>
+    <string name="setup_frosted_cards_hint">Cards and groups let a little of the wallpaper through. Menus and dialogs stay solid.</string>
+    <string name="setup_frosted_cards_needs_wallpaper">Needs Frosted wallpaper.</string>
+    <string name="setup_frost_transparency">Wallpaper transparency</string>
+    <string name="setup_frost_transparency_hint">How much of the wallpaper shows through.</string>
+    <string name="setup_frost_card_transparency">Card transparency</string>
+    <string name="setup_frost_card_transparency_hint">How much of the wallpaper shows through cards.</string>
     <string name="setup_low_storage_warning">Warn when storage is low</string>
     <string name="setup_low_storage_warning_hint">Ask before starting Steam when free space is under 10 GB.</string>
     <string name="ctrl_layout">Layout</string>

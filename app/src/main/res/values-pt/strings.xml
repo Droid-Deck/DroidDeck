@@ -1328,6 +1328,16 @@
     <string name="ctrl_joycon_vr">Joy-Cons como controles de RV</string>
     <string name="ctrl_joycon_vr_hint">Enquanto o SteamVR está rodando, cada Joy-Con vira uma mão. Aponte-o para a frente e segure Home ou Capture para recentralizá-lo.</string>
     <string name="setup_animations">Animações</string>
+    <string name="setup_frosted_background">Fosco</string>
+    <string name="setup_frosted_background_hint">Mostra seu papel de parede desfocado atrás do inicializador. Usa mais bateria.</string>
+    <string name="setup_frosted_wallpaper">Papel de parede fosco</string>
+    <string name="setup_frosted_cards">Cartões foscos</string>
+    <string name="setup_frosted_cards_hint">Cartões e grupos deixam ver um pouco do papel de parede. Menus e caixas de diálogo continuam opacos.</string>
+    <string name="setup_frosted_cards_needs_wallpaper">Requer o papel de parede fosco.</string>
+    <string name="setup_frost_transparency">Transparência do papel de parede</string>
+    <string name="setup_frost_transparency_hint">Quanto do papel de parede aparece.</string>
+    <string name="setup_frost_card_transparency">Transparência dos cartões</string>
+    <string name="setup_frost_card_transparency_hint">Quanto do papel de parede aparece através dos cartões.</string>
     <string name="setup_low_storage_warning">Avisar quando o armazenamento estiver baixo</string>
     <string name="setup_low_storage_warning_hint">Perguntar antes de iniciar o Steam quando o espaço livre for inferior a 10 GB.</string>
     <string name="ctrl_layout">Layout</string>

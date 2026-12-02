@@ -1336,6 +1336,16 @@
     <string name="ctrl_joycon_vr">Joy-Con як VR-контролери</string>
     <string name="ctrl_joycon_vr_hint">Поки працює SteamVR, кожен Joy-Con стає рукою. Спрямуйте його вперед і утримуйте Home або Capture, щоб знову його відцентрувати.</string>
     <string name="setup_animations">Анімації</string>
+    <string name="setup_frosted_background">Матове скло</string>
+    <string name="setup_frosted_background_hint">Показує розмиті шпалери за лаунчером. Витрачає більше заряду.</string>
+    <string name="setup_frosted_wallpaper">Матові шпалери</string>
+    <string name="setup_frosted_cards">Матові картки</string>
+    <string name="setup_frosted_cards_hint">Крізь картки та групи трохи просвічують шпалери. Меню й діалоги лишаються непрозорими.</string>
+    <string name="setup_frosted_cards_needs_wallpaper">Потрібні матові шпалери.</string>
+    <string name="setup_frost_transparency">Прозорість шпалер</string>
+    <string name="setup_frost_transparency_hint">Наскільки просвічують шпалери.</string>
+    <string name="setup_frost_card_transparency">Прозорість карток</string>
+    <string name="setup_frost_card_transparency_hint">Наскільки шпалери просвічують крізь картки.</string>
     <string name="setup_low_storage_warning">Попереджати про брак місця</string>
     <string name="setup_low_storage_warning_hint">Питати перед запуском Steam, якщо вільно менше 10 ГБ.</string>
     <string name="ctrl_layout">Розкладка</string>

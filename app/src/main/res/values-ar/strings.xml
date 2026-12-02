@@ -1350,6 +1350,16 @@
     <string name="ctrl_joycon_vr">أجهزة Joy-Con كوحدات تحكم VR</string>
     <string name="ctrl_joycon_vr_hint">أثناء تشغيل SteamVR، يصبح كل Joy-Con يدًا. وجّهه إلى الأمام واضغط مطولًا على Home أو Capture لإعادة توسيطه.</string>
     <string name="setup_animations">الرسوم المتحركة</string>
+    <string name="setup_frosted_background">مصنفر</string>
+    <string name="setup_frosted_background_hint">يعرض خلفية الشاشة مموّهة خلف المشغّل. يستهلك طاقة بطارية أكثر.</string>
+    <string name="setup_frosted_wallpaper">خلفية مصنفرة</string>
+    <string name="setup_frosted_cards">بطاقات مصنفرة</string>
+    <string name="setup_frosted_cards_hint">تُظهر البطاقات والمجموعات قليلًا من الخلفية. تبقى القوائم والحوارات معتمة.</string>
+    <string name="setup_frosted_cards_needs_wallpaper">يتطلب الخلفية المصنفرة.</string>
+    <string name="setup_frost_transparency">شفافية الخلفية</string>
+    <string name="setup_frost_transparency_hint">مقدار ما يظهر من الخلفية.</string>
+    <string name="setup_frost_card_transparency">شفافية البطاقات</string>
+    <string name="setup_frost_card_transparency_hint">مقدار ما يظهر من الخلفية عبر البطاقات.</string>
     <string name="setup_low_storage_warning">التحذير عند انخفاض مساحة التخزين</string>
     <string name="setup_low_storage_warning_hint">اسأل قبل تشغيل Steam عندما تكون المساحة الحرة أقل من 10 جيجابايت.</string>
     <string name="ctrl_layout">التخطيط</string>

@@ -1322,6 +1322,16 @@
     <string name="ctrl_joycon_vr">Joy-Con som VR-kontrollere</string>
     <string name="ctrl_joycon_vr_hint">Mens SteamVR kjører, blir hver Joy-Con en hånd. Pek den fremover og hold inne Home eller Capture for å sentrere den på nytt.</string>
     <string name="setup_animations">Animasjoner</string>
+    <string name="setup_frosted_background">Matt</string>
+    <string name="setup_frosted_background_hint">Viser bakgrunnsbildet ditt uskarpt bak launcheren. Bruker mer batteri.</string>
+    <string name="setup_frosted_wallpaper">Matt bakgrunnsbilde</string>
+    <string name="setup_frosted_cards">Matte kort</string>
+    <string name="setup_frosted_cards_hint">Kort og grupper slipper litt av bakgrunnsbildet gjennom. Menyer og dialoger forblir heldekkende.</string>
+    <string name="setup_frosted_cards_needs_wallpaper">Krever matt bakgrunnsbilde.</string>
+    <string name="setup_frost_transparency">Bakgrunnens gjennomsiktighet</string>
+    <string name="setup_frost_transparency_hint">Hvor mye av bakgrunnsbildet som synes gjennom.</string>
+    <string name="setup_frost_card_transparency">Kortenes gjennomsiktighet</string>
+    <string name="setup_frost_card_transparency_hint">Hvor mye av bakgrunnsbildet som synes gjennom kortene.</string>
     <string name="setup_low_storage_warning">Advar når lagringsplassen er lav</string>
     <string name="setup_low_storage_warning_hint">Spør før Steam startes når ledig plass er under 10 GB.</string>
     <string name="ctrl_layout">Oppsett</string>

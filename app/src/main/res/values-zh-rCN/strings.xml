@@ -1399,6 +1399,16 @@
     <string name="ctrl_joycon_vr">将 Joy-Con 用作 VR 手柄</string>
     <string name="ctrl_joycon_vr_hint">SteamVR 运行时，每个 Joy-Con 都会成为一只手。将其指向前方并按住 HOME 键或截图键即可重新居中。</string>
     <string name="setup_animations">动画</string>
+    <string name="setup_frosted_background">毛玻璃</string>
+    <string name="setup_frosted_background_hint">在启动器后方显示模糊的壁纸。耗电更多。</string>
+    <string name="setup_frosted_wallpaper">毛玻璃壁纸</string>
+    <string name="setup_frosted_cards">毛玻璃卡片</string>
+    <string name="setup_frosted_cards_hint">卡片和分组会透出少许壁纸。菜单和对话框保持不透明。</string>
+    <string name="setup_frosted_cards_needs_wallpaper">需要开启毛玻璃壁纸。</string>
+    <string name="setup_frost_transparency">壁纸透明度</string>
+    <string name="setup_frost_transparency_hint">壁纸透出的程度。</string>
+    <string name="setup_frost_card_transparency">卡片透明度</string>
+    <string name="setup_frost_card_transparency_hint">卡片透出壁纸的程度。</string>
     <string name="setup_low_storage_warning">存储空间不足时提醒</string>
     <string name="setup_low_storage_warning_hint">可用空间不足 10 GB 时，启动 Steam 前先询问。</string>
     <string name="ctrl_layout">布局</string>

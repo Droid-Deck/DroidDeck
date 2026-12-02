@@ -1314,6 +1314,16 @@
     <string name="ctrl_joycon_vr">Joy-Cons als VR-Controller</string>
     <string name="ctrl_joycon_vr_hint">Während SteamVR läuft, wird jeder Joy-Con zu einer Hand. Richte ihn nach vorn und halte HOME oder Capture gedrückt, um ihn neu auszurichten.</string>
     <string name="setup_animations">Animationen</string>
+    <string name="setup_frosted_background">Milchglas</string>
+    <string name="setup_frosted_background_hint">Zeigt dein Hintergrundbild unscharf hinter dem Launcher. Verbraucht mehr Akku.</string>
+    <string name="setup_frosted_wallpaper">Milchglas-Hintergrundbild</string>
+    <string name="setup_frosted_cards">Milchglas-Karten</string>
+    <string name="setup_frosted_cards_hint">Karten und Gruppen lassen etwas vom Hintergrundbild durch. Menüs und Dialoge bleiben deckend.</string>
+    <string name="setup_frosted_cards_needs_wallpaper">Erfordert das Milchglas-Hintergrundbild.</string>
+    <string name="setup_frost_transparency">Transparenz des Hintergrundbilds</string>
+    <string name="setup_frost_transparency_hint">Wie viel vom Hintergrundbild durchscheint.</string>
+    <string name="setup_frost_card_transparency">Transparenz der Karten</string>
+    <string name="setup_frost_card_transparency_hint">Wie viel vom Hintergrundbild durch die Karten scheint.</string>
     <string name="setup_low_storage_warning">Bei knappem Speicher warnen</string>
     <string name="setup_low_storage_warning_hint">Vor dem Start von Steam nachfragen, wenn weniger als 10 GB frei sind.</string>
     <string name="ctrl_layout">Layout</string>

@@ -1322,6 +1322,16 @@
     <string name="ctrl_joycon_vr">Joy-Con като VR контролери</string>
     <string name="ctrl_joycon_vr_hint">Докато SteamVR работи, всеки Joy-Con става ръка. Насочете го напред и задръжте Home или Capture, за да го центрирате отново.</string>
     <string name="setup_animations">Анимации</string>
+    <string name="setup_frosted_background">Матово</string>
+    <string name="setup_frosted_background_hint">Показва тапета ви размазан зад лаунчъра. Изразходва повече батерия.</string>
+    <string name="setup_frosted_wallpaper">Матов тапет</string>
+    <string name="setup_frosted_cards">Матови карти</string>
+    <string name="setup_frosted_cards_hint">Картите и групите пропускат малко от тапета. Менютата и диалозите остават плътни.</string>
+    <string name="setup_frosted_cards_needs_wallpaper">Изисква матов тапет.</string>
+    <string name="setup_frost_transparency">Прозрачност на тапета</string>
+    <string name="setup_frost_transparency_hint">Колко от тапета се вижда.</string>
+    <string name="setup_frost_card_transparency">Прозрачност на картите</string>
+    <string name="setup_frost_card_transparency_hint">Колко от тапета се вижда през картите.</string>
     <string name="setup_low_storage_warning">Предупреждение при малко място</string>
     <string name="setup_low_storage_warning_hint">Питай преди стартиране на Steam, когато свободното място е под 10 GB.</string>
     <string name="ctrl_layout">Разположение</string>

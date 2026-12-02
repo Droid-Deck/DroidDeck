@@ -1329,6 +1329,16 @@
     <string name="ctrl_joycon_vr">Joy-Con ca controllere VR</string>
     <string name="ctrl_joycon_vr_hint">Cât timp rulează SteamVR, fiecare Joy-Con devine o mână. Îndreaptă-l înainte și ține apăsat Home sau Capture pentru a-l recentra.</string>
     <string name="setup_animations">Animații</string>
+    <string name="setup_frosted_background">Mat</string>
+    <string name="setup_frosted_background_hint">Afișează imaginea de fundal estompată în spatele launcherului. Consumă mai multă baterie.</string>
+    <string name="setup_frosted_wallpaper">Imagine de fundal mată</string>
+    <string name="setup_frosted_cards">Carduri mate</string>
+    <string name="setup_frosted_cards_hint">Cardurile și grupurile lasă să se vadă puțin din imaginea de fundal. Meniurile și dialogurile rămân opace.</string>
+    <string name="setup_frosted_cards_needs_wallpaper">Necesită imaginea de fundal mată.</string>
+    <string name="setup_frost_transparency">Transparența imaginii de fundal</string>
+    <string name="setup_frost_transparency_hint">Cât din imaginea de fundal se vede.</string>
+    <string name="setup_frost_card_transparency">Transparența cardurilor</string>
+    <string name="setup_frost_card_transparency_hint">Cât din imaginea de fundal se vede prin carduri.</string>
     <string name="setup_low_storage_warning">Avertizează când spațiul de stocare este redus</string>
     <string name="setup_low_storage_warning_hint">Întreabă înainte de pornirea Steam când spațiul liber este sub 10 GB.</string>
     <string name="ctrl_layout">Aranjament</string>
