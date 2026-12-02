@@ -149,7 +149,6 @@ private val OutPull = 6.dp
 private val OutBoxCorner = 16.dp
 private val OutFillet = 10.dp
 
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun StepOut(
     open: Boolean,
@@ -161,6 +160,22 @@ internal fun StepOut(
     pillCorner: Dp? = null,
     maxWidth: Dp = 300.dp,
     items: Int = 4,
+    handle: @Composable () -> Unit,
+    content: @Composable StepOutScope.() -> Unit,
+) = SolidSurfaces { StepOutPanel(open, pill, preferredSide, accent, onDismiss, onClosed, pillCorner, maxWidth, items, handle, content) }
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun StepOutPanel(
+    open: Boolean,
+    pill: Rect,
+    preferredSide: StepSide,
+    accent: Color,
+    onDismiss: () -> Unit,
+    onClosed: () -> Unit,
+    pillCorner: Dp?,
+    maxWidth: Dp,
+    items: Int,
     handle: @Composable () -> Unit,
     content: @Composable StepOutScope.() -> Unit,
 ) {
