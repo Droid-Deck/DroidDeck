@@ -309,21 +309,13 @@ object GuestWorkers {
     @Volatile var context: Context? = null
         private set
 
-    /** Whether the session runs its programs in workers: the native userland, and not turned off. */
+    /** Whether this Android version and runtime can hand off guest programs to workers. */
     fun enabled(context: Context): Boolean =
-        android.os.Build.VERSION.SDK_INT >= 30 && com.droiddeck.launcher.session.SessionPrefs.childProcessHandoff(context) &&
+        android.os.Build.VERSION.SDK_INT >= 30 &&
             NativeGuest.enabled(context)
 
     /** How the running session's root was started: in a worker (true) or counted (false); null with none running. */
     @Volatile var sessionRootUncounted: Boolean? = null
-
-    /**
-     * Whether Android's child-process limit is out of the session's way: as the running session
-     * started (a proot session, or one whose root fell back to a counted start, is not), else as
-     * the next one would start.
-     */
-    fun limitHandled(context: Context): Boolean =
-        sessionRootUncounted ?: (NativeGuest.sessionMode != false && enabled(context))
 
     /** Whether pid is a program running in one of the workers. */
     fun runsInWorker(pid: Int): Boolean = pid > 0 && synchronized(slots) { slots.any { it != null && it.started && it.pid == pid } }

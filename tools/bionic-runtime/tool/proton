@@ -1,6 +1,6 @@
 #!/bin/bash
 # DroidDeck-Bionic: a Steam compatibility tool that runs Windows games on the bionic (Android libc) Proton layer
-# under files/, outside the Linux userland. Steam calls it inside DroidDeck's no-proot guest; it turns guest paths
+# under files/, outside the Linux userland. Steam calls it inside DroidDeck's native guest; it turns guest paths
 # into Android paths and hands over to bionic/launch.sh, an Android /system/bin/sh script.
 # Verbs: run/waitforexitandrun (start the game), runinprefix (run a program in the prefix), getcompatpath/
 # getnativepath (path conversion); the rest are accepted and ignored.
@@ -9,11 +9,11 @@ verb=${1:-}
 [ $# -gt 0 ] && shift
 
 if [ -z "${DDNATV_ROOT:-}" ]; then
-  echo "DroidDeck-Bionic needs Settings > Run without proot" >&2
+  echo "DroidDeck-Bionic must run inside DroidDeck" >&2
   exit 1
 fi
 
-# guest path -> Android path: the longest no-proot bind whose guest side starts the path, else inside the rootfs
+# guest path -> Android path: the longest mount whose guest side starts the path, else inside the rootfs
 real() {
   local p="$1" best="" host="" b g h
   local -a binds

@@ -184,10 +184,6 @@ public final class LinuxRuntimeInstaller {
                 }
             };
             boolean desktop = DesktopCatalog.INSTANCE.desktopInstalled(app);
-            if (packsOnly(app, release, progress)) {
-                job.ok = true;
-                return true;
-            }
             job.ok = installOnce(app, release, progress);
             if (job.ok && desktop) keepDesktop(app, progress);
             return job.ok;
@@ -356,22 +352,6 @@ public final class LinuxRuntimeInstaller {
         };
     }
 
-    private static boolean packsOnly(Context context, Release release, ProgressListener listener) {
-        if (!LinuxRuntime.hasRootfs(context) || LinuxRuntime.isInstalled(context) || !release.version.equals(rootfsVersion(context))) return false;
-        File root = LinuxRuntime.rootDir(context);
-        try {
-            recoverInterruptedSwap(root, new File(root.getParentFile(), LinuxRuntime.DIR + ".new"), new File(root.getParentFile(), LinuxRuntime.DIR + ".old"));
-        } catch (IOException e) {
-            Log.w(TAG, "packs only: " + e);
-            return false;
-        }
-        String downloading = context.getString(R.string.rtinst_downloading);
-        if (listener != null) listener.onProgress(Step.DOWNLOADING, downloading, 0);
-        return AddonPack.PROOT.await(context, () -> true, packProgress(listener, downloading))
-                && AddonPack.DIRECTAUDIO.await(context, () -> true, packProgress(listener, downloading))
-                && LinuxRuntime.isInstalled(context);
-    }
-
     private static boolean installOnce(Context context, Release release, ProgressListener listener) {
         File archive = new File(context.getCacheDir(), archiveName(release));
         boolean keepPartial = false;
@@ -383,9 +363,6 @@ public final class LinuxRuntimeInstaller {
             emptyTrash(LinuxRuntime.rootDir(context).getParentFile());
             String downloading = context.getString(R.string.rtinst_downloading);
             if (listener != null) listener.onProgress(Step.DOWNLOADING, downloading, 0);
-            if (!LinuxRuntime.patchedProot(context) && !AddonPack.PROOT.await(context, () -> true, packProgress(listener, downloading))
-                    && !LinuxRuntime.stockProotAllowed(context))
-                return fail("Cannot download proot", AddonPack.PROOT.getFailure());
             if (!AddonPack.DIRECTAUDIO.await(context, () -> true, packProgress(listener, downloading)))
                 return fail("Cannot download DirectAudio", AddonPack.DIRECTAUDIO.getFailure());
             boolean ok = Downloader.downloadFile(release.url, archive, true, release.sha256, (fraction) -> {

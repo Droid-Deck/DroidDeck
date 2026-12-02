@@ -39,14 +39,14 @@ class SteamLibrariesTest {
         assertEquals("3", added(tmp.newFolder("Again").path).id)
     }
 
-    @Test fun overlappingFoldersAndAFifthLibraryAreRefused() {
+    @Test fun overlapsAreRefusedAndNewLibrariesHaveNoFastPathLimit() {
         SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
         val games = tmp.newFolder("Games")
         added(games.path)
         assertTrue(SteamLibraries.add(app, games.path) is SteamLibraries.AddResult.Refused)
         assertTrue(SteamLibraries.add(app, File(games, "inner").apply { mkdirs() }.path) is SteamLibraries.AddResult.Refused)
-        repeat(SteamLibraries.MAX - 1) { added(tmp.newFolder("L$it").path) }
-        assertTrue(SteamLibraries.add(app, tmp.newFolder("Full").path) is SteamLibraries.AddResult.Refused)
+        repeat(5) { added(tmp.newFolder("L$it").path) }
+        assertEquals(6, SteamLibraries.list(app).size)
     }
 
     @Test fun addedLibrariesAreListedMappedAndKeepGamesFoldersFromDoubling() {

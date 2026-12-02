@@ -9,7 +9,6 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.AnnotatedString
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.runtime.LinuxRuntime
-import com.droiddeck.launcher.runtime.ProotFastPath
 import com.droiddeck.launcher.session.SessionState
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -205,63 +204,6 @@ class AgentSecurityTest {
         assertEquals("PATH=/opt/droiddeck-agent/bin:/custom/next:/usr/games", AgentEnv.beginSession(context).last())
         AgentEnv.endSession(context)
         assertEquals(listOf("PATH=/custom/persistent"), AgentEnv.beginSession(context))
-    }
-
-    @Test fun fastPathLibraryIsValidatedAndSelectedForOneSession() {
-        AgentAccess.setCommandsEnabled(context, true)
-        val source = File(AgentEnv.inbox(context).apply { mkdirs() }, "libddfastpath.so")
-        source.writeText("wrong architecture")
-        refused("INVALID_LIBRARY") { AgentEnv.override(context, source.name) }
-        val header = ByteArray(64)
-        byteArrayOf(0x7f, 0x45, 0x4c, 0x46, 2, 1, 1).copyInto(header)
-        header[16] = 3
-        header[18] = 183.toByte()
-        source.writeBytes(header)
-        SessionState.running = true
-        try {
-            refused("SESSION_ACTIVE") { AgentEnv.override(context, source.name) }
-        } finally {
-            SessionState.running = false
-        }
-        val response = AgentEnv.override(context, source.name)
-        assertEquals(64, response.getString("sha256").length)
-        assertEquals(ProotFastPath.LIBRARY, AgentEnv.fastPathLibrary(context))
-        AgentEnv.beginSession(context)
-        assertEquals("/opt/droiddeck-agent/bin/libddfastpath.so", AgentEnv.fastPathLibrary(context))
-        AgentEnv.endSession(context)
-        assertEquals(ProotFastPath.LIBRARY, AgentEnv.fastPathLibrary(context))
-    }
-
-    @Test fun aFastPathOverrideQueuedUnderTheOldNameStillApplies() {
-        AgentAccess.setCommandsEnabled(context, true)
-        File(AgentEnv.inbox(context).apply { mkdirs() }, "libblfastpath.so").writeText("old")
-        refused("INVALID_NAME") { AgentEnv.override(context, "libblfastpath.so") }
-        val bin = File(LinuxRuntime.rootDir(context), "opt/droiddeck-agent/bin").apply { mkdirs() }
-        File(bin, "libblfastpath.so").writeText("queued")
-        File(context.filesDir, "agent-env.json").writeText("""{"pendingOverrides":["libblfastpath.so"]}""")
-        AgentEnv.beginSession(context)
-        assertEquals("/opt/droiddeck-agent/bin/libddfastpath.so", AgentEnv.fastPathLibrary(context))
-        assertEquals("queued", File(bin, "libddfastpath.so").readText())
-        assertFalse(File(bin, "libblfastpath.so").exists())
-        AgentEnv.endSession(context)
-    }
-
-    @Test fun aQueuedOldNameOverrideThatCannotBeRenamedWaits() {
-        AgentAccess.setCommandsEnabled(context, true)
-        val bin = File(LinuxRuntime.rootDir(context), "opt/droiddeck-agent/bin").apply { mkdirs() }
-        File(bin, "libblfastpath.so").writeText("queued")
-        File(context.filesDir, "agent-env.json").writeText("""{"pendingOverrides":["libblfastpath.so"]}""")
-        bin.setWritable(false)
-        try {
-            org.junit.Assume.assumeFalse(bin.canWrite())
-            AgentEnv.beginSession(context)
-            assertEquals(ProotFastPath.LIBRARY, AgentEnv.fastPathLibrary(context))
-            assertTrue(File(bin, "libblfastpath.so").isFile)
-            val state = JSONObject(File(context.filesDir, "agent-env.json").readText())
-            assertEquals("libddfastpath.so", state.getJSONArray("pendingOverrides").getString(0))
-        } finally {
-            bin.setWritable(true)
-        }
     }
 
     @Test fun environmentValuesAreNotLogged() {

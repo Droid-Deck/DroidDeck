@@ -94,7 +94,6 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
-import com.droiddeck.launcher.core.PhantomProcessLimit
 
 internal val AttentionAmber: Color @Composable get() = LocalPalette.current.warning
 
@@ -212,8 +211,7 @@ internal fun railLabelIcon(key: String): Pair<Int, ImageVector> = when (key) {
     else -> R.string.rail_updates to updatesIcon(RunningBuild.kind())
 }
 
-internal fun setupNeedsAttention(s: FrontEndState): Boolean = !s.ready || (s.available != null && s.available != s.installed) ||
-    PhantomProcessLimit.blocksSteam(s.phantomProcessStatus)
+internal fun setupNeedsAttention(s: FrontEndState): Boolean = !s.ready || (s.available != null && s.available != s.installed)
 
 internal fun railBadge(s: FrontEndState, key: String, setupNeedsAttention: Boolean = setupNeedsAttention(s)): Boolean = when (key) {
     "setup" -> setupNeedsAttention

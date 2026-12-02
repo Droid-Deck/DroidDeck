@@ -17,14 +17,12 @@ PACKED = {'assets/linuxfs/usr/local/lib/droiddeck-xbox/': 'xbox', 'assets/linuxf
           'assets/linuxfs/usr/local/lib/droiddeck-ubisoft/': 'ubisoft', 'assets/linuxfs/usr/local/lib/droiddeck-rockstar/': 'rockstar',
           'assets/linuxfs/usr/local/lib/droiddeck-dirt/': 'dirt', 'assets/linuxfs/usr/local/lib/droiddeck-epic/': 'epic',
           'assets/directaudio/': 'directaudio', 'assets/hybris/': 'powervr'}
-# DrWeb flags proot itself as Tool.Linux.Proot; the app runs the pack's copy through Android's linker.
-PACKED_FILES = {'lib/arm64-v8a/libproot.so': ('proot', 'libproot.so')}
-# The loader is execve'd, which targetSdk 29+ allows only from the APK's native library directory.
-PROOT_LOADER = {'lib/arm64-v8a/libproot-loader.so': 'libproot-loader.so'}
+RETIRED_BINARIES = {'lib/arm64-v8a/libproot.so', 'lib/arm64-v8a/libproot-loader.so',
+                    'assets/linuxfs/libddfastpath.so', 'assets/linuxfs/libddaudit.so'}
 PACKED_LIBRARIES = ['lib/arm64-v8a/libopencv_java4.so', 'lib/arm64-v8a/libmediapipe_tasks_jni.so']
-PACK_NAMES = ['proot', 'directaudio', 'tracking', 'xbox', 'comet', 'butler', 'powervr', 'ubisoft', 'rockstar', 'dirt', 'epic']
+PACK_NAMES = ['directaudio', 'tracking', 'xbox', 'comet', 'butler', 'powervr', 'ubisoft', 'rockstar', 'dirt', 'epic']
 SOURCE_PATHS = ['app/build.gradle', 'app/src/main/cpp/fakeinput_steam.cpp', 'app/src/main/assets/pulseaudio.tzst',
-                'tools/linuxfs', 'tools/proot', 'tools/aaudio-sink', 'tools/directaudio', 'tools/packs',
+                'tools/linuxfs', 'tools/aaudio-sink', 'tools/directaudio', 'tools/packs',
                 'tools/gamescope/release.env', 'tools/droiddeck-esync/release.env',
                 'tools/mangoapp', 'tools/msitools', 'tools/pipewire', 'tools/comet', 'tools/xbox', 'tools/dirt-ws2', 'tools/ubisoft-launcher', 'tools/rockstar-launcher', 'tools/epic-launcher', 'tools/components', 'tools/ci', 'tools/build_local.sh',
                 'tools/powervr', 'tools/hybris', 'tools/dxvk', 'tools/vulkan-wsi',
@@ -78,11 +76,11 @@ def outputs(root):
     for tree in ['linuxfs', 'directaudio', 'droiddeck-esync', 'desktop-removal', 'hybris']:
         base = root / 'app/src/main/assets' / tree
         for path in base.rglob('*'):
-            if path.relative_to(root).as_posix() in skipped:
+            if path.relative_to(root).as_posix() in skipped or ('assets/' + tree + '/' + path.relative_to(base).as_posix()) in RETIRED_BINARIES:
                 continue
             if path.is_file() and not any(part.startswith('.') for part in path.relative_to(base).parts):
                 result['assets/' + tree + '/' + path.relative_to(base).as_posix()] = path.relative_to(root).as_posix()
-    for library in ['libproot.so', 'libproot-loader.so', 'libdirectaudiorelay.so']:
+    for library in ['libdirectaudiorelay.so']:
         result['lib/arm64-v8a/' + library] = 'app/src/main/jniLibs/arm64-v8a/' + library
     result['assets/pulseaudio.tzst'] = 'app/build/prepared-assets/pulseaudio.tzst'
     result['assets/graphics_driver/adrenotools-turnip25.1.0-quest1.tzst'] = \
@@ -98,7 +96,7 @@ def required():
     paths += [f'assets/graphics_driver/adrenotools-{name}.tzst'
               for name in ['turnip26.3.0-a6xx', 'turnip26.3.0-quest2']]
     paths += ['assets/linuxfs/' + name for name in ['libfakeinput.so', 'libddsession.so',
-             'libddfastpath.so', 'libddnatv-hook.so', 'libssbs.so', 'usr/local/bin/droiddeck-clipboard',
+             'libddnatv-hook.so', 'libssbs.so', 'usr/local/bin/droiddeck-clipboard',
              'usr/local/bin/gamescope', 'usr/local/lib/droiddeck/uruntime', 'usr/local/lib/droiddeck/dwarfsextract',
              'usr/local/lib/droiddeck-pipewire.tzst']]
     for arch in ['x86_64', 'i386']:
@@ -135,7 +133,6 @@ def required():
                   ['aarch64-unix/winedirectaudio.so', 'aarch64-windows/winedirectaudio.drv',
                    'i386-windows/winedirectaudio.drv', 'version.txt']]
     paths += ['assets/droiddeck-esync/index.json', 'assets/droiddeck-esync/index.json.sig',
-              'lib/arm64-v8a/libproot.so', 'lib/arm64-v8a/libproot-loader.so',
               'lib/arm64-v8a/libdirectaudiorelay.so', 'assets/pulseaudio.tzst']
     paths += ['assets/desktop-removal/' + name for name in
               ['lxqt-r1.tsv.gzip', 'kde-remove.tsv.gzip', 'kde-keep.txt.gzip',
@@ -254,11 +251,11 @@ def check_apk(apk, root=ROOT):
     data = verify(root)
     packs = {name: pack_digests(root, name) for name in PACK_NAMES
              if name not in ('ubisoft', 'rockstar', 'dirt', 'epic') or (root / PACKS / (name + '.tar.zst')).is_file()}
-    for name, rel in PROOT_LOADER.items():
-        if packs['proot'].get(rel) != data['outputs'][name]['sha256']:
-            raise ValueError('Add-on pack proot is missing or has a stale ' + rel)
     with ZipFile(apk) as package:
         names = set(package.namelist())
+        retired = sorted(names & RETIRED_BINARIES)
+        if retired:
+            raise ValueError('APK carries retired runtime binaries: ' + ', '.join(retired))
         for name in sorted(names):
             prefix = next((p for p in PACKED if name.startswith(p)), None)
             if prefix:
@@ -269,13 +266,6 @@ def check_apk(apk, root=ROOT):
             if library.rsplit('/', 1)[1] not in packs['tracking']:
                 raise ValueError('Tracking pack missing ' + library)
         for name, output in data['outputs'].items():
-            if name in PACKED_FILES:
-                pack, rel = PACKED_FILES[name]
-                if name in names:
-                    raise ValueError('APK still carries ' + name + ', which the ' + pack + ' pack provides')
-                if packs[pack].get(rel) != output['sha256']:
-                    raise ValueError('Add-on pack ' + pack + ' is missing or has a stale ' + name)
-                continue
             prefix = next((p for p in PACKED if name.startswith(p)), None)
             if prefix:
                 if name in names:

@@ -1,13 +1,10 @@
 package com.droiddeck.launcher.runtime;
 
-import com.droiddeck.launcher.core.AddonPack;
 import android.content.Context;
-import android.os.Build;
 import android.os.Process;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.system.StructStat;
-import android.system.StructUtsname;
 import com.droiddeck.launcher.gpu.SystemVulkanDriver;
 import com.droiddeck.launcher.session.SessionPrefs;
 
@@ -58,70 +55,8 @@ public final class LinuxRuntime {
         return dir;
     }
 
-    public static File prootTempDir(Context context) {
-        File dir = new File(liveDir(context), "proot");
-        dir.mkdirs();
-        return dir;
-    }
-
-    private static final String HOST_DIR = "opt/android-host";
-    public static final String PROOT_PACK = "add-on pack";
-    public static final String PROOT_ROOTFS = "rootfs fallback";
-    public static final String PROOT_MISSING = "missing";
-
-    private static File rootfsProot(Context context) {
-        return new File(rootDir(context), HOST_DIR + "/proot");
-    }
-
-    private static File rootfsLoader(Context context) {
-        return new File(rootDir(context), HOST_DIR + "/loader");
-    }
-
-    private static boolean rootfsProotReady(Context context) {
-        return Build.VERSION.SDK_INT < 29 && rootfsProot(context).isFile() && rootfsLoader(context).isFile();
-    }
-
-    /** proot execs its loader, and targetSdk 29+ may exec only the APK's libraries, which hold the pack's matching loader. */
-    public static boolean stockProotAllowed(Context context) {
-        return Build.VERSION.SDK_INT < 29 && SessionPrefs.allowStockProot(context);
-    }
-
-    /** Android 10+ refuses to execute files from app data for targetSdk 29+, but executes the APK's extracted libraries. */
-    private static File bundledLoader(Context context) {
-        File file = new File(context.getApplicationInfo().nativeLibraryDir, "libproot-loader.so");
-        return file.isFile() ? file : null;
-    }
-
-    public static boolean patchedProot(Context context) {
-        return AddonPack.PROOT.installed(context);
-    }
-
-    public static File prootBinary(Context context) {
-        if (AddonPack.PROOT.installed(context)) return AddonPack.PROOT.file(context, "libproot.so");
-        if (stockProotAllowed(context)) return rootfsProot(context);
-        return AddonPack.PROOT.file(context, "libproot.so");
-    }
-
-    public static File prootLoader(Context context) {
-        File bundled = bundledLoader(context);
-        if (AddonPack.PROOT.installed(context)) return bundled != null ? bundled : AddonPack.PROOT.file(context, "libproot-loader.so");
-        if (stockProotAllowed(context)) return rootfsLoader(context);
-        return bundled != null ? bundled : AddonPack.PROOT.file(context, "libproot-loader.so");
-    }
-
-    public static String prootSource(Context context) {
-        File bin = prootBinary(context);
-        if (!bin.isFile()) return PROOT_MISSING;
-        return patchedProot(context) && !bin.equals(rootfsProot(context)) ? PROOT_PACK : PROOT_ROOTFS;
-    }
-
-    public static String prootLibraryPath(Context context) {
-        File dir = new File(rootDir(context), HOST_DIR);
-        return dir.equals(prootBinary(context).getParentFile()) ? dir.getPath() : "";
-    }
-
     public static boolean isInstalled(Context context) {
-        return hasRootfs(context) && (patchedProot(context) || rootfsProotReady(context));
+        return hasRootfs(context) && NativeGuest.INSTANCE.loader(rootDir(context)) != null;
     }
 
     public static boolean hasRootfs(Context context) {
@@ -142,42 +77,9 @@ public final class LinuxRuntime {
         return manifests.length > 0 ? manifests[0] : null;
     }
 
-    public static List<String> command(Context context, File sessionRoot, File runtimeDir,
-                                       File externalStorage, List<String> guestCommand) {
-        return command(context, sessionRoot, runtimeDir, externalStorage, null, guestCommand);
-    }
-
-    public static List<String> command(Context context, File sessionRoot, File runtimeDir,
-                                       File externalStorage, List<String> extraBinds,
-                                       List<String> guestCommand) {
-        return command(context, sessionRoot, runtimeDir, externalStorage, extraBinds, guestCommand, false);
-    }
-
-    public static List<String> command(Context context, File sessionRoot, File runtimeDir,
-                                       File externalStorage, List<String> extraBinds,
-                                       List<String> guestCommand, boolean fakeRoot) {
-        File root = rootDir(context);
-        List<String> binds = binds(context, sessionRoot, runtimeDir, externalStorage, extraBinds);
-        if (sessionRoot != null) lastBinds = binds;
-        return commandWithBinds(context, root, binds, guestCommand, fakeRoot);
-    }
-
-    public static List<String> commandWithBinds(Context context, File root, List<String> binds,
-                                                List<String> guestCommand) {
-        return commandWithBinds(context, root, binds, guestCommand, false);
-    }
-
-    public static List<String> commandWithBinds(Context context, File root, List<String> binds,
-                                                List<String> guestCommand, boolean fakeRoot) {
-        List<String> cmd = fakeRoot ? rootPrefix(context, root, "/root") : prootPrefix(context, root, "/root");
-        for (String spec : binds) bind(cmd, spec);
-        cmd.addAll(guestCommand);
-        return cmd;
-    }
-
     private static volatile List<String> lastBinds;
 
-    /** The mounts of a session started without proot, which sandboxes and root helpers see too. */
+    /** The mounts of the running session, which sandboxes and root helpers see too. */
     public static void rememberSessionBinds(List<String> binds) {
         lastBinds = binds;
     }
@@ -191,36 +93,6 @@ public final class LinuxRuntime {
     /** The phone's shared storage, or null when it should stay out of the container. */
     public static File sharedStorage(Context context) {
         return SessionPrefs.mountSharedStorage(context) ? android.os.Environment.getExternalStorageDirectory() : null;
-    }
-
-    public static List<String> prootPrefix(Context context, File root, String cwd) {
-        return prootPrefix(context, root, cwd, false);
-    }
-
-    public static List<String> rootPrefix(Context context, File root, String cwd) {
-        List<String> cmd = prootPrefix(context, root, cwd, true);
-        cmd.add("--link2symlink");
-        return cmd;
-    }
-
-    public static List<String> prootPrefix(Context context, File root, String cwd, boolean fakeRoot) {
-        NativeGuest.relinkAfterProot(root);
-        List<String> cmd = new ArrayList<>();
-        cmd.addAll(com.droiddeck.launcher.core.HostProcess.dataExecutable(prootBinary(context).getPath()));
-        cmd.add("--kill-on-exit");
-        cmd.add("--kernel-release=" + guestUtsname(SessionPrefs.guestHostname(context)));
-        int uid = Process.myUid();
-        if (fakeRoot) {
-            cmd.add("-0");
-        } else {
-            cmd.add("-i");
-            cmd.add(uid + ":" + uid);
-        }
-        cmd.add("-r");
-        cmd.add(root.getPath());
-        cmd.add("-w");
-        cmd.add(cwd);
-        return cmd;
     }
 
     public static List<String> binds(Context context, File sessionRoot, File runtimeDir,
@@ -320,9 +192,7 @@ public final class LinuxRuntime {
         if (extraBinds != null) {
             for (String spec : extraBinds) bind(cmd, spec);
         }
-        List<String> specs = new ArrayList<>();
-        for (int i = 0; i + 1 < cmd.size(); i += 2) specs.add(cmd.get(i + 1));
-        return specs;
+        return cmd;
     }
 
     private static void bindPowerVrGpuNode(Context context, List<String> cmd) {
@@ -597,14 +467,7 @@ public final class LinuxRuntime {
     }
 
     private static void bind(List<String> cmd, String spec) {
-        cmd.add("-b");
         cmd.add(spec);
-    }
-
-    static String guestUtsname(String hostname) {
-        StructUtsname host = Os.uname();
-        return "\\" + host.sysname + "\\" + hostname + "\\" + host.release
-                + "\\" + host.version + "\\" + host.machine + "\\localdomain\\-1\\";
     }
 
     public static synchronized void writeAccounts(Context context) throws IOException {

@@ -67,7 +67,6 @@ class LaunchSettingsComponentsTest {
                         onGameComponents = { openedGame = it }, onPerformance = {},
                         onRoms = {}, onFiles = {}, onLogs = {}, onOffline = {},
                         
-                        onSetPhantomProcessLimit = { _, _ -> },
                     ),
                     rememberMenuHost(),
                     game,

@@ -52,6 +52,27 @@
 #include <net/if.h>
 #include <sys/inotify.h>
 
+#ifdef __GLIBC__
+// Flatpak runtimes can predate the C23 conversion symbols exported by the build host's glibc.
+extern long ddnatv_strtol(const char *, char **, int) __asm__("strtol");
+extern unsigned long ddnatv_strtoul(const char *, char **, int) __asm__("strtoul");
+extern unsigned long long ddnatv_strtoull(const char *, char **, int) __asm__("strtoull");
+extern int ddnatv_sscanf(const char *, const char *, ...) __asm__("__isoc99_sscanf")
+    __attribute__((format(scanf, 2, 3)));
+#undef strtol
+#undef strtoul
+#undef strtoull
+#undef sscanf
+#undef atoi
+#undef atol
+#define strtol ddnatv_strtol
+#define strtoul ddnatv_strtoul
+#define strtoull ddnatv_strtoull
+#define sscanf ddnatv_sscanf
+#define atoi(value) ((int)ddnatv_strtol((value), NULL, 10))
+#define atol(value) ddnatv_strtol((value), NULL, 10)
+#endif
+
 #ifndef RENAME_EXCHANGE
 #define RENAME_EXCHANGE (1 << 1)
 #endif

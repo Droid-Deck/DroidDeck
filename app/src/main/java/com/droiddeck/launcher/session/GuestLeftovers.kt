@@ -2,7 +2,7 @@ package com.droiddeck.launcher.session
 
 import java.io.File
 
-/** Finds the processes a session left running, also once proot is gone and they belong to init. */
+/** Finds the processes a session left running, including processes reparented to init. */
 object GuestLeftovers {
     private const val MARKER = "DD_DEBUG_DIR="
 
@@ -15,7 +15,6 @@ object GuestLeftovers {
             parentOf(proc)?.let { parents[pid] = it }
             if (pid in skip) return@forEach
             val exe = runCatching { File(proc, "exe").canonicalPath }.getOrNull()
-            // proot runs a guest through its loader, which is then the process's executable
             if (exe?.startsWith(rootfs) == true ||
                 marker != null && carries(runCatching { File(proc, "environ").readBytes() }.getOrNull(), marker)) {
                 matched.add(pid)

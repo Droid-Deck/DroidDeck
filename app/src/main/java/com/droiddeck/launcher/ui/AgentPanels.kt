@@ -223,7 +223,7 @@ internal fun AgentProcessList(modifier: Modifier) {
     var procs by remember { mutableStateOf<List<AgentProcesses.Proc>?>(null) }
     LaunchedEffect(refresh) {
         while (true) {
-            procs = withContext(Dispatchers.IO) { AgentProcesses.snapshot(AgentHost.turnPid) }
+            procs = withContext(Dispatchers.IO) { AgentProcesses.snapshot(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context), AgentHost.turnPid) }
             delay(2_000)
         }
     }

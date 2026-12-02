@@ -95,14 +95,6 @@ class BwrapSpawnerTest {
         assertEquals(session, BwrapSpawner.withKernelPaths(session) { throw java.io.IOException(it) })
     }
 
-    @Test fun prootGetsNoGuestPreloadOfItsOwn() {
-        val plan = BwrapSpawner.Plan(File("/sandbox"), emptyList(), "/", listOf("/app/bin/apply_extra"),
-            mapOf("LD_PRELOAD" to "/run/droiddeck-preload/libddsession.so", "FLATPAK_ID" to "org.example.Ext"))
-        assertEquals(mapOf("FLATPAK_ID" to "org.example.Ext"), BwrapSpawner.prootEnvironment(plan, false))
-        assertTrue(BwrapSpawner.prootEnvironment(plan, true).isEmpty())
-        assertEquals("/run/droiddeck-preload/libddsession.so", plan.env["LD_PRELOAD"])
-    }
-
     @Test fun normalizeResolvesDotsLexically() {
         assertEquals("/usr/lib/x", BwrapSpawner.normalize("/usr/lib/GL/../x"))
         assertEquals("/", BwrapSpawner.normalize("/../.."))

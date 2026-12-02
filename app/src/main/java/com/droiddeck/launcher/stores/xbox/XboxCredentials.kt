@@ -61,18 +61,7 @@ internal class XboxCredentials(private val app: Context, expectedGeneration: Str
     }
 
     private fun identity(pid: Int, root: Int): String? {
-        if (root <= 0 || pid <= 0) return null
-        val status = java.io.File("/proc/$pid/status").readLines()
-        val tracer = status.first { it.startsWith("TracerPid:") }.substringAfter(':').trim().toInt()
-        if (tracer != 0) {
-            // under proot, every guest process is traced by the proot the app started
-            val tracerGroup = java.io.File("/proc/$tracer/status").readLines()
-                .first { it.startsWith("Tgid:") }.substringAfter(':').trim().toInt()
-            if (tracerGroup != root) return null
-        } else if (!descendsFrom(pid, root)) {
-            // without proot, the process the app started is the backend itself (or its parent)
-            return null
-        }
+        if (root <= 0 || pid <= 0 || !descendsFrom(pid, root)) return null
         val executable = android.system.Os.stat(binary.path)
         if (!mapsBackend(java.io.File("/proc/$pid/maps").readText(), binary.path, executable.st_ino))
             return null

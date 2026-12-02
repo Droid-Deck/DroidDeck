@@ -6,7 +6,7 @@ case ${1:-} in
   -h|--help) echo "usage: droiddeck-user [COMMAND [ARG...]]"; exit 0 ;;
 esac
 if [ -z "${DDNATV_ROOT:-}" ]; then
-  echo "droiddeck-user: needs the native userland (Settings > Performance > Run without proot)" >&2
+  echo "droiddeck-user: must run inside DroidDeck" >&2
   exit 1
 fi
 export DDNATV_BECOME=app USER=deck LOGNAME=deck

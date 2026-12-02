@@ -38,7 +38,6 @@ class WirelessAdbPairingService : Service() {
     private var pairingHost: String? = null
     private var pairingPort: Int? = null
     @Volatile private var working = false
-    @Volatile private var limitEnabled = false
     @Volatile private var session = 0
     private val timeout = Runnable { finish(Stage.Failed(getString(R.string.adbpair_timed_out))) }
 
@@ -52,15 +51,14 @@ class WirelessAdbPairingService : Service() {
                 onCode(code)
             }
             ACTION_CANCEL -> finish(Stage.Idle)
-            else -> begin(intent?.getBooleanExtra(EXTRA_ENABLE_LIMIT, false) == true)
+            else -> begin()
         }
         return START_NOT_STICKY
     }
 
-    private fun begin(enableLimit: Boolean) {
+    private fun begin() {
         if (working) return
         session++
-        limitEnabled = enableLimit
         pairingHost = null
         pairingPort = null
         working = false
@@ -123,7 +121,6 @@ class WirelessAdbPairingService : Service() {
         }
         working = true
         val owner = session
-        val enable = limitEnabled
         show(Stage.Working(getString(R.string.adbpair_pairing)))
         Thread({
             val paired = runCatching { kotlinx.coroutines.runBlocking { WirelessAdbFix.pair(this@WirelessAdbPairingService, WirelessAdbFix.LOOPBACK, port, code) } }
@@ -141,12 +138,7 @@ class WirelessAdbPairingService : Service() {
                 stopDiscovery()
                 show(Stage.Working(getString(R.string.adbpair_connecting)))
             }
-            val result = runCatching {
-                val connectPort = WirelessAdbFix.localConnectPort(this)
-                    ?: error(getString(R.string.adbpair_port_not_found))
-                main.post { if (owner == session) show(Stage.Working(getString(R.string.adbpair_applying))) }
-                WirelessAdbFix.setChildProcessLimit(this, WirelessAdbFix.LOOPBACK, connectPort, enable)
-            }
+            val result = runCatching { WirelessAdbFix.verifyLocalPairing(this) }
             main.post {
                 working = false
                 if (owner != session) return@post
@@ -235,15 +227,15 @@ class WirelessAdbPairingService : Service() {
                     .addAction(Notification.Action.Builder(null, getString(R.string.common_cancel), cancel).build())
             }
             is Stage.Working -> builder
-                .setContentTitle(getString(R.string.adbpair_title_working))
+                .setContentTitle(getString(R.string.adbpair_title_pair))
                 .setContentText(stage.step)
                 .setProgress(0, 0, true)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
             Stage.Done -> builder
-                .setContentTitle(getString(R.string.adbpair_title_done))
-                .setContentText(getString(R.string.adbpair_done_text))
-                .setStyle(Notification.BigTextStyle().bigText(getString(R.string.adbpair_done_text)))
+                .setContentTitle(getString(R.string.adbpair_paired))
+                .setContentText(getString(R.string.adbpair_return_to_app))
+                .setStyle(Notification.BigTextStyle().bigText(getString(R.string.adbpair_return_to_app)))
                 .setAutoCancel(true)
             is Stage.Failed -> builder
                 .setContentTitle(getString(R.string.adbpair_title_failed))
@@ -262,7 +254,6 @@ class WirelessAdbPairingService : Service() {
         private const val ACTION_CODE = "com.droiddeck.launcher.action.WIRELESS_ADB_CODE"
         private const val ACTION_CANCEL = "com.droiddeck.launcher.action.WIRELESS_ADB_CANCEL"
         private const val KEY_CODE = "code"
-        private const val EXTRA_ENABLE_LIMIT = "enable_limit"
         private const val TIMEOUT_MS = 5 * 60_000L
 
         private val current = MutableStateFlow<Stage>(Stage.Idle)
@@ -270,10 +261,10 @@ class WirelessAdbPairingService : Service() {
 
         private fun publish(stage: Stage) { current.value = stage }
 
-        fun start(context: Context, enableLimit: Boolean = false) {
+        fun start(context: Context) {
             context.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
             publish(Stage.Waiting)
-            val intent = Intent(context, WirelessAdbPairingService::class.java).putExtra(EXTRA_ENABLE_LIMIT, enableLimit)
+            val intent = Intent(context, WirelessAdbPairingService::class.java)
             if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
         }
 

@@ -5,10 +5,6 @@ import android.os.SystemClock
 import androidx.annotation.VisibleForTesting
 import java.io.File
 
-/**
- * Linux userland processes, read from /proc: proot runs them as real processes under the app's
- * own uid, so the app can list and end them without a shell.
- */
 object AgentProcesses {
     data class Proc(
         val pid: Int, val ppid: Int, val name: String, val args: String,
@@ -24,7 +20,7 @@ object AgentProcesses {
 
     /** Guest processes, those under [turnPid] (the agent's current turn) first. */
     @Synchronized
-    fun snapshot(turnPid: Int): List<Proc> {
+    fun snapshot(root: File, turnPid: Int): List<Proc> {
         val me = Process.myPid()
         val uid = Process.myUid()
         val stats = HashMap<Int, Stat>()
@@ -40,14 +36,15 @@ object AgentProcesses {
         val now = SystemClock.elapsedRealtime()
         val uptimeTicks = now * HZ / 1000
         val elapsed = (now - lastAt).coerceAtLeast(1)
-        fun isProot(pid: Int): Boolean {
-            val argv = args[pid].orEmpty().split(' ')
-            val program = if (argv.first().endsWith("/linker64")) argv.getOrElse(1) { "" } else argv.first()
-            return program.endsWith("proot.so") || program.endsWith("/proot")
-        }
+        val launchers = com.droiddeck.launcher.runtime.GuestWorkers.guestPids().toSet() + turnPid +
+            com.droiddeck.launcher.session.SessionState.guestPid
+        val rootPath = root.path.trimEnd('/') + "/"
         fun ancestors(pid: Int) = generateSequence(stats[pid]?.ppid) { stats[it]?.ppid }.takeWhile { it > 1 }.take(64)
+        fun nativeGuest(pid: Int): Boolean = pid in launchers || args[pid].orEmpty().split(' ').take(2).any {
+            it.startsWith(rootPath)
+        }
         val out = stats.values.filter { s ->
-            !isProot(s.pid) && args[s.pid].orEmpty().isNotEmpty() && ancestors(s.pid).any { isProot(it) }
+            args[s.pid].orEmpty().isNotEmpty() && (nativeGuest(s.pid) || ancestors(s.pid).any(::nativeGuest))
         }.map { s ->
             val full = args[s.pid].orEmpty()
             val cpu = lastTicks[s.pid]?.let { ((s.ticks - it) * 1000 * 100 / HZ / elapsed).toInt().coerceIn(0, 800) } ?: 0

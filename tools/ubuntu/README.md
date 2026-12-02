@@ -2,7 +2,7 @@
 
 DroidDeck's Linux runtime: Ubuntu 26.04 LTS for arm64, with Kubuntu's Plasma desktop as a separate download, set up as
 SteamOS's desktop mode (Valve's Vapor theme, the Steam Deck wallpaper, "Return to Gaming Mode" and
-Steam on the desktop). The app installs it into `files/linuxfs` and runs it under its patched proot.
+Steam on the desktop). The app installs it into `files/linuxfs` and runs it with the native guest loader.
 
 - `build-debs.sh` (run in an `ubuntu:26.04` container on an arm64 runner) rebuilds two Ubuntu source
   packages: Mesa with `-Dfreedreno-kmds=msm,kgsl`, so Turnip and freedreno reach Android's
@@ -38,14 +38,12 @@ Steam on the desktop). The app installs it into `files/linuxfs` and runs it unde
 At run time:
 
 - `sudo`, `su`, `pkexec` and apt/aptitude (for commands that change the system) go through
-  `droiddeck-root`: the app runs them in a separate proot with `-0 --link2symlink`, passing the
-  caller's terminal, so dpkg gets root ownership emulation and hard links while the desktop keeps
-  the fast path. PackageKit (Discover) and polkit are started the same way by the session's system
+  `droiddeck-root`: the app runs them in a native guest process with root identity emulation and the caller's terminal. PackageKit (Discover) and polkit are started the same way by the session's system
   bus (`/usr/share/droiddeck/system-services`).
 - `apt/remember` (a `DPkg::Post-Invoke` hook) keeps the packages, sources and keys the user added in
   `~/.local/share/droiddeck/apt`; `apt/restore` (autostarted) puts them back after a runtime update.
-- The installer turns the image's hard links into proot's link2symlink layout, and proot shows the
-  linked name as `/proc/self/exe` (patch 0020), so Ubuntu's multi-call coreutils work.
+- When Android denies a hard link, the installer keeps the data in the existing symlink layout. The
+  native hook preserves the linked program name so Ubuntu's multi-call coreutils work.
 
 `.github/workflows/build-ubuntu-runtime.yml` builds it and, run with a new tag (`ubuntu-rN`),
 publishes the runtime and its desktop pack in Droid-Deck/DroidDeck-Components; `linuxfs-ubuntu.json` there names the release the

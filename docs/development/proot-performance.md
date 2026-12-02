@@ -1,5 +1,7 @@
 # proot, glibc and where the time goes
 
+Historical notes for the retired PRoot backend. Current builds run the native userland.
+
 Research notes for `feat/performance-fixes-2` (2026-09-30). The question was whether Steam and the
 games should keep running under proot, run directly on glibc, or a mix of the two, and what the
 fastest correct setup is. Everything below was measured on a Snapdragon 8 Elite Gen 5 (SM8850, kernel

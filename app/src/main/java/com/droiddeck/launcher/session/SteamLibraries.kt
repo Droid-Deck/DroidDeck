@@ -12,8 +12,6 @@ import org.json.JSONObject
 /** Steam libraries the user added beside the internal one and the card library, each a folder of its own. */
 object SteamLibraries {
     const val GUEST_ROOT = "/mnt/droiddeck-lib"
-    // Each library costs a bind per redirected tool and prefix folder; the PRoot fast path holds 256 in all.
-    const val MAX = 4
     private val lock = Any()
 
     class Entry(val id: String, val path: String, val label: String) {
@@ -52,7 +50,6 @@ object SteamLibraries {
 
     fun add(context: Context, picked: String, label: String? = null): AddResult {
         val entries = list(context)
-        if (entries.size >= MAX) return AddResult.Refused(context.getString(R.string.libraries_full, MAX))
         val path = innerLibrary(File(picked))?.path ?: picked
         val host = canonical(File(path))
         if (taken(context, entries).any { overlaps(it, host) }) return AddResult.Refused(context.getString(R.string.libraries_overlap))
@@ -61,7 +58,6 @@ object SteamLibraries {
         GameStorage.prepare(context, path)?.let { return AddResult.Refused(it) }
         synchronized(lock) {
             val current = list(context)
-            if (current.size >= MAX) return AddResult.Refused(context.getString(R.string.libraries_full, MAX))
             if (current.any { overlaps(canonical(it.host), host) }) return AddResult.Refused(context.getString(R.string.libraries_overlap))
             // A removed library's mount stays registered with Steam until its next session, so ids are never reused.
             val next = maxOf(SessionPrefs.steamLibraryNextId(context), (current.maxOfOrNull { it.id.toInt() } ?: 0) + 1)

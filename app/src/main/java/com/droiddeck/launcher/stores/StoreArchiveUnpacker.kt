@@ -64,8 +64,8 @@ internal class StoreArchiveUnpacker(
         val binds = if (listOf(app.filesDir, app.cacheDir).any { work.absolutePath.startsWith(it.absolutePath + "/") }) null
             else listOf(work.absolutePath)
         fun bsdtar(args: List<String>, onLine: (String) -> Unit) =
-            GuestCommand.run(app, listOf("/usr/bin/bsdtar") + args, logName = logName, extraBinds = binds, fastPath = true, cancelled = cancelled) { line ->
-                if (!line.startsWith("proot ")) onLine(line)
+            GuestCommand.run(app, listOf("/usr/bin/bsdtar") + args, logName = logName, extraBinds = binds, cancelled = cancelled) { line ->
+                onLine(line)
             }
         var entries = 0L
         var size = 0L

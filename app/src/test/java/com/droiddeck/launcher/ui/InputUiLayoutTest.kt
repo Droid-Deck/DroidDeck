@@ -101,8 +101,8 @@ class InputUiLayoutTest {
                             onImportLossless = {}, onProtons = {}, onComponents = {}, onPerformance = {},
                             onRoms = {}, onFiles = {}, onLogs = {}, onOffline = {},
                             
-                            onSetPhantomProcessLimit = { _, _ -> }, controller = ControllerActions({}),
-                        ), onOpenDeveloperOptions = {}, onRequestWirelessAdb = {}, onPairWirelessDebugging = {})
+                            controller = ControllerActions({}),
+                        ), onPairWirelessDebugging = {})
                     }
                 }
             }

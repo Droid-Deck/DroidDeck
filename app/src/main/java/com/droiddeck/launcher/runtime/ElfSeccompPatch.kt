@@ -9,8 +9,7 @@ import java.nio.ByteOrder
  * dynamic linker makes the first two before any preloaded library (so before the hook's SIGSYS
  * handler) exists, so the call sites in the rootfs's ld.so and libc answer by themselves instead: the
  * `svc` after `mov x8, #nr` becomes a no-op for set_robust_list (glibc ignores the result) and
- * `mov x0, #-ENOSYS` for rseq and clone3 (glibc falls back from both). Under proot the same
- * answers are what proot gives.
+ * `mov x0, #-ENOSYS` for rseq and clone3 (glibc falls back from both).
  */
 object ElfSeccompPatch {
     private const val SVC = 0xd4000001.toInt()

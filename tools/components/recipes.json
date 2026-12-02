@@ -130,21 +130,6 @@
     ],
     "ndk": true
   },
-  "proot": {
-    "script": "tools/components/recipes/proot.sh",
-    "inputs": [
-      "tools/proot",
-      "tools/components/recipes/proot.sh"
-    ],
-    "outputs": [
-      "app/src/main/jniLibs/arm64-v8a/libproot.so",
-      "app/src/main/jniLibs/arm64-v8a/libproot-loader.so"
-    ],
-    "packages": [
-      "gawk"
-    ],
-    "ndk": true
-  },
   "comet": {
     "script": "tools/components/recipes/comet.sh",
     "inputs": [
@@ -172,8 +157,6 @@
     "outputs": [
       "app/src/main/assets/linuxfs/libfakeinput.so",
       "app/src/main/assets/linuxfs/libddsession.so",
-      "app/src/main/assets/linuxfs/libddfastpath.so",
-      "app/src/main/assets/linuxfs/libddaudit.so",
       "app/src/main/assets/linuxfs/libssbs.so",
       "app/src/main/assets/linuxfs/usr/local/bin/droiddeck-clipboard",
       "app/src/main/assets/linuxfs/libddnatv-hook.so"
@@ -190,7 +173,6 @@
       "tools/linuxfs/preload",
       "tools/quest/kgsl_compat.c",
       "tools/quest/kgsl_compat.h",
-      "tools/proot/fastpath",
       "tools/linuxfs/ssbs",
       "tools/linuxfs/clipboard",
       "tools/nativeguest"
@@ -198,8 +180,6 @@
     "snapshot_outputs": [
       "libfakeinput.so",
       "libddsession.so",
-      "libddfastpath.so",
-      "libddaudit.so",
       "libssbs.so",
       "usr/local/bin/droiddeck-clipboard",
       "libddnatv-hook.so"

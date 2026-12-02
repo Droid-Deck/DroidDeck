@@ -303,7 +303,6 @@ class CurseLinkTabTest {
         onImportLossless = {}, onProtons = {}, onComponents = {}, onPerformance = {},
         onRoms = {}, onFiles = {}, onLogs = {}, onOffline = {},
         
-        onSetPhantomProcessLimit = { _, _ -> },
     )
 
     private fun row(update: Boolean?, wowi: Boolean, progress: MutableMap<String, Int> = mutableMapOf()) {
