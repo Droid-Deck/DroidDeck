@@ -1329,6 +1329,11 @@
     <string name="agent_action_prepare">准备</string>
     <string name="agent_connection_off">无线调试无法连接；配对即可开启</string>
     <string name="agent_action_pair">配对</string>
+    <string name="agent_step_connection_quest_hint">Quest 没有配对界面。请在电脑上运行一次：adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS 和 adb tcpip 5555。然后点按“允许”，并在头显中接受提示</string>
+    <string name="agent_action_allow">允许</string>
+    <string name="agent_connection_quest_waiting">在头显中接受“允许调试吗？”，并勾选“始终允许”</string>
+    <string name="agent_connection_quest_failed">无法连接。请在头显中接受调试提示；如果没有出现提示，请在电脑上运行 adb tcpip 5555 后重试</string>
+    <string name="agent_connection_quest_off">无法连接无线调试。点按“允许”重新设置</string>
     <string name="agent_action_install">安装</string>
     <string name="agent_action_sign_in">登录</string>
     <string name="upd_pr">PR #%1$d</string>
@@ -2184,6 +2189,7 @@
     <string name="bottom_qam_layout_left">左侧</string>
     <string name="bottom_qam_layout_center">居中</string>
     <string name="bottom_qam_layout_right">右侧</string>
+    <string name="bottom_qam_layout_split">分屏</string>
     <string name="bottom_qam_unavailable">Steam 快速访问菜单暂不可用。</string>
     <string name="bottom_page_telemetry">游戏内数据</string>
     <string name="bottom_hud_group">下屏 HUD</string>

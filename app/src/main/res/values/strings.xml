@@ -707,7 +707,22 @@
     <string name="drawer_next_page">Next page</string>
     <string name="drawer_manage_pages">Arrange pages</string>
     <string name="drawer_page_more">More</string>
-    <string name="drawer_more_back">Back to %1$s</string>
+    <string name="drawer_page_performance">Performance</string>
+    <string name="drawer_page_game">Game</string>
+    <string name="drawer_page_vr">VR &amp; glasses</string>
+    <string name="drawer_section_pacing">Frame pacing</string>
+    <string name="drawer_section_mouse">Mouse</string>
+    <string name="drawer_section_keyboard_layout">Keyboard layout</string>
+    <string name="drawer_section_input">Input profile</string>
+    <string name="drawer_section_compat">Compatibility</string>
+    <string name="drawer_section_tuning">Fine tuning</string>
+    <string name="drawer_tag_controller">controller connected</string>
+    <string name="drawer_tag_no_controller">no controller</string>
+    <string name="drawer_tag_running">running</string>
+    <string name="drawer_tag_custom">custom look</string>
+    <string name="drawer_tag_attached">attached</string>
+    <string name="drawer_tag_downloading">downloading</string>
+    <string name="drawer_pause_game">Pause game</string>    <string name="drawer_more_back">Back to %1$s</string>
     <string name="drawer_more_empty">Nothing is kept here. Arrange pages and move one below the More row.</string>
     <string name="drawer_pages_reset">Reset</string>
     <string name="drawer_pages_done">Done</string>
@@ -1392,6 +1407,11 @@
     <string name="agent_action_prepare">Prepare</string>
     <string name="agent_connection_off">Wireless debugging isn\'t reachable; Pair turns it on</string>
     <string name="agent_action_pair">Pair</string>
+    <string name="agent_step_connection_quest_hint">Quest has no pairing screen. From a computer, run once: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS and adb tcpip 5555. Then tap Allow and accept the prompt in the headset</string>
+    <string name="agent_action_allow">Allow</string>
+    <string name="agent_connection_quest_waiting">Accept “Allow debugging?” in the headset, with Always allow ticked</string>
+    <string name="agent_connection_quest_failed">Couldn\'t connect. Accept the debugging prompt in the headset, or if none appeared, run adb tcpip 5555 from a computer and try again</string>
+    <string name="agent_connection_quest_off">Wireless debugging isn\'t reachable. Tap Allow to set it up again</string>
     <string name="agent_action_install">Install</string>
     <string name="agent_action_sign_in">Sign in</string>
     <string name="agent_action_free">Free models</string>
@@ -2414,6 +2434,7 @@
     <string name="bottom_qam_layout_left">Left</string>
     <string name="bottom_qam_layout_center">Center</string>
     <string name="bottom_qam_layout_right">Right</string>
+    <string name="bottom_qam_layout_split">Split</string>
     <string name="bottom_qam_unavailable">Steam\'s Quick Access menu is not available yet.</string>
     <string name="bottom_page_telemetry">In-game stats</string>
     <string name="bottom_hud_group">Bottom screen HUD</string>

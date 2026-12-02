@@ -234,6 +234,13 @@ static int is_mapped_guest_path(const char *path) {
     return 0;
 }
 
+static int is_identity_bound_path(const char *path) {
+    if (!path || path[0] != '/') return 0;
+    for (int i = 0; i < g_nbinds; i++)
+        if (g_binds[i].identity && is_path_prefix(path, g_binds[i].dst, g_binds[i].dst_len)) return 1;
+    return 0;
+}
+
 // Android's own mounts and files, which must never be redirected into the rootfs.
 // `path` starts with '/'; a prefix can only match when its second character does.
 static int is_android_host_path(const char *path) {
@@ -966,6 +973,20 @@ static size_t guest_path_of_mount_source(char *buf, size_t len, size_t cap, int 
     buf[best->dst_len + rest] = '\0';
     if (converted) *converted = 1;
     return best->dst_len + rest;
+}
+
+static char *guest_path_of_allocated_mount_source(char *res) {
+    size_t len = strlen(res);
+    char tmp[PATH_MAX];
+    if (len >= sizeof(tmp)) return res;
+    memcpy(tmp, res, len + 1);
+    int converted = 0;
+    size_t n = guest_path_of_mount_source(tmp, len, sizeof(tmp), &converted);
+    if (!converted) return res;
+    char *grown = realloc(res, n + 1);
+    if (!grown) return res;
+    memcpy(grown, tmp, n + 1);
+    return grown;
 }
 
 static ssize_t postprocess_readlink(const char *linkpath, char *buf, ssize_t ret, size_t bufsiz) {
