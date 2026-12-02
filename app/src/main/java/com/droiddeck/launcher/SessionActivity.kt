@@ -1787,7 +1787,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onBlackFrameInsertion = { on ->
                 SessionPrefs.setBlackFrameInsertion(this@SessionActivity, on)
                 blackFrameInsertion = on
-                CompositorHost.setBlackFrameInsertion(on, refreshHz(), outputFpsLimit())
+                CompositorHost.setBlackFrameInsertion(on, refreshHz(), compositorFpsLimit())
             },
             hdr = hdrWanted,
             hdrAvailable = hdrAvailable,
@@ -2990,7 +2990,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         CompositorHost.startOrAttach(
             this, holder.surface, runtimeDir.path,
             driverId?.let { turnip.driverPath(it) }, driverId?.let { turnip.libraryName(it) },
-            applicationInfo.nativeLibraryDir, size.first, size.second, refreshHz(holder), outputFpsLimit(),
+            applicationInfo.nativeLibraryDir, size.first, size.second, refreshHz(holder), compositorFpsLimit(),
         )
         onOutputAttached(holder)
         if (SessionState.running && size != previous) {
@@ -3181,6 +3181,18 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun outputFpsLimit(): Int = outputFpsLimit(pipUi)
 
+    // Android holds the window to the Game Mode override while the panel runs faster; the guest paces to the panel,
+    // so without this cap every frame past the override is drawn and dropped.
+    private fun hostFrameCap(): Int {
+        if (glassesScreen != null || bottomOutputActive) return 0
+        val display = (if (Build.VERSION.SDK_INT >= 30) display else @Suppress("DEPRECATION") windowManager.defaultDisplay) ?: return 0
+        return SessionPrefs.hostFrameCap(display.refreshRate, display.mode.refreshRate)
+    }
+
+    private fun compositorFpsLimit(): Int = SessionPrefs.compositorFpsLimit(
+        mirrorRefreshLimit(), if (noSteamSession()) SessionState.fpsLimit else 0, pipUi, hostFrameCap(),
+    )
+
     private fun outputFpsLimit(pip: Boolean): Int =
         SessionPrefs.compositorFpsLimit(mirrorRefreshLimit(), if (noSteamSession()) SessionState.fpsLimit else 0, pip)
 
@@ -3218,7 +3230,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             )
             val hz = refreshHz()
             val changed = kotlin.math.abs(SessionState.refreshHz - hz) > 0.1f
-            CompositorHost.updatePacing(hz, outputFpsLimit())
+            CompositorHost.updatePacing(hz, compositorFpsLimit())
             pushCardboard(activeCardboard)
             if (changed && ::surfaceView.isInitialized) applyFrameGen()
         }
