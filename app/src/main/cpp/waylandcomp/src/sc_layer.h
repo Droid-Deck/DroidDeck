@@ -22,7 +22,7 @@ void sc_layer_hdr_symbols(char *out, size_t size);
 
 
 int sc_layer_present(struct vkp_image *src, int scene_w, int scene_h, const struct vkp_draw *draw,
-                     const struct droiddeck_color *color);
+                     const struct droiddeck_color *color, const struct vkp_draw *over, int *over_shown);
 
 int sc_layer_present_pass(const struct vkp_draw *draws, int n, int scene_w, int scene_h);
 int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const struct vkp_hdr_frame *hf,

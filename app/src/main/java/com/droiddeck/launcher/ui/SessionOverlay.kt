@@ -96,6 +96,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.Dp
 import androidx.compose.runtime.rememberUpdatedState
@@ -153,6 +154,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.platform.LocalContext
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.core.FexPreset
@@ -178,6 +180,7 @@ internal val SessionDrawerPage.title: Int get() = when (this) {
     SessionDrawerPage.CONTROLLER -> R.string.drawer_page_controller
     SessionDrawerPage.DISPLAY -> R.string.drawer_page_display
     SessionDrawerPage.HUD -> R.string.drawer_page_performance
+    SessionDrawerPage.FRAMEGEN -> R.string.frame_gen_title
     SessionDrawerPage.VR -> R.string.drawer_page_vr
     SessionDrawerPage.EFFECTS -> R.string.drawer_page_effects
     SessionDrawerPage.GAMES -> R.string.drawer_page_game
@@ -191,6 +194,7 @@ internal val SessionDrawerPage.icon get() = when (this) {
     SessionDrawerPage.CONTROLLER -> Icons.Outlined.SportsEsports
     SessionDrawerPage.DISPLAY -> Icons.Outlined.DesktopWindows
     SessionDrawerPage.HUD -> Icons.Outlined.Speed
+    SessionDrawerPage.FRAMEGEN -> Icons.Outlined.Layers
     SessionDrawerPage.VR -> VrHeadsetIcon
     SessionDrawerPage.EFFECTS -> Icons.Outlined.AutoFixHigh
     SessionDrawerPage.GAMES -> Icons.Outlined.Layers
@@ -649,6 +653,7 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                     when (page) {
                         SessionDrawerPage.CONTROLLER -> DrawerControllerPage(host, a, a.controllerConnected || controllerActive, track)
                         SessionDrawerPage.HUD -> DrawerPerformancePage(host, a, track)
+                        SessionDrawerPage.FRAMEGEN -> DrawerFrameGenPage(host, a, track)
                         SessionDrawerPage.DISPLAY -> DrawerDisplayPage(host, a, track)
                         SessionDrawerPage.EFFECTS -> ScreenEffectsGroup(host, a, track)
                         SessionDrawerPage.GAMES -> DrawerGamePage(host, a, track)
@@ -862,27 +867,8 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
 @Composable
 private fun DrawerPerformancePage(host: MenuHost, a: DrawerActions, track: (String) -> Modifier) {
     val offLabel = stringResource(R.string.frame_gen_off)
-    val fgLabel = FrameGen.label(LocalContext.current, a.frameGen)
     val limit = if (a.direct && a.fpsLimit > 0) "${stringResource(R.string.drawer_frame_limit)} ${a.fpsLimit}" else null
-    SettingsGroup(stringResource(R.string.drawer_section_pacing), key = "performance-pacing", detail = summary(fgLabel, limit)) {
-        val fgOpen = host.open == "fg"
-        SettingsRow(
-            stringResource(R.string.frame_gen_title),
-            if (a.frameGenTargetGameId != null)
-                "${stringResource(R.string.frame_gen_scope_game)} · ${a.frameGenTargetGameName ?: "ID ${a.frameGenTargetGameId}"}"
-            else stringResource(R.string.frame_gen_scope_global),
-            highlighted = fgOpen,
-        ) {
-            Box {
-                ValueChip(fgLabel, fgOpen, modifier = track("fg")) { host.open = if (fgOpen) null else "fg" }
-                FrameGenMenu(
-                    host, a.frameGen, a.lossless, a.onFrameGenPick, a.onImportLossless,
-                    gameProfileId = a.frameGenTargetGameId,
-                    hasGameOverride = a.hasGameOverride,
-                    onResetGame = a.onFrameGenReset,
-                )
-            }
-        }
+    SettingsGroup(stringResource(R.string.drawer_section_pacing), key = "performance-pacing", detail = summary(limit)) {
         if (a.direct) SliderRow(
             stringResource(R.string.drawer_frame_limit), stringResource(R.string.drawer_frame_limit_note),
             a.fpsLimit.takeIf { it > 0 } ?: SessionPrefs.FPS_LIMIT_OFF,
@@ -907,6 +893,28 @@ private fun DrawerPerformancePage(host: MenuHost, a: DrawerActions, track: (Stri
     }
     DroidDeckHudSettings(host, a, track)
 }
+
+
+
+@Composable
+private fun DrawerFrameGenPage(host: MenuHost, a: DrawerActions, track: (String) -> Modifier) {
+    val fgLabel = FrameGen.label(LocalContext.current, a.frameGen)
+    val scope = if (a.frameGenTargetGameId != null)
+        "${stringResource(R.string.frame_gen_scope_game)} · ${a.frameGenTargetGameName ?: "ID ${a.frameGenTargetGameId}"}"
+    else stringResource(R.string.frame_gen_scope_global)
+
+    SettingsGroup(stringResource(R.string.frame_gen_title), compact = true, key = "frame-generation", detail = summary(fgLabel, scope)) {
+        SettingsRow(stringResource(R.string.frame_gen_title), scope, stacked = true, tightControlSpacing = true) {
+            FrameGenMenu(
+                a.frameGen, a.lossless, a.onFrameGenPick, a.onImportLossless,
+                gameProfileId = a.frameGenTargetGameId,
+                hasGameOverride = a.hasGameOverride,
+                onResetGame = a.onFrameGenReset,
+            )
+        }
+    }
+}
+
 
 @Composable
 private fun DrawerDisplayPage(host: MenuHost, a: DrawerActions, track: (String) -> Modifier) {
@@ -1216,7 +1224,16 @@ private fun DrawerPageTabs(page: SessionDrawerPage, pages: List<SessionDrawerPag
                         .selectable(selected = selected, role = androidx.compose.ui.semantics.Role.Tab, interactionSource = source, indication = LocalIndication.current, onClick = select)
                         .controllerConfirm(onClick = select),
                 ) {
-                    Icon(item.icon, contentDescription = null, tint = tint, modifier = Modifier.size(if (compact) 22.dp else 30.dp))
+                    if (item == SessionDrawerPage.FRAMEGEN) {
+                        Icon(
+                            imageVector = ImageVector.vectorResource(R.drawable.ic_frame_generation),
+                            contentDescription = null,
+                            tint = tint,
+                            modifier = Modifier.size(if (compact) 22.dp else 30.dp),
+                        )
+                    } else {
+                        Icon(item.icon, contentDescription = null, tint = tint, modifier = Modifier.size(if (compact) 22.dp else 30.dp))
+                    }
                 }
             }
         }

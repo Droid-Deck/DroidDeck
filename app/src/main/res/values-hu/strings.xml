@@ -647,6 +647,9 @@
     <string name="perf_hostname">Hosztnév</string>
     <string name="perf_hostname_hint">A név, amelyet a Steam ehhez az eszközhöz lát. Üresen hagyva visszaállítja: %1$s.</string>
     <string name="perf_hostname_invalid">Csak betűk, számok és belső kötőjelek, legfeljebb 63 karakter.</string>
+    <string name="perf_desktop_as_user">Az asztal felhasználóként fut</string>
+    <string name="perf_desktop_as_user_hint">Az asztal, az alkalmazásai és a termináljai root helyett a deck nevű átlagos felhasználóként futnak, a root-ot elutasító alkalmazások miatt. A sudo továbbra is működik. A következő asztaltól érvényes.</string>
+    <string name="perf_desktop_as_user_needs_native">A Futtatás proot nélkül szükséges hozzá.</string>
     <string name="perf_phantom_warning">Az Android be van állítva, hogy kilője ezt a munkamenetet</string>
     <string name="driver_installed">Telepítve</string>
     <string name="driver_available">Letölthető</string>
@@ -2448,6 +2451,8 @@
     <string name="phantom_instructions_fix">%1$s Ha ez nem lehetséges, csatlakoztassa ezt az eszközt egy ADB-vel rendelkező számítógéphez, és futtassa az alábbi parancsot. Térjen vissza ide, és ellenőrizze újra.</string>
     <string name="phantom_instructions_off">A Steam-munkamenetek elindulhatnak.</string>
     <string name="phantom_instructions_not_applicable">Ez az Android-verzió nem használja ezt a korlátot.</string>
+    <string name="phantom_title_uncounted">A gyermekfolyamat-korlátot a DroidDeck kezeli</string>
+    <string name="phantom_instructions_uncounted">A DroidDeck a munkamenet legtöbb programját olyan folyamatokban futtatja, amelyeket az Android nem számol bele, így a munkamenet jóval a korlát alatt marad, és a fejlesztői beállítások kikapcsolva maradhatnak. A Steam és néhány segédfolyamata továbbra is beleszámít.</string>
     <string name="phantom_fix_toggle">Kapcsolja be az „Alárendelt folyamatok korlátozásának kikapcsolása” lehetőséget a Fejlesztői beállításokban, és utána hagyja bekapcsolva a Fejlesztői beállításokat.</string>
     <string name="phantom_fix_no_toggle">Ehhez az Android-verzióhoz nincs kapcsoló. Használja a vezeték nélküli hibakeresést a módosításához erről az eszközről.</string>
     <string name="upd_block_no_apk">Ehhez a buildhez nincs letöltés a DroidDeck ezen másolatához.</string>
@@ -4157,4 +4162,7 @@
     <string name="steam_store_linux_build">Ez a játék a Linux-verzióját telepíti. Telepítsd a Steamből.</string>
     <string name="game_zoom_title">Játék nagyítása</string>
     <string name="game_zoom_hint">A játék nagyításának beállítása 100% és 300% között</string>
+    <string name="glasses_shortcut_group">Játékon belüli parancsikon</string>
+    <string name="glasses_show_shortcut">Smart Glasses parancsikon megjelenítése</string>
+    <string name="glasses_show_shortcut_hint">A játék fölött lebegő Smart Glasses gomb megjelenítése.</string>
 </resources>

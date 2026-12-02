@@ -152,10 +152,11 @@ class VkLinearDmabufTest(unittest.TestCase):
 
     def test_layer_import_failure_requests_compositor_fallback(self):
         source = (SRC / "sc_layer.c").read_text()
-        for name in ("sc_layer_present", "sc_layer_present_overlay"):
-            with self.subTest(layer=name):
-                body = function(source, name)
-                self.assertRegex(body, r"if \(idx < 0\) \{ log_drop\(l\); return g_alloc_failed \? -1 : 0; \}")
+        game = function(source, "sc_layer_present")
+        self.assertRegex(game, r"if \(idx < 0\) \{\s*log_drop\(l\);\s*if \(g_alloc_failed\) return -1;")
+        self.assertRegex(function(source, "overlay_slot"),
+                         r"if \(\*idx < 0\) \{ log_drop\(l\); return g_alloc_failed \? -1 : 0; \}")
+        self.assertIn("overlay_slot(", function(source, "sc_layer_present_overlay"))
 
     def test_layer_blits_use_the_imported_output_row_pitch(self):
         source = (SRC / "vk_present.c").read_text()
@@ -164,7 +165,7 @@ class VkLinearDmabufTest(unittest.TestCase):
         self.assertLess(blit.index("VkBufferImageCopy copy = dst->linear_copy"), copy)
         self.assertLess(blit.index("VK_ACCESS_TRANSFER_WRITE_BIT, 1"), copy)
         self.assertGreater(blit.index("VK_ACCESS_TRANSFER_WRITE_BIT, 0"), copy)
-        for name in ("vkp_blit_image", "pass_finish"):
+        for name in ("vkp_blit_images", "pass_finish"):
             self.assertIn("blit_to_layer(", function(source, name))
 
 

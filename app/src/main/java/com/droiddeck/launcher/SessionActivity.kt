@@ -1263,7 +1263,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                         glasses.usesSpatialControllers(glassesSettings) && glassesSettings.joyConTracking)
                         joyConVr?.let { { it.recenter() } } else null,
                 ) { headTracker?.recenter() }
-                if (!phonePanel && glasses.present && !drawerOpen && !pcKeyboardOpen && !loading.visible) com.droiddeck.launcher.ui.GlassesCornerButton(glassesSlot,
+                val showGlassesShortcut = com.droiddeck.launcher.ui.rememberShowGlassesShortcut()
+                if (!phonePanel && glasses.present && showGlassesShortcut && !drawerOpen && !pcKeyboardOpen && !loading.visible) com.droiddeck.launcher.ui.GlassesCornerButton(glassesSlot,
                     controllerSettings?.tint ?: android.graphics.Color.rgb(90, 160, 255), controllerSettings?.opacity ?: 100) {
                     drawerPage = com.droiddeck.launcher.ui.SessionDrawerPage.VR
                     drawerOpen = true
@@ -1951,7 +1952,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onResume = { SessionService.resume(this@SessionActivity) },
             orientation = sessionOrientation,
             onOrientation = { value ->
-                SessionPrefs.setOrientation(this@SessionActivity, value)
+                when (SessionState.mode) {
+                    SessionService.MODE_STEAM, SessionService.MODE_RUN ->
+                        SessionPrefs.setOrientation(this@SessionActivity, "steam", value)
+                    SessionService.MODE_DESKTOP ->
+                        SessionPrefs.setOrientation(this@SessionActivity, "desktop", value)
+                    else -> SessionPrefs.setOrientation(this@SessionActivity, value)
+                }
                 sessionOrientation = value
                 applyFollowOrientation(resources.configuration)
             },
@@ -2730,7 +2737,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         oscTrackpads = SessionPrefs.oscTrackpads(this)
         backHold = SessionPrefs.backHold(this)
         dockedMenuController = SessionPrefs.dockedMenuController(this)
-        sessionOrientation = SessionPrefs.orientation(this)
+        sessionOrientation = SessionPrefs.orientation(this, SessionState.mode)
         dualScreenSessionMode = SessionPrefs.dualScreenSessionMode(this)
         backActionsInverted = SessionPrefs.backActionsInverted(this)
         physicalShortcuts.bindings = PhysicalShortcuts.read(this)
@@ -3062,7 +3069,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         WaylandCompositor.nativeResizeOutput(size.first, size.second)
     }
 
-    private fun followPortrait(): Boolean = glassesScreen == null && SessionPrefs.portrait(this)
+    private fun followPortrait(): Boolean = glassesScreen == null && SessionPrefs.portrait(this, SessionState.mode)
 
     private fun applyFollowChoice() {
         val scale = SessionState.followScales.let { if (followPortrait()) it.second else it.first }
@@ -3071,7 +3078,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun applyFollowOrientation(config: android.content.res.Configuration) {
-        val wanted = SessionPrefs.windowOrientation(this, SessionState.followScreen, config.smallestScreenWidthDp)
+        val wanted = SessionPrefs.windowOrientation(this, SessionState.followScreen, config.smallestScreenWidthDp, SessionState.mode)
         if (requestedOrientation != wanted) requestedOrientation = wanted
     }
 
@@ -3134,13 +3141,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun displayMode(): String = SessionPrefs.displayMode(this,
         intent.getStringExtra(SessionService.EXTRA_MODE) ?: SessionService.MODE_STEAM, intent.getStringExtra(SessionService.EXTRA_PROGRAM))
 
-    private fun portraitOutput(): Boolean = SessionPrefs.portrait(this) && !controlsBelowWanted()
+    private fun portraitOutput(): Boolean = SessionPrefs.portrait(this, SessionState.mode) && !controlsBelowWanted()
 
     private fun outputSize(): Pair<Int, Int> =
         com.droiddeck.launcher.session.SessionDisplay.resolveChoice(com.droiddeck.launcher.session.SessionDisplay.panelSize(this),
             resolutionChoice(), portraitOutput())
 
-    private fun resolutionChoice(portrait: Boolean = SessionPrefs.portrait(this)): String {
+    private fun resolutionChoice(portrait: Boolean = SessionPrefs.portrait(this, SessionState.mode)): String {
         val mode = displayMode()
         val program = intent.getStringExtra(SessionService.EXTRA_PROGRAM)
         return if (intent.getStringExtra(SessionService.EXTRA_MODE) == SessionService.MODE_RUN &&

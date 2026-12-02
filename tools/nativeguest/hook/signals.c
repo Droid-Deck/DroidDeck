@@ -33,6 +33,27 @@ static void remember_app_sigsys(const struct sigaction *act, struct sigaction *o
     }
 }
 
+#if defined(__aarch64__)
+// An id change the filter refused: root's succeed, an ordinary user's only to the ids it has (as in
+// identity.c). setfsuid() and setfsgid() return the id they had.
+static long sigsys_id_change(int nr, const unsigned long long *regs, long ret_val) {
+    if (!app_user_mode()) return ret_val;
+    uint32_t a = (uint32_t)regs[0], b = (uint32_t)regs[1], c = (uint32_t)regs[2];
+    switch (nr) {
+    case 146: return may_set_ids(0, a, UINT32_MAX, UINT32_MAX) ? 0 : -EPERM; // setuid
+    case 144: return may_set_ids(1, a, UINT32_MAX, UINT32_MAX) ? 0 : -EPERM; // setgid
+    case 145: return may_set_ids(0, a, b, UINT32_MAX) ? 0 : -EPERM;          // setreuid
+    case 143: return may_set_ids(1, a, b, UINT32_MAX) ? 0 : -EPERM;          // setregid
+    case 147: return may_set_ids(0, a, b, c) ? 0 : -EPERM;                   // setresuid
+    case 149: return may_set_ids(1, a, b, c) ? 0 : -EPERM;                   // setresgid
+    case 151: return (long)app_uid_now();                                    // setfsuid
+    case 152: return (long)app_gid_now();                                    // setfsgid
+    case 159: return -EPERM;                                                 // setgroups
+    default: return ret_val;
+    }
+}
+#endif
+
 // Intercept SECCOMP blocked syscalls (SIGSYS), resolve sandbox/landlock gracefully, and advance PC
 static void ddnatv_sigsys_handler(int sig, siginfo_t *info, void *ctx) {
     if (!ctx || !info) return;
@@ -57,6 +78,9 @@ static void ddnatv_sigsys_handler(int sig, siginfo_t *info, void *ctx) {
 
     int sys_nr = info->si_syscall;
     long ret_val = is_sigsys_synthetic_success_syscall(sys_nr) ? 0 : -ENOSYS;
+#if defined(__aarch64__)
+    ret_val = sigsys_id_change(sys_nr, uctx->uc_mcontext.regs, ret_val);
+#endif
 
 #if defined(__aarch64__)
     uctx->uc_mcontext.regs[0] = (uint64_t)ret_val;

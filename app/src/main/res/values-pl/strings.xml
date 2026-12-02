@@ -651,6 +651,9 @@
     <string name="perf_hostname">Nazwa hosta</string>
     <string name="perf_hostname_hint">Nazwa tego urządzenia widoczna dla Steam. Puste pole przywraca %1$s.</string>
     <string name="perf_hostname_invalid">Tylko litery, cyfry i łączniki w środku, do 63 znaków.</string>
+    <string name="perf_desktop_as_user">Pulpit działa jako użytkownik</string>
+    <string name="perf_desktop_as_user_hint">Pulpit, jego aplikacje i terminale działają jako zwykły użytkownik deck zamiast root, dla aplikacji, które odrzucają root. sudo nadal działa. Obowiązuje od następnego pulpitu.</string>
+    <string name="perf_desktop_as_user_needs_native">Wymaga Uruchamiaj bez proot.</string>
     <string name="perf_phantom_warning">Android jest ustawiony tak, że zamknie tę sesję</string>
     <string name="driver_installed">Zainstalowane</string>
     <string name="driver_available">Do pobrania</string>
@@ -2500,6 +2503,8 @@
     <string name="phantom_instructions_fix">%1$s Jeśli to niemożliwe, podłącz to urządzenie do komputera z ADB i uruchom poniższe polecenie. Wróć tutaj i sprawdź ponownie.</string>
     <string name="phantom_instructions_off">Sesje Steam mogą się uruchamiać.</string>
     <string name="phantom_instructions_not_applicable">Ta wersja systemu Android nie używa tego limitu.</string>
+    <string name="phantom_title_uncounted">Limitem procesów podrzędnych zajmuje się DroidDeck</string>
+    <string name="phantom_instructions_uncounted">DroidDeck uruchamia większość programów sesji w procesach, których Android nie liczy, dzięki czemu sesja pozostaje znacznie poniżej limitu, a Opcje programisty mogą pozostać wyłączone. Steam i niektóre jego procesy pomocnicze nadal są liczone.</string>
     <string name="phantom_fix_toggle">Włącz „Wyłącz ograniczenia procesów podrzędnych aplikacji” w Opcjach programisty i nie wyłączaj potem Opcji programisty.</string>
     <string name="phantom_fix_no_toggle">Ta wersja systemu Android nie ma dla niego przełącznika. Użyj debugowania bezprzewodowego, aby zmienić go z tego urządzenia.</string>
     <string name="upd_block_no_apk">Ta wersja nie ma pliku do pobrania dla tej kopii DroidDeck.</string>
@@ -4237,4 +4242,7 @@
     <string name="steam_store_linux_build">Ta gra instaluje swoją wersję dla Linuksa. Zainstaluj ją ze Steama.</string>
     <string name="game_zoom_title">Powiększenie gry</string>
     <string name="game_zoom_hint">Dostosuj powiększenie gry w zakresie od 100% do 300%</string>
+    <string name="glasses_shortcut_group">Skrót w grze</string>
+    <string name="glasses_show_shortcut">Pokaż skrót Smart Glasses</string>
+    <string name="glasses_show_shortcut_hint">Pokaż pływający przycisk Smart Glasses nad grą.</string>
 </resources>
