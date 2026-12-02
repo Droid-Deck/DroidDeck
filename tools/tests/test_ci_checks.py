@@ -81,6 +81,8 @@ class CiChecksTest(unittest.TestCase):
         authorship = yaml.safe_load((ROOT / '.github/workflows/authorship.yml').read_text())
         self.assertEqual(set(authorship[True]['workflow_run']['workflows']), {build['name'], tests['name']})
         self.assertIn('unit-tests.yml', (ROOT / '.github/workflows/release.yml').read_text())
+        run = next(step['run'] for step in tests['jobs']['unit-tests']['steps'] if step.get('id') == 'unit-tests')
+        self.assertIn('-PunitTestsOnly=true', run)
 
     def test_independent_jobs_wait_only_for_the_pinned_source(self):
         jobs = yaml.safe_load((ROOT / '.github/workflows/build.yml').read_text())['jobs']
