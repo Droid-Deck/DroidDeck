@@ -93,11 +93,19 @@ object SessionPrefs {
         prefs(context).edit().putInt("orientation", orientation).apply()
     }
 
-    fun windowOrientation(context: Context, followScreen: Boolean, smallestWidthDp: Int): Int =
-        if (followScreen && smallestWidthDp >= SessionDisplay.UNFOLDED_MIN_DP && !prefs(context).contains("orientation"))
+    fun windowOrientation(context: Context, followScreen: Boolean, smallestWidthDp: Int, mode: String? = null): Int {
+        val modeKey = when (mode) {
+            "steam", SessionService.MODE_STEAM, SessionService.MODE_RUN -> "orientation.steam"
+            "desktop", SessionService.MODE_DESKTOP -> "orientation.desktop"
+            else -> null
+        }
+        val preferences = prefs(context)
+        if (modeKey != null && preferences.contains(modeKey)) return orientation(context, mode)
+        return if (followScreen && smallestWidthDp >= SessionDisplay.UNFOLDED_MIN_DP && !preferences.contains("orientation"))
             ActivityInfo.SCREEN_ORIENTATION_USER else orientation(context)
+    }
 
-    fun portrait(context: Context): Boolean = when (orientation(context)) {
+    fun portrait(context: Context, mode: String? = null): Boolean = when (orientation(context, mode)) {
         ActivityInfo.SCREEN_ORIENTATION_PORTRAIT -> true
         ActivityInfo.SCREEN_ORIENTATION_USER ->
             context.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
