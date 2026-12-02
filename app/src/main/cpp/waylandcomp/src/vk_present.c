@@ -3335,6 +3335,7 @@ static struct {
     VkImage result;
     int rw, rh;
     int ngen;
+    int post_upscale, out_w, out_h;
     VkImage gens[VKP_FG_MAX_GENERATIONS];
 } g_pass;
 
@@ -3361,6 +3362,9 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
                            const struct vkp_hdr_frame *hf, int generate, int *rw, int *rh) {
     if (g_pass.active) vkp_pass_abort();
     g_pass.ngen = 0;
+    g_pass.post_upscale = 0;
+    g_pass.out_w = scene_w;
+    g_pass.out_h = scene_h;
     if (vkp_update_map(scene_w, scene_h) != 0) return -1;
     int input_w = scene_w, input_h = scene_h;
     int pass_n = n, overlay_start = n;
@@ -3472,11 +3476,23 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
         if (vkp_effects_active()) vkp_effects_set_formats(VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM, 0);
     }
 
+    const int fx = vkp_effects_active();
+    const int upscale_w = (int)(scene_w * g_map.kx + 0.5f);
+    const int upscale_h = (int)(scene_h * g_map.ky + 0.5f);
+    const int post_upscale = generate && fx && !hf && vkp_effects_upscaling() &&
+                             vkp_effects_prepare_generated() &&
+                             (upscale_w > input_w || upscale_h > input_h);
     int mapped_w = (int)(scene_w * g_map.kx + 0.5f), mapped_h = (int)(scene_h * g_map.ky + 0.5f);
     if (generate && !vkp_effects_sharpening()) { mapped_w = scene_w; mapped_h = scene_h; }
+    if (post_upscale) { mapped_w = input_w; mapped_h = input_h; }
     g_pass.rw = input_w; g_pass.rh = input_h;
-    g_pass.result = vkp_effects_run(cmd, scene_img, input_w, input_h, mapped_w, mapped_h,
-                                    &g_pass.rw, &g_pass.rh);
+    g_pass.post_upscale = post_upscale;
+    g_pass.out_w = upscale_w; g_pass.out_h = upscale_h;
+    g_pass.result = post_upscale
+                        ? vkp_effects_run_before_generated(cmd, scene_img, input_w, input_h,
+                                                          &g_pass.rw, &g_pass.rh)
+                        : vkp_effects_run(cmd, scene_img, input_w, input_h, mapped_w, mapped_h,
+                                          &g_pass.rw, &g_pass.rh);
     effects_overlay_draws(cmd, g_pass.result, g_pass.rw, g_pass.rh, scene_w, scene_h,
                           draws ? draws + overlay_start : NULL, n - overlay_start);
     release_external_client_draws(cmd, draws, n);
@@ -3517,12 +3533,23 @@ static int pass_finish(const VkImage *srcs, VkImageLayout src_layout, struct vkp
     if (gpu_wait < 0) { g_vk.EndCommandBuffer(cmd); return -1; }
     for (int i = 0; i < n; i++) {
         struct vkp_image *dst = dsts[i];
+        VkImage src = srcs[i];
+        int src_w = g_pass.rw, src_h = g_pass.rh;
+        VkImageLayout layout = src_layout;
+        if (g_pass.post_upscale) {
+            int out_w = src_w, out_h = src_h;
+            const int slot = i < g_pass.ngen ? i : i - g_pass.ngen;
+            src = vkp_effects_run_generated(cmd, src, src_w, src_h, g_pass.out_w, g_pass.out_h,
+                                            slot, &out_w, &out_h);
+            src_w = out_w; src_h = out_h;
+            layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        }
         VkImageBlit blit = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
-                            .srcOffsets = {{0, 0, 0}, {g_pass.rw, g_pass.rh, 1}},
+                            .srcOffsets = {{0, 0, 0}, {src_w, src_h, 1}},
                             .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
                             .dstOffsets = {{0, 0, 0}, {dst->w, dst->h, 1}}};
-        blit_to_layer(cmd, srcs[i], src_layout, dst, &blit,
-                      (g_pass.rw == dst->w && g_pass.rh == dst->h) ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
+        blit_to_layer(cmd, src, layout, dst, &blit,
+                      (src_w == dst->w && src_h == dst->h) ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
     }
     g_vk.EndCommandBuffer(cmd);
 
