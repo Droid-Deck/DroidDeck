@@ -648,6 +648,9 @@
     <string name="perf_hostname">Nombre del host</string>
     <string name="perf_hostname_hint">El nombre que Steam ve para este dispositivo. En blanco restaura %1$s.</string>
     <string name="perf_hostname_invalid">Solo letras, dígitos y guiones internos, hasta 63 caracteres.</string>
+    <string name="perf_desktop_as_user">El escritorio se ejecuta como usuario</string>
+    <string name="perf_desktop_as_user_hint">El escritorio, sus apps y sus terminales se ejecutan como el usuario normal deck en lugar de root, para las apps que rechazan root. sudo sigue funcionando. Se aplica al próximo escritorio.</string>
+    <string name="perf_desktop_as_user_needs_native">Requiere Ejecutar sin proot.</string>
     <string name="perf_phantom_warning">Android está configurado para cerrar esta sesión</string>
     <string name="driver_installed">Instalado</string>
     <string name="driver_available">Disponible para descargar</string>

@@ -650,6 +650,9 @@
     <string name="perf_hostname">Nazwa hosta</string>
     <string name="perf_hostname_hint">Nazwa tego urządzenia widoczna dla Steam. Puste pole przywraca %1$s.</string>
     <string name="perf_hostname_invalid">Tylko litery, cyfry i łączniki w środku, do 63 znaków.</string>
+    <string name="perf_desktop_as_user">Pulpit działa jako użytkownik</string>
+    <string name="perf_desktop_as_user_hint">Pulpit, jego aplikacje i terminale działają jako zwykły użytkownik deck zamiast root, dla aplikacji, które odrzucają root. sudo nadal działa. Obowiązuje od następnego pulpitu.</string>
+    <string name="perf_desktop_as_user_needs_native">Wymaga Uruchamiaj bez proot.</string>
     <string name="perf_phantom_warning">Android jest ustawiony tak, że zamknie tę sesję</string>
     <string name="driver_installed">Zainstalowane</string>
     <string name="driver_available">Do pobrania</string>

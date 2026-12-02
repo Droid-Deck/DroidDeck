@@ -654,6 +654,9 @@
     <string name="perf_hostname">اسم المضيف</string>
     <string name="perf_hostname_hint">الاسم الذي يراه Steam لهذا الجهاز. اتركه خاليًا للاستعادة إلى %1$s.</string>
     <string name="perf_hostname_invalid">أحرف وأرقام وشرطات داخلية فقط، حتى 63 حرفًا.</string>
+    <string name="perf_desktop_as_user">تشغيل سطح المكتب كمستخدم</string>
+    <string name="perf_desktop_as_user_hint">يعمل سطح المكتب وتطبيقاته وطرفياته كمستخدم عادي باسم deck بدلًا من root، للتطبيقات التي ترفض root. يظل sudo يعمل. يسري على سطح المكتب التالي.</string>
+    <string name="perf_desktop_as_user_needs_native">يتطلب التشغيل دون proot.</string>
     <string name="perf_phantom_warning">Android مهيَّأ لإنهاء هذه الجلسة</string>
     <string name="driver_installed">مثبّت</string>
     <string name="driver_available">متاح للتنزيل</string>

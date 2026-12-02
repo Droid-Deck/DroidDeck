@@ -646,6 +646,9 @@
     <string name="perf_hostname">Värdnamn</string>
     <string name="perf_hostname_hint">Namnet Steam ser för den här enheten. Lämna tomt för att återställa till %1$s.</string>
     <string name="perf_hostname_invalid">Endast bokstäver, siffror och bindestreck inuti, upp till 63 tecken.</string>
+    <string name="perf_desktop_as_user">Skrivbordet körs som användare</string>
+    <string name="perf_desktop_as_user_hint">Skrivbordet, dess appar och terminaler körs som den vanliga användaren deck i stället för root, för appar som vägrar root. sudo fungerar fortfarande. Gäller från nästa skrivbord.</string>
+    <string name="perf_desktop_as_user_needs_native">Kräver Kör utan proot.</string>
     <string name="perf_phantom_warning">Android är inställt på att avsluta den här sessionen</string>
     <string name="driver_installed">Installerad</string>
     <string name="driver_available">Tillgänglig att ladda ned</string>

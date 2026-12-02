@@ -644,6 +644,9 @@
     <string name="perf_hostname">Tên máy chủ</string>
     <string name="perf_hostname_hint">Tên mà Steam thấy cho thiết bị này. Để trống để khôi phục %1$s.</string>
     <string name="perf_hostname_invalid">Chỉ chữ, số và gạch ngang ở giữa, tối đa 63 ký tự.</string>
+    <string name="perf_desktop_as_user">Màn hình nền chạy dưới dạng người dùng</string>
+    <string name="perf_desktop_as_user_hint">Màn hình nền, các ứng dụng và terminal của nó chạy dưới người dùng thường deck thay vì root, cho các ứng dụng từ chối root. sudo vẫn hoạt động. Áp dụng cho lần mở màn hình nền tiếp theo.</string>
+    <string name="perf_desktop_as_user_needs_native">Cần bật Chạy không cần proot.</string>
     <string name="perf_phantom_warning">Android được đặt để tắt phiên này</string>
     <string name="driver_installed">Đã cài</string>
     <string name="driver_available">Có thể tải</string>

@@ -644,6 +644,9 @@
     <string name="perf_hostname">ชื่อโฮสต์</string>
     <string name="perf_hostname_hint">ชื่อที่ Steam มองเห็นสำหรับอุปกรณ์นี้ เว้นว่างไว้เพื่อคืนค่าเป็น %1$s</string>
     <string name="perf_hostname_invalid">ใช้ได้เฉพาะตัวอักษร ตัวเลข และยัติภังค์ตรงกลาง ไม่เกิน 63 ตัวอักษร</string>
+    <string name="perf_desktop_as_user">เดสก์ท็อปทำงานในฐานะผู้ใช้</string>
+    <string name="perf_desktop_as_user_hint">เดสก์ท็อป แอป และเทอร์มินัลจะทำงานในฐานะผู้ใช้ทั่วไป deck แทน root สำหรับแอปที่ไม่ยอมทำงานด้วย root sudo ยังใช้งานได้ มีผลกับเดสก์ท็อปครั้งถัดไป</string>
+    <string name="perf_desktop_as_user_needs_native">ต้องเปิด เรียกใช้โดยไม่มี proot</string>
     <string name="perf_phantom_warning">Android ถูกตั้งให้ปิดเซสชันนี้</string>
     <string name="driver_installed">ติดตั้งแล้ว</string>
     <string name="driver_available">พร้อมดาวน์โหลด</string>

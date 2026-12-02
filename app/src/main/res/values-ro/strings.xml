@@ -648,6 +648,9 @@
     <string name="perf_hostname">Nume de host</string>
     <string name="perf_hostname_hint">Numele pe care Steam îl vede pentru acest dispozitiv. Gol restaurează %1$s.</string>
     <string name="perf_hostname_invalid">Doar litere, cifre și liniuțe interioare, până la 63 de caractere.</string>
+    <string name="perf_desktop_as_user">Desktopul rulează ca utilizator</string>
+    <string name="perf_desktop_as_user_hint">Desktopul, aplicațiile și terminalele sale rulează ca utilizatorul obișnuit deck în loc de root, pentru aplicațiile care refuză root. sudo funcționează în continuare. Se aplică la următorul desktop.</string>
+    <string name="perf_desktop_as_user_needs_native">Necesită Rulează fără proot.</string>
     <string name="perf_phantom_warning">Android este setat să închidă această sesiune</string>
     <string name="driver_installed">Instalat</string>
     <string name="driver_available">Disponibil pentru descărcare</string>

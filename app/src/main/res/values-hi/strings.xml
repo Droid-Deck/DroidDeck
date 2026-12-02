@@ -646,6 +646,9 @@
     <string name="perf_hostname">होस्ट नाम</string>
     <string name="perf_hostname_hint">वह नाम जो Steam इस डिवाइस के लिए देखता है। खाली छोड़ने पर %1$s वापस आ जाता है।</string>
     <string name="perf_hostname_invalid">सिर्फ़ अक्षर, अंक और बीच के हाइफ़न, 63 वर्णों तक।</string>
+    <string name="perf_desktop_as_user">डेस्कटॉप उपयोगकर्ता के रूप में चलता है</string>
+    <string name="perf_desktop_as_user_hint">डेस्कटॉप, उसके ऐप और टर्मिनल root के बजाय सामान्य उपयोगकर्ता deck के रूप में चलते हैं, उन ऐप के लिए जो root को अस्वीकार करते हैं। sudo फिर भी काम करता है। अगले डेस्कटॉप पर लागू होता है।</string>
+    <string name="perf_desktop_as_user_needs_native">proot के बिना चलाएँ आवश्यक है।</string>
     <string name="perf_phantom_warning">Android इस सेशन को बंद करने के लिए सेट है</string>
     <string name="driver_installed">इंस्टॉल है</string>
     <string name="driver_available">डाउनलोड के लिए उपलब्ध</string>

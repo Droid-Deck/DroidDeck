@@ -646,6 +646,9 @@
     <string name="perf_hostname">Isäntänimi</string>
     <string name="perf_hostname_hint">Nimi, jonka Steam näkee tälle laitteelle. Tyhjä palauttaa arvon %1$s.</string>
     <string name="perf_hostname_invalid">Vain kirjaimia, numeroita ja sisäisiä yhdysmerkkejä, enintään 63 merkkiä.</string>
+    <string name="perf_desktop_as_user">Työpöytä toimii käyttäjänä</string>
+    <string name="perf_desktop_as_user_hint">Työpöytä, sen sovellukset ja päätteet toimivat tavallisena käyttäjänä deck rootin sijaan, rootin torjuvia sovelluksia varten. sudo toimii edelleen. Koskee seuraavaa työpöytää.</string>
+    <string name="perf_desktop_as_user_needs_native">Vaatii Suorita ilman prootia.</string>
     <string name="perf_phantom_warning">Android on asetettu lopettamaan tämä istunto</string>
     <string name="driver_installed">Asennettu</string>
     <string name="driver_available">Ladattavissa</string>

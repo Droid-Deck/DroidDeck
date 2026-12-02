@@ -644,6 +644,9 @@
     <string name="perf_hostname">Nama hos</string>
     <string name="perf_hostname_hint">Nama yang dilihat Steam untuk peranti ini. Kosongkan untuk memulihkan %1$s.</string>
     <string name="perf_hostname_invalid">Huruf, digit dan tanda sempang dalaman sahaja, sehingga 63 aksara.</string>
+    <string name="perf_desktop_as_user">Desktop berjalan sebagai pengguna</string>
+    <string name="perf_desktop_as_user_hint">Desktop, aplnya dan terminalnya berjalan sebagai pengguna biasa deck dan bukan root, untuk apl yang menolak root. sudo masih berfungsi. Berkuat kuasa pada desktop seterusnya.</string>
+    <string name="perf_desktop_as_user_needs_native">Memerlukan Jalankan tanpa proot.</string>
     <string name="perf_phantom_warning">Android ditetapkan untuk menamatkan sesi ini</string>
     <string name="driver_installed">Dipasang</string>
     <string name="driver_available">Tersedia untuk dimuat turun</string>
