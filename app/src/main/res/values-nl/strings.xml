@@ -4156,4 +4156,11 @@
     <string name="steam_store_linux_build">Deze game installeert zijn Linux-versie. Installeer hem via Steam.</string>
     <string name="game_zoom_title">Gamezoom</string>
     <string name="game_zoom_hint">Pas de spelvergroting aan van 100% tot 300%</string>
+    <string name="desktop_lock">Pincodevergrendeling bureaublad</string>
+    <string name="desktop_lock_new">Nieuwe pincode (4–8 cijfers)</string>
+    <string name="desktop_lock_confirm">Pincode bevestigen</string>
+    <string name="desktop_lock_enter">Pincode invoeren</string>
+    <string name="desktop_lock_wrong">Onjuiste pincode</string>
+    <string name="desktop_lock_invalid">Gebruik 4 tot 8 cijfers</string>
+    <string name="desktop_lock_mismatch">Pincodes komen niet overeen</string>
 </resources>

@@ -4195,4 +4195,11 @@
     <string name="steam_store_linux_build">Este jogo instala a sua versão para Linux. Instale-o a partir do Steam.</string>
     <string name="game_zoom_title">Zoom do jogo</string>
     <string name="game_zoom_hint">Ajuste a ampliação do jogo de 100% a 300%</string>
+    <string name="desktop_lock">Bloqueio do ambiente de trabalho por PIN</string>
+    <string name="desktop_lock_new">Novo PIN (4–8 dígitos)</string>
+    <string name="desktop_lock_confirm">Confirmar PIN</string>
+    <string name="desktop_lock_enter">Introduza o PIN</string>
+    <string name="desktop_lock_wrong">PIN incorreto</string>
+    <string name="desktop_lock_invalid">Utilize 4 a 8 dígitos</string>
+    <string name="desktop_lock_mismatch">Os PIN não coincidem</string>
 </resources>

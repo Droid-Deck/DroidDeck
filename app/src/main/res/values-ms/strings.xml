@@ -4126,4 +4126,11 @@
     <string name="steam_store_linux_build">Permainan ini memasang versi Linuxnya. Pasang daripada Steam.</string>
     <string name="game_zoom_title">Zum permainan</string>
     <string name="game_zoom_hint">Laraskan pembesaran permainan daripada 100% hingga 300%</string>
+    <string name="desktop_lock">Kunci PIN desktop</string>
+    <string name="desktop_lock_new">PIN baharu (4–8 digit)</string>
+    <string name="desktop_lock_confirm">Sahkan PIN</string>
+    <string name="desktop_lock_enter">Masukkan PIN</string>
+    <string name="desktop_lock_wrong">PIN salah</string>
+    <string name="desktop_lock_invalid">Gunakan 4 hingga 8 digit</string>
+    <string name="desktop_lock_mismatch">PIN tidak sepadan</string>
 </resources>

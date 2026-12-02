@@ -4316,4 +4316,11 @@
     <string name="steam_store_linux_build">تثبّت هذه اللعبة إصدار Linux الخاص بها. ثبّتها من Steam.</string>
     <string name="game_zoom_title">تكبير اللعبة</string>
     <string name="game_zoom_hint">اضبط تكبير اللعبة من 100% إلى 300%</string>
+    <string name="desktop_lock">قفل سطح المكتب برمز PIN</string>
+    <string name="desktop_lock_new">رمز PIN جديد (4–8 أرقام)</string>
+    <string name="desktop_lock_confirm">تأكيد رمز PIN</string>
+    <string name="desktop_lock_enter">أدخل رمز PIN</string>
+    <string name="desktop_lock_wrong">رمز PIN خاطئ</string>
+    <string name="desktop_lock_invalid">استخدم من 4 إلى 8 أرقام</string>
+    <string name="desktop_lock_mismatch">رمزا PIN غير متطابقين</string>
 </resources>

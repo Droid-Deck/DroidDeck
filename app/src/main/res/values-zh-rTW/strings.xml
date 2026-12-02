@@ -4124,4 +4124,11 @@
     <string name="steam_store_close_steam">請先關閉 Steam</string>
     <string name="steam_store_session_wait">請先暫停 Steam 下載</string>
     <string name="steam_store_linux_build">此遊戲會安裝其 Linux 版本。請透過 Steam 安裝。</string>
+    <string name="desktop_lock">桌面 PIN 鎖</string>
+    <string name="desktop_lock_new">新 PIN（4–8 位數字）</string>
+    <string name="desktop_lock_confirm">確認 PIN</string>
+    <string name="desktop_lock_enter">輸入 PIN</string>
+    <string name="desktop_lock_wrong">PIN 錯誤</string>
+    <string name="desktop_lock_invalid">請使用 4 到 8 位數字</string>
+    <string name="desktop_lock_mismatch">兩次輸入的 PIN 不一致</string>
 </resources>

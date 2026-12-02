@@ -4236,4 +4236,11 @@
     <string name="steam_store_linux_build">Ta gra instaluje swoją wersję dla Linuksa. Zainstaluj ją ze Steama.</string>
     <string name="game_zoom_title">Powiększenie gry</string>
     <string name="game_zoom_hint">Dostosuj powiększenie gry w zakresie od 100% do 300%</string>
+    <string name="desktop_lock">Blokada pulpitu kodem PIN</string>
+    <string name="desktop_lock_new">Nowy PIN (4–8 cyfr)</string>
+    <string name="desktop_lock_confirm">Potwierdź PIN</string>
+    <string name="desktop_lock_enter">Wpisz PIN</string>
+    <string name="desktop_lock_wrong">Nieprawidłowy PIN</string>
+    <string name="desktop_lock_invalid">Użyj od 4 do 8 cyfr</string>
+    <string name="desktop_lock_mismatch">Kody PIN nie są zgodne</string>
 </resources>

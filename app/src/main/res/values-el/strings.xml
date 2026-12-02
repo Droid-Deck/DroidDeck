@@ -4156,4 +4156,11 @@
     <string name="steam_store_linux_build">Αυτό το παιχνίδι εγκαθιστά την έκδοσή του για Linux. Εγκαταστήστε το από το Steam.</string>
     <string name="game_zoom_title">Ζουμ παιχνιδιού</string>
     <string name="game_zoom_hint">Ρυθμίστε τη μεγέθυνση του παιχνιδιού από 100% έως 300%</string>
+    <string name="desktop_lock">Κλείδωμα επιφάνειας εργασίας με PIN</string>
+    <string name="desktop_lock_new">Νέο PIN (4–8 ψηφία)</string>
+    <string name="desktop_lock_confirm">Επιβεβαίωση PIN</string>
+    <string name="desktop_lock_enter">Εισαγάγετε PIN</string>
+    <string name="desktop_lock_wrong">Λάθος PIN</string>
+    <string name="desktop_lock_invalid">Χρησιμοποιήστε 4 έως 8 ψηφία</string>
+    <string name="desktop_lock_mismatch">Τα PIN δεν ταιριάζουν</string>
 </resources>

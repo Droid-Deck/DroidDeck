@@ -4496,4 +4496,11 @@
     <string name="steam_store_close_steam">Close Steam first</string>
     <string name="steam_store_session_wait">Pause the Steam download first</string>
     <string name="steam_store_linux_build">This game installs its Linux build. Install it from Steam.</string>
+    <string name="desktop_lock">Desktop PIN lock</string>
+    <string name="desktop_lock_new">New PIN (4–8 digits)</string>
+    <string name="desktop_lock_confirm">Confirm PIN</string>
+    <string name="desktop_lock_enter">Enter PIN</string>
+    <string name="desktop_lock_wrong">Wrong PIN</string>
+    <string name="desktop_lock_invalid">Use 4 to 8 digits</string>
+    <string name="desktop_lock_mismatch">PINs do not match</string>
 </resources>

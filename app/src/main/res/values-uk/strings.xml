@@ -4236,4 +4236,11 @@
     <string name="steam_store_linux_build">Ця гра встановлює свою версію для Linux. Установіть її зі Steam.</string>
     <string name="game_zoom_title">Масштаб гри</string>
     <string name="game_zoom_hint">Налаштуйте збільшення гри від 100% до 300%</string>
+    <string name="desktop_lock">Блокування робочого столу PIN-кодом</string>
+    <string name="desktop_lock_new">Новий PIN-код (4–8 цифр)</string>
+    <string name="desktop_lock_confirm">Підтвердьте PIN-код</string>
+    <string name="desktop_lock_enter">Введіть PIN-код</string>
+    <string name="desktop_lock_wrong">Неправильний PIN-код</string>
+    <string name="desktop_lock_invalid">Використовуйте від 4 до 8 цифр</string>
+    <string name="desktop_lock_mismatch">PIN-коди не збігаються</string>
 </resources>

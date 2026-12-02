@@ -4126,4 +4126,11 @@
     <string name="steam_store_linux_build">Trò chơi này cài bản dành cho Linux. Hãy cài từ Steam.</string>
     <string name="game_zoom_title">Thu phóng trò chơi</string>
     <string name="game_zoom_hint">Điều chỉnh độ phóng đại trò chơi từ 100% đến 300%</string>
+    <string name="desktop_lock">Khóa màn hình nền bằng mã PIN</string>
+    <string name="desktop_lock_new">Mã PIN mới (4–8 chữ số)</string>
+    <string name="desktop_lock_confirm">Xác nhận mã PIN</string>
+    <string name="desktop_lock_enter">Nhập mã PIN</string>
+    <string name="desktop_lock_wrong">Mã PIN sai</string>
+    <string name="desktop_lock_invalid">Dùng 4 đến 8 chữ số</string>
+    <string name="desktop_lock_mismatch">Mã PIN không khớp</string>
 </resources>

@@ -1602,7 +1602,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 ?.let(com.droiddeck.launcher.input.DualScreen::builtIn) ?: true,
             onGameOnBottom = { on -> drawerOpen = false; putGameOnBottom(on) },
             dashboardAvailable = bottomPages().isNotEmpty(),
-            desktopAvailable = com.droiddeck.launcher.session.BottomDesktop.available(),
+            desktopAvailable = com.droiddeck.launcher.session.BottomDesktop.available(this@SessionActivity),
             secondScreenDisplays = secondScreenDisplays,
             selectedSecondScreenDisplay = selectedSecondScreenDisplay,
             onHud = { on -> SessionPrefs.setHudEnabled(this@SessionActivity, on); hudOn = on; hud.refresh() },
@@ -4527,7 +4527,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         // A game's own panel counts as applied, so the next game without one returns to the global choice.
         if (saved != null) gamePanelApplied = true
         return SecondScreenMode.opening(saved ?: SessionPrefs.secondScreenPanel(this, desktopSession), SessionState.deckPad,
-            bottomPages().isNotEmpty(), com.droiddeck.launcher.session.BottomDesktop.available(), SessionState.mode == SessionService.MODE_STEAM)
+            bottomPages().isNotEmpty(), com.droiddeck.launcher.session.BottomDesktop.available(this@SessionActivity), SessionState.mode == SessionService.MODE_STEAM)
     }
 
     private fun openingSurface() = openingPanel().takeIf { it != SecondScreenMode.MENU } ?: SecondScreenMode.KEYBOARD_TRACKPAD
@@ -4638,12 +4638,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun showSecondScreen(requested: SecondScreenMode) {
         if (pipUi || !started) return
-        val mode = when {
+        val mode = availablePanel(when {
             requested == SecondScreenMode.MENU ->
                 secondScreenMode.takeIf { it != SecondScreenMode.NONE && it != SecondScreenMode.MENU } ?: SecondScreenMode.KEYBOARD_TRACKPAD
             requested == SecondScreenMode.DECK_CONTROLS && !SessionState.deckPad -> openingSurface()
             else -> requested
-        }
+        })
         val target = displayManager.getDisplay(selectedSecondScreenDisplay)
         if (target == null || !target.isValid || (target.flags and Display.FLAG_PRESENTATION) == 0) {
             closeSecondScreen(reset = false)
@@ -4703,7 +4703,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val remembered = game?.let { bottomGameKey() }?.let { SessionPrefs.gameSecondScreenPanel(this, it) }
         val wanted = when {
             remembered != null -> SecondScreenMode.opening(remembered, SessionState.deckPad, bottomPages().isNotEmpty(),
-                com.droiddeck.launcher.session.BottomDesktop.available(), SessionState.mode == SessionService.MODE_STEAM)
+                com.droiddeck.launcher.session.BottomDesktop.available(this@SessionActivity), SessionState.mode == SessionService.MODE_STEAM)
             gamePanelApplied -> openingPanel()
             else -> return
         }
@@ -4713,7 +4713,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun bottomScreenPicker(mode: SecondScreenMode) = com.droiddeck.launcher.ui.ScreenPicker(
         com.droiddeck.launcher.ui.secondScreenModes(false, SessionState.deckPad, bottomPages().isNotEmpty(),
-            com.droiddeck.launcher.session.BottomDesktop.available()),
+            com.droiddeck.launcher.session.BottomDesktop.available(this@SessionActivity)),
         mode, ::pickSecondScreenMode, onMenu = ::pickMenuMode,
     )
 
@@ -5222,7 +5222,18 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
     }
 
-    private fun panelMode(mode: SecondScreenMode) {
+    private fun availablePanel(mode: SecondScreenMode): SecondScreenMode =
+        if (mode == SecondScreenMode.DESKTOP && !com.droiddeck.launcher.session.BottomDesktop.available(this)) openingSurface() else mode
+
+    private fun refreshAvailablePanel() {
+        val mode = availablePanel(secondScreenMode)
+        if (mode == secondScreenMode) return
+        panelMode(mode)
+        secondScreenPresentation?.showMode(mode)
+    }
+
+    private fun panelMode(requested: SecondScreenMode) {
+        val mode = availablePanel(requested)
         val rebind = secondScreenMode.panel(this) != mode.panel(this)
         secondScreenMode = mode
         SessionState.secondScreenMode = mode
@@ -6318,6 +6329,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         for (name in arrayOf("peak_refresh_rate", "min_refresh_rate")) {
             contentResolver.registerContentObserver(android.provider.Settings.System.getUriFor(name), false, refreshSettingObserver)
         }
+        refreshAvailablePanel()
         reconcileDock(shownOnDisplayId)
         settleDualScreenControls()
         refreshSecondScreenDisplays()
@@ -6899,7 +6911,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } },
         ) {
             when {
-                secondScreenMode == SecondScreenMode.DESKTOP && com.droiddeck.launcher.session.BottomDesktop.available() ->
+                secondScreenMode == SecondScreenMode.DESKTOP && com.droiddeck.launcher.session.BottomDesktop.available(this@SessionActivity) ->
                     androidx.compose.ui.viewinterop.AndroidView(
                         factory = { context ->
                             com.droiddeck.launcher.ui.BottomDesktopPanel(context, openMenu, openMenu,

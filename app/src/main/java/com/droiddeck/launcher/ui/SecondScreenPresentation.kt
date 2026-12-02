@@ -383,7 +383,7 @@ class SecondScreenPresentation(
             requested == SecondScreenMode.DECK_CONTROLS && !SessionState.deckPad -> SecondScreenMode.NONE
             requested == SecondScreenMode.DASHBOARD && dashboard == null -> SecondScreenMode.NONE
             requested.sessionPanel && panel(requested) == null -> SecondScreenMode.NONE
-            requested == SecondScreenMode.DESKTOP && !BottomDesktop.available() -> SecondScreenMode.NONE
+            requested == SecondScreenMode.DESKTOP && !BottomDesktop.available(context) -> SecondScreenMode.NONE
             else -> requested
         }
         if (mode == SecondScreenMode.NONE) return

@@ -4156,4 +4156,11 @@
     <string name="steam_store_linux_build">Tämä peli asentaa Linux-versionsa. Asenna se Steamista.</string>
     <string name="game_zoom_title">Pelin zoomaus</string>
     <string name="game_zoom_hint">Säädä pelin suurennusta välillä 100–300 %</string>
+    <string name="desktop_lock">Työpöydän PIN-lukko</string>
+    <string name="desktop_lock_new">Uusi PIN (4–8 numeroa)</string>
+    <string name="desktop_lock_confirm">Vahvista PIN</string>
+    <string name="desktop_lock_enter">Anna PIN</string>
+    <string name="desktop_lock_wrong">Väärä PIN</string>
+    <string name="desktop_lock_invalid">Käytä 4–8 numeroa</string>
+    <string name="desktop_lock_mismatch">PIN-koodit eivät täsmää</string>
 </resources>

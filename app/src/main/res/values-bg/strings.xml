@@ -4156,4 +4156,11 @@
     <string name="steam_store_linux_build">Тази игра инсталира версията си за Linux. Инсталирайте я от Steam.</string>
     <string name="game_zoom_title">Мащабиране на играта</string>
     <string name="game_zoom_hint">Регулирайте увеличението на играта от 100% до 300%</string>
+    <string name="desktop_lock">ПИН заключване на работния плот</string>
+    <string name="desktop_lock_new">Нов ПИН (4–8 цифри)</string>
+    <string name="desktop_lock_confirm">Потвърдете ПИН</string>
+    <string name="desktop_lock_enter">Въведете ПИН</string>
+    <string name="desktop_lock_wrong">Грешен ПИН</string>
+    <string name="desktop_lock_invalid">Използвайте от 4 до 8 цифри</string>
+    <string name="desktop_lock_mismatch">ПИН кодовете не съвпадат</string>
 </resources>

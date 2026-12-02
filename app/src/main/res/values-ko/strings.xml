@@ -4126,4 +4126,11 @@
     <string name="steam_store_linux_build">이 게임은 Linux 버전을 설치합니다. Steam에서 설치하세요.</string>
     <string name="game_zoom_title">게임 확대</string>
     <string name="game_zoom_hint">게임 확대율을 100%에서 300%까지 조정합니다</string>
+    <string name="desktop_lock">데스크톱 PIN 잠금</string>
+    <string name="desktop_lock_new">새 PIN(4~8자리)</string>
+    <string name="desktop_lock_confirm">PIN 확인</string>
+    <string name="desktop_lock_enter">PIN 입력</string>
+    <string name="desktop_lock_wrong">잘못된 PIN</string>
+    <string name="desktop_lock_invalid">4~8자리 숫자를 사용하세요</string>
+    <string name="desktop_lock_mismatch">PIN이 일치하지 않습니다</string>
 </resources>

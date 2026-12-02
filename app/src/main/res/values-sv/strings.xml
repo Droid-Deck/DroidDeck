@@ -4156,4 +4156,11 @@
     <string name="steam_store_linux_build">Det här spelet installerar sin Linux-version. Installera det från Steam.</string>
     <string name="game_zoom_title">Spelzoom</string>
     <string name="game_zoom_hint">Justera spelförstoringen från 100 % till 300 %</string>
+    <string name="desktop_lock">PIN-lås för skrivbordet</string>
+    <string name="desktop_lock_new">Ny PIN (4–8 siffror)</string>
+    <string name="desktop_lock_confirm">Bekräfta PIN</string>
+    <string name="desktop_lock_enter">Ange PIN</string>
+    <string name="desktop_lock_wrong">Fel PIN</string>
+    <string name="desktop_lock_invalid">Använd 4 till 8 siffror</string>
+    <string name="desktop_lock_mismatch">PIN-koderna matchar inte</string>
 </resources>
