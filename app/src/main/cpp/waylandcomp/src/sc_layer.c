@@ -1094,7 +1094,7 @@ int sc_layer_present_ahb(AHardwareBuffer *ahb, int w, int h, int acquire_fd, voi
     apply_geometry(tx, l, r);
     apply_frame_rate(tx, l);
     apply_colour(tx, l, color);
-    apply_present_time(tx, 1);
+    (void)apply_present_time(tx, 1, NULL);
     api.txApply(tx);
     api.txDelete(tx);
     l->cur_slot = -1;
