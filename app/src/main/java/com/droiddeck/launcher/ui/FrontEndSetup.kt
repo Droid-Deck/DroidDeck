@@ -83,8 +83,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import com.droiddeck.launcher.core.AppLanguage
 import com.droiddeck.launcher.core.DeviceSupport
 import com.droiddeck.launcher.core.DownloadSource
-import com.droiddeck.launcher.core.PhantomProcessLimit
-import com.droiddeck.launcher.core.PhantomProcessStatus
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.stores.download.StoreDownloadTier
 import com.droiddeck.launcher.R
@@ -150,8 +148,6 @@ internal fun CheckRow(state: CheckState, title: String, detail: String?, divider
 internal fun SetupPanel(
     s: FrontEndState,
     a: FrontEndActions,
-    onOpenDeveloperOptions: () -> Unit,
-    onRequestWirelessAdb: (Boolean) -> Unit,
     onPairWirelessDebugging: () -> Unit,
 ) {
     val host = rememberMenuHost()
@@ -170,21 +166,6 @@ internal fun SetupPanel(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     var hideHomeFromRecents by remember { mutableStateOf(com.droiddeck.launcher.core.AppUiPrefs.hideHomeFromRecents(ctx)) }
-    var processLimitBusy by remember { mutableStateOf(false) }
-    var processLimitMessage by remember { mutableStateOf<String?>(null) }
-    val setProcessLimit: (Boolean) -> Unit = { enabled ->
-        processLimitBusy = true
-        processLimitMessage = null
-        a.onSetPhantomProcessLimit(enabled) { error ->
-            processLimitBusy = false
-            if (error == null) {
-                a.onRefreshPhantomStatus()
-            } else {
-                processLimitMessage = ctx.getString(R.string.setup_limit_adb_failed)
-                onRequestWirelessAdb(enabled)
-            }
-        }
-    }
     val runtime = when {
         s.busy -> stringResource(R.string.common_working)
         s.removalPending -> stringResource(R.string.setup_retry_removal)
@@ -197,9 +178,7 @@ internal fun SetupPanel(
     val gpu = remember { com.droiddeck.launcher.gpu.GpuInfo.detect() }
     val gpuOk = gpu.support == com.droiddeck.launcher.gpu.GpuInfo.Support.TESTED || s.vkBridge
     val gpuName = remember { DeviceSupport.gpuName(ctx) }
-    val limitBlocks = PhantomProcessLimit.blocksSteam(s.phantomProcessStatus)
     val signedIn = s.offlineAccount != null
-    var showLimitDetails by rememberSaveable { mutableStateOf(false) }
     var editSgdbKey by remember { mutableStateOf(false) }
     var editDownloadPrefix by remember { mutableStateOf(false) }
     var editDownloadProxy by remember { mutableStateOf(false) }
@@ -231,12 +210,6 @@ internal fun SetupPanel(
     var tabTurned by remember { mutableStateOf(false) }
     val pick: (Int) -> Unit = { i -> tab = i; tabTurned = true; searching = false; query = ""; if (i == DEVELOPER_TAB) logsRefresh++ }
     val inputModeManager = LocalInputModeManager.current
-    LaunchedEffect(Unit) {
-        while (true) {
-            kotlinx.coroutines.delay(2_000)
-            a.onRefreshPhantomStatus()
-        }
-    }
     LaunchedEffect(tab) {
         if (tabTurned && inputModeManager.inputMode == InputMode.Keyboard) {
             androidx.compose.runtime.withFrameNanos { }
@@ -244,7 +217,7 @@ internal fun SetupPanel(
         }
     }
     val runtimeOk = s.ready && !s.busy && !s.removalPending
-    val checks = listOf(gpuOk, runtimeOk, !limitBlocks, signedIn)
+    val checks = listOf(gpuOk, runtimeOk, signedIn)
     val passing = checks.count { it }
     var showChecks by rememberSaveable { mutableStateOf(s.vkBridge) }
     Rise(0, Modifier.fillMaxSize()) {
@@ -271,7 +244,7 @@ internal fun SetupPanel(
                 if (listing) SettingsSearchResults(query) { section -> pick(section.ordinal) }
                 else when (tab) {
                     OVERVIEW_TAB -> {
-                        OnboardingCard(limitBlocks, a.onShowPhantomGate)
+                        OnboardingCard()
                         // Setup's "Safe mode" row, under the GPU row while the bridge is on and can be used here.
                         val bridgeModeRow = !s.adreno && s.vkBridge && com.droiddeck.launcher.core.DeviceSupport.bridgeUsable()
                         val gpuCheck: @Composable (Boolean) -> Unit = { divider ->
@@ -360,41 +333,6 @@ internal fun SetupPanel(
                                 if (divider) Box(Modifier.fillMaxWidth().height(1.dp).background(pal.line))
                             }
                         }
-                        val limitCheck: @Composable (Boolean) -> Unit = { divider ->
-                            CheckRow(
-                                if (limitBlocks) CheckState.WARN else CheckState.OK,
-                                stringResource(R.string.setup_limit),
-                                when (s.phantomProcessStatus) {
-                                    PhantomProcessStatus.ENABLED -> stringResource(R.string.setup_limit_on)
-                                    PhantomProcessStatus.UNSET -> stringResource(R.string.setup_limit_unset)
-                                    PhantomProcessStatus.UNREADABLE -> stringResource(R.string.setup_limit_unknown)
-                                    else -> PhantomProcessLimit.title(ctx, s.phantomProcessStatus)
-                                },
-                                divider = divider && !showLimitDetails,
-                            ) {
-                                if (limitBlocks) PrimaryButton(stringResource(R.string.setup_fix_it), compact = true, onClick = a.onShowPhantomGate)
-                                else if (s.phantomProcessStatus != PhantomProcessStatus.NOT_APPLICABLE) {
-                                    SecondaryButton(if (showLimitDetails) stringResource(R.string.common_hide) else stringResource(R.string.setup_details), compact = true) { showLimitDetails = !showLimitDetails }
-                                }
-                            }
-                            AnimatedVisibility(showLimitDetails, enter = expandVertically(Motion.sp(1f)) + fadeIn(Motion.sp(1f)), exit = shrinkVertically(Motion.sp(1f)) + fadeOut(Motion.sp(1f))) {
-                                Column(modifier = Modifier.fillMaxWidth().padding(start = 56.dp, end = 14.dp, top = 4.dp, bottom = 10.dp)) {
-                                    Text(
-                                        if (limitBlocks) PhantomProcessLimit.gateInstructions(ctx, s.phantomProcessStatus)
-                                        else PhantomProcessLimit.instructions(ctx, s.phantomProcessStatus),
-                                        fontSize = 14.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(vertical = 4.dp),
-                                    )
-                                    Actions {
-                                        if (s.phantomProcessStatus == PhantomProcessStatus.DISABLED) {
-                                            SecondaryButton(stringResource(R.string.setup_limit_turn_on), compact = true, enabled = !processLimitBusy) { setProcessLimit(true) }
-                                        }
-                                    }
-                                    if (processLimitBusy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
-                                    processLimitMessage?.let { Text(it, fontSize = 14.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(vertical = 4.dp)) }
-                                }
-                            }
-                            if (divider && showLimitDetails) Box(Modifier.fillMaxWidth().height(1.dp).background(pal.line))
-                        }
                         val accountCheck: @Composable (Boolean) -> Unit = { divider ->
                             CheckRow(
                                 if (signedIn) CheckState.OK else CheckState.WARN,
@@ -409,14 +347,12 @@ internal fun SetupPanel(
                                 divider = divider,
                             )
                         }
-                        val all = listOf(gpuCheck, runtimeCheck, limitCheck, accountCheck)
+                        val all = listOf(gpuCheck, runtimeCheck, accountCheck)
                         ReadinessCard(
                             passing, checks.size,
                             listOfNotNull(
                                 gpu.displayName(ctx),
                                 s.installed?.let { stringResource(R.string.setup_ready_runtime, it) },
-                                stringResource(R.string.setup_ready_limit_off)
-                                    .takeIf { !limitBlocks && s.phantomProcessStatus != PhantomProcessStatus.UNCOUNTED },
                                 s.offlineAccount?.takeIf { it.isNotEmpty() }?.let { stringResource(R.string.setup_ready_signed_in, it) },
                             ).joinToString(" · "),
                             open = showChecks, onDetails = { showChecks = !showChecks },
@@ -1319,7 +1255,7 @@ private fun CustomColorRows() {
 }
 
 @Composable
-internal fun OnboardingCard(limitBlocks: Boolean = false, onSetUpLimit: () -> Unit = {}) {
+internal fun OnboardingCard() {
     val active by com.droiddeck.launcher.session.Onboarding.active.collectAsState()
     val failed by com.droiddeck.launcher.session.Onboarding.failed.collectAsState()
     val facts by com.droiddeck.launcher.session.Onboarding.facts.collectAsState()
@@ -1363,19 +1299,6 @@ internal fun OnboardingCard(limitBlocks: Boolean = false, onSetUpLimit: () -> Un
                         else LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 6.dp).height(3.dp))
                     }
                 }
-            }
-        }
-        if (limitBlocks) {
-            Box(Modifier.fillMaxWidth().height(1.dp).background(pal.line))
-            Row(
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.setup_limit), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground)
-                    Text(stringResource(R.string.onboarding_limit_reason), fontSize = 13.sp, color = colors.onSurfaceVariant)
-                }
-                PrimaryButton(stringResource(R.string.onboarding_limit_action), compact = true, onClick = onSetUpLimit)
             }
         }
     }

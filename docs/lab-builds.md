@@ -6,8 +6,7 @@ re-signed, so a tester on a release build keeps their games, sign-ins and settin
 change.
 
 While a Lab build is active, add-on packs reuse the newest complete copy already installed on the
-device, even when the checkout pins another version. This keeps helpers such as proot available
-after restarting. If no complete copy exists, the pack uses the checkout's pin.
+device, even when the checkout pins another version. If no complete copy exists, the pack uses the checkout's pin.
 
 ## How it works
 

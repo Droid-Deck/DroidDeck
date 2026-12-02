@@ -46,13 +46,9 @@ fun PerformancePage(
     fsyncFirst: Boolean,
     gamescopeRealtime: Boolean,
     gpuClockPin: Boolean,
-    prootNoSeccomp: Boolean,
-    prootFastPath: Boolean,
-    nativeUserland: Boolean,
     desktopAsUser: Boolean,
     cursorComposite: Boolean,
     guestHostname: String,
-    phantomWarning: String?,
     onClientOverride: (Boolean) -> Unit,
     onPaceCores: (Boolean) -> Unit,
     onTuSysmem: (Boolean) -> Unit,
@@ -65,9 +61,6 @@ fun PerformancePage(
     onFsyncFirst: (Boolean) -> Unit,
     onGamescopeRealtime: (Boolean) -> Unit,
     onGpuClockPin: (Boolean) -> Unit,
-    onProotNoSeccomp: (Boolean) -> Unit,
-    onProotFastPath: (Boolean) -> Unit,
-    onNativeUserland: (Boolean) -> Unit,
     onDesktopAsUser: (Boolean) -> Unit,
     onCursorComposite: (Boolean) -> Unit,
     onGuestHostname: (String) -> Unit,
@@ -153,26 +146,6 @@ fun PerformancePage(
                 fastSync, onChange = onFastSync,
             )
             ToggleRow(
-                host, "seccomp", stringResource(R.string.perf_seccomp),
-                stringResource(R.string.perf_seccomp_hint),
-                prootNoSeccomp, onChange = onProotNoSeccomp,
-            )
-            ToggleRow(
-                host, "fastpath", stringResource(R.string.perf_fastpath),
-                when {
-                    nativeUserland -> stringResource(R.string.perf_fastpath_needs_proot)
-                    prootNoSeccomp -> stringResource(R.string.perf_fastpath_needs_seccomp)
-                    else -> stringResource(R.string.perf_fastpath_hint)
-                },
-                prootFastPath && !prootNoSeccomp && !nativeUserland, enabled = !prootNoSeccomp && !nativeUserland,
-                onChange = onProotFastPath,
-            )
-            ToggleRow(
-                host, "nativeuserland", stringResource(R.string.perf_native_userland),
-                stringResource(R.string.perf_native_userland_hint),
-                nativeUserland, onChange = onNativeUserland,
-            )
-            ToggleRow(
                 host, "cursorcomposite", stringResource(R.string.perf_cursor_composite),
                 stringResource(R.string.perf_cursor_composite_hint),
                 cursorComposite, onChange = onCursorComposite,
@@ -198,20 +171,10 @@ fun PerformancePage(
             }
             ToggleRow(
                 host, "desktopasuser", stringResource(R.string.perf_desktop_as_user),
-                stringResource(if (nativeUserland) R.string.perf_desktop_as_user_hint else R.string.perf_desktop_as_user_needs_native),
-                desktopAsUser && nativeUserland, enabled = nativeUserland,
+                stringResource(R.string.perf_desktop_as_user_hint),
+                desktopAsUser,
                 onChange = onDesktopAsUser,
             )
-        }
-        if (phantomWarning != null) {
-            Spacer(Modifier.height(16.dp))
-            Column(
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colors.error.copy(alpha = 0.08f))
-                    .border(1.dp, colors.error.copy(alpha = 0.4f), RoundedCornerShape(12.dp)).padding(12.dp),
-            ) {
-                Text(stringResource(R.string.perf_phantom_warning), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.error)
-                Text(phantomWarning, fontSize = 12.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
-            }
         }
     }
     if (embedded) Column {

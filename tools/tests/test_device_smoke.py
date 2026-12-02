@@ -47,6 +47,7 @@ elif a[:1] == ["shell"]:
             s.setdefault("log_commands", []).append(a)
             p.write_text(json.dumps(s))
             if "ls" in a: print(s["session"])
+            elif a[-1].endswith("/events.jsonl"): print(s.get("events", ""))
             elif a[-1].endswith("/device.txt"): print(s.get("report", ""))
             elif a[-1].endswith("/app.log"): print(s.get("app_log", ""))
         else: print("package not debuggable")
@@ -114,15 +115,12 @@ class DeviceSmokeTest(unittest.TestCase):
                 self.assertEqual(1, result.returncode, result.stdout)
                 self.assertIn("could not launch", result.stdout)
 
-    def test_fast_path_requires_a_session_activation_log(self):
-        for active in (False, True):
-            with self.subTest(active=active):
-                result, _ = self.run_smoke(
-                    session="session", report="proot fast path (eligible) true",
-                    app_log="proot: fast path on (66 binds)" if active else "proot: fast path off - too many binds",
-                )
+    def test_reports_when_session_ran_in_a_guest_worker(self):
+        for worker in (False, True):
+            with self.subTest(worker=worker):
+                result, _ = self.run_smoke(session="session", events='{"event":"guest.worker","handoff":' + str(worker).lower() + '}')
                 self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-                self.assertEqual(active, "PASS  proot fast path was on" in result.stdout)
+                self.assertEqual(worker, "PASS  session root ran in a guest worker" in result.stdout)
 
     def test_session_name_remains_one_remote_argument(self):
         session = "x';id;#"

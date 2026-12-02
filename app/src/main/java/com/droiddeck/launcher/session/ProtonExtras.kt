@@ -47,12 +47,11 @@ object ProtonExtras {
         Tool("ge", "GE-Proton", "GE-Proton", "GloriousEggroll/proton-ge-custom", Regex("aarch64\\.tar\\.(gz|xz)$")),
         Tool("cachyos", "proton-cachyos", "proton-cachyos", "CachyOS/proton-cachyos", Regex("arm64\\.tar\\.(gz|xz)$")),
         Tool("droiddeck", "DroidDeck-Proton", "DroidDeck-Proton", "Droid-Deck/DroidDeck-Proton", Regex("^DroidDeck-Proton-.*aarch64\\.tar\\.(gz|xz)$")),
-        // Bionic (Android libc) Proton started outside the Linux userland; test builds are prereleases. No-proot only.
+        // Bionic (Android libc) Proton started outside the Linux userland; test builds are prereleases.
         Tool(BIONIC, "DroidDeck-Bionic", "DroidDeck-Bionic", "Droid-Deck/DroidDeck-Proton", Regex("^DroidDeck-Bionic-.*aarch64\\.tar\\.(gz|xz)$"), prereleases = true),
     )
 
-    /** The sources offered on this device: DroidDeck-Bionic only with Run without proot on. */
-    fun offered(context: Context): List<Tool> = tools.filter { it.id != BIONIC || NativeGuest.enabled(context) }
+    fun offered(): List<Tool> = tools
 
     private fun home(context: Context) = File(LinuxRuntime.rootDir(context), "root")
     private fun requests(context: Context) = File(home(context), ".dd-proton-extra")
@@ -132,7 +131,7 @@ object ProtonExtras {
         synchronized(checkLock) {
             val file = latestFile(context)
             val cache = readJson(file)
-            val due = offered(context).filter { tool ->
+            val due = offered().filter { tool ->
                 val at = cache.optJSONObject(tool.id)?.optLong("at", 0L) ?: 0L
                 force || (now - at) !in 0 until CHECK_EVERY_MS
             }
@@ -394,20 +393,8 @@ object ProtonExtras {
     internal fun guestProcess(context: Context, guest: List<String>): ProcessBuilder {
         val root = LinuxRuntime.rootDir(context)
         val runtimeDir = File(context.filesDir, ".proton-install-rt").apply { mkdirs() }
-        return if (com.droiddeck.launcher.runtime.NativeGuest.enabled(context)) {
-            com.droiddeck.launcher.runtime.NativeGuest.processBuilder(context, root,
-                LinuxRuntime.binds(context, null, runtimeDir, null, null), guest).redirectErrorStream(true)
-        } else {
-            ProcessBuilder(LinuxRuntime.command(context, null, runtimeDir, null, guest))
-                .directory(root)
-                .redirectErrorStream(true)
-                .also { builder ->
-                    val hostEnv = builder.environment()
-                    hostEnv["PROOT_LOADER"] = LinuxRuntime.prootLoader(context).path
-                    hostEnv["PROOT_TMP_DIR"] = LinuxRuntime.prootTempDir(context).path
-                    LinuxRuntime.prootLibraryPath(context).takeIf { it.isNotEmpty() }?.let { hostEnv["LD_LIBRARY_PATH"] = it }
-                }
-        }
+        return NativeGuest.processBuilder(context, root,
+            LinuxRuntime.binds(context, null, runtimeDir, null, null), guest).redirectErrorStream(true)
     }
 
     internal fun releases(tool: Tool): JSONArray? = releases(tool) { page ->

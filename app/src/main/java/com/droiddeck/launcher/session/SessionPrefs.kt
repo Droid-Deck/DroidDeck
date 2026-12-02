@@ -1129,21 +1129,6 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("mountSharedStorage", on).apply()
     }
 
-    fun prootNoSeccomp(context: Context): Boolean = prefs(context).getBoolean("prootNoSeccomp", false)
-
-    fun setProotNoSeccomp(context: Context, on: Boolean) {
-        prefs(context).edit().putBoolean("prootNoSeccomp", on).apply()
-    }
-
-    fun nativeUserland(context: Context): Boolean = prefs(context).getBoolean("nativeUserland", true)
-
-    /** The session's long-lived programs run in worker processes Android does not count (GuestWorkers). */
-    fun childProcessHandoff(context: Context): Boolean = prefs(context).getBoolean("childProcessHandoff", true)
-
-    fun setNativeUserland(context: Context, on: Boolean) {
-        prefs(context).edit().putBoolean("nativeUserland", on).apply()
-    }
-
     /** Whether the Plasma desktop, and so its apps and shells, runs as an ordinary user instead of root (native userland only). */
     fun desktopAsUser(context: Context): Boolean = prefs(context).getBoolean("desktopAsUser", false)
 
@@ -1151,21 +1136,11 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("desktopAsUser", on).apply()
     }
 
-    fun prootFastPath(context: Context): Boolean = prefs(context).getBoolean("prootFastPath", true)
-
-    fun setProotFastPath(context: Context, on: Boolean) {
-        prefs(context).edit().putBoolean("prootFastPath", on).apply()
-    }
-
     fun cursorComposite(context: Context): Boolean = prefs(context).getBoolean("cursorComposite", true)
 
     fun setCursorComposite(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("cursorComposite", on).apply()
     }
-
-    @JvmStatic
-    fun allowStockProot(context: Context): Boolean =
-        context.getExternalFilesDir(null)?.let { File(it, "droiddeck-stock-proot").isFile } == true
 
     const val DEFAULT_GUEST_HOSTNAME = "DroidDeck"
 

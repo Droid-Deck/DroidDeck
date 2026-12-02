@@ -14,7 +14,6 @@ import androidx.compose.runtime.setValue
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.session.OrphanReaper
-import com.droiddeck.launcher.session.SessionPrefs
 import java.io.File
 import java.nio.file.Files
 
@@ -68,7 +67,7 @@ object AgentHost {
 
     /** Where the agent runs and what the user sees, which no file in the checkout tells it. */
     @VisibleForTesting
-    internal const val BRIEF = "You run inside DroidDeck on the user's handheld, in its Linux userland (Ubuntu under proot, aarch64), " +
+    internal const val BRIEF = "You run inside DroidDeck on the user's handheld, in its Linux userland (Ubuntu, aarch64), " +
         "and the user talks to you from DroidDeck's Agent tab, often on a small screen, so keep replies short. " +
         "DroidDeck's rules for working here are in your global instructions file (~/.claude/CLAUDE.md or ~/.codex/AGENTS.md); " +
         "if they are not loaded, read ${AgentSetup.CTL}/AGENTS.md before acting on the device. " +
@@ -545,34 +544,23 @@ object AgentHost {
         state = if (installed) State.IDLE else State.MISSING
     }
 
-    /**
-     * A process for [command] in the Linux userland, run the way the store helpers run theirs:
-     * proot over the installed rootfs, without a session. Loopback adb is connected first so
-     * droiddeckctl reaches the app.
-     */
-    fun guest(app: Context, command: List<String>, workdir: String = "/root", connectAdb: Boolean = true, fakeRoot: Boolean = false): ProcessBuilder {
+    fun guest(app: Context, command: List<String>, workdir: String = "/root", connectAdb: Boolean = true): ProcessBuilder {
         val adb = AgentAdb.prepare(app)
         val env = listOf(
             "/usr/bin/env", "HOME=/root", "PATH=$GUEST_PATH", "LANG=C.UTF-8",
             "ADB_SERIAL=${adb.serial}", "ADB_VENDOR_KEYS=${adb.vendorKeys}", "DROIDDECK_PACKAGE=${app.packageName}",
+            "ADB_SERVER_SOCKET=localfilesystem:${File(app.noBackupFilesDir, "agent-adb.sock").path}",
             "DD_AGENT=1", "DD_AGENT_INBOX=${File(app.filesDir, "agent").path}", "BROWSER=/root/.local/bin/android-open", "DD_BROWSER_DISPLAY=${AgentAdb.browserDisplay}",
         )
         val shell = listOf(
             "/bin/sh", "-c",
-            // proot ends the adb server with the command, so each command that needs adb connects it.
             (if (connectAdb) "adb start-server >/dev/null 2>&1; adb connect \"\$ADB_SERIAL\" >/dev/null 2>&1; " else "") +
                 "cd \"$1\" 2>/dev/null; shift; exec \"$@\"", "sh", workdir,
         )
-        val proot = LinuxRuntime.command(app, null, null, LinuxRuntime.sharedStorage(app), null, env + shell + command, fakeRoot)
-        return ProcessBuilder(proot).redirectErrorStream(true).apply {
-            environment().apply {
-                remove("LD_PRELOAD"); remove("LD_AUDIT"); remove("LD_LIBRARY_PATH")
-                put("PROOT_LOADER", LinuxRuntime.prootLoader(app).path)
-                put("PROOT_TMP_DIR", LinuxRuntime.prootTempDir(app).path)
-                if (SessionPrefs.prootNoSeccomp(app)) put("PROOT_NO_SECCOMP", "1")
-                LinuxRuntime.prootLibraryPath(app).takeIf { it.isNotEmpty() }?.let { put("LD_LIBRARY_PATH", it) }
-            }
-        }
+        val root = LinuxRuntime.rootDir(app)
+        val mounts = LinuxRuntime.binds(app, null, null, LinuxRuntime.sharedStorage(app), null)
+        return com.droiddeck.launcher.runtime.NativeGuest.processBuilder(app, root, mounts, env + shell + command)
+            .redirectErrorStream(true)
     }
 
     fun guestFileExists(context: Context, path: String): Boolean {
@@ -711,7 +699,6 @@ object AgentHost {
             claimLabRequest(app)
             claimOpenUrl(app)
             claimDeviceCode(app)
-            // proot comes from an add-on pack fetched after the app starts, so the runtime can become usable later.
             if (!available && state != State.WORKING) available = LinuxRuntime.hasRootfs(app)
             lab = LabProgress.read(LinuxRuntime.rootDir(app))
             AgentHostService.update(app)

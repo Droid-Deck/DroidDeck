@@ -487,7 +487,7 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                     }
                 }
             }
-            if (s.steamLibraries.size < com.droiddeck.launcher.session.SteamLibraries.MAX) for (found in s.foundSteamLibraries) {
+            for (found in s.foundSteamLibraries) {
                 SettingsRow(
                     found.label,
                     stringResource(R.string.libraries_found_hint, pluralStringResource(R.plurals.mode_added_count, found.games, found.games), found.shown),
@@ -495,19 +495,17 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                     SecondaryButton(stringResource(R.string.libraries_add_found), compact = true) { a.onAddFoundSteamLibrary(found.path) }
                 }
             }
-            if (s.allFilesAccessMissing && s.steamLibraries.size < com.droiddeck.launcher.session.SteamLibraries.MAX) {
+            if (s.allFilesAccessMissing) {
                 SettingsRow(stringResource(R.string.libraries_access_title), stringResource(R.string.libraries_access_hint)) {
                     SecondaryButton(stringResource(R.string.libraries_access_allow), compact = true, onClick = a.onAllowAllFilesAccess)
                 }
             }
             SettingsRow(
                 stringResource(R.string.libraries_add),
-                if (s.steamLibraries.size < com.droiddeck.launcher.session.SteamLibraries.MAX) stringResource(R.string.libraries_hint)
-                else stringResource(R.string.libraries_full, com.droiddeck.launcher.session.SteamLibraries.MAX),
+                stringResource(R.string.libraries_hint),
             ) {
                 SecondaryButton(
                     stringResource(R.string.mode_choose_folder),
-                    enabled = s.steamLibraries.size < com.droiddeck.launcher.session.SteamLibraries.MAX,
                     onClick = a.onAddSteamLibrary,
                 )
             }

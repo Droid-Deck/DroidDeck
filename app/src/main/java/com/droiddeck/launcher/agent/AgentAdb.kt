@@ -7,7 +7,7 @@ import java.io.File
 
 /**
  * Loopback adb for the agent, so droiddeckctl in the Linux userland reaches the app. It reuses
- * the Wireless debugging pairing DroidDeck already made (for the phantom process fix): the paired
+ * the Wireless debugging pairing DroidDeck already made: the paired
  * key goes to the guest as an adb vendor key, and the serial is the paired TLS connect port.
  * Without a pairing it falls back to adbd on 127.0.0.1:5555, which some devices and `adb tcpip`
  * leave listening.

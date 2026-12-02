@@ -79,9 +79,9 @@ object FlatpakManager {
             ?.maxByOrNull { it.first }?.second
     }
 
-    private fun runGuest(context: Context, argv: List<String>, fakeRoot: Boolean, onLine: (String) -> Unit): Int {
+    private fun runGuest(context: Context, argv: List<String>, onLine: (String) -> Unit): Int {
         val name = "flatpak-" + (argv.getOrNull(2)?.takeIf { argv.getOrNull(1) == HELPER } ?: "setup")
-        return GuestCommand.run(context, argv, fakeRoot, name, onLine = onLine)
+        return GuestCommand.run(context, argv, name, onLine = onLine)
     }
 
     private inline fun <T> exclusive(what: String, ifBusy: () -> T, block: () -> T): T {
@@ -96,7 +96,7 @@ object FlatpakManager {
         if (!LinuxRuntime.isInstalled(context)) return context.getString(R.string.user_apps_runtime_required)
         return exclusive("setup", { context.getString(R.string.flatpakmgr_busy) }) {
             var failure: String? = null
-            val status = runGuest(context, listOf("/bin/bash", SETUP), fakeRoot = true) { line ->
+            val status = runGuest(context, listOf("/bin/bash", SETUP)) { line ->
                 Log.i(TAG, "setup: $line")
                 when {
                     line.startsWith("== STEP ") -> onProgress(line.removePrefix("== STEP "), -1)
@@ -120,7 +120,7 @@ object FlatpakManager {
             var error: String? = null
             var step = context.getString(R.string.flatpakmgr_starting)
             val argv = listOfNotNull("/usr/bin/python3", HELPER, verb, id)
-            val status = runGuest(context, argv, fakeRoot = false) { line ->
+            val status = runGuest(context, argv) { line ->
                 val o = runCatching { JSONObject(line) }.getOrNull()
                 if (o == null) { Log.i(TAG, "$verb: $line"); return@runGuest }
                 when (o.optString("e")) {
@@ -195,7 +195,7 @@ object FlatpakManager {
         if (!ready(context)) return emptySet()
         var apps: Set<String>? = null
         exclusive("updates", {}) {
-            runGuest(context, listOf("/usr/bin/python3", HELPER, "updates"), fakeRoot = false) { line ->
+            runGuest(context, listOf("/usr/bin/python3", HELPER, "updates")) { line ->
                 val o = runCatching { JSONObject(line) }.getOrNull() ?: return@runGuest
                 if (o.optString("e") == "updates") {
                     val a = o.optJSONArray("apps")

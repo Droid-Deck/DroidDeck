@@ -397,7 +397,7 @@ object BwrapSpawner {
 
     /**
      * The sandbox started by the runtime's own glibc loader with the native hook, which maps the
-     * sandbox's mounts; null when the runtime cannot load the hook (older glibc), so proot runs it.
+     * sandbox's mounts; null when the runtime cannot load the hook (older glibc).
      */
     private fun nativeLaunch(context: Context, plan: Plan): Pair<List<String>, Map<String, String>>? {
         val rootfs = LinuxRuntime.rootDir(context)
@@ -415,15 +415,15 @@ object BwrapSpawner {
         val need = glibcMinor(hook, GLIBC_NEED) { it.maxOrNull() } ?: return null
         val have = glibcMinor(libc, GLIBC_RELEASE) { it.firstOrNull() } ?: return null
         if (have < need) {
-            Log.i(TAG, "native userland: this runtime's glibc 2.$have cannot load the hook (2.$need); proot runs the sandbox")
+            Log.i(TAG, "native userland: this runtime's glibc 2.$have cannot load the hook (2.$need)")
             return null
         }
         for (file in listOf(loader, libc)) {
             val key = "${file.path}:${file.length()}:${file.lastModified()}"
             if (key in seccompPatched) continue
-            // an unpatched loader or libc dies under Android's filter before the hook loads: proot runs it
+            // an unpatched loader or libc dies under Android's filter before the hook loads
             val patched = runCatching { ElfSeccompPatch.patchFile(file) }
-                .onFailure { Log.e(TAG, "native userland: could not patch $file for Android's seccomp filter; proot runs the sandbox", it) }
+                .onFailure { Log.e(TAG, "native userland: could not patch $file for Android's seccomp filter", it) }
             if (patched.isFailure) return null
             seccompPatched.add("${file.path}:${file.length()}:${file.lastModified()}")
         }
@@ -496,7 +496,7 @@ object BwrapSpawner {
      * The kernel follows paths the hook does not see (ld.so, symbolic links), so each top-level
      * mount of the sandbox is also a link to its source in the sandbox's own root, and the
      * sandbox's links with absolute guest targets are made relative, which reaches them through those.
-     * False when a mount's place could not be made; proot then runs the sandbox, whose mounts hide
+     * False when a mount's place could not be made. The mount normally hides
      * whatever was left at their places.
      */
     private fun linkMounts(plan: Plan): Boolean {
@@ -524,7 +524,7 @@ object BwrapSpawner {
                     }
                 }
             } catch (e: java.io.IOException) {
-                Log.e(TAG, "native userland: could not make a place for ${bind.guest}; proot runs the sandbox", e)
+                Log.e(TAG, "native userland: could not make a place for ${bind.guest}", e)
                 return false
             } ?: continue
             val path = at.toPath()
@@ -558,38 +558,12 @@ object BwrapSpawner {
         return f
     }
 
-    internal fun prootEnvironment(plan: Plan, startsThroughEnvTool: Boolean): Map<String, String> =
-        if (startsThroughEnvTool) emptyMap() else plan.env - "LD_PRELOAD"
-
     private fun run(context: Context, plan: Plan, client: LocalSocket, out: DataOutputStream, id: Int) {
-        val verbose = plan.env["DROIDDECK_PROOT_VERBOSE"]?.toIntOrNull()
-        val native = if (NativeGuest.forSession(context)) nativeLaunch(context, plan) else null
-        val builder = if (native != null) {
-            ProcessBuilder(native.first).redirectErrorStream(true)
-                .directory(File(hostPath(plan.binds, plan.root.path, plan.cwd)).takeIf { it.isDirectory } ?: plan.root)
-                .also { b -> b.environment().apply { clear(); putAll(native.second) } }
-        } else {
-            val cmd = LinuxRuntime.prootPrefix(context, plan.root, plan.cwd)
-            if (verbose != null) { cmd.add("-v"); cmd.add(verbose.toString()) }
-            plan.binds.forEach { cmd.add("-b"); cmd.add(it.spec) }
-            val envTool = hasEnvTool(plan)
-            if (envTool) {
-                cmd.add(plan.envTool)
-                cmd.add("-i")
-                plan.env.forEach { (k, v) -> cmd.add("$k=$v") }
-            }
-            cmd.addAll(plan.argv)
-            ProcessBuilder(cmd).redirectErrorStream(true).directory(plan.root).also { b ->
-                b.environment().apply {
-                    clear()
-                    putAll(prootEnvironment(plan, envTool))
-                    put("PROOT_LOADER", LinuxRuntime.prootLoader(context).path)
-                    put("PROOT_TMP_DIR", LinuxRuntime.prootTempDir(context).path)
-                    if (SessionPrefs.prootNoSeccomp(context)) put("PROOT_NO_SECCOMP", "1")
-                    LinuxRuntime.prootLibraryPath(context).takeIf { it.isNotEmpty() }?.let { put("LD_LIBRARY_PATH", it) }
-                }
-            }
-        }
+        val (command, environment) = nativeLaunch(context, plan)
+            ?: throw IOException("The sandbox does not have a compatible native runtime")
+        val builder = ProcessBuilder(command).redirectErrorStream(true)
+            .directory(File(hostPath(plan.binds, plan.root.path, plan.cwd)).takeIf { it.isDirectory } ?: plan.root)
+            .also { b -> b.environment().apply { clear(); putAll(environment) } }
         val process = builder.start()
         val pid = HostProcess.pidOf(process)
         com.droiddeck.launcher.session.OrphanReaper.keep(pid)
@@ -617,8 +591,8 @@ object BwrapSpawner {
             while (true) {
                 val n = try { stream.read(buffer) } catch (e: IOException) { -1 }
                 if (n < 0) break
-                if (logged < 4096 || verbose != null) {
-                    String(buffer, 0, if (verbose != null) n else minOf(n, 4096 - logged)).lines().filter { it.isNotBlank() }
+                if (logged < 4096) {
+                    String(buffer, 0, minOf(n, 4096 - logged)).lines().filter { it.isNotBlank() }
                         .forEach { Log.i(TAG, "sandbox $id: $it") }
                     logged += n
                 }

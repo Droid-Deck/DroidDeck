@@ -6,13 +6,12 @@ import com.droiddeck.launcher.core.HostProcess
 import com.droiddeck.launcher.session.OrphanReaper
 import com.droiddeck.launcher.session.SessionFiles
 import com.droiddeck.launcher.session.SessionPaths
-import com.droiddeck.launcher.session.SessionPrefs
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 object GuestCommand {
-    fun run(context: Context, argv: List<String>, fakeRoot: Boolean = false, logName: String? = null,
-            linkDir: File? = null, extraBinds: List<String>? = null, fastPath: Boolean = false, cancelled: AtomicBoolean? = null,
+    fun run(context: Context, argv: List<String>, logName: String? = null,
+            extraBinds: List<String>? = null, cancelled: AtomicBoolean? = null,
             redact: Regex? = null, onLine: (String) -> Unit): Int {
         val log = logName?.let {
             try {
@@ -21,7 +20,7 @@ object GuestCommand {
         }
         log?.println("== ${java.util.Date()} ${redacted(argv.joinToString(" "), redact)}")
         try {
-            return runLogged(context, argv, fakeRoot, linkDir, extraBinds, fastPath, cancelled) { line -> log?.println(redacted(line, redact)); log?.flush(); onLine(line) }
+            return runLogged(context, argv, extraBinds, cancelled) { line -> log?.println(redacted(line, redact)); log?.flush(); onLine(line) }
         } finally {
             log?.close()
         }
@@ -29,16 +28,14 @@ object GuestCommand {
 
     internal fun redacted(text: String, redact: Regex?): String = redact?.replace(text, "<redacted>") ?: text
 
-    private fun runLogged(context: Context, argv: List<String>, fakeRoot: Boolean, linkDir: File?, extraBinds: List<String>?,
-                          fastPath: Boolean, cancelled: AtomicBoolean?, onLine: (String) -> Unit): Int {
+    private fun runLogged(context: Context, argv: List<String>, extraBinds: List<String>?,
+                          cancelled: AtomicBoolean?, onLine: (String) -> Unit): Int {
         val root = LinuxRuntime.rootDir(context)
         LinuxRuntime.writeAccounts(context)
         SessionFiles.stage(context, root)
         LinuxNetworkLinkComponent(context, root).publish()
         val runtimeDir = File(context.filesDir, ".flatpak-rt").apply { mkdirs() }
         val binds = LinuxRuntime.binds(context, null, runtimeDir, LinuxRuntime.sharedStorage(context), extraBinds)
-        val native = NativeGuest.forSession(context)
-        val fastPathKey = if (!native && fastPath && !fakeRoot && linkDir == null && ProotFastPath.enabled(context)) ProotFastPath.key(root, binds) else null
         val guest = mutableListOf(
             "/usr/bin/env", "-i", "HOME=/root", "USER=root", "LANG=C.UTF-8",
             "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games", "XDG_RUNTIME_DIR=${LinuxRuntime.GUEST_RUNTIME_DIR}",
@@ -53,26 +50,8 @@ object GuestCommand {
                 "no_proxy=localhost,127.0.0.1,::1", "NO_PROXY=localhost,127.0.0.1,::1",
             )
         }
-        fastPathKey?.let { guest += ProotFastPath.guestEnv(root, binds, it) }
         guest += argv
-        val builder = if (native) {
-            NativeGuest.processBuilder(context, root, binds, guest).redirectErrorStream(true)
-        } else {
-            val cmd = LinuxRuntime.prootPrefix(context, root, "/root", fakeRoot)
-            if (linkDir != null) cmd.add("--link2symlink")
-            binds.forEach { cmd.add("-b"); cmd.add(it) }
-            cmd += guest
-            ProcessBuilder(cmd).directory(root).redirectErrorStream(true).also { b ->
-                b.environment().apply {
-                    put("PROOT_LOADER", LinuxRuntime.prootLoader(context).path)
-                    put("PROOT_TMP_DIR", LinuxRuntime.prootTempDir(context).path)
-                    if (linkDir != null) put("PROOT_L2S_DIR", linkDir.path)
-                    if (SessionPrefs.prootNoSeccomp(context)) put("PROOT_NO_SECCOMP", "1")
-                    fastPathKey?.let { ProotFastPath.hostEnv(it).let { (k, v) -> put(k, v) } }
-                    LinuxRuntime.prootLibraryPath(context).takeIf { it.isNotEmpty() }?.let { put("LD_LIBRARY_PATH", it) }
-                }
-            }
-        }
+        val builder = NativeGuest.processBuilder(context, root, binds, guest).redirectErrorStream(true)
         if (cancelled?.get() == true) return 130
         val process = builder.start()
         val pid = HostProcess.pidOf(process)

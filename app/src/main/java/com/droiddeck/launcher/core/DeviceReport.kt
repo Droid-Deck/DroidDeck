@@ -284,11 +284,6 @@ object DeviceReport {
         k("Linux x86 (FEX)", if (com.droiddeck.launcher.runtime.LinuxFex.ready(context)) "ready" else "not set up")
         k("gamescope realtime", SessionPrefs.gamescopeRealtime(context))
         k("pace cores", SessionPrefs.paceCores(context))
-        k("proot without seccomp", SessionPrefs.prootNoSeccomp(context))
-        k("native userland (no proot)", SessionPrefs.nativeUserland(context))
-        k("proot fast path", SessionPrefs.prootFastPath(context))
-        k("proot binary", LinuxRuntime.prootSource(context) + " " + LinuxRuntime.prootBinary(context).path)
-        k("proot fast path (eligible)", com.droiddeck.launcher.runtime.ProotFastPath.enabled(context))
         k("Guest host name", SessionPrefs.guestHostname(context))
         k("DirectAudio for games", SessionPrefs.directAudio(context))
         k("Stretch 16:9 to panel", SessionPrefs.stretch16x9(context))
@@ -308,7 +303,8 @@ object DeviceReport {
         })
 
         h("Android process limits")
-        k("Phantom proc monitor", PhantomProcessLimit.reportValue(PhantomProcessLimit.read(context)))
+        k("Guest-worker handoff available", com.droiddeck.launcher.runtime.GuestWorkers.enabled(context))
+        k("Session root in guest worker", com.droiddeck.launcher.runtime.GuestWorkers.sessionRootUncounted ?: "no session")
 
         h("Device switch files")
         SessionService.envSwitchFile(context)?.takeIf { it.isFile }?.let { f ->

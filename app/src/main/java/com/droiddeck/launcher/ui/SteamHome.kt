@@ -177,7 +177,6 @@ internal fun SteamHome(s: FrontEndState, a: FrontEndActions, modifier: Modifier)
             val onboardingRows = com.droiddeck.launcher.session.Onboarding.rows(onboardingActive, onboardingFailed, onboardingFacts)
             val firstRun by com.droiddeck.launcher.session.Onboarding.firstRun.collectAsState()
             val settling = firstRun && onboardingActive.isNotEmpty() && com.droiddeck.launcher.session.Onboarding.pending(onboardingRows)
-            val limitBlocks = com.droiddeck.launcher.core.PhantomProcessLimit.blocksSteam(s.phantomProcessStatus)
             val mark: @Composable () -> Unit = {
                 Wordmark(if (narrow) 30.dp else 40.dp)
             }
@@ -185,7 +184,7 @@ internal fun SteamHome(s: FrontEndState, a: FrontEndActions, modifier: Modifier)
                 if (!settling && (s.busy || (s.available != null && s.available != s.installed))) RuntimeChip(s)
                 else if (!settling && setupNeedsAttention(s)) SecondaryButton(stringResource(R.string.play_needs_you), compact = true,
                     modifier = Modifier.testTag("play-needs-you")) { SetupTabs.openSection = SettingsSection.OVERVIEW }
-                else if (!settling && s.integration.suggested && signedIn && !limitBlocks)
+                else if (!settling && s.integration.suggested && signedIn)
                     IntegrationSuggestion(s.integration, { a.onSteamIntegration(null) }, a.onDismissIntegration)
             }
             if (narrow) Column(
@@ -208,18 +207,10 @@ internal fun SteamHome(s: FrontEndState, a: FrontEndActions, modifier: Modifier)
             val firstRun by com.droiddeck.launcher.session.Onboarding.firstRun.collectAsState()
             val settling = firstRun && onboardingActive.isNotEmpty() && com.droiddeck.launcher.session.Onboarding.pending(onboardingRows)
             val overall = com.droiddeck.launcher.session.Onboarding.overall(onboardingRows)
-            val limitBlocks = com.droiddeck.launcher.core.PhantomProcessLimit.blocksSteam(s.phantomProcessStatus)
-            LaunchedEffect(settling) {
-                while (settling) {
-                    kotlinx.coroutines.delay(2_000)
-                    a.onRefreshPhantomStatus()
-                }
-                a.onRefreshPhantomStatus()
-            }
             if (settling) PrimaryButton(
-                stringResource(if (limitBlocks) R.string.onboarding_button_finish else R.string.onboarding_button_getting_ready, overall),
-                enabled = limitBlocks, main = true, large = true, progress = overall / 100f,
-                modifier = Modifier.testTag("play-steam"), onClick = { a.onQueuePlaySteam(); ChildProcessSetup.request?.invoke() ?: a.onShowPhantomGate() },
+                stringResource(R.string.onboarding_button_getting_ready, overall),
+                enabled = false, main = true, large = true, progress = overall / 100f,
+                modifier = Modifier.testTag("play-steam"), onClick = {},
             ) else PrimaryButton(stringResource(R.string.games_play_steam), enabled = !s.busy, main = true, large = true, icon = Icons.Filled.PlayArrow, modifier = Modifier.testTag("play-steam"), onClick = click)
         },
         rows = { tab -> a.modeSheet(mode, tab, extras) },

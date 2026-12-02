@@ -1,7 +1,7 @@
 # DroidDeck on-device agent
 
 You run in DroidDeck's Agent tab, on the user's handheld, in DroidDeck's Linux userland (Ubuntu
-under proot, aarch64). The user is often on a small screen: keep replies short. These notes come
+aarch64). The user is often on a small screen: keep replies short. These notes come
 from what tripped agents up on real devices.
 
 ## Where you run

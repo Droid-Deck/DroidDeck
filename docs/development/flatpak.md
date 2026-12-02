@@ -11,7 +11,7 @@ ARM64 builds are listed. Everything lives in one per-user installation at
 
 ## Putting Flatpak in the runtime
 
-`droiddeck-flatpak-setup` runs under proot's fake root (`-0`), because pacman and pacman-key
+`droiddeck-flatpak-setup` runs with the native guest's root identity, because pacman and pacman-key
 refuse any other uid. The runtime's pacman database lists only the base image. The desktop
 and emulator packages were unpacked over it without registering. A plain `pacman -S flatpak`
 would therefore reinstall about a hundred packages, Mesa among them, over the runtime's KGSL
@@ -39,12 +39,9 @@ store's commands). It reads bwrap's command line, including `--args` fds and the
   `com.droiddeck.launcher.bwrap`, which serves only the app's own uid. `BwrapSpawner` builds the
   tree under `cache/bwrap/<n>`: a root directory for top-level links, directories and files,
   scratch directories for `--tmpfs` inside a bind, and every `--bind` translated from guest
-  to host paths through the session's own binds. It then starts it as a proot of its own
-  beside the session's. Output, the pid (for `--info-fd`) and the exit status flow back, and
-  the stand-in exiting kills the sandbox.
-
-A proot nested in the session's proot would also work, but every system call then goes
-through two tracers, about thirty times slower at a program's start.
+  to host paths through the session’s mounts. It starts the command with the Flatpak runtime’s own
+  glibc loader and DroidDeck’s native hook. The runtime must supply a compatible glibc. Output, the
+  PID (for `--info-fd`) and exit status flow back. The stand-in exiting stops the sandbox.
 
 The spawner also adds what the rootfs gives its own programs:
 
@@ -53,12 +50,12 @@ The spawner also adds what the rootfs gives its own programs:
   lacks (`libdisplay-info`, SPIRV-Tools). Vulkan uses it, and Mesa's GL runs on it through Zink
   (`MESA_LOADER_DRIVER_OVERRIDE=zink`). This is skipped for an app drawing into a window on the
   desktop, which KWin composites in software and where Zink cannot present.
-- **Controllers.** The libraries in the rootfs's `/etc/ld.so.preload` (the session shim and the
+- **Controllers.** The libraries in `etc/droiddeck/native-preload` (the session shim and the
   fake evdev reader) go in through `LD_PRELOAD`, with the session's `dev` directory.
 - **Browsers.** Firefox's child sandboxes are switched off (`MOZ_DISABLE_*_SANDBOX`), and
   Chromium and Electron apps use zypak's mimic strategy (`ZYPAK_ZYGOTE_STRATEGY_SPAWN=0`). The
   Flatpak portal's Spawn refuses a caller whose `/proc/<pid>/root` holds no `.flatpak-info`,
-  and a proot sandbox's root is the host's.
+  and the process still runs in Android's filesystem namespace.
 - **CPU.** `/proc/cpuinfo` without the cores' part numbers. Snapdragon's ARMv9 cores imply SVE2
   to LLVM, Qualcomm leaves SVE off, and llvmpipe's first shader died with SIGILL.
 
@@ -78,7 +75,7 @@ rootfs's own, since the desktop composites in software.
 `FlathubApi` reads flathub.org's public API: collections, search filtered to `aarch64`, and
 AppStream details. `droiddeck-flatpak` drives libflatpak through PyGObject and prints one
 JSON object per line (`op`, `progress`, `error`, `done`). `FlatpakManager` turns those lines
-into the store's progress bar. Store commands run in a proot of their own, and
+into the store's progress bar. Store commands run as separate native guest processes, and
 `OrphanReaper` spares them when a session starts.
 
 ## AppImages
@@ -86,7 +83,7 @@ into the store's progress bar. Store commands run in a proot of their own, and
 "Add AppImage" on the Desktop page imports an ARM64, type 2 AppImage from storage. `AppImageManager`
 checks its ELF header first, so an x86_64 image is refused with a message saying so. It then copies the
 image in, because shared storage is noexec, and extracts it once to `/opt/appimages/user/<id>/app`.
-proot has no FUSE, and extracting at every start would cost the whole image each time. The name,
+DroidDeck cannot mount the image through FUSE, and extracting at every start would cost the whole image each time. The name,
 comment and icon come from the image's own desktop entry. A menu entry goes to
 `/usr/local/share/applications`, where the desktop's GPU wrapper picks it up.
 
@@ -110,9 +107,8 @@ would need an x86 emulator in the sandbox. There's no FEX or box64 package in Ar
 ARM64 Steam can install its FEX compatibility tool, but only through the Steam client. With a FEX binary
 available, the path would be:
 
-1. `flatpak install --arch=x86_64`. Flatpak accepts it, and the x86 runtime is also the x86 root FEX needs.
-2. `BwrapSpawner` starts those sandboxes with `proot -q`, through a small wrapper that runs FEXInterpreter.
-   `-q` passes QEMU-style arguments.
-3. GPU drivers would need FEX's thunks, or Mesa runs emulated on the CPU.
+1. Install the app and its runtime using `flatpak install --arch=x86_64`.
+2. Launch its sandbox command through FEX using the Flatpak runtime as the x86 root.
+3. Supply the FEX GPU thunks or run Mesa on the CPU.
 
 x86 AppImages would also need an x86 rootfs for the libraries they don't bundle.

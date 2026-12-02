@@ -34,12 +34,10 @@ object BottomDesktop {
         val guest: List<String>,
         val binds: List<String>,
         val sessionRoot: File,
-        val hostEnvironment: Array<String>,
         val root: File,
         val sessionDir: File,
         val generation: Int,
         val installed: Boolean,
-        val nativeUserland: Boolean,
         val sharedStorage: File?,
     )
 
@@ -57,10 +55,10 @@ object BottomDesktop {
     private var service: Messenger? = null
     private var binding: ServiceConnection? = null
     private var pendingAttach: Message? = null
-    /** The desktop guest's proot: -1 when there is none, 0 while it is being started. */
+    /** The desktop guest's process: -1 when there is none, 0 while it is being started. */
     @Volatile private var guestPid = -1
 
-    /** The proot to freeze with the session when it pauses. */
+    /** The process to freeze with the session when it pauses. */
     val suspendPid: Int get() = guestPid
     private var guestGeneration = 0
     var outputSize = 0 to 0
@@ -87,16 +85,14 @@ object BottomDesktop {
         guest: List<String>,
         binds: List<String>,
         sessionRoot: File,
-        hostEnvironment: Array<String>,
         root: File,
         sessionDir: File,
         generation: Int,
-        nativeUserland: Boolean,
         sharedStorage: File?,
         stillCurrent: () -> Boolean,
     ) {
-        val prepared = Launch(ArrayList(guest), ArrayList(binds), sessionRoot, hostEnvironment.copyOf(), root, sessionDir, generation,
-            DesktopCatalog.desktopInstalled(root), nativeUserland, sharedStorage)
+        val prepared = Launch(ArrayList(guest), ArrayList(binds), sessionRoot, root, sessionDir, generation,
+            DesktopCatalog.desktopInstalled(root), sharedStorage)
         synchronized(launchLock) { if (stillCurrent()) launch = prepared }
     }
 
@@ -324,15 +320,9 @@ object BottomDesktop {
                 add("DD_IME_DIR=" + imeDir.path)
                 add(SCRIPT)
             }
-            val command = if (current.nativeUserland) {
-                com.droiddeck.launcher.runtime.NativeGuest.command(current.root, guest.first(), guest.drop(1))
-            } else {
-                LinuxRuntime.commandWithBinds(context, current.root, binds, guest)
-            }
-            val environment = if (current.nativeUserland) {
-                com.droiddeck.launcher.runtime.NativeGuest.sessionEnvironment(current.root, binds, guest.first(), SessionPrefs.guestHostname(context))
-                    .map { (k, v) -> "$k=$v" }.toTypedArray()
-            } else current.hostEnvironment
+            val command = com.droiddeck.launcher.runtime.NativeGuest.command(current.root, guest.first(), guest.drop(1))
+            val environment = com.droiddeck.launcher.runtime.NativeGuest.sessionEnvironment(current.root, binds, guest.first(), SessionPrefs.guestHostname(context))
+                .map { (k, v) -> "$k=$v" }.toTypedArray()
             val line = command.joinToString(" ") { it.replace("\\", "\\\\").replace(" ", "\\ ") }
             val pid = HostProcess.start(line, environment, current.root, { status ->
                 main.post {
@@ -343,7 +333,7 @@ object BottomDesktop {
                     guestGeneration++
                     setState(if (state == State.RUNNING || status == 0) State.ENDED else State.FAILED)
                 }
-            }, null, File(dir, "proot.log"))
+            }, null, File(dir, "process.log"))
             main.post {
                 if (generation != guestGeneration || launch !== current) {
                     if (pid > 1) SessionService.stopTerminalProcess(context, pid)

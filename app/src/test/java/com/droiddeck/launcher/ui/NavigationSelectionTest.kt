@@ -95,6 +95,5 @@ class NavigationSelectionTest {
         onImportLossless = {}, onProtons = {}, onComponents = {}, onPerformance = {},
         onRoms = {}, onFiles = {}, onLogs = {}, onOffline = {},
         
-        onSetPhantomProcessLimit = { _, _ -> },
     )
 }

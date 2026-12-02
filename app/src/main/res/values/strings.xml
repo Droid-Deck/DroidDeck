@@ -229,7 +229,7 @@
     <string name="app_fex_hint">FEX runs x86 Linux programs on this ARM64 device. Auto uses it when the program is built for x86.</string>
     <string name="app_fex_x86">%1$s through FEX</string>
     <string name="app_fex_not_ready">This program is built for %1$s PCs and runs through FEX, which is not set up yet. Open Steam once while signed in: DroidDeck has it download FEX and the Steam Linux Runtime it needs, then this opens.</string>
-    <string name="session_proot_missing">DroidDeck\'s proot could not be downloaded. Check the connection and try again. The session was not started, because the fallback proot is too slow to play on.</string>
+    <string name="session_native_missing">The Linux runtime is missing its native loader. Repair the runtime in Settings and try again.</string>
     <string name="session_powervr_missing">The PowerVR graphics runtime could not be downloaded. Check the connection and try again.</string>
     <string name="session_graphics_runtime_failed">The graphics runtime could not be prepared, so the session was not started.</string>
     <string name="session_game_environment_failed">The game environment could not be set up, so the session was not started.</string>
@@ -478,7 +478,6 @@
     <string name="libraries_rename">Rename</string>
     <string name="libraries_rename_title">Library name</string>
     <string name="libraries_pick">Choose a folder for the library</string>
-    <string name="libraries_full">At most %1$d added libraries</string>
     <string name="libraries_overlap">That folder is already a library or inside one</string>
     <string name="libraries_missing">%1$s · not available</string>
     <string name="libraries_applies_next">Applies from the next Steam session</string>
@@ -664,14 +663,6 @@
     <string name="perf_fsync_hint">Runs Proton\'s own fsync on the stock Proton files, with futex_waitv supplied in userspace, so it needs no pack and keeps working the moment Steam updates Proton. While it is on, games use it ahead of droiddeck-esync, except the few Proton keeps off fsync. Applies next session.</string>
     <string name="perf_esync_hint">Games\' Windows threads wait on each other through eventfd and shared memory instead of round trips through wineserver. Uses a droiddeck-esync pack made for that exact Proton build; packs are fetched automatically. Until one exists for a new Proton build, droiddeck-fsync stands in. Applies next session.</string>
     <string name="perf_xalia_hint">Disables Proton\'s gamepad navigation helper, which costs CPU in every game.</string>
-    <string name="perf_seccomp">Run proot without seccomp</string>
-    <string name="perf_seccomp_hint">May fix missing-syscall errors on some kernels. Can reduce performance.</string>
-    <string name="perf_native_userland">Run without proot (experimental)</string>
-    <string name="perf_native_userland_hint">Starts the Linux side directly on Android. Applies to the next session. Turn off if something fails to start.</string>
-    <string name="perf_fastpath">proot fast path</string>
-    <string name="perf_fastpath_needs_proot">Not used without proot.</string>
-    <string name="perf_fastpath_needs_seccomp">Needs proot\'s seccomp filter.</string>
-    <string name="perf_fastpath_hint">Faster file lookups and less stutter. Turn off if a program can\'t find its files.</string>
     <string name="perf_cursor_composite">Draw the cursor inside gamescope</string>
     <string name="perf_cursor_composite_hint">Gamescope paints the pointer itself instead of handing it to Android. Applies next session.</string>
     <string name="perf_identity">Session identity</string>
@@ -680,8 +671,6 @@
     <string name="perf_hostname_invalid">Letters, digits and inner hyphens only, up to 63 characters.</string>
     <string name="perf_desktop_as_user">Desktop runs as a user</string>
     <string name="perf_desktop_as_user_hint">The desktop, its apps and its terminals run as the ordinary user deck instead of root, for apps that refuse root. sudo still works. Applies to the next desktop.</string>
-    <string name="perf_desktop_as_user_needs_native">Needs Run without proot.</string>
-    <string name="perf_phantom_warning">Android is set to kill this session</string>
     <string name="driver_installed">Installed</string>
     <string name="driver_available">Available to download</string>
     <string name="driver_nothing_new">Nothing new since the last check.</string>
@@ -930,7 +919,6 @@
     <string name="setup_check_done">Done</string>
     <string name="setup_check_warn">Needs attention</string>
     <string name="setup_check_busy">Working</string>
-    <string name="setup_limit_adb_failed">Check the Wireless debugging IP address and port, or pair again if Android removed this device.</string>
     <string name="setup_install">Install</string>
     <string name="setup_manage">Manage</string>
     <string name="setup_tab_overview">Overview</string>
@@ -954,16 +942,10 @@
     <string name="setup_installed">Installed</string>
     <string name="setup_runtime_update">%1$s · update available</string>
     <string name="setup_runtime_current">%1$s · up to date</string>
-    <string name="setup_limit">Child-process limit</string>
-    <string name="setup_limit_on">On · Android may close Steam. Turning it off takes a minute.</string>
-    <string name="setup_limit_unset">Not set · Android may close Steam. Turning it off takes a minute.</string>
-    <string name="setup_limit_unknown">Couldn\'t be checked · turning it off takes a minute.</string>
-    <string name="setup_fix_it">Fix it</string>
     <string name="setup_details">Details</string>
     <string name="setup_dev_options">Developer options</string>
     <string name="setup_use_wireless">Use Wireless debugging</string>
     <string name="setup_check_again">Check again</string>
-    <string name="setup_limit_turn_on">Turn limit on</string>
     <string name="setup_account">Steam account</string>
     <string name="setup_signed_in_offline">Signed in as %1$s · offline mode</string>
     <string name="setup_signed_in">Signed in as %1$s</string>
@@ -1444,39 +1426,15 @@
         <item quantity="one">Recent changes · %1$d build</item>
         <item quantity="other">Recent changes · %1$d builds</item>
     </plurals>
-    <string name="gate_title">One Android setting to change</string>
-    <string name="gate_eyebrow">Steam</string>
-    <string name="gate_lede">Android stops apps that start many background processes, and Steam starts dozens. Until this changes, games close without an error.</string>
     <string name="gate_notifications_toast">The pairing code goes in a notification. Turn on notifications for DroidDeck, then try again.</string>
-    <string name="gate_fix_for_me">Fix it for me</string>
-    <string name="gate_toggle_steps">Turn on “Disable child process restrictions”, then come back. Leave Developer options on, or the switch turns off again.</string>
     <string name="gate_open_dev">Open Developer options</string>
-    <string name="gate_no_toggle">This Android version has no switch for it, so DroidDeck changes it over Wireless debugging. Takes about a minute, no computer needed.</string>
-    <string name="gate_needs_wifi">Wireless debugging needs Wi-Fi. Any network works; it doesn\'t need internet.</string>
-    <string name="gate_step1">Open Settings → Developer options → Wireless debugging and turn it on</string>
-    <string name="gate_step2">Tap “Pair device with pairing code”</string>
     <string name="gate_step3">Type the code into the DroidDeck notification</string>
     <string name="pairguide_build_number">In About phone, tap Build number 7 times</string>
     <string name="pairguide_wireless">Turn on Wireless debugging</string>
     <string name="pairguide_pair">Open Wireless debugging, then tap “Pair device with pairing code”</string>
-    <string name="pairguide_child_process">Turn on “Disable child process restrictions”</string>
-    <string name="pairguide_row_child_process">Disable child process restrictions</string>
     <string name="pairguide_row_build_number">Build number</string>
     <string name="pairguide_row_wireless">Wireless debugging</string>
     <string name="pairguide_row_pair">Pair device with pairing code</string>
-    <string name="gate_waiting">Waiting for the pairing pop-up…</string>
-    <string name="gate_code_needed">Pop-up found. Enter its code in the notification.</string>
-    <string name="gate_status">Status</string>
-    <string name="gate_polling">Checking every 2 seconds. This page closes when it\'s off.</string>
-    <string name="gate_other_ways">Other ways</string>
-    <string name="gate_other_toggle">Computer ADB</string>
-    <string name="gate_other_no_toggle">Computer ADB, Developer options</string>
-    <string name="gate_use_wireless_instead">Use Wireless debugging instead</string>
-    <string name="gate_some_roms">Some ROMs add the switch anyway. Look for “child process” in Developer options.</string>
-    <string name="gate_from_computer">From a computer with ADB:</string>
-    <string name="gate_copy_command">Copy command</string>
-    <string name="gate_sidequest" translatable="false">SideQuest</string>
-    <string name="gate_sidequest_steps">Connect the headset to a computer and open SideQuest. Choose “Run ADB Command”, then “Custom Command”, type the command shown below and select “Run Command”.</string>
     <string name="gate_choose_display">Choose which display to open Android Settings on.</string>
     <string name="gate_main_screen">Main screen</string>
     <string name="ctrl_color">Color</string>
@@ -1982,10 +1940,6 @@
     <string name="session_ended_desktop">The desktop stopped unexpectedly. Share the logs with a bug report, or try again.</string>
     <string name="session_ended_detail">Exit status %1$d · %2$s</string>
     <string name="session_ended_no_log">no log</string>
-    <plurals name="session_hint_enosys">
-        <item quantity="one">The log shows %1$d \"Function not implemented\" error: proot\'s seccomp acceleration is failing a helper on this device. Try %2$s → \"%3$s\" (or \"%4$s\") and start again.</item>
-        <item quantity="other">The log shows %1$d \"Function not implemented\" errors: proot\'s seccomp acceleration is failing a helper on this device. Try %2$s → \"%3$s\" (or \"%4$s\") and start again.</item>
-    </plurals>
 
     <string name="mode_decky_plugins">Plugins</string>
     <string name="mode_decky_plugins_hint">Install a plugin ZIP for the next Steam session.</string>
@@ -2570,7 +2524,6 @@
 
     <string name="adbfix_save_failed">Could not save Wireless debugging identity</string>
     <string name="adbfix_command_failed">ADB command failed (%1$d)</string>
-    <string name="adbfix_not_confirmed">Android did not confirm the child-process limit was changed: %1$s</string>
     <string name="adbfix_no_pairing">No Wireless debugging pairing is saved</string>
     <string name="adbfix_enter_address">Enter the current Wireless debugging IP address &amp; Port</string>
 
@@ -2581,8 +2534,6 @@
     <string name="adbpair_pairing">Pairing…</string>
     <string name="adbpair_code_rejected">That code didn\'t work. Open the pairing pop-up again and enter its new code.</string>
     <string name="adbpair_connecting">Paired. Connecting…</string>
-    <string name="adbpair_port_not_found">Paired, but the Wireless debugging port was not found. Keep Wireless debugging on and try again.</string>
-    <string name="adbpair_applying">Applying the setting…</string>
     <string name="adbpair_command_failed">Wireless debugging command failed</string>
     <string name="adbpair_channel_name">Wireless debugging setup</string>
     <string name="adbpair_progress_channel_name">Wireless debugging setup progress</string>
@@ -2595,9 +2546,8 @@
     <string name="adbpair_title_code">Enter the Wi-Fi pairing code</string>
     <string name="adbpair_title_retry">Try the code again</string>
     <string name="adbpair_enter_code">Enter code</string>
-    <string name="adbpair_title_working">Setting up Steam</string>
-    <string name="adbpair_title_done">Steam is ready</string>
-    <string name="adbpair_done_text">Tap to go back to DroidDeck. You can turn Wireless debugging off now.</string>
+    <string name="adbpair_paired">Wireless debugging paired</string>
+    <string name="adbpair_return_to_app">Tap to return to DroidDeck.</string>
     <string name="adbpair_title_failed">Wireless debugging setup stopped</string>
 
     <string name="selfinst_download_failed">Download failed</string>
@@ -2760,18 +2710,6 @@
     <string name="hdr_not_hdr10">this display supports %1$s, not HDR10</string>
 
     <string name="gpu_this_gpu">this GPU</string>
-    <string name="phantom_title_on">Child-process limit is on</string>
-    <string name="phantom_title_unset">Child-process limit is unset</string>
-    <string name="phantom_title_unreadable">Child-process limit could not be checked</string>
-    <string name="phantom_title_off">Child-process limit is off</string>
-    <string name="phantom_title_not_required">Child-process limit not required</string>
-    <string name="phantom_instructions_fix">%1$s If that is not possible, connect this device to a computer with ADB and run the command below. Return here and check again.</string>
-    <string name="phantom_instructions_off">Steam sessions can start.</string>
-    <string name="phantom_instructions_not_applicable">This Android version does not use this limit.</string>
-    <string name="phantom_title_uncounted">Child-process limit handled by DroidDeck</string>
-    <string name="phantom_instructions_uncounted">DroidDeck runs most of the session\'s programs in processes Android does not count, which keeps the session well under the limit, so Developer options can stay off. Steam and some of its helpers still count.</string>
-    <string name="phantom_fix_toggle">Turn on “Disable child process restrictions” in Developer options, and keep Developer options on afterwards.</string>
-    <string name="phantom_fix_no_toggle">This Android version has no switch for it. Use Wireless debugging to change it from this device.</string>
     <string name="upd_block_no_apk">This build has no download for this copy of DroidDeck.</string>
     <string name="upd_block_version_code">Android won\'t install it over this build because its versionCode %1$d is below the installed %2$d.</string>
     <string name="upd_fail_downgrade">Android won\'t install an older version over a newer one. Stay on this build until the channel catches up.</string>
@@ -2800,14 +2738,12 @@
     <string name="gstore_volume_free">%1$s · %2$s free</string>
     <string name="mode_storage_auto_short">Automatic</string>
     <string name="appupd_catalog_rejected">The update catalog failed its checks (%1$s)</string>
-    <string name="main_adb_clip_label">DroidDeck child-process setting</string>
     <string name="setup_signed_in_offline_unnamed">Signed in · offline mode</string>
     <string name="setup_signed_in_unnamed">Signed in</string>
     <string name="driver_tag_bundled">BUNDLED</string>
     <string name="driver_tag_downloaded">DOWNLOADED</string>
     <string name="driver_tag_imported">IMPORTED</string>
     <string name="driver_tag_bundle">ANDROID + LINUX</string>
-    <string name="phantom_warning">%1$s. %2$s\n\n%3$s</string>
     <string name="display_session">Session display</string>
     <string name="display_zero_copy">Zero-copy presentation</string>
     <string name="display_resolution_landscape">Landscape resolution</string>
@@ -3275,7 +3211,6 @@
     <string name="setup_ready">Ready to play</string>
     <string name="setup_not_ready">Not ready to play yet</string>
     <string name="setup_ready_runtime">runtime %1$s</string>
-    <string name="setup_ready_limit_off">process limit off</string>
     <string name="setup_ready_signed_in">signed in as %1$s</string>
     <string name="setup_needs_you">When something needs you</string>
     <string name="setup_group_look">Look</string>
@@ -4493,14 +4428,10 @@
     <string name="onboarding_steam_downloading">Downloading the Steam client</string>
     <string name="onboarding_steam_downloading_mb">Downloading the Steam client (%1$d MB)</string>
     <string name="onboarding_steam_failed">The Steam client download will retry</string>
-    <string name="onboarding_limit_reason">Android can close Steam’s helper processes. Turn that off now, while the downloads run, and Play is ready the moment they finish.</string>
-    <string name="onboarding_limit_action">Do it for me</string>
-    <string name="onboarding_limit_while_waiting">Set up while you wait</string>
     <string name="onboarding_chip">Getting ready · %1$d%% · %2$s</string>
     <string name="hud_only_during_game">Show HUD only during a game</string>
     <string name="hud_only_during_game_hint">Hide the HUD when no game frames are detected.</string>
     <string name="onboarding_button_getting_ready">Getting ready · %1$d%%</string>
-    <string name="onboarding_button_finish">Finish setup · %1$d%%</string>
     <string name="steam_store_close_steam">Close Steam first</string>
     <string name="steam_store_session_wait">Pause the Steam download first</string>
     <string name="steam_store_linux_build">This game installs its Linux build. Install it from Steam.</string>

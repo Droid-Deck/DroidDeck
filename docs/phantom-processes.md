@@ -7,8 +7,7 @@ need developer options.
 
 Status: **working on the AYN Thor (Android 13).** With Android's limit on and no developer option,
 a Steam session with a game running keeps 12 processes in the app's counted cgroups (63 without
-this work), and Android killed nothing in minutes of forced scans. DroidDeck's Setup reports the
-limit as handled and no longer blocks Steam. Both counting gaps below are in identical code on
+this work), and Android killed nothing in minutes of forced scans. Current builds use guest workers by default and launch Steam without asking the user to change the limit. Both counting gaps below are in identical code on
 Android 12 through 16; a stock Android 14+ phone is still to be tested. The experiments are in
 `tools/phantomlab` (see the end).
 
