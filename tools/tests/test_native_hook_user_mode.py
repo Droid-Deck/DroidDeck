@@ -43,8 +43,9 @@ PROBE = r"""
 int main(int argc, char **argv) {
   if (argc > 1 && strcmp(argv[1], "exec") == 0) {
     char *envp[] = {"PATH=/bin", argc > 2 ? argv[2] : NULL, NULL};
-    char *args[] = {"/bin/true", NULL};
-    execve("/bin/true", args, envp);
+    const char *program = argc > 3 ? argv[3] : "/bin/true";
+    char *args[] = {(char *)program, NULL};
+    execve(program, args, envp);
     return 1;
   }
   printf("ids\t%u\t%u\t%u\t%u\n", getuid(), geteuid(), getgid(), getegid());
@@ -99,6 +100,8 @@ class NativeHookUserModeTest(unittest.TestCase):
         (cls.root / "etc/passwd").write_text(f"root:x:{os.getuid()}:{os.getgid()}:root:/root:/bin/bash\nroot:x:0:0:root:/root:/bin/bash\n")
         (cls.root / "bin/true").write_text("")
         (cls.root / "bin/true").chmod(0o755)
+        (cls.root / "bin/script").write_text("#!/bin/true\n")
+        (cls.root / "bin/script").chmod(0o755)
 
     @classmethod
     def tearDownClass(cls):
@@ -136,6 +139,8 @@ class NativeHookUserModeTest(unittest.TestCase):
 
     def test_the_app_user_sees_its_real_ids_and_cannot_become_root(self):
         uid, gid = os.getuid(), os.getgid()
+        if uid == 0:
+            self.skipTest("the app's user is root's uid on this runner, so root's ids are its own")
         r = self.run_probe(user="app")
         self.assertEqual([[str(uid), str(uid), str(gid), str(gid)]], r["ids"])
         self.assertEqual([[str(uid)]], r["syscall"])
@@ -154,6 +159,10 @@ class NativeHookUserModeTest(unittest.TestCase):
     def test_become_switches_the_started_program_once(self):
         self.assertNotIn("env", self.run_probe("exec", "DDNATV_BECOME=root", user="app"))
         self.assertEqual([["0", "DDNATV_USER=app"]], self.run_probe("exec", "DDNATV_BECOME=app")["env"])
+
+    def test_become_reaches_a_scripts_interpreter(self):
+        self.assertNotIn("env", self.run_probe("exec", "DDNATV_BECOME=root", "/bin/script", user="app"))
+        self.assertEqual([["0", "DDNATV_USER=app"]], self.run_probe("exec", "DDNATV_BECOME=app", "/bin/script")["env"])
 
     def test_root_never_passes_an_app_user_on(self):
         self.assertNotIn("env", self.run_probe("exec", "DDNATV_USER=app"))
