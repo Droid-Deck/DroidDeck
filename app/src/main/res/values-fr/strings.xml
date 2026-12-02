@@ -2160,6 +2160,7 @@
     <string name="bottom_qam_layout_left">Gauche</string>
     <string name="bottom_qam_layout_center">Centre</string>
     <string name="bottom_qam_layout_right">Droite</string>
+    <string name="bottom_qam_layout_split">Partagé</string>
     <string name="bottom_qam_unavailable">Le menu d’accès rapide de Steam n’est pas encore disponible.</string>
     <string name="bottom_page_telemetry">Statistiques en jeu</string>
     <string name="bottom_hud_group">HUD de l\'écran du bas</string>

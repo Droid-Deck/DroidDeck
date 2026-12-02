@@ -59,7 +59,10 @@ FAKE_ADB = textwrap.dedent('''\
         print(config.get("dumpsys_input", ""))
     elif args[:3] == ["shell", "uinput", "-"]:
         entry["stdin"] = sys.stdin.read()
-        if "uinput_stdout" in config:
+        if config.get("uinput_numeric_only") and '"UI_SET_EVBIT"' in entry["stdin"]:
+            print("Error reading in object, ignoring.")
+            entry["denied"] = True
+        elif "uinput_stdout" in config:
             print(config["uinput_stdout"])
         else:
             for line in entry["stdin"].splitlines():

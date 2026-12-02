@@ -493,6 +493,17 @@ object SessionPrefs {
         prefs(context).edit().putString("drawerPageHidden", keys.joinToString(",")).apply()
     }
 
+    fun drawerSections(context: Context): Map<String, Boolean> =
+        idList(prefs(context).getString("drawerSections", null)).mapNotNull { entry ->
+            val at = entry.lastIndexOf('=').takeIf { it > 0 } ?: return@mapNotNull null
+            entry.substring(0, at) to (entry.substring(at + 1) == "1")
+        }.toMap()
+
+    fun setDrawerSections(context: Context, sections: Map<String, Boolean>) {
+        prefs(context).edit().putString("drawerSections", sections.entries.filter { ',' !in it.key }
+            .joinToString(",") { "${it.key}=${if (it.value) 1 else 0}" }).apply()
+    }
+
     fun setNavTabHidden(context: Context, keys: Set<String>) {
         prefs(context).edit().putString("navTabHidden", keys.joinToString(",")).apply()
     }
@@ -1807,15 +1818,14 @@ object SessionPrefs {
 
     const val PIP_FPS = 30
 
-    fun compositorFpsLimit(mirrorRefreshLimit: Int, sessionLimit: Int = 0, pip: Boolean = false): Int {
-        val limit = when {
-            mirrorRefreshLimit <= 0 && sessionLimit <= 0 -> FPS_UNPACED
-            mirrorRefreshLimit <= 0 -> sessionLimit
-            sessionLimit <= 0 -> mirrorRefreshLimit
-            else -> minOf(mirrorRefreshLimit, sessionLimit)
-        }
+    fun compositorFpsLimit(mirrorRefreshLimit: Int, sessionLimit: Int = 0, pip: Boolean = false, hostCap: Int = 0): Int {
+        val limit = listOf(mirrorRefreshLimit, sessionLimit, hostCap).filter { it > 0 }.minOrNull() ?: FPS_UNPACED
         return if (pip && mirrorRefreshLimit <= 0 && (limit <= 0 || limit > PIP_FPS)) PIP_FPS else limit
     }
+
+    /** The per-app rate Android holds this window to (Game Mode's FPS override), or 0 when the panel's rate applies. */
+    fun hostFrameCap(overrideHz: Float, panelHz: Float): Int =
+        if (overrideHz > 1f && panelHz - overrideHz > 1f) Math.round(overrideHz) else 0
 
     val upscalerChoices = listOf(
         2 to "Nearest", 0 to "Linear", 4 to "AMD FSR 1", 3 to "Snapdragon GSR",

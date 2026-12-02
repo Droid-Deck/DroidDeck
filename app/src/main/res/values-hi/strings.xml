@@ -2136,6 +2136,7 @@
     <string name="bottom_qam_layout_left">बाएँ</string>
     <string name="bottom_qam_layout_center">बीच में</string>
     <string name="bottom_qam_layout_right">दाएँ</string>
+    <string name="bottom_qam_layout_split">विभाजित</string>
     <string name="bottom_qam_unavailable">Steam का क्विक एक्सेस मेनू अभी उपलब्ध नहीं है।</string>
     <string name="bottom_page_telemetry">इन-गेम आंकड़े</string>
     <string name="bottom_hud_group">निचली स्क्रीन HUD</string>
