@@ -8,7 +8,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.view.WindowManager
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -28,8 +27,6 @@ private const val FROST_TEXT_LIFT = 0.5f
 private const val FROST_LIFT_STEPS = 5
 private const val FROST_TINT_MAX = 0.9f
 private const val FROST_SEARCH_STEPS = 12
-private const val FROST_PANE_DARK = 0.46f
-private const val FROST_PANE_LIGHT = 0.62f
 private const val FROST_BLUR_DP = 28
 
 private class FrostScale(val solid: Float, val default: Float, val clear: Float) {
@@ -62,9 +59,8 @@ internal fun frostLook(palette: Palette, choice: FrostChoice): FrostLook {
     fun readable(alpha: Float, lift: Float): Boolean {
         val page = palette.background.copy(alpha = alpha).compositeOver(behind)
         val card = palette.surface.copy(alpha = cardAlpha).compositeOver(page)
-        val pane = palette.surface.copy(alpha = paneAlpha(palette.surface)).compositeOver(page)
         val hint = lerp(palette.onSurfaceVariant, palette.onBackground, lift)
-        return minOf(ThemeColors.contrast(hint, page), ThemeColors.contrast(hint, card), ThemeColors.contrast(hint, pane)) >= ThemeColors.MIN_CONTRAST
+        return minOf(ThemeColors.contrast(hint, page), ThemeColors.contrast(hint, card)) >= ThemeColors.MIN_CONTRAST
     }
     var low = 0f
     var high = FROST_TINT_MAX
@@ -90,11 +86,6 @@ internal fun Palette.frosted(look: FrostLook): Palette = Palette(
     good = good, error = error, warning = warning,
 )
 
-internal fun paneAlpha(color: Color): Float = if (color.luminance() > 0.5f) FROST_PANE_LIGHT else FROST_PANE_DARK
-
-@Composable
-internal fun frostedPane(color: Color): Color =
-    if (LocalFrost.current == null) color else color.copy(alpha = paneAlpha(color))
 
 internal class LauncherFrost(private val activity: Activity) {
     var available by mutableStateOf(false)

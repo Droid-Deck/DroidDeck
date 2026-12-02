@@ -60,8 +60,6 @@ class LauncherFrostTest {
             assertTrue("$at veil ${look.veil.alpha}", look.veil.alpha in 0.31f..0.95f)
             assertTrue("$at page", contrast(frosted.onSurfaceVariant, page) >= 4.5f)
             assertTrue("$at card", contrast(frosted.onSurfaceVariant, card) >= 4.5f)
-            val pane = theme.surface.copy(alpha = paneAlpha(theme.surface)).compositeOver(page)
-            assertTrue("$at rail", contrast(frosted.onSurfaceVariant, pane) >= 4.5f)
         }
     }
 
@@ -126,6 +124,13 @@ class LauncherFrostTest {
         assertFalse(SessionPrefs.frostCards(app))
         assertEquals(FROST_MAX, SessionPrefs.frostTransparency(app))
         assertEquals(0, SessionPrefs.frostCardTransparency(app))
+    }
+
+    @Test fun searchFindsTheFrostOnlyWhereSettingsShowsIt() {
+        val frosted = SettingsIndex.entries.single { it.frost }
+        assertTrue(frosted in SettingsIndex.search(app, "transparency", frost = true))
+        assertFalse(frosted in SettingsIndex.search(app, "transparency", frost = false))
+        assertTrue(SettingsIndex.search(app, "theme", frost = false).isNotEmpty())
     }
 
     @Test fun theWindowIsPreparedWhileBlurIsOffAndShowsNoWallpaperUntilShown() {
