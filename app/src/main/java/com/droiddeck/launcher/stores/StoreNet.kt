@@ -66,7 +66,8 @@ internal object StoreNet {
             when {
                 code !in 200..299 -> {
                     Log.w(TAG, "$method $code ${StoreLog.redactUrl(url)}")
-                    Reply(null, if (code == 408 || code >= 500) PutResult.UNKNOWN else PutResult.REJECTED)
+                    // -1 is a response that is not HTTP at all: the request is out, so the server may have taken it.
+                    Reply(null, if (code == 408 || code >= 500 || code < 0) PutResult.UNKNOWN else PutResult.REJECTED)
                 }
                 method == "PUT" || code == 204 || code == 205 -> Reply("", PutResult.ACCEPTED)
                 else -> Reply(readAll(conn), PutResult.ACCEPTED)

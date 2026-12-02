@@ -261,7 +261,7 @@ class EpicPlaytimeTest {
         EpicPlaytime.sessionStarted(app)
         writeConfig(file, appId to 130L)
         try {
-            EpicPlaytime.sessionEnded(app, server::fetch) { a, t, p ->
+            EpicPlaytime.sessionEnded(app, EpicPlaytime.takeStarted(), server::fetch) { a, t, p ->
                 server.record(a, t, p).also { SessionState.phase = SessionPhase.STARTING_GUEST }
             }
         } finally {
@@ -310,6 +310,61 @@ class EpicPlaytimeTest {
         assertEquals(listOf(Upload("A", "first", 30), Upload("A", "second", 25)), server.uploads)
         assertEquals(130L, minutes(file, first))
         assertEquals(75L, minutes(file, second))
+    }
+
+    @Test
+    fun aMissingTokenKeepsTheMinutesForTheNextSession() {
+        // expired, with a refresh token that cannot be refreshed here: there is no token to send with
+        EpicCredentialStore.save(app, EpicCredentialStore.TokenResult("token-A", "refresh", "A", "A", System.currentTimeMillis() - 3_600_000L), merge = false)
+        val appId = install("epic", 2154891481L)
+        val file = steamFile().also { writeConfig(it, appId to 100L) }
+        val server = Server()
+        EpicPlaytime.sessionStarted(app)
+        writeConfig(file, appId to 115L)
+
+        server.end()
+
+        assertEquals(0, server.fetches)
+        assertTrue(server.uploads.isEmpty())
+        assertEquals(15L, EpicPrefs.get(app).getLong("playPending:A:epic", 0L))
+
+        signIn("A")
+        server.reply = totals("epic" to 6000)
+        EpicPlaytime.sessionStarted(app)
+        server.end()
+        assertEquals(listOf(Upload("A", "epic", 15)), server.uploads)
+    }
+
+    @Test
+    fun anUnconfirmedUploadAddsNothingToTheDisplay() {
+        signIn("A")
+        val appId = install("epic", 2154891481L)
+        val file = steamFile().also { writeConfig(it, appId to 100L) }
+        // 1800 minutes on the server while Steam shows 100; the upload goes unanswered and so does the check on it
+        val server = Server().apply { result = PutResult.UNKNOWN }
+        server.replies += totals("epic" to 108_000)
+        server.replies += null
+        EpicPlaytime.sessionStarted(app)
+        writeConfig(file, appId to 130L)
+
+        server.end()
+
+        assertEquals(1800L, minutes(file, appId))
+    }
+
+    @Test
+    fun aCounterMissingAtTheEndIsNoGain() {
+        signIn("A")
+        val appId = install("epic", 2154891481L)
+        val file = steamFile().also { writeConfig(it, appId to -1L) }
+        val server = Server()
+        EpicPlaytime.sessionStarted(app)
+        writeConfig(file)
+
+        server.end()
+
+        assertEquals(0, server.fetches)
+        assertTrue(server.uploads.isEmpty())
     }
 
     private fun signIn(account: String) {
@@ -387,6 +442,6 @@ class EpicPlaytimeTest {
             return result
         }
 
-        fun end() = EpicPlaytime.sessionEnded(app, ::fetch, ::record)
+        fun end() = EpicPlaytime.sessionEnded(app, EpicPlaytime.takeStarted(), ::fetch, ::record)
     }
 }

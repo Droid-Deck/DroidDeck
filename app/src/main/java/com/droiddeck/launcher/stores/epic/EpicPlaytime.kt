@@ -39,10 +39,10 @@ internal object EpicPlaytime {
     private val RETIRED_PREFIXES = listOf("playOwner:", "playFileBase:")
     private const val MACHINE_KEY = "playMachine"
 
-    private class Game(val artifact: String, val appId: Int)
+    internal class Game(val artifact: String, val appId: Int)
 
     /** The signed-in account, its Steam config file and each installed Epic game's Steam minutes when the guest started. */
-    private class Start(val account: String, val file: File, val minutes: Map<Game, Long>)
+    internal class Start(val account: String, val file: File, val minutes: Map<Game, Long>)
 
     @Volatile private var start: Start? = null
 
@@ -53,28 +53,35 @@ internal object EpicPlaytime {
             val account = EpicCredentialStore.load(app)?.accountId?.takeIf { it.isNotBlank() } ?: return@runCatching null
             val file = SteamLocalConfig.configFile(SessionPrefs.activeSteamRoot(app))?.canonicalFile ?: return@runCatching null
             val shown = SteamLocalConfig.playtimes(file.readText())
-            Start(account, file, installedGames(app).associateWith { shown[it.appId] ?: 0L })
+            Start(account, file, installedGames(app).associateWith { (shown[it.appId] ?: 0L).coerceAtLeast(0L) })
         }.getOrNull()
     }
 
+    /** Takes the snapshot of the session that just stopped, so its end worker settles that session and no later one. */
+    fun takeStarted(): Start? {
+        val taken = start
+        start = null
+        return taken
+    }
+
     /**
-     * Runs once Steam has exited. Every installed Epic game Steam counted up since [sessionStarted] is pushed to
-     * Epic, and the server's total, plus whatever is still waiting to go up, is written back for those games only.
+     * Settles one stopped session once Steam has exited. Every Epic game Steam counted up since it started is pushed
+     * to Epic, and the server's total, plus whatever is still waiting to go up, is written back for those games only.
      * A session that moved no Epic game makes no request at all.
      */
+    @Synchronized
     fun sessionEnded(
         context: Context,
+        started: Start?,
         fetch: (String, String) -> String? = ::fetchTotals,
         upload: (String, String, String) -> PutResult = ::uploadSession,
     ) {
         val app = context.applicationContext
-        val started = start ?: return
-        start = null
+        started ?: return
         val prefs = EpicPrefs.get(app)
-        val token = EpicCredentialStore.getValidAccessToken(app) ?: return
         if (EpicCredentialStore.load(app)?.accountId != started.account) return
         val now = runCatching { SteamLocalConfig.playtimes(started.file.readText()) }.getOrNull() ?: return
-        val played = started.minutes.filter { (game, was) -> (now[game.appId] ?: 0L) > was }
+        val played = started.minutes.mapNotNull { (game, was) -> now[game.appId]?.takeIf { it > was }?.let { game to (it - was) } }
         prefs.edit().apply {
             for (key in prefs.all.keys) when {
                 RETIRED_PREFIXES.any(key::startsWith) -> remove(key)
@@ -82,11 +89,13 @@ internal object EpicPlaytime {
             }
         }.apply()
         val pending = pendingMinutes(prefs, started.account).toMutableMap()
-        for ((game, was) in played) pending[game.artifact] = (pending[game.artifact] ?: 0L) + now[game.appId]!! - was
+        for ((game, gain) in played) pending[game.artifact] = (pending[game.artifact] ?: 0L) + gain
         if (pending.isEmpty()) return
         val editor = prefs.edit()
         for ((artifact, minutes) in pending) editor.putLong(PENDING_PREFIX + started.account + ":" + artifact, minutes)
         editor.apply()
+        // Sought only once the minutes are safe: without a token they wait for the next session end.
+        val token = EpicCredentialStore.getValidAccessToken(app) ?: return
         var totals = fetch(started.account, token)?.let(::parseMinutes) ?: return
         for (artifact in pending.keys.toList()) {
             val minutes = pending.getValue(artifact)
@@ -97,9 +106,9 @@ internal object EpicPlaytime {
                 PutResult.UNKNOWN -> {
                     // The request went out but no answer came back, so the server may have counted it. Only a total
                     // that grew by the whole upload says it did; with no second answer there is no telling, so it is
-                    // let go rather than counted twice.
+                    // let go rather than counted twice, and the display keeps the last total the server did report.
                     val after = fetch(started.account, token)?.let(::parseMinutes)
-                    if (after == null) totals[artifact] = before + minutes else totals = after
+                    if (after != null) totals = after
                     after == null || (after[artifact] ?: 0L) - before >= minutes
                 }
             }
@@ -110,7 +119,7 @@ internal object EpicPlaytime {
                 Log.w(TAG, "upload app $artifact: $minutes min not confirmed; retries with the next session")
             }
         }
-        show(started.file, played.keys, totals, pending)
+        show(started.file, played.map { it.first }, totals, pending)
     }
 
     /** Shows the server's total, plus the minutes still waiting to go up, for the games this session played. */

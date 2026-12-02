@@ -860,6 +860,7 @@ class SessionService : Service() {
         watchLaunchRequests(sessionRoot)
         watchSyncWanted(root)
         EsyncPacks.fetchInBackground(this, root)
+        com.droiddeck.launcher.stores.epic.EpicPlaytime.sessionStarted(applicationContext)
         val pid = SessionEvents.step("guest-launch") { HostProcess.start(line, hostEnv.asArray(), root, { status ->
             if (gen != sessionGen) {
                 Log.i(TAG, "an earlier session's process ended ($status); the current one carries on")
@@ -883,7 +884,6 @@ class SessionService : Service() {
             return
         }
         sessionPid = pid
-        com.droiddeck.launcher.stores.epic.EpicPlaytime.sessionStarted(applicationContext)
         if (pid > 1) {
             raiseTracer(pid, gen)
             SessionEvents.guestStarted(pid)
@@ -2279,8 +2279,10 @@ class SessionService : Service() {
                     val failureStatus = SessionState.failureStatus ?: status
                     SessionEvents.fail(code, message, failureStatus)
                 }
+                // Taken here, on the stop path itself, so the worker settles this session even if a new one starts first.
+                val playtime = com.droiddeck.launcher.stores.epic.EpicPlaytime.takeStarted()
                 Thread({
-                    runCatching { com.droiddeck.launcher.stores.epic.EpicPlaytime.sessionEnded(applicationContext) }
+                    runCatching { com.droiddeck.launcher.stores.epic.EpicPlaytime.sessionEnded(applicationContext, playtime) }
                         .onFailure { Log.w(TAG, "epic playtime sync failed", it) }
                 }, "epic-playtime-end").start()
                 SessionState.steamVr = false

@@ -81,6 +81,13 @@ class StoreNetTest {
     }
 
     @Test
+    fun putIsUnknownWhenTheAnswerIsNotHttp() {
+        var result: PutResult? = null
+        withResponse("GARBAGE") { result = put(it) }
+        assertEquals(PutResult.UNKNOWN, result)
+    }
+
+    @Test
     fun putIsRefusedWhenNothingWentOut() {
         val probe = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
         val url = "http://127.0.0.1:${probe.localPort}/bulk"

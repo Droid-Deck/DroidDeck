@@ -126,4 +126,17 @@ class SteamLocalConfigTest {
         val both = shortcut.replace("\"UseSteamControllerConfig\" \"2\"", "\"UseSteamControllerConfig\" \"2\" \"Playtime\" \"7\"")
         assertEquals(mapOf(signed to 120L), SteamLocalConfig.playtimes(both))
     }
+
+    @Test
+    fun anUnreadableSteamCounterIsNotReplacedByTheRootOne() {
+        val text = """
+            "UserLocalConfigStore"
+            {
+                "apps" { "620" { "Playtime" "754" } }
+                "Software" { "Valve" { "Steam" { "apps" { "620" { "Playtime" "abc" } } } } }
+            }
+        """.trimIndent()
+        assertEquals(emptyMap<Int, Long>(), SteamLocalConfig.playtimes(text))
+        assertEquals(0L, SteamLocalConfig.appStats(text, 620)?.playtimeMinutes)
+    }
 }
