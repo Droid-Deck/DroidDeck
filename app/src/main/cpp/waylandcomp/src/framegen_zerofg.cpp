@@ -97,7 +97,6 @@ uint64_t typical_interval_ns() {
     return sorted[g_interval_count / 2];
 }
 
-// A new real frame reached the compositor: the interval to the one before is the pair's.
 void note_sequence(uint64_t sequence) {
     if (sequence == g_last_sequence) return;
     const uint64_t now = now_ns();
@@ -133,7 +132,6 @@ uint32_t pair_capacity(uint32_t wanted) {
 
 // The scene layer (sc_layer.c) shows a group of [count] generated frames and then B, frame k of the group
 // max(k, round(k * gap / (count + 1))) refreshes after the first, a group every game frame interval.
-// The phase is where the generated frame's refresh falls between A's and B's refreshes.
 float layer_phase(uint32_t index, uint32_t count, uint64_t period) {
     const float even = static_cast<float>(index + 1) / static_cast<float>(count + 1);
     const uint64_t gap = typical_interval_ns();
@@ -159,7 +157,6 @@ float layer_phase(uint32_t index, uint32_t count, uint64_t period) {
 
 // Through the swapchain the compositor presents the group back to back in FIFO: generated frame
 // [index] is shown (count - index) refreshes before B, and B (count_A - count) refreshes later after A
-// than their ticks are apart. The phase is where its refresh falls between A's and B's.
 float pair_phase(uint32_t index, uint32_t count) {
     if (g_external_count == count && index < count) return std::clamp(g_external_phases[index], 0.01f, 0.99f);
     const float even = static_cast<float>(index + 1) / static_cast<float>(count + 1);
