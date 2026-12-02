@@ -424,6 +424,8 @@ int dd_venc_ioctl(int fd, unsigned long request, void *arg, int *rc) __attribute
 int dd_vdec_ioctl(int fd, unsigned long request, void *arg, int *rc) __attribute__((visibility("hidden")));
 int dd_winebus_rumble_ioctl(int (*real)(int, unsigned long, void *), int fd, unsigned long request,
                             void *arg, void *caller, int *rc) __attribute__((visibility("hidden")));
+void dd_ring_pad_sdl_id(int fd, unsigned long request, void *arg, void *caller, int rc)
+    __attribute__((visibility("hidden")));
 int dd_writewatch_ioctl(int (*real)(int, unsigned long, void *), int fd, unsigned long request, void *arg,
                         int *rc) __attribute__((visibility("hidden")));
 
@@ -444,6 +446,7 @@ int ioctl(int fd, unsigned long request, ...) {
     if (dd_winebus_rumble_ioctl(real, fd, request, arg, __builtin_return_address(0), &rc)) return rc;
     if (dd_writewatch_ioctl(real, fd, request, arg, &rc)) return rc;
     if (!dd_kgsl_poll(real, fd, request, arg, &rc)) rc = quest_kgsl_ioctl(real, fd, request, arg);
+    dd_ring_pad_sdl_id(fd, request, arg, __builtin_return_address(0), rc);
     dd_kgsl_track(real, fd, request, arg, &rc);
     dd_kgsl_chip_id_fixup(request, arg, rc);
     if (arg == NULL || !is_link_query(request)) return rc;

@@ -1245,6 +1245,11 @@
     <string name="agent_action_prepare">準備</string>
     <string name="agent_connection_off">無線偵錯無法連線；按「配對」即可開啟</string>
     <string name="agent_action_pair">配對</string>
+    <string name="agent_step_connection_quest_hint">Quest 沒有配對畫面。請在電腦上執行一次：adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS 及 adb tcpip 5555。然後輕按「允許」，並在頭戴裝置中接受提示</string>
+    <string name="agent_action_allow">允許</string>
+    <string name="agent_connection_quest_waiting">在頭戴裝置中接受「要允許偵錯嗎？」，並剔選「一律允許」</string>
+    <string name="agent_connection_quest_failed">無法連接。請在頭戴裝置中接受偵錯提示；如果沒有出現提示，請在電腦上執行 adb tcpip 5555 後再試一次</string>
+    <string name="agent_connection_quest_off">無法連接無線偵錯。輕按「允許」重新設定</string>
     <string name="agent_action_install">安裝</string>
     <string name="agent_action_sign_in">登入</string>
     <string name="upd_pr">PR #%1$d</string>
@@ -2106,6 +2111,7 @@
     <string name="bottom_qam_layout_left">左側</string>
     <string name="bottom_qam_layout_center">置中</string>
     <string name="bottom_qam_layout_right">右側</string>
+    <string name="bottom_qam_layout_split">分割</string>
     <string name="bottom_qam_unavailable">Steam 快速存取選單暫時無法使用。</string>
     <string name="bottom_page_telemetry">遊戲內數據</string>
     <string name="bottom_hud_group">下方螢幕 HUD</string>

@@ -739,10 +739,8 @@ char *getcwd(char *buf, size_t size) {
     static char *(*orig_getcwd)(char *, size_t) = NULL;
     if (!orig_getcwd) orig_getcwd = (char *(*)(char *, size_t))dlsym(RTLD_NEXT, "getcwd");
     char *res = orig_getcwd ? orig_getcwd(buf, size) : NULL;
-    if (res) {
-        size_t len = strlen(res);
-        guest_path_of_mount_source(res, len, buf ? size : len + 1, NULL);
-    }
+    if (res && !buf) return guest_path_of_allocated_mount_source(res);
+    if (res) guest_path_of_mount_source(res, strlen(res), size, NULL);
     return res;
 }
 
@@ -790,7 +788,8 @@ char *realpath(const char *path, char *resolved_path) {
             }
         }
     }
-    if (res) guest_path_of_mount_source(res, strlen(res), resolved_path ? PATH_MAX : strlen(res) + 1, NULL);
+    if (res && !resolved_path) return guest_path_of_allocated_mount_source(res);
+    if (res) guest_path_of_mount_source(res, strlen(res), PATH_MAX, NULL);
     return res;
 }
 

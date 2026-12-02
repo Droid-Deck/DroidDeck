@@ -1392,6 +1392,11 @@
     <string name="agent_action_prepare">Prepare</string>
     <string name="agent_connection_off">Wireless debugging isn\'t reachable; Pair turns it on</string>
     <string name="agent_action_pair">Pair</string>
+    <string name="agent_step_connection_quest_hint">Quest has no pairing screen. From a computer, run once: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS and adb tcpip 5555. Then tap Allow and accept the prompt in the headset</string>
+    <string name="agent_action_allow">Allow</string>
+    <string name="agent_connection_quest_waiting">Accept “Allow debugging?” in the headset, with Always allow ticked</string>
+    <string name="agent_connection_quest_failed">Couldn\'t connect. Accept the debugging prompt in the headset, or if none appeared, run adb tcpip 5555 from a computer and try again</string>
+    <string name="agent_connection_quest_off">Wireless debugging isn\'t reachable. Tap Allow to set it up again</string>
     <string name="agent_action_install">Install</string>
     <string name="agent_action_sign_in">Sign in</string>
     <string name="agent_action_free">Free models</string>
@@ -2414,6 +2419,7 @@
     <string name="bottom_qam_layout_left">Left</string>
     <string name="bottom_qam_layout_center">Center</string>
     <string name="bottom_qam_layout_right">Right</string>
+    <string name="bottom_qam_layout_split">Split</string>
     <string name="bottom_qam_unavailable">Steam\'s Quick Access menu is not available yet.</string>
     <string name="bottom_page_telemetry">In-game stats</string>
     <string name="bottom_hud_group">Bottom screen HUD</string>
