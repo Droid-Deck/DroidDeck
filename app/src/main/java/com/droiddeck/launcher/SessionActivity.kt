@@ -3952,8 +3952,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
      *  so say why instead of closing as if it had ended by itself. */
     private fun bridgeKilledHint(): EndHint? {
         val killed = com.droiddeck.launcher.gpu.VkBridgeComponent.killedDuringSession() ?: return null
-        return EndHint(getString(if (killed.lowMemory) R.string.session_end_bridge_low_memory else R.string.session_end_bridge_killed),
-            evenOnSuccess = true)
+        return EndHint(if (killed.lowMemory) getString(R.string.session_end_bridge_low_memory)
+            else getString(R.string.session_end_bridge_killed, getString(R.string.report_problem)), evenOnSuccess = true)
     }
 
     private fun sessionEndHint(log: File?): EndHint? {
