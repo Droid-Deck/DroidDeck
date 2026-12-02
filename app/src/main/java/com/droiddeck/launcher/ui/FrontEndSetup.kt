@@ -840,7 +840,7 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
                 ) {
                     host.open = if (host.open == "fg") null else "fg"
                 }
-                FrameGenMenu(
+                if (host.open == "fg") FrameGenMenu(
                     mode = if (frameGenProfileKey != null) gameFrameGenMode else s.frameGen,
                     lossless = s.lossless,
                     onPick = { mode ->
