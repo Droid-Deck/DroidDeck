@@ -1570,6 +1570,22 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (drawerLayerOpen) drawerBackRequests++ else drawerOpen = false
     }
 
+    override fun xrSendKey(code: Int, down: Boolean) {
+        if (CompositorHost.isStarted) sendGuestKey(code, down, 32)
+    }
+
+    override fun xrTypeText(text: String) = xrKeys.type(text)
+
+    override fun xrTapKey(keyCode: Int) = xrKeys.tap(keyCode)
+
+    /** The VR keyboard's keys go straight to the game, past the menu and pad handling a real key passes through. */
+    private val xrKeys by lazy {
+        com.droiddeck.launcher.input.KeyboardHost(this) { event ->
+            CompositorHost.isStarted && (event.action != KeyEvent.ACTION_DOWN || event.repeatCount == 0) &&
+                com.droiddeck.launcher.input.GuestKeys.send(event) { code, pressed -> sendGuestKey(code, pressed, 16) }
+        }
+    }
+
     @androidx.compose.runtime.Composable
     private fun SessionMenu(
         docked: Boolean,
@@ -2183,6 +2199,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun togglePcKeyboard() {
         drawerOpen = false
+        if (com.droiddeck.launcher.session.xr.XrPanels.toggleGameKeyboard(pc = true)) return
         hidePrimaryKeyboard()
         onScreenControls?.releaseAll()
         bottomInputControls?.releaseAll()
@@ -2192,12 +2209,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun showPrimaryKeyboard() {
         pendingFieldKeyboard = false
         fieldKeyboardOnPrimary = false
+        if (com.droiddeck.launcher.session.xr.XrPanels.showGameKeyboard(pc = false)) return
         keyboard?.show()
     }
 
     private fun togglePrimaryKeyboard() {
         pendingFieldKeyboard = false
         fieldKeyboardOnPrimary = false
+        if (com.droiddeck.launcher.session.xr.XrPanels.toggleGameKeyboard(pc = false)) return
         keyboard?.toggle()
     }
 

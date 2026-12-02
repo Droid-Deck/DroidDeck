@@ -142,9 +142,11 @@ class XrInteractionTest {
         val panel = panel()
         val interaction = XrInteraction()
         interaction.update(head, listOf(aim(0.48f, -0.28f, trigger = 0.9f), idle), listOf(panel), 0.014f)
+        assertEquals(1f, panel.width, 1e-4f)
+        assertEquals(0.6f, panel.height, 1e-4f)
         interaction.update(head, listOf(aim(0.78f, -0.48f, trigger = 0.9f), idle), listOf(panel), 0.014f)
-        assertEquals(1.28f, panel.width, 1e-3f)
-        assertEquals(0.78f, panel.height, 1e-3f)
+        assertEquals(1.3f, panel.width, 1e-3f)
+        assertEquals(0.8f, panel.height, 1e-3f)
         assertEquals(-0.5f, panel.pose.position.x - panel.width / 2f, 1e-3f)
         assertEquals(1.9f, panel.pose.position.y + panel.height / 2f, 1e-3f)
         interaction.update(head, listOf(aim(-2f, 2f, trigger = 0.9f), idle), listOf(panel), 0.014f)
@@ -179,5 +181,55 @@ class XrInteractionTest {
         interaction.release(panel, out)
         assertTrue(out.events.single() is XrPointerEvent.Cancel)
         assertFalse(interaction.holding(panel))
+    }
+
+    @Test
+    fun aReleaseAimedAwayFromThePanelCancels() {
+        val panel = panel()
+        val interaction = XrInteraction()
+        interaction.update(head, listOf(aim(trigger = 0.9f), idle), listOf(panel), 0.014f)
+        val away = XrHand(Pose(), Pose(Quat.yaw(Math.PI.toFloat()), Vec3(0f, 1.6f, 0f)), 0f, 0f, 0f, 0f, 0, true)
+        val out = interaction.update(head, listOf(away, idle), listOf(panel), 0.014f)
+        assertTrue(out.events.single() is XrPointerEvent.Cancel)
+    }
+
+    @Test
+    fun aPanelOneControllerHoldsCannotBeTakenByTheOther() {
+        val panel = panel()
+        val interaction = XrInteraction()
+        interaction.update(head, listOf(aim(0.48f, -0.28f, trigger = 0.9f), idle), listOf(panel), 0.014f)
+        interaction.update(head, listOf(aim(0.48f, -0.28f, trigger = 0.9f), aim(squeeze = 0.9f)), listOf(panel), 0.014f)
+        val out = interaction.update(head, listOf(aim(0.48f, -0.28f, trigger = 0.9f), aim(0.3f, squeeze = 0.9f)), listOf(panel), 0.014f)
+        assertEquals(0f, panel.pose.position.x, 1e-3f)
+        assertTrue(out.events.isEmpty())
+    }
+
+    @Test
+    fun losingFocusCancelsAndAButtonStillHeldNeedsANewPress() {
+        val panel = panel()
+        val interaction = XrInteraction()
+        interaction.update(head, listOf(aim(trigger = 0.9f), idle), listOf(panel), 0.014f)
+        val out = XrInteractionOut()
+        interaction.cancel(out)
+        assertTrue(out.events.single() is XrPointerEvent.Cancel)
+        assertFalse(interaction.holding(panel))
+        val stillHeld = interaction.update(head, listOf(aim(trigger = 0.9f), idle), listOf(panel), 0.014f)
+        assertTrue(stillHeld.events.isEmpty())
+        interaction.update(head, listOf(aim(), idle), listOf(panel), 0.014f)
+        val pressed = interaction.update(head, listOf(aim(trigger = 0.9f), idle), listOf(panel), 0.014f)
+        assertTrue(pressed.events.single() is XrPointerEvent.Down)
+    }
+
+    @Test
+    fun bothControllersPressOnePanelAtOnce() {
+        val panel = panel()
+        val interaction = XrInteraction()
+        val first = interaction.update(head, listOf(aim(-0.2f, trigger = 0.9f), aim(0.2f)), listOf(panel), 0.014f)
+        assertEquals(2, first.cursors.getValue(panel).size)
+        assertEquals(0, (first.events.single() as XrPointerEvent.Down).hand)
+        val second = interaction.update(head, listOf(aim(-0.2f, trigger = 0.9f), aim(0.2f, trigger = 0.9f)), listOf(panel), 0.014f)
+        assertEquals(1, (second.events.single() as XrPointerEvent.Down).hand)
+        val up = interaction.update(head, listOf(aim(-0.2f, trigger = 0.9f), aim(0.2f)), listOf(panel), 0.014f)
+        assertEquals(1, (up.events.single() as XrPointerEvent.Up).hand)
     }
 }

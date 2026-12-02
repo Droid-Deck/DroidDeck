@@ -9,9 +9,12 @@ import android.view.Surface
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.KeyboardHide
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -22,6 +25,7 @@ import com.droiddeck.launcher.session.QuestExperimental
 import com.droiddeck.launcher.ui.AgentPage
 import com.droiddeck.launcher.ui.AgentPet
 import com.droiddeck.launcher.ui.DroidDeckTheme
+import com.droiddeck.launcher.ui.PcKeyboard
 import com.droiddeck.launcher.ui.PetFigure
 import com.droiddeck.launcher.ui.TypingRequest
 import com.droiddeck.launcher.ui.petStateNow
@@ -40,6 +44,11 @@ internal interface XrMenuHost {
     fun XrMenuContent()
     fun xrSetMenuOpen(open: Boolean)
     fun xrMenuBack()
+    /** A key of DroidDeck's PC keyboard, by Linux key code, to the game. */
+    fun xrSendKey(code: Int, down: Boolean)
+    /** Text from the laser keyboard to the game, as the Android keyboard sends it. */
+    fun xrTypeText(text: String)
+    fun xrTapKey(keyCode: Int)
 }
 
 /** What the immersive view's native loop offers: surface-backed layers it composites in front of the game. */
@@ -76,14 +85,14 @@ internal object XrPanels {
     private var menuHost: WeakReference<XrMenuHost>? = null
     private var scope: CoroutineScope? = null
 
-    private class Panel(val state: XrPanelState, val content: @Composable (State<Pair<Float, Float>?>) -> Unit) {
-        val cursorState = mutableStateOf<Pair<Float, Float>?>(null)
+    private class Panel(val state: XrPanelState, val content: @Composable (State<List<Pair<Float, Float>>>) -> Unit) {
+        val cursorState = mutableStateOf<List<Pair<Float, Float>>>(emptyList())
         var layerId = -1
         var window: XrPanelWindow? = null
         var openedMs = 0L
         var closingMs = 0L
         var resizing = false
-        var cursor: Pair<Float, Float>? = null
+        var cursor: List<Pair<Float, Float>> = emptyList()
     }
 
     private val panels = mutableListOf<Panel>()
@@ -97,6 +106,9 @@ internal object XrPanels {
     private var lastTick = 0
     private var menuFrom: Vec3? = null
     private val typing = mutableStateOf<TypingRequest?>(null)
+    /** The keyboard was opened for the game, from the session menu; a panel's text field takes it over while it types. */
+    private val gameKeyboard = mutableStateOf(false)
+    private val pcKeyboard = mutableStateOf(false)
 
     fun gateOpen(model: String, device: String, manufacturer: String, immersive: Boolean) =
         immersive && QuestExperimental.supported(model, device, manufacturer)
@@ -139,9 +151,12 @@ internal object XrPanels {
             source = null
             host = null
             ops.clear()
+            interaction.reset()
             panels.mapNotNull { it.window }.also { panels.clear() }
         }
         windows.forEach { it.release() }
+        typing.value = null
+        gameKeyboard.value = false
         gesture.reset(release = false)
         menuHost?.get()?.xrSetMenuOpen(false)
     }
@@ -161,7 +176,7 @@ internal object XrPanels {
         synchronized(lock) { source }?.leave()
     }
 
-    /** Main thread: a text field in a panel wants typing, so the laser keyboard opens under it. */
+    /** Main thread: a text field in a panel wants typing, so the laser keyboard opens. */
     fun startTyping(request: TypingRequest) {
         if (!immersiveActive) return
         typing.value = request
@@ -171,11 +186,31 @@ internal object XrPanels {
     fun stopTyping(request: TypingRequest) {
         if (typing.value !== request) return
         typing.value = null
-        close(XrPanelKind.KEYBOARD)
+        if (!gameKeyboard.value) close(XrPanelKind.KEYBOARD)
+    }
+
+    /**
+     * Main thread: the session menu's keyboards. [pc] picks DroidDeck's PC keyboard over the Android-style one;
+     * asking again for the one already open closes it. False off the immersive view, where the 2D keyboards stay.
+     */
+    fun toggleGameKeyboard(pc: Boolean): Boolean {
+        if (!immersiveActive) return false
+        if (gameKeyboard.value && pcKeyboard.value == pc && shown(XrPanelKind.KEYBOARD)) hideKeyboard()
+        else showGameKeyboard(pc)
+        return true
+    }
+
+    fun showGameKeyboard(pc: Boolean): Boolean {
+        if (!immersiveActive) return false
+        gameKeyboard.value = true
+        pcKeyboard.value = pc
+        open(XrPanelKind.KEYBOARD)
+        return true
     }
 
     private fun hideKeyboard() {
         typing.value = null
+        gameKeyboard.value = false
         close(XrPanelKind.KEYBOARD)
     }
 
@@ -202,7 +237,8 @@ internal object XrPanels {
         panels.firstOrNull { it.state.kind == kind }?.let { existing ->
             if (existing.closingMs != 0L) {
                 existing.closingMs = 0L
-                existing.openedMs = SystemClock.uptimeMillis() - ((1f - existing.state.scale) * OPEN_MS).toLong()
+                val elapsed = 1f - Math.cbrt((1.0 - existing.state.scale).coerceIn(0.0, 1.0)).toFloat()
+                existing.openedMs = SystemClock.uptimeMillis() - (elapsed * OPEN_MS).toLong()
             }
             return
         }
@@ -228,15 +264,20 @@ internal object XrPanels {
                 if (panel !in panels) return@post
                 panel.window = runCatching {
                     XrPanelWindow(context, surface, state.pixelWidth, state.pixelHeight) { panel.content(panel.cursorState) }
-                }.onFailure { Log.w(TAG, "could not show the ${kind.key} panel", it) }.getOrNull()
+                }.onFailure {
+                    Log.w(TAG, "could not show the ${kind.key} panel", it)
+                    panels -= panel
+                    ops += { if (source === layers) layers.destroyLayer(id) }
+                    if (kind == XrPanelKind.MENU) menuHost?.get()?.xrSetMenuOpen(false)
+                }.getOrNull()
             }
         }
     }
 
-    private fun contentFor(kind: XrPanelKind): @Composable (State<Pair<Float, Float>?>) -> Unit = when (kind) {
+    private fun contentFor(kind: XrPanelKind): @Composable (State<List<Pair<Float, Float>>>) -> Unit = when (kind) {
         XrPanelKind.MENU -> { cursor ->
             DroidDeckTheme {
-                XrPanelChrome(cursor, button = null, resizable = true) {
+                XrPanelChrome(cursor, buttons = emptyList(), resizable = true) {
                     menuHost?.get()?.XrMenuContent()
                 }
             }
@@ -244,16 +285,41 @@ internal object XrPanels {
         XrPanelKind.PET_HEAD -> { _ ->
             DroidDeckTheme { Box(Modifier.fillMaxSize()) { PetFigure(petStateNow(), Modifier.fillMaxSize()) } }
         }
-        XrPanelKind.KEYBOARD -> { _ ->
-            DroidDeckTheme { typing.value?.let { XrKeyboard(it, onHide = ::hideKeyboard) } }
+        XrPanelKind.KEYBOARD -> { cursor ->
+            DroidDeckTheme {
+                val buttons = listOf(
+                    XrPanelButton(Icons.Outlined.KeyboardHide, stringResource(R.string.pckb_hide), ::hideKeyboard),
+                    XrPanelButton(null, if (pcKeyboard.value) "Android" else "PC") { pcKeyboard.value = !pcKeyboard.value },
+                )
+                XrPanelChrome(cursor, buttons, resizable = true) { KeyboardContent() }
+            }
         }
         XrPanelKind.PET_CHAT -> { cursor ->
             DroidDeckTheme {
-                XrPanelChrome(cursor, XrPanelButton(XrCollapseIcon, stringResource(R.string.bottom_chat_close), ::collapseChat), resizable = true) {
+                XrPanelChrome(cursor, listOf(XrPanelButton(XrCollapseIcon, stringResource(R.string.bottom_chat_close), ::collapseChat)), resizable = true) {
                     AgentPage(Modifier.fillMaxSize().padding(horizontal = 12.dp), visible = true, startTyping = false, hidesPet = false)
                 }
             }
         }
+    }
+
+    /** A panel's text field takes the keyboard while it types; otherwise its keys go to the game. */
+    @Composable
+    private fun KeyboardContent() {
+        val request = typing.value
+        val host = menuHost?.get()?.takeIf { gameKeyboard.value }
+        val target = request?.let(::XrFieldTarget) ?: host?.let(::XrGameTarget) ?: return
+        if (pcKeyboard.value) {
+            val pcText = remember(request) { request?.let { XrPcText(XrFieldTarget(it)) } }
+            PcKeyboard(
+                sendKey = { code, down -> pcText?.key(code, down) ?: host?.xrSendKey(code, down) },
+                onAndroidKeyboard = { pcKeyboard.value = false },
+                onClose = ::hideKeyboard,
+                heightFraction = 1f,
+                showButtons = false,
+                hoverFeedback = true,
+            )
+        } else XrKeyboard(target)
     }
 
     private fun collapseChat() {
@@ -270,6 +336,8 @@ internal object XrPanels {
     fun frame() = synchronized(lock) {
         val host = host ?: return
         val layers = source ?: return
+        val frame = host.read()
+        lastHead = frame.head
         while (true) (ops.poll() ?: break).invoke()
         if (!orbImageSent) {
             orbImageSent = true
@@ -277,11 +345,9 @@ internal object XrPanels {
                 android.graphics.BitmapFactory.decodeResource(layers.context.resources, R.drawable.logo)
             }.getOrNull()?.let { layers.setOrbImage(it); it.recycle() }
         }
-        val frame = host.read()
         val now = SystemClock.uptimeMillis()
         val dt = if (lastFrameMs == 0L) 0f else ((now - lastFrameMs) / 1000f).coerceIn(0f, 0.1f)
         lastFrameMs = now
-        lastHead = frame.head
         val control = XrControlOut()
         animate(now, layers)
         val active = panels.filter { it.closingMs == 0L && it.window != null }
@@ -305,7 +371,12 @@ internal object XrPanels {
                 if (out.ticks[hand] && control.haptics[hand] == null) control.haptics[hand] = XrHaptic(12, 0.35f)
             }
             dispatch(out)
-        } else gesture.reset(release = false)
+        } else {
+            gesture.reset(release = false)
+            val out = XrInteractionOut()
+            interaction.cancel(out)
+            dispatch(out)
+        }
         control.orb = orb(now)
         panels.forEachIndexed { index, panel ->
             if (panel.layerId < 0 || panel.window == null) return@forEachIndexed
@@ -358,11 +429,15 @@ internal object XrPanels {
     private fun dispatch(out: XrInteractionOut) {
         val layers = source ?: return
         for (panel in panels) {
-            val cursor = out.cursors[panel.state]
+            val cursor = out.cursors[panel.state]?.toList().orEmpty()
             if (cursor != panel.cursor) {
                 panel.cursor = cursor
                 val target = panel.cursorState
-                main.post { target.value = cursor }
+                val window = panel.window
+                main.post {
+                    target.value = cursor
+                    window?.hover(cursor.firstOrNull())
+                }
             }
         }
         for (event in out.events) {
@@ -373,18 +448,29 @@ internal object XrPanels {
                     val from = panel.state.pose.position
                     main.post { expandChat(from) }
                 }
-                is XrPointerEvent.Resized -> resize(panel, layers)
-                is XrPointerEvent.Moved -> {
-                    val state = panel.state
-                    val head = lastHead
-                    main.post { XrPlacement.save(layers.context, state.kind, head, state.pose, state.width, state.height) }
+                is XrPointerEvent.Resized -> {
+                    savePlacement(panel, layers)
+                    resize(panel, layers)
                 }
+                is XrPointerEvent.Moved -> savePlacement(panel, layers)
                 else -> {
                     val window = panel.window
                     main.post { window?.pointer(event) }
                 }
             }
         }
+    }
+
+    /** XR thread: the place a move or resize ended at, read together now and saved on the main thread. */
+    private fun savePlacement(panel: Panel, layers: XrLayerSource) {
+        val state = panel.state
+        val kind = state.kind
+        val head = lastHead
+        val pose = state.pose
+        val width = state.width
+        val height = state.height
+        val context = layers.context
+        main.post { XrPlacement.save(context, kind, head, pose, width, height) }
     }
 
     /** XR thread: gives a resized panel a surface of its new size once its content has moved over to it. */
@@ -411,7 +497,6 @@ internal object XrPanels {
                     if (old >= 0) layers.destroyLayer(old)
                 } else layers.destroyLayer(id)
             }
-            XrPlacement.save(layers.context, state.kind, lastHead, state.pose, state.width, state.height)
         }
     }
 
@@ -446,16 +531,16 @@ internal object XrPlacement {
         XrPanelKind.MENU to Default(0f, 0.95f, -0.12f, 0.9f, 0.6f),
         XrPanelKind.PET_CHAT to Default(0.6f, 0.95f, -0.12f, 0.6f, 0.7f),
         XrPanelKind.PET_HEAD to Default(0.7f, 0.75f, -0.45f, 0.12f, 0.12f),
-        XrPanelKind.KEYBOARD to Default(0f, 0.7f, -0.4f, 0.72f, 0.27f),
+        XrPanelKind.KEYBOARD to Default(0f, 0.5f, -0.5f, 0.8f, 0.36f),
     )
 
     private fun prefs(context: Context) = context.getSharedPreferences("quest_xr_panels", Context.MODE_PRIVATE)
 
-    fun place(head: Pose, yaw: Float, distance: Float, dy: Float): Pose {
+    fun place(kind: XrPanelKind, head: Pose, yaw: Float, distance: Float, dy: Float): Pose {
         val angle = yawOf(head.forward) + yaw
         val direction = Quat.yaw(angle).rotate(Vec3.FORWARD)
         val position = head.position + direction * distance + Vec3(0f, dy, 0f)
-        return Pose(facing(position, head.position), position)
+        return Pose(kind.orient(position, head.position), position)
     }
 
     fun relative(head: Pose, position: Vec3): Triple<Float, Float, Float> {
@@ -474,7 +559,7 @@ internal object XrPlacement {
         val distance = values[1].coerceIn(XrUnits.MIN_DISTANCE, XrUnits.MAX_DISTANCE)
         val width = if (kind.resizable) values[3].coerceIn(XrUnits.MIN_METRES, XrUnits.MAX_METRES) else fallback.width
         val height = if (kind.resizable) values[4].coerceIn(XrUnits.MIN_METRES, XrUnits.MAX_METRES) else fallback.height
-        return Placed(place(head, values[0], distance, values[2].coerceIn(-1.5f, 1.5f)), width, height)
+        return Placed(place(kind, head, values[0], distance, values[2].coerceIn(-1.5f, 1.5f)), width, height)
     }
 
     fun save(context: Context, kind: XrPanelKind, head: Pose, pose: Pose, width: Float, height: Float) {

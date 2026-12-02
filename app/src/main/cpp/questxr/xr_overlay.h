@@ -1,6 +1,7 @@
 #pragma once
 #include <GLES3/gl3.h>
 #include <openxr/openxr.h>
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 #include "xr_host.h"
@@ -109,29 +110,44 @@ public:
         viewProjectionOf(eye, fov, matrix);
         const float eyeOrientation[4] = {eye.orientation.x, eye.orientation.y, eye.orientation.z, eye.orientation.w};
         const XrVec3 eyePosition{eye.position.x, eye.position.y, eye.position.z};
-        glDisable(GL_DEPTH_TEST);
-        glEnable(GL_BLEND);
-        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         glUseProgram(program_);
         glUniformMatrix4fv(viewProjection_, 1, GL_FALSE, matrix);
         glUniform3f(color_, 0.12f, 0.62f, 1.0f);
         glUniform1f(time_, seconds);
         glBindVertexArray(vertexArray_);
         glBindBuffer(GL_ARRAY_BUFFER, buffer_);
+        glEnable(GL_DEPTH_TEST);
+        glDepthFunc(GL_LEQUAL);
+        glDepthMask(GL_TRUE);
+        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+        glDisable(GL_BLEND);
+        glUniform1i(mode_, 0);
+        for (const auto &layer : control.layers) {
+            if (!layer.visible || !(layer.width > 0.f) || !(layer.height > 0.f)) continue;
+            if (layer.flags & DROIDDECK_XR_HOST_LAYER_HEAD_LOCKED) continue;
+            XrVec3 center{layer.pose.position[0], layer.pose.position[1], layer.pose.position[2]};
+            XrVec3 right = rotate(layer.pose.orientation, xrv(layer.width / 2.f, 0, 0));
+            XrVec3 up = rotate(layer.pose.orientation, xrv(0, layer.height / 2.f, 0));
+            quad(center - right - up, center + right - up, center - right + up, center + right + up, 0.f, 1.f);
+        }
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glDepthMask(GL_FALSE);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         for (int hand = 0; hand < 2; hand++) {
             float length = control.hands[hand].laser;
             if (!(length > 0.f) || !state.hands[hand].active) continue;
             const auto &aim = state.hands[hand].aim;
             XrVec3 start{aim.position[0], aim.position[1], aim.position[2]};
             XrVec3 direction = normalized(rotate(aim.orientation, xrv(0, 0, -1)));
-            XrVec3 end = start + direction * length;
+            XrVec3 end = start + direction * std::max(length - 0.004f, 0.f);
             XrVec3 side = normalized(cross(direction, eyePosition - start)) * 0.0022f;
             glUniform1i(mode_, 0);
             quad(start - side, start + side, end - side, end + side, 0.f, 1.f);
             XrVec3 right = rotate(eyeOrientation, xrv(1, 0, 0)) * 0.007f;
             XrVec3 up = rotate(eyeOrientation, xrv(0, 1, 0)) * 0.007f;
             glUniform1i(mode_, 1);
-            billboard(end, right, up);
+            billboard(end + normalized(eyePosition - end) * 0.008f, right, up);
         }
         if (control.orb.visible) {
             const auto &pose = control.orb.pose;
@@ -150,6 +166,8 @@ public:
         }
         glBindVertexArray(0);
         glDisable(GL_BLEND);
+        glDisable(GL_DEPTH_TEST);
+        glDepthMask(GL_TRUE);
     }
 
 private:

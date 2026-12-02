@@ -1,13 +1,22 @@
 package com.droiddeck.launcher.session.xr
 
+import kotlin.math.PI
 import kotlin.math.abs
 
-/** [barButton]: the grab bar has a button at its left end; the menu has its own close button instead. */
-internal enum class XrPanelKind(val key: String, val resizable: Boolean, val chrome: Boolean, val barButton: Boolean = false) {
+/**
+ * [barButton]: the grab bar has a button at its left end; the menu has its own close button instead.
+ * [tilt]: how far the panel leans back from upright, in radians, as a keyboard lies on a desk.
+ */
+internal enum class XrPanelKind(
+    val key: String, val resizable: Boolean, val chrome: Boolean, val barButton: Boolean = false, val tilt: Float = 0f,
+) {
     MENU("menu", resizable = true, chrome = true),
     PET_HEAD("pet_head", resizable = false, chrome = false),
     PET_CHAT("pet_chat", resizable = true, chrome = true, barButton = true),
-    KEYBOARD("keyboard", resizable = false, chrome = false),
+    KEYBOARD("keyboard_desk", resizable = true, chrome = true, barButton = true, tilt = (PI / 4).toFloat());
+
+    /** Turned towards [head] about the vertical axis, then leant back by [tilt]. */
+    fun orient(position: Vec3, head: Vec3): Quat = facing(position, head) * Quat.pitch(-tilt)
 }
 
 /** Where a panel is and how big, in metres; [pixelWidth] and [pixelHeight] are its surface's size. */
@@ -55,7 +64,8 @@ internal object XrUnits {
     const val DENSITY = 2f
     const val DPI = 320
     const val BAR_METRES = 52f / DP_PER_METRE
-    const val BAR_BUTTONS_METRES = 2 * 52f / DP_PER_METRE
+    const val BAR_BUTTONS_DP = 150f
+    const val BAR_BUTTONS_METRES = BAR_BUTTONS_DP / DP_PER_METRE
     const val GRIP_METRES = 0.05f
     const val MIN_METRES = 0.3f
     const val MAX_METRES = 1.6f
@@ -65,10 +75,10 @@ internal object XrUnits {
 }
 
 internal sealed class XrPointerEvent(val panel: XrPanelState) {
-    class Down(panel: XrPanelState, val x: Float, val y: Float) : XrPointerEvent(panel)
-    class Move(panel: XrPanelState, val x: Float, val y: Float) : XrPointerEvent(panel)
-    class Up(panel: XrPanelState, val x: Float, val y: Float) : XrPointerEvent(panel)
-    class Cancel(panel: XrPanelState) : XrPointerEvent(panel)
+    class Down(panel: XrPanelState, val x: Float, val y: Float, val hand: Int = 0) : XrPointerEvent(panel)
+    class Move(panel: XrPanelState, val x: Float, val y: Float, val hand: Int = 0) : XrPointerEvent(panel)
+    class Up(panel: XrPanelState, val x: Float, val y: Float, val hand: Int = 0) : XrPointerEvent(panel)
+    class Cancel(panel: XrPanelState, val hand: Int = 0) : XrPointerEvent(panel)
     class Scroll(panel: XrPanelState, val x: Float, val y: Float, val amount: Float) : XrPointerEvent(panel)
     class Back(panel: XrPanelState) : XrPointerEvent(panel)
     class Click(panel: XrPanelState) : XrPointerEvent(panel)
@@ -81,8 +91,12 @@ internal class XrInteractionOut {
     val masks = BooleanArray(2)
     val lasers = FloatArray(2)
     val ticks = BooleanArray(2)
-    /** Where each panel's cursor is, in its pixels; panels with no entry show none. */
-    val cursors = mutableMapOf<XrPanelState, Pair<Float, Float>>()
+    /** Where each controller points on each panel, in its pixels, left hand first; panels with no entry show none. */
+    val cursors = mutableMapOf<XrPanelState, MutableList<Pair<Float, Float>>>()
+
+    fun point(panel: XrPanelState, x: Float, y: Float) {
+        cursors.getOrPut(panel) { mutableListOf() } += x to y
+    }
 }
 
 /**
@@ -95,7 +109,7 @@ internal class XrInteraction {
         object None : Hold()
         class Press(val panel: XrPanelState, var x: Float, var y: Float) : Hold()
         class Move(val panel: XrPanelState, var offset: Vec3, val byGrip: Boolean) : Hold()
-        class Resize(val panel: XrPanelState, val plane: Pose, val width: Float, val height: Float) : Hold()
+        class Resize(val panel: XrPanelState, val plane: Pose, val width: Float, val height: Float, val startX: Float, val startY: Float) : Hold()
         class HeadPress(val panel: XrPanelState, val startX: Float, val startY: Float, val offset: Vec3) : Hold()
     }
 
@@ -114,10 +128,29 @@ internal class XrInteraction {
         Hold.None -> null
     }
 
+    /** Lets go of everything, as when the immersive view goes. A button still held counts only once let go and pressed again. */
+    fun reset() {
+        holds.fill(Hold.None)
+        trigger.fill(true)
+        grip.fill(true)
+        secondary.fill(true)
+    }
+
+    /** Cancels a press and ends a move or resize where it is, as when the headset loses focus; then [reset]. */
+    fun cancel(out: XrInteractionOut) {
+        for ((hand, hold) in holds.withIndex()) when (hold) {
+            is Hold.Press -> out.events += XrPointerEvent.Cancel(hold.panel, hand)
+            is Hold.Move -> out.events += XrPointerEvent.Moved(hold.panel)
+            is Hold.Resize -> out.events += XrPointerEvent.Resized(hold.panel)
+            else -> Unit
+        }
+        reset()
+    }
+
     /** Lets go of [panel], as when it closes. */
     fun release(panel: XrPanelState, out: XrInteractionOut) {
         for (hand in 0..1) if (held(holds[hand]) === panel) {
-            if (holds[hand] is Hold.Press) out.events += XrPointerEvent.Cancel(panel)
+            if (holds[hand] is Hold.Press) out.events += XrPointerEvent.Cancel(panel, hand)
             holds[hand] = Hold.None
         }
     }
@@ -141,7 +174,7 @@ internal class XrInteraction {
         val secondaryDown = secondary[index] && !wasSecondary
         val hold = holds[index]
         if (!hand.active) {
-            if (hold is Hold.Press) out.events += XrPointerEvent.Cancel(hold.panel)
+            if (hold is Hold.Press) out.events += XrPointerEvent.Cancel(hold.panel, index)
             if (hold is Hold.Move) out.events += XrPointerEvent.Moved(hold.panel)
             if (hold is Hold.Resize) out.events += XrPointerEvent.Resized(hold.panel)
             holds[index] = Hold.None
@@ -157,7 +190,7 @@ internal class XrInteraction {
                     hold.offset = hold.offset.normalized() * wanted
                 }
                 val position = ray.toWorld(hold.offset)
-                panel.pose = Pose(facing(position, head.position), position)
+                panel.pose = Pose(panel.kind.orient(position, head.position), position)
                 out.masks[index] = true
                 out.lasers[index] = hold.offset.length
                 val released = if (hold.byGrip) !grip[index] else !trigger[index]
@@ -173,8 +206,8 @@ internal class XrInteraction {
                 hold.panel.hitPlane(ray, bounded = false, plane = hold.plane, w = hold.width, h = hold.height)?.let { hit ->
                     val left = -hold.width / 2f
                     val top = hold.height / 2f
-                    val width = (hit.x - left).coerceIn(XrUnits.MIN_METRES, XrUnits.MAX_METRES)
-                    val height = (top - hit.y).coerceIn(XrUnits.MIN_METRES, XrUnits.MAX_METRES)
+                    val width = (hold.width + hit.x - hold.startX).coerceIn(XrUnits.MIN_METRES, XrUnits.MAX_METRES)
+                    val height = (hold.height + hold.startY - hit.y).coerceIn(XrUnits.MIN_METRES, XrUnits.MAX_METRES)
                     panel.width = width
                     panel.height = height
                     panel.pose = Pose(hold.plane.orientation, hold.plane.toWorld(Vec3(left + width / 2f, top - height / 2f, 0f)))
@@ -189,17 +222,18 @@ internal class XrInteraction {
             is Hold.Press -> {
                 val panel = hold.panel
                 out.masks[index] = true
-                panel.hitPlane(ray, bounded = false)?.let { hit ->
+                val hit = panel.hitPlane(ray, bounded = false)
+                if (hit != null) {
                     val x = panel.pixelX(hit.x)
                     val y = panel.pixelY(hit.y)
-                    if (x != hold.x || y != hold.y) out.events += XrPointerEvent.Move(panel, x, y)
+                    if (x != hold.x || y != hold.y) out.events += XrPointerEvent.Move(panel, x, y, index)
                     hold.x = x; hold.y = y
                     out.lasers[index] = hit.distance
-                    out.cursors[panel] = x to y
+                    out.point(panel, x, y)
                 }
                 if (secondaryDown) out.events += XrPointerEvent.Back(panel)
                 if (triggerUp || !trigger[index]) {
-                    out.events += XrPointerEvent.Up(panel, hold.x, hold.y)
+                    out.events += if (hit != null) XrPointerEvent.Up(panel, hold.x, hold.y, index) else XrPointerEvent.Cancel(panel, index)
                     holds[index] = Hold.None
                 }
                 return
@@ -214,7 +248,7 @@ internal class XrInteraction {
                     if (moved > HEAD_DRAG_METRES) {
                         holds[index] = Hold.Move(panel, hold.offset, byGrip = false)
                         val position = ray.toWorld(hold.offset)
-                        panel.pose = Pose(facing(position, head.position), position)
+                        panel.pose = Pose(panel.kind.orient(position, head.position), position)
                         return
                     }
                 }
@@ -232,9 +266,11 @@ internal class XrInteraction {
         out.lasers[index] = hit.distance
         val x = panel.pixelX(hit.x)
         val y = panel.pixelY(hit.y)
-        out.cursors[panel] = x to y
-        val pressedElsewhere = holds.any { it is Hold.Press && it.panel === panel }
+        out.point(panel, x, y)
+        val other = holds[1 - index]
+        val heldByOther = held(other) === panel && other !is Hold.Press
         when {
+            heldByOther -> Unit
             gripDown -> {
                 holds[index] = Hold.Move(panel, ray.toLocal(panel.pose.position), byGrip = true)
                 out.ticks[index] = true
@@ -242,16 +278,16 @@ internal class XrInteraction {
             triggerDown && panel.kind == XrPanelKind.PET_HEAD ->
                 holds[index] = Hold.HeadPress(panel, hit.x, hit.y, ray.toLocal(panel.pose.position))
             triggerDown && panel.inResizeGrip(hit) -> {
-                holds[index] = Hold.Resize(panel, panel.pose, panel.width, panel.height)
+                holds[index] = Hold.Resize(panel, panel.pose, panel.width, panel.height, hit.x, hit.y)
                 out.ticks[index] = true
             }
             triggerDown && panel.inBar(hit) && !panel.inBarButtons(hit) -> {
                 holds[index] = Hold.Move(panel, ray.toLocal(panel.pose.position), byGrip = false)
                 out.ticks[index] = true
             }
-            triggerDown && !pressedElsewhere -> {
+            triggerDown -> {
                 holds[index] = Hold.Press(panel, x, y)
-                out.events += XrPointerEvent.Down(panel, x, y)
+                out.events += XrPointerEvent.Down(panel, x, y, index)
             }
         }
         if (holds[index] === Hold.None) {

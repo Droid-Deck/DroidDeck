@@ -81,9 +81,19 @@ internal class XrPanelWindow(
     private val presentation = PanelPresentation(context, display.display)
     private var downTime = 0L
     private var target: View? = null
+    /** The controllers pressing the panel, by hand, as fingers of one touch. */
+    private val touches = linkedMapOf<Int, Pair<Float, Float>>()
+    private var hovering: View? = null
+    private var hoverAt = 0f to 0f
+    private var cursor: Pair<Float, Float>? = null
 
     init {
-        presentation.show()
+        try {
+            presentation.show()
+        } catch (failure: RuntimeException) {
+            release()
+            throw failure
+        }
     }
 
     val displayId: Int get() = display.display.displayId
@@ -131,6 +141,29 @@ internal class XrPanelWindow(
         } ?: roots.lastOrNull()
     }
 
+    /** Sends every finger in [touches] to [target]; [action] is already shifted by its pointer index where it needs one. */
+    private fun sendTouches(action: Int, time: Long) {
+        val view = target ?: return
+        val location = IntArray(2)
+        view.getLocationOnScreen(location)
+        val properties = touches.keys.map { hand ->
+            MotionEvent.PointerProperties().apply { id = hand; toolType = MotionEvent.TOOL_TYPE_FINGER }
+        }.toTypedArray()
+        val coords = touches.values.map { (x, y) ->
+            MotionEvent.PointerCoords().apply { this.x = x - location[0]; this.y = y - location[1]; pressure = 1f; size = 1f }
+        }.toTypedArray()
+        val event = MotionEvent.obtain(downTime, time, action, touches.size, properties, coords, 0, 0, 1f, 1f, 0, 0,
+            InputDevice.SOURCE_TOUCHSCREEN, 0)
+        try {
+            view.dispatchTouchEvent(event)
+        } finally {
+            event.recycle()
+        }
+    }
+
+    private fun indexed(action: Int, hand: Int) =
+        action or (touches.keys.indexOf(hand) shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+
     private fun send(view: View, action: Int, x: Float, y: Float, time: Long, generic: Boolean, scroll: Float = 0f): Boolean {
         val location = IntArray(2)
         view.getLocationOnScreen(location)
@@ -154,20 +187,60 @@ internal class XrPanelWindow(
         }
     }
 
+    /** The laser resting on the panel, as a mouse hovering, so keys and buttons light under it. Null: it left. */
+    fun hover(at: Pair<Float, Float>?) {
+        cursor = at
+        if (target != null) return
+        val now = SystemClock.uptimeMillis()
+        val root = at?.let { (x, y) -> rootAt(x, y) }
+        if (root !== hovering) endHover(now)
+        if (root == null || at == null) return
+        if (hovering == null) send(root, MotionEvent.ACTION_HOVER_ENTER, at.first, at.second, now, generic = true)
+        send(root, MotionEvent.ACTION_HOVER_MOVE, at.first, at.second, now, generic = true)
+        hovering = root
+        hoverAt = at
+    }
+
+    private fun endHover(now: Long) {
+        hovering?.let { send(it, MotionEvent.ACTION_HOVER_EXIT, hoverAt.first, hoverAt.second, now, generic = true) }
+        hovering = null
+    }
+
     fun pointer(event: XrPointerEvent) {
         val now = SystemClock.uptimeMillis()
         when (event) {
             is XrPointerEvent.Down -> {
-                downTime = now
-                target = rootAt(event.x, event.y)?.also { send(it, MotionEvent.ACTION_DOWN, event.x, event.y, now, generic = false) }
+                if (event.hand in touches) return
+                touches[event.hand] = event.x to event.y
+                if (touches.size == 1) {
+                    endHover(now)
+                    downTime = now
+                    target = rootAt(event.x, event.y)
+                    sendTouches(MotionEvent.ACTION_DOWN, now)
+                } else sendTouches(indexed(MotionEvent.ACTION_POINTER_DOWN, event.hand), now)
             }
-            is XrPointerEvent.Move -> target?.let { send(it, MotionEvent.ACTION_MOVE, event.x, event.y, now, generic = false) }
+            is XrPointerEvent.Move -> {
+                if (event.hand !in touches) return
+                touches[event.hand] = event.x to event.y
+                sendTouches(MotionEvent.ACTION_MOVE, now)
+            }
             is XrPointerEvent.Up -> {
-                target?.let { send(it, MotionEvent.ACTION_UP, event.x, event.y, now, generic = false) }
-                target = null
+                if (event.hand !in touches) return
+                touches[event.hand] = event.x to event.y
+                if (touches.size > 1) {
+                    sendTouches(indexed(MotionEvent.ACTION_POINTER_UP, event.hand), now)
+                    touches -= event.hand
+                } else {
+                    sendTouches(MotionEvent.ACTION_UP, now)
+                    touches.clear()
+                    target = null
+                    hover(cursor)
+                }
             }
             is XrPointerEvent.Cancel -> {
-                target?.let { send(it, MotionEvent.ACTION_CANCEL, 0f, 0f, now, generic = false) }
+                if (event.hand !in touches) return
+                sendTouches(MotionEvent.ACTION_CANCEL, now)
+                touches.clear()
                 target = null
             }
             is XrPointerEvent.Scroll -> rootAt(event.x, event.y)?.let {

@@ -40,6 +40,7 @@ internal data class Quat(val x: Float, val y: Float, val z: Float, val w: Float)
     companion object {
         val IDENTITY = Quat(0f, 0f, 0f, 1f)
         fun yaw(radians: Float) = Quat(0f, sin(radians / 2f), 0f, cos(radians / 2f))
+        fun pitch(radians: Float) = Quat(sin(radians / 2f), 0f, 0f, cos(radians / 2f))
     }
 }
 

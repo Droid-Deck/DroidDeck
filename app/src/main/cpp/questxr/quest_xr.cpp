@@ -183,6 +183,8 @@ private:
     uint64_t hostPulse_[2]{};
     int visibleLayers_ = 0;
     XrOverlay overlay_;
+    Eye overlayEyes_[2];
+    GLuint overlayDepth_[2]{};
     DroidDeckXrHand inputs_[2]{};
     PFN_xrConvertTimeToTimespecTimeKHR convertTime_ = nullptr;
     bool timespecSupported_ = false;
@@ -353,11 +355,14 @@ private:
         }
         __android_log_print(ANDROID_LOG_INFO, "DroidDeckXR", "surface swapchain available=%d image layout=%d",
             surfaceSupported_, imageLayoutSupported_);
+        // A surface swapchain's image arrives upside down, and a quad's back face is not drawn, so
+        // panels need the layout flag to flip it.
+        surfaceSupported_ = surfaceSupported_ && imageLayoutSupported_;
         std::vector<const char *> enabled{XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME, XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME};
         if (timespecSupported_) enabled.push_back(XR_KHR_CONVERT_TIMESPEC_TIME_EXTENSION_NAME);
         if (performanceSupported_) enabled.push_back(XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME);
         if (surfaceSupported_) enabled.push_back(XR_KHR_ANDROID_SURFACE_SWAPCHAIN_EXTENSION_NAME);
-        if (surfaceSupported_ && imageLayoutSupported_) enabled.push_back(XR_FB_COMPOSITION_LAYER_IMAGE_LAYOUT_EXTENSION_NAME);
+        if (surfaceSupported_) enabled.push_back(XR_FB_COMPOSITION_LAYER_IMAGE_LAYOUT_EXTENSION_NAME);
         XrInstanceCreateInfoAndroidKHR androidInfo{XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR};
         androidInfo.applicationVM = app_->activity->vm;
         androidInfo.applicationActivity = app_->activity->clazz;
@@ -530,6 +535,13 @@ private:
             target.images.resize(count, {XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR});
             check(xrEnumerateSwapchainImages(target.swapchain, count, &count,
                 reinterpret_cast<XrSwapchainImageBaseHeader *>(target.images.data())), "images");
+            Eye &overlay = overlayEyes_[eye];
+            overlay.width = target.width; overlay.height = target.height;
+            check(xrCreateSwapchain(session_, &create, &overlay.swapchain), "overlay swapchain");
+            check(xrEnumerateSwapchainImages(overlay.swapchain, 0, &count, nullptr), "overlay image count");
+            overlay.images.resize(count, {XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR});
+            check(xrEnumerateSwapchainImages(overlay.swapchain, count, &count,
+                reinterpret_cast<XrSwapchainImageBaseHeader *>(overlay.images.data())), "overlay images");
         }
     }
 
@@ -638,6 +650,12 @@ private:
 
     void initializeGraphics() {
         glGenFramebuffers(1, &framebuffer_);
+        glGenRenderbuffers(2, overlayDepth_);
+        for (int eye = 0; eye < 2; eye++) {
+            glBindRenderbuffer(GL_RENDERBUFFER, overlayDepth_[eye]);
+            glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, overlayEyes_[eye].width, overlayEyes_[eye].height);
+        }
+        glBindRenderbuffer(GL_RENDERBUFFER, 0);
         glGenVertexArrays(1, &vertexArray_);
         GLuint vertex = shader(GL_VERTEX_SHADER,
             "#version 300 es\nout vec2 uv; uniform float eye; void main(){vec2 coordinate=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));uv=vec2(coordinate.x*0.5+eye*0.5,1.0-coordinate.y);gl_Position=vec4(coordinate*2.0-1.0,0.0,1.0);}");
@@ -708,9 +726,27 @@ private:
             glClearColor(0.f, 0.f, 0.f, 1.f);
             glClear(GL_COLOR_BUFFER_BIT);
         }
-        if (hostBuffers_) overlay_.draw(pose, fov, hostControl_, hostState_, seconds);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         if (glGetError() != GL_NO_ERROR) throw std::runtime_error("OpenGL render error");
+        glFlush();
+    }
+
+    // Lasers and the orb go in their own layer above the panels, which only the panels' depth hides.
+    void renderOverlay(int index, uint32_t image, const XrPosef &pose, const XrFovf &fov, float seconds) {
+        Eye &eye = overlayEyes_[index];
+        glBindFramebuffer(GL_FRAMEBUFFER, framebuffer_);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, eye.images[image].image, 0);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, overlayDepth_[index]);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+            throw std::runtime_error("Incomplete overlay framebuffer");
+        glViewport(0, 0, eye.width, eye.height);
+        glClearColor(0.f, 0.f, 0.f, 0.f); glClearDepthf(1.f);
+        glDepthMask(GL_TRUE);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        overlay_.draw(pose, fov, hostControl_, hostState_, seconds);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, 0);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        if (glGetError() != GL_NO_ERROR) throw std::runtime_error("OpenGL overlay error");
         glFlush();
     }
 
@@ -818,7 +854,7 @@ private:
         std::vector<XrCompositionLayerQuad> quads;
         std::vector<XrCompositionLayerImageLayoutFB> layouts;
         if (viewsValid) collectQuads(quads, layouts);
-        const bool uiOnly = !valid && viewsValid && (XrOverlay::active(hostControl_) || !quads.empty());
+        const bool uiOnly = !valid && viewsValid && !quads.empty();
         const bool draw = valid || uiOnly;
         const std::string capture = captureRequest();
         bool captured = valid;
@@ -840,11 +876,30 @@ private:
             projection[eye].subImage.swapchain = eyes_[eye].swapchain;
             projection[eye].subImage.imageRect.extent = {eyes_[eye].width, eyes_[eye].height};
         }
+        const bool overlay = viewsValid && hostBuffers_ && XrOverlay::active(hostControl_);
+        XrCompositionLayerProjectionView overlayViews[2]{{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}, {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
+        if (overlay) for (int eye = 0; eye < 2; eye++) {
+            uint32_t image = 0;
+            XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+            check(xrAcquireSwapchainImage(overlayEyes_[eye].swapchain, &acquire, &image), "acquire overlay image");
+            XrSwapchainImageWaitInfo imageWait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO}; imageWait.timeout = XR_INFINITE_DURATION;
+            check(xrWaitSwapchainImage(overlayEyes_[eye].swapchain, &imageWait), "wait overlay image");
+            renderOverlay(eye, image, views[eye].pose, views[eye].fov, seconds);
+            XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+            check(xrReleaseSwapchainImage(overlayEyes_[eye].swapchain, &release), "release overlay image");
+            overlayViews[eye].pose = views[eye].pose; overlayViews[eye].fov = views[eye].fov;
+            overlayViews[eye].subImage.swapchain = overlayEyes_[eye].swapchain;
+            overlayViews[eye].subImage.imageRect.extent = {overlayEyes_[eye].width, overlayEyes_[eye].height};
+        }
         XrCompositionLayerProjection layer{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
         layer.space = world_; layer.viewCount = 2; layer.views = projection;
+        XrCompositionLayerProjection overlayLayer{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
+        overlayLayer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+        overlayLayer.space = world_; overlayLayer.viewCount = 2; overlayLayer.views = overlayViews;
         std::vector<const XrCompositionLayerBaseHeader *> layers;
         if (draw) layers.push_back(reinterpret_cast<XrCompositionLayerBaseHeader *>(&layer));
         for (auto &quad : quads) layers.push_back(reinterpret_cast<XrCompositionLayerBaseHeader *>(&quad));
+        if (overlay) layers.push_back(reinterpret_cast<XrCompositionLayerBaseHeader *>(&overlayLayer));
         visibleLayers_ = (int)quads.size();
         XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO}; end.displayTime = frameState.predictedDisplayTime;
         end.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
@@ -885,13 +940,8 @@ private:
             quad.pose.orientation = {layer.pose.orientation[0], layer.pose.orientation[1], layer.pose.orientation[2], layer.pose.orientation[3]};
             quad.pose.position = {layer.pose.position[0], layer.pose.position[1], layer.pose.position[2]};
             quad.size = {layer.width, layer.height};
-            if (imageLayoutSupported_) {
-                layouts.push_back({XR_TYPE_COMPOSITION_LAYER_IMAGE_LAYOUT_FB, nullptr, XR_COMPOSITION_LAYER_IMAGE_LAYOUT_VERTICAL_FLIP_BIT_FB});
-                quad.next = &layouts.back();
-            } else {
-                const XrQuaternionf &q = quad.pose.orientation;
-                quad.pose.orientation = {q.w, q.z, -q.y, -q.x};
-            }
+            layouts.push_back({XR_TYPE_COMPOSITION_LAYER_IMAGE_LAYOUT_FB, nullptr, XR_COMPOSITION_LAYER_IMAGE_LAYOUT_VERTICAL_FLIP_BIT_FB});
+            quad.next = &layouts.back();
             quads.push_back(quad);
         }
     }
@@ -982,10 +1032,12 @@ private:
         if (display_ != EGL_NO_DISPLAY && context_ != EGL_NO_CONTEXT) {
             glDeleteFramebuffers(1, &framebuffer_); glDeleteVertexArrays(1, &vertexArray_);
             glDeleteTextures(1, &cpuTexture_); glDeleteProgram(sourceProgram_);
+            glDeleteRenderbuffers(2, overlayDepth_);
             overlay_.destroy();
         }
         if (env_) for (int index = 0; index < DROIDDECK_XR_HOST_LAYERS; index++) destroyLayer(env_, index);
         for (auto &eye : eyes_) if (eye.swapchain) xrDestroySwapchain(eye.swapchain);
+        for (auto &eye : overlayEyes_) if (eye.swapchain) xrDestroySwapchain(eye.swapchain);
         for (auto space : handSpaces_) if (space) xrDestroySpace(space);
         if (view_) xrDestroySpace(view_); if (world_) xrDestroySpace(world_);
         if (session_) xrDestroySession(session_);
