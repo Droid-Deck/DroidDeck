@@ -50,20 +50,20 @@ internal class FrostLook(val veil: Color, val lift: Float, val cardAlpha: Float)
 
 internal fun frostLook(palette: Palette, choice: FrostChoice): FrostLook {
     val light = palette.background.luminance() > 0.5f
-    // Android reports only the wallpaper's main colours, and any part of it can sit behind text.
-    val behind = if (light) Color.Black else Color.White
     val cardAlpha = if (!choice.cards) 1f else (if (light) CARD_LIGHT else CARD_DARK).at(choice.cardTransparency)
     val maxLift = maxOf(TEXT_LIFT_MAX.at(choice.transparency), if (choice.cards) TEXT_LIFT_MAX.at(choice.cardTransparency) else 0f)
-    fun readable(alpha: Float, lift: Float): Boolean {
+    // Android reports only the wallpaper's main colours, and any part of it can sit behind text.
+    fun readable(alpha: Float, lift: Float): Boolean = listOf(Color.Black, Color.White).all { behind ->
         val page = palette.background.copy(alpha = alpha).compositeOver(behind)
         val card = palette.surface.copy(alpha = cardAlpha).compositeOver(page)
         val hint = lerp(palette.onSurfaceVariant, palette.onBackground, lift)
-        return minOf(ThemeColors.contrast(hint, page), ThemeColors.contrast(hint, card)) >= ThemeColors.MIN_CONTRAST
+        minOf(ThemeColors.contrast(hint, page), ThemeColors.contrast(hint, card)) >= ThemeColors.MIN_CONTRAST
     }
     var low = 0f
     var high = FROST_TINT_MAX
     if (readable(low, maxLift)) high = low
-    else if (readable(high, maxLift)) repeat(FROST_SEARCH_STEPS) {
+    else if (!readable(high, maxLift)) high = 1f
+    else repeat(FROST_SEARCH_STEPS) {
         val mid = (low + high) / 2
         if (readable(mid, maxLift)) high = mid else low = mid
     }

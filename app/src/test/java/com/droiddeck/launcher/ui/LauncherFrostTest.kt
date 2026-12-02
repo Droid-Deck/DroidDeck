@@ -53,6 +53,26 @@ class LauncherFrostTest {
         }
     }
 
+    private fun custom(bg: Color, text: Color) = Palette(
+        "custom", graphite.label, graphite.detail,
+        background = bg, surface = bg, surfaceVariant = bg, line = bg, line2 = bg,
+        onBackground = text, onSurfaceVariant = text,
+        primary = text, primary2 = text, onPrimary = bg, signal = text, good = text,
+    )
+
+    @Test fun aMidGreyCustomPaletteStaysReadableOverBlackAndWhiteWallpaper() {
+        val grey = custom(Color(0xFF999999), Color.Black)
+        val look = look(grey, cards = false)
+        for (wallpaper in listOf(Color.Black, Color.White)) {
+            assertTrue("over $wallpaper", contrast(Color.Black, look.veil.compositeOver(wallpaper)) >= 4.5f)
+        }
+    }
+
+    @Test fun whenNoTintIsReadableTheVeilTurnsSolid() {
+        val dim = custom(Color.Black, Color(0xFF777777))
+        assertEquals(1f, look(dim, cards = false).veil.alpha)
+    }
+
     @Test fun atTheDefaultTransparencyTheVeilStaysUnderThreeQuarters() {
         for (theme in Themes.all) assertTrue(theme.id, look(theme, cards = true).veil.alpha <= 0.75f)
     }
