@@ -3177,8 +3177,11 @@ static int merge_wait_fds(int a, int b) {
     int r;
     do { r = poll(&p, 1, 100); } while (r < 0 && errno == EINTR);
     close(b);
-    if (r == 0) { close(a); return -2; }
-    return a;
+    if (r != 0) return a;
+    p.fd = a;
+    do { r = poll(&p, 1, 100); } while (r < 0 && errno == EINTR);
+    close(a);
+    return -2;
 }
 
 int vkp_blit_images(const struct vkp_blit *blits, int n) {

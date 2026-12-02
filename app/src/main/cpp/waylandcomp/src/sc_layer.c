@@ -723,9 +723,15 @@ static int layer_geometry(int w, int h, int scene_w, int scene_h, const struct v
 static ARect g_game_src, g_game_dst;
 static int g_game_geo_known;
 
+static void note_game_geometry(const int r[8]) {
+    g_game_src = (ARect){r[0], r[1], r[2], r[3]};
+    g_game_dst = (ARect){r[4], r[5], r[6], r[7]};
+    g_game_geo_known = 1;
+}
+
 static void apply_geometry(ASurfaceTransaction *tx, struct layer *l, const int r[8]) {
     ARect srcR = {r[0], r[1], r[2], r[3]}, dstR = {r[4], r[5], r[6], r[7]};
-    if (l == &g_layers[SC_LAYER_GAME]) { g_game_src = srcR; g_game_dst = dstR; g_game_geo_known = 1; }
+    if (l == &g_layers[SC_LAYER_GAME]) note_game_geometry(r);
     if (!l->geo_valid || memcmp(&srcR, &l->geo_src, sizeof(srcR)) || memcmp(&dstR, &l->geo_dst, sizeof(dstR))) {
         api.setGeometry(tx, l->sc, &srcR, &dstR, 0  );
         l->geo_src = srcR; l->geo_dst = dstR; l->geo_valid = 1;
@@ -1028,6 +1034,7 @@ int sc_layer_present(struct vkp_image *src, int scene_w, int scene_h, const stru
     struct layer *ol = layer_of(SC_LAYER_OVERLAY);
     int over_idx = -1;
     if (over) {
+        note_game_geometry(r);
         const int taken = overlay_slot(ol, over->img, &over_idx, &blits[1].wait_fd);
         *over_shown = taken < 0 ? -1 : 1;
         if (taken > 0) blits[1].dst = ol->slots[over_idx].img;
