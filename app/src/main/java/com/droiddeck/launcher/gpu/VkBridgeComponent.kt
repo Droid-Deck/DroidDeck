@@ -3,6 +3,7 @@ package com.droiddeck.launcher.gpu
 import android.content.Context
 import android.os.Process
 import android.util.Log
+import androidx.annotation.VisibleForTesting
 import com.droiddeck.launcher.core.HostProcess
 import com.droiddeck.launcher.core.SessionPart
 import java.io.File
@@ -37,18 +38,7 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
             "--cache-dir", cacheDir.absolutePath)
             .joinToString(" ") { it.replace("\\", "\\\\").replace(" ", "\\ ") }
         val env = arrayOf("HOME=" + app().filesDir)
-        pid = HostProcess.start(cmd, env, app().filesDir, { status ->
-            val byAndroid = isKilledBySystem(status, stopping)
-            val low = byAndroid && runCatching { lowMemoryAtEnd(logTail(logFile)) }.getOrDefault(false)
-            if (byAndroid && latest === this) killed = Killed(status, low)
-            exited = true
-            Log.w(TAG, "server exited with status $status")
-            runCatching {
-                logFile.appendText("== vkbridge server exited with status $status\n")
-                if (byAndroid) logFile.appendText("== killed by the system while the session ran" +
-                    (if (low) ", with memory low" else "") + " (not stopped by the app)\n")
-            }
-        }, { line -> Log.i(TAG, line) })
+        pid = HostProcess.start(cmd, env, app().filesDir, { status -> noteExit(status) }, { line -> Log.i(TAG, line) })
         val began = System.currentTimeMillis()
         val deadline = began + 15_000L
         while (!socket.exists() && !exited && System.currentTimeMillis() < deadline) {
@@ -60,9 +50,37 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
         if (!socket.exists() && VkBridgeNative.start(app(), socket, logFile, cacheDir)) Log.i(TAG, "server ready in the app's process at $socket")
     }
 
+    /** The server process's exit callback. */
+    @VisibleForTesting internal fun noteExit(status: Int) {
+        val byAndroid = isKilledBySystem(status, stopping)
+        val low = byAndroid && runCatching { lowMemoryAtEnd(logTail(logFile)) }.getOrDefault(false)
+        if (byAndroid && latest === this) killed = Killed(status, low)
+        exited = true
+        Log.w(TAG, "server exited with status $status")
+        runCatching {
+            logFile.appendText("== vkbridge server exited with status $status\n")
+            if (byAndroid) logFile.appendText("== killed by the system while the session ran" +
+                (if (low) ", with memory low" else "") + " (not stopped by the app)\n")
+        }
+    }
+
+    /** Takes [serverPid] as this session's running server, as start() does after launching it. */
+    @VisibleForTesting internal fun adopt(serverPid: Int) {
+        stopping = false
+        exited = false
+        latest = this
+        killed = null
+        pid = serverPid
+    }
+
     override fun stop() {
-        stopping = true
-        killServer()
+        // A server whose process is already gone ended on its own (the system killed it) before the session's teardown got
+        // here: its exit is left for the exit callback, and killedDuringSession's wait, to note as the system's.
+        val p = pid
+        if (!(p > 0 && !exited && !processAlive(p))) {
+            stopping = true
+            killServer()
+        }
         synchronized(owners) {
             if (owners.remove(socket.absolutePath, this) && !VkBridgeNative.serving) socket.delete()
         }
@@ -114,6 +132,13 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
         /** The current session's bridge server, if the system killed it while the session ran (MaliBridge#18:
          *  Android's low-memory killer takes the server, and the game goes with it). Waits briefly for an exit
          *  that has happened but is not noted yet. */
+        /** A session starts: the last session's server and its kill are forgotten (a session with the bridge off, or one
+         *  that ends before its vk-bridge step, makes no component of its own to replace them). */
+        fun newSession() {
+            latest = null
+            killed = null
+        }
+
         fun killedDuringSession(waitMs: Long = 1_000L): Killed? {
             latest?.awaitExitNoted(waitMs)
             return killed

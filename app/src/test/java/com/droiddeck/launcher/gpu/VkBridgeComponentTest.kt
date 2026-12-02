@@ -4,6 +4,7 @@ import com.droiddeck.launcher.core.SessionPart
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -112,6 +113,74 @@ class VkBridgeComponentTest {
         assertFalse(VkBridgeComponent.lowMemoryAtEnd(laterLine))
         assertFalse(VkBridgeComponent.lowMemoryAtEnd(sequenceOf("== vkbridge server exited with status 137")))
         assertFalse(VkBridgeComponent.lowMemoryAtEnd(emptySequence()))
+    }
+
+    @After
+    fun forgetTheKill() {
+        VkBridgeComponent(File(tmp.root, "none.sock"), File(tmp.root, "none.log")).adopt(-1)
+    }
+
+    /** A shell that prints its pid and then runs [then]: the pid is the process's own (exec keeps it). */
+    private fun spawn(then: String): Pair<Process, Int> {
+        val p = ProcessBuilder("sh", "-c", "echo \$\$; exec $then").start()
+        return p to p.inputStream.bufferedReader().readLine().trim().toInt()
+    }
+
+    private fun deadPid(): Int {
+        val (p, pid) = spawn("true")
+        p.waitFor()
+        return pid
+    }
+
+    private fun repoFile(rel: String): File {
+        var dir: File? = File("").absoluteFile
+        while (dir != null && !File(dir, rel).isFile) dir = dir.parentFile
+        return File(dir!!, rel)
+    }
+
+    @Test
+    fun aServerTheSystemKilledBeforeTheSessionStoppedStillCountsAsKilled() {
+        val bridge = VkBridgeComponent(tmp.newFile("server.sock"), tmp.newFile("bridge.log"))
+        bridge.adopt(deadPid())
+        // the session's teardown reaches stop() before the dead server's exit callback has run
+        bridge.stop()
+        bridge.noteExit(137)
+        assertEquals(VkBridgeComponent.Killed(137, false), VkBridgeComponent.killedDuringSession(waitMs = 0L))
+    }
+
+    @Test
+    fun theAppStoppingALiveServerIsNotASystemKill() {
+        val (live, pid) = spawn("sleep 30")
+        try {
+            val bridge = VkBridgeComponent(tmp.newFile("server.sock"), tmp.newFile("bridge.log"))
+            bridge.adopt(pid)
+            bridge.stop()
+            bridge.noteExit(137)
+            assertEquals(null, VkBridgeComponent.killedDuringSession(waitMs = 0L))
+        } finally {
+            live.destroyForcibly()
+            live.waitFor()
+        }
+    }
+
+    @Test
+    fun aNewSessionNeverShowsTheLastSessionsKill() {
+        val bridge = VkBridgeComponent(tmp.newFile("server.sock"), tmp.newFile("bridge.log"))
+        bridge.adopt(deadPid())
+        bridge.noteExit(137)
+        assertEquals(VkBridgeComponent.Killed(137, false), VkBridgeComponent.killedDuringSession(waitMs = 0L))
+        VkBridgeComponent.newSession()
+        assertEquals(null, VkBridgeComponent.killedDuringSession(waitMs = 0L))
+    }
+
+    @Test
+    fun everySessionForgetsTheLastKillBeforeAnythingCanEndIt() {
+        // a session with the bridge off, or one that fails before the vk-bridge step, never makes a bridge component
+        val src = repoFile("app/src/main/java/com/droiddeck/launcher/session/SessionService.kt").readText()
+        val run = src.substringAfter("private fun runSession(").substringBefore("\n    private fun ")
+        val at = run.indexOf("VkBridgeComponent.newSession()")
+        assertTrue("runSession does not forget the last session's bridge kill", at >= 0)
+        assertTrue("it is forgotten after a return", run.indexOf("return") !in 0 until at)
     }
 
     @Test
