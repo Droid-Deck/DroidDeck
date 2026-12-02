@@ -82,29 +82,38 @@ fun PcKeyboard(
     var capsOn by remember { mutableStateOf(false) }
     val firstKey = remember { FocusRequester() }
     val shifted = (mods[42] ?: MOD_OFF) != MOD_OFF || (mods[54] ?: MOD_OFF) != MOD_OFF
+    // Keys go to wherever sendKey points now, but a held key is let go where it went down.
+    val currentSend by androidx.compose.runtime.rememberUpdatedState(sendKey)
+    val heldAt = remember { mutableMapOf<Int, (Int, Boolean) -> Unit>() }
+    fun down(code: Int) {
+        val send = currentSend
+        heldAt[code] = send
+        send(code, true)
+    }
+    fun up(code: Int) = (heldAt.remove(code) ?: currentSend)(code, false)
 
     fun releaseOnceModifiers() {
-        for ((code, state) in mods.toMap()) if (state == MOD_ONCE) { sendKey(code, false); mods[code] = MOD_OFF }
+        for ((code, state) in mods.toMap()) if (state == MOD_ONCE) { up(code); mods[code] = MOD_OFF }
     }
     fun press(key: PcKey) {
         if (key.code in PC_MODIFIERS) {
             when (mods[key.code] ?: MOD_OFF) {
-                MOD_OFF -> { sendKey(key.code, true); mods[key.code] = MOD_ONCE }
+                MOD_OFF -> { down(key.code); mods[key.code] = MOD_ONCE }
                 MOD_ONCE -> mods[key.code] = MOD_LOCKED
-                else -> { sendKey(key.code, false); mods[key.code] = MOD_OFF }
+                else -> { up(key.code); mods[key.code] = MOD_OFF }
             }
             return
         }
-        sendKey(key.code, true)
+        down(key.code)
     }
     fun release(key: PcKey) {
         if (key.code in PC_MODIFIERS) return
-        sendKey(key.code, false)
+        up(key.code)
         if (key.code == 58) capsOn = !capsOn
         releaseOnceModifiers()
     }
     androidx.compose.runtime.DisposableEffect(Unit) {
-        onDispose { for ((code, state) in mods.toMap()) if (state != MOD_OFF) sendKey(code, false) }
+        onDispose { for (code in heldAt.keys.toList()) up(code) }
     }
     LaunchedEffect(Unit) { if (!hoverFeedback) runCatching { firstKey.requestFocus() } }
 

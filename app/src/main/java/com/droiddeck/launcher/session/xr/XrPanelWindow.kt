@@ -131,14 +131,23 @@ internal class XrPanelWindow(
         }
     }
 
-    /** The topmost window on this panel's display under the point, so popups and dialogs get the input. */
+    /**
+     * The topmost window on this panel's display under the point, so popups and dialogs get the input.
+     * A focusable popup or dialog on top takes a press outside it too, as on a touchscreen, where it
+     * dismisses itself rather than letting the press act on what is behind it.
+     */
     private fun rootAt(x: Float, y: Float): View? {
         val roots = WindowInspector.getGlobalWindowViews().filter { it.isAttachedToWindow && it.display?.displayId == displayId && it.isShown }
         val location = IntArray(2)
-        return roots.lastOrNull { root ->
+        fun contains(root: View): Boolean {
             root.getLocationOnScreen(location)
-            x >= location[0] && y >= location[1] && x < location[0] + root.width && y < location[1] + root.height
-        } ?: roots.lastOrNull()
+            return x >= location[0] && y >= location[1] && x < location[0] + root.width && y < location[1] + root.height
+        }
+        val top = roots.lastOrNull() ?: return null
+        val focusable = (top.layoutParams as? WindowManager.LayoutParams)
+            ?.let { it.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE == 0 } ?: false
+        if (roots.size > 1 && focusable && !contains(top)) return top
+        return roots.lastOrNull(::contains) ?: top
     }
 
     /** Sends every finger in [touches] to [target]; [action] is already shifted by its pointer index where it needs one. */

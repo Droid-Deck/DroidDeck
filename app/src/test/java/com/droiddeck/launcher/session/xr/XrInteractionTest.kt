@@ -232,4 +232,15 @@ class XrInteractionTest {
         val up = interaction.update(head, listOf(aim(-0.2f, trigger = 0.9f), aim(0.2f)), listOf(panel), 0.014f)
         assertEquals(1, (up.events.single() as XrPointerEvent.Up).hand)
     }
+
+    @Test
+    fun lettingGoOfThePetHeadOffItIsNoClick() {
+        val pet = XrPanelState(XrPanelKind.PET_HEAD, Pose(Quat.IDENTITY, Vec3(0f, 1.6f, -1f)), 0.12f, 0.12f)
+        val interaction = XrInteraction()
+        interaction.update(head, listOf(aim(trigger = 0.9f), idle), listOf(pet), 0.014f)
+        val away = XrHand(Pose(), Pose(Quat.yaw(Math.PI.toFloat()), Vec3(0f, 1.6f, 0f)), 0f, 0f, 0f, 0f, 0, true)
+        val out = interaction.update(head, listOf(away, idle), listOf(pet), 0.014f)
+        assertTrue(out.events.isEmpty())
+        assertFalse(interaction.holding(pet))
+    }
 }

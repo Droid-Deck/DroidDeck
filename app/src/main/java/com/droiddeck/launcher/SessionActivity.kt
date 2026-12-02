@@ -1491,6 +1491,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     effectsEditorProfileId = effectsEditorProfileId,
                     effectsEditorTarget = effectsEditorTarget,
                 )
+                if (drawerOpen && !drawerDocked && !drawerXr && com.droiddeck.launcher.session.QuestExperimental.isSupported())
+                    com.droiddeck.launcher.ui.DrawerEdgeSwipe { onBackPressedDispatcher.onBackPressed() }
                 LaunchedEffect(achievementsOpen) {
                     if (achievementsOpen) {
                         releasePads()

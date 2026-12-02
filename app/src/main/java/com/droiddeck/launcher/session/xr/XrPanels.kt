@@ -77,6 +77,10 @@ internal object XrPanels {
     /** The immersive view is up, so the menu and pet belong in it. Always false off Quest. */
     @Volatile
     var immersiveActive = false
+
+    /** Counts attachments, so work posted from one immersive view is dropped once a later one, or none, is up. */
+    @Volatile
+    private var attachment = 0
         private set
 
     private val main = Handler(Looper.getMainLooper())
@@ -132,6 +136,7 @@ internal object XrPanels {
             host = XrHost(state, control)
             orbImageSent = false
         }
+        attachment++
         immersiveActive = true
         menuHost?.get()?.xrImmersiveChanged(true)
         scope?.cancel()
@@ -363,7 +368,8 @@ internal object XrPanels {
                 lastTick = 0
                 for (hand in 0..1) control.haptics[hand] = XrHaptic(60, 0.9f)
                 val from = gesture.midpoint
-                main.post { toggleMenu(from) }
+                val posted = attachment
+                main.post { if (immersiveActive && posted == attachment) toggleMenu(from) }
             } else if (gesture.phase == XrGesture.Phase.ARMING) {
                 val step = (gesture.progress * 4).toInt()
                 if (step > lastTick) for (hand in 0..1) control.haptics[hand] = XrHaptic(18, 0.2f + 0.15f * step)
@@ -500,7 +506,7 @@ internal object XrPanels {
                     state.pixelWidth = width
                     state.pixelHeight = height
                     if (old >= 0) layers.destroyLayer(old)
-                } else layers.destroyLayer(id)
+                } else if (source === layers) layers.destroyLayer(id)
             }
         }
     }

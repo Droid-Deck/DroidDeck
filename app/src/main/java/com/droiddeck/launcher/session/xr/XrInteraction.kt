@@ -254,7 +254,7 @@ internal class XrInteraction {
                 }
                 if (!trigger[index]) {
                     holds[index] = Hold.None
-                    out.events += XrPointerEvent.Click(panel)
+                    if (panel.hit(ray) != null) out.events += XrPointerEvent.Click(panel)
                 }
                 return
             }

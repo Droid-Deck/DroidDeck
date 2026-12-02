@@ -20,6 +20,9 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
     @Volatile private var steamVrStatus = SteamVr.Status.UNAVAILABLE
     private var sessionId: String? = null
     override fun onCreate(savedInstanceState: Bundle?) {
+        // NativeActivity opens the library itself, but the layer host's JNI methods resolve only
+        // through a System.loadLibrary.
+        System.loadLibrary("droiddeckxr")
         sessionId = SessionState.sessionId
         SessionService.setXrActivityVisible(this, true)
         super.onCreate(savedInstanceState)
@@ -137,10 +140,6 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
     }
 
     companion object {
-        init {
-            System.loadLibrary("droiddeckxr")
-        }
-
         private val steamVrLock = Any()
         private var steamVrOwner: QuestXrActivity? = null
     }

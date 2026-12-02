@@ -20,6 +20,11 @@ import com.droiddeck.launcher.ui.DroidDeckTheme
  * separate Horizon panel the user can move, resize and close like any other.
  */
 class AgentChatActivity : ComponentActivity() {
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(newBase)
+        com.droiddeck.launcher.core.AppLanguage.applyTo(this, newBase)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
