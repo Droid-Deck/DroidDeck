@@ -31,7 +31,7 @@ class EffectsSourceResolutionTest(unittest.TestCase):
             'static int draw_to_scene_blit(', 'static int effects_source_draw(',
             'static void effects_source_note(',
             'static void effects_overlay_draws(',
-            'static int render_impl(', 'static int pass_begin_impl('))
+            'static int render_impl(', 'static int pass_begin_impl(', 'static int pass_finish(', 'int vkp_pass_copy_generated('))
         functions = (re.search(r'static int spatial_mode\([^\n]+', effects).group() + '\n' +
                      re.search(r'static int cas_active\([^\n]+', effects).group() + '\n' +
                      function(effects, 'int vkp_effects_upscaling(') +
@@ -298,6 +298,18 @@ static int vkp_framegen_run(int cmd, int result, int depth, int w, int h, int fo
 }
 static void vkp_effects_release_generated_sources(void) {}
 static void vkp_framegen_set_layer_timing(int layer) {}
+static int g_wait_sem, blit_count, blit_src_w[4], blit_src_h[4], blit_dst_w[4], blit_dst_h[4];
+static VkImage blit_src_images[4], blit_dst_images[4];
+static int take_wait_fd(int fd) { return fd < 0 ? 0 : fd; }
+static void blit_to_layer(int cmd, VkImage src, VkImageLayout layout, struct vkp_image *dst,
+                          const VkImageBlit *blit, VkFilter filter) {
+    assert(blit_count < 4);
+    blit_src_images[blit_count] = src; blit_dst_images[blit_count] = dst->image;
+    blit_src_w[blit_count] = blit->srcOffsets[1].x; blit_src_h[blit_count] = blit->srcOffsets[1].y;
+    blit_dst_w[blit_count] = blit->dstOffsets[1].x; blit_dst_h[blit_count] = blit->dstOffsets[1].y;
+    blit_count++;
+}
+static void vkp_framegen_completed(void) {}
 static VkImage vkp_effects_run_generated(int cmd, int source, int w, int h, int ow, int oh,
                                          int slot, int *rw, int *rh) {
     assert(slot == post_count && slot < 4);
@@ -673,6 +685,18 @@ static void check_framegen_layer_upscale(void) {
     assert(fg_w == 1280 && fg_h == 720);
     assert(g_pass.post_upscale && g_pass.rw == 1280 && g_pass.rh == 720);
     assert(rw == 1920 && rh == 1080);
+    struct vkp_image generated_dst[2] = {{.image = 50, .w = 1920, .h = 1080}, {.image = 51, .w = 1920, .h = 1080}};
+    struct vkp_image real_dst = {.image = 52, .w = 1920, .h = 1080};
+    struct vkp_image *generated_ptrs[2] = {&generated_dst[0], &generated_dst[1]};
+    g_pass.gens[0] = 20; g_pass.gens[1] = 21; g_pass.result = 4; g_pass.ngen = 2;
+    assert(vkp_pass_copy_generated(generated_ptrs, 2, &real_dst, -1) == 0);
+    assert(post_count == 3 && blit_count == 3);
+    assert(post_sources[0] == 20 && post_sources[1] == 21 && post_sources[2] == 4);
+    assert(blit_src_images[0] != blit_src_images[1] && blit_src_images[1] != blit_src_images[2]);
+    for (int i = 0; i < 3; i++) {
+        assert(blit_src_w[i] == 1920 && blit_src_h[i] == 1080);
+        assert(blit_dst_w[i] == 1920 && blit_dst_h[i] == 1080);
+    }
     reset(); framegen = 1; postprocessing = 1;
     draw = fullscreen();
     assert(pass_begin_impl(1920, 1080, &draw, 1, NULL, 1, &rw, &rh) == 0);
