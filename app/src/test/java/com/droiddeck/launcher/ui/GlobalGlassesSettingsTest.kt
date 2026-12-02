@@ -72,6 +72,7 @@ class GlobalGlassesSettingsTest {
 
         compose.onNodeWithText(text(R.string.setup_glasses_scope)).assertExists()
         compose.onNodeWithText(text(R.string.setup_glasses_connect)).assertExists()
+        compose.onNodeWithTag("setting-glasses-shortcut").assertExists()
         compose.onNodeWithTag("setting-glasses-game").assertDoesNotExist()
         compose.onNodeWithTag("play-steamvr").assertDoesNotExist()
 
