@@ -158,6 +158,17 @@ internal fun SetupPanel(
     val ctx = LocalContext.current
     var steamOrientation by remember { mutableStateOf(SessionPrefs.orientation(ctx, "steam")) }
     var desktopOrientation by remember { mutableStateOf(SessionPrefs.orientation(ctx, "desktop")) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, ctx) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                steamOrientation = SessionPrefs.orientation(ctx, "steam")
+                desktopOrientation = SessionPrefs.orientation(ctx, "desktop")
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var hideHomeFromRecents by remember { mutableStateOf(com.droiddeck.launcher.core.AppUiPrefs.hideHomeFromRecents(ctx)) }
     var processLimitBusy by remember { mutableStateOf(false) }
     var processLimitMessage by remember { mutableStateOf<String?>(null) }
