@@ -234,12 +234,12 @@ class InputSurfaceTouchTest {
             InputSurfaceElement(InputControl.RIGHT, .55f, .25f, .15f, .2f), a)
         val missed = mutableListOf<Int>()
         view.onTouchMiss = { missed += it.actionMasked }
-        touch(MotionEvent.ACTION_DOWN, 1 to (500f to 200f))
+        touch(MotionEvent.ACTION_DOWN, 1 to (500f to 170f))
         assertEquals(-1, state().hatY())
-        touch(MotionEvent.ACTION_MOVE, 1 to (530f to 215f))
+        touch(MotionEvent.ACTION_MOVE, 1 to (540f to 215f))
         assertEquals(1, state().hatX())
         assertEquals(0, state().hatY())
-        touch(MotionEvent.ACTION_UP, 1 to (530f to 215f))
+        touch(MotionEvent.ACTION_UP, 1 to (540f to 215f))
         assertEquals(0, state().hatX())
         assertTrue(missed.isEmpty())
         assertFalse(view.takesTouchAt(250f, 210f))
@@ -261,15 +261,31 @@ class InputSurfaceTouchTest {
         assertFalse(view.takesTouchAt(750f, 225f))
     }
 
+    @Test fun aTallGapPicksTheNearestArmAndSplitArmsAreNoCross() {
+        show(InputSurfaceElement(InputControl.UP, .45f, .1f, .1f, .15f),
+            InputSurfaceElement(InputControl.DOWN, .45f, .65f, .1f, .15f),
+            InputSurfaceElement(InputControl.LEFT, .3f, .35f, .15f, .2f),
+            InputSurfaceElement(InputControl.RIGHT, .55f, .35f, .15f, .2f))
+        touch(MotionEvent.ACTION_DOWN, 1 to (530f to 290f))
+        assertEquals(1, state().hatX())
+        assertEquals(0, state().hatY())
+        touch(MotionEvent.ACTION_UP, 1 to (530f to 290f))
+        show(InputSurfaceElement(InputControl.UP, .2f, .1f, .1f, .15f),
+            InputSurfaceElement(InputControl.DOWN, .7f, .6f, .1f, .15f),
+            InputSurfaceElement(InputControl.LEFT, .1f, .35f, .15f, .2f),
+            InputSurfaceElement(InputControl.RIGHT, .8f, .35f, .15f, .2f))
+        assertFalse(view.takesTouchAt(500f, 300f))
+    }
+
     @Test fun aSecondUpButtonDoesNotHideTheCross() {
         show(InputSurfaceElement(InputControl.UP, .1f, .7f, .1f, .15f, "extra-up"),
             InputSurfaceElement(InputControl.UP, .45f, .1f, .1f, .15f),
             InputSurfaceElement(InputControl.DOWN, .45f, .45f, .1f, .15f),
             InputSurfaceElement(InputControl.LEFT, .3f, .25f, .15f, .2f),
             InputSurfaceElement(InputControl.RIGHT, .55f, .25f, .15f, .2f))
-        touch(MotionEvent.ACTION_DOWN, 1 to (500f to 200f))
+        touch(MotionEvent.ACTION_DOWN, 1 to (500f to 170f))
         assertEquals(-1, state().hatY())
-        touch(MotionEvent.ACTION_UP, 1 to (500f to 200f))
+        touch(MotionEvent.ACTION_UP, 1 to (500f to 170f))
         assertEquals(0, state().hatY())
     }
 

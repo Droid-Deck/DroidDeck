@@ -263,8 +263,11 @@ class InputSurfaceView(
     private fun hole(buttons: List<HoldButton>): Boolean {
         val (up, right, down, left) = buttons
         crossDpadHole.set(left.right.toFloat(), up.bottom.toFloat(), right.left.toFloat(), down.top.toFloat())
-        return !crossDpadHole.isEmpty() && max(up.left, down.left) < crossDpadHole.right && min(up.right, down.right) > crossDpadHole.left &&
-            max(left.top, right.top) < crossDpadHole.bottom && min(left.bottom, right.bottom) > crossDpadHole.top
+        val across = max(up.left, down.left) to min(up.right, down.right)
+        val along = max(left.top, right.top) to min(left.bottom, right.bottom)
+        return !crossDpadHole.isEmpty() && across.first < across.second && along.first < along.second &&
+            across.first < crossDpadHole.right && across.second > crossDpadHole.left &&
+            along.first < crossDpadHole.bottom && along.second > crossDpadHole.top
     }
 
     private fun crossTarget(x: Float, y: Float): HoldButton? {
@@ -273,9 +276,10 @@ class InputSurfaceView(
         val originX = originX(up) - up.left
         val originY = originY(up) - up.top
         if (!crossDpadHole.contains(x - originX, y - originY)) return null
-        val dx = x - originX - crossDpadHole.centerX()
-        val dy = y - originY - crossDpadHole.centerY()
-        return if (abs(dx) > abs(dy)) { if (dx > 0f) right else left } else if (dy > 0f) down else up
+        val hx = x - originX
+        val hy = y - originY
+        return listOf(up to hy - crossDpadHole.top, right to crossDpadHole.right - hx, down to crossDpadHole.bottom - hy, left to hx - crossDpadHole.left)
+            .minBy { it.second }.first
     }
 
     private fun crossed(buttons: List<HoldButton>, bounds: RectF): Boolean {
