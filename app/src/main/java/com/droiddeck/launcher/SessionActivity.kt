@@ -1576,6 +1576,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     override fun xrTypeText(text: String) = xrKeys.type(text)
 
+    override fun xrImmersiveChanged(active: Boolean) = resizeOutputForWindow(surfaceW, surfaceH)
+
     override fun xrTapKey(keyCode: Int) = xrKeys.tap(keyCode)
 
     /** The VR keyboard's keys go straight to the game, past the menu and pad handling a real key passes through. */
@@ -3114,6 +3116,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun windowOutputSize(width: Int, height: Int): Pair<Int, Int>? {
+        if (com.droiddeck.launcher.session.xr.XrPanels.immersiveActive) return vrOutputSize(outputSize())
         if (width <= 0 || height <= 0 || isInPictureInPictureMode) return null
         if (bottomGame != null) return when {
             SessionState.followScreen ->
@@ -3125,6 +3128,16 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         return if (SessionState.followScreen)
             com.droiddeck.launcher.session.SessionDisplay.followSize(width, height, controlsBelowWanted(), SessionState.followScale)
         else if (glassesScreen == null) outputSize() else null
+    }
+
+    /**
+     * SteamVR shows Steam's own screen as its floating Steam window, so in the headset that screen is drawn
+     * tall enough for the window to stay sharp. Games keep the flat size: SteamVR renders VR games itself.
+     */
+    private fun vrOutputSize(flat: Pair<Int, Int>): Pair<Int, Int> {
+        if (flat.second >= VR_OUTPUT_HEIGHT) return flat
+        val width = (flat.first.toLong() * VR_OUTPUT_HEIGHT / flat.second.coerceAtLeast(1)).toInt() and 1.inv()
+        return width to VR_OUTPUT_HEIGHT
     }
 
     private fun resizeOutputForWindow(width: Int, height: Int) {
@@ -7345,6 +7358,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         const val EXTRA_RETURN_HOME = "returnHome"
         private const val BLUETOOTH_CONNECT = "android.permission.BLUETOOTH_CONNECT"
         private const val REQUEST_BLUETOOTH = 31
+        private const val VR_OUTPUT_HEIGHT = 1080
         const val EXTRA_LINK_TASK = "linkTask"
         const val EXTRA_STEAMVR = "steamVr"
         const val EXTRA_PLAYED_GAME = "com.droiddeck.launcher.PLAYED_GAME"

@@ -49,6 +49,8 @@ internal interface XrMenuHost {
     /** Text from the laser keyboard to the game, as the Android keyboard sends it. */
     fun xrTypeText(text: String)
     fun xrTapKey(keyCode: Int)
+    /** The immersive view opened or closed; Steam's screen, which SteamVR mirrors as its Steam window, sizes for it. */
+    fun xrImmersiveChanged(active: Boolean)
 }
 
 /** What the immersive view's native loop offers: surface-backed layers it composites in front of the game. */
@@ -115,6 +117,7 @@ internal object XrPanels {
 
     fun setMenuHost(menu: XrMenuHost?) {
         menuHost = menu?.let { WeakReference(it) }
+        if (immersiveActive) menu?.xrImmersiveChanged(true)
     }
 
     fun clearMenuHost(menu: XrMenuHost) {
@@ -130,6 +133,7 @@ internal object XrPanels {
             orbImageSent = false
         }
         immersiveActive = true
+        menuHost?.get()?.xrImmersiveChanged(true)
         scope?.cancel()
         scope = MainScope().also { scope ->
             scope.launch {
@@ -159,6 +163,7 @@ internal object XrPanels {
         gameKeyboard.value = false
         gesture.reset(release = false)
         menuHost?.get()?.xrSetMenuOpen(false)
+        menuHost?.get()?.xrImmersiveChanged(false)
     }
 
     /** Main thread, from the session window's menu state. */
