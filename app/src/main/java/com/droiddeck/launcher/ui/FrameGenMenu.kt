@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -23,6 +24,9 @@ internal fun FrameGenMenu(
 ) {
     val context = LocalContext.current
     var pacerOn by remember(context) { mutableStateOf(FrameGen.pacerEnabled(context)) }
+    LaunchedEffect(host.open == "fg", context) {
+        if (host.open == "fg") pacerOn = FrameGen.pacerEnabled(context)
+    }
     AnchoredMenu(host.open == "fg", onDismiss = { if (host.open == "fg") host.open = null }, title = stringResource(R.string.frame_gen_title)) { firstItemFocus ->
         val need = when {
             lossless.ready -> null
