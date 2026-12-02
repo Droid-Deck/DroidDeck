@@ -366,7 +366,7 @@ static int add_complete_on(ASurfaceTransaction *tx, struct layer *l, ASurfaceCon
         pthread_mutex_unlock(&g_lock);
     }
     ctx->prev_token = prev_token; ctx->retire = retire;
-    if (l == &g_layers[SC_LAYER_GAME] && !retire && dprobe_take_next(&ctx->probe)) ctx->has_probe = 1;
+    if (l == &g_layers[SC_LAYER_GAME] && (!retire || sc != l->sc) && dprobe_take_next(&ctx->probe)) ctx->has_probe = 1;
     pthread_mutex_lock(&g_lock);
     if (ctx->has_probe) g_probe_ctx = &ctx->probe;
     g_pending_cb++;
