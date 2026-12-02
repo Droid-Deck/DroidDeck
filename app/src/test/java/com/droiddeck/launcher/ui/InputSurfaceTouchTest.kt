@@ -291,6 +291,15 @@ class InputSurfaceTouchTest {
         assertEquals(-1, state().hatY())
         touch(MotionEvent.ACTION_UP, 1 to (500f to 170f))
         assertEquals(0, state().hatY())
+        show(InputSurfaceElement(InputControl.UP, .45f, 0f, .1f, .05f, "extra-up"),
+            InputSurfaceElement(InputControl.UP, .45f, .1f, .1f, .15f),
+            InputSurfaceElement(InputControl.DOWN, .45f, .45f, .1f, .15f),
+            InputSurfaceElement(InputControl.LEFT, .3f, .25f, .15f, .2f),
+            InputSurfaceElement(InputControl.RIGHT, .55f, .25f, .15f, .2f))
+        touch(MotionEvent.ACTION_DOWN, 1 to (490f to 170f))
+        assertEquals(-1, state().hatY())
+        assertEquals(0, state().hatX())
+        touch(MotionEvent.ACTION_UP, 1 to (490f to 170f))
     }
 
     @Test fun adaptiveSticksCaptureAroundThemAndTheLeftOneToTheEdge() {
