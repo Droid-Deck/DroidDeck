@@ -1237,9 +1237,23 @@ static int ddh_waiter(pid_t pid) {
 // Never handed off for want of room: the Steam client and its launch chain, which the client tracks
 // as its own processes (see the docs' "Not handed off" and "Tried and dropped"), however started (the
 // arm64 client directly or through env, the x86-64 one through droiddeck-steam-x64).
+//
+// Nor the quick tools a shell runs for their output: the session's scripts run dozens at a game's start
+// (droiddeck-seed-redists alone about 17 within a second), and each would be an app process of its own,
+// a zygote fork and a bind, for a few milliseconds of work while the game starts. Counted for those
+// milliseconds instead. Only tools that end on their own: not tail (-f), tee, sleep, timeout or env.
 static int ddh_pressure_keeps(const char *filename, char *const argv[]) {
     static const char *const kept[] = {"steam", "steam.sh", "steamwebhelper", "droiddeck-steam-x64", "reaper",
                                        "steam-launch-wrapper", "pw-audio-namespace", "gamescope", "gamescopereaper"};
+    static const char *const quick[] = {"awk", "basename", "cat", "cut", "date", "dirname", "egrep", "expr", "fgrep",
+                                        "gawk", "grep", "head", "id", "jq", "ls", "mawk", "mkdir", "mktemp", "pgrep",
+                                        "pidof", "printf", "ps", "readlink", "realpath", "rm", "sed", "seq", "sort",
+                                        "stat", "touch", "tr", "uname", "uniq", "wc", "xprop"};
+    if (filename) {
+        for (size_t k = 0; k < sizeof(quick) / sizeof(quick[0]); k++) {
+            if (strcmp(ddh_base(filename), quick[k]) == 0) return 1;
+        }
+    }
     for (int i = -1; i < 0 || (argv && argv[i]); i++) {
         const char *s = i < 0 ? filename : argv[i];
         if (!s) continue;

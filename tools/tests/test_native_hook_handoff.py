@@ -1717,6 +1717,20 @@ class NativeHookHandoffTest(unittest.TestCase):
         self.assertEqual([], requests)
         self.assertEqual(self.child_status, result.get("exit"), out.stdout)
 
+    def test_near_the_limit_a_quick_tool_is_not(self):
+        # sed, grep, sort...: a few milliseconds of work, not an app process of their own
+        sed = self.root / "bin/sed"
+        if not sed.exists():
+            shutil.copy(self.root / "bin/target", sed)
+        result, requests, out = self.run_parent("wait", "3", "/bin/sed", handoff="other", pressure=0, as_shell=True)
+        self.assertEqual([], requests)
+        self.assertEqual(self.child_status, result.get("exit"), out.stdout)
+
+    def test_near_the_limit_a_quick_tool_named_only_in_an_argument_is_handed_off(self):
+        # only the program itself counts: "target ... sed" is not sed
+        result, requests, out = self.run_parent("manyargs", "7", "sed", handoff="other", pressure=0, as_shell=True)
+        self.assertEqual(1, len(requests), out.stderr)
+
     def test_near_the_limit_a_launch_naming_steam_in_any_argument_is_not(self):
         # as "env ... /path/Steam/steamrtarm64/steam", with the path after 32 other arguments
         result, requests, out = self.run_parent("manyargs", "3", "/root/.local/share/Steam/steamrtarm64/steam",
