@@ -495,13 +495,13 @@ object SessionPrefs {
 
     fun drawerSections(context: Context): Map<String, Boolean> =
         idList(prefs(context).getString("drawerSections", null)).mapNotNull { entry ->
-            val (key, open) = entry.split('=', limit = 2).takeIf { it.size == 2 } ?: return@mapNotNull null
-            key to (open == "1")
+            val at = entry.lastIndexOf('=').takeIf { it > 0 } ?: return@mapNotNull null
+            entry.substring(0, at) to (entry.substring(at + 1) == "1")
         }.toMap()
 
     fun setDrawerSections(context: Context, sections: Map<String, Boolean>) {
-        prefs(context).edit().putString("drawerSections",
-            sections.entries.joinToString(",") { "${it.key}=${if (it.value) 1 else 0}" }).apply()
+        prefs(context).edit().putString("drawerSections", sections.entries.filter { ',' !in it.key }
+            .joinToString(",") { "${it.key}=${if (it.value) 1 else 0}" }).apply()
     }
 
     fun setNavTabHidden(context: Context, keys: Set<String>) {

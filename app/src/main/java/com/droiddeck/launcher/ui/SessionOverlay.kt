@@ -1783,7 +1783,7 @@ private fun ComponentsDrawerPage(host: MenuHost, a: DrawerActions, track: (Strin
     val colors = MaterialTheme.colorScheme
     val snap = a.components
     if (snap == null) {
-        SettingsGroup(stringResource(R.string.drawer_page_components)) {
+        SettingsGroup(stringResource(R.string.drawer_page_components), key = "game-components") {
             Text(stringResource(R.string.comp_reading), fontSize = 13.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(14.dp))
         }
         return
@@ -1793,7 +1793,7 @@ private fun ComponentsDrawerPage(host: MenuHost, a: DrawerActions, track: (Strin
     }
     if (a.selectedGameProfileId != null) {
         if (gameProfile == null) {
-            SettingsGroup(stringResource(R.string.drawer_page_components)) {
+            SettingsGroup(stringResource(R.string.drawer_page_components), key = "game-components") {
                 Text(
                     stringResource(R.string.comp_reading),
                     fontSize = 13.sp,
@@ -1803,7 +1803,7 @@ private fun ComponentsDrawerPage(host: MenuHost, a: DrawerActions, track: (Strin
             }
             return
         }
-        SettingsGroup(stringResource(R.string.drawer_page_components)) {
+        SettingsGroup(stringResource(R.string.drawer_page_components), key = "game-components") {
             DrawerStackedChoice(
                 host = host,
                 key = "game-cmp-proton",
@@ -1856,7 +1856,7 @@ private fun ComponentsDrawerPage(host: MenuHost, a: DrawerActions, track: (Strin
     }
     val running = snap.protons.filter { it.inUseByGame }
     val view = snap.protons.firstOrNull { it.proton.id == a.defaultProtonId } ?: running.firstOrNull() ?: snap.protons.firstOrNull()
-    SettingsGroup(stringResource(R.string.drawer_running_now)) {
+    SettingsGroup(stringResource(R.string.drawer_running_now), key = "game-running-now") {
         val src = remember { MutableInteractionSource() }
         val hot = src.collectIsFocusedAsState().value
         val pal = LocalPalette.current
@@ -1886,13 +1886,13 @@ private fun ComponentsDrawerPage(host: MenuHost, a: DrawerActions, track: (Strin
         }
     }
     if (view == null) {
-        SettingsGroup(stringResource(R.string.drawer_page_components)) {
+        SettingsGroup(stringResource(R.string.drawer_page_components), key = "game-components") {
             Text(stringResource(R.string.drawer_no_proton), fontSize = 13.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(14.dp))
         }
         return
     }
     val p = view.proton
-    SettingsGroup(stringResource(R.string.drawer_page_components)) {
+    SettingsGroup(stringResource(R.string.drawer_page_components), key = "game-components") {
         DrawerStackedChoice(
             host, "cmp-proton", stringResource(R.string.comp_proton),
             listOfNotNull(
