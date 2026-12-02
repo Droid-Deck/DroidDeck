@@ -807,6 +807,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
     private var isHomeApp by mutableStateOf(false)
     private var androidApps by mutableStateOf<List<HomeApp.LaunchableApp>>(emptyList())
+    private var padConnected by mutableStateOf(false)
 
     private val deviceListener = object : InputManager.InputDeviceListener {
         override fun onInputDeviceAdded(deviceId: Int) {
@@ -1264,7 +1265,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 ) { headTracker?.recenter() }
                 if (!phonePanel && glasses.present && !drawerOpen && !pcKeyboardOpen && !loading.visible) com.droiddeck.launcher.ui.GlassesCornerButton(glassesSlot,
                     controllerSettings?.tint ?: android.graphics.Color.rgb(90, 160, 255), controllerSettings?.opacity ?: 100) {
-                    drawerPage = com.droiddeck.launcher.ui.SessionDrawerPage.GLASSES
+                    drawerPage = com.droiddeck.launcher.ui.SessionDrawerPage.VR
                     drawerOpen = true
                 }
                 if (!drawerOpen && !pcKeyboardOpen && !loading.visible) {
@@ -1451,7 +1452,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     }
                 }
                 LaunchedEffect(drawerOpen, achievementsOpen, AgentGuest.focusRevision, StoreAchievements.revision) {
-                    if (!drawerOpen && !achievementsOpen) return@LaunchedEffect
+                    if (!drawerOpen && !achievementsOpen) {
+                        achievementsInFront = null
+                        return@LaunchedEffect
+                    }
                     val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                         runCatching { resolveAchievementsInFront() }
                             .onFailure { Log.w(TAG, "achievements in front: ${it.javaClass.simpleName}") }.getOrNull()
@@ -1824,7 +1828,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onRumble = { on -> updateControllerPrefs { ControllerPrefs.setRumble(this@SessionActivity, on) } },
             onSteamMenu = if (SessionState.mode == SessionService.MODE_STEAM) ({ sendSteamGuide() }) else null,
             onQam = if (SessionState.mode == SessionService.MODE_STEAM) ({ triggerSteamQam() }) else null,
-            onAchievements = achievementsInFront?.let { { drawerOpen = false; achievementsOpen = true } },
+            controllerConnected = padConnected,
+            achievementsGame = achievementsInFront?.game,
+            achievementsTitle = achievementsInFront?.title,
             achievementsProgress = achievementsInFront?.progress,
             padType = if (SessionState.mode == SessionService.MODE_STEAM && SessionState.deckPad) padType else null,
             onPadType = { id ->
@@ -3801,7 +3807,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             if (fromController && (event.keyCode == KeyEvent.KEYCODE_BUTTON_L1 || event.keyCode == KeyEvent.KEYCODE_BUTTON_R1)) {
                 if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                     // The bumpers walk the tabs on the strip; a page kept inside More counts as the More tab.
-                    val pages = sessionDrawerPages(glasses.present)
+                    val pages = sessionDrawerPages(achievementsInFront != null)
                     drawerPage = pages.strip().step(pages.tabFor(drawerPage), if (event.keyCode == KeyEvent.KEYCODE_BUTTON_R1) 1 else -1)
                     releaseDrawerDirection()
                 }
@@ -4957,6 +4963,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun refreshControls() {
+        padConnected = controllerConnected()
         applyUnfoldedControls()
         updateOnScreenControls()
     }
@@ -6397,6 +6404,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         (getSystemService(INPUT_SERVICE) as? InputManager)
             ?.registerInputDeviceListener(deviceListener, Handler(Looper.getMainLooper()))
+        padConnected = controllerConnected()
         padBridge?.setStickDeadZone(ControllerPrefs.deadZone(this))
         refreshSecondScreenDisplays()
         if (SessionState.guestPid > 1) padBridge?.syncConnectedControllers()

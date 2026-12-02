@@ -493,6 +493,17 @@ object SessionPrefs {
         prefs(context).edit().putString("drawerPageHidden", keys.joinToString(",")).apply()
     }
 
+    fun drawerSections(context: Context): Map<String, Boolean> =
+        idList(prefs(context).getString("drawerSections", null)).mapNotNull { entry ->
+            val at = entry.lastIndexOf('=').takeIf { it > 0 } ?: return@mapNotNull null
+            entry.substring(0, at) to (entry.substring(at + 1) == "1")
+        }.toMap()
+
+    fun setDrawerSections(context: Context, sections: Map<String, Boolean>) {
+        prefs(context).edit().putString("drawerSections", sections.entries.filter { ',' !in it.key }
+            .joinToString(",") { "${it.key}=${if (it.value) 1 else 0}" }).apply()
+    }
+
     fun setNavTabHidden(context: Context, keys: Set<String>) {
         prefs(context).edit().putString("navTabHidden", keys.joinToString(",")).apply()
     }

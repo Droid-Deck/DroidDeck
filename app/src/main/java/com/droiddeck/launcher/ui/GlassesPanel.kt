@@ -88,7 +88,7 @@ internal fun VrControllerGroups(host: MenuHost, track: (String) -> Modifier = { 
     androidx.compose.runtime.LaunchedEffect(Unit) { com.droiddeck.launcher.input.VrControllers.load(context) }
     val c by com.droiddeck.launcher.input.VrControllers.settings.collectAsState()
     val emulate = com.droiddeck.launcher.input.VrControllers.Emulate.entries
-    SettingsGroup(stringResource(R.string.vr_controllers_group)) {
+    SettingsGroup(stringResource(R.string.vr_controllers_group), key = "vr-controllers") {
         ChoiceRow(host, "vr-emulate", stringResource(R.string.vr_controllers_emulate), stringResource(R.string.vr_controllers_emulate_hint),
             emulate.map { it to stringResource(when (it) {
                 com.droiddeck.launcher.input.VrControllers.Emulate.OFF -> R.string.vr_controllers_off
@@ -142,13 +142,13 @@ internal fun GlassesGroups(
     val directView = usesGlasses && picture == GlassesRendering.Picture.STEREO
     val menuScreen = !inSession && g.usable && s.gameOnGlasses && s.screen3dof
     if (g.canControl && onRecenter != null && s.headTracking && (virtualScreen || menuScreen || (directView && steamVrRunning))) {
-        SettingsGroup(stringResource(R.string.glasses_quick_actions), compact = true) {
+        SettingsGroup(stringResource(R.string.glasses_quick_actions), compact = true, key = "vr-glasses-quick") {
             ActionRow(stringResource(R.string.glasses_recenter),
                 if (virtualScreen || menuScreen) stringResource(R.string.glasses_recenter_screen_hint) else null,
                 stringResource(R.string.cardboard_recenter_button), onRecenter)
         }
     }
-    if (display) SettingsGroup(g.model) {
+    if (display) SettingsGroup(g.model, key = "vr-glasses") {
         if (g.experimental) SettingsRow(stringResource(R.string.glasses_control), stringResource(
             if (g.supportsDisplayModeControl) R.string.glasses_xreal_experimental else R.string.glasses_pro2_experimental)) {}
         val status = if (g.hasDisplay) stringResource(R.string.glasses_status, g.width, g.height, kotlin.math.round(g.hz).toInt(),
@@ -170,7 +170,7 @@ internal fun GlassesGroups(
             s.gameOnGlasses, chipModifier = track("glasses-game")) { Glasses.setGameOnGlasses(it) }
     }
     if (display && g.canControl && g.supportsDisplayModeControl && (inSession || g.sbs || g.sbsSupport == GlassesState.SBS_FAILS)) {
-        SettingsGroup(stringResource(R.string.glasses_display_mode)) {
+        SettingsGroup(stringResource(R.string.glasses_display_mode), key = "vr-glasses-mode") {
             if (g.sbsSupport == GlassesState.SBS_FAILS && !g.sbs) {
                 ActionRow(stringResource(R.string.glasses_3d), stringResource(R.string.glasses_3d_failed),
                     stringResource(R.string.stores_dl_retry), { Glasses.set3d(true) })
@@ -182,12 +182,12 @@ internal fun GlassesGroups(
         val profiles = if (inSession) listOf(GlassesDisplayModes.profile(g.sbs, false))
             else listOf(GlassesDisplayProfile.TWO_D, GlassesDisplayProfile.THREE_D)
         for (profile in profiles) SettingsGroup(stringResource(if (profile == GlassesDisplayProfile.TWO_D)
-            R.string.glasses_output_2d else R.string.glasses_output_3d)) {
+            R.string.glasses_output_2d else R.string.glasses_output_3d), key = "vr-glasses-output-${profile.name.lowercase()}") {
             GlassesResolutionRow(host, g, s, profile, track)
             if ((profile == GlassesDisplayProfile.THREE_D) == g.sbs) GlassesRefreshRow(host, g, s, track)
         }
     }
-    if (display && (g.canControl || g.hasDisplay)) SettingsGroup(stringResource(R.string.glasses_picture_group)) {
+    if (display && (g.canControl || g.hasDisplay)) SettingsGroup(stringResource(R.string.glasses_picture_group), key = "vr-glasses-picture") {
         ChoiceRow(host, "glasses-picture", stringResource(R.string.glasses_picture), stringResource(R.string.glasses_picture_hint),
             listOf(
                 GlassesSettings.PICTURE_AUTO to stringResource(R.string.glasses_picture_auto),
@@ -213,7 +213,7 @@ internal fun GlassesGroups(
                 format = { SpatialMeasurements.distance(it / 10f) }, modifier = track("glasses-distance")) { Glasses.setScreenDistanceDm(it) }
         }
     }
-    if (vr && (g.canControl || g.hasDisplay)) SettingsGroup(stringResource(R.string.cardboard_steamvr)) {
+    if (vr && (g.canControl || g.hasDisplay)) SettingsGroup(stringResource(R.string.cardboard_steamvr), key = "vr-glasses-steamvr") {
         steamVr()
         if (g.supportsDisplayModeControl) ToggleRow(host, "glasses-auto3d", stringResource(R.string.glasses_auto3d),
             stringResource(R.string.glasses_auto3d_hint), s.auto3d, chipModifier = track("glasses-auto3d")) { Glasses.setAuto3d(it) }
@@ -226,7 +226,7 @@ internal fun GlassesGroups(
             format = { "$it°" }, modifier = track("glasses-vr-fov")) { Glasses.setVrFovDeg(it) }
     }
     if ((tab == null || tab == GlassesTab.TRACKING) && g.canControl) {
-        SettingsGroup(stringResource(R.string.glasses_head_tracking)) {
+        SettingsGroup(stringResource(R.string.glasses_head_tracking), key = "vr-glasses-tracking") {
             val trackingHint = when {
                 inSession && !usesGlasses -> R.string.glasses_screen_no_output
                 spatialVr -> R.string.glasses_head_tracking_spatial_vr_hint
@@ -240,13 +240,13 @@ internal fun GlassesGroups(
                 chipModifier = track("glasses-tracking")) { Glasses.setHeadTracking(it) }
         }
         val calibration by Glasses.calibration.collectAsState()
-        if (calibration.supported) SettingsGroup(stringResource(R.string.glasses_calibration)) {
+        if (calibration.supported) SettingsGroup(stringResource(R.string.glasses_calibration), key = "vr-glasses-calibration") {
             GlassesCalibrationControls(calibration,
                 onStart = Glasses::startCalibration, onCancel = Glasses::cancelCalibration,
                 onReset = Glasses::resetCalibration, onDone = { onRecenter?.invoke() })
         }
     }
-    if ((tab == null || tab == GlassesTab.HARDWARE) && g.canControl && g.hardwareControls) SettingsGroup(stringResource(R.string.glasses_hardware)) {
+    if ((tab == null || tab == GlassesTab.HARDWARE) && g.canControl && g.hardwareControls) SettingsGroup(stringResource(R.string.glasses_hardware), key = "vr-glasses-hardware") {
         if (g.brightnessMax > 0) SliderRow(stringResource(R.string.glasses_brightness), null, g.brightness.coerceAtLeast(0), 0..g.brightnessMax, step = 1,
             modifier = track("glasses-brightness")) { Glasses.setBrightness(it) }
         if (g.volumeMax > 0) SliderRow(stringResource(R.string.glasses_volume), null, g.volume.coerceAtLeast(0), 0..g.volumeMax, step = 1,
@@ -259,7 +259,7 @@ internal fun GlassesGroups(
     androidx.compose.runtime.LaunchedEffect(Unit) { HandTracking.load(context) }
     if ((tab == null || tab == GlassesTab.TRACKING) && g.canControl) {
         if (g.spatialConnected) {
-            SettingsGroup(stringResource(R.string.glasses_experimental)) {
+            SettingsGroup(stringResource(R.string.glasses_experimental), key = "vr-glasses-experimental") {
                 val spatial by SpatialTracking.status.collectAsState()
                 ToggleRow(host, "glasses-position", stringResource(R.string.glasses_position), stringResource(R.string.glasses_position_hint),
                     s.positionalTracking, chipModifier = track("glasses-position")) { Glasses.setPositionalTracking(it) }
@@ -282,7 +282,7 @@ internal fun GlassesGroups(
                     s.joyConTracking, enabled = s.positionalTracking, chipModifier = track("glasses-joycons")) { Glasses.setJoyConTracking(it) }
             }
         }
-        if (hands.usable) SettingsGroup(stringResource(R.string.phone_camera_tracking_group)) {
+        if (hands.usable) SettingsGroup(stringResource(R.string.phone_camera_tracking_group), key = "vr-hand-camera") {
             HandCameraRows(host, track, inSession)
         }
     }
