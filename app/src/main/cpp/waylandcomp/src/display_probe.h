@@ -6,7 +6,7 @@
  * compositor, the game moment it shows and the refresh it was timed for; the transaction's present fence
  * gives the moment it was shown. Times are CLOCK_MONOTONIC ns. */
 
-enum { DPROBE_REAL = 1, DPROBE_GENERATED = 2 };
+enum { DPROBE_REAL = 1, DPROBE_GENERATED = 2, DPROBE_FALLBACK = 3 };
 
 struct dprobe_meta {
     uint64_t seq;
