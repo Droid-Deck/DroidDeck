@@ -3339,6 +3339,13 @@ static struct {
     VkImage gens[VKP_FG_MAX_GENERATIONS];
 } g_pass;
 
+void vkp_pass_output_size(int *w, int *h) {
+    const int out_w = g_pass.post_upscale ? g_pass.out_w : g_pass.rw;
+    const int out_h = g_pass.post_upscale ? g_pass.out_h : g_pass.rh;
+    if (w) *w = out_w;
+    if (h) *h = out_h;
+}
+
 static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draws, int n,
                            const struct vkp_hdr_frame *hf, int generate, int *rw, int *rh);
 
@@ -3538,7 +3545,7 @@ static int pass_finish(const VkImage *srcs, VkImageLayout src_layout, struct vkp
         VkImageLayout layout = src_layout;
         if (g_pass.post_upscale) {
             int out_w = src_w, out_h = src_h;
-            const int slot = i < g_pass.ngen ? i : i - g_pass.ngen;
+            const int slot = i < g_pass.ngen ? i : g_pass.ngen;
             src = vkp_effects_run_generated(cmd, src, src_w, src_h, g_pass.out_w, g_pass.out_h,
                                             slot, &out_w, &out_h);
             src_w = out_w; src_h = out_h;
