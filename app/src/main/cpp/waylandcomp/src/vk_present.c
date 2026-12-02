@@ -3005,7 +3005,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
             return -1;
         }
         fence_submitted = last;
-        if (last && history_staged) {
+        if (k == 0 && history_staged) {
             zfg_commit_history_update();
             history_staged = 0;
         }
