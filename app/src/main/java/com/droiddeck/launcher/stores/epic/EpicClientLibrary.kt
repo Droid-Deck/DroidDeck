@@ -409,8 +409,7 @@ internal object EpicClientLibrary {
     }
 
     private fun ownershipToken(token: String, install: Install): Boolean? =
-        runCatching { EpicApiClient.getCustomAttribute(token, install.namespace, install.catalogItemId, "OwnershipToken") }
-            .getOrNull()?.trim()?.lowercase()?.let { it == "true" }
+        runCatching { EpicApiClient.requiresOwnershipToken(token, install.namespace, install.catalogItemId) }.getOrNull()
 
     private fun egstore(install: Install, guid: String, token: () -> String?) {
         val dir = File(install.folder, ".egstore")

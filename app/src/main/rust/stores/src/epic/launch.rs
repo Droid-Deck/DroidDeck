@@ -1,3 +1,7 @@
+use super::net::{self, Body, Request};
+
+const ECOMMERCE_HOST: &str = "https://ecommerceintegration-public-service-ecomprod02.ol.epicgames.com";
+
 #[derive(Clone, Debug, Default)]
 pub struct LaunchData {
     pub display_name: String,
@@ -37,6 +41,26 @@ pub fn arguments(d: &LaunchData) -> Vec<String> {
         args.push(extra.to_string());
     }
     args
+}
+
+fn ownership_request(account_id: &str, namespace: &str, item_id: &str) -> (String, Vec<(String, String)>) {
+    let url = format!(
+        "{ECOMMERCE_HOST}/ecommerceintegration/api/public/platforms/EPIC/identities/{}/ownershipToken",
+        net::percent_encode(account_id)
+    );
+    (url, vec![("nsCatalogItemId".to_string(), format!("{namespace}:{item_id}"))])
+}
+
+pub fn ownership_token(access_token: &str, account_id: &str, namespace: &str, item_id: &str) -> Option<Vec<u8>> {
+    if access_token.is_empty() || account_id.is_empty() || namespace.is_empty() || item_id.is_empty() {
+        return None;
+    }
+    let (url, form) = ownership_request(account_id, namespace, item_id);
+    let reply = net::send(Request::post(&url, Body::Form(form)).bearer(access_token)).ok()?;
+    if !reply.ok() || reply.body.is_empty() {
+        return None;
+    }
+    Some(reply.body)
 }
 
 pub fn split_command(command: &str) -> Vec<String> {
@@ -103,6 +127,19 @@ mod tests {
         );
         assert_eq!(split_command("-name=\"a\"\" b\" -s=\"\"\""), vec!["-name=a\" b", "-s=\""]);
         assert!(split_command("   ").is_empty());
+    }
+
+    #[test]
+    fn ownership_token_request_names_the_account_and_item() {
+        let (url, form) = ownership_request("acc 1", "ns", "item");
+        assert_eq!(
+            url,
+            "https://ecommerceintegration-public-service-ecomprod02.ol.epicgames.com/ecommerceintegration/api/public/platforms/EPIC/identities/acc%201/ownershipToken"
+        );
+        assert_eq!(form, vec![("nsCatalogItemId".to_string(), "ns:item".to_string())]);
+        assert_eq!(ownership_token("", "acc", "ns", "item"), None);
+        assert_eq!(ownership_token("token", "", "ns", "item"), None);
+        assert_eq!(ownership_token("token", "acc", "ns", ""), None);
     }
 
     #[test]

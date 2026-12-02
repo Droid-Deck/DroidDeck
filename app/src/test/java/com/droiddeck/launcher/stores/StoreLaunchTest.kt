@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.stores
 
 import android.app.Application
+import android.content.Context
 import com.droiddeck.launcher.frontend.AddedGames
 import com.droiddeck.launcher.session.SessionPrefs
 import org.junit.Assert.*
@@ -46,6 +47,103 @@ class StoreLaunchTest {
         install()
         assertNull(StoreLaunch.installedGame(app, Store.GOG, "9NHFVWX1V7QJ"))
         assertNull(StoreLaunch.installedGame(app, Store.XBOX, "OTHERPRODUCT"))
+    }
+
+    private class FakeEpic(val requires: Boolean?, val code: String? = "code") : StoreBackend, EpicLaunchSupport {
+        val asked = mutableListOf<String>()
+        override val store = Store.EPIC
+        override fun signIn(context: Context) {}
+        override fun signOut(context: Context) {}
+        override fun syncLibrary(context: Context, force: Boolean) {}
+        override fun loadShelves(context: Context, force: Boolean) {}
+        override fun install(context: Context, item: CatalogItem, root: File) {}
+        override fun uninstall(context: Context, game: InstalledStoreGame) {}
+        override fun exchangeCode(context: Context): String? = code
+        override fun signInExpired(context: Context): Boolean = false
+        override fun requiresOwnershipToken(context: Context, namespace: String, catalogItemId: String): Boolean? {
+            asked += "requires $namespace:$catalogItemId"
+            return requires
+        }
+        override fun ownershipToken(context: Context, namespace: String, catalogItemId: String): ByteArray? {
+            asked += "token $namespace:$catalogItemId"
+            return "ovt-$catalogItemId".toByteArray()
+        }
+    }
+
+    private fun epicInstall(id: String, extra: Map<String, String> = mapOf("namespace" to "ns", "catalogItemId" to "item")): File {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val folder = File(StoreInstallRoot.storeDir(StoreInstallRoot.installRoot(app), Store.EPIC), id)
+        File(folder, "Game.exe").apply { parentFile!!.mkdirs(); writeText("image") }
+        StoreGameSidecar(Store.EPIC, id, "Epic $id", "Game.exe", extra = extra).write(folder)
+        return folder
+    }
+
+    private fun <T> withEpic(backend: FakeEpic, block: () -> T): T {
+        val previous = StoresState.backend(Store.EPIC)
+        StoresState.register(backend)
+        try {
+            return block()
+        } finally {
+            if (previous != null) StoresState.register(previous)
+        }
+    }
+
+    @Test fun anEpicGameThatNeedsAnOwnershipTokenGetsOneWithEveryCode() {
+        val folder = epicInstall("OwnedTitle")
+        val backend = FakeEpic(requires = true)
+        withEpic(backend) {
+            val first = StoreLaunch.epicCode(app, "OwnedTitle")
+            assertTrue(first.written && first.ownership)
+            assertEquals("code", File(folder, StoreLaunch.EPIC_CODE).readText())
+            assertEquals("ovt-item", File(folder, StoreLaunch.EPIC_OWNERSHIP).readText())
+            assertEquals("true", StoreGameSidecar.read(folder)!!.extra[StoreLaunch.EPIC_OWNERSHIP_REQUIRED])
+            assertEquals("ns", StoreGameSidecar.read(folder)!!.extra["namespace"])
+            StoreLaunch.epicCode(app, "OwnedTitle")
+        }
+        assertEquals(listOf("requires ns:item", "token ns:item", "token ns:item"), backend.asked)
+    }
+
+    @Test fun otherEpicGamesGetNoOwnershipTokenAndLoseAStaleOne() {
+        val folder = epicInstall("PlainTitle")
+        File(folder, StoreLaunch.EPIC_OWNERSHIP).writeText("stale")
+        val backend = FakeEpic(requires = false)
+        withEpic(backend) {
+            repeat(2) {
+                val result = StoreLaunch.epicCode(app, "PlainTitle")
+                assertTrue(result.written)
+                assertFalse(result.ownership)
+            }
+        }
+        assertFalse(File(folder, StoreLaunch.EPIC_OWNERSHIP).exists())
+        assertEquals("code", File(folder, StoreLaunch.EPIC_CODE).readText())
+        assertEquals("false", StoreGameSidecar.read(folder)!!.extra[StoreLaunch.EPIC_OWNERSHIP_REQUIRED])
+        assertEquals(listOf("requires ns:item"), backend.asked)
+    }
+
+    @Test fun anUnansweredOwnershipCheckIsAskedAgainAndNeverBlocksTheCode() {
+        val folder = epicInstall("UnknownTitle")
+        val backend = FakeEpic(requires = null)
+        withEpic(backend) {
+            assertTrue(StoreLaunch.epicCode(app, "UnknownTitle").written)
+            assertTrue(StoreLaunch.epicCode(app, "UnknownTitle").written)
+        }
+        assertNull(StoreGameSidecar.read(folder)!!.extra[StoreLaunch.EPIC_OWNERSHIP_REQUIRED])
+        assertFalse(File(folder, StoreLaunch.EPIC_OWNERSHIP).exists())
+        assertEquals(listOf("requires ns:item", "requires ns:item"), backend.asked)
+    }
+
+    @Test fun noOwnershipTokenWithoutACodeOrCatalogIds() {
+        val failed = epicInstall("NoCode")
+        val noCode = FakeEpic(requires = true, code = null)
+        withEpic(noCode) { assertFalse(StoreLaunch.epicCode(app, "NoCode").written) }
+        assertFalse(File(failed, StoreLaunch.EPIC_OWNERSHIP).exists())
+        assertTrue(noCode.asked.isEmpty())
+
+        val bare = epicInstall("NoIds", extra = emptyMap())
+        val backend = FakeEpic(requires = true)
+        withEpic(backend) { assertTrue(StoreLaunch.epicCode(app, "NoIds").written) }
+        assertFalse(File(bare, StoreLaunch.EPIC_OWNERSHIP).exists())
+        assertTrue(backend.asked.isEmpty())
     }
 
     @Test fun aMissingExecutableDoesNotBecomeALaunchTarget() {
