@@ -47,6 +47,7 @@
     <string name="suspend_now">Sett på pause nå</string>
     <string name="stop_session">Avslutt sesjon</string>
     <string name="frame_gen_title">Bildegenerering</string>
+    <string name="frame_gen_pacer">Bildepacer</string>
     <string name="frame_gen_scope_game">Innstillinger for dette spillet</string>
     <string name="frame_gen_scope_global">Standardinnstillinger</string>
     <string name="frame_gen_hint">Velg modus for bildegenerering</string>

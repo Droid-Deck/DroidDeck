@@ -47,6 +47,7 @@
     <string name="suspend_now">Nu onderbreken</string>
     <string name="stop_session">Sessie stoppen</string>
     <string name="frame_gen_title">Framegeneratie</string>
+    <string name="frame_gen_pacer">Frame-pacer</string>
     <string name="frame_gen_scope_game">Instellingen voor dit spel</string>
     <string name="frame_gen_scope_global">Standaardinstellingen</string>
     <string name="frame_gen_hint">Kies de modus voor framegeneratie</string>

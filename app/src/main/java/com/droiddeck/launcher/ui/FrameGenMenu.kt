@@ -1,6 +1,10 @@
 package com.droiddeck.launcher.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -18,6 +22,7 @@ internal fun FrameGenMenu(
     onResetGame: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    var pacerOn by remember(context) { mutableStateOf(FrameGen.pacerEnabled(context)) }
     AnchoredMenu(host.open == "fg", onDismiss = { if (host.open == "fg") host.open = null }, title = stringResource(R.string.frame_gen_title)) { firstItemFocus ->
         val need = when {
             lossless.ready -> null
@@ -41,6 +46,10 @@ internal fun FrameGenMenu(
         val lsfg = (2..4).map { FrameGen.Mode(FrameGen.ENGINE_LSFG, it) } +
             FrameGen.ADAPTIVE_TARGETS.map { FrameGen.Mode(FrameGen.ENGINE_LSFG, target = it) }
         lsfg.forEachIndexed { i, m -> item(m, enabled = lossless.ready, detail = need.takeIf { i == 0 }) }
+        MenuItem(stringResource(R.string.frame_gen_pacer), checked = pacerOn) {
+            pacerOn = !pacerOn
+            FrameGen.setPacer(context, pacerOn)
+        }
         if (lossless.owned) {
             val using = when (lossless.source) {
                 Lossless.Source.STEAM -> stringResource(R.string.lsfg_using_steam)

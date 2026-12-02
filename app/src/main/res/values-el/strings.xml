@@ -47,6 +47,7 @@
     <string name="suspend_now">Αναστολή τώρα</string>
     <string name="stop_session">Διακοπή συνεδρίας</string>
     <string name="frame_gen_title">Δημιουργία καρέ</string>
+    <string name="frame_gen_pacer">Ρυθμιστής καρέ</string>
     <string name="frame_gen_scope_game">Ρυθμίσεις για αυτό το παιχνίδι</string>
     <string name="frame_gen_scope_global">Προεπιλεγμένες ρυθμίσεις</string>
     <string name="frame_gen_hint">Επιλέξτε τη λειτουργία δημιουργίας καρέ</string>
