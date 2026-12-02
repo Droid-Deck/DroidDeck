@@ -29,6 +29,7 @@ internal fun FrameGenMenu(
     hasGameOverride: Boolean = false,
     onResetGame: () -> Unit = {},
     focusModifier: Modifier = Modifier,
+    legacyButtons: Boolean = false,
 ) {
     val need = when {
         lossless.ready -> null
@@ -41,7 +42,7 @@ internal fun FrameGenMenu(
     val engines = listOf(FrameGen.ENGINE_LSFG to "LSFG", FrameGen.ENGINE_DDFG to "DDFG")
 
     Column(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 0.dp, bottom = 8.dp)) {
-        OutlinedButton(
+        if (!legacyButtons) OutlinedButton(
             onClick = { onPick(FrameGen.Mode.OFF.copy(multiplier = mode.multiplier)) },
             modifier = Modifier.fillMaxWidth().controllerConfirm(
                 onClick = { onPick(FrameGen.Mode.OFF.copy(multiplier = mode.multiplier)) },
@@ -53,7 +54,7 @@ internal fun FrameGenMenu(
             ),
         ) { Text(offLabel) }
 
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().then(if (legacyButtons) Modifier else Modifier.padding(top = 8.dp)), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val focusIndex = engines.indexOfFirst { (engine, _) ->
                 selectedEngine == engine || engine != FrameGen.ENGINE_LSFG || lossless.ready
             }
