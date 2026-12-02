@@ -276,10 +276,15 @@ public class PulseAudioComponent extends SessionPart {
     }
 
     private boolean loadDirectAudioSink(long token, String performanceMode) {
-        return pactlOk(token, "load-module", "module-directaudio-native-sink", "sink_name=DirectAudio",
+        if ("0".equals(performanceMode)) pactlOk(token, "unload-module", "module-directaudio-native-sink");
+        String loaded = pactlFor(token, "load-module", "module-directaudio-native-sink", "sink_name=DirectAudio",
                 "performance_mode=" + performanceMode,
-                "adaptive=1", "decay=0", "limiter=1", "watchdog=1", "volume=1.0", "control_dir=" + deviceControls)
-                && pactlOk(token, "set-default-sink", "DirectAudio");
+                "adaptive=1", "decay=0", "limiter=1", "watchdog=1", "volume=1.0", "control_dir=" + deviceControls);
+        if (loaded == null) return false;
+        if (pactlOk(token, "set-default-sink", "DirectAudio")) return true;
+        String moduleId = loaded.trim();
+        pactlOk(token, "unload-module", moduleId.matches("\\d+") ? moduleId : "module-directaudio-native-sink");
+        return false;
     }
 
     private boolean loadPlainAAudioSink(long token, String performanceMode) {
