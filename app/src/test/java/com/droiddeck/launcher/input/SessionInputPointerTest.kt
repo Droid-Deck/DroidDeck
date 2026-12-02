@@ -2,6 +2,7 @@ package com.droiddeck.launcher.input
 
 import android.app.Activity
 import android.graphics.SurfaceTexture
+import android.os.Handler
 import android.os.Looper
 import android.view.InputDevice
 import android.view.View
@@ -17,6 +18,7 @@ import androidx.compose.ui.geometry.Offset
 import com.droiddeck.launcher.SessionActivity
 import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionState
+import com.droiddeck.launcher.wayland.CompositorHost
 import com.droiddeck.launcher.wayland.WaylandCompositor
 import org.junit.After
 import org.junit.Assert.*
@@ -44,6 +46,7 @@ class SessionInputPointerTest {
     private var previousSize = SessionState.outputSize
     private var previousMode = SessionState.mode
     private var previousSuspended = SessionState.suspended
+    private var previousCompositorStarted = CompositorHost.isStarted
 
     @Before fun setUp() {
         activity = Robolectric.buildActivity(SessionActivity::class.java).get()
@@ -60,12 +63,20 @@ class SessionInputPointerTest {
         CompositorShadow.keys.clear()
         CompositorShadow.gestures.clear()
         CompositorShadow.physicalMoves.clear()
+        CompositorShadow.physicalMoveTimes.clear()
+        CompositorShadow.cursorInputPosition = null
+        CompositorShadow.cursorPositionReads = 0
+        CompositorShadow.cursorSnapshot = intArrayOf()
+        CompositorShadow.beforePhysicalMove = null
         WriterShadow.mouse.clear()
         WriterShadow.beforeWheel = null
     }
 
     @After fun tearDown() {
+        ReflectionHelpers.getField<Handler>(activity, "uiHandler")
+            .removeCallbacks(ReflectionHelpers.getField<Runnable>(activity, "cursorResync"))
         shadowOf(Looper.getMainLooper()).idle()
+        ReflectionHelpers.setStaticField(CompositorHost::class.java, "started", previousCompositorStarted)
         SessionState.outputSize = previousSize
         SessionState.mode = previousMode
         SessionState.suspended = previousSuspended
@@ -442,6 +453,203 @@ class SessionInputPointerTest {
         assertEquals(listOf(Triple(4f, -3f, 1f), Triple(800f, 450f, 0f)), CompositorShadow.physicalMoves)
     }
 
+    @Config(sdk = [28, 34])
+    @Test fun rawTouchpadInDirectModeShowsGuestBasedCursorWithoutMovingOnDownOrSendingTwice() {
+        preparePhysicalCursor(480 to 324)
+        state<Offset>("cursorPos").value = Offset(900f, 500f)
+        CompositorShadow.cursorSnapshot = intArrayOf(1, 0, 1, 1, 0, 0, 0xff336699.toInt())
+        val metrics = activity.resources.displayMetrics
+        val oldDpi = metrics.xdpi
+        try {
+            metrics.xdpi = 254f
+            val device = registerRawTouchpadDevice(activity)
+            capturedPhysicalPointer(MotionEvent.ACTION_DOWN, 18000f, 8000f, device = device.id)
+            assertTrue(CompositorShadow.physicalMoves.isEmpty())
+            assertEquals(Offset(900f, 500f), state<Offset>("cursorPos").value)
+            assertFalse(state<Boolean>("cursorVisible").value)
+            CompositorShadow.beforePhysicalMove = {
+                assertEquals(1, CompositorShadow.cursorPositionReads)
+                CompositorShadow.cursorInputPosition = 960 to 540
+            }
+            val move = physicalPointerEvent(MotionEvent.ACTION_MOVE, 18005f, 7997f, device = device.id, time = 101)
+            move.addBatch(102, arrayOf(MotionEvent.PointerCoords().apply { x = 18008f; y = 7999f; pressure = 1f }), 0)
+            try { assertTrue(activity.dispatchTouchEvent(move)) }
+            finally { move.recycle() }
+            assertCursorAt(254f, 179.5f)
+            assertTrue(state<Boolean>("cursorVisible").value)
+            assertTrue(ReflectionHelpers.getField<Boolean>(activity, "mouseOwnsCursor"))
+            assertNotNull(state<androidx.compose.ui.graphics.ImageBitmap?>("cursorImage").value)
+            assertEquals(0.625f, state<Float>("cursorImageScale").value, 0f)
+            assertEquals(listOf(101L, 102L), CompositorShadow.physicalMoveTimes)
+            assertEquals(2, CompositorShadow.physicalMoves.size)
+            assertEquals(4f, CompositorShadow.physicalMoves[0].first, 0.001f)
+            assertEquals(-2.4f, CompositorShadow.physicalMoves[0].second, 0.001f)
+            assertEquals(2.4f, CompositorShadow.physicalMoves[1].first, 0.001f)
+            assertEquals(1.6f, CompositorShadow.physicalMoves[1].second, 0.001f)
+            shadowOf(Looper.getMainLooper()).idleFor(60, TimeUnit.MILLISECONDS)
+            assertCursorAt(500f, 300f)
+            assertTrue(state<Boolean>("cursorVisible").value)
+            assertEquals(2, CompositorShadow.physicalMoves.size)
+            assertNoAdditionalPointerMoves()
+        } finally { metrics.xdpi = oldDpi }
+    }
+
+    @Config(sdk = [28, 34])
+    @Test fun physicalRelativeCursorUsesValidCacheWhenNativePositionIsUnavailable() {
+        preparePhysicalCursor()
+        state<Offset>("cursorPos").value = Offset(200f, 100f)
+        capturedPhysicalPointer(MotionEvent.ACTION_MOVE, 4f, -3f, InputDevice.SOURCE_MOUSE_RELATIVE)
+        assertCursorAt(202.5f, 98.125f)
+        assertTrue(state<Boolean>("cursorVisible").value)
+        assertNull(state<androidx.compose.ui.graphics.ImageBitmap?>("cursorImage").value)
+        assertEquals(1, CompositorShadow.cursorPositionReads)
+        assertEquals(listOf(Triple(4f, -3f, 1f)), CompositorShadow.physicalMoves)
+        assertNoAdditionalPointerMoves()
+    }
+
+    @Config(sdk = [28, 34])
+    @Test fun physicalRelativeCursorFallsBackToPictureCenterAndClampsOnlyTheOverlay() {
+        preparePhysicalCursor()
+        state<Offset>("cursorPos").value = Offset(Float.NaN, -100f)
+        capturedPhysicalPointer(MotionEvent.ACTION_MOVE, 4f, -3f, InputDevice.SOURCE_MOUSE_RELATIVE)
+        assertCursorAt(502.5f, 298.125f)
+        capturedPhysicalPointer(MotionEvent.ACTION_MOVE, 10000f, -10000f, InputDevice.SOURCE_MOUSE_RELATIVE)
+        assertCursorAt(1000f, 18.75f)
+        capturedPhysicalPointer(MotionEvent.ACTION_MOVE, -10000f, 10000f, InputDevice.SOURCE_MOUSE_RELATIVE)
+        assertCursorAt(0f, 581.25f)
+        assertEquals(listOf(Triple(4f, -3f, 1f), Triple(10000f, -10000f, 1f),
+            Triple(-10000f, 10000f, 1f)), CompositorShadow.physicalMoves)
+        assertNoAdditionalPointerMoves()
+    }
+
+    @Config(sdk = [28, 34])
+    @Test fun physicalRelativeCursorLockHidesImmediatelyAndUnlockRestoresGuestPositionWithoutWarping() {
+        val surface = preparePhysicalCursor(480 to 324)
+        installPointerView(surface, 1000, 600)
+        SessionState.mode = SessionService.MODE_RUN
+        capturedPhysicalPointer(MotionEvent.ACTION_MOVE, 4f, -3f, InputDevice.SOURCE_MOUSE_RELATIVE)
+        assertCursorAt(252.5f, 178.125f)
+        assertTrue(state<Boolean>("cursorVisible").value)
+        val listener = ReflectionHelpers.getField<WaylandCompositor.PointerLockListener>(activity, "pointerLockListener")
+        listener.onPointerLock(true, 0, 0)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(state<Boolean>("cursorVisible").value)
+        capturedPhysicalPointer(MotionEvent.ACTION_MOVE, 2.5f, -1.25f, InputDevice.SOURCE_MOUSE_RELATIVE)
+        assertCursorAt(252.5f, 178.125f)
+        assertFalse(state<Boolean>("cursorVisible").value)
+        CompositorShadow.cursorInputPosition = 1440 to 810
+        listener.onPointerLock(false, 0, 0)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertCursorAt(750f, 450f)
+        assertTrue(state<Boolean>("cursorVisible").value)
+        capturedPhysicalPointer(MotionEvent.ACTION_MOVE, 4f, -3f, InputDevice.SOURCE_MOUSE_RELATIVE)
+        assertCursorAt(752.5f, 448.125f)
+        assertEquals(listOf(Triple(4f, -3f, 1f), Triple(2.5f, -1.25f, 1f),
+            Triple(4f, -3f, 1f)), CompositorShadow.physicalMoves)
+        assertNoAdditionalPointerMoves()
+    }
+
+    @Config(sdk = [28, 34])
+    @Test fun firstPhysicalRelativeMoveWhileLockedDoesNotPlaceCursorAndRestoresItOnUnlock() {
+        val surface = preparePhysicalCursor(480 to 324)
+        installPointerView(surface, 1000, 600)
+        SessionState.mode = SessionService.MODE_RUN
+        ReflectionHelpers.setField(activity, "pointerLocked", true)
+        state<Boolean>("cursorVisible").value = true
+        capturedPhysicalPointer(MotionEvent.ACTION_MOVE, 2.5f, -1.25f, InputDevice.SOURCE_MOUSE_RELATIVE)
+        assertEquals(Offset(-100f, -100f), state<Offset>("cursorPos").value)
+        assertFalse(state<Boolean>("cursorVisible").value)
+        assertEquals(0, CompositorShadow.cursorPositionReads)
+        ReflectionHelpers.getField<WaylandCompositor.PointerLockListener>(activity, "pointerLockListener")
+            .onPointerLock(false, 0, 0)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertCursorAt(250f, 180f)
+        assertTrue(state<Boolean>("cursorVisible").value)
+        assertEquals(listOf(Triple(2.5f, -1.25f, 1f)), CompositorShadow.physicalMoves)
+        assertNoAdditionalPointerMoves()
+    }
+
+    @Config(sdk = [28, 34])
+    @Test fun physicalRelativeCursorRespectsClientHidingDuringMovesAndResync() {
+        preparePhysicalCursor(480 to 324)
+        CompositorShadow.cursorSnapshot = intArrayOf(1, 1, 0, 0, 0, 0)
+        capturedPhysicalPointer(MotionEvent.ACTION_MOVE, 4f, -3f, InputDevice.SOURCE_MOUSE_RELATIVE)
+        assertCursorAt(252.5f, 178.125f)
+        assertFalse(state<Boolean>("cursorVisible").value)
+        shadowOf(Looper.getMainLooper()).idleFor(60, TimeUnit.MILLISECONDS)
+        assertFalse(state<Boolean>("cursorVisible").value)
+        CompositorShadow.cursorSnapshot = intArrayOf(2, 0, 1, 1, 0, 0, 0xff336699.toInt())
+        shadowOf(Looper.getMainLooper()).idleFor(60, TimeUnit.MILLISECONDS)
+        assertTrue(state<Boolean>("cursorVisible").value)
+        assertEquals(listOf(Triple(4f, -3f, 1f)), CompositorShadow.physicalMoves)
+        assertNoAdditionalPointerMoves()
+    }
+
+    @Config(sdk = [28, 34])
+    @Test fun physicalRelativeCursorReclaimsGuestBaselineAfterSourceOffWithEitherMouseBackend() {
+        preparePhysicalCursor(480 to 324)
+        ReflectionHelpers.setField(activity, "mouseWriter", FakeInputWriter(activity.cacheDir.path, FakeInputWriter.MOUSE_SLOT))
+        for (active in listOf(false, true)) {
+            ReflectionHelpers.setField(activity, "evdevMouseActive", active)
+            CompositorShadow.cursorInputPosition = 480 to 324
+            capturedPhysicalPointer(MotionEvent.ACTION_MOVE, 4f, -3f, InputDevice.SOURCE_MOUSE_RELATIVE)
+            assertCursorAt(252.5f, 178.125f)
+            assertTrue(state<Boolean>("cursorVisible").value)
+            invoke("dropMouseCursor")
+            assertFalse(state<Boolean>("cursorVisible").value)
+            assertFalse(ReflectionHelpers.getField<Boolean>(activity, "mouseOwnsCursor"))
+            CompositorShadow.cursorInputPosition = 1440 to 810
+            capturedPhysicalPointer(MotionEvent.ACTION_MOVE, 4f, -3f, InputDevice.SOURCE_MOUSE_RELATIVE)
+            assertCursorAt(752.5f, 448.125f)
+            assertTrue(state<Boolean>("cursorVisible").value)
+            invoke("dropMouseCursor")
+        }
+        assertEquals(List(4) { Triple(4f, -3f, 1f) }, CompositorShadow.physicalMoves)
+        assertEquals(4, CompositorShadow.cursorPositionReads)
+        assertTrue(WriterShadow.mouse.isEmpty())
+        assertNoAdditionalPointerMoves()
+    }
+
+    @Config(sdk = [28, 34])
+    @Test fun processedPhysicalTouchpadShowsMouseOwnedCursorWithDirectTouchSelected() {
+        preparePhysicalCursor()
+        capturedPhysicalPointer(MotionEvent.ACTION_HOVER_MOVE, 500f, 300f, InputDevice.SOURCE_MOUSE)
+        assertCursorAt(500f, 300f)
+        assertTrue(state<Boolean>("cursorVisible").value)
+        assertTrue(ReflectionHelpers.getField<Boolean>(activity, "mouseOwnsCursor"))
+        shadowOf(Looper.getMainLooper()).idleFor(60, TimeUnit.MILLISECONDS)
+        assertCursorAt(500f, 300f)
+        assertTrue(state<Boolean>("cursorVisible").value)
+        assertEquals(listOf(Triple(800f, 450f, 0f)), CompositorShadow.physicalMoves)
+        assertTrue(CompositorShadow.pointers.isEmpty())
+        assertTrue(CompositorShadow.events.isEmpty())
+        assertEquals(1, CompositorShadow.gestures.count { it == 10 })
+    }
+
+    private fun preparePhysicalCursor(position: Pair<Int, Int>? = null): SurfaceView {
+        val surface = guestTouchpadSurface()
+        ReflectionHelpers.setField(activity, "routedTouchMode", com.droiddeck.launcher.session.SessionPrefs.TOUCH_DIRECT)
+        ReflectionHelpers.setField(activity, "inputUsesPointer", false)
+        ReflectionHelpers.setField(activity, "lastPadInputMs", -10000L)
+        state<Boolean>("directCursorOn").value = false
+        ReflectionHelpers.setStaticField(CompositorHost::class.java, "started", true)
+        CompositorShadow.cursorInputPosition = position
+        return surface
+    }
+
+    private fun assertCursorAt(x: Float, y: Float) {
+        val position = state<Offset>("cursorPos").value
+        assertEquals(x, position.x, 0.001f)
+        assertEquals(y, position.y, 0.001f)
+    }
+
+    private fun assertNoAdditionalPointerMoves() {
+        assertTrue(CompositorShadow.pointers.isEmpty())
+        assertTrue(CompositorShadow.events.isEmpty())
+        assertEquals(CompositorShadow.physicalMoves.size, CompositorShadow.gestures.count { it == 10 })
+        assertTrue(CompositorShadow.physicalMoves.all { it.third == 1f })
+    }
+
     private fun capturedPhysicalPointer(action: Int, x: Float, y: Float,
                                         source: Int = InputDevice.SOURCE_TOUCHPAD, device: Int = 1) {
         val event = physicalPointerEvent(action, x, y, source, device)
@@ -475,12 +683,12 @@ class SessionInputPointerTest {
             assertTrue(holder.surface.isValid)
         }
 
-    private fun installPointerView(view: View) {
+    private fun installPointerView(view: View, width: Int = -1, height: Int = -1) {
         if (pointerUiActivity == null) {
             pointerUiActivity = Robolectric.buildActivity(Activity::class.java).setup().get()
             shadowOf(activity).setWindow(pointerUiActivity!!.window)
         }
-        activity.setContentView(FrameLayout(activity).apply { addView(view, FrameLayout.LayoutParams(-1, -1)) })
+        activity.setContentView(FrameLayout(activity).apply { addView(view, FrameLayout.LayoutParams(width, height)) })
         activity.window.decorView.apply {
             measure(View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.EXACTLY))
@@ -559,15 +767,35 @@ class SessionInputPointerTest {
             val keys = mutableListOf<Pair<Int, Int>>()
             val gestures = mutableListOf<Int>()
             val physicalMoves = mutableListOf<Triple<Float, Float, Float>>()
+            val physicalMoveTimes = mutableListOf<Long>()
+            var cursorInputPosition: Pair<Int, Int>? = null
+            var cursorPositionReads = 0
+            var cursorSnapshot = intArrayOf()
+            var beforePhysicalMove: (() -> Unit)? = null
             @JvmStatic @Implementation fun __staticInitializer__() {}
             @JvmStatic @Implementation fun nativeSendPointer(action: Int, x: Int, y: Int) { pointers += Triple(action, x, y) }
             @JvmStatic @Implementation fun nativeSendSceneInput(type: Int, code: Int, value: Int) { events += Triple(type, code, value) }
             @JvmStatic @Implementation fun nativeSendKey(code: Int, value: Int) { keys += code to value }
+            @JvmStatic @Implementation fun nativeGamePictureRect(out: FloatArray) = false
+            @JvmStatic @Implementation fun nativeCursorInputPos(out: IntArray): Boolean {
+                cursorPositionReads++
+                val position = cursorInputPosition ?: return false
+                out[0] = position.first
+                out[1] = position.second
+                return true
+            }
+            @JvmStatic @Implementation fun nativeCursorSerial() = cursorSnapshot.firstOrNull() ?: 0
+            @JvmStatic @Implementation fun nativeCursorSnapshot(out: IntArray): Int {
+                cursorSnapshot.copyInto(out)
+                return cursorSnapshot.size
+            }
             @JvmStatic @Implementation fun nativePointerGesture(key: String?, generation: Long, type: Int,
                 a: Float, b: Float, c: Float, d: Float, time: Long) {
                 gestures += type
                 if (type == 10) {
+                    beforePhysicalMove?.invoke()
                     physicalMoves += Triple(a, b, c)
+                    physicalMoveTimes += time
                 }
             }
         }

@@ -411,7 +411,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             physicalGesture(8, fingers.toFloat())
         }
         override fun move(x: Float, y: Float, relative: Boolean) {
-            if (relative) WaylandCompositor.nativePointerGesture(null, 0, 10, x, y, 1f, 0f, physicalEventTime)
+            if (relative) movePhysicalRelativePointer(x, y)
             else {
                 val rect = drawnRect() ?: return
                 val cx = x.coerceIn(rect.left, rect.right)
@@ -420,7 +420,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 WaylandCompositor.nativePointerGesture(null, 0, 10,
                     (cx - rect.left) * out.first / rect.width(),
                     (cy - rect.top) * out.second / rect.height(), 0f, 0f, physicalEventTime)
-                showCursor(cx, cy)
+                showCursor(cx, cy, fromMouse = true)
             }
         }
         override fun button(code: Int, down: Boolean) {
@@ -471,8 +471,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             if (programLocksPointer()) openEvdevMouse() else closeEvdevMouse()
             padMouseCheckedAt = 0L
             if (::padMouse.isInitialized) padMouseMode()
-            if (locked && ::touchpad.isInitialized) {
-                drawnRect()?.let { touchpad.place(it.centerX(), it.centerY()) }
+            if (locked) {
+                if (::touchpad.isInitialized) drawnRect()?.let { touchpad.place(it.centerX(), it.centerY()) }
                 cursorVisible = false
             }
             if (!locked && mouseOwnsCursor) {
@@ -4569,6 +4569,26 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         showCursor(
             (cursorPos.x + dx / scale).coerceIn(rect.left, rect.right),
             (cursorPos.y + dy / scale).coerceIn(rect.top, rect.bottom),
+            fromMouse = true,
+        )
+    }
+
+    private fun movePhysicalRelativePointer(dx: Float, dy: Float) {
+        if (!mouseOwnsCursor) alignCursorToGuest()
+        WaylandCompositor.nativePointerGesture(null, 0, 10, dx, dy, 1f, 0f, physicalEventTime)
+        if (pointerLocked) {
+            mouseOwnsCursor = true
+            cursorVisible = false
+            return
+        }
+        val rect = drawnRect() ?: return
+        val position = cursorPos
+        val x = if (position.x.isFinite() && position.x >= 0f) position.x.coerceIn(rect.left, rect.right) else rect.centerX()
+        val y = if (position.y.isFinite() && position.y >= 0f) position.y.coerceIn(rect.top, rect.bottom) else rect.centerY()
+        val out = SessionState.outputSize
+        showCursor(
+            (x + dx * rect.width() / out.first).coerceIn(rect.left, rect.right),
+            (y + dy * rect.height() / out.second).coerceIn(rect.top, rect.bottom),
             fromMouse = true,
         )
     }
