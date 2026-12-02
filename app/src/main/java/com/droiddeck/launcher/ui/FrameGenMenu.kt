@@ -27,6 +27,7 @@ internal fun FrameGenMenu(
     gameProfileId: String? = null,
     hasGameOverride: Boolean = false,
     onResetGame: () -> Unit = {},
+    focusModifier: Modifier = Modifier,
 ) {
     val need = when {
         lossless.ready -> null
@@ -39,7 +40,10 @@ internal fun FrameGenMenu(
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            engines.forEach { (engine, label) ->
+            val focusIndex = engines.indexOfFirst { (engine, _) ->
+                selectedEngine == engine || engine != FrameGen.ENGINE_LSFG || lossless.ready
+            }
+            engines.forEachIndexed { index, (engine, label) ->
                 val selected = selectedEngine == engine
                 val enabled = selected || engine != FrameGen.ENGINE_LSFG || lossless.ready
                 val pick = {
@@ -48,7 +52,8 @@ internal fun FrameGenMenu(
                 OutlinedButton(
                     onClick = pick,
                     enabled = enabled,
-                    modifier = Modifier.weight(1f).controllerConfirm(enabled = enabled, onClick = pick),
+                    modifier = (if (index == focusIndex) focusModifier else Modifier)
+                        .weight(1f).controllerConfirm(enabled = enabled, onClick = pick),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     colors = ButtonDefaults.outlinedButtonColors(
                         containerColor = if (selected) colors.primary.copy(alpha = 0.16f) else colors.surface,
