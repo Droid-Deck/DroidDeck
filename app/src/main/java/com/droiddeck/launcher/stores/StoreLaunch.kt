@@ -166,12 +166,7 @@ object StoreLaunch {
         if (store != Store.EPIC) { onReady(); return }
         val app = context.applicationContext
         Thread({
-            val code = epicCode(app, id)
-            // Ownership invalidation runs on every Epic launch: another account's play advances the
-            // Steam value even when this launch writes no exchange code, and that value must never be
-            // uploaded against the old owner. Launches with a code also fetch totals; the rest only purge.
-            if (code.written) com.droiddeck.launcher.stores.epic.EpicPlaytime.pull(app)
-            else com.droiddeck.launcher.stores.epic.EpicPlaytime.invalidate(app)
+            epicCode(app, id)
             StoresState.post(onReady)
         }, "stores-launch-prep").start()
     }

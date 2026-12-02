@@ -883,6 +883,7 @@ class SessionService : Service() {
             return
         }
         sessionPid = pid
+        com.droiddeck.launcher.stores.epic.EpicPlaytime.sessionStarted(applicationContext)
         if (pid > 1) {
             raiseTracer(pid, gen)
             SessionEvents.guestStarted(pid)
@@ -2278,7 +2279,10 @@ class SessionService : Service() {
                     val failureStatus = SessionState.failureStatus ?: status
                     SessionEvents.fail(code, message, failureStatus)
                 }
-                Thread({ com.droiddeck.launcher.stores.epic.EpicPlaytime.syncAfterSession(applicationContext) }, "epic-playtime-end").start()
+                Thread({
+                    runCatching { com.droiddeck.launcher.stores.epic.EpicPlaytime.sessionEnded(applicationContext) }
+                        .onFailure { Log.w(TAG, "epic playtime sync failed", it) }
+                }, "epic-playtime-end").start()
                 SessionState.steamVr = false
                 com.droiddeck.launcher.glasses.Glasses.cancelSteamVrStart()
                 com.droiddeck.launcher.glasses.Glasses.setVrActive(false)

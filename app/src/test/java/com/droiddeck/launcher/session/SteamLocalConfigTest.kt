@@ -118,4 +118,12 @@ class SteamLocalConfigTest {
         assertFalse(SteamLocalConfig.writeConfig(file, shortcut, shortcut))
         assertEquals(updated, file.readText())
     }
+
+    @Test
+    fun readsEveryPlaytimeInOnePass() {
+        assertEquals(mapOf(620 to 754L), SteamLocalConfig.playtimes(config))
+        assertEquals(mapOf(signed to 120L), SteamLocalConfig.playtimes(shortcut))
+        val both = shortcut.replace("\"UseSteamControllerConfig\" \"2\"", "\"UseSteamControllerConfig\" \"2\" \"Playtime\" \"7\"")
+        assertEquals(mapOf(signed to 120L), SteamLocalConfig.playtimes(both))
+    }
 }

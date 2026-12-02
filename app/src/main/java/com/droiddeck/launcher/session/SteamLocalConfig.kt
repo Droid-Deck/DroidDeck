@@ -31,6 +31,20 @@ object SteamLocalConfig {
         return AppStats(stat("Playtime"), stat("LastPlayed"))
     }
 
+    /** Every app's Playtime in one pass over the file; an app without one is absent. */
+    internal fun playtimes(text: String): Map<Int, Long> {
+        val found = HashMap<Int, Long>()
+        for (base in listOf(ROOT, STEAM)) {
+            val apps = section(text, base + "apps") ?: continue
+            for (app in entries(text, apps.valueStart, apps.end).filter { it.section }) {
+                val id = app.key.toIntOrNull() ?: continue
+                val minutes = value(text, app, "Playtime")?.toLongOrNull() ?: continue
+                found[id] = minutes
+            }
+        }
+        return found
+    }
+
     internal fun setPlaytime(text: String, appId: Int, minutes: Long): String? {
         if (minutes < 0) return null
         val base = when {

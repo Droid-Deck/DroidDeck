@@ -12,6 +12,7 @@ import com.droiddeck.launcher.stores.Store
 import com.droiddeck.launcher.stores.StoreGameSidecar
 import com.droiddeck.launcher.stores.StoreInstallRoot
 import com.droiddeck.launcher.stores.StoreNet
+import com.droiddeck.launcher.stores.StoreNet.PutResult
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -22,116 +23,126 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
 
+/**
+ * Keeps Epic's playtime and Steam's display in step, all at session end: Steam's own counter says what was played,
+ * the difference goes up to Epic, and the server's total comes back down into the shortcut's stats.
+ * Nothing here talks to Epic while a session starts.
+ */
 internal object EpicPlaytime {
     private const val TAG = "EpicPlaytime"
     private const val ALL_URL = "https://library-service.live.use1a.on.epicgames.com/library/api/public/playtime/account/%s/all"
     private const val BULK_URL = "https://library-service.live.use1a.on.epicgames.com/library/api/public/playtime/account/%s/bulk"
-    private const val USER_AGENT = "DroidDeck-epic-playtime/0.2"
+    private const val USER_AGENT = "DroidDeck-epic-playtime/0.3"
     private const val TIMEOUT_MS = 3000
     private const val PUT_TIMEOUT_MS = 10_000
-    private const val OWNER_PREFIX = "playOwner:"
-    private const val BASE_PREFIX = "playFileBase:"
+    private const val PENDING_PREFIX = "playPending:"
+    private val RETIRED_PREFIXES = listOf("playOwner:", "playFileBase:")
     private const val MACHINE_KEY = "playMachine"
 
-    /** Refreshes every installed Epic game's Steam playtime from the server: one request, one read, one write. */
-    @Synchronized
-    fun pull(context: Context, fetch: (String, String) -> String? = ::fetchTotals) {
-        if (!steamStopped()) return
-        val sync = open(context) ?: return
-        val games = sync.installedGames()
-        if (games.isEmpty()) return
-        // A record this account does not own is void, and has to go before anything can fail: play under
-        // another account can have advanced the old Steam value, so its base must never authorize an upload.
-        sync.prefs.edit().apply {
-            for (game in games) if (sync.baseMinutes(game) == null) remove(OWNER_PREFIX + sync.shortcutKey(game)).remove(BASE_PREFIX + sync.shortcutKey(game))
-        }.apply()
-        val totals = sync.totals(fetch) ?: return
-        synchronized(SessionState.startLock) {
-            if (!steamStopped()) return
-            var text = sync.readConfig() ?: return
-            val after = mutableListOf<Pair<Game, Long>>()
-            for (game in games) {
-                val base = sync.baseMinutes(game)
-                val epic = totals[game.artifact] ?: 0L
-                // Play under a different account can advance the old Steam value even if this pull fails.
-                if (base != null && epic < base) continue
-                val current = playtime(text, game.appId)
-                val target = epic + (base?.let { (current - it).coerceAtLeast(0L) } ?: 0L)
-                if (current != target) text = SteamLocalConfig.setPlaytime(text, game.appId, target) ?: continue
-                after += game to epic
-            }
-            if (!sync.writeConfig(text)) return
-            val editor = sync.prefs.edit()
-            for ((game, epic) in after) sync.markOwned(editor, game, epic)
-            editor.apply()
-        }
+    private class Game(val artifact: String, val appId: Int)
+
+    /** The signed-in account, its Steam config file and each installed Epic game's Steam minutes when the guest started. */
+    private class Start(val account: String, val file: File, val minutes: Map<Game, Long>)
+
+    @Volatile private var start: Start? = null
+
+    /** Reads local files only, so starting a session costs nothing on the network. */
+    fun sessionStarted(context: Context) {
+        val app = context.applicationContext
+        start = runCatching {
+            val account = EpicCredentialStore.load(app)?.accountId?.takeIf { it.isNotBlank() } ?: return@runCatching null
+            val file = SteamLocalConfig.configFile(SessionPrefs.activeSteamRoot(app))?.canonicalFile ?: return@runCatching null
+            val shown = SteamLocalConfig.playtimes(file.readText())
+            Start(account, file, installedGames(app).associateWith { shown[it.appId] ?: 0L })
+        }.getOrNull()
     }
 
-    /** Uploads what each installed Epic game gained since its last sync; games that gained nothing send no request. */
-    @Synchronized
-    fun syncAfterSession(
+    /**
+     * Runs once Steam has exited. Every installed Epic game Steam counted up since [sessionStarted] is pushed to
+     * Epic, and the server's total, plus whatever is still waiting to go up, is written back for those games only.
+     * A session that moved no Epic game makes no request at all.
+     */
+    fun sessionEnded(
         context: Context,
         fetch: (String, String) -> String? = ::fetchTotals,
-        upload: (String, String, String) -> Boolean = ::uploadSession,
+        upload: (String, String, String) -> PutResult = ::uploadSession,
     ) {
-        if (!steamStopped()) return
-        val sync = open(context) ?: return
-        val games = sync.installedGames()
-        if (games.isEmpty()) return
-        val totals = sync.totals(fetch) ?: return
-        // per game: the file value once the server's total (or the local value when it is ahead) is in place
-        val settled = mutableListOf<Pair<Game, Long>>()
-        val uploads = mutableListOf<Triple<Game, Long, Long>>()   // game, server total, minutes the server lacks
+        val app = context.applicationContext
+        val started = start ?: return
+        start = null
+        val prefs = EpicPrefs.get(app)
+        val token = EpicCredentialStore.getValidAccessToken(app) ?: return
+        if (EpicCredentialStore.load(app)?.accountId != started.account) return
+        val now = runCatching { SteamLocalConfig.playtimes(started.file.readText()) }.getOrNull() ?: return
+        val played = started.minutes.filter { (game, was) -> (now[game.appId] ?: 0L) > was }
+        prefs.edit().apply {
+            for (key in prefs.all.keys) when {
+                RETIRED_PREFIXES.any(key::startsWith) -> remove(key)
+                key.startsWith(PENDING_PREFIX) && !key.startsWith(PENDING_PREFIX + started.account + ":") -> remove(key)
+            }
+        }.apply()
+        val pending = pendingMinutes(prefs, started.account).toMutableMap()
+        for ((game, was) in played) pending[game.artifact] = (pending[game.artifact] ?: 0L) + now[game.appId]!! - was
+        if (pending.isEmpty()) return
+        val editor = prefs.edit()
+        for ((artifact, minutes) in pending) editor.putLong(PENDING_PREFIX + started.account + ":" + artifact, minutes)
+        editor.apply()
+        var totals = fetch(started.account, token)?.let(::parseMinutes) ?: return
+        for (artifact in pending.keys.toList()) {
+            val minutes = pending.getValue(artifact)
+            val before = totals[artifact] ?: 0L
+            val landed = when (upload(started.account, token, payload(prefs, artifact, minutes))) {
+                PutResult.ACCEPTED -> { totals[artifact] = before + minutes; true }
+                PutResult.REJECTED -> false
+                PutResult.UNKNOWN -> {
+                    // The request went out but no answer came back, so the server may have counted it. Only a total
+                    // that grew by the whole upload says it did; with no second answer there is no telling, so it is
+                    // let go rather than counted twice.
+                    val after = fetch(started.account, token)?.let(::parseMinutes)
+                    if (after == null) totals[artifact] = before + minutes else totals = after
+                    after == null || (after[artifact] ?: 0L) - before >= minutes
+                }
+            }
+            if (landed) {
+                pending.remove(artifact)
+                prefs.edit().remove(PENDING_PREFIX + started.account + ":" + artifact).apply()
+            } else {
+                Log.w(TAG, "upload app $artifact: $minutes min not confirmed; retries with the next session")
+            }
+        }
+        show(started.file, played.keys, totals, pending)
+    }
+
+    /** Shows the server's total, plus the minutes still waiting to go up, for the games this session played. */
+    private fun show(file: File, played: Collection<Game>, totals: Map<String, Long>, pending: Map<String, Long>) {
         synchronized(SessionState.startLock) {
             if (!steamStopped()) return
-            var text = sync.readConfig() ?: return
-            for (game in games) {
-                val base = sync.baseMinutes(game) ?: continue
-                val epic = totals[game.artifact] ?: 0L
-                val current = playtime(text, game.appId)
-                // What the server lacks: everything above the higher of the last aligned value and the
-                // server total. A timed-out upload that the server did process therefore never resends.
-                val ours = (current - maxOf(base, epic)).coerceAtLeast(0L)
-                val target = maxOf(current, epic)
-                if (target != current) text = SteamLocalConfig.setPlaytime(text, game.appId, target) ?: continue
-                settled += game to target
-                if (ours > 0L) uploads += Triple(game, epic, ours)
+            val text = runCatching { file.readText() }.getOrNull() ?: return
+            val shown = SteamLocalConfig.playtimes(text)
+            var updated = text
+            for (game in played) {
+                val target = maxOf(shown[game.appId] ?: 0L, (totals[game.artifact] ?: 0L) + (pending[game.artifact] ?: 0L))
+                if (target != shown[game.appId]) updated = SteamLocalConfig.setPlaytime(updated, game.appId, target) ?: continue
             }
-            if (!sync.writeConfig(text)) return
-            val editor = sync.prefs.edit()
-            // The base lands on the file's value once the server has everything; a game with unuploaded
-            // minutes keeps its base on the server total, so the retry sends exactly what is missing.
-            for ((game, target) in settled) {
-                val ours = uploads.lastOrNull { it.first == game }?.third ?: 0L
-                sync.markOwned(editor, game, target - ours)
-            }
-            editor.apply()
-        }
-        for ((game, epic, ours) in uploads) {
-            val uploaded = upload(sync.account, sync.token, payload(sync.prefs, game.artifact, ours))
-            if (uploaded) {
-                sync.prefs.edit().putLong(BASE_PREFIX + sync.shortcutKey(game), epic + ours).apply()
-                Log.i(TAG, "upload app ${game.artifact}: $ours min ok")
-            } else {
-                Log.w(TAG, "upload app ${game.artifact}: $ours min failed; retries with the next session")
-            }
+            if (updated != text) SteamLocalConfig.writeConfig(file, text, updated)
         }
     }
 
-    /** Drops sync records the signed-in account does not own, so another account's play can never be
-     *  uploaded here. Network-free; called on Epic launches that write no exchange code. */
-    @Synchronized
-    fun invalidate(context: Context) {
-        val app = context.applicationContext
-        val account = EpicCredentialStore.load(app)?.accountId?.takeIf { it.isNotBlank() }
-        val prefs = EpicPrefs.get(app)
-        val editor = prefs.edit()
-        for ((key, owner) in prefs.all) {
-            if (!key.startsWith(OWNER_PREFIX) || owner as? String == account) continue
-            editor.remove(key).remove(BASE_PREFIX + key.removePrefix(OWNER_PREFIX))
-        }
-        editor.apply()
+    /** Minutes of this account that Epic has not taken yet, by artifact. */
+    private fun pendingMinutes(prefs: SharedPreferences, account: String): Map<String, Long> {
+        val prefix = PENDING_PREFIX + account + ":"
+        return buildMap { for ((key, value) in prefs.all) if (key.startsWith(prefix)) (value as? Long)?.let { put(key.removePrefix(prefix), it) } }
     }
+
+    private fun steamStopped(): Boolean =
+        !SessionState.running && (SessionState.phase == SessionPhase.IDLE || SessionState.phase == SessionPhase.FAILED)
+
+    /** Installed Epic games that have a Steam shortcut; one without one has nowhere to show a playtime. */
+    private fun installedGames(app: Context): List<Game> = StoreInstallRoot.gameFolders(app).mapNotNull { folder ->
+        val sidecar = StoreGameSidecar.read(folder)?.takeIf { it.store == Store.EPIC } ?: return@mapNotNull null
+        val appId = SessionPrefs.addedGameStoredAppId(app, folder.path)?.takeIf { AddedGames.inSteam(app, it) }?.toInt() ?: return@mapNotNull null
+        Game(sidecar.id, appId)
+    }.distinctBy { it.appId }
 
     private fun payload(prefs: SharedPreferences, artifact: String, minutes: Long): String {
         val machine = prefs.getString(MACHINE_KEY, null) ?: UUID.randomUUID().toString().also {
@@ -146,16 +157,11 @@ internal object EpicPlaytime {
         return JSONObject().put("playtimeAddList", JSONArray().put(session)).toString()
     }
 
-    private fun steamStopped(): Boolean =
-        !SessionState.running && (SessionState.phase == SessionPhase.IDLE || SessionState.phase == SessionPhase.FAILED)
-
-    private fun playtime(text: String, appId: Int): Long = SteamLocalConfig.appStats(text, appId)?.playtimeMinutes ?: 0L
-
-    private fun parseMinutes(text: String): Map<String, Long>? = runCatching {
+    private fun parseMinutes(text: String): MutableMap<String, Long>? = runCatching {
         val reader = JSONTokener(text)
         val array = reader.nextValue()
         require(array is JSONArray && reader.nextClean() == '\u0000')
-        buildMap(array.length()) {
+        buildMap<String, Long>(array.length()) {
             for (i in 0 until array.length()) {
                 val record = array.getJSONObject(i)
                 val artifact = record.opt("artifactId") as? String
@@ -163,54 +169,13 @@ internal object EpicPlaytime {
                 require(!artifact.isNullOrBlank() && seconds != null && seconds >= 0)
                 put(artifact, seconds / 60)
             }
-        }
+        }.toMutableMap()
     }.getOrNull()
-
-    private fun open(context: Context): Sync? {
-        val app = context.applicationContext
-        val token = EpicCredentialStore.getValidAccessToken(app) ?: return null
-        val credentials = EpicCredentialStore.load(app)?.takeIf { it.accessToken == token && it.accountId.isNotBlank() } ?: return null
-        val file = SteamLocalConfig.configFile(SessionPrefs.activeSteamRoot(app)) ?: return null
-        val canonicalFile = runCatching { file.canonicalFile }.getOrNull() ?: return null
-        return Sync(app, credentials.accountId, token, canonicalFile, EpicPrefs.get(app))
-    }
-
-    private class Game(val artifact: String, val appId: Int)
-
-    private class Sync(val app: Context, val account: String, val token: String, val file: File, val prefs: SharedPreferences) {
-        /** The config as last read, so a write can prove the file did not change underneath it. */
-        private var read: String? = null
-
-        fun shortcutKey(game: Game): String = "${file.path}:${game.appId}:${game.artifact}"
-
-        fun baseMinutes(game: Game): Long? = prefs.getLong(BASE_PREFIX + shortcutKey(game), -1L)
-            .takeIf { it >= 0 && prefs.getString(OWNER_PREFIX + shortcutKey(game), null) == account }
-
-        fun markOwned(editor: SharedPreferences.Editor, game: Game, base: Long) {
-            editor.putString(OWNER_PREFIX + shortcutKey(game), account).putLong(BASE_PREFIX + shortcutKey(game), base)
-        }
-
-        /** Installed Epic games that have a Steam shortcut; one without one has nowhere to show a playtime. */
-        fun installedGames(): List<Game> = StoreInstallRoot.gameFolders(app).mapNotNull { folder ->
-            val sidecar = StoreGameSidecar.read(folder)?.takeIf { it.store == Store.EPIC } ?: return@mapNotNull null
-            val appId = SessionPrefs.addedGameStoredAppId(app, folder.path)?.takeIf { AddedGames.inSteam(app, it) }?.toInt() ?: return@mapNotNull null
-            Game(sidecar.id, appId)
-        }.distinctBy { it.appId }
-
-        fun totals(fetch: (String, String) -> String?): Map<String, Long>? = fetch(account, token)?.let(::parseMinutes)
-
-        fun readConfig(): String? = runCatching { file.readText() }.getOrNull()?.also { read = it }
-
-        fun writeConfig(text: String): Boolean {
-            val original = read ?: return false
-            return SteamLocalConfig.writeConfig(file, original, text)
-        }
-    }
 
     private fun fetchTotals(account: String, token: String): String? =
         StoreNet.get(ALL_URL.format(account), bearer = token, userAgent = USER_AGENT, timeoutMs = TIMEOUT_MS)
 
-    private fun uploadSession(account: String, token: String, payload: String): Boolean =
+    private fun uploadSession(account: String, token: String, payload: String): PutResult =
         StoreNet.putJson(BULK_URL.format(account), payload, bearer = token, userAgent = USER_AGENT, timeoutMs = PUT_TIMEOUT_MS)
 
     private fun iso(epochMillis: Long): String = ISO.format(Date(epochMillis))

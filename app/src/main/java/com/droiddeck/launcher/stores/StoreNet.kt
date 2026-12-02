@@ -34,14 +34,20 @@ internal object StoreNet {
         }
     }
 
+    /** How a PUT ended. The server may have counted an [UNKNOWN] one, so only its total can tell. */
+    enum class PutResult { ACCEPTED, REJECTED, UNKNOWN }
+
     fun postJson(url: String, body: String, bearer: String? = null, userAgent: String = BROWSER_UA, timeoutMs: Int = 25_000, headers: Map<String, String> = emptyMap()): String? =
-        sendJson("POST", url, body, bearer, userAgent, timeoutMs, headers)
+        sendJson("POST", url, body, bearer, userAgent, timeoutMs, headers).let { if (it.result == PutResult.ACCEPTED) it.body else null }
 
-    fun putJson(url: String, body: String, bearer: String?, userAgent: String, timeoutMs: Int): Boolean =
-        sendJson("PUT", url, body, bearer, userAgent, timeoutMs, emptyMap()) != null
+    fun putJson(url: String, body: String, bearer: String?, userAgent: String, timeoutMs: Int): PutResult =
+        sendJson("PUT", url, body, bearer, userAgent, timeoutMs, emptyMap()).result
 
-    private fun sendJson(method: String, url: String, body: String, bearer: String?, userAgent: String, timeoutMs: Int, headers: Map<String, String>): String? {
+    private class Reply(val body: String?, val result: PutResult)
+
+    private fun sendJson(method: String, url: String, body: String, bearer: String?, userAgent: String, timeoutMs: Int, headers: Map<String, String>): Reply {
         var conn: HttpURLConnection? = null
+        var sent = false
         return try {
             conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = timeoutMs
@@ -55,18 +61,20 @@ internal object StoreNet {
                 headers.forEach { (k, v) -> setRequestProperty(k, v) }
             }
             OutputStreamWriter(conn.outputStream, "UTF-8").use { it.write(body) }
+            sent = true
             val code = conn.responseCode
             when {
                 code !in 200..299 -> {
                     Log.w(TAG, "$method $code ${StoreLog.redactUrl(url)}")
-                    null
+                    Reply(null, if (code == 408 || code >= 500) PutResult.UNKNOWN else PutResult.REJECTED)
                 }
-                method == "PUT" || code == 204 || code == 205 -> ""
-                else -> readAll(conn)
+                method == "PUT" || code == 204 || code == 205 -> Reply("", PutResult.ACCEPTED)
+                else -> Reply(readAll(conn), PutResult.ACCEPTED)
             }
         } catch (e: Exception) {
             Log.w(TAG, "$method failed ${StoreLog.redactUrl(url)}: ${e.javaClass.simpleName}")
-            null
+            // Once the body has gone out, a failure says nothing about whether the server counted it.
+            Reply(null, if (sent) PutResult.UNKNOWN else PutResult.REJECTED)
         } finally {
             runCatching { conn?.disconnect() }
         }
