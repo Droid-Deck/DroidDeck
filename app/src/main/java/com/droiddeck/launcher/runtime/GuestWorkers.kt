@@ -285,6 +285,12 @@ object GuestWorkers {
     private val authorizing = Any()
     private val warming = java.util.concurrent.atomic.AtomicBoolean(false)
     private const val WARM_WORKERS = 2
+    // A game's start hands off a burst of programs (Wine's services, the agent's checks) within a few
+    // seconds: bound ahead while the client starts it, not forked while the game draws its first frames.
+    private const val LAUNCH_WORKERS = 16
+    private const val LAUNCH_MS = 20_000L
+    @Volatile private var launchUntil = 0L
+    private val launches = java.util.concurrent.atomic.AtomicInteger()
     private const val ACK_TIMEOUT_MS = 5000
     private const val ANSWER_TIMEOUT_MS = 5000
     private const val RECEIVE_TIMEOUT_MS = 10000
@@ -362,7 +368,8 @@ object GuestWorkers {
         slot.session = owner
         slot.onExit = onExit
         slot.nice = nice
-        refill(app)
+        // during a game's start the pool drains instead: its refill would fork while the game starts
+        if (android.os.SystemClock.elapsedRealtime() >= launchUntil) refill(app)
         // The worker execs once a byte comes through this socket: after the reply has reached us, so
         // that its exec does not cut the reply off, and after the slot is marked started. Closed
         // without one, the worker ends without running the program (the caller starts it another way).
@@ -511,6 +518,33 @@ object GuestWorkers {
                 warming.set(false)
             }
         }, "guest-worker-warm").apply { isDaemon = true; start() }
+    }
+
+    /** A game is about to start: [LAUNCH_WORKERS] bound ahead, back to [WARM_WORKERS] once it is up. */
+    fun expectLaunch(context: Context) {
+        val app = context.applicationContext
+        val raised = synchronized(slots) { (warmTarget > 0).also { if (it) warmTarget = LAUNCH_WORKERS } }
+        if (!raised) return
+        launchUntil = android.os.SystemClock.elapsedRealtime() + LAUNCH_MS
+        val launch = launches.incrementAndGet()
+        refill(app)
+        Thread({
+            try {
+                Thread.sleep(LAUNCH_MS)
+            } catch (_: InterruptedException) {
+                return@Thread
+            }
+            if (launches.get() != launch) return@Thread
+            val extra = synchronized(slots) {
+                if (warmTarget != LAUNCH_WORKERS) emptyList()
+                else {
+                    warmTarget = WARM_WORKERS
+                    List((warm.size - WARM_WORKERS).coerceAtLeast(0)) { warm.removeLast() }
+                }
+            }
+            extra.forEach { release(app, it) }
+            refill(app)
+        }, "guest-worker-launch").apply { isDaemon = true; start() }
     }
 
     private fun release(app: Context, slot: Slot) {

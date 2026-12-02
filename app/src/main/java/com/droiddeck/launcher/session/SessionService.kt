@@ -1758,6 +1758,7 @@ class SessionService : Service() {
         SessionEvents.record("steam.game_launch_requested", mapOf("gameId" to gameId, "generation" to gen))
         watchGameExit(gameId, gen, exitWatchToken, pendingSteamPreviousGameId)
         Log.i(TAG, "queued Steam game $gameId for the running client")
+        com.droiddeck.launcher.runtime.GuestWorkers.expectLaunch(this)
     }
 
     private fun watchGameExit(
