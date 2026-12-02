@@ -685,8 +685,8 @@ static void check_framegen_layer_upscale(void) {
     assert(fg_w == 1280 && fg_h == 720);
     assert(g_pass.post_upscale && g_pass.rw == 1280 && g_pass.rh == 720);
     assert(rw == 1920 && rh == 1080);
-    struct vkp_image generated_dst[2] = {{.image = 50, .w = 1920, .h = 1080}, {.image = 51, .w = 1920, .h = 1080}};
-    struct vkp_image real_dst = {.image = 52, .w = 1920, .h = 1080};
+    struct vkp_image generated_dst[2] = {{.image = 50, .w = 1920, .h = 1080, .blit_dst = 1}, {.image = 51, .w = 1920, .h = 1080, .blit_dst = 1}};
+    struct vkp_image real_dst = {.image = 52, .w = 1920, .h = 1080, .blit_dst = 1};
     struct vkp_image *generated_ptrs[2] = {&generated_dst[0], &generated_dst[1]};
     g_pass.gens[0] = 20; g_pass.gens[1] = 21; g_pass.result = 4; g_pass.ngen = 2;
     assert(vkp_pass_copy_generated(generated_ptrs, 2, &real_dst, -1) == 0);
