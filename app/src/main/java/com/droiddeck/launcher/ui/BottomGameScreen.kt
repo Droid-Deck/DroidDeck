@@ -64,4 +64,12 @@ object GameScreenSwap {
         glassesOutput: Boolean,
         bottomScreenFree: Boolean,
     ): Boolean = requested && activityStarted && !sessionEnded && !inPip && !glassesOutput && bottomScreenFree
+
+    /**
+     * Whether the panel left on the session's own screen takes the mouse and keyboard shortcuts from the game.
+     * A built-in second screen is held in the hands with the panel, so its pointer stays with Android; a monitor is
+     * driven only by the mouse, so the game captures it there.
+     */
+    fun panelOwnsInput(gameOnOtherScreen: Boolean, otherScreenBuiltIn: Boolean): Boolean =
+        gameOnOtherScreen && otherScreenBuiltIn
 }
