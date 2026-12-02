@@ -98,6 +98,30 @@ internal fun FrameGenMenu(
             }
         }
 
+        if (selectedEngine == FrameGen.ENGINE_LSFG) {
+            Row(
+                Modifier.fillMaxWidth().padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FrameGen.ADAPTIVE_TARGETS.forEach { target ->
+                    val adaptiveMode = FrameGen.Mode(FrameGen.ENGINE_LSFG, target = target)
+                    val selected = mode.target == target
+                    val pickTarget = { onPick(adaptiveMode) }
+                    OutlinedButton(
+                        onClick = pickTarget,
+                        modifier = Modifier.weight(1f).controllerConfirm(onClick = pickTarget),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = if (selected) colors.secondary.copy(alpha = 0.18f) else colors.surface,
+                            contentColor = if (selected) colors.secondary else colors.onSurface,
+                        ),
+                    ) {
+                        Text(FrameGen.label(LocalContext.current, adaptiveMode))
+                    }
+                }
+            }
+        }
+
         if (selectedEngine == FrameGen.ENGINE_LSFG && !lossless.ready) {
             Text(need.orEmpty(), color = colors.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
