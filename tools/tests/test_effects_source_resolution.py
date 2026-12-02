@@ -694,7 +694,10 @@ static void check_framegen_layer_upscale(void) {
     assert(vkp_pass_copy_generated(generated_ptrs, 2, &real_dst, -1) == 0);
     assert(post_count == 3 && blit_count == 3);
     assert(post_sources[0] == 20 && post_sources[1] == 21 && post_sources[2] == 4);
-    assert(blit_src_images[0] != blit_src_images[1] && blit_src_images[1] != blit_src_images[2]);
+    for (int i = 0; i < 3; i++) {
+        assert(blit_src_images[i] == 40 + i);
+        assert(blit_dst_images[i] == 50 + i);
+    }
     for (int i = 0; i < 3; i++) {
         assert(blit_src_w[i] == 1920 && blit_src_h[i] == 1080);
         assert(blit_dst_w[i] == 1920 && blit_dst_h[i] == 1080);
