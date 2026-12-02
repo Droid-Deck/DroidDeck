@@ -194,8 +194,7 @@ void fge_device_lost(void) {
 int fge_caps_ok(int kind) {
     if (!g_ready) return 0;
     if (kind == 2) return g_zero_enabled && zfg_caps_ok();
-    /* Keep DDFG behind the same device gates as before ZeroFG was added. */
-    if (kind == 1) return g_caps.features.deviceGatesPass() && g_caps.storageOnSwapchainFormat ? 1 : 0;
+    if (kind == 1) return g_caps.storageOnSwapchainFormat ? 1 : 0;
     return g_caps.supported() ? 1 : 0;
 }
 
