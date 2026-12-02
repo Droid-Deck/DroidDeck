@@ -792,7 +792,7 @@ internal fun ReadinessCard(
 
 @Composable
 private fun FrameGenMenu(s: FrontEndState, a: FrontEndActions, host: MenuHost) {
-    FrameGenMenu(host, s.frameGen, s.lossless, a.onFrameGenPick, a.onImportLossless)
+    FrameGenMenu(s.frameGen, s.lossless, a.onFrameGenPick, a.onImportLossless)
 }
 
 @Composable
@@ -841,7 +841,6 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
                     host.open = if (host.open == "fg") null else "fg"
                 }
                 FrameGenMenu(
-                    host = host,
                     mode = if (frameGenProfileKey != null) gameFrameGenMode else s.frameGen,
                     lossless = s.lossless,
                     onPick = { mode ->
