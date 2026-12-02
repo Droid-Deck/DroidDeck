@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.AutoFixHigh
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.EmojiEvents
 import androidx.compose.material.icons.outlined.Home
@@ -192,7 +193,7 @@ internal val SessionDrawerPage.icon get() = when (this) {
     SessionDrawerPage.CONTROLLER -> Icons.Outlined.SportsEsports
     SessionDrawerPage.DISPLAY -> Icons.Outlined.DesktopWindows
     SessionDrawerPage.HUD -> Icons.Outlined.Speed
-    SessionDrawerPage.FRAMEGEN -> Icons.Outlined.Layers
+    SessionDrawerPage.FRAMEGEN -> Icons.Outlined.AutoAwesome
     SessionDrawerPage.VR -> VrHeadsetIcon
     SessionDrawerPage.EFFECTS -> Icons.Outlined.AutoFixHigh
     SessionDrawerPage.GAMES -> Icons.Outlined.Layers
@@ -902,21 +903,13 @@ private fun DrawerFrameGenPage(host: MenuHost, a: DrawerActions, track: (String)
     else stringResource(R.string.frame_gen_scope_global)
 
     SettingsGroup(stringResource(R.string.frame_gen_title), key = "frame-generation", detail = summary(fgLabel, scope)) {
-        val fgOpen = host.open == "fg"
-        SettingsRow(stringResource(R.string.frame_gen_title), scope, highlighted = fgOpen) {
-            Box {
-                ValueChip(fgLabel, fgOpen, modifier = track("fg")) {
-                    host.open = if (fgOpen) null else "fg"
-                }
-                if (fgOpen) {
-                    FrameGenMenu(
-                        a.frameGen, a.lossless, a.onFrameGenPick, a.onImportLossless,
-                        gameProfileId = a.frameGenTargetGameId,
-                        hasGameOverride = a.hasGameOverride,
-                        onResetGame = a.onFrameGenReset,
-                    )
-                }
-            }
+        SettingsRow(stringResource(R.string.frame_gen_title), scope) {
+            FrameGenMenu(
+                a.frameGen, a.lossless, a.onFrameGenPick, a.onImportLossless,
+                gameProfileId = a.frameGenTargetGameId,
+                hasGameOverride = a.hasGameOverride,
+                onResetGame = a.onFrameGenReset,
+            )
         }
     }
 }
