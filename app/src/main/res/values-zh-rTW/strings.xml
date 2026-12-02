@@ -644,6 +644,9 @@
     <string name="perf_hostname">主機名稱</string>
     <string name="perf_hostname_hint">Steam 看到的此裝置名稱。留空可還原為 %1$s。</string>
     <string name="perf_hostname_invalid">只能包含字母、數字和中間的連字號，最多 63 個字元。</string>
+    <string name="perf_desktop_as_user">桌面以一般使用者執行</string>
+    <string name="perf_desktop_as_user_hint">桌面及其應用程式和終端機會以一般使用者 deck 而非 root 執行，適用於拒絕以 root 執行的應用程式。sudo 仍可使用。下次開啟桌面時生效。</string>
+    <string name="perf_desktop_as_user_needs_native">需要開啟「不使用 proot 執行」。</string>
     <string name="perf_phantom_warning">Android 已設定為結束此工作階段</string>
     <string name="driver_installed">已安裝</string>
     <string name="driver_available">可下載</string>

@@ -538,11 +538,9 @@ static int ddnatv_execve(const char *filename, char *const argv[], char *const e
                 errno = ELOOP;
                 ret = -1;
             } else {
-                char **ddnatv_env = prepare_ddnatv_env(envp, NULL, NULL);
-                ret = ddnatv_execve(rewritten_interp, new_argv, ddnatv_env, depth + 1);
-                int saved_errno = errno;
-                free_modified_env(ddnatv_env, envp);
-                errno = saved_errno;
+                // The interpreter's exec prepares the environment, as posix_spawn's does: done here
+                // too, it dropped DDNATV_BECOME before the interpreter could take it (sudo SCRIPT)
+                ret = ddnatv_execve(rewritten_interp, new_argv, envp, depth + 1);
             }
             free(new_argv);
             return ret;

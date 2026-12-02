@@ -650,6 +650,9 @@
     <string name="perf_hostname">Ім’я хоста</string>
     <string name="perf_hostname_hint">Ім’я, яке Steam бачить для цього пристрою. Порожнє значення відновлює %1$s.</string>
     <string name="perf_hostname_invalid">Лише літери, цифри та дефіси всередині, до 63 символів.</string>
+    <string name="perf_desktop_as_user">Робочий стіл від імені користувача</string>
+    <string name="perf_desktop_as_user_hint">Робочий стіл, його застосунки й термінали працюють від імені звичайного користувача deck замість root — для застосунків, які відмовляються працювати від root. sudo і далі працює. Застосовується до наступного запуску робочого столу.</string>
+    <string name="perf_desktop_as_user_needs_native">Потрібен «Запуск без proot».</string>
     <string name="perf_phantom_warning">Android налаштовано завершувати цей сеанс</string>
     <string name="driver_installed">Встановлено</string>
     <string name="driver_available">Доступно для завантаження</string>

@@ -646,6 +646,9 @@
     <string name="perf_hostname">Ana bilgisayar adı</string>
     <string name="perf_hostname_hint">Steam\'in bu cihaz için gördüğü ad. Boş bırakılırsa %1$s geri yüklenir.</string>
     <string name="perf_hostname_invalid">Yalnızca harf, rakam ve arada kısa çizgi; en fazla 63 karakter.</string>
+    <string name="perf_desktop_as_user">Masaüstü kullanıcı olarak çalışır</string>
+    <string name="perf_desktop_as_user_hint">Masaüstü, uygulamaları ve terminalleri root yerine sıradan kullanıcı deck olarak çalışır; root’u reddeden uygulamalar içindir. sudo çalışmaya devam eder. Bir sonraki masaüstünde geçerli olur.</string>
+    <string name="perf_desktop_as_user_needs_native">proot olmadan çalıştır gerekir.</string>
     <string name="perf_phantom_warning">Android bu oturumu sonlandıracak şekilde ayarlı</string>
     <string name="driver_installed">Yüklü</string>
     <string name="driver_available">İndirilebilir</string>

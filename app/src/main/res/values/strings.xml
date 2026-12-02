@@ -678,6 +678,9 @@
     <string name="perf_hostname">Host name</string>
     <string name="perf_hostname_hint">The name Steam sees for this device. Blank restores %1$s.</string>
     <string name="perf_hostname_invalid">Letters, digits and inner hyphens only, up to 63 characters.</string>
+    <string name="perf_desktop_as_user">Desktop runs as a user</string>
+    <string name="perf_desktop_as_user_hint">The desktop, its apps and its terminals run as the ordinary user deck instead of root, for apps that refuse root. sudo still works. Applies to the next desktop.</string>
+    <string name="perf_desktop_as_user_needs_native">Needs Run without proot.</string>
     <string name="perf_phantom_warning">Android is set to kill this session</string>
     <string name="driver_installed">Installed</string>
     <string name="driver_available">Available to download</string>

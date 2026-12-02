@@ -529,7 +529,7 @@ static long nested_path_syscall(long number, unsigned long dirfd, unsigned long 
 
 static long fake_root_ids(long number, unsigned int *real, unsigned int *effective, unsigned int *saved) {
     long rc = call_orig_syscall(number, (unsigned long)real, (unsigned long)effective, (unsigned long)saved, 0, 0, 0);
-    if (rc == 0) *real = *effective = *saved = 0;
+    if (rc == 0 && !app_user_mode()) *real = *effective = *saved = 0;
     return rc;
 }
 
@@ -821,82 +821,82 @@ long syscall(long number, ...) {
 #endif
 
 #if defined(__NR_setresuid)
-    if (number == __NR_setresuid) return 0;
+    if (number == __NR_setresuid) return (long)setresuid((uid_t)arg1, (uid_t)arg2, (uid_t)arg3);
 #endif
 #if defined(__NR_setresuid32)
-    if (number == __NR_setresuid32) return 0;
+    if (number == __NR_setresuid32) return (long)setresuid((uid_t)arg1, (uid_t)arg2, (uid_t)arg3);
 #endif
 #if defined(__NR_setresgid)
-    if (number == __NR_setresgid) return 0;
+    if (number == __NR_setresgid) return (long)setresgid((gid_t)arg1, (gid_t)arg2, (gid_t)arg3);
 #endif
 #if defined(__NR_setresgid32)
-    if (number == __NR_setresgid32) return 0;
+    if (number == __NR_setresgid32) return (long)setresgid((gid_t)arg1, (gid_t)arg2, (gid_t)arg3);
 #endif
 #if defined(__NR_setuid)
-    if (number == __NR_setuid) return 0;
+    if (number == __NR_setuid) return (long)setuid((uid_t)arg1);
 #endif
 #if defined(__NR_setuid32)
-    if (number == __NR_setuid32) return 0;
+    if (number == __NR_setuid32) return (long)setuid((uid_t)arg1);
 #endif
 #if defined(__NR_setgid)
-    if (number == __NR_setgid) return 0;
+    if (number == __NR_setgid) return (long)setgid((gid_t)arg1);
 #endif
 #if defined(__NR_setgid32)
-    if (number == __NR_setgid32) return 0;
+    if (number == __NR_setgid32) return (long)setgid((gid_t)arg1);
 #endif
 #if defined(__NR_setreuid)
-    if (number == __NR_setreuid) return 0;
+    if (number == __NR_setreuid) return (long)setreuid((uid_t)arg1, (uid_t)arg2);
 #endif
 #if defined(__NR_setreuid32)
-    if (number == __NR_setreuid32) return 0;
+    if (number == __NR_setreuid32) return (long)setreuid((uid_t)arg1, (uid_t)arg2);
 #endif
 #if defined(__NR_setregid)
-    if (number == __NR_setregid) return 0;
+    if (number == __NR_setregid) return (long)setregid((gid_t)arg1, (gid_t)arg2);
 #endif
 #if defined(__NR_setregid32)
-    if (number == __NR_setregid32) return 0;
+    if (number == __NR_setregid32) return (long)setregid((gid_t)arg1, (gid_t)arg2);
 #endif
 #if defined(__NR_setgroups)
-    if (number == __NR_setgroups) return 0;
+    if (number == __NR_setgroups) return (long)setgroups((size_t)arg1, (const gid_t *)arg2);
 #endif
 #if defined(__NR_setgroups32)
-    if (number == __NR_setgroups32) return 0;
+    if (number == __NR_setgroups32) return (long)setgroups((size_t)arg1, (const gid_t *)arg2);
 #endif
 #if defined(__NR_setfsuid)
-    if (number == __NR_setfsuid) return 0;
+    if (number == __NR_setfsuid) return (long)presented_uid();
 #endif
 #if defined(__NR_setfsuid32)
-    if (number == __NR_setfsuid32) return 0;
+    if (number == __NR_setfsuid32) return (long)presented_uid();
 #endif
 #if defined(__NR_setfsgid)
-    if (number == __NR_setfsgid) return 0;
+    if (number == __NR_setfsgid) return (long)presented_gid();
 #endif
 #if defined(__NR_setfsgid32)
-    if (number == __NR_setfsgid32) return 0;
+    if (number == __NR_setfsgid32) return (long)presented_gid();
 #endif
 #if defined(__NR_getuid)
-    if (number == __NR_getuid) return 0;
+    if (number == __NR_getuid) return (long)presented_uid();
 #endif
 #if defined(__NR_getuid32)
-    if (number == __NR_getuid32) return 0;
+    if (number == __NR_getuid32) return (long)presented_uid();
 #endif
 #if defined(__NR_geteuid)
-    if (number == __NR_geteuid) return 0;
+    if (number == __NR_geteuid) return (long)presented_uid();
 #endif
 #if defined(__NR_geteuid32)
-    if (number == __NR_geteuid32) return 0;
+    if (number == __NR_geteuid32) return (long)presented_uid();
 #endif
 #if defined(__NR_getgid)
-    if (number == __NR_getgid) return 0;
+    if (number == __NR_getgid) return (long)presented_gid();
 #endif
 #if defined(__NR_getgid32)
-    if (number == __NR_getgid32) return 0;
+    if (number == __NR_getgid32) return (long)presented_gid();
 #endif
 #if defined(__NR_getegid)
-    if (number == __NR_getegid) return 0;
+    if (number == __NR_getegid) return (long)presented_gid();
 #endif
 #if defined(__NR_getegid32)
-    if (number == __NR_getegid32) return 0;
+    if (number == __NR_getegid32) return (long)presented_gid();
 #endif
 #if defined(__NR_getresuid)
     if (number == __NR_getresuid) return fake_root_ids(number, (unsigned int *)arg1, (unsigned int *)arg2, (unsigned int *)arg3);
