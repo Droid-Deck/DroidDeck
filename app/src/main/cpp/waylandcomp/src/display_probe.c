@@ -161,12 +161,14 @@ void dprobe_summary(unsigned paced) {
         else g_samples[shown++] = g_samples[i];
     }
     static int64_t ages[SAMPLES_MAX], intervals[SAMPLES_MAX], errors[SAMPLES_MAX];
-    int n_age = 0, n_int = 0, n_err = 0, real = 0, generated = 0, planned = 0, off_target = 0;
+    int n_age = 0, n_int = 0, n_err = 0, real = 0, generated = 0, fallback = 0, planned = 0, off_target = 0;
     for (int i = 0; i < shown; i++) {
         const struct sample *s = &g_samples[i];
         if (s->meta.kind == DPROBE_REAL) {
             real++;
             if (s->meta.issue_ns > 0 && s->shown_ns > s->meta.issue_ns) ages[n_age++] = s->shown_ns - s->meta.issue_ns;
+        } else if (s->meta.kind == DPROBE_FALLBACK) {
+            fallback++;
         } else {
             generated++;
         }
@@ -190,10 +192,10 @@ void dprobe_summary(unsigned paced) {
     qsort(ages, (size_t)n_age, sizeof(int64_t), by_value);
     qsort(intervals, (size_t)n_int, sizeof(int64_t), by_value);
     qsort(errors, (size_t)n_err, sizeof(int64_t), by_value);
-    droiddeck_log("probe", "last %.0f s: shown %.1f/s (%.1f real + %.1f generated), real age p50/p95/p99 %.1f/%.1f/%.1f ms, "
+    droiddeck_log("probe", "last %.0f s: shown %.1f/s (%.1f real + %.1f generated + %.1f fallback), real age p50/p95/p99 %.1f/%.1f/%.1f ms, "
                   "interval p50/p95/p99 %.1f/%.1f/%.1f ms, motion error p95/p99 %.1f/%.1f ms, %d of %d off their timed "
                   "refresh, %u timed by the pacer, %d replaced, %u without a present fence, %u lost",
-                  seconds, shown / seconds, real / seconds, generated / seconds,
+                  seconds, shown / seconds, real / seconds, generated / seconds, fallback / seconds,
                   pct_ms(ages, n_age, 50), pct_ms(ages, n_age, 95), pct_ms(ages, n_age, 99),
                   pct_ms(intervals, n_int, 50), pct_ms(intervals, n_int, 95), pct_ms(intervals, n_int, 99),
                   pct_ms(errors, n_err, 95), pct_ms(errors, n_err, 99), off_target, planned, paced, n - shown, no_fence, lost);
