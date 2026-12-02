@@ -55,9 +55,6 @@ for v in $(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p'); do
     *) unset "$v" 2>/dev/null ;;
   esac
 done
-# DROIDDECK_BIONIC_KEEP may preserve variables inherited from the parent session. Make sure
-# the WSI layer really tests its normal eligibility checks instead of retaining a forced bypass.
-unset GAMESCOPE_WSI_FORCE_BYPASS
 export PATH=/system/bin:/system/xbin
 # DISPLAY: the X server Steam gives games. DroidDeck's gamescope runs two (Steam's UI on :0, games on
 # STEAM_GAME_DISPLAY_0), so Steam's menus do not take X focus from the game.
@@ -89,8 +86,6 @@ RTD=$APP/.wayland-rt
 export VK_ICD_FILENAMES=$PACK/adapter/icd.json ADRENOTOOLS_DRIVER_PATH=$DRVDIR/ ADRENOTOOLS_HOOKS_PATH=$PACK/lib
 export ADRENOTOOLS_DRIVER_NAME=$(drvlib "$DRVDIR")
 export VK_ADD_IMPLICIT_LAYER_PATH=$PACK/layer ENABLE_GAMESCOPE_WSI=1 GAMESCOPE_WAYLAND_DISPLAY=${GAMESCOPE_WAYLAND_DISPLAY:-gamescope-0}
-# Explicitly disable forced XWayland bypass. Gamescope parses this as a boolean, so 0
-# preserves the normal eligibility checks even if a parent or wrapper reintroduces the variable.
 export XDG_RUNTIME_DIR=$RTD DROIDDECK_WSI_BYPASS_CHECK_MS=100 GAMESCOPE_WSI_FORCE_BYPASS=0
 echo "WSI forced XWayland bypass disabled (GAMESCOPE_WSI_FORCE_BYPASS=$GAMESCOPE_WSI_FORCE_BYPASS)"
 [ -e "$RTD/droiddeck-gamescope-limiter" ] && export GAMESCOPE_LIMITER_FILE=$RTD/droiddeck-gamescope-limiter
