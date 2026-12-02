@@ -285,7 +285,7 @@ object GameFacts {
     internal fun nominalRamMb(totalBytes: Long): Int {
         if (totalBytes <= 0L) return 0
         val totalGb = totalBytes.toDouble() / (1024.0 * 1024.0 * 1024.0)
-        val tierGb = RAM_TIERS_GB.firstOrNull { totalGb <= it + 0.25 } ?: ceil(totalGb).toInt()
+        val tierGb = RAM_TIERS_GB.firstOrNull { totalGb in (it * 0.85)..(it + 0.25) } ?: ceil(totalGb).toInt()
         return tierGb * 1024
     }
 

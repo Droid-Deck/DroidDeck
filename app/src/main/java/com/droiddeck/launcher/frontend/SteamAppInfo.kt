@@ -29,16 +29,16 @@ object SteamAppInfo {
         val now = System.currentTimeMillis()
         val mtime = appinfo.lastModified()
         val known = cache.optJSONObject(appId.toString())
-        val legacyHit = known?.takeIf { !it.optBoolean("miss") }?.let { o ->
+        val cachedHit = known?.takeIf { !it.optBoolean("miss") }?.let { o ->
             val info = Info(o.optString("name"), o.optJSONArray("depots").strings(), o.optString("controller").ifEmpty { null })
-            if (o.optInt("v", 0) >= CACHE_VERSION) return info
+            if (o.optInt("v", 0) >= CACHE_VERSION && (o.optString("source") == "pics" || o.optLong("mtime") == mtime)) return info
             info
         }
-        if (legacyHit == null && known != null) {
+        if (cachedHit == null && known != null) {
             if (now - known.optLong("at") < RETRY_AFTER_MS && known.optLong("mtime") == mtime) return null
         }
         val read = runCatching { read(appinfo, appId) }.onFailure { Log.w(TAG, "appinfo: ${it.javaClass.simpleName}") }.getOrNull()
-        if (read == null && legacyHit != null) return legacyHit
+        if (read == null && cachedHit != null) return cachedHit
         val entry = JSONObject().put("at", now).put("mtime", mtime).put("v", CACHE_VERSION)
         known?.optLong("picsAt")?.takeIf { it > 0 }?.let { entry.put("picsAt", it) }
         if (read == null) entry.put("miss", true) else {

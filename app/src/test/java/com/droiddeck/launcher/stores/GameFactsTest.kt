@@ -134,12 +134,18 @@ class GameFactsTest {
     @Test fun ramFitAccountsForKernelReservedMemoryAndSharedVram() {
         val gib = 1024L * 1024L * 1024L
         val phone8Gb = (7.45 * gib).toLong()
+        val phone10Gb = (9.6 * gib).toLong()
+        val above8Gb = (8.3 * gib).toLong()
         val phone12Gb = (11.2 * gib).toLong()
         val phone16Gb = (15.1 * gib).toLong()
 
         assertEquals(8 * 1024, GameFacts.nominalRamMb(phone8Gb))
+        assertEquals(9 * 1024, GameFacts.nominalRamMb(above8Gb))
+        assertEquals(10 * 1024, GameFacts.nominalRamMb(phone10Gb))
         assertEquals(12 * 1024, GameFacts.nominalRamMb(phone12Gb))
         assertEquals(16 * 1024, GameFacts.nominalRamMb(phone16Gb))
+
+        assertEquals(GameFacts.RamFit.LOW, GameFacts.ramFit(10 * 1024, above8Gb))
 
         assertEquals(GameFacts.RamFit.OK, GameFacts.ramFit(4 * 1024, phone8Gb))
         assertEquals(GameFacts.RamFit.TIGHT, GameFacts.ramFit(8 * 1024, phone8Gb))
