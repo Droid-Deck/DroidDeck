@@ -1168,12 +1168,44 @@ static int ddh_pressure(char *const envp[]) {
     return v && *v ? atoi(v) : DDH_PRESSURE;
 }
 
+// The quick tools a shell runs for their output: the session's scripts run dozens at a game's start
+// (droiddeck-seed-redists alone about 17 within a second), each an app process of its own, a zygote fork
+// and a bind, for a few milliseconds of work while the game starts. While the app's count is below
+// DDH_QUICK_ROOM they are counted for those milliseconds instead; past it they go to workers as any
+// other child, so a burst cannot take the count to Android's limit. Only tools that end on their own:
+// not tail (-f), tee, sleep, timeout or env. Matched by the program itself, not its arguments.
+#define DDH_QUICK_ROOM 24
+
+static int ddh_quick_tool(const char *filename) {
+    static const char *const quick[] = {"awk", "basename", "cat", "cut", "date", "dirname", "egrep", "expr", "fgrep",
+                                        "gawk", "grep", "head", "id", "jq", "ls", "mawk", "mkdir", "mktemp", "pgrep",
+                                        "pidof", "printf", "ps", "readlink", "realpath", "rm", "sed", "seq", "sort",
+                                        "stat", "touch", "tr", "uname", "uniq", "wc", "xprop"};
+    if (!filename) return 0;
+    for (size_t k = 0; k < sizeof(quick) / sizeof(quick[0]); k++) {
+        if (strcmp(ddh_base(filename), quick[k]) == 0) return 1;
+    }
+    return 0;
+}
+
+// DD_HANDOFF_QUICK_ROOM sets another count (0: quick tools go to workers as any other child)
+static int ddh_quick_room(char *const envp[]) {
+    const char *v = ddh_env(envp, "DD_HANDOFF_QUICK_ROOM");
+    return v && *v ? atoi(v) : DDH_QUICK_ROOM;
+}
+
+// Near the limit, by the app's count: a quick tool only once the count leaves it no room
+static int ddh_near_limit(const char *filename, char *const envp[]) {
+    int counted = ddh_counted();
+    return counted >= ddh_pressure(envp) && !(ddh_quick_tool(filename) && counted < ddh_quick_room(envp));
+}
+
 static int ddh_spawn_wanted(const char *path, char *const argv[], char *const envp[]) {
     if (!path || ddh_exec_stub(path)) return 0;
     const char *list = ddh_env(envp, "DD_HANDOFF");
     if (!ddh_env(envp, "DD_SPAWN") || !list) return 0;
     // as ddh_pressed() would in the child (GNU make spawns its recipes' shells)
-    return ddh_program_listed(list, path, argv) || (!ddh_pressure_keeps(path, argv) && ddh_waiter(getpid()) && ddh_counted() >= ddh_pressure(envp));
+    return ddh_program_listed(list, path, argv) || (!ddh_pressure_keeps(path, argv) && ddh_waiter(getpid()) && ddh_near_limit(path, envp));
 }
 
 static long ddh_read_proc(const char *path, char *buf, size_t size) {
@@ -1237,23 +1269,9 @@ static int ddh_waiter(pid_t pid) {
 // Never handed off for want of room: the Steam client and its launch chain, which the client tracks
 // as its own processes (see the docs' "Not handed off" and "Tried and dropped"), however started (the
 // arm64 client directly or through env, the x86-64 one through droiddeck-steam-x64).
-//
-// Nor the quick tools a shell runs for their output: the session's scripts run dozens at a game's start
-// (droiddeck-seed-redists alone about 17 within a second), and each would be an app process of its own,
-// a zygote fork and a bind, for a few milliseconds of work while the game starts. Counted for those
-// milliseconds instead. Only tools that end on their own: not tail (-f), tee, sleep, timeout or env.
 static int ddh_pressure_keeps(const char *filename, char *const argv[]) {
     static const char *const kept[] = {"steam", "steam.sh", "steamwebhelper", "droiddeck-steam-x64", "reaper",
                                        "steam-launch-wrapper", "pw-audio-namespace", "gamescope", "gamescopereaper"};
-    static const char *const quick[] = {"awk", "basename", "cat", "cut", "date", "dirname", "egrep", "expr", "fgrep",
-                                        "gawk", "grep", "head", "id", "jq", "ls", "mawk", "mkdir", "mktemp", "pgrep",
-                                        "pidof", "printf", "ps", "readlink", "realpath", "rm", "sed", "seq", "sort",
-                                        "stat", "touch", "tr", "uname", "uniq", "wc", "xprop"};
-    if (filename) {
-        for (size_t k = 0; k < sizeof(quick) / sizeof(quick[0]); k++) {
-            if (strcmp(ddh_base(filename), quick[k]) == 0) return 1;
-        }
-    }
     for (int i = -1; i < 0 || (argv && argv[i]); i++) {
         const char *s = i < 0 ? filename : argv[i];
         if (!s) continue;
@@ -1291,7 +1309,7 @@ static int ddh_pressed(const char *filename, char *const argv[], char *const env
             st.st_rdev != makedev(1, 3))
             return 0;
     }
-    return ddh_counted() >= ddh_pressure(envp);
+    return ddh_near_limit(filename, envp);
 }
 
 // In a forked child at execve(): hands the program to a worker and exits, or returns to exec it here.

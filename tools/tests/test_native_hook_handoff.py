@@ -1726,6 +1726,15 @@ class NativeHookHandoffTest(unittest.TestCase):
         self.assertEqual([], requests)
         self.assertEqual(self.child_status, result.get("exit"), out.stdout)
 
+    def test_near_the_limit_with_no_room_left_a_quick_tool_is_handed_off(self):
+        sed = self.root / "bin/sed"
+        if not sed.exists():
+            shutil.copy(self.root / "bin/target", sed)
+        result, requests, out = self.run_parent("wait", "7", "/bin/sed", handoff="other", pressure=0, as_shell=True,
+                                                extra_env={"DD_HANDOFF_QUICK_ROOM": "0"})
+        self.assertEqual(1, len(requests), out.stderr)
+        self.assertEqual("7", result.get("exit"), out.stdout)
+
     def test_near_the_limit_a_quick_tool_named_only_in_an_argument_is_handed_off(self):
         # only the program itself counts: "target ... sed" is not sed
         result, requests, out = self.run_parent("manyargs", "7", "sed", handoff="other", pressure=0, as_shell=True)
