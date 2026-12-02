@@ -84,23 +84,23 @@ internal fun FrameGenMenu(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 (2..4).forEach { multiplier ->
-                val selected = mode.multiplier == multiplier && mode.target == 0
-                val pickMultiplier = {
-                    onPick(mode.copy(multiplier = multiplier, target = 0))
-                }
-                OutlinedButton(
-                    onClick = pickMultiplier,
-                    enabled = multiplierEnabled,
-                    modifier = Modifier.weight(1f).controllerConfirm(
-                        enabled = multiplierEnabled,
+                    val selected = mode.multiplier == multiplier && mode.target == 0
+                    val pickMultiplier = {
+                        onPick(mode.copy(multiplier = multiplier, target = 0))
+                    }
+                    OutlinedButton(
                         onClick = pickMultiplier,
-                    ),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = if (selected) colors.secondary.copy(alpha = 0.18f) else colors.surface,
-                        contentColor = if (selected) colors.secondary else colors.onSurface,
-                    ),
-                ) { Text("${multiplier}×") }
+                        enabled = multiplierEnabled,
+                        modifier = Modifier.weight(1f).controllerConfirm(
+                            enabled = multiplierEnabled,
+                            onClick = pickMultiplier,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = if (selected) colors.secondary.copy(alpha = 0.18f) else colors.surface,
+                            contentColor = if (selected) colors.secondary else colors.onSurface,
+                        ),
+                    ) { Text("${multiplier}×") }
                 }
             }
         }
