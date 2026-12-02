@@ -903,8 +903,8 @@ private fun DrawerFrameGenPage(host: MenuHost, a: DrawerActions, track: (String)
         "${stringResource(R.string.frame_gen_scope_game)} · ${a.frameGenTargetGameName ?: "ID ${a.frameGenTargetGameId}"}"
     else stringResource(R.string.frame_gen_scope_global)
 
-    SettingsGroup(stringResource(R.string.frame_gen_title), key = "frame-generation", detail = summary(fgLabel, scope)) {
-        SettingsRow(stringResource(R.string.frame_gen_title), scope) {
+    SettingsGroup(stringResource(R.string.frame_gen_title), compact = true, key = "frame-generation", detail = summary(fgLabel, scope)) {
+        SettingsRow(stringResource(R.string.frame_gen_title), scope, stacked = true, tightControlSpacing = true) {
             FrameGenMenu(
                 a.frameGen, a.lossless, a.onFrameGenPick, a.onImportLossless,
                 gameProfileId = a.frameGenTargetGameId,
