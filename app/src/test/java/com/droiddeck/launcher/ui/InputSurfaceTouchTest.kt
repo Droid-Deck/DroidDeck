@@ -270,6 +270,10 @@ class InputSurfaceTouchTest {
         assertEquals(1, state().hatX())
         assertEquals(0, state().hatY())
         touch(MotionEvent.ACTION_UP, 1 to (530f to 290f))
+        touch(MotionEvent.ACTION_DOWN, 1 to (530f to 180f))
+        assertEquals(-1, state().hatY())
+        assertEquals(0, state().hatX())
+        touch(MotionEvent.ACTION_UP, 1 to (530f to 180f))
         show(InputSurfaceElement(InputControl.UP, .2f, .1f, .1f, .15f),
             InputSurfaceElement(InputControl.DOWN, .7f, .6f, .1f, .15f),
             InputSurfaceElement(InputControl.LEFT, .1f, .35f, .15f, .2f),
