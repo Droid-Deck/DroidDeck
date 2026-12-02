@@ -366,6 +366,22 @@ class Profiles(unittest.TestCase):
         self.assertFalse((self.users / 'xuser').is_symlink())
         self.assertEqual(('local', 'other'), (self.read('xuser/Game/save'), self.read('xuser/Other/file')))
 
+    @unittest.skipIf(os.geteuid() == 0, 'root ignores permissions')
+    def test_a_move_failing_after_others_succeeded_loses_no_file(self):
+        self.write('steamuser/B/cloud', 'cloud')
+        self.write('xuser/A/save', 'moved')
+        self.write('xuser/B/save', 'stuck')
+        (self.users / 'steamuser/B').chmod(0o555)
+        self.addCleanup((self.users / 'steamuser/B').chmod, 0o755)
+        self.assertIn('could not be moved into steamuser', self.link_profiles())
+        self.assertFalse((self.users / 'xuser').is_symlink())
+        self.assertEqual(('moved', 'stuck', 'cloud'),
+                         (self.read('steamuser/A/save'), self.read('xuser/B/save'), self.read('steamuser/B/cloud')))
+        (self.users / 'steamuser/B').chmod(0o755)
+        self.link_profiles()
+        self.assertEqual('steamuser', os.readlink(self.users / 'xuser'))
+        self.assertEqual(('moved', 'stuck'), (self.read('xuser/A/save'), self.read('xuser/B/save')))
+
     def test_prepare_prefix_links_on_every_launch_and_after_a_new_template(self):
         text = LAUNCH.read_text()
         body = text[text.index('prepare_prefix() {'):text.index('\n}\n', text.index('prepare_prefix() {'))]
