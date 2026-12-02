@@ -3525,7 +3525,7 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
 }
 
 static int pass_finish(const VkImage *srcs, VkImageLayout src_layout, struct vkp_image *const *dsts, int n,
-                       int wait_fd) {
+                       int real_index, int wait_fd) {
     if (!g_pass.active) { if (wait_fd >= 0) close(wait_fd); return -1; }
     g_pass.active = 0;
     if (g_dev_state != 1) { if (wait_fd >= 0) close(wait_fd); return -1; }
@@ -3545,7 +3545,7 @@ static int pass_finish(const VkImage *srcs, VkImageLayout src_layout, struct vkp
         VkImageLayout layout = src_layout;
         if (g_pass.post_upscale) {
             int out_w = src_w, out_h = src_h;
-            const int slot = i < g_pass.ngen ? i : g_pass.ngen;
+            const int slot = i == real_index ? g_pass.ngen : i;
             src = vkp_effects_run_generated(cmd, src, src_w, src_h, g_pass.out_w, g_pass.out_h,
                                             slot, &out_w, &out_h);
             src_w = out_w; src_h = out_h;
@@ -3578,7 +3578,7 @@ static int pass_finish(const VkImage *srcs, VkImageLayout src_layout, struct vkp
 }
 
 int vkp_pass_copy_to(struct vkp_image *dst, int wait_fd) {
-    return pass_finish(&g_pass.result, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, &dst, 1, wait_fd);
+    return pass_finish(&g_pass.result, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, &dst, 1, -1, wait_fd);
 }
 
 int vkp_pass_copy_generated(struct vkp_image *const *dsts, int n, struct vkp_image *real, int wait_fd) {
@@ -3587,7 +3587,7 @@ int vkp_pass_copy_generated(struct vkp_image *const *dsts, int n, struct vkp_ima
     if (n > g_pass.ngen) n = g_pass.ngen;
     for (int i = 0; i < n; i++) { srcs[i] = g_pass.gens[i]; all[i] = dsts[i]; }
     if (real) { srcs[n] = g_pass.result; all[n] = real; }
-    return pass_finish(srcs, VK_IMAGE_LAYOUT_GENERAL, all, n + (real ? 1 : 0), wait_fd);
+    return pass_finish(srcs, VK_IMAGE_LAYOUT_GENERAL, all, n + (real ? 1 : 0), real ? n : -1, wait_fd);
 }
 
 void vkp_pass_abort(void) {
