@@ -293,6 +293,11 @@ void sc_layer_timeline(int64_t *present_ns, int64_t *period_ns) {
     pthread_mutex_unlock(&g_timeline_lock);
 }
 
+void sc_layer_cadence_info(int64_t *gap_ns, int *group_frames) {
+    if (gap_ns) *gap_ns = g_cadence_gap_ns;
+    if (group_frames) *group_frames = g_group_frames;
+}
+
 static void apply_present_time(ASurfaceTransaction *tx, int game) {
     pthread_mutex_lock(&g_lock);
     struct dprobe_meta *probe = game ? g_probe_ctx : NULL;
