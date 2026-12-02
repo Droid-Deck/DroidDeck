@@ -648,6 +648,9 @@
     <string name="perf_hostname">Nome do anfitrião</string>
     <string name="perf_hostname_hint">O nome com que o Steam vê este dispositivo. Em branco, repõe %1$s.</string>
     <string name="perf_hostname_invalid">Apenas letras, algarismos e hífenes interiores, até 63 carateres.</string>
+    <string name="perf_desktop_as_user">O ambiente de trabalho corre como utilizador</string>
+    <string name="perf_desktop_as_user_hint">O ambiente de trabalho, as suas apps e terminais correm como o utilizador comum deck em vez de root, para apps que recusam root. O sudo continua a funcionar. Aplica-se ao próximo ambiente de trabalho.</string>
+    <string name="perf_desktop_as_user_needs_native">Requer Executar sem proot.</string>
     <string name="perf_phantom_warning">O Android está configurado para terminar esta sessão</string>
     <string name="driver_installed">Instalado</string>
     <string name="driver_available">Disponível para transferir</string>

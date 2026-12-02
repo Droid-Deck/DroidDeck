@@ -1115,6 +1115,13 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("nativeUserland", on).apply()
     }
 
+    /** Whether the Plasma desktop, and so its apps and shells, runs as an ordinary user instead of root (native userland only). */
+    fun desktopAsUser(context: Context): Boolean = prefs(context).getBoolean("desktopAsUser", false)
+
+    fun setDesktopAsUser(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("desktopAsUser", on).apply()
+    }
+
     fun prootFastPath(context: Context): Boolean = prefs(context).getBoolean("prootFastPath", true)
 
     fun setProotFastPath(context: Context, on: Boolean) {

@@ -646,6 +646,9 @@
     <string name="perf_hostname">Hosztnév</string>
     <string name="perf_hostname_hint">A név, amelyet a Steam ehhez az eszközhöz lát. Üresen hagyva visszaállítja: %1$s.</string>
     <string name="perf_hostname_invalid">Csak betűk, számok és belső kötőjelek, legfeljebb 63 karakter.</string>
+    <string name="perf_desktop_as_user">Az asztal felhasználóként fut</string>
+    <string name="perf_desktop_as_user_hint">Az asztal, az alkalmazásai és a termináljai root helyett a deck nevű átlagos felhasználóként futnak, a root-ot elutasító alkalmazások miatt. A sudo továbbra is működik. A következő asztaltól érvényes.</string>
+    <string name="perf_desktop_as_user_needs_native">A Futtatás proot nélkül szükséges hozzá.</string>
     <string name="perf_phantom_warning">Az Android be van állítva, hogy kilője ezt a munkamenetet</string>
     <string name="driver_installed">Telepítve</string>
     <string name="driver_available">Letölthető</string>

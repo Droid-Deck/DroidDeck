@@ -646,6 +646,9 @@
     <string name="perf_hostname">Vertsnavn</string>
     <string name="perf_hostname_hint">Navnet Steam ser for denne enheten. Tomt gjenoppretter %1$s.</string>
     <string name="perf_hostname_invalid">Bare bokstaver, tall og bindestreker inni navnet, opptil 63 tegn.</string>
+    <string name="perf_desktop_as_user">Skrivebordet kjører som bruker</string>
+    <string name="perf_desktop_as_user_hint">Skrivebordet, appene og terminalene kjører som den vanlige brukeren deck i stedet for root, for apper som avviser root. sudo virker fortsatt. Gjelder fra neste skrivebord.</string>
+    <string name="perf_desktop_as_user_needs_native">Krever Kjør uten proot.</string>
     <string name="perf_phantom_warning">Android er satt til å avslutte denne sesjonen</string>
     <string name="driver_installed">Installert</string>
     <string name="driver_available">Tilgjengelig for nedlasting</string>

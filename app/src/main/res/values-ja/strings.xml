@@ -644,6 +644,9 @@
     <string name="perf_hostname">ホスト名</string>
     <string name="perf_hostname_hint">Steamがこのデバイスを認識する名前。空にすると%1$sに戻ります。</string>
     <string name="perf_hostname_invalid">英数字と中間のハイフンのみ使用でき、最大63文字です。</string>
+    <string name="perf_desktop_as_user">デスクトップをユーザーとして実行</string>
+    <string name="perf_desktop_as_user_hint">デスクトップとそのアプリやターミナルを root ではなく一般ユーザー deck として実行します。root を拒否するアプリ向けです。sudo は引き続き使えます。次回のデスクトップから適用されます。</string>
+    <string name="perf_desktop_as_user_needs_native">proot なしで実行が必要です。</string>
     <string name="perf_phantom_warning">Androidがこのセッションを終了するように設定されています</string>
     <string name="driver_installed">インストール済み</string>
     <string name="driver_available">ダウンロード可能</string>

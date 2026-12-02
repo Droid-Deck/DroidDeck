@@ -646,6 +646,9 @@
     <string name="perf_hostname">Име на хоста</string>
     <string name="perf_hostname_hint">Името, което Steam вижда за това устройство. Оставено празно възстановява %1$s.</string>
     <string name="perf_hostname_invalid">Само букви, цифри и тирета по средата, до 63 знака.</string>
+    <string name="perf_desktop_as_user">Работният плот работи като потребител</string>
+    <string name="perf_desktop_as_user_hint">Работният плот, приложенията и терминалите му работят като обикновения потребител deck вместо root, за приложения, които отказват root. sudo продължава да работи. Важи за следващия работен плот.</string>
+    <string name="perf_desktop_as_user_needs_native">Изисква Работа без proot.</string>
     <string name="perf_phantom_warning">Android е настроен да прекратява тази сесия</string>
     <string name="driver_installed">Инсталиран</string>
     <string name="driver_available">Налично за изтегляне</string>

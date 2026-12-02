@@ -646,6 +646,9 @@
     <string name="perf_hostname">Hostnaam</string>
     <string name="perf_hostname_hint">De naam die Steam voor dit apparaat ziet. Leeg herstelt %1$s.</string>
     <string name="perf_hostname_invalid">Alleen letters, cijfers en koppeltekens binnen de naam, tot 63 tekens.</string>
+    <string name="perf_desktop_as_user">Bureaublad draait als gebruiker</string>
+    <string name="perf_desktop_as_user_hint">Het bureaublad, de apps en terminals draaien als de gewone gebruiker deck in plaats van root, voor apps die root weigeren. sudo werkt nog steeds. Geldt vanaf het volgende bureaublad.</string>
+    <string name="perf_desktop_as_user_needs_native">Vereist Uitvoeren zonder proot.</string>
     <string name="perf_phantom_warning">Android is ingesteld om deze sessie te sluiten</string>
     <string name="driver_installed">Geïnstalleerd</string>
     <string name="driver_available">Beschikbaar om te downloaden</string>
