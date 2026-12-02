@@ -9,7 +9,8 @@ icon, Plasma's default bottom panel, and "Return to Gaming Mode" and Steam on th
 - `runtime-packages.txt`: the runtime's own packages, `name version` from its pacman database
   (`ls /var/lib/pacman/local` in the rootfs). Refresh it when the runtime is rebuilt.
 - `overlay/`: our files on top - system-wide KDE defaults in `/etc/xdg`, the Vapor theme and its
-  layout script, the menu entries Steam and Return to Gaming Mode use.
+  layout script, and the Steam menu entries. Return to Gaming Mode, device information and the
+  fastfetch configuration are staged from `tools/linuxfs/desktop/` by the app's session asset build.
 
 pacman works on the desktop. `pacman-db.py` writes an install record for every package the desktop
 ships into `/var/lib/pacman/local`, and builds the `droiddeck` repository: Arch Linux ARM's core,
@@ -50,9 +51,12 @@ through `droiddeck-gpu`, and Steam goes back to the app as a Steam session.
 
 `kwin.env` pins the KWin version shared by the build and packaging jobs. `build-kwin.sh` builds that version's
 Wayland executable and library on a native ARM64 runner, using a disposable
-Arch Linux ARM chroot with every build package signature-checked. It matches the current KWin package
-in Arch Linux ARM even when that repository trails KDE's latest release. The source tarball is pinned
-by SHA-256 from KDE's official source inventory; `patches/0001-respect-nested-desktop-scale.patch`
+Arch Linux ARM chroot with every build package signature-checked. `kwin-build-seeds.txt` supplies
+the build dependency closure, including Vulkan headers, Wayland protocols and Xwayland for the
+native-output extension. Both build scripts accept the same-version Arch KWin package, or another
+6.8.x package with a warning when it supplies the pinned build's dependencies; other versions fail.
+The source tarball is pinned by SHA-256 from KDE's official source inventory;
+`patches/0001-respect-nested-desktop-scale.patch`
 lets Display Settings control the inner desktop scale independently of the outer window size.
 It keeps layer sizes, pointer/touch coordinates and the cursor in the same physical pixels.
 The behavior is enabled only with `DROIDDECK_NESTED_SCALE`, which the desktop script supplies.
@@ -77,14 +81,19 @@ Turnip driver. `mesa.env` points at immutable copies of the original 26.2.4 pack
 both build jobs verify the Arch Linux ARM signature and pinned SHA-256 as for every other package.
 
 The desktop workflow replaces the Arch package's `kwin_wayland` and `libkwin.so` with the pinned
-source build; the rest comes from the signature-checked Arch packages. `desktop-kde.kwin.txt`
-records the source, patch, executable, library and build package hashes. Corresponding source is
-https://download.kde.org/stable/plasma/6.8.2/kwin-6.8.2.tar.xz plus the patch and the extension
-sources in this repository.
+source build and points `libkwin.so.6` at `libkwin.so.6.8.3`; the rest comes from the
+signature-checked Arch packages. `desktop-kde.kwin.txt` records the source, all three patches,
+extension sources (including `app/src/main/cpp/waylandcomp/src/ahb_broker_protocol.h`), executable,
+library and build package hashes. Corresponding source is
+https://download.kde.org/stable/plasma/6.8.3/kwin-6.8.3.tar.xz plus those patches and extension
+sources in this repository. The build rejects artifacts with build-directory RPATH or RUNPATH
+and verifies the nested-scale and native-output markers in the library.
 
 The pack writes `usr/share/droiddeck/kwin-independent` when the extension is installed. The desktop
 launcher uses the pack's `kwin_wayland` when that marker is present; the APK's bundled runtime is
-only a fallback for a rootfs that matches its pinned version.
+only a fallback for a compatible Ubuntu rootfs (`libkwin6` version `4:6.6.*+droiddeck*`) after its
+`kwin.sha256` verifies. That fallback is built separately by `tools/ubuntu/build_kwin_windows.py`
+from the Ubuntu KWin 6.6.7 recipe, not from this Arch KWin 6.8.3 build.
 
 The inventories use `.gzip` rather than `.gz`: Android's asset packer expands `.gz` and strips
 its suffix. The shared local/CI runtime payload check verifies the exact APK names and bytes.

@@ -8,11 +8,12 @@ Third-party files in DroidDeck's KDE desktop package (tools/desktop-kde/overlay)
 - steam.svg: Papirus icon theme (https://github.com/PapirusDevelopmentTeam/papirus-icon-theme),
   GPL-3.0.
 
-- kwin_wayland: KWin 6.8.2, GPL-2.0-or-later. Built with DroidDeck's nested desktop scale patch and
-  native-output extension.
-  Corresponding source: https://download.kde.org/stable/plasma/6.8.2/kwin-6.8.2.tar.xz and
+- kwin_wayland and libkwin.so: KWin 6.8.3, GPL-2.0-or-later. Built with DroidDeck's nested desktop
+  scale, explicit render node and scroll source patches, and native-output extension.
+  Corresponding source: https://download.kde.org/stable/plasma/6.8.3/kwin-6.8.3.tar.xz and
   https://github.com/Droid-Deck/DroidDeck/tree/fix/kde-desktop-followups/tools/desktop-kde
-  (the source and patch hashes are recorded in desktop-kde.kwin.txt beside the package).
+  plus app/src/main/cpp/waylandcomp/src/ahb_broker_protocol.h in the same repository.
+  The source, patch and extension hashes are recorded in desktop-kde.kwin.txt beside the package.
 
 Everything else in the package is Arch Linux ARM's own packages, under their own licenses
 (/usr/share/licenses).

@@ -154,6 +154,55 @@ object SessionPrefs {
 
     private fun secondScreenPanelKey(desktop: Boolean) = if (desktop) "secondScreenPanel.desktop" else "secondScreenPanel.game"
 
+    fun gameSecondScreenPanel(context: Context, game: String): String? = prefs(context).getString("secondScreenPanel.app.$game", null)
+
+    fun setGameSecondScreenPanel(context: Context, game: String, mode: String) {
+        prefs(context).edit().putString("secondScreenPanel.app.$game", mode).apply()
+    }
+
+    fun gameBottomPage(context: Context, game: String): String? = prefs(context).getString("bottomPage.app.$game", null)
+
+    fun setGameBottomPage(context: Context, game: String, page: String) {
+        prefs(context).edit().putString("bottomPage.app.$game", page).apply()
+    }
+
+    /** The bottom screen's brightness in percent, or null to follow the system. */
+    fun bottomBrightness(context: Context): Int? = prefs(context).getInt("bottomBrightness", -1).takeIf { it >= 0 }
+
+    fun setBottomBrightness(context: Context, percent: Int) {
+        prefs(context).edit().putInt("bottomBrightness", percent).apply()
+    }
+
+    fun bottomAutoDim(context: Context): Boolean = prefs(context).getBoolean("bottomAutoDim", true)
+
+    fun setBottomAutoDim(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("bottomAutoDim", on).apply()
+    }
+
+    fun mirrorRegion(context: Context, game: String): String? = prefs(context).getString("mirrorRegion.app.$game", null)
+
+    fun setMirrorRegion(context: Context, game: String, region: String) {
+        prefs(context).edit().putString("mirrorRegion.app.$game", region).apply()
+    }
+
+    fun mirrorHide(context: Context, game: String): String = prefs(context).getString("mirrorHide.app.$game", null) ?: "off"
+
+    fun setMirrorHide(context: Context, game: String, mode: String) {
+        prefs(context).edit().putString("mirrorHide.app.$game", mode).apply()
+    }
+
+    /** How Steam's Quick Access menu sits on the bottom screen: full, left, center or right. */
+    fun quickAccessLayout(context: Context): String? = prefs(context).getString("bottomQamLayout", null)
+
+    fun setQuickAccessLayout(context: Context, id: String) {
+        prefs(context).edit().putString("bottomQamLayout", id).apply()
+    }
+
+    fun clearGameBottomScreen(context: Context, game: String) {
+        prefs(context).edit().remove("secondScreenPanel.app.$game").remove("bottomPage.app.$game").remove("mirrorRegion.app.$game")
+            .remove("mirrorHide.app.$game").apply()
+    }
+
     /** The bottom-screen desktop takes touch as a trackpad unless the user switched it to direct touch. */
     fun bottomDesktopDirectTouch(context: Context): Boolean = prefs(context).getBoolean("bottomDesktopDirectTouch", false)
 
@@ -456,8 +505,26 @@ object SessionPrefs {
         prefs(context).edit().putString("drawerPageHidden", keys.joinToString(",")).apply()
     }
 
+    fun drawerSections(context: Context): Map<String, Boolean> =
+        idList(prefs(context).getString("drawerSections", null)).mapNotNull { entry ->
+            val at = entry.lastIndexOf('=').takeIf { it > 0 } ?: return@mapNotNull null
+            entry.substring(0, at) to (entry.substring(at + 1) == "1")
+        }.toMap()
+
+    fun setDrawerSections(context: Context, sections: Map<String, Boolean>) {
+        prefs(context).edit().putString("drawerSections", sections.entries.filter { ',' !in it.key }
+            .joinToString(",") { "${it.key}=${if (it.value) 1 else 0}" }).apply()
+    }
+
     fun setNavTabHidden(context: Context, keys: Set<String>) {
         prefs(context).edit().putString("navTabHidden", keys.joinToString(",")).apply()
+    }
+
+    fun appsTabHomeSeen(context: Context): Boolean? =
+        prefs(context).takeIf { it.contains("appsTabHomeSeen") }?.getBoolean("appsTabHomeSeen", false)
+
+    fun setAppsTabHomeSeen(context: Context, seen: Boolean) {
+        prefs(context).edit().putBoolean("appsTabHomeSeen", seen).apply()
     }
 
     private fun idList(raw: String?): List<String> = raw.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
@@ -850,6 +917,15 @@ object SessionPrefs {
 
     fun returnAfterGame(context: Context): Boolean = prefs(context).getBoolean("returnAfterGame", true)
 
+    fun valveProtonOnDemand(context: Context): Boolean = prefs(context).getBoolean("valveProtonOnDemand", true)
+
+    fun setValveProtonOnDemand(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("valveProtonOnDemand", on).apply()
+    }
+
+    /** DroidDeck-Proton is the Proton placed before the client starts; Valve's ARM64 Proton waits for a title that needs it. */
+    fun ownProtonFirst(context: Context): Boolean = valveProtonOnDemand(context) && !ProtonExtras.declined(context)
+
     fun setReturnAfterGame(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("returnAfterGame", on).apply()
     }
@@ -907,12 +983,6 @@ object SessionPrefs {
 
     fun micAsked(context: Context): Boolean = prefs(context).getBoolean("micAsked", false)
 
-    fun allFilesAsked(context: Context): Boolean = prefs(context).getBoolean("allFilesAsked", false)
-
-    fun setAllFilesAsked(context: Context) {
-        prefs(context).edit().putBoolean("allFilesAsked", true).apply()
-    }
-
     fun bluetoothAsked(context: Context): Boolean = prefs(context).getBoolean("bluetoothAsked", false)
 
     fun setBluetoothAsked(context: Context) {
@@ -955,6 +1025,7 @@ object SessionPrefs {
 
     fun setGameCpus(context: Context, list: String) {
         prefs(context).edit().putString("gameCpus", list).apply()
+        GameEnvironmentStore.publishGameCores(context)
     }
 
     fun noXalia(context: Context): Boolean = prefs(context).getBoolean("noXalia", true)
@@ -1035,6 +1106,14 @@ object SessionPrefs {
     }
 
     fun gameThreadHints(context: Context): Boolean = prefs(context).getBoolean("gameThreadHints", true)
+
+    /** Whether the phone's shared storage (/sdcard) is mounted into the Linux container. */
+    @JvmStatic
+    fun mountSharedStorage(context: Context): Boolean = prefs(context).getBoolean("mountSharedStorage", true)
+
+    fun setMountSharedStorage(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("mountSharedStorage", on).apply()
+    }
 
     fun prootNoSeccomp(context: Context): Boolean = prefs(context).getBoolean("prootNoSeccomp", false)
 
@@ -1173,6 +1252,11 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("venus", on).apply()
     }
 
+    /** Venus off with no choice stored, so that Auto turning it off does not read as the user's own choice. */
+    fun clearVenus(context: Context) {
+        prefs(context).edit().remove("venus").apply()
+    }
+
     fun setVkBridge(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("vkBridge", on).putBoolean("bridgeFellBack", false).apply()
     }
@@ -1224,7 +1308,7 @@ object SessionPrefs {
             oldValue = logsEnabled(context),
             newValue = on,
             newEffective = gameDebugLogsEffective(context, on, gameDebugLogsEnabled(context)),
-        )
+        ).also { if (it) BuildWatermarkSetting.notifyChanged(context) }
     }
 
     fun gameDebugLogsEnabled(context: Context): Boolean =
@@ -1237,7 +1321,13 @@ object SessionPrefs {
             oldValue = gameDebugLogsEnabled(context),
             newValue = on,
             newEffective = gameDebugLogsEffective(context, logsEnabled(context), on),
-        )
+        ).also { if (it) BuildWatermarkSetting.notifyChanged(context) }
+    }
+
+    /** The setting lasts for the session that started with it on; the next session's start republishes the environment. */
+    internal fun expireGameDebugLogs(context: Context) {
+        prefs(context).edit().putBoolean("gameDebugLogsEnabled", false).apply()
+        runCatching { BuildWatermarkSetting.notifyChanged(context) }
     }
 
     private fun setLogPreference(
@@ -1675,6 +1765,7 @@ object SessionPrefs {
                 signal = p.getInt("customThemeSignal", defaults.signal),
                 good = p.getInt("customThemeGood", defaults.good),
                 error = p.getInt("customThemeError", defaults.error),
+                warning = p.getInt("customThemeWarning", defaults.warning),
             )
         }
 
@@ -1695,6 +1786,7 @@ object SessionPrefs {
             .putInt("customThemeSignal", colors.signal)
             .putInt("customThemeGood", colors.good)
             .putInt("customThemeError", colors.error)
+            .putInt("customThemeWarning", colors.warning)
             .apply()
     }
 
@@ -1738,15 +1830,14 @@ object SessionPrefs {
 
     const val PIP_FPS = 30
 
-    fun compositorFpsLimit(mirrorRefreshLimit: Int, sessionLimit: Int = 0, pip: Boolean = false): Int {
-        val limit = when {
-            mirrorRefreshLimit <= 0 && sessionLimit <= 0 -> FPS_UNPACED
-            mirrorRefreshLimit <= 0 -> sessionLimit
-            sessionLimit <= 0 -> mirrorRefreshLimit
-            else -> minOf(mirrorRefreshLimit, sessionLimit)
-        }
+    fun compositorFpsLimit(mirrorRefreshLimit: Int, sessionLimit: Int = 0, pip: Boolean = false, hostCap: Int = 0): Int {
+        val limit = listOf(mirrorRefreshLimit, sessionLimit, hostCap).filter { it > 0 }.minOrNull() ?: FPS_UNPACED
         return if (pip && mirrorRefreshLimit <= 0 && (limit <= 0 || limit > PIP_FPS)) PIP_FPS else limit
     }
+
+    /** The per-app rate Android holds this window to (Game Mode's FPS override), or 0 when the panel's rate applies. */
+    fun hostFrameCap(overrideHz: Float, panelHz: Float): Int =
+        if (overrideHz > 1f && panelHz - overrideHz > 1f) Math.round(overrideHz) else 0
 
     val upscalerChoices = listOf(
         2 to "Nearest", 0 to "Linear", 4 to "AMD FSR 1", 3 to "Snapdragon GSR",

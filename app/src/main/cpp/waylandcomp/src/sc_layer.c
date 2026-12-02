@@ -160,6 +160,7 @@ struct slot {
     uint32_t fmt;
     int release_fd;
     int busy;
+    uint64_t generation;
 };
 
 struct layer {
@@ -244,6 +245,7 @@ struct complete_ctx {
     ASurfaceControl *sc;
     struct layer *layer;
     int prev_slot;
+    uint64_t prev_generation;
     void *prev_token;
     int retire;
     struct complete_ctx *next;
@@ -362,10 +364,12 @@ static void on_complete(void *context, ASurfaceTransactionStats *stats) {
     pthread_mutex_lock(&g_lock);
     if (ctx->layer && ctx->prev_slot >= 0 && ctx->prev_slot < POOL_MAX) {
         struct slot *s = &ctx->layer->slots[ctx->prev_slot];
-        int fd = release_fence(stats, have_controls, controls, controls_n, ctx);
-        if (s->release_fd >= 0) close(s->release_fd);
-        s->release_fd = fd;
-        s->busy = 0;
+        if (s->generation == ctx->prev_generation) {
+            int fd = release_fence(stats, have_controls, controls, controls_n, ctx);
+            if (s->release_fd >= 0) close(s->release_fd);
+            s->release_fd = fd;
+            s->busy = 0;
+        }
     }
     if (ctx->prev_token) token_fd = release_fence(stats, have_controls, controls, controls_n, ctx);
     if (g_pending_cb > 0) g_pending_cb--;
@@ -390,6 +394,11 @@ static int add_complete_on(ASurfaceTransaction *tx, struct layer *l, ASurfaceCon
         commit->layer = l;
     }
     ctx->sc = sc; ctx->layer = l; ctx->prev_slot = prev_slot;
+    if (prev_slot >= 0 && prev_slot < POOL_MAX) {
+        pthread_mutex_lock(&g_lock);
+        ctx->prev_generation = l->slots[prev_slot].generation;
+        pthread_mutex_unlock(&g_lock);
+    }
     ctx->prev_token = prev_token; ctx->retire = retire;
     pthread_mutex_lock(&g_lock);
     g_pending_cb++;
@@ -490,15 +499,19 @@ static void retire_sc(struct layer *l) {
     if (!l->sc) return;
     ASurfaceTransaction *tx = g_target_batch ? g_target_batch : api.txCreate();
     if (tx) {
+        if (add_complete(tx, l, l->cur_slot, l->cur_token, 1) != 0) {
+            if (tx != g_target_batch) api.txDelete(tx);
+            droiddeck_log("layer", "%s: retirement deferred because its release callback could not be allocated", l->name);
+            return;
+        }
         retire_ops(tx, l->sc);
-        if (add_complete(tx, l, l->cur_slot, l->cur_token, 1) != 0) api.release(l->sc);
-        if (!g_target_batch) {
+        if (tx != g_target_batch) {
             api.txApply(tx);
             api.txDelete(tx);
         }
     } else {
-        if (l->cur_token) ahb_swapchain_layer_released(l->cur_token, -1, 0);
-        api.release(l->sc);
+        droiddeck_log("layer", "%s: retirement deferred because a transaction could not be allocated", l->name);
+        return;
     }
     droiddeck_log("layer", "%s: SurfaceControl retired (window %p)", l->name, (void *)l->win);
     l->sc = NULL; l->win = NULL;
@@ -517,20 +530,28 @@ static void drain_and_free_pools(void) {
         if (!pending || now_ns() > deadline) break;
         usleep(2000);
     }
-    pthread_mutex_lock(&g_lock);
     for (int i = 0; i < SC_LAYER_COUNT; i++) {
+        struct layer *l = &g_layers[i];
+        pthread_mutex_lock(&g_lock);
+        const int pending = l->pending_callbacks;
+        if (pending || l->sc) {
+            pthread_mutex_unlock(&g_lock);
+            droiddeck_log("layer", "pool drain deferred for %s (%s)", l->name,
+                          pending ? "SurfaceControl callbacks are pending" : "SurfaceControl retirement is deferred");
+            continue;
+        }
         for (int j = 0; j < POOL_MAX; j++) {
-            struct slot *s = &g_layers[i].slots[j];
+            struct slot *s = &l->slots[j];
             if (s->release_fd >= 0) { struct pollfd p = {.fd = s->release_fd, .events = POLLIN}; poll(&p, 1, 100); close(s->release_fd); }
             if (s->img) vkp_image_destroy(s->img);
             if (s->ahb) AHardwareBuffer_release(s->ahb);
             memset(s, 0, sizeof(*s));
             s->release_fd = -1;
         }
-        g_layers[i].first_logged = 0;
-        g_layers[i].logged_w = g_layers[i].logged_h = 0;
+        l->first_logged = 0;
+        l->logged_w = l->logged_h = 0;
+        pthread_mutex_unlock(&g_lock);
     }
-    pthread_mutex_unlock(&g_lock);
 }
 
 static int sniff_modifier(const struct droiddeck_native_handle *h, uint64_t *mod) {
@@ -699,7 +720,10 @@ static int take_free_slot(struct layer *l, int w, int h, uint32_t fmt, int *wait
         if (pending < 0) pending = i;
     }
     if (idx < 0) idx = pending;
-    if (idx >= 0) { fd = l->slots[idx].release_fd; l->slots[idx].release_fd = -1; }
+    if (idx >= 0) {
+        fd = l->slots[idx].release_fd; l->slots[idx].release_fd = -1;
+        l->slots[idx].generation++;
+    }
     pthread_mutex_unlock(&g_lock);
     if (idx < 0) return -1;
     if (fd >= 0 && fence_signalled(fd)) { close(fd); fd = -1; }
@@ -707,7 +731,8 @@ static int take_free_slot(struct layer *l, int w, int h, uint32_t fmt, int *wait
     if (s->ahb && (s->w != w || s->h != h || s->fmt != fmt)) {
         if (fd >= 0) { close(fd); fd = -1; }
         vkp_image_destroy(s->img); AHardwareBuffer_release(s->ahb);
-        memset(s, 0, sizeof(*s)); s->release_fd = -1;
+        const uint64_t generation = s->generation;
+        memset(s, 0, sizeof(*s)); s->release_fd = -1; s->generation = generation;
     }
     if (fd >= 0 && !vkp_can_wait_sync_fd()) {
         if (fence_wait(fd, 100) == 0) { slot_keep_fence(s, fd); return -1; }
@@ -746,7 +771,13 @@ static int ensure_sc(struct layer *l) {
     if (load_api() != 0) return -1;
     ANativeWindow *win = l->target_window ? l->target_window : vkp_window();
     if (!win) return -1;
-    if (l->sc && l->win != win) retire_sc(l);
+    if (l->sc && l->win != win) {
+        retire_sc(l);
+        if (l->sc) {
+            droiddeck_log("layer", "%s: keeping the old SurfaceControl until retirement completes", l->name);
+            return -1;
+        }
+    }
     if (!l->sc) {
         l->sc = api.createFromWindow(win, l->name);
         if (!l->sc) { droiddeck_log("error", "layer: ASurfaceControl_createFromWindow(%s) failed", l->name); return -1; }
@@ -912,6 +943,7 @@ static ASurfaceControl *swap_sc_begin(struct layer *l) {
     if (!win || win != l->win) return NULL;
     ASurfaceControl *fresh = api.createFromWindow(win, l->name);
     if (!fresh) {
+        l->recreate_pending = 1;
         droiddeck_log("error", "layer: %s: composition recovery could not create a new SurfaceControl", l->name);
         return NULL;
     }
@@ -926,24 +958,45 @@ static ASurfaceControl *swap_sc_begin(struct layer *l) {
     return old;
 }
 
+static void rollback_swap_sc(struct layer *l, ASurfaceControl *old, int was_shown,
+                            int32_t ds_applied, uint32_t md_applied, float hr_applied) {
+    if (!old) return;
+    ASurfaceControl *fresh = l->sc;
+    l->sc = old;
+    l->shown = was_shown;
+    l->recreate_pending = 1;
+    l->geo_valid = 0;
+    l->fps_applied = -1.0f;
+    l->ds_applied = ds_applied; l->md_applied = md_applied; l->hr_applied = hr_applied;
+    if (fresh) api.release(fresh);
+}
+
 static int present_slot(struct layer *l, int idx, const int r[8], const struct droiddeck_color *color,
                         int translucent) {
     struct slot *s = &l->slots[idx];
     ASurfaceTransaction *tx = l->target_window && g_target_batch ? g_target_batch : api.txCreate();
     if (!tx) return -1;
+    const int was_shown = l->shown;
+    const int32_t ds_applied = l->ds_applied;
+    const uint32_t md_applied = l->md_applied;
+    const float hr_applied = l->hr_applied;
     ASurfaceControl *old = swap_sc_begin(l);
+    if (add_complete_on(tx, l, old ? old : l->sc, l->cur_slot, l->cur_token, old ? 1 : 0) != 0) {
+        if (tx != g_target_batch) api.txDelete(tx);
+        rollback_swap_sc(l, old, was_shown, ds_applied, md_applied, hr_applied);
+        droiddeck_log("layer", "%s: frame transition skipped because its release callback could not be allocated", l->name);
+        return -1;
+    }
     if (old) api.setZOrder(tx, l->sc, l->z);
     api.setBuffer(tx, l->sc, s->ahb, -1);
     if (api.setEnableBackPressure) api.setEnableBackPressure(tx, l->sc, true);
     api.setBufferTransparency(tx, l->sc,
                               translucent ? ASC_TRANSPARENCY_TRANSLUCENT : ASC_TRANSPARENCY_OPAQUE);
+    if (!l->shown) api.setVisibility(tx, l->sc, ASC_VISIBILITY_SHOW);
+    if (old) retire_ops(tx, old);
     apply_geometry(tx, l, r);
     apply_frame_rate(tx, l);
     apply_colour(tx, l, color);
-    if (!l->shown) api.setVisibility(tx, l->sc, ASC_VISIBILITY_SHOW);
-    if (old) retire_ops(tx, old);
-    if (add_complete_on(tx, l, old ? old : l->sc, l->cur_slot, l->cur_token, old ? 1 : 0) != 0 && old)
-        api.release(old);
     pthread_mutex_lock(&g_lock);
     s->busy = 1;
     pthread_mutex_unlock(&g_lock);
@@ -1000,23 +1053,27 @@ int sc_layer_present_ahb(AHardwareBuffer *ahb, int w, int h, int acquire_fd, voi
     }
     ASurfaceTransaction *tx = api.txCreate();
     if (!tx) goto unavailable;
+    const int was_shown = l->shown;
+    const int32_t ds_applied = l->ds_applied;
+    const uint32_t md_applied = l->md_applied;
+    const float hr_applied = l->hr_applied;
     ASurfaceControl *old = swap_sc_begin(l);
     if (old) api.setZOrder(tx, l->sc, l->z);
     api.setBuffer(tx, l->sc, ahb, acquire_fd);
     if (api.setEnableBackPressure) api.setEnableBackPressure(tx, l->sc, true);
     api.setBufferTransparency(tx, l->sc, ASC_TRANSPARENCY_OPAQUE);
-    apply_geometry(tx, l, r);
-    apply_frame_rate(tx, l);
-    apply_colour(tx, l, color);
     if (!l->shown) api.setVisibility(tx, l->sc, ASC_VISIBILITY_SHOW);
     if (old) retire_ops(tx, old);
     if (add_complete_on(tx, l, old ? old : l->sc, l->cur_slot,
                         l->cur_token == token ? NULL : l->cur_token, old ? 1 : 0) != 0) {
         api.txDelete(tx);
-        if (old) api.release(old);
-        l->ds_applied = -1; l->md_applied = 0; l->hr_applied = -1.0f;
+        rollback_swap_sc(l, old, was_shown, ds_applied, md_applied, hr_applied);
+        droiddeck_log("layer", "zero-copy: frame transition skipped because its release callback could not be allocated");
         return -1;
     }
+    apply_geometry(tx, l, r);
+    apply_frame_rate(tx, l);
+    apply_colour(tx, l, color);
     apply_present_time(tx, 1);
     api.txApply(tx);
     api.txDelete(tx);
@@ -1263,15 +1320,26 @@ int sc_layer_present_overlay(struct vkp_image *src, const int geo[8], int transl
     return 0;
 }
 
-static void hide_layer(struct layer *l) {
-    if (!l->sc || !l->shown || api.state != 1) return;
+static int hide_layer(struct layer *l) {
+    if (!l->sc || !l->shown || api.state != 1) return 0;
     ASurfaceTransaction *tx = api.txCreate();
-    if (!tx) return;
-    replace_with_blank(tx, l);
+    if (!tx) return -1;
     api.setVisibility(tx, l->sc, ASC_VISIBILITY_HIDE);
-    add_complete(tx, l, l->cur_slot, l->cur_token, 0);
+    if (add_complete(tx, l, l->cur_slot, l->cur_token, 0) != 0) {
+        /*
+         * Keep the current buffer attached when its release callback cannot
+         * be allocated. The hide can still apply without releasing the slot.
+         */
+        api.txApply(tx);
+        api.txDelete(tx);
+        l->shown = 0;
+        droiddeck_log("layer", "%s: hidden; buffer release deferred because its callback could not be allocated", l->name);
+        return 0;
+    }
+    replace_with_blank(tx, l);
     api.txApply(tx); api.txDelete(tx);
     l->shown = 0; l->cur_slot = -1; l->cur_token = NULL;
+    return 0;
 }
 
 void sc_layer_hide(void) {
@@ -1279,17 +1347,20 @@ void sc_layer_hide(void) {
     int said = g_layers[SC_LAYER_GAME].shown || g_layers[SC_LAYER_OVERLAY].sc;
     if (g_layers[SC_LAYER_OVERLAY].sc) sc_layer_hide_overlay();
     if (g_layers[SC_LAYER_GAME].shown) hide_layer(&g_layers[SC_LAYER_GAME]);
-    if (said) droiddeck_log("layer", "layers hidden (scene is not a single fullscreen window)");
+    if (said && !g_layers[SC_LAYER_GAME].shown && !g_layers[SC_LAYER_OVERLAY].shown)
+        droiddeck_log("layer", "layers hidden (scene is not a single fullscreen window)");
 }
 
 void sc_layer_hide_overlay(void) {
     layers_init();
     struct layer *l = &g_layers[SC_LAYER_OVERLAY];
     if (!l->sc) return;
-    if (l->shown) hide_layer(l);
+    if (l->shown && hide_layer(l) != 0) return;
     retire_sc(l);
-    droiddeck_log("layer", "%s: gone (nothing is above the game any more)", l->name);
-    if (g_layers[SC_LAYER_GAME].sc) g_layers[SC_LAYER_GAME].recreate_pending = 1;
+    if (!l->sc) {
+        droiddeck_log("layer", "%s: gone (nothing is above the game any more)", l->name);
+        if (g_layers[SC_LAYER_GAME].sc) g_layers[SC_LAYER_GAME].recreate_pending = 1;
+    }
 }
 
 void sc_layer_window_gone(void) {
@@ -1365,8 +1436,9 @@ void sc_target_collect(void) {
     struct sc_target **link = &g_retired_targets;
     while (*link) {
         struct sc_target *target = *link;
+        if (target->layer.sc) retire_sc(&target->layer);
         pthread_mutex_lock(&g_lock);
-        int ready = !target->layer.pending_callbacks && !target->layer.pending_commits;
+        int ready = !target->layer.sc && !target->layer.pending_callbacks && !target->layer.pending_commits;
         for (int i = 0; ready && i < POOL_MAX; ++i) {
             struct slot *s = &target->layer.slots[i];
             if (s->busy) ready = 0;
