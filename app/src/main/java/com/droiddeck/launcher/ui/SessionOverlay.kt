@@ -909,7 +909,7 @@ private fun DrawerFrameGenPage(host: MenuHost, a: DrawerActions, track: (String)
                     host.open = if (fgOpen) null else "fg"
                 }
                 FrameGenMenu(
-                    host, a.frameGen, a.lossless, a.onFrameGenPick, a.onImportLossless,
+                    a.frameGen, a.lossless, a.onFrameGenPick, a.onImportLossless,
                     gameProfileId = a.frameGenTargetGameId,
                     hasGameOverride = a.hasGameOverride,
                     onResetGame = a.onFrameGenReset,
