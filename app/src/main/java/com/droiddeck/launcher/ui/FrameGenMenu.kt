@@ -84,18 +84,15 @@ internal fun FrameGenMenu(
             }
         }
 
+        val togglePacer = {
+            val enabled = !pacerEnabled
+            FrameGen.setPacer(context, enabled)
+            pacerEnabled = enabled
+        }
         OutlinedButton(
-            onClick = {
-                val enabled = !pacerEnabled
-                FrameGen.setPacer(context, enabled)
-                pacerEnabled = enabled
-            },
+            onClick = togglePacer,
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
-                .controllerConfirm(onClick = {
-                    val enabled = !pacerEnabled
-                    FrameGen.setPacer(context, enabled)
-                    pacerEnabled = enabled
-                }),
+                .controllerConfirm(onClick = togglePacer),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             colors = ButtonDefaults.outlinedButtonColors(
                 containerColor = if (pacerEnabled) colors.primary.copy(alpha = 0.16f) else colors.surface,
