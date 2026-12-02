@@ -21,6 +21,12 @@ permissions:
   pull-requests: read
   statuses: write
 
+# Build APK and Unit tests each trigger a validation, and the last one to post sets the status. Queued runs for a
+# commit wait, so the newest one reads both results and posts last.
+concurrency:
+  group: build-validation-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || inputs.pr_number || github.sha }}
+  cancel-in-progress: false
+
 jobs:
   validate:
     name: Validate source and build result
