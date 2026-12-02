@@ -221,15 +221,14 @@ drive_z() {
 }
 
 merge_into() { # the newer of two clashing files ends in $2, the older in $1
-  local e t r=0
+  local e t o r=0
   for e in "$1"/* "$1"/.[!.]* "$1"/..?*; do
     [ -e "$e" ] || [ -L "$e" ] || continue
     t=$2/${e##*/}
     if [ ! -e "$t" ] && [ ! -L "$t" ]; then mv "$e" "$t" || r=1
     elif [ -d "$e" ] && [ ! -L "$e" ] && [ -d "$t" ] && [ ! -L "$t" ]; then merge_into "$e" "$t" || r=1
-    elif [ -f "$e" ] && [ ! -L "$e" ] && [ -f "$t" ] && [ ! -L "$t" ] && [ "$e" -nt "$t" ] && \
-         [ ! -e "$e.dd-older" ] && [ ! -L "$e.dd-older" ]; then
-      { mv "$t" "$e.dd-older" && mv "$e" "$t" && mv "$e.dd-older" "$e"; } || r=1
+    elif [ -f "$e" ] && [ ! -L "$e" ] && [ -f "$t" ] && [ ! -L "$t" ] && [ "$e" -nt "$t" ]; then
+      { o=$(mktemp "$e.XXXXXX") && mv -f "$t" "$o" && mv "$e" "$t" && mv "$o" "$e"; } || r=1
     fi
   done
   return $r

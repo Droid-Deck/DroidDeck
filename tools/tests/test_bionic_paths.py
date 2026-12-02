@@ -279,12 +279,12 @@ class Profiles(unittest.TestCase):
                          (self.read(extra + '/xuser/Game/save'), self.read(extra + '/xuser/same'), self.read('xuser.unlinked/same')))
         self.assertEqual('older', self.read('xuser.unlinked/fresh'))
 
-    def test_a_file_named_like_the_swap_is_never_overwritten(self):
+    def test_the_newer_file_wins_beside_any_other_name(self):
         self.write('steamuser/Game/save', 'cloud', age=3600)
         self.write('xuser/Game/save', 'local')
         self.write('xuser/Game/save.dd-older', 'precious')
         self.link_profiles()
-        self.assertEqual(('precious', 'cloud', 'local'),
+        self.assertEqual(('precious', 'local', 'cloud'),
                          (self.read('xuser/Game/save.dd-older'), self.read('xuser/Game/save'), self.read('xuser.unlinked/Game/save')))
 
     def test_links_inside_a_profile_are_moved_and_never_followed(self):
