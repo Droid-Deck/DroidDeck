@@ -650,6 +650,9 @@
     <string name="perf_hostname">Název hostitele</string>
     <string name="perf_hostname_hint">Název, který Steam vidí pro toto zařízení. Prázdné obnoví %1$s.</string>
     <string name="perf_hostname_invalid">Pouze písmena, číslice a vnitřní pomlčky, až 63 znaků.</string>
+    <string name="perf_desktop_as_user">Plocha běží jako uživatel</string>
+    <string name="perf_desktop_as_user_hint">Plocha, její aplikace a terminály běží jako běžný uživatel deck místo root, kvůli aplikacím, které root odmítají. sudo dál funguje. Projeví se u příští plochy.</string>
+    <string name="perf_desktop_as_user_needs_native">Vyžaduje Spouštět bez proot.</string>
     <string name="perf_phantom_warning">Android je nastaven tak, aby tuto relaci ukončil</string>
     <string name="driver_installed">Nainstalováno</string>
     <string name="driver_available">K dispozici ke stažení</string>

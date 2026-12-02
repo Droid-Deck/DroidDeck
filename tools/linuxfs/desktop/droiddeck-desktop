@@ -233,7 +233,12 @@ return_gaming=/run/droiddeck/return-gaming
 mkdir -p /run/droiddeck
 rm -f "$return_gaming"
 echo "== droiddeck-desktop: Plasma on $WAYLAND_DISPLAY"
-dbus-run-session -- startplasma-wayland
+as_user=
+if [ "${DD_DESKTOP_USER:-}" = 1 ] && [ -n "${DDNATV_ROOT:-}" ]; then
+  as_user=/usr/local/bin/droiddeck-user
+  echo "== droiddeck-desktop: Plasma runs as an ordinary user"
+fi
+$as_user dbus-run-session -- startplasma-wayland
 rc=$?
 /usr/local/bin/droiddeck-pipewire stop
 echo "== droiddeck-desktop: Plasma ended ($rc)"
