@@ -47,8 +47,9 @@ internal fun FrameGenMenu(
             FrameGen.ADAPTIVE_TARGETS.map { FrameGen.Mode(FrameGen.ENGINE_LSFG, target = it) }
         lsfg.forEachIndexed { i, m -> item(m, enabled = lossless.ready, detail = need.takeIf { i == 0 }) }
         MenuItem(stringResource(R.string.frame_gen_pacer), checked = pacerOn) {
-            pacerOn = !pacerOn
-            FrameGen.setPacer(context, pacerOn)
+            val enabled = !FrameGen.pacerEnabled(context)
+            pacerOn = enabled
+            FrameGen.setPacer(context, enabled)
         }
         if (lossless.owned) {
             val using = when (lossless.source) {
