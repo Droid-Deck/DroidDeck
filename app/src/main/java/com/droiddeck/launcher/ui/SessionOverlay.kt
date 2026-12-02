@@ -681,6 +681,7 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                                         gameProfileId = a.frameGenTargetGameId,
                                         hasGameOverride = a.hasGameOverride,
                                         onResetGame = a.onFrameGenReset,
+                                        focusModifier = focus.track(page, "fg"),
                                     )
                                 }
                             }
