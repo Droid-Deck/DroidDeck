@@ -65,8 +65,8 @@ object SessionPrefs {
 
     fun orientation(context: Context, mode: String?): Int {
         val key = when (mode) {
-            "steam" -> "orientation.steam"
-            "desktop" -> "orientation.desktop"
+            "steam", SessionService.MODE_STEAM, SessionService.MODE_RUN -> "orientation.steam"
+            "desktop", SessionService.MODE_DESKTOP -> "orientation.desktop"
             else -> null
         } ?: return orientation(context)
         val stored = prefs(context).getInt(key, Int.MIN_VALUE)
