@@ -79,35 +79,58 @@ internal object EpicPlaytime {
         val games = sync.installedGames()
         if (games.isEmpty()) return
         val totals = sync.totals(fetch) ?: return
-        // per game: the minutes played here, and the file value once the session's growth is on top of the server's total
-        val settled = mutableListOf<Triple<Game, Long, Long>>()
+        // per game: the file value once the server's total (or the local value when it is ahead) is in place
+        val settled = mutableListOf<Pair<Game, Long>>()
+        val uploads = mutableListOf<Triple<Game, Long, Long>>()   // game, server total, minutes the server lacks
         synchronized(SessionState.startLock) {
             if (!steamStopped()) return
             var text = sync.readConfig() ?: return
-            val after = mutableListOf<Pair<Game, Long>>()
             for (game in games) {
                 val base = sync.baseMinutes(game) ?: continue
-                val played = (playtime(text, game.appId) - base).coerceAtLeast(0L)
-                val target = maxOf(base, totals[game.artifact] ?: 0L) + played
-                if (target != playtime(text, game.appId)) text = SteamLocalConfig.setPlaytime(text, game.appId, target) ?: continue
-                after += game to target
-                settled += Triple(game, played, target)
+                val epic = totals[game.artifact] ?: 0L
+                val current = playtime(text, game.appId)
+                // What the server lacks: everything above the higher of the last aligned value and the
+                // server total. A timed-out upload that the server did process therefore never resends.
+                val ours = (current - maxOf(base, epic)).coerceAtLeast(0L)
+                val target = maxOf(current, epic)
+                if (target != current) text = SteamLocalConfig.setPlaytime(text, game.appId, target) ?: continue
+                settled += game to target
+                if (ours > 0L) uploads += Triple(game, epic, ours)
             }
             if (!sync.writeConfig(text)) return
             val editor = sync.prefs.edit()
-            // The base may only move to a value the file holds; the minutes not yet uploaded stay above it.
-            for ((game, value) in after) {
-                val played = settled.last { it.first == game }.second
-                sync.markOwned(editor, game, value - played)
+            // The base lands on the file's value once the server has everything; a game with unuploaded
+            // minutes keeps its base on the server total, so the retry sends exactly what is missing.
+            for ((game, target) in settled) {
+                val ours = uploads.lastOrNull { it.first == game }?.third ?: 0L
+                sync.markOwned(editor, game, target - ours)
             }
             editor.apply()
         }
-        for ((game, played, value) in settled) {
-            if (played == 0L) continue
-            val uploaded = upload(sync.account, sync.token, payload(sync.prefs, game.artifact, played))
-            if (uploaded) sync.prefs.edit().putLong(BASE_PREFIX + sync.shortcutKey(game), value).apply()
-            Log.i(TAG, "upload app ${game.artifact}: $played min (${if (uploaded) "ok" else "failed"})")
+        for ((game, epic, ours) in uploads) {
+            val uploaded = upload(sync.account, sync.token, payload(sync.prefs, game.artifact, ours))
+            if (uploaded) {
+                sync.prefs.edit().putLong(BASE_PREFIX + sync.shortcutKey(game), epic + ours).apply()
+                Log.i(TAG, "upload app ${game.artifact}: $ours min ok")
+            } else {
+                Log.w(TAG, "upload app ${game.artifact}: $ours min failed; retries with the next session")
+            }
         }
+    }
+
+    /** Drops sync records the signed-in account does not own, so another account's play can never be
+     *  uploaded here. Network-free; called on Epic launches that write no exchange code. */
+    @Synchronized
+    fun invalidate(context: Context) {
+        val app = context.applicationContext
+        val account = EpicCredentialStore.load(app)?.accountId?.takeIf { it.isNotBlank() }
+        val prefs = EpicPrefs.get(app)
+        val editor = prefs.edit()
+        for ((key, owner) in prefs.all) {
+            if (!key.startsWith(OWNER_PREFIX) || owner as? String == account) continue
+            editor.remove(key).remove(BASE_PREFIX + key.removePrefix(OWNER_PREFIX))
+        }
+        editor.apply()
     }
 
     private fun payload(prefs: SharedPreferences, artifact: String, minutes: Long): String {

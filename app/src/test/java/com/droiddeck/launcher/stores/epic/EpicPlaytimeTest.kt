@@ -42,8 +42,8 @@ class EpicPlaytimeTest {
         server.reply = totals("game" to 104479)
         server.end()
 
-        assertEquals(1756L, minutes(file, appId))
-        assertEquals(listOf(Upload("A", "game", 15)), server.uploads)
+        assertEquals(1746L, minutes(file, appId))
+        assertEquals(listOf(Upload("A", "game", 5)), server.uploads)
     }
 
     @Test
@@ -73,10 +73,10 @@ class EpicPlaytimeTest {
         server.reply = totals("game" to 7200)
         server.acceptUpload = false
         server.end()
-        assertEquals(150L, minutes(file, appId))
+        assertEquals(130L, minutes(file, appId))
         server.acceptUpload = true
         server.end()
-        assertEquals(List(2) { Upload("A", "game", 30) }, server.uploads)
+        assertEquals(List(2) { Upload("A", "game", 10) }, server.uploads)
     }
 
     @Test
@@ -157,6 +157,28 @@ class EpicPlaytimeTest {
         assertEquals(75L, minutes(file, second))
         assertEquals(150L, minutes(file, idle))
         assertEquals(listOf(Upload("A", "first", 30), Upload("A", "second", 25)), server.uploads)
+    }
+
+    @Test
+    fun invalidationDropsRecordsAnotherAccountOwns() {
+        signIn("A")
+        val appId = install("game", 2154891481L)
+        val file = steamFile().also { writeConfig(it, appId to 100L) }
+        val server = Server().apply { reply = totals("game" to 6000) }
+        server.pull()
+
+        // a launch without an exchange code (EOS off, failed exchange, sign-out) purges before anything else
+        signIn("B")
+        EpicPlaytime.invalidate(app)
+        server.reply = totals("game" to 6000)
+        server.end()
+        assertTrue(server.uploads.isEmpty())
+
+        signIn("A")
+        server.pull()
+        server.end()
+        assertEquals(100L, minutes(file, appId))
+        assertTrue(server.uploads.isEmpty())
     }
 
     @Test
