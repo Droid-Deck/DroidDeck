@@ -35,7 +35,7 @@ class FrameGenTest {
         assertEquals(FrameGen.Mode(FrameGen.ENGINE_ZEROFG, 3), FrameGen.mode(context))
     }
 
-    @Test fun onlyLsfgIsAdaptive() {
+    @Test fun zeroFgDoesNotKeepAdaptiveTarget() {
         FrameGen.set(context, FrameGen.Mode(FrameGen.ENGINE_ZEROFG, multiplier = 4, target = 60))
         assertEquals(FrameGen.Mode(FrameGen.ENGINE_ZEROFG, 4), FrameGen.mode(context))
     }
