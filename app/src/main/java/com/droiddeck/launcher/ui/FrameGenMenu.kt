@@ -12,6 +12,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.droiddeck.launcher.R
@@ -35,11 +36,24 @@ internal fun FrameGenMenu(
         else -> stringResource(R.string.lsfg_needs_steam)
     }
     val selectedEngine = mode.engine.takeIf { it != FrameGen.ENGINE_OFF }
+    val offLabel = FrameGen.label(LocalContext.current, FrameGen.Mode.OFF)
     val colors = MaterialTheme.colorScheme
     val engines = listOf(FrameGen.ENGINE_LSFG to "LSFG", FrameGen.ENGINE_DDFG to "DDFG")
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(
+            onClick = { onPick(FrameGen.Mode.OFF.copy(multiplier = mode.multiplier)) },
+            modifier = Modifier.fillMaxWidth().controllerConfirm(
+                onClick = { onPick(FrameGen.Mode.OFF.copy(multiplier = mode.multiplier)) },
+            ),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = if (selectedEngine == null) colors.primary.copy(alpha = 0.16f) else colors.surface,
+                contentColor = if (selectedEngine == null) colors.primary else colors.onSurface,
+            ),
+        ) { Text(offLabel) }
+
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val focusIndex = engines.indexOfFirst { (engine, _) ->
                 selectedEngine == engine || engine != FrameGen.ENGINE_LSFG || lossless.ready
             }
