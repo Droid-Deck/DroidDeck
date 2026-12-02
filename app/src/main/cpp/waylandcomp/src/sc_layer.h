@@ -4,6 +4,10 @@
 #include <stdint.h>
 #include <android/hardware_buffer.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 struct vkp_image;
 struct vkp_draw;
 struct droiddeck_color;
@@ -60,5 +64,9 @@ void sc_layer_timeline(int64_t *present_ns, int64_t *period_ns);
 void sc_layer_cadence_info(int64_t *gap_ns, int *group_frames);
 unsigned sc_layer_frames_take(void);
 unsigned sc_layer_drops_take(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif
