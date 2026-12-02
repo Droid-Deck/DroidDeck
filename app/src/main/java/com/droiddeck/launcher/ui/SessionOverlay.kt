@@ -908,12 +908,14 @@ private fun DrawerFrameGenPage(host: MenuHost, a: DrawerActions, track: (String)
                 ValueChip(fgLabel, fgOpen, modifier = track("fg")) {
                     host.open = if (fgOpen) null else "fg"
                 }
-                FrameGenMenu(
-                    a.frameGen, a.lossless, a.onFrameGenPick, a.onImportLossless,
-                    gameProfileId = a.frameGenTargetGameId,
-                    hasGameOverride = a.hasGameOverride,
-                    onResetGame = a.onFrameGenReset,
-                )
+                if (fgOpen) {
+                    FrameGenMenu(
+                        a.frameGen, a.lossless, a.onFrameGenPick, a.onImportLossless,
+                        gameProfileId = a.frameGenTargetGameId,
+                        hasGameOverride = a.hasGameOverride,
+                        onResetGame = a.onFrameGenReset,
+                    )
+                }
             }
         }
     }
