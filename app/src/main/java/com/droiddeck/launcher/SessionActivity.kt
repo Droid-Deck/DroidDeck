@@ -5848,6 +5848,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun updatePointerCapture() {
         if (!::surfaceView.isInitialized) return
+        com.droiddeck.launcher.input.KeyboardCapture.apply(window, systemKeysToGuest())
         val view = window.decorView
         val want = (pointerLocked || relativeMouseAttached()) && sessionOwnsInput() && hasWindowFocus() && pointerAttached()
         releaseDesktopMouseGrab()
