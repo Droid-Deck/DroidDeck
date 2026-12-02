@@ -560,6 +560,7 @@ class SessionService : Service() {
 
 
     private fun runSession(gen: Int, launchSteamUrl: String?, frontendSteamGame: Boolean) {
+        com.droiddeck.launcher.gpu.VkBridgeComponent.newSession()
         if (restoreMissing) {
             Log.w(TAG, "the frozen session to thaw is not there")
             failSession(gen, "SNAPSHOT_MISSING", "The frozen session is no longer available", -1)
