@@ -1111,6 +1111,34 @@ int main(void) {
 # A worker's program with its table at fd 1000 (kept, as 900 and 901 are): a dup2() onto the pidfd
 # lets go of 900 while another thread's close_range(899, 2000) is between its parts, held there by the
 # hook's test gate. The kept fds above 900 stay open.
+PIDFD_PROBE = r"""
+#define _GNU_SOURCE
+#include <errno.h>
+#include <limits.h>
+#include <signal.h>
+#include <stdio.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+int main(void) {
+  errno = 0;
+  long r = syscall(SYS_waitid, 3, INT_MAX, NULL, WEXITED | WNOHANG, NULL);
+  printf("waitid\t%ld %d\n", r, errno);
+  int pidfd = -1;
+  errno = 0;
+  r = syscall(SYS_clone, 0x00001000 | SIGCHLD, NULL, &pidfd, NULL, 0);
+  if (r == 0) _exit(9);
+  printf("clone\t%ld %d %d\n", r < 0 ? -1L : 1L, errno, pidfd);
+  if (r > 0) waitpid((pid_t)r, NULL, 0);
+  r = syscall(SYS_clone, SIGCHLD, NULL, NULL, NULL, 0);
+  if (r == 0) _exit(7);
+  int status = 0;
+  printf("fork\t%d\n", r > 0 && waitpid((pid_t)r, &status, 0) == r && WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+  return 0;
+}
+"""
+
 DUPRACE = r"""
 #define _GNU_SOURCE
 #include <fcntl.h>
@@ -2216,6 +2244,13 @@ class NativeHookHandoffTest(unittest.TestCase):
         out = subprocess.run(["sh", "-c", "exec %s %s" % (runner, probe)], capture_output=True, text=True, timeout=60,
                              pass_fds=(table,))
         return parent, dict(line.split("\t", 1) for line in out.stdout.splitlines() if "\t" in line), out
+
+    def test_a_guest_sees_no_pidfd_support_so_its_waits_go_through_the_handoff(self):
+        parent, result, out = self.run_worker_program("pidfd", PIDFD_PROBE)
+        self.assertEqual(0, out.returncode, out.stderr)
+        self.assertEqual("-1 %d" % errno.EINVAL, result.get("waitid"), out.stdout + out.stderr)
+        self.assertEqual("-1 %d -1" % errno.EINVAL, result.get("clone"), out.stdout)
+        self.assertEqual("7", result.get("fork"), out.stdout)
 
     def test_a_dup2_onto_the_parents_pidfd_while_a_close_range_runs_closes_no_kept_fd(self):
         parent, result, out = self.run_worker_program("duprace", DUPRACE, table_fd=1000)

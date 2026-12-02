@@ -339,6 +339,13 @@ __asm__(".globl setrlimit64\n" ".set setrlimit64, setrlimit\n");
 #endif
 #endif
 
+#ifndef CLONE_PIDFD
+#define CLONE_PIDFD 0x00001000
+#endif
+#ifndef P_PIDFD
+#define P_PIDFD 3
+#endif
+
 #ifndef SECCOMP_SET_MODE_STRICT
 #define SECCOMP_SET_MODE_STRICT 0
 #endif
@@ -636,6 +643,20 @@ long syscall(long number, ...) {
 #ifdef __NR_setns
     if (number == __NR_setns) {
         return (long)setns((int)arg1, (int)arg2);
+    }
+#endif
+
+#ifdef __NR_clone
+    if (number == __NR_clone && (arg1 & CLONE_PIDFD)) {
+        errno = EINVAL;
+        return -1;
+    }
+#endif
+
+#ifdef __NR_waitid
+    if (number == __NR_waitid && (int)arg1 == P_PIDFD) {
+        errno = EINVAL;
+        return -1;
     }
 #endif
 
