@@ -63,6 +63,8 @@ class InputSurfaceView(
     private val art by lazy(LazyThreadSafetyMode.NONE) { PadArt(context) }
     private var artworkDpad = emptyList<HoldButton>()
     private val artworkDpadBounds = RectF()
+    private var crossDpad = emptyList<HoldButton>()
+    private val crossDpadBounds = RectF()
     private var requestedLayout = customLayout
     init { customLayout = surfaceStyle.shown(customLayout); addView(content, LayoutParams(-1, -1)); renderCustom(pad) }
 
@@ -185,6 +187,7 @@ class InputSurfaceView(
 
     private fun renderCustom(pad: PadBridge?) {
         artworkDpad = emptyList()
+        crossDpad = emptyList()
         val canvas = object : ViewGroup(context) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                 val layout = customLayout
@@ -203,6 +206,7 @@ class InputSurfaceView(
                     child.layout(x, y, x + child.measuredWidth, y + child.measuredHeight)
                 }
                 updateArtworkDpad(this)
+                updateCrossDpad(this)
             }
 
             override fun dispatchDraw(canvas: Canvas) {
@@ -244,11 +248,30 @@ class InputSurfaceView(
             canvas.getChildAt(index) as? HoldButton
         }
         val previous = artworkDpad
-        artworkDpad = if (crossed(buttons)) buttons else emptyList()
+        artworkDpad = if (crossed(buttons, artworkDpadBounds)) buttons else emptyList()
         if (artworkDpad != previous) (previous + artworkDpad).forEach { it.invalidate() }
     }
 
-    private fun crossed(buttons: List<HoldButton>): Boolean {
+    private fun updateCrossDpad(canvas: ViewGroup) {
+        val buttons = DIRECTIONS.mapNotNull { direction ->
+            (0 until canvas.childCount).map(canvas::getChildAt)
+                .firstOrNull { it is HoldButton && (it.tag as? InputSurfaceElement)?.control == direction } as? HoldButton
+        }
+        crossDpad = if (crossed(buttons, crossDpadBounds)) buttons else emptyList()
+    }
+
+    private fun crossTarget(x: Float, y: Float): HoldButton? {
+        if (crossDpad.isEmpty() || crossDpad.any { it.visibility != VISIBLE }) return null
+        val (up, right, down, left) = crossDpad
+        val originX = originX(up) - up.left
+        val originY = originY(up) - up.top
+        if (!crossDpadBounds.contains(x - originX, y - originY)) return null
+        val dx = x - originX - crossDpadBounds.centerX()
+        val dy = y - originY - crossDpadBounds.centerY()
+        return if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) { if (dx > 0f) right else left } else if (dy > 0f) down else up
+    }
+
+    private fun crossed(buttons: List<HoldButton>, bounds: RectF): Boolean {
         if (buttons.size != DIRECTIONS.size) return false
         val (up, right, down, left) = buttons
         val centerX = (left.left + right.right) / 2f
@@ -258,7 +281,7 @@ class InputSurfaceView(
             kotlin.math.abs((left.top + left.bottom) / 2f - centerY) > 2f ||
             kotlin.math.abs((right.top + right.bottom) / 2f - centerY) > 2f ||
             up.bottom >= down.top || left.right >= right.left) return false
-        artworkDpadBounds.set(left.left.toFloat(), up.top.toFloat(), right.right.toFloat(), down.bottom.toFloat())
+        bounds.set(left.left.toFloat(), up.top.toFloat(), right.right.toFloat(), down.bottom.toFloat())
         return true
     }
 
@@ -284,6 +307,7 @@ class InputSurfaceView(
         val views = (canvas.childCount - 1 downTo 0).map(canvas::getChildAt).filter { it.visibility == VISIBLE }
         views.firstOrNull { !(it is StickView && it.adaptive) && hits(it, x, y, 0f) }?.let { return it }
         views.filter { it is HoldButton && hits(it, x, y, slack(it)) }.minByOrNull { distance(it, x, y) }?.let { return it }
+        crossTarget(x, y)?.let { return it }
         if (views.any { it is HoldButton && hits(it, x, y, slack(it) + ADAPTIVE_CLEARANCE_PX) }) return null
         return views.filter { it is StickView && it.adaptive && it !in owners.values && (hits(it, x, y, 0f) || it.captures(x - originX(it), y - originY(it))) }
             .minByOrNull { distance(it, x, y) }

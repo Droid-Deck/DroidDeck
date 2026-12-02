@@ -227,6 +227,28 @@ class InputSurfaceTouchTest {
         touch(MotionEvent.ACTION_UP, 1 to (750f to 285f))
     }
 
+    @Test fun theMiddleOfACrossedDpadPressesTheNearestArmInsteadOfFallingThrough() {
+        val up = InputSurfaceElement(InputControl.UP, .45f, .1f, .1f, .15f)
+        val down = InputSurfaceElement(InputControl.DOWN, .45f, .45f, .1f, .15f)
+        show(up, down, InputSurfaceElement(InputControl.LEFT, .3f, .25f, .15f, .2f),
+            InputSurfaceElement(InputControl.RIGHT, .55f, .25f, .15f, .2f), a)
+        val missed = mutableListOf<Int>()
+        view.onTouchMiss = { missed += it.actionMasked }
+        touch(MotionEvent.ACTION_DOWN, 1 to (500f to 200f))
+        assertEquals(-1, state().hatY())
+        touch(MotionEvent.ACTION_MOVE, 1 to (530f to 215f))
+        assertEquals(1, state().hatX())
+        assertEquals(0, state().hatY())
+        touch(MotionEvent.ACTION_UP, 1 to (530f to 215f))
+        assertEquals(0, state().hatX())
+        assertTrue(missed.isEmpty())
+        assertFalse(view.takesTouchAt(250f, 210f))
+        assertFalse(view.takesTouchAt(800f, 500f))
+        show(up, down)
+        assertFalse(view.takesTouchAt(500f, 210f))
+        view.onTouchMiss = null
+    }
+
     @Test fun adaptiveSticksCaptureAroundThemAndTheLeftOneToTheEdge() {
         val left = InputSurfaceElement(InputControl.LS, .3f, .3f, .2f, .4f, hideWhenIdle = true)
         val right = InputSurfaceElement(InputControl.RS, .6f, .3f, .2f, .4f, hideWhenIdle = true)
