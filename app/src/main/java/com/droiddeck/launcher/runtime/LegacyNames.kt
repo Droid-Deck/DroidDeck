@@ -35,14 +35,28 @@ object LegacyNames {
     @Synchronized
     fun migrateEtc(root: File) {
         for ((old, new) in LINKED_DIRS) moveAndLink(File(root, old), File(root, new))
+        clearEmptyStandIn(root)
+        File(root, NO_THERMAL).mkdirs()
+    }
+
+    /**
+     * It stands in for /sys/bus/pci/devices, and libpci exits the whole process on an entry it cannot
+     * parse; older builds let thermal bind mount points leak into it. The guest can write here, so a
+     * link is never followed: one in place of the folder is removed, and one above it stops the cleanup.
+     */
+    private fun clearEmptyStandIn(root: File) {
+        val linkedAbove = listOf("etc", "etc/droiddeck").firstOrNull { Files.isSymbolicLink(File(root, it).toPath()) }
+        if (linkedAbove != null) {
+            Log.w(TAG, "not clearing the empty stand-in: $linkedAbove is a link")
+            return
+        }
         val empty = File(root, "etc/droiddeck/empty")
+        if (Files.isSymbolicLink(empty.toPath())) runCatching { Files.delete(empty.toPath()) }
+            .onFailure { Log.w(TAG, "could not remove the link at $empty", it); return }
         empty.mkdirs()
-        // It stands in for /sys/bus/pci/devices, and libpci exits the whole process on an entry it
-        // cannot parse; older builds let thermal bind mount points leak into it.
         empty.listFiles()?.forEach { entry ->
             runCatching { deleteWithoutFollowing(entry.toPath()) }.onFailure { Log.w(TAG, "could not clear $entry", it) }
         }
-        File(root, NO_THERMAL).mkdirs()
     }
 
     private fun deleteWithoutFollowing(path: java.nio.file.Path) {
