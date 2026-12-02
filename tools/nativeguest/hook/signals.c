@@ -69,7 +69,7 @@ static void ddnatv_sigsys_handler(int sig, siginfo_t *info, void *ctx) {
         else g_app_sigsys.sa_handler(sig);
         return;
     }
-    if (info->si_code != SYS_SECCOMP) {
+    if (!host_trap) {
         int (*real_sig)(int, const struct sigaction *, struct sigaction *) = get_real_sigaction();
         if (real_sig) {
             struct sigaction sa_dfl;
