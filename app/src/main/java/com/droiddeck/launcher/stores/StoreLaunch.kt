@@ -166,7 +166,7 @@ object StoreLaunch {
         if (store != Store.EPIC) { onReady(); return }
         val app = context.applicationContext
         Thread({
-            if (epicCode(app, id).written) com.droiddeck.launcher.stores.epic.EpicPlaytime.pull(app, id)
+            if (epicCode(app, id).written) com.droiddeck.launcher.stores.epic.EpicPlaytime.pull(app)
             StoresState.post(onReady)
         }, "stores-launch-prep").start()
     }

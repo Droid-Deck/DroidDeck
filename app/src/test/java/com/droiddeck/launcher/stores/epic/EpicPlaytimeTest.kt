@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.stores.epic
 
 import android.app.Application
+import com.droiddeck.launcher.frontend.AddedGames
 import com.droiddeck.launcher.session.SessionPhase
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.SessionState
@@ -31,12 +32,12 @@ class EpicPlaytimeTest {
         val file = steamFile().also { writeConfig(it) }
         val server = Server().apply { reply = totals("game" to 103279) }
 
-        server.pull("game")
+        server.pull()
         assertEquals(1721L, minutes(file, appId))
 
         writeConfig(file, appId to 1736L)
         server.reply = totals("game" to 103879)
-        server.pull("game")
+        server.pull()
         assertEquals(1746L, minutes(file, appId))
         server.reply = totals("game" to 104479)
         server.end()
@@ -54,16 +55,16 @@ class EpicPlaytimeTest {
 
         val before = file.readText()
         server.reply = null
-        server.pull("game")
+        server.pull()
         assertEquals(before, file.readText())
         server.reply = totals("game" to 6000)
-        server.pull("game")
+        server.pull()
         writeConfig(file, appId to 130L)
         val afterPlaying = file.readText()
 
         for (failed in listOf(null, "{}", "[] invalid", """[{"artifactId":"game"}]""")) {
             server.reply = failed
-            server.pull("game")
+            server.pull()
             server.end()
             assertEquals(afterPlaying, file.readText())
             assertTrue(server.uploads.isEmpty())
@@ -86,11 +87,11 @@ class EpicPlaytimeTest {
         val before = file.readText()
         val server = Server()
 
-        server.pull("game")
+        server.pull()
         assertEquals(before, file.readText())
         writeConfig(file, appId to 15L)
         server.end()
-        server.pull("game")
+        server.pull()
         server.end()
 
         assertEquals(15L, minutes(file, appId))
@@ -106,21 +107,71 @@ class EpicPlaytimeTest {
 
         signIn("B")
         server.reply = totals("second" to 1200)
-        server.pull("second")
+        server.pull()
+        assertEquals(20L, minutes(file, second))
         signIn("A")
         server.reply = totals("first" to 1800, "second" to 7200)
-        server.pull("first")
-        server.pull("second")
+        server.pull()
+        assertEquals(30L, minutes(file, first))
         assertEquals(120L, minutes(file, second))
 
         signIn("B")
         server.reply = totals("second" to 1200)
-        server.pull("first")
+        server.pull()
         assertEquals(0L, minutes(file, first))
-        server.pull("second")
+        assertEquals(20L, minutes(file, second))
         server.end()
 
         assertEquals(20L, minutes(file, second))
+        assertTrue(server.uploads.isEmpty())
+    }
+
+    @Test
+    fun onePullRefreshesEveryInstalledGame() {
+        signIn("A")
+        val first = install("first", 2154891481L)
+        val second = install("second", 2154891482L)
+        val file = steamFile().also { writeConfig(it, first to 100L, second to 50L) }
+        val server = Server().apply { reply = totals("first" to 6000, "second" to 10800) }
+
+        server.pull()
+        assertEquals(100L, minutes(file, first))
+        assertEquals(180L, minutes(file, second))
+    }
+
+    @Test
+    fun sessionEndUploadsEachGamesOwnGainAndNothingForAGameThatDidNotMove() {
+        signIn("A")
+        val first = install("first", 2154891481L)
+        val second = install("second", 2154891482L)
+        val idle = install("idle", 2154891483L)
+        val file = steamFile().also { writeConfig(it) }
+        val server = Server().apply { reply = totals("first" to 6000, "second" to 3000, "idle" to 9000) }
+        server.pull()
+        // only the first two were played this session; "idle" stays where its sync left it
+        writeConfig(file, first to 130L, second to 75L, idle to 150L)
+
+        server.end()
+
+        assertEquals(130L, minutes(file, first))
+        assertEquals(75L, minutes(file, second))
+        assertEquals(150L, minutes(file, idle))
+        assertEquals(listOf(Upload("A", "first", 30), Upload("A", "second", 25)), server.uploads)
+    }
+
+    @Test
+    fun aGameWithoutAShortcutIsLeftAlone() {
+        signIn("A")
+        val appId = install("game", 2154891481L)
+        // uninstall the shortcut again: Steam has nowhere to show this game's playtime
+        shortcuts.remove(2154891481L)
+        val file = steamFile().also { writeConfig(it, appId to 100L) }
+        val server = Server().apply { reply = totals("game" to 7200) }
+
+        server.pull()
+        server.end()
+
+        assertEquals(100L, minutes(file, appId))
         assertTrue(server.uploads.isEmpty())
     }
 
@@ -130,11 +181,11 @@ class EpicPlaytimeTest {
         val appId = install("game", 2154891481L)
         val file = steamFile().also { writeConfig(it) }
         val server = Server().apply { reply = totals("game" to 6000) }
-        server.pull("game")
+        server.pull()
 
         signIn("B")
         server.reply = null
-        server.pull("game")
+        server.pull()
         assertEquals(100L, minutes(file, appId))
         writeConfig(file, appId to 130L)
         server.reply = "[]"
@@ -143,7 +194,7 @@ class EpicPlaytimeTest {
 
         signIn("A")
         server.reply = totals("game" to 6000)
-        server.pull("game")
+        server.pull()
         server.end()
         assertEquals(100L, minutes(file, appId))
         assertTrue(server.uploads.isEmpty())
@@ -155,13 +206,13 @@ class EpicPlaytimeTest {
         val appId = install("game", 2154891481L)
         val first = steamFile().also { writeConfig(it) }
         val server = Server().apply { reply = totals("game" to 6000) }
-        server.pull("game")
+        server.pull()
         writeConfig(first, appId to 110L)
 
         val second = steamFile(456).also { writeConfig(it, appId to 400L) }
         server.end()
         assertEquals(400L, minutes(second, appId))
-        server.pull("game")
+        server.pull()
         assertEquals(100L, minutes(second, appId))
         assertEquals(110L, minutes(first, appId))
         assertTrue(server.uploads.isEmpty())
@@ -172,13 +223,12 @@ class EpicPlaytimeTest {
         signIn("A")
         val appId = install("game", 2154891481L)
         val file = steamFile().also { writeConfig(it, appId to 75L) }
-        EpicPrefs.get(app).edit().putString("playAccount", "A").putLong("playBase:A:game", 20L)
-            .putString("playLastArtifact", "game").putInt("playLastAppId", appId).apply()
+        EpicPrefs.get(app).edit().putString("playAccount", "A").putLong("playBase:A:game", 20L).apply()
         val server = Server().apply { reply = totals("game" to 1200) }
 
         server.end()
         assertEquals(75L, minutes(file, appId))
-        server.pull("game")
+        server.pull()
         server.end()
         assertEquals(20L, minutes(file, appId))
         assertTrue(server.uploads.isEmpty())
@@ -190,7 +240,7 @@ class EpicPlaytimeTest {
         val appId = install("game", 2154891481L)
         val file = steamFile().also { writeConfig(it, appId to 100L) }
         try {
-            EpicPlaytime.pull(app, "game") { _, _ ->
+            EpicPlaytime.pull(app) { _, _ ->
                 SessionState.phase = SessionPhase.STARTING_GUEST
                 totals("game" to 7200)
             }
@@ -208,7 +258,17 @@ class EpicPlaytimeTest {
         SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
         val folder = File(StoreInstallRoot.storeDir(StoreInstallRoot.installRoot(app), Store.EPIC), artifact).apply { mkdirs() }
         StoreGameSidecar(Store.EPIC, artifact, artifact, "game.exe").write(folder)
-        return SessionPrefs.addedGameAppId(app, folder.path, appId).toInt()
+        return SessionPrefs.addedGameAppId(app, folder.path, appId).also { shortcuts += it }.toInt()
+    }
+
+    /** app ids whose shortcut exists in Steam, which is what tells the sync that Steam has somewhere to show a playtime. */
+    private val shortcuts = mutableSetOf<Long>()
+
+    private fun writeShortcuts(root: File) {
+        val config = AddedGames.accountConfig(root) ?: return
+        config.mkdirs()
+        val games = JSONObject().apply { shortcuts.forEach { put(it.toString(), JSONObject()) } }
+        File(config, ".droiddeck-shortcuts.json").writeText(JSONObject().put("games", games).toString())
     }
 
     private fun steamFile(account: Long = 123): File {
@@ -217,6 +277,7 @@ class EpicPlaytimeTest {
             parentFile!!.mkdirs()
             writeText("\"users\"\n{\n\"${76561197960265728L + account}\"\n{\n\"MostRecent\"\t\"1\"\n}\n}\n")
         }
+        writeShortcuts(root)
         return File(root, "userdata/$account/config/localconfig.vdf").apply { parentFile!!.mkdirs() }
     }
 
@@ -241,7 +302,7 @@ class EpicPlaytimeTest {
         var acceptUpload = true
         val uploads = mutableListOf<Upload>()
 
-        fun pull(artifact: String) = EpicPlaytime.pull(app, artifact, ::fetch)
+        fun pull() = EpicPlaytime.pull(app, ::fetch)
 
         fun end() = EpicPlaytime.syncAfterSession(app, ::fetch) { account, token, payload ->
             assertEquals("token-$account", token)
