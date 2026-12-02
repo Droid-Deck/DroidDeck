@@ -5848,7 +5848,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun updatePointerCapture() {
         if (!::surfaceView.isInitialized) return
-        com.droiddeck.launcher.input.KeyboardCapture.apply(window, systemKeysToGuest())
+        applyKeyboardCapture()
         val view = window.decorView
         val want = (pointerLocked || relativeMouseAttached()) && sessionOwnsInput() && hasWindowFocus() && pointerAttached()
         releaseDesktopMouseGrab()
@@ -7227,6 +7227,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val decor = window.decorView
         decor.requestUnbufferedDispatch(unbufferedSources())
         decor.viewTreeObserver.addOnGlobalFocusChangeListener { _, _ -> decor.post { decor.requestUnbufferedDispatch(unbufferedSources()) } }
+        decor.viewTreeObserver.addOnGlobalFocusChangeListener { _, _ -> decor.post(::applyKeyboardCapture) }
+    }
+
+    private fun applyKeyboardCapture() {
+        com.droiddeck.launcher.input.KeyboardCapture.apply(window, systemKeysToGuest())
     }
 
     private fun unbufferedSources() =
