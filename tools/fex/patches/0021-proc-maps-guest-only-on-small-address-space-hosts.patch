@@ -1,3 +1,8 @@
+From: maxjivi05 <maxjividen@gmail.com>
+Subject: [PATCH] List only guest mappings in /proc/<pid>/maps on hosts below 47 address bits
+
+Builds on StonkGuy's /proc emulation from https://github.com/StonkGuy/FEX (eac-2611, MIT).
+
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
 index 1b2396b01..156e3964c 100644
 --- a/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp

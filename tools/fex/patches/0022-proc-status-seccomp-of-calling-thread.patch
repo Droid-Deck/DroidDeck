@@ -3,6 +3,8 @@ From: maxjivi05 <maxjividen@gmail.com>
 Date: Wed, 2 Dec 2026 18:21:23 -0500
 Subject: [PATCH] Report the calling thread's seccomp mode in /proc/self/status
 
+Builds on StonkGuy's anti-cheat emulation from https://github.com/StonkGuy/FEX (eac-2611, MIT).
+
 ---
  .../LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp      |  6 +++++-
  .../Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.h | 10 ++++++++++

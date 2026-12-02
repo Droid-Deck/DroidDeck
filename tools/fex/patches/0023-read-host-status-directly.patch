@@ -4,6 +4,8 @@ Date: Wed, 2 Dec 2026 18:25:20 -0500
 Subject: [PATCH] Read FEX's own /proc/self/status with a direct openat system
  call
 
+Builds on StonkGuy's anti-cheat emulation from https://github.com/StonkGuy/FEX (eac-2611, MIT).
+
 ---
  FEXHeaderUtils/FEXHeaderUtils/Syscalls.h      | 30 +++++++++++++++++++
  .../EmulatedFiles/EmulatedFiles.cpp           |  3 +-
