@@ -3536,6 +3536,38 @@ static int pass_finish(const VkImage *srcs, VkImageLayout src_layout, struct vkp
         g_vk.EndCommandBuffer(cmd);
         return -1;
     }
+    if (g_pass.post_upscale) {
+        if (g_pass.out_w <= 0 || g_pass.out_h <= 0 || real_index >= n ||
+            (real_index >= 0 && real_index != n - 1)) {
+            droiddeck_log("framegen", "post-upscale aborted: invalid target %dx%d or real-frame index %d/%d",
+                          g_pass.out_w, g_pass.out_h, real_index, n);
+            if (wait_fd >= 0) close(wait_fd);
+            g_vk.EndCommandBuffer(cmd);
+            return -1;
+        }
+        for (int i = 0; i < n; i++) {
+            const int slot = i == real_index ? g_pass.ngen : i;
+            struct vkp_image *dst = dsts[i];
+            if (slot < 0 || slot > VKP_FG_MAX_GENERATIONS || !dst ||
+                dst->w != g_pass.out_w || dst->h != g_pass.out_h) {
+                droiddeck_log("framegen", "post-upscale aborted: effect slot %d/%d, buffer %dx%d, expected %dx%d",
+                              slot, VKP_FG_MAX_GENERATIONS, dst ? dst->w : 0, dst ? dst->h : 0,
+                              g_pass.out_w, g_pass.out_h);
+                if (wait_fd >= 0) close(wait_fd);
+                g_vk.EndCommandBuffer(cmd);
+                return -1;
+            }
+        }
+        static int logged_w, logged_h, logged_ngen = -1, logged_real_index = -2;
+        if (logged_w != g_pass.out_w || logged_h != g_pass.out_h ||
+            logged_ngen != g_pass.ngen || logged_real_index != real_index) {
+            droiddeck_log("framegen", "post-upscale validated: %d generated slot(s), real index %d uses effect slot %d; all layer buffers %dx%d",
+                          g_pass.ngen, real_index, real_index >= 0 ? g_pass.ngen : -1,
+                          g_pass.out_w, g_pass.out_h);
+            logged_w = g_pass.out_w; logged_h = g_pass.out_h;
+            logged_ngen = g_pass.ngen; logged_real_index = real_index;
+        }
+    }
     const int gpu_wait = take_wait_fd(wait_fd);
     if (gpu_wait < 0) { g_vk.EndCommandBuffer(cmd); return -1; }
     for (int i = 0; i < n; i++) {
@@ -3545,9 +3577,14 @@ static int pass_finish(const VkImage *srcs, VkImageLayout src_layout, struct vkp
         VkImageLayout layout = src_layout;
         if (g_pass.post_upscale) {
             int out_w = src_w, out_h = src_h;
+            /* Generated outputs keep their own effects slots; the real frame uses the reserved slot after them. */
             const int slot = i == real_index ? g_pass.ngen : i;
             src = vkp_effects_run_generated(cmd, src, src_w, src_h, g_pass.out_w, g_pass.out_h,
                                             slot, &out_w, &out_h);
+            if (out_w != g_pass.out_w || out_h != g_pass.out_h) {
+                droiddeck_log("framegen", "post-upscale returned %dx%d for slot %d; expected %dx%d",
+                              out_w, out_h, slot, g_pass.out_w, g_pass.out_h);
+            }
             src_w = out_w; src_h = out_h;
             layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
         }
