@@ -302,11 +302,13 @@ static void vkp_effects_release_generated_sources(void) {}
 static void vkp_framegen_set_layer_timing(int layer) {}
 static int g_wait_sem, blit_count, blit_src_w[4], blit_src_h[4], blit_dst_w[4], blit_dst_h[4];
 static VkImage blit_src_images[4], blit_dst_images[4];
+static VkImageLayout blit_layouts[4];
 static int take_wait_fd(int fd) { return fd < 0 ? 0 : fd; }
 static void blit_to_layer(int cmd, VkImage src, VkImageLayout layout, struct vkp_image *dst,
                           const VkImageBlit *blit, VkFilter filter) {
     assert(blit_count < 4);
     blit_src_images[blit_count] = src; blit_dst_images[blit_count] = dst->image;
+    blit_layouts[blit_count] = layout;
     blit_src_w[blit_count] = blit->srcOffsets[1].x; blit_src_h[blit_count] = blit->srcOffsets[1].y;
     blit_dst_w[blit_count] = blit->dstOffsets[1].x; blit_dst_h[blit_count] = blit->dstOffsets[1].y;
     blit_count++;
@@ -697,6 +699,7 @@ static void check_framegen_layer_upscale(void) {
     for (int i = 0; i < 3; i++) {
         assert(blit_src_images[i] == 40 + i);
         assert(blit_dst_images[i] == 50 + i);
+        assert(blit_layouts[i] == VK_IMAGE_LAYOUT_GENERAL);
     }
     for (int i = 0; i < 3; i++) {
         assert(blit_src_w[i] == 1920 && blit_src_h[i] == 1080);
