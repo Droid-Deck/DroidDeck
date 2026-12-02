@@ -3112,13 +3112,20 @@ static void render_scene(void) {
         }
         if (r == 0 && !fg_pass) g_zero_copy_shown = ls;
         else settle_unwaited();
-        if (!fg_pass && generated >= 0 && r != 0 && li >= 0)
-            r = fx_on ? sc_layer_present_pass(&dl.d[li], 1, w, h)
-                      : sc_layer_present(dl.d[li].img, w, h, ld, ls ? droiddeck_surface_color(ls) : NULL);
+        int ov = 0, ov_done = 0;
+        if (!fg_pass && generated >= 0 && r != 0 && li >= 0) {
+            if (fx_on) {
+                r = sc_layer_present_pass(&dl.d[li], 1, w, h);
+            } else {
+                r = sc_layer_present(dl.d[li].img, w, h, ld, ls ? droiddeck_surface_color(ls) : NULL,
+                                     over == 1 ? &dl.d[li + 1] : NULL, &ov);
+                ov_done = 1;
+            }
+        }
         if (r == 0) {
             if (ls) ls->drawn = 1;
-            int go[8], ov = 0;
-            if (over == 1 && li >= 0 && vkp_map_draw(&dl.d[li + 1], go))
+            int go[8];
+            if (!ov_done && over == 1 && li >= 0 && vkp_map_draw(&dl.d[li + 1], go))
                 ov = sc_layer_present_overlay(dl.d[li + 1].img, go, dl.d[li + 1].blend) == 0 ? 1 : -1;
             if (ov <= 0) sc_layer_hide_overlay();
             if (ov < 0) {

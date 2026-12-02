@@ -20,6 +20,8 @@
 #include <unistd.h>
 #include <errno.h>
 #include <poll.h>
+#include <linux/sync_file.h>
+#include <sys/ioctl.h>
 #include <time.h>
 #include <pthread.h>
 #include <stdarg.h>
@@ -3162,8 +3164,38 @@ static void blit_to_layer(VkCommandBuffer cmd, VkImage src, VkImageLayout src_la
                             0, 0, NULL, 0, NULL, 1, &release);
 }
 
-int vkp_blit_image(struct vkp_image *src, struct vkp_image *dst, int wait_fd) {
-    if (!src || src->blit_dst || !dst || !dst->blit_dst || dev_init() != 0) {
+static int merge_wait_fds(int a, int b) {
+    if (a < 0) return b;
+    if (b < 0) return a;
+    struct sync_merge_data m = {.name = "droiddeck-layer-copy", .fd2 = b};
+    if (ioctl(a, SYNC_IOC_MERGE, &m) == 0) {
+        close(a);
+        close(b);
+        return m.fence;
+    }
+    struct pollfd p = {.fd = b, .events = POLLIN};
+    int r;
+    do { r = poll(&p, 1, 100); } while (r < 0 && errno == EINTR);
+    close(b);
+    if (r != 0) return a;
+    p.fd = a;
+    do { r = poll(&p, 1, 100); } while (r < 0 && errno == EINTR);
+    close(a);
+    return -2;
+}
+
+int vkp_blit_images(const struct vkp_blit *blits, int n) {
+    int wait_fd = -1;
+    for (int i = 0; i < n; i++) {
+        if (wait_fd == -2) { if (blits[i].wait_fd >= 0) close(blits[i].wait_fd); continue; }
+        wait_fd = merge_wait_fds(wait_fd, blits[i].wait_fd);
+    }
+    int valid = n > 0 && wait_fd != -2;
+    for (int i = 0; valid && i < n; i++) {
+        const struct vkp_image *src = blits[i].src, *dst = blits[i].dst;
+        if (!src || src->blit_dst || !dst || !dst->blit_dst) valid = 0;
+    }
+    if (!valid || dev_init() != 0) {
         if (wait_fd >= 0) close(wait_fd);
         return -1;
     }
@@ -3176,32 +3208,35 @@ int vkp_blit_image(struct vkp_image *src, struct vkp_image *dst, int wait_fd) {
     VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
                                    .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
     g_vk.BeginCommandBuffer(g_cmd, &bi);
-    stage_linear_dmabuf(g_cmd, src);
-    struct vkp_external_client_barrier_pair src_pair;
-    const int src_external = vkp_external_client_barrier_pair(
-        src->image, g_qfam, foreign_image(src), src->blit_dst, &src_pair);
-    VkImageMemoryBarrier acq = src_external ? src_pair.acquire : (VkImageMemoryBarrier){
-         .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-         .newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-         .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-         .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-         .image = src->image, .subresourceRange = range, .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT};
-    if (!src_external) {
-        acq.oldLayout = src->in_general ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_PREINITIALIZED;
-        acq.newLayout = VK_IMAGE_LAYOUT_GENERAL;
-        acq.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT;
-        src->in_general = 1;
+    for (int i = 0; i < n; i++) {
+        struct vkp_image *src = blits[i].src, *dst = blits[i].dst;
+        stage_linear_dmabuf(g_cmd, src);
+        struct vkp_external_client_barrier_pair src_pair;
+        const int src_external = vkp_external_client_barrier_pair(
+            src->image, g_qfam, foreign_image(src), src->blit_dst, &src_pair);
+        VkImageMemoryBarrier acq = src_external ? src_pair.acquire : (VkImageMemoryBarrier){
+             .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+             .newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+             .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+             .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+             .image = src->image, .subresourceRange = range, .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT};
+        if (!src_external) {
+            acq.oldLayout = src->in_general ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_PREINITIALIZED;
+            acq.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+            acq.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT;
+            src->in_general = 1;
+        }
+        g_vk.CmdPipelineBarrier(g_cmd, VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                                VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &acq);
+        int bw = src->w < dst->w ? src->w : dst->w, bh = src->h < dst->h ? src->h : dst->h;
+        VkImageBlit blit = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                            .srcOffsets = {{0, 0, 0}, {bw, bh, 1}},
+                            .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                            .dstOffsets = {{0, 0, 0}, {bw, bh, 1}}};
+        blit_to_layer(g_cmd, src->image, src_external ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL,
+                      dst, &blit, VK_FILTER_NEAREST);
+        release_external_client_image(g_cmd, src);
     }
-    g_vk.CmdPipelineBarrier(g_cmd, VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-                            VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &acq);
-    int bw = src->w < dst->w ? src->w : dst->w, bh = src->h < dst->h ? src->h : dst->h;
-    VkImageBlit blit = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
-                        .srcOffsets = {{0, 0, 0}, {bw, bh, 1}},
-                        .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
-                        .dstOffsets = {{0, 0, 0}, {bw, bh, 1}}};
-    blit_to_layer(g_cmd, src->image, src_external ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL,
-                  dst, &blit, VK_FILTER_NEAREST);
-    release_external_client_image(g_cmd, src);
     g_vk.EndCommandBuffer(g_cmd);
 
     VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
