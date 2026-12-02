@@ -67,9 +67,10 @@ internal fun frostLook(palette: Palette, choice: FrostChoice): FrostLook {
         val mid = (low + high) / 2
         if (readable(mid, maxLift)) high = mid else low = mid
     }
-    val alpha = maxOf((if (light) TINT_LIGHT else TINT_DARK).at(choice.transparency), kotlin.math.ceil(high * 255f) / 255f)
-    val lift = (0..FROST_LIFT_STEPS).map { FROST_TEXT_LIFT + (maxLift - FROST_TEXT_LIFT) * it / FROST_LIFT_STEPS }
-        .firstOrNull { readable(alpha, it) } ?: maxLift
+    val lifts = (0..FROST_LIFT_STEPS).map { FROST_TEXT_LIFT + (maxLift - FROST_TEXT_LIFT) * it / FROST_LIFT_STEPS }
+    val tint = maxOf((if (light) TINT_LIGHT else TINT_DARK).at(choice.transparency), kotlin.math.ceil(high * 255f) / 255f)
+    val alpha = if (lifts.any { readable(tint, it) }) tint else 1f
+    val lift = lifts.firstOrNull { readable(alpha, it) } ?: maxLift
     return FrostLook(palette.background.copy(alpha = alpha), lift, cardAlpha)
 }
 

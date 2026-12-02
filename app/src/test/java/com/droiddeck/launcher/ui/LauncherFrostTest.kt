@@ -73,6 +73,14 @@ class LauncherFrostTest {
         assertEquals(1f, look(dim, cards = false).veil.alpha)
     }
 
+    @Test fun aTintThatLosesTheTextOverOneWallpaperTurnsSolid() {
+        val grey = custom(Color.Black, Color(0xFF757575))
+        val look = look(grey, cards = false)
+        for (wallpaper in listOf(Color.Black, Color.White)) {
+            assertTrue("over $wallpaper", contrast(Color(0xFF757575), look.veil.compositeOver(wallpaper)) >= 4.5f)
+        }
+    }
+
     @Test fun atTheDefaultTransparencyTheVeilStaysUnderThreeQuarters() {
         for (theme in Themes.all) assertTrue(theme.id, look(theme, cards = true).veil.alpha <= 0.75f)
     }
