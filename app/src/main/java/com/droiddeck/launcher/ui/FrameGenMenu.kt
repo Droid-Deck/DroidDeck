@@ -11,6 +11,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -39,6 +43,8 @@ internal fun FrameGenMenu(
     val selectedEngine = mode.engine.takeIf { it != FrameGen.ENGINE_OFF }
     val offLabel = FrameGen.label(LocalContext.current, FrameGen.Mode.OFF)
     val colors = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    var pacerEnabled by remember { mutableStateOf(FrameGen.pacerEnabled(context)) }
     val engines = listOf(FrameGen.ENGINE_LSFG to "LSFG", FrameGen.ENGINE_DDFG to "DDFG", FrameGen.ENGINE_ZEROFG to "ZeroFG")
 
     Column(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 0.dp, bottom = 8.dp)) {
@@ -76,6 +82,27 @@ internal fun FrameGenMenu(
                     ),
                 ) { Text(label) }
             }
+        }
+
+        OutlinedButton(
+            onClick = {
+                val enabled = !pacerEnabled
+                FrameGen.setPacer(context, enabled)
+                pacerEnabled = enabled
+            },
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                .controllerConfirm(onClick = {
+                    val enabled = !pacerEnabled
+                    FrameGen.setPacer(context, enabled)
+                    pacerEnabled = enabled
+                }),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = if (pacerEnabled) colors.primary.copy(alpha = 0.16f) else colors.surface,
+                contentColor = if (pacerEnabled) colors.primary else colors.onSurface,
+            ),
+        ) {
+            Text(stringResource(R.string.frame_gen_pacer) + if (pacerEnabled) " ✓" else "")
         }
 
         if (selectedEngine != null) {
