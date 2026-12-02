@@ -47,6 +47,9 @@ uint32_t g_width = 0, g_height = 0;
 VkFormat g_format = VK_FORMAT_UNDEFINED;
 bool g_history_layout_defined = false, g_history_valid = false;
 uint64_t g_history_sequence = 0;
+bool g_history_recorded_pending = false;
+uint64_t g_history_recorded_sequence = 0;
+std::array<bool, 4> g_fallback_outputs{};
 VkImage g_current = VK_NULL_HANDLE;
 VkImageView g_current_view = VK_NULL_HANDLE;
 uint64_t g_current_sequence = 0;
@@ -135,6 +138,15 @@ float layer_phase(uint32_t index, uint32_t count, uint64_t period) {
     const float even = static_cast<float>(index + 1) / static_cast<float>(count + 1);
     const uint64_t gap = typical_interval_ns();
     if (!gap) return even;
+    if (g_pair_interval_ns) {
+        const double span = static_cast<double>(g_pair_interval_ns) +
+            (static_cast<double>(count) - static_cast<double>(g_prev_count)) * static_cast<double>(period);
+        if (span > static_cast<double>(period) * (count + 1)) {
+            const double phase = 1.0 - static_cast<double>(count - index) * static_cast<double>(period) / span;
+            return static_cast<float>(std::clamp(phase, 0.05, 0.95));
+        }
+        return even;
+    }
     const int64_t slots = static_cast<int64_t>((gap + period / 2) / period);
     if (slots < static_cast<int64_t>(count) + 1) return even;
     const auto step = [&](uint32_t k) {
@@ -279,6 +291,8 @@ bool make_history(uint32_t width, uint32_t height, VkFormat format) {
     g_height = height;
     g_format = format;
     g_history_layout_defined = false;
+    g_history_recorded_pending = false;
+    g_history_recorded_sequence = 0;
     clear_history_state();
     return true;
 }
@@ -288,16 +302,17 @@ void copy_current_to_history(VkCommandBuffer cmd, VkImage source,
     if (!g_history || !source || !g_CmdPipelineBarrier || !g_CmdCopyImage) return;
     VkImageMemoryBarrier before{};
     before.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-    before.srcAccessMask = g_history_layout_defined ? VK_ACCESS_SHADER_READ_BIT : 0;
+    const bool layout_defined = g_history_layout_defined || g_history_recorded_pending;
+    before.srcAccessMask = layout_defined ? VK_ACCESS_SHADER_READ_BIT : 0;
     before.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-    before.oldLayout = g_history_layout_defined ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_UNDEFINED;
+    before.oldLayout = layout_defined ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_UNDEFINED;
     before.newLayout = VK_IMAGE_LAYOUT_GENERAL;
     before.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     before.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     before.image = g_history;
     before.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     g_CmdPipelineBarrier(cmd,
-        g_history_layout_defined ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+        layout_defined ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
         VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &before);
 
     VkImageCopy region{};
@@ -318,9 +333,8 @@ void copy_current_to_history(VkCommandBuffer cmd, VkImage source,
     after.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     g_CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                          0, 0, nullptr, 0, nullptr, 1, &after);
-    g_history_layout_defined = true;
-    g_history_valid = true;
-    g_history_sequence = sequence;
+    g_history_recorded_pending = true;
+    g_history_recorded_sequence = sequence;
     g_pair_pending = false;
 }
 
@@ -517,6 +531,7 @@ void zfg_process(VkCommandBuffer cmd, VkImage source, VkImageView source_view,
                  uint32_t width, uint32_t height, VkFormat format,
                  uint64_t sequence, uint32_t generations) {
     g_pair_pending = false;
+    g_fallback_outputs.fill(false);
     if (!g_interpolator || g_failed || !source || !g_history ||
         format != g_format || width != g_width || height != g_height) return;
     if (sequence > g_history_sequence) {
@@ -561,6 +576,7 @@ void zfg_generate(VkCommandBuffer cmd, uint32_t index, uint32_t count,
         g_interpolator->Interpolate(cmd, index, previous, current, phase, result);
     if (status != zerofg::Status::kSuccess) {
         ZFG_ERR("interpolation status %d; copying the real frame as fallback", (int)status);
+        g_fallback_outputs[index] = true;
         copy_current_to_output(cmd, output, width, height);
     }
     if (index + 1 >= count) {
@@ -569,8 +585,27 @@ void zfg_generate(VkCommandBuffer cmd, uint32_t index, uint32_t count,
     }
 }
 
+void zfg_commit_history_update(void) {
+    if (!g_history_recorded_pending) return;
+    g_history_layout_defined = true;
+    g_history_valid = true;
+    g_history_sequence = g_history_recorded_sequence;
+    g_history_recorded_pending = false;
+}
+
+void zfg_discard_history_update(void) {
+    g_history_recorded_pending = false;
+    g_history_recorded_sequence = 0;
+}
+
+int zfg_output_is_fallback(uint32_t index) {
+    return index < g_fallback_outputs.size() && g_fallback_outputs[index] ? 1 : 0;
+}
+
 void zfg_forget_targets(void) {
     g_pair_pending = false;
+    g_history_recorded_pending = false;
+    g_history_recorded_sequence = 0;
     g_history_valid = false;
     g_history_sequence = 0;
     reset_pacing();
