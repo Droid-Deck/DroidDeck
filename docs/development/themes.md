@@ -59,7 +59,7 @@ Over the wallpaper sits one veil of the theme's `background` (`frostLook`). At 5
 a dark theme, 0.7 on the light one); 0 % is nearly solid and 100 % shows the most wallpaper. While the frost shows, the
 theme moves `onSurfaceVariant` toward `onBackground` (`Palette.frosted`): halfway up to 50 %, and further above it, all
 the way at 100 %. The veil grows past the chosen transparency only as far as that hint text needs to keep 4.5:1, on the
-page and on a card, against the wallpaper's main colour. A wallpaper whose colours Android does not report counts as
+page, on a card and on the rail, against the wallpaper's main colour. A wallpaper whose colours Android does not report counts as
 the brightest one under a dark theme and the darkest under a light one; at the default even that keeps the veil under
 three quarters.
 
@@ -68,6 +68,9 @@ the glass tint. With Frosted cards on, the theme hands out `surface` and `surfac
 transparency (0.6 on a dark theme and 0.74 on the light one at 50 %, solid at 0 %), and dialogs, popups, menus and
 settings steps take the solid palette back (`SolidSurfaces`), so no page text shows through them.
 
-The rows show on Android 12 and later when the system can blur behind windows. A window is see-through or not from
-its first frame, so turning the wallpaper frost on restarts the launcher once; turning it off, and Battery Saver
-pausing the blur, fall back to the plain background at once.
+The rows show on Android 12 and later when the system can blur behind windows, and also while Battery Saver pauses the
+blur, when the page shows the plain background until the blur returns. A window is see-through or not from its first
+frame, so the launcher prepares its window whenever the wallpaper frost is on at start, whether or not the blur is
+available then. Turning the wallpaper frost on restarts the launcher once only if the window was not prepared at start;
+otherwise turning it off and on, and the blur pausing and coming back, switch between the frost and the plain
+background at once.

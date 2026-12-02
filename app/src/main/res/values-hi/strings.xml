@@ -1326,9 +1326,9 @@
     <string name="setup_frosted_cards_hint">कार्ड और समूह वॉलपेपर का थोड़ा हिस्सा दिखाते हैं। मेन्यू और डायलॉग ठोस रहते हैं।</string>
     <string name="setup_frosted_cards_needs_wallpaper">फ़्रॉस्टेड वॉलपेपर ज़रूरी है।</string>
     <string name="setup_frost_transparency">वॉलपेपर की पारदर्शिता</string>
-    <string name="setup_frost_transparency_hint">वॉलपेपर कितना दिखता है। हर स्तर पर टेक्स्ट पढ़ने योग्य रहता है।</string>
+    <string name="setup_frost_transparency_hint">वॉलपेपर कितना दिखता है।</string>
     <string name="setup_frost_card_transparency">कार्ड की पारदर्शिता</string>
-    <string name="setup_frost_card_transparency_hint">कार्ड के पार वॉलपेपर कितना दिखता है। हर स्तर पर टेक्स्ट पढ़ने योग्य रहता है।</string>
+    <string name="setup_frost_card_transparency_hint">कार्ड के पार वॉलपेपर कितना दिखता है।</string>
     <string name="setup_low_storage_warning">स्टोरेज कम होने पर चेतावनी दें</string>
     <string name="setup_low_storage_warning_hint">खाली जगह 10 GB से कम होने पर Steam शुरू करने से पहले पूछें।</string>
     <string name="ctrl_layout">लेआउट</string>

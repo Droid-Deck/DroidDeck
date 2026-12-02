@@ -1340,9 +1340,9 @@
     <string name="setup_frosted_cards_hint">Karty i grupy przepuszczają trochę tapety. Menu i okna dialogowe pozostają nieprzezroczyste.</string>
     <string name="setup_frosted_cards_needs_wallpaper">Wymaga matowej tapety.</string>
     <string name="setup_frost_transparency">Przezroczystość tapety</string>
-    <string name="setup_frost_transparency_hint">Ile tapety prześwituje. Tekst pozostaje czytelny na każdym poziomie.</string>
+    <string name="setup_frost_transparency_hint">Ile tapety prześwituje.</string>
     <string name="setup_frost_card_transparency">Przezroczystość kart</string>
-    <string name="setup_frost_card_transparency_hint">Ile tapety prześwituje przez karty. Tekst pozostaje czytelny na każdym poziomie.</string>
+    <string name="setup_frost_card_transparency_hint">Ile tapety prześwituje przez karty.</string>
     <string name="setup_low_storage_warning">Ostrzegaj o małej ilości miejsca</string>
     <string name="setup_low_storage_warning_hint">Pytaj przed uruchomieniem Steam, gdy wolne miejsce wynosi mniej niż 10 GB.</string>
     <string name="ctrl_layout">Układ</string>

@@ -1320,9 +1320,9 @@
     <string name="setup_frosted_cards_hint">การ์ดและกลุ่มจะเห็นวอลเปเปอร์เล็กน้อย เมนูและกล่องโต้ตอบยังคงทึบ</string>
     <string name="setup_frosted_cards_needs_wallpaper">ต้องเปิดวอลเปเปอร์แบบฝ้า</string>
     <string name="setup_frost_transparency">ความโปร่งใสของวอลเปเปอร์</string>
-    <string name="setup_frost_transparency_hint">ปริมาณวอลเปเปอร์ที่มองทะลุได้ ข้อความยังอ่านได้ในทุกระดับ</string>
+    <string name="setup_frost_transparency_hint">ปริมาณวอลเปเปอร์ที่มองทะลุได้</string>
     <string name="setup_frost_card_transparency">ความโปร่งใสของการ์ด</string>
-    <string name="setup_frost_card_transparency_hint">ปริมาณวอลเปเปอร์ที่มองทะลุการ์ดได้ ข้อความยังอ่านได้ในทุกระดับ</string>
+    <string name="setup_frost_card_transparency_hint">ปริมาณวอลเปเปอร์ที่มองทะลุการ์ดได้</string>
     <string name="setup_low_storage_warning">เตือนเมื่อพื้นที่เก็บข้อมูลเหลือน้อย</string>
     <string name="setup_low_storage_warning_hint">ถามก่อนเริ่ม Steam เมื่อพื้นที่ว่างน้อยกว่า 10 GB</string>
     <string name="ctrl_layout">การจัดวาง</string>

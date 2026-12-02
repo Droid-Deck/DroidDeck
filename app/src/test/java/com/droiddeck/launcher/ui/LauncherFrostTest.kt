@@ -60,6 +60,8 @@ class LauncherFrostTest {
             assertTrue("$at veil ${look.veil.alpha}", look.veil.alpha in 0.31f..0.95f)
             assertTrue("$at page", contrast(frosted.onSurfaceVariant, page) >= 4.5f)
             assertTrue("$at card", contrast(frosted.onSurfaceVariant, card) >= 4.5f)
+            val pane = theme.surface.copy(alpha = paneAlpha(theme.surface)).compositeOver(page)
+            assertTrue("$at rail", contrast(frosted.onSurfaceVariant, pane) >= 4.5f)
         }
     }
 
@@ -124,6 +126,18 @@ class LauncherFrostTest {
         assertFalse(SessionPrefs.frostCards(app))
         assertEquals(FROST_MAX, SessionPrefs.frostTransparency(app))
         assertEquals(0, SessionPrefs.frostCardTransparency(app))
+    }
+
+    @Test fun theWindowIsPreparedWhileBlurIsOffAndShowsNoWallpaperUntilShown() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val frost = LauncherFrost(activity)
+        val flags = WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+        frost.prepare(true)
+        assertFalse(frost.available)
+        assertTrue(frost.prepared)
+        assertEquals(0, activity.window.attributes.flags and flags)
+        frost.show(true)
+        assertEquals(flags, activity.window.attributes.flags and flags)
     }
 
     @Test fun aWindowThatWasNotPreparedKeepsItsBackgroundAndShowsNoWallpaper() {

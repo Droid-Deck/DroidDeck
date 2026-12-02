@@ -62,8 +62,9 @@ internal fun frostLook(palette: Palette, choice: FrostChoice): FrostLook {
     fun readable(alpha: Float, lift: Float): Boolean {
         val page = palette.background.copy(alpha = alpha).compositeOver(behind)
         val card = palette.surface.copy(alpha = cardAlpha).compositeOver(page)
+        val pane = palette.surface.copy(alpha = paneAlpha(palette.surface)).compositeOver(page)
         val hint = lerp(palette.onSurfaceVariant, palette.onBackground, lift)
-        return minOf(ThemeColors.contrast(hint, page), ThemeColors.contrast(hint, card)) >= ThemeColors.MIN_CONTRAST
+        return minOf(ThemeColors.contrast(hint, page), ThemeColors.contrast(hint, card), ThemeColors.contrast(hint, pane)) >= ThemeColors.MIN_CONTRAST
     }
     var low = 0f
     var high = FROST_TINT_MAX
@@ -89,9 +90,11 @@ internal fun Palette.frosted(look: FrostLook): Palette = Palette(
     good = good, error = error, warning = warning,
 )
 
+internal fun paneAlpha(color: Color): Float = if (color.luminance() > 0.5f) FROST_PANE_LIGHT else FROST_PANE_DARK
+
 @Composable
 internal fun frostedPane(color: Color): Color =
-    if (LocalFrost.current == null) color else color.copy(alpha = if (color.luminance() > 0.5f) FROST_PANE_LIGHT else FROST_PANE_DARK)
+    if (LocalFrost.current == null) color else color.copy(alpha = paneAlpha(color))
 
 internal class LauncherFrost(private val activity: Activity) {
     var available by mutableStateOf(false)
@@ -132,7 +135,7 @@ internal class LauncherFrost(private val activity: Activity) {
 
     // A window made see-through after its first frame keeps drawing over its old frames, so this runs before setContent.
     fun prepare(on: Boolean) {
-        prepared = on && supported
+        prepared = on && Build.VERSION.SDK_INT >= 31
         if (prepared) activity.window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
     }
 

@@ -99,11 +99,7 @@ internal object SettingsIndex {
         s(SettingsSection.GLASSES, R.string.setup_tab_glasses, "xreal", "viture", "vr", "ar"),
 
         s(SettingsSection.LAUNCHER, R.string.setup_theme, "color", "dark"),
-        s(SettingsSection.LAUNCHER, R.string.setup_frosted_background, "blur", "wallpaper", "transparent", "glass"),
-        s(SettingsSection.LAUNCHER, R.string.setup_frosted_wallpaper, "blur", "background", "transparent", "glass"),
-        s(SettingsSection.LAUNCHER, R.string.setup_frost_transparency, "blur", "wallpaper", "opacity", "glass"),
-        s(SettingsSection.LAUNCHER, R.string.setup_frosted_cards, "blur", "wallpaper", "transparent", "glass"),
-        s(SettingsSection.LAUNCHER, R.string.setup_frost_card_transparency, "blur", "wallpaper", "opacity", "glass"),
+        s(SettingsSection.LAUNCHER, R.string.setup_frosted_background, "blur", "wallpaper", "background", "cards", "transparent", "transparency", "opacity", "glass"),
         s(SettingsSection.LAUNCHER, R.string.setup_app_scale, "size", "zoom"),
         s(SettingsSection.LAUNCHER, R.string.setup_launcher_icon),
         s(SettingsSection.LAUNCHER, R.string.setup_animations),

@@ -1340,9 +1340,9 @@
     <string name="setup_frosted_cards_hint">Karty a skupiny nechají prosvítat trochu tapety. Nabídky a dialogy zůstanou neprůhledné.</string>
     <string name="setup_frosted_cards_needs_wallpaper">Vyžaduje matnou tapetu.</string>
     <string name="setup_frost_transparency">Průhlednost tapety</string>
-    <string name="setup_frost_transparency_hint">Kolik tapety prosvítá. Text zůstane čitelný na každé úrovni.</string>
+    <string name="setup_frost_transparency_hint">Kolik tapety prosvítá.</string>
     <string name="setup_frost_card_transparency">Průhlednost karet</string>
-    <string name="setup_frost_card_transparency_hint">Kolik tapety prosvítá kartami. Text zůstane čitelný na každé úrovni.</string>
+    <string name="setup_frost_card_transparency_hint">Kolik tapety prosvítá kartami.</string>
     <string name="setup_low_storage_warning">Upozornit na nedostatek úložiště</string>
     <string name="setup_low_storage_warning_hint">Zeptat se před spuštěním Steamu, když je volné místo pod 10 GB.</string>
     <string name="ctrl_layout">Rozložení</string>

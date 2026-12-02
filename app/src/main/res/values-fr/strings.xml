@@ -1332,9 +1332,9 @@
     <string name="setup_frosted_cards_hint">Les cartes et les groupes laissent transparaître un peu du fond d’écran. Les menus et les boîtes de dialogue restent opaques.</string>
     <string name="setup_frosted_cards_needs_wallpaper">Nécessite le fond d’écran givré.</string>
     <string name="setup_frost_transparency">Transparence du fond d’écran</string>
-    <string name="setup_frost_transparency_hint">La part du fond d’écran visible à travers. Le texte reste lisible à chaque niveau.</string>
+    <string name="setup_frost_transparency_hint">La part du fond d’écran visible à travers.</string>
     <string name="setup_frost_card_transparency">Transparence des cartes</string>
-    <string name="setup_frost_card_transparency_hint">La part du fond d’écran visible à travers les cartes. Le texte reste lisible à chaque niveau.</string>
+    <string name="setup_frost_card_transparency_hint">La part du fond d’écran visible à travers les cartes.</string>
     <string name="setup_low_storage_warning">Avertir quand l\'espace de stockage est faible</string>
     <string name="setup_low_storage_warning_hint">Demander avant de lancer Steam lorsque l\'espace libre est inférieur à 10 Go.</string>
     <string name="ctrl_layout">Disposition</string>

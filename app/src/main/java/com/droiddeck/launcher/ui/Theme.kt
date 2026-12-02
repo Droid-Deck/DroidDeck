@@ -247,7 +247,7 @@ fun DroidDeckTheme(theme: String? = null, appScale: Int = AppUiPrefs.DEFAULT_SCA
     val configuration = remember(baseConfiguration, appScale) { scaledAppConfiguration(baseConfiguration, appScale) }
     CompositionLocalProvider(
         LocalPalette provides p,
-        LocalSolidPalette provides solid.takeIf { look != null && look.cardAlpha < 1f },
+        LocalSolidPalette provides solid.takeIf { look != null },
         LocalFrost provides look?.veil,
         LocalDensity provides density,
         LocalConfiguration provides configuration,

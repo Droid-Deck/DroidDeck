@@ -1320,9 +1320,9 @@
     <string name="setup_frosted_cards_hint">Thẻ và nhóm để lộ một chút hình nền. Menu và hộp thoại vẫn đặc.</string>
     <string name="setup_frosted_cards_needs_wallpaper">Cần bật Hình nền mờ.</string>
     <string name="setup_frost_transparency">Độ trong suốt của hình nền</string>
-    <string name="setup_frost_transparency_hint">Mức hình nền hiện qua. Chữ vẫn dễ đọc ở mọi mức.</string>
+    <string name="setup_frost_transparency_hint">Mức hình nền hiện qua.</string>
     <string name="setup_frost_card_transparency">Độ trong suốt của thẻ</string>
-    <string name="setup_frost_card_transparency_hint">Mức hình nền hiện qua các thẻ. Chữ vẫn dễ đọc ở mọi mức.</string>
+    <string name="setup_frost_card_transparency_hint">Mức hình nền hiện qua các thẻ.</string>
     <string name="setup_low_storage_warning">Cảnh báo khi dung lượng lưu trữ thấp</string>
     <string name="setup_low_storage_warning_hint">Hỏi trước khi khởi động Steam khi dung lượng trống dưới 10 GB.</string>
     <string name="ctrl_layout">Bố cục</string>

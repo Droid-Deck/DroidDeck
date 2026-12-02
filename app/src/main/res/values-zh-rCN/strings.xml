@@ -1403,9 +1403,9 @@
     <string name="setup_frosted_cards_hint">卡片和分组会透出少许壁纸。菜单和对话框保持不透明。</string>
     <string name="setup_frosted_cards_needs_wallpaper">需要开启毛玻璃壁纸。</string>
     <string name="setup_frost_transparency">壁纸透明度</string>
-    <string name="setup_frost_transparency_hint">壁纸透出的程度。每一级文字都清晰可读。</string>
+    <string name="setup_frost_transparency_hint">壁纸透出的程度。</string>
     <string name="setup_frost_card_transparency">卡片透明度</string>
-    <string name="setup_frost_card_transparency_hint">卡片透出壁纸的程度。每一级文字都清晰可读。</string>
+    <string name="setup_frost_card_transparency_hint">卡片透出壁纸的程度。</string>
     <string name="setup_low_storage_warning">存储空间不足时提醒</string>
     <string name="setup_low_storage_warning_hint">可用空间不足 10 GB 时，启动 Steam 前先询问。</string>
     <string name="ctrl_layout">布局</string>

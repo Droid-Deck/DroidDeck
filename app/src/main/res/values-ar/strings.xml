@@ -1354,9 +1354,9 @@
     <string name="setup_frosted_cards_hint">تُظهر البطاقات والمجموعات قليلًا من الخلفية. تبقى القوائم والحوارات معتمة.</string>
     <string name="setup_frosted_cards_needs_wallpaper">يتطلب الخلفية المصنفرة.</string>
     <string name="setup_frost_transparency">شفافية الخلفية</string>
-    <string name="setup_frost_transparency_hint">مقدار ما يظهر من الخلفية. يبقى النص مقروءًا في كل مستوى.</string>
+    <string name="setup_frost_transparency_hint">مقدار ما يظهر من الخلفية.</string>
     <string name="setup_frost_card_transparency">شفافية البطاقات</string>
-    <string name="setup_frost_card_transparency_hint">مقدار ما يظهر من الخلفية عبر البطاقات. يبقى النص مقروءًا في كل مستوى.</string>
+    <string name="setup_frost_card_transparency_hint">مقدار ما يظهر من الخلفية عبر البطاقات.</string>
     <string name="setup_low_storage_warning">التحذير عند انخفاض مساحة التخزين</string>
     <string name="setup_low_storage_warning_hint">اسأل قبل تشغيل Steam عندما تكون المساحة الحرة أقل من 10 جيجابايت.</string>
     <string name="ctrl_layout">التخطيط</string>

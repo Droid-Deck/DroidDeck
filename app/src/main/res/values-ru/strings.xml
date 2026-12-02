@@ -1340,9 +1340,9 @@
     <string name="setup_frosted_cards_hint">Сквозь карточки и группы немного просвечивают обои. Меню и диалоги остаются непрозрачными.</string>
     <string name="setup_frosted_cards_needs_wallpaper">Нужны матовые обои.</string>
     <string name="setup_frost_transparency">Прозрачность обоев</string>
-    <string name="setup_frost_transparency_hint">Насколько просвечивают обои. Текст остаётся читаемым на любом уровне.</string>
+    <string name="setup_frost_transparency_hint">Насколько просвечивают обои.</string>
     <string name="setup_frost_card_transparency">Прозрачность карточек</string>
-    <string name="setup_frost_card_transparency_hint">Насколько обои просвечивают сквозь карточки. Текст остаётся читаемым на любом уровне.</string>
+    <string name="setup_frost_card_transparency_hint">Насколько обои просвечивают сквозь карточки.</string>
     <string name="setup_low_storage_warning">Предупреждать о нехватке места</string>
     <string name="setup_low_storage_warning_hint">Спрашивать перед запуском Steam, если свободно меньше 10 ГБ.</string>
     <string name="ctrl_layout">Раскладка</string>

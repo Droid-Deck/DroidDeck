@@ -1326,9 +1326,9 @@
     <string name="setup_frosted_cards_hint">Kort och grupper släpper igenom lite av bakgrundsbilden. Menyer och dialogrutor förblir täckande.</string>
     <string name="setup_frosted_cards_needs_wallpaper">Kräver frostad bakgrundsbild.</string>
     <string name="setup_frost_transparency">Bakgrundsbildens genomskinlighet</string>
-    <string name="setup_frost_transparency_hint">Hur mycket av bakgrundsbilden som syns igenom. Texten går att läsa på alla nivåer.</string>
+    <string name="setup_frost_transparency_hint">Hur mycket av bakgrundsbilden som syns igenom.</string>
     <string name="setup_frost_card_transparency">Kortens genomskinlighet</string>
-    <string name="setup_frost_card_transparency_hint">Hur mycket av bakgrundsbilden som syns genom korten. Texten går att läsa på alla nivåer.</string>
+    <string name="setup_frost_card_transparency_hint">Hur mycket av bakgrundsbilden som syns genom korten.</string>
     <string name="setup_low_storage_warning">Varna när lagringsutrymmet är lågt</string>
     <string name="setup_low_storage_warning_hint">Fråga innan Steam startas när det lediga utrymmet är under 10 GB.</string>
     <string name="ctrl_layout">Layout</string>

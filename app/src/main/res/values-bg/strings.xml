@@ -1326,9 +1326,9 @@
     <string name="setup_frosted_cards_hint">Картите и групите пропускат малко от тапета. Менютата и диалозите остават плътни.</string>
     <string name="setup_frosted_cards_needs_wallpaper">Изисква матов тапет.</string>
     <string name="setup_frost_transparency">Прозрачност на тапета</string>
-    <string name="setup_frost_transparency_hint">Колко от тапета се вижда. Текстът остава четлив на всяко ниво.</string>
+    <string name="setup_frost_transparency_hint">Колко от тапета се вижда.</string>
     <string name="setup_frost_card_transparency">Прозрачност на картите</string>
-    <string name="setup_frost_card_transparency_hint">Колко от тапета се вижда през картите. Текстът остава четлив на всяко ниво.</string>
+    <string name="setup_frost_card_transparency_hint">Колко от тапета се вижда през картите.</string>
     <string name="setup_low_storage_warning">Предупреждение при малко място</string>
     <string name="setup_low_storage_warning_hint">Питай преди стартиране на Steam, когато свободното място е под 10 GB.</string>
     <string name="ctrl_layout">Разположение</string>

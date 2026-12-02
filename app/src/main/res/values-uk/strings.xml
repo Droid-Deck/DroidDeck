@@ -1340,9 +1340,9 @@
     <string name="setup_frosted_cards_hint">Крізь картки та групи трохи просвічують шпалери. Меню й діалоги лишаються непрозорими.</string>
     <string name="setup_frosted_cards_needs_wallpaper">Потрібні матові шпалери.</string>
     <string name="setup_frost_transparency">Прозорість шпалер</string>
-    <string name="setup_frost_transparency_hint">Наскільки просвічують шпалери. Текст лишається читабельним на кожному рівні.</string>
+    <string name="setup_frost_transparency_hint">Наскільки просвічують шпалери.</string>
     <string name="setup_frost_card_transparency">Прозорість карток</string>
-    <string name="setup_frost_card_transparency_hint">Наскільки шпалери просвічують крізь картки. Текст лишається читабельним на кожному рівні.</string>
+    <string name="setup_frost_card_transparency_hint">Наскільки шпалери просвічують крізь картки.</string>
     <string name="setup_low_storage_warning">Попереджати про брак місця</string>
     <string name="setup_low_storage_warning_hint">Питати перед запуском Steam, якщо вільно менше 10 ГБ.</string>
     <string name="ctrl_layout">Розкладка</string>

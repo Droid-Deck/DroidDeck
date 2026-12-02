@@ -1326,9 +1326,9 @@
     <string name="setup_frosted_cards_hint">Kaarten en groepen laten iets van de achtergrond door. Menu’s en dialogen blijven dekkend.</string>
     <string name="setup_frosted_cards_needs_wallpaper">Vereist de matglazen achtergrond.</string>
     <string name="setup_frost_transparency">Transparantie van de achtergrond</string>
-    <string name="setup_frost_transparency_hint">Hoeveel van de achtergrond doorschijnt. Tekst blijft op elk niveau leesbaar.</string>
+    <string name="setup_frost_transparency_hint">Hoeveel van de achtergrond doorschijnt.</string>
     <string name="setup_frost_card_transparency">Transparantie van de kaarten</string>
-    <string name="setup_frost_card_transparency_hint">Hoeveel van de achtergrond door de kaarten schijnt. Tekst blijft op elk niveau leesbaar.</string>
+    <string name="setup_frost_card_transparency_hint">Hoeveel van de achtergrond door de kaarten schijnt.</string>
     <string name="setup_low_storage_warning">Waarschuwen bij weinig opslagruimte</string>
     <string name="setup_low_storage_warning_hint">Vragen voordat Steam start als er minder dan 10 GB vrij is.</string>
     <string name="ctrl_layout">Indeling</string>
