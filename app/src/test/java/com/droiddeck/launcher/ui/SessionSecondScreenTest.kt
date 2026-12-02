@@ -130,6 +130,8 @@ class SessionSecondScreenTest {
                     actions(true, listOf(SecondScreenDisplay(1, "Bottom screen"), SecondScreenDisplay(2, "Monitor")), gameSwap = true))
             }
         }
+        compose.onNodeWithText(context.getString(R.string.swap_game_screen)).assertDoesNotExist()
+        compose.openSection("display-second")
         compose.onNodeWithText(context.getString(R.string.swap_game_screen)).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Bottom screen").performScrollTo().assertIsDisplayed()
     }
@@ -265,7 +267,7 @@ class SessionSecondScreenTest {
             state<Boolean>("drawerOpenState").value = true
             state<Boolean>("drawerControllerActive").value = true
             state<List<SecondScreenDisplay>>("secondScreenDisplays").value = listOf(SecondScreenDisplay(1, "Bottom screen"))
-            for ((button, page) in listOf(KeyEvent.KEYCODE_BUTTON_R1 to SessionDrawerPage.DISPLAY,
+            for ((button, page) in listOf(KeyEvent.KEYCODE_BUTTON_R1 to SessionDrawerPage.HUD,
                 KeyEvent.KEYCODE_BUTTON_L1 to SessionDrawerPage.CONTROLLER)) {
                 assertTrue(activity.dispatchKeyEvent(KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, button, 0, 0,
                     device.id, 0, 0, InputDevice.SOURCE_GAMEPAD)))
@@ -309,6 +311,7 @@ class SessionSecondScreenTest {
                     actions(true, emptyList(), micAvailable = true, micEnabled = true, onMic = changes::add))
             }
         }
+        compose.openSection("session-behavior")
         compose.onNodeWithTag("setting-microphone").assertIsEnabled()
             .assert(SemanticsMatcher.expectValue(StateDescription, context.getString(R.string.widgets_on))).performClick()
         assertEquals(listOf(false), changes)
@@ -322,6 +325,7 @@ class SessionSecondScreenTest {
                     actions(true, emptyList(), micAvailable = true, onMic = changes::add))
             }
         }
+        compose.openSection("session-behavior")
         compose.onNodeWithTag("setting-microphone").assertIsEnabled()
             .assert(SemanticsMatcher.expectValue(StateDescription, context.getString(R.string.widgets_off))).performClick()
         assertEquals(listOf(true), changes)
@@ -333,6 +337,7 @@ class SessionSecondScreenTest {
                 SessionDrawer(true, SessionDrawerPage.SESSION, false, {}, actions(false, emptyList()))
             }
         }
+        compose.openSection("session-behavior")
         compose.onNodeWithTag("setting-microphone").assertDoesNotExist()
         compose.onNodeWithText(context.getString(R.string.mode_mic)).assertDoesNotExist()
     }
@@ -354,6 +359,7 @@ class SessionSecondScreenTest {
                             onInputSelection = { panel.refreshControls() }, onClose = { open.value = false }))
                 }
             }
+            compose.openSection("controller-input")
             compose.onNodeWithTag("setting-input-profile").performScrollTo().performClick()
             compose.onNodeWithText("Desktop").performScrollTo().performClick()
             compose.onNodeWithTag("input-profile-expand").performScrollTo().performClick()

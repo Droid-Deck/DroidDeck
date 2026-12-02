@@ -218,7 +218,7 @@ fun PerformancePage(
 
 @Composable
 internal fun GpuClockGroup(host: MenuHost, on: Boolean, chipModifier: Modifier = Modifier, onChange: (Boolean) -> Unit) {
-    SettingsGroup(stringResource(R.string.perf_gpu)) {
+    SettingsGroup(stringResource(R.string.perf_gpu), key = "performance-gpu") {
         ToggleRow(
             host, "gpuclock", stringResource(R.string.perf_gpuclock),
             null,

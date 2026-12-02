@@ -37,6 +37,7 @@ import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.EmojiEvents
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -175,12 +176,12 @@ import java.util.Locale
 
 internal val SessionDrawerPage.title: Int get() = when (this) {
     SessionDrawerPage.CONTROLLER -> R.string.drawer_page_controller
-    SessionDrawerPage.GLASSES -> R.string.drawer_page_glasses
     SessionDrawerPage.DISPLAY -> R.string.drawer_page_display
-    SessionDrawerPage.HUD -> R.string.drawer_hud
-    SessionDrawerPage.VR -> R.string.vr_title
+    SessionDrawerPage.HUD -> R.string.drawer_page_performance
+    SessionDrawerPage.VR -> R.string.drawer_page_vr
     SessionDrawerPage.EFFECTS -> R.string.drawer_page_effects
-    SessionDrawerPage.GAMES -> R.string.game_settings_title
+    SessionDrawerPage.GAMES -> R.string.drawer_page_game
+    SessionDrawerPage.ACHIEVEMENTS -> R.string.achievements_title
     SessionDrawerPage.AGENT -> R.string.rail_agent
     SessionDrawerPage.SESSION -> R.string.mode_session
     SessionDrawerPage.MORE -> R.string.drawer_page_more
@@ -188,12 +189,12 @@ internal val SessionDrawerPage.title: Int get() = when (this) {
 
 internal val SessionDrawerPage.icon get() = when (this) {
     SessionDrawerPage.CONTROLLER -> Icons.Outlined.SportsEsports
-    SessionDrawerPage.GLASSES -> GlassesIcon
     SessionDrawerPage.DISPLAY -> Icons.Outlined.DesktopWindows
     SessionDrawerPage.HUD -> Icons.Outlined.Speed
     SessionDrawerPage.VR -> VrHeadsetIcon
     SessionDrawerPage.EFFECTS -> Icons.Outlined.AutoFixHigh
     SessionDrawerPage.GAMES -> Icons.Outlined.Layers
+    SessionDrawerPage.ACHIEVEMENTS -> Icons.Outlined.EmojiEvents
     SessionDrawerPage.AGENT -> Icons.Outlined.Terminal
     SessionDrawerPage.SESSION -> Icons.Outlined.Settings
     SessionDrawerPage.MORE -> Icons.Outlined.MoreHoriz
@@ -205,9 +206,15 @@ private class DrawerFocus {
     var focused by mutableStateOf<String?>(null)
         private set
 
+    private val sectionOrder = mutableMapOf<SessionDrawerPage, LinkedHashSet<String>>()
+
     private fun requester(key: String) = requesters.getOrPut(key) { FocusRequester() }
 
-    fun track(page: SessionDrawerPage, key: String): Modifier = Modifier.focusRequester(requester(key)).onFocusChanged {
+    fun sections(page: SessionDrawerPage): List<String> = sectionOrder[page]?.toList().orEmpty()
+
+    fun track(page: SessionDrawerPage, key: String): Modifier = Modifier.focusRequester(requester(key)).also {
+        if (key.startsWith("section-")) sectionOrder.getOrPut(page) { LinkedHashSet() }.add(key)
+    }.onFocusChanged {
         if (it.isFocused) {
             last[page] = key
             focused = key
@@ -313,7 +320,9 @@ class DrawerActions(
     val onWowChat: (String?) -> Unit = {},
     val onSteamMenu: (() -> Unit)?,
     val onQam: (() -> Unit)?,
-    val onAchievements: (() -> Unit)? = null,
+    val controllerConnected: Boolean = false,
+    val achievementsGame: com.droiddeck.launcher.stores.StoreAchievements.Game? = null,
+    val achievementsTitle: String? = null,
     val achievementsProgress: Pair<Int, Int>? = null,
     val onOsc: (String) -> Unit,
     val onEditSteamTouch: (() -> Unit)? = null,
@@ -418,7 +427,7 @@ class DrawerActions(
 @Composable
 internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, controllerActive: Boolean, onPageChange: (SessionDrawerPage) -> Unit, a: DrawerActions, docked: Boolean = false,
     backRequest: Int = 0, onLayerChange: (Boolean) -> Unit = {}) {
-    val pages = sessionDrawerPages(a.glassesPresent)
+    val pages = sessionDrawerPages(a.achievementsGame != null)
     val page = requestedPage.takeIf { it in pages } ?: pages.first()
     var managing by rememberSaveable { mutableStateOf(false) }
     var releaseSignal by remember { mutableStateOf(0) }
@@ -428,11 +437,7 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
     val pal = LocalPalette.current
     val host = rememberMenuHost()
     val (glasses, glassesSettings) = rememberGlasses()
-    val glassesPages = glassesTabs(glasses) + (GlassesTab.CONTROLLERS to stringResource(R.string.vr_controllers_tab))
-    var selectedGlassesTab by rememberSaveable { mutableStateOf(GlassesTab.DISPLAY) }
-    val glassesTab = selectedGlassesTab.takeIf { key -> glassesPages.any { it.first == key } } ?: GlassesTab.DISPLAY
-    var androidAppsExpanded by rememberSaveable { mutableStateOf(false) }
-    var advancedEffectsExpanded by rememberSaveable { mutableStateOf(false) }
+    remember { DrawerSectionState.load(drawerContext) }
     var appToChooseDisplay by remember { mutableStateOf<HomeApp.LaunchableApp?>(null) }
     var confirmStop by remember { mutableStateOf(false) }
     var sheetCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -440,10 +445,6 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
     var savedWidth by remember { mutableStateOf(SessionPrefs.drawerWidthDp(widthContext)) }
     var stopCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val pageScroll = remember { SessionDrawerPage.entries.associateWith { ScrollState(0) } }
-    LaunchedEffect(glassesTab) {
-        if (page == SessionDrawerPage.GLASSES) host.open = null
-        pageScroll.getValue(SessionDrawerPage.GLASSES).scrollTo(0)
-    }
     val veil by animateFloatAsState(if (open) 1f else 0f, Motion.tw(260), label = "veil")
     val focus = remember { DrawerFocus() }
     val inputModeManager = LocalInputModeManager.current
@@ -492,7 +493,7 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
         if (open && !controllerActive) focusManager.clearFocus(force = true)
     }
     var focusedPage by remember { mutableStateOf(page) }
-    LaunchedEffect(open, page, glassesTab, controllerActive, host.open, appToChooseDisplay, confirmStop) {
+    LaunchedEffect(open, page, controllerActive, host.open, appToChooseDisplay, confirmStop) {
         if (!open) {
             host.open = null
             confirmStop = false
@@ -501,24 +502,19 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
             if (host.open != null || appToChooseDisplay != null || confirmStop) return@LaunchedEffect
             val turned = page != focusedPage
             focusedPage = page
-            val first = when {
-                page == SessionDrawerPage.GLASSES -> "glasses-tab-$glassesTab"
-                page == SessionDrawerPage.SESSION && a.isHomeApp -> "apps"
-                else -> page.firstControl
-            }
             if (turned) focus.forget(page)
-            val target = focus.target(page) ?: first
+            val target = focus.target(page) ?: page.firstControl
             repeat(24) {
                 androidx.compose.runtime.withFrameNanos { }
                 focus.request(target)
                 if (focus.focused == target) return@LaunchedEffect
             }
             focus.forget(page)
-            focus.request(first)
-            if (first != page.firstControl) repeat(4) {
+            // Which sections a page shows depends on the session, so the first one shown takes focus.
+            for (key in listOf(page.firstControl) + focus.sections(page)) repeat(2) {
                 androidx.compose.runtime.withFrameNanos { }
-                if (focus.focused == first) return@LaunchedEffect
-                focus.request(page.firstControl)
+                focus.request(key)
+                if (focus.focused == key) return@LaunchedEffect
             }
         }
     }
@@ -587,13 +583,6 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                             focus.track(page, "screen").testTag("drawer-screen-picker"),
                         )
                     } else if (roomyHeader) Spacer(Modifier.weight(1f))
-                    SteamActionPill(
-                        stringResource(if (a.paused) R.string.resume_session else R.string.stores_dl_pause),
-                        if (a.paused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause, focus.track(page, "pause"),
-                    ) { host.open = null; if (a.paused) a.onResume() else a.onPause() }
-                    if (a.pipSupported) SteamActionPill(
-                        stringResource(R.string.pip_title), Icons.Outlined.PictureInPictureAlt, focus.track(page, "pip"),
-                    ) { host.open = null; a.onPip() }
                     val steamActions = a.steam && a.onSteamMenu != null && a.onQam != null
                     val qamInteraction = remember { MutableInteractionSource() }
                     var qamStartedOnPress by remember { mutableStateOf(false) }
@@ -626,12 +615,6 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                 }
                     StopSessionButton(modifier = focus.track(page, "stop").onGloballyPositioned { stopCoords = it }) { host.open = null; confirmStop = true }
                 }
-                a.onAchievements?.let { show ->
-                    DrawerAchievementsRow(a.achievementsProgress, Modifier.padding(top = if (short) 6.dp else 10.dp).then(focus.track(page, "achievements"))) {
-                        host.open = null; show()
-                    }
-                }
-
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
@@ -646,14 +629,10 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                 }
                 if (insideMore && !managing) DrawerMoreBack(stringResource(page.title), focus.track(page, "more-back")) { host.open = null; onPageChange(SessionDrawerPage.MORE) }
                 if (managing) ManageDrawerPages(
-                    offeredDrawerPages(a.glassesPresent),
+                    offeredDrawerPages(a.achievementsGame != null),
                     Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp, start = 14.dp, end = 14.dp),
                     releaseSignal,
                 ) { managing = false } else {
-                if (page == SessionDrawerPage.GLASSES) SegmentedTabs(
-                    glassesPages, glassesTab, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                    tabModifier = { key -> focus.track(page, "glasses-tab-$key").testTag("glasses-tab-$key") },
-                ) { selectedGlassesTab = it }
                 // The agent's chat scrolls itself and keeps its composer at the bottom, so it takes the height left.
                 if (page == SessionDrawerPage.AGENT) AgentPageWithControls(
                     Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp, start = 14.dp, end = 14.dp),
@@ -663,377 +642,24 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                     showControlsWithoutKeyboard = true,
                 ) else Column(
                     modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(pageScroll.getValue(page)),
-                ) { CompositionLocalProvider(LocalChipMinWidth provides 96.dp, LocalCompactSettings provides true) {
+                ) {
+                    val track: (String) -> Modifier = { key -> focus.track(page, key) }
+                    val sections = remember(page) { DrawerSections(drawerContext, track) }
+                    CompositionLocalProvider(LocalChipMinWidth provides 96.dp, LocalCompactSettings provides true, LocalDrawerSections provides sections) {
                     when (page) {
-                        SessionDrawerPage.HUD -> DroidDeckHudSettings(host, a) { key -> focus.track(page, key) }
-                        SessionDrawerPage.DISPLAY -> {
-                            SettingsGroup(stringResource(R.string.drawer_page_display)) {
-                                if (a.gameZoomAvailable) SettingsRow(
-                                    stringResource(R.string.game_zoom_title),
-                                    stringResource(R.string.game_zoom_hint),
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        val zoomOutEnabled = a.gameZoom > 1.0f
-                                        val zoomInEnabled = a.gameZoom < 3.0f
-                                        val zoomResetEnabled = a.gameZoom > 1.0f
-                                        val zoomOut = { a.onGameZoom((a.gameZoom - 0.25f).coerceAtLeast(1.0f)) }
-                                        val zoomIn = { a.onGameZoom((a.gameZoom + 0.25f).coerceAtMost(3.0f)) }
-                                        val zoomReset = { a.onGameZoom(1.0f) }
-
-                                        OutlinedButton(
-                                            onClick = zoomOut,
-                                            enabled = zoomOutEnabled,
-                                            modifier = focus.track(page, "game-zoom-out").width(42.dp)
-                                                .controllerConfirm(enabled = zoomOutEnabled, onClick = zoomOut),
-                                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                                        ) { Text("−") }
-                                        Text("${(a.gameZoom * 100.0f).toInt()}%", fontSize = 12.sp)
-                                        OutlinedButton(
-                                            onClick = zoomIn,
-                                            enabled = zoomInEnabled,
-                                            modifier = focus.track(page, "game-zoom-in").width(42.dp)
-                                                .controllerConfirm(enabled = zoomInEnabled, onClick = zoomIn),
-                                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                                        ) { Text("+") }
-                                        OutlinedButton(
-                                            onClick = zoomReset,
-                                            enabled = zoomResetEnabled,
-                                            modifier = focus.track(page, "game-zoom-reset").width(48.dp)
-                                                .controllerConfirm(enabled = zoomResetEnabled, onClick = zoomReset),
-                                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp),
-                                        ) { Text("1×") }
-                                    }
-                                }
-                                val fgOpen = host.open == "fg"
-                                val offLabel = stringResource(R.string.frame_gen_off)
-                                val fgLabel = FrameGen.label(LocalContext.current, a.frameGen)
-                                SettingsRow(
-                                    stringResource(R.string.frame_gen_title),
-                                    if (a.frameGenTargetGameId != null)
-                                        "${stringResource(R.string.frame_gen_scope_game)} · ${a.frameGenTargetGameName ?: "ID ${a.frameGenTargetGameId}"}"
-                                    else stringResource(R.string.frame_gen_scope_global),
-                                    highlighted = fgOpen
-                                ) {
-                                    Box {
-                                        ValueChip(fgLabel, fgOpen, modifier = focus.track(page, "fg")) { host.open = if (fgOpen) null else "fg" }
-                                        FrameGenMenu(
-                                            host, a.frameGen, a.lossless, a.onFrameGenPick, a.onImportLossless,
-                                            gameProfileId = a.frameGenTargetGameId,
-                                            hasGameOverride = a.hasGameOverride,
-                                            onResetGame = a.onFrameGenReset,
-                                        )
-                                    }
-                                }
-                                if (a.direct) SliderRow(
-                                    stringResource(R.string.drawer_frame_limit), stringResource(R.string.drawer_frame_limit_note),
-                                    a.fpsLimit.takeIf { it > 0 } ?: SessionPrefs.FPS_LIMIT_OFF,
-                                    SessionPrefs.FPS_LIMIT_OFF..SessionPrefs.FPS_LIMIT_MAX, step = 5,
-                                    format = { if (it <= SessionPrefs.FPS_LIMIT_OFF) offLabel else it.toString() },
-                                    modifier = focus.track(page, "fps-limit"),
-                                    onChange = { a.onFpsLimit(if (it <= SessionPrefs.FPS_LIMIT_OFF) 0 else it) })
-                                                if (a.steam && !a.direct && a.onQam != null) SettingsRow(
-                                    stringResource(R.string.drawer_frame_limit), stringResource(R.string.drawer_frame_limit_steam_hint),
-                                ) {
-                                    DrawerOutlineButton(stringResource(R.string.drawer_open_steam_qam), modifier = focus.track(page, "fps-limit-steam")) {
-                                        host.open = null
-                                        a.onQam?.invoke()
-                                    }
-                                }
-                            }
-                            SettingsGroup(stringResource(R.string.setup_orientation)) {
-                                ChoiceRow(host, "orientation", stringResource(R.string.setup_session_orientation), null,
-                                    SessionPrefs.orientationOptions.map { (value, label) -> value to stringResource(label) },
-                                    a.orientation, chipModifier = focus.track(page, "orientation"), onPick = a.onOrientation)
-                            }
-                            SettingsGroup(stringResource(R.string.display_image_scaling)) {
-                                if (a.steam) SettingsRow(stringResource(R.string.display_integer_scaling), null) {
-                                    PadTextButton(
-                                        onClick = { a.onIntegerScaling(!a.integerScaling) }
-                                    ) {
-                                        Text(stringResource(
-                                            if (a.integerScaling) R.string.display_scaling_integer
-                                            else R.string.display_scaling_fit
-                                        ))
-                                    }
-                                }
-                                ChoiceRow(host, "upscaler", stringResource(R.string.display_filter), null,
-                                    SessionPrefs.upscalerChoices(LocalContext.current), a.upscaler,
-                                    note = stringResource(R.string.display_filter_note),
-                                    chipModifier = focus.track(page, "upscaler"), onPick = a.onUpscaler)
-                                if (SessionPrefs.upscalerHasSharpness(a.upscaler)) SliderRow(
-                                    stringResource(R.string.display_sharpness), null, a.upscaleSharpness, 0..100, step = 5,
-                                    format = { "$it%" }, modifier = focus.track(page, "upscale-sharpness"), onChange = a.onUpscaleSharpness)
-                            }
-                            SecondScreenGroup(host, a) { key -> focus.track(page, key) }
+                        SessionDrawerPage.CONTROLLER -> DrawerControllerPage(host, a, a.controllerConnected || controllerActive, track)
+                        SessionDrawerPage.HUD -> DrawerPerformancePage(host, a, track)
+                        SessionDrawerPage.DISPLAY -> DrawerDisplayPage(host, a, track)
+                        SessionDrawerPage.EFFECTS -> ScreenEffectsGroup(host, a, track)
+                        SessionDrawerPage.GAMES -> DrawerGamePage(host, a, track)
+                        SessionDrawerPage.VR -> DrawerVrPage(host, a, glasses, glassesSettings, track)
+                        SessionDrawerPage.SESSION -> DrawerSessionPage(host, a, track) { app ->
+                            host.open = null
+                            if (a.secondScreenDisplays.isEmpty()) a.onLaunchAndroidApp(app, null) else appToChooseDisplay = app
                         }
-                        SessionDrawerPage.EFFECTS -> {
-                            ScreenEffectsGroup(host, a, advancedEffectsExpanded,
-                                onAdvancedToggle = { advancedEffectsExpanded = !advancedEffectsExpanded }) { key -> focus.track(page, key) }
-                        }
-                        SessionDrawerPage.VR -> {
-                            SteamVrGroup(a) { key -> focus.track(page, key) }
-                            if (!a.glassesOutput) CardboardGroup(host, a) { key -> focus.track(page, key) }
-                        }
-                        SessionDrawerPage.CONTROLLER -> {
-                            SettingsGroup(stringResource(R.string.drawer_page_controller)) {
-                                InputQuickSettings(host, desktop = a.desktop, onChanged = a.onInputSelection, onEdit = a.onInputSettings) { key -> focus.track(page, key) }
-                            }
-                            SettingsGroup(stringResource(R.string.input_device_settings)) {
-                                a.padType?.let { type ->
-                                    ChoiceRow(host, "pad-type", stringResource(R.string.input_virtual_controller), stringResource(R.string.input_virtual_controller_hint),
-                                        listOf(SessionPrefs.CONTROLLER_DECK to stringResource(R.string.mode_controller_deck),
-                                            SessionPrefs.CONTROLLER_STEAM to stringResource(R.string.mode_controller_steam),
-                                            SessionPrefs.CONTROLLER_DS4 to stringResource(R.string.mode_controller_ds4),
-                                            SessionPrefs.CONTROLLER_DUALSENSE to stringResource(R.string.mode_controller_dualsense),
-                                            SessionPrefs.CONTROLLER_XBOX360 to stringResource(R.string.mode_controller_x360)),
-                                        type, chipModifier = focus.track(page, "pad-type"), onPick = a.onPadType)
-                                }
-                                a.controller?.let { c ->
-                                    SliderRow(stringResource(R.string.ctrl_size), null, c.size, 80..125, step = 5,
-                                        format = { "$it%" }, modifier = focus.track(page, "controller-size"),
-                                        onChange = a.onControllerSize)
-                                    ToggleRow(host, "rumble", stringResource(R.string.ctrl_rumble), null, c.rumble,
-                                        chipModifier = focus.track(page, "rumble"), onChange = a.onRumble)
-                                }
-                            }
-                            SettingsGroup(stringResource(R.string.input_touchscreen)) {
-                                ChoiceRow(host, "touch", stringResource(R.string.input_touchscreen), stringResource(R.string.input_touchscreen_hint),
-                                    listOf(SessionPrefs.TOUCH_AUTO to stringResource(R.string.drawer_touch_auto, a.touchAuto), SessionPrefs.TOUCH_PAD to stringResource(R.string.mode_touch_touchpad), SessionPrefs.TOUCH_DIRECT to stringResource(R.string.mode_touch_direct), SessionPrefs.TOUCH_GESTURES to stringResource(R.string.mode_touch_gestures), SessionPrefs.TOUCH_OFF to stringResource(R.string.widgets_off)),
-                                    a.touchMode, chipModifier = focus.track(page, "touch"), onPick = a.onTouch)
-                                if (a.touchActive == SessionPrefs.TOUCH_PAD)
-                                    RelativeMouseRow(host, a, focus.track(page, "relative-mouse"))
-                                if (a.touchActive == SessionPrefs.TOUCH_DIRECT)
-                                    ToggleRow(host, "direct-cursor", stringResource(R.string.input_touch_cursor),
-                                        stringResource(R.string.input_touch_cursor_hint), a.directCursor,
-                                        chipModifier = focus.track(page, "direct-cursor"), onChange = a.onDirectCursor)
-                                when (a.touchActive) {
-                                    SessionPrefs.TOUCH_GESTURES -> ActionRow(stringResource(R.string.gesture_settings), null,
-                                        stringResource(R.string.ctrl_edit), a.onGestureSettings,
-                                        modifier = focus.track(page, "gesture-settings"))
-                                    SessionPrefs.TOUCH_DIRECT -> ChoiceRow(host, "long-press", stringResource(R.string.input_touch_hold), stringResource(R.string.input_touch_hold_hint),
-                                        listOf(MOUSE_BEHAVIOR_NONE to stringResource(R.string.gesture_hold_left),
-                                            MOUSE_BEHAVIOR_CLICK to stringResource(R.string.gesture_right_click),
-                                            MOUSE_BEHAVIOR_HOLD to stringResource(R.string.gesture_hold_right)),
-                                        a.directHoldBehavior, chipModifier = focus.track(page, "long-press"),
-                                        onPick = a.onDirectHoldBehavior)
-                                }
-                            }
-                            a.pen?.let { PenSettingsGroup(host, it, track = { key -> focus.track(page, key) }, onPick = a.onPen) }
-                            SettingsGroup(stringResource(R.string.input_screen_visibility)) {
-                                ChoiceRow(host, "osc", stringResource(R.string.mode_osc), null,
-                                    if (a.steam) listOf(SessionPrefs.OSC_AUTO to stringResource(R.string.common_auto), SessionPrefs.OSC_ALWAYS to stringResource(R.string.common_always), SessionPrefs.OSC_STEAM_TOUCH to stringResource(R.string.osc_steam_touch), SessionPrefs.OSC_STEAM_QAM to stringResource(R.string.mode_osc_qam), SessionPrefs.OSC_NEVER to stringResource(R.string.common_never))
-                                    else listOf(SessionPrefs.OSC_AUTO to stringResource(R.string.common_auto), SessionPrefs.OSC_ALWAYS to stringResource(R.string.common_always), SessionPrefs.OSC_NEVER to stringResource(R.string.common_never)),
-                                    if (!a.steam && a.oscMode == SessionPrefs.OSC_STEAM_TOUCH) SessionPrefs.OSC_AUTO else a.oscMode,
-                                    chipModifier = focus.track(page, "osc"), onPick = a.onOsc)
-                                a.adaptiveSticks?.let { on ->
-                                    ToggleRow(host, "adaptive-sticks", stringResource(R.string.ctrl_adaptive), null, on,
-                                        chipModifier = focus.track(page, "adaptive-sticks"), onChange = a.onAdaptiveSticks)
-                                }
-                                if (a.showFloatingSteamControls) {
-                                    ToggleRow(host, "rear-buttons", stringResource(R.string.osc_rear_buttons), null, a.oscRearButtons,
-                                        chipModifier = focus.track(page, "rear-buttons"), onChange = a.onOscRearButtons)
-                                    ToggleRow(host, "trackpads", stringResource(R.string.osc_trackpads), null, a.oscTrackpads,
-                                        chipModifier = focus.track(page, "trackpads"), onChange = a.onOscTrackpads)
-                                }
-                                for ((button, shown) in a.quickButtons) {
-                                    val key = "quick-${button.name.lowercase()}"
-                                    ToggleRow(host, key, stringResource(quickButtonLabel(button)), null, shown,
-                                        chipModifier = focus.track(page, key)) { a.onQuickButton(button, it) }
-                                }
-                                a.onEditSteamTouch?.let { edit ->
-                                    ActionRow(stringResource(R.string.osc_steam_layout), stringResource(R.string.osc_steam_layout_hint), stringResource(R.string.ctrl_edit), edit)
-                                }
-                                if (a.steam && a.unfoldedControls != null) ToggleRow(host, "unfolded-controls", stringResource(R.string.unfolded_controls),
-                                    stringResource(R.string.unfolded_controls_hint), a.unfoldedControls,
-                                    chipModifier = focus.track(page, "unfolded-controls"), onChange = a.onUnfoldedControls)
-                                if (a.steam && a.unfoldedControls == true) ToggleRow(host, "unfolded-controls-with-controller",
-                                    stringResource(R.string.unfolded_controls_with_controller),
-                                    stringResource(R.string.unfolded_controls_with_controller_hint), a.unfoldedControlsWithController,
-                                    chipModifier = focus.track(page, "unfolded-controls-with-controller"),
-                                    onChange = a.onUnfoldedControlsWithController)
-                            }
-                            SettingsGroup(stringResource(R.string.shortcuts_title)) {
-                                if (a.steam) ToggleRow(host, "back-hold", stringResource(R.string.back_hold),
-                                    stringResource(R.string.back_hold_hint), a.backHold,
-                                    chipModifier = focus.track(page, "back-hold"), onChange = a.onBackHold)
-                                if (a.steam) ChoiceRow(host, "back-actions", stringResource(R.string.input_back_taps), stringResource(R.string.input_back_taps_hint),
-                                    listOf(false to stringResource(SessionPrefs.BACK_MENU_THEN_QAM), true to stringResource(SessionPrefs.BACK_QAM_THEN_MENU)),
-                                    a.backActionsInverted, chipModifier = focus.track(page, "back-actions"), onPick = a.onBackActionsInverted)
-                                if (a.steam) ChoiceRow(host, "back-double-tap", stringResource(R.string.back_double_tap_window), null,
-                                    SessionPrefs.BACK_DOUBLE_TAP_MS_OPTIONS.map { it to stringResource(R.string.back_tap_ms, it) },
-                                    a.backDoubleTapMs, chipModifier = focus.track(page, "back-double-tap"), onPick = a.onBackDoubleTapMs)
-                                PhysicalShortcutRows(modifierFor = { focus.track(page, "physical-shortcut-${it.name}") })
-                                if (a.secondScreenDisplays.isNotEmpty()) ToggleRow(host, "docked-menu-controller", stringResource(R.string.drawer_docked_menu_controller),
-                                    null, a.dockedMenuController,
-                                    chipModifier = focus.track(page, "docked-menu-controller"), onChange = a.onDockedMenuController)
-                                ToggleRow(host, "corner-tap", stringResource(R.string.drawer_corner_tap),
-                                    stringResource(R.string.drawer_corner_tap_hint), a.cornerTap,
-                                    chipModifier = focus.track(page, "corner-tap"), onChange = a.onCornerTap)
-                            }
-                            SettingsGroup(stringResource(R.string.drawer_latency)) {
-                                ToggleRow(host, "low-latency", stringResource(R.string.drawer_low_latency),
-                                    stringResource(R.string.drawer_low_latency_hint), a.lowLatency,
-                                    chipModifier = focus.track(page, "low-latency"), onChange = a.onLowLatency)
-                                ToggleRow(host, "evdev-mouse", stringResource(R.string.drawer_evdev_mouse),
-                                    null, a.evdevMouse,
-                                    chipModifier = focus.track(page, "evdev-mouse"), onChange = a.onEvdevMouse)
-                                if (a.touchActive != SessionPrefs.TOUCH_PAD)
-                                    RelativeMouseRow(host, a, focus.track(page, "relative-mouse"))
-                            }
-                            SettingsGroup(stringResource(R.string.drawer_keyboard)) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(8.dp)) {
-                                    DrawerOutlineButton(stringResource(R.string.drawer_pc_keyboard), modifier = Modifier.weight(1f).height(48.dp).then(focus.track(page, "hardware"))) {
-                                        host.open = null; a.onHardwareKeyboard()
-                                    }
-                                    DrawerOutlineButton(stringResource(R.string.drawer_android_keyboard), modifier = Modifier.weight(1f).height(48.dp).then(focus.track(page, "android"))) {
-                                        host.open = null; a.onKeyboard()
-                                    }
-                                }
-                                if (a.wowChatShown) ChoiceRow(
-                                    host, "wow-chat", stringResource(R.string.wow_chat_title), null,
-                                    listOf(
-                                        null to stringResource(R.string.wow_chat_ask),
-                                        SessionPrefs.WOW_CHAT_VOICE to stringResource(R.string.wow_chat_voice),
-                                        SessionPrefs.WOW_CHAT_KEYBOARD to stringResource(R.string.pckb_android),
-                                    ),
-                                    a.wowChat, chipModifier = focus.track(page, "wow-chat"), onPick = a.onWowChat,
-                                )
-                                val keyboardContext = LocalContext.current
-                                remember { PcKeyboardPrefs.load(keyboardContext) }
-                                SliderRow(
-                                    stringResource(R.string.pckb_size), stringResource(R.string.pckb_size_hint),
-                                    PcKeyboardPrefs.size, SessionPrefs.PC_KEYBOARD_SIZE_RANGE, step = 1,
-                                    format = { "$it%" }, modifier = focus.track(page, "pckb-size"),
-                                    onChange = { PcKeyboardPrefs.setSize(keyboardContext, it) })
-                                SliderRow(
-                                    stringResource(R.string.pckb_opacity), stringResource(R.string.pckb_opacity_hint),
-                                    PcKeyboardPrefs.opacity, SessionPrefs.PC_KEYBOARD_OPACITY_RANGE, step = 5,
-                                    format = { "$it%" }, modifier = focus.track(page, "pckb-opacity"),
-                                    onChange = { PcKeyboardPrefs.setOpacity(keyboardContext, it) })
-                                MultiRow(
-                                    host, "pckb-hidden", stringResource(R.string.pckb_hidden_keys),
-                                    stringResource(R.string.pckb_hidden_keys_hint),
-                                    listOf(
-                                        0 to stringResource(R.string.pckb_group_function),
-                                        1 to stringResource(R.string.pckb_group_nav),
-                                        2 to stringResource(R.string.pckb_group_arrows),
-                                    ),
-                                    PC_KEY_GROUP_IDS.filterValues { it in PcKeyboardPrefs.hiddenKeys }.keys,
-                                    onToggle = { id, on -> PcKeyboardPrefs.toggleHiddenKey(keyboardContext, PC_KEY_GROUP_IDS.getValue(id), on) })
-                            }
-                        }
-                        SessionDrawerPage.GLASSES -> if (glassesTab == GlassesTab.CONTROLLERS) {
-                            VrControllerGroups(host) { key -> focus.track(page, key) }
-                        } else {
-                            GlassesGroups(host, glasses, glassesSettings, { key -> focus.track(page, key) }, onRecenter = a.onGlassesRecenter,
-                                tab = glassesTab, outputActive = a.glassesOutput, steamVrRunning = a.steamVr == SteamVr.Status.RUNNING,
-                                steamVr = { SteamVrRow(a) })
-                        }
-                        SessionDrawerPage.GAMES -> {
-                            if (a.steam || a.direct) SelectedGameProfileGroup(host, a) { key -> focus.track(page, key) }
-                            Text(stringResource(R.string.fex_next_launch), fontSize = 12.sp,
-                                color = colors.onSurfaceVariant, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
-                            TextureFilteringGroup(host, a) { key -> focus.track(page, key) }
-                            if (a.steam || a.direct) SettingsGroup(stringResource(R.string.game_settings_title)) {
-                                DrawerFexPresetRow(host, a, focus.track(page, "fex"))
-                                DrawerNoSteamRow(host, a, focus.track(page, "no-steam"))
-                                GameEnvironmentRow(
-                                    modifier = focus.track(page, "game-env"),
-                                    showHint = false,
-                                    initialScope = a.selectedGameProfileId?.toString().orEmpty(),
-                                )
-                            }
-                            ComponentsDrawerPage(host, a) { key -> focus.track(page, key) }
-                            ComponentDownloadsDrawerGroup(
-                                host = host,
-                                catalog = a.componentCatalog,
-                                catalogAt = a.componentCatalogAt,
-                                checking = a.componentCatalogChecking,
-                                packages = a.components?.packages.orEmpty(),
-                                downloads = a.componentDownloads,
-                                onRefresh = a.onComponentCatalogRefresh,
-                                onDownload = a.onComponentDownload,
-                                track = { key -> focus.track(page, key) },
-                            )
-                        }
+                        SessionDrawerPage.MORE -> DrawerMorePage(host, pages.inMore(), a, { host.open = null; onPageChange(it) }, { host.open = null; managing = true }, track)
+                        SessionDrawerPage.ACHIEVEMENTS -> a.achievementsGame?.let { DrawerAchievementsPage(it, a.achievementsTitle, track) }
                         SessionDrawerPage.AGENT -> Unit
-                        SessionDrawerPage.MORE -> DrawerMorePage(host, pages.inMore(), { host.open = null; onPageChange(it) }, { host.open = null; managing = true }) { key -> focus.track(page, key) }
-                        SessionDrawerPage.SESSION -> {
-                            SettingsGroup(stringResource(R.string.drawer_support)) {
-                                SettingsRow(stringResource(R.string.report_problem), stringResource(R.string.report_problem_hint)) {
-                                    DrawerOutlineButton(stringResource(R.string.drawer_share_logs), modifier = focus.track(page, "share-logs"),
-                                        progress = com.droiddeck.launcher.session.SessionLogShare.progress) {
-                                        host.open = null
-                                        a.onShareLogs()
-                                    }
-                                }
-                            }
-                            if (a.isHomeApp) SettingsGroup(stringResource(R.string.drawer_android_apps)) {
-                                SettingsRow(stringResource(R.string.drawer_launch_app), null) {
-                                    DrawerOutlineButton(if (androidAppsExpanded) stringResource(R.string.common_hide) else stringResource(R.string.common_show), modifier = focus.track(page, "apps")) {
-                                        androidAppsExpanded = !androidAppsExpanded
-                                    }
-                                }
-                                if (androidAppsExpanded) {
-                                    if (a.androidApps.isEmpty()) {
-                                        Text(stringResource(R.string.drawer_no_apps), fontSize = 12.sp, color = colors.onSurfaceVariant,
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
-                                    } else for (app in a.androidApps) {
-                                        MenuItem(
-                                            app.label, checked = false,
-                                            modifier = focus.track(page, "app:${app.packageName}/${app.className}"),
-                                            leading = {
-                                                app.icon?.let { icon ->
-                                                    Image(bitmap = icon.asImageBitmap(), contentDescription = null,
-                                                        modifier = Modifier.size(26.dp).clip(RoundedCornerShape(6.dp)))
-                                                }
-                                            },
-                                        ) {
-                                            host.open = null
-                                            if (a.secondScreenDisplays.isEmpty()) a.onLaunchAndroidApp(app, null)
-                                            else appToChooseDisplay = app
-                                        }
-                                    }
-                                }
-                            }
-                            SettingsGroup(stringResource(R.string.drawer_session_behavior)) {
-                                if (a.micAvailable) ToggleRow(host, "microphone", stringResource(R.string.mode_mic),
-                                    stringResource(R.string.drawer_mic_hint), a.micEnabled,
-                                    chipModifier = focus.track(page, "microphone"), onChange = a.onMicEnabled)
-                                ChoiceRow(
-                                    host, "suspend", stringResource(R.string.mode_suspend),
-                                    null,
-                                    listOf(
-                                        SessionPrefs.SUSPEND_AUTO to stringResource(R.string.common_auto),
-                                        SessionPrefs.SUSPEND_MANUAL to stringResource(R.string.mode_suspend_manual),
-                                        SessionPrefs.SUSPEND_NEVER to stringResource(R.string.common_never),
-                                    ) + if (a.steam) listOf(
-                                        SessionPrefs.SUSPEND_NATIVE to stringResource(R.string.mode_suspend_native),
-                                    ) else emptyList(),
-                                    a.suspendPolicy,
-                                    note = stringResource(if (a.steam) R.string.mode_suspend_steam_note else R.string.mode_suspend_note),
-                                    chipModifier = focus.track(page, "suspend"),
-                                    onPick = a.onSuspendPolicy,
-                                )
-                                if (a.steam && a.suspendPolicy != SessionPrefs.SUSPEND_NEVER) ToggleRow(
-                                    host, "background-downloads", stringResource(R.string.mode_background_downloads),
-                                    stringResource(R.string.mode_background_downloads_hint),
-                                    a.steamDownloadsInBackground,
-                                    onChange = a.onSteamDownloadsInBackground,
-                                )
-                            }
-                            if (a.pipSupported) SettingsGroup(stringResource(R.string.pip_title)) {
-                                ToggleRow(host, "pip-auto", stringResource(R.string.pip_auto), null,
-                                    a.pipAutoEnter, onChange = a.onPipAutoEnter)
-                            }
-                            Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (!a.isHomeApp) DrawerActionButton(stringResource(R.string.drawer_background), Icons.AutoMirrored.Outlined.ExitToApp,
-                                    modifier = focus.track(page, "background")) { host.open = null; a.onBackground() }
-                            }
-                        }
                     }
                 } }
                 }
@@ -1077,6 +703,377 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
         )
     }
 }
+
+@Composable
+private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected: Boolean, track: (String) -> Modifier) {
+    val on = stringResource(R.string.widgets_on)
+    val off = stringResource(R.string.widgets_off)
+    val padTag = if (padConnected) stringResource(R.string.drawer_tag_controller) else null
+    val noPadTag = if (padConnected) null else stringResource(R.string.drawer_tag_no_controller)
+    SettingsGroup(stringResource(R.string.drawer_section_input), key = "controller-input") {
+        InputQuickSettings(host, desktop = a.desktop, onChanged = a.onInputSelection, onEdit = a.onInputSettings, track = track)
+    }
+    val c = a.controller
+    val padTypes = listOf(SessionPrefs.CONTROLLER_DECK to stringResource(R.string.mode_controller_deck),
+        SessionPrefs.CONTROLLER_STEAM to stringResource(R.string.mode_controller_steam),
+        SessionPrefs.CONTROLLER_DS4 to stringResource(R.string.mode_controller_ds4),
+        SessionPrefs.CONTROLLER_DUALSENSE to stringResource(R.string.mode_controller_dualsense),
+        SessionPrefs.CONTROLLER_XBOX360 to stringResource(R.string.mode_controller_x360))
+    val rumbleLabel = stringResource(R.string.ctrl_rumble)
+    if (a.padType != null || c != null) SettingsGroup(
+        stringResource(R.string.input_device_settings), key = "controller-pad", tag = padTag,
+        detail = summary(a.padType?.let { padTypes.labelOf(it) }, c?.let { "$rumbleLabel ${if (it.rumble) on else off}" }),
+    ) {
+        a.padType?.let { type ->
+            ChoiceRow(host, "pad-type", stringResource(R.string.input_virtual_controller), stringResource(R.string.input_virtual_controller_hint),
+                padTypes, type, chipModifier = track("pad-type"), onPick = a.onPadType)
+        }
+        c?.let {
+            ToggleRow(host, "rumble", rumbleLabel, null, it.rumble, chipModifier = track("rumble"), onChange = a.onRumble)
+        }
+    }
+    val oscChoices = if (a.steam) listOf(SessionPrefs.OSC_AUTO to stringResource(R.string.common_auto), SessionPrefs.OSC_ALWAYS to stringResource(R.string.common_always), SessionPrefs.OSC_STEAM_TOUCH to stringResource(R.string.osc_steam_touch), SessionPrefs.OSC_STEAM_QAM to stringResource(R.string.mode_osc_qam), SessionPrefs.OSC_NEVER to stringResource(R.string.common_never))
+        else listOf(SessionPrefs.OSC_AUTO to stringResource(R.string.common_auto), SessionPrefs.OSC_ALWAYS to stringResource(R.string.common_always), SessionPrefs.OSC_NEVER to stringResource(R.string.common_never))
+    val oscValue = if (!a.steam && a.oscMode == SessionPrefs.OSC_STEAM_TOUCH) SessionPrefs.OSC_AUTO else a.oscMode
+    SettingsGroup(stringResource(R.string.input_screen_visibility), key = "controller-osc", tag = noPadTag,
+        detail = summary(oscChoices.labelOf(oscValue), c?.let { "${it.size}%" })) {
+        ChoiceRow(host, "osc", stringResource(R.string.mode_osc), null, oscChoices, oscValue, chipModifier = track("osc"), onPick = a.onOsc)
+        c?.let {
+            SliderRow(stringResource(R.string.ctrl_size), null, it.size, 80..125, step = 5,
+                format = { v -> "$v%" }, modifier = track("controller-size"), onChange = a.onControllerSize)
+        }
+        a.adaptiveSticks?.let { adaptive ->
+            ToggleRow(host, "adaptive-sticks", stringResource(R.string.ctrl_adaptive), null, adaptive,
+                chipModifier = track("adaptive-sticks"), onChange = a.onAdaptiveSticks)
+        }
+        if (a.showFloatingSteamControls) {
+            ToggleRow(host, "rear-buttons", stringResource(R.string.osc_rear_buttons), null, a.oscRearButtons,
+                chipModifier = track("rear-buttons"), onChange = a.onOscRearButtons)
+            ToggleRow(host, "trackpads", stringResource(R.string.osc_trackpads), null, a.oscTrackpads,
+                chipModifier = track("trackpads"), onChange = a.onOscTrackpads)
+        }
+        for ((button, shown) in a.quickButtons) {
+            val key = "quick-${button.name.lowercase()}"
+            ToggleRow(host, key, stringResource(quickButtonLabel(button)), null, shown,
+                chipModifier = track(key)) { a.onQuickButton(button, it) }
+        }
+        a.onEditSteamTouch?.let { edit ->
+            ActionRow(stringResource(R.string.osc_steam_layout), stringResource(R.string.osc_steam_layout_hint), stringResource(R.string.ctrl_edit), edit,
+                modifier = track("steam-touch-layout"))
+        }
+        if (a.steam && a.unfoldedControls != null) ToggleRow(host, "unfolded-controls", stringResource(R.string.unfolded_controls),
+            stringResource(R.string.unfolded_controls_hint), a.unfoldedControls,
+            chipModifier = track("unfolded-controls"), onChange = a.onUnfoldedControls)
+        if (a.steam && a.unfoldedControls == true) ToggleRow(host, "unfolded-controls-with-controller",
+            stringResource(R.string.unfolded_controls_with_controller),
+            stringResource(R.string.unfolded_controls_with_controller_hint), a.unfoldedControlsWithController,
+            chipModifier = track("unfolded-controls-with-controller"),
+            onChange = a.onUnfoldedControlsWithController)
+    }
+    val touchChoices = listOf(SessionPrefs.TOUCH_AUTO to stringResource(R.string.drawer_touch_auto, a.touchAuto), SessionPrefs.TOUCH_PAD to stringResource(R.string.mode_touch_touchpad), SessionPrefs.TOUCH_DIRECT to stringResource(R.string.mode_touch_direct), SessionPrefs.TOUCH_GESTURES to stringResource(R.string.mode_touch_gestures), SessionPrefs.TOUCH_OFF to stringResource(R.string.widgets_off))
+    SettingsGroup(stringResource(R.string.input_touchscreen), key = "controller-touch", tag = noPadTag, detail = touchChoices.labelOf(a.touchMode)) {
+        ChoiceRow(host, "touch", stringResource(R.string.input_touchscreen), stringResource(R.string.input_touchscreen_hint),
+            touchChoices, a.touchMode, chipModifier = track("touch"), onPick = a.onTouch)
+        if (a.touchActive == SessionPrefs.TOUCH_PAD) RelativeMouseRow(host, a, track("relative-mouse"))
+        if (a.touchActive == SessionPrefs.TOUCH_DIRECT)
+            ToggleRow(host, "direct-cursor", stringResource(R.string.input_touch_cursor),
+                stringResource(R.string.input_touch_cursor_hint), a.directCursor,
+                chipModifier = track("direct-cursor"), onChange = a.onDirectCursor)
+        when (a.touchActive) {
+            SessionPrefs.TOUCH_GESTURES -> ActionRow(stringResource(R.string.gesture_settings), null,
+                stringResource(R.string.ctrl_edit), a.onGestureSettings, modifier = track("gesture-settings"))
+            SessionPrefs.TOUCH_DIRECT -> ChoiceRow(host, "long-press", stringResource(R.string.input_touch_hold), stringResource(R.string.input_touch_hold_hint),
+                listOf(MOUSE_BEHAVIOR_NONE to stringResource(R.string.gesture_hold_left),
+                    MOUSE_BEHAVIOR_CLICK to stringResource(R.string.gesture_right_click),
+                    MOUSE_BEHAVIOR_HOLD to stringResource(R.string.gesture_hold_right)),
+                a.directHoldBehavior, chipModifier = track("long-press"), onPick = a.onDirectHoldBehavior)
+        }
+    }
+    a.pen?.let { PenSettingsGroup(host, it, track = track, onPick = a.onPen) }
+    SettingsGroup(stringResource(R.string.drawer_section_mouse), key = "controller-mouse",
+        detail = "${stringResource(R.string.drawer_evdev_mouse)} ${if (a.evdevMouse) on else off}") {
+        ToggleRow(host, "evdev-mouse", stringResource(R.string.drawer_evdev_mouse), null, a.evdevMouse,
+            chipModifier = track("evdev-mouse"), onChange = a.onEvdevMouse)
+        if (a.touchActive != SessionPrefs.TOUCH_PAD) RelativeMouseRow(host, a, track("relative-mouse"))
+    }
+    val backOrders = listOf(false to stringResource(SessionPrefs.BACK_MENU_THEN_QAM), true to stringResource(SessionPrefs.BACK_QAM_THEN_MENU))
+    SettingsGroup(stringResource(R.string.shortcuts_title), key = "controller-shortcuts",
+        detail = if (a.steam) summary(backOrders.labelOf(a.backActionsInverted), stringResource(R.string.back_tap_ms, a.backDoubleTapMs)) else null) {
+        if (a.steam) ToggleRow(host, "back-hold", stringResource(R.string.back_hold),
+            stringResource(R.string.back_hold_hint), a.backHold,
+            chipModifier = track("back-hold"), onChange = a.onBackHold)
+        if (a.steam) ChoiceRow(host, "back-actions", stringResource(R.string.input_back_taps), stringResource(R.string.input_back_taps_hint),
+            backOrders, a.backActionsInverted, chipModifier = track("back-actions"), onPick = a.onBackActionsInverted)
+        if (a.steam) ChoiceRow(host, "back-double-tap", stringResource(R.string.back_double_tap_window), null,
+            SessionPrefs.BACK_DOUBLE_TAP_MS_OPTIONS.map { it to stringResource(R.string.back_tap_ms, it) },
+            a.backDoubleTapMs, chipModifier = track("back-double-tap"), onPick = a.onBackDoubleTapMs)
+        PhysicalShortcutRows(modifierFor = { track("physical-shortcut-${it.name}") })
+        if (a.secondScreenDisplays.isNotEmpty()) ToggleRow(host, "docked-menu-controller", stringResource(R.string.drawer_docked_menu_controller),
+            null, a.dockedMenuController,
+            chipModifier = track("docked-menu-controller"), onChange = a.onDockedMenuController)
+        ToggleRow(host, "corner-tap", stringResource(R.string.drawer_corner_tap),
+            stringResource(R.string.drawer_corner_tap_hint), a.cornerTap,
+            chipModifier = track("corner-tap"), onChange = a.onCornerTap)
+    }
+    val keyboardContext = LocalContext.current
+    remember { PcKeyboardPrefs.load(keyboardContext) }
+    SettingsGroup(stringResource(R.string.drawer_section_keyboard_layout), key = "controller-keyboard",
+        detail = summary("${PcKeyboardPrefs.size}%", "${PcKeyboardPrefs.opacity}%")) {
+        if (a.wowChatShown) ChoiceRow(
+            host, "wow-chat", stringResource(R.string.wow_chat_title), null,
+            listOf(
+                null to stringResource(R.string.wow_chat_ask),
+                SessionPrefs.WOW_CHAT_VOICE to stringResource(R.string.wow_chat_voice),
+                SessionPrefs.WOW_CHAT_KEYBOARD to stringResource(R.string.pckb_android),
+            ),
+            a.wowChat, chipModifier = track("wow-chat"), onPick = a.onWowChat,
+        )
+        SliderRow(
+            stringResource(R.string.pckb_size), stringResource(R.string.pckb_size_hint),
+            PcKeyboardPrefs.size, SessionPrefs.PC_KEYBOARD_SIZE_RANGE, step = 1,
+            format = { "$it%" }, modifier = track("pckb-size"),
+            onChange = { PcKeyboardPrefs.setSize(keyboardContext, it) })
+        SliderRow(
+            stringResource(R.string.pckb_opacity), stringResource(R.string.pckb_opacity_hint),
+            PcKeyboardPrefs.opacity, SessionPrefs.PC_KEYBOARD_OPACITY_RANGE, step = 5,
+            format = { "$it%" }, modifier = track("pckb-opacity"),
+            onChange = { PcKeyboardPrefs.setOpacity(keyboardContext, it) })
+        MultiRow(
+            host, "pckb-hidden", stringResource(R.string.pckb_hidden_keys),
+            stringResource(R.string.pckb_hidden_keys_hint),
+            listOf(
+                0 to stringResource(R.string.pckb_group_function),
+                1 to stringResource(R.string.pckb_group_nav),
+                2 to stringResource(R.string.pckb_group_arrows),
+            ),
+            PC_KEY_GROUP_IDS.filterValues { it in PcKeyboardPrefs.hiddenKeys }.keys,
+            onToggle = { id, shown -> PcKeyboardPrefs.toggleHiddenKey(keyboardContext, PC_KEY_GROUP_IDS.getValue(id), shown) })
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
+        DrawerOutlineButton(stringResource(R.string.drawer_pc_keyboard), modifier = Modifier.weight(1f).height(48.dp).then(track("hardware"))) {
+            host.open = null; a.onHardwareKeyboard()
+        }
+        DrawerOutlineButton(stringResource(R.string.drawer_android_keyboard), modifier = Modifier.weight(1f).height(48.dp).then(track("android"))) {
+            host.open = null; a.onKeyboard()
+        }
+    }
+}
+
+@Composable
+private fun DrawerPerformancePage(host: MenuHost, a: DrawerActions, track: (String) -> Modifier) {
+    val offLabel = stringResource(R.string.frame_gen_off)
+    val fgLabel = FrameGen.label(LocalContext.current, a.frameGen)
+    val limit = if (a.direct && a.fpsLimit > 0) "${stringResource(R.string.drawer_frame_limit)} ${a.fpsLimit}" else null
+    SettingsGroup(stringResource(R.string.drawer_section_pacing), key = "performance-pacing", detail = summary(fgLabel, limit)) {
+        val fgOpen = host.open == "fg"
+        SettingsRow(
+            stringResource(R.string.frame_gen_title),
+            if (a.frameGenTargetGameId != null)
+                "${stringResource(R.string.frame_gen_scope_game)} · ${a.frameGenTargetGameName ?: "ID ${a.frameGenTargetGameId}"}"
+            else stringResource(R.string.frame_gen_scope_global),
+            highlighted = fgOpen,
+        ) {
+            Box {
+                ValueChip(fgLabel, fgOpen, modifier = track("fg")) { host.open = if (fgOpen) null else "fg" }
+                FrameGenMenu(
+                    host, a.frameGen, a.lossless, a.onFrameGenPick, a.onImportLossless,
+                    gameProfileId = a.frameGenTargetGameId,
+                    hasGameOverride = a.hasGameOverride,
+                    onResetGame = a.onFrameGenReset,
+                )
+            }
+        }
+        if (a.direct) SliderRow(
+            stringResource(R.string.drawer_frame_limit), stringResource(R.string.drawer_frame_limit_note),
+            a.fpsLimit.takeIf { it > 0 } ?: SessionPrefs.FPS_LIMIT_OFF,
+            SessionPrefs.FPS_LIMIT_OFF..SessionPrefs.FPS_LIMIT_MAX, step = 5,
+            format = { if (it <= SessionPrefs.FPS_LIMIT_OFF) offLabel else it.toString() },
+            modifier = track("fps-limit"),
+            onChange = { a.onFpsLimit(if (it <= SessionPrefs.FPS_LIMIT_OFF) 0 else it) })
+        if (a.steam && !a.direct && a.onQam != null) SettingsRow(
+            stringResource(R.string.drawer_frame_limit), stringResource(R.string.drawer_frame_limit_steam_hint),
+        ) {
+            DrawerOutlineButton(stringResource(R.string.drawer_open_steam_qam), modifier = track("fps-limit-steam")) {
+                host.open = null
+                a.onQam?.invoke()
+            }
+        }
+        if (a.blackFrameInsertionAvailable) ToggleRow(host, "bfi", stringResource(R.string.drawer_bfi),
+            stringResource(R.string.drawer_bfi_note), a.blackFrameInsertion,
+            chipModifier = track("bfi"), onChange = a.onBlackFrameInsertion)
+        ToggleRow(host, "low-latency", stringResource(R.string.drawer_low_latency),
+            stringResource(R.string.drawer_low_latency_hint), a.lowLatency,
+            chipModifier = track("low-latency"), onChange = a.onLowLatency)
+    }
+    DroidDeckHudSettings(host, a, track)
+}
+
+@Composable
+private fun DrawerDisplayPage(host: MenuHost, a: DrawerActions, track: (String) -> Modifier) {
+    val orientations = SessionPrefs.orientationOptions.map { (value, label) -> value to stringResource(label) }
+    SettingsGroup(stringResource(R.string.drawer_page_display), key = "display",
+        detail = summary(if (a.gameZoomAvailable) "${(a.gameZoom * 100.0f).toInt()}%" else null, orientations.labelOf(a.orientation))) {
+        if (a.gameZoomAvailable) GameZoomRow(a, track)
+        ChoiceRow(host, "orientation", stringResource(R.string.setup_session_orientation), null,
+            orientations, a.orientation, chipModifier = track("orientation"), onPick = a.onOrientation)
+    }
+    val filters = SessionPrefs.upscalerChoices(LocalContext.current)
+    val integer = stringResource(if (a.integerScaling) R.string.display_scaling_integer else R.string.display_scaling_fit)
+    SettingsGroup(stringResource(R.string.display_image_scaling), key = "display-scaling",
+        detail = summary(filters.labelOf(a.upscaler), integer.takeIf { a.steam })) {
+        if (a.steam) SettingsRow(stringResource(R.string.display_integer_scaling), null) {
+            PadTextButton(onClick = { a.onIntegerScaling(!a.integerScaling) }, modifier = track("integer-scaling")) { Text(integer) }
+        }
+        ChoiceRow(host, "upscaler", stringResource(R.string.display_filter), null, filters, a.upscaler,
+            note = stringResource(R.string.display_filter_note),
+            chipModifier = track("upscaler"), onPick = a.onUpscaler)
+        if (SessionPrefs.upscalerHasSharpness(a.upscaler)) SliderRow(
+            stringResource(R.string.display_sharpness), null, a.upscaleSharpness, 0..100, step = 5,
+            format = { "$it%" }, modifier = track("upscale-sharpness"), onChange = a.onUpscaleSharpness)
+    }
+    SecondScreenGroup(host, a, track)
+}
+
+@Composable
+private fun GameZoomRow(a: DrawerActions, track: (String) -> Modifier) {
+    SettingsRow(stringResource(R.string.game_zoom_title), stringResource(R.string.game_zoom_hint)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            val zoomOutEnabled = a.gameZoom > 1.0f
+            val zoomInEnabled = a.gameZoom < 3.0f
+            val zoomOut = { a.onGameZoom((a.gameZoom - 0.25f).coerceAtLeast(1.0f)) }
+            val zoomIn = { a.onGameZoom((a.gameZoom + 0.25f).coerceAtMost(3.0f)) }
+            val zoomReset = { a.onGameZoom(1.0f) }
+            OutlinedButton(onClick = zoomOut, enabled = zoomOutEnabled,
+                modifier = track("game-zoom-out").width(42.dp).controllerConfirm(enabled = zoomOutEnabled, onClick = zoomOut),
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) { Text("−") }
+            Text("${(a.gameZoom * 100.0f).toInt()}%", fontSize = 12.sp)
+            OutlinedButton(onClick = zoomIn, enabled = zoomInEnabled,
+                modifier = track("game-zoom-in").width(42.dp).controllerConfirm(enabled = zoomInEnabled, onClick = zoomIn),
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) { Text("+") }
+            OutlinedButton(onClick = zoomReset, enabled = zoomOutEnabled,
+                modifier = track("game-zoom-reset").width(48.dp).controllerConfirm(enabled = zoomOutEnabled, onClick = zoomReset),
+                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp)) { Text("1×") }
+        }
+    }
+}
+
+@Composable
+private fun DrawerGamePage(host: MenuHost, a: DrawerActions, track: (String) -> Modifier) {
+    val colors = MaterialTheme.colorScheme
+    if (a.steam || a.direct) SelectedGameProfileGroup(host, a, track)
+    if (a.steam || a.direct) SettingsGroup(stringResource(R.string.drawer_section_compat), key = "game-compat") {
+        DrawerFexPresetRow(host, a, track("fex"))
+        DrawerNoSteamRow(host, a, track("no-steam"))
+        GameEnvironmentRow(
+            modifier = track("game-env"),
+            showHint = false,
+            initialScope = a.selectedGameProfileId?.toString().orEmpty(),
+        )
+        Text(stringResource(R.string.fex_next_launch), fontSize = 12.sp,
+            color = colors.onSurfaceVariant, modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp))
+    }
+    TextureFilteringGroup(host, a, track)
+    ComponentsDrawerPage(host, a, track)
+    ComponentDownloadsDrawerGroup(
+        host = host,
+        catalog = a.componentCatalog,
+        catalogAt = a.componentCatalogAt,
+        checking = a.componentCatalogChecking,
+        packages = a.components?.packages.orEmpty(),
+        downloads = a.componentDownloads,
+        onRefresh = a.onComponentCatalogRefresh,
+        onDownload = a.onComponentDownload,
+        track = track,
+    )
+}
+
+@Composable
+private fun DrawerVrPage(host: MenuHost, a: DrawerActions, glasses: com.droiddeck.launcher.glasses.GlassesState,
+    glassesSettings: com.droiddeck.launcher.glasses.GlassesSettings, track: (String) -> Modifier) {
+    val running = a.steamVr == SteamVr.Status.RUNNING
+    if (a.glassesPresent) {
+        GlassesGroups(host, glasses, glassesSettings, track, onRecenter = a.onGlassesRecenter,
+            outputActive = a.glassesOutput, steamVrRunning = running)
+        VrControllerGroups(host, track)
+    }
+    SteamVrGroup(a, track)
+    if (!a.glassesOutput) CardboardGroup(host, a, track)
+}
+
+@Composable
+private fun DrawerSessionPage(host: MenuHost, a: DrawerActions, track: (String) -> Modifier, onLaunch: (HomeApp.LaunchableApp) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        DrawerActionButton(stringResource(if (a.paused) R.string.resume_session else R.string.drawer_pause_game),
+            if (a.paused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause, modifier = track("pause")) {
+            host.open = null
+            if (a.paused) a.onResume() else a.onPause()
+        }
+        if (a.pipSupported) DrawerActionButton(stringResource(R.string.pip_title), Icons.Outlined.PictureInPictureAlt, modifier = track("pip")) {
+            host.open = null
+            a.onPip()
+        }
+    }
+    val suspendChoices = listOf(
+        SessionPrefs.SUSPEND_AUTO to stringResource(R.string.common_auto),
+        SessionPrefs.SUSPEND_MANUAL to stringResource(R.string.mode_suspend_manual),
+        SessionPrefs.SUSPEND_NEVER to stringResource(R.string.common_never),
+    ) + if (a.steam) listOf(SessionPrefs.SUSPEND_NATIVE to stringResource(R.string.mode_suspend_native)) else emptyList()
+    SettingsGroup(stringResource(R.string.drawer_session_behavior), key = "session-behavior",
+        detail = summary(stringResource(R.string.mode_suspend) + " " + suspendChoices.labelOf(a.suspendPolicy).orEmpty())) {
+        if (a.micAvailable) ToggleRow(host, "microphone", stringResource(R.string.mode_mic),
+            stringResource(R.string.drawer_mic_hint), a.micEnabled,
+            chipModifier = track("microphone"), onChange = a.onMicEnabled)
+        ChoiceRow(
+            host, "suspend", stringResource(R.string.mode_suspend), null, suspendChoices, a.suspendPolicy,
+            note = stringResource(if (a.steam) R.string.mode_suspend_steam_note else R.string.mode_suspend_note),
+            chipModifier = track("suspend"), onPick = a.onSuspendPolicy,
+        )
+        if (a.steam && a.suspendPolicy != SessionPrefs.SUSPEND_NEVER) ToggleRow(
+            host, "background-downloads", stringResource(R.string.mode_background_downloads),
+            stringResource(R.string.mode_background_downloads_hint), a.steamDownloadsInBackground,
+            chipModifier = track("background-downloads"), onChange = a.onSteamDownloadsInBackground,
+        )
+        if (a.pipSupported) ToggleRow(host, "pip-auto", stringResource(R.string.pip_auto), null,
+            a.pipAutoEnter, chipModifier = track("pip-auto"), onChange = a.onPipAutoEnter)
+    }
+    if (a.isHomeApp) SettingsGroup(stringResource(R.string.drawer_android_apps), key = "session-apps",
+        detail = a.androidApps.take(3).joinToString(", ") { it.label }) {
+        if (a.androidApps.isEmpty()) {
+            Text(stringResource(R.string.drawer_no_apps), fontSize = 12.sp, color = colors.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+        } else for (app in a.androidApps) {
+            MenuItem(
+                app.label, checked = false,
+                modifier = track("app:${app.packageName}/${app.className}"),
+                leading = {
+                    app.icon?.let { icon ->
+                        Image(bitmap = icon.asImageBitmap(), contentDescription = null,
+                            modifier = Modifier.size(26.dp).clip(RoundedCornerShape(6.dp)))
+                    }
+                },
+            ) { onLaunch(app) }
+        }
+    }
+    // Players reach for Share logs while something is going wrong, so Support never folds.
+    CompositionLocalProvider(LocalDrawerSections provides null) { SettingsGroup(stringResource(R.string.drawer_support)) {
+        SettingsRow(stringResource(R.string.report_problem), stringResource(R.string.report_problem_hint)) {
+            DrawerOutlineButton(stringResource(R.string.drawer_share_logs), modifier = track("share-logs"),
+                progress = com.droiddeck.launcher.session.SessionLogShare.progress) {
+                host.open = null
+                a.onShareLogs()
+            }
+        }
+    } }
+    if (!a.isHomeApp) Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+        DrawerActionButton(stringResource(R.string.drawer_background), Icons.AutoMirrored.Outlined.ExitToApp,
+            modifier = track("background")) { host.open = null; a.onBackground() }
+    }
+}
+
+private fun <T> List<Pair<T, String>>.labelOf(value: T): String? = firstOrNull { it.first == value }?.second
+
+private fun summary(vararg parts: String?): String = parts.filterNot { it.isNullOrEmpty() }.joinToString(" · ")
 
 @Composable
 private fun DrawerActionButton(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector, modifier: Modifier = Modifier, onClick: () -> Unit) {
@@ -1261,10 +1258,11 @@ private fun DrawerMoreBack(title: String, modifier: Modifier, onBack: () -> Unit
 
 /** The pages kept inside More, and the way into arranging which pages sit on the strip and which here. */
 @Composable
-private fun DrawerMorePage(host: MenuHost, pages: List<SessionDrawerPage>, onOpen: (SessionDrawerPage) -> Unit, onEdit: () -> Unit, track: (String) -> Modifier) {
+private fun DrawerMorePage(host: MenuHost, pages: List<SessionDrawerPage>, a: DrawerActions, onOpen: (SessionDrawerPage) -> Unit, onEdit: () -> Unit, track: (String) -> Modifier) {
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
-    SettingsGroup(stringResource(R.string.drawer_page_more)) {
+    // The list of pages is the page itself, so it never folds.
+    CompositionLocalProvider(LocalDrawerSections provides null) { SettingsGroup(stringResource(R.string.drawer_page_more)) {
         if (pages.isEmpty()) Text(
             stringResource(R.string.drawer_more_empty), fontSize = 13.sp, color = colors.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -1288,23 +1286,23 @@ private fun DrawerMorePage(host: MenuHost, pages: List<SessionDrawerPage>, onOpe
             ) {
                 Icon(item.icon, null, tint = colors.onSurfaceVariant, modifier = Modifier.size(22.dp))
                 Text(stringResource(item.title), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground, modifier = Modifier.weight(1f))
+                if (item == SessionDrawerPage.ACHIEVEMENTS) a.achievementsProgress?.takeIf { it.second > 0 }?.let { (done, total) ->
+                    Text(stringResource(R.string.achievements_count_short, done, total), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = pal.signal)
+                }
             }
         }
-    }
+    } }
     Spacer(Modifier.height(10.dp))
     DrawerOutlineButton(stringResource(R.string.drawer_manage_pages), modifier = track("more-edit").testTag("drawer-more-edit"), onClick = onEdit)
 }
 
 @Composable
-private fun ScreenEffectsGroup(
-    host: MenuHost, a: DrawerActions, advancedExpanded: Boolean, onAdvancedToggle: () -> Unit,
-    track: (String) -> Modifier,
-) {
+private fun ScreenEffectsGroup(host: MenuHost, a: DrawerActions, track: (String) -> Modifier) {
     val e = a.effects
     val preset = ScreenEffectLooks.match(e, a.upscaler)
-    val colors = MaterialTheme.colorScheme
-    val pal = LocalPalette.current
-    SettingsGroup(stringResource(R.string.drawer_effects)) {
+    val lookLabel = preset?.let { stringResource(it.label) } ?: stringResource(R.string.drawer_look_custom)
+    SettingsGroup(stringResource(R.string.drawer_effects), key = "effects-look",
+        detail = summary(lookLabel, a.screenEffectsTargets.labelOf(a.screenEffectsTarget))) {
         ChoiceRow(
             host, "effects-profile", stringResource(R.string.screen_effects_target),
             stringResource(R.string.screen_effects_target_hint), a.screenEffectsTargets,
@@ -1358,31 +1356,13 @@ private fun ScreenEffectsGroup(
         if (a.hdrAvailable) ToggleRow(host, "hdr", stringResource(R.string.mode_hdr), null, a.hdr,
             chipModifier = track("hdr"), onChange = a.onHdr)
         else ToggleRow(host, "fake-hdr", stringResource(R.string.drawer_fake_hdr), null, e.hdr, chipModifier = track("fake-hdr")) { a.onEffects(e.copy(hdr = it)) }
-        if (a.blackFrameInsertionAvailable) ToggleRow(host, "bfi", stringResource(R.string.drawer_bfi),
-            stringResource(R.string.drawer_bfi_note), a.blackFrameInsertion,
-            chipModifier = track("bfi"), onChange = a.onBlackFrameInsertion)
     }
-    val source = remember { MutableInteractionSource() }
-    val hot = source.collectIsFocusedAsState().value || source.collectIsHoveredAsState().value
-    val rotation by animateFloatAsState(if (advancedExpanded) 180f else 0f, Motion.tw(180), label = "advancedArrow")
-    val description = stringResource(if (advancedExpanded) R.string.widgets_expanded else R.string.widgets_collapsed)
-    val toggle = { host.open = null; onAdvancedToggle() }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = track("effects-advanced").fillMaxWidth().padding(top = 12.dp).heightIn(min = 48.dp)
-            .glideBorder(hot, RoundedCornerShape(8.dp), pal.signal)
-            .hoverable(source).clickable(interactionSource = source, indication = LocalIndication.current, role = Role.Button, onClick = toggle)
-            .controllerConfirm(onClick = toggle).semantics { stateDescription = description }.padding(horizontal = 4.dp),
-    ) {
-        Text(stringResource(R.string.drawer_effects_advanced).uppercase(), fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold, letterSpacing = 1.5.sp, color = colors.onSurfaceVariant)
-        Box(Modifier.weight(1f).height(1.dp).background(pal.line))
-        Icon(Icons.Outlined.ExpandMore, contentDescription = null, tint = colors.onSurfaceVariant,
-            modifier = Modifier.size(22.dp).rotate(rotation))
-    }
-    AnimatedVisibility(advancedExpanded) {
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.surface).border(1.dp, pal.line, RoundedCornerShape(14.dp))) {
+    val tuned = listOfNotNull(
+        stringResource(R.string.drawer_cas).takeIf { e.cas }, stringResource(R.string.drawer_deband).takeIf { e.deband },
+    )
+    SettingsGroup(stringResource(R.string.drawer_section_tuning), key = "effects-tune",
+        tag = if (preset == null) stringResource(R.string.drawer_tag_custom) else null, detail = summary(*tuned.toTypedArray())) {
+        run {
             ToggleRow(host, "cas", stringResource(R.string.drawer_cas), null, e.cas, chipModifier = track("cas")) { a.onEffects(e.copy(cas = it)) }
             if (e.cas) SliderRow(stringResource(R.string.drawer_cas_level), null, e.casLevel, 0..100, step = 5,
                 format = { "$it%" }, modifier = track("cas-level")) { a.onEffects(e.copy(casLevel = it)) }
@@ -1404,7 +1384,8 @@ private fun ScreenEffectsGroup(
 @Composable
 private fun CardboardGroup(host: MenuHost, a: DrawerActions, track: (String) -> Modifier) {
     val c = a.cardboard
-    SettingsGroup(stringResource(R.string.cardboard_title)) {
+    SettingsGroup(stringResource(R.string.cardboard_title), key = "vr-cardboard",
+        detail = stringResource(if (c.enabled) R.string.widgets_on else R.string.widgets_off)) {
         ToggleRow(host, "cardboard", stringResource(R.string.cardboard_mode), stringResource(R.string.cardboard_mode_hint),
             c.enabled, chipModifier = track("cardboard")) { a.onCardboard(c.copy(enabled = it)) }
         if (!c.enabled) return@SettingsGroup
@@ -1437,7 +1418,8 @@ private fun CardboardGroup(host: MenuHost, a: DrawerActions, track: (String) -> 
 
 @Composable
 private fun SteamVrGroup(a: DrawerActions, track: (String) -> Modifier) {
-    SettingsGroup(stringResource(R.string.steamvr_title)) {
+    SettingsGroup(stringResource(R.string.steamvr_title), key = "vr-steamvr",
+        tag = if (a.steamVr == SteamVr.Status.RUNNING) stringResource(R.string.drawer_tag_running) else null) {
         val vrLabel = stringResource(R.string.cardboard_steamvr)
         val enterLabel = stringResource(if (a.immersiveSteamVr) R.string.steamvr_enter else R.string.cardboard_steamvr_start)
         @Composable fun button(label: String, text: String, action: String) {
@@ -1563,7 +1545,8 @@ private fun SecondScreenGroup(host: MenuHost, a: DrawerActions, track: (String) 
     val swapsGame = a.gameSwapAvailable || a.gameOnBottom
     val hasSecondScreen = a.secondScreenDisplays.isNotEmpty()
     if (!hasSecondScreen && !choosesDisplay && !swapsGame) return
-    SettingsGroup(stringResource(R.string.drawer_second_screen)) {
+    SettingsGroup(stringResource(R.string.drawer_second_screen), key = "display-second",
+        tag = if (hasSecondScreen) stringResource(R.string.drawer_tag_attached) else null) {
         if (hasSecondScreen) ChoiceRow(host, "dual-screen-mode", stringResource(R.string.setup_dual_screen_sessions), null,
             listOf(
                 com.droiddeck.launcher.input.DualScreen.MODE_AUTO to stringResource(R.string.setup_dual_screen_auto),
@@ -1643,7 +1626,8 @@ private fun TextureFilteringGroup(host: MenuHost, a: DrawerActions, track: (Stri
     val lodBiasChoices: List<Pair<String?, String>> =
         (if (inherited) listOf(null to stringResource(R.string.comp_game_use_general)) else emptyList()) +
             SessionPrefs.textureLodBiasChoices(LocalContext.current).map { (value, label) -> value as String? to label }
-    SettingsGroup(stringResource(R.string.drawer_texture)) {
+    SettingsGroup(stringResource(R.string.drawer_texture), key = "game-textures",
+        detail = summary(anisotropyChoices.labelOf(a.textureAnisotropy), lodBiasChoices.labelOf(a.textureLodBias))) {
         ChoiceRow(host, "anisotropy", stringResource(R.string.drawer_anisotropy), null,
             anisotropyChoices, a.textureAnisotropy, chipModifier = track("anisotropy"), onPick = a.onTextureAnisotropy)
         ChoiceRow(host, "texture-sharpness", stringResource(R.string.drawer_texture_sharpness), null,
@@ -1660,7 +1644,7 @@ private fun SelectedGameProfileGroup(host: MenuHost, a: DrawerActions, track: (S
     val options: List<Pair<Long?, String>> = listOf(null to stringResource(R.string.comp_scope_general)) +
         a.gameProfiles.map { (id, name) -> Pair(id, name) }
     val profile = a.selectedGameProfile
-    SettingsGroup(stringResource(R.string.drawer_selected_profile)) {
+    SettingsGroup(stringResource(R.string.drawer_selected_profile), key = "game-profile", detail = options.labelOf(a.selectedGameProfileId)) {
         DrawerStackedChoice(
             host = host,
             key = "game-profile",
@@ -1799,7 +1783,7 @@ private fun ComponentsDrawerPage(host: MenuHost, a: DrawerActions, track: (Strin
     val colors = MaterialTheme.colorScheme
     val snap = a.components
     if (snap == null) {
-        SettingsGroup(stringResource(R.string.drawer_page_components)) {
+        SettingsGroup(stringResource(R.string.drawer_page_components), key = "game-components") {
             Text(stringResource(R.string.comp_reading), fontSize = 13.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(14.dp))
         }
         return
@@ -1809,7 +1793,7 @@ private fun ComponentsDrawerPage(host: MenuHost, a: DrawerActions, track: (Strin
     }
     if (a.selectedGameProfileId != null) {
         if (gameProfile == null) {
-            SettingsGroup(stringResource(R.string.drawer_page_components)) {
+            SettingsGroup(stringResource(R.string.drawer_page_components), key = "game-components") {
                 Text(
                     stringResource(R.string.comp_reading),
                     fontSize = 13.sp,
@@ -1819,7 +1803,7 @@ private fun ComponentsDrawerPage(host: MenuHost, a: DrawerActions, track: (Strin
             }
             return
         }
-        SettingsGroup(stringResource(R.string.drawer_page_components)) {
+        SettingsGroup(stringResource(R.string.drawer_page_components), key = "game-components") {
             DrawerStackedChoice(
                 host = host,
                 key = "game-cmp-proton",
@@ -1872,7 +1856,7 @@ private fun ComponentsDrawerPage(host: MenuHost, a: DrawerActions, track: (Strin
     }
     val running = snap.protons.filter { it.inUseByGame }
     val view = snap.protons.firstOrNull { it.proton.id == a.defaultProtonId } ?: running.firstOrNull() ?: snap.protons.firstOrNull()
-    SettingsGroup(stringResource(R.string.drawer_running_now)) {
+    SettingsGroup(stringResource(R.string.drawer_running_now), key = "game-running-now") {
         val src = remember { MutableInteractionSource() }
         val hot = src.collectIsFocusedAsState().value
         val pal = LocalPalette.current
@@ -1902,13 +1886,13 @@ private fun ComponentsDrawerPage(host: MenuHost, a: DrawerActions, track: (Strin
         }
     }
     if (view == null) {
-        SettingsGroup(stringResource(R.string.drawer_page_components)) {
+        SettingsGroup(stringResource(R.string.drawer_page_components), key = "game-components") {
             Text(stringResource(R.string.drawer_no_proton), fontSize = 13.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(14.dp))
         }
         return
     }
     val p = view.proton
-    SettingsGroup(stringResource(R.string.drawer_page_components)) {
+    SettingsGroup(stringResource(R.string.drawer_page_components), key = "game-components") {
         DrawerStackedChoice(
             host, "cmp-proton", stringResource(R.string.comp_proton),
             listOfNotNull(
@@ -1965,7 +1949,8 @@ internal fun ComponentDownloadsDrawerGroup(
     val colors = MaterialTheme.colorScheme
     val installed = packages.map { it.file }.toSet()
     val nightlyPicked = remember { mutableStateMapOf<String, Boolean>() }
-    SettingsGroup(stringResource(R.string.drawer_component_downloads)) {
+    SettingsGroup(stringResource(R.string.drawer_component_downloads), key = "game-downloads",
+        tag = if (downloads.isNotEmpty()) stringResource(R.string.drawer_tag_downloading) else null) {
         Text(stringResource(R.string.drawer_component_downloads_hint), fontSize = 12.sp,
             color = colors.onSurfaceVariant, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
         SettingsRow(stringResource(R.string.comp_nightlies_checked,
