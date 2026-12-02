@@ -40,7 +40,7 @@ internal fun FrameGenMenu(
     val colors = MaterialTheme.colorScheme
     val engines = listOf(FrameGen.ENGINE_LSFG to "LSFG", FrameGen.ENGINE_DDFG to "DDFG")
 
-    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
+    Column(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 0.dp, bottom = 8.dp)) {
         OutlinedButton(
             onClick = { onPick(FrameGen.Mode.OFF.copy(multiplier = mode.multiplier)) },
             modifier = Modifier.fillMaxWidth().controllerConfirm(
