@@ -208,6 +208,12 @@ class Profiles(unittest.TestCase):
         return subprocess.run(['sh', '-c', stub + functions + 'link_profiles'], env=dict(os.environ, COMPAT=str(self.compat)),
                               capture_output=True, text=True, check=False).stdout
 
+    def link_profiles_unlocked(self):
+        text = LAUNCH.read_text()
+        functions = text[text.index('merge_into() {'):text.index('prepare_prefix() {')]
+        subprocess.run(['sh', '-c', functions + 'merge_profiles "$COMPAT/pfx/drive_c/users"'],
+                       env=dict(os.environ, COMPAT=str(self.compat)), capture_output=True, check=True)
+
     def write(self, path, text, age=0):
         path = self.users / path
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -325,6 +331,22 @@ class Profiles(unittest.TestCase):
         before = self.tree()
         self.assertEqual('', self.link_profiles(busy=True))
         self.assertEqual(before, self.tree())
+
+    def test_a_second_setup_waits_for_the_first_merge_and_finds_nothing_to_redo(self):
+        self.write('steamuser/Game/save', 'cloud', age=3600)
+        self.write('xuser/Game/save', 'local')
+        lock = open(self.compat / '.droiddeck-profiles.lock', 'w')
+        subprocess.run(['flock', '-x', str(lock.fileno())], pass_fds=(lock.fileno(),), check=True)
+        text = LAUNCH.read_text()
+        functions = text[text.index('merge_into() {'):text.index('prepare_prefix() {')]
+        second = subprocess.Popen(['sh', '-c', 'prefix_busy() { false; }\n' + functions + 'link_profiles'],
+                                  env=dict(os.environ, COMPAT=str(self.compat)), stdout=subprocess.PIPE, text=True)
+        time.sleep(0.3)
+        self.assertIsNone(second.poll())
+        self.link_profiles_unlocked()
+        lock.close()
+        self.assertEqual('', second.communicate(timeout=10)[0])
+        self.assertEqual(('local', 'cloud'), (self.read('xuser/Game/save'), self.read('xuser.unlinked/Game/save')))
 
     def test_nothing_is_linked_before_the_template_is_copied(self):
         (self.compat / 'pfx/system.reg').unlink()

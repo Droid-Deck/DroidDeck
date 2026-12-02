@@ -237,32 +237,38 @@ merge_into() { # the newer of two clashing files ends in $2, the older in $1
 # This layer's Wine uses C:\users\xuser, Proton uses C:\users\steamuser, so one links to the other.
 # Steam Cloud writes saves into steamuser before the first start, so a prefix from the template can hold both as folders.
 link_profiles() {
-  local U=$COMPAT/pfx/drive_c/users kept=$COMPAT/pfx/drive_c/users/xuser.unlinked
+  local U=$COMPAT/pfx/drive_c/users
   [ -f "$COMPAT/pfx/system.reg" ] || return 0
   if [ -d "$U/steamuser" ] && [ ! -L "$U/steamuser" ] && [ -d "$U/xuser" ] && [ ! -L "$U/xuser" ] && ! prefix_busy; then
-    if ! merge_into "$U/xuser" "$U/steamuser"; then
-      echo "$(date +%H:%M:%S) some of xuser's files could not be moved into steamuser; xuser stays a folder until a later launch can"
-      return 1
-    fi
-    find "$U/xuser" -depth -type d -exec rmdir {} + 2>/dev/null
-    if [ -d "$U/xuser" ] && [ ! -L "$U/xuser" ]; then
-      if [ -d "$kept" ] && [ ! -L "$kept" ]; then
-        merge_into "$U/xuser" "$kept"
-        find "$U/xuser" -depth -type d -exec rmdir {} + 2>/dev/null
-      fi
-      if [ ! -e "$U/xuser" ]; then :
-      elif [ ! -e "$kept" ] && [ ! -L "$kept" ]; then mv "$U/xuser" "$kept"
-      else d=$(mktemp -d "$kept.XXXXXX") && mv "$U/xuser" "$d/"; fi || {
-        echo "$(date +%H:%M:%S) profiles xuser and steamuser merged, but xuser's older files could not be moved to ${kept##*/}"
-        return 1
-      }
-      echo "$(date +%H:%M:%S) profiles xuser and steamuser were both folders: merged into steamuser, older copies kept in ${kept##*/}"
-    else
-      echo "$(date +%H:%M:%S) profiles xuser and steamuser were both folders: merged into steamuser"
-    fi
+    { flock 9 && merge_profiles "$U"; } 9>"$COMPAT/.droiddeck-profiles.lock" || return 1
   fi
-  if [ -d "$U/steamuser" ] && [ ! -e "$U/xuser" ] && [ ! -L "$U/xuser" ]; then ln -sn steamuser "$U/xuser"
-  elif [ -d "$U/xuser" ] && [ ! -L "$U/xuser" ] && [ ! -e "$U/steamuser" ] && [ ! -L "$U/steamuser" ]; then ln -sn xuser "$U/steamuser"; fi
+  if [ -d "$U/steamuser" ] && [ ! -e "$U/xuser" ] && [ ! -L "$U/xuser" ]; then ln -sn steamuser "$U/xuser" 2>/dev/null
+  elif [ -d "$U/xuser" ] && [ ! -L "$U/xuser" ] && [ ! -e "$U/steamuser" ] && [ ! -L "$U/steamuser" ]; then ln -sn xuser "$U/steamuser" 2>/dev/null; fi
+}
+
+merge_profiles() {
+  local U=$1 kept=$1/xuser.unlinked d
+  [ -d "$U/steamuser" ] && [ ! -L "$U/steamuser" ] && [ -d "$U/xuser" ] && [ ! -L "$U/xuser" ] || return 0
+  if ! merge_into "$U/xuser" "$U/steamuser"; then
+    echo "$(date +%H:%M:%S) some of xuser's files could not be moved into steamuser; xuser stays a folder until a later launch can"
+    return 1
+  fi
+  find "$U/xuser" -depth -type d -exec rmdir {} + 2>/dev/null
+  if [ -d "$U/xuser" ] && [ ! -L "$U/xuser" ]; then
+    if [ -d "$kept" ] && [ ! -L "$kept" ]; then
+      merge_into "$U/xuser" "$kept"
+      find "$U/xuser" -depth -type d -exec rmdir {} + 2>/dev/null
+    fi
+    if [ ! -e "$U/xuser" ]; then :
+    elif [ ! -e "$kept" ] && [ ! -L "$kept" ]; then mv "$U/xuser" "$kept"
+    else d=$(mktemp -d "$kept.XXXXXX") && mv "$U/xuser" "$d/"; fi || {
+      echo "$(date +%H:%M:%S) profiles xuser and steamuser merged, but xuser's older files could not be moved to ${kept##*/}"
+      return 1
+    }
+    echo "$(date +%H:%M:%S) profiles xuser and steamuser were both folders: merged into steamuser, older copies kept in ${kept##*/}"
+  else
+    echo "$(date +%H:%M:%S) profiles xuser and steamuser were both folders: merged into steamuser"
+  fi
 }
 
 prepare_prefix() {
