@@ -1,5 +1,5 @@
 diff --git a/src/Backends/WaylandBackend.cpp b/src/Backends/WaylandBackend.cpp
-index 12f0f50..a0fedd4 100644
+index 12f0f50..d9db2e6 100644
 --- a/src/Backends/WaylandBackend.cpp
 +++ b/src/Backends/WaylandBackend.cpp
 @@ -3,24 +3,28 @@
@@ -31,7 +31,7 @@ index 12f0f50..a0fedd4 100644
  #include <libdecor.h>
  
  #include "wlr_begin.hpp"
-@@ -485,44 +489,82 @@ namespace gamescope
+@@ -485,44 +489,86 @@ namespace gamescope
  
          // One backing plane plus every layer steamcompmgr can hand us.
          CWaylandPlane m_Planes[k_nMaxLayers + 1];
@@ -78,7 +78,11 @@ index 12f0f50..a0fedd4 100644
 +            , m_nFd{ nFd }
 +            , m_ulAcquireSerial{ ulAcquireSerial }
 +        {
++            // A later acquire and release can drop the compositor's reference before this wait ends.
++            m_pFb->IncRef();
 +        }
++
++        ~CWaylandScanoutRelease() { m_pFb->DecRef(); }
 +
 +        int GetFD() override { return m_nFd; }
 +        void OnPollOut() override { Finish(); }
@@ -115,7 +119,7 @@ index 12f0f50..a0fedd4 100644
          ~CWaylandInputThread();
  
          bool Init( CWaylandBackend *pBackend );
-@@ -969,73 +1011,108 @@ namespace gamescope
+@@ -969,73 +1015,108 @@ namespace gamescope
          .action             = WAYLAND_NULL(),
      };
      const zwp_primary_selection_source_v1_listener CWaylandBackend::s_PrimarySelectionSourceListener =
@@ -235,7 +239,7 @@ index 12f0f50..a0fedd4 100644
          , m_pBackend( pBackend )
          , m_Planes{ this, this, this, this, this, this, this, this, this }
      {
-@@ -2349,25 +2426,26 @@ namespace gamescope
+@@ -2349,25 +2430,26 @@ namespace gamescope
              pDmaBuf->format,
              0u );
  

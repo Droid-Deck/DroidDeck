@@ -2272,6 +2272,69 @@ static void bind_output(struct wl_client *c, void *data, uint32_t ver, uint32_t 
 
 struct draw_list { struct vkp_draw *d; int n, cap; };
 
+#define ZERO_COPY_FALLBACK_SIGNATURES 32u
+enum zero_copy_fallback_reason {
+    ZERO_COPY_NO_SURFACE_BUFFER = 1,
+    ZERO_COPY_NO_GRALLOC_AHB = 2,
+    ZERO_COPY_AHB_PRESENT_FAILED = 3
+};
+struct zero_copy_fallback_signature {
+    uint32_t reason, format, stride, offset;
+    int width, height;
+    uint64_t modifier;
+};
+static struct zero_copy_fallback_signature g_zero_copy_fallbacks[ZERO_COPY_FALLBACK_SIGNATURES];
+static uint32_t g_zero_copy_fallback_count;
+static int g_zero_copy_fallback_limit_logged;
+
+static int zero_copy_fallback_should_log(const struct dmabuf_buffer *b, uint32_t reason) {
+    const struct zero_copy_fallback_signature key = {
+        .reason = reason, .format = b ? b->format : 0,
+        .stride = b && b->n_planes ? b->stride[0] : 0,
+        .offset = b && b->n_planes ? b->offset[0] : 0,
+        .width = b ? b->width : 0, .height = b ? b->height : 0,
+        .modifier = b ? b->modifier : 0};
+    for (uint32_t i = 0; i < g_zero_copy_fallback_count; i++) {
+        const struct zero_copy_fallback_signature *seen = &g_zero_copy_fallbacks[i];
+        if (seen->reason == key.reason && seen->format == key.format && seen->stride == key.stride &&
+            seen->offset == key.offset && seen->width == key.width && seen->height == key.height &&
+            seen->modifier == key.modifier)
+            return 0;
+    }
+    if (g_zero_copy_fallback_count >= ZERO_COPY_FALLBACK_SIGNATURES) {
+        if (!g_zero_copy_fallback_limit_logged) {
+            g_zero_copy_fallback_limit_logged = 1;
+            droiddeck_log("layer", "zero-copy: further fallback diagnostics suppressed after %u distinct buffer signatures",
+                          ZERO_COPY_FALLBACK_SIGNATURES);
+        }
+        return 0;
+    }
+    g_zero_copy_fallbacks[g_zero_copy_fallback_count++] = key;
+    return 1;
+}
+
+static void note_zero_copy_fallback(struct surface *s, const struct dmabuf_buffer *b, uint32_t reason,
+                                    int scene_w, int scene_h, int present_result) {
+    if (!zero_copy_fallback_should_log(b, reason)) return;
+    char name[160] = "unknown surface";
+    if (s) describe(s, name, sizeof(name));
+    if (reason == ZERO_COPY_NO_SURFACE_BUFFER) {
+        droiddeck_log("layer", "zero-copy: layer candidate %s has no associated Wayland surface buffer; using the layer-copy path",
+                      name);
+    } else {
+        droiddeck_log("layer", "zero-copy: %s buffer %c%c%c%c %dx%d stride %u offset %u modifier 0x%llx %s; "
+                      "scene %dx%d will use the layer-copy path (direct-present result %d)",
+                      name, b->format & 0xff, (b->format >> 8) & 0xff, (b->format >> 16) & 0xff,
+                      (b->format >> 24) & 0xff, b->width, b->height,
+                      b->n_planes ? b->stride[0] : 0, b->n_planes ? b->offset[0] : 0,
+                      (unsigned long long)b->modifier,
+                      reason == ZERO_COPY_NO_GRALLOC_AHB
+                          ? "has no registered gralloc AHardwareBuffer"
+                          : "has a registered gralloc AHardwareBuffer but direct presentation failed",
+                      scene_w, scene_h, present_result);
+    }
+}
+
 static int add_cursor(struct draw_list *dl, int scene_w);
 
 static struct vkp_image *surface_image(struct surface *s) {
@@ -2391,17 +2454,53 @@ static int black_fill_below(const struct draw_list *dl, int n) {
     return 1;
 }
 
+#define LAYER_CANDIDATE_DIAGNOSTICS 32u
+static unsigned g_layer_candidate_diag_count;
+static int g_layer_candidate_diag_limit;
+
+static void note_layer_candidate_skip(const struct vkp_draw *d, int index, int reason,
+                                      int scene_w, int scene_h) {
+    static int seen[LAYER_CANDIDATE_DIAGNOSTICS][8];
+    const int key[8] = {index, reason, scene_w, scene_h, d->dx, d->dy, d->dw, d->dh};
+    for (unsigned i = 0; i < g_layer_candidate_diag_count; i++)
+        if (!memcmp(seen[i], key, sizeof(key))) return;
+    if (g_layer_candidate_diag_count >= LAYER_CANDIDATE_DIAGNOSTICS) {
+        if (!g_layer_candidate_diag_limit++) droiddeck_log("layer", "zero-copy: further candidate-rejection details suppressed after %u signatures",
+                                                           LAYER_CANDIDATE_DIAGNOSTICS);
+        return;
+    }
+    memcpy(seen[g_layer_candidate_diag_count++], key, sizeof(key));
+    const char *why = reason == 1 ? "translucent draw" :
+                      reason == 2 ? "image is not DMA-BUF" :
+                      reason == 3 ? "source rectangle is outside/invalid" :
+                      reason == 4 ? "draw rectangle is outside scene or invalid" :
+                                    "not fullscreen and no black backing below";
+    droiddeck_log("layer", "zero-copy: candidate draw %d rejected: %s; scene %dx%d, dst %dx%d at %d,%d, src %.2f,%.2f %.2fx%.2f, image %dx%d",
+                  index, why, scene_w, scene_h, d->dw, d->dh, d->dx, d->dy,
+                  d->sx, d->sy, d->sw, d->sh, vkp_image_width(d->img), vkp_image_height(d->img));
+}
+
 static int layer_candidate(const struct draw_list *dl, int scene_w, int scene_h) {
     for (int i = dl->n - 1; i >= 0 && i >= dl->n - 2; i--) {
         const struct vkp_draw *d = &dl->d[i];
-        if (d->blend) continue;
-        if (!vkp_image_is_dmabuf(d->img)) continue;
+        if (d->blend) { note_layer_candidate_skip(d, i, 1, scene_w, scene_h); continue; }
+        if (!vkp_image_is_dmabuf(d->img)) { note_layer_candidate_skip(d, i, 2, scene_w, scene_h); continue; }
         if (d->sx < 0 || d->sy < 0 || d->sw < 1.0f || d->sh < 1.0f ||
             d->sx + d->sw >= vkp_image_width(d->img) + 1.0f ||
-            d->sy + d->sh >= vkp_image_height(d->img) + 1.0f) continue;
+            d->sy + d->sh >= vkp_image_height(d->img) + 1.0f) {
+            note_layer_candidate_skip(d, i, 3, scene_w, scene_h);
+            continue;
+        }
         if (d->dx == 0 && d->dy == 0 && d->dw == scene_w && d->dh == scene_h) return i;
         if (d->dx < 0 || d->dy < 0 || d->dw <= 0 || d->dh <= 0 || d->dx + d->dw > scene_w ||
-            d->dy + d->dh > scene_h || !black_fill_below(dl, i)) continue;
+            d->dy + d->dh > scene_h) {
+            note_layer_candidate_skip(d, i, 4, scene_w, scene_h);
+            continue;
+        }
+        if (!black_fill_below(dl, i)) {
+            note_layer_candidate_skip(d, i, 5, scene_w, scene_h);
+            continue;
+        }
         return i;
     }
     return -1;
@@ -2422,6 +2521,56 @@ static void note_copy_scene(const struct draw_list *dl, int scene_w, int scene_h
                    vkp_image_is_dmabuf(t->img) ? "GPU" : "memory", t->blend ? ", translucent" : "");
 }
 
+static struct surface *surface_for_image(const struct vkp_image *img);
+
+static void note_layer_candidate_rejected(const struct draw_list *dl, int scene_w, int scene_h) {
+    static int seen[32][14];
+    static unsigned seen_count;
+    static int limit_logged;
+    static time_t window_start;
+    struct timespec now_ts;
+    const struct vkp_draw *a = dl->n > 0 ? &dl->d[dl->n - 1] : NULL;
+    const struct vkp_draw *b = dl->n > 1 ? &dl->d[dl->n - 2] : NULL;
+    struct surface *sa = a ? surface_for_image(a->img) : NULL;
+    struct surface *sb = b ? surface_for_image(b->img) : NULL;
+    const int signature[14] = {
+        dl->n, scene_w, scene_h,
+        a ? a->dw : 0, a ? a->dh : 0,
+        a ? vkp_image_width(a->img) : 0, a ? vkp_image_height(a->img) : 0,
+        a ? vkp_image_is_dmabuf(a->img) : 0, a ? a->blend : 0, sa && sa->dmabuf_buf ? 1 : 0,
+        b ? b->dw : 0, b ? b->dh : 0, b ? vkp_image_is_dmabuf(b->img) : 0, sb && sb->dmabuf_buf ? 1 : 0
+    };
+    clock_gettime(CLOCK_MONOTONIC, &now_ts);
+    if (!window_start || now_ts.tv_sec - window_start >= 30) {
+        seen_count = 0;
+        limit_logged = 0;
+        window_start = now_ts.tv_sec;
+    }
+    for (unsigned i = 0; i < seen_count; i++)
+        if (!memcmp(signature, seen[i], sizeof(signature))) return;
+    if (seen_count >= 32) {
+        if (!limit_logged++) droiddeck_log("layer", "zero-copy: further fullscreen-candidate rejection details suppressed after 32 signatures in 30 seconds");
+        return;
+    }
+    memcpy(seen[seen_count++], signature, sizeof(signature));
+    char below[48];
+    if (b)
+        snprintf(below, sizeof(below), "%s %dx%d",
+                 vkp_image_is_dmabuf(b->img) ? "DMA-BUF" : "non-DMA-BUF", b->dw, b->dh);
+    else
+        snprintf(below, sizeof(below), "none");
+    droiddeck_log("layer", "zero-copy: no eligible fullscreen DMA-BUF layer candidate: scene %dx%d, %d draws; "
+                  "top draw %dx%d at %d,%d image %dx%d %s%s surface=%s dmabuf=%s; "
+                  "draw below %s",
+                  scene_w, scene_h, dl->n, a ? a->dw : 0, a ? a->dh : 0, a ? a->dx : 0, a ? a->dy : 0,
+                  a ? vkp_image_width(a->img) : 0, a ? vkp_image_height(a->img) : 0,
+                  a && vkp_image_is_dmabuf(a->img) ? "DMA-BUF" : "non-DMA-BUF",
+                  a && a->blend ? " blended" : "",
+                  sa ? "associated" : "unassociated",
+                  sa && sa->dmabuf_buf ? "yes" : "no",
+                  below);
+}
+
 static struct surface *surface_for_image(const struct vkp_image *img) {
     struct surface *s;
     wl_list_for_each(s, &g_surfaces, link)
@@ -2430,16 +2579,56 @@ static struct surface *surface_for_image(const struct vkp_image *img) {
 }
 
 static struct surface *ahb_layer_only_candidate(int scene_w, int scene_h) {
+    static struct {
+        const struct surface *surface;
+        int reason, scene_w, scene_h, w, h, buf_w, buf_h, x, y, src_set, dst_set, children;
+    } seen[32];
+    static unsigned seen_count;
+    static int limit_logged;
     struct surface *s;
-    int w, h;
+    int w = 0, h = 0, reason = 0;
     if (wl_list_empty(&g_toplevels)) return NULL;
     s = wl_container_of(g_toplevels.prev, s, toplevel_link);
-    if (!s->dmabuf_buf || s->dmabuf_buf->img || !ahb_swapchain_has_ahb(s->dmabuf_buf)) return NULL;
-    if ((g_desktop && !s->placed) || s->x != 0 || s->y != 0 || s->src_set || s->dst_set) return NULL;
-    if (!wl_list_empty(&s->children)) return NULL;
-    if (g_hide_shell && !strcmp(client_name(wl_resource_get_client(s->resource)), "explorer.exe")) return NULL;
+    if (!s->dmabuf_buf) reason = 1;
+    else if (s->dmabuf_buf->img) reason = 2;
+    else if (!ahb_swapchain_has_ahb(s->dmabuf_buf)) reason = 3;
+    else if ((g_desktop && !s->placed) || s->x != 0 || s->y != 0 || s->src_set || s->dst_set) reason = 4;
+    else if (!wl_list_empty(&s->children)) reason = 5;
+    else if (g_hide_shell && !strcmp(client_name(wl_resource_get_client(s->resource)), "explorer.exe")) reason = 6;
     surface_size(s, &w, &h);
-    if (w != scene_w || h != scene_h || s->buf_w != scene_w || s->buf_h != scene_h) return NULL;
+    if (!reason && (w != scene_w || h != scene_h || s->buf_w != scene_w || s->buf_h != scene_h)) reason = 7;
+    if (reason) {
+        int found = 0;
+        for (unsigned i = 0; i < seen_count; i++) {
+            if (seen[i].surface == s && seen[i].reason == reason && seen[i].scene_w == scene_w &&
+                seen[i].scene_h == scene_h && seen[i].w == w && seen[i].h == h &&
+                seen[i].buf_w == s->buf_w && seen[i].buf_h == s->buf_h && seen[i].x == s->x &&
+                seen[i].y == s->y && seen[i].src_set == s->src_set && seen[i].dst_set == s->dst_set &&
+                seen[i].children == !wl_list_empty(&s->children)) { found = 1; break; }
+        }
+        if (!found && seen_count < 32) {
+            seen[seen_count].surface = s; seen[seen_count].reason = reason;
+            seen[seen_count].scene_w = scene_w; seen[seen_count].scene_h = scene_h;
+            seen[seen_count].w = w; seen[seen_count].h = h; seen[seen_count].buf_w = s->buf_w; seen[seen_count].buf_h = s->buf_h;
+            seen[seen_count].x = s->x; seen[seen_count].y = s->y; seen[seen_count].src_set = s->src_set;
+            seen[seen_count].dst_set = s->dst_set; seen[seen_count].children = !wl_list_empty(&s->children);
+            seen_count++;
+            const char *why = reason == 1 ? "no DMA-BUF buffer" :
+                              reason == 2 ? "buffer is already importable by Vulkan" :
+                              reason == 3 ? "no registered gralloc AHardwareBuffer" :
+                              reason == 4 ? "surface is positioned/cropped/scaled" :
+                              reason == 5 ? "surface has child surfaces" :
+                              reason == 6 ? "hidden shell surface" : "surface or buffer dimensions differ from scene";
+            char name[160]; describe(s, name, sizeof(name));
+            droiddeck_log("layer", "zero-copy: AHardwareBuffer-only candidate rejected: %s; %s, scene %dx%d, surface %dx%d at %d,%d, buffer %dx%d, crop=%d destination=%d children=%d",
+                          why, name, scene_w, scene_h, w, h, s->x, s->y, s->buf_w, s->buf_h,
+                          s->src_set, s->dst_set, !wl_list_empty(&s->children));
+        } else if (!found && !limit_logged) {
+            limit_logged = 1;
+            droiddeck_log("layer", "zero-copy: further AHardwareBuffer-only candidate diagnostics suppressed after 32 signatures");
+        }
+        return NULL;
+    }
     return s;
 }
 
@@ -2882,7 +3071,10 @@ static void render_scene(void) {
     struct surface *ls = li >= 0 ? surface_for_image(dl.d[li].img) : NULL;
     const struct vkp_draw *ld = li >= 0 ? &dl.d[li] : NULL;
     if (li < 0) ls = layer_only;
-    if (g_zero_copy && li < 0 && !ls && !blocked && !cardboard) note_copy_scene(&dl, w, h, cursor_on);
+    if (g_zero_copy && li < 0 && !ls && !blocked && !cardboard) {
+        if (!cursor_on && !bfi) note_layer_candidate_rejected(&dl, w, h);
+        note_copy_scene(&dl, w, h, cursor_on);
+    }
     if (cardboard) ls = NULL;
     if (cursor_on) ls = NULL;
     if (bfi) ls = NULL;
@@ -2910,15 +3102,30 @@ static void render_scene(void) {
             r = generated >= 0 ? 0 : -1;
         else if (generated >= 0 && !(fx_on && li >= 0) && ls && ls->dmabuf_buf && ahb_swapchain_has_ahb(ls->dmabuf_buf))
             r = ahb_swapchain_present(ls->dmabuf_buf, ls, w, h, ld);
+        if (!fg_pass && generated >= 0 && !fx_on && !framegen && r != 0) {
+            if (!ls || !ls->dmabuf_buf)
+                note_zero_copy_fallback(ls, NULL, ZERO_COPY_NO_SURFACE_BUFFER, w, h, r);
+            else if (!ahb_swapchain_has_ahb(ls->dmabuf_buf))
+                note_zero_copy_fallback(ls, ls->dmabuf_buf, ZERO_COPY_NO_GRALLOC_AHB, w, h, r);
+            else
+                note_zero_copy_fallback(ls, ls->dmabuf_buf, ZERO_COPY_AHB_PRESENT_FAILED, w, h, r);
+        }
         if (r == 0 && !fg_pass) g_zero_copy_shown = ls;
         else settle_unwaited();
-        if (!fg_pass && generated >= 0 && r != 0 && li >= 0)
-            r = fx_on ? sc_layer_present_pass(&dl.d[li], 1, w, h)
-                      : sc_layer_present(dl.d[li].img, w, h, ld, ls ? droiddeck_surface_color(ls) : NULL);
+        int ov = 0, ov_done = 0;
+        if (!fg_pass && generated >= 0 && r != 0 && li >= 0) {
+            if (fx_on) {
+                r = sc_layer_present_pass(&dl.d[li], 1, w, h);
+            } else {
+                r = sc_layer_present(dl.d[li].img, w, h, ld, ls ? droiddeck_surface_color(ls) : NULL,
+                                     over == 1 ? &dl.d[li + 1] : NULL, &ov);
+                ov_done = 1;
+            }
+        }
         if (r == 0) {
             if (ls) ls->drawn = 1;
-            int go[8], ov = 0;
-            if (over == 1 && li >= 0 && vkp_map_draw(&dl.d[li + 1], go))
+            int go[8];
+            if (!ov_done && over == 1 && li >= 0 && vkp_map_draw(&dl.d[li + 1], go))
                 ov = sc_layer_present_overlay(dl.d[li + 1].img, go, dl.d[li + 1].blend) == 0 ? 1 : -1;
             if (ov <= 0) sc_layer_hide_overlay();
             if (ov < 0) {
