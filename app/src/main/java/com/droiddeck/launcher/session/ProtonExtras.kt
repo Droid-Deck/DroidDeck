@@ -51,7 +51,7 @@ object ProtonExtras {
         Tool(BIONIC, "DroidDeck-Bionic", "DroidDeck-Bionic", "Droid-Deck/DroidDeck-Proton", Regex("^DroidDeck-Bionic-.*aarch64\\.tar\\.(gz|xz)$"), prereleases = true),
     )
 
-    fun offered(): List<Tool> = tools
+    fun offered(context: Context): List<Tool> = tools.filter { it.id != BIONIC || LinuxRuntime.isInstalled(context) }
 
     private fun home(context: Context) = File(LinuxRuntime.rootDir(context), "root")
     private fun requests(context: Context) = File(home(context), ".dd-proton-extra")
@@ -131,7 +131,7 @@ object ProtonExtras {
         synchronized(checkLock) {
             val file = latestFile(context)
             val cache = readJson(file)
-            val due = offered().filter { tool ->
+            val due = offered(context).filter { tool ->
                 val at = cache.optJSONObject(tool.id)?.optLong("at", 0L) ?: 0L
                 force || (now - at) !in 0 until CHECK_EVERY_MS
             }
