@@ -6207,7 +6207,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             !pipUi && !panelOwnsInput() && !touchEditorOpen && !wowChatOnTop
 
     private fun systemKeysToGuest(): Boolean =
-        hasWindowFocus() && sessionOwnsInput() && !glassesOutputActive && CompositorHost.isStarted
+        hasWindowFocus() && sessionOwnsInput() && !glassesOutputActive && !topDesktopFocused() && CompositorHost.isStarted
 
     private fun panelOwnsInput(): Boolean = com.droiddeck.launcher.ui.GameScreenSwap.panelOwnsInput(
         bottomOutputActive, bottomGame?.display?.let(com.droiddeck.launcher.input.DualScreen::builtIn) != false)
