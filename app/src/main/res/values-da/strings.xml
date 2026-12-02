@@ -2450,6 +2450,8 @@
     <string name="phantom_instructions_fix">%1$s Hvis det ikke er muligt, så forbind enheden til en computer med ADB, og køre kommandoen nedenfor. Kom tilbage hertil, og tjek igen.</string>
     <string name="phantom_instructions_off">Steam-sessioner kan starte.</string>
     <string name="phantom_instructions_not_applicable">Denne Android-version bruger ikke denne grænse.</string>
+    <string name="phantom_title_uncounted">DroidDeck håndterer grænsen for underprocesser</string>
+    <string name="phantom_instructions_uncounted">DroidDeck kører de fleste af sessionens programmer i processer, som Android ikke tæller med, så sessionen holder sig et godt stykke under grænsen, og Indstillinger for udviklere kan forblive slået fra. Steam og nogle af dets hjælpeprocesser tæller stadig med.</string>
     <string name="phantom_fix_toggle">Tænd „Deaktiver begrænsningerne for underprocesser“ i Udvikleremuligheder, og lad Udvikleremuligheder være tændt bagefter.</string>
     <string name="phantom_fix_no_toggle">Denne Android-version har ingen kontakt til det. Brug Trådløs fejlretning til at ændre det fra denne enhed.</string>
     <string name="upd_block_no_apk">Denne version har ingen download til denne kopi af DroidDeck.</string>

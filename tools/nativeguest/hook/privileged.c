@@ -4,41 +4,6 @@
 // Calls an app may not make (chown, mknod, capabilities, prctl, landlock, seccomp, namespaces,
 // close_range) and the generic syscall() entry point.
 
-// The ARM translator of x86 devices and emulators (ndk_translation, houdini) keeps memory files of
-// its own open in the process (ndk_translation at descriptor 3) and needs them whenever it
-// translates more code: a program that closes every descriptor it did not open (sshd at start,
-// closefrom(3)) made it abort later ("CHECK failed" in mmap_posix.cc). Its memory files open when
-// the hook starts survive close(), close_range() and closefrom(); phones that run ARM code
-// themselves have none.
-#define DDNATV_MAX_KEPT_FDS 4
-static int g_kept_fds[DDNATV_MAX_KEPT_FDS]; // ascending
-static int g_kept_fd_count = 0;
-
-static int is_kept_fd(int fd) {
-    for (int i = 0; i < g_kept_fd_count; i++) {
-        if (g_kept_fds[i] == fd) return 1;
-    }
-    return 0;
-}
-
-// Calls fn for each part of [first, last] that leaves out the descriptors in kept (ascending);
-// the first nonzero answer of fn is returned, else 0.
-static int for_each_range_without(unsigned int first, unsigned int last, const int *kept, int nkept,
-                                  int (*fn)(unsigned int, unsigned int, void *), void *arg) {
-    unsigned int from = first;
-    for (int i = 0; i < nkept && from <= last; i++) {
-        if (kept[i] < 0 || (unsigned int)kept[i] < from || (unsigned int)kept[i] > last) continue;
-        unsigned int k = (unsigned int)kept[i];
-        if (k > from) {
-            int r = fn(from, k - 1, arg);
-            if (r != 0) return r;
-        }
-        if (k == last) return 0;
-        from = k + 1;
-    }
-    return from <= last ? fn(from, last, arg) : 0;
-}
-
 #ifndef DDNATV_HOST_TEST
 
 // ndk_translation's file is "/memfd:child"; any memory file counts in a process whose executable is
@@ -438,20 +403,67 @@ int setns(int fd, int nstype) {
 #ifndef CLOSE_RANGE_CLOEXEC
 #define CLOSE_RANGE_CLOEXEC (1U << 2)
 #endif
+#ifndef CLOSE_RANGE_UNSHARE
+#define CLOSE_RANGE_UNSHARE (1U << 1)
+#endif
 
 static int close_range_all(unsigned int first, unsigned int last, int flags);
 
+// Tests only ("IN OUT TID"): before each part it closes, once it has looked at the kept fds, thread
+// TID's close_range() writes a byte to OUT and waits for one on IN, as a thread descheduled there
+// would.
+static void close_range_test_gate(void) {
+    const char *gate = getenv("DDNATV_TEST_CLOSE_RANGE_GATE");
+    int in, out, tid;
+    if (!gate || sscanf(gate, "%d %d %d", &in, &out, &tid) != 3 || tid != (int)syscall(SYS_gettid)) return;
+    int saved = errno;
+    char c = 1;
+    syscall(SYS_write, out, &c, 1);
+    while (syscall(SYS_read, in, &c, 1) < 0 && errno == EINTR) {}
+    errno = saved;
+}
+
 static int close_range_part(unsigned int first, unsigned int last, void *flags) {
+    close_range_test_gate();
     return close_range_all(first, last, *(int *)flags);
+}
+
+// The system call itself on the one number no fd has (close_range_all() would emulate a missing call
+// by closing fds)
+static int close_range_unshare(void) {
+    static long (*raw_syscall)(long, ...) = NULL;
+    if (!raw_syscall) raw_syscall = (long (*)(long, ...))dlsym(RTLD_NEXT, "syscall");
+    if (!raw_syscall) {
+        errno = ENOSYS;
+        return -1;
+    }
+    return raw_syscall(__NR_close_range, ~0U, ~0U, CLOSE_RANGE_UNSHARE) == 0 ? 0 : -1;
+}
+
+static int close_range_kept(unsigned int first, unsigned int last, int flags) {
+    // The table is unshared first, once, even when every fd in the range is kept, and this thread
+    // goes on with its own copy of the kept list (kept_split()). Without the system call, it is
+    // emulated where nothing is kept, and refused otherwise.
+    if (flags & CLOSE_RANGE_UNSHARE) {
+        if (kept_split(close_range_unshare) == 0) flags &= ~CLOSE_RANGE_UNSHARE;
+        else if (errno != ENOSYS || kept_any() > 0) return -1;
+    }
+    // Close-on-exec only (CLOSE_RANGE_CLOEXEC) leaves the translator's files open
+    int snapshot[DDNATV_MAX_KEPT_FDS];
+    const int *kept = (flags & CLOSE_RANGE_CLOEXEC) ? g_cloexec_kept_fds : snapshot;
+    int kept_count = (flags & CLOSE_RANGE_CLOEXEC) ? g_cloexec_kept_count : kept_snapshot(snapshot);
+    if (kept_count == 0) return close_range_part(first, last, &flags);
+    return for_each_range_without(first, last, kept, kept_count, close_range_part, &flags);
 }
 
 int close_range(unsigned int first, unsigned int last, int flags) {
     if (!(flags & CLOSE_RANGE_CLOEXEC)) forget_proc_root_range(first, last);
-    // Close-on-exec only (CLOSE_RANGE_CLOEXEC) leaves the translator's files open
-    if (g_kept_fd_count > 0 && !(flags & CLOSE_RANGE_CLOEXEC)) {
-        return for_each_range_without(first, last, g_kept_fds, g_kept_fd_count, close_range_part, &flags);
-    }
-    return close_range_all(first, last, flags);
+    uint64_t ticket = kept_close_begin();
+    int r = close_range_kept(first, last, flags);
+    int saved = errno;
+    kept_close_end(ticket);
+    errno = saved;
+    return r;
 }
 
 // glibc's closefrom() makes the close_range system call itself, past the function above
