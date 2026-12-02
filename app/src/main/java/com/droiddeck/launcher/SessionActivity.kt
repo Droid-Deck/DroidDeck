@@ -2730,7 +2730,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         oscTrackpads = SessionPrefs.oscTrackpads(this)
         backHold = SessionPrefs.backHold(this)
         dockedMenuController = SessionPrefs.dockedMenuController(this)
-        sessionOrientation = SessionPrefs.orientation(this)
+        sessionOrientation = SessionPrefs.orientation(this, SessionState.mode)
         dualScreenSessionMode = SessionPrefs.dualScreenSessionMode(this)
         backActionsInverted = SessionPrefs.backActionsInverted(this)
         physicalShortcuts.bindings = PhysicalShortcuts.read(this)
