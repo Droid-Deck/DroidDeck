@@ -244,6 +244,7 @@ class InputSurfaceTouchTest {
         assertTrue(missed.isEmpty())
         assertFalse(view.takesTouchAt(250f, 210f))
         assertFalse(view.takesTouchAt(800f, 500f))
+        assertFalse(view.takesTouchAt(350f, 100f))
         show(up, down)
         assertFalse(view.takesTouchAt(500f, 210f))
         view.onTouchMiss = null
@@ -258,6 +259,18 @@ class InputSurfaceTouchTest {
         assertTrue(state().hatX() != 0 || state().hatY() != 0)
         touch(MotionEvent.ACTION_UP, 1 to (475f to 225f))
         assertFalse(view.takesTouchAt(750f, 225f))
+    }
+
+    @Test fun aSecondUpButtonDoesNotHideTheCross() {
+        show(InputSurfaceElement(InputControl.UP, .1f, .7f, .1f, .15f, "extra-up"),
+            InputSurfaceElement(InputControl.UP, .45f, .1f, .1f, .15f),
+            InputSurfaceElement(InputControl.DOWN, .45f, .45f, .1f, .15f),
+            InputSurfaceElement(InputControl.LEFT, .3f, .25f, .15f, .2f),
+            InputSurfaceElement(InputControl.RIGHT, .55f, .25f, .15f, .2f))
+        touch(MotionEvent.ACTION_DOWN, 1 to (500f to 200f))
+        assertEquals(-1, state().hatY())
+        touch(MotionEvent.ACTION_UP, 1 to (500f to 200f))
+        assertEquals(0, state().hatY())
     }
 
     @Test fun adaptiveSticksCaptureAroundThemAndTheLeftOneToTheEdge() {
