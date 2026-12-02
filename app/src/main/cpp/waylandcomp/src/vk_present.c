@@ -1499,8 +1499,7 @@ static void init_black_image(void) {
     g_vk.ResetFences(g_dev, 1, &g_fence);
     VkResult qr = g_vk.QueueSubmit(g_queue, 1, &si, g_fence);
     if (qr == VK_SUCCESS) {
-        zfg_commit_history_update();
-    VkResult fr = timed_wait(g_fence, 1000000000ULL);
+        VkResult fr = timed_wait(g_fence, 1000000000ULL);
         if (fr == VK_SUCCESS) g_black_state = 1;
         else if (fr == VK_ERROR_DEVICE_LOST) device_lost("black image");
     } else if (qr == VK_ERROR_DEVICE_LOST) {
@@ -3570,6 +3569,7 @@ static int pass_finish(const VkImage *srcs, VkImageLayout src_layout, struct vkp
         else LOGE("layer: effects pass submit failed (%d)", (int)qr);
         return -1;
     }
+    zfg_commit_history_update();
     VkResult fr = timed_wait(g_fence, 1000000000ULL);
     if (fr == VK_ERROR_DEVICE_LOST) { device_lost("layer pass"); return -1; }
     if (fr != VK_SUCCESS) { LOGE("layer: effects pass fence wait -> %s", vk_result_name(fr)); return -1; }
