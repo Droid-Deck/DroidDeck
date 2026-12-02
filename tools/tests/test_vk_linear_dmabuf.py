@@ -15,6 +15,8 @@ SRC = TESTS.parents[1] / "app/src/main/cpp/waylandcomp/src"
 LAYER_HARNESS = r'''
 #include <assert.h>
 #include <stdint.h>
+#include <string.h>
+#include <stdarg.h>
 #include <vulkan/vulkan.h>
 #include "vk_external_image_sync.h"
 #include "vk_linear_dmabuf.h"
@@ -42,6 +44,11 @@ static const uint32_t g_qfam = 2;
 %(width)s
 %(height)s
 static int black_fill_below(const struct draw_list *dl, int n) { (void)dl; (void)n; return 0; }
+#define LAYER_CANDIDATE_DIAGNOSTICS 32u
+static unsigned g_layer_candidate_diag_count;
+static int g_layer_candidate_diag_limit;
+static void droiddeck_log(const char *tag, const char *fmt, ...) { (void)tag; (void)fmt; }
+%(candidate_skip)s
 %(candidate)s
 
 static int candidate(struct vkp_image *img) {
@@ -135,6 +142,7 @@ class VkLinearDmabufTest(unittest.TestCase):
             "is_dmabuf": function(vk, "vkp_image_is_dmabuf"),
             "width": function(vk, "vkp_image_width"),
             "height": function(vk, "vkp_image_height"),
+            "candidate_skip": function(comp, "note_layer_candidate_skip"),
             "candidate": function(comp, "layer_candidate"),
         }
         with tempfile.TemporaryDirectory(prefix="droiddeck-vk-linear-layer-") as tmp:
