@@ -72,6 +72,13 @@ class ElfSeccompPatchTest {
     }
 
     @Test
+    fun aSiteWhoseRegisterIsReadBeforeTheHighHalfIsLeftAlone() {
+        // movz x1, #0x542a; add x2, x1, #1; movk x1, #0x802c, lsl #16; movk x2, #0x402c, lsl #16
+        val data = elfWith(0xd28a8541.toInt(), 0x91000422.toInt(), 0xf2b00581.toInt(), 0xf2a80582.toInt())
+        assertEquals(0, ElfSeccompPatch.patch(data))
+    }
+
+    @Test
     fun otherSystemCallsAreLeftAlone() {
         val svc = 0xd4000001.toInt()
         val data = elfWith(0xd2800ba8.toInt(), svc)

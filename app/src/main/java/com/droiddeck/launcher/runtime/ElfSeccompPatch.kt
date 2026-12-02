@@ -97,7 +97,8 @@ object ElfSeccompPatch {
                 buffer.putInt(next, NOP)
                 return true
             }
-            if ((movk and 0x1f) == register) return false
+            // Anything between that might read or write the register would see the old low half
+            if (intArrayOf(0, 5, 10, 16).any { (movk ushr it) and 0x1f == register }) return false
             next += 4
         }
         return false
