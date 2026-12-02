@@ -35,8 +35,25 @@ object LegacyNames {
     @Synchronized
     fun migrateEtc(root: File) {
         for ((old, new) in LINKED_DIRS) moveAndLink(File(root, old), File(root, new))
-        File(root, "etc/droiddeck/empty").mkdirs()
+        val empty = File(root, "etc/droiddeck/empty")
+        empty.mkdirs()
+        // It stands in for /sys/bus/pci/devices, and libpci exits the whole process on an entry it
+        // cannot parse; older builds let thermal bind mount points leak into it.
+        empty.listFiles()?.forEach { entry ->
+            runCatching { deleteWithoutFollowing(entry.toPath()) }.onFailure { Log.w(TAG, "could not clear $entry", it) }
+        }
+        File(root, NO_THERMAL).mkdirs()
     }
+
+    private fun deleteWithoutFollowing(path: java.nio.file.Path) {
+        if (Files.isDirectory(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            Files.newDirectoryStream(path).use { entries -> entries.forEach(::deleteWithoutFollowing) }
+        }
+        Files.deleteIfExists(path)
+    }
+
+    /** Stands in for a /sys/class/thermal the kernel won't list; proot adds the bound zones' mount points to it. */
+    const val NO_THERMAL = "etc/droiddeck/no-thermal"
 
     @Synchronized
     fun migrateRootfs(root: File) {
