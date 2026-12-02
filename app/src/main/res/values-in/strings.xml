@@ -4131,4 +4131,7 @@
     <string name="steam_store_linux_build">Game ini memasang versi Linux-nya. Pasang dari Steam.</string>
     <string name="game_zoom_title">Zoom game</string>
     <string name="game_zoom_hint">Sesuaikan pembesaran game dari 100% hingga 300%</string>
+    <string name="glasses_shortcut_group">Pintasan dalam game</string>
+    <string name="glasses_show_shortcut">Tampilkan pintasan Smart Glasses</string>
+    <string name="glasses_show_shortcut_hint">Tampilkan tombol Smart Glasses mengambang di atas game.</string>
 </resources>

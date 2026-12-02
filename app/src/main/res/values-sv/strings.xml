@@ -4161,4 +4161,7 @@
     <string name="steam_store_linux_build">Det här spelet installerar sin Linux-version. Installera det från Steam.</string>
     <string name="game_zoom_title">Spelzoom</string>
     <string name="game_zoom_hint">Justera spelförstoringen från 100 % till 300 %</string>
+    <string name="glasses_shortcut_group">Genväg i spelet</string>
+    <string name="glasses_show_shortcut">Visa Smart Glasses-genväg</string>
+    <string name="glasses_show_shortcut_hint">Visa den flytande Smart Glasses-knappen ovanpå spelet.</string>
 </resources>

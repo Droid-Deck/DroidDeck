@@ -4131,4 +4131,7 @@
     <string name="steam_store_linux_build">เกมนี้ติดตั้งเวอร์ชัน Linux ของตัวเอง ให้ติดตั้งจาก Steam</string>
     <string name="game_zoom_title">ซูมเกม</string>
     <string name="game_zoom_hint">ปรับการขยายเกมตั้งแต่ 100% ถึง 300%</string>
+    <string name="glasses_shortcut_group">ทางลัดในเกม</string>
+    <string name="glasses_show_shortcut">แสดงทางลัด Smart Glasses</string>
+    <string name="glasses_show_shortcut_hint">แสดงปุ่ม Smart Glasses แบบลอยทับบนเกม</string>
 </resources>

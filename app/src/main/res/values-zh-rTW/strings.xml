@@ -4129,4 +4129,7 @@
     <string name="steam_store_close_steam">請先關閉 Steam</string>
     <string name="steam_store_session_wait">請先暫停 Steam 下載</string>
     <string name="steam_store_linux_build">此遊戲會安裝其 Linux 版本。請透過 Steam 安裝。</string>
+    <string name="glasses_shortcut_group">遊戲內捷徑</string>
+    <string name="glasses_show_shortcut">顯示 Smart Glasses 捷徑</string>
+    <string name="glasses_show_shortcut_hint">在遊戲畫面上顯示浮動的 Smart Glasses 按鈕。</string>
 </resources>

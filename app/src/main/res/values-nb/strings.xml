@@ -4161,4 +4161,7 @@
     <string name="steam_store_linux_build">Dette spillet installerer Linux-versjonen sin. Installer det fra Steam.</string>
     <string name="game_zoom_title">Spillzoom</string>
     <string name="game_zoom_hint">Juster spillforstørrelsen fra 100 % til 300 %</string>
+    <string name="glasses_shortcut_group">Snarvei i spillet</string>
+    <string name="glasses_show_shortcut">Vis Smart Glasses-snarvei</string>
+    <string name="glasses_show_shortcut_hint">Vis den flytende Smart Glasses-knappen over spillet.</string>
 </resources>

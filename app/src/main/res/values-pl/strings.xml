@@ -4241,4 +4241,7 @@
     <string name="steam_store_linux_build">Ta gra instaluje swoją wersję dla Linuksa. Zainstaluj ją ze Steama.</string>
     <string name="game_zoom_title">Powiększenie gry</string>
     <string name="game_zoom_hint">Dostosuj powiększenie gry w zakresie od 100% do 300%</string>
+    <string name="glasses_shortcut_group">Skrót w grze</string>
+    <string name="glasses_show_shortcut">Pokaż skrót Smart Glasses</string>
+    <string name="glasses_show_shortcut_hint">Pokaż pływający przycisk Smart Glasses nad grą.</string>
 </resources>

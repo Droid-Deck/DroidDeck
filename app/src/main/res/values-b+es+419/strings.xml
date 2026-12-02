@@ -4199,4 +4199,7 @@
     <string name="steam_store_close_steam">Cierra Steam primero</string>
     <string name="steam_store_session_wait">Pausa primero la descarga de Steam</string>
     <string name="steam_store_linux_build">Este juego instala su versión para Linux. Instálalo desde Steam.</string>
+    <string name="glasses_shortcut_group">Acceso directo en el juego</string>
+    <string name="glasses_show_shortcut">Mostrar acceso directo de Smart Glasses</string>
+    <string name="glasses_show_shortcut_hint">Mostrar el botón flotante de Smart Glasses sobre el juego.</string>
 </resources>

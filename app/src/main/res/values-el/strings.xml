@@ -4161,4 +4161,7 @@
     <string name="steam_store_linux_build">Αυτό το παιχνίδι εγκαθιστά την έκδοσή του για Linux. Εγκαταστήστε το από το Steam.</string>
     <string name="game_zoom_title">Ζουμ παιχνιδιού</string>
     <string name="game_zoom_hint">Ρυθμίστε τη μεγέθυνση του παιχνιδιού από 100% έως 300%</string>
+    <string name="glasses_shortcut_group">Συντόμευση μέσα στο παιχνίδι</string>
+    <string name="glasses_show_shortcut">Εμφάνιση συντόμευσης Smart Glasses</string>
+    <string name="glasses_show_shortcut_hint">Εμφάνιση του αιωρούμενου κουμπιού Smart Glasses πάνω από το παιχνίδι.</string>
 </resources>

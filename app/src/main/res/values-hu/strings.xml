@@ -4161,4 +4161,7 @@
     <string name="steam_store_linux_build">Ez a játék a Linux-verzióját telepíti. Telepítsd a Steamből.</string>
     <string name="game_zoom_title">Játék nagyítása</string>
     <string name="game_zoom_hint">A játék nagyításának beállítása 100% és 300% között</string>
+    <string name="glasses_shortcut_group">Játékon belüli parancsikon</string>
+    <string name="glasses_show_shortcut">Smart Glasses parancsikon megjelenítése</string>
+    <string name="glasses_show_shortcut_hint">A játék fölött lebegő Smart Glasses gomb megjelenítése.</string>
 </resources>

@@ -4161,4 +4161,7 @@
     <string name="steam_store_linux_build">Bu oyun Linux sürümünü yükler. Steam\'den yükleyin.</string>
     <string name="game_zoom_title">Oyun yakınlaştırma</string>
     <string name="game_zoom_hint">Oyun yakınlaştırmasını %100 ile %300 arasında ayarlayın</string>
+    <string name="glasses_shortcut_group">Oyun içi kısayol</string>
+    <string name="glasses_show_shortcut">Smart Glasses kısayolunu göster</string>
+    <string name="glasses_show_shortcut_hint">Oyun üzerinde yüzen Smart Glasses düğmesini göster.</string>
 </resources>

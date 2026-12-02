@@ -2163,6 +2163,12 @@ object SessionPrefs {
             (resolutionChosen(context, SessionService.MODE_DESKTOP) || resolutionChosen(context, SessionService.MODE_DESKTOP, true))) SessionService.MODE_DESKTOP
         else prefMode(mode)
 
+    fun showGlassesShortcut(context: Context): Boolean = prefs(context).getBoolean("showGlassesShortcut", true)
+
+    fun setShowGlassesShortcut(context: Context, show: Boolean) {
+        prefs(context).edit().putBoolean("showGlassesShortcut", show).apply()
+    }
+
     fun pipAutoEnter(context: Context): Boolean = prefs(context).getBoolean("pipAutoEnter", true)
 
     fun setPipAutoEnter(context: Context, enabled: Boolean) {

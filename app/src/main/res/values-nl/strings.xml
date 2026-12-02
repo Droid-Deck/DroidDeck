@@ -4161,4 +4161,7 @@
     <string name="steam_store_linux_build">Deze game installeert zijn Linux-versie. Installeer hem via Steam.</string>
     <string name="game_zoom_title">Gamezoom</string>
     <string name="game_zoom_hint">Pas de spelvergroting aan van 100% tot 300%</string>
+    <string name="glasses_shortcut_group">Snelkoppeling in game</string>
+    <string name="glasses_show_shortcut">Smart Glasses-snelkoppeling tonen</string>
+    <string name="glasses_show_shortcut_hint">Toon de zwevende Smart Glasses-knop boven het spel.</string>
 </resources>

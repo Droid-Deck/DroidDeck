@@ -4200,4 +4200,7 @@
     <string name="steam_store_linux_build">Ce jeu installe sa version Linux. Installez-le depuis Steam.</string>
     <string name="game_zoom_title">Zoom du jeu</string>
     <string name="game_zoom_hint">Réglez le grossissement du jeu de 100 % à 300 %</string>
+    <string name="glasses_shortcut_group">Raccourci en jeu</string>
+    <string name="glasses_show_shortcut">Afficher le raccourci Smart Glasses</string>
+    <string name="glasses_show_shortcut_hint">Afficher le bouton flottant Smart Glasses par-dessus le jeu.</string>
 </resources>

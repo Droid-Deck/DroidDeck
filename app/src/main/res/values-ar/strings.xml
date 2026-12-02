@@ -4321,4 +4321,7 @@
     <string name="steam_store_linux_build">تثبّت هذه اللعبة إصدار Linux الخاص بها. ثبّتها من Steam.</string>
     <string name="game_zoom_title">تكبير اللعبة</string>
     <string name="game_zoom_hint">اضبط تكبير اللعبة من 100% إلى 300%</string>
+    <string name="glasses_shortcut_group">اختصار داخل اللعبة</string>
+    <string name="glasses_show_shortcut">إظهار اختصار النظارات الذكية</string>
+    <string name="glasses_show_shortcut_hint">إظهار زر النظارات الذكية العائم فوق اللعبة.</string>
 </resources>

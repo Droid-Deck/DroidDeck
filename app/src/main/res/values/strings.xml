@@ -3409,6 +3409,9 @@
     <string name="glasses_status">%1$d×%2$d · %3$d Hz · %4$s</string>
     <string name="glasses_mode_2d">2D</string>
     <string name="glasses_mode_3d">3D</string>
+    <string name="glasses_shortcut_group">In-game shortcut</string>
+    <string name="glasses_show_shortcut">Show Smart Glasses shortcut</string>
+    <string name="glasses_show_shortcut_hint">Show the floating Smart Glasses button over the game.</string>
     <string name="glasses_game_on">Game on glasses</string>
     <string name="glasses_game_on_hint">Show the game only on the glasses. Off: the phone shows it and Android mirrors the phone.</string>
     <string name="glasses_display">Display</string>
