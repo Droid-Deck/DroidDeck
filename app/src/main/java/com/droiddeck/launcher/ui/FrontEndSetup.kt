@@ -518,7 +518,11 @@ internal fun SetupPanel(
                                 ChoiceRow(
                                     host, "orientation", stringResource(R.string.setup_session_orientation), stringResource(R.string.setup_session_orientation_hint),
                                     SessionPrefs.orientationOptions.map { (value, label) -> value to stringResource(label) },
-                                    s.orientation, onPick = a.onOrientation,
+                                    s.orientation, onPick = { value ->
+                                        a.onOrientation(value)
+                                        steamOrientation = SessionPrefs.orientation(ctx, "steam")
+                                        desktopOrientation = SessionPrefs.orientation(ctx, "desktop")
+                                    },
                                 )
                                 ChoiceRow(
                                     host, "orientation-steam", stringResource(R.string.setup_session_orientation) + " (Steam)", stringResource(R.string.setup_session_orientation_hint),
