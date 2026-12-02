@@ -77,7 +77,7 @@
         android:allowBackup="false"
         android:allowAudioPlaybackCapture="true"
         android:icon="@mipmap/ic_launcher"
-        android:label="@string/app_name"
+        android:label="${appLabel}"
         android:theme="@style/AppTheme"
         android:hardwareAccelerated="true"
         android:largeHeap="true"

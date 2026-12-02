@@ -320,6 +320,7 @@ class DrawerActions(
     val onWowChat: (String?) -> Unit = {},
     val onSteamMenu: (() -> Unit)?,
     val onQam: (() -> Unit)?,
+    val onAssistant: (() -> Unit)? = null,
     val controllerConnected: Boolean = false,
     val achievementsGame: com.droiddeck.launcher.stores.StoreAchievements.Game? = null,
     val achievementsTitle: String? = null,
@@ -1012,6 +1013,12 @@ private fun DrawerSessionPage(host: MenuHost, a: DrawerActions, track: (String) 
         if (a.pipSupported) DrawerActionButton(stringResource(R.string.pip_title), Icons.Outlined.PictureInPictureAlt, modifier = track("pip")) {
             host.open = null
             a.onPip()
+        }
+        a.onAssistant?.let { open ->
+            DrawerActionButton("AIアシスタント", Icons.Outlined.AutoFixHigh, modifier = track("assistant")) {
+                host.open = null
+                open()
+            }
         }
     }
     val suspendChoices = listOf(
