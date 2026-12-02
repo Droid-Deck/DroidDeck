@@ -63,6 +63,24 @@ object SessionPrefs {
             .takeIf { value -> orientationOptions.any { it.first == value } }
             ?: ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
 
+    fun orientation(context: Context, mode: String?): Int {
+        val key = when (mode) {
+            "steam", SessionService.MODE_STEAM, SessionService.MODE_RUN -> "orientation.steam"
+            "desktop", SessionService.MODE_DESKTOP -> "orientation.desktop"
+            else -> null
+        } ?: return orientation(context)
+        val stored = prefs(context).getInt(key, Int.MIN_VALUE)
+        return if (stored == Int.MIN_VALUE) orientation(context)
+            else stored.takeIf { value -> orientationOptions.any { it.first == value } } ?: orientation(context)
+    }
+
+    fun setOrientation(context: Context, mode: String, orientation: Int) {
+        require(mode == "steam" || mode == "desktop")
+        require(orientationOptions.any { it.first == orientation })
+        val key = if (mode == "steam") "orientation.steam" else "orientation.desktop"
+        prefs(context).edit().putInt(key, orientation).apply()
+    }
+
     /** The session menu's width in dp the user dragged it to; null keeps the default. */
     fun drawerWidthDp(context: Context): Int? = prefs(context).getInt("drawerWidthDp", 0).takeIf { it > 0 }
 
@@ -75,11 +93,19 @@ object SessionPrefs {
         prefs(context).edit().putInt("orientation", orientation).apply()
     }
 
-    fun windowOrientation(context: Context, followScreen: Boolean, smallestWidthDp: Int): Int =
-        if (followScreen && smallestWidthDp >= SessionDisplay.UNFOLDED_MIN_DP && !prefs(context).contains("orientation"))
+    fun windowOrientation(context: Context, followScreen: Boolean, smallestWidthDp: Int, mode: String? = null): Int {
+        val modeKey = when (mode) {
+            "steam", SessionService.MODE_STEAM, SessionService.MODE_RUN -> "orientation.steam"
+            "desktop", SessionService.MODE_DESKTOP -> "orientation.desktop"
+            else -> null
+        }
+        val preferences = prefs(context)
+        if (modeKey != null && preferences.contains(modeKey)) return orientation(context, mode)
+        return if (followScreen && smallestWidthDp >= SessionDisplay.UNFOLDED_MIN_DP && !preferences.contains("orientation"))
             ActivityInfo.SCREEN_ORIENTATION_USER else orientation(context)
+    }
 
-    fun portrait(context: Context): Boolean = when (orientation(context)) {
+    fun portrait(context: Context, mode: String? = null): Boolean = when (orientation(context, mode)) {
         ActivityInfo.SCREEN_ORIENTATION_PORTRAIT -> true
         ActivityInfo.SCREEN_ORIENTATION_USER ->
             context.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
