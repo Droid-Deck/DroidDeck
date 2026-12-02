@@ -152,6 +152,8 @@ internal fun SetupPanel(
 ) {
     val host = rememberMenuHost()
     val ctx = LocalContext.current
+    var steamOrientation by remember { mutableStateOf(SessionPrefs.orientation(ctx, "steam")) }
+    var desktopOrientation by remember { mutableStateOf(SessionPrefs.orientation(ctx, "desktop")) }
     var hideHomeFromRecents by remember { mutableStateOf(com.droiddeck.launcher.core.AppUiPrefs.hideHomeFromRecents(ctx)) }
     var processLimitBusy by remember { mutableStateOf(false) }
     var processLimitMessage by remember { mutableStateOf<String?>(null) }
@@ -517,6 +519,22 @@ internal fun SetupPanel(
                                     host, "orientation", stringResource(R.string.setup_session_orientation), stringResource(R.string.setup_session_orientation_hint),
                                     SessionPrefs.orientationOptions.map { (value, label) -> value to stringResource(label) },
                                     s.orientation, onPick = a.onOrientation,
+                                )
+                                ChoiceRow(
+                                    host, "orientation-steam", stringResource(R.string.setup_session_orientation) + " (Steam)", stringResource(R.string.setup_session_orientation_hint),
+                                    SessionPrefs.orientationOptions.map { (value, label) -> value to stringResource(label) },
+                                    steamOrientation, onPick = { value ->
+                                        steamOrientation = value
+                                        SessionPrefs.setOrientation(ctx, "steam", value)
+                                    },
+                                )
+                                ChoiceRow(
+                                    host, "orientation-desktop", stringResource(R.string.setup_session_orientation) + " (Desktop)", stringResource(R.string.setup_session_orientation_hint),
+                                    SessionPrefs.orientationOptions.map { (value, label) -> value to stringResource(label) },
+                                    desktopOrientation, onPick = { value ->
+                                        desktopOrientation = value
+                                        SessionPrefs.setOrientation(ctx, "desktop", value)
+                                    },
                                 )
                                 ToggleRow(
                                     host, "launcher-fullscreen", stringResource(R.string.setup_fullscreen),
