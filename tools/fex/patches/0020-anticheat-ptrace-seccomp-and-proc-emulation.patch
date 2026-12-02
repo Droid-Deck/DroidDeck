@@ -1,3 +1,6 @@
+Source: https://github.com/StonkGuy/FEX branch eac-2611 (tag eac-2611.1)
+Copyright (c) StonkGuy and FEX contributors, MIT licence
+
 diff --git a/FEXCore/Source/CMakeLists.txt b/FEXCore/Source/CMakeLists.txt
 index 61385d2c3..b515a4a02 100644
 --- a/FEXCore/Source/CMakeLists.txt
