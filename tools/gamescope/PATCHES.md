@@ -494,5 +494,6 @@ gamescope returned the buffer to the client on that release, and a client whose 
 fences attached to a dma-buf then drew into it while the display was still scanning it out, which showed as black
 tiles in compressed buffers. A forwarded client buffer now stays held until `poll(POLLOUT)` on its dma-buf reports
 that the display has finished with it, on a waiter thread so nothing else blocks. A release that arrives after the
-buffer was shown again is dropped, so the later release decides. Composite output images keep the 0146 path, and a
+buffer was shown again is dropped, so the later release decides. A pending wait holds its own reference on the
+buffer, since that later release can drop the host's reference before the wait ends. Composite output images keep the 0146 path, and a
 host that waits for the fence itself releases buffers that are already idle, so nothing changes there.
