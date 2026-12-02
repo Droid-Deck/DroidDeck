@@ -2152,6 +2152,7 @@
     <string name="bottom_qam_layout_left">Sinistra</string>
     <string name="bottom_qam_layout_center">Centro</string>
     <string name="bottom_qam_layout_right">Destra</string>
+    <string name="bottom_qam_layout_split">Diviso</string>
     <string name="bottom_qam_unavailable">Il menu di accesso rapido di Steam non è ancora disponibile.</string>
     <string name="bottom_page_telemetry">Statistiche di gioco</string>
     <string name="bottom_hud_group">HUD dello schermo inferiore</string>

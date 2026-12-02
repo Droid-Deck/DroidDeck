@@ -2111,6 +2111,7 @@
     <string name="bottom_qam_layout_left">左側</string>
     <string name="bottom_qam_layout_center">置中</string>
     <string name="bottom_qam_layout_right">右側</string>
+    <string name="bottom_qam_layout_split">分割</string>
     <string name="bottom_qam_unavailable">Steam 快速存取選單暫時無法使用。</string>
     <string name="bottom_page_telemetry">遊戲內數據</string>
     <string name="bottom_hud_group">下螢幕 HUD</string>

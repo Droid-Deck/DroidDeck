@@ -2136,6 +2136,7 @@
     <string name="bottom_qam_layout_left">Links</string>
     <string name="bottom_qam_layout_center">Midden</string>
     <string name="bottom_qam_layout_right">Rechts</string>
+    <string name="bottom_qam_layout_split">Gesplitst</string>
     <string name="bottom_qam_unavailable">Het menu Snelle toegang van Steam is nog niet beschikbaar.</string>
     <string name="bottom_page_telemetry">In-game statistieken</string>
     <string name="bottom_hud_group">HUD op het onderste scherm</string>

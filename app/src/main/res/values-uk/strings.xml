@@ -2186,6 +2186,7 @@
     <string name="bottom_qam_layout_left">Ліворуч</string>
     <string name="bottom_qam_layout_center">По центру</string>
     <string name="bottom_qam_layout_right">Праворуч</string>
+    <string name="bottom_qam_layout_split">Розділений</string>
     <string name="bottom_qam_unavailable">Меню швидкого доступу Steam ще недоступне.</string>
     <string name="bottom_page_telemetry">Ігрова статистика</string>
     <string name="bottom_hud_group">HUD на нижньому екрані</string>
