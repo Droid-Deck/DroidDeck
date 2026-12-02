@@ -44,6 +44,7 @@ open class GuestWorker : Service() {
             val targets = data.createIntArray() ?: IntArray(fds.size) { it }
             val fillBinderFd = data.readInt() != 0
             val go = data.readFileDescriptor()
+            val nice = data.readInt()
             reply?.writeInt(Process.myPid())
             Handler(Looper.getMainLooper()).post {
                 // The app writes a byte once it has the reply and has taken the launch on: an exec
@@ -66,7 +67,7 @@ open class GuestWorker : Service() {
                     byte(GO_TIMEOUT_MS) == 1 && Os.write(go.fileDescriptor, byteArrayOf(1), 0, 1) == 1 && byte(-1) == 1
                 }.getOrElse { why = it.toString(); false }
                 go.close()
-                if (committed) exec(argv, env, fds, targets, fillBinderFd)
+                if (committed) exec(argv, env, fds, targets, fillBinderFd, nice)
                 else {
                     Log.w(TAG, "launch not committed ($why): not running ${argv.firstOrNull()}")
                     Process.killProcess(Process.myPid())
@@ -78,7 +79,8 @@ open class GuestWorker : Service() {
 
     override fun onBind(intent: Intent): IBinder = binder
 
-    private fun exec(argv: Array<String>, env: Array<String>, fds: List<ParcelFileDescriptor?>, targets: IntArray, fillBinderFd: Boolean) {
+    private fun exec(argv: Array<String>, env: Array<String>, fds: List<ParcelFileDescriptor?>, targets: IntArray, fillBinderFd: Boolean,
+                     nice: Int) {
         try {
             val top = targets.maxOrNull() ?: 2
             val (binderTop, binderFd) = keepBinderOpen(maxOf(BINDER_FDS, top + 1))
@@ -105,6 +107,10 @@ open class GuestWorker : Service() {
             // This thread blocks SIGQUIT, SIGUSR1 and SIGPIPE (Android's runtime), and an exec keeps
             // that: the program's hook sets DDH_SIGMASK instead (none blocked, unless the request says).
             val mask = if (env.any { it.startsWith("DDH_SIGMASK=") }) emptyList() else listOf("DDH_SIGMASK=0")
+            // Android raised this thread to THREAD_PRIORITY_TOP_APP_BOOST (a service the top app binds with
+            // BIND_IMPORTANT is scheduled as the top app); the program and its threads would keep it and
+            // run ahead of the game. They get the asker's priority instead, as a forked child would.
+            runCatching { Process.setThreadPriority(nice) }
             Os.execve(argv[0], argv.map(fill).toTypedArray(),
                 env.filterNot { it.startsWith("DDH_WORKER_PID=") }.map(fill).toTypedArray() + mask +
                     "DDH_WORKER_PID=${Process.myPid()}")
@@ -256,6 +262,8 @@ object GuestWorkers {
         /** The session it runs a program for ([serve]'s number). */
         @Volatile var session = 0
         @Volatile var onExit: ((Int) -> Unit)? = null
+        /** The priority it runs its program at: the asker's (a guest, or the app thread that started it). */
+        @Volatile var nice = 0
         /** Set once its program was handed over: only then does its end count as the program's. */
         @Volatile var started = false
         /** Between the pid and the last word of a launch (under the slots lock): its end is held back. */
@@ -286,6 +294,10 @@ object GuestWorkers {
     private val receiving = java.util.concurrent.atomic.AtomicInteger()
     private val connections = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "guest-worker-binder").apply { isDaemon = true } }
     @Volatile private var server: Thread? = null
+    // Android sets a worker's main thread to THREAD_PRIORITY_TOP_APP_BOOST again each time the app returns to the top
+    private const val TOP_APP_BOOST = -10
+    private const val PRIORITY_CHECK_MS = 2000L
+    @Volatile private var keeper: Thread? = null
 
     /** The app, once [attach] or [serve] ran in its main process; null before. */
     @Volatile var context: Context? = null
@@ -332,7 +344,8 @@ object GuestWorkers {
      */
     private fun start(context: Context, argv: List<String>, env: List<String>, fds: List<ParcelFileDescriptor>, targets: IntArray,
                       guest: Boolean, onExit: (Int) -> Unit, commit: (Int) -> Boolean = { true },
-                      confirmed: () -> Boolean = { true }, owner: Int = session): Int {
+                      confirmed: () -> Boolean = { true }, owner: Int = session,
+                      nice: Int = Process.getThreadPriority(Process.myTid())): Int {
         val app = context.applicationContext
         if (guest && owner <= stopped) {
             Log.w(TAG, (if (owner == 0) "a request naming no session" else "session $owner is stopping") +
@@ -348,6 +361,7 @@ object GuestWorkers {
         slot.guest = guest
         slot.session = owner
         slot.onExit = onExit
+        slot.nice = nice
         refill(app)
         // The worker execs once a byte comes through this socket: after the reply has reached us, so
         // that its exec does not cut the reply off, and after the slot is marked started. Closed
@@ -365,6 +379,7 @@ object GuestWorkers {
             data.writeIntArray(targets)
             data.writeInt(if (guest) 0 else 1)
             data.writeFileDescriptor(go[0].fileDescriptor)
+            data.writeInt(nice)
             slot.service!!.transact(GuestWorker.RUN, data, reply, 0)
             // The worker has its own copy: with ours closed (and the request's, which holds one too),
             // a worker that gave up leaves no reader
@@ -562,12 +577,35 @@ object GuestWorkers {
         this.context = context.applicationContext
     }
 
+    /** Puts a running program's main thread back to its asker's priority after Android boosted it (once started, never stops). */
+    private fun keepPriorities() {
+        synchronized(this) {
+            if (keeper != null) return
+            keeper = Thread({
+                while (true) {
+                    try {
+                        Thread.sleep(PRIORITY_CHECK_MS)
+                    } catch (_: InterruptedException) {
+                        return@Thread
+                    }
+                    val running = synchronized(slots) {
+                        slots.filterNotNull().filter { it.started && it.pid > 0 && it.nice != TOP_APP_BOOST }
+                    }
+                    for (s in running) runCatching {
+                        if (Process.getThreadPriority(s.pid) == TOP_APP_BOOST) Process.setThreadPriority(s.pid, s.nice)
+                    }
+                }
+            }, "guest-worker-priority").apply { isDaemon = true; start() }
+        }
+    }
+
     /** Starts a session's use of the workers (and the spawn socket, once); returns its number. */
     fun serve(context: Context): Int {
         val app = context.applicationContext
         this.context = app
         val number = synchronized(slots) { warmTarget = WARM_WORKERS; ++session }
         refill(app)
+        keepPriorities()
         synchronized(this) {
             if (server != null) return number
             server = Thread({
@@ -742,7 +780,9 @@ object GuestWorkers {
             // A request that names none is refused (start() runs nothing for session 0): the hook and
             // droiddeck-spawn always name it, and which session's it is cannot be told otherwise.
             val owner = request.optInt("session", 0).coerceAtLeast(0)
-            val pid = start(app, command, env.map { (k, v) -> "$k=$v" }, programFds, targets, true, owner = owner, onExit = { code ->
+            // The sender is the forked child (or droiddeck-spawn): its priority is the one the program would inherit
+            val nice = runCatching { Process.getThreadPriority(client.peerCredentials.pid) }.getOrDefault(Process.THREAD_PRIORITY_DEFAULT)
+            val pid = start(app, command, env.map { (k, v) -> "$k=$v" }, programFds, targets, true, owner = owner, nice = nice, onExit = { code ->
                 status = code
                 if (table != null && slot >= 0) reportExit(table, slot, code, parent, child, worker)
                 exited.countDown()
