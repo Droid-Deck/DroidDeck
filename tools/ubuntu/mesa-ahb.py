@@ -96,7 +96,22 @@ def apply(root):
         if text.count(old) != 2:
             raise ValueError("Incompatible Mesa acquire sync imports")
         path.write_text(text.replace(old, new))
+    apply_wsi_sync(root)
     apply_kgsl(root)
+
+
+def apply_wsi_sync(root):
+    path = Path(root) / "src/vulkan/wsi/wsi_common_drm.c"
+    text = path.read_text()
+    old = ("wsi_dma_buf_import_sync_file(int dma_buf_fd, int sync_file_fd)\n"
+           "{\n")
+    new = old + ("   /* Vulkan SYNC_FD -1 represents an already-signaled payload. */\n"
+                 "   if (sync_file_fd == -1)\n"
+                 "      return VK_SUCCESS;\n\n")
+    if new not in text:
+        if text.count(old) != 1:
+            raise ValueError("Incompatible Mesa dma-buf sync import")
+        path.write_text(text.replace(old, new))
 
 
 def apply_kgsl(root):

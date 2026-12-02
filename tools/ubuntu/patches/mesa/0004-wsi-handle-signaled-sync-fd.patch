@@ -1,0 +1,14 @@
+diff --git a/src/vulkan/wsi/wsi_common_drm.c b/src/vulkan/wsi/wsi_common_drm.c
+--- a/src/vulkan/wsi/wsi_common_drm.c
++++ b/src/vulkan/wsi/wsi_common_drm.c
+@@ -69,6 +69,10 @@
+ static VkResult
+ wsi_dma_buf_import_sync_file(int dma_buf_fd, int sync_file_fd)
+ {
++   /* Vulkan SYNC_FD -1 represents an already-signaled payload. */
++   if (sync_file_fd == -1)
++      return VK_SUCCESS;
++
+    struct dma_buf_import_sync_file import = {
+       .flags = DMA_BUF_SYNC_RW,
+       .fd = sync_file_fd,
