@@ -33,6 +33,7 @@ void vkp_framegen_set_pacer(int on);
 /* Output k of the last run (k == gens: its real frame): when its real frame reached the compositor, the game
  * moment it shows, and the refresh the pacer timed it for (0: none). */
 void vkp_framegen_output_meta(int k, int gens, int64_t *issue, int64_t *content, int64_t *planned);
+int vkp_framegen_output_is_fallback(int k);
 /* The last run's GPU work finished (the compositor's fence signalled). */
 void vkp_framegen_completed(void);
 /* A real frame the pacer timed for planned_ns was shown at shown_ns. */
