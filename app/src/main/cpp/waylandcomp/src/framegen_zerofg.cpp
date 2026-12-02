@@ -155,8 +155,7 @@ float layer_phase(uint32_t index, uint32_t count, uint64_t period) {
     return static_cast<float>(std::clamp(phase, 0.05, 0.95));
 }
 
-// Through the swapchain the compositor presents the group back to back in FIFO: generated frame
-// [index] is shown (count - index) refreshes before B, and B (count_A - count) refreshes later after A
+// FIFO presents the generated group and B back-to-back; phase uses the measured real-frame span.
 float pair_phase(uint32_t index, uint32_t count) {
     if (g_external_count == count && index < count) return std::clamp(g_external_phases[index], 0.01f, 0.99f);
     const float even = static_cast<float>(index + 1) / static_cast<float>(count + 1);
