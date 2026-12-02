@@ -4316,4 +4316,5 @@
     <string name="steam_store_linux_build">تثبّت هذه اللعبة إصدار Linux الخاص بها. ثبّتها من Steam.</string>
     <string name="game_zoom_title">تكبير اللعبة</string>
     <string name="game_zoom_hint">اضبط تكبير اللعبة من 100% إلى 300%</string>
+    <string name="game_steam_offline_uncached">Steam في وضع عدم الاتصال ولم يحمّل %1$s بعد. اتصل بالإنترنت في Steam مرة واحدة لتشغيلها.</string>
 </resources>

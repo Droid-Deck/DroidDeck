@@ -4156,4 +4156,5 @@
     <string name="steam_store_linux_build">Dette spillet installerer Linux-versjonen sin. Installer det fra Steam.</string>
     <string name="game_zoom_title">Spillzoom</string>
     <string name="game_zoom_hint">Juster spillforstørrelsen fra 100 % til 300 %</string>
+    <string name="game_steam_offline_uncached">Steam er i frakoblet modus og har ikke lastet inn %1$s ennå. Gå tilkoblet i Steam én gang for å spille det.</string>
 </resources>

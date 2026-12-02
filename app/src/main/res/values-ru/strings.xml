@@ -4237,4 +4237,5 @@
     <string name="steam_store_linux_build">Эта игра устанавливает свою версию для Linux. Установите её из Steam.</string>
     <string name="game_zoom_title">Масштаб игры</string>
     <string name="game_zoom_hint">Настройте увеличение игры от 100% до 300%</string>
+    <string name="game_steam_offline_uncached">Steam в автономном режиме и ещё не загрузил %1$s. Чтобы играть, один раз переведите Steam в сеть.</string>
 </resources>

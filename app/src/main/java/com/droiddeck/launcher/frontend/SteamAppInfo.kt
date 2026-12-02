@@ -80,20 +80,38 @@ object SteamAppInfo {
 
     private fun JSONArray?.strings(): List<String> = if (this == null) emptyList() else (0 until length()).map { optString(it) }
 
-    internal fun read(file: File, appId: Int): Info? {
-        if (!file.isFile) return null
+    internal fun read(file: File, appId: Int): Info? = scan(file, appId, unreadable = null, missing = null) { raf, entry ->
+        if (entry.size > 64L * 1024 * 1024) return@scan null
+        val body = ByteArray(entry.size.toInt())
+        raf.readFully(body)
+        val strings = entry.tableAt?.let { readStrings(raf, it) }
+        val kv = ByteBuffer.wrap(body, entry.fixed, body.size - entry.fixed).order(ByteOrder.LITTLE_ENDIAN)
+        val tree = readMap(kv, strings)
+        @Suppress("UNCHECKED_CAST")
+        val app = (tree["appinfo"] as? Map<String, Any>) ?: tree
+        infoOf(app)
+    }
+
+    fun cached(file: File, appId: Int): Boolean? =
+        runCatching { scan(file, appId, unreadable = null, missing = false) { _, _ -> true } }
+            .onFailure { Log.w(TAG, "appinfo: ${it.javaClass.simpleName}") }
+            .getOrNull()
+
+    private class Entry(val fixed: Int, val tableAt: Long?, val size: Long)
+
+    private fun <T> scan(file: File, appId: Int, unreadable: T, missing: T, found: (RandomAccessFile, Entry) -> T): T {
+        if (!file.isFile) return unreadable
         RandomAccessFile(file, "r").use { raf ->
             val head = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
             raf.readFully(head.array(), 0, 8)
             val magic = head.getInt(0)
             val version = magic and 0xFF
-            if (magic ushr 8 != 0x075644 || version !in 0x27..0x29) return null
-            var strings: List<String>? = null
+            if (magic ushr 8 != 0x075644 || version !in 0x27..0x29) return unreadable
+            var tableAt: Long? = null
             var pos = 8L
             if (version >= 0x29) {
                 raf.readFully(head.array(), 8, 8)
-                val tableAt = head.getLong(8)
-                strings = readStrings(raf, tableAt)
+                tableAt = head.getLong(8)
                 pos = 16L
             }
             val fixed = if (version >= 0x28) 4 + 4 + 8 + 20 + 4 + 20 else 4 + 4 + 8 + 20 + 4
@@ -103,20 +121,11 @@ object SteamAppInfo {
                 raf.readFully(entry.array(), 0, 8)
                 val id = entry.getInt(0)
                 val size = entry.getInt(4).toLong() and 0xFFFFFFFFL
-                if (id == 0) return null
-                if (id == appId) {
-                    if (size > 64L * 1024 * 1024) return null
-                    val body = ByteArray(size.toInt())
-                    raf.readFully(body)
-                    val kv = ByteBuffer.wrap(body, fixed, body.size - fixed).order(ByteOrder.LITTLE_ENDIAN)
-                    val tree = readMap(kv, strings)
-                    @Suppress("UNCHECKED_CAST")
-                    val app = (tree["appinfo"] as? Map<String, Any>) ?: tree
-                    return infoOf(app)
-                }
+                if (id == 0) return missing
+                if (id == appId) return found(raf, Entry(fixed, tableAt, size))
                 pos += 8 + size
             }
-            return null
+            return missing
         }
     }
 

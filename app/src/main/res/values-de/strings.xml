@@ -4156,4 +4156,5 @@
     <string name="steam_store_linux_build">Dieses Spiel installiert seine Linux-Version. Installiere es über Steam.</string>
     <string name="game_zoom_title">Spielzoom</string>
     <string name="game_zoom_hint">Spielvergrößerung von 100 % bis 300 % anpassen</string>
+    <string name="game_steam_offline_uncached">Steam ist im Offlinemodus und hat %1$s noch nicht geladen. Gehe einmal in Steam online, um es zu spielen.</string>
 </resources>

@@ -4126,4 +4126,5 @@
     <string name="steam_store_linux_build">Permainan ini memasang versi Linuxnya. Pasang daripada Steam.</string>
     <string name="game_zoom_title">Zum permainan</string>
     <string name="game_zoom_hint">Laraskan pembesaran permainan daripada 100% hingga 300%</string>
+    <string name="game_steam_offline_uncached">Steam dalam mod luar talian dan belum memuatkan %1$s. Pergi dalam talian dalam Steam sekali untuk memainkannya.</string>
 </resources>
