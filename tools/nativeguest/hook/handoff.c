@@ -1274,6 +1274,30 @@ static int ddh_job_control_job(void) {
     return ddh_waiter(parent) && (pid_t)syscall(SYS_getpgid, 0) != (pid_t)syscall(SYS_getpgid, parent);
 }
 
+// Whether this is a program a desktop launcher starts for the user (DD_HANDOFF_LAUNCHERS names the
+// launchers: Plasma's shell, KRunner, Dolphin): a plain fork and exec, still in the launcher's process
+// group and session, with no controlling terminal. Those launchers are Qt programs, which wait with
+// waitpid() once they have no pidfds (privileged.c), so the program's exit reaches them. A child the
+// launcher set up as a terminal's (a session and a terminal of its own) stays its own child.
+static int ddh_launched(const char *filename, char *const argv[], char *const envp[]) {
+    const char *list = ddh_env(envp, "DD_HANDOFF_LAUNCHERS");
+    if (!list || !*list || ddh_exec_stub(filename) || ddh_pressure_keeps(filename, argv)) return 0;
+    pid_t parent = (pid_t)syscall(SYS_getppid);
+    char path[48], name[32];
+    snprintf(path, sizeof(path), "/proc/%d/comm", (int)parent);
+    if (ddh_read_proc(path, name, sizeof(name)) <= 0) return 0;
+    name[strcspn(name, "\n")] = 0;
+    if (!ddh_listed(list, name, NULL)) return 0;
+    if ((pid_t)syscall(SYS_getpgid, 0) != (pid_t)syscall(SYS_getpgid, parent) ||
+        (pid_t)syscall(SYS_getsid, 0) != (pid_t)syscall(SYS_getsid, parent))
+        return 0;
+    // /dev/tty opens only for a process with a controlling terminal
+    int tty = (int)call_orig_syscall(SYS_openat, (unsigned long)AT_FDCWD, (unsigned long)"/dev/tty",
+                                     O_RDONLY | O_NOCTTY | O_NONBLOCK | O_CLOEXEC, 0, 0, 0);
+    if (tty >= 0) syscall(SYS_close, tty);
+    return tty < 0;
+}
+
 static int ddh_pressed(const char *filename, char *const argv[], char *const envp[]) {
     if (ddh_exec_stub(filename) || ddh_pressure_keeps(filename, argv) || !ddh_waiter((pid_t)syscall(SYS_getppid))) return 0;
     // Not a job in the foreground of its controlling terminal: a handed-off program has none (the
@@ -1364,7 +1388,8 @@ static void ddh_try_as(const char *filename, char *const argv[], char *const env
         ddh_debug(envp, "a job-control job:", filename);
         return;
     }
-    if (!ddh_program_listed(list, match_file, match_argv) && !ddh_pressed(match_file, match_argv, envp)) {
+    if (!ddh_program_listed(list, match_file, match_argv) && !ddh_launched(match_file, match_argv, envp) &&
+        !ddh_pressed(match_file, match_argv, envp)) {
         ddh_debug(envp, "not listed:", filename);
         return;
     }

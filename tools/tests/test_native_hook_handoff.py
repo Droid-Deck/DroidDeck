@@ -1480,7 +1480,7 @@ class NativeHookHandoffTest(unittest.TestCase):
             raise RuntimeError("workers that may still run: %s" % failed)
 
     def run_parent(self, *argv, handoff="target", hook=True, reports=True, pressure=None, as_shell=False, terminal=False,
-                   delay=0, extra_env=None):
+                   delay=0, extra_env=None, parent_name=None):
         name = "dd-handoff-test-%d-%s-%s-%d" % (os.getpid(), self.id().rsplit(".", 1)[-1], handoff, hook)
         spawner = FakeSpawner(name, self.prefix or [], self.root, reports, delay)
         spawner.start()
@@ -1496,9 +1496,9 @@ class NativeHookHandoffTest(unittest.TestCase):
             hook_env["QEMU_LD_PREFIX"] = self.prefix[self.prefix.index("-L") + 1]
         env = {k: v for k, v in os.environ.items() if k not in hook_env}
         prefix, parent = list(self.prefix or []), str(self.parent)
-        if as_shell:
-            # the hook tells a shell's child by its parent's name (qemu-user takes the program's)
-            shell = Path(self.tmp.name) / ("shell-%s" % self.id().rsplit(".", 1)[-1]) / "bash"
+        if as_shell or parent_name:
+            # the hook tells a shell's or a launcher's child by its parent's name (qemu-user takes the program's)
+            shell = Path(self.tmp.name) / ("shell-%s" % self.id().rsplit(".", 1)[-1]) / (parent_name or "bash")
             shell.parent.mkdir(exist_ok=True)
             shutil.copy(parent, shell)
             parent = str(shell)
@@ -1705,6 +1705,41 @@ class NativeHookHandoffTest(unittest.TestCase):
     def test_below_the_limit_a_shells_child_is_not(self):
         result, requests, out = self.run_parent("wait", "3", handoff="other", pressure=1000, as_shell=True)
         self.assertEqual([], requests)
+        self.assertEqual(self.child_status, result.get("exit"), out.stdout)
+
+    def run_launcher(self, *argv, parent_name="plasmashell", **kwargs):
+        return self.run_parent(*argv, handoff="other", pressure=1000, parent_name=parent_name,
+                               extra_env={"DD_HANDOFF_LAUNCHERS": "plasmashell:krunner"}, **kwargs)
+
+    def test_a_program_a_desktop_launcher_starts_is_handed_off(self):
+        # an app from Plasma's panel: unlisted, far from the limit, still its own app process
+        result, requests, out = self.run_launcher("wait", "7")
+        self.assertEqual(1, len(requests), out.stderr)
+        self.assertEqual(["target", "7"], requests[0]["argv"])
+        self.assertEqual("7", result.get("exit"), out.stdout)
+
+    def test_a_child_of_a_program_not_named_a_launcher_is_not(self):
+        result, requests, out = self.run_launcher("wait", "3", parent_name="konsole")
+        self.assertEqual([], requests, out.stderr)
+        self.assertEqual(self.child_status, result.get("exit"), out.stdout)
+
+    def test_a_launchers_child_in_a_process_group_of_its_own_is_not(self):
+        result, requests, out = self.run_launcher("group", "4")
+        self.assertEqual([], requests, out.stderr)
+        self.assertEqual("4" if self.child_status == "3" else "127", result.get("exit"), out.stdout)
+
+    def test_a_launchers_child_on_a_terminal_is_not(self):
+        # a terminal's shell, set up by its launcher (Konsole's part in Dolphin): the terminal is its own
+        result, requests, out = self.run_launcher("wait", "3", terminal=True)
+        self.assertEqual([], requests, out.stderr)
+        self.assertEqual(self.child_status, result.get("exit"), out.stdout)
+
+    def test_the_steam_client_a_launcher_starts_is_not(self):
+        steam = self.root / "bin/steam"
+        if not steam.exists():
+            shutil.copy(self.root / "bin/target", steam)
+        result, requests, out = self.run_launcher("wait", "3", "/bin/steam")
+        self.assertEqual([], requests, out.stderr)
         self.assertEqual(self.child_status, result.get("exit"), out.stdout)
 
     def test_near_the_limit_a_child_of_another_program_is_not(self):

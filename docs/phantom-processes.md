@@ -172,7 +172,7 @@ there.
 
 ### B. Exec-in-place workers for long-lived processes
 
-Declare a pool of `android:process` services (`:g0`…`:g95`). Each long-lived program runs as the
+Declare a pool of `android:process` services (`:g0`…`:g127`). Each long-lived program runs as the
 main process of one worker (Gap 2): full app privileges, direct GPU, normal signals and `/proc`
 (same uid and SELinux domain), and the app hears its exit through binder death. Costs and limits:
 
@@ -262,8 +262,29 @@ vfork-safe (Python's subprocess execs under `vfork`). Details that mattered:
   session (KDE Plasma, 17–19 counted at rest), a Konsole running 40 `sleep 600 &` jobs peaked at
   61 counted and lost 27 processes to Android's limit (Konsole, D-Bus, the portal) before this, and
   at 20 with no kills after. Still counted, and not handed off: a terminal's foreground jobs (a
-  `make -j` and its compilers), the D-Bus daemon's activation helpers (forks that never exec) and
-  the desktop's own programs started by KDE's launchers.
+  `make -j` and its compilers) and the D-Bus daemon's activation helpers (forks that never exec).
+- **The desktop.** Plasma's own programs are listed (`startplasma-wayland`, `plasma_session`,
+  KWin, `kded6`, `ksmserver`, `plasmashell`, PowerDevil, KDE Connect, the KIO workers, the D-Bus
+  activated portal, dconf and activity manager) along with DroidDeck's desktop helpers. Discover's
+  update notifier, GeoClue's demo agent and the global-menu proxy are off in the user's Autostart.
+  A program a desktop launcher starts (`DD_HANDOFF_LAUNCHERS`: Plasma's shell, KRunner, Dolphin)
+  goes to a worker when it is a plain fork and exec: in the launcher's process group and session,
+  with no controlling terminal. Those launchers are Qt programs, which wait with `waitpid()` once
+  the hook has taken their pidfds away. A terminal's shell (its own session and terminal) stays.
+  Firefox runs with fission off, at most two web content processes and no crash helper. The
+  desktop and its apps use about 80 workers with Steam and a game running, hence 128.
+
+  Counted children on the Thor (main: the session as #3338 and #3594 left it):
+
+  | | main | this |
+  |---|---|---|
+  | desktop at rest | 30 | 0 |
+  | Dolphin, Konsole, Firefox, Kate and System Settings open | not measured (49 on a Pocket FIT without Firefox, the terminal running 40 jobs) | 7 |
+  | those, the desktop's Steam client and Bully running | not measured | 20 (30 with 64 workers: Wine's services were refused one) |
+
+  With Bully running, six scans forced with the stock limit of 32 killed nothing. What stays
+  counted then: Steam's client and launch chain (10), Firefox's helpers (6), Konsole's shell,
+  Proton's script and `wineserver`.
 
 Default list: the portals, at-spi, `python3`, PipeWire, WirePlumber, Decky's PluginLoader, the log's
 `gnudd`, `xprop -spy`, the web helper's renderers, `wine`, `wine-preloader`, `wineserver`.
