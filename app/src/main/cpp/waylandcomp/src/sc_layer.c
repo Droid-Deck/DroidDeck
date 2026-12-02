@@ -271,7 +271,20 @@ static int64_t cadence_target(int64_t now, int64_t earliest, int64_t period) {
 static struct dprobe_meta *g_probe_ctx;
 static int64_t g_planned_next_ns;
 
-void sc_layer_set_planned(int64_t present_ns) { g_planned_next_ns = present_ns; }
+static void discard_game_probe(void) {
+    struct dprobe_meta discarded;
+    dprobe_take_next(&discarded);
+    pthread_mutex_lock(&g_lock);
+    g_probe_ctx = NULL;
+    g_planned_next_ns = 0;
+    pthread_mutex_unlock(&g_lock);
+}
+
+void sc_layer_set_planned(int64_t present_ns) {
+    pthread_mutex_lock(&g_lock);
+    g_planned_next_ns = present_ns;
+    pthread_mutex_unlock(&g_lock);
+}
 
 void sc_layer_timeline(int64_t *present_ns, int64_t *period_ns) {
     pthread_mutex_lock(&g_timeline_lock);
@@ -281,10 +294,14 @@ void sc_layer_timeline(int64_t *present_ns, int64_t *period_ns) {
 }
 
 static void apply_present_time(ASurfaceTransaction *tx, int game) {
-    struct dprobe_meta *probe = g_probe_ctx;
+    pthread_mutex_lock(&g_lock);
+    struct dprobe_meta *probe = game ? g_probe_ctx : NULL;
     const int64_t planned = game ? g_planned_next_ns : 0;
-    g_probe_ctx = NULL;
-    if (game) g_planned_next_ns = 0;
+    if (game) {
+        g_probe_ctx = NULL;
+        g_planned_next_ns = 0;
+    }
+    pthread_mutex_unlock(&g_lock);
     if (!api.setDesiredPresentTime) return;
     pthread_mutex_lock(&g_timeline_lock);
     const int64_t present = g_timeline_present_ns, deadline = g_timeline_deadline_ns, period = g_timeline_period_ns;
@@ -327,6 +344,7 @@ static void on_complete(void *context, ASurfaceTransactionStats *stats) {
     if (g_pending_cb > 0) g_pending_cb--;
     if (ctx->layer >= 0 && ctx->layer < SC_LAYER_COUNT && g_layers[ctx->layer].pending_callbacks > 0)
         g_layers[ctx->layer].pending_callbacks--;
+    if (g_probe_ctx == &ctx->probe) g_probe_ctx = NULL;
     pthread_mutex_unlock(&g_lock);
     if (ctx->prev_token) {
         int fd = (stats && ctx->sc) ? api.prevReleaseFence(stats, ctx->sc) : -1;
@@ -348,11 +366,9 @@ static int add_complete_on(ASurfaceTransaction *tx, struct layer *l, ASurfaceCon
         pthread_mutex_unlock(&g_lock);
     }
     ctx->prev_token = prev_token; ctx->retire = retire;
-    if (l == &g_layers[SC_LAYER_GAME] && dprobe_take_next(&ctx->probe)) {
-        ctx->has_probe = 1;
-        g_probe_ctx = &ctx->probe;
-    }
+    if (l == &g_layers[SC_LAYER_GAME] && !retire && dprobe_take_next(&ctx->probe)) ctx->has_probe = 1;
     pthread_mutex_lock(&g_lock);
+    if (ctx->has_probe) g_probe_ctx = &ctx->probe;
     g_pending_cb++;
     l->pending_callbacks++;
     pthread_mutex_unlock(&g_lock);
@@ -916,7 +932,10 @@ static int present_slot(struct layer *l, int idx, const int r[8], const struct d
                         int translucent) {
     struct slot *s = &l->slots[idx];
     ASurfaceTransaction *tx = api.txCreate();
-    if (!tx) return -1;
+    if (!tx) {
+        if (l == &g_layers[SC_LAYER_GAME]) discard_game_probe();
+        return -1;
+    }
     const int was_shown = l->shown;
     const int32_t ds_applied = l->ds_applied;
     const uint32_t md_applied = l->md_applied;
@@ -932,6 +951,7 @@ static int present_slot(struct layer *l, int idx, const int r[8], const struct d
     if (add_complete_on(tx, l, old ? old : l->sc, l->cur_slot, l->cur_token, old ? 1 : 0) != 0) {
         api.txDelete(tx);
         rollback_swap_sc(l, old, was_shown, ds_applied, md_applied, hr_applied);
+        if (l == &g_layers[SC_LAYER_GAME]) discard_game_probe();
         droiddeck_log("layer", "%s: frame transition skipped because its release callback could not be allocated", l->name);
         return -1;
     }
@@ -1154,7 +1174,13 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
     for (int k = 0; k < m; k++) {
         int64_t issue, content, planned;
         vkp_framegen_output_meta(k, m, &issue, &content, &planned);
-        dprobe_set_next(DPROBE_GENERATED, issue, content);
+        const int fallback = vkp_framegen_output_is_fallback(k);
+        if (fallback) {
+            int64_t real_issue, real_content, real_planned;
+            vkp_framegen_output_meta(m, m, &real_issue, &real_content, &real_planned);
+            content = real_content;
+        }
+        dprobe_set_next(fallback ? DPROBE_FALLBACK : DPROBE_GENERATED, issue, content);
         sc_layer_set_planned(planned);
         if (present_slot(l, idx[k], r, color, 0) == 0) continue;
         slots_idle(l, idx, k, m);
@@ -1277,6 +1303,7 @@ int sc_layer_present_overlay(struct vkp_image *src, const int geo[8], int transl
 }
 
 static int hide_layer(struct layer *l) {
+    if (l == &g_layers[SC_LAYER_GAME]) discard_game_probe();
     if (!l->sc || !l->shown || api.state != 1) return 0;
     ASurfaceTransaction *tx = api.txCreate();
     if (!tx) return -1;
