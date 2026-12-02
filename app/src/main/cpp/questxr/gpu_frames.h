@@ -3,6 +3,7 @@
 #include <GLES3/gl31.h>
 #include <GLES2/gl2ext.h>
 #include <android/hardware_buffer.h>
+#include <cstdlib>
 #include "xr_gpu_channel.h"
 
 class QuestGpuFrames {
@@ -175,6 +176,17 @@ private:
     void Disconnect() { if (peer_ >= 0) close(peer_); peer_ = -1; configured_ = false; lastFrame_ = 0; }
     void DropPool() {
         if (buffers_[0]) glFinish();
+        for (GLuint buffer : buffers_) {
+            if (!buffer) continue;
+            glBindBuffer(GL_SHADER_STORAGE_BUFFER, buffer);
+            GLint64 bytes = 0;
+            glGetBufferParameteri64v(GL_SHADER_STORAGE_BUFFER, GL_BUFFER_SIZE, &bytes);
+            // External-buffer deletion can unmap a null CPU address if it was never mapped.
+            if (bytes > 0 && !glMapBufferRange(GL_SHADER_STORAGE_BUFFER, 0, bytes, GL_MAP_READ_BIT)) {
+                __android_log_print(ANDROID_LOG_ERROR, "DroidDeckXR", "External buffer release mapping failed: %x", glGetError());
+                std::abort();
+            }
+        }
         glDeleteBuffers(buffers_.size(), buffers_.data()); buffers_.fill(0);
         for (auto *&buffer : hardware_) { if (buffer) AHardwareBuffer_release(buffer); buffer = nullptr; }
         for (int &fd : fds_) { if (fd >= 0) close(fd); fd = -1; }
@@ -225,7 +237,7 @@ private:
             fds_[index] = AllocationFd(hardware_[index], bytes, sizes_[index]);
             if (fds_[index] < 0) { DropPool(); return false; }
             glBindBuffer(GL_SHADER_STORAGE_BUFFER, buffers_[index]);
-            storage_(GL_SHADER_STORAGE_BUFFER, 0, bytes, client_(hardware_[index]), 0);
+            storage_(GL_SHADER_STORAGE_BUFFER, 0, bytes, client_(hardware_[index]), GL_MAP_READ_BIT);
             if (glGetError() != GL_NO_ERROR) { DropPool(); return false; }
         }
         glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
