@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -198,46 +199,106 @@ class Profiles(unittest.TestCase):
         self.compat = Path(self.tmp.name) / 'compatdata/1030300'
         self.users = self.compat / 'pfx/drive_c/users'
         self.users.mkdir(parents=True)
+        (self.compat / 'pfx/system.reg').write_text('')
 
-    def link_profiles(self):
+    def link_profiles(self, busy=False):
         text = LAUNCH.read_text()
         functions = text[text.index('merge_into() {'):text.index('prepare_prefix() {')]
-        return subprocess.run(['sh', '-c', functions + 'link_profiles'], env=dict(os.environ, COMPAT=str(self.compat)),
-                              capture_output=True, text=True, check=True).stdout
+        stub = 'prefix_busy() { %s; }\n' % ('true' if busy else 'false')
+        return subprocess.run(['sh', '-c', stub + functions + 'link_profiles'], env=dict(os.environ, COMPAT=str(self.compat)),
+                              capture_output=True, text=True, check=False).stdout
 
-    def write(self, path, text):
+    def write(self, path, text, age=0):
         path = self.users / path
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
+        if age:
+            t = time.time() - age
+            os.utime(path, (t, t))
 
     def read(self, path):
         return (self.users / path).read_text()
 
+    def tree(self):
+        return sorted(str(p.relative_to(self.users)) for p in self.users.rglob('*'))
+
     def test_a_cloud_save_written_before_the_first_start_reaches_the_game(self):
         save = 'AppData/LocalLow/Team Cherry/Hollow Knight Silksong/55176538/user1.dat'
         self.write('steamuser/' + save, 'cloud')
+        self.write('steamuser/Documents/.a', 'cloud-hidden')
         self.write('xuser/AppData/LocalLow/Team Cherry/Hollow Knight Silksong/Player.log', 'log')
-        self.write('xuser/AppData/Local/fex-emu/DiskCache/game', 'cache')
         self.write('xuser/Documents/.hidden', 'hidden')
+        self.write('xuser/Documents/..dots', 'dots')
         out = self.link_profiles()
         self.assertEqual('steamuser', os.readlink(self.users / 'xuser'))
         self.assertFalse((self.users / 'steamuser').is_symlink())
-        self.assertEqual(('cloud', 'log', 'cache', 'hidden'),
+        self.assertEqual(('cloud', 'log', 'cloud-hidden', 'hidden', 'dots'),
                          (self.read('xuser/' + save), self.read('xuser/AppData/LocalLow/Team Cherry/Hollow Knight Silksong/Player.log'),
-                          self.read('xuser/AppData/Local/fex-emu/DiskCache/game'), self.read('xuser/Documents/.hidden')))
+                          self.read('xuser/Documents/.a'), self.read('xuser/Documents/.hidden'), self.read('xuser/Documents/..dots')))
         self.assertFalse((self.users / 'xuser.unlinked').exists())
         self.assertIn('merged into steamuser\n', out)
 
-    def test_steamusers_file_wins_and_xusers_is_kept(self):
-        self.write('steamuser/AppData/Roaming/Game/save.dat', 'cloud')
-        self.write('xuser/AppData/Roaming/Game/save.dat', 'local')
+    def test_the_newer_of_two_clashing_files_wins_and_the_older_is_kept(self):
+        self.write('steamuser/AppData/Roaming/Game/cloud-newer.dat', 'cloud', age=0)
+        self.write('xuser/AppData/Roaming/Game/cloud-newer.dat', 'local', age=3600)
+        self.write('steamuser/AppData/Roaming/Game/local-newer.dat', 'cloud', age=3600)
+        self.write('xuser/AppData/Roaming/Game/local-newer.dat', 'local', age=0)
         self.write('xuser/AppData/Roaming/Game/settings.ini', 'settings')
         out = self.link_profiles()
-        self.assertEqual(('cloud', 'settings', 'local'),
-                         (self.read('xuser/AppData/Roaming/Game/save.dat'), self.read('xuser/AppData/Roaming/Game/settings.ini'),
-                          self.read('xuser.unlinked/AppData/Roaming/Game/save.dat')))
-        self.assertEqual(['save.dat'], os.listdir(self.users / 'xuser.unlinked/AppData/Roaming/Game'))
-        self.assertIn('clashing files kept in xuser.unlinked', out)
+        self.assertEqual(('cloud', 'local', 'settings'),
+                         tuple(self.read('xuser/AppData/Roaming/Game/' + f) for f in ('cloud-newer.dat', 'local-newer.dat', 'settings.ini')))
+        self.assertEqual(('local', 'cloud'),
+                         tuple(self.read('xuser.unlinked/AppData/Roaming/Game/' + f) for f in ('cloud-newer.dat', 'local-newer.dat')))
+        self.assertEqual(['cloud-newer.dat', 'local-newer.dat'], sorted(os.listdir(self.users / 'xuser.unlinked/AppData/Roaming/Game')))
+        self.assertIn('older copies kept in xuser.unlinked\n', out)
+
+    def test_repeated_repairs_lose_no_copy(self):
+        for i in range(3):
+            if i:
+                os.unlink(self.users / 'xuser')
+            self.write('steamuser/Game/save', f'cloud-{i}', age=7200 - i * 60)
+            self.write('xuser/Game/save', f'local-{i}', age=3600 - i * 60)
+            self.link_profiles()
+        self.assertEqual('local-2', self.read('xuser/Game/save'))
+        self.assertEqual({'cloud-0', 'cloud-1', 'cloud-2'},
+                         {f.read_text() for f in self.users.glob('xuser.unlinked*/**/save')})
+
+    def test_what_a_later_repair_cannot_merge_into_the_kept_folder_is_kept_beside_it(self):
+        self.write('steamuser/Game/save', 'cloud')
+        self.write('steamuser/same', 'cloud')
+        self.write('xuser.unlinked/Game', 'a file where xuser has a folder')
+        self.write('xuser.unlinked/same', 'kept', age=60)
+        self.write('xuser/Game/save', 'local', age=3600)
+        self.write('xuser/same', 'other', age=600)
+        self.write('steamuser/fresh', 'cloud')
+        self.write('xuser/fresh', 'older', age=600)
+        self.link_profiles()
+        self.assertEqual('steamuser', os.readlink(self.users / 'xuser'))
+        [extra] = [n for n in os.listdir(self.users) if n.startswith('xuser.unlinked.')]
+        self.assertEqual(('local', 'other', 'kept'),
+                         (self.read(extra + '/xuser/Game/save'), self.read(extra + '/xuser/same'), self.read('xuser.unlinked/same')))
+        self.assertEqual('older', self.read('xuser.unlinked/fresh'))
+
+    def test_a_file_named_like_the_swap_is_never_overwritten(self):
+        self.write('steamuser/Game/save', 'cloud', age=3600)
+        self.write('xuser/Game/save', 'local')
+        self.write('xuser/Game/save.dd-older', 'precious')
+        self.link_profiles()
+        self.assertEqual(('precious', 'cloud', 'local'),
+                         (self.read('xuser/Game/save.dd-older'), self.read('xuser/Game/save'), self.read('xuser.unlinked/Game/save')))
+
+    def test_links_inside_a_profile_are_moved_and_never_followed(self):
+        outside = Path(self.tmp.name) / 'outside'
+        outside.mkdir()
+        (outside / 'theirs').write_text('theirs')
+        self.write('steamuser/Game/cloud', 'cloud')
+        (self.users / 'xuser').mkdir()
+        os.symlink(outside, self.users / 'xuser/Game')
+        os.symlink('missing', self.users / 'xuser/dangling')
+        self.link_profiles()
+        self.assertEqual(['theirs'], os.listdir(outside))
+        self.assertTrue((self.users / 'steamuser/dangling').is_symlink())
+        self.assertTrue((self.users / 'xuser.unlinked/Game').is_symlink())
 
     def test_one_profile_gets_a_link_to_it(self):
         for real, link in (('steamuser', 'xuser'), ('xuser', 'steamuser')):
@@ -249,20 +310,48 @@ class Profiles(unittest.TestCase):
                 self.assertEqual(real, self.read(link + '/AppData/LocalLow/save'))
 
     def test_linked_profiles_are_left_alone(self):
-        self.write('steamuser/AppData/LocalLow/save', 'cloud')
-        os.symlink('steamuser', self.users / 'xuser')
-        before = sorted(str(p.relative_to(self.users)) for p in self.users.rglob('*'))
-        self.assertEqual('', self.link_profiles())
-        self.assertEqual(before, sorted(str(p.relative_to(self.users)) for p in self.users.rglob('*')))
+        for real, link in (('steamuser', 'xuser'), ('xuser', 'steamuser')):
+            with self.subTest(real=real):
+                shutil.rmtree(self.users)
+                self.write(real + '/AppData/LocalLow/save', 'cloud')
+                os.symlink(real, self.users / link)
+                before = self.tree()
+                self.assertEqual('', self.link_profiles())
+                self.assertEqual(before, self.tree())
 
-    def test_a_prefix_without_profiles_is_left_alone(self):
-        shutil.rmtree(self.users)
-        self.assertEqual('', self.link_profiles())
-        self.assertFalse(self.users.exists())
+    def test_profiles_of_a_busy_prefix_are_not_merged(self):
+        self.write('steamuser/Game/save', 'cloud')
+        self.write('xuser/Game/save', 'local')
+        before = self.tree()
+        self.assertEqual('', self.link_profiles(busy=True))
+        self.assertEqual(before, self.tree())
 
-    def test_every_launch_links_the_profiles_not_only_a_new_prefix(self):
+    def test_nothing_is_linked_before_the_template_is_copied(self):
+        (self.compat / 'pfx/system.reg').unlink()
+        self.write('steamuser/Game/save', 'cloud')
+        self.assertEqual('', self.link_profiles())
+        self.assertEqual(['steamuser'], os.listdir(self.users))
+
+    @unittest.skipIf(os.geteuid() == 0, 'root ignores permissions')
+    def test_a_failed_move_leaves_both_profiles_as_they_were(self):
+        self.write('steamuser/Game/save', 'cloud')
+        self.write('xuser/Game/save', 'local', age=3600)
+        self.write('xuser/Other/file', 'other')
+        (self.users / 'steamuser').chmod(0o555)
+        self.addCleanup((self.users / 'steamuser').chmod, 0o755)
+        out = self.link_profiles()
+        self.assertIn('could not be moved into steamuser', out)
+        self.assertFalse((self.users / 'xuser').is_symlink())
+        self.assertEqual(('local', 'other'), (self.read('xuser/Game/save'), self.read('xuser/Other/file')))
+
+    def test_prepare_prefix_links_on_every_launch_and_after_a_new_template(self):
         text = LAUNCH.read_text()
-        self.assertLess(text.index('\nprefix_busy || link_profiles\n'), text.index('\nprepare_prefix\n'))
+        body = text[text.index('prepare_prefix() {'):text.index('\n}\n', text.index('prepare_prefix() {'))]
+        early_return, template = body.index('then return 0; fi'), body.index('cp -a "$F/default_pfx/."')
+        calls = [i for i in range(len(body)) if body.startswith('\n  link_profiles\n', i)]
+        self.assertEqual(2, len(calls))
+        self.assertLess(calls[0], early_return)
+        self.assertLess(template, calls[1])
 
 
 class StorePaths(unittest.TestCase):

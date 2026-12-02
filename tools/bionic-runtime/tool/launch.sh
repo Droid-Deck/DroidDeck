@@ -220,38 +220,56 @@ drive_z() {
   rm -f "$z" && ln -s / "$z" && echo "$(date +%H:%M:%S) drive z: -> / (was ${old:-missing})"
 }
 
-merge_into() { # clashing entries stay in $1
+merge_into() { # the newer of two clashing files ends in $2, the older in $1
+  local e t r=0
   for e in "$1"/* "$1"/.[!.]* "$1"/..?*; do
     [ -e "$e" ] || [ -L "$e" ] || continue
     t=$2/${e##*/}
-    if [ ! -e "$t" ] && [ ! -L "$t" ]; then mv "$e" "$t"
-    elif [ -d "$e" ] && [ ! -L "$e" ] && [ -d "$t" ] && [ ! -L "$t" ]; then merge_into "$e" "$t"; fi
+    if [ ! -e "$t" ] && [ ! -L "$t" ]; then mv "$e" "$t" || r=1
+    elif [ -d "$e" ] && [ ! -L "$e" ] && [ -d "$t" ] && [ ! -L "$t" ]; then merge_into "$e" "$t" || r=1
+    elif [ -f "$e" ] && [ ! -L "$e" ] && [ -f "$t" ] && [ ! -L "$t" ] && [ "$e" -nt "$t" ] && \
+         [ ! -e "$e.dd-older" ] && [ ! -L "$e.dd-older" ]; then
+      { mv "$t" "$e.dd-older" && mv "$e" "$t" && mv "$e.dd-older" "$e"; } || r=1
+    fi
   done
+  return $r
 }
 
 # This layer's Wine uses C:\users\xuser, Proton uses C:\users\steamuser, so one links to the other.
 # Steam Cloud writes saves into steamuser before the first start, so a prefix from the template can hold both as folders.
-# Steam Cloud tracks steamuser, so its files win a clash.
 link_profiles() {
-  U=$COMPAT/pfx/drive_c/users
-  if [ -d "$U/steamuser" ] && [ ! -L "$U/steamuser" ] && [ -d "$U/xuser" ] && [ ! -L "$U/xuser" ]; then
-    merge_into "$U/xuser" "$U/steamuser"
-    kept=
-    find "$U/xuser" -depth -type d -exec rmdir {} + 2>/dev/null
-    if [ -e "$U/xuser" ]; then
-      kept=$U/xuser.unlinked
-      [ -e "$kept" ] && kept=$kept.$$
-      mv "$U/xuser" "$kept"
+  local U=$COMPAT/pfx/drive_c/users kept=$COMPAT/pfx/drive_c/users/xuser.unlinked
+  [ -f "$COMPAT/pfx/system.reg" ] || return 0
+  if [ -d "$U/steamuser" ] && [ ! -L "$U/steamuser" ] && [ -d "$U/xuser" ] && [ ! -L "$U/xuser" ] && ! prefix_busy; then
+    if ! merge_into "$U/xuser" "$U/steamuser"; then
+      echo "$(date +%H:%M:%S) some of xuser's files could not be moved into steamuser; xuser stays a folder until a later launch can"
+      return 1
     fi
-    echo "$(date +%H:%M:%S) profiles xuser and steamuser were both folders: merged into steamuser${kept:+, clashing files kept in ${kept##*/}}"
+    find "$U/xuser" -depth -type d -exec rmdir {} + 2>/dev/null
+    if [ -d "$U/xuser" ] && [ ! -L "$U/xuser" ]; then
+      if [ -d "$kept" ] && [ ! -L "$kept" ]; then
+        merge_into "$U/xuser" "$kept"
+        find "$U/xuser" -depth -type d -exec rmdir {} + 2>/dev/null
+      fi
+      if [ ! -e "$U/xuser" ]; then :
+      elif [ ! -e "$kept" ] && [ ! -L "$kept" ]; then mv "$U/xuser" "$kept"
+      else d=$(mktemp -d "$kept.XXXXXX") && mv "$U/xuser" "$d/"; fi || {
+        echo "$(date +%H:%M:%S) profiles xuser and steamuser merged, but xuser's older files could not be moved to ${kept##*/}"
+        return 1
+      }
+      echo "$(date +%H:%M:%S) profiles xuser and steamuser were both folders: merged into steamuser, older copies kept in ${kept##*/}"
+    else
+      echo "$(date +%H:%M:%S) profiles xuser and steamuser were both folders: merged into steamuser"
+    fi
   fi
-  if [ -d "$U/steamuser" ] && [ ! -e "$U/xuser" ]; then ln -s steamuser "$U/xuser"
-  elif [ -d "$U/xuser" ] && [ ! -L "$U/xuser" ] && [ ! -e "$U/steamuser" ]; then ln -s xuser "$U/steamuser"; fi
+  if [ -d "$U/steamuser" ] && [ ! -e "$U/xuser" ] && [ ! -L "$U/xuser" ]; then ln -sn steamuser "$U/xuser"
+  elif [ -d "$U/xuser" ] && [ ! -L "$U/xuser" ] && [ ! -e "$U/steamuser" ] && [ ! -L "$U/steamuser" ]; then ln -sn xuser "$U/steamuser"; fi
 }
 
 prepare_prefix() {
   P=$COMPAT/pfx
   drive_z "$P"
+  link_profiles
   if [ -f "$P/.droiddeck-bionic" ] && [ "$(cat "$P/.droiddeck-bionic")" = "$VERSION" ] && \
      [ "$(cat "$COMPAT/version" 2>/dev/null)" = "$VERSION" ]; then return 0; fi
   if [ ! -f "$P/system.reg" ]; then
@@ -364,7 +382,6 @@ if [ $dead -gt 0 ]; then
   echo "$(date +%H:%M:%S) removed $dead dead link(s) from the prefix; relinking and Wine's update follow"
 fi
 
-prefix_busy || link_profiles
 prepare_prefix
 
 # FEX keeps translated code per program in the prefix (AppData/Local/fex-emu/DiskCache) and reuses it with whatever FEX
