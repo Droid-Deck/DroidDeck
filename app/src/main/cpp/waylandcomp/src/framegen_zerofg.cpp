@@ -137,7 +137,6 @@ uint32_t pair_capacity(uint32_t wanted) {
 float layer_phase(uint32_t index, uint32_t count, uint64_t period) {
     const float even = static_cast<float>(index + 1) / static_cast<float>(count + 1);
     const uint64_t gap = typical_interval_ns();
-    if (!gap) return even;
     if (g_pair_interval_ns) {
         const double span = static_cast<double>(g_pair_interval_ns) +
             (static_cast<double>(count) - static_cast<double>(g_prev_count)) * static_cast<double>(period);
@@ -147,6 +146,7 @@ float layer_phase(uint32_t index, uint32_t count, uint64_t period) {
         }
         return even;
     }
+    if (!gap) return even;
     const int64_t slots = static_cast<int64_t>((gap + period / 2) / period);
     if (slots < static_cast<int64_t>(count) + 1) return even;
     const auto step = [&](uint32_t k) {
