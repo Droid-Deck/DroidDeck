@@ -249,6 +249,17 @@ class InputSurfaceTouchTest {
         view.onTouchMiss = null
     }
 
+    @Test fun aHandPlacedDpadWithOffArmsStillTakesItsMiddle() {
+        show(InputSurfaceElement(InputControl.UP, .42f, .1f, .1f, .15f),
+            InputSurfaceElement(InputControl.DOWN, .42f, .45f, .1f, .15f),
+            InputSurfaceElement(InputControl.LEFT, .3f, .27f, .15f, .15f),
+            InputSurfaceElement(InputControl.RIGHT, .5f, .25f, .15f, .2f))
+        touch(MotionEvent.ACTION_DOWN, 1 to (475f to 225f))
+        assertTrue(state().hatX() != 0 || state().hatY() != 0)
+        touch(MotionEvent.ACTION_UP, 1 to (475f to 225f))
+        assertFalse(view.takesTouchAt(750f, 225f))
+    }
+
     @Test fun adaptiveSticksCaptureAroundThemAndTheLeftOneToTheEdge() {
         val left = InputSurfaceElement(InputControl.LS, .3f, .3f, .2f, .4f, hideWhenIdle = true)
         val right = InputSurfaceElement(InputControl.RS, .6f, .3f, .2f, .4f, hideWhenIdle = true)

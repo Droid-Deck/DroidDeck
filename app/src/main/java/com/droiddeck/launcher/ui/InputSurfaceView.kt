@@ -44,6 +44,7 @@ import com.droiddeck.launcher.session.SessionPrefs
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.min
 
 @SuppressLint("ViewConstructor")
@@ -65,6 +66,7 @@ class InputSurfaceView(
     private val artworkDpadBounds = RectF()
     private var crossDpad = emptyList<HoldButton>()
     private val crossDpadBounds = RectF()
+    private val crossDpadHole = RectF()
     private var requestedLayout = customLayout
     init { customLayout = surfaceStyle.shown(customLayout); addView(content, LayoutParams(-1, -1)); renderCustom(pad) }
 
@@ -257,7 +259,16 @@ class InputSurfaceView(
             (0 until canvas.childCount).map(canvas::getChildAt)
                 .firstOrNull { it is HoldButton && (it.tag as? InputSurfaceElement)?.control == direction } as? HoldButton
         }
-        crossDpad = if (crossed(buttons, crossDpadBounds)) buttons else emptyList()
+        crossDpad = emptyList()
+        if (buttons.size != DIRECTIONS.size) return
+        val (up, right, down, left) = buttons
+        crossDpadHole.set(left.right.toFloat(), up.bottom.toFloat(), right.left.toFloat(), down.top.toFloat())
+        if (crossDpadHole.isEmpty() || max(up.left, down.left) >= crossDpadHole.right || min(up.right, down.right) <= crossDpadHole.left ||
+            max(left.top, right.top) >= crossDpadHole.bottom || min(left.bottom, right.bottom) <= crossDpadHole.top) return
+        crossDpadBounds.set(left.left.toFloat(), up.top.toFloat(), right.right.toFloat(), down.bottom.toFloat())
+        crossDpadBounds.union(min(up.left, down.left).toFloat(), min(left.top, right.top).toFloat(),
+            max(up.right, down.right).toFloat(), max(left.bottom, right.bottom).toFloat())
+        crossDpad = buttons
     }
 
     private fun crossTarget(x: Float, y: Float): HoldButton? {
@@ -266,9 +277,9 @@ class InputSurfaceView(
         val originX = originX(up) - up.left
         val originY = originY(up) - up.top
         if (!crossDpadBounds.contains(x - originX, y - originY)) return null
-        val dx = x - originX - crossDpadBounds.centerX()
-        val dy = y - originY - crossDpadBounds.centerY()
-        return if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) { if (dx > 0f) right else left } else if (dy > 0f) down else up
+        val dx = x - originX - crossDpadHole.centerX()
+        val dy = y - originY - crossDpadHole.centerY()
+        return if (abs(dx) > abs(dy)) { if (dx > 0f) right else left } else if (dy > 0f) down else up
     }
 
     private fun crossed(buttons: List<HoldButton>, bounds: RectF): Boolean {
