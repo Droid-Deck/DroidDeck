@@ -10,13 +10,17 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28, 34], manifest = Config.NONE)
 class LinuxWindowTouchpadTest {
     private val context = RuntimeEnvironment.getApplication()
     private val moves = mutableListOf<Triple<Float, Float, Long>>()
-    private val touch = LinuxWindowTouch(context, { _, _, _ -> }, {}, {},
+    private val events = mutableListOf<Triple<Int, Int, Int>>()
+    private val cursors = mutableListOf<Triple<Float, Float, Boolean>>()
+    private val touch = LinuxWindowTouch(context, { type, a, b -> events += Triple(type, a, b) }, {}, {},
+        onCursor = { x, y, visible -> cursors += Triple(x, y, visible) },
         sendMotion = { x, y, time -> moves += Triple(x, y, time) })
 
     @Test fun rawContactMovesFromTheCurrentCursorInEverySoftwareTouchMode() {
@@ -79,6 +83,64 @@ class LinuxWindowTouchpadTest {
             send(MotionEvent.ACTION_MOVE, 23f, 34f)
             assertEquals(listOf(Triple(503f, 304f, 100L)), moves)
         } finally { touch.stop() }
+    }
+
+    @Test fun uncapturedSystemMouseUsesAbsoluteCoordinatesAcrossExitAndReentry() {
+        touch.start()
+        touch.resize(1000, 600)
+        try {
+            mouse(MotionEvent.ACTION_HOVER_ENTER, 200f, 100f)
+            mouse(MotionEvent.ACTION_HOVER_MOVE, 350f, 180f)
+            mouse(MotionEvent.ACTION_HOVER_EXIT, 1000f, 180f)
+            assertFalse(cursors.last().third)
+            mouse(MotionEvent.ACTION_HOVER_ENTER, 40f, 60f)
+            assertTrue(cursors.last().third)
+            assertEquals(listOf(200f to 100f, 350f to 180f, 40f to 60f),
+                moves.map { it.first to it.second })
+        } finally { touch.stop() }
+    }
+
+    @Test fun uncapturedSystemMouseButtonsAndWheelReachTheWindow() {
+        touch.start()
+        touch.resize(1000, 600)
+        try {
+            mouse(MotionEvent.ACTION_BUTTON_PRESS, 200f, 100f, button = MotionEvent.BUTTON_PRIMARY)
+            mouse(MotionEvent.ACTION_BUTTON_RELEASE, 220f, 110f, button = MotionEvent.BUTTON_PRIMARY)
+            mouse(MotionEvent.ACTION_SCROLL, 220f, 110f, vertical = 1f, horizontal = 1f)
+            assertEquals(listOf(Triple(3, 272, 1), Triple(3, 272, 0), Triple(5, -120, 120)), events)
+        } finally { touch.stop() }
+    }
+
+    @Test fun mouseDragPreservesItsHeldButtonAcrossHoverExitUntilRelease() {
+        touch.start()
+        touch.resize(1000, 600)
+        try {
+            mouse(MotionEvent.ACTION_BUTTON_PRESS, 200f, 100f, button = MotionEvent.BUTTON_PRIMARY)
+            mouse(MotionEvent.ACTION_MOVE, 1000f, 100f)
+            mouse(MotionEvent.ACTION_HOVER_EXIT, 1000f, 100f)
+            assertEquals(listOf(Triple(3, 272, 1)), events)
+            mouse(MotionEvent.ACTION_BUTTON_RELEASE, 1000f, 100f, button = MotionEvent.BUTTON_PRIMARY)
+            assertEquals(listOf(Triple(3, 272, 1), Triple(3, 272, 0)), events)
+        } finally { touch.stop() }
+    }
+
+    private fun mouse(action: Int, x: Float, y: Float, button: Int = 0,
+                      vertical: Float = 0f, horizontal: Float = 0f) {
+        val event = MotionEvent.obtain(100, 100, action, 1,
+            arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_MOUSE }),
+            arrayOf(MotionEvent.PointerCoords().apply {
+                this.x = x; this.y = y
+                setAxisValue(MotionEvent.AXIS_VSCROLL, vertical)
+                setAxisValue(MotionEvent.AXIS_HSCROLL, horizontal)
+            }),
+            0, button, 1f, 1f, 1, 0, InputDevice.SOURCE_MOUSE, 0)
+        if (action == MotionEvent.ACTION_BUTTON_PRESS || action == MotionEvent.ACTION_BUTTON_RELEASE)
+            ReflectionHelpers.callInstanceMethod<Unit>(event, "setActionButton",
+                ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, button))
+        try {
+            assertEquals(AndroidPointerSource.Kind.MOUSE, AndroidPointerSource.kind(event))
+            assertTrue(touch.onMouse(event))
+        } finally { event.recycle() }
     }
 
     private fun send(action: Int, x: Float, y: Float,

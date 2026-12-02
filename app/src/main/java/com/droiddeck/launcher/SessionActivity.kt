@@ -586,6 +586,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     // Android grants capture on the focused display, which the phone's own screen is; only sessions shown on
     // another display, like REDMAGIC's cast-mode virtual display, are refused, so only they ask for the USB mouse.
     private val usbMouseFallback = Runnable {
+        if (!wantsPointerCapture()) return@Runnable
         if (window.decorView.hasPointerCapture() || window.decorView.display?.displayId == android.view.Display.DEFAULT_DISPLAY) return@Runnable
         pointerCaptureRefused = true
         if (usbMouse.grab()) Log.i(TAG, "pointer capture refused; reading the USB mouse directly")
@@ -1285,7 +1286,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             androidx.compose.runtime.DisposableEffect(Unit) {
                 onDispose { com.droiddeck.launcher.glasses.GlassesMenuMirror.setSessionMenuVisible(this@SessionActivity, false) }
             }
-            androidx.compose.runtime.LaunchedEffect(drawerOpen, pcKeyboardOpen, achievementsOpen, inputSettingsOpen, pipUi, bottomOutputActive, wowChatOnTop) { updatePointerCapture() }
+            androidx.compose.runtime.LaunchedEffect(drawerOpen, pcKeyboardOpen, achievementsOpen, inputSettingsOpen, pipUi, bottomOutputActive, wowChatOnTop,
+                SessionState.mode, com.droiddeck.launcher.session.LinuxWindows.enabled) { updatePointerCapture() }
             androidx.compose.runtime.LaunchedEffect(bottomOutputActive) { hud.setHidden(pipUi || bottomOutputActive) }
             androidx.compose.runtime.LaunchedEffect(pipUi) {
                 hud.setHidden(pipUi || bottomOutputActive)
@@ -1693,6 +1695,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 com.droiddeck.launcher.session.LinuxWindows.enabled else null,
             onLinuxMultiWindow = {
                 com.droiddeck.launcher.session.LinuxWindows.setEnabled(this@SessionActivity, it)
+                updatePointerCapture()
             },
             touchAuto = getString(if (usingTouchpad()) R.string.session_touch_auto_touchpad else R.string.session_touch_auto_direct),
             pen = penSettings.takeIf { penSeen },
@@ -5940,16 +5943,24 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         return lastExternalMouse != null
     }
 
-    private fun relativeMouseAttached(): Boolean = !isInMultiWindowMode && !glassesOutputActive && mouseAttached()
+    private fun linuxMultiWindowMouse(): Boolean =
+        SessionState.mode == SessionService.MODE_DESKTOP && com.droiddeck.launcher.session.LinuxWindows.enabled
+
+    private fun relativeMouseAttached(): Boolean =
+        !linuxMultiWindowMouse() && !isInMultiWindowMode && !glassesOutputActive && mouseAttached()
 
     private fun sessionOwnsInput() =
         resumed && !drawerOpen && !pcKeyboardOpen && !achievementsOpen && !inputSettingsOpen &&
             !pipUi && !bottomOutputActive && !touchEditorOpen && !wowChatOnTop
 
+    private fun wantsPointerCapture(): Boolean =
+        !linuxMultiWindowMouse() && (pointerLocked || relativeMouseAttached()) &&
+            sessionOwnsInput() && hasWindowFocus() && pointerAttached()
+
     private fun updatePointerCapture() {
         if (!::surfaceView.isInitialized) return
         val view = window.decorView
-        val want = (pointerLocked || relativeMouseAttached()) && sessionOwnsInput() && hasWindowFocus() && pointerAttached()
+        val want = wantsPointerCapture()
         releaseDesktopMouseGrab()
         updateUsbMouse(want)
         val capture = want
