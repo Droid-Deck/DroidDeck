@@ -152,6 +152,7 @@ internal fun GlassesGroups(
 ) {
     val display = tab == null || tab == GlassesTab.DISPLAY
     val vr = tab == null || tab == GlassesTab.VR
+    val showShortcut = rememberShowGlassesShortcut()
     val picture = GlassesRendering.picture(s, g.sbs, steamVrRunning)
     val usesGlasses = GlassesRendering.usesGlasses(g, outputActive, steamVrRunning)
     val spatialTracking = g.spatialConnected && s.positionalTracking
@@ -187,9 +188,10 @@ internal fun GlassesGroups(
         }
         ToggleRow(host, "glasses-game", stringResource(R.string.glasses_game_on), stringResource(R.string.glasses_game_on_hint),
             s.gameOnGlasses, chipModifier = track("glasses-game")) { Glasses.setGameOnGlasses(it) }
+        val context = androidx.compose.ui.platform.LocalContext.current
         ToggleRow(host, "glasses-shortcut", stringResource(R.string.glasses_show_shortcut),
-            stringResource(R.string.glasses_show_shortcut_hint), SessionPrefs.showGlassesShortcut(androidx.compose.ui.platform.LocalContext.current),
-            chipModifier = track("glasses-shortcut")) { SessionPrefs.setShowGlassesShortcut(androidx.compose.ui.platform.LocalContext.current, it) }
+            stringResource(R.string.glasses_show_shortcut_hint), showShortcut,
+            chipModifier = track("glasses-shortcut")) { SessionPrefs.setShowGlassesShortcut(context, it) }
     }
     if (display && g.canControl && g.supportsDisplayModeControl && (inSession || g.sbs || g.sbsSupport == GlassesState.SBS_FAILS)) {
         SettingsGroup(stringResource(R.string.glasses_display_mode), key = "vr-glasses-mode") {
