@@ -68,7 +68,11 @@ class LinuxWindowTouch(
         override fun swipeUpdate(dx: Float, dy: Float) { gesture(6, dx, dy, time = physicalEventTime) }
         override fun swipeEnd(cancelled: Boolean) { gesture(7, if (cancelled) 1f else 0f, time = physicalEventTime) }
     }, slop, ViewConfiguration.get(context).scaledHorizontalScrollFactor,
-        ViewConfiguration.get(context).scaledVerticalScrollFactor)
+        ViewConfiguration.get(context).scaledVerticalScrollFactor,
+        rawMotionScale = { event ->
+            val metrics = this.context.resources.displayMetrics
+            PointerCapture.touchpadScale(event, metrics.xdpi / 25.4f, metrics.widthPixels)
+        })
     private val inputManager = this.context.getSystemService(Context.INPUT_SERVICE) as? InputManager
     private val devices = object : InputManager.InputDeviceListener {
         override fun onInputDeviceAdded(id: Int) {}

@@ -13,6 +13,7 @@ class AndroidTouchpadInput(
     private val slop: Float = 8f,
     private val horizontalScrollFactor: Float = 1f,
     private val verticalScrollFactor: Float = 1f,
+    private val rawMotionScale: (MotionEvent) -> Float = { 1f },
 ) {
     interface Output {
         fun move(x: Float, y: Float, relative: Boolean)
@@ -34,6 +35,7 @@ class AndroidTouchpadInput(
     private enum class Gesture { NONE, SCROLL, PINCH }
     private var gesture = Gesture.NONE
     private var device = -1
+    private var source = 0
     private var accepting = false
     private var blocked = false
     private var scale = 1f
@@ -41,6 +43,9 @@ class AndroidTouchpadInput(
     private var centerX = 0f
     private var centerY = 0f
     private var initialSpan = 0f
+    private var rawPointer = -1
+    private var rawX = 0f
+    private var rawY = 0f
     private val handler = Handler(Looper.getMainLooper())
     private var legacyScrolling = false
     private val legacyEnd = Runnable {
@@ -59,6 +64,7 @@ class AndroidTouchpadInput(
             finish(true)
             buttons.toList().forEach { button(it, false) }
             rawPair = false
+            resetRawPointer()
         }
         override fun click(action: String) = actions.click(action)
         override fun hold(action: String, down: Boolean) = actions.hold(action, down)
@@ -81,6 +87,7 @@ class AndroidTouchpadInput(
         accepting = false
         blocked = true
         rawPair = false
+        resetRawPointer()
     }
 
     fun deviceRemoved(id: Int) {
@@ -104,6 +111,7 @@ class AndroidTouchpadInput(
     }
 
     private fun begin(next: Gesture) {
+        resetRawPointer()
         if (gesture == next) return
         finish(true)
         buttons.toList().forEach { button(it, false) }
@@ -112,12 +120,17 @@ class AndroidTouchpadInput(
     }
 
     fun onEvent(event: MotionEvent, classification: Int = AndroidPointerSource.classification(event)): Boolean {
-        if (AndroidPointerSource.kind(event, classification) != AndroidPointerSource.Kind.TOUCHPAD) return false
+        if (AndroidPointerSource.kind(event, classification) != AndroidPointerSource.Kind.TOUCHPAD) {
+            cancel(event.eventTime)
+            source = event.source
+            return false
+        }
         val action = event.actionMasked
         output.eventTime(if (event.historySize > 0) event.getHistoricalEventTime(0) else event.eventTime)
-        if (device != event.deviceId) {
+        if (device != event.deviceId || source != event.source) {
             cancel(event.eventTime)
             device = event.deviceId
+            source = event.source
             blocked = false
         }
         if (action == MotionEvent.ACTION_DOWN) {
@@ -142,8 +155,10 @@ class AndroidTouchpadInput(
             return true
         }
         if (legacyScrolling) finish(true)
+        if (event.pointerCount != 1 || classification in 3..5) resetRawPointer()
         if (multi.onTouch(event, gesture != Gesture.NONE || buttons.isNotEmpty())) {
             if (action == MotionEvent.ACTION_UP) accepting = false
+            resetRawPointer()
             return true
         }
         if (classification == 4 || event.pointerCount > 2) { cancel(event.eventTime); return true }
@@ -177,22 +192,33 @@ class AndroidTouchpadInput(
             }
         } else if (gesture == Gesture.NONE && !rawPair) {
             val relative = event.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE)
+            val raw = PointerCapture.isTouchpad(event) && !relative
             when (action) {
                 MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_HOVER_ENTER,
                 MotionEvent.ACTION_MOVE -> {
-                    if (relative) {
+                    if (raw) {
+                        if (action == MotionEvent.ACTION_HOVER_ENTER) {
+                            resetRawPointer()
+                            rawMotionSample(event, -1, 1f)
+                        } else if (action != MotionEvent.ACTION_MOVE || accepting) {
+                            val factor = rawMotionScale(event).takeIf { it.isFinite() && it > 0f } ?: 1f
+                            for (h in 0 until event.historySize) rawMotionSample(event, h, factor)
+                            rawMotionSample(event, -1, factor)
+                        }
+                    } else if (relative) {
                         for (h in 0 until event.historySize) {
                             output.eventTime(event.getHistoricalEventTime(h))
                             output.move(event.getHistoricalX(0, h), event.getHistoricalY(0, h), true)
                         }
                     }
-                    if (action != MotionEvent.ACTION_MOVE || accepting || relative) {
+                    if (!raw && (action != MotionEvent.ACTION_MOVE || accepting || relative)) {
                         output.eventTime(event.eventTime)
                         output.move(event.x, event.y, relative)
                     }
                 }
                 MotionEvent.ACTION_DOWN -> {
-                    if (event.buttonState != 0) output.move(event.x, event.y, relative)
+                    if (raw) rawMotionSample(event, -1, 1f)
+                    else if (event.buttonState != 0) output.move(event.x, event.y, relative)
                     syncButtons(event.buttonState)
                 }
                 MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE ->
@@ -200,6 +226,7 @@ class AndroidTouchpadInput(
             }
         }
         if (action == MotionEvent.ACTION_POINTER_UP || action == MotionEvent.ACTION_UP) {
+            resetRawPointer()
             output.eventTime(event.eventTime)
             finish(false)
             if (action == MotionEvent.ACTION_UP) {
@@ -212,6 +239,29 @@ class AndroidTouchpadInput(
             }
         }
         return true
+    }
+
+    private fun resetRawPointer() { rawPointer = -1 }
+
+    private fun rawMotionSample(event: MotionEvent, history: Int, factor: Float) {
+        val x = if (history < 0) event.x else event.getHistoricalX(0, history)
+        val y = if (history < 0) event.y else event.getHistoricalY(0, history)
+        if (!x.isFinite() || !y.isFinite()) {
+            resetRawPointer()
+            return
+        }
+        val pointer = event.getPointerId(0)
+        if (rawPointer == pointer) {
+            val dx = (x - rawX) * factor
+            val dy = (y - rawY) * factor
+            if (dx.isFinite() && dy.isFinite() && (dx != 0f || dy != 0f)) {
+                output.eventTime(if (history < 0) event.eventTime else event.getHistoricalEventTime(history))
+                output.move(dx, dy, true)
+            }
+        }
+        rawPointer = pointer
+        rawX = x
+        rawY = y
     }
 
     private fun axis(event: MotionEvent, axis: Int, history: Int): Float =

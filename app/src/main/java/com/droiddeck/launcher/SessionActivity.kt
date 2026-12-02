@@ -437,7 +437,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         override fun swipeUpdate(dx: Float, dy: Float) { physicalGesture(6, dx, dy) }
         override fun swipeEnd(cancelled: Boolean) { physicalGesture(7, if (cancelled) 1f else 0f) }
     }, horizontalScrollFactor = android.view.ViewConfiguration.get(this).scaledHorizontalScrollFactor,
-        verticalScrollFactor = android.view.ViewConfiguration.get(this).scaledVerticalScrollFactor) }
+        verticalScrollFactor = android.view.ViewConfiguration.get(this).scaledVerticalScrollFactor,
+        rawMotionScale = { event ->
+            drawnRect()?.let { rect ->
+                val metrics = resources.displayMetrics
+                com.droiddeck.launcher.input.PointerCapture.touchpadScale(
+                    event, metrics.xdpi / 25.4f, metrics.widthPixels) * sceneScale(rect)
+            } ?: 1f
+        }) }
     private var touchMode by mutableStateOf(SessionPrefs.TOUCH_AUTO)
     private var cursorPos by mutableStateOf(androidx.compose.ui.geometry.Offset(-100f, -100f))
     private var cursorVisible by mutableStateOf(false)

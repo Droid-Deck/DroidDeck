@@ -59,6 +59,7 @@ class SessionInputPointerTest {
         CompositorShadow.events.clear()
         CompositorShadow.keys.clear()
         CompositorShadow.gestures.clear()
+        CompositorShadow.physicalMoves.clear()
         WriterShadow.mouse.clear()
         WriterShadow.beforeWheel = null
     }
@@ -404,6 +405,62 @@ class SessionInputPointerTest {
         assertTrue(CompositorShadow.gestures.any { it == 10 })
     }
 
+    @Config(sdk = [28, 34])
+    @Test fun capturedRawTouchpadUsesHistoryDeltasScaledToGuestPixelsWithoutADownMove() {
+        guestTouchpadSurface()
+        val metrics = activity.resources.displayMetrics
+        val oldDpi = metrics.xdpi
+        try {
+            metrics.xdpi = 254f
+            val device = registerRawTouchpadDevice(activity)
+            capturedPhysicalPointer(MotionEvent.ACTION_DOWN, 18000f, 8000f, device = device.id)
+            assertTrue(CompositorShadow.physicalMoves.isEmpty())
+            val move = physicalPointerEvent(MotionEvent.ACTION_MOVE, 18005f, 7997f, device = device.id, time = 101)
+            move.addBatch(102, arrayOf(MotionEvent.PointerCoords().apply { x = 18008f; y = 7999f; pressure = 1f }), 0)
+            try {
+                assertSame(device, move.device)
+                val range = requireNotNull(move.device).getMotionRange(MotionEvent.AXIS_X, InputDevice.SOURCE_TOUCHPAD)
+                assertNotNull(range)
+                assertEquals(20f, requireNotNull(range).resolution, 0f)
+                assertEquals(2000f, range.range, 0f)
+                assertTrue(activity.dispatchTouchEvent(move))
+            } finally { move.recycle() }
+            assertEquals(2, CompositorShadow.physicalMoves.size)
+            assertEquals(4f, CompositorShadow.physicalMoves[0].first, 0.001f)
+            assertEquals(-2.4f, CompositorShadow.physicalMoves[0].second, 0.001f)
+            assertEquals(2.4f, CompositorShadow.physicalMoves[1].first, 0.001f)
+            assertEquals(1.6f, CompositorShadow.physicalMoves[1].second, 0.001f)
+            assertTrue(CompositorShadow.physicalMoves.all { it.third == 1f })
+        } finally { metrics.xdpi = oldDpi }
+    }
+
+    @Config(sdk = [28, 34])
+    @Test fun physicalRelativeMouseAndProcessedMouseDoNotReceiveRawContactScaling() {
+        guestTouchpadSurface()
+        capturedPhysicalPointer(MotionEvent.ACTION_MOVE, 4f, -3f, InputDevice.SOURCE_MOUSE_RELATIVE)
+        capturedPhysicalPointer(MotionEvent.ACTION_HOVER_MOVE, 500f, 300f, InputDevice.SOURCE_MOUSE)
+        assertEquals(listOf(Triple(4f, -3f, 1f), Triple(800f, 450f, 0f)), CompositorShadow.physicalMoves)
+    }
+
+    private fun capturedPhysicalPointer(action: Int, x: Float, y: Float,
+                                        source: Int = InputDevice.SOURCE_TOUCHPAD, device: Int = 1) {
+        val event = physicalPointerEvent(action, x, y, source, device)
+        try {
+            assertTrue(ReflectionHelpers.callInstanceMethod<Boolean>(activity, "onCapturedPointer",
+                ReflectionHelpers.ClassParameter.from(MotionEvent::class.java, event)))
+        } finally { event.recycle() }
+    }
+
+    private fun physicalPointerEvent(action: Int, x: Float, y: Float,
+                                     source: Int = InputDevice.SOURCE_TOUCHPAD, device: Int = 1,
+                                     time: Long = 100): MotionEvent =
+        MotionEvent.obtain(100, time, action, 1,
+            arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER }),
+            arrayOf(MotionEvent.PointerCoords().apply { this.x = x; this.y = y; pressure = 1f }),
+            0, 0, 1f, 1f, device, 0, source, 0).also {
+            shadowOf(it).setDevice(InputDevice.getDevice(device))
+        }
+
     private fun guestTouchpadSurface(): SurfaceView =
         object : SurfaceView(activity) {
             private val testSurface = Surface(SurfaceTexture(0))
@@ -501,12 +558,18 @@ class SessionInputPointerTest {
             val events = mutableListOf<Triple<Int, Int, Int>>()
             val keys = mutableListOf<Pair<Int, Int>>()
             val gestures = mutableListOf<Int>()
+            val physicalMoves = mutableListOf<Triple<Float, Float, Float>>()
             @JvmStatic @Implementation fun __staticInitializer__() {}
             @JvmStatic @Implementation fun nativeSendPointer(action: Int, x: Int, y: Int) { pointers += Triple(action, x, y) }
             @JvmStatic @Implementation fun nativeSendSceneInput(type: Int, code: Int, value: Int) { events += Triple(type, code, value) }
             @JvmStatic @Implementation fun nativeSendKey(code: Int, value: Int) { keys += code to value }
             @JvmStatic @Implementation fun nativePointerGesture(key: String?, generation: Long, type: Int,
-                a: Float, b: Float, c: Float, d: Float, time: Long) { gestures += type }
+                a: Float, b: Float, c: Float, d: Float, time: Long) {
+                gestures += type
+                if (type == 10) {
+                    physicalMoves += Triple(a, b, c)
+                }
+            }
         }
     }
 

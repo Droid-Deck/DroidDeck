@@ -66,6 +66,12 @@ class PointerCaptureTest {
         assertEquals(1f, PointerCapture.touchpadScale(unitsPerMm = 0f, padWidth = 0f, pixelsPerMm = 10f, screenWidth = 1920), 0.001f)
     }
 
+    @Test fun nonFiniteTouchpadMetadataFallsBackToUsableUnits() {
+        assertEquals(1.92f, PointerCapture.touchpadScale(Float.POSITIVE_INFINITY, 1000f, 10f, 1920), 0.001f)
+        assertEquals(1.92f, PointerCapture.touchpadScale(20f, 1000f, Float.NaN, 1920), 0.001f)
+        assertEquals(1f, PointerCapture.touchpadScale(0f, Float.POSITIVE_INFINITY, 10f, 1920), 0.001f)
+    }
+
     private fun event(action: Int, source: Int, x: Float, y: Float): MotionEvent {
         val properties = arrayOf(MotionEvent.PointerProperties().apply {
             id = 0
