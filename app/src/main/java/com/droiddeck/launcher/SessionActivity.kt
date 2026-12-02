@@ -1523,12 +1523,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     if (!assistantState.visible && assistantState.pinned == null && assistantState.mapPreview == null && gestureGame != null) {
                         androidx.compose.runtime.DisposableEffect(Unit) { onDispose { assistantLauncherBounds = null } }
                         androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
-                            androidx.compose.material3.TextButton(
+                            com.droiddeck.launcher.ui.AssistantLauncherButton(
                                 onClick = { assistant.open() },
                                 modifier = Modifier.align(androidx.compose.ui.Alignment.TopEnd).padding(8.dp)
-                                    .onGloballyPositioned { assistantLauncherBounds = it.boundsInRoot() }
-                                    .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.4f)),
-                            ) { androidx.compose.material3.Text("AI", color = androidx.compose.ui.graphics.Color.White) }
+                                    .onGloballyPositioned { assistantLauncherBounds = it.boundsInRoot() },
+                            )
                         }
                     }
                     com.droiddeck.launcher.ui.AssistantOverlay(

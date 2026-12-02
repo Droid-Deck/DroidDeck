@@ -14,7 +14,7 @@ import org.json.JSONObject
 
 interface AssistantTransport {
     suspend fun ask(settings: AssistantSettings, requestId: String, state: AssistantState, question: String, frame: CapturedGameFrame?): AssistantReply
-    suspend fun resumeCapture(settings: AssistantSettings, requestId: String, state: AssistantState, frame: CapturedGameFrame): AssistantReply = error("画面要求の継続に未対応")
+    suspend fun resumeCapture(settings: AssistantSettings, requestId: String, state: AssistantState, frame: CapturedGameFrame): AssistantReply = error("画面要求の継続に対応していません")
     suspend fun cancel(settings: AssistantSettings, requestId: String)
     suspend fun lookup(settings: AssistantSettings, requestId: String): AssistantReply
     suspend fun updateContext(settings: AssistantSettings, state: AssistantState)
@@ -22,14 +22,14 @@ interface AssistantTransport {
 
 class AssistantCaptureRequired(val requestId: String, val gameId: String, val epoch: Long, val reason: String) : Exception(reason)
 
-class AssistantDeliveryUnknown : Exception("通信が途切れたため処理結果は不明。再送はせず、サーバー状態を確認する。")
+class AssistantDeliveryUnknown : Exception("通信が途切れたため、処理されたか分かりません。自動では送り直しません。")
 
 class HttpAssistantTransport : AssistantTransport {
     private val active = ConcurrentHashMap<String, HttpURLConnection>()
 
     override suspend fun ask(settings: AssistantSettings, requestId: String, state: AssistantState, question: String,
         frame: CapturedGameFrame?): AssistantReply = withContext(Dispatchers.IO) {
-        require(settings.configured) { "HTTPS接続先とトークンが必要" }
+        require(settings.configured) { "HTTPSの接続先とトークンが必要です" }
         updateContext(settings, state)
         val body = JSONObject().put("request_id", requestId).put("game_id", state.gameId)
             .put("conversation_id", state.conversationId).put("permission_epoch", state.permissionEpoch)
@@ -54,10 +54,10 @@ class HttpAssistantTransport : AssistantTransport {
             connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val code = connection.responseCode
             check(code in 200..299) { when(code) {
-                401, 403 -> "認証に失敗。トークンとアクセス権を確認して。"
-                409 -> "この質問は既に処理済み、またはゲーム状態が変わった。"
-                429 -> "AIサーバーが混雑している。"
-                else -> "AIサーバー応答エラー ($code)"
+                401, 403 -> "認証に失敗しました。トークンとアクセス権を確認してください。"
+                409 -> "この質問は処理済みか、ゲームの状態が変わりました。"
+                429 -> "AIサーバーが混雑しています。少し待ってから送ってください。"
+                else -> "AIサーバーがエラーを返しました（$code）"
             } }
             val bytes = connection.inputStream.use { it.readBytesLimited(2_000_000) }
             parseReply(JSONObject(bytes.toString(Charsets.UTF_8)))
@@ -85,7 +85,7 @@ class HttpAssistantTransport : AssistantTransport {
                 .put("data_base64", Base64.encodeToString(frame.bytes, Base64.NO_WRAP))
                 .put("captured_at", frame.capturedAt).put("width", frame.width).put("height", frame.height)
             connection.outputStream.use { it.write(JSONObject().put("screenshot", screenshot).toString().toByteArray(Charsets.UTF_8)) }
-            check(connection.responseCode in 200..299) { "ゲーム画面の送信を継続できない。質問を取消して接続を確認して。" }
+            check(connection.responseCode in 200..299) { "ゲーム画面の送信を続けられません。質問を取り消して接続を確認してください。" }
             parseReply(JSONObject(connection.inputStream.use { it.readBytesLimited(2_000_000) }.toString(Charsets.UTF_8)))
         } catch (error: java.io.IOException) {
             throw AssistantDeliveryUnknown()
@@ -103,7 +103,7 @@ class HttpAssistantTransport : AssistantTransport {
             connection.setRequestProperty("Content-Type", "application/json")
             val payload = JSONObject().put("game_id", state.gameId).put("permission_epoch", state.permissionEpoch)
             connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-            check(connection.responseCode in 200..299) { "ゲームと画面許可の同期に失敗した。" }
+            check(connection.responseCode in 200..299) { "ゲームと画面許可の同期に失敗しました。" }
         } finally { connection.disconnect() }
     }
 
@@ -111,7 +111,7 @@ class HttpAssistantTransport : AssistantTransport {
         require(settings.configured)
         val connection = open(settings, "/v1/requests/$requestId", "GET")
         try {
-            check(connection.responseCode in 200..299) { "質問の状態を確認できなかった。" }
+            check(connection.responseCode in 200..299) { "質問の状態を確認できませんでした。" }
             parseReply(JSONObject(connection.inputStream.use { it.readBytesLimited(2_000_000) }.toString(Charsets.UTF_8)))
         } finally { connection.disconnect() }
     }
@@ -141,8 +141,8 @@ class HttpAssistantTransport : AssistantTransport {
                 json.getLong("permission_epoch"), json.getString("capture_reason").take(500))
             "completed" -> Unit
             "running", "queued", "pending" -> throw AssistantDeliveryUnknown()
-            "cancelled" -> error("質問は取消済み。")
-            else -> error("AIサーバーの処理が失敗した。")
+            "cancelled" -> error("この質問は取り消し済みです。")
+            else -> error("AIサーバーでの処理に失敗しました。")
         }
         val sources = json.optJSONArray("sources") ?: JSONArray()
         val map = json.optJSONObject("map")?.let { value ->
@@ -186,7 +186,7 @@ private fun java.io.InputStream.readBytesLimited(limit: Int): ByteArray {
     while (true) {
         val count = read(buffer)
         if (count == -1) return output.toByteArray()
-        require(output.size() + count <= limit) { "AI応答が大きすぎる" }
+        require(output.size() + count <= limit) { "AIの応答が大きすぎます" }
         output.write(buffer, 0, count)
     }
 }

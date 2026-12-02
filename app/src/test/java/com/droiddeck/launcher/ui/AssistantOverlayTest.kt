@@ -45,10 +45,10 @@ class AssistantOverlayTest {
                 DroidDeckTheme { AssistantOverlay(controller, onCapture = { null }) }
             }
         }
-        compose.onNodeWithText("閉じる").assertIsDisplayed()
-        compose.onNodeWithText("送信").performScrollTo().assertIsDisplayed().performClick()
-        compose.runOnIdle { assertEquals("AIサーバー未接続。接続設定を開いて。", controller.state.value.error) }
-        compose.onNodeWithText("閉じる").performClick()
+        compose.onNodeWithContentDescription("閉じる").assertIsDisplayed()
+        compose.onNodeWithContentDescription("送信").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals("AIサーバーに未接続です。接続設定を開いてください。", controller.state.value.error) }
+        compose.onNodeWithContentDescription("閉じる").performClick()
         compose.runOnIdle {
             assertFalse(controller.state.value.visible)
             assertEquals("Where is this material?", controller.state.value.draft)
@@ -62,7 +62,7 @@ class AssistantOverlayTest {
         compose.setContent { DroidDeckTheme { AssistantOverlay(controller, onCapture = { captureCount++; null }) } }
         compose.runOnIdle { controller.requestCapture(true) }
         compose.runOnIdle { assertEquals(0, captureCount) }
-        compose.onNodeWithText("閉じる").performClick()
+        compose.onNodeWithContentDescription("閉じる").performClick()
         compose.runOnIdle { assertEquals(0, captureCount) }
     }
     @Test fun nativeGameViewReceivesOutsideTouchesButNotChatTouches() {
@@ -86,7 +86,7 @@ class AssistantOverlayTest {
                 }
             })
         }
-        compose.onNodeWithText("閉じる").assertIsDisplayed()
+        compose.onNodeWithContentDescription("閉じる").assertIsDisplayed()
         compose.runOnIdle {
             fun tap(x: Float) {
                 val y = host.height * 0.5f
@@ -99,6 +99,17 @@ class AssistantOverlayTest {
             assertEquals(1, gameDowns)
             tap(host.width - 10f)
             assertEquals(1, gameDowns)
+        }
+    }
+
+    @Test fun suggestionFillsTheDraftWithoutSending() {
+        controller.setGame("steam:10", "Example")
+        controller.open()
+        compose.setContent { DroidDeckTheme { AssistantOverlay(controller, onCapture = { null }) } }
+        compose.onNodeWithText("次はどこへ行けばいい？").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals("次はどこへ行けばいい？", controller.state.value.draft)
+            assertTrue(controller.state.value.messages.isEmpty())
         }
     }
 }

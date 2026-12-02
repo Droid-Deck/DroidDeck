@@ -30,7 +30,7 @@ class AssistantController(private val scope: CoroutineScope, private val transpo
     fun configure(endpoint: String, token: String) {
         cancel()
         val settings = AssistantSettings(endpoint.trim().trimEnd('/'), token.trim())
-        update { it.copy(settings = settings, status = if (settings.configured) "接続設定済み。質問を送ると通信を開始する。" else "AIサーバー未接続。HTTPS接続先とトークンが必要。") }
+        update { it.copy(settings = settings, status = if (settings.configured) "接続を設定しました。質問を送ると通信を始めます。" else "AIサーバーに未接続です。HTTPSの接続先とトークンが必要です。") }
     }
     fun setSearch(enabled: Boolean) = update { it.copy(allowSearch = enabled) }
     fun requestCapture(enabled: Boolean) = update { it.copy(captureRequested = enabled) }
@@ -49,7 +49,7 @@ class AssistantController(private val scope: CoroutineScope, private val transpo
         val before = state.value
         if (before.pendingId != null || before.unresolvedId != null || before.draft.isBlank()) return
         if (!before.settings.configured || before.gameId == null) {
-            update { it.copy(error = if (it.gameId == null) "対象ゲームを識別できない。ゲームを開いてから質問して。" else "AIサーバー未接続。接続設定を開いて。") }
+            update { it.copy(error = if (it.gameId == null) "対象のゲームを識別できません。ゲームを開いてから質問してください。" else "AIサーバーに未接続です。接続設定を開いてください。") }
             return
         }
         val requestId = UUID.randomUUID().toString()
@@ -61,20 +61,20 @@ class AssistantController(private val scope: CoroutineScope, private val transpo
                 val frame = if (before.captureRequested) capture(before.gameId) else null
                 if (state.value.pendingId != requestId || state.value.permissionEpoch != before.permissionEpoch) return@launch
                 if (before.captureRequested && (frame == null || frame.gameId != before.gameId)) {
-                    update { it.copy(pendingId = null, captureRequested = false, error = "ゲーム映像を取得できなかった。画面なしで新しい質問を送れる。", status = "送信していない") }
+                    update { it.copy(pendingId = null, captureRequested = false, error = "ゲーム映像を取得できませんでした。画面なしで質問し直せます。", status = "送信していません") }
                     return@launch
                 }
                 val reply = transport.ask(before.settings, requestId, before, question, frame)
                 if (state.value.permissionEpoch != before.permissionEpoch) return@launch
                 if (session.accept(reply)) mutableState.value = session.state
-                else if (state.value.pendingId == requestId) update { it.copy(pendingId = null, error = "質問またはゲームが一致しない回答を破棄した。") }
+                else if (state.value.pendingId == requestId) update { it.copy(pendingId = null, error = "質問またはゲームが一致しない回答を破棄しました。") }
             } catch (cancel: CancellationException) { throw cancel }
             catch (required: AssistantCaptureRequired) { acceptCaptureRequest(required) }
             catch (error: Exception) {
                 if (state.value.pendingId == requestId) update { it.copy(pendingId = null, captureRequested = false,
                     unresolvedId = if (error is AssistantDeliveryUnknown) requestId else null,
-                    status = if (error is AssistantDeliveryUnknown) "処理状態不明・自動再送しない" else "送信失敗",
-                    error = error.message ?: "AIへの接続に失敗した") }
+                    status = if (error is AssistantDeliveryUnknown) "処理状態が不明です。自動では送り直しません。" else "送信に失敗しました",
+                    error = error.message ?: "AIへの接続に失敗しました。") }
             }
         }
     }
@@ -84,30 +84,32 @@ class AssistantController(private val scope: CoroutineScope, private val transpo
         if (required.requestId != (current.pendingId ?: current.unresolvedId) || required.gameId != current.gameId ||
             required.epoch != current.permissionEpoch) return
         update { it.copy(pendingId = required.requestId, unresolvedId = null, captureReason = required.reason,
-            status = "AIがゲーム画面の参照を要求している。許可するまで取得・送信しない。") }
+            status = "AIがゲーム画面を求めています。許可するまで取得・送信しません。") }
     }
 
     fun allowRequestedCapture(capture: suspend (gameId: String) -> CapturedGameFrame?) {
         val before = state.value
         val requestId = before.pendingId ?: return
         if (before.captureReason == null || before.gameId == null) return
-        update { it.copy(captureReason = null, status = "許可されたゲーム画面を1枚取得している…") }
+        update { it.copy(captureReason = null, status = "許可されたゲーム画面を1枚取得しています…") }
         pendingJob = scope.launch {
             try {
                 val frame = capture(before.gameId)
                 if (state.value.pendingId != requestId || state.value.permissionEpoch != before.permissionEpoch) return@launch
                 if (frame == null || frame.gameId != before.gameId) {
                     cancel()
-                    update { it.copy(error = "ゲーム画面を取得できなかった。質問を取消した。") }
+                    update { it.copy(error = "ゲーム画面を取得できなかったため、質問を取り消しました。") }
                     return@launch
                 }
                 val reply = transport.resumeCapture(before.settings, requestId, before, frame)
-                if (state.value.permissionEpoch == before.permissionEpoch && session.accept(reply)) mutableState.value = session.state
+                if (state.value.permissionEpoch != before.permissionEpoch) return@launch
+                if (session.accept(reply)) mutableState.value = session.state
+                else if (state.value.pendingId == requestId) update { it.copy(pendingId = null, error = "質問またはゲームが一致しない回答を破棄しました。") }
             } catch (cancel: CancellationException) { throw cancel }
             catch (error: Exception) {
                 if (state.value.pendingId == requestId) update { it.copy(pendingId = null,
                     unresolvedId = if (error is AssistantDeliveryUnknown) requestId else null,
-                    error = error.message ?: "ゲーム画面の送信に失敗した。") }
+                    error = error.message ?: "ゲーム画面の送信に失敗しました。") }
             }
         }
     }
@@ -123,7 +125,7 @@ class AssistantController(private val scope: CoroutineScope, private val transpo
             } catch (cancel: CancellationException) { throw cancel }
             catch (required: AssistantCaptureRequired) { acceptCaptureRequest(required) }
             catch (error: Exception) {
-                if (state.value.unresolvedId == requestId) update { it.copy(error = error.message ?: "処理状態を確認できない。") }
+                if (state.value.unresolvedId == requestId) update { it.copy(error = error.message ?: "処理状態を確認できませんでした。") }
             }
         }
     }

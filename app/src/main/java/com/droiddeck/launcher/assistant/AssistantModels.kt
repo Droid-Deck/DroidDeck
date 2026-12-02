@@ -22,7 +22,7 @@ data class AssistantState(
     val pendingId: String? = null,
     val unresolvedId: String? = null,
     val conversationId: String = java.util.UUID.randomUUID().toString(),
-    val status: String = "AIサーバー未接続。接続先とトークンを設定すると利用できる。",
+    val status: String = "AIサーバーに未接続です。接続先とトークンを設定すると使えます。",
     val error: String? = null,
     val pinned: AssistantReply? = null,
     val mapPreview: AssistantMap? = null,
@@ -51,7 +51,7 @@ class AssistantSession {
     fun begin(requestId: String, question: String): Boolean {
         if (state.gameId == null || (state.pendingId != null || state.unresolvedId != null) || question.isBlank()) return false
         update { it.copy(pendingId = requestId, draft = "", error = null,
-            messages = it.messages + AssistantMessage("user", question), status = "回答を待っている…") }
+            messages = it.messages + AssistantMessage("user", question), status = "回答を待っています…") }
         return true
     }
 
@@ -59,13 +59,13 @@ class AssistantSession {
         if (reply.requestId != (state.pendingId ?: state.unresolvedId) || reply.gameId != state.gameId ||
             (reply.permissionEpoch != null && reply.permissionEpoch != state.permissionEpoch)) return false
         update { it.copy(pendingId = null, unresolvedId = null, messages = it.messages + AssistantMessage("assistant", reply.answer, reply),
-            status = "回答を受信", captureRequested = false) }
+            status = "回答を受け取りました", captureRequested = false) }
         return true
     }
 
-    fun cancel() { update { it.copy(pendingId = null, unresolvedId = null, captureRequested = false, captureReason = null, status = "取消済み。遅れて届く回答は表示しない。") } }
+    fun cancel() { update { it.copy(pendingId = null, unresolvedId = null, captureRequested = false, captureReason = null, status = "取り消しました。あとから届く回答は表示しません。") } }
     fun revokeCapture() {
         cancel()
-        update { it.copy(permissionEpoch = it.permissionEpoch + 1, status = "画面参照の許可を取消済み") }
+        update { it.copy(permissionEpoch = it.permissionEpoch + 1, status = "画面参照の許可を取り消しました") }
     }
 }
