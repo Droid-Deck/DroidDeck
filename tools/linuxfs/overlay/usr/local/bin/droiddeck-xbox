@@ -218,11 +218,18 @@ def remove_gameinput_service(proton, prefix, env, installed=False):
         if '[%s]' % GAMEINPUT_SERVICE.replace('\\', '\\\\').lower() not in registry.lower():
             return
     try:
-        failed = subprocess.run([proton, 'run', 'reg.exe', 'delete', 'HKLM\\' + GAMEINPUT_SERVICE, '/f'],
-                                stdout=sys.stderr, env=env, timeout=90).returncode != 0
-    except (OSError, subprocess.TimeoutExpired):
-        failed = True
-    if failed and not installed:
+        code = subprocess.run([proton, 'run', 'reg.exe', 'delete', 'HKLM\\' + GAMEINPUT_SERVICE, '/f'],
+                              stdout=sys.stderr, env=env, timeout=90).returncode
+    except subprocess.TimeoutExpired:
+        print('droiddeck-xbox: GameInput service class could not be removed (reg.exe timed out); launching with it',
+              file=sys.stderr)
+        return
+    except OSError as e:
+        print('droiddeck-xbox: GameInput service class could not be removed (%s); launching with it' % (e.strerror or e),
+              file=sys.stderr)
+        return
+    # reg.exe fails when the key is absent, which after an install action only means the action registered no class.
+    if code != 0 and not installed:
         print('droiddeck-xbox: GameInput service class could not be removed; launching with it', file=sys.stderr)
 
 

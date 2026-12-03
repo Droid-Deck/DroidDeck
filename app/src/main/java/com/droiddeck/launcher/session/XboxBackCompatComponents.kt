@@ -55,12 +55,17 @@ internal object XboxBackCompatComponents {
                 val key = "${game.scope}/${w.comp}"
                 val file = decide(current[w.comp], marks.getString(key, null), w.file) ?: continue
                 val label = ComponentsManager.LABEL[w.comp]
-                runCatching { ComponentsManager.assignGameComponent(context, game.scope, w.comp, file, w.release) }
-                    .onSuccess { set ->
-                        if (set) {
-                            marks.edit().putString(key, file).apply()
-                            lines += "${game.title}: $label ${file.removeSuffix(".wcp")}"
-                        } else lines += "${game.title}: $file is not listed; $label unchanged"
+                runCatching {
+                    ComponentsManager.assignGameComponent(context, game.scope, w.comp, file, w.release, expected = current[w.comp]) {
+                        marks.edit().putString(key, file).apply()
+                    }
+                }
+                    .onSuccess { result ->
+                        lines += when (result) {
+                            ComponentsManager.Assigned.SET -> "${game.title}: $label ${file.removeSuffix(".wcp")}"
+                            ComponentsManager.Assigned.NOT_LISTED -> "${game.title}: $file is not listed; $label unchanged"
+                            ComponentsManager.Assigned.CHANGED -> "${game.title}: $label was chosen during the download; kept"
+                        }
                     }
                     .onFailure { e ->
                         Log.w(TAG, "${game.title}: $file", e)

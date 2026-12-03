@@ -256,15 +256,26 @@ object ComponentsManager {
         saveState(context, state)
     }
 
-    /** Sets a game's component to a listed package, fetching it first when it is not stored; false when it is not listed. */
-    internal fun assignGameComponent(context: Context, scope: String, comp: String, file: String, release: String): Boolean {
+    internal enum class Assigned { SET, NOT_LISTED, CHANGED }
+
+    /**
+     * Sets a game's component to a listed package, fetching it first when it is not stored. [expected] is the component
+     * the caller read when it decided: if the game's component is something else once the package is ready (the player
+     * chose one during the download), nothing is written. [onSet] runs under the same lock as the write.
+     */
+    internal fun assignGameComponent(context: Context, scope: String, comp: String, file: String, release: String,
+                                     expected: String?, onSet: () -> Unit = {}): Assigned {
         val wcp = File(packagesDir(context), safeName(file))
         if (!wcp.isFile || runCatching { packageInfo(context, wcp) }.isFailure) {
             wcp.delete()
-            download(context, catalogItem(context, file, release) ?: return false) {}
+            download(context, catalogItem(context, file, release) ?: return Assigned.NOT_LISTED) {}
         }
-        setGameComponent(context, scope, comp, file) { runtimeManaged(context, it) }
-        return true
+        synchronized(lock) {
+            if (gameComponents(context, scope)[comp] != expected) return Assigned.CHANGED
+            setGameComponent(context, scope, comp, file) { runtimeManaged(context, it) }
+            onSet()
+        }
+        return Assigned.SET
     }
 
     fun clearGameComponents(context: Context, scope: String) = synchronized(lock) {

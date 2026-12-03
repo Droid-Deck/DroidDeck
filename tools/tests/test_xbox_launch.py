@@ -230,6 +230,13 @@ class XboxLaunchTest(unittest.TestCase):
             self.assertEqual(child.call_args_list[2].args[0][3:], delete)
             self.assertEqual([call.kwargs['env'] for call in child.call_args_list], [installer_env] * 3)
             self.assertEqual(game_env['FEX_X87REDUCEDPRECISION'], '1')
+            # After the install action: a key reg.exe does not find stays quiet, a reg.exe that never answers is reported.
+            for outcome, reported in (({'return_value': subprocess.CompletedProcess([], 1)}, False),
+                                      ({'side_effect': subprocess.TimeoutExpired('reg.exe', 90)}, True),
+                                      ({'side_effect': FileNotFoundError(2, 'No such file or directory')}, True)):
+                with patch('subprocess.run', **outcome), patch('sys.stderr', new_callable=io.StringIO) as err:
+                    xbox['remove_gameinput_service']('/p', prefix, {}, installed=True)
+                self.assertEqual('could not be removed' in err.getvalue(), reported, outcome)
             # Installed earlier and the class is gone: nothing runs.
             with patch('subprocess.run') as child:
                 xbox['run_install_actions']('/p', prefix, str(game / 'Emu.exe'), {})
