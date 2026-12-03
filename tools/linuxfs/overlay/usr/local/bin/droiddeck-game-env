@@ -177,8 +177,15 @@ def xbox_identity(exe):
     """The identity name in the MicrosoftGame.config of the Xbox package the executable is in, or ""."""
     folder = os.path.dirname(exe)
     for _ in range(4):
+        # The Xbox store accepts the file name in any case (XboxManifest.read).
+        name = "MicrosoftGame.config"
+        if not os.path.isfile(os.path.join(folder, name)):
+            try:
+                name = next((entry for entry in sorted(os.listdir(folder)) if entry.lower() == "microsoftgame.config"), name)
+            except OSError:
+                pass
         try:
-            with open(os.path.join(folder, "MicrosoftGame.config"), "rb") as source:
+            with open(os.path.join(folder, name), "rb") as source:
                 root = ElementTree.fromstring(source.read(1 << 20))
         except (OSError, ElementTree.ParseError):
             root = None

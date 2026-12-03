@@ -1629,6 +1629,10 @@ class GameEnvironmentTest(unittest.TestCase):
             (store / "MicrosoftGame.config").write_text("<Game><Identity Name=")
             self.assertEqual(MODULE["engine_fixes"](str(store / "Emu.exe"), [])[0], MODULE["DOTNET_FEX"])
             self.assertEqual(MODULE["xbox_identity"](str(Path(tmp) / "Other/Game.exe")), "")
+            # The Xbox store accepts the file name in any case.
+            (game / "MicrosoftGame.config").rename(game / "microsoftgame.config")
+            self.assertEqual(MODULE["xbox_identity"](str(game / "EmuMenu/EmuMenu.exe")),
+                             "Xbox360BackwardCompatibil.PrimaryFuzionFrenzyFuzio")
 
     def test_easy_anti_cheat_games_start_offline_only_when_opted_in(self):
         with tempfile.TemporaryDirectory() as tmp:

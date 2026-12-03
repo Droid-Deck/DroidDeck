@@ -160,6 +160,14 @@ def game_config(exe):
         config = folder / 'MicrosoftGame.config'
         if config.is_file():
             return config
+        # The Xbox store accepts the file name in any case (XboxManifest.read).
+        try:
+            config = next((entry for entry in sorted(folder.iterdir())
+                           if entry.name.lower() == 'microsoftgame.config' and entry.is_file()), None)
+        except OSError:
+            config = None
+        if config is not None:
+            return config
     return None
 
 

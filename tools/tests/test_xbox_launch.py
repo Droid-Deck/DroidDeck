@@ -198,6 +198,9 @@ class XboxLaunchTest(unittest.TestCase):
             self.assertEqual(command[:4], ['/selected/proton', 'run', 'msiexec', '/i'])
             self.assertTrue(command[4].startswith('Z:') and command[4].endswith('GameInputRedist.msi'))
             self.assertEqual(command[5:], ['/quiet'])
+            # The Xbox store accepts the file name in any case.
+            (game / 'MicrosoftGame.config').rename(game / 'microsoftgame.config')
+            self.assertEqual(xbox['game_config'](str(game / 'Emu.exe')), game / 'microsoftgame.config')
 
     def test_original_xbox_games_keep_the_gameinput_redistributable_without_its_service_class(self):
         key = '[Software\\\\Classes\\\\CLSID\\\\{B773D0F8-01F8-41E7-9F23-6871DA0AACFF}] 1796254516\n'
