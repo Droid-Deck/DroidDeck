@@ -7327,7 +7327,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         glassesScreen?.let { screen -> glassesScreen = null; runCatching { screen.dismiss() } }
         bottomInputControls?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }
         bottomInputControls = null
-        bottomGame?.let { screen -> bottomGame = null; runCatching { screen.dismiss() } }
+        bottomGame?.let { screen ->
+            val keptVisible = !started && startedScreens == 0 && gameOnMonitor()
+            bottomGame = null
+            runCatching { screen.dismiss() }
+            if (keptVisible) SessionService.setActivityVisible(this, false, sessionActivityDisplayId)
+        }
         headTracker?.stop()
         if (::hud.isInitialized) hud.stop()
         if (::memoryHud.isInitialized) memoryHud.stop()
