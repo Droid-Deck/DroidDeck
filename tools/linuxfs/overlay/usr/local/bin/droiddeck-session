@@ -1991,9 +1991,23 @@ case $mode in
       fi
     fi
     rm -f "$HOME/.dd-restart-game" "$HOME/.dd-restarted-for"
-    export IBUS_ADDRESS="unix:path=${XDG_RUNTIME_DIR:-/run/droiddeck}/droiddeck-ibus-$$.sock"
+    unset IBUS_ADDRESS
     ime_ibus_pid=
-    if [ -x /usr/local/bin/droiddeck-steam-ime ] && [ -x /usr/local/lib/droiddeck-ime/ibus-engine-pinyin ]; then
+    ime_ibus_socket=
+    stop_steam_ime() {
+      if [ -n "$ime_ibus_pid" ]; then
+        kill "$ime_ibus_pid" 2>/dev/null || true
+        wait "$ime_ibus_pid" 2>/dev/null || true
+        ime_ibus_pid=
+      fi
+      [ -S "$ime_ibus_socket" ] && rm -f "$ime_ibus_socket"
+      ime_ibus_socket=
+      unset IBUS_ADDRESS
+    }
+    if [ -x /usr/local/bin/droiddeck-steam-ime ] && [ -x /usr/local/lib/droiddeck-ime/ibus-engine-pinyin ] \
+       && [ -x /usr/bin/ibus-daemon ] && [ -x /usr/bin/ibus ]; then
+      ime_ibus_socket="${XDG_RUNTIME_DIR:-/run/droiddeck}/droiddeck-ibus-$$.sock"
+      export IBUS_ADDRESS="unix:path=$ime_ibus_socket"
       /usr/local/bin/droiddeck-steam-ime &
       ime_ibus_pid=$!
       ime_ready=0
@@ -2012,7 +2026,10 @@ case $mode in
         echo "== ime: pinyin engine ready at $IBUS_ADDRESS"
       else
         echo "== ime: the pinyin engine did not start at $IBUS_ADDRESS; Steam starts without Chinese input"
+        stop_steam_ime
       fi
+    elif [ -x /usr/local/bin/droiddeck-steam-ime ] && [ -x /usr/local/lib/droiddeck-ime/ibus-engine-pinyin ]; then
+      echo "== ime: the installed Linux runtime does not include IBus; Steam starts without pinyin"
     fi
     while :; do
       rm -f "$HOME/.dd-restart-once" "$HOME/.dd-restart-lost"
@@ -2129,14 +2146,7 @@ case $mode in
       kill "$games_watcher" 2>/dev/null || true
       wait "$games_watcher" 2>/dev/null || true
     fi
-    if [ -n "${ime_ibus_pid:-}" ]; then
-      kill "$ime_ibus_pid" 2>/dev/null || true
-      wait "$ime_ibus_pid" 2>/dev/null || true
-      ime_ibus_pid=
-    fi
-    _ime_socket=${IBUS_ADDRESS#unix:path=}
-    [ -S "$_ime_socket" ] && rm -f "$_ime_socket"
-    unset _ime_socket
+    stop_steam_ime
     if [ -n "${ime_text_pid:-}" ]; then
       kill "$ime_text_pid" 2>/dev/null || true
       wait "$ime_text_pid" 2>/dev/null || true

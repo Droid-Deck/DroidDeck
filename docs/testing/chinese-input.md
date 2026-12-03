@@ -9,6 +9,8 @@ The app ships a pinyin input method payload with the session files; it needs no 
 
 ## Steam on-screen keyboard
 
+Steam pinyin requires a Linux runtime built with IBus. The APK installs the pinyin engine and its data, but does not replace an installed Linux runtime. A runtime without IBus can still start Steam and cannot offer pinyin until it is updated.
+
 Start a Steam session, open Steam's on-screen keyboard on a text field, switch it to Simplified Chinese (pinyin), and confirm committing a candidate puts the characters in the field. Physical keys, shortcuts, and Latin input keep working as before.
 
 ## X11 text-input fallback
