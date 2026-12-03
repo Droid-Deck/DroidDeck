@@ -500,10 +500,10 @@ internal object SteamBackend : StoreBackend {
             request to ++catalogRevision
         }
         try {
-            SteamOwnedLibrary.clear(app)
+            SteamStore.clearAccountForSignOut(app)
         } finally {
             try {
-                SteamStore.clearAccountForSignOut(app)
+                SteamOwnedLibrary.clear(app)
             } finally {
                 synchronized(catalogLock) { signingOut = false }
             }
