@@ -55,17 +55,6 @@
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG Адаптивно %1$d</string>
     <string name="lsfg_needs_steam">Изисква Lossless Scaling в Steam</string>
-    <string name="lsfg_needs_install">Инсталирайте Lossless Scaling в Steam или импортирайте Lossless.dll</string>
-    <string name="lsfg_import">Импортиране на Lossless.dll…</string>
-    <string name="lsfg_using_steam">Използва се копието от Steam</string>
-    <string name="lsfg_using_import">Използва се импортирано копие</string>
-    <string name="lsfg_pick_title">Изберете Lossless.dll</string>
-    <string name="lsfg_imported">Lossless.dll е импортиран</string>
-    <string name="lsfg_import_unchanged">Този Lossless.dll вече се използва</string>
-    <string name="lsfg_import_not_owned">Lossless Scaling не е закупен за този акаунт в Steam</string>
-    <string name="lsfg_import_invalid">Този файл не е Lossless.dll на Lossless Scaling</string>
-    <string name="lsfg_import_failed">LSFG не можа да се подготви от този Lossless.dll</string>
-    <string name="lsfg_problem_missing">LSFG изисква Lossless Scaling от Steam или импортиран Lossless.dll</string>
     <string name="lsfg_problem_failed">LSFG не можа да подготви шейдърите си от Lossless.dll</string>
     <string name="hud_fg_unsupported">%1$s: не се поддържа</string>
     <string name="hud_fg_failed">%1$s: грешка в двигателя</string>
