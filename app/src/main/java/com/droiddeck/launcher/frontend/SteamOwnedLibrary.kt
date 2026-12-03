@@ -252,7 +252,14 @@ object SteamOwnedLibrary {
                 if (saveFailed) StoresState.post {
                     StoresState.problems[Store.STEAM] = app.getString(com.droiddeck.launcher.R.string.stores_login_error_generic)
                 }
-                return@synchronized SyncResult(runGeneration, null, emptyList(), available = false)
+                return@synchronized SyncResult(
+                    runGeneration,
+                    session.steamId.takeIf { saveFailed },
+                    emptyList(),
+                    available = false,
+                    confirmedOwnedIds = emptySet(),
+                    metadataComplete = false,
+                )
             }
         }
 

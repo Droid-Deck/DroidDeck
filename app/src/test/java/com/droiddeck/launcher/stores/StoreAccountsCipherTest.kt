@@ -233,6 +233,29 @@ class StoreAccountsCipherTest {
         assertEquals("current-session-cookie", saved?.optString("steam_login_secure"))
     }
 
+    @Test fun conditionalSteamRelabelSkipsWhenSecureStorageIsUnavailable() {
+        StoreAccounts.write(app, Store.STEAM, JSONObject()
+            .put("steam_id", "76561198000000001")
+            .put("display_name", "Old name")
+            .put("steam_login_secure", "current-session-cookie"))
+        val previous = file(Store.STEAM).readText()
+        StoreAccounts.keys = object : CredentialCipher.KeyProvider {
+            override fun key(): SecretKey = throw java.security.KeyStoreException("keystore cannot seal")
+            override fun existing(): SecretKey = this@StoreAccountsCipherTest.key
+        }
+
+        val updated = StoreAccounts.updateIf(app, Store.STEAM, { it.optString("steam_id") == "76561198000000001" }) {
+            it.put("display_name", "New name")
+        }
+
+        assertFalse(updated)
+        assertEquals(previous, file(Store.STEAM).readText())
+        assertFalse(file(Store.STEAM).readText().contains("current-session-cookie"))
+        StoreAccounts.keys = fake
+        StoreAccounts.keystoreFailed = false
+        assertEquals("Old name", StoreAccounts.read(app, Store.STEAM)?.optString("display_name"))
+    }
+
     @Test fun steamCredentialsFromThePreviousStoreIdAreMigrated() {
         val previous = File(File(File(app.filesDir, "stores"), "steam-account"), "credentials.json")
         previous.parentFile?.mkdirs()

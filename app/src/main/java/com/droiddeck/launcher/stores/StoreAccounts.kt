@@ -132,7 +132,17 @@ object StoreAccounts {
     ): Boolean {
         val current = read(context, store) ?: return false
         if (!matches(current)) return false
-        write(context, store, transform(current))
+        val updated = transform(current)
+        if (store == Store.STEAM &&
+            (current.has("steam_login_secure") || current.has("session_id") ||
+                updated.has("steam_login_secure") || updated.has("session_id"))) {
+            if (!writeEncrypted(context, store, updated)) {
+                Log.w(TAG, "stores: skipped Steam account update because secure storage is unavailable")
+                return false
+            }
+        } else {
+            write(context, store, updated)
+        }
         return true
     }
 
