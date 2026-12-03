@@ -937,6 +937,7 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
                                     }
                                 },
                                 onImportLossless = a.onImportLossless,
+                                listLayout = true,
                                 gameProfileId = frameGenProfileKey,
                                 hasGameOverride = gameFrameGenOverride,
                                 onResetGame = {
