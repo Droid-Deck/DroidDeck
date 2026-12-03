@@ -14,6 +14,7 @@ from test_vk_pending_completion import function
 SOURCE = Path(__file__).resolve().parents[2] / 'app/src/main/cpp/waylandcomp/src/compositor.c'
 HEAD = r'''
 #define _GNU_SOURCE
+#include <stdio.h>
 #include <assert.h>
 #include <limits.h>
 #include <stdbool.h>
@@ -103,7 +104,7 @@ class FrameAcquirePeerGateTest(unittest.TestCase):
             tmp = Path(tmp)
             probe = tmp / 'probe.c'
             binary = tmp / 'probe'
-            probe.write_text('#include <stdio.h>\n' + HEAD + actual + TAIL)
+            probe.write_text(HEAD + actual + TAIL)
             subprocess.run([os.environ.get('CC', 'cc'), '-std=gnu11', '-Werror', '-Wall', '-Wextra',
                             '-Wno-unused-parameter', str(probe), '-o', str(binary)], check=True)
             subprocess.run([str(binary)], check=True, timeout=10)
