@@ -96,7 +96,9 @@ That is **+77.5% actual display FPS** in this comparison. The earlier published 
 - **OFF:** Per 10 s, 421–426 source frames reached 213 compositor submits, all layer copies. Average copy waits were 45.20–45.39 ms.
 - **ON:** Across three 10 s windows, source and direct counters both read 426, 425, and 426. Layer copies, full-frame copies, and copy-fence waits were all zero. SurfaceControl logged acceptance of a verified producer acquire fence.
 
-The ON compositor counters show frame availability, not 42.6 displayed FPS; the independent present sample measured 37.42 FPS. This result does not establish absence of panel tearing, behavior with overlays, rotation, HDR, or other titles, or that the prototype is safe to ship. Production synchronization still needs negotiated support and validated acquire and release lifecycles. QAM and app restoration were underway and not yet verified at this checkpoint. No public release was made.
+The ON compositor counters show frame availability, not 42.6 displayed FPS; the independent present sample measured 37.42 FPS. This result does not establish absence of panel tearing, behavior with overlays, rotation, HDR, or other titles, or that the prototype is safe to ship. Production synchronization still needs negotiated support and validated acquire and release lifecycles. Both benchmark conditions reported thermal status 0 (no reported throttling).
+
+**Rollback verified:** The official `11af783` build was idle, the original Steam 30 FPS limit at 60 Hz was restored on the default profile (limiter flag 1), and the demo configuration matched the original byte-for-byte. The Android process monitor remained on. All temporary environment values, overrides, and gates were clear. No public release was made.
 
 ## Hypotheses and next test
 
@@ -111,5 +113,6 @@ Run OFF/ON/OFF with the same test binaries, shot and camera, runtime, resolution
 - [ ] Verify live game renderer, Gamescope and host identities before any ON run.
 - [ ] Correlate real fences with their matching attach and commit. Missing, stale, mismatched or invalid fences must still take the safe fallback.
 - [ ] Show that accepted fences increase safe direct admissions and improve actual display presents or frame times against both OFF controls. Compositor counters alone do not qualify.
-- [ ] Check camera motion, pause/resume and swapchain recreation for stale frames, flicker, hangs and premature releases. Keep current behavior if either frame safety or the gain remains unproven.
+- [ ] Before shipping, harden trusted launch identity and session scope, verify protocol negotiation compatibility, and retain safe fallback on unsupported kernels or drivers.
+- [ ] Validate motion, resize or rotation, overlays, HDR, pause/resume, swapchain recreation, and app exit for stale frames, flicker, hangs, and premature releases. Check the physical display for tearing; screenshots alone cannot rule it out. Keep current behavior if frame safety or the gain remains unproven.
 - [ ] Disable the opt-in and restore stock session components afterward. No default change, release, or catalog promotion is part of this investigation.
