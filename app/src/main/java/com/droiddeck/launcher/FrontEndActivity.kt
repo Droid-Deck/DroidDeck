@@ -948,7 +948,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 if (problem != null) waiting.loading.showEnded(problem)
                 else {
                     compatLaunch = null
-                    startActivity(waiting.intent)
+                    launchSessionActivity(waiting.intent)
                 }
             }
         }
@@ -3693,6 +3693,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     private fun refresh() {
+        ready = LinuxRuntime.isInstalled(this)
         if (!shortcutPicker && (ready || com.droiddeck.launcher.stores.StoreAccounts.signedInAs(this, com.droiddeck.launcher.stores.Store.STEAM) != null)) {
             SteamOwnedLibrary.syncAsync(this)
         }
@@ -3711,7 +3712,6 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         offline = OfflineMode.enabled(this)
         offlineAuto = OfflineMode.auto(this)
         installed = LinuxRuntimeInstaller.installedVersion(this)
-        ready = LinuxRuntime.isInstalled(this)
         vkBridge = SessionPrefs.vkBridge(this)
         venus = SessionPrefs.venus(this)
         venusHostVulkan = com.droiddeck.launcher.session.VenusComponent.hostVulkanTooOld(this)

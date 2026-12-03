@@ -938,7 +938,8 @@ private fun LibraryHeader(
         if (!soundMode && !s.shortcutPicker && canRefreshSteamLibrary(DevPreview.library) && source in setOf(LIBRARY_ALL, Store.STEAM.id)) {
             HeaderIconButton(stringResource(R.string.stores_refresh), Icons.Filled.Refresh, "steam-library-refresh") { a.onSteamLibraryRefresh() }
         }
-        if (!soundMode && !s.shortcutPicker && source == LIBRARY_ALL) {
+        if (!soundMode && !s.shortcutPicker && source == LIBRARY_ALL &&
+            canExportDroidDeckLibrary(StoresState.accountsLoaded, storeAccount(Store.STEAM), DevPreview.library)) {
             HeaderIconButton(stringResource(R.string.setup_log_share), Icons.Outlined.Share, "export-library") { a.onExportLibrary() }
         }
         DisplayButton()

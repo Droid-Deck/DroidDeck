@@ -45,4 +45,12 @@ class SteamStoreSignInTest {
         assertFalse(canRefreshSteamLibrary(LibraryPreview.SAMPLE))
         assertFalse(canRefreshSteamLibrary(LibraryPreview.SIGNED_OUT))
     }
+
+    @Test fun libraryExportRequiresALoadedSignedInSteamAccountOutsidePreviews() {
+        assertTrue(canExportDroidDeckLibrary(true, StoreAccount.SIGNED_IN, LibraryPreview.OFF))
+        assertFalse(canExportDroidDeckLibrary(false, StoreAccount.SIGNED_IN, LibraryPreview.OFF))
+        assertFalse(canExportDroidDeckLibrary(true, StoreAccount.SIGNED_OUT, LibraryPreview.OFF))
+        assertFalse(canExportDroidDeckLibrary(true, StoreAccount.EXPIRED, LibraryPreview.OFF))
+        assertFalse(canExportDroidDeckLibrary(true, StoreAccount.SIGNED_IN, LibraryPreview.SAMPLE))
+    }
 }

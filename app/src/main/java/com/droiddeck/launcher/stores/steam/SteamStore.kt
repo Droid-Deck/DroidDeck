@@ -148,13 +148,14 @@ internal object SteamStore {
         return true
     }
 
-    internal fun signInFailed(context: Context, error: String) {
+    internal fun signInFailed(context: Context, error: String, request: Long? = null) {
         if (!isSignInError(error)) return
         val print = fingerprint(context)
         if (SteamEngine.attempted?.let { it != print } == true) return
         rejectedThisRun = print
         if (error in SIGNED_OUT) prefs(context).edit().putString("rejected", print).apply()
-        SteamBackend.resetClientCatalog(forgetEngine = true)
+        if (request == null) SteamBackend.resetClientCatalog(forgetEngine = true)
+        else SteamBackend.clientSignInFailed(request)
         StoresState.logLine("Steam: the saved sign-in was not accepted ($error)")
     }
 
@@ -191,7 +192,7 @@ internal object SteamStore {
             }
             if (!answer.optBoolean("ok")) {
                 val error = answer.optString("error")
-                if (isSignInError(error)) signInFailed(app, error)
+                if (isSignInError(error)) signInFailed(app, error, request)
                 onResult(null, errorText(app, answer))
                 return@execute
             }
@@ -471,8 +472,8 @@ internal object SteamBackend : StoreBackend {
         }
         StoresState.post {
             synchronized(catalogLock) {
-                if (syncSequence.get() == reset.first && catalogRevision == reset.second) {
-                    StoresState.library.remove(store)
+                if (catalogRevision == reset.second) StoresState.library.remove(store)
+                if (syncSequence.get() == reset.first) {
                     StoresState.status.remove(store)
                     StoresState.problems.remove(store)
                 }
@@ -628,6 +629,25 @@ internal object SteamBackend : StoreBackend {
                         StoresState.library.remove(store)
                     }
                 }
+            }
+        }
+    }
+
+    internal fun clientSignInFailed(request: Long) {
+        val revision = synchronized(catalogLock) {
+            if (syncSequence.get() != request || signingOut) return
+            clientItems = emptyList()
+            hasClientCatalog = false
+            clientCatalogSteamId = null
+            SteamStore.cancelLibrarySync(forgetEngine = true)
+            val revision = ++catalogRevision
+            if (hasOwnedCatalog) publishCatalogLocked(request)
+            revision
+        }
+        StoresState.post {
+            synchronized(catalogLock) {
+                if (syncSequence.get() != request || catalogRevision != revision) return@synchronized
+                if (!hasOwnedCatalog) StoresState.library.remove(store)
             }
         }
     }

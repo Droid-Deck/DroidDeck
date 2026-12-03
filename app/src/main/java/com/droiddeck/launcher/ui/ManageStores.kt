@@ -162,6 +162,9 @@ internal enum class StoreAccount { SIGNED_IN, SIGNED_OUT, EXPIRED, NEEDS_KEY }
 
 internal fun canRefreshSteamLibrary(preview: LibraryPreview): Boolean = preview == LibraryPreview.OFF
 
+internal fun canExportDroidDeckLibrary(accountsLoaded: Boolean, steamAccount: StoreAccount, preview: LibraryPreview): Boolean =
+    accountsLoaded && steamAccount == StoreAccount.SIGNED_IN && preview == LibraryPreview.OFF
+
 internal fun librarySignInSources(
     tabs: List<StoreTab>, availableBackends: Set<Store>, preview: LibraryPreview, accounts: Map<Store, StoreAccount>,
 ): Set<String> = if (preview == LibraryPreview.SAMPLE) emptySet() else tabs.asSequence()
