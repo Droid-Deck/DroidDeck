@@ -29,6 +29,8 @@ class AntiCheatRoutingTest(unittest.TestCase):
                             "\"eac\": os.environ.get(\"PROTON_EAC_RUNTIME\"), \"be\": os.environ.get(\"PROTON_BATTLEYE_RUNTIME\")}, "
                             "open(sys.argv[1], \"w\"))' \"$DD_RECORD\" \"$@\"\n")
         self.fex.chmod(0o755)
+        self.patches = self.root / "fex-patches"
+        self.patches.write_text("openat2-enosys-fallback\nfixed-guest-memory-above-host-address-limit\n")
 
     def tool(self, name, x86_64=True):
         tool = self.tools / name
@@ -51,7 +53,8 @@ class AntiCheatRoutingTest(unittest.TestCase):
         path.write_text("{}")
 
     def launch(self, verb="waitforexitandrun", extra=None):
-        script = SETUP.replace("/usr/local/bin/droiddeck-fex", str(self.fex)) + (
+        script = SETUP.replace("/usr/local/bin/droiddeck-fex", str(self.fex)).replace(
+            "/usr/local/share/fex-emu/.droiddeck-patches", str(self.patches)) + (
             "dd_game_cpus() { :; }\n"
             "verb=$1; shift\n"
             "dd_anticheat \"$@\"\n"
@@ -144,6 +147,38 @@ class AntiCheatRoutingTest(unittest.TestCase):
             self.record.unlink(missing_ok=True)
             result, routed = self.launch(extra={"DD_AC_TOOL": own})
             self.assertEqual(routed["argv"][1], str(newest / "proton"))
+
+    def test_a_fex_build_without_high_guest_memory_stays_on_arm64(self):
+        self.file("EasyAntiCheat/Settings.json")
+        self.tool("DroidDeck-Proton-11.0-1-x86_64")
+        self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+        for patches in ("openat2-enosys-fallback\n", None):
+            if patches is None:
+                self.patches.unlink()
+            else:
+                self.patches.write_text(patches)
+            result, routed = self.launch()
+            self.assertIsNone(routed)
+            self.assertIn("stayed", result.stdout)
+            self.assertIn("the installed FEX build cannot run anti-cheat", result.stderr)
+
+    def test_choices_are_kept_the_same_with_an_older_fex_build(self):
+        self.file("EasyAntiCheat/Settings.json")
+        self.tool("DroidDeck-Proton-11.0-1-x86_64")
+        self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+        self.patches.unlink()
+        result, routed = self.launch(extra={"DD_AC_TOOL": "GE-Proton11-15-aarch64"})
+        self.assertIsNone(routed)
+        self.assertIn("GE-Proton11-15-aarch64 was chosen for this game, so it runs as chosen", result.stderr)
+        result, routed = self.launch(extra={"DROIDDECK_ANTICHEAT": "off"})
+        self.assertIsNone(routed)
+        self.assertEqual(result.stderr, "")
+
+    def test_the_fex_build_lists_its_patches(self):
+        build = (BIN.parents[4] / "fex" / "build-in-arch.sh").read_text()
+        self.assertIn("> out/usr/local/share/fex-emu/.droiddeck-patches", build)
+        names = {p.stem.split("-", 1)[1] for p in (BIN.parents[4] / "fex" / "patches").glob("*.patch")}
+        self.assertIn("fixed-guest-memory-above-host-address-limit", names)
 
     def test_adopted_tools_pass_their_own_folder_name(self):
         wrapper = COMPAT["extra_wrapper_sh"]("proton")
