@@ -13,7 +13,7 @@ writes to code in them invalidate translated blocks.
 Builds on StonkGuy's anti-cheat emulation from https://github.com/StonkGuy/FEX (eac-2611, MIT).
 ---
  Source/Tools/LinuxEmulation/CMakeLists.txt    |   1 +
- .../LinuxSyscalls/GuestHighMemory.cpp         | 439 ++++++++++++++++++
+ .../LinuxSyscalls/GuestHighMemory.cpp         | 452 ++++++++++++++++++
  .../LinuxSyscalls/GuestHighMemory.h           |  26 ++
  .../LinuxSyscalls/SignalDelegator.cpp         |   5 +
  .../LinuxEmulation/LinuxSyscalls/Syscalls.cpp |  30 +-
@@ -41,7 +41,7 @@ new file mode 100644
 index 000000000..a097f97fa
 --- /dev/null
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
-@@ -0,0 +1,439 @@
+@@ -0,0 +1,452 @@
 +#include "LinuxSyscalls/GuestHighMemory.h"
 +#include "LinuxSyscalls/Syscalls.h"
 +#include "LinuxSyscalls/SignalDelegator.h"
@@ -155,6 +155,18 @@ index 000000000..a097f97fa
 +    return true;
 +  }
 +
++  bool OverlapsLocked(uint64_t Address, uint64_t Length) {
++    const auto Entries = Count.load(std::memory_order_relaxed);
++    for (uint32_t i = 0; i < Entries; ++i) {
++      const auto Guest = Regions[i].Guest.load(std::memory_order_relaxed);
++      const auto Size = Regions[i].Size.load(std::memory_order_relaxed);
++      if (Guest < Address + Length && Address < Guest + Size) {
++        return true;
++      }
++    }
++    return false;
++  }
++
 +  bool UnmapLocked(uint64_t Address, uint64_t Length) {
 +    const auto End = Address + Length;
 +    uint32_t i = 0;
@@ -252,7 +264,7 @@ index 000000000..a097f97fa
 +}
 +
 +bool ClaimsMapping(uint64_t Address, uint64_t Length, int Flags) {
-+  if (!(Flags & MAP_FIXED) || (Flags & MAP_FIXED_NOREPLACE) || Length == 0) {
++  if (!(Flags & (MAP_FIXED | MAP_FIXED_NOREPLACE)) || Length == 0) {
 +    return false;
 +  }
 +  if (Address & (FEXCore::Utils::FEX_PAGE_SIZE - 1)) {
@@ -271,11 +283,12 @@ index 000000000..a097f97fa
 +  }
 +
 +  BeginWrite();
-+  bool Ok = UnmapLocked(Address, Size) && AddEntry(Address, Size, reinterpret_cast<uint64_t>(Host), false);
++  const bool Taken = (Flags & MAP_FIXED_NOREPLACE) && OverlapsLocked(Address, Size);
++  bool Ok = !Taken && UnmapLocked(Address, Size) && AddEntry(Address, Size, reinterpret_cast<uint64_t>(Host), false);
 +  EndWrite();
 +  if (!Ok) {
 +    ::munmap(Host, Size);
-+    return -ENOMEM;
++    return Taken ? -EEXIST : -ENOMEM;
 +  }
 +  return Address;
 +}
