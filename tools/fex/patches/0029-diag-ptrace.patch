@@ -153,14 +153,87 @@ index e8723e8..a3cc742 100644
    // Call back in to the previous handler
    if (Handler.OldAction.sa_flags & SA_SIGINFO) {
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
-index 078faed..531500d 100644
+index 078faed..d6bd495 100644
 --- a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
-@@ -199,7 +199,28 @@ static fextl::string GetShebangInterpFilename(const fextl::string& Filename) {
+@@ -62,6 +62,9 @@ $end_info$
+ #include <system_error>
+ #include <syscall.h>
+ #include <sys/mman.h>
++#include <dirent.h>
++#include <fcntl.h>
++#include <string.h>
+ #include <sys/utsname.h>
+ #include <thread>
+ #include <unistd.h>
+@@ -199,7 +202,91 @@ static fextl::string GetShebangInterpFilename(const fextl::string& Filename) {
    return Interp;
  }
  
 +static uint64_t ExecveHandlerImpl(FEXCore::Core::CpuStateFrame* Frame, const char* pathname, char* const* argv, char* const* envp, ExecveAtArgs Args);
++
++static void DDMapLine(const char* Tag, uintptr_t A) {
++  static char Buf[1 << 20];
++  int M = ::open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
++  if (M < 0) return;
++  ssize_t R = 0, K;
++  while ((K = ::read(M, Buf + R, sizeof(Buf) - 1 - R)) > 0) R += K;
++  ::close(M);
++  if (R <= 0) return;
++  Buf[R] = 0;
++  char* Prev = nullptr;
++  for (char* L = Buf; L && *L;) {
++    char* N = strchr(L, '\n');
++    if (N) *N = 0;
++    unsigned long Lo, Hi;
++    if (sscanf(L, "%lx-%lx", &Lo, &Hi) == 2 && A >= Lo && A < Hi) {
++      ::dprintf(2, "DDMAP %d %s %lx in [%s] prev=[%s]\n", ::getpid(), Tag, (unsigned long)A, L, Prev ? Prev : "");
++      return;
++    }
++    Prev = L;
++    L = N ? N + 1 : nullptr;
++  }
++  ::dprintf(2, "DDMAP %d %s %lx unmapped\n", ::getpid(), Tag, (unsigned long)A);
++}
++
++static char* const* DDProbeEnv(char* const* E) {
++  int Dummy = 0;
++  uintptr_t Lo = ~0UL, Hi = 0;
++  long N = 0;
++  for (; E && E[N]; ++N) {
++    uintptr_t A = reinterpret_cast<uintptr_t>(E[N]);
++    if (A < Lo) Lo = A;
++    if (A > Hi) Hi = A;
++  }
++  int Tasks = 0;
++  if (DIR* D = ::opendir("/proc/self/task")) {
++    while (struct dirent* Ent = ::readdir(D)) if (Ent->d_name[0] != '.') ++Tasks;
++    ::closedir(D);
++  }
++  ::dprintf(2, "DDPROBE %d n=%ld lo=%lx hi=%lx arr=%p sp=%p tasks=%d\n", ::getpid(), N, (unsigned long)Lo, (unsigned long)Hi, (void*)E, (void*)&Dummy, Tasks);
++  DDMapLine("arr", reinterpret_cast<uintptr_t>(E));
++  DDMapLine("strlo", Lo);
++  DDMapLine("strhi", Hi);
++  DDMapLine("sp", reinterpret_cast<uintptr_t>(&Dummy));
++  const char* Copy = getenv("DD_ENVCOPY");
++  if (!E || !Copy || Copy[0] != '1') return E;
++  size_t Bytes = (N + 1) * sizeof(char*);
++  for (long i = 0; i < N; ++i) Bytes += strlen(E[i]) + 1;
++  void* Mem = ::mmap(nullptr, Bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++  if (Mem == MAP_FAILED) return E;
++  char** Out = static_cast<char**>(Mem);
++  char* W = reinterpret_cast<char*>(Out + N + 1);
++  for (long i = 0; i < N; ++i) {
++    size_t L = strlen(E[i]) + 1;
++    memcpy(W, E[i], L);
++    Out[i] = W;
++    W += L;
++  }
++  Out[N] = nullptr;
++  ::dprintf(2, "DDPROBE %d copied to %p\n", ::getpid(), Mem);
++  return Out;
++}
++
 +static void DDCheckEnv(const char* Tag, char* const* E) {
 +  if (!E) { ::dprintf(2, "DDENV %d %s null\n", ::getpid(), Tag); return; }
 +  long N = 0, Bad = -1;
@@ -185,7 +258,7 @@ index 078faed..531500d 100644
    auto SyscallHandler = FEX::HLE::_SyscallHandler;
    Frame->Thread->CTX->FlushAndCloseCodeMap();
  
-@@ -417,6 +438,7 @@ uint64_t ExecveHandler(FEXCore::Core::CpuStateFrame* Frame, const char* pathname
+@@ -417,6 +504,7 @@ uint64_t ExecveHandler(FEXCore::Core::CpuStateFrame* Frame, const char* pathname
    }
  
    if (IsBinfmtCompatible || IsOtherELF || IsForeignShebang) {
@@ -193,15 +266,18 @@ index 078faed..531500d 100644
      Result = ::syscall(SYS_execveat, Args.dirfd, Filename.c_str(), argv, EnvpPtr, Args.flags);
      CloseSeccompFD();
      CloseFDExecFD();
-@@ -465,6 +487,7 @@ uint64_t ExecveHandler(FEXCore::Core::CpuStateFrame* Frame, const char* pathname
+@@ -465,7 +553,10 @@ uint64_t ExecveHandler(FEXCore::Core::CpuStateFrame* Frame, const char* pathname
      ExecveArgs.emplace_back(nullptr);
    }
  
 +  DDCheckEnv("host-loader", EnvpPtr);
++  EnvpPtr = DDProbeEnv(EnvpPtr);
    Result = ::syscall(SYS_execveat, Args.dirfd, "/proc/self/exe", const_cast<char* const*>(ExecveArgs.data()), EnvpPtr, Args.flags);
++  ::dprintf(2, "DDPROBE %d execveat returned %ld errno %d\n", ::getpid(), (long)Result, errno);
    CloseSeccompFD();
    CloseFDExecFD();
-@@ -903,6 +926,10 @@ void SyscallHandler::HandleSyscallImpl(FEXCore::Core::CpuStateFrame* Frame, uint
+ 
+@@ -903,6 +994,10 @@ void SyscallHandler::HandleSyscallImpl(FEXCore::Core::CpuStateFrame* Frame, uint
    if constexpr (Is64Bit) {
      FEX::HLE::GuestHighMemory::TranslateSyscallArguments(SyscallNum, &A[1], 6);
    }
