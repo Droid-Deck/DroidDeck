@@ -996,6 +996,7 @@
     <string name="setup_log_size_date">%1$s · %2$s</string>
     <string name="setup_log_current">Current session</string>
     <string name="setup_log_share">Share</string>
+    <string name="stores_export_library">Export library</string>
     <string name="setup_log_save">Save to device</string>
     <string name="setup_log_delete">Delete</string>
     <string name="setup_log_delete_title">Delete session logs?</string>

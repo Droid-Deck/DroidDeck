@@ -901,6 +901,7 @@
     <string name="setup_log_size_date">%1$s · %2$s</string>
     <string name="setup_log_current">Sesiunea curentă</string>
     <string name="setup_log_share">Partajează</string>
+    <string name="stores_export_library">Exportă biblioteca</string>
     <string name="setup_log_save">Salvează pe dispozitiv</string>
     <string name="setup_log_delete">Șterge</string>
     <string name="setup_log_delete_title">Șterge jurnalele de sesiune?</string>

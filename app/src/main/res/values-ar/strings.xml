@@ -910,6 +910,7 @@
     <string name="setup_log_size_date">%1$s · %2$s</string>
     <string name="setup_log_current">الجلسة الحالية</string>
     <string name="setup_log_share">مشاركة</string>
+    <string name="stores_export_library">تصدير المكتبة</string>
     <string name="setup_log_save">الحفظ على الجهاز</string>
     <string name="setup_log_delete">حذف</string>
     <string name="setup_log_delete_title">حذف سجلات الجلسة؟</string>

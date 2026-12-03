@@ -940,7 +940,7 @@ private fun LibraryHeader(
         }
         if (!soundMode && !s.shortcutPicker && source == LIBRARY_ALL &&
             canExportDroidDeckLibrary(StoresState.accountsLoaded, storeAccount(Store.STEAM), DevPreview.library)) {
-            HeaderIconButton(stringResource(R.string.setup_log_share), Icons.Outlined.Share, "export-library") { a.onExportLibrary() }
+            HeaderIconButton(stringResource(R.string.stores_export_library), Icons.Outlined.Share, "export-library") { a.onExportLibrary() }
         }
         DisplayButton()
         if (!soundMode && xbox) LibraryFilterButton(null, onShowUninstalled, xbox)

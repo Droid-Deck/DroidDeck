@@ -13,6 +13,8 @@ import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.session.SteamWebLogin
 import com.droiddeck.launcher.stores.steam.SteamAccount
+import com.droiddeck.launcher.stores.steam.SteamClientSignIn
+import com.droiddeck.launcher.stores.Store
 import com.droiddeck.launcher.stores.StoresState
 import org.json.JSONArray
 import org.json.JSONObject
@@ -211,6 +213,8 @@ object SteamOwnedLibrary {
             val savedClientSession = synchronized(stateLock) {
                 if (!sessionStillCurrent || generation != runGeneration || accountId != session.steamId) false else {
                     SteamAccount.save(app, clientWebSession)
+                    SteamClientSignIn.consumeClientAccountSwitchAuthorization(app)
+                    StoresState.markSignInValid(Store.STEAM)
                     StoresState.refresh(app)
                     true
                 }
@@ -358,10 +362,18 @@ object SteamOwnedLibrary {
 
     private fun readClientSessionOrNull(context: Context): com.droiddeck.launcher.stores.steam.SteamWebSession? {
         if (!LinuxRuntime.isInstalled(context)) return null
-        return runCatching { readClientSession(context) }.getOrElse {
+        val session = runCatching { readClientSession(context) }.getOrElse {
             Log.w(TAG, "Steam web session is unavailable (${it.javaClass.simpleName})")
             null
         }?.takeUnless { isClientSessionBlocked(context, it.cookieHeader) }
+        val storedWebSteamId = SteamAccount.read(context)?.steamId
+        return session?.takeIf {
+            com.droiddeck.launcher.stores.steam.canUseSteamClientWebSession(
+                storedWebSteamId,
+                it.steamId,
+                SteamClientSignIn.clientAccountSwitchAuthorized(context),
+            )
+        }
     }
 
     internal fun clientSessionImportBlocked(context: Context): Boolean {

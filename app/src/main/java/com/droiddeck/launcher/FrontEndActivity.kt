@@ -251,6 +251,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var pendingSessionLogExport: File? = null
     private var pendingLibraryExportFile: File? = null
     private var libraryExportInProgress = false
+    private var steamOwnedLibraryCredentialCheckPending = false
     private val wifiLocationReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context?, intent: Intent?) {
             refreshWifiDiscovery()
@@ -942,6 +943,20 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     waiting.loading.percent = if (pkgStage != null) pkgPercent else percent
                     waiting.loading.tick()
                     ui.postDelayed(this, 250)
+                    return
+                }
+                val isStoreSignIn = waiting.intent.getBooleanExtra(
+                    com.droiddeck.launcher.stores.steam.SteamClientSignIn.EXTRA_STORE_SIGN_IN, false,
+                )
+                val isResume = waiting.intent.action == SessionService.ACTION_RESUME
+                if (!com.droiddeck.launcher.stores.steam.SteamClientSignIn.delayedResumeStillTargetsCurrentSession(
+                        isStoreSignIn,
+                        isResume,
+                        com.droiddeck.launcher.stores.steam.SteamClientSignIn.targetSessionId(this@FrontEndActivity),
+                        SessionState.running,
+                        SessionState.sessionId,
+                    )) {
+                    cancelCompatLaunch()
                     return
                 }
                 compatLaunchPoll = null
@@ -2234,6 +2249,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     /** A replacement activity intent supersedes anything this activity has not dispatched yet. */
     private fun supersedeUncommittedLaunch() {
+        cancelCompatLaunch()
         launchCoordinator.cancelAll()
     }
 
@@ -3694,8 +3710,22 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     private fun refresh() {
         ready = LinuxRuntime.isInstalled(this)
-        if (!shortcutPicker && (ready || com.droiddeck.launcher.stores.StoreAccounts.signedInAs(this, com.droiddeck.launcher.stores.Store.STEAM) != null)) {
-            SteamOwnedLibrary.syncAsync(this)
+        if (!shortcutPicker) {
+            val app = applicationContext
+            if (ready) {
+                SteamOwnedLibrary.syncAsync(app)
+            } else if (!steamOwnedLibraryCredentialCheckPending) {
+                steamOwnedLibraryCredentialCheckPending = true
+                Thread({
+                    try {
+                        if (com.droiddeck.launcher.stores.StoreAccounts.signedInAs(app, com.droiddeck.launcher.stores.Store.STEAM) != null) {
+                            SteamOwnedLibrary.syncAsync(app)
+                        }
+                    } finally {
+                        ui.post { steamOwnedLibraryCredentialCheckPending = false }
+                    }
+                }, "steam-owned-library-account-check").start()
+            }
         }
         val listX64 = SessionPrefs.activeSteamClientArch(this) == "x86_64"
         if (listX64 != steamGamesX64) {

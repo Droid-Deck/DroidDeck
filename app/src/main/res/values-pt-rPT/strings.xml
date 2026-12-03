@@ -901,6 +901,7 @@
     <string name="setup_log_size_date">%1$s · %2$s</string>
     <string name="setup_log_current">Sessão atual</string>
     <string name="setup_log_share">Partilhar</string>
+    <string name="stores_export_library">Exportar biblioteca</string>
     <string name="setup_log_save">Guardar no dispositivo</string>
     <string name="setup_log_delete">Eliminar</string>
     <string name="setup_log_delete_title">Eliminar os registos de sessão?</string>

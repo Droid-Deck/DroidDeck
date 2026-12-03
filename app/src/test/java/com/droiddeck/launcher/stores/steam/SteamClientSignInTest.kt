@@ -22,6 +22,24 @@ class SteamClientSignInTest {
         assertFalse(SteamClientSignIn.shouldSync(null, "requested-session", "different-session"))
     }
 
+    @Test fun aDelayedStoreSignInResumeOnlyTargetsItsOriginalRunningSession() {
+        assertTrue(SteamClientSignIn.delayedResumeStillTargetsCurrentSession(
+            isStoreSignIn = true, isResume = true, targetSessionId = "active", sessionRunning = true, currentSessionId = "active",
+        ))
+        assertFalse(SteamClientSignIn.delayedResumeStillTargetsCurrentSession(
+            isStoreSignIn = true, isResume = true, targetSessionId = "active", sessionRunning = false, currentSessionId = "active",
+        ))
+        assertFalse(SteamClientSignIn.delayedResumeStillTargetsCurrentSession(
+            isStoreSignIn = true, isResume = true, targetSessionId = "active", sessionRunning = true, currentSessionId = "other",
+        ))
+        assertFalse(SteamClientSignIn.delayedResumeStillTargetsCurrentSession(
+            isStoreSignIn = true, isResume = true, targetSessionId = null, sessionRunning = true, currentSessionId = "active",
+        ))
+        assertTrue(SteamClientSignIn.delayedResumeStillTargetsCurrentSession(
+            isStoreSignIn = false, isResume = true, targetSessionId = null, sessionRunning = false, currentSessionId = null,
+        ))
+    }
+
     @Test fun waitsUntilTheRequestedSessionHasEnded() {
         assertFalse(SteamClientSignIn.readyToFinish(true, true, true, SessionPhase.READY))
         assertFalse(SteamClientSignIn.readyToFinish(true, true, false, SessionPhase.STOPPING))

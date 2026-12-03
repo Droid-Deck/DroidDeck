@@ -894,6 +894,7 @@
     <string name="setup_log_size_date">%1$s · %2$s</string>
     <string name="setup_log_current">目前工作階段</string>
     <string name="setup_log_share">分享</string>
+    <string name="stores_export_library">匯出遊戲庫</string>
     <string name="setup_log_save">儲存至裝置</string>
     <string name="setup_log_delete">刪除</string>
     <string name="setup_log_delete_title">刪除工作階段記錄？</string>

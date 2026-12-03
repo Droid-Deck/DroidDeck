@@ -41,7 +41,8 @@ internal object SteamAccount {
         val record = StoreAccounts.read(context.applicationContext, Store.STEAM) ?: return null
         val id = record.optString("steam_id").takeIf { it.isNotBlank() } ?: return null
         val loginSecure = record.optString("steam_login_secure").takeIf { it.isNotBlank() } ?: return null
-        return SteamWebSession(id, loginSecure, record.optString("session_id"))
+        val session = fromCookieHeader("steamLoginSecure=$loginSecure; sessionid=${record.optString("session_id")}") ?: return null
+        return session.takeIf { it.steamId == id }
     }
 
     fun save(context: Context, session: SteamWebSession) {
@@ -58,3 +59,16 @@ internal object SteamAccount {
 
     fun clear(context: Context) = StoreAccounts.clear(context.applicationContext, Store.STEAM)
 }
+
+internal fun shouldKeepStoredSteamWebAccount(
+    storedSteamId: String?,
+    webSessionSteamId: String?,
+    clientSteamId: String?,
+): Boolean = !storedSteamId.isNullOrBlank() && clientSteamId != null && clientSteamId != storedSteamId &&
+    webSessionSteamId == storedSteamId
+
+internal fun canUseSteamClientWebSession(
+    storedWebSteamId: String?,
+    clientSteamId: String,
+    accountSwitchAuthorized: Boolean,
+): Boolean = storedWebSteamId == null || storedWebSteamId == clientSteamId || accountSwitchAuthorized

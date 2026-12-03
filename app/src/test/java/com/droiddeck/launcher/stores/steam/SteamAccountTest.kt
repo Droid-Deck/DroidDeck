@@ -33,4 +33,18 @@ class SteamAccountTest {
         assertNull(SteamAccount.fromCookieHeader("sessionid=abc123"))
         assertNull(SteamAccount.fromCookieHeader("steamLoginSecure=not-a-steam-id||secret"))
     }
+
+    @Test fun keepsAStoredWebAccountWhenTheRememberedClientUsesAnotherAccount() {
+        assertEquals(true, shouldKeepStoredSteamWebAccount("account-b", "account-b", "account-a"))
+        assertEquals(false, shouldKeepStoredSteamWebAccount("account-b", "account-b", "account-b"))
+        assertEquals(false, shouldKeepStoredSteamWebAccount("account-b", null, "account-a"))
+        assertEquals(false, shouldKeepStoredSteamWebAccount(null, null, "account-a"))
+    }
+
+    @Test fun usesAClientWebSessionForAnotherAccountOnlyAfterExplicitSignIn() {
+        assertEquals(false, canUseSteamClientWebSession("account-b", "account-a", accountSwitchAuthorized = false))
+        assertEquals(true, canUseSteamClientWebSession("account-b", "account-a", accountSwitchAuthorized = true))
+        assertEquals(true, canUseSteamClientWebSession("account-b", "account-b", accountSwitchAuthorized = false))
+        assertEquals(true, canUseSteamClientWebSession(null, "account-a", accountSwitchAuthorized = false))
+    }
 }

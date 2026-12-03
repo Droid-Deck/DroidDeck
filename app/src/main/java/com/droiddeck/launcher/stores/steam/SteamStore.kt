@@ -111,7 +111,16 @@ internal object SteamStore {
         val saved = savedAccount(context).takeUnless { SteamOwnedLibrary.clientSessionImportBlocked(context) }
         val stored = StoreAccounts.read(context, Store.STEAM)
         val storedId = stored?.optString("steam_id").orEmpty()
-        SteamBackend.accountChanged(saved?.id ?: storedId.takeIf { it.isNotBlank() })
+        val webSession = SteamAccount.read(context)
+        val keepWebAccount = shouldKeepStoredSteamWebAccount(storedId, webSession?.steamId, saved?.id)
+        val currentSteamId = if (keepWebAccount) storedId else saved?.id ?: storedId.takeIf { it.isNotBlank() }
+        SteamBackend.accountChanged(currentSteamId)
+        if (keepWebAccount) {
+            val ownedSteamId = saved?.id?.takeIf { SteamClientSignIn.clientAccountSwitchAuthorized(context) } ?: storedId
+            SteamOwnedLibrary.accountChanged(ownedSteamId)
+            plans.clear()
+            return false
+        }
         if (saved != null && saved.id == storedId) {
             if (saved.name != stored?.optString("display_name")) {
                 StoreAccounts.updateIf(context, Store.STEAM, { it.optString("steam_id") == saved.id }) {
@@ -152,10 +161,17 @@ internal object SteamStore {
         if (!isSignInError(error)) return
         val print = fingerprint(context)
         if (SteamEngine.attempted?.let { it != print } == true) return
-        rejectedThisRun = print
-        if (error in SIGNED_OUT) prefs(context).edit().putString("rejected", print).apply()
-        if (request == null) SteamBackend.resetClientCatalog(forgetEngine = true)
-        else SteamBackend.clientSignInFailed(request)
+        val reject = {
+            rejectedThisRun = print
+            if (error in SIGNED_OUT) prefs(context).edit().putString("rejected", print).apply()
+            if (SteamAccount.read(context) == null) StoresState.markSignInExpired(Store.STEAM)
+        }
+        if (request == null) {
+            reject()
+            SteamBackend.resetClientCatalog(forgetEngine = true)
+        } else if (!SteamBackend.clientSignInFailed(request, reject)) {
+            return
+        }
         StoresState.logLine("Steam: the saved sign-in was not accepted ($error)")
     }
 
@@ -633,9 +649,10 @@ internal object SteamBackend : StoreBackend {
         }
     }
 
-    internal fun clientSignInFailed(request: Long) {
+    internal fun clientSignInFailed(request: Long, onCurrentFailure: () -> Unit): Boolean {
         val revision = synchronized(catalogLock) {
-            if (syncSequence.get() != request || signingOut) return
+            if (syncSequence.get() != request || signingOut) return false
+            onCurrentFailure()
             clientItems = emptyList()
             hasClientCatalog = false
             clientCatalogSteamId = null
@@ -650,12 +667,13 @@ internal object SteamBackend : StoreBackend {
                 if (!hasOwnedCatalog) StoresState.library.remove(store)
             }
         }
+        return true
     }
 
     internal fun accountChanged(steamId: String?) {
-        val revision = synchronized(catalogLock) {
+        val (request, revision) = synchronized(catalogLock) {
             if (steamCatalogAccountMatches(catalogSteamId, clientCatalogSteamId, steamId)) return
-            syncSequence.incrementAndGet()
+            val request = syncSequence.incrementAndGet()
             catalogSteamId = null
             clientCatalogSteamId = null
             clientItems = emptyList()
@@ -663,10 +681,11 @@ internal object SteamBackend : StoreBackend {
             hasClientCatalog = false
             hasOwnedCatalog = false
             SteamStore.cancelLibrarySync()
-            ++catalogRevision
+            request to ++catalogRevision
         }
         StoresState.post {
             synchronized(catalogLock) {
+                if (syncSequence.get() == request) StoresState.status.remove(store)
                 if (catalogRevision == revision && !hasClientCatalog && !hasOwnedCatalog) {
                     StoresState.library.remove(store)
                 }

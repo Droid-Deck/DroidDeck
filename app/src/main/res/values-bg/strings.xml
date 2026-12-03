@@ -898,6 +898,7 @@
     <string name="setup_log_size_date">%1$s · %2$s</string>
     <string name="setup_log_current">Текуща сесия</string>
     <string name="setup_log_share">Сподели</string>
+    <string name="stores_export_library">Експортиране на библиотеката</string>
     <string name="setup_log_save">Запази на устройството</string>
     <string name="setup_log_delete">Изтрий</string>
     <string name="setup_log_delete_title">Да се изтрият ли логовете от сесията?</string>

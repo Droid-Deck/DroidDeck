@@ -895,6 +895,7 @@
     <string name="setup_log_size_date">%1$s · %2$s</string>
     <string name="setup_log_current">Sesi semasa</string>
     <string name="setup_log_share">Kongsi</string>
+    <string name="stores_export_library">Eksport pustaka</string>
     <string name="setup_log_save">Simpan ke peranti</string>
     <string name="setup_log_delete">Padam</string>
     <string name="setup_log_delete_title">Padam log sesi?</string>
