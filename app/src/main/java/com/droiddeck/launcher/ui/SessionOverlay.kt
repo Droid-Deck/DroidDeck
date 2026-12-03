@@ -923,7 +923,8 @@ private fun DrawerFrameGenSettings(host: MenuHost, a: DrawerActions, track: (Str
                 Modifier.widthIn(max = 560.dp)
                     .heightIn(max = 600.dp)
                     .verticalScroll(rememberScrollState())
-                    .padding(12.dp),
+                    .padding(12.dp)
+                    .controllerBack { host.open = null },
             ) {
                 FrameGenMenu(
                     a.frameGen, a.lossless, a.onFrameGenPick, a.onImportLossless,
