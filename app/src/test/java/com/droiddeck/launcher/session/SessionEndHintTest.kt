@@ -5,8 +5,10 @@ import com.droiddeck.launcher.R
 import com.droiddeck.launcher.SessionActivity
 import com.droiddeck.launcher.gpu.GpuInfo
 import com.droiddeck.launcher.gpu.ShadowGpuInfo
+import com.droiddeck.launcher.runtime.LinuxRuntime
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -20,6 +22,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.Paths
 
 @RunWith(RobolectricTestRunner::class)
 @Config(
@@ -35,6 +40,7 @@ class SessionEndHintTest {
     private var previousDirectory: File? = null
     private var previousFailureCode: String? = null
     private var previousFailureMessage: String? = null
+    private var brokenLibrary: Path? = null
 
     @Before
     fun setUp() {
@@ -60,20 +66,44 @@ class SessionEndHintTest {
         SessionState.failureCode = previousFailureCode
         SessionState.failureMessage = previousFailureMessage
         ShadowGpuInfo.reset()
+        brokenLibrary?.let { Files.deleteIfExists(it) }
     }
 
     @Test
-    fun maliFailureKeepsItsSpecificReason() {
-        assertEquals("Venus lacks nullDescriptor required by Zink.",
-            hintText(log("== mali graphics failed: Venus lacks nullDescriptor required by Zink.\n== steam exited rc=69\n")))
-        try {
-            SessionState.failureCode = "MALI_GRAPHICS_FAILED"
-            SessionState.failureMessage = "MaliBridge is unavailable."
-            assertEquals("MaliBridge is unavailable.", ReflectionHelpers.getField<String>(exitHint(-1), "text"))
-        } finally {
-            SessionState.failureCode = null
-            SessionState.failureMessage = null
-        }
+    fun latestGuestMaliFailureTakesPriorityOverRepairAndPresentationHints() {
+        brokenLibraryLink()
+        SessionState.logDirectory = temporary.root
+        File(temporary.root, "wayland.log").writeText("DD_PRESENT_FAULT: GPU completion is unknown\n")
+        SessionState.logFile = log(
+            "== mali graphics failed: Venus Vulkan probe failed or timed out.\n" +
+                "== mali graphics failed: Venus lacks nullDescriptor required by Zink.\n",
+        )
+
+        val hint = exitHint(69)
+        assertEquals("Venus lacks nullDescriptor required by Zink.", ReflectionHelpers.getField<String>(hint, "text"))
+        assertFalse(ReflectionHelpers.getField(hint, "repair"))
+    }
+
+    @Test
+    fun runtimeRepairStillTakesPriorityWithoutAMaliMarker() {
+        val library = brokenLibraryLink()
+        SessionState.logDirectory = temporary.root
+        File(temporary.root, "wayland.log").writeText("DD_PRESENT_FAULT: GPU completion is unknown\n")
+        SessionState.logFile = sigillLog()
+
+        val hint = exitHint(132)
+        assertEquals(activity.resources.getQuantityString(R.plurals.session_end_runtime_damaged, 1, 1, library),
+            ReflectionHelpers.getField<String>(hint, "text"))
+        assertTrue(ReflectionHelpers.getField(hint, "repair"))
+    }
+
+    @Test
+    fun recordedMaliFailureTakesPriorityOverGuestFailure() {
+        SessionState.logFile = log("== mali graphics failed: Venus lacks nullDescriptor required by Zink.\n")
+        SessionState.failureCode = "MALI_GRAPHICS_FAILED"
+        SessionState.failureMessage = "MaliBridge is unavailable."
+
+        assertEquals("MaliBridge is unavailable.", ReflectionHelpers.getField<String>(exitHint(69), "text"))
     }
 
     @Test
@@ -146,7 +176,9 @@ class SessionEndHintTest {
     fun cleanExitIgnoresRecoveredFaultsAndUnrelatedSessionWarnings() {
         SessionState.logDirectory = temporary.root
         File(temporary.root, "wayland.log").writeText("DD_PRESENT_FAULT: old fault\npresentation recovered: fault cleared\n")
-        SessionState.logFile = sigillLog()
+        SessionState.logFile = sigillLog().apply {
+            appendText("== mali graphics failed: Venus Vulkan probe failed or timed out.\n")
+        }
         assertNull(exitHint(0))
     }
 
@@ -180,8 +212,17 @@ class SessionEndHintTest {
 
     private fun log(text: String): File = temporary.newFile().apply { writeText(text) }
 
-    private fun hint(log: File?): Any? = SessionActivity::class.java
-        .getDeclaredMethod("sessionEndHint", File::class.java).apply { isAccessible = true }.invoke(activity, log)
+    private fun brokenLibraryLink(): String {
+        val lib = File(LinuxRuntime.rootDir(activity), "usr/lib").apply { mkdirs() }
+        val name = "libharfbuzz.so.0"
+        brokenLibrary = Files.createSymbolicLink(File(lib, name).toPath(), Paths.get("libharfbuzz.so.0.61460.0"))
+        return name
+    }
+
+    private fun hint(log: File?): Any? {
+        SessionState.logFile = log
+        return exitHint(1)
+    }
 
     private fun exitHint(status: Int): Any? = SessionActivity::class.java
         .getDeclaredMethod("sessionExitHint", Int::class.javaPrimitiveType).apply { isAccessible = true }.invoke(activity, status)
