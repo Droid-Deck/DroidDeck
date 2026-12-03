@@ -174,7 +174,7 @@ internal class BumpersNode(var onPrevious: () -> Unit, var onNext: () -> Unit) :
     @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
     fun step(previous: Boolean) {
         releaseFocusedTextField(currentValueOf(androidx.compose.ui.platform.LocalView))
-        OpenStepOuts.leaveAll(withPage = false)
+        OpenMenus.leaveAll(withPage = false)
         if (previous) onPrevious() else onNext()
         // Android keeps touch mode through gamepad buttons, and the pages move the focus only outside it.
         val input = currentValueOf(LocalInputModeManager)
@@ -297,6 +297,25 @@ private class BelowEndProvider(private val gap: Int) : PopupPositionProvider {
     }
 }
 
+private val StepKeys = setOf(KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_BUTTON_R2)
+
+private fun launcherOf(view: android.view.View) = view.context.findActivity() as? com.droiddeck.launcher.FrontEndActivity
+
+// A popup is a window of its own, so controller input sent to it never reaches the launcher's.
+private fun Modifier.passSteps(host: android.view.View): Modifier = onPreviewKeyEvent { event ->
+    event.nativeKeyEvent.keyCode in StepKeys && launcherOf(host) != null && host.rootView.dispatchKeyEvent(event.nativeKeyEvent)
+}
+
+@Composable
+private fun PassTriggerMotion(host: android.view.View) {
+    val popup = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.DisposableEffect(popup, host) {
+        val launcher = launcherOf(host)?.takeIf { it.window.decorView === host.rootView }
+        if (launcher != null) popup.setOnGenericMotionListener { _, event -> launcher.onMenuMotion(event); false }
+        onDispose { popup.setOnGenericMotionListener(null) }
+    }
+}
+
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun AnchoredMenu(
@@ -307,6 +326,13 @@ fun AnchoredMenu(
     val state = remember { MutableTransitionState(false) }
     state.targetState = open
     if (!state.currentState && !state.targetState && state.isIdle) return
+    val dismissNow = rememberUpdatedState(onDismiss)
+    if (open) androidx.compose.runtime.DisposableEffect(Unit) {
+        val leave = { _: Boolean -> dismissNow.value() }
+        OpenMenus.leave += leave
+        onDispose { OpenMenus.leave -= leave }
+    }
+    val hostView = androidx.compose.ui.platform.LocalView.current
     val firstItemFocus = remember { FocusRequester() }
     val inputMode = LocalInputModeManager.current.inputMode
     LaunchedEffect(open, inputMode) {
@@ -324,6 +350,7 @@ fun AnchoredMenu(
     val pal = LocalPalette.current
     Popup(popupPositionProvider = provider, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
       TrackKeyWindow()
+      PassTriggerMotion(hostView)
       val popupInput = LocalInputModeManager.current
       LaunchedEffect(open, inputMode) {
           if (!open || inputMode != InputMode.Keyboard) return@LaunchedEffect
@@ -353,6 +380,7 @@ fun AnchoredMenu(
                     .clip(RowShape)
                     .background(pal.surfaceVariant.copy(alpha = 0.95f))
                     .border(1.dp, pal.signal.copy(alpha = 0.22f), RowShape)
+                    .passSteps(hostView)
                     .controllerBack(onDismiss)
                     .padding(6.dp),
             ) {

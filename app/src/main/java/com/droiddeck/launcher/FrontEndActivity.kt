@@ -2256,6 +2256,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     private val triggerKeys = com.droiddeck.launcher.input.TriggerKeys { dispatchKeyEvent(it) }
+
+    internal fun onMenuMotion(event: MotionEvent) = triggerKeys.onMotion(event)
+
     private val rightStickLayouts = HashMap<Int, Boolean>()
     private val rightStickScrollHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var rightStickScrollDeviceId = -1

@@ -145,7 +145,7 @@ internal class StepOutScope(private val items: List<Animatable<Float, AnimationV
     }
 }
 
-internal object OpenStepOuts {
+internal object OpenMenus {
     val leave = ArrayList<(Boolean) -> Unit>()
 
     fun leaveAll(withPage: Boolean) = leave.toList().forEach { it(withPage) }
@@ -209,8 +209,8 @@ private fun StepOutPanel(
             leavesWithPage[0] = withPage
             dismissNow.value()
         }
-        OpenStepOuts.leave += leave
-        onDispose { OpenStepOuts.leave -= leave }
+        OpenMenus.leave += leave
+        onDispose { OpenMenus.leave -= leave }
     }
     var moving by remember { mutableStateOf(false) }
     val placed = remember { arrayOfNulls<Any>(3) }
