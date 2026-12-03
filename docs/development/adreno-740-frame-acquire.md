@@ -1,6 +1,6 @@
 # Adreno 740 frame loss when acquire fences are unavailable
 
-**Investigation, not a fix.** Evidence through December 3, 2026, 16:31 UTC. The safety fallback stays in place. We have not accepted a producer fence on the Thor or verified an FPS benefit.
+**Investigation, not a fix.** Evidence through December 3, 2026, about 16:39 UTC. The safety fallback stays in place. We have not accepted a producer fence on the Thor or verified an FPS benefit.
 
 ## Reproduction and controls
 
@@ -47,6 +47,8 @@ Two **ON** attempts failed closed before the host could bind the peer to the act
 **16:31 UTC, launcher identity prototype.** Source tracing shows that the broker receives the dedicated worker PID before it releases the worker to run, and that the PID survives the loader's exec. That alone is not attestation: general guest-supplied broker arguments cannot identify an approved Gamescope launch. The experimental host grant binds the same-process broker and compositor to a launch epoch, PID and process start time. It checks the exact staged executable checksum and approved launch arguments (rejecting `--version`), then requires a live pidfd and the exact executable mapping's inode and path. The grant expires after ten minutes and can be revoked. This is a narrow test gate, not a claim about security between arbitrary processes with the same UID.
 
 The Android ARM64 gate compiled with the experiment enabled and disabled. The actual Kotlin/Java launch helper compiled against the Android SDK and a stub; targeted argument checks and native identity tests under sanitizers passed. Exact peer mapping and pidfd compatibility on the Thor remain unproven. The next step is the authorized artifact-only full host build. There is no new hardware, fence-acceptance, or FPS result.
+
+**About 16:39 UTC, full host build started.** The [artifact-only host run](https://github.com/Droid-Deck/DroidDeck/actions/runs/47152083922) pins `dda7301a4cc50c89532c80751169d4bb95b0cafe`. The app negotiates and issues the test grant for one session, without a manual property. The production workflow is unchanged and the run has no release credentials. A Linux fixture using real proc data and pidfds checked executable mapping and start time, revocation before GO, unmapping, and process exit. Native sanitizer checks passed with leak detection disabled only in the test sandbox. The hosted APK build and Thor acceptance and performance measurements are still pending.
 
 ## Hypotheses and next test
 
