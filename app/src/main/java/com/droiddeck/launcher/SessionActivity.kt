@@ -5136,11 +5136,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             val column = android.widget.LinearLayout(this).apply {
                 orientation = android.widget.LinearLayout.VERTICAL
                 addView(panel, android.widget.LinearLayout.LayoutParams(android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
-                if (SessionState.mode == SessionService.MODE_STEAM) {
-                    unfoldedKeys = com.droiddeck.launcher.ui.padKeysView(this@SessionActivity, ::tapSteamButton, ::tapQam).also {
-                        addView(it, android.widget.LinearLayout.LayoutParams(android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
-                            android.widget.LinearLayout.LayoutParams.WRAP_CONTENT))
-                    }
+                unfoldedKeys = com.droiddeck.launcher.ui.padKeysView(
+                    this@SessionActivity, SessionState.mode == SessionService.MODE_STEAM,
+                    { releasePads(); drawerOpen = true }, ::tapSteamButton, ::tapQam,
+                ).also {
+                    addView(it, android.widget.LinearLayout.LayoutParams(android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                        android.widget.LinearLayout.LayoutParams.WRAP_CONTENT))
                 }
             }
             sessionRoot.addView(column, sessionRoot.indexOfChild(surfaceView) + 1)
