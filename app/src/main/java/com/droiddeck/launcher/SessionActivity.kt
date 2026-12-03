@@ -1288,7 +1288,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             androidx.compose.runtime.DisposableEffect(Unit) {
                 onDispose { com.droiddeck.launcher.glasses.GlassesMenuMirror.setSessionMenuVisible(this@SessionActivity, false) }
             }
-            androidx.compose.runtime.LaunchedEffect(drawerOpen, pcKeyboardOpen, achievementsOpen, inputSettingsOpen, pipUi, bottomOutputActive, wowChatOnTop) { updatePointerCapture() }
+            androidx.compose.runtime.LaunchedEffect(drawerOpen, pcKeyboardOpen, achievementsOpen, inputSettingsOpen, pipUi, bottomOutputActive, secondScreenMode, wowChatOnTop) { updatePointerCapture() }
             androidx.compose.runtime.LaunchedEffect(bottomOutputActive) { hud.setHidden(pipUi || bottomOutputActive) }
             androidx.compose.runtime.LaunchedEffect(pipUi) {
                 hud.setHidden(pipUi || bottomOutputActive)
@@ -6209,8 +6209,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun systemKeysToGuest(): Boolean =
         hasWindowFocus() && sessionOwnsInput() && !glassesOutputActive && !topDesktopFocused() && CompositorHost.isStarted
 
+    private fun gameOnMonitor(): Boolean =
+        bottomOutputActive && bottomGame?.display?.let(com.droiddeck.launcher.input.DualScreen::builtIn) == false
+
     private fun panelOwnsInput(): Boolean = com.droiddeck.launcher.ui.GameScreenSwap.panelOwnsInput(
-        bottomOutputActive, bottomGame?.display?.let(com.droiddeck.launcher.input.DualScreen::builtIn) != false)
+        bottomOutputActive, !gameOnMonitor(),
+        secondScreenMode == SecondScreenMode.DESKTOP && com.droiddeck.launcher.session.BottomDesktop.available())
 
     private fun updatePointerCapture() {
         if (!::surfaceView.isInitialized) return
