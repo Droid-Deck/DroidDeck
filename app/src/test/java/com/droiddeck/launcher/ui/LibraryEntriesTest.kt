@@ -170,7 +170,10 @@ class LibraryEntriesTest {
         val entries = listOf(LibraryEntry("epic:1", "epic", "Game", null, null, true))
         val order = listOf("epic", Store.ROCKSTAR.id, "gog")
         val always = alwaysLibraryTabs(listOf(Store.STEAM, Store.ROCKSTAR), stores = true, soundMode = false)
-        assertEquals(listOf("steam", "epic", "rockstar", "battlenet", "added"), librarySources(entries, order, always))
+        assertEquals(
+            listOf(Store.STEAM.id, "epic", "rockstar", "battlenet", "added"),
+            librarySources(entries, order, always, steamFirstByDefault = true),
+        )
     }
 
     @Test fun signedOutStoresAndSoundtrackModeDoNotGainEmptyTabs() {

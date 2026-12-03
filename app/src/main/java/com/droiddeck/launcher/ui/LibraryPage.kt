@@ -214,7 +214,7 @@ internal fun librarySourceMatches(source: String, game: Library.SteamGame): Bool
     game.source == source || (source == Store.STEAM.id && game.source == Library.SOURCE_STEAM)
 
 internal fun alwaysLibraryTabs(signedIn: Collection<Store>, stores: Boolean, soundMode: Boolean): Set<String> =
-    (if (soundMode) emptyList() else signedIn.map { it.librarySource }).toSet() +
+    (if (soundMode) emptyList() else signedIn.map { it.id }).toSet() +
         listOfNotNull(Library.ADDED.takeIf { stores }, Store.BATTLENET.id.takeIf { stores })
 
 internal object LibraryDisplay {
