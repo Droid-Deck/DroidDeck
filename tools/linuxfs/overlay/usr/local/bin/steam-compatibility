@@ -1393,8 +1393,16 @@ def tool_catalog(steam_root, extras=None):
                 continue
             extras[first_key(os.path.join(tool_dir, "compatibilitytool.vdf"), ["compatibilitytools", "compat_tools"]) or entry] = entry
     for name, entry in sorted(extras.items()):
-        catalog.append(tool_entry(name, display_name(entry), os.path.join(tools, entry), False))
+        tool = tool_entry(name, display_name(entry), os.path.join(tools, entry), False)
+        if x86_64_layout(os.path.join(tools, entry)):
+            tool["x86_64"] = True
+        catalog.append(tool)
     return catalog
+
+
+def x86_64_layout(path):
+    return (os.path.isdir(os.path.join(path, "files", "lib", "wine", "x86_64-unix")) and
+            not os.path.isdir(os.path.join(path, "files", "bin-arm64")))
 
 
 def built_from(name, catalog, runnable=None):
@@ -1535,7 +1543,7 @@ ARCH_WORDS = re.compile(r"(?i)aarch64|arm64|x86_64|x86-64|amd64")
 
 def own_builds(tools):
     return [t for t in tools if isinstance(t, dict) and not t.get("valve") and
-            isinstance(t.get("dir"), str) and t["dir"].startswith(OWN_PROTON) and t.get("name")]
+            isinstance(t.get("dir"), str) and t["dir"].startswith(OWN_PROTON) and t.get("name") and not t.get("x86_64")]
 
 
 def build_key(name):
@@ -1770,7 +1778,11 @@ def register_default(config_path, apps=(), protect=(), default=None, catalog=Non
                                                 read_json(state_path("request.json", directory)), catalog)
             else:
                 default = state.get("default") if state.get("default") in names else TOOL
-            if settle and newest and default == TOOL and state.get("source") not in ("app", "steam"):
+            automatic = state.get("source") not in ("app", "steam")
+            if settle and automatic and default in {t["name"] for t in catalog if t.get("x86_64")}:
+                default = newest or TOOL
+                state.update(default=default, seq=now_ms(), source="update")
+            elif settle and newest and default == TOOL and automatic:
                 default = newest
                 state.update(default=newest, seq=now_ms(), source="update")
         state.pop("own_proton", None)
