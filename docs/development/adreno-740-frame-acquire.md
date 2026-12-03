@@ -66,6 +66,10 @@ Next, compare the pinned launcher resolver with the broker matcher. Only if the 
 
 The Kotlin JUnit path and argument cases passed. The dedicated [artifact build](https://github.com/Droid-Deck/DroidDeck/actions/runs/47160918459) at `773042fe0806e8b7bdde712d99fe56bdaa557239` is in progress. The production workflow and fence safety checks are unchanged. The alternative spelling at the broker was not independently captured, so the gate may still refuse the launch. There is no new fence acceptance or FPS result.
 
+**Signed follow-up: script and launch arguments now pass.** The full [host build](https://github.com/Droid-Deck/DroidDeck/actions/runs/47160918459) and [artifact](https://github.com/Droid-Deck/DroidDeck/actions/runs/47160918459/artifacts/15755770380) for `773042fe0806e8b7bdde712d99fe56bdaa557239` passed CI, and the locally signed APK's certificate matched the official build. The Thor recorded `ENABLED → QUALIFIED → NATIVE_STARTTIME → PUBLISH_NATIVE`. The last label means publish failed after the native rejection; it does not mark success. The trusted child script and Gamescope launch arguments passed, and the pinned native file checks and `pidfd_open` did not reject. Reading or parsing the worker's start time returned zero before reservation, mapping, or binding.
+
+The game was not run, cap settings were unchanged, and no fence or FPS result was produced. Restoration was started but had not yet been verified at this checkpoint. Next, distinguish opening and reading the process stat record from parsing it, without bypassing the lifecycle guard.
+
 ## Hypotheses and next test
 
 1. The adjacent-build drop is consistent with the missing-fence guard routing a previously fast path to copy. Explicitly disabling native zero-copy reproduces the same rate, but does not establish why the copy wait is about 46 ms.
