@@ -1424,12 +1424,12 @@ internal fun DisplayButton() {
                 StepList {
                     val last = LibraryDisplay.scales.lastIndex
                     StepChoice(
-                        stringResource(R.string.library_display_larger), icon = Icons.Filled.Add, enabled = open && LibraryDisplay.level < last,
+                        stringResource(R.string.library_display_larger), icon = Icons.Filled.Add, enabled = open,
                         trailing = "${LibraryDisplay.level + 1}/${last + 1}",
                         modifier = Modifier.fillMaxWidth().stepItem(0).focusRequester(first),
                     ) { LibraryDisplay.step(ctx, 1) }
                     StepChoice(
-                        stringResource(R.string.library_display_smaller), icon = Icons.Filled.Remove, enabled = open && LibraryDisplay.level > 0,
+                        stringResource(R.string.library_display_smaller), icon = Icons.Filled.Remove, enabled = open,
                         modifier = Modifier.fillMaxWidth().stepItem(1),
                     ) { LibraryDisplay.step(ctx, -1) }
                     StepChoice(
