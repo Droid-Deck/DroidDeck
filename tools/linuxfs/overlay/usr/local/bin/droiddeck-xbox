@@ -33,6 +33,13 @@ CLASS_KEY = 'Software\\Microsoft\\WindowsRuntime\\ActivatableClassId\\'
 # GameInput starts a service needing Windows notification calls Wine lacks, and the emulator then stops with "Gaming
 # Services must be installed". Without the class it runs the redistributable's GameInput in process.
 BACK_COMPAT_IDENTITY = 'xbox360backwardcompatibil'
+# droiddeck-game-env gives these games the emulator's switches and faster FEX settings. Their install actions run
+# without the switches and with FEX's full memory ordering and x87 precision: under the faster settings
+# GameInputRedist.msi's 32-bit msiexec spun a core and never finished.
+EMULATOR_SWITCHES = ('WINE_SPECIAL_APC_INTERRUPT', 'WINE_MF_DISPLAY_APERTURE', 'WINE_PRECISE_SLEEP', 'FEX_SYNCX87CONTEXT',
+                     'FEX_LOOPSUSPENDCHECK', 'FEX_SAFEIMAGEMAP', 'VKD3D_INTEROP_PRESENT', 'VKD3D_PACKED_422')
+INSTALLER_FEX = {'FEX_TSOENABLED': '1', 'FEX_VECTORTSOENABLED': '1', 'FEX_MEMCPYSETTSOENABLED': '1',
+                 'FEX_HALFBARRIERTSOENABLED': '1', 'FEX_X87REDUCEDPRECISION': '0'}
 GAMEINPUT_SERVICE = 'Software\\Classes\\CLSID\\{B773D0F8-01F8-41E7-9F23-6871DA0AACFF}'
 VIEW_DRIVES = 'xwvutsrqponmlkjihgfe'
 
@@ -251,6 +258,9 @@ def run_install_actions(proton, prefix, exe, env):
     if config is None:
         return
     done = prefix / 'drive_c' / 'ProgramData' / 'DroidDeck' / 'install-actions'
+    original_xbox = back_compat(config)
+    if original_xbox:
+        env = dict({k: v for k, v in env.items() if k not in EMULATOR_SWITCHES}, **INSTALLER_FEX)
     installed = False
     for name, target, arguments in install_actions(config):
         try:
@@ -283,7 +293,7 @@ def run_install_actions(proton, prefix, exe, env):
             marker.touch()
         except OSError as error:
             print('droiddeck-xbox: install action %s finished but could not be recorded (%s)' % (name, error), file=sys.stderr)
-    if back_compat(config):
+    if original_xbox:
         remove_gameinput_service(proton, prefix, env, installed)
 
 

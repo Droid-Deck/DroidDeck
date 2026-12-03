@@ -217,13 +217,19 @@ class XboxLaunchTest(unittest.TestCase):
                 '<DesktopRegistration>%s</DesktopRegistration></Game>' % actions)
             # A fresh prefix: the redistributable installs, and its class goes even before Wine writes system.reg.
             (prefix / 'system.reg').write_text('WINE REGISTRY Version 2\n')
+            # The installers run without the emulator's switches and with FEX's full ordering and precision.
+            game_env = {'A': '1', 'WINE_SPECIAL_APC_INTERRUPT': '1', 'VKD3D_PACKED_422': '1', 'FEX_LOOPSUSPENDCHECK': '1',
+                        'FEX_VECTORTSOENABLED': '0', 'FEX_X87REDUCEDPRECISION': '1'}
+            installer_env = {'A': '1', 'FEX_TSOENABLED': '1', 'FEX_VECTORTSOENABLED': '1', 'FEX_MEMCPYSETTSOENABLED': '1',
+                             'FEX_HALFBARRIERTSOENABLED': '1', 'FEX_X87REDUCEDPRECISION': '0'}
             with patch('subprocess.run', return_value=subprocess.CompletedProcess([], 0)) as child:
-                xbox['run_install_actions']('/p', prefix, str(game / 'Emu.exe'), {'A': '1'})
+                xbox['run_install_actions']('/p', prefix, str(game / 'Emu.exe'), game_env)
             self.assertEqual([call.args[0][:3] for call in child.call_args_list],
                              [['/p', 'run', 'msiexec'], ['/p', 'run', 'msiexec'], ['/p', 'run', 'reg.exe']])
             self.assertTrue(child.call_args_list[0].args[0][4].endswith('GameInputRedist.msi'))
             self.assertEqual(child.call_args_list[2].args[0][3:], delete)
-            self.assertEqual(child.call_args_list[2].kwargs['env'], {'A': '1'})
+            self.assertEqual([call.kwargs['env'] for call in child.call_args_list], [installer_env] * 3)
+            self.assertEqual(game_env['FEX_X87REDUCEDPRECISION'], '1')
             # Installed earlier and the class is gone: nothing runs.
             with patch('subprocess.run') as child:
                 xbox['run_install_actions']('/p', prefix, str(game / 'Emu.exe'), {})
@@ -241,8 +247,9 @@ class XboxLaunchTest(unittest.TestCase):
             (game / 'MicrosoftGame.config').write_text(
                 '<Game><Identity Name="Microsoft.PsychonautsforWindows10"/><DesktopRegistration>%s</DesktopRegistration></Game>' % actions)
             with patch('subprocess.run', return_value=subprocess.CompletedProcess([], 0)) as child:
-                xbox['run_install_actions']('/p', prefix / 'other', str(game / 'Emu.exe'), {})
+                xbox['run_install_actions']('/p', prefix / 'other', str(game / 'Emu.exe'), {'FEX_X87REDUCEDPRECISION': '1'})
             self.assertEqual([call.args[0][2] for call in child.call_args_list], ['msiexec', 'msiexec'])
+            self.assertEqual(child.call_args.kwargs['env'], {'FEX_X87REDUCEDPRECISION': '1'})
 
     def test_a_failed_install_action_is_retried_on_the_next_launch(self):
         with tempfile.TemporaryDirectory() as root:
