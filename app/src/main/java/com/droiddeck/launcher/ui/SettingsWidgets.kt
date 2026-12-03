@@ -307,7 +307,7 @@ fun AnchoredMenu(
               runCatching { firstItemFocus.requestFocus() }
           }
       }
-      CompositionLocalProvider(LocalDensity provides density, LocalConfiguration provides configuration) {
+      SolidSurfaces { CompositionLocalProvider(LocalDensity provides density, LocalConfiguration provides configuration) {
         AnimatedVisibility(
             visibleState = state,
             enter = fadeIn(Motion.tw(180)) + scaleIn(Motion.sp(0.7f), initialScale = 0.94f, transformOrigin = TransformOrigin(if (compact) 0f else 1f, 0f)),
@@ -363,7 +363,7 @@ fun AnchoredMenu(
                 }
             }
         }
-      }
+      } }
     }
 }
 
@@ -466,7 +466,7 @@ fun SettingsGroup(title: String, compact: Boolean = false, detail: String? = nul
 }
 
 @Composable
-fun SettingsRow(label: String, hint: String?, highlighted: Boolean = false, hintLines: Int? = null, stacked: Boolean = false, control: @Composable () -> Unit) {
+fun SettingsRow(label: String, hint: String?, highlighted: Boolean = false, hintLines: Int? = null, stacked: Boolean = false, tightControlSpacing: Boolean = false, control: @Composable () -> Unit) {
     val compact = LocalCompactSettings.current
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
@@ -488,13 +488,13 @@ fun SettingsRow(label: String, hint: String?, highlighted: Boolean = false, hint
     } else if (stacked || LocalNarrowPane.current) Column(
         modifier = Modifier.fillMaxWidth().background(bg).padding(
             horizontal = if (compact) 10.dp else 14.dp,
-            vertical = if (compact) 6.dp else 12.dp),
+            vertical = if (tightControlSpacing) 2.dp else if (compact) 6.dp else 12.dp),
     ) {
         Text(label, fontSize = if (compact) 13.sp else 15.sp,
             lineHeight = if (compact) 16.sp else androidx.compose.ui.unit.TextUnit.Unspecified,
             fontWeight = FontWeight.SemiBold, color = colors.onBackground)
         if (hint != null || hintLines != null) hintText(if (compact) 11.sp else 13.sp)
-        Box(Modifier.padding(top = if (compact) 6.dp else 8.dp)) { control() }
+        Box(Modifier.padding(top = if (tightControlSpacing) 2.dp else if (compact) 6.dp else 8.dp)) { control() }
     } else Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().background(bg).padding(horizontal = 14.dp, vertical = 11.dp),

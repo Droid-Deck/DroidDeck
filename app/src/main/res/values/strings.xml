@@ -1495,6 +1495,16 @@
     <string name="ctrl_joycon_vr">Joy-Cons as VR controllers</string>
     <string name="ctrl_joycon_vr_hint">While SteamVR runs, each Joy-Con becomes a hand. Point it ahead and hold Home or Capture to recenter it.</string>
     <string name="setup_animations">Animations</string>
+    <string name="setup_frosted_background">Frosted</string>
+    <string name="setup_frosted_background_hint">Shows your wallpaper, blurred, behind the launcher. Uses more battery.</string>
+    <string name="setup_frosted_wallpaper">Frosted wallpaper</string>
+    <string name="setup_frosted_cards">Frosted cards</string>
+    <string name="setup_frosted_cards_hint">Cards and groups let a little of the wallpaper through. Menus and dialogs stay solid.</string>
+    <string name="setup_frosted_cards_needs_wallpaper">Needs Frosted wallpaper.</string>
+    <string name="setup_frost_transparency">Wallpaper transparency</string>
+    <string name="setup_frost_transparency_hint">How much of the wallpaper shows through.</string>
+    <string name="setup_frost_card_transparency">Card transparency</string>
+    <string name="setup_frost_card_transparency_hint">How much of the wallpaper shows through cards.</string>
     <string name="setup_low_storage_warning">Warn when storage is low</string>
     <string name="setup_low_storage_warning_hint">Ask before starting Steam when free space is under 10 GB.</string>
     <string name="ctrl_layout">Layout</string>
@@ -2770,6 +2780,8 @@
     <string name="phantom_instructions_fix">%1$s If that is not possible, connect this device to a computer with ADB and run the command below. Return here and check again.</string>
     <string name="phantom_instructions_off">Steam sessions can start.</string>
     <string name="phantom_instructions_not_applicable">This Android version does not use this limit.</string>
+    <string name="phantom_title_uncounted">Child-process limit handled by DroidDeck</string>
+    <string name="phantom_instructions_uncounted">DroidDeck runs most of the session\'s programs in processes Android does not count, which keeps the session well under the limit, so Developer options can stay off. Steam and some of its helpers still count.</string>
     <string name="phantom_fix_toggle">Turn on “Disable child process restrictions” in Developer options, and keep Developer options on afterwards.</string>
     <string name="phantom_fix_no_toggle">This Android version has no switch for it. Use Wireless debugging to change it from this device.</string>
     <string name="upd_block_no_apk">This build has no download for this copy of DroidDeck.</string>
@@ -3409,6 +3421,9 @@
     <string name="glasses_status">%1$d×%2$d · %3$d Hz · %4$s</string>
     <string name="glasses_mode_2d">2D</string>
     <string name="glasses_mode_3d">3D</string>
+    <string name="glasses_shortcut_group">In-game shortcut</string>
+    <string name="glasses_show_shortcut">Show Smart Glasses shortcut</string>
+    <string name="glasses_show_shortcut_hint">Show the floating Smart Glasses button over the game.</string>
     <string name="glasses_game_on">Game on glasses</string>
     <string name="glasses_game_on_hint">Show the game only on the glasses. Off: the phone shows it and Android mirrors the phone.</string>
     <string name="glasses_display">Display</string>

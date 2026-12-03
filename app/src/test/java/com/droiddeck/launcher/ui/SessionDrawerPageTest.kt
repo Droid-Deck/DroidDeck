@@ -7,8 +7,9 @@ class SessionDrawerPageTest {
     @Test fun navigationRunsControllerPerformanceDisplayEffectsGameVrSession() {
         val pages = sessionDrawerPages(hasAgent = false)
         assertEquals(
-            listOf(SessionDrawerPage.CONTROLLER, SessionDrawerPage.HUD, SessionDrawerPage.DISPLAY, SessionDrawerPage.EFFECTS,
-                SessionDrawerPage.GAMES, SessionDrawerPage.VR, SessionDrawerPage.SESSION, SessionDrawerPage.MORE),
+            listOf(SessionDrawerPage.CONTROLLER, SessionDrawerPage.HUD, SessionDrawerPage.FRAMEGEN,
+                SessionDrawerPage.DISPLAY, SessionDrawerPage.EFFECTS, SessionDrawerPage.GAMES,
+                SessionDrawerPage.VR, SessionDrawerPage.SESSION, SessionDrawerPage.MORE),
             pages.strip(),
         )
         assertEquals(SessionDrawerPage.MORE, pages.step(SessionDrawerPage.CONTROLLER, -1))

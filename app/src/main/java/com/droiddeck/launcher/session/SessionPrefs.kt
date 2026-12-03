@@ -130,6 +130,39 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("launcherFullscreen", on).apply()
     }
 
+    fun launcherFrost(context: Context): Boolean = prefs(context).getBoolean("launcherFrost", false)
+
+    fun setLauncherFrost(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("launcherFrost", on).apply()
+    }
+
+    fun frostWallpaper(context: Context): Boolean = prefs(context).getBoolean("frostWallpaper", true)
+
+    fun setFrostWallpaper(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("frostWallpaper", on).apply()
+    }
+
+    fun frostCards(context: Context): Boolean = prefs(context).getBoolean("frostCards", true)
+
+    fun setFrostCards(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("frostCards", on).apply()
+    }
+
+    fun frostTransparency(context: Context): Int = frostPercent(context, "frostTransparency", com.droiddeck.launcher.ui.FROST_WALLPAPER_DEFAULT)
+
+    fun setFrostTransparency(context: Context, percent: Int) = setFrostPercent(context, "frostTransparency", percent)
+
+    fun frostCardTransparency(context: Context): Int = frostPercent(context, "frostCardTransparency", com.droiddeck.launcher.ui.FROST_DEFAULT)
+
+    fun setFrostCardTransparency(context: Context, percent: Int) = setFrostPercent(context, "frostCardTransparency", percent)
+
+    private fun frostPercent(context: Context, key: String, default: Int): Int =
+        prefs(context).getInt(key, default).coerceIn(0, com.droiddeck.launcher.ui.FROST_MAX)
+
+    private fun setFrostPercent(context: Context, key: String, percent: Int) {
+        prefs(context).edit().putInt(key, percent.coerceIn(0, com.droiddeck.launcher.ui.FROST_MAX)).apply()
+    }
+
     fun controllerHaptics(context: Context): Boolean = prefs(context).getBoolean("controllerHaptics", true)
 
     fun setControllerHaptics(context: Context, on: Boolean) {
@@ -1148,6 +1181,9 @@ object SessionPrefs {
     }
 
     fun nativeUserland(context: Context): Boolean = prefs(context).getBoolean("nativeUserland", true)
+
+    /** The session's long-lived programs run in worker processes Android does not count (GuestWorkers). */
+    fun childProcessHandoff(context: Context): Boolean = prefs(context).getBoolean("childProcessHandoff", true)
 
     fun setNativeUserland(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("nativeUserland", on).apply()
@@ -2171,6 +2207,12 @@ object SessionPrefs {
         if (mode == SessionService.MODE_RUN && com.droiddeck.launcher.runtime.UserApps.launches(program) &&
             (resolutionChosen(context, SessionService.MODE_DESKTOP) || resolutionChosen(context, SessionService.MODE_DESKTOP, true))) SessionService.MODE_DESKTOP
         else prefMode(mode)
+
+    fun showGlassesShortcut(context: Context): Boolean = prefs(context).getBoolean("showGlassesShortcut", true)
+
+    fun setShowGlassesShortcut(context: Context, show: Boolean) {
+        prefs(context).edit().putBoolean("showGlassesShortcut", show).apply()
+    }
 
     fun pipAutoEnter(context: Context): Boolean = prefs(context).getBoolean("pipAutoEnter", true)
 
