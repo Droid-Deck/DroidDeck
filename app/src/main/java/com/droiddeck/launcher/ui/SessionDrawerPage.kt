@@ -22,7 +22,9 @@ internal enum class SessionDrawerPage(val firstControl: String) {
 }
 
 internal object DrawerPages {
-    var order by mutableStateOf(SessionDrawerPage.entries.toList())
+    private val defaultOrder = arrange(emptyList())
+
+    var order by mutableStateOf(defaultOrder)
         private set
     var hidden by mutableStateOf(emptySet<SessionDrawerPage>())
         private set
@@ -41,9 +43,12 @@ internal object DrawerPages {
     fun arrange(saved: List<String>): List<SessionDrawerPage> {
         val all = SessionDrawerPage.entries
         val out = saved.mapNotNull { name -> all.firstOrNull { it.name == name } }.distinct().toMutableList()
-        for (page in all.filterNot { it in out }) {
+        for (page in all.filterNot { it in out || it == SessionDrawerPage.VR }) {
             val before = all.subList(0, all.indexOf(page)).lastOrNull { it in out }
             out.add(if (before == null) 0 else out.indexOf(before) + 1, page)
+        }
+        if (SessionDrawerPage.VR !in out) {
+            out.add(out.indexOf(SessionDrawerPage.MORE) + 1, SessionDrawerPage.VR)
         }
         return out
     }
@@ -62,14 +67,14 @@ internal object DrawerPages {
     }
 
     fun reset(context: Context) {
-        order = SessionDrawerPage.entries.toList()
+        order = defaultOrder
         hidden = emptySet()
         if (DevPreview.drawer != null) return
         SessionPrefs.setDrawerPageOrder(context, order.map { it.name })
         SessionPrefs.setDrawerPageHidden(context, emptySet())
     }
 
-    fun isDefault() = order == SessionDrawerPage.entries.toList() && hidden.isEmpty()
+    fun isDefault() = order == defaultOrder && hidden.isEmpty()
 }
 
 internal fun offeredDrawerPages(
