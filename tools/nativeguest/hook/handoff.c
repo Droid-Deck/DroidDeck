@@ -878,6 +878,9 @@ static void ddh_apply_inherited(void) {
     }
 }
 
+static void ddh_open_parents(void);
+static void ddh_record_own_parent(void);
+
 __attribute__((constructor)) static void ddh_init(void) {
     ddh_apply_inherited();
     ddh_find_worker_binder();
@@ -885,6 +888,9 @@ __attribute__((constructor)) static void ddh_init(void) {
     ddh_find_parent_table();
     // tests only: as when the table could not be made here, and the first fork makes it
     if (!getenv("DDH_TEST_LATE_TABLE")) ddh_prepare();
+    ddh_open_parents();
+    ddh_record_own_parent();
+    ddnatv_manage_sigchld();
 }
 
 static int ddh_has_arg(char *const argv[], const char *prefix, size_t len) {
@@ -1326,7 +1332,11 @@ static void ddh_debug(char *const envp[], const char *what, const char *filename
     struct ddh_buf b = {line, 0, sizeof(line) - 1};
     ddh_puts(&b, "ddnatv handoff: ");
     ddh_putint(&b, getpid());
-    ddh_puts(&b, " ");
+    ddh_puts(&b, " (parent ");
+    ddh_putint(&b, (long)syscall(SYS_getppid));
+    ddh_puts(&b, ", session ");
+    ddh_putint(&b, (long)syscall(SYS_getsid, 0));
+    ddh_puts(&b, ") ");
     ddh_puts(&b, what);
     ddh_puts(&b, " ");
     ddh_puts(&b, filename ? filename : "?");
@@ -1667,6 +1677,158 @@ static int32_t ddh_gen_of(const struct ddh_entry *e, pid_t child) {
     int32_t gen = __atomic_load_n(&e->gen, __ATOMIC_ACQUIRE);
     int st = __atomic_load_n(&e->state, __ATOMIC_ACQUIRE);
     return (st == DDH_HANDED || st == DDH_EXITED || st == DDH_TAKEN) && e->child == child ? gen : 0;
+}
+
+// ---- children no wait will come for ------------------------------------------------------------
+//
+// Every session process is a child subreaper (tools/linuxfs/preload/subreaper.c): a process whose
+// parent exits goes to its nearest ancestor in the session, not to init, which some vendor kernels
+// kill. Most programs never wait for a child they did not fork, so what they adopt stays a zombie (the
+// grandchildren of Qt's startDetached() under Plasma's shell, KWin and kaccess). Each process records
+// here, at its pid, the parent that started it and its own start time (DD_PARENTS, one file for the
+// session): a zombie whose record names another parent was adopted.
+static uint64_t *g_ddh_parents;
+
+static void ddh_open_parents(void) {
+    const char *name = getenv("DD_PARENTS");
+    if (!name || !*name || __atomic_load_n(&g_ddh_parents, __ATOMIC_ACQUIRE)) return;
+    char path[PATH_MAX];
+    const char *real = rewrite_path(name, path, sizeof(path));
+    int fd = (int)call_orig_syscall(SYS_openat, (unsigned long)AT_FDCWD, (unsigned long)real,
+                                    O_RDWR | O_CREAT | O_CLOEXEC, 0600, 0, 0);
+    if (fd < 0) return;
+    size_t size = (size_t)DDH_FORKS * sizeof(uint64_t);
+    struct stat st;
+    if (call_orig_syscall(SYS_fstat, (unsigned long)fd, (unsigned long)&st, 0, 0, 0, 0) == 0 && (size_t)st.st_size < size)
+        call_orig_syscall(SYS_ftruncate, (unsigned long)fd, size, 0, 0, 0, 0);
+    // past the file's end a page would fault (SIGBUS): mapped only once the file has its size
+    void *map = MAP_FAILED;
+    if (call_orig_syscall(SYS_fstat, (unsigned long)fd, (unsigned long)&st, 0, 0, 0, 0) == 0 && (size_t)st.st_size >= size)
+        map = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    syscall(SYS_close, fd);
+    if (map == MAP_FAILED) return;
+    uint64_t *none = NULL;
+    if (!__atomic_compare_exchange_n(&g_ddh_parents, &none, (uint64_t *)map, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        munmap(map, size);
+}
+
+static uint64_t ddh_parent_record(pid_t parent, long start) { return (uint64_t)(uint32_t)parent << 32 | (uint32_t)start; }
+
+static void ddh_record_parent(pid_t me, pid_t parent) {
+    uint64_t *map = __atomic_load_n(&g_ddh_parents, __ATOMIC_ACQUIRE);
+    if (!map || me <= 0) return;
+    int saved = errno;
+    long start = ddh_start_time(me);
+    errno = saved;
+    if (start > 0) __atomic_store_n(&map[(uint32_t)me % DDH_FORKS], ddh_parent_record(parent, start), __ATOMIC_RELEASE);
+}
+
+// At a program's start, unless its fork recorded it: the child of a vfork(), of glibc's own
+// posix_spawn() (popen(), system()) or of a raw clone() records the parent it has now, which is
+// still the one that started it (a vfork()'s waits for the exec).
+static void ddh_record_own_parent(void) {
+    uint64_t *map = __atomic_load_n(&g_ddh_parents, __ATOMIC_ACQUIRE);
+    if (!map) return;
+    pid_t me = (pid_t)syscall(SYS_getpid);
+    int saved = errno;
+    long start = ddh_start_time(me);
+    errno = saved;
+    if (start <= 0) return;
+    uint64_t r = __atomic_load_n(&map[(uint32_t)me % DDH_FORKS], __ATOMIC_ACQUIRE);
+    if ((uint32_t)r == (uint32_t)start && r >> 32) return;
+    __atomic_store_n(&map[(uint32_t)me % DDH_FORKS], ddh_parent_record((pid_t)syscall(SYS_getppid), start), __ATOMIC_RELEASE);
+}
+
+// /proc/PID/stat's state and start time, from a signal handler: 0 when it cannot be read.
+static int ddh_proc_state(pid_t pid, char *state, long *start, pid_t *ppid) {
+    char path[48] = "/proc/", digits[16], stat[512];
+    int n = 0, len = 6;
+    for (unsigned int v = (unsigned int)pid; v || !n; v /= 10) digits[n++] = (char)('0' + v % 10);
+    while (n) path[len++] = digits[--n];
+    memcpy(path + len, "/stat", 6);
+    int fd = (int)call_orig_syscall(SYS_openat, (unsigned long)AT_FDCWD, (unsigned long)path, O_RDONLY | O_CLOEXEC, 0, 0, 0);
+    if (fd < 0) return 0;
+    long got = call_orig_syscall(SYS_read, (unsigned long)fd, (unsigned long)stat, sizeof(stat) - 1, 0, 0, 0);
+    call_orig_syscall(SYS_close, (unsigned long)fd, 0, 0, 0, 0, 0);
+    if (got <= 0) return 0;
+    stat[got] = 0;
+    char *p = strrchr(stat, ')');
+    if (!p || p[1] != ' ' || !p[2]) return 0;
+    *state = p[2];
+    // ") S PPID": field 4; starttime is field 22
+    long parent = 0;
+    for (const char *q = p + 4; *q >= '0' && *q <= '9'; q++) parent = parent * 10 + (*q - '0');
+    *ppid = (pid_t)parent;
+    for (int field = 2; p && field < 22; field++) p = strchr(p + 1, ' ');
+    long t = 0;
+    for (const char *q = p ? p + 1 : ""; *q >= '0' && *q <= '9'; q++) t = t * 10 + (*q - '0');
+    *start = t;
+    return 1;
+}
+
+// Reaps child if no wait will come for it: the forked child of a handed-off program (its program's
+// exit stays in the table for the program's own waits, as when a wait reaps it), or a child this
+// process adopted. 1 when it did.
+static int ddh_reap_unwaited(pid_t me, pid_t child) {
+    char state = 0;
+    long start = 0;
+    pid_t ppid = 0;
+    if (!ddh_proc_state(child, &state, &start, &ppid) || state != 'Z' || ppid != me) return 0;
+    struct ddh_entry *e = ddh_find(child);
+    int32_t gen = e ? ddh_gen_of(e, child) : 0;
+    if (gen) {
+        if (ddh_reaped(e) || call_orig_syscall(SYS_wait4, (unsigned long)child, 0, WNOHANG, 0, 0, 0) != child) return 0;
+        ddh_mark_reaped(e, gen);
+        return 1;
+    }
+    uint64_t *map = __atomic_load_n(&g_ddh_parents, __ATOMIC_ACQUIRE);
+    uint64_t r = map ? __atomic_load_n(&map[(uint32_t)child % DDH_FORKS], __ATOMIC_ACQUIRE) : 0;
+    if (!r || (uint32_t)r != (uint32_t)start || (pid_t)(r >> 32) == me || !(r >> 32)) return 0;
+    return call_orig_syscall(SYS_wait4, (unsigned long)child, 0, WNOHANG, 0, 0, 0) == child;
+}
+
+// From the SIGCHLD handler (signals.c): the zombies among this process's children that no wait will
+// come for. The kernel names one zombie at a time; past one the program will reap itself, /proc.
+static void ddh_reap_unclaimed(void) {
+    if (!__atomic_load_n(&g_ddh_parents, __ATOMIC_ACQUIRE) && !__atomic_load_n(&g_ddh, __ATOMIC_ACQUIRE)) return;
+    int saved = errno;
+    pid_t me = (pid_t)call_orig_syscall(SYS_getpid, 0, 0, 0, 0, 0, 0);
+    // past 64 reaped this way, the rest from /proc too
+    int scan = 1;
+    for (int i = 0; i < 64; i++) {
+        siginfo_t si;
+        memset(&si, 0, sizeof(si));
+        if (call_orig_syscall(SYS_waitid, P_ALL, 0, (unsigned long)&si, WEXITED | WNOHANG | WNOWAIT, 0, 0) != 0 || si.si_pid <= 0) {
+            scan = 0;
+            break;
+        }
+        if (!ddh_reap_unwaited(me, si.si_pid)) {
+            break;
+        }
+    }
+    int dir = scan ? (int)call_orig_syscall(SYS_openat, (unsigned long)AT_FDCWD, (unsigned long)"/proc",
+                                            O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0, 0, 0) : -1;
+    char buf[2048];
+    while (dir >= 0) {
+        long n = call_orig_syscall(SYS_getdents64, (unsigned long)dir, (unsigned long)buf, sizeof(buf), 0, 0, 0);
+        if (n <= 0) break;
+        for (long off = 0; off < n;) {
+            struct ddh_reap_dirent {
+                uint64_t ino;
+                int64_t off;
+                unsigned short reclen;
+                unsigned char type;
+                char name[];
+            } *d = (struct ddh_reap_dirent *)(buf + off);
+            off += d->reclen;
+            long pid = 0;
+            const char *c = d->name;
+            for (; *c >= '0' && *c <= '9'; c++) pid = pid * 10 + (*c - '0');
+            if (!*c && pid > 0 && pid != me) ddh_reap_unwaited(me, (pid_t)pid);
+        }
+    }
+    if (dir >= 0) call_orig_syscall(SYS_close, (unsigned long)dir, 0, 0, 0, 0, 0);
+    errno = saved;
 }
 
 // Takes e's exit for one waiter (EXITED to TAKEN): 0 when another waiter has it.

@@ -661,12 +661,14 @@ pid_t fork(void) {
     }
     ddh_prepare();
     pid_t forker = (pid_t)syscall(SYS_gettid);
+    pid_t forking = (pid_t)syscall(SYS_getpid);
     pid_t pid = orig_fork();
     if (pid == 0) {
         kept_forked();
         kept_close_forked();
         ddh_drop_worker_binder();
         ddh_forked(forker);
+        ddh_record_parent((pid_t)syscall(SYS_getpid), forking);
     } else if (pid > 0) {
         ddh_child_created(pid, 1);
     }
