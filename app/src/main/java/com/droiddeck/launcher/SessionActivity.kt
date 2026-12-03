@@ -1333,6 +1333,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                         if (target.first != frameGenActiveGameId) {
                             val previousActiveGameId = frameGenActiveGameId
                             frameGenActiveGameId = target.first
+                            if (com.droiddeck.launcher.session.xr.XrPanels.immersiveActive) resizeOutputForWindow(surfaceW, surfaceH)
                             if ((target.first != null || previousActiveGameId != null) &&
                                 SessionPrefs.activeScreenEffectsProfileId(this@SessionActivity) ==
                                     startingActiveEffectsProfileId
@@ -3120,7 +3121,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun windowOutputSize(width: Int, height: Int): Pair<Int, Int>? {
-        if (com.droiddeck.launcher.session.xr.XrPanels.immersiveActive) return vrOutputSize(outputSize())
+        if (com.droiddeck.launcher.session.xr.XrPanels.immersiveActive && steamScreenShown()) return vrOutputSize(outputSize())
         if (width <= 0 || height <= 0 || isInPictureInPictureMode) return null
         if (bottomGame != null) return when {
             SessionState.followScreen ->
@@ -3134,15 +3135,20 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         else if (glassesScreen == null) outputSize() else null
     }
 
-    /**
-     * SteamVR shows Steam's own screen as its floating Steam window, so in the headset that screen is drawn
-     * tall enough for the window to stay sharp. Games keep the flat size: SteamVR renders VR games itself.
-     */
     /** These editors draw in this window, which the immersive view hides, so they open after leaving it. */
     private fun leaveImmersiveForDialog() {
         if (com.droiddeck.launcher.session.xr.XrPanels.immersiveActive) com.droiddeck.launcher.session.xr.XrPanels.leaveImmersive()
     }
 
+    /** Steam's own screen is up, with no game in front of it; SteamVR itself does not count as one. */
+    private fun steamScreenShown(): Boolean =
+        SessionState.mode == SessionService.MODE_STEAM && frameGenActiveGameId.let { it == null || it == STEAMVR_APP_ID }
+
+    /**
+     * SteamVR shows Steam's own screen as its floating Steam window, so in the headset that screen is drawn
+     * tall enough for the window to stay sharp. A flat game keeps the flat size, so the output keeps it
+     * while one is running.
+     */
     private fun vrOutputSize(flat: Pair<Int, Int>): Pair<Int, Int> {
         if (flat.second >= VR_OUTPUT_HEIGHT) return flat
         val width = (flat.first.toLong() * VR_OUTPUT_HEIGHT / flat.second.coerceAtLeast(1)).toInt() and 1.inv()
@@ -7368,6 +7374,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         private const val BLUETOOTH_CONNECT = "android.permission.BLUETOOTH_CONNECT"
         private const val REQUEST_BLUETOOTH = 31
         private const val VR_OUTPUT_HEIGHT = 1080
+        private const val STEAMVR_APP_ID = 250820L
         const val EXTRA_LINK_TASK = "linkTask"
         const val EXTRA_STEAMVR = "steamVr"
         const val EXTRA_PLAYED_GAME = "com.droiddeck.launcher.PLAYED_GAME"
