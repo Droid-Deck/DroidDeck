@@ -28,9 +28,10 @@ CLASSES = {
                      'Windows.Storage.Streams.DataWriter'),
 }
 CLASS_KEY = 'Software\\Microsoft\\WindowsRuntime\\ActivatableClassId\\'
-# Microsoft's original Xbox releases for PC install GameInputRedist.msi. Its GameInputService class starts a service that
-# needs Windows notification calls Wine lacks, and the emulator then stops with "Gaming Services must be installed";
-# without the class it uses Wine's builtin GameInput.
+# Microsoft's original Xbox releases for PC install GameInputRedist.msi. The emulator needs the GameInput it installs
+# (Wine's builtin one lacks the interface it asks for), but through the GameInputService class it registers that
+# GameInput starts a service needing Windows notification calls Wine lacks, and the emulator then stops with "Gaming
+# Services must be installed". Without the class it runs the redistributable's GameInput in process.
 BACK_COMPAT_IDENTITY = 'xbox360backwardcompatibil'
 GAMEINPUT_SERVICE = 'Software\\Classes\\CLSID\\{B773D0F8-01F8-41E7-9F23-6871DA0AACFF}'
 VIEW_DRIVES = 'xwvutsrqponmlkjihgfe'
@@ -200,19 +201,21 @@ def back_compat(config):
                for node in root.iter())
 
 
-def remove_gameinput_service(proton, prefix, env):
-    try:
-        registry = (prefix / 'system.reg').read_text(encoding='utf-8', errors='replace')
-    except OSError:
-        return
-    if '[%s]' % GAMEINPUT_SERVICE.replace('\\', '\\\\').lower() not in registry.lower():
-        return
+def remove_gameinput_service(proton, prefix, env, installed=False):
+    # Just after an install action Wine may not have written system.reg yet; reg.exe sees its registry either way.
+    if not installed:
+        try:
+            registry = (prefix / 'system.reg').read_text(encoding='utf-8', errors='replace')
+        except OSError:
+            return
+        if '[%s]' % GAMEINPUT_SERVICE.replace('\\', '\\\\').lower() not in registry.lower():
+            return
     try:
         failed = subprocess.run([proton, 'run', 'reg.exe', 'delete', 'HKLM\\' + GAMEINPUT_SERVICE, '/f'],
                                 stdout=sys.stderr, env=env, timeout=90).returncode != 0
     except (OSError, subprocess.TimeoutExpired):
         failed = True
-    if failed:
+    if failed and not installed:
         print('droiddeck-xbox: GameInput service class could not be removed; launching with it', file=sys.stderr)
 
 
@@ -248,14 +251,8 @@ def run_install_actions(proton, prefix, exe, env):
     if config is None:
         return
     done = prefix / 'drive_c' / 'ProgramData' / 'DroidDeck' / 'install-actions'
-    original_xbox = back_compat(config)
-    if original_xbox:
-        remove_gameinput_service(proton, prefix, env)
+    installed = False
     for name, target, arguments in install_actions(config):
-        if original_xbox and target.name.lower().startswith('gameinputredist'):
-            print('droiddeck-xbox: original Xbox game: install action %s skipped (Wine\'s builtin GameInput is used)' % name,
-                  file=sys.stderr)
-            continue
         try:
             content = hashlib.sha256()
             with target.open('rb') as source:
@@ -280,11 +277,14 @@ def run_install_actions(proton, prefix, exe, env):
         if code != 0:
             print('droiddeck-xbox: install action %s did not finish; launching without it' % name, file=sys.stderr)
             continue
+        installed = True
         try:
             done.mkdir(parents=True, exist_ok=True)
             marker.touch()
         except OSError as error:
             print('droiddeck-xbox: install action %s finished but could not be recorded (%s)' % (name, error), file=sys.stderr)
+    if back_compat(config):
+        remove_gameinput_service(proton, prefix, env, installed)
 
 
 def view_drive(prefix, exe):
