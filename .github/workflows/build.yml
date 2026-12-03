@@ -743,7 +743,18 @@ jobs:
           set -o pipefail
           python3 tools/powervr/fetch.py
           python3 tools/release/runtime_inputs.py record
-          ./gradlew assembleRelease --console=plain -PndkVersion="$NDK_VERSION" 2>&1 | tee /tmp/build.log
+          for wait in 60 180 0; do
+            status=0
+            ./gradlew assembleRelease --console=plain -PndkVersion="$NDK_VERSION" 2>&1 | tee /tmp/build.log || status=$?
+            if [ "$status" = 0 ]; then
+              break
+            fi
+            if [ "$wait" = 0 ] || ! grep -Eq '^[[:space:]]*> Could not (GET|HEAD) .*https://(repo\.maven\.apache\.org|repo1\.maven\.org)/.*Received status code 429 from server' /tmp/build.log; then
+              exit "$status"
+            fi
+            echo "::warning::Maven Central answered 429; building the APK again in ${wait}s"
+            sleep "$wait"
+          done
           python3 tools/release/check_session_assets.py app/build/outputs/apk/release/app-release.apk
           python3 tools/release/runtime_inputs.py apk app/build/outputs/apk/release/app-release.apk
 

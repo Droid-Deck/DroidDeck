@@ -50,6 +50,65 @@ class CiChecksTest(unittest.TestCase):
         ):
             self.assertEqual(subprocess.run(['grep', '-Eq', pattern], input=log, text=True).returncode, expected)
 
+    def test_apk_build_retries_only_maven_rate_limits(self):
+        steps = yaml.safe_load((ROOT / '.github/workflows/build.yml').read_text())['jobs']['build']['steps']
+        run = next(step['run'] for step in steps if step.get('id') == 'build')
+        rate_limit = ("   > Could not GET 'https://repo.maven.apache.org/maven2/org/khronos/openxr/"
+                      "openxr_loader_for_android/1.1.61/openxr_loader_for_android-1.1.61.pom'. "
+                      "Received status code 429 from server: Too Many Requests\n")
+        compile_error = "error: implicit declaration of function 'missing_function'\n"
+        cases = (
+            ([], 0, 1, []),
+            ([rate_limit], 0, 2, ['60']),
+            ([rate_limit.replace('repo.maven.apache.org', 'repo1.maven.org')], 0, 2, ['60']),
+            ([rate_limit.replace('Could not GET', 'Could not HEAD')], 0, 2, ['60']),
+            ([rate_limit] * 3, 17, 3, ['60', '180']),
+            ([rate_limit, compile_error], 17, 2, ['60']),
+            ([compile_error], 17, 1, []),
+            ([rate_limit.replace('repo.maven.apache.org', 'example.org')], 17, 1, []),
+            ([rate_limit.replace('429', '500')], 17, 1, []),
+            (["SomeTest > test FAILED: Too Many Requests, HTTP 429\n"], 17, 1, []),
+        )
+        for failures, expected, attempts, waits in cases:
+            with self.subTest(failures=failures), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                failure_dir = root / 'failures'
+                failure_dir.mkdir()
+                for number, failure in enumerate(failures, 1):
+                    (failure_dir / str(number)).write_text(failure)
+                gradle = root / 'gradlew'
+                gradle.write_text(
+                    '#!/bin/bash\nattempt=0\n'
+                    '[ ! -f "$ATTEMPTS" ] || read -r attempt < "$ATTEMPTS"\n'
+                    'attempt=$((attempt + 1))\nprintf "%s\\n" "$attempt" > "$ATTEMPTS"\n'
+                    'printf "%s\\n" "$@" >> "$ARGUMENTS"\n'
+                    'if [ -f "$FAILURES/$attempt" ]; then cat "$FAILURES/$attempt"; exit 17; fi\n'
+                    'printf "BUILD SUCCESSFUL\\n"\n')
+                python = root / 'python3'
+                python.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$VALIDATIONS"\n')
+                sleep = root / 'sleep'
+                sleep.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$WAITS"\n')
+                for helper in (gradle, python, sleep):
+                    helper.chmod(0o755)
+                env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'],
+                           NDK_VERSION='30.0.16248370', FAILURES=str(failure_dir),
+                           ATTEMPTS=str(root / 'attempts'), ARGUMENTS=str(root / 'arguments'),
+                           VALIDATIONS=str(root / 'validations'), WAITS=str(root / 'waits'),
+                           BUILD_LOG=str(root / 'build.log'))
+                result = subprocess.run(['bash', '-e', '-c', run.replace('/tmp/build.log', '"$BUILD_LOG"')],
+                                        cwd=root, env=env, capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertEqual(int((root / 'attempts').read_text()), attempts)
+                wait_file = root / 'waits'
+                self.assertEqual(wait_file.read_text().splitlines() if wait_file.exists() else [], waits)
+                self.assertEqual((root / 'arguments').read_text().splitlines(),
+                                 ['assembleRelease', '--console=plain', '-PndkVersion=30.0.16248370'] * attempts)
+                validations = (root / 'validations').read_text()
+                self.assertEqual('check_session_assets.py' in validations, expected == 0)
+                self.assertEqual('runtime_inputs.py apk' in validations, expected == 0)
+                for failure in failures[:attempts]:
+                    self.assertIn(failure.strip(), result.stdout)
+
     def test_report_comment_lookup_ignores_human_marker(self):
         if not shutil.which('jq'):
             self.skipTest('jq required to execute comment selection')
