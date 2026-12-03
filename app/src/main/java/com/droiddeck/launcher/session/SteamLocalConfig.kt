@@ -31,16 +31,16 @@ object SteamLocalConfig {
         return AppStats(stat("Playtime"), stat("LastPlayed"))
     }
 
-    /** Every app's Playtime in one pass over the file; an app without a readable one in its Steam block is absent. */
-    internal fun playtimes(text: String): Map<Int, Long> {
-        val found = HashMap<Int, Long>()
+    /** Every app's Playtime in one pass over the file. An app whose counter is present but unreadable maps to null,
+     *  so it stays apart from an app that has no counter yet. */
+    internal fun playtimes(text: String): Map<Int, Long?> {
+        val found = HashMap<Int, Long?>()
         for (base in listOf(ROOT, STEAM)) {
             val apps = section(text, base + "apps") ?: continue
             for (app in entries(text, apps.valueStart, apps.end).filter { it.section }) {
                 val id = app.key.toIntOrNull() ?: continue
-                val stored = value(text, app, "Playtime")
-                val minutes = stored?.toLongOrNull()
-                if (minutes != null) found[id] = minutes else if (stored != null) found.remove(id)
+                val stored = value(text, app, "Playtime") ?: continue
+                found[id] = stored.toLongOrNull()
             }
         }
         return found

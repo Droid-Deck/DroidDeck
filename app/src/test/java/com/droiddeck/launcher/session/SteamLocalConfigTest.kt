@@ -125,18 +125,15 @@ class SteamLocalConfigTest {
         assertEquals(mapOf(signed to 120L), SteamLocalConfig.playtimes(shortcut))
         val both = shortcut.replace("\"UseSteamControllerConfig\" \"2\"", "\"UseSteamControllerConfig\" \"2\" \"Playtime\" \"7\"")
         assertEquals(mapOf(signed to 120L), SteamLocalConfig.playtimes(both))
-    }
-
-    @Test
-    fun anUnreadableSteamCounterIsNotReplacedByTheRootOne() {
-        val text = """
+        // An unreadable Steam counter shadows the root one instead of borrowing it, and is not the same as no counter.
+        val unreadable = """
             "UserLocalConfigStore"
             {
-                "apps" { "620" { "Playtime" "754" } }
-                "Software" { "Valve" { "Steam" { "apps" { "620" { "Playtime" "abc" } } } } }
+                "apps" { "620" { "Playtime" "754" } "123456" { "Playtime" "9" } }
+                "Software" { "Valve" { "Steam" { "apps" { "620" { "Playtime" "abc" } "123456" { "LastPlayed" "1" } } } } }
             }
         """.trimIndent()
-        assertEquals(emptyMap<Int, Long>(), SteamLocalConfig.playtimes(text))
-        assertEquals(0L, SteamLocalConfig.appStats(text, 620)?.playtimeMinutes)
+        assertEquals(mapOf(620 to null, 123456 to 9L), SteamLocalConfig.playtimes(unreadable))
+        assertEquals(0L, SteamLocalConfig.appStats(unreadable, 620)?.playtimeMinutes)
     }
 }

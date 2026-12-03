@@ -26,22 +26,28 @@ import java.time.Instant
 @Config(sdk = [33], application = Application::class)
 class EpicPlaytimeTest {
     private val app get() = RuntimeEnvironment.getApplication()
+    private var started: EpicPlaytime.Start? = null
 
     @Test
     fun onlyTheGamesSteamCountedUpArePushedAndRefreshed() {
         signIn("A")
         val played = install("played", 2154891481L)
         val idle = install("idle", 2154891482L)
-        val file = steamFile().also { writeConfig(it, played to 100L, idle to 50L) }
-        val server = Server().apply { reply = totals("played" to 108_000, "idle" to 9000) }
+        val broken = install("broken", 2154891483L)
+        val file = steamFile().also {
+            writeConfig(it, played to 100L, idle to 50L, broken to 755L)
+            it.writeText(it.readText().replace("\"755\"", "\"abc\""))
+        }
+        val server = Server().apply { reply = totals("played" to 108_000, "idle" to 9000, "broken" to 60_000) }
 
-        EpicPlaytime.sessionStarted(app)
-        writeConfig(file, played to 130L, idle to 50L)
+        startSession()
+        writeConfig(file, played to 130L, idle to 50L, broken to 755L)
         server.end()
 
         assertEquals(listOf(Upload("A", "played", 30)), server.uploads)
         assertEquals(1830L, minutes(file, played))
         assertEquals(50L, minutes(file, idle))
+        assertEquals(755L, minutes(file, broken))
         assertEquals(1, server.fetches)
     }
 
@@ -53,7 +59,7 @@ class EpicPlaytimeTest {
         val file = steamFile().also { writeConfig(it, epic to 100L, other to 10L) }
         val server = Server()
 
-        EpicPlaytime.sessionStarted(app)
+        startSession()
         writeConfig(file, epic to 100L, other to 45L)
         server.end()
 
@@ -72,12 +78,12 @@ class EpicPlaytimeTest {
             replies += listOf(totals("epic" to 6000), totals("epic" to 7800))
         }
 
-        EpicPlaytime.sessionStarted(app)
+        startSession()
         writeConfig(file, appId to 130L)
         server.end()
         assertEquals(listOf(Upload("A", "epic", 30)), server.uploads)
 
-        EpicPlaytime.sessionStarted(app)
+        startSession()
         server.end()
         assertEquals(1, server.uploads.size)
         assertEquals(130L, minutes(file, appId))
@@ -93,7 +99,7 @@ class EpicPlaytimeTest {
             replies += listOf(totals("epic" to 6000), totals("epic" to 6000))
         }
 
-        EpicPlaytime.sessionStarted(app)
+        startSession()
         writeConfig(file, appId to 130L)
         server.end()
         assertEquals(listOf(Upload("A", "epic", 30)), server.uploads)
@@ -101,7 +107,7 @@ class EpicPlaytimeTest {
 
         server.result = PutResult.ACCEPTED
         server.reply = totals("epic" to 6000)
-        EpicPlaytime.sessionStarted(app)
+        startSession()
         server.end()
         assertEquals(listOf(Upload("A", "epic", 30), Upload("A", "epic", 30)), server.uploads)
         assertEquals(130L, minutes(file, appId))
@@ -117,7 +123,7 @@ class EpicPlaytimeTest {
             replies += listOf(totals("epic" to 6000), null)
         }
 
-        EpicPlaytime.sessionStarted(app)
+        startSession()
         writeConfig(file, appId to 130L)
         server.end()
         assertEquals(listOf(Upload("A", "epic", 30)), server.uploads)
@@ -125,7 +131,7 @@ class EpicPlaytimeTest {
 
         server.result = PutResult.ACCEPTED
         server.reply = totals("epic" to 6000)
-        EpicPlaytime.sessionStarted(app)
+        startSession()
         server.end()
         assertEquals(1, server.uploads.size)
     }
@@ -140,14 +146,14 @@ class EpicPlaytimeTest {
             reply = totals("epic" to 6000)
         }
 
-        EpicPlaytime.sessionStarted(app)
+        startSession()
         writeConfig(file, appId to 130L)
         server.end()
         assertEquals(listOf(Upload("A", "epic", 30)), server.uploads)
         assertEquals(130L, minutes(file, appId))
 
         server.result = PutResult.ACCEPTED
-        EpicPlaytime.sessionStarted(app)
+        startSession()
         writeConfig(file, appId to 140L)
         server.end()
         assertEquals(listOf(Upload("A", "epic", 30), Upload("A", "epic", 40)), server.uploads)
@@ -161,14 +167,14 @@ class EpicPlaytimeTest {
         val file = steamFile().also { writeConfig(it, appId to 100L) }
         val server = Server().apply { reply = null }
 
-        EpicPlaytime.sessionStarted(app)
+        startSession()
         writeConfig(file, appId to 115L)
         server.end()
         assertTrue(server.uploads.isEmpty())
         assertEquals(1, server.fetches)
 
         server.reply = totals("epic" to 6000)
-        EpicPlaytime.sessionStarted(app)
+        startSession()
         server.end()
         assertEquals(listOf(Upload("A", "epic", 15)), server.uploads)
         assertEquals(115L, minutes(file, appId))
@@ -181,7 +187,7 @@ class EpicPlaytimeTest {
         val file = steamFile().also { writeConfig(it, appId to 100L) }
         val server = Server()
 
-        EpicPlaytime.sessionStarted(app)
+        startSession()
         signIn("B")
         writeConfig(file, appId to 130L)
         server.end()
@@ -201,20 +207,20 @@ class EpicPlaytimeTest {
             reply = totals("epic" to 6000)
         }
 
-        EpicPlaytime.sessionStarted(app)
+        startSession()
         writeConfig(file, appId to 130L)
         server.end()
         assertEquals(listOf(Upload("A", "epic", 30)), server.uploads)
 
         signIn("B")
         server.result = PutResult.ACCEPTED
-        EpicPlaytime.sessionStarted(app)
+        startSession()
         writeConfig(file, appId to 150L)
         server.end()
         assertEquals(listOf(Upload("A", "epic", 30), Upload("B", "epic", 20)), server.uploads)
 
         signIn("A")
-        EpicPlaytime.sessionStarted(app)
+        startSession()
         server.end()
         assertEquals(2, server.uploads.size)
     }
@@ -226,7 +232,7 @@ class EpicPlaytimeTest {
         val first = steamFile().also { writeConfig(it, appId to 100L) }
         val server = Server()
 
-        EpicPlaytime.sessionStarted(app)
+        startSession()
         val second = steamFile(456).also { writeConfig(it, appId to 400L) }
         server.end()
 
@@ -258,18 +264,20 @@ class EpicPlaytimeTest {
         val file = steamFile().also { writeConfig(it, appId to 100L) }
         val server = Server().apply { reply = totals("epic" to 108_000) }
 
-        EpicPlaytime.sessionStarted(app)
+        startSession()
         writeConfig(file, appId to 130L)
+        val gains = stopSession()
+        writeConfig(file, appId to 145L)
         try {
-            EpicPlaytime.sessionEnded(app, EpicPlaytime.takeStarted(), server::fetch) { a, t, p ->
+            EpicPlaytime.sessionEnded(app, gains, server::fetch) { a, t, p ->
                 server.record(a, t, p).also { SessionState.phase = SessionPhase.STARTING_GUEST }
             }
         } finally {
             SessionState.phase = SessionPhase.IDLE
         }
 
-        assertEquals(1, server.uploads.size)
-        assertEquals(130L, minutes(file, appId))
+        assertEquals(listOf(Upload("A", "epic", 30)), server.uploads)
+        assertEquals(145L, minutes(file, appId))
     }
 
     @Test
@@ -284,7 +292,7 @@ class EpicPlaytimeTest {
             .apply()
         val server = Server().apply { reply = totals("epic" to 6000) }
 
-        EpicPlaytime.sessionStarted(app)
+        startSession()
         writeConfig(file, appId to 130L)
         server.end()
 
@@ -303,7 +311,7 @@ class EpicPlaytimeTest {
         val file = steamFile().also { writeConfig(it, first to 100L, second to 50L) }
         val server = Server().apply { reply = totals("first" to 6000, "second" to 3000) }
 
-        EpicPlaytime.sessionStarted(app)
+        startSession()
         writeConfig(file, first to 130L, second to 75L)
         server.end()
 
@@ -319,7 +327,7 @@ class EpicPlaytimeTest {
         val appId = install("epic", 2154891481L)
         val file = steamFile().also { writeConfig(it, appId to 100L) }
         val server = Server()
-        EpicPlaytime.sessionStarted(app)
+        startSession()
         writeConfig(file, appId to 115L)
 
         server.end()
@@ -330,7 +338,7 @@ class EpicPlaytimeTest {
 
         signIn("A")
         server.reply = totals("epic" to 6000)
-        EpicPlaytime.sessionStarted(app)
+        startSession()
         server.end()
         assertEquals(listOf(Upload("A", "epic", 15)), server.uploads)
     }
@@ -344,7 +352,7 @@ class EpicPlaytimeTest {
         val server = Server().apply { result = PutResult.UNKNOWN }
         server.replies += totals("epic" to 108_000)
         server.replies += null
-        EpicPlaytime.sessionStarted(app)
+        startSession()
         writeConfig(file, appId to 130L)
 
         server.end()
@@ -352,19 +360,14 @@ class EpicPlaytimeTest {
         assertEquals(1800L, minutes(file, appId))
     }
 
-    @Test
-    fun aCounterMissingAtTheEndIsNoGain() {
-        signIn("A")
-        val appId = install("epic", 2154891481L)
-        val file = steamFile().also { writeConfig(it, appId to -1L) }
-        val server = Server()
-        EpicPlaytime.sessionStarted(app)
-        writeConfig(file)
+    private fun startSession() {
+        started = EpicPlaytime.sessionStarted(app)
+    }
 
-        server.end()
-
-        assertEquals(0, server.fetches)
-        assertTrue(server.uploads.isEmpty())
+    private fun stopSession(): EpicPlaytime.Gains? {
+        val snapshot = started
+        started = null
+        return EpicPlaytime.sessionStopped(snapshot)
     }
 
     private fun signIn(account: String) {
@@ -442,6 +445,6 @@ class EpicPlaytimeTest {
             return result
         }
 
-        fun end() = EpicPlaytime.sessionEnded(app, EpicPlaytime.takeStarted(), ::fetch, ::record)
+        fun end() = EpicPlaytime.sessionEnded(app, stopSession(), ::fetch, ::record)
     }
 }

@@ -41,85 +41,92 @@ internal object EpicPlaytime {
 
     internal class Game(val artifact: String, val appId: Int)
 
-    /** The signed-in account, its Steam config file and each installed Epic game's Steam minutes when the guest started. */
+    /** The signed-in account, its Steam config file, and each installed Epic game's Steam minutes when the guest
+     *  started. A game whose counter could not be read has no entry and is never settled for that session. */
     internal class Start(val account: String, val file: File, val minutes: Map<Game, Long>)
 
-    @Volatile private var start: Start? = null
+    /** What one stopped session added, frozen before a later session can touch the same file. */
+    internal class Gains(val account: String, val file: File, val gains: Map<Game, Long>)
 
     /** Reads local files only, so starting a session costs nothing on the network. */
-    fun sessionStarted(context: Context) {
+    fun sessionStarted(context: Context): Start? {
         val app = context.applicationContext
-        start = runCatching {
+        return runCatching {
             val account = EpicCredentialStore.load(app)?.accountId?.takeIf { it.isNotBlank() } ?: return@runCatching null
             val file = SteamLocalConfig.configFile(SessionPrefs.activeSteamRoot(app))?.canonicalFile ?: return@runCatching null
-            val shown = SteamLocalConfig.playtimes(file.readText())
-            Start(account, file, installedGames(app).associateWith { (shown[it.appId] ?: 0L).coerceAtLeast(0L) })
+            Start(account, file, playable(installedGames(app), SteamLocalConfig.playtimes(file.readText())))
         }.getOrNull()
     }
 
-    /** Takes the snapshot of the session that just stopped, so its end worker settles that session and no later one. */
-    fun takeStarted(): Start? {
-        val taken = start
-        start = null
-        return taken
+    /** Only games with no counter yet or a readable one: an unreadable counter says nothing about what was played. */
+    private fun playable(games: List<Game>, shown: Map<Int, Long?>): Map<Game, Long> = games.mapNotNull { game ->
+        // Absent means never counted, so it starts from zero; present but unreadable is left out of the session.
+        (if (game.appId in shown) shown[game.appId] else 0L)?.takeIf { it >= 0L }?.let { game to it }
+    }.toMap()
+
+    /** Freezes what the stopped session added from local files only, before a later session can touch the same file. */
+    fun sessionStopped(started: Start?): Gains? {
+        started ?: return null
+        val now = runCatching { SteamLocalConfig.playtimes(started.file.readText()) }.getOrNull() ?: return null
+        val played = started.minutes.mapNotNull { (game, was) -> now[game.appId]?.takeIf { it > was }?.let { game to (it - was) } }.toMap()
+        return Gains(started.account, started.file, played)
     }
 
     /**
      * Settles one stopped session once Steam has exited. Every Epic game Steam counted up since it started is pushed
      * to Epic, and the server's total, plus whatever is still waiting to go up, is written back for those games only.
-     * A session that moved no Epic game makes no request at all.
+     * A session with no new Epic minutes and nothing waiting to go up makes no request at all.
      */
     @Synchronized
     fun sessionEnded(
         context: Context,
-        started: Start?,
+        gains: Gains?,
         fetch: (String, String) -> String? = ::fetchTotals,
         upload: (String, String, String) -> PutResult = ::uploadSession,
     ) {
         val app = context.applicationContext
-        started ?: return
+        gains ?: return
+        val played = gains.gains
         val prefs = EpicPrefs.get(app)
-        if (EpicCredentialStore.load(app)?.accountId != started.account) return
-        val now = runCatching { SteamLocalConfig.playtimes(started.file.readText()) }.getOrNull() ?: return
-        val played = started.minutes.mapNotNull { (game, was) -> now[game.appId]?.takeIf { it > was }?.let { game to (it - was) } }
+        if (EpicCredentialStore.load(app)?.accountId != gains.account) return
         prefs.edit().apply {
             for (key in prefs.all.keys) when {
                 RETIRED_PREFIXES.any(key::startsWith) -> remove(key)
-                key.startsWith(PENDING_PREFIX) && !key.startsWith(PENDING_PREFIX + started.account + ":") -> remove(key)
+                key.startsWith(PENDING_PREFIX) && !key.startsWith(PENDING_PREFIX + gains.account + ":") -> remove(key)
             }
         }.apply()
-        val pending = pendingMinutes(prefs, started.account).toMutableMap()
+        val pending = pendingMinutes(prefs, gains.account).toMutableMap()
         for ((game, gain) in played) pending[game.artifact] = (pending[game.artifact] ?: 0L) + gain
         if (pending.isEmpty()) return
         val editor = prefs.edit()
-        for ((artifact, minutes) in pending) editor.putLong(PENDING_PREFIX + started.account + ":" + artifact, minutes)
+        for ((artifact, minutes) in pending) editor.putLong(PENDING_PREFIX + gains.account + ":" + artifact, minutes)
         editor.apply()
         // Sought only once the minutes are safe: without a token they wait for the next session end.
         val token = EpicCredentialStore.getValidAccessToken(app) ?: return
-        var totals = fetch(started.account, token)?.let(::parseMinutes) ?: return
+        var totals = fetch(gains.account, token)?.let(::parseMinutes) ?: return
         for (artifact in pending.keys.toList()) {
             val minutes = pending.getValue(artifact)
             val before = totals[artifact] ?: 0L
-            val landed = when (upload(started.account, token, payload(prefs, artifact, minutes))) {
+            val landed = when (upload(gains.account, token, payload(prefs, artifact, minutes))) {
                 PutResult.ACCEPTED -> { totals[artifact] = before + minutes; true }
                 PutResult.REJECTED -> false
                 PutResult.UNKNOWN -> {
                     // The request went out but no answer came back, so the server may have counted it. Only a total
                     // that grew by the whole upload says it did; with no second answer there is no telling, so it is
                     // let go rather than counted twice, and the display keeps the last total the server did report.
-                    val after = fetch(started.account, token)?.let(::parseMinutes)
+                    val after = fetch(gains.account, token)?.let(::parseMinutes)
                     if (after != null) totals = after
                     after == null || (after[artifact] ?: 0L) - before >= minutes
                 }
             }
             if (landed) {
                 pending.remove(artifact)
-                prefs.edit().remove(PENDING_PREFIX + started.account + ":" + artifact).apply()
+                prefs.edit().remove(PENDING_PREFIX + gains.account + ":" + artifact).apply()
             } else {
                 Log.w(TAG, "upload app $artifact: $minutes min not confirmed; retries with the next session")
             }
         }
-        show(started.file, played.map { it.first }, totals, pending)
+        show(gains.file, played.keys, totals, pending)
     }
 
     /** Shows the server's total, plus the minutes still waiting to go up, for the games this session played. */
@@ -130,8 +137,11 @@ internal object EpicPlaytime {
             val shown = SteamLocalConfig.playtimes(text)
             var updated = text
             for (game in played) {
-                val target = maxOf(shown[game.appId] ?: 0L, (totals[game.artifact] ?: 0L) + (pending[game.artifact] ?: 0L))
-                if (target != shown[game.appId]) updated = SteamLocalConfig.setPlaytime(updated, game.appId, target) ?: continue
+                val was = shown[game.appId]
+                // A counter that is absent or unreadable is no base to compare with: only a readable one is raised.
+                if (was == null) continue
+                val target = maxOf(was, (totals[game.artifact] ?: 0L) + (pending[game.artifact] ?: 0L))
+                if (target != was) updated = SteamLocalConfig.setPlaytime(updated, game.appId, target) ?: continue
             }
             if (updated != text) SteamLocalConfig.writeConfig(file, text, updated)
         }
