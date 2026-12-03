@@ -13,6 +13,7 @@ import com.droiddeck.launcher.stores.StoreNet.PutResult
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -360,6 +361,166 @@ class EpicPlaytimeTest {
         assertEquals(1800L, minutes(file, appId))
     }
 
+    @Test
+    fun downloadedSeedsServerTotalAndPendingWhenCounterIsAbsent() {
+        signIn("A")
+        val plain = install("plain", 2154891481L)
+        val withPending = install("pending", 2154891482L)
+        val file = steamFile().also { writeConfig(it) }
+        EpicPrefs.get(app).edit().putLong("playPending:A:pending", 15L).apply()
+        val server = Server().apply { reply = totals("plain" to 108_000, "pending" to 108_000) }
+
+        EpicPlaytime.downloaded(app, epicFolder("plain"), server::fetch)
+        EpicPlaytime.downloaded(app, epicFolder("pending"), server::fetch)
+
+        assertEquals(2, server.fetches)
+        assertTrue(server.uploads.isEmpty())
+        assertEquals(1800L, minutes(file, plain))
+        assertEquals(1815L, minutes(file, withPending))
+    }
+
+    @Test
+    fun downloadedLeavesExistingOrUnreadableCounterAloneWithoutRequest() {
+        signIn("A")
+        val existing = install("existing", 2154891481L)
+        val broken = install("broken", 2154891482L)
+        val file = steamFile().also {
+            writeConfig(it, existing to 50L, broken to 755L)
+            it.writeText(it.readText().replace("\"755\"", "\"abc\""))
+        }
+        val before = file.readText()
+        val server = Server().apply { reply = totals("existing" to 108_000, "broken" to 108_000) }
+
+        EpicPlaytime.downloaded(app, epicFolder("existing"), server::fetch)
+        EpicPlaytime.downloaded(app, epicFolder("broken"), server::fetch)
+
+        assertEquals(0, server.fetches)
+        assertEquals(before, file.readText())
+        assertEquals(50L, minutes(file, existing))
+    }
+
+    @Test
+    fun downloadedSkipsWhenSteamIsRunningFileIsMissingOrServerHasNoMinutes() {
+        signIn("A")
+        val appId = install("epic", 2154891481L)
+        val file = steamFile()
+        val server = Server().apply { reply = totals("epic" to 108_000) }
+
+        EpicPlaytime.downloaded(app, epicFolder("epic"), server::fetch)
+        assertEquals(0, server.fetches)
+        assertFalse(file.exists())
+
+        writeConfig(file)
+        val before = file.readText()
+        try {
+            SessionState.phase = SessionPhase.STARTING_GUEST
+            EpicPlaytime.downloaded(app, epicFolder("epic"), server::fetch)
+        } finally {
+            SessionState.phase = SessionPhase.IDLE
+        }
+        assertEquals(0, server.fetches)
+        assertEquals(before, file.readText())
+
+        server.replies += listOf("[]", totals("epic" to 59))
+        EpicPlaytime.downloaded(app, epicFolder("epic"), server::fetch)
+        EpicPlaytime.downloaded(app, epicFolder("epic"), server::fetch)
+        assertEquals(2, server.fetches)
+        assertEquals(before, file.readText())
+        assertNull(minutes(file, appId))
+    }
+
+    @Test
+    fun downloadedSkipsWriteWhenSteamStartsDuringFetch() {
+        signIn("A")
+        val appId = install("epic", 2154891481L)
+        val file = steamFile().also { writeConfig(it) }
+        val before = file.readText()
+        val server = Server().apply { reply = totals("epic" to 108_000) }
+
+        try {
+            EpicPlaytime.downloaded(app, epicFolder("epic")) { account, token ->
+                server.fetch(account, token).also { SessionState.phase = SessionPhase.STARTING_GUEST }
+            }
+        } finally {
+            SessionState.phase = SessionPhase.IDLE
+        }
+
+        assertEquals(1, server.fetches)
+        assertEquals(before, file.readText())
+        assertNull(minutes(file, appId))
+    }
+
+    @Test
+    fun downloadedSkipsWriteWhenAccountChangesDuringFetch() {
+        signIn("A")
+        val appId = install("epic", 2154891481L)
+        val file = steamFile().also { writeConfig(it) }
+        val before = file.readText()
+        val server = Server().apply { reply = totals("epic" to 108_000) }
+
+        EpicPlaytime.downloaded(app, epicFolder("epic")) { account, token ->
+            server.fetch(account, token).also { signIn("B") }
+        }
+
+        assertEquals(1, server.fetches)
+        assertEquals(before, file.readText())
+        assertNull(minutes(file, appId))
+    }
+
+    @Test
+    fun downloadedSeedsBeforeTheShortcutHasReachedSteam() {
+        signIn("A")
+        val appId = install("epic", 2154891481L)
+        val file = steamFile().also { writeConfig(it) }
+        File(AddedGames.accountConfig(SessionPrefs.activeSteamRoot(app))!!, ".droiddeck-shortcuts.json").delete()
+        val server = Server().apply { reply = totals("epic" to 108_000) }
+
+        EpicPlaytime.downloaded(app, epicFolder("epic"), server::fetch)
+
+        assertEquals(1, server.fetches)
+        assertEquals(1800L, minutes(file, appId))
+    }
+
+    @Test
+    fun aGameTheListingGivesSteamIsSettledBeforeItsShortcutRecordExists() {
+        signIn("A")
+        val appId = install("epic", 2154891481L)
+        val file = steamFile().also { writeConfig(it, appId to 10L) }
+        File(AddedGames.accountConfig(SessionPrefs.activeSteamRoot(app))!!, ".droiddeck-shortcuts.json").delete()
+        writeListing(appId.toLong() and 0xFFFFFFFFL)
+        val server = Server().apply { reply = totals("epic" to 600) }
+
+        started = EpicPlaytime.sessionStarted(app, includeLaunchListing = true)
+        writeConfig(file, appId to 12L)
+        server.end()
+
+        assertEquals(listOf(Upload("A", "epic", 2)), server.uploads)
+        assertEquals(12L, minutes(file, appId))
+    }
+
+    @Test
+    fun aListingGameIsLeftOutWhenTheSessionDoesNotIncludeIt() {
+        signIn("A")
+        val appId = install("epic", 2154891481L)
+        val file = steamFile().also { writeConfig(it, appId to 10L) }
+        File(AddedGames.accountConfig(SessionPrefs.activeSteamRoot(app))!!, ".droiddeck-shortcuts.json").delete()
+        writeListing(appId.toLong() and 0xFFFFFFFFL)
+        val server = Server()
+
+        startSession()
+        writeConfig(file, appId to 12L)
+        server.end()
+
+        assertTrue(server.uploads.isEmpty())
+        assertEquals(0, server.fetches)
+    }
+
+    /** The listing the guest receives at start, which is where a game without a shortcut record yet is announced. */
+    private fun writeListing(vararg appIds: Long) {
+        val file = File(app.filesDir, "session/added-games.json").apply { parentFile!!.mkdirs() }
+        file.writeText(appIds.joinToString(",", "[", "]") { """{"name":"game","exe":"/x","folder":"/x","dir":"/x","appid":$it,"seen":0}""" })
+    }
+
     private fun startSession() {
         started = EpicPlaytime.sessionStarted(app)
     }
@@ -374,9 +535,12 @@ class EpicPlaytimeTest {
         EpicCredentialStore.save(app, EpicCredentialStore.TokenResult("token-$account", null, account, account, 0), merge = false)
     }
 
+    private fun epicFolder(artifact: String): File =
+        File(StoreInstallRoot.storeDir(StoreInstallRoot.installRoot(app), Store.EPIC), artifact)
+
     private fun install(artifact: String, appId: Long): Int {
         SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
-        val folder = File(StoreInstallRoot.storeDir(StoreInstallRoot.installRoot(app), Store.EPIC), artifact).apply { mkdirs() }
+        val folder = epicFolder(artifact).apply { mkdirs() }
         StoreGameSidecar(Store.EPIC, artifact, artifact, "game.exe").write(folder)
         return SessionPrefs.addedGameAppId(app, folder.path, appId).also { shortcuts += it }.toInt()
     }

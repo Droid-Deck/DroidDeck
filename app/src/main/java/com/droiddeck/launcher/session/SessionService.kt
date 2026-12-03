@@ -355,6 +355,10 @@ class SessionService : Service() {
         }
         startForeground(NOTIFICATION_ID, buildNotification())
         if (SessionState.running) return START_NOT_STICKY
+        if (SessionState.tearingDown) {
+            Log.i(TAG, "session start ignored: the previous session is still being settled")
+            return START_NOT_STICKY
+        }
         if (SessionState.stopRequested) {
             SessionState.running = true
             stopSession(0)
@@ -422,6 +426,8 @@ class SessionService : Service() {
         QuestSteamVrLaunch.clearRequest(this)
         val gen = synchronized(SessionState.startLock) {
             synchronized(stopLock) {
+                // Recheck under the lock the stop sets it with: a stop that began after the check above wins.
+                if (SessionState.tearingDown) return START_NOT_STICKY
                 SessionState.steamClientArch = null
                 epicPlaytimeStart = null
                 SessionState.gameZoom = 1.0f
@@ -881,7 +887,7 @@ class SessionService : Service() {
         watchLaunchRequests(sessionRoot)
         watchSyncWanted(root)
         EsyncPacks.fetchInBackground(this, root)
-        val playtimeStart = EpicPlaytime.sessionStarted(applicationContext)
+        val playtimeStart = EpicPlaytime.sessionStarted(applicationContext, includeLaunchListing = steamHere)
         if (!synchronized(stopLock) { stillStarting().also { if (it) epicPlaytimeStart = playtimeStart } }) {
             abandonStart(gen, sessionDir, started)
             return
@@ -2308,6 +2314,7 @@ class SessionService : Service() {
         mainHandler.post {
             try {
                 if (stoppedGen != sessionGen || SessionState.running) {
+                    SessionState.tearingDown = false
                     Log.i(TAG, "session $stoppedGen finished stopping after a new one started")
                     return@post
                 }
@@ -2342,6 +2349,8 @@ class SessionService : Service() {
                             .onFailure { Log.w(TAG, "epic playtime sync failed", it) }
                     }, "epic-playtime-end").start()
                 }
+                // The stopped session's gains are now frozen and handed off, so a new start cannot move their baseline.
+                SessionState.tearingDown = false
                 SessionState.steamVr = false
                 com.droiddeck.launcher.glasses.Glasses.cancelSteamVrStart()
                 com.droiddeck.launcher.glasses.Glasses.setVrActive(false)
@@ -2400,6 +2409,7 @@ class SessionService : Service() {
             SessionEvents.record("guest.exited", mapOf("status" to status))
             SessionEvents.transition(SessionPhase.STOPPING, "session.stopping", mapOf("status" to status))
             SessionState.running = false
+            SessionState.tearingDown = true
             val ended = SessionPaths.take()
             if (ended != null) SessionArtifacts.collectionStarted(ended)
             Triple(ended, SessionState.steamClientArch, sessionGen)

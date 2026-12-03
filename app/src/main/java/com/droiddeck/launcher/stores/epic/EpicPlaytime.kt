@@ -24,9 +24,9 @@ import java.util.TimeZone
 import java.util.UUID
 
 /**
- * Keeps Epic's playtime and Steam's display in step, all at session end: Steam's own counter says what was played,
- * the difference goes up to Epic, and the server's total comes back down into the shortcut's stats.
- * Nothing here talks to Epic while a session starts.
+ * Keeps Epic's playtime and Steam's display in step at session end, and seeds the server total once when an Epic
+ * game finishes installing: Steam's own counter says what was played, the difference goes up to Epic, and the
+ * server's total comes back down into the shortcut's stats. Nothing here talks to Epic while a session starts.
  */
 internal object EpicPlaytime {
     private const val TAG = "EpicPlaytime"
@@ -48,13 +48,15 @@ internal object EpicPlaytime {
     /** What one stopped session added, frozen before a later session can touch the same file. */
     internal class Gains(val account: String, val file: File, val gains: Map<Game, Long>)
 
-    /** Reads local files only, so starting a session costs nothing on the network. */
-    fun sessionStarted(context: Context): Start? {
+    /** Reads local files only, so starting a session costs nothing on the network. With [includeLaunchListing], a game
+     *  the guest's listing hands to Steam for the first time counts too, before it has a shortcut record of its own. */
+    fun sessionStarted(context: Context, includeLaunchListing: Boolean = false): Start? {
         val app = context.applicationContext
         return runCatching {
             val account = EpicCredentialStore.load(app)?.accountId?.takeIf { it.isNotBlank() } ?: return@runCatching null
             val file = SteamLocalConfig.configFile(SessionPrefs.activeSteamRoot(app))?.canonicalFile ?: return@runCatching null
-            Start(account, file, playable(installedGames(app), SteamLocalConfig.playtimes(file.readText())))
+            val listed = if (includeLaunchListing) AddedGames.listed(app).orEmpty().mapTo(HashSet()) { it.appId } else emptySet()
+            Start(account, file, playable(installedGames(app, listed), SteamLocalConfig.playtimes(file.readText())))
         }.getOrNull()
     }
 
@@ -129,12 +131,43 @@ internal object EpicPlaytime {
         show(gains.file, played.keys, totals, pending)
     }
 
+    /**
+     * Seeds Epic's server playtime right after an Epic game finishes installing, when Steam is stopped,
+     * localconfig.vdf already exists, and this shortcut has no Playtime counter yet. Best-effort: if anything
+     * is missing or Steam is active, skips and lets the first session end catch up.
+     */
+    @Synchronized
+    fun downloaded(
+        context: Context,
+        folder: File,
+        fetch: (String, String) -> String? = ::fetchTotals,
+    ) {
+        val app = context.applicationContext
+        if (!steamStopped()) return
+        // The shortcut record is written by the guest only when Steam starts, so a game that has never run
+        // there yet has none; the listing gives it one at the next start, which makes the block usable.
+        val sidecar = StoreGameSidecar.read(folder)?.takeIf { it.store == Store.EPIC && it.isInstalled } ?: return
+        val appId = SessionPrefs.addedGameStoredAppId(app, folder.path)?.toInt() ?: return
+        val game = Game(sidecar.id, appId)
+        val file = SteamLocalConfig.configFile(SessionPrefs.activeSteamRoot(app))?.canonicalFile ?: return
+        if (!file.isFile) return
+        val initial = runCatching { SteamLocalConfig.playtimes(file.readText()) }.getOrNull() ?: return
+        if (game.appId in initial) return
+        val account = EpicCredentialStore.load(app)?.accountId?.takeIf { it.isNotBlank() } ?: return
+        val token = EpicCredentialStore.getValidAccessToken(app) ?: return
+        val totals = fetch(account, token)?.let(::parseMinutes) ?: return
+        editLocalConfig(file) { text, shown ->
+            if (game.appId in shown) return@editLocalConfig null
+            if (EpicCredentialStore.load(app)?.accountId != account) return@editLocalConfig null
+            val target = (totals[game.artifact] ?: 0L) + (pendingMinutes(EpicPrefs.get(app), account)[game.artifact] ?: 0L)
+            if (target <= 0L) return@editLocalConfig null
+            SteamLocalConfig.setPlaytime(text, game.appId, target)
+        }
+    }
+
     /** Shows the server's total, plus the minutes still waiting to go up, for the games this session played. */
     private fun show(file: File, played: Collection<Game>, totals: Map<String, Long>, pending: Map<String, Long>) {
-        synchronized(SessionState.startLock) {
-            if (!steamStopped()) return
-            val text = runCatching { file.readText() }.getOrNull() ?: return
-            val shown = SteamLocalConfig.playtimes(text)
+        editLocalConfig(file) { text, shown ->
             var updated = text
             for (game in played) {
                 val was = shown[game.appId]
@@ -143,6 +176,15 @@ internal object EpicPlaytime {
                 val target = maxOf(was, (totals[game.artifact] ?: 0L) + (pending[game.artifact] ?: 0L))
                 if (target != was) updated = SteamLocalConfig.setPlaytime(updated, game.appId, target) ?: continue
             }
+            updated
+        }
+    }
+
+    private inline fun editLocalConfig(file: File, update: (String, Map<Int, Long?>) -> String?) {
+        synchronized(SessionState.startLock) {
+            if (!steamStopped()) return
+            val text = runCatching { file.readText() }.getOrNull() ?: return
+            val updated = update(text, SteamLocalConfig.playtimes(text)) ?: return
             if (updated != text) SteamLocalConfig.writeConfig(file, text, updated)
         }
     }
@@ -156,12 +198,20 @@ internal object EpicPlaytime {
     private fun steamStopped(): Boolean =
         !SessionState.running && (SessionState.phase == SessionPhase.IDLE || SessionState.phase == SessionPhase.FAILED)
 
-    /** Installed Epic games that have a Steam shortcut; one without one has nowhere to show a playtime. */
-    private fun installedGames(app: Context): List<Game> = StoreInstallRoot.gameFolders(app).mapNotNull { folder ->
-        val sidecar = StoreGameSidecar.read(folder)?.takeIf { it.store == Store.EPIC } ?: return@mapNotNull null
-        val appId = SessionPrefs.addedGameStoredAppId(app, folder.path)?.takeIf { AddedGames.inSteam(app, it) }?.toInt() ?: return@mapNotNull null
-        Game(sidecar.id, appId)
-    }.distinctBy { it.appId }
+    private fun epicGame(app: Context, folder: File): Game? {
+        val sidecar = StoreGameSidecar.read(folder)?.takeIf { it.store == Store.EPIC && it.isInstalled } ?: return null
+        val appId = SessionPrefs.addedGameStoredAppId(app, folder.path) ?: return null
+        return Game(sidecar.id, appId.toInt())
+    }
+
+    /** Installed Epic games Steam can show a playtime for: ones it already wrote a shortcut record for, or ones the
+     *  listing gives it in this session. A record-less game with no listing entry has nowhere to show a playtime. */
+    private fun installedGames(app: Context, listed: Set<Long>): List<Game> =
+        StoreInstallRoot.gameFolders(app).mapNotNull { folder ->
+            val game = epicGame(app, folder) ?: return@mapNotNull null
+            val id = game.appId.toLong() and 0xFFFFFFFFL
+            game.takeIf { id in listed || AddedGames.inSteam(app, id) }
+        }.distinctBy { it.appId }
 
     private fun payload(prefs: SharedPreferences, artifact: String, minutes: Long): String {
         val machine = prefs.getString(MACHINE_KEY, null) ?: UUID.randomUUID().toString().also {
