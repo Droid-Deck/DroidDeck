@@ -474,6 +474,11 @@ private fun StoreChips(
             androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f)) {
             if (tabsAsMenu(maxWidth, shown.size)) TabMenu(
                 shown.map { it.shortLabel }, shown.indexOfFirst { it.id == selected }, { onStore(shown[it]) },
+                chipModifier = shown.fold(Modifier as Modifier) { m, st -> key(st) { m.paneItem("storechip:${st.id}") } },
+                descriptions = shown.map { st ->
+                    val signedIn = StoresState.isSignedIn(st) && StoresState.expired[st] != true
+                    st.label + if (signedIn || !StoresState.accountsLoaded) "" else " " + stringResource(R.string.stores_chip_signed_out)
+                },
                 leading = { i, inList ->
                     val signedIn = StoresState.isSignedIn(shown[i]) && StoresState.expired[shown[i]] != true
                     if (inList) Box(Modifier.size(12.dp).background(sourceColours(shown[i].id).dot.copy(alpha = if (signedIn) 1f else 0.35f), CircleShape))

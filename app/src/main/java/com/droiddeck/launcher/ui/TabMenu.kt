@@ -55,6 +55,7 @@ internal fun tabsAsMenu(width: Dp, count: Int): Boolean =
 internal fun TabMenu(
     labels: List<String>, selected: Int, onPick: (Int) -> Unit,
     modifier: Modifier = Modifier, focus: List<FocusRequester>? = null,
+    chipModifier: Modifier = Modifier, descriptions: List<String>? = null,
     leading: (@Composable (index: Int, inList: Boolean) -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -64,14 +65,15 @@ internal fun TabMenu(
     val hot = source.collectIsFocusedAsState().value || source.collectIsHoveredAsState().value
     val shape = RoundedCornerShape(22.dp)
     val label = labels.getOrNull(selected).orEmpty()
+    val description = descriptions?.getOrNull(selected) ?: label
     val toggle = { open = !open }
     Box(modifier) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = focus.orEmpty().fold(Modifier.height(44.dp) as Modifier) { m, r -> m.focusRequester(r) }
+            modifier = focus.orEmpty().fold(chipModifier.height(44.dp)) { m, r -> m.focusRequester(r) }
                 .testTag("tab-menu")
-                .semantics { contentDescription = label }
+                .semantics { contentDescription = description }
                 .clip(shape).background(if (hot || open) pal.signal.copy(alpha = 0.14f) else colors.surfaceVariant)
                 .glideBorder(hot || open, shape, pal.signal, pal.line2)
                 .hoverable(source)
@@ -79,7 +81,7 @@ internal fun TabMenu(
                 .controllerConfirm(onClick = toggle)
                 .padding(start = 14.dp, end = 10.dp),
         ) {
-            leading?.invoke(selected, false)
+            if (selected in labels.indices) leading?.invoke(selected, false)
             Text(label, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = colors.onBackground, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             Icon(if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, contentDescription = null,
@@ -90,7 +92,9 @@ internal fun TabMenu(
                 MenuItem(
                     item, checked = i == selected,
                     leading = leading?.let { { it(i, true) } },
-                    focusRequester = first.takeIf { i == selected }, modifier = Modifier.testTag("tab-menu:$i"),
+                    focusRequester = first.takeIf { i == selected || (i == 0 && selected !in labels.indices) },
+                    modifier = Modifier.testTag("tab-menu:$i")
+                        .then(descriptions?.getOrNull(i)?.let { d -> Modifier.semantics { contentDescription = d } } ?: Modifier),
                 ) { open = false; if (i != selected) onPick(i) }
             }
         }
