@@ -182,6 +182,17 @@ class ProtonExtrasTest {
     }
 
     @Test
+    fun x86_64BuildsAreNotTakenForTheArm64Tool() {
+        val tools = temp.newFolder("compatibilitytools.d")
+        for (name in listOf("DroidDeck-Proton 11-7.5", "DroidDeck-Proton-11-14.2-x86_64")) installTool(tools, name)
+        File(tools, "DroidDeck-Proton-11-14.2-x86_64/files/lib/wine/x86_64-unix").mkdirs()
+        File(tools, "DroidDeck-Proton 11-7.5/files/lib/wine/x86_64-unix").mkdirs()
+        File(tools, "DroidDeck-Proton 11-7.5/files/bin-arm64").mkdirs()
+        assertEquals(listOf("DroidDeck-Proton 11-7.5"), ProtonExtras.installedIn(tools, tool("droiddeck")))
+        assertTrue(ProtonExtras.x86_64Build(File(tools, "DroidDeck-Proton-11-14.2-x86_64")))
+    }
+
+    @Test
     fun interruptedBuildsAreNotReportedAsInstalled() {
         val tools = temp.newFolder("compatibilitytools.d")
         installTool(tools, "GE-Proton11-10")
