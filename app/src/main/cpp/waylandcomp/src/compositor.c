@@ -22,7 +22,6 @@
 #include "xdg-shell-server-protocol.h"
 #include "linux-dmabuf-v1-server-protocol.h"
 #include "sc_layer.h"
-#include "display_probe.h"
 #include "ahb_swapchain.h"
 #include "display_buffers.h"
 #include "viewporter-server-protocol.h"
@@ -4816,7 +4815,6 @@ static int on_stats_timer(void *data) {
 #undef PERF_MS
         memset(&g_perf, 0, sizeof(g_perf));
     }
-    dprobe_summary(sc_layer_planned_take());
     const uint64_t game = g_game_frames - g_pace.game_frames_seen;
     if (g_pace.ticks || g_pace.renders || game || g_pace.reattaches || g_pace.null_attaches || g_pace.distinct ||
         g_pace.presented || g_pace.replaced || g_pace.undrawn) {

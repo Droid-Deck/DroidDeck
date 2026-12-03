@@ -377,10 +377,6 @@ void fge_pacer_reset(void) {
     g_pacer.Reset();
 }
 
-int fge_output_is_fallback(uint32_t index) {
-    return g_kind == 2 ? zfg_output_is_fallback(index) : 0;
-}
-
 void fge_forget_targets(void) {
     if (g_kind == 2) { zfg_forget_targets(); return; }
     if (g_lsfg) g_lsfg->forgetTargets();

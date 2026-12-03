@@ -11,7 +11,6 @@
 #include <string.h>
 #include <time.h>
 #include <android/log.h>
-#include <sys/system_properties.h>
 
 void droiddeck_log(const char *tag, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 uint64_t droiddeck_game_frames(void);
@@ -93,9 +92,7 @@ static int64_t now_ns(void) {
  * compositor, the game moment each generated frame shows, and the refresh the pacer timed each for. */
 static _Atomic int g_pacer_on;
 static int g_layer_path;
-static int64_t g_out_issue, g_prev_issue;
 static int g_out_gens;
-static int64_t g_out_content[VKP_FG_MAX_GENERATIONS];
 static int64_t g_out_planned[VKP_FG_MAX_GENERATIONS + 1];
 static int64_t g_completion_issue;
 
@@ -106,35 +103,11 @@ void vkp_framegen_set_pacer(int on) {
     }
 }
 
-/* TEST ONLY until the frame generation menu carries the per-game switch: adb shell setprop debug.droiddeck.fg_pacer 1 */
-static int pacer_wanted(int64_t now) {
-    static int64_t checked_ns;
-    static int prop_on;
-    if (now - checked_ns >= 1000000000LL) {
-        checked_ns = now;
-        char v[PROP_VALUE_MAX] = "";
-        __system_property_get("debug.droiddeck.fg_pacer", v);
-        const int on = v[0] == '1';
-        if (on != prop_on) {
-            prop_on = on;
-            fge_pacer_reset();
-            FGLOG("ZeroFG pacer %s by debug.droiddeck.fg_pacer", on ? "on" : "off");
-        }
-    }
-    return atomic_load(&g_pacer_on) || prop_on;
-}
+static int pacer_wanted(void) { return atomic_load(&g_pacer_on); }
 
-int vkp_framegen_output_is_fallback(int k) { return k >= 0 && fge_output_is_fallback((uint32_t)k); }
-
-void vkp_framegen_output_meta(int k, int gens, int64_t *issue, int64_t *content, int64_t *planned) {
-    *issue = g_out_issue;
-    if (k < 0 || k >= gens || k >= g_out_gens) {
-        *content = g_out_issue;
-        *planned = g_out_planned[g_out_gens];
-    } else {
-        *content = g_out_content[k];
-        *planned = g_out_planned[k];
-    }
+void vkp_framegen_output_planned(int k, int gens, int64_t *planned) {
+    *planned = (k < 0 || k >= gens || k >= g_out_gens)
+        ? g_out_planned[g_out_gens] : g_out_planned[k];
 }
 
 void vkp_framegen_completed(void) {
@@ -449,7 +422,6 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
     int mult = atomic_load(&g_mult);
     g_planned = 0;
     const int64_t issue = now_ns();
-    g_out_issue = issue;
     g_out_gens = 0;
     memset(g_out_planned, 0, sizeof(g_out_planned));
     g_completion_issue = issue;
@@ -506,7 +478,7 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
         }
     }
     fge_set_phases(NULL, 0);
-    if (pacer_wanted(issue) && g_layer_path) {
+    if (pacer_wanted() && g_layer_path) {
         int64_t vsync = 0, period = 0;
         sc_layer_timeline(&vsync, &period);
         int64_t planned[VKP_FG_MAX_GENERATIONS + 1];
@@ -575,10 +547,6 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
         }
     }
     g_out_gens = (int)n_gen;
-    for (uint32_t g = 0; g < n_gen; g++)
-        g_out_content[g] = g_prev_issue && issue > g_prev_issue
-            ? g_prev_issue + (int64_t)((double)fge_phase(g, n_gen) * (double)(issue - g_prev_issue)) : issue;
-    g_prev_issue = issue;
     return (int)n_gen;
 }
 

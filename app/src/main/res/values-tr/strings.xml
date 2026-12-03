@@ -47,7 +47,6 @@
     <string name="suspend_now">Şimdi askıya al</string>
     <string name="stop_session">Oturumu durdur</string>
     <string name="frame_gen_title">Kare oluşturma</string>
-    <string name="frame_gen_pacer">Kare zamanlayıcı</string>
     <string name="frame_gen_scope_game">Bu oyunun ayarları</string>
     <string name="frame_gen_scope_global">Varsayılan ayarlar</string>
     <string name="frame_gen_hint">Kare oluşturma modunu seçin</string>

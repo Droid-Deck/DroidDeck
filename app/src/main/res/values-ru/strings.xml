@@ -47,7 +47,6 @@
     <string name="suspend_now">Приостановить сейчас</string>
     <string name="stop_session">Остановить сессию</string>
     <string name="frame_gen_title">Генерация кадров</string>
-    <string name="frame_gen_pacer">Синхронизатор кадров</string>
     <string name="frame_gen_scope_game">Настройки этой игры</string>
     <string name="frame_gen_scope_global">Настройки по умолчанию</string>
     <string name="frame_gen_hint">Выберите режим генерации кадров</string>

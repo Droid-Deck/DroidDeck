@@ -4,7 +4,6 @@
 #include "droiddeck_color.h"
 #include "vk_present.h"
 #include "framegen_bridge.h"
-#include "display_probe.h"
 #include <android/hardware_buffer.h>
 #include <android/native_window.h>
 #include <android/rect.h>
@@ -201,7 +200,7 @@ static int64_t g_timeline_present_ns, g_timeline_deadline_ns, g_timeline_period_
 static int g_timeline_late;
 static int64_t g_cadence_seen_ns, g_cadence_gap_ns, g_cadence_target_ns;
 static int g_group_frames = 1, g_group_index;
-static unsigned g_stat_aimed_next, g_stat_aimed_later, g_stat_aimed_even, g_stat_aimed_planned;
+static unsigned g_stat_aimed_next, g_stat_aimed_later, g_stat_aimed_even;
 static int g_two_logged;
 static AHardwareBuffer *g_blank;
 static ASurfaceControl *g_base_sc;
@@ -232,8 +231,6 @@ struct complete_ctx {
     uint64_t prev_generation;
     void *prev_token;
     int retire;
-    int has_probe;
-    struct dprobe_meta probe;
 };
 
 static int64_t now_ns(void) {
@@ -270,17 +267,7 @@ static int64_t cadence_target(int64_t now, int64_t earliest, int64_t period) {
     return target;
 }
 
-static struct dprobe_meta *g_probe_ctx;
 static int64_t g_planned_next_ns;
-
-static void discard_game_probe(void) {
-    struct dprobe_meta discarded;
-    dprobe_take_next(&discarded);
-    pthread_mutex_lock(&g_lock);
-    g_probe_ctx = NULL;
-    g_planned_next_ns = 0;
-    pthread_mutex_unlock(&g_lock);
-}
 
 void sc_layer_set_planned(int64_t present_ns) {
     pthread_mutex_lock(&g_lock);
@@ -302,10 +289,8 @@ void sc_layer_cadence_info(int64_t *gap_ns, int *group_frames) {
 
 static void apply_present_time(ASurfaceTransaction *tx, int game) {
     pthread_mutex_lock(&g_lock);
-    struct dprobe_meta *probe = game ? g_probe_ctx : NULL;
     const int64_t planned = game ? g_planned_next_ns : 0;
     if (game) {
-        g_probe_ctx = NULL;
         g_planned_next_ns = 0;
     }
     pthread_mutex_unlock(&g_lock);
@@ -330,9 +315,7 @@ static void apply_present_time(ASurfaceTransaction *tx, int game) {
     if (game && g_group_frames > 1 && ++g_group_index >= g_group_frames) { g_group_index = 0; g_group_frames = 1; }
     if (planned > 0) {
         target = planned;
-        g_stat_aimed_planned++;
     }
-    if (probe) probe->planned_ns = target;
     api.setDesiredPresentTime(tx, target - period / 2);
 }
 
@@ -351,13 +334,11 @@ static void on_complete(void *context, ASurfaceTransactionStats *stats) {
     if (g_pending_cb > 0) g_pending_cb--;
     if (ctx->layer >= 0 && ctx->layer < SC_LAYER_COUNT && g_layers[ctx->layer].pending_callbacks > 0)
         g_layers[ctx->layer].pending_callbacks--;
-    if (g_probe_ctx == &ctx->probe) g_probe_ctx = NULL;
     pthread_mutex_unlock(&g_lock);
     if (ctx->prev_token) {
         int fd = (stats && ctx->sc) ? api.prevReleaseFence(stats, ctx->sc) : -1;
         ahb_swapchain_layer_released(ctx->prev_token, fd);
     }
-    if (ctx->has_probe) dprobe_complete(&ctx->probe, stats && api.presentFence ? api.presentFence(stats) : -1);
     if (ctx->retire && ctx->sc) api.release(ctx->sc);
     free(ctx);
 }
@@ -373,9 +354,7 @@ static int add_complete_on(ASurfaceTransaction *tx, struct layer *l, ASurfaceCon
         pthread_mutex_unlock(&g_lock);
     }
     ctx->prev_token = prev_token; ctx->retire = retire;
-    if (l == &g_layers[SC_LAYER_GAME] && (!retire || sc != l->sc) && dprobe_take_next(&ctx->probe)) ctx->has_probe = 1;
     pthread_mutex_lock(&g_lock);
-    if (ctx->has_probe) g_probe_ctx = &ctx->probe;
     g_pending_cb++;
     l->pending_callbacks++;
     pthread_mutex_unlock(&g_lock);
@@ -946,7 +925,6 @@ static int present_slot(struct layer *l, int idx, const int r[8], const struct d
     struct slot *s = &l->slots[idx];
     ASurfaceTransaction *tx = api.txCreate();
     if (!tx) {
-        if (l == &g_layers[SC_LAYER_GAME]) discard_game_probe();
         return -1;
     }
     const int was_shown = l->shown;
@@ -964,7 +942,6 @@ static int present_slot(struct layer *l, int idx, const int r[8], const struct d
     if (add_complete_on(tx, l, old ? old : l->sc, l->cur_slot, l->cur_token, old ? 1 : 0) != 0) {
         api.txDelete(tx);
         rollback_swap_sc(l, old, was_shown, ds_applied, md_applied, hr_applied);
-        if (l == &g_layers[SC_LAYER_GAME]) discard_game_probe();
         droiddeck_log("layer", "%s: frame transition skipped because its release callback could not be allocated", l->name);
         return -1;
     }
@@ -1036,11 +1013,6 @@ int sc_layer_present_ahb(AHardwareBuffer *ahb, int w, int h, int acquire_fd, voi
     api.setBufferTransparency(tx, l->sc, ASC_TRANSPARENCY_OPAQUE);
     if (!l->shown) api.setVisibility(tx, l->sc, ASC_VISIBILITY_SHOW);
     if (old) retire_ops(tx, old);
-    dprobe_poll();
-    {
-        const int64_t now = now_ns();
-        dprobe_set_next(DPROBE_REAL, now, now);
-    }
     if (add_complete_on(tx, l, old ? old : l->sc, l->cur_slot,
                         l->cur_token == token ? NULL : l->cur_token, old ? 1 : 0) != 0) {
         api.txDelete(tx);
@@ -1117,7 +1089,6 @@ int sc_layer_present(struct vkp_image *src, int scene_w, int scene_h, const stru
 int sc_layer_present_pass(const struct vkp_draw *draws, int n, int scene_w, int scene_h) {
     struct layer *l = layer_of(SC_LAYER_GAME);
     int rw = 0, rh = 0, r[8];
-    const int64_t issue = now_ns();
     if (!draws || n <= 0 || ensure_sc(l) != 0) return -1;
     if (vkp_update_map(scene_w, scene_h) != 0) return -1;
     if (vkp_pass_begin(scene_w, scene_h, draws, n, &rw, &rh) != 0) return -1;
@@ -1126,8 +1097,6 @@ int sc_layer_present_pass(const struct vkp_draw *draws, int n, int scene_w, int 
     int idx = take_free_slot(l, rw, rh, AHB_RGBA8, &wait_fd);
     if (idx < 0) { vkp_pass_abort(); log_drop(l); return g_alloc_failed ? -1 : 0; }
     if (vkp_pass_copy_to(l->slots[idx].img, wait_fd) != 0) return -1;
-    dprobe_poll();
-    dprobe_set_next(DPROBE_REAL, issue, issue);
     if (present_slot(l, idx, r, NULL, 0) != 0) return -1;
     if (!l->first_logged) {
         l->first_logged = 1;
@@ -1205,17 +1174,9 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
         return -1;
     }
     g_group_frames = m + 1;
-    dprobe_poll();
     for (int k = 0; k < m; k++) {
-        int64_t issue, content, planned;
-        vkp_framegen_output_meta(k, m, &issue, &content, &planned);
-        const int fallback = vkp_framegen_output_is_fallback(k);
-        if (fallback) {
-            int64_t real_issue, real_content, real_planned;
-            vkp_framegen_output_meta(m, m, &real_issue, &real_content, &real_planned);
-            content = real_content;
-        }
-        dprobe_set_next(fallback ? DPROBE_FALLBACK : DPROBE_GENERATED, issue, content);
+        int64_t planned;
+        vkp_framegen_output_planned(k, m, &planned);
         sc_layer_set_planned(planned);
         if (present_slot(l, idx[k], r, color, 0) == 0) continue;
         slots_idle(l, idx, k, m);
@@ -1226,9 +1187,8 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
     }
     vkp_framegen_presented(m);
     if (real) {
-        int64_t issue, content, planned;
-        vkp_framegen_output_meta(m, m, &issue, &content, &planned);
-        dprobe_set_next(DPROBE_REAL, issue, content);
+        int64_t planned;
+        vkp_framegen_output_planned(m, m, &planned);
         sc_layer_set_planned(planned);
         if (present_slot(l, idx[VKP_FG_MAX_GENERATIONS], r, color, 0) != 0) {
             slots_idle(l, idx, VKP_FG_MAX_GENERATIONS, VKP_FG_MAX_GENERATIONS + 1);
@@ -1352,7 +1312,6 @@ int sc_layer_present_overlay(struct vkp_image *src, const int geo[8], int transl
 }
 
 static int hide_layer(struct layer *l) {
-    if (l == &g_layers[SC_LAYER_GAME]) discard_game_probe();
     if (!l->sc || !l->shown || api.state != 1) return 0;
     ASurfaceTransaction *tx = api.txCreate();
     if (!tx) return -1;
@@ -1408,12 +1367,6 @@ void sc_layer_aim_take(unsigned *next, unsigned *later, unsigned *even) {
     *later = g_stat_aimed_later;
     *even = g_stat_aimed_even;
     g_stat_aimed_next = g_stat_aimed_later = g_stat_aimed_even = 0;
-}
-
-unsigned sc_layer_planned_take(void) {
-    const unsigned n = g_stat_aimed_planned;
-    g_stat_aimed_planned = 0;
-    return n;
 }
 
 unsigned sc_layer_frames_take(void) {

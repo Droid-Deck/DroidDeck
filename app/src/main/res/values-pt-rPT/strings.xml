@@ -47,7 +47,6 @@
     <string name="suspend_now">Suspender agora</string>
     <string name="stop_session">Terminar sessão</string>
     <string name="frame_gen_title">Geração de fotogramas</string>
-    <string name="frame_gen_pacer">Sincronizador de fotogramas</string>
     <string name="frame_gen_scope_game">Definições para este jogo</string>
     <string name="frame_gen_scope_global">Definições predefinidas</string>
     <string name="frame_gen_hint">Selecione o modo de geração de fotogramas</string>

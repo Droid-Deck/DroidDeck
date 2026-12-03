@@ -38,7 +38,6 @@ add_library(droiddeckwayland SHARED
         generated/droiddeck-ahb-v1-protocol.c
         generated/droiddeck-refresh-v1-protocol.c
         src/framegen_bridge.c
-        src/display_probe.c
         src/framegen_jni.c
         src/hudframes.c
         src/hudframes_jni.c

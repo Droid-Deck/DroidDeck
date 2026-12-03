@@ -43,7 +43,6 @@ uint32_t fge_pacer_plan(uint32_t multiplier, int64_t period_ns, int64_t vsync_ns
 void fge_pacer_completed(int64_t issue_ns, int64_t done_ns);
 void fge_pacer_shown(int64_t planned_ns, int64_t shown_ns);
 void fge_pacer_reset(void);
-int fge_output_is_fallback(uint32_t index);
 void fge_telemetry(float *accepted, float *source_rate, float *thermal);
 const char *fge_engine_name(int kind);
 const char *fge_build_info(void);

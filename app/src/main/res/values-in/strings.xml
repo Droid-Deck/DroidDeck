@@ -47,7 +47,6 @@
     <string name="suspend_now">Jeda sekarang</string>
     <string name="stop_session">Hentikan sesi</string>
     <string name="frame_gen_title">Pembuatan frame</string>
-    <string name="frame_gen_pacer">Pengatur frame</string>
     <string name="frame_gen_scope_game">Pengaturan untuk game ini</string>
     <string name="frame_gen_scope_global">Pengaturan bawaan</string>
     <string name="frame_gen_hint">Pilih mode pembuatan frame</string>

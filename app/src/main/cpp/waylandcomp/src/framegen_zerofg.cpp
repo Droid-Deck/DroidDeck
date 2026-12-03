@@ -591,10 +591,6 @@ void zfg_discard_history_update(void) {
     g_history_recorded_sequence = 0;
 }
 
-int zfg_output_is_fallback(uint32_t index) {
-    return index < g_fallback_outputs.size() && g_fallback_outputs[index] ? 1 : 0;
-}
-
 void zfg_forget_targets(void) {
     g_pair_pending = false;
     g_history_recorded_pending = false;

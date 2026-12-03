@@ -75,7 +75,6 @@
     <string name="suspend_now">Suspend now</string>
     <string name="stop_session">Stop session</string>
     <string name="frame_gen_title">Frame generation</string>
-    <string name="frame_gen_pacer">Pacer</string>
     <string name="frame_gen_scope_game">Settings for this game</string>
     <string name="frame_gen_scope_global">Default settings</string>
     <string name="frame_gen_hint">Select the frame generation mode</string>

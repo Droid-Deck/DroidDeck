@@ -99,7 +99,7 @@ internal fun FrameGenMenu(
                 contentColor = if (pacerEnabled) colors.primary else colors.onSurface,
             ),
         ) {
-            Text(stringResource(R.string.frame_gen_pacer) + if (pacerEnabled) " ✓" else "")
+            Text("ZeroPacer" + if (pacerEnabled) " ✓" else "")
         }
 
         if (selectedEngine != null) {

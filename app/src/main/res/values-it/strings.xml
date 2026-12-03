@@ -47,7 +47,6 @@
     <string name="suspend_now">Sospendi ora</string>
     <string name="stop_session">Termina sessione</string>
     <string name="frame_gen_title">Generazione di frame</string>
-    <string name="frame_gen_pacer">Sincronizzazione frame</string>
     <string name="frame_gen_scope_game">Impostazioni per questo gioco</string>
     <string name="frame_gen_scope_global">Impostazioni predefinite</string>
     <string name="frame_gen_hint">Seleziona la modalità di generazione di frame</string>

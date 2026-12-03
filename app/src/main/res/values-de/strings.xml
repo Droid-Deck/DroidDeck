@@ -47,7 +47,6 @@
     <string name="suspend_now">Jetzt anhalten</string>
     <string name="stop_session">Sitzung beenden</string>
     <string name="frame_gen_title">Frame-Generierung</string>
-    <string name="frame_gen_pacer">Frame-Pacer</string>
     <string name="frame_gen_scope_game">Einstellungen für dieses Spiel</string>
     <string name="frame_gen_scope_global">Standardeinstellungen</string>
     <string name="frame_gen_hint">Modus der Frame-Generierung auswählen</string>
