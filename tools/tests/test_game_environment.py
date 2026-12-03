@@ -24,6 +24,16 @@ STATE = tempfile.TemporaryDirectory()
 COMPAT["main"].__globals__["COMPAT_DIR"] = STATE.name
 
 
+class ProducerAcquireGameEnvironmentTest(unittest.TestCase):
+    def test_prefixed_opt_in_enters_only_the_game_environment(self):
+        key = "DROIDDECK_GAME_FRAME_ACQUIRE"
+        scope = MODULE["GAME_PREFIX"] + key
+        self.assertEqual({}, MODULE["game_gpu"]({scope: "1"}, keep=True))
+        self.assertEqual({key: "1"}, MODULE["game_gpu"]({scope: "1"}))
+        self.assertEqual({}, MODULE["game_gpu"]({key: "1", scope: ""}))
+        self.assertEqual({}, MODULE["game_gpu"]({}))
+
+
 class SupergiantDotnetReporterTest(unittest.TestCase):
     def test_allows_the_builtin_mscoree_for_supergiant_reporter(self):
         game = mock.Mock(files={"basecampbugreporter.native.dll"})

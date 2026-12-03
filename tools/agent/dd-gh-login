@@ -28,6 +28,19 @@ float_code() {
   [ "$result" = ok ]
 }
 
+# git pushes through gh's sign-in and commits as the signed-in account, with its no-reply address.
+configure_git() {
+  gh auth setup-git || return 1
+  [ -n "$(git config --global user.name)" ] && [ -n "$(git config --global user.email)" ] && return 0
+  local user id login name
+  user=$(gh api user -q '"\(.id) \(.login) \(.name // .login)"') || return 1
+  read -r id login name <<<"$user"
+  [ -n "$id" ] && [ -n "$login" ] || return 1
+  [ -n "$(git config --global user.name)" ] || git config --global user.name "${name:-$login}"
+  [ -n "$(git config --global user.email)" ] || git config --global user.email "$id+$login@users.noreply.github.com"
+}
+if [ "${1:-}" = --git ]; then configure_git; exit; fi
+
 coproc GH { BROWSER=true gh auth login --hostname github.com --git-protocol https --web 2>&1; }
 gh_pid=$GH_PID
 exec {ghout}<&"${GH[0]}" {ghin}>&"${GH[1]}"
@@ -48,5 +61,9 @@ while IFS= read -r line <&"$ghout"; do
 done
 wait "$gh_pid"
 status=$?
+if [ $status = 0 ] && ! configure_git; then
+  echo "Signed in, but git could not be set up: run dd-gh-login --git"
+  status=1
+fi
 [ -n "$shown" ] && [ -n "$inbox" ] && [ -d "$inbox" ] && : > "$inbox/device-code"
 exit $status

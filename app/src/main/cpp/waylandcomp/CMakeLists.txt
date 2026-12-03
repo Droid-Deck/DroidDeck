@@ -42,6 +42,11 @@ add_library(droiddeckwayland SHARED
         src/hudframes.c
         src/hudframes_jni.c
 )
+option(DROIDDECK_FRAME_ACQUIRE_PROBE "Build opt-in signaled producer acquire protocol support" ON)
+if (DROIDDECK_FRAME_ACQUIRE_PROBE)
+    target_sources(droiddeckwayland PRIVATE generated/droiddeck-frame-acquire-v1-protocol.c)
+    target_compile_definitions(droiddeckwayland PRIVATE DROIDDECK_FRAME_ACQUIRE_PROBE=1)
+endif()
 target_compile_options(droiddeckwayland PRIVATE
         $<$<COMPILE_LANGUAGE:C>:-Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers>)
 target_include_directories(droiddeckwayland PRIVATE

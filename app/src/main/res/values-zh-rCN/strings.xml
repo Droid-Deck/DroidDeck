@@ -55,17 +55,6 @@
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG 自适应 %1$d</string>
     <string name="lsfg_needs_steam">需要 Steam 上的 Lossless Scaling</string>
-    <string name="lsfg_needs_install">请在 Steam 中安装 Lossless Scaling，或导入 Lossless.dll</string>
-    <string name="lsfg_import">导入 Lossless.dll…</string>
-    <string name="lsfg_using_steam">正在使用 Steam 中的副本</string>
-    <string name="lsfg_using_import">正在使用已导入的副本</string>
-    <string name="lsfg_pick_title">选择 Lossless.dll</string>
-    <string name="lsfg_imported">Lossless.dll 已导入</string>
-    <string name="lsfg_import_unchanged">该 Lossless.dll 已在使用中</string>
-    <string name="lsfg_import_not_owned">此 Steam 账户未拥有 Lossless Scaling</string>
-    <string name="lsfg_import_invalid">该文件不是 Lossless Scaling 的 Lossless.dll</string>
-    <string name="lsfg_import_failed">无法由此 Lossless.dll 准备 LSFG</string>
-    <string name="lsfg_problem_missing">LSFG 需要 Steam 上的 Lossless Scaling 或已导入的 Lossless.dll</string>
     <string name="lsfg_problem_failed">LSFG 无法从 Lossless.dll 准备其着色器</string>
     <string name="hud_fg_unsupported">%1$s：不支持</string>
     <string name="hud_fg_failed">%1$s：引擎失败</string>
