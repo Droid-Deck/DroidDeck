@@ -927,7 +927,7 @@ private fun DrawerDisplayPage(host: MenuHost, a: DrawerActions, track: (String) 
     val orientations = SessionPrefs.orientationOptions.map { (value, label) -> value to stringResource(label) }
     DrawerFrameGenSettings(host, a, track)
     SettingsGroup(stringResource(R.string.drawer_page_display), key = "display",
-        detail = summary(if (a.gameZoomAvailable) "${(a.gameZoom * 100.0f).toInt()}%" else null, orientations.labelOf(a.orientation)))
+        detail = summary(if (a.gameZoomAvailable) "${(a.gameZoom * 100.0f).toInt()}%" else null, orientations.labelOf(a.orientation))) {
         if (a.gameZoomAvailable) GameZoomRow(a, track)
         ChoiceRow(host, "orientation", stringResource(R.string.setup_session_orientation), null,
             orientations, a.orientation, chipModifier = track("orientation"), onPick = a.onOrientation)
