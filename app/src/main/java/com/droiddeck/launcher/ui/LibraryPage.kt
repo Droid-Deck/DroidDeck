@@ -218,8 +218,11 @@ internal object LibraryDisplay {
         size = SessionPrefs.libraryShowSize(context)
     }
 
-    fun step(context: android.content.Context, by: Int) {
-        level = (level + by).coerceIn(0, scales.lastIndex)
+    fun step(context: android.content.Context, by: Int, top: Int) {
+        val shown = level.coerceAtMost(top)
+        val next = (shown + by).coerceIn(0, top)
+        if (next == shown) return
+        level = next
         SessionPrefs.setLibraryCardLevel(context, level)
     }
 
@@ -282,8 +285,13 @@ private fun NotInstalledRow(count: Int, expanded: Boolean, keys: Modifier, onFoc
     }
 }
 
+private fun defaultColumns(width: Int, base: Int, gap: Int): Int = ((width + gap) / (base + gap)).coerceAtLeast(1)
+
 internal fun libraryColumns(width: Int, base: Int, gap: Int, level: Int): Int =
-    (((width + gap) / (base + gap)).coerceAtLeast(1) + LibraryDisplay.DEFAULT_LEVEL - level).coerceAtLeast(1)
+    (defaultColumns(width, base, gap) + LibraryDisplay.DEFAULT_LEVEL - level).coerceAtLeast(1)
+
+internal fun libraryTopLevel(width: Int, base: Int, gap: Int): Int =
+    (defaultColumns(width, base, gap) + LibraryDisplay.DEFAULT_LEVEL - 1).coerceAtMost(LibraryDisplay.scales.lastIndex)
 
 private class LevelCells(private val base: androidx.compose.ui.unit.Dp, private val level: Int) : GridCells {
     override fun androidx.compose.ui.unit.Density.calculateCrossAxisCellSizes(availableSize: Int, spacing: Int): List<Int> {
@@ -633,6 +641,11 @@ private fun LibraryGrid(
     val density = androidx.compose.ui.platform.LocalDensity.current
     var columns by remember { mutableIntStateOf(1) }
     var gridH by remember { mutableIntStateOf(0) }
+    var gridW by remember { mutableIntStateOf(0) }
+    val topLevel = androidx.compose.runtime.rememberUpdatedState(
+        if (gridW == 0) LibraryDisplay.scales.lastIndex
+        else with(density) { libraryTopLevel(gridW, baseWidth.roundToPx(), 10.dp.roundToPx()) },
+    )
     var chipsH by remember { mutableIntStateOf(0) }
     // A search that matches nothing keeps the toolbar, so the search can still be cleared.
     val customEmpty = !soundMode && source == Library.ADDED && visible.isEmpty() && hiddenUninstalled == 0 && LibraryView.query.isBlank()
@@ -768,11 +781,11 @@ private fun LibraryGrid(
         contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp),
     ) {
         val header: @Composable () -> Unit = {
-            LibraryHeader(s, a, if (soundMode) total else visible.size + hiddenUninstalled, searchCleared, source == Store.XBOX.id, showUninstalled, onShowUninstalled, collections = Store.byId(source)?.takeIf { it == Store.ITCH || it == Store.GAMEJOLT }, soundMode = soundMode, onAddSoundtrack = onAddSoundtrack, onCollections = onCollections, source = source)
+            LibraryHeader(s, a, if (soundMode) total else visible.size + hiddenUninstalled, searchCleared, source == Store.XBOX.id, showUninstalled, onShowUninstalled, collections = Store.byId(source)?.takeIf { it == Store.ITCH || it == Store.GAMEJOLT }, soundMode = soundMode, onAddSoundtrack = onAddSoundtrack, onCollections = onCollections, source = source, topLevel = topLevel)
         }
         val filters: @Composable () -> Unit = { LibraryFilters(sources, source, onSource, manage) }
         item(key = if (soundMode) "header" else "filters", span = { GridItemSpan(maxLineSpan) }) {
-            Box(Modifier.onSizeChanged { chipsH = it.height }) { Rise(0) { if (soundMode) header() else filters() } }
+            Box(Modifier.onSizeChanged { chipsH = it.height; gridW = it.width }) { Rise(0) { if (soundMode) header() else filters() } }
         }
         val splashHeight = with(density) { (gridH - chipsH).toDp() - 28.dp }.coerceAtLeast(300.dp)
         if (showHeader) item(key = if (soundMode) "filters" else "header", span = { GridItemSpan(maxLineSpan) }) { Rise(1) { if (soundMode) filters() else header() } }
@@ -874,6 +887,7 @@ private fun LibraryHeader(
     s: FrontEndState, a: FrontEndActions, total: Int, searchCleared: Boolean, xbox: Boolean,
     showUninstalled: Boolean?, onShowUninstalled: (Boolean) -> Unit, collections: Store?,
     soundMode: Boolean = false, onAddSoundtrack: () -> Unit = {}, onCollections: () -> Unit = {}, source: String = LIBRARY_ALL,
+    topLevel: androidx.compose.runtime.State<Int>,
 ) {
     val colors = MaterialTheme.colorScheme
     val narrow = LocalNarrowPane.current
@@ -903,7 +917,7 @@ private fun LibraryHeader(
         if (collections != null) CollectionsButton(collections)
         SortButton(s, a)
         ViewButton(s, a)
-        if (s.storesView != "list") DisplayButton()
+        if (s.storesView != "list") DisplayButton { topLevel.value }
         if (!soundMode) GameFileFolderActions(s, a)
         // No sign-out in a preview: it would sign the real account out.
         Store.byId(source)?.takeIf { !soundMode && DevPreview.library == LibraryPreview.OFF && StoresState.isSignedIn(it) }?.let { StoreAccountButton(it) }
@@ -1408,7 +1422,7 @@ private fun CollectionsButton(store: Store) {
 }
 
 @Composable
-internal fun DisplayButton() {
+internal fun DisplayButton(topLevel: () -> Int = { LibraryDisplay.scales.lastIndex }) {
     val pal = LocalPalette.current
     val ctx = LocalContext.current
     val title = stringResource(R.string.library_display)
@@ -1422,16 +1436,16 @@ internal fun DisplayButton() {
             ) {
                 StepTitle(title)
                 StepList {
-                    val last = LibraryDisplay.scales.lastIndex
+                    val last = topLevel()
                     StepChoice(
                         stringResource(R.string.library_display_larger), icon = Icons.Filled.Add, enabled = open,
-                        trailing = "${LibraryDisplay.level + 1}/${last + 1}",
+                        trailing = "${LibraryDisplay.level.coerceAtMost(last) + 1}/${last + 1}",
                         modifier = Modifier.fillMaxWidth().stepItem(0).focusRequester(first),
-                    ) { LibraryDisplay.step(ctx, 1) }
+                    ) { LibraryDisplay.step(ctx, 1, last) }
                     StepChoice(
                         stringResource(R.string.library_display_smaller), icon = Icons.Filled.Remove, enabled = open,
                         modifier = Modifier.fillMaxWidth().stepItem(1),
-                    ) { LibraryDisplay.step(ctx, -1) }
+                    ) { LibraryDisplay.step(ctx, -1, last) }
                     StepChoice(
                         stringResource(R.string.library_display_title), selected = LibraryDisplay.title, enabled = open,
                         modifier = Modifier.fillMaxWidth().stepItem(2),
