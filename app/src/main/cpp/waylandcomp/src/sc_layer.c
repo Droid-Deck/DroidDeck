@@ -1169,6 +1169,7 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
         if (!have_fd) { first_fd = fd; have_fd = 1; }
     }
     if (vkp_pass_copy_generated(dst, m, real, first_fd) != 0) {
+        vkp_framegen_pacer_abort();
         slots_idle(l, idx, 0, m);
         if (real) slots_idle(l, idx, VKP_FG_MAX_GENERATIONS, VKP_FG_MAX_GENERATIONS + 1);
         return -1;
@@ -1179,6 +1180,7 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
         vkp_framegen_output_planned(k, m, &planned);
         sc_layer_set_planned(planned);
         if (present_slot(l, idx[k], r, color, 0) == 0) continue;
+        vkp_framegen_pacer_abort();
         slots_idle(l, idx, k, m);
         if (real) slots_idle(l, idx, VKP_FG_MAX_GENERATIONS, VKP_FG_MAX_GENERATIONS + 1);
         g_group_index = 0;
@@ -1191,6 +1193,7 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
         vkp_framegen_output_planned(m, m, &planned);
         sc_layer_set_planned(planned);
         if (present_slot(l, idx[VKP_FG_MAX_GENERATIONS], r, color, 0) != 0) {
+            vkp_framegen_pacer_abort();
             slots_idle(l, idx, VKP_FG_MAX_GENERATIONS, VKP_FG_MAX_GENERATIONS + 1);
             g_group_index = 0;
             g_group_frames = 1;
