@@ -477,6 +477,8 @@ class SessionService : Service() {
                 SessionState.steamClientArch = null
                 SessionState.gameZoom = 1.0f
                 SessionState.running = true
+                // where the generation is taken: an older generation's startup thread can no longer clear a newer session's record
+                com.droiddeck.launcher.gpu.VkBridgeComponent.newSession()
                 ++sessionGen
             }
         }
@@ -560,7 +562,6 @@ class SessionService : Service() {
 
 
     private fun runSession(gen: Int, launchSteamUrl: String?, frontendSteamGame: Boolean) {
-        com.droiddeck.launcher.gpu.VkBridgeComponent.newSession()
         if (restoreMissing) {
             Log.w(TAG, "the frozen session to thaw is not there")
             failSession(gen, "SNAPSHOT_MISSING", "The frozen session is no longer available", -1)
