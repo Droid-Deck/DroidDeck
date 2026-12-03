@@ -243,7 +243,7 @@ private fun StepOutPanel(
                 presence.snapTo(1f)
                 if (!grown) {
                     opener[0] = glide?.current
-                    edge.snapTo(rest); bottom.snapTo(pill.bottom); tint.snapTo(0f)
+                    edge.snapTo(rest); bottom.snapTo(pill.bottom); tint.snapTo(0f); dim.snapTo(0f)
                     pieces.forEach { it.snapTo(0f) }
                     grown = true
                 }
