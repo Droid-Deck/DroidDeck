@@ -539,6 +539,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
     })
     private var pointerCaptureRefused = false
+    private var pointerCaptureWanted: Boolean? = null
     // Android grants capture on the focused display, which the phone's own screen is; only sessions shown on
     // another display, like REDMAGIC's cast-mode virtual display, are refused, so only they ask for the USB mouse.
     private val usbMouseFallback = Runnable {
@@ -3596,6 +3597,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         picturePosition = SessionPrefs.picturePosition(this, picturePortrait(newConfig))
         if (refreshActivityDisplayId() && started) {
             SessionService.setActivityDisplay(this, sessionActivityDisplayId)
+            updatePointerCapture()
         }
         cancelTouchGestures()
         applyFollowChoice()
@@ -4447,6 +4449,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
         if (pipUi) return true
         notePress(event)
+        if (event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) recaptureOnClick(event)
         if (PadBridge.isControllerMotionEvent(event) && (menuOwnsController || pcKeyboardOpen || achievementsOpen || inputSettingsOpen || gestureSettingsOpen || SessionState.suspended)) {
             padBridge?.setInputEnabled(false)
             padBridge?.onMotionEvent(event)
@@ -4519,6 +4522,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             drawerControllerActive = false
             gestureTouchStreamGate.reset()
         }
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) recaptureOnClick(event)
         return super.dispatchTouchEvent(event)
     }
 
@@ -6356,7 +6360,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         return lastExternalMouse != null
     }
 
-    private fun relativeMouseAttached(): Boolean = !isInMultiWindowMode && !glassesOutputActive && mouseAttached()
+    private fun relativeMouseAttached(): Boolean = com.droiddeck.launcher.input.PointerCapture.relativeAllowed(
+        isInMultiWindowMode, sessionActivityDisplayId != Display.DEFAULT_DISPLAY) && !glassesOutputActive && mouseAttached()
 
     private fun sessionOwnsInput() =
         resumed && !drawerOpen && !pcKeyboardOpen && !achievementsOpen && !inputSettingsOpen &&
@@ -6366,6 +6371,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (!::surfaceView.isInitialized) return
         val view = window.decorView
         val want = (pointerLocked || relativeMouseAttached()) && sessionOwnsInput() && hasWindowFocus() && pointerAttached()
+        if (want != pointerCaptureWanted) {
+            pointerCaptureWanted = want
+            Log.i(TAG, "pointer capture " + (if (want) "wanted" else "not wanted") + ": locked=$pointerLocked " +
+                "mouse=${mouseAttached()} pointer=${pointerAttached()} multiWindow=$isInMultiWindowMode " +
+                "display=$sessionActivityDisplayId ownsInput=${sessionOwnsInput()} focus=${hasWindowFocus()}")
+        }
         releaseDesktopMouseGrab()
         updateUsbMouse(want)
         if (want == view.hasPointerCapture()) return
@@ -6422,6 +6433,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         mouseOwnsCursor = false
         uiHandler.removeCallbacks(cursorResync)
         cursorVisible = false
+    }
+
+    /** A click with an uncaptured mouse asks for capture again, as a game on a PC does. */
+    private fun recaptureOnClick(event: MotionEvent) {
+        if (event.isFromSource(InputDevice.SOURCE_MOUSE) && !window.decorView.hasPointerCapture()) updatePointerCapture()
     }
 
     override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: android.content.res.Configuration) {
