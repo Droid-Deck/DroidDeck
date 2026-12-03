@@ -908,33 +908,50 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
                 ) {
                     host.open = if (host.open == "fg") null else "fg"
                 }
-                if (host.open == "fg") FrameGenMenu(
-                    mode = if (frameGenProfileKey != null) gameFrameGenMode else s.frameGen,
-                    lossless = s.lossless,
-                    onPick = { mode ->
-                        val key = frameGenProfileKey
-                        if (key == null) {
-                            a.onFrameGenPick(mode)
-                        } else {
-                            com.droiddeck.launcher.gpu.FrameGen.setForGame(context, key, mode)
-                            gameFrameGenMode = mode
-                            gameFrameGenOverride = true
-                        }
-                    },
-                    onImportLossless = a.onImportLossless,
-                    legacyButtons = true,
-                    gameProfileId = frameGenProfileKey,
-                    hasGameOverride = gameFrameGenOverride,
-                    onResetGame = {
-                        val key = frameGenProfileKey
-                        if (key != null) {
-                            com.droiddeck.launcher.gpu.FrameGen.clearGame(context, key)
-                            gameFrameGenMode =
-                                com.droiddeck.launcher.gpu.FrameGen.mode(context)
-                            gameFrameGenOverride = false
+                if (host.open == "fg") androidx.compose.ui.window.Dialog(
+                    onDismissRequest = { host.open = null },
+                ) {
+                    androidx.compose.material3.Surface(
+                        shape = MaterialTheme.shapes.large,
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 6.dp,
+                    ) {
+                        Column(
+                            Modifier.widthIn(max = 560.dp)
+                                .heightIn(max = 600.dp)
+                                .verticalScroll(rememberScrollState())
+                                .padding(12.dp),
+                        ) {
+                            FrameGenMenu(
+                                mode = if (frameGenProfileKey != null) gameFrameGenMode else s.frameGen,
+                                lossless = s.lossless,
+                                onPick = { mode ->
+                                    val key = frameGenProfileKey
+                                    if (key == null) {
+                                        a.onFrameGenPick(mode)
+                                    } else {
+                                        com.droiddeck.launcher.gpu.FrameGen.setForGame(context, key, mode)
+                                        gameFrameGenMode = mode
+                                        gameFrameGenOverride = true
+                                    }
+                                },
+                                onImportLossless = a.onImportLossless,
+                                legacyButtons = true,
+                                gameProfileId = frameGenProfileKey,
+                                hasGameOverride = gameFrameGenOverride,
+                                onResetGame = {
+                                    val key = frameGenProfileKey
+                                    if (key != null) {
+                                        com.droiddeck.launcher.gpu.FrameGen.clearGame(context, key)
+                                        gameFrameGenMode =
+                                            com.droiddeck.launcher.gpu.FrameGen.mode(context)
+                                        gameFrameGenOverride = false
+                                    }
+                                },
+                            )
                         }
                     }
-                )
+                }
             }
         }
         if (controller != null) add { m -> SettingCard(stringResource(R.string.setup_card_controls), stringResource(R.string.setup_card_controls_hint), "card:controls", m, controller.onMapping) }
