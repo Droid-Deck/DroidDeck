@@ -1489,8 +1489,8 @@ private fun ViewButton(s: FrontEndState, a: FrontEndActions) {
     val views = SessionPrefs.STORES_VIEWS
     val next = views[(views.indexOf(s.storesView) + 1) % views.size]
     HeaderIconButton(
-        stringResource(when (next) { "capsules" -> R.string.stores_view_capsules; "list" -> R.string.stores_view_list; else -> R.string.stores_view_cards }),
-        when (next) { "capsules" -> Icons.Filled.ViewModule; "list" -> Icons.Filled.ViewList; else -> Icons.Filled.GridView },
+        stringResource(when (s.storesView) { "capsules" -> R.string.stores_view_capsules; "list" -> R.string.stores_view_list; else -> R.string.stores_view_cards }),
+        when (s.storesView) { "capsules" -> Icons.Filled.ViewModule; "list" -> Icons.Filled.ViewList; else -> Icons.Filled.GridView },
         "view",
     ) { a.onStoresView(next) }
 }
