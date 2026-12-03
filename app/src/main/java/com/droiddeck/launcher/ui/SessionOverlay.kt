@@ -390,6 +390,8 @@ class DrawerActions(
     val quickButtons: Map<com.droiddeck.launcher.input.InputCommand, Boolean> = emptyMap(),
     val onQuickButton: (com.droiddeck.launcher.input.InputCommand, Boolean) -> Unit = { _, _ -> },
     val onUnfoldedControls: (Boolean) -> Unit = {},
+    val deckPanel: com.droiddeck.launcher.input.DeckPanel? = null,
+    val onDeckPanel: (com.droiddeck.launcher.input.DeckPanel) -> Unit = {},
     val unfoldedControlsWithController: Boolean = false,
     val onUnfoldedControlsWithController: (Boolean) -> Unit = {},
     val onShareLogs: () -> Unit,
@@ -768,6 +770,11 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
         if (a.steam && a.unfoldedControls != null) ToggleRow(host, "unfolded-controls", stringResource(R.string.unfolded_controls),
             stringResource(R.string.unfolded_controls_hint), a.unfoldedControls,
             chipModifier = track("unfolded-controls"), onChange = a.onUnfoldedControls)
+        a.deckPanel?.let { panel ->
+            ChoiceRow(host, "deck-panel", stringResource(R.string.ctrl_layout), null,
+                com.droiddeck.launcher.input.DeckPanel.entries.map { it to stringResource(it.label) }, panel,
+                chipModifier = track("deck-panel"), onPick = a.onDeckPanel)
+        }
         if (a.steam && a.unfoldedControls == true) ToggleRow(host, "unfolded-controls-with-controller",
             stringResource(R.string.unfolded_controls_with_controller),
             stringResource(R.string.unfolded_controls_with_controller_hint), a.unfoldedControlsWithController,

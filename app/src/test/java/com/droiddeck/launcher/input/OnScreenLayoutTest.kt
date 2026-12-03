@@ -506,6 +506,20 @@ class OnScreenLayoutTest {
         }
     }
 
+    @Test fun controlsBelowTheGameKeepRearButtonsAtTheEdgesAndSticksInView() {
+        SessionPrefs.setSteamController(context, SessionPrefs.CONTROLLER_DECK)
+        val w = 1216
+        val placed = OnScreenLayout.elements(context, gamepad(), w, 1900, Rect(), dock = OnScreenLayout.Dock.deck(true, null))
+        fun centre(control: InputControl) = placed.single { it.control == control }.let { it.x + it.width / 2f }
+        assertTrue(centre(InputControl.L4) < centre(InputControl.L5))
+        assertTrue(centre(InputControl.L5) < .5f && centre(InputControl.R5) > .5f)
+        assertTrue(centre(InputControl.R5) < centre(InputControl.R4))
+        val shoulder = placed.single { it.control == InputControl.LB }
+        assertTrue(placed.filter { it.control in setOf(InputControl.L4, InputControl.L5, InputControl.R4, InputControl.R5) }
+            .all { it.width < shoulder.width })
+        assertTrue(placed.filter { it.kind == InputElementKind.STICK }.none { it.hideWhenIdle })
+    }
+
     private val legacyKeys = "29+33:0.3,0.7,44::Find::0.6:1:1:1"
 
     private fun importedOn(library: InputLibrary) = library.activeLayout(false, InputRole.PRIMARY)!!.elements.filter { it.id.startsWith("imported:") }
