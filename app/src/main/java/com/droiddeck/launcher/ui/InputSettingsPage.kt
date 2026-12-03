@@ -102,7 +102,8 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
     val scope = rememberCoroutineScope()
     val controller = rememberControllerSettings()
     var oscMode by remember { mutableStateOf(SessionPrefs.oscMode(context)) }
-    var gestureConfig by remember { mutableStateOf(GesturePrefs.read(context)) }
+    val sessionActivity = context.findActivity() as? com.droiddeck.launcher.SessionActivity
+    var gestureConfig by remember { mutableStateOf(sessionActivity?.activeGestureConfig() ?: GesturePrefs.read(context)) }
     fun update(change: (InputLibrary) -> InputLibrary): Boolean = runCatching { InputLibraries.update(context, change) }
         .onSuccess { library = it; onChanged() }.onFailure { error = it.message ?: context.getString(R.string.input_save_failed) }.isSuccess
     fun go(next: InputPage) { page = next; host.open = null }
@@ -235,7 +236,8 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                                 TouchGestureConfig.RELATIVE_MOUSE_OFF to stringResource(R.string.drawer_relative_mouse_off)),
                             gestureConfig.relativeMouseMode) { mode ->
                                 gestureConfig = gestureConfig.copy(relativeMouseMode = mode)
-                                GesturePrefs.save(context, null, gestureConfig)
+                                if (sessionActivity != null) sessionActivity.saveActiveRelativeMouseMode(mode)
+                                else GesturePrefs.save(context, null, gestureConfig)
                                 onChanged()
                             }
                     }
