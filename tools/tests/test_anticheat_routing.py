@@ -126,6 +126,30 @@ class AntiCheatRoutingTest(unittest.TestCase):
         self.assertIsNone(routed)
         self.assertIn("stayed", result.stdout)
 
+    def test_a_tool_the_user_chose_is_kept(self):
+        self.file("EasyAntiCheat/Settings.json")
+        self.tool("DroidDeck-Proton-11.0-1-x86_64")
+        self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+        for chosen in ("GE-Proton11-15-aarch64", "DroidDeck-Bionic-14.1-r85", "proton_experimental"):
+            result, routed = self.launch(extra={"DD_AC_TOOL": chosen})
+            self.assertIsNone(routed)
+            self.assertIn("stayed", result.stdout)
+            self.assertIn("%s was chosen for this game, so it runs as chosen" % chosen, result.stderr)
+
+    def test_droiddeck_proton_builds_still_route(self):
+        self.file("EasyAntiCheat/Settings.json")
+        newest = self.tool("DroidDeck-Proton-11.0-1-x86_64")
+        self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+        for own in ("DroidDeck-Proton 11-14.1", "DroidDeck-Proton-11-14.2"):
+            self.record.unlink(missing_ok=True)
+            result, routed = self.launch(extra={"DD_AC_TOOL": own})
+            self.assertEqual(routed["argv"][1], str(newest / "proton"))
+
+    def test_adopted_tools_pass_their_own_folder_name(self):
+        wrapper = COMPAT["extra_wrapper_sh"]("proton")
+        self.assertIn('DD_AC_TOOL=$(basename "$(cd "$here" && pwd -P)") dd_anticheat "$@"', wrapper)
+        self.assertNotIn("DD_AC_TOOL=", COMPAT["LAUNCHER_SH"])
+
     def test_other_verbs_are_left_alone(self):
         self.file("EasyAntiCheat/Settings.json")
         self.tool("DroidDeck-Proton-11.0-1-x86_64")

@@ -343,6 +343,13 @@ dd_anticheat() {
   found=$(find "$game" -maxdepth 3 \\( -ipath '*/easyanticheat/settings.json' -o -iname 'easyanticheat_x64.so' \\
     -o -iname 'beclient_x64.so' -o -iname 'beservice_x64.exe' \\) -print -quit 2>/dev/null)
   [ -n "$found" ] || return 0
+  case ${DD_AC_TOOL:-DroidDeck-Proton} in
+    DroidDeck-Proton*) ;;
+    *)
+      echo "droiddeck-proton: anti-cheat files in ${found#$game/}; ${DD_AC_TOOL} was chosen for this game, so it runs as chosen" >&2
+      return 0
+      ;;
+  esac
   DD_AC_ROOT=${STEAM_COMPAT_CLIENT_INSTALL_PATH:-${XDG_DATA_HOME:-$HOME/.local/share}/Steam}
   tool=$(cd "$DD_AC_ROOT/compatibilitytools.d" 2>/dev/null && for d in DroidDeck-Proton*; do
     [ -x "$d/proton" ] && dd_x86_64_proton "$d" && printf '%s/%s\\n' "$PWD" "$d"
@@ -568,7 +575,7 @@ if dd_x86_64_proton "$here"; then
   dd_game_cpus
   exec ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex proton "$here/%s" "$verb" "$@"
 fi
-dd_anticheat "$@"
+DD_AC_TOOL=$(basename "$(cd "$here" && pwd -P)") dd_anticheat "$@"
 dd_components "$here"
 dd_directaudio "$here" "$@"
 dd_game_cpus

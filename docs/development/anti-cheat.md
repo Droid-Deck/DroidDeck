@@ -12,6 +12,9 @@ every tool in `compatibilitytools.d`) check each `run` and `waitforexitandrun` b
 - **Condition.** The game folder (`STEAM_COMPAT_INSTALL_PATH`, three levels deep) holds one of
   `EasyAntiCheat/Settings.json`, `easyanticheat_x64.so`, `BEClient_x64.so` or `BEService_x64.exe`. No
   title, app ID or device list is involved.
+- **Chosen tool.** Only launches through DroidDeck's own Proton (the built-in launcher or a `DroidDeck-Proton*`
+  folder) are moved. A game set to any other tool, such as GE-Proton, Bionic or Valve's Proton, in DroidDeck or
+  in Steam's Properties, runs on that tool and the launcher logs that it was chosen.
 - **Tool.** The newest `compatibilitytools.d/DroidDeck-Proton*` whose layout is x86-64
   (`files/lib/wine/x86_64-unix`, no `files/bin-arm64`).
 - **Runtime.** `PROTON_EAC_RUNTIME` or `PROTON_BATTLEYE_RUNTIME` when it already points at a folder with the
