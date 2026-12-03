@@ -194,7 +194,7 @@ static int on_wake(int fd, uint32_t mask, void *data) {
             int result = g_completed_result;
             g_completed_token = 0;
             restore_deferred_to_front();
-            if (result != DROIDDECK_TEXT_DELIVERED && (!g_fallback_failed || g_deferred_overflow)) discard_queued_submit();
+            if (result != DROIDDECK_TEXT_DELIVERED) discard_queued_submit();
             if (result == DROIDDECK_TEXT_UNRESOLVED) {
                 g_fallback_failed = 1;
             } else {

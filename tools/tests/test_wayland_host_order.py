@@ -441,6 +441,22 @@ int main(void)
     CHECK(on_wake(g_wake[0], 0, NULL) == 0);
     CHECK(g_n == 4 && !droiddeck_key_is_down(KEY_ENTER));
 
+    g_n = 0;
+    droiddeck_host_text_commit("x11", 3);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    droiddeck_host_text_input_fallback_complete(g_fallback_token, DROIDDECK_TEXT_UNRESOLVED);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    droiddeck_host_text_commit("\\r", 1);
+    droiddeck_host_text_commit("next", 4);
+    droiddeck_host_key(KEY_ENTER, 1);
+    droiddeck_host_key(KEY_ENTER, 0);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0 && g_n == 0);
+    droiddeck_host_text_input_fallback_complete(g_fallback_token, DROIDDECK_TEXT_NOT_DELIVERED);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0 && g_n == 3);
+    CHECK(g_ev[0].kind == 1 && strcmp(g_ev[0].text, "next") == 0);
+    CHECK(g_ev[1].a == KEY_ENTER && g_ev[1].b == 1);
+    CHECK(g_ev[2].a == KEY_ENTER && g_ev[2].b == 0);
+
     close(g_wake[0]);
     close(g_wake[1]);
     return 0;

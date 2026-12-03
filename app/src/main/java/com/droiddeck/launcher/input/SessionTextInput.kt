@@ -198,8 +198,8 @@ private class SessionTextDelivery(private val appContext: Context) {
     private fun probe(): Boolean {
         val live = LocalSocket()
         return try {
-            live.soTimeout = TIMEOUT_MS
             live.connect(LocalSocketAddress(endpoint().path, LocalSocketAddress.Namespace.FILESYSTEM))
+            live.soTimeout = TIMEOUT_MS
             val out = live.outputStream
             out.write(lengthPrefix(0))
             out.flush()
@@ -240,8 +240,8 @@ private class SessionTextDelivery(private val appContext: Context) {
         }
         var requested = false
         try {
-            live.soTimeout = TIMEOUT_MS
             live.connect(LocalSocketAddress(endpoint().path, LocalSocketAddress.Namespace.FILESYSTEM))
+            live.soTimeout = TIMEOUT_MS
             if (!isCurrent(received)) return TextDelivery.NOT_DELIVERED
             val out = live.outputStream
             out.write(lengthPrefix(bytes.size))

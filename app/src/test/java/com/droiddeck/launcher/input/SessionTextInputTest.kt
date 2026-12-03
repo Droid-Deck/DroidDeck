@@ -20,6 +20,7 @@ import org.robolectric.annotation.Implements
 import org.robolectric.annotation.LooperMode
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.LinkedBlockingQueue
@@ -165,12 +166,15 @@ class SessionTextInputTest {
     @Implements(LocalSocket::class)
     class ShadowLocalSocket {
         private val written = ByteArrayOutputStream()
+        private var connected = false
 
         @Implementation
-        fun connect(address: LocalSocketAddress) {}
+        fun connect(address: LocalSocketAddress) { connected = true }
 
         @Implementation
-        fun setSoTimeout(timeout: Int) {}
+        fun setSoTimeout(timeout: Int) {
+            if (!connected) throw IOException("socket not created")
+        }
 
         @Implementation
         fun getOutputStream(): OutputStream = object : OutputStream() {
