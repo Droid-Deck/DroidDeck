@@ -7,36 +7,47 @@ permissions:
   contents: read
 
 jobs:
-  debs:
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 240
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Build Mesa with KGSL and the patched KWin
-        run: |
-          set -euo pipefail
-          docker run --rm -v "$PWD:/work" -w /work ubuntu:26.04 bash tools/ubuntu/build-debs.sh /work/out/debs
-          sudo chown -R "$(id -u):$(id -g)" out
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ubuntu-runtime-debs
-          retention-days: 7
-          compression-level: 0
-          path: out/debs/
   rootfs:
-    needs: debs
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: ubuntu-runtime-debs
-          path: out/debs
+      - name: Verify and reuse the published rc6 Mesa and KWin packages
+        run: |
+          set -euo pipefail
+          # Published from b08d8e8e191a73e7694f29f17c05f876b08282b3.
+          # The release's build-debs.sh, Mesa/KWin patches and base.env are unchanged.
+          mkdir -p out/debs
+          cd out/debs
+          cat > expected.sha256 <<'SUMS'
+          e6256e044901978f485bb19b7b3389a0429dbd0b07e09636eef8e78123cb8fa5  kwin-common_6.6.7-0ubuntu0.1+droiddeck1_arm64.deb
+          5c0664601c93ff75b4fa4696e4bca50681fdd577f2865a18c5f0ff5f7f2fdb55  kwin-data_6.6.7-0ubuntu0.1+droiddeck1_all.deb
+          c33e86d6cf1e37e1c72ae3cfb7c0ef9466629bc000f43b75a213c9b0441f5fec  kwin-dev_6.6.7-0ubuntu0.1+droiddeck1_arm64.deb
+          06f13f8cf1466d00411138d2995ae1974e2817d26d1cea3a3d3c5693c07df4e3  kwin-wayland_6.6.7-0ubuntu0.1+droiddeck1_arm64.deb
+          3dbb5907b6fccb8421a2d624ee8b54c6205e4daa71831702afac5ee0ffd4217f  libegl-mesa0_26.0.8-1ubuntu0.3+droiddeck1_arm64.deb
+          7a5c53b4c8ee23d5ffa4ed8fb44bbd6e222429cb7923078ae5ab43a989186c7a  libegl1-mesa-dev_26.0.8-1ubuntu0.3+droiddeck1_arm64.deb
+          e7eb0dbdcd569e767cbddbb4a3a53aa63074d60e48a5e0f36c3c0e2144ff267f  libgbm-dev_26.0.8-1ubuntu0.3+droiddeck1_arm64.deb
+          ea51c5c92b0c92c31ed505ddbf74fe14c60fe1d87ca3eec4b4d91ecede976560  libgbm1_26.0.8-1ubuntu0.3+droiddeck1_arm64.deb
+          6e02bfd44f8f4dee8352ddaf2d724c7e549dd3d4d666893cbc8028dbe5634d0e  libgl1-mesa-dev_26.0.8-1ubuntu0.3+droiddeck1_arm64.deb
+          b0f0c142ad508e18d6615fe960dff99fcb9bbaa634b7cba5d8c1e398ca85e259  libgl1-mesa-dri_26.0.8-1ubuntu0.3+droiddeck1_arm64.deb
+          e482ffc10b86561896b88ee172bafeb80bf22695db799f82422658f8c0a41999  libgles2-mesa-dev_26.0.8-1ubuntu0.3+droiddeck1_arm64.deb
+          96baf867d84c736d1cb9067e12ea473c6e8709d968fa464d0419dad5ed65ac57  libglx-mesa0_26.0.8-1ubuntu0.3+droiddeck1_arm64.deb
+          9ce8312a619181ecede306a55388b270a647dcb79a350aa52a73b3cb919e753d  libkwin6_6.6.7-0ubuntu0.1+droiddeck1_arm64.deb
+          37416f620c65fea62ff26b5d687fe31c9814f3e9be763f7a8aa46347e9cca592  mesa-common-dev_26.0.8-1ubuntu0.3+droiddeck1_arm64.deb
+          c866478c7c8bb2c31764f50b7cfa4a55239343492113197261ab939e9c653ee1  mesa-drm-shim_26.0.8-1ubuntu0.3+droiddeck1_arm64.deb
+          69ecdb8968bcc54aca93d175a79ae14e8155838527cff342154cc9a3185bafa5  mesa-libgallium_26.0.8-1ubuntu0.3+droiddeck1_arm64.deb
+          d2ff0233085a4180da50909f4603615fae5247a7f9893de9d1753514fea2b5f8  mesa-opencl-icd_26.0.8-1ubuntu0.3+droiddeck1_arm64.deb
+          a9cd7272a0840e839382c3a9a466e15cc55200077a9122719fca1f5862374018  mesa-teflon-delegate_26.0.8-1ubuntu0.3+droiddeck1_arm64.deb
+          1d93fca83f645ac0cd439afcc7ff440fe2d42ee2796520ad444ce035556cf8ba  mesa-vulkan-drivers_26.0.8-1ubuntu0.3+droiddeck1_arm64.deb
+          SUMS
+          while read -r digest filename; do
+            curl -fsSL --proto '=https' --proto-redir '=https' --retry 6 --retry-all-errors \
+              -o "$filename" "https://github.com/Droid-Deck/DroidDeck-Components/releases/download/ubuntu-r1-rc6/${filename//+/%2B}"
+          done < expected.sha256
+          sha256sum --check --strict expected.sha256
+          rm expected.sha256
       - name: Build
         run: |
           set -euo pipefail
