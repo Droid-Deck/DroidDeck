@@ -71,9 +71,13 @@ unregister() {
     esac
 }
 
-idle() {
-    [ ! -f "$state/active" ] && ! running && ! alive vrstartup &&
-        ( flock -n 9 ) 9>"$state/start.lock"
+cleanup_idle() {
+    (
+        flock -n 9 || exit 0
+        [ ! -f "$state/active" ] && ! running && ! alive vrstartup || exit 0
+        unregister
+        quest_settings restore
+    ) 9>"$state/start.lock"
 }
 
 stop() {
@@ -118,7 +122,7 @@ status)
     i=0; installed && i=1
     r=0; running && r=1
     if [ "$r" = 0 ] && [ -n "$(find "$state/active" -mmin +2 2>/dev/null)" ]; then rm -f "$state/active"; fi
-    if idle; then unregister; fi
+    cleanup_idle || exit 1
     n=0; [ -f "$state/installing" ] && n=1
     d=0; [ -f "$driver/bin/linuxarm64/driver_droiddeck.so" ] && [ -f "$layer/libVkLayer_droiddeck_vr.so" ] && d=1
     echo "installed=$i running=$r installing=$n driver=$d"
@@ -146,7 +150,7 @@ stop)
     stop || exit 1
     ;;
 unregister)
-    if idle; then unregister; fi
+    cleanup_idle || exit 1
     ;;
 start)
     exec 9>"$state/start.lock"
@@ -244,6 +248,10 @@ JSON
     export VK_LOADER_LAYERS_DISABLE="${VK_LOADER_LAYERS_DISABLE:-~implicit~}"
     configure_graphics
     export LD_PRELOAD="$layer/libdroiddeck_vr_scheduling.so${LD_PRELOAD:+:$LD_PRELOAD}"
+    if [ -z "${DROIDDECK_VR_DISPLAY_MODE:-}" ] && [ -x "$driver/bin/linuxarm64/xr-display-mode" ]; then
+        mode=$("$driver/bin/linuxarm64/xr-display-mode") || mode=
+        if [ -n "$mode" ]; then export DROIDDECK_VR_DISPLAY_MODE="$mode"; fi
+    fi
     if [ "${DROIDDECK_VR_PRESENT:-}" = questwsi ]; then
         quest_settings apply || exit 1
         steam_ui_priority 10 || :
@@ -259,10 +267,6 @@ JSON
     fi
     if [ "${DROIDDECK_VR_PRESENT:-}" = questframes ]; then
         export DROIDDECK_VR_PRODUCER_LEASE=${DROIDDECK_VR_PRODUCER_LEASE:-1}
-    fi
-    if [ -z "${DROIDDECK_VR_DISPLAY_MODE:-}" ] && [ -x "$driver/bin/linuxarm64/xr-display-mode" ]; then
-        mode=$("$driver/bin/linuxarm64/xr-display-mode") || mode=
-        if [ -n "$mode" ]; then export DROIDDECK_VR_DISPLAY_MODE="$mode"; fi
     fi
 
     shims=$state/shims

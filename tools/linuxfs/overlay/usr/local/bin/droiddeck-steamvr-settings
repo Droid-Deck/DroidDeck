@@ -2,12 +2,32 @@
 import json
 import os
 from pathlib import Path
+import re
 import sys
 
 # SteamVR's arm64 build throttles the compositor to save power and skipped refreshes it had time for.
 OVERRIDES = {'enableLinuxVulkanAsync': True, 'motionSmoothing': False, 'framesToThrottle': 0, 'powersaveFramesToThrottle': 0}
-# Backups written before the throttle overrides existed do not record them.
-ADDED_LATER = {'framesToThrottle', 'powersaveFramesToThrottle'}
+SYSTEM_LAYER_KEYS = ('systemLayerWidth', 'systemLayerHeight')
+# Older backups may predate these overrides.
+ADDED_LATER = {'framesToThrottle', 'powersaveFramesToThrottle', *SYSTEM_LAYER_KEYS}
+
+
+def system_layer_overrides():
+    mode = os.environ.get('DROIDDECK_VR_DISPLAY_MODE', '')
+    match = re.fullmatch(r'([0-9]+)x([0-9]+)@([0-9]+)', mode)
+    if match:
+        try:
+            width, height, refresh = map(int, match.groups())
+        except ValueError:
+            width = height = refresh = 0
+        if width > 0 and width % 2 == 0 and height > 0 and refresh > 0:
+            # xr-display-mode reports side-by-side eyes; SteamVR's system layer size is per eye.
+            return dict(zip(SYSTEM_LAYER_KEYS, (width // 2, height)))
+    print(f'Could not override SteamVR system layer size: DROIDDECK_VR_DISPLAY_MODE={mode!r}; '
+          'expected an even positive WIDTHxHEIGHT@HZ from OpenXR. '
+          'Skipping systemLayerWidth/systemLayerHeight; other compositor overrides are unchanged.',
+          file=sys.stderr)
+    return {}
 
 
 def saved_entry(section, key):
@@ -39,7 +59,7 @@ def saved_preferences(path):
         backup = read(path)
         if not isinstance(backup.get('section'), bool) or not isinstance(backup.get('values'), dict):
             raise ValueError('invalid backup object')
-        for key in OVERRIDES:
+        for key in (*OVERRIDES, *SYSTEM_LAYER_KEYS):
             if key not in backup['values'] and key in ADDED_LATER:
                 continue
             entry = backup['values'].get(key)
@@ -54,24 +74,25 @@ def saved_preferences(path):
 def update(operation, settings_path, backup_path):
     settings = read(settings_path)
     if operation == 'apply':
+        overrides = {**OVERRIDES, **system_layer_overrides()}
         section = settings.get('steamvr', {})
         if backup_path.exists():
             backup = saved_preferences(backup_path)
-            missing = [key for key in OVERRIDES if key not in backup['values']]
+            missing = [key for key in overrides if key not in backup['values']]
             if missing:
                 backup['values'].update({key: saved_entry(section, key) for key in missing})
                 write(backup_path, backup)
         else:
             write(backup_path, {'section': 'steamvr' in settings,
-                               'values': {key: saved_entry(section, key) for key in OVERRIDES}})
-        settings.setdefault('steamvr', {}).update(OVERRIDES)
+                               'values': {key: saved_entry(section, key) for key in overrides}})
+        settings.setdefault('steamvr', {}).update(overrides)
         write(settings_path, settings)
     elif operation == 'restore':
         if not backup_path.exists():
             return
         backup = saved_preferences(backup_path)
         section = settings.setdefault('steamvr', {})
-        for key in OVERRIDES:
+        for key in (*OVERRIDES, *SYSTEM_LAYER_KEYS):
             if key not in backup['values']:
                 continue
             present, value = backup['values'][key]
