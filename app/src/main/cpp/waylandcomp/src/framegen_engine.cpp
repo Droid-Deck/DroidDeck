@@ -229,7 +229,7 @@ int fge_start(int kind, const char *cache_path) {
             return -1;
         }
         g_kind = 2;
-        std::snprintf(g_build, sizeof(g_build), "ZeroFG ReallyZero, Vulkan 1.3 Compat");
+        std::snprintf(g_build, sizeof(g_build), "ZeroFG ReallyZero, Vulkan 1.3 Auto");
         return 0;
     }
     if (kind == 1) {

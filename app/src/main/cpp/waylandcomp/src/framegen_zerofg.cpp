@@ -432,11 +432,27 @@ int zfg_start(void) {
     info.vulkan.device = g_device;
     info.vulkan.get_instance_proc_addr = g_gipa;
     info.mode = zerofg::Mode::kReallyZero;
-    info.backend = zerofg::Backend::kCompat;
+    info.backend = zerofg::Backend::kAuto;
     info.frame_context_count = 4;
     info.capabilities.effective_api_version = g_api_version;
     info.capabilities.synchronization2_enabled = g_synchronization2;
     info.capabilities.shader_storage_image_extended_formats_enabled = g_extended_formats;
+    /* Auto resolves to Modern, whose subgroup reductions need the device's subgroup facts (core since Vulkan 1.1/1.3). */
+    auto properties2 = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(
+        g_gipa(g_instance, "vkGetPhysicalDeviceProperties2"));
+    if (properties2) {
+        VkPhysicalDeviceVulkan13Properties v13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES};
+        VkPhysicalDeviceSubgroupProperties subgroup{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
+        subgroup.pNext = &v13;
+        VkPhysicalDeviceProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+        props.pNext = &subgroup;
+        properties2(g_physical, &props);
+        info.capabilities.subgroup_size = subgroup.subgroupSize;
+        info.capabilities.subgroup_supported_stages = subgroup.supportedStages;
+        info.capabilities.subgroup_supported_operations = subgroup.supportedOperations;
+        info.capabilities.subgroup_min_size = v13.minSubgroupSize;
+        info.capabilities.subgroup_max_size = v13.maxSubgroupSize;
+    }
     zerofg::Status status = zerofg::Status::kSuccess;
     g_interpolator = zerofg::Interpolator::Create(info, &status);
     if (!g_interpolator) {
@@ -446,7 +462,9 @@ int zfg_start(void) {
         return 0;
     }
     g_failed = false;
-    ZFG_LOG("ReallyZero engine ready (Compat backend)");
+    ZFG_LOG("ReallyZero engine ready (Auto backend: subgroup %u, min %u, ops 0x%x)",
+            info.capabilities.subgroup_size, info.capabilities.subgroup_min_size,
+            (unsigned)info.capabilities.subgroup_supported_operations);
     return 1;
 }
 
