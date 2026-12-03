@@ -428,21 +428,22 @@ private fun ChannelPicker(u: UpdatesState, ua: UpdatesActions) {
     val ready = tests.count { AppUpdates.installable(it, me) }
     var showTests by rememberSaveable { mutableStateOf(false) }
     val listing = (showTests || u.follow.channel == Channel.TEST) && tests.isNotEmpty()
+    val shown = if (listing || showTests) Channel.TEST else u.follow.channel
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier.fillMaxWidth().clip(CircleShape).background(colors.surface).border(1.dp, pal.line, CircleShape)
                 .padding(4.dp).selectableGroup(),
         ) {
-            ChannelSegment(Icons.Outlined.Verified, stringResource(R.string.upd_stable), null, u.follow.channel == Channel.STABLE) {
+            ChannelSegment(Icons.Outlined.Verified, stringResource(R.string.upd_stable), null, shown == Channel.STABLE) {
                 showTests = false; ua.onFollow(Follow(Channel.STABLE))
             }
-            ChannelSegment(Icons.Outlined.Bolt, stringResource(R.string.upd_preview), null, u.follow.channel == Channel.NIGHTLY) {
+            ChannelSegment(Icons.Outlined.Bolt, stringResource(R.string.upd_preview), null, shown == Channel.NIGHTLY) {
                 showTests = false; ua.onFollow(Follow(Channel.NIGHTLY))
             }
             ChannelSegment(
                 Icons.Outlined.Science, stringResource(R.string.upd_tests_short), ready.takeIf { it > 0 }?.toString(),
-                u.follow.channel == Channel.TEST || listing, enabled = tests.isNotEmpty() || u.follow.channel == Channel.TEST,
+                shown == Channel.TEST, enabled = tests.isNotEmpty() || u.follow.channel == Channel.TEST,
             ) { showTests = !showTests }
         }
         val hint = when {
