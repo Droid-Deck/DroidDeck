@@ -3282,8 +3282,8 @@ static void render_scene(void) {
     tell_overlay_planes();
     const int fg_layer = framegen && !g_mirror_capture && hdr_route == 0 && framegen_fits_layer();
     g_framegen_layer = fg_layer;
-    /* Linear with frame generation: composed through a plain copy, so the pacer times the game's frames too. */
-    const int fg_linear = fg_layer && !fx_on && vkp_effects_linear_pass();
+    /* Linear with the ZeroFG pacer: composed through a plain copy, so the pacer times the game's frames too. */
+    const int fg_linear = fg_layer && !fx_on && vkp_effects_linear_pass() && vkp_framegen_pacer_needs_pass();
     const int fx_pass = fx_on || fg_linear;
     int li = (g_zero_copy && !g_mirror_capture && (!framegen || fg_layer) && !bfi && !cardboard && !cursor_on) ? layer_candidate(&dl, w, h) : -1;
     int over = li >= 0 ? dl.n - 1 - li : 0;

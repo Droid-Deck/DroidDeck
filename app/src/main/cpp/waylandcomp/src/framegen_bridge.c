@@ -124,6 +124,10 @@ void vkp_framegen_set_pacer(int on) {
 
 static int pacer_wanted(void) { return atomic_load(&g_pacer_on); }
 
+int vkp_framegen_pacer_needs_pass(void) {
+    return g_engine_kind == VKP_FG_ENGINE_ZEROFG && pacer_wanted(now_ns());
+}
+
 void vkp_framegen_pacer_abort(void) {
     g_completion_issue = 0;
     fge_pacer_reset();
