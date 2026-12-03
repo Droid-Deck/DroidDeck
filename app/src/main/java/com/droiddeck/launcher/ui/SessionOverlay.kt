@@ -897,7 +897,7 @@ private fun DrawerPerformancePage(host: MenuHost, a: DrawerActions, track: (Stri
 
 
 @Composable
-private fun DrawerFrameGenPage(host: MenuHost, a: DrawerActions, track: (String) -> Modifier) {
+private fun DrawerFrameGenSettings(host: MenuHost, a: DrawerActions, track: (String) -> Modifier) {
     val fgLabel = FrameGen.label(LocalContext.current, a.frameGen)
     val scope = if (a.frameGenTargetGameId != null)
         "${stringResource(R.string.frame_gen_scope_game)} · ${a.frameGenTargetGameName ?: "ID ${a.frameGenTargetGameId}"}"
@@ -910,17 +910,24 @@ private fun DrawerFrameGenPage(host: MenuHost, a: DrawerActions, track: (String)
                 gameProfileId = a.frameGenTargetGameId,
                 hasGameOverride = a.hasGameOverride,
                 onResetGame = a.onFrameGenReset,
+                focusModifier = track("frame-generation"),
             )
         }
     }
+}
+
+@Composable
+private fun DrawerFrameGenPage(host: MenuHost, a: DrawerActions, track: (String) -> Modifier) {
+    DrawerFrameGenSettings(host, a, track)
 }
 
 
 @Composable
 private fun DrawerDisplayPage(host: MenuHost, a: DrawerActions, track: (String) -> Modifier) {
     val orientations = SessionPrefs.orientationOptions.map { (value, label) -> value to stringResource(label) }
+    DrawerFrameGenSettings(host, a, track)
     SettingsGroup(stringResource(R.string.drawer_page_display), key = "display",
-        detail = summary(if (a.gameZoomAvailable) "${(a.gameZoom * 100.0f).toInt()}%" else null, orientations.labelOf(a.orientation))) {
+        detail = summary(if (a.gameZoomAvailable) "${(a.gameZoom * 100.0f).toInt()}%" else null, orientations.labelOf(a.orientation)))
         if (a.gameZoomAvailable) GameZoomRow(a, track)
         ChoiceRow(host, "orientation", stringResource(R.string.setup_session_orientation), null,
             orientations, a.orientation, chipModifier = track("orientation"), onPick = a.onOrientation)
@@ -969,6 +976,7 @@ private fun GameZoomRow(a: DrawerActions, track: (String) -> Modifier) {
 private fun DrawerGamePage(host: MenuHost, a: DrawerActions, track: (String) -> Modifier) {
     val colors = MaterialTheme.colorScheme
     if (a.steam || a.direct) SelectedGameProfileGroup(host, a, track)
+    DrawerFrameGenSettings(host, a, track)
     if (a.steam || a.direct) SettingsGroup(stringResource(R.string.drawer_section_compat), key = "game-compat") {
         DrawerFexPresetRow(host, a, track("fex"))
         DrawerNoSteamRow(host, a, track("no-steam"))
