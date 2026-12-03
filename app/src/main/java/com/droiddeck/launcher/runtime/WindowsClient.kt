@@ -28,7 +28,7 @@ class WindowsClient(
 
     fun setup(context: Context) = File(LinuxRuntime.rootDir(context), setupPath)
 
-    val guestPrefix: String get() = "/$COMPATDATA/$appId"
+    private val guestPrefix: String get() = "/$COMPATDATA/$appId"
 
     val guestLauncher: String get() = "$guestPrefix/pfx/drive_c/$launcherPath"
 
@@ -37,9 +37,9 @@ class WindowsClient(
     fun profile(context: Context): Pair<String, String>? =
         (appId.toString() to context.getString(nameRes)).takeIf { installed(context) }
 
-    fun launcherEntry(installed: Boolean, art: File? = null): Library.SteamGame? =
+    fun launcherEntry(installed: Boolean): Library.SteamGame? =
         if (!installed) null
-        else Library.SteamGame(appId = appId.toInt(), name = store.label, art = art, library = library, gameId = appId, source = store.id)
+        else Library.SteamGame(appId = appId.toInt(), name = store.label, art = null, library = library, gameId = appId, source = store.id)
 
     fun icon(context: Context): File? {
         val out = File(context.filesDir, "${store.id}-art/launcher/icon.png")

@@ -2802,10 +2802,11 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     private fun openNexon() {
         val app = applicationContext
+        val ticket = beginUiLaunch()
         Thread({
             val entry = com.droiddeck.launcher.runtime.Nexon.entry(app)
             if (entry == null) com.droiddeck.launcher.stores.SetupDownload.openOrFetch(app, com.droiddeck.launcher.runtime.Nexon.CLIENT)
-            else ui.post { if (!isDestroyed) launchWithoutSteam(entry, false) }
+            else ui.post { if (!isDestroyed && launchCoordinator.isCurrent(ticket)) launchWithoutSteam(entry, false, ticket = ticket) }
         }, "nexon-open").start()
     }
 
