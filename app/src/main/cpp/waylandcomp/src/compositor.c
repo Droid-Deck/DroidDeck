@@ -3282,9 +3282,12 @@ static void render_scene(void) {
     tell_overlay_planes();
     const int fg_layer = framegen && !g_mirror_capture && hdr_route == 0 && framegen_fits_layer();
     g_framegen_layer = fg_layer;
+    /* Linear with frame generation: composed through a plain copy, so the pacer times the game's frames too. */
+    const int fg_linear = fg_layer && !fx_on && vkp_effects_linear_pass();
+    const int fx_pass = fx_on || fg_linear;
     int li = (g_zero_copy && !g_mirror_capture && (!framegen || fg_layer) && !bfi && !cardboard && !cursor_on) ? layer_candidate(&dl, w, h) : -1;
     int over = li >= 0 ? dl.n - 1 - li : 0;
-    const int fx_blocks = (li >= 0 && fx_on && over > 0);
+    const int fx_blocks = (li >= 0 && fx_pass && over > 0);
     if (fx_blocks) { li = -1; over = 0; }
     const int ov_blocks = (li >= 0 && over > 0 && !fx_blocks && !sc_layer_overlay_affordable());
     if (ov_blocks) { li = -1; over = 0; }
@@ -3327,14 +3330,18 @@ static void render_scene(void) {
     if (li >= 0 || ls) {
         vkp_apply_window_request();
         int r = -1;
-        const int fg_pass = framegen && fx_on && li >= 0;
+        const int fg_pass = framegen && fx_pass && li >= 0;
         if (framegen && li >= 0) settle_unwaited();
         const int generated = (framegen && li >= 0)
                                   ? sc_layer_present_generated(&dl.d[li], 1, NULL, w, h, fg_pass,
                                                                ls ? droiddeck_surface_color(ls) : NULL) : 0;
-        if (generated > 0 && g_framegen_layer_said != 1 + fg_pass) {
-            g_framegen_layer_said = 1 + fg_pass;
-            droiddeck_log("framegen", fg_pass
+        const int layer_say = fg_pass && fg_linear ? 4 : 1 + fg_pass;
+        if (generated > 0 && g_framegen_layer_said != layer_say) {
+            g_framegen_layer_said = layer_say;
+            droiddeck_log("framegen", fg_pass && fg_linear
+                       ? "Linear scaling: generated frames and copies of the game's frames go on the game's display layer, "
+                         "scaled by the display"
+                       : fg_pass
                        ? "generated frames and the game's frames go on the game's display layer straight from the screen effects pass"
                        : "generated frames go on the game's display layer between the game's own frames");
         }
