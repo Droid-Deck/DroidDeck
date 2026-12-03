@@ -78,7 +78,7 @@ internal fun AgentEntry(
         is Entry.Said -> {
             val reply = remember(entry.text) { choices(entry.text) }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (reply.text.isNotBlank()) SelectionContainer { AgentMarkdown(reply.text, Modifier.widthIn(max = 760.dp).padding(horizontal = 4.dp)) }
+                if (reply.text.isNotBlank()) SelectionContainer { AgentReply(reply.text, Modifier.widthIn(max = 760.dp).padding(horizontal = 4.dp)) }
                 if (reply.options.isNotEmpty()) AgentChoices(reply.options, answerable, onSent)
             }
         }
