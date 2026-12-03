@@ -84,24 +84,6 @@ internal fun FrameGenMenu(
             }
         }
 
-        val togglePacer = {
-            val enabled = !pacerEnabled
-            FrameGen.setPacer(context, enabled)
-            pacerEnabled = enabled
-        }
-        OutlinedButton(
-            onClick = togglePacer,
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
-                .controllerConfirm(onClick = togglePacer),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-            colors = ButtonDefaults.outlinedButtonColors(
-                containerColor = if (pacerEnabled) colors.primary.copy(alpha = 0.16f) else colors.surface,
-                contentColor = if (pacerEnabled) colors.primary else colors.onSurface,
-            ),
-        ) {
-            Text("ZeroPacer" + if (pacerEnabled) " ✓" else "")
-        }
-
         val multiplierEnabled = mode.engine != FrameGen.ENGINE_LSFG || lossless.ready
         Row(
             Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -127,6 +109,25 @@ internal fun FrameGenMenu(
                 ) { Text("${multiplier}×") }
             }
         }
+
+        val togglePacer = {
+            val enabled = !pacerEnabled
+            FrameGen.setPacer(context, enabled)
+            pacerEnabled = enabled
+        }
+        OutlinedButton(
+            onClick = togglePacer,
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                .controllerConfirm(onClick = togglePacer),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = if (pacerEnabled) colors.primary.copy(alpha = 0.16f) else colors.surface,
+                contentColor = if (pacerEnabled) colors.primary else colors.onSurface,
+            ),
+        ) {
+            Text("ZeroPacer" + if (pacerEnabled) " ✓" else "")
+        }
+
 
         if (selectedEngine == FrameGen.ENGINE_LSFG) {
             Row(
