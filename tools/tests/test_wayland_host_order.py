@@ -160,6 +160,8 @@ struct wl_event_source *wl_event_loop_add_fd(struct wl_event_loop *l, int fd,
     return NULL;
 }
 
+void droiddeck_log(const char *t, const char *f, ...) { (void)t; (void)f; }
+
 int __android_log_print(int p, const char *t, const char *f, ...)
 {
     (void)p; (void)t; (void)f;
@@ -244,7 +246,7 @@ int main(void)
     CHECK(g_ev[saved + 7].kind == 2 && g_ev[saved + 7].a == 31u && g_ev[saved + 7].b == 1);
     CHECK(g_ev[saved + 8].kind == 2 && g_ev[saved + 8].a == 31u && g_ev[saved + 8].b == 0);
     CHECK(g_head == NULL && g_tail == NULL);
-    saved = g_n;
+    g_n = saved = 0;
     g_fallback_accept = 1;
     droiddeck_host_key(29, 1);
     CHECK(on_wake(g_wake[0], 0, NULL) == 0);
@@ -274,8 +276,14 @@ int main(void)
     droiddeck_host_text_input_fallback_complete(g_fallback_token, DROIDDECK_TEXT_NOT_DELIVERED);
     droiddeck_host_text_commit("resume", 6);
     CHECK(on_wake(g_wake[0], 0, NULL) == 0);
-    CHECK(g_n == saved + 3);
-    CHECK(g_ev[saved + 2].kind == 1 && strcmp(g_ev[saved + 2].text, "resume") == 0);
+    CHECK(g_n == saved + 14);
+    CHECK(g_ev[saved + 2].a == KEY_LEFTCTRL && g_ev[saved + 2].b == 1);
+    CHECK(g_ev[saved + 3].a == KEY_A && g_ev[saved + 3].b == 1);
+    CHECK(g_ev[saved + 5].a == KEY_LEFTCTRL && g_ev[saved + 5].b == 0);
+    CHECK(g_ev[saved + 6].kind == 1 && strcmp(g_ev[saved + 6].text, "discard") == 0);
+    CHECK(g_ev[saved + 7].a == 32u && g_ev[saved + 7].b == 1);
+    CHECK(g_ev[saved + 9].kind == 1 && strcmp(g_ev[saved + 9].text, "held") == 0);
+    CHECK(g_ev[saved + 13].kind == 1 && strcmp(g_ev[saved + 13].text, "resume") == 0);
     CHECK(g_head == NULL && g_tail == NULL);
     for (int pending = 0; pending <= 1; ++pending) {
         g_n = 0;
@@ -411,6 +419,27 @@ int main(void)
     CHECK(g_n == 3 && g_ev[0].kind == 1 && strcmp(g_ev[0].text, "next") == 0);
     CHECK(g_ev[1].a == KEY_ENTER && g_ev[1].b == 1);
     CHECK(g_ev[2].a == KEY_ENTER && g_ev[2].b == 0);
+
+    g_n = 0;
+    g_fallback_accept = 1;
+    droiddeck_host_key(KEY_LEFTCTRL, 1);
+    droiddeck_host_text_commit("x11", 3);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    droiddeck_host_text_input_fallback_complete(g_fallback_token, DROIDDECK_TEXT_UNRESOLVED);
+    droiddeck_host_key(KEY_LEFTCTRL, 0);
+    droiddeck_host_key(KEY_ENTER, 1);
+    for (int i = 0; i <= DROIDDECK_TEXT_DEFERRED_LIMIT; i++)
+        droiddeck_host_text_commit("queued", 6);
+    droiddeck_host_key(KEY_ENTER, 0);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 2 && !droiddeck_key_is_down(KEY_LEFTCTRL));
+    CHECK(g_deferred_overflow && !g_deferred_head && !g_deferred_count && !g_deferred_bytes);
+    droiddeck_host_text_input_fallback_complete(g_fallback_token, DROIDDECK_TEXT_NOT_DELIVERED);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    droiddeck_host_key(KEY_ENTER, 1);
+    droiddeck_host_key(KEY_ENTER, 0);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 4 && !droiddeck_key_is_down(KEY_ENTER));
 
     close(g_wake[0]);
     close(g_wake[1]);

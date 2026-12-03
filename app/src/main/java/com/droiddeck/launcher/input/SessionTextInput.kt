@@ -22,11 +22,27 @@ private enum class TextDelivery(val result: Int) {
 }
 
 class SessionTextInput(context: Context, private val hasFocus: () -> Boolean) {
-    private val appContext = context.applicationContext
+    private val delivery = deliveryFor(context)
+    private val owner = Any()
+
+    fun start() = delivery.start(owner, hasFocus)
+    fun stop() = delivery.stop(owner)
+
+    private companion object {
+        private var instance: SessionTextDelivery? = null
+
+        @Synchronized private fun deliveryFor(context: Context): SessionTextDelivery =
+            instance ?: SessionTextDelivery(context.applicationContext).also { instance = it }
+    }
+}
+
+private class SessionTextDelivery(private val appContext: Context) {
     private val handler = Handler(Looper.getMainLooper())
     private val lock = Any()
     private var generation = 0L
     @Volatile private var active = false
+    private var owner: Any? = null
+    private var focusCheck: (() -> Boolean)? = null
     private var executor: ScheduledThreadPoolExecutor? = null
     private var socket: LocalSocket? = null
     private var pendingToken = 0
@@ -49,13 +65,19 @@ class SessionTextInput(context: Context, private val hasFocus: () -> Boolean) {
         }
     }
 
-    fun start() {
-        if (active) return
+    fun start(nextOwner: Any, hasFocus: () -> Boolean) {
+        val previous = synchronized(lock) {
+            if (owner === nextOwner) return
+            owner
+        }
+        if (previous != null) stop(previous)
         val queue = ScheduledThreadPoolExecutor(1) { runnable ->
             Thread(runnable, "session-text-input").apply { isDaemon = true }
         }
         queue.executeExistingDelayedTasksAfterShutdownPolicy = false
         synchronized(lock) {
+            this.owner = nextOwner
+            focusCheck = hasFocus
             active = true
             executor = queue
             if (failedToken != 0) scheduleRetryLocked(failedToken, INITIAL_DELAY_MS)
@@ -63,9 +85,11 @@ class SessionTextInput(context: Context, private val hasFocus: () -> Boolean) {
         WaylandCompositor.setTextInputFallbackListener(guestListener)
     }
 
-    fun stop() {
+    fun stop(oldOwner: Any) {
         val detached = synchronized(lock) {
-            if (!active) return
+            if (owner !== oldOwner) return
+            owner = null
+            focusCheck = null
             active = false
             generation += 1
             val queue = executor
@@ -83,7 +107,9 @@ class SessionTextInput(context: Context, private val hasFocus: () -> Boolean) {
     }
 
     private fun enqueue(text: String, received: Long, token: Int) {
-        if (!active || !hasFocus() || !WaylandCompositor.isTextInputFallbackListener(guestListener)) {
+        val currentFocus = synchronized(lock) { if (active && generation == received) focusCheck else null }
+        if (currentFocus == null || !currentFocus() || !WaylandCompositor.isTextInputFallbackListener(guestListener)) {
+            Log.d(TAG, "guest text fallback skipped outside the active focused session")
             complete(token)
             return
         }
@@ -233,15 +259,16 @@ class SessionTextInput(context: Context, private val hasFocus: () -> Boolean) {
                     return TextDelivery.UNRESOLVED
                 }
             }
-            if (ack != 0 && ack != 1 && isCurrent(received)) Log.w(TAG, "guest did not accept the text")
+            if (ack == 0) Log.d(TAG, "guest did not complete text delivery")
+            if (ack != 0 && ack != 1 && isCurrent(received)) Log.w(TAG, "guest did not acknowledge text delivery")
             return when (ack) {
                 1 -> TextDelivery.DELIVERED
                 0 -> TextDelivery.NOT_DELIVERED
                 else -> TextDelivery.UNRESOLVED
             }
         } catch (e: IOException) {
-            if (!requested) return TextDelivery.NOT_DELIVERED
             if (isCurrent(received)) Log.w(TAG, "could not hand text to the guest", e)
+            if (!requested) return TextDelivery.NOT_DELIVERED
             return TextDelivery.UNRESOLVED
         } finally {
             release(live)

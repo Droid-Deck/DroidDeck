@@ -100,6 +100,33 @@ class SessionTextInputTest {
     }
 
     @Test
+    fun replacementActivityRecoversPendingTokenAndKeepsItsListener() {
+        val app = RuntimeEnvironment.getApplication()
+        val first = SessionTextInput(app) { true }
+        val replacement = SessionTextInput(app) { true }
+        try {
+            first.start()
+            assertTrue(ShadowWaylandCompositor.submit(80))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(80 to WaylandCompositor.TEXT_UNRESOLVED, ShadowWaylandCompositor.completions.poll(5, TimeUnit.SECONDS))
+            first.stop()
+            replacement.start()
+            first.stop()
+            ShadowLocalSocket.proofAvailable.set(true)
+            assertEquals(80 to WaylandCompositor.TEXT_NOT_DELIVERED, ShadowWaylandCompositor.completions.poll(5, TimeUnit.SECONDS))
+            assertEquals(1, ShadowLocalSocket.frameCount.get())
+            ShadowLocalSocket.frameAck.set(1)
+            assertTrue(ShadowWaylandCompositor.submit(81))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(81 to WaylandCompositor.TEXT_DELIVERED, ShadowWaylandCompositor.completions.poll(5, TimeUnit.SECONDS))
+            assertEquals(2, ShadowLocalSocket.frameCount.get())
+        } finally {
+            replacement.stop()
+            first.stop()
+        }
+    }
+
+    @Test
     fun guestRefusalCompletesWithoutProbeAndNextCommitIsDelivered() {
         val input = SessionTextInput(RuntimeEnvironment.getApplication()) { true }
         try {
