@@ -1144,9 +1144,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 kotlinx.coroutines.delay(2000)
             }
         }
-        pip = com.droiddeck.launcher.session.SessionPipController(this, ::pipBounds, ::showPipUi) {
-            intent.getBooleanExtra(EXTRA_RETURN_HOME, false)
-        }
+        pip = com.droiddeck.launcher.session.SessionPipController(this, ::pipBounds, ::showPipUi,
+            launchedByAnotherApp = { intent.getBooleanExtra(EXTRA_RETURN_HOME, false) }, gameOnMonitor = ::gameOnMonitor)
         surfaceView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> pip.refresh() }
         pip.refresh()
         handleHomeGuideIntent(intent)
@@ -6501,7 +6500,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         startedScreens = (startedScreens - 1).coerceAtLeast(0)
         updateGlassesScreen()
         updateBottomGame()
-        if (startedScreens == 0) SessionService.setActivityVisible(this, false, sessionActivityDisplayId)
+        if (startedScreens == 0 && !gameOnMonitor()) SessionService.setActivityVisible(this, false, sessionActivityDisplayId)
         super.onStop()
     }
 
@@ -6887,6 +6886,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         updateOnScreenPad()
         updatePointerCapture()
         if (bottomOutputActive) bottomRecoveries = 0
+        if (::pip.isInitialized) pip.refresh(true)
         if (CompositorHost.isStarted) WaylandCompositor.nativeSetCursorComposite(glassesOutputActive || bottomOutputActive)
         surfaceView.visibility = if (glassesOutputActive || bottomOutputActive) View.INVISIBLE else View.VISIBLE
         Log.i(TAG, "compositor output attached: " +
@@ -6938,6 +6938,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             inPip = pipUi || isInPictureInPictureMode,
             glassesOutput = glassesScreen != null,
             bottomScreenFree = target != null,
+            gameOnMonitor = gameOnMonitor() && !runtimeRemovalBlocked,
         )
         val shown = if (want) target else null
         val current = bottomGame
@@ -6980,18 +6981,20 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun recoverBottomOutput(screen: com.droiddeck.launcher.ui.BottomGameScreen) {
-        if (bottomGame !== screen || bottomOutputActive || !started || screen.holder.surface?.isValid == true) return
+        if (bottomGame !== screen || bottomOutputActive || screen.holder.surface?.isValid == true) return
         Log.i(TAG, "bottom screen surface gone - game back on the top screen")
         restoreTopOutput(screen)
         runCatching { screen.dismiss() }
         refreshSecondScreenDisplays()
-        if (++bottomRecoveries <= BOTTOM_RECOVERY_TRIES) uiHandler.postDelayed({ updateBottomGame() }, BOTTOM_RECOVERY_MS)
+        if (started && ++bottomRecoveries <= BOTTOM_RECOVERY_TRIES) uiHandler.postDelayed({ updateBottomGame() }, BOTTOM_RECOVERY_MS)
     }
 
     private fun restoreTopOutput(screen: com.droiddeck.launcher.ui.BottomGameScreen) {
         if (bottomGame !== screen) return
         bottomGame = null
         bottomOutputActive = false
+        if (::pip.isInitialized) pip.refresh(true)
+        if (!started && startedScreens == 0) SessionService.setActivityVisible(this, false, sessionActivityDisplayId)
         updateOnScreenPad()
         surfaceW = 0
         surfaceH = 0

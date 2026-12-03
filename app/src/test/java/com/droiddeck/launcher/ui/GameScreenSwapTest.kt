@@ -12,7 +12,8 @@ class GameScreenSwapTest {
         inPip: Boolean = false,
         glassesOutput: Boolean = false,
         bottomScreenFree: Boolean = true,
-    ) = GameScreenSwap.wanted(requested, activityStarted, sessionEnded, inPip, glassesOutput, bottomScreenFree)
+        gameOnMonitor: Boolean = false,
+    ) = GameScreenSwap.wanted(requested, activityStarted, sessionEnded, inPip, glassesOutput, bottomScreenFree, gameOnMonitor)
 
     @Test fun thePickedSwapPutsTheGameOnTheBottomScreen() {
         assertTrue(wanted())
@@ -26,6 +27,12 @@ class GameScreenSwapTest {
         assertFalse(wanted(activityStarted = false))
         assertFalse(wanted(sessionEnded = true))
         assertFalse(wanted(inPip = true))
+    }
+
+    @Test fun theGameStaysOnAMonitorWhileThePhoneRunsAnotherApp() {
+        assertTrue(wanted(activityStarted = false, gameOnMonitor = true))
+        assertFalse(wanted(activityStarted = false, gameOnMonitor = true, sessionEnded = true))
+        assertFalse(wanted(activityStarted = false, gameOnMonitor = true, bottomScreenFree = false))
     }
 
     @Test fun glassesAndAHeldBottomScreenWin() {

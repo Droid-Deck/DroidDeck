@@ -17,6 +17,7 @@ class SessionPipController(
     private val bounds: () -> Rect,
     private val showPipUi: (Boolean) -> Unit,
     private val launchedByAnotherApp: () -> Boolean = { false },
+    private val gameOnMonitor: () -> Boolean = { false },
 ) {
     var transitioning = false
         private set
@@ -30,7 +31,7 @@ class SessionPipController(
         PipPolicy.eligible(SessionState.running, SessionState.firstFrameSeen, SessionState.phase,
             SessionState.suspended, automatic)
 
-    fun automatic() = !suppressAuto && PipPolicy.autoEnter(SessionPrefs.pipAutoEnter(activity), launchedByAnotherApp()) &&
+    fun automatic() = !suppressAuto && PipPolicy.autoEnter(SessionPrefs.pipAutoEnter(activity), launchedByAnotherApp(), gameOnMonitor()) &&
         eligible(true)
 
     fun refresh(force: Boolean = false) {
