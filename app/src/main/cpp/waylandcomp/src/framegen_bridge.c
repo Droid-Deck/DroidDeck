@@ -424,7 +424,7 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
     const int64_t issue = now_ns();
     g_out_gens = 0;
     memset(g_out_planned, 0, sizeof(g_out_planned));
-    g_completion_issue = issue;
+    g_completion_issue = 0;
     if (!armed || !engine_usable() || w <= 0 || h <= 0) { log_arm_transition(0, kind, mult); return 0; }
     if (!ensure_engine(kind)) { log_arm_transition(0, kind, mult); return 0; }
     log_arm_transition(1, kind, mult);
@@ -478,7 +478,7 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
         }
     }
     fge_set_phases(NULL, 0);
-    if (pacer_wanted() && g_layer_path) {
+    if (kind == VKP_FG_ENGINE_ZEROFG && pacer_wanted() && g_layer_path) {
         int64_t vsync = 0, period = 0;
         sc_layer_timeline(&vsync, &period);
         int64_t planned[VKP_FG_MAX_GENERATIONS + 1];
@@ -547,6 +547,7 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
         }
     }
     g_out_gens = (int)n_gen;
+    if (n_gen > 0) g_completion_issue = issue;
     return (int)n_gen;
 }
 
