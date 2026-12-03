@@ -40,8 +40,10 @@ class GameGpuLaunchersTest(unittest.TestCase):
         (self.app / "files/lib/browser/chrome_100_percent.pak").write_bytes(b"")
 
     def run_env(self, command, session):
-        env = {k: v for k, v in os.environ.items()
-               if k not in KEYS + ("DBUS_SESSION_BUS_ADDRESS", "GAMESCOPE_WAYLAND_DISPLAY", "ELECTRON_RUN_AS_NODE")}
+        session_keys = KEYS + ("DBUS_SESSION_BUS_ADDRESS", "GAMESCOPE_WAYLAND_DISPLAY", "ELECTRON_RUN_AS_NODE",
+                               "WAYLAND_DISPLAY", "XDG_SESSION_TYPE", "DD_MALI_RENDER_STANDIN", "DD_INSIDE",
+                               "DD_DESKTOP_GPU_CHILD")
+        env = {k: v for k, v in os.environ.items() if k not in session_keys}
         env.update(session, PATH="%s:%s" % (self.tools, env.get("PATH", "/usr/bin:/bin")),
                    DBUS_SESSION_BUS_ADDRESS="unix:path=/dev/null")
         result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=30)
