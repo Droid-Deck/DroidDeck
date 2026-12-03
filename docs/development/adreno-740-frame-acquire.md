@@ -1,6 +1,6 @@
 # Adreno 740 frame loss when acquire fences are unavailable
 
-**Investigation, not a fix.** Evidence through December 3, 2026, 16:51 UTC. The safety fallback stays in place. We have not accepted a producer fence on the Thor or verified an FPS benefit.
+**Investigation, not a fix.** Evidence through the December 3, 2026, diagnostic run. The safety fallback stays in place. We have not accepted a producer fence on the Thor or verified an FPS benefit.
 
 ## Reproduction and controls
 
@@ -53,6 +53,10 @@ The Android ARM64 gate compiled with the experiment enabled and disabled. The ac
 **16:51 UTC, signed Thor run.** The [host build](https://github.com/Droid-Deck/DroidDeck/actions/runs/47152083922) for `dda7301a4cc50c89532c80751169d4bb95b0cafe` passed. The test APK was signed locally and its certificate verified against the official build. There was no public release. The Thor consumed both one-shot flags and all four exact overrides, and Steam reached READY. The app broker's dedicated worker PID matched both Gamescope connections reported by the compositor's socket peer credentials. The earlier, short-lived `gamescope --version` process had a different PID. This confirms PID continuity on the real launcher path, not full launch or artifact admission.
 
 No experimental worker reservation, bind, or pidfd-denial marker appeared. The test failed closed before the demo, so the missing marker does not identify the denial stage or establish mapping or fence behavior. No fence was accepted and no uncapped comparison ran. The official `11af783` build was restored to idle with all test gates clear and the Android process monitor on. Next, add bounded stage/reason labels for setup admission without changing gate behavior.
+
+**Signed diagnostic run: first rejection identified.** The [host build](https://github.com/Droid-Deck/DroidDeck/actions/runs/47156328556) and [artifact](https://github.com/Droid-Deck/DroidDeck/actions/runs/47156328556/artifacts/15752691568) for `925e40c5ab0422bc143e6289936442dbd82e9a85` passed CI; the locally signed APK's certificate matched the official build. On the Thor, admission logged `ENABLED` then `MATCH_ARGV`. The expected broker acknowledgment, owner, expiry, exact guest executable, and canonical guest root checks passed. Strict argument matching was the first rejection, before native worker reservation or mapping checks. The earlier signed run already established that the real worker PID survives into the compositor connection; this diagnostic isolates a different check.
+
+The game and cap settings were not changed. No native fence or performance result was produced. The official `11af783` build was restored to idle with all test gates clear and the Android process monitor on. Next, identify which allowed argument differs before changing any guard.
 
 ## Hypotheses and next test
 
