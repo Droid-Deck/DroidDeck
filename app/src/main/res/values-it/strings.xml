@@ -648,6 +648,9 @@
     <string name="perf_hostname">Nome host</string>
     <string name="perf_hostname_hint">Il nome con cui Steam vede questo dispositivo. Se vuoto, torna a %1$s.</string>
     <string name="perf_hostname_invalid">Solo lettere, cifre e trattini interni, fino a 63 caratteri.</string>
+    <string name="perf_desktop_as_user">Il desktop viene eseguito come utente</string>
+    <string name="perf_desktop_as_user_hint">Il desktop, le sue app e i suoi terminali vengono eseguiti come utente normale deck invece che come root, per le app che rifiutano root. sudo funziona comunque. Si applica al prossimo desktop.</string>
+    <string name="perf_desktop_as_user_needs_native">Richiede Esegui senza proot.</string>
     <string name="perf_phantom_warning">Android è impostato per terminare questa sessione</string>
     <string name="driver_installed">Installati</string>
     <string name="driver_available">Disponibili per il download</string>
@@ -1317,6 +1320,16 @@
     <string name="ctrl_joycon_vr">Joy-Con come controller VR</string>
     <string name="ctrl_joycon_vr_hint">Mentre SteamVR è in esecuzione, ogni Joy-Con diventa una mano. Puntalo in avanti e tieni premuto Home o Capture per ricentrarlo.</string>
     <string name="setup_animations">Animazioni</string>
+    <string name="setup_frosted_background">Satinato</string>
+    <string name="setup_frosted_background_hint">Mostra il tuo sfondo sfocato dietro il launcher. Consuma più batteria.</string>
+    <string name="setup_frosted_wallpaper">Sfondo satinato</string>
+    <string name="setup_frosted_cards">Schede satinate</string>
+    <string name="setup_frosted_cards_hint">Schede e gruppi lasciano trasparire un po’ dello sfondo. Menu e finestre di dialogo restano opachi.</string>
+    <string name="setup_frosted_cards_needs_wallpaper">Richiede lo sfondo satinato.</string>
+    <string name="setup_frost_transparency">Trasparenza dello sfondo</string>
+    <string name="setup_frost_transparency_hint">Quanto dello sfondo si vede attraverso.</string>
+    <string name="setup_frost_card_transparency">Trasparenza delle schede</string>
+    <string name="setup_frost_card_transparency_hint">Quanto dello sfondo si vede attraverso le schede.</string>
     <string name="setup_low_storage_warning">Avvisa quando lo spazio è scarso</string>
     <string name="setup_low_storage_warning_hint">Chiedi conferma prima di avviare Steam quando lo spazio libero è inferiore a 10 GB.</string>
     <string name="ctrl_layout">Layout</string>
@@ -2152,6 +2165,7 @@
     <string name="bottom_qam_layout_left">Sinistra</string>
     <string name="bottom_qam_layout_center">Centro</string>
     <string name="bottom_qam_layout_right">Destra</string>
+    <string name="bottom_qam_layout_split">Diviso</string>
     <string name="bottom_qam_unavailable">Il menu di accesso rapido di Steam non è ancora disponibile.</string>
     <string name="bottom_page_telemetry">Statistiche di gioco</string>
     <string name="bottom_hud_group">HUD dello schermo inferiore</string>
@@ -2463,6 +2477,8 @@
     <string name="phantom_instructions_fix">%1$s Se non è possibile, collega questo dispositivo a un computer con ADB ed esegui il comando qui sotto. Poi torna qui e ricontrolla.</string>
     <string name="phantom_instructions_off">Le sessioni Steam possono avviarsi.</string>
     <string name="phantom_instructions_not_applicable">Questa versione di Android non usa questo limite.</string>
+    <string name="phantom_title_uncounted">Limite dei processi figli gestito da DroidDeck</string>
+    <string name="phantom_instructions_uncounted">DroidDeck esegue la maggior parte dei programmi della sessione in processi che Android non conteggia, così la sessione resta ben al di sotto del limite e le Opzioni sviluppatore possono restare disattivate. Steam e alcuni dei suoi processi di supporto vengono ancora conteggiati.</string>
     <string name="phantom_fix_toggle">Attiva “Disattiva limitazioni per i processi secondari” in Opzioni sviluppatore e poi lascia attive le Opzioni sviluppatore.</string>
     <string name="phantom_fix_no_toggle">Questa versione di Android non ha un interruttore per farlo. Usa il debug wireless per cambiarlo da questo dispositivo.</string>
     <string name="upd_block_no_apk">Questa build non ha un download per questa copia di DroidDeck.</string>
@@ -4194,4 +4210,7 @@
     <string name="steam_store_linux_build">Questo gioco installa la sua versione Linux. Installalo da Steam.</string>
     <string name="game_zoom_title">Zoom del gioco</string>
     <string name="game_zoom_hint">Regola l\'ingrandimento del gioco dal 100% al 300%</string>
+    <string name="glasses_shortcut_group">Scorciatoia nel gioco</string>
+    <string name="glasses_show_shortcut">Mostra scorciatoia Smart Glasses</string>
+    <string name="glasses_show_shortcut_hint">Mostra il pulsante mobile Smart Glasses sopra il gioco.</string>
 </resources>

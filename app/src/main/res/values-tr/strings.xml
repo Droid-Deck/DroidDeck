@@ -646,6 +646,9 @@
     <string name="perf_hostname">Ana bilgisayar adı</string>
     <string name="perf_hostname_hint">Steam\'in bu cihaz için gördüğü ad. Boş bırakılırsa %1$s geri yüklenir.</string>
     <string name="perf_hostname_invalid">Yalnızca harf, rakam ve arada kısa çizgi; en fazla 63 karakter.</string>
+    <string name="perf_desktop_as_user">Masaüstü kullanıcı olarak çalışır</string>
+    <string name="perf_desktop_as_user_hint">Masaüstü, uygulamaları ve terminalleri root yerine sıradan kullanıcı deck olarak çalışır; root’u reddeden uygulamalar içindir. sudo çalışmaya devam eder. Bir sonraki masaüstünde geçerli olur.</string>
+    <string name="perf_desktop_as_user_needs_native">proot olmadan çalıştır gerekir.</string>
     <string name="perf_phantom_warning">Android bu oturumu sonlandıracak şekilde ayarlı</string>
     <string name="driver_installed">Yüklü</string>
     <string name="driver_available">İndirilebilir</string>
@@ -1311,6 +1314,16 @@
     <string name="ctrl_joycon_vr">VR kumandası olarak Joy-Con\'lar</string>
     <string name="ctrl_joycon_vr_hint">SteamVR çalışırken her Joy-Con bir el olur. Öne doğrultun ve yeniden ortalamak için Home veya Capture düğmesini basılı tutun.</string>
     <string name="setup_animations">Animasyonlar</string>
+    <string name="setup_frosted_background">Buzlu</string>
+    <string name="setup_frosted_background_hint">Duvar kâğıdınızı başlatıcının arkasında bulanık gösterir. Daha fazla pil kullanır.</string>
+    <string name="setup_frosted_wallpaper">Buzlu duvar kâğıdı</string>
+    <string name="setup_frosted_cards">Buzlu kartlar</string>
+    <string name="setup_frosted_cards_hint">Kartlar ve gruplar duvar kâğıdının bir kısmını gösterir. Menüler ve iletişim kutuları opak kalır.</string>
+    <string name="setup_frosted_cards_needs_wallpaper">Buzlu duvar kâğıdı gerekir.</string>
+    <string name="setup_frost_transparency">Duvar kâğıdı saydamlığı</string>
+    <string name="setup_frost_transparency_hint">Duvar kâğıdının ne kadar göründüğü.</string>
+    <string name="setup_frost_card_transparency">Kart saydamlığı</string>
+    <string name="setup_frost_card_transparency_hint">Duvar kâğıdının kartların ardından ne kadar göründüğü.</string>
     <string name="setup_low_storage_warning">Depolama azaldığında uyar</string>
     <string name="setup_low_storage_warning_hint">Boş alan 10 GB\'ın altındayken Steam\'i başlatmadan önce sor.</string>
     <string name="ctrl_layout">Düzen</string>
@@ -2128,6 +2141,7 @@
     <string name="bottom_qam_layout_left">Sol</string>
     <string name="bottom_qam_layout_center">Orta</string>
     <string name="bottom_qam_layout_right">Sağ</string>
+    <string name="bottom_qam_layout_split">Bölünmüş</string>
     <string name="bottom_qam_unavailable">Steam Hızlı Erişim menüsü henüz kullanılamıyor.</string>
     <string name="bottom_page_telemetry">Oyun içi istatistikler</string>
     <string name="bottom_hud_group">Alt ekrandaki HUD</string>
@@ -2438,6 +2452,8 @@
     <string name="phantom_instructions_fix">%1$s Bu mümkün değilse bu cihazı ADB\'li bir bilgisayara bağlayıp aşağıdaki komutu çalıştırın. Buraya dönüp yeniden kontrol edin.</string>
     <string name="phantom_instructions_off">Steam oturumları başlayabilir.</string>
     <string name="phantom_instructions_not_applicable">Bu Android sürümü bu sınırı kullanmaz.</string>
+    <string name="phantom_title_uncounted">Alt işlem sınırını DroidDeck yönetiyor</string>
+    <string name="phantom_instructions_uncounted">DroidDeck oturumun programlarının çoğunu Android\'in saymadığı işlemlerde çalıştırır; böylece oturum sınırın çok altında kalır ve Geliştirici seçenekleri kapalı kalabilir. Steam ve bazı yardımcı işlemleri hâlâ sayılır.</string>
     <string name="phantom_fix_toggle">Geliştirici seçenekleri\'nde “Alt işlem kısıtlamalarını devre dışı bırak” seçeneğini açın ve sonrasında Geliştirici seçeneklerini açık tutun.</string>
     <string name="phantom_fix_no_toggle">Bu Android sürümünde bunun için bir anahtar yok. Bu cihazdan değiştirmek için Kablosuz hata ayıklamayı kullanın.</string>
     <string name="upd_block_no_apk">Bu derlemede bu DroidDeck kopyası için bir indirme yok.</string>
@@ -4155,4 +4171,7 @@
     <string name="steam_store_linux_build">Bu oyun Linux sürümünü yükler. Steam\'den yükleyin.</string>
     <string name="game_zoom_title">Oyun yakınlaştırma</string>
     <string name="game_zoom_hint">Oyun yakınlaştırmasını %100 ile %300 arasında ayarlayın</string>
+    <string name="glasses_shortcut_group">Oyun içi kısayol</string>
+    <string name="glasses_show_shortcut">Smart Glasses kısayolunu göster</string>
+    <string name="glasses_show_shortcut_hint">Oyun üzerinde yüzen Smart Glasses düğmesini göster.</string>
 </resources>

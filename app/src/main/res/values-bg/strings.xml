@@ -646,6 +646,9 @@
     <string name="perf_hostname">Име на хоста</string>
     <string name="perf_hostname_hint">Името, което Steam вижда за това устройство. Оставено празно възстановява %1$s.</string>
     <string name="perf_hostname_invalid">Само букви, цифри и тирета по средата, до 63 знака.</string>
+    <string name="perf_desktop_as_user">Работният плот работи като потребител</string>
+    <string name="perf_desktop_as_user_hint">Работният плот, приложенията и терминалите му работят като обикновения потребител deck вместо root, за приложения, които отказват root. sudo продължава да работи. Важи за следващия работен плот.</string>
+    <string name="perf_desktop_as_user_needs_native">Изисква Работа без proot.</string>
     <string name="perf_phantom_warning">Android е настроен да прекратява тази сесия</string>
     <string name="driver_installed">Инсталиран</string>
     <string name="driver_available">Налично за изтегляне</string>
@@ -1319,6 +1322,16 @@
     <string name="ctrl_joycon_vr">Joy-Con като VR контролери</string>
     <string name="ctrl_joycon_vr_hint">Докато SteamVR работи, всеки Joy-Con става ръка. Насочете го напред и задръжте Home или Capture, за да го центрирате отново.</string>
     <string name="setup_animations">Анимации</string>
+    <string name="setup_frosted_background">Матово</string>
+    <string name="setup_frosted_background_hint">Показва тапета ви размазан зад лаунчъра. Изразходва повече батерия.</string>
+    <string name="setup_frosted_wallpaper">Матов тапет</string>
+    <string name="setup_frosted_cards">Матови карти</string>
+    <string name="setup_frosted_cards_hint">Картите и групите пропускат малко от тапета. Менютата и диалозите остават плътни.</string>
+    <string name="setup_frosted_cards_needs_wallpaper">Изисква матов тапет.</string>
+    <string name="setup_frost_transparency">Прозрачност на тапета</string>
+    <string name="setup_frost_transparency_hint">Колко от тапета се вижда.</string>
+    <string name="setup_frost_card_transparency">Прозрачност на картите</string>
+    <string name="setup_frost_card_transparency_hint">Колко от тапета се вижда през картите.</string>
     <string name="setup_low_storage_warning">Предупреждение при малко място</string>
     <string name="setup_low_storage_warning_hint">Питай преди стартиране на Steam, когато свободното място е под 10 GB.</string>
     <string name="ctrl_layout">Разположение</string>
@@ -2136,6 +2149,7 @@
     <string name="bottom_qam_layout_left">Вляво</string>
     <string name="bottom_qam_layout_center">В центъра</string>
     <string name="bottom_qam_layout_right">Вдясно</string>
+    <string name="bottom_qam_layout_split">Разделено</string>
     <string name="bottom_qam_unavailable">Менюто за бърз достъп на Steam още не е налично.</string>
     <string name="bottom_page_telemetry">Статистика в играта</string>
     <string name="bottom_hud_group">HUD на долния екран</string>
@@ -2446,6 +2460,8 @@
     <string name="phantom_instructions_fix">%1$s Ако това не е възможно, свържи устройството с компютър с ADB и изпълни командата отдолу. Върни се тук и провери отново.</string>
     <string name="phantom_instructions_off">Сесиите на Steam могат да стартират.</string>
     <string name="phantom_instructions_not_applicable">Тази версия на Android не използва това ограничение.</string>
+    <string name="phantom_title_uncounted">DroidDeck се справя с ограничението за дъщерни процеси</string>
+    <string name="phantom_instructions_uncounted">DroidDeck изпълнява повечето програми на сесията в процеси, които Android не отчита, така че сесията остава далеч под лимита и опциите за програмисти могат да останат изключени. Steam и някои от помощните му процеси все още се отчитат.</string>
     <string name="phantom_fix_toggle">Включи „Деактивиране на ограниченията за дъщерните процеси“ в Опции за програмисти и остави Опции за програмисти включени след това.</string>
     <string name="phantom_fix_no_toggle">Тази версия на Android няма превключвател за това. Използвай безжично отстраняване на грешки, за да го промениш от това устройство.</string>
     <string name="upd_block_no_apk">Тази версия няма изтегляне за това копие на DroidDeck.</string>
@@ -4155,4 +4171,7 @@
     <string name="steam_store_linux_build">Тази игра инсталира версията си за Linux. Инсталирайте я от Steam.</string>
     <string name="game_zoom_title">Мащабиране на играта</string>
     <string name="game_zoom_hint">Регулирайте увеличението на играта от 100% до 300%</string>
+    <string name="glasses_shortcut_group">Пряк път в играта</string>
+    <string name="glasses_show_shortcut">Показване на прекия път за Smart Glasses</string>
+    <string name="glasses_show_shortcut_hint">Показва плаващия бутон за Smart Glasses върху играта.</string>
 </resources>

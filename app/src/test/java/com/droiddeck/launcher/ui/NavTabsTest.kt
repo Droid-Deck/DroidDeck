@@ -77,6 +77,17 @@ class NavTabsTest {
         assertFalse("desktop" in navigationKeys(s))
     }
 
+    @Test fun moreStaysOnTheBarWhenNoTabIsShelvedSoTabsCanStillBeEdited() {
+        NavTabs.more(state()).forEach { place(it, TabPlace.HIDDEN) }
+        assertTrue(NavTabs.more(state()).isEmpty())
+        assertEquals(NavTabs.MORE, navigationKeys(state()).last())
+        NavTabs.reset(ctx)
+        NavTabs.more(state()).forEach { place(it, TabPlace.BAR) }
+        assertTrue(NavTabs.more(state()).isEmpty())
+        assertEquals(NavTabs.MORE, navigationKeys(state()).last())
+        assertEquals(1, navigationKeys(state()).count { it == NavTabs.MORE })
+    }
+
     @Test fun appsAndTheDevHarnessCanBeShownWithoutHomeScreenOrDeveloperTools() {
         place("android-apps", TabPlace.MORE)
         assertTrue("android-apps" in NavTabs.more(state()))

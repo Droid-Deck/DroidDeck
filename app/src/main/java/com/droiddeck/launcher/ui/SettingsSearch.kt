@@ -96,9 +96,9 @@ internal fun SettingsPillSearch(
 }
 
 @Composable
-internal fun SettingsSearchResults(query: String, onOpen: (SettingsSection) -> Unit) {
+internal fun SettingsSearchResults(query: String, frost: Boolean, onOpen: (SettingsSection) -> Unit) {
     val ctx = LocalContext.current
-    val found = remember(query) { SettingsIndex.search(ctx, query) }
+    val found = remember(query, frost) { SettingsIndex.search(ctx, query, frost) }
     if (found.isEmpty()) {
         Note(stringResource(R.string.settings_search_none, query.trim()))
         return

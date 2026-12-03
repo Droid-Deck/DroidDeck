@@ -646,6 +646,9 @@
     <string name="perf_hostname">Värdnamn</string>
     <string name="perf_hostname_hint">Namnet Steam ser för den här enheten. Lämna tomt för att återställa till %1$s.</string>
     <string name="perf_hostname_invalid">Endast bokstäver, siffror och bindestreck inuti, upp till 63 tecken.</string>
+    <string name="perf_desktop_as_user">Skrivbordet körs som användare</string>
+    <string name="perf_desktop_as_user_hint">Skrivbordet, dess appar och terminaler körs som den vanliga användaren deck i stället för root, för appar som vägrar root. sudo fungerar fortfarande. Gäller från nästa skrivbord.</string>
+    <string name="perf_desktop_as_user_needs_native">Kräver Kör utan proot.</string>
     <string name="perf_phantom_warning">Android är inställt på att avsluta den här sessionen</string>
     <string name="driver_installed">Installerad</string>
     <string name="driver_available">Tillgänglig att ladda ned</string>
@@ -1319,6 +1322,16 @@
     <string name="ctrl_joycon_vr">Joy-Con som VR-handkontroller</string>
     <string name="ctrl_joycon_vr_hint">Medan SteamVR körs blir varje Joy-Con en hand. Rikta den framåt och håll in Home eller Capture för att centrera den igen.</string>
     <string name="setup_animations">Animationer</string>
+    <string name="setup_frosted_background">Frostat</string>
+    <string name="setup_frosted_background_hint">Visar din bakgrundsbild suddig bakom startprogrammet. Drar mer batteri.</string>
+    <string name="setup_frosted_wallpaper">Frostad bakgrundsbild</string>
+    <string name="setup_frosted_cards">Frostade kort</string>
+    <string name="setup_frosted_cards_hint">Kort och grupper släpper igenom lite av bakgrundsbilden. Menyer och dialogrutor förblir täckande.</string>
+    <string name="setup_frosted_cards_needs_wallpaper">Kräver frostad bakgrundsbild.</string>
+    <string name="setup_frost_transparency">Bakgrundsbildens genomskinlighet</string>
+    <string name="setup_frost_transparency_hint">Hur mycket av bakgrundsbilden som syns igenom.</string>
+    <string name="setup_frost_card_transparency">Kortens genomskinlighet</string>
+    <string name="setup_frost_card_transparency_hint">Hur mycket av bakgrundsbilden som syns genom korten.</string>
     <string name="setup_low_storage_warning">Varna när lagringsutrymmet är lågt</string>
     <string name="setup_low_storage_warning_hint">Fråga innan Steam startas när det lediga utrymmet är under 10 GB.</string>
     <string name="ctrl_layout">Layout</string>
@@ -2136,6 +2149,7 @@
     <string name="bottom_qam_layout_left">Vänster</string>
     <string name="bottom_qam_layout_center">Mitten</string>
     <string name="bottom_qam_layout_right">Höger</string>
+    <string name="bottom_qam_layout_split">Delad</string>
     <string name="bottom_qam_unavailable">Steams snabbåtkomstmeny är inte tillgänglig än.</string>
     <string name="bottom_page_telemetry">Statistik i spelet</string>
     <string name="bottom_hud_group">HUD på nedre skärmen</string>
@@ -2446,6 +2460,8 @@
     <string name="phantom_instructions_fix">%1$s Om det inte är möjligt ansluter du den här enheten till en dator med ADB och kör kommandot nedan. Kom tillbaka hit och kontrollera igen.</string>
     <string name="phantom_instructions_off">Steam-sessioner kan starta.</string>
     <string name="phantom_instructions_not_applicable">Den här Android-versionen använder inte den här gränsen.</string>
+    <string name="phantom_title_uncounted">DroidDeck hanterar gränsen för underprocesser</string>
+    <string name="phantom_instructions_uncounted">DroidDeck kör de flesta av sessionens program i processer som Android inte räknar, så sessionen håller sig långt under gränsen och Utvecklaralternativ kan vara avstängda. Steam och några av dess hjälpprocesser räknas fortfarande.</string>
     <string name="phantom_fix_toggle">Slå på ”Inaktivera begränsningar på underordnade processer” i Utvecklaralternativ, och låt Utvecklaralternativ vara kvar på efteråt.</string>
     <string name="phantom_fix_no_toggle">Den här Android-versionen har ingen växel för det. Använd trådlös felsökning för att ändra det från den här enheten.</string>
     <string name="upd_block_no_apk">Den här versionen har ingen nedladdning för den här kopian av DroidDeck.</string>
@@ -4155,4 +4171,7 @@
     <string name="steam_store_linux_build">Det här spelet installerar sin Linux-version. Installera det från Steam.</string>
     <string name="game_zoom_title">Spelzoom</string>
     <string name="game_zoom_hint">Justera spelförstoringen från 100 % till 300 %</string>
+    <string name="glasses_shortcut_group">Genväg i spelet</string>
+    <string name="glasses_show_shortcut">Visa Smart Glasses-genväg</string>
+    <string name="glasses_show_shortcut_hint">Visa den flytande Smart Glasses-knappen ovanpå spelet.</string>
 </resources>

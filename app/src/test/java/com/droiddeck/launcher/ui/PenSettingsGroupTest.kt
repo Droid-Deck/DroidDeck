@@ -31,7 +31,9 @@ class PenSettingsGroupTest {
 
     @Test fun theDrawerHasNoPenGroupUntilAPenIsKnown() {
         compose.setContent { DroidDeckTheme { SessionDrawer(true, SessionDrawerPage.CONTROLLER, false, {}, actions(pen = null)) } }
+        compose.openSection("controller-touch")
         compose.onNodeWithTag("setting-touch").assertExists()
+        compose.onNodeWithTag("drawer-section-controller-pen").assertDoesNotExist()
         compose.onNodeWithTag("setting-pen").assertDoesNotExist()
         compose.onNodeWithTag("setting-pen-button").assertDoesNotExist()
     }
@@ -43,6 +45,7 @@ class PenSettingsGroupTest {
                 SessionDrawer(true, SessionDrawerPage.CONTROLLER, false, {}, actions(SessionPrefs.Pen()) { k, v -> picks += k to v })
             }
         }
+        compose.openSection("controller-pen")
         compose.onNodeWithTag("setting-pen-button").performScrollTo().performClick()
         compose.onNodeWithText(context.getString(R.string.gesture_middle_click)).performScrollTo().performClick()
         compose.onNodeWithTag("setting-pen").performScrollTo().performClick()

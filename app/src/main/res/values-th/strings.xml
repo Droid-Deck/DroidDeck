@@ -644,6 +644,9 @@
     <string name="perf_hostname">ชื่อโฮสต์</string>
     <string name="perf_hostname_hint">ชื่อที่ Steam มองเห็นสำหรับอุปกรณ์นี้ เว้นว่างไว้เพื่อคืนค่าเป็น %1$s</string>
     <string name="perf_hostname_invalid">ใช้ได้เฉพาะตัวอักษร ตัวเลข และยัติภังค์ตรงกลาง ไม่เกิน 63 ตัวอักษร</string>
+    <string name="perf_desktop_as_user">เดสก์ท็อปทำงานในฐานะผู้ใช้</string>
+    <string name="perf_desktop_as_user_hint">เดสก์ท็อป แอป และเทอร์มินัลจะทำงานในฐานะผู้ใช้ทั่วไป deck แทน root สำหรับแอปที่ไม่ยอมทำงานด้วย root sudo ยังใช้งานได้ มีผลกับเดสก์ท็อปครั้งถัดไป</string>
+    <string name="perf_desktop_as_user_needs_native">ต้องเปิด เรียกใช้โดยไม่มี proot</string>
     <string name="perf_phantom_warning">Android ถูกตั้งให้ปิดเซสชันนี้</string>
     <string name="driver_installed">ติดตั้งแล้ว</string>
     <string name="driver_available">พร้อมดาวน์โหลด</string>
@@ -1313,6 +1316,16 @@
     <string name="ctrl_joycon_vr">ใช้ Joy-Con เป็นคอนโทรลเลอร์ VR</string>
     <string name="ctrl_joycon_vr_hint">ขณะที่ SteamVR ทำงาน Joy-Con แต่ละตัวจะกลายเป็นมือ ชี้ไปข้างหน้าแล้วกด Home หรือ Capture ค้างไว้เพื่อจัดให้อยู่ตรงกลางอีกครั้ง</string>
     <string name="setup_animations">ภาพเคลื่อนไหว</string>
+    <string name="setup_frosted_background">แบบฝ้า</string>
+    <string name="setup_frosted_background_hint">แสดงวอลเปเปอร์แบบเบลอไว้ด้านหลังตัวเปิดแอป ใช้แบตเตอรี่มากขึ้น</string>
+    <string name="setup_frosted_wallpaper">วอลเปเปอร์แบบฝ้า</string>
+    <string name="setup_frosted_cards">การ์ดแบบฝ้า</string>
+    <string name="setup_frosted_cards_hint">การ์ดและกลุ่มจะเห็นวอลเปเปอร์เล็กน้อย เมนูและกล่องโต้ตอบยังคงทึบ</string>
+    <string name="setup_frosted_cards_needs_wallpaper">ต้องเปิดวอลเปเปอร์แบบฝ้า</string>
+    <string name="setup_frost_transparency">ความโปร่งใสของวอลเปเปอร์</string>
+    <string name="setup_frost_transparency_hint">ปริมาณวอลเปเปอร์ที่มองทะลุได้</string>
+    <string name="setup_frost_card_transparency">ความโปร่งใสของการ์ด</string>
+    <string name="setup_frost_card_transparency_hint">ปริมาณวอลเปเปอร์ที่มองทะลุการ์ดได้</string>
     <string name="setup_low_storage_warning">เตือนเมื่อพื้นที่เก็บข้อมูลเหลือน้อย</string>
     <string name="setup_low_storage_warning_hint">ถามก่อนเริ่ม Steam เมื่อพื้นที่ว่างน้อยกว่า 10 GB</string>
     <string name="ctrl_layout">การจัดวาง</string>
@@ -2112,6 +2125,7 @@
     <string name="bottom_qam_layout_left">ซ้าย</string>
     <string name="bottom_qam_layout_center">กึ่งกลาง</string>
     <string name="bottom_qam_layout_right">ขวา</string>
+    <string name="bottom_qam_layout_split">แบ่งหน้าจอ</string>
     <string name="bottom_qam_unavailable">เมนูเข้าถึงด่วนของ Steam ยังไม่พร้อมใช้งาน</string>
     <string name="bottom_page_telemetry">สถิติในเกม</string>
     <string name="bottom_hud_group">HUD หน้าจอล่าง</string>
@@ -2421,6 +2435,8 @@
     <string name="phantom_instructions_fix">%1$s หากทำไม่ได้ ให้เชื่อมต่ออุปกรณ์นี้กับคอมพิวเตอร์ที่มี ADB แล้วรันคำสั่งด้านล่าง กลับมาที่นี่แล้วตรวจสอบอีกครั้ง</string>
     <string name="phantom_instructions_off">เซสชัน Steam สามารถเริ่มได้</string>
     <string name="phantom_instructions_not_applicable">Android รุ่นนี้ไม่ใช้ขีดจำกัดนี้</string>
+    <string name="phantom_title_uncounted">DroidDeck จัดการขีดจำกัดโปรเซสลูกให้</string>
+    <string name="phantom_instructions_uncounted">DroidDeck เรียกใช้โปรแกรมส่วนใหญ่ของเซสชันในโปรเซสที่ Android ไม่นับ เซสชันจึงต่ำกว่าขีดจำกัดมาก และปิดตัวเลือกสำหรับนักพัฒนาซอฟต์แวร์ไว้ได้ Steam และโปรเซสตัวช่วยบางตัวของ Steam ยังคงถูกนับ</string>
     <string name="phantom_fix_toggle">เปิด “ปิดการจำกัดการประมวลผลข้อมูลย่อย” ในตัวเลือกสำหรับนักพัฒนา และเปิดตัวเลือกสำหรับนักพัฒนาไว้ต่อไปหลังจากนั้น</string>
     <string name="phantom_fix_no_toggle">Android รุ่นนี้ไม่มีสวิตช์สำหรับสิ่งนี้ ใช้ Wireless debugging เพื่อเปลี่ยนค่าจากอุปกรณ์นี้</string>
     <string name="upd_block_no_apk">บิลด์นี้ไม่มีให้ดาวน์โหลดสำหรับสำเนานี้ของ DroidDeck</string>
@@ -4125,4 +4141,7 @@
     <string name="steam_store_linux_build">เกมนี้ติดตั้งเวอร์ชัน Linux ของตัวเอง ให้ติดตั้งจาก Steam</string>
     <string name="game_zoom_title">ซูมเกม</string>
     <string name="game_zoom_hint">ปรับการขยายเกมตั้งแต่ 100% ถึง 300%</string>
+    <string name="glasses_shortcut_group">ทางลัดในเกม</string>
+    <string name="glasses_show_shortcut">แสดงทางลัด Smart Glasses</string>
+    <string name="glasses_show_shortcut_hint">แสดงปุ่ม Smart Glasses แบบลอยทับบนเกม</string>
 </resources>

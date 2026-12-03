@@ -1,6 +1,9 @@
 package com.droiddeck.launcher.ui
 
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.FocusRequester
 import android.os.Build
@@ -50,6 +53,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -152,6 +156,20 @@ internal fun SetupPanel(
 ) {
     val host = rememberMenuHost()
     val ctx = LocalContext.current
+    val frostRow = s.frostSupported && s.theme != Themes.TRUE_BLACK
+    var steamOrientation by remember { mutableStateOf(SessionPrefs.orientation(ctx, "steam")) }
+    var desktopOrientation by remember { mutableStateOf(SessionPrefs.orientation(ctx, "desktop")) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, ctx) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                steamOrientation = SessionPrefs.orientation(ctx, "steam")
+                desktopOrientation = SessionPrefs.orientation(ctx, "desktop")
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var hideHomeFromRecents by remember { mutableStateOf(com.droiddeck.launcher.core.AppUiPrefs.hideHomeFromRecents(ctx)) }
     var processLimitBusy by remember { mutableStateOf(false) }
     var processLimitMessage by remember { mutableStateOf<String?>(null) }
@@ -251,7 +269,7 @@ internal fun SetupPanel(
             val listing = searching && query.isNotBlank()
             val fixed = tab == CONTROLLER_TAB && !listing
             Column(modifier = Modifier.weight(1f).fillMaxWidth().then(if (fixed) Modifier else Modifier.verticalScroll(rememberScrollState())).padding(bottom = if (fixed) 0.dp else 24.dp)) {
-                if (listing) SettingsSearchResults(query) { section -> pick(section.ordinal) }
+                if (listing) SettingsSearchResults(query, frostRow) { section -> pick(section.ordinal) }
                 else when (tab) {
                     OVERVIEW_TAB -> {
                         OnboardingCard(limitBlocks, a.onShowPhantomGate)
@@ -398,7 +416,8 @@ internal fun SetupPanel(
                             listOfNotNull(
                                 gpu.displayName(ctx),
                                 s.installed?.let { stringResource(R.string.setup_ready_runtime, it) },
-                                stringResource(R.string.setup_ready_limit_off).takeIf { !limitBlocks },
+                                stringResource(R.string.setup_ready_limit_off)
+                                    .takeIf { !limitBlocks && s.phantomProcessStatus != PhantomProcessStatus.UNCOUNTED },
                                 s.offlineAccount?.takeIf { it.isNotEmpty() }?.let { stringResource(R.string.setup_ready_signed_in, it) },
                             ).joinToString(" · "),
                             open = showChecks, onDetails = { showChecks = !showChecks },
@@ -447,6 +466,35 @@ internal fun SetupPanel(
                                 if (s.theme == Themes.GRADIENT) GradientColorRows()
                                 if (s.theme == Themes.CUSTOM) CustomColorRows()
                                 if (s.theme == Themes.TRUE_BLACK) HighlightColorRow()
+                                if (frostRow) {
+                                    ToggleRow(
+                                        host, "launcher-frost", stringResource(R.string.setup_frosted_background),
+                                        stringResource(R.string.setup_frosted_background_hint), s.launcherFrost, onChange = a.onLauncherFrost,
+                                    )
+                                    if (s.launcherFrost) {
+                                        val ctx = androidx.compose.ui.platform.LocalContext.current
+                                        val percent: (Int) -> String = { ctx.getString(R.string.ctrl_percent, it) }
+                                        ToggleRow(
+                                            host, "launcher-frost-wallpaper", stringResource(R.string.setup_frosted_wallpaper), null,
+                                            s.frostWallpaper, onChange = a.onFrostWallpaper,
+                                        )
+                                        SliderRow(
+                                            stringResource(R.string.setup_frost_transparency), stringResource(R.string.setup_frost_transparency_hint),
+                                            s.frostTransparency, 0..FROST_MAX, step = FROST_STEP, enabled = s.frostWallpaper, format = percent,
+                                            onChange = a.onFrostTransparency,
+                                        )
+                                        ToggleRow(
+                                            host, "launcher-frost-cards", stringResource(R.string.setup_frosted_cards),
+                                            stringResource(if (s.frostWallpaper) R.string.setup_frosted_cards_hint else R.string.setup_frosted_cards_needs_wallpaper),
+                                            s.frostCards, enabled = s.frostWallpaper, onChange = a.onFrostCards,
+                                        )
+                                        SliderRow(
+                                            stringResource(R.string.setup_frost_card_transparency), stringResource(R.string.setup_frost_card_transparency_hint),
+                                            s.frostCardTransparency, 0..FROST_MAX, step = FROST_STEP, enabled = s.frostWallpaper && s.frostCards, format = percent,
+                                            onChange = a.onFrostCardTransparency,
+                                        )
+                                    }
+                                }
                                 ChoiceRow(
                                     host, "app-scale", stringResource(R.string.setup_app_scale), stringResource(R.string.setup_app_scale_hint),
                                     com.droiddeck.launcher.core.AppUiPrefs.scales.map { percent ->
@@ -516,7 +564,27 @@ internal fun SetupPanel(
                                 ChoiceRow(
                                     host, "orientation", stringResource(R.string.setup_session_orientation), stringResource(R.string.setup_session_orientation_hint),
                                     SessionPrefs.orientationOptions.map { (value, label) -> value to stringResource(label) },
-                                    s.orientation, onPick = a.onOrientation,
+                                    s.orientation, onPick = { value ->
+                                        a.onOrientation(value)
+                                        steamOrientation = SessionPrefs.orientation(ctx, "steam")
+                                        desktopOrientation = SessionPrefs.orientation(ctx, "desktop")
+                                    },
+                                )
+                                ChoiceRow(
+                                    host, "orientation-steam", stringResource(R.string.setup_session_orientation) + " (Steam)", stringResource(R.string.setup_session_orientation_hint),
+                                    SessionPrefs.orientationOptions.map { (value, label) -> value to stringResource(label) },
+                                    steamOrientation, onPick = { value ->
+                                        steamOrientation = value
+                                        SessionPrefs.setOrientation(ctx, "steam", value)
+                                    },
+                                )
+                                ChoiceRow(
+                                    host, "orientation-desktop", stringResource(R.string.setup_session_orientation) + " (Desktop)", stringResource(R.string.setup_session_orientation_hint),
+                                    SessionPrefs.orientationOptions.map { (value, label) -> value to stringResource(label) },
+                                    desktopOrientation, onPick = { value ->
+                                        desktopOrientation = value
+                                        SessionPrefs.setOrientation(ctx, "desktop", value)
+                                    },
                                 )
                                 ToggleRow(
                                     host, "launcher-fullscreen", stringResource(R.string.setup_fullscreen),
@@ -792,7 +860,7 @@ internal fun ReadinessCard(
 
 @Composable
 private fun FrameGenMenu(s: FrontEndState, a: FrontEndActions, host: MenuHost) {
-    FrameGenMenu(host, s.frameGen, s.lossless, a.onFrameGenPick, a.onImportLossless)
+    FrameGenMenu(s.frameGen, s.lossless, a.onFrameGenPick, a.onImportLossless, legacyButtons = true)
 }
 
 @Composable
@@ -819,6 +887,34 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
     val steamCard: (@Composable (Modifier) -> Unit)? = if (game != null && steamScope != null) { m ->
         Box(m) { GameSettingsCard(host, game, steamScope) }
     } else null
+    val frameGenMenuContent: @Composable () -> Unit = {
+        FrameGenMenu(
+            mode = if (frameGenProfileKey != null) gameFrameGenMode else s.frameGen,
+            lossless = s.lossless,
+            onPick = { mode ->
+                val key = frameGenProfileKey
+                if (key == null) {
+                    a.onFrameGenPick(mode)
+                } else {
+                    com.droiddeck.launcher.gpu.FrameGen.setForGame(context, key, mode)
+                    gameFrameGenMode = mode
+                    gameFrameGenOverride = true
+                }
+            },
+            onImportLossless = a.onImportLossless,
+            legacyButtons = true,
+            gameProfileId = frameGenProfileKey,
+            hasGameOverride = gameFrameGenOverride,
+            onResetGame = {
+                val key = frameGenProfileKey
+                if (key != null) {
+                    com.droiddeck.launcher.gpu.FrameGen.clearGame(context, key)
+                    gameFrameGenMode = com.droiddeck.launcher.gpu.FrameGen.mode(context)
+                    gameFrameGenOverride = false
+                }
+            },
+        )
+    }
     val cards = if (game?.library == com.droiddeck.launcher.frontend.Library.EPIC_LAUNCHER) listOfNotNull(steamCard) else buildList<@Composable (Modifier) -> Unit> {
         add { m ->
             val back = stringResource(R.string.hop_from_games)
@@ -840,33 +936,7 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
                 ) {
                     host.open = if (host.open == "fg") null else "fg"
                 }
-                FrameGenMenu(
-                    host = host,
-                    mode = if (frameGenProfileKey != null) gameFrameGenMode else s.frameGen,
-                    lossless = s.lossless,
-                    onPick = { mode ->
-                        val key = frameGenProfileKey
-                        if (key == null) {
-                            a.onFrameGenPick(mode)
-                        } else {
-                            com.droiddeck.launcher.gpu.FrameGen.setForGame(context, key, mode)
-                            gameFrameGenMode = mode
-                            gameFrameGenOverride = true
-                        }
-                    },
-                    onImportLossless = a.onImportLossless,
-                    gameProfileId = frameGenProfileKey,
-                    hasGameOverride = gameFrameGenOverride,
-                    onResetGame = {
-                        val key = frameGenProfileKey
-                        if (key != null) {
-                            com.droiddeck.launcher.gpu.FrameGen.clearGame(context, key)
-                            gameFrameGenMode =
-                                com.droiddeck.launcher.gpu.FrameGen.mode(context)
-                            gameFrameGenOverride = false
-                        }
-                    }
-                )
+
             }
         }
         if (controller != null) add { m -> SettingCard(stringResource(R.string.setup_card_controls), stringResource(R.string.setup_card_controls_hint), "card:controls", m, controller.onMapping) }
@@ -896,6 +966,11 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
                 for (card in row) card(Modifier.weight(1f).fillMaxHeight())
                 repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+        if (host.open == "fg") {
+            Box(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                frameGenMenuContent()
             }
         }
     }

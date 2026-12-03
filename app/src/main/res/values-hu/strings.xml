@@ -646,6 +646,9 @@
     <string name="perf_hostname">Hosztnév</string>
     <string name="perf_hostname_hint">A név, amelyet a Steam ehhez az eszközhöz lát. Üresen hagyva visszaállítja: %1$s.</string>
     <string name="perf_hostname_invalid">Csak betűk, számok és belső kötőjelek, legfeljebb 63 karakter.</string>
+    <string name="perf_desktop_as_user">Az asztal felhasználóként fut</string>
+    <string name="perf_desktop_as_user_hint">Az asztal, az alkalmazásai és a termináljai root helyett a deck nevű átlagos felhasználóként futnak, a root-ot elutasító alkalmazások miatt. A sudo továbbra is működik. A következő asztaltól érvényes.</string>
+    <string name="perf_desktop_as_user_needs_native">A Futtatás proot nélkül szükséges hozzá.</string>
     <string name="perf_phantom_warning">Az Android be van állítva, hogy kilője ezt a munkamenetet</string>
     <string name="driver_installed">Telepítve</string>
     <string name="driver_available">Letölthető</string>
@@ -1319,6 +1322,16 @@
     <string name="ctrl_joycon_vr">Joy-Conok VR-kontrollerként</string>
     <string name="ctrl_joycon_vr_hint">Amíg a SteamVR fut, minden Joy-Con egy kéz lesz. Irányítsa előre, és tartsa lenyomva a Home vagy a Capture gombot az újraközpontosításhoz.</string>
     <string name="setup_animations">Animációk</string>
+    <string name="setup_frosted_background">Matt</string>
+    <string name="setup_frosted_background_hint">A háttérképet elmosva jeleníti meg az indítóalkalmazás mögött. Több akkumulátort használ.</string>
+    <string name="setup_frosted_wallpaper">Matt háttérkép</string>
+    <string name="setup_frosted_cards">Matt kártyák</string>
+    <string name="setup_frosted_cards_hint">A kártyák és csoportok átengednek egy kicsit a háttérképből. A menük és párbeszédablakok átlátszatlanok maradnak.</string>
+    <string name="setup_frosted_cards_needs_wallpaper">Matt háttérkép szükséges hozzá.</string>
+    <string name="setup_frost_transparency">Háttérkép átlátszósága</string>
+    <string name="setup_frost_transparency_hint">Mennyi látszik át a háttérképből.</string>
+    <string name="setup_frost_card_transparency">Kártyák átlátszósága</string>
+    <string name="setup_frost_card_transparency_hint">Mennyi látszik a háttérképből a kártyákon át.</string>
     <string name="setup_low_storage_warning">Figyelmeztetés kevés tárhely esetén</string>
     <string name="setup_low_storage_warning_hint">Rákérdezés a Steam indítása előtt, ha 10 GB-nál kevesebb a szabad hely.</string>
     <string name="ctrl_layout">Elrendezés</string>
@@ -2136,6 +2149,7 @@
     <string name="bottom_qam_layout_left">Balra</string>
     <string name="bottom_qam_layout_center">Középen</string>
     <string name="bottom_qam_layout_right">Jobbra</string>
+    <string name="bottom_qam_layout_split">Osztott</string>
     <string name="bottom_qam_unavailable">A Steam gyorselérési menüje még nem érhető el.</string>
     <string name="bottom_page_telemetry">Játékon belüli statisztikák</string>
     <string name="bottom_hud_group">HUD az alsó képernyőn</string>
@@ -2446,6 +2460,8 @@
     <string name="phantom_instructions_fix">%1$s Ha ez nem lehetséges, csatlakoztassa ezt az eszközt egy ADB-vel rendelkező számítógéphez, és futtassa az alábbi parancsot. Térjen vissza ide, és ellenőrizze újra.</string>
     <string name="phantom_instructions_off">A Steam-munkamenetek elindulhatnak.</string>
     <string name="phantom_instructions_not_applicable">Ez az Android-verzió nem használja ezt a korlátot.</string>
+    <string name="phantom_title_uncounted">A gyermekfolyamat-korlátot a DroidDeck kezeli</string>
+    <string name="phantom_instructions_uncounted">A DroidDeck a munkamenet legtöbb programját olyan folyamatokban futtatja, amelyeket az Android nem számol bele, így a munkamenet jóval a korlát alatt marad, és a fejlesztői beállítások kikapcsolva maradhatnak. A Steam és néhány segédfolyamata továbbra is beleszámít.</string>
     <string name="phantom_fix_toggle">Kapcsolja be az „Alárendelt folyamatok korlátozásának kikapcsolása” lehetőséget a Fejlesztői beállításokban, és utána hagyja bekapcsolva a Fejlesztői beállításokat.</string>
     <string name="phantom_fix_no_toggle">Ehhez az Android-verzióhoz nincs kapcsoló. Használja a vezeték nélküli hibakeresést a módosításához erről az eszközről.</string>
     <string name="upd_block_no_apk">Ehhez a buildhez nincs letöltés a DroidDeck ezen másolatához.</string>
@@ -4155,4 +4171,7 @@
     <string name="steam_store_linux_build">Ez a játék a Linux-verzióját telepíti. Telepítsd a Steamből.</string>
     <string name="game_zoom_title">Játék nagyítása</string>
     <string name="game_zoom_hint">A játék nagyításának beállítása 100% és 300% között</string>
+    <string name="glasses_shortcut_group">Játékon belüli parancsikon</string>
+    <string name="glasses_show_shortcut">Smart Glasses parancsikon megjelenítése</string>
+    <string name="glasses_show_shortcut_hint">A játék fölött lebegő Smart Glasses gomb megjelenítése.</string>
 </resources>

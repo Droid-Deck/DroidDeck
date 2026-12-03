@@ -644,6 +644,9 @@
     <string name="perf_hostname">Nama hos</string>
     <string name="perf_hostname_hint">Nama yang dilihat Steam untuk peranti ini. Kosongkan untuk memulihkan %1$s.</string>
     <string name="perf_hostname_invalid">Huruf, digit dan tanda sempang dalaman sahaja, sehingga 63 aksara.</string>
+    <string name="perf_desktop_as_user">Desktop berjalan sebagai pengguna</string>
+    <string name="perf_desktop_as_user_hint">Desktop, aplnya dan terminalnya berjalan sebagai pengguna biasa deck dan bukan root, untuk apl yang menolak root. sudo masih berfungsi. Berkuat kuasa pada desktop seterusnya.</string>
+    <string name="perf_desktop_as_user_needs_native">Memerlukan Jalankan tanpa proot.</string>
     <string name="perf_phantom_warning">Android ditetapkan untuk menamatkan sesi ini</string>
     <string name="driver_installed">Dipasang</string>
     <string name="driver_available">Tersedia untuk dimuat turun</string>
@@ -1313,6 +1316,16 @@
     <string name="ctrl_joycon_vr">Joy-Con sebagai pengawal VR</string>
     <string name="ctrl_joycon_vr_hint">Semasa SteamVR berjalan, setiap Joy-Con menjadi tangan. Halakan ke hadapan dan tahan Home atau Capture untuk memusatkannya semula.</string>
     <string name="setup_animations">Animasi</string>
+    <string name="setup_frosted_background">Kabur</string>
+    <string name="setup_frosted_background_hint">Memaparkan kertas dinding anda yang dikaburkan di belakang pelancar. Menggunakan lebih banyak bateri.</string>
+    <string name="setup_frosted_wallpaper">Kertas dinding kabur</string>
+    <string name="setup_frosted_cards">Kad kabur</string>
+    <string name="setup_frosted_cards_hint">Kad dan kumpulan menampakkan sedikit kertas dinding. Menu dan dialog kekal padu.</string>
+    <string name="setup_frosted_cards_needs_wallpaper">Memerlukan kertas dinding kabur.</string>
+    <string name="setup_frost_transparency">Ketelusan kertas dinding</string>
+    <string name="setup_frost_transparency_hint">Berapa banyak kertas dinding yang kelihatan.</string>
+    <string name="setup_frost_card_transparency">Ketelusan kad</string>
+    <string name="setup_frost_card_transparency_hint">Berapa banyak kertas dinding yang kelihatan melalui kad.</string>
     <string name="setup_low_storage_warning">Beri amaran apabila storan rendah</string>
     <string name="setup_low_storage_warning_hint">Tanya sebelum memulakan Steam apabila ruang kosong kurang daripada 10 GB.</string>
     <string name="ctrl_layout">Susun atur</string>
@@ -2112,6 +2125,7 @@
     <string name="bottom_qam_layout_left">Kiri</string>
     <string name="bottom_qam_layout_center">Tengah</string>
     <string name="bottom_qam_layout_right">Kanan</string>
+    <string name="bottom_qam_layout_split">Terbahagi</string>
     <string name="bottom_qam_unavailable">Menu Akses Pantas Steam belum tersedia.</string>
     <string name="bottom_page_telemetry">Statistik dalam permainan</string>
     <string name="bottom_hud_group">HUD skrin bawah</string>
@@ -2421,6 +2435,8 @@
     <string name="phantom_instructions_fix">%1$s Jika itu tidak boleh, sambungkan peranti ini ke komputer dengan ADB dan jalankan arahan di bawah. Kembali ke sini dan semak semula.</string>
     <string name="phantom_instructions_off">Sesi Steam boleh dimulakan.</string>
     <string name="phantom_instructions_not_applicable">Versi Android ini tidak menggunakan had ini.</string>
+    <string name="phantom_title_uncounted">Had proses anak dikendalikan oleh DroidDeck</string>
+    <string name="phantom_instructions_uncounted">DroidDeck menjalankan kebanyakan program sesi dalam proses yang tidak dikira oleh Android, jadi sesi kekal jauh di bawah had dan Pilihan pembangun boleh kekal dimatikan. Steam dan sesetengah proses pembantunya masih dikira.</string>
     <string name="phantom_fix_toggle">Hidupkan “Lumpuhkan sekatan proses anak” dalam Pilihan pembangun, dan biarkan Pilihan pembangun hidup selepas itu.</string>
     <string name="phantom_fix_no_toggle">Versi Android ini tidak mempunyai suis untuknya. Gunakan Debugging Wayarles untuk menukarnya daripada peranti ini.</string>
     <string name="upd_block_no_apk">Binaan ini tidak mempunyai muat turun untuk salinan DroidDeck ini.</string>
@@ -4125,4 +4141,7 @@
     <string name="steam_store_linux_build">Permainan ini memasang versi Linuxnya. Pasang daripada Steam.</string>
     <string name="game_zoom_title">Zum permainan</string>
     <string name="game_zoom_hint">Laraskan pembesaran permainan daripada 100% hingga 300%</string>
+    <string name="glasses_shortcut_group">Pintasan dalam permainan</string>
+    <string name="glasses_show_shortcut">Tunjukkan pintasan Smart Glasses</string>
+    <string name="glasses_show_shortcut_hint">Tunjukkan butang Smart Glasses terapung di atas permainan.</string>
 </resources>
