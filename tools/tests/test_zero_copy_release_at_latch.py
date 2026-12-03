@@ -35,13 +35,21 @@ STRUCT
 static struct wl_list g_bufs;
 static struct wl_event_loop *g_loop;
 static int g_import_failed_logged;
-static int import_ok, imports, imported_flags, deferred_releases, frees, sources;
-static struct wl_event_source g_source;
+static int import_ok, imports, imported_flags, deferred_releases, frees, sources, removes, merge_ok, merges;
+static struct wl_event_source g_sources[4];
+static struct wl_event_source *g_removed;
 void wl_list_init(struct wl_list *l) { l->prev = l; l->next = l; }
 void wl_list_insert(struct wl_list *l, struct wl_list *e) {
     e->next = l->next; e->prev = l; l->next->prev = e; l->next = e;
 }
 static int fake_ioctl(int fd, unsigned long req, void *arg) {
+    if (req == SYNC_IOC_MERGE) {
+        struct sync_merge_data *m = arg;
+        assert(fd >= 0 && m->fd2 >= 0 && fd != m->fd2);
+        ++merges;
+        if (!merge_ok) { errno = ENOTTY; return -1; }
+        m->fence = dup(m->fd2); return 0;
+    }
     struct droiddeck_dma_buf_sync_file *f = arg;
     (void)fd;
     assert(req == DROIDDECK_DMA_BUF_IOCTL_IMPORT_SYNC_FILE);
@@ -54,13 +62,17 @@ static int droiddeck_dmabuf_fd(struct dmabuf_buffer *b) { return b->fd; }
 static void droiddeck_log(const char *tag, const char *fmt, ...) { (void)tag; (void)fmt; }
 static struct wl_event_source *wl_event_loop_add_fd(struct wl_event_loop *l, int fd, uint32_t m,
                                                     int (*cb)(int, uint32_t, void *), void *d) {
-    (void)l; (void)fd; (void)m; (void)cb; (void)d; ++sources; return &g_source;
+    (void)l; (void)fd; (void)m; (void)cb; (void)d; return &g_sources[sources++];
 }
+static void wl_event_source_remove(struct wl_event_source *s) { assert(s); ++removes; g_removed = s; }
 static int on_fence_readable(int fd, uint32_t mask, void *data) { (void)fd; (void)mask; (void)data; return 0; }
 static void send_deferred_release(struct ahb_buf *ab) { ++deferred_releases; ab->release_pending = 0; }
 static void maybe_free(struct ahb_buf *ab) { (void)ab; ++frees; }
 FUNCTIONS
-static void reset(void) { import_ok = imports = imported_flags = deferred_releases = frees = sources = 0; }
+static void reset(void) {
+    import_ok = imports = imported_flags = deferred_releases = frees = sources = removes = merge_ok = merges = 0;
+    g_removed = NULL;
+}
 static void run(int display, int can_import, int fence_signalled) {
     reset();
     wl_list_init(&g_bufs);
@@ -78,12 +90,48 @@ static void run(int display, int can_import, int fence_signalled) {
         assert(deferred_releases == 1 && frees == 1 && !ab.fence_src && ab.fence_fd == -1);
         errno = 0; assert(fcntl(fds[0], F_GETFD) == -1 && errno == EBADF);
     } else {
-        assert(deferred_releases == 0 && sources == 1 && ab.fence_src == &g_source && ab.fence_fd == fds[0]);
+        assert(deferred_releases == 0 && sources == 1 && ab.fence_src == &g_sources[0] && ab.fence_fd == fds[0]);
         close(fds[0]);
     }
     close(fds[1]);
 }
+static int closed(int fd) { errno = 0; return fcntl(fd, F_GETFD) == -1 && errno == EBADF; }
+static void rerelease(int can_merge, int second_import, int second_signalled) {
+    reset();
+    wl_list_init(&g_bufs);
+    struct dmabuf_buffer b = {.fd = 7};
+    struct ahb_buf ab;
+    memset(&ab, 0, sizeof(ab));
+    ab.id = 42; ab.b = &b; ab.on_layer = 1; ab.release_pending = 1; ab.fence_fd = -1;
+    wl_list_insert(&g_bufs, &ab.link);
+    int first[2], second[2];
+    assert(pipe(first) == 0 && pipe(second) == 0);
+    handle_released(42, first[0]);
+    assert(ab.fence_src == &g_sources[0] && ab.fence_fd == first[0] && deferred_releases == 0);
+    ab.on_layer = 1;
+    if (second_signalled) assert(write(second[1], "x", 1) == 1);
+    import_ok = second_import; merge_ok = can_merge;
+    handle_released(42, second[0]);
+    assert(!ab.on_layer && deferred_releases == 0 && frees == 0);
+    if (second_import || second_signalled) {
+        assert(removes == 0 && merges == 0 && sources == 1 && ab.fence_src == &g_sources[0] && ab.fence_fd == first[0]);
+        assert(closed(second[0]));
+        close(first[0]);
+    } else {
+        assert(merges == 1 && removes == 1 && g_removed == &g_sources[0]);
+        assert(sources == 2 && ab.fence_src == &g_sources[1] && ab.fence_fd >= 0);
+        assert(closed(first[0]));
+        if (can_merge) assert(closed(second[0]) && ab.fence_fd != second[0]);
+        else assert(ab.fence_fd == second[0]);
+        close(ab.fence_fd);
+    }
+    close(first[1]); close(second[1]);
+}
 int main(int argc, char **argv) {
+    if (argc == 5 && !strcmp(argv[1], "rerelease")) {
+        rerelease(atoi(argv[2]), atoi(argv[3]), atoi(argv[4]));
+        return 0;
+    }
     assert(argc == 4);
     run(atoi(argv[1]), atoi(argv[2]), atoi(argv[3]));
     return 0;
@@ -103,7 +151,7 @@ class ZeroCopyReleaseAtLatchTest(unittest.TestCase):
                                        ahb, re.M))
         struct = re.search(r'struct ahb_buf \{.*?\n\};', ahb, re.S).group()
         functions = '\n'.join(function(ahb, n) for n in ('find_buf', 'handle_released'))
-        source = HARNESS.replace('DEFINES', '#include <fcntl.h>\n#include <sys/ioctl.h>\n' + defines)
+        source = HARNESS.replace('DEFINES', '#include <fcntl.h>\n#include <linux/sync_file.h>\n#include <sys/ioctl.h>\n' + defines)
         source = source.replace('STRUCT', struct).replace('FUNCTIONS', functions)
         cls.tmp = tempfile.TemporaryDirectory(prefix='droiddeck-release-latch-')
         cls.addClassCleanup(cls.tmp.cleanup)
@@ -135,6 +183,23 @@ class ZeroCopyReleaseAtLatchTest(unittest.TestCase):
 
     def test_signalled_fence_releases_without_waiting(self):
         self.scenario(1, 0, 1)
+
+    def rerelease(self, can_merge, second_import, second_signalled):
+        result = subprocess.run([str(self.binary), 'rerelease', str(can_merge), str(second_import), str(second_signalled)],
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_second_unsignalled_fence_merges_into_the_pending_wait(self):
+        self.rerelease(1, 0, 0)
+
+    def test_second_unsignalled_fence_replaces_the_wait_when_merge_fails(self):
+        self.rerelease(0, 0, 0)
+
+    def test_second_imported_fence_keeps_the_pending_wait(self):
+        self.rerelease(1, 1, 0)
+
+    def test_second_signalled_fence_keeps_the_pending_wait(self):
+        self.rerelease(1, 0, 1)
 
 
 if __name__ == '__main__':

@@ -35,6 +35,37 @@ class LegacyNamesTest {
         assertEquals("droiddeck", link("etc/bannerlator"))
     }
 
+    @Test fun theEmptyStandInIsEmptiedAndThermalZonesGetTheirOwn() {
+        write("etc/droiddeck/empty/thermal_zone26/temp", "")
+        LegacyNames.migrateEtc(root)
+        assertEquals(emptyList<String>(), File(root, "etc/droiddeck/empty").list()!!.toList())
+        assertTrue(File(root, LegacyNames.NO_THERMAL).isDirectory)
+    }
+
+    @Test fun clearingTheEmptyStandInRemovesLinksWithoutTouchingWhatTheyPointAt() {
+        write("home/keep/file", "kept")
+        val links = File(root, "etc/droiddeck/empty").apply { mkdirs() }
+        val made = runCatching {
+            Files.createSymbolicLink(File(links, "dir").toPath(), File(root, "home/keep").toPath())
+            Files.createSymbolicLink(File(links, "dangling").toPath(), File(root, "missing").toPath())
+        }.isSuccess
+        org.junit.Assume.assumeTrue("this file system cannot make symbolic links", made)
+        LegacyNames.migrateEtc(root)
+        assertEquals(emptyList<String>(), links.list()!!.toList())
+        assertEquals("kept", File(root, "home/keep/file").readText())
+    }
+
+    @Test fun aLinkInPlaceOfTheEmptyStandInIsReplacedWithoutTouchingItsTarget() {
+        write("home/keep/file", "kept")
+        val empty = File(root, "etc/droiddeck/empty").also { it.parentFile!!.mkdirs() }
+        val made = runCatching { Files.createSymbolicLink(empty.toPath(), File(root, "home/keep").toPath()) }.isSuccess
+        org.junit.Assume.assumeTrue("this file system cannot make symbolic links", made)
+        LegacyNames.migrateEtc(root)
+        assertFalse(Files.isSymbolicLink(empty.toPath()))
+        assertEquals(emptyList<String>(), empty.list()!!.toList())
+        assertEquals("kept", File(root, "home/keep/file").readText())
+    }
+
     @Test fun aFreshRuntimeGetsNoOldNames() {
         write("usr/local/bin/droiddeck-session", "new")
         LegacyNames.migrateRootfs(root)
