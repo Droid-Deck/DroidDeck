@@ -238,7 +238,10 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                             gestureConfig.relativeMouseMode) { mode ->
                                 gestureConfig = gestureConfig.copy(relativeMouseMode = mode)
                                 if (sessionActivity != null) sessionActivity.saveActiveRelativeMouseMode(mode)
-                                else GesturePrefs.save(context, null, gestureConfig)
+                                else {
+                                    val current = GesturePrefs.read(context)
+                                    GesturePrefs.save(context, null, current.copy(relativeMouseMode = mode))
+                                }
                                 onChanged()
                             }
                     }
