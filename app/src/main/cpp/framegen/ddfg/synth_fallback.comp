@@ -110,7 +110,7 @@ void main() {
     vec3 C0 = texture(uPrev, pA).rgb;
     vec3 C1 = texture(uCurr, pB).rgb;
 
-    // ── Importance Z_i = -(photometric residual + lambda * FB-inconsistency) ──
+    // ── Per-candidate photometric and forward/backward confidence ─────────────
     // Photometric (brightness constancy): warp the sample point across the pair
     // by its own flow and measure luma disagreement. A good match -> ~0 residual
     // -> high importance.
