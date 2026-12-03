@@ -140,12 +140,10 @@ void main() {
     float photoTrustB = 1.0 - smoothstep(0.04, 0.18, eB);
     float trustA = clamp(consistA * photoTrustA * insideA, 0.0, 1.0);
     float trustB = clamp(consistB * photoTrustB * insideB, 0.0, 1.0);
-    // Normalize only across trusted candidates so a rejected score cannot
-    // change the weight of the candidate that remains usable.
-    float zmax = (trustA > 0.0 && trustB > 0.0) ? max(Z0, Z1)
-                : (trustA > 0.0 ? Z0 : Z1);
-    float W0 = tau0 * exp(beta * (Z0 - zmax)) * trustA;
-    float W1 = tau1 * exp(beta * (Z1 - zmax)) * trustB;
+    // Keep rejected candidates out of the exponential and use unshifted
+    // scores so a candidate approaching zero trust cannot rescale the other.
+    float W0 = (trustA > 0.0) ? tau0 * exp(beta * Z0) * trustA : 0.0;
+    float W1 = (trustB > 0.0) ? tau1 * exp(beta * Z1) * trustB : 0.0;
     float Wsum = W0 + W1;
 
     vec3 warped = (Wsum > 1e-8) ? (W0 * C0 + W1 * C1) / Wsum
