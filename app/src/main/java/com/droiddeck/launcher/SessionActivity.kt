@@ -4164,6 +4164,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         recognizedGesture = null
     }
 
+    fun activeGestureScope() = gestureGame
+
     fun activeGestureConfig() = com.droiddeck.launcher.input.GesturePrefs.read(this, gestureGame)
 
     fun saveActiveRelativeMouseMode(mode: Int) {
