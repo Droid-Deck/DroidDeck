@@ -36,7 +36,7 @@ object SessionArtifacts {
         try { collecting.add(dir) } finally { collectingLock.unlock() }
     }
 
-    private fun collectionDone(dir: File) {
+    internal fun collectionDone(dir: File) {
         collectingLock.lock()
         try { collecting.remove(dir); collectingDone.signalAll() } finally { collectingLock.unlock() }
     }
@@ -46,11 +46,14 @@ object SessionArtifacts {
         try { return dir in collecting } finally { collectingLock.unlock() }
     }
 
-    fun awaitCollections(timeoutMs: Long = 30_000) {
+    fun awaitCollections(timeoutMs: Long = 30_000, dir: File? = null) {
+        val target = dir?.absoluteFile?.normalize()
         collectingLock.lock()
         try {
             var left = java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(timeoutMs)
-            while (collecting.isNotEmpty() && left > 0) left = collectingDone.awaitNanos(left)
+            while (left > 0 && (if (target == null) collecting.isNotEmpty() else collecting.any { it.absoluteFile.normalize() == target })) {
+                left = collectingDone.awaitNanos(left)
+            }
         } finally {
             collectingLock.unlock()
         }

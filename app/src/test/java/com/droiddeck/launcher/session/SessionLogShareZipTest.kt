@@ -6,10 +6,14 @@ import java.text.SimpleDateFormat
 import java.util.UUID
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.zip.ZipFile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.After
 import org.junit.Before
@@ -84,6 +88,59 @@ class SessionLogShareZipTest {
             out.deleteRecursively()
             secondOut.deleteRecursively()
             session.deleteRecursively()
+        }
+    }
+
+    @Test fun aShareWaitsForTheEndedSessionsLogCollection() {
+        SessionLogShare.clear(app)
+        val session = File(LinuxRuntime.logDir(app), "2026-12-03-01-steam").apply { mkdirs() }
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            File(session, "session.log").writeText("booted\n")
+            SessionArtifacts.collectionStarted(session)
+            val zip = pool.submit<File?> { zipOnThisThread(File(session.path)) }
+            assertThrows(TimeoutException::class.java) { zip.get(500, TimeUnit.MILLISECONDS) }
+            File(session, "steam").mkdirs()
+            File(session, "steam/content_log.txt").writeText("AppID 550 App update changed : Running Update,Preallocating,\n")
+            SessionArtifacts.collectionDone(session)
+            ZipFile(zip.get(20, TimeUnit.SECONDS)!!).use { archive ->
+                assertNotNull(archive.getEntry("${session.name}/steam/content_log.txt"))
+            }
+        } finally {
+            SessionArtifacts.collectionDone(session)
+            pool.shutdownNow()
+            SessionLogShare.clear(app)
+            session.deleteRecursively()
+        }
+    }
+
+    @Test fun aShareDoesNotWaitForAnotherSessionsCollection() {
+        SessionLogShare.clear(app)
+        val session = File(LinuxRuntime.logDir(app), "2026-12-03-02-steam").apply { mkdirs() }
+        val other = File(LinuxRuntime.logDir(app), "2026-12-03-03-steam").apply { mkdirs() }
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            File(session, "session.log").writeText("booted\n")
+            SessionArtifacts.collectionStarted(other)
+            val zip = pool.submit<File?> { zipOnThisThread(session) }
+            ZipFile(zip.get(20, TimeUnit.SECONDS)!!).use { archive ->
+                assertNotNull(archive.getEntry("${session.name}/session.log"))
+            }
+        } finally {
+            SessionArtifacts.collectionDone(other)
+            pool.shutdownNow()
+            SessionLogShare.clear(app)
+            session.deleteRecursively()
+            other.deleteRecursively()
+        }
+    }
+
+    private fun zipOnThisThread(session: File): File? {
+        installJvmSecureSourceOpener()
+        try {
+            return SessionLogShare.zipFolder(app, session)
+        } finally {
+            resetSecureSourceOpener()
         }
     }
 

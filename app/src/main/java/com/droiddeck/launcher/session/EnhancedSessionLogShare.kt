@@ -205,6 +205,7 @@ internal object EnhancedSessionLogShare {
             limits.maxFilesPerArchive < 1 || limits.maxBytesPerFile < 1 || limits.maxBytesTotal < 1) {
             return emptyList()
         }
+        SessionArtifacts.awaitCollections(dir = folder)
         val out = SessionLogShare.shareDir(context).apply { deleteRecursively(); mkdirs() }
         val stageLease = acquireDiagnosticStage(context, out.name)
         val stage = stageLease.directory
@@ -265,6 +266,7 @@ internal object EnhancedSessionLogShare {
             limits.maxFilesPerArchive < 1 || limits.maxBytesPerFile < 1 || limits.maxBytesTotal < 1) {
             return null
         }
+        SessionArtifacts.awaitCollections(dir = folder)
         val out = outputDirectory.apply { deleteRecursively(); mkdirs() }
         val redactionLearningComplete = LogRedactor.learnFromRuntime(LinuxRuntime.rootDir(context))
         val discovery = collect(context, folder, limits.maxDiscoveredFiles, legacy = true)
