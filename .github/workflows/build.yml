@@ -1,39 +1,13 @@
-name: Build APK
-run-name: ${{ github.event_name == 'pull_request' && format('building pr {0} on {1} against {2}', github.event.pull_request.number, github.event.pull_request.head.sha, github.event.pull_request.base.sha) || format('building {0} on {1}', github.ref_name, github.sha) }}
+name: Build Thor paired compositor probe (artifact only)
+run-name: Verify exact paired compositor probe on ${{ github.sha }}
 
 on:
   push:
-    branches: [ main ]
-    paths-ignore:
-      - '**/*.md'
-      - 'LICENSE'
-      - '.gitignore'
-      - 'docs/**'
-      - '.github/ISSUE_TEMPLATE/**'
-  pull_request:
-    branches: [ main ]
-    types: [ opened, synchronize, reopened, ready_for_review ]
-    paths-ignore:
-      - '**/*.md'
-      - 'LICENSE'
-      - '.gitignore'
-      - 'docs/**'
-      - '.github/ISSUE_TEMPLATE/**'
-  workflow_dispatch:
-    inputs:
-      rebuild_preloads:
-        description: Rebuild preloads instead of reusing the approved binary snapshot
-        type: boolean
-        default: false
+    branches: [build/thor-host-producer-fence-affb0da]
 
 permissions:
   contents: read
   actions: read
-  pull-requests: write
-
-concurrency:
-  group: build-${{ github.event.pull_request.number || (github.event_name == 'push' && 'main') || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:
   source:
@@ -141,23 +115,13 @@ jobs:
           retention-days: 14
           overwrite: true
 
-  components-runner:
-    needs: source
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
-    uses: ./.github/workflows/pick-runner.yml
-    secrets:
-      RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
-
   components:
     name: Prepare verified components
-    needs: [source, components-runner]
+    needs: [source]
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
-    runs-on: ${{ fromJSON(needs.components-runner.outputs.labels) }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
-      - name: Reclaim files a cancelled container build left owned by root
-        if: runner.environment == 'self-hosted'
-        run: sudo -n chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE" || echo "::warning::could not reclaim $GITHUB_WORKSPACE"
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
@@ -167,9 +131,6 @@ jobs:
             !/docs/releases/media/
           sparse-checkout-cone-mode: false
           persist-credentials: false
-      - name: Clear scratch earlier runs left behind
-        if: runner.environment == 'self-hosted'
-        run: bash tools/ci/clear-runner-scratch.sh "$GITHUB_WORKSPACE"
       - name: Merge the pinned APK base
         if: github.event_name == 'pull_request'
         env:
@@ -343,25 +304,15 @@ jobs:
           retention-days: 14
           overwrite: true
 
-  build-runner:
-    needs: [components]
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
-    uses: ./.github/workflows/pick-runner.yml
-    secrets:
-      RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
-
   build:
-    needs: [source, components, xbox, build-runner]
+    needs: [source, components, xbox]
     name: Compile APK
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
-    runs-on: ${{ fromJSON(needs.build-runner.outputs.labels) }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     outputs:
       variants: ${{ steps.variants.outputs.list }}
     steps:
-      - name: Reclaim files a cancelled container build left owned by root
-        if: runner.environment == 'self-hosted'
-        run: sudo -n chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE" || echo "::warning::could not reclaim $GITHUB_WORKSPACE"
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
@@ -372,10 +323,6 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
           submodules: recursive
-
-      - name: Clear scratch earlier runs left behind
-        if: runner.environment == 'self-hosted'
-        run: bash tools/ci/clear-runner-scratch.sh "$GITHUB_WORKSPACE"
 
       - name: Check human authorship
         env:
@@ -693,14 +640,16 @@ jobs:
         id: build
         env:
           DROIDDECK_BUILD_LABEL: ${{ steps.build-label.outputs.label }}
-          SGDB_API_KEY: ${{ secrets.SGDB_API_KEY }}
         run: |
           set -o pipefail
           python3 tools/powervr/fetch.py
           python3 tools/release/runtime_inputs.py record
-          ./gradlew assembleRelease --console=plain -PndkVersion="$NDK_VERSION" 2>&1 | tee /tmp/build.log
+          ./gradlew assembleRelease --console=plain -PdroiddeckFrameAcquireProbe=true -PndkVersion="$NDK_VERSION" 2>&1 | tee /tmp/build.log
           python3 tools/release/check_session_assets.py app/build/outputs/apk/release/app-release.apk
           python3 tools/release/runtime_inputs.py apk app/build/outputs/apk/release/app-release.apk
+          unzip -p app/build/outputs/apk/release/app-release.apk lib/arm64-v8a/libdroiddeckwayland.so > "$RUNNER_TEMP/compositor-probe.so"
+          LC_ALL=C grep -aFq 'debug.droiddeck.frame_acquire_pid' "$RUNNER_TEMP/compositor-probe.so"
+          rm "$RUNNER_TEMP/compositor-probe.so"
 
       - name: Check the store engines' library
         run: |
@@ -767,17 +716,6 @@ jobs:
           retention-days: 30
           compression-level: 0
           overwrite: true
-
-      - name: Report on the pull request
-        if: always() && github.event_name == 'pull_request'
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          BUILD_OUTCOME: ${{ steps.build.outcome }}
-          APK_OUTCOME: ${{ steps.apk-upload.outcome }}
-        run: bash tools/release/report-build.sh
 
   store-tests:
     name: Store engines host tests
@@ -930,123 +868,3 @@ jobs:
           PYTHON_RESULT: ${{ needs.python-tests.result }}
           STORE_RESULT: ${{ needs.store-tests.result }}
         run: test "$BUILD_RESULT" = success && test "$PYTHON_RESULT" = success && test "$STORE_RESULT" = success
-
-  sign:
-    needs: [build, checks]
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    permissions:
-      contents: read
-      actions: read
-    uses: ./.github/workflows/sign.yml
-    with:
-      environment: signing-main
-      variants: ${{ needs.build.outputs.variants }}
-    secrets: inherit
-
-  scan:
-    needs: sign
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    permissions:
-      contents: read
-    uses: ./.github/workflows/scan.yml
-    with:
-      artifact: droiddeck-signed
-      variant: standard
-    secrets: inherit
-
-  packs:
-    needs: [build, checks]
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    permissions:
-      contents: read
-      actions: read
-    uses: ./.github/workflows/publish-packs.yml
-    secrets: inherit
-
-  announce:
-    needs: [build, sign, packs]
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      pull-requests: read
-    env:
-      CI_REPO: Droid-Deck/DroidDeck-CI
-      KEEP_DAYS: 14
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: droiddeck-signed-*
-          merge-multiple: true
-          path: signed
-
-      - uses: actions/create-github-app-token@v2
-        id: ci-token
-        with:
-          app-id: ${{ vars.DROIDDECK_CI_APP_ID }}
-          private-key: ${{ secrets.DROIDDECK_CI_APP_KEY }}
-          owner: Droid-Deck
-          repositories: DroidDeck-CI
-
-      - name: Describe the change
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash tools/release/describe-build.sh
-
-      - name: Publish to DroidDeck-CI
-        id: publish
-        env:
-          GH_TOKEN: ${{ steps.ci-token.outputs.token }}
-        run: bash tools/release/publish-ci.sh
-
-      - name: Post the Preview build to Discord
-        env:
-          WEBHOOK: ${{ secrets.DISCORD_BUILDS_WEBHOOK }}
-          GH_TOKEN: ${{ github.token }}
-          RELEASE: ${{ steps.publish.outputs.release }}
-          APK: ${{ steps.publish.outputs.apk }}
-        run: bash tools/release/announce-preview.sh
-
-
-  catalog:
-    needs: announce
-    if: ${{ always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.announce.result != 'skipped' }}
-    uses: ./.github/workflows/update-catalog.yml
-    secrets: inherit
-
-  retire-tests:
-    needs: catalog
-    if: ${{ always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.catalog.result == 'success' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      pull-requests: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: actions/create-github-app-token@v2
-        id: ci-token
-        with:
-          app-id: ${{ vars.DROIDDECK_CI_APP_ID }}
-          private-key: ${{ secrets.DROIDDECK_CI_APP_KEY }}
-          owner: Droid-Deck
-          repositories: DroidDeck-CI
-      - name: Delete the test builds this Preview build replaces
-        env:
-          SOURCE_GITHUB_TOKEN: ${{ github.token }}
-          CI_GITHUB_TOKEN: ${{ steps.ci-token.outputs.token }}
-        run: python3 tools/release/retire_test_builds.py
-
-  catalog-after-retire:
-    needs: retire-tests
-    if: ${{ always() && needs.retire-tests.result == 'success' }}
-    uses: ./.github/workflows/update-catalog.yml
-    secrets: inherit

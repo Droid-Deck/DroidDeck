@@ -164,6 +164,9 @@ android {
         externalNativeBuild {
             cmake {
                 arguments '-DANDROID_STL=c++_shared'
+                if (project.findProperty('droiddeckFrameAcquireProbe') == 'true') {
+                    arguments '-DDROIDDECK_FRAME_ACQUIRE_PROBE=ON'
+                }
                 arguments "-DDROIDDECK_VITURE_SDK_DIR=${vitureSdkDir.toString().replace('\\', '/')}"
                 arguments "-DDROIDDECK_UVC_DIR=${uvcDir.toString().replace('\\', '/')}"
             }

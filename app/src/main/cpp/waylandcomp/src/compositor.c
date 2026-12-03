@@ -23,6 +23,11 @@
 #include "linux-dmabuf-v1-server-protocol.h"
 #include "sc_layer.h"
 #include "ahb_swapchain.h"
+#include "frame_acquire.h"
+#ifdef DROIDDECK_FRAME_ACQUIRE_PROBE
+#include "droiddeck-frame-acquire-v1-server-protocol.h"
+#include <sys/system_properties.h>
+#endif
 #include "display_buffers.h"
 #include "viewporter-server-protocol.h"
 #include "droiddeck-desktop-v1-server-protocol.h"
@@ -210,6 +215,7 @@ struct surface {
     struct wl_list link;
 
     struct wl_resource *pending_buffer;
+    struct dd_frame_acquire pending_frame_acquire, frame_acquire;
     struct wl_listener pending_buffer_destroy;
     int pending_attach;
     int pending_src_set, pending_dst_set;
@@ -826,6 +832,7 @@ static void unmap_toplevel(struct surface *s) {
 }
 
 static void drop_dmabuf(struct surface *s, int paced) {
+    dd_frame_acquire_clear(&s->frame_acquire);
     if (s->dmabuf) {
         wl_list_remove(&s->dmabuf_destroy.link);
         if (buffer_shown_elsewhere(s->dmabuf, s)) {
@@ -841,18 +848,21 @@ static void drop_dmabuf(struct surface *s, int paced) {
 
 static void on_dmabuf_destroyed(struct wl_listener *l, void *data) {
     struct surface *s = wl_container_of(l, s, dmabuf_destroy);
+    dd_frame_acquire_clear(&s->frame_acquire);
     wl_list_remove(&s->dmabuf_destroy.link);
     s->dmabuf = NULL;
 }
 
 static void on_pending_buffer_destroyed(struct wl_listener *l, void *data) {
     struct surface *s = wl_container_of(l, s, pending_buffer_destroy);
+    dd_frame_acquire_clear(&s->pending_frame_acquire);
     wl_list_remove(&s->pending_buffer_destroy.link);
     wl_list_init(&s->pending_buffer_destroy.link);
     s->pending_buffer = NULL;
 }
 
 struct surface_state {
+    struct dd_frame_acquire frame_acquire;
     struct wl_resource *buffer;
     struct wl_listener buffer_destroy;
     int attach;
@@ -865,6 +875,7 @@ struct surface_state {
 
 static void on_state_buffer_destroyed(struct wl_listener *l, void *data) {
     struct surface_state *st = wl_container_of(l, st, buffer_destroy);
+    dd_frame_acquire_clear(&st->frame_acquire);
     wl_list_remove(&st->buffer_destroy.link);
     wl_list_init(&st->buffer_destroy.link);
     st->buffer = NULL;
@@ -873,6 +884,8 @@ static void on_state_buffer_destroyed(struct wl_listener *l, void *data) {
 
 static void surface_state_take(struct surface *s, struct surface_state *st) {
     st->attach = s->pending_attach;
+    st->frame_acquire = s->pending_frame_acquire;
+    s->pending_frame_acquire.fd_plus_one = 0;
     st->buffer = s->pending_buffer;
     wl_list_init(&st->buffer_destroy.link);
     if (st->buffer) {
@@ -1185,6 +1198,7 @@ static void surface_attach(struct wl_client *c, struct wl_resource *r,
     if (s->pending_buffer) wl_list_remove(&s->pending_buffer_destroy.link);
     wl_list_init(&s->pending_buffer_destroy.link);
     s->pending_buffer = buffer;
+    dd_frame_acquire_clear(&s->pending_frame_acquire);
     s->pending_attach = 1;
     if (buffer) {
         s->pending_buffer_destroy.notify = on_pending_buffer_destroyed;
@@ -1450,6 +1464,7 @@ static void surface_state_apply(struct surface *s, struct surface_state *st) {
 
         surface_drop_idle(s);
         buf_trace_attach(buffer);
+        dd_frame_acquire_clear(&s->frame_acquire);
         if (s->role == ROLE_CURSOR) {
             if (!buffer) {
                 cursor_publish_hidden();
@@ -1461,6 +1476,8 @@ static void surface_state_apply(struct surface *s, struct surface_state *st) {
             if (buffer) surface_hold_idle(s, buffer);
         } else if (db) {
             take_dmabuf(s, db, buffer);
+            s->frame_acquire = st->frame_acquire;
+            st->frame_acquire.fd_plus_one = 0;
         } else if (shm) {
             drop_dmabuf(s, 1);
             take_shm(s, shm, buffer);
@@ -1473,6 +1490,7 @@ static void surface_state_apply(struct surface *s, struct surface_state *st) {
             if (buffer) send_buffer_release(buffer);
         }
     }
+    dd_frame_acquire_clear(&st->frame_acquire);
     pending_releases_apply(s);
 
     wl_list_for_each(child, &s->children, child_link) {
@@ -1537,6 +1555,7 @@ static void settle_unwaited(void) {
 }
 
 static void surface_state_discard(struct surface_state *st) {
+    dd_frame_acquire_clear(&st->frame_acquire);
     struct wl_resource *cb, *tmp;
     wl_list_remove(&st->buffer_destroy.link);
     wl_resource_for_each_safe(cb, tmp, &st->frames) wl_resource_destroy(cb);
@@ -1548,6 +1567,8 @@ static void surface_state_merge(struct surface_state *older, struct surface_stat
     if (older->attach && !newer->attach) {
         newer->attach = 1;
         newer->buffer = older->buffer;
+        newer->frame_acquire = older->frame_acquire;
+        older->frame_acquire.fd_plus_one = 0;
         wl_list_remove(&older->buffer_destroy.link);
         wl_list_init(&older->buffer_destroy.link);
         if (newer->buffer) {
@@ -1699,6 +1720,90 @@ static const struct wl_surface_interface surface_impl = {
     .offset = surface_offset,
 };
 
+int droiddeck_surface_dup_acquire(const struct surface *s, const struct dmabuf_buffer *b) {
+    return s && s->dmabuf && s->dmabuf_buf == b ? dd_frame_acquire_dup(&s->frame_acquire) : -1;
+}
+
+#ifdef DROIDDECK_FRAME_ACQUIRE_PROBE
+// Private, signed test fixture only. The shell designates a single verified
+// pre-exec Gamescope PID; same-UID clients and all other Wayland globals keep
+// their ordinary behavior but cannot bind (or use) this protocol.
+static int frame_acquire_peer_allowed(const struct wl_client *client) {
+    char value[PROP_VALUE_MAX] = {0};
+    int len = __system_property_get("debug.droiddeck.frame_acquire_pid", value);
+    if (len <= 0 || len >= (int)sizeof(value) || value[0] < '1' || value[0] > '9')
+        return 0;
+    int wanted = 0;
+    for (int i = 0; i < len; i++) {
+        int digit = value[i] - '0';
+        if (digit < 0 || digit > 9 || wanted > (INT_MAX - digit) / 10)
+            return 0;
+        wanted = wanted * 10 + digit;
+    }
+    pid_t peer_pid = 0;
+    uid_t peer_uid = (uid_t)-1;
+    wl_client_get_credentials(client, &peer_pid, &peer_uid, NULL);
+    return wanted > 1 && peer_pid == wanted && peer_uid == getuid();
+}
+
+static bool frame_acquire_global_filter(const struct wl_client *client, const struct wl_global *global, void *data) {
+    return wl_global_get_interface(global) != &droiddeck_frame_acquire_v1_interface ||
+           frame_acquire_peer_allowed(client);
+}
+
+static void frame_acquire_destroy(struct wl_client *client, struct wl_resource *resource) {
+    wl_resource_destroy(resource);
+}
+
+static void frame_acquire_set(struct wl_client *client, struct wl_resource *resource,
+                              struct wl_resource *surface, struct wl_resource *buffer, int32_t fd) {
+    if (!frame_acquire_peer_allowed(client)) {
+        close(fd);
+        wl_resource_post_error(resource, DROIDDECK_FRAME_ACQUIRE_V1_ERROR_UNAUTHORIZED_PEER,
+                               "paired capture peer is not authorized");
+        return;
+    }
+    struct surface *s = NULL;
+    if (surface && buffer && wl_resource_get_client(surface) == client &&
+        wl_resource_get_client(buffer) == client &&
+        wl_resource_instance_of(surface, &wl_surface_interface, &surface_impl) &&
+        get_dmabuf(buffer))
+        s = wl_resource_get_user_data(surface);
+    if (!s || !s->pending_attach || s->pending_buffer != buffer) {
+        close(fd);
+        wl_resource_post_error(resource, DROIDDECK_FRAME_ACQUIRE_V1_ERROR_INVALID_ATTACHMENT,
+                               "fence does not match pending DMA-BUF attachment");
+        return;
+    }
+    enum dd_frame_acquire_result result = dd_frame_acquire_set(&s->pending_frame_acquire, fd);
+    if (result == DD_ACQUIRE_DUPLICATE)
+        wl_resource_post_error(resource, DROIDDECK_FRAME_ACQUIRE_V1_ERROR_DUPLICATE_FENCE,
+                               "pending attachment already has a fence");
+    else if (result == DD_ACQUIRE_INVALID)
+        wl_resource_post_error(resource, DROIDDECK_FRAME_ACQUIRE_V1_ERROR_INVALID_FENCE,
+                               "expected an already signaled Linux sync_file");
+}
+
+static const struct droiddeck_frame_acquire_v1_interface frame_acquire_impl = {
+    .destroy = frame_acquire_destroy,
+    .set_acquire_fence = frame_acquire_set,
+};
+
+static void bind_frame_acquire(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
+    if (!frame_acquire_peer_allowed(client)) {
+        wl_client_post_implementation_error(client, "paired capture peer is not authorized");
+        return;
+    }
+    struct wl_resource *resource =
+        wl_resource_create(client, &droiddeck_frame_acquire_v1_interface, 1, id);
+    if (!resource) {
+        wl_client_post_no_memory(client);
+        return;
+    }
+    wl_resource_set_implementation(resource, &frame_acquire_impl, NULL, NULL);
+}
+#endif
+
 static void detach_from_parent(struct surface *s) {
     if (!s->parent) return;
     wl_list_remove(&s->child_link);
@@ -1708,6 +1813,7 @@ static void detach_from_parent(struct surface *s) {
 
 static void surface_resource_destroy(struct wl_resource *r) {
     struct surface *s = wl_resource_get_user_data(r);
+    dd_frame_acquire_clear(&s->pending_frame_acquire);
     struct surface *child, *tmp;
     struct wl_resource *cb, *cbtmp;
 
@@ -4985,6 +5091,12 @@ int droiddeck_wayland_run(void) {
     wl_global_create(display, &zwp_relative_pointer_manager_v1_interface, 1, NULL, bind_relative_pointer_manager);
     droiddeck_ext_init(display);
     ahb_swapchain_init(display);
+#ifdef DROIDDECK_FRAME_ACQUIRE_PROBE
+    if (ahb_swapchain_advertised()) {
+        wl_display_set_global_filter(display, frame_acquire_global_filter, NULL);
+        wl_global_create(display, &droiddeck_frame_acquire_v1_interface, 1, NULL, bind_frame_acquire);
+    }
+#endif
     display_buffers_init(display);
 
 
