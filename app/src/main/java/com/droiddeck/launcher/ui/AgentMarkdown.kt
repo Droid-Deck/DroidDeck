@@ -60,7 +60,8 @@ internal sealed interface ReplyPart {
     data class Picture(val alt: String, val path: String) : ReplyPart
 }
 
-private val PICTURE_LINE = Regex("""^\s*!\[([^\]]*)]\(\s*<?(?:file://)?(/[^)>]*?)>?\s*\)\s*$""")
+private val PICTURE_LINE = Regex("""^\s*!\[([^\]]*)]\(\s*(?:<(?:file://)?(/[^>]*)>|(?:file://)?(/[^)<>]*?))\s*\)\s*$""")
+private val FENCE = Regex("""^ {0,3}(`{3,}|~{3,})(.*)$""")
 
 /** Splits [text] at lines that hold only an image of a local absolute path, outside code fences. */
 internal fun replyParts(text: String): List<ReplyPart> {
@@ -72,16 +73,19 @@ internal fun replyParts(text: String): List<ReplyPart> {
     }
     var fence: String? = null
     for (line in text.lines()) {
-        val opening = line.trimStart().take(3)
+        val marker = FENCE.matchEntire(line)
         val picture = if (fence == null) PICTURE_LINE.matchEntire(line) else null
+        val open = fence
         when {
             picture != null -> {
                 flush()
-                parts += ReplyPart.Picture(picture.groupValues[1].trim(), picture.groupValues[2].trim())
+                val path = picture.groupValues[2].ifEmpty { picture.groupValues[3] }
+                parts += ReplyPart.Picture(picture.groupValues[1].trim(), path.trim())
                 continue
             }
-            fence == null && (opening == "```" || opening == "~~~") -> fence = opening
-            fence != null && opening == fence -> fence = null
+            marker == null -> Unit
+            open == null -> fence = marker.groupValues[1]
+            marker.groupValues[1].let { it[0] == open[0] && it.length >= open.length } && marker.groupValues[2].isBlank() -> fence = null
         }
         prose.append(line).append('\n')
     }
