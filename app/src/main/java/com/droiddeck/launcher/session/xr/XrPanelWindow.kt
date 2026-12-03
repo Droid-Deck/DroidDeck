@@ -71,12 +71,14 @@ internal class XrPanelWindow(
     private var surface: Surface,
     width: Int,
     height: Int,
+    startPaused: Boolean,
     private val content: @Composable () -> Unit,
 ) {
+    private var paused = startPaused
     private val owner = PanelOwner()
     private val textInput = TextInputService(XrTextInput())
     private val display: VirtualDisplay = context.getSystemService(DisplayManager::class.java).createVirtualDisplay(
-        "DroidDeck XR panel", width, height, XrUnits.DPI, surface, DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY,
+        "DroidDeck XR panel", width, height, XrUnits.DPI, surface.takeUnless { paused }, DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY,
     )
     private val presentation = PanelPresentation(context, display.display)
     private var downTime = 0L
@@ -97,8 +99,6 @@ internal class XrPanelWindow(
     }
 
     val displayId: Int get() = display.display.displayId
-
-    private var paused = false
 
     fun resize(surface: Surface, width: Int, height: Int) {
         this.surface = surface

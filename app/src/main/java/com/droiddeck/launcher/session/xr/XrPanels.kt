@@ -302,8 +302,9 @@ internal object XrPanels {
             synchronized(lock) {
                 if (panel !in panels) return@post
                 panel.window = runCatching {
-                    XrPanelWindow(context, surface, state.pixelWidth, state.pixelHeight) { panel.content(panel.cursorState) }
-                        .also { it.pause(!drawing) }
+                    XrPanelWindow(context, surface, state.pixelWidth, state.pixelHeight, startPaused = !drawing) {
+                        panel.content(panel.cursorState)
+                    }
                 }.onFailure {
                     Log.w(TAG, "could not show the ${kind.key} panel", it)
                     panels -= panel
