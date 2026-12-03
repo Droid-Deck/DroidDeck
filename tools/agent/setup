@@ -63,6 +63,28 @@ if [ ! -x "$sdk/cmdline-tools/latest/bin/sdkmanager" ]; then
   mv "$sdk/cmdline-tools/cmdline-tools" "$sdk/cmdline-tools/latest"
 fi
 export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-arm64
+# Ubuntu's default JDK can be newer than the Gradle wrapper supports, so every shell and Gradle run
+# here uses 17, the SDK above and the qemu-wrapped aapt2, not only dd-lab-build's.
+grep -q 'droiddeck-agent-gradle' "$HOME/.bashrc" 2>/dev/null ||
+  printf '\n# droiddeck-agent-gradle\nexport JAVA_HOME=%s ANDROID_HOME="$HOME/android-sdk"\n' "$JAVA_HOME" >> "$HOME/.bashrc"
+mkdir -p "$HOME/.gradle"
+touch "$HOME/.gradle/gradle.properties"
+for setting in "org.gradle.java.home=$JAVA_HOME" "android.aapt2FromMavenOverride=$HOME/aapt2/aapt2"; do
+  sed -i "/^${setting%%=*}=/d" "$HOME/.gradle/gradle.properties"
+  echo "$setting" >> "$HOME/.gradle/gradle.properties"
+done
+# The NDK's compilers are x86-64 only, so DroidDeck's native code is left to CI, as dd-lab-build does,
+# and Conscrypt ships no aarch64 Linux library for Robolectric to load.
+mkdir -p "$HOME/.gradle/init.d"
+cat > "$HOME/.gradle/init.d/droiddeck-device.gradle" <<'GRADLE'
+settingsEvaluated { settings ->
+  if (settings.rootProject.name != 'DroidDeck') return
+  gradle.startParameter.excludedTaskNames += ':app:buildVkBridgeServer'
+  gradle.allprojects {
+    tasks.withType(org.gradle.api.tasks.testing.Test).configureEach { systemProperty 'robolectric.conscryptMode', 'OFF' }
+  }
+}
+GRADLE
 (set +o pipefail; yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null)
 "$sdk/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;35.0.0" >/dev/null
 
