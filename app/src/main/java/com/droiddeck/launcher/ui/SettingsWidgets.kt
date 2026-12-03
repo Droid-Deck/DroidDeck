@@ -87,6 +87,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.node.currentValueOf
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -164,21 +165,28 @@ private data class BumpersElement(val onPrevious: () -> Unit, val onNext: () -> 
 }
 
 internal class BumpersNode(var onPrevious: () -> Unit, var onNext: () -> Unit) :
-    Modifier.Node(), androidx.compose.ui.input.key.KeyInputModifierNode {
+    Modifier.Node(), androidx.compose.ui.input.key.KeyInputModifierNode, androidx.compose.ui.node.CompositionLocalConsumerModifierNode {
     override fun onAttach() { PageBumpers.attached += this }
     override fun onDetach() { PageBumpers.attached -= this }
     override fun onPreKeyEvent(event: androidx.compose.ui.input.key.KeyEvent): Boolean = PageBumpers.handle(event.nativeKeyEvent, this)
     override fun onKeyEvent(event: androidx.compose.ui.input.key.KeyEvent): Boolean = false
+
+    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+    fun step(previous: Boolean) {
+        if (previous) onPrevious() else onNext()
+        // Android keeps touch mode through gamepad buttons, and the pages move the focus only outside it.
+        val input = currentValueOf(LocalInputModeManager)
+        if (input.inputMode != InputMode.Keyboard) input.requestInputMode(InputMode.Keyboard)
+    }
 }
 
-/** LB and RB reach the newest bumper area on screen even when the focus is outside it, as LT and RT reach the rail. */
 internal object PageBumpers {
     val attached = ArrayList<BumpersNode>()
 
     fun handle(event: KeyEvent, node: BumpersNode? = attached.lastOrNull()): Boolean {
         val previous = event.keyCode == KeyEvent.KEYCODE_BUTTON_L1
         if (node == null || (!previous && event.keyCode != KeyEvent.KEYCODE_BUTTON_R1)) return false
-        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) { if (previous) node.onPrevious() else node.onNext() }
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) node.step(previous)
         return true
     }
 }
