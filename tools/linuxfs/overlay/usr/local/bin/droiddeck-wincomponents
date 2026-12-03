@@ -613,6 +613,7 @@ def apply(compat_path, app_id, selection=SELECTION, store=STORE, pending=PENDING
             if foreign_component(rel, saved, machines, dist, game):
                 if path is not None and not path.is_symlink():
                     path.unlink()
+                keep[rel] = cid
                 continue
             target = path or (pfx / rel)
             os.replace(saved, target)

@@ -3509,6 +3509,12 @@ def arm64ec_program_image(imports):
     return bytes(image)
 
 
+def arm64x_program_image(imports):
+    image = bytearray(arm64ec_program_image(imports))
+    image[68:70] = (0xAA64).to_bytes(2, "little")
+    return bytes(image)
+
+
 def bytes_path(folder, data):
     path = folder / "image.exe"
     path.write_bytes(data)
@@ -3595,7 +3601,7 @@ class ForeignSystemDllTest(unittest.TestCase):
     def visual_cpp_prefix(self, tmp):
         proton, compat, windows = self.prefix(tmp)
         builtins = proton.parent / "files/lib/wine/aarch64-windows"
-        for name in ("vcruntime140.dll", "msvcp140.dll", "concrt140.dll", "vulkan-1.dll"):
+        for name in ("vcruntime140.dll", "msvcp140.dll", "concrt140.dll", "vulkan-1.dll", "d3dcompiler_47.dll"):
             (builtins / name).write_bytes(program_image(0xAA64, []))
             (windows / "system32" / name.upper()).write_bytes(pe_image(0x8664))
         return proton, compat, windows
@@ -3625,6 +3631,51 @@ class ForeignSystemDllTest(unittest.TestCase):
                 str(compat), str(proton), {"STEAM_COMPAT_INSTALL_PATH": str(Path(tmp) / "missing")}))
             for name in ("VCRUNTIME140.DLL", "MSVCP140.DLL"):
                 self.assertFalse((windows / "system32" / name).is_symlink())
+
+    def arm64_game(self, tmp, exe_imports, plugin_imports=()):
+        game = Path(tmp) / "common/Game"
+        binaries = game / "BinArm64"
+        binaries.mkdir(parents=True)
+        (game / "Game.exe").write_bytes(program_image(0x8664, ["kernel32.dll"]))
+        (binaries / "Game.arm64.exe").write_bytes(program_image(0xAA64, exe_imports))
+        (binaries / "plugin.dll").write_bytes(arm64x_program_image(list(plugin_imports)))
+        return {"STEAM_COMPAT_INSTALL_PATH": str(game)}
+
+    def test_x64_dlls_an_arm64_game_image_imports_are_replaced_by_the_builtins(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton, compat, windows = self.visual_cpp_prefix(tmp)
+            env = self.arm64_game(tmp, ["MSVCP140.dll", "D3DCOMPILER_47.dll"], ["VCRUNTIME140.dll"])
+            fixed = MODULE["repair_foreign_system_dlls"](str(compat), str(proton), env)
+            self.assertEqual(["system32/D3DCOMPILER_47.DLL (machine 0x8664)", "system32/MSVCP140.DLL (machine 0x8664)",
+                              "system32/VCRUNTIME140.DLL (machine 0x8664)"], fixed)
+            for name in ("D3DCOMPILER_47.DLL", "MSVCP140.DLL", "VCRUNTIME140.DLL"):
+                self.assertTrue((windows / "system32" / name).is_symlink())
+                self.assertEqual(0xAA64, MODULE["pe_machine"](windows / "system32" / name))
+            for name in ("CONCRT140.DLL", "VULKAN-1.DLL"):
+                self.assertFalse((windows / "system32" / name).is_symlink())
+                self.assertEqual(0x8664, MODULE["pe_machine"](windows / "system32" / name))
+            self.assertEqual([], MODULE["restore_compatible_system_dlls"](str(compat), str(proton), env))
+            self.assertEqual([], MODULE["repair_foreign_system_dlls"](str(compat), str(proton), env))
+            self.assertEqual(3, len(MODULE["restore_compatible_system_dlls"](str(compat), str(proton))))
+            self.assertFalse((windows / "system32/D3DCOMPILER_47.DLL").is_symlink())
+
+    def test_x64_dlls_an_arm64_game_does_not_import_stay(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton, compat, windows = self.visual_cpp_prefix(tmp)
+            env = self.arm64_game(tmp, ["kernel32.dll"], ["user32.dll"])
+            self.assertEqual([], MODULE["repair_foreign_system_dlls"](str(compat), str(proton), env))
+            for name in ("D3DCOMPILER_47.DLL", "MSVCP140.DLL", "VCRUNTIME140.DLL"):
+                self.assertFalse((windows / "system32" / name).is_symlink())
+
+    def test_non_runtime_dlls_stay_for_x64_and_arm64ec_games(self):
+        for shipping in (program_image(0x8664, ["MSVCP140.dll", "D3DCOMPILER_47.dll"]),
+                         arm64ec_program_image(["D3DCOMPILER_47.dll"])):
+            with tempfile.TemporaryDirectory() as tmp:
+                proton, compat, windows = self.visual_cpp_prefix(tmp)
+                env = self.arm64ec_game(tmp, shipping)
+                self.assertEqual([], MODULE["repair_foreign_system_dlls"](str(compat), str(proton), env))
+                for name in ("D3DCOMPILER_47.DLL", "MSVCP140.DLL"):
+                    self.assertEqual(0x8664, MODULE["pe_machine"](windows / "system32" / name))
 
     def test_arm64ec_images_below_the_scanned_depth_are_ignored(self):
         with tempfile.TemporaryDirectory() as tmp:

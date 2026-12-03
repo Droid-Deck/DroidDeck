@@ -174,20 +174,27 @@ def program_imports(builtins):
     return PROGRAM_IMPORTS[key]
 
 
-def game_arm64ec_imports(folder):
+def game_imports(folder):
     key = str(folder)
     if key not in GAME_IMPORTS:
-        names = set()
+        arm64, arm64ec = set(), set()
         root = os.path.realpath(folder)
         for top, dirs, files in os.walk(root):
             if os.path.relpath(top, root).count(os.sep) >= GAME_DEPTH:
                 dirs[:] = []
             for entry in files:
+                if not entry.lower().endswith((".exe", ".dll")):
+                    continue
                 path = os.path.join(top, entry)
-                if (entry.lower().endswith((".exe", ".dll")) and pe_machine(path) == 0x8664
-                        and pe_has_arm64ec_metadata(path)):
-                    names |= pe_imports(path) or set()
-        GAME_IMPORTS[key] = frozenset(names)
+                machine = pe_machine(path)
+                if machine == 0xAA64:
+                    found = arm64
+                elif machine == 0x8664 and pe_has_arm64ec_metadata(path):
+                    found = arm64ec
+                else:
+                    continue
+                found |= pe_imports(path) or set()
+        GAME_IMPORTS[key] = (frozenset(arm64), frozenset(arm64ec))
     return GAME_IMPORTS[key]
 
 
@@ -198,8 +205,10 @@ def machine_compatible(path, machines, machine=None, builtins=None, name=None, g
             return True
         imported = program_imports(builtins) if builtins is not None else None
         name = (name or Path(path).name).lower()
-        if game and VC_RUNTIME.fullmatch(name) and name in game_arm64ec_imports(game):
-            return False
+        if game:
+            arm64, arm64ec = game_imports(game)
+            if name in arm64 or (name in arm64ec and VC_RUNTIME.fullmatch(name)):
+                return False
         return imported is not None and name not in imported
     if machine == 0x8664 and pe_has_arm64ec_metadata(path):
         return False
