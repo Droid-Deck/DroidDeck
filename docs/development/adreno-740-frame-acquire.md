@@ -58,6 +58,10 @@ No experimental worker reservation, bind, or pidfd-denial marker appeared. The t
 
 The game and cap settings were not changed. No native fence or performance result was produced. The official `11af783` build was restored to idle with all test gates clear and the Android process monitor on. Next, identify which allowed argument differs before changing any guard.
 
+**Live argument classification, update at about 17:16 UTC.** In a bounded read-only observation of the same signed diagnostic setup, a fresh real broker worker under the app UID matched both Wayland peer connections. The Wayland backend, HDR and ordinary options, single argument delimiter, and final `steam` argument were as expected. The live child-script token referred to `droiddeck-session` but did not match either literal spelling currently allowed. The kernel's command-line representation can differ from the broker input, so this is a candidate explanation for the rejection, not proof of the exact input mismatch.
+
+Next, compare the pinned launcher resolver with the broker matcher. Only if the identity is established, require that exact canonical app-owned child script; do not accept a basename match. Wrong inode, path escapes, and trailing options must still be rejected. No game settings or FPS data changed. Official `11af783` was restored and the gate remained clear.
+
 ## Hypotheses and next test
 
 1. The adjacent-build drop is consistent with the missing-fence guard routing a previously fast path to copy. Explicitly disabling native zero-copy reproduces the same rate, but does not establish why the copy wait is about 46 ms.
