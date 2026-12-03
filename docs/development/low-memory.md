@@ -85,6 +85,27 @@ session log says so once a minute.
 With no shortage nothing is compressed. A game that fits in memory is never touched, and Steam
 is no longer compressed on a timer.
 
+## File page cache
+
+The session worker samples `MemFree` and `Active(file)` plus `Inactive(file)` every three
+seconds. Its first valid sample establishes the growth baseline without discarding startup cache.
+When `MemFree` is under 2.5 GiB with 768 MiB of file-LRU growth, or under 1 GiB with 128 MiB of
+growth, it requests `posix_fadvise(DONTNEED)` on regular files of at least 8 MiB under the Linux
+root and selected game storage. This mechanism originated in Kurt Himebauch's PR #3439; #3465
+hardens the same worker and native bridge rather than introducing another reclaim path.
+
+Scans are at least two minutes apart, including empty scans. Passes are at least 30 seconds
+apart measured from completion, using a monotonic clock. Traversal and advice stop when session
+ownership is lost. Native opens reject symbolic links in every component, use nonblocking mode,
+and validate the opened descriptor's file type and size. Each completed pass is logged to the
+session log and `events.jsonl`.
+
+Advice is a best-effort request, not evidence that memory was freed or that a low-memory kill
+was prevented. It can cause later disk reads. File cache is shared by inode, so another reader of
+the same eligible file may also need to reread it. Files outside the selected roots, mapped pages,
+anonymous memory, GPU allocations and explicit user settings are not targeted. Reporter testing
+is still required to establish whether this prevents the base Thor's idle-session termination.
+
 ## Reading the client back
 
 Once the client has been compressed, it is read back in one request when the game has exited,
