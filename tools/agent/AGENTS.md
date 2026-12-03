@@ -59,7 +59,8 @@ The source is checked out at `/root/DroidDeck` once the Agent tab's build tools 
   process, and the conversation continues on the new build.
 - Python tests run from the repository root: `python3 -m unittest tools.tests.test_x`. Some fail on
   the device on `origin/main` too; run them on a worktree of `origin/main` before blaming a change.
-- Gradle unit tests rarely run on the device. Leave them to CI and say so rather than retrying.
+- Gradle runs on the device once the build tools are set up, but slowly: run the test classes that cover
+  your change, and leave full suites and native builds to CI.
 - If `git push` asks for credentials, run `gh auth setup-git` once.
 - Commits and pull requests you make are the user's own: no co-author line, AI credit or
   generated-by note.
