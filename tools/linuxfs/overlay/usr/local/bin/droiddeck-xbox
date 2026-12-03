@@ -158,16 +158,21 @@ def game_config(exe):
         return None
     for folder in list(path.parents)[:4]:
         config = folder / 'MicrosoftGame.config'
-        if config.is_file():
-            return config
-        # The Xbox store accepts the file name in any case (XboxManifest.read).
+        if not config.is_file():
+            # The Xbox store accepts the file name in any case (XboxManifest.read).
+            try:
+                config = next((entry for entry in sorted(folder.iterdir())
+                               if entry.name.lower() == 'microsoftgame.config' and entry.is_file()), None)
+            except OSError:
+                config = None
+        if config is None:
+            continue
+        # As in droiddeck-game-env, a manifest that does not parse gives way to one in a parent folder.
         try:
-            config = next((entry for entry in sorted(folder.iterdir())
-                           if entry.name.lower() == 'microsoftgame.config' and entry.is_file()), None)
-        except OSError:
-            config = None
-        if config is not None:
-            return config
+            ElementTree.fromstring(config.read_bytes())
+        except (OSError, ElementTree.ParseError):
+            continue
+        return config
     return None
 
 
