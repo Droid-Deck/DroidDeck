@@ -173,6 +173,7 @@ internal class BumpersNode(var onPrevious: () -> Unit, var onNext: () -> Unit) :
 
     @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
     fun step(previous: Boolean) {
+        releaseFocusedTextField(currentValueOf(androidx.compose.ui.platform.LocalView))
         if (previous) onPrevious() else onNext()
         // Android keeps touch mode through gamepad buttons, and the pages move the focus only outside it.
         val input = currentValueOf(LocalInputModeManager)

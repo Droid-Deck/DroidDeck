@@ -795,10 +795,12 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
         val stepScope = androidx.compose.runtime.rememberCoroutineScope()
         val pageKeyNow = androidx.compose.runtime.rememberUpdatedState(s.pageKey)
         var railHold by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+        val stepView = androidx.compose.ui.platform.LocalView.current
         val tabStep = androidx.compose.runtime.rememberUpdatedState { step: Int ->
             if (!processSettingsPageVisible) {
                 val keys = navigationKeys(s)
                 keys.getOrNull(keys.indexOf(railSelectionNow.value) + step)?.let { key ->
+                    releaseFocusedTextField(stepView)
                     PageSwipe.direction = step
                     if (s.dualScreen) { onRailSelect(key); return@let }
                     showRailPage(key, false)
