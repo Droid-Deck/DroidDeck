@@ -3,8 +3,8 @@ package com.droiddeck.launcher.input
 import kotlin.math.abs
 
 /**
- * Holding the middle button still opens the session menu. While the session reads the mouse over USB, Android has
- * no cursor, so this is how a mouse reaches the menu and, through it, the system again.
+ * Holding the middle button still opens the session menu. While the session captures the mouse or reads it over USB,
+ * Android has no cursor, so this is how a mouse reaches the menu and, through it, the system again.
  */
 class MouseMenuHold(
     private val schedule: (Runnable, Long) -> Unit,
