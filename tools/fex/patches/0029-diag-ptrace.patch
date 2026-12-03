@@ -85,6 +85,26 @@ index d2626fd..1dc85de 100644
    switch (ActionMasked) {
    // Unknown actions behave like RET_KILL_PROCESS.
    default:
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
+index 078faed..94db594 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
+@@ -199,7 +199,15 @@ static fextl::string GetShebangInterpFilename(const fextl::string& Filename) {
+   return Interp;
+ }
+ 
++static uint64_t ExecveHandlerImpl(FEXCore::Core::CpuStateFrame* Frame, const char* pathname, char* const* argv, char* const* envp, ExecveAtArgs Args);
+ uint64_t ExecveHandler(FEXCore::Core::CpuStateFrame* Frame, const char* pathname, char* const* argv, char* const* envp, ExecveAtArgs Args) {
++  ::dprintf(2, "DDPT %d execve path=[%s] dirfd=%d flags=%#x a0=[%s] a1=[%s] a2=[%s]\n", ::getpid(), pathname, Args.dirfd, Args.flags,
++            argv && argv[0] ? argv[0] : "", argv && argv[0] && argv[1] ? argv[1] : "", argv && argv[0] && argv[1] && argv[2] ? argv[2] : "");
++  uint64_t R = ExecveHandlerImpl(Frame, pathname, argv, envp, Args);
++  ::dprintf(2, "DDPT %d execve result=%ld\n", ::getpid(), (long)R);
++  return R;
++}
++static uint64_t ExecveHandlerImpl(FEXCore::Core::CpuStateFrame* Frame, const char* pathname, char* const* argv, char* const* envp, ExecveAtArgs Args) {
+   auto SyscallHandler = FEX::HLE::_SyscallHandler;
+   Frame->Thread->CTX->FlushAndCloseCodeMap();
+ 
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Passthrough.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Passthrough.cpp
 index 602e175..de49917 100644
 --- a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Passthrough.cpp
