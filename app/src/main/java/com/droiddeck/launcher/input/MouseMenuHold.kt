@@ -12,7 +12,7 @@ class MouseMenuHold(
     private val onMenu: () -> Unit,
 ) {
     private var holding = false
-    private var travel = 0
+    private var travel = 0f
     private val fire = Runnable {
         if (!holding) return@Runnable
         holding = false
@@ -23,13 +23,16 @@ class MouseMenuHold(
         if (index != MIDDLE) return
         cancel(fire)
         holding = down
-        travel = 0
+        travel = 0f
         if (down) schedule(fire, HOLD_MS)
     }
 
-    fun onMove(dx: Int, dy: Int) {
+    fun onMove(dx: Int, dy: Int) = onTravel((abs(dx) + abs(dy)).toFloat())
+
+    /** Adds the distance the pointer moved, summed over every sample, so motion that cancels out still counts. */
+    fun onTravel(distance: Float) {
         if (!holding) return
-        travel += abs(dx) + abs(dy)
+        travel += distance
         if (travel > SLOP) reset()
     }
 
