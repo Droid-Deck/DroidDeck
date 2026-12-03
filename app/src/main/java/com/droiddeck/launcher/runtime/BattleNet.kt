@@ -143,12 +143,6 @@ object BattleNet {
 
     fun installed(context: Context) = CLIENT.installed(context)
 
-    fun profile(context: Context): Pair<String, String>? = CLIENT.profile(context)
-
-    fun icon(context: Context): File? = CLIENT.icon(context)
-
-    fun launcherEntry(installed: Boolean, art: File? = null): com.droiddeck.launcher.frontend.Library.SteamGame? = CLIENT.launcherEntry(installed, art)
-
     internal fun title(uid: String): Title? {
         val id = uid.lowercase()
         TITLES.firstOrNull { it.uid == id }?.let { return it }

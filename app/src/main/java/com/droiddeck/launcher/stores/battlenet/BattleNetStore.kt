@@ -23,7 +23,6 @@ import java.util.concurrent.atomic.AtomicLong
 
 object BattleNetClient {
     private const val TAG = "BattleNetClient"
-    val DOWNLOAD_KEY: String get() = BattleNet.CLIENT.downloadKey
     const val REQUEST = "battlenet-request"
     private const val CONFIG = "pfx/drive_c/users/steamuser/AppData/Roaming/Battle.net/Battle.net.config"
     private val work = Executors.newSingleThreadExecutor { r -> Thread(r, "battlenet-client") }
