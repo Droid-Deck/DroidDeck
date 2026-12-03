@@ -79,14 +79,23 @@ class CiChecksTest(unittest.TestCase):
         steps = yaml.safe_load((ROOT / '.github/workflows/unit-tests.yml').read_text())['jobs']['unit-tests']['steps']
         script = next(step['run'] for step in steps if step.get('id') == 'unit-tests')
         central = 'https://repo.maven.apache.org/maven2/'
-        sdk = 'https://repo1.maven.org/maven2/org/robolectric/android-all-instrumented/sdk.jar'
+        native = f'{central}org/robolectric/nativeruntime-dist-compat/1.0.18/nativeruntime-dist-compat-1.0.18.jar'
+        sdk = 'https://repo1.maven.org/maven2/org/robolectric/android-all-instrumented/sdk.jar.sha512'
+        gradle_error = 'org.gradle.internal.resource.transport.http.HttpErrorStatusCodeException'
+        get_error = f"Could not GET '{native}'. Received status code 429 from server: Too Many Requests"
         mirror = '-ProbolectricMavenMirror=https://maven-central.storage-download.googleapis.com/maven2'
         # These two resolvers report the status and URL in opposite orders.
         cases = [
             ('ok', 0, 0, 0, 1),
-            (f'Could not GET {central}org/robolectric/nativeruntime-dist-compat/lib.jar. Received status code 429', 1, 0, 0, 2),
+            (f'Could not GET {native}. Received status code 429', 1, 0, 0, 2),
             (f'Server returned HTTP response code: 429 for URL: {sdk}', 1, 9, 9, 2),
+            (f'    Caused by: {gradle_error}: {get_error}', 1, 0, 0, 2),
+            (f'    Caused by: java.io.IOException: Server returned HTTP response code: 429 for URL: {sdk}', 1, 0, 0, 2),
+            (f'Failed to get resource: GET. [HTTP HTTP/1.1 429 Too Many Requests: {native})]\n'
+             'java.lang.AssertionError: expected a visible window', 7, 0, 7, 1),
             ('AssertionError: expected 429', 7, 0, 7, 1),
+            (f'AssertionError: expected status code 429 for URL: {sdk}', 7, 0, 7, 1),
+            (f'Caused by: java.lang.AssertionError: {get_error}', 7, 0, 7, 1),
             (f'Could not GET {central}other/group/lib.jar. Received status code 429', 8, 0, 8, 1),
         ]
         for message, first, retry, expected, attempts in cases:
@@ -97,8 +106,12 @@ class CiChecksTest(unittest.TestCase):
                                   'case "$*" in *-ProbolectricMavenMirror=*) exit "$RETRY";; esac\n'
                                   'echo "$MESSAGE"\nexit "$FIRST"\n')
                 gradle.chmod(0o755)
-                env = dict(os.environ, NDK_VERSION='test', MESSAGE=message, FIRST=str(first), RETRY=str(retry))
-                result = subprocess.run(['bash', '-e', '-c', script], cwd=root, env=env, capture_output=True)
+                sleep = root / 'sleep'
+                sleep.write_text('#!/bin/sh\necho "sleep $*" >> calls\n')
+                sleep.chmod(0o755)
+                env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'],
+                           NDK_VERSION='test', MESSAGE=message, FIRST=str(first), RETRY=str(retry))
+                result = subprocess.run(['bash', '-e', '-c', script], cwd=root, env=env, capture_output=True, timeout=15)
                 self.assertEqual(result.returncode, expected, result.stdout)
                 calls = (root / 'calls').read_text().splitlines()
                 self.assertEqual(len(calls), attempts)

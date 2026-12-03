@@ -133,7 +133,8 @@ jobs:
           : > "$log"
           mirror=()
           central='https://(repo1\.maven\.org|repo\.maven\.apache\.org)/maven2/org/robolectric/'
-          limited='(response code: 429|status code 429|429 Too Many Requests)'
+          gradle_error='((Caused by: )?org\.gradle\.internal\.resource\.transport\.http\.HttpErrorStatusCodeException: |>[[:space:]]+)?'
+          java_error='((Caused by: )?java\.io\.IOException: )?'
           # A Maven 429 fails every test class that needs the missing jar. The jars an attempt did get stay for the next.
           for wait in 60 180 0; do
             status=0
@@ -142,7 +143,9 @@ jobs:
             if [ "$status" = 0 ] || [ "$wait" = 0 ]; then
               exit "$status"
             fi
-            if [ "${#mirror[@]}" = 0 ] && grep -Eiq "$central.*$limited|$limited.*$central" "$attempt_log"; then
+            if [ "${#mirror[@]}" = 0 ] && grep -qE \
+                -e "^[[:space:]]*${gradle_error}Could not (GET|HEAD) '?${central}[^'[:space:]]+'?\. Received status code 429([[:space:]]|$)" \
+                -e "^[[:space:]]*${java_error}Server returned HTTP response code: 429 for URL: ${central}[^[:space:]]+" "$attempt_log"; then
               mirror=(-ProbolectricMavenMirror=https://maven-central.storage-download.googleapis.com/maven2)
               echo "::notice::Maven Central rate limited Robolectric. Retrying unit tests with the Google Cloud mirror." | tee -a "$log"
               continue
