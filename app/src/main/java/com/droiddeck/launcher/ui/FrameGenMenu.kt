@@ -102,31 +102,29 @@ internal fun FrameGenMenu(
             Text("ZeroPacer" + if (pacerEnabled) " ✓" else "")
         }
 
-        if (selectedEngine != null) {
-            val multiplierEnabled = mode.engine != FrameGen.ENGINE_LSFG || lossless.ready
-            Row(
-                Modifier.fillMaxWidth().padding(top = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                (2..4).forEach { multiplier ->
-                    val selected = mode.multiplier == multiplier && mode.target == 0
-                    val pickMultiplier = {
-                        onPick(mode.copy(multiplier = multiplier, target = 0))
-                    }
-                    OutlinedButton(
-                        onClick = pickMultiplier,
-                        enabled = multiplierEnabled,
-                        modifier = Modifier.weight(1f).controllerConfirm(
-                            enabled = multiplierEnabled,
-                            onClick = pickMultiplier,
-                        ),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = if (selected) colors.secondary.copy(alpha = 0.18f) else colors.surface,
-                            contentColor = if (selected) colors.secondary else colors.onSurface,
-                        ),
-                    ) { Text("${multiplier}×") }
+        val multiplierEnabled = mode.engine != FrameGen.ENGINE_LSFG || lossless.ready
+        Row(
+            Modifier.fillMaxWidth().padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            (2..4).forEach { multiplier ->
+                val selected = mode.multiplier == multiplier && mode.target == 0
+                val pickMultiplier = {
+                    onPick(mode.copy(multiplier = multiplier, target = 0))
                 }
+                OutlinedButton(
+                    onClick = pickMultiplier,
+                    enabled = multiplierEnabled,
+                    modifier = Modifier.weight(1f).controllerConfirm(
+                        enabled = multiplierEnabled,
+                        onClick = pickMultiplier,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = if (selected) colors.secondary.copy(alpha = 0.18f) else colors.surface,
+                        contentColor = if (selected) colors.secondary else colors.onSurface,
+                    ),
+                ) { Text("${multiplier}×") }
             }
         }
 
