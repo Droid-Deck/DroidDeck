@@ -22,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import android.content.Context
+import android.os.Build
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -72,6 +73,12 @@ object Themes {
     var gradientColors by mutableStateOf(DEFAULT_PRIMARY to DEFAULT_SECONDARY)
         private set
 
+    var gradientFromSystem by mutableStateOf(false)
+        private set
+
+    var systemColors by mutableStateOf<Pair<Int, Int>?>(null)
+        private set
+
     var customColors by mutableStateOf(CustomThemeColors())
         private set
 
@@ -105,6 +112,9 @@ object Themes {
 
     fun loadGradient(context: Context) {
         gradientColors = SessionPrefs.gradientColors(context)
+        gradientFromSystem = SessionPrefs.gradientFromSystem(context)
+        systemColors = if (Build.VERSION.SDK_INT < 31) null
+            else context.getColor(android.R.color.system_accent1_400) to context.getColor(android.R.color.system_accent3_400)
         rgbSpeed = SessionPrefs.rgbSpeed(context)
         trueBlackHighlight = SessionPrefs.trueBlackHighlight(context)
         customColors = SessionPrefs.customThemeColors(context)
@@ -123,6 +133,11 @@ object Themes {
     fun setGradient(context: Context, primary: Int, secondary: Int) {
         SessionPrefs.setGradientColors(context, primary, secondary)
         gradientColors = primary to secondary
+    }
+
+    fun setGradientFromSystem(context: Context, on: Boolean) {
+        SessionPrefs.setGradientFromSystem(context, on)
+        gradientFromSystem = on
     }
 
     fun setCustomColors(context: Context, colors: CustomThemeColors) {
@@ -221,7 +236,10 @@ object Themes {
         if (id == INNER_GAMER) return innerGamer(rgbHue)
         if (id == TRUE_BLACK) return ThemeColors.trueBlack(trueBlackHighlight)
         if (id == CUSTOM) return customPalette(customColors)
-        if (id == GRADIENT) return ThemeColors.palette(gradientColors.first, gradientColors.second, R.string.theme_gradient, R.string.theme_gradient_detail)
+        if (id == GRADIENT) {
+            val (primary, secondary) = systemColors.takeIf { gradientFromSystem } ?: gradientColors
+            return ThemeColors.palette(primary, secondary, R.string.theme_gradient, R.string.theme_gradient_detail)
+        }
         return all.firstOrNull { it.id == id } ?: all[0]
     }
 }
