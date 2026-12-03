@@ -1,6 +1,6 @@
 # Adreno 740 frame loss when acquire fences are unavailable
 
-**Investigation, not a fix.** Evidence through December 3, 2026, about 16:39 UTC. The safety fallback stays in place. We have not accepted a producer fence on the Thor or verified an FPS benefit.
+**Investigation, not a fix.** Evidence through December 3, 2026, 16:51 UTC. The safety fallback stays in place. We have not accepted a producer fence on the Thor or verified an FPS benefit.
 
 ## Reproduction and controls
 
@@ -49,6 +49,10 @@ Two **ON** attempts failed closed before the host could bind the peer to the act
 The Android ARM64 gate compiled with the experiment enabled and disabled. The actual Kotlin/Java launch helper compiled against the Android SDK and a stub; targeted argument checks and native identity tests under sanitizers passed. Exact peer mapping and pidfd compatibility on the Thor remain unproven. The next step is the authorized artifact-only full host build. There is no new hardware, fence-acceptance, or FPS result.
 
 **About 16:39 UTC, full host build started.** The [artifact-only host run](https://github.com/Droid-Deck/DroidDeck/actions/runs/47152083922) pins `dda7301a4cc50c89532c80751169d4bb95b0cafe`. The app negotiates and issues the test grant for one session, without a manual property. The production workflow is unchanged and the run has no release credentials. A Linux fixture using real proc data and pidfds checked executable mapping and start time, revocation before GO, unmapping, and process exit. Native sanitizer checks passed with leak detection disabled only in the test sandbox. The hosted APK build and Thor acceptance and performance measurements are still pending.
+
+**16:51 UTC, signed Thor run.** The [host build](https://github.com/Droid-Deck/DroidDeck/actions/runs/47152083922) for `dda7301a4cc50c89532c80751169d4bb95b0cafe` passed. The test APK was signed locally and its certificate verified against the official build. There was no public release. The Thor consumed both one-shot flags and all four exact overrides, and Steam reached READY. The app broker's dedicated worker PID matched both Gamescope connections reported by the compositor's socket peer credentials. The earlier, short-lived `gamescope --version` process had a different PID. This confirms PID continuity on the real launcher path, not full launch or artifact admission.
+
+No experimental worker reservation, bind, or pidfd-denial marker appeared. The test failed closed before the demo, so the missing marker does not identify the denial stage or establish mapping or fence behavior. No fence was accepted and no uncapped comparison ran. The official `11af783` build was restored to idle with all test gates clear and the Android process monitor on. Next, add bounded stage/reason labels for setup admission without changing gate behavior.
 
 ## Hypotheses and next test
 
