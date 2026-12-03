@@ -364,13 +364,13 @@ object SessionPrefs {
         prefs(context).edit().putInt("libraryCardLevel", level).apply()
     }
 
-    fun libraryShowTitle(context: Context): Boolean = prefs(context).getBoolean("libraryShowTitle", true)
+    fun libraryShowTitle(context: Context): Boolean = prefs(context).getBoolean("libraryShowTitle", false)
 
     fun setLibraryShowTitle(context: Context, show: Boolean) {
         prefs(context).edit().putBoolean("libraryShowTitle", show).apply()
     }
 
-    fun libraryShowSize(context: Context): Boolean = prefs(context).getBoolean("libraryShowSize", true)
+    fun libraryShowSize(context: Context): Boolean = prefs(context).getBoolean("libraryShowSize", false)
 
     fun setLibraryShowSize(context: Context, show: Boolean) {
         prefs(context).edit().putBoolean("libraryShowSize", show).apply()
