@@ -29,6 +29,7 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
     }
 
     fun onXrActive(active: Boolean) {
+        XrPanels.setDrawing(active)
         if (active) {
             check(CompositorHost.isStarted) { "DroidDeck compositor is not running" }
             SessionService.resume(this)

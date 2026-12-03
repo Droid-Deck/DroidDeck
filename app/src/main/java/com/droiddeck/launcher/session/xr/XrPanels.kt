@@ -84,6 +84,10 @@ internal object XrPanels {
         private set
 
     private val main = Handler(Looper.getMainLooper())
+
+    /** Whether the headset shows the session; panels draw into their layers only then. */
+    @Volatile
+    private var drawing = false
     private val lock = Any()
     private val ops = ConcurrentLinkedQueue<() -> Unit>()
     private var source: XrLayerSource? = null
@@ -148,6 +152,26 @@ internal object XrPanels {
                 }
             }
         }
+    }
+
+    /**
+     * XR thread, as the session becomes visible or stops being so. OpenXR allows writing into a surface
+     * swapchain only while the session is visible or focused, and requires the writes to have stopped
+     * before xrEndSession, so this returns once the panels have stopped or started drawing.
+     */
+    fun setDrawing(visible: Boolean) {
+        val done = java.util.concurrent.CountDownLatch(1)
+        val apply = Runnable {
+            try {
+                drawing = visible
+                synchronized(lock) { panels.mapNotNull { it.window } }.forEach { it.pause(!visible) }
+            } finally {
+                done.countDown()
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) apply.run()
+        else if (main.post(apply) && !done.await(1, java.util.concurrent.TimeUnit.SECONDS))
+            Log.w(TAG, "panels did not ${if (visible) "start" else "stop"} drawing within a second")
     }
 
     /** Main thread: the immersive view is going; every panel goes with it. */
@@ -274,6 +298,7 @@ internal object XrPanels {
                 if (panel !in panels) return@post
                 panel.window = runCatching {
                     XrPanelWindow(context, surface, state.pixelWidth, state.pixelHeight) { panel.content(panel.cursorState) }
+                        .also { it.pause(!drawing) }
                 }.onFailure {
                     Log.w(TAG, "could not show the ${kind.key} panel", it)
                     panels -= panel

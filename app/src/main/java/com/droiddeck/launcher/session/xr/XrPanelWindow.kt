@@ -68,7 +68,7 @@ private class PanelOwner : LifecycleOwner, SavedStateRegistryOwner, ViewModelSto
  */
 internal class XrPanelWindow(
     private val context: Context,
-    surface: Surface,
+    private var surface: Surface,
     width: Int,
     height: Int,
     private val content: @Composable () -> Unit,
@@ -98,9 +98,19 @@ internal class XrPanelWindow(
 
     val displayId: Int get() = display.display.displayId
 
+    private var paused = false
+
     fun resize(surface: Surface, width: Int, height: Int) {
-        display.surface = surface
+        this.surface = surface
+        if (!paused) display.surface = surface
         display.resize(width, height, XrUnits.DPI)
+    }
+
+    /** Stops drawing into the panel's layer, or starts again. */
+    fun pause(pause: Boolean) {
+        if (pause == paused) return
+        paused = pause
+        display.surface = if (pause) null else surface
     }
 
     fun release() {
