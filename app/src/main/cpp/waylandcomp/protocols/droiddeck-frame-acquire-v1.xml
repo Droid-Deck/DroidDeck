@@ -6,7 +6,7 @@
       allocation. Binding does not opt the client out of ordinary wl_buffer
       release or existing synchronization protocols. The server advertises it
       only when it implements all semantics for the selected display path and
-      only to the test fixture's designated same-UID Gamescope peer.
+      only to the test fixture's app-authorized Gamescope worker.
     </description>
     <request name="destroy" type="destructor"/>
     <enum name="error">

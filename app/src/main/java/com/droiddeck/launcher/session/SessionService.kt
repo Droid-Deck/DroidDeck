@@ -712,7 +712,11 @@ class SessionService : Service() {
             // starts no workers) or owns them
             ownWorkers = synchronized(stopLock) {
                 if (gen != sessionGen || !SessionState.running) 0
-                else com.droiddeck.launcher.runtime.GuestWorkers.serve(this).also { guestWorkerSession = it }
+                else com.droiddeck.launcher.runtime.GuestWorkers.serve(this).also {
+                    guestWorkerSession = it
+                    if (SessionState.mode == MODE_STEAM)
+                        com.droiddeck.launcher.runtime.FrameAcquireWorkerProbe.arm(this, it, agentEnvironment)
+                }
             }
             if (ownWorkers > 0) {
                 guest.add("DD_SPAWN=" + com.droiddeck.launcher.runtime.GuestWorkers.socketName(this))

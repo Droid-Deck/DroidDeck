@@ -684,6 +684,7 @@ object GuestWorkers {
             }
         }
         context?.let { app -> drained.forEach { release(app, it) } }
+        FrameAcquireWorkerProbe.revoke(of)
         val pids = guestPids(of)
         if (pids.isEmpty()) return
         pids.forEach { Process.sendSignal(it, OsConstants.SIGTERM) }
@@ -901,16 +902,20 @@ object GuestWorkers {
             val owner = request.optInt("session", 0).coerceAtLeast(0)
             // The sender is the forked child (or droiddeck-spawn): its priority is the one the program would inherit
             val nice = runCatching { Process.getThreadPriority(client.peerCredentials.pid) }.getOrDefault(Process.THREAD_PRIORITY_DEFAULT)
+            val testWorker = FrameAcquireWorkerProbe.match(owner, root, file, argv, ack)
             val pid = start(app, command, env.map { (k, v) -> "$k=$v" }, programFds, targets, true, owner = owner, nice = nice, onExit = { code ->
+                if (testWorker != null && worker > 1) FrameAcquireWorkerProbe.revoke(owner, worker)
                 status = code
                 if (table != null && slot >= 0) reportExit(table, slot, code, parent, child, worker)
                 exited.countDown()
             }, confirmed = {
-                !ack || runCatching {
+                val confirmed = !ack || runCatching {
                     out.write("ok\n".toByteArray())
                     out.flush()
                     confirmedToHook = true
                 }.isSuccess
+                if (confirmed && testWorker != null) FrameAcquireWorkerProbe.publish(testWorker, worker)
+                confirmed
             }, commit = { started ->
                 worker = started
                 if (!ack) return@start true
@@ -930,6 +935,7 @@ object GuestWorkers {
                     ended && line.toString() == "go"
                 }.getOrDefault(false)
             })
+            if (pid <= 0 && testWorker != null && worker > 1) FrameAcquireWorkerProbe.revoke(owner, worker)
             handedOver = true
             programFds.filter { it !== table }.forEach { runCatching { it.close() } }
             if (pid <= 0) table?.let { runCatching { it.close() } }

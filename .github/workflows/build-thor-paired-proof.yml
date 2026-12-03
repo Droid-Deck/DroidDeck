@@ -648,7 +648,7 @@ jobs:
           python3 tools/release/check_session_assets.py app/build/outputs/apk/release/app-release.apk
           python3 tools/release/runtime_inputs.py apk app/build/outputs/apk/release/app-release.apk
           unzip -p app/build/outputs/apk/release/app-release.apk lib/arm64-v8a/libdroiddeckwayland.so > "$RUNNER_TEMP/compositor-probe.so"
-          LC_ALL=C grep -aFq 'debug.droiddeck.frame_acquire_pid' "$RUNNER_TEMP/compositor-probe.so"
+          LC_ALL=C grep -aFq 'frame acquire reserved one app-verified worker' "$RUNNER_TEMP/compositor-probe.so"
           rm "$RUNNER_TEMP/compositor-probe.so"
 
       - name: Check the store engines' library

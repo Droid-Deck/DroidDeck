@@ -18,6 +18,7 @@ HEAD = r'''
 #include <assert.h>
 #include <errno.h>
 #include <stdint.h>
+#include <stdbool.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/ioctl.h>
@@ -50,7 +51,7 @@ struct surface {
 };
 static int wl_surface_interface, surface_impl;
 static int peer_allowed=1;
-static int frame_acquire_peer_allowed(const struct wl_client *c) { (void)c; return peer_allowed; }
+static int frame_acquire_peer_allowed(const struct wl_client *c, bool verify_exec) { (void)c; return peer_allowed; }
 static struct wl_client *wl_resource_get_client(struct wl_resource *r) { return r->owner; }
 static void *wl_resource_get_user_data(struct wl_resource *r) { return r->data; }
 static int wl_resource_instance_of(struct wl_resource *r, const void *iface, const void *impl) {

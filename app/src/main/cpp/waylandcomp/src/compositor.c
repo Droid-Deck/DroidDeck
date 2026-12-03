@@ -26,7 +26,10 @@
 #include "frame_acquire.h"
 #ifdef DROIDDECK_FRAME_ACQUIRE_PROBE
 #include "droiddeck-frame-acquire-v1-server-protocol.h"
-#include <sys/system_properties.h>
+#include <sys/syscall.h>
+#include <sys/sysmacros.h>
+#include <sys/stat.h>
+#include "frame_worker_peer.h"
 #endif
 #include "display_buffers.h"
 #include "viewporter-server-protocol.h"
@@ -1725,30 +1728,119 @@ int droiddeck_surface_dup_acquire(const struct surface *s, const struct dmabuf_b
 }
 
 #ifdef DROIDDECK_FRAME_ACQUIRE_PROBE
-// Private, signed test fixture only. The shell designates a single verified
-// pre-exec Gamescope PID; same-UID clients and all other Wayland globals keep
-// their ordinary behavior but cannot bind (or use) this protocol.
-static int frame_acquire_peer_allowed(const struct wl_client *client) {
-    char value[PROP_VALUE_MAX] = {0};
-    int len = __system_property_get("debug.droiddeck.frame_acquire_pid", value);
-    if (len <= 0 || len >= (int)sizeof(value) || value[0] < '1' || value[0] > '9')
-        return 0;
-    int wanted = 0;
-    for (int i = 0; i < len; i++) {
-        int digit = value[i] - '0';
-        if (digit < 0 || digit > 9 || wanted > (INT_MAX - digit) / 10)
-            return 0;
-        wanted = wanted * 10 + digit;
+// Private signed fixture: only the app-owned worker decision may issue a grant.
+static pthread_mutex_t frame_worker_lock = PTHREAD_MUTEX_INITIALIZER;
+static char frame_worker_file[PATH_MAX];
+static struct dd_worker_grant frame_worker_grant;
+static int frame_worker_pidfd = -1;
+
+static uint64_t frame_worker_starttime(pid_t pid) {
+    char proc[64], line[4096];
+    snprintf(proc, sizeof(proc), "/proc/%d/stat", pid);
+    FILE *f = fopen(proc, "re");
+    if (!f) return 0;
+    bool read = fgets(line, sizeof(line), f) != NULL;
+    fclose(f);
+    if (!read) return 0;
+    char *p = strrchr(line, ')');
+    if (!p || p[1] != ' ') return 0;
+    p += 2;
+    // "state" is field 3, the kernel starttime is field 22.
+    for (int field = 3; field < 22; ++field) {
+        p = strchr(p, ' ');
+        if (!p) return 0;
+        while (*p == ' ') ++p;
     }
-    pid_t peer_pid = 0;
-    uid_t peer_uid = (uid_t)-1;
-    wl_client_get_credentials(client, &peer_pid, &peer_uid, NULL);
-    return wanted > 1 && peer_pid == wanted && peer_uid == getuid();
+    char *end;
+    errno = 0;
+    if (*p < '0' || *p > '9') return 0;
+    uint64_t start = strtoull(p, &end, 10);
+    return !errno && end != p && *end == ' ' ? start : 0;
+}
+
+void droiddeck_frame_worker_revoke(int owner, int pid) {
+    pthread_mutex_lock(&frame_worker_lock);
+    if (frame_worker_grant.owner == (uint32_t)owner &&
+        (!pid || frame_worker_grant.pid == (uint32_t)pid)) {
+        if (frame_worker_pidfd >= 0) close(frame_worker_pidfd);
+        frame_worker_pidfd = -1;
+        frame_worker_grant = (struct dd_worker_grant){0};
+    }
+    pthread_mutex_unlock(&frame_worker_lock);
+}
+
+int droiddeck_frame_worker_grant(int owner, pid_t pid, uint64_t expires, const char *path,
+                                 uint64_t expected_dev, uint64_t expected_ino) {
+    struct stat st;
+    if (owner <= 0 || pid <= 1 || !path ||
+        strlen(path) >= sizeof(frame_worker_file) || lstat(path, &st) < 0 || !S_ISREG(st.st_mode) ||
+        (uint64_t)st.st_dev != expected_dev || (uint64_t)st.st_ino != expected_ino ||
+        st.st_uid != getuid()) return 0;
+    int pidfd = syscall(__NR_pidfd_open, pid, 0);
+    if (pidfd < 0) {
+        droiddeck_log("probe", "frame acquire worker pidfd unavailable: %s", strerror(errno));
+        return 0; // No fallback to a recyclable PID.
+    }
+    uint64_t start = frame_worker_starttime(pid);
+    if (!start) { close(pidfd); return 0; }
+    pthread_mutex_lock(&frame_worker_lock);
+    if (frame_worker_pidfd < 0) {
+        strcpy(frame_worker_file, path);
+        frame_worker_grant = (struct dd_worker_grant){
+            .owner = owner, .uid = getuid(), .pid = pid, .start_ticks = start, .expires = expires,
+            .dev_major = major(st.st_dev), .dev_minor = minor(st.st_dev), .ino = st.st_ino,
+            .canonical_file = frame_worker_file, .app_launch_verified = true, .final_go = true,
+        };
+        frame_worker_pidfd = pidfd;
+        pidfd = -1;
+    }
+    pthread_mutex_unlock(&frame_worker_lock);
+    if (pidfd >= 0) { close(pidfd); return 0; }
+    droiddeck_log("probe", "frame acquire reserved one app-verified worker");
+    return 1;
+}
+
+static bool frame_worker_verified_exec_locked(const struct dd_worker_grant *g, uint64_t now) {
+    char proc[64], line[PATH_MAX + 128];
+    if (frame_worker_starttime(g->pid) != g->start_ticks) return false;
+    snprintf(proc, sizeof(proc), "/proc/%u/maps", g->pid);
+    FILE *f = fopen(proc, "re");
+    if (!f) return false;
+    bool matched = false;
+    size_t budget = 2 * 1024 * 1024;
+    while (budget && fgets(line, sizeof(line), f)) {
+        size_t n = strlen(line);
+        if (!n || line[n - 1] != '\n' || n > budget) break;
+        budget -= n;
+        if (dd_worker_grant_matches(g, g->owner, g->uid, g->pid, g->start_ticks, now, line)) {
+            matched = true;
+            break;
+        }
+    }
+    fclose(f);
+    return matched;
+}
+
+static int frame_acquire_peer_allowed(const struct wl_client *client, bool verify_exec) {
+    pid_t pid = 0;
+    uid_t uid = (uid_t)-1;
+    wl_client_get_credentials(client, &pid, &uid, NULL);
+    struct timespec t;
+    if (clock_gettime(CLOCK_BOOTTIME, &t) < 0) return 0;
+    uint64_t now = (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000;
+    pthread_mutex_lock(&frame_worker_lock);
+    const struct dd_worker_grant *g = &frame_worker_grant;
+    struct pollfd alive = {.fd = frame_worker_pidfd, .events = POLLIN};
+    bool allowed = frame_worker_pidfd >= 0 && uid == getuid() && pid > 1 &&
+                   g->pid == (uint32_t)pid && g->uid == uid && now < g->expires &&
+                   poll(&alive, 1, 0) == 0 && (!verify_exec || frame_worker_verified_exec_locked(g, now));
+    pthread_mutex_unlock(&frame_worker_lock);
+    return allowed;
 }
 
 static bool frame_acquire_global_filter(const struct wl_client *client, const struct wl_global *global, void *data) {
     return wl_global_get_interface(global) != &droiddeck_frame_acquire_v1_interface ||
-           frame_acquire_peer_allowed(client);
+           frame_acquire_peer_allowed(client, true);
 }
 
 static void frame_acquire_destroy(struct wl_client *client, struct wl_resource *resource) {
@@ -1757,7 +1849,7 @@ static void frame_acquire_destroy(struct wl_client *client, struct wl_resource *
 
 static void frame_acquire_set(struct wl_client *client, struct wl_resource *resource,
                               struct wl_resource *surface, struct wl_resource *buffer, int32_t fd) {
-    if (!frame_acquire_peer_allowed(client)) {
+    if (!frame_acquire_peer_allowed(client, false)) {
         close(fd);
         wl_resource_post_error(resource, DROIDDECK_FRAME_ACQUIRE_V1_ERROR_UNAUTHORIZED_PEER,
                                "paired capture peer is not authorized");
@@ -1790,7 +1882,7 @@ static const struct droiddeck_frame_acquire_v1_interface frame_acquire_impl = {
 };
 
 static void bind_frame_acquire(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
-    if (!frame_acquire_peer_allowed(client)) {
+    if (!frame_acquire_peer_allowed(client, true)) {
         wl_client_post_implementation_error(client, "paired capture peer is not authorized");
         return;
     }
@@ -1801,6 +1893,7 @@ static void bind_frame_acquire(struct wl_client *client, void *data, uint32_t ve
         return;
     }
     wl_resource_set_implementation(resource, &frame_acquire_impl, NULL, NULL);
+    droiddeck_log("probe", "frame acquire bound to app-issued worker and exact executable map");
 }
 #endif
 
