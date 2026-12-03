@@ -28,6 +28,11 @@ CLASSES = {
                      'Windows.Storage.Streams.DataWriter'),
 }
 CLASS_KEY = 'Software\\Microsoft\\WindowsRuntime\\ActivatableClassId\\'
+# Microsoft's original Xbox releases for PC install GameInputRedist.msi. Its GameInputService class starts a service that
+# needs Windows notification calls Wine lacks, and the emulator then stops with "Gaming Services must be installed";
+# without the class it uses Wine's builtin GameInput.
+BACK_COMPAT_IDENTITY = 'xbox360backwardcompatibil'
+GAMEINPUT_SERVICE = 'Software\\Classes\\CLSID\\{B773D0F8-01F8-41E7-9F23-6871DA0AACFF}'
 VIEW_DRIVES = 'xwvutsrqponmlkjihgfe'
 
 
@@ -186,6 +191,31 @@ def windows_arguments(text):
     return arguments
 
 
+def back_compat(config):
+    try:
+        root = ElementTree.fromstring(config.read_bytes())
+    except (OSError, ElementTree.ParseError):
+        return False
+    return any(node.tag.rsplit('}', 1)[-1] == 'Identity' and node.get('Name', '').lower().startswith(BACK_COMPAT_IDENTITY)
+               for node in root.iter())
+
+
+def remove_gameinput_service(proton, prefix, env):
+    try:
+        registry = (prefix / 'system.reg').read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        return
+    if '[%s]' % GAMEINPUT_SERVICE.replace('\\', '\\\\').lower() not in registry.lower():
+        return
+    try:
+        failed = subprocess.run([proton, 'run', 'reg.exe', 'delete', 'HKLM\\' + GAMEINPUT_SERVICE, '/f'],
+                                stdout=sys.stderr, env=env, timeout=90).returncode != 0
+    except (OSError, subprocess.TimeoutExpired):
+        failed = True
+    if failed:
+        print('droiddeck-xbox: GameInput service class could not be removed; launching with it', file=sys.stderr)
+
+
 def install_actions(config):
     try:
         root = ElementTree.fromstring(config.read_bytes())
@@ -218,7 +248,14 @@ def run_install_actions(proton, prefix, exe, env):
     if config is None:
         return
     done = prefix / 'drive_c' / 'ProgramData' / 'DroidDeck' / 'install-actions'
+    original_xbox = back_compat(config)
+    if original_xbox:
+        remove_gameinput_service(proton, prefix, env)
     for name, target, arguments in install_actions(config):
+        if original_xbox and target.name.lower().startswith('gameinputredist'):
+            print('droiddeck-xbox: original Xbox game: install action %s skipped (Wine\'s builtin GameInput is used)' % name,
+                  file=sys.stderr)
+            continue
         try:
             content = hashlib.sha256()
             with target.open('rb') as source:

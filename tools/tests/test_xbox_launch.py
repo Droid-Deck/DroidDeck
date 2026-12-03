@@ -199,6 +199,46 @@ class XboxLaunchTest(unittest.TestCase):
             self.assertTrue(command[4].startswith('Z:') and command[4].endswith('GameInputRedist.msi'))
             self.assertEqual(command[5:], ['/quiet'])
 
+    def test_original_xbox_games_skip_the_gameinput_redistributable_and_lose_its_service_class(self):
+        key = '[Software\\\\Classes\\\\CLSID\\\\{B773D0F8-01F8-41E7-9F23-6871DA0AACFF}] 1796254516\n'
+        with tempfile.TemporaryDirectory() as root:
+            game, prefix = Path(root) / 'game', Path(root) / 'pfx'
+            (game / 'Installers').mkdir(parents=True)
+            prefix.mkdir()
+            for name in ('GameInputRedist.msi', 'other.msi'):
+                (game / 'Installers' / name).write_bytes(b'msi')
+            (game / 'Emu.exe').write_bytes(b'exe')
+            actions = ('<CustomInstallActions><Folder>Installers</Folder><InstallActionList>'
+                       '<InstallAction File="GameInputRedist.msi" Name="InstallGameInput" Arguments="/quiet"/>'
+                       '<InstallAction File="other.msi" Name="Other"/></InstallActionList></CustomInstallActions>')
+            (game / 'MicrosoftGame.config').write_text(
+                '<Game><Identity Name="Xbox360BackwardCompatibil.PrimaryFuzionFrenzyFuzio"/>'
+                '<DesktopRegistration>%s</DesktopRegistration></Game>' % actions)
+            (prefix / 'system.reg').write_text('WINE REGISTRY Version 2\n\n' + key + '@="GameInputService"\n\n')
+            with patch('subprocess.run', return_value=subprocess.CompletedProcess([], 0)) as child, \
+                    patch('sys.stderr', new_callable=io.StringIO) as err:
+                xbox['run_install_actions']('/p', prefix, str(game / 'Emu.exe'), {'A': '1'})
+            self.assertEqual([call.args[0][:3] for call in child.call_args_list], [['/p', 'run', 'reg.exe'], ['/p', 'run', 'msiexec']])
+            self.assertEqual(child.call_args_list[0].args[0][3:],
+                             ['delete', 'HKLM\\Software\\Classes\\CLSID\\{B773D0F8-01F8-41E7-9F23-6871DA0AACFF}', '/f'])
+            self.assertTrue(child.call_args_list[1].args[0][4].endswith('other.msi'))
+            self.assertIn('InstallGameInput skipped', err.getvalue())
+            (prefix / 'system.reg').write_text('WINE REGISTRY Version 2\n')
+            with patch('subprocess.run') as child:
+                xbox['run_install_actions']('/p', prefix, str(game / 'Emu.exe'), {})
+            child.assert_not_called()
+            (game / 'MicrosoftGame.config').write_text(
+                '<Game><Identity Name="Microsoft.PsychonautsforWindows10"/><DesktopRegistration>%s</DesktopRegistration></Game>' % actions)
+            (prefix / 'system.reg').write_text('WINE REGISTRY Version 2\n\n' + key)
+            with patch('subprocess.run', return_value=subprocess.CompletedProcess([], 0)) as child:
+                xbox['run_install_actions']('/p', prefix / 'other', str(game / 'Emu.exe'), {})
+                xbox['remove_gameinput_service']('/p', prefix, {})
+            self.assertEqual([call.args[0][2] for call in child.call_args_list], ['msiexec', 'msiexec', 'reg.exe'])
+            with patch('subprocess.run', side_effect=subprocess.TimeoutExpired('reg.exe', 90)), \
+                    patch('sys.stderr', new_callable=io.StringIO) as err:
+                xbox['remove_gameinput_service']('/p', prefix, {})
+            self.assertIn('could not be removed', err.getvalue())
+
     def test_a_failed_install_action_is_retried_on_the_next_launch(self):
         with tempfile.TemporaryDirectory() as root:
             game, prefix = Path(root) / 'game', Path(root) / 'pfx'
