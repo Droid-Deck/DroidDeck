@@ -1235,6 +1235,15 @@ class LaunchTest(FexTestCase):
         self.assertEqual(emulated.call_args[0][2]["FEX_ROOTFS"], str(platform / "files"))
         self.assertEqual(FEX["required_runtime"](str(self.proton("1391110"))), "1628350")
 
+    def test_an_adopted_proton_keeps_the_runtime_of_its_original_manifest(self):
+        proton = self.proton("4183110")
+        folder = proton.parent
+        os.rename(folder / "toolmanifest.vdf", folder / "toolmanifest.vdf.droiddeck-orig")
+        self.write(folder / "toolmanifest.vdf", '"manifest"\n{\n  "commandline" "/droiddeck-proton-wrap %verb%"\n}\n')
+        self.assertEqual(FEX["required_runtime"](str(proton)), "4183110")
+        os.unlink(folder / "toolmanifest.vdf.droiddeck-orig")
+        self.assertEqual(FEX["required_runtime"](str(proton)), "1628350")
+
     def test_proton_action_keeps_the_prefix_and_runs_under_fex(self):
         self.fex_tool()
         self.runtime()
