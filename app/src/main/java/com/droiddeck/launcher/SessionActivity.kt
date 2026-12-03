@@ -1580,7 +1580,20 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     override fun xrTypeText(text: String) = xrKeys.type(text)
 
-    override fun xrImmersiveChanged(active: Boolean) = resizeOutputForWindow(surfaceW, surfaceH)
+    override fun xrImmersiveChanged(active: Boolean) {
+        if (active) {
+            if (immersiveFlatSize == null) immersiveFlatSize = SessionState.outputSize
+            resizeOutputForWindow(surfaceW, surfaceH)
+            return
+        }
+        val flat = immersiveFlatSize
+        immersiveFlatSize = null
+        if (windowOutputSize(surfaceW, surfaceH) == null && flat != null) applyOutputSize(flat)
+        else resizeOutputForWindow(surfaceW, surfaceH)
+    }
+
+    /** The output's size when the immersive view opened; this window may have no surface while it is up. */
+    private var immersiveFlatSize: Pair<Int, Int>? = null
 
     override fun xrTapKey(keyCode: Int) = xrKeys.tap(keyCode)
 
@@ -3120,7 +3133,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun windowOutputSize(width: Int, height: Int): Pair<Int, Int>? {
-        if (com.droiddeck.launcher.session.xr.XrPanels.immersiveActive && steamScreenShown()) return vrOutputSize(outputSize())
+        if (com.droiddeck.launcher.session.xr.XrPanels.immersiveActive) {
+            val flat = immersiveFlatSize ?: SessionState.outputSize
+            return if (steamScreenShown()) vrOutputSize(flat) else flat
+        }
         if (width <= 0 || height <= 0 || isInPictureInPictureMode) return null
         if (bottomGame != null) return when {
             SessionState.followScreen ->
@@ -3165,8 +3181,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun resizeOutputForWindow(width: Int, height: Int) {
+        applyOutputSize(windowOutputSize(width, height) ?: return)
+    }
+
+    private fun applyOutputSize(size: Pair<Int, Int>) {
         if (!CompositorHost.isStarted) return
-        val size = windowOutputSize(width, height) ?: return
         if (size == SessionState.outputSize) return
         Log.i(TAG, "output resized: ${SessionState.outputSize.first}x${SessionState.outputSize.second} -> ${size.first}x${size.second}")
         SessionState.outputSize = size
