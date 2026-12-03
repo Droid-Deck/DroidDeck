@@ -13,7 +13,7 @@ class SessionDrawerPageTest {
                 SessionDrawerPage.SESSION, SessionDrawerPage.MORE),
             pages.strip(),
         )
-        assertEquals(SessionDrawerPage.MORE, pages.step(SessionDrawerPage.CONTROLLER, -1))
+        assertEquals(SessionDrawerPage.MORE, pages.strip().step(SessionDrawerPage.CONTROLLER, -1))
     }
 
     @Test fun vrAchievementsAndTheAgentStartInsideMore() {
