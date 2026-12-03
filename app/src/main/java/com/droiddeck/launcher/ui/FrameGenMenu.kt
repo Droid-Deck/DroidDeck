@@ -34,6 +34,7 @@ internal fun FrameGenMenu(
     onResetGame: () -> Unit = {},
     focusModifier: Modifier = Modifier,
     legacyButtons: Boolean = false,
+    listLayout: Boolean = false,
 ) {
     val need = when {
         lossless.ready -> null
@@ -45,7 +46,6 @@ internal fun FrameGenMenu(
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     var pacerEnabled by remember { mutableStateOf(FrameGen.pacerEnabled(context)) }
-    var listLayout by remember { mutableStateOf(false) }
     val engines = listOf(FrameGen.ENGINE_LSFG to "LSFG", FrameGen.ENGINE_DDFG to "DDFG", FrameGen.ENGINE_ZEROFG to "ZeroFG")
 
     if (legacyButtons) {
