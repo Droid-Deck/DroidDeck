@@ -338,6 +338,18 @@ internal fun sessionBarModel(
 internal fun deckPanelTabs(context: Context, selected: DeckPanel, onSelect: (DeckPanel) -> Unit) =
     BarTabs(DeckPanel.entries.map { context.getString(it.label) }, selected.ordinal) { onSelect(DeckPanel.entries[it]) }
 
+/** Steam and Quick Access under the touch controls below the game, where a Deck has them. */
+internal fun padKeysView(context: Context, onSteam: () -> Unit, onQam: () -> Unit): ComposeView = ComposeView(context).apply {
+    setContent {
+        DroidDeckTheme {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                BarActions(null, false, onSteam, null)
+                BarActions(null, false, null, onQam)
+            }
+        }
+    }
+}
+
 internal fun bottomScreenBarView(context: Context, model: () -> BottomBarModel): ComposeView = ComposeView(context).apply {
     setContent { DroidDeckTheme { BottomScreenBar(model()) } }
 }
