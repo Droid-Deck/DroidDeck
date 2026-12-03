@@ -188,7 +188,8 @@ int vkp_effects_postprocessing(void) {
 
 int vkp_effects_linear_pass(void) {
     vkp_effects_sync();
-    return g_cur.scaling == 1 && effect_count(&g_cur) == 0;
+    /* The menu's Linear is mode 0 (canonicalUpscaler folds 1 into it). */
+    return (g_cur.scaling == 0 || g_cur.scaling == 1) && effect_count(&g_cur) == 0;
 }
 
 VkFilter vkp_effects_blit_filter(void) {

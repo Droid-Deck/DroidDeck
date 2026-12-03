@@ -13,8 +13,8 @@ int vkp_effects_active(void);
 int vkp_effects_upscaling(void);
 int vkp_effects_sharpening(void);
 int vkp_effects_postprocessing(void);
-/* Linear scaling and no effect: with frame generation the game still goes through the compositor pass (a plain
- * copy at the game's size, the display scales the layer), so the frame pacer times every frame. */
+/* Linear scaling and no effect. With the ZeroFG pacer on, frame generation still goes through the compositor pass
+ * (a plain copy at the game's size, the display scales the layer), so the pacer times every frame. */
 int vkp_effects_linear_pass(void);
 
 VkFilter vkp_effects_blit_filter(void);
