@@ -5909,9 +5909,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         cursorVisible = false
     }
 
-    /** A click with an uncaptured mouse asks for capture again, as a game on a PC does. */
+    /**
+     * A click with an uncaptured mouse asks for capture again, as a game on a PC does. Only a click after capture was
+     * given up re-decides, so clicks while capture is still pending don't push back the USB mouse fallback.
+     */
     private fun recaptureOnClick(event: MotionEvent) {
-        if (event.isFromSource(InputDevice.SOURCE_MOUSE) && !window.decorView.hasPointerCapture()) updatePointerCapture()
+        if (event.isFromSource(InputDevice.SOURCE_MOUSE) && pointerCaptureWanted == false) updatePointerCapture()
     }
 
     override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: android.content.res.Configuration) {
