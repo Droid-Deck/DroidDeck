@@ -76,7 +76,8 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInParent
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
@@ -404,20 +405,17 @@ internal fun GameTabBar(
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
     val scroll = rememberScrollState()
-    val spans = remember(tabs.size) { androidx.compose.runtime.mutableStateListOf<IntRange?>(*arrayOfNulls<IntRange>(tabs.size)) }
+    val bounds = remember(tabs.size) { androidx.compose.runtime.mutableStateMapOf<Int, Rect>() }
+    var ringAt by remember(tabs.size) { mutableStateOf<Int?>(null) }
     var tabHeight by remember { mutableStateOf(0) }
-    var viewport by remember { mutableStateOf(0) }
-    LaunchedEffect(selected, viewport) {
-        val span = spans.getOrNull(selected) ?: return@LaunchedEffect
-        if (viewport > 0) scroll.animateScrollTo((span.first + span.last) / 2 - viewport / 2)
-    }
+    KeepChipRoom(scroll, tabs.indices.toList(), ringAt ?: selected, ringAt, bounds)
     Row(modifier.fillMaxWidth().glass(CircleShape).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
         if (bumpers) TabBarBumper("LB", stringResource(R.string.widgets_prev_tab), leading = true) { onSelect((selected + tabs.size - 1) % tabs.size) }
-        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f).clip(if (bumpers) RoundedCornerShape(BumperFlat) else CircleShape).onSizeChanged { viewport = it.width }) {
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f).clip(if (bumpers) RoundedCornerShape(BumperFlat) else CircleShape)) {
             val share = maxWidth / tabs.size.coerceAtLeast(1)
-            Box(Modifier.horizontalScroll(scroll)) {
-                spans.getOrNull(selected)?.takeIf { tabHeight > 0 }?.let { span ->
-                    TabHighlight(span, tabHeight, flatStart = bumpers && selected == 0, flatEnd = bumpers && selected == tabs.lastIndex)
+            Box(Modifier.edgeFade(scroll).horizontalScroll(scroll)) {
+                bounds[selected]?.takeIf { tabHeight > 0 }?.let { tab ->
+                    TabHighlight(tab.left.toInt()..tab.right.toInt(), tabHeight, flatStart = bumpers && selected == 0, flatEnd = bumpers && selected == tabs.lastIndex)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     tabs.forEachIndexed { i, label ->
@@ -429,7 +427,8 @@ internal fun GameTabBar(
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier.widthIn(min = share)
-                                .onGloballyPositioned { c -> val x = c.positionInParent().x.toInt(); val r = x..(x + c.size.width); if (spans[i] != r) spans[i] = r; tabHeight = c.size.height }
+                                .onGloballyPositioned { bounds[i] = it.boundsInParent(); tabHeight = it.size.height }
+                                .onFocusChanged { if (it.isFocused) ringAt = i else if (ringAt == i) ringAt = null }
                                 .testTag("tab-$i")
                                 .then(focusRequesters?.getOrNull(i)?.let { Modifier.focusRequester(it) } ?: Modifier)
                                 .clip(shape)
