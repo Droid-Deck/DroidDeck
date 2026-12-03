@@ -321,7 +321,7 @@ dd_vacdiag() {
 DD_ANTICHEAT_SETUP = """
 dd_anticheat_runtime() {
   local current=$1 name=$2 bridge=$3 library
-  if [ -n "$current" ] && [ -n "$(find "$current" -iname "$bridge" -print -quit 2>/dev/null)" ]; then
+  if [ -n "$current" ] && [ -n "$(find -L "$current" -iname "$bridge" -print -quit 2>/dev/null)" ]; then
     printf '%s' "$current"; return 0
   fi
   while IFS= read -r library; do
@@ -1581,7 +1581,8 @@ def choose_default(steam_default, state, request, catalog, adopt_steam=True, app
         wanted = requested_tool(request, catalog)
         state["applied"] = seq
         if wanted:
-            if wanted != state.get("default"):
+            if wanted != state.get("default") or (state.get("source") not in ("app", "steam") and any(
+                    t["name"] == wanted and t.get("x86_64") for t in catalog)):
                 state.update(default=wanted, seq=now or now_ms(), source="app")
         else:
             print("steam-compatibility: the app asked for %s, which is not installed; kept %s" % (

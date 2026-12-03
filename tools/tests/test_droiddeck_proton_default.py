@@ -227,6 +227,15 @@ class DroidDeckProtonDefaultTest(unittest.TestCase):
                 {"default": X86["name"], "written": X86["name"], "source": source}, [("0", X86["name"])], [VALVE, NEW, X86])
             self.assertEqual((default, mapping), (X86["name"], {"0": X86["name"]}))
 
+    def test_a_request_for_the_automatic_x86_64_default_keeps_it(self):
+        default, mapping, state = self.run_default(
+            {"default": X86["name"], "written": X86["name"], "source": "update", "applied": 1}, [("0", X86["name"])],
+            [VALVE, NEW, X86], request={"seq": 2, "name": X86["name"]})
+        self.assertEqual((default, mapping, state["source"]), (X86["name"], {"0": X86["name"]}, "app"))
+        default, mapping, state = self.run_default(state, [("0", X86["name"])], [VALVE, NEW, X86],
+                                                   request={"seq": 2, "name": X86["name"]})
+        self.assertEqual((default, mapping, state["source"]), (X86["name"], {"0": X86["name"]}, "app"))
+
     def test_x86_64_layouts_are_marked_in_the_catalog(self):
         with tempfile.TemporaryDirectory() as tmp:
             tools = Path(tmp) / "compatibilitytools.d"
