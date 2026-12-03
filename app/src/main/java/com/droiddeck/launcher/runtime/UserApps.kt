@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Environment
 import android.os.StatFs
 import android.system.Os
+import android.util.AtomicFile
 import android.util.Log
 import com.caverock.androidsvg.SVG
 import com.droiddeck.launcher.R
@@ -20,6 +21,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.RandomAccessFile
+import java.util.UUID
 
 object UserApps {
     private const val TAG = "UserApps"
@@ -115,6 +117,46 @@ object UserApps {
     }
 
     private fun readName(dir: File) = FileUtils.readString(File(dir, "name"))?.trim()?.takeIf { it.isNotEmpty() }
+
+    @Synchronized
+    internal fun shortcutToken(context: Context, app: App, create: Boolean = false): String? {
+        val id = app.key.substringAfter(':')
+        val dir = when (app.kind) {
+            Kind.SCRIPT -> File(root(context), id)
+            Kind.APPIMAGE -> AppImageManager.dir(context, id)
+            Kind.FLATPAK -> overrides(context, id)
+        }
+        val file = AtomicFile(File(dir, "shortcut-id"))
+        try {
+            return file.readFully().decodeToString()
+        } catch (_: java.io.FileNotFoundException) {
+            if (!create) return null
+        }
+        val token = UUID.randomUUID().toString().replace("-", "")
+        val out = file.startWrite()
+        try {
+            out.write(token.encodeToByteArray())
+            file.finishWrite(out)
+        } catch (e: Exception) {
+            file.failWrite(out)
+            throw e
+        }
+        return token
+    }
+
+    internal fun shortcutExecutableAvailable(context: Context, app: App): Boolean = when (app.kind) {
+        Kind.SCRIPT -> {
+            val dir = File(root(context), app.key.substringAfter(':'))
+            val entry = FileUtils.readString(File(dir, "entry"))
+            entry != null && File(File(dir, "files"), entry).isFile
+        }
+        Kind.APPIMAGE -> {
+            val run = File(AppImageManager.dir(context, app.key.substringAfter(':')), "app/AppRun")
+            run.isFile || runCatching { Os.readlink(run.path) }.getOrNull()?.takeIf { it.startsWith('/') }
+                ?.let { File(LinuxRuntime.rootDir(context), it.drop(1)).isFile } == true
+        }
+        Kind.FLATPAK -> File(LinuxRuntime.rootDir(context), FlatpakManager.FLATPAK.drop(1)).isFile
+    }
 
     fun add(context: Context, request: Request, onProgress: (String, Int) -> Unit): String? {
         if (!LinuxRuntime.isInstalled(context)) return context.getString(R.string.user_apps_runtime_required)
