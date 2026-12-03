@@ -409,13 +409,14 @@ internal fun GameTabBar(
     var ringAt by remember(tabs.size) { mutableStateOf<Int?>(null) }
     var tabHeight by remember { mutableStateOf(0) }
     KeepChipRoom(scroll, tabs.indices.toList(), ringAt ?: selected, ringAt, bounds)
+    val keys = bumpers && PadHints.shown
     Row(modifier.fillMaxWidth().glass(CircleShape).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (bumpers) TabBarBumper("LB", stringResource(R.string.widgets_prev_tab), leading = true) { onSelect((selected + tabs.size - 1) % tabs.size) }
-        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f).clip(if (bumpers) RoundedCornerShape(BumperFlat) else CircleShape)) {
+        if (keys) TabBarBumper("LB", stringResource(R.string.widgets_prev_tab), leading = true) { onSelect((selected + tabs.size - 1) % tabs.size) }
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f).clip(if (keys) RoundedCornerShape(BumperFlat) else CircleShape)) {
             val share = maxWidth / tabs.size.coerceAtLeast(1)
             Box(Modifier.edgeFade(scroll).horizontalScroll(scroll)) {
                 bounds[selected]?.takeIf { tabHeight > 0 }?.let { tab ->
-                    TabHighlight(tab.left.toInt()..tab.right.toInt(), tabHeight, flatStart = bumpers && selected == 0, flatEnd = bumpers && selected == tabs.lastIndex)
+                    TabHighlight(tab.left.toInt()..tab.right.toInt(), tabHeight, flatStart = keys && selected == 0, flatEnd = keys && selected == tabs.lastIndex)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     tabs.forEachIndexed { i, label ->
@@ -423,7 +424,7 @@ internal fun GameTabBar(
                         val src = remember { MutableInteractionSource() }
                         val hot = rememberHot(src)
                         val pick = { onSelect(i) }
-                        val shape = tabShape(flatStart = bumpers && i == 0, flatEnd = bumpers && i == tabs.lastIndex)
+                        val shape = tabShape(flatStart = keys && i == 0, flatEnd = keys && i == tabs.lastIndex)
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier.widthIn(min = share)
@@ -447,7 +448,7 @@ internal fun GameTabBar(
                 }
             }
         }
-        if (bumpers) TabBarBumper("RB", stringResource(R.string.widgets_next_tab), leading = false) { onSelect((selected + 1) % tabs.size) }
+        if (keys) TabBarBumper("RB", stringResource(R.string.widgets_next_tab), leading = false) { onSelect((selected + 1) % tabs.size) }
     }
 }
 

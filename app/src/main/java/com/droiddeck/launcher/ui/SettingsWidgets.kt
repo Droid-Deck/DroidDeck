@@ -199,6 +199,8 @@ internal object PageBumpers {
 
 internal val LocalRevealChecked = androidx.compose.runtime.compositionLocalOf { true }
 
+private val BumperKeysWidth = (44.dp + 6.dp) * 2
+
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun TabStrip(
@@ -219,11 +221,12 @@ internal fun TabStrip(
     val tabPadding = if (compact) 10.dp else if (tight) 10.dp else 16.dp
     val tabFocus = focusRequesters ?: remember(tabs.size) { List(tabs.size) { FocusRequester() } }
     var within by remember { mutableStateOf(false) }
+    val keys = bumpers && PadHints.shown
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = modifier) {
-        if (bumpers) BumperKey("LB", stringResource(R.string.widgets_prev_tab)) { onSelect((selected + tabs.size - 1) % tabs.size) }
+        if (keys) BumperKey("LB", stringResource(R.string.widgets_prev_tab)) { onSelect((selected + tabs.size - 1) % tabs.size) }
         // Centred, the bumpers sit at the edges and the tabs in the middle, as in the bottom bar.
         Box(if (centered) Modifier.weight(1f) else Modifier.weight(1f, fill = false), contentAlignment = Alignment.Center) { androidx.compose.foundation.layout.BoxWithConstraints(Modifier.onFocusChanged { within = it.hasFocus }) {
-        val menu = tabsAsMenu(maxWidth, tabs.size)
+        val menu = tabsAsMenu(if (bumpers && !keys) maxWidth - BumperKeysWidth else maxWidth, tabs.size)
         KeepTabFocus(menu, { within }) { tabFocus.getOrNull(selected) }
         if (menu) TabMenu(tabs, selected, onSelect, focus = tabFocus) else Row(
             modifier = Modifier.clip(shape).background(colors.surfaceVariant).border(1.dp, pal.line2, shape)
@@ -253,7 +256,7 @@ internal fun TabStrip(
                 )
             }
         } } }
-        if (bumpers) BumperKey("RB", stringResource(R.string.widgets_next_tab)) { onSelect((selected + 1) % tabs.size) }
+        if (keys) BumperKey("RB", stringResource(R.string.widgets_next_tab)) { onSelect((selected + 1) % tabs.size) }
     }
 }
 
