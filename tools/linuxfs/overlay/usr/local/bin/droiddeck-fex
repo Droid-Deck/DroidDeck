@@ -750,9 +750,12 @@ def vulkan_thunk_loads(fex, folder):
 
 
 def required_runtime(program):
-    text = read_text(os.path.join(os.path.dirname(program), "toolmanifest.vdf")) or ""
-    match = re.search(r'"require_tool_appid"\s+"(\d+)"', text)
-    return match.group(1) if match and match.group(1) in RUNTIMES else SNIPER_APPID
+    folder = os.path.dirname(program)
+    for name in ("toolmanifest.vdf.droiddeck-orig", "toolmanifest.vdf"):
+        match = re.search(r'"require_tool_appid"\s+"(\d+)"', read_text(os.path.join(folder, name)) or "")
+        if match and match.group(1) in RUNTIMES:
+            return match.group(1)
+    return SNIPER_APPID
 
 
 def resolve(program, env):
