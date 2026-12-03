@@ -976,7 +976,6 @@ private fun GameZoomRow(a: DrawerActions, track: (String) -> Modifier) {
 private fun DrawerGamePage(host: MenuHost, a: DrawerActions, track: (String) -> Modifier) {
     val colors = MaterialTheme.colorScheme
     if (a.steam || a.direct) SelectedGameProfileGroup(host, a, track)
-    DrawerFrameGenSettings(host, a, track)
     if (a.steam || a.direct) SettingsGroup(stringResource(R.string.drawer_section_compat), key = "game-compat") {
         DrawerFexPresetRow(host, a, track("fex"))
         DrawerNoSteamRow(host, a, track("no-steam"))
