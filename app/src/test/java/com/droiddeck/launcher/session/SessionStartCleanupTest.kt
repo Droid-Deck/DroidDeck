@@ -89,6 +89,62 @@ class SessionStartCleanupTest {
         assertTrue(stopped.isEmpty())
     }
 
+    @Test fun maliPreflightAfterStopAbandonsStartWithoutRecordingFailure() {
+        SessionState.running = true
+        stop()
+        val lateSessionDir = SessionPaths.beginOrCurrent(service, "late-start")
+
+        try {
+            File(lateSessionDir, "wayland.log").writeText("test compositor log\n")
+            assertFalse(preflightMaliGraphics(dir = lateSessionDir))
+
+            assertFalse(SessionState.running)
+            assertNull(SessionPaths.current())
+            assertNull(SessionState.failureCode)
+            assertNull(SessionState.failureMessage)
+            assertNull(SessionState.failureStatus)
+        } finally {
+            SessionPaths.take()
+            SessionArtifacts.awaitCollections()
+        }
+    }
+
+    @Test fun activeMaliPreflightFailureStopsWithTheProbeMessage() {
+        SessionState.running = true
+
+        assertFalse(preflightMaliGraphics())
+
+        assertFalse(SessionState.running)
+        assertEquals("MALI_GRAPHICS_FAILED", SessionState.failureCode)
+        assertEquals(service.getString(R.string.mali_bridge_unsupported), SessionState.failureMessage)
+        assertEquals(-1, SessionState.failureStatus)
+    }
+
+    @Test fun lateMaliPreflightDoesNotReplaceAnEarlierFailure() {
+        SessionState.running = true
+        SessionEvents.fail("MALI_GRAPHICS_FAILED", "earlier graphics failure", -1)
+        stop()
+
+        assertFalse(preflightMaliGraphics())
+
+        assertEquals("MALI_GRAPHICS_FAILED", SessionState.failureCode)
+        assertEquals("earlier graphics failure", SessionState.failureMessage)
+        assertEquals(-1, SessionState.failureStatus)
+    }
+
+    @Test fun staleMaliPreflightCannotChangeTheCurrentSession() {
+        SessionState.running = true
+        val current = part("current")
+        components.add(current)
+
+        assertFalse(preflightMaliGraphics(gen = 2))
+
+        assertTrue(SessionState.running)
+        assertNull(SessionState.failureCode)
+        assertEquals(listOf(current), components)
+        assertTrue(stopped.isEmpty())
+    }
+
     @Test fun stoppingVenusAfterLaunchDoesNotInvalidateTheLaunchResult() {
         val venus = venus()
         val launchPid = 4321
@@ -195,6 +251,14 @@ class SessionStartCleanupTest {
             .apply { isAccessible = true }.invoke(service, generation, sessionDir, parts)
     }
 
+    private fun preflightMaliGraphics(gen: Int = 3, dir: File = sessionDir): Boolean =
+        ReflectionHelpers.callInstanceMethod(
+            service, "preflightMaliGraphics",
+            ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, gen),
+            ReflectionHelpers.ClassParameter.from(File::class.java, dir),
+            ReflectionHelpers.ClassParameter.from(MaliGraphicsMode::class.java, MaliGraphicsMode.BRIDGE),
+        )
+
     private fun startComponents(vararg parts: SessionPart, isMali: Boolean = false): List<SessionPart>? {
         SessionState.running = true
         components.addAll(parts)
@@ -222,6 +286,7 @@ class SessionStartCleanupTest {
     @Implements(value = DeviceSupport::class, isInAndroidSdk = false)
     class StartupDeviceShadow {
         @Implementation fun mali() = isMali()
+        @Implementation fun bridgeUsable() = false
 
         companion object {
             var isMali: () -> Boolean = { true }

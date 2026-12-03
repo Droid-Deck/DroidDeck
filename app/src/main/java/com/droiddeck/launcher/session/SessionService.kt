@@ -625,12 +625,7 @@ class SessionService : Service() {
         }
         val maliChoice = if (isMali) SessionPrefs.maliGraphicsMode(this) else null
         val graphicsRoute = MaliGraphics.resolve(this, maliChoice)
-        maliChoice?.let { MaliGraphics.problem(this, graphicsRoute) }?.let { message ->
-            failSession(gen, "MALI_GRAPHICS_FAILED", message, -1)
-            stopSession(-1, gen)
-            abandonStart(gen, sessionDir)
-            return
-        }
+        if (maliChoice != null && !preflightMaliGraphics(gen, sessionDir, graphicsRoute)) return
         try {
             SessionEvents.step("client-environment") { addClientEnvironment(guest, steamHere, agentEnvironment, maliChoice, graphicsRoute) }
         } catch (e: IllegalStateException) {
@@ -958,6 +953,18 @@ class SessionService : Service() {
             updateDownloadMonitoring()
             mainHandler.post { updateSuspendPolicy() }
         }
+    }
+
+    private fun preflightMaliGraphics(gen: Int, sessionDir: File, route: MaliGraphicsMode): Boolean {
+        val message = MaliGraphics.problem(this, route) ?: return true
+        synchronized(stopLock) {
+            if (gen == sessionGen && SessionState.running) {
+                SessionEvents.fail("MALI_GRAPHICS_FAILED", message, -1)
+            }
+        }
+        stopSession(-1, gen)
+        abandonStart(gen, sessionDir)
+        return false
     }
 
     private fun startComponents(gen: Int, sessionDir: File, isMali: Boolean): List<SessionPart>? {
