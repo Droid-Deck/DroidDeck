@@ -10,12 +10,17 @@ flowchart LR
     Source[Pin source tree] --> Components[Prepare verified components]
     Source --> Xbox[Xbox ARM64 backend]
     Source --> Tests[Python and native tests]
-    Components --> APK[Compile APK and Android tests]
+    Components --> APK[Compile APK]
     Xbox --> APK
     APK --> Gate[Compile and test APK gate]
     Tests --> Gate
     Gate --> Publish[Main only: signing and publishing]
 ```
+
+Kotlin unit tests run in the separate `Unit tests` workflow (`unit-tests.yml`), so a
+PR test build is published as soon as the APK compiles. Build validation folds both
+workflows into the `Build APK` commit status, and Release APKs requires both for the
+released commit.
 
 All workers verify the same source tree. The component artifact records that tree,
 recipe identities and every output hash; the APK worker verifies the inventory

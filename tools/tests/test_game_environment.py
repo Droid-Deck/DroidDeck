@@ -1741,6 +1741,94 @@ class GameEnvironmentTest(unittest.TestCase):
                 (asylum / name).touch()
             self.assertEqual(MODULE["engine_fixes"](str(asylum / "BmLauncher.exe"), []), ({}, [], []))
 
+    def test_store_launcher_resolves_the_game_executable_from_the_sidecar(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "BatmanArkhamCity"
+            bin_dir = root / "Binaries/Win32"
+            bin_dir.mkdir(parents=True)
+            for name in ("Batman2.exe", "BatmanAC.exe"):
+                (bin_dir / name).touch()
+            launcher = root / ".droiddeck-launch.bat"
+            launcher.touch()
+            (root / ".droiddeck-store.json").write_text(json.dumps({
+                "store": "epic", "id": "Egret", "title": "Batman Arkham City",
+                "exe": "Binaries/Win32/Batman2.exe", "launcher": ".droiddeck-launch.bat",
+            }))
+            env, extra, notes = MODULE["engine_fixes"](str(launcher), [])
+            self.assertEqual((env, extra), ({"FEX_X87REDUCEDPRECISION": "0"}, []))
+            self.assertTrue(notes)
+
+            home = Path(tmp) / "home"
+            config = home / ".config/droiddeck/game-environment.json"
+            config.parent.mkdir(parents=True)
+            config.write_text(json.dumps({"version": 1, "shared": {"FEX_X87REDUCEDPRECISION": "1"}}))
+            probe = home / "proton"
+            probe.write_text("#!" + sys.executable + "\nimport os, sys\n"
+                             "print(os.environ.get('FEX_X87REDUCEDPRECISION', ''))\n"
+                             "print(sys.argv[2])\n")
+            probe.chmod(0o755)
+            base = {k: v for k, v in os.environ.items() if not k.startswith(("FEX_", "WINE", "PROTON", "DROIDDECK", "DD_", "STEAM"))}
+            base.update(HOME=str(home), STEAM_COMPAT_DATA_PATH=str(home / "compatdata/3648205350"))
+            result = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(probe), "waitforexitandrun", str(launcher)],
+                                    env=base, text=True, capture_output=True, check=True)
+            self.assertEqual(result.stdout.splitlines(), ["0", str(launcher)])
+            self.assertIn("Batman: Arkham City: FEX with full x87 precision", result.stderr)
+
+            rebirth = Path(tmp) / "FF7Rebirth"
+            rebirth_exe = rebirth / "End/Binaries/Win64/ff7rebirth_.exe"
+            rebirth_exe.parent.mkdir(parents=True)
+            rebirth_exe.touch()
+            rebirth_launcher = rebirth / ".droiddeck-launch.bat"
+            rebirth_launcher.touch()
+            (rebirth / ".droiddeck-store.json").write_text(json.dumps({
+                "store": "epic", "id": "ff7", "title": "FF7 Rebirth",
+                "exe": r"End\Binaries\Win64\ff7rebirth_.exe", "launcher": ".droiddeck-launch.bat",
+            }))
+            self.assertEqual(MODULE["engine_fixes"](str(rebirth_launcher), [])[0], {"VKD3D_FEATURE_LEVEL": "12_2"})
+
+    def test_store_launcher_ignores_missing_invalid_or_escaping_sidecar_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            outside = Path(tmp) / "Outside"
+            outside.mkdir()
+            outside_exe = outside / "BatmanAC.exe"
+            outside_exe.touch()
+
+            root = Path(tmp) / "Game"
+            sub = root / "sub"
+            sub.mkdir(parents=True)
+            (root / "real.exe").touch()
+            (sub / "nested.exe").touch()
+            (root / "escape.exe").symlink_to(outside_exe)
+            (root / "linkdir").symlink_to(outside)
+            launcher = root / ".droiddeck-launch.bat"
+            launcher.touch()
+            sidecar = root / ".droiddeck-store.json"
+
+            resolve = MODULE["store_game_exe"]
+            self.assertEqual(resolve(str(launcher)), str(launcher))
+
+            for payload in ("not-json", "[]", json.dumps({"exe": ""}), json.dumps({"exe": 123}),
+                            json.dumps({"exe": "missing.exe"}), json.dumps({"exe": "sub"}),
+                            json.dumps({"exe": "../Outside/BatmanAC.exe"}),
+                            json.dumps({"exe": "sub/../real.exe"}),
+                            json.dumps({"exe": r"sub\..\real.exe"}),
+                            json.dumps({"exe": "linkdir/../real.exe"}),
+                            json.dumps({"exe": "sub/../../Outside/BatmanAC.exe"}),
+                            json.dumps({"exe": str(outside_exe)}),
+                            json.dumps({"exe": r"C:\Windows\notepad.exe"}),
+                            json.dumps({"exe": "escape.exe"})):
+                with self.subTest(payload=payload):
+                    sidecar.write_text(payload)
+                    self.assertEqual(resolve(str(launcher)), str(launcher))
+
+            sidecar.write_text(json.dumps({"exe": "real.exe"}))
+            self.assertEqual(resolve(str(launcher)), str(root / "real.exe"))
+            sidecar.write_text(json.dumps({"exe": "sub/nested.exe"}))
+            self.assertEqual(resolve(str(launcher)), str(sub / "nested.exe"))
+            other_bat = root / "custom.bat"
+            other_bat.touch()
+            self.assertEqual(resolve(str(other_bat)), str(other_bat))
+
     def test_split_second_gets_x87_fip_unless_the_game_sets_jit_features(self):
         with tempfile.TemporaryDirectory() as tmp:
             game = Path(tmp) / "SplitSecond"
@@ -1761,6 +1849,76 @@ class GameEnvironmentTest(unittest.TestCase):
                              {"FEX_X87REDUCEDPRECISION": "1", "FEX_JITFEATURES": "enablex87fip"})
             config["games"] = {"297860": {"FEX_JITFEATURES": "off"}}
             self.assertEqual(MODULE["apply_config"]({}, config, "297860", env)["FEX_JITFEATURES"], "off")
+
+    def test_inno_setup_installers_get_the_stability_preset_over_the_default(self):
+        stability = {"FEX_TSOENABLED": "1", "FEX_VECTORTSOENABLED": "1", "FEX_MEMCPYSETTSOENABLED": "1",
+                     "FEX_HALFBARRIERTSOENABLED": "1", "FEX_X87REDUCEDPRECISION": "0", "FEX_MULTIBLOCK": "0"}
+        performance_tso = {"FEX_TSOENABLED": "1", "FEX_VECTORTSOENABLED": "0", "FEX_MEMCPYSETTSOENABLED": "0",
+                           "FEX_HALFBARRIERTSOENABLED": "0", "FEX_X87REDUCEDPRECISION": "1", "FEX_MULTIBLOCK": "1"}
+
+        def loader(path, resources=b"", machine=0x14C, section=b".rsrc", legacy=False):
+            dos = bytearray(0x80)
+            dos[:2] = b"MZ"
+            dos[0x3C:0x40] = (0x80).to_bytes(4, "little")
+            if legacy:
+                dos[0x30:0x34] = b"Inno"
+            header = b"PE\0\0" + machine.to_bytes(2, "little") + (1).to_bytes(2, "little") + bytes(12) \
+                + (0xE0).to_bytes(2, "little") + bytes(2)
+            entry = section.ljust(8, b"\0") + bytes(8) + len(resources).to_bytes(4, "little") \
+                + (0x400).to_bytes(4, "little") + bytes(16)
+            path.write_bytes((bytes(dos) + header + bytes(0xE0) + entry).ljust(0x400, b"\0") + resources)
+            return str(path)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            table = bytes(64) + b"rDlPtS\xcd\xe6\xd7{\x0b*" + bytes(64)
+            installers = [
+                loader(folder / "setup.exe", table),
+                loader(folder / "setup_game_1.0.exe", bytes(64) + b"nS5W7dT\x83\xaa\x1b\x0fj"),
+                loader(folder / "old_setup.exe", legacy=True),
+            ]
+            for installer in installers:
+                env, extra, notes = MODULE["engine_fixes"](installer, [])
+                self.assertEqual((env, extra), (stability, []), installer)
+                self.assertTrue(notes)
+            config = {"version": 1, "shared": performance_tso}
+            self.assertEqual({k: v for k, v in MODULE["apply_config"]({}, config, "42", env).items() if k in stability},
+                             stability)
+            config["games"] = {"42": {"FEX_MULTIBLOCK": "1"}}
+            self.assertEqual(MODULE["apply_config"]({}, config, "42", env)["FEX_MULTIBLOCK"], "1")
+
+            not_installers = [
+                loader(folder / "Game.exe", bytes(256)),
+                loader(folder / "Game64.exe", table, machine=0x8664),
+                loader(folder / "Data.exe", table, section=b".data"),
+                folder / "missing.exe",
+            ]
+            (folder / "notes.exe").write_bytes(b"rDlPtS\xcd\xe6\xd7{\x0b*")
+            not_installers.append(folder / "notes.exe")
+            for other in not_installers:
+                self.assertEqual(MODULE["engine_fixes"](str(other), []), ({}, [], []), other)
+
+            # The run verb skips engine_fixes; an installer started that way still gets Stability.
+            probe = folder / "proton"
+            probe.write_text("#!" + sys.executable + "\nimport json, os\nprint(json.dumps(dict(os.environ)))\n")
+            probe.chmod(0o755)
+            base = {**os.environ, **performance_tso, "HOME": tmp, "STEAM_COMPAT_DATA_PATH": str(folder / "compatdata/42")}
+
+            def run_verb(program):
+                out = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(probe), "run", program],
+                                     env=base, text=True, capture_output=True, check=True).stdout
+                return {name: value for name, value in json.loads(out).items() if name in stability}
+
+            self.assertEqual(run_verb(installers[0]), stability)
+            self.assertEqual(run_verb(str(folder / "Game.exe")), performance_tso)
+            config_path = folder / ".config/droiddeck/game-environment.json"
+            config_path.parent.mkdir(parents=True)
+            config_path.write_text(json.dumps({"version": 1, "shared": {"WINEESYNC": "1"}}))
+            self.assertEqual(run_verb(installers[0]), stability)
+            config_path.write_text(json.dumps({"version": 1, "games": {"42": {"FEX_MULTIBLOCK": "1"}}}))
+            self.assertEqual(run_verb(installers[0]), {**stability, "FEX_MULTIBLOCK": "1"})
+            config_path.write_text(json.dumps({"version": 1, "games": {"42": {"FEX_MULTIBLOCK": None}}}))
+            self.assertNotIn("FEX_MULTIBLOCK", run_verb(installers[0]))
 
     def test_d3dgear_capture_hook_beside_the_game_is_turned_off(self):
         with tempfile.TemporaryDirectory() as tmp:

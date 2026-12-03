@@ -121,6 +121,8 @@ object StoresState {
     var unfinished by mutableStateOf<List<StoreInstallRoot.Unfinished>>(emptyList())
         internal set
 
+    var steamPicking by mutableStateOf<CatalogItem?>(null)
+
     fun isUnfinished(item: CatalogItem): Boolean = unfinished.any {
         it.store == item.store && (it.id == item.id || (it.id == null && it.folder.name == StoreInstallRoot.folderName(item.title, item.id)))
     }

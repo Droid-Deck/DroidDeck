@@ -94,17 +94,16 @@ internal object XboxManifest {
     }
 
     fun executable(folder: File): String {
-        for (path in read(folder).executables) {
+        val listed = read(folder).executables
+        for (path in listed) {
             require(!path.startsWith('/') && !path.contains(':') && path.split('/').none { it == ".." || it.isEmpty() })
-            var file = folder
-            for (part in path.split('/')) {
-                val matches = file.listFiles().orEmpty().filter { it.name.equals(part, true) }
-                require(matches.size == 1) { "Missing or ambiguous Xbox launch path." }
-                file = matches.single()
-            }
+            val file = path.split('/').fold<String, File?>(folder) { dir, part ->
+                dir?.listFiles().orEmpty().filter { it.name.equals(part, true) }.singleOrNull()
+            } ?: continue
             require(file.canonicalPath.startsWith(folder.canonicalPath + File.separator))
             if (file.isFile) return forwarded(folder, file) ?: file.relativeTo(folder).invariantSeparatorsPath
         }
+        require(listed.isEmpty()) { "Missing or ambiguous Xbox launch path." }
         error("The Xbox package has no supported PC launch executable.")
     }
 

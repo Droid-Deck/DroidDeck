@@ -44,6 +44,7 @@ import com.droiddeck.launcher.session.SessionPrefs
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.min
 
 @SuppressLint("ViewConstructor")
@@ -63,6 +64,7 @@ class InputSurfaceView(
     private val art by lazy(LazyThreadSafetyMode.NONE) { PadArt(context) }
     private var artworkDpad = emptyList<HoldButton>()
     private val artworkDpadBounds = RectF()
+    private var crossDpads = emptyList<Pair<List<HoldButton>, RectF>>()
     private var requestedLayout = customLayout
     init { customLayout = surfaceStyle.shown(customLayout); addView(content, LayoutParams(-1, -1)); renderCustom(pad) }
 
@@ -185,6 +187,7 @@ class InputSurfaceView(
 
     private fun renderCustom(pad: PadBridge?) {
         artworkDpad = emptyList()
+        crossDpads = emptyList()
         val canvas = object : ViewGroup(context) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                 val layout = customLayout
@@ -203,6 +206,7 @@ class InputSurfaceView(
                     child.layout(x, y, x + child.measuredWidth, y + child.measuredHeight)
                 }
                 updateArtworkDpad(this)
+                updateCrossDpad(this)
             }
 
             override fun dispatchDraw(canvas: Canvas) {
@@ -244,11 +248,39 @@ class InputSurfaceView(
             canvas.getChildAt(index) as? HoldButton
         }
         val previous = artworkDpad
-        artworkDpad = if (crossed(buttons)) buttons else emptyList()
+        artworkDpad = if (crossed(buttons, artworkDpadBounds)) buttons else emptyList()
         if (artworkDpad != previous) (previous + artworkDpad).forEach { it.invalidate() }
     }
 
-    private fun crossed(buttons: List<HoldButton>): Boolean {
+    private fun updateCrossDpad(canvas: ViewGroup) {
+        val buttons = (0 until canvas.childCount).map(canvas::getChildAt).filterIsInstance<HoldButton>()
+        val (ups, rights, downs, lefts) = DIRECTIONS.map { direction -> buttons.filter { (it.tag as? InputSurfaceElement)?.control == direction } }
+        crossDpads = ups.flatMap { up -> rights.flatMap { right -> downs.flatMap { down ->
+            lefts.mapNotNull { left -> listOf(up, right, down, left).let { arms -> hole(arms)?.let { arms to it } } } } } }
+    }
+
+    private fun hole(buttons: List<HoldButton>): RectF? {
+        val (up, right, down, left) = buttons
+        val hole = RectF(left.right.toFloat(), up.bottom.toFloat(), right.left.toFloat(), down.top.toFloat())
+        val across = max(up.left, down.left) to min(up.right, down.right)
+        val along = max(left.top, right.top) to min(left.bottom, right.bottom)
+        return hole.takeIf {
+            !it.isEmpty && across.first < across.second && along.first < along.second &&
+                across.first < it.right && across.second > it.left && along.first < it.bottom && along.second > it.top
+        }
+    }
+
+    private fun crossTarget(x: Float, y: Float): HoldButton? {
+        val first = crossDpads.firstOrNull()?.first?.first() ?: return null
+        val hx = x - (originX(first) - first.left)
+        val hy = y - (originY(first) - first.top)
+        return crossDpads.filter { (arms, hole) -> arms.all { it.visibility == VISIBLE } && hole.contains(hx, hy) }
+            .flatMap { it.first }.distinct().minByOrNull { arm ->
+                hypot(max(max(arm.left - hx, hx - arm.right), 0f), max(max(arm.top - hy, hy - arm.bottom), 0f))
+            }
+    }
+
+    private fun crossed(buttons: List<HoldButton>, bounds: RectF): Boolean {
         if (buttons.size != DIRECTIONS.size) return false
         val (up, right, down, left) = buttons
         val centerX = (left.left + right.right) / 2f
@@ -258,7 +290,7 @@ class InputSurfaceView(
             kotlin.math.abs((left.top + left.bottom) / 2f - centerY) > 2f ||
             kotlin.math.abs((right.top + right.bottom) / 2f - centerY) > 2f ||
             up.bottom >= down.top || left.right >= right.left) return false
-        artworkDpadBounds.set(left.left.toFloat(), up.top.toFloat(), right.right.toFloat(), down.bottom.toFloat())
+        bounds.set(left.left.toFloat(), up.top.toFloat(), right.right.toFloat(), down.bottom.toFloat())
         return true
     }
 
@@ -284,6 +316,7 @@ class InputSurfaceView(
         val views = (canvas.childCount - 1 downTo 0).map(canvas::getChildAt).filter { it.visibility == VISIBLE }
         views.firstOrNull { !(it is StickView && it.adaptive) && hits(it, x, y, 0f) }?.let { return it }
         views.filter { it is HoldButton && hits(it, x, y, slack(it)) }.minByOrNull { distance(it, x, y) }?.let { return it }
+        crossTarget(x, y)?.let { return it }
         if (views.any { it is HoldButton && hits(it, x, y, slack(it) + ADAPTIVE_CLEARANCE_PX) }) return null
         return views.filter { it is StickView && it.adaptive && it !in owners.values && (hits(it, x, y, 0f) || it.captures(x - originX(it), y - originY(it))) }
             .minByOrNull { distance(it, x, y) }
