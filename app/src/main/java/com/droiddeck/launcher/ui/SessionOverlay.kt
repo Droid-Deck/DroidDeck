@@ -905,13 +905,34 @@ private fun DrawerFrameGenSettings(host: MenuHost, a: DrawerActions, track: (Str
 
     SettingsGroup(stringResource(R.string.frame_gen_title), compact = true, key = "frame-generation", detail = summary(fgLabel, scope)) {
         SettingsRow(stringResource(R.string.frame_gen_title), scope, stacked = true, tightControlSpacing = true) {
-            FrameGenMenu(
-                a.frameGen, a.lossless, a.onFrameGenPick, a.onImportLossless,
-                gameProfileId = a.frameGenTargetGameId,
-                hasGameOverride = a.hasGameOverride,
-                onResetGame = a.onFrameGenReset,
-                focusModifier = track("frame-generation"),
-            )
+            PadTextButton(
+                onClick = { host.open = if (host.open == "frame-generation") null else "frame-generation" },
+                modifier = track("frame-generation"),
+            ) { Text(fgLabel) }
+        }
+    }
+    if (host.open == "frame-generation") androidx.compose.ui.window.Dialog(
+        onDismissRequest = { host.open = null },
+    ) {
+        androidx.compose.material3.Surface(
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+        ) {
+            Column(
+                Modifier.widthIn(max = 560.dp)
+                    .heightIn(max = 600.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(12.dp),
+            ) {
+                FrameGenMenu(
+                    a.frameGen, a.lossless, a.onFrameGenPick, a.onImportLossless,
+                    gameProfileId = a.frameGenTargetGameId,
+                    hasGameOverride = a.hasGameOverride,
+                    onResetGame = a.onFrameGenReset,
+                    focusModifier = track("frame-generation"),
+                )
+            }
         }
     }
 }
