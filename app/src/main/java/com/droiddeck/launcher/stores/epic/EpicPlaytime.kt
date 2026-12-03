@@ -39,6 +39,10 @@ internal object EpicPlaytime {
     private val RETIRED_PREFIXES = listOf("playOwner:", "playFileBase:")
     private const val MACHINE_KEY = "playMachine"
 
+    private data class DisplayGame(val account: String, val file: File, val appId: Int)
+    private class DisplayTotal(val artifact: String, val minutes: Long)
+    private val waitingToShow = mutableMapOf<DisplayGame, DisplayTotal>()
+
     internal class Game(val artifact: String, val appId: Int)
 
     /** The signed-in account, its Steam config file, and each installed Epic game's Steam minutes when the guest
@@ -87,7 +91,19 @@ internal object EpicPlaytime {
         upload: (String, String, String) -> PutResult = ::uploadSession,
     ) {
         val app = context.applicationContext
-        gains ?: return
+        try {
+            if (gains != null) settle(app, gains, fetch, upload)
+        } finally {
+            show(app)
+        }
+    }
+
+    private fun settle(
+        app: Context,
+        gains: Gains,
+        fetch: (String, String) -> String?,
+        upload: (String, String, String) -> PutResult,
+    ) {
         val played = gains.gains
         val prefs = EpicPrefs.get(app)
         if (EpicCredentialStore.load(app)?.accountId != gains.account) return
@@ -128,7 +144,9 @@ internal object EpicPlaytime {
                 Log.w(TAG, "upload app $artifact: $minutes min not confirmed; retries with the next session")
             }
         }
-        show(gains.file, played.keys, totals, pending)
+        fun target(artifact: String) = DisplayTotal(artifact, totals[artifact] ?: 0L)
+        waitingToShow.replaceAll { game, old -> if (game.account == gains.account) target(old.artifact) else old }
+        for (game in played.keys) waitingToShow[DisplayGame(gains.account, gains.file, game.appId)] = target(game.artifact)
     }
 
     /**
@@ -165,27 +183,36 @@ internal object EpicPlaytime {
         }
     }
 
-    /** Shows the server's total, plus the minutes still waiting to go up, for the games this session played. */
-    private fun show(file: File, played: Collection<Game>, totals: Map<String, Long>, pending: Map<String, Long>) {
-        editLocalConfig(file) { text, shown ->
+    private fun show(app: Context) {
+        if (waitingToShow.isEmpty() || !steamStopped()) return
+        val file = activeConfig(app) ?: return
+        val applied = ArrayList<DisplayGame>()
+        val saved = editLocalConfig(file) { text, shown ->
+            val account = EpicCredentialStore.load(app)?.accountId ?: return@editLocalConfig null
+            if (activeConfig(app) != file) return@editLocalConfig null
+            val pending = pendingMinutes(EpicPrefs.get(app), account)
             var updated = text
-            for (game in played) {
-                val was = shown[game.appId]
-                // A counter that is absent or unreadable is no base to compare with: only a readable one is raised.
-                if (was == null) continue
-                val target = maxOf(was, (totals[game.artifact] ?: 0L) + (pending[game.artifact] ?: 0L))
-                if (target != was) updated = SteamLocalConfig.setPlaytime(updated, game.appId, target) ?: continue
+            for ((game, total) in waitingToShow) {
+                if (game.account != account || game.file != file) continue
+                val was = shown[game.appId] ?: continue
+                val target = total.minutes + (pending[total.artifact] ?: 0L)
+                if (target > was) updated = SteamLocalConfig.setPlaytime(updated, game.appId, target) ?: continue
+                applied += game
             }
             updated
         }
+        if (saved) applied.forEach { waitingToShow.remove(it) }
     }
 
-    private inline fun editLocalConfig(file: File, update: (String, Map<Int, Long?>) -> String?) {
+    private fun activeConfig(app: Context): File? =
+        SteamLocalConfig.configFile(SessionPrefs.activeSteamRoot(app))?.canonicalFile
+
+    private inline fun editLocalConfig(file: File, update: (String, Map<Int, Long?>) -> String?): Boolean {
         synchronized(SessionState.startLock) {
-            if (!steamStopped()) return
-            val text = runCatching { file.readText() }.getOrNull() ?: return
-            val updated = update(text, SteamLocalConfig.playtimes(text)) ?: return
-            if (updated != text) SteamLocalConfig.writeConfig(file, text, updated)
+            if (!steamStopped()) return false
+            val text = runCatching { file.readText() }.getOrNull() ?: return false
+            val updated = update(text, SteamLocalConfig.playtimes(text)) ?: return false
+            return updated == text || SteamLocalConfig.writeConfig(file, text, updated)
         }
     }
 

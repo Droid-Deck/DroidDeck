@@ -184,6 +184,7 @@ object SteamLocalConfig {
         while (i < text.length) {
             when (text[i]) {
                 '"' -> i = stringEnd(text, i) ?: return null
+                '/' -> if (text.startsWith("//", i)) i = text.indexOf('\n', i).takeIf { it >= 0 } ?: return null
                 '{' -> depth++
                 '}' -> if (--depth == 0) return i
             }

@@ -100,6 +100,13 @@ class SteamLocalConfigTest {
     }
 
     @Test
+    fun ignoresBracesAndQuotesInLineComments() {
+        val commented = shortcut.replace("\"Playtime\" \"120\"", "// { \"\n\t\t\t\t\t\t\t\"Playtime\" \"120\" // }")
+        assertEquals(mapOf(signed to 120L), SteamLocalConfig.playtimes(commented))
+        assertEquals(commented.replace("\"Playtime\" \"120\"", "\"Playtime\" \"90\""), SteamLocalConfig.setPlaytime(commented, signed, 90L))
+    }
+
+    @Test
     fun createsSignedPlaytimeBlockUnderSteam() {
         val text = shortcut.replace(signed.toString(), "123456")
         val updated = SteamLocalConfig.setPlaytime(text, signed, 90L)!!

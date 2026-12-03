@@ -2343,12 +2343,10 @@ class SessionService : Service() {
                     val failureStatus = SessionState.failureStatus ?: status
                     SessionEvents.fail(code, message, failureStatus)
                 }
-                if (playtime != null) {
-                    Thread({
-                        runCatching { EpicPlaytime.sessionEnded(applicationContext, playtime) }
-                            .onFailure { Log.w(TAG, "epic playtime sync failed", it) }
-                    }, "epic-playtime-end").start()
-                }
+                Thread({
+                    runCatching { EpicPlaytime.sessionEnded(applicationContext, playtime) }
+                        .onFailure { Log.w(TAG, "epic playtime sync failed", it) }
+                }, "epic-playtime-end").start()
                 // The stopped session's gains are now frozen and handed off, so a new start cannot move their baseline.
                 SessionState.tearingDown = false
                 SessionState.steamVr = false

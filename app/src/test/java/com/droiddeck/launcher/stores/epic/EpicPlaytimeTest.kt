@@ -259,7 +259,7 @@ class EpicPlaytimeTest {
     }
 
     @Test
-    fun aSteamRestartDuringTheUploadKeepsTheFileAsSteamLeftIt() {
+    fun aSteamRestartDefersTheDisplayUntilAStopWithNoNewMinutes() {
         signIn("A")
         val appId = install("epic", 2154891481L)
         val file = steamFile().also { writeConfig(it, appId to 100L) }
@@ -271,14 +271,52 @@ class EpicPlaytimeTest {
         writeConfig(file, appId to 145L)
         try {
             EpicPlaytime.sessionEnded(app, gains, server::fetch) { a, t, p ->
-                server.record(a, t, p).also { SessionState.phase = SessionPhase.STARTING_GUEST }
+                server.record(a, t, p).also {
+                    SessionState.phase = SessionPhase.STARTING_GUEST
+                    startSession()
+                }
             }
+            assertEquals(145L, minutes(file, appId))
         } finally {
             SessionState.phase = SessionPhase.IDLE
         }
 
+        server.end()
         assertEquals(listOf(Upload("A", "epic", 30)), server.uploads)
-        assertEquals(145L, minutes(file, appId))
+        assertEquals(1, server.fetches)
+        assertEquals(1830L, minutes(file, appId))
+    }
+
+    @Test
+    fun aDeferredDisplayIsOnlyAppliedToTheSameAccountsEvenWithoutASnapshot() {
+        signIn("A")
+        val appId = install("epic", 2154891481L)
+        val file = steamFile().also { writeConfig(it, appId to 100L) }
+        val server = Server().apply { reply = totals("epic" to 108_000) }
+        startSession()
+        writeConfig(file, appId to 130L)
+        try {
+            SessionState.phase = SessionPhase.STARTING_GUEST
+            server.end()
+        } finally {
+            SessionState.phase = SessionPhase.IDLE
+        }
+
+        signIn("B")
+        server.end()
+        assertEquals(130L, minutes(file, appId))
+
+        signIn("A")
+        val otherFile = steamFile(456).also { writeConfig(it, appId to 400L) }
+        server.end()
+        assertEquals(130L, minutes(file, appId))
+        assertEquals(400L, minutes(otherFile, appId))
+
+        steamFile()
+        server.end()
+        assertEquals(1830L, minutes(file, appId))
+        assertEquals(listOf(Upload("A", "epic", 30)), server.uploads)
+        assertEquals(1, server.fetches)
     }
 
     @Test
