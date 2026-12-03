@@ -103,7 +103,8 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
     val controller = rememberControllerSettings()
     var oscMode by remember { mutableStateOf(SessionPrefs.oscMode(context)) }
     val sessionActivity = context.findActivity() as? com.droiddeck.launcher.SessionActivity
-    var gestureConfig by remember { mutableStateOf(sessionActivity?.activeGestureConfig() ?: GesturePrefs.read(context)) }
+    val gestureScope = sessionActivity?.activeGestureScope()
+    var gestureConfig by remember(gestureScope) { mutableStateOf(sessionActivity?.activeGestureConfig() ?: GesturePrefs.read(context)) }
     fun update(change: (InputLibrary) -> InputLibrary): Boolean = runCatching { InputLibraries.update(context, change) }
         .onSuccess { library = it; onChanged() }.onFailure { error = it.message ?: context.getString(R.string.input_save_failed) }.isSuccess
     fun go(next: InputPage) { page = next; host.open = null }
