@@ -4164,6 +4164,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         recognizedGesture = null
     }
 
+    fun activeGestureConfig() = com.droiddeck.launcher.input.GesturePrefs.read(this, gestureGame)
+
+    fun saveActiveRelativeMouseMode(mode: Int) {
+        val current = activeGestureConfig()
+        com.droiddeck.launcher.input.GesturePrefs.save(this, gestureGame, current.copy(relativeMouseMode = mode))
+    }
+
     private val gestureOutput = object : TouchscreenGestures.Output {
         override fun moveTo(x: Float, y: Float) {
             val rect = pointerSurfaceRect() ?: return
@@ -6418,6 +6425,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         joyConVr?.refresh()
         onScreenControls?.reload()
         controllerSettings = ControllerPrefs.read(this)
+        refreshGestureConfig()
         resumed = true
         boostGpuClock(panelOverGame)
         updateKeyboardRoute()
