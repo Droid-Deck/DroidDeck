@@ -185,6 +185,11 @@ int vkp_effects_postprocessing(void) {
     return effect_count(&g_cur) > 0;
 }
 
+int vkp_effects_linear_pass(void) {
+    vkp_effects_sync();
+    return g_cur.scaling == 1 && effect_count(&g_cur) == 0;
+}
+
 VkFilter vkp_effects_blit_filter(void) {
     vkp_effects_sync();
     return g_cur.scaling == 2 ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
