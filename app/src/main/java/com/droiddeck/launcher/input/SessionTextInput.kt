@@ -10,7 +10,6 @@ import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.wayland.WaylandCompositor
 import java.io.File
 import java.io.IOException
-import java.net.SocketTimeoutException
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -248,16 +247,13 @@ private class SessionTextDelivery(private val appContext: Context) {
             requested = true
             out.write(bytes)
             out.flush()
+            val input = live.inputStream
             val ack = try {
-                live.inputStream.read()
-            } catch (e: SocketTimeoutException) {
+                input.read()
+            } catch (e: IOException) {
+                // Android may report a socket read timeout as a plain IOException.
                 requestCancel(live)
-                try {
-                    live.inputStream.read()
-                } catch (e2: SocketTimeoutException) {
-                    Log.w(TAG, "guest did not confirm text injection")
-                    return TextDelivery.UNRESOLVED
-                }
+                input.read()
             }
             if (ack == 0) Log.d(TAG, "guest did not complete text delivery")
             if (ack != 0 && ack != 1 && isCurrent(received)) Log.w(TAG, "guest did not acknowledge text delivery")

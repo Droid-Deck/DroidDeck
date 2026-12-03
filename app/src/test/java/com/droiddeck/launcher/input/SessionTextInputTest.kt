@@ -3,6 +3,8 @@ package com.droiddeck.launcher.input
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.os.Looper
+import android.system.Os
+import android.system.OsConstants
 import com.droiddeck.launcher.wayland.WaylandCompositor
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -163,6 +165,41 @@ class SessionTextInputTest {
         }
     }
 
+    @Test
+    fun nativeReadTimeoutCancelsThenHonorsDeliveredAck() {
+        val input = SessionTextInput(RuntimeEnvironment.getApplication()) { true }
+        try {
+            input.start()
+            ShadowLocalSocket.frameReadError = IOException(Os.strerror(OsConstants.EAGAIN))
+            ShadowLocalSocket.frameAck.set(1)
+            assertTrue(ShadowWaylandCompositor.submit(82))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(82 to WaylandCompositor.TEXT_DELIVERED, ShadowWaylandCompositor.completions.poll(5, TimeUnit.SECONDS))
+            assertEquals(1, ShadowLocalSocket.shutdowns.get())
+            assertNull(ShadowLocalSocket.attemptsQueue.poll())
+        } finally {
+            input.stop()
+        }
+    }
+
+    @Test
+    fun brokenSocketUsesRecoveryAfterFinalAckReadAlsoFails() {
+        val input = SessionTextInput(RuntimeEnvironment.getApplication()) { true }
+        try {
+            input.start()
+            ShadowLocalSocket.frameReadError = IOException("Connection reset by peer")
+            ShadowLocalSocket.finalFrameReadError = IOException("Socket closed")
+            ShadowLocalSocket.proofAvailable.set(true)
+            assertTrue(ShadowWaylandCompositor.submit(83))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(83 to WaylandCompositor.TEXT_NOT_DELIVERED, ShadowWaylandCompositor.completions.poll(5, TimeUnit.SECONDS))
+            assertEquals(1, ShadowLocalSocket.shutdowns.get())
+            assertEquals(1, ShadowLocalSocket.attemptsQueue.poll())
+        } finally {
+            input.stop()
+        }
+    }
+
     @Implements(LocalSocket::class)
     class ShadowLocalSocket {
         private val written = ByteArrayOutputStream()
@@ -193,7 +230,14 @@ class SessionTextInputTest {
                 ByteArrayInputStream(byteArrayOf(if (allowProof) 0 else 42))
             } else {
                 frameCount.incrementAndGet()
-                ByteArrayInputStream(byteArrayOf(frameAck.get().toByte()))
+                object : InputStream() {
+                    private var attempts = 0
+                    override fun read(): Int {
+                        val error = if (attempts++ == 0) frameReadError else finalFrameReadError
+                        if (error != null) throw error
+                        return frameAck.get()
+                    }
+                }
             }
         }
 
@@ -201,13 +245,16 @@ class SessionTextInputTest {
         fun close() {}
 
         @Implementation
-        fun shutdownOutput() {}
+        fun shutdownOutput() { shutdowns.incrementAndGet() }
 
         companion object {
             private val probeCount = AtomicInteger(0)
             val attemptsQueue = LinkedBlockingQueue<Int>()
             val frameCount = AtomicInteger(0)
             val frameAck = AtomicInteger(42)
+            val shutdowns = AtomicInteger(0)
+            @Volatile var frameReadError: IOException? = null
+            @Volatile var finalFrameReadError: IOException? = null
             val proofAvailable = java.util.concurrent.atomic.AtomicBoolean(false)
 
             fun reset() {
@@ -215,6 +262,9 @@ class SessionTextInputTest {
                 attemptsQueue.clear()
                 frameCount.set(0)
                 frameAck.set(42)
+                shutdowns.set(0)
+                frameReadError = null
+                finalFrameReadError = null
                 proofAvailable.set(false)
             }
         }
