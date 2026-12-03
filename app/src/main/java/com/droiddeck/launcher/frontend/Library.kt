@@ -37,6 +37,7 @@ object Library {
     const val EPIC_LAUNCHER = "epic-launcher"
     const val EPIC_LAUNCHER_NAME = "Epic Games Launcher"
     const val BATTLENET_LAUNCHER = "battlenet-launcher"
+    const val NEXON_LAUNCHER = "nexon-launcher"
     const val XBOX_CLOUD = "xbox-cloud"
     const val SOURCE_STEAM = "steam"
     const val SOURCE_COLLECTION = "collection"

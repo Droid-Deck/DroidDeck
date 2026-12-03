@@ -291,6 +291,7 @@ object StorageScan {
         folders.forEach { (id, path) -> if (id !in live && path !in removedFolders && File(path).exists()) live[id] = File(path).name }
         val launchers = mapOf(
             com.droiddeck.launcher.runtime.BattleNet.APP_ID to com.droiddeck.launcher.stores.Store.BATTLENET.label,
+            com.droiddeck.launcher.runtime.Nexon.APP_ID to com.droiddeck.launcher.stores.Store.NEXON.label,
             com.droiddeck.launcher.stores.ubisoft.UbisoftConnect.APP_ID to com.droiddeck.launcher.stores.Store.UBISOFT.label,
             com.droiddeck.launcher.stores.epic.EpicClient.shortcutAppId to Library.EPIC_LAUNCHER_NAME,
         )
