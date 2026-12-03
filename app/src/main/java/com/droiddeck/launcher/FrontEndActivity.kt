@@ -304,9 +304,6 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             protons.installExperimental { progress -> com.droiddeck.launcher.session.ExperimentalProtons.installFromFile(this, zip, progress) }
         }
     }
-    private val pickLossless = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
-        if (r.resultCode == RESULT_OK) InAppFilePicker.pickedFile(r.data)?.let { importLossless(it) }
-    }
     private val pickSaveZip = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         val then = onSavePicked.also { onSavePicked = null } ?: return@registerForActivityResult
         if (r.resultCode == RESULT_OK) InAppFilePicker.pickedFile(r.data)?.let(then)
@@ -515,17 +512,6 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         bootMovie = com.droiddeck.launcher.session.BootMovie.choice(this)
         bootMovieSound = SessionPrefs.bootMovieSound(this)
         bootMovieCustomName = com.droiddeck.launcher.session.BootMovie.customName(this)
-    }
-
-    private fun importLossless(dll: File) {
-        Thread({
-            val message = Lossless.message(this, Lossless.import(this, dll))
-            val state = Lossless.state(this)
-            ui.post {
-                lossless = state
-                android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show()
-            }
-        }, "lossless-import").start()
     }
 
     private fun importSaves(name: String, game: () -> GameSaves.Game) {
@@ -1657,9 +1643,6 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         onFrameGenPick = { mode ->
                             FrameGen.set(this, mode)
                             frameGenLabel = FrameGen.label(this)
-                        },
-                        onImportLossless = {
-                            pickLossless.launch(InAppFilePicker.buildIntent(this, listOf("dll"), getString(R.string.lsfg_pick_title)))
                         },
                         onProtons = { openProtons() },
                         onComponents = { focusContent -> openComponents(focusContent) },
