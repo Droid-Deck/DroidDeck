@@ -297,9 +297,14 @@ class SecondScreenBarTest {
         } finally { panel()?.closeControls() }
     }
 
-    @Test fun unfoldedControlsGetTheSessionBar() {
-        SessionState.mode = SessionService.MODE_STEAM
-        val activity = Robolectric.buildActivity(SessionActivity::class.java).get()
-        assertTrue(ReflectionHelpers.callInstanceMethod<View>(activity, "unfoldedBar") is ComposeView)
+    @Test fun unfoldedPadHasSteamAndQuickAccessWithoutTheSecondScreenBar() {
+        val actions = mutableListOf<String>()
+        compose.setContent { DroidDeckTheme { PadKeys({ actions += "steam" }, { actions += "qam" }) } }
+        compose.onNodeWithTag("bottom-bar-menu").assertDoesNotExist()
+        compose.onNodeWithTag("bottom-bar-tabs").assertDoesNotExist()
+        compose.onNodeWithTag("bottom-bar-close").assertDoesNotExist()
+        compose.onNodeWithTag("bottom-bar-steam").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("bottom-bar-qam").assertIsDisplayed().performClick()
+        assertEquals(listOf("steam", "qam"), actions)
     }
 }

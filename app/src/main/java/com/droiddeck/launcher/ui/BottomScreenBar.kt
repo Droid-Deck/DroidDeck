@@ -340,13 +340,14 @@ internal fun deckPanelTabs(context: Context, selected: DeckPanel, onSelect: (Dec
 
 /** Steam and Quick Access under the touch controls below the game, where a Deck has them. */
 internal fun padKeysView(context: Context, onSteam: () -> Unit, onQam: () -> Unit): ComposeView = ComposeView(context).apply {
-    setContent {
-        DroidDeckTheme {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                BarActions(null, false, onSteam, null)
-                BarActions(null, false, null, onQam)
-            }
-        }
+    setContent { DroidDeckTheme { PadKeys(onSteam, onQam) } }
+}
+
+@Composable
+internal fun PadKeys(onSteam: () -> Unit, onQam: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        BarActions(null, false, onSteam, null)
+        BarActions(null, false, null, onQam)
     }
 }
 
