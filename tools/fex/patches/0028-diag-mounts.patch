@@ -1,17 +1,17 @@
-From 9fae99545ac85072f8da0fada017e54cdf1d33cc Mon Sep 17 00:00:00 2001
+From 394866b0f36e85147de39d37e3bda15f29e1332a Mon Sep 17 00:00:00 2001
 From: maxjivi05 <maxjividen@gmail.com>
 Date: Thu, 3 Dec 2026 03:38:07 -0500
 Subject: [PATCH] Diagnostic: mounts without hidepid
 
 ---
- .../EmulatedFiles/EmulatedFiles.cpp           | 30 +++++++++++++++++++
- 1 file changed, 30 insertions(+)
+ .../EmulatedFiles/EmulatedFiles.cpp           | 57 +++++++++++++++++++
+ 1 file changed, 57 insertions(+)
 
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
-index 49adaaa..b091320 100644
+index 49adaaa..3ec43e1 100644
 --- a/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
-@@ -608,6 +608,36 @@ EmulatedFDManager::EmulatedFDManager(FEXCore::Context::Context* ctx)
+@@ -608,6 +608,63 @@ EmulatedFDManager::EmulatedFDManager(FEXCore::Context::Context* ctx)
    FDReadCreators[procStatus] = &EmulatedFDManager::ProcStatus;
    FDReadCreators["/proc/self/status"] = &EmulatedFDManager::ProcStatus;
  
@@ -43,6 +43,33 @@ index 49adaaa..b091320 100644
 +    FDReadCreators["/proc/mounts"] = Mounts;
 +    FDReadCreators["/proc/self/mounts"] = Mounts;
 +    FDReadCreators[fextl::fmt::format("/proc/{}/mounts", getpid())] = Mounts;
++    auto Maps = [](FEXCore::Context::Context* ctx, int32_t fd, const char* pathname, int32_t flags, mode_t mode) -> int32_t {
++      int Host = ::open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
++      if (Host < 0) {
++        return -1;
++      }
++      fextl::string Data;
++      char Buf[4096];
++      ssize_t n;
++      while ((n = ::read(Host, Buf, sizeof(Buf))) > 0) {
++        Data.append(Buf, n);
++      }
++      ::close(Host);
++      const char* Prefix = getenv("DD_DIAG_MAPS_PREFIX");
++      if (Prefix && *Prefix) {
++        size_t Pos;
++        while ((Pos = Data.find(Prefix)) != fextl::string::npos) {
++          Data.erase(Pos, strlen(Prefix));
++        }
++      }
++      int FD = GenTmpFD(pathname, flags);
++      write(FD, Data.data(), Data.size());
++      lseek(FD, 0, SEEK_SET);
++      SealTmpFD(FD);
++      return FD;
++    };
++    FDReadCreators["/proc/self/maps"] = Maps;
++    FDReadCreators[fextl::fmt::format("/proc/{}/maps", getpid())] = Maps;
 +  }
 +
    if (ThreadsConfig > 1) {
