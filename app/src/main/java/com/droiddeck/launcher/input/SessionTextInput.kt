@@ -15,6 +15,12 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
+private enum class TextDelivery(val result: Int) {
+    NOT_DELIVERED(WaylandCompositor.TEXT_NOT_DELIVERED),
+    DELIVERED(WaylandCompositor.TEXT_DELIVERED),
+    UNRESOLVED(WaylandCompositor.TEXT_UNRESOLVED),
+}
+
 class SessionTextInput(context: Context, private val hasFocus: () -> Boolean) {
     private val appContext = context.applicationContext
     private val handler = Handler(Looper.getMainLooper())
@@ -96,7 +102,9 @@ class SessionTextInput(context: Context, private val hasFocus: () -> Boolean) {
         try {
             queue.execute {
                 try {
-                    if (send(bytes, received, token)) complete(token) else recover(token)
+                    val delivery = send(bytes, received, token)
+                    if (delivery == TextDelivery.UNRESOLVED) recover(token)
+                    else complete(token, delivery)
                 } finally {
                     releaseRunning(token)
                 }
@@ -114,7 +122,7 @@ class SessionTextInput(context: Context, private val hasFocus: () -> Boolean) {
         val marked = synchronized(lock) {
             if (pendingToken == token && failedToken == 0) {
                 failedToken = token
-                WaylandCompositor.completeTextInputFallback(-token)
+                WaylandCompositor.completeTextInputFallback(token, TextDelivery.UNRESOLVED.result)
                 scheduleRetryLocked(token, INITIAL_DELAY_MS)
                 true
             } else {
@@ -158,7 +166,7 @@ class SessionTextInput(context: Context, private val hasFocus: () -> Boolean) {
                 false
             }
         }
-        if (owned) WaylandCompositor.completeTextInputFallback(token)
+        if (owned) WaylandCompositor.completeTextInputFallback(token, TextDelivery.NOT_DELIVERED.result)
     }
 
     private fun probe(): Boolean {
@@ -178,7 +186,7 @@ class SessionTextInput(context: Context, private val hasFocus: () -> Boolean) {
         }
     }
 
-    private fun complete(token: Int) {
+    private fun complete(token: Int, delivery: TextDelivery = TextDelivery.NOT_DELIVERED) {
         val owned = synchronized(lock) {
             if (pendingToken == token) {
                 pendingToken = 0
@@ -189,7 +197,7 @@ class SessionTextInput(context: Context, private val hasFocus: () -> Boolean) {
                 false
             }
         }
-        if (owned) WaylandCompositor.completeTextInputFallback(token)
+        if (owned) WaylandCompositor.completeTextInputFallback(token, delivery.result)
     }
 
     private fun releaseRunning(token: Int) {
@@ -198,17 +206,17 @@ class SessionTextInput(context: Context, private val hasFocus: () -> Boolean) {
         }
     }
 
-    private fun send(bytes: ByteArray, received: Long, token: Int): Boolean {
+    private fun send(bytes: ByteArray, received: Long, token: Int): TextDelivery {
         val live = LocalSocket()
         if (!claim(live, received, token)) {
             close(live)
-            return true
+            return TextDelivery.NOT_DELIVERED
         }
         var requested = false
         try {
             live.soTimeout = TIMEOUT_MS
             live.connect(LocalSocketAddress(endpoint().path, LocalSocketAddress.Namespace.FILESYSTEM))
-            if (!isCurrent(received)) return true
+            if (!isCurrent(received)) return TextDelivery.NOT_DELIVERED
             val out = live.outputStream
             out.write(lengthPrefix(bytes.size))
             requested = true
@@ -222,15 +230,19 @@ class SessionTextInput(context: Context, private val hasFocus: () -> Boolean) {
                     live.inputStream.read()
                 } catch (e2: SocketTimeoutException) {
                     Log.w(TAG, "guest did not confirm text injection")
-                    return false
+                    return TextDelivery.UNRESOLVED
                 }
             }
             if (ack != 0 && ack != 1 && isCurrent(received)) Log.w(TAG, "guest did not accept the text")
-            return ack == 0 || ack == 1
+            return when (ack) {
+                1 -> TextDelivery.DELIVERED
+                0 -> TextDelivery.NOT_DELIVERED
+                else -> TextDelivery.UNRESOLVED
+            }
         } catch (e: IOException) {
-            if (!requested) return true
+            if (!requested) return TextDelivery.NOT_DELIVERED
             if (isCurrent(received)) Log.w(TAG, "could not hand text to the guest", e)
-            return false
+            return TextDelivery.UNRESOLVED
         } finally {
             release(live)
             close(live)

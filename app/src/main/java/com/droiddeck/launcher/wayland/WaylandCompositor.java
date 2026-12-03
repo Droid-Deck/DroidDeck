@@ -235,13 +235,19 @@ public final class WaylandCompositor {
 
     public static void textInputDelete(int before, int after) { nativeTextInputDelete(before, after); }
 
-    public static void completeTextInputFallback(int token) { nativeCompleteTextInputFallback(token); }
+    public static final int TEXT_NOT_DELIVERED = 0;
+    public static final int TEXT_DELIVERED = 1;
+    public static final int TEXT_UNRESOLVED = 2;
+
+    public static void completeTextInputFallback(int token, int result) {
+        nativeCompleteTextInputFallback(token, result);
+    }
 
     private static native void nativeSetClipboardText(byte[] utf8);
     private static native void nativeTextInputCommit(byte[] utf8);
     private static native void nativeTextInputPreedit(byte[] utf8, int cursorBegin, int cursorEnd);
     private static native void nativeTextInputDelete(int before, int after);
-    private static native void nativeCompleteTextInputFallback(int token);
+    private static native void nativeCompleteTextInputFallback(int token, int result);
 
     public static native void nativeStart(String xdgRuntimeDir);
 

@@ -852,8 +852,8 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeTextInputDelete(JNIE
 
 JNIEXPORT void JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeCompleteTextInputFallback(
-        JNIEnv *env, jclass clazz, jint token) {
-    droiddeck_host_text_input_fallback_complete(token);
+        JNIEnv *env, jclass clazz, jint token, jint result) {
+    droiddeck_host_text_input_fallback_complete(token, result);
 }
 
 extern void adrenotools_set_turbo(bool turbo);

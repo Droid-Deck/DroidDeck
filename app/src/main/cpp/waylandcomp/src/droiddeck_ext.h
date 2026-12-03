@@ -31,7 +31,12 @@ void droiddeck_host_zero_copy(int on, int live);
 void droiddeck_host_hdr_output(int on);
 void droiddeck_host_key(int evdev, int state);
 void droiddeck_host_select_game_field(int copy);
-void droiddeck_host_text_input_fallback_complete(int token);
+enum droiddeck_text_input_result {
+    DROIDDECK_TEXT_NOT_DELIVERED = 0,
+    DROIDDECK_TEXT_DELIVERED = 1,
+    DROIDDECK_TEXT_UNRESOLVED = 2,
+};
+void droiddeck_host_text_input_fallback_complete(int token, int result);
 
 void clipboard_init(struct wl_display *display);
 void clipboard_host_text(char *utf8, size_t len);

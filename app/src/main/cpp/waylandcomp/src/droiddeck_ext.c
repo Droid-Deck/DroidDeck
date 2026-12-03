@@ -4,7 +4,6 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <pthread.h>
-#include <stdatomic.h>
 #include <limits.h>
 #include <linux/input-event-codes.h>
 #include <android/log.h>
@@ -31,13 +30,16 @@ static int g_pending_token;
 static int g_fallback_failed;
 static int g_next_token = 1;
 static struct host_msg *g_deferred_head, *g_deferred_tail;
-static atomic_int g_last_completed;
+static int g_completed_token, g_completed_result;
 
 #define DROIDDECK_EVDEV_KEY_MAX 768
 static unsigned char g_ordered_key_down[DROIDDECK_EVDEV_KEY_MAX];
 
-void droiddeck_host_text_input_fallback_complete(int token) {
-    atomic_store(&g_last_completed, token);
+void droiddeck_host_text_input_fallback_complete(int token, int result) {
+    pthread_mutex_lock(&g_mu);
+    g_completed_token = token;
+    g_completed_result = result;
+    pthread_mutex_unlock(&g_mu);
     if (g_wake[1] >= 0) {
         char c = 1;
         ssize_t n = write(g_wake[1], &c, 1);
@@ -118,21 +120,44 @@ static void restore_deferred_to_front(void) {
     }
 }
 
+/* Only suppress the queued submit for this commit, not a later commit or a held-key release. */
+static void discard_queued_submit(void) {
+    struct host_msg *prev = NULL;
+    struct host_msg *m = g_head;
+    int enter_held = g_ordered_key_down[KEY_ENTER];
+    int key_pad_enter_held = g_ordered_key_down[KEY_KPENTER];
+    while (m && m->kind != HOST_TEXT_COMMIT) {
+        struct host_msg *next = m->next;
+        int *held = m->a == KEY_ENTER ? &enter_held : m->a == KEY_KPENTER ? &key_pad_enter_held : NULL;
+        if (m->kind == HOST_KEY && held && (m->b != 0 || !*held)) {
+            if (prev) prev->next = next; else g_head = next;
+            if (g_tail == m) g_tail = prev;
+            free(m->text);
+            free(m);
+        } else {
+            if (m->kind == HOST_KEY && held) *held = 0;
+            prev = m;
+        }
+        m = next;
+    }
+}
+
 static int on_wake(int fd, uint32_t mask, void *data) {
     char buf[64];
     while (read(fd, buf, sizeof(buf)) > 0) {}
     for (;;) {
         int deferred = 0;
         pthread_mutex_lock(&g_mu);
-        if (g_pending_token != 0) {
-            int completed = atomic_load(&g_last_completed);
-            if (completed == g_pending_token) {
+        if (g_pending_token != 0 && g_completed_token == g_pending_token) {
+            int result = g_completed_result;
+            g_completed_token = 0;
+            restore_deferred_to_front();
+            if (result == DROIDDECK_TEXT_UNRESOLVED) {
+                g_fallback_failed = 1;
+            } else {
+                if (result != DROIDDECK_TEXT_DELIVERED) discard_queued_submit();
                 g_pending_token = 0;
                 g_fallback_failed = 0;
-                restore_deferred_to_front();
-            } else if (!g_fallback_failed && completed == -g_pending_token) {
-                g_fallback_failed = 1;
-                restore_deferred_to_front();
             }
         }
         struct host_msg *m = g_head;
@@ -174,6 +199,11 @@ static int on_wake(int fd, uint32_t mask, void *data) {
                 g_pending_token = 0;
                 if (droiddeck_on_text_input_fallback(m->text ? m->text : "", (int)m->len, token))
                     g_pending_token = token;
+                else {
+                    pthread_mutex_lock(&g_mu);
+                    discard_queued_submit();
+                    pthread_mutex_unlock(&g_mu);
+                }
             }
             break;
         case HOST_TEXT_PREEDIT:

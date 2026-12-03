@@ -51,7 +51,7 @@ class SessionTextInputTest {
             assertTrue(ShadowWaylandCompositor.submit(73))
             shadowOf(Looper.getMainLooper()).idle()
             val negative = ShadowWaylandCompositor.completions.poll(5, TimeUnit.SECONDS)
-            assertEquals(-73, negative)
+            assertEquals(73 to WaylandCompositor.TEXT_UNRESOLVED, negative)
 
             val firstAttempt = ShadowLocalSocket.attemptsQueue.poll(5, TimeUnit.SECONDS)
             assertEquals(1, firstAttempt)
@@ -62,7 +62,7 @@ class SessionTextInputTest {
             shadowOf(Looper.getMainLooper()).idle()
 
             val completion = ShadowWaylandCompositor.completions.poll(5, TimeUnit.SECONDS)
-            assertEquals(73, completion)
+            assertEquals(73 to WaylandCompositor.TEXT_NOT_DELIVERED, completion)
             assertEquals(1, ShadowLocalSocket.frameCount.get())
             assertNull(ShadowWaylandCompositor.completions.poll())
         } finally {
@@ -79,7 +79,7 @@ class SessionTextInputTest {
             shadowOf(Looper.getMainLooper()).idle()
             assertEquals(1, ShadowLocalSocket.attemptsQueue.poll(5, TimeUnit.SECONDS))
             val negative = ShadowWaylandCompositor.completions.poll(5, TimeUnit.SECONDS)
-            assertEquals(-74, negative)
+            assertEquals(74 to WaylandCompositor.TEXT_UNRESOLVED, negative)
 
             input.stop()
             shadowOf(Looper.getMainLooper()).idle()
@@ -92,8 +92,44 @@ class SessionTextInputTest {
             shadowOf(Looper.getMainLooper()).idle()
 
             val completion = ShadowWaylandCompositor.completions.poll(5, TimeUnit.SECONDS)
-            assertEquals(74, completion)
+            assertEquals(74 to WaylandCompositor.TEXT_NOT_DELIVERED, completion)
             assertEquals(1, ShadowLocalSocket.frameCount.get())
+        } finally {
+            input.stop()
+        }
+    }
+
+    @Test
+    fun guestRefusalCompletesWithoutProbeAndNextCommitIsDelivered() {
+        val input = SessionTextInput(RuntimeEnvironment.getApplication()) { true }
+        try {
+            input.start()
+            ShadowLocalSocket.frameAck.set(0)
+            assertTrue(ShadowWaylandCompositor.submit(75))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(75 to WaylandCompositor.TEXT_NOT_DELIVERED, ShadowWaylandCompositor.completions.poll(5, TimeUnit.SECONDS))
+            assertNull(ShadowLocalSocket.attemptsQueue.poll())
+            ShadowLocalSocket.frameAck.set(1)
+            assertTrue(ShadowWaylandCompositor.submit(76))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(76 to WaylandCompositor.TEXT_DELIVERED, ShadowWaylandCompositor.completions.poll(5, TimeUnit.SECONDS))
+            assertNull(ShadowLocalSocket.attemptsQueue.poll())
+        } finally {
+            input.stop()
+        }
+    }
+
+    @Test
+    fun successfulProbeDoesNotConvertMissingCommitAckToDelivered() {
+        val input = SessionTextInput(RuntimeEnvironment.getApplication()) { true }
+        try {
+            input.start()
+            ShadowLocalSocket.proofAvailable.set(true)
+            assertTrue(ShadowWaylandCompositor.submit(77))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(77 to WaylandCompositor.TEXT_NOT_DELIVERED, ShadowWaylandCompositor.completions.poll(5, TimeUnit.SECONDS))
+            assertEquals(1, ShadowLocalSocket.attemptsQueue.poll())
+            assertNull(ShadowWaylandCompositor.completions.poll())
         } finally {
             input.stop()
         }
@@ -126,7 +162,7 @@ class SessionTextInputTest {
                 ByteArrayInputStream(byteArrayOf(if (allowProof) 0 else 42))
             } else {
                 frameCount.incrementAndGet()
-                ByteArrayInputStream(byteArrayOf(42))
+                ByteArrayInputStream(byteArrayOf(frameAck.get().toByte()))
             }
         }
 
@@ -140,12 +176,14 @@ class SessionTextInputTest {
             private val probeCount = AtomicInteger(0)
             val attemptsQueue = LinkedBlockingQueue<Int>()
             val frameCount = AtomicInteger(0)
+            val frameAck = AtomicInteger(42)
             val proofAvailable = java.util.concurrent.atomic.AtomicBoolean(false)
 
             fun reset() {
                 probeCount.set(0)
                 attemptsQueue.clear()
                 frameCount.set(0)
+                frameAck.set(42)
                 proofAvailable.set(false)
             }
         }
@@ -154,7 +192,7 @@ class SessionTextInputTest {
     @Implements(WaylandCompositor::class, isInAndroidSdk = false)
     class ShadowWaylandCompositor {
         companion object {
-            val completions = LinkedBlockingQueue<Int>()
+            val completions = LinkedBlockingQueue<Pair<Int, Int>>()
             @Volatile private var listener: WaylandCompositor.TextInputFallbackListener? = null
 
             fun reset() {
@@ -170,8 +208,8 @@ class SessionTextInputTest {
 
             @Implementation
             @JvmStatic
-            fun completeTextInputFallback(token: Int) {
-                completions.offer(token)
+            fun completeTextInputFallback(token: Int, result: Int) {
+                completions.offer(token to result)
             }
 
             @Implementation
