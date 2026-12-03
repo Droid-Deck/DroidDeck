@@ -4,12 +4,14 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <limits.h>
+#include <linux/input-event-codes.h>
 #include <android/log.h>
 #include "droiddeck_ext.h"
 #include "ahb_swapchain.h"
 #include "droiddeck_color.h"
 
-enum host_kind { HOST_CLIPBOARD = 1, HOST_TEXT_COMMIT, HOST_TEXT_PREEDIT, HOST_TEXT_DELETE, HOST_ZERO_COPY, HOST_HDR_OUTPUT };
+enum host_kind { HOST_CLIPBOARD = 1, HOST_TEXT_COMMIT, HOST_TEXT_PREEDIT, HOST_TEXT_DELETE, HOST_ZERO_COPY, HOST_HDR_OUTPUT, HOST_KEY, HOST_SELECT_GAME_FIELD };
 
 struct host_msg {
     enum host_kind kind;
@@ -22,6 +24,32 @@ struct host_msg {
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static struct host_msg *g_head, *g_tail;
 static int g_wake[2] = {-1, -1};
+
+/* Compositor-thread-only fallback ordering state. */
+static int g_pending_token, g_pending_submit;
+static int g_fallback_failed;
+static int g_next_token = 1;
+static struct host_msg *g_deferred_head, *g_deferred_tail;
+static size_t g_deferred_count, g_deferred_bytes;
+static int g_deferred_overflow;
+static int g_completed_token, g_completed_result;
+
+#define DROIDDECK_EVDEV_KEY_MAX 768
+#define DROIDDECK_TEXT_DEFERRED_LIMIT 256
+#define DROIDDECK_TEXT_DEFERRED_BYTES (256 * 1024)
+static unsigned char g_ordered_key_down[DROIDDECK_EVDEV_KEY_MAX];
+
+void droiddeck_host_text_input_fallback_complete(int token, int result) {
+    pthread_mutex_lock(&g_mu);
+    g_completed_token = token;
+    g_completed_result = result;
+    pthread_mutex_unlock(&g_mu);
+    if (g_wake[1] >= 0) {
+        char c = 1;
+        ssize_t n = write(g_wake[1], &c, 1);
+        (void)n;
+    }
+}
 
 static void host_post(enum host_kind kind, const char *text, size_t len, int a, int b) {
     struct host_msg *m = calloc(1, sizeof(*m));
@@ -51,6 +79,9 @@ void droiddeck_host_clipboard_text(const char *utf8, int len) {
 void droiddeck_host_text_commit(const char *utf8, int len) {
     host_post(HOST_TEXT_COMMIT, utf8, len > 0 ? (size_t)len : 0, 0, 0);
 }
+void droiddeck_host_text_commit_and_submit(const char *utf8, int len) {
+    if (len > 0) host_post(HOST_TEXT_COMMIT, utf8, (size_t)len, 1, 0);
+}
 void droiddeck_host_text_preedit(const char *utf8, int len, int cursor_begin, int cursor_end) {
     host_post(HOST_TEXT_PREEDIT, utf8, len > 0 ? (size_t)len : 0, cursor_begin, cursor_end);
 }
@@ -63,23 +94,173 @@ void droiddeck_host_zero_copy(int on, int live) {
 void droiddeck_host_hdr_output(int on) {
     host_post(HOST_HDR_OUTPUT, NULL, 0, on, 0);
 }
+void droiddeck_host_key(int evdev, int state) {
+    host_post(HOST_KEY, NULL, 0, evdev, state);
+}
+
+void droiddeck_host_select_game_field(int copy) {
+    host_post(HOST_SELECT_GAME_FIELD, NULL, 0, copy, 0);
+}
+
+static void tap_unheld_key(uint32_t key) {
+    if (droiddeck_key_is_down(key)) return;
+    droiddeck_inject_key(key, 1);
+    droiddeck_inject_key(key, 0);
+}
+
+static void select_game_field(int copy) {
+    /* Apply pending raw releases before using the compositor's held-key state. */
+    droiddeck_dispatch_pending_input();
+    int temporary_ctrl = !droiddeck_key_is_down(KEY_LEFTCTRL) && !droiddeck_key_is_down(KEY_RIGHTCTRL);
+    if (temporary_ctrl) droiddeck_inject_key(KEY_LEFTCTRL, 1);
+    tap_unheld_key(KEY_A);
+    if (copy) tap_unheld_key(KEY_C);
+    if (temporary_ctrl) droiddeck_inject_key(KEY_LEFTCTRL, 0);
+}
+
+static void restore_deferred_to_front(void) {
+    if (g_deferred_head) {
+        g_deferred_tail->next = g_head;
+        if (!g_head) g_tail = g_deferred_tail;
+        g_head = g_deferred_head;
+        g_deferred_head = g_deferred_tail = NULL;
+        g_deferred_count = g_deferred_bytes = 0;
+    }
+}
+
+/* Only suppress the queued submit for this commit, not a later commit or a held-key release. */
+static void discard_queued_submit(void) {
+    struct host_msg *prev = NULL;
+    struct host_msg *m = g_head;
+    int enter_held = g_ordered_key_down[KEY_ENTER];
+    int key_pad_enter_held = g_ordered_key_down[KEY_KPENTER];
+    while (m) {
+        int soft_submit = 0;
+        if (m->kind == HOST_TEXT_COMMIT) {
+            if (m->a || m->len == 0) break;
+            soft_submit = 1;
+            size_t i = 0;
+            for (; i < m->len; i++) {
+                char c = m->text[i];
+                if (c != '\r' && c != '\n') soft_submit = 0;
+                if (c != '\r' && c != '\n' && c != '\b' && c != '\t' && c != 0x7f) break;
+            }
+            if (i != m->len) break;
+        }
+        struct host_msg *next = m->next;
+        int *held = m->a == KEY_ENTER ? &enter_held : m->a == KEY_KPENTER ? &key_pad_enter_held : NULL;
+        if (soft_submit || (m->kind == HOST_KEY && held && (m->b != 0 || !*held))) {
+            if (prev) prev->next = next; else g_head = next;
+            if (g_tail == m) g_tail = prev;
+            free(m->text);
+            free(m);
+        } else {
+            if (m->kind == HOST_KEY && held) *held = 0;
+            prev = m;
+        }
+        m = next;
+    }
+}
+
+static int release_held_key(const struct host_msg *m) {
+    int k = m->a;
+    if (m->kind != HOST_KEY || m->b != 0 || k < 0 || k >= DROIDDECK_EVDEV_KEY_MAX ||
+        !g_ordered_key_down[k]) return 0;
+    g_ordered_key_down[k] = 0;
+    droiddeck_inject_key((uint32_t)k, 0);
+    return 1;
+}
+
+static void discard_deferred_input(void) {
+    struct host_msg *m = g_deferred_head;
+    while (m) {
+        struct host_msg *next = m->next;
+        release_held_key(m);
+        free(m->text);
+        free(m);
+        m = next;
+    }
+    g_deferred_head = g_deferred_tail = NULL;
+    g_deferred_count = g_deferred_bytes = 0;
+}
 
 static int on_wake(int fd, uint32_t mask, void *data) {
     char buf[64];
     while (read(fd, buf, sizeof(buf)) > 0) {}
     for (;;) {
+        int deferred = 0, submit = 0;
         pthread_mutex_lock(&g_mu);
+        if (g_pending_token != 0 && g_completed_token == g_pending_token) {
+            int result = g_completed_result;
+            g_completed_token = 0;
+            restore_deferred_to_front();
+            if (result != DROIDDECK_TEXT_DELIVERED) discard_queued_submit();
+            if (result == DROIDDECK_TEXT_UNRESOLVED) {
+                g_fallback_failed = 1;
+            } else {
+                if (result == DROIDDECK_TEXT_DELIVERED) submit = g_pending_submit;
+                g_pending_submit = 0;
+                g_pending_token = 0;
+                g_fallback_failed = 0;
+                g_deferred_overflow = 0;
+            }
+        }
         struct host_msg *m = g_head;
-        if (m) { g_head = m->next; if (!g_head) g_tail = NULL; }
+        if (m) { g_head = m->next; if (!g_head) g_tail = NULL; m->next = NULL; }
         pthread_mutex_unlock(&g_mu);
+        if (submit) tap_unheld_key(KEY_ENTER);
         if (!m) break;
+        if (g_pending_token != 0 &&
+            (m->kind == HOST_TEXT_COMMIT || m->kind == HOST_TEXT_PREEDIT ||
+             m->kind == HOST_TEXT_DELETE || m->kind == HOST_KEY ||
+             m->kind == HOST_SELECT_GAME_FIELD)) {
+            int released_during_recovery = g_fallback_failed && release_held_key(m);
+            if (released_during_recovery || g_deferred_overflow ||
+                g_deferred_count == DROIDDECK_TEXT_DEFERRED_LIMIT ||
+                m->len > DROIDDECK_TEXT_DEFERRED_BYTES - g_deferred_bytes) {
+                if (!released_during_recovery) {
+                    /* An incomplete queue could replay a submit or lose a paired release. */
+                    if (!g_deferred_overflow)
+                        droiddeck_log("text-input", "deferred input exceeded the recovery queue limit");
+                    discard_deferred_input();
+                    release_held_key(m);
+                    g_deferred_overflow = 1;
+                }
+                free(m->text);
+                free(m);
+                continue;
+            }
+            if (g_deferred_tail) g_deferred_tail->next = m; else g_deferred_head = m;
+            g_deferred_tail = m;
+            g_deferred_count++;
+            g_deferred_bytes += m->len;
+            deferred = 1;
+        }
+        if (deferred) continue;
         switch (m->kind) {
         case HOST_CLIPBOARD:
             clipboard_host_text(m->text, m->len);
             m->text = NULL;
             break;
         case HOST_TEXT_COMMIT:
-            text_input_host_commit(m->text ? m->text : "", m->len);
+            if (!text_input_host_commit(m->text ? m->text : "", m->len)) {
+                int token = 0;
+                if (g_next_token == INT_MAX) g_next_token = 1;
+                else g_next_token++;
+                token = g_next_token;
+                g_pending_token = 0;
+                if (droiddeck_on_text_input_fallback(m->text ? m->text : "", (int)m->len, token)) {
+                    g_pending_token = token;
+                    g_pending_submit = m->a;
+                } else {
+                    droiddeck_log("text-input", "fallback had no accepting Android listener");
+                    pthread_mutex_lock(&g_mu);
+                    discard_queued_submit();
+                    pthread_mutex_unlock(&g_mu);
+                }
+            } else if (m->a) {
+                tap_unheld_key(KEY_ENTER);
+            }
             break;
         case HOST_TEXT_PREEDIT:
             text_input_host_preedit(m->text ? m->text : "", m->len, m->a, m->b);
@@ -92,6 +273,19 @@ static int on_wake(int fd, uint32_t mask, void *data) {
             break;
         case HOST_HDR_OUTPUT:
             droiddeck_color_set_output(m->a);
+            break;
+        case HOST_SELECT_GAME_FIELD:
+            select_game_field(m->a);
+            break;
+        case HOST_KEY:
+            if (m->b == 1) {
+                int k = m->a;
+                if (k >= 0 && k < DROIDDECK_EVDEV_KEY_MAX) g_ordered_key_down[k] = 1;
+            } else if (m->b == 0) {
+                int k = m->a;
+                if (k >= 0 && k < DROIDDECK_EVDEV_KEY_MAX) g_ordered_key_down[k] = 0;
+            }
+            droiddeck_inject_key((uint32_t)m->a, m->b);
             break;
         }
         free(m->text);

@@ -1,0 +1,200 @@
+name: Unit tests
+run-name: ${{ github.event_name == 'pull_request' && format('unit tests for pr {0} on {1} against {2}', github.event.pull_request.number, github.event.pull_request.head.sha, github.event.pull_request.base.sha) || format('unit tests for {0} on {1}', github.ref_name, github.sha) }}
+
+# Runs beside Build APK rather than inside it, so a test build is published as soon as the APK compiles.
+# Build validation folds this workflow's result into the "Build APK" commit status, and Release APKs requires it.
+on:
+  push:
+    branches: [ main ]
+    paths-ignore:
+      - '**/*.md'
+      - 'LICENSE'
+      - '.gitignore'
+      - 'docs/**'
+      - '.github/ISSUE_TEMPLATE/**'
+  pull_request:
+    branches: [ main ]
+    types: [ opened, synchronize, reopened, ready_for_review ]
+    paths-ignore:
+      - '**/*.md'
+      - 'LICENSE'
+      - '.gitignore'
+      - 'docs/**'
+      - '.github/ISSUE_TEMPLATE/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: unit-tests-${{ github.event.pull_request.number || (github.event_name == 'push' && 'main') || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+
+jobs:
+  unit-tests:
+    name: Unit tests
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          sparse-checkout: |
+            /*
+            !/docs/releases/media/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Merge the pinned APK base
+        if: github.event_name == 'pull_request'
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          git config user.name "ci"
+          git config user.email "ci@users.noreply.github.com"
+          git fetch --no-tags origin "$PR_BASE_SHA"
+          git merge-tree --write-tree HEAD FETCH_HEAD >/dev/null || true
+          git merge --no-ff --no-edit FETCH_HEAD || { echo "::error::the pull request conflicts with main; Build APK lists the files"; exit 1; }
+
+      - name: Check out MaliBridge
+        run: git submodule update --init external/MaliBridge
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+          cache-cleanup: ${{ github.event_name == 'pull_request' && 'never' || 'on-success' }}
+
+      - name: Resolve the pinned Android NDK
+        run: bash tools/ci/resolve-ndk.sh
+
+      - name: Set the APK build label
+        id: build-label
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BUILD_REF: ${{ github.ref_name }}
+          BUILD_SHA: ${{ github.sha }}
+        run: bash tools/ci/build-label.sh
+
+      - name: Resolve the Robolectric version
+        id: robolectric
+        run: |
+          echo "version=$(grep -o "org.robolectric:robolectric:[0-9.]*" app/build.gradle | cut -d: -f3)" >> "$GITHUB_OUTPUT"
+      # Robolectric downloads these from Maven Central on first use without retrying, and 429s fail whole test classes.
+      # The cache path sits beside the workspace because runner homes are at different depths from it, and
+      # actions/cache stores paths relative to the workspace. It is passed as an absolute path: the save action rejects
+      # "..". Runners that keep their own ~/.m2 skip the cache.
+      - name: Place Robolectric's Android jars beside the workspace
+        id: robolectric-jars
+        run: |
+          set -euo pipefail
+          jars="$GITHUB_WORKSPACE/../robolectric-jars"
+          m2="$HOME/.m2/repository/org/robolectric/android-all-instrumented"
+          if [ -d "$m2" ] && [ ! -L "$m2" ]; then
+            echo "cache=false" >> "$GITHUB_OUTPUT"
+          else
+            mkdir -p "$jars" "$(dirname "$m2")"
+            jars=$(cd "$jars" && pwd)
+            ln -sfn "$jars" "$m2"
+            echo "path=$jars" >> "$GITHUB_OUTPUT"
+            echo "cache=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Restore Robolectric's Android jars
+        id: robolectric-cache
+        if: steps.robolectric-jars.outputs.cache == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.robolectric-jars.outputs.path }}
+          key: robolectric-android-all-v3-${{ steps.robolectric.outputs.version }}-${{ github.run_id }}
+          restore-keys: robolectric-android-all-v3-${{ steps.robolectric.outputs.version }}-
+      - name: Count the restored Robolectric jars
+        if: steps.robolectric-jars.outputs.cache == 'true'
+        run: echo "ROBOLECTRIC_JARS_BEFORE=$(find "$GITHUB_WORKSPACE/../robolectric-jars" -name '*.jar' | wc -l)" >> "$GITHUB_ENV"
+      - name: Unit tests
+        id: unit-tests
+        env:
+          DROIDDECK_BUILD_LABEL: ${{ steps.build-label.outputs.label }}
+          SGDB_API_KEY: ${{ secrets.SGDB_API_KEY }}
+        run: |
+          set -o pipefail
+          mkdir -p app/build
+          log=app/build/unit-tests.log
+          attempt_log=app/build/unit-tests-attempt.log
+          : > "$log"
+          mirror=()
+          central='https://(repo1\.maven\.org|repo\.maven\.apache\.org)/maven2/org/robolectric/'
+          gradle_error='((Caused by: )?org\.gradle\.internal\.resource\.transport\.http\.HttpErrorStatusCodeException: |>[[:space:]]+)?'
+          java_error='((Caused by: )?java\.io\.IOException: )?'
+          # A Maven 429 fails every test class that needs the missing jar. The jars an attempt did get stay for the next.
+          for wait in 60 180 0; do
+            status=0
+            ./gradlew testReleaseUnitTest --console=plain --info --stacktrace -Drobolectric.logging=stderr -PskipRust=true -PunitTestsOnly=true -PndkVersion="$NDK_VERSION" "${mirror[@]}" 2>&1 | tee "$attempt_log" || status=$?
+            cat "$attempt_log" >> "$log"
+            if [ "$status" = 0 ] || [ "$wait" = 0 ]; then
+              exit "$status"
+            fi
+            if [ "${#mirror[@]}" = 0 ] && grep -qE \
+                -e "^[[:space:]]*${gradle_error}Could not (GET|HEAD) '?${central}[^'[:space:]]+'?\. Received status code 429([[:space:]]|$)" \
+                -e "^[[:space:]]*${java_error}Server returned HTTP response code: 429 for URL: ${central}[^[:space:]]+" "$attempt_log"; then
+              mirror=(-ProbolectricMavenMirror=https://maven-central.storage-download.googleapis.com/maven2)
+              echo "::notice::Maven Central rate limited Robolectric. Retrying unit tests with the Google Cloud mirror." | tee -a "$log"
+              continue
+            fi
+            if ! grep -Eq '^[[:space:]]*(Caused by: org\.gradle\.internal\.resource\.transport\.http\.HttpErrorStatusCodeException: Could not GET .*https://(repo\.maven\.apache\.org|repo1\.maven\.org)/.*Received status code 429 from server|Caused by: java\.io\.IOException: Server returned HTTP response code: 429 for URL: https://(repo\.maven\.apache\.org|repo1\.maven\.org)/)' "$attempt_log"; then
+              exit "$status"
+            fi
+            echo "::warning::Maven Central answered 429; running the unit tests again in ${wait}s" | tee -a "$log"
+            sleep "$wait"
+          done
+
+      # actions/cache only saves when the job succeeds, so a run whose tests died on a Maven 429 never filled the cache.
+      # Save the complete jars even after a failed test step, when this run added some; a partial download is dropped first.
+      - name: Save Robolectric's Android jars
+        id: robolectric-jars-final
+        if: always() && steps.robolectric-jars.outputs.cache == 'true'
+        run: |
+          python3 - <<'PY'
+          import glob, os, zipfile
+          root = os.path.join(os.environ['GITHUB_WORKSPACE'], '..', 'robolectric-jars')
+          for f in glob.glob(os.path.join(root, '**', '*'), recursive=True):
+              if not os.path.isfile(f):
+                  continue
+              try:
+                  ok = f.endswith('.jar') and zipfile.ZipFile(f).testzip() is None
+              except Exception:
+                  ok = False
+              if not ok:
+                  os.remove(f)
+          PY
+          after=$(find "$GITHUB_WORKSPACE/../robolectric-jars" -name '*.jar' | wc -l)
+          [ "$after" -gt "${ROBOLECTRIC_JARS_BEFORE:-0}" ] && echo "save=true" >> "$GITHUB_OUTPUT" || true
+      - name: Store Robolectric's Android jars
+        if: always() && steps.robolectric-jars-final.outputs.save == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.robolectric-jars.outputs.path }}
+          key: robolectric-android-all-v3-${{ steps.robolectric.outputs.version }}-${{ github.run_id }}
+
+      - name: Upload unit test diagnostics
+        id: unit-test-diagnostics
+        if: always() && steps.unit-tests.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-results
+          path: |
+            app/build/unit-tests.log
+            app/build/test-results/testReleaseUnitTest/
+            app/build/reports/tests/testReleaseUnitTest/
+          if-no-files-found: ignore
+          retention-days: 14
+          overwrite: true

@@ -272,7 +272,10 @@ private fun Content(
         return
     }
     if (selected == "steam") {
-        SteamHome(s, a, modifier)
+        Box(modifier) {
+            SteamHome(s, a, Modifier.fillMaxSize())
+            SteamHomePreviewPill(Modifier.align(androidx.compose.ui.Alignment.BottomCenter).padding(bottom = 20.dp))
+        }
         return
     }
     if (selected == "store") {

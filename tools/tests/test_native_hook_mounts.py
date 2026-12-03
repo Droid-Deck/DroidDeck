@@ -88,6 +88,18 @@ int main(int argc, char **argv) {
       printf("%s\t%s\n", argv[i], ok ? cwd : "-");
       continue;
     }
+    if (strncmp(argv[i], "cdnull:", 7) == 0) {
+      char *got = chdir(argv[i] + 7) == 0 ? getcwd(NULL, 0) : NULL;
+      printf("%s\t%s\n", argv[i], got ? got : "-");
+      free(got);
+      continue;
+    }
+    if (strncmp(argv[i], "realnull:", 9) == 0) {
+      char *got = realpath(argv[i] + 9, NULL);
+      printf("%s\t%s\n", argv[i], got ? got : "-");
+      free(got);
+      continue;
+    }
     if (strncmp(argv[i], "lstat:", 6) == 0) {
       int ok = lstat(argv[i] + 6, &st) == 0;
       printf("%s\t%d\t%d\n", argv[i], ok, ok && S_ISLNK(st.st_mode));
@@ -322,6 +334,19 @@ class NativeHookMountTest(unittest.TestCase):
 
     def test_working_directory_through_a_drive_link_is_the_mount(self):
         arg = f"cd:/pfx/native/dosdevices/z:{GAME}/"
+        self.assertEqual(self.run_probe(arg)[arg], [GAME])
+
+    def test_allocated_working_directory_and_real_path_name_a_longer_guest_mount(self):
+        guest = "/root/Games/" + "g" * len(str(self.library))
+        binds = f"{self.library}:{guest}"
+        args = [f"cd:{guest}/Some Game", f"cdnull:{guest}/Some Game", f"realnull:{guest}/Some Game/game.txt"]
+        result = self.run_probe(*args, binds=binds)
+        self.assertEqual(result[args[0]], [f"{guest}/Some Game"])
+        self.assertEqual(result[args[1]], [f"{guest}/Some Game"])
+        self.assertEqual(result[args[2]], [f"{guest}/Some Game/game.txt"])
+
+    def test_allocated_working_directory_names_a_shorter_guest_mount(self):
+        arg = f"cdnull:{GAME}"
         self.assertEqual(self.run_probe(arg)[arg], [GAME])
 
     def test_rootfs_path_under_a_mount_point_reaches_the_mount(self):

@@ -648,6 +648,9 @@
     <string name="perf_hostname">Nome do anfitrião</string>
     <string name="perf_hostname_hint">O nome com que o Steam vê este dispositivo. Em branco, repõe %1$s.</string>
     <string name="perf_hostname_invalid">Apenas letras, algarismos e hífenes interiores, até 63 carateres.</string>
+    <string name="perf_desktop_as_user">O ambiente de trabalho corre como utilizador</string>
+    <string name="perf_desktop_as_user_hint">O ambiente de trabalho, as suas apps e terminais correm como o utilizador comum deck em vez de root, para apps que recusam root. O sudo continua a funcionar. Aplica-se ao próximo ambiente de trabalho.</string>
+    <string name="perf_desktop_as_user_needs_native">Requer Executar sem proot.</string>
     <string name="perf_phantom_warning">O Android está configurado para terminar esta sessão</string>
     <string name="driver_installed">Instalado</string>
     <string name="driver_available">Disponível para transferir</string>
@@ -1244,6 +1247,11 @@
     <string name="agent_action_prepare">Preparar</string>
     <string name="agent_connection_off">A depuração sem fios não está acessível; Emparelhar ativa-a</string>
     <string name="agent_action_pair">Emparelhar</string>
+    <string name="agent_step_connection_quest_hint">O Quest não tem ecrã de emparelhamento. Num computador, execute uma vez: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS e adb tcpip 5555. Depois toque em Permitir e aceite o pedido no headset</string>
+    <string name="agent_action_allow">Permitir</string>
+    <string name="agent_connection_quest_waiting">Aceite “Permitir depuração?” no headset, com Permitir sempre assinalado</string>
+    <string name="agent_connection_quest_failed">Não foi possível ligar. Aceite o pedido de depuração no headset ou, se não apareceu, execute adb tcpip 5555 num computador e tente novamente</string>
+    <string name="agent_connection_quest_off">A depuração sem fios não está acessível. Toque em Permitir para a configurar de novo</string>
     <string name="agent_action_install">Instalar</string>
     <string name="agent_action_sign_in">Iniciar sessão</string>
     <string name="upd_pr">PR #%1$d</string>
@@ -1312,6 +1320,16 @@
     <string name="ctrl_joycon_vr">Joy-Con como comandos de RV</string>
     <string name="ctrl_joycon_vr_hint">Enquanto o SteamVR está a correr, cada Joy-Con torna-se uma mão. Aponte-o para a frente e mantenha Home ou Capture premido para o recentrar.</string>
     <string name="setup_animations">Animações</string>
+    <string name="setup_frosted_background">Fosco</string>
+    <string name="setup_frosted_background_hint">Mostra a imagem de fundo desfocada atrás do iniciador. Gasta mais bateria.</string>
+    <string name="setup_frosted_wallpaper">Fundo fosco</string>
+    <string name="setup_frosted_cards">Cartões foscos</string>
+    <string name="setup_frosted_cards_hint">Os cartões e grupos deixam ver um pouco do fundo. Os menus e caixas de diálogo continuam opacos.</string>
+    <string name="setup_frosted_cards_needs_wallpaper">Requer o fundo fosco.</string>
+    <string name="setup_frost_transparency">Transparência do fundo</string>
+    <string name="setup_frost_transparency_hint">Quanto do fundo se vê através.</string>
+    <string name="setup_frost_card_transparency">Transparência dos cartões</string>
+    <string name="setup_frost_card_transparency_hint">Quanto do fundo se vê através dos cartões.</string>
     <string name="setup_low_storage_warning">Avisar quando o armazenamento estiver baixo</string>
     <string name="setup_low_storage_warning_hint">Perguntar antes de iniciar o Steam quando o espaço livre for inferior a 10 GB.</string>
     <string name="ctrl_layout">Esquema</string>
@@ -1459,6 +1477,7 @@
     <string name="rail_percent">%1$d%%</string>
     <string name="rail_resume_named">Retomar %1$s</string>
     <string name="roms_text">Aparece como /root/ROMs em cada sessão. O armazenamento interno está em /root/Storage.</string>
+    <string name="roms_text_unmounted">Aparece como /root/ROMs em cada sessão.</string>
     <string name="roms_none">Nenhuma pasta escolhida</string>
     <string name="roms_applies">Aplica-se na próxima sessão. Funciona com cartões SD.</string>
     <string name="roms_choose">Escolher pasta</string>
@@ -1812,6 +1831,7 @@
     <string name="theme_custom_signal">Destaques e indicadores</string>
     <string name="theme_custom_good">Sucesso</string>
     <string name="theme_custom_error">Erro</string>
+    <string name="theme_custom_warning">Aviso</string>
     <string name="pckb_key_esc">Esc</string>
     <string name="pckb_key_ins">Ins</string>
     <string name="pckb_key_del">Del</string>
@@ -2160,6 +2180,7 @@
     <string name="bottom_qam_layout_left">Esquerda</string>
     <string name="bottom_qam_layout_center">Centro</string>
     <string name="bottom_qam_layout_right">Direita</string>
+    <string name="bottom_qam_layout_split">Dividido</string>
     <string name="bottom_qam_unavailable">O menu de acesso rápido do Steam ainda não está disponível.</string>
     <string name="bottom_page_telemetry">Estatísticas no jogo</string>
     <string name="bottom_hud_group">HUD do ecrã inferior</string>
@@ -2471,6 +2492,8 @@
     <string name="phantom_instructions_fix">%1$s Se não for possível, ligue este dispositivo a um computador com ADB e execute o comando abaixo. Volte aqui e verifique novamente.</string>
     <string name="phantom_instructions_off">As sessões Steam podem ser iniciadas.</string>
     <string name="phantom_instructions_not_applicable">Esta versão do Android não usa este limite.</string>
+    <string name="phantom_title_uncounted">Limite de processos filhos gerido pelo DroidDeck</string>
+    <string name="phantom_instructions_uncounted">O DroidDeck executa a maioria dos programas da sessão em processos que o Android não conta, o que mantém a sessão bem abaixo do limite, por isso as Opções de programador podem continuar desativadas. O Steam e alguns dos seus processos auxiliares continuam a contar.</string>
     <string name="phantom_fix_toggle">Ative «Desativar restrições de processos secundários» nas Opções de programador e mantenha as Opções de programador ativadas depois.</string>
     <string name="phantom_fix_no_toggle">Esta versão do Android não tem um interruptor para isto. Use a depuração sem fios para o alterar a partir deste dispositivo.</string>
     <string name="upd_block_no_apk">Esta versão não tem transferência para esta cópia do DroidDeck.</string>
@@ -3262,6 +3285,8 @@
     <string name="storage_default_group">Local de instalação</string>
     <string name="storage_default_title">Armazenamento predefinido</string>
     <string name="storage_default_hint">As novas instalações das lojas vão para o local selecionado. Os jogos existentes ficam onde estão. As bibliotecas do Steam mantêm a sua própria definição.</string>
+    <string name="storage_shared_mount">Armazenamento do telemóvel no Linux</string>
+    <string name="storage_shared_mount_hint">Monta o armazenamento interno do telemóvel em /root/Storage. Desativado, só são montadas as pastas de jogos que adicionou a partir dele. Os cartões SD não são afetados. Aplica-se na próxima sessão.</string>
     <string name="storage_default_ask">Perguntar sempre</string>
     <string name="storage_default_ask_detail">Escolha um destino para cada instalação</string>
     <string name="storage_default_internal">Armazenamento interno</string>
@@ -4183,4 +4208,9 @@
     <string name="steam_store_close_steam">Feche primeiro o Steam</string>
     <string name="steam_store_session_wait">Coloque primeiro em pausa a transferência do Steam</string>
     <string name="steam_store_linux_build">Este jogo instala a sua versão para Linux. Instale-o a partir do Steam.</string>
+    <string name="game_zoom_title">Zoom do jogo</string>
+    <string name="game_zoom_hint">Ajuste a ampliação do jogo de 100% a 300%</string>
+    <string name="glasses_shortcut_group">Atalho no jogo</string>
+    <string name="glasses_show_shortcut">Mostrar atalho do Smart Glasses</string>
+    <string name="glasses_show_shortcut_hint">Mostrar o botão flutuante do Smart Glasses sobre o jogo.</string>
 </resources>

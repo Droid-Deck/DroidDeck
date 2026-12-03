@@ -52,6 +52,10 @@ for v in $(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p'); do
     DROIDDECK_GPU_LOAD|DROIDDECK_GPU_LOAD_DIR|DROIDDECK_VRAM_CAP|DROIDDECK_VRAM_CAP_MB|DROIDDECK_DISPLAY_DRIVER) ;;
     DROIDDECK_GUEST_ROOT) ;;
     VKD3D_FEATURE_LEVEL|VKD3D_SHADER_MODEL|vk_x11_strict_image_count) ;;
+    # The exec handoff (../handoff.c): the app's spawn socket and list (the app starts a handed-off program from the
+    # glibc root's shell, so its path too), and what a worker hands the program it runs (this script, when it runs
+    # in one): the first Wine process's hook knows the worker's binder fds are not its own.
+    DD_SPAWN|DD_SPAWN_SESSION|DD_HANDOFF|DD_HANDOFF_DEBUG|DD_HANDOFF_PRESSURE|DDH_*|DDNATV_ROOT) ;;
     *) unset "$v" 2>/dev/null ;;
   esac
 done
@@ -86,7 +90,8 @@ RTD=$APP/.wayland-rt
 export VK_ICD_FILENAMES=$PACK/adapter/icd.json ADRENOTOOLS_DRIVER_PATH=$DRVDIR/ ADRENOTOOLS_HOOKS_PATH=$PACK/lib
 export ADRENOTOOLS_DRIVER_NAME=$(drvlib "$DRVDIR")
 export VK_ADD_IMPLICIT_LAYER_PATH=$PACK/layer ENABLE_GAMESCOPE_WSI=1 GAMESCOPE_WAYLAND_DISPLAY=${GAMESCOPE_WAYLAND_DISPLAY:-gamescope-0}
-export XDG_RUNTIME_DIR=$RTD DROIDDECK_WSI_BYPASS_CHECK_MS=100 GAMESCOPE_WSI_FORCE_BYPASS=1
+export XDG_RUNTIME_DIR=$RTD DROIDDECK_WSI_BYPASS_CHECK_MS=100 GAMESCOPE_WSI_FORCE_BYPASS=0
+echo "WSI forced XWayland bypass disabled (GAMESCOPE_WSI_FORCE_BYPASS=$GAMESCOPE_WSI_FORCE_BYPASS)"
 [ -e "$RTD/droiddeck-gamescope-limiter" ] && export GAMESCOPE_LIMITER_FILE=$RTD/droiddeck-gamescope-limiter
 
 # Wine: DXVK/VKD3D over the builtins, X11 inside gamescope (winewayland would pick DroidDeck's compositor),
@@ -109,6 +114,9 @@ export NTSYNC_SHM=$COMPAT/ntsync-shm
 # DroidDeck's Force SSBS (its glibc libssbs.so preload) is bionic Wine's own WINE_FORCE_SSBS
 on "${DROIDDECK_FORCE_SSBS:-}" && export WINE_FORCE_SSBS=1
 export HODLL=libwow64fex.dll WINEDEBUG=err+all,fixme-all
+# The network adapter list (GetAdaptersAddresses) from the layer's getifaddrs code: its default if_nameindex code never
+# answered here, and the Paradox Launcher (Europa Universalis IV) waited on it forever.
+export WINE_NEW_NDIS=${WINE_NEW_NDIS:-1}
 export XENVIRONMENT=$TOOL/bionic/Xdefaults
 # The adapter's Wayland swapchain gets its buffers back from gamescope later than DroidDeck-Proton's Turnip does;
 # with gamescope's default three images the game waits for one about a fifth of the time at high frame rates.
@@ -255,7 +263,7 @@ prepare_prefix() {
 prefix_busy() { # a process of this prefix is running
   for p in /proc/[0-9]*; do
     [ "${p#/proc/}" = "$$" ] && continue
-    tr '\0' '\n' < "$p/environ" 2>/dev/null | grep -qx "WINEPREFIX=$COMPAT/pfx" && return 0
+    tr '\0' '\n' 2>/dev/null < "$p/environ" | grep -qx "WINEPREFIX=$COMPAT/pfx" && return 0
   done
   return 1
 }
@@ -270,7 +278,7 @@ programs_left() { # a program of this prefix is still running, apart from Wine's
       ""|wineserver|services.exe|winedevice.exe|plugplay.exe|explorer.exe|svchost.exe|rpcss.exe|conhost.exe|start.exe|\
       winemenubuilder|wineboot.exe|tabtip.exe) continue ;;
     esac
-    tr '\0' '\n' < "$p/environ" 2>/dev/null | grep -qx "WINEPREFIX=$COMPAT/pfx" && return 0
+    tr '\0' '\n' 2>/dev/null < "$p/environ" | grep -qx "WINEPREFIX=$COMPAT/pfx" && return 0
   done
   return 1
 }
@@ -279,7 +287,7 @@ stop_wine() { # wineserver -k, then whatever of this prefix is left (e.g. a game
   wineserver_ -k 2>/dev/null
   sleep 1
   for p in /proc/[0-9]*; do
-    tr '\0' '\n' < "$p/environ" 2>/dev/null | grep -qx "WINEPREFIX=$COMPAT/pfx" || continue
+    tr '\0' '\n' 2>/dev/null < "$p/environ" | grep -qx "WINEPREFIX=$COMPAT/pfx" || continue
     [ "${p#/proc/}" = "$$" ] && continue
     echo "$(date +%H:%M:%S) left over: ${p#/proc/} $(cat "$p/comm" 2>/dev/null)"
     kill -9 "${p#/proc/}" 2>/dev/null
@@ -305,6 +313,21 @@ if [ "$verb" != runinprefix ] && prefix_busy; then
   stop_wine
 fi
 prefix_busy || rm -f "$NTSYNC_SHM".v*
+
+# Steam's running client, as a game's steam_api checks it: Proton names its steam.exe (the prefix's first program,
+# alive while the game runs), which this tool does not start. Here the first program is the one Steam started, so a
+# launcher that starts the game and quits (EU4's dowser.exe) left a game that reported "Steam not detected". The
+# PID is the one this tool's own prefixes carry.
+steam_pid() {
+  R=$COMPAT/pfx/user.reg
+  [ -f "$R" ] || return 0
+  awk '/^\[/ { on = index($0, "[Software\\\\Valve\\\\Steam\\\\ActiveProcess]") == 1 }
+    on && /^"PID"=dword:/ && $0 != "\"PID\"=dword:0000fffe" { found = 1 } END { exit !found }' "$R" || return 0
+  awk '/^\[/ { on = index($0, "[Software\\\\Valve\\\\Steam\\\\ActiveProcess]") == 1 }
+    on && /^"PID"=dword:/ { print "\"PID\"=dword:0000fffe"; next } { print }' "$R" > "$R.dd-new.$$" && mv -f "$R.dd-new.$$" "$R" &&
+    echo "$(date +%H:%M:%S) Steam's process ID in the registry set to this tool's"
+}
+prefix_busy || steam_pid
 
 # Links into a tool that is gone (an older DroidDeck-Bionic, a deleted DroidDeck-Proton) or to a file it no longer has.
 # Wine's update cannot write over them, so drivers (network, controller) and other files stay missing. Drop them and
@@ -408,7 +431,7 @@ comm=$(echo "$name" | cut -c1-15)
 game_pids() { # processes of this prefix with the game's name (two prefixes can run programs with the same name)
   for p in $(grep -lFx "$comm" /proc/[0-9]*/comm 2>/dev/null); do
     p=${p%/comm}
-    tr '\0' '\n' < "$p/environ" 2>/dev/null | grep -qxF "WINEPREFIX=$COMPAT/pfx" && echo "${p#/proc/}"
+    tr '\0' '\n' 2>/dev/null < "$p/environ" | grep -qxF "WINEPREFIX=$COMPAT/pfx" && echo "${p#/proc/}"
   done
 }
 # The game's windows go straight to gamescope's X server, as with DroidDeck-Proton (no Wine desktop): the game

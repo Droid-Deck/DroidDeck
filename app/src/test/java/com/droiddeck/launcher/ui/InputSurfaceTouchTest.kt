@@ -227,6 +227,81 @@ class InputSurfaceTouchTest {
         touch(MotionEvent.ACTION_UP, 1 to (750f to 285f))
     }
 
+    @Test fun theMiddleOfACrossedDpadPressesTheNearestArmInsteadOfFallingThrough() {
+        val up = InputSurfaceElement(InputControl.UP, .45f, .1f, .1f, .15f)
+        val down = InputSurfaceElement(InputControl.DOWN, .45f, .45f, .1f, .15f)
+        show(up, down, InputSurfaceElement(InputControl.LEFT, .3f, .25f, .15f, .2f),
+            InputSurfaceElement(InputControl.RIGHT, .55f, .25f, .15f, .2f), a)
+        val missed = mutableListOf<Int>()
+        view.onTouchMiss = { missed += it.actionMasked }
+        touch(MotionEvent.ACTION_DOWN, 1 to (500f to 170f))
+        assertEquals(-1, state().hatY())
+        touch(MotionEvent.ACTION_MOVE, 1 to (540f to 215f))
+        assertEquals(1, state().hatX())
+        assertEquals(0, state().hatY())
+        touch(MotionEvent.ACTION_UP, 1 to (540f to 215f))
+        assertEquals(0, state().hatX())
+        assertTrue(missed.isEmpty())
+        assertFalse(view.takesTouchAt(250f, 210f))
+        assertFalse(view.takesTouchAt(800f, 500f))
+        assertFalse(view.takesTouchAt(350f, 100f))
+        show(up, down)
+        assertFalse(view.takesTouchAt(500f, 210f))
+        view.onTouchMiss = null
+    }
+
+    @Test fun aHandPlacedDpadWithOffArmsStillTakesItsMiddle() {
+        show(InputSurfaceElement(InputControl.UP, .42f, .1f, .1f, .15f),
+            InputSurfaceElement(InputControl.DOWN, .42f, .45f, .1f, .15f),
+            InputSurfaceElement(InputControl.LEFT, .3f, .27f, .15f, .15f),
+            InputSurfaceElement(InputControl.RIGHT, .5f, .25f, .15f, .2f))
+        touch(MotionEvent.ACTION_DOWN, 1 to (475f to 225f))
+        assertTrue(state().hatX() != 0 || state().hatY() != 0)
+        touch(MotionEvent.ACTION_UP, 1 to (475f to 225f))
+        assertFalse(view.takesTouchAt(750f, 225f))
+    }
+
+    @Test fun aTallGapPicksTheNearestArmAndSplitArmsAreNoCross() {
+        show(InputSurfaceElement(InputControl.UP, .45f, .1f, .1f, .15f),
+            InputSurfaceElement(InputControl.DOWN, .45f, .65f, .1f, .15f),
+            InputSurfaceElement(InputControl.LEFT, .3f, .35f, .15f, .2f),
+            InputSurfaceElement(InputControl.RIGHT, .55f, .35f, .15f, .2f))
+        touch(MotionEvent.ACTION_DOWN, 1 to (530f to 290f))
+        assertEquals(1, state().hatX())
+        assertEquals(0, state().hatY())
+        touch(MotionEvent.ACTION_UP, 1 to (530f to 290f))
+        touch(MotionEvent.ACTION_DOWN, 1 to (530f to 180f))
+        assertEquals(-1, state().hatY())
+        assertEquals(0, state().hatX())
+        touch(MotionEvent.ACTION_UP, 1 to (530f to 180f))
+        show(InputSurfaceElement(InputControl.UP, .2f, .1f, .1f, .15f),
+            InputSurfaceElement(InputControl.DOWN, .7f, .6f, .1f, .15f),
+            InputSurfaceElement(InputControl.LEFT, .1f, .35f, .15f, .2f),
+            InputSurfaceElement(InputControl.RIGHT, .8f, .35f, .15f, .2f))
+        assertFalse(view.takesTouchAt(500f, 300f))
+    }
+
+    @Test fun aSecondUpButtonDoesNotHideTheCross() {
+        show(InputSurfaceElement(InputControl.UP, .1f, .7f, .1f, .15f, "extra-up"),
+            InputSurfaceElement(InputControl.UP, .45f, .1f, .1f, .15f),
+            InputSurfaceElement(InputControl.DOWN, .45f, .45f, .1f, .15f),
+            InputSurfaceElement(InputControl.LEFT, .3f, .25f, .15f, .2f),
+            InputSurfaceElement(InputControl.RIGHT, .55f, .25f, .15f, .2f))
+        touch(MotionEvent.ACTION_DOWN, 1 to (500f to 170f))
+        assertEquals(-1, state().hatY())
+        touch(MotionEvent.ACTION_UP, 1 to (500f to 170f))
+        assertEquals(0, state().hatY())
+        show(InputSurfaceElement(InputControl.UP, .45f, 0f, .1f, .05f, "extra-up"),
+            InputSurfaceElement(InputControl.UP, .45f, .1f, .1f, .15f),
+            InputSurfaceElement(InputControl.DOWN, .45f, .45f, .1f, .15f),
+            InputSurfaceElement(InputControl.LEFT, .3f, .25f, .15f, .2f),
+            InputSurfaceElement(InputControl.RIGHT, .55f, .25f, .15f, .2f))
+        touch(MotionEvent.ACTION_DOWN, 1 to (490f to 170f))
+        assertEquals(-1, state().hatY())
+        assertEquals(0, state().hatX())
+        touch(MotionEvent.ACTION_UP, 1 to (490f to 170f))
+    }
+
     @Test fun adaptiveSticksCaptureAroundThemAndTheLeftOneToTheEdge() {
         val left = InputSurfaceElement(InputControl.LS, .3f, .3f, .2f, .4f, hideWhenIdle = true)
         val right = InputSurfaceElement(InputControl.RS, .6f, .3f, .2f, .4f, hideWhenIdle = true)
