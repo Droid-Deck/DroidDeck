@@ -73,20 +73,22 @@ static void reset(void) {
     import_ok = imports = imported_flags = deferred_releases = frees = sources = removes = merge_ok = merges = 0;
     g_removed = NULL;
 }
-static void run(int display, int can_import, int fence_signalled) {
+static void run(int display, int can_import, int fence_signalled, int brokered) {
     reset();
     wl_list_init(&g_bufs);
     struct dmabuf_buffer b = {.fd = 7};
     struct ahb_buf ab;
     memset(&ab, 0, sizeof(ab));
-    ab.id = 42; ab.b = &b; ab.display = display; ab.on_layer = 1; ab.release_pending = 1; ab.fence_fd = -1;
+    ab.id = 42; ab.b = &b; ab.display = display; ab.brokered = brokered;
+    ab.on_layer = 1; ab.release_pending = 1; ab.fence_fd = -1;
     wl_list_insert(&g_bufs, &ab.link);
     int fds[2]; assert(pipe(fds) == 0);
     if (fence_signalled) assert(write(fds[1], "x", 1) == 1);
     import_ok = can_import;
-    handle_released(42, fds[0]);
-    assert(!ab.on_layer && imports == 1 && imported_flags == DROIDDECK_DMA_BUF_SYNC_READ);
-    if (can_import || fence_signalled) {
+    handle_released(42, fds[0], 1);
+    assert(!ab.on_layer && imports == !brokered);
+    if (!brokered) assert(imported_flags == DROIDDECK_DMA_BUF_SYNC_READ);
+    if ((!brokered && can_import) || fence_signalled) {
         assert(deferred_releases == 1 && frees == 1 && !ab.fence_src && ab.fence_fd == -1);
         errno = 0; assert(fcntl(fds[0], F_GETFD) == -1 && errno == EBADF);
     } else {
@@ -106,12 +108,12 @@ static void rerelease(int can_merge, int second_import, int second_signalled) {
     wl_list_insert(&g_bufs, &ab.link);
     int first[2], second[2];
     assert(pipe(first) == 0 && pipe(second) == 0);
-    handle_released(42, first[0]);
+    handle_released(42, first[0], 1);
     assert(ab.fence_src == &g_sources[0] && ab.fence_fd == first[0] && deferred_releases == 0);
     ab.on_layer = 1;
     if (second_signalled) assert(write(second[1], "x", 1) == 1);
     import_ok = second_import; merge_ok = can_merge;
-    handle_released(42, second[0]);
+    handle_released(42, second[0], 1);
     assert(!ab.on_layer && deferred_releases == 0 && frees == 0);
     if (second_import || second_signalled) {
         assert(removes == 0 && merges == 0 && sources == 1 && ab.fence_src == &g_sources[0] && ab.fence_fd == first[0]);
@@ -132,8 +134,8 @@ int main(int argc, char **argv) {
         rerelease(atoi(argv[2]), atoi(argv[3]), atoi(argv[4]));
         return 0;
     }
-    assert(argc == 4);
-    run(atoi(argv[1]), atoi(argv[2]), atoi(argv[3]));
+    assert(argc == 5);
+    run(atoi(argv[1]), atoi(argv[2]), atoi(argv[3]), atoi(argv[4]));
     return 0;
 }
 '''
@@ -164,8 +166,8 @@ class ZeroCopyReleaseAtLatchTest(unittest.TestCase):
         if built.returncode:
             raise AssertionError(built.stdout + built.stderr)
 
-    def scenario(self, display, can_import, fence_signalled):
-        result = subprocess.run([str(self.binary), str(display), str(can_import), str(fence_signalled)],
+    def scenario(self, display, can_import, fence_signalled, brokered=0):
+        result = subprocess.run([str(self.binary), str(display), str(can_import), str(fence_signalled), str(brokered)],
                                 capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -183,6 +185,12 @@ class ZeroCopyReleaseAtLatchTest(unittest.TestCase):
 
     def test_signalled_fence_releases_without_waiting(self):
         self.scenario(1, 0, 1)
+
+    def test_brokered_buffer_waits_even_when_kernel_can_attach_fence(self):
+        self.scenario(1, 1, 0, brokered=1)
+
+    def test_brokered_buffer_releases_after_fence_is_signalled(self):
+        self.scenario(1, 1, 1, brokered=1)
 
     def rerelease(self, can_merge, second_import, second_signalled):
         result = subprocess.run([str(self.binary), 'rerelease', str(can_merge), str(second_import), str(second_signalled)],

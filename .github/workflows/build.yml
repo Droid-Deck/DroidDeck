@@ -148,6 +148,45 @@ jobs:
     secrets:
       RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
 
+  kwin:
+    name: Build independent Linux window runtime
+    needs: source
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          sparse-checkout: |
+            /*
+            !/docs/releases/media/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Merge the pinned APK base
+        if: github.event_name == 'pull_request'
+        env:
+          BUILD_BASE_SHA: ${{ needs.source.outputs.base-sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "$BUILD_BASE_SHA"
+          git merge-tree --write-tree HEAD FETCH_HEAD >/dev/null || true
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com merge --no-ff --no-edit FETCH_HEAD
+      - name: Verify pinned source tree
+        env:
+          SOURCE_TREE: ${{ needs.source.outputs.tree-sha }}
+        run: test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+      - name: Build the patched KWin from source
+        run: bash tools/ubuntu/build-kwin-runtime.sh out/kwin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kwin-arm64
+          path: out/kwin/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
   components:
     name: Prepare verified components
     needs: [source, components-runner]
@@ -351,7 +390,7 @@ jobs:
       RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
 
   build:
-    needs: [source, components, xbox, build-runner]
+    needs: [source, components, xbox, kwin, build-runner]
     name: Compile APK
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ${{ fromJSON(needs.build-runner.outputs.labels) }}
@@ -624,6 +663,11 @@ jobs:
           name: xbox-arm64
           path: app/src/main/assets/linuxfs/usr/local/lib/droiddeck-xbox
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: kwin-arm64
+          path: app/src/main/assets/linuxfs/usr/local/lib/droiddeck-kwin
+
       - name: Cache checksum-pinned pack inputs
         uses: actions/cache@v4
         with:
@@ -634,6 +678,7 @@ jobs:
           restore-keys: pack-inputs-v2-
       - name: Build the add-on packs
         run: |
+          bash tools/ci/install-ubuntu-packages.sh python3-numpy python3-pil zstd
           python3 tools/powervr/fetch.py
           bash tools/packs/build.sh app/build/packs
 
@@ -698,7 +743,18 @@ jobs:
           set -o pipefail
           python3 tools/powervr/fetch.py
           python3 tools/release/runtime_inputs.py record
-          ./gradlew assembleRelease --console=plain -PndkVersion="$NDK_VERSION" 2>&1 | tee /tmp/build.log
+          for wait in 60 180 0; do
+            status=0
+            ./gradlew assembleRelease --console=plain -PndkVersion="$NDK_VERSION" 2>&1 | tee /tmp/build.log || status=$?
+            if [ "$status" = 0 ]; then
+              break
+            fi
+            if [ "$wait" = 0 ] || ! grep -Eq '^[[:space:]]*> Could not (GET|HEAD) .*https://(repo\.maven\.apache\.org|repo1\.maven\.org)/.*Received status code 429 from server' /tmp/build.log; then
+              exit "$status"
+            fi
+            echo "::warning::Maven Central answered 429; building the APK again in ${wait}s"
+            sleep "$wait"
+          done
           python3 tools/release/check_session_assets.py app/build/outputs/apk/release/app-release.apk
           python3 tools/release/runtime_inputs.py apk app/build/outputs/apk/release/app-release.apk
 
@@ -777,6 +833,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           BUILD_OUTCOME: ${{ steps.build.outcome }}
           APK_OUTCOME: ${{ steps.apk-upload.outcome }}
+          CAN_COMMENT_PR: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
         run: bash tools/release/report-build.sh
 
   store-tests:

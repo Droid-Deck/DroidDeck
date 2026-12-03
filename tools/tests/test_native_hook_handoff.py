@@ -1,5 +1,6 @@
 import errno
 import fcntl
+import hashlib
 import json
 import os
 import select
@@ -1581,7 +1582,9 @@ class NativeHookHandoffTest(unittest.TestCase):
 
     def run_parent(self, *argv, handoff="target", hook=True, reports=True, pressure=None, as_shell=False, terminal=False,
                    delay=0, extra_env=None, parent_name=None):
-        name = "dd-handoff-test-%d-%s-%s-%d" % (os.getpid(), self.id().rsplit(".", 1)[-1], handoff, hook)
+        # Long test names and five-digit PIDs can exceed the native client's abstract socket name limit.
+        identity = hashlib.sha256(f"{self.id()}:{handoff}:{hook}".encode()).hexdigest()[:16]
+        name = "dd-handoff-test-%d-%s" % (os.getpid(), identity)
         spawner = FakeSpawner(name, self.prefix or [], self.root, reports, delay)
         spawner.start()
         self.addCleanup(spawner.sock.close)

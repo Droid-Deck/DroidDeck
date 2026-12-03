@@ -10,7 +10,36 @@ static unsigned descriptors() {
 
 int main() {
     assert(xr_gpu_dimensions(3360, 1760));
-    assert(!xr_gpu_dimensions(3, 4) && !xr_gpu_dimensions(8192, 4096));
+    assert(!xr_gpu_dimensions(3, 4) && !xr_gpu_dimensions(16384, 8192));
+    assert(xr_gpu_dimensions(8192, 4096) && xr_gpu_dimensions(10368, 4800));
+    for (const auto &dimensions : {std::array<uint32_t, 2>{10368, 4800}, {5184, 2400}, {10, 97}}) {
+        const uint64_t rowBytes = uint64_t(dimensions[0]) * 4;
+        for (uint64_t alignment : {4u, 256u, 4096u}) {
+            for (uint64_t limit : {uint64_t(64 * 1024 * 1024), uint64_t(128 * 1024 * 1024), rowBytes * 50}) {
+                const uint32_t batch = xr_gpu_row_batch(dimensions[0], dimensions[1], limit, alignment);
+                if (!batch) continue;
+                uint64_t covered = 0;
+                for (uint32_t row = 0; row < dimensions[1]; row += batch) {
+                    const uint32_t rows = std::min(batch, dimensions[1] - row);
+                    assert(row * rowBytes == covered && covered % alignment == 0);
+                    assert(rows * rowBytes <= limit && rows);
+                    for (uint32_t localRow : {0u, rows - 1}) {
+                        const uint64_t lastPixel = covered / 4 + uint64_t(localRow) * dimensions[0] + dimensions[0] - 1;
+                        assert(lastPixel == uint64_t(row + localRow) * dimensions[0] + dimensions[0] - 1);
+                    }
+                    covered += rows * rowBytes;
+                }
+                assert(covered == rowBytes * dimensions[1]);
+            }
+        }
+    }
+    assert(xr_gpu_row_batch(10368, 4800, 128u * 1024 * 1024, 256) == 3236);
+    assert(xr_gpu_row_batch(10, 97, 2048, 256) == 32);
+    assert(xr_gpu_row_batch(10, 97, 4000, 4096) == 97);
+    assert(!xr_gpu_row_batch(10, 97, 2048, 4096));
+    assert(!xr_gpu_row_batch(10, 97, 39, 4));
+    assert(!xr_gpu_row_batch(10, 97, 4096, 0));
+    assert(!xr_gpu_row_batch(3, 97, 4096, 4));
     int pair[2]; assert(!socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair));
     int fd = memfd_create("xr-gpu-test", MFD_CLOEXEC); assert(fd >= 0 && !ftruncate(fd, 4096));
     XrGpuPoolInfo pool; int sent[3]{fd, fd, fd}; std::array<int, 3> received{{-1, -1, -1}};

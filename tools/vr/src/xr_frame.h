@@ -6,7 +6,7 @@
 #define DROIDDECK_XR_FRAME_VERSION 1u
 #define DROIDDECK_XR_FRAME_SHARED_VERSION 2u
 #define DROIDDECK_XR_FRAME_SOCKET "droiddeck-xr-frames"
-#define DROIDDECK_XR_FRAME_MAX_BYTES (64u * 1024u * 1024u)
+#define DROIDDECK_XR_FRAME_MAX_BYTES (256u * 1024u * 1024u)
 #define DROIDDECK_XR_COLOR_LINEAR_RGBA8 1u
 #define DROIDDECK_XR_COLOR_SRGB_RGBA8 2u
 
@@ -21,12 +21,16 @@ struct DroidDeckXrFrameHeader {
 
 static_assert(sizeof(DroidDeckXrFrameHeader) == 264, "XR frame protocol layout");
 
+inline bool xr_frame_dimensions(uint32_t width, uint32_t height) {
+    return width >= 2 && !(width & 1u) && height && width <= 16384 && height <= 8192
+        && uint64_t(width) * height * 4 <= DROIDDECK_XR_FRAME_MAX_BYTES;
+}
+
 inline bool xr_frame_valid(const DroidDeckXrFrameHeader &header) {
     uint64_t bytes = (uint64_t)header.width * header.height * 4;
     if (header.magic != DROIDDECK_XR_FRAME_MAGIC || (header.version != DROIDDECK_XR_FRAME_VERSION
         && header.version != DROIDDECK_XR_FRAME_SHARED_VERSION)
-        || !header.frame_id || header.width < 2 || (header.width & 1u) || !header.height
-        || header.width > 8192 || header.height > 4096 || bytes > DROIDDECK_XR_FRAME_MAX_BYTES
+        || !header.frame_id || !xr_frame_dimensions(header.width, header.height)
         || header.bytes != bytes || (header.color_space != DROIDDECK_XR_COLOR_LINEAR_RGBA8
                                     && header.color_space != DROIDDECK_XR_COLOR_SRGB_RGBA8) || header.captured_ns <= 0) return false;
     for (int eye = 0; eye < 2; eye++) {

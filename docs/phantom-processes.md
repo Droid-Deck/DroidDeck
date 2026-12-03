@@ -340,6 +340,11 @@ Things this needed, found the hard way:
   against `CLOSE_RANGE_CLOEXEC`); children never send it along with a handoff; and the hook closes
   copies in every other process (`DDH_WORKER_PID`), so a worker's exit is seen when its program
   exits. A worker that lost its binder fd was killed by Android within milliseconds.
+- **Inherited fds are placed only after ART is gone.** Keeping a copy of the binder fd does not
+  change the original number used by Android's Binder threads. The worker stages incoming fds
+  above both the guest's targets and the kept binder fds, then execs `libddexec.so --worker`.
+  The single-threaded loader places them at the guest's numbers, closes the staging copies and
+  starts the original command. Remapping in the live service could overwrite Binder's fd.
 - **A session of its own (`setsid`) for every worker.** All app processes are in zygote's process
   group, so a program signalling its group reached the app itself (the hook also refuses
   `kill(0)`/`kill(-pgid)` into zygote's group, and `kill(-1)`). `reap_orphans` in the session

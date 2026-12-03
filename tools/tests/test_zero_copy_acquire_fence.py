@@ -57,6 +57,7 @@ static int fake_poll(struct pollfd *p, nfds_t n, int timeout) {
 static int64_t now_ns(void) { return 1; }
 static void **droiddeck_dmabuf_ahb_slot(struct dmabuf_buffer *b) { return &b->slot; }
 static int droiddeck_dmabuf_fd(struct dmabuf_buffer *b) { return b->fd; }
+static void ahb_broker_presented(AHardwareBuffer *ahb) { (void)ahb; }
 static const void *droiddeck_surface_color(struct surface *s) { (void)s; return NULL; }
 static void droiddeck_surface_describe(struct surface *s, char *out, size_t n) { (void)s; snprintf(out, n, "game"); }
 static void droiddeck_log(const char *tag, const char *fmt, ...) { (void)tag; (void)fmt; ++logs; }

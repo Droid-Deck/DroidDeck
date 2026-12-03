@@ -21,8 +21,9 @@ object PointerCapture {
     }
 
     fun touchpadScale(unitsPerMm: Float, padWidth: Float, pixelsPerMm: Float, screenWidth: Int): Float = when {
-        unitsPerMm > 0f && pixelsPerMm > 0f -> pixelsPerMm / unitsPerMm
-        padWidth > 0f && screenWidth > 0 -> screenWidth / padWidth
+        unitsPerMm.isFinite() && unitsPerMm > 0f && pixelsPerMm.isFinite() && pixelsPerMm > 0f ->
+            pixelsPerMm / unitsPerMm
+        padWidth.isFinite() && padWidth > 0f && screenWidth > 0 -> screenWidth / padWidth
         else -> 1f
     }
 
