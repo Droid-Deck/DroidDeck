@@ -555,9 +555,10 @@ class SessionService : Service() {
                 return
             }
         }
-        val agentEnvironment = runCatching { com.droiddeck.launcher.agent.AgentEnv.beginSession(this) }
+        val nextAgentEnvironment = runCatching { com.droiddeck.launcher.agent.AgentEnv.beginSession(this) }
             .onFailure { Log.w(TAG, "agent environment skipped", it) }
-            .getOrDefault(emptyList())
+        val agentEnvironment = nextAgentEnvironment.getOrDefault(emptyList())
+        val customEnvironment = extraEnv()
         try {
             if (systemVulkan) {
                 SystemVulkanDriver.prepare(this)
@@ -623,7 +624,7 @@ class SessionService : Service() {
                 .onFailure { Log.w(TAG, "forced components", it) }
         }
         try {
-            SessionEvents.step("client-environment") { addClientEnvironment(guest, steamHere, agentEnvironment) }
+            SessionEvents.step("client-environment") { addClientEnvironment(guest, steamHere, agentEnvironment, customEnvironment) }
         } catch (e: IllegalStateException) {
             Log.e(TAG, "Could not resolve the selected Linux Vulkan driver", e)
             failSession(gen, "VULKAN_DRIVER_UNAVAILABLE", e.message ?: "Selected Linux Vulkan driver is unavailable", -1)
@@ -708,15 +709,27 @@ class SessionService : Service() {
         // this session's worker number: the shared field may be a newer session's by the time it is used
         var ownWorkers = 0
         if (com.droiddeck.launcher.runtime.GuestWorkers.enabled(this)) {
+            val fenceWorker = com.droiddeck.launcher.runtime.FrameAcquireWorkerProbe
+            val preparedFence = if (steamHere && !systemVulkan && !VenusComponent.wanted(this) &&
+                SessionPrefs.zeroCopy(this, MODE_STEAM) && SessionPrefs.producerAcquireFences(this) &&
+                nextAgentEnvironment.isSuccess && fenceWorker.validEnvironment(agentEnvironment, customEnvironment)) fenceWorker.prepare(this) else null
+            var fenceArmed = false
             // Under the lock a stop takes its number with: a stop either comes first (and this session
             // starts no workers) or owns them
             ownWorkers = synchronized(stopLock) {
                 if (gen != sessionGen || !SessionState.running) 0
-                else com.droiddeck.launcher.runtime.GuestWorkers.serve(this).also { guestWorkerSession = it }
+                else com.droiddeck.launcher.runtime.GuestWorkers.serve(this).also {
+                    guestWorkerSession = it
+                    if (preparedFence != null) fenceArmed = fenceWorker.arm(it, preparedFence)
+                }
             }
             if (ownWorkers > 0) {
                 guest.add("DD_SPAWN=" + com.droiddeck.launcher.runtime.GuestWorkers.socketName(this))
                 guest.add("DD_SPAWN_SESSION=$ownWorkers")
+                if (fenceArmed) {
+                    guest.add(fenceWorker.GAMESCOPE_ENABLE)
+                    guest.add(fenceWorker.GAME_ENABLE)
+                }
             }
         }
         // Proton builds up to 11.12 report X11 text fields under this name.
@@ -1017,7 +1030,8 @@ class SessionService : Service() {
         return com.droiddeck.launcher.input.GesturePrefs.read(this, game).relativeMouseMode
     }
 
-    private fun addClientEnvironment(guest: MutableList<String>, steamHere: Boolean, agentEnvironment: List<String>) {
+    private fun addClientEnvironment(guest: MutableList<String>, steamHere: Boolean,
+                                     agentEnvironment: List<String>, customEnvironment: List<String>) {
         guest.add("/usr/bin/env")
         guest.add("-i")
         guest.add("DROIDDECK_BWRAP_SOCKET=" + com.droiddeck.launcher.runtime.BwrapSpawner.socket(this))
@@ -1135,7 +1149,7 @@ class SessionService : Service() {
             guest.add("DD_ZRAM=1")
         }
         guest.add("AUDIO_DIRECT_DECAY=0")
-        val extra = extraEnv() + agentEnvironment
+        val extra = customEnvironment + agentEnvironment
         guest.addAll(TurnipEnvironment.gameEnvironment(tuOverride, tuDriver, SessionPrefs.tuSysmem(this), extra))
         if (extra.none { it.startsWith("MESA_NO_ERROR=") }) guest.add("${GAME_PREFIX}MESA_NO_ERROR=")
         extra.forEach { guest.add(it) }

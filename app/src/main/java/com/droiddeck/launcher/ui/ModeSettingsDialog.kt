@@ -62,6 +62,7 @@ class ModeSettings(
     val hdrReason: String?,
     val hdrDisplay: Boolean = true,
     val zeroCopy: Boolean = true,
+    val producerAcquireFences: Boolean? = null,
     val gpuDrivers: String? = null,
     val upscaler: Int = 0,
     val upscaleSharpness: Int = 75,
@@ -125,6 +126,7 @@ class ModeSettingsActions(
     val onResolutionPortrait: (String) -> Unit = {},
     val onHdr: (Boolean) -> Unit,
     val onZeroCopy: (Boolean) -> Unit = {},
+    val onProducerAcquireFences: (Boolean) -> Unit = {},
     val onGpuDrivers: () -> Unit = {},
     val onUpscaler: (Int) -> Unit = {},
     val onUpscaleSharpness: (Int) -> Unit = {},
@@ -284,6 +286,11 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                     stringResource(R.string.display_avoid_notch_hint), checked = enabled, onChange = a.onAvoidNotch)
             }
             ToggleRow(host, "zero-copy", stringResource(R.string.display_zero_copy), null, checked = s.zeroCopy, onChange = a.onZeroCopy)
+            s.producerAcquireFences?.let { enabled ->
+                ToggleRow(host, "producer-acquire-fences", stringResource(R.string.producer_acquire_fences),
+                    stringResource(R.string.producer_acquire_fences_summary), checked = enabled,
+                    onChange = a.onProducerAcquireFences)
+            }
         }
         SettingsGroup(stringResource(R.string.display_image_scaling)) {
             s.integerScaling?.let { enabled ->
