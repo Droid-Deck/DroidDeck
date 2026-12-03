@@ -5964,7 +5964,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         when (event.actionMasked) {
             MotionEvent.ACTION_MOVE -> {
                 val delta = com.droiddeck.launcher.input.PointerCapture.delta(event)
-                capturedMenuHold.onMove(Math.round(delta[0]), Math.round(delta[1]))
+                capturedMenuHold.onTravel(com.droiddeck.launcher.input.PointerCapture.travel(event))
                 onRelativeMouse(delta[0], delta[1])
             }
             MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> {}
