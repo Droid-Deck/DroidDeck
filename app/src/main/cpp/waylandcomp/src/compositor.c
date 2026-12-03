@@ -12,6 +12,7 @@
 #include <stdarg.h>
 #include <errno.h>
 #include <poll.h>
+#include <sys/ioctl.h>
 #include <sys/timerfd.h>
 #include <sys/syscall.h>
 #include <sys/sysmacros.h>
@@ -4582,11 +4583,15 @@ static void output_resized(void) {
     wl_display_flush_clients(g_display);
 }
 
-static int on_input_readable(int fd, uint32_t mask, void *data) {
+static void dispatch_input(int fd, int remaining) {
     struct input_msg m;
     int vsync = 0;
     int64_t vsync_ns = 0;
-    while (read(fd, &m, sizeof(m)) == (ssize_t)sizeof(m)) {
+    while (remaining != 0) {
+        ssize_t n = read(fd, &m, sizeof(m));
+        if (n < 0 && errno == EINTR) continue;
+        if (n != (ssize_t)sizeof(m)) break;
+        if (remaining > 0) --remaining;
         switch (m.type) {
         case 1: deliver_key(&m); break;
         case 2: pointer_event(m.p1, m.p2, 0, 0); break;
@@ -4628,7 +4633,25 @@ static int on_input_readable(int fd, uint32_t mask, void *data) {
         wl_display_flush_clients(g_display);
     }
     if (vsync) on_vsync(vsync_ns);
+}
+
+static int on_input_readable(int fd, uint32_t mask, void *data) {
+    dispatch_input(fd, -1);
     return 0;
+}
+
+void droiddeck_dispatch_pending_input(void) {
+    int fd = g_input_pipe[0];
+    if (fd < 0) return;
+
+    int bytes;
+    int result;
+    do {
+        result = ioctl(fd, FIONREAD, &bytes);
+    } while (result < 0 && errno == EINTR);
+    if (result == 0 && bytes >= (int)sizeof(struct input_msg)) {
+        dispatch_input(fd, bytes / (int)sizeof(struct input_msg));
+    }
 }
 
 void droiddeck_wayland_set_scale_mode(int mode, int alignment) {
@@ -4766,6 +4789,11 @@ void droiddeck_surface_scene_origin(struct wl_resource *surface, int *x, int *y)
 }
 
 void droiddeck_inject_key(uint32_t evdev, int pressed) { key_event(evdev, pressed); }
+
+int droiddeck_key_is_down(uint32_t evdev) {
+    return evdev < sizeof(g_keys_down) * 8 &&
+        (g_keys_down[evdev >> 3] & (1u << (evdev & 7))) != 0;
+}
 
 
 static struct wl_event_source *g_stats_timer;
