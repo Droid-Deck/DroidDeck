@@ -175,22 +175,33 @@ private fun InstalledCard(s: FrontEndState, u: UpdatesState, me: AppUpdates.Inst
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
     val catalog = u.catalog
-    val lab = s.buildLabel.startsWith("lab", ignoreCase = true)
+    val lab = com.droiddeck.launcher.lab.LabOverlay.active
+    val basePr = if (me.pr > 0) me.pr else Regex("""\bpr(\d+)\b""").find(s.buildLabel)?.groupValues?.get(1)?.toIntOrNull() ?: 0
     val kind = when {
-        lab -> stringResource(R.string.upd_kind_lab)
+        lab != null -> stringResource(R.string.upd_kind_lab)
         me.pr > 0 -> stringResource(R.string.upd_kind_test)
         catalog?.stable?.let { AppUpdates.isRunning(it, me) } == true -> stringResource(R.string.upd_stable)
         catalog?.preview?.let { AppUpdates.isRunning(it, me) } == true -> stringResource(R.string.upd_preview)
         else -> null
     }
-    val tint = if (lab || me.pr > 0) TEST_TINT else pal.signal
-    val title = if (me.pr > 0) stringResource(R.string.upd_pr, me.pr) else stringResource(R.string.upd_droiddeck_version, me.version)
-    val subtitle = if (me.pr > 0) catalog?.tests?.firstOrNull { it.pr == me.pr }?.title?.takeIf { it.isNotBlank() }?.let(::changeTitle) else null
+    val tint = if (lab != null || me.pr > 0) TEST_TINT else pal.signal
+    val title = when {
+        lab != null -> lab.label
+        me.pr > 0 -> stringResource(R.string.upd_pr, me.pr)
+        else -> stringResource(R.string.upd_droiddeck_version, me.version)
+    }
+    val subtitle = when {
+        lab != null && basePr > 0 -> stringResource(R.string.upd_lab_on_pr, basePr)
+        lab != null -> stringResource(R.string.upd_lab_on_version, me.version)
+        me.pr > 0 -> catalog?.tests?.firstOrNull { it.pr == me.pr }?.title?.takeIf { it.isNotBlank() }?.let(::changeTitle)
+        else -> null
+    }
+    val built = lab?.built?.takeIf { it > 0 } ?: me.committedAt
     val meta = listOfNotNull(
-        me.version.takeIf { me.pr > 0 },
+        me.version.takeIf { lab != null || me.pr > 0 },
         stringResource(R.string.upd_version_code, me.versionCode),
         me.commit.take(7).takeIf { it.length == 7 },
-        me.committedAt.takeIf { it > 0 }?.let { stringResource(R.string.upd_built_ago, ago(it).replaceFirstChar { c -> c.lowercase() }) },
+        built.takeIf { it > 0 }?.let { stringResource(R.string.upd_built_ago, ago(it).replaceFirstChar { c -> c.lowercase() }) },
     ).joinToString(" · ")
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current

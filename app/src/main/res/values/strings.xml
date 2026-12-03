@@ -1185,6 +1185,8 @@
     <string name="upd_testers">FOR TESTERS</string>
     <string name="upd_kind_test">Test build</string>
     <string name="upd_kind_lab">Lab build</string>
+    <string name="upd_lab_on_pr">On the PR #%1$d test build</string>
+    <string name="upd_lab_on_version">On DroidDeck %1$s</string>
     <string name="upd_droiddeck_version">DroidDeck %1$s</string>
     <string name="upd_built_ago">built %1$s</string>
     <string name="upd_check_now">Check now</string>
