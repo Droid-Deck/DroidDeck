@@ -243,6 +243,11 @@ struct Swapchain {
         if (initialized) return true;
         if (attempted) return false;
         attempted = true;
+        if (!xr_frame_dimensions(extent.width, extent.height)) {
+            std::fprintf(stderr, "[droiddeck-vr-layer] unsupported XR capture dimensions %ux%u (%llu bytes)\n",
+                extent.width, extent.height, static_cast<unsigned long long>(uint64_t(extent.width) * extent.height * 4));
+            return false;
+        }
         auto &d = *device;
         auto queueFamily = d.queues.find(queue);
         if (queueFamily == d.queues.end()) return false;

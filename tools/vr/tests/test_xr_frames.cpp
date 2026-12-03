@@ -47,6 +47,17 @@ int main(int argc, char **argv) {
     invalid = valid; invalid.width = 3; assert(!xr_frame_valid(invalid));
     invalid = valid; invalid.bytes--; assert(!xr_frame_valid(invalid));
     invalid = valid; invalid.width = 8192; invalid.height = 4096; assert(!xr_frame_valid(invalid));
+    auto large = valid;
+    large.width = 10368; large.height = 4800; large.bytes = 199065600;
+    assert(xr_frame_valid(large));
+    large.version = DROIDDECK_XR_FRAME_SHARED_VERSION; assert(xr_frame_valid(large));
+    large.bytes--; assert(!xr_frame_valid(large));
+    assert(xr_frame_dimensions(5184, 2400) && xr_frame_dimensions(10368, 4800));
+    assert(xr_frame_dimensions(16384, 4096));
+    assert(!xr_frame_dimensions(16386, 4096) && !xr_frame_dimensions(2, 8193));
+    assert(!xr_frame_dimensions(16384, 4097));
+    assert(!xr_frame_dimensions(UINT32_MAX - 1, UINT32_MAX));
+    assert(!xr_frame_dimensions(10367, 4800) && !xr_frame_dimensions(10368, 0));
     invalid = valid; invalid.eye_pose[0][0][0] = -1; assert(!xr_frame_valid(invalid));
     invalid = valid; invalid.eye_pose[0][1][1] = 2; assert(!xr_frame_valid(invalid));
     invalid = valid; invalid.projection[0][0][0] = std::numeric_limits<float>::quiet_NaN(); assert(!xr_frame_valid(invalid));

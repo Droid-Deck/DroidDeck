@@ -1,6 +1,8 @@
 #pragma once
 #include "xr_frame_channel.h"
+#include <algorithm>
 #include <array>
+#include <numeric>
 
 #define DROIDDECK_XR_GPU_SOCKET "droiddeck-xr-gpu"
 constexpr uint32_t XR_GPU_MAGIC = 0x47584444u;
@@ -18,8 +20,18 @@ static_assert(sizeof(XrGpuRequest) == 16 && sizeof(XrGpuPoolInfo) == 40 && sizeo
               "XR GPU protocol layout");
 
 inline bool xr_gpu_dimensions(uint32_t width, uint32_t height) {
-    return width >= 2 && !(width & 1) && height && width <= 8192 && height <= 4096
-        && uint64_t(width) * height * 4 <= DROIDDECK_XR_FRAME_MAX_BYTES;
+    return xr_frame_dimensions(width, height);
+}
+
+inline uint32_t xr_gpu_row_batch(uint32_t width, uint32_t height, uint64_t blockBytes, uint64_t alignment) {
+    if (!xr_gpu_dimensions(width, height) || !alignment) return 0;
+    const uint64_t rowBytes = uint64_t(width) * 4;
+    uint64_t rows = std::min(uint64_t(height), blockBytes / rowBytes);
+    if (rows < height) {
+        const uint64_t alignedRows = alignment / std::gcd(alignment, rowBytes);
+        rows -= rows % alignedRows;
+    }
+    return static_cast<uint32_t>(rows);
 }
 
 enum class XrGpuFrameState { Invalid, Stale, Ready };

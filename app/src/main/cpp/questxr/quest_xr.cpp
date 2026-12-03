@@ -117,6 +117,7 @@ public:
             "\"poseTime\":%lld,\"periodNs\":%lld,\"surfaceSwapchain\":%s,\"source\":\"%s\",\"guestFrames\":%lld,\"steamvrState\":%d,"
             "\"receivedFrames\":%llu,\"rejectedFrames\":%llu,\"uploadedFrames\":%llu,\"sourceFrameId\":%llu,"
             "\"gpuReceivedFrames\":%llu,\"gpuDroppedFrames\":%llu,\"gpuVerifiedFrameId\":%llu,\"gpuChecksum\":%u,\"error\":\"%s\","
+            "\"sourceWidth\":%u,\"sourceHeight\":%u,\"eyeWidth\":%d,\"eyeHeight\":%d,"
             "\"runtimeName\":\"%s\",\"loader\":\"%s\",\"controllerProfiles\":[\"%s\",\"%s\"],"
             "\"controllerFlags\":[%llu,%llu],\"aimFlags\":[%llu,%llu],\"trackingVersion\":%u,\"inputs\":[",
             (unsigned long long)frames_, (unsigned long long)rendered_, state_,
@@ -129,6 +130,7 @@ public:
             (unsigned long long)uploadedFrames_, (unsigned long long)sourceHeader_.frame_id,
             (unsigned long long)gpuFrames_.Received(), (unsigned long long)gpuFrames_.Dropped(),
             (unsigned long long)verifiedFrame_, gpuChecksum_, jsonText(error).c_str(),
+            sourceHeader_.width, sourceHeader_.height, eyes_[0].width, eyes_[0].height,
             jsonText(runtimeName_.c_str()).c_str(), jsonText(loaderName().c_str()).c_str(),
             jsonText(controllerProfiles_[0].c_str()).c_str(), jsonText(controllerProfiles_[1].c_str()).c_str(),
             (unsigned long long)handLocations_[0].locationFlags, (unsigned long long)handLocations_[1].locationFlags,
@@ -803,6 +805,14 @@ private:
         int64_t format = 0;
         for (int64_t candidate : formats) if (candidate == GL_SRGB8_ALPHA8) format = candidate;
         if (!format) throw std::runtime_error("sRGB swapchain unavailable");
+        const uint64_t sourceWidth = uint64_t(views[0].recommendedImageRectWidth) * 2;
+        const uint32_t sourceHeight = views[0].recommendedImageRectHeight;
+        GLint maximum = 0; glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maximum);
+        if (sourceWidth > UINT32_MAX || !xr_frame_dimensions(static_cast<uint32_t>(sourceWidth), sourceHeight)
+            || maximum <= 0 || sourceWidth > static_cast<uint64_t>(maximum)
+            || sourceHeight > static_cast<uint32_t>(maximum))
+            throw std::runtime_error("OpenXR stereo source dimensions unsupported: " + std::to_string(sourceWidth) +
+                "x" + std::to_string(sourceHeight) + ", GPU texture limit " + std::to_string(maximum));
         for (int eye = 0; eye < 2; eye++) {
             Eye &target = eyes_[eye];
             target.width = views[eye].recommendedImageRectWidth;

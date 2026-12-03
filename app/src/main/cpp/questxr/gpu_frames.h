@@ -4,6 +4,7 @@
 #include <GLES2/gl2ext.h>
 #include <android/hardware_buffer.h>
 #include <cstdlib>
+#include <stdexcept>
 #include "xr_gpu_channel.h"
 
 class QuestGpuFrames {
@@ -28,9 +29,9 @@ public:
         if (!storage_ || !client_ || (!view_ && !copy_) || filename.size() >= sizeof(sockaddr_un::sun_path)) return false;
         const char *source = "#version 310 es\nlayout(local_size_x=8,local_size_y=8)in;"
             "layout(std430,binding=0)readonly buffer Source{uint pixels[];};"
-            "layout(rgba8,binding=0)writeonly uniform highp image2D target;uniform bool bgra;"
+            "layout(rgba8,binding=0)writeonly uniform highp image2D target;uniform bool bgra;uniform int firstRow,rows;"
             "void main(){ivec2 p=ivec2(gl_GlobalInvocationID.xy),size=imageSize(target);"
-            "if(any(greaterThanEqual(p,size)))return;vec4 value=unpackUnorm4x8(pixels[p.y*size.x+p.x]);"
+            "if(p.x>=size.x||p.y>=rows)return;vec4 value=unpackUnorm4x8(pixels[p.y*size.x+p.x]);p.y+=firstRow;"
             "imageStore(target,p,bgra?value.bgra:value);}";
         GLuint shader = glCreateShader(GL_COMPUTE_SHADER); glShaderSource(shader, 1, &source, nullptr); glCompileShader(shader);
         program_ = glCreateProgram(); glAttachShader(program_, shader); glLinkProgram(program_); glDeleteShader(shader);
@@ -72,8 +73,11 @@ public:
         if (!configured_) {
             XrGpuRequest request;
             if (!xr_gpu_receive(peer_, &request, sizeof(request)) || request.magic != XR_GPU_MAGIC
-                || request.version != XR_GPU_VERSION || !xr_gpu_dimensions(request.width, request.height)
-                || !Allocate(request.width, request.height)) { Disconnect(); return false; }
+                || request.version != XR_GPU_VERSION) { Disconnect(); return false; }
+            if (!xr_gpu_dimensions(request.width, request.height))
+                throw std::runtime_error("XR GPU frame dimensions unsupported: " +
+                    std::to_string(request.width) + "x" + std::to_string(request.height));
+            Allocate(request.width, request.height);
             XrGpuPoolInfo info; info.width = width_; info.height = height_;
             for (unsigned index = 0; index < XR_GPU_SLOTS; index++) info.sizes[index] = sizes_[index];
             configured_ = xr_gpu_send(peer_, &info, sizeof(info), fds_.data(), fds_.size());
@@ -93,19 +97,33 @@ public:
             if (!xr_gpu_send(peer_, &frame.header.frame_id, sizeof(frame.header.frame_id))) Disconnect();
             return false;
         }
-        if (!Output()) { Disconnect(); return false; }
+        if (!Output()) throw std::runtime_error("XR GPU source texture allocation failed: " +
+            std::to_string(width_) + "x" + std::to_string(height_));
         glMemoryBarrier(GL_ALL_BARRIER_BITS);
-        glUseProgram(program_); glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, buffers_[frame.slot]);
+        glUseProgram(program_);
         glUniform1i(glGetUniformLocation(program_, "bgra"), !!(frame.flags & XR_GPU_BGRA));
         glBindImageTexture(0, raw_, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA8);
-        glDispatchCompute((width_ + 7) / 8, (height_ + 7) / 8, 1);
+        const uint64_t rowBytes = uint64_t(width_) * 4;
+        for (uint32_t row = 0; row < height_; row += batchRows_) {
+            const uint32_t rows = std::min(batchRows_, height_ - row);
+            glBindBufferRange(GL_SHADER_STORAGE_BUFFER, 0, buffers_[frame.slot], row * rowBytes, rows * rowBytes);
+            glUniform1i(glGetUniformLocation(program_, "firstRow"), row);
+            glUniform1i(glGetUniformLocation(program_, "rows"), rows);
+            glDispatchCompute((width_ + 7) / 8, (rows + 7) / 8, 1);
+        }
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, 0);
         if (!views_ && frame.header.color_space == DROIDDECK_XR_COLOR_SRGB_RGBA8) {
             glMemoryBarrier(GL_TEXTURE_UPDATE_BARRIER_BIT);
             copy_(raw_, GL_TEXTURE_2D, 0, 0, 0, 0, srgb_, GL_TEXTURE_2D, 0, 0, 0, 0, width_, height_, 1);
         }
         glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
         glFinish();
-        if (glGetError() != GL_NO_ERROR) { rejected_++; Disconnect(); return false; }
+        const GLenum error = glGetError();
+        if (error != GL_NO_ERROR) {
+            rejected_++;
+            throw std::runtime_error("XR GPU frame conversion failed: " + std::to_string(error) +
+                " at " + std::to_string(width_) + "x" + std::to_string(height_));
+        }
         if (!xr_gpu_send(peer_, &frame.header.frame_id, sizeof(frame.header.frame_id))) Disconnect();
         received_++;
         header = frame.header;
@@ -129,7 +147,7 @@ private:
     std::string filename_;
     bool configured_ = false;
     int64_t deadline_{};
-    uint32_t width_{}, height_{}, outputWidth_{}, outputHeight_{};
+    uint32_t width_{}, height_{}, outputWidth_{}, outputHeight_{}, batchRows_{};
     uint64_t lastFrame_{}, received_{}, rejected_{}, dropped_{};
     std::array<AHardwareBuffer *, XR_GPU_SLOTS> hardware_{};
     std::array<GLuint, XR_GPU_SLOTS> buffers_{};
@@ -155,6 +173,8 @@ private:
         glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, 8, 8);
         glGenTextures(1, &srgb); view_(srgb, GL_TEXTURE_2D, raw, GL_SRGB8_ALPHA8, 0, 1, 0, 1);
         glUseProgram(program_); glUniform1i(glGetUniformLocation(program_, "bgra"), GL_FALSE);
+        glUniform1i(glGetUniformLocation(program_, "firstRow"), 0);
+        glUniform1i(glGetUniformLocation(program_, "rows"), 8);
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, buffer);
         glBindImageTexture(0, raw, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA8);
         glDispatchCompute(1, 1, 1); glMemoryBarrier(GL_ALL_BARRIER_BITS);
@@ -223,25 +243,48 @@ private:
         if (candidates != 1) { if (selected >= 0) close(selected); return -1; }
         return selected;
     }
-    bool Allocate(uint32_t width, uint32_t height) {
+    void Allocate(uint32_t width, uint32_t height) {
         DropPool(); width_ = width; height_ = height;
         const uint64_t bytes = uint64_t(width) * height * 4;
-        GLint64 limit{}; glGetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE, &limit);
-        if (bytes > static_cast<uint64_t>(limit)) return false;
+        const auto fail = [&](const std::string &reason) {
+            DropPool();
+            throw std::runtime_error("XR GPU " + reason + ": " + std::to_string(width) + "x" +
+                std::to_string(height) + " (" + std::to_string(bytes) + " bytes)");
+        };
+        GLint64 limit{};
+        GLint alignment{}, maximum{}, groupsX{}, groupsY{};
+        glGetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE, &limit);
+        glGetIntegerv(GL_SHADER_STORAGE_BUFFER_OFFSET_ALIGNMENT, &alignment);
+        glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maximum);
+        glGetIntegeri_v(GL_MAX_COMPUTE_WORK_GROUP_COUNT, 0, &groupsX);
+        glGetIntegeri_v(GL_MAX_COMPUTE_WORK_GROUP_COUNT, 1, &groupsY);
+        if (glGetError() != GL_NO_ERROR || limit <= 0 || alignment <= 0 || maximum <= 0
+            || groupsX <= 0 || groupsY <= 0) fail("capability query failed");
+        if (width > static_cast<uint32_t>(maximum) || height > static_cast<uint32_t>(maximum))
+            fail("source exceeds texture limit " + std::to_string(maximum));
+        if ((width + 7) / 8 > static_cast<uint32_t>(groupsX)) fail("source exceeds compute width limit");
+        const uint64_t dispatchBytes = uint64_t(groupsY) * 8 * width * 4;
+        batchRows_ = xr_gpu_row_batch(width, height, std::min(uint64_t(limit), dispatchBytes), alignment);
+        if (!batchRows_) fail("cannot align a shader storage row within block limit " + std::to_string(limit));
+        __android_log_print(ANDROID_LOG_INFO, "DroidDeckXR",
+            "GPU frame pool %ux%u bytes=%llu blockLimit=%lld alignment=%d batchRows=%u batches=%u textureLimit=%d",
+            width, height, static_cast<unsigned long long>(bytes), static_cast<long long>(limit), alignment,
+            batchRows_, (height + batchRows_ - 1) / batchRows_, maximum);
         AHardwareBuffer_Desc description{}; description.width = bytes; description.height = description.layers = 1;
         description.format = AHARDWAREBUFFER_FORMAT_BLOB;
         description.usage = AHARDWAREBUFFER_USAGE_GPU_DATA_BUFFER;
         glGenBuffers(buffers_.size(), buffers_.data());
         for (unsigned index = 0; index < XR_GPU_SLOTS; index++) {
-            if (AHardwareBuffer_allocate(&description, &hardware_[index])) { DropPool(); return false; }
+            const int allocated = AHardwareBuffer_allocate(&description, &hardware_[index]);
+            if (allocated) fail("external buffer allocation failed " + std::to_string(allocated));
             fds_[index] = AllocationFd(hardware_[index], bytes, sizes_[index]);
-            if (fds_[index] < 0) { DropPool(); return false; }
+            if (fds_[index] < 0) fail("external buffer size validation failed");
             glBindBuffer(GL_SHADER_STORAGE_BUFFER, buffers_[index]);
             storage_(GL_SHADER_STORAGE_BUFFER, 0, bytes, client_(hardware_[index]), GL_MAP_READ_BIT);
-            if (glGetError() != GL_NO_ERROR) { DropPool(); return false; }
+            const GLenum error = glGetError();
+            if (error != GL_NO_ERROR) fail("external buffer import failed " + std::to_string(error));
         }
         glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
-        return true;
     }
     bool Output() {
         if (raw_ && outputWidth_ == width_ && outputHeight_ == height_) return true;
