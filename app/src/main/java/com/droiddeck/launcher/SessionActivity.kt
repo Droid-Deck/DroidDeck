@@ -6281,7 +6281,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             val back = {
                 if (restore.compareAndSet(false, true)) {
                     pauseCaptures--
-                    if (!isDestroyed) WaylandCompositor.nativeSetZeroCopy(composedOutputFree())
+                    if (!isDestroyed && zeroCopyActive()) WaylandCompositor.nativeSetZeroCopy(composedOutputFree())
                 }
             }
             uiHandler.postDelayed({ capturePausedFrame(manual = true, onDone = back) }, ZERO_COPY_SETTLE_MS)
