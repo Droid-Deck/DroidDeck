@@ -83,17 +83,6 @@
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG Adaptive %1$d</string>
     <string name="lsfg_needs_steam">Needs Lossless Scaling on Steam</string>
-    <string name="lsfg_needs_install">Install Lossless Scaling in Steam or import Lossless.dll</string>
-    <string name="lsfg_import">Import Lossless.dll…</string>
-    <string name="lsfg_using_steam">Using the copy from Steam</string>
-    <string name="lsfg_using_import">Using an imported copy</string>
-    <string name="lsfg_pick_title">Choose Lossless.dll</string>
-    <string name="lsfg_imported">Lossless.dll imported</string>
-    <string name="lsfg_import_unchanged">This Lossless.dll is already in use</string>
-    <string name="lsfg_import_not_owned">Lossless Scaling is not owned on this Steam account</string>
-    <string name="lsfg_import_invalid">This file is not Lossless Scaling\'s Lossless.dll</string>
-    <string name="lsfg_import_failed">Could not prepare LSFG from this Lossless.dll</string>
-    <string name="lsfg_problem_missing">LSFG needs Lossless Scaling from Steam or an imported Lossless.dll</string>
     <string name="lsfg_problem_failed">LSFG could not prepare its shaders from Lossless.dll</string>
     <string name="hud_fg_unsupported">%1$s: unsupported</string>
     <string name="hud_fg_failed">%1$s: engine failed</string>
@@ -1182,6 +1171,21 @@
     <string name="upd_new_test">PR #%1$d test build</string>
     <string name="upd_mb">%1$d MB</string>
     <string name="upd_channel">UPDATE CHANNEL</string>
+    <string name="upd_installed_label">INSTALLED</string>
+    <string name="upd_testers">FOR TESTERS</string>
+    <string name="upd_kind_test">Test build</string>
+    <string name="upd_kind_lab">Lab build</string>
+    <string name="upd_lab_on_pr">On the PR #%1$d test build</string>
+    <string name="upd_lab_on_version">On DroidDeck %1$s</string>
+    <string name="upd_droiddeck_version">DroidDeck %1$s</string>
+    <string name="upd_built_ago">built %1$s</string>
+    <string name="upd_check_now">Check now</string>
+    <string name="upd_tests_short">Tests</string>
+    <string name="upd_latest_ago">latest %1$s</string>
+    <string name="upd_released_ago">Released %1$s</string>
+    <string name="upd_switch_to_button">Switch to %1$s%2$s</string>
+    <string name="upd_older_than_installed">Older than your installed build (%1$s)</string>
+    <string name="upd_data_stays">Your games and settings stay.</string>
     <string name="upd_stable">Stable</string>
     <string name="upd_stable_hint">Tested releases, for most people</string>
     <string name="upd_version_ago">%1$s · %2$s</string>
@@ -4387,6 +4391,7 @@
     <string name="soundtracks_volume">Volume</string>
     <string name="soundtracks_no_tracks">No audio files found in this soundtrack</string>
     <string name="stores_rockstar_launch_unavailable">Launch unavailable</string>
+    <string name="agent_image_missing">Image not found: %1$s</string>
     <string name="agent_browser_unavailable">No web browser is available to open this link.</string>
     <string name="hud_hint_grab">Grab</string>
     <string name="hud_hint_drop">Drop</string>
@@ -4515,4 +4520,6 @@
     <string name="steam_store_close_steam">Close Steam first</string>
     <string name="steam_store_session_wait">Pause the Steam download first</string>
     <string name="steam_store_linux_build">This game installs its Linux build. Install it from Steam.</string>
+    <string name="producer_acquire_fences">Direct game frames (experimental)</string>
+    <string name="producer_acquire_fences_summary">With Zero-copy enabled, compatible Steam games can avoid a frame copy. Takes effect next session.</string>
 </resources>

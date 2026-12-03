@@ -111,7 +111,7 @@ object FrameGen {
                 if (status != LsfgNative.STATUS_OK || cachePath == null) {
                     WaylandCompositor.nativeSetFrameGenArmed(false, 0, 0)
                     val problem = context.getString(
-                        if (status == LsfgNative.STATUS_NOT_INSTALLED) R.string.lsfg_problem_missing else R.string.lsfg_problem_failed,
+                        if (status == LsfgNative.STATUS_NOT_INSTALLED) R.string.lsfg_needs_steam else R.string.lsfg_problem_failed,
                     )
                     Log.w(TAG, "$problem (status $status)")
                     return problem

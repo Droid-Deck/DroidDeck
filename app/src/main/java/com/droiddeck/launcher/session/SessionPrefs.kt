@@ -1874,6 +1874,13 @@ object SessionPrefs {
         prefs(context).edit().putBoolean(hdrKey(mode), on).apply()
     }
 
+    /** Restart-scoped opt-in; not inferred from Zero-copy (which defaults on). */
+    fun producerAcquireFences(context: Context): Boolean = prefs(context).getBoolean("producerAcquireFences", false)
+
+    fun setProducerAcquireFences(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("producerAcquireFences", on).apply()
+    }
+
     fun zeroCopy(context: Context, mode: String): Boolean = prefs(context).getBoolean("zeroCopy.${prefMode(mode)}", true)
 
     fun setZeroCopy(context: Context, mode: String, on: Boolean) {

@@ -316,7 +316,6 @@ class DrawerActions(
     val hdr: Boolean = false,
     val hdrAvailable: Boolean = false,
     val onHdr: (Boolean) -> Unit = {},
-    val onImportLossless: () -> Unit,
     val onKeyboard: () -> Unit,
     val onHardwareKeyboard: () -> Unit,
     val wowChatShown: Boolean = false,
@@ -391,6 +390,8 @@ class DrawerActions(
     val quickButtons: Map<com.droiddeck.launcher.input.InputCommand, Boolean> = emptyMap(),
     val onQuickButton: (com.droiddeck.launcher.input.InputCommand, Boolean) -> Unit = { _, _ -> },
     val onUnfoldedControls: (Boolean) -> Unit = {},
+    val deckPanel: com.droiddeck.launcher.input.DeckPanel? = null,
+    val onDeckPanel: (com.droiddeck.launcher.input.DeckPanel) -> Unit = {},
     val unfoldedControlsWithController: Boolean = false,
     val onUnfoldedControlsWithController: (Boolean) -> Unit = {},
     val onShareLogs: () -> Unit,
@@ -769,6 +770,11 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
         if (a.steam && a.unfoldedControls != null) ToggleRow(host, "unfolded-controls", stringResource(R.string.unfolded_controls),
             stringResource(R.string.unfolded_controls_hint), a.unfoldedControls,
             chipModifier = track("unfolded-controls"), onChange = a.onUnfoldedControls)
+        a.deckPanel?.let { panel ->
+            ChoiceRow(host, "deck-panel", stringResource(R.string.ctrl_layout), null,
+                com.droiddeck.launcher.input.DeckPanel.entries.map { it to stringResource(it.label) }, panel,
+                chipModifier = track("deck-panel"), onPick = a.onDeckPanel)
+        }
         if (a.steam && a.unfoldedControls == true) ToggleRow(host, "unfolded-controls-with-controller",
             stringResource(R.string.unfolded_controls_with_controller),
             stringResource(R.string.unfolded_controls_with_controller_hint), a.unfoldedControlsWithController,
@@ -906,7 +912,7 @@ private fun DrawerFrameGenPage(host: MenuHost, a: DrawerActions, track: (String)
     SettingsGroup(stringResource(R.string.frame_gen_title), compact = true, key = "frame-generation", detail = summary(fgLabel, scope)) {
         SettingsRow(stringResource(R.string.frame_gen_title), scope, stacked = true, tightControlSpacing = true) {
             FrameGenMenu(
-                a.frameGen, a.lossless, a.onFrameGenPick, a.onImportLossless,
+                a.frameGen, a.lossless, a.onFrameGenPick,
                 gameProfileId = a.frameGenTargetGameId,
                 hasGameOverride = a.hasGameOverride,
                 onResetGame = a.onFrameGenReset,

@@ -55,17 +55,6 @@
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG adaptiv %1$d</string>
     <string name="lsfg_needs_steam">Kräver Lossless Scaling på Steam</string>
-    <string name="lsfg_needs_install">Installera Lossless Scaling i Steam eller importera Lossless.dll</string>
-    <string name="lsfg_import">Importera Lossless.dll…</string>
-    <string name="lsfg_using_steam">Använder kopian från Steam</string>
-    <string name="lsfg_using_import">Använder en importerad kopia</string>
-    <string name="lsfg_pick_title">Välj Lossless.dll</string>
-    <string name="lsfg_imported">Lossless.dll har importerats</string>
-    <string name="lsfg_import_unchanged">Den här Lossless.dll används redan</string>
-    <string name="lsfg_import_not_owned">Lossless Scaling ägs inte på det här Steam-kontot</string>
-    <string name="lsfg_import_invalid">Filen är inte Lossless.dll från Lossless Scaling</string>
-    <string name="lsfg_import_failed">Kunde inte förbereda LSFG från den här Lossless.dll</string>
-    <string name="lsfg_problem_missing">LSFG kräver Lossless Scaling från Steam eller en importerad Lossless.dll</string>
     <string name="lsfg_problem_failed">LSFG kunde inte förbereda sina shaders från Lossless.dll</string>
     <string name="hud_fg_unsupported">%1$s: stöds inte</string>
     <string name="hud_fg_failed">%1$s: motorn misslyckades</string>
