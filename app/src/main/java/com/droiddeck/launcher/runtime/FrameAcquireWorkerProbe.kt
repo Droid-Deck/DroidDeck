@@ -17,6 +17,8 @@ internal object FrameAcquireWorkerProbe {
     private const val TEST_INTENT = "DD_THOR_WORKER_ACQUIRE_TEST=1"
     private const val SHA = "09a56e234ac7605cae25ea0b69d02e2b04bc815bbb1a32bd5a61b64c11e88fdf"
     private const val SIZE = 4272072L
+    internal const val RECEIPT_TAG = 0x44445046
+    internal const val RECEIPT_BYTES = Int.SIZE_BYTES + Long.SIZE_BYTES
     private const val TTL_MS = 600_000L
 
     internal data class Ticket(val owner: Int, val root: File, val configuredRoot: File, val binary: File, val expires: Long)
@@ -29,7 +31,7 @@ internal object FrameAcquireWorkerProbe {
     private enum class Reason {
         ENABLED, ARM_FILE, MATCH_ACK, MATCH_OWNER, MATCH_EXPIRED, MATCH_PATH, MATCH_ROOT,
         MATCH_ARGV, MATCH_FILE, MATCH_DIGEST, QUALIFIED, PUBLISH_TICKET, PUBLISH_RESTAT,
-        PUBLISH_NATIVE, RESERVED
+        PUBLISH_NATIVE, PUBLISH_RECEIPT, RESERVED
     }
     private val reported = mutableSetOf<Stage>()
     @Synchronized private fun breadcrumb(stage: Stage, reason: Reason) {
@@ -142,19 +144,52 @@ internal object FrameAcquireWorkerProbe {
         return qualified
     }
 
+    internal fun validReceipt(pid: Int, workerPid: Int, ticks: Long, bytes: Int): Long =
+        if (pid > 1 && pid == workerPid && ticks > 0 && bytes == RECEIPT_BYTES) ticks else 0L
+
+    internal fun parseSelfStat(stat: String, pid: Int): Long {
+        if (pid <= 1 || !stat.startsWith("$pid (")) return 0L
+        val comm = stat.lastIndexOf(')')
+        if (comm < 3 || stat.getOrNull(comm + 1) != ' ') return 0L
+        val fields = stat.substring(comm + 2).split(' ').filter { it.isNotEmpty() }
+        if (fields.firstOrNull()?.length != 1 || fields.size < 21) return 0L
+        val value = fields[19] // field 22 from field 3 (the single-character task state).
+        return value.takeIf { it.isNotEmpty() && it.all { ch -> ch in '0'..'9' } }
+            ?.toLongOrNull()?.takeIf { it > 0 } ?: 0L
+    }
+
+    internal fun selfStartTicks(pid: Int): Long = runCatching {
+        File("/proc/self/stat").inputStream().use { input ->
+            val bytes = ByteArray(4096)
+            var used = 0
+            while (used < bytes.size) {
+                val n = input.read(bytes, used, bytes.size - used)
+                if (n < 0) break
+                if (n == 0) return@runCatching 0L
+                used += n
+            }
+            if (used == bytes.size || used == 0 || bytes[used-1] != '\n'.code.toByte()) 0L
+            else parseSelfStat(String(bytes, 0, used, Charsets.US_ASCII), pid)
+        }
+    }.getOrDefault(0L)
+
     /** Runs just before the final GO byte. Failure never changes ordinary launch. */
-    @Synchronized fun publish(q: Qualified, pid: Int) {
+    @Synchronized fun publish(q: Qualified, pid: Int, startTicks: Long) {
         val t = q.ticket
         if (intent !== t || pid <= 1 || SystemClock.elapsedRealtime() >= t.expires) {
             if (intent === t) breadcrumb(Stage.PUBLISH, Reason.PUBLISH_TICKET)
             return
         }
         intent = null // At most one candidate per explicitly armed session.
+        if (startTicks <= 0L) {
+            breadcrumb(Stage.PUBLISH, Reason.PUBLISH_RECEIPT)
+            return
+        }
         val status = runCatching {
             val st = Os.lstat(t.binary.path)
             require(st.st_size == SIZE && st.st_dev == q.dev && st.st_ino == q.ino &&
                 st.st_mtime == q.mtime && st.st_ctime == q.ctime)
-            if (WaylandCompositor.frameWorkerProbeGrant(t.owner, pid, t.expires, t.binary.path, st.st_dev, st.st_ino)) {
+            if (WaylandCompositor.frameWorkerProbeGrant(t.owner, pid, t.expires, t.binary.path, st.st_dev, st.st_ino, startTicks)) {
                 nativeOwner = t.owner
                 nativePid = pid
                 Reason.RESERVED

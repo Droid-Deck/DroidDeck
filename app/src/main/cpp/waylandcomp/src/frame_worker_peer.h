@@ -3,6 +3,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <inttypes.h>
+#include <errno.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -14,6 +16,46 @@ struct dd_worker_grant {
     const char *canonical_file;
     bool app_launch_verified, final_go;
 };
+
+enum dd_worker_stat_result {
+    DD_WORKER_STAT_OK, DD_WORKER_STAT_DENIED, DD_WORKER_STAT_HIDDEN, DD_WORKER_STAT_OPEN,
+    DD_WORKER_STAT_READ, DD_WORKER_STAT_PARSE, DD_WORKER_STAT_ZERO,
+};
+
+static inline enum dd_worker_stat_result dd_worker_parse_start(const char *line, uint64_t *out) {
+    const char *p = strrchr(line, ')');
+    if (!p || p[1] != ' ' || !p[2] || p[3] != ' ') return DD_WORKER_STAT_PARSE;
+    p += 2;
+    // State is field 3. The starttime (22) is always followed by vsize (23).
+    for (int field = 3; field < 22; ++field) {
+        p = strchr(p, ' ');
+        if (!p) return DD_WORKER_STAT_PARSE;
+        while (*p == ' ') ++p;
+    }
+    char *end;
+    if (*p < '0' || *p > '9') return DD_WORKER_STAT_PARSE;
+    errno = 0;
+    uint64_t value = strtoull(p, &end, 10);
+    if (errno || end == p || *end != ' ') return DD_WORKER_STAT_PARSE;
+    if (!value) return DD_WORKER_STAT_ZERO;
+    *out = value;
+    return DD_WORKER_STAT_OK;
+}
+
+static inline enum dd_worker_stat_result dd_worker_open_failure(int error) {
+    if (error == EACCES || error == EPERM) return DD_WORKER_STAT_DENIED;
+    if (error == ENOENT || error == ESRCH) return DD_WORKER_STAT_HIDDEN;
+    return DD_WORKER_STAT_OPEN;
+}
+
+static inline bool dd_worker_receipt_allows_reserve(enum dd_worker_stat_result stat,
+                                                      uint64_t raw, uint64_t receipt) {
+    if (!receipt) return false;
+    if (stat == DD_WORKER_STAT_OK) return raw == receipt;
+    // Only a visibility denial can defer the broker-side stat check, not any
+    // bad read, malformed record, mismatched timestamp, or other open error.
+    return stat == DD_WORKER_STAT_DENIED || stat == DD_WORKER_STAT_HIDDEN;
+}
 
 static inline bool dd_worker_map_matches(const struct dd_worker_grant *g, const char *line) {
     unsigned major, minor;

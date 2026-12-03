@@ -1735,28 +1735,15 @@ static struct dd_worker_grant frame_worker_grant;
 static int frame_worker_pidfd = -1;
 static bool frame_worker_map_reported;
 
-static uint64_t frame_worker_starttime(pid_t pid) {
+static enum dd_worker_stat_result frame_worker_starttime(pid_t pid, uint64_t *out) {
     char proc[64], line[4096];
     snprintf(proc, sizeof(proc), "/proc/%d/stat", pid);
     FILE *f = fopen(proc, "re");
-    if (!f) return 0;
-    bool read = fgets(line, sizeof(line), f) != NULL;
+    if (!f) return dd_worker_open_failure(errno);
+    // Proc writes one bounded line; truncation is a read failure, not invisibility.
+    bool read = fgets(line, sizeof(line), f) != NULL && strchr(line, '\n') != NULL;
     fclose(f);
-    if (!read) return 0;
-    char *p = strrchr(line, ')');
-    if (!p || p[1] != ' ') return 0;
-    p += 2;
-    // "state" is field 3, the kernel starttime is field 22.
-    for (int field = 3; field < 22; ++field) {
-        p = strchr(p, ' ');
-        if (!p) return 0;
-        while (*p == ' ') ++p;
-    }
-    char *end;
-    errno = 0;
-    if (*p < '0' || *p > '9') return 0;
-    uint64_t start = strtoull(p, &end, 10);
-    return !errno && end != p && *end == ' ' ? start : 0;
+    return read ? dd_worker_parse_start(line, out) : DD_WORKER_STAT_READ;
 }
 
 void droiddeck_frame_worker_revoke(int owner, int pid) {
@@ -1771,9 +1758,9 @@ void droiddeck_frame_worker_revoke(int owner, int pid) {
 }
 
 int droiddeck_frame_worker_grant(int owner, pid_t pid, uint64_t expires, const char *path,
-                                 uint64_t expected_dev, uint64_t expected_ino) {
+                                 uint64_t expected_dev, uint64_t expected_ino, uint64_t receipt) {
     struct stat st;
-    if (owner <= 0 || pid <= 1 || !path ||
+    if (owner <= 0 || pid <= 1 || !receipt || !path ||
         strlen(path) >= sizeof(frame_worker_file) || lstat(path, &st) < 0 || !S_ISREG(st.st_mode) ||
         (uint64_t)st.st_dev != expected_dev || (uint64_t)st.st_ino != expected_ino ||
         st.st_uid != getuid()) {
@@ -1785,9 +1772,23 @@ int droiddeck_frame_worker_grant(int owner, pid_t pid, uint64_t expires, const c
         droiddeck_log("probe", "worker_admission=NATIVE_PIDFD");
         return 0; // No fallback to a recyclable PID.
     }
-    uint64_t start = frame_worker_starttime(pid);
-    if (!start) {
-        droiddeck_log("probe", "worker_admission=NATIVE_STARTTIME");
+    struct pollfd alive = {.fd = pidfd, .events = POLLIN};
+    uint64_t raw_start = 0;
+    enum dd_worker_stat_result stat = frame_worker_starttime(pid, &raw_start);
+    switch (stat) {
+    case DD_WORKER_STAT_OK:
+        if (raw_start != receipt) droiddeck_log("probe", "worker_admission=NATIVE_STAT_MISMATCH");
+        break;
+    case DD_WORKER_STAT_DENIED: droiddeck_log("probe", "worker_admission=NATIVE_STAT_OPEN_DENIED"); break;
+    case DD_WORKER_STAT_HIDDEN: droiddeck_log("probe", "worker_admission=NATIVE_STAT_OPEN_HIDDEN"); break;
+    case DD_WORKER_STAT_OPEN: droiddeck_log("probe", "worker_admission=NATIVE_STAT_OPEN_OTHER"); break;
+    case DD_WORKER_STAT_READ: droiddeck_log("probe", "worker_admission=NATIVE_STAT_READ"); break;
+    case DD_WORKER_STAT_PARSE: droiddeck_log("probe", "worker_admission=NATIVE_STAT_PARSE"); break;
+    case DD_WORKER_STAT_ZERO: droiddeck_log("probe", "worker_admission=NATIVE_STAT_ZERO"); break;
+    }
+    if (!dd_worker_receipt_allows_reserve(stat, raw_start, receipt)) { close(pidfd); return 0; }
+    if (poll(&alive, 1, 0) != 0) {
+        droiddeck_log("probe", "worker_admission=NATIVE_PIDFD_NOT_LIVE");
         close(pidfd);
         return 0;
     }
@@ -1795,7 +1796,7 @@ int droiddeck_frame_worker_grant(int owner, pid_t pid, uint64_t expires, const c
     if (frame_worker_pidfd < 0) {
         strcpy(frame_worker_file, path);
         frame_worker_grant = (struct dd_worker_grant){
-            .owner = owner, .uid = getuid(), .pid = pid, .start_ticks = start, .expires = expires,
+            .owner = owner, .uid = getuid(), .pid = pid, .start_ticks = receipt, .expires = expires,
             .dev_major = major(st.st_dev), .dev_minor = minor(st.st_dev), .ino = st.st_ino,
             .canonical_file = frame_worker_file, .app_launch_verified = true, .final_go = true,
         };
@@ -1816,7 +1817,9 @@ int droiddeck_frame_worker_grant(int owner, pid_t pid, uint64_t expires, const c
 static bool frame_worker_verified_exec_locked(const struct dd_worker_grant *g, uint64_t now) {
     char proc[64], line[PATH_MAX + 128];
     const char *failure = "worker_admission=MAP_STARTTIME";
-    if (frame_worker_starttime(g->pid) != g->start_ticks) goto reject;
+    uint64_t raw_start = 0;
+    if (frame_worker_starttime(g->pid, &raw_start) != DD_WORKER_STAT_OK || raw_start != g->start_ticks)
+        goto reject;
     snprintf(proc, sizeof(proc), "/proc/%u/maps", g->pid);
     FILE *f = fopen(proc, "re");
     failure = "worker_admission=MAP_OPEN";
@@ -1827,7 +1830,7 @@ static bool frame_worker_verified_exec_locked(const struct dd_worker_grant *g, u
         size_t n = strlen(line);
         if (!n || line[n - 1] != '\n' || n > budget) break;
         budget -= n;
-        if (dd_worker_grant_matches(g, g->owner, g->uid, g->pid, g->start_ticks, now, line)) {
+        if (dd_worker_grant_matches(g, g->owner, g->uid, g->pid, raw_start, now, line)) {
             matched = true;
             break;
         }
@@ -1855,7 +1858,8 @@ static int frame_acquire_peer_allowed(const struct wl_client *client, bool verif
     struct pollfd alive = {.fd = frame_worker_pidfd, .events = POLLIN};
     bool allowed = frame_worker_pidfd >= 0 && uid == getuid() && pid > 1 &&
                    g->pid == (uint32_t)pid && g->uid == uid && now < g->expires &&
-                   poll(&alive, 1, 0) == 0 && (!verify_exec || frame_worker_verified_exec_locked(g, now));
+                   poll(&alive, 1, 0) == 0 && (!verify_exec ||
+                   (frame_worker_verified_exec_locked(g, now) && poll(&alive, 1, 0) == 0));
     pthread_mutex_unlock(&frame_worker_lock);
     return allowed;
 }

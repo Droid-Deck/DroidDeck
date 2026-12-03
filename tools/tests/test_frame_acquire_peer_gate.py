@@ -31,11 +31,18 @@ class FrameAcquirePeerGateTest(unittest.TestCase):
 
     def test_publish_before_worker_go_and_require_map_at_bind(self):
         workers=(JAVA/'runtime/GuestWorkers.kt').read_text()
-        match=workers.index('val testWorker = FrameAcquireWorkerProbe.match')
-        confirmation=workers.index('}, confirmed = {',match)
-        publish=workers.index('FrameAcquireWorkerProbe.publish',confirmation)
-        self.assertLess(publish,workers.index('}, commit = { started ->',confirmation))
-        self.assertIn('confirmed() && Os.write(go[1]',workers)
+        broker=workers.split("private fun start(",1)[1].split("private fun takeWarm",1)[0]
+        check=broker.index("if (stopping() || !confirmed())")
+        publish=broker.index("FrameAcquireWorkerProbe.publish",check)
+        self.assertLess(publish,broker.index("Os.write(go[1]",check))
+        self.assertIn("if (slot.service === service) startTicks else 0L",broker)
+        self.assertIn("val size = reply.dataAvail()",broker)
+        self.assertIn("if (size == FrameAcquireWorkerProbe.RECEIPT_BYTES)",broker)
+        service=workers.split("override fun onTransact",1)[1].split("Handler(",1)[0]
+        self.assertIn("BuildConfig.FRAME_ACQUIRE_WORKER_PROBE",service)
+        self.assertIn("Binder.getCallingUid() == Process.myUid()",service)
+        self.assertIn("data.dataAvail() == Int.SIZE_BYTES",service)
+        self.assertIn("reply.writeLong(FrameAcquireWorkerProbe.selfStartTicks(pid))",service)
         self.assertIn('if (pid <= 0 && testWorker != null && worker > 1) FrameAcquireWorkerProbe.revoke',workers)
         comp=(SRC/'compositor.c').read_text()
         bind=comp.split('static void bind_frame_acquire',1)[1].split('#endif',1)[0]
@@ -57,10 +64,12 @@ class FrameAcquirePeerGateTest(unittest.TestCase):
         self.assertIn('"worker_admission=" + reason.name',kt)
         for name in ('ARM_FILE','MATCH_ACK','MATCH_OWNER','MATCH_EXPIRED','MATCH_PATH','MATCH_ROOT',
                      'MATCH_ARGV','MATCH_FILE','MATCH_DIGEST','QUALIFIED','PUBLISH_TICKET',
-                     'PUBLISH_RESTAT','PUBLISH_NATIVE','RESERVED'):
+                     'PUBLISH_RESTAT','PUBLISH_NATIVE','PUBLISH_RECEIPT','RESERVED'):
             self.assertIn('Reason.'+name,kt)
         self.assertIn('    return JNI_FALSE;\n#endif',jni.split('frameWorkerProbeEnabled(',1)[1])
         self.assertIn('if (!frame_worker_map_reported)',comp)
-        for name in ('NATIVE_FILE','NATIVE_PIDFD','NATIVE_STARTTIME','NATIVE_ALREADY_RESERVED',
+        for name in ('NATIVE_FILE','NATIVE_PIDFD','NATIVE_STAT_OPEN_DENIED','NATIVE_STAT_OPEN_HIDDEN',
+                     'NATIVE_STAT_OPEN_OTHER','NATIVE_STAT_READ','NATIVE_STAT_PARSE','NATIVE_STAT_ZERO',
+                     'NATIVE_STAT_MISMATCH','NATIVE_PIDFD_NOT_LIVE','NATIVE_ALREADY_RESERVED',
                      'MAP_STARTTIME','MAP_OPEN','MAP_IDENTITY'):
             self.assertIn('"worker_admission='+name+'"',comp)

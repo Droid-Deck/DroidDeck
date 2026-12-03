@@ -13,9 +13,9 @@
 static uint64_t start_ticks(pid_t id) {
  char proc[64], line[4096]; snprintf(proc,sizeof(proc),"/proc/%d/stat",id);
  FILE *f=fopen(proc,"r");assert(f);assert(fgets(line,sizeof(line),f));fclose(f);
- char *p=strrchr(line,')');assert(p&&p[1]==' ');p+=2;
- for(int field=3;field<22;field++){p=strchr(p,' ');assert(p);while(*p==' ')p++;}
- return strtoull(p,0,10);
+ uint64_t ticks=0;
+ assert(dd_worker_parse_start(line,&ticks)==DD_WORKER_STAT_OK);
+ return ticks;
 }
 static bool check_maps(const struct dd_worker_grant *g,pid_t id,uint64_t ticks) {
  char proc[64],line[4096];snprintf(proc,sizeof(proc),"/proc/%d/maps",id);
@@ -39,7 +39,10 @@ int main(void){
  struct pollfd pfd_poll={.fd=pfd,.events=POLLIN};assert(poll(&pfd_poll,1,0)==0);
  uint64_t start=start_ticks(id);assert(start);
  struct dd_worker_grant g={.owner=4,.uid=getuid(),.pid=id,.dev_major=major(st.st_dev),.dev_minor=minor(st.st_dev),.ino=st.st_ino,.start_ticks=start,.expires=10,.canonical_file=p,.app_launch_verified=true,.final_go=true};
- assert(check_maps(&g,id,start));assert(!check_maps(&g,id,start+1));
+ assert(dd_worker_receipt_allows_reserve(DD_WORKER_STAT_DENIED,0,start+1));
+ assert(!check_maps(&g,id,start+1)); // A forged self receipt fails against live post-exec ticks.
+ assert(dd_worker_receipt_allows_reserve(DD_WORKER_STAT_OK,start,start));
+ assert(check_maps(&g,id,start));
  g.final_go=false;assert(!check_maps(&g,id,start));g.final_go=true;
  assert(write(b[1],"n",1)==1);assert(read(a[0],&c,1)==1);assert(!check_maps(&g,id,start));
  assert(write(b[1],"n",1)==1);assert(poll(&pfd_poll,1,2000)==1);

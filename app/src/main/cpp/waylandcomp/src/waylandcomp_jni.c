@@ -876,7 +876,7 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeStreamFrames(JNIEnv 
 
 #ifdef DROIDDECK_FRAME_ACQUIRE_PROBE
 extern int droiddeck_frame_worker_grant(int owner, pid_t pid, uint64_t expires, const char *path,
-                                         uint64_t dev, uint64_t ino);
+                                         uint64_t dev, uint64_t ino, uint64_t receipt);
 extern void droiddeck_frame_worker_revoke(int owner, int pid);
 #endif
 
@@ -891,12 +891,12 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_frameWorkerProbeEnabled(JN
 
 JNIEXPORT jboolean JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_frameWorkerProbeGrant(JNIEnv *env, jclass c,
-        jint owner, jint pid, jlong expires, jstring path, jlong dev, jlong ino) {
+        jint owner, jint pid, jlong expires, jstring path, jlong dev, jlong ino, jlong start_ticks) {
 #ifdef DROIDDECK_FRAME_ACQUIRE_PROBE
-    if (!path || expires <= 0 || ino <= 0) return JNI_FALSE;
+    if (!path || expires <= 0 || ino <= 0 || start_ticks <= 0) return JNI_FALSE;
     const char *name = (*env)->GetStringUTFChars(env, path, NULL);
     if (!name) return JNI_FALSE;
-    int granted = droiddeck_frame_worker_grant(owner, pid, (uint64_t)expires, name, (uint64_t)dev, (uint64_t)ino);
+    int granted = droiddeck_frame_worker_grant(owner, pid, (uint64_t)expires, name, (uint64_t)dev, (uint64_t)ino, (uint64_t)start_ticks);
     (*env)->ReleaseStringUTFChars(env, path, name);
     return granted ? JNI_TRUE : JNI_FALSE;
 #else
