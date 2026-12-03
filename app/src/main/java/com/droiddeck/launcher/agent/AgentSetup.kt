@@ -226,7 +226,9 @@ object AgentSetup {
     /** The whole output of a step's last run; the card shows only its last line. */
     fun logFile(app: Context, step: Step) = File(app.filesDir, "agent/setup-${step.name.lowercase()}.log")
 
-    fun buildToolsInstalled(app: Context) = AgentHost.guestFileExists(app, "/root/aapt2/aapt2") && AgentHost.guestFileExists(app, "$CHECKOUT/.git")
+    /** An install set up before setup wrote the Gradle init script gets the step again. */
+    fun buildToolsInstalled(app: Context) = AgentHost.guestFileExists(app, "/root/aapt2/aapt2") && AgentHost.guestFileExists(app, "$CHECKOUT/.git") &&
+        AgentHost.guestFileExists(app, "/root/.gradle/init.d/droiddeck-device.gradle")
 
     /** dd-lab-build compiled this install's commit, so a Lab build compiles only what changed. */
     private fun prepared(app: Context) = runCatching {
