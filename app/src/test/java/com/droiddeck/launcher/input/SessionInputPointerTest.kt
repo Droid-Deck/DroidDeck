@@ -233,6 +233,12 @@ class SessionInputPointerTest {
         assertFalse(state<Boolean>("drawerOpenState").value)
     }
 
+    @Test fun holdingTheMiddleButtonOfACapturedTouchpadKeepsTheMenuClosed() {
+        assertTrue(captured(MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.BUTTON_TERTIARY, source = InputDevice.SOURCE_TOUCHPAD))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(MouseMenuHold.HOLD_MS))
+        assertFalse(state<Boolean>("drawerOpenState").value)
+    }
+
     @Test fun openingTheSessionMenuReleasesHeldKeyboardKeys() {
         ReflectionHelpers.getField<HeldInput>(activity, "heldKeys").set(16, 17, true)
         CompositorShadow.keys.clear()
@@ -335,11 +341,12 @@ class SessionInputPointerTest {
         }
     }
 
-    private fun captured(action: Int, button: Int = 0, x: Float = 0f): Boolean {
-        val properties = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_MOUSE })
+    private fun captured(action: Int, button: Int = 0, x: Float = 0f, source: Int = InputDevice.SOURCE_MOUSE_RELATIVE): Boolean {
+        val tool = if (source == InputDevice.SOURCE_TOUCHPAD) MotionEvent.TOOL_TYPE_FINGER else MotionEvent.TOOL_TYPE_MOUSE
+        val properties = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = tool })
         val coords = arrayOf(MotionEvent.PointerCoords().apply { this.x = x })
         val event = MotionEvent.obtain(0, 0, action, 1, properties, coords, 0, button, 1f, 1f, 6, 0,
-            InputDevice.SOURCE_MOUSE_RELATIVE, 0)
+            source, 0)
         ReflectionHelpers.callInstanceMethod<Unit>(event, "setActionButton",
             ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, button))
         return try {
