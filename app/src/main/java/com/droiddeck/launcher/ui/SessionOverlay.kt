@@ -477,6 +477,13 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
         }
     }
     LaunchedEffect(page) { host.open = null; appToChooseDisplay = null; managing = false }
+    LaunchedEffect(host.open) {
+        if (host.open == "frame-generation") repeat(24) {
+            androidx.compose.runtime.withFrameNanos { }
+            focus.request("frame-generation")
+            if (focus.focused == "frame-generation") return@LaunchedEffect
+        }
+    }
     LaunchedEffect(a.selectedGameProfileId) {
         if (host.open == "fex") host.open = null
     }
