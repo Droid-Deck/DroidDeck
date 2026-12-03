@@ -62,6 +62,10 @@ The game and cap settings were not changed. No native fence or performance resul
 
 Next, compare the pinned launcher resolver with the broker matcher. Only if the identity is established, require that exact canonical app-owned child script; do not accept a basename match. Wrong inode, path escapes, and trailing options must still be rejected. No game settings or FPS data changed. Official `11af783` was restored and the gate remained clear.
 
+**Launcher source trace and narrow follow-up build.** The loader compacts post-exec arguments and zero-fills the unused tail, while the handoff serializes the original arguments. Bash receives the translated shebang script path, and the pinned launcher passes its `$0` after the delimiter. The test gate now accepts only the literal guest script path or its exact suffix under the app-issued configured or canonical root. The script must still be the expected regular, non-symlink file at its canonical identity. The final `steam` argument remains exact, with no extra arguments, generic path match, or basename fallback.
+
+The Kotlin JUnit path and argument cases passed. The dedicated [artifact build](https://github.com/Droid-Deck/DroidDeck/actions/runs/47160918459) at `773042fe0806e8b7bdde712d99fe56bdaa557239` is in progress. The production workflow and fence safety checks are unchanged. The alternative spelling at the broker was not independently captured, so the gate may still refuse the launch. There is no new fence acceptance or FPS result.
+
 ## Hypotheses and next test
 
 1. The adjacent-build drop is consistent with the missing-fence guard routing a previously fast path to copy. Explicitly disabling native zero-copy reproduces the same rate, but does not establish why the copy wait is about 46 ms.
