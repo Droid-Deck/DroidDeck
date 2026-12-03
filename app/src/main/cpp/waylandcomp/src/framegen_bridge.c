@@ -105,6 +105,11 @@ void vkp_framegen_set_pacer(int on) {
 
 static int pacer_wanted(void) { return atomic_load(&g_pacer_on); }
 
+void vkp_framegen_pacer_abort(void) {
+    g_completion_issue = 0;
+    fge_pacer_reset();
+}
+
 void vkp_framegen_output_planned(int k, int gens, int64_t *planned) {
     *planned = (k < 0 || k >= gens || k >= g_out_gens)
         ? g_out_planned[g_out_gens] : g_out_planned[k];
