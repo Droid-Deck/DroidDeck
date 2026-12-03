@@ -41,8 +41,73 @@ internal fun FrameGenMenu(
     val colors = MaterialTheme.colorScheme
     val engines = listOf(FrameGen.ENGINE_LSFG to "LSFG", FrameGen.ENGINE_DDFG to "DDFG")
 
+    if (legacyButtons) {
+        val context = LocalContext.current
+        val options = buildList {
+            add(FrameGen.Mode.OFF.copy(multiplier = mode.multiplier))
+            (2..4).forEach { add(FrameGen.Mode(FrameGen.ENGINE_DDFG, it)) }
+            (2..4).forEach { add(FrameGen.Mode(FrameGen.ENGINE_LSFG, it)) }
+            FrameGen.ADAPTIVE_TARGETS.forEach { add(FrameGen.Mode(FrameGen.ENGINE_LSFG, target = it)) }
+        }
+        Column(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 8.dp)) {
+            options.forEachIndexed { index, option ->
+                val selected = mode == option ||
+                    (option.engine == FrameGen.ENGINE_OFF && selectedEngine == null)
+                val enabled = option.engine != FrameGen.ENGINE_LSFG || lossless.ready || selected
+                val pick = { onPick(option) }
+                OutlinedButton(
+                    onClick = pick,
+                    enabled = enabled,
+                    modifier = (if (index == 0) focusModifier else Modifier).fillMaxWidth()
+                        .padding(top = if (index == 0) 0.dp else 6.dp)
+                        .controllerConfirm(enabled = enabled, onClick = pick),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = if (selected) colors.primary.copy(alpha = 0.16f) else colors.surface,
+                        contentColor = if (selected) colors.primary else colors.onSurface,
+                    ),
+                ) { Text(FrameGen.label(context, option)) }
+            }
+            if (selectedEngine == FrameGen.ENGINE_LSFG && !lossless.ready) {
+                Text(
+                    need.orEmpty(),
+                    color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+            if (gameProfileId != null) {
+                val resetGame = onResetGame
+                OutlinedButton(
+                    onClick = resetGame,
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                        .controllerConfirm(onClick = resetGame),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Text(stringResource(R.string.comp_game_use_general) + if (hasGameOverride) "" else " ✓")
+                }
+            }
+            if (lossless.owned) {
+                val using = when (lossless.source) {
+                    Lossless.Source.STEAM -> stringResource(R.string.lsfg_using_steam)
+                    Lossless.Source.IMPORT -> stringResource(R.string.lsfg_using_import)
+                    Lossless.Source.NONE -> null
+                }
+                OutlinedButton(
+                    onClick = onImportLossless,
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                        .controllerConfirm(onClick = onImportLossless),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Text(stringResource(R.string.lsfg_import) + (using?.let { " · $it" } ?: ""))
+                }
+            }
+        }
+        return
+    }
+
     Column(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 0.dp, bottom = 8.dp)) {
-        if (!legacyButtons) OutlinedButton(
+        OutlinedButton(
             onClick = { onPick(FrameGen.Mode.OFF.copy(multiplier = mode.multiplier)) },
             modifier = Modifier.fillMaxWidth().controllerConfirm(
                 onClick = { onPick(FrameGen.Mode.OFF.copy(multiplier = mode.multiplier)) },
@@ -54,7 +119,7 @@ internal fun FrameGenMenu(
             ),
         ) { Text(offLabel) }
 
-        Row(Modifier.fillMaxWidth().then(if (legacyButtons) Modifier else Modifier.padding(top = 8.dp)), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val focusIndex = engines.indexOfFirst { (engine, _) ->
                 selectedEngine == engine || engine != FrameGen.ENGINE_LSFG || lossless.ready
             }
