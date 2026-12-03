@@ -921,7 +921,7 @@ static int dev_init_once(void) {
 
     static const char *const import_exts[4] = {"VK_KHR_external_memory_fd", "VK_EXT_external_memory_dma_buf",
                                                "VK_EXT_image_drm_format_modifier", "VK_KHR_image_format_list"};
-    const char *dev_exts[9] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+    const char *dev_exts[10] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
     uint32_t n_dev_exts = 1;
     uint32_t ne = 0;
     g_vk.EnumerateDeviceExtensionProperties(g_pd, NULL, &ne, NULL);
@@ -997,6 +997,13 @@ static int dev_init_once(void) {
         dci.pNext = NULL;
         fg_features = NULL;
         dr = g_vk.CreateDevice(g_pd, &dci, NULL, &g_dev);
+        /* The priority may be what this driver refuses once the feature set is gone. */
+        if (qci.pNext && (dr == VK_ERROR_NOT_PERMITTED_KHR || dr == VK_ERROR_INITIALIZATION_FAILED)) {
+            global_priority_state = "refused";
+            qci.pNext = NULL;
+            dci.enabledExtensionCount = --n_dev_exts;
+            dr = g_vk.CreateDevice(g_pd, &dci, NULL, &g_dev);
+        }
     }
     adrenotools_set_context_priority(0);
     droiddeck_log("perf", "compositor GPU priority: vk_global_priority=%s kgsl_priority requested=%d contexts_raised=%u",
