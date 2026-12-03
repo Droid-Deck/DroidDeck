@@ -1,5 +1,5 @@
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/PtraceEmu.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/PtraceEmu.cpp
-index 62acdb0..46da076 100644
+index 62acdb0..bd95a72 100644
 --- a/Source/Tools/LinuxEmulation/LinuxSyscalls/PtraceEmu.cpp
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/PtraceEmu.cpp
 @@ -27,6 +27,7 @@
@@ -22,7 +22,7 @@ index 62acdb0..46da076 100644
      }
  
      const uint64_t Dirty = S.DirtyMask;
-+    if (Dirty) DDPT("apply dirty=%#llx entry=%d rip=%#llx", (unsigned long long)Dirty, Entry, (unsigned long long)S.Regs[Rip]);
++    if (Dirty) DDPT("apply dirty=%#llx entry=%d rip=%#llx rax=%#llx orax=%#llx rdi=%#llx rsi=%#llx rdx=%#llx r10=%#llx rsp=%#llx", (unsigned long long)Dirty, Entry, (unsigned long long)S.Regs[Rip], (unsigned long long)S.Regs[10], (unsigned long long)S.Regs[15], (unsigned long long)S.Regs[14], (unsigned long long)S.Regs[13], (unsigned long long)S.Regs[12], (unsigned long long)S.Regs[7], (unsigned long long)S.Regs[19]);
      if (!Dirty) {
        return NoOverride;
      }
@@ -35,7 +35,7 @@ index 62acdb0..46da076 100644
  }
  
  bool TryGuestSignalStop(FEXCore::Core::CpuStateFrame* Frame, int Signal) {
-+  DDPT("sigstop sig=%d attached=%llu rip=%#llx", Signal, (unsigned long long)Current->Attached, (unsigned long long)Frame->State.rip);
++  if (Current->Attached) DDPT("sigstop sig=%d rip=%#llx rax=%#llx", Signal, (unsigned long long)Frame->State.rip, (unsigned long long)Frame->State.gregs[FEXCore::X86State::REG_RAX]);
    if (Signal != SIGTRAP && Signal != SIGSEGV) {
      return false;
    }
@@ -56,3 +56,53 @@ index 62acdb0..46da076 100644
    switch (Request) {
    case PTRACE_TRACEME:
      *Result = HostPtrace(Request, Pid, Addr, Data);
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Seccomp/SeccompEmulator.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/Seccomp/SeccompEmulator.cpp
+index d2626fd..1dc85de 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/Seccomp/SeccompEmulator.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Seccomp/SeccompEmulator.cpp
+@@ -5,6 +5,8 @@ tags: LinuxSyscalls|syscalls-shared
+ $end_info$
+ */
+ 
++#include <stdio.h>
++#include <unistd.h>
+ #include "LinuxSyscalls/Seccomp/BPFEmitter.h"
+ #include "LinuxSyscalls/Seccomp/SeccompEmulator.h"
+ 
+@@ -132,6 +134,7 @@ $end_info$
+ 
+ namespace FEX::HLE {
+ uint64_t SeccompEmulator::Handle(FEXCore::Core::CpuStateFrame* Frame, uint32_t Op, uint32_t flags, void* arg) {
++  ::dprintf(2, "DDPT %d seccomp op=%u flags=%#x\n", ::getpid(), Op, flags);
+   // If seccomp isn't enabled then say so.
+   if (!NeedsSeccomp) {
+     return -EINVAL;
+@@ -474,6 +477,7 @@ SeccompEmulator::ExecuteFilter(FEXCore::Core::CpuStateFrame* Frame, uint64_t JIT
+                       Filename(), Signal, Arch, Args->Argument[0], RIP, SeccompResult);
+   }
+ 
++  if (ActionMasked != SECCOMP_RET_ALLOW) ::dprintf(2, "DDPT %d seccomp action=%#x nr=%llu rip=%#llx\n", ::getpid(), (unsigned)SeccompResult, (unsigned long long)Args->Argument[0], (unsigned long long)RIP);
+   switch (ActionMasked) {
+   // Unknown actions behave like RET_KILL_PROCESS.
+   default:
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Thread.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Thread.cpp
+index de6daa9..6934c59 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Thread.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Thread.cpp
+@@ -5,6 +5,8 @@ tags: LinuxSyscalls|syscalls-shared
+ $end_info$
+ */
+ 
++#include <stdio.h>
++#include <unistd.h>
+ #include "CodeLoader.h"
+ 
+ #include "LinuxSyscalls/SignalDelegator.h"
+@@ -599,6 +601,7 @@ void RegisterThread(FEX::HLE::SyscallHandler* Handler) {
+   });
+ 
+   REGISTER_SYSCALL_IMPL(exit_group, [](FEXCore::Core::CpuStateFrame* Frame, int status) -> uint64_t {
++    ::dprintf(2, "DDPT %d exit_group status=%d rip=%#llx\n", ::getpid(), status, (unsigned long long)Frame->State.rip);
+     Frame->Thread->CTX->FlushAndCloseCodeMap();
+ 
+     // Save telemetry if we're exiting.
