@@ -3155,18 +3155,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (com.droiddeck.launcher.session.xr.XrPanels.immersiveActive) com.droiddeck.launcher.session.xr.XrPanels.leaveImmersive()
     }
 
-    /**
-     * Steam's own screen is up: the guest's focus report lists no app with a window but Steam and SteamVR.
-     * With no report, a game may be running, so the answer is no.
-     */
+    /** Steam's own screen is up with no game holding a window; with no focus report, a game may be running. */
     private fun steamScreenShown(): Boolean {
         if (SessionState.mode != SessionService.MODE_STEAM) return false
         val focus = com.droiddeck.launcher.agent.AgentGuest.focus(this) ?: return false
-        val apps = buildList {
-            if (focus.has("focusedApp")) add(focus.optLong("focusedApp"))
-            focus.optJSONArray("focusableApps")?.let { list -> for (i in 0 until list.length()) add(list.optLong(i)) }
-        }
-        return apps.all { it <= 0 || it in STEAM_SCREEN_APPS }
+        return com.droiddeck.launcher.session.xr.XrSteamScreen.shown(
+            focus.takeIf { it.has("focusedApp") }?.optLong("focusedApp"),
+            focus.optJSONArray("focusableApps")?.let { list -> (0 until list.length()).map { list.optLong(it) } },
+        )
     }
 
     /**
@@ -7402,8 +7398,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         private const val BLUETOOTH_CONNECT = "android.permission.BLUETOOTH_CONNECT"
         private const val REQUEST_BLUETOOTH = 31
         private const val VR_OUTPUT_HEIGHT = 1080
-        /** Steam's own UI and SteamVR, which have windows of their own but are not games. */
-        private val STEAM_SCREEN_APPS = setOf(769L, 250820L)
         const val EXTRA_LINK_TASK = "linkTask"
         const val EXTRA_STEAMVR = "steamVr"
         const val EXTRA_PLAYED_GAME = "com.droiddeck.launcher.PLAYED_GAME"
