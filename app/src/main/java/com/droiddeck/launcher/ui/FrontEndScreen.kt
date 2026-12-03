@@ -801,7 +801,7 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
                 val keys = navigationKeys(s)
                 keys.getOrNull(keys.indexOf(railSelectionNow.value) + step)?.let { key ->
                     releaseFocusedTextField(stepView)
-                    OpenStepOuts.leaveAll()
+                    OpenStepOuts.leaveAll(withPage = true)
                     PageSwipe.direction = step
                     if (s.dualScreen) { onRailSelect(key); return@let }
                     showRailPage(key, false)
