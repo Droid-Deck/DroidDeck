@@ -3160,7 +3160,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (SessionState.mode != SessionService.MODE_STEAM) return false
         val focus = com.droiddeck.launcher.agent.AgentGuest.focus(this) ?: return false
         return com.droiddeck.launcher.session.xr.XrSteamScreen.shown(
-            focus.takeIf { it.has("focusedApp") }?.optLong("focusedApp"),
+            focus.takeUnless { it.isNull("focusedApp") }?.optLong("focusedApp"),
             focus.optJSONArray("focusableApps")?.let { list -> (0 until list.length()).map { list.optLong(it) } },
         )
     }

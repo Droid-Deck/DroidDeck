@@ -5,9 +5,12 @@ internal object XrSteamScreen {
     /** Steam's own UI and SteamVR, which have windows of their own but are not games. */
     private val STEAM_APPS = setOf(769L, 250820L)
 
-    /** A report with neither field, as the guest writes when it could not collect focus, says nothing. */
+    /**
+     * Gamescope lists Steam itself while its screen is up, so a report naming no app at all, as the guest
+     * writes when it could not collect focus or gamescope has not published it, says nothing.
+     */
     fun shown(focusedApp: Long?, focusableApps: List<Long>?): Boolean {
-        if (focusedApp == null && focusableApps == null) return false
-        return (listOfNotNull(focusedApp) + focusableApps.orEmpty()).all { it <= 0 || it in STEAM_APPS }
+        val apps = (listOfNotNull(focusedApp) + focusableApps.orEmpty()).filter { it > 0 }
+        return apps.isNotEmpty() && apps.all { it in STEAM_APPS }
     }
 }

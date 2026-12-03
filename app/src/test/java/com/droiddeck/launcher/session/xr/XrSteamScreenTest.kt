@@ -7,7 +7,7 @@ import org.junit.Test
 class XrSteamScreenTest {
     @Test fun steamAndSteamVrAloneAreSteamsScreen() {
         assertTrue(XrSteamScreen.shown(250820L, listOf(769L, 250820L)))
-        assertTrue(XrSteamScreen.shown(0L, emptyList()))
+        assertTrue(XrSteamScreen.shown(0L, listOf(769L)))
     }
 
     @Test fun aRunningGameKeepsItFlatEvenWithSteamVrFocused() {
@@ -17,5 +17,7 @@ class XrSteamScreenTest {
 
     @Test fun aReportWithNoFocusIsUnknown() {
         assertFalse(XrSteamScreen.shown(null, null))
+        assertFalse(XrSteamScreen.shown(null, emptyList()))
+        assertFalse(XrSteamScreen.shown(0L, emptyList()))
     }
 }
