@@ -146,6 +146,11 @@ internal object XrPanels {
         scope?.cancel()
         scope = MainScope().also { scope ->
             scope.launch {
+                snapshotFlow { com.droiddeck.launcher.agent.AgentGuest.focusRevision }.collect {
+                    menuHost?.get()?.xrImmersiveChanged(true)
+                }
+            }
+            scope.launch {
                 snapshotFlow { AgentPet.enabled && AgentHost.installed }.collect { on ->
                     if (on) { if (!shown(XrPanelKind.PET_CHAT)) open(XrPanelKind.PET_HEAD) }
                     else { close(XrPanelKind.PET_HEAD); close(XrPanelKind.PET_CHAT) }

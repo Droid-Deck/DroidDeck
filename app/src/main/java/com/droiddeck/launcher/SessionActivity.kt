@@ -1333,7 +1333,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                         if (target.first != frameGenActiveGameId) {
                             val previousActiveGameId = frameGenActiveGameId
                             frameGenActiveGameId = target.first
-                            if (com.droiddeck.launcher.session.xr.XrPanels.immersiveActive) resizeOutputForWindow(surfaceW, surfaceH)
                             if ((target.first != null || previousActiveGameId != null) &&
                                 SessionPrefs.activeScreenEffectsProfileId(this@SessionActivity) ==
                                     startingActiveEffectsProfileId
@@ -3140,9 +3139,19 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (com.droiddeck.launcher.session.xr.XrPanels.immersiveActive) com.droiddeck.launcher.session.xr.XrPanels.leaveImmersive()
     }
 
-    /** Steam's own screen is up, with no game in front of it; SteamVR itself does not count as one. */
-    private fun steamScreenShown(): Boolean =
-        SessionState.mode == SessionService.MODE_STEAM && frameGenActiveGameId.let { it == null || it == STEAMVR_APP_ID }
+    /**
+     * Steam's own screen is up: the guest's focus report lists no app with a window but Steam and SteamVR.
+     * With no report, a game may be running, so the answer is no.
+     */
+    private fun steamScreenShown(): Boolean {
+        if (SessionState.mode != SessionService.MODE_STEAM) return false
+        val focus = com.droiddeck.launcher.agent.AgentGuest.focus(this) ?: return false
+        val apps = buildList {
+            if (focus.has("focusedApp")) add(focus.optLong("focusedApp"))
+            focus.optJSONArray("focusableApps")?.let { list -> for (i in 0 until list.length()) add(list.optLong(i)) }
+        }
+        return apps.all { it <= 0 || it in STEAM_SCREEN_APPS }
+    }
 
     /**
      * SteamVR shows Steam's own screen as its floating Steam window, so in the headset that screen is drawn
@@ -7374,7 +7383,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         private const val BLUETOOTH_CONNECT = "android.permission.BLUETOOTH_CONNECT"
         private const val REQUEST_BLUETOOTH = 31
         private const val VR_OUTPUT_HEIGHT = 1080
-        private const val STEAMVR_APP_ID = 250820L
+        /** Steam's own UI and SteamVR, which have windows of their own but are not games. */
+        private val STEAM_SCREEN_APPS = setOf(769L, 250820L)
         const val EXTRA_LINK_TASK = "linkTask"
         const val EXTRA_STEAMVR = "steamVr"
         const val EXTRA_PLAYED_GAME = "com.droiddeck.launcher.PLAYED_GAME"
