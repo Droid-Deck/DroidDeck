@@ -1519,7 +1519,8 @@ int sc_target_present(struct sc_target *target, struct vkp_image *src, int width
     int wait_fd;
     int slot = take_free_slot(l, width, height, AHB_RGBA8, &wait_fd);
     if (slot < 0) { log_drop(l); return g_alloc_failed ? -1 : 0; }
-    if (vkp_blit_image(src, l->slots[slot].img, wait_fd) != 0) return -1;
+    const struct vkp_blit blit = {.src = src, .dst = l->slots[slot].img, .wait_fd = wait_fd};
+    if (vkp_blit_images(&blit, 1) != 0) return -1;
     const int geometry[8] = {0, 0, width, height, 0, 0, width, height};
     if (present_slot(l, slot, geometry, color, translucent) != 0) return -1;
     return 1;
@@ -1599,6 +1600,7 @@ int sc_target_present_geometry(struct sc_target *target, struct vkp_image *src, 
     int wait_fd;
     int slot = take_free_slot(l, vkp_image_width(src), vkp_image_height(src), AHB_RGBA8, &wait_fd);
     if (slot < 0) return g_alloc_failed ? -1 : 0;
-    if (vkp_blit_image(src, l->slots[slot].img, wait_fd) != 0) return -1;
+    const struct vkp_blit blit = {.src = src, .dst = l->slots[slot].img, .wait_fd = wait_fd};
+    if (vkp_blit_images(&blit, 1) != 0) return -1;
     return target_buffer(target, l->slots[slot].ahb, -1, slot, NULL, geometry, translucent, z, color);
 }
