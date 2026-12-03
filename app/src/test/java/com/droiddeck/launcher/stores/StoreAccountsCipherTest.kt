@@ -169,6 +169,38 @@ class StoreAccountsCipherTest {
         assertNull(StoreAccounts.read(app, Store.GOG))
     }
 
+    @Test fun conditionalSteamRelabelCannotRecreateAnAccountClearedBySignOut() {
+        val account = JSONObject()
+            .put("steam_id", "76561198000000001")
+            .put("display_name", "Old name")
+            .put("steam_login_secure", "session-cookie")
+        StoreAccounts.write(app, Store.STEAM, account)
+
+        StoreAccounts.clear(app, Store.STEAM)
+        val updated = StoreAccounts.updateIf(app, Store.STEAM, { it.optString("steam_id") == "76561198000000001" }) {
+            it.put("display_name", "New name")
+        }
+
+        assertFalse(updated)
+        assertNull(StoreAccounts.read(app, Store.STEAM))
+    }
+
+    @Test fun conditionalSteamRelabelPreservesTheCurrentWebSession() {
+        StoreAccounts.write(app, Store.STEAM, JSONObject()
+            .put("steam_id", "76561198000000001")
+            .put("display_name", "Old name")
+            .put("steam_login_secure", "current-session-cookie"))
+
+        val updated = StoreAccounts.updateIf(app, Store.STEAM, { it.optString("steam_id") == "76561198000000001" }) {
+            it.put("display_name", "New name")
+        }
+
+        assertTrue(updated)
+        val saved = StoreAccounts.read(app, Store.STEAM)
+        assertEquals("New name", saved?.optString("display_name"))
+        assertEquals("current-session-cookie", saved?.optString("steam_login_secure"))
+    }
+
     @Test fun steamCredentialsFromThePreviousStoreIdAreMigrated() {
         val previous = File(File(File(app.filesDir, "stores"), "steam-account"), "credentials.json")
         previous.parentFile?.mkdirs()

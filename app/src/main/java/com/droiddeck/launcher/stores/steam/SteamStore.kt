@@ -64,7 +64,7 @@ internal object SteamStore {
     private val plans = ConcurrentHashMap<Int, Pair<String, Plan>>()
     private val work = Executors.newSingleThreadExecutor { r -> Thread(r, "steam-store") }
     private val nativeLibraryLock = Any()
-    private var syncGeneration = 0L
+    private val syncGeneration = AtomicLong()
     @Volatile private var rejectedThisRun: String? = null
 
     fun key(appId: Int): String = "${Store.STEAM.id}:$appId"
@@ -114,7 +114,9 @@ internal object SteamStore {
         SteamBackend.accountChanged(saved?.id ?: storedId.takeIf { it.isNotBlank() })
         if (saved != null && saved.id == storedId) {
             if (saved.name != stored?.optString("display_name")) {
-                StoreAccounts.write(context, Store.STEAM, updateSteamClientAccount(stored, saved.name, saved.id))
+                StoreAccounts.updateIf(context, Store.STEAM, { it.optString("steam_id") == saved.id }) {
+                    updateSteamClientAccount(it, saved.name, saved.id)
+                }
             }
             return false
         }
@@ -174,12 +176,12 @@ internal object SteamStore {
         onResult: (List<CatalogItem>?, String?) -> Unit,
     ) {
         val app = context.applicationContext
-        val generation = synchronized(nativeLibraryLock) { syncGeneration }
         if (force) plans.clear()
         work.execute {
+            val generation = syncGeneration.get()
             val answer = synchronized(nativeLibraryLock) {
                 val storedSteamId = StoreAccounts.read(app, Store.STEAM)?.optString("steam_id")?.takeIf { it.isNotBlank() }
-                if (syncGeneration != generation || !SteamBackend.clientLibraryRequestCurrent(request) ||
+                if (syncGeneration.get() != generation || !SteamBackend.clientLibraryRequestCurrent(request) ||
                     !steamClientLibraryRequestAuthorized(expectedSteamId, storedSteamId)) null
                 else SteamEngine.library(app)
             }
@@ -212,14 +214,16 @@ internal object SteamStore {
     private fun clientRequestStillAuthorized(context: Context, expectedSteamId: String?, request: Long, generation: Long): Boolean =
         synchronized(nativeLibraryLock) {
             val storedSteamId = StoreAccounts.read(context, Store.STEAM)?.optString("steam_id")?.takeIf { it.isNotBlank() }
-            syncGeneration == generation && SteamBackend.clientLibraryRequestCurrent(request) &&
+            syncGeneration.get() == generation && SteamBackend.clientLibraryRequestCurrent(request) &&
                 steamClientLibraryRequestAuthorized(expectedSteamId, storedSteamId)
         }
 
     internal fun cancelLibrarySync(forgetEngine: Boolean = false) {
-        synchronized(nativeLibraryLock) {
-            ++syncGeneration
-            if (forgetEngine) SteamEngine.forget()
+        syncGeneration.incrementAndGet()
+        if (forgetEngine) {
+            work.execute {
+                synchronized(nativeLibraryLock) { SteamEngine.forget() }
+            }
         }
     }
 
@@ -606,17 +610,23 @@ internal object SteamBackend : StoreBackend {
     }
 
     internal fun resetClientCatalog(forgetEngine: Boolean = false) {
-        synchronized(catalogLock) {
+        val (request, revision) = synchronized(catalogLock) {
             val request = syncSequence.incrementAndGet()
             clientItems = emptyList()
             hasClientCatalog = false
             clientCatalogSteamId = null
             SteamStore.cancelLibrarySync(forgetEngine)
-            val revision = ++catalogRevision
+            ++catalogRevision
             if (hasOwnedCatalog) publishCatalogLocked(request)
-            else StoresState.post {
-                synchronized(catalogLock) {
-                    if (syncSequence.get() == request && catalogRevision == revision) StoresState.library.remove(store)
+            request to catalogRevision
+        }
+        StoresState.post {
+            synchronized(catalogLock) {
+                if (syncSequence.get() == request) {
+                    StoresState.status.remove(store)
+                    if (catalogRevision == revision && !hasOwnedCatalog) {
+                        StoresState.library.remove(store)
+                    }
                 }
             }
         }

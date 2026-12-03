@@ -297,10 +297,10 @@ object SteamOwnedLibrary {
 
     private fun publish(result: SyncResult, callbacks: List<PendingCallback>) {
         main.post {
-            synchronized(stateLock) {
+            val deliveries = synchronized(stateLock) {
                 val current = generation == result.generation && accountId == result.steamId
                 if (current) games = result.games
-                callbacks.forEach { pending ->
+                val deliveries = callbacks.map { pending ->
                     val accepted = current && steamSyncCallbackMatches(
                         pending.generation, pending.steamId, result.generation, result.steamId, generation, accountId,
                     )
@@ -311,10 +311,12 @@ object SteamOwnedLibrary {
                         confirmedOwnedIds = emptySet(),
                         metadataComplete = false,
                     )
-                    runCatching { pending.callback(callbackResult) }
+                    pending.callback to callbackResult
                 }
                 if (!current && generation == result.generation && accountId == null) games = emptyList()
+                deliveries
             }
+            deliveries.forEach { (callback, callbackResult) -> runCatching { callback(callbackResult) } }
         }
     }
 

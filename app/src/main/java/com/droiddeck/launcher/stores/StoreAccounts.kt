@@ -99,6 +99,19 @@ object StoreAccounts {
     }
 
     @Synchronized
+    fun updateIf(
+        context: Context,
+        store: Store,
+        matches: (JSONObject) -> Boolean,
+        transform: (JSONObject) -> JSONObject,
+    ): Boolean {
+        val current = read(context, store) ?: return false
+        if (!matches(current)) return false
+        write(context, store, transform(current))
+        return true
+    }
+
+    @Synchronized
     fun clear(context: Context, store: Store) {
         unavailable.remove(store)
         val current = File(dir(context, store), FILE)

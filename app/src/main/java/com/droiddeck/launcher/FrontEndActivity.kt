@@ -2594,6 +2594,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     override fun startSteamStoreSignIn(): Boolean {
+        if (compatLaunch != null) return false
         if (SessionState.running) {
             if (SessionState.mode != SessionService.MODE_STEAM || SessionState.stopRequested) {
                 android.widget.Toast.makeText(this, R.string.game_link_session_busy, android.widget.Toast.LENGTH_LONG).show()
@@ -2637,7 +2638,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     private fun handleSteamStoreSignInIntent(intent: Intent?): Boolean {
-        if (intent?.action != com.droiddeck.launcher.stores.steam.SteamClientSignIn.ACTION_OPEN || steamStoreSignInActionHandled) return false
+        if (steamStoreSignInActionHandled || !com.droiddeck.launcher.stores.steam.SteamClientSignIn.consumeOpenRequest(this, intent)) return false
         steamStoreSignInActionHandled = true
         startSteamStoreSignIn()
         return true

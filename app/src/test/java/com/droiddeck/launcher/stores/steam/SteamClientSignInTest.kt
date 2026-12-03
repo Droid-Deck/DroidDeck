@@ -33,4 +33,11 @@ class SteamClientSignInTest {
         assertFalse(SteamClientSignIn.readyToFinish(true, false, false, SessionPhase.IDLE))
         assertTrue(SteamClientSignIn.readyToFinish(true, true, false, SessionPhase.IDLE))
     }
+
+    @Test fun onlyAStoredDroidDeckSignInRequestCanOpenTheFallback() {
+        assertTrue(SteamClientSignIn.openRequestMatches(SteamClientSignIn.ACTION_OPEN, "request", "request"))
+        assertFalse(SteamClientSignIn.openRequestMatches(SteamClientSignIn.ACTION_OPEN, "forged", "request"))
+        assertFalse(SteamClientSignIn.openRequestMatches(SteamClientSignIn.ACTION_OPEN, null, "request"))
+        assertFalse(SteamClientSignIn.openRequestMatches("external.action", "request", "request"))
+    }
 }
