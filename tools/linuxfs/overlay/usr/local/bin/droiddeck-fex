@@ -966,7 +966,7 @@ def parse_run(args):
 
 def main(argv):
     if not argv:
-        say("usage: droiddeck-fex steam VERB CMD... | proton PROTON VERB CMD... | run [--mode auto|on|off] [--for PATH] [--] CMD... | needs PATH | extract IMAGE | prepare | status")
+        say("usage: droiddeck-fex steam VERB CMD... | proton PROTON VERB CMD... | run [--mode auto|on|off] [--for PATH] [--] CMD... | needs PATH | extract IMAGE | prepare | update | status")
         return 2
     action, args = argv[0], list(argv[1:])
     if action == "steam":
@@ -1003,6 +1003,10 @@ def main(argv):
         return extract(args[0])
     if action == "prepare":
         return 0 if prepare() else 1
+    if action == "update":
+        with locked():
+            update_own_fex()
+        return 0
     if action == "status":
         with locked():
             status = describe(fex_install(), runtime_platform(), graphics_platform())

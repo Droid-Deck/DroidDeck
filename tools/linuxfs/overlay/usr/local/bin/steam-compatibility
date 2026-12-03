@@ -350,6 +350,7 @@ dd_anticheat() {
       return 0
       ;;
   esac
+  /usr/local/bin/droiddeck-fex update || true
   if ! grep -qx fixed-guest-memory-above-host-address-limit /usr/local/share/fex-emu/.droiddeck-patches 2>/dev/null; then
     echo "droiddeck-proton: anti-cheat files in ${found#$game/}; the installed FEX build cannot run anti-cheat, so this launch stays on ARM64" >&2
     return 0

@@ -25,7 +25,9 @@ class AntiCheatRoutingTest(unittest.TestCase):
         self.tools.mkdir(parents=True)
         self.record = self.root / "record.json"
         self.fex = self.root / "droiddeck-fex"
-        self.fex.write_text("#!/bin/bash\npython3 -c 'import json,os,sys; json.dump({\"argv\": sys.argv[2:], "
+        self.fex.write_text("#!/bin/bash\nif [ \"$1\" = update ]; then echo \"$1\" >> \"$DD_RECORD.update\"; "
+                            "[ -n \"${DD_UPDATED_PATCHES:-}\" ] && printf '%s\\n' \"$DD_UPDATED_PATCHES\" > \"$DD_PATCHES\"; exit 0; fi\n"
+                            "python3 -c 'import json,os,sys; json.dump({\"argv\": sys.argv[2:], "
                             "\"eac\": os.environ.get(\"PROTON_EAC_RUNTIME\"), \"be\": os.environ.get(\"PROTON_BATTLEYE_RUNTIME\")}, "
                             "open(sys.argv[1], \"w\"))' \"$DD_RECORD\" \"$@\"\n")
         self.fex.chmod(0o755)
@@ -59,7 +61,7 @@ class AntiCheatRoutingTest(unittest.TestCase):
             "verb=$1; shift\n"
             "dd_anticheat \"$@\"\n"
             "echo stayed\n")
-        env = {"PATH": os.environ["PATH"], "HOME": str(self.root), "DD_RECORD": str(self.record),
+        env = {"PATH": os.environ["PATH"], "HOME": str(self.root), "DD_RECORD": str(self.record), "DD_PATCHES": str(self.patches),
                "STEAM_COMPAT_INSTALL_PATH": str(self.game), "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(self.steam)}
         env.update(extra or {})
         result = subprocess.run(["bash", "-c", script, "launcher", verb, str(self.game / "game.exe")],
@@ -161,6 +163,21 @@ class AntiCheatRoutingTest(unittest.TestCase):
             self.assertIsNone(routed)
             self.assertIn("stayed", result.stdout)
             self.assertIn("the installed FEX build cannot run anti-cheat", result.stderr)
+
+    def test_an_older_fex_build_is_updated_before_routing(self):
+        self.file("EasyAntiCheat/Settings.json")
+        tool = self.tool("DroidDeck-Proton-11.0-1-x86_64")
+        self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+        self.patches.unlink()
+        result, routed = self.launch(extra={"DD_UPDATED_PATCHES": "fixed-guest-memory-above-host-address-limit"})
+        self.assertEqual(routed["argv"][1], str(tool / "proton"))
+        self.assertNotIn("cannot run anti-cheat", result.stderr)
+        self.assertTrue((self.root / "record.json.update").exists())
+
+    def test_games_without_anti_cheat_files_do_not_update_fex(self):
+        self.file("Data/Settings.json")
+        self.launch()
+        self.assertFalse((self.root / "record.json.update").exists())
 
     def test_choices_are_kept_the_same_with_an_older_fex_build(self):
         self.file("EasyAntiCheat/Settings.json")
