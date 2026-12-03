@@ -9,6 +9,7 @@ import com.droiddeck.launcher.core.HostProcess
 import com.droiddeck.launcher.core.SessionPart
 import java.io.File
 import java.io.PrintWriter
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Vulkan for the session on a Mali, through Venus (the "Mali (Venus)" route; by David Cimo,
@@ -21,7 +22,7 @@ import java.io.PrintWriter
  * which the session binds at its own path, so the same path works inside and out.
  */
 class VenusComponent(private val logFile: File?) : SessionPart() {
-    @Volatile private var pid = -1
+    private val pid = AtomicInteger(-1)
 
     override fun start() {
         val context = app()
@@ -37,20 +38,21 @@ class VenusComponent(private val logFile: File?) : SessionPart() {
         )
         val command = "$libDir/libvirgl_test_server.so --venus --no-virgl --socket-path " + socket.path
         val out = logFile?.let { runCatching { PrintWriter(java.io.FileWriter(it, true)) }.getOrNull() }
-        pid = HostProcess.start(command, env, context.filesDir, { status ->
+        val startedPid = HostProcess.start(command, env, context.filesDir, { status ->
             Log.w(TAG, "vtest server exited: $status")
             out?.let { synchronized(it) { it.println("vtest server exited: $status"); it.flush() } }
         }, { line ->
             Log.i(TAG, line)
             out?.let { synchronized(it) { it.println(line); it.flush() } }
         })
-        if (DeviceSupport.mali()) check(pid > 0) { context.getString(com.droiddeck.launcher.R.string.mali_venus_start_failed) }
-        Log.i(TAG, "vtest server pid $pid on $socket")
+        pid.set(startedPid)
+        if (DeviceSupport.mali()) check(startedPid > 0) { context.getString(com.droiddeck.launcher.R.string.mali_venus_start_failed) }
+        Log.i(TAG, "vtest server pid $startedPid on $socket")
     }
 
     override fun stop() {
-        if (pid > 1) Process.killProcess(pid)
-        pid = -1
+        val stoppedPid = pid.getAndSet(-1)
+        if (stoppedPid > 1) Process.killProcess(stoppedPid)
     }
 
     companion object {

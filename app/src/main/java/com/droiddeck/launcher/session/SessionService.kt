@@ -859,28 +859,7 @@ class SessionService : Service() {
             abandonStart(gen, sessionDir)
             return
         }
-        val started = ArrayList<SessionPart>()
-        try {
-            for (part in components.toList()) {
-                if (!stillStarting()) {
-                    Log.i(TAG, "session stopped while its components were starting; stopping the ${started.size} already started")
-                    abandonStart(gen, sessionDir, started)
-                    return
-                }
-                started.add(part)
-                try { part.start() } catch (e: Exception) {
-                    if (isMali && part is VenusComponent) failSession(gen, "MALI_GRAPHICS_FAILED", e.message ?: getString(R.string.mali_venus_start_failed), -1)
-                    throw e
-                }
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Could not start the session components", e)
-            if (SessionState.failureCode != "MALI_GRAPHICS_FAILED")
-                failSession(gen, "COMPONENT_START_FAILED", e.message ?: "Session component could not be started", -1)
-            stopSession(-1, gen)
-            abandonStart(gen, sessionDir, started)
-            return
-        }
+        val started = startComponents(gen, sessionDir, isMali) ?: return
 
         val line = command.joinToString(" ") {
             it.replace("\\", "\\\\").replace(" ", "\\ ")
@@ -979,6 +958,44 @@ class SessionService : Service() {
             updateDownloadMonitoring()
             mainHandler.post { updateSuspendPolicy() }
         }
+    }
+
+    private fun startComponents(gen: Int, sessionDir: File, isMali: Boolean): List<SessionPart>? {
+        val started = ArrayList<SessionPart>()
+        for (part in components.toList()) {
+            if (gen != sessionGen || !SessionState.running) {
+                Log.i(TAG, "session stopped while its components were starting; stopping the ${started.size} already started")
+                abandonStart(gen, sessionDir, started)
+                return null
+            }
+            started.add(part)
+            try {
+                part.start()
+            } catch (e: Exception) {
+                val failedWhileRunning = synchronized(stopLock) {
+                    if (gen != sessionGen || !SessionState.running) return@synchronized false
+                    if (SessionState.failureCode != "MALI_GRAPHICS_FAILED") {
+                        if (isMali && part is VenusComponent) {
+                            SessionEvents.fail(
+                                "MALI_GRAPHICS_FAILED", e.message ?: getString(R.string.mali_venus_start_failed), -1,
+                            )
+                        } else {
+                            SessionEvents.fail(
+                                "COMPONENT_START_FAILED", e.message ?: "Session component could not be started", -1,
+                            )
+                        }
+                    }
+                    true
+                }
+                if (failedWhileRunning) {
+                    Log.e(TAG, "Could not start the session components", e)
+                    stopSession(-1, gen)
+                }
+                abandonStart(gen, sessionDir, started)
+                return null
+            }
+        }
+        return started
     }
 
     private fun abandonStart(gen: Int, sessionDir: File, started: List<SessionPart> = emptyList()) {
