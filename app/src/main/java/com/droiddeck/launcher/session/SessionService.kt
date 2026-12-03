@@ -423,6 +423,8 @@ class SessionService : Service() {
                 SessionState.steamClientArch = null
                 SessionState.gameZoom = 1.0f
                 SessionState.running = true
+                // where the generation is taken: an older generation's startup thread can no longer clear a newer session's record
+                com.droiddeck.launcher.gpu.VkBridgeComponent.newSession()
                 ++sessionGen
             }
         }
@@ -501,7 +503,6 @@ class SessionService : Service() {
 
 
     private fun runSession(gen: Int) {
-        com.droiddeck.launcher.gpu.VkBridgeComponent.newSession()
         SessionPrefs.ensurePowerVrAutoDriversAfterGpuQuery(this)
         if (!com.droiddeck.launcher.core.DeviceSupport.adreno()) {
             com.droiddeck.launcher.gpu.VulkanInfo.query()["api"]?.let { SessionPrefs.setHostVulkanApi(this, it) }

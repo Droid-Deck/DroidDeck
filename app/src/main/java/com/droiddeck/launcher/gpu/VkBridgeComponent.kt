@@ -18,8 +18,10 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
         killServer()
         claimSocket()
         stopping = false
-        latest = this
-        killed = null
+        synchronized(owners) {
+            latest = this
+            killed = null
+        }
         val binary = File(app().applicationInfo.nativeLibraryDir, BINARY)
         if (!binary.isFile) {
             Log.e(TAG, "server missing at $binary; the session will have no Vulkan")
@@ -54,7 +56,8 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
     @VisibleForTesting internal fun noteExit(status: Int) {
         val byAndroid = isKilledBySystem(status, stopping)
         val low = byAndroid && runCatching { lowMemoryAtEnd(logTail(logFile)) }.getOrDefault(false)
-        if (byAndroid && latest === this) killed = Killed(status, low)
+        // the check and the write under the lock the resets take: a late callback of an older session never publishes after one
+        synchronized(owners) { if (byAndroid && latest === this) killed = Killed(status, low) }
         exited = true
         Log.w(TAG, "server exited with status $status")
         runCatching {
@@ -68,8 +71,10 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
     @VisibleForTesting internal fun adopt(serverPid: Int) {
         stopping = false
         exited = false
-        latest = this
-        killed = null
+        synchronized(owners) {
+            latest = this
+            killed = null
+        }
         pid = serverPid
     }
 
@@ -135,8 +140,10 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
         /** A session starts: the last session's server and its kill are forgotten (a session with the bridge off, or one
          *  that ends before its vk-bridge step, makes no component of its own to replace them). */
         fun newSession() {
-            latest = null
-            killed = null
+            synchronized(owners) {
+                latest = null
+                killed = null
+            }
         }
 
         fun killedDuringSession(waitMs: Long = 1_000L): Killed? {

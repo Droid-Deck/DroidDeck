@@ -174,13 +174,29 @@ class VkBridgeComponentTest {
     }
 
     @Test
-    fun everySessionForgetsTheLastKillBeforeAnythingCanEndIt() {
-        // a session with the bridge off, or one that fails before the vk-bridge step, never makes a bridge component
+    fun everyAcceptedSessionForgetsTheLastKillWhereItsGenerationIsTaken() {
+        // a session with the bridge off, or one that fails before the vk-bridge step, never makes a bridge component; and a
+        // startup thread of an older generation must not clear a newer session's record, so the reset sits with ++sessionGen
         val src = repoFile("app/src/main/java/com/droiddeck/launcher/session/SessionService.kt").readText()
+        val accept = src.substringAfter("synchronized(stopLock) {\n").substringBefore("\n            }\n")
+        assertTrue("the generation is not taken where expected", accept.contains("++sessionGen"))
+        assertTrue("the last session's bridge kill is not forgotten where the generation is taken",
+            accept.contains("VkBridgeComponent.newSession()"))
         val run = src.substringAfter("private fun runSession(").substringBefore("\n    private fun ")
-        val at = run.indexOf("VkBridgeComponent.newSession()")
-        assertTrue("runSession does not forget the last session's bridge kill", at >= 0)
-        assertTrue("it is forgotten after a return", run.indexOf("return") !in 0 until at)
+        assertFalse("runSession (any generation's startup thread) still clears the record", run.contains("VkBridgeComponent.newSession()"))
+    }
+
+    @Test
+    fun theKillRecordIsOnlyTouchedUnderTheOwnersLock() {
+        // a late exit callback must not publish an old kill after a reset: check + write and every reset hold one monitor
+        val src = repoFile("app/src/main/java/com/droiddeck/launcher/gpu/VkBridgeComponent.kt").readText()
+        val writes = Regex("""(?m)^(.*)\b(killed|latest) = """).findAll(src).toList()
+        assertTrue(writes.size >= 6)
+        for (w in writes) {
+            val before = src.substring(0, w.groups[2]!!.range.first)
+            val open = before.lastIndexOf("synchronized(owners) {")
+            assertTrue("unlocked write: ${w.value.trim()}", open >= 0 && before.substring(open).count { it == '{' } > before.substring(open).count { it == '}' })
+        }
     }
 
     @Test
