@@ -480,14 +480,31 @@ pub fn publish(
         //    new stamp; chunks follow the packed stream order; the body stays uncompressed.
         let mut meta = previous.meta.clone();
         meta.build_version = stamp.clone();
-        let file_count = files.len();
+        // Link targets and flags describe the entry, not its bytes: a file the overlay did
+        // not touch keeps the base's, while an overlay file is whatever the save folder
+        // holds (a regular file - the sync never creates links), so empty and 0 are its
+        // honest values.
+        let carried: HashMap<&str, (&str, u8)> = previous
+            .files
+            .iter()
+            .zip(&previous.links)
+            .zip(&previous.file_flags)
+            .map(|((f, link), flag)| (f.path.as_str(), (link.as_str(), *flag)))
+            .collect();
+        let (links, file_flags): (Vec<String>, Vec<u8>) = slots
+            .iter()
+            .map(|(name, _, from_overlay)| match (from_overlay, carried.get(name.as_str())) {
+                (false, Some((link, flag))) => ((*link).to_string(), *flag),
+                _ => (String::new(), 0),
+            })
+            .unzip();
         let manifest = saveformat::SaveManifest {
             version: previous.version,
             meta,
             chunks,
             files,
-            links: vec![String::new(); file_count],
-            file_flags: vec![0; file_count],
+            links,
+            file_flags,
             custom: previous.custom.clone(),
         };
         let write_map =
@@ -802,7 +819,9 @@ fn load_chunk(
         .ok_or_else(|| format!("the cloud listing has no download link for {cloud_path}"))?;
     let raw = fetch(link)?;
     let content = chunk::decode(&raw, info).map_err(|e| format!("cloud chunk {cloud_path}: {e}"))?;
-    store_chunk(dir, name, &raw)?;
+    // The cache only saves the next download: a failed write must not cost the caller a
+    // chunk it already holds, decoded and verified.
+    let _ = store_chunk(dir, name, &raw);
     Ok(content)
 }
 
@@ -1137,6 +1156,19 @@ mod tests {
     }
 
     #[test]
+    fn a_snapshot_survives_an_unwritable_chunk_cache() {
+        let root = std::env::temp_dir().join(format!("dd-snapshot-cache-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("cache")).unwrap();
+        // A file where the chunk cache belongs: nothing can be written under it.
+        fs::write(root.join("cache/chunks"), "not a directory").unwrap();
+        let cloud = cloud_with_manifest(&[("a.txt", "AAA")]);
+        let answer = snapshot_with(&cloud, "token", "acc", "App", &root.join("cache").to_string_lossy()).unwrap();
+        assert_eq!(fs::read(generation(&root, &answer).join("a.txt")).unwrap(), b"AAA");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn mechanical_cloud_files_are_recognised() {
         assert!(is_mechanical("manifests/2024.01.02-03.04.05.manifest"));
         assert!(is_mechanical("Chunks/00/a.chunk"));
@@ -1273,6 +1305,12 @@ mod tests {
     /// A version-17 manifest over `files`, packed and chunked the way a publish would,
     /// together with the chunk objects it references (as cloud path → chunk file).
     fn previous_manifest(files: &[(&str, &str)]) -> (Vec<u8>, Vec<(String, Vec<u8>)>) {
+        let tagged = files.iter().map(|(path, content)| (*path, *content, "", 0)).collect::<Vec<_>>();
+        previous_manifest_tagged(&tagged)
+    }
+
+    /// [`previous_manifest`] with a link target and a flags byte per file.
+    fn previous_manifest_tagged(files: &[(&str, &str, &str, u8)]) -> (Vec<u8>, Vec<(String, Vec<u8>)>) {
         let mut chunks = Vec::new();
         let mut objects = Vec::new();
         let mut on_block = |index: usize, block: &[u8]| -> Result<Guid, String> {
@@ -1284,11 +1322,10 @@ mod tests {
             Ok(guid)
         };
         let mut packer = saveformat::BlockPacker::new();
-        for (path, content) in files {
+        for (path, content, _, _) in files {
             packer.push(path, content.as_bytes(), &mut on_block).unwrap();
         }
         let packed_files = packer.finish(&mut on_block).unwrap();
-        let count = packed_files.len();
         let m = saveformat::SaveManifest {
             version: 17,
             meta: saveformat::Meta {
@@ -1305,8 +1342,8 @@ mod tests {
             },
             chunks,
             files: packed_files,
-            links: vec![String::new(); count],
-            file_flags: vec![0; count],
+            links: files.iter().map(|(_, _, link, _)| link.to_string()).collect(),
+            file_flags: files.iter().map(|(_, _, _, flag)| *flag).collect(),
             custom: saveformat::CustomFields { version: 0, keys: Vec::new(), values: Vec::new() },
         };
         (saveformat::write(&m), objects)
@@ -1413,6 +1450,24 @@ mod tests {
         assert_eq!(fs::read(generation(&root, &answer).join("a.txt")).unwrap(), b"AAA");
         assert_eq!(fs::read(generation(&root, &answer).join("b.txt")).unwrap(), b"BBB");
         assert!(!root.join("cache/files/b.txt").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn publish_keeps_the_base_link_and_flag_of_unchanged_files() {
+        let root = temp_root("links");
+        fs::write(root.join("cache/files/a.txt"), "AAA").unwrap();
+        fs::write(root.join("saves/b.txt"), "BBB").unwrap();
+        let (bytes, objects) =
+            previous_manifest_tagged(&[("a.txt", "AAA", "OldTarget", 1), ("b.txt", "BBB", "", 0)]);
+        let mut all = vec![(BASE_MANIFEST.to_string(), bytes)];
+        all.extend(objects);
+        let cloud = FakeCloud::new(all);
+        let answer = publish_on(&cloud, &root, &["b.txt"]).unwrap();
+        let written = cloud.object(answer["manifest"].as_str().unwrap()).unwrap();
+        let m = saveformat::read(&written).unwrap();
+        assert_eq!(m.links, ["OldTarget", ""]);
+        assert_eq!(m.file_flags, [1, 0]);
         let _ = fs::remove_dir_all(&root);
     }
 

@@ -249,6 +249,12 @@ object CloudSaves {
             val account = EpicCredentialStore.load(context)?.takeIf { it.accessToken == token }?.accountId.orEmpty()
             if (token == null || account.isEmpty()) null else {
                 val p = prefs(context, store)
+                // A missing key means the catalog lookup failed, not that the game has no filter
+                // attributes (those cache ""): syncing without rules could publish excluded files
+                // into the manifest for good, so fail here and let the next sync retry the lookup.
+                if (!p.contains("cloud_include_$id") || !p.contains("cloud_exclude_$id")) {
+                    throw IOException("Epic cloud save filters are not available yet")
+                }
                 val rules = EpicSaveRules(p.getString("cloud_include_$id", "").orEmpty(), p.getString("cloud_exclude_$id", "").orEmpty())
                 EpicCloud(account, id, token, epicCacheDir(context, account, id), rules)
             }

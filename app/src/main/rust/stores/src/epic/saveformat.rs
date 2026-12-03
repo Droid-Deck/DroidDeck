@@ -845,7 +845,11 @@ mod tests {
         corrupt[last] ^= 0xFF;
         assert!(read(&corrupt).is_err());
         // A lone NUL as an "empty string" (length 1): UE writes 0 instead, and so do we.
-        assert!(read(&wrap_body(&body_with(&[1, 0, 0, 0, 0], &[], &[0, 0, 0, 0, 0]))).is_err());
+        let lone = read(&wrap_body(&body_with(&[1, 0, 0, 0, 0], &[], &[0, 0, 0, 0, 0]))).unwrap_err();
+        assert!(lone.contains("single NUL"), "{lone}");
+        // The same body with a well-formed empty string parses, so the NUL rule is what refused it.
+        let empty = [0u8, 0, 0, 0, 0];
+        assert!(read(&wrap_body(&body_with(&[], &empty, &empty))).is_ok());
         // Not a binary manifest at all.
         assert!(read(br#"{"FileManifestList": []}"#).is_err());
     }

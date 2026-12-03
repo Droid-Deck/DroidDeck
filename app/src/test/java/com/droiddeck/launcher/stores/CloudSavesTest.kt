@@ -554,6 +554,28 @@ class CloudSavesTest {
         assertEquals(CloudSaves.md5(File(saveDir, "slot0.sav")), CloudSaves.baseline(app, Store.EPIC, game)!!.getValue("slot0.sav").localMd5)
     }
 
+    @Test fun aGameWhoseFiltersWereNeverCachedIsNotSynced() {
+        // Both keys are written together or not at all - a failed catalog lookup leaves them
+        // out - so a missing key means unknown, and unknown rules must not sync as "no rules".
+        val game = id
+        val saveDir = wiredEpicGame(game)
+        File(saveDir, "slot0.sav").apply { parentFile!!.mkdirs() }.writeText("played")
+        com.droiddeck.launcher.stores.epic.EpicPrefs.get(app).edit().remove("cloud_include_$game").apply()
+        val publish = com.droiddeck.launcher.stores.epic.EpicSaveSync.engine
+        val snapshot = com.droiddeck.launcher.stores.epic.EpicSaveSync.snapshotEngine
+        var calls = 0
+        com.droiddeck.launcher.stores.epic.EpicSaveSync.engine = { calls++; JSONObject() }
+        com.droiddeck.launcher.stores.epic.EpicSaveSync.snapshotEngine = { calls++; JSONObject() }
+        val r = try {
+            CloudSaves.upload(app, Store.EPIC, game, force = false)
+        } finally {
+            com.droiddeck.launcher.stores.epic.EpicSaveSync.engine = publish
+            com.droiddeck.launcher.stores.epic.EpicSaveSync.snapshotEngine = snapshot
+        }
+        assertEquals("failed", r.result); assertEquals("IOException", r.reason); assertEquals(0, calls)
+        assertTrue(r.detail, r.detail.contains("filters are not available"))
+    }
+
     @Test fun anEngineCollisionRefusalIsTheCaseCollisionFailure() {
         // Two names differing only in case while both spellings exist are refused by the engine
         // (its collision answer), and every trigger retries until the folder is unambiguous -
