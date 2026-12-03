@@ -395,9 +395,10 @@ object GuestWorkers {
         private set
 
     /** Whether the session runs its programs in workers: the native userland, and not turned off. */
-    fun enabled(context: Context): Boolean =
-        android.os.Build.VERSION.SDK_INT >= 30 && com.droiddeck.launcher.session.SessionPrefs.childProcessHandoff(context) &&
-            NativeGuest.enabled(context)
+    fun enabled(context: Context): Boolean = handoffAllowed(context) && NativeGuest.enabled(context)
+
+    private fun handoffAllowed(context: Context): Boolean =
+        android.os.Build.VERSION.SDK_INT >= 30 && com.droiddeck.launcher.session.SessionPrefs.childProcessHandoff(context)
 
     /** How the running session's root was started: in a worker (true) or counted (false); null with none running. */
     @Volatile var sessionRootUncounted: Boolean? = null
@@ -408,7 +409,7 @@ object GuestWorkers {
      * the next one would start.
      */
     fun limitHandled(context: Context): Boolean =
-        sessionRootUncounted ?: (NativeGuest.sessionMode != false && enabled(context))
+        sessionRootUncounted ?: (NativeGuest.sessionMode != false && handoffAllowed(context) && NativeGuest.nextSession(context))
 
     /** Whether pid is a program running in one of the workers. */
     fun runsInWorker(pid: Int): Boolean = pid > 0 && synchronized(slots) { slots.any { it != null && it.started && it.pid == pid } }
