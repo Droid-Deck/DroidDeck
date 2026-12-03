@@ -72,7 +72,8 @@ sed -i '/^# droiddeck-agent-gradle$/,+1d' "$HOME/.bashrc" 2>/dev/null || true
 printf '# droiddeck-agent-gradle\nexport JAVA_HOME=%s ANDROID_HOME="$HOME/android-sdk"\n' "$JAVA_HOME" >> "$HOME/.bashrc"
 mkdir -p "$HOME/.gradle"
 touch "$HOME/.gradle/gradle.properties"
-for setting in "org.gradle.java.home=$JAVA_HOME" "android.aapt2FromMavenOverride=$HOME/aapt2/aapt2"; do
+# Gradle's own settings carry the SDK too, for shells that do not read ~/.bashrc.
+for setting in "org.gradle.java.home=$JAVA_HOME" "android.aapt2FromMavenOverride=$HOME/aapt2/aapt2" "systemProp.android.home=$sdk"; do
   sed -i "/^${setting%%=*}=/d" "$HOME/.gradle/gradle.properties"
   echo "$setting" >> "$HOME/.gradle/gradle.properties"
 done
