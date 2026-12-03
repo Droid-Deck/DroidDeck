@@ -1101,6 +1101,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     } else {
                         putExtra(SessionService.EXTRA_STEAM_URL,
                             com.droiddeck.launcher.frontend.GameLaunchLink.steamUrl(game.gameIdString))
+                        putExtra(SessionService.EXTRA_FRONTEND_STEAM_GAME, true)
                     }
                 }
                 .playing(game), steamSession = true)

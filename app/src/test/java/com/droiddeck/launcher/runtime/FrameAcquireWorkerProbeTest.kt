@@ -58,6 +58,35 @@ class FrameAcquireWorkerProbeTest {
             }
         }
     }
+    @Test fun warmSteamAndExactlyExpectedFirstPartyColdLaunchOnly() {
+        val probe = FrameAcquireWorkerProbe
+        val script = "/usr/local/bin/droiddeck-session"
+        val args = listOf("gamescope", "--backend", "wayland", "--expose-wayland", "-f",
+            "-W", "1280", "-H", "720", "-w", "1280", "-h", "720", "--", script, "steam")
+        val url = com.droiddeck.launcher.frontend.GameLaunchLink.steamUrl("3902570")
+        fun valid(actual: List<String>, expected: String?) = probe.exactGamescopeArgs(actual, expected) { it == script }
+
+        assertTrue(probe.permittedLaunch(null, false))
+        assertFalse(probe.permittedLaunch(null, true))
+        assertTrue(probe.permittedLaunch(url, true))
+        assertFalse(probe.permittedLaunch(url, false))
+        assertTrue(valid(args, null))
+        assertTrue(valid(args + url, url))
+        assertFalse(valid(args + url, null))
+        assertFalse(valid(args, url))
+        assertFalse(valid(args + "steam://rungameid/3902571", url))
+        assertFalse(valid(args + listOf(url, ""), url))
+        assertFalse(valid(args + listOf(url, "--version"), url))
+        assertFalse(valid(args + listOf(url, url), url))
+        assertFalse(valid(args.dropLast(2) + listOf("/tmp/droiddeck-session", "steam", url), url))
+        for (bad in listOf("steam://open/library", "steam://run/3902570", "Steam://rungameid/3902570",
+            "steam://rungameid/03902570", "$url/", "$url?x=1", "$url#x", "$url%20",
+            "$url --version", "steam://rungameid/18446744073709551616", "https://example.test/")) {
+            assertFalse(probe.permittedLaunch(bad, true))
+            assertFalse(valid(args + bad, bad))
+        }
+    }
+
     @Test fun selfStatAndFixedBinderReceiptRejectWrongWorkerAndExtraBytes() {
         val probe = FrameAcquireWorkerProbe
         val fields = (1..18).joinToString(" ")
