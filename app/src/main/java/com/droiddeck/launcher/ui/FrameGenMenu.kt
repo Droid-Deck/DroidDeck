@@ -58,7 +58,7 @@ internal fun FrameGenMenu(
                 OutlinedButton(
                     onClick = pick,
                     enabled = enabled,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = (if (index == 0) focusModifier else Modifier).fillMaxWidth()
                         .padding(top = if (index == 0) 0.dp else 6.dp)
                         .controllerConfirm(enabled = enabled, onClick = pick),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),

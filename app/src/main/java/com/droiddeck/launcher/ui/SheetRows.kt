@@ -2,6 +2,8 @@ package com.droiddeck.launcher.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.droiddeck.launcher.R
@@ -21,7 +23,7 @@ internal fun FrameGenGroup(s: FrontEndState, a: FrontEndActions) {
                     title = stringResource(R.string.frame_gen_title),
                     compact = true,
                     minWidth = 220.dp,
-                ) {
+                ) { firstItemFocus ->
                     FrameGenMenu(
                         mode = s.frameGen,
                         lossless = s.lossless,
@@ -33,6 +35,7 @@ internal fun FrameGenGroup(s: FrontEndState, a: FrontEndActions) {
                             a.onImportLossless()
                             host.open = null
                         },
+                        focusModifier = Modifier.focusRequester(firstItemFocus),
                         legacyButtons = true,
                     )
                 }
