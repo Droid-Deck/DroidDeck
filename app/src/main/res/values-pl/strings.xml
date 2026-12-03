@@ -650,6 +650,9 @@
     <string name="perf_hostname">Nazwa hosta</string>
     <string name="perf_hostname_hint">Nazwa tego urządzenia widoczna dla Steam. Puste pole przywraca %1$s.</string>
     <string name="perf_hostname_invalid">Tylko litery, cyfry i łączniki w środku, do 63 znaków.</string>
+    <string name="perf_desktop_as_user">Pulpit działa jako użytkownik</string>
+    <string name="perf_desktop_as_user_hint">Pulpit, jego aplikacje i terminale działają jako zwykły użytkownik deck zamiast root, dla aplikacji, które odrzucają root. sudo nadal działa. Obowiązuje od następnego pulpitu.</string>
+    <string name="perf_desktop_as_user_needs_native">Wymaga Uruchamiaj bez proot.</string>
     <string name="perf_phantom_warning">Android jest ustawiony tak, że zamknie tę sesję</string>
     <string name="driver_installed">Zainstalowane</string>
     <string name="driver_available">Do pobrania</string>
@@ -1333,6 +1336,16 @@
     <string name="ctrl_joycon_vr">Joy-Cony jako kontrolery VR</string>
     <string name="ctrl_joycon_vr_hint">Gdy działa SteamVR, każdy Joy-Con staje się dłonią. Skieruj go przed siebie i przytrzymaj Home lub Capture, aby go wyśrodkować.</string>
     <string name="setup_animations">Animacje</string>
+    <string name="setup_frosted_background">Matowe</string>
+    <string name="setup_frosted_background_hint">Pokazuje rozmytą tapetę za aplikacją. Zużywa więcej baterii.</string>
+    <string name="setup_frosted_wallpaper">Matowa tapeta</string>
+    <string name="setup_frosted_cards">Matowe karty</string>
+    <string name="setup_frosted_cards_hint">Karty i grupy przepuszczają trochę tapety. Menu i okna dialogowe pozostają nieprzezroczyste.</string>
+    <string name="setup_frosted_cards_needs_wallpaper">Wymaga matowej tapety.</string>
+    <string name="setup_frost_transparency">Przezroczystość tapety</string>
+    <string name="setup_frost_transparency_hint">Ile tapety prześwituje.</string>
+    <string name="setup_frost_card_transparency">Przezroczystość kart</string>
+    <string name="setup_frost_card_transparency_hint">Ile tapety prześwituje przez karty.</string>
     <string name="setup_low_storage_warning">Ostrzegaj o małej ilości miejsca</string>
     <string name="setup_low_storage_warning_hint">Pytaj przed uruchomieniem Steam, gdy wolne miejsce wynosi mniej niż 10 GB.</string>
     <string name="ctrl_layout">Układ</string>
@@ -2499,6 +2512,8 @@
     <string name="phantom_instructions_fix">%1$s Jeśli to niemożliwe, podłącz to urządzenie do komputera z ADB i uruchom poniższe polecenie. Wróć tutaj i sprawdź ponownie.</string>
     <string name="phantom_instructions_off">Sesje Steam mogą się uruchamiać.</string>
     <string name="phantom_instructions_not_applicable">Ta wersja systemu Android nie używa tego limitu.</string>
+    <string name="phantom_title_uncounted">Limitem procesów podrzędnych zajmuje się DroidDeck</string>
+    <string name="phantom_instructions_uncounted">DroidDeck uruchamia większość programów sesji w procesach, których Android nie liczy, dzięki czemu sesja pozostaje znacznie poniżej limitu, a Opcje programisty mogą pozostać wyłączone. Steam i niektóre jego procesy pomocnicze nadal są liczone.</string>
     <string name="phantom_fix_toggle">Włącz „Wyłącz ograniczenia procesów podrzędnych aplikacji” w Opcjach programisty i nie wyłączaj potem Opcji programisty.</string>
     <string name="phantom_fix_no_toggle">Ta wersja systemu Android nie ma dla niego przełącznika. Użyj debugowania bezprzewodowego, aby zmienić go z tego urządzenia.</string>
     <string name="upd_block_no_apk">Ta wersja nie ma pliku do pobrania dla tej kopii DroidDeck.</string>
@@ -4236,4 +4251,7 @@
     <string name="steam_store_linux_build">Ta gra instaluje swoją wersję dla Linuksa. Zainstaluj ją ze Steama.</string>
     <string name="game_zoom_title">Powiększenie gry</string>
     <string name="game_zoom_hint">Dostosuj powiększenie gry w zakresie od 100% do 300%</string>
+    <string name="glasses_shortcut_group">Skrót w grze</string>
+    <string name="glasses_show_shortcut">Pokaż skrót Smart Glasses</string>
+    <string name="glasses_show_shortcut_hint">Pokaż pływający przycisk Smart Glasses nad grą.</string>
 </resources>

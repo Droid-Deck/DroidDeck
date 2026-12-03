@@ -205,15 +205,19 @@ int ahb_swapchain_present(struct dmabuf_buffer *b, struct surface *s, int scene_
     struct droiddeck_dma_buf_sync_file exp = {.flags = DROIDDECK_DMA_BUF_SYNC_READ, .fd = -1};
     if (dmabuf_fd >= 0 && ioctl(dmabuf_fd, DROIDDECK_DMA_BUF_IOCTL_EXPORT_SYNC_FILE, &exp) == 0 && exp.fd >= 0) {
         acquire = exp.fd;
-    } else if (dmabuf_fd >= 0) {
+    } else {
         if (!g_export_failed_logged) {
             g_export_failed_logged = 1;
-            droiddeck_log("layer", "zero-copy: DMA_BUF_IOCTL_EXPORT_SYNC_FILE failed (%s): waiting for each frame on the CPU instead",
-                       strerror(errno));
+            droiddeck_log("layer", "zero-copy: no acquire fence from the game's dma-buf (%s): %s",
+                       dmabuf_fd >= 0 ? strerror(errno) : "no dma-buf fd",
+                       draw ? "its frames are copied instead" : "it cannot be copied, so each frame is waited for on the CPU");
         }
-        struct pollfd p = {.fd = dmabuf_fd, .events = POLLIN};
-        int r;
-        do { r = poll(&p, 1, 100); } while (r < 0 && errno == EINTR);
+        if (dmabuf_fd >= 0) {
+            struct pollfd p = {.fd = dmabuf_fd, .events = POLLIN};
+            int r;
+            do { r = poll(&p, 1, 100); } while (r < 0 && errno == EINTR);
+        }
+        if (draw) return -1;
     }
     int r = sc_layer_present_ahb(ab->ahb, ab->w, ab->h, acquire, (void *)(uintptr_t)ab->id, scene_w, scene_h, draw,
                                  s ? droiddeck_surface_color(s) : NULL, ab->format);

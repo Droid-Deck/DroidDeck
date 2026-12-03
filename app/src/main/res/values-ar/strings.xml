@@ -654,6 +654,9 @@
     <string name="perf_hostname">اسم المضيف</string>
     <string name="perf_hostname_hint">الاسم الذي يراه Steam لهذا الجهاز. اتركه خاليًا للاستعادة إلى %1$s.</string>
     <string name="perf_hostname_invalid">أحرف وأرقام وشرطات داخلية فقط، حتى 63 حرفًا.</string>
+    <string name="perf_desktop_as_user">تشغيل سطح المكتب كمستخدم</string>
+    <string name="perf_desktop_as_user_hint">يعمل سطح المكتب وتطبيقاته وطرفياته كمستخدم عادي باسم deck بدلًا من root، للتطبيقات التي ترفض root. يظل sudo يعمل. يسري على سطح المكتب التالي.</string>
+    <string name="perf_desktop_as_user_needs_native">يتطلب التشغيل دون proot.</string>
     <string name="perf_phantom_warning">Android مهيَّأ لإنهاء هذه الجلسة</string>
     <string name="driver_installed">مثبّت</string>
     <string name="driver_available">متاح للتنزيل</string>
@@ -1347,6 +1350,16 @@
     <string name="ctrl_joycon_vr">أجهزة Joy-Con كوحدات تحكم VR</string>
     <string name="ctrl_joycon_vr_hint">أثناء تشغيل SteamVR، يصبح كل Joy-Con يدًا. وجّهه إلى الأمام واضغط مطولًا على Home أو Capture لإعادة توسيطه.</string>
     <string name="setup_animations">الرسوم المتحركة</string>
+    <string name="setup_frosted_background">مصنفر</string>
+    <string name="setup_frosted_background_hint">يعرض خلفية الشاشة مموّهة خلف المشغّل. يستهلك طاقة بطارية أكثر.</string>
+    <string name="setup_frosted_wallpaper">خلفية مصنفرة</string>
+    <string name="setup_frosted_cards">بطاقات مصنفرة</string>
+    <string name="setup_frosted_cards_hint">تُظهر البطاقات والمجموعات قليلًا من الخلفية. تبقى القوائم والحوارات معتمة.</string>
+    <string name="setup_frosted_cards_needs_wallpaper">يتطلب الخلفية المصنفرة.</string>
+    <string name="setup_frost_transparency">شفافية الخلفية</string>
+    <string name="setup_frost_transparency_hint">مقدار ما يظهر من الخلفية.</string>
+    <string name="setup_frost_card_transparency">شفافية البطاقات</string>
+    <string name="setup_frost_card_transparency_hint">مقدار ما يظهر من الخلفية عبر البطاقات.</string>
     <string name="setup_low_storage_warning">التحذير عند انخفاض مساحة التخزين</string>
     <string name="setup_low_storage_warning_hint">اسأل قبل تشغيل Steam عندما تكون المساحة الحرة أقل من 10 جيجابايت.</string>
     <string name="ctrl_layout">التخطيط</string>
@@ -2551,6 +2564,8 @@
     <string name="phantom_instructions_fix">%1$s إذا لم يكن ذلك ممكنًا، وصِّل هذا الجهاز بكمبيوتر يستخدم ADB ونفِّذ الأمر أدناه. عُد إلى هنا وتحقَّق مرة أخرى.</string>
     <string name="phantom_instructions_off">يمكن بدء جلسات Steam.</string>
     <string name="phantom_instructions_not_applicable">لا يستخدم إصدار Android هذا هذا الحدّ.</string>
+    <string name="phantom_title_uncounted">يتولى DroidDeck حد العمليات الفرعية</string>
+    <string name="phantom_instructions_uncounted">يشغّل DroidDeck معظم برامج الجلسة في عمليات لا يحتسبها Android، ما يبقي الجلسة دون الحد بكثير، لذا يمكن إبقاء خيارات المطوّرين متوقفة. ما زال Steam وبعض أدواته المساعدة محتسبة.</string>
     <string name="phantom_fix_toggle">فعِّل «إيقاف القيود المفروضة على العمليات الثانوية» في خيارات المطوّرين، واترك خيارات المطوّرين مفعَّلة بعد ذلك.</string>
     <string name="phantom_fix_no_toggle">لا يحتوي إصدار Android هذا على مفتاح لذلك. استخدِم تصحيح الأخطاء اللاسلكي لتغييره من هذا الجهاز.</string>
     <string name="upd_block_no_apk">لا يتوفّر تنزيل لهذا الإصدار الخاص بهذه النسخة من DroidDeck.</string>
@@ -4316,4 +4331,7 @@
     <string name="steam_store_linux_build">تثبّت هذه اللعبة إصدار Linux الخاص بها. ثبّتها من Steam.</string>
     <string name="game_zoom_title">تكبير اللعبة</string>
     <string name="game_zoom_hint">اضبط تكبير اللعبة من 100% إلى 300%</string>
+    <string name="glasses_shortcut_group">اختصار داخل اللعبة</string>
+    <string name="glasses_show_shortcut">إظهار اختصار النظارات الذكية</string>
+    <string name="glasses_show_shortcut_hint">إظهار زر النظارات الذكية العائم فوق اللعبة.</string>
 </resources>

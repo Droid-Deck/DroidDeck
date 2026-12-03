@@ -646,6 +646,9 @@
     <string name="perf_hostname">Vertsnavn</string>
     <string name="perf_hostname_hint">Navnet Steam ser for denne enheten. Tomt gjenoppretter %1$s.</string>
     <string name="perf_hostname_invalid">Bare bokstaver, tall og bindestreker inni navnet, opptil 63 tegn.</string>
+    <string name="perf_desktop_as_user">Skrivebordet kjører som bruker</string>
+    <string name="perf_desktop_as_user_hint">Skrivebordet, appene og terminalene kjører som den vanlige brukeren deck i stedet for root, for apper som avviser root. sudo virker fortsatt. Gjelder fra neste skrivebord.</string>
+    <string name="perf_desktop_as_user_needs_native">Krever Kjør uten proot.</string>
     <string name="perf_phantom_warning">Android er satt til å avslutte denne sesjonen</string>
     <string name="driver_installed">Installert</string>
     <string name="driver_available">Tilgjengelig for nedlasting</string>
@@ -1319,6 +1322,16 @@
     <string name="ctrl_joycon_vr">Joy-Con som VR-kontrollere</string>
     <string name="ctrl_joycon_vr_hint">Mens SteamVR kjører, blir hver Joy-Con en hånd. Pek den fremover og hold inne Home eller Capture for å sentrere den på nytt.</string>
     <string name="setup_animations">Animasjoner</string>
+    <string name="setup_frosted_background">Matt</string>
+    <string name="setup_frosted_background_hint">Viser bakgrunnsbildet ditt uskarpt bak launcheren. Bruker mer batteri.</string>
+    <string name="setup_frosted_wallpaper">Matt bakgrunnsbilde</string>
+    <string name="setup_frosted_cards">Matte kort</string>
+    <string name="setup_frosted_cards_hint">Kort og grupper slipper litt av bakgrunnsbildet gjennom. Menyer og dialoger forblir heldekkende.</string>
+    <string name="setup_frosted_cards_needs_wallpaper">Krever matt bakgrunnsbilde.</string>
+    <string name="setup_frost_transparency">Bakgrunnens gjennomsiktighet</string>
+    <string name="setup_frost_transparency_hint">Hvor mye av bakgrunnsbildet som synes gjennom.</string>
+    <string name="setup_frost_card_transparency">Kortenes gjennomsiktighet</string>
+    <string name="setup_frost_card_transparency_hint">Hvor mye av bakgrunnsbildet som synes gjennom kortene.</string>
     <string name="setup_low_storage_warning">Advar når lagringsplassen er lav</string>
     <string name="setup_low_storage_warning_hint">Spør før Steam startes når ledig plass er under 10 GB.</string>
     <string name="ctrl_layout">Oppsett</string>
@@ -2447,6 +2460,8 @@
     <string name="phantom_instructions_fix">%1$s Hvis det ikke er mulig, koble denne enheten til en datamaskin med ADB og kjør kommandoen under. Kom tilbake hit og kontroller igjen.</string>
     <string name="phantom_instructions_off">Steam-sesjoner kan starte.</string>
     <string name="phantom_instructions_not_applicable">Denne Android-versjonen bruker ikke denne grensen.</string>
+    <string name="phantom_title_uncounted">DroidDeck håndterer grensen for underprosesser</string>
+    <string name="phantom_instructions_uncounted">DroidDeck kjører de fleste programmene i økten i prosesser som Android ikke teller med, så økten holder seg godt under grensen og utvikleralternativer kan forbli av. Steam og noen av hjelpeprosessene dens telles fortsatt.</string>
     <string name="phantom_fix_toggle">Slå på «Slå av begrensninger for underordnede prosesser» i Utvikleralternativer, og la Utvikleralternativer stå på etterpå.</string>
     <string name="phantom_fix_no_toggle">Denne Android-versjonen har ingen bryter for det. Bruk trådløs feilsøking for å endre det fra denne enheten.</string>
     <string name="upd_block_no_apk">Denne builden har ingen nedlasting for denne kopien av DroidDeck.</string>
@@ -4156,4 +4171,7 @@
     <string name="steam_store_linux_build">Dette spillet installerer Linux-versjonen sin. Installer det fra Steam.</string>
     <string name="game_zoom_title">Spillzoom</string>
     <string name="game_zoom_hint">Juster spillforstørrelsen fra 100 % til 300 %</string>
+    <string name="glasses_shortcut_group">Snarvei i spillet</string>
+    <string name="glasses_show_shortcut">Vis Smart Glasses-snarvei</string>
+    <string name="glasses_show_shortcut_hint">Vis den flytende Smart Glasses-knappen over spillet.</string>
 </resources>

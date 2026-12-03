@@ -49,6 +49,7 @@ fun PerformancePage(
     prootNoSeccomp: Boolean,
     prootFastPath: Boolean,
     nativeUserland: Boolean,
+    desktopAsUser: Boolean,
     cursorComposite: Boolean,
     guestHostname: String,
     phantomWarning: String?,
@@ -67,6 +68,7 @@ fun PerformancePage(
     onProotNoSeccomp: (Boolean) -> Unit,
     onProotFastPath: (Boolean) -> Unit,
     onNativeUserland: (Boolean) -> Unit,
+    onDesktopAsUser: (Boolean) -> Unit,
     onCursorComposite: (Boolean) -> Unit,
     onGuestHostname: (String) -> Unit,
     onClientCore: (Int, Boolean) -> Unit,
@@ -194,6 +196,12 @@ fun PerformancePage(
                     modifier = Modifier.width(220.dp).focusGlide(),
                 )
             }
+            ToggleRow(
+                host, "desktopasuser", stringResource(R.string.perf_desktop_as_user),
+                stringResource(if (nativeUserland) R.string.perf_desktop_as_user_hint else R.string.perf_desktop_as_user_needs_native),
+                desktopAsUser && nativeUserland, enabled = nativeUserland,
+                onChange = onDesktopAsUser,
+            )
         }
         if (phantomWarning != null) {
             Spacer(Modifier.height(16.dp))

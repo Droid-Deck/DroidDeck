@@ -650,6 +650,9 @@
     <string name="perf_hostname">Ім’я хоста</string>
     <string name="perf_hostname_hint">Ім’я, яке Steam бачить для цього пристрою. Порожнє значення відновлює %1$s.</string>
     <string name="perf_hostname_invalid">Лише літери, цифри та дефіси всередині, до 63 символів.</string>
+    <string name="perf_desktop_as_user">Робочий стіл від імені користувача</string>
+    <string name="perf_desktop_as_user_hint">Робочий стіл, його застосунки й термінали працюють від імені звичайного користувача deck замість root — для застосунків, які відмовляються працювати від root. sudo і далі працює. Застосовується до наступного запуску робочого столу.</string>
+    <string name="perf_desktop_as_user_needs_native">Потрібен «Запуск без proot».</string>
     <string name="perf_phantom_warning">Android налаштовано завершувати цей сеанс</string>
     <string name="driver_installed">Встановлено</string>
     <string name="driver_available">Доступно для завантаження</string>
@@ -1333,6 +1336,16 @@
     <string name="ctrl_joycon_vr">Joy-Con як VR-контролери</string>
     <string name="ctrl_joycon_vr_hint">Поки працює SteamVR, кожен Joy-Con стає рукою. Спрямуйте його вперед і утримуйте Home або Capture, щоб знову його відцентрувати.</string>
     <string name="setup_animations">Анімації</string>
+    <string name="setup_frosted_background">Матове скло</string>
+    <string name="setup_frosted_background_hint">Показує розмиті шпалери за лаунчером. Витрачає більше заряду.</string>
+    <string name="setup_frosted_wallpaper">Матові шпалери</string>
+    <string name="setup_frosted_cards">Матові картки</string>
+    <string name="setup_frosted_cards_hint">Крізь картки та групи трохи просвічують шпалери. Меню й діалоги лишаються непрозорими.</string>
+    <string name="setup_frosted_cards_needs_wallpaper">Потрібні матові шпалери.</string>
+    <string name="setup_frost_transparency">Прозорість шпалер</string>
+    <string name="setup_frost_transparency_hint">Наскільки просвічують шпалери.</string>
+    <string name="setup_frost_card_transparency">Прозорість карток</string>
+    <string name="setup_frost_card_transparency_hint">Наскільки шпалери просвічують крізь картки.</string>
     <string name="setup_low_storage_warning">Попереджати про брак місця</string>
     <string name="setup_low_storage_warning_hint">Питати перед запуском Steam, якщо вільно менше 10 ГБ.</string>
     <string name="ctrl_layout">Розкладка</string>
@@ -2499,6 +2512,8 @@
     <string name="phantom_instructions_fix">%1$s Якщо це неможливо, підключіть цей пристрій до комп’ютера з ADB і виконайте команду нижче. Потім поверніться сюди і перевірте ще раз.</string>
     <string name="phantom_instructions_off">Сеанси Steam можуть запускатися.</string>
     <string name="phantom_instructions_not_applicable">Ця версія Android не використовує це обмеження.</string>
+    <string name="phantom_title_uncounted">Обмеження дочірніх процесів обходить DroidDeck</string>
+    <string name="phantom_instructions_uncounted">DroidDeck запускає більшість програм сеансу в процесах, які Android не враховує, тож сеанс залишається значно нижче ліміту і параметри розробника можна не вмикати. Steam і деякі його допоміжні процеси все ще враховуються.</string>
     <string name="phantom_fix_toggle">Увімкніть «Вимкнути обмеження для дочірніх процесів» у розділі «Параметри розробника» і залишіть «Параметри розробника» увімкненими після цього.</string>
     <string name="phantom_fix_no_toggle">У цій версії Android немає перемикача для цього. Змініть це з цього пристрою за допомогою бездротового налагодження.</string>
     <string name="upd_block_no_apk">У цій збірці немає завантаження для цієї копії DroidDeck.</string>
@@ -4236,4 +4251,7 @@
     <string name="steam_store_linux_build">Ця гра встановлює свою версію для Linux. Установіть її зі Steam.</string>
     <string name="game_zoom_title">Масштаб гри</string>
     <string name="game_zoom_hint">Налаштуйте збільшення гри від 100% до 300%</string>
+    <string name="glasses_shortcut_group">Ярлик у грі</string>
+    <string name="glasses_show_shortcut">Показувати ярлик Smart Glasses</string>
+    <string name="glasses_show_shortcut_hint">Показувати плаваючу кнопку Smart Glasses поверх гри.</string>
 </resources>

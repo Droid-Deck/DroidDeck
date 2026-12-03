@@ -644,6 +644,9 @@
     <string name="perf_hostname">ホスト名</string>
     <string name="perf_hostname_hint">Steamがこのデバイスを認識する名前。空にすると%1$sに戻ります。</string>
     <string name="perf_hostname_invalid">英数字と中間のハイフンのみ使用でき、最大63文字です。</string>
+    <string name="perf_desktop_as_user">デスクトップをユーザーとして実行</string>
+    <string name="perf_desktop_as_user_hint">デスクトップとそのアプリやターミナルを root ではなく一般ユーザー deck として実行します。root を拒否するアプリ向けです。sudo は引き続き使えます。次回のデスクトップから適用されます。</string>
+    <string name="perf_desktop_as_user_needs_native">proot なしで実行が必要です。</string>
     <string name="perf_phantom_warning">Androidがこのセッションを終了するように設定されています</string>
     <string name="driver_installed">インストール済み</string>
     <string name="driver_available">ダウンロード可能</string>
@@ -1313,6 +1316,16 @@
     <string name="ctrl_joycon_vr">Joy-ConをVRコントローラーとして使う</string>
     <string name="ctrl_joycon_vr_hint">SteamVRの実行中は各Joy-Conが手になります。前に向けてHOMEボタンかキャプチャーボタンを長押しすると、向きを合わせ直します。</string>
     <string name="setup_animations">アニメーション</string>
+    <string name="setup_frosted_background">すりガラス</string>
+    <string name="setup_frosted_background_hint">ランチャーの背後に壁紙をぼかして表示します。バッテリーの消費が増えます。</string>
+    <string name="setup_frosted_wallpaper">すりガラスの壁紙</string>
+    <string name="setup_frosted_cards">すりガラスのカード</string>
+    <string name="setup_frosted_cards_hint">カードやグループから壁紙が少し透けて見えます。メニューとダイアログは不透明のままです。</string>
+    <string name="setup_frosted_cards_needs_wallpaper">すりガラスの壁紙が必要です。</string>
+    <string name="setup_frost_transparency">壁紙の透明度</string>
+    <string name="setup_frost_transparency_hint">壁紙がどれだけ透けて見えるか。</string>
+    <string name="setup_frost_card_transparency">カードの透明度</string>
+    <string name="setup_frost_card_transparency_hint">カード越しに壁紙がどれだけ透けて見えるか。</string>
     <string name="setup_low_storage_warning">ストレージ残量が少ないときに警告する</string>
     <string name="setup_low_storage_warning_hint">空き容量が 10 GB 未満のとき、Steam を起動する前に確認します。</string>
     <string name="ctrl_layout">レイアウト</string>
@@ -2422,6 +2435,8 @@
     <string name="phantom_instructions_fix">%1$s それができない場合は、このデバイスをADBが使えるPCに接続し、以下のコマンドを実行してください。その後ここに戻って再確認してください。</string>
     <string name="phantom_instructions_off">Steamセッションを開始できます。</string>
     <string name="phantom_instructions_not_applicable">このAndroidバージョンではこの制限は使用されません。</string>
+    <string name="phantom_title_uncounted">子プロセスの制限は DroidDeck が対処します</string>
+    <string name="phantom_instructions_uncounted">DroidDeck はセッションのほとんどのプログラムを Android が数えないプロセスで実行するため、セッションは上限を大きく下回り、開発者向けオプションはオフのままでかまいません。Steam とその補助プロセスの一部は引き続き数えられます。</string>
     <string name="phantom_fix_toggle">開発者向けオプションで「子プロセスの制限を無効化」をオンにし、その後も開発者向けオプションをオンのままにしてください。</string>
     <string name="phantom_fix_no_toggle">このAndroidバージョンにはこのスイッチがありません。ワイヤレスデバッグを使って、このデバイスから変更してください。</string>
     <string name="upd_block_no_apk">このビルドには、このDroidDeckコピー用のダウンロードがありません。</string>
@@ -4126,4 +4141,7 @@
     <string name="steam_store_linux_build">このゲームは Linux 版をインストールします。Steam からインストールしてください。</string>
     <string name="game_zoom_title">ゲームズーム</string>
     <string name="game_zoom_hint">ゲームの拡大率を100%から300%の間で調整します</string>
+    <string name="glasses_shortcut_group">ゲーム内ショートカット</string>
+    <string name="glasses_show_shortcut">Smart Glasses のショートカットを表示</string>
+    <string name="glasses_show_shortcut_hint">ゲーム画面上に Smart Glasses のフローティングボタンを表示します。</string>
 </resources>

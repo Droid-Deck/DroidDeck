@@ -644,6 +644,9 @@
     <string name="perf_hostname">Tên máy chủ</string>
     <string name="perf_hostname_hint">Tên mà Steam thấy cho thiết bị này. Để trống để khôi phục %1$s.</string>
     <string name="perf_hostname_invalid">Chỉ chữ, số và gạch ngang ở giữa, tối đa 63 ký tự.</string>
+    <string name="perf_desktop_as_user">Màn hình nền chạy dưới dạng người dùng</string>
+    <string name="perf_desktop_as_user_hint">Màn hình nền, các ứng dụng và terminal của nó chạy dưới người dùng thường deck thay vì root, cho các ứng dụng từ chối root. sudo vẫn hoạt động. Áp dụng cho lần mở màn hình nền tiếp theo.</string>
+    <string name="perf_desktop_as_user_needs_native">Cần bật Chạy không cần proot.</string>
     <string name="perf_phantom_warning">Android được đặt để tắt phiên này</string>
     <string name="driver_installed">Đã cài</string>
     <string name="driver_available">Có thể tải</string>
@@ -1313,6 +1316,16 @@
     <string name="ctrl_joycon_vr">Dùng Joy-Con làm tay cầm VR</string>
     <string name="ctrl_joycon_vr_hint">Khi SteamVR đang chạy, mỗi Joy-Con trở thành một bàn tay. Hướng nó về phía trước rồi giữ Home hoặc Capture để căn giữa lại.</string>
     <string name="setup_animations">Hiệu ứng chuyển động</string>
+    <string name="setup_frosted_background">Mờ</string>
+    <string name="setup_frosted_background_hint">Hiển thị hình nền được làm mờ phía sau launcher. Tốn pin hơn.</string>
+    <string name="setup_frosted_wallpaper">Hình nền mờ</string>
+    <string name="setup_frosted_cards">Thẻ mờ</string>
+    <string name="setup_frosted_cards_hint">Thẻ và nhóm để lộ một chút hình nền. Menu và hộp thoại vẫn đặc.</string>
+    <string name="setup_frosted_cards_needs_wallpaper">Cần bật Hình nền mờ.</string>
+    <string name="setup_frost_transparency">Độ trong suốt của hình nền</string>
+    <string name="setup_frost_transparency_hint">Mức hình nền hiện qua.</string>
+    <string name="setup_frost_card_transparency">Độ trong suốt của thẻ</string>
+    <string name="setup_frost_card_transparency_hint">Mức hình nền hiện qua các thẻ.</string>
     <string name="setup_low_storage_warning">Cảnh báo khi dung lượng lưu trữ thấp</string>
     <string name="setup_low_storage_warning_hint">Hỏi trước khi khởi động Steam khi dung lượng trống dưới 10 GB.</string>
     <string name="ctrl_layout">Bố cục</string>
@@ -2422,6 +2435,8 @@
     <string name="phantom_instructions_fix">%1$s Nếu không thể, hãy kết nối thiết bị này với một máy tính có ADB và chạy lệnh dưới đây. Quay lại đây và kiểm tra lại.</string>
     <string name="phantom_instructions_off">Phiên Steam có thể khởi động.</string>
     <string name="phantom_instructions_not_applicable">Phiên bản Android này không dùng giới hạn này.</string>
+    <string name="phantom_title_uncounted">DroidDeck xử lý giới hạn tiến trình con</string>
+    <string name="phantom_instructions_uncounted">DroidDeck chạy hầu hết các chương trình của phiên trong những tiến trình mà Android không tính, nên phiên luôn ở dưới giới hạn khá xa và có thể để tắt Tùy chọn cho nhà phát triển. Steam và một số tiến trình phụ trợ của nó vẫn được tính.</string>
     <string name="phantom_fix_toggle">Bật “Tắt các mục hạn chế đối với tiến trình con” trong Developer options, và giữ Developer options luôn mở sau đó.</string>
     <string name="phantom_fix_no_toggle">Phiên bản Android này không có công tắc cho việc đó. Dùng Gỡ lỗi qua mạng không dây để đổi nó từ thiết bị này.</string>
     <string name="upd_block_no_apk">Bản build này không có tệp tải cho bản DroidDeck này.</string>
@@ -4126,4 +4141,7 @@
     <string name="steam_store_linux_build">Trò chơi này cài bản dành cho Linux. Hãy cài từ Steam.</string>
     <string name="game_zoom_title">Thu phóng trò chơi</string>
     <string name="game_zoom_hint">Điều chỉnh độ phóng đại trò chơi từ 100% đến 300%</string>
+    <string name="glasses_shortcut_group">Lối tắt trong trò chơi</string>
+    <string name="glasses_show_shortcut">Hiển thị lối tắt Smart Glasses</string>
+    <string name="glasses_show_shortcut_hint">Hiển thị nút Smart Glasses nổi phía trên trò chơi.</string>
 </resources>

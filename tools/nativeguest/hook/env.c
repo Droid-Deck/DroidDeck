@@ -99,6 +99,7 @@ static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const
     int has_exec_loader = 0;
     int has_preload_list = 0;
     const char *preload_value = NULL;
+    const char *become = NULL;
     while (envp && envp[count]) {
         const char *e = envp[count];
         switch (e[0]) {
@@ -127,6 +128,7 @@ static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const
             else if (strncmp(e, "DDNATV_HOSTNAME=", 16) == 0) has_hostname = 1;
             else if (strncmp(e, "DDNATV_LINK_ROOT=", 17) == 0) has_link_root = 1;
             else if (strncmp(e, "DDNATV_EXEC=", 12) == 0) has_exec_loader = 1;
+            else if (strncmp(e, "DDNATV_BECOME=", 14) == 0) become = e + 14;
             else if (strncmp(e, "DPKG_DEB_THREADS_MAX=", 21) == 0) has_threads_max = 1;
             else if (strncmp(e, "DEBIAN_FRONTEND=", 16) == 0) has_frontend = 1;
             else if (strncmp(e, "DEBCONF_FRONTEND=", 17) == 0) has_debconf_frontend = 1;
@@ -138,9 +140,23 @@ static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const
         count++;
     }
 
-    char **new_env = calloc(count + 25, sizeof(char *));
+    char **new_env = calloc(count + 26, sizeof(char *));
     int dst = 0;
+    // The user the program runs as (hardlinks.c): this process's, whatever the environment it passes
+    // says, unless DDNATV_BECOME asks for one, or the program is set-user-ID root's (the app's files
+    // are root's), as the kernel would start it. First in the block, where a peer looks (sockets.c).
+    int as_app = app_user_mode();
+    if (become) as_app = strcmp(become, "app") == 0;
+    else if (as_app && real_exe && real_exe[0] == '/') {
+        struct stat st;
+        if (real_fstatat(AT_FDCWD, real_exe, &st, 0) == 0 && S_ISREG(st.st_mode) && (st.st_mode & S_ISUID)
+            && st.st_uid == app_uid_now()) as_app = 0;
+    }
+    if (as_app) new_env[dst++] = strdup("DDNATV_USER=app");
     for (int i = 0; i < count; i++) {
+        if (envp[i][0] == 'D' && (strncmp(envp[i], "DDNATV_USER=", 12) == 0 || strncmp(envp[i], "DDNATV_BECOME=", 14) == 0)) {
+            continue;
+        }
         if (has_preload && envp[i][0] == 'L' && strncmp(envp[i], "LD_PRELOAD=", 11) == 0) {
             // ld.so opens these itself: the guest's paths are mapped to the rootfs, and the libraries every
             // program loads (DDNATV_PRELOAD) come first

@@ -25,7 +25,7 @@ class CiChecksTest(unittest.TestCase):
         self.assertIn("gitValue(['show', '-s', '--format=%ct', '--end-of-options', sourceCommit])", gradle)
 
     def test_robolectric_cache_saves_and_restores_the_same_absolute_path(self):
-        steps = yaml.safe_load((ROOT / '.github/workflows/build.yml').read_text())['jobs']['build']['steps']
+        steps = yaml.safe_load((ROOT / '.github/workflows/unit-tests.yml').read_text())['jobs']['unit-tests']['steps']
         caches = [step['with'] for step in steps if step.get('uses', '').startswith('actions/cache')]
         for cache in caches:
             for path in cache['path'].split('\n'):
@@ -34,13 +34,17 @@ class CiChecksTest(unittest.TestCase):
         self.assertEqual(robolectric, ['${{ steps.robolectric-jars.outputs.path }}'] * 2)
 
     def test_unit_test_retry_requires_maven_exception(self):
-        steps = yaml.safe_load((ROOT / '.github/workflows/build.yml').read_text())['jobs']['build']['steps']
+        steps = yaml.safe_load((ROOT / '.github/workflows/unit-tests.yml').read_text())['jobs']['unit-tests']['steps']
         run = next(step['run'] for step in steps if step.get('id') == 'unit-tests')
         line = next(line for line in run.splitlines() if 'grep -Eq' in line)
         pattern = shlex.split(line)[shlex.split(line).index('-Eq') + 1]
         for log, expected in (
             ("Caused by: org.gradle.internal.resource.transport.http.HttpErrorStatusCodeException: Could not GET 'https://repo.maven.apache.org/maven2/a.jar'. Received status code 429 from server: Too Many Requests", 0),
             ("Caused by: java.io.IOException: Server returned HTTP response code: 429 for URL: https://repo.maven.apache.org/maven2/a.jar", 0),
+            ("Caused by: org.gradle.internal.resource.transport.http.HttpErrorStatusCodeException: Could not GET 'https://repo1.maven.org/maven2/a.jar'. Received status code 429 from server: Too Many Requests", 0),
+            ("Caused by: java.io.IOException: Server returned HTTP response code: 429 for URL: https://repo1.maven.org/maven2/a.pom.sha512", 0),
+            ("Caused by: java.io.IOException: Server returned HTTP response code: 429 for URL: https://example.org/a.jar", 1),
+            ("Caused by: java.io.IOException: Server returned HTTP response code: 500 for URL: https://repo1.maven.org/maven2/a.jar", 1),
             ("SomeTest > test FAILED: Too Many Requests", 1),
             ("Caused by: java.lang.AssertionError: HTTP 429", 1),
         ):
@@ -59,14 +63,45 @@ class CiChecksTest(unittest.TestCase):
         self.assertEqual(result.strip(), '2')
 
     def test_build_and_tests_use_identical_generated_metadata(self):
-        jobs = yaml.safe_load((ROOT / '.github/workflows/build.yml').read_text())['jobs']
-        steps = {step.get('id'): step for step in jobs['build']['steps']}
-        self.assertEqual(steps['build']['env'], steps['unit-tests']['env'])
-        self.assertIn('DROIDDECK_BUILD_LABEL', steps['unit-tests']['env'])
-        self.assertIn('SGDB_API_KEY', steps['unit-tests']['env'])
+        build = {step.get('id'): step for step in
+                 yaml.safe_load((ROOT / '.github/workflows/build.yml').read_text())['jobs']['build']['steps']}
+        tests = {step.get('id'): step for step in
+                 yaml.safe_load((ROOT / '.github/workflows/unit-tests.yml').read_text())['jobs']['unit-tests']['steps']}
+        self.assertEqual(build['build']['env'], tests['unit-tests']['env'])
+        self.assertIn('DROIDDECK_BUILD_LABEL', tests['unit-tests']['env'])
+        self.assertIn('SGDB_API_KEY', tests['unit-tests']['env'])
+        self.assertEqual(build['build-label'], tests['build-label'])
         gradle = (ROOT / 'app/build.gradle').read_text()
         self.assertIn("outputs.doNotCacheIf('CI executes the test suite on every run') { true }", gradle)
         self.assertIn('outputs.upToDateWhen { false }', gradle)
+
+    def test_unit_tests_do_not_hold_up_the_apk(self):
+        build = yaml.safe_load((ROOT / '.github/workflows/build.yml').read_text())
+        for step in build['jobs']['build']['steps']:
+            self.assertNotIn('UnitTest', step.get('run', ''))
+        tests = yaml.safe_load((ROOT / '.github/workflows/unit-tests.yml').read_text())
+        for event in ('push', 'pull_request'):
+            self.assertEqual(tests[True][event], build[True][event])
+        authorship = yaml.safe_load((ROOT / '.github/workflows/authorship.yml').read_text())
+        self.assertEqual(set(authorship[True]['workflow_run']['workflows']), {build['name'], tests['name']})
+        self.assertIn('workflow_run.head_sha', authorship['concurrency']['group'])
+        self.assertFalse(authorship['concurrency']['cancel-in-progress'])
+        self.assertIn('unit-tests.yml', (ROOT / '.github/workflows/release.yml').read_text())
+        run = next(step['run'] for step in tests['jobs']['unit-tests']['steps'] if step.get('id') == 'unit-tests')
+        self.assertIn('-PunitTestsOnly=true', run)
+
+    def test_apk_and_unit_tests_pin_the_same_pr_event_base(self):
+        for filename, job, name in (
+            ("build.yml", "source", "Pin and merge the APK source"),
+            ("unit-tests.yml", "unit-tests", "Merge the pinned APK base"),
+        ):
+            with self.subTest(workflow=filename):
+                workflow = yaml.safe_load((ROOT / ".github/workflows" / filename).read_text())
+                step = next(step for step in workflow["jobs"][job]["steps"] if step.get("name") == name)
+                self.assertEqual(step["env"]["PR_BASE_SHA"], "${{ github.event.pull_request.base.sha }}")
+                self.assertIn('git fetch --no-tags origin "$PR_BASE_SHA"', step["run"])
+                self.assertIn("git merge --no-ff --no-edit FETCH_HEAD", step["run"])
+                self.assertIn("github.event.pull_request.base.sha", workflow["run-name"])
 
     def test_independent_jobs_wait_only_for_the_pinned_source(self):
         jobs = yaml.safe_load((ROOT / '.github/workflows/build.yml').read_text())['jobs']

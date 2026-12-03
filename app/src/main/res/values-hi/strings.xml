@@ -646,6 +646,9 @@
     <string name="perf_hostname">होस्ट नाम</string>
     <string name="perf_hostname_hint">वह नाम जो Steam इस डिवाइस के लिए देखता है। खाली छोड़ने पर %1$s वापस आ जाता है।</string>
     <string name="perf_hostname_invalid">सिर्फ़ अक्षर, अंक और बीच के हाइफ़न, 63 वर्णों तक।</string>
+    <string name="perf_desktop_as_user">डेस्कटॉप उपयोगकर्ता के रूप में चलता है</string>
+    <string name="perf_desktop_as_user_hint">डेस्कटॉप, उसके ऐप और टर्मिनल root के बजाय सामान्य उपयोगकर्ता deck के रूप में चलते हैं, उन ऐप के लिए जो root को अस्वीकार करते हैं। sudo फिर भी काम करता है। अगले डेस्कटॉप पर लागू होता है।</string>
+    <string name="perf_desktop_as_user_needs_native">proot के बिना चलाएँ आवश्यक है।</string>
     <string name="perf_phantom_warning">Android इस सेशन को बंद करने के लिए सेट है</string>
     <string name="driver_installed">इंस्टॉल है</string>
     <string name="driver_available">डाउनलोड के लिए उपलब्ध</string>
@@ -1319,6 +1322,16 @@
     <string name="ctrl_joycon_vr">Joy-Con को VR कंट्रोलर की तरह</string>
     <string name="ctrl_joycon_vr_hint">SteamVR चलते समय हर Joy-Con एक हाथ बन जाता है। उसे सामने की ओर करें और फिर से केंद्रित करने के लिए Home या Capture दबाए रखें।</string>
     <string name="setup_animations">एनिमेशन</string>
+    <string name="setup_frosted_background">फ़्रॉस्टेड</string>
+    <string name="setup_frosted_background_hint">लॉन्चर के पीछे आपका वॉलपेपर धुंधला दिखाता है। ज़्यादा बैटरी खर्च होती है।</string>
+    <string name="setup_frosted_wallpaper">फ़्रॉस्टेड वॉलपेपर</string>
+    <string name="setup_frosted_cards">फ़्रॉस्टेड कार्ड</string>
+    <string name="setup_frosted_cards_hint">कार्ड और समूह वॉलपेपर का थोड़ा हिस्सा दिखाते हैं। मेन्यू और डायलॉग ठोस रहते हैं।</string>
+    <string name="setup_frosted_cards_needs_wallpaper">फ़्रॉस्टेड वॉलपेपर ज़रूरी है।</string>
+    <string name="setup_frost_transparency">वॉलपेपर की पारदर्शिता</string>
+    <string name="setup_frost_transparency_hint">वॉलपेपर कितना दिखता है।</string>
+    <string name="setup_frost_card_transparency">कार्ड की पारदर्शिता</string>
+    <string name="setup_frost_card_transparency_hint">कार्ड के पार वॉलपेपर कितना दिखता है।</string>
     <string name="setup_low_storage_warning">स्टोरेज कम होने पर चेतावनी दें</string>
     <string name="setup_low_storage_warning_hint">खाली जगह 10 GB से कम होने पर Steam शुरू करने से पहले पूछें।</string>
     <string name="ctrl_layout">लेआउट</string>
@@ -2447,6 +2460,8 @@
     <string name="phantom_instructions_fix">%1$s अगर यह संभव नहीं है, तो इस डिवाइस को ADB वाले कंप्यूटर से कनेक्ट करें और नीचे दिया कमांड चलाएं। यहां वापस आएं और फिर से जांचें।</string>
     <string name="phantom_instructions_off">Steam सेशन शुरू हो सकते हैं।</string>
     <string name="phantom_instructions_not_applicable">यह Android वर्शन इस सीमा का उपयोग नहीं करता।</string>
+    <string name="phantom_title_uncounted">चाइल्ड-प्रोसेस सीमा DroidDeck संभालता है</string>
+    <string name="phantom_instructions_uncounted">DroidDeck सत्र के ज़्यादातर प्रोग्राम उन प्रोसेस में चलाता है जिन्हें Android नहीं गिनता, जिससे सत्र सीमा से काफ़ी नीचे रहता है, इसलिए डेवलपर विकल्प बंद रह सकते हैं। Steam और उसके कुछ सहायक प्रोसेस अब भी गिने जाते हैं।</string>
     <string name="phantom_fix_toggle">डेवलपर विकल्प में “चाइल्ड प्रोसेस से जुड़ी पाबंदियां हटाएं” चालू करें, और बाद में डेवलपर विकल्प चालू रहने दें।</string>
     <string name="phantom_fix_no_toggle">इस Android वर्शन में इसके लिए कोई स्विच नहीं है। इसे इस डिवाइस से बदलने के लिए वायरलेस डीबगिंग इस्तेमाल करें।</string>
     <string name="upd_block_no_apk">इस बिल्ड में DroidDeck की इस कॉपी के लिए कोई डाउनलोड नहीं है।</string>
@@ -4156,4 +4171,7 @@
     <string name="steam_store_linux_build">यह गेम अपना Linux संस्करण इंस्टॉल करता है। इसे Steam से इंस्टॉल करें।</string>
     <string name="game_zoom_title">गेम ज़ूम</string>
     <string name="game_zoom_hint">गेम का ज़ूम 100% से 300% तक समायोजित करें</string>
+    <string name="glasses_shortcut_group">गेम में शॉर्टकट</string>
+    <string name="glasses_show_shortcut">Smart Glasses शॉर्टकट दिखाएँ</string>
+    <string name="glasses_show_shortcut_hint">गेम के ऊपर तैरता हुआ Smart Glasses बटन दिखाएँ।</string>
 </resources>

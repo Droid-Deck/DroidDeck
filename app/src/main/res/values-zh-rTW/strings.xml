@@ -644,6 +644,9 @@
     <string name="perf_hostname">主機名稱</string>
     <string name="perf_hostname_hint">Steam 看到的此裝置名稱。留空可還原為 %1$s。</string>
     <string name="perf_hostname_invalid">只能包含字母、數字和中間的連字號，最多 63 個字元。</string>
+    <string name="perf_desktop_as_user">桌面以一般使用者執行</string>
+    <string name="perf_desktop_as_user_hint">桌面及其應用程式和終端機會以一般使用者 deck 而非 root 執行，適用於拒絕以 root 執行的應用程式。sudo 仍可使用。下次開啟桌面時生效。</string>
+    <string name="perf_desktop_as_user_needs_native">需要開啟「不使用 proot 執行」。</string>
     <string name="perf_phantom_warning">Android 已設定為結束此工作階段</string>
     <string name="driver_installed">已安裝</string>
     <string name="driver_available">可下載</string>
@@ -1312,6 +1315,16 @@
     <string name="ctrl_joycon_vr">將 Joy-Con 當作 VR 控制器</string>
     <string name="ctrl_joycon_vr_hint">SteamVR 執行時，每個 Joy-Con 都會變成一隻手。將它指向前方並按住 HOME 鍵或擷取鍵，即可重新置中。</string>
     <string name="setup_animations">動畫</string>
+    <string name="setup_frosted_background">毛玻璃</string>
+    <string name="setup_frosted_background_hint">在啟動器後方顯示模糊的桌布。較為耗電。</string>
+    <string name="setup_frosted_wallpaper">毛玻璃桌布</string>
+    <string name="setup_frosted_cards">毛玻璃卡片</string>
+    <string name="setup_frosted_cards_hint">卡片和群組會透出少許桌布。選單和對話方塊保持不透明。</string>
+    <string name="setup_frosted_cards_needs_wallpaper">需要開啟毛玻璃桌布。</string>
+    <string name="setup_frost_transparency">桌布透明度</string>
+    <string name="setup_frost_transparency_hint">桌布透出的程度。</string>
+    <string name="setup_frost_card_transparency">卡片透明度</string>
+    <string name="setup_frost_card_transparency_hint">卡片透出桌布的程度。</string>
     <string name="setup_low_storage_warning">儲存空間不足時提醒</string>
     <string name="setup_low_storage_warning_hint">可用空間少於 10 GB 時，啟動 Steam 前先詢問。</string>
     <string name="ctrl_layout">版面配置</string>
@@ -2419,6 +2432,8 @@
     <string name="phantom_instructions_fix">%1$s 如果無法這麼做，請將此裝置連接到裝有 ADB 的電腦並執行下方指令，然後返回這裡重新檢查。</string>
     <string name="phantom_instructions_off">可以啟動 Steam 工作階段。</string>
     <string name="phantom_instructions_not_applicable">此 Android 版本不使用這項限制。</string>
+    <string name="phantom_title_uncounted">子程序限制由 DroidDeck 處理</string>
+    <string name="phantom_instructions_uncounted">DroidDeck 在 Android 不計算的程序中執行工作階段的大部分程式，讓工作階段遠低於上限，因此開發人員選項可以保持關閉。Steam 及其部分輔助程序仍會被計算。</string>
     <string name="phantom_fix_toggle">在開發人員選項中開啟「停止限制子程序」，之後請保持開發人員選項開啟。</string>
     <string name="phantom_fix_no_toggle">此 Android 版本沒有這個開關。請使用無線偵錯，直接在此裝置上變更。</string>
     <string name="upd_block_no_apk">此組建版本沒有適用於此 DroidDeck 複本的下載檔案。</string>
@@ -4124,4 +4139,7 @@
     <string name="steam_store_close_steam">請先關閉 Steam</string>
     <string name="steam_store_session_wait">請先暫停 Steam 下載</string>
     <string name="steam_store_linux_build">此遊戲會安裝其 Linux 版本。請透過 Steam 安裝。</string>
+    <string name="glasses_shortcut_group">遊戲內捷徑</string>
+    <string name="glasses_show_shortcut">顯示 Smart Glasses 捷徑</string>
+    <string name="glasses_show_shortcut_hint">在遊戲畫面上顯示浮動的 Smart Glasses 按鈕。</string>
 </resources>

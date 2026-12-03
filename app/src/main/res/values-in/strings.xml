@@ -644,6 +644,9 @@
     <string name="perf_hostname">Nama host</string>
     <string name="perf_hostname_hint">Nama yang dilihat Steam untuk perangkat ini. Kosongkan untuk memulihkan %1$s.</string>
     <string name="perf_hostname_invalid">Hanya huruf, angka, dan tanda hubung di tengah, hingga 63 karakter.</string>
+    <string name="perf_desktop_as_user">Desktop berjalan sebagai pengguna</string>
+    <string name="perf_desktop_as_user_hint">Desktop, aplikasi, dan terminalnya berjalan sebagai pengguna biasa deck, bukan root, untuk aplikasi yang menolak root. sudo tetap berfungsi. Berlaku untuk desktop berikutnya.</string>
+    <string name="perf_desktop_as_user_needs_native">Memerlukan Jalankan tanpa proot.</string>
     <string name="perf_phantom_warning">Android diatur untuk menghentikan sesi ini</string>
     <string name="driver_installed">Terinstal</string>
     <string name="driver_available">Tersedia untuk diunduh</string>
@@ -1313,6 +1316,16 @@
     <string name="ctrl_joycon_vr">Joy-Con sebagai pengontrol VR</string>
     <string name="ctrl_joycon_vr_hint">Saat SteamVR berjalan, setiap Joy-Con menjadi tangan. Arahkan ke depan lalu tahan Home atau Capture untuk memusatkannya kembali.</string>
     <string name="setup_animations">Animasi</string>
+    <string name="setup_frosted_background">Buram</string>
+    <string name="setup_frosted_background_hint">Menampilkan wallpaper Anda yang diburamkan di belakang peluncur. Memakai lebih banyak baterai.</string>
+    <string name="setup_frosted_wallpaper">Wallpaper buram</string>
+    <string name="setup_frosted_cards">Kartu buram</string>
+    <string name="setup_frosted_cards_hint">Kartu dan grup menampilkan sedikit wallpaper. Menu dan dialog tetap solid.</string>
+    <string name="setup_frosted_cards_needs_wallpaper">Memerlukan wallpaper buram.</string>
+    <string name="setup_frost_transparency">Transparansi wallpaper</string>
+    <string name="setup_frost_transparency_hint">Seberapa banyak wallpaper yang terlihat.</string>
+    <string name="setup_frost_card_transparency">Transparansi kartu</string>
+    <string name="setup_frost_card_transparency_hint">Seberapa banyak wallpaper yang terlihat melalui kartu.</string>
     <string name="setup_low_storage_warning">Peringatkan saat penyimpanan hampir penuh</string>
     <string name="setup_low_storage_warning_hint">Tanya sebelum memulai Steam saat ruang kosong di bawah 10 GB.</string>
     <string name="ctrl_layout">Tata letak</string>
@@ -2422,6 +2435,8 @@
     <string name="phantom_instructions_fix">%1$s Jika itu tidak memungkinkan, sambungkan perangkat ini ke komputer dengan ADB dan jalankan perintah di bawah. Kembali ke sini dan periksa lagi.</string>
     <string name="phantom_instructions_off">Sesi Steam dapat dimulai.</string>
     <string name="phantom_instructions_not_applicable">Versi Android ini tidak menggunakan batas ini.</string>
+    <string name="phantom_title_uncounted">Batas proses anak ditangani DroidDeck</string>
+    <string name="phantom_instructions_uncounted">DroidDeck menjalankan sebagian besar program sesi dalam proses yang tidak dihitung Android, sehingga sesi tetap jauh di bawah batas dan Opsi developer bisa tetap nonaktif. Steam dan beberapa proses pembantunya masih dihitung.</string>
     <string name="phantom_fix_toggle">Aktifkan “Nonaktifkan batasan proses turunan” di Opsi developer, dan biarkan Opsi developer tetap aktif setelahnya.</string>
     <string name="phantom_fix_no_toggle">Versi Android ini tidak memiliki sakelar untuk itu. Gunakan Debugging nirkabel untuk mengubahnya dari perangkat ini.</string>
     <string name="upd_block_no_apk">Build ini tidak memiliki unduhan untuk salinan DroidDeck ini.</string>
@@ -4126,4 +4141,7 @@
     <string name="steam_store_linux_build">Game ini memasang versi Linux-nya. Pasang dari Steam.</string>
     <string name="game_zoom_title">Zoom game</string>
     <string name="game_zoom_hint">Sesuaikan pembesaran game dari 100% hingga 300%</string>
+    <string name="glasses_shortcut_group">Pintasan dalam game</string>
+    <string name="glasses_show_shortcut">Tampilkan pintasan Smart Glasses</string>
+    <string name="glasses_show_shortcut_hint">Tampilkan tombol Smart Glasses mengambang di atas game.</string>
 </resources>

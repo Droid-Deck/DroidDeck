@@ -648,6 +648,9 @@
     <string name="perf_hostname">Nome do host</string>
     <string name="perf_hostname_hint">O nome que a Steam vê para este dispositivo. Em branco, volta a ser %1$s.</string>
     <string name="perf_hostname_invalid">Só letras, dígitos e hifens internos, até 63 caracteres.</string>
+    <string name="perf_desktop_as_user">A área de trabalho roda como usuário</string>
+    <string name="perf_desktop_as_user_hint">A área de trabalho, seus apps e terminais rodam como o usuário comum deck em vez de root, para apps que recusam root. O sudo continua funcionando. Vale a partir da próxima área de trabalho.</string>
+    <string name="perf_desktop_as_user_needs_native">Requer Executar sem proot.</string>
     <string name="perf_phantom_warning">O Android está configurado para encerrar esta sessão</string>
     <string name="driver_installed">Instalados</string>
     <string name="driver_available">Disponíveis para download</string>
@@ -1325,6 +1328,16 @@
     <string name="ctrl_joycon_vr">Joy-Cons como controles de RV</string>
     <string name="ctrl_joycon_vr_hint">Enquanto o SteamVR está rodando, cada Joy-Con vira uma mão. Aponte-o para a frente e segure Home ou Capture para recentralizá-lo.</string>
     <string name="setup_animations">Animações</string>
+    <string name="setup_frosted_background">Fosco</string>
+    <string name="setup_frosted_background_hint">Mostra seu papel de parede desfocado atrás do inicializador. Usa mais bateria.</string>
+    <string name="setup_frosted_wallpaper">Papel de parede fosco</string>
+    <string name="setup_frosted_cards">Cartões foscos</string>
+    <string name="setup_frosted_cards_hint">Cartões e grupos deixam ver um pouco do papel de parede. Menus e caixas de diálogo continuam opacos.</string>
+    <string name="setup_frosted_cards_needs_wallpaper">Requer o papel de parede fosco.</string>
+    <string name="setup_frost_transparency">Transparência do papel de parede</string>
+    <string name="setup_frost_transparency_hint">Quanto do papel de parede aparece.</string>
+    <string name="setup_frost_card_transparency">Transparência dos cartões</string>
+    <string name="setup_frost_card_transparency_hint">Quanto do papel de parede aparece através dos cartões.</string>
     <string name="setup_low_storage_warning">Avisar quando o armazenamento estiver baixo</string>
     <string name="setup_low_storage_warning_hint">Perguntar antes de iniciar o Steam quando o espaço livre for inferior a 10 GB.</string>
     <string name="ctrl_layout">Layout</string>
@@ -2487,6 +2500,8 @@
     <string name="phantom_instructions_fix">%1$s Se não for possível, conecte este dispositivo a um computador com ADB e execute o comando abaixo. Depois volte aqui e verifique de novo.</string>
     <string name="phantom_instructions_off">As sessões do Steam podem ser iniciadas.</string>
     <string name="phantom_instructions_not_applicable">Esta versão do Android não usa esse limite.</string>
+    <string name="phantom_title_uncounted">Limite de processos filhos gerenciado pelo DroidDeck</string>
+    <string name="phantom_instructions_uncounted">O DroidDeck executa a maioria dos programas da sessão em processos que o Android não conta, o que mantém a sessão bem abaixo do limite, então as Opções do desenvolvedor podem continuar desativadas. O Steam e alguns dos seus processos auxiliares ainda contam.</string>
     <string name="phantom_fix_toggle">Ative “Desativar restrições de processos filhos” nas Opções do desenvolvedor e mantenha as Opções do desenvolvedor ativadas depois.</string>
     <string name="phantom_fix_no_toggle">Esta versão do Android não tem uma chave para isso. Use a depuração por Wi-Fi para alterar pelo próprio dispositivo.</string>
     <string name="upd_block_no_apk">Esta versão não tem download para esta cópia do DroidDeck.</string>
@@ -4203,4 +4218,7 @@
     <string name="steam_store_close_steam">Feche o Steam primeiro</string>
     <string name="steam_store_session_wait">Pause o download do Steam primeiro</string>
     <string name="steam_store_linux_build">Este jogo instala sua versão para Linux. Instale-o pelo Steam.</string>
+    <string name="glasses_shortcut_group">Atalho durante o jogo</string>
+    <string name="glasses_show_shortcut">Mostrar atalho do Smart Glasses</string>
+    <string name="glasses_show_shortcut_hint">Mostrar o botão flutuante do Smart Glasses sobre o jogo.</string>
 </resources>

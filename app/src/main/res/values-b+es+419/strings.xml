@@ -648,6 +648,9 @@
     <string name="perf_hostname">Nombre del host</string>
     <string name="perf_hostname_hint">El nombre que Steam ve para este dispositivo. En blanco restaura %1$s.</string>
     <string name="perf_hostname_invalid">Solo letras, dígitos y guiones internos, hasta 63 caracteres.</string>
+    <string name="perf_desktop_as_user">El escritorio se ejecuta como usuario</string>
+    <string name="perf_desktop_as_user_hint">El escritorio, sus apps y sus terminales se ejecutan como el usuario común deck en lugar de root, para las apps que rechazan root. sudo sigue funcionando. Se aplica al próximo escritorio.</string>
+    <string name="perf_desktop_as_user_needs_native">Requiere Ejecutar sin proot.</string>
     <string name="perf_phantom_warning">Android está configurado para cerrar esta sesión</string>
     <string name="driver_installed">Instalado</string>
     <string name="driver_available">Disponible para descargar</string>
@@ -1396,6 +1399,16 @@
     <string name="glasses_xreal_experimental">Compatibilidad experimental con XREAL 1S, One, One Pro, One Pro+ y Aura. Usa el modo Follow y desactiva la estabilización en el menú de las gafas; en Aura, desactiva también Spatial Anchor. El seguimiento de cabeza y el cambio entre 2D/3D se han probado en Aura y One Pro+.</string>
     <string name="glasses_pro2_experimental">Seguimiento de cabeza experimental para Pro 2. Los ajustes de brillo y volumen y el cambio de modo de pantalla aún no son compatibles.</string>
     <string name="setup_animations">Animaciones</string>
+    <string name="setup_frosted_background">Esmerilado</string>
+    <string name="setup_frosted_background_hint">Muestra tu fondo de pantalla difuminado detrás del launcher. Consume más batería.</string>
+    <string name="setup_frosted_wallpaper">Fondo de pantalla esmerilado</string>
+    <string name="setup_frosted_cards">Tarjetas esmeriladas</string>
+    <string name="setup_frosted_cards_hint">Las tarjetas y los grupos dejan ver un poco del fondo de pantalla. Los menús y diálogos siguen sólidos.</string>
+    <string name="setup_frosted_cards_needs_wallpaper">Necesita el fondo de pantalla esmerilado.</string>
+    <string name="setup_frost_transparency">Transparencia del fondo de pantalla</string>
+    <string name="setup_frost_transparency_hint">Cuánto se ve el fondo de pantalla.</string>
+    <string name="setup_frost_card_transparency">Transparencia de las tarjetas</string>
+    <string name="setup_frost_card_transparency_hint">Cuánto se ve el fondo de pantalla a través de las tarjetas.</string>
     <string name="setup_low_storage_warning">Avisar cuando queda poco almacenamiento</string>
     <string name="setup_low_storage_warning_hint">Preguntar antes de iniciar Steam cuando el espacio libre es menor a 10 GB.</string>
     <string name="ctrl_layout">Disposición</string>
@@ -2543,6 +2556,8 @@
     <string name="phantom_instructions_fix">%1$s Si no es posible, conecta este dispositivo a una computadora con ADB y ejecuta el comando de abajo. Después vuelve aquí y comprueba de nuevo.</string>
     <string name="phantom_instructions_off">Ya se pueden iniciar sesiones de Steam.</string>
     <string name="phantom_instructions_not_applicable">Esta versión de Android no usa este límite.</string>
+    <string name="phantom_title_uncounted">DroidDeck gestiona el límite de procesos secundarios</string>
+    <string name="phantom_instructions_uncounted">DroidDeck ejecuta la mayoría de los programas de la sesión en procesos que Android no cuenta, lo que mantiene la sesión muy por debajo del límite, así que las Opciones de desarrollador pueden quedar desactivadas. Steam y algunos de sus procesos auxiliares todavía cuentan.</string>
     <string name="phantom_fix_toggle">Activa “Inhabilitar restricciones de procesos secundarios” en Opciones de desarrollador y deja activadas las Opciones de desarrollador después.</string>
     <string name="phantom_fix_no_toggle">Esta versión de Android no tiene un interruptor para ello. Usa la Depuración inalámbrica para cambiarlo desde este dispositivo.</string>
     <string name="upd_block_no_apk">Esta versión no tiene descarga para esta copia de DroidDeck.</string>
@@ -4194,4 +4209,7 @@
     <string name="steam_store_close_steam">Cierra Steam primero</string>
     <string name="steam_store_session_wait">Pausa primero la descarga de Steam</string>
     <string name="steam_store_linux_build">Este juego instala su versión para Linux. Instálalo desde Steam.</string>
+    <string name="glasses_shortcut_group">Acceso directo en el juego</string>
+    <string name="glasses_show_shortcut">Mostrar acceso directo de Smart Glasses</string>
+    <string name="glasses_show_shortcut_hint">Mostrar el botón flotante de Smart Glasses sobre el juego.</string>
 </resources>

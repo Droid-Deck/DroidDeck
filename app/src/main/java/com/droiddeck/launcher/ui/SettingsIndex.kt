@@ -39,6 +39,7 @@ internal class SettingsEntry(
     val words: List<String> = emptyList(),
     val developer: Boolean = false,
     val tab: String? = null,
+    val frost: Boolean = false,
 ) {
     val within: Int? get() = section?.title ?: tab?.let { railLabelIcon(it).first } ?: group
 
@@ -90,6 +91,7 @@ internal object SettingsIndex {
         s(SettingsSection.PERFORMANCE, R.string.perf_native_userland, "proot"),
         s(SettingsSection.PERFORMANCE, R.string.perf_cursor_composite, "mouse", "cursor"),
         s(SettingsSection.PERFORMANCE, R.string.perf_hostname, "name"),
+        s(SettingsSection.PERFORMANCE, R.string.perf_desktop_as_user, "root", "user", "sudo", "fakeroot"),
 
         s(SettingsSection.CONTROLLER, R.string.setup_tab_controller, "gamepad", "buttons", "mapping", "profile", "remap"),
         SettingsEntry(SettingsPlace.TAB, R.string.rail_storage, tab = "storage", words = listOf("sd card", "space", "uninstall", "disk")),
@@ -100,6 +102,10 @@ internal object SettingsIndex {
         s(SettingsSection.GLASSES, R.string.setup_tab_glasses, "xreal", "viture", "vr", "ar"),
 
         s(SettingsSection.LAUNCHER, R.string.setup_theme, "color", "dark"),
+        SettingsEntry(
+            SettingsPlace.SETTINGS, R.string.setup_frosted_background, section = SettingsSection.LAUNCHER, frost = true,
+            words = listOf("blur", "wallpaper", "background", "cards", "transparent", "transparency", "opacity", "glass"),
+        ),
         s(SettingsSection.LAUNCHER, R.string.setup_app_scale, "size", "zoom"),
         s(SettingsSection.LAUNCHER, R.string.setup_launcher_icon),
         s(SettingsSection.LAUNCHER, R.string.setup_animations),
@@ -151,8 +157,10 @@ internal object SettingsIndex {
         sh(R.string.stores_tab_library, R.string.stores_tab_library, "second library", "sd card", "steam library"),
     )
 
-    fun search(context: Context, query: String): List<SettingsEntry> =
-        entries.filter { (!it.developer || DeveloperTools.on) &&
-            (it.title != R.string.mali_path_choice || com.droiddeck.launcher.core.DeviceSupport.mali()) &&
-            it.matches(context, query) }
+    fun search(context: Context, query: String, frost: Boolean = false): List<SettingsEntry> =
+        entries.filter {
+            (!it.developer || DeveloperTools.on) && (!it.frost || frost) &&
+                (it.title != R.string.mali_path_choice || com.droiddeck.launcher.core.DeviceSupport.mali()) &&
+                it.matches(context, query)
+        }
 }
