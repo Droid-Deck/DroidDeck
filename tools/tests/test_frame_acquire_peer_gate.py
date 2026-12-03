@@ -41,3 +41,26 @@ class FrameAcquirePeerGateTest(unittest.TestCase):
         bind=comp.split('static void bind_frame_acquire',1)[1].split('#endif',1)[0]
         self.assertIn('frame_acquire_peer_allowed(client, true)',bind)
         self.assertIn('poll(&alive, 1, 0) == 0',comp)
+
+
+    def test_admission_diagnostics_are_coarse_bounded_and_probe_only(self):
+        kt=(JAVA/'runtime/FrameAcquireWorkerProbe.kt').read_text()
+        comp=(SRC/'compositor.c').read_text()
+        jni=(SRC/'waylandcomp_jni.c').read_text()
+        arm=kt.split('fun arm(',1)[1].split('fun exactGamescopeArgs',1)[0]
+        match=kt.split('fun match(',1)[1].split('fun publish(',1)[0]
+        self.assertLess(arm.index('!WaylandCompositor.frameWorkerProbeEnabled()'),
+                        arm.index('breadcrumb(Stage.ARM'))
+        self.assertLess(match.index('?: return null'),match.index('breadcrumb('))
+        self.assertIn('"--version" !in argv',match)
+        self.assertIn('if (reported.add(stage))',kt)
+        self.assertIn('"worker_admission=" + reason.name',kt)
+        for name in ('ARM_FILE','MATCH_ACK','MATCH_OWNER','MATCH_EXPIRED','MATCH_PATH','MATCH_ROOT',
+                     'MATCH_ARGV','MATCH_FILE','MATCH_DIGEST','QUALIFIED','PUBLISH_TICKET',
+                     'PUBLISH_RESTAT','PUBLISH_NATIVE','RESERVED'):
+            self.assertIn('Reason.'+name,kt)
+        self.assertIn('    return JNI_FALSE;\n#endif',jni.split('frameWorkerProbeEnabled(',1)[1])
+        self.assertIn('if (!frame_worker_map_reported)',comp)
+        for name in ('NATIVE_FILE','NATIVE_PIDFD','NATIVE_STARTTIME','NATIVE_ALREADY_RESERVED',
+                     'MAP_STARTTIME','MAP_OPEN','MAP_IDENTITY'):
+            self.assertIn('"worker_admission='+name+'"',comp)

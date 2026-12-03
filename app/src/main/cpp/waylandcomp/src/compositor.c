@@ -1733,6 +1733,7 @@ static pthread_mutex_t frame_worker_lock = PTHREAD_MUTEX_INITIALIZER;
 static char frame_worker_file[PATH_MAX];
 static struct dd_worker_grant frame_worker_grant;
 static int frame_worker_pidfd = -1;
+static bool frame_worker_map_reported;
 
 static uint64_t frame_worker_starttime(pid_t pid) {
     char proc[64], line[4096];
@@ -1775,14 +1776,21 @@ int droiddeck_frame_worker_grant(int owner, pid_t pid, uint64_t expires, const c
     if (owner <= 0 || pid <= 1 || !path ||
         strlen(path) >= sizeof(frame_worker_file) || lstat(path, &st) < 0 || !S_ISREG(st.st_mode) ||
         (uint64_t)st.st_dev != expected_dev || (uint64_t)st.st_ino != expected_ino ||
-        st.st_uid != getuid()) return 0;
+        st.st_uid != getuid()) {
+        droiddeck_log("probe", "worker_admission=NATIVE_FILE");
+        return 0;
+    }
     int pidfd = syscall(__NR_pidfd_open, pid, 0);
     if (pidfd < 0) {
-        droiddeck_log("probe", "frame acquire worker pidfd unavailable: %s", strerror(errno));
+        droiddeck_log("probe", "worker_admission=NATIVE_PIDFD");
         return 0; // No fallback to a recyclable PID.
     }
     uint64_t start = frame_worker_starttime(pid);
-    if (!start) { close(pidfd); return 0; }
+    if (!start) {
+        droiddeck_log("probe", "worker_admission=NATIVE_STARTTIME");
+        close(pidfd);
+        return 0;
+    }
     pthread_mutex_lock(&frame_worker_lock);
     if (frame_worker_pidfd < 0) {
         strcpy(frame_worker_file, path);
@@ -1791,21 +1799,28 @@ int droiddeck_frame_worker_grant(int owner, pid_t pid, uint64_t expires, const c
             .dev_major = major(st.st_dev), .dev_minor = minor(st.st_dev), .ino = st.st_ino,
             .canonical_file = frame_worker_file, .app_launch_verified = true, .final_go = true,
         };
+        frame_worker_map_reported = false;
         frame_worker_pidfd = pidfd;
         pidfd = -1;
     }
     pthread_mutex_unlock(&frame_worker_lock);
-    if (pidfd >= 0) { close(pidfd); return 0; }
+    if (pidfd >= 0) {
+        droiddeck_log("probe", "worker_admission=NATIVE_ALREADY_RESERVED");
+        close(pidfd);
+        return 0;
+    }
     droiddeck_log("probe", "frame acquire reserved one app-verified worker");
     return 1;
 }
 
 static bool frame_worker_verified_exec_locked(const struct dd_worker_grant *g, uint64_t now) {
     char proc[64], line[PATH_MAX + 128];
-    if (frame_worker_starttime(g->pid) != g->start_ticks) return false;
+    const char *failure = "worker_admission=MAP_STARTTIME";
+    if (frame_worker_starttime(g->pid) != g->start_ticks) goto reject;
     snprintf(proc, sizeof(proc), "/proc/%u/maps", g->pid);
     FILE *f = fopen(proc, "re");
-    if (!f) return false;
+    failure = "worker_admission=MAP_OPEN";
+    if (!f) goto reject;
     bool matched = false;
     size_t budget = 2 * 1024 * 1024;
     while (budget && fgets(line, sizeof(line), f)) {
@@ -1818,7 +1833,14 @@ static bool frame_worker_verified_exec_locked(const struct dd_worker_grant *g, u
         }
     }
     fclose(f);
-    return matched;
+    if (matched) return true;
+    failure = "worker_admission=MAP_IDENTITY";
+reject:
+    if (!frame_worker_map_reported) {
+        frame_worker_map_reported = true;
+        droiddeck_log("probe", "%s", failure);
+    }
+    return false;
 }
 
 static int frame_acquire_peer_allowed(const struct wl_client *client, bool verify_exec) {

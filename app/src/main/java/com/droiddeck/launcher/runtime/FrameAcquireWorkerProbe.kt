@@ -3,6 +3,7 @@ package com.droiddeck.launcher.runtime
 import android.content.Context
 import android.os.SystemClock
 import android.system.Os
+import android.util.Log
 import com.droiddeck.launcher.wayland.WaylandCompositor
 import java.io.File
 import java.security.MessageDigest
@@ -21,16 +22,29 @@ internal object FrameAcquireWorkerProbe {
     private var nativeOwner = 0
     private var nativePid = 0
 
+    private enum class Stage { ARM, MATCH, PUBLISH }
+    private enum class Reason {
+        ENABLED, ARM_FILE, MATCH_ACK, MATCH_OWNER, MATCH_EXPIRED, MATCH_PATH, MATCH_ROOT,
+        MATCH_ARGV, MATCH_FILE, MATCH_DIGEST, QUALIFIED, PUBLISH_TICKET, PUBLISH_RESTAT,
+        PUBLISH_NATIVE, RESERVED
+    }
+    private val reported = mutableSetOf<Stage>()
+    @Synchronized private fun breadcrumb(stage: Stage, reason: Reason) {
+        if (reported.add(stage)) Log.i("FrameAcquireWorkerProbe", "worker_admission=" + reason.name)
+    }
+
     @Synchronized fun arm(context: Context, owner: Int, agentEnvironment: List<String>) {
         intent = null
         if (owner <= 0 || TEST_INTENT !in agentEnvironment ||
             !WaylandCompositor.frameWorkerProbeEnabled()) return
+        reported.clear()
         intent = runCatching {
             val root = LinuxRuntime.rootDir(context).canonicalFile
             val file = File(root.path + PATH)
             require(file.canonicalFile == file && file.isFile && file.length() == SIZE)
             Ticket(owner, root, file, SystemClock.elapsedRealtime() + TTL_MS)
         }.getOrNull()
+        breadcrumb(Stage.ARM, if (intent == null) Reason.ARM_FILE else Reason.ENABLED)
     }
 
     internal fun exactGamescopeArgs(argv: List<String>): Boolean {
@@ -64,11 +78,24 @@ internal object FrameAcquireWorkerProbe {
 
     fun match(owner: Int, root: File, file: String, argv: List<String>, ack: Boolean): Qualified? {
         val t = synchronized(this) { intent } ?: return null
-        if (!ack || t.owner != owner || SystemClock.elapsedRealtime() >= t.expires || file != PATH ||
-            runCatching { root.canonicalFile }.getOrNull() != t.root) return null
-        if (!exactGamescopeArgs(argv)) return null
+        // Startup's --version worker and unrelated workers must not consume the one diagnostic.
+        val candidate = "--version" !in argv && (file.substringAfterLast('/') == "gamescope" ||
+            argv.firstOrNull()?.substringAfterLast('/') == "gamescope")
+        val rejection = when {
+            !ack -> Reason.MATCH_ACK
+            t.owner != owner -> Reason.MATCH_OWNER
+            SystemClock.elapsedRealtime() >= t.expires -> Reason.MATCH_EXPIRED
+            file != PATH -> Reason.MATCH_PATH
+            runCatching { root.canonicalFile }.getOrNull() != t.root -> Reason.MATCH_ROOT
+            !exactGamescopeArgs(argv) -> Reason.MATCH_ARGV
+            else -> null
+        }
+        if (rejection != null) {
+            if (candidate) breadcrumb(Stage.MATCH, rejection)
+            return null
+        }
         // Hash outside the worker handshake and authorizing lock.
-        return runCatching {
+        val qualified = runCatching {
             require(t.binary.canonicalFile == t.binary)
             val before = Os.stat(t.binary.path)
             require(before.st_size == SIZE)
@@ -85,25 +112,35 @@ internal object FrameAcquireWorkerProbe {
             require(before.st_dev == after.st_dev && before.st_ino == after.st_ino &&
                 before.st_size == after.st_size && before.st_mtime == after.st_mtime &&
                 before.st_ctime == after.st_ctime)
-            require(digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) } == SHA)
+            if (digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) } != SHA) {
+                breadcrumb(Stage.MATCH, Reason.MATCH_DIGEST)
+                return null
+            }
             Qualified(t, after.st_dev, after.st_ino, after.st_mtime, after.st_ctime)
         }.getOrNull()
+        breadcrumb(Stage.MATCH, if (qualified == null) Reason.MATCH_FILE else Reason.QUALIFIED)
+        return qualified
     }
 
     /** Runs just before the final GO byte. Failure never changes ordinary launch. */
     @Synchronized fun publish(q: Qualified, pid: Int) {
         val t = q.ticket
-        if (intent !== t || pid <= 1 || SystemClock.elapsedRealtime() >= t.expires) return
+        if (intent !== t || pid <= 1 || SystemClock.elapsedRealtime() >= t.expires) {
+            if (intent === t) breadcrumb(Stage.PUBLISH, Reason.PUBLISH_TICKET)
+            return
+        }
         intent = null // At most one candidate per explicitly armed session.
-        runCatching {
+        val status = runCatching {
             val st = Os.lstat(t.binary.path)
             require(st.st_size == SIZE && st.st_dev == q.dev && st.st_ino == q.ino &&
                 st.st_mtime == q.mtime && st.st_ctime == q.ctime)
             if (WaylandCompositor.frameWorkerProbeGrant(t.owner, pid, t.expires, t.binary.path, st.st_dev, st.st_ino)) {
                 nativeOwner = t.owner
                 nativePid = pid
-            }
-        }
+                Reason.RESERVED
+            } else Reason.PUBLISH_NATIVE
+        }.getOrDefault(Reason.PUBLISH_RESTAT)
+        breadcrumb(Stage.PUBLISH, status)
     }
 
     @Synchronized fun revoke(owner: Int, pid: Int = 0) {
