@@ -33,7 +33,8 @@ class AppImageRunTest(unittest.TestCase):
             lib.write_bytes(b"")
 
     def launch(self, session, *args):
-        env = {k: v for k, v in os.environ.items() if k not in KEYS + ("GAMESCOPE_WAYLAND_DISPLAY", "DISPLAY")}
+        env = {k: v for k, v in os.environ.items()
+               if k not in KEYS + ("GAMESCOPE_WAYLAND_DISPLAY", "DISPLAY", "ELECTRON_RUN_AS_NODE")}
         env.update(session, HOME=str(self.tmp / "home"), DBUS_SESSION_BUS_ADDRESS="unix:path=/dev/null")
         result = subprocess.run(["bash", str(RUN), str(self.dir), *args], env=env, capture_output=True, text=True, timeout=30)
         self.assertEqual(0, result.returncode, result.stderr)
