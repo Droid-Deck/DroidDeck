@@ -48,20 +48,6 @@ internal fun FrameGenMenu(
     var listLayout by remember { mutableStateOf(false) }
     val engines = listOf(FrameGen.ENGINE_LSFG to "LSFG", FrameGen.ENGINE_DDFG to "DDFG", FrameGen.ENGINE_ZEROFG to "ZeroFG")
 
-    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf("Novo" to false, "Novo-lista" to true).forEach { (label, isList) ->
-            OutlinedButton(
-                onClick = { listLayout = isList },
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = if (listLayout == isList) colors.primary.copy(alpha = 0.16f) else colors.surface,
-                    contentColor = if (listLayout == isList) colors.primary else colors.onSurface,
-                ),
-            ) { Text(label) }
-        }
-    }
-
     if (legacyButtons) {
         val context = LocalContext.current
         val options = buildList {
