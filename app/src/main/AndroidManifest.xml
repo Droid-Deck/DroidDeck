@@ -278,6 +278,17 @@
             android:theme="@style/AppTheme" />
 
         <activity
+            android:name=".agent.AgentChatActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity="${applicationId}.agentchat"
+            android:resizeableActivity="true"
+            android:theme="@style/AppTheme"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density">
+            <layout android:defaultWidth="720dp" android:defaultHeight="800dp" />
+        </activity>
+
+        <activity
             android:name=".agent.AgentStartActivity"
             android:exported="true"
             android:excludeFromRecents="true"
