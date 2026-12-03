@@ -888,33 +888,6 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
     val steamCard: (@Composable (Modifier) -> Unit)? = if (game != null && steamScope != null) { m ->
         Box(m) { GameSettingsCard(host, game, steamScope) }
     } else null
-    val frameGenMenuContent: @Composable () -> Unit = {
-        FrameGenMenu(
-            mode = if (frameGenProfileKey != null) gameFrameGenMode else s.frameGen,
-            lossless = s.lossless,
-            onPick = { mode ->
-                val key = frameGenProfileKey
-                if (key == null) {
-                    a.onFrameGenPick(mode)
-                } else {
-                    com.droiddeck.launcher.gpu.FrameGen.setForGame(context, key, mode)
-                    gameFrameGenMode = mode
-                    gameFrameGenOverride = true
-                }
-            },
-            onImportLossless = a.onImportLossless,
-            gameProfileId = frameGenProfileKey,
-            hasGameOverride = gameFrameGenOverride,
-            onResetGame = {
-                val key = frameGenProfileKey
-                if (key != null) {
-                    com.droiddeck.launcher.gpu.FrameGen.clearGame(context, key)
-                    gameFrameGenMode = com.droiddeck.launcher.gpu.FrameGen.mode(context)
-                    gameFrameGenOverride = false
-                }
-            },
-        )
-    }
     val cards = if (game?.library == com.droiddeck.launcher.frontend.Library.EPIC_LAUNCHER) listOfNotNull(steamCard) else buildList<@Composable (Modifier) -> Unit> {
         add { m ->
             val back = stringResource(R.string.hop_from_games)
@@ -1009,11 +982,6 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
                 for (card in row) card(Modifier.weight(1f).fillMaxHeight())
                 repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
-            }
-        }
-        if (host.open == "fg") {
-            Box(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                frameGenMenuContent()
             }
         }
     }
