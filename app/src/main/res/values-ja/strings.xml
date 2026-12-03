@@ -55,17 +55,6 @@
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG アダプティブ %1$d</string>
     <string name="lsfg_needs_steam">Steam版のLossless Scalingが必要です</string>
-    <string name="lsfg_needs_install">SteamでLossless Scalingをインストールするか、Lossless.dllをインポートしてください</string>
-    <string name="lsfg_import">Lossless.dllをインポート…</string>
-    <string name="lsfg_using_steam">Steam版を使用中</string>
-    <string name="lsfg_using_import">インポート版を使用中</string>
-    <string name="lsfg_pick_title">Lossless.dllファイルを選択</string>
-    <string name="lsfg_imported">Lossless.dllをインポートしました</string>
-    <string name="lsfg_import_unchanged">このLossless.dllはすでに使用されています</string>
-    <string name="lsfg_import_not_owned">このSteamアカウントはLossless Scalingを所有していません</string>
-    <string name="lsfg_import_invalid">このファイルはLossless ScalingのLossless.dllではありません</string>
-    <string name="lsfg_import_failed">このLossless.dllからLSFGを準備できませんでした</string>
-    <string name="lsfg_problem_missing">LSFGにはSteam版のLossless Scaling、またはインポートされたLossless.dllファイルが必要です</string>
     <string name="lsfg_problem_failed">LSFGはこのLossless.dllからシェーダーを準備できませんでした</string>
     <string name="hud_fg_unsupported">%1$s：サポート外</string>
     <string name="hud_fg_failed">%1$s：エンジンエラー</string>

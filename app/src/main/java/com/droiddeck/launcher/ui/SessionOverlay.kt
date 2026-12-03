@@ -316,7 +316,6 @@ class DrawerActions(
     val hdr: Boolean = false,
     val hdrAvailable: Boolean = false,
     val onHdr: (Boolean) -> Unit = {},
-    val onImportLossless: () -> Unit,
     val onKeyboard: () -> Unit,
     val onHardwareKeyboard: () -> Unit,
     val wowChatShown: Boolean = false,
@@ -906,7 +905,7 @@ private fun DrawerFrameGenPage(host: MenuHost, a: DrawerActions, track: (String)
     SettingsGroup(stringResource(R.string.frame_gen_title), compact = true, key = "frame-generation", detail = summary(fgLabel, scope)) {
         SettingsRow(stringResource(R.string.frame_gen_title), scope, stacked = true, tightControlSpacing = true) {
             FrameGenMenu(
-                a.frameGen, a.lossless, a.onFrameGenPick, a.onImportLossless,
+                a.frameGen, a.lossless, a.onFrameGenPick,
                 gameProfileId = a.frameGenTargetGameId,
                 hasGameOverride = a.hasGameOverride,
                 onResetGame = a.onFrameGenReset,

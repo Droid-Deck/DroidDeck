@@ -25,7 +25,10 @@ internal object FrameAcquireWorkerProbe {
     internal const val RECEIPT_BYTES = Int.SIZE_BYTES + Long.SIZE_BYTES
     private const val TTL_MS = 90_000L
 
-    internal data class Ticket(val owner: Int, val root: File, val configuredRoot: File, val binary: File, val expected: ByteArray, val expires: Long)
+    internal data class Ticket(
+        val owner: Int, val root: File, val configuredRoot: File, val binary: File,
+        val expected: ByteArray, val expires: Long, val steamGameUrl: String?,
+    )
     internal data class Qualified(val ticket: Ticket, val dev: Long, val ino: Long, val mtime: Long, val ctime: Long)
     private var intent: Ticket? = null
     private var nativeOwner = 0
@@ -71,8 +74,15 @@ internal object FrameAcquireWorkerProbe {
 
     // Compute asset identity outside SessionService's stop lock and before a worker
     // exists. The resulting ticket still has to be assigned to that exact owner.
-    internal fun prepare(context: Context): Ticket? {
-        if (!available(context) || !WaylandCompositor.frameWorkerProbeEnabled()) return null
+    private const val STEAM_RUN_PREFIX = "steam://rungameid/"
+
+    internal fun permittedLaunch(url: String?, frontendGame: Boolean): Boolean =
+        if (url == null) !frontendGame else frontendGame && url.startsWith(STEAM_RUN_PREFIX) &&
+            com.droiddeck.launcher.frontend.GameLaunchLink.validId(url.removePrefix(STEAM_RUN_PREFIX))
+
+    internal fun prepare(context: Context, steamGameUrl: String?, frontendGame: Boolean): Ticket? {
+        if (!permittedLaunch(steamGameUrl, frontendGame) ||
+            !available(context) || !WaylandCompositor.frameWorkerProbeEnabled()) return null
         return runCatching {
             val configuredRoot = LinuxRuntime.rootDir(context).absoluteFile
             val root = configuredRoot.canonicalFile
@@ -84,7 +94,7 @@ internal object FrameAcquireWorkerProbe {
             val signedScript = context.assets.open("linuxfs" + SESSION_SCRIPT).use { digest(it, 1024L * 1024L) }
             require(MessageDigest.isEqual(stagedScript, signedScript))
             val expected = context.assets.open("linuxfs" + PATH).use { digest(it, MAX_BINARY_BYTES) }
-            Ticket(0, root, configuredRoot, file, expected, SystemClock.elapsedRealtime() + TTL_MS)
+            Ticket(0, root, configuredRoot, file, expected, SystemClock.elapsedRealtime() + TTL_MS, steamGameUrl)
         }.getOrNull()
     }
 
@@ -113,11 +123,15 @@ internal object FrameAcquireWorkerProbe {
         }.getOrDefault(false)
     }
 
-    internal fun exactGamescopeArgs(argv: List<String>, script: (String) -> Boolean): Boolean {
+    internal fun exactGamescopeArgs(
+        argv: List<String>, steamGameUrl: String? = null, script: (String) -> Boolean,
+    ): Boolean {
         if (argv.firstOrNull() !in listOf("gamescope", PATH)) return false
         val delimiter = argv.indexOf("--")
-        if (delimiter < 4 || argv.size != delimiter + 3 || argv[delimiter + 2] != "steam" ||
-            !script(argv[delimiter + 1])) return false
+        val tailSize = if (steamGameUrl == null) 3 else 4
+        if (delimiter < 4 || argv.size != delimiter + tailSize || argv[delimiter + 2] != "steam" ||
+            !script(argv[delimiter + 1]) ||
+            (steamGameUrl != null && (!permittedLaunch(steamGameUrl, true) || argv.last() != steamGameUrl))) return false
         val opts = argv.subList(1, delimiter)
         if (opts.take(4) != listOf("--backend", "wayland", "--expose-wayland", "-f")) return false
         val dimensions = setOf("-W", "-H", "-w", "-h")
@@ -152,7 +166,7 @@ internal object FrameAcquireWorkerProbe {
             SystemClock.elapsedRealtime() >= t.expires -> Reason.MATCH_EXPIRED
             file != PATH -> Reason.MATCH_PATH
             runCatching { root.canonicalFile }.getOrNull() != t.root -> Reason.MATCH_ROOT
-            !exactGamescopeArgs(argv) { exactSteamScript(it, t.root, t.configuredRoot) } -> Reason.MATCH_ARGV
+            !exactGamescopeArgs(argv, t.steamGameUrl) { exactSteamScript(it, t.root, t.configuredRoot) } -> Reason.MATCH_ARGV
             else -> null
         }
         if (rejection != null) {
