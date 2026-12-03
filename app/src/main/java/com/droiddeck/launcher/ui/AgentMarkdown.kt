@@ -37,6 +37,102 @@ import org.commonmark.ext.gfm.tables.TableRow
 import org.commonmark.node.AbstractVisitor
 import org.commonmark.node.CustomNode
 import org.commonmark.node.Node
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.droiddeck.launcher.runtime.LinuxRuntime
+import java.io.File
+
+/** Part of an agent's reply: Markdown text, or an image the agent named on a line of its own. */
+internal sealed interface ReplyPart {
+    data class Prose(val text: String) : ReplyPart
+    data class Picture(val alt: String, val path: String) : ReplyPart
+}
+
+private val PICTURE_LINE = Regex("""^\s*!\[([^\]]*)]\(\s*<?(?:file://)?(/[^)>]*?)>?\s*\)\s*$""")
+
+/** Splits [text] at lines that hold only an image of a local absolute path, outside code fences. */
+internal fun replyParts(text: String): List<ReplyPart> {
+    val parts = mutableListOf<ReplyPart>()
+    val prose = StringBuilder()
+    fun flush() {
+        if (prose.isNotBlank()) parts += ReplyPart.Prose(prose.toString().trimEnd('\n'))
+        prose.clear()
+    }
+    var fence: String? = null
+    for (line in text.lines()) {
+        val opening = line.trimStart().take(3)
+        val picture = if (fence == null) PICTURE_LINE.matchEntire(line) else null
+        when {
+            picture != null -> {
+                flush()
+                parts += ReplyPart.Picture(picture.groupValues[1].trim(), picture.groupValues[2].trim())
+                continue
+            }
+            fence == null && (opening == "```" || opening == "~~~") -> fence = opening
+            fence != null && opening == fence -> fence = null
+        }
+        prose.append(line).append('\n')
+    }
+    flush()
+    return parts
+}
+
+/**
+ * Where the app reads a file the agent named by its guest path: the app's own folders and shared
+ * storage are bound at the same paths in the guest, everything else lives in the rootfs.
+ */
+internal fun agentHostFile(context: Context, guestPath: String): File {
+    val app = context.applicationContext
+    val same = listOfNotNull(app.filesDir.path, app.cacheDir.path, LinuxRuntime.sharedStorage(app)?.path)
+    return if (same.any { guestPath == it || guestPath.startsWith("$it/") }) File(guestPath)
+    else File(LinuxRuntime.rootDir(app), guestPath.removePrefix("/"))
+}
+
+/** An agent's reply, with the images it names shown in place. */
+@Composable
+internal fun AgentReply(text: String, modifier: Modifier) {
+    val parts = remember(text) { replyParts(text) }
+    if (parts.size == 1 && parts[0] is ReplyPart.Prose) {
+        AgentMarkdown(text, modifier)
+        return
+    }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        parts.forEach { part ->
+            when (part) {
+                is ReplyPart.Prose -> AgentMarkdown(part.text, Modifier)
+                is ReplyPart.Picture -> AgentPicture(part)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AgentPicture(picture: ReplyPart.Picture) {
+    val context = LocalContext.current
+    val file = remember(picture.path) { agentHostFile(context, picture.path) }
+    var full by remember(picture.path) { mutableStateOf(false) }
+    if (!file.isFile) {
+        Text(stringResource(R.string.agent_image_missing, picture.alt.ifBlank { picture.path }), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        return
+    }
+    AsyncImage(
+        model = file, contentDescription = picture.alt.ifBlank { file.name }, contentScale = ContentScale.Fit,
+        modifier = Modifier.widthIn(max = 560.dp).then(if (full) Modifier else Modifier.heightIn(max = 420.dp))
+            .clip(Shape12).clickable { full = !full },
+    )
+}
 
 @Composable
 internal fun AgentMarkdown(text: String, modifier: Modifier) {
