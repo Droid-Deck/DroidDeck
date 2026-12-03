@@ -3,6 +3,7 @@ package com.droiddeck.launcher.session.xr
 import android.content.Context
 import android.view.Surface
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -64,5 +65,49 @@ class XrPanelsGateTest {
         XrPanels.detach()
         assertFalse(XrPanels.immersiveActive)
         assertFalse(XrPanels.showMenu())
+    }
+
+    private class Host : XrMenuHost {
+        val immersive = mutableListOf<Boolean>()
+        @androidx.compose.runtime.Composable
+        override fun XrMenuContent() = Unit
+        override fun xrSetMenuOpen(open: Boolean) = Unit
+        override fun xrMenuBack() = Unit
+        override fun xrSendKey(code: Int, down: Boolean) = Unit
+        override fun xrTypeText(text: String) = Unit
+        override fun xrTapKey(keyCode: Int) = Unit
+        override fun xrImmersiveChanged(active: Boolean) { immersive += active }
+    }
+
+    @Test
+    fun aFocusChangeInTheImmersiveViewSizesSteamsScreenAgain() {
+        ShadowBuild.setModel("Quest 3")
+        ShadowBuild.setDevice("eureka")
+        ShadowBuild.setManufacturer("Oculus")
+        val host = Host()
+        XrPanels.setMenuHost(host)
+        try {
+            attach()
+            settle()
+            val opened = host.immersive.size
+            assertTrue(opened >= 1 && host.immersive.all { it })
+            com.droiddeck.launcher.agent.AgentGuest.focusRevision++
+            settle()
+            assertTrue(host.immersive.size > opened)
+            assertTrue(host.immersive.all { it })
+            XrPanels.detach()
+            val left = host.immersive.size
+            com.droiddeck.launcher.agent.AgentGuest.focusRevision++
+            settle()
+            assertEquals(false, host.immersive.last())
+            assertEquals(left, host.immersive.size)
+        } finally {
+            XrPanels.clearMenuHost(host)
+        }
+    }
+
+    private fun settle() {
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
     }
 }
