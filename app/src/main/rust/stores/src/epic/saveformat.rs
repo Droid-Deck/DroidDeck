@@ -895,15 +895,16 @@ mod tests {
         let mut key_without_value = vec![0u8];
         key_without_value.extend_from_slice(&1i32.to_le_bytes());
         fstr(&mut key_without_value, "CloudBackupFolder");
-        assert!(read(&wrap_body(&body_with(&[], &[], &key_without_value))).is_err());
+        let empty_file_list = [0, 0, 0, 0, 0];
+        assert!(read(&wrap_body(&body_with(&[], &empty_file_list, &key_without_value))).is_err());
         // Extra bytes after the declared values do not survive either.
         let mut key_with_value = key_without_value.clone();
         fstr(&mut key_with_value, "3");
         key_with_value.push(0xAB);
-        assert!(read(&wrap_body(&body_with(&[], &[], &key_with_value))).is_err());
+        assert!(read(&wrap_body(&body_with(&[], &empty_file_list, &key_with_value))).is_err());
         // The honest shape still reads: one key, one value, nothing extra. The file list
         // is the minimal legal one (feature level 0, no files).
-        assert!(read(&wrap_body(&body_with(&[], &[0, 0, 0, 0, 0], &key_with_value[..key_with_value.len() - 1]))).is_ok());
+        assert!(read(&wrap_body(&body_with(&[], &empty_file_list, &key_with_value[..key_with_value.len() - 1]))).is_ok());
     }
 
     /// A fixed synthetic model whose every byte — down to the chunk's CDN size, which is

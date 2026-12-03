@@ -384,22 +384,26 @@ class CloudSavesTest {
         assertEquals(listOf("Config.json"), cloud.puts)
     }
 
-    /** Seeds a manifest mirror: marker `manifest.json` (carrying [account], as the real marker
-     *  does) plus the reassembled files under `files/`. */
+    private fun epicSnapshot(
+        cache: File, manifest: String, files: Map<String, String>, generation: String? = "files.new-0-2",
+    ): JSONObject = JSONObject().put("mode", "manifest").put("manifest", manifest).apply {
+        if (generation != null) {
+            put("generation", generation)
+            for ((name, content) in files) {
+                File(cache, "$generation/$name").apply { parentFile!!.mkdirs() }.writeText(content)
+            }
+        }
+        put("files", JSONArray().apply {
+            for ((name, content) in files) {
+                put(JSONObject().put("name", name).put("md5", CloudSaves.md5(content.toByteArray())).put("modified", 1000L))
+            }
+        })
+    }
+
     private fun epicManifestCache(cache: File, manifest: String, files: Map<String, String>, account: String = "acc"): File {
         cache.mkdirs()
         cache.listFiles()?.forEach { it.deleteRecursively() }
-        File(cache, "manifest.json").writeText(
-            JSONObject()
-                .put("mode", "manifest").put("account", account).put("manifest", manifest)
-                .put("files", JSONArray().apply {
-                    for ((name, content) in files) {
-                        put(JSONObject().put("name", name).put("md5", CloudSaves.md5(content.toByteArray())).put("modified", 1000L))
-                    }
-                })
-                .toString()
-        )
-        for ((name, content) in files) File(cache, "files/$name").apply { parentFile!!.mkdirs() }.writeText(content)
+        File(cache, "manifest.json").writeText(epicSnapshot(cache, manifest, files, "files.new-0-1").put("account", account).toString())
         return cache
     }
 
@@ -413,10 +417,7 @@ class CloudSavesTest {
         val engine = com.droiddeck.launcher.stores.epic.EpicSaveSync.engine
         com.droiddeck.launcher.stores.epic.EpicSaveSync.engine = { req ->
             request = req
-            // The engine writes the new file set into the mirror before answering.
-            File(req.optString("cacheDir"), "files/slot0.sav").writeText("played")
-            JSONObject().put("mode", "manifest").put("manifest", "m2")
-                .put("files", JSONArray().put(JSONObject().put("name", "slot0.sav").put("size", 6).put("sha1", "abc")))
+            epicSnapshot(File(req.optString("cacheDir")), "m2", mapOf("slot0.sav" to "played"))
         }
         val listsBefore = cloud.listCalls
         val r = try {
@@ -456,6 +457,34 @@ class CloudSavesTest {
         val entry = CloudSaves.baseline(app, Store.EPIC, game)!!.getValue("slot0.sav")
         assertEquals(CloudSaves.md5("cloud".toByteArray()), entry.localMd5)
         assertEquals("m1", JSONObject(File(cache, "manifest.json").readText()).optString("manifest"))
+    }
+
+    @Test fun anEditDuringPublishKeepsTheCommittedDigestAndTheDirtyMark() {
+        val game = id
+        val dir = wiredEpicGame(game)
+        val cache = epicManifestCache(CloudSaves.epicCacheDir(app, "acc-1", game), "m1", mapOf("slot0.sav" to "cloud"), "acc-1")
+        val cloud = EpicCloud("acc-1", game, "tok", cache)
+        assertEquals("ok", CloudSaves.downWith(app, Store.EPIC, game, dir, cloud, force = true).result)
+        val save = File(dir, "slot0.sav")
+        save.writeText("planned")
+        CloudSaves.markDirty(app, Store.EPIC, game)
+        val previous = com.droiddeck.launcher.stores.epic.EpicSaveSync.engine
+        com.droiddeck.launcher.stores.epic.EpicSaveSync.engine = {
+            save.writeText("newer local edit")
+            epicSnapshot(cache, "m2", mapOf("slot0.sav" to "packed"))
+        }
+        val result = try {
+            CloudSaves.uploadDirty(app, Store.EPIC, game, "exit")!!
+        } finally {
+            com.droiddeck.launcher.stores.epic.EpicSaveSync.engine = previous
+        }
+        val committed = CloudSaves.md5("packed".toByteArray())
+        val baseline = CloudSaves.baseline(app, Store.EPIC, game)!!.getValue("slot0.sav")
+        assertEquals("partial", result.result)
+        assertEquals("changed-locally", result.reason)
+        assertEquals(committed, baseline.localMd5)
+        assertEquals(committed, baseline.cloudMd5)
+        assertTrue(CloudSaves.dirty(app).contains(Store.EPIC to game))
     }
 
     @Test fun aFailedPublishLeavesTheBaselineAndConflictsUntouched() {
@@ -505,17 +534,14 @@ class CloudSavesTest {
         val game = id
         val saveDir = wiredEpicGame(game)
         File(saveDir, "slot0.sav").apply { parentFile!!.mkdirs() }.writeText("cloud")
-        val cache = epicManifestCache(File(app.cacheDir, "epic-saves/$game"), "m1", mapOf("slot0.sav" to "cloud"), account = "acc-1")
+        val cache = epicManifestCache(CloudSaves.epicCacheDir(app, "acc-1", game), "m1", mapOf("slot0.sav" to "cloud"), account = "acc-1")
         val cloud = EpicCloud("acc-1", game, "tok", cache, EpicSaveRules("", ""))
         assertEquals("ok", CloudSaves.downWith(app, Store.EPIC, game, saveDir, cloud, force = true).result)
         File(saveDir, "slot0.sav").writeText("played")
         com.droiddeck.launcher.stores.epic.EpicPrefs.get(app).edit().putString("cloud_conflicts_$game", "slot0.sav").apply()
         val previous = com.droiddeck.launcher.stores.epic.EpicSaveSync.engine
         com.droiddeck.launcher.stores.epic.EpicSaveSync.engine = { req ->
-            // The engine writes the new file set into the mirror before answering.
-            File(req.optString("cacheDir"), "files/slot0.sav").writeText("played")
-            JSONObject().put("mode", "manifest").put("manifest", "m2")
-                .put("files", JSONArray().put(JSONObject().put("name", "slot0.sav").put("size", 6).put("sha1", "abc")))
+            epicSnapshot(File(req.optString("cacheDir")), "m2", mapOf("slot0.sav" to "played"))
         }
         val r = try {
             CloudSaves.upload(app, Store.EPIC, game, force = true)
@@ -563,12 +589,7 @@ class CloudSavesTest {
         File(dir, "config.JSON").writeText("renamed")
         val engine = com.droiddeck.launcher.stores.epic.EpicSaveSync.engine
         com.droiddeck.launcher.stores.epic.EpicSaveSync.engine = { req ->
-            // The engine's rename drops the old spelling from the mirror before adding the new one;
-            // delete-then-write keeps this fixture correct on a case-insensitive host FS too.
-            File(req.optString("cacheDir"), "files/Config.json").delete()
-            File(req.optString("cacheDir"), "files/config.JSON").writeText("renamed")
-            JSONObject().put("mode", "manifest").put("manifest", "m2")
-                .put("files", JSONArray().put(JSONObject().put("name", "config.JSON").put("size", 7).put("sha1", "abc")))
+            epicSnapshot(File(req.optString("cacheDir")), "m2", mapOf("config.JSON" to "renamed"))
         }
         val r = try {
             CloudSaves.upWith(app, Store.EPIC, game, dir, cloud, force = false)
@@ -588,10 +609,7 @@ class CloudSavesTest {
         File(dir, "extra.sav").writeText("new")
         val engine = com.droiddeck.launcher.stores.epic.EpicSaveSync.engine
         com.droiddeck.launcher.stores.epic.EpicSaveSync.engine = { req ->
-            // The engine's answer (and mirror) came back without extra.sav.
-            File(req.optString("cacheDir"), "files/slot0.sav").writeText("cloud")
-            JSONObject().put("mode", "manifest").put("manifest", "m2")
-                .put("files", JSONArray().put(JSONObject().put("name", "slot0.sav").put("size", 5).put("sha1", "abc")))
+            epicSnapshot(File(req.optString("cacheDir")), "m2", mapOf("slot0.sav" to "cloud"))
         }
         val before = CloudSaves.baseline(app, Store.EPIC, game)
         val failed = try {
@@ -607,7 +625,7 @@ class CloudSavesTest {
         val game = id
         val saveDir = wiredEpicGame(game)
         File(saveDir, "slot0.sav").apply { parentFile!!.mkdirs() }.writeText("cloud")
-        val cache = epicManifestCache(File(app.cacheDir, "epic-saves/$game"), "m1", mapOf("slot0.sav" to "cloud"), account = "acc-1")
+        val cache = epicManifestCache(CloudSaves.epicCacheDir(app, "acc-1", game), "m1", mapOf("slot0.sav" to "cloud"), account = "acc-1")
         val cloud = EpicCloud("acc-1", game, "tok", cache, EpicSaveRules("", ""))
         assertEquals("ok", CloudSaves.downWith(app, Store.EPIC, game, saveDir, cloud, force = true).result)
         File(saveDir, "slot0.sav").writeText("played")
@@ -630,7 +648,7 @@ class CloudSavesTest {
         val game = id
         val saveDir = wiredEpicGame(game)
         File(saveDir, "slot0.sav").apply { parentFile!!.mkdirs() }.writeText("cloud")
-        val cache = epicManifestCache(File(app.cacheDir, "epic-saves/$game"), "m1", mapOf("slot0.sav" to "cloud"), account = "acc-1")
+        val cache = epicManifestCache(CloudSaves.epicCacheDir(app, "acc-1", game), "m1", mapOf("slot0.sav" to "cloud"), account = "acc-1")
         val cloud = EpicCloud("acc-1", game, "tok", cache, EpicSaveRules("", ""))
         assertEquals("ok", CloudSaves.downWith(app, Store.EPIC, game, saveDir, cloud, force = true).result)
         File(saveDir, "slot0.sav").writeText("played")
@@ -654,7 +672,7 @@ class CloudSavesTest {
         assertEquals("tok", req.optString("accessToken"))
         assertEquals("acc-1", req.optString("accountId"))
         assertEquals(game, req.optString("appName"))
-        assertEquals(File(app.cacheDir, "epic-saves/$game").absolutePath, req.optString("cacheDir"))
+        assertEquals(CloudSaves.epicCacheDir(app, "acc-1", game).absolutePath, req.optString("cacheDir"))
         assertEquals(saveDir.absolutePath, req.optString("saveDir"))
         assertEquals("m1", req.optString("baseManifest"))
         assertEquals(listOf("slot0.sav"), req.optJSONArray("overlay")!!.let { a -> (0 until a.length()).map { a.optString(it) } })
@@ -662,15 +680,7 @@ class CloudSavesTest {
 
     @Test fun aCachedManifestMirrorServesDownloadsWhenTheCloudIsUnreachable() {
         val game = id; val dir = dir()
-        val cache = File(app.cacheDir, "epic-mirror-$game")
-        File(cache, "files/Saves").mkdirs()
-        File(cache, "files/Saves/slot0.sav").writeText("cloud save")
-        File(cache, "manifest.json").writeText(
-            JSONObject()
-                .put("mode", "manifest").put("account", "acc").put("manifest", "m1")
-                .put("files", JSONArray().put(JSONObject().put("name", "Saves/slot0.sav").put("md5", CloudSaves.md5("cloud save".toByteArray())).put("modified", 1000L)))
-                .toString()
-        )
+        val cache = epicManifestCache(File(app.cacheDir, "epic-mirror-$game"), "m1", mapOf("Saves/slot0.sav" to "cloud save"))
         val cloud = EpicCloud("acc", game, "tok", cache, EpicSaveRules("*.sav", ""))
         val r = CloudSaves.downWith(app, Store.EPIC, game, dir, cloud, force = true)
         assertEquals("ok", r.result); assertEquals(1, r.files)
@@ -692,10 +702,6 @@ class CloudSavesTest {
     }
 
     @Test fun aFailedMirrorRefreshKeepsTheBaselineOffTheStaleMirror() {
-        // The cloud committed the publish but the local mirror refresh failed: the engine
-        // answers mirrorRefreshed=false, the stale marker is dropped (the next sync
-        // re-snapshots) and the baseline takes the digests from the answer instead of the
-        // mirror on disk.
         val game = id; val dir = dir()
         val cache = epicManifestCache(File(app.cacheDir, "epic-manifest-$game"), "m1", mapOf("slot0.sav" to "cloud"))
         val cloud = EpicCloud("acc", game, "tok", cache, EpicSaveRules("", ""))
@@ -703,8 +709,7 @@ class CloudSavesTest {
         File(dir, "slot0.sav").writeText("played")
         val engine = com.droiddeck.launcher.stores.epic.EpicSaveSync.engine
         com.droiddeck.launcher.stores.epic.EpicSaveSync.engine = { _ ->
-            JSONObject().put("mode", "manifest").put("manifest", "m2").put("mirrorRefreshed", false)
-                .put("files", JSONArray().put(JSONObject().put("name", "slot0.sav").put("size", 6).put("sha1", "abc")))
+            epicSnapshot(cache, "m2", mapOf("slot0.sav" to "played"), generation = null)
         }
         val r = try {
             CloudSaves.upWith(app, Store.EPIC, game, dir, cloud, force = false)
@@ -712,10 +717,10 @@ class CloudSavesTest {
             com.droiddeck.launcher.stores.epic.EpicSaveSync.engine = engine
         }
         assertEquals("ok", r.result); assertEquals("uploaded", r.reason); assertEquals(1, r.files)
-        assertFalse(File(cache, "manifest.json").exists())
+        assertFalse(EpicCloud("acc", game, "tok", cache).manifestMode)
         val entry = CloudSaves.baseline(app, Store.EPIC, game)!!.getValue("slot0.sav")
         assertEquals(CloudSaves.md5(File(dir, "slot0.sav")), entry.localMd5)
-        assertNull(entry.cloudMd5)
+        assertEquals(entry.localMd5, entry.cloudMd5)
         assertTrue(CloudSaves.conflicts(app, Store.EPIC, game).isEmpty())
     }
 
@@ -739,40 +744,55 @@ class CloudSavesTest {
         release.countDown()
     }
 
-    @Test fun aMarkerFromAnotherAccountIsNeverServedAndTakesTheMirrorWithIt() {
-        // The mirror folder is per game and shared by every sign-in; a marker left by another
-        // account means files/ may hold bytes that account's snapshot renamed in before failing,
-        // so the whole mirror goes with the marker instead of being served or published from.
+    @Test fun aFailedSnapshotKeepsThePreviousCompleteGeneration() {
         val game = id
-        val cache = epicManifestCache(File(app.cacheDir, "epic-mirror-$game"), "m1", mapOf("slot0.sav" to "cloud"), account = "someone-else")
-        val cloud = EpicCloud("acc", game, "tok", cache, EpicSaveRules("", ""))
-        assertTrue(runCatching { cloud.list() }.isFailure)
-        assertFalse(File(cache, "manifest.json").exists())
-        assertFalse(File(cache, "files").exists())
-    }
-
-    @Test fun aSnapshotThatFailedMidRefreshIsWipedInsteadOfServed() {
-        // A refresh that renamed only some files leaves the mirror describing no manifest at all:
-        // the answer says mirrorRefreshed:false, and the mirror goes rather than being served.
-        val game = id
-        val cache = epicManifestCache(File(app.cacheDir, "epic-mirror-$game"), "m1", mapOf("slot0.sav" to "cloud"))
-        val cloud = EpicCloud("acc", game, "tok", cache, EpicSaveRules("", ""))
+        val cache = epicManifestCache(CloudSaves.epicCacheDir(app, "acc", game), "m1", mapOf("slot0.sav" to "cloud"))
+        val otherCache = CloudSaves.epicCacheDir(app, "other", game)
         val previous = com.droiddeck.launcher.stores.epic.EpicSaveSync.snapshotEngine
-        com.droiddeck.launcher.stores.epic.EpicSaveSync.snapshotEngine = { _ ->
-            JSONObject().put("mode", "manifest").put("manifest", "m9")
-                .put("files", JSONArray().put(JSONObject().put("name", "slot0.sav").put("size", 5).put("sha1", "abc")))
-                .put("mirrorRefreshed", false)
+        com.droiddeck.launcher.stores.epic.EpicSaveSync.snapshotEngine = { req ->
+            epicSnapshot(File(req.optString("cacheDir")), "m9", mapOf("slot0.sav" to "incomplete"))
+            JSONObject().put("error", "interrupted before activation")
         }
         try {
-            assertTrue(runCatching { cloud.list() }.isFailure)
+            val cloud = EpicCloud("acc", game, "tok", cache)
+            assertEquals("cloud", cloud.get(cloud.list().single()).first.decodeToString())
+            assertTrue(runCatching { EpicCloud("other", game, "tok", otherCache).list() }.isFailure)
+            assertEquals("m1", JSONObject(File(cache, "manifest.json").readText()).optString("manifest"))
         } finally {
             com.droiddeck.launcher.stores.epic.EpicSaveSync.snapshotEngine = previous
         }
-        assertFalse(File(cache, "manifest.json").exists())
-        assertFalse(File(cache, "files").exists())
     }
 
-    @Test fun anUnknownCloudBaselineConflictsInsteadOfUploadingOverNewerCloudData() {
+    @Test fun aMissingFileCannotRefreshToADifferentManifestDuringDownload() {
+        val game = id
+        val cache = epicManifestCache(File(app.cacheDir, "epic-mirror-$game"), "m1", mapOf("slot0.sav" to "cloud"))
+        val cloud = EpicCloud("acc", game, "tok", cache)
+        val file = cloud.list().single()
+        File(cache, "files.new-0-1/slot0.sav").delete()
+        val previous = com.droiddeck.launcher.stores.epic.EpicSaveSync.snapshotEngine
+        com.droiddeck.launcher.stores.epic.EpicSaveSync.snapshotEngine = { error("get must use the listed generation") }
+        try {
+            assertTrue(runCatching { cloud.get(file) }.exceptionOrNull() is java.io.IOException)
+        } finally {
+            com.droiddeck.launcher.stores.epic.EpicSaveSync.snapshotEngine = previous
+        }
+    }
+
+    @Test fun aRawSnapshotRetiresTheManifestMarkerEvenIfTheLooseListingFails() {
+        val game = id
+        val cache = epicManifestCache(File(app.cacheDir, "epic-mirror-$game"), "m1", mapOf("slot0.sav" to "cloud"))
+        val cloud = EpicCloud("acc", game, "tok", cache)
+        val previous = com.droiddeck.launcher.stores.epic.EpicSaveSync.snapshotEngine
+        com.droiddeck.launcher.stores.epic.EpicSaveSync.snapshotEngine = { JSONObject().put("mode", "raw") }
+        try {
+            assertTrue(runCatching { cloud.list() }.isFailure)
+            assertFalse(EpicCloud("acc", game, "tok", cache).manifestMode)
+        } finally {
+            com.droiddeck.launcher.stores.epic.EpicSaveSync.snapshotEngine = previous
+        }
+    }
+
+    @Test fun aPostPublishCloudEditConflictsWithANewerLocalEdit() {
         val game = id; val dir = dir()
         val cache = epicManifestCache(File(app.cacheDir, "epic-manifest-$game"), "m1", mapOf("slot0.sav" to "cloud"))
         val cloud = EpicCloud("acc", game, "tok", cache, EpicSaveRules("", ""))
@@ -780,15 +800,10 @@ class CloudSavesTest {
         File(dir, "slot0.sav").writeText("played")
         val engine = com.droiddeck.launcher.stores.epic.EpicSaveSync.engine
         com.droiddeck.launcher.stores.epic.EpicSaveSync.engine = { _ ->
-            JSONObject().put("mode", "manifest").put("manifest", "m2").put("mirrorRefreshed", false)
-                .put("files", JSONArray().put(JSONObject().put("name", "slot0.sav").put("size", 6).put("sha1", "abc")))
+            epicSnapshot(cache, "m2", mapOf("slot0.sav" to "played"), generation = null)
         }
         assertEquals("ok", CloudSaves.upWith(app, Store.EPIC, game, dir, cloud, force = false).result)
         com.droiddeck.launcher.stores.epic.EpicSaveSync.engine = engine
-        // The player saves again on the phone, and a later snapshot lists different cloud bytes
-        // (the PC synced since): planning must treat the unknown baseline as changed, so the
-        // both-sides edit is a conflict to resolve, never a silent upload - and nothing
-        // publishes until the user resolves it.
         File(dir, "slot0.sav").writeText("played-again")
         epicManifestCache(cache, "m9", mapOf("slot0.sav" to "pc-newer"))
         var published = false

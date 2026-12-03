@@ -16,6 +16,7 @@ import com.droiddeck.launcher.stores.epic.EpicPrefs
 import com.droiddeck.launcher.stores.epic.EpicSaveRules
 import com.droiddeck.launcher.stores.epic.PublishCollision
 import com.droiddeck.launcher.stores.epic.PublishConflict
+import com.droiddeck.launcher.stores.epic.PublishPathConflict
 import com.droiddeck.launcher.stores.epic.PublishPermanent
 import com.droiddeck.launcher.stores.gog.GogAuth
 import com.droiddeck.launcher.stores.gog.GogPrefs
@@ -24,8 +25,11 @@ import com.droiddeck.launcher.stores.ubisoft.UbisoftCloud
 import com.droiddeck.launcher.stores.ubisoft.UbisoftCloudTransport
 import com.droiddeck.launcher.stores.ubisoft.UbisoftConnect
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.file.DirectoryNotEmptyException
+import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
@@ -124,7 +128,7 @@ object CloudSaves {
                 val token = EpicCredentialStore.getValidAccessToken(context) ?: return null
                 val ns = sidecar.extra["namespace"].orEmpty()
                 val item = sidecar.extra["catalogItemId"].orEmpty()
-                val folder = (if (ns.isEmpty() || item.isEmpty()) "" else EpicApiClient.getCustomAttribute(token, ns, item, "CloudSaveFolder")) ?: ""
+                val folder = if (ns.isEmpty() || item.isEmpty()) "" else EpicApiClient.getCustomAttribute(token, ns, item, "CloudSaveFolder") ?: return null
                 if (folder.isNotEmpty()) cacheEpicFilters(context, p, token, ns, item, id)
                 folder
             }
@@ -242,11 +246,11 @@ object CloudSaves {
         }
         Store.EPIC -> {
             val token = EpicCredentialStore.getValidAccessToken(context)
-            val account = EpicCredentialStore.load(context)?.accountId.orEmpty()
+            val account = EpicCredentialStore.load(context)?.takeIf { it.accessToken == token }?.accountId.orEmpty()
             if (token == null || account.isEmpty()) null else {
                 val p = prefs(context, store)
                 val rules = EpicSaveRules(p.getString("cloud_include_$id", "").orEmpty(), p.getString("cloud_exclude_$id", "").orEmpty())
-                EpicCloud(account, id, token, File(context.cacheDir, "epic-saves/$id"), rules)
+                EpicCloud(account, id, token, epicCacheDir(context, account, id), rules)
             }
         }
         Store.UBISOFT -> {
@@ -270,6 +274,11 @@ object CloudSaves {
     private fun signedIn(context: Context, store: Store): Boolean = when (store) {
         Store.EA -> EaAuth.signedIn(context)
         else -> true
+    }
+
+    internal fun epicCacheDir(context: Context, account: String, id: String): File {
+        val accountDir = MessageDigest.getInstance("SHA-256").digest(account.toByteArray()).joinToString("") { "%02x".format(it) }
+        return File(context.cacheDir, "epic-saves/$accountDir/$id")
     }
 
     private fun eaRules(context: Context, id: String): String? {
@@ -364,40 +373,44 @@ object CloudSaves {
         if (result == null || result.failed == 0) p.edit().putInt("cloud_layout_$id", CLOUD_LAYOUT).apply()
     }
 
-    /**
-     * Phase 1 of the Epic manifest layout: old builds downloaded EGL's manifest and chunk
-     * bookkeeping into the save folder and baselined it. Deletes those directories (backed up
-     * first), drops their baseline entries, and marks the migration done only once every delete
-     * succeeded. A directory the baseline never tracked is game-owned (some games keep their own
-     * Chunks/manifests folders) and is left alone, as are all other game-owned files.
-     */
     internal fun migrateEpicManifest(context: Context, store: Store, id: String, dir: File, cloud: CloudTransport?) {
         val p = prefs(context, store)
         if (p.getInt("cloud_epic_layout_$id", 0) >= EPIC_MANIFEST_LAYOUT) return
         if (cloud == null) return
         val base = baseline(context, store, id).orEmpty()
-        val present = EPIC_MECHANICAL_DIRS.mapNotNull { name ->
-            File(dir, name).takeIf { it.isDirectory && base.keys.any { key -> key.startsWith("$name/") } }
+        val root = dir.canonicalFile
+        val mechanical = base.filterKeys { key -> EPIC_MECHANICAL_DIRS.any { key.startsWith("$it/") } }
+        val tracked = mechanical.mapNotNull { (name, entry) ->
+            val file = File(root, name)
+            if (file != file.canonicalFile || !file.path.startsWith(root.path + File.separator)) null else file to entry
         }
-        if (present.isEmpty()) {
-            p.edit().putInt("cloud_epic_layout_$id", EPIC_MANIFEST_LAYOUT).apply()
-            return
-        }
-        val backedUp = backupReplaced(context, store, id, dir, present.flatMap { d -> d.walkTopDown().filter(File::isFile).toList() })
-        if (!backedUp) {
+        val obsolete = tracked.filter { (file, entry) -> file.isFile && md5(file) == entry.localMd5 }
+        if (!backupReplaced(context, store, id, root, obsolete.map { it.first })) {
             StoresState.logLine("cloud epic $id migrate result=failed reason=backup-failed")
             return
         }
-        for (d in present) {
-            if (!d.deleteRecursively()) {
-                StoresState.logLine("cloud epic $id migrate result=failed reason=delete-failed dir=${d.name}")
-                return
+        try {
+            for ((file, entry) in obsolete) {
+                if (file.isFile && md5(file) == entry.localMd5) Files.deleteIfExists(file.toPath())
             }
+            val parents = tracked.flatMap { (file, _) ->
+                generateSequence(file.parentFile) { it.parentFile }.takeWhile { it != root }.toList()
+            }.distinct().sortedByDescending { it.path.length }
+            for (parent in parents) {
+                if (!parent.isDirectory) continue
+                try {
+                    Files.deleteIfExists(parent.toPath())
+                } catch (_: DirectoryNotEmptyException) {
+                    continue
+                }
+            }
+        } catch (e: IOException) {
+            StoresState.logLine("cloud epic $id migrate result=failed reason=delete-failed detail=${cloudFailureDetail(e)}")
+            return
         }
-        val next = base.filterKeys { key -> EPIC_MECHANICAL_DIRS.none { key.startsWith("$it/") } }
-        if (next.size != base.size) saveBaseline(context, store, id, next)
+        if (mechanical.isNotEmpty()) saveBaseline(context, store, id, base - mechanical.keys)
         p.edit().putInt("cloud_epic_layout_$id", EPIC_MANIFEST_LAYOUT).apply()
-        StoresState.logLine("cloud epic $id migrate result=ok removed=${present.joinToString(",") { it.name }}")
+        if (obsolete.isNotEmpty()) StoresState.logLine("cloud epic $id migrate result=ok tracked=${obsolete.size}")
     }
 
     fun conflicts(context: Context, store: Store, id: String, dir: File? = null): List<String> =
@@ -602,6 +615,7 @@ object CloudSaves {
         for (name in plan.same) remote[name]?.let { r -> next[name] = CloudPlan.Entry(local.getValue(name).md5, r.md5, r.modifiedMs) }
         var drifted = emptyList<String>()
         var raced = emptyList<String>()
+        val changedDuringPublish = ArrayList<String>()
         if (send.isNotEmpty()) {
             val copies = backupCloud(context, store, id, cloud, send.mapNotNull { remote[it] })
             if (cloud is UbisoftCloudTransport && !force) {
@@ -613,21 +627,13 @@ object CloudSaves {
             val stamped = HashMap<String, Long>()
             val sentMd5 = HashMap<String, String>()
             if (cloud is EpicCloud && cloud.manifestMode) {
-                // Manifest saves upload by publishing: the engine layers the changed saves onto the
-                // mirrored base manifest, reuses the chunks whose SHA-1 the old manifest already
-                // has and uploads the manifest last, so a failure leaves the newest manifest (the
-                // cloud's logical state) untouched; chunks written before the failure stay
-                // unreferenced. committed() then serves the published files, so the baseline needs
-                // no extra listing. The baseline takes the hash the plan verified, not a re-read:
-                // the engine reads the saves while publishing, and a write racing the publish
-                // would otherwise hash content the engine never saw (or fail after the cloud
-                // already moved). A name the answer omits means the engine published an incomplete
-                // set - report a failure instead of silently listing and baselining a gap.
                 try {
                     val got = cloud.publish(dir, send).associateBy { it.name }
                     for (name in send) {
                         val r = got[name] ?: throw java.io.IOException("Epic publish did not report $name")
-                        sentMd5[name] = local.getValue(name).md5
+                        val digest = r.md5 ?: throw IOException("Epic publish did not report a digest for $name")
+                        sentMd5[name] = digest
+                        if (runCatching { md5(files.getValue(name)) }.getOrNull() != digest) changedDuringPublish += name
                         r.modifiedMs.takeIf { it > 0 }?.let { stamped[name] = it }
                     }
                 } catch (e: PublishConflict) {
@@ -638,6 +644,8 @@ object CloudSaves {
                     // a failure whose reason makes every trigger retry until the folder is
                     // unambiguous; a plain rename still publishes under the new name.
                     return Result("failed", 0, 0, "case-collision")
+                } catch (e: PublishPathConflict) {
+                    return Result("failed", 0, 0, "path-conflict", detail = e.message.orEmpty())
                 } catch (e: PublishPermanent) {
                     // The engine refused for a reason no retry can fix (a manifest it cannot
                     // read, an unsafe or non-ASCII name): a final skip, with its text for the
@@ -684,11 +692,17 @@ object CloudSaves {
         saveConflicts(context, store, key, left)
         val reason = when {
             raced.isNotEmpty() -> "changed-in-cloud"
+            changedDuringPublish.isNotEmpty() -> "changed-locally"
             send.isEmpty() -> "up-to-date"
             else -> "uploaded"
         }
-        return Result(if (raced.isEmpty()) "ok" else "partial", send.size, send.sumOf { files.getValue(it).length() }, reason, left.size,
-            if (raced.isEmpty()) "" else raced.joinToString(prefix = "changed in the cloud: "))
+        val detail = when {
+            raced.isNotEmpty() -> raced.joinToString(prefix = "changed in the cloud: ")
+            changedDuringPublish.isNotEmpty() -> changedDuringPublish.joinToString(prefix = "changed locally: ")
+            else -> ""
+        }
+        return Result(if (raced.isEmpty() && changedDuringPublish.isEmpty()) "ok" else "partial",
+            send.size, send.sumOf { files.getValue(it).length() }, reason, left.size, detail)
     }
 
     /**

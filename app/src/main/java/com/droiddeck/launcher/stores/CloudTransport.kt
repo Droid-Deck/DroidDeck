@@ -1,14 +1,19 @@
 package com.droiddeck.launcher.stores
 
 import android.util.Log
+import com.droiddeck.launcher.stores.epic.EpicSaveSync
+import com.droiddeck.launcher.stores.epic.PublishCommitUnknown
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.DigestOutputStream
 import java.text.SimpleDateFormat
 import java.time.Instant
@@ -418,26 +423,13 @@ class EpicCloud(
 ) : CloudTransport {
     private val tag = "EpicCloud"
 
-    @Volatile private var manifestModeCache: Boolean? = null
+    private class Mirror(val manifest: String, val dir: File, val files: List<CloudFile>)
 
-    /** Files committed by the latest [publish] in this process, null before one: [committed] serves
-     *  them so an upload can update its baseline without re-listing the cloud. */
-    @Volatile private var lastPublished: Map<String, CloudFile>? = null
+    private var mirror = readMarker()
+    private var lastPublished: Map<String, CloudFile>? = null
 
-    /** True once a manifest snapshot has been mirrored into [cacheDir]; backed by cacheDir/manifest.json.
-     *  A marker written by another account never counts: the mirror folder is per game, and its
-     *  files must not be served for a different sign-in. */
-    var manifestMode: Boolean
-        get() {
-            manifestModeCache?.let { return it }
-            val fromMarker = usableMarker()?.optString("mode") == MODE_MANIFEST
-            manifestModeCache = fromMarker
-            return fromMarker
-        }
-        internal set(value) { manifestModeCache = value }
+    val manifestMode: Boolean get() = mirror != null
 
-    /** Cloud requests issued for listings; kept so tests can assert a publish adds no listing
-     *  beyond the planning one. */
     internal var listCalls = 0
         private set
 
@@ -445,176 +437,127 @@ class EpicCloud(
 
     override fun list(): List<CloudFile> {
         listCalls++
-        try {
-            val snapshot = com.droiddeck.launcher.stores.epic.EpicSaveSync.snapshot(token, accountId, appName, cacheDir.absolutePath)
-            // A refresh that failed midway may have renamed only some files into files/: the mirror
-            // no longer describes any manifest, so drop it with the marker and fail this sync -
-            // the next one re-snapshots. Never serve or adopt bytes no manifest describes.
-            if (!snapshot.optBoolean("mirrorRefreshed", true)) {
-                wipeMirror()
-                throw java.io.IOException("Epic cloud $appName: the mirror refresh failed midway")
-            }
-            if (snapshot.optString("mode") == MODE_MANIFEST) return adopt(snapshot)
-            // The cloud went back to plain files: drop the manifest marker too, or every later
-            // EpicCloud would read the stale one and keep publishing onto it.
-            manifestMode = false
-            lastPublished = null
-            runCatching { File(cacheDir, MARKER).delete() }
-            return com.droiddeck.launcher.stores.epic.EpicSaveSync.list(token, accountId, appName)
-        } catch (e: java.io.IOException) {
-            usableMarker()?.let { cached ->
-                manifestMode = true
-                Log.w(tag, "Epic cloud $appName: snapshot failed, serving the cached manifest: ${e.message}")
-                return fromMarker(cached)
-            }
-            throw e
-        }
-    }
-
-    /** Drops the whole manifest mirror: the reassembled files, the marker and anything this
-     *  process believed it had published. Called whenever the mirror cannot be trusted. */
-    private fun wipeMirror() {
-        manifestMode = false
         lastPublished = null
-        runCatching { File(cacheDir, FILES_DIR).deleteRecursively() }
-        runCatching { File(cacheDir, MARKER).delete() }
+        val snapshot = try {
+            EpicSaveSync.snapshot(token, accountId, appName, cacheDir.absolutePath)
+        } catch (e: IOException) {
+            val cached = readMarker() ?: throw e
+            mirror = cached
+            Log.w(tag, "Epic cloud $appName: serving the cached manifest: ${e.message}")
+            return cached.files
+        }
+        if (snapshot.optString("mode") == MODE_MANIFEST) {
+            val next = readMirror(snapshot)
+            selectMirror(next)
+            return next.files
+        }
+        if (snapshot.optString("mode") != "raw") throw IOException("Epic cloud $appName: unknown snapshot mode")
+        if (File(cacheDir, MARKER).exists()) selectMirror(null)
+        mirror = null
+        return EpicSaveSync.list(token, accountId, appName)
     }
 
     override fun get(file: CloudFile): Pair<ByteArray, Long> {
-        if (!manifestMode) return com.droiddeck.launcher.stores.epic.EpicSaveSync.read(file)
-        val cached = localSnapshot(file.name)?.takeIf { it.isFile } ?: run {
-            // The mirror lost the file (cleared cache, newer manifest): re-mirror once, then give up.
-            try {
-                val snapshot = com.droiddeck.launcher.stores.epic.EpicSaveSync.snapshot(token, accountId, appName, cacheDir.absolutePath)
-                if (!snapshot.optBoolean("mirrorRefreshed", true)) {
-                    wipeMirror()
-                    throw java.io.IOException("the mirror refresh failed midway")
-                }
-                adopt(snapshot)
-            } catch (e: java.io.IOException) {
-                throw java.io.IOException("Epic cloud snapshot refresh failed for ${file.name}", e)
-            }
-            localSnapshot(file.name)?.takeIf { it.isFile }
-        } ?: throw java.io.IOException("Epic cloud snapshot is missing ${file.name}")
-        return cached.readBytes() to (if (file.modifiedMs > 0) file.modifiedMs else cached.lastModified())
+        val current = mirror ?: return EpicSaveSync.read(file)
+        val cached = File(current.dir, file.name).canonicalFile
+        if (!cached.path.startsWith(current.dir.canonicalPath + File.separator) || !cached.isFile) {
+            throw IOException("Epic cloud snapshot is missing ${file.name}")
+        }
+        val bytes = cached.readBytes()
+        if (file.md5 != CloudSaves.md5(bytes)) throw IOException("Epic cloud snapshot changed for ${file.name}")
+        return bytes to file.modifiedMs
     }
 
     override fun put(files: Map<String, ByteArray>, modifiedMs: Map<String, Long>): Map<String, Long> {
-        if (manifestMode) throw java.io.IOException("upload unavailable in manifest mode")
-        return com.droiddeck.launcher.stores.epic.EpicSaveSync.write(token, accountId, appName, files)
+        if (manifestMode) throw IOException("upload unavailable in manifest mode")
+        return EpicSaveSync.write(token, accountId, appName, files)
     }
 
-    /**
-     * Publishes a new manifest: [overlay] (save-relative names read from [saveDir]) is layered on
-     * the base manifest recorded in the marker, and the engine refreshes the mirror, so the marker
-     * is re-recorded here like [adopt]. Returns the committed files, which [committed] then serves.
-     * The engine refuses to publish when the cloud has moved past the base manifest, leaving the
-     * cloud state untouched.
-     */
     fun publish(saveDir: File, overlay: List<String>): List<CloudFile> {
-        val base = usableMarker()?.optString("manifest").orEmpty()
-        if (base.isEmpty()) throw java.io.IOException("Epic cloud $appName: no manifest snapshot to publish from")
-        val answer = com.droiddeck.launcher.stores.epic.EpicSaveSync.publish(
-            token, accountId, appName, cacheDir.absolutePath, saveDir.absolutePath, overlay, base,
-        )
-        if (answer.optString("mode") != MODE_MANIFEST) throw java.io.IOException("Epic cloud $appName: publish did not return a manifest")
-        // A mirror refresh that failed may have renamed only some of the new files in: the mirror
-        // no longer describes any manifest, so drop it entirely and report the committed files
-        // from the answer itself, so the baseline never reads mirror bytes the manifest does
-        // not describe. The next list() re-snapshots and rebuilds it.
-        if (!answer.optBoolean("mirrorRefreshed", true)) {
-            wipeMirror()
-            val listed = answer.optJSONArray("files") ?: org.json.JSONArray()
-            val files = (0 until listed.length()).mapNotNull { listed.optJSONObject(it) }.mapNotNull { f ->
-                f.optString("name").takeIf { it.isNotEmpty() }?.let { CloudFile(it, -1L, null) }
-            }
-            lastPublished = files.associateBy { it.name }
-            return files
+        val base = mirror ?: throw IOException("Epic cloud $appName: no manifest snapshot to publish from")
+        lastPublished = null
+        // A crash or lost acknowledgement during publish must not expose the old snapshot offline.
+        writeMarker(null)
+        mirror = null
+        val answer = try {
+            EpicSaveSync.publish(
+                token, accountId, appName, cacheDir.absolutePath, base.dir.absolutePath,
+                saveDir.absolutePath, overlay, base.manifest,
+            )
+        } catch (e: PublishCommitUnknown) {
+            throw e
+        } catch (e: IOException) {
+            runCatching { writeMarker(base); mirror = base }.onFailure { e.addSuppressed(it) }
+            throw e
         }
-        val files = adopt(answer)
+        val files = manifestFiles(answer)
         lastPublished = files.associateBy { it.name }
+        try {
+            selectMirror(readMirror(answer, files))
+        } catch (e: IOException) {
+            Log.w(tag, "Epic cloud $appName: committed manifest could not be cached: ${e.message}")
+        }
         return files
     }
 
     override fun committed(name: String): CloudFile? = lastPublished?.get(name)
 
-    /** Adopts a fresh snapshot: inventories the mirrored files and records them in the marker. */
-    private fun adopt(snapshot: org.json.JSONObject): List<CloudFile> {
-        // A snapshot the cloud just served supersedes anything this process published earlier.
-        lastPublished = null
-        val root = File(cacheDir, FILES_DIR)
-        val files = ArrayList<CloudFile>()
-        root.walkTopDown().filter { it.isFile }.forEach { f ->
-            val rel = runCatching { f.relativeTo(root).path.replace(File.separatorChar, '/') }.getOrNull() ?: return@forEach
-            files += CloudFile(rel, f.lastModified(), md5Of(f))
+    private fun readMirror(answer: JSONObject, files: List<CloudFile> = manifestFiles(answer)): Mirror {
+        val manifest = answer.optString("manifest")
+        val generation = answer.optString("generation")
+        val dir = File(cacheDir, generation)
+        if (answer.optString("mode") != MODE_MANIFEST || manifest.isEmpty() || !GENERATION.matches(generation) || !dir.isDirectory) {
+            throw IOException("Epic cloud $appName: no completed manifest mirror")
         }
-        if (files.isEmpty()) {
-            // The engine reported a manifest but nothing landed in the mirror: keep the names visible.
-            val listed = snapshot.optJSONArray("files") ?: org.json.JSONArray()
-            for (i in 0 until listed.length()) listed.optJSONObject(i)?.let { f ->
-                val name = f.optString("name")
-                if (name.isNotEmpty()) files += CloudFile(name, -1L, null)
-            }
-        }
-        manifestMode = true
-        writeMarker(snapshot.optString("manifest"), files)
-        return files
+        return Mirror(manifest, dir, files)
     }
 
-    private fun marker(): org.json.JSONObject? = runCatching {
-        File(cacheDir, MARKER).takeIf { it.isFile }?.let { org.json.JSONObject(it.readText()) }
+    private fun readMarker(): Mirror? = runCatching {
+        val marker = JSONObject(File(cacheDir, MARKER).readText())
+        if (marker.optString("account") == accountId && marker.optString("mode") == MODE_MANIFEST) readMirror(marker) else null
     }.getOrNull()
 
-    /** The cached snapshot marker, but only when it belongs to this account. The mirror folder is
-     *  per game and shared by every sign-in, so a marker left behind by another account means
-     *  files/ may even hold bytes that account's snapshot renamed in before failing: drop the
-     *  whole mirror with the marker and let the next snapshot rebuild it from this account's
-     *  cloud - never serve saves another sign-in wrote. */
-    private fun usableMarker(): org.json.JSONObject? {
-        val cached = marker() ?: return null
-        if (cached.optString("account") == accountId) return cached
-        wipeMirror()
-        return null
+    private fun selectMirror(next: Mirror?) {
+        writeMarker(next)
+        mirror = next
+        // Only the directory named by the marker can be used, even if cleanup fails.
+        cacheDir.listFiles()?.filter { GENERATION.matches(it.name) && it != next?.dir }
+            ?.forEach { runCatching { it.deleteRecursively() } }
     }
 
-    private fun writeMarker(manifest: String, files: List<CloudFile>) {
-        runCatching {
-            cacheDir.mkdirs()
-            val listed = org.json.JSONArray()
-            for (f in files) listed.put(org.json.JSONObject().put("name", f.name).put("md5", f.md5.orEmpty()).put("modified", f.modifiedMs))
-            // Write a twin first and swap it in atomically: a concurrent reader must never see a half-written marker.
-            val tmp = File(cacheDir, "$MARKER.tmp")
-            tmp.writeText(org.json.JSONObject().put("mode", MODE_MANIFEST).put("account", accountId).put("manifest", manifest).put("files", listed).toString())
-            java.nio.file.Files.move(
-                tmp.toPath(), File(cacheDir, MARKER).toPath(),
-                java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING
-            )
-        }.onFailure { Log.w(tag, "Epic cloud $appName: manifest marker: ${it.message}") }
-    }
-
-    private fun fromMarker(marker: org.json.JSONObject): List<CloudFile> {
-        val listed = marker.optJSONArray("files") ?: return emptyList()
-        return (0 until listed.length()).mapNotNull { listed.optJSONObject(it) }.mapNotNull { f ->
-            val name = f.optString("name")
-            if (name.isEmpty()) null else CloudFile(name, f.optLong("modified", -1L), f.optString("md5").ifEmpty { null })
+    private fun writeMarker(next: Mirror?) {
+        val marker = JSONObject().put("account", accountId)
+        if (next != null) {
+            marker.put("mode", MODE_MANIFEST).put("manifest", next.manifest).put("generation", next.dir.name)
+                .put("files", JSONArray().apply {
+                    for (f in next.files) put(JSONObject().put("name", f.name).put("md5", f.md5).put("modified", f.modifiedMs))
+                })
+        }
+        cacheDir.mkdirs()
+        val tmp = File.createTempFile("manifest-", ".tmp", cacheDir)
+        try {
+            tmp.writeText(marker.toString())
+            Files.move(tmp.toPath(), File(cacheDir, MARKER).toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            tmp.delete()
         }
     }
 
-    private fun localSnapshot(name: String): File? {
-        val root = File(cacheDir, FILES_DIR)
-        val f = File(root, name)
-        val inside = runCatching { f.canonicalPath.startsWith(root.canonicalPath + File.separator) }.getOrDefault(false)
-        return if (inside) f else null
+    private fun manifestFiles(answer: JSONObject): List<CloudFile> {
+        val listed = answer.optJSONArray("files") ?: throw IOException("Epic cloud $appName: missing manifest file list")
+        return (0 until listed.length()).map { i ->
+            val file = listed.optJSONObject(i) ?: throw IOException("Epic cloud $appName: invalid manifest file entry")
+            val name = file.optString("name")
+            val digest = file.optString("md5")
+            if (name.isEmpty() || digest.isEmpty()) throw IOException("Epic cloud $appName: incomplete manifest file entry")
+            CloudFile(name, file.optLong("modified", -1L), digest)
+        }
     }
-
-    private fun md5Of(f: File): String? = runCatching {
-        java.security.MessageDigest.getInstance("MD5").digest(f.readBytes()).joinToString("") { "%02x".format(it) }
-    }.getOrNull()
 
     companion object {
         private const val MARKER = "manifest.json"
-        private const val FILES_DIR = "files"
         private const val MODE_MANIFEST = "manifest"
+        private val GENERATION = Regex("files\\.new-[0-9]+-[0-9]+")
 
         private val MECHANICAL_DIR = Regex("^(manifests|chunks(v[2-5])?)/")
 

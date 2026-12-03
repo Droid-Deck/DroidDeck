@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.stores.epic
 
+import java.util.regex.PatternSyntaxException
+
 /**
  * Epic cloud-save include/exclude filters, matching the rules legendary uses against EGL's
  * CloudIncludeList/CloudExcludeList attributes:
@@ -35,8 +37,11 @@ class EpicSaveRules(include: List<String>, exclude: List<String>) {
             raw.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
 
         /** Python-fnmatch style glob; `*` and `?` also match `/`, so "*.json" reaches "Saves/a.json". */
-        fun fnmatch(pattern: String, name: String): Boolean =
+        fun fnmatch(pattern: String, name: String): Boolean = try {
             Regex(translate(pattern.lowercase())).matches(name.lowercase())
+        } catch (_: PatternSyntaxException) {
+            false
+        }
 
         private fun translate(pattern: String): String {
             val out = StringBuilder()
@@ -57,7 +62,7 @@ class EpicSaveRules(include: List<String>, exclude: List<String>) {
                             // member, not a negation, and stays one in the regex.
                             val negated = inner.startsWith("!")
                             val members = (if (negated) inner.substring(1) else inner)
-                                .replace("\\", "\\\\").replace("[", "\\[")
+                                .replace("\\", "\\\\").replace("[", "\\[").replace("&", "\\&")
                             val body = if (!negated && members.startsWith("^")) "\\^${members.substring(1)}" else members
                             out.append('[').append(if (negated) "^" else "").append(body).append(']')
                             i = j + 1

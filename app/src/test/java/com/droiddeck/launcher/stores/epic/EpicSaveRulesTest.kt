@@ -58,6 +58,13 @@ class EpicSaveRulesTest {
         assertFalse(EpicSaveRules("", "*.Tmp").allows("junk.TMP"))
     }
 
+    @Test fun characterClassesKeepLiteralAmpersandsAndRejectInvalidRanges() {
+        assertTrue(EpicSaveRules("slot[a&&b].sav", "").allows("slot&.sav"))
+        assertFalse(EpicSaveRules("", "slot[a&&b].sav").allows("slotb.sav"))
+        assertFalse(EpicSaveRules("slot[z-a].sav", "").allows("slotx.sav"))
+        assertTrue(EpicSaveRules("", "slot[z-a].sav").allows("slotx.sav"))
+    }
+
     @Test fun anEmptyIncludeAllowsEverything() {
         assertTrue(EpicSaveRules("", "").allows("anything.bin"))
         assertTrue(EpicSaveRules(EpicSaveRules.parse(""), EpicSaveRules.parse("")).allows("Deep/anything.bin"))

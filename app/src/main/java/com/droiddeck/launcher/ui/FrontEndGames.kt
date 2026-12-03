@@ -95,7 +95,8 @@ internal fun cloudMessage(context: android.content.Context, r: com.droiddeck.lau
         "busy" -> R.string.cloud_busy
         else -> R.string.cloud_not_synced
     })
-    else -> context.getString(R.string.cloud_not_synced)
+    else -> if (r.reason == "path-conflict" && r.detail.isNotEmpty()) context.getString(R.string.cloud_partial, r.detail)
+        else context.getString(R.string.cloud_not_synced)
 }
 
 @Composable

@@ -8,11 +8,6 @@ fn error(message: impl Into<String>) -> Value {
     json!({ "error": message.into() })
 }
 
-/// The shape of every failed `cloud.publish` answer, which the Kotlin side reads flag by
-/// flag: `conflict` (the cloud moved on, nothing uploaded), `collision` (two names differ
-/// only in case, nothing written) and `permanent` (no retry can fix it, nothing written —
-/// an upload-unsupported skip instead of a retry on every trigger). A missing save file is
-/// a plain retriable failure and stays a plain error.
 fn publish_error(error: savesync::PublishError) -> Value {
     use savesync::PublishError;
     match error {
@@ -20,6 +15,8 @@ fn publish_error(error: savesync::PublishError) -> Value {
             json!({ "error": "the cloud now has a newer manifest", "conflict": true, "latest": latest })
         }
         PublishError::Collision(message) => json!({ "error": message, "collision": true }),
+        PublishError::PathConflict(message) => json!({ "error": message, "pathConflict": true }),
+        PublishError::CommitUnknown(message) => json!({ "error": message, "commitUnknown": true }),
         PublishError::Permanent(message) => json!({ "error": message, "permanent": true }),
         PublishError::Failed(message) => json!({ "error": message }),
     }
@@ -136,6 +133,7 @@ fn dispatch(op: &str, req: &Value) -> Value {
                 str_of(req, "saveDir"),
                 &overlay,
                 str_of(req, "baseManifest"),
+                std::path::Path::new(str_of(req, "mirrorDir")),
             ) {
                 Ok(answer) => answer,
                 Err(e) => publish_error(e),

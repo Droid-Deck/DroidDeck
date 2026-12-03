@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use crate::md5_small::{md5, md5_hex};
 use serde_json::{json, Value};
 use sha1::{Digest, Sha1 as Sha1Hasher};
 
@@ -222,6 +223,8 @@ pub enum PublishError {
     /// honouring either would flip-flop between them on every sync. Reported with
     /// `collision: true`; nothing was written.
     Collision(String),
+    PathConflict(String),
+    CommitUnknown(String),
     /// A refusal that no retry can fix: an unreadable manifest, an unsafe or non-ASCII
     /// name. Reported with `permanent: true`. A missing save file is a plain retriable
     /// failure instead.
@@ -253,24 +256,9 @@ impl From<&str> for PublishError {
 /// case is the game renaming a save: refused while the old spelling still sits next to
 /// the new one as separate files, since honouring either would flip-flop the two copies
 /// on every sync, but an old spelling that is gone locally just drops out and the publish
-/// goes through under the new name. Everything else comes from the mirror under
-/// `cache_dir/files`, then `save_dir`, and a missing file aborts the publish rather than
-/// dropping it silently. All name-level refusals happen before any file is read or any
-/// byte is uploaded, so they leave nothing behind. Everything streams: files are read one
-/// at a time and every finished block is either reused from the previous manifest (by
-/// SHA-1, when its chunk is still in the cloud) or encoded with a fresh GUID and uploaded
-/// immediately, so memory holds at most one file and one block. Until the manifest PUT
-/// succeeds every failure is answered before the cloud's logical state changes — chunks
-/// already written stay behind as unreferenced orphans, and the manifest simply never
-/// appears. Once the PUT succeeds the publish is committed, and the only remaining step —
-/// rewriting the local mirror — is cache maintenance: the packed bytes were staged as they
-/// were read, so the refresh renames exactly what the manifest describes, and its failure
-/// is reported as `mirrorRefreshed: false` in the answer (the next cloud.snapshot rebuilds
-/// the mirror from the new manifest). EGL judges newness by manifest name (a UTC
-/// timestamp), so the new name is stamped from the listing's HTTP Date (device clock as
-/// fallback) and forced strictly after the newest existing one; a newest manifest that is
-/// not named by a timestamp is refused for good, since a publish under it could never
-/// become the newest snapshot.
+/// goes through under the new name. Unchanged files come from the selected mirror or
+/// the save directory and must match the base manifest. The same bytes that are packed
+/// are written to a fresh mirror generation before the manifest PUT.
 pub fn publish(
     cloud: &dyn Cloud,
     access_token: &str,
@@ -280,6 +268,7 @@ pub fn publish(
     save_dir: &str,
     overlay: &[String],
     base_manifest: &str,
+    mirror: &Path,
 ) -> Result<Value, PublishError> {
     if cache_dir.is_empty() {
         return Err("Epic cloud publish needs a cache directory".into());
@@ -307,6 +296,11 @@ pub fn publish(
             "save manifest {latest} is not named by a UTC timestamp; publishing on top of it can never become the newest snapshot"
         )));
     }
+    let stamp = next_stamp(server_time, &latest);
+    let manifest_name = saveformat::manifest_cloud_path(&stamp);
+    if timefmt::stamp_seconds(&stamp).is_none() || manifest_name <= latest {
+        return Err(PublishError::permanent(format!("no newer manifest timestamp can be written after {latest}")));
+    }
     let read_links: HashMap<&str, &str> = files
         .iter()
         .map(|f| (net::str_of(f, "name"), net::str_of(f, "readLink")))
@@ -328,15 +322,12 @@ pub fn publish(
     //    then `save_dir`. Every name of the merged set is screened — including the ones the
     //    previous manifest brought along — before anything is read, uploaded or staged.
     let save_root = Path::new(save_dir);
-    let mirror = Path::new(cache_dir).join("files");
     let mut set: Vec<(String, bool)> = previous
         .files
         .iter()
         .map(|f| (f.path.clone(), false))
         .collect();
     let mut seen_overlay: HashSet<String> = HashSet::new();
-    // Old spellings dropped by a case-only rename; the mirror must not keep them.
-    let mut dropped: Vec<String> = Vec::new();
     for name in overlay {
         let key = name.to_lowercase();
         // Two overlay entries that collide case-insensitively would fight over one slot
@@ -368,7 +359,6 @@ pub fn publish(
                             )));
                         }
                     }
-                    dropped.push(old.clone());
                     set.retain(|(n, _)| n != &old);
                 }
                 set.push((name.clone(), true));
@@ -378,6 +368,15 @@ pub fn publish(
     set.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
     for (name, _) in &set {
         saveformat::validate_save_name(name).map_err(PublishError::Permanent)?;
+    }
+    let names: HashSet<&str> = set.iter().map(|(name, _)| name.as_str()).collect();
+    for (name, _) in &set {
+        for (index, _) in name.match_indices('/') {
+            let parent = &name[..index];
+            if names.contains(parent) {
+                return Err(PublishError::PathConflict(format!("{parent} is a file and a parent of {name}")));
+            }
+        }
     }
     let mut slots: Vec<(String, PathBuf, bool)> = Vec::with_capacity(set.len());
     for (name, from_overlay) in &set {
@@ -389,7 +388,7 @@ pub fn publish(
                 format!("overlay save file {name} is missing from {save_dir}")
             })?
         } else {
-            match resolve_under(&mirror, name)? {
+            match resolve_under(mirror, name)? {
                 Some(path) => path,
                 None => resolve_under(save_root, name)?
                     .ok_or_else(|| {
@@ -400,22 +399,13 @@ pub fn publish(
         slots.push((name.clone(), src, *from_overlay));
     }
     let cache = Path::new(cache_dir);
-    // A cache dir that cannot take a single directory cannot take the mirror refresh
-    // either: fail here, while the cloud is still untouched.
-    probe_writable(cache)?;
-
     // 4. Pack, stage and upload in one streaming pass: files are read one at a time, every
     //    full window is either reused from the previous manifest (by SHA-1, when its chunk
     //    is still in the cloud) or encoded with a fresh GUID and uploaded immediately, and
     //    its bytes are dropped right after. Each file's final bytes are staged as they are
     //    packed, so the mirror refresh after the commit renames exactly the bytes this
     //    manifest describes instead of re-reading files the game may have changed since.
-    let staging = cache.join(format!(
-        "files.new-{}-{}",
-        std::process::id(),
-        STAGING_SEQ.fetch_add(1, Ordering::Relaxed)
-    ));
-    let _ = fs::remove_dir_all(&staging);
+    let staging = new_generation(cache)?;
     let committed = (|| -> Result<Value, PublishError> {
         let mut chunks: Vec<ChunkInfo> = Vec::new();
         let mut uploaded: Vec<String> = Vec::new();
@@ -435,7 +425,7 @@ pub fn publish(
             )
         };
         let mut packer = saveformat::BlockPacker::new();
-        let mut published: Vec<(String, u64, String)> = Vec::new(); // name, size, sha1 hex
+        let mut published = Vec::with_capacity(slots.len());
         let base_sha1: HashMap<&str, Sha1> = previous
             .files
             .iter()
@@ -479,14 +469,14 @@ pub fn publish(
             }
             write_staged(&staging, name, &content)?;
             let sha = packer.push(name, &content, &mut |_, block| on_block(block))?;
-            published.push((name.clone(), content.len() as u64, manifest::sha1_hex(&sha)));
+            published.push(json!({
+                "name": name, "size": content.len(), "sha1": manifest::sha1_hex(&sha),
+                "md5": md5_hex(&md5(&content)),
+            }));
         }
         let files = packer.finish(&mut |_, block| on_block(block))?;
 
-        // 5. The stamp: strictly after the newest manifest.
-        let stamp = next_stamp(server_time, &latest);
-
-        // 6. The manifest: meta and custom fields carry over, only BuildVersion becomes the
+        // The manifest: meta and custom fields carry over, only BuildVersion becomes the
         //    new stamp; chunks follow the packed stream order; the body stays uncompressed.
         let mut meta = previous.meta.clone();
         meta.build_version = stamp.clone();
@@ -500,45 +490,44 @@ pub fn publish(
             file_flags: vec![0; file_count],
             custom: previous.custom.clone(),
         };
-        let manifest_name = saveformat::manifest_cloud_path(&stamp);
         let write_map =
             cloud.write_links(access_token, account_id, app_name, &[manifest_name.clone()])?;
         let write_link = net::str_of(&write_map, &manifest_name);
         if write_link.is_empty() {
             return Err(format!("the cloud listing has no write link for {manifest_name}").into());
         }
-        // From here the publish is committed: the cloud's newest manifest is ours. Only
-        // the local mirror refresh remains.
-        cloud.write(&write_link, saveformat::write(&manifest))?;
+        let (current, _) = cloud.list(access_token, account_id, app_name)?;
+        let current = latest_manifest(current.iter().map(|f| net::str_of(f, "name")));
+        if current.as_deref() != Some(base_manifest) {
+            return Err(PublishError::Conflict { latest: current.unwrap_or_default() });
+        }
+        let manifest_bytes = saveformat::write(&manifest);
+        if let Err(error) = cloud.write(&write_link, manifest_bytes.clone()) {
+            let confirmed = cloud.list(access_token, account_id, app_name).ok().and_then(|(files, _)| {
+                let entry = files.iter().find(|f| net::str_of(f, "name") == manifest_name)?;
+                let link = net::str_of(entry, "readLink");
+                if link.is_empty() { return None; }
+                cloud.read(link).ok()
+            });
+            if confirmed.as_ref() != Some(&manifest_bytes) {
+                return Err(PublishError::CommitUnknown(format!("Epic manifest upload outcome is unknown: {error}")));
+            }
+        }
         Ok(json!({
             "mode": "manifest",
             "manifest": manifest_name,
-            "files": published
-                .iter()
-                .map(|(name, size, sha1)| json!({ "name": name, "size": size, "sha1": sha1 }))
-                .collect::<Vec<_>>(),
+            "generation": generation_name(&staging),
+            "files": published,
             "uploaded": uploaded,
             "reused": reused,
             "stamp": stamp,
         }))
     })();
 
-    let mut answer = match committed {
-        Ok(answer) => answer,
-        Err(e) => {
-            // Nothing was committed, so the staging folder must not survive either.
-            let _ = fs::remove_dir_all(&staging);
-            return Err(e);
-        }
-    };
-
-    // 7. The mirror refresh: prune what the new manifest no longer lists, then rename the
-    //    staged bytes in. Its failure is cache maintenance, never a publish error — the
-    //    answer says whether it landed, and the next cloud.snapshot rebuilds the mirror
-    //    from the new manifest either way.
-    let names: Vec<String> = slots.iter().map(|(name, _, _)| name.clone()).collect();
-    answer["mirrorRefreshed"] = json!(publish_mirror(cache, &staging, &names, &dropped));
-    Ok(answer)
+    if committed.is_err() {
+        let _ = fs::remove_dir_all(&staging);
+    }
+    committed
 }
 
 /// Decides one packed block's fate and gets it to the cloud. A block already decided in
@@ -611,54 +600,34 @@ fn resolve_under(dir: &Path, name: &str) -> Result<Option<PathBuf>, String> {
     Ok(Some(resolved))
 }
 
-/// Cheap check that the cache dir can take the mirror refresh at all, so a wedged or full
-/// cache fails the publish before anything is written to the cloud. Leaves nothing behind.
-fn probe_writable(cache: &Path) -> Result<(), String> {
-    let probe = cache.join(format!(
-        "publish-probe-{}-{}",
-        std::process::id(),
-        STAGING_SEQ.fetch_add(1, Ordering::Relaxed)
-    ));
-    let result = fs::create_dir(&probe);
-    let _ = fs::remove_dir(&probe);
-    result.map_err(|e| format!("cache dir is not writable: {e}"))
+fn new_generation(cache: &Path) -> Result<PathBuf, String> {
+    fs::create_dir_all(cache).map_err(|e| format!("save cache: {e}"))?;
+    loop {
+        let path = cache.join(format!(
+            "files.new-{}-{}",
+            std::process::id(),
+            STAGING_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        match fs::create_dir(&path) {
+            Ok(()) => return Ok(path),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("save generation: {e}")),
+        }
+    }
 }
 
-/// Writes one packed file's final bytes into the staging folder the mirror refresh
-/// renames into place, so the mirror never re-reads a save file the game may have
-/// changed since the pack.
+fn generation_name(path: &Path) -> &str {
+    path.file_name().and_then(|name| name.to_str()).expect("generated ASCII directory name")
+}
+
 fn write_staged(staging: &Path, name: &str, content: &[u8]) -> Result<(), String> {
     let tmp = staging.join(name);
     let parent = tmp.parent().ok_or_else(|| format!("save path {name} has no parent"))?;
     fs::create_dir_all(parent).map_err(|e| format!("save folder: {e}"))?;
-    fs::write(&tmp, content).map_err(|e| format!("save stage {name}: {e}"))
-}
-
-/// Publish-side mirror refresh: removes the old spellings a case-only rename retired,
-/// prunes everything the new manifest no longer lists, then renames the staged bytes —
-/// exactly what the manifest describes — into the mirror. Pruning runs before the
-/// renames because a name that changed between file and directory (in either direction)
-/// cannot be renamed into place while the old shape is still there. The staging folder
-/// never survives, success or failure. Reports whether the refresh landed; a failure
-/// leaves the previous mirror shape behind and the next snapshot rebuilds it.
-fn publish_mirror(cache: &Path, staging: &Path, names: &[String], dropped: &[String]) -> bool {
-    let files_dir = cache.join("files");
-    let result = (|| -> Result<(), String> {
-        for name in dropped {
-            let _ = fs::remove_file(files_dir.join(name));
-        }
-        let keep: HashSet<String> = names.iter().cloned().collect();
-        prune_extras(&files_dir, &files_dir, &keep);
-        for name in names {
-            let target = files_dir.join(name);
-            let parent = target.parent().ok_or_else(|| format!("save path {name} has no parent"))?;
-            fs::create_dir_all(parent).map_err(|e| format!("save folder: {e}"))?;
-            fs::rename(staging.join(name), &target).map_err(|e| format!("save publish {name}: {e}"))?;
-        }
-        Ok(())
-    })();
-    let _ = fs::remove_dir_all(staging);
-    result.is_ok()
+    // On a case-folding volume a distinct spelling can resolve to an already staged file.
+    fs::OpenOptions::new().write(true).create_new(true).open(tmp)
+        .and_then(|mut file| std::io::Write::write_all(&mut file, content))
+        .map_err(|e| format!("save stage {name}: {e}"))
 }
 
 /// The stamp for a new manifest: the server clock (device clock as fallback), forced
@@ -845,80 +814,17 @@ fn stage_files(cache: &Path, files: &[AssembledFile]) -> Result<PathBuf, String>
             return Err(format!("manifest lists an unsafe save path: {}", file.name));
         }
     }
-    let staging = cache.join(format!(
-        "files.new-{}-{}",
-        std::process::id(),
-        STAGING_SEQ.fetch_add(1, Ordering::Relaxed)
-    ));
-    let _ = fs::remove_dir_all(&staging);
-    let write = || -> Result<(), String> {
-        for file in files {
-            let tmp = staging.join(&file.name);
-            let parent = tmp.parent().ok_or_else(|| format!("save path {} has no parent", file.name))?;
-            fs::create_dir_all(parent).map_err(|e| format!("save folder: {e}"))?;
-            fs::write(&tmp, &file.content).map_err(|e| format!("save write {}: {e}", file.name))?;
+    let staging = new_generation(cache)?;
+    for file in files {
+        if let Err(e) = write_staged(&staging, &file.name, &file.content) {
+            let _ = fs::remove_dir_all(&staging);
+            return Err(e);
         }
-        Ok(())
-    };
-    if let Err(e) = write() {
-        let _ = fs::remove_dir_all(&staging);
-        return Err(e);
     }
     Ok(staging)
 }
 
-/// Deletes every file under `dir` whose path relative to `root` is not in `keep`, then prunes
-/// the directories left empty, so the mirror always matches the newest manifest exactly.
-fn prune_extras(dir: &Path, root: &Path, keep: &HashSet<String>) {
-    // Exact comparison: the mirror must match the newest manifest exactly, including
-    // spelling - on a case-sensitive save folder (Android) a case-only renamed file left
-    // behind would be adopted as a cloud file and downloaded back over the rename. A
-    // case-only rename removes its old spelling up front (see `publish_mirror`).
-    let Ok(entries) = fs::read_dir(dir) else { return };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            prune_extras(&path, root, keep);
-            let _ = fs::remove_dir(&path);
-        } else {
-            let rel = path
-                .strip_prefix(root)
-                .map(|p| p.to_string_lossy().replace('\\', "/"))
-                .unwrap_or_default();
-            if !keep.contains(&rel) {
-                let _ = fs::remove_file(&path);
-            }
-        }
-    }
-}
-
-/// Moves the staged files into the mirror one atomic rename per file, keeping files whose
-/// content already matches, then drops mirror entries the newest manifest no longer lists.
-fn publish_files(cache: &Path, staging: &Path, files: &[AssembledFile]) -> Result<(), String> {
-    let files_dir = cache.join("files");
-    fs::create_dir_all(&files_dir).map_err(|e| format!("save folder: {e}"))?;
-    let keep: HashSet<String> = files.iter().map(|f| f.name.clone()).collect();
-    // Prune before the renames: a name that changed between file and directory (in either
-    // direction) cannot be renamed into place while the old shape is still there - `slot`
-    // the file blocks `slot/a.sav`, `slot/` the directory blocks `slot` the file.
-    prune_extras(&files_dir, &files_dir, &keep);
-    for file in files {
-        let target = files_dir.join(&file.name);
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("save folder: {e}"))?;
-        }
-        let tmp = staging.join(&file.name);
-        if fs::read(&target).map(|old| old == file.content).unwrap_or(false) {
-            let _ = fs::remove_file(&tmp);
-            continue;
-        }
-        fs::rename(&tmp, &target).map_err(|e| format!("save publish {}: {e}", file.name))?;
-    }
-    let _ = fs::remove_dir_all(staging);
-    Ok(())
-}
-
-/// Rebuilds the EGL chunked cloud snapshot into `<cacheDir>/files`: downloads the newest
+/// Rebuilds the EGL chunked cloud snapshot into a new generation: downloads the newest
 /// `manifests/*.manifest`, then every chunk it references (cached under `<cacheDir>/chunks`),
 /// and joins the parts back into whole save files. Returns `"mode":"raw"` when the cloud
 /// keeps no manifest, i.e. only plain files.
@@ -978,23 +884,18 @@ fn snapshot_with(
     };
     let assembled = assemble(&m.files, &mut chunk_of)?;
 
-    // The mirror is read by other threads (and the app's other process) while this runs, so it is
-    // never edited in place: stage everything, then publish one atomic rename at a time, and make
-    // the mirror exactly match the newest manifest by dropping entries it no longer lists.
     let staging = stage_files(cache, &assembled)?;
     let listed = assembled
         .iter()
-        .map(|file| json!({ "name": file.name, "size": file.content.len(), "sha1": file.sha1 }))
+        .map(|file| json!({
+            "name": file.name, "size": file.content.len(), "sha1": file.sha1,
+            "md5": md5_hex(&md5(&file.content)),
+        }))
         .collect::<Vec<_>>();
-    let mut answer = json!({ "mode": "manifest", "manifest": manifest_name, "files": listed });
-    // A refresh that failed midway may have renamed only some files into files/: answer with
-    // `mirrorRefreshed: false` instead of an error, so the caller wipes the mirror - its bytes no
-    // longer describe any manifest - instead of adopting or serving a mix.
-    if publish_files(cache, &staging, &assembled).is_err() {
-        let _ = fs::remove_dir_all(&staging);
-        answer["mirrorRefreshed"] = json!(false);
-    }
-    Ok(answer)
+    Ok(json!({
+        "mode": "manifest", "manifest": manifest_name,
+        "generation": generation_name(&staging), "files": listed,
+    }))
 }
 
 #[cfg(test)]
@@ -1174,7 +1075,7 @@ mod tests {
                 }
             }
         }
-        walk(&cache.join("files"), &cache.join("files"), &mut out);
+        walk(cache, cache, &mut out);
         out.sort();
         out
     }
@@ -1193,10 +1094,9 @@ mod tests {
             assembled("More/deep/new2.sav", b"fresh2"),
         ];
         let staging = stage_files(&cache, &files).unwrap();
-        publish_files(&cache, &staging, &files).unwrap();
-        assert_eq!(mirrored(&cache), vec!["More/deep/new2.sav", "Saves/keep.sav", "Saves/new.sav"]);
-        assert_eq!(fs::read(cache.join("files/Saves/new.sav")).unwrap(), b"fresh");
-        assert!(!staging.exists());
+        assert_eq!(mirrored(&staging), vec!["More/deep/new2.sav", "Saves/keep.sav", "Saves/new.sav"]);
+        assert_eq!(fs::read(staging.join("Saves/new.sav")).unwrap(), b"fresh");
+        assert_eq!(fs::read(cache.join("files/Saves/old.sav")).unwrap(), b"stale");
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1207,9 +1107,9 @@ mod tests {
         let cache = root.join("cache");
         fs::create_dir_all(cache.join("files")).unwrap();
         fs::write(cache.join("files/keep.sav"), b"kept").unwrap();
-        let files = vec![assembled("good.sav", b"ok"), assembled("../escape.sav", b"bad")];
+        let files = vec![assembled("good.sav", b"ok"), assembled("good.sav/child", b"bad")];
         assert!(stage_files(&cache, &files).is_err());
-        assert_eq!(mirrored(&cache), vec!["keep.sav"]);
+        assert_eq!(mirrored(&cache.join("files")), vec!["keep.sav"]);
         assert_eq!(fs::read(cache.join("files/keep.sav")).unwrap(), b"kept");
         let no_staging = fs::read_dir(&cache)
             .unwrap()
@@ -1220,10 +1120,7 @@ mod tests {
     }
 
     #[test]
-    fn a_snapshot_whose_mirror_refresh_fails_answers_mirrorrefreshed_false() {
-        // publish_files cannot even create files/ while a regular file sits in its place: the
-        // answer must still report the committed file set, carrying mirrorRefreshed:false so the
-        // caller wipes the half-refreshed mirror instead of adopting or serving a mix.
+    fn a_snapshot_is_built_away_from_the_previous_mirror() {
         let root = std::env::temp_dir().join(format!("dd-snapshot-refresh-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("cache")).unwrap();
@@ -1233,15 +1130,9 @@ mod tests {
         let cloud = cloud_with_manifest(&[("a.txt", "AAA")]);
         let answer = snapshot_with(&cloud, "token", "acc", "App", &root.join("cache").to_string_lossy()).unwrap();
         assert_eq!(answer["mode"], "manifest");
-        assert_eq!(answer["mirrorRefreshed"], false);
         assert_eq!(answer["files"].as_array().unwrap().len(), 1, "the committed file set is still reported");
-        assert!(
-            fs::read_dir(root.join("cache"))
-                .unwrap()
-                .flatten()
-                .all(|e| !e.file_name().to_string_lossy().starts_with("files.new-")),
-            "no staging folder may survive"
-        );
+        assert_eq!(fs::read(generation(&root, &answer).join("a.txt")).unwrap(), b"AAA");
+        assert_eq!(fs::read(root.join("cache/files")).unwrap(), b"not a directory");
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1288,6 +1179,8 @@ mod tests {
         fail_prefix: Option<String>,
         /// The nth (1-based) upload fails no matter what it is.
         fail_nth: Option<usize>,
+        concurrent_manifest: Option<&'static str>,
+        lose_manifest_ack: bool,
         /// Names that only appear in the listing (no bytes, e.g. other manifests).
         extra: Vec<String>,
         server_time: Option<i64>,
@@ -1300,6 +1193,8 @@ mod tests {
                 objects: RefCell::new(objects.into_iter().collect()),
                 fail_prefix: None,
                 fail_nth: None,
+                concurrent_manifest: None,
+                lose_manifest_ack: false,
                 extra: Vec::new(),
                 server_time: Some(SERVER_TIME),
                 writes: RefCell::new(Vec::new()),
@@ -1326,7 +1221,12 @@ mod tests {
             app_name: &str,
         ) -> Result<(Vec<Value>, Option<i64>), String> {
             let mut files = serde_json::Map::new();
-            let keys = self.snapshot_keys();
+            let mut keys = self.snapshot_keys();
+            if let Some(name) = self.concurrent_manifest {
+                if !self.writes.borrow().is_empty() {
+                    keys.push(name.to_string());
+                }
+            }
             for key in &keys {
                 files.insert(
                     format!("acc/{app_name}/{key}"),
@@ -1363,6 +1263,9 @@ mod tests {
             }
             self.writes.borrow_mut().push(key.to_string());
             self.objects.borrow_mut().insert(key.to_string(), data);
+            if self.lose_manifest_ack && key.starts_with("manifests/") {
+                return Err("lost acknowledgement".into());
+            }
             Ok(())
         }
     }
@@ -1432,7 +1335,12 @@ mod tests {
             &root.join("saves").to_string_lossy(),
             &overlay,
             BASE_MANIFEST,
+            &root.join("cache/files"),
         )
+    }
+
+    fn generation(root: &Path, answer: &Value) -> PathBuf {
+        root.join("cache").join(answer["generation"].as_str().unwrap())
     }
 
     /// The save files the given cloud manifest describes, decoded through the regular
@@ -1460,6 +1368,8 @@ mod tests {
             PublishError::Failed(e) => e,
             PublishError::Conflict { latest } => panic!("unexpected conflict: {latest}"),
             PublishError::Collision(e) => panic!("unexpected collision: {e}"),
+            PublishError::PathConflict(e) => panic!("unexpected path conflict: {e}"),
+            PublishError::CommitUnknown(e) => panic!("unexpected unknown outcome: {e}"),
         }
     }
 
@@ -1491,8 +1401,8 @@ mod tests {
         assert_eq!(
             answer["files"],
             json!([
-                { "name": "a.txt", "size": 3, "sha1": sha_of(b"AAA") },
-                { "name": "b.txt", "size": 3, "sha1": sha_of(b"BBB") },
+                { "name": "a.txt", "size": 3, "sha1": sha_of(b"AAA"), "md5": md5_hex(&md5(b"AAA")) },
+                { "name": "b.txt", "size": 3, "sha1": sha_of(b"BBB"), "md5": md5_hex(&md5(b"BBB")) },
             ])
         );
         // The mirror must match the manifest that is now in the cloud.
@@ -1500,13 +1410,9 @@ mod tests {
         assert_eq!(files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["a.txt", "b.txt"]);
         assert_eq!(files[0].content, b"AAA");
         assert_eq!(files[1].content, b"BBB");
-        assert_eq!(fs::read(root.join("cache/files/a.txt")).unwrap(), b"AAA");
-        assert_eq!(fs::read(root.join("cache/files/b.txt")).unwrap(), b"BBB");
-        let no_staging = fs::read_dir(root.join("cache"))
-            .unwrap()
-            .flatten()
-            .all(|e| !e.file_name().to_string_lossy().starts_with("files.new-"));
-        assert!(no_staging, "successful publishes must clean their staging folder");
+        assert_eq!(fs::read(generation(&root, &answer).join("a.txt")).unwrap(), b"AAA");
+        assert_eq!(fs::read(generation(&root, &answer).join("b.txt")).unwrap(), b"BBB");
+        assert!(!root.join("cache/files/b.txt").exists());
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1653,10 +1559,10 @@ mod tests {
         let files = decoded(&cloud, answer["manifest"].as_str().unwrap());
         assert_eq!(files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["a.txt", "C/c.txt"]);
         assert_eq!(files[1].content, b"CCC");
-        // The mirror is pruned to exactly the new manifest.
-        assert_eq!(fs::read(root.join("cache/files/a.txt")).unwrap(), b"AAA");
-        assert_eq!(fs::read(root.join("cache/files/C/c.txt")).unwrap(), b"CCC");
-        assert!(!root.join("cache/files/stale.txt").exists());
+        let next = generation(&root, &answer);
+        assert_eq!(fs::read(next.join("a.txt")).unwrap(), b"AAA");
+        assert_eq!(fs::read(next.join("C/c.txt")).unwrap(), b"CCC");
+        assert!(!next.join("stale.txt").exists());
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1701,7 +1607,7 @@ mod tests {
         let answer = publish_on(&cloud, &root, &[]).unwrap();
         let files = decoded(&cloud, answer["manifest"].as_str().unwrap());
         assert_eq!(files[0].content, b"AAA", "the saveDir copy must be packed");
-        assert_eq!(fs::read(root.join("cache/files/a.txt")).unwrap(), b"AAA");
+        assert_eq!(fs::read(generation(&root, &answer).join("a.txt")).unwrap(), b"AAA");
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1724,14 +1630,14 @@ mod tests {
     }
 
     #[test]
-    fn a_manifest_upload_failure_keeps_the_cloud_manifest_unchanged() {
+    fn a_manifest_upload_failure_has_an_unknown_outcome() {
         let root = temp_root("manifest-fail");
         fs::write(root.join("cache/files/a.txt"), "AAA").unwrap();
         fs::write(root.join("saves/b.txt"), "BBB").unwrap();
         let mut cloud = cloud_with_manifest(&[("a.txt", "AAA")]);
         cloud.fail_prefix = Some("manifests/".to_string());
         let err = publish_on(&cloud, &root, &["b.txt"]).unwrap_err();
-        assert!(matches!(err, PublishError::Failed(_)), "{err:?}");
+        assert!(matches!(err, PublishError::CommitUnknown(_)), "{err:?}");
         let writes = cloud.writes.borrow();
         assert!(writes.iter().all(|p| !p.starts_with("manifests/")), "{writes:?}");
         assert!(cloud.object("manifests/2026.01.01-00.05.00.manifest").is_none());
@@ -1739,11 +1645,60 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_mirror_update_still_reports_the_published_manifest() {
-        // The manifest is already up when the mirror breaks: here the files folder is
-        // made read-only so renaming the overlay's new file into it fails. The publish
-        // must still succeed, leave no staging folder behind, and the mirror keeps its
-        // old content — the next snapshot rebuilds it.
+    fn a_lost_acknowledgement_is_reconciled_by_reading_the_committed_bytes() {
+        let root = temp_root("lost-ack");
+        fs::write(root.join("saves/a.txt"), "BBB").unwrap();
+        let mut cloud = cloud_with_manifest(&[("a.txt", "AAA")]);
+        cloud.lose_manifest_ack = true;
+        let answer = publish_on(&cloud, &root, &["a.txt"]).unwrap();
+        assert_eq!(decoded(&cloud, answer["manifest"].as_str().unwrap())[0].content, b"BBB");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_pc_publish_during_chunk_upload_blocks_the_manifest_put() {
+        let root = temp_root("late-conflict");
+        fs::write(root.join("saves/a.txt"), "BBB").unwrap();
+        let mut cloud = cloud_with_manifest(&[("a.txt", "AAA")]);
+        let pc_manifest = "manifests/2026.01.01-00.06.00.manifest";
+        cloud.concurrent_manifest = Some(pc_manifest);
+        let err = publish_on(&cloud, &root, &["a.txt"]).unwrap_err();
+        assert_eq!(err, PublishError::Conflict { latest: pc_manifest.into() });
+        assert!(!cloud.writes.borrow().is_empty());
+        assert!(cloud.writes.borrow().iter().all(|p| p.starts_with("ChunksV4/")));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_file_directory_collision_refuses_the_merged_set_before_upload() {
+        let root = temp_root("path-conflict");
+        fs::create_dir(root.join("saves/slot")).unwrap();
+        fs::write(root.join("saves/slot/a.sav"), "BBB").unwrap();
+        let cloud = cloud_with_manifest(&[("slot", "AAA")]);
+        let err = publish_on(&cloud, &root, &["slot/a.sav"]).unwrap_err();
+        assert!(matches!(err, PublishError::PathConflict(_)));
+        assert!(cloud.writes.borrow().is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_unrepresentable_successor_is_refused_before_upload() {
+        let root = temp_root("stamp-overflow");
+        fs::write(root.join("saves/a.txt"), "BBB").unwrap();
+        let cloud = cloud_with_manifest(&[("a.txt", "AAA")]);
+        let base = "manifests/9999.12.31-23.59.59.manifest";
+        let bytes = cloud.objects.borrow_mut().remove(BASE_MANIFEST).unwrap();
+        cloud.objects.borrow_mut().insert(base.into(), bytes);
+        let err = publish(&cloud, "token", "acc", "App", &root.join("cache").to_string_lossy(),
+            &root.join("saves").to_string_lossy(), &["a.txt".into()], base, &root.join("cache/files"))
+            .unwrap_err();
+        assert!(matches!(err, PublishError::Permanent(ref e) if e.contains("timestamp")), "{err:?}");
+        assert!(cloud.writes.borrow().is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn publishing_does_not_need_to_modify_the_previous_mirror() {
         let root = temp_root("mirror-fail");
         let files_dir = root.join("cache/files");
         fs::write(files_dir.join("a.txt"), "AAA").unwrap();
@@ -1762,11 +1717,7 @@ mod tests {
         assert_eq!(answer["files"].as_array().unwrap().len(), 2);
         assert_eq!(fs::read(files_dir.join("a.txt")).unwrap(), b"AAA");
         assert!(!files_dir.join("b.txt").exists(), "the failed refresh must not have landed");
-        let no_staging = fs::read_dir(root.join("cache"))
-            .unwrap()
-            .flatten()
-            .all(|e| !e.file_name().to_string_lossy().starts_with("files.new-"));
-        assert!(no_staging, "the staging folder must be cleaned up");
+        assert_eq!(fs::read(generation(&root, &answer).join("b.txt")).unwrap(), b"BBB");
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1855,8 +1806,8 @@ mod tests {
         let files = decoded(&cloud, answer["manifest"].as_str().unwrap());
         assert_eq!(files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), names);
         assert_eq!(files[0].content, b"NEW");
-        assert_eq!(fs::read(root.join("cache/files/SAVE/x.sav")).unwrap(), b"NEW");
-        assert!(!root.join("cache/files/Save/x.sav").exists());
+        assert_eq!(fs::read(generation(&root, &answer).join("SAVE/x.sav")).unwrap(), b"NEW");
+        assert!(!generation(&root, &answer).join("Save/x.sav").exists());
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1879,6 +1830,7 @@ mod tests {
             &root.join("saves").to_string_lossy(),
             &[],
             "manifests/backup.manifest",
+            &root.join("cache/files"),
         )
         .unwrap_err();
         assert!(matches!(err, PublishError::Permanent(ref e) if e.contains("timestamp")), "{err:?}");
@@ -1899,7 +1851,7 @@ mod tests {
         let answer = publish_on(&cloud, &root, &[]).unwrap();
         let files = decoded(&cloud, answer["manifest"].as_str().unwrap());
         assert_eq!(files[0].content, b"AAA");
-        assert_eq!(fs::read(root.join("cache/files/a.txt")).unwrap(), b"AAA");
+        assert_eq!(fs::read(generation(&root, &answer).join("a.txt")).unwrap(), b"AAA");
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1925,8 +1877,6 @@ mod tests {
 
     #[test]
     fn a_file_that_became_a_directory_publishes_into_the_mirror() {
-        // The old mirror holds `slot` as a file, the new manifest holds `slot/a.sav`:
-        // pruning the old shape away first is what lets the rename land.
         let root = std::env::temp_dir().join(format!("dd-savesync-file2dir-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let cache = root.join("cache");
@@ -1934,9 +1884,9 @@ mod tests {
         fs::write(cache.join("files/slot"), b"old").unwrap();
         let files = vec![assembled("slot/a.sav", b"new")];
         let staging = stage_files(&cache, &files).unwrap();
-        publish_files(&cache, &staging, &files).unwrap();
-        assert_eq!(mirrored(&cache), vec!["slot/a.sav"]);
-        assert_eq!(fs::read(cache.join("files/slot/a.sav")).unwrap(), b"new");
+        assert_eq!(mirrored(&staging), vec!["slot/a.sav"]);
+        assert_eq!(fs::read(staging.join("slot/a.sav")).unwrap(), b"new");
+        assert_eq!(fs::read(cache.join("files/slot")).unwrap(), b"old");
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1949,9 +1899,9 @@ mod tests {
         fs::write(cache.join("files/slot/a.sav"), b"old").unwrap();
         let files = vec![assembled("slot", b"new")];
         let staging = stage_files(&cache, &files).unwrap();
-        publish_files(&cache, &staging, &files).unwrap();
-        assert_eq!(mirrored(&cache), vec!["slot"]);
-        assert_eq!(fs::read(cache.join("files/slot")).unwrap(), b"new");
+        assert_eq!(mirrored(&staging), vec!["slot"]);
+        assert_eq!(fs::read(staging.join("slot")).unwrap(), b"new");
+        assert_eq!(fs::read(cache.join("files/slot/a.sav")).unwrap(), b"old");
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -2062,13 +2012,13 @@ mod tests {
             PublishError::Failed(e) => e,
             other => panic!("{other:?}"),
         };
-        assert!(message.contains("not writable"), "{message}");
+        assert!(message.contains("save generation"), "{message}");
         assert!(cloud.writes.borrow().is_empty());
-        let no_probe = fs::read_dir(root.join("cache"))
+        let no_generation = fs::read_dir(root.join("cache"))
             .unwrap()
             .flatten()
-            .all(|e| !e.file_name().to_string_lossy().starts_with("publish-probe-"));
-        assert!(no_probe, "the probe must clean up after itself");
+            .all(|e| !e.file_name().to_string_lossy().starts_with("files.new-"));
+        assert!(no_generation);
         let _ = fs::remove_dir_all(&root);
     }
 }

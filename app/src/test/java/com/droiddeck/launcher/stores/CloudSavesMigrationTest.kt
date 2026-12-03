@@ -126,4 +126,18 @@ class CloudSavesMigrationTest {
             chunks.setWritable(true)
         }
     }
+
+    @Test fun epicMigrationKeepsGameFilesInTheSameDirectoryAsBookkeeping() {
+        val gameId = "g${System.nanoTime()}"
+        nested("manifests", "launcher.manifest", "m")
+        val untracked = nested("manifests", "game.sav", "progress")
+        val edited = nested("manifests", "edited.manifest", "edited")
+        val base = epicBaseline("manifests/launcher.manifest" to "m", "manifests/edited.manifest" to "old")
+        EpicPrefs.get(app).edit().putString("cloud_baseline_$gameId", CloudPlan.toJson(base)).apply()
+        CloudSaves.migrateEpicManifest(app, Store.EPIC, gameId, dir, stubCloud())
+        assertFalse(File(dir, "manifests/launcher.manifest").exists())
+        assertEquals("progress", untracked.readText())
+        assertEquals("edited", edited.readText())
+        assertTrue(CloudSaves.baseline(app, Store.EPIC, gameId)!!.isEmpty())
+    }
 }
