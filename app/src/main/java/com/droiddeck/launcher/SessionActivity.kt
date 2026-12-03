@@ -1970,9 +1970,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 SessionService.suspendPolicyChanged(this@SessionActivity)
             },
             onTouch = { v -> SessionPrefs.setTouchMode(this@SessionActivity, v); readPrefs() },
-            onInputSettings = { releasePads(); drawerOpen = false; inputSettingsOpen = true },
+            onInputSettings = { leaveImmersiveForDialog(); releasePads(); drawerOpen = false; inputSettingsOpen = true },
             onInputSelection = { releasePads(); refreshInputProfile() },
-            onGestureSettings = { drawerOpen = false; gestureSettingsOpen = true },
+            onGestureSettings = { leaveImmersiveForDialog(); drawerOpen = false; gestureSettingsOpen = true },
             touchActive = drawerTouchMode(),
             directHoldBehavior = directHoldBehavior,
             onDirectHoldBehavior = { value ->
@@ -3138,6 +3138,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
      * SteamVR shows Steam's own screen as its floating Steam window, so in the headset that screen is drawn
      * tall enough for the window to stay sharp. Games keep the flat size: SteamVR renders VR games itself.
      */
+    /** These editors draw in this window, which the immersive view hides, so they open after leaving it. */
+    private fun leaveImmersiveForDialog() {
+        if (com.droiddeck.launcher.session.xr.XrPanels.immersiveActive) com.droiddeck.launcher.session.xr.XrPanels.leaveImmersive()
+    }
+
     private fun vrOutputSize(flat: Pair<Int, Int>): Pair<Int, Int> {
         if (flat.second >= VR_OUTPUT_HEIGHT) return flat
         val width = (flat.first.toLong() * VR_OUTPUT_HEIGHT / flat.second.coerceAtLeast(1)).toInt() and 1.inv()
