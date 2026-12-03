@@ -31,6 +31,7 @@ private const val JUMP_WINDOW_MS = 5_000L
 /** False in the search results, whose rows carry the same labels as the rows they open. */
 internal val LocalSearchTargets = staticCompositionLocalOf { true }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun Modifier.searchTarget(label: String): Modifier {
     val pal = LocalPalette.current
