@@ -1365,7 +1365,7 @@
     <string name="desktop_removal_unknown">Werk DroidDeck bij voordat je deze desktopversie verwijdert.</string>
     <string name="content_linux_desktop">Linux-desktop</string>
     <string name="content_linux_desktop_hint">KDE Plasma, Firefox en je emulators</string>
-    <string name="games_empty">Games die je in Steam installeert, verschijnen hier na de sessie.</string>
+    <string name="games_empty">Meld je bij Winkels aan bij Steam om hier je volledige bibliotheek te zien.</string>
     <string name="games_play_steam">Steam spelen</string>
     <string name="games_play_steamvr">SteamVR spelen</string>
     <string name="games_files">Gamebestanden</string>
@@ -4164,4 +4164,5 @@
     <string name="glasses_shortcut_group">Snelkoppeling in game</string>
     <string name="glasses_show_shortcut">Smart Glasses-snelkoppeling tonen</string>
     <string name="glasses_show_shortcut_hint">Toon de zwevende Smart Glasses-knop boven het spel.</string>
+    <string name="stores_library_export_failed">De bibliotheek kon niet worden geëxporteerd. Kies een andere locatie en probeer het opnieuw.</string>
 </resources>

@@ -59,9 +59,34 @@ class SteamOwnedLibraryTest {
 
     @Test fun ownedCatalogIsAvailableOnlyAfterAFetchOrAnAccountMatchingCacheRead() {
         assertTrue(ownedLibraryAvailable("account-a", fetched = true, cachedSteamId = null))
-        assertTrue(ownedLibraryAvailable("account-a", fetched = false, cachedSteamId = "account-a"))
+        assertTrue(ownedLibraryAvailable("account-a", fetched = false, cachedSteamId = "account-a", cachedOwnershipComplete = true))
+        assertFalse(ownedLibraryAvailable("account-a", fetched = false, cachedSteamId = "account-a"))
         assertFalse(ownedLibraryAvailable("account-a", fetched = false, cachedSteamId = "account-b"))
         assertFalse(ownedLibraryAvailable(null, fetched = true, cachedSteamId = null))
+    }
+
+    @Test fun cachePersistsConfirmedOwnedIdsSeparatelyFromResolvedGameMetadata() {
+        val saved = SteamOwnedLibrary.Saved("account-a", 123L, listOf(550 to "Left 4 Dead 2"), setOf(550, 620))
+
+        assertTrue(SteamOwnedLibrary.writeSaved(app, saved))
+        val restored = SteamOwnedLibrary.readSaved(app)
+
+        assertEquals(listOf(550 to "Left 4 Dead 2"), restored?.games)
+        assertEquals(setOf(550, 620), restored?.confirmedOwnedIds)
+    }
+
+    @Test fun legacyCacheWithoutConfirmedIdsCannotSatisfyAnOwnedCatalogRead() {
+        val json = JSONObject()
+            .put("steamId", "account-a")
+            .put("syncedAt", System.currentTimeMillis())
+            .put("games", JSONArray().put(JSONObject().put("appId", 550).put("name", "Left 4 Dead 2")))
+        java.io.File(app.filesDir, "steam-owned-library.json").writeText(json.toString())
+
+        val restored = SteamOwnedLibrary.readSaved(app)
+
+        assertEquals(null, restored?.confirmedOwnedIds)
+        assertFalse(ownedLibraryAvailable("account-a", fetched = false, cachedSteamId = restored?.steamId,
+            cachedOwnershipComplete = restored?.confirmedOwnedIds != null))
     }
 
     @Test fun lateAccountObservationCannotUndoANewerAccountTransition() {

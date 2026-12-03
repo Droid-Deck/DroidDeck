@@ -1359,7 +1359,7 @@
     <string name="desktop_removal_unknown">อัปเดต DroidDeck ก่อนลบเดสก์ท็อปรุ่นนี้</string>
     <string name="content_linux_desktop">เดสก์ท็อป Linux</string>
     <string name="content_linux_desktop_hint">KDE Plasma, Firefox และโปรแกรมจำลองของคุณ</string>
-    <string name="games_empty">เกมที่คุณติดตั้งใน Steam จะปรากฏที่นี่หลังจากจบเซสชัน</string>
+    <string name="games_empty">ลงชื่อเข้าใช้ Steam จากหน้า ร้านค้า เพื่อดูคลังเกมทั้งหมดที่นี่</string>
     <string name="games_play_steam">เล่น Steam</string>
     <string name="games_play_steamvr">เล่น SteamVR</string>
     <string name="games_files">ไฟล์เกม</string>
@@ -4134,4 +4134,5 @@
     <string name="glasses_shortcut_group">ทางลัดในเกม</string>
     <string name="glasses_show_shortcut">แสดงทางลัด Smart Glasses</string>
     <string name="glasses_show_shortcut_hint">แสดงปุ่ม Smart Glasses แบบลอยทับบนเกม</string>
+    <string name="stores_library_export_failed">ส่งออกคลังเกมไม่สำเร็จ โปรดเลือกตำแหน่งอื่นแล้วลองอีกครั้ง</string>
 </resources>

@@ -143,6 +143,38 @@ class StoreAccountsCipherTest {
         assertTrue(CredentialCipher.isEnvelope(JSONObject(file(Store.ROCKSTAR).readText())))
     }
 
+    @Test fun steamWebCookiesRequireEncryptionAndASealFailurePreservesThePreviousRecord() {
+        val account = JSONObject()
+            .put("steam_id", "76561198000000001")
+            .put("display_name", "Steam account")
+            .put("steam_login_secure", "76561198000000001%7C%7Csecret")
+            .put("session_id", "session-secret")
+        StoreAccounts.write(app, Store.STEAM, account)
+        val previous = file(Store.STEAM).readText()
+
+        StoreAccounts.keys = broken
+        assertFalse(StoreAccounts.writeEncrypted(app, Store.STEAM, account.put("steam_id", "76561198000000002")))
+        assertEquals(previous, file(Store.STEAM).readText())
+        org.junit.Assert.assertThrows(IllegalStateException::class.java) {
+            StoreAccounts.write(app, Store.STEAM, account)
+        }
+        assertEquals(previous, file(Store.STEAM).readText())
+        assertFalse(file(Store.STEAM).readText().contains("secret"))
+    }
+
+    @Test fun aCredentialRevisionCannotApplyAfterTheAccountRecordChanges() {
+        val revision = StoreAccounts.revision(Store.STEAM)
+        StoreAccounts.write(app, Store.STEAM, JSONObject().put("steam_id", "76561198000000001"))
+        var applied = false
+
+        assertFalse(StoreAccounts.ifRevisionUnchanged(Store.STEAM, revision) { applied = true })
+        assertFalse(applied)
+
+        val current = StoreAccounts.revision(Store.STEAM)
+        assertTrue(StoreAccounts.ifRevisionUnchanged(Store.STEAM, current) { applied = true })
+        assertTrue(applied)
+    }
+
     @Test fun xboxShowsTheGamertagElseAMaskedEmail() {
         StoreAccounts.write(app, Store.XBOX, JSONObject().put("username", "player@example.test"))
         assertEquals("p•••@example.test", StoreAccounts.displayName(app, Store.XBOX))

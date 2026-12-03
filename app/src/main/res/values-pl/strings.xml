@@ -1379,7 +1379,7 @@
     <string name="desktop_removal_unknown">Zaktualizuj DroidDeck przed usunięciem tej wersji pulpitu.</string>
     <string name="content_linux_desktop">Pulpit Linux</string>
     <string name="content_linux_desktop_hint">KDE Plasma, Firefox i Twoje emulatory</string>
-    <string name="games_empty">Gry, które instalujesz w Steam, pojawią się tutaj po sesji.</string>
+    <string name="games_empty">Zaloguj się do Steam w sekcji Sklepy, aby zobaczyć tutaj całą bibliotekę.</string>
     <string name="games_play_steam">Zagraj w Steam</string>
     <string name="games_play_steamvr">Zagraj w SteamVR</string>
     <string name="games_files">Pliki gry</string>
@@ -4244,4 +4244,5 @@
     <string name="glasses_shortcut_group">Skrót w grze</string>
     <string name="glasses_show_shortcut">Pokaż skrót Smart Glasses</string>
     <string name="glasses_show_shortcut_hint">Pokaż pływający przycisk Smart Glasses nad grą.</string>
+    <string name="stores_library_export_failed">Nie udało się wyeksportować biblioteki. Wybierz inne miejsce i spróbuj ponownie.</string>
 </resources>

@@ -39,6 +39,7 @@ import java.util.concurrent.atomic.AtomicLong
 internal object SteamStore {
     private const val TAG = "SteamStore"
     private const val PREFS = "steam-store"
+    private val accountSyncLock = Any()
     internal const val JOURNAL = "steam-store/journal"
     private const val CDN = "https://cdn.cloudflare.steamstatic.com/steam/apps/"
     private const val LIBRARY = "library"
@@ -107,11 +108,19 @@ internal object SteamStore {
     }
 
     /** Mirrors the client's saved sign-in into the store account; reads storage. A new name for the same account only relabels it. */
-    fun syncAccount(context: Context): Boolean {
+    fun syncAccount(context: Context): Boolean = synchronized(accountSyncLock) {
+        if (SteamBackend.isSigningOut()) return@synchronized false
+        syncAccountLocked(context)
+    }
+
+    private fun syncAccountLocked(context: Context): Boolean {
         val saved = savedAccount(context).takeUnless { SteamOwnedLibrary.clientSessionImportBlocked(context) }
         val stored = StoreAccounts.read(context, Store.STEAM)
         val storedId = stored?.optString("steam_id").orEmpty()
         val webSession = SteamAccount.read(context)
+        if (saved != null && (SteamBackend.isSigningOut() || SteamOwnedLibrary.clientSessionImportBlocked(context))) {
+            return false
+        }
         val keepWebAccount = shouldKeepStoredSteamWebAccount(storedId, webSession?.steamId, saved?.id)
         val currentSteamId = if (keepWebAccount) storedId else saved?.id ?: storedId.takeIf { it.isNotBlank() }
         SteamBackend.accountChanged(currentSteamId)
@@ -136,7 +145,6 @@ internal object SteamStore {
         if (saved == null && !stored?.optString("steam_login_secure").isNullOrBlank()) {
             SteamOwnedLibrary.accountChanged(stored?.optString("steam_id")?.takeIf { it.isNotBlank() })
             plans.clear()
-            SteamBackend.resetClientCatalog(forgetEngine = true)
             Log.i(TAG, "Steam client sign-in unavailable; keeping the valid web session")
             return true
         }
@@ -161,10 +169,17 @@ internal object SteamStore {
         if (!isSignInError(error)) return
         val print = fingerprint(context)
         if (SteamEngine.attempted?.let { it != print } == true) return
+        val app = context.applicationContext
+        val credentialRevision = StoreAccounts.revision(Store.STEAM)
+        val hasWebSession = SteamAccount.read(app) != null
         val reject = {
             rejectedThisRun = print
-            if (error in SIGNED_OUT) prefs(context).edit().putString("rejected", print).apply()
-            if (SteamAccount.read(context) == null) StoresState.markSignInExpired(Store.STEAM)
+            if (error in SIGNED_OUT) prefs(app).edit().putString("rejected", print).apply()
+            if (!hasWebSession) StoresState.post {
+                StoreAccounts.ifRevisionUnchanged(Store.STEAM, credentialRevision) {
+                    StoresState.expired[Store.STEAM] = true
+                }
+            }
         }
         if (request == null) {
             reject()
@@ -173,6 +188,13 @@ internal object SteamStore {
             return
         }
         StoresState.logLine("Steam: the saved sign-in was not accepted ($error)")
+    }
+
+    internal fun clearAccountForSignOut(context: Context) = synchronized(accountSyncLock) {
+        val app = context.applicationContext
+        SteamOwnedLibrary.blockClientSessionImport(app, SteamAccount.read(app)?.cookieHeader)
+        SteamClientSignIn.clear(app)
+        StoreAccounts.clear(app, Store.STEAM)
     }
 
     fun downloading(): Boolean = StoresState.latestDownloads.any {
@@ -481,7 +503,7 @@ internal object SteamBackend : StoreBackend {
             SteamOwnedLibrary.clear(app)
         } finally {
             try {
-                StoreAccounts.clear(app, Store.STEAM)
+                SteamStore.clearAccountForSignOut(app)
             } finally {
                 synchronized(catalogLock) { signingOut = false }
             }
@@ -511,9 +533,9 @@ internal object SteamBackend : StoreBackend {
 
     override fun syncLibrary(context: Context, force: Boolean) {
         val app = context.applicationContext
+        if (synchronized(catalogLock) { signingOut }) return
+        SteamStore.syncAccount(app)
         val (request, clientSteamId) = synchronized(catalogLock) {
-            if (signingOut) return
-            SteamStore.syncAccount(app)
             if (signingOut) return
             syncSequence.incrementAndGet() to StoreAccounts.read(app, Store.STEAM)?.optString("steam_id")?.takeIf { it.isNotBlank() }
         }
@@ -692,6 +714,8 @@ internal object SteamBackend : StoreBackend {
             }
         }
     }
+
+    internal fun isSigningOut(): Boolean = signingOut
 
     override fun loadShelves(context: Context, force: Boolean) {}
 

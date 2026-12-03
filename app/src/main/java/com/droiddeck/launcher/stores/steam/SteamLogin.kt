@@ -26,7 +26,7 @@ internal class SteamLogin(override val userAgent: String) : StoreLoginActivity.F
     override fun finish(activity: StoreLoginActivity, view: WebView, url: String): String? {
         val found = session ?: return activity.getString(R.string.stores_login_error_verification)
         return runCatching {
-            SteamAccount.save(activity, found)
+            check(SteamAccount.save(activity, found)) { "Android Keystore is unavailable for Steam session credentials" }
             runCatching { SteamBackend.syncLibrary(activity, force = true) }
             null
         }.getOrElse {

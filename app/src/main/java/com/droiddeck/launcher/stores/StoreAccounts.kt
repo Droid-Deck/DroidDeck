@@ -48,6 +48,7 @@ object StoreAccounts {
     }
 
     private val unavailable = java.util.concurrent.ConcurrentHashMap.newKeySet<Store>()
+    private val revisions = HashMap<Store, Long>()
 
     @Volatile
     private var unavailableLogged = false
@@ -90,12 +91,36 @@ object StoreAccounts {
 
     @Synchronized
     fun write(context: Context, store: Store, json: JSONObject) {
-        unavailable.remove(store)
         val f = credentialsFile(context, store)
-        if (seal(f, json, retry = store == Store.XBOX || store == Store.ROCKSTAR) == null) {
-            check(store != Store.XBOX && store != Store.ROCKSTAR) { "Android Keystore is unavailable for ${store.label} credentials" }
+        val sealed = seal(f, json, retry = store == Store.XBOX || store == Store.ROCKSTAR)
+        if (sealed == null) {
+            check(store != Store.XBOX && store != Store.ROCKSTAR &&
+                !(store == Store.STEAM && (json.has("steam_login_secure") || json.has("session_id")))) {
+                "Android Keystore is unavailable for ${store.label} credentials"
+            }
             put(f, json.toString())
         }
+        unavailable.remove(store)
+        revisions[store] = (revisions[store] ?: 0L) + 1
+    }
+
+    @Synchronized
+    internal fun writeEncrypted(context: Context, store: Store, json: JSONObject): Boolean {
+        val f = credentialsFile(context, store)
+        if (seal(f, json) == null) return false
+        unavailable.remove(store)
+        revisions[store] = (revisions[store] ?: 0L) + 1
+        return true
+    }
+
+    @Synchronized
+    internal fun revision(store: Store): Long = revisions[store] ?: 0L
+
+    @Synchronized
+    internal fun ifRevisionUnchanged(store: Store, expected: Long, action: () -> Unit): Boolean {
+        if ((revisions[store] ?: 0L) != expected) return false
+        action()
+        return true
     }
 
     @Synchronized
@@ -123,6 +148,7 @@ object StoreAccounts {
             File(file.path + ".bak").delete()
             File(file.path + ".new").delete()
         }
+        revisions[store] = (revisions[store] ?: 0L) + 1
     }
 
     @Synchronized

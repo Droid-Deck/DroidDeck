@@ -1359,7 +1359,7 @@
     <string name="desktop_removal_unknown">このバージョンのデスクトップを削除する前に、DroidDeckを更新してください。</string>
     <string name="content_linux_desktop">Linuxデスクトップ</string>
     <string name="content_linux_desktop_hint">KDE Plasma、Firefox、エミュレーター</string>
-    <string name="games_empty">Steamでインストールされたゲームは、セッション終了後にここに表示されます。</string>
+    <string name="games_empty">ストアから Steam にサインインすると、ライブラリ全体がここに表示されます。</string>
     <string name="games_play_steam">Steamを実行</string>
     <string name="games_play_steamvr">SteamVRを実行</string>
     <string name="games_files">ゲームファイル</string>
@@ -4134,4 +4134,5 @@
     <string name="glasses_shortcut_group">ゲーム内ショートカット</string>
     <string name="glasses_show_shortcut">Smart Glasses のショートカットを表示</string>
     <string name="glasses_show_shortcut_hint">ゲーム画面上に Smart Glasses のフローティングボタンを表示します。</string>
+    <string name="stores_library_export_failed">ライブラリをエクスポートできませんでした。保存先を変更して、もう一度お試しください。</string>
 </resources>

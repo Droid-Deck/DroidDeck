@@ -1365,7 +1365,7 @@
     <string name="desktop_removal_unknown">Uppdatera DroidDeck innan du tar bort den här skrivbordsversionen.</string>
     <string name="content_linux_desktop">Linux-skrivbord</string>
     <string name="content_linux_desktop_hint">KDE Plasma, Firefox och dina emulatorer</string>
-    <string name="games_empty">Spel du installerar i Steam visas här efter sessionen.</string>
+    <string name="games_empty">Logga in på Steam via Butiker för att se hela ditt bibliotek här.</string>
     <string name="games_play_steam">Spela Steam</string>
     <string name="games_play_steamvr">Spela SteamVR</string>
     <string name="games_files">Spelfiler</string>
@@ -4164,4 +4164,5 @@
     <string name="glasses_shortcut_group">Genväg i spelet</string>
     <string name="glasses_show_shortcut">Visa Smart Glasses-genväg</string>
     <string name="glasses_show_shortcut_hint">Visa den flytande Smart Glasses-knappen ovanpå spelet.</string>
+    <string name="stores_library_export_failed">Det gick inte att exportera biblioteket. Välj en annan plats och försök igen.</string>
 </resources>

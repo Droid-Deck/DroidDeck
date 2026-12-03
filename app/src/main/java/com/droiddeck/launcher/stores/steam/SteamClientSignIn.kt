@@ -26,6 +26,7 @@ internal object SteamClientSignIn {
     private const val BASELINE_SESSION = "steam_client_sign_in_baseline"
     private const val TARGET_SESSION = "steam_client_sign_in_target"
     private const val CLIENT_ACCOUNT_SWITCH_AUTHORIZED = "steam_client_account_switch_authorized"
+    private const val CLIENT_ACCOUNT_SWITCH_SESSION = "steam_client_account_switch_session"
     private const val OPEN_REQUEST = "steam_client_sign_in_open_request"
     private val openRequestLock = Any()
     private val accountSwitchLock = Any()
@@ -79,6 +80,7 @@ internal object SteamClientSignIn {
         synchronized(accountSwitchLock) {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .remove(CLIENT_ACCOUNT_SWITCH_AUTHORIZED)
+                .remove(CLIENT_ACCOUNT_SWITCH_SESSION)
                 .putBoolean(PENDING, true)
                 .putBoolean(DISPATCHED, false)
                 .putString(BASELINE_SESSION, baselineSessionId)
@@ -96,42 +98,59 @@ internal object SteamClientSignIn {
     }
 
     fun finishIfSessionEnded(context: Context): Boolean {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        if (!readyToFinish(
-                prefs.getBoolean(PENDING, false), prefs.getBoolean(DISPATCHED, false),
-                SessionState.running, SessionState.phase,
-            )) return false
+        val shouldSync = synchronized(accountSwitchLock) {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            if (!readyToFinish(
+                    prefs.getBoolean(PENDING, false), prefs.getBoolean(DISPATCHED, false),
+                    SessionState.running, SessionState.phase,
+                )) return false
 
-        val shouldSync = shouldSync(
-            baselineSessionId = prefs.getString(BASELINE_SESSION, null),
-            targetSessionId = prefs.getString(TARGET_SESSION, null),
-            currentSessionId = SessionState.sessionId,
-        )
-        clearPending(context, allowAccountSwitch = shouldSync)
-        if (shouldSync) SteamBackend.syncLibrary(context.applicationContext, force = true)
+            val sync = shouldSync(
+                baselineSessionId = prefs.getString(BASELINE_SESSION, null),
+                targetSessionId = prefs.getString(TARGET_SESSION, null),
+                currentSessionId = SessionState.sessionId,
+            )
+            clearPending(context, allowAccountSwitch = sync, completedSessionId = SessionState.sessionId)
+            sync
+        }
+        if (shouldSync) {
+            val app = context.applicationContext
+            Thread({ SteamBackend.syncLibrary(app, force = true) }, "steam-store-sign-in-sync").start()
+        }
         return shouldSync
     }
 
-    private fun clearPending(context: Context, allowAccountSwitch: Boolean) = synchronized(accountSwitchLock) {
+    private fun clearPending(context: Context, allowAccountSwitch: Boolean, completedSessionId: String? = null) = synchronized(accountSwitchLock) {
         val edit = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .remove(PENDING)
             .remove(DISPATCHED)
             .remove(BASELINE_SESSION)
             .remove(TARGET_SESSION)
-        if (allowAccountSwitch) edit.putBoolean(CLIENT_ACCOUNT_SWITCH_AUTHORIZED, true)
-        else edit.remove(CLIENT_ACCOUNT_SWITCH_AUTHORIZED)
+        if (allowAccountSwitch && completedSessionId != null) {
+            edit.putBoolean(CLIENT_ACCOUNT_SWITCH_AUTHORIZED, true).putString(CLIENT_ACCOUNT_SWITCH_SESSION, completedSessionId)
+        } else {
+            edit.remove(CLIENT_ACCOUNT_SWITCH_AUTHORIZED).remove(CLIENT_ACCOUNT_SWITCH_SESSION)
+        }
         edit.commit()
     }
 
     internal fun clientAccountSwitchAuthorized(context: Context): Boolean = synchronized(accountSwitchLock) {
-        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getBoolean(CLIENT_ACCOUNT_SWITCH_AUTHORIZED, false)
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val authorized = prefs.getBoolean(CLIENT_ACCOUNT_SWITCH_AUTHORIZED, false) &&
+            accountSwitchAuthorizationMatches(prefs.getString(CLIENT_ACCOUNT_SWITCH_SESSION, null), SessionState.sessionId)
+        if (!authorized) prefs.edit().remove(CLIENT_ACCOUNT_SWITCH_AUTHORIZED).remove(CLIENT_ACCOUNT_SWITCH_SESSION).apply()
+        authorized
     }
 
     internal fun consumeClientAccountSwitchAuthorization(context: Context): Boolean = synchronized(accountSwitchLock) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        if (!prefs.getBoolean(CLIENT_ACCOUNT_SWITCH_AUTHORIZED, false)) return@synchronized false
-        prefs.edit().remove(CLIENT_ACCOUNT_SWITCH_AUTHORIZED).commit()
+        val authorized = prefs.getBoolean(CLIENT_ACCOUNT_SWITCH_AUTHORIZED, false) &&
+            accountSwitchAuthorizationMatches(prefs.getString(CLIENT_ACCOUNT_SWITCH_SESSION, null), SessionState.sessionId)
+        if (!authorized) {
+            prefs.edit().remove(CLIENT_ACCOUNT_SWITCH_AUTHORIZED).remove(CLIENT_ACCOUNT_SWITCH_SESSION).commit()
+            return@synchronized false
+        }
+        prefs.edit().remove(CLIENT_ACCOUNT_SWITCH_AUTHORIZED).remove(CLIENT_ACCOUNT_SWITCH_SESSION).commit()
     }
 
     internal fun targetSessionId(context: Context): String? =
@@ -155,6 +174,9 @@ internal object SteamClientSignIn {
     } else {
         currentSessionId != baselineSessionId
     }
+
+    internal fun accountSwitchAuthorizationMatches(authorizedSessionId: String?, currentSessionId: String?): Boolean =
+        !authorizedSessionId.isNullOrBlank() && authorizedSessionId == currentSessionId
 
     internal fun readyToFinish(pending: Boolean, dispatched: Boolean, running: Boolean, phase: SessionPhase): Boolean =
         pending && dispatched && !running && phase in ended

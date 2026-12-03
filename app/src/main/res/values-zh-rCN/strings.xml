@@ -1442,7 +1442,7 @@
     <string name="desktop_removal_unknown">请先更新 DroidDeck，再移除此桌面版本。</string>
     <string name="content_linux_desktop">Linux 桌面</string>
     <string name="content_linux_desktop_hint">KDE Plasma、Firefox 和你的模拟器</string>
-    <string name="games_empty">你在 Steam 安装的游戏会在会话结束后显示在这里。</string>
+    <string name="games_empty">在“商店”中登录 Steam，即可在此查看完整游戏库。</string>
     <string name="games_play_steam">游玩 Steam</string>
     <string name="games_play_steamvr">游玩 SteamVR</string>
     <string name="games_files">游戏文件</string>
@@ -4132,4 +4132,5 @@
     <string name="glasses_shortcut_group">游戏内快捷方式</string>
     <string name="glasses_show_shortcut">显示 Smart Glasses 快捷方式</string>
     <string name="glasses_show_shortcut_hint">在游戏画面上显示悬浮的 Smart Glasses 按钮。</string>
+    <string name="stores_library_export_failed">无法导出游戏库。请选择其他位置，然后重试。</string>
 </resources>

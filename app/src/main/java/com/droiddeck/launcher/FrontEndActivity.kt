@@ -2156,7 +2156,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                             com.droiddeck.launcher.storage.StorageState.lowSpaceDismissed = true
                             if (steamStoreSignInAfterSpaceWarning) {
                                 steamStoreSignInAfterSpaceWarning = false
-                                launchSteamStoreSignInSession()
+                                startSteamStoreSignIn()
                             } else startSteamSession()
                         },
                         onDismiss = { lowSpace = null; steamStoreSignInAfterSpaceWarning = false },
@@ -2231,13 +2231,16 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        val isSteamStoreSignIn = intent.action == com.droiddeck.launcher.stores.steam.SteamClientSignIn.ACTION_OPEN
+        if (isSteamStoreSignIn && !com.droiddeck.launcher.stores.steam.SteamClientSignIn.consumeOpenRequest(this, intent)) return
         setIntent(intent)
         supersedeUncommittedLaunch()
         gameLinkReading = false
         gameLinkTried = false
-        if (intent.action == com.droiddeck.launcher.stores.steam.SteamClientSignIn.ACTION_OPEN) {
-            steamStoreSignInActionHandled = false
-            if (handleSteamStoreSignInIntent(intent)) return
+        if (isSteamStoreSignIn) {
+            steamStoreSignInActionHandled = true
+            startSteamStoreSignIn()
+            return
         }
         if (intent.action == SteamIntegration.ACTION_SETUP) {
             syncDualPanel()

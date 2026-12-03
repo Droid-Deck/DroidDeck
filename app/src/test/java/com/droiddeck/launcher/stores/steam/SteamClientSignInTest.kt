@@ -22,6 +22,13 @@ class SteamClientSignInTest {
         assertFalse(SteamClientSignIn.shouldSync(null, "requested-session", "different-session"))
     }
 
+    @Test fun accountSwitchAuthorizationOnlyMatchesTheCompletedSession() {
+        assertTrue(SteamClientSignIn.accountSwitchAuthorizationMatches("completed-session", "completed-session"))
+        assertFalse(SteamClientSignIn.accountSwitchAuthorizationMatches("completed-session", "later-session"))
+        assertFalse(SteamClientSignIn.accountSwitchAuthorizationMatches("completed-session", null))
+        assertFalse(SteamClientSignIn.accountSwitchAuthorizationMatches(null, "completed-session"))
+    }
+
     @Test fun aDelayedStoreSignInResumeOnlyTargetsItsOriginalRunningSession() {
         assertTrue(SteamClientSignIn.delayedResumeStillTargetsCurrentSession(
             isStoreSignIn = true, isResume = true, targetSessionId = "active", sessionRunning = true, currentSessionId = "active",

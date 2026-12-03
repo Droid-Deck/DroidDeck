@@ -1363,7 +1363,7 @@
     <string name="desktop_removal_unknown">Atualize o DroidDeck antes de remover esta versão do ambiente de trabalho.</string>
     <string name="content_linux_desktop">Ambiente de trabalho Linux</string>
     <string name="content_linux_desktop_hint">KDE Plasma, Firefox e os seus emuladores</string>
-    <string name="games_empty">Os jogos que instalar no Steam aparecem aqui após a sessão.</string>
+    <string name="games_empty">Inicie sessão no Steam em Lojas para ver toda a sua biblioteca aqui.</string>
     <string name="games_play_steam">Jogar no Steam</string>
     <string name="games_play_steamvr">Jogar no SteamVR</string>
     <string name="games_files">Ficheiros do jogo</string>
@@ -4203,4 +4203,5 @@
     <string name="glasses_shortcut_group">Atalho no jogo</string>
     <string name="glasses_show_shortcut">Mostrar atalho do Smart Glasses</string>
     <string name="glasses_show_shortcut_hint">Mostrar o botão flutuante do Smart Glasses sobre o jogo.</string>
+    <string name="stores_library_export_failed">Não foi possível exportar a biblioteca. Escolha outro destino e tente novamente.</string>
 </resources>

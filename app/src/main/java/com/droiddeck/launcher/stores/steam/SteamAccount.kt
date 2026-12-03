@@ -45,8 +45,8 @@ internal object SteamAccount {
         return session.takeIf { it.steamId == id }
     }
 
-    fun save(context: Context, session: SteamWebSession) {
-        StoreAccounts.write(
+    fun save(context: Context, session: SteamWebSession): Boolean =
+        StoreAccounts.writeEncrypted(
             context.applicationContext,
             Store.STEAM,
             JSONObject()
@@ -55,7 +55,6 @@ internal object SteamAccount {
                 .put("steam_login_secure", session.loginSecure)
                 .put("session_id", session.sessionId),
         )
-    }
 
     fun clear(context: Context) = StoreAccounts.clear(context.applicationContext, Store.STEAM)
 }

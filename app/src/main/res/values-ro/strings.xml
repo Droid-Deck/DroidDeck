@@ -1372,7 +1372,7 @@
     <string name="desktop_removal_unknown">Actualizează DroidDeck înainte de a elimina această versiune de desktop.</string>
     <string name="content_linux_desktop">Desktop Linux</string>
     <string name="content_linux_desktop_hint">KDE Plasma, Firefox și emulatoarele tale</string>
-    <string name="games_empty">Jocurile pe care le instalezi în Steam apar aici după sesiune.</string>
+    <string name="games_empty">Conectează-te la Steam din Magazine pentru a-ți vedea aici întreaga bibliotecă.</string>
     <string name="games_play_steam">Joacă Steam</string>
     <string name="games_play_steamvr">Joacă SteamVR</string>
     <string name="games_files">Fișierele jocului</string>
@@ -4204,4 +4204,5 @@
     <string name="glasses_shortcut_group">Comandă rapidă în joc</string>
     <string name="glasses_show_shortcut">Afișează comanda rapidă Smart Glasses</string>
     <string name="glasses_show_shortcut_hint">Afișează butonul plutitor Smart Glasses peste joc.</string>
+    <string name="stores_library_export_failed">Biblioteca nu a putut fi exportată. Alege altă locație și încearcă din nou.</string>
 </resources>

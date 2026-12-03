@@ -1365,7 +1365,7 @@
     <string name="desktop_removal_unknown">इस डेस्कटॉप वर्शन को हटाने से पहले DroidDeck अपडेट करें।</string>
     <string name="content_linux_desktop">Linux डेस्कटॉप</string>
     <string name="content_linux_desktop_hint">KDE Plasma, Firefox और आपके एमुलेटर</string>
-    <string name="games_empty">Steam में इंस्टॉल किए गेम सेशन के बाद यहां दिखते हैं।</string>
+    <string name="games_empty">अपनी पूरी लाइब्रेरी यहां देखने के लिए स्टोर से Steam में साइन इन करें।</string>
     <string name="games_play_steam">Steam चलाएं</string>
     <string name="games_play_steamvr">SteamVR चलाएं</string>
     <string name="games_files">गेम फ़ाइलें</string>
@@ -4164,4 +4164,5 @@
     <string name="glasses_shortcut_group">गेम में शॉर्टकट</string>
     <string name="glasses_show_shortcut">Smart Glasses शॉर्टकट दिखाएँ</string>
     <string name="glasses_show_shortcut_hint">गेम के ऊपर तैरता हुआ Smart Glasses बटन दिखाएँ।</string>
+    <string name="stores_library_export_failed">लाइब्रेरी एक्सपोर्ट नहीं हो सकी। कोई दूसरी जगह चुनें और फिर कोशिश करें।</string>
 </resources>

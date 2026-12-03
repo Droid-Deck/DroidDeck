@@ -1379,7 +1379,7 @@
     <string name="desktop_removal_unknown">Обновите DroidDeck, прежде чем удалять эту версию рабочего стола.</string>
     <string name="content_linux_desktop">Рабочий стол Linux</string>
     <string name="content_linux_desktop_hint">KDE Plasma, Firefox и ваши эмуляторы</string>
-    <string name="games_empty">Игры, установленные в Steam, появятся здесь после завершения сессии.</string>
+    <string name="games_empty">Войдите в Steam через раздел «Магазины», чтобы увидеть здесь всю свою библиотеку.</string>
     <string name="games_play_steam">Запустить Steam</string>
     <string name="games_play_steamvr">Запустить SteamVR</string>
     <string name="games_files">Файлы игры</string>
@@ -4245,4 +4245,5 @@
     <string name="glasses_shortcut_group">Ярлык в игре</string>
     <string name="glasses_show_shortcut">Показывать ярлык Smart Glasses</string>
     <string name="glasses_show_shortcut_hint">Показывать плавающую кнопку Smart Glasses поверх игры.</string>
+    <string name="stores_library_export_failed">Не удалось экспортировать библиотеку. Выберите другое место и попробуйте ещё раз.</string>
 </resources>
