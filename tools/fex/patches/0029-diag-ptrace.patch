@@ -153,7 +153,7 @@ index e8723e8..a3cc742 100644
    // Call back in to the previous handler
    if (Handler.OldAction.sa_flags & SA_SIGINFO) {
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
-index 078faed..d6bd495 100644
+index 078faed..c9a9ec8 100644
 --- a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
 @@ -62,6 +62,9 @@ $end_info$
@@ -266,18 +266,36 @@ index 078faed..d6bd495 100644
      Result = ::syscall(SYS_execveat, Args.dirfd, Filename.c_str(), argv, EnvpPtr, Args.flags);
      CloseSeccompFD();
      CloseFDExecFD();
-@@ -465,7 +553,10 @@ uint64_t ExecveHandler(FEXCore::Core::CpuStateFrame* Frame, const char* pathname
+@@ -465,7 +553,27 @@ uint64_t ExecveHandler(FEXCore::Core::CpuStateFrame* Frame, const char* pathname
      ExecveArgs.emplace_back(nullptr);
    }
  
+-  Result = ::syscall(SYS_execveat, Args.dirfd, "/proc/self/exe", const_cast<char* const*>(ExecveArgs.data()), EnvpPtr, Args.flags);
 +  DDCheckEnv("host-loader", EnvpPtr);
 +  EnvpPtr = DDProbeEnv(EnvpPtr);
-   Result = ::syscall(SYS_execveat, Args.dirfd, "/proc/self/exe", const_cast<char* const*>(ExecveArgs.data()), EnvpPtr, Args.flags);
++  const char* DDMode = getenv("DD_EXECMODE");
++  if (DDMode && DDMode[0] == '3') {
++    long R3 = ::syscall(SYS_execveat, AT_FDCWD, "/nonexistent-dd-probe", const_cast<char* const*>(ExecveArgs.data()), EnvpPtr, 0);
++    ::dprintf(2, "DDPROBE %d failing exec %ld errno %d\n", ::getpid(), R3, errno);
++    DDCheckEnv("after-fail", EnvpPtr);
++  }
++  if (DDMode && DDMode[0] == '2') {
++    register long X0 asm("x0") = Args.dirfd;
++    register long X1 asm("x1") = reinterpret_cast<long>("/proc/self/exe");
++    register long X2 asm("x2") = reinterpret_cast<long>(ExecveArgs.data());
++    register long X3 asm("x3") = reinterpret_cast<long>(EnvpPtr);
++    register long X4 asm("x4") = Args.flags;
++    register long X8 asm("x8") = SYS_execveat;
++    asm volatile("svc #0" : "+r"(X0) : "r"(X1), "r"(X2), "r"(X3), "r"(X4), "r"(X8) : "memory");
++    Result = X0;
++  } else {
++    Result = ::syscall(SYS_execveat, Args.dirfd, "/proc/self/exe", const_cast<char* const*>(ExecveArgs.data()), EnvpPtr, Args.flags);
++  }
 +  ::dprintf(2, "DDPROBE %d execveat returned %ld errno %d\n", ::getpid(), (long)Result, errno);
    CloseSeccompFD();
    CloseFDExecFD();
  
-@@ -903,6 +994,10 @@ void SyscallHandler::HandleSyscallImpl(FEXCore::Core::CpuStateFrame* Frame, uint
+@@ -903,6 +1011,10 @@ void SyscallHandler::HandleSyscallImpl(FEXCore::Core::CpuStateFrame* Frame, uint
    if constexpr (Is64Bit) {
      FEX::HLE::GuestHighMemory::TranslateSyscallArguments(SyscallNum, &A[1], 6);
    }
