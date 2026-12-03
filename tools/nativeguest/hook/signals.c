@@ -185,13 +185,19 @@ static int g_sigchld_on_default;
 
 static void ddh_reap_unclaimed(void);
 static int ddh_listed(const char *list, const char *name, char *const argv[]);
+static int ddnatv_apply_sigchld(int (*real_sig)(int, const struct sigaction *, struct sigaction *));
 
 static void ddnatv_sigchld_handler(int sig, siginfo_t *info, void *ctx) {
     struct sigaction app = g_app_sigchld;
     if (app.sa_handler != SIG_DFL && app.sa_handler != SIG_IGN) {
         if (app.sa_flags & SA_RESETHAND) {
+            // as the kernel would: the default from now on, with the handler only for a named program
             g_app_sigchld.sa_handler = SIG_DFL;
             g_app_sigchld.sa_flags &= ~(SA_SIGINFO | SA_RESETHAND);
+            int (*real_sig)(int, const struct sigaction *, struct sigaction *) = get_real_sigaction();
+            int saved = errno;
+            if (real_sig) ddnatv_apply_sigchld(real_sig);
+            errno = saved;
         }
         if (app.sa_flags & SA_SIGINFO) app.sa_sigaction(sig, info, ctx);
         else app.sa_handler(sig);

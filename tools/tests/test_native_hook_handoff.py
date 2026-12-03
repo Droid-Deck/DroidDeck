@@ -2392,12 +2392,14 @@ class NativeHookHandoffTest(unittest.TestCase):
             env["DD_PARENTS"] = "/run/parents-%s" % self.id().rsplit(".", 1)[-1]
         if named:
             env["DD_REAP_ADOPTED"] = "other:orphans"
+        # not a session's own settings, when run inside one
+        inherited = {k: v for k, v in os.environ.items() if k not in ("DD_PARENTS", "DD_REAP_ADOPTED")}
         if self.prefix:
             cmd = list(self.prefix) + [arg for key, value in env.items() for arg in ("-E", f"{key}={value}")]
-            run_env = dict(os.environ)
+            run_env = inherited
         else:
             cmd = []
-            run_env = dict(os.environ, **env)
+            run_env = dict(inherited, **env)
         out = subprocess.run(cmd + [str(probe), mode, *args], env=run_env, capture_output=True, text=True, timeout=60)
         result = dict(line.split("\t", 1) for line in out.stdout.splitlines() if "\t" in line)
         if mode == "adopt" and result.get("subreaper") != "1":

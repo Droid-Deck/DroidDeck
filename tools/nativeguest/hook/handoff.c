@@ -1793,14 +1793,16 @@ static void ddh_reap_unclaimed(void) {
     if (!__atomic_load_n(&g_ddh_parents, __ATOMIC_ACQUIRE) && !__atomic_load_n(&g_ddh, __ATOMIC_ACQUIRE)) return;
     int saved = errno;
     pid_t me = (pid_t)call_orig_syscall(SYS_getpid, 0, 0, 0, 0, 0, 0);
-    int scan = 0;
+    // past 64 reaped this way, the rest from /proc too
+    int scan = 1;
     for (int i = 0; i < 64; i++) {
         siginfo_t si;
         memset(&si, 0, sizeof(si));
-        if (call_orig_syscall(SYS_waitid, P_ALL, 0, (unsigned long)&si, WEXITED | WNOHANG | WNOWAIT, 0, 0) != 0 || si.si_pid <= 0)
+        if (call_orig_syscall(SYS_waitid, P_ALL, 0, (unsigned long)&si, WEXITED | WNOHANG | WNOWAIT, 0, 0) != 0 || si.si_pid <= 0) {
+            scan = 0;
             break;
+        }
         if (!ddh_reap_unwaited(me, si.si_pid)) {
-            scan = 1;
             break;
         }
     }
