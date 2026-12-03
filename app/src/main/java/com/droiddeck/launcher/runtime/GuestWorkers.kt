@@ -87,11 +87,8 @@ open class GuestWorker : Service() {
             // Out of the way first, so that placing one fd cannot overwrite another not yet placed.
             val above = maxOf(MOVED_FDS, top + 1, binderTop + 1)
             val moved = fds.map { pfd -> pfd?.let { Os.fcntlInt(it.fileDescriptor, OsConstants.F_DUPFD, above) } }
-            moved.forEachIndexed { i, fd ->
-                if (fd == null || i >= targets.size) return@forEachIndexed
-                val source = ParcelFileDescriptor.adoptFd(fd).also { kept.add(it) }.fileDescriptor
-                Os.dup2(source, targets[i])
-                Os.fcntlInt(source, OsConstants.F_SETFD, OsConstants.FD_CLOEXEC)
+            val mapping = moved.mapIndexedNotNull { i, fd ->
+                if (fd == null || i >= targets.size) null else "$fd:${targets[i]}"
             }
             // A session of its own: in zygote's process group, a program signalling its group
             // (kill(0, sig)) would reach every process of the app.
@@ -111,7 +108,9 @@ open class GuestWorker : Service() {
             // BIND_IMPORTANT is scheduled as the top app); the program and its threads would keep it and
             // run ahead of the game. They get the asker's priority instead, as a forked child would.
             runCatching { Process.setThreadPriority(nice) }
-            Os.execve(argv[0], argv.map(fill).toTypedArray(),
+            // Binder threads still use their original fd numbers until exec replaces ART.
+            val trampoline = File(applicationInfo.nativeLibraryDir, "libddexec.so").path
+            Os.execve(trampoline, arrayOf(trampoline, "--worker", mapping.joinToString(",")) + argv.map(fill),
                 env.filterNot { it.startsWith("DDH_WORKER_PID=") }.map(fill).toTypedArray() + mask +
                     "DDH_WORKER_PID=${Process.myPid()}")
         } catch (e: ErrnoException) {
@@ -152,7 +151,6 @@ open class GuestWorker : Service() {
         private const val BINDER_FDS = 900
         private const val MOVED_FDS = 1200
         private const val TAG = "GuestWorker"
-        private val kept = ArrayList<ParcelFileDescriptor>()
 
         fun isWorkerProcess(context: Context, process: String?): Boolean =
             process != null && process.startsWith(context.packageName + ":g") &&

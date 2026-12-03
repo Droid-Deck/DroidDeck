@@ -22,6 +22,8 @@
 #define SYS_mmap 222
 #define SYS_mprotect 226
 #define SYS_getpid 172
+#define SYS_dup3 24
+#define SYS_execve 221
 
 #define AT_FDCWD_ (-100)
 #define O_RDONLY_ 0
@@ -265,6 +267,35 @@ static const char *guest_interp(char **envp, const char *interp, char *buf, size
     return buf;
 }
 
+static int fd_number(const char **text) {
+    const char *p = *text;
+    if (*p < '0' || *p > '9') die("invalid worker fd map", 0, 0);
+    unsigned long n = 0;
+    do {
+        n = n * 10 + (unsigned long)(*p++ - '0');
+        if (n > INT32_MAX) die("invalid worker fd map", 0, 0);
+    } while (*p >= '0' && *p <= '9');
+    *text = p;
+    return (int)n;
+}
+
+static void worker_fds(const char *mapping) {
+    const char *p = mapping;
+    while (*p) {
+        int from = fd_number(&p);
+        if (*p++ != ':') die("invalid worker fd map", 0, 0);
+        int to = fd_number(&p);
+        if (*p && *p != ',') die("invalid worker fd map", 0, 0);
+        long r = sys6(SYS_dup3, from, to, 0, 0, 0, 0);
+        if (r < 0) die("cannot place worker fd", 0, r);
+        sys6(SYS_close, from, 0, 0, 0, 0, 0);
+        if (*p) {
+            p++;
+            if (!*p) die("invalid worker fd map", 0, 0);
+        }
+    }
+}
+
 __attribute__((used, noreturn)) void ddexec_main(uintptr_t *sp) {
     long argc = (long)sp[0];
     char **argv = (char **)(sp + 1);
@@ -274,6 +305,16 @@ __attribute__((used, noreturn)) void ddexec_main(uintptr_t *sp) {
     uintptr_t *auxv = (uintptr_t *)(envp + nenv + 1);
     long naux = 0;
     while (auxv[naux * 2] != AT_NULL) naux++;
+    if (argc > 1 && seq(argv[1], "--worker")) {
+        if (argc < 4) die("usage: libddexec.so --worker <fd-map> <command> [args...]", 0, 0);
+        worker_fds(argv[2]);
+        if (!seq(argv[0], argv[3])) {
+            long r = sys6(SYS_execve, (long)argv[3], (long)(argv + 3), (long)envp, 0, 0, 0);
+            die("cannot exec worker program", argv[3], r);
+        }
+        argc -= 3;
+        argv += 3;
+    }
     int reexec = is_self_exe((const char *)auxv_get(auxv, AT_EXECFN, 0));
     const char *path;
     char **args = argv + 2;
