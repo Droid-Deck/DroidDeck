@@ -837,6 +837,15 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeTextInputCommit(JNIE
 }
 
 JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeTextInputCommitAndSubmit(
+        JNIEnv *env, jclass clazz, jbyteArray utf8) {
+    int len;
+    char *buf = dup_bytes(env, utf8, &len);
+    if (buf && len) droiddeck_host_text_commit_and_submit(buf, len);
+    free(buf);
+}
+
+JNIEXPORT void JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeTextInputPreedit(JNIEnv *env, jclass clazz, jbyteArray utf8,
                                                                         jint cursorBegin, jint cursorEnd) {
     int len;

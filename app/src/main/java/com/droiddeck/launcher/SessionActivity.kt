@@ -5133,8 +5133,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         } else {
             endGameField()
         }
-        host.type(text)
-        host.tap(KeyEvent.KEYCODE_ENTER)
+        if (text.isEmpty()) host.tap(KeyEvent.KEYCODE_ENTER)
+        else WaylandCompositor.textInputCommitAndSubmit(text)
         uiHandler.postDelayed({
             if (AgentGuest.gameTextField && com.droiddeck.launcher.ui.WowChat.isWow(AgentGuest.gameProgram)) endGameField()
         }, FIELD_SETTLE_MS)

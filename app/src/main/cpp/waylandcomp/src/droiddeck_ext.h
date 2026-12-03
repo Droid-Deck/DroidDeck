@@ -25,6 +25,7 @@ void droiddeck_on_text_input(int enabled, const char *program, int x, int y, int
 
 void droiddeck_host_clipboard_text(const char *utf8, int len);
 void droiddeck_host_text_commit(const char *utf8, int len);
+void droiddeck_host_text_commit_and_submit(const char *utf8, int len);
 void droiddeck_host_text_preedit(const char *utf8, int len, int cursor_begin, int cursor_end);
 void droiddeck_host_text_delete(int before, int after);
 void droiddeck_host_zero_copy(int on, int live);

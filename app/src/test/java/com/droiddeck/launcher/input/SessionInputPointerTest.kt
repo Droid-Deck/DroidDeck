@@ -258,18 +258,18 @@ class SessionInputPointerTest {
         assertEquals(listOf(29 to 1, 29 to 0), CompositorShadow.keys)
     }
 
-    @Test fun wowChatQueuesCaretKeysBeforeTextAndEnter() {
+    @Test fun wowChatQueuesCaretKeysBeforeAtomicTextAndSubmit() {
         ReflectionHelpers.setField(activity, "keyboard",
             KeyboardHost(activity, { false }, WaylandCompositor::textInputCommit))
         fun send(replace: Boolean) = ReflectionHelpers.callInstanceMethod<Unit>(activity, "sendWowChat",
             ReflectionHelpers.ClassParameter.from(String::class.java, "中文"),
             ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType!!, replace))
         send(true)
-        assertEquals(listOf("select:false", "text:中文", "text:\r"),
+        assertEquals(listOf("select:false", "submit:中文"),
             CompositorShadow.ordered)
         CompositorShadow.ordered.clear()
         send(false)
-        assertEquals(listOf("key:107:1", "key:107:0", "text:中文", "text:\r"), CompositorShadow.ordered)
+        assertEquals(listOf("key:107:1", "key:107:0", "submit:中文"), CompositorShadow.ordered)
         assertEquals(emptyList<Pair<Int, Int>>(), CompositorShadow.keys)
     }
 
@@ -337,6 +337,7 @@ class SessionInputPointerTest {
             @JvmStatic @Implementation fun nativeSendKeyOrdered(code: Int, value: Int) { ordered += "key:$code:$value" }
             @JvmStatic @Implementation fun nativeSelectGameField(copy: Boolean) { ordered += "select:$copy" }
             @JvmStatic @Implementation fun textInputCommit(text: String) { ordered += "text:$text" }
+            @JvmStatic @Implementation fun textInputCommitAndSubmit(text: String) { ordered += "submit:$text" }
         }
     }
 

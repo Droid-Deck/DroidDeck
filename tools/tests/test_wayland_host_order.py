@@ -347,6 +347,7 @@ int main(void)
         droiddeck_host_key(KEY_ENTER, 0);
         droiddeck_host_key(KEY_KPENTER, 1);
         droiddeck_host_key(KEY_KPENTER, 0);
+        droiddeck_host_text_commit("\\r", 1);
         droiddeck_host_key(KEY_LEFTCTRL, 0);
         CHECK(on_wake(g_wake[0], 0, NULL) == 0);
         CHECK(g_n == 0);
@@ -374,6 +375,42 @@ int main(void)
     droiddeck_host_key(KEY_ENTER, 0);
     CHECK(on_wake(g_wake[0], 0, NULL) == 0);
     CHECK(g_n == 2 && g_ev[0].a == KEY_ENTER && g_ev[0].b == 1 && g_ev[1].b == 0);
+
+    g_n = 0;
+    droiddeck_host_text_commit_and_submit("wayland", 7);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 3 && g_ev[0].kind == 1 && strcmp(g_ev[0].text, "wayland") == 0);
+    CHECK(g_ev[1].a == KEY_ENTER && g_ev[1].b == 1);
+    CHECK(g_ev[2].a == KEY_ENTER && g_ev[2].b == 0);
+
+    for (int result = DROIDDECK_TEXT_NOT_DELIVERED; result <= DROIDDECK_TEXT_DELIVERED; ++result) {
+        g_n = 0;
+        droiddeck_host_text_commit_and_submit("x11", 3);
+        CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+        CHECK(g_n == 0);
+        droiddeck_host_text_commit("later", 5);
+        droiddeck_host_text_input_fallback_complete(g_fallback_token, result);
+        CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+        CHECK(g_n == (result == DROIDDECK_TEXT_DELIVERED ? 3 : 1));
+        if (result == DROIDDECK_TEXT_DELIVERED) {
+            CHECK(g_ev[0].a == KEY_ENTER && g_ev[0].b == 1);
+            CHECK(g_ev[1].a == KEY_ENTER && g_ev[1].b == 0);
+        }
+        CHECK(g_ev[g_n - 1].kind == 1 && strcmp(g_ev[g_n - 1].text, "later") == 0);
+    }
+
+    g_n = 0;
+    g_fallback_accept = 0;
+    droiddeck_host_text_commit_and_submit("x11", 3);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0);
+    droiddeck_host_text_commit("next", 4);
+    droiddeck_host_key(KEY_ENTER, 1);
+    droiddeck_host_key(KEY_ENTER, 0);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 3 && g_ev[0].kind == 1 && strcmp(g_ev[0].text, "next") == 0);
+    CHECK(g_ev[1].a == KEY_ENTER && g_ev[1].b == 1);
+    CHECK(g_ev[2].a == KEY_ENTER && g_ev[2].b == 0);
 
     close(g_wake[0]);
     close(g_wake[1]);

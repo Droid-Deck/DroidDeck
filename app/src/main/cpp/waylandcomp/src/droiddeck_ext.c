@@ -26,7 +26,7 @@ static struct host_msg *g_head, *g_tail;
 static int g_wake[2] = {-1, -1};
 
 /* Compositor-thread-only fallback ordering state. */
-static int g_pending_token;
+static int g_pending_token, g_pending_submit;
 static int g_fallback_failed;
 static int g_next_token = 1;
 static struct host_msg *g_deferred_head, *g_deferred_tail;
@@ -74,6 +74,9 @@ void droiddeck_host_clipboard_text(const char *utf8, int len) {
 }
 void droiddeck_host_text_commit(const char *utf8, int len) {
     host_post(HOST_TEXT_COMMIT, utf8, len > 0 ? (size_t)len : 0, 0, 0);
+}
+void droiddeck_host_text_commit_and_submit(const char *utf8, int len) {
+    if (len > 0) host_post(HOST_TEXT_COMMIT, utf8, (size_t)len, 1, 0);
 }
 void droiddeck_host_text_preedit(const char *utf8, int len, int cursor_begin, int cursor_end) {
     host_post(HOST_TEXT_PREEDIT, utf8, len > 0 ? (size_t)len : 0, cursor_begin, cursor_end);
@@ -126,10 +129,22 @@ static void discard_queued_submit(void) {
     struct host_msg *m = g_head;
     int enter_held = g_ordered_key_down[KEY_ENTER];
     int key_pad_enter_held = g_ordered_key_down[KEY_KPENTER];
-    while (m && m->kind != HOST_TEXT_COMMIT) {
+    while (m) {
+        int soft_submit = 0;
+        if (m->kind == HOST_TEXT_COMMIT) {
+            if (m->a || m->len == 0) break;
+            soft_submit = 1;
+            size_t i = 0;
+            for (; i < m->len; i++) {
+                char c = m->text[i];
+                if (c != '\r' && c != '\n') soft_submit = 0;
+                if (c != '\r' && c != '\n' && c != '\b' && c != '\t' && c != 0x7f) break;
+            }
+            if (i != m->len) break;
+        }
         struct host_msg *next = m->next;
         int *held = m->a == KEY_ENTER ? &enter_held : m->a == KEY_KPENTER ? &key_pad_enter_held : NULL;
-        if (m->kind == HOST_KEY && held && (m->b != 0 || !*held)) {
+        if (soft_submit || (m->kind == HOST_KEY && held && (m->b != 0 || !*held))) {
             if (prev) prev->next = next; else g_head = next;
             if (g_tail == m) g_tail = prev;
             free(m->text);
@@ -146,7 +161,7 @@ static int on_wake(int fd, uint32_t mask, void *data) {
     char buf[64];
     while (read(fd, buf, sizeof(buf)) > 0) {}
     for (;;) {
-        int deferred = 0;
+        int deferred = 0, submit = 0;
         pthread_mutex_lock(&g_mu);
         if (g_pending_token != 0 && g_completed_token == g_pending_token) {
             int result = g_completed_result;
@@ -155,7 +170,9 @@ static int on_wake(int fd, uint32_t mask, void *data) {
             if (result == DROIDDECK_TEXT_UNRESOLVED) {
                 g_fallback_failed = 1;
             } else {
-                if (result != DROIDDECK_TEXT_DELIVERED) discard_queued_submit();
+                if (result == DROIDDECK_TEXT_DELIVERED) submit = g_pending_submit;
+                else discard_queued_submit();
+                g_pending_submit = 0;
                 g_pending_token = 0;
                 g_fallback_failed = 0;
             }
@@ -163,6 +180,7 @@ static int on_wake(int fd, uint32_t mask, void *data) {
         struct host_msg *m = g_head;
         if (m) { g_head = m->next; if (!g_head) g_tail = NULL; m->next = NULL; }
         pthread_mutex_unlock(&g_mu);
+        if (submit) tap_unheld_key(KEY_ENTER);
         if (!m) break;
         if (g_pending_token != 0 &&
             (m->kind == HOST_TEXT_COMMIT || m->kind == HOST_TEXT_PREEDIT ||
@@ -197,13 +215,16 @@ static int on_wake(int fd, uint32_t mask, void *data) {
                 else g_next_token++;
                 token = g_next_token;
                 g_pending_token = 0;
-                if (droiddeck_on_text_input_fallback(m->text ? m->text : "", (int)m->len, token))
+                if (droiddeck_on_text_input_fallback(m->text ? m->text : "", (int)m->len, token)) {
                     g_pending_token = token;
-                else {
+                    g_pending_submit = m->a;
+                } else {
                     pthread_mutex_lock(&g_mu);
                     discard_queued_submit();
                     pthread_mutex_unlock(&g_mu);
                 }
+            } else if (m->a) {
+                tap_unheld_key(KEY_ENTER);
             }
             break;
         case HOST_TEXT_PREEDIT:

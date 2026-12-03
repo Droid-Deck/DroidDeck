@@ -231,6 +231,10 @@ public final class WaylandCompositor {
 
     public static void textInputCommit(String text) { if (text != null && !text.isEmpty()) nativeTextInputCommit(utf8(text)); }
 
+    public static void textInputCommitAndSubmit(String text) {
+        if (text != null && !text.isEmpty()) nativeTextInputCommitAndSubmit(utf8(text));
+    }
+
     public static void textInputPreedit(String text, int cursor) { nativeTextInputPreedit(utf8(text), cursor, cursor); }
 
     public static void textInputDelete(int before, int after) { nativeTextInputDelete(before, after); }
@@ -245,6 +249,7 @@ public final class WaylandCompositor {
 
     private static native void nativeSetClipboardText(byte[] utf8);
     private static native void nativeTextInputCommit(byte[] utf8);
+    private static native void nativeTextInputCommitAndSubmit(byte[] utf8);
     private static native void nativeTextInputPreedit(byte[] utf8, int cursorBegin, int cursorEnd);
     private static native void nativeTextInputDelete(int before, int after);
     private static native void nativeCompleteTextInputFallback(int token, int result);
