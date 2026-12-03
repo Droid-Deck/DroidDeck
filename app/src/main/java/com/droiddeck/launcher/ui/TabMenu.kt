@@ -95,7 +95,7 @@ internal fun TabMenu(
                     focusRequester = first.takeIf { i == selected || (i == 0 && selected !in labels.indices) },
                     modifier = Modifier.testTag("tab-menu:$i")
                         .then(descriptions?.getOrNull(i)?.let { d -> Modifier.semantics { contentDescription = d } } ?: Modifier),
-                ) { open = false; if (i != selected) onPick(i) }
+                ) { open = false; onPick(i) }
             }
         }
     }
