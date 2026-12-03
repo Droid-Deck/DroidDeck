@@ -145,6 +145,12 @@ internal class StepOutScope(private val items: List<Animatable<Float, AnimationV
     }
 }
 
+internal object OpenStepOuts {
+    val leave = ArrayList<() -> Unit>()
+
+    fun leaveAll() = leave.toList().forEach { it() }
+}
+
 private val OutPull = 6.dp
 private val OutBoxCorner = 16.dp
 private val OutFillet = 10.dp
@@ -194,6 +200,12 @@ private fun StepOutPanel(
     val glide = LocalFocusGlide.current
     val opener = remember { arrayOfNulls<GlideSource>(1) }
     val openNow = androidx.compose.runtime.rememberUpdatedState(open)
+    val dismissNow = androidx.compose.runtime.rememberUpdatedState(onDismiss)
+    if (open) androidx.compose.runtime.DisposableEffect(Unit) {
+        val leave = { opener[0] = null; dismissNow.value() }
+        OpenStepOuts.leave += leave
+        onDispose { OpenStepOuts.leave -= leave }
+    }
     var moving by remember { mutableStateOf(false) }
     val placed = remember { arrayOfNulls<Any>(3) }
     if (moving) VeilRing()
