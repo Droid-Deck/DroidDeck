@@ -22,7 +22,10 @@ internal enum class SessionDrawerPage(val firstControl: String) {
 }
 
 internal object DrawerPages {
-    private val defaultOrder = arrange(emptyList())
+    private val defaultOrder = SessionDrawerPage.entries.toMutableList().apply {
+        remove(SessionDrawerPage.VR)
+        add(indexOf(SessionDrawerPage.MORE) + 1, SessionDrawerPage.VR)
+    }.toList()
 
     var order by mutableStateOf(defaultOrder)
         private set
@@ -41,14 +44,12 @@ internal object DrawerPages {
     }
 
     fun arrange(saved: List<String>): List<SessionDrawerPage> {
+        if (saved.isEmpty()) return defaultOrder
         val all = SessionDrawerPage.entries
         val out = saved.mapNotNull { name -> all.firstOrNull { it.name == name } }.distinct().toMutableList()
-        for (page in all.filterNot { it in out || it == SessionDrawerPage.VR }) {
+        for (page in all.filterNot { it in out }) {
             val before = all.subList(0, all.indexOf(page)).lastOrNull { it in out }
             out.add(if (before == null) 0 else out.indexOf(before) + 1, page)
-        }
-        if (SessionDrawerPage.VR !in out) {
-            out.add(out.indexOf(SessionDrawerPage.MORE) + 1, SessionDrawerPage.VR)
         }
         return out
     }

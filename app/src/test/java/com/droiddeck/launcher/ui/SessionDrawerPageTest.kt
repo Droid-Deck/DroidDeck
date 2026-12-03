@@ -6,6 +6,7 @@ import org.junit.Test
 class SessionDrawerPageTest {
     @Test fun navigationRunsControllerPerformanceFrameGenDisplayEffectsGameSessionMore() {
         val pages = sessionDrawerPages(hasAgent = false)
+        assertEquals(DrawerPages.arrange(emptyList()).strip(), pages.strip())
         assertEquals(
             listOf(SessionDrawerPage.CONTROLLER, SessionDrawerPage.HUD, SessionDrawerPage.FRAMEGEN,
                 SessionDrawerPage.DISPLAY, SessionDrawerPage.EFFECTS, SessionDrawerPage.GAMES,
@@ -39,13 +40,6 @@ class SessionDrawerPageTest {
         assertEquals(listOf(SessionDrawerPage.ACHIEVEMENTS), out.inMore())
         assertTrue(SessionDrawerPage.AGENT in out.strip())
         assertTrue(SessionDrawerPage.VR in out.strip())
-    }
-
-    @Test fun savedOrderWithoutVrAddsItAfterMore() {
-        val saved = listOf("CONTROLLER", "DISPLAY", "HUD", "EFFECTS", "GAMES", "SESSION", "MORE")
-        val out = DrawerPages.arrange(saved)
-        assertEquals(listOf(SessionDrawerPage.VR, SessionDrawerPage.ACHIEVEMENTS, SessionDrawerPage.AGENT), out.inMore())
-        assertEquals(saved, out.filter { it.name in saved }.map { it.name })
     }
 
     @Test fun aSavedLayoutCanKeepVrOnTheTabStrip() {
