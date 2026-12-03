@@ -1386,6 +1386,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                         joyConVr?.refresh()
                         onScreenControls?.reload()
                         refreshInputProfile()
+                        refreshGestureConfig()
                         refreshControls()
                     },
                 )
