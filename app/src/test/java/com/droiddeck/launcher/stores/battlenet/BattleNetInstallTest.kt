@@ -73,6 +73,18 @@ class BattleNetInstallTest {
         assertFalse(BattleNetInstall.headless(CatalogItem(Store.EPIC, "gryphon", "Warcraft Rumble", null)))
     }
 
+    @Test fun foreverUsesTheDesktopClientsInstallUid() {
+        val item = CatalogItem(Store.BATTLENET, "wow_forever", "World of Warcraft: Forever", null)
+        assertEquals("wowf", BattleNetInstall.agentInstallUid(item))
+        assertEquals("wow_forever", BattleNet.title("wowf")?.uid)
+        assertEquals("wow_forever", BattleNetInstall.agentInstallUid(
+            item.copy(extra = mapOf(BattleNetInstall.INSTALL_UID to "wow_forever")),
+        ))
+        assertEquals("hs_beta", BattleNetInstall.agentInstallUid(
+            CatalogItem(Store.BATTLENET, "hs_beta", "Hearthstone", null),
+        ))
+    }
+
     @Test fun aCheckThatCouldNotRunIsTriedAgainNextTime() {
         val folder = Files.createTempDirectory("bnet").toFile()
         try {
