@@ -70,6 +70,10 @@ The Kotlin JUnit path and argument cases passed. The dedicated [artifact build](
 
 The game was not run, cap settings were unchanged, and no fence or FPS result was produced. Restoration was started but had not yet been verified at this checkpoint. Next, distinguish opening and reading the process stat record from parsing it, without bypassing the lifecycle guard.
 
+**Start-time follow-up and verified restoration.** The same dedicated worker connected to the compositor 91 ms after the rejection. That rules out the simple explanation that it had already died, but does not distinguish read access from parsing. Source review found that Android common 5.15 emits the normal start-time field (field 22), and Bionic supports the `e` flag in the file-open mode. The current diagnostic still groups open, read, parse, and zero-field failures together. A raw pre-GO read has not yet been verified. The official `11af783` build was verified idle with the process monitor on and the test flags and inbox restored.
+
+One design to evaluate is recording the trusted app-owned worker's self-reported start time via Binder as a candidate only. It must still match a raw live post-exec read, a live pidfd, and the exact executable mapping before the host advertises the test protocol or admits a fence. This alternate source has not been implemented or accepted.
+
 ## Hypotheses and next test
 
 1. The adjacent-build drop is consistent with the missing-fence guard routing a previously fast path to copy. Explicitly disabling native zero-copy reproduces the same rate, but does not establish why the copy wait is about 46 ms.
