@@ -470,7 +470,21 @@ private fun StoreChips(
     val tabScroll = rememberScrollState()
     Box(Modifier.fillMaxWidth()) {
         Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Box(Modifier.weight(1f).edgeFade(tabScroll).horizontalScroll(tabScroll)) {
+            val shown = tabs.filter { it.shown }.map { it.store }
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f)) {
+            if (tabsAsMenu(maxWidth, shown.size)) TabMenu(
+                shown.map { it.shortLabel }, shown.indexOfFirst { it.id == selected }, { onStore(shown[it]) },
+                chipModifier = shown.fold(Modifier as Modifier) { m, st -> key(st) { m.paneItem("storechip:${st.id}") } },
+                descriptions = shown.map { st ->
+                    val signedIn = StoresState.isSignedIn(st) && StoresState.expired[st] != true
+                    st.label + if (signedIn || !StoresState.accountsLoaded) "" else " " + stringResource(R.string.stores_chip_signed_out)
+                },
+                leading = { i, inList ->
+                    val signedIn = StoresState.isSignedIn(shown[i]) && StoresState.expired[shown[i]] != true
+                    if (inList) Box(Modifier.size(12.dp).background(sourceColours(shown[i].id).dot.copy(alpha = if (signedIn) 1f else 0.35f), CircleShape))
+                    else StoreDot(shown[i], signedIn)
+                },
+            ) else Box(Modifier.edgeFade(tabScroll).horizontalScroll(tabScroll)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.focusGroup()) {
                     for (tab in tabs) {
                         val store = tab.store
@@ -491,6 +505,7 @@ private fun StoreChips(
                     }
                 }
                 ChipGlide(keys.indexOf(highlighted), bounds[highlighted], tint, visible = fillShown)
+            }
             }
             var cogAt by remember { mutableStateOf<Rect?>(null) }
             Box(Modifier.onGloballyPositioned { cogAt = it.boundsInRoot() }) {
