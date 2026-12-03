@@ -318,12 +318,59 @@ dd_vacdiag() {
 }
 """
 
+DD_ANTICHEAT_SETUP = """
+dd_anticheat_runtime() {
+  local current=$1 name=$2 library
+  if [ -n "$current" ] && [ -n "$(find "$current" -name '*.so' -print -quit 2>/dev/null)" ]; then
+    printf '%s' "$current"; return 0
+  fi
+  while IFS= read -r library; do
+    [ -n "$(find "$library/steamapps/common/$name" -name '*.so' -print -quit 2>/dev/null)" ] || continue
+    printf '%s' "$library/steamapps/common/$name"; return 0
+  done < <(printf '%s\\n' "$DD_AC_ROOT" /mnt/droiddeck-sd; sed -n 's/^[[:space:]]*"path"[[:space:]]*"\\(.*\\)"[[:space:]]*$/\\1/p' "$DD_AC_ROOT/steamapps/libraryfolders.vdf" 2>/dev/null)
+  return 1
+}
+
+dd_x86_64_proton() {
+  [ -d "$1/files/lib/wine/x86_64-unix" ] && [ ! -d "$1/files/bin-arm64" ]
+}
+
+dd_anticheat() {
+  case ${verb:-} in waitforexitandrun | run) ;; *) return 0 ;; esac
+  case ${DROIDDECK_ANTICHEAT:-auto} in off | 0 | false) return 0 ;; esac
+  local game=${STEAM_COMPAT_INSTALL_PATH:-} found tool runtime
+  [ -d "$game" ] || return 0
+  found=$(find "$game" -maxdepth 3 \\( -ipath '*/easyanticheat/settings.json' -o -iname 'easyanticheat_x64.so' \\
+    -o -iname 'beclient_x64.so' -o -iname 'beservice_x64.exe' \\) -print -quit 2>/dev/null)
+  [ -n "$found" ] || return 0
+  DD_AC_ROOT=${STEAM_COMPAT_CLIENT_INSTALL_PATH:-${XDG_DATA_HOME:-$HOME/.local/share}/Steam}
+  tool=$(cd "$DD_AC_ROOT/compatibilitytools.d" 2>/dev/null && for d in DroidDeck-Proton*; do
+    [ -x "$d/proton" ] && dd_x86_64_proton "$d" && printf '%s/%s\\n' "$PWD" "$d"
+  done | sort -V | tail -n 1)
+  if [ -z "$tool" ]; then
+    echo "droiddeck-proton: anti-cheat files in ${found#$game/}; no x86-64 DroidDeck-Proton is installed, so this launch stays on ARM64" >&2
+    return 0
+  fi
+  case ${found,,} in
+    *easyanticheat*) runtime=$(dd_anticheat_runtime "${PROTON_EAC_RUNTIME:-}" "Proton EasyAntiCheat Runtime") && export PROTON_EAC_RUNTIME="$runtime" ;;
+    *) runtime=$(dd_anticheat_runtime "${PROTON_BATTLEYE_RUNTIME:-}" "Proton BattlEye Runtime") && export PROTON_BATTLEYE_RUNTIME="$runtime" ;;
+  esac
+  if [ -z "$runtime" ]; then
+    echo "droiddeck-proton: anti-cheat files in ${found#$game/}; its Proton runtime is not installed, so this launch stays on ARM64" >&2
+    return 0
+  fi
+  dd_game_cpus
+  echo "droiddeck-proton: anti-cheat files in ${found#$game/}; running ${tool##*/} under FEX" >&2
+  exec ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex proton "$tool/proton" "$verb" "$@"
+}
+"""
+
 # DroidDeck-Bionic runs only without proot. With proot on, a launch Steam sends to a DroidDeck-Bionic tool goes to the
 # newest DroidDeck-Proton's wrapper before anything else runs, as if that Proton had been picked; the picks stay as set.
 DD_BIONIC_PROOT_FALLBACK = """
 if [ -f "$here/bionic/launch.sh" ] && [ -z "${DDNATV_ROOT:-}" ]; then
   dd_fallback=$(cd "$here/.." 2>/dev/null && for d in DroidDeck-Proton*; do
-    [ -x "$d/droiddeck-proton-wrap" ] && [ ! -e "$d/bionic/launch.sh" ] || continue
+    [ -x "$d/droiddeck-proton-wrap" ] && [ ! -e "$d/bionic/launch.sh" ] && ! dd_x86_64_proton "$d" || continue
     v=${d#DroidDeck-Proton}; printf '%s\\t%s/%s\\n' "${v#[ -]}" "$PWD" "$d"
   done | sort -V | tail -n 1 | cut -f 2-)
   if [ -n "$dd_fallback" ]; then
@@ -461,6 +508,7 @@ for name in %s; do
  [ -n "$depot" ] && break
 done
 if [ -n "$depot" ]; then
+  dd_anticheat "$@"
   dd_components "$depot"
   dd_directaudio "$depot" "$@"
   dd_game_cpus
@@ -481,7 +529,7 @@ LAUNCHER_TEMPLATE = LAUNCHER_SH
 def launcher_sh(sources=SOURCES):
     return (LAUNCHER_TEMPLATE % " ".join('"%s"' % n for n in sources)).replace(
         "verb=$1; shift", "verb=$1; shift\n" + DD_DRIVER_QUERY_SKIP + DD_DESKTOP_GPU_SETUP + DD_DIRECTAUDIO_SETUP + DD_GAME_CPUS_SETUP + DD_IDTECH3_SETUP
-        + DD_VACDIAG_SETUP + DD_COMPONENTS_SETUP + DD_LIBPATH_SETUP + DD_STORE_SETUP, 1)
+        + DD_VACDIAG_SETUP + DD_COMPONENTS_SETUP + DD_LIBPATH_SETUP + DD_STORE_SETUP + DD_ANTICHEAT_SETUP, 1)
 
 
 LAUNCHER_SH = launcher_sh()
@@ -516,6 +564,11 @@ if [ -n "${PROOT_FP_KEY:-}" ] && [ -f "$audit" ]; then
     *) LD_AUDIT="$audit${LD_AUDIT:+:$LD_AUDIT}"; export LD_AUDIT ;;
   esac
 fi
+if dd_x86_64_proton "$here"; then
+  dd_game_cpus
+  exec ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex proton "$here/%s" "$verb" "$@"
+fi
+dd_anticheat "$@"
 dd_components "$here"
 dd_directaudio "$here" "$@"
 dd_game_cpus
@@ -530,9 +583,9 @@ dd_run ${DD_TASKSET:-} /usr/local/bin/droiddeck-game-env "$DD_STORE_PROTON" "$ve
 
 
 def extra_wrapper_sh(entry_point):
-    return (EXTRA_WRAPPER_SH % entry_point).replace(
+    return (EXTRA_WRAPPER_SH % (entry_point, entry_point)).replace(
         'here=$(dirname "$0")',
-        'here=$(dirname "$0")\n' + DD_BIONIC_PROOT_FALLBACK + DD_DRIVER_QUERY_SKIP + DD_DESKTOP_GPU_SETUP + DD_DIRECTAUDIO_SETUP + DD_GAME_CPUS_SETUP
+        'here=$(dirname "$0")\n' + DD_ANTICHEAT_SETUP + DD_BIONIC_PROOT_FALLBACK + DD_DRIVER_QUERY_SKIP + DD_DESKTOP_GPU_SETUP + DD_DIRECTAUDIO_SETUP + DD_GAME_CPUS_SETUP
         + DD_IDTECH3_SETUP + DD_VACDIAG_SETUP + DD_COMPONENTS_SETUP + DD_LIBPATH_SETUP + DD_STORE_SETUP, 1)
 
 
