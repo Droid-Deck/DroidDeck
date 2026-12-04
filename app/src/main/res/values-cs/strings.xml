@@ -3269,6 +3269,8 @@
     <string name="stores_hltb_hours">%1$s h</string>
     <string name="stores_hltb_minutes">%1$d min</string>
     <string name="display_picture_position">Poloha obrázku</string>
+    <string name="display_picture_position_landscape">Poloha obrázku (Na šířku)</string>
+    <string name="display_picture_position_portrait">Poloha obrázku (Na výšku)</string>
     <string name="display_position_top">Nahoře</string>
     <string name="display_position_bottom">Dole</string>
     <string name="display_position_center">Uprostřed</string>

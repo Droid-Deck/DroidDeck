@@ -3269,6 +3269,8 @@
     <string name="stores_hltb_hours">%1$s год</string>
     <string name="stores_hltb_minutes">%1$d хв</string>
     <string name="display_picture_position">Позиція зображення</string>
+    <string name="display_picture_position_landscape">Позиція зображення (Альбомна)</string>
+    <string name="display_picture_position_portrait">Позиція зображення (Книжкова)</string>
     <string name="display_position_top">Угорі</string>
     <string name="display_position_bottom">Унизу</string>
     <string name="display_position_center">По центру</string>

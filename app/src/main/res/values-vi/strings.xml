@@ -3180,6 +3180,8 @@
     <string name="stores_hltb_hours">%1$s giờ</string>
     <string name="stores_hltb_minutes">%1$d phút</string>
     <string name="display_picture_position">Vị trí ảnh</string>
+    <string name="display_picture_position_landscape">Vị trí ảnh (Ngang)</string>
+    <string name="display_picture_position_portrait">Vị trí ảnh (Dọc)</string>
     <string name="display_position_top">Trên</string>
     <string name="display_position_bottom">Dưới</string>
     <string name="display_position_center">Giữa</string>

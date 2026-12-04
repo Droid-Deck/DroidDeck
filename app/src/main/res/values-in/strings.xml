@@ -3180,6 +3180,8 @@
     <string name="stores_hltb_hours">%1$s j</string>
     <string name="stores_hltb_minutes">%1$d mnt</string>
     <string name="display_picture_position">Posisi gambar</string>
+    <string name="display_picture_position_landscape">Posisi gambar (Lanskap)</string>
+    <string name="display_picture_position_portrait">Posisi gambar (Potret)</string>
     <string name="display_position_top">Atas</string>
     <string name="display_position_bottom">Bawah</string>
     <string name="display_position_center">Tengah</string>

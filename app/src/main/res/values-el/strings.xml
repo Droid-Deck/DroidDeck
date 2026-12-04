@@ -3209,6 +3209,8 @@
     <string name="stores_hltb_hours">%1$s ώ.</string>
     <string name="stores_hltb_minutes">%1$d λεπ.</string>
     <string name="display_picture_position">Θέση εικόνας</string>
+    <string name="display_picture_position_landscape">Θέση εικόνας (Οριζόντιος προσανατολισμός)</string>
+    <string name="display_picture_position_portrait">Θέση εικόνας (Κατακόρυφος)</string>
     <string name="display_position_top">Πάνω</string>
     <string name="display_position_bottom">Κάτω</string>
     <string name="display_position_center">Κέντρο</string>

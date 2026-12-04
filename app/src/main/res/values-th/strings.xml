@@ -3180,6 +3180,8 @@
     <string name="stores_hltb_hours">%1$s ชม.</string>
     <string name="stores_hltb_minutes">%1$d นาที</string>
     <string name="display_picture_position">ตำแหน่งภาพ</string>
+    <string name="display_picture_position_landscape">ตำแหน่งภาพ (แนวนอน)</string>
+    <string name="display_picture_position_portrait">ตำแหน่งภาพ (แนวตั้ง)</string>
     <string name="display_position_top">บน</string>
     <string name="display_position_bottom">ล่าง</string>
     <string name="display_position_center">กลาง</string>

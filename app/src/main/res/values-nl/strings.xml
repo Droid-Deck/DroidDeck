@@ -3209,6 +3209,8 @@
     <string name="stores_hltb_hours">%1$s u</string>
     <string name="stores_hltb_minutes">%1$d min</string>
     <string name="display_picture_position">Positie van de afbeelding</string>
+    <string name="display_picture_position_landscape">Positie van de afbeelding (Liggend)</string>
+    <string name="display_picture_position_portrait">Positie van de afbeelding (Staand)</string>
     <string name="display_position_top">Boven</string>
     <string name="display_position_bottom">Onder</string>
     <string name="display_position_center">Midden</string>

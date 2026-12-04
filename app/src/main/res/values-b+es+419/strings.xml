@@ -3205,6 +3205,8 @@
     <string name="hand_camera_group">Seguimiento de manos</string>
     <string name="hand_camera_prompt_title">¿Rastrear las manos o los mandos Joy-Con con la cámara del teléfono?</string>
     <string name="display_picture_position">Posición de la imagen</string>
+    <string name="display_picture_position_landscape">Posición de la imagen (Horizontal)</string>
+    <string name="display_picture_position_portrait">Posición de la imagen (Vertical)</string>
     <string name="display_position_top">Arriba</string>
     <string name="display_position_bottom">Abajo</string>
     <string name="display_position_center">Centro</string>

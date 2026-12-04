@@ -3269,6 +3269,8 @@
     <string name="stores_hltb_hours">%1$s godz.</string>
     <string name="stores_hltb_minutes">%1$d min</string>
     <string name="display_picture_position">Pozycja obrazu</string>
+    <string name="display_picture_position_landscape">Pozycja obrazu (Pozioma)</string>
+    <string name="display_picture_position_portrait">Pozycja obrazu (Pionowa)</string>
     <string name="display_position_top">Góra</string>
     <string name="display_position_bottom">Dół</string>
     <string name="display_position_center">Środek</string>

@@ -3209,6 +3209,8 @@
     <string name="stores_hltb_hours">%1$s t</string>
     <string name="stores_hltb_minutes">%1$d min</string>
     <string name="display_picture_position">Kuvan sijainti</string>
+    <string name="display_picture_position_landscape">Kuvan sijainti (Vaakasuunta)</string>
+    <string name="display_picture_position_portrait">Kuvan sijainti (Pystysuunta)</string>
     <string name="display_position_top">Ylhäällä</string>
     <string name="display_position_bottom">Alhaalla</string>
     <string name="display_position_center">Keskellä</string>
