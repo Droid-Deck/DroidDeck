@@ -396,6 +396,7 @@ internal fun Modifier.shine(trigger: Boolean, strength: Float = 0.22f): Modifier
 
 private class RailTurn(var bottom: Boolean) {
     var focused: String? = null
+    var page: String? = null
 }
 
 internal class FrontFocus {
@@ -717,12 +718,18 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
         if (railTurn.bottom != bottomNavigation) {
             railTurn.bottom = bottomNavigation
             railTurn.focused = frontFocus.focusedRail
+            railTurn.page = railSelection
         }
         LaunchedEffect(bottomNavigation) {
             val key = railTurn.focused ?: return@LaunchedEffect
             railTurn.focused = null
             if (inputModeManager.inputMode != InputMode.Keyboard) return@LaunchedEffect
-            focusSoon { frontFocus.railFor(key) }
+            repeat(30) {
+                withFrameNanos { }
+                // Focusing a tab opens it, so a page opened since the turn keeps its place.
+                if (railSelectionNow.value != railTurn.page || RailRequest.key != null) return@LaunchedEffect
+                if (runCatching { frontFocus.railFor(key).requestFocus() }.isSuccess) return@LaunchedEffect
+            }
         }
         LaunchedEffect(processSettingsPageVisible) {
             if (processSettingsPageVisible) return@LaunchedEffect
