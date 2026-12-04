@@ -19,7 +19,11 @@ the timeline, then lessons and backlog. Companion to the README (what the app *d
   (`DROIDDECK_UPSCALE_FULL_OFF_ON_TURNIP=1`). Not ported: RootPerfManager, RootThermal*, GPU clock floor, bypass charging.
 - **Checked locally:** all 8 layer files compile and link for Android (clang, Khronos headers, -Wall clean); the
   glibc stub variant compiles; `tools/tests/test_game_environment.py` 231 OK (isolated HOME). Bridge DLLs: CI only.
-- **CI:** Build APK 47450218949 on `test/neural-upscaler-rm12` `d6f8736e` (= `74ece6c8` + the debuggable-only commit).
+- **CI:** Build APK 47450218949 (`d6f8736e`) FAILED in "Prepare verified components": the glibc layer build has no
+  `sys/system_properties.h` (upstream r5 include; my local check compiled with Android headers, so it missed it).
+  Fix `1a621bcf` (include dropped, heartbeat write checked); `build-glibc.sh` now run locally with the container's gcc
+  = builds, 0 warnings. Bridges had already built and passed their export check in that run. Rerun: Build APK
+  47450693166 on `23621838` (= `1a621bcf` + the debuggable-only commit).
 - **Next:** sign the pubg variant, stage, ask before install, retest on the Red Magic 12 Pro: Full on the NPU,
   ghosting, SGSR 2, D3D11 DLSS.
 
@@ -1480,6 +1484,9 @@ State: **main = `90c7574`** (PR #14 merge), main build run 35895701784. No tag, 
 - `app/src/main/cpp/waylandcomp/` - the compositor (shared lineage with Bannerlator).
 
 ## Lessons learned (don't repeat these)
+
+- Check the PRoot layer with `tools/upscale/layer/build-glibc.sh` and a real glibc gcc (`CC=/usr/bin/gcc` in the
+  container), not clang with an Android target: Android headers hide glibc-only breaks (2026-12-04, r5 port).
 - Nothing in teardown may do bulk filesystem work on the main thread (0.1.1's ANR).
 - A CI closure check on a multi-line variable must flatten it first (`libaaudio.so` refusal).
 - A runtime script must be named `bannerlator-*` or CI never packages it.
