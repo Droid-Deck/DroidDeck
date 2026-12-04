@@ -317,6 +317,7 @@ static int leaf_poly(lnp_spv* s, int i) {
     return acc_store(s, i, 1);
 }
 
+#define MAX_POWER (1 << 20)   /* far above any shader's; sums and negations of powers stay in range */
 /* the product of polynomials p and q into the accumulator; returns its size, -2 if over the reference's caps */
 static int pmul(lnp_spv* s, const lnp_term* p, int np, const lnp_term* q, int nq) {
     if ((int64_t)np * nq > 4096) return -2;
@@ -333,6 +334,7 @@ static int pmul(lnp_spv* s, const lnp_term* p, int np, const lnp_term* q, int nq
                 if (j >= ny || (i < nx && x[2 * i] < y[2 * j])) { leaf = x[2 * i]; pw = x[2 * i + 1]; i++; }
                 else if (i >= nx || y[2 * j] < x[2 * i]) { leaf = y[2 * j]; pw = y[2 * j + 1]; j++; }
                 else { leaf = x[2 * i]; pw = x[2 * i + 1] + y[2 * j + 1]; i++; j++; }
+                if (pw > MAX_POWER || pw < -MAX_POWER) return -2;
                 if (pw) { buf[2 * k] = leaf; buf[2 * k + 1] = pw; k++; }
             }
             int m = mono_id(s, buf, k);
@@ -846,6 +848,12 @@ static int interpret(ctx* c, const uint32_t* body, int nbody, int stop_after) {
             NEED(3);
             if ((r = get(c, (int)a[2], &x, 0))) return r;
             if (x.k != V_IMG) return FAIL("size query of a non-image");
+            if (op == 103) {                                               /* level 0 only: the node has no level */
+                int lod;
+                NEED(4);
+                if ((r = get_node(c, (int)a[3], &lod))) return r;
+                if (s->node[lod].op != OP_CONST || cval(s, lod) != 0.0) return FAIL("the size of another mip level");
+            }
             int cnt = vecn ? vecn : 1;
             if (cnt > 4) return FAIL("a size query too wide");
             for (int ax = 0; ax < cnt; ax++) {

@@ -42,7 +42,7 @@ lsfg_npu_pipe *lsfg_npu_pipe_new(const lsfg_npu_host *host);   // lives as long 
 
 // The service, from the present thread with no frame inside. `only`: the NPU mode proper (nothing is generated without the service, so it is asked again every few
 // seconds however often it failed; the other modes back off to a minute).
-// 1: connected, prepared for x's flow size, and its motion regions are the three images. 0: not (yet). When it refused the size and offers another
+// 1: connected and prepared for x's flow size (lsfg_npu_pipe_motion_ok: its motion can be used). 0: not (yet). When it refused the size and offers another
 // (lsfg_npu.h, FAIL to a HELLO), *offer_w and *offer_h are that size and the connection is closed: the host makes its chain again with that flow and asks again
 int lsfg_npu_pipe_service(lsfg_npu_pipe *p, const lsfg_npu_xfer *x, int only, uint32_t *offer_w, uint32_t *offer_h);
 int lsfg_npu_pipe_connected(const lsfg_npu_pipe *p);    // a service is connected and has said READY

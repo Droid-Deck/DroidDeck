@@ -24,6 +24,7 @@
 #include <limits.h>
 #include <pthread.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -252,13 +253,17 @@ static int write_file(const char *dir, const char *name, const void *data, size_
     if (!ok) { unlink(tmp); errno = e; }
     return ok;
 }
+static uint64_t dll_hash(const unsigned char *p, size_t n) {   // FNV-1a
+    uint64_t h = 14695981039346656037ull;
+    for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * 1099511628211ull;
+    return h;
+}
 // A folder per DLL inside base, named by the DLL's contents: what was made from one DLL is never used with another. 0: the reason in why
 static int dll_dir(const char *dll_path, const char *base, char *out, size_t n, char *why, size_t wn) {
     size_t len = 0;
     unsigned char *dll = read_file(dll_path, &len);
     if (!dll) { snprintf(why, wn, "the DLL cannot be read (%s)", strerror(errno)); return 0; }
-    uint64_t h = 14695981039346656037ull;   // FNV-1a
-    for (size_t i = 0; i < len; i++) h = (h ^ dll[i]) * 1099511628211ull;
+    const uint64_t h = dll_hash(dll, len);
     free(dll);
     if (mkdir(base, 0700) && errno != EEXIST) { snprintf(why, wn, "the parameter folder cannot be made (%s)", strerror(errno)); return 0; }
     if (snprintf(out, n, "%s/%016llx", base, (unsigned long long)h) >= (int)n) { snprintf(why, wn, "the parameter folder's path is too long"); return 0; }
@@ -274,6 +279,11 @@ static lsfg_npu_model *dll_model(const char *dll_path, const char *dir, int *kep
     size_t dll_len = 0, len = 0;
     unsigned char *dll = read_file(dll_path, &dll_len);
     if (!dll) { snprintf(why, n, "the DLL cannot be read (%s)", strerror(errno)); return NULL; }
+    // (the folder was named before: what is made from another DLL must not go into it)
+    char key[20];
+    snprintf(key, sizeof key, "/%016llx", (unsigned long long)dll_hash(dll, dll_len));
+    const char *last = strrchr(dir, '/');
+    if (!last || strcmp(last, key)) { free(dll); snprintf(why, n, "the DLL was replaced while it was read"); return NULL; }
     char path[PATH_MAX];
     unsigned char *saved = snprintf(path, sizeof path, "%s/%s", dir, name) < (int)sizeof path ? read_file(path, &len) : NULL;
     if (saved && !lsfg_npu_model_load(saved, len, dll, dll_len, 0, &m, why, n)) *kept = 1;
@@ -528,7 +538,8 @@ static void frame_offer(const server *s, uint32_t w, uint32_t h, uint32_t *ow, u
     struct dirent *e;
     while ((e = readdir(d))) {
         unsigned fw = 0, fh = 0; char tail[8] = {0};
-        if (sscanf(e->d_name, "frame_params_%ux%u.%7s", &fw, &fh, tail) != 3 || strcmp(tail, "bin") || fw < 256 || fh < 256) continue;
+        if (sscanf(e->d_name, "frame_params_%ux%u.%7s", &fw, &fh, tail) != 3 || strcmp(tail, "bin")) continue;
+        if (fw < LSFG_NPU_LOCAL_FLOW_MIN || fh < LSFG_NPU_LOCAL_FLOW_MIN || fw > LSFG_NPU_LOCAL_FLOW_MAX || fh > LSFG_NPU_LOCAL_FLOW_MAX) continue;
         const double sh = ((double)fw * h) / ((double)fh * w);
         if (sh < 0.99 || sh > 1.01) continue;
         const uint64_t area = (uint64_t)fw * fh; const int fits = fw <= w && fh <= h;
@@ -542,6 +553,10 @@ static void server_free(server *s) {
     if (s->sock >= 0) close(s->sock);
     free(s->dsp_dir); free(s->params_dir); free(s->dll_path); free(s);
 }
+
+// Serving threads. FastRPC sets no time limit on a call: one that never returns keeps its thread, its block and the DSP's memory until the process ends.
+// So only two are let in, one of which may still be closing
+static _Atomic int serving;
 
 static void *serve(void *arg) {
     server *s = arg;
@@ -592,6 +607,7 @@ static void *serve(void *arg) {
     net_free(s);
     if (had_engine) say(s, "no client: the engine is closed and its power vote dropped until the next one");
     server_free(s);
+    atomic_fetch_sub(&serving, 1);
     return NULL;
 }
 
@@ -609,6 +625,7 @@ int lsfg_npu_local_connect(const lsfg_npu_local_config *cfg) {
     const int fl = fcntl(sv[0], F_GETFL);
     if (fl < 0 || fcntl(sv[0], F_SETFL, fl | O_NONBLOCK)) { const int e = errno; close(sv[0]); close(sv[1]); server_free(s); errno = e; return -1; }
     s->sock = sv[1];
+    if (atomic_fetch_add(&serving, 1) >= 2) { atomic_fetch_sub(&serving, 1); close(sv[0]); server_free(s); errno = EBUSY; return -1; }
     pthread_attr_t at;
     pthread_t t;
     int e = pthread_attr_init(&at);
@@ -617,7 +634,7 @@ int lsfg_npu_local_connect(const lsfg_npu_local_config *cfg) {
         if (!e) e = pthread_create(&t, &at, serve, s);
         pthread_attr_destroy(&at);
     }
-    if (e) { close(sv[0]); server_free(s); errno = e; return -1; }
+    if (e) { atomic_fetch_sub(&serving, 1); close(sv[0]); server_free(s); errno = e; return -1; }
     return sv[0];
 }
 

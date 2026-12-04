@@ -395,9 +395,11 @@ static int clamp_corr(lnp_spv* s, int node, const corr_roles* R, double* gain, d
         gains[ng++] = p.t[t].c;
     }
     if (!one_gain(gains, ng, R->beta)) return lnp_fail(e, ERR_SH, "a correlation without one gain over eight channels");
-    gain[v * 9 + d] = gains[0];
-    cst[v * 9 + d] = k0;
-    *vd = v * 9 + d;
+    const int at = v * 9 + d;
+    if (gain[at] != 0.0 && (gain[at] != gains[0] || cst[at] != k0)) return lnp_fail(e, ERR_SH, "two clamps of one correlation");
+    gain[at] = gains[0];
+    cst[at] = k0;
+    *vd = at;
     return 0;
 }
 
@@ -861,6 +863,22 @@ static int beta0(dec* d, uint8_t* o) {
     return 0;
 }
 
+static int plain(const lnp_spv* s, int i) { while (s->node[i].op == OP_CVT) i = s->node[i].a[0]; return i; }
+static int is_one(const lnp_spv* s, int i) { return s->node[i].op == OP_CONST && s->node[i].fv == 1.0; }
+/* node i is s step(threshold, s) with s = 1 / (exp + 1), and nothing else */
+static int thresholded_sigmoid(const lnp_spv* s, int i, int ex) {
+    const lnp_node* m = &s->node[plain(s, i)];
+    for (int k = 0; m->op == OP_MUL && k < 2; k++) {
+        const int sig = m->a[k];
+        const lnp_node *q = &s->node[sig], *st = &s->node[m->a[1 - k]];
+        if (q->op != OP_DIV || st->op != OP_STEP || st->a[1] != sig || !is_one(s, q->a[0])) continue;
+        const lnp_node *under = &s->node[q->a[1]], *edge = &s->node[plain(s, st->a[0])];
+        if (under->op != OP_ADD || edge->op != OP_UFIELD) continue;
+        return (under->a[0] == ex && is_one(s, under->a[1])) || (under->a[1] == ex && is_one(s, under->a[0]));
+    }
+    return 0;
+}
+
 /* beta4 (302): the logit L of its first store, m = s step(UiThreshold, s) with s = 1 / (exp(-L) + 1) */
 static int beta4(dec* d, uint8_t* o) {
     lnp_spv s;
@@ -882,6 +900,7 @@ static int beta4(dec* d, uint8_t* o) {
             if (s.node[i].op == OP_STEP) form |= 1;
             if (s.node[i].op == OP_UFIELD && !strcmp(lnp_str(&s, s.node[i].iv[0]), "UiThreshold")) form |= 2;
         }
+        for (int k = 0; k < s.store[0].nval && nexp == 1; k++) if (!thresholded_sigmoid(&s, s.store[0].val[k], ex)) form = 0;
         rc = nexp == 1 && form == 3 ? poly(&s, s.node[ex].a[0], &p, d->e) : lnp_fail(d->e, ERR_SH, "not the sigmoid-and-threshold form");
     }
     for (int t = 0; !rc && t < p.n; t++) {

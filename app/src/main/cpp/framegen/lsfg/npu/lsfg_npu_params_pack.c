@@ -236,6 +236,7 @@ int lsfg_npu_model_pack(const lsfg_npu_model* m, int W, int H, const int* ts, in
         rc = tstep(&p, W, H, &tsv[k], &e);
         REC(34, 0);
     }
+    if (r.oom || p.oom) { rc = lnp_fail(&e, LSFG_NPU_PARAMS_ENOMEM, "out of memory"); goto fail; }
     {
         buf hdr = {0};
         put(&hdr, "TFP2", 4); put32(&hdr, 2); put32(&hdr, W); put32(&hdr, H); put32(&hdr, LEVELS); put32(&hdr, nrec);

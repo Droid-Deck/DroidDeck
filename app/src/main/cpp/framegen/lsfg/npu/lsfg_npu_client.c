@@ -26,10 +26,13 @@ static int take(lsfg_npu *n, lsfg_npu_msg *m, int *rfd, int timeout_ms) {
     struct iovec io = {m, sizeof *m};
     struct msghdr h = {.msg_iov = &io, .msg_iovlen = 1, .msg_control = cbuf, .msg_controllen = sizeof cbuf};
     ssize_t r = recvmsg(n->fd, &h, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
-    if (r < 0 && (errno == EAGAIN || errno == EINTR)) return -1;
+    if (r < 0) return errno == EAGAIN || errno == EINTR ? -1 : -2;
     *rfd = -1;
     for (struct cmsghdr *c = CMSG_FIRSTHDR(&h); c; c = CMSG_NXTHDR(&h, c))
-        if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS && c->cmsg_len >= CMSG_LEN(sizeof(int))) memcpy(rfd, CMSG_DATA(c), sizeof(int));
+        for (size_t at = 0; c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS && CMSG_LEN(at + sizeof(int)) <= c->cmsg_len; at += sizeof(int)) {
+            int fd; memcpy(&fd, CMSG_DATA(c) + at, sizeof fd);
+            if (*rfd < 0) *rfd = fd; else close(fd);   // (one is expected; the padding has room for another)
+        }
     if (r != (ssize_t)sizeof *m || m->magic != LSFG_NPU_MAGIC || m->version != LSFG_NPU_VERSION) { if (*rfd >= 0) close(*rfd); *rfd = -1; return -2; }
     return 0;
 }

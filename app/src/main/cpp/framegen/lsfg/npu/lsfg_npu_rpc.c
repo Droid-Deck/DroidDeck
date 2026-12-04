@@ -40,14 +40,14 @@ static void vendor_load(void) {
     memset(&v, 0, sizeof v);
     v.name = "libcdsprpc.so";
     // (an object pointer converted to a function pointer: POSIX guarantees it for dlsym)
-    *(void **)&v.session_control = dlsym(lib, "remote_session_control");
-    *(void **)&v.handle_open = dlsym(lib, "remote_handle64_open");
-    *(void **)&v.handle_invoke = dlsym(lib, "remote_handle64_invoke");
-    *(void **)&v.handle_close = dlsym(lib, "remote_handle64_close");
-    *(void **)&v.handle_control = dlsym(lib, "remote_handle64_control");
-    *(void **)&v.mem_alloc = dlsym(lib, "rpcmem_alloc");
-    *(void **)&v.mem_free = dlsym(lib, "rpcmem_free");
-    *(void **)&v.mem_to_fd = dlsym(lib, "rpcmem_to_fd");
+    v.session_control = (__typeof__(v.session_control))dlsym(lib, "remote_session_control");
+    v.handle_open = (__typeof__(v.handle_open))dlsym(lib, "remote_handle64_open");
+    v.handle_invoke = (__typeof__(v.handle_invoke))dlsym(lib, "remote_handle64_invoke");
+    v.handle_close = (__typeof__(v.handle_close))dlsym(lib, "remote_handle64_close");
+    v.handle_control = (__typeof__(v.handle_control))dlsym(lib, "remote_handle64_control");
+    v.mem_alloc = (__typeof__(v.mem_alloc))dlsym(lib, "rpcmem_alloc");
+    v.mem_free = (__typeof__(v.mem_free))dlsym(lib, "rpcmem_free");
+    v.mem_to_fd = (__typeof__(v.mem_to_fd))dlsym(lib, "rpcmem_to_fd");
     const char *missing = !v.session_control ? "remote_session_control" : !v.handle_open ? "remote_handle64_open" : !v.handle_invoke ? "remote_handle64_invoke"
                           : !v.handle_close ? "remote_handle64_close" : !v.handle_control ? "remote_handle64_control" : !v.mem_alloc ? "rpcmem_alloc"
                           : !v.mem_free ? "rpcmem_free" : !v.mem_to_fd ? "rpcmem_to_fd" : NULL;

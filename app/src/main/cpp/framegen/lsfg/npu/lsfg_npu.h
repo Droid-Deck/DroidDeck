@@ -14,7 +14,8 @@
 //        "d0_o2" its second; a region of four channels named "g0m" or "d0o1" is the two halves together).
 // The service keeps the features of the frames before itself, so the frames of a run must come in order: DONE.history is the number of consecutive frames behind the
 // outputs, this one included (beta is the GPU's from 3 on; gamma and delta run from 2 on, DONE.has_motion says whether they did).
-// Nothing here starts the service or the DSP: no service, a late answer or any error is "not available" and the caller runs the GPU's own passes.
+// Nothing here starts the service or the DSP: no service, a late answer or any error is "not available": no frame
+// is generated for it, or the GPU's own passes run where the host allows that.
 // Other timestamps (x3, x4; the version and the layout are unchanged, an older service is never asked for one). A game frame at multiplier N has N - 1 generated
 // frames, at k / N for k = 1 .. N - 1, and one RUN for each, in that order: the frame's own RUN (FULL or MOTION) for k = 1, then an AGAIN RUN for every further k.
 // Every answer rewrites the one set of motion regions, so the caller takes a set out before it sends the next RUN. Only to a service whose READY.plan has the AGAIN bit:

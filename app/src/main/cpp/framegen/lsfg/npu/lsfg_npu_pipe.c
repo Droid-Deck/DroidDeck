@@ -26,9 +26,10 @@ struct lsfg_npu_pipe {
     // The worker. Everything below is under mu
     pthread_mutex_t mu; pthread_cond_t cv; int started;
     int job; uint64_t job_token, job_count; const lsfg_npu_xfer *job_x; int job_wait_ms, job_deadline_ms, job_early, job_ng;
-    int put_done;
+    uint64_t posted, put;   // frames posted, and the last one whose inputs are out of x.mip
     int res_ready; lsfg_npu_answer res;
     int mot_free; uint64_t mot_token;
+    uint64_t mot_late;   // the worker's own: the GPU was still reading the motion area when its time was up
     // how the engine is reached
     lsfg_npu_connect_fn connect; void *connect_ctx;
 };
@@ -198,11 +199,13 @@ static void pipe_finish(lsfg_npu_pipe *p, pipe_owed *o, int early) {
         while (!p->mot_free) pthread_cond_wait(&p->cv, &p->mu);
         uint64_t mt = p->mot_token; p->mot_free = 0;
         pthread_mutex_unlock(&p->mu);
-        if (mt && p->host.wait_motion) p->host.wait_motion(p->host.ctx, mt, 500);
+        if (!mt) mt = p->mot_late;
+        const int free_now = !mt || !p->host.wait_motion || p->host.wait_motion(p->host.ctx, mt, 500);
+        p->mot_late = free_now ? 0 : mt;   // (not free in time: this frame has no motion, and the next one waits for the same read)
         double t = mono_s();
         mot_ms = (t - tm) * 1e3;   // (the generation submitted the frame before still reads the motion area: on a busy GPU this is a wait of its own)
-        for (int s = 0; s < o->sets; s++) get_motion_set(p, o->x, s, o->stash ? o->stash + (size_t)s * o->set_bytes : NULL);
-        mot = o->sets;
+        for (int s = 0; free_now && s < o->sets; s++) get_motion_set(p, o->x, s, o->stash ? o->stash + (size_t)s * o->set_bytes : NULL);
+        mot = free_now ? o->sets : 0;
         o->ms[3] = (mono_s() - t) * 1e3;
     }
     pthread_mutex_lock(&p->mu);
@@ -239,7 +242,7 @@ static void *pipe_main(void *arg) {
         double ti = mono_s();
         while (!p->job) pthread_cond_wait(&p->cv, &p->mu);
         double idle = mono_s() - ti;
-        uint64_t token = p->job_token, count = p->job_count; const lsfg_npu_xfer *x = p->job_x; int wait_ms = p->job_wait_ms, deadline_ms = p->job_deadline_ms, early = p->job_early;
+        uint64_t token = p->job_token, count = p->job_count, number = p->posted; const lsfg_npu_xfer *x = p->job_x; int wait_ms = p->job_wait_ms, deadline_ms = p->job_deadline_ms, early = p->job_early;
         int ng = p->job_ng < 1 ? 1 : p->job_ng > LSFG_NPU_GENS ? LSFG_NPU_GENS : p->job_ng;
         p->job = 0;
         pthread_mutex_unlock(&p->mu);
@@ -250,8 +253,14 @@ static void *pipe_main(void *arg) {
         t1 = mono_s();
         if (in_hand) spare_ms = spare_ms * 0.9 + (t1 - t0) * 1e3 * 0.1;
         if (ok) put(p, x);
+        if (ok && owed.have && owed.sets == 1 && !owed.stash) {   // x2: the next run rewrites the regions, and the conversion may have to wait for the motion area
+            const size_t b = set_bytes(p);
+            if (stash_cap < b) { uint8_t *q = realloc(stash, b); if (q) { stash = q; stash_cap = b; } }
+            if (stash_cap >= b) { stash_set(p, stash); owed.stash = stash; owed.set_bytes = b; }
+            else { pipe_finish(p, &owed, 0); conv_ms = owed.ms[3]; }
+        }
         t2 = mono_s();
-        pthread_mutex_lock(&p->mu); p->put_done = 1; pthread_cond_broadcast(&p->cv); pthread_mutex_unlock(&p->mu);
+        pthread_mutex_lock(&p->mu); p->put = number; pthread_cond_broadcast(&p->cv); pthread_mutex_unlock(&p->mu);
         uint32_t ts1 = ng > 1 ? LSFG_NPU_TS(1, ng + 1) : 0;   // 0: x2, as always
         if (ok) {   // (only the motion is wanted here: a service that can leave alpha and beta unwritten is asked to)
             uint32_t plan = (lsfg_npu_layout(p->n)->plan >> LSFG_NPU_PLAN_MOTION) & 1 ? LSFG_NPU_PLAN_MOTION : LSFG_NPU_PLAN_FULL;
@@ -290,13 +299,13 @@ int lsfg_npu_pipe_start(lsfg_npu_pipe *p) {
 }
 void lsfg_npu_pipe_post(lsfg_npu_pipe *p, uint64_t token, uint64_t count, const lsfg_npu_xfer *x, int wait_ms, int deadline_ms, int early, int ng) {
     pthread_mutex_lock(&p->mu);
-    p->job_token = token; p->job_count = count; p->job_x = x; p->job_wait_ms = wait_ms; p->job_deadline_ms = deadline_ms; p->job_early = early; p->job_ng = ng; p->put_done = 0; p->job = 1;
+    p->job_token = token; p->job_count = count; p->job_x = x; p->job_wait_ms = wait_ms; p->job_deadline_ms = deadline_ms; p->job_early = early; p->job_ng = ng; p->posted++; p->job = 1;
     pthread_cond_broadcast(&p->cv);
     pthread_mutex_unlock(&p->mu);
 }
 int lsfg_npu_pipe_room(lsfg_npu_pipe *p) { pthread_mutex_lock(&p->mu); int r = !p->job; pthread_mutex_unlock(&p->mu); return r; }
 int lsfg_npu_pipe_answered(lsfg_npu_pipe *p) { pthread_mutex_lock(&p->mu); int r = p->res_ready; pthread_mutex_unlock(&p->mu); return r; }
-void lsfg_npu_pipe_wait_put(lsfg_npu_pipe *p) { pthread_mutex_lock(&p->mu); while (!p->put_done) pthread_cond_wait(&p->cv, &p->mu); pthread_mutex_unlock(&p->mu); }
+void lsfg_npu_pipe_wait_put(lsfg_npu_pipe *p) { pthread_mutex_lock(&p->mu); while (p->put != p->posted) pthread_cond_wait(&p->cv, &p->mu); pthread_mutex_unlock(&p->mu); }
 int lsfg_npu_pipe_join(lsfg_npu_pipe *p, lsfg_npu_answer *a) {
     pthread_mutex_lock(&p->mu);
     while (!p->res_ready) pthread_cond_wait(&p->cv, &p->mu);
@@ -322,7 +331,7 @@ void lsfg_npu_pipe_log(lsfg_npu_pipe *p, int mode) {
     if (mode == 6) snprintf(late, sizeof late, "; overlapped, the present waited %.2f ms for the answer of the frame before (the worker %.2f ms of it for the motion area; %d converted early); %d frames generated from the NPU's motion, %.2f a game frame",
                             p->join_ms / d, p->mot_ms / d, p->early, p->gens, (double)p->gens / d);
     say(p, "frame generation: NPU service (mode %d), %d frames (%d without an answer, %d generated from its motion): waited %.2f ms for the GPU, copy in %.2f, service %.2f (alpha and beta %.2f, gamma and delta %.2f), copy out %.2f ms per frame%s",
-        mode, p->frames, p->fallbacks, p->moved, p->wait_ms / p->frames, p->in_ms / d, p->run_ms / d, p->exec_ms[0] / d, p->exec_ms[1] / d, p->out_ms / d, late);
+        mode, p->frames, p->fallbacks, p->moved, p->wait_ms / d, p->in_ms / d, p->run_ms / d, p->exec_ms[0] / d, p->exec_ms[1] / d, p->out_ms / d, late);
     p->frames = p->fallbacks = p->moved = p->early = p->gens = 0;
     p->wait_ms = p->in_ms = p->run_ms = p->exec_ms[0] = p->exec_ms[1] = p->out_ms = p->join_ms = p->mot_ms = 0;
 }

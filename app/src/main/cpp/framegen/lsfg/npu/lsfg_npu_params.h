@@ -43,7 +43,7 @@ typedef struct lsfg_npu_model lsfg_npu_model;
 
 /* Builds the engine's parameter blob for a w x h flow input from the user's own Lossless.dll.
  * ts: n_ts generated-frame timestamps as numerator, denominator pairs, e.g. {1,3, 2,3, 1,4, 3,4}. Each is reduced and
- * must lie in (0, 1) with a denominator below 256; duplicates are dropped and at most 8 may remain. 1/2 needs none (the
+ * must lie in (0, 1) with a denominator below 256 and be exact in the engine's 16-bit steps (1/255 is not); duplicates are dropped and at most 8 may remain. 1/2 needs none (the
  * blob's own parameters are 1/2's), but gets its record when asked for.
  * Sizes: every level and mask of the pyramid must be 1 to 2048 texels, so w and h from 125 to 8192.
  * Returns 0 and a malloc'ed blob, or an error code and a one-line reason in why (which may be NULL). Every call decodes
