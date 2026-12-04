@@ -28,7 +28,6 @@
 #include <time.h>
 #include <unistd.h>
 #include <sys/mman.h>
-#include <sys/system_properties.h>
 
 #include "fsr4_seam_proto.h"
 #include "fsr4_pipeline.h"
@@ -531,7 +530,7 @@ static void touch_pacer_heartbeat(void) {
     int fd = open(p, O_WRONLY | O_CREAT | O_TRUNC, 0666);
     if (fd >= 0) {
         const char buf[2] = { '1', '\n' };
-        (void)write(fd, buf, sizeof(buf));
+        if (write(fd, buf, sizeof(buf)) != (ssize_t)sizeof(buf)) { /* heartbeat is best effort */ }
         close(fd);
     }
 }
