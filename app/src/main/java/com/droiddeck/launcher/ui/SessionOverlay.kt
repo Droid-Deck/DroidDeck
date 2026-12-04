@@ -985,18 +985,13 @@ internal fun GameZoomRow(
     track: (String) -> Modifier,
     onZoom: (Float) -> Unit,
 ) {
-    val sliderFocus = remember { FocusRequester() }
-    val resetFocus = remember { FocusRequester() }
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
-    var resetFocused by remember { mutableStateOf(false) }
     val label = stringResource(R.string.game_zoom_title)
-    val resetDescription = stringResource(R.string.game_zoom_reset)
     val percent = (zoom * 100f).roundToInt().coerceIn(GAME_ZOOM_MIN, GAME_ZOOM_MAX)
     val value = stringResource(R.string.game_zoom_value, percent)
     fun detent(value: Float): Int = ((value - GAME_ZOOM_MIN) / GAME_ZOOM_STEP).roundToInt()
     val selectedDetent = detent(percent.toFloat())
-    val canReset = percent != GAME_ZOOM_MIN
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val pal = LocalPalette.current
     val colors = MaterialTheme.colorScheme
@@ -1005,12 +1000,6 @@ internal fun GameZoomRow(
         val next = GAME_ZOOM_MIN + index.coerceIn(0, GAME_ZOOM_INTERVALS) * GAME_ZOOM_STEP
         if (next != percent) onZoom(next / 100f)
     }
-    val reset = {
-        // Move focus before Reset becomes disabled; the slider never disables at a limit.
-        if (resetFocused) sliderFocus.requestFocus()
-        onZoom(GAME_ZOOM_MIN / 100f)
-    }
-
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
         Row(
             Modifier.fillMaxWidth(),
@@ -1028,8 +1017,6 @@ internal fun GameZoomRow(
             steps = GAME_ZOOM_INTERVALS - 1,
             interactionSource = source,
             modifier = track("game-zoom-slider").fillMaxWidth().heightIn(min = 48.dp)
-                .focusRequester(sliderFocus)
-                .focusProperties { if (canReset) down = resetFocus }
                 .glideBorder(focused, RoundedCornerShape(10.dp), pal.signal)
                 .testTag("game-zoom-slider")
                 .semantics { contentDescription = label; stateDescription = value }
@@ -1045,18 +1032,6 @@ internal fun GameZoomRow(
                     true
                 },
         )
-        OutlinedButton(
-            onClick = reset, enabled = canReset,
-            modifier = Modifier.align(Alignment.End).then(track("game-zoom-reset"))
-                .focusRequester(resetFocus).focusProperties { up = sliderFocus }
-                .onFocusChanged { resetFocused = it.isFocused }
-                .heightIn(min = 48.dp)
-                .testTag("game-zoom-reset")
-                .semantics { contentDescription = resetDescription }
-                .controllerConfirm(canReset, reset).focusGlide(RoundedCornerShape(10.dp)),
-            shape = RoundedCornerShape(10.dp),
-            contentPadding = PaddingValues(horizontal = 12.dp),
-        ) { Text(stringResource(R.string.ctrl_reset)) }
     }
     Box(Modifier.fillMaxWidth().height(1.dp).background(pal.line))
 }

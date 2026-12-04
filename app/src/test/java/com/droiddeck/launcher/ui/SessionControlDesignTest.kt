@@ -130,7 +130,7 @@ class SessionControlDesignTest {
     }
 
     @Test
-    fun zoomStepsBy25PercentAndDpadCanLeaveOrResetIt() {
+    fun zoomStepsBy25PercentAndDpadCanLeaveIt() {
         val value = mutableStateOf(1f)
         val changes = mutableListOf<Float>()
         lateinit var input: InputModeManager
@@ -148,7 +148,7 @@ class SessionControlDesignTest {
         compose.runOnIdle { input.requestInputMode(InputMode.Keyboard) }
         val slider = zoom("slider")
         zoomValue(100)
-        zoom("reset").assertIsNotEnabled()
+        zoom("reset").assertDoesNotExist()
         slider.performSemanticsAction(SemanticsActions.RequestFocus)
         slider.assertIsFocused().performKeyInput { pressKey(Key.DirectionLeft) }
         zoomValue(100)
@@ -169,11 +169,14 @@ class SessionControlDesignTest {
         assertEquals((125..300 step 25).map { it / 100f }, changes)
         slider.performKeyInput { pressKey(Key.DirectionLeft) }
         zoomValue(275)
+        zoom("reset").assertDoesNotExist()
         slider.performKeyInput { pressKey(Key.DirectionDown) }
-        zoom("reset").assertIsFocused().performKeyInput { pressKey(Key.ButtonA) }
-        zoomValue(100)
-        zoom("reset").assertIsNotEnabled()
+        compose.onNodeWithTag("below").assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
         slider.assertIsFocused()
+        for (percent in 250 downTo 100 step 25) {
+            slider.performKeyInput { pressKey(Key.DirectionLeft) }
+            zoomValue(percent)
+        }
     }
 
     @Test

@@ -2838,7 +2838,6 @@
     <string name="display_image_scaling">Image scaling</string>
     <string name="game_zoom_hint">Adjust game magnification from 100% to 300%</string>
     <string name="game_zoom_title">Game zoom</string>
-    <string name="game_zoom_reset">Reset zoom to 100%</string>
     <string name="game_zoom_value">%1$d%%</string>
     <string name="frame_gen_engine">Engine</string>
     <string name="frame_gen_use_global">Use global setting</string>
