@@ -996,6 +996,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         openDeckRing("activity created")
         bridge.setOnPlayerInput(::onPadInput)
         onScreenControls = OnScreenControls(this, bridge).also { controls ->
+            controls.alpha = onScreenOpacityAlpha()
             controls.updateLayout(primaryInputLayout)
             controls.onTouchMiss = miss@{ event ->
                 if (!gestureTouchStreamGate.accepts(GestureTouchStreamGate.Source.ON_SCREEN_CONTROLS, event)) return@miss
@@ -1915,6 +1916,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onWowChat = wowChat::choose,
             controller = controllerSettings,
             onControllerSize = { percent -> updateControllerPrefs { ControllerPrefs.setSize(this@SessionActivity, percent) } },
+            onControllerOpacity = { percent ->
+                ControllerPrefs.setOnScreenOpacity(this@SessionActivity, percent)
+                controllerSettings = ControllerPrefs.read(this@SessionActivity)
+                applyOnScreenOpacity()
+            },
             onRumble = { on -> updateControllerPrefs { ControllerPrefs.setRumble(this@SessionActivity, on) } },
             onSteamMenu = if (SessionState.mode == SessionService.MODE_STEAM) ({ sendSteamGuide() }) else null,
             onQam = if (SessionState.mode == SessionService.MODE_STEAM) ({ triggerSteamQam() }) else null,
@@ -2271,6 +2277,18 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun dismissFieldKeyboard() {
         pendingFieldKeyboard = false
         if (fieldKeyboardOnPrimary) hidePrimaryKeyboard()
+    }
+
+    private fun onScreenOpacityAlpha() = ControllerPrefs.onScreenOpacity(this) / 100f
+
+    private fun applyOnScreenOpacity() {
+        val alpha = onScreenOpacityAlpha()
+        onScreenControls?.alpha = alpha
+        bottomInputControls?.alpha = alpha
+        unfoldedColumn?.alpha = alpha
+        swappedInputSurface?.alpha = alpha
+        secondScreenPresentation?.controlsView?.alpha = alpha
+        steamTouchControls?.let { it.alpha = if (it.isEditing) 1f else alpha }
     }
 
     private fun updateControllerPrefs(change: () -> Unit) {
@@ -5144,6 +5162,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (panel == null) {
             panel = OnScreenControls(this, padBridge, dock).also { it.updateLayout(primaryInputLayout) }
             val column = android.widget.LinearLayout(this).apply {
+                alpha = onScreenOpacityAlpha()
                 orientation = android.widget.LinearLayout.VERTICAL
                 addView(panel, android.widget.LinearLayout.LayoutParams(android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
                 unfoldedKeys = com.droiddeck.launcher.ui.padKeysView(
@@ -5989,7 +6008,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val view = com.droiddeck.launcher.input.SteamTouchControls(this, device,
             onMenu = { drawerOpen = true }, onKeyboard = ::togglePcKeyboard)
         view.visibility = View.GONE
-        view.onEditingChanged = { touchEditorChanged() }
+        view.alpha = onScreenOpacityAlpha()
+        view.onEditingChanged = { editing ->
+            view.alpha = if (editing) 1f else onScreenOpacityAlpha()
+            touchEditorChanged()
+        }
         view.onOptions = { options ->
             steamTouchOptions = options
             applyTouchRouting()
@@ -6094,6 +6117,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             if (bottom?.parent !== bottomRoot) {
                 (bottom?.parent as? android.view.ViewGroup)?.removeView(bottom)
                 bottom = OnScreenControls(bottomRoot.context, padBridge).also { view ->
+                    view.alpha = onScreenOpacityAlpha()
                     view.onTouchMiss = { event -> onBottomGameTouch(event) }
                     bottomRoot.addView(view, android.view.ViewGroup.LayoutParams(-1, -1))
                 }
@@ -6537,6 +6561,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         joyConVr?.refresh()
         onScreenControls?.reload()
         controllerSettings = ControllerPrefs.read(this)
+        applyOnScreenOpacity()
         resumed = true
         boostGpuClock(panelOverGame)
         updateKeyboardRoute()
@@ -7045,7 +7070,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                         androidx.compose.runtime.key(profileLayout) {
                             androidx.compose.ui.viewinterop.AndroidView(
                                 factory = { context -> com.droiddeck.launcher.ui.InputSurfaceView(context, padBridge, profileLayout?.elements.orEmpty(),
-                                    surfaceStyle = profileLayout?.style ?: com.droiddeck.launcher.input.InputSurfaceStyle()).also { swappedInputSurface = it } },
+                                    surfaceStyle = profileLayout?.style ?: com.droiddeck.launcher.input.InputSurfaceStyle()).also {
+                                    it.alpha = onScreenOpacityAlpha()
+                                    swappedInputSurface = it
+                                } },
                                 modifier = Modifier.fillMaxWidth().weight(1f),
                                 onRelease = { if (swappedInputSurface === it) swappedInputSurface = null },
                             )
