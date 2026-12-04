@@ -1224,7 +1224,7 @@ private fun GameCard(
                 CardMarker(item, installed, download, compact = true, status = false)
             }
         }) else null
-        ArtCard(item.title, item.imageUrl, item.tallImageUrl, download, hot, capsule = false, chip = chip, badge = pill, onCaption = { caption[0] = it }) { CardMarker(item, installed, download, status = false) }
+        ArtCard(item.key, item.title, item.imageUrl, item.tallImageUrl, download, hot, capsule = false, chip = chip, badge = pill, onCaption = { caption[0] = it }) { CardMarker(item, installed, download, status = false) }
     }
 }
 

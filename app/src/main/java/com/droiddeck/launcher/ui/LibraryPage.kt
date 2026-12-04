@@ -1113,7 +1113,7 @@ private fun LibraryArt(e: LibraryEntry, wide: Any?, tall: Any?, download: Downlo
         else -> null
     }
     ArtCard(
-        e.title, wide, tall, download, hot, capsule, chip,
+        e.key, e.title, wide, tall, download, hot, capsule, chip,
         badge = if (showSource) ({ SourceChip(e.source, small = true, modifier = Modifier.align(Alignment.TopStart).padding(6.dp), label = favoritesBadge(e), colours = favoritesColours(e)) }) else null,
         onCaption = onCaption,
     ) { LibrarySize(e) }
@@ -1124,9 +1124,10 @@ internal fun captionShade(startY: Float = 0f, endY: Float = Float.POSITIVE_INFIN
 
 @Composable
 internal fun ArtCard(
-    title: String, wide: Any?, tall: Any?, download: DownloadEntry?, hot: Boolean, capsule: Boolean, chip: String?,
+    key: String, title: String, wide: Any?, tall: Any?, download: DownloadEntry?, hot: Boolean, capsule: Boolean, chip: String?,
     badge: (@Composable BoxScope.() -> Unit)? = null, onCaption: (Float) -> Unit = {}, detail: @Composable () -> Unit,
 ) {
+    val dressing = rememberCardDressing(key)
     val url = if (capsule) tall ?: wide else wide ?: tall
     val art = cardArtRequest(url, tall)
     val ratio = if (capsule) 5f / 7f else 16f / 9f
@@ -1152,8 +1153,8 @@ internal fun ArtCard(
                 }
             },
         )
-        badge?.invoke(this)
-        if (chip != null) Box(Modifier.align(Alignment.TopEnd).padding(6.dp)) {
+        if (badge != null) Box(Modifier.matchParentSize().dress(dressing, 0)) { badge() }
+        if (chip != null) Box(Modifier.align(Alignment.TopEnd).dress(dressing, 1).padding(6.dp)) {
             StateChip(chip, ChipTone.BUSY, small = true, fraction = download?.let { steadyProgress(it) }, key = download?.key)
         }
         val showName = LibraryDisplay.title || hot
@@ -1171,13 +1172,13 @@ internal fun ArtCard(
                         val inner = measurable.measure(constraints)
                         if (inner.height == 0) layout(inner.width, 0) {} else layout(inner.width, inner.height + top + bottom) { inner.place(0, top) }
                     }
-                    .padding(horizontal = 8.dp),
+                    .padding(horizontal = 8.dp).dress(dressing, 2),
             ) {
                 if (showName) Text(title, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = if (hot) 2 else 1, overflow = TextOverflow.Ellipsis, lineHeight = 13.sp)
                 if (showDetail) detail()
             }
         }
-        if (download != null) Box(Modifier.align(Alignment.BottomCenter).padding(start = 6.dp, end = 6.dp, bottom = 5.dp)) {
+        if (download != null) Box(Modifier.align(Alignment.BottomCenter).dress(dressing, 2).padding(start = 6.dp, end = 6.dp, bottom = 5.dp)) {
             ProgressBarThin(download.fraction, paused = download.state == DownloadState.PAUSED, verify = download.stage == DownloadStage.VERIFY)
         }
     }
@@ -1252,6 +1253,7 @@ private fun LibraryRow(e: LibraryEntry, first: Boolean, navigation: Modifier, ch
         else -> stringResource(R.string.stores_installed_chip)
     }
     val meta = listOfNotNull(status, size?.let { formatBytes(it) }?.takeIf { it.isNotEmpty() })
+    val dressing = rememberCardDressing(e.key)
     Row(
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).onGloballyPositioned { placed[0] = it }.then(navigation).paneItem("card:${e.key}")
@@ -1265,15 +1267,15 @@ private fun LibraryRow(e: LibraryEntry, first: Boolean, navigation: Modifier, ch
         Box(Modifier.width(96.dp).height(54.dp).clip(RoundedCornerShape(8.dp)).background(artBrush(hueOf(e.title))).graphicsLayer { alpha = if (e.installed || download != null) 1f else 0.55f }) {
             if (wide != null) AsyncImage(model = wide, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(Modifier.weight(1f).dress(dressing, 0), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(e.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = colors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 SourceChip(e.source, small = true, label = favoritesBadge(e), colours = favoritesColours(e))
                 Text(meta.joinToString("  ·  "), fontSize = 12.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        if (download != null) Text("${download.percent}%", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = pal.signal, maxLines = 1)
-        else if (!e.installed) Icon(Icons.Outlined.Download, null, tint = colors.onSurfaceVariant, modifier = Modifier.size(16.dp))
+        if (download != null) Text("${download.percent}%", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = pal.signal, maxLines = 1, modifier = Modifier.dress(dressing, 1))
+        else if (!e.installed) Icon(Icons.Outlined.Download, null, tint = colors.onSurfaceVariant, modifier = Modifier.dress(dressing, 1).size(16.dp))
     }
 }
 
