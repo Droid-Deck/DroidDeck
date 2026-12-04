@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.ui
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.ui.graphics.drawscope.withTransform
 import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
@@ -97,6 +99,7 @@ internal fun PageFlood(
     val edges = remember { List(4) { Animatable(0f) } }
     val shown = remember { Animatable(0f) }
     val tile = remember { Animatable(if (onto == null) 1f else 0f) }
+    val flight = remember { HeroFlight(active = onto != null) }
     var size by remember { mutableStateOf(Size.Zero) }
     var at by remember { mutableStateOf(Offset.Zero) }
     var target by remember { mutableStateOf<Rect?>(null) }
@@ -120,17 +123,30 @@ internal fun PageFlood(
             }
             coroutineScope {
                 if (!leaving) {
+                    shown.snapTo(1f)
                     tile.animateTo(1f, Motion.tw(70))
                     onFly(art.ready())
+                    launch { flight.ground.animateTo(1f, Motion.tw(420, easing = FastOutSlowInEasing)) }
                     val runs = edges.map { launch { it.animateTo(1f, Motion.sp(0.85f, 320f)) } }
-                    snapshotFlow { edges.all { it.value >= 0.985f } }.first { it }
-                    launch { shown.animateTo(1f, Motion.tw(220)) }
-                    launch { delay(Motion.ms(120).toLong()); tile.animateTo(0f, Motion.tw(200)) }
+                    snapshotFlow { edges.all { it.value >= 0.8f } }.first { it }
+                    launch { flight.items.animateTo(1f, Motion.tw(ARRIVE_MS, easing = LinearEasing)) }
                     runs.forEach { it.join() }
+                    val same = art != null && kotlinx.coroutines.withTimeoutOrNull(400) { snapshotFlow { StoresMotion.heroLoaded }.first { it } } != null
+                    flight.landed = true
+                    if (same) tile.snapTo(0f) else tile.animateTo(0f, Motion.tw(200))
+                    glide?.hidden = false
                 } else {
                     onFly(art.ready())
-                    launch { shown.animateTo(0f, Motion.tw(160)) }
-                    tile.animateTo(1f, Motion.tw(120))
+                    if (!flight.active) {
+                        flight.ground.snapTo(1f)
+                        flight.items.snapTo(1f)
+                        flight.active = true
+                    }
+                    if (flight.landed && art != null && art.ready()) tile.snapTo(1f) else launch { tile.animateTo(1f, Motion.tw(120)) }
+                    flight.landed = false
+                    launch { flight.items.animateTo(0f, Motion.tw(170, easing = LinearEasing)) }
+                    launch { flight.ground.animateTo(0f, Motion.tw(300, easing = FastOutSlowInEasing)) }
+                    delay(Motion.ms(70).toLong())
                     val runs = edges.map { launch { it.animateTo(0f, Motion.sp(0.9f, 320f)) } }
                     snapshotFlow { edges.all { it.value <= 0.005f } }.first { it }
                     onFly(false)
@@ -142,6 +158,8 @@ internal fun PageFlood(
             return@LaunchedEffect
         }
         onFly(false)
+        flight.active = false
+        flight.landed = true
         if (!leaving) tile.snapTo(1f)
         val b = from.bounds
         val travel = listOf(b.left, b.top, size.width - b.right, size.height - b.bottom).map { it.coerceAtLeast(0f) }
@@ -180,11 +198,19 @@ internal fun PageFlood(
             .onGloballyPositioned { at = it.positionInRoot() },
     ) {
         val rise = if (onto != null) 0f else 1f
-        Box(Modifier.fillMaxSize().graphicsLayer { alpha = shown.value; translationY = (1f - shown.value) * 14.dp.toPx() * rise }) { content() }
         val onCorner = with(density) { ontoCorner.toPx() }
-        Canvas(Modifier.fillMaxSize().graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }) {
+        val paintTile: DrawScope.() -> Unit = {
             val live = target?.let { landed -> onto?.invoke()?.translate(-at)?.takeIf { it.height > 1f } ?: landed }
             if (tile.value > 0.01f && (live == null || art.ready())) drawTile(from, edges.map { it.value }, pal.surface, pal.line2, tile.value, art, live, onCorner, ontoLook, ontoArt, edgeShade)
+        }
+        androidx.compose.runtime.SideEffect {
+            flight.paint = { here -> if (flight.active && target != null) translate(at.x - here.x, at.y - here.y) { paintTile() } }
+        }
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = shown.value; translationY = (1f - shown.value) * 14.dp.toPx() * rise }) {
+            androidx.compose.runtime.CompositionLocalProvider(LocalHeroFlight provides flight.takeIf { onto != null }) { content() }
+        }
+        Canvas(Modifier.fillMaxSize().graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }) {
+            if (!flight.active) paintTile()
         }
     }
 }

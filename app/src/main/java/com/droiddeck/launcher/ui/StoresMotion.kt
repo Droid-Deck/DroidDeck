@@ -130,6 +130,7 @@ internal object StoresMotion {
 
     var heroAt by mutableStateOf<Rect?>(null)
     var heroFadeTop = false
+    var heroLoaded by mutableStateOf(false)
     var heroDrift: () -> Float = { 0f }
 
     var heroLands by mutableStateOf(false)

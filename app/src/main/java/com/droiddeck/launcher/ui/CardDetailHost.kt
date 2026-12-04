@@ -99,6 +99,7 @@ internal fun CardDetailHost(
             art = mark?.art
             hero = mark?.hero
             StoresMotion.heroLands = mark != null
+            StoresMotion.heroLoaded = false
             leaving = false
             shown = open
         } else if (shown != null) {
