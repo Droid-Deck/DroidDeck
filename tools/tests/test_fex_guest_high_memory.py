@@ -327,6 +327,98 @@ int main() {
   Show("stlxrb_status", Context[2]);
   Show("stlxrb_memory", Cell[0]);
   Show("misaligned", EmulateExclusive(Monitor, 0xc85f7c20, CellHost + 4, Context));
+
+  Show("writeonly_load", ExclusiveReachable(0xc85f7c20, PROT_WRITE));
+  Show("writeonly_store", ExclusiveReachable(0xc8027c20, PROT_WRITE));
+  Show("writeonly_pair_store", ExclusiveReachable(0xc8220c20, PROT_WRITE));
+  Show("exec_only_load", ExclusiveReachable(0xc85f7c20, PROT_EXEC));
+
+  const uint32_t GuardEntries = Count.load();
+  Show("guard_restore", Protect(Guard + Page, Page, PROT_READ | PROT_WRITE));
+  FindLocked(Guard + Page, &Part);
+  Show("guard_restored_guest", Part.Guest - Guard);
+  Show("guard_restored_size", Part.Size);
+  Show("guard_restored_merged", GuardEntries - Count.load());
+  Show("split_hosts_kept_apart", FindLocked(Split + Page, &Part) && Part.Guest == Split + Page && Part.Size == Page);
+
+  const uint64_t Toggles = 1100;
+  auto* Striped = static_cast<uint8_t*>(mmap(nullptr, Toggles * Page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+  const uint64_t Stripe = 0x790000000000ULL;
+  AddEntry(Stripe, Toggles * Page, reinterpret_cast<uint64_t>(Striped), false, PROT_READ | PROT_WRITE);
+  const uint32_t StripeEntries = Count.load();
+  uint64_t ToggleFailures = 0;
+  for (uint64_t i = 0; i < Toggles; ++i) {
+    ToggleFailures += Protect(Stripe + i * Page, Page, PROT_READ) != 0;
+    ToggleFailures += Protect(Stripe + i * Page, Page, PROT_READ | PROT_WRITE) != 0;
+  }
+  Show("toggle_failures", ToggleFailures);
+  Show("toggle_entries", Count.load() - StripeEntries);
+  FindLocked(Stripe, &Part);
+  Show("toggle_pages", Part.Size / Page);
+
+  uint64_t SemApart[6] = {1, Split + Page - 12, 3, 0, 0, 0};
+  Show("semop_split_result", Call(Sys::SYSCALL_x64_semop, SemApart, &Storage));
+  uint64_t SemFits[6] = {1, Split + Page - 12, 2, 0, 0, 0};
+  Show("semop_fits_result", Call(Sys::SYSCALL_x64_semop, SemFits, &Storage));
+  uint64_t GroupsApart[6] = {4, Split + Page - 12, 0, 0, 0, 0};
+  Show("getgroups_split_result", Call(Sys::SYSCALL_x64_getgroups, GroupsApart, &Storage));
+  uint64_t EventsApart[6] = {1, 1, 2, Split + Page - 32, 0, 0};
+  Show("io_getevents_split_result", Call(Sys::SYSCALL_x64_io_getevents, EventsApart, &Storage));
+  uint64_t EventsFit[6] = {1, 1, 1, Split + Page - 32, 0, 0};
+  Show("io_getevents_fits_result", Call(Sys::SYSCALL_x64_io_getevents, EventsFit, &Storage));
+  uint64_t PagesApart[6] = {0, 2, Split + Page - 8, 0, 0, 0};
+  Show("move_pages_split_result", Call(Sys::SYSCALL_x64_move_pages, PagesApart, &Storage));
+
+  char BatchLow[16];
+  struct iovec SendVectors[2] = {{reinterpret_cast<void*>(Single + 256), 32}, {BatchLow, sizeof(BatchLow)}};
+  struct mmsghdr Outgoing[2] {};
+  Outgoing[0].msg_hdr.msg_iov = &SendVectors[0];
+  Outgoing[0].msg_hdr.msg_iovlen = 1;
+  Outgoing[1].msg_hdr.msg_iov = &SendVectors[1];
+  Outgoing[1].msg_hdr.msg_iovlen = 1;
+  ArgumentStorage SendBatch;
+  uint64_t Send[6] = {3, reinterpret_cast<uint64_t>(Outgoing), 2, 0, 0, 0};
+  Show("sendmmsg_result", Call(Sys::SYSCALL_x64_sendmmsg, Send, &SendBatch));
+  auto* HostSend = reinterpret_cast<struct mmsghdr*>(Send[1]);
+  Show("sendmmsg_copied", HostSend != Outgoing);
+  Show("sendmmsg_high_base", reinterpret_cast<uint64_t>(HostSend[0].msg_hdr.msg_iov[0].iov_base) - Base);
+  Show("sendmmsg_low_base", HostSend[1].msg_hdr.msg_iov[0].iov_base == BatchLow);
+  Show("sendmmsg_guest_untouched", reinterpret_cast<uint64_t>(Outgoing[0].msg_hdr.msg_iov[0].iov_base) - Single);
+  HostSend[0].msg_len = 32;
+  HostSend[1].msg_len = 16;
+  FinishSyscallArguments(2, &SendBatch);
+  Show("sendmmsg_lengths", Outgoing[0].msg_len * 0x100 + Outgoing[1].msg_len);
+
+  struct iovec ReceiveVectors[2] = {{reinterpret_cast<void*>(Single + 512), 64}, {BatchLow, sizeof(BatchLow)}};
+  struct mmsghdr Arriving[2] {};
+  Arriving[0].msg_hdr.msg_iov = &ReceiveVectors[0];
+  Arriving[0].msg_hdr.msg_iovlen = 1;
+  Arriving[1].msg_hdr.msg_iov = &ReceiveVectors[1];
+  Arriving[1].msg_hdr.msg_iovlen = 1;
+  ArgumentStorage ReceiveBatch;
+  uint64_t Batch[6] = {3, reinterpret_cast<uint64_t>(Arriving), 2, 0, 0, 0};
+  Show("recvmmsg_result", Call(Sys::SYSCALL_x64_recvmmsg, Batch, &ReceiveBatch));
+  auto* HostReceive = reinterpret_cast<struct mmsghdr*>(Batch[1]);
+  Show("recvmmsg_copied", HostReceive != Arriving);
+  Show("recvmmsg_base", reinterpret_cast<uint64_t>(HostReceive[0].msg_hdr.msg_iov[0].iov_base) - Base);
+  HostReceive[0].msg_len = 40;
+  HostReceive[0].msg_hdr.msg_flags = MSG_TRUNC;
+  HostReceive[1].msg_len = 5;
+  FinishSyscallArguments(1, &ReceiveBatch);
+  Show("recvmmsg_first_length", Arriving[0].msg_len);
+  Show("recvmmsg_first_flags", Arriving[0].msg_hdr.msg_flags);
+  Show("recvmmsg_second_length", Arriving[1].msg_len);
+  Show("recvmmsg_guest_iov", Arriving[0].msg_hdr.msg_iov == &ReceiveVectors[0]);
+
+  std::vector<struct mmsghdr> Many(1100);
+  Many[0].msg_hdr.msg_iov = &ReceiveVectors[0];
+  Many[0].msg_hdr.msg_iovlen = 1;
+  ArgumentStorage ManyBatch;
+  uint64_t Wide[6] = {3, reinterpret_cast<uint64_t>(Many.data()), Many.size(), 0, 0, 0};
+  Show("recvmmsg_wide_result", Call(Sys::SYSCALL_x64_recvmmsg, Wide, &ManyBatch));
+  Show("recvmmsg_wide_count", Wide[2]);
+  uint64_t BatchApart[6] = {3, Split + Page - 64, 2, 0, 0, 0};
+  Show("sendmmsg_split_result", Call(Sys::SYSCALL_x64_sendmmsg, BatchApart, &ManyBatch));
   return 0;
 }
 """
@@ -388,6 +480,7 @@ def harness():
         block(source, "void EndWrite("),
         block(source, "constexpr uint8_t TrackedProt("),
         block(source, "int SplitLocked("),
+        block(source, "void CoalesceLocked("),
         span(source, "  bool FindLocked(", "  uint64_t NeighbourHint("),
         span(source, "  constexpr uint32_t RtField(", "  constexpr bool IsLoadStore("),
         block(source, "constexpr bool IsExclusive("),
@@ -488,6 +581,48 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertEqual(self.value("guard_store_writable"), 1)
         self.assertEqual(self.value("guard_load_none"), 0)
         self.assertEqual(self.value("guard_pair_store_readonly"), 0)
+
+    def test_exclusive_access_on_write_only_pages(self):
+        self.assertEqual(self.value("writeonly_load"), 1)
+        self.assertEqual(self.value("writeonly_store"), 1)
+        self.assertEqual(self.value("writeonly_pair_store"), 1)
+        self.assertEqual(self.value("exec_only_load"), 0)
+
+    def test_protection_changes_merge_regions_back(self):
+        self.assertEqual(self.value("guard_restore"), 0)
+        self.assertEqual(self.value("guard_restored_guest"), 0)
+        self.assertEqual(self.value("guard_restored_size"), 3 * 4096)
+        self.assertEqual(self.value("guard_restored_merged"), 2)
+        self.assertEqual(self.value("split_hosts_kept_apart"), 1)
+        self.assertEqual(self.value("toggle_failures"), 0)
+        self.assertEqual(self.value("toggle_entries"), 0)
+        self.assertEqual(self.value("toggle_pages"), 1100)
+
+    def test_counted_arrays_must_map_to_one_host_range(self):
+        self.assertEqual(self.value("semop_split_result"), self.efault())
+        self.assertEqual(self.value("semop_fits_result"), 0)
+        self.assertEqual(self.value("getgroups_split_result"), self.efault())
+        self.assertEqual(self.value("io_getevents_split_result"), self.efault())
+        self.assertEqual(self.value("io_getevents_fits_result"), 0)
+        self.assertEqual(self.value("move_pages_split_result"), self.efault())
+
+    def test_message_batches_translate_every_header(self):
+        self.assertEqual(self.value("sendmmsg_result"), 0)
+        self.assertEqual(self.value("sendmmsg_copied"), 1)
+        self.assertEqual(self.value("sendmmsg_high_base"), 256)
+        self.assertEqual(self.value("sendmmsg_low_base"), 1)
+        self.assertEqual(self.value("sendmmsg_guest_untouched"), 256)
+        self.assertEqual(self.value("sendmmsg_lengths"), 0x2010)
+        self.assertEqual(self.value("recvmmsg_result"), 0)
+        self.assertEqual(self.value("recvmmsg_copied"), 1)
+        self.assertEqual(self.value("recvmmsg_base"), 512)
+        self.assertEqual(self.value("recvmmsg_first_length"), 40)
+        self.assertEqual(self.value("recvmmsg_first_flags"), 0x20)
+        self.assertEqual(self.value("recvmmsg_second_length"), 0)
+        self.assertEqual(self.value("recvmmsg_guest_iov"), 1)
+        self.assertEqual(self.value("recvmmsg_wide_result"), 0)
+        self.assertEqual(self.value("recvmmsg_wide_count"), 1024)
+        self.assertEqual(self.value("sendmmsg_split_result"), self.efault())
 
     def test_io_vectors_get_a_translated_host_copy(self):
         self.assertEqual(self.value("readv_result"), 0)
