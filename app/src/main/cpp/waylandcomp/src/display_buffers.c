@@ -101,7 +101,9 @@ static int g_ubwc_probed[2];
 static uint32_t ahb_format_of(uint32_t drm, uint64_t modifier) {
     switch (drm) {
     case DRM_ABGR8888: case DRM_XBGR8888: return AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM;
-    case DRM_ARGB8888: case DRM_XRGB8888: return modifier == MOD_QCOM_COMPRESSED ? AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM : 0;
+    case DRM_ARGB8888: case DRM_XRGB8888:
+        if (modifier == MOD_QCOM_COMPRESSED) return AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM;
+        return modifier == MOD_LINEAR ? DROIDDECK_AHB_FORMAT_BGRA_8888 : 0;
     case FOURCC('A', 'B', '3', '0'): case FOURCC('X', 'B', '3', '0'): return AHARDWAREBUFFER_FORMAT_R10G10B10A2_UNORM;
     default: return 0;
     }
@@ -198,7 +200,7 @@ static AHardwareBuffer *allocate(const struct display_buffers_request *q, uint32
         if (AHardwareBuffer_allocate(&d, &ahb) != 0 || !ahb) continue;
         AHardwareBuffer_Desc got;
         AHardwareBuffer_describe(ahb, &got);
-        *fd = (uint64_t)got.stride * 4 == q->stride ? sc_layer_ahb_fd(ahb, q->size) : -1;
+        *fd = got.format == format && (uint64_t)got.stride * 4 == q->stride ? sc_layer_ahb_fd(ahb, q->size) : -1;
         if (*fd >= 0) return ahb;
         AHardwareBuffer_release(ahb);
     }
