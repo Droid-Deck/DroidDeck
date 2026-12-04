@@ -1086,7 +1086,7 @@ private fun LibraryTile(e: LibraryEntry, capsule: Boolean, first: Boolean, navig
     val open = {
         val art = if (capsule) tall else wide
         placed[0]?.takeIf { it.isAttached }?.let {
-            StoresMotion.markCard(CardMark(e.key, it.boundsInRoot(), corner, (art as? java.io.File)?.path ?: art as? String, (wide as? java.io.File)?.path ?: wide as? String, caption[0]))
+            StoresMotion.markCard(CardMark(e.key, Rect(it.positionInRoot(), it.size.toSize()), corner, (art as? java.io.File)?.path ?: art as? String, (wide as? java.io.File)?.path ?: wide as? String, caption[0], seen = it.boundsInRoot()))
         }
         onOpen(e.key)
     }
@@ -1242,7 +1242,7 @@ private fun LibraryRow(e: LibraryEntry, first: Boolean, navigation: Modifier, ch
     val wide = entryArt(e, tall = false)
     val open = {
         placed[0]?.takeIf { it.isAttached }?.let {
-            StoresMotion.markCard(CardMark(e.key, Rect(it.positionInRoot(), it.size.toSize()), corner, (wide as? java.io.File)?.path ?: wide as? String, veil = if (dimmed) artBrush(hueOf(e.title)) else null))
+            StoresMotion.markCard(CardMark(e.key, Rect(it.positionInRoot(), it.size.toSize()), corner, (wide as? java.io.File)?.path ?: wide as? String, veil = if (dimmed) artBrush(hueOf(e.title)) else null, seen = it.boundsInRoot()))
         }
         onOpen(e.key)
     }

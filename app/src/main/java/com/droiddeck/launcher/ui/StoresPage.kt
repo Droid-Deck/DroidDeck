@@ -142,6 +142,7 @@ import com.droiddeck.launcher.stores.download.DownloadStage
 import com.droiddeck.launcher.stores.download.DownloadState
 import com.droiddeck.launcher.stores.formatBytes
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.toSize
 
 
 
@@ -1193,7 +1194,7 @@ private fun GameCard(
     val caption = remember { floatArrayOf(0f) }
     val corner = with(androidx.compose.ui.platform.LocalDensity.current) { 10.dp.toPx() }
     val open = {
-        placed[0]?.takeIf { it.isAttached }?.let { StoresMotion.markCard(CardMark(item.key, it.boundsInRoot(), corner, item.imageUrl ?: item.tallImageUrl, item.imageUrl ?: item.tallImageUrl, caption[0])) }
+        placed[0]?.takeIf { it.isAttached }?.let { StoresMotion.markCard(CardMark(item.key, Rect(it.positionInRoot(), it.size.toSize()), corner, item.imageUrl ?: item.tallImageUrl, item.imageUrl ?: item.tallImageUrl, caption[0], seen = it.boundsInRoot())) }
         onOpen(item.key)
     }
     val screen = with(androidx.compose.ui.platform.LocalDensity.current) { androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp.toPx() }
