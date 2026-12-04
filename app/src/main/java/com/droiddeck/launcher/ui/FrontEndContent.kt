@@ -119,7 +119,7 @@ internal fun Pane(
             selected.startsWith("rom:") -> romFor(s, selected)?.second?.art
             else -> null
         }
-        Backdrop(backdropArt)
+        Box(Modifier.fillMaxSize().underCutout(besideRail = !s.dualScreen)) { Backdrop(backdropArt) }
         val pal = LocalPalette.current
         val pages = remember { HashMap<String, @Composable () -> Unit>() }
         val origins = remember { HashMap<String, Origin>() }
