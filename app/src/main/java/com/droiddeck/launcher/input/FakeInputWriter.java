@@ -1,5 +1,9 @@
 package com.droiddeck.launcher.input;
 
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.Process;
+import android.os.SystemClock;
 import android.util.Log;
 
 import java.io.File;
@@ -14,6 +18,7 @@ public class FakeInputWriter {
 
     public static final short EV_SYN = 0x00;
     public static final short EV_KEY = 0x01;
+    public static final short EV_REL = 0x02;
     public static final short EV_ABS = 0x03;
     public static final short EV_MSC = 0x04;
 
@@ -52,7 +57,8 @@ public class FakeInputWriter {
     private static final int EVENT_SIZE = 24;
     static final int MAX_EVENTS_PER_UPDATE = 32;
     private static final int BUFFER_SIZE = EVENT_SIZE * MAX_EVENTS_PER_UPDATE;
-    private static final int MAX_FAKE_INPUT_SLOTS = 4;
+    private static final int MAX_FAKE_INPUT_SLOTS = 5;
+    public static final int MOUSE_SLOT = 4;
 
     private static final int RING_CAPACITY_EVENTS = 4096;
     private static final int RING_HEADER_SIZE = 64;
@@ -80,6 +86,8 @@ public class FakeInputWriter {
     private static final int PAD_TYPE_OFFSET = IMU_OFFSET + 44;
     private static final int PAD_TYPE_SET = 0x80000000;
     private static final int LATENCY_OFFSET = IMU_OFFSET + 48;
+    private static final int REMOTE_IMU_MODE_OFFSET = IMU_OFFSET + 52;
+    private static final int REMOTE_IMU_PID_OFFSET = IMU_OFFSET + 56;
     public static final int LATENCY_CONTROLLER = 1;
     public static final int LATENCY_TOUCH = 2;
     private static volatile int latency = 0;
@@ -88,6 +96,17 @@ public class FakeInputWriter {
     public static final int PAD_TYPE_XBOX = 2;
     public static final int PAD_TYPE_DS4 = 3;
     public static final int PAD_TYPE_DUALSENSE = 4;
+    public static final int PAD_TYPE_MOUSE = 5;
+
+    public static final short REL_X = 0x00;
+    public static final short REL_Y = 0x01;
+    public static final short REL_HWHEEL = 0x06;
+    public static final short REL_WHEEL = 0x08;
+    public static final short REL_WHEEL_HI_RES = 0x0b;
+    public static final short REL_HWHEEL_HI_RES = 0x0c;
+    public static final short MOUSE_BTN_LEFT = 0x110;
+    public static final short MOUSE_BTN_RIGHT = 0x111;
+    public static final short MOUSE_BTN_MIDDLE = 0x112;
     private static volatile int padType = -1;
     private static volatile boolean tritonConnected = false;
     private static final int TRITON_OFFSET = RING_SIZE + 64;
@@ -113,12 +132,24 @@ public class FakeInputWriter {
 
     private static final Object RING_LOCK = new Object();
     private static final RingSlot[] RING_SLOTS = new RingSlot[MAX_FAKE_INPUT_SLOTS];
+    private static final long AXIS_REPORT_INTERVAL_MS = 4;
+
+    private static final class Pacing {
+        static final Handler HANDLER;
+        static {
+            HandlerThread thread = new HandlerThread("pad-pacing", Process.THREAD_PRIORITY_DISPLAY);
+            thread.start();
+            HANDLER = new Handler(thread.getLooper());
+        }
+    }
 
     static {
         System.loadLibrary("sdnative");
     }
 
     private static native void nativeStoreFence();
+
+    private static native void nativeWake(ByteBuffer ring, int offset);
 
     public static void storeFence() {
         nativeStoreFence();
@@ -136,9 +167,14 @@ public class FakeInputWriter {
     private int prevThumbLX, prevThumbLY, prevThumbRX, prevThumbRY;
     private int prevTriggerL, prevTriggerR;
     private int prevHatX, prevHatY;
+    private final boolean[] prevMouseButtons = new boolean[3];
+    private float pendingMouseX, pendingMouseY;
     private boolean hasChanges = false;
     private boolean pendingFullResend = false;
     private boolean forceResend = false;
+    private final AxisPacing axisPacing = new AxisPacing(AXIS_REPORT_INTERVAL_MS);
+    private final PadState pacedPad = new PadState();
+    private final Runnable pacedWrite = this::writePacedPad;
 
     public FakeInputWriter(String fakeInputPath, int slot) {
         this.slot = slot;
@@ -201,7 +237,7 @@ public class FakeInputWriter {
         return FakeInputRingPaths.ringFile(fakeInputDir, slot);
     }
 
-    private static void initializeRingHeader(ByteBuffer data) {
+    private static void initializeRingHeader(int slot, ByteBuffer data) {
         data.order(ByteOrder.LITTLE_ENDIAN);
         data.putInt(RING_MAGIC_OFFSET, RING_MAGIC);
         data.putInt(RING_VERSION_OFFSET, RING_VERSION);
@@ -216,12 +252,14 @@ public class FakeInputWriter {
         }
         data.putInt(IMU_OFFSET, 0);
         data.putInt(IMU_MODE_OFFSET, 0);
+        data.putInt(REMOTE_IMU_MODE_OFFSET, 0);
+        data.putInt(REMOTE_IMU_PID_OFFSET, 0);
         data.putLong(IMU_SEQ_OFFSET, 0L);
         for (int i = 0; i < 12; i++) {
             data.putShort(IMU_ACCEL_OFFSET + (i * 2), (short) 0);
         }
         data.putInt(DECK_CONTROLS_OFFSET, 0);
-        int type = padType;
+        int type = slot == MOUSE_SLOT ? PAD_TYPE_MOUSE : padType;
         data.putInt(PAD_TYPE_OFFSET, type >= 0 ? PAD_TYPE_SET | type : 0);
         data.putInt(LATENCY_OFFSET, latency);
         data.putInt(TRITON_OFFSET, TRITON_MAGIC);
@@ -312,7 +350,7 @@ public class FakeInputWriter {
             raf.setLength(RING_FILE_SIZE);
             channel = raf.getChannel();
             ByteBuffer data = channel.map(FileChannel.MapMode.READ_WRITE, 0, RING_FILE_SIZE);
-            initializeRingHeader(data);
+            initializeRingHeader(slot, data);
 
             RingSlot ringSlot = new RingSlot();
             ringSlot.data = data;
@@ -419,6 +457,7 @@ public class FakeInputWriter {
             writeSnapshotLocked(ring);
             nativeStoreFence();
             ring.putLong(RING_WRITE_SEQ_OFFSET, writeSeq);
+            nativeWake(ring, RING_WRITE_SEQ_OFFSET);
         }
         return true;
     }
@@ -479,8 +518,11 @@ public class FakeInputWriter {
         if (ringSlot == null) return -1;
         synchronized (ringSlot) {
             ByteBuffer ring = ringSlot.data;
-            int value = ring == null ? 0 : ring.getInt(IMU_MODE_OFFSET);
-            return value < 0 ? value & 0xffff : -1;
+            if (ring == null) return 0;
+            int remote = ring.getInt(REMOTE_IMU_MODE_OFFSET);
+            int pid = ring.getInt(REMOTE_IMU_PID_OFFSET);
+            return ImuModes.combine(ring.getInt(IMU_MODE_OFFSET), remote,
+                    remote < 0 && pid > 0 && new File("/proc/" + pid).exists());
         }
     }
 
@@ -525,8 +567,8 @@ public class FakeInputWriter {
         }
     }
 
-    public static void setLowLatency(boolean controller, boolean touch) {
-        int flags = (controller ? LATENCY_CONTROLLER : 0) | (touch ? LATENCY_TOUCH : 0);
+    public static void setLowLatency(boolean enabled) {
+        int flags = enabled ? LATENCY_CONTROLLER | LATENCY_TOUCH : 0;
         latency = flags;
         RingSlot ringSlot;
         synchronized (RING_LOCK) {
@@ -597,7 +639,6 @@ public class FakeInputWriter {
             for (int i = 0; i < length; i++) output[9 + i] = ring.get(TRITON_OUTPUT_OFFSET + i);
             nativeStoreFence();
             if (seq != ring.getLong(TRITON_OUTPUT_SEQ_OFFSET)) return null;
-            // Acknowledge the exact report sequence taken so a concurrent timeout overwrite cannot lose its length.
             ring.putInt(TRITON_OUTPUT_ACK_OFFSET, (int) seq);
             nativeStoreFence();
             return output;
@@ -690,10 +731,12 @@ public class FakeInputWriter {
     }
 
     public synchronized void close() {
+        cancelPacedWrite();
         isOpen = false;
     }
 
     public synchronized void reset() {
+        cancelPacedWrite();
         if (!isOpen && !open())
             return;
 
@@ -745,6 +788,14 @@ public class FakeInputWriter {
             prevHatY = 0;
             writeEvent(EV_ABS, ABS_HAT0Y, 0);
         }
+        for (int i = 0; i < prevMouseButtons.length; i++) {
+            if (prevMouseButtons[i]) {
+                prevMouseButtons[i] = false;
+                writeEvent(EV_KEY, (short) (MOUSE_BTN_LEFT + i), 0);
+            }
+        }
+        pendingMouseX = 0;
+        pendingMouseY = 0;
 
         if (hasChanges) {
             writeEvent(EV_SYN, SYN_REPORT, 0);
@@ -793,6 +844,53 @@ public class FakeInputWriter {
     }
 
     public synchronized void writePad(PadState state) {
+        long now = SystemClock.uptimeMillis();
+        long due = axisPacing.dueAt(now, !pendingFullResend && onlyAxesMove(state));
+        if (due > now) {
+            pacedPad.copyFrom(state);
+            if (axisPacing.hold(due))
+                Pacing.HANDLER.postAtTime(pacedWrite, due);
+            return;
+        }
+        cancelPacedWrite();
+        writePadNow(state);
+    }
+
+    private synchronized void writePacedPad() {
+        if (axisPacing.release(SystemClock.uptimeMillis()))
+            writePadNow(pacedPad);
+    }
+
+    private void cancelPacedWrite() {
+        if (axisPacing.cancel())
+            Pacing.HANDLER.removeCallbacks(pacedWrite);
+    }
+
+    private boolean onlyAxesMove(PadState state) {
+        for (int i = 0; i < 10; i++) {
+            if (prevButtonStates[i] != state.isDown(i))
+                return false;
+        }
+        return prevButtonStates[SNAPSHOT_IDX_MODE] == state.isDown(PadState.GUIDE)
+                && prevQam == state.isDown(PadState.QAM)
+                && prevHatX == state.hatX() && prevHatY == state.hatY()
+                && AxisPacing.keepsMoving(prevThumbLX, stickValue(state.leftX))
+                && AxisPacing.keepsMoving(prevThumbLY, stickValue(state.leftY))
+                && AxisPacing.keepsMoving(prevThumbRX, stickValue(state.rightX))
+                && AxisPacing.keepsMoving(prevThumbRY, stickValue(state.rightY))
+                && AxisPacing.keepsMoving(prevTriggerL, triggerValue(state.leftTrigger))
+                && AxisPacing.keepsMoving(prevTriggerR, triggerValue(state.rightTrigger));
+    }
+
+    private static int stickValue(float value) {
+        return (int) (value * 32767);
+    }
+
+    private static int triggerValue(float value) {
+        return (int) (value * 255);
+    }
+
+    private void writePadNow(PadState state) {
         if (!isOpen && !open())
             return;
 
@@ -816,10 +914,10 @@ public class FakeInputWriter {
             hasChanges = true;
         }
 
-        int lx = (int) (state.leftX * 32767);
-        int ly = (int) (state.leftY * 32767);
-        int rx = (int) (state.rightX * 32767);
-        int ry = (int) (state.rightY * 32767);
+        int lx = stickValue(state.leftX);
+        int ly = stickValue(state.leftY);
+        int rx = stickValue(state.rightX);
+        int ry = stickValue(state.rightY);
 
         if (forceResend || lx != prevThumbLX) {
             prevThumbLX = lx;
@@ -838,8 +936,8 @@ public class FakeInputWriter {
             writeEvent(EV_ABS, ABS_RY, ry);
         }
 
-        int tl = (int) (state.leftTrigger * 255);
-        int tr = (int) (state.rightTrigger * 255);
+        int tl = triggerValue(state.leftTrigger);
+        int tr = triggerValue(state.rightTrigger);
         if (forceResend || tl != prevTriggerL) {
             prevTriggerL = tl;
             writeEvent(EV_ABS, ABS_BRAKE, tl);
@@ -866,6 +964,8 @@ public class FakeInputWriter {
             if (!flushBuffer()) {
                 Log.e(TAG, "Gamepad write error: fake input mmap ring unavailable");
                 pendingFullResend = true;
+            } else {
+                axisPacing.wrote(SystemClock.uptimeMillis());
             }
         }
         forceResend = false;
@@ -873,5 +973,65 @@ public class FakeInputWriter {
 
     public boolean isOpen() {
         return isOpen;
+    }
+
+    public synchronized void writeMouseDelta(float dx, float dy) {
+        if (!isOpen && !open())
+            return;
+        pendingMouseX += dx;
+        pendingMouseY += dy;
+        int x = (int) Math.floor(pendingMouseX);
+        int y = (int) Math.floor(pendingMouseY);
+        if (x == 0 && y == 0)
+            return;
+        pendingMouseX -= x;
+        pendingMouseY -= y;
+        buffer.clear();
+        hasChanges = false;
+        if (x != 0) writeEvent(EV_REL, REL_X, x);
+        if (y != 0) writeEvent(EV_REL, REL_Y, y);
+        writeEvent(EV_SYN, SYN_REPORT, 0);
+        buffer.flip();
+        if (!flushBuffer())
+            Log.e(TAG, "Mouse delta write error: fake input mmap ring unavailable");
+    }
+
+    public synchronized void writeMouseButton(short code, boolean pressed) {
+        if (code < MOUSE_BTN_LEFT || code > MOUSE_BTN_MIDDLE)
+            return;
+        int idx = code - MOUSE_BTN_LEFT;
+        if (!isOpen && !open())
+            return;
+        if (prevMouseButtons[idx] == pressed)
+            return;
+        prevMouseButtons[idx] = pressed;
+        buffer.clear();
+        hasChanges = false;
+        writeEvent(EV_KEY, code, pressed ? 1 : 0);
+        writeEvent(EV_SYN, SYN_REPORT, 0);
+        buffer.flip();
+        if (!flushBuffer())
+            Log.e(TAG, "Mouse button write error: fake input mmap ring unavailable");
+    }
+
+    public synchronized void writeMouseWheel(int verticalClicks, int horizontalClicks, int value120) {
+        if (verticalClicks == 0 && horizontalClicks == 0)
+            return;
+        if (!isOpen && !open())
+            return;
+        buffer.clear();
+        hasChanges = false;
+        if (verticalClicks != 0) {
+            writeEvent(EV_REL, REL_WHEEL, verticalClicks);
+            writeEvent(EV_REL, REL_WHEEL_HI_RES, verticalClicks * value120);
+        }
+        if (horizontalClicks != 0) {
+            writeEvent(EV_REL, REL_HWHEEL, horizontalClicks);
+            writeEvent(EV_REL, REL_HWHEEL_HI_RES, horizontalClicks * value120);
+        }
+        writeEvent(EV_SYN, SYN_REPORT, 0);
+        buffer.flip();
+        if (!flushBuffer())
+            Log.e(TAG, "Mouse wheel write error: fake input mmap ring unavailable");
     }
 }

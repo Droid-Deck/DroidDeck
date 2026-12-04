@@ -11,6 +11,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -23,6 +24,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -31,6 +33,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -54,10 +58,20 @@ internal class GlideSource {
     var shape: Shape by mutableStateOf<Shape>(androidx.compose.ui.graphics.RectangleShape)
     var color by mutableStateOf(Color.Transparent)
     var width by mutableStateOf(2.dp)
+    var fillAlpha by mutableFloatStateOf(RING_FILL)
     val requester = androidx.compose.ui.focus.FocusRequester()
 }
 
-internal class FocusGlide(val view: View) {
+internal class FocusGlide(view: View?) {
+    private val deferredWindow = view == null
+    var view = view
+        private set
+
+    fun accepts(view: View): Boolean {
+        if (this.view == null || deferredWindow && this.view !== view && host?.isAttached != true) this.view = view
+        return this.view === view
+    }
+
     var host: LayoutCoordinates? = null
     val hot = mutableStateListOf<GlideSource>()
     var moves by mutableIntStateOf(0)
@@ -81,7 +95,12 @@ internal class FocusGlide(val view: View) {
 internal val LocalFocusGlide = staticCompositionLocalOf<FocusGlide?> { null }
 
 internal object RingVeil {
-    var count by mutableIntStateOf(0)
+    private var state = mutableIntStateOf(0)
+    var count: Int
+        get() = state.intValue
+        set(value) { state.intValue = value }
+
+    internal fun reset() { state = mutableIntStateOf(0) }
 }
 
 @Composable
@@ -92,12 +111,20 @@ internal fun VeilRing() {
     }
 }
 
-private fun cornerOf(shape: Shape, size: Size, dir: LayoutDirection, density: Density): Float =
+private fun cornersOf(shape: Shape, size: Size, dir: LayoutDirection, density: Density): FloatArray =
     when (val o = shape.createOutline(size, dir, density)) {
-        is Outline.Rounded -> o.roundRect.topLeftCornerRadius.x
-        is Outline.Rectangle -> 0f
-        is Outline.Generic -> minOf(size.width, size.height) / 2f
+        is Outline.Rounded -> o.roundRect.run {
+            floatArrayOf(topLeftCornerRadius.x, topRightCornerRadius.x, bottomRightCornerRadius.x, bottomLeftCornerRadius.x)
+        }
+        is Outline.Rectangle -> FloatArray(4)
+        is Outline.Generic -> FloatArray(4) { minOf(size.width, size.height) / 2f }
     }
+
+private fun ringRect(l: Float, t: Float, w: Float, h: Float, radii: FloatArray, inset: Float): Path {
+    // Radii are not capped one by one: the path scales corners whose neighbours overlap, as the outline does.
+    fun r(i: Int) = CornerRadius((radii[i] - inset).coerceAtLeast(0f))
+    return Path().apply { addRoundRect(RoundRect(Rect(l, t, l + w, t + h), r(0), r(1), r(2), r(3))) }
+}
 
 @Composable
 internal fun Modifier.glideBorder(
@@ -107,15 +134,17 @@ internal fun Modifier.glideBorder(
     restColor: Color = Color.Transparent,
     hotWidth: Dp = 2.dp,
     restWidth: Dp = 1.dp,
+    hotFillAlpha: Float = RING_FILL,
 ): Modifier {
     val glide = LocalFocusGlide.current
-    if (glide == null || glide.view !== LocalView.current) {
+    if (glide == null || !glide.accepts(LocalView.current)) {
         return border(if (hot) hotWidth else restWidth, if (hot) hotColor else restColor, shape)
     }
     val src = remember { GlideSource() }
     src.shape = shape
     src.color = hotColor
     src.width = hotWidth
+    src.fillAlpha = hotFillAlpha
     DisposableEffect(glide, hot) {
         if (hot) glide.claim(src)
         onDispose { glide.release(src) }
@@ -141,13 +170,37 @@ private const val REPEAT_MS = 180L
 private val FAR = 360.dp
 
 @Composable
+internal fun Modifier.focusGlide(
+    shape: Shape = Shape12,
+    color: Color = LocalPalette.current.signal,
+): Modifier {
+    var focused by remember { mutableStateOf(false) }
+    return glideBorder(focused, shape, color, hotFillAlpha = 0f)
+        .onFocusChanged { focused = it.isFocused }
+}
+
+@Composable
 internal fun FocusGlideHost(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val view = LocalView.current
+    val glide = remember(view) { FocusGlide(view) }
+    Box(modifier.focusGlideOverlay(glide)) {
+        CompositionLocalProvider(LocalFocusGlide provides glide) { content() }
+    }
+}
+
+@Composable
+internal fun FocusGlideWindow(content: @Composable (Modifier) -> Unit) {
+    val glide = remember { FocusGlide(null) }
+    val overlay = Modifier.focusGlideOverlay(glide)
+    CompositionLocalProvider(LocalFocusGlide provides glide) { content(overlay) }
+}
+
+@Composable
+private fun Modifier.focusGlideOverlay(glide: FocusGlide): Modifier {
     val density = LocalDensity.current
     val dir = LocalLayoutDirection.current
-    val glide = remember(view) { FocusGlide(view) }
     val edges = remember { List(4) { Animatable(0f) } }
-    val corner = remember { Animatable(0f) }
+    val corners = remember { List(4) { Animatable(0f) } }
     val solid = remember { Animatable(0f) }
     val alpha = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
@@ -162,6 +215,8 @@ internal fun FocusGlideHost(modifier: Modifier = Modifier, content: @Composable 
     val color by animateColorAsState(cur?.color ?: lastColor, Motion.tw(160), label = "glideColor")
     var width by remember { mutableStateOf(2.dp) }
     if (cur != null) width = cur.width
+    var fillAlpha by remember { mutableFloatStateOf(RING_FILL) }
+    if (cur != null) fillAlpha = cur.fillAlpha
 
     LaunchedEffect(glide, Motion.scale) {
         var shown: GlideSource? = null
@@ -214,14 +269,14 @@ internal fun FocusGlideHost(modifier: Modifier = Modifier, content: @Composable 
         fun droplet(s: GlideSource, b: Rect) {
             jobs.forEach { it?.cancel() }
             val size = s.coords?.size?.let { Size(it.width.toFloat(), it.height.toFloat()) } ?: b.size
-            val endCorner = cornerOf(s.shape, size, dir, density)
+            val endCorners = cornersOf(s.shape, size, dir, density)
             jobs[5] = scope.launch {
                 val r = with(density) { 6.dp.toPx() }
                 fun dot(c: Offset) = listOf(c.x - r, c.y - r, c.x + r, c.y + r)
                 val here = Offset((edges[0].value + edges[2].value) / 2f, (edges[1].value + edges[3].value) / 2f)
                 coroutineScope {
                     launch { solid.animateTo(1f, Motion.tw(80)) }
-                    launch { corner.animateTo(r, Motion.tw(90)) }
+                    corners.forEach { c -> launch { c.animateTo(r, Motion.tw(90)) } }
                     dot(here).forEachIndexed { i, v -> launch { edges[i].animateTo(v, Motion.tw(90)) } }
                 }
                 val distance = hypot(b.center.x - here.x, b.center.y - here.y) / density.density
@@ -236,7 +291,9 @@ internal fun FocusGlideHost(modifier: Modifier = Modifier, content: @Composable 
                 flight.cancel()
                 val at = glide.boundsOf(s) ?: b
                 launch { solid.animateTo(0f, Motion.tw(150)) }
-                launch { corner.animateTo(endCorner, Motion.sp(0.8f, 600f)) }
+                // The droplet job is cancelled by the next move, so the shape settles on the corner job instead.
+                jobs[4]?.cancel()
+                jobs[4] = scope.launch { corners.forEachIndexed { i, c -> launch { c.animateTo(endCorners[i], Motion.sp(0.8f, 600f)) } } }
                 listOf(at.left, at.top, at.right, at.bottom).forEachIndexed { i, v ->
                     jobs[i] = launch { edges[i].animateTo(v, Motion.sp(0.7f, 750f)) }
                 }
@@ -244,9 +301,11 @@ internal fun FocusGlideHost(modifier: Modifier = Modifier, content: @Composable 
         }
         fun cornerTo(s: GlideSource, b: Rect, snap: Boolean) {
             val size = s.coords?.size?.let { Size(it.width.toFloat(), it.height.toFloat()) } ?: b.size
-            val r = cornerOf(s.shape, size, dir, density)
+            val r = cornersOf(s.shape, size, dir, density)
             jobs[4]?.cancel()
-            jobs[4] = scope.launch { if (snap) corner.snapTo(r) else corner.animateTo(r, Motion.sp(0.8f, 500f)) }
+            jobs[4] = scope.launch {
+                corners.forEachIndexed { i, c -> launch { if (snap) c.snapTo(r[i]) else c.animateTo(r[i], Motion.sp(0.8f, 500f)) } }
+            }
         }
         snapshotFlow { Triple(glide.current, glide.moves, glide.hidden || RingVeil.count > 0) }.collectLatest { (src, _, hidden) ->
             if (Motion.scale == 0f) {
@@ -257,7 +316,7 @@ internal fun FocusGlideHost(modifier: Modifier = Modifier, content: @Composable 
                 else {
                     listOf(b.left, b.top, b.right, b.bottom).forEachIndexed { i, v -> edges[i].snapTo(v) }
                     val size = src.coords?.size?.let { Size(it.width.toFloat(), it.height.toFloat()) } ?: b.size
-                    corner.snapTo(cornerOf(src.shape, size, dir, density))
+                    cornersOf(src.shape, size, dir, density).forEachIndexed { i, v -> corners[i].snapTo(v) }
                     alpha.snapTo(1f)
                 }
                 shown = src
@@ -298,10 +357,11 @@ internal fun FocusGlideHost(modifier: Modifier = Modifier, content: @Composable 
                         val out = with(density) { 3.dp.toPx() }
                         val grown = listOf(b.left - out, b.top - out, b.right + out, b.bottom + out)
                         jobs.forEach { it?.cancel() }
+                        // Set before the join: a move of the target restarts this block there, after shown is already set.
+                        cornerTo(src, b, snap = true)
                         scope.launch { solid.snapTo(0f); edges.forEachIndexed { i, e -> e.snapTo(grown[i]) } }.join()
                         dirSpecs = List(4) { Edge(0.6f, 700f) }
                         delays = LongArray(4)
-                        cornerTo(src, b, snap = true)
                         scope.launch { alpha.animateTo(1f, Motion.tw(140)) }
                     } else {
                         val dx = b.center.x - (edges[0].value + edges[2].value) / 2f
@@ -339,8 +399,7 @@ internal fun FocusGlideHost(modifier: Modifier = Modifier, content: @Composable 
         }
     }
 
-    Box(
-        modifier
+    return this
             .onGloballyPositioned { glide.host = it }
             .drawWithContent {
                 drawContent()
@@ -350,24 +409,13 @@ internal fun FocusGlideHost(modifier: Modifier = Modifier, content: @Composable 
                 val l = edges[0].value; val t = edges[1].value; val r = edges[2].value; val b = edges[3].value
                 val sw = (r - l - w).coerceAtLeast(0f)
                 val sh = (b - t - w).coerceAtLeast(0f)
-                val rad = (corner.value - w / 2f).coerceIn(0f, minOf(sw, sh) / 2f)
+                val radii = FloatArray(4) { corners[it].value }
                 val f = solid.value
-                if (f > 0.01f) drawRoundRect(
-                    color, topLeft = Offset(l, t), size = Size(r - l, b - t),
-                    cornerRadius = CornerRadius(corner.value), alpha = a * f,
-                )
+                if (f > 0.01f) drawPath(ringRect(l, t, r - l, b - t, radii, 0f), color, alpha = a * f)
                 if (f < 0.99f) {
-                    drawRoundRect(
-                        color, topLeft = Offset(l + w / 2f, t + w / 2f), size = Size(sw, sh),
-                        cornerRadius = CornerRadius(rad), alpha = a * (1f - f) * RING_FILL,
-                    )
-                    drawRoundRect(
-                        color, topLeft = Offset(l + w / 2f, t + w / 2f), size = Size(sw, sh),
-                        cornerRadius = CornerRadius(rad), style = Stroke(w), alpha = a,
-                    )
+                    val inner = ringRect(l + w / 2f, t + w / 2f, sw, sh, radii, w / 2f)
+                    drawPath(inner, color, alpha = a * (1f - f) * fillAlpha)
+                    drawPath(inner, color, style = Stroke(w), alpha = a)
                 }
-            },
-    ) {
-        CompositionLocalProvider(LocalFocusGlide provides glide) { content() }
-    }
+            }
 }

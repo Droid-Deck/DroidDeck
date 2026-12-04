@@ -47,7 +47,7 @@ waits; it does not establish a full-install PRoot overhead percentage.
 ```
 SessionService ─HostProcess─▶ libproot.so (ONE tracer process, nice -6 after 2 s)
   └─ /usr/bin/env -i … droiddeck-session steam
-       └─ gamescope ─▶ droiddeck-session (BL_INSIDE) ─▶ steamrtarm64/steam (+ steamwebhelper/CEF tree)
+       └─ gamescope ─▶ droiddeck-session (DD_INSIDE) ─▶ steamrtarm64/steam (+ steamwebhelper/CEF tree)
             └─ reaper ─▶ droiddeck-game-env ─▶ droiddeck-proton ─▶ Valve ARM64 Proton (python)
                  └─ wine (arm64ec, FEX loaded in-process as a DLL) ─▶ wineserver, game.exe, …
 ```
@@ -56,7 +56,7 @@ SessionService ─HostProcess─▶ libproot.so (ONE tracer process, nice -6 aft
 - The options are `--kill-on-exit`, `--kernel-release=…` (kompat, for the hostname), `-i uid:uid`
   (fake_id0, for Xwayland's `setgid`/`setuid`), and about 25 binds: `/dev`, `/proc`, `/sys`, fake
   `/proc` and `/sys` files, the GPU node, `/dev/shm`, storage and the game libraries.
-- `/etc/ld.so.preload` loads `libblsession.so` (the `tools/linuxfs/preload/*.c` shims) into every
+- `/etc/ld.so.preload` loads `libddsession.so` (the `tools/linuxfs/preload/*.c` shims) into every
   guest process.
 - The Flatpak sandboxes (`BwrapSpawner`) already run in **separate** proot instances, started from
   the Android side.
@@ -187,9 +187,9 @@ Checked against bionic `android16-release`:
 |---|---|---|
 | `rseq`, `set_robust_list` | **blocked** | glibc, at the start of every thread, while all signals are blocked |
 | `faccessat2` | **blocked** | glibc's `faccessat()`, which tries it on **every** call before falling back, so 2 round trips (`access()` calls the plain `faccessat` syscall directly) |
-| `fchmodat2`, `openat2` | **blocked** | newer glibc, Flatpak/libglnx, FEX's rootfs lookups (`libblsession.so` turns `openat2` into `openat`, resolving `RESOLVE_IN_ROOT` paths component by component inside the root) |
+| `fchmodat2`, `openat2` | **blocked** | newer glibc, Flatpak/libglnx, FEX's rootfs lookups (`libddsession.so` turns `openat2` into `openat`, resolving `RESOLVE_IN_ROOT` paths component by component inside the root) |
 | `setuid`, `setgid` and the rest of the family | **blocked** | Xwayland (hence `-i`) |
-| `futex_waitv`, `io_uring_*`, `landlock_*` | **blocked** | Proton's fsync (droiddeck-fsync answers `futex_waitv` in `libblsession.so`), some engines |
+| `futex_waitv`, `io_uring_*`, `landlock_*` | **blocked** | Proton's fsync (droiddeck-fsync answers `futex_waitv` in `libddsession.so`), some engines |
 | `clone3` | blocked before Android 15 | glibc `pthread_create` |
 | `close_range` | blocked on Android 12 | |
 | `statx`, `process_vm_readv`/`writev`, `memfd_create`, `pidfd_*`, `seccomp` | allowed | |
@@ -204,7 +204,7 @@ call can be answered in-process with the 0014 design.
 | syscalls | why proot traps them | can it bypass proot? |
 |---|---|---|
 | `openat`/`open`/`creat`, `newfstatat`/`stat`/`lstat`, `statx`, `faccessat`/`access`, `readlinkat` (exit), `mkdirat`, `unlinkat`, `renameat(2)`, `symlinkat`, `linkat`, `fchmodat`, `fchownat`, `utimensat`, `truncate`, `*xattr`, `inotify_add_watch`, `name_to_handle_at` | path translation (guest → host), plus exit fixups for `readlink` and `rename` | **Yes, through libc wrappers.** The prototype covers open, stat, statx, access, readlink, opendir and fopen; the write family is next. Raw `svc` and glibc's internal callers (ld.so, fts, realpath, nss) still go to proot. |
-| `chdir`/`fchdir`, `getcwd` (exit) | proot emulates the cwd; until 0014 the kernel's cwd never moved | With 0014 the kernel's cwd follows the guest's. `getcwd` stays in proot (cheap, rare). |
+| `chdir`/`fchdir`, `getcwd` (exit) | proot emulates the cwd; until 0014 the kernel's cwd never moved | With 0014 the kernel's cwd follows the guest's. With 0028 `fchdir` takes the path of the open directory from `/proc/<pid>/fd` instead of walking it again. `getcwd` stays in proot (cheap, rare). |
 | `execve`/`execveat` | runs the loader, maps `PT_INTERP` inside the rootfs, shebangs, tracks `/proc/self/exe` | **No.** This is the core of what proot is for. Costs 0.4–0.8 ms per exec; the session scripts already avoid exec-heavy loops (`nap`). |
 | `brk` (entry and exit) | heap emulation: programs are mapped by proot's loader, so the kernel's brk area is the loader's | No (`PR_SET_MM` needs `CAP_SYS_RESOURCE`). **Fewer calls:** `GLIBC_TUNABLES=glibc.malloc.top_pad=…` grows the heap in larger steps. |
 | `bind`, `connect`, `accept(4)`, `getsockname`, `getpeername` | `sun_path` of Unix sockets | Same-path binds (runtime dir, files dir) need no translation, but the filter can't see the address. Possible fast-path candidate. |
@@ -300,7 +300,7 @@ it needs `patches/0014`, enabled with `PROOT_FASTPATH=1`.
     library file itself at the fixed address instead, as proot's loader does for every program.
   - Nothing claims `0xffff00000` first.
   - The stub's syscalls pass Android's filter. They should: all are allowed.
-- **Integrate into `libblsession.so`** rather than a second preload. `opens.c` and `pathcache.c`
+- **Integrate into `libddsession.so`** rather than a second preload. `opens.c` and `pathcache.c`
   already define `open` and `access`, so their "real" call should become the fast path. That also
   removes the second library's load cost, about 0.2–0.4 ms per exec that is still unexplained (see
   the exec row above).
@@ -314,3 +314,93 @@ it needs `patches/0014`, enabled with `PROOT_FASTPATH=1`.
   and `PROOT_FP_STATS` hit rates for steam, steamwebhelper, wine and wineserver.
 - **FEX**, inside Proton as a DLL, translates x86 path syscalls through glibc's `syscall()`, not the
   wrappers, so they still trap. A `syscall()` hook could route `openat` and `newfstatat` there too.
+
+## Finding the next fast path
+
+The prototype notes above describe the original experiments. Main now includes the fast path,
+expanded wrappers, FEX raw-open routing ([#1283](https://github.com/Droid-Deck/DroidDeck/pull/1283)),
+and SD-library bind-name resolution ([#1331](https://github.com/Droid-Deck/DroidDeck/pull/1331)).
+Those fixes show why wrapper hit rates alone are insufficient: a caller can bypass the wrappers,
+or repeatedly hit a path the wrappers cannot resolve.
+
+### Opt-in tracer profiling
+
+With **Setup > Developer > Debugging tools** enabled, queue profiling for one session:
+
+```sh
+tools/droiddeckctl proot-profile enable --slow-us 1000
+tools/droiddeckctl start steam --wait
+# Reproduce the startup, game load, or streaming workload.
+tools/droiddeckctl stop
+tools/droiddeckctl logs latest ./profile-run
+tools/droiddeckctl proot-profile report ./profile-run/session.log --sort wall
+# Also inspect --sort cpu and --sort calls.
+```
+
+`PROOT_PROFILE=1` is forwarded from the session environment to the host tracer. Patch 0018 records
+entry/exit **handler visits**, including PRoot's chained calls, by portable syscall name. It emits
+`proot-profile` JSON lines to the existing `session.log`: cumulative totals every five seconds while
+handling calls, totals at normal exit, and up to 32 slow-handler samples per five-second window exceeding `PROOT_PROFILE_SLOW_US`
+(default 1,000 microseconds). The report uses each counter's last snapshot rather than adding
+snapshots together and retains the most recent 128 slow samples. Logs can be pulled and reported while the session is running; final totals can
+be lost if the tracer is killed. An empty report (`hasCounters: false`) is not evidence of zero
+PRoot cost: check for the `start` record and that the installed PRoot pack contains patch 0018.
+
+**What the clocks mean:** handler wall time includes PRoot's path translation, filesystem waits
+inside the tracer, and time the tracer is descheduled inside the handler. Thread CPU time measures
+CPU used by that handler. Neither clock includes the tracee's subsequent kernel syscall, the
+wake-up/queue delay before handler entry, or work outside `translate_syscall` (such as standalone
+SIGSYS emulation, signal delivery, and process-event handling). Fast-path calls that avoid PRoot
+are absent. Counts are handler visits, not a count of all guest syscalls. No extra ptrace stops or
+syscall-exit interception are enabled for profiling. Profiling still costs clock reads, counters,
+and log output; turn it off for final performance measurements.
+
+Rank cumulative time and frequency before chasing individual outliers. High handler CPU suggests
+translation work; high handler wall with low CPU suggests filesystem or scheduling waits. Neither
+proves how much a new fast path would save. Reproduce with the same app/PRoot/library build,
+workload, storage, CPU policy, and cache state, then alternate A/B runs and measure the real load
+milestone without profiling too. Keep `PROOT_FP_OFF=1` runs for correctness comparisons.
+
+For path context, the existing `PROOT_FP_LOG=/tmp/fastpath-misses.log` logs wrapper fallbacks and
+`PROOT_FP_STATS=1` prints per-process hit/miss counts at normal exit. These are separate opt-ins:
+miss logging writes on every fallback, may contain personal paths, and cannot see callers that
+bypass the wrappers. Capture it separately from the session artifact folder. The new profiler
+records syscall names, numeric IDs, and timings without paths or arguments.
+
+### Test a replacement library without rebuilding the APK
+
+Build a **glibc ARM64** library using the same toolchain as the shipped fast path:
+
+```sh
+docker run --rm --platform linux/amd64 --user "$(id -u):$(id -g)" \
+  -v "$PWD:/src" -w /src droiddeck-local-cross:24.04-v3 \
+  aarch64-linux-gnu-gcc -shared -fPIC -O2 -Wall -pthread \
+  -o /src/libddfastpath.so tools/proot/fastpath/fastpath.c -ldl
+
+tools/droiddeckctl stop
+tools/droiddeckctl override libddfastpath.so ./libddfastpath.so
+tools/droiddeckctl proot-profile enable
+tools/droiddeckctl start steam --wait
+```
+
+The existing override bridge now recognizes `libddfastpath.so`: it checks ELF class, endianness,
+type, and machine, reports SHA-256, and selects that file in `/etc/ld.so.preload` for one session.
+It rejects installation while a session is active. This is an architecture check, not validation
+of libc compatibility or the library's behavior. The fast path still requires its normal enabled
+setting and the patched PRoot pack. Its basename stays `libddfastpath.so`, so `libddsession`'s FEX
+routing finds it. Guest-command restaging retains the active selection. After stopping, the next
+session stages the bundled preload again; `env clear all` cancels queued overrides.
+
+This replaces a library **for a fresh session**. It does not rebind already-resolved symbols in
+running Wine/FEX processes, unload old code, or load arbitrary plug-ins through a new ABI. True
+in-process patching would need an explicit dispatch API and synchronization across every process.
+[The dynamic loader](https://man7.org/linux/man-pages/man3/dlopen.3.html) resolves symbols within each process.
+For now, restarting the session avoids those lifetime and binding problems while removing APK
+build/install time from a fast-path iteration. Changes to the trampoline/filter contract still
+require a matching PRoot build, not just a library swap. The profiler itself also needs a new
+PRoot pack; CI builds and pins that pack alongside the APK.
+
+The next useful extensions are bounded path sampling tied to handler time, separate process/signal
+stop counters, and scenario reports that compare the same game-load milestone across builds.
+Keep candidate fast paths behind equivalence tests: a slow symlink, `/proc` lookup, unsupported
+flag, or ambiguous bind must retain PRoot's semantics.

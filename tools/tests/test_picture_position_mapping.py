@@ -1,4 +1,3 @@
-"""Test the renderer's actual map and inverse map without a Vulkan device."""
 import os
 from pathlib import Path
 import shutil
@@ -51,6 +50,20 @@ static void check(int sw, int sh, int ow, int oh, int alignment) {
     assert(!vkp_game_picture_rect(rect));
     near(g_map.off_y, (int)((oh - sh * g_map.ky) * 0.5));
 }
+static void check_zoomed_portrait(int alignment) {
+    g_extent.width = 1080; g_extent.height = 1920;
+    g_mode = VKP_MODE_FIT; g_align = alignment; g_zoom = 1.5f;
+    update_map(1280, 720);
+    float rect[4];
+    assert(vkp_game_picture_rect(rect));
+    double height = 720 * g_map.ky;
+    assert(height < 1920);
+    near(rect[1], alignment == VKP_ALIGN_PICTURE_TOP ? 0 : 1920 - height);
+    double sx, sy;
+    assert(vkp_output_to_scene(540, rect[1] + height / 2, &sx, &sy));
+    near(sx, 640); near(sy, 360);
+    g_zoom = 1.0f;
+}
 int main(void) {
     for (int alignment = VKP_ALIGN_PICTURE_TOP; alignment <= VKP_ALIGN_PICTURE_BOTTOM; alignment++) {
         check(1240, 1100, 2480, 2200, alignment);
@@ -58,7 +71,11 @@ int main(void) {
         check(1024, 768, 2480, 2200, alignment);
         check(1920, 1080, 2400, 1080, alignment);
         check(1240, 1100, 2480, 1394, alignment);
+        check(1280, 720, 1080, 1920, alignment);
+        check(1280, 800, 1080, 1920, alignment);
+        check_zoomed_portrait(alignment);
     }
+    g_extent.width = 2480; g_extent.height = 1394;
     g_align = VKP_ALIGN_TOP; update_map(1280, 720);
     assert(g_map.rh == 697 && g_map.ry == 0);
     puts("PASS");

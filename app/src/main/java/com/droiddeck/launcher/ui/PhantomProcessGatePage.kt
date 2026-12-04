@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.ui
 
+import androidx.compose.foundation.shape.CircleShape
 import com.droiddeck.launcher.R
 import androidx.compose.ui.res.stringResource
 import android.content.Context
@@ -17,7 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.AlertDialog
+import com.droiddeck.launcher.ui.GlideAlertDialog as AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -40,16 +41,16 @@ import com.droiddeck.launcher.core.PhantomProcessLimit
 import com.droiddeck.launcher.core.PhantomProcessStatus
 import com.droiddeck.launcher.core.WirelessAdbPairingService
 import com.droiddeck.launcher.core.WirelessAdbPairingService.Stage
+import com.droiddeck.launcher.session.QuestExperimental
 
 @Composable
 fun PhantomProcessGatePage(
     status: PhantomProcessStatus,
+    applyingSavedPairing: Boolean,
     onDismiss: () -> Unit,
     onOpenDeveloperOptions: () -> Unit,
     onFixWithWirelessDebugging: () -> Unit,
-    onEnterAddressManually: () -> Unit,
     onCopyCommand: () -> Unit,
-    onOpenNotificationSettings: () -> Unit,
 ) {
     BackHandler(onBack = onDismiss)
     val context = LocalContext.current
@@ -61,6 +62,7 @@ fun PhantomProcessGatePage(
         }
     }
     val hasToggle = PhantomProcessLimit.hasDeveloperToggle()
+    val sideQuest = QuestExperimental.isSupported()
 
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val compact = maxWidth < 620.dp && maxHeight < 500.dp
@@ -76,12 +78,13 @@ fun PhantomProcessGatePage(
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val wide = maxWidth >= 620.dp
                 val fix: @Composable ColumnScope.() -> Unit = {
-                    FixGroup(hasToggle, stage, environment, compact, onOpenDeveloperOptions, onFixWithWirelessDebugging,
-                        onOpenNotificationSettings, onCancel = { WirelessAdbPairingService.cancel(context) })
+                    if (sideQuest) SideQuestGroup(compact, onCopyCommand)
+                    else FixGroup(hasToggle, stage, environment, compact, applyingSavedPairing, onOpenDeveloperOptions, onFixWithWirelessDebugging,
+                        onCancel = { WirelessAdbPairingService.cancel(context) })
                 }
                 val side: @Composable ColumnScope.() -> Unit = {
                     StatusGroup(status, compact)
-                    OtherWays(hasToggle, compact, onOpenDeveloperOptions, onFixWithWirelessDebugging, onEnterAddressManually, onCopyCommand)
+                    if (!sideQuest) OtherWays(hasToggle, compact, onOpenDeveloperOptions, onFixWithWirelessDebugging, onCopyCommand)
                 }
                 if (wide) {
                     Row(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.widthIn(max = 900.dp).fillMaxWidth()) {
@@ -99,15 +102,16 @@ fun PhantomProcessGatePage(
     }
 }
 
-private data class GateEnvironment(val onWifi: Boolean, val notifications: Boolean) {
+private data class GateEnvironment(val onWifi: Boolean) {
     companion object {
         fun read(context: Context): GateEnvironment {
             val connectivity = context.getSystemService(ConnectivityManager::class.java)
             val wifi = runCatching {
-                connectivity?.getNetworkCapabilities(connectivity.activeNetwork)
-                    ?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+                connectivity?.allNetworks?.any { network ->
+                    connectivity.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+                } == true
             }.getOrDefault(true)
-            return GateEnvironment(wifi, WirelessAdbPairingService.notificationsEnabled(context))
+            return GateEnvironment(wifi)
         }
     }
 }
@@ -118,9 +122,9 @@ private fun FixGroup(
     stage: Stage,
     environment: GateEnvironment,
     compact: Boolean,
+    applyingSavedPairing: Boolean,
     onOpenDeveloperOptions: () -> Unit,
     onFixWithWirelessDebugging: () -> Unit,
-    onOpenNotificationSettings: () -> Unit,
     onCancel: () -> Unit,
 ) {
     val pairing = stage is Stage.Waiting || stage is Stage.CodeNeeded || stage is Stage.Working
@@ -130,10 +134,15 @@ private fun FixGroup(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             when {
+                applyingSavedPairing -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Body(stringResource(R.string.adbpair_applying))
+                }
                 pairing -> PairingProgress(stage, onCancel)
                 hasToggle -> {
                     Body(stringResource(R.string.gate_toggle_steps))
                     PrimaryButton(stringResource(R.string.gate_open_dev), compact = compact, onClick = onOpenDeveloperOptions)
+                    SecondaryButton(stringResource(R.string.gate_use_wireless_instead), compact = compact, enabled = environment.onWifi, onClick = onFixWithWirelessDebugging)
                 }
                 else -> {
                     Body(stringResource(R.string.gate_no_toggle))
@@ -141,7 +150,7 @@ private fun FixGroup(
                     PrimaryButton(
                         if (stage is Stage.Failed) stringResource(R.string.store_try_again) else stringResource(R.string.gate_fix_for_me),
                         compact = compact,
-                        enabled = environment.onWifi && environment.notifications,
+                        enabled = environment.onWifi,
                         onClick = onFixWithWirelessDebugging,
                     )
                 }
@@ -149,10 +158,6 @@ private fun FixGroup(
             if (!hasToggle && !pairing) {
                 if (!environment.onWifi) {
                     Body(stringResource(R.string.gate_needs_wifi), warn = true)
-                }
-                if (!environment.notifications) {
-                    Body(stringResource(R.string.gate_needs_notifications), warn = true)
-                    SecondaryButton(stringResource(R.string.gate_allow_notifications), compact = compact, onClick = onOpenNotificationSettings)
                 }
             }
         }
@@ -214,7 +219,6 @@ private fun OtherWays(
     compact: Boolean,
     onOpenDeveloperOptions: () -> Unit,
     onFixWithWirelessDebugging: () -> Unit,
-    onEnterAddressManually: () -> Unit,
     onCopyCommand: () -> Unit,
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
@@ -230,23 +234,38 @@ private fun OtherWays(
             modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (hasToggle) {
-                SecondaryButton(stringResource(R.string.gate_use_wireless_instead), compact = true, onClick = onFixWithWirelessDebugging)
-            } else {
+            if (!hasToggle) {
                 Body(stringResource(R.string.gate_some_roms))
                 SecondaryButton(stringResource(R.string.gate_open_dev), compact = true, onClick = onOpenDeveloperOptions)
             }
-            Body(stringResource(R.string.gate_manual_hint))
-            SecondaryButton(stringResource(R.string.gate_enter_manually), compact = true, onClick = onEnterAddressManually)
             Body(stringResource(R.string.gate_from_computer))
-            Text(
-                PhantomProcessLimit.adbCommand(),
-                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            AdbCommand()
             SecondaryButton(stringResource(R.string.gate_copy_command), compact = true, onClick = onCopyCommand)
         }
     }
+}
+
+@Composable
+private fun SideQuestGroup(compact: Boolean, onCopyCommand: () -> Unit) {
+    SettingsGroup(stringResource(R.string.gate_sidequest), compact = compact) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(if (compact) 10.dp else 14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Body(stringResource(R.string.gate_sidequest_steps))
+            AdbCommand()
+            PrimaryButton(stringResource(R.string.gate_copy_command), compact = compact, onClick = onCopyCommand)
+        }
+    }
+}
+
+@Composable
+private fun AdbCommand() {
+    Text(
+        PhantomProcessLimit.adbCommand(),
+        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @Composable
@@ -276,12 +295,12 @@ fun DeveloperDisplayChoiceDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.gate_choose_display))
-                TextButton(modifier = Modifier.fillMaxWidth(), onClick = onMainScreen) { Text(stringResource(R.string.gate_main_screen)) }
+                TextButton(modifier = Modifier.fillMaxWidth().focusGlide(CircleShape), onClick = onMainScreen) { Text(stringResource(R.string.gate_main_screen)) }
                 displays.forEach { (id, label) ->
-                    TextButton(modifier = Modifier.fillMaxWidth(), onClick = { onSecondaryScreen(id) }) { Text(label) }
+                    TextButton(modifier = Modifier.fillMaxWidth().focusGlide(CircleShape), onClick = { onSecondaryScreen(id) }) { Text(label) }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
+        confirmButton = { TextButton(onClick = onDismiss, modifier = Modifier.focusGlide(CircleShape)) { Text(stringResource(R.string.common_cancel)) } },
     )
 }

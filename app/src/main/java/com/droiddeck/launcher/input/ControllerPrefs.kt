@@ -19,8 +19,12 @@ object ControllerPrefs {
     )
 
     val opacities = listOf(40, 60, 80, 100)
+    val onScreenOpacityRange = 10..100
 
-    val sizes = listOf(80, 90, 100, 110, 125)
+    val sizes = listOf(80, 85, 90, 95, 100, 105, 110, 115, 120, 125)
+
+    val deadZones = listOf(0, 5, 8, 12, 15, 20, 25)
+    const val DEFAULT_DEAD_ZONE_PERCENT = 12
 
     val mappable = listOf(
         "a" to R.string.ctrl_button_a, "b" to R.string.ctrl_button_b, "x" to R.string.ctrl_button_x, "y" to R.string.ctrl_button_y,
@@ -42,6 +46,7 @@ object ControllerPrefs {
         val size: Int,
         val stickClick: Boolean,
         val adaptiveSticks: Boolean,
+        val onScreenOpacity: Int,
         val rumble: Boolean,
         val steamButton: Boolean,
         val qamButton: Boolean,
@@ -51,6 +56,7 @@ object ControllerPrefs {
         val snap: Boolean,
         val customLayout: Boolean,
         val mapping: Map<String, String>,
+        val deadZone: Int,
     )
 
     internal fun prefs(context: Context) = context.getSharedPreferences("controller", Context.MODE_PRIVATE)
@@ -62,16 +68,18 @@ object ControllerPrefs {
             opacity = p.getInt("opacity", 100).takeIf { it in opacities } ?: 100,
             size = p.getInt("size", 100).takeIf { it in sizes } ?: 100,
             stickClick = p.getBoolean("stickClick", true),
-            adaptiveSticks = p.getBoolean("adaptiveSticks", true),
+            adaptiveSticks = p.getBoolean("adaptiveSticks", false),
+            onScreenOpacity = onScreenOpacity(context),
             rumble = rumbleEnabled(context),
             steamButton = p.getBoolean("steamButton", true),
             qamButton = p.getBoolean("qamButton", true),
             keyboardButton = p.getBoolean("keyboardButton", true),
             selectSteam = p.getBoolean("selectSteam", false),
             joyConVr = joyConVr(context),
-            snap = p.getBoolean("snap", true),
+            snap = snap(context),
             customLayout = p.all.keys.any { it.startsWith("layout.") },
             mapping = mappable.associate { (id, _) -> id to target(context, id) },
+            deadZone = deadZone(context),
         )
     }
 
@@ -80,11 +88,6 @@ object ControllerPrefs {
 
     fun setTarget(context: Context, id: String, target: String) {
         prefs(context).edit().putString("map.$id", target).apply()
-    }
-
-    fun resetMapping(context: Context) {
-        val p = prefs(context)
-        p.edit().apply { p.all.keys.filter { it.startsWith("map.") }.forEach { remove(it) } }.apply()
     }
 
     fun setTint(context: Context, tint: Int) {
@@ -103,11 +106,25 @@ object ControllerPrefs {
         prefs(context).edit().putBoolean("stickClick", on).apply()
     }
 
+    fun onScreenOpacity(context: Context): Int =
+        prefs(context).getInt("onScreenOpacity", 100).coerceIn(onScreenOpacityRange)
+
+    fun setOnScreenOpacity(context: Context, percent: Int) {
+        prefs(context).edit().putInt("onScreenOpacity", percent.coerceIn(onScreenOpacityRange)).apply()
+    }
+
     fun setAdaptiveSticks(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("adaptiveSticks", on).apply()
     }
 
     fun rumbleEnabled(context: Context): Boolean = prefs(context).getBoolean("rumble", true)
+
+    fun deadZone(context: Context): Int =
+        prefs(context).getInt("deadZone", DEFAULT_DEAD_ZONE_PERCENT).takeIf { it in deadZones } ?: DEFAULT_DEAD_ZONE_PERCENT
+
+    fun setDeadZone(context: Context, percent: Int) {
+        prefs(context).edit().putInt("deadZone", percent).apply()
+    }
 
     fun setRumble(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("rumble", on).apply()
@@ -115,10 +132,6 @@ object ControllerPrefs {
 
     fun setSteamButton(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("steamButton", on).apply()
-    }
-
-    fun setQamButton(context: Context, on: Boolean) {
-        prefs(context).edit().putBoolean("qamButton", on).apply()
     }
 
     fun setKeyboardButton(context: Context, on: Boolean) {
@@ -134,6 +147,8 @@ object ControllerPrefs {
     fun setJoyConVr(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("joyConVr", on).apply()
     }
+
+    fun snap(context: Context): Boolean = prefs(context).getBoolean("snap", true)
 
     fun setSnap(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("snap", on).apply()
@@ -159,10 +174,5 @@ object ControllerPrefs {
 
     fun resetAll(context: Context) {
         prefs(context).edit().clear().putBoolean("rumble", true).apply()
-    }
-
-    fun resetAllLayouts(context: Context) {
-        val p = prefs(context)
-        p.edit().apply { p.all.keys.filter { it.startsWith("layout.") }.forEach { remove(it) } }.apply()
     }
 }

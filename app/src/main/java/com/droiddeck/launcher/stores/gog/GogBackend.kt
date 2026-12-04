@@ -11,10 +11,12 @@ import com.droiddeck.launcher.stores.StoreInstallRoot
 import com.droiddeck.launcher.stores.StoreInstalls
 import com.droiddeck.launcher.stores.StoreLanguage
 import com.droiddeck.launcher.stores.StoreLoginActivity
+import com.droiddeck.launcher.stores.StoreNet
 import com.droiddeck.launcher.stores.StoresState
 import com.droiddeck.launcher.stores.download.DownloadEntry
 import com.droiddeck.launcher.stores.download.DownloadQueue
 import com.droiddeck.launcher.stores.download.DownloadStage
+import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -26,6 +28,7 @@ object GogBackend : StoreBackend {
     }
 
     override fun signOut(context: Context) {
+        GogMaintenance.reset()
         GogPrefs.get(context).edit().remove("library_cache").remove("library_cache_v2").remove("library_synced_at").apply()
     }
 
@@ -39,19 +42,20 @@ object GogBackend : StoreBackend {
                 if (!quiet) StoresState.status[store] = app.getString(com.droiddeck.launcher.R.string.stores_sync_library)
             }
             val result = GogLibrary.sync(app, force, onStatus = { line -> if (!quiet) StoresState.post { StoresState.status[store] = line } }, onList = { list ->
-                // Mapped here, off the main thread: the listing paints the tab before any product is asked about.
                 val items = list.map { GogLibrary.toCatalogItem(app, it) }
-                // An empty listing is not news: posting it would drop the cards already on screen.
                 if (items.isNotEmpty()) StoresState.post { StoresState.library[store] = com.droiddeck.launcher.stores.mergeItems(StoresState.library[store], items) }
             }, onItems = { changed ->
-                // Only the products that came back are touched: a card already on screen keeps its object, and a product the grid has not seen yet is added where its title belongs.
                 val items = changed.map { GogLibrary.toCatalogItem(app, it) }
                 StoresState.post { StoresState.library[store] = com.droiddeck.launcher.stores.patchItems(StoresState.library[store], items) }
             })
             StoresState.post {
                 StoresState.status.remove(store)
                 when (result) {
-                    is GogLibrary.SyncResult.Ok -> { StoresState.library[store] = com.droiddeck.launcher.stores.mergeItems(StoresState.library[store], result.games.map { GogLibrary.toCatalogItem(app, it) }); StoresState.problems.remove(store) }
+                    is GogLibrary.SyncResult.Ok -> {
+                        StoresState.library[store] = com.droiddeck.launcher.stores.mergeItems(StoresState.library[store], result.games.map { GogLibrary.toCatalogItem(app, it) })
+                        StoresState.problems.remove(store)
+                        GogMaintenance.checkInstalled(app, StoresState.installed)
+                    }
                     is GogLibrary.SyncResult.Failed -> StoresState.problems[store] = result.message
                     GogLibrary.SyncResult.NotLoggedIn -> StoresState.problems[store] = StoresState.notSignedInLine(store)
                     GogLibrary.SyncResult.Busy -> {}
@@ -59,6 +63,8 @@ object GogBackend : StoreBackend {
             }
         }, "gog-sync").start()
     }
+
+    override fun search(context: Context, query: String): List<CatalogItem> = GogStoreCatalog.search(query)
 
     override fun loadShelves(context: Context, force: Boolean) {
         val app = context.applicationContext
@@ -85,6 +91,12 @@ object GogBackend : StoreBackend {
 
     override fun uninstall(context: Context, game: InstalledStoreGame) {}
 
+    private fun fetchLogo(id: String): String? =
+        runCatching { StoreNet.get("https://api.gog.com/v2/games/$id?locale=en-US")?.let { logoOf(JSONObject(it)) } }.getOrNull()
+
+    internal fun logoOf(v2: JSONObject): String? =
+        GogStoreCatalog.absolutize(v2.optJSONObject("_links")?.optJSONObject("logo")?.optString("href")).takeIf { it.startsWith("https://") }
+
     private class InstallJob(val app: Context, val game: GogGame, val item: CatalogItem, val folder: File) : DownloadQueue.DownloadJob {
         private val cancelled = AtomicBoolean(false)
 
@@ -93,31 +105,40 @@ object GogBackend : StoreBackend {
             StoreInstalls.begin(folder, Store.GOG, game.gameId, game.title, item.tallImageUrl ?: item.imageUrl, item.imageUrl)
             var downloading = false
             val language = item.extra[StoreLanguage.EXTRA] ?: StoreLanguage.preferredCode(app)
-            val result = GogDownloadManager.install(app, game, folder, object : GogDownloadManager.Callback {
-                override fun onProgress(message: String, pct: Int) {
-                    when {
-                        message.startsWith("Finishing") -> handle.stage(DownloadStage.INSTALL, message)
-                        message.startsWith("Downloading") || message.startsWith("Verified") || message.startsWith("Resuming") -> {
-                            if (!downloading) { downloading = true; handle.stage(DownloadStage.DOWNLOAD, message) } else handle.progress(-1, -1, message)
+            val result = try {
+                GogDownloadManager.install(app, game, folder, object : GogDownloadManager.Callback {
+                    override fun onProgress(message: String, pct: Int) {
+                        when {
+                            message.startsWith("Finishing") || message.startsWith("Extracting") -> handle.stage(DownloadStage.INSTALL, message)
+                            message.startsWith("Downloading") || message.startsWith("Verified") || message.startsWith("Resuming") -> {
+                                if (!downloading) { downloading = true; handle.stage(DownloadStage.DOWNLOAD, message) } else handle.progress(-1, -1, message)
+                            }
+                            else -> handle.stage(DownloadStage.MANIFEST, message)
                         }
-                        else -> handle.stage(DownloadStage.MANIFEST, message)
                     }
+                    override fun onBytes(done: Long, total: Long, speedBps: Long) { handle.progress(done, total, null, speedBps) }
+                    override fun onLog(line: String) { handle.log(line) }
+                    override fun onSizes(downloadBytes: Long, diskBytes: Long) { handle.diskSize(diskBytes) }
+                    override fun onStage(stage: String, done: Long, total: Long, items: Int, itemsTotal: Int) {
+                        handle.stage(when (stage) { "check" -> DownloadStage.MANIFEST; "verify" -> DownloadStage.VERIFY; else -> DownloadStage.INSTALL })
+                        handle.stageProgress(done, total, items, itemsTotal, bytes = stage == "install")
+                    }
+                }, cancelled, language)
+            } catch (t: Throwable) {
+                if (t is GogDownloadManager.InstallerException && !cancelled.get()) {
+                    StoreInstalls.discard(app, folder, listOf(File(folder, ".gog_chunks")))
                 }
-                override fun onBytes(done: Long, total: Long, speedBps: Long) { handle.progress(done, total, null, speedBps) }
-                override fun onLog(line: String) { handle.log(line) }
-                override fun onSizes(downloadBytes: Long, diskBytes: Long) { handle.diskSize(diskBytes) }
-                override fun onStage(stage: String, done: Long, total: Long, items: Int, itemsTotal: Int) {
-                    handle.stage(when (stage) { "check" -> DownloadStage.MANIFEST; "verify" -> DownloadStage.VERIFY; else -> DownloadStage.INSTALL })
-                    handle.stageProgress(done, total, items, itemsTotal, bytes = stage == "install")
-                }
-            }, cancelled, language) ?: return null
+                throw t
+            } ?: return null
             if (cancelled.get()) return null
             handle.stage(DownloadStage.INSTALL, app.getString(com.droiddeck.launcher.R.string.stores_registering))
             val installedLanguage = result.language?.takeIf { it.isNotEmpty() } ?: language
             val sidecar = StoreGameSidecar(
                 Store.GOG, game.gameId, game.title, exe = result.exeRelative.ifEmpty { "" },
+                workdir = result.workDir,
                 installVersion = result.buildId, installedAt = System.currentTimeMillis(),
                 cover = item.tallImageUrl ?: item.imageUrl, hero = item.imageUrl,
+                logo = item.logoUrl ?: fetchLogo(game.gameId),
                 extra = mapOf(com.droiddeck.launcher.frontend.WinCompSources.GOG_DEPENDENCIES to result.dependencies.joinToString(","))
                     + (if (result.dependenciesRead) mapOf(com.droiddeck.launcher.frontend.WinCompSources.LIST_READ to "1") else emptyMap())
                     + mapOf(StoreLanguage.EXTRA to installedLanguage),

@@ -11,7 +11,7 @@ object GameRemoval {
     enum class Kind { STORE, SHORTCUT, LAUNCHER }
 
     fun kind(game: Library.SteamGame): Kind = when {
-        game.library == Library.EPIC_LAUNCHER -> Kind.LAUNCHER
+        game.library == Library.EPIC_LAUNCHER || game.library == Library.BATTLENET_LAUNCHER -> Kind.LAUNCHER
         game.library == Library.ADDED && game.source == Library.ADDED -> Kind.SHORTCUT
         else -> Kind.STORE
     }
@@ -21,7 +21,7 @@ object GameRemoval {
     fun steamFiles(game: Library.SteamGame): SteamFiles? {
         val dir = game.gameFiles ?: return null
         val common = dir.parentFile ?: return null
-        if (common.name != "common") return null
+        if (common.name != (if (game.soundtrack) "music" else "common")) return null
         val steamapps = common.parentFile ?: return null
         if (steamapps.name != "steamapps") return null
         val manifest = File(steamapps, "appmanifest_${game.appId}.acf")

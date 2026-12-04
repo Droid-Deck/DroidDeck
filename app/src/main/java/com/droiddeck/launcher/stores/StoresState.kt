@@ -9,14 +9,13 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.stores.download.DownloadEntry
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 object StoresState {
     private const val TAG = "Stores"
     private const val SEARCH_DELAY_MS = 400L
+    private const val LIBRARY_RETRY_MS = 60_000L
     private val main = Handler(Looper.getMainLooper())
 
     val accounts = mutableStateMapOf<Store, String>()
@@ -75,27 +74,37 @@ object StoresState {
 
     fun register(backend: StoreBackend) { backends[backend.store] = backend }
 
+    private val refreshRequests = java.util.concurrent.atomic.AtomicInteger()
+
     fun refresh(context: Context) {
         val app = context.applicationContext
         com.droiddeck.launcher.stores.download.SavedQueue.restore(app)
-        background("stores-refresh") {
-            val found = Store.entries.mapNotNull { store -> StoreAccounts.signedInAs(app, store)?.let { store to it } }
-            val onDisk = StoreInstallRoot.gameFolders(app).mapNotNull { folder ->
-                StoreGameSidecar.read(folder)?.takeIf { it.isInstalled }?.let { InstalledStoreGame(it, folder) }
-            }
-            val partial = StoreInstallRoot.unfinished(app)
-            val version = if (StoresNative.available) StoresNative.version ?: "" else ""
-            main.post {
-                androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
-                    val restored = found.toMap()
-                    accounts.keys.toList().filter { it !in restored }.forEach { accounts.remove(it) }
-                    accounts.putAll(restored)
-                    installed = onDisk
-                    unfinished = partial
-                    engine = version
-                    accountsLoaded = true
+        if (refreshRequests.getAndIncrement() > 0) return
+        var seen = 0
+        background("stores-refresh", onFailure = { if (refreshRequests.getAndSet(0) > seen) main.post { refresh(app) } }) {
+            do {
+                seen = refreshRequests.get()
+                runCatching { com.droiddeck.launcher.stores.battlenet.BattleNetClient.syncAccount(app) }
+                runCatching { com.droiddeck.launcher.stores.steam.SteamStore.syncAccount(app) }
+                val found = Store.entries.mapNotNull { store -> StoreAccounts.displayName(app, store)?.let { store to it } }
+                val onDisk = StoreInstallRoot.gameFolders(app).mapNotNull { folder ->
+                    StoreGameSidecar.read(folder)?.takeIf { it.isInstalled || it.state == StoreGameSidecar.STATE_UPDATING }?.let { InstalledStoreGame(it, folder) }
+                } + runCatching { com.droiddeck.launcher.stores.battlenet.BattleNetBackend.installedGames(app) }.getOrDefault(emptyList())
+                val partial = StoreInstallRoot.unfinished(app)
+                val version = if (StoresNative.available) StoresNative.version ?: "" else ""
+                main.post {
+                    androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
+                        val restored = found.toMap()
+                        accounts.keys.toList().filter { it !in restored }.forEach { accounts.remove(it); libraryAsked.remove(it) }
+                        accounts.putAll(restored)
+                        installed = onDisk
+                        unfinished = partial
+                        engine = version
+                        accountsLoaded = true
+                    }
+                    com.droiddeck.launcher.stores.gog.GogMaintenance.checkInstalled(app, onDisk)
                 }
-            }
+            } while (!refreshRequests.compareAndSet(seen, 0))
         }
     }
 
@@ -111,6 +120,8 @@ object StoresState {
 
     var unfinished by mutableStateOf<List<StoreInstallRoot.Unfinished>>(emptyList())
         internal set
+
+    var steamPicking by mutableStateOf<CatalogItem?>(null)
 
     fun isUnfinished(item: CatalogItem): Boolean = unfinished.any {
         it.store == item.store && (it.id == item.id || (it.id == null && it.folder.name == StoreInstallRoot.folderName(item.title, item.id)))
@@ -129,7 +140,13 @@ object StoresState {
     fun installedGame(store: Store, id: String): InstalledStoreGame? = installed.firstOrNull { it.sidecar.store == store && it.sidecar.id == id }
 
     fun detailItem(store: Store, id: String): CatalogItem? = detailCatalogItem(
-        store, id, library[store].orEmpty(), found[store].orEmpty(), shelves[store],
+        store, id, library[store].orEmpty(),
+        found[store].orEmpty() + when (store) {
+            Store.ITCH -> com.droiddeck.launcher.stores.itch.ItchBrowseState.items + com.droiddeck.launcher.stores.itch.ItchCollections.items()
+            Store.GAMEJOLT -> com.droiddeck.launcher.stores.gamejolt.GameJoltBrowseState.items + com.droiddeck.launcher.stores.gamejolt.GameJoltCollections.items()
+            else -> emptyList()
+        },
+        shelves[store],
     )
 
     fun open(context: Context, store: Store, force: Boolean = false) {
@@ -138,6 +155,17 @@ object StoresState {
         if (!isSignedIn(store)) return
         if (force || !library.containsKey(store)) backend.syncLibrary(app, force)
         if (force || !shelves.containsKey(store)) backend.loadShelves(app, force)
+    }
+
+    private val libraryAsked = java.util.concurrent.ConcurrentHashMap<Store, Long>()
+
+    fun loadLibrary(context: Context, store: Store) {
+        if (!isSignedIn(store) || library.containsKey(store)) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        val asked = libraryAsked[store]
+        if (asked != null && now - asked < LIBRARY_RETRY_MS) return
+        libraryAsked[store] = now
+        backends[store]?.syncLibrary(context.applicationContext, false)
     }
 
     fun preview(context: Context, store: Store) {
@@ -166,6 +194,7 @@ object StoresState {
 
     fun signIn(context: Context, store: Store) {
         expired.remove(store)
+        libraryAsked.remove(store)
         backends[store]?.signIn(context) ?: logLine("${store.label}: this build has no sign-in for it yet")
     }
 
@@ -176,15 +205,26 @@ object StoresState {
             backend?.signOut(app)
             if (store == Store.GOG) com.droiddeck.launcher.stores.gog.GogComet.replaceAccount { StoreAccounts.clear(app, store) }
             else if (store != Store.XBOX || backend == null) StoreAccounts.clear(app, store)
+            StoreLibraryCache.clear(app, store)
+            if (store == Store.GAMEJOLT) {
+                com.droiddeck.launcher.stores.gamejolt.GameJoltCollections.clear()
+                com.droiddeck.launcher.stores.gamejolt.GameJoltUpdates.clear(app)
+            }
+            if (store == Store.ITCH) {
+                com.droiddeck.launcher.stores.itch.ItchCollections.clear()
+                com.droiddeck.launcher.stores.itch.ItchUpdates.clear(app)
+            }
             main.post {
                 if (store == Store.XBOX && StoreAccounts.signedInAs(app, store) != null) return@post
-                accounts.remove(store); library.remove(store); status.remove(store); problems.remove(store)
+                accounts.remove(store); library.remove(store); status.remove(store); problems.remove(store); libraryAsked.remove(store)
+                if (store == Store.GOG) com.droiddeck.launcher.stores.gog.GogMaintenance.reset()
                 logLine("${store.label}: signed out")
             }
         }
     }
 
     var openDownloads by mutableStateOf(false)
+    var openGameRequest by mutableStateOf<String?>(null)
 
     private fun askForNotifications(context: Context) {
         val activity = context as? android.app.Activity ?: return
@@ -197,18 +237,58 @@ object StoresState {
     }
 
     var pendingInstall by mutableStateOf<CatalogItem?>(null)
+    var itchPicking by mutableStateOf<CatalogItem?>(null)
+    var gameJoltPicking by mutableStateOf<CatalogItem?>(null)
+
+    /** Store cards whose free game is being added to the account. */
+    val claiming = mutableStateMapOf<String, Boolean>()
+
+    fun canClaim(item: CatalogItem): Boolean = !item.accessible && isSignedIn(item.store) && backends[item.store]?.canClaim(item) == true
+
+    /** Adds a free game to the account, then refreshes the library so it can be installed; [failed] runs when the store refused. */
+    fun claim(context: Context, item: CatalogItem, failed: () -> Unit) {
+        val backend = backends[item.store] ?: return failed()
+        if (claiming.put(item.key, true) == true) return
+        val app = context.applicationContext
+        background("stores-claim", onFailure = { main.post { claiming.remove(item.key); failed() } }) {
+            val ok = backend.claim(app, item)
+            logLine("${item.store.label}: ${item.title} ${if (ok) "added to the library" else "could not be added; opening the store page"}")
+            if (ok) backend.syncLibrary(app, true)
+            main.post {
+                claiming.remove(item.key)
+                if (!ok) failed()
+            }
+        }
+    }
 
     fun requestInstall(context: Context, item: CatalogItem) {
         askForNotifications(context)
+        if (item.store == Store.STEAM) { com.droiddeck.launcher.stores.steam.SteamStore.requestInstall(context, item); return }
+        if (item.store == Store.ITCH && item.extra["uploadId"].isNullOrEmpty()) { itchPicking = item; return }
+        if (item.store == Store.GAMEJOLT && item.extra["buildId"].isNullOrEmpty()) { gameJoltPicking = item; return }
         if (isUnfinished(item)) { install(context, item); return }
         val targets = StoreInstallRoot.targets(context)
-        if (targets.size > 1 || StoreLanguage.selectable(item.store)) pendingInstall = item
-        else install(context, item, targets.first().root)
+        val preferred = StoreInstallRoot.defaultTarget(context)
+        val wantedExternal = SessionPrefs.defaultStorage(context) == SessionPrefs.DEFAULT_STORAGE_EXTERNAL
+        if (preferred != null) SessionPrefs.setStoresInstallTarget(context, preferred.root.absolutePath)
+        when {
+            preferred != null && !StoreLanguage.selectable(item.store) -> {
+                install(context, item, preferred.root)
+            }
+            targets.size > 1 || wantedExternal || StoreLanguage.selectable(item.store) -> pendingInstall = item
+            else -> install(context, item, targets.first().root)
+        }
     }
 
     fun install(context: Context, item: CatalogItem, root: java.io.File? = null, language: String? = null) {
         val app = context.applicationContext
-        val folder = StoreInstallRoot.folderFor(app, item.store, item.id, item.title, root ?: StoreInstallRoot.installRoot(app))
+        if (item.store == Store.STEAM) { com.droiddeck.launcher.stores.steam.SteamStore.restore(app, item); return }
+        val targetRoot = root ?: StoreInstallRoot.defaultTarget(app)?.root ?: StoreInstallRoot.installRoot(app)
+        if (item.store == Store.BATTLENET && !com.droiddeck.launcher.stores.battlenet.BattleNetInstall.headless(item)) {
+            backends[item.store]?.install(app, item, targetRoot)
+            return
+        }
+        val folder = StoreInstallRoot.folderFor(app, item.store, item.id, item.title, targetRoot)
         val target = folder.parentFile!!.parentFile!!
         val code = language?.takeIf { it.isNotBlank() } ?: StoreLanguage.preferredCode(app)
         val tagged = if (StoreLanguage.selectable(item.store)) item.copy(extra = item.extra + (StoreLanguage.EXTRA to code)) else item
@@ -240,15 +320,35 @@ object StoresState {
         val key = "${game.sidecar.store.id}:${game.sidecar.id}"
         uninstalling[key] = 0f
         background("stores-uninstall", onFailure = { main.post { uninstalling.remove(key); onDone() } }) {
-            runCatching { backends[game.sidecar.store]?.uninstall(app, game) }
-            StoreInstalls.uninstall(app, game, progress = { f -> main.post { if (key in uninstalling) uninstalling[key] = f } }, removed = {
-                main.post {
-                    installed = installed.filterNot { it.folder.absolutePath == game.folder.absolutePath }
-                    uninstalling.remove(key)
-                }
-            })
-            main.post(onDone)
+            if (!com.droiddeck.launcher.stores.download.DownloadQueue.stopForRemoval(app, key)) {
+                logLine("kept \"${game.sidecar.title}\": its download or update is still running")
+                main.post { uninstalling.remove(key); onDone() }
+                return@background
+            }
+            try {
+                StoreInstalls.awaitDiscard(game.folder)
+                uninstallHeld(app, game, key, onDone)
+            } finally {
+                com.droiddeck.launcher.stores.download.DownloadQueue.releaseRemoval(key)
+            }
         }
+    }
+
+    private fun uninstallHeld(app: Context, game: InstalledStoreGame, key: String, onDone: () -> Unit) {
+        runCatching { backends[game.sidecar.store]?.uninstall(app, game) }
+        if (game.sidecar.store == Store.BATTLENET && com.droiddeck.launcher.runtime.BattleNet.games(app).any { it.folder.absolutePath == game.folder.absolutePath }) {
+            main.post { uninstalling.remove(key); onDone() }
+            return
+        }
+        StoreInstalls.uninstall(app, game, progress = { f -> main.post { if (key in uninstalling) uninstalling[key] = f } }, removed = {
+            main.post {
+                installed = installed.filterNot { it.folder.absolutePath == game.folder.absolutePath }
+                uninstalling.remove(key)
+                if (game.sidecar.store == Store.ITCH) com.droiddeck.launcher.stores.itch.ItchUpdates.applied(app, key)
+                if (game.sidecar.store == Store.GAMEJOLT) com.droiddeck.launcher.stores.gamejolt.GameJoltUpdates.applied(app, key)
+            }
+        })
+        main.post(onDone)
     }
 
     @Volatile var libraryListener: (() -> Unit)? = null
@@ -262,7 +362,7 @@ object StoresState {
         val text = StoreLog.redactLine(raw)
         Log.i(TAG, text)
         val app = appContext ?: return
-        StoreLogFiles.append(app, "${synchronized(CLOCK) { CLOCK.format(Date()) }}  $text")
+        StoreLogFiles.stamped(app, text)
     }
 
     private var appContext: Context? = null
@@ -281,10 +381,6 @@ object StoresState {
 
     internal fun post(block: () -> Unit) = main.post(block)
 
-    /**
-     * A worker thread whose failure is logged. An uncaught exception on a plain Thread reaches the crash
-     * handler, which ends the whole app, and none of these jobs is worth that.
-     */
     private fun background(name: String, onFailure: () -> Unit = {}, block: () -> Unit) {
         Thread({
             try {
@@ -295,8 +391,6 @@ object StoresState {
             }
         }, name).start()
     }
-
-    private val CLOCK = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
 }
 
 interface StoreBackend {
@@ -306,6 +400,12 @@ interface StoreBackend {
     fun syncLibrary(context: Context, force: Boolean)
     fun loadShelves(context: Context, force: Boolean)
     fun search(context: Context, query: String): List<CatalogItem> = emptyList()
+
+    /** Whether this store can add a free game to the account itself, rather than through its website. */
+    fun canClaim(item: CatalogItem): Boolean = false
+
+    /** Adds a free game to the account; true once the store has it in the account's library. */
+    fun claim(context: Context, item: CatalogItem): Boolean = false
     fun install(context: Context, item: CatalogItem, root: java.io.File)
     fun uninstall(context: Context, game: InstalledStoreGame)
 }

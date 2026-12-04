@@ -14,6 +14,10 @@ internal class XboxCredentials(private val app: Context, expectedGeneration: Str
     val name = "droiddeck-xbox-${UUID.randomUUID()}"
     private val generation = lifecycle(app, expectedGeneration) { it }
     private val server = LocalServerSocket(name)
+    private val loopback = java.net.ServerSocket(0, 8, java.net.InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
+    val port: Int get() = loopback.localPort
+    val key: String = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+    @Volatile private var loopbackUsed = false
     @Volatile private var closed = false
     private val bound = java.util.concurrent.CountDownLatch(1)
     private var backend: Process? = null
@@ -29,8 +33,13 @@ internal class XboxCredentials(private val app: Context, expectedGeneration: Str
     }
 
     private fun rejected(reason: String): Boolean {
-        android.util.Log.w("XboxCredentials", "Rejected credential peer: $reason")
+        note("Rejected credential peer: $reason")
         return false
+    }
+
+    private fun note(text: String) {
+        android.util.Log.w("XboxCredentials", text)
+        com.droiddeck.launcher.stores.StoreLogFiles.stamped(app, "Xbox credentials: $text")
     }
 
     private fun authorized(pid: Int): Boolean {
@@ -55,13 +64,30 @@ internal class XboxCredentials(private val app: Context, expectedGeneration: Str
         if (root <= 0 || pid <= 0) return null
         val status = java.io.File("/proc/$pid/status").readLines()
         val tracer = status.first { it.startsWith("TracerPid:") }.substringAfter(':').trim().toInt()
-        val tracerGroup = java.io.File("/proc/$tracer/status").readLines()
-            .first { it.startsWith("Tgid:") }.substringAfter(':').trim().toInt()
-        if (tracerGroup != root) return null
+        if (tracer != 0) {
+            // under proot, every guest process is traced by the proot the app started
+            val tracerGroup = java.io.File("/proc/$tracer/status").readLines()
+                .first { it.startsWith("Tgid:") }.substringAfter(':').trim().toInt()
+            if (tracerGroup != root) return null
+        } else if (!descendsFrom(pid, root)) {
+            // without proot, the process the app started is the backend itself (or its parent)
+            return null
+        }
         val executable = android.system.Os.stat(binary.path)
         if (!mapsBackend(java.io.File("/proc/$pid/maps").readText(), binary.path, executable.st_ino))
             return null
         return java.io.File("/proc/$pid/stat").readText().substringAfterLast(") ").split(' ')[19] + ":${executable.st_dev}:${executable.st_ino}"
+    }
+
+    private fun descendsFrom(pid: Int, root: Int): Boolean {
+        var current = pid
+        repeat(32) {
+            if (current == root) return true
+            if (current <= 1) return false
+            current = java.io.File("/proc/$current/status").readLines()
+                .firstOrNull { it.startsWith("PPid:") }?.substringAfter(':')?.trim()?.toIntOrNull() ?: return false
+        }
+        return false
     }
 
     fun signalBackend(signal: Int) {
@@ -73,33 +99,119 @@ internal class XboxCredentials(private val app: Context, expectedGeneration: Str
         } }
     }
 
-    init {
-        Thread({
-            while (!closed) {
-                val socket = runCatching { server.accept() }.getOrNull() ?: break
-                socket.use {
-                    it.soTimeout = 10_000
-                    val reply = runCatching {
-                        val peer = it.peerCredentials
-                        check(peer.uid == android.os.Process.myUid() && authorized(peer.pid))
-                        val request = JSONObject(readLine(it.inputStream.buffered(), 2_097_152))
-                        storage(app) {
-                            check(!closed && epoch(app) == generation && authorized(peer.pid))
-                            answer(request)
-                        }
-                    }.getOrElse {
-                        android.util.Log.w("XboxCredentials", "Credential request rejected: ${it.javaClass.simpleName}")
-                        JSONObject().put("ok", false)
-                    }
-                    runCatching { it.outputStream.write((reply.toString() + "\n").toByteArray()) }
-                }
+    private fun <S> listen(route: String, accept: () -> S, serve: (S) -> Unit) = Thread({
+        var failures = 0
+        while (!closed) {
+            val socket = try { accept() } catch (e: Exception) {
+                if (closed) break
+                failures++
+                note("Credential $route accept failed: ${e.javaClass.simpleName}")
+                if (failures >= 20) { note("Credential $route listener stopped after repeated accept failures"); break }
+                Thread.sleep(100)
+                continue
             }
-        }, "xbox-credentials").start()
+            failures = 0
+            Thread({ serve(socket) }, "xbox-credentials-$route-request").start()
+        }
+    }, "xbox-credentials-$route").start()
+
+    private fun tracked(route: String, block: (step: (String) -> Unit) -> JSONObject): JSONObject {
+        val started = android.os.SystemClock.elapsedRealtime()
+        val stage = java.util.concurrent.atomic.AtomicReference("auth")
+        val done = java.util.concurrent.CountDownLatch(1)
+        val stages = java.util.Collections.synchronizedList(mutableListOf<String>())
+        var mark = started
+        val step = { next: String ->
+            val now = android.os.SystemClock.elapsedRealtime()
+            stages += "${stage.getAndSet(next)} ${now - mark} ms"
+            mark = now
+        }
+        Thread({
+            if (!done.await(8, java.util.concurrent.TimeUnit.SECONDS)) note("Credential $route request still in ${stage.get()} after 8 s")
+        }, "xbox-credentials-watch").apply { isDaemon = true; start() }
+        try {
+            return block(step)
+        } finally {
+            done.countDown()
+            step("done")
+            val total = android.os.SystemClock.elapsedRealtime() - started
+            if (total >= 2000) note("Credential $route request took $total ms (${stages.joinToString(", ")})")
+        }
     }
 
-    private fun answer(request: JSONObject): JSONObject {
+    init {
+        listen("socket", { server.accept() }) { socket ->
+            socket.use {
+                it.soTimeout = 10_000
+                val reply = tracked("socket") { step ->
+                    runCatching {
+                        val peer = it.peerCredentials
+                        check(peer.uid == android.os.Process.myUid() && authorized(peer.pid))
+                        step("read")
+                        val request = JSONObject(readLine(it.inputStream.buffered(), 2_097_152))
+                        step("lock")
+                        storage(app) {
+                            step("answer")
+                            check(!closed && epoch(app) == generation && authorized(peer.pid))
+                            answer(request, step)
+                        }
+                    }.getOrElse {
+                        note("Credential request rejected: ${it.javaClass.simpleName}")
+                        JSONObject().put("ok", false)
+                    }
+                }
+                runCatching { it.outputStream.write((reply.toString() + "\n").toByteArray()) }
+                    .onFailure { failure -> note("Credential reply not delivered: ${failure.javaClass.simpleName}") }
+            }
+        }
+        listen("loopback", { loopback.accept() }) { socket ->
+            socket.use {
+                it.soTimeout = 10_000
+                val reply = tracked("loopback") { step ->
+                    runCatching {
+                        val input = it.getInputStream().buffered()
+                        check(it.inetAddress.isLoopbackAddress)
+                        if (!java.security.MessageDigest.isEqual(readLine(input, 128).toByteArray(), key.toByteArray())) {
+                            rejected("loopback-key"); error("loopback key")
+                        }
+                        if (!loopbackOwner(it.port)) { rejected("loopback-owner"); error("loopback owner") }
+                        check(bound.await(5, java.util.concurrent.TimeUnit.SECONDS) && backend?.isAlive == true)
+                        if (!loopbackUsed) { loopbackUsed = true; note("Backend reached the app over the loopback fallback") }
+                        step("read")
+                        val request = JSONObject(readLine(input, 2_097_152))
+                        step("lock")
+                        storage(app) {
+                            step("answer")
+                            check(!closed && epoch(app) == generation)
+                            answer(request, step)
+                        }
+                    }.getOrElse { failure ->
+                        note("Credential request rejected: ${failure.javaClass.simpleName}")
+                        JSONObject().put("ok", false)
+                    }
+                }
+                runCatching { it.getOutputStream().write((reply.toString() + "\n").toByteArray()) }
+                    .onFailure { failure -> note("Credential reply not delivered: ${failure.javaClass.simpleName}") }
+            }
+        }
+    }
+
+    private fun loopbackOwner(peerPort: Int): Boolean {
+        val uid = android.os.Process.myUid()
+        val rows = listOf("/proc/net/tcp", "/proc/net/tcp6").mapNotNull { runCatching { java.io.File(it).readLines().drop(1) }.getOrNull() }.flatten()
+        val owners = rows.mapNotNull { row ->
+            val fields = row.trim().split(Regex("\\s+"))
+            val local = fields.getOrNull(1)?.substringAfterLast(':')?.toIntOrNull(16)
+            val remote = fields.getOrNull(2)?.substringAfterLast(':')?.toIntOrNull(16)
+            if (local == peerPort && remote == loopback.localPort) fields.getOrNull(7)?.toIntOrNull() else null
+        }
+        return owners.isEmpty() || owners.all { it == uid }
+    }
+
+    private fun answer(request: JSONObject, step: (String) -> Unit = {}): JSONObject {
         val key = request.getString("key")
         require(key.isNotEmpty() && key.length <= 512)
+        step("record-read")
         val record = StoreAccounts.read(app, Store.XBOX)
         check(!StoreAccounts.isUnavailable(Store.XBOX))
         val json = record ?: JSONObject()
@@ -112,15 +224,16 @@ internal class XboxCredentials(private val app: Context, expectedGeneration: Str
                 require(bytes.length() <= 262_144)
                 for (i in 0 until bytes.length()) require(bytes.getInt(i) in 0..255)
                 slots.put(key, bytes)
+                step("record-save")
                 StoreAccounts.write(app, Store.XBOX, json)
             }
-            "remove" -> { slots.remove(key); StoreAccounts.write(app, Store.XBOX, json) }
+            "remove" -> { slots.remove(key); step("record-save"); StoreAccounts.write(app, Store.XBOX, json) }
             else -> error("Invalid credential operation")
         }
         return result
     }
 
-    override fun close() { closed = true; bound.countDown(); runCatching { server.close() } }
+    override fun close() { closed = true; bound.countDown(); runCatching { server.close() }; runCatching { loopback.close() } }
 
     companion object {
         val lock = Any()
@@ -136,10 +249,17 @@ internal class XboxCredentials(private val app: Context, expectedGeneration: Str
             block(current)
         }
         fun invalidate(app: Context, revoked: () -> Unit = {}) = storage(app) {
-            java.io.File(StoreAccounts.dir(app, Store.XBOX), "generation").writeText(UUID.randomUUID().toString())
-            StoreAccounts.clear(app, Store.XBOX)
-            revoked()
+            try {
+                java.io.File(StoreAccounts.dir(app, Store.XBOX), "generation").writeText(UUID.randomUUID().toString())
+                val device = StoreAccounts.read(app, Store.XBOX)?.optJSONObject("slots")?.opt(DEVICE_SLOT)
+                val kept = device != null && runCatching { StoreAccounts.write(app, Store.XBOX, deviceOnly(device)) }.isSuccess
+                if (!kept) StoreAccounts.clear(app, Store.XBOX)
+            } finally {
+                revoked()
+            }
         }
+        internal const val DEVICE_SLOT = "dev_license"
+        internal fun deviceOnly(device: Any): JSONObject = JSONObject().put("slots", JSONObject().put(DEVICE_SLOT, device))
         fun <T> storage(app: Context, block: () -> T): T = synchronized(lock) {
             java.io.RandomAccessFile(java.io.File(StoreAccounts.dir(app, Store.XBOX), "account.lock"), "rw").use { file ->
                 file.channel.lock().use { block() }

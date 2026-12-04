@@ -3,6 +3,21 @@
 How the Stores section (`app/src/main/java/com/droiddeck/launcher/stores/`, `ui/Stores*.kt`) fits
 the rest of the app, and the on-disk contract that makes a store game an ordinary added game.
 
+## Library and Stores
+
+The rail's Library (`ui/LibraryPage.kt`, rail key `games`) lists every owned game: installed ones
+from the scanned library (`FrontEndState.steamGames`: Steam, added folders, store installs), then,
+under Not installed, each signed-in store's `StoresState.library` products that are not. An
+installed game claims its product by `"<source>:<storeId>" == CatalogItem.key`, so nothing shows
+twice. Stores is only for getting games: a store opens on its storefront (search, then the shelves)
+under a profile strip whose "Owned games in Library" opens the Library filtered to that store. The
+Epic Games Launcher (open, settings, uninstall, install) lives in Epic's profile strip.
+
+Every game opens one page (`ui/GameDetail.kt`) from either place: the hero and its actions by state
+(installed, downloading, failed, unfinished, owned, not owned), then tabs LB/RB cycle through:
+About, Achievements, Launch, Saves & cloud and Install, each hidden when it has nothing to show.
+Library pages are `app:<appId>` for an installed game and `app:<store>:<id>` for a store product.
+
 ## Where a store game lives
 
 ```
@@ -14,9 +29,11 @@ the rest of the app, and the on-disk contract that makes a store game an ordinar
 ```
 
 The default root is the app's internal storage - the runtime's tree, `/root/Games/Stores`, no bind
-needed - whatever the session's Game storage setting says. When a card the app may write is in the
-device (`GameStorage.options`), Install asks "Install to" (internal / the card, free space shown;
-the last pick is only the dialog's default). A card's root is `<card app folder>/Games`; when the
+needed - whatever the session's Game storage setting says. **Setup > Storage > Default storage**
+can send new installs straight to internal storage or the first external target; with **Ask every
+time**, Install asks "Install to" when more than one target exists (internal / the card, free space
+shown; the last pick is only the dialog's default). An existing install is always resumed in place,
+and changing the default does not move it. A card's root is `<card app folder>/Games`; when the
 card is the Steam library the library's bind (`/mnt/droiddeck-sd`) already covers it, otherwise
 `SessionService` binds the root at `/mnt/droiddeck-stores/<volume uuid>`, so a shortcut's guest
 path - and its appid - is the same from one session to the next. Every root is
@@ -85,18 +102,22 @@ installed record (`StoreInstalls.complete`). Resume, update and repair are the s
   no cache (needs only the net peak); when even that does not fit the install is refused before any
   chunk request, naming the storage, the need, the free space and the shortfall.
 - **Progress**: the bar counts pending-file bytes written (not compressed chunk bytes), at most every
-  50 ms plus once per finished file. The run logs `epic: plan …` and `epic: summary mode=adaptive|narrow
+  50 ms plus once per finished file. A resumed run starts the bar at what earlier runs kept; on a
+  fresh install that includes the files already complete, so the bar carries on from the pause. The run logs `epic: plan …` and `epic: summary mode=adaptive|narrow
   files=… bytes_written=… avg_mbps=… fetches=… refetches=… peak_cache_mib=… hosts=…`.
 - **Cancel / pause / failure**: the cancel flag is forwarded within 250 ms; the run stops its
-  requests, joins its threads, removes every unfinished stage file and `.part` cache entry, and only
-  then returns. Swapped files stay; unswapped destinations keep their old content; the chunk cache
+  requests, joins its threads, removes every `.part` cache entry, and only then returns. On a cancel
+  or a download error each unfinished stage file is kept in the staging folder as
+  `<path id>-<sha1>-<size>.part`, with the written parts' offsets in `<same>.part.list`; the next run
+  fetches only the other parts and hashes the whole file once it is complete (a partial that no
+  longer matches the manifest, or whose file has no SHA-1 in it, is deleted). Any other failure removes the unfinished stage files. Swapped files stay; unswapped destinations keep their old content; the chunk cache
   stays for the next run. Success removes the cache and the staging folder (when only its marker is
   left).
 
 The staging folder is recognised by its `owner` marker (`DroidDeck Epic staging v1` + LF). Before
 the delta pass the run checks that the folder is a real directory at the expected canonical path,
-that the marker matches and that every other entry is a plain `.stage` file directly inside it; only
-then are those orphans deleted. Anything unexpected fails the run without deleting. A manifest path
+that the marker matches and that every other entry is a plain `.stage`, `.part` or `.part.list` file
+directly inside it; only then are the `.stage` orphans deleted. Anything unexpected fails the run without deleting. A manifest path
 naming the staging folder, an absolute path or a `..` segment is refused. `.stage` / `.part` files
 elsewhere in the game folder are never touched.
 
@@ -176,8 +197,15 @@ The appid Steam derives (CRC32 of the quoted exe plus the name, high bit set) is
 listing carries, so the live add and the writer never disagree. Uninstall removes the folder and the
 listing drops the entry; the live client is asked to remove it too.
 
-`Library.SteamGame.source` is `steam`, `gog`, `epic`, `amazon` or `added`; the Games tab shows it as
-a chip on every row and in the hero.
+`droiddeck-steam-shortcuts` merges each entry against the one Steam holds: a Target or Start In
+edited in Steam survives the client's restart. A target whose file is gone is not an edit to keep -
+it can only fail before the game starts - so the listing's exe replaces it, checked in the guest
+where the shortcut's paths live, as long as the folder holding it exists (a missing folder can be an
+unmounted card). #694 was a hand-typed Target that outlived the game update that removed its file,
+so every launch died with Wine's `Failed to create process ...: 2` before the game ran.
+
+`Library.SteamGame.source` is `steam`, `gog`, `epic`, `amazon` or `added`; the Library shows it as
+a chip on every tile and in the hero, and filters by it.
 
 ## Launch
 
@@ -190,7 +218,7 @@ game that needs arguments or environment gets `.droiddeck-launch.bat` (`StoreLau
 the variable it read the code into is cleared on that same line, so nothing of it is left in the
 game's environment. A launcher from an earlier build is rewritten before the next Epic launch.
 
-The code is minted for every launch, wherever it starts. The Games tab and Stores call
+The code is minted for every launch, wherever it starts. The game page calls
 `StoreLaunch.prepare` before they launch; the compat tool (`droiddeck-proton`,
 `droiddeck-proton-wrap`) runs `droiddeck-store-launch` before Proton on every real launch, the Steam
 client's Play button included. It finds the store launcher among Steam's arguments, reads the
@@ -198,7 +226,7 @@ sidecar beside it, and for an Epic game asks the app through `<session>/stores/r
 (`StoreLaunchRequests` → `StoreLaunch.epicCode`), waiting up to 5 s; the app writes the code into
 the game's folder itself. Each attempt logs `epic launch id=… code=yes|no reason=…`, never the code.
 
-An Epic game's launch choices are the Epic card in the Games tab's launch settings - "Epic sign-in
+An Epic game's launch choices are the Epic card in its page's Launch tab - "Epic sign-in
 (EOS)" (on) and "Launch offline" (off), stored in the sidecar's `epic` block so both launch paths
 read the same thing - and "Resolve Epic sign-in", which opens Epic's account page behind its
 sign-in in Android's browser.
@@ -212,11 +240,44 @@ picker. Its launcher sets five FuelPump variables frozen at install time: `FUEL_
 `AMAZON_GAMES_FUEL_DISPLAY_NAME` (the account name, `Player` without one). No Amazon Games SDK files
 are deployed into the prefix and `fuel.json` `PostInstall` steps are not run.
 
+GOG's registry data reaches the prefix before Proton starts: a `goggame-<id>.script` install action
+with `setRegistry` becomes a `.reg` import through the game's own Proton (`reg.exe import /reg:32`),
+once per script revision - `.droiddeck-gog-registry` in the prefix holds the import's hash - and a
+failed import is retried on the next launch. GOG completes some installs by running a support
+installer from the game folder (the script's `Execute` action); under ARM64 FEX that 32-bit
+self-extractor stops at "Path not found", so the values it installs are applied from
+`GOG_INSTALL_REGISTRY` in `droiddeck-store-launch` instead: The Witcher: Enhanced Edition's
+`HKLM\Software\CD Projekt Red\The Witcher` block and its text/voice languages (#694), without which
+`witcher.exe` exits during startup. The language comes from the installed product's
+`goggame-<id>.info`, and a script's own `setRegistry` entries always win over the built-in table.
+
+The script's `supportData` actions run right after: files and folders from the game folder
+(`{app}`) or its support files (`{supportDir}`, `support/<id>/`) are copied to `{userdocs}` and
+`{localappdata}` in the prefix, and `type: folder` without a source creates the folder. Mods such
+as one-click editions ship their `Plugins.txt` and INI files this way. Paths match without regard
+to case, links are copied as links, and a path outside those folders is refused. A file the
+player already has is replaced only when the action says `overwrite`. `.droiddeck-gog-support` in
+the prefix holds the actions' hash, so they run once per script revision and a player's later
+edits stay.
+
+A GOG game's exe comes from its own manifest first: `goggame-<id>.info`'s play task in category
+`game` (`isPrimary` first), or a primary `launcher` task for launcher games, whose `path` stays
+inside the folder; any other `goggame-*.info` in the folder supplies the task only when the
+product's own has none. The task's `workingDir` becomes the shortcut's Start In, and the install root
+when the task declares none - GOG's own default, and what a game in a subfolder such as
+`System/witcher.exe` needs to find its `Data` folder. Else the product's `temp_executable`, else a
+score over the folder's `.exe` files - a word of the game's title in the name first (Blood Omen's
+`kain.exe` over its `dxconfig.exe`), config and tool names (`config`, `settings`, `launcher`,
+`editor`, `crashreport`, …) last, shallower and bigger ahead on a tie. GOG's `galaxy_*.exe` support
+installer is never the game, whatever the manifest or the temp executable says: The Witcher ships it
+beside `launcher.exe` and its own `temp_executable` names it, and starting it runs the same 32-bit
+installer that fails under ARM64 with "Path not found" (issue #694).
+
 A game's web links reach Android: `droiddeck-store-launch` sets the prefix's
 `HKCU\Software\Wine\WineBrowser` `Browsers` to `/usr/local/bin/droiddeck-open-url`, which is also
 `xdg-open` first on the game's PATH, and hands http(s) addresses to the app, which opens them in
 Android's browser. EOS uses this when a sign-in needs a one-time step ("corrective action"): it
-falls back to a browser, the user approves on the phone, and the game signs in. `BL_DEBUG_BROWSER=1`
+falls back to a browser, the user approves on the phone, and the game signs in. `DD_DEBUG_BROWSER=1`
 in droiddeck-env adds `WINEDEBUG=+shell,+winebrowser`. Epic's EOS overlay is not provisioned (with
 it games exited while loading); an `OverlayPath` an earlier build wrote is removed at launch. The
 parked overlay work is on the branch `park/epic-eos-overlay`.
@@ -242,16 +303,45 @@ it, the cloud copies before an upload replaces them, under
 A game launched before Proton has made its prefix (a first launch) gets its download deferred: the
 request is answered at once (`result=deferred reason=no-prefix`) and the download runs as soon as
 the prefix's user folder appears, within a minute. Every path logs
-`cloud <store> <id> down|up result=ok|skipped|deferred|failed files= bytes= reason=`.
+`cloud <store> <id> down|up result=ok|skipped|deferred|failed files= bytes= reason=`. A failure adds
+`detail="..."`: the exception chain with the step (`list`, `get`, `put`), HTTP status, file and the
+start of the server's error body, with URLs cut to their host and tokens, secrets and codes redacted.
+GOG uploads stage their gzip body in the app's cache folder, which is created if it is missing.
 
 - **The folder:** GOG's public remote-config gives a location template per game (by its Galaxy client
   id), e.g. `<?APPLICATION_DATA_LOCAL_LOW?>/Hyperstrange/ELDERBORN`; Epic's catalog gives
   `CloudSaveFolder`, e.g. `{AppData}/Game/Saved/SaveGames`. `CloudSavePaths` expands it inside the
   game's prefix (`compatdata/<shortcut appid>/pfx/drive_c/users/steamuser`) or its install folder,
   case-insensitively, and refuses a path that leaves its boundary. A game whose store gives none
-  has no cloud saves.
+  has no cloud saves; a cached none is retried after a day.
+- **Galaxy SDK saves:** `cloudStorage.enabled` with an empty `locations` list is Galaxy SDK
+  IStorage, whose objects live under a location named `__default` in
+  `%LocalAppData%/GOG.com/Galaxy/Applications/<clientId>/Storage/Shared/Files`. It goes through the
+  same location-qualified handling below. GET peels gzip when `Content-Encoding` is gzip, or when
+  the object round-trips as GOG's PUT gzip (deflate 6, mtime 0); a gzip-format save is left intact.
+  PUT mirrors Galaxy's `CloudStorageCompressingClient`: each object is gzipped (deflate 6, mtime 0)
+  and sent with `Content-Encoding: gzip`, an `Etag` of the compressed bytes and
+  `X-Object-Meta-LocalLastModified` (`yyyy-MM-dd'T'HH:mm:ss+00:00`, from the local file mtime).
+  Galaxy's `CloudStorageRemoteClient` rejects an object without that metadata as `invalid data`
+  before it ever decompresses it; a live probe showed gzip + metadata downloads, while gzip alone,
+  or `User-Agent` metadata alone, fails. Objects older builds uploaded raw lack it, so
+  `CloudPlan.upSend` resends those unchanged files once. Automatic repair does not resend
+  conflicts; ordinary local changes still upload through `plan.transfer`.
+  An explicit forced upload sends every local GOG file, including unchanged files the service gives
+  no hash for, so a manual repair rewrites the whole folder.
+- **GOG names are location-qualified:** the cloud API lists `saves/user1.dat`, where `saves` is the
+  `name` of the selected `cloudStorage.locations` entry and the folder is that entry's `location`
+  (`.../Hollow Knight Silksong/default`). `GogCloud` strips the location segment for the local path
+  and puts it back for `HEAD`/`GET`/`PUT`; files from other locations are ignored. Builds before
+  this wrote `<location>/...` one folder too deep (`default/saves/user1.dat`); `migrateGogNested`
+  moves those copies up, deletes byte-identical leftovers and rewrites their baseline keys. The
+  migration runs once per game (`cloud_layout_<id>`), so a game that legitimately keeps a folder
+  named like the location is not relocated again; a non-prefixed listing is left unchanged.
 - **The services:** GOG `cloudstorage.gog.com/v1/<user>/<client>` with a token issued to the game's
-  own client (the client secret is kept at install; the Galaxy token is the fallback); Epic's
+  own client (the client secret is kept at install; the Galaxy token is the fallback). Every
+  cloudstorage request sends Galaxy's communication-service `User-Agent` (`GOG_CLOUD_UA`, the
+  same string Heroic's gogdl and Lutris send), and PUT repeats it as `X-Object-Meta-User-Agent`;
+  the bare `GOG Galaxy` value is now refused with HTTP 400 `invalid_version`. Epic's
   savesync data storage with signed read and write links (`EpicCloud` → `EpicSaveSync` → the Rust
   `epic/savesync.rs`; the template's root token and `{EpicId}` / `{AppName}` are read by
   `EpicSaveTemplate`).
@@ -289,7 +379,6 @@ report "the store engine is not available".
 | Setting | Pref | Where |
 |---|---|---|
 | Show Stores in the rail | `SessionPrefs.gameStoresEnabled` (off) | Setup › Stores |
-| Open a store on: Library · Store | `SessionPrefs.storesOpenTab` (library) | the chip row's cog, Setup › Stores |
 | Download speed tier | `SessionPrefs.gameStoresSpeedTier` (fast) | the cog, Setup › Stores, Downloads |
 | Downloads at a time | `SessionPrefs.gameStoresParallel` (1) | Downloads |
 | Install to (last pick, dialog default only) | `SessionPrefs.storesInstallTarget` | the Install dialog |

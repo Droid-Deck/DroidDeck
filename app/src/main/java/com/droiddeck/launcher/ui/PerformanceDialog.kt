@@ -24,6 +24,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.droiddeck.launcher.session.GpuClockPin
 import com.droiddeck.launcher.session.SessionPrefs
 
 class CoreRow(val core: Int, val label: String)
@@ -34,6 +35,7 @@ fun PerformancePage(
     clientOverride: Boolean,
     clientCores: Set<Int>,
     gameCores: Set<Int>,
+    paceCores: Boolean,
     tuSysmem: Boolean,
     zinkLazy: Boolean,
     glThread: Boolean,
@@ -46,9 +48,13 @@ fun PerformancePage(
     gpuClockPin: Boolean,
     prootNoSeccomp: Boolean,
     prootFastPath: Boolean,
+    nativeUserland: Boolean,
+    desktopAsUser: Boolean,
+    cursorComposite: Boolean,
     guestHostname: String,
     phantomWarning: String?,
     onClientOverride: (Boolean) -> Unit,
+    onPaceCores: (Boolean) -> Unit,
     onTuSysmem: (Boolean) -> Unit,
     onZinkLazy: (Boolean) -> Unit,
     onGlThread: (Boolean) -> Unit,
@@ -61,19 +67,19 @@ fun PerformancePage(
     onGpuClockPin: (Boolean) -> Unit,
     onProotNoSeccomp: (Boolean) -> Unit,
     onProotFastPath: (Boolean) -> Unit,
+    onNativeUserland: (Boolean) -> Unit,
+    onDesktopAsUser: (Boolean) -> Unit,
+    onCursorComposite: (Boolean) -> Unit,
     onGuestHostname: (String) -> Unit,
     onClientCore: (Int, Boolean) -> Unit,
     onGameCore: (Int, Boolean) -> Unit,
     onDismiss: () -> Unit,
+    embedded: Boolean = false,
 ) {
     val host = rememberMenuHost()
     val colors = MaterialTheme.colorScheme
     val coreItems = cores.map { it.core to it.label }
-    SettingsPage(
-        host, title = stringResource(R.string.perf_title),
-        lede = stringResource(R.string.perf_lede),
-        onBack = onDismiss,
-    ) {
+    val body: @Composable () -> Unit = {
         SettingsGroup(stringResource(R.string.perf_client_cores_group)) {
             ToggleRow(
                 host, "override", stringResource(R.string.perf_override),
@@ -90,6 +96,11 @@ fun PerformancePage(
                 host, "gameCores", stringResource(R.string.perf_game_cores),
                 stringResource(R.string.perf_game_cores_hint),
                 coreItems, gameCores, onToggle = onGameCore,
+            )
+            ToggleRow(
+                host, "paceCores", stringResource(R.string.perf_pace_cores),
+                stringResource(R.string.perf_pace_cores_hint),
+                paceCores, onChange = onPaceCores,
             )
         }
         SettingsGroup(stringResource(R.string.perf_client_ui)) {
@@ -114,13 +125,7 @@ fun PerformancePage(
                 gamescopeRealtime, onChange = onGamescopeRealtime,
             )
         }
-        SettingsGroup(stringResource(R.string.perf_gpu)) {
-            ToggleRow(
-                host, "gpuclock", stringResource(R.string.perf_gpuclock),
-                stringResource(R.string.perf_gpuclock_hint),
-                gpuClockPin, onChange = onGpuClockPin,
-            )
-        }
+        if (GpuClockPin.supported) GpuClockGroup(host, gpuClockPin, onChange = onGpuClockPin)
         SettingsGroup(stringResource(R.string.perf_fixes)) {
             ToggleRow(
                 host, "sysmem", stringResource(R.string.perf_sysmem),
@@ -154,9 +159,23 @@ fun PerformancePage(
             )
             ToggleRow(
                 host, "fastpath", stringResource(R.string.perf_fastpath),
-                if (prootNoSeccomp) stringResource(R.string.perf_fastpath_needs_seccomp)
-                else stringResource(R.string.perf_fastpath_hint),
-                prootFastPath && !prootNoSeccomp, enabled = !prootNoSeccomp, onChange = onProotFastPath,
+                when {
+                    nativeUserland -> stringResource(R.string.perf_fastpath_needs_proot)
+                    prootNoSeccomp -> stringResource(R.string.perf_fastpath_needs_seccomp)
+                    else -> stringResource(R.string.perf_fastpath_hint)
+                },
+                prootFastPath && !prootNoSeccomp && !nativeUserland, enabled = !prootNoSeccomp && !nativeUserland,
+                onChange = onProotFastPath,
+            )
+            ToggleRow(
+                host, "nativeuserland", stringResource(R.string.perf_native_userland),
+                stringResource(R.string.perf_native_userland_hint),
+                nativeUserland, onChange = onNativeUserland,
+            )
+            ToggleRow(
+                host, "cursorcomposite", stringResource(R.string.perf_cursor_composite),
+                stringResource(R.string.perf_cursor_composite_hint),
+                cursorComposite, onChange = onCursorComposite,
             )
         }
         SettingsGroup(stringResource(R.string.perf_identity)) {
@@ -174,9 +193,15 @@ fun PerformancePage(
                     },
                     singleLine = true, isError = !valid && draft.isNotBlank(),
                     placeholder = { Text(SessionPrefs.DEFAULT_GUEST_HOSTNAME) },
-                    modifier = Modifier.width(220.dp),
+                    modifier = Modifier.width(220.dp).focusGlide(),
                 )
             }
+            ToggleRow(
+                host, "desktopasuser", stringResource(R.string.perf_desktop_as_user),
+                stringResource(if (nativeUserland) R.string.perf_desktop_as_user_hint else R.string.perf_desktop_as_user_needs_native),
+                desktopAsUser && nativeUserland, enabled = nativeUserland,
+                onChange = onDesktopAsUser,
+            )
         }
         if (phantomWarning != null) {
             Spacer(Modifier.height(16.dp))
@@ -188,5 +213,24 @@ fun PerformancePage(
                 Text(phantomWarning, fontSize = 12.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
             }
         }
+    }
+    if (embedded) Column {
+        Text(stringResource(R.string.perf_lede), fontSize = 13.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp))
+        body()
+    } else SettingsPage(
+        host, title = stringResource(R.string.perf_title),
+        lede = stringResource(R.string.perf_lede),
+        onBack = onDismiss,
+    ) { body() }
+}
+
+@Composable
+internal fun GpuClockGroup(host: MenuHost, on: Boolean, chipModifier: Modifier = Modifier, onChange: (Boolean) -> Unit) {
+    SettingsGroup(stringResource(R.string.perf_gpu), key = "performance-gpu") {
+        ToggleRow(
+            host, "gpuclock", stringResource(R.string.perf_gpuclock),
+            null,
+            on, chipModifier = chipModifier, onChange = onChange,
+        )
     }
 }

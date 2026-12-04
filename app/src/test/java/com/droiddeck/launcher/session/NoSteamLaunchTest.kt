@@ -61,11 +61,20 @@ class NoSteamLaunchTest {
             listOf("--app", "2733369024", "--dir", game.guestDir, "--options", "-windowed", "--", game.guestExe),
             added.args,
         )
+        val plain = NoSteamLaunch.addedCommand(AddedGames.Game(game.folder, game.name, game.exe, game.guestExe, game.guestDir, 2733369024L, 0L, emptyList(), source = "gog"))
+        assertEquals(listOf("--app", "2733369024", "--dir", game.guestDir, "--", game.guestExe), plain.args)
         assertNull(NoSteamLaunch.command(shortcut, null))
         val steam = NoSteamLaunch.command(steamGame, null)!!
         assertEquals(listOf("--app", "413150"), steam.args)
         val epic = NoSteamLaunch.command(launcher, null)!!
         assertEquals(NoSteamLaunch.EPIC to listOf("run"), epic.program to epic.args)
+    }
+
+    @Test fun onlyAnAddedGameStartedFromItsOwnFilesHasItsFolderRead() {
+        assertTrue(NoSteamLaunch.needsAddedGame(shortcut))
+        assertFalse(NoSteamLaunch.needsAddedGame(Library.SteamGame(shortcut.appId, shortcut.name, null, Library.ADDED, source = com.droiddeck.launcher.stores.Store.BATTLENET.id)))
+        assertFalse(NoSteamLaunch.needsAddedGame(steamGame))
+        assertFalse(NoSteamLaunch.needsAddedGame(launcher))
     }
 
     @Test fun anAddedGameOwnedOnSteamUsesItsSteamIdForSettingsAndLaunch() {

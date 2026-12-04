@@ -4,6 +4,7 @@ import android.content.Context
 import com.droiddeck.launcher.core.GameEnvironment
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import org.json.JSONObject
+import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -12,6 +13,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
@@ -21,8 +24,171 @@ class GameEnvironmentStoreTest {
 
     @Before fun setUp() {
         context = RuntimeEnvironment.getApplication()
+        context.getSharedPreferences("session", Context.MODE_PRIVATE).edit()
+            .remove("logs")
+            .remove("gameDebugLogsEnabled")
+            .commit()
         guest = File(LinuxRuntime.rootDir(context), "root/.config/droiddeck/game-environment.json")
         File(context.filesDir, "game-environment.json").delete()
+    }
+
+    @After fun tearDown() {
+        context.getSharedPreferences("session", Context.MODE_PRIVATE).edit()
+            .remove("logs")
+            .remove("gameDebugLogsEnabled")
+            .remove("gameCpus")
+            .commit()
+        listOf("game-environment.json.new", "game-cores.new").forEach { File(guest.parentFile, it).delete() }
+    }
+
+    @Test fun gameCoresChangedInSettingsReachTheGuestAtOnce() {
+        val live = File(LinuxRuntime.rootDir(context), "root/.config/droiddeck/game-cores")
+        val all = com.droiddeck.launcher.core.CpuCores.all
+
+        SessionPrefs.setGameCpus(context, all.last().toString())
+        assertEquals("${all.last()}\n", live.readText())
+
+        SessionPrefs.setGameCpus(context, com.droiddeck.launcher.core.CpuCores.format(all.toSet()))
+        assertEquals("\n", live.readText())
+    }
+
+    @Config(sdk = [34])
+    @Test fun gameCoresStillReachTheGuestWhenTheRestOfTheEnvironmentCannotBeWritten() {
+        val dir = File(LinuxRuntime.rootDir(context), "root/.config/droiddeck")
+        val last = com.droiddeck.launcher.core.CpuCores.all.last()
+        assertTrue(File(dir, "game-environment.json.new").mkdirs())
+
+        context.getSharedPreferences("session", Context.MODE_PRIVATE).edit().putString("gameCpus", last.toString()).commit()
+
+        assertTrue(runCatching { GameEnvironmentStore.publish(context) }.isFailure)
+        assertEquals("$last\n", File(dir, "game-cores").readText())
+    }
+
+    @Test fun gameCoresThatCannotBeWrittenLeaveNoOlderValueForTheGuest() {
+        val dir = File(LinuxRuntime.rootDir(context), "root/.config/droiddeck")
+        val all = com.droiddeck.launcher.core.CpuCores.all
+        SessionPrefs.setGameCpus(context, all.last().toString())
+        assertTrue(File(dir, "game-cores.new").mkdirs())
+
+        SessionPrefs.setGameCpus(context, all.first().toString())
+
+        assertFalse(File(dir, "game-cores").exists())
+    }
+
+    @Test fun gameDebugLogsAreOffByDefault() {
+        assertFalse(SessionPrefs.gameDebugLogsEnabled(context))
+
+        GameEnvironmentStore.save(context, GameEnvironment.Config())
+
+        assertFalse(JSONObject(guest.readText()).getBoolean(GameEnvironmentStore.GAME_DEBUG_LOGS))
+    }
+
+    @Test fun gameDebugLogsRequireSessionLogsAndPreserveCustomDiagnostics() {
+        val config = GameEnvironment.Config(shared = mapOf("PROTON_LOG" to "0", "WINEDEBUG" to "+warn"))
+        GameEnvironmentStore.save(context, config)
+
+        SessionPrefs.setGameDebugLogsEnabled(context, true)
+        var published = JSONObject(guest.readText())
+        assertTrue(published.getBoolean(GameEnvironmentStore.GAME_DEBUG_LOGS))
+        assertEquals("0", published.getJSONObject("shared").getString("PROTON_LOG"))
+        assertEquals("+warn", published.getJSONObject("shared").getString("WINEDEBUG"))
+        assertEquals(config, GameEnvironmentStore.read(context))
+
+        SessionPrefs.setLogsEnabled(context, false)
+        published = JSONObject(guest.readText())
+        assertFalse(published.getBoolean(GameEnvironmentStore.GAME_DEBUG_LOGS))
+        assertTrue(SessionPrefs.gameDebugLogsEnabled(context))
+
+        SessionPrefs.setLogsEnabled(context, true)
+        assertTrue(JSONObject(guest.readText()).getBoolean(GameEnvironmentStore.GAME_DEBUG_LOGS))
+    }
+
+    @Test fun failedGameDebugOptOutLeavesTheEnabledPreferenceVisible() {
+        assertTrue(SessionPrefs.setGameDebugLogsEnabled(context, true))
+        assertTrue(SessionPrefs.gameDebugLogsEnabled(context))
+        val guestDirectory = guest.parentFile!!
+        guestDirectory.deleteRecursively()
+        guestDirectory.parentFile!!.mkdirs()
+        guestDirectory.writeText("blocks the guest configuration directory\n")
+        try {
+            assertFalse(SessionPrefs.setGameDebugLogsEnabled(context, false))
+            assertTrue(SessionPrefs.gameDebugLogsEnabled(context))
+        } finally {
+            guestDirectory.delete()
+            guestDirectory.mkdirs()
+            GameEnvironmentStore.publish(context)
+        }
+        assertTrue(JSONObject(guest.readText()).getBoolean(GameEnvironmentStore.GAME_DEBUG_LOGS))
+    }
+
+    @Test fun unchangedEffectiveDiagnosticsDoNotRequireGuestPublication() {
+        assertFalse(SessionPrefs.gameDebugLogsEnabled(context))
+        val guestDirectory = guest.parentFile!!
+        guestDirectory.deleteRecursively()
+        guestDirectory.parentFile!!.mkdirs()
+        guestDirectory.writeText("blocks the guest configuration directory\n")
+        try {
+            assertTrue(SessionPrefs.setLogsEnabled(context, false))
+            assertFalse(SessionPrefs.logsEnabled(context))
+        } finally {
+            guestDirectory.delete()
+            guestDirectory.mkdirs()
+            SessionPrefs.setLogsEnabled(context, true)
+            GameEnvironmentStore.publish(context)
+        }
+    }
+
+    @Test fun logPreferenceUpdatesUseThePublisherLock() {
+        GameEnvironmentStore.publish(context)
+        val entered = CountDownLatch(1)
+        val finished = CountDownLatch(1)
+        lateinit var thread: Thread
+        synchronized(GameEnvironmentStore) {
+            thread = Thread {
+                entered.countDown()
+                SessionPrefs.setGameDebugLogsEnabled(context, true)
+                finished.countDown()
+            }
+            thread.start()
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertFalse(finished.await(100, TimeUnit.MILLISECONDS))
+            assertFalse(SessionPrefs.gameDebugLogsEnabled(context))
+            assertFalse(JSONObject(guest.readText()).getBoolean(GameEnvironmentStore.GAME_DEBUG_LOGS))
+        }
+        assertTrue(finished.await(5, TimeUnit.SECONDS))
+        thread.join()
+        assertTrue(SessionPrefs.gameDebugLogsEnabled(context))
+        assertTrue(JSONObject(guest.readText()).getBoolean(GameEnvironmentStore.GAME_DEBUG_LOGS))
+    }
+
+    @Test fun gameDebugLogsWaitForARetainedSessionFolder() {
+        assertNull(SessionPaths.current())
+        assertTrue(SessionPaths.currentSessionLogsRetained(context))
+        GameEnvironmentStore.publish(context)
+        SessionPrefs.setLogsEnabled(context, false)
+        val cacheSession = SessionPaths.beginOrCurrent(context, "game-debug-logs")
+        try {
+            assertFalse(SessionPaths.currentSessionLogsRetained(context))
+
+            SessionPrefs.setLogsEnabled(context, true)
+            SessionPrefs.setGameDebugLogsEnabled(context, true)
+            assertTrue(SessionPrefs.gameDebugLogsEnabled(context))
+            assertFalse(JSONObject(guest.readText()).getBoolean(GameEnvironmentStore.GAME_DEBUG_LOGS))
+
+            assertEquals(cacheSession, SessionPaths.take())
+            SessionPaths.release(context, cacheSession)
+            val retainedSession = SessionPaths.beginOrCurrent(context, "game-debug-logs")
+            assertTrue(SessionPaths.currentSessionLogsRetained(context))
+
+            GameEnvironmentStore.publish(context)
+            assertTrue(JSONObject(guest.readText()).getBoolean(GameEnvironmentStore.GAME_DEBUG_LOGS))
+            assertEquals(retainedSession, SessionPaths.current())
+        } finally {
+            SessionPaths.take()?.let { ended ->
+                SessionPaths.release(context, ended)
+                ended.deleteRecursively()
+            }
+        }
     }
 
     @Test fun savedSettingsAndPublishedSettingsPreserveUnsetsAndLiteralValues() {
@@ -34,11 +200,30 @@ class GameEnvironmentStoreTest {
         assertEquals(config, GameEnvironmentStore.read(context))
         val published = GameEnvironmentStore.decode(JSONObject(guest.readText()))
         assertEquals("false", published.shared["MESA_SHADER_CACHE_DISABLE"])
-        assertEquals("12_2", published.shared["VKD3D_FEATURE_LEVEL"])
-        assertEquals("6_9", published.shared["VKD3D_SHADER_MODEL"])
-        assertEquals(config.games, published.games)
+        assertFalse(published.shared.containsKey("VKD3D_FEATURE_LEVEL"))
+        assertFalse(published.shared.containsKey("VKD3D_SHADER_MODEL"))
+        assertEquals(config.games + GameEnvironment.knownGames, published.games)
         assertEquals(config.shared["LITERAL"], published.shared["LITERAL"])
         assertEquals("", published.shared["EMPTY"])
+    }
+
+    @Test fun aKnownGamesFixReachesTheGuestWithoutBeingSavedAsTheUsersSetting() {
+        GameEnvironmentStore.save(context, GameEnvironment.Config())
+        assertEquals(emptyMap<String, Map<String, String?>>(), GameEnvironmentStore.read(context).games)
+        val published = GameEnvironmentStore.decode(JSONObject(guest.readText()))
+        assertEquals(GameEnvironment.knownGames, published.games)
+        assertEquals("0", published.entries("12100")["FEX_X87REDUCEDPRECISION"])
+    }
+
+    @Test fun publishingPreservesExplicitSharedGraphicsCapabilities() {
+        val config = GameEnvironment.Config(shared = mapOf(
+            "VKD3D_FEATURE_LEVEL" to "12_1", "VKD3D_SHADER_MODEL" to "6_6",
+        ))
+        GameEnvironmentStore.save(context, config)
+        val published = GameEnvironmentStore.decode(JSONObject(guest.readText()))
+        assertEquals(config, GameEnvironmentStore.read(context))
+        assertEquals("12_1", published.shared["VKD3D_FEATURE_LEVEL"])
+        assertEquals("6_6", published.shared["VKD3D_SHADER_MODEL"])
     }
 
     @Test fun changingFexPresetPublishesForNextGameLaunch() {
@@ -89,7 +274,7 @@ class GameEnvironmentStoreTest {
         assertEquals(original.entries("43"), saved.entries("43"))
         assertEquals("PERFORMANCE_TSO", SessionPrefs.fexPreset(context))
         val published = GameEnvironmentStore.decode(JSONObject(guest.readText()))
-        assertEquals(saved.games, published.games)
+        assertEquals(saved.games + GameEnvironment.knownGames, published.games)
         assertEquals("0", published.shared["FEX_HALFBARRIERTSOENABLED"])
         assertEquals("1", published.entries("42")["FEX_HALFBARRIERTSOENABLED"])
     }
@@ -173,5 +358,28 @@ class GameEnvironmentStoreTest {
         val config = GameEnvironment.Config(shared = mapOf("DXVK_ASYNC" to "1"))
         GameEnvironmentStore.save(context, config)
         assertEquals(config, GameEnvironmentStore.read(context))
+    }
+
+    @Test fun savedSettingsFromBeforeTheRenameKeepTheirValues() {
+        val json = JSONObject("""{"version":1,"shared":{"BL_SYNC":"1","DXVK_HUD":"fps"},
+            "games":{"440":{"BL_FSYNC_FIRST":"1","BL_SYNC_FALLBACK":"0","DD_SYNC_FALLBACK":"1"}}}""")
+        val config = GameEnvironmentStore.decode(json)
+        assertEquals(mapOf("DD_SYNC" to "1", "DXVK_HUD" to "fps"), config.shared)
+        assertEquals(mapOf("DD_FSYNC_FIRST" to "1", "DD_SYNC_FALLBACK" to "1"), config.games["440"])
+    }
+
+    @Test fun unreadableSettingsAreSetAsideAndSessionsStillStart() {
+        val settings = File(context.filesDir, "game-environment.json")
+        val aside = File(context.filesDir, "game-environment.json.unreadable")
+        aside.delete()
+        for (broken in listOf("", """{"version":1,"shared":{"bad name":"1"}}""")) {
+            settings.writeText(broken)
+            assertEquals(GameEnvironment.Config(), GameEnvironmentStore.read(context))
+            assertFalse(settings.exists())
+            assertEquals(broken, aside.readText())
+        }
+        GameEnvironmentStore.publish(context)
+        assertEquals(1, JSONObject(guest.readText()).getInt("version"))
+        aside.delete()
     }
 }

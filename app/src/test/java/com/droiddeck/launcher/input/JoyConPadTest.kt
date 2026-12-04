@@ -19,6 +19,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadows.InputDeviceBuilder
+import org.robolectric.shadows.ShadowBuild
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE, instrumentedPackages = ["com.droiddeck.launcher.input.FakeInputWriter"],
@@ -82,6 +83,34 @@ class JoyConPadTest {
         assertEquals(0, RecordingWriter.grips)
     }
 
+    @Test fun novaControllerUsesCForTheLeftPaddleAndZForTheRight() {
+        ShadowBuild.setModel("Retroid Pocket Nova")
+        for (product in listOf(0x3001, 0x3002)) {
+            val pad = controller(0x2022, product)
+            assertPaddles(pad, KeyEvent.KEYCODE_BUTTON_C, KeyEvent.KEYCODE_BUTTON_Z)
+            bridge.onDeviceRemoved(pad.id)
+        }
+    }
+
+    @Test fun theSameControllerIdsKeepTheDefaultPaddlesOnOtherHandhelds() {
+        for (product in listOf(0x3001, 0x3002)) {
+            val pad = controller(0x2022, product)
+            for (model in listOf("Retroid Pocket 6", "Retroid Pocket 5", "AYN Thor")) {
+                ShadowBuild.setModel(model)
+                assertPaddles(pad, KeyEvent.KEYCODE_BUTTON_Z, KeyEvent.KEYCODE_BUTTON_C)
+            }
+            bridge.onDeviceRemoved(pad.id)
+        }
+    }
+
+    @Test fun otherControllerIdsKeepTheDefaultPaddlesOnANova() {
+        ShadowBuild.setModel("Retroid Pocket Nova")
+        for (pad in listOf(controller(0x045e, 0x0b13), controller(0x2022, 0x3003), controller(0x2020, 0x3001))) {
+            assertPaddles(pad, KeyEvent.KEYCODE_BUTTON_Z, KeyEvent.KEYCODE_BUTTON_C)
+            bridge.onDeviceRemoved(pad.id)
+        }
+    }
+
     @Test fun whenOneJoyConLeavesTheOtherKeepsThePlayer() {
         pair()
         assertTrue(press(right, KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH))
@@ -118,6 +147,75 @@ class JoyConPadTest {
         assertNull(RecordingWriter.pads[2])
     }
 
+    @Test fun aControllerThatDisconnectsWhileItsKeyIsHandledIsIgnored() {
+        for (lookups in 0..4) {
+            val event = key(right, KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH)
+            PadBridgeRoutingTest.RegisteredKeyEvent.lookupsLeft = lookups
+            try {
+                val handled = bridge.onKeyEvent(event)
+                if (lookups == 0) assertFalse(handled)
+                if (lookups >= 2) assertTrue(handled)
+            } finally { PadBridgeRoutingTest.RegisteredKeyEvent.lookupsLeft = -1 }
+        }
+        assertTrue(press(right, KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH))
+    }
+
+    @Test fun aControllerThatDisconnectsAfterTheFirstLookupStillDeliversItsEvents() {
+        val device = controller(0x045e, 0x0b13, MotionEvent.AXIS_X, MotionEvent.AXIS_Y)
+        val down = key(device, KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH)
+        val up = key(device, KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH, KeyEvent.ACTION_UP)
+        val move = motion(device, MotionEvent.AXIS_X to 0.5f, MotionEvent.AXIS_Y to -0.25f)
+        try {
+            PadBridgeRoutingTest.RegisteredKeyEvent.lookupsLeft = 1
+            assertTrue(bridge.onKeyEvent(down))
+            assertEquals(0, PadBridgeRoutingTest.RegisteredKeyEvent.lookupsLeft)
+            assertTrue(pad(0).isDown(PadState.A))
+            PadBridgeRoutingTest.RegisteredKeyEvent.lookupsLeft = 1
+            assertTrue(bridge.onKeyEvent(up))
+            assertFalse(pad(0).isDown(PadState.A))
+            PadBridgeRoutingTest.RegisteredMotionEvent.lookupsLeft = 1
+            assertTrue(bridge.onMotionEvent(move))
+            assertEquals(0, PadBridgeRoutingTest.RegisteredMotionEvent.lookupsLeft)
+            assertEquals(0.5f, pad(0).leftX)
+            assertEquals(-0.25f, pad(0).leftY)
+        } finally {
+            PadBridgeRoutingTest.RegisteredKeyEvent.lookupsLeft = -1
+            PadBridgeRoutingTest.RegisteredMotionEvent.lookupsLeft = -1
+        }
+    }
+
+    @Test fun nonControllerInputStaysUnhandledWithOneLookup() {
+        val keyboard = InputDeviceBuilder.newBuilder().setId(nextId++).setName("Keyboard").setDescriptor("keyboard")
+            .setExternal(true).setSources(InputDevice.SOURCE_KEYBOARD)
+            .setKeyboardType(InputDevice.KEYBOARD_TYPE_ALPHABETIC)
+            .setKeyCharacterMap(KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD)).build().also(::register)
+        val typed = KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, 0, 0, keyboard.id, 30, 0, InputDevice.SOURCE_KEYBOARD)
+        val touch = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_MOVE, 1, arrayOf(MotionEvent.PointerProperties().apply { id = 0 }),
+            arrayOf(MotionEvent.PointerCoords().apply { x = 10f; y = 20f }), 0, 0, 1f, 1f, keyboard.id, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+        try {
+            PadBridgeRoutingTest.RegisteredKeyEvent.lookupsLeft = 1
+            assertFalse(bridge.onKeyEvent(typed))
+            PadBridgeRoutingTest.RegisteredMotionEvent.lookupsLeft = 1
+            assertFalse(bridge.onMotionEvent(touch))
+        } finally {
+            PadBridgeRoutingTest.RegisteredKeyEvent.lookupsLeft = -1
+            PadBridgeRoutingTest.RegisteredMotionEvent.lookupsLeft = -1
+        }
+        assertNull(RecordingWriter.pads[0])
+    }
+
+    @Test fun wiredMotionKeepsItsAxesWhenDeviceDisappears() {
+        val device = controller(0x20d6, 0x2063, MotionEvent.AXIS_RX, MotionEvent.AXIS_RY, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ)
+        val event = motion(device, MotionEvent.AXIS_RX to 0.75f, MotionEvent.AXIS_RY to -0.5f,
+            MotionEvent.AXIS_Z to -1f, MotionEvent.AXIS_RZ to 1f)
+        PadBridgeRoutingTest.RegisteredMotionEvent.lookupsLeft = 2
+        try { assertTrue(bridge.onMotionEvent(event)) } finally { PadBridgeRoutingTest.RegisteredMotionEvent.lookupsLeft = -1 }
+        assertEquals(0.75f, pad(0).rightX)
+        assertEquals(-0.5f, pad(0).rightY)
+        assertEquals(0f, pad(0).leftTrigger)
+        assertEquals(1f, pad(0).rightTrigger)
+    }
+
     @Test fun joyConsHeldForVrAreLeftAlone() {
         bridge.setExcluded { it == left.id }
         assertFalse(bridge.onKeyEvent(key(left, KeyEvent.KEYCODE_BUTTON_L1, BTN_TL)))
@@ -139,6 +237,17 @@ class JoyConPadTest {
     }
 
     private fun pad(slot: Int): PadState = RecordingWriter.pads[slot] ?: PadState()
+
+    private fun assertPaddles(device: InputDevice, leftCode: Int, rightCode: Int) {
+        assertTrue(bridge.onKeyEvent(key(device, leftCode, 0)))
+        assertEquals(DeckControls.L4, RecordingWriter.grips)
+        assertTrue(bridge.onKeyEvent(key(device, rightCode, 0)))
+        assertEquals(DeckControls.L4 or DeckControls.R4, RecordingWriter.grips)
+        assertTrue(bridge.onKeyEvent(key(device, leftCode, 0, KeyEvent.ACTION_UP)))
+        assertEquals(DeckControls.R4, RecordingWriter.grips)
+        assertTrue(bridge.onKeyEvent(key(device, rightCode, 0, KeyEvent.ACTION_UP)))
+        assertEquals(0, RecordingWriter.grips)
+    }
 
     private fun press(device: InputDevice, code: Int, scanCode: Int): Boolean =
         bridge.onKeyEvent(JoyCon.normalize(key(device, code, scanCode)))
@@ -162,10 +271,12 @@ class JoyConPadTest {
 
     private var nextId = 60
 
-    private fun joyCon(product: Int, vararg axes: Int): InputDevice {
+    private fun joyCon(product: Int, vararg axes: Int): InputDevice = controller(NINTENDO, product, *axes)
+
+    private fun controller(vendor: Int, product: Int, vararg axes: Int): InputDevice {
         val id = nextId++
         val builder = InputDeviceBuilder.newBuilder().setId(id).setName("Joy-Con $id").setDescriptor("joycon-$id")
-            .setExternal(true).setVendorId(NINTENDO).setProductId(product)
+            .setExternal(true).setVendorId(vendor).setProductId(product)
             .setSources(InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK or InputDevice.SOURCE_KEYBOARD)
             .setKeyboardType(InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC)
             .setKeyCharacterMap(KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD))
@@ -198,16 +309,26 @@ class JoyConPadTest {
         @Implementation fun open(): Boolean = true
         @Implementation fun close() = Unit
         @Implementation fun destroy() = Unit
-        @Implementation fun writePad(state: PadState) { pads[slot] = PadState().apply { copyFrom(state) } }
+        @Implementation fun writePad(state: PadState) {
+            pads[slot] = PadState().apply { copyFrom(state) }
+            padWrites++
+        }
 
         companion object {
             val pads = HashMap<Int, PadState>()
+            var padWrites = 0
+            var deckWrites = 0
             var grips = 0
+            var deckPads = ShortArray(4)
 
             @JvmStatic @Implementation fun __staticInitializer__() = Unit
 
             @JvmStatic @Implementation
-            fun writeDeckControls(slot: Int, controls: Int, pads: ShortArray, pressure: ShortArray) { grips = controls }
+            fun writeDeckControls(slot: Int, controls: Int, pads: ShortArray, pressure: ShortArray) {
+                grips = controls
+                deckPads = pads.copyOf()
+                deckWrites++
+            }
         }
     }
 }

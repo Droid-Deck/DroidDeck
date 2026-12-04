@@ -83,6 +83,117 @@ class PadPartialAxesTest {
         assertEquals(-0.6f, pad().rightY)
     }
 
+    @Test fun onlyRxRyAxesProvideTheRightStick() {
+        val device = device(MotionEvent.AXIS_RX, MotionEvent.AXIS_RY)
+        motion(device, MotionEvent.AXIS_RX to 0.6f, MotionEvent.AXIS_RY to -0.6f)
+        assertEquals(0.6f, pad().rightX)
+        assertEquals(-0.6f, pad().rightY)
+    }
+
+    @Test fun rxRyStickWithoutZRzKeepsTriggersReleased() {
+        val device = device(MotionEvent.AXIS_RX, MotionEvent.AXIS_RY)
+        motion(device, MotionEvent.AXIS_RX to 0f, MotionEvent.AXIS_RY to 0f)
+        assertEquals(0f, pad().leftTrigger)
+        assertEquals(0f, pad().rightTrigger)
+    }
+
+    @Test fun rxRyStickReadsDedicatedTriggerAxes() {
+        val device = device(MotionEvent.AXIS_RX, MotionEvent.AXIS_RY, MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_RTRIGGER)
+        motion(device, MotionEvent.AXIS_RX to 0.6f, MotionEvent.AXIS_RY to 0f,
+            MotionEvent.AXIS_LTRIGGER to 0.4f, MotionEvent.AXIS_RTRIGGER to 0f)
+        assertEquals(0.6f, pad().rightX)
+        assertEquals(0.4f, pad().leftTrigger)
+        assertEquals(0f, pad().rightTrigger)
+    }
+
+    @Test fun leftTriggerFallsBackToBrakeWhenDedicatedAxisIsZero() {
+        val device = device(MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_BRAKE)
+        motion(device, MotionEvent.AXIS_LTRIGGER to 0f, MotionEvent.AXIS_BRAKE to 0.7f)
+        assertEquals(0.7f, pad().leftTrigger)
+    }
+
+    @Test fun rightTriggerFallsBackToGasWhenDedicatedAxisIsZero() {
+        val device = device(MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_GAS)
+        motion(device, MotionEvent.AXIS_RTRIGGER to 0f, MotionEvent.AXIS_GAS to 0.8f)
+        assertEquals(0.8f, pad().rightTrigger)
+    }
+
+    @Test fun onlyZRzAxesProvideTheRightStick() {
+        val device = device(MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ)
+        motion(device, MotionEvent.AXIS_Z to 0.6f, MotionEvent.AXIS_RZ to -0.6f)
+        assertEquals(0.6f, pad().rightX)
+        assertEquals(-0.6f, pad().rightY)
+    }
+
+    @Test fun bothPairsUseThePairAtRestNearCentreAsTheStick() {
+        val device = device(MotionEvent.AXIS_RX, MotionEvent.AXIS_RY, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ)
+        motion(device, MotionEvent.AXIS_RX to -1f, MotionEvent.AXIS_RY to -1f,
+            MotionEvent.AXIS_Z to 0f, MotionEvent.AXIS_RZ to 0f)
+        assertEquals(0f, pad().rightX)
+        assertEquals(0f, pad().rightY)
+        motion(device, MotionEvent.AXIS_RX to 0.2f, MotionEvent.AXIS_RY to -0.3f,
+            MotionEvent.AXIS_Z to 0.7f, MotionEvent.AXIS_RZ to -0.8f)
+        assertEquals(0.7f, pad().rightX)
+        assertEquals(-0.8f, pad().rightY)
+    }
+
+    @Test fun bothPairsUseRxRyAsStickWhenZRzRestAtMinimum() {
+        val device = device(MotionEvent.AXIS_RX, MotionEvent.AXIS_RY, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ)
+        motion(device, MotionEvent.AXIS_RX to 0f, MotionEvent.AXIS_RY to 0f,
+            MotionEvent.AXIS_Z to -1f, MotionEvent.AXIS_RZ to -1f)
+        assertEquals(0f, pad().rightX)
+        assertEquals(0f, pad().rightY)
+        assertEquals(0f, pad().leftTrigger)
+        assertEquals(0f, pad().rightTrigger)
+        motion(device, MotionEvent.AXIS_RX to 0.6f, MotionEvent.AXIS_RY to -0.6f,
+            MotionEvent.AXIS_Z to 1f, MotionEvent.AXIS_RZ to 1f)
+        assertEquals(0.6f, pad().rightX)
+        assertEquals(-0.6f, pad().rightY)
+        assertEquals(1f, pad().leftTrigger)
+        assertEquals(1f, pad().rightTrigger)
+    }
+
+    @Test fun nonWiredZeroToOneSignedZTriggersNormalizeFromTheirRange() {
+        val device = device(MotionEvent.AXIS_RX, MotionEvent.AXIS_RY, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ,
+            zeroToOneAxes = setOf(MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ))
+        motion(device, MotionEvent.AXIS_RX to 0f, MotionEvent.AXIS_RY to 0f,
+            MotionEvent.AXIS_Z to 0f, MotionEvent.AXIS_RZ to 0f)
+        assertEquals(0f, pad().leftTrigger)
+        assertEquals(0f, pad().rightTrigger)
+        motion(device, MotionEvent.AXIS_RX to 0.6f, MotionEvent.AXIS_RY to -0.6f,
+            MotionEvent.AXIS_Z to 1f, MotionEvent.AXIS_RZ to 1f)
+        assertEquals(1f, pad().leftTrigger)
+        assertEquals(1f, pad().rightTrigger)
+    }
+
+    @Test fun movingFirstEventDoesNotLockTheWrongStickPair() {
+        val device = device(MotionEvent.AXIS_RX, MotionEvent.AXIS_RY, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ)
+        motion(device, MotionEvent.AXIS_RX to 1f, MotionEvent.AXIS_RY to 0f,
+            MotionEvent.AXIS_Z to 0f, MotionEvent.AXIS_RZ to 0f)
+        assertEquals(0f, pad().rightX)
+        assertEquals(0f, pad().rightY)
+        motion(device, MotionEvent.AXIS_RX to 0f, MotionEvent.AXIS_RY to 0f,
+            MotionEvent.AXIS_Z to -1f, MotionEvent.AXIS_RZ to -1f)
+        motion(device, MotionEvent.AXIS_RX to 0.6f, MotionEvent.AXIS_RY to -0.6f,
+            MotionEvent.AXIS_Z to -1f, MotionEvent.AXIS_RZ to -1f)
+        assertEquals(0.6f, pad().rightX)
+        assertEquals(-0.6f, pad().rightY)
+    }
+
+    @Test fun dedicatedRightTriggerWinsOverSignedRightTrigger() {
+        val device = device(MotionEvent.AXIS_RX, MotionEvent.AXIS_RY, MotionEvent.AXIS_Z,
+            MotionEvent.AXIS_RZ, MotionEvent.AXIS_RTRIGGER)
+        motion(device, MotionEvent.AXIS_RX to 0f, MotionEvent.AXIS_RY to 0f,
+            MotionEvent.AXIS_Z to -1f, MotionEvent.AXIS_RZ to -1f)
+        motion(device, MotionEvent.AXIS_RX to 0.6f, MotionEvent.AXIS_RY to -0.6f,
+            MotionEvent.AXIS_Z to -1f, MotionEvent.AXIS_RZ to -1f,
+            MotionEvent.AXIS_RTRIGGER to 0.7f)
+        assertEquals(0f, pad().leftTrigger)
+        assertEquals(0.7f, pad().rightTrigger)
+        assertEquals(0.6f, pad().rightX)
+        assertEquals(-0.6f, pad().rightY)
+    }
+
     @Test fun sticksWithoutTriggerOrHatAxesPreserveAllDigitalControls() {
         val device = device()
         key(device, KeyEvent.KEYCODE_BUTTON_L2)
@@ -94,10 +205,168 @@ class PadPartialAxesTest {
         assertTrue(pad().down)
     }
 
+    @Test fun analogTriggerAxesWinOverTheirKeys() {
+        val device = device(MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_RTRIGGER)
+        motion(device, MotionEvent.AXIS_LTRIGGER to 0.3f)
+        key(device, KeyEvent.KEYCODE_BUTTON_L2)
+        assertEquals(0.3f, pad().leftTrigger)
+        key(device, KeyEvent.KEYCODE_BUTTON_L2, repeat = 1)
+        assertEquals(0.3f, pad().leftTrigger)
+        motion(device, MotionEvent.AXIS_LTRIGGER to 0.6f)
+        key(device, KeyEvent.KEYCODE_BUTTON_L2, repeat = 2)
+        assertEquals(0.6f, pad().leftTrigger)
+        motion(device, MotionEvent.AXIS_LTRIGGER to 0f)
+        key(device, KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.ACTION_UP)
+        assertEquals(0f, pad().leftTrigger)
+    }
+
+    @Test fun bothAnalogTriggersHeldStayIndependent() {
+        val device = device(MotionEvent.AXIS_BRAKE, MotionEvent.AXIS_GAS)
+        motion(device, MotionEvent.AXIS_BRAKE to 0.4f)
+        key(device, KeyEvent.KEYCODE_BUTTON_L2)
+        motion(device, MotionEvent.AXIS_BRAKE to 0.4f, MotionEvent.AXIS_GAS to 0.7f)
+        key(device, KeyEvent.KEYCODE_BUTTON_R2)
+        key(device, KeyEvent.KEYCODE_BUTTON_R2, repeat = 1)
+        assertEquals(0.4f, pad().leftTrigger)
+        assertEquals(0.7f, pad().rightTrigger)
+        motion(device, MotionEvent.AXIS_BRAKE to 0.9f, MotionEvent.AXIS_GAS to 0.2f)
+        key(device, KeyEvent.KEYCODE_BUTTON_R2, repeat = 2)
+        assertEquals(0.9f, pad().leftTrigger)
+        assertEquals(0.2f, pad().rightTrigger)
+    }
+
+    @Test fun wiredXboxTriggerKeysDoNotOverrideTheirAxes() {
+        val device = device(MotionEvent.AXIS_RX, MotionEvent.AXIS_RY, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ, wired = true)
+        motion(device, MotionEvent.AXIS_Z to 0f, MotionEvent.AXIS_RZ to -0.6f)
+        key(device, KeyEvent.KEYCODE_BUTTON_L2)
+        key(device, KeyEvent.KEYCODE_BUTTON_R2)
+        assertEquals(0.5f, pad().leftTrigger)
+        assertEquals(0.2f, pad().rightTrigger, 0.0001f)
+    }
+
+    @Test fun digitalTriggerKeysStillPressAndRelease() {
+        val device = device()
+        key(device, KeyEvent.KEYCODE_BUTTON_L2)
+        key(device, KeyEvent.KEYCODE_BUTTON_R2)
+        key(device, KeyEvent.KEYCODE_BUTTON_L2, repeat = 1)
+        assertEquals(1f, pad().leftTrigger)
+        assertEquals(1f, pad().rightTrigger)
+        key(device, KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.ACTION_UP)
+        assertEquals(0f, pad().leftTrigger)
+        assertEquals(1f, pad().rightTrigger)
+        key(device, KeyEvent.KEYCODE_BUTTON_R2, KeyEvent.ACTION_UP)
+        assertEquals(0f, pad().rightTrigger)
+    }
+
+    @Test fun keyTriggerDecision() {
+        val held = PadBridge.TriggerKey.slots(1)[0]
+        assertEquals(1f, PadBridge.keyTrigger(0f, true, 0, false, held, 0))
+        assertEquals(0f, PadBridge.keyTrigger(1f, false, 0, false, held, 0))
+        assertEquals(0.25f, PadBridge.keyTrigger(0.25f, true, 1, false, held, 0))
+        assertEquals(0.25f, PadBridge.keyTrigger(0.25f, true, 0, true, held, 0))
+        assertEquals(0.25f, PadBridge.keyTrigger(0.25f, false, 0, true, held, 0))
+        assertEquals(1f, PadBridge.keyTrigger(0f, true, 0, true, held, 1))
+        assertEquals(1f, PadBridge.axisTrigger(0f, held, 1))
+        assertEquals(0f, PadBridge.keyTrigger(1f, false, 0, true, held, 1))
+        assertEquals(0f, PadBridge.axisTrigger(0f, held, 1))
+    }
+
+    @Test fun keyBeforeAxisOnAFullPullIsOnePress() {
+        val device = device(MotionEvent.AXIS_GAS)
+        motion(device)
+        key(device, KeyEvent.KEYCODE_BUTTON_R2)
+        assertEquals(1f, pad().rightTrigger)
+        for (value in listOf(0.1f, 0.3f, 0.6f, 1f, 0.98f)) {
+            motion(device, MotionEvent.AXIS_GAS to value)
+            assertEquals(1f, pad().rightTrigger)
+        }
+        motion(device, MotionEvent.AXIS_GAS to 0.7f)
+        assertEquals(0.7f, pad().rightTrigger)
+        key(device, KeyEvent.KEYCODE_BUTTON_R2, KeyEvent.ACTION_UP)
+        assertEquals(0.7f, pad().rightTrigger)
+        motion(device, MotionEvent.AXIS_GAS to 0f)
+        assertEquals(0f, pad().rightTrigger)
+    }
+
+    @Test fun releasingDuringTheHandoffFollowsTheAxis() {
+        val device = device(MotionEvent.AXIS_GAS)
+        motion(device)
+        key(device, KeyEvent.KEYCODE_BUTTON_R2)
+        motion(device, MotionEvent.AXIS_GAS to 0.4f)
+        assertEquals(1f, pad().rightTrigger)
+        key(device, KeyEvent.KEYCODE_BUTTON_R2, KeyEvent.ACTION_UP)
+        assertEquals(0.4f, pad().rightTrigger)
+    }
+
+    @Test fun movingTriggerAxisStaysAnalogWhenItsKeyFiresFirst() {
+        val device = device(MotionEvent.AXIS_GAS)
+        motion(device, MotionEvent.AXIS_GAS to 0.5f)
+        motion(device, MotionEvent.AXIS_GAS to 0f)
+        key(device, KeyEvent.KEYCODE_BUTTON_R2)
+        assertEquals(0f, pad().rightTrigger)
+        motion(device, MotionEvent.AXIS_GAS to 0.1f)
+        assertEquals(0.1f, pad().rightTrigger)
+        motion(device, MotionEvent.AXIS_GAS to 0.35f)
+        assertEquals(0.35f, pad().rightTrigger)
+        key(device, KeyEvent.KEYCODE_BUTTON_R2, KeyEvent.ACTION_UP)
+        motion(device, MotionEvent.AXIS_GAS to 0f)
+        assertEquals(0f, pad().rightTrigger)
+    }
+
+    @Test fun triggerSwitchedToDigitalPressesAgainAfterOneSilentPress() {
+        val device = device(MotionEvent.AXIS_GAS)
+        motion(device, MotionEvent.AXIS_GAS to 0.5f)
+        motion(device, MotionEvent.AXIS_GAS to 0f)
+        key(device, KeyEvent.KEYCODE_BUTTON_R2)
+        motion(device)
+        key(device, KeyEvent.KEYCODE_BUTTON_R2, KeyEvent.ACTION_UP)
+        assertEquals(0f, pad().rightTrigger)
+        key(device, KeyEvent.KEYCODE_BUTTON_R2)
+        assertEquals(1f, pad().rightTrigger)
+        motion(device)
+        assertEquals(1f, pad().rightTrigger)
+        key(device, KeyEvent.KEYCODE_BUTTON_R2, KeyEvent.ACTION_UP)
+        assertEquals(0f, pad().rightTrigger)
+    }
+
+    @Test fun silentTriggerAxesLetTheirKeysPress() {
+        val device = device(MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_RTRIGGER)
+        motion(device)
+        key(device, KeyEvent.KEYCODE_BUTTON_L2)
+        key(device, KeyEvent.KEYCODE_BUTTON_R2)
+        assertEquals(1f, pad().leftTrigger)
+        assertEquals(1f, pad().rightTrigger)
+        motion(device, MotionEvent.AXIS_X to 0.8f)
+        key(device, KeyEvent.KEYCODE_BUTTON_L2, repeat = 1)
+        assertEquals(1f, pad().leftTrigger)
+        assertEquals(1f, pad().rightTrigger)
+        key(device, KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.ACTION_UP)
+        assertEquals(0f, pad().leftTrigger)
+        assertEquals(1f, pad().rightTrigger)
+        key(device, KeyEvent.KEYCODE_BUTTON_R2, KeyEvent.ACTION_UP)
+        assertEquals(0f, pad().rightTrigger)
+    }
+
+    @Test fun aLiveAxisTakesOverFromItsKey() {
+        val device = device(MotionEvent.AXIS_LTRIGGER)
+        key(device, KeyEvent.KEYCODE_BUTTON_L2)
+        assertEquals(1f, pad().leftTrigger)
+        motion(device, MotionEvent.AXIS_LTRIGGER to 0.4f)
+        assertEquals(1f, pad().leftTrigger)
+        motion(device, MotionEvent.AXIS_LTRIGGER to 0f)
+        assertEquals(0f, pad().leftTrigger)
+        key(device, KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.ACTION_UP)
+        assertEquals(0f, pad().leftTrigger)
+        key(device, KeyEvent.KEYCODE_BUTTON_L2)
+        assertEquals(0f, pad().leftTrigger)
+        motion(device, MotionEvent.AXIS_LTRIGGER to 0.4f)
+        assertEquals(0.4f, pad().leftTrigger)
+    }
+
     private fun pad(): PadState = requireNotNull(JoyConPadTest.RecordingWriter.pads[0])
 
-    private fun key(device: InputDevice, code: Int) {
-        assertTrue(bridge.onKeyEvent(KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, code, 0, 0,
+    private fun key(device: InputDevice, code: Int, action: Int = KeyEvent.ACTION_DOWN, repeat: Int = 0) {
+        assertTrue(bridge.onKeyEvent(KeyEvent(0L, 0L, action, code, repeat, 0,
             device.id, 0, 0, InputDevice.SOURCE_GAMEPAD)))
     }
 
@@ -112,14 +381,15 @@ class PadPartialAxesTest {
         try { assertTrue(bridge.onMotionEvent(event)) } finally { event.recycle() }
     }
 
-    private fun device(vararg axes: Int, wired: Boolean = false): InputDevice {
+    private fun device(vararg axes: Int, wired: Boolean = false, zeroToOneAxes: Set<Int> = emptySet()): InputDevice {
         val builder = InputDeviceBuilder.newBuilder().setId(60).setName("partial pad")
             .setDescriptor("partial-pad").setExternal(true)
             .setSources(InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK)
             .setKeyboardType(InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC)
             .setVendorId(if (wired) 0x20d6 else 0).setProductId(if (wired) 0x2063 else 0)
         for (axis in axes.toList() + MotionEvent.AXIS_X) {
-            builder.addMotionRange(axis, InputDevice.SOURCE_JOYSTICK, -1f, 1f, 0f, 0f, 0f)
+            val min = if (axis in zeroToOneAxes) 0f else -1f
+            builder.addMotionRange(axis, InputDevice.SOURCE_JOYSTICK, min, 1f, 0f, 0f, 0f)
         }
         return builder.build().also {
             shadowOf(RuntimeEnvironment.getApplication().getSystemService(InputManager::class.java)).addInputDevice(it)
