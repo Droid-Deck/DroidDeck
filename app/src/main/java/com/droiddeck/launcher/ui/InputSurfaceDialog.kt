@@ -437,7 +437,7 @@ private fun FloatingSurfaceTools(draft: SurfaceDraft, onSave: () -> Unit, onLeav
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("⠿", color = MaterialTheme.colorScheme.primary)
                     Text(stringResource(if (draft.toolsExpanded) R.string.input_hide_tools else R.string.input_tools), style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                    if (draft.toolsExpanded && scope != null) ScopePill(stringResource(R.string.flow_editing, scope))
+                    if (draft.toolsExpanded && scope != null) ScopePill(editingLabel(scope, draft.aspect))
                 }
                 AnimatedVisibility(draft.toolsExpanded, enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
                     exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut()) {
@@ -488,12 +488,12 @@ private fun DockedElementPanel(draft: SurfaceDraft, element: InputSurfaceElement
                     // The D-pad is picked by one arm but moves and sizes as one control.
                     Text(if (element.dpadPiece) stringResource(R.string.input_element_dpad) else element.name, style = MaterialTheme.typography.titleMedium,
                         maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                    scope?.let { ScopePill(stringResource(R.string.flow_editing, it)) }
+                    scope?.let { ScopePill(editingLabel(it, draft.aspect)) }
                 }
                 SecondaryButton(stringResource(R.string.input_editor_undo), enabled = draft.history.isNotEmpty(), compact = true) { draft.undo() }
                 PrimaryButton(stringResource(R.string.input_editor_done), compact = true, modifier = Modifier.testTag("input-editor-done"), onClick = onSave)
             }
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (element.hasClick) SheetChips(listOf(stringResource(R.string.input_action), stringResource(R.string.input_click_name, element.name)),
                     if (clicking) 1 else 0) { click = it == 1 }
                 InputActionFields(host, control, actionDraft, element.takeUnless { clicking }, click = clicking)
@@ -508,12 +508,13 @@ private fun DockedElementPanel(draft: SurfaceDraft, element: InputSurfaceElement
                     }
                     if (appearance) InputElementProperties(element, actionDraft.action) { draft.update(it) }
                 }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    SecondaryButton(stringResource(R.string.flow_duplicate), enabled = draft.canDuplicate(element), compact = true,
-                        modifier = Modifier.testTag("input-editor-duplicate")) { draft.duplicate(element.id) }
-                    SecondaryButton(stringResource(R.string.input_remove_element), compact = true) { draft.remove(element.id) }
-                    SecondaryButton(stringResource(R.string.common_close), compact = true) { draft.selected = null }
-                }
+            }
+            // Kept outside the scroll so a short panel on a tall phone never hides them.
+            FlowRow(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                SecondaryButton(stringResource(R.string.flow_duplicate), enabled = draft.canDuplicate(element), compact = true,
+                    modifier = Modifier.testTag("input-editor-duplicate")) { draft.duplicate(element.id) }
+                SecondaryButton(stringResource(R.string.input_remove_element), compact = true) { draft.remove(element.id) }
+                SecondaryButton(stringResource(R.string.common_close), compact = true) { draft.selected = null }
             }
             }
             }
@@ -561,7 +562,7 @@ private fun SurfaceSelection(draft: SurfaceDraft) {
                 if (e.hasClick) SecondaryButton(stringResource(R.string.input_click_properties), compact = true) { draft.clickProperties = true; draft.properties = true }
                 SecondaryButton(stringResource(R.string.input_remove_element), compact = true) { draft.remove(e.id) }
             }
-        } ?: Text(stringResource(R.string.flow_editor_hint))
+        } ?: Text(stringResource(R.string.flow_editor_hint) + " " + stringResource(if (draft.aspect > 0f && draft.aspect < 1f) R.string.flow_landscape_separate else R.string.flow_portrait_separate))
     }
 }
 

@@ -1,19 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">Kontroller</string>
-    <string name="flow_game_changes">%1$s özel ayarları: %2$d</string>
+    <string name="flow_game_changes">Bu oyundaki değişiklikler: %1$d</string>
     <string name="flow_buttons">Düğmeler ve çubuklar</string>
     <string name="flow_layout">Ekran düzeni</string>
     <string name="flow_all_settings">Tüm kumanda ayarları</string>
     <string name="flow_touch_controls">Dokunmatik kontroller</string>
     <string name="flow_touch_type">Tür</string>
     <string name="flow_show">Göster</string>
-    <string name="flow_buttons_hint">Bir kontrole dokunun veya kumandanızda basın.</string>
+    <string name="flow_buttons_hint">Çizimde bir düğmeye dokunun veya kumandada basın. Ekran düğmeleri Ekran düzeninde ayarlanır.</string>
     <string name="flow_press">Bir düğmeye basın</string>
     <string name="flow_press_now">Kumandanızda bir düğmeye basın…</string>
     <string name="flow_more_buttons">Cihaz düğmeleri ve ek tuşlar</string>
     <string name="flow_other_controls">Diğer kontroller</string>
-    <string name="flow_profile_binding">Profile dön: %1$s</string>
+    <string name="flow_profile_binding">Ortak varsayılanı kullan: %1$s</string>
     <string name="flow_duplicate">Çoğalt</string>
     <string name="flow_appearance">Ad ve görünüm</string>
     <string name="flow_grid_fine">İnce ızgara</string>
@@ -42,7 +42,7 @@
     <string name="flow_mouse_touch">Fare ve dokunma</string>
     <string name="flow_editor_hint">Taşımak için sürükleyin, boyutlandırmak için bir köşeyi sürükleyin. Ne yapacağını seçmek için bir kontrole dokunun.</string>
     <string name="flow_snap_controls">Diğer kontrollere</string>
-    <string name="flow_default_profile">Varsayılan (%1$s)</string>
+    <string name="flow_default_profile">Varsayılanı izle (%1$s)</string>
     <string name="flow_size_overall">Genel boyut</string>
     <string name="flow_size_layout">Düzen ölçeği</string>
     <string name="flow_size_control">Boyut</string>
@@ -59,4 +59,14 @@
     <string name="flow_clear_overrides">Bu oyunun özel ayarlarını temizle</string>
     <string name="flow_clear_overrides_hint">%1$s ortak varsayılanlara döner</string>
     <string name="flow_clear">Temizle</string>
+    <string name="flow_portrait">Dikey</string>
+    <string name="flow_landscape">Yatay</string>
+    <string name="flow_landscape_separate">Yatay kendi konumlarını korur.</string>
+    <string name="flow_portrait_separate">Dikey kendi konumlarını korur.</string>
+    <string name="flow_clear_title">%1$s özel ayarları temizlensin mi?</string>
+    <string name="flow_clear_body">%1$s ortak varsayılanlara döner. Bu geri alınamaz.</string>
+    <string name="flow_changes_count">Değişiklikler: %1$d</string>
+    <string name="flow_mode_override_hint">%1$s, oturum menüsünde seçilen bir profili kullanıyor. Varsayılana dönmek için orada Varsayılanı izle’yi seçin.</string>
+    <string name="flow_scope_every_game">Tüm oyunlar için geçerli.</string>
+    <string name="flow_scope_this_game">Yalnızca bu oyun için kaydedilir.</string>
 </resources>

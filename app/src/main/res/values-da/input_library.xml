@@ -82,7 +82,6 @@
     <string name="input_profile">Profil</string>
     <string name="input_mouse_gestures">Musetouchpadbevægelser</string>
     <string name="input_mouse_gestures_hint">Når tildelt musemarkøren: tryk for at klikke, hold for at trække, og rul med to fingre.</string>
-    <string name="input_quick_override_hint">%1$s har en tilsidesættelse af hurtigmenuen. Vælg Auto for at bruge dens standardprofil og alle tre gemte dele.</string>
     <string name="input_route_local">DroidDeck-input</string>
     <string name="input_axis_action_hint" formatted="false">Holdes, mens styrepinden flyttes i en vilkårlig retning: tryk over 55 %, slip under 35 %. Brug Retningstaster til at tildele hver retning separat. DroidDeck-kommandoer kører én gang pr. udsving. Stikklikket konfigureres separat.</string>
     <string name="input_contact_action_hint">Holdes, mens du rører touchpadden; slippes, når du løfter fingeren. DroidDeck-kommandoer kører én gang pr. berøring. Touchpadklikket konfigureres separat.</string>

@@ -1,19 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">Styring</string>
-    <string name="flow_game_changes">Tilpasninger for %1$s: %2$d</string>
+    <string name="flow_game_changes">Ændringer i dette spil: %1$d</string>
     <string name="flow_buttons">Knapper og pinde</string>
     <string name="flow_layout">Skærmlayout</string>
     <string name="flow_all_settings">Alle controllerindstillinger</string>
     <string name="flow_touch_controls">Touchstyring</string>
     <string name="flow_touch_type">Type</string>
     <string name="flow_show">Vis</string>
-    <string name="flow_buttons_hint">Tryk på en kontrol, eller tryk på den på din controller.</string>
+    <string name="flow_buttons_hint">Tryk på en knap på tegningen, eller tryk på den på din controller. Knapper på skærmen indstilles under Layout på skærmen.</string>
     <string name="flow_press">Tryk på en knap</string>
     <string name="flow_press_now">Tryk på en knap på din controller…</string>
     <string name="flow_more_buttons">Enhedsknapper og ekstra taster</string>
     <string name="flow_other_controls">Andre kontroller</string>
-    <string name="flow_profile_binding">Tilbage til profil: %1$s</string>
+    <string name="flow_profile_binding">Brug fælles standard: %1$s</string>
     <string name="flow_duplicate">Dupliker</string>
     <string name="flow_appearance">Navn og udseende</string>
     <string name="flow_grid_fine">Fint gitter</string>
@@ -42,7 +42,7 @@
     <string name="flow_mouse_touch">Mus og berøring</string>
     <string name="flow_editor_hint">Træk for at flytte, træk i et hjørne for at ændre størrelse. Tryk på en kontrol for at vælge, hvad den gør.</string>
     <string name="flow_snap_controls">Til andre kontroller</string>
-    <string name="flow_default_profile">Standard (%1$s)</string>
+    <string name="flow_default_profile">Følg standarden (%1$s)</string>
     <string name="flow_size_overall">Samlet størrelse</string>
     <string name="flow_size_layout">Layoutskala</string>
     <string name="flow_size_control">Størrelse</string>
@@ -59,4 +59,14 @@
     <string name="flow_clear_overrides">Ryd dette spils tilpasninger</string>
     <string name="flow_clear_overrides_hint">%1$s går tilbage til de fælles standarder</string>
     <string name="flow_clear">Ryd</string>
+    <string name="flow_portrait">Stående</string>
+    <string name="flow_landscape">Liggende</string>
+    <string name="flow_landscape_separate">Liggende beholder sine egne placeringer.</string>
+    <string name="flow_portrait_separate">Stående beholder sine egne placeringer.</string>
+    <string name="flow_clear_title">Ryd tilpasningerne for %1$s?</string>
+    <string name="flow_clear_body">%1$s går tilbage til de fælles standarder. Det kan ikke fortrydes.</string>
+    <string name="flow_changes_count">Ændringer: %1$d</string>
+    <string name="flow_mode_override_hint">%1$s bruger en profil valgt i sessionsmenuen. Vælg Følg standarden der for at bruge standarden igen.</string>
+    <string name="flow_scope_every_game">Gælder for alle spil.</string>
+    <string name="flow_scope_this_game">Gemt kun for dette spil.</string>
 </resources>

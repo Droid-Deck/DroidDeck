@@ -195,7 +195,7 @@ class InputSettingsTest {
         compose.onNodeWithText(context.getString(R.string.input_editor_add)).performClick()
         compose.onNodeWithText(context.getString(R.string.input_element_button)).performClick()
         compose.onNodeWithTag("input-layout-canvas").performTouchInput { click(center) }
-        compose.onNodeWithText(context.getString(R.string.common_close)).performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.common_close)).performClick()
         compose.onNodeWithTag("input-editor-tools").performClick()
         compose.onNodeWithText(context.getString(R.string.input_hide_tools)).performClick()
         compose.onNodeWithText(context.getString(R.string.input_editor_add)).assertDoesNotExist()
@@ -490,7 +490,7 @@ class InputSettingsTest {
         compose.onNodeWithText(context.getString(R.string.input_editor_add)).performClick()
         compose.onNodeWithText(context.getString(R.string.input_element_button), substring = false).performClick()
         compose.onNodeWithText(context.getString(R.string.flow_route_keys), substring = false).performScrollTo().performClick()
-        compose.onNodeWithTag("input-editor-duplicate").performScrollTo().performClick()
+        compose.onNodeWithTag("input-editor-duplicate").performClick()
         compose.onNodeWithTag("input-editor-done").performClick()
         compose.runOnIdle {
             val updated = InputLibraries.read(context)
@@ -556,6 +556,9 @@ class InputSettingsTest {
         compose.onNodeWithTag("input-game-620").performScrollTo().assertExists()
         compose.onAllNodesWithText("Portal 2", substring = true).onFirst().assertExists()
         compose.onNodeWithText(context.getString(R.string.flow_clear)).performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.flow_clear_title, "Portal 2")).assertExists()
+        compose.runOnIdle { assertTrue(InputLibraries.read(context).games.isNotEmpty()) }
+        compose.onNodeWithText(context.getString(R.string.common_ok)).performClick()
         compose.runOnIdle { assertTrue(InputLibraries.read(context).games.isEmpty()) }
     }
 

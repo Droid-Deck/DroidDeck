@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">Controls</string>
-    <string name="flow_game_changes">Overrides for %1$s: %2$d</string>
+    <string name="flow_game_changes">Changes for this game: %1$d</string>
     <string name="flow_buttons">Buttons and sticks</string>
     <string name="flow_layout">On-screen layout</string>
     <string name="flow_all_settings">All controller settings</string>
@@ -9,12 +9,12 @@
     <string name="flow_touch_type">Type</string>
     <string name="flow_touch_droiddeck" translatable="false">DroidDeck</string>
     <string name="flow_show">Show</string>
-    <string name="flow_buttons_hint">Tap a control, or press it on your controller.</string>
+    <string name="flow_buttons_hint">Tap a button on the drawing, or press it on your controller. On-screen buttons are set in On-screen layout.</string>
     <string name="flow_press">Press a button</string>
     <string name="flow_press_now">Press a button on your controller…</string>
     <string name="flow_more_buttons">Device buttons and extra keys</string>
     <string name="flow_other_controls">Other controls</string>
-    <string name="flow_profile_binding">Back to profile: %1$s</string>
+    <string name="flow_profile_binding">Use the shared default: %1$s</string>
     <string name="flow_duplicate">Duplicate</string>
     <string name="flow_appearance">Name and look</string>
     <string name="flow_grid_fine">Fine grid</string>
@@ -43,7 +43,7 @@
     <string name="flow_mouse_touch">Mouse and touch</string>
     <string name="flow_editor_hint">Drag to move, drag a corner to resize. Tap a control to set what it does.</string>
     <string name="flow_snap_controls">To other controls</string>
-    <string name="flow_default_profile">Default (%1$s)</string>
+    <string name="flow_default_profile">Follow the default (%1$s)</string>
     <string name="flow_size_overall">Overall size</string>
     <string name="flow_size_layout">Layout scale</string>
     <string name="flow_size_control">Size</string>
@@ -60,4 +60,14 @@
     <string name="flow_clear_overrides">Clear this game’s overrides</string>
     <string name="flow_clear_overrides_hint">%1$s goes back to the shared defaults</string>
     <string name="flow_clear">Clear</string>
+    <string name="flow_portrait">Portrait</string>
+    <string name="flow_landscape">Landscape</string>
+    <string name="flow_landscape_separate">Landscape keeps its own positions.</string>
+    <string name="flow_portrait_separate">Portrait keeps its own positions.</string>
+    <string name="flow_clear_title">Clear %1$s’s overrides?</string>
+    <string name="flow_clear_body">%1$s goes back to the shared defaults. This can’t be undone.</string>
+    <string name="flow_changes_count">Changes: %1$d</string>
+    <string name="flow_mode_override_hint">%1$s uses a profile picked in the session menu. Choose Follow the default there to use the default again.</string>
+    <string name="flow_scope_every_game">Applies to every game.</string>
+    <string name="flow_scope_this_game">Saved for this game only.</string>
 </resources>

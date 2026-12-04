@@ -1,19 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">控制</string>
-    <string name="flow_game_changes">%1$s 的单独设置：%2$d</string>
+    <string name="flow_game_changes">此游戏的更改：%1$d</string>
     <string name="flow_buttons">按键和摇杆</string>
     <string name="flow_layout">屏幕布局</string>
     <string name="flow_all_settings">所有控制器设置</string>
     <string name="flow_touch_controls">触控按键</string>
     <string name="flow_touch_type">类型</string>
     <string name="flow_show">显示</string>
-    <string name="flow_buttons_hint">点按一个控件，或在控制器上按下它。</string>
+    <string name="flow_buttons_hint">点按图中的按钮，或在手柄上按下它。屏幕按钮在“屏幕布局”中设置。</string>
     <string name="flow_press">按下按钮</string>
     <string name="flow_press_now">请按下控制器上的按钮…</string>
     <string name="flow_more_buttons">设备按键和额外按键</string>
     <string name="flow_other_controls">其他控件</string>
-    <string name="flow_profile_binding">恢复为配置文件：%1$s</string>
+    <string name="flow_profile_binding">使用共享默认：%1$s</string>
     <string name="flow_duplicate">复制</string>
     <string name="flow_appearance">名称和外观</string>
     <string name="flow_grid_fine">细网格</string>
@@ -42,7 +42,7 @@
     <string name="flow_mouse_touch">鼠标和触摸</string>
     <string name="flow_editor_hint">拖动可移动，拖动角落可调整大小。点按控件可设置其功能。</string>
     <string name="flow_snap_controls">对齐其他控件</string>
-    <string name="flow_default_profile">默认（%1$s）</string>
+    <string name="flow_default_profile">跟随默认（%1$s）</string>
     <string name="flow_size_overall">整体大小</string>
     <string name="flow_size_layout">布局缩放</string>
     <string name="flow_size_control">大小</string>
@@ -59,4 +59,14 @@
     <string name="flow_clear_overrides">清除此游戏的单独设置</string>
     <string name="flow_clear_overrides_hint">%1$s 将恢复为共享默认设置</string>
     <string name="flow_clear">清除</string>
+    <string name="flow_portrait">竖屏</string>
+    <string name="flow_landscape">横屏</string>
+    <string name="flow_landscape_separate">横屏保留各自的位置。</string>
+    <string name="flow_portrait_separate">竖屏保留各自的位置。</string>
+    <string name="flow_clear_title">清除 %1$s 的单独设置？</string>
+    <string name="flow_clear_body">%1$s 将恢复为共享默认设置。此操作无法撤销。</string>
+    <string name="flow_changes_count">更改：%1$d</string>
+    <string name="flow_mode_override_hint">%1$s 使用了在会话菜单中选择的配置文件。在那里选择“跟随默认”即可恢复默认。</string>
+    <string name="flow_scope_every_game">适用于所有游戏。</string>
+    <string name="flow_scope_this_game">仅为此游戏保存。</string>
 </resources>

@@ -1,19 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">การควบคุม</string>
-    <string name="flow_game_changes">การปรับแต่งของ %1$s: %2$d</string>
+    <string name="flow_game_changes">การเปลี่ยนแปลงในเกมนี้: %1$d</string>
     <string name="flow_buttons">ปุ่มและแท่งควบคุม</string>
     <string name="flow_layout">เลย์เอาต์บนหน้าจอ</string>
     <string name="flow_all_settings">การตั้งค่าคอนโทรลเลอร์ทั้งหมด</string>
     <string name="flow_touch_controls">การควบคุมแบบสัมผัส</string>
     <string name="flow_touch_type">ประเภท</string>
     <string name="flow_show">แสดง</string>
-    <string name="flow_buttons_hint">แตะตัวควบคุม หรือกดบนคอนโทรลเลอร์ของคุณ</string>
+    <string name="flow_buttons_hint">แตะปุ่มในภาพ หรือกดบนคอนโทรลเลอร์ ปุ่มบนหน้าจอตั้งค่าได้ในเลย์เอาต์บนหน้าจอ</string>
     <string name="flow_press">กดปุ่ม</string>
     <string name="flow_press_now">กดปุ่มบนคอนโทรลเลอร์ของคุณ…</string>
     <string name="flow_more_buttons">ปุ่มของอุปกรณ์และปุ่มเพิ่มเติม</string>
     <string name="flow_other_controls">ตัวควบคุมอื่น</string>
-    <string name="flow_profile_binding">กลับไปใช้โปรไฟล์: %1$s</string>
+    <string name="flow_profile_binding">ใช้ค่าเริ่มต้นที่ใช้ร่วมกัน: %1$s</string>
     <string name="flow_duplicate">ทำสำเนา</string>
     <string name="flow_appearance">ชื่อและหน้าตา</string>
     <string name="flow_grid_fine">กริดละเอียด</string>
@@ -42,7 +42,7 @@
     <string name="flow_mouse_touch">เมาส์และการแตะ</string>
     <string name="flow_editor_hint">ลากเพื่อย้าย ลากมุมเพื่อปรับขนาด แตะตัวควบคุมเพื่อกำหนดสิ่งที่ทำ</string>
     <string name="flow_snap_controls">ไปยังตัวควบคุมอื่น</string>
-    <string name="flow_default_profile">ค่าเริ่มต้น (%1$s)</string>
+    <string name="flow_default_profile">ทำตามค่าเริ่มต้น (%1$s)</string>
     <string name="flow_size_overall">ขนาดโดยรวม</string>
     <string name="flow_size_layout">สเกลเลย์เอาต์</string>
     <string name="flow_size_control">ขนาด</string>
@@ -59,4 +59,14 @@
     <string name="flow_clear_overrides">ล้างการปรับแต่งของเกมนี้</string>
     <string name="flow_clear_overrides_hint">%1$s จะกลับไปใช้ค่าเริ่มต้นที่ใช้ร่วมกัน</string>
     <string name="flow_clear">ล้าง</string>
+    <string name="flow_portrait">แนวตั้ง</string>
+    <string name="flow_landscape">แนวนอน</string>
+    <string name="flow_landscape_separate">แนวนอนเก็บตำแหน่งของตัวเองไว้</string>
+    <string name="flow_portrait_separate">แนวตั้งเก็บตำแหน่งของตัวเองไว้</string>
+    <string name="flow_clear_title">ล้างการปรับแต่งของ %1$s ไหม</string>
+    <string name="flow_clear_body">%1$s จะกลับไปใช้ค่าเริ่มต้นที่ใช้ร่วมกัน ย้อนกลับไม่ได้</string>
+    <string name="flow_changes_count">การเปลี่ยนแปลง: %1$d</string>
+    <string name="flow_mode_override_hint">%1$s ใช้โปรไฟล์ที่เลือกในเมนูเซสชัน เลือก ทำตามค่าเริ่มต้น ที่นั่นเพื่อกลับไปใช้ค่าเริ่มต้น</string>
+    <string name="flow_scope_every_game">ใช้กับทุกเกม</string>
+    <string name="flow_scope_this_game">บันทึกไว้สำหรับเกมนี้เท่านั้น</string>
 </resources>

@@ -1,19 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">컨트롤</string>
-    <string name="flow_game_changes">%1$s 개별 설정: %2$d</string>
+    <string name="flow_game_changes">이 게임의 변경: %1$d</string>
     <string name="flow_buttons">버튼 및 스틱</string>
     <string name="flow_layout">화면 레이아웃</string>
     <string name="flow_all_settings">모든 컨트롤러 설정</string>
     <string name="flow_touch_controls">터치 컨트롤</string>
     <string name="flow_touch_type">유형</string>
     <string name="flow_show">표시</string>
-    <string name="flow_buttons_hint">컨트롤을 탭하거나 컨트롤러에서 누르세요.</string>
+    <string name="flow_buttons_hint">그림에서 버튼을 탭하거나 컨트롤러에서 누르세요. 화면 버튼은 화면 레이아웃에서 설정합니다.</string>
     <string name="flow_press">버튼 누르기</string>
     <string name="flow_press_now">컨트롤러의 버튼을 누르세요…</string>
     <string name="flow_more_buttons">기기 버튼 및 추가 키</string>
     <string name="flow_other_controls">기타 컨트롤</string>
-    <string name="flow_profile_binding">프로필로 되돌리기: %1$s</string>
+    <string name="flow_profile_binding">공유 기본값 사용: %1$s</string>
     <string name="flow_duplicate">복제</string>
     <string name="flow_appearance">이름 및 모양</string>
     <string name="flow_grid_fine">촘촘한 격자</string>
@@ -42,7 +42,7 @@
     <string name="flow_mouse_touch">마우스 및 터치</string>
     <string name="flow_editor_hint">드래그하여 이동하고 모서리를 드래그하여 크기를 조정하세요. 컨트롤을 탭하여 동작을 설정하세요.</string>
     <string name="flow_snap_controls">다른 컨트롤에 맞춤</string>
-    <string name="flow_default_profile">기본값 (%1$s)</string>
+    <string name="flow_default_profile">기본값 따르기 (%1$s)</string>
     <string name="flow_size_overall">전체 크기</string>
     <string name="flow_size_layout">레이아웃 배율</string>
     <string name="flow_size_control">크기</string>
@@ -59,4 +59,14 @@
     <string name="flow_clear_overrides">이 게임의 개별 설정 지우기</string>
     <string name="flow_clear_overrides_hint">%1$s이(가) 공유 기본값으로 돌아갑니다</string>
     <string name="flow_clear">지우기</string>
+    <string name="flow_portrait">세로</string>
+    <string name="flow_landscape">가로</string>
+    <string name="flow_landscape_separate">가로 모드는 별도의 위치를 유지합니다.</string>
+    <string name="flow_portrait_separate">세로 모드는 별도의 위치를 유지합니다.</string>
+    <string name="flow_clear_title">%1$s의 개별 설정을 지울까요?</string>
+    <string name="flow_clear_body">%1$s이(가) 공유 기본값으로 돌아갑니다. 되돌릴 수 없습니다.</string>
+    <string name="flow_changes_count">변경: %1$d</string>
+    <string name="flow_mode_override_hint">%1$s은(는) 세션 메뉴에서 고른 프로필을 사용합니다. 기본값으로 돌아가려면 거기서 기본값 따르기를 선택하세요.</string>
+    <string name="flow_scope_every_game">모든 게임에 적용됩니다.</string>
+    <string name="flow_scope_this_game">이 게임에만 저장됩니다.</string>
 </resources>

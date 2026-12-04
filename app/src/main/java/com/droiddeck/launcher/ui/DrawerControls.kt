@@ -41,6 +41,7 @@ internal fun DrawerControlsGroup(host: MenuHost, a: DrawerActions, track: (Strin
     val library by rememberInputLibrary()
     var forAll by remember { mutableStateOf(com.droiddeck.launcher.session.SessionState.inputForAllGames) }
     var failure by remember { mutableStateOf<String?>(null) }
+    var clearing by remember { mutableStateOf(false) }
     val game = a.inputGame
     val gameScope = game != null && !forAll
     fun update(change: (InputLibrary) -> InputLibrary) {
@@ -58,7 +59,7 @@ internal fun DrawerControlsGroup(host: MenuHost, a: DrawerActions, track: (Strin
         profileLabel(context, library.profile(library.activeId(a.desktop))))) + named
         else listOf(InputProfiles.AUTO to stringResource(R.string.flow_default_profile, profileLabel(context, library.profile(library.defaultId(a.desktop))))) + named
     val selected = if (gameScope) own?.profile ?: InputProfiles.AUTO else library.selection(a.desktop).profile
-    val detail = listOfNotNull(profileLabel(context, active), if (changes > 0 && game != null) stringResource(R.string.flow_game_changes, game.second, changes) else null).joinToString(" · ")
+    val detail = listOfNotNull(profileLabel(context, active), if (changes > 0 && game != null) stringResource(R.string.flow_game_changes, changes) else null).joinToString(" · ")
     SettingsGroup(stringResource(R.string.flow_controls), key = "controller-input", detail = detail) {
         if (game != null) ChoiceRow(host, "input-scope", stringResource(R.string.flow_apply_to), null,
             listOf(false to game.second, true to stringResource(R.string.flow_shared_defaults)), forAll, chipModifier = track("input-scope")) {
@@ -69,18 +70,27 @@ internal fun DrawerControlsGroup(host: MenuHost, a: DrawerActions, track: (Strin
             else update { it.selectProfile(a.desktop, id) }
         }
         val physical = if (gameScope && gameKey != null && own?.parts?.containsKey(InputRole.PHYSICAL) == true)
-            stringResource(R.string.flow_game_changes, game.second, library.gameChanges(a.desktop, gameKey, InputRole.PHYSICAL))
+            stringResource(R.string.flow_game_changes, library.gameChanges(a.desktop, gameKey, InputRole.PHYSICAL))
             else profileLabel(context, active)
         ActionRow(stringResource(R.string.flow_buttons), physical, stringResource(R.string.ctrl_edit), a.onEditButtons,
             modifier = track("input-buttons").testTag("input-edit-buttons"))
         a.onEditLayout?.let { edit ->
             val layoutName = if (a.oscMode == SessionPrefs.OSC_STEAM_TOUCH && a.steam) stringResource(R.string.osc_steam_layout)
-                else library.activeLayout(a.desktop, InputRole.PRIMARY, scopeKey)?.name
+                else library.activeLayout(a.desktop, InputRole.PRIMARY, scopeKey)?.name?.let { name ->
+                    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+                    name + " · " + stringResource(if (configuration.screenHeightDp > configuration.screenWidthDp) R.string.flow_portrait else R.string.flow_landscape)
+                }
             ActionRow(stringResource(R.string.flow_layout), layoutName, stringResource(R.string.ctrl_edit), edit,
                 modifier = track("input-layout").testTag("input-edit-layout"))
         }
         if (gameKey != null && own != null) ActionRow(stringResource(R.string.flow_clear_overrides), stringResource(R.string.flow_clear_overrides_hint, game.second),
-            stringResource(R.string.flow_clear), { update { it.resetGame(gameKey) } }, modifier = track("input-game-reset").testTag("input-game-reset"))
+            stringResource(R.string.flow_clear), { clearing = true }, modifier = track("input-game-reset").testTag("input-game-reset"))
+        if (clearing && gameKey != null) AlertDialog(onDismissRequest = { clearing = false },
+            title = { Text(stringResource(R.string.flow_clear_title, game.second)) },
+            text = { Text(stringResource(R.string.flow_clear_body, game.second)) },
+            confirmButton = { PadTextButton(onClick = { clearing = false; update { it.resetGame(gameKey) } }, modifier = Modifier.testTag("input-game-reset-confirm")) {
+                Text(stringResource(R.string.flow_clear)) } },
+            dismissButton = { PadTextButton(onClick = { clearing = false }) { Text(stringResource(R.string.common_cancel)) } })
         ActionRow(stringResource(R.string.flow_all_settings), null, stringResource(R.string.ctrl_edit), a.onInputSettings,
             modifier = track("input-settings").testTag("input-profile-edit"))
     }

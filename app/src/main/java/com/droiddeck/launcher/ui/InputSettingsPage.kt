@@ -231,7 +231,7 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                         }
                         for (desktop in listOf(true, false)) {
                             val selection = library.selection(desktop)
-                            if (selection.profile != InputProfiles.AUTO || selection.parts.isNotEmpty()) InputHint(stringResource(R.string.input_quick_override_hint,
+                            if (selection.profile != InputProfiles.AUTO || selection.parts.isNotEmpty()) InputHint(stringResource(R.string.flow_mode_override_hint,
                                 stringResource(if (desktop) R.string.input_desktop_mode else R.string.input_game_mode)))
                         }
                         PadTextButton(onClick = { newProfile(false) }, modifier = Modifier.padding(8.dp)) { Text(stringResource(R.string.input_new_profile)) }
@@ -241,8 +241,8 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                         for ((key, game) in library.games.entries.sortedBy { it.value.name.lowercase() }) {
                             val pinned = game.profile?.let { id -> library.profiles.firstOrNull { it.id == id }?.let { profileLabel(context, it) } }
                             val changes = library.gameChanges(false, key)
-                            ActionRow(game.name, listOfNotNull(pinned, if (changes > 0) stringResource(R.string.flow_game_changes, game.name, changes) else null)
-                                .joinToString(" · ").ifEmpty { null }, stringResource(R.string.flow_clear), { update { it.resetGame(key) } },
+                            ActionRow(game.name, listOfNotNull(pinned, if (changes > 0) stringResource(R.string.flow_changes_count, changes) else null)
+                                .joinToString(" · ").ifEmpty { null }, stringResource(R.string.flow_clear), { confirmation = InputConfirmation(context.getString(R.string.flow_clear_title, game.name), context.getString(R.string.flow_clear_body, game.name)) { update { it.resetGame(key) } } },
                                 modifier = Modifier.testTag("input-game-$key"))
                         }
                     }

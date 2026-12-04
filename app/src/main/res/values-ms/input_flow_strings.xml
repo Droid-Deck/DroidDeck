@@ -1,19 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">Kawalan</string>
-    <string name="flow_game_changes">Tetapan khas %1$s: %2$d</string>
+    <string name="flow_game_changes">Perubahan dalam permainan ini: %1$d</string>
     <string name="flow_buttons">Butang dan kayu bedik</string>
     <string name="flow_layout">Susun atur skrin</string>
     <string name="flow_all_settings">Semua tetapan pengawal</string>
     <string name="flow_touch_controls">Kawalan sentuh</string>
     <string name="flow_touch_type">Jenis</string>
     <string name="flow_show">Tunjukkan</string>
-    <string name="flow_buttons_hint">Ketik kawalan, atau tekan pada pengawal anda.</string>
+    <string name="flow_buttons_hint">Ketik butang pada lukisan, atau tekan pada pengawal. Butang skrin ditetapkan dalam Susun atur skrin.</string>
     <string name="flow_press">Tekan butang</string>
     <string name="flow_press_now">Tekan butang pada pengawal anda…</string>
     <string name="flow_more_buttons">Butang peranti dan kekunci tambahan</string>
     <string name="flow_other_controls">Kawalan lain</string>
-    <string name="flow_profile_binding">Kembali ke profil: %1$s</string>
+    <string name="flow_profile_binding">Guna lalai dikongsi: %1$s</string>
     <string name="flow_duplicate">Pendua</string>
     <string name="flow_appearance">Nama dan rupa</string>
     <string name="flow_grid_fine">Grid halus</string>
@@ -42,7 +42,7 @@
     <string name="flow_mouse_touch">Tetikus dan sentuhan</string>
     <string name="flow_editor_hint">Seret untuk alih, seret penjuru untuk ubah saiz. Ketik kawalan untuk menetapkan fungsinya.</string>
     <string name="flow_snap_controls">Ke kawalan lain</string>
-    <string name="flow_default_profile">Lalai (%1$s)</string>
+    <string name="flow_default_profile">Ikut lalai (%1$s)</string>
     <string name="flow_size_overall">Saiz keseluruhan</string>
     <string name="flow_size_layout">Skala susun atur</string>
     <string name="flow_size_control">Saiz</string>
@@ -59,4 +59,14 @@
     <string name="flow_clear_overrides">Kosongkan tetapan khas permainan ini</string>
     <string name="flow_clear_overrides_hint">%1$s kembali kepada lalai dikongsi</string>
     <string name="flow_clear">Kosongkan</string>
+    <string name="flow_portrait">Potret</string>
+    <string name="flow_landscape">Landskap</string>
+    <string name="flow_landscape_separate">Landskap menyimpan kedudukannya sendiri.</string>
+    <string name="flow_portrait_separate">Potret menyimpan kedudukannya sendiri.</string>
+    <string name="flow_clear_title">Kosongkan tetapan khas %1$s?</string>
+    <string name="flow_clear_body">%1$s kembali kepada lalai dikongsi. Ini tidak boleh dibuat asal.</string>
+    <string name="flow_changes_count">Perubahan: %1$d</string>
+    <string name="flow_mode_override_hint">%1$s menggunakan profil yang dipilih dalam menu sesi. Pilih Ikut lalai di sana untuk kembali ke lalai.</string>
+    <string name="flow_scope_every_game">Digunakan untuk semua permainan.</string>
+    <string name="flow_scope_this_game">Disimpan untuk permainan ini sahaja.</string>
 </resources>

@@ -1,19 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">Controles</string>
-    <string name="flow_game_changes">Ajustes propios de %1$s: %2$d</string>
+    <string name="flow_game_changes">Cambios en este juego: %1$d</string>
     <string name="flow_buttons">Botones y sticks</string>
     <string name="flow_layout">Diseño en pantalla</string>
     <string name="flow_all_settings">Todos los ajustes del mando</string>
     <string name="flow_touch_controls">Controles táctiles</string>
     <string name="flow_touch_type">Tipo</string>
     <string name="flow_show">Mostrar</string>
-    <string name="flow_buttons_hint">Toca un control o púlsalo en tu mando.</string>
+    <string name="flow_buttons_hint">Toca un botón en el dibujo o púlsalo en tu mando. Los botones en pantalla se configuran en Diseño en pantalla.</string>
     <string name="flow_press">Pulsar un botón</string>
     <string name="flow_press_now">Pulsa un botón de tu mando…</string>
     <string name="flow_more_buttons">Botones del dispositivo y teclas extra</string>
     <string name="flow_other_controls">Otros controles</string>
-    <string name="flow_profile_binding">Volver al perfil: %1$s</string>
+    <string name="flow_profile_binding">Usar el valor compartido: %1$s</string>
     <string name="flow_duplicate">Duplicar</string>
     <string name="flow_appearance">Nombre y aspecto</string>
     <string name="flow_grid_fine">Cuadrícula fina</string>
@@ -42,7 +42,7 @@
     <string name="flow_mouse_touch">Ratón y toque</string>
     <string name="flow_editor_hint">Arrastra para mover y arrastra una esquina para cambiar el tamaño. Toca un control para elegir qué hace.</string>
     <string name="flow_snap_controls">A otros controles</string>
-    <string name="flow_default_profile">Predeterminado (%1$s)</string>
+    <string name="flow_default_profile">Seguir el predeterminado (%1$s)</string>
     <string name="flow_size_overall">Tamaño general</string>
     <string name="flow_size_layout">Escala del diseño</string>
     <string name="flow_size_control">Tamaño</string>
@@ -59,4 +59,14 @@
     <string name="flow_clear_overrides">Borrar los ajustes propios de este juego</string>
     <string name="flow_clear_overrides_hint">%1$s vuelve a los valores compartidos</string>
     <string name="flow_clear">Borrar</string>
+    <string name="flow_portrait">Vertical</string>
+    <string name="flow_landscape">Horizontal</string>
+    <string name="flow_landscape_separate">El modo horizontal conserva sus propias posiciones.</string>
+    <string name="flow_portrait_separate">El modo vertical conserva sus propias posiciones.</string>
+    <string name="flow_clear_title">¿Borrar los ajustes propios de %1$s?</string>
+    <string name="flow_clear_body">%1$s vuelve a los valores compartidos. No se puede deshacer.</string>
+    <string name="flow_changes_count">Cambios: %1$d</string>
+    <string name="flow_mode_override_hint">%1$s usa un perfil elegido en el menú de la sesión. Elige Seguir el predeterminado ahí para volver a usarlo.</string>
+    <string name="flow_scope_every_game">Se aplica a todos los juegos.</string>
+    <string name="flow_scope_this_game">Se guarda solo para este juego.</string>
 </resources>

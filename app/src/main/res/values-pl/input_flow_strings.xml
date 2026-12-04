@@ -1,19 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">Sterowanie</string>
-    <string name="flow_game_changes">Zmiany dla %1$s: %2$d</string>
+    <string name="flow_game_changes">Zmiany w tej grze: %1$d</string>
     <string name="flow_buttons">Przyciski i gałki</string>
     <string name="flow_layout">Układ na ekranie</string>
     <string name="flow_all_settings">Wszystkie ustawienia kontrolera</string>
     <string name="flow_touch_controls">Sterowanie dotykowe</string>
     <string name="flow_touch_type">Rodzaj</string>
     <string name="flow_show">Pokazuj</string>
-    <string name="flow_buttons_hint">Dotknij elementu sterowania lub naciśnij go na kontrolerze.</string>
+    <string name="flow_buttons_hint">Stuknij przycisk na rysunku lub naciśnij go na kontrolerze. Przyciski ekranowe ustawisz w Układzie ekranowym.</string>
     <string name="flow_press">Naciśnij przycisk</string>
     <string name="flow_press_now">Naciśnij przycisk na kontrolerze…</string>
     <string name="flow_more_buttons">Przyciski urządzenia i dodatkowe klawisze</string>
     <string name="flow_other_controls">Inne elementy sterowania</string>
-    <string name="flow_profile_binding">Wróć do profilu: %1$s</string>
+    <string name="flow_profile_binding">Użyj wspólnego domyślnego: %1$s</string>
     <string name="flow_duplicate">Duplikuj</string>
     <string name="flow_appearance">Nazwa i wygląd</string>
     <string name="flow_grid_fine">Gęsta siatka</string>
@@ -42,7 +42,7 @@
     <string name="flow_mouse_touch">Mysz i dotyk</string>
     <string name="flow_editor_hint">Przeciągnij, aby przesunąć, przeciągnij róg, aby zmienić rozmiar. Stuknij element, aby ustawić jego działanie.</string>
     <string name="flow_snap_controls">Do innych elementów</string>
-    <string name="flow_default_profile">Domyślny (%1$s)</string>
+    <string name="flow_default_profile">Zgodnie z domyślnym (%1$s)</string>
     <string name="flow_size_overall">Rozmiar ogólny</string>
     <string name="flow_size_layout">Skala układu</string>
     <string name="flow_size_control">Rozmiar</string>
@@ -59,4 +59,14 @@
     <string name="flow_clear_overrides">Wyczyść zmiany tej gry</string>
     <string name="flow_clear_overrides_hint">%1$s wróci do wspólnych domyślnych</string>
     <string name="flow_clear">Wyczyść</string>
+    <string name="flow_portrait">Pionowo</string>
+    <string name="flow_landscape">Poziomo</string>
+    <string name="flow_landscape_separate">Układ poziomy ma własne pozycje.</string>
+    <string name="flow_portrait_separate">Układ pionowy ma własne pozycje.</string>
+    <string name="flow_clear_title">Wyczyścić zmiany gry %1$s?</string>
+    <string name="flow_clear_body">%1$s wróci do wspólnych domyślnych. Nie można tego cofnąć.</string>
+    <string name="flow_changes_count">Zmiany: %1$d</string>
+    <string name="flow_mode_override_hint">%1$s używa profilu wybranego w menu sesji. Wybierz tam Zgodnie z domyślnym, aby wrócić do domyślnego.</string>
+    <string name="flow_scope_every_game">Dotyczy wszystkich gier.</string>
+    <string name="flow_scope_this_game">Zapisane tylko dla tej gry.</string>
 </resources>

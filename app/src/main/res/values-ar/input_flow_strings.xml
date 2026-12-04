@@ -1,19 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">عناصر التحكم</string>
-    <string name="flow_game_changes">تخصيصات %1$s: %2$d</string>
+    <string name="flow_game_changes">تغييرات هذه اللعبة: %1$d</string>
     <string name="flow_buttons">الأزرار وعصا التحكم</string>
     <string name="flow_layout">تخطيط الشاشة</string>
     <string name="flow_all_settings">كل إعدادات وحدة التحكم</string>
     <string name="flow_touch_controls">عناصر التحكم باللمس</string>
     <string name="flow_touch_type">النوع</string>
     <string name="flow_show">الإظهار</string>
-    <string name="flow_buttons_hint">المس عنصر تحكم أو اضغطه على وحدة التحكم.</string>
+    <string name="flow_buttons_hint">انقر زرًا في الرسم أو اضغطه على يد التحكم. تُضبط أزرار الشاشة من تخطيط الشاشة.</string>
     <string name="flow_press">اضغط زرًا</string>
     <string name="flow_press_now">اضغط زرًا على وحدة التحكم…</string>
     <string name="flow_more_buttons">أزرار الجهاز والمفاتيح الإضافية</string>
     <string name="flow_other_controls">عناصر تحكم أخرى</string>
-    <string name="flow_profile_binding">العودة إلى الملف الشخصي: %1$s</string>
+    <string name="flow_profile_binding">استخدام الافتراضي المشترك: %1$s</string>
     <string name="flow_duplicate">تكرار</string>
     <string name="flow_appearance">الاسم والمظهر</string>
     <string name="flow_grid_fine">شبكة دقيقة</string>
@@ -42,7 +42,7 @@
     <string name="flow_mouse_touch">الماوس واللمس</string>
     <string name="flow_editor_hint">اسحب للتحريك، واسحب زاوية لتغيير الحجم. انقر على عنصر لتحديد وظيفته.</string>
     <string name="flow_snap_controls">إلى عناصر التحكم الأخرى</string>
-    <string name="flow_default_profile">الافتراضي (%1$s)</string>
+    <string name="flow_default_profile">اتباع الافتراضي (%1$s)</string>
     <string name="flow_size_overall">الحجم العام</string>
     <string name="flow_size_layout">مقياس التخطيط</string>
     <string name="flow_size_control">الحجم</string>
@@ -59,4 +59,14 @@
     <string name="flow_clear_overrides">مسح تخصيصات هذه اللعبة</string>
     <string name="flow_clear_overrides_hint">تعود %1$s إلى الإعدادات المشتركة</string>
     <string name="flow_clear">مسح</string>
+    <string name="flow_portrait">عمودي</string>
+    <string name="flow_landscape">أفقي</string>
+    <string name="flow_landscape_separate">يحتفظ الوضع الأفقي بمواضعه الخاصة.</string>
+    <string name="flow_portrait_separate">يحتفظ الوضع العمودي بمواضعه الخاصة.</string>
+    <string name="flow_clear_title">مسح تخصيصات %1$s؟</string>
+    <string name="flow_clear_body">تعود %1$s إلى الإعدادات المشتركة. لا يمكن التراجع عن ذلك.</string>
+    <string name="flow_changes_count">التغييرات: %1$d</string>
+    <string name="flow_mode_override_hint">يستخدم %1$s ملفًا شخصيًا مختارًا من قائمة الجلسة. اختر اتباع الافتراضي هناك لاستخدام الافتراضي مجددًا.</string>
+    <string name="flow_scope_every_game">ينطبق على كل الألعاب.</string>
+    <string name="flow_scope_this_game">محفوظ لهذه اللعبة فقط.</string>
 </resources>

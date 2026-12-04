@@ -767,7 +767,7 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
         if (a.steam) SessionPrefs.OSC_STEAM_QAM to stringResource(R.string.flow_show_steam_qam) else null)
     SettingsGroup(stringResource(R.string.flow_touch_controls), key = "controller-osc", tag = noPadTag,
         detail = summary(sources.labelOf(source), if (source == TOUCH_DROIDDECK) shows.labelOf(oscValue) else null, c?.let { "${it.size}%" }, c?.let { "${it.onScreenOpacity}%" })) {
-        ChoiceRow(host, "osc", stringResource(R.string.flow_touch_type), null, sources, source, chipModifier = track("osc")) { picked ->
+        ChoiceRow(host, "osc", stringResource(R.string.flow_touch_type), stringResource(R.string.flow_scope_every_game), sources, source, chipModifier = track("osc")) { picked ->
             a.onOsc(touchMode(picked))
         }
         if (source == TOUCH_DROIDDECK) ChoiceRow(host, "osc-show", stringResource(R.string.flow_show), stringResource(R.string.mode_osc_note), shows, oscValue,
@@ -810,7 +810,7 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
     }
     val touchChoices = listOf(SessionPrefs.TOUCH_AUTO to stringResource(R.string.drawer_touch_auto, a.touchAuto), SessionPrefs.TOUCH_PAD to stringResource(R.string.mode_touch_touchpad), SessionPrefs.TOUCH_DIRECT to stringResource(R.string.mode_touch_direct), SessionPrefs.TOUCH_GESTURES to stringResource(R.string.mode_touch_gestures), SessionPrefs.TOUCH_OFF to stringResource(R.string.widgets_off))
     SettingsGroup(stringResource(R.string.flow_mouse_touch), key = "controller-touch", tag = noPadTag, detail = touchChoices.labelOf(a.touchMode)) {
-        ChoiceRow(host, "touch", stringResource(R.string.input_touchscreen), stringResource(R.string.input_touchscreen_hint),
+        ChoiceRow(host, "touch", stringResource(R.string.input_touchscreen), stringResource(R.string.input_touchscreen_hint) + " " + stringResource(R.string.flow_scope_every_game),
             touchChoices, a.touchMode, chipModifier = track("touch"), onPick = a.onTouch)
         if (a.touchActive == SessionPrefs.TOUCH_PAD) RelativeMouseRow(host, a, track("relative-mouse"))
         if (a.touchActive == SessionPrefs.TOUCH_DIRECT)
@@ -820,7 +820,7 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
         when (a.touchActive) {
             SessionPrefs.TOUCH_GESTURES -> ActionRow(stringResource(R.string.gesture_settings), null,
                 stringResource(R.string.ctrl_edit), a.onGestureSettings, modifier = track("gesture-settings"))
-            SessionPrefs.TOUCH_DIRECT -> ChoiceRow(host, "long-press", stringResource(R.string.input_touch_hold), stringResource(R.string.input_touch_hold_hint),
+            SessionPrefs.TOUCH_DIRECT -> ChoiceRow(host, "long-press", stringResource(R.string.input_touch_hold), perGame(a, stringResource(R.string.input_touch_hold_hint)),
                 listOf(MOUSE_BEHAVIOR_NONE to stringResource(R.string.gesture_hold_left),
                     MOUSE_BEHAVIOR_CLICK to stringResource(R.string.gesture_right_click),
                     MOUSE_BEHAVIOR_HOLD to stringResource(R.string.gesture_hold_right)),
@@ -1715,9 +1715,14 @@ private fun SecondScreenGroup(host: MenuHost, a: DrawerActions, track: (String) 
     }
 }
 
+/** Touch gestures are saved per game while one runs, unlike the rest of the touch settings beside them. */
+@Composable
+private fun perGame(a: DrawerActions, hint: String?): String? =
+    if (a.inputGame == null) hint else listOfNotNull(hint, stringResource(R.string.flow_scope_this_game)).joinToString(" ")
+
 @Composable
 private fun RelativeMouseRow(host: MenuHost, a: DrawerActions, modifier: Modifier) {
-    ChoiceRow(host, "relative-mouse", stringResource(R.string.drawer_relative_mouse), null,
+    ChoiceRow(host, "relative-mouse", stringResource(R.string.drawer_relative_mouse), perGame(a, null),
         listOf(com.droiddeck.launcher.input.TouchGestureConfig.RELATIVE_MOUSE_AUTO to stringResource(R.string.drawer_relative_mouse_auto),
             com.droiddeck.launcher.input.TouchGestureConfig.RELATIVE_MOUSE_ON to stringResource(R.string.drawer_relative_mouse_on),
             com.droiddeck.launcher.input.TouchGestureConfig.RELATIVE_MOUSE_OFF to stringResource(R.string.drawer_relative_mouse_off)),

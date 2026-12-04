@@ -1,19 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">Điều khiển</string>
-    <string name="flow_game_changes">Thiết lập riêng của %1$s: %2$d</string>
+    <string name="flow_game_changes">Thay đổi trong trò chơi này: %1$d</string>
     <string name="flow_buttons">Nút và cần</string>
     <string name="flow_layout">Bố cục trên màn hình</string>
     <string name="flow_all_settings">Mọi cài đặt tay cầm</string>
     <string name="flow_touch_controls">Điều khiển cảm ứng</string>
     <string name="flow_touch_type">Loại</string>
     <string name="flow_show">Hiện</string>
-    <string name="flow_buttons_hint">Chạm vào một điều khiển hoặc nhấn nó trên tay cầm.</string>
+    <string name="flow_buttons_hint">Chạm vào nút trong hình hoặc nhấn trên tay cầm. Nút trên màn hình được đặt trong Bố cục trên màn hình.</string>
     <string name="flow_press">Nhấn một nút</string>
     <string name="flow_press_now">Nhấn một nút trên tay cầm…</string>
     <string name="flow_more_buttons">Nút thiết bị và phím bổ sung</string>
     <string name="flow_other_controls">Điều khiển khác</string>
-    <string name="flow_profile_binding">Trở về hồ sơ: %1$s</string>
+    <string name="flow_profile_binding">Dùng mặc định dùng chung: %1$s</string>
     <string name="flow_duplicate">Nhân bản</string>
     <string name="flow_appearance">Tên và giao diện</string>
     <string name="flow_grid_fine">Lưới mịn</string>
@@ -42,7 +42,7 @@
     <string name="flow_mouse_touch">Chuột và cảm ứng</string>
     <string name="flow_editor_hint">Kéo để di chuyển, kéo một góc để đổi kích thước. Chạm vào một nút để chọn chức năng của nó.</string>
     <string name="flow_snap_controls">Vào các nút khác</string>
-    <string name="flow_default_profile">Mặc định (%1$s)</string>
+    <string name="flow_default_profile">Theo mặc định (%1$s)</string>
     <string name="flow_size_overall">Kích thước chung</string>
     <string name="flow_size_layout">Tỷ lệ bố cục</string>
     <string name="flow_size_control">Kích thước</string>
@@ -59,4 +59,14 @@
     <string name="flow_clear_overrides">Xóa thiết lập riêng của trò chơi này</string>
     <string name="flow_clear_overrides_hint">%1$s quay về mặc định dùng chung</string>
     <string name="flow_clear">Xóa</string>
+    <string name="flow_portrait">Dọc</string>
+    <string name="flow_landscape">Ngang</string>
+    <string name="flow_landscape_separate">Chế độ ngang giữ vị trí riêng.</string>
+    <string name="flow_portrait_separate">Chế độ dọc giữ vị trí riêng.</string>
+    <string name="flow_clear_title">Xóa thiết lập riêng của %1$s?</string>
+    <string name="flow_clear_body">%1$s quay về mặc định dùng chung. Không thể hoàn tác.</string>
+    <string name="flow_changes_count">Thay đổi: %1$d</string>
+    <string name="flow_mode_override_hint">%1$s dùng hồ sơ chọn trong menu phiên. Chọn Theo mặc định ở đó để dùng lại mặc định.</string>
+    <string name="flow_scope_every_game">Áp dụng cho mọi trò chơi.</string>
+    <string name="flow_scope_this_game">Chỉ lưu cho trò chơi này.</string>
 </resources>

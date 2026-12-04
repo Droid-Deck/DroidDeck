@@ -176,6 +176,11 @@ internal fun InputButtonsPane(bindingsId: String, scope: String, baseId: String?
 @Composable
 private fun BackHandlerCompat(onBack: () -> Unit) = androidx.activity.compose.BackHandler(onBack = onBack)
 
+/** What an editor saves into and for which orientation, since portrait and landscape keep their own positions. */
+@Composable
+internal fun editingLabel(scope: String, aspect: Float): String = stringResource(R.string.flow_editing,
+    scope + " · " + stringResource(if (aspect > 0f && aspect < 1f) R.string.flow_portrait else R.string.flow_landscape))
+
 @Composable
 internal fun ScopePill(text: String) {
     Text(text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary,

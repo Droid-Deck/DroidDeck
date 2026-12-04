@@ -1,19 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">Управление</string>
-    <string name="flow_game_changes">Промени за %1$s: %2$d</string>
+    <string name="flow_game_changes">Промени за тази игра: %1$d</string>
     <string name="flow_buttons">Бутони и стикове</string>
     <string name="flow_layout">Екранна подредба</string>
     <string name="flow_all_settings">Всички настройки на контролера</string>
     <string name="flow_touch_controls">Сензорно управление</string>
     <string name="flow_touch_type">Тип</string>
     <string name="flow_show">Показване</string>
-    <string name="flow_buttons_hint">Докоснете контрола или го натиснете на контролера.</string>
+    <string name="flow_buttons_hint">Докоснете бутон на рисунката или го натиснете на контролера. Бутоните на екрана се задават в Подредба на екрана.</string>
     <string name="flow_press">Натиснете бутон</string>
     <string name="flow_press_now">Натиснете бутон на контролера…</string>
     <string name="flow_more_buttons">Бутони на устройството и допълнителни клавиши</string>
     <string name="flow_other_controls">Други контроли</string>
-    <string name="flow_profile_binding">Обратно към профила: %1$s</string>
+    <string name="flow_profile_binding">Общата настройка: %1$s</string>
     <string name="flow_duplicate">Дублиране</string>
     <string name="flow_appearance">Име и облик</string>
     <string name="flow_grid_fine">Ситна мрежа</string>
@@ -42,7 +42,7 @@
     <string name="flow_mouse_touch">Мишка и докосване</string>
     <string name="flow_editor_hint">Плъзнете, за да преместите, или плъзнете ъгъл, за да промените размера. Докоснете контрола, за да зададете действието ѝ.</string>
     <string name="flow_snap_controls">Към другите контроли</string>
-    <string name="flow_default_profile">По подразбиране (%1$s)</string>
+    <string name="flow_default_profile">Следвай по подразбиране (%1$s)</string>
     <string name="flow_size_overall">Общ размер</string>
     <string name="flow_size_layout">Мащаб на подредбата</string>
     <string name="flow_size_control">Размер</string>
@@ -59,4 +59,14 @@
     <string name="flow_clear_overrides">Изчистване на промените за тази игра</string>
     <string name="flow_clear_overrides_hint">%1$s се връща към общите настройки</string>
     <string name="flow_clear">Изчистване</string>
+    <string name="flow_portrait">Портрет</string>
+    <string name="flow_landscape">Пейзаж</string>
+    <string name="flow_landscape_separate">Пейзажният режим пази свои позиции.</string>
+    <string name="flow_portrait_separate">Портретният режим пази свои позиции.</string>
+    <string name="flow_clear_title">Изчистване на промените за %1$s?</string>
+    <string name="flow_clear_body">%1$s се връща към общите настройки. Това не може да се отмени.</string>
+    <string name="flow_changes_count">Промени: %1$d</string>
+    <string name="flow_mode_override_hint">%1$s използва профил, избран в менюто на сесията. Изберете Следвай по подразбиране там, за да го върнете.</string>
+    <string name="flow_scope_every_game">Важи за всички игри.</string>
+    <string name="flow_scope_this_game">Запазено само за тази игра.</string>
 </resources>

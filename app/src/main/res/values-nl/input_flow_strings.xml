@@ -1,19 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">Besturing</string>
-    <string name="flow_game_changes">Aanpassingen voor %1$s: %2$d</string>
+    <string name="flow_game_changes">Wijzigingen in deze game: %1$d</string>
     <string name="flow_buttons">Knoppen en sticks</string>
     <string name="flow_layout">Schermindeling</string>
     <string name="flow_all_settings">Alle controllerinstellingen</string>
     <string name="flow_touch_controls">Aanraakbesturing</string>
     <string name="flow_touch_type">Soort</string>
     <string name="flow_show">Tonen</string>
-    <string name="flow_buttons_hint">Tik op een bedieningselement of druk erop op je controller.</string>
+    <string name="flow_buttons_hint">Tik op een knop in de tekening of druk erop op je controller. Knoppen op het scherm stel je in bij Indeling op scherm.</string>
     <string name="flow_press">Druk op een knop</string>
     <string name="flow_press_now">Druk op een knop van je controller…</string>
     <string name="flow_more_buttons">Apparaatknoppen en extra toetsen</string>
     <string name="flow_other_controls">Andere bediening</string>
-    <string name="flow_profile_binding">Terug naar profiel: %1$s</string>
+    <string name="flow_profile_binding">Gedeelde standaard gebruiken: %1$s</string>
     <string name="flow_duplicate">Dupliceren</string>
     <string name="flow_appearance">Naam en uiterlijk</string>
     <string name="flow_grid_fine">Fijn raster</string>
@@ -42,7 +42,7 @@
     <string name="flow_mouse_touch">Muis en aanraken</string>
     <string name="flow_editor_hint">Sleep om te verplaatsen, sleep een hoek om het formaat te wijzigen. Tik op een bediening om in te stellen wat die doet.</string>
     <string name="flow_snap_controls">Aan andere bedieningen</string>
-    <string name="flow_default_profile">Standaard (%1$s)</string>
+    <string name="flow_default_profile">Standaard volgen (%1$s)</string>
     <string name="flow_size_overall">Totale grootte</string>
     <string name="flow_size_layout">Schaal van indeling</string>
     <string name="flow_size_control">Grootte</string>
@@ -59,4 +59,14 @@
     <string name="flow_clear_overrides">Aanpassingen van deze game wissen</string>
     <string name="flow_clear_overrides_hint">%1$s gaat terug naar de gedeelde standaarden</string>
     <string name="flow_clear">Wissen</string>
+    <string name="flow_portrait">Staand</string>
+    <string name="flow_landscape">Liggend</string>
+    <string name="flow_landscape_separate">Liggend houdt eigen posities.</string>
+    <string name="flow_portrait_separate">Staand houdt eigen posities.</string>
+    <string name="flow_clear_title">Aanpassingen van %1$s wissen?</string>
+    <string name="flow_clear_body">%1$s gaat terug naar de gedeelde standaarden. Dit kan niet ongedaan worden gemaakt.</string>
+    <string name="flow_changes_count">Wijzigingen: %1$d</string>
+    <string name="flow_mode_override_hint">%1$s gebruikt een profiel gekozen in het sessiemenu. Kies daar Standaard volgen om de standaard weer te gebruiken.</string>
+    <string name="flow_scope_every_game">Geldt voor alle games.</string>
+    <string name="flow_scope_this_game">Alleen voor deze game opgeslagen.</string>
 </resources>

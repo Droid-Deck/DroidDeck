@@ -1,19 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">Comenzi</string>
-    <string name="flow_game_changes">Ajustări pentru %1$s: %2$d</string>
+    <string name="flow_game_changes">Modificări în acest joc: %1$d</string>
     <string name="flow_buttons">Butoane și stick-uri</string>
     <string name="flow_layout">Aranjament pe ecran</string>
     <string name="flow_all_settings">Toate setările controlerului</string>
     <string name="flow_touch_controls">Comenzi tactile</string>
     <string name="flow_touch_type">Tip</string>
     <string name="flow_show">Afișare</string>
-    <string name="flow_buttons_hint">Atinge o comandă sau apas-o pe controler.</string>
+    <string name="flow_buttons_hint">Atinge un buton pe desen sau apasă-l pe controler. Butoanele de pe ecran se setează în Aspect pe ecran.</string>
     <string name="flow_press">Apasă un buton</string>
     <string name="flow_press_now">Apasă un buton de pe controler…</string>
     <string name="flow_more_buttons">Butoanele dispozitivului și taste suplimentare</string>
     <string name="flow_other_controls">Alte comenzi</string>
-    <string name="flow_profile_binding">Înapoi la profil: %1$s</string>
+    <string name="flow_profile_binding">Folosește implicitul comun: %1$s</string>
     <string name="flow_duplicate">Duplică</string>
     <string name="flow_appearance">Nume și aspect</string>
     <string name="flow_grid_fine">Grilă fină</string>
@@ -42,7 +42,7 @@
     <string name="flow_mouse_touch">Mouse și atingere</string>
     <string name="flow_editor_hint">Trage pentru a muta, trage de un colț pentru a redimensiona. Atinge un control pentru a alege ce face.</string>
     <string name="flow_snap_controls">La alte controale</string>
-    <string name="flow_default_profile">Implicit (%1$s)</string>
+    <string name="flow_default_profile">Urmează implicitul (%1$s)</string>
     <string name="flow_size_overall">Dimensiune generală</string>
     <string name="flow_size_layout">Scara aspectului</string>
     <string name="flow_size_control">Dimensiune</string>
@@ -59,4 +59,14 @@
     <string name="flow_clear_overrides">Șterge ajustările acestui joc</string>
     <string name="flow_clear_overrides_hint">%1$s revine la valorile implicite comune</string>
     <string name="flow_clear">Șterge</string>
+    <string name="flow_portrait">Portret</string>
+    <string name="flow_landscape">Peisaj</string>
+    <string name="flow_landscape_separate">Peisajul își păstrează propriile poziții.</string>
+    <string name="flow_portrait_separate">Portretul își păstrează propriile poziții.</string>
+    <string name="flow_clear_title">Ștergi ajustările pentru %1$s?</string>
+    <string name="flow_clear_body">%1$s revine la valorile implicite comune. Nu se poate anula.</string>
+    <string name="flow_changes_count">Modificări: %1$d</string>
+    <string name="flow_mode_override_hint">%1$s folosește un profil ales din meniul sesiunii. Alege acolo Urmează implicitul pentru a reveni.</string>
+    <string name="flow_scope_every_game">Se aplică tuturor jocurilor.</string>
+    <string name="flow_scope_this_game">Salvat doar pentru acest joc.</string>
 </resources>

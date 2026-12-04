@@ -1,19 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">Kontrol</string>
-    <string name="flow_game_changes">Pengaturan khusus %1$s: %2$d</string>
+    <string name="flow_game_changes">Perubahan di game ini: %1$d</string>
     <string name="flow_buttons">Tombol dan stik</string>
     <string name="flow_layout">Tata letak layar</string>
     <string name="flow_all_settings">Semua setelan controller</string>
     <string name="flow_touch_controls">Kontrol sentuh</string>
     <string name="flow_touch_type">Jenis</string>
     <string name="flow_show">Tampilkan</string>
-    <string name="flow_buttons_hint">Ketuk kontrol, atau tekan di controller Anda.</string>
+    <string name="flow_buttons_hint">Ketuk tombol di gambar, atau tekan di kontroler. Tombol layar diatur di Tata letak di layar.</string>
     <string name="flow_press">Tekan tombol</string>
     <string name="flow_press_now">Tekan tombol di controller Anda…</string>
     <string name="flow_more_buttons">Tombol perangkat dan tombol tambahan</string>
     <string name="flow_other_controls">Kontrol lain</string>
-    <string name="flow_profile_binding">Kembali ke profil: %1$s</string>
+    <string name="flow_profile_binding">Pakai default bersama: %1$s</string>
     <string name="flow_duplicate">Duplikat</string>
     <string name="flow_appearance">Nama dan tampilan</string>
     <string name="flow_grid_fine">Kisi halus</string>
@@ -42,7 +42,7 @@
     <string name="flow_mouse_touch">Mouse dan sentuh</string>
     <string name="flow_editor_hint">Seret untuk memindahkan, seret sudut untuk mengubah ukuran. Ketuk kontrol untuk mengatur fungsinya.</string>
     <string name="flow_snap_controls">Ke kontrol lain</string>
-    <string name="flow_default_profile">Default (%1$s)</string>
+    <string name="flow_default_profile">Ikuti default (%1$s)</string>
     <string name="flow_size_overall">Ukuran keseluruhan</string>
     <string name="flow_size_layout">Skala tata letak</string>
     <string name="flow_size_control">Ukuran</string>
@@ -59,4 +59,14 @@
     <string name="flow_clear_overrides">Hapus pengaturan khusus game ini</string>
     <string name="flow_clear_overrides_hint">%1$s kembali ke default bersama</string>
     <string name="flow_clear">Hapus</string>
+    <string name="flow_portrait">Potret</string>
+    <string name="flow_landscape">Lanskap</string>
+    <string name="flow_landscape_separate">Lanskap menyimpan posisinya sendiri.</string>
+    <string name="flow_portrait_separate">Potret menyimpan posisinya sendiri.</string>
+    <string name="flow_clear_title">Hapus pengaturan khusus %1$s?</string>
+    <string name="flow_clear_body">%1$s kembali ke default bersama. Tindakan ini tidak dapat dibatalkan.</string>
+    <string name="flow_changes_count">Perubahan: %1$d</string>
+    <string name="flow_mode_override_hint">%1$s memakai profil yang dipilih di menu sesi. Pilih Ikuti default di sana untuk memakai default lagi.</string>
+    <string name="flow_scope_every_game">Berlaku untuk semua game.</string>
+    <string name="flow_scope_this_game">Disimpan hanya untuk game ini.</string>
 </resources>

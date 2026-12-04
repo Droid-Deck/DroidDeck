@@ -1,19 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">操作</string>
-    <string name="flow_game_changes">%1$s の個別設定: %2$d</string>
+    <string name="flow_game_changes">このゲームの変更: %1$d</string>
     <string name="flow_buttons">ボタンとスティック</string>
     <string name="flow_layout">画面上のレイアウト</string>
     <string name="flow_all_settings">すべてのコントローラー設定</string>
     <string name="flow_touch_controls">タッチ操作</string>
     <string name="flow_touch_type">種類</string>
     <string name="flow_show">表示</string>
-    <string name="flow_buttons_hint">操作をタップするか、コントローラーで押してください。</string>
+    <string name="flow_buttons_hint">図のボタンをタップするか、コントローラーで押してください。画面上のボタンは「画面上のレイアウト」で設定します。</string>
     <string name="flow_press">ボタンを押す</string>
     <string name="flow_press_now">コントローラーのボタンを押してください…</string>
     <string name="flow_more_buttons">デバイスのボタンと追加キー</string>
     <string name="flow_other_controls">その他の操作</string>
-    <string name="flow_profile_binding">プロファイルに戻す: %1$s</string>
+    <string name="flow_profile_binding">共通のデフォルトを使う: %1$s</string>
     <string name="flow_duplicate">複製</string>
     <string name="flow_appearance">名前と見た目</string>
     <string name="flow_grid_fine">細かいグリッド</string>
@@ -42,7 +42,7 @@
     <string name="flow_mouse_touch">マウスとタッチ</string>
     <string name="flow_editor_hint">ドラッグで移動、角をドラッグでサイズ変更。コントロールをタップして動作を設定します。</string>
     <string name="flow_snap_controls">ほかのコントロールに</string>
-    <string name="flow_default_profile">デフォルト (%1$s)</string>
+    <string name="flow_default_profile">デフォルトに従う（%1$s）</string>
     <string name="flow_size_overall">全体のサイズ</string>
     <string name="flow_size_layout">レイアウトの倍率</string>
     <string name="flow_size_control">サイズ</string>
@@ -59,4 +59,14 @@
     <string name="flow_clear_overrides">このゲームの個別設定を消去</string>
     <string name="flow_clear_overrides_hint">%1$s は共通のデフォルトに戻ります</string>
     <string name="flow_clear">消去</string>
+    <string name="flow_portrait">縦向き</string>
+    <string name="flow_landscape">横向き</string>
+    <string name="flow_landscape_separate">横向きは別の位置を保持します。</string>
+    <string name="flow_portrait_separate">縦向きは別の位置を保持します。</string>
+    <string name="flow_clear_title">%1$s の個別設定を消去しますか？</string>
+    <string name="flow_clear_body">%1$s は共通のデフォルトに戻ります。元に戻せません。</string>
+    <string name="flow_changes_count">変更: %1$d</string>
+    <string name="flow_mode_override_hint">%1$s はセッションメニューで選んだプロファイルを使っています。そこで「デフォルトに従う」を選ぶと戻ります。</string>
+    <string name="flow_scope_every_game">すべてのゲームに適用されます。</string>
+    <string name="flow_scope_this_game">このゲームにのみ保存されます。</string>
 </resources>

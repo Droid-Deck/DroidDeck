@@ -120,7 +120,7 @@ internal class InputSurfaceEditorView(context: Context) : FrameLayout(context) {
         val l = width * e.x; val t = height * e.y; val r = l + width * e.width; val b = t + height * e.height
         paint.style = Paint.Style.STROKE; canvas.drawRect(l, t, r, b, paint)
         paint.style = Paint.Style.FILL
-        for (x in listOf(l, r)) for (y in listOf(t, b)) canvas.drawCircle(x, y, radius / 3, paint)
+        if (!selectOnly) for (x in listOf(l, r)) for (y in listOf(t, b)) canvas.drawCircle(x, y, radius / 3, paint)
     }
 
     private fun contains(e: InputSurfaceElement, x: Float, y: Float) = x / width in e.x..(e.x + e.width) && y / height in e.y..(e.y + e.height)
