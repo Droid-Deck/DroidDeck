@@ -32,6 +32,8 @@ import androidx.compose.ui.unit.dp
 import com.droiddeck.launcher.gpu.FrameGen
 import com.droiddeck.launcher.gpu.Lossless
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -116,6 +118,40 @@ class SessionControlDesignTest {
         reset.assertIsFocused().performKeyInput { pressKey(Key.ButtonA) }
         reset.assertDoesNotExist()
         engineAnchor.assertIsFocused()
+    }
+
+    @Test
+    fun frameGenButtonsMoveTheDrawerFocusRing() {
+        lateinit var input: InputModeManager
+        lateinit var glide: FocusGlide
+        compose.setContent {
+            DroidDeckTheme {
+                FocusGlideHost {
+                    input = LocalInputModeManager.current
+                    glide = checkNotNull(LocalFocusGlide.current)
+                    FrameGenMenu(
+                        mode = FrameGen.Mode(FrameGen.ENGINE_ZEROFG, 2),
+                        lossless = Lossless.State.NONE,
+                        onPick = {},
+                        gameProfileId = "8400",
+                        hasGameOverride = true,
+                        sessionHost = rememberMenuHost(),
+                    )
+                }
+            }
+        }
+        compose.runOnIdle { input.requestInputMode(InputMode.Keyboard) }
+        var previous: GlideSource? = null
+        for (label in listOf("2×", "3×", "4×", "ZeroPacer", "Use global setting")) {
+            val button = if (label == "ZeroPacer") compose.onNodeWithText(label, substring = true)
+                else compose.onNodeWithText(label)
+            button.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+            compose.runOnIdle {
+                assertNotNull("Missing focus ring for $label", glide.current)
+                assertNotSame("Focus ring did not move to $label", previous, glide.current)
+                previous = glide.current
+            }
+        }
     }
 
     @Test

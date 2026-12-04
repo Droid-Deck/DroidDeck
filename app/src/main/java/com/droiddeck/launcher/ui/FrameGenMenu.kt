@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -187,7 +188,8 @@ internal fun FrameGenMenu(
                     OutlinedButton(
                         onClick = pickMultiplier,
                         enabled = multiplierEnabled,
-                        modifier = Modifier.fillMaxWidth().controllerConfirm(enabled = multiplierEnabled, onClick = pickMultiplier),
+                        modifier = Modifier.fillMaxWidth().controllerConfirm(enabled = multiplierEnabled, onClick = pickMultiplier)
+                            .frameGenFocus(sessionHost),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         colors = ButtonDefaults.outlinedButtonColors(
                             containerColor = if (selected) colors.secondary.copy(alpha = 0.18f) else colors.surface,
@@ -207,7 +209,8 @@ internal fun FrameGenMenu(
                     OutlinedButton(
                         onClick = pickMultiplier,
                         enabled = multiplierEnabled,
-                        modifier = Modifier.weight(1f).controllerConfirm(enabled = multiplierEnabled, onClick = pickMultiplier),
+                        modifier = Modifier.weight(1f).controllerConfirm(enabled = multiplierEnabled, onClick = pickMultiplier)
+                            .frameGenFocus(sessionHost),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         colors = ButtonDefaults.outlinedButtonColors(
                             containerColor = if (selected) colors.secondary.copy(alpha = 0.18f) else colors.surface,
@@ -226,7 +229,7 @@ internal fun FrameGenMenu(
         OutlinedButton(
             onClick = togglePacer,
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
-                .controllerConfirm(onClick = togglePacer),
+                .controllerConfirm(onClick = togglePacer).frameGenFocus(sessionHost),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             colors = ButtonDefaults.outlinedButtonColors(
                 containerColor = if (pacerEnabled) colors.primary.copy(alpha = 0.16f) else colors.surface,
@@ -252,7 +255,7 @@ internal fun FrameGenMenu(
                         modifier = Modifier.weight(1f).controllerConfirm(
                             enabled = lossless.ready,
                             onClick = pickTarget,
-                        ),
+                        ).frameGenFocus(sessionHost),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                         colors = ButtonDefaults.outlinedButtonColors(
                             containerColor = if (selected) colors.secondary.copy(alpha = 0.18f) else colors.surface,
@@ -282,7 +285,8 @@ internal fun FrameGenMenu(
             OutlinedButton(
                 onClick = resetGame,
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
-                    .testTag("framegen-use-global").controllerConfirm(onClick = resetGame),
+                    .testTag("framegen-use-global").controllerConfirm(onClick = resetGame)
+                    .frameGenFocus(sessionHost),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             ) {
                 Text(if (sessionHost != null) stringResource(R.string.frame_gen_use_global)
@@ -291,6 +295,10 @@ internal fun FrameGenMenu(
         }
     }
 }
+
+@Composable
+private fun Modifier.frameGenFocus(sessionHost: MenuHost?): Modifier =
+    if (sessionHost != null) focusGlide(RoundedCornerShape(percent = 50)) else this
 
 @Composable
 private fun SessionFrameGenEngine(
