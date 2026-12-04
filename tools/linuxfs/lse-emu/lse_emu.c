@@ -510,6 +510,8 @@ static void logstats(const char *tag) {
 /* ---- patching ---- */
 
 static volatile int plock, patch_enabled, stats, seccomp_filter_installed;
+/* Avoid waiting on a lock interrupted by a nested SIGILL on this thread. */
+static __thread volatile sig_atomic_t patching;
 static size_t kernel_page_size = 4096;
 static uintptr_t bad[256];
 
@@ -537,7 +539,18 @@ static void try_patch(uintptr_t pc, uint32_t insn) {
     if (bad[(pc >> 2) & 255] == pc) return;
     if (!gen(w, 0, 0, insn)) { logsite("unsupported-form", pc, insn); return; }   // not a patchable form
 
-    if (!trylock()) return;
+    if (!trylock()) {
+        /* Another thread may be patching this same hot site. Waiting briefly
+           avoids a storm of repeated traps; never wait on our own interrupted
+           patch operation, which could only be released after this handler returns. */
+        if (patching) return;
+        for (unsigned spin = 0; spin < 100000; spin++) {
+            if (!__atomic_load_n(&plock, __ATOMIC_ACQUIRE)) break;
+            asm volatile("yield" ::: "memory");
+        }
+        if (!trylock()) return;
+    }
+    patching = 1;
     if (*(volatile uint32_t *)pc != insn) goto out;      // already patched by another thread
     // Refresh mapping identity before consulting the range cache.
     refresh_ranges();
@@ -562,6 +575,7 @@ static void try_patch(uintptr_t pc, uint32_t insn) {
     st_patched++;
     logsite("patched", pc, insn);
 out:
+    patching = 0;
     unlock();
 }
 
