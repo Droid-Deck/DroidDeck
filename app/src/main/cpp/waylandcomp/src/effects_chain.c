@@ -357,8 +357,8 @@ static int target_ensure(struct fx_target *t, int w, int h,
 }
 
 static void scene_release(void) {
-    if (g_scene.ds) vkp_queue_settle();
-    if (g_scene.ds && vkp_completion_unknown()) return;
+    if (g_scene.view) vkp_queue_settle();
+    if (g_scene.view && vkp_completion_unknown()) return;
     if (g_scene.ds) g_vk.FreeDescriptorSets(g_dev, g_dpool, 1, &g_scene.ds);
     if (g_scene.view) g_vk.DestroyImageView(g_dev, g_scene.view, NULL);
     memset(&g_scene, 0, sizeof(g_scene));
