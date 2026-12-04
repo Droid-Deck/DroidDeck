@@ -1,6 +1,5 @@
 package com.droiddeck.launcher.core
 
-import com.droiddeck.launcher.gpu.GpuInfo
 import com.droiddeck.launcher.session.SessionPrefs
 
 object GameEnvironment {
