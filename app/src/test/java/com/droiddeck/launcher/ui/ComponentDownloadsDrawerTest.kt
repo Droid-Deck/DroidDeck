@@ -12,6 +12,7 @@ import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -20,6 +21,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import com.droiddeck.launcher.R
@@ -72,6 +74,7 @@ class ComponentDownloadsDrawerTest {
         assertEquals(listOf(nightly), requested)
     }
 
+    @Config(qualifiers = "w800dp-h800dp")
     @Test fun nightlySelectionSurvivesCrossingTheColumnThreshold() {
         val stable = ComponentsManager.CatalogItem("dxvk-3.1.1-linux.wcp", "dxvk", "Dxvk-Linux", "https://github.com/example/s", 100, "sha256:test")
         val nightly = ComponentsManager.CatalogItem("DD-dxvk-3.1.1+153-nightly.wcp", "dxvk", ComponentsManager.DD_NIGHTLY, "https://github.com/example/n", 100, "sha256:test")
@@ -81,16 +84,16 @@ class ComponentDownloadsDrawerTest {
         val chooser = compose.onNodeWithTag("cmp-download-dxvk")
         val nightlyRow = compose.onNodeWithText(nightly.file.removeSuffix(".wcp"))
         val narrowLeft = chooser.getUnclippedBoundsInRoot().left
-        chooser.performClick()
+        chooser.performSemanticsAction(SemanticsActions.OnClick)
         compose.onNodeWithText(RuntimeEnvironment.getApplication().getString(R.string.comp_channel_nightly)).performClick()
         nightlyRow.assertExists()
         compose.runOnIdle { menu.open = null; twoColumns.value = true }
         assertTrue(chooser.getUnclippedBoundsInRoot().left > narrowLeft)
-        chooser.performClick()
+        chooser.performSemanticsAction(SemanticsActions.OnClick)
         nightlyRow.assertExists()
         compose.runOnIdle { menu.open = null; twoColumns.value = false }
         assertEquals(narrowLeft, chooser.getUnclippedBoundsInRoot().left)
-        chooser.performClick()
+        chooser.performSemanticsAction(SemanticsActions.OnClick)
         nightlyRow.assertExists()
     }
 
