@@ -46,6 +46,8 @@ pub struct Request {
     pub max_workers: usize,
     pub process_workers: usize,
     pub ca_bundle: String,
+    /// Where the install records the selected files; its previous content is pruned on update.
+    pub file_list: Option<PathBuf>,
 }
 
 impl Request {
@@ -64,6 +66,7 @@ impl Request {
             .and_then(|t| t.as_array())
             .map(|a| a.iter().filter_map(|t| t.as_str()).map(str::to_string).collect())
             .unwrap_or_default();
+        let file_list = net::str_of(v, "fileList");
         Ok(Request {
             info,
             game_dir: PathBuf::from(game_dir),
@@ -73,6 +76,7 @@ impl Request {
             max_workers: v.get("maxWorkers").and_then(|n| n.as_u64()).unwrap_or(32) as usize,
             process_workers: v.get("processWorkers").and_then(|n| n.as_u64()).unwrap_or(2) as usize,
             ca_bundle: net::str_of(v, "caBundle").to_string(),
+            file_list: (!file_list.is_empty() && file_list.starts_with('/')).then(|| PathBuf::from(file_list)),
         })
     }
 }
@@ -132,6 +136,39 @@ fn cancelled(cancel: &AtomicBool) -> Result<(), Stop> {
     }
 }
 
+/// Deletes files recorded by the previous install that the new build no longer ships.
+/// Only files from the recorded list are ever removed; anything else (user files, mods,
+/// the launcher metadata) is left alone.
+fn prune_orphans(game_dir: &Path, previous: &[String], selected: &HashSet<&str>, log: &dyn Fn(&str)) -> usize {
+    let mut removed = 0usize;
+    for rel in previous {
+        if !safe_relative(rel) || selected.contains(rel.as_str()) {
+            continue;
+        }
+        let path = game_dir.join(rel);
+        if fs::symlink_metadata(&path).map(|m| m.is_file()).unwrap_or(false) && fs::remove_file(&path).is_ok() {
+            log(&format!("removed {} (not in the installed build)", rel));
+            removed += 1;
+        }
+    }
+    removed
+}
+
+fn write_file_list(path: Option<&Path>, selected: &[usize], manifest: &Manifest, log: &dyn Fn(&str)) {
+    let Some(path) = path else { return };
+    let mut text = String::new();
+    for &i in selected {
+        text.push_str(manifest.files[i].path.as_str());
+        text.push('\n');
+    }
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Err(e) = fs::write(path, text) {
+        log(&format!("file list write: {e}"));
+    }
+}
+
 pub fn fetch_manifest(info: &BuildInfo, log: &dyn Fn(&str)) -> Result<Manifest, String> {
     if info.cdns.is_empty() {
         return Err("No CDN in the manifest answer".into());
@@ -156,6 +193,12 @@ fn resume_from(stage: &Path, parts: &[PlanPart], size: u64) -> Option<HashSet<u6
 
 pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finished, Stop> {
     let failed = |m: String| Stop::Failed(m);
+    let previous_files: Vec<String> = req
+        .file_list
+        .as_ref()
+        .and_then(|p| fs::read_to_string(p).ok())
+        .map(|text| text.lines().map(str::to_string).collect::<Vec<_>>())
+        .unwrap_or_default();
     ev.status("Downloading the manifest…");
     let log = |line: &str| ev.log(line);
     let manifest = fetch_manifest(&req.info, &log).map_err(failed)?;
@@ -172,6 +215,7 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
             return Err(failed("The manifest conflicts with the staging folder".into()));
         }
     }
+    let selected_paths: HashSet<&str> = selected.iter().map(|&i| manifest.files[i].path.as_str()).collect();
     let disk_bytes: u64 = selected.iter().map(|&i| manifest.files[i].size).sum();
     ev.log(&format!(
         "manifest build={} version={} chunk_dir={} files={} selected={} tags={} disk_bytes={disk_bytes}",
@@ -231,6 +275,13 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
         }
         ev.log("every selected file is already up to date");
         clean_caches();
+        if !previous_files.is_empty() {
+            let removed = prune_orphans(&req.game_dir, &previous_files, &selected_paths, &log);
+            if removed > 0 {
+                ev.log(&format!("pruned {removed} files that left the build"));
+            }
+        }
+        write_file_list(req.file_list.as_deref(), &selected, &manifest, &log);
         ev.installing(disk_bytes, disk_bytes, total_selected, total_selected);
         return Ok(finished);
     }
@@ -358,6 +409,13 @@ cache_budget_mib={} overlap_mib={} free_game={free_game} workers={} process_work
     finished.bytes_written = stats.bytes_written;
     finished.files_written = stats.files_written;
     clean_caches();
+    if !previous_files.is_empty() {
+        let removed = prune_orphans(&req.game_dir, &previous_files, &selected_paths, &log);
+        if removed > 0 {
+            ev.log(&format!("pruned {removed} files that left the build"));
+        }
+    }
+    write_file_list(req.file_list.as_deref(), &selected, &manifest, &log);
     ev.installing(disk_bytes, disk_bytes, total_selected, total_selected);
     Ok(finished)
 }
