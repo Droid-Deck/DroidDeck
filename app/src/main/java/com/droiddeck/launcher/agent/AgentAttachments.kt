@@ -44,14 +44,17 @@ object AgentAttachments {
         val folder = chat ?: NEW
         val dir = File(hostDir(app), folder).apply { mkdirs() }
         return uris.mapNotNull { uri ->
+            var target: File? = null
             runCatching {
                 val name = displayName(app, uri).replace(Regex("[^A-Za-z0-9._-]"), "_").ifEmpty { "file" }
-                var target = File(dir, name)
+                var candidate = File(dir, name)
                 var n = 1
-                while (target.exists()) target = File(dir, "${name.substringBeforeLast('.')}-${n++}${name.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }}")
-                app.contentResolver.openInputStream(uri)!!.use { input -> target.outputStream().use { input.copyTo(it) } }
-                "$GUEST_DIR/$folder/${target.name}"
-            }.getOrNull()
+                // Created atomically, so copies running side by side never pick the same name.
+                while (!candidate.createNewFile()) candidate = File(dir, "${name.substringBeforeLast('.')}-${n++}${name.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }}")
+                target = candidate
+                app.contentResolver.openInputStream(uri)!!.use { input -> candidate.outputStream().use { input.copyTo(it) } }
+                "$GUEST_DIR/$folder/${candidate.name}"
+            }.onFailure { target?.delete() }.getOrNull()
         }
     }
 

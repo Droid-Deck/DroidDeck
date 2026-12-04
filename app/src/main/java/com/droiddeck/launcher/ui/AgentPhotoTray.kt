@@ -54,6 +54,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -94,25 +97,32 @@ internal object AgentPhotos {
         }
     }
 
-    fun recent(context: Context, limit: Int = 300): List<Uri> = runCatching {
+    class Photo(val uri: Uri, val name: String)
+
+    fun recent(context: Context, limit: Int = 300): List<Photo> = runCatching {
         val images = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
         context.contentResolver.query(
-            images, arrayOf(MediaStore.Images.Media._ID), null, null, "${MediaStore.Images.Media.DATE_ADDED} DESC",
+            images, arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME), null, null, "${MediaStore.Images.Media.DATE_ADDED} DESC",
         )?.use { c ->
-            buildList { while (size < limit && c.moveToNext()) add(ContentUris.withAppendedId(images, c.getLong(0))) }
+            buildList {
+                while (size < limit && c.moveToNext()) add(Photo(ContentUris.withAppendedId(images, c.getLong(0)), c.getString(1).orEmpty()))
+            }
         }.orEmpty()
     }.getOrDefault(emptyList())
 }
 
-/** Copies [uris] into the conversation's attachments off the main thread, then hands [onCopied] what was attached (nothing if the conversation changed meanwhile). */
-internal fun attachUris(context: Context, uris: List<Uri>, onCopied: (List<Pair<Uri, String>>) -> Unit = {}) {
+/**
+ * Copies [uris] into the conversation's attachments off the main thread, then hands [onCopied] what was attached: nothing if the
+ * conversation changed meanwhile or [current] says the copy was superseded.
+ */
+internal fun attachUris(context: Context, uris: List<Uri>, current: () -> Boolean = { true }, onCopied: (List<Pair<Uri, String>>) -> Unit = {}) {
     if (uris.isEmpty()) return
     val chat = AgentHost.chat
     Thread({
         val copied = uris.mapNotNull { uri -> AgentAttachments.copy(context, chat, listOf(uri)).firstOrNull()?.let { uri to it } }
         android.os.Handler(android.os.Looper.getMainLooper()).post {
             val paths = copied.map { it.second }
-            if (AgentHost.chat == chat) {
+            if (AgentHost.chat == chat && current()) {
                 AgentAttachments.pending.addAll(paths)
                 onCopied(copied)
             } else {
@@ -152,7 +162,7 @@ internal fun AgentPhotoTray(height: Dp, copies: SnapshotStateMap<Uri, String>, c
     val context = LocalContext.current
     val pal = LocalPalette.current
     var access by remember { mutableStateOf(AgentPhotos.access(context)) }
-    var photos by remember { mutableStateOf<List<Uri>?>(null) }
+    var photos by remember { mutableStateOf<List<AgentPhotos.Photo>?>(null) }
     var reloads by remember { mutableStateOf(0) }
     // A window no activity owns (the floating pet's chat) cannot ask for a permission, so it sends the user to the app's settings.
     val launcher = if (LocalActivityResultRegistryOwner.current != null) {
@@ -212,7 +222,8 @@ internal fun AgentPhotoTray(height: Dp, copies: SnapshotStateMap<Uri, String>, c
                 modifier = Modifier.fillMaxWidth().padding(16.dp),
             )
         }
-        items(list.orEmpty(), key = { it.toString() }) { uri ->
+        items(list.orEmpty(), key = { it.uri.toString() }) { photo ->
+            val uri = photo.uri
             val path = copies[uri]
             val selected = path != null && path in AgentAttachments.pending
             Box(
@@ -224,15 +235,18 @@ internal fun AgentPhotoTray(height: Dp, copies: SnapshotStateMap<Uri, String>, c
                             path != null && AgentAttachments.host(context, path).exists() -> AgentAttachments.pending.add(path)
                             uri in copying -> Unit
                             else -> {
-                                // A copy started before the conversation changed must not clear the marker of one started after.
+                                // Leaving the conversation clears the markers, so a copy started before that is no longer current even back in it.
                                 val copy = Any()
                                 copying[uri] = copy
-                                attachUris(context, listOf(uri)) { copied ->
+                                attachUris(context, listOf(uri), current = { copying[uri] === copy }) { copied ->
                                     copied.forEach { (u, p) -> copies[u] = p }
                                     if (copying[uri] === copy) copying.remove(uri)
                                 }
                             }
                         }
+                    }.semantics {
+                        contentDescription = photo.name
+                        this.selected = selected
                     }.testTag("agent-photo"),
             ) {
                 AsyncImage(
