@@ -354,7 +354,7 @@ private class ComposerState {
     var keyboardHeight by mutableStateOf(0.dp)
     /** Tray photos copied, or being copied, for this conversation, so reopening the tray keeps their marks and copies nothing twice. */
     val photoCopies = mutableStateMapOf<android.net.Uri, String>()
-    val photosCopying = mutableStateMapOf<android.net.Uri, Boolean>()
+    val photosCopying = mutableStateMapOf<android.net.Uri, Any>()
     var focusRequests by mutableIntStateOf(0)
         private set
     private var consumedFocusRequests by mutableIntStateOf(0)

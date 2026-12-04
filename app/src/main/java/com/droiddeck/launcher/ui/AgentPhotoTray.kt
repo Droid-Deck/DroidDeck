@@ -148,7 +148,7 @@ private fun attachGameFrame(context: Context) {
 
 /** Shown in place of the keyboard: recent photos to tap onto the message, and the system picker for anything else. */
 @Composable
-internal fun AgentPhotoTray(height: Dp, copies: SnapshotStateMap<Uri, String>, copying: SnapshotStateMap<Uri, Boolean>, onFiles: (() -> Unit)?) {
+internal fun AgentPhotoTray(height: Dp, copies: SnapshotStateMap<Uri, String>, copying: SnapshotStateMap<Uri, Any>, onFiles: (() -> Unit)?) {
     val context = LocalContext.current
     val pal = LocalPalette.current
     var access by remember { mutableStateOf(AgentPhotos.access(context)) }
@@ -222,12 +222,14 @@ internal fun AgentPhotoTray(height: Dp, copies: SnapshotStateMap<Uri, String>, c
                         when {
                             selected -> AgentAttachments.pending.remove(path)
                             path != null && AgentAttachments.host(context, path).exists() -> AgentAttachments.pending.add(path)
-                            copying[uri] == true -> Unit
+                            uri in copying -> Unit
                             else -> {
-                                copying[uri] = true
+                                // A copy started before the conversation changed must not clear the marker of one started after.
+                                val copy = Any()
+                                copying[uri] = copy
                                 attachUris(context, listOf(uri)) { copied ->
                                     copied.forEach { (u, p) -> copies[u] = p }
-                                    copying.remove(uri)
+                                    if (copying[uri] === copy) copying.remove(uri)
                                 }
                             }
                         }
