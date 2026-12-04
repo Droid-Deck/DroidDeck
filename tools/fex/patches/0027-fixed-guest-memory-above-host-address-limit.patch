@@ -39,10 +39,10 @@ index 3f02104..acf4c4c 100644
    LinuxSyscalls/SyscallsVMATracking.cpp
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
 new file mode 100644
-index 0000000..ffd97ef
+index 0000000..9722689
 --- /dev/null
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
-@@ -0,0 +1,1312 @@
+@@ -0,0 +1,1322 @@
 +#include "LinuxSyscalls/GuestHighMemory.h"
 +#include "LinuxSyscalls/Syscalls.h"
 +#include "LinuxSyscalls/SignalDelegator.h"
@@ -309,6 +309,16 @@ index 0000000..ffd97ef
 +      return -ENOMEM;
 +    }
 +    const auto End = Address + Length;
++    uint32_t Overlapping = 0;
++    for (uint32_t i = 0; i < Count.load(std::memory_order_relaxed); ++i) {
++      const auto Guest = Regions[i].Guest.load(std::memory_order_relaxed);
++      if (Guest < End && Guest + Regions[i].Size.load(std::memory_order_relaxed) > Address) {
++        ++Overlapping;
++      }
++    }
++    if (RetiredCount + Overlapping > MaxRegions) {
++      return -ENOMEM;
++    }
 +    uint32_t i = 0;
 +    while (i < Count.load(std::memory_order_relaxed)) {
 +      const auto Guest = Regions[i].Guest.load(std::memory_order_relaxed);

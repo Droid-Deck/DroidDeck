@@ -267,6 +267,22 @@ int main() {
   Show("retire_host_gone", mincore(Spare, Page, &Resident) != 0 && errno == ENOMEM);
   Show("retire_rest_gone", mincore(Spare + Page, Page, &Resident) != 0 && errno == ENOMEM);
 
+  auto* Kept = static_cast<uint8_t*>(mmap(nullptr, Page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+  const uint64_t Full = 0x7a0000000000ULL;
+  AddEntry(Full, Page, reinterpret_cast<uint64_t>(Kept), false, PROT_READ | PROT_WRITE);
+  for (uint32_t i = 0; i < MaxRegions; ++i) {
+    Retired[i] = {0x10000000ULL + i * 2 * Page, Page};
+  }
+  RetiredCount = MaxRegions;
+  MunmapFailures = MaxRegions + 1;
+  Show("retire_full_unmap", UnmapLocked(Full, Page));
+  Show("retire_full_tracked", FindLocked(Full, &View));
+  Show("retire_full_host_held", mincore(Kept, Page, &Resident) == 0);
+  RetiredCount = 0;
+  MunmapFailures = 0;
+  Show("retire_full_after", UnmapLocked(Full, Page));
+  Show("retire_full_gone", !FindLocked(Full, &View));
+
   struct {
     uint64_t Host;
     uint64_t Low;
@@ -550,6 +566,13 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertEqual(self.value("keeps"), 0)
         text = PATCH.read_text()
         self.assertRegex(text, r"\n\+      if \(Applied && FEX::HLE::GuestHighMemory::DiscardsContents\(advice\)\) \{")
+
+    def test_full_retired_list_keeps_the_mapping(self):
+        self.assertEqual(self.value("retire_full_unmap"), (1 << 64) - 12)
+        self.assertEqual(self.value("retire_full_tracked"), 1)
+        self.assertEqual(self.value("retire_full_host_held"), 1)
+        self.assertEqual(self.value("retire_full_after"), 0)
+        self.assertEqual(self.value("retire_full_gone"), 1)
 
     def test_failed_host_unmap_is_released_later(self):
         self.assertEqual(self.value("retire_unmap"), 0)
