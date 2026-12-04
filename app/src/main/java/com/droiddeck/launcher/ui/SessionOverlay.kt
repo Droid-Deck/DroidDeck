@@ -16,6 +16,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -666,6 +668,7 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                     val track: (String) -> Modifier = { key -> focus.track(page, key) }
                     val sections = remember(page) { DrawerSections(drawerContext, track) }
                     CompositionLocalProvider(LocalChipMinWidth provides 96.dp, LocalCompactSettings provides true, LocalDrawerSections provides sections) {
+                    DrawerColumns(two = sheetWidth >= DRAWER_TWO_COLUMN_WIDTH && page.inColumns) {
                     when (page) {
                         SessionDrawerPage.CONTROLLER -> DrawerControllerPage(host, a, a.controllerConnected || controllerActive, track)
                         SessionDrawerPage.HUD -> DrawerPerformancePage(host, a, track)
@@ -681,6 +684,7 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                         SessionDrawerPage.MORE -> DrawerMorePage(host, pages.inMore(), a, { host.open = null; onPageChange(it) }, { host.open = null; managing = true }, track)
                         SessionDrawerPage.ACHIEVEMENTS -> a.achievementsGame?.let { DrawerAchievementsPage(it, a.achievementsTitle, track) }
                         SessionDrawerPage.AGENT -> Unit
+                    }
                     }
                 } }
                 }
@@ -1557,6 +1561,47 @@ internal fun secondScreenModes(none: Boolean, deckPad: Boolean, dashboard: Boole
 
 private val DRAWER_MIN_WIDTH = 300.dp
 private val DRAWER_HANDLE_STRIP = 24.dp
+private val DRAWER_COLUMN_GAP = 10.dp
+// Two columns once each would be as wide as the narrowest single-column sheet.
+private val DRAWER_TWO_COLUMN_WIDTH = DRAWER_MIN_WIDTH * 2 + DRAWER_COLUMN_GAP
+
+private val SessionDrawerPage.inColumns: Boolean
+    get() = this != SessionDrawerPage.MORE && this != SessionDrawerPage.ACHIEVEMENTS
+
+/**
+ * On a wide sheet, lays a page's groups out in two columns, the first half on the left. The split is by count, not
+ * height, so a group keeps its column while others fold and unfold.
+ */
+@Composable
+private fun DrawerColumns(two: Boolean, content: @Composable () -> Unit) {
+    if (!two) {
+        content()
+        return
+    }
+    Layout(content, Modifier.fillMaxWidth()) { measurables, constraints ->
+        val width = constraints.maxWidth
+        if (measurables.size < 2) {
+            val placeables = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
+            return@Layout layout(width, placeables.sumOf { it.height }) {
+                var y = 0
+                placeables.forEach { it.placeRelative(0, y); y += it.height }
+            }
+        }
+        val gap = DRAWER_COLUMN_GAP.roundToPx()
+        val column = ((width - gap) / 2).coerceAtLeast(0)
+        val child = Constraints(maxWidth = column)
+        val placeables = measurables.map { it.measure(child) }
+        val half = (placeables.size + 1) / 2
+        val left = placeables.take(half)
+        val right = placeables.drop(half)
+        layout(width, maxOf(left.sumOf { it.height }, right.sumOf { it.height })) {
+            var y = 0
+            left.forEach { it.placeRelative(0, y); y += it.height }
+            y = 0
+            right.forEach { it.placeRelative(column + gap, y); y += it.height }
+        }
+    }
+}
 
 /** A grip on the sheet's left edge: dragging it, or pressing left and right on a controller, resizes the sheet. */
 @Composable
