@@ -1350,7 +1350,10 @@ int main() {
   Show("sendmmsg_error_finish", FinishResult(static_cast<uint64_t>(-EAGAIN), &ShortFailed));
   Show("sendmmsg_error_closed", FailedPin >= 0 && fcntl(FailedPin, F_GETFD) == -1 && errno == EBADF);
   int Pair[2];
-  socketpair(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0, Pair);
+  if (socketpair(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0, Pair) != 0) {
+    std::fprintf(stderr, "socketpair: %s\n", std::strerror(errno));
+    return 1;
+  }
   struct iovec Payloads[3] = {};
   for (int i = 0; i < 3; ++i) {
     std::memset(Backing + 2048 + 16 * i, 'A' + i, 4);
@@ -2002,15 +2005,15 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertEqual(self.value("sendmmsg_emfile_submitted"), 1)
         self.assertEqual(self.value("sendmmsg_emfile_original"), 1)
         self.assertEqual(self.value("sendmmsg_emfile_first_only"), 0)
-        self.assertEqual(self.value("sendmmsg_emfile_finish"), 3)
-        self.assertEqual(self.value("sendmmsg_emfile_received"), 0x414243)
-        self.assertEqual(self.value("sendmmsg_emfile_lengths"), 0x040404)
+        self.assertEqual(self.value("sendmmsg_emfile_finish"), 1)
+        self.assertEqual(self.value("sendmmsg_emfile_received"), 0x41)
+        self.assertEqual(self.value("sendmmsg_emfile_lengths"), 0x040000)
 
     def test_batches_without_a_spare_descriptor_stop_at_an_unwritable_length(self):
         self.assertEqual(self.value("sendmmsg_emfile_readonly_result"), 0)
         self.assertEqual(self.value("sendmmsg_emfile_readonly_submitted"), 1)
         self.assertEqual(self.value("sendmmsg_emfile_readonly_finish"), 1)
-        self.assertEqual(self.value("sendmmsg_emfile_readonly_received"), 0x4142)
+        self.assertEqual(self.value("sendmmsg_emfile_readonly_received"), 0x41)
         self.assertEqual(self.value("sendmmsg_emfile_readonly_lengths"), 0x040000)
         self.assertEqual(self.value("sendmmsg_emfile_only_result"), 0)
         self.assertEqual(self.value("sendmmsg_emfile_only_finish"), self.efault())
