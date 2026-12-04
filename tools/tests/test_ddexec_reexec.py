@@ -44,6 +44,34 @@ int main(int argc, char **argv, char **envp) {
 """
 
 
+FD_PROBE = r"""
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+static void show(int fd) {
+  char buf[64];
+  ssize_t n = read(fd, buf, sizeof(buf) - 1);
+  if (n < 0) {
+    printf("%d closed\n", fd);
+    return;
+  }
+  buf[n] = 0;
+  printf("%d %s cloexec=%d\n", fd, buf, fcntl(fd, F_GETFD) & FD_CLOEXEC);
+}
+
+int main(void) {
+  show(8);
+  show(9);
+  printf("1000 %s\n", fcntl(1000, F_GETFD) < 0 ? "closed" : "open");
+  printf("1001 %s\n", fcntl(1001, F_GETFD) < 0 ? "closed" : "open");
+  printf("env %s\n", getenv("DDH_PLACE_FDS") ? "kept" : "gone");
+  return 0;
+}
+"""
+
+
 def ndk_clang():
     sdk = Path(os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") or Path.home() / "Android/Sdk")
     for ndk in sorted((sdk / "ndk").glob("*"), reverse=True):
@@ -77,6 +105,11 @@ class DdexecReexecTest(unittest.TestCase):
         cls.program = tmp / "prog"
         subprocess.run([cc, "-O1", "-o", str(cls.program), str(tmp / "prog.c"), "-L", str(cls.libdir), "-lddprobe"],
                        check=True)
+        (tmp / "fdprobe.c").write_text(FD_PROBE)
+        cls.fd_probe = tmp / "fdprobe"
+        subprocess.run([cc, "-O1", "-o", str(cls.fd_probe), str(tmp / "fdprobe.c")], check=True)
+        (tmp / "first.txt").write_text("first")
+        (tmp / "second.txt").write_text("second")
         cls.root = tmp / "root"
         (cls.root / "usr/lib").mkdir(parents=True)
         (cls.root / "lib").mkdir()
@@ -142,6 +175,34 @@ class DdexecReexecTest(unittest.TestCase):
         out = subprocess.run(cmd, env=self.env(self.program), capture_output=True, text=True, timeout=120)
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual([f"{self.program}|again|a", str(self.program)], out.stdout.splitlines())
+
+    def start_with_fds(self, place):
+        tmp = Path(self.tmp.name)
+        ldso = SYSROOT / "lib/ld-linux-aarch64.so.1"
+        env = self.env(self.fd_probe)
+        if place is not None:
+            env["DDH_PLACE_FDS"] = place
+        cmd = ["bash", "-c", 'exec 1000<"$0" 1001<"$1"; shift 2; exec "$@"', str(tmp / "first.txt"),
+               str(tmp / "second.txt")] + self.qemu + [str(self.loader), str(ldso), "ld.so", "--library-path",
+                                                       str(SYSROOT / "lib"), str(self.fd_probe)]
+        return subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=120)
+
+    def test_listed_fds_are_placed_at_their_numbers_before_the_program_starts(self):
+        out = self.start_with_fds("1000:9,1001:8")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(["8 second cloexec=0", "9 first cloexec=0", "1000 closed", "1001 closed", "env gone"],
+                         out.stdout.splitlines())
+
+    def test_a_start_without_placements_leaves_every_fd_where_it_is(self):
+        out = self.start_with_fds(None)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(["8 closed", "9 closed", "1000 open", "1001 open", "env gone"], out.stdout.splitlines())
+
+    def test_a_malformed_placement_list_stops_before_the_program_runs(self):
+        out = self.start_with_fds("1000:9,x")
+        self.assertEqual(127, out.returncode)
+        self.assertIn("bad DDH_PLACE_FDS", out.stderr)
+        self.assertEqual("", out.stdout)
 
     def test_the_usage_check_still_applies_outside_a_reexec(self):
         out = subprocess.run(self.qemu + [str(self.loader), str(self.program)], env=self.env(self.program),

@@ -12,6 +12,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define SYS_dup3 24
 #define SYS_faccessat 48
 #define SYS_openat 56
 #define SYS_close 57
@@ -68,6 +69,14 @@ static const char *env_get(char **envp, const char *name) {
     return 0;
 }
 
+static const char PLACE_FDS[] = "DDH_PLACE_FDS";
+
+static int is_place_fds(const char *entry) {
+    size_t i = 0;
+    while (PLACE_FDS[i] && entry[i] == PLACE_FDS[i]) i++;
+    return !PLACE_FDS[i] && entry[i] == '=';
+}
+
 static void out(const char *s) { sys6(SYS_write, 2, (long)s, (long)slen(s), 0, 0, 0); }
 
 static void out_num(long v) {
@@ -108,6 +117,46 @@ static long xpread(int fd, void *buf, size_t len, long off) {
         done += (size_t)n;
     }
     return (long)done;
+}
+
+static const char *read_fd(const char *p, long *fd) {
+    if (*p < '0' || *p > '9') return 0;
+    long v = 0;
+    while (*p >= '0' && *p <= '9' && v < (1L << 30)) v = v * 10 + (*p++ - '0');
+    *fd = v;
+    return p;
+}
+
+static const char *read_pair(const char *p, long *from, long *to) {
+    p = read_fd(p, from);
+    if (!p || *p++ != ':') return 0;
+    p = read_fd(p, to);
+    if (!p || (*p && *p != ',')) return 0;
+    return *p ? p + 1 : p;
+}
+
+static int is_target(const char *spec, long fd) {
+    long from, to;
+    for (const char *p = spec; p && *p;) {
+        p = read_pair(p, &from, &to);
+        if (p && to == fd) return 1;
+    }
+    return 0;
+}
+
+static void place_fds(const char *spec) {
+    long from, to;
+    for (const char *p = spec; *p;) {
+        p = read_pair(p, &from, &to);
+        if (!p) die("bad DDH_PLACE_FDS", spec, 0);
+        if (from == to) continue;
+        long r = sys6(SYS_dup3, from, to, 0, 0, 0, 0);
+        if (r < 0) die("cannot place an fd", spec, r);
+    }
+    for (const char *p = spec; *p;) {
+        p = read_pair(p, &from, &to);
+        if (!is_target(spec, from)) sys6(SYS_close, from, 0, 0, 0, 0, 0);
+    }
 }
 
 struct image {
@@ -274,6 +323,8 @@ __attribute__((used, noreturn)) void ddexec_main(uintptr_t *sp) {
     uintptr_t *auxv = (uintptr_t *)(envp + nenv + 1);
     long naux = 0;
     while (auxv[naux * 2] != AT_NULL) naux++;
+    const char *place = env_get(envp, PLACE_FDS);
+    if (place) place_fds(place);
     int reexec = is_self_exe((const char *)auxv_get(auxv, AT_EXECFN, 0));
     const char *path;
     char **args = argv + 2;
@@ -335,7 +386,8 @@ __attribute__((used, noreturn)) void ddexec_main(uintptr_t *sp) {
     *w++ = (uintptr_t)new_argc;
     for (long i = 0; i < new_argc; i++) *w++ = (uintptr_t)args[i];
     *w++ = 0;
-    for (long i = 0; i < nenv; i++) *w++ = (uintptr_t)envp[i];
+    for (long i = 0; i < nenv; i++)
+        if (!is_place_fds(envp[i])) *w++ = (uintptr_t)envp[i];
     *w++ = 0;
     for (long i = 0; i < naux; i++) {
         unsigned long type = auxv[i * 2];

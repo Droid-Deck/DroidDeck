@@ -13,6 +13,19 @@ class NativeGuestTest {
     }
 
     @Test
+    fun aWorkerHandsLibddexecEveryFdWithItsNumber() {
+        assertEquals("DDH_PLACE_FDS=1200:0,1201:1,1202:4,1203:801",
+            NativeGuest.placeFds(listOf(1200, 1201, 1202, 1203), intArrayOf(0, 1, 4, 801)))
+    }
+
+    @Test
+    fun aWorkerSkipsFdsItCouldNotMoveOrPlace() {
+        assertEquals("DDH_PLACE_FDS=1200:0,1202:2", NativeGuest.placeFds(listOf(1200, null, 1202, 1203), intArrayOf(0, 1, 2)))
+        assertEquals(null, NativeGuest.placeFds(listOf(null), intArrayOf(0)))
+        assertEquals(null, NativeGuest.placeFds(emptyList(), intArrayOf()))
+    }
+
+    @Test
     fun aRuntimeStillToBeInstalledRunsTheNextSessionNatively() {
         val empty = Files.createTempDirectory("native-root").toFile()
         assertTrue(NativeGuest.willRun(empty, installed = false))

@@ -13,6 +13,7 @@ import java.nio.file.Files
 object NativeGuest {
     private const val TAG = "NativeGuest"
     const val HOOK = "usr/lib/libddnatv-hook.so"
+    const val PLACE_FDS = "DDH_PLACE_FDS"
     private val LIB_DIRS = listOf("usr/lib", "usr/lib/aarch64-linux-gnu", "usr/local/lib", "usr/lib/systemd")
 
     /** Libraries every native program loads before the hook, as /etc/ld.so.preload does for proot. */
@@ -70,8 +71,14 @@ object NativeGuest {
     /** What starts the program at [path] from the host: nothing before it, or [execLoader] and the path. */
     fun execPrefix(path: String): List<String> = execLoader?.let { listOf(it, path) }.orEmpty()
 
+    fun execLoaderFile(context: Context): File = File(context.applicationInfo.nativeLibraryDir, "libddexec.so")
+
+    fun placeFds(fds: List<Int?>, targets: IntArray): String? =
+        fds.withIndex().mapNotNull { (i, fd) -> if (fd == null || i >= targets.size) null else "$fd:${targets[i]}" }
+            .takeIf { it.isNotEmpty() }?.joinToString(",", prefix = "$PLACE_FDS=")
+
     fun init(context: Context) {
-        execLoader = File(context.applicationInfo.nativeLibraryDir, "libddexec.so")
+        execLoader = execLoaderFile(context)
             .takeIf { android.os.Build.VERSION.SDK_INT >= 29 && it.isFile }?.path
     }
 
