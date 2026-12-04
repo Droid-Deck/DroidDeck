@@ -44,6 +44,18 @@ void fge_pacer_completed(int64_t issue_ns, int64_t done_ns);
 void fge_pacer_shown(int64_t planned_ns, int64_t shown_ns);
 void fge_pacer_reset(void);
 void fge_telemetry(float *accepted, float *source_rate, float *thermal);
+void fge_configure_lsfg_npu(int on, const char *dsp_dir, const char *params_dir);
+int fge_lsfg_npu_active(void);
+uint32_t fge_lsfg_npu_frame(VkCommandBuffer cmd, VkImage source, uint32_t planned, const VkImage *images,
+                            const VkImageView *views, uint32_t capacity, uint32_t serial);
+int fge_lsfg_npu_queues(void);
+int fge_lsfg_npu_queue_ready(int make_room);
+uint32_t fge_lsfg_npu_queue_out(VkCommandBuffer cmd, const VkImage *images, const VkImageView *views, uint32_t capacity,
+                                VkImage *real, uint32_t *w, uint32_t *h);
+void fge_lsfg_npu_queue_drop(void);
+int fge_lsfg_npu_answer_fd(void);
+void fge_frame_done(void);
+void fge_idle(void);
 const char *fge_engine_name(int kind);
 const char *fge_build_info(void);
 

@@ -299,6 +299,7 @@ static VkImageView make_view(VkImage img, VkFormat fmt) {
 }
 
 static void target_destroy(struct fx_target *t) {
+    if (t->img) vkp_queue_settle();
     if (t->img) blendp_forget_image(t->img);
     if (t->ds) g_vk.FreeDescriptorSets(g_dev, g_dpool, 1, &t->ds);
     if (t->fb) g_vk.DestroyFramebuffer(g_dev, t->fb, NULL);
@@ -354,6 +355,7 @@ static int target_ensure(struct fx_target *t, int w, int h,
 }
 
 static void scene_release(void) {
+    if (g_scene.ds) vkp_queue_settle();
     if (g_scene.ds) g_vk.FreeDescriptorSets(g_dev, g_dpool, 1, &g_scene.ds);
     if (g_scene.view) g_vk.DestroyImageView(g_dev, g_scene.view, NULL);
     memset(&g_scene, 0, sizeof(g_scene));

@@ -39,6 +39,11 @@ struct LsfgVkDispatch {
     PFN_vkMapMemory                   MapMemory                   = nullptr;
     PFN_vkUnmapMemory                 UnmapMemory                 = nullptr;
     PFN_vkUpdateDescriptorSets        UpdateDescriptorSets        = nullptr;
+
+    // Not required: only the compute DSP path uses them.
+    PFN_vkCmdCopyBufferToImage        CmdCopyBufferToImage        = nullptr;
+    PFN_vkCmdCopyImageToBuffer        CmdCopyImageToBuffer        = nullptr;
+    PFN_vkWaitForFences               WaitForFences               = nullptr;
 };
 
 extern LsfgVkDispatch vkd;
