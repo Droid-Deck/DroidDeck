@@ -88,4 +88,21 @@ class XboxLaunchLeasesTest {
         val worker = Thread { gate.await(); detached?.close() }.apply { start() }
         try { assertFalse(leases.active("game")); launch("next") } finally { gate.countDown(); worker.join(1000) }
     }
+    @Test fun multipleAttachedResourcesAllCloseAndValidChecksBoundaries() {
+        val events = ArrayList<String>()
+        val token = leases.begin("game", "account", "session")
+        assertTrue(leases.attach(token, Closeable { events.add("first"); throw IllegalStateException("boom") }))
+        assertTrue(leases.attach(token, Closeable { events.add("second") }))
+        assertTrue(leases.valid(token, "game", "account", "session"))
+        assertFalse(leases.valid(token, "other", "account", "session"))
+        assertFalse(leases.valid(token, "game", "other", "session"))
+        assertFalse(leases.valid(token, "game", "account", "other"))
+        time = 180_000
+        assertFalse(leases.valid(token, "game", "account", "session"))
+        assertTrue(leases.valid(token, "game", "account", "session", suspended = true))
+        val combined = leases.release(token)!!
+        assertFalse(leases.valid(token, "game", "account", "session", suspended = true))
+        assertThrows(IllegalStateException::class.java) { combined.close() }
+        assertEquals(listOf("first", "second"), events)
+    }
 }
