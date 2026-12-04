@@ -2680,6 +2680,7 @@
     <string name="library_display_smaller">Menší karty</string>
     <string name="library_display_title">Zobrazit název</string>
     <string name="library_display_size">Zobrazit velikost</string>
+    <string name="library_display_store">Zobrazit obchod</string>
     <string name="stores_sort_last_played">Nedávno hrané</string>
     <string name="stores_sort_recently_installed">Nedávno nainstalované</string>
     <string name="stores_sort_title_asc">Název A–Z</string>

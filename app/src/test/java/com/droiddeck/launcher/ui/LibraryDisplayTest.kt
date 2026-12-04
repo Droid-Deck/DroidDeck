@@ -25,11 +25,17 @@ class LibraryDisplayTest {
         assertFalse(LibraryDisplay.size)
     }
 
+    @Test fun storeBannerDefaultsOn() {
+        assertTrue(LibraryDisplay.store)
+    }
+
     @Test fun savedChoicesStillLoad() {
         LibraryDisplay.toggleTitle(context)
         LibraryDisplay.toggleSize(context)
+        LibraryDisplay.toggleStore(context)
         LibraryDisplay.load(context)
         assertTrue(LibraryDisplay.title)
         assertTrue(LibraryDisplay.size)
+        assertFalse(LibraryDisplay.store)
     }
 }

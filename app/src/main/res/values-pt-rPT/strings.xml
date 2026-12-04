@@ -2660,6 +2660,7 @@
     <string name="library_display_smaller">Cartões mais pequenos</string>
     <string name="library_display_title">Mostrar título</string>
     <string name="library_display_size">Mostrar tamanho</string>
+    <string name="library_display_store">Mostrar loja</string>
     <string name="stores_sort_last_played">Jogados recentemente</string>
     <string name="stores_sort_recently_installed">Instalados recentemente</string>
     <string name="stores_sort_title_asc">Título A–Z</string>

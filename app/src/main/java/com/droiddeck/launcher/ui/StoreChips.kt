@@ -2,16 +2,20 @@ package com.droiddeck.launcher.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.droiddeck.launcher.R
@@ -71,6 +75,18 @@ internal fun SourceChip(source: String, small: Boolean = false, modifier: Modifi
         modifier = modifier.clip(RoundedCornerShape(6.dp)).background(c.fill)
             .padding(horizontal = if (small) 6.dp else 8.dp, vertical = if (small) 1.dp else 2.dp),
     )
+}
+
+/** The store a card comes from, as a full-width band above its art. */
+@Composable
+internal fun SourceBanner(source: String, modifier: Modifier = Modifier, label: String? = null, colours: SourceColours? = null) {
+    val c = colours ?: sourceColours(source)
+    Box(modifier.fillMaxWidth().heightIn(min = 20.dp).background(c.fill).padding(horizontal = 8.dp, vertical = 3.dp), contentAlignment = Alignment.CenterStart) {
+        Text(
+            label ?: sourceLabel(source), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp, lineHeight = 12.sp,
+            color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+    }
 }
 
 @Composable

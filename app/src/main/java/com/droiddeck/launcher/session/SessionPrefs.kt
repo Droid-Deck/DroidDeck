@@ -376,6 +376,12 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("libraryShowSize", show).apply()
     }
 
+    fun libraryShowStore(context: Context): Boolean = prefs(context).getBoolean("libraryShowStore", true)
+
+    fun setLibraryShowStore(context: Context, show: Boolean) {
+        prefs(context).edit().putBoolean("libraryShowStore", show).apply()
+    }
+
     fun libraryShowHidden(context: Context): Boolean = prefs(context).getBoolean("libraryShowHidden", false)
 
     fun setLibraryShowHidden(context: Context, show: Boolean) {

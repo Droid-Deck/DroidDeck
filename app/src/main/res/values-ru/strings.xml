@@ -2681,6 +2681,7 @@
     <string name="library_display_smaller">Мелкие карточки</string>
     <string name="library_display_title">Показывать название</string>
     <string name="library_display_size">Показывать размер</string>
+    <string name="library_display_store">Показывать магазин</string>
     <string name="stores_sort_last_played">Недавно запущенные</string>
     <string name="stores_sort_recently_installed">Недавно установленные</string>
     <string name="stores_sort_title_asc">Название А–Я</string>

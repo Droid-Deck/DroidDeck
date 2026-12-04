@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.input.SecondScreenMode
+import com.droiddeck.launcher.session.SessionPrefs
 
 /** The launcher as a whole: rail and page, opened on each tab through FrontEndState.navigate. */
 @Composable
@@ -25,6 +26,23 @@ private fun Launcher(tab: String, games: List<com.droiddeck.launcher.frontend.Li
 @DroidDeckPreviews @Composable private fun SteamEmptyPreview() = Launcher("steam", games = emptyList())
 @DroidDeckPreviews @Composable private fun LibraryPreview() = Launcher("games")
 @DroidDeckPreviews @Composable private fun LibraryEmptyPreview() = Launcher("games", games = emptyList())
+
+/** The Library in [view] with its display options set as given, the way the eye menu saves them. */
+@Composable
+private fun LibraryShown(view: String, title: Boolean, size: Boolean, store: Boolean = true) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.runtime.remember {
+        SessionPrefs.setLibraryShowTitle(ctx, title)
+        SessionPrefs.setLibraryShowSize(ctx, size)
+        SessionPrefs.setLibraryShowStore(ctx, store)
+    }
+    PreviewHost { FrontEndScreen(sampleState(navigate = "games", storesView = view), sampleActions) }
+}
+
+@DroidDeckPreviews @Composable private fun LibraryCapsulesPreview() = LibraryShown("capsules", title = true, size = true)
+@DroidDeckPreviews @Composable private fun LibraryCardsTitlePreview() = LibraryShown("cards", title = true, size = false)
+@DroidDeckPreviews @Composable private fun LibraryCapsulesNoStorePreview() = LibraryShown("capsules", title = false, size = false, store = false)
+
 @DroidDeckPreviews @Composable private fun StoresPreview() = Launcher("stores")
 @DroidDeckPreviews @Composable private fun DownloadsPreview() = Launcher("downloads")
 @DroidDeckPreviews @Composable private fun SettingsPreview() = Launcher("setup")
@@ -115,6 +133,11 @@ private val storesLoaded = { com.droiddeck.launcher.stores.StoresState.accountsL
 internal val previewCases: List<PreviewCase> = listOf(
     PreviewCase("steam-tab") { Launcher("steam") },
     PreviewCase("library", storesLoaded) { Launcher("games") },
+    PreviewCase("library-capsules-title-size", storesLoaded) { LibraryShown("capsules", title = true, size = true) },
+    PreviewCase("library-cards-title", storesLoaded) { LibraryShown("cards", title = true, size = false) },
+    PreviewCase("library-cards-size", storesLoaded) { LibraryShown("cards", title = false, size = true) },
+    PreviewCase("library-capsules-bare", storesLoaded) { LibraryShown("capsules", title = false, size = false, store = false) },
+    PreviewCase("library-capsules-store-title-off", storesLoaded) { LibraryShown("capsules", title = true, size = false, store = false) },
     PreviewCase("library-empty", storesLoaded) { Launcher("games", games = emptyList()) },
     PreviewCase("stores", storesLoaded) { Launcher("stores") },
     PreviewCase("downloads") { Launcher("downloads") },
