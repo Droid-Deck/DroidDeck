@@ -536,7 +536,7 @@ fun SettingsRow(label: String, hint: String?, highlighted: Boolean = false, hint
             minLines = hintLines ?: 1, maxLines = hintLines ?: Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
     }
     if (compact && !stacked) Column(
-        modifier = Modifier.fillMaxWidth().background(bg).padding(horizontal = 10.dp, vertical = 6.dp),
+        modifier = Modifier.searchTarget(label).fillMaxWidth().background(bg).padding(horizontal = 10.dp, vertical = 6.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(label, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground,
@@ -545,7 +545,7 @@ fun SettingsRow(label: String, hint: String?, highlighted: Boolean = false, hint
         }
         if (hint != null || hintLines != null) hintText(11.sp)
     } else if (stacked || LocalNarrowPane.current) Column(
-        modifier = Modifier.fillMaxWidth().background(bg).padding(
+        modifier = Modifier.searchTarget(label).fillMaxWidth().background(bg).padding(
             horizontal = if (compact) 10.dp else 14.dp,
             vertical = if (tightControlSpacing) 2.dp else if (compact) 6.dp else 12.dp),
     ) {
@@ -556,7 +556,7 @@ fun SettingsRow(label: String, hint: String?, highlighted: Boolean = false, hint
         Box(Modifier.padding(top = if (tightControlSpacing) 2.dp else if (compact) 6.dp else 8.dp)) { control() }
     } else Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().background(bg).padding(horizontal = 14.dp, vertical = 11.dp),
+        modifier = Modifier.searchTarget(label).fillMaxWidth().background(bg).padding(horizontal = 14.dp, vertical = 11.dp),
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
             Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground)
@@ -660,7 +660,7 @@ fun SliderRow(
 ) {
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
-    Column(Modifier.fillMaxWidth()) {
+    Column(Modifier.searchTarget(label).fillMaxWidth()) {
         ValueSlider(value, range, step, enabled, label, format,
             modifier = modifier.padding(horizontal = 6.dp, vertical = 3.dp), onChange = onChange)
         if (hint != null) Text(hint, fontSize = 12.5.sp, color = colors.onSurfaceVariant,

@@ -945,11 +945,15 @@ class SessionService : Service() {
             return
         }
         if (gen == sessionGen && SessionState.running) {
+            val workers = ownWorkers
             suspendController = SessionSuspendController(
                 sessionRoot = { sessionPid },
+                // Programs handed off to worker processes are not descendants of the session root, and
+                // the clock shift applied at resume would move their monotonic time backwards.
                 helperRoots = {
                     components.mapNotNull { it.suspendPid().takeIf { pid -> pid > 1 } } +
-                        listOfNotNull(BottomDesktop.suspendPid.takeIf { it > 1 })
+                        listOfNotNull(BottomDesktop.suspendPid.takeIf { it > 1 }) +
+                        (if (workers > 0) com.droiddeck.launcher.runtime.GuestWorkers.guestPids(workers) else emptyList())
                 },
                 suspendAudio = {
                     if (!pulse.setSinkSuspended(true)) Log.w(TAG, "could not suspend audio sink")

@@ -1165,6 +1165,11 @@
     <string name="agent_tools_missing">ยังไม่ได้ติดตั้งเครื่องมือของเอเจนต์: %1$s</string>
     <string name="agent_unqueue">ไม่ต้องส่ง</string>
     <string name="agent_attach">แนบ</string>
+    <string name="agent_attach_files">ไฟล์</string>
+    <string name="agent_photos_allow">อนุญาตให้เข้าถึงรูปภาพ</string>
+    <string name="agent_photos_more">เลือกรูปภาพเพิ่ม</string>
+    <string name="agent_photos_empty">ยังไม่มีรูปภาพ</string>
+    <string name="agent_keyboard">แป้นพิมพ์</string>
     <string name="agent_remove_attachment">นำออก</string>
     <string name="agent_model_default">ค่าเริ่มต้น</string>
     <string name="agent_effort">ระดับการใช้เหตุผล</string>

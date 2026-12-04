@@ -1171,6 +1171,11 @@
     <string name="agent_tools_missing">Instrumentele agentului nu sunt instalate: %1$s</string>
     <string name="agent_unqueue">Nu trimite</string>
     <string name="agent_attach">Atașează</string>
+    <string name="agent_attach_files">Fișiere</string>
+    <string name="agent_photos_allow">Permite accesul la fotografii</string>
+    <string name="agent_photos_more">Alege mai multe fotografii</string>
+    <string name="agent_photos_empty">Încă nu există fotografii</string>
+    <string name="agent_keyboard">Tastatură</string>
     <string name="agent_remove_attachment">Elimină</string>
     <string name="agent_model_default">Implicit</string>
     <string name="agent_effort">Efort de raționament</string>
