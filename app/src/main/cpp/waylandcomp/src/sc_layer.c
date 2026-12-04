@@ -1261,6 +1261,11 @@ static int g_overlay_declined = -1;
 
 int sc_layer_overlay_affordable(void) {
     layers_init();
+    // A rotated and scaled game layer must stay on the composed path for the
+    // lifetime of this window. Re-enabling the overlay when a game changes
+    // resolution makes SurfaceFlinger repeatedly switch composition paths,
+    // which presents as a whole-frame flash on affected devices.
+    if (g_overlay_declined == 1) return 0;
     int deg, sr[2], ds[2];
     int ok = overlay_affordable(&deg, sr, ds);
     int want = ok ? 0 : 1;
@@ -1358,6 +1363,10 @@ void sc_layer_hide_overlay(void) {
 }
 
 void sc_layer_window_gone(void) {
+    // The sticky decline is a per-session workaround, not a device-wide
+    // capability flag.
+    g_overlay_declined = -1;
+    g_game_geo_known = 0;
     base_hide(1);
     if (api.state != 1) return;
     layers_init();
