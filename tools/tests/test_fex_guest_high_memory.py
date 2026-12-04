@@ -8,6 +8,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 PATCH = REPO / "tools/fex/patches/0027-fixed-guest-memory-above-host-address-limit.patch"
+PROBE = REPO / "tools/fex/probes/guest-high-memory.c"
 
 SOURCE = "Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp"
 HEADER = "Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h"
@@ -400,6 +401,28 @@ class GuestHighMemoryTest(unittest.TestCase):
         text = PATCH.read_text()
         self.assertIsNone(re.search(r"^\+.*Flags & \(MAP_FIXED \| MAP_FIXED_NOREPLACE\)", text, re.M))
         self.assertNotIn("OverlapsLocked", text)
+
+
+@unittest.skipUnless(platform.machine() == "x86_64", "the probe is x86-64 code")
+class GuestHighMemoryProbeTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        compiler = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+        if not compiler:
+            raise unittest.SkipTest("no C compiler")
+        cls.tmp = Path(tempfile.mkdtemp(prefix="fex-guest-high-memory-"))
+        cls.binary = cls.tmp / "probe"
+        subprocess.run([compiler, "-O2", "-pthread", "-o", str(cls.binary), str(PROBE)], check=True, capture_output=True, text=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def test_native_kernel_passes_every_check(self):
+        result = subprocess.run([str(self.binary)], capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn("FAIL", result.stdout)
+        self.assertEqual(result.stdout.splitlines()[-1], "RESULT PASS")
 
 
 if __name__ == "__main__":
