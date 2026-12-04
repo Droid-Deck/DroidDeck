@@ -856,14 +856,19 @@ __attribute__((constructor)) static void init(void) {
     long page_size = sysconf(_SC_PAGESIZE);
     if (page_size > 0 && (((unsigned long)page_size & ((unsigned long)page_size - 1)) == 0))
         kernel_page_size = (size_t)page_size;
-    if (getauxval(AT_HWCAP) & HWCAP_ATOMICS) return;     // CPU has real LSE
-    
-    // Keep the early handler only when the session explicitly enables emulation.
+    // The early IFUNC resolver can install the handler before this constructor.
+    // Always remove it when emulation is disabled, even if HWCAP disagrees with
+    // the resolver's view of the CPU features.
     const char *emu_env = getenv("LSE_EMU");
     if (!emu_env || emu_env[0] != '1') {
         disable_early();
         return;
-    } 
+    }
+
+    if (getauxval(AT_HWCAP) & HWCAP_ATOMICS) {
+        disable_early();
+        return;                                             // CPU has real LSE
+    }
 
     struct sigaction sa; memset(&sa, 0, sizeof sa);
     sa.sa_sigaction = on_sigill;
