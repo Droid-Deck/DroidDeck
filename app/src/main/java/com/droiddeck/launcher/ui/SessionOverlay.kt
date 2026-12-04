@@ -676,15 +676,18 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                 }
                     StopSessionButton(modifier = focus.track(page, "stop").onGloballyPositioned { stopCoords = it }) { host.open = null; confirmStop = true }
                 }
+                // A touch ends controller use as it starts, so the keys stay until it is over and a tap on them counts.
+                var tabsTouched by remember { mutableStateOf(false) }
+                val bumperKeys = rememberWhileTouched(controllerActive, tabsTouched)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp).onTouched { tabsTouched = it },
                 ) {
-                    if (controllerActive) DrawerBumper("LB", stringResource(R.string.drawer_prev_page), modifier = focus.track(page, "prev")) {
+                    if (bumperKeys) DrawerBumper("LB", stringResource(R.string.drawer_prev_page), modifier = focus.track(page, "prev")) {
                         host.open = null; onPageChange(pages.strip().step(pages.tabFor(page), -1))
                     }
                     DrawerPageTabs(page = pages.tabFor(page), pages = pages.strip(), compact = true, modifier = Modifier.weight(1f)) { index -> host.open = null; onPageChange(index) }
-                    if (controllerActive) DrawerBumper("RB", stringResource(R.string.drawer_next_page), modifier = focus.track(page, "next")) {
+                    if (bumperKeys) DrawerBumper("RB", stringResource(R.string.drawer_next_page), modifier = focus.track(page, "next")) {
                         host.open = null; onPageChange(pages.strip().step(pages.tabFor(page), 1))
                     }
                 }
