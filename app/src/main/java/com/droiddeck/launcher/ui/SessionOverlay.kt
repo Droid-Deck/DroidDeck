@@ -946,7 +946,6 @@ private fun DrawerFrameGenPage(host: MenuHost, a: DrawerActions, track: (String)
 @Composable
 private fun DrawerDisplayPage(host: MenuHost, a: DrawerActions, track: (String) -> Modifier) {
     val orientations = SessionPrefs.orientationOptions.map { (value, label) -> value to stringResource(label) }
-    DrawerFrameGenSettings(host, a, track)
     SettingsGroup(stringResource(R.string.drawer_page_display), key = "display",
         detail = summary(if (a.gameZoomAvailable) "${(a.gameZoom * 100.0f).toInt()}%" else null, orientations.labelOf(a.orientation))) {
         if (a.gameZoomAvailable) GameZoomRow(a, track)
