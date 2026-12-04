@@ -1084,9 +1084,9 @@ private fun LibraryTile(e: LibraryEntry, capsule: Boolean, first: Boolean, navig
     val caption = remember { floatArrayOf(0f) }
     RequestSize(e)
     val open = {
-        val art = if (capsule) tall else wide
+        val art = if (capsule) tall ?: wide else wide ?: tall
         placed[0]?.takeIf { it.isAttached }?.let {
-            StoresMotion.markCard(CardMark(e.key, Rect(it.positionInRoot(), it.size.toSize()), corner, (art as? java.io.File)?.path ?: art as? String, (wide as? java.io.File)?.path ?: wide as? String, caption[0], seen = it.boundsInRoot()))
+            StoresMotion.markCard(CardMark(e.key, Rect(it.positionInRoot(), it.size.toSize()), corner, (art as? java.io.File)?.path ?: art as? String, (wide as? java.io.File)?.path ?: wide as? String, caption[0], seen = it.boundsInRoot(), whole = true))
         }
         onOpen(e.key)
     }
@@ -1135,23 +1135,22 @@ internal fun ArtCard(
     val ratio = if (capsule) 5f / 7f else 16f / 9f
     var offRatio by remember(url) { mutableStateOf(false) }
     var trim by remember(url) { mutableStateOf(false) }
-    val blurs = android.os.Build.VERSION.SDK_INT >= 31
     Box(
-        Modifier.fillMaxWidth().aspectRatio(ratio).background(Color(0xFF101318))
+        Modifier.fillMaxWidth().aspectRatio(ratio).background(CardGround)
             .then(if (url == null) Modifier.background(artBrush(hueOf(title))) else Modifier),
     ) {
         if (art != null && offRatio) {
-            AsyncImage(model = art, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize().blur(32.dp))
-            Spacer(Modifier.matchParentSize().background(Color.Black.copy(alpha = if (blurs) 0.18f else 0.6f)))
+            AsyncImage(model = art, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize().blur(CardFillBlur))
+            Spacer(Modifier.matchParentSize().background(cardFillShade()))
         }
         if (art != null) AsyncImage(
             model = art, contentDescription = null, contentScale = if (trim) ContentScale.Crop else ContentScale.Fit, modifier = Modifier.matchParentSize(),
             onSuccess = { r ->
                 val d = r.result.drawable
                 if (d.intrinsicWidth > 0 && d.intrinsicHeight > 0) {
-                    val shape = d.intrinsicWidth.toFloat() / d.intrinsicHeight
-                    trim = !capsule && shape > ratio * 1.25f
-                    offRatio = !trim && kotlin.math.abs(shape / ratio - 1f) > 0.03f
+                    val fit = cardArtFit(d.intrinsicWidth.toFloat() / d.intrinsicHeight, ratio, capsule)
+                    trim = fit.trim
+                    offRatio = fit.offRatio
                 }
             },
         )

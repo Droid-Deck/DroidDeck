@@ -47,10 +47,12 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 
-/** [caption] is the part of its height a card's caption covers from the bottom, [veil] what dims the picture of a game that is not installed, [seen] the part of it that the list it scrolls in does not cut off. */
-internal class Origin(val bounds: Rect, val corner: Float, val owner: String? = null, val art: Any? = null, val caption: Float = 0f, val veil: androidx.compose.ui.graphics.Brush? = null, val seen: Rect = bounds) {
-    fun translate(by: Offset) = Origin(bounds.translate(by), corner, owner, art, caption, veil, seen.translate(by))
-    fun ownedBy(key: String) = Origin(bounds, corner, key, art, caption, veil, seen)
+/** [caption] is the part of its height a card's caption covers from the bottom, [veil] what dims the picture of a game that is not installed, [seen] the part of it that the list it scrolls in does not cut off, [whole] whether a card shows art of another shape whole. */
+internal class Origin(val bounds: Rect, val corner: Float, val owner: String? = null, val art: Any? = null, val caption: Float = 0f, val veil: androidx.compose.ui.graphics.Brush? = null, val seen: Rect = bounds, val whole: Boolean = false) {
+    internal val fill = CardFill()
+
+    fun translate(by: Offset) = Origin(bounds.translate(by), corner, owner, art, caption, veil, seen.translate(by), whole)
+    fun ownedBy(key: String) = Origin(bounds, corner, key, art, caption, veil, seen, whole)
 }
 
 internal enum class PageExit {
@@ -126,7 +128,7 @@ internal fun PageFlood(
             coroutineScope {
                 if (!leaving) {
                     shown.snapTo(1f)
-                    tile.animateTo(1f, Motion.tw(70))
+                    tile.animateTo(1f, Motion.tw(40))
                     onFly(art.ready())
                     launch { flight.ground.animateTo(1f, Motion.tw(420, easing = FastOutSlowInEasing)) }
                     val runs = edges.map { launch { it.animateTo(1f, Motion.sp(0.85f, 320f)) } }
@@ -249,7 +251,7 @@ private fun DrawScope.drawTile(
         val cut = (1f - mean).coerceIn(0f, 1f)
         val seen = from.seen
         clipRect(left + (seen.left - f.left) * cut, top + (seen.top - f.top) * cut, right - (f.right - seen.right) * cut, bottom - (f.bottom - seen.bottom) * cut) {
-            drawHeroTile(art, toArt ?: art, left, top, w, h, corner, mean, alpha, fill, look, StoresMotion.heroDrift() * mean, StoresMotion.heroFadeTop, shade, from.caption, from.veil)
+            drawHeroTile(art, toArt ?: art, left, top, w, h, corner, mean, alpha, fill, look, StoresMotion.heroDrift() * mean, StoresMotion.heroFadeTop, shade, from)
         }
         return
     }
@@ -270,19 +272,33 @@ private fun DrawScope.drawTile(
 // dimmed, faded in from the left and out at the bottom, so the hand-off to the real hero has nothing to jump.
 private fun DrawScope.drawHeroTile(
     card: Painter, hero: Painter, left: Float, top: Float, w: Float, h: Float, corner: Float, t: Float, alpha: Float, fill: Color, look: HeroLook?,
-    drift: Float, fadeTop: Boolean, edgeShade: EdgeShade, caption: Float, veil: androidx.compose.ui.graphics.Brush?,
+    drift: Float, fadeTop: Boolean, edgeShade: EdgeShade, from: Origin,
 ) {
+    val caption = from.caption
+    val veil = from.veil
     val shape = Path().apply { addRoundRect(RoundRect(left, top, left + w, top + h, CornerRadius(corner))) }
     drawContext.canvas.saveLayer(Rect(left, top, left + w, top + h), androidx.compose.ui.graphics.Paint().also { it.alpha = alpha.coerceIn(0f, 1f) })
     clipPath(shape) {
         drawRect(fill, Offset(left, top), Size(w, h), alpha = (1f - t).coerceIn(0f, 1f))
         val swap = if (hero === card) 1f else if (!hero.ready()) 0f else ((t - 0.15f) / 0.6f).coerceIn(0f, 1f)
-        if (hero !== card && swap < 1f) drawCropped(card, left, top, w, h, 0f, 0f, 1f)
+        val artShape = card.intrinsicSize.let { it.width / it.height }
+        val ratio = if (from.bounds.height > 0f) from.bounds.width / from.bounds.height else artShape
+        val fit = if (from.whole) cardArtFit(artShape, ratio, capsule = ratio < 1f) else null
+        val filled = FastOutSlowInEasing.transform((t / 0.45f).coerceIn(0f, 1f))
+        val scaled = if (fit == null || fit.trim) 1f else lerp(wholeScale(artShape, ratio), 1f, filled)
+        if (scaled < 1f) {
+            drawRect(CardGround, Offset(left, top), Size(w, h))
+            if (fit?.offRatio == true) {
+                from.fill.draw(this, card, from.bounds.size, left, top, w, h)
+                drawRect(cardFillShade(), Offset(left, top), Size(w, h))
+            }
+        }
+        if (hero !== card && swap < 1f) drawCropped(card, left, top, w, h, 0f, 0f, 1f, scaled)
         withTransform({
             translate(w * HeroDrift.DX * drift, h * HeroDrift.DY * drift)
             scale(HeroDrift.zoom(drift), HeroDrift.zoom(drift), Offset(left + w * HeroDrift.PX, top + h * HeroDrift.PY))
             clipRect(left, top, left + w, top + h)
-        }) { drawCropped(hero, left, top, w, h, lerp(0f, 0.45f, t), lerp(0f, -0.35f, t), swap) }
+        }) { drawCropped(hero, left, top, w, h, lerp(0f, 0.45f, t), lerp(0f, -0.35f, t), swap, if (hero === card) scaled else 1f) }
         if (look != null) {
             if (look.dim < 1f) drawRect(Color.Black, Offset(left, top), Size(w, h), alpha = ((1f - look.dim) * t).coerceIn(0f, 1f))
             translate(left, top) {
@@ -313,10 +329,10 @@ private fun DrawScope.drawHeroTile(
     drawContext.canvas.restore()
 }
 
-private fun DrawScope.drawCropped(art: Painter, left: Float, top: Float, w: Float, h: Float, bx: Float, by: Float, alpha: Float) {
+private fun DrawScope.drawCropped(art: Painter, left: Float, top: Float, w: Float, h: Float, bx: Float, by: Float, alpha: Float, size: Float = 1f) {
     if (alpha <= 0.001f) return
     val pic = art.intrinsicSize.takeIf { it.isSpecified && it.width > 0f && it.height > 0f } ?: return
-    val k = maxOf(w / pic.width, h / pic.height)
+    val k = maxOf(w / pic.width, h / pic.height) * size
     val dw = pic.width * k
     val dh = pic.height * k
     translate(left + (w - dw) / 2f * (1f + bx), top + (h - dh) / 2f * (1f + by)) { with(art) { draw(Size(dw, dh), alpha = alpha) } }

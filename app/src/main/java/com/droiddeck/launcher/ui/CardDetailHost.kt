@@ -95,7 +95,7 @@ internal fun CardDetailHost(
     LaunchedEffect(open) {
         if (open != null) {
             val mark = StoresMotion.takeCard(open)
-            from = mark?.let { Origin(it.bounds.translate(-viewportAt), it.corner, caption = it.caption, veil = it.veil, seen = it.seen.translate(-viewportAt)) }
+            from = mark?.let { Origin(it.bounds.translate(-viewportAt), it.corner, caption = it.caption, veil = it.veil, seen = it.seen.translate(-viewportAt), whole = it.whole) }
             art = mark?.art
             hero = mark?.hero
             StoresMotion.heroLands = mark != null
@@ -160,7 +160,7 @@ internal fun CardDetailHost(
                     val painter = art?.let { url ->
                         coil.compose.rememberAsyncImagePainter(
                             remember(url) {
-                                coil.request.ImageRequest.Builder(ctx).data(url).size(1280, 720)
+                                coil.request.ImageRequest.Builder(ctx).data(url).size(1280, 1280)
                                     .placeholderMemoryCacheKey(url).build()
                             },
                         )
