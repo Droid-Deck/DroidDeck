@@ -13,15 +13,15 @@ writes to code in them invalidate translated blocks.
 Builds on StonkGuy's anti-cheat emulation from https://github.com/StonkGuy/FEX (eac-2611, MIT).
 ---
  Source/Tools/LinuxEmulation/CMakeLists.txt    |    1 +
- .../LinuxSyscalls/GuestHighMemory.cpp         | 2085 +++++++++++++++++
- .../LinuxSyscalls/GuestHighMemory.h           |   62 +
+ .../LinuxSyscalls/GuestHighMemory.cpp         | 2264 +++++++++++++++++
+ .../LinuxSyscalls/GuestHighMemory.h           |   61 +
  .../LinuxSyscalls/SignalDelegator.cpp         |    5 +
  .../LinuxEmulation/LinuxSyscalls/Syscalls.cpp |   52 +-
  .../LinuxSyscalls/Syscalls/Memory.cpp         |   30 +
  .../LinuxSyscalls/SyscallsSMCTracking.cpp     |   61 +-
  .../LinuxSyscalls/ThreadManager.cpp           |    2 +
- .../LinuxSyscalls/ThreadManager.h             |   19 +
- 9 files changed, 2287 insertions(+), 30 deletions(-)
+ .../LinuxSyscalls/ThreadManager.h             |   27 +
+ 9 files changed, 2473 insertions(+), 30 deletions(-)
  create mode 100644 Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
  create mode 100644 Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
 
@@ -39,10 +39,10 @@ index 3f02104..acf4c4c 100644
    LinuxSyscalls/SyscallsVMATracking.cpp
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
 new file mode 100644
-index 0000000..15361da
+index 0000000..a6b9358
 --- /dev/null
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
-@@ -0,0 +1,2083 @@
+@@ -0,0 +1,2264 @@
 +#include "LinuxSyscalls/GuestHighMemory.h"
 +#include "LinuxSyscalls/Syscalls.h"
 +#include "LinuxSyscalls/SignalDelegator.h"
@@ -100,6 +100,16 @@ index 0000000..15361da
 +    uint64_t Size;
 +  };
 +
++  constexpr uint32_t MaxAccessPieces = 2;
++
++  struct AccessPiece {
++    uint64_t Guest;
++    uint64_t Host;
++    uint64_t Size;
++    uint8_t Prot;
++    bool Code;
++  };
++
 +  Region Regions[MaxRegions];
 +  std::atomic<uint32_t> Count {0};
 +  HostRange Retired[MaxRegions];
@@ -155,10 +165,6 @@ index 0000000..15361da
 +    }
 +  }
 +
-+  bool Lookup(uint64_t Address, RegionView* Out) {
-+    return ReadConsistent([&] { return FindLocked(Address, Out); });
-+  }
-+
 +  bool SpanLocked(uint64_t Address, uint64_t Length, uint64_t* Host) {
 +    RegionView View;
 +    if (!FindLocked(Address, &View)) {
@@ -180,6 +186,22 @@ index 0000000..15361da
 +      HostEnd += View.Size;
 +    }
 +    return true;
++  }
++
++  uint32_t PlanAccessLocked(uint64_t Address, uint64_t Size, AccessPiece* Pieces) {
++    uint32_t Parts = 0;
++    uint64_t Done = 0;
++    while (Done < Size) {
++      RegionView View;
++      if (Parts == MaxAccessPieces || !FindLocked(Address + Done, &View)) {
++        return 0;
++      }
++      const auto Offset = Address + Done - View.Guest;
++      const auto Length = std::min(Size - Done, View.Size - Offset);
++      Pieces[Parts++] = {Address + Done, View.Host + Offset, Length, View.Prot, View.Code};
++      Done += Length;
++    }
++    return Parts;
 +  }
 +
 +  template<typename Fn>
@@ -592,6 +614,129 @@ index 0000000..15361da
 +    Monitor.Valid = false;
 +    WriteReg(UContext, RsField(Insn), Stored ? 0 : 1);
 +    return true;
++  }
++
++  int64_t SignedField(uint32_t Insn, uint32_t Shift, uint32_t Bits) {
++    return static_cast<int64_t>(static_cast<uint64_t>(Insn >> Shift) << (64 - Bits)) >> (64 - Bits);
++  }
++
++  bool DecodeAccess(uint32_t Insn, void* UContext, uint64_t* Address, uint32_t* Size, bool* Plain) {
++    const auto Base = ArchHelpers::Context::GetArmReg(UContext, RnField(Insn));
++    const auto SizeBits = Insn >> 30;
++    const bool Vector = (Insn >> 26) & 1;
++    const auto Scale = Vector && ((Insn >> 23) & 1) && SizeBits == 0 ? 4U : SizeBits;
++    *Address = Base;
++    *Plain = false;
++    if ((Insn & 0x3f000000) == 0x08000000) {
++      const bool Pair = (Insn & (1U << 21)) && !(Insn & (1U << 23));
++      *Size = Pair ? 8U << (SizeBits & 1) : 1U << SizeBits;
++      return true;
++    }
++    if ((Insn & 0x3f200c00) == 0x19000000) {
++      *Address = Base + SignedField(Insn, 12, 9);
++      *Size = 1U << SizeBits;
++      return true;
++    }
++    if ((Insn & 0x3b200c00) == 0x38200000) {
++      *Size = 1U << SizeBits;
++      return !Vector;
++    }
++    *Plain = true;
++    if ((Insn & 0x3b000000) == 0x39000000) {
++      *Address = Base + (static_cast<uint64_t>((Insn >> 10) & 0xfff) << Scale);
++      *Size = 1U << Scale;
++      return true;
++    }
++    if ((Insn & 0x3b200000) == 0x38000000) {
++      *Address = ((Insn >> 10) & 3) == 1 ? Base : Base + SignedField(Insn, 12, 9);
++      *Size = 1U << Scale;
++      return true;
++    }
++    if ((Insn & 0x3b200c00) == 0x38200800) {
++      const auto Option = (Insn >> 13) & 7;
++      if ((Option & 2) == 0) {
++        return false;
++      }
++      auto Offset = ReadReg(UContext, RsField(Insn));
++      if ((Option & 1) == 0) {
++        Offset = (Option & 4) ? static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(Offset))) : static_cast<uint32_t>(Offset);
++      }
++      *Address = Base + (Offset << (((Insn >> 12) & 1) ? Scale : 0));
++      *Size = 1U << Scale;
++      return true;
++    }
++    if ((Insn & 0x3a000000) == 0x28000000) {
++      if (SizeBits == 3) {
++        return false;
++      }
++      const auto Element = Vector ? 4U << SizeBits : (SizeBits == 2 ? 8U : 4U);
++      *Address = ((Insn >> 23) & 3) == 1 ? Base : Base + SignedField(Insn, 15, 7) * static_cast<int64_t>(Element);
++      *Size = 2 * Element;
++      return true;
++    }
++    if ((Insn & 0xbfbf0000) == 0x0c000000 || (Insn & 0xbfa00000) == 0x0c800000) {
++      uint32_t Registers = 0;
++      switch ((Insn >> 12) & 0xf) {
++      case 0x0:
++      case 0x2: Registers = 4; break;
++      case 0x4:
++      case 0x6: Registers = 3; break;
++      case 0x7: Registers = 1; break;
++      case 0x8:
++      case 0xa: Registers = 2; break;
++      default: return false;
++      }
++      *Size = Registers * ((Insn & (1U << 30)) ? 16U : 8U);
++      return true;
++    }
++    if ((Insn & 0xbf9f0000) == 0x0d000000 || (Insn & 0xbf800000) == 0x0d800000) {
++      const auto Opcode = (Insn >> 13) & 7;
++      const auto Elements = (((Opcode & 1) << 1) | ((Insn >> 21) & 1)) + 1;
++      const auto Bits = (Insn >> 10) & 3;
++      uint32_t Element = 0;
++      switch (Opcode >> 1) {
++      case 0: Element = 1; break;
++      case 1: Element = (Bits & 1) ? 0 : 2; break;
++      case 2: Element = Bits == 0 ? 4 : (Bits == 1 && !((Insn >> 12) & 1) ? 8 : 0); break;
++      default: Element = 1U << Bits; break;
++      }
++      *Size = Elements * Element;
++      return Element != 0;
++    }
++    return false;
++  }
++
++  bool HostContiguous(const AccessPiece* Pieces, uint32_t Parts) {
++    for (uint32_t i = 1; i < Parts; ++i) {
++      if (Pieces[i - 1].Host + Pieces[i - 1].Size != Pieces[i].Host) {
++        return false;
++      }
++    }
++    return true;
++  }
++
++  bool PiecesReachable(const AccessPiece* Pieces, uint32_t Parts, bool Write) {
++    const uint8_t Need = Write ? PROT_WRITE : PROT_READ | PROT_WRITE;
++    for (uint32_t i = 0; i < Parts; ++i) {
++      if ((Pieces[i].Prot & Need) == 0) {
++        return false;
++      }
++    }
++    return true;
++  }
++
++  template<typename PieceType>
++  void CopyPieces(uint8_t* Bounce, const PieceType* Pieces, uint32_t Parts, bool Gather) {
++    uint64_t Offset = 0;
++    for (uint32_t i = 0; i < Parts; ++i) {
++      auto* Host = reinterpret_cast<uint8_t*>(Pieces[i].Host);
++      if (Gather) {
++        memcpy(Bounce + Offset, Host, Pieces[i].Size);
++      } else {
++        memcpy(Host, Bounce + Offset, Pieces[i].Size);
++      }
++      Offset += Pieces[i].Size;
++    }
 +  }
 +
 +  int PickScratch(uint32_t Insn) {
@@ -1804,6 +1949,7 @@ index 0000000..15361da
 +  BeginWrite();
 +  const int Result = UnmapLocked(Address, Size);
 +  EndWrite();
++  ReconcilePending();
 +  return Result;
 +}
 +
@@ -2009,6 +2155,7 @@ index 0000000..15361da
 +    ArchHelpers::Context::SetPc(UContext, Trap.ResumePC - 4);
 +    memcpy(&ArchHelpers::Context::GetUContext(UContext)->uc_sigmask, &Trap.SavedMask, sizeof(Trap.SavedMask));
 +    SigInfo->si_addr = reinterpret_cast<void*>(FaultAddress - Trap.Delta);
++    Trap.Parts = 0;
 +    Trap.Active = false;
 +    return false;
 +  }
@@ -2017,26 +2164,41 @@ index 0000000..15361da
 +    return false;
 +  }
 +
-+  RegionView View;
-+  if (!Lookup(FaultAddress, &View)) {
-+    return false;
-+  }
-+
 +  const auto Insn = *reinterpret_cast<const uint32_t*>(PC);
 +  if (!IsLoadStore(Insn) || IsLiteralLoad(Insn) || RnField(Insn) == 31) {
 +    return false;
 +  }
 +
-+  if (View.Code && IsWrite(Insn)) {
-+    const auto FaultBase = FEXCore::AlignDown(FaultAddress, FEXCore::Utils::FEX_PAGE_SIZE);
++  uint64_t Address {};
++  uint32_t Size {};
++  bool Plain {};
++  if (!DecodeAccess(Insn, UContext, &Address, &Size, &Plain)) {
++    return false;
++  }
++  AccessPiece Pieces[MaxAccessPieces] {};
++  const auto Parts = ReadConsistent([&] { return PlanAccessLocked(Address, Size, Pieces); });
++  if (Parts == 0) {
++    return false;
++  }
++
++  if (IsWrite(Insn) && std::any_of(Pieces, Pieces + Parts, [](const AccessPiece& Piece) { return Piece.Code; })) {
 +    {
 +      auto lk = FEXCore::MaskSignalsAndLockMutex<std::shared_lock>(FEX::HLE::_SyscallHandler->VMATracking.Mutex);
 +      auto& VMATracking = FEX::HLE::_SyscallHandler->VMATracking;
-+      const auto Entry = VMATracking.FindVMAEntry(FaultAddress);
-+      if (Entry != VMATracking.VMAs.end()) {
-+        FEX::HLE::SyscallHandler::InvalidateWrittenCodePage(Thread, FaultBase, Entry->first, Entry->second);
-+      } else {
-+        FEX::HLE::_SyscallHandler->TM.InvalidateGuestCodeRange(Thread, FaultBase, FEXCore::Utils::FEX_PAGE_SIZE);
++      for (uint32_t i = 0; i < Parts; ++i) {
++        if (!Pieces[i].Code) {
++          continue;
++        }
++        const auto Last = Pieces[i].Guest + Pieces[i].Size - 1;
++        for (auto FaultBase = FEXCore::AlignDown(Pieces[i].Guest, FEXCore::Utils::FEX_PAGE_SIZE); FaultBase <= Last;
++             FaultBase += FEXCore::Utils::FEX_PAGE_SIZE) {
++          const auto Entry = VMATracking.FindVMAEntry(FaultBase);
++          if (Entry != VMATracking.VMAs.end()) {
++            FEX::HLE::SyscallHandler::InvalidateWrittenCodePage(Thread, FaultBase, Entry->first, Entry->second);
++          } else {
++            FEX::HLE::_SyscallHandler->TM.InvalidateGuestCodeRange(Thread, FaultBase, FEXCore::Utils::FEX_PAGE_SIZE);
++          }
++        }
 +      }
 +    }
 +
@@ -2054,14 +2216,17 @@ index 0000000..15361da
 +  }
 +
 +  if (IsExclusive(Insn)) {
-+    const auto Address = ArchHelpers::Context::GetArmReg(UContext, RnField(Insn));
-+    const auto Size = IsExclusivePair(Insn) ? 2 * ExclusiveElementSize(Insn) : ExclusiveElementSize(Insn);
-+    if (Address < View.Guest || Address - View.Guest > View.Size - Size || !ExclusiveReachable(Insn, View.Prot) ||
-+        !EmulateExclusive(Trap.Monitor, Insn, View.Host + (Address - View.Guest), UContext)) {
++    if (Parts != 1 || !ExclusiveReachable(Insn, Pieces[0].Prot) ||
++        !EmulateExclusive(Trap.Monitor, Insn, Pieces[0].Host, UContext)) {
 +      return false;
 +    }
 +    ArchHelpers::Context::SetPc(UContext, PC + 4);
 +    return true;
++  }
++
++  const bool Bounced = !HostContiguous(Pieces, Parts);
++  if (Bounced && (!Plain || !PiecesReachable(Pieces, Parts, IsWrite(Insn)))) {
++    return false;
 +  }
 +
 +  const int Scratch = PickScratch(Insn);
@@ -2087,14 +2252,26 @@ index 0000000..15361da
 +  Trap.Base = Base;
 +  Trap.SavedScratch = ArchHelpers::Context::GetArmReg(UContext, Scratch);
 +  Trap.BaseBefore = ArchHelpers::Context::GetArmReg(UContext, Base);
-+  Trap.Delta = View.Host - View.Guest;
++  Trap.Delta = Pieces[0].Host - Address;
++  Trap.Parts = 0;
++  if (Bounced) {
++    Trap.BounceOffset = Address & 15;
++    Trap.Store = IsWrite(Insn);
++    Trap.Parts = Parts;
++    for (uint32_t i = 0; i < Parts; ++i) {
++      Trap.Pieces[i].Host = Pieces[i].Host;
++      Trap.Pieces[i].Size = Pieces[i].Size;
++    }
++    auto* Window = Trap.Bounce + Trap.BounceOffset;
++    CopyPieces(Window, Trap.Pieces, Parts, true);
++    Trap.Delta = reinterpret_cast<uint64_t>(Window) - Address;
++  }
 +  Trap.ResumePC = PC + 4;
 +
 +  auto* Mask = &ArchHelpers::Context::GetUContext(UContext)->uc_sigmask;
 +  memcpy(&Trap.SavedMask, Mask, sizeof(Trap.SavedMask));
 +  const uint64_t Blocked = ~SynchronousSignalMask();
 +  memcpy(Mask, &Blocked, sizeof(Blocked));
-+
 +  ArchHelpers::Context::SetArmReg(UContext, Scratch, Trap.BaseBefore + Trap.Delta);
 +  ArchHelpers::Context::SetPc(UContext, reinterpret_cast<uint64_t>(Code));
 +  Trap.Active = true;
@@ -2112,6 +2289,10 @@ index 0000000..15361da
 +  if (ScratchAfter != Trap.BaseBefore + Trap.Delta) {
 +    ArchHelpers::Context::SetArmReg(UContext, Trap.Base, ScratchAfter - Trap.Delta);
 +  }
++  if (Trap.Parts != 0 && Trap.Store) {
++    CopyPieces(Trap.Bounce + Trap.BounceOffset, Trap.Pieces, Trap.Parts, false);
++  }
++  Trap.Parts = 0;
 +  ArchHelpers::Context::SetArmReg(UContext, Trap.Scratch, Trap.SavedScratch);
 +  memcpy(&ArchHelpers::Context::GetUContext(UContext)->uc_sigmask, &Trap.SavedMask, sizeof(Trap.SavedMask));
 +  ArchHelpers::Context::SetPc(UContext, Trap.ResumePC);
@@ -2527,7 +2708,7 @@ diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.h b/Source/
 index 657de6c..26040c6 100644
 --- a/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.h
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.h
-@@ -103,6 +103,25 @@ struct ThreadStateObject : public FEXCore::Allocator::FEXAllocOperators {
+@@ -103,6 +103,33 @@ struct ThreadStateObject : public FEXCore::Allocator::FEXAllocOperators {
      bool Enabled;
    } SyscallUserDispatch {};
  
@@ -2541,6 +2722,14 @@ index 657de6c..26040c6 100644
 +    uint32_t Scratch;
 +    uint32_t Base;
 +    bool Active;
++    bool Store;
++    uint32_t Parts;
++    uint32_t BounceOffset;
++    struct {
++      uint64_t Host;
++      uint64_t Size;
++    } Pieces[2];
++    alignas(16) uint8_t Bounce[96];
 +    struct {
 +      uint64_t Host;
 +      uint64_t Low;

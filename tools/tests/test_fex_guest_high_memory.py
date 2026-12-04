@@ -1168,6 +1168,7 @@ int main() {
   Strand(&Vanishing);
   Show("io_submit_vanished_pending", PendingRestores.size() - PendingBefore);
   Unmap(Sealing, Page);
+  Show("io_submit_vanished_unmapped", PendingRestores.size() - PendingBefore);
   Reconcile();
   Show("io_submit_vanished_freed", PendingRestores.size() - PendingBefore);
   Map(Sealing, Page, PROT_READ | PROT_WRITE, Anonymous, -1, 0);
@@ -1522,6 +1523,99 @@ int main() {
   FinishResult(1, &ProcfsSubmit);
   Show("io_submit_procfs_forced", ForcedWrites);
   Show("io_submit_procfs_restored", SealingBlock->Buffer == reinterpret_cast<uint64_t>(Scatter));
+
+  uint64_t AccessRegs[32] {};
+  AccessRegs[0] = 0x10000;
+  AccessRegs[2] = 0xfffffffeULL;
+  auto Decode = [&](const char* Name, uint32_t Insn) {
+    uint64_t Address {};
+    uint32_t Size {};
+    bool Plain {};
+    const bool Known = DecodeAccess(Insn, AccessRegs, &Address, &Size, &Plain);
+    std::printf("decode_%s_known %x\n", Name, Known);
+    std::printf("decode_%s_offset %llx\n", Name, static_cast<unsigned long long>(Address - AccessRegs[0]));
+    std::printf("decode_%s_size %x\n", Name, Size);
+    std::printf("decode_%s_plain %x\n", Name, Plain);
+  };
+  Decode("str_x_imm", 0xf9000401);
+  Decode("ldr_x_pre", 0xf85fcc01);
+  Decode("ldr_x_post", 0xf8408401);
+  Decode("stur_x", 0xf81fc001);
+  Decode("ldr_w_lsl", 0xb8627801);
+  Decode("ldr_w_sxtw", 0xb862c801);
+  Decode("ldr_w_uxtw", 0xb8624801);
+  Decode("ldr_w_reserved", 0xb8620801);
+  Decode("stp_x", 0xa9010c01);
+  Decode("ldp_w_negative", 0x297f0c01);
+  Decode("ldp_q_post", 0xacc10c01);
+  Decode("str_q", 0x3d800401);
+  Decode("ld1_four", 0x4c402001);
+  Decode("st1_post", 0x4c9f7c01);
+  Decode("ld1_lane", 0x0d409001);
+  Decode("ld4r", 0x4d60e801);
+  Decode("ldadd", 0xf8210002);
+  Decode("ldar", 0xc8dffc01);
+  Decode("casp", 0x48227c04);
+  Decode("ldxp", 0xc87f0c01);
+  Decode("ldapur", 0x995fc001);
+  Decode("ldraa", 0xf8200400);
+
+  auto* Backings = static_cast<uint8_t*>(mmap(nullptr, 6 * Page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+  const uint64_t Backed = reinterpret_cast<uint64_t>(Backings);
+  const uint64_t SeparateGuest = 0x6f0000000000ULL;
+  const uint64_t Adjacent = 0x6f0000100000ULL;
+  AddEntry(SeparateGuest, Page, Backed, false, PROT_READ | PROT_WRITE);
+  AddEntry(SeparateGuest + Page, Page, Backed + 2 * Page, false, PROT_READ | PROT_WRITE);
+  AddEntry(Adjacent, Page, Backed + 4 * Page, false, PROT_READ | PROT_WRITE);
+  AddEntry(Adjacent + Page, Page, Backed + 5 * Page, false, PROT_READ | PROT_WRITE);
+  std::memset(Backings + Page, 0xee, Page);
+  uint64_t StoreRegs[32] {};
+  StoreRegs[0] = SeparateGuest + Page - 4;
+  StoreRegs[1] = 0x1122334455667788ULL;
+  uint64_t SplitAddress {};
+  uint32_t SplitSize {};
+  bool SplitPlain {};
+  DecodeAccess(0xf9000001, StoreRegs, &SplitAddress, &SplitSize, &SplitPlain);
+  AccessPiece SplitPieces[MaxAccessPieces] {};
+  const auto SplitParts = PlanAccessLocked(SplitAddress, SplitSize, SplitPieces);
+  Show("split_access_parts", SplitParts);
+  Show("split_access_first", SplitPieces[0].Host - Backed);
+  Show("split_access_second", SplitPieces[1].Host - Backed);
+  Show("split_access_sizes", SplitPieces[0].Size * 0x10 + SplitPieces[1].Size);
+  Show("split_access_guests", (SplitPieces[0].Guest == SeparateGuest + Page - 4) * 0x10 + (SplitPieces[1].Guest == SeparateGuest + Page));
+  Show("split_access_contiguous", HostContiguous(SplitPieces, SplitParts));
+  Show("split_access_store_reachable", PiecesReachable(SplitPieces, SplitParts, true));
+  alignas(16) uint8_t Window[96] {};
+  const auto WindowOffset = SplitAddress & 15;
+  CopyPieces(Window + WindowOffset, SplitPieces, SplitParts, true);
+  std::memcpy(Window + WindowOffset, &StoreRegs[1], sizeof(StoreRegs[1]));
+  CopyPieces(Window + WindowOffset, SplitPieces, SplitParts, false);
+  uint32_t SplitWords[3] {};
+  std::memcpy(&SplitWords[0], Backings + Page - 4, 4);
+  std::memcpy(&SplitWords[1], Backings + 2 * Page, 4);
+  std::memcpy(&SplitWords[2], Backings + Page, 4);
+  Show("split_store_low", SplitWords[0]);
+  Show("split_store_high", SplitWords[1]);
+  Show("split_store_neighbour", SplitWords[2]);
+  std::memset(Window, 0, sizeof(Window));
+  CopyPieces(Window + WindowOffset, SplitPieces, SplitParts, true);
+  uint64_t SplitLoaded {};
+  std::memcpy(&SplitLoaded, Window + WindowOffset, sizeof(SplitLoaded));
+  Show("split_load_value", SplitLoaded);
+  SplitPieces[1].Prot = PROT_READ;
+  Show("split_readonly_store", PiecesReachable(SplitPieces, SplitParts, true));
+  Show("split_readonly_load", PiecesReachable(SplitPieces, SplitParts, false));
+  SplitPieces[1].Prot = PROT_NONE;
+  Show("split_none_load", PiecesReachable(SplitPieces, SplitParts, false));
+  AccessPiece EdgePieces[MaxAccessPieces] {};
+  Show("split_unmapped_parts", PlanAccessLocked(SeparateGuest + 2 * Page - 4, 8, EdgePieces));
+  Show("split_inside_parts", PlanAccessLocked(SeparateGuest + 16, 64, EdgePieces));
+  Show("split_inside_host", EdgePieces[0].Host - Backed);
+  AccessPiece JoinedPieces[MaxAccessPieces] {};
+  const auto JoinedParts = PlanAccessLocked(Adjacent + Page - 4, 8, JoinedPieces);
+  Show("joined_access_parts", JoinedParts);
+  Show("joined_access_contiguous", HostContiguous(JoinedPieces, JoinedParts));
+  Show("joined_access_delta", JoinedPieces[0].Host - (Adjacent + Page - 4) == Backed + 4 * Page - Adjacent);
   return 0;
 }
 """
@@ -1869,6 +1963,12 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertEqual(self.value("io_submit_full_kept"), 1)
         self.assertEqual(self.value("io_submit_full_drained"), 0)
 
+    def test_unmapping_reconciles_pending_aio_restores(self):
+        self.assertEqual(self.value("io_submit_vanished_pending"), 1)
+        self.assertEqual(self.value("io_submit_vanished_unmapped"), 0)
+        lines = added_lines(PATCH.read_text(), SOURCE)
+        self.assertIn("ReconcilePending();", block(lines, "uint64_t Unmap("))
+
     def test_aio_completions_report_guest_control_blocks(self):
         self.assertEqual(self.value("io_getevents_result"), 0)
         self.assertEqual(self.value("io_getevents_object"), 1536)
@@ -2136,11 +2236,77 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertEqual(self.value("exclusive_refused"), 11)
         self.assertEqual(self.value("others_allowed"), 11)
         text = PATCH.read_text()
-        self.assertRegex(text, r"\n\+  if \(IsExclusive\(Insn\)\) \{\n(?:\+.*\n){3}\+        !EmulateExclusive\(")
+        self.assertRegex(text, r"\n\+  if \(IsExclusive\(Insn\)\) \{\n\+    if \(Parts != 1 \|\| !ExclusiveReachable\(Insn, Pieces\[0\]\.Prot\) \|\|\n\+        !EmulateExclusive\(")
 
     def test_high_code_writes_invalidate_every_alias(self):
         text = PATCH.read_text()
-        self.assertRegex(text, r"\n\+        FEX::HLE::SyscallHandler::InvalidateWrittenCodePage\(Thread, FaultBase, Entry->first, Entry->second\);")
+        self.assertRegex(text, r"\n\+            FEX::HLE::SyscallHandler::InvalidateWrittenCodePage\(Thread, FaultBase, Entry->first, Entry->second\);")
+        fault = block(added_lines(text, SOURCE), "bool HandleFault(")
+        self.assertIn("for (auto FaultBase = FEXCore::AlignDown(Pieces[i].Guest, FEXCore::Utils::FEX_PAGE_SIZE); FaultBase <= Last;", fault)
+
+    def access(self, name):
+        if not self.value(f"decode_{name}_known"):
+            return None
+        offset = self.value(f"decode_{name}_offset")
+        if offset >= 1 << 63:
+            offset -= 1 << 64
+        return offset, self.value(f"decode_{name}_size"), self.value(f"decode_{name}_plain")
+
+    def test_fault_accesses_decode_their_whole_range(self):
+        self.assertEqual(self.access("str_x_imm"), (8, 8, 1))
+        self.assertEqual(self.access("ldr_x_pre"), (-4, 8, 1))
+        self.assertEqual(self.access("ldr_x_post"), (0, 8, 1))
+        self.assertEqual(self.access("stur_x"), (-4, 8, 1))
+        self.assertEqual(self.access("ldr_w_lsl"), (0xfffffffe << 2, 4, 1))
+        self.assertEqual(self.access("ldr_w_sxtw"), (-2, 4, 1))
+        self.assertEqual(self.access("ldr_w_uxtw"), (0xfffffffe, 4, 1))
+        self.assertIsNone(self.access("ldr_w_reserved"))
+        self.assertEqual(self.access("stp_x"), (16, 16, 1))
+        self.assertEqual(self.access("ldp_w_negative"), (-8, 8, 1))
+        self.assertEqual(self.access("ldp_q_post"), (0, 32, 1))
+        self.assertEqual(self.access("str_q"), (16, 16, 1))
+        self.assertEqual(self.access("ld1_four"), (0, 64, 1))
+        self.assertEqual(self.access("st1_post"), (0, 16, 1))
+        self.assertEqual(self.access("ld1_lane"), (0, 4, 1))
+        self.assertEqual(self.access("ld4r"), (0, 16, 1))
+        self.assertEqual(self.access("ldadd"), (0, 8, 0))
+        self.assertEqual(self.access("ldar"), (0, 8, 0))
+        self.assertEqual(self.access("casp"), (0, 16, 0))
+        self.assertEqual(self.access("ldxp"), (0, 16, 0))
+        self.assertEqual(self.access("ldapur"), (-4, 4, 0))
+        self.assertIsNone(self.access("ldraa"))
+
+    def test_accesses_across_separate_backings_reach_each_backing(self):
+        self.assertEqual(self.value("split_access_parts"), 2)
+        self.assertEqual(self.value("split_access_first"), 4096 - 4)
+        self.assertEqual(self.value("split_access_second"), 2 * 4096)
+        self.assertEqual(self.value("split_access_sizes"), 0x44)
+        self.assertEqual(self.value("split_access_guests"), 0x11)
+        self.assertEqual(self.value("split_access_contiguous"), 0)
+        self.assertEqual(self.value("split_access_store_reachable"), 1)
+        self.assertEqual(self.value("split_store_low"), 0x55667788)
+        self.assertEqual(self.value("split_store_high"), 0x11223344)
+        self.assertEqual(self.value("split_store_neighbour"), 0xeeeeeeee)
+        self.assertEqual(self.value("split_load_value"), 0x1122334455667788)
+        self.assertEqual(self.value("split_readonly_store"), 0)
+        self.assertEqual(self.value("split_readonly_load"), 1)
+        self.assertEqual(self.value("split_none_load"), 0)
+        self.assertEqual(self.value("split_unmapped_parts"), 0)
+        self.assertEqual(self.value("split_inside_parts"), 1)
+        self.assertEqual(self.value("split_inside_host"), 16)
+        self.assertEqual(self.value("joined_access_parts"), 2)
+        self.assertEqual(self.value("joined_access_contiguous"), 1)
+        self.assertEqual(self.value("joined_access_delta"), 1)
+
+    def test_fault_replay_translates_the_whole_access(self):
+        lines = added_lines(PATCH.read_text(), SOURCE)
+        fault = block(lines, "bool HandleFault(")
+        self.assertNotIn("View.Host - View.Guest", fault)
+        self.assertIn("const auto Parts = ReadConsistent([&] { return PlanAccessLocked(Address, Size, Pieces); });", fault)
+        self.assertIn("if (Bounced && (!Plain || !PiecesReachable(Pieces, Parts, IsWrite(Insn)))) {", fault)
+        self.assertIn("CopyPieces(Window, Trap.Pieces, Parts, true);", fault)
+        self.assertIn("Trap.Delta = reinterpret_cast<uint64_t>(Window) - Address;", fault)
+        self.assertIn("CopyPieces(Trap.Bounce + Trap.BounceOffset, Trap.Pieces, Trap.Parts, false);", block(lines, "bool HandleTrap("))
 
     def test_madvise_applies_to_each_overlapping_region(self):
         self.assertEqual(self.value("split_apply_result"), 0)
