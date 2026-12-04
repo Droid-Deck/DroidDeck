@@ -447,6 +447,18 @@ class InputLibraryTest {
         assertEquals(true, overlay.adaptiveSticks)
     }
 
+    @Test fun onScreenOpacityDefaultsToFullAndClampsWithoutChangingLayoutStyle() {
+        ControllerPrefs.setOpacity(context, 60)
+        val layout = InputLibraries.read(context).activeLayout(false, InputRole.PRIMARY)!!
+        assertEquals(100, ControllerPrefs.read(context).onScreenOpacity)
+        for ((requested, expected) in listOf(0 to 10, 45 to 45, 101 to 100)) {
+            ControllerPrefs.setOnScreenOpacity(context, requested)
+            assertEquals(expected, ControllerPrefs.read(context).onScreenOpacity)
+            assertEquals(60, ControllerPrefs.read(context).opacity)
+            assertEquals(layout, InputLibraries.read(context).activeLayout(false, InputRole.PRIMARY))
+        }
+    }
+
     @Test fun adaptiveSticksToggleChangesOnlyTheSticksOfThatLayout() {
         val library = InputLibraries.read(context)
         val overlay = library.layouts.single { it.id == InputLibraries.OVERLAY }

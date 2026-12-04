@@ -109,6 +109,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.droiddeck.launcher.HomeApp
+import com.droiddeck.launcher.input.ControllerPrefs
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -331,6 +332,7 @@ class DrawerActions(
     val onEditSteamTouch: (() -> Unit)? = null,
     val controller: com.droiddeck.launcher.input.ControllerPrefs.Settings? = null,
     val onControllerSize: (Int) -> Unit = {},
+    val onControllerOpacity: (Int) -> Unit = {},
     val onRumble: (Boolean) -> Unit = {},
     val onSuspendPolicy: (String) -> Unit,
     val onSteamDownloadsInBackground: (Boolean) -> Unit = {},
@@ -747,6 +749,9 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
         c?.let {
             SliderRow(stringResource(R.string.ctrl_size), null, it.size, 80..125, step = 5,
                 format = { v -> "$v%" }, modifier = track("controller-size"), onChange = a.onControllerSize)
+            SliderRow(stringResource(R.string.ctrl_opacity), null, it.onScreenOpacity, ControllerPrefs.onScreenOpacityRange, step = 5,
+                format = { v -> "$v%" }, modifier = track("controller-opacity").testTag("controller-opacity"),
+                onChange = a.onControllerOpacity)
         }
         a.adaptiveSticks?.let { adaptive ->
             ToggleRow(host, "adaptive-sticks", stringResource(R.string.ctrl_adaptive), null, adaptive,

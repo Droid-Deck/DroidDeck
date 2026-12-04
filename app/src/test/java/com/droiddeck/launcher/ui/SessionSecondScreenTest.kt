@@ -17,6 +17,7 @@ import com.droiddeck.launcher.R
 import com.droiddeck.launcher.SessionActivity
 import com.droiddeck.launcher.gpu.FrameGen
 import com.droiddeck.launcher.gpu.Lossless
+import com.droiddeck.launcher.input.ControllerPrefs
 import com.droiddeck.launcher.input.SecondScreenDisplay
 import com.droiddeck.launcher.input.SecondScreenMode
 import com.droiddeck.launcher.input.PadBridgeRoutingTest
@@ -91,6 +92,22 @@ class SessionSecondScreenTest {
         compose.onNodeWithContentDescription(context.getString(R.string.common_close)).performClick()
         assertEquals(1, closes)
         assertEquals(SecondScreenMode.CUSTOM_CONTROLS, selected)
+    }
+
+    @Test fun onScreenOpacitySliderExposesTheRangeAndUpdatesTheLiveSetting() {
+        val changed = mutableListOf<Int>()
+        compose.setContent {
+            DroidDeckTheme {
+                SessionDrawer(true, SessionDrawerPage.CONTROLLER, false, {},
+                    actions(true, emptyList(), controller = ControllerPrefs.read(context), onOpacity = { changed += it }))
+            }
+        }
+        val open = compose.runOnIdle { DrawerSectionState.isOpen("controller-osc") }
+        if (!open) compose.onNodeWithTag("drawer-section-controller-osc").performScrollTo().performClick()
+        val slider = compose.onNodeWithTag("controller-opacity").performScrollTo()
+        slider.assertIsDisplayed().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(0f) }
+        slider.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(45f) }
+        assertEquals(listOf(10, 45), changed)
     }
 
     @Test fun desktopWithoutASecondDisplayHasNoScreenPicker() {
@@ -408,9 +425,11 @@ class SessionSecondScreenTest {
         micAvailable: Boolean = false, micEnabled: Boolean = false, onMic: (Boolean) -> Unit = {},
         desktop: Boolean = !steam, direct: Boolean = false, onInputSelection: (InputRole?) -> Unit = {},
         onClose: () -> Unit = {}, mode: SecondScreenMode = SecondScreenMode.NONE, gameSwap: Boolean = false,
+        controller: ControllerPrefs.Settings? = null, onOpacity: (Int) -> Unit = {},
         select: (SecondScreenMode) -> Unit = {}) =
         DrawerActions(steam = steam, desktop = desktop, direct = direct, onInputSelection = onInputSelection,
             isHomeApp = false, androidApps = emptyList(), hudOn = false,
+            controller = controller, onControllerOpacity = onOpacity,
             micAvailable = micAvailable, micEnabled = micEnabled, onMicEnabled = onMic,
             frameGen = FrameGen.Mode.OFF, lossless = Lossless.State.NONE, oscMode = "never",
             suspendPolicy = "auto", backActionsInverted = false,
