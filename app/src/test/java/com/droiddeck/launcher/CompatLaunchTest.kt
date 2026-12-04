@@ -3,10 +3,14 @@ package com.droiddeck.launcher
 import android.content.Intent
 import android.os.Bundle
 import android.os.Looper
+import com.droiddeck.launcher.frontend.LinuxAppShortcuts
+import com.droiddeck.launcher.runtime.LinuxRuntime
+import com.droiddeck.launcher.runtime.UserApps
 import com.droiddeck.launcher.session.LoadingState
 import com.droiddeck.launcher.session.ProtonExtras
 import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.ui.LaunchOrigin
+import java.io.File
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -19,6 +23,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowToast
 import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
@@ -77,6 +82,30 @@ class CompatLaunchTest {
         advance()
         assertNull(waiting())
         assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    @Test fun replacingARegistrationDuringCompatibilityWaitOnlyAllowsTheNewShortcut() {
+        val pending = shortcutRequest()
+        activity.startActivity(pending)
+        assertNotNull(waiting())
+        val replacement = replaceShortcutRegistration()
+        protons.protonBusyId = null
+        advance()
+        assertNull(waiting())
+        assertNull(shadowOf(activity).nextStartedActivity)
+        assertEquals(activity.getString(R.string.linux_app_shortcut_missing), ShadowToast.getTextOfLatestToast())
+
+        activity.startActivity(replacement)
+        assertEquals(UserApps.SCRIPT_LAUNCHER, shadowOf(activity).nextStartedActivity.getStringExtra(SessionService.EXTRA_PROGRAM))
+    }
+
+    @Test fun confirmingAStaleShortcutDoesNotBeginStoppingTheCurrentSession() {
+        val pending = shortcutRequest()
+        replaceShortcutRegistration()
+        ReflectionHelpers.callInstanceMethod<Void>(activity, "startAfterSession",
+            ReflectionHelpers.ClassParameter.from(Intent::class.java, pending))
+        assertNull(ReflectionHelpers.getField<Intent?>(activity, "switchingTo"))
+        assertEquals(activity.getString(R.string.linux_app_shortcut_missing), ShadowToast.getTextOfLatestToast())
     }
 
     @Test fun installationFailureStaysOnTheLoadingErrorWithoutStarting() {
@@ -260,6 +289,17 @@ class CompatLaunchTest {
     }
 
     private fun request(url: String) = Intent(activity, SessionActivity::class.java).putExtra(SessionService.EXTRA_STEAM_URL, url)
+    private fun shortcutRequest(): Intent {
+        val key = "script:shortcut-test"
+        val target = LinuxAppShortcuts.Target(key, requireNotNull(UserApps.shortcutToken(activity, key, create = true)))
+        return LinuxAppShortcuts.sessionIntent(Intent(activity, SessionActivity::class.java)
+            .putExtra(SessionService.EXTRA_PROGRAM, UserApps.SCRIPT_LAUNCHER), target)
+    }
+
+    private fun replaceShortcutRegistration(): Intent {
+        File(LinuxRuntime.rootDir(activity), "${UserApps.GUEST_DIR.drop(1)}/shortcut-test").deleteRecursively()
+        return shortcutRequest()
+    }
     private fun installing(on: Boolean) = ReflectionHelpers.setStaticField(ProtonExtras::class.java, "installInProgress", on)
     private fun waiting(): Any? = ReflectionHelpers.callInstanceMethod(activity, "getCompatLaunch")
     private fun loading(): LoadingState = ReflectionHelpers.getField(requireNotNull(waiting()), "loading")

@@ -19,6 +19,7 @@ import kotlinx.coroutines.withContext
 
 internal object LinuxAppShortcuts {
     private const val PREFIX = "droiddeck://app/"
+    private const val EXTRA_TARGET = "com.droiddeck.launcher.extra.LINUX_SHORTCUT_TARGET"
     private val key = Regex("(?:(?:script|appimage):[a-z0-9-]{1,64}|flatpak:[A-Za-z][A-Za-z0-9_-]*(?:\\.[A-Za-z0-9_][A-Za-z0-9_-]*){2,})")
     private val token = Regex("[a-f0-9]{32}")
 
@@ -28,12 +29,29 @@ internal object LinuxAppShortcuts {
     }
 
     sealed interface Resolution {
-        data class Ready(val app: UserApps.App) : Resolution
+        data class Ready(val app: UserApps.App, val target: Target) : Resolution
         data class Unavailable(val message: Int) : Resolution
     }
 
     fun accepts(intent: Intent) = intent.action == Intent.ACTION_VIEW &&
         intent.data?.let { it.scheme == "droiddeck" && it.host == "app" } == true
+
+    fun discardReplay(intent: Intent, restored: Boolean, savedProcess: String?, process: String): Boolean {
+        if (!accepts(intent) || !GameLaunchIntent.replayed(intent, restored, savedProcess, process)) return false
+        intent.action = null
+        intent.data = null
+        return true
+    }
+
+    fun sessionIntent(intent: Intent, target: Target?) = intent.apply {
+        if (target != null) putExtra(EXTRA_TARGET, target.uri)
+    }
+
+    fun canDispatch(context: Context, intent: Intent): Boolean =
+        !intent.hasExtra(EXTRA_TARGET) || parse(intent.getStringExtra(EXTRA_TARGET))?.let { isCurrent(context, it) } == true
+
+    fun isCurrent(context: Context, target: Target): Boolean =
+        runCatching { UserApps.shortcutToken(context, target.key) == target.token }.getOrDefault(false)
 
     fun parse(uri: String?): Target? {
         val path = uri?.takeIf { it.startsWith(PREFIX) }?.substring(PREFIX.length) ?: return null
@@ -49,11 +67,11 @@ internal object LinuxAppShortcuts {
         if (target == null) return Resolution.Unavailable(R.string.linux_app_shortcut_invalid)
         if (!LinuxRuntime.isInstalled(context)) return Resolution.Unavailable(R.string.user_apps_runtime_required)
         val app = UserApps.list(context).singleOrNull { it.key == target.key }
-        if (app == null || UserApps.shortcutToken(context, app) != target.token) {
+        if (app == null || !isCurrent(context, target)) {
             return Resolution.Unavailable(R.string.linux_app_shortcut_missing)
         }
         if (!UserApps.shortcutExecutableAvailable(context, app)) return Resolution.Unavailable(R.string.user_apps_file_gone)
-        return Resolution.Ready(app)
+        return Resolution.Ready(app, target)
     }
 
     suspend fun pin(activity: Activity, appKey: String) {
@@ -66,7 +84,7 @@ internal object LinuxAppShortcuts {
             runCatching {
                 if (!validKey(appKey)) return@runCatching null
                 val app = UserApps.list(activity).singleOrNull { it.key == appKey } ?: return@runCatching null
-                val id = UserApps.shortcutToken(activity, app, create = true) ?: return@runCatching null
+                val id = UserApps.shortcutToken(activity, app.key, create = true) ?: return@runCatching null
                 app to Target(appKey, id)
             }.onFailure { Log.w("LinuxAppShortcuts", "Could not read app registration", it) }.getOrNull()
         }

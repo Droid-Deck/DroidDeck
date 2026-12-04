@@ -781,6 +781,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         val compat = protons.protonBusyId != null || ProtonExtras.installInProgress
         if (intent?.component?.className == SessionActivity::class.java.name) {
             if (compatLaunch != null) return
+            if (!canDispatchLinuxShortcut(intent)) return
             when {
                 busy || LinuxRuntimeInstaller.isBusy() -> {
                     android.widget.Toast.makeText(this, R.string.main_wait_runtime, android.widget.Toast.LENGTH_SHORT).show()
@@ -815,12 +816,13 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     private fun launchFlooded(f: PendingFlood) {
-        if (busy || LinuxRuntimeInstaller.isBusy() || (SessionState.installing != null && !SessionState.running) ||
+        val shortcutValid = canDispatchLinuxShortcut(f.intent)
+        if (!shortcutValid || busy || LinuxRuntimeInstaller.isBusy() || (SessionState.installing != null && !SessionState.running) ||
             protons.protonBusyId != null || ProtonExtras.installInProgress || pkgStage != null) {
             flood = null
             floodProgress = 0f
             com.droiddeck.launcher.ui.LaunchOrigin.flooding = null
-            if (!busy && !LinuxRuntimeInstaller.isBusy() && !(SessionState.installing != null && !SessionState.running) &&
+            if (shortcutValid && !busy && !LinuxRuntimeInstaller.isBusy() && !(SessionState.installing != null && !SessionState.running) &&
                 (protons.protonBusyId != null || ProtonExtras.installInProgress)) {
                 compatFlood = com.droiddeck.launcher.ui.Themes.byId(theme).signal
                 waitForCompat(f.intent)
@@ -965,9 +967,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         finishAndRemoveTask()
     }
 
-    private fun readLaunchIntent(request: Intent) {
+    private fun readLaunchIntent(request: Intent, restoredState: Bundle? = null) {
         if (LinuxAppShortcuts.accepts(request)) {
-            readLinuxAppShortcut(request)
+            if (!LinuxAppShortcuts.discardReplay(request, restoredState != null, restoredState?.getString(STATE_PROCESS), PROCESS))
+                readLinuxAppShortcut(request)
             return
         }
         request.getStringExtra(com.droiddeck.launcher.stores.download.StoreDownloadService.EXTRA_NAV)?.let { navRequest = it; request.removeExtra(com.droiddeck.launcher.stores.download.StoreDownloadService.EXTRA_NAV) }
@@ -1054,8 +1057,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 linuxAppLoading = false
                 when (result) {
                     is LinuxAppShortcuts.Resolution.Ready -> {
-                        cancelCompatLaunch()
-                        launchUserApp(result.app, returnHome = true)
+                        if (LinuxAppShortcuts.isCurrent(this@FrontEndActivity, result.target)) {
+                            cancelCompatLaunch()
+                            launchUserApp(result.app, result.target)
+                        } else showMissingLinuxShortcut()
                     }
                     is LinuxAppShortcuts.Resolution.Unavailable ->
                         android.widget.Toast.makeText(this@FrontEndActivity, result.message, android.widget.Toast.LENGTH_LONG).show()
@@ -1065,8 +1070,17 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         }
     }
 
-    private fun launchUserApp(app: UserApps.App, returnHome: Boolean = false) {
-        val next = Intent(this, SessionActivity::class.java).returnTo(returnHome)
+    private fun showMissingLinuxShortcut() =
+        android.widget.Toast.makeText(this, R.string.linux_app_shortcut_missing, android.widget.Toast.LENGTH_LONG).show()
+
+    private fun canDispatchLinuxShortcut(next: Intent): Boolean {
+        if (LinuxAppShortcuts.canDispatch(this, next)) return true
+        showMissingLinuxShortcut()
+        return false
+    }
+
+    private fun launchUserApp(app: UserApps.App, shortcut: LinuxAppShortcuts.Target? = null) {
+        val next = LinuxAppShortcuts.sessionIntent(Intent(this, SessionActivity::class.java), shortcut).returnTo(shortcut != null)
             .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_RUN)
             .putExtra(SessionService.EXTRA_PROGRAM, app.program)
             .putExtra(SessionService.EXTRA_PROGRAM_ARGS, app.args.toTypedArray())
@@ -1076,8 +1090,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 android.widget.Toast.makeText(this, R.string.linux_app_shortcut_session_busy, android.widget.Toast.LENGTH_LONG).show()
             !SessionState.running && SessionState.phase in SESSION_ENDED -> startSessionOrWait(next)
             SessionState.mode == SessionService.MODE_RUN && SessionState.program == app.program && SessionState.programArgs == app.args ->
-                startActivity(Intent(this, SessionActivity::class.java).setAction(SessionService.ACTION_RESUME)
-                    .returnTo(returnHome).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                startActivity(LinuxAppShortcuts.sessionIntent(Intent(this, SessionActivity::class.java), shortcut)
+                    .setAction(SessionService.ACTION_RESUME).returnTo(shortcut != null)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
             else -> pendingSwitch = next
         }
     }
@@ -1335,6 +1350,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     private fun startAfterSession(next: Intent) {
+        if (!canDispatchLinuxShortcut(next)) return
         if (com.droiddeck.launcher.stores.steam.SteamStore.blocksSession(next)) {
             android.widget.Toast.makeText(this, R.string.steam_store_session_wait, android.widget.Toast.LENGTH_SHORT).show()
             return
@@ -1429,7 +1445,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         if (!fromLinuxApp && GameLaunchIntent.accepts(intent.action) &&
             GameLaunchIntent.replayed(intent, savedInstanceState != null, savedInstanceState?.getString(STATE_PROCESS), PROCESS))
             clearGameLinkIntent(intent)
-        readLaunchIntent(intent)
+        readLaunchIntent(intent, savedInstanceState)
         // A Lab build is usually the agent's work, so the app comes back where the agent is.
         if (savedInstanceState == null && navRequest == null && com.droiddeck.launcher.lab.LabOverlay.promoted && com.droiddeck.launcher.agent.AgentTab.visible) navRequest = "agent"
         gameSyncFolder = GameFileSync.folder(this)

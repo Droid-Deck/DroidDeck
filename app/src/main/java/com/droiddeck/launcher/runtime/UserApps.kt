@@ -120,15 +120,25 @@ object UserApps {
 
     private fun readName(dir: File) = FileUtils.readString(File(dir, "name"))?.trim()?.takeIf { it.isNotEmpty() }
 
-    @Synchronized
-    internal fun shortcutToken(context: Context, app: App, create: Boolean = false): String? {
-        val id = app.key.substringAfter(':')
-        val dir = when (app.kind) {
-            Kind.SCRIPT -> File(root(context), id)
-            Kind.APPIMAGE -> AppImageManager.dir(context, id)
-            Kind.FLATPAK -> overrides(context, id)
+    private fun shortcutFile(context: Context, key: String): AtomicFile? {
+        val id = key.substringAfter(':', "").takeIf { it.isNotEmpty() && '/' !in it && !it.startsWith('.') } ?: return null
+        val dir = when (key.substringBefore(':')) {
+            "script" -> File(root(context), id)
+            "appimage" -> AppImageManager.dir(context, id)
+            "flatpak" -> overrides(context, id)
+            else -> return null
         }
-        val file = AtomicFile(File(dir, "shortcut-id"))
+        return AtomicFile(File(dir, "shortcut-id"))
+    }
+
+    @Synchronized
+    internal fun discardFlatpakShortcut(context: Context, id: String) {
+        shortcutFile(context, "flatpak:$id")?.delete()
+    }
+
+    @Synchronized
+    internal fun shortcutToken(context: Context, key: String, create: Boolean = false): String? {
+        val file = shortcutFile(context, key) ?: return null
         try {
             return file.readFully().decodeToString()
         } catch (_: java.io.FileNotFoundException) {

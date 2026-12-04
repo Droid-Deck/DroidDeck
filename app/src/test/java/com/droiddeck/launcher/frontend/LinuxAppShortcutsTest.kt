@@ -140,9 +140,44 @@ class LinuxAppShortcutsTest {
         assertUnavailable(R.string.user_apps_file_gone, target)
     }
 
+    @Test fun ignoresRecentsAndCrossProcessReplaysButKeepsFreshShortcutTaps() {
+        val target = LinuxAppShortcuts.Target("script:demo", token)
+        fun launch() = PinnedShortcuts.launchIntent(context, Uri.parse(target.uri))
+
+        val fresh = launch()
+        assertFalse(LinuxAppShortcuts.discardReplay(fresh, restored = false, savedProcess = null, process = "current"))
+        assertTrue(LinuxAppShortcuts.accepts(fresh))
+        assertFalse(LinuxAppShortcuts.discardReplay(fresh, restored = true, savedProcess = "current", process = "current"))
+
+        val fromRecents = launch().addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)
+        assertTrue(LinuxAppShortcuts.discardReplay(fromRecents, restored = false, savedProcess = null, process = "current"))
+        assertFalse(LinuxAppShortcuts.accepts(fromRecents))
+        assertNull(fromRecents.data)
+
+        val restored = launch()
+        assertTrue(LinuxAppShortcuts.discardReplay(restored, restored = true, savedProcess = "old", process = "current"))
+        assertFalse(LinuxAppShortcuts.accepts(restored))
+    }
+
+    @Test fun flatpakRemovalInvalidatesTheOldTokenWithoutClearingTheCustomName() {
+        val id = "org.example.Editor"
+        val key = "flatpak:$id"
+        val path = "${UserApps.GUEST_DIR.drop(1)}/.flatpak/$id/name"
+        write(path, "My editor")
+        val old = LinuxAppShortcuts.Target(key, requireNotNull(UserApps.shortcutToken(context, key, create = true)))
+        val pending = LinuxAppShortcuts.sessionIntent(Intent(), old)
+        assertTrue(LinuxAppShortcuts.canDispatch(context, pending))
+
+        UserApps.discardFlatpakShortcut(context, id)
+        assertEquals("My editor", File(root, path).readText())
+        val fresh = LinuxAppShortcuts.Target(key, requireNotNull(UserApps.shortcutToken(context, key, create = true)))
+        assertFalse(LinuxAppShortcuts.canDispatch(context, pending))
+        assertTrue(LinuxAppShortcuts.canDispatch(context, LinuxAppShortcuts.sessionIntent(Intent(), fresh)))
+    }
+
     private fun targetFor(key: String): LinuxAppShortcuts.Target {
-        val app = UserApps.list(context).single { it.key == key }
-        return LinuxAppShortcuts.Target(key, requireNotNull(UserApps.shortcutToken(context, app, create = true)))
+        check(UserApps.list(context).count { it.key == key } == 1)
+        return LinuxAppShortcuts.Target(key, requireNotNull(UserApps.shortcutToken(context, key, create = true)))
     }
 
     private fun assertUnavailable(message: Int, target: LinuxAppShortcuts.Target) {
