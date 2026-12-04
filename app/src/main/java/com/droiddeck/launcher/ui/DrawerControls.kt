@@ -86,7 +86,7 @@ internal fun DrawerControlsGroup(host: MenuHost, a: DrawerActions, track: (Strin
             else if (id != mixedId) update { it.selectProfile(a.desktop, id) }
         }
         if (!gameScope) SharedInputRoleMix(host, a.desktop, library, track, ::update, inWindow = true)
-        val physical = if (gameScope && gameKey != null && own?.parts?.containsKey(InputRole.PHYSICAL) == true)
+        val physical = if (gameScope && gameKey != null && own?.controls?.isNotEmpty() == true)
             stringResource(R.string.flow_game_changes, library.gameChanges(a.desktop, gameKey, InputRole.PHYSICAL))
             else profileLabel(context, active)
         ActionRow(stringResource(R.string.flow_buttons), physical, stringResource(R.string.flow_remap), a.onEditButtons,
