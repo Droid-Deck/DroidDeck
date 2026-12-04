@@ -552,7 +552,11 @@ int prctl(int option, ...) {
   unsigned long arg4 = va_arg(ap, unsigned long);
   unsigned long arg5 = va_arg(ap, unsigned long);
   va_end(ap);
+  volatile unsigned char *dispatch = zr_dispatch;
+  unsigned char selector = dispatch != NULL ? *dispatch : 0;
+  if (selector) *dispatch = 0;
   long result = zr_sys(SYS_prctl, option, arg2, arg3, arg4, arg5);
+  if (selector) *dispatch = selector;
   if ((unsigned long)result > -4096UL) {
     errno = (int)-result;
     return -1;
