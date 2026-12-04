@@ -61,7 +61,7 @@ the first time.
 
 | Device | Result |
 |---|---|
-| AYN Thor (Snapdragon 8 Gen 2), NPU enabled with a modified boot image, SELinux permissive | The engine works in a test app. It hasn't run in DroidDeck yet. |
+| AYN Thor (Snapdragon 8 Gen 2), NPU enabled with a modified boot image, SELinux permissive | Works in DroidDeck |
 | The same Thor, SELinux enforcing | The system stops apps from starting an NPU session. |
 | A stock Thor | The NPU is switched off. |
 | Retroid Pocket Duo, AYANEO Pocket FIT Elite (Snapdragon 8 Elite) | Apps can't load Qualcomm's NPU library, according to [#3399](https://github.com/Droid-Deck/DroidDeck/pull/3399). It found another way in, which the engine doesn't use yet. |
@@ -72,10 +72,8 @@ The NPU library gives the same output in Qualcomm's simulator of the 8 Gen 3,
 
 ## Results
 
-Frames shown on the Thor's 120 Hz screen, by SurfaceFlinger's own timing, in one
-game's menu with motion estimated at full resolution. DroidDeck itself uses 80 %,
-which is less work for the NPU. "GPU full" means another program kept the GPU at
-least 99 % busy.
+Frames shown on the Thor's 120 Hz screen, by SurfaceFlinger's own timing, in
+Skyrim's menu at 1080p. "GPU full" means another program kept the GPU 99 % busy.
 
 | Multiplier | Game | GPU free | GPU full |
 |---|---|---|---|
@@ -83,19 +81,14 @@ least 99 % busy.
 | x3 | 40 fps | 120 a second | 120 a second |
 | x4 | 30 fps | 120 a second | 120 a second |
 
-x2 without a frame limit also gave 120. No run had more than one uneven gap.
+x3 with the game at 60 fps also gave 120. No run had more than 2 uneven gaps in
+12 to 20 seconds, and the NPU answered every game frame. The FPS counter was on,
+with `debug.sf.latch_unsignaled` set to 0 (see below).
 
-In play, in Skyrim outdoors at x3, the screen showed 120 a second with the game
-held to 40 fps. With no frame limit and the game using 99 % of the GPU, it showed
-115 to 120. The first 40 seconds after loading a save are left out: there it was
-93 to 108.
-
-At x3, with motion estimated at 80 %, a game frame's pictures were ready 19 ms
-after it arrived, or 46 to 52 ms with the GPU full.
-
-These come from an experimental build that ran the engine in a separate root
-service. The FPS counter was off in the menu. In play it was on, with
-`debug.sf.latch_unsignaled` set to 0 (see below).
+An earlier build of the same approach was measured in play, in Skyrim outdoors at
+x3. The screen showed 120 a second with the game held to 40 fps. With no frame
+limit and the game using 99 % of the GPU, it showed 115 to 120. The first 40
+seconds after loading a save are left out: there it was 93 to 108.
 
 ## Known limits
 
