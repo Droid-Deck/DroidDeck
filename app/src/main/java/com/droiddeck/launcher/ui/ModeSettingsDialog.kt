@@ -87,7 +87,8 @@ class ModeSettings(
     val fexPreset: String? = null,
     val forceSsbs: Boolean = false,
     val syncBackend: String? = null,
-    val picturePosition: String? = null,
+    val picturePositionLandscape: String? = null,
+    val picturePositionPortrait: String? = null,
     val integerScaling: Boolean? = null,
     val stretch16x9: Boolean? = null,
     val avoidNotch: Boolean? = null,
@@ -152,7 +153,7 @@ class ModeSettingsActions(
     val onFexPreset: (String) -> Unit = {},
     val onForceSsbs: (Boolean) -> Unit = {},
     val onSyncBackend: (String) -> Unit = {},
-    val onPicturePosition: (String) -> Unit = {},
+    val onPicturePosition: (Boolean, String) -> Unit = { _, _ -> },
     val onIntegerScaling: (Boolean) -> Unit = {},
     val onStretch16x9: (Boolean) -> Unit = {},
     val onAvoidNotch: (Boolean) -> Unit = {},
@@ -263,8 +264,13 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                 com.droiddeck.launcher.session.SessionDisplay.LINK_LANDSCAPE,
                 if (sessionDisplay.isLink(s.resolution)) portraitChoice else sessionDisplay.orientCustom(s.resolution, true),
                 s.panelSize, a.onResolutionPortrait, portrait = true)
-            s.picturePosition?.let { position ->
-                PicturePositionRow(host, position, onPick = a.onPicturePosition)
+            s.picturePositionLandscape?.let { position ->
+                PicturePositionRow(host, position, key = "picture-position-landscape",
+                    labelRes = R.string.display_picture_position_landscape) { a.onPicturePosition(false, it) }
+            }
+            s.picturePositionPortrait?.let { position ->
+                PicturePositionRow(host, position, key = "picture-position-portrait",
+                    labelRes = R.string.display_picture_position_portrait) { a.onPicturePosition(true, it) }
             }
             if (s.stretch16x9 != null && (com.droiddeck.launcher.session.SessionDisplay.canStretch16x9(s.panelSize) ||
                     com.droiddeck.launcher.session.SessionDisplay.canStretch16x9(displaySize))) {
@@ -741,9 +747,11 @@ internal fun CustomFollowScaleDialog(initial: Float?, onSave: (Float) -> Unit, o
 internal fun PicturePositionRow(
     host: MenuHost, position: String,
     chipModifier: Modifier = Modifier,
+    key: String = "picture-position",
+    @androidx.annotation.StringRes labelRes: Int = R.string.display_picture_position,
     onPick: (String) -> Unit,
 ) {
-    ChoiceRow(host, "picture-position", stringResource(R.string.display_picture_position), null,
+    ChoiceRow(host, key, stringResource(labelRes), null,
         listOf(
             "center" to stringResource(R.string.display_position_center),
             "top" to stringResource(R.string.display_position_top),

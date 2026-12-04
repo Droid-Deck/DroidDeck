@@ -946,13 +946,21 @@ object SessionPrefs {
     }
 
 
-    fun picturePosition(context: Context): String =
-        prefs(context).getString("picturePosition", "center")
-            ?.takeIf { it in listOf("top", "bottom", "left", "right", "center") } ?: "center"
+    private val picturePositions = setOf("center", "top", "bottom", "left", "right")
 
-    fun setPicturePosition(context: Context, position: String) {
-        prefs(context).edit().putString("picturePosition",
-            position.takeIf { it in listOf("top", "bottom", "left", "right", "center") } ?: "center").apply()
+    private fun picturePositionKey(portrait: Boolean) =
+        if (portrait) "picturePosition.portrait" else "picturePosition.landscape"
+
+    fun picturePosition(context: Context, portrait: Boolean): String {
+        val preferences = prefs(context)
+        return preferences.getString(picturePositionKey(portrait), null)?.takeIf { it in picturePositions }
+            ?: preferences.getString("picturePosition", null)?.takeIf { it in picturePositions }
+            ?: if (portrait) "top" else "center"
+    }
+
+    fun setPicturePosition(context: Context, portrait: Boolean, position: String) {
+        require(position in picturePositions)
+        prefs(context).edit().putString(picturePositionKey(portrait), position).apply()
     }
 
     fun integerScaling(context: Context): Boolean =

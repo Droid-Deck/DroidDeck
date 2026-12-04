@@ -932,7 +932,7 @@ private fun DrawerDisplayPage(host: MenuHost, a: DrawerActions, track: (String) 
         if (a.gameZoomAvailable) GameZoomRow(a, track)
         ChoiceRow(host, "orientation", stringResource(R.string.setup_session_orientation), null,
             orientations, a.orientation, chipModifier = track("orientation"), onPick = a.onOrientation)
-        if (a.steam) PicturePositionRow(host, a.picturePosition, track("picture-position"), a.onPicturePosition)
+        if (a.steam) PicturePositionRow(host, a.picturePosition, track("picture-position"), onPick = a.onPicturePosition)
     }
     val filters = SessionPrefs.upscalerChoices(LocalContext.current)
     val integer = stringResource(if (a.integerScaling) R.string.display_scaling_integer else R.string.display_scaling_fit)
