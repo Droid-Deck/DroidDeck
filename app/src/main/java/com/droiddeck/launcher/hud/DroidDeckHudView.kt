@@ -92,8 +92,8 @@ class DroidDeckHudView(context: Context) : View(context) {
     private var showBatteryTemp = false
     private var showGraph = false
     private var showLow1 = true
-    private var showLow01 = true
-    private var showLow001 = true
+    private var showLow01 = false
+    private var showLow001 = false
     private var fpsDecimal = true
     private var showClockTime = true
     private var showLatency = true
