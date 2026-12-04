@@ -537,6 +537,8 @@ static int upscale_half_set(void) {
 
 static void objects_destroy(void) {
     if (!g_dev) return;
+    vkp_queue_settle();
+    if (vkp_completion_unknown()) return;
     int saved = g_context;
     for (g_context = 0; g_context < FX_CONTEXTS; g_context++) {
         scene_release();
