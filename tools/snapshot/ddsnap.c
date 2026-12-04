@@ -151,7 +151,7 @@ struct snap_proc {
   int32_t nthreads, nvmas, nfds, nruns, umask_value;
   uint32_t limits_read, pad;
   uint64_t brk;
-  uint64_t arm_addr;  // dd_pidmap_arm in this process, 0 when its preload has none
+  uint64_t arm_addr[4];  // dd_pidmap_arm in each copy of the session preload this process loaded
   uint64_t vk_control;  // the Vulkan snapshot shim's control word, 0 when the process has no shim
   struct snap_sigaction act[65];
   struct rlimit limits[RLIM_NLIMITS];
@@ -161,7 +161,7 @@ struct snap_proc {
 
 struct snap_set {
   uint64_t magic;
-  int32_t nprocs, nobjs, nepoll, pad;
+  int32_t nprocs, nobjs, nepoll, root;  // root: the process the session was started as, -1 if not named
 };
 
 struct barrier {
@@ -183,6 +183,10 @@ static int nthreads, nvmas, nfds, nruns;
 
 /* --------------------------------------------------------------- output */
 
+// A restoring process that fails says so on the barrier: its parent may be another restoring process,
+// and the coordinator would otherwise wait for it forever.
+static int32_t *restore_failed_word, *restore_ready_word;
+
 static void die(const char *fmt, ...) {
   char line[512];
   va_list ap;
@@ -195,6 +199,10 @@ static void die(const char *fmt, ...) {
   syscall(SYS_write, 2, "ddsnap: ", 8);
   syscall(SYS_write, 2, line, n);
   syscall(SYS_write, TRACE_FD, line, n);
+  if (restore_failed_word) {
+    __atomic_store_n(restore_failed_word, 1, __ATOMIC_RELEASE);
+    syscall(SYS_futex, restore_ready_word, FUTEX_WAKE, 1, NULL, NULL, 0);
+  }
   syscall(SYS_exit_group, 1);
   __builtin_unreachable();
 }
@@ -823,7 +831,7 @@ static void dump_memory(struct snap_proc *p, int data) {
   uint64_t off = 0;
   nvmas = 0;
   nruns = 0;
-  p->arm_addr = 0;
+  memset(p->arm_addr, 0, sizeof(p->arm_addr));
   while (fgets(line, sizeof(line), f)) {
     if (nvmas == MAX_VMAS) die("too many mappings");
     struct snap_vma *v = &vmas[nvmas];
@@ -881,8 +889,12 @@ static void dump_memory(struct snap_proc *p, int data) {
       else v->kind = VMA_FILE_SHARED;
     } else if (named_file && !strstr(v->path, "(deleted)") && strncmp(v->path, "/dev/", 5)) {
       v->kind = VMA_FILE_PRIVATE;
-      if (v->offset == 0 && !p->arm_addr && strstr(v->path, "libddsession.so"))
-        p->arm_addr = elf_symbol(v->path, v->start, "dd_pidmap_arm");
+      if (v->offset == 0 && strstr(v->path, "libddsession.so"))
+        for (int a = 0; a < 4; a++)
+          if (!p->arm_addr[a]) {
+            p->arm_addr[a] = elf_symbol(v->path, v->start, "dd_pidmap_arm");
+            break;
+          }
     } else if (!strncmp(v->path, "/dev/", 5) && strncmp(v->path, "/dev/zero", 9)) {
       v->kind = VMA_SKIP;
     } else {
@@ -1001,18 +1013,75 @@ static uint64_t vk_control_of(pid_t pid) {
 
 // Asks the process's shim to wait for the GPU, save what lives only there and release the driver, while
 // the process still runs; it answers state 2.
-static int vk_checkpoint(pid_t pid, uint64_t control) {
+static int vk_request(pid_t pid, uint64_t control) {
   int32_t req[2] = {1, 0};
   struct iovec local = {req, sizeof(req)}, remote = {(void *)(uintptr_t)control, sizeof(req)};
-  if (process_vm_writev(pid, &local, 1, &remote, 1, 0) != sizeof(req)) return -1;
-  for (int waited = 0; waited < 30000; waited += 20) {
-    int32_t state = 0;
-    struct iovec l2 = {&state, sizeof(state)}, r2 = {(void *)(uintptr_t)(control + 4), sizeof(state)};
-    if (process_vm_readv(pid, &l2, 1, &r2, 1, 0) == sizeof(state) && state != 0) return state == 2 ? 0 : -1;
+  return rsys(SYS_process_vm_writev, pid, (long)&local, 1, (long)&remote, 1, 0) == sizeof(req) ? 0 : -1;
+}
+
+static int32_t vk_state(pid_t pid, uint64_t control) {
+  int32_t state = 0;
+  struct iovec l = {&state, sizeof(state)}, r = {(void *)(uintptr_t)(control + 4), sizeof(state)};
+  long n = rsys(SYS_process_vm_readv, pid, (long)&l, 1, (long)&r, 1, 0);
+  if (n == sizeof(state)) return state;
+  say("reading process %d's GPU state at %llx: %s", pid, (unsigned long long)control, n < 0 ? strerror((int)-n) : "short read");
+  return -100;
+}
+
+// Says where a process's threads are: their names and the system call each waits in.
+static void describe_threads(pid_t pid) {
+  char path[64], comm[64] = "", text[256];
+  snprintf(path, sizeof(path), "/proc/%d/comm", pid);
+  read_text(path, comm, sizeof(comm));
+  comm[strcspn(comm, "\n")] = 0;
+  say("process %d (%s):", pid, comm);
+  snprintf(path, sizeof(path), "/proc/%d/task", pid);
+  DIR *d = opendir(path);
+  struct dirent *e;
+  while (d && (e = readdir(d))) {
+    if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
+    char tc[64] = "", sc[256] = "";
+    snprintf(text, sizeof(text), "/proc/%d/task/%s/comm", pid, e->d_name);
+    read_text(text, tc, sizeof(tc));
+    tc[strcspn(tc, "\n")] = 0;
+    snprintf(text, sizeof(text), "/proc/%d/task/%s/syscall", pid, e->d_name);
+    read_text(text, sc, sizeof(sc));
+    sc[strcspn(sc, "\n")] = 0;
+    say("  %s %s: %.60s", e->d_name, tc, sc);
+  }
+  if (d) closedir(d);
+}
+
+static void vk_await(const pid_t *list, uint64_t *controls, int count) {
+  for (int waited = 0;; waited += 20) {
+    int pending = 0;
+    for (int i = 0; i < count; i++) {
+      if (!controls[i]) continue;
+      int32_t s = vk_state(list[i], controls[i]);
+      if (s == -100) {
+        // It exited, or ran another program since it was asked: nothing of its GPU state is left.
+        char path[64], comm[32] = "";
+        snprintf(path, sizeof(path), "/proc/%d/comm", list[i]);
+        read_text(path, comm, sizeof(comm));
+        comm[strcspn(comm, "\n")] = 0;
+        say("process %d (%s) no longer has the GPU state it was asked for", list[i], comm);
+        controls[i] = 0;
+        continue;
+      }
+      if (s == 0) pending++;
+      else if (s != 2) die("process %d's GPU state could not be saved (state %d)", list[i], s);
+    }
+    if (!pending) break;
+    if (waited >= 90000) {
+      for (int i = 0; i < count; i++)
+        if (controls[i] && vk_state(list[i], controls[i]) == 0) describe_threads(list[i]);
+      die("%d processes' GPU state was not saved in 90 seconds", pending);
+    }
     struct timespec t = {0, 20000000};
     nanosleep(&t, NULL);
   }
-  return -1;
+  for (int i = 0; i < count; i++)
+    if (controls[i]) say("GPU state of %d saved", list[i]);
 }
 
 static pid_t parent_of(pid_t pid) {
@@ -1028,6 +1097,7 @@ static pid_t parent_of(pid_t pid) {
 // This process and the ones named with --exclude stay out of a dump, with their descendants.
 static pid_t excluded[17];
 static int nexcluded;
+static pid_t dump_root;  // --root: the process the session was started as
 
 static int is_excluded(pid_t pid) {
   for (int depth = 0; pid > 1 && depth < 64; pid = parent_of(pid), depth++)
@@ -1049,7 +1119,7 @@ static void collect_set(pid_t *roots, int nroots, pid_t *list, int *count) {
       int have = 0;
       for (int i = 0; i < *count; i++)
         if (list[i] == pid) have = 1;
-      if (have) continue;
+      if (have || !process_alive(pid)) continue;  // a zombie has nothing left to save
       pid_t ppid = parent_of(pid);
       for (int i = 0; i < *count; i++)
         if (list[i] == ppid && *count < MAX_PROCS && !is_excluded(pid)) {
@@ -1096,12 +1166,16 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   int count;
   collect_set(roots, nroots, list, &count);
   // GPU state first, while every process still runs: each shim waits for its GPU and lets the driver go.
+  // Every process is asked before any is waited for: one process's GPU work can wait on another's.
   uint64_t vk_controls[MAX_PROCS] = {0};
   for (int i = 0; i < count && !getenv("DDSNAP_NO_VK"); i++) {
     vk_controls[i] = vk_control_of(list[i]);
-    if (vk_controls[i] && vk_checkpoint(list[i], vk_controls[i]) != 0) die("process %d's GPU state could not be saved", list[i]);
-    if (vk_controls[i]) say("GPU state of %d saved", list[i]);
+    if (vk_controls[i] && vk_request(list[i], vk_controls[i]) != 0) {
+      if (process_alive(list[i])) die("process %d's GPU state could not be asked for", list[i]);
+      vk_controls[i] = 0;
+    }
   }
+  vk_await(list, vk_controls, count);
   // Stop everything before reading anything: the processes share objects. Processes keep forking and
   // exiting until they are stopped, so this repeats until the set holds still.
   for (int again = 1; again;) {
@@ -1124,6 +1198,10 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   }
   set.magic = SNAP_MAGIC;
   set.nprocs = count;
+  set.root = -1;
+  for (int i = 0; i < count; i++)
+    if (list[i] == dump_root) set.root = i;
+  if (dump_root > 0 && set.root < 0) say("the session's root %d is not among the processes saved", dump_root);
   objdata = open_out(dir, "objects.data");
   for (int i = 0; i < count; i++) {
     struct snap_proc *p = &procs[i];
@@ -1424,6 +1502,38 @@ static void send_pending(int fd, struct snap_obj *o, int data) {
 }
 
 // Creates every object once, at OBJ_FD_BASE + id, before any process is started.
+// Servers outside the set whose protocol has no state across requests: a restored client is connected
+// to the server of the new session under the same name. Every other connection out of the set comes back
+// closed, which its client sees as the server going away.
+static int reconnectable(const struct snap_obj *o) {
+  static const char *names[] = {"/droiddeck-display-buffers"};
+  if (o->peer_namelen <= 0 || o->peer_name[0] == 0) return 0;
+  for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+    size_t n = strlen(names[i]);
+    size_t len = strnlen(o->peer_name, (size_t)o->peer_namelen);
+    if (len >= n && !memcmp(o->peer_name + len - n, names[i], n)) return 1;
+  }
+  return 0;
+}
+
+static int reconnect(const struct snap_obj *o) {
+  struct sockaddr_un a;
+  memset(&a, 0, sizeof(a));
+  a.sun_family = AF_UNIX;
+  memcpy(a.sun_path, o->peer_name, (size_t)o->peer_namelen < sizeof(a.sun_path) ? (size_t)o->peer_namelen : sizeof(a.sun_path) - 1);
+  int fd = socket(AF_UNIX, o->sotype, 0);
+  if (fd >= 0 && connect(fd, (struct sockaddr *)&a, sizeof(a)) == 0) {
+    say("reconnected to %s", a.sun_path);
+    return fd;
+  }
+  say("could not reconnect to %s: %s", a.sun_path, strerror(errno));
+  if (fd >= 0) close(fd);
+  int sv[2];
+  if (socketpair(AF_UNIX, o->sotype, 0, sv) != 0) return -1;
+  close(sv[1]);
+  return sv[0];
+}
+
 static void create_objects(void) {
   int data = open_in(snapdir, "objects.data");
   for (int i = 0; i < set.nobjs; i++) {
@@ -1453,6 +1563,8 @@ static void create_objects(void) {
             say("listener %s: %s", o->name[0] ? o->name : o->name + 1, strerror(errno));
         } else if (o->peer >= 0 && o->peer < i) {
           break;  // made with its peer
+        } else if (o->peer < 0 && o->external == 1 && reconnectable(o)) {
+          fd = reconnect(o);
         } else {
           int sv[2];
           if (socketpair(AF_UNIX, o->sotype, 0, sv) == 0) {
@@ -1537,6 +1649,21 @@ static void create_objects(void) {
 
 /* ------------------------------------------------- one process's restore */
 
+// Opens a file a process had open or mapped. The app's own native libraries move to a new directory with
+// every install of it: one that is gone is looked for beside the current libddexec.so, which every guest
+// process maps.
+static long open_saved(const char *path, int flags) {
+  long fd = syscall(SYS_openat, AT_FDCWD, path, flags, 0);
+  if (fd != -ENOENT || strncmp(path, "/data/app/", 10) != 0 || !strstr(path, "/lib/")) return fd;
+  const char *exec = getenv("DDNATV_EXEC");
+  const char *dir_end = exec ? strrchr(exec, '/') : NULL;
+  const char *base = strrchr(path, '/');
+  if (!dir_end || !base) return fd;
+  char moved[PATH_LEN];
+  snprintf(moved, sizeof(moved), "%.*s%s", (int)(dir_end - exec), exec, base);
+  return syscall(SYS_openat, AT_FDCWD, moved, flags, 0);
+}
+
 static int is_binder_fd(int fd) {
   char path[64], target[128];
   snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
@@ -1599,7 +1726,7 @@ static void restore_fds(void) {
       if (fd >= 0 && (s->status_flags & O_NONBLOCK)) syscall(SYS_fcntl, fd, F_SETFL, O_NONBLOCK);
     } else if (s->kind == FD_FILE) {
       int flags = (s->status_flags & ~(O_CREAT | O_TRUNC | O_EXCL | O_NOCTTY)) | O_CLOEXEC;
-      fd = syscall(SYS_openat, AT_FDCWD, s->path, flags, 0);
+      fd = open_saved(s->path, flags);
       if (fd >= 0 && s->pos > 0) syscall(SYS_lseek, fd, s->pos, SEEK_SET);
     }
     if (fd < 0) fd = syscall(SYS_openat, AT_FDCWD, "/dev/null", O_RDWR | O_CLOEXEC, 0);
@@ -1705,16 +1832,22 @@ static void restore_process(int index) {
   }
   unsetenv("DDSNAP_TRIES");
   {
+    // the objects this process uses that did not arrive
     char have[256];
     int n = 0;
-    for (int i = 0; i < set.nobjs && n < 200; i++)
-      if (syscall(SYS_fcntl, obj_fd(i), F_GETFD) < 0) n += snprintf(have + n, sizeof(have) - (size_t)n, " %d", i);
+    for (int i = 0; i < nfds && n < 200; i++) {
+      int o = fds[i].kind == FD_OBJ ? fds[i].obj : -1;
+      if (o >= 0 && objs[o].kind != OBJ_DEV && syscall(SYS_fcntl, obj_fd(o), F_GETFD) < 0)
+        n += snprintf(have + n, sizeof(have) - (size_t)n, " %d", o);
+    }
     have[n] = 0;
-    say("process %d starts; object descriptors missing:%s", p->vpid, n ? have : " none");
+    say("process %d (%s) starts; objects missing:%s", p->vpid, p->comm, n ? have : " none");
   }
   find_worker_binders();
   bar = mmap(NULL, sizeof(struct barrier), PROT_READ | PROT_WRITE, MAP_SHARED, BARRIER_FD, 0);
   if (bar == MAP_FAILED) die("map the barrier");
+  restore_failed_word = &bar->failed;
+  restore_ready_word = &bar->ready;
   // Children are forked here, so the kernel sees the same parents.
   for (int c = 0; c < set.nprocs; c++)
     if (procs[c].parent == index) spawn_process(c);
@@ -1751,7 +1884,14 @@ static void restore_process(int index) {
       got = syscall(SYS_mmap, v->start, len, v->prot, MAP_SHARED | MAP_FIXED_NOREPLACE, obj_fd(v->obj), v->offset);
     } else if (v->kind == VMA_FILE_PRIVATE || v->kind == VMA_FILE_SHARED) {
       int shared = v->kind == VMA_FILE_SHARED;
-      long fd = syscall(SYS_openat, AT_FDCWD, v->path, shared && (v->prot & PROT_WRITE) ? O_RDWR : O_RDONLY, 0);
+      long fd = open_saved(v->path, shared && (v->prot & PROT_WRITE) ? O_RDWR : O_RDONLY);
+      if (fd == -ENOENT && shared) {
+        // A file shared with the app that a new session cleared (a virtual input device's ring): the
+        // mapping comes back over a new one of its size, which the app finds again.
+        fd = syscall(SYS_openat, AT_FDCWD, v->path, O_RDWR | O_CREAT, 0600);
+        if (fd >= 0) syscall(SYS_ftruncate, fd, (long)(v->offset + len));
+        say("%s was gone; mapped a new one", v->path);
+      }
       if (fd < 0) die("open %s: %ld", v->path, fd);
       got = syscall(SYS_mmap, v->start, len, shared ? (int)v->prot : prot, (shared ? MAP_SHARED : MAP_PRIVATE) | MAP_FIXED_NOREPLACE,
                     fd, v->offset);
@@ -1800,8 +1940,8 @@ static void restore_process(int index) {
   // Raw calls only from here: our own libc may still read the vdso address it cached.
   move_special(vvar, vvar_end, t_vvar, t_vvar_end);
   move_special(vdso, vdso_end, t_vdso, t_vdso_end);
-  if (p->arm_addr) {
-    int (*arm)(int) = (int (*)(int))p->arm_addr;
+  for (int a = 0; a < 4 && p->arm_addr[a]; a++) {
+    int (*arm)(int) = (int (*)(int))p->arm_addr[a];
     if (arm(PIDMAP_FD) != 0) say("pid translation not armed in %d", p->vpid);
   }
   for (int i = 0; i < nthreads; i++) {
@@ -1894,15 +2034,19 @@ static void broker_reply(int conn, int fd) {
   close(conn);
 }
 
-static void broker_run(int ls) {
+// Without a session root it serves until nothing has asked for a while; with one, as long as that
+// process lives (a relay rebuilding a compositor connection later still finds its buffers).
+static void broker_run(int ls, int rootfd) {
   if (ls < 0) return;
   static struct { uint64_t ino; int fd; } offers[4096];
   static struct { uint64_t ino; int conn; } asks[4096];
   int noffers = 0, nasks = 0, quiet = 0;
-  while (quiet < 5 || nasks > 0) {
-    struct pollfd pfd = {ls, POLLIN, 0};
-    if (poll(&pfd, 1, 1000) <= 0) {
-      if (++quiet >= 20) break;  // asks nobody answered in 20 seconds
+  while (rootfd >= 0 || quiet < 5 || nasks > 0) {
+    struct pollfd pfd[2] = {{ls, POLLIN, 0}, {rootfd, POLLIN, 0}};
+    int ready = poll(pfd, rootfd >= 0 ? 2 : 1, 1000);
+    if (rootfd >= 0 && (pfd[1].revents & POLLIN)) break;  // the session ended
+    if (ready <= 0 || !(pfd[0].revents & POLLIN)) {
+      if (rootfd < 0 && ++quiet >= 20) break;  // asks nobody answered in 20 seconds
       continue;
     }
     quiet = 0;
@@ -2173,7 +2317,51 @@ static pid_t spawn_worker(int index) {
   return (pid_t)atoi(line + 4);
 }
 
+// ddsnap's own faults, in its log: where it was and the frames above.
+static void on_fault(int sig, siginfo_t *si, void *ctx) {
+  ucontext_t *uc = ctx;
+  char line[1024];
+  int n = snprintf(line, sizeof(line), "ddsnap: signal %d at pc %llx lr %llx, address %p; frames:", sig,
+                   (unsigned long long)uc->uc_mcontext.pc, (unsigned long long)uc->uc_mcontext.regs[30], si->si_addr);
+  uint64_t *fp = (uint64_t *)(uintptr_t)uc->uc_mcontext.regs[29];
+  for (int i = 0; i < 16 && fp && ((uintptr_t)fp & 7) == 0 && n < (int)sizeof(line) - 24; i++) {
+    n += snprintf(line + n, sizeof(line) - (size_t)n, " %llx", (unsigned long long)(fp[1] & 0x7fffffffffULL));
+    if ((uint64_t *)(uintptr_t)fp[0] <= fp) break;
+    fp = (uint64_t *)(uintptr_t)fp[0];
+  }
+  line[n++] = '\n';
+  syscall(SYS_write, 2, line, n);
+  syscall(SYS_write, TRACE_FD, line, n);
+  char maps[64];
+  snprintf(maps, sizeof(maps), "/proc/%ld/maps", syscall(SYS_getpid));
+  long m = syscall(SYS_openat, AT_FDCWD, maps, O_RDONLY, 0);
+  char buf[4096];
+  long r;
+  while (m >= 0 && (r = syscall(SYS_read, m, buf, sizeof(buf))) > 0)
+    if (strstr(buf, "ddsnap")) {
+      // the line that maps ddsnap's code says where its offsets start
+      char *at = strstr(buf, "ddsnap");
+      char *start = at;
+      while (start > buf && start[-1] != '\n') start--;
+      syscall(SYS_write, TRACE_FD, start, (at - start) + 7);
+      syscall(SYS_write, TRACE_FD, "\n", 1);
+      break;
+    }
+  syscall(SYS_exit_group, 128 + sig);
+}
+
+static void catch_faults(void) {
+  struct sigaction sa;
+  memset(&sa, 0, sizeof(sa));
+  sa.sa_sigaction = on_fault;
+  sa.sa_flags = SA_SIGINFO;
+  sigaction(SIGSEGV, &sa, NULL);
+  sigaction(SIGBUS, &sa, NULL);
+  sigaction(SIGILL, &sa, NULL);
+}
+
 static void open_trace(void) {
+  catch_faults();
   const char *log = getenv("DDSNAP_LOG");
   if (!log) return;
   int fd = open(log, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
@@ -2192,12 +2380,16 @@ static int cmd_restore(void) {
   char pmpath[PATH_LEN];
   const char *root = getenv("DDNATV_ROOT");
   snprintf(pmpath, sizeof(pmpath), "%s/tmp/.dd-pidmap", root ? root : "");
-  int pmfd = (int)syscall(SYS_openat, AT_FDCWD, pmpath, O_RDWR | O_CREAT | O_TRUNC, 0600);
-  if (pmfd < 0) die("create %s", pmpath);
+  // A new file put in place whole: processes that mapped an earlier table keep theirs intact.
+  char pmnew[PATH_LEN + 8];
+  snprintf(pmnew, sizeof(pmnew), "%s.new", pmpath);
+  int pmfd = (int)syscall(SYS_openat, AT_FDCWD, pmnew, O_RDWR | O_CREAT | O_TRUNC, 0600);
+  if (pmfd < 0) die("create %s", pmnew);
   struct pm_table *pm = calloc(1, sizeof(*pm));
   pm->magic = PM_MAGIC;
   write_all(pmfd, pm, sizeof(*pm));
   free(pm);
+  if (syscall(SYS_renameat, AT_FDCWD, pmnew, AT_FDCWD, pmpath) != 0) die("put %s in place", pmpath);
   syscall(SYS_dup3, pmfd, PIDMAP_FD, 0);
   syscall(SYS_close, pmfd);
   int bfd = (int)syscall(SYS_memfd_create, "ddsnap-barrier", 0);
@@ -2214,11 +2406,12 @@ static int cmd_restore(void) {
   int service = coord_listen(coord, sizeof(coord));
   setenv("DDSNAP_COORD", coord, 1);
   unsetenv("DDSNAP_FETCHED");
-  static pid_t workers[MAX_PROCS];
+  static pid_t workers[MAX_PROCS], roots_real[MAX_PROCS];
   int nworkers = 0;
   for (int i = 0; i < set.nprocs; i++) {
     if (procs[i].parent >= 0) continue;
     pid_t w = getenv("DDSNAP_NO_WORKERS") ? -1 : spawn_worker(i);
+    roots_real[i] = w;
     if (w > 0) {
       workers[nworkers++] = w;
       say("process %d (%s) starts in worker %d", procs[i].vpid, procs[i].comm, w);
@@ -2229,6 +2422,7 @@ static int cmd_restore(void) {
   for (;;) {
     int ready = __atomic_load_n(&bar->ready, __ATOMIC_ACQUIRE);
     if (ready >= set.nprocs) break;
+    if (__atomic_load_n(&bar->failed, __ATOMIC_ACQUIRE)) die("a process could not be restored (its reason is above)");
     struct pollfd pfd = {service, POLLIN, 0};
     if (poll(&pfd, 1, 200) > 0) {
       int conn = accept4(service, NULL, NULL, SOCK_CLOEXEC);
@@ -2244,7 +2438,17 @@ static int cmd_restore(void) {
   __atomic_store_n(&bar->go, 1, __ATOMIC_RELEASE);
   syscall(SYS_futex, &bar->go, FUTEX_WAKE, 0x7fffffff);
   for (int fd = OBJ_FD_BASE; fd < OBJ_FD_BASE + 2 * MAX_OBJS; fd++) syscall(SYS_close, fd);
-  broker_run(broker);
+  // The app took this process for the session's own; it ends when the restored session's root does.
+  int rootfd = -1;
+  if (set.root >= 0 && set.root < set.nprocs && roots_real[set.root] > 0) {
+    rootfd = (int)syscall(SYS_pidfd_open, roots_real[set.root], 0);
+    say("restore: the session's root %d is %d now", procs[set.root].vpid, roots_real[set.root]);
+  }
+  broker_run(broker, rootfd);
+  if (rootfd >= 0) {
+    say("restore: the session's root ended");
+    return 0;
+  }
   // Stay as the parent of the processes whose parent was outside the set.
   int status = 0;
   while (waitpid(-1, &status, 0) > 0) {
@@ -2265,9 +2469,14 @@ static char *host_path(const char *path) {
 
 int main(int argc, char **argv) {
   self_argv = argv;
-  // The guest's view of our own path: app workers start programs through the guest's bash.
-  ssize_t sl = readlink("/proc/self/exe", self_path, sizeof(self_path) - 1);
-  self_path[sl > 0 ? sl : 0] = 0;
+  // The guest's view of our own path, for app workers to start: started by the app through the glibc
+  // loader, /proc/self/exe names the loader, so an absolute argv[0] comes first.
+  if (argv[0][0] == '/') {
+    snprintf(self_path, sizeof(self_path), "%s", argv[0]);
+  } else {
+    ssize_t sl = readlink("/proc/self/exe", self_path, sizeof(self_path) - 1);
+    self_path[sl > 0 ? sl : 0] = 0;
+  }
   if (argc >= 3) argv[2] = host_path(argv[2]);
   if (argc >= 4 && !strcmp(argv[1], "dump")) {
     int kill_after = 0, session = 0;
@@ -2281,6 +2490,8 @@ int main(int argc, char **argv) {
         session = 1;
       else if (!strcmp(argv[i], "--exclude") && i + 1 < argc && nexcluded < 17)
         excluded[nexcluded++] = (pid_t)atoi(argv[++i]);
+      else if (!strcmp(argv[i], "--root") && i + 1 < argc)
+        dump_root = (pid_t)atoi(argv[++i]);
       else if (n < MAX_PROCS)
         roots[n++] = (pid_t)atoi(argv[i]);
     }
@@ -2298,10 +2509,11 @@ int main(int argc, char **argv) {
     return cmd_restore();
   }
   if (argc >= 4 && !strcmp(argv[1], "restore-proc")) {
+    catch_faults();  // the process's own handlers replace this one before it runs
     snapdir = argv[2];
     load_set();
     restore_process(atoi(argv[3]));
   }
-  fprintf(stderr, "usage: ddsnap dump <dir> [--kill] (<pid>... | --session [--exclude <pid>]...) | ddsnap restore <dir>\n");
+  fprintf(stderr, "usage: ddsnap dump <dir> [--kill] [--root <pid>] (<pid>... | --session [--exclude <pid>]...) | ddsnap info <dir> | ddsnap restore <dir>\n");
   return 2;
 }

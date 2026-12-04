@@ -334,6 +334,7 @@ MANUAL = {
     'vkGetInstanceProcAddr', 'vkGetDeviceProcAddr', 'vkCreateInstance', 'vkCreateDevice', 'vkCreateDescriptorPool',
     'vkEnumerateInstanceExtensionProperties', 'vkEnumerateInstanceLayerProperties', 'vkEnumerateInstanceVersion',
     'vkDestroyInstance', 'vkDestroyDevice', 'vkAcquireNextImageKHR', 'vkAcquireNextImage2KHR', 'vkQueuePresentKHR',
+    'vkWaitForFences', 'vkWaitSemaphores', 'vkQueueWaitIdle', 'vkDeviceWaitIdle',
 }
 
 # Commands whose arguments are deep-copied for replay.

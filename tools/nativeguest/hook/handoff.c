@@ -2054,10 +2054,18 @@ static void ddh_release(struct ddh_entry *e, int *status) {
 
 typedef pid_t (*ddh_wait4_f)(pid_t, int *, int, struct rusage *);
 
+static ddh_wait4_f ddh_libc_wait4;
+
+// libc's wait4, with the pids of a session restored from a snapshot translated (ddnatv_pid_translate)
+static pid_t ddh_translated_wait4(pid_t pid, int *status, int options, struct rusage *ru) {
+    long args[6] = {pid, (long)status, options, (long)ru, 0, 0}, ret;
+    if (ddnatv_pid_translate(SYS_wait4, args, &ret)) return (pid_t)ret;
+    return ddh_libc_wait4(pid, status, options, ru);
+}
+
 static ddh_wait4_f ddh_real_wait4(void) {
-    static ddh_wait4_f f;
-    if (!f) f = (ddh_wait4_f)dlsym(RTLD_NEXT, "wait4");
-    return f;
+    if (!ddh_libc_wait4) ddh_libc_wait4 = (ddh_wait4_f)dlsym(RTLD_NEXT, "wait4");
+    return ddh_libc_wait4 ? ddh_translated_wait4 : NULL;
 }
 
 // A wait interrupted by a signal: as the real call, which a handler installed with SA_RESTART restarts.
@@ -2207,9 +2215,12 @@ static pid_t ddh_wait(pid_t pid, int *status, int options, struct rusage *ru) {
         // libc's waitid(): a blocking look stays a cancellation point, as the wait4() it stands for is
         static int (*libc_waitid)(idtype_t, id_t, siginfo_t *, int);
         if (!libc_waitid) libc_waitid = (int (*)(idtype_t, id_t, siginfo_t *, int))dlsym(RTLD_NEXT, "waitid");
-        pid_t r = libc_waitid ? libc_waitid(type, id, &seen, look)
-                              : (pid_t)call_orig_syscall(SYS_waitid, (unsigned long)type, (unsigned long)id, (unsigned long)&seen,
-                                                         (unsigned long)look, 0, 0);
+        // a restored session's pids are translated on the way (ddnatv_pid_translate)
+        long wargs[6] = {type, (long)id, (long)&seen, look, 0, 0}, wret;
+        pid_t r = ddnatv_pid_translate(SYS_waitid, wargs, &wret) ? (pid_t)wret
+                  : libc_waitid ? libc_waitid(type, id, &seen, look)
+                                : (pid_t)call_orig_syscall(SYS_waitid, (unsigned long)type, (unsigned long)id, (unsigned long)&seen,
+                                                           (unsigned long)look, 0, 0);
         if (r == 0 && seen.si_pid > 0) {
             pid_t child = seen.si_pid;
             ddh_wait_gate(seen.si_code);
@@ -2285,10 +2296,20 @@ pid_t waitpid(pid_t pid, int *status, int options) { return ddh_wait_as_thread(p
 pid_t wait(int *status) { return ddh_wait_as_thread(-1, status, 0, NULL); }
 pid_t wait3(int *status, int options, struct rusage *ru) { return ddh_wait_as_thread(-1, status, options, ru); }
 
+typedef int (*ddh_waitid_f)(idtype_t, id_t, siginfo_t *, int);
+static ddh_waitid_f ddh_libc_waitid;
+
+// libc's waitid, with a restored session's pids translated (ddnatv_pid_translate)
+static int ddh_translated_waitid(idtype_t idtype, id_t id, siginfo_t *info, int options) {
+    long args[6] = {idtype, (long)id, (long)info, options, 0, 0}, ret;
+    if (ddnatv_pid_translate(SYS_waitid, args, &ret)) return (int)ret;
+    return ddh_libc_waitid(idtype, id, info, options);
+}
+
 static int ddh_waitid(idtype_t idtype, id_t id, siginfo_t *info, int options) {
     typedef int (*f_t)(idtype_t, id_t, siginfo_t *, int);
-    static f_t real;
-    if (!real) real = (f_t)dlsym(RTLD_NEXT, "waitid");
+    if (!ddh_libc_waitid) ddh_libc_waitid = (ddh_waitid_f)dlsym(RTLD_NEXT, "waitid");
+    f_t real = ddh_libc_waitid ? ddh_translated_waitid : NULL;
     if (!real) {
         errno = ENOSYS;
         return -1;

@@ -296,11 +296,23 @@ struct ddnatv_open_how {
 #define __NR_fchmodat2 452
 #endif
 
+// A process restored from a session snapshot keeps its old pids, which the session preload translates
+// (tools/linuxfs/preload/pidmap.c). The hook's own calls that reach the kernel past the preload go
+// through this: it makes a pid-carrying call translated and answers 1, and 0 for everything else.
+static int ddnatv_pid_translate(long number, const long *args, long *ret) {
+    static int (*translate)(long, const long *, long *) = (int (*)(long, const long *, long *))1;
+    if (translate == (int (*)(long, const long *, long *))1)
+        translate = (int (*)(long, const long *, long *))dlsym(RTLD_DEFAULT, "dd_pid_translate_syscall");
+    return translate ? translate(number, args, ret) : 0;
+}
+
 static long call_orig_syscall(long number, unsigned long a1, unsigned long a2, unsigned long a3, unsigned long a4, unsigned long a5, unsigned long a6) {
     static long (*orig_syscall)(long, unsigned long, unsigned long, unsigned long, unsigned long, unsigned long, unsigned long) = NULL;
     if (!orig_syscall) {
         orig_syscall = (long (*)(long, unsigned long, unsigned long, unsigned long, unsigned long, unsigned long, unsigned long))dlsym(RTLD_NEXT, "syscall");
     }
+    long args[6] = {(long)a1, (long)a2, (long)a3, (long)a4, (long)a5, (long)a6}, ret;
+    if (ddnatv_pid_translate(number, args, &ret)) return ret;
     return orig_syscall ? orig_syscall(number, a1, a2, a3, a4, a5, a6) : syscall(number, a1, a2, a3, a4, a5, a6);
 }
 

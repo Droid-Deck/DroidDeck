@@ -4,6 +4,7 @@
 #define _GNU_SOURCE
 #include <signal.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <ucontext.h>
 
@@ -109,6 +110,9 @@ int dd_pac_sigaction(int sig, const struct sigaction *act, struct sigaction *old
 }
 
 __attribute__((constructor)) static void pf_init(void) {
+  // Only sessions that can be snapshotted get restored; elsewhere faults stay the programs' own.
+  const char *on = getenv("DD_SNAPSHOTS");
+  if (!on || strcmp(on, "1") != 0) return;
   pf_canary = pf_sign();
   if (pf_canary == 0x5ca1ab1e0dd5ea1ULL) {  // no pointer authentication: nothing to fix
     pf_canary = 0;

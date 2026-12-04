@@ -101,6 +101,8 @@ void dc_free(struct dc *a) {
 // Each thread counts its calls in progress; a checkpoint stops new calls and waits for those counts.
 struct gate {
   int active;
+  int cmd;  // the outermost call in progress, for a checkpoint that cannot drain to report
+  pid_t tid;
   struct gate *next;
 };
 static int gate_stop;
@@ -119,6 +121,8 @@ void shim_enter(void) {
   struct gate *g = my_gate;
   if (!g) {
     g = calloc(1, sizeof(*g));
+    g->cmd = -1;
+    g->tid = (pid_t)syscall(SYS_gettid);
     pthread_mutex_lock(&gates_lock);
     g->next = gates;
     gates = g;
@@ -145,6 +149,7 @@ void shim_enter_cmd(int cmd) {
   if (trace_on < 0) trace_on = getenv("DD_VKSHIM_TRACE") != NULL;
   if (trace_on) shim_log("call %s", shim_cmd_names[cmd]);
   shim_enter();
+  if (my_gate->active == 1) my_gate->cmd = cmd;
 }
 
 static int gate_close(long timeout_ms) {
@@ -378,6 +383,10 @@ struct obj_state {
   uint64_t import_ino;     // device memory: the dma-buf it was imported from
   uint64_t export_ino;     // device memory: the dma-buf it was exported as
   int lost;                // swapchains: rebuilt by a restore, the application must recreate it
+  // Work submitted before a checkpoint is not in the snapshot; a restore treats it as done, or the
+  // program would wait for it forever.
+  int in_flight;           // fences: submitted since their last reset
+  uint64_t pending_max;    // timeline semaphores: the highest value a submit will signal
 };
 
 struct shim_obj_rec {
@@ -660,6 +669,39 @@ void shim_recorded(struct shim_rec *r, VkResult res) {
   pthread_mutex_lock(&recs_lock);
   int keep = 0;
   switch (r->cmd) {
+    case SHIM_vkQueueSubmit: {
+      struct rec_vkQueueSubmit *s = (struct rec_vkQueueSubmit *)r;
+      if (s->fence) state_get((uint64_t)(uintptr_t)s->fence, 1)->in_flight = 1;
+      for (uint32_t i = 0; i < s->submitCount; i++)
+        for (const VkBaseInStructure *p = s->pSubmits[i].pNext; p; p = p->pNext) {
+          if (p->sType != VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO) continue;
+          const VkTimelineSemaphoreSubmitInfo *t = (const VkTimelineSemaphoreSubmitInfo *)p;
+          for (uint32_t j = 0; j < t->signalSemaphoreValueCount && j < s->pSubmits[i].signalSemaphoreCount; j++) {
+            struct obj_state *st = state_get((uint64_t)(uintptr_t)s->pSubmits[i].pSignalSemaphores[j], 1);
+            if (t->pSignalSemaphoreValues[j] > st->pending_max) st->pending_max = t->pSignalSemaphoreValues[j];
+          }
+        }
+      break;
+    }
+    case SHIM_vkQueueSubmit2: {
+      struct rec_vkQueueSubmit2 *s = (struct rec_vkQueueSubmit2 *)r;
+      if (s->fence) state_get((uint64_t)(uintptr_t)s->fence, 1)->in_flight = 1;
+      for (uint32_t i = 0; i < s->submitCount; i++)
+        for (uint32_t j = 0; j < s->pSubmits[i].signalSemaphoreInfoCount; j++) {
+          const VkSemaphoreSubmitInfo *si = &s->pSubmits[i].pSignalSemaphoreInfos[j];
+          struct obj_state *st = state_get((uint64_t)(uintptr_t)si->semaphore, 1);
+          if (si->value > st->pending_max) st->pending_max = si->value;
+        }
+      break;
+    }
+    case SHIM_vkResetFences: {
+      struct rec_vkResetFences *f = (struct rec_vkResetFences *)r;
+      for (uint32_t i = 0; i < f->fenceCount; i++) {
+        struct obj_state *st = state_get((uint64_t)(uintptr_t)f->pFences[i], 0);
+        if (st) st->in_flight = 0;
+      }
+      break;
+    }
     case SHIM_vkBeginCommandBuffer: {
       struct obj_state *st = state_get(r->owner, 1);
       cb_clear(st);
@@ -875,7 +917,22 @@ VKAPI_ATTR VkResult VKAPI_CALL shim_vkCreateDevice(VkPhysicalDevice pd, const Vk
   return r;
 }
 
-VKAPI_ATTR void VKAPI_CALL shim_vkDestroyDevice(VkDevice device, const VkAllocationCallbacks *a) { gen_vkDestroyDevice(device, a); }
+VKAPI_ATTR void VKAPI_CALL shim_vkDestroyDevice(VkDevice device, const VkAllocationCallbacks *a) {
+  // What the device still owns goes with it: its queues, and whatever the application did not destroy.
+  // A later device can get the same address, and must not inherit them.
+  pthread_mutex_lock(&recs_lock);
+  size_t n = 0, cap = 64;
+  uint64_t *owned = malloc(cap * sizeof(*owned));
+  for (size_t i = 0; i < hcap; i++) {
+    if (!htab[i].handle || !htab[i].rec || htab[i].rec->owner != (uint64_t)(uintptr_t)device) continue;
+    if (n == cap) owned = realloc(owned, (cap *= 2) * sizeof(*owned));
+    owned[n++] = htab[i].handle;
+  }
+  for (size_t i = 0; i < n; i++) handle_died(owned[i]);
+  pthread_mutex_unlock(&recs_lock);
+  free(owned);
+  gen_vkDestroyDevice(device, a);
+}
 
 VKAPI_ATTR VkResult VKAPI_CALL shim_vkCreateDescriptorPool(VkDevice device, const VkDescriptorPoolCreateInfo *ci,
                                                            const VkAllocationCallbacks *a, VkDescriptorPool *out) {
@@ -975,6 +1032,20 @@ static uint32_t host_type(struct helper *h) {
   return 0;
 }
 
+static int device_queues(uint64_t device, VkQueue *out, int max);
+
+// Waits at most [ns] for a queue's work to finish, through the driver directly (the checkpoint's own).
+static VkResult queue_idle_for(VkDevice device, VkQueue queue, uint64_t ns) {
+  VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, NULL, 0};
+  VkFence f = VK_NULL_HANDLE;
+  if (down.vkCreateFence(device, &fi, NULL, &f) != VK_SUCCESS) return VK_ERROR_INITIALIZATION_FAILED;
+  VkResult r = down.vkQueueSubmit(queue, 0, NULL, f);
+  if (r == VK_SUCCESS) r = down.vkWaitForFences(device, 1, &f, VK_TRUE, ns);
+  // a fence still pending stays: the driver's queue still holds it
+  if (r != VK_TIMEOUT) down.vkDestroyFence(device, f, NULL);
+  return r;
+}
+
 // Copies between a device memory object and host memory through a buffer bound over the whole object.
 static int memory_copy(struct helper *h, VkDeviceMemory mem, uint64_t size, void *host, int to_device) {
   VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, NULL, 0, size,
@@ -1004,11 +1075,12 @@ static int memory_copy(struct helper *h, VkDeviceMemory mem, uint64_t size, void
   down.vkEndCommandBuffer(cb);
   VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, NULL, 0, NULL, NULL, 1, &cb, 0, NULL};
   down.vkQueueSubmit(h->queue, 1, &si, VK_NULL_HANDLE);
-  down.vkQueueWaitIdle(h->queue);
-  if (!to_device) memcpy(host, map, size);
+  // behind other work, which may wait on another process
+  int idle = queue_idle_for(h->device, h->queue, 10000000000ULL) == VK_SUCCESS;
+  if (!to_device && idle) memcpy(host, map, size);
   down.vkFreeCommandBuffers(h->device, h->pool, 1, &cb);
   down.vkUnmapMemory(h->device, stage_mem);
-  ok = 0;
+  ok = idle ? 0 : -1;
 out:
   if (stage) down.vkDestroyBuffer(h->device, stage, NULL);
   if (stage_mem) down.vkFreeMemory(h->device, stage_mem, NULL);
@@ -1018,16 +1090,45 @@ out:
 
 static int is_type(struct shim_rec *r, VkObjectType t) { return shim_cmd_objtype[r->cmd] == t; }
 
+// Only timeline semaphores have a value; asking a binary one for it calls into nothing in the driver.
+static int timeline_semaphore(struct shim_rec *r) {
+  if (r->cmd != SHIM_vkCreateSemaphore) return 0;
+  const VkSemaphoreCreateInfo *ci = ((struct rec_vkCreateSemaphore *)r)->pCreateInfo;
+  for (const VkBaseInStructure *p = ci ? ci->pNext : NULL; p; p = p->pNext)
+    if (p->sType == VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO)
+      return ((const VkSemaphoreTypeCreateInfo *)p)->semaphoreType == VK_SEMAPHORE_TYPE_TIMELINE;
+  return 0;
+}
+
+static uint64_t now_ns(void);
+
 static int checkpoint(void) {
+  uint64_t began = now_ns();
   if (gate_close(10000) != 0) {
-    shim_log("checkpoint: calls did not drain");
+    pthread_mutex_lock(&gates_lock);
+    for (struct gate *g = gates; g; g = g->next)
+      if (__atomic_load_n(&g->active, __ATOMIC_SEQ_CST) > 0)
+        shim_log("checkpoint: thread %d is still in %s", g->tid, g->cmd >= 0 ? shim_cmd_names[g->cmd] : "a call");
+    pthread_mutex_unlock(&gates_lock);
     gate_open();
     return -1;
   }
+  // Let the GPU finish, for a while: work waiting on another process's semaphore never would, and is
+  // not in the snapshot anyway.
+  uint64_t devices[16];
+  int ndevices = 0;
   pthread_mutex_lock(&recs_lock);
-  // let the GPU finish, then save what lives only on it
-  for (struct shim_rec *r = recs_head; r; r = r->next)
-    if (is_type(r, VK_OBJECT_TYPE_DEVICE) && r->made[0].live) down.vkDeviceWaitIdle((VkDevice)(uintptr_t)r->made[0].handle);
+  for (struct shim_rec *r = recs_head; r && ndevices < 16; r = r->next)
+    if (is_type(r, VK_OBJECT_TYPE_DEVICE) && r->made[0].live) devices[ndevices++] = r->made[0].handle;
+  pthread_mutex_unlock(&recs_lock);
+  for (int d = 0; d < ndevices; d++) {
+    VkQueue queues[64];
+    int n = device_queues(devices[d], queues, 64);
+    for (int i = 0; i < n; i++)
+      if (queue_idle_for((VkDevice)(uintptr_t)devices[d], queues[i], 3000000000ULL) != VK_SUCCESS)
+        shim_log("checkpoint: queue %p still busy; its pending work is left out", (void *)queues[i]);
+  }
+  pthread_mutex_lock(&recs_lock);
   uint64_t saved_bytes = 0;
   for (struct shim_rec *r = recs_head; r; r = r->next) {
     if (is_type(r, VK_OBJECT_TYPE_DEVICE_MEMORY) && r->made[0].live) {
@@ -1038,39 +1139,47 @@ static int checkpoint(void) {
         // process is stopped.
         memcpy(st->saved, st->mapped, st->alloc_size);
       } else {
-        struct helper h;
-        if (helper_open(&h, r->owner) == 0) {
-          if (memory_copy(&h, (VkDeviceMemory)(uintptr_t)r->made[0].handle, st->alloc_size, st->saved, 0) != 0)
-            shim_log("memory %llx not read back", (unsigned long long)r->made[0].handle);
-          helper_close(&h);
+        // The GPU's memory is the CPU's here: a mapping reads it without queueing behind other work.
+        void *p = NULL;
+        VkDevice dev = (VkDevice)(uintptr_t)r->owner;
+        VkDeviceMemory mem = (VkDeviceMemory)(uintptr_t)r->made[0].handle;
+        if (!st->mapped && down.vkMapMemory(dev, mem, 0, VK_WHOLE_SIZE, 0, &p) == VK_SUCCESS && p) {
+          memcpy(st->saved, p, st->alloc_size);
+          down.vkUnmapMemory(dev, mem);
+        } else {
+          struct helper h;
+          if (helper_open(&h, r->owner) == 0) {
+            if (memory_copy(&h, mem, st->alloc_size, st->saved, 0) != 0)
+              shim_log("memory %llx not read back", (unsigned long long)r->made[0].handle);
+            helper_close(&h);
+          }
         }
       }
       saved_bytes += st->alloc_size;
     }
-    if (is_type(r, VK_OBJECT_TYPE_FENCE) && r->made[0].live)
-      state_get(r->made[0].handle, 1)->status =
-          down.vkGetFenceStatus((VkDevice)(uintptr_t)r->owner, (VkFence)(uintptr_t)r->made[0].handle) == VK_SUCCESS;
+    if (is_type(r, VK_OBJECT_TYPE_FENCE) && r->made[0].live) {
+      struct obj_state *st = state_get(r->made[0].handle, 1);
+      st->status = st->in_flight ||
+                   down.vkGetFenceStatus((VkDevice)(uintptr_t)r->owner, (VkFence)(uintptr_t)r->made[0].handle) == VK_SUCCESS;
+    }
     if (is_type(r, VK_OBJECT_TYPE_EVENT) && r->made[0].live)
       state_get(r->made[0].handle, 1)->status =
           down.vkGetEventStatus((VkDevice)(uintptr_t)r->owner, (VkEvent)(uintptr_t)r->made[0].handle) == VK_EVENT_SET;
-    if (is_type(r, VK_OBJECT_TYPE_SEMAPHORE) && r->made[0].live && down.vkGetSemaphoreCounterValue) {
+    if (is_type(r, VK_OBJECT_TYPE_SEMAPHORE) && r->made[0].live && timeline_semaphore(r) && down.vkGetSemaphoreCounterValue) {
       uint64_t v = 0;
+      struct obj_state *st = state_get(r->made[0].handle, 1);
       if (down.vkGetSemaphoreCounterValue((VkDevice)(uintptr_t)r->owner, (VkSemaphore)(uintptr_t)r->made[0].handle, &v) == VK_SUCCESS)
-        state_get(r->made[0].handle, 1)->status = (int64_t)v;
+        st->status = (int64_t)(v > st->pending_max ? v : st->pending_max);
     }
   }
-  // tear the driver down, newest first
+  // Let the driver go. The process is stopped and saved next, and a restore builds everything anew, so
+  // only what runs threads of the driver's own goes: swapchains (their present threads), then the
+  // devices (their queue threads) and instances. The objects in them are left as they are; destroying
+  // tens of thousands one by one takes longer than the checkpoint may.
   for (struct shim_rec *r = recs_tail; r; r = r->prev) {
-    VkObjectType t = shim_cmd_objtype[r->cmd];
-    if (t == VK_OBJECT_TYPE_UNKNOWN || t == VK_OBJECT_TYPE_DEVICE || t == VK_OBJECT_TYPE_INSTANCE ||
-        t == VK_OBJECT_TYPE_COMMAND_BUFFER || t == VK_OBJECT_TYPE_DESCRIPTOR_SET || t == VK_OBJECT_TYPE_QUEUE ||
-        t == VK_OBJECT_TYPE_PHYSICAL_DEVICE)
-      continue;
-    for (size_t i = 0; i < r->nmade; i++) {
-      if (!r->made[i].live || !r->made[i].handle) continue;
-      if (t == VK_OBJECT_TYPE_DEVICE_MEMORY && state_get(r->made[i].handle, 1)->mapped) continue;
-      if (!shim_destroy_object(t, r->owner, r->made[i].handle)) shim_log("cannot destroy object type %d", t);
-    }
+    if (shim_cmd_objtype[r->cmd] != VK_OBJECT_TYPE_SWAPCHAIN_KHR) continue;
+    for (size_t i = 0; i < r->nmade; i++)
+      if (r->made[i].live && r->made[i].handle) shim_destroy_object(VK_OBJECT_TYPE_SWAPCHAIN_KHR, r->owner, r->made[i].handle);
   }
   for (struct shim_rec *r = recs_tail; r; r = r->prev)
     if (is_type(r, VK_OBJECT_TYPE_DEVICE) && r->made[0].live) {
@@ -1086,7 +1195,8 @@ static int checkpoint(void) {
   for (struct shim_rec *r = recs_head; r; r = r->next) nrec++;
   shim_log("checkpoint: %d records", nrec);
   pthread_mutex_unlock(&recs_lock);
-  shim_log("checkpoint: driver torn down, %llu MB of device memory saved", (unsigned long long)(saved_bytes >> 20));
+  shim_log("checkpoint: driver let go, %llu MB of device memory saved in %llu ms", (unsigned long long)(saved_bytes >> 20),
+           (unsigned long long)((now_ns() - began) / 1000000));
   return 0;  // the gate stays closed: the process is about to be stopped
 }
 
@@ -1197,17 +1307,32 @@ static int swapchain_lost(VkSwapchainKHR sc) {
   return st && st->lost;
 }
 
+static uint64_t now_ns(void);
+static uint64_t wait_slice(uint64_t timeout, uint64_t start, int *last);
+
 // After a restore the application's idea of which images it holds is stale: it is told to recreate the
-// swapchain, which it does with the old one as oldSwapchain.
+// swapchain, which it does with the old one as oldSwapchain. Waiting for an image is sliced (see waits).
 VKAPI_ATTR VkResult VKAPI_CALL shim_vkAcquireNextImageKHR(VkDevice device, VkSwapchainKHR sc, uint64_t timeout, VkSemaphore sem,
                                                           VkFence fence, uint32_t *index) {
-  if (swapchain_lost(sc)) return VK_ERROR_OUT_OF_DATE_KHR;
-  return gen_vkAcquireNextImageKHR(device, sc, timeout, sem, fence, index);
+  uint64_t start = now_ns();
+  for (;;) {
+    if (swapchain_lost(sc)) return VK_ERROR_OUT_OF_DATE_KHR;
+    int last;
+    VkResult r = gen_vkAcquireNextImageKHR(device, sc, wait_slice(timeout, start, &last), sem, fence, index);
+    if ((r != VK_TIMEOUT && r != VK_NOT_READY) || last) return r;
+  }
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL shim_vkAcquireNextImage2KHR(VkDevice device, const VkAcquireNextImageInfoKHR *info, uint32_t *index) {
-  if (swapchain_lost(info->swapchain)) return VK_ERROR_OUT_OF_DATE_KHR;
-  return gen_vkAcquireNextImage2KHR(device, info, index);
+  uint64_t start = now_ns();
+  VkAcquireNextImageInfoKHR slice = *info;
+  for (;;) {
+    if (swapchain_lost(info->swapchain)) return VK_ERROR_OUT_OF_DATE_KHR;
+    int last;
+    slice.timeout = wait_slice(info->timeout, start, &last);
+    VkResult r = gen_vkAcquireNextImage2KHR(device, &slice, index);
+    if ((r != VK_TIMEOUT && r != VK_NOT_READY) || last) return r;
+  }
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL shim_vkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *info) {
@@ -1226,6 +1351,66 @@ VKAPI_ATTR VkResult VKAPI_CALL shim_vkQueuePresentKHR(VkQueue queue, const VkPre
   }
   for (uint32_t i = 0; info->pResults && i < info->swapchainCount; i++) info->pResults[i] = VK_ERROR_OUT_OF_DATE_KHR;
   return VK_ERROR_OUT_OF_DATE_KHR;
+}
+
+/* ------------------------------------------------------- waits */
+
+
+// Calls that wait wait in slices, each its own call through the gate. A thread waiting on another
+// process (a fence that process's work signals, an image its compositor releases) is then outside the
+// driver between slices, so a checkpoint never waits for it; its next slice waits at the gate until the
+// restore, and goes on with the rebuilt objects.
+#define WAIT_SLICE_NS 20000000ULL
+
+static uint64_t now_ns(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (uint64_t)t.tv_sec * 1000000000ULL + (uint64_t)t.tv_nsec;
+}
+
+// The next slice of a wait with [timeout] that started at [start]; 0 when the time is up.
+static uint64_t wait_slice(uint64_t timeout, uint64_t start, int *last) {
+  uint64_t spent = now_ns() - start;
+  uint64_t left = timeout == UINT64_MAX ? UINT64_MAX : (spent >= timeout ? 0 : timeout - spent);
+  *last = left <= WAIT_SLICE_NS;
+  return *last ? left : WAIT_SLICE_NS;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL shim_vkWaitForFences(VkDevice device, uint32_t count, const VkFence *fences, VkBool32 all,
+                                                    uint64_t timeout) {
+  uint64_t start = now_ns();
+  for (;;) {
+    int last;
+    VkResult r = gen_vkWaitForFences(device, count, fences, all, wait_slice(timeout, start, &last));
+    if (r != VK_TIMEOUT || last) return r;
+  }
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL shim_vkWaitSemaphores(VkDevice device, const VkSemaphoreWaitInfo *info, uint64_t timeout) {
+  uint64_t start = now_ns();
+  for (;;) {
+    int last;
+    VkResult r = gen_vkWaitSemaphores(device, info, wait_slice(timeout, start, &last));
+    if (r != VK_TIMEOUT || last) return r;
+  }
+}
+
+// Queue and device idle waits stay the driver's: a fence behind a queue's work can wait for semaphores
+// a destroyed swapchain will never signal, where the driver's own idle wait only waits for submitted work.
+VKAPI_ATTR VkResult VKAPI_CALL shim_vkQueueWaitIdle(VkQueue queue) { return gen_vkQueueWaitIdle(queue); }
+VKAPI_ATTR VkResult VKAPI_CALL shim_vkDeviceWaitIdle(VkDevice device) { return gen_vkDeviceWaitIdle(device); }
+
+// The queues a device handed out.
+static int device_queues(uint64_t device, VkQueue *out, int max) {
+  int n = 0;
+  pthread_mutex_lock(&recs_lock);
+  for (size_t i = 0; i < hcap && n < max; i++) {
+    struct shim_rec *r = htab[i].rec;
+    if (!htab[i].handle || !r || r->owner != device) continue;
+    if (r->cmd == SHIM_vkGetDeviceQueue || r->cmd == SHIM_vkGetDeviceQueue2) out[n++] = (VkQueue)(uintptr_t)htab[i].handle;
+  }
+  pthread_mutex_unlock(&recs_lock);
+  return n;
 }
 
 /* ------------------------------------------------------- restore */

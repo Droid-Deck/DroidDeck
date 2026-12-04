@@ -109,105 +109,113 @@ static long pm_waited(long r, int *status) {
 
 /* ------------------------------------------------- the interposed calls */
 
+// Each call translates its ids and goes on to the next definition, libc's. The calls the native hook
+// emulates for programs handed off to app workers (kill, killpg, getppid and the waits) are not here: the
+// hook works in the ids programs see, and its own system calls are translated where they reach the
+// kernel (dd_pid_translate_syscall).
+#define NEXT(name)                                                     \
+  static __typeof__(&name) next_##name;                                \
+  if (!next_##name) next_##name = (__typeof__(&name))dlsym(RTLD_NEXT, #name)
+
+// Nothing else emulates these, and a next definition that calls them again would come back here and
+// translate a translated id: straight to the kernel.
 pid_t getpid(void) { return pm_to_virtual((int32_t)SYS(SYS_getpid)); }
 pid_t gettid(void) { return pm_to_virtual((int32_t)SYS(SYS_gettid)); }
-pid_t getppid(void) { return pm_to_virtual((int32_t)SYS(SYS_getppid)); }
-int kill(pid_t pid, int sig) { return (int)pm_ret(SYS(SYS_kill, pm_pid_arg(pid), sig)); }
-int killpg(pid_t pgrp, int sig) { return kill(-pgrp, sig); }
-int tgkill(pid_t tgid, pid_t tid, int sig) { return (int)pm_ret(SYS(SYS_tgkill, pm_to_real(tgid), pm_to_real(tid), sig)); }
-
+int tgkill(pid_t tgid, pid_t tid, int sig) {
+  NEXT(tgkill);
+  return next_tgkill(pm_to_real(tgid), pm_to_real(tid), sig);
+}
 int sigqueue(pid_t pid, int sig, const union sigval value) {
-  siginfo_t info;
-  memset(&info, 0, sizeof(info));
-  info.si_signo = sig;
-  info.si_code = SI_QUEUE;
-  info.si_pid = (pid_t)SYS(SYS_getpid);
-  info.si_uid = getuid();
-  info.si_value = value;
-  return (int)pm_ret(SYS(SYS_rt_sigqueueinfo, pm_pid_arg(pid), sig, &info));
-}
-
-pid_t wait4(pid_t pid, int *status, int options, struct rusage *usage) {
-  long r = pm_ret(SYS(SYS_wait4, pm_pid_arg(pid), status, options, usage));
-  return (pid_t)pm_waited(r, status);
-}
-pid_t waitpid(pid_t pid, int *status, int options) { return wait4(pid, status, options, NULL); }
-pid_t wait(int *status) { return wait4(-1, status, 0, NULL); }
-pid_t wait3(int *status, int options, struct rusage *usage) { return wait4(-1, status, options, usage); }
-
-int waitid(idtype_t idtype, id_t id, siginfo_t *info, int options) {
-  long real = (idtype == P_PID || idtype == P_PGID) ? pm_to_real((int32_t)id) : (long)id;
-  long r = pm_ret(SYS(SYS_waitid, idtype, real, info, options, 0));
-  if (r == 0 && info && info->si_pid > 0) info->si_pid = pm_to_virtual(info->si_pid);
-  return (int)r;
+  NEXT(sigqueue);
+  return next_sigqueue((pid_t)pm_pid_arg(pid), sig, value);
 }
 
 pid_t getpgid(pid_t pid) {
-  long r = pm_ret(SYS(SYS_getpgid, pm_pid_arg(pid)));
-  return r > 0 ? pm_to_virtual((int32_t)r) : (pid_t)r;
+  NEXT(getpgid);
+  pid_t r = next_getpgid((pid_t)pm_pid_arg(pid));
+  return pm && r > 0 ? pm_to_virtual(r) : r;
 }
-pid_t getpgrp(void) { return getpgid(0); }
+pid_t getpgrp(void) {
+  NEXT(getpgrp);
+  pid_t r = next_getpgrp();
+  return pm && r > 0 ? pm_to_virtual(r) : r;
+}
 pid_t getsid(pid_t pid) {
-  long r = pm_ret(SYS(SYS_getsid, pm_pid_arg(pid)));
-  return r > 0 ? pm_to_virtual((int32_t)r) : (pid_t)r;
+  NEXT(getsid);
+  pid_t r = next_getsid((pid_t)pm_pid_arg(pid));
+  return pm && r > 0 ? pm_to_virtual(r) : r;
 }
-int setpgid(pid_t pid, pid_t pgid) { return (int)pm_ret(SYS(SYS_setpgid, pm_pid_arg(pid), pm_pid_arg(pgid))); }
+int setpgid(pid_t pid, pid_t pgid) {
+  NEXT(setpgid);
+  return next_setpgid((pid_t)pm_pid_arg(pid), (pid_t)pm_pid_arg(pgid));
+}
 
 int sched_setaffinity(pid_t pid, size_t size, const cpu_set_t *set) {
-  return (int)pm_ret(SYS(SYS_sched_setaffinity, pm_pid_arg(pid), size, set));
+  NEXT(sched_setaffinity);
+  return next_sched_setaffinity((pid_t)pm_pid_arg(pid), size, set);
 }
 int sched_getaffinity(pid_t pid, size_t size, cpu_set_t *set) {
-  long r = pm_ret(SYS(SYS_sched_getaffinity, pm_pid_arg(pid), size, set));
-  if (r > 0 && (size_t)r < size) memset((char *)set + r, 0, size - (size_t)r);
-  return r < 0 ? -1 : 0;
+  NEXT(sched_getaffinity);
+  return next_sched_getaffinity((pid_t)pm_pid_arg(pid), size, set);
 }
 int sched_setscheduler(pid_t pid, int policy, const struct sched_param *param) {
-  return (int)pm_ret(SYS(SYS_sched_setscheduler, pm_pid_arg(pid), policy, param));
+  NEXT(sched_setscheduler);
+  return next_sched_setscheduler((pid_t)pm_pid_arg(pid), policy, param);
 }
-int sched_getscheduler(pid_t pid) { return (int)pm_ret(SYS(SYS_sched_getscheduler, pm_pid_arg(pid))); }
+int sched_getscheduler(pid_t pid) {
+  NEXT(sched_getscheduler);
+  return next_sched_getscheduler((pid_t)pm_pid_arg(pid));
+}
 int sched_setparam(pid_t pid, const struct sched_param *param) {
-  return (int)pm_ret(SYS(SYS_sched_setparam, pm_pid_arg(pid), param));
+  NEXT(sched_setparam);
+  return next_sched_setparam((pid_t)pm_pid_arg(pid), param);
 }
 int sched_getparam(pid_t pid, struct sched_param *param) {
-  return (int)pm_ret(SYS(SYS_sched_getparam, pm_pid_arg(pid), param));
+  NEXT(sched_getparam);
+  return next_sched_getparam((pid_t)pm_pid_arg(pid), param);
 }
 int setpriority(__priority_which_t which, id_t who, int prio) {
-  long w = which == PRIO_PROCESS ? pm_pid_arg((long)who) : (long)who;
-  return (int)pm_ret(SYS(SYS_setpriority, which, w, prio));
+  NEXT(setpriority);
+  return next_setpriority(which, which == PRIO_PROCESS ? (id_t)pm_pid_arg((long)who) : who, prio);
 }
 int getpriority(__priority_which_t which, id_t who) {
-  long w = which == PRIO_PROCESS ? pm_pid_arg((long)who) : (long)who;
-  long r = SYS(SYS_getpriority, which, w);
-  if ((unsigned long)r > -4096UL) return (int)pm_ret(r);
-  return 20 - (int)r;  // the kernel returns 20 - nice
+  NEXT(getpriority);
+  return next_getpriority(which, which == PRIO_PROCESS ? (id_t)pm_pid_arg((long)who) : who);
 }
 int prlimit(pid_t pid, __rlimit_resource_t resource, const struct rlimit *new, struct rlimit *old) {
-  return (int)pm_ret(SYS(SYS_prlimit64, pm_pid_arg(pid), resource, new, old));
+  NEXT(prlimit);
+  return next_prlimit((pid_t)pm_pid_arg(pid), resource, new, old);
 }
 int prlimit64(pid_t pid, __rlimit_resource_t resource, const struct rlimit64 *new, struct rlimit64 *old) {
-  return (int)pm_ret(SYS(SYS_prlimit64, pm_pid_arg(pid), resource, new, old));
+  NEXT(prlimit64);
+  return next_prlimit64((pid_t)pm_pid_arg(pid), resource, new, old);
 }
-int pidfd_open(pid_t pid, unsigned int flags) { return (int)pm_ret(SYS(SYS_pidfd_open, pm_pid_arg(pid), flags)); }
+int pidfd_open(pid_t pid, unsigned int flags) {
+  NEXT(pidfd_open);
+  return next_pidfd_open((pid_t)pm_pid_arg(pid), flags);
+}
 
 // syscall() with a pid-carrying number, from the preload's own syscall() override.
 int dd_pid_syscall(long number, const long *args, long *ret) __attribute__((visibility("hidden")));
 int dd_pid_syscall(long number, const long *args, long *ret) {
   if (!pm) return 0;
+  // A raw syscall() stays raw, translated: the native hook makes these itself, and going through the libc
+  // calls above would come back here.
   switch (number) {
     case SYS_getpid:
-      *ret = getpid();
+      *ret = pm_to_virtual((int32_t)SYS(SYS_getpid));
       return 1;
     case SYS_gettid:
-      *ret = gettid();
+      *ret = pm_to_virtual((int32_t)SYS(SYS_gettid));
       return 1;
     case SYS_getppid:
-      *ret = getppid();
+      *ret = pm_to_virtual((int32_t)SYS(SYS_getppid));
       return 1;
     case SYS_kill:
-      *ret = kill((pid_t)args[0], (int)args[1]);
+      *ret = pm_ret(SYS(SYS_kill, pm_pid_arg(args[0]), args[1]));
       return 1;
     case SYS_tgkill:
-      *ret = tgkill((pid_t)args[0], (pid_t)args[1], (int)args[2]);
+      *ret = pm_ret(SYS(SYS_tgkill, pm_to_real((int32_t)args[0]), pm_to_real((int32_t)args[1]), args[2]));
       return 1;
     case SYS_tkill:
       *ret = pm_ret(SYS(SYS_tkill, pm_to_real((int32_t)args[0]), args[1]));
@@ -219,13 +227,17 @@ int dd_pid_syscall(long number, const long *args, long *ret) {
       *ret = pm_ret(SYS(SYS_rt_tgsigqueueinfo, pm_to_real((int32_t)args[0]), pm_to_real((int32_t)args[1]), args[2], args[3]));
       return 1;
     case SYS_wait4:
-      *ret = wait4((pid_t)args[0], (int *)args[1], (int)args[2], (struct rusage *)args[3]);
+      *ret = pm_waited(pm_ret(SYS(SYS_wait4, pm_pid_arg(args[0]), args[1], args[2], args[3])), (int *)args[1]);
       return 1;
-    case SYS_waitid:
-      *ret = waitid((idtype_t)args[0], (id_t)args[1], (siginfo_t *)args[2], (int)args[3]);
+    case SYS_waitid: {
+      long id = (args[0] == P_PID || args[0] == P_PGID) ? pm_to_real((int32_t)args[1]) : args[1];
+      siginfo_t *info = (siginfo_t *)args[2];
+      *ret = pm_ret(SYS(SYS_waitid, args[0], id, info, args[3], args[4]));
+      if (*ret == 0 && info && info->si_pid > 0) info->si_pid = pm_to_virtual(info->si_pid);
       return 1;
+    }
     case SYS_pidfd_open:
-      *ret = pidfd_open((pid_t)args[0], (unsigned)args[1]);
+      *ret = pm_ret(SYS(SYS_pidfd_open, pm_pid_arg(args[0]), args[1]));
       return 1;
     case SYS_sched_setaffinity:
     case SYS_sched_getaffinity:
@@ -239,6 +251,11 @@ int dd_pid_syscall(long number, const long *args, long *ret) {
   }
   return 0;
 }
+
+// For the native hook's raw system calls (its call_orig_syscall), which reach the kernel past this
+// preload's syscall().
+int dd_pid_translate_syscall(long number, const long *args, long *ret) __attribute__((visibility("default")));
+int dd_pid_translate_syscall(long number, const long *args, long *ret) { return dd_pid_syscall(number, args, ret); }
 
 static int pm_map(int fd) {
   long p = SYS(SYS_mmap, 0, sizeof(struct pm_table), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
