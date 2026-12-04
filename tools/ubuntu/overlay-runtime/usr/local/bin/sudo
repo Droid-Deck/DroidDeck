@@ -79,7 +79,9 @@ elif ! command -v "$1" >/dev/null 2>&1; then
   exit 1
 fi
 
-if [ "$(id -u)" = 0 ]; then
+# An ordinary user of the native userland (droiddeck-user): the hook starts the command as root
+[ "${DDNATV_USER:-}" = app ] && export DDNATV_BECOME=root
+if [ "$(id -u)" = 0 ] || [ -n "${DDNATV_BECOME:-}" ]; then
   [ "$background" = 1 ] && { "$@" & exit 0; }
   exec "$@"
 fi

@@ -25,6 +25,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.ViewSidebar
+import androidx.compose.material.icons.outlined.Wallpaper
+import androidx.compose.material.icons.outlined.CropFree
+import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.DesktopAccessDisabled
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.ExpandLess
@@ -236,6 +241,10 @@ internal val SecondScreenMode.icon: ImageVector get() = when (this) {
     SecondScreenMode.DECK_CONTROLS -> Icons.Outlined.SportsEsports
     SecondScreenMode.CUSTOM_CONTROLS -> Icons.Outlined.Tune
     SecondScreenMode.DASHBOARD -> Icons.Outlined.Dashboard
+    SecondScreenMode.GUIDES -> Icons.Outlined.MenuBook
+    SecondScreenMode.MIRROR -> Icons.Outlined.CropFree
+    SecondScreenMode.STEAM_QAM -> Icons.Outlined.ViewSidebar
+    SecondScreenMode.ART -> Icons.Outlined.Wallpaper
     SecondScreenMode.DESKTOP -> Icons.Outlined.DesktopWindows
 }
 
@@ -328,6 +337,24 @@ internal fun sessionBarModel(
 
 internal fun deckPanelTabs(context: Context, selected: DeckPanel, onSelect: (DeckPanel) -> Unit) =
     BarTabs(DeckPanel.entries.map { context.getString(it.label) }, selected.ordinal) { onSelect(DeckPanel.entries[it]) }
+
+internal fun padKeysView(
+    context: Context, steam: Boolean, onMenu: () -> Unit, onSteam: () -> Unit, onQam: () -> Unit,
+): ComposeView = ComposeView(context).apply {
+    setContent { DroidDeckTheme { PadKeys(steam, onMenu, onSteam, onQam) } }
+}
+
+@Composable
+internal fun PadKeys(steam: Boolean, onMenu: () -> Unit, onSteam: () -> Unit, onQam: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = if (steam) Arrangement.SpaceBetween else Arrangement.Center,
+    ) {
+        if (steam) BarActions(null, false, onSteam, null)
+        BarActions(onMenu, false, null, null)
+        if (steam) BarActions(null, false, null, onQam)
+    }
+}
 
 internal fun bottomScreenBarView(context: Context, model: () -> BottomBarModel): ComposeView = ComposeView(context).apply {
     setContent { DroidDeckTheme { BottomScreenBar(model()) } }

@@ -205,10 +205,12 @@ internal fun PrimaryButton(
     large: Boolean = false,
     icon: ImageVector? = null,
     fill: Boolean = false,
+    progress: Float? = null,
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
+    val shownProgress by animateFloatAsState(progress?.coerceIn(0f, 1f) ?: 0f, Motion.tw(300), label = "btnProgress")
     val pillMode = LocalPillButtons.current
     val btnShape = if (pillMode) CircleShape else Shape12
     val outlined = LocalGradientOutline.current && enabled
@@ -234,6 +236,11 @@ internal fun PrimaryButton(
             .graphicsLayer { alpha = if (LaunchOrigin.flooding === placed) 0f else 1f; scaleX = scale; scaleY = scale; shadowElevation = if (enabled) lift.dp.toPx() else 0f; shape = btnShape; clip = false; ambientShadowColor = pal.signal; spotShadowColor = pal.signal }
             .clip(btnShape)
             .background(if (enabled) Brush.linearGradient(listOf(colors.primary, pal.primary2)) else Brush.linearGradient(listOf(colors.surfaceVariant, colors.surfaceVariant)))
+            .then(if (progress != null) Modifier.drawBehind {
+                val done = size.width * shownProgress
+                if (enabled) drawRect(Color.Black.copy(alpha = 0.32f), topLeft = androidx.compose.ui.geometry.Offset(done, 0f), size = androidx.compose.ui.geometry.Size(size.width - done, size.height))
+                else drawRect(pal.signal.copy(alpha = 0.4f), size = androidx.compose.ui.geometry.Size(done, size.height))
+            } else Modifier)
             .then(if (enabled) Modifier else Modifier.border(1.dp, pal.line2, btnShape))
             .then(if (outlined) Modifier.border(2.dp, Brush.linearGradient(listOf(pal.primary2, colors.primary)), btnShape) else Modifier)
             .glideBorder(hot, btnShape, pal.signal, hotFillAlpha = 0f)
@@ -301,7 +308,8 @@ internal fun SecondaryButton(text: String, enabled: Boolean = true, compact: Boo
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier.paneItem("btn:$text").downToFirstTile().heightIn(min = if (pill) 40.dp else if (compact) 44.dp else 48.dp).graphicsLayer { scaleX = scale; scaleY = scale }.clip(shape).background(fill).glideBorder(hot, shape, pal.signal, if (pill) Color.White.copy(alpha = 0.14f) else pal.line2)
-            .alpha(if (enabled) 1f else 0.5f)
+            // The label always gets a layer of its own: sharing one with the fill and outline, they did not draw under the agent's latest reply.
+            .graphicsLayer { alpha = if (enabled) 1f else 0.5f }
             .hoverable(src).clickable(role = androidx.compose.ui.semantics.Role.Button, interactionSource = src, indication = LocalIndication.current, enabled = enabled, onClick = onClick)
             .controllerConfirm(enabled = enabled, onClick = onClick)
             .padding(horizontal = if (pill) 16.dp else if (compact) 10.dp else 16.dp, vertical = if (pill) 8.dp else if (compact) 7.dp else 11.dp),

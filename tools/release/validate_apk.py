@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -38,6 +39,39 @@ def compilation_state(run, jobs):
                 return "pending"
             return "success" if job["conclusion"] == "success" else "failure"
     return "failure" if run["status"] == "completed" else "pending"
+
+
+def run_state(run):
+    if run["status"] != "completed":
+        return "pending"
+    return "success" if run["conclusion"] == "success" else "failure"
+
+
+def latest_run(repo, workflow, sha, source_event):
+    query = urlencode({"head_sha": sha, "event": source_event, "per_page": 20})
+    runs = api(f"repos/{repo}/actions/workflows/{workflow}/runs?{query}")["workflow_runs"]
+    runs = [item for item in runs if item["head_sha"] == sha]
+    return max(runs, key=lambda item: item["id"]) if runs else None
+
+
+def pull_request_run_base(run, sha):
+    # A PR can reopen at the same head SHA after main advances. Do not mix results
+    # from different event snapshots, even if both workflows individually passed.
+    title = run.get("display_title") or ""
+    match = re.search(rf" on {re.escape(sha)} against ([0-9a-f]{{40}})$", title)
+    return match[1] if match else None
+
+
+def combined_state(build, tests):
+    if build == "failure":
+        return "failure", "APK compilation failed"
+    if tests == "failure":
+        return "failure", "Unit tests failed"
+    if build == "pending":
+        return "pending", "Source validated; awaiting APK compilation"
+    if tests == "pending":
+        return "pending", "APK compiled; awaiting unit tests"
+    return "success", "Source validation, APK compilation and unit tests passed"
 
 
 def fetch_source(ref, sha):
@@ -123,19 +157,25 @@ def main():
             state = "success"
             description = "Source validated; no APK source changes"
             return
-        query = urlencode({"head_sha": sha, "event": source_event, "per_page": 20})
-        runs = api(f"repos/{repo}/actions/workflows/build.yml/runs?{query}")["workflow_runs"]
-        runs = [item for item in runs if item["head_sha"] == sha]
-        if runs:
-            latest = max(runs, key=lambda item: item["id"])
+        build_state = tests_state = "pending"
+        latest = latest_run(repo, "build.yml", sha, source_event)
+        if latest:
             jobs = api(f"repos/{repo}/actions/runs/{latest['id']}/jobs?per_page=100")["jobs"]
-            state = compilation_state(latest, jobs)
+            build_state = compilation_state(latest, jobs)
             target = latest["html_url"]
-        else:
-            state = "pending"
-        description = {"pending": "Source validated; awaiting APK compilation",
-                       "success": "Source validation and APK compilation passed",
-                       "failure": "APK compilation failed"}[state]
+        tests = latest_run(repo, "unit-tests.yml", sha, source_event)
+        if tests:
+            if pr and latest and build_state == "success":
+                build_base = pull_request_run_base(latest, sha)
+                tests_base = pull_request_run_base(tests, sha)
+                if not build_base or build_base != tests_base:
+                    state = "pending"
+                    description = "APK and unit tests must run against the same main commit"
+                    return
+            tests_state = run_state(tests)
+            if tests_state == "failure" and build_state != "failure":
+                target = tests["html_url"]
+        state, description = combined_state(build_state, tests_state)
     finally:
         api(f"repos/{repo}/statuses/{sha}", "--method", "POST",
             "-f", "context=Build APK", "-f", f"state={state}",

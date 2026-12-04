@@ -453,7 +453,7 @@ private fun StoreDot(store: Store, signedIn: Boolean) {
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun StoreChips(
+internal fun StoreChips(
     selected: String, focused: String?, tabs: List<StoreTab>,
     onStore: (Store) -> Unit, onSettings: (Rect?) -> Unit, onFocusChip: (String?) -> Unit,
 ) {
@@ -470,27 +470,42 @@ private fun StoreChips(
     val tabScroll = rememberScrollState()
     Box(Modifier.fillMaxWidth()) {
         Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Box(Modifier.weight(1f).edgeFade(tabScroll).horizontalScroll(tabScroll)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.focusGroup()) {
-                    for (tab in tabs) {
-                        val store = tab.store
-                        if (tab.shown) {
-                            val signedIn = StoresState.isSignedIn(store) && StoresState.expired[store] != true
-                            key(store) {
-                                val reveal = remember { BringIntoViewRequester() }
-                                LaunchedEffect(selected) { if (selected == store.id) reveal.bringIntoView() }
-                                StoreChip(
-                                    label = store.shortLabel, on = selected == store.id, under = fillShown && highlighted == store.id, key = store.id, mark = sourceColours(store.id).dot,
-                                    modifier = Modifier.bringIntoViewRequester(reveal).onGloballyPositioned { bounds[store.id] = it.boundsInParent() },
-                                    lead = { StoreDot(store, signedIn) },
-                                    description = store.label + if (signedIn || !StoresState.accountsLoaded) "" else " " + stringResource(R.string.stores_chip_signed_out),
-                                    onFocused = onFocusChip,
-                                ) { onStore(store) }
+            val shown = tabs.filter { it.shown }.map { it.store }
+            BoxWithConstraints(Modifier.weight(1f)) {
+                if (sourceTabsAsMenu(maxWidth, shown.size)) TabMenu(
+                    shown.map { it.shortLabel }, shown.indexOfFirst { it.id == selected }, { onStore(shown[it]) },
+                    chipModifier = shown.fold(Modifier as Modifier) { m, st -> key(st) { m.paneItem("storechip:${st.id}") } },
+                    descriptions = shown.map { st ->
+                        val signedIn = StoresState.isSignedIn(st) && StoresState.expired[st] != true
+                        st.label + if (signedIn || !StoresState.accountsLoaded) "" else " " + stringResource(R.string.stores_chip_signed_out)
+                    },
+                    leading = { i, inList ->
+                        val signedIn = StoresState.isSignedIn(shown[i]) && StoresState.expired[shown[i]] != true
+                        if (inList) Box(Modifier.size(12.dp).background(sourceColours(shown[i].id).dot.copy(alpha = if (signedIn) 1f else 0.35f), CircleShape))
+                        else StoreDot(shown[i], signedIn)
+                    },
+                ) else Box(Modifier.edgeFade(tabScroll).horizontalScroll(tabScroll)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.focusGroup()) {
+                        for (tab in tabs) {
+                            val store = tab.store
+                            if (tab.shown) {
+                                val signedIn = StoresState.isSignedIn(store) && StoresState.expired[store] != true
+                                key(store) {
+                                    val reveal = remember { BringIntoViewRequester() }
+                                    LaunchedEffect(selected) { if (selected == store.id) reveal.bringIntoView() }
+                                    StoreChip(
+                                        label = store.shortLabel, on = selected == store.id, under = fillShown && highlighted == store.id, key = store.id, mark = sourceColours(store.id).dot,
+                                        modifier = Modifier.bringIntoViewRequester(reveal).onGloballyPositioned { bounds[store.id] = it.boundsInParent() },
+                                        lead = { StoreDot(store, signedIn) },
+                                        description = store.label + if (signedIn || !StoresState.accountsLoaded) "" else " " + stringResource(R.string.stores_chip_signed_out),
+                                        onFocused = onFocusChip,
+                                    ) { onStore(store) }
+                                }
                             }
                         }
                     }
+                    ChipGlide(keys.indexOf(highlighted), bounds[highlighted], tint, visible = fillShown)
                 }
-                ChipGlide(keys.indexOf(highlighted), bounds[highlighted], tint, visible = fillShown)
             }
             var cogAt by remember { mutableStateOf<Rect?>(null) }
             Box(Modifier.onGloballyPositioned { cogAt = it.boundsInRoot() }) {
@@ -1031,6 +1046,7 @@ internal fun storePalette(base: Palette, store: Store?): Palette {
         Store.UBISOFT -> Color(0xFF2E7DFF) to Color(0xFF1A5BD6)
         Store.EA -> Color(0xFFFF4747) to Color(0xFFE03030)
         Store.ROCKSTAR -> Color(0xFFFCAF17) to Color(0xFFD98E00)
+        Store.STEAM -> Color(0xFF1A9FFF) to Color(0xFF0F6FC0)
         null -> return base
     }
     val on = if (accent.luminance() > 0.18f) Color(0xFF0B0B0D) else Color.White
@@ -1323,6 +1339,6 @@ internal fun openUrl(ctx: android.content.Context, url: String) {
 }
 
 internal fun launchStoreGame(store: Store, id: String, s: FrontEndState, a: FrontEndActions) {
-    val game = s.steamGames.firstOrNull { it.source == store.id && it.storeId == id }
+    val game = GameRef(null, store, id).game(s.steamGames)
     if (game != null) a.onSteamGame(game) else a.onStoreGame(store, id)
 }

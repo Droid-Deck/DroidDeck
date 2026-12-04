@@ -100,7 +100,8 @@ static long path_statx(int dirfd, const char *path, int flags, unsigned int mask
   return next_statx(dirfd, path, flags, mask, out);
 }
 
-void bl_inputudev_note_dlopen(const char *path, void *handle) __attribute__((weak, visibility("hidden")));
+void bl_inputudev_note_dlopen(const char *path, void *handle, void *(*open)(const char *, int))
+    __attribute__((weak, visibility("hidden")));
 
 void *dlopen(const char *filename, int flags) {
   void *handle;
@@ -114,7 +115,7 @@ void *dlopen(const char *filename, int flags) {
     flags &= ~RTLD_DEEPBIND;
   }
   handle = real_dlopen != NULL ? real_dlopen(filename, flags) : NULL;
-  if (handle != NULL && bl_inputudev_note_dlopen != NULL) bl_inputudev_note_dlopen(filename, handle);
+  if (handle != NULL && bl_inputudev_note_dlopen != NULL) bl_inputudev_note_dlopen(filename, handle, real_dlopen);
   return handle;
 }
 
@@ -139,7 +140,7 @@ static struct robust_list_head *thread_robust_head(void) {
     if ((uintptr_t)candidate & (sizeof(void *) - 1)) {
       continue;
     }
-    if (process_vm_readv(getpid(), &local, 1, &remote, 1, 0) != (ssize_t)sizeof(copy)) {
+    if (process_vm_readv(gettid(), &local, 1, &remote, 1, 0) != (ssize_t)sizeof(copy)) {
       continue;
     }
     uintptr_t entry = (uintptr_t)copy.list.next;

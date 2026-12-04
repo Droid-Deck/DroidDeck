@@ -88,7 +88,14 @@ internal object AgentPet {
         private set
     /** The floating windows could not be made, so the pet stays in DroidDeck's own windows instead. */
     private var floatFailed by mutableStateOf(false)
-    val floating get() = enabled && allowed && !floatFailed
+    val floating get() = enabled && allowed && !floatFailed && usesOverlayWindows(onQuest)
+    /** Quest's shell turns overlay windows into system panels that take input from the VR view. */
+    private val onQuest = com.droiddeck.launcher.session.QuestExperimental.isSupported()
+
+    internal fun usesOverlayWindows(quest: Boolean) = !quest
+
+    /** On Quest the chat opens as its own panel window, which Horizon moves, resizes and closes. */
+    internal fun chatInOwnWindow(quest: Boolean = onQuest) = quest
     /** How to close the chat open inside each DroidDeck window that has one. */
     private val closeInWindow = java.util.WeakHashMap<AgentPetHost, () -> Unit>()
 
@@ -118,7 +125,7 @@ internal object AgentPet {
         AgentHost.prefs(context).edit().putBoolean(KEY, on).apply()
         if (on) {
             allowed = PetWindows.allowed(context)
-            if (!allowed) requestFloating(context)
+            if (!allowed && usesOverlayWindows(onQuest)) requestFloating(context)
         }
     }
 
@@ -251,9 +258,12 @@ private fun PetLayer(host: AgentPetHost) {
     val density = LocalDensity.current
     val openLabel = androidx.compose.ui.res.stringResource(com.droiddeck.launcher.R.string.agent_pet_open)
     val openChat = {
-        motion.dock()
-        chatShown = true
-        chatOpen = true
+        if (AgentPet.chatInOwnWindow()) com.droiddeck.launcher.agent.AgentChatActivity.open(context)
+        else {
+            motion.dock()
+            chatShown = true
+            chatOpen = true
+        }
     }
     val closeChat = {
         chatOpen = false

@@ -76,7 +76,6 @@ static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const
     init_ddnatv_hook();
     int count = 0;
     int has_preload = 0;
-    int has_ld_library_path = 0;
     int has_root = 0;
     int has_tunables = 0;
     int has_path = 0;
@@ -94,17 +93,18 @@ static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const
     // are compared (this was 13 strncmp() calls for each of the 30 or so variables)
     int has_nt = 0;
     int has_binds = 0;
+    int has_binds_kernel = 0;
     int has_hostname = 0;
     int has_link_root = 0;
     int has_exec_loader = 0;
     int has_preload_list = 0;
     const char *preload_value = NULL;
+    const char *become = NULL;
     while (envp && envp[count]) {
         const char *e = envp[count];
         switch (e[0]) {
         case 'L':
             if (strncmp(e, "LD_PRELOAD=", 11) == 0) { has_preload = 1; preload_value = e + 11; }
-            else if (strncmp(e, "LD_LIBRARY_PATH=", 16) == 0) has_ld_library_path = 1;
             break;
         case 'G':
             if (strncmp(e, "GLIBC_TUNABLES=", 15) == 0) has_tunables = 1;
@@ -123,10 +123,12 @@ static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const
             if (strncmp(e, "DDNATV_ROOT=", 12) == 0) has_root = 1;
             else if (strncmp(e, "DDNATV_NT=", 10) == 0) has_nt = 1;
             else if (strncmp(e, "DDNATV_BINDS=", 13) == 0) has_binds = 1;
+            else if (strncmp(e, "DDNATV_BINDS_KERNEL=", 20) == 0) has_binds_kernel = 1;
             else if (strncmp(e, "DDNATV_PRELOAD=", 15) == 0) has_preload_list = 1;
             else if (strncmp(e, "DDNATV_HOSTNAME=", 16) == 0) has_hostname = 1;
             else if (strncmp(e, "DDNATV_LINK_ROOT=", 17) == 0) has_link_root = 1;
             else if (strncmp(e, "DDNATV_EXEC=", 12) == 0) has_exec_loader = 1;
+            else if (strncmp(e, "DDNATV_BECOME=", 14) == 0) become = e + 14;
             else if (strncmp(e, "DPKG_DEB_THREADS_MAX=", 21) == 0) has_threads_max = 1;
             else if (strncmp(e, "DEBIAN_FRONTEND=", 16) == 0) has_frontend = 1;
             else if (strncmp(e, "DEBCONF_FRONTEND=", 17) == 0) has_debconf_frontend = 1;
@@ -138,9 +140,23 @@ static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const
         count++;
     }
 
-    char **new_env = calloc(count + 25, sizeof(char *));
+    char **new_env = calloc(count + 26, sizeof(char *));
     int dst = 0;
+    // The user the program runs as (hardlinks.c): this process's, whatever the environment it passes
+    // says, unless DDNATV_BECOME asks for one, or the program is set-user-ID root's (the app's files
+    // are root's), as the kernel would start it. First in the block, where a peer looks (sockets.c).
+    int as_app = app_user_mode();
+    if (become) as_app = strcmp(become, "app") == 0;
+    else if (as_app && real_exe && real_exe[0] == '/') {
+        struct stat st;
+        if (real_fstatat(AT_FDCWD, real_exe, &st, 0) == 0 && S_ISREG(st.st_mode) && (st.st_mode & S_ISUID)
+            && st.st_uid == app_uid_now()) as_app = 0;
+    }
+    if (as_app) new_env[dst++] = strdup("DDNATV_USER=app");
     for (int i = 0; i < count; i++) {
+        if (envp[i][0] == 'D' && (strncmp(envp[i], "DDNATV_USER=", 12) == 0 || strncmp(envp[i], "DDNATV_BECOME=", 14) == 0)) {
+            continue;
+        }
         if (has_preload && envp[i][0] == 'L' && strncmp(envp[i], "LD_PRELOAD=", 11) == 0) {
             // ld.so opens these itself: the guest's paths are mapped to the rootfs, and the libraries every
             // program loads (DDNATV_PRELOAD) come first
@@ -217,19 +233,6 @@ static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const
             new_env[dst++] = str;
         }
     }
-    if (!has_ld_library_path && g_ddnatv_root[0] != '\0') {
-        size_t size = 16 + 1;
-        for (size_t i = 0; i < sizeof(k_rootfs_lib_dirs) / sizeof(k_rootfs_lib_dirs[0]); i++) {
-            char dir[PATH_MAX];
-            size += 1 + strlen(rewrite_path_in_root(k_rootfs_lib_dirs[i], dir, sizeof(dir)));
-        }
-        char *str = malloc(size);
-        if (str) {
-            size_t n = ddnatv_append(str, size, 0, "LD_LIBRARY_PATH=", 16);
-            append_rootfs_lib_dirs(str, size, n, 0);
-            new_env[dst++] = str;
-        }
-    }
     if (!has_root && g_ddnatv_root[0] != '\0') {
         char *str = malloc(PATH_MAX + 16);
         if (str) {
@@ -268,6 +271,15 @@ static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const
             memcpy(str, "DDNATV_BINDS=", 13);
             memcpy(str + 13, g_binds_raw, len + 1);
             new_env[dst++] = str;
+        }
+    }
+    if (!has_binds_kernel && g_binds_kernel) {
+        size_t kernel_len = strlen(g_binds_kernel);
+        char *kernel = malloc(20 + kernel_len + 1);
+        if (kernel) {
+            memcpy(kernel, "DDNATV_BINDS_KERNEL=", 20);
+            memcpy(kernel + 20, g_binds_kernel, kernel_len + 1);
+            new_env[dst++] = kernel;
         }
     }
     // This process looked for the ARM translator's files and found none: the programs it starts

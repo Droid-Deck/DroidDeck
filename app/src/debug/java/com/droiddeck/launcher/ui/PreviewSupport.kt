@@ -59,9 +59,9 @@ internal fun sampleState(
 internal val sampleActions: FrontEndActions = FrontEndActions(
     onPlay = {}, onPlayDesktopUi = {}, onSteamGame = {}, onDesktop = {}, onEmulator = {}, onRom = {}, onResume = {},
     onSteamSettings = {}, onDesktopSettings = {}, onInstallPackage = {}, onRemovePackage = {}, onRuntime = {},
-    onFrameGenPick = {}, onImportLossless = {}, onProtons = {}, onComponents = {}, onPerformance = {}, onRoms = {},
+    onFrameGenPick = {}, onProtons = {}, onComponents = {}, onPerformance = {}, onRoms = {},
     onFiles = {}, onLogs = {}, onOffline = {},
-    onWirelessAdbPair = { _, _, _, _ -> }, onWirelessAdbApply = { _, _, _, _ -> }, onSetPhantomProcessLimit = { _, _ -> },
+    onSetPhantomProcessLimit = { _, _ -> },
 )
 
 /** The in-game menu's actions with settled sample values; its switches do nothing. */
@@ -82,7 +82,7 @@ internal fun sampleDrawerActions(
     secondScreenDisplays = listOfNotNull(secondScreen?.let { SecondScreenDisplay(2, "Built-in · 1240×1080") }),
     selectedSecondScreenDisplay = if (secondScreen != null) 2 else -1, onSecondScreenDisplay = {},
     gameSwapAvailable = secondScreen != null, dashboardAvailable = secondScreen != null,
-    onImportLossless = {}, onKeyboard = {}, onHardwareKeyboard = {},
+    onKeyboard = {}, onHardwareKeyboard = {},
     onSteamMenu = if (steam) ({}) else null, onQam = if (steam) ({}) else null,
     onLaunchAndroidApp = { _, _ -> }, onBackground = {}, onShareLogs = {}, onStop = {}, onClose = {},
 )
