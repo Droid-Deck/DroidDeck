@@ -40,14 +40,6 @@ object GameEnvironment {
 
     const val FORCE_SSBS = "DROIDDECK_FORCE_SSBS"
 
-    fun effective(
-        config: Config,
-        preset: String,
-        scope: String,
-        forceSsbs: Boolean = false,
-    ): Map<String, String?> =
-        defaults(preset, forceSsbs) + config.shared + if (scope.isEmpty()) emptyMap() else config.games[scope].orEmpty()
-
     const val NO_STEAM = "DROIDDECK_NO_STEAM"
 
     fun gameNoSteam(config: Config, scope: String): Boolean =
