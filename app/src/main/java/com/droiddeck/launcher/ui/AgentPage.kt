@@ -52,7 +52,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Extension
-import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.MicOff
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Add
@@ -897,13 +896,11 @@ private fun AgentEditor(composer: ComposerState, draftState: MutableState<String
             text(Modifier.fillMaxWidth())
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 AnimatedVisibility(!hideAttach, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) { AttachButton(composer.tray, toggleTray) }
-                AnimatedVisibility(AgentAttachments.gameFrame != null && !hideAttach, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) { GameFrameButton() }
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f).height(42.dp).horizontalScroll(rememberScrollState(), reverseScrolling = true)) { if (controls != null && !focused) controls() }
                 actions()
             }
         } else Row(verticalAlignment = Alignment.Bottom) {
             AnimatedVisibility(!hideAttach, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) { AttachButton(composer.tray, toggleTray) }
-            AnimatedVisibility(AgentAttachments.gameFrame != null && !hideAttach, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) { GameFrameButton() }
             text(Modifier.weight(1f))
             if (controls != null && !focused) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(42.dp)) { controls() }
             actions()
@@ -1006,34 +1003,6 @@ private fun VoiceButton(voice: AgentVoice, onStart: () -> Unit, onSend: () -> Un
             icon, stringResource(if (voice.listening) R.string.agent_voice_stop else R.string.agent_voice),
             tint = if (voice.listening) pal.onPrimary else pal.onBackground, modifier = Modifier.size(21.dp),
         )
-    }
-}
-
-/** Attaches what the running game shows, taken from its own surface so nothing drawn over it is in the picture. */
-@Composable
-private fun GameFrameButton() {
-    val context = LocalContext.current
-    val pal = LocalPalette.current
-    RoundButton(Icons.Outlined.PhotoCamera, stringResource(R.string.agent_attach_game), pal.surfaceVariant, pal.onBackground, "agent-game-frame") {
-        val grab = AgentAttachments.gameFrame ?: return@RoundButton
-        val chat = AgentHost.chat
-        grab frame@{ frame ->
-            if (frame == null) {
-                android.widget.Toast.makeText(context, R.string.agent_attach_game_failed, android.widget.Toast.LENGTH_SHORT).show()
-                return@frame
-            }
-            Thread({
-                val path = AgentAttachments.saveFrame(context, chat, frame)
-                frame.recycle()
-                android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    when {
-                        path == null -> android.widget.Toast.makeText(context, R.string.agent_attach_game_failed, android.widget.Toast.LENGTH_SHORT).show()
-                        AgentHost.chat == chat -> AgentAttachments.pending.add(path)
-                        else -> AgentAttachments.discard(context, listOf(path))
-                    }
-                }
-            }, "agent-game-frame").start()
-        }
     }
 }
 

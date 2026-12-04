@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -33,6 +34,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -117,6 +119,29 @@ internal fun attachUris(context: Context, uris: List<Uri>, onCopied: (List<Pair<
     }, "agent-attach").start()
 }
 
+/** Attaches what the running game shows, taken from its own surface so nothing drawn over it is in the picture. */
+private fun attachGameFrame(context: Context) {
+    val grab = AgentAttachments.gameFrame ?: return
+    val chat = AgentHost.chat
+    grab frame@{ frame ->
+        if (frame == null) {
+            Toast.makeText(context, R.string.agent_attach_game_failed, Toast.LENGTH_SHORT).show()
+            return@frame
+        }
+        Thread({
+            val path = AgentAttachments.saveFrame(context, chat, frame)
+            frame.recycle()
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                when {
+                    path == null -> Toast.makeText(context, R.string.agent_attach_game_failed, Toast.LENGTH_SHORT).show()
+                    AgentHost.chat == chat -> AgentAttachments.pending.add(path)
+                    else -> AgentAttachments.discard(context, listOf(path))
+                }
+            }
+        }, "agent-game-frame").start()
+    }
+}
+
 /** Shown in place of the keyboard: recent photos to tap onto the message, and the system picker for anything else. */
 @Composable
 internal fun AgentPhotoTray(height: Dp, onFiles: (() -> Unit)?) {
@@ -164,6 +189,9 @@ internal fun AgentPhotoTray(height: Dp, onFiles: (() -> Unit)?) {
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        if (AgentAttachments.gameFrame != null) item {
+            TrayTile(Icons.Outlined.PhotoCamera, stringResource(R.string.agent_attach_game), "agent-game-frame") { attachGameFrame(context) }
+        }
         if (onFiles != null) item { TrayTile(Icons.Outlined.FolderOpen, stringResource(R.string.agent_attach_files), "agent-attach-files", onFiles) }
         if (access != AgentPhotos.Access.ALL) item {
             TrayTile(
@@ -225,7 +253,7 @@ private fun TrayTile(icon: ImageVector, label: String, tag: String, onClick: () 
     ) {
         Icon(icon, null, tint = pal.onBackground, modifier = Modifier.size(26.dp))
         Text(
-            label, fontSize = 12.sp, color = pal.onBackground, textAlign = TextAlign.Center, maxLines = 2,
+            label, fontSize = 12.sp, color = pal.onBackground, textAlign = TextAlign.Center, maxLines = 3,
             modifier = Modifier.padding(top = 6.dp),
         )
     }
