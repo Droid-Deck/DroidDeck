@@ -201,7 +201,9 @@ data class InputLibrary(
                 val before = baseLayout?.elements?.firstOrNull { it.id == e.id }
                 before == null || before != e || mine.action(e) != theirs.action(e) || (e.hasClick && mine.clickAction(e) != theirs.clickAction(e))
             } + if (layout == null) 0 else baseLayout?.elements.orEmpty().count { e -> layout.elements.none { it.id == e.id } }
-            val styled = if (layout != null && layout.id != baseLayout?.id && layout.style != baseLayout?.style) 1 else 0
+            val styled = if (layout != null && layout.id != baseLayout?.id && (baseLayout == null || layout.style != baseLayout.style ||
+                layout.scale != baseLayout.scale || layout.aspect != baseLayout.aspect || layout.rotated != baseLayout.rotated ||
+                layout.rotatedAspect != baseLayout.rotatedAspect || layout.rotatedScale != baseLayout.rotatedScale)) 1 else 0
             controls + keys + styled + if (layout?.id == baseLayout?.id) 0 else elements
         }
     }

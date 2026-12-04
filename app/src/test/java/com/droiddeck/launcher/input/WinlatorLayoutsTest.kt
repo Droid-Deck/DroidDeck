@@ -86,6 +86,15 @@ class WinlatorLayoutsTest {
         assertEquals("Ctrl l+C", layout.elements[0].name)
     }
 
+    @Test fun keyOnlyFilesLikeDroidDecksOwnExportsKeepTheirImporter() {
+        assertTrue(WinlatorLayouts.needsConversion(profile))
+        val keysOnly = """{"id":0,"name":"Mine","cursorSpeed":1.5,"elements":[
+          {"type":"BUTTON","shape":"CIRCLE","customColor":0,"bindings":["KEY_SPACE"],"scale":1,"x":0.5,"y":0.5,"swipeable":false},
+          {"type":"D_PAD","shape":"CIRCLE","bindings":["KEY_W","KEY_D","KEY_S","KEY_A"],"scale":1,"x":0.2,"y":0.5}]}"""
+        assertFalse(WinlatorLayouts.needsConversion(keysOnly))
+        assertTrue(WinlatorLayouts.needsConversion("""{"cursorSpeed":1,"elements":[{"type":"TRACKPAD","bindings":["MOUSE_MOVE_UP"]}]}"""))
+    }
+
     @Test fun rejectsAFileWithNothingToPlace() {
         assertNull(WinlatorLayouts.import("""{"cursorSpeed":1,"elements":[]}""", "x", InputLayoutScreen.MAIN, 100, 100))
     }

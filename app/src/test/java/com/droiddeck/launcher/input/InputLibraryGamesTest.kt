@@ -107,6 +107,15 @@ class InputLibraryGamesTest {
         assertEquals(1, hidden.gameChanges(false, "620", InputRole.PRIMARY))
     }
 
+    @Test fun scaleAndOtherOrientationEditsInAGamesLayoutCount() {
+        val forked = library().withGamePart(false, "620", "Portal 2", InputRole.PRIMARY)
+        val layout = forked.activeLayout(false, InputRole.PRIMARY, "620")!!
+        if (!layout.editable) return
+        assertEquals(1, forked.withLayout(layout.copy(scale = layout.scale * 1.1f)).gameChanges(false, "620", InputRole.PRIMARY))
+        val rotated = layout.copy(rotated = layout.elements.take(1), rotatedAspect = .5f)
+        assertEquals(1, forked.withLayout(rotated).gameChanges(false, "620", InputRole.PRIMARY))
+    }
+
     @Test fun aGamesCopiesCantBeDeletedFromUnderIt() {
         val forked = library().withGamePart(false, "620", "Portal 2", InputRole.PHYSICAL)
         val id = forked.activePart(false, InputRole.PHYSICAL, "620").bindings

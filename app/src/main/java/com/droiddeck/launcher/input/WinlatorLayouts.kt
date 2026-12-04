@@ -19,6 +19,19 @@ object WinlatorLayouts {
 
     fun isIcp(raw: String) = runCatching { JSONObject(raw).let { it.has("elements") && it.optJSONArray("elements") != null && it.has("cursorSpeed") } }.getOrDefault(false)
 
+    /**
+     * Whether a file uses something only this converter keeps: mouse or gamepad bindings, trackpads or key ranges.
+     * DroidDeck's own exports send only keys, so they keep importing through [InputLayoutFile] with the sizes they were saved with.
+     */
+    fun needsConversion(raw: String): Boolean = runCatching {
+        val elements = JSONObject(raw).getJSONArray("elements")
+        (0 until elements.length()).any { i ->
+            val e = elements.optJSONObject(i) ?: return@any false
+            val bindings = e.optJSONArray("bindings")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
+            e.optString("type") in setOf("TRACKPAD", "RANGE_BUTTON") || bindings.any { it.isNotBlank() && it != "NONE" && !it.startsWith("KEY_") }
+        }
+    }.getOrDefault(false)
+
     private val keys: Map<String, Int> = mapOf(
         "ESC" to 1, "1" to 2, "2" to 3, "3" to 4, "4" to 5, "5" to 6, "6" to 7, "7" to 8, "8" to 9, "9" to 10, "0" to 11,
         "MINUS" to 12, "EQUAL" to 13, "BKSP" to 14, "TAB" to 15, "Q" to 16, "W" to 17, "E" to 18, "R" to 19, "T" to 20, "Y" to 21,

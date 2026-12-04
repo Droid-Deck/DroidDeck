@@ -23,7 +23,16 @@ private fun fetchText(url: String): String? = runCatching {
         connectTimeout = 10_000; readTimeout = 15_000
         try {
             if (responseCode != 200) return@run null
-            inputStream.use { stream -> stream.readBytes().takeIf { it.size <= 1_000_000 }?.toString(Charsets.UTF_8) }
+            inputStream.use { stream ->
+                val bytes = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(8192)
+                while (bytes.size() <= 1_000_000) {
+                    val read = stream.read(buffer)
+                    if (read < 0) break
+                    bytes.write(buffer, 0, read)
+                }
+                bytes.takeIf { it.size() <= 1_000_000 }?.toString(Charsets.UTF_8.name())
+            }
         } finally { disconnect() }
     }
 }.getOrNull()

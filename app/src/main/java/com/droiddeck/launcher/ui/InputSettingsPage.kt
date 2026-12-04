@@ -127,7 +127,7 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
             val screen = if (target == InputRole.PRIMARY) InputLayoutScreen.MAIN else InputLayoutScreen.SECONDARY
             val name = layoutFileName(context, uri) ?: context.getString(R.string.ctrl_layout)
             val imported = raw?.let {
-                if (WinlatorLayouts.isIcp(it)) WinlatorLayouts.import(it, name, screen, metrics.widthPixels, metrics.heightPixels)
+                if (WinlatorLayouts.isIcp(it) && WinlatorLayouts.needsConversion(it)) WinlatorLayouts.import(it, name, screen, metrics.widthPixels, metrics.heightPixels)
                 else InputLayoutFile.import(context, it, name, screen, layout?.style ?: InputSurfaceStyle(), metrics.widthPixels, metrics.heightPixels, metrics.density)
             }
             if (imported == null) error = context.getString(R.string.input_layout_import_failed)
