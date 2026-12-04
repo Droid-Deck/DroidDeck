@@ -106,12 +106,10 @@ class InputLibraryGamesTest {
         assertEquals(40, ControllerPrefs.onScreenOpacity(context))
     }
 
-    @Test fun steamSessionsUseSteamTouchUntilTheyPick() {
-        assertFalse(SessionPrefs.oscChosen(context))
-        assertEquals(SessionPrefs.OSC_STEAM_TOUCH, SessionPrefs.oscMode(context, steamSession = true))
+    @Test fun steamTouchIsOptIn() {
+        assertEquals(SessionPrefs.OSC_AUTO, SessionPrefs.oscMode(context, steamSession = true))
         assertEquals(SessionPrefs.OSC_AUTO, SessionPrefs.oscMode(context, steamSession = false))
-        SessionPrefs.setOscMode(context, SessionPrefs.OSC_ALWAYS)
-        assertTrue(SessionPrefs.oscChosen(context))
-        assertEquals(SessionPrefs.OSC_ALWAYS, SessionPrefs.oscMode(context, steamSession = true))
+        SessionPrefs.setOscMode(context, SessionPrefs.OSC_STEAM_TOUCH)
+        assertEquals(SessionPrefs.OSC_STEAM_TOUCH, SessionPrefs.oscMode(context, steamSession = true))
     }
 }
