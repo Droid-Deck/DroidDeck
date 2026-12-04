@@ -24,4 +24,16 @@ class ChipRoomTest {
     }
 
     @Test fun aChipIsCentredWhereItsNeighboursDoNotFit() = assertEquals(145, scroll(at = 2, value = 0, viewport = 200))
+
+    @Test fun aSelectionIsKeptInViewWhileTheRingRestsOnAnotherTab() {
+        val room = RoomTarget(0, 0)
+        assertEquals(3, room.of(3, 0))
+        assertEquals(3, room.of(3, 0))
+    }
+
+    @Test fun theRingIsKeptInViewOnceItMoves() {
+        val room = RoomTarget(3, 0)
+        assertEquals(1, room.of(3, 1))
+        assertEquals(3, room.of(3, null))
+    }
 }

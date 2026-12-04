@@ -163,7 +163,8 @@ internal object PadHints {
     )
 
     fun onTouch(event: android.view.MotionEvent) {
-        if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN && event.isFromSource(android.view.InputDevice.SOURCE_TOUCHSCREEN)) shown = false
+        val lifted = event.actionMasked == android.view.MotionEvent.ACTION_UP || event.actionMasked == android.view.MotionEvent.ACTION_CANCEL
+        if (lifted && event.isFromSource(android.view.InputDevice.SOURCE_TOUCHSCREEN)) shown = false
     }
 }
 
@@ -351,8 +352,10 @@ private fun RailItem(
             val w = width.toPx()
             val h = height.toPx()
             val gap = 4.dp.toPx()
+            val around = (if (vertical) h else w) * 3 + gap * 2
             bringIntoView.bringIntoView(
-                if (vertical) androidx.compose.ui.geometry.Rect(0f, -h - gap, w, 2 * h + gap)
+                if (around > viewport.toPx()) null
+                else if (vertical) androidx.compose.ui.geometry.Rect(0f, -h - gap, w, 2 * h + gap)
                 else androidx.compose.ui.geometry.Rect(-w - gap, 0f, 2 * w + gap, h),
             )
         }
