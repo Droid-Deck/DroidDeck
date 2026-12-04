@@ -46,10 +46,10 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 
-/** [caption] is the part of its height a card's caption covers from the bottom. */
-internal class Origin(val bounds: Rect, val corner: Float, val owner: String? = null, val art: Any? = null, val caption: Float = 0f) {
-    fun translate(by: Offset) = Origin(bounds.translate(by), corner, owner, art, caption)
-    fun ownedBy(key: String) = Origin(bounds, corner, key, art, caption)
+/** [caption] is the part of its height a card's caption covers from the bottom, [veil] what dims the picture of a game that is not installed. */
+internal class Origin(val bounds: Rect, val corner: Float, val owner: String? = null, val art: Any? = null, val caption: Float = 0f, val veil: androidx.compose.ui.graphics.Brush? = null) {
+    fun translate(by: Offset) = Origin(bounds.translate(by), corner, owner, art, caption, veil)
+    fun ownedBy(key: String) = Origin(bounds, corner, key, art, caption, veil)
 }
 
 internal enum class PageExit {
@@ -79,6 +79,7 @@ internal object PageOrigin {
 }
 
 internal const val PAGE_RETURN_MS = 900
+internal const val UNINSTALLED_VEIL = 0.45f
 
 @Composable
 internal fun PageFlood(
@@ -244,7 +245,7 @@ private fun DrawScope.drawTile(
     else lerp(from.corner * (1f - mean), minOf(w, h) * 0.42f, sin(PI * mean).toFloat().coerceAtLeast(0f))
     val pic = art?.intrinsicSize?.takeIf { it.isSpecified && it.width > 0f && it.height > 0f }
     if (to != null && art != null && pic != null && w > 0f && h > 0f) {
-        drawHeroTile(art, toArt ?: art, left, top, w, h, corner, mean, alpha, fill, look, StoresMotion.heroDrift() * mean, StoresMotion.heroFadeTop, shade, from.caption)
+        drawHeroTile(art, toArt ?: art, left, top, w, h, corner, mean, alpha, fill, look, StoresMotion.heroDrift() * mean, StoresMotion.heroFadeTop, shade, from.caption, from.veil)
         return
     }
     drawRoundRect(fill, Offset(left, top), Size(w, h), CornerRadius(corner), alpha = alpha)
@@ -264,7 +265,7 @@ private fun DrawScope.drawTile(
 // dimmed, faded in from the left and out at the bottom, so the hand-off to the real hero has nothing to jump.
 private fun DrawScope.drawHeroTile(
     card: Painter, hero: Painter, left: Float, top: Float, w: Float, h: Float, corner: Float, t: Float, alpha: Float, fill: Color, look: HeroLook?,
-    drift: Float, fadeTop: Boolean, edgeShade: EdgeShade, caption: Float,
+    drift: Float, fadeTop: Boolean, edgeShade: EdgeShade, caption: Float, veil: androidx.compose.ui.graphics.Brush?,
 ) {
     val shape = Path().apply { addRoundRect(RoundRect(left, top, left + w, top + h, CornerRadius(corner))) }
     drawContext.canvas.saveLayer(Rect(left, top, left + w, top + h), androidx.compose.ui.graphics.Paint().also { it.alpha = alpha.coerceIn(0f, 1f) })
@@ -284,6 +285,7 @@ private fun DrawScope.drawHeroTile(
                 drawEdgeShade(edgeShade, look.background, Size(w, h), t.coerceIn(0f, 1f))
             }
         }
+        if (veil != null) translate(left, top) { drawRect(veil, size = Size(w, h), alpha = (UNINSTALLED_VEIL * (1f - t)).coerceIn(0f, 1f)) }
         val captionAlpha = (1f - 2f * t).coerceIn(0f, 1f)
         if (caption > 0f && captionAlpha > 0f) drawRect(
             captionShade(top + h * (1f - caption), top + h), Offset(left, top + h * (1f - caption)), Size(w, h * caption), alpha = captionAlpha,
