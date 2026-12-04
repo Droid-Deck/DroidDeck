@@ -95,7 +95,7 @@ internal fun CardDetailHost(
     LaunchedEffect(open) {
         if (open != null) {
             val mark = StoresMotion.takeCard(open)
-            from = mark?.let { Origin(it.bounds.translate(-viewportAt), it.corner, caption = it.caption, veil = it.veil) }
+            from = mark?.let { Origin(it.bounds.translate(-viewportAt), it.corner, caption = it.caption, veil = it.veil, seen = it.seen.translate(-viewportAt)) }
             art = mark?.art
             hero = mark?.hero
             StoresMotion.heroLands = mark != null

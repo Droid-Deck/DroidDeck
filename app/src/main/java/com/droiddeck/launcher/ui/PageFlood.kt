@@ -30,6 +30,7 @@ import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.graphicsLayer
@@ -46,10 +47,10 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 
-/** [caption] is the part of its height a card's caption covers from the bottom, [veil] what dims the picture of a game that is not installed. */
-internal class Origin(val bounds: Rect, val corner: Float, val owner: String? = null, val art: Any? = null, val caption: Float = 0f, val veil: androidx.compose.ui.graphics.Brush? = null) {
-    fun translate(by: Offset) = Origin(bounds.translate(by), corner, owner, art, caption, veil)
-    fun ownedBy(key: String) = Origin(bounds, corner, key, art, caption, veil)
+/** [caption] is the part of its height a card's caption covers from the bottom, [veil] what dims the picture of a game that is not installed, [seen] the part of it that the list it scrolls in does not cut off. */
+internal class Origin(val bounds: Rect, val corner: Float, val owner: String? = null, val art: Any? = null, val caption: Float = 0f, val veil: androidx.compose.ui.graphics.Brush? = null, val seen: Rect = bounds) {
+    fun translate(by: Offset) = Origin(bounds.translate(by), corner, owner, art, caption, veil, seen.translate(by))
+    fun ownedBy(key: String) = Origin(bounds, corner, key, art, caption, veil, seen)
 }
 
 internal enum class PageExit {
@@ -162,7 +163,7 @@ internal fun PageFlood(
         flight.active = false
         flight.landed = true
         if (!leaving) tile.snapTo(1f)
-        val b = from.bounds
+        val b = from.seen
         val travel = listOf(b.left, b.top, size.width - b.right, size.height - b.bottom).map { it.coerceAtLeast(0f) }
         val far = travel.max().coerceAtLeast(1f)
         coroutineScope {
@@ -225,7 +226,7 @@ private fun DrawScope.drawTile(
 ) {
     val (l, t, r, b) = v
     val mean = v.sumOf { it.coerceIn(0f, 1f).toDouble() }.toFloat() / 4f
-    val f = from.bounds
+    val f = if (to != null) from.bounds else from.seen
     val left: Float; val top: Float; val right: Float; val bottom: Float
     if (to != null) {
         left = lerp(f.left, to.left, l); top = lerp(f.top, to.top, t)
@@ -245,7 +246,11 @@ private fun DrawScope.drawTile(
     else lerp(from.corner * (1f - mean), minOf(w, h) * 0.42f, sin(PI * mean).toFloat().coerceAtLeast(0f))
     val pic = art?.intrinsicSize?.takeIf { it.isSpecified && it.width > 0f && it.height > 0f }
     if (to != null && art != null && pic != null && w > 0f && h > 0f) {
-        drawHeroTile(art, toArt ?: art, left, top, w, h, corner, mean, alpha, fill, look, StoresMotion.heroDrift() * mean, StoresMotion.heroFadeTop, shade, from.caption, from.veil)
+        val cut = (1f - mean).coerceIn(0f, 1f)
+        val seen = from.seen
+        clipRect(left + (seen.left - f.left) * cut, top + (seen.top - f.top) * cut, right - (f.right - seen.right) * cut, bottom - (f.bottom - seen.bottom) * cut) {
+            drawHeroTile(art, toArt ?: art, left, top, w, h, corner, mean, alpha, fill, look, StoresMotion.heroDrift() * mean, StoresMotion.heroFadeTop, shade, from.caption, from.veil)
+        }
         return
     }
     drawRoundRect(fill, Offset(left, top), Size(w, h), CornerRadius(corner), alpha = alpha)
