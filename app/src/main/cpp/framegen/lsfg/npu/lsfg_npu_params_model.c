@@ -865,7 +865,7 @@ static int beta0(dec* d, uint8_t* o) {
 
 static int plain(const lnp_spv* s, int i) { while (s->node[i].op == OP_CVT) i = s->node[i].a[0]; return i; }
 static int is_one(const lnp_spv* s, int i) { return s->node[i].op == OP_CONST && s->node[i].fv == 1.0; }
-/* node i is s step(threshold, s) with s = 1 / (exp + 1), and nothing else */
+/* node i is s step(UiThreshold, s) with s = 1 / (exp + 1), and nothing else */
 static int thresholded_sigmoid(const lnp_spv* s, int i, int ex) {
     const lnp_node* m = &s->node[plain(s, i)];
     for (int k = 0; m->op == OP_MUL && k < 2; k++) {
@@ -873,7 +873,7 @@ static int thresholded_sigmoid(const lnp_spv* s, int i, int ex) {
         const lnp_node *q = &s->node[sig], *st = &s->node[m->a[1 - k]];
         if (q->op != OP_DIV || st->op != OP_STEP || st->a[1] != sig || !is_one(s, q->a[0])) continue;
         const lnp_node *under = &s->node[q->a[1]], *edge = &s->node[plain(s, st->a[0])];
-        if (under->op != OP_ADD || edge->op != OP_UFIELD) continue;
+        if (under->op != OP_ADD || edge->op != OP_UFIELD || strcmp(lnp_str(s, edge->iv[0]), "UiThreshold")) continue;
         return (under->a[0] == ex && is_one(s, under->a[1])) || (under->a[1] == ex && is_one(s, under->a[0]));
     }
     return 0;
@@ -885,7 +885,7 @@ static int beta4(dec* d, uint8_t* o) {
     lnp_conv cv;
     P p = {NULL, 0};
     int32_t ins[LNP_MAX_IMAGES], outs[LNP_MAX_IMAGES];
-    int rc = analyse(d, 302, 0.5, -1, &s), nexp = 0, ex = -1, form = 0;
+    int rc = analyse(d, 302, 0.5, -1, &s), nexp = 0, ex = -1;
     if (rc) return rc;
     memset(&cv, 0, sizeof cv);
     cv.cin = 8; cv.cout = 1;
@@ -894,14 +894,10 @@ static int beta4(dec* d, uint8_t* o) {
     else if (lnp_by_binding(&s, 0, ins, LNP_MAX_IMAGES) != 2 || lnp_by_binding(&s, 1, outs, LNP_MAX_IMAGES) < 1 || s.store[0].image != outs[0]) rc = lnp_fail(d->e, ERR_SH, "unexpected images");
     else {
         lnp_cone(&s, s.store[0].val, s.store[0].nval, mark);
-        for (int i = 0; i < s.nnode; i++) {
-            if (!mark[i]) continue;
-            if (s.node[i].op == OP_EXP) { nexp++; ex = i; }
-            if (s.node[i].op == OP_STEP) form |= 1;
-            if (s.node[i].op == OP_UFIELD && !strcmp(lnp_str(&s, s.node[i].iv[0]), "UiThreshold")) form |= 2;
-        }
-        for (int k = 0; k < s.store[0].nval && nexp == 1; k++) if (!thresholded_sigmoid(&s, s.store[0].val[k], ex)) form = 0;
-        rc = nexp == 1 && form == 3 ? poly(&s, s.node[ex].a[0], &p, d->e) : lnp_fail(d->e, ERR_SH, "not the sigmoid-and-threshold form");
+        for (int i = 0; i < s.nnode; i++) if (mark[i] && s.node[i].op == OP_EXP) { nexp++; ex = i; }
+        int form = nexp == 1 && s.store[0].nval > 0;
+        for (int k = 0; form && k < s.store[0].nval; k++) form = thresholded_sigmoid(&s, s.store[0].val[k], ex);
+        rc = form ? poly(&s, s.node[ex].a[0], &p, d->e) : lnp_fail(d->e, ERR_SH, "not the sigmoid-and-threshold form");
     }
     for (int t = 0; !rc && t < p.n; t++) {
         if (!mlen(&s, p.t[t].mono)) { cv.b[0] -= p.t[t].c; continue; }

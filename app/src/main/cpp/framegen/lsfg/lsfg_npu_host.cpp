@@ -659,7 +659,10 @@ uint32_t NpuHost::frame(VkCommandBuffer cmd, VkImage source, uint64_t count, uin
         }
         lsfg_npu_pipe_account(p, &a, (int)gn, joinMs);
         if (lsfg_npu_pipe_frames(p) >= 120) lsfg_npu_pipe_log(p, kOverlappedLog);
-        if (!ok) lsfg_npu_pipe_drop(p, "late or failed", 1);
+        if (!ok) {
+            g_open.store(false);
+            lsfg_npu_pipe_drop(p, "late or failed", 1);
+        }
         if (ok && keep) {
             shown = gn;
             late = true;

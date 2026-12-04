@@ -26,6 +26,7 @@ import com.droiddeck.launcher.gpu.FrameGen
 import com.droiddeck.launcher.gpu.Lossless
 import com.droiddeck.launcher.gpu.LsfgNpu
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -281,7 +282,14 @@ internal fun FrameGenMenu(
 private fun LsfgNpuRow(mode: FrameGen.Mode, onPick: (FrameGen.Mode) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
-    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { LsfgNpu.refresh(context.applicationContext) } }
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) { LsfgNpu.refresh(context.applicationContext) }
+        // No answer yet: an engine is just starting.
+        while (LsfgNpu.state == LsfgNpu.State.NONE) {
+            delay(1000)
+            withContext(Dispatchers.IO) { LsfgNpu.refresh(context.applicationContext) }
+        }
+    }
     val title = stringResource(R.string.lsfg_npu_title)
     val reason = LsfgNpu.blocked(context, LsfgNpu.state)
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
