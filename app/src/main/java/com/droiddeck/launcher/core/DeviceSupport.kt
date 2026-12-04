@@ -8,8 +8,7 @@ import java.io.File
 
 object DeviceSupport {
     private val adrenoGpu by lazy {
-        File("/sys/class/kgsl/kgsl-3d0").exists() || File("/vendor/lib64/hw/vulkan.adreno.so").exists() ||
-            runCatching { File("/sys/class/drm/renderD128/device/driver").canonicalFile.name in setOf("msm", "msm_drm") }.getOrDefault(false)
+        File("/sys/class/kgsl/kgsl-3d0").exists() || File("/vendor/lib64/hw/vulkan.adreno.so").exists()
     }
 
     fun adreno(): Boolean = adrenoGpu
