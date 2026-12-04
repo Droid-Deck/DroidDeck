@@ -6348,7 +6348,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun holdComposedOutput(hold: Boolean) {
+        val wasHeld = composedHolds > 0
         composedHolds = (composedHolds + if (hold) 1 else -1).coerceAtLeast(0)
+        val held = composedHolds > 0
+        if (held == wasHeld) return
+        WaylandCompositor.nativeSetMirrorCapture(held)
+        // Importable HDR is redirected by the compositor hold. Keep its layer-only fallback available.
         if (zeroCopyActive()) WaylandCompositor.nativeSetZeroCopy(composedOutputFree())
     }
 
@@ -6495,7 +6500,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         displayManager.unregisterDisplayListener(displayListener)
         com.droiddeck.launcher.input.DualScreen.unwatchTaken(bottomScreenListener)
         contentResolver.unregisterContentObserver(refreshSettingObserver)
-        if (!screenIsOff()) closeSecondScreen(reset = false)
+        // Closing the presentation removes the docked Agent page and unregisters its picker.
+        if (com.droiddeck.launcher.session.SessionVisibilityPolicy.shouldCloseSecondScreenOnStop(
+                screenOff = screenIsOff(),
+                dockedDrawerOpen = menuShownOnBottom(),
+                attachmentPickerOpen = com.droiddeck.launcher.agent.AgentAttachments.picking,
+            )
+        ) closeSecondScreen(reset = false)
         sessionTextInput.stop()
         startedScreens = (startedScreens - 1).coerceAtLeast(0)
         updateGlassesScreen()
@@ -6532,6 +6543,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     override fun onResume() {
         super.onResume()
+        com.droiddeck.launcher.agent.AgentAttachments.picking = false
         drawerGameInventoryRevision++
         com.droiddeck.launcher.input.SystemKeyCapture.attach(this, { hasWindowFocus() && !appUiOwnsPointer() && CompositorHost.isStarted }) { event ->
             com.droiddeck.launcher.input.GuestKeys.send(event) { code, down -> sendGuestKey(code, down, 8) }
@@ -6645,7 +6657,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         heldButtons.clear()
         if (!screenOff) {
             val menuUp = menuShownOnBottom()
-            drawerOpen = false
+            if (!com.droiddeck.launcher.agent.AgentAttachments.picking) drawerOpen = false
             if (menuUp) SessionState.bottomMenu = true
             pcKeyboardOpen = false
             achievementsOpen = false

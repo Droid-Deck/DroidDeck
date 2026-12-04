@@ -1171,6 +1171,11 @@
     <string name="agent_tools_missing">Alat ejen tidak dipasang: %1$s</string>
     <string name="agent_unqueue">Jangan hantar</string>
     <string name="agent_attach">Lampirkan</string>
+    <string name="agent_attach_files">Fail</string>
+    <string name="agent_photos_allow">Benarkan akses foto</string>
+    <string name="agent_photos_more">Pilih lebih banyak foto</string>
+    <string name="agent_photos_empty">Belum ada foto</string>
+    <string name="agent_keyboard">Papan kekunci</string>
     <string name="agent_remove_attachment">Alih keluar</string>
     <string name="agent_model_default">Lalai</string>
     <string name="agent_effort">Usaha penaakulan</string>

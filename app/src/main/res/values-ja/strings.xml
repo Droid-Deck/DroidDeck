@@ -1171,6 +1171,11 @@
     <string name="agent_tools_missing">エージェントのツールが未インストール: %1$s</string>
     <string name="agent_unqueue">送信しない</string>
     <string name="agent_attach">添付</string>
+    <string name="agent_attach_files">ファイル</string>
+    <string name="agent_photos_allow">写真へのアクセスを許可</string>
+    <string name="agent_photos_more">写真をさらに選択</string>
+    <string name="agent_photos_empty">まだ写真がありません</string>
+    <string name="agent_keyboard">キーボード</string>
     <string name="agent_remove_attachment">削除</string>
     <string name="agent_model_default">デフォルト</string>
     <string name="agent_effort">推論レベル</string>

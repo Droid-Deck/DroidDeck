@@ -1174,6 +1174,11 @@
     <string name="agent_tools_missing">Az ügynök eszközei nincsenek telepítve: %1$s</string>
     <string name="agent_unqueue">Ne küldd el</string>
     <string name="agent_attach">Csatolás</string>
+    <string name="agent_attach_files">Fájlok</string>
+    <string name="agent_photos_allow">Fotókhoz való hozzáférés engedélyezése</string>
+    <string name="agent_photos_more">További fotók kiválasztása</string>
+    <string name="agent_photos_empty">Még nincsenek fotók</string>
+    <string name="agent_keyboard">Billentyűzet</string>
     <string name="agent_remove_attachment">Eltávolítás</string>
     <string name="agent_model_default">Alapértelmezett</string>
     <string name="agent_effort">Gondolkodási erőfeszítés</string>

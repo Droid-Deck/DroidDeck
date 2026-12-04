@@ -1174,6 +1174,11 @@
     <string name="agent_tools_missing">Agentens værktøjer er ikke installeret: %1$s</string>
     <string name="agent_unqueue">Send ikke</string>
     <string name="agent_attach">Vedhæft</string>
+    <string name="agent_attach_files">Filer</string>
+    <string name="agent_photos_allow">Tillad adgang til billeder</string>
+    <string name="agent_photos_more">Vælg flere billeder</string>
+    <string name="agent_photos_empty">Ingen billeder endnu</string>
+    <string name="agent_keyboard">Tastatur</string>
     <string name="agent_remove_attachment">Fjern</string>
     <string name="agent_model_default">Standard</string>
     <string name="agent_effort">Ræsonneringsindsats</string>
