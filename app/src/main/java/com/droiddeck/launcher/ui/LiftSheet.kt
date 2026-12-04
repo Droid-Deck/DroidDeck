@@ -712,7 +712,9 @@ internal fun SheetChips(
         (if (asMenu == true) Modifier else Modifier.fillMaxWidth()).onFocusChanged { within = it.hasFocus },
         contentAlignment = Alignment.CenterStart,
     ) {
-        if (asMenu ?: tabsAsMenu(maxWidth, labels.size)) {
+        val menu = asMenu ?: tabsAsMenu(maxWidth, labels.size)
+        KeepTabFocus(menu, { within }) { chips.getOrNull(selected) }
+        if (menu) {
             TabMenu(labels, selected, onPick, focus = chips)
             return@BoxWithConstraints
         }
