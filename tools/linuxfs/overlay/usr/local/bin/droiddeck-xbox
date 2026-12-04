@@ -586,10 +586,18 @@ def launch(command, env):
             owned_env = dict(env, DROIDDECK_XBOX_ACTIVE='1', DROIDDECK_XBOX_COMMAND_FILE=str(context),
                              XODUS_SOCKET=reply['socket'], XODUS_BRIDGE_PORT=str(port), XODUS_BRIDGE_KEY=key,
                              XODUS_LOG='off', RUST_LOG='off', XODUS_SAVE_SYNC='auto' if sidecar.get('cloud', True) else 'none')
-            for name in ('DROIDDECK_XBOX_CREDENTIAL_SOCKET', 'DROIDDECK_XBOX_CREDENTIAL_PORT', 'DROIDDECK_XBOX_CREDENTIAL_KEY'):
+            for name in ('DROIDDECK_XBOX_CREDENTIAL_SOCKET', 'DROIDDECK_XBOX_CREDENTIAL_PORT', 'DROIDDECK_XBOX_CREDENTIAL_KEY',
+                         'NEXUS_INVITE_PORT', 'NEXUS_INVITE_KEY'):
                 owned_env.pop(name, None)
             if reply.get('playfab'):
                 owned_env['XODUS_XSTS_PLAYFAB'] = reply['playfab']
+            presence_port = reply.get('presencePort')
+            presence_key = reply.get('presenceKey')
+            if (isinstance(presence_port, int) and not isinstance(presence_port, bool) and 1 <= presence_port <= 65535
+                    and isinstance(presence_key, str) and len(presence_key) == 64
+                    and all(c in '0123456789abcdef' for c in presence_key)):
+                owned_env['NEXUS_INVITE_PORT'] = str(presence_port)
+                owned_env['NEXUS_INVITE_KEY'] = presence_key
             # The runtime mounts DLC only inside this backend-owned workspace (E_NOTIMPL without it).
             mount_root = reply.get('mountRoot')
             if isinstance(mount_root, str) and mount_root.startswith('/'):

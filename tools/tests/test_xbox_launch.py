@@ -47,10 +47,12 @@ class XboxLaunchTest(unittest.TestCase):
             runtime.mkdir(parents=True)
             for name in xbox['DLLS']:
                 (runtime / name).write_bytes(b'MZ')
+            presence_key = 'a1' * 32
             store = {'find_store_game': lambda argv: (root, {'store': 'xbox', 'id': 'GAME'}),
                      'ask': unittest.mock.Mock(return_value={'ok': True, 'socket': '/service', 'lease': 'lease-1',
                                                             'exe': '/private/Game.exe', 'playfab': 'game-token',
-                                                            'mountRoot': '/launch/xodus-mounts-1'})}
+                                                            'mountRoot': '/launch/xodus-mounts-1',
+                                                            'presencePort': 43210, 'presenceKey': presence_key})}
             close = unittest.mock.Mock()
             with patch('runpy.run_path', return_value=store), patch.dict(xbox['launch'].__globals__, RUNTIME=runtime.parent), \
                  patch.dict(xbox['launch'].__globals__, bridge=lambda path: (1234, 'key', close)), \
@@ -58,7 +60,8 @@ class XboxLaunchTest(unittest.TestCase):
                 launch = xbox['launch']
                 self.assertEqual(launch(['/proton', 'waitforexitandrun', '/encrypted/Game.exe'],
                                         {'DD_LAUNCH_DIR': '/launch', 'DROIDDECK_XBOX_CREDENTIAL_SOCKET': 'stale',
-                                         'DROIDDECK_XBOX_CREDENTIAL_PORT': '4100', 'DROIDDECK_XBOX_CREDENTIAL_KEY': 'stale-key'}), 7)
+                                         'DROIDDECK_XBOX_CREDENTIAL_PORT': '4100', 'DROIDDECK_XBOX_CREDENTIAL_KEY': 'stale-key',
+                                         'NEXUS_INVITE_PORT': '9999', 'NEXUS_INVITE_KEY': 'b2' * 32}), 7)
                 wine = launch.__globals__['wine']
                 self.assertEqual(wine.call_args.args[0], ['/private/Game.exe'])
                 env = wine.call_args.args[1]
@@ -66,8 +69,31 @@ class XboxLaunchTest(unittest.TestCase):
                     self.assertNotIn(name, env)
                 self.assertEqual(env['XODUS_XSTS_PLAYFAB'], 'game-token')
                 self.assertEqual(env['XODUS_MOUNT_ROOT'], 'Z:\\launch\\xodus-mounts-1')
+                self.assertEqual(env['NEXUS_INVITE_PORT'], '43210')
+                self.assertEqual(env['NEXUS_INVITE_KEY'], presence_key)
             close.assert_called_once()
             self.assertEqual(store['ask'].call_args.args[1], {'op': 'xbox-released', 'lease': 'lease-1'})
+
+    def test_launch_strips_stale_presence_env_when_absent_or_malformed(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            runtime = root / 'runtime/windows'
+            runtime.mkdir(parents=True)
+            for name in xbox['DLLS']:
+                (runtime / name).write_bytes(b'MZ')
+            for extra in ({}, {'presencePort': 43210, 'presenceKey': 'not-hex'}, {'presencePort': True, 'presenceKey': '0' * 64}):
+                store = {'find_store_game': lambda argv: (root, {'store': 'xbox', 'id': 'GAME'}),
+                         'ask': unittest.mock.Mock(return_value={'ok': True, 'socket': '/service', 'lease': 'lease-1',
+                                                                'exe': '/private/Game.exe', **extra})}
+                wine = unittest.mock.Mock(return_value=0)
+                with patch('runpy.run_path', return_value=store), patch.dict(xbox['launch'].__globals__, RUNTIME=runtime.parent), \
+                     patch.dict(xbox['launch'].__globals__, bridge=lambda path: (1234, 'key', lambda: None), wine=wine):
+                    self.assertEqual(xbox['launch'](['/proton', 'waitforexitandrun', '/Game.exe'],
+                                                    {'DD_LAUNCH_DIR': '/launch', 'NEXUS_INVITE_PORT': '9999',
+                                                     'NEXUS_INVITE_KEY': 'f' * 64}), 0)
+                env = wine.call_args.args[1]
+                self.assertNotIn('NEXUS_INVITE_PORT', env)
+                self.assertNotIn('NEXUS_INVITE_KEY', env)
 
     def test_bridge_start_failure_still_releases_the_lease(self):
         with tempfile.TemporaryDirectory() as root:
