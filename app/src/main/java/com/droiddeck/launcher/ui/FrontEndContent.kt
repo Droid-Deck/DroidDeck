@@ -111,7 +111,13 @@ internal fun Pane(
 ) {
     BoxWithConstraints(modifier = modifier) {
       val cutout = paneCutout(besideRail = !s.dualScreen)
-      CompositionLocalProvider(LocalNarrowPane provides (maxWidth < NarrowPaneWidth), LocalPaneCutout provides cutout) {
+      val artEdge = when {
+          !s.launcherFullscreen -> ArtEdge.None
+          maxHeight > maxWidth -> ArtEdge.Top
+          androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Ltr -> ArtEdge.Right
+          else -> ArtEdge.Left
+      }
+      CompositionLocalProvider(LocalNarrowPane provides (maxWidth < NarrowPaneWidth), LocalPaneCutout provides cutout, LocalArtEdge provides artEdge) {
         val backdropArt: File? = when {
             s.pageKey != null && page != null -> null
             selected.startsWith("app:") -> s.steamGames.firstOrNull { "app:${it.appId}" == selected }?.art
