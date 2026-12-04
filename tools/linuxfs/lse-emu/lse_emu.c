@@ -707,8 +707,7 @@ static void forward_app_sigill(void *h, unsigned long flags, int sig,
                                siginfo_t *si, void *ctx) {
     uint64_t mask = 0, oldmask = 0;
     memcpy(&mask, &app_mask, sizeof mask);
-    if (flags & SA_NODEFER) mask &= ~(1ULL << (SIGILL - 1));
-    else mask |= 1ULL << (SIGILL - 1);
+    if (!(flags & SA_NODEFER)) mask |= 1ULL << (SIGILL - 1);
     long blocked = sc(SYS_rt_sigprocmask, SIG_BLOCK, (long)&mask,
                       (long)&oldmask, 8, 0, 0);
     uintptr_t marker = (uintptr_t)&mask;
