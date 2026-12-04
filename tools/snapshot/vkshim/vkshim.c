@@ -139,6 +139,14 @@ void shim_enter(void) {
 
 void shim_leave(void) { __atomic_sub_fetch(&my_gate->active, 1, __ATOMIC_RELEASE); }
 
+static int trace_on = -1;
+
+void shim_enter_cmd(int cmd) {
+  if (trace_on < 0) trace_on = getenv("DD_VKSHIM_TRACE") != NULL;
+  if (trace_on) shim_log("call %s", shim_cmd_names[cmd]);
+  shim_enter();
+}
+
 static int gate_close(long timeout_ms) {
   __atomic_store_n(&gate_stop, 1, __ATOMIC_SEQ_CST);
   for (long waited = 0; waited < timeout_ms; waited += 2) {
@@ -811,6 +819,9 @@ static void *control_thread(void *arg) {
 
 static pthread_once_t control_once = PTHREAD_ONCE_INIT;
 static void control_start(void) {
+  // The loader unloads the driver with its last instance; the control thread and the recorded state outlive it.
+  Dl_info self;
+  if (dladdr((void *)control_start, &self) && self.dli_fname) dlopen(self.dli_fname, RTLD_NOW | RTLD_NODELETE | RTLD_NOLOAD);
   pthread_t t;
   pthread_attr_t a;
   pthread_attr_init(&a);

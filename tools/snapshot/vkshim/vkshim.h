@@ -44,6 +44,7 @@ struct shim_rec {
 
 void *shim_rec_new(int cmd, size_t size, uint64_t owner);
 void shim_enter(void);
+void shim_enter_cmd(int cmd);
 void shim_leave(void);
 const VkAllocationCallbacks *shim_allocator(void);
 void shim_create_begin(struct shim_rec *r);

@@ -258,27 +258,23 @@ for t in struct_order:
     out_c.append('  return d;')
     out_c.append('}')
 
+# A struct's copier copies its own pNext through here, so this copies only the first known struct and
+# lets that copier continue down the chain; walking the chain here as well would copy every tail again.
 out_c.append('static const void *dc_chain(struct dc *a, const void *p) {')
-out_c.append('  const VkBaseInStructure *in = p;')
-out_c.append('  VkBaseOutStructure *head = NULL, *tail = NULL;')
-out_c.append('  for (; in; in = in->pNext) {')
-out_c.append('    VkBaseOutStructure *n = NULL;')
+out_c.append('  for (const VkBaseInStructure *in = p; in; in = in->pNext) {')
+out_c.append('    VkBaseOutStructure *n;')
 out_c.append('    switch ((int)in->sType) {')
 for t in sorted(stype_of):
     if resolve(t) != t or t in ('VkBaseInStructure', 'VkBaseOutStructure'):
         continue
     if t in present:
-        out_c.append(f'    case {stype_of[t]}: n = dc_{t}(a, (const {t} *)in, 1); break;')
+        out_c.append(f'    case {stype_of[t]}: return dc_{t}(a, (const {t} *)in, 1);')
     else:
-        out_c.append(f'    case {stype_of[t]}: n = dc_bytes(a, in, sizeof({t})); break;')
+        out_c.append(f'    case {stype_of[t]}: n = dc_bytes(a, in, sizeof({t})); n->pNext = (void *)dc_chain(a, in->pNext); return n;')
 out_c.append('    default: dc_unknown(in->sType); break;')
 out_c.append('    }')
-out_c.append('    if (!n) continue;')
-out_c.append('    n->pNext = NULL;')
-out_c.append('    if (tail) tail->pNext = n; else head = n;')
-out_c.append('    tail = n;')
 out_c.append('  }')
-out_c.append('  return head;')
+out_c.append('  return NULL;')
 out_c.append('}')
 
 # ---------------------------------------------------------------------- commands
@@ -465,7 +461,7 @@ for n in core_names:
         out_c[-1] = proto(c, 'gen_') + ' {'
         out_h.append(proto(c, 'gen_') + ';')
         out_h.append(proto(c, 'shim_') + ';')
-    out_c.append('  shim_enter();')
+    out_c.append(f'  shim_enter_cmd(SHIM_{n});')
     if copies(c):
         out_c.append(f'  struct rec_{n} *r = shim_rec_new(SHIM_{n}, sizeof(*r), {owner});')
         for p in c.params:
