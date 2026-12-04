@@ -11,7 +11,7 @@ import java.util.UUID
 
 object InputLibraries {
     // 15 and 16 belong to the reverted controller redesign; see redesignVersions.
-    private const val VERSION = 17
+    private const val VERSION = 18
     private val redesignVersions = 15..16
     private const val KIT_DPAD = "kit:dpad"
     private const val KEYBOARD = "builtin:keyboard"
@@ -388,7 +388,8 @@ object InputLibraries {
         for ((key, game) in library.games) {
             val parts = JSONObject()
             game.parts.forEach { (role, part) -> parts.put(role.name, JSONObject().put("bindings", part.bindings).put("layout", part.layout)) }
-            games.put(key, JSONObject().put("name", game.name).put("profile", game.profile ?: JSONObject.NULL).put("parts", parts))
+            val controls = JSONObject(); game.controls.forEach { (c, a) -> controls.put(c.id, InputProfiles.encode(a)) }
+            games.put(key, JSONObject().put("name", game.name).put("profile", game.profile ?: JSONObject.NULL).put("parts", parts).put("controls", controls))
         }
         return JSONObject().put("selections", selections).put("version", VERSION).put("selected", library.selected).put("steam", library.steam).put("desktop", library.desktop)
             .put("profiles", profiles).put("layouts", layouts).put("bindings", bindings).put("games", games).toString()
@@ -448,10 +449,11 @@ object InputLibraries {
                 val parts = game.getJSONObject("parts")
                 GameInput(game.getString("name"), game.optionalString("profile"), parts.keys().asSequence().associate { role ->
                     val part = parts.getJSONObject(role); InputRole.valueOf(role) to InputPart(part.getString("bindings"), part.optionalString("layout"))
-                })
+                }, game.optJSONObject("controls")?.actions(28).orEmpty().mapKeys { requireNotNull(InputControl.fromId(it.key)) })
             }
         }.orEmpty()
         val library = InputLibrary(profiles, layouts, bindings, doc.getString("selected"), doc.getString("steam"), doc.getString("desktop"), selections, games)
+            .let { if (version < 18) it.withGameControlOverrides() else it }
         (if (restore) restoreGamepads(requireNotNull(context), library, generated) else library).validate()
     }.getOrNull()
 

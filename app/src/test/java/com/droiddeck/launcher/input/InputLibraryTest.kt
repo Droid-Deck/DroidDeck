@@ -90,7 +90,7 @@ class InputLibraryTest {
         assertEquals("previous backup", prefs.getString(backup, null))
 
         assertEquals(original, InputLibraries.read(context))
-        assertEquals(17, JSONObject(prefs.getString("library", null)!!).getInt("version"))
+        assertEquals(18, JSONObject(prefs.getString("library", null)!!).getInt("version"))
         assertEquals(raw, prefs.getString(backup, null))
     }
 
