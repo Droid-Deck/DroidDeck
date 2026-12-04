@@ -83,6 +83,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -214,11 +215,15 @@ internal fun TabStrip(
     var tight by remember(tabs) { mutableStateOf(false) }
     LaunchedEffect(scroll.maxValue) { if (scroll.maxValue in 1 until Int.MAX_VALUE) tight = true }
     val tabPadding = if (compact) 10.dp else if (tight) 10.dp else 16.dp
+    val tabFocus = focusRequesters ?: remember(tabs.size) { List(tabs.size) { FocusRequester() } }
+    var within by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = modifier) {
         if (bumpers) BumperKey("LB", stringResource(R.string.widgets_prev_tab)) { onSelect((selected + tabs.size - 1) % tabs.size) }
         // Centred, the bumpers sit at the edges and the tabs in the middle, as in the bottom bar.
-        Box(if (centered) Modifier.weight(1f) else Modifier.weight(1f, fill = false), contentAlignment = Alignment.Center) { androidx.compose.foundation.layout.BoxWithConstraints {
-        if (tabsAsMenu(maxWidth, tabs.size)) TabMenu(tabs, selected, onSelect, focus = focusRequesters) else Row(
+        Box(if (centered) Modifier.weight(1f) else Modifier.weight(1f, fill = false), contentAlignment = Alignment.Center) { androidx.compose.foundation.layout.BoxWithConstraints(Modifier.onFocusChanged { within = it.hasFocus }) {
+        val menu = tabsAsMenu(maxWidth, tabs.size)
+        KeepTabFocus(menu, { within }) { tabFocus.getOrNull(selected) }
+        if (menu) TabMenu(tabs, selected, onSelect, focus = tabFocus) else Row(
             modifier = Modifier.clip(shape).background(colors.surfaceVariant).border(1.dp, pal.line2, shape)
                 .horizontalScroll(scroll).selectableGroup().padding(3.dp),
         ) {
@@ -236,7 +241,7 @@ internal fun TabStrip(
                     modifier = Modifier
                         .onGloballyPositioned { bounds[i] = it.boundsInParent() }
                         .testTag("tab-$i")
-                        .then(focusRequesters?.getOrNull(i)?.let { Modifier.focusRequester(it) } ?: Modifier)
+                        .then(tabFocus.getOrNull(i)?.let { Modifier.focusRequester(it) } ?: Modifier)
                         .clip(tabShape)
                         .background(if (on) pal.signal else if (hot) pal.signal.copy(alpha = 0.16f) else Color.Transparent)
                         .glideBorder(hot, tabShape, if (on) colors.onBackground else pal.signal)

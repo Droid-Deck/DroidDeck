@@ -469,8 +469,12 @@ internal fun StoreChips(
     Box(Modifier.fillMaxWidth()) {
         Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             val shown = tabs.filter { it.shown }.map { it.store }
-            BoxWithConstraints(Modifier.weight(1f)) {
+            var within by remember { mutableStateOf(false) }
+            val frontFocus = LocalFrontFocus.current
+            BoxWithConstraints(Modifier.weight(1f).onFocusChanged { within = it.hasFocus }) {
                 val menu = sourceTabsAsMenu(maxWidth, shown.size)
+                KeepTabFocus(menu, { within }) { frontFocus?.items?.get("storechip:$selected") }
+                LaunchedEffect(menu) { if (menu) onFocusChip(null) }
                 val hints = bumpers && shown.size > 1
                 Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
                     if (hints) PadHint("LB", vertical = false, inset = 0.dp)

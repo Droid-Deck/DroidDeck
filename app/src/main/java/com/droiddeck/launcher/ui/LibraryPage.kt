@@ -930,8 +930,12 @@ internal fun LibraryFilters(sources: List<String>, source: String, onSource: (St
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp),
         ) {
-            BoxWithConstraints(Modifier.weight(1f)) {
+            var within by remember { mutableStateOf(false) }
+            val frontFocus = LocalFrontFocus.current
+            BoxWithConstraints(Modifier.weight(1f).onFocusChanged { within = it.hasFocus }) {
                 val menu = sourceTabsAsMenu(maxWidth, keys.size)
+                KeepTabFocus(menu, { within }) { frontFocus?.items?.get("libchip:$source") }
+                LaunchedEffect(menu) { if (menu) focused = null }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (keys.size > 1) PadHint("LB", vertical = false, inset = 0.dp)
                     if (menu) {
