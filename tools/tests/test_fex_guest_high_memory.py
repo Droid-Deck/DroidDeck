@@ -68,6 +68,8 @@ static int SendFailures;
 static size_t SendLimit = ~size_t {};
 static int SentSocket = -1;
 static size_t SentLengths[8];
+static struct iovec* GrowAfterSend;
+static void* UnmapAfterSend;
 static int TestSendmmsg(int Socket, struct mmsghdr* Messages, unsigned int Count, int) {
   SentSocket = Socket;
   if (Count != 1 || SendFailures > 0) {
@@ -82,11 +84,50 @@ static int TestSendmmsg(int Socket, struct mmsghdr* Messages, unsigned int Count
   Length = std::min(Length, SendLimit);
   SentLengths[SendCalls++ & 7] = Length;
   Messages[0].msg_len = Length;
+  if (GrowAfterSend) {
+    GrowAfterSend->iov_len = 64;
+  }
+  if (UnmapAfterSend) {
+    munmap(UnmapAfterSend, 4096);
+    UnmapAfterSend = nullptr;
+  }
   return 1;
 }
 #define sendmmsg TestSendmmsg
+static bool ForcedEmulated;
+static int ForcedPageProt = PROT_READ;
+static int ForcedReads;
+static int ForcedReadFailures;
 static int ForcedWrites;
 static int ForcedWriteFailures;
+static int TestOpen(const char* Path, int Flags) {
+  if (ForcedEmulated && std::strcmp(Path, "/proc/self/mem") == 0) {
+    return open("/dev/null", O_RDONLY | O_CLOEXEC);
+  }
+  return open(Path, Flags);
+}
+#define open TestOpen
+static ssize_t EmulatedAccess(void* Buffer, size_t Size, off_t Offset, bool Write) {
+  const auto First = static_cast<uintptr_t>(Offset) & ~uintptr_t {4095};
+  const auto End = (static_cast<uintptr_t>(Offset) + Size + 4095) & ~uintptr_t {4095};
+  if (mprotect(reinterpret_cast<void*>(First), End - First, PROT_READ | PROT_WRITE) != 0) {
+    return -1;
+  }
+  auto* Target = reinterpret_cast<void*>(Offset);
+  std::memcpy(Write ? Target : Buffer, Write ? Buffer : Target, Size);
+  mprotect(reinterpret_cast<void*>(First), End - First, ForcedPageProt);
+  return static_cast<ssize_t>(Size);
+}
+static ssize_t TestPread(int FD, void* Buffer, size_t Size, off_t Offset) {
+  ++ForcedReads;
+  if (ForcedReadFailures > 0) {
+    --ForcedReadFailures;
+    errno = EIO;
+    return -1;
+  }
+  return ForcedEmulated ? EmulatedAccess(Buffer, Size, Offset, false) : pread(FD, Buffer, Size, Offset);
+}
+#define pread TestPread
 static ssize_t TestPwrite(int FD, const void* Buffer, size_t Size, off_t Offset) {
   ++ForcedWrites;
   if (ForcedWriteFailures > 0) {
@@ -94,7 +135,7 @@ static ssize_t TestPwrite(int FD, const void* Buffer, size_t Size, off_t Offset)
     errno = EIO;
     return -1;
   }
-  return pwrite(FD, Buffer, Size, Offset);
+  return ForcedEmulated ? EmulatedAccess(const_cast<void*>(Buffer), Size, Offset, true) : pwrite(FD, Buffer, Size, Offset);
 }
 #define pwrite TestPwrite
 namespace FEXCore {
@@ -1033,6 +1074,8 @@ int main() {
   Show("io_submit_sealed_result", Call(Sys::SYSCALL_x64_io_submit, SealingArgs, &SealingSubmit));
   Show("io_submit_sealed_patched", SealingBlock->Buffer == reinterpret_cast<uint64_t>(SealingSubmit.Heap.data()));
   Protect(Sealing, Page, PROT_READ);
+  ForcedEmulated = true;
+  ForcedPageProt = PROT_READ;
   ForcedWrites = 0;
   FinishResult(1, &SealingSubmit);
   Show("io_submit_sealed_forced", ForcedWrites);
@@ -1043,13 +1086,126 @@ int main() {
   Show("io_submit_stranded_result", Call(Sys::SYSCALL_x64_io_submit, StrandedArgs, &StrandedSubmit));
   const auto* StrandedVectors = StrandedSubmit.Heap.data();
   Protect(Sealing, Page, PROT_READ);
-  const auto RetainedBefore = RetainedVectors.size();
+  const auto PendingBefore = PendingRestores.size();
   ForcedWriteFailures = 1;
   FinishResult(1, &StrandedSubmit);
   Show("io_submit_stranded_points", SealingBlock->Buffer == reinterpret_cast<uint64_t>(StrandedVectors));
-  Show("io_submit_stranded_retained", RetainedVectors.size() - RetainedBefore);
-  Show("io_submit_stranded_kept", RetainedVectors.back().data() == StrandedVectors && StrandedSubmit.Heap.empty());
+  Show("io_submit_stranded_pending", PendingRestores.size() - PendingBefore);
+  Show("io_submit_stranded_kept", !PendingRestores.empty() && PendingRestores.back().Storage.data() == StrandedVectors && StrandedSubmit.Heap.empty());
+  const auto StrandedWord = PendingRestores.empty() ? fextl::vector<SavedWord> {} : PendingRestores.back().Words;
+  Show("io_submit_stranded_word", StrandedWord.size() == 1 && StrandedWord[0].Address == Sealing + offsetof(TestIocb, Buffer) &&
+                                    StrandedWord[0].Patched == reinterpret_cast<uint64_t>(StrandedVectors) &&
+                                    StrandedWord[0].Value == reinterpret_cast<uint64_t>(Scatter));
   Show("io_submit_stranded_base", reinterpret_cast<uint64_t>(StrandedVectors[0].iov_base) - Base);
+
+  char TriggerLow[16];
+  TestIocb TriggerBlock {};
+  TriggerBlock.Buffer = reinterpret_cast<uint64_t>(TriggerLow);
+  TriggerBlock.Bytes = sizeof(TriggerLow);
+  uint64_t TriggerList[1] = {reinterpret_cast<uint64_t>(&TriggerBlock)};
+  auto Reconcile = [&] {
+    ArgumentStorage Trigger;
+    uint64_t TriggerArgs[6] = {1, 1, reinterpret_cast<uint64_t>(TriggerList), 0, 0, 0};
+    const auto Result = Call(Sys::SYSCALL_x64_io_submit, TriggerArgs, &Trigger);
+    FinishResult(1, &Trigger);
+    return Result;
+  };
+  auto Strand = [&](ArgumentStorage* Pending) {
+    Protect(Sealing, Page, PROT_READ | PROT_WRITE);
+    *SealingBlock = {};
+    SealingBlock->Opcode = 7;
+    SealingBlock->Buffer = reinterpret_cast<uint64_t>(Scatter);
+    SealingBlock->Bytes = 2;
+    uint64_t Args[6] = {1, 1, reinterpret_cast<uint64_t>(SealingList), 0, 0, 0};
+    Call(Sys::SYSCALL_x64_io_submit, Args, Pending);
+    Protect(Sealing, Page, PROT_READ);
+    ForcedWriteFailures = 1;
+    FinishResult(1, Pending);
+    ForcedWriteFailures = 0;
+  };
+
+  ForcedWrites = 0;
+  Show("io_submit_reconcile_forced_result", Reconcile());
+  Show("io_submit_reconcile_forced_writes", ForcedWrites);
+  Show("io_submit_reconcile_forced_restored", SealingBlock->Buffer == reinterpret_cast<uint64_t>(Scatter));
+  Show("io_submit_reconcile_forced_pending", PendingRestores.size() - PendingBefore);
+
+  ArgumentStorage Writable;
+  Strand(&Writable);
+  Show("io_submit_reconcile_plain_pending", PendingRestores.size() - PendingBefore);
+  Protect(Sealing, Page, PROT_READ | PROT_WRITE);
+  ForcedWrites = 0;
+  Reconcile();
+  Show("io_submit_reconcile_plain_writes", ForcedWrites);
+  Show("io_submit_reconcile_plain_restored", SealingBlock->Buffer == reinterpret_cast<uint64_t>(Scatter));
+  Show("io_submit_reconcile_plain_freed", PendingRestores.size() - PendingBefore);
+
+  ArgumentStorage Overwritten;
+  Strand(&Overwritten);
+  Protect(Sealing, Page, PROT_READ | PROT_WRITE);
+  SealingBlock->Buffer = 0x5678;
+  Show("io_submit_overwritten_pending", PendingRestores.size() - PendingBefore);
+  Reconcile();
+  Show("io_submit_overwritten_freed", PendingRestores.size() - PendingBefore);
+  Show("io_submit_overwritten_value", SealingBlock->Buffer);
+
+  ArgumentStorage Vanishing;
+  Strand(&Vanishing);
+  Show("io_submit_vanished_pending", PendingRestores.size() - PendingBefore);
+  Unmap(Sealing, Page);
+  Reconcile();
+  Show("io_submit_vanished_freed", PendingRestores.size() - PendingBefore);
+  Map(Sealing, Page, PROT_READ | PROT_WRITE, Anonymous, -1, 0);
+  TranslateRange(Sealing, Page, &SealingHost);
+  SealingBlock = reinterpret_cast<TestIocb*>(SealingHost);
+
+  *SealingBlock = {};
+  SealingBlock->Opcode = 7;
+  SealingBlock->Buffer = reinterpret_cast<uint64_t>(Scatter);
+  SealingBlock->Bytes = 2;
+  ArgumentStorage Hidden;
+  uint64_t HiddenArgs[6] = {1, 1, reinterpret_cast<uint64_t>(SealingList), 0, 0, 0};
+  Show("io_submit_hidden_result", Call(Sys::SYSCALL_x64_io_submit, HiddenArgs, &Hidden));
+  const auto* HiddenVectors = Hidden.Heap.data();
+  Protect(Sealing, Page, PROT_NONE);
+  ForcedPageProt = PROT_NONE;
+  ForcedReads = 0;
+  ForcedWrites = 0;
+  ForcedReadFailures = 1;
+  FinishResult(1, &Hidden);
+  Show("io_submit_hidden_reads", ForcedReads);
+  Show("io_submit_hidden_writes", ForcedWrites);
+  Show("io_submit_hidden_pending", PendingRestores.size() - PendingBefore);
+  Show("io_submit_hidden_kept", !PendingRestores.empty() && PendingRestores.back().Storage.data() == HiddenVectors && Hidden.Heap.empty());
+  ForcedReadFailures = 1;
+  Reconcile();
+  Show("io_submit_hidden_still_pending", PendingRestores.size() - PendingBefore);
+  Protect(Sealing, Page, PROT_READ | PROT_WRITE);
+  ForcedPageProt = PROT_READ;
+  Reconcile();
+  Show("io_submit_hidden_restored", SealingBlock->Buffer == reinterpret_cast<uint64_t>(Scatter));
+  Show("io_submit_hidden_freed", PendingRestores.size() - PendingBefore);
+
+  Protect(Sealing, Page, PROT_NONE);
+  ForcedReadFailures = 1 << 20;
+  while (PendingRestores.size() < MaxPendingRestores) {
+    PendingRestores.push_back({{{Sealing + offsetof(TestIocb, Buffer), SealingHost + offsetof(TestIocb, Buffer), 1, 2}}, {}});
+  }
+  TestIocb FullBlock {};
+  FullBlock.Buffer = Single + 768;
+  FullBlock.Bytes = 64;
+  uint64_t FullList[1] = {reinterpret_cast<uint64_t>(&FullBlock)};
+  ArgumentStorage FullSubmit;
+  uint64_t FullArgs[6] = {1, 1, reinterpret_cast<uint64_t>(FullList), 0, 0, 0};
+  Show("io_submit_full_result", Call(Sys::SYSCALL_x64_io_submit, FullArgs, &FullSubmit));
+  FinishResult(static_cast<uint64_t>(-EAGAIN), &FullSubmit);
+  Show("io_submit_full_untouched", FullBlock.Buffer - Single);
+  Show("io_submit_full_plain_result", Reconcile());
+  Show("io_submit_full_kept", PendingRestores.size() == MaxPendingRestores);
+  ForcedReadFailures = 0;
+  Protect(Sealing, Page, PROT_READ | PROT_WRITE);
+  Reconcile();
+  Show("io_submit_full_drained", PendingRestores.size() - PendingBefore);
 
   auto* CapPage = static_cast<uint32_t*>(mmap(nullptr, Page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
   CapPage[0] = 0x1234;
@@ -1084,6 +1240,7 @@ int main() {
   Show("sendmmsg_short_second_submitted", ShortSecondArgs[2]);
   const int Pinned = ShortSecond.Socket;
   Show("sendmmsg_pinned_distinct", Pinned >= 0 && Pinned != Peer);
+  Show("sendmmsg_pinned_dispatched", ShortSecondArgs[0] == static_cast<uint64_t>(Pinned));
   reinterpret_cast<struct mmsghdr*>(ShortSecondArgs[1])[0].msg_len = 32;
   SendCalls = 0;
   SendLimit = 5;
@@ -1110,10 +1267,96 @@ int main() {
   Show("sendmmsg_unpinned_result", Call(Sys::SYSCALL_x64_sendmmsg, UnpinnedArgs, &Unpinned));
   Show("sendmmsg_unpinned_submitted", UnpinnedArgs[2]);
   Show("sendmmsg_unpinned_queued", Unpinned.Messages.size());
-  reinterpret_cast<struct mmsghdr*>(UnpinnedArgs[1])[0].msg_len = 32;
+  Show("sendmmsg_unpinned_socket", UnpinnedArgs[0] == static_cast<uint64_t>(Closed) && Unpinned.Socket == -1);
+  for (uint64_t i = 0; i < 3; ++i) {
+    reinterpret_cast<struct mmsghdr*>(UnpinnedArgs[1])[i].msg_len = 32 - i;
+  }
   SendCalls = 0;
-  Show("sendmmsg_unpinned_finish", FinishResult(1, &Unpinned));
+  Show("sendmmsg_unpinned_finish", FinishResult(3, &Unpinned));
   Show("sendmmsg_unpinned_sends", SendCalls);
+  Show("sendmmsg_unpinned_lengths", Shorts[0].msg_len * 0x10000 + Shorts[1].msg_len * 0x100 + Shorts[2].msg_len);
+  for (auto& Short : Shorts) {
+    Short.msg_len = 0;
+  }
+  ArgumentStorage UnpinnedPrefix;
+  uint64_t UnpinnedPrefixArgs[6] = {static_cast<uint64_t>(Closed), reinterpret_cast<uint64_t>(Shorts), 3, 0, 0, 0};
+  Call(Sys::SYSCALL_x64_sendmmsg, UnpinnedPrefixArgs, &UnpinnedPrefix);
+  reinterpret_cast<struct mmsghdr*>(UnpinnedPrefixArgs[1])[0].msg_len = 32;
+  Show("sendmmsg_unpinned_prefix_finish", FinishResult(1, &UnpinnedPrefix));
+  Show("sendmmsg_unpinned_prefix_lengths", Shorts[0].msg_len * 0x10000 + Shorts[1].msg_len * 0x100 + Shorts[2].msg_len);
+  SealedHeaders[0].msg_len = 0;
+  ArgumentStorage SealedWhole;
+  uint64_t SealedWholeArgs[6] = {static_cast<uint64_t>(Closed), Sealed + Page - sizeof(struct mmsghdr), 3, 0, 0, 0};
+  Show("sealed_whole_result", Call(Sys::SYSCALL_x64_sendmmsg, SealedWholeArgs, &SealedWhole));
+  Show("sealed_whole_submitted", SealedWholeArgs[2]);
+  for (uint64_t i = 0; i < 3; ++i) {
+    reinterpret_cast<struct mmsghdr*>(SealedWholeArgs[1])[i].msg_len = 32;
+  }
+  SendCalls = 0;
+  Show("sealed_whole_finish", FinishResult(3, &SealedWhole));
+  Show("sealed_whole_sends", SendCalls);
+  Show("sealed_whole_first_length", SealedHeaders[0].msg_len);
+  Show("sealed_whole_second_length", SealedHeaders[1].msg_len);
+
+  auto* LowVectors = static_cast<struct iovec*>(mmap(nullptr, Page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+  char KeptLow[16];
+  LowVectors[0] = {KeptLow, sizeof(KeptLow)};
+  struct mmsghdr Growing[3] {};
+  Growing[0].msg_hdr.msg_iov = &ShortVector;
+  Growing[0].msg_hdr.msg_iovlen = 1;
+  for (int i = 1; i < 3; ++i) {
+    Growing[i].msg_hdr.msg_iov = LowVectors;
+    Growing[i].msg_hdr.msg_iovlen = 1;
+  }
+  ArgumentStorage Grown;
+  uint64_t GrownArgs[6] = {static_cast<uint64_t>(Peer), reinterpret_cast<uint64_t>(Growing), 3, 0, 0, 0};
+  Show("sendmmsg_grown_result", Call(Sys::SYSCALL_x64_sendmmsg, GrownArgs, &Grown));
+  auto* GrownCopy = reinterpret_cast<struct mmsghdr*>(GrownArgs[1]);
+  Show("sendmmsg_grown_private", GrownCopy[1].msg_hdr.msg_iov != LowVectors && GrownCopy[1].msg_hdr.msg_iov[0].iov_base == KeptLow);
+  GrownCopy[0].msg_len = 32;
+  SendCalls = 0;
+  GrowAfterSend = LowVectors;
+  Show("sendmmsg_grown_finish", FinishResult(1, &Grown));
+  GrowAfterSend = nullptr;
+  Show("sendmmsg_grown_sends", SendCalls);
+  Show("sendmmsg_grown_lengths", Growing[0].msg_len * 0x10000 + Growing[1].msg_len * 0x100 + Growing[2].msg_len);
+  for (auto& Message : Growing) {
+    Message.msg_len = 0;
+  }
+  LowVectors[0] = {KeptLow, sizeof(KeptLow)};
+  ArgumentStorage Vanished;
+  uint64_t VanishedArgs[6] = {static_cast<uint64_t>(Peer), reinterpret_cast<uint64_t>(Growing), 3, 0, 0, 0};
+  Show("sendmmsg_vanished_result", Call(Sys::SYSCALL_x64_sendmmsg, VanishedArgs, &Vanished));
+  reinterpret_cast<struct mmsghdr*>(VanishedArgs[1])[0].msg_len = 32;
+  SendCalls = 0;
+  SendLimit = 5;
+  UnmapAfterSend = LowVectors;
+  Show("sendmmsg_vanished_finish", FinishResult(1, &Vanished));
+  SendLimit = ~size_t {};
+  Show("sendmmsg_vanished_sends", SendCalls);
+  Show("sendmmsg_vanished_unmapped", UnmapAfterSend == nullptr && msync(LowVectors, Page, MS_ASYNC) == -1 && errno == ENOMEM);
+  Show("sendmmsg_vanished_lengths", Growing[0].msg_len * 0x10000 + Growing[1].msg_len * 0x100 + Growing[2].msg_len);
+
+  ForcedEmulated = false;
+  auto* ProbePage = static_cast<uint64_t*>(mmap(nullptr, Page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+  ProbePage[0] = 1;
+  mprotect(ProbePage, Page, PROT_READ);
+  uint64_t ProbeValue = 2;
+  Show("procfs_forced_write", ForceAccess(reinterpret_cast<uint64_t>(ProbePage), &ProbeValue, true) && ProbePage[0] == 2);
+  Protect(Sealing, Page, PROT_READ | PROT_WRITE);
+  *SealingBlock = {};
+  SealingBlock->Opcode = 7;
+  SealingBlock->Buffer = reinterpret_cast<uint64_t>(Scatter);
+  SealingBlock->Bytes = 2;
+  ArgumentStorage ProcfsSubmit;
+  uint64_t ProcfsArgs[6] = {1, 1, reinterpret_cast<uint64_t>(SealingList), 0, 0, 0};
+  Show("io_submit_procfs_result", Call(Sys::SYSCALL_x64_io_submit, ProcfsArgs, &ProcfsSubmit));
+  Show("io_submit_procfs_patched", SealingBlock->Buffer == reinterpret_cast<uint64_t>(ProcfsSubmit.Heap.data()));
+  Protect(Sealing, Page, PROT_READ);
+  ForcedWrites = 0;
+  FinishResult(1, &ProcfsSubmit);
+  Show("io_submit_procfs_forced", ForcedWrites);
+  Show("io_submit_procfs_restored", SealingBlock->Buffer == reinterpret_cast<uint64_t>(Scatter));
   return 0;
 }
 """
@@ -1414,9 +1657,52 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertEqual(self.value("io_submit_sealed_restored"), 1)
         self.assertEqual(self.value("io_submit_stranded_result"), 0)
         self.assertEqual(self.value("io_submit_stranded_points"), 1)
-        self.assertEqual(self.value("io_submit_stranded_retained"), 1)
+        self.assertEqual(self.value("io_submit_stranded_pending"), 1)
         self.assertEqual(self.value("io_submit_stranded_kept"), 1)
+        self.assertEqual(self.value("io_submit_stranded_word"), 1)
         self.assertEqual(self.value("io_submit_stranded_base"), 800)
+
+    def test_aio_restores_through_real_procfs(self):
+        if not self.value("procfs_forced_write"):
+            self.skipTest("this host denies forced writes through /proc/self/mem (proc_mem.force_override or ptrace policy)")
+        self.assertEqual(self.value("io_submit_procfs_result"), 0)
+        self.assertEqual(self.value("io_submit_procfs_patched"), 1)
+        self.assertEqual(self.value("io_submit_procfs_forced"), 1)
+        self.assertEqual(self.value("io_submit_procfs_restored"), 1)
+
+    def test_pending_aio_restores_finish_on_later_submissions(self):
+        self.assertEqual(self.value("io_submit_reconcile_forced_result"), 0)
+        self.assertEqual(self.value("io_submit_reconcile_forced_writes"), 1)
+        self.assertEqual(self.value("io_submit_reconcile_forced_restored"), 1)
+        self.assertEqual(self.value("io_submit_reconcile_forced_pending"), 0)
+        self.assertEqual(self.value("io_submit_reconcile_plain_pending"), 1)
+        self.assertEqual(self.value("io_submit_reconcile_plain_writes"), 0)
+        self.assertEqual(self.value("io_submit_reconcile_plain_restored"), 1)
+        self.assertEqual(self.value("io_submit_reconcile_plain_freed"), 0)
+
+    def test_pending_aio_restores_drop_changed_or_unmapped_words(self):
+        self.assertEqual(self.value("io_submit_overwritten_pending"), 1)
+        self.assertEqual(self.value("io_submit_overwritten_freed"), 0)
+        self.assertEqual(self.value("io_submit_overwritten_value"), 0x5678)
+        self.assertEqual(self.value("io_submit_vanished_pending"), 1)
+        self.assertEqual(self.value("io_submit_vanished_freed"), 0)
+
+    def test_unreadable_aio_restores_keep_their_storage(self):
+        self.assertEqual(self.value("io_submit_hidden_result"), 0)
+        self.assertEqual(self.value("io_submit_hidden_reads"), 1)
+        self.assertEqual(self.value("io_submit_hidden_writes"), 0)
+        self.assertEqual(self.value("io_submit_hidden_pending"), 1)
+        self.assertEqual(self.value("io_submit_hidden_kept"), 1)
+        self.assertEqual(self.value("io_submit_hidden_still_pending"), 1)
+        self.assertEqual(self.value("io_submit_hidden_restored"), 1)
+        self.assertEqual(self.value("io_submit_hidden_freed"), 0)
+
+    def test_pending_aio_restores_are_bounded(self):
+        self.assertEqual(self.value("io_submit_full_result"), (1 << 64) - 11)
+        self.assertEqual(self.value("io_submit_full_untouched"), 768)
+        self.assertEqual(self.value("io_submit_full_plain_result"), 0)
+        self.assertEqual(self.value("io_submit_full_kept"), 1)
+        self.assertEqual(self.value("io_submit_full_drained"), 0)
 
     def test_aio_completions_report_guest_control_blocks(self):
         self.assertEqual(self.value("io_getevents_result"), 0)
@@ -1528,18 +1814,43 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertEqual(self.value("sendmmsg_short_second_sends"), 1)
         self.assertEqual(self.value("sendmmsg_short_second_lengths"), 0x200500)
 
+    def test_short_sends_compare_the_lengths_given_to_the_kernel(self):
+        self.assertEqual(self.value("sendmmsg_grown_result"), 0)
+        self.assertEqual(self.value("sendmmsg_grown_private"), 1)
+        self.assertEqual(self.value("sendmmsg_grown_finish"), 3)
+        self.assertEqual(self.value("sendmmsg_grown_sends"), 2)
+        self.assertEqual(self.value("sendmmsg_grown_lengths"), 0x201010)
+        self.assertEqual(self.value("sendmmsg_vanished_result"), 0)
+        self.assertEqual(self.value("sendmmsg_vanished_finish"), 2)
+        self.assertEqual(self.value("sendmmsg_vanished_sends"), 1)
+        self.assertEqual(self.value("sendmmsg_vanished_unmapped"), 1)
+        self.assertEqual(self.value("sendmmsg_vanished_lengths"), 0x200500)
+
     def test_message_batches_pin_their_socket(self):
         self.assertEqual(self.value("sendmmsg_short_second_submitted"), 1)
         self.assertEqual(self.value("sendmmsg_pinned_distinct"), 1)
+        self.assertEqual(self.value("sendmmsg_pinned_dispatched"), 1)
         self.assertEqual(self.value("sendmmsg_pinned_used"), 1)
         self.assertEqual(self.value("sendmmsg_pinned_closed"), 1)
         self.assertEqual(self.value("sendmmsg_error_finish"), (1 << 64) - 11)
         self.assertEqual(self.value("sendmmsg_error_closed"), 1)
+
+    def test_unpinned_message_batches_go_to_the_kernel_whole(self):
         self.assertEqual(self.value("sendmmsg_unpinned_result"), 0)
-        self.assertEqual(self.value("sendmmsg_unpinned_submitted"), 1)
-        self.assertEqual(self.value("sendmmsg_unpinned_queued"), 1)
-        self.assertEqual(self.value("sendmmsg_unpinned_finish"), 1)
+        self.assertEqual(self.value("sendmmsg_unpinned_submitted"), 3)
+        self.assertEqual(self.value("sendmmsg_unpinned_queued"), 3)
+        self.assertEqual(self.value("sendmmsg_unpinned_socket"), 1)
+        self.assertEqual(self.value("sendmmsg_unpinned_finish"), 3)
         self.assertEqual(self.value("sendmmsg_unpinned_sends"), 0)
+        self.assertEqual(self.value("sendmmsg_unpinned_lengths"), 0x201F1E)
+        self.assertEqual(self.value("sendmmsg_unpinned_prefix_finish"), 1)
+        self.assertEqual(self.value("sendmmsg_unpinned_prefix_lengths"), 0x200000)
+        self.assertEqual(self.value("sealed_whole_result"), 0)
+        self.assertEqual(self.value("sealed_whole_submitted"), 3)
+        self.assertEqual(self.value("sealed_whole_finish"), 1)
+        self.assertEqual(self.value("sealed_whole_sends"), 0)
+        self.assertEqual(self.value("sealed_whole_first_length"), 32)
+        self.assertEqual(self.value("sealed_whole_second_length"), 0)
 
     def test_received_fields_follow_the_kernel_write_order(self):
         self.assertEqual(self.value("recvmsg_nameless_result"), 0)

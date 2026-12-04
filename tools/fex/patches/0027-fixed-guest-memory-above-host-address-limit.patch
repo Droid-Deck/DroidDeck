@@ -13,15 +13,15 @@ writes to code in them invalidate translated blocks.
 Builds on StonkGuy's anti-cheat emulation from https://github.com/StonkGuy/FEX (eac-2611, MIT).
 ---
  Source/Tools/LinuxEmulation/CMakeLists.txt    |    1 +
- .../LinuxSyscalls/GuestHighMemory.cpp         | 1994 +++++++++++++++++
- .../LinuxSyscalls/GuestHighMemory.h           |   59 +
+ .../LinuxSyscalls/GuestHighMemory.cpp         | 2049 +++++++++++++++++
+ .../LinuxSyscalls/GuestHighMemory.h           |   60 +
  .../LinuxSyscalls/SignalDelegator.cpp         |    5 +
  .../LinuxEmulation/LinuxSyscalls/Syscalls.cpp |   52 +-
  .../LinuxSyscalls/Syscalls/Memory.cpp         |   30 +
  .../LinuxSyscalls/SyscallsSMCTracking.cpp     |   61 +-
  .../LinuxSyscalls/ThreadManager.cpp           |    2 +
  .../LinuxSyscalls/ThreadManager.h             |   19 +
- 9 files changed, 2193 insertions(+), 30 deletions(-)
+ 9 files changed, 2249 insertions(+), 30 deletions(-)
  create mode 100644 Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
  create mode 100644 Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
 
@@ -39,10 +39,10 @@ index 3f02104..acf4c4c 100644
    LinuxSyscalls/SyscallsVMATracking.cpp
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
 new file mode 100644
-index 0000000..003db87
+index 0000000..caf9046
 --- /dev/null
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
-@@ -0,0 +1,1994 @@
+@@ -0,0 +1,2049 @@
 +#include "LinuxSyscalls/GuestHighMemory.h"
 +#include "LinuxSyscalls/Syscalls.h"
 +#include "LinuxSyscalls/SignalDelegator.h"
@@ -1174,7 +1174,7 @@ index 0000000..003db87
 +    return Storage->Heap.data();
 +  }
 +
-+  uint64_t TranslateIoVector(uint64_t Vector, uint64_t Entries, struct iovec* Copy, uint64_t* Out) {
++  uint64_t TranslateIoVector(uint64_t Vector, uint64_t Entries, struct iovec* Copy, uint64_t* Out, bool* Copied = nullptr) {
 +    if (Entries == 0 || Entries > MaxIoVectors) {
 +      return 0;
 +    }
@@ -1186,6 +1186,9 @@ index 0000000..003db87
 +    *Out = HostVector;
 +    if (FaultSafeUserMemAccess::CopyFromUser(Copy, reinterpret_cast<const void*>(HostVector), Bytes) != 0) {
 +      return 0;
++    }
++    if (Copied) {
++      *Copied = true;
 +    }
 +    bool Changed = false;
 +    for (uint64_t i = 0; i < Entries; ++i) {
@@ -1205,7 +1208,7 @@ index 0000000..003db87
 +    return 0;
 +  }
 +
-+  uint64_t TranslateMessageFields(struct msghdr* Message, struct iovec* Copy, bool* Changed) {
++  uint64_t TranslateMessageFields(struct msghdr* Message, struct iovec* Copy, bool* Changed, bool* Copied = nullptr) {
 +    const auto Name = reinterpret_cast<uint64_t>(Message->msg_name);
 +    const auto Control = reinterpret_cast<uint64_t>(Message->msg_control);
 +    const auto Vector = reinterpret_cast<uint64_t>(Message->msg_iov);
@@ -1215,7 +1218,7 @@ index 0000000..003db87
 +    if (!TranslateRange(Name, Message->msg_namelen, &HostName) || !TranslateRange(Control, Message->msg_controllen, &HostControl)) {
 +      return -EFAULT;
 +    }
-+    if (const auto Result = TranslateIoVector(Vector, Message->msg_iovlen, Copy, &HostVector); Result != 0) {
++    if (const auto Result = TranslateIoVector(Vector, Message->msg_iovlen, Copy, &HostVector, Copied); Result != 0) {
 +      return Result;
 +    }
 +    *Changed = HostName != Name || HostControl != Control || HostVector != Vector;
@@ -1299,17 +1302,26 @@ index 0000000..003db87
 +      }
 +    }
 +    Storage->Heap.resize(Vectors);
++    Storage->MessageLengths.assign(Ready, 0);
 +    bool Changed = !Contiguous;
 +    uint64_t Offset = 0;
 +    for (uint64_t i = 0; i < Ready; ++i) {
 +      const auto Length = Copy[i].msg_hdr.msg_iovlen;
++      auto* Local = Storage->Heap.data() + Offset;
 +      bool Translated = false;
-+      if (const auto Result = TranslateMessageFields(&Copy[i].msg_hdr, Storage->Heap.data() + Offset, &Translated); Result != 0) {
++      bool Copied = false;
++      if (const auto Result = TranslateMessageFields(&Copy[i].msg_hdr, Local, &Translated, &Copied); Result != 0) {
 +        if (i == 0) {
 +          return Result;
 +        }
 +        Ready = i;
 +        break;
++      }
++      if (Copied && !Received) {
++        Copy[i].msg_hdr.msg_iov = Local;
++        for (uint64_t j = 0; j < Length; ++j) {
++          Storage->MessageLengths[i] += Local[j].iov_len;
++        }
 +      }
 +      if (Length <= MaxIoVectors) {
 +        Offset += Length;
@@ -1317,6 +1329,7 @@ index 0000000..003db87
 +      Changed = Changed || Translated;
 +    }
 +    Storage->Messages.resize(Ready);
++    Storage->MessageLengths.resize(Ready);
 +    if (!Changed) {
 +      *Array = HostArray;
 +      if (HostArray != GuestArray || Ready < static_cast<uint32_t>(*Entries)) {
@@ -1331,23 +1344,13 @@ index 0000000..003db87
 +    Storage->SendFlags = static_cast<int>(Args[3]);
 +    if (!Received && Ready > 1) {
 +      Storage->Socket = fcntl(static_cast<int>(Args[0]), F_DUPFD_CLOEXEC, 0);
-+      if (Storage->Socket < 0) {
-+        Storage->Messages.resize(1);
++      if (Storage->Socket >= 0) {
++        Args[0] = static_cast<uint64_t>(Storage->Socket);
++      } else {
++        *Entries = Ready;
 +      }
 +    }
 +    return 0;
-+  }
-+
-+  uint64_t MessageBytes(const struct msghdr& Message) {
-+    uint64_t Bytes = 0;
-+    for (uint64_t i = 0; i < std::min<uint64_t>(Message.msg_iovlen, MaxIoVectors); ++i) {
-+      struct iovec Vector {};
-+      if (FaultSafeUserMemAccess::CopyFromUser(&Vector, Message.msg_iov + i, sizeof(Vector)) != 0) {
-+        return 0;
-+      }
-+      Bytes += Vector.iov_len;
-+    }
-+    return Bytes;
 +  }
 +
 +  bool ReturnMessageFields(uint64_t Guest, const struct msghdr& Message) {
@@ -1452,8 +1455,14 @@ index 0000000..003db87
 +    }
 +  }
 +
-+  std::mutex RetainedMutex;
-+  fextl::vector<fextl::vector<struct iovec>> RetainedVectors;
++  struct PendingRestore {
++    fextl::vector<SavedWord> Words;
++    fextl::vector<struct iovec> Storage;
++  };
++
++  constexpr size_t MaxPendingRestores = 64;
++  std::mutex PendingMutex;
++  fextl::vector<PendingRestore> PendingRestores;
 +
 +  bool ForceAccess(uint64_t Host, uint64_t* Value, bool Write) {
 +    const int FD = open("/proc/self/mem", (Write ? O_RDWR : O_RDONLY) | O_CLOEXEC);
@@ -1474,9 +1483,54 @@ index 0000000..003db87
 +    return FaultSafeUserMemAccess::CopyToUser(reinterpret_cast<void*>(Host), &Value, sizeof(Value)) == 0 || ForceAccess(Host, &Value, true);
 +  }
 +
-+  void RetainVectors(ArgumentStorage* Storage) {
-+    auto lk = FEXCore::MaskSignalsAndLockMutex(RetainedMutex);
-+    RetainedVectors.push_back(std::move(Storage->Heap));
++  bool HostMapped(uint64_t Host, uint64_t Size) {
++    constexpr uint64_t Mask = FEXCore::Utils::FEX_PAGE_SIZE - 1;
++    const auto First = Host & ~Mask;
++    const auto Last = (Host + Size - 1) & ~Mask;
++    unsigned char Resident[2] {};
++    return mincore(reinterpret_cast<void*>(First), Last - First + FEXCore::Utils::FEX_PAGE_SIZE, Resident) == 0 || errno != ENOMEM;
++  }
++
++  bool RestoreWord(const SavedWord& Saved) {
++    uint64_t Host {};
++    if (!TranslateRange(Saved.Address, sizeof(Saved.Value), &Host) || Host != Saved.Host || !HostMapped(Host, sizeof(Saved.Value))) {
++      return true;
++    }
++    uint64_t Current {};
++    if (!ReadWord(Host, &Current)) {
++      return false;
++    }
++    return Current != Saved.Patched || WriteWord(Host, Saved.Value);
++  }
++
++  void RestoreWords(fextl::vector<SavedWord>* Words) {
++    fextl::vector<SavedWord> Left;
++    for (auto Saved = Words->rbegin(); Saved != Words->rend(); ++Saved) {
++      if (!RestoreWord(*Saved)) {
++        Left.push_back(*Saved);
++      }
++    }
++    std::reverse(Left.begin(), Left.end());
++    *Words = std::move(Left);
++  }
++
++  size_t ReconcilePending() {
++    auto lk = FEXCore::MaskSignalsAndLockMutex(PendingMutex);
++    fextl::vector<PendingRestore> Left;
++    for (auto& Pending : PendingRestores) {
++      RestoreWords(&Pending.Words);
++      if (!Pending.Words.empty()) {
++        Left.push_back(std::move(Pending));
++      }
++    }
++    PendingRestores = std::move(Left);
++    return PendingRestores.size();
++  }
++
++  void KeepPending(ArgumentStorage* Storage) {
++    auto lk = FEXCore::MaskSignalsAndLockMutex(PendingMutex);
++    PendingRestores.push_back({std::move(Storage->Restores), std::move(Storage->Heap)});
++    Storage->Restores = {};
 +    Storage->Heap = {};
 +  }
 +
@@ -1503,6 +1557,8 @@ index 0000000..003db87
 +    }
 +    Storage->Restores.reserve(Blocks);
 +    auto lk = FEXCore::MaskSignalsAndLockMutex<std::shared_lock>(FEX::HLE::_SyscallHandler->VMATracking.Mutex);
++    const bool Full = ReconcilePending() >= MaxPendingRestores;
++    bool Refused = false;
 +    bool Changed = false;
 +    uint64_t Vectors = 0;
 +    uint64_t Usable = 0;
@@ -1521,8 +1577,14 @@ index 0000000..003db87
 +        Storage->Heap.resize(MaxIoVectors);
 +      }
 +      uint64_t Buffer {};
-+      if (TranslateIoBuffer(Block, Storage->Heap.data() + Vectors, &Buffer) != 0 ||
-+          (Buffer != Block.Buffer && !Patch(List[Usable] + offsetof(IoControlBlock, Buffer), Host + offsetof(IoControlBlock, Buffer), Buffer, Storage))) {
++      if (TranslateIoBuffer(Block, Storage->Heap.data() + Vectors, &Buffer) != 0) {
++        break;
++      }
++      if (Buffer != Block.Buffer && Full) {
++        Refused = true;
++        break;
++      }
++      if (Buffer != Block.Buffer && !Patch(List[Usable] + offsetof(IoControlBlock, Buffer), Host + offsetof(IoControlBlock, Buffer), Buffer, Storage)) {
 +        break;
 +      }
 +      if (Vectored) {
@@ -1532,7 +1594,7 @@ index 0000000..003db87
 +      List[Usable] = Host;
 +    }
 +    if (Usable == 0) {
-+      return -EFAULT;
++      return Refused ? -EAGAIN : -EFAULT;
 +    }
 +    if (Changed) {
 +      *Array = reinterpret_cast<uint64_t>(List);
@@ -1850,17 +1912,9 @@ index 0000000..003db87
 +  } Socket {std::exchange(Storage->Socket, -1)};
 +  if (!Storage->Restores.empty()) {
 +    auto lk = FEXCore::MaskSignalsAndLockMutex<std::shared_lock>(FEX::HLE::_SyscallHandler->VMATracking.Mutex);
-+    bool Stranded = false;
-+    for (auto Saved = Storage->Restores.rbegin(); Saved != Storage->Restores.rend(); ++Saved) {
-+      uint64_t Host {};
-+      uint64_t Current {};
-+      if (TranslateRange(Saved->Address, sizeof(Current), &Host) && Host == Saved->Host && ReadWord(Host, &Current) &&
-+          Current == Saved->Patched && !WriteWord(Host, Saved->Value)) {
-+        Stranded = true;
-+      }
-+    }
-+    if (Stranded) {
-+      RetainVectors(Storage);
++    RestoreWords(&Storage->Restores);
++    if (!Storage->Restores.empty()) {
++      KeepPending(Storage);
 +    }
 +  }
 +  if (Storage->GuestCapabilityHeader != 0 && Storage->CapabilityHeader[0] != Storage->CapabilityVersion &&
@@ -1883,7 +1937,8 @@ index 0000000..003db87
 +    }
 +  }
 +  if (Storage->GuestMessages != 0) {
-+    const auto Total = Storage->ReceivedMessages ? std::min<uint64_t>(Result, Storage->Messages.size()) : Storage->Messages.size();
++    const bool FollowUps = !Storage->ReceivedMessages && Socket.FD >= 0;
++    const auto Total = FollowUps ? Storage->Messages.size() : std::min<uint64_t>(Result, Storage->Messages.size());
 +    uint64_t Done = 0;
 +    for (; Done < Total; ++Done) {
 +      auto& Message = Storage->Messages[Done];
@@ -1895,7 +1950,7 @@ index 0000000..003db87
 +          !CopyToGuest(Guest + offsetof(struct mmsghdr, msg_len), &Message.msg_len, sizeof(Message.msg_len))) {
 +        return Done == 0 ? -EFAULT : Done;
 +      }
-+      if (!Storage->ReceivedMessages && Message.msg_len < MessageBytes(Message.msg_hdr)) {
++      if (FollowUps && Message.msg_len < Storage->MessageLengths[Done]) {
 +        return Done + 1;
 +      }
 +    }
@@ -2039,10 +2094,10 @@ index 0000000..003db87
 +} // namespace FEX::HLE::GuestHighMemory
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
 new file mode 100644
-index 0000000..8f6f010
+index 0000000..38e9793
 --- /dev/null
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,60 @@
 +#pragma once
 +
 +#include <FEXCore/fextl/vector.h>
@@ -2074,6 +2129,7 @@ index 0000000..8f6f010
 +  struct msghdr Message;
 +  uint64_t ReceivedHeader {};
 +  fextl::vector<struct mmsghdr> Messages;
++  fextl::vector<uint64_t> MessageLengths;
 +  uint64_t GuestMessages {};
 +  bool ReceivedMessages {};
 +  int Socket {-1};
