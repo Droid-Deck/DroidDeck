@@ -1,4 +1,4 @@
-// Clean-room Qualcomm QNN HTP (v79/v81) runtime management and zero-copy AHardwareBuffer/dmabuf
+// Clean-room Qualcomm QNN HTP runtime management (bundled v79/v81 files, or any arch on the device's own QNN runtime) and zero-copy AHardwareBuffer/dmabuf
 // shared tensor binding for the DroidDeck upscaler layer (ported from Winlator-NeuralScale).
 // Adapted from BananaNative's verified SM8850 (Adreno 840 / Hexagon HTP v81) runtime.
 // DD_UPSCALE_NO_ANDROID builds (glibc) compile only the stubs at the end: every NPU init fails
@@ -20,6 +20,7 @@
 #include <android/dlext.h>
 #include <android/hardware_buffer.h>
 #include <ctype.h>
+#include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <pthread.h>
@@ -195,6 +196,31 @@ static const char *htp_arch_from_soc(void) {
     return NULL;
 }
 
+// The phone's own QNN runtime names its arch by its stub (/vendor/lib64/libQnnHtpV<NN>Stub.so), for SoCs the
+// table above does not list. Stubs of two arches: no answer here.
+static int htp_arch_from_vendor(char *out, size_t out_sz) {
+    DIR *d = opendir("/vendor/lib64");
+    if (!d) return 0;
+    char found[8] = "";
+    int ambiguous = 0;
+    struct dirent *e;
+    while (!ambiguous && (e = readdir(d))) {
+        if (strncmp(e->d_name, "libQnnHtpV", 10) != 0) continue;
+        const char *dg = e->d_name + 10;
+        size_t n = 0;
+        while (n < 3 && isdigit((unsigned char)dg[n])) n++;
+        if (n < 2 || strcmp(dg + n, "Stub.so") != 0) continue;
+        char a[8];
+        snprintf(a, sizeof a, "v%.*s", (int)n, dg);
+        if (!found[0]) snprintf(found, sizeof found, "%s", a);
+        else if (strcmp(found, a) != 0) ambiguous = 1;
+    }
+    closedir(d);
+    if (!found[0] || ambiguous) return 0;
+    snprintf(out, out_sz, "%s", found);
+    return 1;
+}
+
 // libQnnHtp.so maps the arch stub (libQnnHtpVNNStub.so) once a device exists.
 static int htp_arch_from_maps(char *out, size_t out_sz) {
     FILE *f = fopen("/proc/self/maps", "r");
@@ -228,7 +254,7 @@ static const char *htp_arch_from_skels(const char *fsr4_dir) {
     return NULL;
 }
 
-// Order: HTP_ARCH env, SoC properties, mapped stub (once a QNN device exists), the only skel in
+// Order: HTP_ARCH env, SoC properties, the vendor's own stub, mapped stub (once a QNN device exists), the only skel in
 // <dir>/adsp, else "htp". A hit from the first three is kept for the process.
 static const char *htp_arch_for_dir(const char *fsr4_dir) {
     pthread_mutex_lock(&g_htp_arch_mu);
@@ -237,6 +263,7 @@ static const char *htp_arch_for_dir(const char *fsr4_dir) {
         const char *env = dd_upscale_env("HTP_ARCH");
         const char *a = htp_arch_valid(env) ? env : htp_arch_from_soc();
         if (a) snprintf(g_htp_arch, sizeof g_htp_arch, "%s", a);
+        else htp_arch_from_vendor(g_htp_arch, sizeof g_htp_arch);
     }
     if (!g_htp_arch[0] && g_htp_rt_up && !g_htp_stubs_preloaded_all) {
         char mapped[8];
@@ -331,9 +358,21 @@ static int resolve_qnn_lib_path(const char *fsr4_dir, const char *soname, char *
     return 0;
 }
 
+// The bundled QNN libraries (the pinned download in <dir>) serve only the arches whose skel came with them
+// (<dir>/adsp/libQnnHtpV<NN>Skel.so). Any other arch runs on the phone's own QNN runtime, loaded by name
+// (vendor libraries listed in public.libraries.txt). An arch not known yet keeps the bundled ones.
+static int use_bundled_qnn(const char *fsr4_dir) {
+    char path[640];
+    if (!resolve_qnn_lib_path(fsr4_dir, "libQnnHtp.so", path, sizeof path)) return 0;
+    const char *arch = htp_arch_for_dir(fsr4_dir);
+    if (!htp_arch_valid(arch)) return 1;
+    snprintf(path, sizeof path, "%s/adsp/libQnnHtpV%sSkel.so", fsr4_dir, arch + 1);
+    return access(path, R_OK) == 0;
+}
+
 static void *dlopen_qnn_lib_flags(const char *fsr4_dir, const char *soname, int flags) {
     char full[640];
-    if (resolve_qnn_lib_path(fsr4_dir, soname, full, sizeof full)) {
+    if (use_bundled_qnn(fsr4_dir) && resolve_qnn_lib_path(fsr4_dir, soname, full, sizeof full)) {
         // Prefer loading QNN libs in 'sphal' so libQnnHtpV81Stub.so resolves vendor libcdsprpc.so
         void *h = dlopen_in_sphal(full, flags);
         if (h) return h;
@@ -362,6 +401,7 @@ static void *dlopen_cdsprpc(void) {
 // search list (DIR/jni/arm64-v8a, DIR, NATIVELIB_DIR, LD_LIBRARY_PATH) lets that lookup find it
 // without LD_LIBRARY_PATH. Unknown arch: every stub that is present gets loaded.
 static void preload_htp_stubs(qnn_rt *rt, const char *fsr4_dir) {
+    if (!use_bundled_qnn(fsr4_dir)) return; // the phone's libQnnHtp.so finds its own stub
     static const char *const k_arch[2] = {"v79", "v81"};
     static const char *const k_stubs[2] = {"libQnnHtpV79Stub.so", "libQnnHtpV81Stub.so"};
     const char *arch = htp_arch_for_dir(fsr4_dir);
@@ -650,6 +690,7 @@ static int rt_acquire_locked(const char *fsr4_dir, const char *power_mode) {
     snprintf(g_rt.power_mode, sizeof g_rt.power_mode, "%s", (power_mode && *power_mode) ? power_mode : "turbo");
 
     ensure_adsp_path(fsr4_dir);
+    F4_LOGI("HTP %s: %s QNN libraries", htp_arch_for_dir(fsr4_dir), use_bundled_qnn(fsr4_dir) ? "bundled" : "this device's own");
     request_unsigned_pd(&g_rt);
     preload_htp_stubs(&g_rt, fsr4_dir);
 
