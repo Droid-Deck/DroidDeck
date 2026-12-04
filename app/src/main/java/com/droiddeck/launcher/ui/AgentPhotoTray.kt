@@ -126,17 +126,20 @@ internal fun AgentPhotoTray(height: Dp, onFiles: (() -> Unit)?) {
     var photos by remember { mutableStateOf<List<Uri>?>(null) }
     var reloads by remember { mutableStateOf(0) }
     // A window no activity owns (the floating pet's chat) cannot ask for a permission, so it sends the user to the app's settings.
-    val request: () -> Unit = if (LocalActivityResultRegistryOwner.current != null) {
-        val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+    val launcher = if (LocalActivityResultRegistryOwner.current != null) {
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
             access = AgentPhotos.access(context)
             reloads++
         }
-        { runCatching { launcher.launch(AgentPhotos.permissions()) } }
-    } else {
-        {
+    } else null
+    val request = {
+        if (launcher != null) {
+            runCatching { launcher.launch(AgentPhotos.permissions()) }
+        } else {
             val details = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + context.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             runCatching { context.startActivity(details) }
         }
+        Unit
     }
     // Access can change in Settings, and new pictures arrive, while the app is in the background.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
