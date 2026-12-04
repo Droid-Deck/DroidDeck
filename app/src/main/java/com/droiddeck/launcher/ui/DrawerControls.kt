@@ -67,14 +67,14 @@ internal fun DrawerControlsGroup(host: MenuHost, a: DrawerActions, track: (Strin
             if (gameScope && game != null) update { it.withGameProfile(game.first, game.second, id.takeUnless { it == InputProfiles.AUTO }) }
             else update { it.selectProfile(a.desktop, id) }
         }
-        val physical = if (gameKey != null && own?.parts?.containsKey(InputRole.PHYSICAL) == true)
+        val physical = if (gameScope && gameKey != null && own?.parts?.containsKey(InputRole.PHYSICAL) == true)
             stringResource(R.string.flow_game_changes, game.second, library.gameChanges(a.desktop, gameKey, InputRole.PHYSICAL))
-            else profileLabel(context, active)
+            else profileLabel(context, if (gameScope) active else library.profile(library.activeId(a.desktop)))
         ActionRow(stringResource(R.string.flow_buttons), physical, stringResource(R.string.ctrl_edit), a.onEditButtons,
             modifier = track("input-buttons").testTag("input-edit-buttons"))
         a.onEditLayout?.let { edit ->
             val layoutName = if (a.oscMode == SessionPrefs.OSC_STEAM_TOUCH && a.steam) stringResource(R.string.osc_steam_layout)
-                else library.activeLayout(a.desktop, InputRole.PRIMARY, gameKey)?.name
+                else library.activeLayout(a.desktop, InputRole.PRIMARY, gameKey.takeIf { gameScope })?.name
             ActionRow(stringResource(R.string.flow_layout), layoutName, stringResource(R.string.ctrl_edit), edit,
                 modifier = track("input-layout").testTag("input-edit-layout"))
         }
