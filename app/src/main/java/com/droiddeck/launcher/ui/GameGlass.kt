@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +48,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
@@ -162,6 +164,7 @@ internal fun GameBackdrop(
     val edge = 24.dp
     val artMin = with(LocalDensity.current) { ArtMin.toPx() }
     val edgeShade = LocalEdgeShade.current
+    val flight = LocalHeroFlight.current
     Box(
         modifier.fillMaxWidth().onGloballyPositioned {
             glass.coords = it
@@ -179,7 +182,7 @@ internal fun GameBackdrop(
         }
         Box(
             Modifier.matchParentSize()
-                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen; alpha = flight?.groundAlpha() ?: 1f }
                 .drawWithContent {
                     if (glass.painter == null) drawRect(artBrush(fallbackHue), alpha = 0.55f) else glass.paint(this, size)
                     drawRect(colors.background.copy(alpha = if (glass.light) 0.7f else 0.58f))
@@ -187,6 +190,11 @@ internal fun GameBackdrop(
                     if (fadeTop) drawRect(Brush.verticalGradient(0f to Color.Transparent, (edge.toPx() / size.height).coerceAtMost(0.5f) to Color.Black), blendMode = BlendMode.DstIn)
                     glass.fadeBottom(this, size)
                 },
+        )
+        if (flight != null) Spacer(
+            Modifier.matchParentSize().drawBehind {
+                glass.coords?.takeIf { it.isAttached }?.let { flight.paint?.invoke(this, it.positionInRoot()) }
+            },
         )
         if (art != null) ArtLayer(art, ambient ?: art, fadeTop, edgeShade, artBlur, onArtPlaced)
         CompositionLocalProvider(LocalGlass provides glass) { content() }
@@ -197,6 +205,7 @@ internal fun GameBackdrop(
 private fun ArtLayer(model: Any?, sample: Any?, fadeTop: Boolean, shade: EdgeShade, blur: androidx.compose.ui.unit.Dp, onPlaced: (androidx.compose.ui.geometry.Rect?) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val light = colors.background.luminance() > 0.5f
+    val flight = LocalHeroFlight.current
     val look = HeroLook(rememberArtBrightness(sample), light, colors.background)
     val dim = look.dim
     val pale = look.pale
@@ -207,7 +216,7 @@ private fun ArtLayer(model: Any?, sample: Any?, fadeTop: Boolean, shade: EdgeSha
         Box(
             Modifier.fillMaxWidth().height(height)
                 .onGloballyPositioned { onPlaced(it.boundsInRoot()) }
-                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen; alpha = flight?.heroAlpha() ?: 1f }
                 .drawWithContent {
                     drawContent()
                     drawEdgeShade(shade, colors.background)
@@ -233,6 +242,7 @@ private fun ArtLayer(model: Any?, sample: Any?, fadeTop: Boolean, shade: EdgeSha
                 model = model, contentDescription = null, contentScale = ContentScale.Crop,
                 alignment = BiasAlignment(0.45f, -0.35f),
                 colorFilter = artFilter,
+                onSuccess = { StoresMotion.heroLoaded = true },
                 modifier = Modifier.matchParentSize()
                     .graphicsLayer {
                         val t = drift?.value ?: 0f
