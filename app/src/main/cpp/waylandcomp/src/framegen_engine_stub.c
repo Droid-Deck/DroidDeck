@@ -85,6 +85,7 @@ int fge_lsfg_npu_t2_take(int make_room, fge_t2_done *out) { (void)make_room; (vo
 void fge_lsfg_npu_t2_forget_fd(int fd) { (void)fd; }
 void fge_frame_done(void) {}
 void fge_idle(void) {}
+void fge_pacer_last(uint32_t *skipped, int *held) { *skipped = 0; *held = 0; }
 void fge_telemetry(float *accepted, float *source_rate, float *thermal) {
     *accepted = 0.0f; *source_rate = 0.0f; *thermal = -1.0f;
 }

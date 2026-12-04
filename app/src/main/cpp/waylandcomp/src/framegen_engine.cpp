@@ -41,6 +41,8 @@ bool g_zero_supported = false, g_zero_enabled = false;
 zerofg::InlinePacer g_pacer;
 zerofg::InlineReadiness g_readiness;
 std::mutex g_pacer_mutex;
+uint32_t g_pacer_last_skipped;
+int g_pacer_last_held;
 
 std::unique_ptr<lsfg::Engine> g_lsfg;
 std::unique_ptr<ddfg::Engine> g_ddfg;
@@ -421,7 +423,15 @@ uint32_t fge_pacer_plan(uint32_t multiplier, int64_t period_ns, int64_t vsync_ns
         present_ns[i] = static_cast<int64_t>(plan.outputs[i].present_ns);
         phases[i] = plan.outputs[i].phase;
     }
+    g_pacer_last_skipped = plan.skipped;
+    g_pacer_last_held = plan.held ? 1 : 0;
     return plan.count;
+}
+
+void fge_pacer_last(uint32_t *skipped, int *held) {
+    std::lock_guard<std::mutex> lock(g_pacer_mutex);
+    *skipped = g_pacer_last_skipped;
+    *held = g_pacer_last_held;
 }
 
 void fge_pacer_completed(int64_t issue_ns, int64_t done_ns) {

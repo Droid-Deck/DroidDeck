@@ -620,6 +620,21 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
             n_gen = count - 1;
             for (uint32_t i = 0; i < count; i++) g_out_planned[i] = planned[i];
             fge_set_phases(phases, n_gen);
+            static int64_t window_ns;
+            static unsigned pairs, held_pairs, skipped_frames;
+            uint32_t skipped = 0;
+            int held = 0;
+            fge_pacer_last(&skipped, &held);
+            pairs++;
+            held_pairs += held ? 1u : 0u;
+            skipped_frames += skipped;
+            if (!window_ns) window_ns = issue;
+            if (issue - window_ns >= 10000000000LL) {
+                FGLOG("ZeroPacer last 10 s: %u pairs, %u held one refresh for an early game frame, %u generated frames "
+                      "skipped", pairs, held_pairs, skipped_frames);
+                window_ns = issue;
+                pairs = held_pairs = skipped_frames = 0;
+            }
         }
     }
     g_planned = n_gen;
