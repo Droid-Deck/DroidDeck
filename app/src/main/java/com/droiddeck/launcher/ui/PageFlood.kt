@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.graphicsLayer
@@ -316,7 +317,7 @@ private fun DrawScope.drawHeroTile(
                 drawEdgeShade(edgeShade, look.background, Size(w, h), t.coerceIn(0f, 1f))
             }
         }
-        if (veil != null) translate(left, top) { drawRect(veil, size = Size(w, h), alpha = (UNINSTALLED_VEIL * (1f - t)).coerceIn(0f, 1f)) }
+        if (veil != null) drawOver(veil, left, top, w, h, UNINSTALLED_VEIL * (1f - t))
         val captionAlpha = (1f - 2f * t).coerceIn(0f, 1f)
         if (caption > 0f && captionAlpha > 0f) drawRect(
             captionShade(top + h * (1f - caption), top + h), Offset(left, top + h * (1f - caption)), Size(w, h * caption), alpha = captionAlpha,
@@ -337,6 +338,12 @@ private fun DrawScope.drawHeroTile(
         )
     }
     drawContext.canvas.restore()
+}
+
+// A brush without fixed ends spans the scope it is drawn in, not the rectangle.
+private fun DrawScope.drawOver(brush: androidx.compose.ui.graphics.Brush, left: Float, top: Float, w: Float, h: Float, alpha: Float) {
+    if (alpha <= 0.001f || w < 1f || h < 1f) return
+    inset(left, top, size.width - left - w, size.height - top - h) { drawRect(brush, alpha = alpha.coerceAtMost(1f)) }
 }
 
 private fun DrawScope.drawCropped(art: Painter, left: Float, top: Float, w: Float, h: Float, bx: Float, by: Float, alpha: Float, size: Float = 1f) {
