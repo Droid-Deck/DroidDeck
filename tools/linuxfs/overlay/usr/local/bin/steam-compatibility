@@ -5,6 +5,7 @@ import re
 import runpy
 import shutil
 import sys
+import tempfile
 
 TOOL = "droiddeck-proton-arm64"
 TOOL_11 = "droiddeck-proton-11-arm64"
@@ -26,6 +27,8 @@ SNIPER_APPID = "1628350"
 SLR4_APPID = "4183110"
 FEX_DEPENDENCIES = (FEX_APPID, SNIPER_APPID, SLR4_APPID)
 REQUIRED_TOOLS = (PROTON_ARM64_APPID,) + FEX_DEPENDENCIES
+ARM64_TOOL_DEPENDENCIES = (("1826330", "Proton EasyAntiCheat Runtime"),
+                           ("1070560", "Steam Linux Runtime 1.0 (scout)"))
 # "0" = the app's "Valve Proton only when needed": Valve's ARM64 Proton is fetched only for a title or
 # default set to a tool built from it, or while no own Proton build is installed.
 VALVE_PROTON_ENV = "DD_VALVE_PROTON"
@@ -1012,10 +1015,15 @@ def manifest_text(appid, name, installdir, bare=False):
     return text[:-2] + '    "AutoUpdateBehavior" "1"\n}\n' if bare else text
 
 
-def app_manifest(steam_root, app):
+def manifest_paths(steam_root, app):
     for library in libraries(steam_root):
+        yield os.path.join(library, "steamapps", "appmanifest_%s.acf" % app)
+
+
+def app_manifest(steam_root, app):
+    for path in manifest_paths(steam_root, app):
         try:
-            with open(os.path.join(library, "steamapps", "appmanifest_%s.acf" % app), encoding="utf-8", errors="replace") as f:
+            with open(path, encoding="utf-8", errors="replace") as f:
                 return tokenize(f.read())
         except OSError:
             continue
@@ -1028,6 +1036,57 @@ def manifest_flags(tokens):
             value = tokens[i + 1].strip('"')
             return int(value) if value.isdigit() else 0
     return 0
+
+
+def installed_manifest(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return bool(manifest_flags(tokenize(f.read())) & FULLY_INSTALLED)
+    except OSError:
+        return False
+
+
+def seed_unavailable_arm64_tools(steam_root):
+    entries = appinfo_entries(os.path.join(steam_root, "appcache", "appinfo.vdf"),
+                              [app for app, _ in ARM64_TOOL_DEPENDENCIES])
+    steamapps = os.path.join(steam_root, "steamapps")
+    os.makedirs(steamapps, exist_ok=True)
+    seeded = []
+    for app, display in ARM64_TOOL_DEPENDENCIES:
+        entry = entries.get(app)
+        if entry is not None:
+            if entry["type"] not in ("", "tool"):
+                continue
+            if "arm64" in entry["osarch"] or "aarch64" in entry["osarch"]:
+                continue
+        existing = [p for p in manifest_paths(steam_root, app) if os.path.isfile(p)]
+        if any(installed_manifest(p) for p in existing):
+            continue
+        name = (entry or {}).get("name") or display
+        installdir = (entry or {}).get("installdir") or name
+        path = existing[0] if existing else os.path.join(steamapps, "appmanifest_%s.acf" % app)
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8",
+                                             dir=os.path.dirname(path),
+                                             prefix=".appmanifest_", delete=False) as f:
+                temporary = f.name
+                f.write(manifest_text(app, name, installdir, True))
+            if existing:
+                os.replace(temporary, path)
+            else:
+                os.link(temporary, path)
+        except OSError as e:
+            print("steam-compatibility: could not mark %s installed (%s)" % (app, e))
+            continue
+        finally:
+            if temporary is not None:
+                try:
+                    os.unlink(temporary)
+                except OSError:
+                    pass
+        seeded.append(app)
+    return seeded
 
 
 def valve_proton_on_demand():
@@ -1801,6 +1860,11 @@ def main():
     steam_root = sys.argv[1]
     if "--valve-proton-needed" in sys.argv[2:]:
         sys.exit(0 if valve_proton_needed(steam_root) else 1)
+    if "--seed-arm64-tools" in sys.argv[2:]:
+        seeded = seed_unavailable_arm64_tools(steam_root)
+        if seeded:
+            print("steam-compatibility: marked unavailable ARM64 tool(s) installed: %s" % ", ".join(seeded))
+        return
     if "--x64" in sys.argv[2:]:
         x64_repoint(steam_root, os.environ.get("DD_COMPAT_TOOL"), "--live" in sys.argv[2:])
         return

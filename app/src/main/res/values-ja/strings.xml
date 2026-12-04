@@ -55,17 +55,6 @@
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG アダプティブ %1$d</string>
     <string name="lsfg_needs_steam">Steam版のLossless Scalingが必要です</string>
-    <string name="lsfg_needs_install">SteamでLossless Scalingをインストールするか、Lossless.dllをインポートしてください</string>
-    <string name="lsfg_import">Lossless.dllをインポート…</string>
-    <string name="lsfg_using_steam">Steam版を使用中</string>
-    <string name="lsfg_using_import">インポート版を使用中</string>
-    <string name="lsfg_pick_title">Lossless.dllファイルを選択</string>
-    <string name="lsfg_imported">Lossless.dllをインポートしました</string>
-    <string name="lsfg_import_unchanged">このLossless.dllはすでに使用されています</string>
-    <string name="lsfg_import_not_owned">このSteamアカウントはLossless Scalingを所有していません</string>
-    <string name="lsfg_import_invalid">このファイルはLossless ScalingのLossless.dllではありません</string>
-    <string name="lsfg_import_failed">このLossless.dllからLSFGを準備できませんでした</string>
-    <string name="lsfg_problem_missing">LSFGにはSteam版のLossless Scaling、またはインポートされたLossless.dllファイルが必要です</string>
     <string name="lsfg_problem_failed">LSFGはこのLossless.dllからシェーダーを準備できませんでした</string>
     <string name="hud_fg_unsupported">%1$s：サポート外</string>
     <string name="hud_fg_failed">%1$s：エンジンエラー</string>
@@ -644,6 +633,9 @@
     <string name="perf_hostname">ホスト名</string>
     <string name="perf_hostname_hint">Steamがこのデバイスを認識する名前。空にすると%1$sに戻ります。</string>
     <string name="perf_hostname_invalid">英数字と中間のハイフンのみ使用でき、最大63文字です。</string>
+    <string name="perf_desktop_as_user">デスクトップをユーザーとして実行</string>
+    <string name="perf_desktop_as_user_hint">デスクトップとそのアプリやターミナルを root ではなく一般ユーザー deck として実行します。root を拒否するアプリ向けです。sudo は引き続き使えます。次回のデスクトップから適用されます。</string>
+    <string name="perf_desktop_as_user_needs_native">proot なしで実行が必要です。</string>
     <string name="perf_phantom_warning">Androidがこのセッションを終了するように設定されています</string>
     <string name="driver_installed">インストール済み</string>
     <string name="driver_available">ダウンロード可能</string>
@@ -1246,6 +1238,11 @@
     <string name="agent_action_prepare">準備</string>
     <string name="agent_connection_off">ワイヤレスデバッグに接続できません。ペアリングで有効になります</string>
     <string name="agent_action_pair">ペアリング</string>
+    <string name="agent_step_connection_quest_hint">Quest にはペア設定画面がありません。パソコンから一度だけ adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS と adb tcpip 5555 を実行し、[許可] をタップしてヘッドセットの確認を承認してください</string>
+    <string name="agent_action_allow">許可</string>
+    <string name="agent_connection_quest_waiting">ヘッドセットで「デバッグを許可しますか？」を、[常に許可] にチェックを入れて承認してください</string>
+    <string name="agent_connection_quest_failed">接続できませんでした。ヘッドセットでデバッグの確認を承認してください。表示されなかった場合は、パソコンから adb tcpip 5555 を実行してもう一度お試しください</string>
+    <string name="agent_connection_quest_off">ワイヤレス デバッグに接続できません。[許可] をタップして設定し直してください</string>
     <string name="agent_action_install">インストール</string>
     <string name="agent_action_sign_in">サインイン</string>
     <string name="upd_pr">PR #%1$d</string>
@@ -1308,6 +1305,16 @@
     <string name="ctrl_joycon_vr">Joy-ConをVRコントローラーとして使う</string>
     <string name="ctrl_joycon_vr_hint">SteamVRの実行中は各Joy-Conが手になります。前に向けてHOMEボタンかキャプチャーボタンを長押しすると、向きを合わせ直します。</string>
     <string name="setup_animations">アニメーション</string>
+    <string name="setup_frosted_background">すりガラス</string>
+    <string name="setup_frosted_background_hint">ランチャーの背後に壁紙をぼかして表示します。バッテリーの消費が増えます。</string>
+    <string name="setup_frosted_wallpaper">すりガラスの壁紙</string>
+    <string name="setup_frosted_cards">すりガラスのカード</string>
+    <string name="setup_frosted_cards_hint">カードやグループから壁紙が少し透けて見えます。メニューとダイアログは不透明のままです。</string>
+    <string name="setup_frosted_cards_needs_wallpaper">すりガラスの壁紙が必要です。</string>
+    <string name="setup_frost_transparency">壁紙の透明度</string>
+    <string name="setup_frost_transparency_hint">壁紙がどれだけ透けて見えるか。</string>
+    <string name="setup_frost_card_transparency">カードの透明度</string>
+    <string name="setup_frost_card_transparency_hint">カード越しに壁紙がどれだけ透けて見えるか。</string>
     <string name="setup_low_storage_warning">ストレージ残量が少ないときに警告する</string>
     <string name="setup_low_storage_warning_hint">空き容量が 10 GB 未満のとき、Steam を起動する前に確認します。</string>
     <string name="ctrl_layout">レイアウト</string>
@@ -2107,6 +2114,7 @@
     <string name="bottom_qam_layout_left">左</string>
     <string name="bottom_qam_layout_center">中央</string>
     <string name="bottom_qam_layout_right">右</string>
+    <string name="bottom_qam_layout_split">分割</string>
     <string name="bottom_qam_unavailable">Steam のクイックアクセスメニューはまだ使えません。</string>
     <string name="bottom_page_telemetry">ゲーム内統計</string>
     <string name="bottom_hud_group">下部画面の HUD</string>
@@ -2416,6 +2424,8 @@
     <string name="phantom_instructions_fix">%1$s それができない場合は、このデバイスをADBが使えるPCに接続し、以下のコマンドを実行してください。その後ここに戻って再確認してください。</string>
     <string name="phantom_instructions_off">Steamセッションを開始できます。</string>
     <string name="phantom_instructions_not_applicable">このAndroidバージョンではこの制限は使用されません。</string>
+    <string name="phantom_title_uncounted">子プロセスの制限は DroidDeck が対処します</string>
+    <string name="phantom_instructions_uncounted">DroidDeck はセッションのほとんどのプログラムを Android が数えないプロセスで実行するため、セッションは上限を大きく下回り、開発者向けオプションはオフのままでかまいません。Steam とその補助プロセスの一部は引き続き数えられます。</string>
     <string name="phantom_fix_toggle">開発者向けオプションで「子プロセスの制限を無効化」をオンにし、その後も開発者向けオプションをオンのままにしてください。</string>
     <string name="phantom_fix_no_toggle">このAndroidバージョンにはこのスイッチがありません。ワイヤレスデバッグを使って、このデバイスから変更してください。</string>
     <string name="upd_block_no_apk">このビルドには、このDroidDeckコピー用のダウンロードがありません。</string>
@@ -3170,9 +3180,11 @@
     <string name="drawer_component_downloads_hint">ダウンロードは「コンポーネント」ページと共有されます。上でダウンロード済みのバージョンを選ぶと、次回のゲーム起動時に使用されます。</string>
     <string name="drawer_component_choose_download">ダウンロードするバージョンを選択</string>
     <string name="display_picture_position">画面の位置</string>
+    <string name="display_picture_position_landscape">画面の位置（横向き）</string>
+    <string name="display_picture_position_portrait">画面の位置（縦向き）</string>
     <string name="display_position_top">上</string>
     <string name="display_position_bottom">下</string>
-    <string name="display_position_center">中央（既定）</string>
+    <string name="display_position_center">中央</string>
     <string name="display_position_left">左</string>
     <string name="display_position_right">右</string>
     <string name="setup_tab_storage">ストレージ</string>
@@ -4120,4 +4132,7 @@
     <string name="steam_store_linux_build">このゲームは Linux 版をインストールします。Steam からインストールしてください。</string>
     <string name="game_zoom_title">ゲームズーム</string>
     <string name="game_zoom_hint">ゲームの拡大率を100%から300%の間で調整します</string>
+    <string name="glasses_shortcut_group">ゲーム内ショートカット</string>
+    <string name="glasses_show_shortcut">Smart Glasses のショートカットを表示</string>
+    <string name="glasses_show_shortcut_hint">ゲーム画面上に Smart Glasses のフローティングボタンを表示します。</string>
 </resources>

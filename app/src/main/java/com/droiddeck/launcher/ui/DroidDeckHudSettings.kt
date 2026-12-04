@@ -26,7 +26,8 @@ internal fun DroidDeckHudSettings(host: MenuHost, a: DrawerActions, track: (Stri
     fun on(key: String) = cfg[key] == "1"
     fun int(key: String, fallback: Int) = cfg[key]?.toIntOrNull() ?: fallback
 
-    SettingsGroup(stringResource(R.string.drawer_hud)) {
+    SettingsGroup(stringResource(R.string.drawer_hud), key = "performance-hud",
+        detail = stringResource(if (a.hudOn) R.string.widgets_on else R.string.widgets_off)) {
         ToggleRow(host, "hud", stringResource(R.string.drawer_hud), null, a.hudOn, chipModifier = track("hud"), onChange = a.onHud)
         if (a.hudOn) ToggleRow(
             host, "hud-only-during-game", stringResource(R.string.hud_only_during_game),
@@ -62,7 +63,7 @@ internal fun DroidDeckHudSettings(host: MenuHost, a: DrawerActions, track: (Stri
     if (a.dashboardAvailable && a.secondScreenDisplays.isNotEmpty()) BottomStripSettings(host, track)
     if (!a.hudOn) return
 
-    SettingsGroup(stringResource(R.string.hud_group_look)) {
+    SettingsGroup(stringResource(R.string.hud_group_look), key = "performance-hud-look") {
         SliderRow(stringResource(R.string.hud_scale), null, int("hudScale", 100), 50..150, step = 5, format = { "$it%" },
             modifier = track("hud-scale")) { a.onHudSetting("hudScale", it.toString()) }
         SliderRow(stringResource(R.string.drawer_hud_opacity), null, int("hudOpacity", 80), 0..100, step = 5, format = { "$it%" },
@@ -85,7 +86,7 @@ internal fun DroidDeckHudSettings(host: MenuHost, a: DrawerActions, track: (Stri
     }
 
     var editing by remember { mutableStateOf(false) }
-    SettingsGroup(stringResource(R.string.hud_group_metrics)) {
+    SettingsGroup(stringResource(R.string.hud_group_metrics), key = "performance-hud-metrics") {
         ActionRow(stringResource(R.string.hud_group_metrics), null, stringResource(R.string.common_edit),
             onClick = { editing = true }, modifier = track("hud-readings"))
         val rows = DroidDeckHudSize.rowsFor(DroidDeckHudSize.from(cfg["hudSize"]), cfg)
@@ -103,7 +104,7 @@ internal fun DroidDeckHudSettings(host: MenuHost, a: DrawerActions, track: (Stri
         )
     }
 
-    if (on("showTemp") || on("showGpuTemp") || on("showBatteryTemp")) SettingsGroup(stringResource(R.string.hud_group_temps)) {
+    if (on("showTemp") || on("showGpuTemp") || on("showBatteryTemp")) SettingsGroup(stringResource(R.string.hud_group_temps), key = "performance-hud-temps") {
         ChoiceRow(host, "hud-temp-unit", stringResource(R.string.hud_temp_unit), null,
             listOf("c" to "°C", "f" to "°F"), if (cfg["tempUnit"].equals("f", true)) "f" else "c",
             chipModifier = track("hud-temp-unit")) { a.onHudSetting("tempUnit", it) }
@@ -129,7 +130,7 @@ internal fun DroidDeckHudSettings(host: MenuHost, a: DrawerActions, track: (Stri
         }
     }
 
-    SettingsGroup(stringResource(R.string.hud_group_more)) {
+    SettingsGroup(stringResource(R.string.hud_group_more), key = "performance-hud-more") {
         ActionRow(stringResource(R.string.hud_export), stringResource(R.string.hud_export_hint),
             stringResource(R.string.hud_export_button), onClick = a.onHudExport, modifier = track("hud-export"))
         ActionRow(stringResource(R.string.hud_reset), null, stringResource(R.string.hud_reset_button),
@@ -145,7 +146,7 @@ private fun BottomStripSettings(host: MenuHost, track: (String) -> Modifier) {
     var hudOn by remember { mutableStateOf(SessionPrefs.bottomHud(context)) }
     var onTabs by remember { mutableStateOf(SessionPrefs.bottomStripOnTabs(context)) }
     var shown by remember { mutableStateOf(SessionPrefs.bottomStripMetrics(context)) }
-    SettingsGroup(stringResource(R.string.bottom_hud_group)) {
+    SettingsGroup(stringResource(R.string.bottom_hud_group), key = "performance-bottom-hud") {
         ToggleRow(host, "bottom-hud", stringResource(R.string.bottom_hud_group), null, hudOn,
             chipModifier = track("bottom-hud")) { on ->
             hudOn = on

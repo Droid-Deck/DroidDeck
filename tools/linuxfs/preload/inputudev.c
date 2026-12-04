@@ -6,6 +6,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <limits.h>
+#include <link.h>
 #include <linux/input.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -15,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <sys/sysmacros.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -34,7 +36,8 @@
   "NAME=\"Xbox 360 Controller (%d)\"\n"                                                            \
   "PHYS=\"usb-fakeinput/input%d\"\n"
 
-#define RING_SDL_ID 0x045e028eu
+#define STEAM_VIRTUAL_VENDOR 0x28de
+#define STEAM_VIRTUAL_PRODUCT 0x11ff
 
 #define PARENT_NAME "droiddeck-input"
 #define PARENT_SYSPATH_FORMAT "/sys/devices/droiddeck%d/" PARENT_NAME "%d"
@@ -141,66 +144,8 @@ static int any_virtual_pad(void) {
   return 0;
 }
 
-static char *sdl_id_list_text(const char *list) {
-  char *text = NULL;
-  char *grown;
-  size_t length = 0;
-  size_t got;
-  FILE *file;
-
-  if (list[0] != '@') return strdup(list);
-  file = fopen(list + 1, "re");
-  if (file == NULL) return NULL;
-  do {
-    grown = realloc(text, length + 4097);
-    if (grown == NULL) {
-      free(text);
-      fclose(file);
-      return NULL;
-    }
-    text = grown;
-    got = fread(text + length, 1, 4096, file);
-    length += got;
-  } while (got > 0);
-  fclose(file);
-  text[length] = '\0';
-  return text;
-}
-
-static int sdl_id_list_entries(const char *list, int *has_ring) {
-  char *text = sdl_id_list_text(list);
-  char *spot = text;
-  uint32_t entry;
-  int entries = 0;
-
-  *has_ring = 0;
-  if (text == NULL) return 0;
-  while ((spot = strstr(spot, "0x")) != NULL) {
-    entry = (uint32_t)(uint16_t)strtol(spot, &spot, 0) << 16;
-    spot = strstr(spot, "0x");
-    if (spot == NULL) break;
-    entry |= (uint16_t)strtol(spot, &spot, 0);
-    entries++;
-    if (entry == RING_SDL_ID) *has_ring = 1;
-  }
-  free(text);
-  return entries;
-}
-
-static int sdl_bus_skips_ring_pad(void) {
-  const char *steam_virtual = getenv("FAKE_EVDEV_STEAM_VIRTUAL");
-  const char *except = getenv("SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT");
-  const char *ignore = getenv("SDL_GAMECONTROLLER_IGNORE_DEVICES");
-  int has_ring;
-
-  if (steam_virtual != NULL && atoi(steam_virtual) != 0) return 1;
-  if (except != NULL && sdl_id_list_entries(except, &has_ring) > 0) return !has_ring;
-  return ignore != NULL && sdl_id_list_entries(ignore, &has_ring) > 0 && has_ring;
-}
-
 static const char *ring_uevent_format(void) {
-  if (uinput_enabled() && any_virtual_pad()) return PAD_PHYSICAL_UEVENT_FORMAT;
-  return sdl_bus_skips_ring_pad() ? PAD_UEVENT_FORMAT : PAD_PHYSICAL_UEVENT_FORMAT;
+  return uinput_enabled() && any_virtual_pad() ? PAD_PHYSICAL_UEVENT_FORMAT : PAD_UEVENT_FORMAT;
 }
 
 static void refresh_locked(int node) {
@@ -513,6 +458,60 @@ static int caller_in_library(void *caller, const char *library) {
 }
 
 static int caller_is_winebus(void *caller) { return caller_in_library(caller, "winebus.so"); }
+
+static int note_winebus(struct dl_phdr_info *info, size_t size, void *data) {
+  (void)size;
+  if (info->dlpi_name == NULL || strstr(info->dlpi_name, "winebus.so") == NULL) return 0;
+  *(int *)data = 1;
+  return 1;
+}
+
+static int winebus_reads_udev(void) {
+  const char *x360 = getenv("FAKE_EVDEV_STEAM_PAD_AS_X360");
+  int loaded = 0;
+
+  if (x360 != NULL && atoi(x360) != 0) return 0;
+  dl_iterate_phdr(note_winebus, &loaded);
+  return loaded;
+}
+
+static int ring_pad_fd(int fd) {
+  const char *spec = getenv("FAKE_EVDEV_MEMFD_PATHS");
+  const char *entry;
+  struct stat opened;
+  struct stat ring;
+  char path[PATH_MAX];
+
+  if (spec == NULL || fstat(fd, &opened) != 0) return 0;
+  for (entry = spec; *entry != '\0';) {
+    char *end;
+    long slot = strtol(entry, &end, 10);
+    const char *next = strchr(entry, ';');
+    size_t length;
+
+    if (end != entry && *end == '=' && slot >= 0 && slot < RING_MAX) {
+      length = next != NULL ? (size_t)(next - end - 1) : strlen(end + 1);
+      if (length < sizeof(path)) {
+        memcpy(path, end + 1, length);
+        path[length] = '\0';
+        if (stat(path, &ring) == 0 && ring.st_dev == opened.st_dev && ring.st_ino == opened.st_ino) return 1;
+      }
+    }
+    if (next == NULL) break;
+    entry = next + 1;
+  }
+  return 0;
+}
+
+__attribute__((visibility("hidden"))) void dd_ring_pad_sdl_id(int fd, unsigned long request, void *arg,
+                                                               void *caller, int rc) {
+  struct input_id *id = arg;
+
+  if (rc != 0 || request != EVIOCGID || id == NULL) return;
+  if (!caller_in_library(caller, "libSDL") || !winebus_reads_udev() || !ring_pad_fd(fd)) return;
+  id->vendor = STEAM_VIRTUAL_VENDOR;
+  id->product = STEAM_VIRTUAL_PRODUCT;
+}
 
 typedef int (*sdl_rumble_fn)(void *, uint16_t, uint16_t, uint32_t);
 static _Atomic(sdl_rumble_fn) real_sdl_rumble;
