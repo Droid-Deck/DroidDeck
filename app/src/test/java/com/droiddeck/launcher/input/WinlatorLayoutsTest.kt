@@ -35,7 +35,7 @@ class WinlatorLayoutsTest {
     @Test fun convertsEachKindOfControl() {
         val (layout, bindings) = WinlatorLayouts.import(profile, "fallback", InputLayoutScreen.MAIN, 2400, 1080)!!
         assertEquals("Shooter", layout.name)
-        assertEquals(10, layout.elements.size)
+        assertEquals(18, layout.elements.size)
         assertTrue(layout.elements.all { it.x in 0f..1f && it.y in 0f..1f && it.x + it.width <= 1.001f && it.y + it.height <= 1.001f })
         fun action(name: String) = bindings.elements.getValue(layout.elements.first { it.name == name }.id)
 
@@ -52,7 +52,7 @@ class WinlatorLayoutsTest {
         assertEquals(InputAction.Native(InputControl.RS), bindings.elements[stick.id])
         val pad = layout.elements.single { it.kind == InputElementKind.TRACKPAD }
         assertEquals(InputAction.Pointer(), bindings.elements[pad.id])
-        assertEquals(listOf("F1", "F2", "F3", "F4"), layout.elements.filter { it.name.matches(Regex("F[0-9]+")) }.map { it.name })
+        assertEquals((1..12).map { "F$it" }, layout.elements.filter { it.name.matches(Regex("F[0-9]+")) }.map { it.name })
         assertEquals(InputAction.Keys(listOf(59)), action("F1"))
 
         val dpadWide = dpad.width * 2400
@@ -108,6 +108,12 @@ class WinlatorLayoutsTest {
         val (back, actions) = InputLayoutFile.import(context, exported, "Mine", InputLayoutScreen.MAIN, InputSurfaceStyle(), 1000, 600, 1f)!!
         val imported = back.elements.single()
         assertEquals(InputAction.Keys(listOf(57)), actions.elements[imported.id])
+    }
+
+    @Test fun aKeyboardTrackpadKeepsItsKeys() {
+        val raw = """{"cursorSpeed":1,"elements":[{"type":"TRACKPAD","shape":"CIRCLE","bindings":["KEY_W","KEY_D","KEY_S","KEY_A"],"scale":1,"x":0.5,"y":0.5}]}"""
+        val (layout, bindings) = WinlatorLayouts.import(raw, "x", InputLayoutScreen.MAIN, 1920, 1080)!!
+        assertEquals(InputAction.Directions(17, 32, 31, 30), bindings.elements[layout.elements.single().id])
     }
 
     @Test fun rejectsAFileWithNothingToPlace() {

@@ -136,17 +136,23 @@ object WinlatorLayouts {
                 }
                 "D_PAD" -> place(InputElementKind.DPAD, text.ifEmpty { "D-pad" }, cx, cy, 7 * scale, 7 * scale, directionAction(bindings, InputElementKind.DPAD))
                 "STICK" -> place(InputElementKind.STICK, text.ifEmpty { "Stick" }, cx, cy, 6 * scale, 6 * scale, directionAction(bindings, InputElementKind.STICK))
+                // Key directions stay keys; a trackpad sending gamepad sticks has no trackpad equivalent here, so it moves the pointer.
                 "TRACKPAD" -> place(InputElementKind.TRACKPAD, text.ifEmpty { "Trackpad" }, cx, cy, 6 * scale, 6 * scale,
-                    directionAction(bindings, InputElementKind.TRACKPAD).takeIf { it !is InputAction.Directions } ?: InputAction.Pointer())
+                    directionAction(bindings, InputElementKind.TRACKPAD).takeIf { it is InputAction.Directions || it is InputAction.Pointer } ?: InputAction.Pointer())
                 "RANGE_BUTTON" -> {
+                    // Winlator scrolls a window of [bindings.size] keys through the range; every key gets its own button here,
+                    // in rows (or columns) as long as that window.
                     val range = ranges[e.optString("range", "FROM_A_TO_Z")] ?: continue
-                    val count = bindings.size.coerceIn(1, range.size)
+                    val across = bindings.size.coerceIn(1, range.size)
                     val vertical = e.optInt("orientation", 0) == 1
-                    for (n in 0 until count) {
-                        val offset = (n - (count - 1) / 2f) * 4 * scale * .01f
-                        val code = keys[range[n]] ?: continue
-                        place(InputElementKind.BUTTON, label("KEY_" + range[n]), cx + if (vertical) 0f else offset, cy + if (vertical) offset * aspect else 0f,
-                            2 * scale, 2 * scale, InputAction.Keys(listOf(code)), shape)
+                    val step = 4 * scale * .01f
+                    for ((n, name) in range.withIndex()) {
+                        val code = keys[name] ?: continue
+                        val along = (n % across - (across - 1) / 2f) * step
+                        val line = (n / across) * step
+                        val x = if (vertical) cx + line else cx + along
+                        val y = if (vertical) cy + along * aspect else cy + line * aspect
+                        place(InputElementKind.BUTTON, label("KEY_$name"), x, y, 2 * scale, 2 * scale, InputAction.Keys(listOf(code)), shape)
                     }
                 }
             }
