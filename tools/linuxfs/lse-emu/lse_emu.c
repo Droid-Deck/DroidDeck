@@ -699,23 +699,28 @@ long syscall(long n, ...) {
     return result;
 }
 
-/* Preserve the application's mask, but let nested SIGILL reach emulation. */
-static volatile sig_atomic_t forwarding_app_handler;
+/* TLS keeps re-entry state isolated between threads and signal-safe. */
+static __thread volatile sig_atomic_t forwarding_app_handler;
+static __thread uintptr_t forwarding_app_stack;
 
 static void forward_app_sigill(void *h, unsigned long flags, int sig,
                                siginfo_t *si, void *ctx) {
     uint64_t mask = 0, oldmask = 0;
     memcpy(&mask, &app_mask, sizeof mask);
-    mask &= ~(1ULL << (SIGILL - 1));
+    if (flags & SA_NODEFER) mask &= ~(1ULL << (SIGILL - 1));
     long blocked = sc(SYS_rt_sigprocmask, SIG_BLOCK, (long)&mask,
                       (long)&oldmask, 8, 0, 0);
+    uintptr_t marker = (uintptr_t)&mask;
     sig_atomic_t was_forwarding = forwarding_app_handler;
+    uintptr_t was_stack = forwarding_app_stack;
     forwarding_app_handler = 1;
+    forwarding_app_stack = marker;
     if (flags & SA_SIGINFO)
         ((void (*)(int, siginfo_t *, void *))h)(sig, si, ctx);
     else
         ((void (*)(int))h)(sig);
     forwarding_app_handler = was_forwarding;
+    forwarding_app_stack = was_stack;
     if (blocked == 0)
         (void)sc(SYS_rt_sigprocmask, SIG_SETMASK, (long)&oldmask, 0, 8, 0, 0);
 }
@@ -730,8 +735,15 @@ static void put_hex(uint64_t v) {
 
 static void on_sigill(int sig, siginfo_t *si, void *ctx) {
     if (!si || si->si_code <= 0) {
-        /* Do not recursively invoke the application handler for nested SIGILL. */
-        if (forwarding_app_handler) {
+        uintptr_t marker = (uintptr_t)&marker;
+        /* A siglongjmp can abandon the forwarding frame; detect the stale TLS
+           state when execution later resumes at a shallower stack address. */
+        if (forwarding_app_handler && marker >= forwarding_app_stack) {
+            forwarding_app_handler = 0;
+            forwarding_app_stack = 0;
+        }
+        /* Application-generated SIGILL may nest when the saved action allows it. */
+        if (forwarding_app_handler && !(app_f & SA_NODEFER)) {
             struct ksa dfl = { (void *)SIG_DFL, 0, 0, 0 };
             (void)sc(SYS_rt_sigaction, SIGILL, (long)&dfl, 0, 8, 0, 0);
             (void)sc(SYS_tgkill, sc(SYS_getpid, 0, 0, 0, 0, 0, 0),
@@ -782,8 +794,7 @@ static void on_sigill(int sig, siginfo_t *si, void *ctx) {
 
     /* A nested synchronous fault gets one emulation attempt, never re-forwarding. */
     if (forwarding_app_handler) {
-        struct ksa dfl = { (void *)SIG_DFL, 0, 0, 0 };
-        (void)sc(SYS_rt_sigaction, SIGILL, (long)&dfl, 0, 8, 0, 0);
+        (void)sc(SYS_exit_group, 128 + SIGILL, 0, 0, 0, 0, 0);
         return;
     }
 
