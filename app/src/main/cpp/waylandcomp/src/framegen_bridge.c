@@ -4,6 +4,8 @@
 #include "effects_chain.h"
 #include "vk_loader.h"
 #include "sc_layer.h"
+#include "framegen_fit.h"
+#include "vk_present.h"
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -110,6 +112,7 @@ static int64_t now_ns(void) {
  * compositor, the game moment each generated frame shows, and the refresh the pacer timed each for. */
 static _Atomic int g_pacer_on;
 static int g_layer_path;
+static float g_room, g_room_left;
 static int g_out_gens;
 static int64_t g_out_planned[VKP_FG_MAX_GENERATIONS + 1];
 static int64_t g_completion_issue;
@@ -189,6 +192,13 @@ void vkp_framegen_set_paced_route(int composed) {
                                        : "waits: the direct route presents the real frame on its own timing");
     }
 }
+
+int vkp_framegen_queues(void) {
+    return vkp_framegen_active() && atomic_load(&g_kind) == VKP_FG_ENGINE_LSFG && !atomic_load(&g_target) &&
+           vkp_queue_supported();
+}
+
+void vkp_framegen_set_room(float refreshes) { g_room = refreshes; }
 
 void vkp_framegen_set_tuning(float flow_scale, float refresh_hz) {
     if (flow_scale < 0.25f) flow_scale = 0.25f;
@@ -520,6 +530,7 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
     const uint64_t planning_sequence = game_frames ? game_frames : g_source_frames;
     uint32_t n_gen = fge_plan(g_ring_n, planning_sequence, g_presented_rate);
     if (n_gen > g_ring_n) n_gen = g_ring_n;
+    if (g_layer_path && vkp_framegen_queues()) n_gen = framegen_fit(n_gen, g_room, &g_room_left);
     if (kind == VKP_FG_ENGINE_ZEROFG && n_gen > 0 && !scene_view) {
         scene_view = vkp_effects_framegen_image_view(scene, w, h, fmt);
         if (!scene_view) {

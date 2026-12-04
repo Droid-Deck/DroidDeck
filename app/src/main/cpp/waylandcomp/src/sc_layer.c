@@ -141,7 +141,9 @@ void sc_layer_set_frame_rate(float fps) {
 }
 
 
-#define POOL_MAX 8
+/* Queued frames have more pictures out at once. */
+#define POOL_MAX 16
+#define POOL_GAME 8
 
 struct slot {
     AHardwareBuffer *ahb;
@@ -191,6 +193,7 @@ static void apply_frame_rate(ASurfaceTransaction *tx, struct layer *l);
 static void coverage_text(const struct layer *l, char *out, size_t n);
 static int overlay_slot(struct layer *l, struct vkp_image *src, int *idx, int *wait_fd);
 static int overlay_shown(struct layer *l, int idx, const int geo[8], int translucent);
+static void queue_drop(struct layer *l);
 static int g_layers_ready;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static int g_pending_cb;
@@ -200,6 +203,7 @@ static int64_t g_timeline_present_ns, g_timeline_deadline_ns, g_timeline_period_
 static int g_timeline_late;
 static int64_t g_cadence_seen_ns, g_cadence_gap_ns, g_cadence_target_ns;
 static int g_group_frames = 1, g_group_index;
+static int g_showing_queued;
 static unsigned g_stat_aimed_next, g_stat_aimed_later, g_stat_aimed_even;
 static int g_two_logged;
 static AHardwareBuffer *g_blank;
@@ -209,7 +213,7 @@ static int g_base_w, g_base_h, g_base_shown;
 static void layers_init(void) {
     if (g_layers_ready) return;
     g_layers_ready = 1;
-    g_layers[SC_LAYER_GAME] = (struct layer){.name = "droiddeck_wayland_game", .z = 1, .pool_n = POOL_MAX,
+    g_layers[SC_LAYER_GAME] = (struct layer){.name = "droiddeck_wayland_game", .z = 1, .pool_n = POOL_GAME,
                                              .cur_slot = -1, .votes_rate = 1, .fps_applied = -1.0f, .hr_applied = -1.0f,
                                              .ds_applied = -1};
     g_layers[SC_LAYER_OVERLAY] = (struct layer){.name = "droiddeck_wayland_overlay", .z = 2, .pool_n = 3,
@@ -311,6 +315,15 @@ static void apply_present_time(ASurfaceTransaction *tx, int game) {
         if (target < g_cadence_target_ns + steps * period) target = g_cadence_target_ns + steps * period;
     } else if (game) {
         target = cadence_target(now, target, period);
+    }
+    if (game && g_showing_queued) {
+        /* Of two pictures due in one refresh the display shows the newer alone. */
+        static int64_t last_ns;
+        if (target < last_ns + period - period / 4 && last_ns - target < 8 * period) {
+            target = last_ns + period;
+            if (g_group_index == 0) g_cadence_target_ns = target;
+        }
+        last_ns = target;
     }
     if (game && g_group_frames > 1 && ++g_group_index >= g_group_frames) { g_group_index = 0; g_group_frames = 1; }
     if (planned > 0) {
@@ -986,6 +999,7 @@ int sc_layer_present_ahb(AHardwareBuffer *ahb, int w, int h, int acquire_fd, voi
                          const struct droiddeck_color *color, uint32_t ahb_format) {
     struct layer *l = layer_of(SC_LAYER_GAME);
     int r[8];
+    queue_drop(l);
     if (!ahb || !token || ensure_sc(l) != 0) goto unavailable;
     int g = layer_geometry(w, h, scene_w, scene_h, draw, r);
     if (g < 0) goto unavailable;
@@ -1042,6 +1056,7 @@ int sc_layer_present(struct vkp_image *src, int scene_w, int scene_h, const stru
                      const struct droiddeck_color *color, const struct vkp_draw *over, int *over_shown) {
     struct layer *l = layer_of(SC_LAYER_GAME);
     *over_shown = 0;
+    queue_drop(l);
     if (!src || ensure_sc(l) != 0) return -1;
     int sw = vkp_image_width(src), sh = vkp_image_height(src);
     int r[8];
@@ -1089,6 +1104,7 @@ int sc_layer_present(struct vkp_image *src, int scene_w, int scene_h, const stru
 int sc_layer_present_pass(const struct vkp_draw *draws, int n, int scene_w, int scene_h) {
     struct layer *l = layer_of(SC_LAYER_GAME);
     int rw = 0, rh = 0, r[8];
+    queue_drop(l);
     if (!draws || n <= 0 || ensure_sc(l) != 0) return -1;
     if (vkp_update_map(scene_w, scene_h) != 0) return -1;
     if (vkp_pass_begin(scene_w, scene_h, draws, n, &rw, &rh) != 0) return -1;
@@ -1127,11 +1143,134 @@ static int take_hdr_slot(struct layer *l, int w, int h, int *wait_fd) {
     return idx;
 }
 
+static int show_generated(struct layer *l, const int *idx, int m, int real, const int r[8],
+                          const struct droiddeck_color *color) {
+    g_group_index = 0;
+    g_group_frames = m + 1;
+    for (int k = 0; k < m; k++) {
+        int64_t planned;
+        vkp_framegen_output_planned(k, m, &planned);
+        sc_layer_set_planned(planned);
+        if (present_slot(l, idx[k], r, color, 0) == 0) continue;
+        vkp_framegen_pacer_abort();
+        slots_idle(l, idx, k, m);
+        if (real) slots_idle(l, idx, VKP_FG_MAX_GENERATIONS, VKP_FG_MAX_GENERATIONS + 1);
+        g_group_index = 0;
+        g_group_frames = 1;
+        return -1;
+    }
+    vkp_framegen_presented(m);
+    if (real) {
+        int64_t planned;
+        vkp_framegen_output_planned(m, m, &planned);
+        sc_layer_set_planned(planned);
+        if (present_slot(l, idx[VKP_FG_MAX_GENERATIONS], r, color, 0) != 0) {
+            vkp_framegen_pacer_abort();
+            slots_idle(l, idx, VKP_FG_MAX_GENERATIONS, VKP_FG_MAX_GENERATIONS + 1);
+            g_group_index = 0;
+            g_group_frames = 1;
+            return -1;
+        }
+        l->first_logged = 1;
+        vkp_signal_first_frame();
+    }
+    return 0;
+}
+
+/* The pictures of queued frames, the oldest first. They go to the display when the GPU has finished them and not before:
+ * one layer with an unfinished buffer can hold up the whole screen. */
+static struct queued {
+    int idx[VKP_FG_MAX_GENERATIONS + 1], m, r[8], fd, coloured;
+    struct droiddeck_color color;
+} g_queued[VKP_QUEUE_FRAMES];
+static int g_queued_n;
+/* Presents the display has not reported back yet. Above this a game frame leaves one generated image out, and a game faster
+ * than the panel leaves a frame out. */
+#define QUEUE_RESERVE 5
+
+static void queued_discard(struct layer *l, const struct queued *q) {
+    /* The GPU may still be writing them: the slots carry its fence on. */
+    for (int i = 0; i <= q->m; i++) {
+        const int at = i < q->m ? i : VKP_FG_MAX_GENERATIONS, fd = dup(q->fd);
+        if (fd >= 0) slot_keep_fence(&l->slots[q->idx[at]], fd);
+        else if (fence_wait(q->fd, 1000) <= 0) continue;   /* nothing to tell by when it is free: it stays taken */
+        slots_idle(l, q->idx, at, at + 1);
+    }
+    close(q->fd);
+}
+
+static struct queued queued_pop(void) {
+    const struct queued q = g_queued[0];
+    memmove(&g_queued[0], &g_queued[1], sizeof(g_queued[0]) * (size_t)(VKP_QUEUE_FRAMES - 1));
+    g_queued_n--;
+    return q;
+}
+
+static void queued_next(struct layer *l, int wait_ms) {
+    struct queued q = queued_pop();
+    if (fence_wait(q.fd, wait_ms) <= 0) { queued_discard(l, &q); return; }
+    close(q.fd);
+    pthread_mutex_lock(&g_lock);
+    const int waiting = l->pending_callbacks;
+    pthread_mutex_unlock(&g_lock);
+    if (q.m > 0 && waiting > QUEUE_RESERVE) {
+        q.m--;
+        slots_idle(l, q.idx, q.m, q.m + 1);
+    } else if (q.m == 0 && waiting > QUEUE_RESERVE + 2) {
+        slots_idle(l, q.idx, VKP_FG_MAX_GENERATIONS, VKP_FG_MAX_GENERATIONS + 1);
+        return;
+    }
+    g_showing_queued = 1;
+    show_generated(l, q.idx, q.m, 1, q.r, q.coloured ? &q.color : NULL);
+    g_showing_queued = 0;
+}
+
+static void pool_shrink(struct layer *l) {
+    if (l->pool_n <= POOL_GAME || vkp_framegen_queues()) return;
+    for (int i = POOL_GAME; i < l->pool_n; i++) {
+        struct slot *s = &l->slots[i];
+        if (!s->ahb) continue;
+        pthread_mutex_lock(&g_lock);
+        const int idle = i != l->cur_slot && !s->busy && (s->release_fd < 0 || fence_signalled(s->release_fd));
+        const int fd = idle ? s->release_fd : -1;
+        const uint64_t generation = s->generation + 1;
+        pthread_mutex_unlock(&g_lock);
+        if (!idle) return;
+        if (fd >= 0) close(fd);
+        vkp_image_destroy(s->img);
+        AHardwareBuffer_release(s->ahb);
+        pthread_mutex_lock(&g_lock);
+        memset(s, 0, sizeof(*s));
+        s->release_fd = -1;
+        s->generation = generation;
+        pthread_mutex_unlock(&g_lock);
+    }
+    l->pool_n = POOL_GAME;
+}
+
+/* The game is shown another way now: nothing that is still on its way may follow. */
+static void queue_drop(struct layer *l) {
+    while (g_queued_n) {
+        const struct queued q = queued_pop();
+        queued_discard(l, &q);
+    }
+    pool_shrink(l);
+}
+
+void sc_layer_queue_pump(void) {
+    while (g_queued_n && fence_signalled(g_queued[0].fd)) queued_next(layer_of(SC_LAYER_GAME), 0);
+}
+
+int sc_layer_queue_fd(void) { return g_queued_n ? g_queued[0].fd : -1; }
+
 int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const struct vkp_hdr_frame *hf,
                                int scene_w, int scene_h, int composed, const struct droiddeck_color *color) {
     struct layer *l = layer_of(SC_LAYER_GAME);
     int rw = 0, rh = 0, r[8], idx[VKP_FG_MAX_GENERATIONS + 1], m = 0, first_fd = -1, have_fd = 0;
     struct vkp_image *dst[VKP_FG_MAX_GENERATIONS], *real = NULL;
+    sc_layer_queue_pump();
+    if (composed && vkp_framegen_queues()) l->pool_n = POOL_MAX;
+    else pool_shrink(l);
     g_group_index = 0;
     g_group_frames = 1;
     if (!draws || n_draws <= 0 || ensure_sc(l) != 0) return -1;
@@ -1175,34 +1314,21 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
         if (real) slots_idle(l, idx, VKP_FG_MAX_GENERATIONS, VKP_FG_MAX_GENERATIONS + 1);
         return -1;
     }
-    g_group_frames = m + 1;
-    for (int k = 0; k < m; k++) {
-        int64_t planned;
-        vkp_framegen_output_planned(k, m, &planned);
-        sc_layer_set_planned(planned);
-        if (present_slot(l, idx[k], r, color, 0) == 0) continue;
-        vkp_framegen_pacer_abort();
-        slots_idle(l, idx, k, m);
-        if (real) slots_idle(l, idx, VKP_FG_MAX_GENERATIONS, VKP_FG_MAX_GENERATIONS + 1);
-        g_group_index = 0;
-        g_group_frames = 1;
-        return -1;
+    const int finished = vkp_pass_take_finished();
+    if (finished >= 0) {
+        if (g_queued_n == VKP_QUEUE_FRAMES) queued_next(l, 100);
+        struct queued *q = &g_queued[g_queued_n++];
+        memcpy(q->idx, idx, sizeof(idx));
+        memcpy(q->r, r, sizeof(r));
+        q->m = m;
+        q->fd = finished;
+        q->coloured = color != NULL;
+        if (color) q->color = *color;
+        return m;
     }
-    vkp_framegen_presented(m);
-    if (real) {
-        int64_t planned;
-        vkp_framegen_output_planned(m, m, &planned);
-        sc_layer_set_planned(planned);
-        if (present_slot(l, idx[VKP_FG_MAX_GENERATIONS], r, color, 0) != 0) {
-            vkp_framegen_pacer_abort();
-            slots_idle(l, idx, VKP_FG_MAX_GENERATIONS, VKP_FG_MAX_GENERATIONS + 1);
-            g_group_index = 0;
-            g_group_frames = 1;
-            return -1;
-        }
-        l->first_logged = 1;
-        vkp_signal_first_frame();
-    }
+    /* This pass was waited for, and so is everything sent before it. */
+    while (g_queued_n) queued_next(l, 100);
+    if (show_generated(l, idx, m, real != NULL, r, color) != 0) return -1;
     if (hf && hf->color && hf->color->dataspace)
         droiddeck_color_frame_shown(hf->color, deep ? DROIDDECK_HDR_COMPOSED : DROIDDECK_HDR_TONEMAPPED,
                                     deep ? g_hdr_pool_fmt : AHB_RGBA8);
@@ -1213,6 +1339,7 @@ int sc_layer_present_hdr_scene(const struct vkp_draw *draws, int n, const struct
                                int scene_w, int scene_h, const struct droiddeck_color *color) {
     struct layer *l = layer_of(SC_LAYER_GAME);
     int rw = 0, rh = 0, r[8];
+    queue_drop(l);
     if (!draws || n <= 0 || !hf || ensure_sc(l) != 0) return -1;
     if (vkp_update_map(scene_w, scene_h) != 0) return -1;
     if (vkp_pass_begin_hdr(scene_w, scene_h, draws, n, hf, &rw, &rh) != 0) return -1;
@@ -1339,6 +1466,7 @@ static int hide_layer(struct layer *l) {
 
 void sc_layer_hide(void) {
     layers_init();
+    queue_drop(&g_layers[SC_LAYER_GAME]);
     int said = g_layers[SC_LAYER_GAME].shown || g_layers[SC_LAYER_OVERLAY].sc;
     if (g_layers[SC_LAYER_OVERLAY].sc) sc_layer_hide_overlay();
     if (g_layers[SC_LAYER_GAME].shown) hide_layer(&g_layers[SC_LAYER_GAME]);
@@ -1359,6 +1487,7 @@ void sc_layer_hide_overlay(void) {
 }
 
 void sc_layer_window_gone(void) {
+    queue_drop(layer_of(SC_LAYER_GAME));
     base_hide(1);
     if (api.state != 1) return;
     layers_init();
