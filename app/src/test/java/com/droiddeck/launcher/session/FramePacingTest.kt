@@ -50,7 +50,24 @@ class FramePacingTest {
         now += 4_200 * ms
         assertEquals("last 3 s: no frames, last one 4.2 s ago", pacing.line(now, 3_000))
         now += FramePacing.LOWS_WINDOW_NS
-        assertNull("a game that stopped long ago kept logging", pacing.line(now, 3_000))
+        assertEquals("last 3 s: no frames, last one 34.2 s ago", pacing.line(now, 3_000))
+    }
+
+    @Test fun aPausedSessionIsNotLoggedAsAFreeze() {
+        val lines = mutableListOf<String>()
+        val pacing = FramePacing()
+        var now = 1_000 * ms
+        var paused = false
+        val run = FrameLogRun(pacing, now, { paused }) { lines += it }
+        repeat(150) { now += 20 * ms; pacing.add(20 * ms, now) }
+        run.tick(now)
+        paused = true
+        repeat(20) { now += 3_000 * ms; run.tick(now) }
+        assertEquals("$lines", 1, lines.size)
+        paused = false
+        now += 3_000 * ms
+        run.tick(now)
+        assertEquals("last 3 s: no frames, last one 63.0 s ago", lines.last())
     }
 
     @Test fun fpsFollowsTheRealLengthOfTheWindow() {

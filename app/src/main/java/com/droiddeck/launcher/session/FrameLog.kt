@@ -44,12 +44,11 @@ internal class FramePacing {
     }
 
     @Synchronized
-    fun line(nowNs: Long, periodMs: Long): String? {
+    fun line(nowNs: Long, periodMs: Long, paused: Boolean = false): String? {
         if (frames == 0) {
-            if (size == 0) return null
+            if (size == 0 || paused) return null
             val since = nowNs - times[(head - 1 + times.size) % times.size]
-            return if (since > LOWS_WINDOW_NS) null
-                else String.format(Locale.ROOT, "last %.0f s: no frames, last one %.1f s ago", periodMs / 1000.0, since / 1e9)
+            return String.format(Locale.ROOT, "last %.0f s: no frames, last one %.1f s ago", periodMs / 1000.0, since / 1e9)
         }
         val recent = LongArray(size)
         var n = 0
@@ -88,14 +87,19 @@ internal class FramePacing {
  * One logger's output. Every line goes out under this object's lock, so once [stop] returns nothing more is
  * written, even if the logger thread is still finishing a poll.
  */
-internal class FrameLogRun(private val pacing: FramePacing, startNs: Long, private val sink: (String) -> Unit) {
+internal class FrameLogRun(
+    private val pacing: FramePacing,
+    startNs: Long,
+    private val paused: () -> Boolean = { false },
+    private val sink: (String) -> Unit,
+) {
     private var lastNs = startNs
     private var stopped = false
 
     @Synchronized
     fun tick(nowNs: Long) {
         if (stopped || nowNs - lastNs < PERIOD_NS) return
-        pacing.line(nowNs, (nowNs - lastNs) / 1_000_000L)?.let(sink)
+        pacing.line(nowNs, (nowNs - lastNs) / 1_000_000L, paused())?.let(sink)
         lastNs = nowNs
     }
 
@@ -104,7 +108,7 @@ internal class FrameLogRun(private val pacing: FramePacing, startNs: Long, priva
     fun stop(nowNs: Long, flush: Boolean) {
         if (stopped) return
         stopped = true
-        if (flush && nowNs - lastNs >= 1_000_000_000L) pacing.line(nowNs, (nowNs - lastNs) / 1_000_000L)?.let(sink)
+        if (flush && nowNs - lastNs >= 1_000_000_000L) pacing.line(nowNs, (nowNs - lastNs) / 1_000_000L, paused())?.let(sink)
     }
 
     companion object {
@@ -130,7 +134,7 @@ object FrameLog {
         thread?.interrupt()
         owner = gen
         val pacing = FramePacing()
-        val current = FrameLogRun(pacing, System.nanoTime()) { android.util.Log.i(TAG, it) }
+        val current = FrameLogRun(pacing, System.nanoTime(), { SessionState.suspended }) { android.util.Log.i(TAG, it) }
         run = current
         thread = Thread({
             val feed = runCatching { GameFrameFeed.forRoot(root) { ft, at -> pacing.add(ft, at) } }.getOrNull() ?: return@Thread
