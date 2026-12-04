@@ -22,6 +22,7 @@
     <string name="flow_other_controls">Andre kontroller</string>
     <string name="flow_profile_binding">Tilbake til profilen: %1$s</string>
     <string name="flow_duplicate">Dupliser</string>
+    <string name="flow_appearance">Navn og utseende</string>
     <string name="flow_grid">Rutenett</string>
     <string name="flow_grid_fine">Fint</string>
     <string name="flow_grid_coarse">Grovt</string>

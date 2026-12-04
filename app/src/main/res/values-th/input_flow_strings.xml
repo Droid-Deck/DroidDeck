@@ -22,6 +22,7 @@
     <string name="flow_other_controls">ตัวควบคุมอื่น</string>
     <string name="flow_profile_binding">กลับไปใช้โปรไฟล์: %1$s</string>
     <string name="flow_duplicate">ทำสำเนา</string>
+    <string name="flow_appearance">ชื่อและหน้าตา</string>
     <string name="flow_grid">ตาราง</string>
     <string name="flow_grid_fine">ละเอียด</string>
     <string name="flow_grid_coarse">หยาบ</string>

@@ -22,6 +22,7 @@
     <string name="flow_other_controls">其他控制項</string>
     <string name="flow_profile_binding">還原為設定檔：%1$s</string>
     <string name="flow_duplicate">複製</string>
+    <string name="flow_appearance">名稱和外觀</string>
     <string name="flow_grid">格線</string>
     <string name="flow_grid_fine">細</string>
     <string name="flow_grid_coarse">粗</string>

@@ -12,8 +12,9 @@ ways:
   ```
 
   Each preview is drawn with Robolectric's native graphics at handheld (960x540 dp at xhdpi, the Duo's top screen,
-  1920x1080 px) and portrait (540x960 dp) sizes, into `app/build/preview-renders/{handheld,portrait}/<case>.png`. The test
-  fails if a preview throws, or draws a single flat colour.
+  1920x1080 px), portrait (540x960 dp) and tall (411x960 dp, a 21:9 phone held upright) sizes, into
+  `app/build/preview-renders/{handheld,portrait,tall}/<case>.png`. The test fails if a preview throws, or draws a single
+  flat colour.
 
 ## Files
 

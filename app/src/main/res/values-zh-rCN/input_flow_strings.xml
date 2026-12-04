@@ -22,6 +22,7 @@
     <string name="flow_other_controls">其他控件</string>
     <string name="flow_profile_binding">恢复为配置文件：%1$s</string>
     <string name="flow_duplicate">复制</string>
+    <string name="flow_appearance">名称和外观</string>
     <string name="flow_grid">网格</string>
     <string name="flow_grid_fine">细</string>
     <string name="flow_grid_coarse">粗</string>

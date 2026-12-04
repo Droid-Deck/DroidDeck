@@ -22,6 +22,7 @@
     <string name="flow_other_controls">その他の操作</string>
     <string name="flow_profile_binding">プロファイルに戻す: %1$s</string>
     <string name="flow_duplicate">複製</string>
+    <string name="flow_appearance">名前と見た目</string>
     <string name="flow_grid">グリッド</string>
     <string name="flow_grid_fine">細かい</string>
     <string name="flow_grid_coarse">粗い</string>

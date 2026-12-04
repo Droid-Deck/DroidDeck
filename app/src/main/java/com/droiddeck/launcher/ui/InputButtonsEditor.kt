@@ -11,6 +11,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -94,37 +95,43 @@ internal fun InputButtonsPane(bindingsId: String, scope: String, baseId: String?
     }.testTag("input-buttons")) {
         val wide = maxWidth > 700.dp
         val boxWidth = maxWidth
-        val pad: @Composable (Modifier) -> Unit = { modifier ->
-            Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.flow_buttons), fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f, fill = false))
+        var others by remember { mutableStateOf(wide) }
+        val header: @Composable () -> Unit = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(stringResource(R.string.flow_buttons), fontSize = if (wide) 22.sp else 19.sp, fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
                     ScopePill(stringResource(R.string.flow_saving_for, scope))
                 }
-                Text(stringResource(if (capturing) R.string.flow_press_now else R.string.flow_buttons_hint), fontSize = 13.sp,
-                    color = if (capturing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                Box((if (wide) Modifier.fillMaxWidth().weight(1f) else Modifier.fillMaxWidth().height(boxWidth * .6f)).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.background)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))) {
-                    ControllerDrawing(selected, Modifier.fillMaxSize()) { selected = it }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SecondaryButton(stringResource(if (capturing) R.string.common_cancel else R.string.flow_press), compact = true,
-                        modifier = Modifier.testTag("input-buttons-press")) { capturing = !capturing }
-                    onMore?.let { SecondaryButton(stringResource(R.string.flow_more_buttons), compact = true, onClick = it) }
-                }
-                OtherControls(selected) { selected = it }
-                val summaries = mutableListOf<String>()
-                for (c in changed) summaries += "${c.label} → ${actionLabel(preset.controls[c] ?: InputAction.Native())}"
-                if (summaries.isNotEmpty()) Text(summaries.joinToString("  ·  "),
-                    fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.testTag("input-buttons-changed"))
+                PrimaryButton(stringResource(R.string.input_editor_done), compact = true, modifier = Modifier.testTag("input-buttons-done"), onClick = onBack)
             }
+            Text(stringResource(if (capturing) R.string.flow_press_now else R.string.flow_buttons_hint), fontSize = 13.sp,
+                color = if (capturing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        val drawing: @Composable (Modifier) -> Unit = { modifier ->
+            Box(modifier.clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.background)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))) {
+                ControllerDrawing(selected, Modifier.fillMaxSize()) { selected = it }
+            }
+        }
+        val tools: @Composable () -> Unit = {
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                SecondaryButton(stringResource(if (capturing) R.string.common_cancel else R.string.flow_press), compact = true,
+                    modifier = Modifier.testTag("input-buttons-press")) { capturing = !capturing }
+                if (!wide) SecondaryButton(stringResource(R.string.flow_other_controls) + if (others) " ▾" else " ▸", compact = true,
+                    modifier = Modifier.testTag("input-buttons-others")) { others = !others }
+                onMore?.let { SecondaryButton(stringResource(R.string.flow_more_buttons), compact = true, onClick = it) }
+            }
+            if (others) OtherControls(selected, showTitle = wide) { selected = it }
+            val summaries = mutableListOf<String>()
+            for (c in changed) summaries += "${c.label} → ${actionLabel(preset.controls[c] ?: InputAction.Native())}"
+            if (summaries.isNotEmpty()) Text(summaries.joinToString("  ·  "),
+                fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.testTag("input-buttons-changed"))
         }
         val panel: @Composable (Modifier) -> Unit = { modifier ->
             Column(if (wide) modifier.verticalScroll(rememberScrollState()) else modifier) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(selected.label, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
-                    SecondaryButton(stringResource(R.string.input_editor_done), compact = true, onClick = onBack)
-                }
+                Text(selected.label, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                 Spacer(Modifier.height(12.dp))
                 InputActionFields(host, selected, draft)
                 Spacer(Modifier.height(12.dp))
@@ -137,9 +144,16 @@ internal fun InputButtonsPane(bindingsId: String, scope: String, baseId: String?
                 }
             }
         }
-        if (wide) Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) { pad(Modifier.weight(1.2f).fillMaxHeight()); panel(Modifier.weight(1f)) }
-        else Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            pad(Modifier.fillMaxWidth()); panel(Modifier.fillMaxWidth())
+        if (wide) Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            Column(Modifier.weight(1.2f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                header(); drawing(Modifier.fillMaxWidth().weight(1f)); tools()
+            }
+            panel(Modifier.weight(1f))
+        }
+        // A narrow screen stacks everything, with the action right under the drawing and the rarer controls folded away.
+        else Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            header(); drawing(Modifier.fillMaxWidth().height(boxWidth * .62f)); tools()
+            CompositionLocalProvider(LocalCompactSettings provides true) { panel(Modifier.fillMaxWidth()) }
         }
     }
     failure?.let { message -> androidx.compose.material3.AlertDialog(onDismissRequest = { failure = null }, title = { Text(stringResource(R.string.input_save_failed)) },
@@ -183,10 +197,10 @@ private fun ControllerDrawing(selected: InputControl, modifier: Modifier, onPick
 
 /** Controls the drawing doesn't show: back buttons, Steam and Quick Access, stick clicks and trackpads. */
 @Composable
-private fun OtherControls(selected: InputControl, onPick: (InputControl) -> Unit) {
+private fun OtherControls(selected: InputControl, showTitle: Boolean = true, onPick: (InputControl) -> Unit) {
     val others = listOf(InputControl.L3, InputControl.R3, InputControl.L4, InputControl.R4, InputControl.L5, InputControl.R5,
         InputControl.GUIDE, InputControl.QAM, InputControl.LEFT_PAD, InputControl.RIGHT_PAD, InputControl.LEFT_CLICK, InputControl.RIGHT_CLICK)
-    Text(stringResource(R.string.flow_other_controls), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (showTitle) Text(stringResource(R.string.flow_other_controls), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     @OptIn(ExperimentalLayoutApi::class)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         for (control in others) {

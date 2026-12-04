@@ -22,6 +22,7 @@
     <string name="flow_other_controls">अन्य कंट्रोल</string>
     <string name="flow_profile_binding">प्रोफ़ाइल पर वापस: %1$s</string>
     <string name="flow_duplicate">डुप्लिकेट</string>
+    <string name="flow_appearance">नाम और रूप</string>
     <string name="flow_grid">ग्रिड</string>
     <string name="flow_grid_fine">बारीक</string>
     <string name="flow_grid_coarse">मोटा</string>

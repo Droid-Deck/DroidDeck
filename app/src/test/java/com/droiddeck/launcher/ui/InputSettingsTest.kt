@@ -169,7 +169,7 @@ class InputSettingsTest {
         compose.onNodeWithText("Disabled", substring = false).performScrollTo().performClick()
         compose.onNodeWithTag("input-buttons-save").performScrollTo().performClick()
         compose.onNodeWithTag("input-buttons-pad").assertExists()
-        compose.onNodeWithText(context.getString(R.string.input_editor_done)).performScrollTo().performClick()
+        compose.onNodeWithTag("input-buttons-done").performClick()
         compose.onNodeWithTag("input-part-secondary").assertExists()
         compose.runOnIdle { assertEquals(InputProfiles.AUTO, InputLibraries.read(context).selected) }
     }

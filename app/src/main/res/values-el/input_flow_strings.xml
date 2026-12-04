@@ -22,6 +22,7 @@
     <string name="flow_other_controls">Άλλα στοιχεία</string>
     <string name="flow_profile_binding">Πίσω στο προφίλ: %1$s</string>
     <string name="flow_duplicate">Αντίγραφο</string>
+    <string name="flow_appearance">Όνομα και εμφάνιση</string>
     <string name="flow_grid">Πλέγμα</string>
     <string name="flow_grid_fine">Πυκνό</string>
     <string name="flow_grid_coarse">Αραιό</string>

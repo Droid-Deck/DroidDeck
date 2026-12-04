@@ -121,6 +121,18 @@ private fun ControllerButtons() = PreviewHost {
         library.profile(com.droiddeck.launcher.input.InputProfile.GAME).name, null, {}, {})
 }
 
+/** The on-screen layout editor with the D-pad's down arm picked, its panel docked away from it. */
+@Composable
+private fun LayoutEditorSelected() = PreviewHost {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val library = androidx.compose.runtime.remember { com.droiddeck.launcher.input.InputLibraries.read(context) }
+    val game = library.profile(com.droiddeck.launcher.input.InputProfile.GAME)
+    InputSurfaceDialog(game.id, {}, {}, role = com.droiddeck.launcher.input.InputRole.PRIMARY,
+        layoutId = game.parts.getValue(com.droiddeck.launcher.input.InputRole.PRIMARY).layout,
+        bindingsId = game.binding(com.droiddeck.launcher.input.InputRole.PRIMARY), initialSelection = "legacy:down")
+}
+
+@DroidDeckPreviews @Composable private fun LayoutEditorSelectedPreview() = LayoutEditorSelected()
 @DroidDeckPreviews @Composable private fun ControllerSettingsPreview() = ControllerSettings()
 @DroidDeckPreviews @Composable private fun ControllerButtonsPreview() = ControllerButtons()
 
@@ -151,4 +163,5 @@ internal val previewCases: List<PreviewCase> = listOf(
     PreviewCase("bottom-panel-bar") { BottomPanelBar() },
     PreviewCase("controller-settings") { ControllerSettings() },
     PreviewCase("controller-buttons") { ControllerButtons() },
+    PreviewCase("layout-editor-selected") { LayoutEditorSelected() },
 )

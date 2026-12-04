@@ -23,6 +23,7 @@
     <string name="flow_other_controls">Other controls</string>
     <string name="flow_profile_binding">Back to profile: %1$s</string>
     <string name="flow_duplicate">Duplicate</string>
+    <string name="flow_appearance">Name and look</string>
     <string name="flow_grid">Grid</string>
     <string name="flow_grid_fine">Fine</string>
     <string name="flow_grid_coarse">Coarse</string>

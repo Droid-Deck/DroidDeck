@@ -22,6 +22,7 @@
     <string name="flow_other_controls">Andere bediening</string>
     <string name="flow_profile_binding">Terug naar profiel: %1$s</string>
     <string name="flow_duplicate">Dupliceren</string>
+    <string name="flow_appearance">Naam en uiterlijk</string>
     <string name="flow_grid">Raster</string>
     <string name="flow_grid_fine">Fijn</string>
     <string name="flow_grid_coarse">Grof</string>

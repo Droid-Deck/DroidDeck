@@ -245,7 +245,7 @@ private class SurfaceDraft(val layout: SavedInputLayout, val preset: SavedInputB
 
 @Composable
 fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChanged: () -> Unit,
-    role: InputRole = InputRole.SECONDARY, layoutId: String? = null, bindingsId: String? = null) {
+    role: InputRole = InputRole.SECONDARY, layoutId: String? = null, bindingsId: String? = null, initialSelection: String? = null) {
     val context = LocalContext.current
     val host = LocalInputActivity.current ?: context.findActivity() as? ComponentActivity
     val library = remember { InputLibraries.read(context) }
@@ -261,7 +261,7 @@ fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChanged: () -> 
         }
         val defaults = InputLibraries.defaultPositions(context, library, savedLayout)
         SurfaceDraft(savedLayout, savedBindings, defaults?.first, defaults?.second ?: 0f, gamepad, ControllerPrefs.snap(context))
-            .also { it.grid = ControllerPrefs.editorGrid(context) }
+            .also { it.grid = ControllerPrefs.editorGrid(context); it.selected = initialSelection }
     }
     val manager = remember { context.getSystemService(DisplayManager::class.java) }
     var revision by remember { mutableIntStateOf(0) }
@@ -469,13 +469,22 @@ private fun DockedElementPanel(draft: SurfaceDraft, element: InputSurfaceElement
     }
     // Undo, or any other change to the saved action, shows here too.
     LaunchedEffect(current) { if (actionDraft.action != current) actionDraft.action = current }
+    var appearance by remember(element.id) { mutableStateOf(false) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        Surface(Modifier.align(if (onRight) Alignment.CenterEnd else Alignment.CenterStart).padding(8.dp)
-            .width(minOf(380.dp, maxWidth * .48f)).fillMaxHeight().testTag("input-editor-panel"),
+        // A tall screen has no room beside a control, so the panel spans the half above or below it instead.
+        val tall = maxHeight > maxWidth
+        val below = element.y + element.height / 2 < .5f
+        val placement = when {
+            tall -> Modifier.align(if (below) Alignment.BottomCenter else Alignment.TopCenter).fillMaxWidth().heightIn(max = maxHeight * .46f)
+            else -> Modifier.align(if (onRight) Alignment.CenterEnd else Alignment.CenterStart).width(minOf(380.dp, maxWidth * .48f)).fillMaxHeight()
+        }
+        Surface(placement.padding(8.dp).testTag("input-editor-panel"),
             shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 6.dp, shadowElevation = 10.dp) {
+            CompositionLocalProvider(LocalCompactSettings provides true, LocalNarrowPane provides false) {
             Column {
-            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(element.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(element.name, style = MaterialTheme.typography.titleMedium, maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 SecondaryButton(stringResource(R.string.input_editor_undo), enabled = draft.history.isNotEmpty(), compact = true) { draft.undo() }
                 PrimaryButton(stringResource(R.string.input_editor_done), compact = true, modifier = Modifier.testTag("input-editor-done"), onClick = onSave)
             }
@@ -483,15 +492,24 @@ private fun DockedElementPanel(draft: SurfaceDraft, element: InputSurfaceElement
                 if (element.hasClick) SheetChips(listOf(stringResource(R.string.input_action), stringResource(R.string.input_click_name, element.name)),
                     if (clicking) 1 else 0) { click = it == 1 }
                 InputActionFields(host, control, actionDraft, element.takeUnless { clicking }, click = clicking)
-                if (!clicking) InputElementProperties(element, actionDraft.action) { draft.update(it) }
                 SliderRow(stringResource(R.string.ctrl_size), null, draft.scale, draft.scaleRange, step = 5,
                     format = { "$it%" }, modifier = Modifier.testTag("input-editor-scale")) { draft.scaleSelected(context, it) }
+                if (!clicking) {
+                    Row(Modifier.fillMaxWidth().focusRow { appearance = !appearance }.padding(horizontal = 10.dp, vertical = 10.dp).testTag("input-editor-appearance"),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.flow_appearance), fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                            style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        Text(if (appearance) "▾" else "▸", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (appearance) InputElementProperties(element, actionDraft.action) { draft.update(it) }
+                }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     SecondaryButton(stringResource(R.string.flow_duplicate), enabled = draft.canDuplicate(element), compact = true,
                         modifier = Modifier.testTag("input-editor-duplicate")) { draft.duplicate(element.id) }
                     SecondaryButton(stringResource(R.string.input_remove_element), compact = true) { draft.remove(element.id) }
                     SecondaryButton(stringResource(R.string.common_close), compact = true) { draft.selected = null }
                 }
+            }
             }
             }
         }

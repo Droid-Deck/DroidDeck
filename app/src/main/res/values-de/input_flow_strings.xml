@@ -22,6 +22,7 @@
     <string name="flow_other_controls">Weitere Steuerelemente</string>
     <string name="flow_profile_binding">Zurück zum Profil: %1$s</string>
     <string name="flow_duplicate">Duplizieren</string>
+    <string name="flow_appearance">Name und Aussehen</string>
     <string name="flow_grid">Raster</string>
     <string name="flow_grid_fine">Fein</string>
     <string name="flow_grid_coarse">Grob</string>

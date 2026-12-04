@@ -22,6 +22,7 @@
     <string name="flow_other_controls">Další ovládací prvky</string>
     <string name="flow_profile_binding">Zpět na profil: %1$s</string>
     <string name="flow_duplicate">Duplikovat</string>
+    <string name="flow_appearance">Název a vzhled</string>
     <string name="flow_grid">Mřížka</string>
     <string name="flow_grid_fine">Jemná</string>
     <string name="flow_grid_coarse">Hrubá</string>

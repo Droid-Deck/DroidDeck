@@ -22,6 +22,7 @@
     <string name="flow_other_controls">Kontrol lain</string>
     <string name="flow_profile_binding">Kembali ke profil: %1$s</string>
     <string name="flow_duplicate">Duplikat</string>
+    <string name="flow_appearance">Nama dan tampilan</string>
     <string name="flow_grid">Kisi</string>
     <string name="flow_grid_fine">Rapat</string>
     <string name="flow_grid_coarse">Renggang</string>

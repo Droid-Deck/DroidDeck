@@ -22,6 +22,7 @@
     <string name="flow_other_controls">기타 컨트롤</string>
     <string name="flow_profile_binding">프로필로 되돌리기: %1$s</string>
     <string name="flow_duplicate">복제</string>
+    <string name="flow_appearance">이름 및 모양</string>
     <string name="flow_grid">격자</string>
     <string name="flow_grid_fine">촘촘하게</string>
     <string name="flow_grid_coarse">넓게</string>

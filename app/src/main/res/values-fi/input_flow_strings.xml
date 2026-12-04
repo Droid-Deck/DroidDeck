@@ -22,6 +22,7 @@
     <string name="flow_other_controls">Muut ohjaimet</string>
     <string name="flow_profile_binding">Takaisin profiiliin: %1$s</string>
     <string name="flow_duplicate">Monista</string>
+    <string name="flow_appearance">Nimi ja ulkoasu</string>
     <string name="flow_grid">Ruudukko</string>
     <string name="flow_grid_fine">Tiheä</string>
     <string name="flow_grid_coarse">Harva</string>

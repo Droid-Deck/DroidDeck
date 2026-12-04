@@ -22,6 +22,7 @@
     <string name="flow_other_controls">Інші елементи</string>
     <string name="flow_profile_binding">Повернути як у профілі: %1$s</string>
     <string name="flow_duplicate">Дублювати</string>
+    <string name="flow_appearance">Назва й вигляд</string>
     <string name="flow_grid">Сітка</string>
     <string name="flow_grid_fine">Дрібна</string>
     <string name="flow_grid_coarse">Велика</string>

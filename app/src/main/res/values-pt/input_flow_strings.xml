@@ -22,6 +22,7 @@
     <string name="flow_other_controls">Outros controles</string>
     <string name="flow_profile_binding">Voltar ao perfil: %1$s</string>
     <string name="flow_duplicate">Duplicar</string>
+    <string name="flow_appearance">Nome e aparência</string>
     <string name="flow_grid">Grade</string>
     <string name="flow_grid_fine">Fina</string>
     <string name="flow_grid_coarse">Larga</string>

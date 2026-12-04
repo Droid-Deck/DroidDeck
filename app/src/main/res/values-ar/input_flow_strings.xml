@@ -22,6 +22,7 @@
     <string name="flow_other_controls">عناصر تحكم أخرى</string>
     <string name="flow_profile_binding">العودة إلى الملف الشخصي: %1$s</string>
     <string name="flow_duplicate">تكرار</string>
+    <string name="flow_appearance">الاسم والمظهر</string>
     <string name="flow_grid">الشبكة</string>
     <string name="flow_grid_fine">دقيقة</string>
     <string name="flow_grid_coarse">واسعة</string>

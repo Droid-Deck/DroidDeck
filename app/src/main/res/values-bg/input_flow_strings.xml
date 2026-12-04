@@ -22,6 +22,7 @@
     <string name="flow_other_controls">Други контроли</string>
     <string name="flow_profile_binding">Обратно към профила: %1$s</string>
     <string name="flow_duplicate">Дублиране</string>
+    <string name="flow_appearance">Име и облик</string>
     <string name="flow_grid">Мрежа</string>
     <string name="flow_grid_fine">Фина</string>
     <string name="flow_grid_coarse">Едра</string>

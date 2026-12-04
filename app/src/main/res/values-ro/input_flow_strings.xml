@@ -22,6 +22,7 @@
     <string name="flow_other_controls">Alte comenzi</string>
     <string name="flow_profile_binding">Înapoi la profil: %1$s</string>
     <string name="flow_duplicate">Duplică</string>
+    <string name="flow_appearance">Nume și aspect</string>
     <string name="flow_grid">Grilă</string>
     <string name="flow_grid_fine">Fină</string>
     <string name="flow_grid_coarse">Rară</string>
