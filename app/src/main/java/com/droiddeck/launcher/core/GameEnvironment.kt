@@ -29,7 +29,7 @@ object GameEnvironment {
     fun validValue(value: String) = '\u0000' !in value && value.length <= 8192
     fun validScope(scope: String) = scope.isEmpty() || (Regex("[1-9][0-9]*").matches(scope) && scope.toLongOrNull()?.let { it in 1..4294967295L } == true)
 
-    fun defaults(preset: String, forceSsbs: Boolean = false, gpuModel: Int = GpuInfo.detect().model): Map<String, String?> = linkedMapOf<String, String?>(
+    fun defaults(preset: String, forceSsbs: Boolean = false): Map<String, String?> = linkedMapOf<String, String?>(
         "MESA_SHADER_CACHE_DISABLE" to "false",
         "DROIDDECK_ANTICHEAT_OFFLINE" to "1",
         "DOTNET_GCRegionRange" to "800000000",
@@ -37,7 +37,6 @@ object GameEnvironment {
     ).apply {
         FexPreset.env(preset).forEach { put(it.substringBefore('='), it.substringAfter('=')) }
         if (forceSsbs) put(FORCE_SSBS, "1")
-        if (gpuModel == 741) put("TU_DEBUG", "nolrz,nolrzfc")
     }
 
     const val FORCE_SSBS = "DROIDDECK_FORCE_SSBS"
@@ -47,9 +46,8 @@ object GameEnvironment {
         preset: String,
         scope: String,
         forceSsbs: Boolean = false,
-        gpuModel: Int = GpuInfo.detect().model,
     ): Map<String, String?> =
-        defaults(preset, forceSsbs, gpuModel) + config.shared + if (scope.isEmpty()) emptyMap() else config.games[scope].orEmpty()
+        defaults(preset, forceSsbs) + config.shared + if (scope.isEmpty()) emptyMap() else config.games[scope].orEmpty()
 
     const val NO_STEAM = "DROIDDECK_NO_STEAM"
 
