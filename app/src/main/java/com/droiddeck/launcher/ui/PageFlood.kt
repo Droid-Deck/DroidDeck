@@ -101,9 +101,9 @@ internal fun PageFlood(
     val glide = LocalFocusGlide.current
     val edgeShade = LocalEdgeShade.current
     val edges = remember { List(4) { Animatable(0f) } }
-    val shown = remember { Animatable(0f) }
-    val tile = remember { Animatable(if (onto == null) 1f else 0f) }
-    val flight = remember { HeroFlight(active = onto != null) }
+    val shown = remember { Animatable(if (Motion.scale == 0f) 1f else 0f) }
+    val tile = remember { Animatable(if (onto == null && Motion.scale != 0f) 1f else 0f) }
+    val flight = remember { HeroFlight(active = onto != null && Motion.scale != 0f) }
     var size by remember { mutableStateOf(Size.Zero) }
     var at by remember { mutableStateOf(Offset.Zero) }
     var target by remember { mutableStateOf<Rect?>(null) }
@@ -112,6 +112,16 @@ internal fun PageFlood(
         if (sinks) {
             tile.snapTo(0f)
             shown.snapTo(1f)
+            glide?.hidden = false
+            return@LaunchedEffect
+        }
+        if (Motion.scale == 0f) {
+            onFly(false)
+            flight.active = false
+            flight.landed = true
+            tile.snapTo(0f)
+            edges.forEach { it.snapTo(if (leaving) 0f else 1f) }
+            shown.snapTo(if (leaving) 0f else 1f)
             glide?.hidden = false
             return@LaunchedEffect
         }
