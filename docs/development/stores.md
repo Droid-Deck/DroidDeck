@@ -192,10 +192,10 @@ An installed Epic game is checked for a newer build by `EpicUpdates`: the Live b
 in `EpicUpdates.available`, which the game page's Update button, the store card and the library
 marker read, like the EA and GOG checks. `StoresState.refresh` starts the check after
 `GogMaintenance.checkInstalled`; a game is re-checked at most every 30 minutes. Update starts the
-rerun through `StoresState.install` with the language the game was installed with, and a record in
-the `updating` state is offered as Update again so the run can be finished. When the install
-completes, the `.egstore` manifest is removed so the Epic client fetches the new build's manifest at
-its next sync.
+rerun through `StoresState.install` with the language the game was installed with, and, while
+signed in, a record in the `updating` state is offered as Update again so the run can be
+finished. When the install completes, the `.egstore` manifest is removed so the Epic client
+fetches the new build's manifest at its next sync.
 
 `StoreGameSidecar.parse` refuses anything whose `exe` or `launcher` would point outside the folder.
 Every store install is a Steam shortcut; an `addToSteam` field in a sidecar from an earlier build is

@@ -22,6 +22,7 @@ internal object EpicUpdates {
     val available = mutableStateMapOf<String, EpicUpdate>()
     private val checked = ConcurrentHashMap<String, Long>()
     private val running = AtomicBoolean(false)
+    private val inFlight = ConcurrentHashMap.newKeySet<String>()
     @Volatile private var generation = 0
 
     internal fun evaluate(buildVersion: String, installVersion: String): EpicUpdate? {
@@ -86,6 +87,15 @@ internal object EpicUpdates {
 
     /** true when the game has an update (or an interrupted one to resume). */
     private fun checkOne(app: Context, game: InstalledStoreGame, force: Boolean): Boolean {
+        if (!inFlight.add(game.key)) return game.key in available
+        return try {
+            checkOneReserved(app, game, force)
+        } finally {
+            inFlight.remove(game.key)
+        }
+    }
+
+    private fun checkOneReserved(app: Context, game: InstalledStoreGame, force: Boolean): Boolean {
         val key = game.key
         val sidecar = game.sidecar
         if (!eligible(sidecar)) return key in available
@@ -94,6 +104,7 @@ internal object EpicUpdates {
         if (!force && now - (checked[key] ?: 0L) < RECHECK_MS) return key in available
         val started = generation
         val snapshot = sidecar.installVersion
+        if (!EpicCredentialStore.isLoggedIn(app)) return key in available
         if (sidecar.state == StoreGameSidecar.STATE_UPDATING) {
             StoresState.post { if (started == generation) available[key] = EpicUpdate("") }
             return true
