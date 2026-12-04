@@ -9,7 +9,15 @@ publishes it on the Steam Deck client channels. `droiddeck-steam-install` instal
 - The default is `steamdeck_publicbeta` (manifest `steam_client_steamdeck_publicbeta_linuxarm64`).
   Valve also publishes `steam_client_steamdeck_stable_linuxarm64`.
 - `droiddeck-steam-install --channel` prints the channel in use. The session passes that value as
-  `-clientbeta` and writes it to `package/beta`. The two must match, or the client loops on rc 42.
+  `-clientbeta` and writes it to `package/beta` before every start, also when the file is missing.
+  The two must match, or the client loops on rc 42.
+- Valve's client keeps a `steamdeck_*` beta only when it runs as a Steam Deck. Without `-steamdeck` it
+  clears the beta a few seconds after sign-in ("Client beta changed from 'steamdeck_publicbeta' to ''"),
+  deletes `package/beta`, downloads the desktop `steam_client_linuxarm64` client and exits with rc 42.
+  In the stored session logs this happened in 722 desktop UI starts and in none of 27,429 Deck mode
+  starts. The desktop UI therefore starts the arm64 client with `-steamdeck` too, without `-steamos3`
+  or `-gamepadui`. Bazzite's Desktop Mode launcher does the same to keep the update branch between
+  Desktop and Game Mode.
 - Setting: `DD_STEAM_CHANNEL`, otherwise `~/.config/droiddeck/steam-channel`, set to `beta` or
   `stable`. A set channel never changes on its own.
 - With no setting, the client falls back to `steamdeck_stable` automatically. It stays on stable

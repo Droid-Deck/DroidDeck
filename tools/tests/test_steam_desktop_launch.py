@@ -184,3 +184,20 @@ class DesktopSteamLaunchTest(unittest.TestCase):
                                                  env=env, text=True)
                 self.assertEqual('-cef-disable-gpu' in result, software)
                 self.assertEqual('-cef-use-angle=vulkan' in result, not software)
+
+    def test_the_arm64_desktop_client_runs_as_a_steam_deck_so_it_keeps_the_deck_channel(self):
+        source = (BIN / 'droiddeck-session').read_text()
+        setup = source[source.index('    _dd_ui=(-gamepadui)'):source.index('    export STEAMOS_STEAM_SHUTDOWN_SENTINEL=')]
+        cases = [
+            ('0', '1', 'desktop', ['-nobigpicture', '-steamdeck']),
+            ('0', '', 'desktop', ['-steamdeck']),
+            ('0', '1', 'bigpicture', ['-gamepadui', '-steamdeck', '-steamos3']),
+            ('1', '1', 'desktop', ['-nobigpicture']),
+            ('1', '1', 'bigpicture', ['-gamepadui', '-steamdeck', '-steamos3']),
+        ]
+        for x64, desktop, ui, flags in cases:
+            with self.subTest(x64=x64, desktop=desktop, ui=ui):
+                env = dict(self.env, steam_x64=x64, DD_DESKTOP=desktop, DD_STEAM_UI=ui, DD_VKBRIDGE='0')
+                result = subprocess.check_output(['bash', '-c', setup + '\nprintf "%s\\n" "${_dd_ui[@]}"'],
+                                                 env=env, text=True)
+                self.assertEqual(flags, [line for line in result.splitlines() if line.startswith('-')])
