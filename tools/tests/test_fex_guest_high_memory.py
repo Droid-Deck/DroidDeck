@@ -24,6 +24,7 @@ OLDEST_HEADERS_LAST_SYSCALL = 453
 PRELUDE = r"""
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <asm/unistd_64.h>
 #include <atomic>
 #include <cerrno>
@@ -31,6 +32,7 @@ PRELUDE = r"""
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <csignal>
 #include <fcntl.h>
 #include <initializer_list>
 #include <iterator>
@@ -40,6 +42,7 @@ PRELUDE = r"""
 #include <vector>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/syscall.h>
 #include <sys/types.h>
 #include <sys/uio.h>
 #include <thread>
@@ -1149,6 +1152,8 @@ int main() {
   Strand(&Writable);
   Show("io_submit_reconcile_plain_pending", PendingRestores.size() - PendingBefore);
   Protect(Sealing, Page, PROT_READ | PROT_WRITE);
+  Show("io_submit_protect_restored", SealingBlock->Buffer == reinterpret_cast<uint64_t>(Scatter));
+  Show("io_submit_protect_freed", PendingRestores.size() - PendingBefore);
   ForcedWrites = 0;
   Reconcile();
   Show("io_submit_reconcile_plain_writes", ForcedWrites);
@@ -1157,7 +1162,7 @@ int main() {
 
   ArgumentStorage Overwritten;
   Strand(&Overwritten);
-  Protect(Sealing, Page, PROT_READ | PROT_WRITE);
+  mprotect(reinterpret_cast<void*>(SealingHost), Page, PROT_READ | PROT_WRITE);
   SealingBlock->Buffer = 0x5678;
   Show("io_submit_overwritten_pending", PendingRestores.size() - PendingBefore);
   Reconcile();
@@ -1207,6 +1212,7 @@ int main() {
   while (PendingRestores.size() < MaxPendingRestores) {
     PendingRestores.push_back({{{Sealing + offsetof(TestIocb, Buffer), SealingHost + offsetof(TestIocb, Buffer), 1, 2}}, {}});
   }
+  PendingCount = PendingRestores.size();
   TestIocb FullBlock {};
   FullBlock.Buffer = Single + 768;
   FullBlock.Bytes = 64;
@@ -1220,6 +1226,7 @@ int main() {
   Show("io_submit_full_kept", PendingRestores.size() == MaxPendingRestores);
   Show("io_submit_reservations_idle", PendingReservations);
   PendingRestores.pop_back();
+  PendingCount = PendingRestores.size();
   TestIocb FirstBlock {};
   FirstBlock.Buffer = Single + 768;
   FirstBlock.Bytes = 64;
@@ -1296,6 +1303,42 @@ int main() {
   Protect(Sealing, Page, PROT_READ | PROT_WRITE);
   Reconcile();
   Show("io_submit_full_drained", PendingRestores.size() - PendingBefore);
+
+  auto* LowBlock = static_cast<TestIocb*>(mmap(nullptr, Page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+  uint64_t LowList[1] = {reinterpret_cast<uint64_t>(LowBlock)};
+  auto StrandLow = [&](ArgumentStorage* Pending) {
+    *LowBlock = {};
+    LowBlock->Opcode = 7;
+    LowBlock->Buffer = reinterpret_cast<uint64_t>(Scatter);
+    LowBlock->Bytes = 2;
+    uint64_t Args[6] = {1, 1, reinterpret_cast<uint64_t>(LowList), 0, 0, 0};
+    Call(Sys::SYSCALL_x64_io_submit, Args, Pending);
+    mprotect(LowBlock, Page, PROT_READ);
+    ForcedWriteFailures = 1;
+    FinishResult(1, Pending);
+    ForcedWriteFailures = 0;
+    return PendingRestores.size() - PendingBefore;
+  };
+  ArgumentStorage LowProtected;
+  Show("low_iocb_protect_pending", StrandLow(&LowProtected));
+  mprotect(LowBlock, Page, PROT_READ | PROT_WRITE);
+  ReconcileRestores();
+  Show("low_iocb_protect_freed", PendingRestores.size() - PendingBefore);
+  Show("low_iocb_protect_restored", LowBlock->Buffer == reinterpret_cast<uint64_t>(Scatter));
+  ArgumentStorage LowQuiet;
+  Show("low_iocb_quiet_pending", StrandLow(&LowQuiet));
+  mprotect(LowBlock, Page, PROT_READ | PROT_WRITE);
+  const auto Regions = Count.load();
+  Count.store(0);
+  Show("low_iocb_quiet_result", Reconcile());
+  Count.store(Regions);
+  Show("low_iocb_quiet_freed", PendingRestores.size() - PendingBefore);
+  Show("low_iocb_quiet_restored", LowBlock->Buffer == reinterpret_cast<uint64_t>(Scatter));
+  ArgumentStorage LowUnmapped;
+  Show("low_iocb_unmap_pending", StrandLow(&LowUnmapped));
+  munmap(LowBlock, Page);
+  ReconcileRestores();
+  Show("low_iocb_unmap_freed", PendingRestores.size() - PendingBefore);
 
   auto* CapPage = static_cast<uint32_t*>(mmap(nullptr, Page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
   CapPage[0] = 0x1234;
@@ -1616,6 +1659,77 @@ int main() {
   Show("joined_access_parts", JoinedParts);
   Show("joined_access_contiguous", HostContiguous(JoinedPieces, JoinedParts));
   Show("joined_access_delta", JoinedPieces[0].Host - (Adjacent + Page - 4) == Backed + 4 * Page - Adjacent);
+
+  uint64_t OrderedRegs[32] {};
+  Show("ordered_load_parts", EmulateOrdered(0xd9400001, SplitPieces, SplitParts, OrderedRegs));
+  Show("ordered_load_value", OrderedRegs[1]);
+  OrderedRegs[1] = 0xa1a2a3a4b5b6b7b8ULL;
+  Show("ordered_store_parts", EmulateOrdered(0xd9000001, SplitPieces, SplitParts, OrderedRegs));
+  uint32_t OrderedWords[2] {};
+  std::memcpy(&OrderedWords[0], Backings + Page - 4, 4);
+  std::memcpy(&OrderedWords[1], Backings + 2 * Page, 4);
+  Show("ordered_store_low", OrderedWords[0]);
+  Show("ordered_store_high", OrderedWords[1]);
+  AccessPiece WordPieces[MaxAccessPieces] {};
+  const auto WordParts = PlanAccessLocked(SeparateGuest + Page - 2, 4, WordPieces);
+  OrderedRegs[1] = 0;
+  Show("ordered_signed_parts", EmulateOrdered(0x99800001, WordPieces, WordParts, OrderedRegs) == WordParts && WordParts == 2);
+  Show("ordered_signed_value", OrderedRegs[1]);
+  mprotect(Backings + 2 * Page, Page, PROT_NONE);
+  OrderedRegs[1] = 0x77;
+  Show("ordered_fault_parts", EmulateOrdered(0xd9400001, SplitPieces, SplitParts, OrderedRegs));
+  Show("ordered_fault_untouched", OrderedRegs[1]);
+  Show("gather_fault_piece", CopyPieces(Window + WindowOffset, SplitPieces, SplitParts, true));
+  Show("scatter_fault_piece", CopyPieces(Window + WindowOffset, SplitPieces, SplitParts, false));
+  mprotect(Backings + 2 * Page, Page, PROT_READ | PROT_WRITE);
+  Show("gather_whole", CopyPieces(Window + WindowOffset, SplitPieces, SplitParts, true));
+  Show("probe_instruction", ProbeInstruction(16));
+  Show("probe_instruction_low", ProbeInstruction(2));
+  auto OrderedKind = [](uint32_t Insn) { return static_cast<uint64_t>(IsOrderedAccess(Insn)); };
+  Show("ordered_kinds", OrderedKind(0xd9400001) << 20 | OrderedKind(0x99800001) << 16 | OrderedKind(0xc8dffc01) << 12 | OrderedKind(0xc89ffc01) << 8 |
+                          OrderedKind(0xf8bfc001) << 4 | OrderedKind(0xf9400001));
+  Show("ordered_atomics", OrderedKind(0xf8210002) << 8 | OrderedKind(0x48227c04) << 4 | OrderedKind(0xc87f0c01));
+  auto WriteKind = [](uint32_t Insn) { return static_cast<uint64_t>(IsWrite(Insn)); };
+  Show("write_loads", WriteKind(0xb9800001) << 20 | WriteKind(0x99800001) << 16 | WriteKind(0x39c00001) << 12 | WriteKind(0xf9400001) << 8 |
+                        WriteKind(0x3dc00401) << 4 | WriteKind(0xd9400001));
+  Show("write_stores", WriteKind(0xf9000001) << 12 | WriteKind(0xd9000001) << 8 | WriteKind(0x3d800401) << 4 | WriteKind(0x39000001));
+  Show("extend_signed_half_w", ExtendOrdered(0x59c00001, 0x8001));
+  Show("extend_signed_half_x", ExtendOrdered(0x59800001, 0x8001));
+  Show("extend_unsigned_byte", ExtendOrdered(0x19400001, 0x80));
+  Show("extend_ldar", ExtendOrdered(0x889ffc01 | (1U << 22), 0x80000000));
+
+  bool Held {};
+  std::atomic<int> WriterIn {0};
+  uint64_t HoldResults[4] {};
+  std::thread Holder([&] {
+    {
+      MappingHold Hold {Held};
+      Hold.Keep();
+    }
+    HoldResults[0] = Held;
+    std::thread Writer([&] {
+      std::unique_lock Exclusive {FEX::HLE::_SyscallHandler->VMATracking.Mutex};
+      WriterIn = 1;
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    HoldResults[1] = WriterIn.load();
+    ReleaseMappings(Held);
+    Writer.join();
+    HoldResults[2] = WriterIn.load() * 0x10 + Held;
+    {
+      MappingHold Hold {Held};
+    }
+    const bool Free = FEX::HLE::_SyscallHandler->VMATracking.Mutex.try_lock();
+    if (Free) {
+      FEX::HLE::_SyscallHandler->VMATracking.Mutex.unlock();
+    }
+    HoldResults[3] = Free * 0x10 + Held;
+  });
+  Holder.join();
+  Show("hold_kept_held", HoldResults[0]);
+  Show("hold_blocks_writer", HoldResults[1]);
+  Show("hold_released", HoldResults[2]);
+  Show("hold_scoped", HoldResults[3]);
   return 0;
 }
 """
@@ -1682,6 +1796,7 @@ def harness():
         block(source, "uint64_t NeighbourHint("),
         span(source, "  constexpr uint32_t RtField(", "  constexpr bool IsLoadStore("),
         block(source, "constexpr bool IsExclusive("),
+        span(source, "  constexpr bool IsSingleRegister(", "  constexpr bool IsExclusiveLoad("),
         span(source, "  constexpr bool IsExclusiveLoad(", "  int PickScratch("),
         span(source, "  constexpr uint64_t MaxIoVectors", "} // namespace"),
     ])
@@ -1696,6 +1811,7 @@ def harness():
         "uint64_t ToGuest(",
         "bool TranslateRange(",
         "uint64_t TranslateSyscallArguments(",
+        "void ReconcileRestores(",
         ("void FinishSyscallArguments(", "uint64_t FinishSyscallArguments("),
     ))
     body = "namespace FEX::HLE::GuestHighMemory {\nnamespace {\n" + hidden + "\n}\n" + public + "\n}\n"
@@ -1905,7 +2021,7 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertEqual(self.value("io_submit_replaced_unrelated"), 0)
         self.assertEqual(self.value("io_submit_replaced_new"), 0x1234)
         lines = added_lines(PATCH.read_text(), SOURCE)
-        lock = "auto lk = FEXCore::MaskSignalsAndLockMutex<std::shared_lock>(FEX::HLE::_SyscallHandler->VMATracking.Mutex);"
+        lock = "auto lk = FEXCore::MaskSignalsAndLockMutex<std::shared_lock>(FEX::HLE::_SyscallHandler->VMATracking.Mutex, ~SynchronousSignalMask());"
         self.assertIn(lock, block(lines, "uint64_t TranslateIoSubmit("))
         self.assertIn(lock, block(lines, "uint64_t FinishSyscallArguments("))
 
@@ -2240,7 +2356,7 @@ class GuestHighMemoryTest(unittest.TestCase):
 
     def test_high_code_writes_invalidate_every_alias(self):
         text = PATCH.read_text()
-        self.assertRegex(text, r"\n\+            FEX::HLE::SyscallHandler::InvalidateWrittenCodePage\(Thread, FaultBase, Entry->first, Entry->second\);")
+        self.assertRegex(text, r"\n\+          FEX::HLE::SyscallHandler::InvalidateWrittenCodePage\(Thread, FaultBase, Entry->first, Entry->second\);")
         fault = block(added_lines(text, SOURCE), "bool HandleFault(")
         self.assertIn("for (auto FaultBase = FEXCore::AlignDown(Pieces[i].Guest, FEXCore::Utils::FEX_PAGE_SIZE); FaultBase <= Last;", fault)
 
@@ -2303,10 +2419,100 @@ class GuestHighMemoryTest(unittest.TestCase):
         fault = block(lines, "bool HandleFault(")
         self.assertNotIn("View.Host - View.Guest", fault)
         self.assertIn("const auto Parts = ReadConsistent([&] { return PlanAccessLocked(Address, Size, Pieces); });", fault)
-        self.assertIn("if (Bounced && (!Plain || !PiecesReachable(Pieces, Parts, IsWrite(Insn)))) {", fault)
-        self.assertIn("CopyPieces(Window, Trap.Pieces, Parts, true);", fault)
+        self.assertIn("if (Bounced && (!PiecesReachable(Pieces, Parts, Write) || (!Plain && !IsOrderedAccess(Insn)))) {", fault)
+        self.assertIn("Failed = CopyPieces(Window, Trap.Pieces, Parts, true);", fault)
         self.assertIn("Trap.Delta = reinterpret_cast<uint64_t>(Window) - Address;", fault)
-        self.assertIn("CopyPieces(Trap.Bounce + Trap.BounceOffset, Trap.Pieces, Trap.Parts, false);", block(lines, "bool HandleTrap("))
+        self.assertIn("const auto Failed = CopyPieces(Trap.Bounce + Trap.BounceOffset, Trap.Pieces, Trap.Parts, false);", block(lines, "bool HandleTrap("))
+
+    def test_protect_restores_stranded_aio_words_at_once(self):
+        self.assertEqual(self.value("io_submit_reconcile_plain_pending"), 1)
+        self.assertEqual(self.value("io_submit_protect_restored"), 1)
+        self.assertEqual(self.value("io_submit_protect_freed"), 0)
+        lines = added_lines(PATCH.read_text(), SOURCE)
+        protect = block(lines, "uint64_t Protect(")
+        self.assertIn("ReconcilePending();", protect)
+        self.assertLess(protect.index("EndWrite("), protect.index("ReconcilePending();"))
+        self.assertIn("ReconcilePending();", block(lines, "uint64_t Map("))
+
+    def test_low_control_block_changes_reconcile_pending_restores(self):
+        self.assertEqual(self.value("low_iocb_protect_pending"), 1)
+        self.assertEqual(self.value("low_iocb_protect_freed"), 0)
+        self.assertEqual(self.value("low_iocb_protect_restored"), 1)
+        self.assertEqual(self.value("low_iocb_quiet_pending"), 1)
+        self.assertEqual(self.value("low_iocb_quiet_result"), 0)
+        self.assertEqual(self.value("low_iocb_quiet_freed"), 0)
+        self.assertEqual(self.value("low_iocb_quiet_restored"), 1)
+        self.assertEqual(self.value("low_iocb_unmap_pending"), 1)
+        self.assertEqual(self.value("low_iocb_unmap_freed"), 0)
+        smc = added_lines(PATCH.read_text(), "Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp")
+        text = "\n".join(smc)
+        self.assertEqual(text.count("FEX::HLE::GuestHighMemory::ReconcileRestores();"), 4)
+        self.assertIn("        Result = ::munmap(addr, length);\n        if (Result == -1) {\n          return -errno;\n        }\n"
+                      "        FEX::HLE::GuestHighMemory::ReconcileRestores();", text)
+        self.assertIn("      Result = ::mprotect(addr, len, prot);\n      if (Result == -1) {\n        return -errno;\n      }\n"
+                      "      FEX::HLE::GuestHighMemory::ReconcileRestores();", text)
+
+    def test_split_ordered_accesses_keep_their_ordering(self):
+        self.assertEqual(self.value("ordered_load_parts"), 2)
+        self.assertEqual(self.value("ordered_load_value"), 0x1122334455667788)
+        self.assertEqual(self.value("ordered_store_parts"), 2)
+        self.assertEqual(self.value("ordered_store_low"), 0xb5b6b7b8)
+        self.assertEqual(self.value("ordered_store_high"), 0xa1a2a3a4)
+        self.assertEqual(self.value("ordered_signed_parts"), 1)
+        self.assertEqual(self.value("ordered_signed_value"), 0xffffffffa3a4b5b6)
+        self.assertEqual(self.value("ordered_kinds"), 0x111110)
+        self.assertEqual(self.value("ordered_atomics"), 0)
+        self.assertEqual(self.value("extend_signed_half_w"), 0xffff8001)
+        self.assertEqual(self.value("extend_signed_half_x"), 0xffffffffffff8001)
+        self.assertEqual(self.value("extend_unsigned_byte"), 0x80)
+        self.assertEqual(self.value("extend_ldar"), 0x80000000)
+        fault = block(added_lines(PATCH.read_text(), SOURCE), "bool HandleFault(")
+        self.assertIn("Failed = EmulateOrdered(Insn, Pieces, Parts, UContext);", fault)
+        self.assertLess(fault.index("if (IsExclusive(Insn)) {"), fault.index("EmulateOrdered("))
+
+    def test_loads_are_never_classified_as_writes(self):
+        self.assertEqual(self.value("write_loads"), 0)
+        self.assertEqual(self.value("write_stores"), 0x1111)
+
+    def test_bounce_faults_are_delivered_at_the_guest_instruction(self):
+        self.assertEqual(self.value("ordered_fault_parts"), 1)
+        self.assertEqual(self.value("ordered_fault_untouched"), 0x77)
+        self.assertEqual(self.value("gather_fault_piece"), 1)
+        self.assertEqual(self.value("scatter_fault_piece"), 1)
+        self.assertEqual(self.value("gather_whole"), 2)
+        self.assertEqual(self.value("probe_instruction"), 0x39400210)
+        self.assertEqual(self.value("probe_instruction_low"), 0x39400042)
+        text = PATCH.read_text()
+        lines = added_lines(text, SOURCE)
+        fault = block(lines, "bool HandleFault(")
+        self.assertIn("ArmProbe(", fault)
+        trap = block(lines, "bool HandleTrap(")
+        self.assertIn("ArmProbe(", trap)
+        self.assertIn("Trap.Base, Trap.BaseBefore", trap)
+        bus = block(lines, "bool HandleBusFault(")
+        self.assertIn("RedeliverFromTrap(", bus)
+        self.assertIn("IsFaultLocation(", bus)
+        self.assertIn("si_code <= SI_USER", bus)
+        redeliver = block(lines, "void RedeliverFromTrap(")
+        self.assertIn("Trap.ResumePC - 4", redeliver)
+        self.assertIn("- Trap.Delta", redeliver)
+        syscalls = added_lines(text, "Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp")
+        self.assertIn("  SignalDelegation->RegisterHostSignalHandler(SIGBUS, FEX::HLE::GuestHighMemory::HandleBusFault, true);", syscalls)
+
+    def test_mappings_stay_locked_until_the_scatter_finishes(self):
+        self.assertEqual(self.value("hold_kept_held"), 1)
+        self.assertEqual(self.value("hold_blocks_writer"), 0)
+        self.assertEqual(self.value("hold_released"), 0x10)
+        self.assertEqual(self.value("hold_scoped"), 0x10)
+        text = PATCH.read_text()
+        lines = added_lines(text, SOURCE)
+        fault = block(lines, "bool HandleFault(")
+        hold = fault.index("MappingHold Hold {Trap.Held};")
+        self.assertLess(hold, fault.index("ReadConsistent([&] { return PlanAccessLocked(Address, Size, Pieces); })"))
+        self.assertIn("Hold.Keep();", fault)
+        self.assertIn("ReleaseMappings(Trap.Held);", block(lines, "void LeaveTrap("))
+        smc = added_lines(text, "Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp")
+        self.assertIn("  if (FEX::HLE::GuestHighMemory::Contains(FaultAddress) || FEX::HLE::GuestHighMemory::HoldsMappings(Thread)) {", smc)
 
     def test_madvise_applies_to_each_overlapping_region(self):
         self.assertEqual(self.value("split_apply_result"), 0)
