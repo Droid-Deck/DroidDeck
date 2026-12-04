@@ -117,7 +117,7 @@ the UI shows a restart reminder instead of enabling logs that would be discarded
 | `PROTON_LOG` | `1` |
 | `PROTON_LOG_DIR`, `PROTON_CRASH_REPORT_DIR`, `DXVK_LOG_PATH` | The actual session log directory |
 | `DXVK_LOG_LEVEL` | `debug` |
-| `VKD3D_DEBUG` | `info` |
+| `VKD3D_DEBUG`, `VKD3D_SHADER_DEBUG` | `warn` |
 | `WINEDEBUG` | Valid custom channels plus Proton's standard diagnostic channels |
 
 Diagnostics take precedence over conflicting inherited, shared, or per-game log

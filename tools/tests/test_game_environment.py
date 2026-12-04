@@ -699,6 +699,7 @@ class GameDebugLoggingTest(unittest.TestCase):
             inherited = {"DD_DEBUG_DIR": debug_dir, "PROTON_LOG": "0", "WINEDEBUG": "-all,+relay",
                          "PROTON_LOG_DIR": "/old", "PROTON_CRASH_REPORT_DIR": "/old-crashes",
                          "DXVK_LOG_PATH": "/old-dxvk", "DXVK_LOG_LEVEL": "none", "VKD3D_DEBUG": "none",
+                         "VKD3D_SHADER_DEBUG": "none",
                          "CUSTOM": "$(touch never); 'quoted' = literal", "DXVK_CONFIG": "dxvk.tearFree = True"}
             config = {"version": 1, "gameDebugLogs": True,
                       "shared": {"PROTON_LOG": "0", "DD_DEBUG_DIR": "/profile-redirect"},
@@ -709,7 +710,8 @@ class GameDebugLoggingTest(unittest.TestCase):
             for key in ("PROTON_LOG_DIR", "PROTON_CRASH_REPORT_DIR", "DXVK_LOG_PATH"):
                 self.assertEqual(debug[key], debug_dir)
             self.assertEqual(debug["DXVK_LOG_LEVEL"], "debug")
-            self.assertEqual(debug["VKD3D_DEBUG"], "info")
+            self.assertEqual(debug["VKD3D_DEBUG"], "warn")
+            self.assertEqual(debug["VKD3D_SHADER_DEBUG"], "warn")
             self.assertIn("+relay", debug["WINEDEBUG"].split(","))
             self.assertTrue(debug["WINEDEBUG"].endswith("+loaddll,+mscoree"))
             for key in ("CUSTOM", "DXVK_CONFIG", "DD_DEBUG_DIR"):
