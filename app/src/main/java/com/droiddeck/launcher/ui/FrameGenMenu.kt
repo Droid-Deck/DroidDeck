@@ -338,11 +338,11 @@ private fun SessionFrameGenEngine(
             ) {
                 if (open) host.open = null
                 else {
-                    restoreFocus = input.inputMode == InputMode.Keyboard
+                    restoreFocus = anchorFocused || input.inputMode == InputMode.Keyboard
                     host.open = key
                 }
             }
-            AnchoredMenu(open, onDismiss = { if (host.open == key) host.open = null }) { firstFocus ->
+            AnchoredMenu(open, onDismiss = { if (host.open == key) host.open = null }, keyboardFocus = restoreFocus) { firstFocus ->
                 val initial = options.firstOrNull { (engine, _) -> engine == mode.engine }?.first
                     ?: FrameGen.ENGINE_OFF
                 options.forEach { (engine, text) ->
