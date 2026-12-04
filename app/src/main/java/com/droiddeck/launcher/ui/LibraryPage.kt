@@ -1079,22 +1079,24 @@ private fun LibraryTile(e: LibraryEntry, capsule: Boolean, first: Boolean, navig
     val corner = with(androidx.compose.ui.platform.LocalDensity.current) { 10.dp.toPx() }
     val wide = entryArt(e, tall = false)
     val tall = entryArt(e, tall = true)
+    val caption = remember { floatArrayOf(0f) }
     RequestSize(e)
     val open = {
         val art = if (capsule) tall else wide
         placed[0]?.takeIf { it.isAttached }?.let {
-            StoresMotion.markCard(CardMark(e.key, it.boundsInRoot(), corner, (art as? java.io.File)?.path ?: art as? String, (wide as? java.io.File)?.path ?: wide as? String))
+            StoresMotion.markCard(CardMark(e.key, it.boundsInRoot(), corner, (art as? java.io.File)?.path ?: art as? String, (wide as? java.io.File)?.path ?: wide as? String, caption[0]))
         }
         onOpen(e.key)
     }
     Column(
         modifier = Modifier.fillMaxWidth().onGloballyPositioned { placed[0] = it }
-            .then(navigation).paneItem("card:${e.key}").then(if (first) Modifier.firstTile().paneEntry() else Modifier).graphicsLayer { scaleX = scale; scaleY = scale }
+            .then(navigation).paneItem("card:${e.key}").then(if (first) Modifier.firstTile().paneEntry() else Modifier)
+            .graphicsLayer { scaleX = scale; scaleY = scale; alpha = if (StoresMotion.flying == e.key) 0f else 1f }
             .clip(RoundedCornerShape(10.dp)).glideBorder(hot, RoundedCornerShape(10.dp), pal.signal, pal.line)
             .hoverable(src).clickable(role = Role.Button, interactionSource = src, indication = LocalIndication.current, onClick = open)
             .controllerConfirm(onClick = choose ?: open),
     ) {
-        LibraryArt(e, wide, tall, download, hot, capsule, showSource)
+        LibraryArt(e, wide, tall, download, hot, capsule, showSource) { caption[0] = it }
     }
 }
 
@@ -1103,7 +1105,7 @@ internal val LibraryCardWidth = 150.dp
 internal fun libraryTileWidth() = LibraryCardWidth * LibraryDisplay.scales[LibraryDisplay.level]
 
 @Composable
-private fun LibraryArt(e: LibraryEntry, wide: Any?, tall: Any?, download: DownloadEntry?, hot: Boolean, capsule: Boolean, showSource: Boolean) {
+private fun LibraryArt(e: LibraryEntry, wide: Any?, tall: Any?, download: DownloadEntry?, hot: Boolean, capsule: Boolean, showSource: Boolean, onCaption: (Float) -> Unit) {
     val chip = when {
         download != null -> "${(steadyProgress(download) * 100).toInt()}%"
         e.item != null && StoresState.isUnfinished(e.item) -> stringResource(R.string.stores_resume)
@@ -1113,13 +1115,17 @@ private fun LibraryArt(e: LibraryEntry, wide: Any?, tall: Any?, download: Downlo
     ArtCard(
         e.title, wide, tall, download, hot, capsule, chip,
         badge = if (showSource) ({ SourceChip(e.source, small = true, modifier = Modifier.align(Alignment.TopStart).padding(6.dp), label = favoritesBadge(e), colours = favoritesColours(e)) }) else null,
+        onCaption = onCaption,
     ) { LibrarySize(e) }
 }
+
+internal fun captionShade(startY: Float = 0f, endY: Float = Float.POSITIVE_INFINITY): Brush =
+    Brush.verticalGradient(0f to Color.Transparent, 0.6f to Color.Black.copy(alpha = 0.78f), 1f to Color.Black.copy(alpha = 0.92f), startY = startY, endY = endY)
 
 @Composable
 internal fun ArtCard(
     title: String, wide: Any?, tall: Any?, download: DownloadEntry?, hot: Boolean, capsule: Boolean, chip: String?,
-    badge: (@Composable BoxScope.() -> Unit)? = null, detail: @Composable () -> Unit,
+    badge: (@Composable BoxScope.() -> Unit)? = null, onCaption: (Float) -> Unit = {}, detail: @Composable () -> Unit,
 ) {
     val url = if (capsule) tall ?: wide else wide ?: tall
     val art = cardArtRequest(url, tall)
@@ -1153,12 +1159,14 @@ internal fun ArtCard(
         val showName = LibraryDisplay.title || hot
         val showDetail = LibraryDisplay.size || hot
         if (showName || showDetail) {
+            androidx.compose.runtime.DisposableEffect(Unit) { onDispose { onCaption(0f) } }
             val top = with(androidx.compose.ui.platform.LocalDensity.current) { 20.dp.roundToPx() }
             val bottom = with(androidx.compose.ui.platform.LocalDensity.current) { (if (download != null) 14.dp else 6.dp).roundToPx() }
             Column(
                 verticalArrangement = Arrangement.spacedBy(1.dp),
                 modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .background(Brush.verticalGradient(0f to Color.Transparent, 0.6f to Color.Black.copy(alpha = 0.78f), 1f to Color.Black.copy(alpha = 0.92f)))
+                    .onGloballyPositioned { c -> c.parentLayoutCoordinates?.size?.height?.takeIf { it > 0 }?.let { onCaption(c.size.height.toFloat() / it) } }
+                    .background(captionShade())
                     .layout { measurable, constraints ->
                         val inner = measurable.measure(constraints)
                         if (inner.height == 0) layout(inner.width, 0) {} else layout(inner.width, inner.height + top + bottom) { inner.place(0, top) }
@@ -1248,6 +1256,7 @@ private fun LibraryRow(e: LibraryEntry, first: Boolean, navigation: Modifier, ch
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).onGloballyPositioned { placed[0] = it }.then(navigation).paneItem("card:${e.key}")
             .then(if (first) Modifier.firstTile().paneEntry() else Modifier)
+            .graphicsLayer { alpha = if (StoresMotion.flying == e.key) 0f else 1f }
             .clip(RoundedCornerShape(10.dp)).glideBorder(hot, RoundedCornerShape(10.dp), pal.signal, pal.line)
             .hoverable(src).clickable(role = Role.Button, interactionSource = src, indication = LocalIndication.current, onClick = open)
             .controllerConfirm(onClick = choose ?: open)

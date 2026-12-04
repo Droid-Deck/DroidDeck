@@ -134,6 +134,9 @@ internal object StoresMotion {
 
     var heroLands by mutableStateOf(false)
 
+    /** The card whose art is on its way to or from the game page, which is hidden meanwhile. */
+    var flying by mutableStateOf<String?>(null)
+
     private var card: CardMark? = null
     private var cardAt = 0L
 
@@ -145,7 +148,7 @@ internal object StoresMotion {
     fun takeCard(key: String): CardMark? = card?.takeIf { it.key == key && SystemClock.uptimeMillis() - cardAt < 1_000 }.also { card = null }
 }
 
-internal class CardMark(val key: String, val bounds: Rect, val corner: Float, val art: String?, val hero: String? = art)
+internal class CardMark(val key: String, val bounds: Rect, val corner: Float, val art: String?, val hero: String? = art, val caption: Float = 0f)
 
 internal class StepAsk(
     val anchor: Rect,
