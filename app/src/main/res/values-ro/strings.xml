@@ -2683,8 +2683,8 @@
     <string name="library_display_smaller">Carduri mai mici</string>
     <string name="library_display_title">Afișează titlul</string>
     <string name="library_display_size">Afișează dimensiunea</string>
-    <string name="library_display_row_picture">Imagine mică</string>
-    <string name="library_display_row_banner">Imagine pe toată lățimea</string>
+    <string name="library_display_row_picture">Miniatură</string>
+    <string name="library_display_row_banner">Banner complet</string>
     <string name="stores_sort_last_played">Jucate recent</string>
     <string name="stores_sort_recently_installed">Instalate recent</string>
     <string name="stores_sort_title_asc">Titlu A–Z</string>

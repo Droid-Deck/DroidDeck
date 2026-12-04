@@ -2657,8 +2657,8 @@
     <string name="library_display_smaller">По-малки карти</string>
     <string name="library_display_title">Показване на заглавието</string>
     <string name="library_display_size">Показване на размера</string>
-    <string name="library_display_row_picture">Малка картинка</string>
-    <string name="library_display_row_banner">Изображение по цялата ширина</string>
+    <string name="library_display_row_picture">Миниатюра</string>
+    <string name="library_display_row_banner">Цял банер</string>
     <string name="stores_sort_last_played">Играни наскоро</string>
     <string name="stores_sort_recently_installed">Инсталирани наскоро</string>
     <string name="stores_sort_title_asc">Заглавие А–Я</string>

@@ -3025,8 +3025,8 @@
     <string name="library_display_smaller">Smaller cards</string>
     <string name="library_display_title">Show title</string>
     <string name="library_display_size">Show size</string>
-    <string name="library_display_row_picture">Small picture</string>
-    <string name="library_display_row_banner">Full-width art</string>
+    <string name="library_display_row_picture">Thumbnail</string>
+    <string name="library_display_row_banner">Full banner</string>
     <string name="stores_sort_last_played">Recently played</string>
     <string name="stores_sort_recently_installed">Recently installed</string>
     <string name="stores_sort_title_asc">Title A–Z</string>

@@ -2632,8 +2632,8 @@
     <string name="library_display_smaller">小さいカード</string>
     <string name="library_display_title">タイトルを表示</string>
     <string name="library_display_size">サイズを表示</string>
-    <string name="library_display_row_picture">小さい画像</string>
-    <string name="library_display_row_banner">横幅いっぱいの画像</string>
+    <string name="library_display_row_picture">サムネイル</string>
+    <string name="library_display_row_banner">フルバナー</string>
     <string name="stores_sort_last_played">最近プレイ</string>
     <string name="stores_sort_recently_installed">最近インストール</string>
     <string name="stores_sort_title_asc">タイトル A–Z</string>

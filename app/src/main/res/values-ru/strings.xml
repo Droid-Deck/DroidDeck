@@ -2710,8 +2710,8 @@
     <string name="library_display_smaller">Мелкие карточки</string>
     <string name="library_display_title">Показывать название</string>
     <string name="library_display_size">Показывать размер</string>
-    <string name="library_display_row_picture">Маленькая картинка</string>
-    <string name="library_display_row_banner">Изображение во всю ширину</string>
+    <string name="library_display_row_picture">Миниатюра</string>
+    <string name="library_display_row_banner">Полный баннер</string>
     <string name="stores_sort_last_played">Недавно запущенные</string>
     <string name="stores_sort_recently_installed">Недавно установленные</string>
     <string name="stores_sort_title_asc">Название А–Я</string>

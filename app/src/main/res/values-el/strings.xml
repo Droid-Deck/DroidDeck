@@ -2657,8 +2657,8 @@
     <string name="library_display_smaller">Μικρότερες κάρτες</string>
     <string name="library_display_title">Εμφάνιση τίτλου</string>
     <string name="library_display_size">Εμφάνιση μεγέθους</string>
-    <string name="library_display_row_picture">Μικρή εικόνα</string>
-    <string name="library_display_row_banner">Εικόνα σε όλο το πλάτος</string>
+    <string name="library_display_row_picture">Μικρογραφία</string>
+    <string name="library_display_row_banner">Πλήρες banner</string>
     <string name="stores_sort_last_played">Παίχτηκαν πρόσφατα</string>
     <string name="stores_sort_recently_installed">Εγκαταστήθηκαν πρόσφατα</string>
     <string name="stores_sort_title_asc">Τίτλος Α–Ω</string>

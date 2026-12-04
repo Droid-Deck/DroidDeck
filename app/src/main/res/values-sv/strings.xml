@@ -2657,8 +2657,8 @@
     <string name="library_display_smaller">Mindre kort</string>
     <string name="library_display_title">Visa titel</string>
     <string name="library_display_size">Visa storlek</string>
-    <string name="library_display_row_picture">Liten bild</string>
-    <string name="library_display_row_banner">Bild i full bredd</string>
+    <string name="library_display_row_picture">Miniatyrbild</string>
+    <string name="library_display_row_banner">Hel banner</string>
     <string name="stores_sort_last_played">Senast spelade</string>
     <string name="stores_sort_recently_installed">Senast installerade</string>
     <string name="stores_sort_title_asc">Titel A–Ö</string>
