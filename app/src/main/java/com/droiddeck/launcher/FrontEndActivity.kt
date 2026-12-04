@@ -780,7 +780,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     override fun startActivity(intent: Intent?) {
         val compat = protons.protonBusyId != null || ProtonExtras.installInProgress
         if (intent?.component?.className == SessionActivity::class.java.name) {
-            if (compatLaunch != null) return
+            val shortcut = LinuxAppShortcuts.isSessionShortcut(intent)
+            if (compatLaunch != null && !shortcut) return
             if (!canDispatchLinuxShortcut(intent)) return
             when {
                 busy || LinuxRuntimeInstaller.isBusy() -> {
@@ -797,9 +798,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     return
                 }
             }
-        }
-        if (intent?.component?.className == SessionActivity::class.java.name) {
             if (flood != null) return
+            if (shortcut && compatLaunch != null) cancelCompatLaunch()
             val from = com.droiddeck.launcher.ui.LaunchOrigin.take()
             if (from != null && !SessionState.running && com.droiddeck.launcher.ui.Motion.scale != 0f) {
                 flood = PendingFlood(from, intent)
@@ -854,7 +854,11 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     ui.postDelayed(this, 250)
                     return
                 }
-                if (!compatLaunchVisible || linuxAppLoading) { ui.postDelayed(this, 250); return }
+                if (!compatLaunchVisible || linuxAppLoading || LinuxAppShortcuts.isSessionShortcut(pendingSwitch) ||
+                    LinuxAppShortcuts.isSessionShortcut(switchingTo)) {
+                    ui.postDelayed(this, 250)
+                    return
+                }
                 val problem = protons.protonProblem.takeIf { waiting.menuInstall }
                 if (problem == null && (busy || LinuxRuntimeInstaller.isBusy() || (SessionState.installing != null && !SessionState.running) || pkgStage != null)) {
                     waiting.loading.say(pkgStage ?: stage.takeIf { it.isNotBlank() } ?: getString(R.string.main_wait_runtime),
@@ -1056,18 +1060,18 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 request.data = null
                 linuxAppLoading = false
                 when (result) {
-                    is LinuxAppShortcuts.Resolution.Ready -> {
-                        if (LinuxAppShortcuts.isCurrent(this@FrontEndActivity, result.target)) {
-                            cancelCompatLaunch()
-                            launchUserApp(result.app, result.target)
-                        } else showMissingLinuxShortcut()
-                    }
+                    is LinuxAppShortcuts.Resolution.Ready -> launchResolvedLinuxShortcut(result)
                     is LinuxAppShortcuts.Resolution.Unavailable ->
                         android.widget.Toast.makeText(this@FrontEndActivity, result.message, android.widget.Toast.LENGTH_LONG).show()
                 }
                 syncDualPanel()
             }
         }
+    }
+
+    private fun launchResolvedLinuxShortcut(result: LinuxAppShortcuts.Resolution.Ready) {
+        if (LinuxAppShortcuts.isCurrent(this, result.target)) launchUserApp(result.app, result.target)
+        else showMissingLinuxShortcut()
     }
 
     private fun showMissingLinuxShortcut() =

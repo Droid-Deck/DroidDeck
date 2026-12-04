@@ -9,6 +9,7 @@ import com.droiddeck.launcher.runtime.UserApps
 import com.droiddeck.launcher.session.LoadingState
 import com.droiddeck.launcher.session.ProtonExtras
 import com.droiddeck.launcher.session.SessionService
+import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.ui.LaunchOrigin
 import java.io.File
 import java.time.Duration
@@ -124,6 +125,60 @@ class CompatLaunchTest {
         protons.protonBusyId = null
         advance()
         assertEquals("first", shadowOf(activity).nextStartedActivity.getStringExtra(SessionService.EXTRA_STEAM_URL))
+        assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    @Test fun refusedShortcutLeavesTheWaitingLaunchIntact() {
+        activity.startActivity(request("first"))
+        val original = waiting()
+        assertNotNull(original)
+        val stopped = SessionState.stopRequested
+        try {
+            SessionState.stopRequested = true
+            launchResolvedShortcut()
+            assertEquals(activity.getString(R.string.linux_app_shortcut_session_busy), ShadowToast.getTextOfLatestToast())
+            assertSame(original, waiting())
+        } finally {
+            SessionState.stopRequested = stopped
+        }
+        protons.protonBusyId = null
+        advance()
+        assertEquals("first", shadowOf(activity).nextStartedActivity.getStringExtra(SessionService.EXTRA_STEAM_URL))
+    }
+
+    @Test fun dismissingAShortcutSwitchLetsTheEarlierLaunchContinue() {
+        activity.startActivity(request("first"))
+        val original = waiting()
+        assertNotNull(original)
+        val running = SessionState.running
+        try {
+            SessionState.running = true
+            launchResolvedShortcut()
+            assertNotNull(ReflectionHelpers.callInstanceMethod<Intent?>(activity, "getPendingSwitch"))
+            protons.protonBusyId = null
+            advance()
+            assertSame(original, waiting())
+            assertNull(shadowOf(activity).nextStartedActivity)
+            ReflectionHelpers.callInstanceMethod<Void>(activity, "setPendingSwitch",
+                ReflectionHelpers.ClassParameter.from(Intent::class.java, null))
+        } finally {
+            SessionState.running = running
+        }
+        advance()
+        assertEquals("first", shadowOf(activity).nextStartedActivity.getStringExtra(SessionService.EXTRA_STEAM_URL))
+    }
+
+    @Test fun anAcceptedShortcutReplacesTheEarlierWaitingLaunch() {
+        activity.startActivity(request("first"))
+        val original = waiting()
+        assertNotNull(original)
+        activity.startActivity(shortcutRequest())
+        assertNotNull(waiting())
+        assertNotSame(original, waiting())
+        protons.protonBusyId = null
+        advance()
+        assertEquals(UserApps.SCRIPT_LAUNCHER, shadowOf(activity).nextStartedActivity.getStringExtra(SessionService.EXTRA_PROGRAM))
+        advance()
         assertNull(shadowOf(activity).nextStartedActivity)
     }
 
@@ -294,6 +349,14 @@ class CompatLaunchTest {
         val target = LinuxAppShortcuts.Target(key, requireNotNull(UserApps.shortcutToken(activity, key, create = true)))
         return LinuxAppShortcuts.sessionIntent(Intent(activity, SessionActivity::class.java)
             .putExtra(SessionService.EXTRA_PROGRAM, UserApps.SCRIPT_LAUNCHER), target)
+    }
+
+    private fun launchResolvedShortcut() {
+        val key = "script:shortcut-test"
+        val target = LinuxAppShortcuts.Target(key, requireNotNull(UserApps.shortcutToken(activity, key, create = true)))
+        val app = UserApps.App(key, UserApps.Kind.SCRIPT, "Shortcut test", null, null, UserApps.SCRIPT_LAUNCHER, listOf("shortcut-test"))
+        ReflectionHelpers.callInstanceMethod<Void>(activity, "launchResolvedLinuxShortcut",
+            ReflectionHelpers.ClassParameter.from(LinuxAppShortcuts.Resolution.Ready::class.java, LinuxAppShortcuts.Resolution.Ready(app, target)))
     }
 
     private fun replaceShortcutRegistration(): Intent {

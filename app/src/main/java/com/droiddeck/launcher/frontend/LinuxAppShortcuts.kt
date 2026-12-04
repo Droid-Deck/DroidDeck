@@ -47,8 +47,10 @@ internal object LinuxAppShortcuts {
         if (target != null) putExtra(EXTRA_TARGET, target.uri)
     }
 
+    fun isSessionShortcut(intent: Intent?) = intent?.hasExtra(EXTRA_TARGET) == true
+
     fun canDispatch(context: Context, intent: Intent): Boolean =
-        !intent.hasExtra(EXTRA_TARGET) || parse(intent.getStringExtra(EXTRA_TARGET))?.let { isCurrent(context, it) } == true
+        !isSessionShortcut(intent) || parse(intent.getStringExtra(EXTRA_TARGET))?.let { isCurrent(context, it) } == true
 
     fun isCurrent(context: Context, target: Target): Boolean =
         runCatching { UserApps.shortcutToken(context, target.key) == target.token }.getOrDefault(false)
