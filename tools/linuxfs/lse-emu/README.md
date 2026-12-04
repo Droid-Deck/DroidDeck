@@ -8,9 +8,9 @@ until upstream has them.
 
 It is an `LD_PRELOAD` library that emulates the ARMv8.1 LSE atomic instructions (and `LDAPR`)
 on ARMv8.0 CPUs. A SIGILL handler performs each trapped instruction with an LL/SC loop. A GNU
-IFUNC resolver installs a minimal early handler on non-root processes before dependency constructors,
-covering LSE instructions executed before the preload constructor. The early handler is removed
-after initialization unless `LSE_EMU=1` is set. With `LSE_EMU_PATCH=1` the first trap at a site
+IFUNC resolver installs a minimal early handler on CPUs without LSE before dependency
+constructors, covering LSE instructions executed before the preload constructor. The early handler
+is removed after initialization unless `LSE_EMU=1` is set. With `LSE_EMU_PATCH=1` the first trap at a site
 writes an LL/SC stub nearby and replaces the instruction with a branch to it, so later runs do not trap.
 
 The session stages it as `/usr/local/lib/droiddeck-lse/liblse_emu.so` and only lists it in

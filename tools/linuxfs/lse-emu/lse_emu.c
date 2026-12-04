@@ -710,7 +710,7 @@ static void on_sigill(int sig, siginfo_t *si, void *ctx) {
 // A dependency may execute LSE in its constructor before this preload's constructor.
 static void early_target(void) {}
 static void (*early_install(uint64_t hwcap))(void) {
-    if (!(hwcap & HWCAP_ATOMICS) && sc(SYS_getuid, 0, 0, 0, 0, 0, 0) != 0) {
+    if (!(hwcap & HWCAP_ATOMICS)) {
         struct ksa k = { (void *)on_sigill, SA_SIGINFO | SA_ONSTACK | SA_NODEFER, 0, 0 };
         if (sc(SYS_rt_sigaction, SIGILL, (long)&k, 0, 8, 0, 0) == 0) active = 1;
     }
