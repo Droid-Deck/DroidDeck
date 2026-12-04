@@ -106,8 +106,9 @@ data class GpuInfo(
             val raw = FileUtils.readString(File("/sys/class/kgsl/kgsl-3d0/gpu_model"))?.trim()
             val chipId = FileUtils.readString(File("/sys/class/kgsl/kgsl-3d0/gpu_chipid"))?.trim().orEmpty()
             val soc = if (adreno) SocNames.label() else ""
-            val platform = systemProperty("ro.board.platform").ifBlank { systemProperty("ro.vendor.qti.soc_name") }
-            val platformGpuModel = if (adreno) platformModel(platform = platform) else 0
+            val platform = systemProperty("ro.board.platform")
+            val qtiSoc = systemProperty("ro.vendor.qti.soc_name")
+            val platformGpuModel = if (adreno) platformModel(platform = platform).takeIf { it > 0 } ?: platformModel(platform = qtiSoc) else 0
             val vulkan = VulkanInfo.cachedOrNull()?.get("device")
             val (model, source) = if (adreno) modelFromNames(
                 raw,
@@ -121,22 +122,16 @@ data class GpuInfo(
             val isX1 = model == 741 || Regex("""(?i)X1[-_](?:85|45)""").containsMatchIn(raw.orEmpty())
             val gpuDisplayName = when {
                 !adreno -> (Build.HARDWARE ?: "").ifBlank { UNNAMED }
-                isX1 -> x1Name(raw, vulkan, platform)
+                isX1 -> x1Name(raw, vulkan, platform, qtiSoc)
                 model > 0 -> "Adreno $model"
                 else -> "Adreno"
             }
             return GpuInfo(
-<<<<<<< ours
                 name = when {
                     family == Family.POWERVR -> systemDriverName(SystemVulkanDriver.gpuName(), VulkanInfo.cachedOrNull())
                     mali != null && mali.isNotEmpty() -> mali
-                    !adreno -> Build.HARDWARE.ifBlank { UNNAMED }
-                    model > 0 -> "Adreno $model"
-                    else -> "Adreno"
+                    else -> gpuDisplayName
                 },
-=======
-                name = gpuDisplayName,
->>>>>>> theirs
                 model = model, family = family, soc = soc,
                 oneUi8Gen2 = samsung && model == 740,
                 kgslName = raw.orEmpty(), modelSource = source, kgslChipId = chipId,
@@ -145,13 +140,11 @@ data class GpuInfo(
             )
         }
 
-<<<<<<< ours
         fun systemDriverName(gpu: String, vulkan: Map<String, String>?): String =
             vulkan?.get("device")?.takeIf { it.contains(gpu, ignoreCase = true) } ?: gpu
 
         internal fun verifiedOn(model: Int, device: String): Boolean =
             model == 722 && device.equals("Retroid Pocket Duo", ignoreCase = true)
-=======
         internal fun parseModel(text: String): Int {
             if (Regex("""(?i)X1[-_]85|X1[-_]45|Adreno\s*741""").containsMatchIn(text)) return 741
             return threeDigits(text)
@@ -161,16 +154,16 @@ data class GpuInfo(
             raw: String? = null,
             vulkan: String? = null,
             platform: String = "",
+            qtiSoc: String = "",
         ): String {
             val names = listOfNotNull(raw, vulkan).joinToString(" ")
             val p = platform.lowercase()
             return when {
-                Regex("""(?i)X1[-_]45""").containsMatchIn(names) || p == "purwa" -> "Adreno X1-45"
-                Regex("""(?i)X1[-_]85""").containsMatchIn(names) || p in listOf("hamoa", "sc8380xp", "x1e80100") -> "Adreno X1-85"
+                Regex("""(?i)X1[-_]45""").containsMatchIn(names) || p == "purwa" || qtiSoc.equals("purwa", ignoreCase = true) -> "Adreno X1-45"
+                Regex("""(?i)X1[-_]85""").containsMatchIn(names) || p in listOf("hamoa", "sc8380xp", "x1e80100") || qtiSoc.lowercase() in listOf("hamoa", "sc8380xp", "x1e80100") -> "Adreno X1-85"
                 else -> "Adreno X1"
             }
         }
->>>>>>> theirs
 
         internal fun threeDigits(text: String): Int = Regex("""(?i)\badreno\s*(?:\(TM\)\s*)?(\d{3})(?!\d)""").find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 0
 
