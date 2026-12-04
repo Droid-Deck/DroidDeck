@@ -192,7 +192,7 @@ object UpscaleComponent {
     fun groups(engine: GameUpscaler.Engine, npu: Boolean = npuArch() != null): Set<Group> = buildSet {
         add(Group.CORE)
         if (engine == GameUpscaler.Engine.XESS) add(Group.XESS)
-        if (engine.npu && npu && this.npu()?.systemLibs != true) add(Group.NPU)
+        if (engine.npu && npu && UpscaleComponent.npu()?.systemLibs != true) add(Group.NPU)
     }
 
     /** The bridge DLLs (tools/upscale/bridges/build.sh), each in both Wine PE folders. */
