@@ -87,6 +87,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.node.currentValueOf
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -206,6 +208,9 @@ internal fun TabStrip(
     val pal = LocalPalette.current
     val shape = RoundedCornerShape(12.dp)
     val scroll = rememberScrollState()
+    val bounds = remember(tabs) { androidx.compose.runtime.mutableStateMapOf<Int, androidx.compose.ui.geometry.Rect>() }
+    var ringAt by remember(tabs) { mutableStateOf<Int?>(null) }
+    KeepChipRoom(scroll, tabs.indices.toList(), ringAt ?: selected, ringAt, bounds)
     var tight by remember(tabs) { mutableStateOf(false) }
     LaunchedEffect(scroll.maxValue) { if (scroll.maxValue in 1 until Int.MAX_VALUE) tight = true }
     val tabPadding = if (compact) 10.dp else if (tight) 10.dp else 16.dp
@@ -223,13 +228,13 @@ internal fun TabStrip(
                 val hot = src.collectIsFocusedAsState().value || src.collectIsHoveredAsState().value
                 val pick = { onSelect(i) }
                 val tabShape = RoundedCornerShape(9.dp)
-                val reveal = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
-                if (on) LaunchedEffect(Unit) { reveal.bringIntoView() }
+                val ringed = src.collectIsFocusedAsState().value
+                LaunchedEffect(ringed) { if (ringed) ringAt = i else if (ringAt == i) ringAt = null }
                 Text(
                     label, fontSize = if (compact) 12.sp else 14.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1,
                     color = if (on) pal.onSignal else if (hot) colors.onBackground else colors.onSurfaceVariant,
                     modifier = Modifier
-                        .bringIntoViewRequester(reveal)
+                        .onGloballyPositioned { bounds[i] = it.boundsInParent() }
                         .testTag("tab-$i")
                         .then(focusRequesters?.getOrNull(i)?.let { Modifier.focusRequester(it) } ?: Modifier)
                         .clip(tabShape)
@@ -304,6 +309,7 @@ private fun launcherOf(view: android.view.View) = view.context.findActivity() as
 
 // A popup is a window of its own, so controller input sent to it never reaches the launcher's.
 private fun Modifier.passSteps(host: android.view.View): Modifier = onPreviewKeyEvent { event ->
+    PadHints.onKey(event.nativeKeyEvent)
     event.nativeKeyEvent.keyCode in StepKeys && launcherOf(host) != null && host.rootView.dispatchKeyEvent(event.nativeKeyEvent)
 }
 

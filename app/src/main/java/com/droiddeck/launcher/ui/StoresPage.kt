@@ -54,8 +54,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.selection.selectable
@@ -282,7 +280,7 @@ internal fun StoresPage(s: FrontEndState, a: FrontEndActions, modifier: Modifier
             StoreTheme(Store.byId(focusedChip ?: chip)) {
                 Rise(0) {
                     StoreChips(
-                        chip, focusedChip, tabs,
+                        chip, focusedChip, tabs, bumpers = openGame == null,
                         onStore = { st -> openModes(st) },
                         onFocusChip = { focusedChip = it },
                         onSettings = { at -> if (at != null) StoresMotion.ask(storesSettingsStep(at, liveState, a, pal.signal) { ManageStores.custom = false; ManageStores.open = true }) },
@@ -454,7 +452,7 @@ private fun StoreDot(store: Store, signedIn: Boolean) {
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun StoreChips(
-    selected: String, focused: String?, tabs: List<StoreTab>,
+    selected: String, focused: String?, tabs: List<StoreTab>, bumpers: Boolean = true,
     onStore: (Store) -> Unit, onSettings: (Rect?) -> Unit, onFocusChip: (String?) -> Unit,
 ) {
     val pal = LocalPalette.current
@@ -472,39 +470,45 @@ internal fun StoreChips(
         Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             val shown = tabs.filter { it.shown }.map { it.store }
             BoxWithConstraints(Modifier.weight(1f)) {
-                if (sourceTabsAsMenu(maxWidth, shown.size)) TabMenu(
-                    shown.map { it.shortLabel }, shown.indexOfFirst { it.id == selected }, { onStore(shown[it]) },
-                    chipModifier = shown.fold(Modifier as Modifier) { m, st -> key(st) { m.paneItem("storechip:${st.id}") } },
-                    descriptions = shown.map { st ->
-                        val signedIn = StoresState.isSignedIn(st) && StoresState.expired[st] != true
-                        st.label + if (signedIn || !StoresState.accountsLoaded) "" else " " + stringResource(R.string.stores_chip_signed_out)
-                    },
-                    leading = { i, inList ->
-                        val signedIn = StoresState.isSignedIn(shown[i]) && StoresState.expired[shown[i]] != true
-                        if (inList) Box(Modifier.size(12.dp).background(sourceColours(shown[i].id).dot.copy(alpha = if (signedIn) 1f else 0.35f), CircleShape))
-                        else StoreDot(shown[i], signedIn)
-                    },
-                ) else Box(Modifier.edgeFade(tabScroll).horizontalScroll(tabScroll)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.focusGroup()) {
-                        for (tab in tabs) {
-                            val store = tab.store
-                            if (tab.shown) {
-                                val signedIn = StoresState.isSignedIn(store) && StoresState.expired[store] != true
-                                key(store) {
-                                    val reveal = remember { BringIntoViewRequester() }
-                                    LaunchedEffect(selected) { if (selected == store.id) reveal.bringIntoView() }
-                                    StoreChip(
-                                        label = store.shortLabel, on = selected == store.id, under = fillShown && highlighted == store.id, key = store.id, mark = sourceColours(store.id).dot,
-                                        modifier = Modifier.bringIntoViewRequester(reveal).onGloballyPositioned { bounds[store.id] = it.boundsInParent() },
-                                        lead = { StoreDot(store, signedIn) },
-                                        description = store.label + if (signedIn || !StoresState.accountsLoaded) "" else " " + stringResource(R.string.stores_chip_signed_out),
-                                        onFocused = onFocusChip,
-                                    ) { onStore(store) }
+                val menu = sourceTabsAsMenu(maxWidth, shown.size)
+                val hints = bumpers && shown.size > 1
+                Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
+                    if (hints) PadHint("LB", vertical = false, inset = 0.dp)
+                    if (menu) TabMenu(
+                        shown.map { it.shortLabel }, shown.indexOfFirst { it.id == selected }, { onStore(shown[it]) },
+                        modifier = Modifier.weight(1f, fill = false),
+                        chipModifier = shown.fold(Modifier as Modifier) { m, st -> key(st) { m.paneItem("storechip:${st.id}") } },
+                        descriptions = shown.map { st ->
+                            val signedIn = StoresState.isSignedIn(st) && StoresState.expired[st] != true
+                            st.label + if (signedIn || !StoresState.accountsLoaded) "" else " " + stringResource(R.string.stores_chip_signed_out)
+                        },
+                        leading = { i, inList ->
+                            val signedIn = StoresState.isSignedIn(shown[i]) && StoresState.expired[shown[i]] != true
+                            if (inList) Box(Modifier.size(12.dp).background(sourceColours(shown[i].id).dot.copy(alpha = if (signedIn) 1f else 0.35f), CircleShape))
+                            else StoreDot(shown[i], signedIn)
+                        },
+                    ) else Box(Modifier.weight(1f).edgeFade(tabScroll).horizontalScroll(tabScroll)) {
+                        if (highlighted in keys) KeepChipRoom(tabScroll, keys, highlighted, focused, bounds)
+                        Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.focusGroup()) {
+                            for (tab in tabs) {
+                                val store = tab.store
+                                if (tab.shown) {
+                                    val signedIn = StoresState.isSignedIn(store) && StoresState.expired[store] != true
+                                    key(store) {
+                                        StoreChip(
+                                            label = store.shortLabel, on = selected == store.id, under = fillShown && highlighted == store.id, key = store.id, mark = sourceColours(store.id).dot,
+                                            modifier = Modifier.onGloballyPositioned { bounds[store.id] = it.boundsInParent() },
+                                            lead = { StoreDot(store, signedIn) },
+                                            description = store.label + if (signedIn || !StoresState.accountsLoaded) "" else " " + stringResource(R.string.stores_chip_signed_out),
+                                            onFocused = onFocusChip,
+                                        ) { onStore(store) }
+                                    }
                                 }
                             }
                         }
+                        ChipGlide(keys.indexOf(highlighted), bounds[highlighted], tint, visible = fillShown)
                     }
-                    ChipGlide(keys.indexOf(highlighted), bounds[highlighted], tint, visible = fillShown)
+                    if (hints) PadHint("RB", vertical = false, inset = 0.dp)
                 }
             }
             var cogAt by remember { mutableStateOf<Rect?>(null) }
