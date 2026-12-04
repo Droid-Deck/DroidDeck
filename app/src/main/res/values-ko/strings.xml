@@ -3180,9 +3180,11 @@
     <string name="drawer_component_downloads_hint">다운로드는 구성 요소 페이지와 공유됩니다. 위에서 다운로드한 버전을 선택하면 다음 게임 실행 시 사용됩니다.</string>
     <string name="drawer_component_choose_download">다운로드할 버전 선택</string>
     <string name="display_picture_position">화면 위치</string>
+    <string name="display_picture_position_landscape">화면 위치 (가로 모드)</string>
+    <string name="display_picture_position_portrait">화면 위치 (세로)</string>
     <string name="display_position_top">위</string>
     <string name="display_position_bottom">아래</string>
-    <string name="display_position_center">가운데(기본)</string>
+    <string name="display_position_center">가운데</string>
     <string name="display_position_left">왼쪽</string>
     <string name="display_position_right">오른쪽</string>
     <string name="setup_tab_storage">저장 공간</string>

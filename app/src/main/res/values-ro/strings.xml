@@ -3239,9 +3239,11 @@
     <string name="stores_hltb_hours">%1$s h</string>
     <string name="stores_hltb_minutes">%1$d min</string>
     <string name="display_picture_position">Poziția imaginii</string>
+    <string name="display_picture_position_landscape">Poziția imaginii (Peisaj)</string>
+    <string name="display_picture_position_portrait">Poziția imaginii (Portret)</string>
     <string name="display_position_top">Sus</string>
     <string name="display_position_bottom">Jos</string>
-    <string name="display_position_center">Centru (implicit)</string>
+    <string name="display_position_center">Centru</string>
     <string name="display_position_left">Stânga</string>
     <string name="display_position_right">Dreapta</string>
     <string name="setup_tab_storage">Stocare</string>

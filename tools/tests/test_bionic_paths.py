@@ -2,6 +2,7 @@ import importlib.machinery
 import importlib.util
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import tempfile
@@ -72,6 +73,18 @@ class ToolArguments(unittest.TestCase):
         env = {'PATH': os.environ['PATH'], 'DROIDDECK_BIONIC_KEEP': 'PATH', 'AUDIO_DIRECT_MIC': '1', 'AUDIO_DIRECT_MS': '60', 'OTHER': 'x'}
         result = subprocess.run(['sh', '-c', script], env=env, text=True, capture_output=True, check=True)
         self.assertEqual(['BANNER_AUDIO_DIRECT_MIC=1', 'BANNER_AUDIO_DIRECT_MS=60'], result.stdout.split())
+
+
+    def test_original_xbox_switches_reach_wine(self):
+        game_env = runpy.run_path(str(BIN / 'droiddeck-game-env'))
+        switches = dict(game_env['XBOX_BACK_COMPAT_ENV'], VKD3D_PACKED_422_SWIZZLE='rbg1')
+        text = LAUNCH.read_text()
+        block = text[text.index('KEEP="'):text.index('export PATH=/system/bin')]
+        env = dict(switches, PATH=os.environ['PATH'], DROIDDECK_BIONIC_KEEP='PATH', OTHER='x')
+        result = subprocess.run(['sh', '-c', block + 'env\n'], env=env, text=True, capture_output=True, check=True)
+        kept = dict(line.split('=', 1) for line in result.stdout.splitlines() if '=' in line)
+        self.assertEqual(switches, {name: kept.get(name) for name in switches})
+        self.assertNotIn('OTHER', kept)
 
 
 class SessionLogs(unittest.TestCase):

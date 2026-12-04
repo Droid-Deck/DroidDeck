@@ -200,7 +200,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var phantomProcessStatus by mutableStateOf(PhantomProcessStatus.NOT_APPLICABLE)
     private var showPhantomGate by mutableStateOf(false)
     private var directAudio by mutableStateOf(false)
-    private var picturePosition by mutableStateOf("center")
+    private var picturePositionLandscape by mutableStateOf("center")
+    private var picturePositionPortrait by mutableStateOf("top")
     private var integerScaling by mutableStateOf(false)
     private var stretch16x9 by mutableStateOf(false)
     private var avoidNotch by mutableStateOf(false)
@@ -2365,7 +2366,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             refreshHomeAppState()
         }
         if (settingsMode == SessionService.MODE_STEAM) refreshFoundSteamLibraries()
-        settingsMode?.let { hdrOn = SessionPrefs.hdr(this, it) }
+        settingsMode?.let { mode ->
+            hdrOn = SessionPrefs.hdr(this, mode)
+            if (mode == SessionService.MODE_STEAM) loadPicturePositions()
+        }
         compatLaunchVisible = true
         com.droiddeck.launcher.ui.DualScreenPanel.yieldTo(taskId, false)
         com.droiddeck.launcher.ui.DualScreenPanel.ownerPaused(taskId, false)
@@ -2924,7 +2928,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 backHold = backHold,
                 backActionsInverted = backActionsInverted,
                 directAudio = if (mode == SessionService.MODE_STEAM) directAudio else null,
-                picturePosition = if (mode == SessionService.MODE_STEAM) picturePosition else null,
+                picturePositionLandscape = picturePositionLandscape.takeIf { mode == SessionService.MODE_STEAM },
+                picturePositionPortrait = picturePositionPortrait.takeIf { mode == SessionService.MODE_STEAM },
                 integerScaling = if (mode == SessionService.MODE_STEAM) integerScaling else null,
                 stretch16x9 = if (mode == SessionService.MODE_STEAM) stretch16x9 else null,
                 avoidNotch = if (mode == SessionService.MODE_STEAM) avoidNotch else null,
@@ -3001,7 +3006,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     backActionsInverted = inverted
                 },
                 onDirectAudio = { on -> SessionPrefs.setDirectAudio(this, on); directAudio = on },
-                onPicturePosition = { value -> SessionPrefs.setPicturePosition(this, value); picturePosition = value },
+                onPicturePosition = { portrait, value ->
+                    SessionPrefs.setPicturePosition(this, portrait, value)
+                    if (portrait) picturePositionPortrait = value else picturePositionLandscape = value
+                },
                 onIntegerScaling = { on -> SessionPrefs.setIntegerScaling(this, on); integerScaling = on },
                 onStretch16x9 = { on -> SessionPrefs.setStretch16x9(this, on); stretch16x9 = on },
                 onAvoidNotch = { on -> SessionPrefs.setAvoidNotch(this, on); avoidNotch = on },
@@ -3318,6 +3326,11 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         resolutionPortrait = SessionPrefs.resolutionStored(this, mode, panel, true)
     }
 
+    private fun loadPicturePositions() {
+        picturePositionLandscape = SessionPrefs.picturePosition(this, portrait = false)
+        picturePositionPortrait = SessionPrefs.picturePosition(this, portrait = true)
+    }
+
     private fun loadModeSettings(mode: String) {
         pipAutoEnter = SessionPrefs.pipAutoEnter(this)
         unfoldedControls = SessionPrefs.unfoldedControls(this)
@@ -3353,7 +3366,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         backHold = SessionPrefs.backHold(this)
         backActionsInverted = SessionPrefs.backActionsInverted(this)
         directAudio = SessionPrefs.directAudio(this)
-        picturePosition = SessionPrefs.picturePosition(this)
+        loadPicturePositions()
         integerScaling = SessionPrefs.integerScaling(this)
         stretch16x9 = SessionPrefs.stretch16x9(this)
         avoidNotch = SessionPrefs.avoidNotch(this)

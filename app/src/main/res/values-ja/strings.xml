@@ -3180,9 +3180,11 @@
     <string name="drawer_component_downloads_hint">ダウンロードは「コンポーネント」ページと共有されます。上でダウンロード済みのバージョンを選ぶと、次回のゲーム起動時に使用されます。</string>
     <string name="drawer_component_choose_download">ダウンロードするバージョンを選択</string>
     <string name="display_picture_position">画面の位置</string>
+    <string name="display_picture_position_landscape">画面の位置（横向き）</string>
+    <string name="display_picture_position_portrait">画面の位置（縦向き）</string>
     <string name="display_position_top">上</string>
     <string name="display_position_bottom">下</string>
-    <string name="display_position_center">中央（既定）</string>
+    <string name="display_position_center">中央</string>
     <string name="display_position_left">左</string>
     <string name="display_position_right">右</string>
     <string name="setup_tab_storage">ストレージ</string>

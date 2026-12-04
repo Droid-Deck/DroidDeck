@@ -18,9 +18,11 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import kotlin.math.roundToInt
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -89,6 +91,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -109,6 +112,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.droiddeck.launcher.HomeApp
+import com.droiddeck.launcher.input.ControllerPrefs
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -269,6 +273,8 @@ class DrawerActions(
     val upscaleSharpness: Int = 75,
     val integerScaling: Boolean = false,
     val onIntegerScaling: (Boolean) -> Unit = {},
+    val picturePosition: String = "center",
+    val onPicturePosition: (String) -> Unit = {},
     val gameZoomAvailable: Boolean = false,
     val gameZoom: Float = 1.0f,
     val onGameZoom: (Float) -> Unit = {},
@@ -331,6 +337,7 @@ class DrawerActions(
     val onEditSteamTouch: (() -> Unit)? = null,
     val controller: com.droiddeck.launcher.input.ControllerPrefs.Settings? = null,
     val onControllerSize: (Int) -> Unit = {},
+    val onControllerOpacity: (Int) -> Unit = {},
     val onRumble: (Boolean) -> Unit = {},
     val onSuspendPolicy: (String) -> Unit,
     val onSteamDownloadsInBackground: (Boolean) -> Unit = {},
@@ -478,6 +485,13 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
         }
     }
     LaunchedEffect(page) { host.open = null; appToChooseDisplay = null; managing = false }
+    LaunchedEffect(host.open) {
+        if (host.open == "frame-generation") repeat(24) {
+            androidx.compose.runtime.withFrameNanos { }
+            focus.request("frame-generation")
+            if (focus.focused == "frame-generation") return@LaunchedEffect
+        }
+    }
     LaunchedEffect(a.selectedGameProfileId) {
         if (host.open == "fex") host.open = null
     }
@@ -747,6 +761,9 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
         c?.let {
             SliderRow(stringResource(R.string.ctrl_size), null, it.size, 80..125, step = 5,
                 format = { v -> "$v%" }, modifier = track("controller-size"), onChange = a.onControllerSize)
+            SliderRow(stringResource(R.string.ctrl_opacity), null, it.onScreenOpacity, ControllerPrefs.onScreenOpacityRange, step = 5,
+                format = { v -> "$v%" }, modifier = track("controller-opacity").testTag("controller-opacity"),
+                onChange = a.onControllerOpacity)
         }
         a.adaptiveSticks?.let { adaptive ->
             ToggleRow(host, "adaptive-sticks", stringResource(R.string.ctrl_adaptive), null, adaptive,
@@ -903,22 +920,30 @@ private fun DrawerPerformancePage(host: MenuHost, a: DrawerActions, track: (Stri
 
 
 @Composable
-private fun DrawerFrameGenPage(host: MenuHost, a: DrawerActions, track: (String) -> Modifier) {
+private fun DrawerFrameGenSettings(host: MenuHost, a: DrawerActions, track: (String) -> Modifier) {
     val fgLabel = FrameGen.label(LocalContext.current, a.frameGen)
     val scope = if (a.frameGenTargetGameId != null)
         "${stringResource(R.string.frame_gen_scope_game)} · ${a.frameGenTargetGameName ?: "ID ${a.frameGenTargetGameId}"}"
     else stringResource(R.string.frame_gen_scope_global)
 
     SettingsGroup(stringResource(R.string.frame_gen_title), compact = true, key = "frame-generation", detail = summary(fgLabel, scope)) {
-        SettingsRow(stringResource(R.string.frame_gen_title), scope, stacked = true, tightControlSpacing = true) {
-            FrameGenMenu(
-                a.frameGen, a.lossless, a.onFrameGenPick,
-                gameProfileId = a.frameGenTargetGameId,
-                hasGameOverride = a.hasGameOverride,
-                onResetGame = a.onFrameGenReset,
-            )
-        }
+        FrameGenMenu(
+            mode = a.frameGen,
+            lossless = a.lossless,
+            onPick = a.onFrameGenPick,
+
+            gameProfileId = a.frameGenTargetGameId,
+            hasGameOverride = a.hasGameOverride,
+            onResetGame = a.onFrameGenReset,
+            focusModifier = track("frame-generation"),
+            sessionHost = host,
+        )
     }
+}
+
+@Composable
+private fun DrawerFrameGenPage(host: MenuHost, a: DrawerActions, track: (String) -> Modifier) {
+    DrawerFrameGenSettings(host, a, track)
 }
 
 
@@ -927,9 +952,10 @@ private fun DrawerDisplayPage(host: MenuHost, a: DrawerActions, track: (String) 
     val orientations = SessionPrefs.orientationOptions.map { (value, label) -> value to stringResource(label) }
     SettingsGroup(stringResource(R.string.drawer_page_display), key = "display",
         detail = summary(if (a.gameZoomAvailable) "${(a.gameZoom * 100.0f).toInt()}%" else null, orientations.labelOf(a.orientation))) {
-        if (a.gameZoomAvailable) GameZoomRow(a, track)
+        if (a.gameZoomAvailable) GameZoomRow(a.gameZoom, track, a.onGameZoom)
         ChoiceRow(host, "orientation", stringResource(R.string.setup_session_orientation), null,
             orientations, a.orientation, chipModifier = track("orientation"), onPick = a.onOrientation)
+        if (a.steam) PicturePositionRow(host, a.picturePosition, track("picture-position"), onPick = a.onPicturePosition)
     }
     val filters = SessionPrefs.upscalerChoices(LocalContext.current)
     val integer = stringResource(if (a.integerScaling) R.string.display_scaling_integer else R.string.display_scaling_fit)
@@ -948,27 +974,66 @@ private fun DrawerDisplayPage(host: MenuHost, a: DrawerActions, track: (String) 
     SecondScreenGroup(host, a, track)
 }
 
+private const val GAME_ZOOM_MIN = 100
+private const val GAME_ZOOM_MAX = 300
+private const val GAME_ZOOM_STEP = 25
+private const val GAME_ZOOM_INTERVALS = (GAME_ZOOM_MAX - GAME_ZOOM_MIN) / GAME_ZOOM_STEP
+
 @Composable
-private fun GameZoomRow(a: DrawerActions, track: (String) -> Modifier) {
-    SettingsRow(stringResource(R.string.game_zoom_title), stringResource(R.string.game_zoom_hint)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            val zoomOutEnabled = a.gameZoom > 1.0f
-            val zoomInEnabled = a.gameZoom < 3.0f
-            val zoomOut = { a.onGameZoom((a.gameZoom - 0.25f).coerceAtLeast(1.0f)) }
-            val zoomIn = { a.onGameZoom((a.gameZoom + 0.25f).coerceAtMost(3.0f)) }
-            val zoomReset = { a.onGameZoom(1.0f) }
-            OutlinedButton(onClick = zoomOut, enabled = zoomOutEnabled,
-                modifier = track("game-zoom-out").width(42.dp).controllerConfirm(enabled = zoomOutEnabled, onClick = zoomOut),
-                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) { Text("−") }
-            Text("${(a.gameZoom * 100.0f).toInt()}%", fontSize = 12.sp)
-            OutlinedButton(onClick = zoomIn, enabled = zoomInEnabled,
-                modifier = track("game-zoom-in").width(42.dp).controllerConfirm(enabled = zoomInEnabled, onClick = zoomIn),
-                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) { Text("+") }
-            OutlinedButton(onClick = zoomReset, enabled = zoomOutEnabled,
-                modifier = track("game-zoom-reset").width(48.dp).controllerConfirm(enabled = zoomOutEnabled, onClick = zoomReset),
-                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp)) { Text("1×") }
-        }
+internal fun GameZoomRow(
+    zoom: Float,
+    track: (String) -> Modifier,
+    onZoom: (Float) -> Unit,
+) {
+    val source = remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    val label = stringResource(R.string.game_zoom_title)
+    val percent = (zoom * 100f).roundToInt().coerceIn(GAME_ZOOM_MIN, GAME_ZOOM_MAX)
+    val value = stringResource(R.string.game_zoom_value, percent)
+    fun detent(value: Float): Int = ((value - GAME_ZOOM_MIN) / GAME_ZOOM_STEP).roundToInt()
+    val selectedDetent = detent(percent.toFloat())
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val pal = LocalPalette.current
+    val colors = MaterialTheme.colorScheme
+
+    fun chooseDetent(index: Int) {
+        val next = GAME_ZOOM_MIN + index.coerceIn(0, GAME_ZOOM_INTERVALS) * GAME_ZOOM_STEP
+        if (next != percent) onZoom(next / 100f)
     }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground)
+            Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                color = colors.onSurface, modifier = Modifier.testTag("game-zoom-value"))
+        }
+        Slider(
+            value = (GAME_ZOOM_MIN + selectedDetent * GAME_ZOOM_STEP).toFloat(),
+            onValueChange = { chooseDetent(detent(it)) },
+            valueRange = GAME_ZOOM_MIN.toFloat()..GAME_ZOOM_MAX.toFloat(),
+            steps = GAME_ZOOM_INTERVALS - 1,
+            interactionSource = source,
+            modifier = track("game-zoom-slider").fillMaxWidth().heightIn(min = 48.dp)
+                .glideBorder(focused, RoundedCornerShape(10.dp), pal.signal)
+                .testTag("game-zoom-slider")
+                .semantics { contentDescription = label; stateDescription = value }
+                .onPreviewKeyEvent { event ->
+                    val delta = when (event.key) {
+                        Key.DirectionLeft -> if (rtl) 1 else -1
+                        Key.DirectionRight -> if (rtl) -1 else 1
+                        else -> return@onPreviewKeyEvent false
+                    }
+                    if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                        chooseDetent(selectedDetent + delta)
+                    }
+                    true
+                },
+        )
+    }
+    Box(Modifier.fillMaxWidth().height(1.dp).background(pal.line))
 }
 
 @Composable
