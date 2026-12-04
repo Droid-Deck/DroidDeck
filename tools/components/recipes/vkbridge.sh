@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 test -f external/MaliBridge/scripts/build-client-linux.sh
-patch_file=tools/components/patches/malibridge-null-device-diagnostics.patch
+patch_file="$PWD/tools/components/patches/malibridge-null-device-diagnostics.patch"
 if git -C external/MaliBridge apply --reverse --check "$patch_file" >/dev/null 2>&1; then
     echo "MaliBridge diagnostics patch already applied"
 else
