@@ -1,8 +1,10 @@
 #!/usr/bin/python3
+import errno
 import json
 import os
 import select
 import socket
+import stat
 import struct
 import sys
 import time
@@ -11,6 +13,12 @@ DISPLAY_ID = 1
 REGISTRY_ID = 2
 METHOD_ID = 3
 SETTLE = 0.15
+TEXT_SOCKET = "ime-text.sock"
+MAX_TEXT = 65536
+LENGTH_MASK = 0x7FFFFFFF
+COMMIT_CHUNK = 3072
+CLIENT_TIMEOUT = 0.5
+CONTROLS = frozenset("\r\n\b\t\x7f")
 
 
 def wl_string(value):
@@ -33,10 +41,7 @@ class Connection:
     def send(self, obj, opcode, payload=b""):
         self.sock.sendall(struct.pack("<II", obj, ((8 + len(payload)) << 16) | opcode) + payload)
 
-    def messages(self, timeout):
-        ready, _, _ = select.select([self.sock], [], [], timeout)
-        if not ready:
-            return []
+    def messages(self):
         data, _, _, _ = self.sock.recvmsg(65536, socket.CMSG_SPACE(16 * 4))
         if not data:
             raise EOFError
@@ -74,6 +79,130 @@ class Report:
         print(f"droiddeck-ime: text field {'focused' if field else 'left'}", file=sys.stderr, flush=True)
 
 
+def recv_exact(client, count):
+    data = b""
+    while len(data) < count:
+        chunk = client.recv(count - len(data))
+        if not chunk:
+            return None
+        data += chunk
+    return data
+
+
+def read_text(client):
+    header = recv_exact(client, 4)
+    if header is None:
+        return None
+    length = struct.unpack(">I", header)[0] & LENGTH_MASK
+    if length < 1 or length > MAX_TEXT:
+        return None
+    body = recv_exact(client, length)
+    if body is None or b"\0" in body:
+        return None
+    try:
+        return body.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def chunks(text):
+    piece, size = [], 0
+    for character in text:
+        width = len(character.encode("utf-8"))
+        if size + width > COMMIT_CHUNK:
+            yield "".join(piece)
+            piece, size = [], 0
+        piece.append(character)
+        size += width
+    if piece:
+        yield "".join(piece)
+
+
+def commit(conn, context, serial, text):
+    if context is None or not text or CONTROLS.intersection(text):
+        return False
+    for piece in chunks(text):
+        conn.send(context, 1, struct.pack("<I", serial) + wl_string(piece))
+    return True
+
+
+def serve_text(listener, conn, context, serial):
+    try:
+        client, _ = listener.accept()
+    except OSError:
+        return
+    with client:
+        try:
+            client.settimeout(CLIENT_TIMEOUT)
+            text = read_text(client)
+        except OSError:
+            return
+        committed = text is not None and commit(conn, context, serial, text)
+        try:
+            client.sendall(b"\x01" if committed else b"\x00")
+        except OSError:
+            pass
+
+
+def stale(path):
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return True
+    if not stat.S_ISSOCK(info.st_mode):
+        return False
+    probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        probe.settimeout(CLIENT_TIMEOUT)
+        probe.connect(path)
+    except OSError as error:
+        if error.errno not in (errno.ECONNREFUSED, errno.ENOENT):
+            return False
+    else:
+        return False
+    finally:
+        probe.close()
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    return True
+
+
+def listen(launch):
+    if not launch:
+        return None, None
+    path = os.path.join(launch, TEXT_SOCKET)
+    try:
+        if not stale(path):
+            return None, None
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        previous = os.umask(0o077)
+        try:
+            listener.bind(path)
+        finally:
+            os.umask(previous)
+        listener.listen(4)
+        info = os.stat(path)
+    except OSError as error:
+        print(f"droiddeck-ime: text socket unavailable: {error}", file=sys.stderr, flush=True)
+        return None, None
+    return listener, (path, info.st_dev, info.st_ino)
+
+
+def unlisten(listener, owned):
+    if listener is None:
+        return
+    listener.close()
+    path, device, inode = owned
+    try:
+        info = os.lstat(path)
+        if (info.st_dev, info.st_ino) == (device, inode):
+            os.unlink(path)
+    except OSError:
+        pass
+
+
 def connect():
     fd = os.environ.pop("WAYLAND_SOCKET", "")
     if fd.isdigit():
@@ -87,14 +216,24 @@ def main():
     launch = os.environ.get("DD_LAUNCH_DIR", "")
     report = Report(os.environ.get("DD_IME_DIR") or (os.path.join(launch, "agent") if launch else ""))
     conn = Connection(connect())
+    listener, owned = listen(launch)
+    try:
+        return run(conn, report, listener)
+    finally:
+        unlisten(listener, owned)
+
+
+def run(conn, report, listener):
     conn.send(DISPLAY_ID, 1, struct.pack("<I", REGISTRY_ID))
+    sources = [conn.sock] + ([listener] if listener is not None else [])
     contexts = {}
     current = None
     pending = None
     while True:
         timeout = None if pending is None else max(0.0, pending - time.monotonic())
+        ready, _, _ = select.select(sources, [], [], timeout)
         try:
-            batch = conn.messages(timeout)
+            batch = conn.messages() if conn.sock in ready else []
         except (EOFError, ConnectionError):
             report.write(False)
             return 0
@@ -114,7 +253,7 @@ def main():
                               + struct.pack("<II", min(version, 1), METHOD_ID))
             elif obj == METHOD_ID and opcode == 0:
                 (context,) = struct.unpack_from("<I", payload)
-                contexts[context] = [0, 0]
+                contexts[context] = [0, 0, 0]
                 current = context
                 pending = None
                 report.write(True)
@@ -127,9 +266,13 @@ def main():
                     pending = time.monotonic() + SETTLE
             elif obj in contexts and opcode == 2:
                 hint, purpose = struct.unpack_from("<II", payload)
-                contexts[obj] = [hint, purpose]
+                contexts[obj][:2] = [hint, purpose]
                 if obj == current:
                     report.write(True, hint, purpose)
+            elif obj in contexts and opcode == 4:
+                (contexts[obj][2],) = struct.unpack_from("<I", payload)
+        if listener in ready:
+            serve_text(listener, conn, current, contexts[current][2] if current in contexts else 0)
         if pending is not None and time.monotonic() >= pending:
             pending = None
             if current is None:
