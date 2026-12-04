@@ -25,6 +25,8 @@ import org.robolectric.Robolectric
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.Paths
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
@@ -116,6 +118,26 @@ class LinuxAppShortcutsTest {
         assertEquals(listOf("org.example.Editor"), editor.args)
         File(root, "usr/bin/gamescope").delete()
         assertUnavailable(R.string.user_apps_runtime_required, flatpak)
+    }
+
+    @Test fun resolvesAppRunThroughRelativeAndGuestAbsoluteSymlinks() {
+        val appDir = File(AppImageManager.dir(context, "linked"), "app").toPath()
+        Files.createDirectories(appDir.resolve("usr/bin"))
+        val appRun = appDir.resolve("AppRun")
+        val editor = appDir.resolve("usr/bin/editor")
+        Files.createSymbolicLink(appRun, Paths.get("usr/bin/editor"))
+        Files.createSymbolicLink(editor, Paths.get("/opt/shortcut-test/editor"))
+        write("opt/shortcut-test/editor")
+
+        val target = targetFor("appimage:linked")
+        assertTrue(LinuxAppShortcuts.resolve(context, target) is LinuxAppShortcuts.Resolution.Ready)
+
+        File(root, "opt/shortcut-test/editor").delete()
+        assertUnavailable(R.string.user_apps_file_gone, target)
+
+        Files.delete(editor)
+        Files.createSymbolicLink(editor, Paths.get("../../AppRun"))
+        assertUnavailable(R.string.user_apps_file_gone, target)
     }
 
     private fun targetFor(key: String): LinuxAppShortcuts.Target {

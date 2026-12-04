@@ -21,6 +21,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.RandomAccessFile
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.UUID
 
 object UserApps {
@@ -151,11 +153,38 @@ object UserApps {
             entry != null && File(File(dir, "files"), entry).isFile
         }
         Kind.APPIMAGE -> {
-            val run = File(AppImageManager.dir(context, app.key.substringAfter(':')), "app/AppRun")
-            run.isFile || runCatching { Os.readlink(run.path) }.getOrNull()?.takeIf { it.startsWith('/') }
-                ?.let { File(LinuxRuntime.rootDir(context), it.drop(1)).isFile } == true
+            val root = LinuxRuntime.rootDir(context).toPath()
+            val run = AppImageManager.dir(context, app.key.substringAfter(':')).toPath().resolve("app/AppRun")
+            guestFileExists(root, root.relativize(run))
         }
         Kind.FLATPAK -> File(LinuxRuntime.rootDir(context), FlatpakManager.FLATPAK.drop(1)).isFile
+    }
+
+    private fun guestFileExists(root: Path, path: Path): Boolean {
+        val remaining = ArrayDeque(path.toList())
+        var directory = root
+        var links = 0
+        while (remaining.isNotEmpty()) {
+            if (!Files.isDirectory(directory)) return false
+            val part = remaining.removeFirst()
+            when (part.toString()) {
+                "." -> continue
+                ".." -> {
+                    if (directory != root) directory = directory.parent
+                    continue
+                }
+            }
+            val next = directory.resolve(part)
+            if (!Files.isSymbolicLink(next)) {
+                directory = next
+                continue
+            }
+            if (++links > 40) return false
+            val target = runCatching { Files.readSymbolicLink(next) }.getOrNull() ?: return false
+            if (target.isAbsolute) directory = root
+            for (segment in target.toList().asReversed()) remaining.addFirst(segment)
+        }
+        return Files.isRegularFile(directory)
     }
 
     fun add(context: Context, request: Request, onProgress: (String, Int) -> Unit): String? {

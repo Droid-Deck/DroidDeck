@@ -852,7 +852,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     ui.postDelayed(this, 250)
                     return
                 }
-                if (!compatLaunchVisible) { ui.postDelayed(this, 250); return }
+                if (!compatLaunchVisible || linuxAppLoading) { ui.postDelayed(this, 250); return }
                 val problem = protons.protonProblem.takeIf { waiting.menuInstall }
                 if (problem == null && (busy || LinuxRuntimeInstaller.isBusy() || (SessionState.installing != null && !SessionState.running) || pkgStage != null)) {
                     waiting.loading.say(pkgStage ?: stage.takeIf { it.isNotBlank() } ?: getString(R.string.main_wait_runtime),
@@ -1033,13 +1033,13 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var linuxAppLoading by mutableStateOf(false)
 
     private fun readLinuxAppShortcut(request: Intent) {
+        val target = LinuxAppShortcuts.parse(request.dataString)
         gameLinkReading = false
         shortcutPicker = false
         soundtrackLaunch = false
         pendingSwitch = null
         linuxAppLoading = true
         com.droiddeck.launcher.ui.DualScreenPanel.hide(taskId)
-        val target = LinuxAppShortcuts.parse(request.dataString)
         linuxAppLookup = lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching { LinuxAppShortcuts.resolve(applicationContext, target) }.getOrElse {
@@ -1051,39 +1051,34 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 if (intent !== request || isFinishing) return@withResumed
                 request.action = null
                 request.data = null
-                linuxAppLoading = when (result) {
-                    is LinuxAppShortcuts.Resolution.Ready -> launchUserApp(result.app, returnHome = true)
-                    is LinuxAppShortcuts.Resolution.Unavailable -> {
-                        android.widget.Toast.makeText(this@FrontEndActivity, result.message, android.widget.Toast.LENGTH_LONG).show()
-                        false
+                linuxAppLoading = false
+                when (result) {
+                    is LinuxAppShortcuts.Resolution.Ready -> {
+                        cancelCompatLaunch()
+                        launchUserApp(result.app, returnHome = true)
                     }
+                    is LinuxAppShortcuts.Resolution.Unavailable ->
+                        android.widget.Toast.makeText(this@FrontEndActivity, result.message, android.widget.Toast.LENGTH_LONG).show()
                 }
-                if (!linuxAppLoading) syncDualPanel()
+                syncDualPanel()
             }
         }
     }
 
-    private fun launchUserApp(app: UserApps.App, returnHome: Boolean = false): Boolean {
+    private fun launchUserApp(app: UserApps.App, returnHome: Boolean = false) {
         val next = Intent(this, SessionActivity::class.java).returnTo(returnHome)
             .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_RUN)
             .putExtra(SessionService.EXTRA_PROGRAM, app.program)
             .putExtra(SessionService.EXTRA_PROGRAM_ARGS, app.args.toTypedArray())
         app.args.firstOrNull()?.let { Library.flatpakNames[it] = app.name }
-        return when {
-            SessionState.stopRequested || switchingTo != null -> {
+        when {
+            SessionState.stopRequested || switchingTo != null ->
                 android.widget.Toast.makeText(this, R.string.linux_app_shortcut_session_busy, android.widget.Toast.LENGTH_LONG).show()
-                false
-            }
             !SessionState.running && SessionState.phase in SESSION_ENDED -> startSessionOrWait(next)
-            SessionState.mode == SessionService.MODE_RUN && SessionState.program == app.program && SessionState.programArgs == app.args -> {
+            SessionState.mode == SessionService.MODE_RUN && SessionState.program == app.program && SessionState.programArgs == app.args ->
                 startActivity(Intent(this, SessionActivity::class.java).setAction(SessionService.ACTION_RESUME)
                     .returnTo(returnHome).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
-                true
-            }
-            else -> {
-                pendingSwitch = next
-                false
-            }
+            else -> pendingSwitch = next
         }
     }
 
@@ -2443,7 +2438,6 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         inFront = false
         stopRightStickScroll()
         compatLaunchVisible = false
-        if (linuxAppLookup?.isCompleted == true) linuxAppLoading = false
         if (android.os.Build.VERSION.SDK_INT >= 29) com.droiddeck.launcher.ui.DualScreenPanel.ownerPaused(taskId, true)
         super.onPause()
     }
