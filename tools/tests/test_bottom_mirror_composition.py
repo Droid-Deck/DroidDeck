@@ -15,7 +15,9 @@ class BottomMirrorCompositionTest(unittest.TestCase):
         hold = activity.split("private fun holdComposedOutput(", 1)[1].split("private fun zeroCopyActive", 1)[0]
         self.assertIn("if (held == wasHeld) return", hold)
         self.assertIn("nativeSetMirrorCapture(held)", hold)
-        self.assertIn("SessionState.hdr || SessionPrefs.zeroCopy", hold)
+        self.assertIn("if (zeroCopyActive()) WaylandCompositor.nativeSetZeroCopy", hold)
+        self.assertIn("CompositorHost.isStarted && !SessionState.hdr && SessionPrefs.zeroCopy", activity)
+        self.assertIn("nativeSetZeroCopy(on || SessionPrefs.zeroCopy(this, mode) && composedOutputFree())", activity)
         self.assertIn("nativeSetZeroCopy(composedOutputFree())", hold)
         self.assertNotIn("SessionPrefs.set", hold)
 
@@ -27,6 +29,8 @@ class BottomMirrorCompositionTest(unittest.TestCase):
         compositor = (NATIVE / "compositor.c").read_text()
         self.assertIn("if (g_mirror_capture && hdr_route != 3 && hs.n_hdr > 0) {\n        hdr_route = 2;", compositor)
         self.assertIn("g_zero_copy && !g_mirror_capture && (!framegen || fg_layer)", compositor)
+        self.assertIn("if (un && g_zero_copy)", compositor)
+        self.assertIn("if (g_zero_copy && droiddeck_color_hdr_open()) note_hdr_unimported", compositor)
         self.assertNotIn("if (g_mirror_capture) ls = NULL", compositor)
 
 

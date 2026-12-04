@@ -3116,7 +3116,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             val on = SessionState.hdrCapable && SessionPrefs.hdr(this, mode)
             SessionState.hdr = on
             WaylandCompositor.nativeSetHdrOutput(on)
-            WaylandCompositor.nativeSetZeroCopy((on || SessionPrefs.zeroCopy(this, mode)) && composedOutputFree())
+            WaylandCompositor.nativeSetZeroCopy(on || SessionPrefs.zeroCopy(this, mode) && composedOutputFree())
             Log.i(TAG, "hdr: " + (if (on) "on" else "off") + " for this $mode session")
         }
         com.droiddeck.launcher.gpu.DriverSetupLog.write(this, "compositor.start driver=$driverId")
@@ -6353,9 +6353,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val held = composedHolds > 0
         if (held == wasHeld) return
         WaylandCompositor.nativeSetMirrorCapture(held)
-        if (CompositorHost.isStarted && (SessionState.hdr || SessionPrefs.zeroCopy(this, SessionState.mode))) {
-            WaylandCompositor.nativeSetZeroCopy(composedOutputFree())
-        }
+        // Importable HDR is redirected by the compositor hold. Keep its layer-only fallback available.
+        if (zeroCopyActive()) WaylandCompositor.nativeSetZeroCopy(composedOutputFree())
     }
 
     private fun zeroCopyActive(): Boolean =
