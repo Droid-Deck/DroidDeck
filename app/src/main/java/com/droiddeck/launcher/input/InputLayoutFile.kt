@@ -29,6 +29,9 @@ internal object InputLayoutFile {
     )
     private val CODES: Map<String, Int> = NAMES.entries.associate { (code, name) -> name to code }
 
+    /** Whether [parse] keeps a binding with this name. */
+    internal fun knows(binding: String) = binding in CODES
+
     fun fileName(layout: SavedInputLayout) = layout.name.replace(Regex("[^A-Za-z0-9 _.-]"), "_").trim().ifEmpty { "droiddeck-layout" } + ".icp"
 
     fun export(layout: SavedInputLayout, bindings: SavedInputBindings?, width: Int, height: Int): String? {
