@@ -1236,11 +1236,14 @@ private fun LibraryRow(e: LibraryEntry, first: Boolean, navigation: Modifier, ch
     val src = remember { MutableInteractionSource() }
     val hot = rememberHot(src)
     val download = e.storeKey?.let { StoresState.download(it) }?.takeIf { it.isActive }
+    val dimmed = !e.installed && download == null
     val placed = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
     val corner = with(androidx.compose.ui.platform.LocalDensity.current) { 8.dp.toPx() }
     val wide = entryArt(e, tall = false)
     val open = {
-        placed[0]?.takeIf { it.isAttached }?.let { StoresMotion.markCard(CardMark(e.key, Rect(it.positionInRoot(), it.size.toSize()), corner, (wide as? java.io.File)?.path ?: wide as? String)) }
+        placed[0]?.takeIf { it.isAttached }?.let {
+            StoresMotion.markCard(CardMark(e.key, Rect(it.positionInRoot(), it.size.toSize()), corner, (wide as? java.io.File)?.path ?: wide as? String, veil = if (dimmed) artBrush(hueOf(e.title)) else null))
+        }
         onOpen(e.key)
     }
     RequestSize(e)
@@ -1267,7 +1270,7 @@ private fun LibraryRow(e: LibraryEntry, first: Boolean, navigation: Modifier, ch
         Box(
             Modifier.width(96.dp).height(54.dp).onGloballyPositioned { placed[0] = it }
                 .graphicsLayer { alpha = if (StoresMotion.flying == e.key) 0f else 1f }
-                .clip(RoundedCornerShape(8.dp)).background(artBrush(hueOf(e.title))).graphicsLayer { alpha = if (e.installed || download != null) 1f else 0.55f },
+                .clip(RoundedCornerShape(8.dp)).background(artBrush(hueOf(e.title))).graphicsLayer { alpha = if (dimmed) 1f - UNINSTALLED_VEIL else 1f },
         ) {
             if (wide != null) AsyncImage(model = wide, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
         }

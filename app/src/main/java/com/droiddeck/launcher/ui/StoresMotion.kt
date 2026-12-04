@@ -149,7 +149,7 @@ internal object StoresMotion {
     fun takeCard(key: String): CardMark? = card?.takeIf { it.key == key && SystemClock.uptimeMillis() - cardAt < 1_000 }.also { card = null }
 }
 
-internal class CardMark(val key: String, val bounds: Rect, val corner: Float, val art: String?, val hero: String? = art, val caption: Float = 0f)
+internal class CardMark(val key: String, val bounds: Rect, val corner: Float, val art: String?, val hero: String? = art, val caption: Float = 0f, val veil: androidx.compose.ui.graphics.Brush? = null)
 
 internal class StepAsk(
     val anchor: Rect,
