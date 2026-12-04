@@ -1007,6 +1007,7 @@ private fun AttachButton() {
     val context = LocalContext.current
     val pal = LocalPalette.current
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        AgentAttachments.picking = false
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         val chat = AgentHost.chat
         Thread({
@@ -1017,7 +1018,8 @@ private fun AttachButton() {
         }, "agent-attach").start()
     }
     RoundButton(Icons.Outlined.AttachFile, stringResource(R.string.agent_attach), pal.surfaceVariant, pal.onBackground, "agent-attach") {
-        runCatching { picker.launch(arrayOf("*/*")) }
+        AgentAttachments.picking = true
+        if (runCatching { picker.launch(arrayOf("*/*")) }.isFailure) AgentAttachments.picking = false
     }
 }
 
