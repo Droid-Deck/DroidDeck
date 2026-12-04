@@ -1,13 +1,19 @@
 package com.droiddeck.launcher.ui
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertDoesNotExist
@@ -17,7 +23,9 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
@@ -86,37 +94,71 @@ class SessionControlDesignTest {
     }
 
     @Test
-    fun zoomHasReadableValueAndDoesNotStrandFocusAtEitherLimit() {
+    fun zoomStepsBy25PercentAndDpadCanLeaveOrResetIt() {
         val value = mutableStateOf(1f)
+        val changes = mutableListOf<Float>()
         lateinit var input: InputModeManager
         compose.setContent {
             DroidDeckTheme {
                 input = LocalInputModeManager.current
-                Box(Modifier.width(300.dp)) { GameZoomRow(value.value, { Modifier }) { value.value = it } }
+                Column(Modifier.width(300.dp)) {
+                    OutlinedButton(onClick = {}, modifier = Modifier.fillMaxWidth().testTag("above")) { Text("Above") }
+                    GameZoomRow(value.value, { Modifier }) { changes += it; value.value = it }
+                    OutlinedButton(onClick = {}, modifier = Modifier.fillMaxWidth().testTag("below")) { Text("Below") }
+                }
             }
         }
 
         compose.runOnIdle { input.requestInputMode(InputMode.Keyboard) }
+        val slider = zoom("slider")
         zoomValue(100)
-        zoom("out").assertIsDisplayed().assertIsNotEnabled()
-        zoom("reset").assertIsDisplayed().assertIsNotEnabled()
-        zoom("in").performSemanticsAction(SemanticsActions.RequestFocus)
-        zoom("in").assertIsFocused().performKeyInput { pressKey(Key.ButtonA) }
-        zoomValue(125)
-        zoom("in").assertIsFocused().performKeyInput { pressKey(Key.DirectionLeft) }
-        zoom("out").assertIsFocused().performKeyInput { pressKey(Key.ButtonA) }
+        zoom("reset").assertIsNotEnabled()
+        slider.performSemanticsAction(SemanticsActions.RequestFocus)
+        slider.assertIsFocused().performKeyInput { pressKey(Key.DirectionLeft) }
         zoomValue(100)
-        zoom("in").assertIsFocused()
+        assertEquals(emptyList<Float>(), changes)
+        slider.assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
+        compose.onNodeWithTag("above").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        slider.assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        compose.onNodeWithTag("below").assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
+        slider.assertIsFocused()
 
-        compose.runOnIdle { value.value = 2.75f }
-        zoom("in").assertIsFocused().performKeyInput { pressKey(Key.ButtonA) }
+        for (percent in 125..300 step 25) {
+            slider.performKeyInput { pressKey(Key.DirectionRight) }
+            zoomValue(percent)
+            slider.assertIsFocused()
+        }
+        slider.performKeyInput { pressKey(Key.DirectionRight) }
         zoomValue(300)
-        zoom("in").assertIsNotEnabled()
-        zoom("out").assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+        assertEquals((125..300 step 25).map { it / 100f }, changes)
+        slider.performKeyInput { pressKey(Key.DirectionLeft) }
+        zoomValue(275)
+        slider.performKeyInput { pressKey(Key.DirectionDown) }
         zoom("reset").assertIsFocused().performKeyInput { pressKey(Key.ButtonA) }
         zoomValue(100)
-        zoom("in").assertIsFocused()
-        zoom("in").performClick()
-        zoomValue(125)
+        zoom("reset").assertIsNotEnabled()
+        slider.assertIsFocused()
+    }
+
+    @Test
+    fun touchTapAndDragSnapToTheNineValues() {
+        val value = mutableStateOf(1f)
+        val changes = mutableListOf<Float>()
+        compose.setContent {
+            DroidDeckTheme {
+                Box(Modifier.width(300.dp)) {
+                    GameZoomRow(value.value, { Modifier }) { changes += it; value.value = it }
+                }
+            }
+        }
+        val slider = zoom("slider").assertIsDisplayed()
+        slider.performTouchInput { click(center) }
+        zoomValue(200)
+        slider.performTouchInput { swipe(center, Offset(width - 2f, center.y)) }
+        zoomValue(300)
+        slider.performTouchInput { click(Offset(2f, center.y)) }
+        zoomValue(100)
+        val allowed = (100..300 step 25).map { it / 100f }.toSet()
+        assertEquals(true, changes.all { it in allowed })
     }
 }
