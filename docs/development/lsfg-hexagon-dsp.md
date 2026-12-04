@@ -85,10 +85,41 @@ x3 with the game at 60 fps also gave 120. No run had more than 2 uneven gaps in
 12 to 20 seconds, and the NPU answered every game frame. The FPS counter was on,
 with `debug.sf.latch_unsignaled` set to 0 (see below).
 
-An earlier build of the same approach was measured in play, in Skyrim outdoors at
-x3. The screen showed 120 a second with the game held to 40 fps. With no frame
-limit and the game using 99 % of the GPU, it showed 115 to 120. The first 40
-seconds after loading a save are left out: there it was 93 to 108.
+### In play
+
+Skyrim outdoors at 1080p with no frame limit, so the GPU is full. Flow scale 80 %.
+
+| Frame generation | Game | Shown | Delay |
+|---|---|---|---|
+| Off | 52 fps | 26 a second | 51 ms |
+| x2 on the GPU | 49 fps | 45 a second | 85 ms |
+| x2 on the NPU | 46 fps | 92 a second | 111 ms |
+| x3 on the GPU | 49 fps | 37 a second | not measured |
+| x3 on the NPU | 45 fps | 120 a second | 153 ms |
+
+The delay runs from the moment the game hands over a frame until that frame is on
+screen. It is shorter with a frame limit the game can hold. At 30 fps:
+
+| Frame generation | Shown | Delay |
+|---|---|---|
+| Off | 30 a second | 31 to 36 ms |
+| x2 on the GPU | 60 a second | 46 to 59 ms |
+| x2 on the NPU | 60 a second | 66 ms |
+| x3 on the GPU | 90 a second | 54 to 80 ms |
+| x3 on the NPU | 90 a second | 87 to 89 ms |
+
+### What the NPU saves
+
+With the GPU full, most of the extra frames shown come from not waiting for the
+GPU. GPU frame generation could do that too. This compares the two in a test
+build where it does. Same scene, no frame limit, flow scale 100 %:
+
+| Frame generation | Game | Shown | GPU time per game frame |
+|---|---|---|---|
+| x2 on the GPU | 41 fps | 83 a second | 5.8 ms |
+| x2 on the NPU | 44 fps | 92 a second | 3.3 ms |
+| x3 on the GPU | 37.5 fps | 113 a second | 8.3 ms |
+| x3 on the NPU | 42 fps | 120 a second | 3.8 ms |
 
 ## Known limits
 
