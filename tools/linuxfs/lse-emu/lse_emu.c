@@ -580,6 +580,9 @@ static void resolve(void) {
 }
 
 static volatile int active, app_valid, app_replaced;
+static void *app_h;
+static unsigned long app_f;
+static sigset_t app_mask;
 struct ksa { void *h; unsigned long f; void *restorer; uint64_t mask; };
 static struct ksa early_previous;
 static volatile int early_saved_valid;
