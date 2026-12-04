@@ -34,6 +34,8 @@ PRELUDE = r"""
 #include <fcntl.h>
 #include <initializer_list>
 #include <iterator>
+#include <mutex>
+#include <shared_mutex>
 #include <utility>
 #include <vector>
 #include <sys/mman.h>
@@ -61,11 +63,37 @@ static int TestMunmap(void* Address, size_t Size) {
   return munmap(Address, Size);
 }
 #define munmap TestMunmap
+static int SendCalls;
+static int SendFailures;
+static size_t SentLengths[8];
+static int TestSendmmsg(int, struct mmsghdr* Messages, unsigned int Count, int) {
+  if (Count != 1 || SendFailures > 0) {
+    SendFailures -= SendFailures > 0;
+    errno = EAGAIN;
+    return -1;
+  }
+  size_t Length = 0;
+  for (size_t i = 0; i < Messages[0].msg_hdr.msg_iovlen; ++i) {
+    Length += Messages[0].msg_hdr.msg_iov[i].iov_len;
+  }
+  SentLengths[SendCalls++ & 7] = Length;
+  Messages[0].msg_len = Length;
+  return 1;
+}
+#define sendmmsg TestSendmmsg
+namespace FEXCore {
+template<template<typename> class LockType = std::unique_lock, typename MutexType>
+inline auto MaskSignalsAndLockMutex(MutexType& Mutex, uint64_t = ~0ULL) { return LockType<MutexType> {Mutex}; }
+}
 namespace ArchHelpers::Context {
 inline uint64_t GetArmReg(void* UContext, uint32_t Reg) { return static_cast<uint64_t*>(UContext)[Reg]; }
 inline void SetArmReg(void* UContext, uint32_t Reg, uint64_t Value) { static_cast<uint64_t*>(UContext)[Reg] = Value; }
 }
 namespace FEX::HLE {
+struct TestVMATracking { std::shared_mutex Mutex; };
+struct TestSyscallHandler { TestVMATracking VMATracking; };
+inline TestSyscallHandler TestHandler;
+inline TestSyscallHandler* _SyscallHandler = &TestHandler;
 inline bool HasSyscallError(uint64_t Result) { return Result >= 0xFFFF'FFFF'FFFF'0001ULL; }
 namespace FaultSafeUserMemAccess {
 inline size_t CopyFromUser(void* Dest, const void* Src, size_t Size) {
@@ -409,10 +437,21 @@ int main() {
   Show("sendmmsg_high_base", reinterpret_cast<uint64_t>(HostSend[0].msg_hdr.msg_iov[0].iov_base) - Base);
   Show("sendmmsg_low_base", HostSend[1].msg_hdr.msg_iov[0].iov_base == BatchLow);
   Show("sendmmsg_guest_untouched", reinterpret_cast<uint64_t>(Outgoing[0].msg_hdr.msg_iov[0].iov_base) - Single);
+  Show("sendmmsg_submitted", Send[2]);
+  SendCalls = 0;
   HostSend[0].msg_len = 32;
-  HostSend[1].msg_len = 16;
-  FinishSyscallArguments(2, &SendBatch);
+  Show("sendmmsg_finish", FinishResult(1, &SendBatch));
+  Show("sendmmsg_later_sends", SendCalls);
   Show("sendmmsg_lengths", Outgoing[0].msg_len * 0x100 + Outgoing[1].msg_len);
+  Outgoing[0].msg_len = 0;
+  Outgoing[1].msg_len = 0;
+  ArgumentStorage DeclinedBatch;
+  uint64_t Declined[6] = {3, reinterpret_cast<uint64_t>(Outgoing), 2, 0, 0, 0};
+  Call(Sys::SYSCALL_x64_sendmmsg, Declined, &DeclinedBatch);
+  reinterpret_cast<struct mmsghdr*>(Declined[1])[0].msg_len = 32;
+  SendFailures = 1;
+  Show("sendmmsg_refused_finish", FinishResult(1, &DeclinedBatch));
+  Show("sendmmsg_refused_lengths", Outgoing[0].msg_len * 0x100 + Outgoing[1].msg_len);
 
   struct iovec ReceiveVectors[2] = {{reinterpret_cast<void*>(Single + 512), 64}, {BatchLow, sizeof(BatchLow)}};
   struct mmsghdr Arriving[2] {};
@@ -731,10 +770,28 @@ int main() {
   ArgumentStorage PrefixBad;
   uint64_t PrefixBadArgs[6] = {3, reinterpret_cast<uint64_t>(&Prefix[1]), 1, 0, 0, 0};
   Show("sendmmsg_first_bad_result", Call(Sys::SYSCALL_x64_sendmmsg, PrefixBadArgs, &PrefixBad));
+  auto* ApartFirst = reinterpret_cast<struct mmsghdr*>(Backing + 3 * Page - sizeof(struct mmsghdr));
+  auto* ApartSecond = reinterpret_cast<struct mmsghdr*>(Backing + 4 * Page);
+  char ApartLow[32];
+  struct iovec ApartVectors[2] = {{ApartLow, 11}, {ApartLow, 22}};
+  *ApartFirst = {};
+  ApartFirst->msg_hdr.msg_iov = &ApartVectors[0];
+  ApartFirst->msg_hdr.msg_iovlen = 1;
+  *ApartSecond = {};
+  ApartSecond->msg_hdr.msg_iov = &ApartVectors[1];
+  ApartSecond->msg_hdr.msg_iovlen = 1;
   ArgumentStorage ApartBatch;
   uint64_t HeadersApart[6] = {3, Split + Page - sizeof(struct mmsghdr), 2, 0, 0, 0};
   Show("sendmmsg_headers_apart_result", Call(Sys::SYSCALL_x64_sendmmsg, HeadersApart, &ApartBatch));
   Show("sendmmsg_headers_apart_count", HeadersApart[2]);
+  auto* ApartHost = reinterpret_cast<struct mmsghdr*>(HeadersApart[1]);
+  Show("sendmmsg_headers_apart_first", ApartHost[0].msg_hdr.msg_iov[0].iov_len);
+  Show("sendmmsg_headers_apart_second", ApartHost[1].msg_hdr.msg_iov[0].iov_len);
+  SendCalls = 0;
+  ApartHost[0].msg_len = 11;
+  Show("sendmmsg_headers_apart_finish", FinishResult(1, &ApartBatch));
+  Show("sendmmsg_headers_apart_sent", SentLengths[0]);
+  Show("sendmmsg_headers_apart_lengths", ApartFirst->msg_len * 0x100 + ApartSecond->msg_len);
 
   struct iovec MovingVector = {reinterpret_cast<void*>(Single + 256), 32};
   const uint64_t Moving = 0x760000000000ULL;
@@ -764,21 +821,24 @@ int main() {
   uint64_t SealedHost {};
   TranslateRange(Sealed, 2 * Page, &SealedHost);
   auto* SealedHeaders = reinterpret_cast<struct mmsghdr*>(SealedHost + Page - sizeof(struct mmsghdr));
-  for (int i = 0; i < 2; ++i) {
+  for (int i = 0; i < 3; ++i) {
     SealedHeaders[i] = {};
     SealedHeaders[i].msg_hdr.msg_iov = &MovingVector;
     SealedHeaders[i].msg_hdr.msg_iovlen = 1;
   }
   Protect(Sealed + Page, Page, PROT_READ);
   ArgumentStorage SealedBatch;
-  uint64_t SealedArgs[6] = {3, Sealed + Page - sizeof(struct mmsghdr), 2, 0, 0, 0};
+  uint64_t SealedArgs[6] = {3, Sealed + Page - sizeof(struct mmsghdr), 3, 0, 0, 0};
   Show("sealed_result", Call(Sys::SYSCALL_x64_sendmmsg, SealedArgs, &SealedBatch));
+  Show("sealed_submitted", SealedArgs[2]);
   auto* SealedCopy = reinterpret_cast<struct mmsghdr*>(SealedArgs[1]);
   SealedCopy[0].msg_len = 32;
-  SealedCopy[1].msg_len = 32;
-  Show("sealed_finish", FinishResult(2, &SealedBatch));
+  SendCalls = 0;
+  Show("sealed_finish", FinishResult(1, &SealedBatch));
+  Show("sealed_later_sends", SendCalls);
   Show("sealed_first_length", SealedHeaders[0].msg_len);
   Show("sealed_second_length", SealedHeaders[1].msg_len);
+  Show("sealed_third_length", SealedHeaders[2].msg_len);
   ArgumentStorage SealedOnly;
   uint64_t SealedOnlyArgs[6] = {3, Sealed + Page, 1, 0, 0, 0};
   Show("sealed_only_result", Call(Sys::SYSCALL_x64_sendmmsg, SealedOnlyArgs, &SealedOnly));
@@ -810,6 +870,22 @@ int main() {
   Show("capget_v3_result", Call(Sys::SYSCALL_x64_capget, CapV3, &Embedded));
   uint64_t CapSetV3[6] = {reinterpret_cast<uint64_t>(CapHeader3), Split + Page - 12, 0, 0, 0, 0};
   Show("capset_v3_result", Call(Sys::SYSCALL_x64_capset, CapSetV3, &Embedded));
+  uint32_t CapGuest[2] = {0x19980330, 0};
+  ArgumentStorage CapCopy;
+  uint64_t CapCopyArgs[6] = {reinterpret_cast<uint64_t>(CapGuest), Split + Page - 12, 0, 0, 0, 0};
+  Show("capget_copy_result", Call(Sys::SYSCALL_x64_capget, CapCopyArgs, &CapCopy));
+  Show("capget_copy_private", CapCopyArgs[0] != reinterpret_cast<uint64_t>(CapGuest));
+  CapGuest[0] = 0x20080522;
+  Show("capget_copy_version", reinterpret_cast<const uint32_t*>(CapCopyArgs[0])[0]);
+  Show("capget_copy_finish", FinishResult(0, &CapCopy));
+  Show("capget_copy_guest_version", CapGuest[0]);
+  uint32_t CapUnknown[2] = {0x1234, 0};
+  ArgumentStorage CapInvalid;
+  uint64_t CapInvalidArgs[6] = {reinterpret_cast<uint64_t>(CapUnknown), Single + 64, 0, 0, 0, 0};
+  Show("capget_invalid_result", Call(Sys::SYSCALL_x64_capget, CapInvalidArgs, &CapInvalid));
+  reinterpret_cast<uint32_t*>(CapInvalidArgs[0])[0] = 0x20080522;
+  Show("capget_invalid_finish", FinishResult(static_cast<uint64_t>(-EINVAL), &CapInvalid));
+  Show("capget_invalid_version", CapUnknown[0]);
   const uint32_t HandleBytes[] = {8, 16};
   const char* HandleNames[] = {"name_to_handle_fits_result", "name_to_handle_large_result"};
   const char* OpenNames[] = {"open_by_handle_fits_result", "open_by_handle_large_result"};
@@ -821,6 +897,15 @@ int main() {
     uint64_t OpenArgs[6] = {3, Split + Page - 16, 0, 0, 0, 0};
     Show(OpenNames[i], Call(Sys::SYSCALL_x64_open_by_handle_at, OpenArgs, &Embedded));
   }
+  const uint32_t OversizedHandle = 1000;
+  std::memcpy(SplitEnd - 4, &OversizedHandle, 4);
+  uint64_t HandleHeaderSplit[6] = {static_cast<uint64_t>(AT_FDCWD), reinterpret_cast<uint64_t>("x"), Split + Page - 4, reinterpret_cast<uint64_t>(&MountId), 0, 0};
+  Show("name_to_handle_header_split_result", Call(Sys::SYSCALL_x64_name_to_handle_at, HandleHeaderSplit, &Embedded));
+  uint64_t OpenHeaderSplit[6] = {3, Split + Page - 4, 0, 0, 0, 0};
+  Show("open_by_handle_header_split_result", Call(Sys::SYSCALL_x64_open_by_handle_at, OpenHeaderSplit, &Embedded));
+  std::memcpy(SplitEnd - 8, &OversizedHandle, 4);
+  uint64_t OpenHeaderFits[6] = {3, Split + Page - 8, 0, 0, 0, 0};
+  Show("open_by_handle_header_fits_result", Call(Sys::SYSCALL_x64_open_by_handle_at, OpenHeaderFits, &Embedded));
   const uint32_t RequestSizes[] = {24, 32};
   const char* RequestNames[] = {"statmount_fits_result", "statmount_large_result"};
   for (int i = 0; i < 2; ++i) {
@@ -832,6 +917,77 @@ int main() {
   Show("landlock_path_result", Call(Sys::SYSCALL_x64_landlock_add_rule, PathRule, &Embedded));
   uint64_t PortRule[6] = {3, 2, Split + Page - 12, 0, 0, 0};
   Show("landlock_port_result", Call(Sys::SYSCALL_x64_landlock_add_rule, PortRule, &Embedded));
+
+  const uint64_t Nameless = 0x740000000000ULL;
+  Map(Nameless, 2 * Page, PROT_READ | PROT_WRITE, Anonymous, -1, 0);
+  uint64_t NamelessHost {};
+  TranslateRange(Nameless, 2 * Page, &NamelessHost);
+  const uint64_t NamelessGuestHeader = Nameless + Page - 16;
+  auto* NamelessHeader = reinterpret_cast<struct msghdr*>(NamelessHost + Page - 16);
+  struct iovec NamelessVector = {reinterpret_cast<void*>(Single + 128), 64};
+  *NamelessHeader = {};
+  NamelessHeader->msg_iov = &NamelessVector;
+  NamelessHeader->msg_iovlen = 1;
+  Protect(Nameless, Page, PROT_READ);
+  ArgumentStorage NamelessReceive;
+  uint64_t NamelessArgs[6] = {3, NamelessGuestHeader, 0, 0, 0, 0};
+  Show("recvmsg_nameless_result", Call(Sys::SYSCALL_x64_recvmsg, NamelessArgs, &NamelessReceive));
+  NamelessReceive.Message.msg_flags = MSG_TRUNC;
+  Show("recvmsg_nameless_finish", FinishResult(64, &NamelessReceive));
+  Show("recvmsg_nameless_flags", NamelessHeader->msg_flags);
+  char NameBuffer[16];
+  ArgumentStorage NamedReceive;
+  uint64_t NamedArgs[6] = {3, NamelessGuestHeader, 0, 0, 0, 0};
+  Call(Sys::SYSCALL_x64_recvmsg, NamedArgs, &NamedReceive);
+  NamedReceive.Message.msg_name = NameBuffer;
+  Show("recvmsg_named_finish", FinishResult(64, &NamedReceive));
+
+  const uint64_t Flagged = 0x730000000000ULL;
+  Map(Flagged, 2 * Page, PROT_READ | PROT_WRITE, Anonymous, -1, 0);
+  uint64_t FlaggedHost {};
+  TranslateRange(Flagged, 2 * Page, &FlaggedHost);
+  auto* FlaggedHeader = reinterpret_cast<struct msghdr*>(FlaggedHost + Page - offsetof(struct msghdr, msg_flags));
+  *FlaggedHeader = {};
+  FlaggedHeader->msg_iov = &NamelessVector;
+  FlaggedHeader->msg_iovlen = 1;
+  FlaggedHeader->msg_controllen = 99;
+  Protect(Flagged + Page, Page, PROT_READ);
+  ArgumentStorage FlaggedReceive;
+  uint64_t FlaggedArgs[6] = {3, Flagged + Page - offsetof(struct msghdr, msg_flags), 0, 0, 0, 0};
+  Show("recvmsg_flags_first_result", Call(Sys::SYSCALL_x64_recvmsg, FlaggedArgs, &FlaggedReceive));
+  FlaggedReceive.Message.msg_controllen = 0;
+  Show("recvmsg_flags_first_finish", FinishResult(64, &FlaggedReceive));
+  Show("recvmsg_flags_first_controllen", FlaggedHeader->msg_controllen);
+
+  const uint64_t Blocks = 0x720000000000ULL;
+  Map(Blocks, Page, PROT_READ | PROT_WRITE, Anonymous, -1, 0);
+  uint64_t BlocksHost {};
+  TranslateRange(Blocks, Page, &BlocksHost);
+  auto* KeptBlock = reinterpret_cast<TestIocb*>(BlocksHost);
+  *KeptBlock = {};
+  KeptBlock->Buffer = Single + 768;
+  KeptBlock->Bytes = 64;
+  uint64_t KeptList[1] = {Blocks};
+  ArgumentStorage KeptSubmit;
+  uint64_t KeptArgs[6] = {1, 1, reinterpret_cast<uint64_t>(KeptList), 0, 0, 0};
+  Show("io_submit_kept_result", Call(Sys::SYSCALL_x64_io_submit, KeptArgs, &KeptSubmit));
+  Show("io_submit_kept_patched", KeptBlock->Buffer - Base);
+  FinishResult(static_cast<uint64_t>(-EFAULT), &KeptSubmit);
+  Show("io_submit_kept_restored", KeptBlock->Buffer - Single);
+  ArgumentStorage ReplacedSubmit;
+  uint64_t ReplacedArgs[6] = {1, 1, reinterpret_cast<uint64_t>(KeptList), 0, 0, 0};
+  Show("io_submit_replaced_result", Call(Sys::SYSCALL_x64_io_submit, ReplacedArgs, &ReplacedSubmit));
+  Unmap(Blocks, Page);
+  auto* UnrelatedBlock = static_cast<TestIocb*>(mmap(reinterpret_cast<void*>(BlocksHost), Page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0));
+  Map(Blocks, Page, PROT_READ | PROT_WRITE, Anonymous, -1, 0);
+  uint64_t ReplacementHost {};
+  TranslateRange(Blocks, Page, &ReplacementHost);
+  auto* ReplacementBlock = reinterpret_cast<TestIocb*>(ReplacementHost);
+  ReplacementBlock->Buffer = 0x1234;
+  FinishResult(1, &ReplacedSubmit);
+  Show("io_submit_replaced_unrelated_placed", reinterpret_cast<uint64_t>(UnrelatedBlock) == BlocksHost && ReplacementHost != BlocksHost);
+  Show("io_submit_replaced_unrelated", UnrelatedBlock->Buffer);
+  Show("io_submit_replaced_new", ReplacementBlock->Buffer);
   return 0;
 }
 """
@@ -1031,7 +1187,12 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertEqual(self.value("sendmmsg_high_base"), 256)
         self.assertEqual(self.value("sendmmsg_low_base"), 1)
         self.assertEqual(self.value("sendmmsg_guest_untouched"), 256)
+        self.assertEqual(self.value("sendmmsg_submitted"), 1)
+        self.assertEqual(self.value("sendmmsg_finish"), 2)
+        self.assertEqual(self.value("sendmmsg_later_sends"), 1)
         self.assertEqual(self.value("sendmmsg_lengths"), 0x2010)
+        self.assertEqual(self.value("sendmmsg_refused_finish"), 1)
+        self.assertEqual(self.value("sendmmsg_refused_lengths"), 0x2000)
         self.assertEqual(self.value("recvmmsg_result"), 0)
         self.assertEqual(self.value("recvmmsg_copied"), 1)
         self.assertEqual(self.value("recvmmsg_base"), 512)
@@ -1107,6 +1268,19 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertEqual(self.value("io_submit_partial_restored"), 768)
         self.assertEqual(self.value("io_submit_first_bad_result"), self.efault())
 
+    def test_aio_restores_only_reach_the_patched_control_block(self):
+        self.assertEqual(self.value("io_submit_kept_result"), 0)
+        self.assertEqual(self.value("io_submit_kept_patched"), 768)
+        self.assertEqual(self.value("io_submit_kept_restored"), 768)
+        self.assertEqual(self.value("io_submit_replaced_result"), 0)
+        self.assertEqual(self.value("io_submit_replaced_unrelated_placed"), 1)
+        self.assertEqual(self.value("io_submit_replaced_unrelated"), 0)
+        self.assertEqual(self.value("io_submit_replaced_new"), 0x1234)
+        lines = added_lines(PATCH.read_text(), SOURCE)
+        lock = "auto lk = FEXCore::MaskSignalsAndLockMutex<std::shared_lock>(FEX::HLE::_SyscallHandler->VMATracking.Mutex);"
+        self.assertIn(lock, block(lines, "uint64_t TranslateIoSubmit("))
+        self.assertIn(lock, block(lines, "uint64_t FinishSyscallArguments("))
+
     def test_aio_completions_report_guest_control_blocks(self):
         self.assertEqual(self.value("io_getevents_result"), 0)
         self.assertEqual(self.value("io_getevents_object"), 1536)
@@ -1145,7 +1319,12 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertEqual(self.value("sendmmsg_prefix_count"), 1)
         self.assertEqual(self.value("sendmmsg_first_bad_result"), self.efault())
         self.assertEqual(self.value("sendmmsg_headers_apart_result"), 0)
-        self.assertEqual(self.value("sendmmsg_headers_apart_count"), 2)
+        self.assertEqual(self.value("sendmmsg_headers_apart_count"), 1)
+        self.assertEqual(self.value("sendmmsg_headers_apart_first"), 11)
+        self.assertEqual(self.value("sendmmsg_headers_apart_second"), 22)
+        self.assertEqual(self.value("sendmmsg_headers_apart_finish"), 2)
+        self.assertEqual(self.value("sendmmsg_headers_apart_sent"), 22)
+        self.assertEqual(self.value("sendmmsg_headers_apart_lengths"), 0x0B16)
 
     def test_message_results_return_through_the_current_guest_mapping(self):
         self.assertEqual(self.value("moved_result"), 0)
@@ -1156,9 +1335,12 @@ class GuestHighMemoryTest(unittest.TestCase):
 
     def test_unwritable_message_lengths_are_not_counted(self):
         self.assertEqual(self.value("sealed_result"), 0)
+        self.assertEqual(self.value("sealed_submitted"), 1)
         self.assertEqual(self.value("sealed_finish"), 1)
+        self.assertEqual(self.value("sealed_later_sends"), 1)
         self.assertEqual(self.value("sealed_first_length"), 32)
         self.assertEqual(self.value("sealed_second_length"), 0)
+        self.assertEqual(self.value("sealed_third_length"), 0)
         self.assertEqual(self.value("sealed_only_result"), 0)
         self.assertEqual(self.value("sealed_only_finish"), self.efault())
 
@@ -1176,10 +1358,32 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertEqual(self.value("name_to_handle_large_result"), self.efault())
         self.assertEqual(self.value("open_by_handle_fits_result"), 0)
         self.assertEqual(self.value("open_by_handle_large_result"), self.efault())
+        self.assertEqual(self.value("name_to_handle_header_split_result"), self.efault())
+        self.assertEqual(self.value("open_by_handle_header_split_result"), self.efault())
+        self.assertEqual(self.value("open_by_handle_header_fits_result"), 0)
         self.assertEqual(self.value("statmount_fits_result"), 0)
         self.assertEqual(self.value("statmount_large_result"), self.efault())
         self.assertEqual(self.value("landlock_path_result"), 0)
         self.assertEqual(self.value("landlock_port_result"), self.efault())
+
+    def test_capability_calls_use_one_private_header(self):
+        self.assertEqual(self.value("capget_copy_result"), 0)
+        self.assertEqual(self.value("capget_copy_private"), 1)
+        self.assertEqual(self.value("capget_copy_version"), 0x19980330)
+        self.assertEqual(self.value("capget_copy_finish"), 0)
+        self.assertEqual(self.value("capget_copy_guest_version"), 0x20080522)
+        self.assertEqual(self.value("capget_invalid_result"), 0)
+        self.assertEqual(self.value("capget_invalid_finish"), (1 << 64) - 22)
+        self.assertEqual(self.value("capget_invalid_version"), 0x20080522)
+
+    def test_received_fields_follow_the_kernel_write_order(self):
+        self.assertEqual(self.value("recvmsg_nameless_result"), 0)
+        self.assertEqual(self.value("recvmsg_nameless_finish"), 64)
+        self.assertEqual(self.value("recvmsg_nameless_flags"), 0x20)
+        self.assertEqual(self.value("recvmsg_named_finish"), self.efault())
+        self.assertEqual(self.value("recvmsg_flags_first_result"), 0)
+        self.assertEqual(self.value("recvmsg_flags_first_finish"), self.efault())
+        self.assertEqual(self.value("recvmsg_flags_first_controllen"), 99)
 
     def test_newer_syscalls_have_fallback_numbers(self):
         names = set(re.findall(r"SYSCALL_x64_(\w+)", "\n".join(added_lines(PATCH.read_text(), SOURCE))))
