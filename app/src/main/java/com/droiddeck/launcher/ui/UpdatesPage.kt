@@ -705,19 +705,21 @@ private fun TestList(tests: List<Release>, me: AppUpdates.Installed, u: UpdatesS
     val oldShown = showOld || followedOld || needle.isNotEmpty()
     val followed = u.follow.pr.takeIf { u.follow.channel == Channel.TEST }
     val rowShown = followed != null && (ready.any { it.pr == followed } || (oldShown && old.any { it.pr == followed }))
-    if (!rowShown) status(false)
-    Column(Modifier.padding(start = 18.dp, top = if (rowShown) 0.dp else 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (tests.size > 5 || query.isNotEmpty()) AdbTextField(
-            value = query, onValueChange = { query = it }, label = stringResource(R.string.upd_tests_find),
-            keyboardType = KeyboardType.Text, imeAction = ImeAction.Search, compact = true, showLabel = false,
-            placeholder = stringResource(R.string.upd_tests_find), modifier = Modifier.fillMaxWidth(),
-        )
-        if (matches.isEmpty()) Text(stringResource(R.string.upd_tests_no_match), fontSize = 12.5.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(4.dp))
-        ready.forEach { t -> TestRow(t, followed == t.pr, status = status) { ua.onFollow(Follow(Channel.TEST, t.pr)) } }
-        if (old.isNotEmpty()) {
-            MoreLink(stringResource(R.string.upd_tests_old, old.size, me.versionCode), "tests:old") { showOld = !showOld }
-            if (oldShown) old.forEach { t ->
-                TestRow(t, followed == t.pr, tooOld = true, status = status) { ua.onFollow(Follow(Channel.TEST, t.pr)) }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (!rowShown) status(false)
+        Column(Modifier.padding(start = 18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (tests.size > 5 || query.isNotEmpty()) AdbTextField(
+                value = query, onValueChange = { query = it }, label = stringResource(R.string.upd_tests_find),
+                keyboardType = KeyboardType.Text, imeAction = ImeAction.Search, compact = true, showLabel = false,
+                placeholder = stringResource(R.string.upd_tests_find), modifier = Modifier.fillMaxWidth(),
+            )
+            if (matches.isEmpty()) Text(stringResource(R.string.upd_tests_no_match), fontSize = 12.5.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(4.dp))
+            ready.forEach { t -> TestRow(t, followed == t.pr, status = status) { ua.onFollow(Follow(Channel.TEST, t.pr)) } }
+            if (old.isNotEmpty()) {
+                MoreLink(stringResource(R.string.upd_tests_old, old.size, me.versionCode), "tests:old") { showOld = !showOld }
+                if (oldShown) old.forEach { t ->
+                    TestRow(t, followed == t.pr, tooOld = true, status = status) { ua.onFollow(Follow(Channel.TEST, t.pr)) }
+                }
             }
         }
     }
