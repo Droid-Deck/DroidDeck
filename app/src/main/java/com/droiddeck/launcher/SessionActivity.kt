@@ -6495,7 +6495,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         displayManager.unregisterDisplayListener(displayListener)
         com.droiddeck.launcher.input.DualScreen.unwatchTaken(bottomScreenListener)
         contentResolver.unregisterContentObserver(refreshSettingObserver)
-        if (!screenIsOff()) closeSecondScreen(reset = false)
+        // Closing the presentation removes the docked Agent page and unregisters its picker.
+        if (com.droiddeck.launcher.session.SessionVisibilityPolicy.shouldCloseSecondScreenOnStop(
+                screenOff = screenIsOff(),
+                dockedDrawerOpen = menuShownOnBottom(),
+                attachmentPickerOpen = com.droiddeck.launcher.agent.AgentAttachments.picking,
+            )
+        ) closeSecondScreen(reset = false)
         sessionTextInput.stop()
         startedScreens = (startedScreens - 1).coerceAtLeast(0)
         updateGlassesScreen()
