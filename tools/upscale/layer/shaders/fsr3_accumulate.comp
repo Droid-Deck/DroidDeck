@@ -11,6 +11,7 @@ layout(set = 0, binding = 1) uniform sampler2D u_dilated_mv; // rw x rh RG16F di
 layout(set = 0, binding = 2) uniform sampler2D u_lock_mask;  // rw x rh RGBA16F disocclusion/luma
 layout(set = 0, binding = 3) uniform sampler2D u_hist_prev;  // ow x oh RGBA16F previous frame (LINEAR)
 layout(set = 0, binding = 4, rgba16f) writeonly uniform image2D u_hist_cur;
+layout(set = 0, binding = 5) uniform sampler2D u_exposure;   // optional 1x1 ExposureTexture
 
 layout(push_constant) uniform PC {
     vec2  u_jitter;
@@ -22,9 +23,33 @@ layout(push_constant) uniform PC {
     uint  rh;
     uint  ow;
     uint  oh;
-    uint  flags; // bit 3: reset
+    uint  flags; // bit 3: reset, bit 5: has_exposure_tex
+    uint  col_base;
+    uint  dep_base;
+    uint  mv_base;
+    uint  react_base;
     uint  pad0;
 } pc;
+
+ivec2 unpackBase(uint b) {
+    return ivec2(int(b & 0xFFFFu), int(b >> 16u));
+}
+
+float getExposure() {
+    float e = pc.u_expo;
+    if ((pc.flags & 32u) != 0u) {
+        float te = texelFetch(u_exposure, ivec2(0), 0).r;
+        if (!isnan(te) && !isinf(te) && te > 1e-4 && te < 1e4) {
+            e *= te;
+        }
+    }
+    return clamp(e, 1e-4, 1e4);
+}
+
+vec3 safeColor(vec3 c) {
+    if (any(isnan(c)) || any(isinf(c))) return vec3(0.0);
+    return clamp(c, vec3(0.0), vec3(64000.0));
+}
 
 const float PI = 3.14159265359;
 
@@ -122,8 +147,10 @@ void main() {
     if (tid.x >= pc.ow || tid.y >= pc.oh) return;
 
     ivec2 col_sz  = textureSize(u_color, 0);
+    ivec2 c_base  = unpackBase(pc.col_base);
+    ivec2 c_max   = col_sz - ivec2(1);
     ivec2 r_lim   = ivec2(int(pc.rw) - 1, int(pc.rh) - 1);
-    ivec2 col_lim = min(r_lim, col_sz - ivec2(1));
+    float eff_expo = getExposure();
 
     vec2 out_size = vec2(pc.ow, pc.oh);
     vec2 ren_size = vec2(pc.rw, pc.rh);
@@ -154,8 +181,9 @@ void main() {
 
     for (int dy = -1; dy <= 1; ++dy) {
         for (int dx = -1; dx <= 1; ++dx) {
-            ivec2 q = clamp(lr_c + ivec2(dx, dy), ivec2(0), col_lim);
-            vec3 raw_c = max(texelFetch(u_color, q, 0).rgb, vec3(0.0)) * pc.u_expo;
+            ivec2 pq = clamp(lr_c + ivec2(dx, dy), ivec2(0), r_lim);
+            ivec2 q  = clamp(c_base + pq, ivec2(0), c_max);
+            vec3 raw_c = safeColor(texelFetch(u_color, q, 0).rgb) * eff_expo;
             vec3 tm = tonemap(raw_c);
             vec3 ycc = rgbToYCoCg(tm);
 
@@ -201,7 +229,7 @@ void main() {
         accum_conf = 1.0 / 16.0;
     } else {
         vec4 prev_sample = sampleHistoryCatmullRom(prev_uv, out_size);
-        vec3 hist_tm = tonemap(prev_sample.rgb * pc.u_expo);
+        vec3 hist_tm = tonemap(safeColor(prev_sample.rgb) * eff_expo);
         vec3 hist_ycc = rgbToYCoCg(hist_tm);
 
         // Variance-guided YCoCg clipping (tighter on moving/disoccluded edges -> ZERO trails!)
@@ -235,6 +263,6 @@ void main() {
         accum_conf = clamp(mix(prev_conf + 1.0 / 16.0, 1.0 / 16.0, react), 1.0 / 16.0, 1.0);
     }
 
-    vec3 out_lin = clamp(untonemap(out_tm) / max(pc.u_expo, 1e-6), vec3(0.0), vec3(64000.0));
+    vec3 out_lin = clamp(untonemap(out_tm) / max(eff_expo, 1e-6), vec3(0.0), vec3(64000.0));
     imageStore(u_hist_cur, ivec2(tid), vec4(out_lin, accum_conf));
 }

@@ -20,9 +20,15 @@
 #include <string.h>
 #include <stdio.h>
 #include <ctype.h>
+#include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <sched.h>
+#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 #include <sys/mman.h>
+#include <sys/system_properties.h>
 
 #include "fsr4_seam_proto.h"
 #include "fsr4_pipeline.h"
@@ -132,10 +138,30 @@ typedef struct {
 } ImgEnt;
 
 typedef struct {
+    pthread_mutex_t mu;
+    int      mu_init;
+    VkFence  fences[2];
+    int      fence_armed[2];
+    uint32_t frame_idx;
+    int64_t  next_target_ns;
+    int      last_fps_limit;
+} WlReflexPacer;
+
+// Zero-root Android 12+ ADPF (APerformanceHint) per-frame Vulkan hint session
+typedef struct {
+    void    *session;
+    int32_t  tid;
+    int64_t  target_ns;
+    int64_t  frame_start_ns;
+    int      init_failed;
+} WlAdpfHint;
+
+typedef struct {
     void *key;
     VkDevice device;
     VkPhysicalDevice phys_dev;
     InstCtx *inst;
+    int pacer_only;
     PFN_vkGetDeviceProcAddr next_gdpa;
     PFN_vkDestroyDevice DestroyDevice;
     PFN_vkCreateBuffer CreateBuffer;
@@ -147,8 +173,19 @@ typedef struct {
     PFN_vkDestroyImage DestroyImage;
     PFN_vkCmdUpdateBuffer CmdUpdateBuffer;
 
+    PFN_vkQueuePresentKHR QueuePresentKHR;
+    PFN_vkQueueSubmit QueueSubmit;
+    PFN_vkCreateFence CreateFence;
+    PFN_vkDestroyFence DestroyFence;
+    PFN_vkWaitForFences WaitForFences;
+    PFN_vkResetFences ResetFences;
+    WlReflexPacer pacer;
+    WlAdpfHint adpf;
+
     WlVkDispatch disp;
     WlFsr4Pipeline *pipe;
+    int has_supported_npu;
+    int64_t last_present_ns;
     WlGpuTimer xess_timer;
     uint32_t xess_timer_slot;
 
@@ -165,6 +202,22 @@ static DevCtx *g_devs[MAX_DEVICES];
 static char g_real_gpu_name[128] = "Unknown";
 static volatile int g_rdr2_patched = 0; /* 0=not rdr2, 1=partial, 2=full */
 static volatile int g_rdr2_scan_done = 0;
+
+// DroidDeck decides whether this phone's NPU can run (UpscaleComponent.npu(): the vendor's own QNN runtime or
+// the bundled v79/v81 files) and passes DROIDDECK_UPSCALE_NPU=1; no SoC list here, so any HTP generation works.
+static int detect_supported_npu(const char *gpu_name) {
+    (void)gpu_name;
+    const char *npu = dd_upscale_env("NPU");
+    return (npu && !strcmp(npu, "1")) ? 1 : 0;
+}
+
+static int has_external_banana_pack(void) {
+    const char *dir = dd_upscale_dir();
+    if (!dir) return 0;
+    char p[640];
+    snprintf(p, sizeof p, "%s/1080/performance/pass-01-npu.spv", dir);
+    return access(p, R_OK) == 0;
+}
 
 static uint8_t *scan_bytes_mask(uint8_t *base, size_t len, const uint8_t *pat, const uint8_t *mask, size_t plen) {
     if (!base || len < plen || plen == 0) return NULL;
@@ -360,6 +413,7 @@ static const char *api_source_name(uint32_t api) {
         case WLFSR4_API_FFX_DX12:  return "FSR 4 (DX12)";
         case WLFSR4_API_NGX_VK:    return "DLSS (Vulkan)";
         case WLFSR4_API_NGX_DX12:  return "DLSS (DX12)";
+        case WLFSR4_API_NGX_DX11:  return "DLSS (DX11)";
         case WLFSR4_API_XESS_VK:   return "XeSS (Vulkan)";
         case WLFSR4_API_XESS_DX12: return "XeSS (DX12)";
         case WLFSR4_API_FSR3_VK:   return "FSR 3 (Vulkan)";
@@ -394,42 +448,55 @@ static const char *quality_mode_name(uint32_t qm, uint32_t rw, uint32_t ow) {
 
 static const char *backend_id_str(int backend) {
     switch (backend) {
+        case WL_FSR_BACKEND_AUTO:            return "auto";
         case WL_FSR_BACKEND_FSR3_GPU:        return "fsr3_gpu";
         case WL_FSR_BACKEND_XESS3_GPU:       return "xess3_gpu";
-        case WL_FSR_BACKEND_FSR4_0_NPU:      return "fsr4_0_npu";
+        case WL_FSR_BACKEND_SGSR2_GPU:       return "sgsr2_gpu";
         case WL_FSR_BACKEND_FSR4_1_LITE_NPU: return "fsr4_1_lite_npu";
-        case WL_FSR_BACKEND_FSR4_1_FULL_NPU: return "fsr4_1_full_npu";
         case WL_FSR_BACKEND_FSR4_1_LITE_GPU: return "fsr4_1_lite_gpu";
+        case WL_FSR_BACKEND_FSR4_1_FULL_NPU: return "fsr4_1_full_npu";
         case WL_FSR_BACKEND_FSR4_1_FULL_GPU: return "fsr4_1_full_gpu";
-        default:                             return "fsr4_1_lite_gpu";
+        default:                             return "auto";
     }
 }
 
 static const char *backend_default_tag(int backend) {
     switch (backend) {
+        case WL_FSR_BACKEND_AUTO:            return "Auto";
         case WL_FSR_BACKEND_FSR3_GPU:        return "FSR3.1-GPU";
         case WL_FSR_BACKEND_XESS3_GPU:       return "XeSS3-DP4a";
-        case WL_FSR_BACKEND_FSR4_0_NPU:      return "FSR4.0-NPU";
+        case WL_FSR_BACKEND_SGSR2_GPU:       return "SGSR2-Adreno";
         case WL_FSR_BACKEND_FSR4_1_LITE_NPU: return "FSR4.1-Lite-NPU";
-        case WL_FSR_BACKEND_FSR4_1_FULL_NPU: return "FSR4.1-Full-NPU";
         case WL_FSR_BACKEND_FSR4_1_LITE_GPU: return "FSR4.1-Lite-GPU";
+        case WL_FSR_BACKEND_FSR4_1_FULL_NPU: return "FSR4.1-Full-NPU";
         case WL_FSR_BACKEND_FSR4_1_FULL_GPU: return "FSR4.1-Full-GPU";
-        default:                             return "FSR4.1-Lite-GPU";
+        default:                             return "Auto";
     }
 }
 
 static int parse_backend_str(const char *v) {
-    if (!v || !*v) return WL_FSR_BACKEND_FSR4_1_LITE_GPU;
+    if (!v || !*v) return WL_FSR_BACKEND_AUTO;
     while (*v == ' ' || *v == '\t') v++;
-    if (!strncmp(v, "xess3", 5) || !strncmp(v, "xess", 4)) return WL_FSR_BACKEND_XESS3_GPU;
-    if (!strncmp(v, "fsr4_1_lite_gpu", 15) || !strncmp(v, "412_lite_gpu", 12)) return WL_FSR_BACKEND_FSR4_1_LITE_GPU;
-    if (!strncmp(v, "fsr4_1_full_gpu", 15) || !strncmp(v, "412_full_gpu", 12)) return WL_FSR_BACKEND_FSR4_1_FULL_GPU;
-    if (!strncmp(v, "fsr4_1_lite_npu", 15) || !strncmp(v, "412_lite_npu", 12)) return WL_FSR_BACKEND_FSR4_1_LITE_NPU;
-    if (!strncmp(v, "fsr4_1_full_npu", 15) || !strncmp(v, "412_full_npu", 12)) return WL_FSR_BACKEND_FSR4_1_FULL_NPU;
-    if (!strncmp(v, "fsr4_0_npu", 10) || !strncmp(v, "fsr4_npu", 8) || !strncmp(v, "fsr4", 4) || !strncmp(v, "npu", 3))
-        return WL_FSR_BACKEND_FSR4_0_NPU;
-    if (!strncmp(v, "fsr3", 4) || !strncmp(v, "gpu", 3)) return WL_FSR_BACKEND_FSR3_GPU;
-    return WL_FSR_BACKEND_FSR4_1_LITE_GPU;
+    if (!strncmp(v, "auto", 4)) return WL_FSR_BACKEND_AUTO;
+    // DroidDeck keeps Intel's XeSS 3 (the bridge runs the official runtime) and names FSR 4 on the NPU after the
+    // full model, which replaced FSR 4.0.2 there.
+    if (!strncmp(v, "xess", 4)) return WL_FSR_BACKEND_XESS3_GPU;
+    if (!strncmp(v, "fsr4_0_npu", 10) || !strncmp(v, "fsr4_npu", 8)) return WL_FSR_BACKEND_FSR4_1_FULL_NPU;
+    if (!strncmp(v, "sgsr2", 5) || !strncmp(v, "snapdragon", 10) || !strncmp(v, "gsr2", 4))
+        return WL_FSR_BACKEND_SGSR2_GPU;
+    if (!strncmp(v, "fsr4_1_full_npu", 15) || !strncmp(v, "411_full_npu", 12) || !strncmp(v, "412_full_npu", 12))
+        return WL_FSR_BACKEND_FSR4_1_FULL_NPU;
+    if (!strncmp(v, "fsr4_1_full_gpu", 15) || !strncmp(v, "411_full_gpu", 12) || !strncmp(v, "412_full_gpu", 12))
+        return WL_FSR_BACKEND_FSR4_1_FULL_GPU;
+    if (!strncmp(v, "fsr4_1_lite_gpu", 15) || !strncmp(v, "412_lite_gpu", 12))
+        return WL_FSR_BACKEND_FSR4_1_LITE_GPU;
+    if (!strncmp(v, "fsr4_1_lite_npu", 15) || !strncmp(v, "412_lite_npu", 12) ||
+        !strncmp(v, "fsr4_0_npu", 10) || !strncmp(v, "fsr4_npu", 8) ||
+        !strncmp(v, "fsr4", 4) || !strncmp(v, "npu", 3))
+        return WL_FSR_BACKEND_FSR4_1_LITE_NPU;
+    if (!strncmp(v, "fsr3", 4) || !strncmp(v, "xess", 4) || !strncmp(v, "gpu", 3))
+        return WL_FSR_BACKEND_FSR3_GPU;
+    return WL_FSR_BACKEND_AUTO;
 }
 
 typedef struct {
@@ -437,7 +504,37 @@ typedef struct {
     int   backend;
     int   npu_sync;
     float sharpness;
+    int   fps_limit;
+    int   anti_throttle;
+    float thermal_headroom;
+    float batt_temp_c;
 } LiveCtrlState;
+
+static int is_pacer_only_mode(void) {
+    const char *v = dd_upscale_env("PACER_ONLY");
+    return v && v[0] == '1';
+}
+
+static int64_t monotonic_now_ns(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;
+}
+
+static void touch_pacer_heartbeat(void) {
+    static uint64_t last_hb_ms = 0;
+    uint64_t now = layer_now_ms();
+    if (now - last_hb_ms < 500ULL) return;
+    last_hb_ms = now;
+    const char *p = dd_upscale_env("PACER_HB_FILE");
+    if (!p || !*p) return;
+    int fd = open(p, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (fd >= 0) {
+        const char buf[2] = { '1', '\n' };
+        (void)write(fd, buf, sizeof(buf));
+        close(fd);
+    }
+}
 
 static uint64_t pack_live_ctrl(const LiveCtrlState *c) {
     uint64_t v = ((uint64_t)(c->backend & 0xFF));
@@ -452,12 +549,14 @@ static uint64_t pack_live_ctrl(const LiveCtrlState *c) {
 }
 
 static void read_live_ctrl(LiveCtrlState *out) {
-    static LiveCtrlState cached = { 1, -1, 0, -1.0f };
+    static pthread_mutex_t ctrl_mu = PTHREAD_MUTEX_INITIALIZER;
+    static LiveCtrlState cached = { 1, -1, 0, -1.0f, 0, 0, -1.0f, 0.0f };
     static uint64_t last_check_ms = 0;
+    pthread_mutex_lock(&ctrl_mu);
     if (cached.backend < 0) {
         const char *env_b = dd_upscale_env("BACKEND");
         if (!env_b) env_b = dd_upscale_env("ENGINE");
-        cached.backend = env_b ? parse_backend_str(env_b) : WL_FSR_BACKEND_FSR4_0_NPU;
+        cached.backend = env_b ? parse_backend_str(env_b) : WL_FSR_BACKEND_AUTO;
         // Async NPU unless NPU_SYNC=1 ("sync" and "true" kept for upstream launchers).
         const char *env_sync = dd_upscale_env("NPU_SYNC");
         cached.npu_sync = (env_sync && (!strcmp(env_sync, "1") || !strcmp(env_sync, "sync") || !strcmp(env_sync, "true"))) ? 1 : 0;
@@ -465,9 +564,18 @@ static void read_live_ctrl(LiveCtrlState *out) {
         cached.sharpness = (env_sh && *env_sh) ? (float)atof(env_sh) : 0.55f;
         if (cached.sharpness < 0.0f) cached.sharpness = 0.0f;
         if (cached.sharpness > 1.0f) cached.sharpness = 1.0f;
+        const char *env_fps = dd_upscale_env("FPS_LIMIT");
+        int fl = (env_fps && *env_fps) ? atoi(env_fps) : 0;
+        if (fl < 0) fl = 0;
+        if (fl > 1000) fl = 1000;
+        cached.fps_limit = fl;
+        const char *env_at = dd_upscale_env("ANTI_THROTTLE");
+        cached.anti_throttle = (env_at && (env_at[0] == '1' || !strcmp(env_at, "true") || !strcmp(env_at, "on"))) ? 1 : 0;
+        cached.thermal_headroom = -1.0f;
+        cached.batt_temp_c = 0.0f;
     }
     uint64_t now = layer_now_ms();
-    if (now - last_check_ms >= 200ULL) {
+    if (now - last_check_ms >= 100ULL) {
         last_check_ms = now;
         const char *p = dd_upscale_env("CTRL_FILE");
         if (p) {
@@ -488,6 +596,18 @@ static void read_live_ctrl(LiveCtrlState *out) {
                         if (sh < 0.0f) sh = 0.0f;
                         if (sh > 1.0f) sh = 1.0f;
                         cached.sharpness = sh;
+                    } else if (strncmp(buf, "fps_limit=", 10) == 0) {
+                        int fl = atoi(buf + 10);
+                        if (fl < 0) fl = 0;
+                        if (fl > 1000) fl = 1000;
+                        cached.fps_limit = fl;
+                    } else if (strncmp(buf, "anti_throttle=", 14) == 0) {
+                        const char *v = buf + 14;
+                        cached.anti_throttle = (v[0] == '1' || strncmp(v, "true", 4) == 0 || strncmp(v, "on", 2) == 0) ? 1 : 0;
+                    } else if (strncmp(buf, "thermal_headroom=", 17) == 0) {
+                        cached.thermal_headroom = (float)atof(buf + 17);
+                    } else if (strncmp(buf, "batt_temp_c=", 12) == 0) {
+                        cached.batt_temp_c = (float)atof(buf + 12);
                     } else if (strncmp(buf, "enabled=", 8) == 0) {
                         const char *v = buf + 8;
                         cached.enabled = !(v[0] == '0' || strncmp(v, "off", 3) == 0 || strncmp(v, "false", 5) == 0);
@@ -502,6 +622,7 @@ static void read_live_ctrl(LiveCtrlState *out) {
         }
     }
     if (out) *out = cached;
+    pthread_mutex_unlock(&ctrl_mu);
 }
 
 static void write_live_status(const WlFsr4Pipeline *pipe, const LiveCtrlState *ctrl,
@@ -897,6 +1018,37 @@ static VkResult VKAPI_CALL hook_vkCreateDevice(VkPhysicalDevice pd,
     InstCtx *ic = find_inst_locked(pd);
     pthread_mutex_unlock(&g_mu);
 
+    // Passive Pacer-Only Mode (Upscaler = Off): zero GPU spoof, zero extension/feature injection,
+    // zero FSR/NPU allocation — ONLY hooks vkQueuePresentKHR for Reflex-style low-latency FPS pacing.
+    if (is_pacer_only_mode()) {
+        VkResult r = next_cd(pd, pCreateInfo, pAllocator, pDevice);
+        if (r != VK_SUCCESS) return r;
+        DevCtx *d = (DevCtx *)calloc(1, sizeof *d);
+        if (!d) return VK_SUCCESS;
+        d->key = dispatch_key(*pDevice);
+        d->device = *pDevice;
+        d->phys_dev = pd;
+        d->inst = ic;
+        d->pacer_only = 1;
+        d->next_gdpa = next_gdpa;
+        d->DestroyDevice   = (PFN_vkDestroyDevice)next_gdpa(*pDevice, "vkDestroyDevice");
+        d->QueuePresentKHR = (PFN_vkQueuePresentKHR)next_gdpa(*pDevice, "vkQueuePresentKHR");
+        d->QueueSubmit     = (PFN_vkQueueSubmit)next_gdpa(*pDevice, "vkQueueSubmit");
+        d->CreateFence     = (PFN_vkCreateFence)next_gdpa(*pDevice, "vkCreateFence");
+        d->DestroyFence    = (PFN_vkDestroyFence)next_gdpa(*pDevice, "vkDestroyFence");
+        d->WaitForFences   = (PFN_vkWaitForFences)next_gdpa(*pDevice, "vkWaitForFences");
+        d->ResetFences     = (PFN_vkResetFences)next_gdpa(*pDevice, "vkResetFences");
+        pthread_mutex_init(&d->pacer.mu, NULL);
+        d->pacer.mu_init = 1;
+        pthread_mutex_lock(&g_mu);
+        for (int i = 0; i < MAX_DEVICES; i++) {
+            if (!g_devs[i]) { g_devs[i] = d; break; }
+        }
+        pthread_mutex_unlock(&g_mu);
+        F4_LOGI("vkCreateDevice attached (pacer-only low-latency mode, present=%d)", d->QueuePresentKHR != NULL);
+        return VK_SUCCESS;
+    }
+
     // Capture real (unspoofed) GPU driver name & timestampPeriod for diagnostics and GPU HUD timing
     float ts_period = 0.0f;
     if (ic && ic->GetPhysicalDeviceProperties) {
@@ -1175,7 +1327,15 @@ static VkResult VKAPI_CALL hook_vkCreateDevice(VkPhysicalDevice pd,
     LOAD_DEV(CreateImage);
     LOAD_DEV(DestroyImage);
     LOAD_DEV(CmdUpdateBuffer);
+    LOAD_DEV(QueuePresentKHR);
+    LOAD_DEV(QueueSubmit);
+    LOAD_DEV(CreateFence);
+    LOAD_DEV(DestroyFence);
+    LOAD_DEV(WaitForFences);
+    LOAD_DEV(ResetFences);
     #undef LOAD_DEV
+    pthread_mutex_init(&d->pacer.mu, NULL);
+    d->pacer.mu_init = 1;
 
     WlVkDispatch *v = &d->disp;
     v->instance = ic ? ic->instance : VK_NULL_HANDLE;
@@ -1253,6 +1413,7 @@ static VkResult VKAPI_CALL hook_vkCreateDevice(VkPhysicalDevice pd,
     #undef LOAD_V
 
     d->pipe = wl_fsr4_pipe_create(v);
+    d->has_supported_npu = detect_supported_npu(g_real_gpu_name);
     wl_gpu_timer_init(&d->xess_timer, v);
 
     pthread_mutex_lock(&g_mu);
@@ -1271,6 +1432,112 @@ static VkResult VKAPI_CALL hook_vkCreateDevice(VkPhysicalDevice pd,
     return VK_SUCCESS;
 }
 
+// ---- Zero-root Android 12+ ADPF (APerformanceHint) helper for Vulkan present thread ----
+typedef void *(*pfn_adpf_get_mgr)(void);
+typedef void *(*pfn_adpf_create_sess)(void *mgr, const int32_t *tids, size_t size, int64_t initial_target_ns);
+typedef int   (*pfn_adpf_update_target)(void *sess, int64_t target_ns);
+typedef int   (*pfn_adpf_report_actual)(void *sess, int64_t actual_ns);
+typedef void  (*pfn_adpf_close_sess)(void *sess);
+typedef int   (*pfn_adpf_set_threads)(void *sess, const int32_t *tids, size_t size);
+
+static struct {
+    int probed;
+    int available;
+    pfn_adpf_get_mgr       get_mgr;
+    pfn_adpf_create_sess   create_sess;
+    pfn_adpf_update_target update_target;
+    pfn_adpf_report_actual report_actual;
+    pfn_adpf_close_sess    close_sess;
+    pfn_adpf_set_threads   set_threads;
+} g_adpf_api;
+
+static pthread_mutex_t g_adpf_mu = PTHREAD_MUTEX_INITIALIZER;
+
+static int wl_adpf_load_api(void) {
+    pthread_mutex_lock(&g_adpf_mu);
+    if (!g_adpf_api.probed) {
+        g_adpf_api.probed = 1;
+        void *h = RTLD_DEFAULT;
+        g_adpf_api.get_mgr = (pfn_adpf_get_mgr)dlsym(h, "APerformanceHint_getManager");
+        if (!g_adpf_api.get_mgr) {
+            void *la = dlopen("libandroid.so", RTLD_NOW | RTLD_LOCAL);
+            if (la) h = la;
+            g_adpf_api.get_mgr = (pfn_adpf_get_mgr)dlsym(h, "APerformanceHint_getManager");
+        }
+        g_adpf_api.create_sess   = (pfn_adpf_create_sess)dlsym(h, "APerformanceHint_createSession");
+        g_adpf_api.update_target = (pfn_adpf_update_target)dlsym(h, "APerformanceHint_updateTargetWorkDuration");
+        g_adpf_api.report_actual = (pfn_adpf_report_actual)dlsym(h, "APerformanceHint_reportActualWorkDuration");
+        g_adpf_api.close_sess    = (pfn_adpf_close_sess)dlsym(h, "APerformanceHint_closeSession");
+        g_adpf_api.set_threads   = (pfn_adpf_set_threads)dlsym(h, "APerformanceHint_setThreads");
+        g_adpf_api.available = (g_adpf_api.get_mgr && g_adpf_api.create_sess &&
+                                g_adpf_api.update_target && g_adpf_api.report_actual &&
+                                g_adpf_api.close_sess) ? 1 : 0;
+    }
+    int avail = g_adpf_api.available;
+    pthread_mutex_unlock(&g_adpf_mu);
+    return avail;
+}
+
+static void wl_adpf_close(WlAdpfHint *a) {
+    if (!a || !a->session) return;
+    if (g_adpf_api.close_sess) g_adpf_api.close_sess(a->session);
+    a->session = NULL;
+    a->tid = 0;
+    a->target_ns = 0;
+}
+
+static void wl_adpf_report_frame(WlAdpfHint *a, int64_t work_ns, int fps_limit) {
+    if (!a || a->init_failed) return;
+    // Ignore loading screens, pauses, and micro-duplicates (only hint during active 4..500 FPS rendering)
+    if (work_ns < 2000000LL || work_ns > 250000000LL) return;
+    if (!wl_adpf_load_api()) {
+        a->init_failed = 1;
+        return;
+    }
+
+    int64_t target_ns = 16666666LL; // 60 FPS target when uncapped
+    if (fps_limit > 0) {
+        int clamped = fps_limit;
+        if (clamped < 15) clamped = 15;
+        if (clamped > 144) clamped = 144;
+        target_ns = 1000000000LL / (int64_t)clamped;
+    }
+    int32_t tid = (int32_t)syscall(SYS_gettid);
+    if (tid <= 0) return;
+
+    if (!a->session) {
+        void *mgr = g_adpf_api.get_mgr();
+        if (!mgr) {
+            a->init_failed = 1;
+            return;
+        }
+        a->session = g_adpf_api.create_sess(mgr, &tid, 1u, target_ns);
+        if (!a->session) {
+            a->init_failed = 1;
+            return;
+        }
+        a->tid = tid;
+        a->target_ns = target_ns;
+        F4_LOGI("Vulkan ADPF PerformanceHintSession active (tid=%d, target=%.2fms)",
+                tid, (double)target_ns * 1e-6);
+    } else {
+        if (a->tid != tid) {
+            if (g_adpf_api.set_threads && g_adpf_api.set_threads(a->session, &tid, 1u) == 0) {
+                a->tid = tid;
+            }
+        }
+        if (a->target_ns != target_ns) {
+            if (g_adpf_api.update_target(a->session, target_ns) == 0) {
+                a->target_ns = target_ns;
+            }
+        }
+    }
+
+    int64_t clamped_work = work_ns;
+    if (clamped_work > 120000000LL) clamped_work = 120000000LL;
+    g_adpf_api.report_actual(a->session, clamped_work);
+}
+
 static void VKAPI_CALL hook_vkDestroyDevice(VkDevice device, const VkAllocationCallbacks *pAllocator) {
     DevCtx *d = NULL;
     pthread_mutex_lock(&g_mu);
@@ -1283,8 +1550,23 @@ static void VKAPI_CALL hook_vkDestroyDevice(VkDevice device, const VkAllocationC
     }
     pthread_mutex_unlock(&g_mu);
     if (d) {
-        wl_gpu_timer_destroy(&d->xess_timer, &d->disp);
-        if (d->pipe) wl_fsr4_pipe_destroy(d->pipe);
+        if (!d->pacer_only) {
+            wl_gpu_timer_destroy(&d->xess_timer, &d->disp);
+            if (d->pipe) wl_fsr4_pipe_destroy(d->pipe);
+        }
+        if (d->DestroyFence) {
+            for (int i = 0; i < 2; i++) {
+                if (d->pacer.fences[i] != VK_NULL_HANDLE) {
+                    d->DestroyFence(device, d->pacer.fences[i], NULL);
+                    d->pacer.fences[i] = VK_NULL_HANDLE;
+                }
+            }
+        }
+        if (d->pacer.mu_init) {
+            pthread_mutex_destroy(&d->pacer.mu);
+            d->pacer.mu_init = 0;
+        }
+        wl_adpf_close(&d->adpf);
         if (d->DestroyDevice) d->DestroyDevice(device, pAllocator);
         free(d);
     }
@@ -1484,8 +1766,60 @@ static void VKAPI_CALL hook_vkCmdUpdateBuffer(VkCommandBuffer cb, VkBuffer dstBu
         dcfg.backend = live_ctrl.backend;
         dcfg.npu_sync = live_ctrl.npu_sync;
         dcfg.sharpness = live_ctrl.sharpness;
+        dcfg.fps_limit = live_ctrl.fps_limit;
+        dcfg.has_supported_npu = d->has_supported_npu;
+        dcfg.anti_throttle = live_ctrl.anti_throttle;
+        dcfg.thermal_headroom = live_ctrl.thermal_headroom;
+        dcfg.batt_temp_c = live_ctrl.batt_temp_c;
         if (frame.flags & WLFSR4_FLAG_XESS_FALLBACK) {
             dcfg.backend = WL_FSR_BACKEND_FSR3_GPU;
+        }
+        // Per-game OptiScaler Compatibility List runtime quirk overrides (cached once per process)
+        {
+            static int g_quirks_init = 0;
+            static int g_q_nonlinear = 0; // 1 = sRGB, 2 = PQ
+            static int g_q_auto_exp = 0;
+            static int g_q_no_disp_mv = 0;
+            static int g_q_avoid_fsr4 = 0;
+            if (!g_quirks_init) {
+                const char *nl = dd_upscale_env("NONLINEAR_COLOR");
+                if (nl && *nl) {
+                    if (!strcasecmp(nl, "pq")) g_q_nonlinear = 2;
+                    else if (strcasecmp(nl, "0") && strcasecmp(nl, "none") && strcasecmp(nl, "off")) g_q_nonlinear = 1;
+                }
+                const char *ae = dd_upscale_env("FORCE_AUTO_EXPOSURE");
+                if (ae && (*ae == '1' || !strcasecmp(ae, "true"))) g_q_auto_exp = 1;
+                const char *dmv = dd_upscale_env("DISABLE_DISPLAY_RES_MV");
+                if (dmv && (*dmv == '1' || !strcasecmp(dmv, "true"))) g_q_no_disp_mv = 1;
+                const char *af4 = dd_upscale_env("AVOID_FSR4");
+                if (af4 && (*af4 == '1' || !strcasecmp(af4, "true"))) g_q_avoid_fsr4 = 1;
+                g_quirks_init = 1;
+                if (g_q_nonlinear || g_q_auto_exp || g_q_no_disp_mv || g_q_avoid_fsr4) {
+                    F4_LOGI("Active per-game quirks: nonlinear=%d autoExp=%d noDispMV=%d avoidFsr4=%d",
+                            g_q_nonlinear, g_q_auto_exp, g_q_no_disp_mv, g_q_avoid_fsr4);
+                }
+            }
+            if (g_q_nonlinear == 1) {
+                frame.flags &= ~WLFSR4_FLAG_HDR;
+                frame.flags |= WLFSR4_FLAG_SRGB_OUT;
+            } else if (g_q_nonlinear == 2) {
+                frame.flags &= ~WLFSR4_FLAG_HDR;
+            }
+            if (g_q_auto_exp) {
+                frame.flags |= WLFSR4_FLAG_AUTO_EXPOSURE;
+            }
+            if (g_q_no_disp_mv) {
+                frame.flags &= ~WLFSR4_FLAG_DISPLAY_RES_MV;
+            }
+            if (g_q_avoid_fsr4 &&
+                (dcfg.backend == WL_FSR_BACKEND_AUTO ||
+                 dcfg.backend == WL_FSR_BACKEND_FSR4_0_NPU ||
+                 dcfg.backend == WL_FSR_BACKEND_FSR4_1_LITE_NPU ||
+                 dcfg.backend == WL_FSR_BACKEND_FSR4_1_LITE_GPU ||
+                 dcfg.backend == WL_FSR_BACKEND_FSR4_1_FULL_NPU ||
+                 dcfg.backend == WL_FSR_BACKEND_FSR4_1_FULL_GPU)) {
+                dcfg.backend = WL_FSR_BACKEND_FSR3_GPU;
+            }
         }
         WlFsrDispatchResult dres;
         memset(&dres, 0, sizeof dres);
@@ -1536,6 +1870,143 @@ static void VKAPI_CALL hook_vkCmdUpdateBuffer(VkCommandBuffer cb, VkBuffer dstBu
     if (down) down(cb, dstBuffer, dstOffset, dataSize, pData);
 }
 
+// ---- Reflex-style Low-Latency Early FPS Pacer ----
+// Presents the completed frame immediately (zero added display delay), then:
+//  1) Caps the GPU queue to max 1 frame in flight via lightweight completion fences
+//     (eliminating Winlator's 3-4 frame X11 PresentIdleNotify swapchain backlog!).
+//  2) Sleeps the remaining frame-time slack BEFORE returning to the game so the next
+//     frame samples fresh controller/mouse input at the last possible instant.
+static VkResult VKAPI_CALL hook_vkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *pPresentInfo) {
+    pthread_mutex_lock(&g_mu);
+    DevCtx *d = find_dev_locked(queue);
+    PFN_vkQueuePresentKHR down = d ? d->QueuePresentKHR : NULL;
+    pthread_mutex_unlock(&g_mu);
+    if (!down) return VK_ERROR_DEVICE_LOST;
+
+    // 1. Hand the completed frame to the display immediately.
+    VkResult res = down(queue, pPresentInfo);
+
+    // 2. Heartbeat so XServerDisplayActivity hands off FPS limiting from X11 to this layer.
+    touch_pacer_heartbeat();
+
+    if (!d || (res != VK_SUCCESS && res != VK_SUBOPTIMAL_KHR)) {
+        return res;
+    }
+
+    // Feed real presented frame interval to Smart Automatic mode (30s rolling FPS window)
+    int64_t pres_now = monotonic_now_ns();
+    {
+        int64_t prev_pres = d->last_present_ns;
+        d->last_present_ns = pres_now;
+        if (prev_pres > 0 && d->pipe) {
+            wl_fsr4_pipe_record_present(d->pipe, pres_now - prev_pres);
+        }
+    }
+
+    LiveCtrlState ctrl;
+    read_live_ctrl(&ctrl);
+    int fps_limit = ctrl.fps_limit;
+
+    // Report active frame work duration (excluding pacer sleep!) to Android ADPF PowerHAL
+    if (d->adpf.frame_start_ns > 0) {
+        wl_adpf_report_frame(&d->adpf, pres_now - d->adpf.frame_start_ns, fps_limit);
+    }
+
+    if (fps_limit <= 0) {
+        if (d->pacer.last_fps_limit != 0 && d->pacer.mu_init) {
+            pthread_mutex_lock(&d->pacer.mu);
+            d->pacer.last_fps_limit = 0;
+            d->pacer.next_target_ns = 0;
+            pthread_mutex_unlock(&d->pacer.mu);
+        }
+        d->adpf.frame_start_ns = monotonic_now_ns();
+        return res;
+    }
+    if (fps_limit < 5) fps_limit = 5;
+    if (fps_limit > 1000) fps_limit = 1000;
+
+    int64_t sleep_target_ns = 0;
+    if (d->pacer.mu_init) {
+        pthread_mutex_lock(&d->pacer.mu);
+        WlReflexPacer *p = &d->pacer;
+
+        // Lazily create our 2 lightweight GPU pacing fences.
+        if (d->CreateFence && d->DestroyFence && d->QueueSubmit && d->WaitForFences && d->ResetFences) {
+            for (int i = 0; i < 2; i++) {
+                if (p->fences[i] == VK_NULL_HANDLE) {
+                    VkFenceCreateInfo fci = { VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, NULL, 0 };
+                    (void)d->CreateFence(d->device, &fci, NULL, &p->fences[i]);
+                }
+            }
+
+            uint32_t cur_slot = p->frame_idx & 1u;
+            uint32_t prev_slot = cur_slot ^ 1u;
+            p->frame_idx++;
+
+            // Clean cur_slot if left armed from an earlier off/on cycle
+            if (p->fence_armed[cur_slot] && p->fences[cur_slot] != VK_NULL_HANDLE) {
+                if (d->WaitForFences(d->device, 1, &p->fences[cur_slot], VK_TRUE, 200000000ULL) == VK_SUCCESS) {
+                    d->ResetFences(d->device, 1, &p->fences[cur_slot]);
+                    p->fence_armed[cur_slot] = 0;
+                }
+            }
+
+            // Signal cur_slot once all prior commands on this queue finish on the GPU
+            if (!p->fence_armed[cur_slot] && p->fences[cur_slot] != VK_NULL_HANDLE) {
+                if (d->QueueSubmit(queue, 0, NULL, p->fences[cur_slot]) == VK_SUCCESS) {
+                    p->fence_armed[cur_slot] = 1;
+                }
+            }
+
+            // Wait for Frame N-1 to finish on the GPU -> guarantees MAX 1 frame in flight!
+            // (Preserves CPU/GPU pipelining in heavy scenes while eliminating 3-4 frame lag queues.)
+            if (p->fence_armed[prev_slot] && p->fences[prev_slot] != VK_NULL_HANDLE) {
+                if (d->WaitForFences(d->device, 1, &p->fences[prev_slot], VK_TRUE, 200000000ULL) == VK_SUCCESS) {
+                    d->ResetFences(d->device, 1, &p->fences[prev_slot]);
+                    p->fence_armed[prev_slot] = 0;
+                }
+            }
+        }
+
+        const int64_t period_ns = 1000000000LL / (int64_t)fps_limit;
+        int64_t now_ns = monotonic_now_ns();
+        if (p->last_fps_limit != fps_limit || p->next_target_ns == 0) {
+            p->last_fps_limit = fps_limit;
+            p->next_target_ns = now_ns + period_ns;
+        } else {
+            p->next_target_ns += period_ns;
+            if (p->next_target_ns < now_ns) {
+                // Frame overran target (hitch/load) — snap forward so we never catch-up burst.
+                p->next_target_ns = now_ns;
+            } else if (p->next_target_ns > now_ns + period_ns + (period_ns >> 2)) {
+                p->next_target_ns = now_ns + period_ns;
+            }
+        }
+        sleep_target_ns = p->next_target_ns;
+        pthread_mutex_unlock(&d->pacer.mu);
+    }
+
+    // 3. Precision early sleep: absolute clock_nanosleep + 1.2 ms hybrid yield spin
+    //    to absorb Android kernel timer slack and deliver ±0.05 ms flat frame pacing.
+    if (sleep_target_ns > 0) {
+        const int64_t spin_margin_ns = 1200000LL;
+        int64_t now_ns = monotonic_now_ns();
+        if (sleep_target_ns - now_ns > spin_margin_ns) {
+            int64_t wake_ns = sleep_target_ns - spin_margin_ns;
+            struct timespec ts;
+            ts.tv_sec  = (time_t)(wake_ns / 1000000000LL);
+            ts.tv_nsec = (long)(wake_ns % 1000000000LL);
+            while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL) == EINTR) {}
+        }
+        while (monotonic_now_ns() < sleep_target_ns) {
+            sched_yield();
+        }
+    }
+
+    d->adpf.frame_start_ns = monotonic_now_ns();
+    return res;
+}
+
 // ---- Standard layer enumeration & proc lookup ----
 LAYER_EXPORT VkResult VKAPI_CALL vkEnumerateInstanceLayerProperties(uint32_t *pPropertyCount, VkLayerProperties *pProperties) {
     if (!pPropertyCount) return VK_ERROR_INITIALIZATION_FAILED;
@@ -1572,23 +2043,35 @@ LAYER_EXPORT PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice device, 
     if (!pName) return NULL;
     if (!strcmp(pName, "vkGetDeviceProcAddr")) return (PFN_vkVoidFunction)vkGetDeviceProcAddr;
     if (!strcmp(pName, "vkDestroyDevice")) return (PFN_vkVoidFunction)hook_vkDestroyDevice;
-    if (!strcmp(pName, "vkCreateBuffer")) return (PFN_vkVoidFunction)hook_vkCreateBuffer;
-    if (!strcmp(pName, "vkDestroyBuffer")) return (PFN_vkVoidFunction)hook_vkDestroyBuffer;
-    if (!strcmp(pName, "vkBindBufferMemory")) return (PFN_vkVoidFunction)hook_vkBindBufferMemory;
-    if (!strcmp(pName, "vkMapMemory")) return (PFN_vkVoidFunction)hook_vkMapMemory;
-    if (!strcmp(pName, "vkUnmapMemory")) return (PFN_vkVoidFunction)hook_vkUnmapMemory;
-    if (!strcmp(pName, "vkCreateImage")) return (PFN_vkVoidFunction)hook_vkCreateImage;
-    if (!strcmp(pName, "vkDestroyImage")) return (PFN_vkVoidFunction)hook_vkDestroyImage;
-    if (!strcmp(pName, "vkCmdUpdateBuffer")) return (PFN_vkVoidFunction)hook_vkCmdUpdateBuffer;
+    if (!strcmp(pName, "vkQueuePresentKHR")) {
+        pthread_mutex_lock(&g_mu);
+        DevCtx *d = find_dev_locked(device);
+        PFN_vkQueuePresentKHR real_p = d ? d->QueuePresentKHR : NULL;
+        PFN_vkGetDeviceProcAddr down = d ? d->next_gdpa : NULL;
+        pthread_mutex_unlock(&g_mu);
+        if (real_p) return (PFN_vkVoidFunction)hook_vkQueuePresentKHR;
+        return down ? down(device, pName) : NULL;
+    }
 
-    if (spoof_dlss_enabled()) {
-        if (!strcmp(pName, "vkCreateCuModuleNVX")) return (PFN_vkVoidFunction)stub_vkCreateCuModuleNVX;
-        if (!strcmp(pName, "vkCreateCuFunctionNVX")) return (PFN_vkVoidFunction)stub_vkCreateCuFunctionNVX;
-        if (!strcmp(pName, "vkDestroyCuModuleNVX")) return (PFN_vkVoidFunction)stub_vkDestroyCuModuleNVX;
-        if (!strcmp(pName, "vkDestroyCuFunctionNVX")) return (PFN_vkVoidFunction)stub_vkDestroyCuFunctionNVX;
-        if (!strcmp(pName, "vkCmdCuLaunchKernelNVX")) return (PFN_vkVoidFunction)stub_vkCmdCuLaunchKernelNVX;
-        if (!strcmp(pName, "vkGetImageViewHandleNVX")) return (PFN_vkVoidFunction)stub_vkGetImageViewHandleNVX;
-        if (!strcmp(pName, "vkGetImageViewAddressNVX")) return (PFN_vkVoidFunction)stub_vkGetImageViewAddressNVX;
+    if (!is_pacer_only_mode()) {
+        if (!strcmp(pName, "vkCreateBuffer")) return (PFN_vkVoidFunction)hook_vkCreateBuffer;
+        if (!strcmp(pName, "vkDestroyBuffer")) return (PFN_vkVoidFunction)hook_vkDestroyBuffer;
+        if (!strcmp(pName, "vkBindBufferMemory")) return (PFN_vkVoidFunction)hook_vkBindBufferMemory;
+        if (!strcmp(pName, "vkMapMemory")) return (PFN_vkVoidFunction)hook_vkMapMemory;
+        if (!strcmp(pName, "vkUnmapMemory")) return (PFN_vkVoidFunction)hook_vkUnmapMemory;
+        if (!strcmp(pName, "vkCreateImage")) return (PFN_vkVoidFunction)hook_vkCreateImage;
+        if (!strcmp(pName, "vkDestroyImage")) return (PFN_vkVoidFunction)hook_vkDestroyImage;
+        if (!strcmp(pName, "vkCmdUpdateBuffer")) return (PFN_vkVoidFunction)hook_vkCmdUpdateBuffer;
+
+        if (spoof_dlss_enabled()) {
+            if (!strcmp(pName, "vkCreateCuModuleNVX")) return (PFN_vkVoidFunction)stub_vkCreateCuModuleNVX;
+            if (!strcmp(pName, "vkCreateCuFunctionNVX")) return (PFN_vkVoidFunction)stub_vkCreateCuFunctionNVX;
+            if (!strcmp(pName, "vkDestroyCuModuleNVX")) return (PFN_vkVoidFunction)stub_vkDestroyCuModuleNVX;
+            if (!strcmp(pName, "vkDestroyCuFunctionNVX")) return (PFN_vkVoidFunction)stub_vkDestroyCuFunctionNVX;
+            if (!strcmp(pName, "vkCmdCuLaunchKernelNVX")) return (PFN_vkVoidFunction)stub_vkCmdCuLaunchKernelNVX;
+            if (!strcmp(pName, "vkGetImageViewHandleNVX")) return (PFN_vkVoidFunction)stub_vkGetImageViewHandleNVX;
+            if (!strcmp(pName, "vkGetImageViewAddressNVX")) return (PFN_vkVoidFunction)stub_vkGetImageViewAddressNVX;
+        }
     }
 
     pthread_mutex_lock(&g_mu);
@@ -1605,36 +2088,41 @@ LAYER_EXPORT PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance inst
     if (!strcmp(pName, "vkCreateInstance")) return (PFN_vkVoidFunction)hook_vkCreateInstance;
     if (!strcmp(pName, "vkDestroyInstance")) return (PFN_vkVoidFunction)hook_vkDestroyInstance;
     if (!strcmp(pName, "vkCreateDevice")) return (PFN_vkVoidFunction)hook_vkCreateDevice;
-    if (!strcmp(pName, "vkGetPhysicalDeviceProperties")) return (PFN_vkVoidFunction)hook_vkGetPhysicalDeviceProperties;
-    if (!strcmp(pName, "vkGetPhysicalDeviceProperties2") || !strcmp(pName, "vkGetPhysicalDeviceProperties2KHR"))
-        return (PFN_vkVoidFunction)hook_vkGetPhysicalDeviceProperties2;
-    if (!strcmp(pName, "vkGetPhysicalDeviceMemoryProperties")) return (PFN_vkVoidFunction)hook_vkGetPhysicalDeviceMemoryProperties;
-    if (!strcmp(pName, "vkGetPhysicalDeviceMemoryProperties2") || !strcmp(pName, "vkGetPhysicalDeviceMemoryProperties2KHR"))
-        return (PFN_vkVoidFunction)hook_vkGetPhysicalDeviceMemoryProperties2;
     if (!strcmp(pName, "vkEnumerateInstanceLayerProperties")) return (PFN_vkVoidFunction)vkEnumerateInstanceLayerProperties;
     if (!strcmp(pName, "vkEnumerateInstanceExtensionProperties")) return (PFN_vkVoidFunction)vkEnumerateInstanceExtensionProperties;
     if (!strcmp(pName, "vkEnumerateDeviceLayerProperties")) return (PFN_vkVoidFunction)vkEnumerateDeviceLayerProperties;
-    if (!strcmp(pName, "vkEnumerateDeviceExtensionProperties")) return (PFN_vkVoidFunction)hook_vkEnumerateDeviceExtensionProperties;
 
-    // Also resolve device-level intercepted procs when queried via vkGetInstanceProcAddr
+    // Device-level intercepted procs when queried via vkGetInstanceProcAddr
     if (!strcmp(pName, "vkDestroyDevice")) return (PFN_vkVoidFunction)hook_vkDestroyDevice;
-    if (!strcmp(pName, "vkCreateBuffer")) return (PFN_vkVoidFunction)hook_vkCreateBuffer;
-    if (!strcmp(pName, "vkDestroyBuffer")) return (PFN_vkVoidFunction)hook_vkDestroyBuffer;
-    if (!strcmp(pName, "vkBindBufferMemory")) return (PFN_vkVoidFunction)hook_vkBindBufferMemory;
-    if (!strcmp(pName, "vkMapMemory")) return (PFN_vkVoidFunction)hook_vkMapMemory;
-    if (!strcmp(pName, "vkUnmapMemory")) return (PFN_vkVoidFunction)hook_vkUnmapMemory;
-    if (!strcmp(pName, "vkCreateImage")) return (PFN_vkVoidFunction)hook_vkCreateImage;
-    if (!strcmp(pName, "vkDestroyImage")) return (PFN_vkVoidFunction)hook_vkDestroyImage;
-    if (!strcmp(pName, "vkCmdUpdateBuffer")) return (PFN_vkVoidFunction)hook_vkCmdUpdateBuffer;
+    if (!strcmp(pName, "vkQueuePresentKHR")) return (PFN_vkVoidFunction)hook_vkQueuePresentKHR;
 
-    if (spoof_dlss_enabled()) {
-        if (!strcmp(pName, "vkCreateCuModuleNVX")) return (PFN_vkVoidFunction)stub_vkCreateCuModuleNVX;
-        if (!strcmp(pName, "vkCreateCuFunctionNVX")) return (PFN_vkVoidFunction)stub_vkCreateCuFunctionNVX;
-        if (!strcmp(pName, "vkDestroyCuModuleNVX")) return (PFN_vkVoidFunction)stub_vkDestroyCuModuleNVX;
-        if (!strcmp(pName, "vkDestroyCuFunctionNVX")) return (PFN_vkVoidFunction)stub_vkDestroyCuFunctionNVX;
-        if (!strcmp(pName, "vkCmdCuLaunchKernelNVX")) return (PFN_vkVoidFunction)stub_vkCmdCuLaunchKernelNVX;
-        if (!strcmp(pName, "vkGetImageViewHandleNVX")) return (PFN_vkVoidFunction)stub_vkGetImageViewHandleNVX;
-        if (!strcmp(pName, "vkGetImageViewAddressNVX")) return (PFN_vkVoidFunction)stub_vkGetImageViewAddressNVX;
+    if (!is_pacer_only_mode()) {
+        if (!strcmp(pName, "vkGetPhysicalDeviceProperties")) return (PFN_vkVoidFunction)hook_vkGetPhysicalDeviceProperties;
+        if (!strcmp(pName, "vkGetPhysicalDeviceProperties2") || !strcmp(pName, "vkGetPhysicalDeviceProperties2KHR"))
+            return (PFN_vkVoidFunction)hook_vkGetPhysicalDeviceProperties2;
+        if (!strcmp(pName, "vkGetPhysicalDeviceMemoryProperties")) return (PFN_vkVoidFunction)hook_vkGetPhysicalDeviceMemoryProperties;
+        if (!strcmp(pName, "vkGetPhysicalDeviceMemoryProperties2") || !strcmp(pName, "vkGetPhysicalDeviceMemoryProperties2KHR"))
+            return (PFN_vkVoidFunction)hook_vkGetPhysicalDeviceMemoryProperties2;
+        if (!strcmp(pName, "vkEnumerateDeviceExtensionProperties")) return (PFN_vkVoidFunction)hook_vkEnumerateDeviceExtensionProperties;
+
+        if (!strcmp(pName, "vkCreateBuffer")) return (PFN_vkVoidFunction)hook_vkCreateBuffer;
+        if (!strcmp(pName, "vkDestroyBuffer")) return (PFN_vkVoidFunction)hook_vkDestroyBuffer;
+        if (!strcmp(pName, "vkBindBufferMemory")) return (PFN_vkVoidFunction)hook_vkBindBufferMemory;
+        if (!strcmp(pName, "vkMapMemory")) return (PFN_vkVoidFunction)hook_vkMapMemory;
+        if (!strcmp(pName, "vkUnmapMemory")) return (PFN_vkVoidFunction)hook_vkUnmapMemory;
+        if (!strcmp(pName, "vkCreateImage")) return (PFN_vkVoidFunction)hook_vkCreateImage;
+        if (!strcmp(pName, "vkDestroyImage")) return (PFN_vkVoidFunction)hook_vkDestroyImage;
+        if (!strcmp(pName, "vkCmdUpdateBuffer")) return (PFN_vkVoidFunction)hook_vkCmdUpdateBuffer;
+
+        if (spoof_dlss_enabled()) {
+            if (!strcmp(pName, "vkCreateCuModuleNVX")) return (PFN_vkVoidFunction)stub_vkCreateCuModuleNVX;
+            if (!strcmp(pName, "vkCreateCuFunctionNVX")) return (PFN_vkVoidFunction)stub_vkCreateCuFunctionNVX;
+            if (!strcmp(pName, "vkDestroyCuModuleNVX")) return (PFN_vkVoidFunction)stub_vkDestroyCuModuleNVX;
+            if (!strcmp(pName, "vkDestroyCuFunctionNVX")) return (PFN_vkVoidFunction)stub_vkDestroyCuFunctionNVX;
+            if (!strcmp(pName, "vkCmdCuLaunchKernelNVX")) return (PFN_vkVoidFunction)stub_vkCmdCuLaunchKernelNVX;
+            if (!strcmp(pName, "vkGetImageViewHandleNVX")) return (PFN_vkVoidFunction)stub_vkGetImageViewHandleNVX;
+            if (!strcmp(pName, "vkGetImageViewAddressNVX")) return (PFN_vkVoidFunction)stub_vkGetImageViewAddressNVX;
+        }
     }
 
     pthread_mutex_lock(&g_mu);

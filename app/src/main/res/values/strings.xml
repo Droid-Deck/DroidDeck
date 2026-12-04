@@ -551,6 +551,7 @@
     <string name="game_upscaler_engine_fsr4_full">FSR 4</string>
     <string name="game_upscaler_engine_xess">XeSS 3</string>
     <string name="game_upscaler_engine_basic">Basic temporal</string>
+    <string name="game_upscaler_engine_sgsr2">Snapdragon GSR 2</string>
     <string name="game_upscaler_engine_fsr4_npu">FSR 4 on NPU</string>
     <string name="game_upscaler_engine_fsr4_lite_npu">FSR 4 Lite on NPU</string>
     <string name="game_upscaler_sharpness">Sharpness</string>

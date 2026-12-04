@@ -16,7 +16,11 @@ off with `DROIDDECK_UPSCALE_DISABLE=1`.
 
 GPL-3.0, like DroidDeck. Ported from `app/src/main/cpp/fsr4npu/` of
 [michaelisomer-cyber/Winlator-NeuralScale](https://github.com/michaelisomer-cyber/Winlator-NeuralScale)
-at commit `a0ab6b0f770e1a6786b4e68def46b4edb8baafd0` (GPL-3.0). That project is a fork of
+at commit `a0ab6b0f770e1a6786b4e68def46b4edb8baafd0`, updated to `71c140d9e5586f659251c3ebc602f2d21923655c`
+(upstream r5: full FSR 4.1 on the NPU, ghosting fix, S8/U8 Lite graphs, SGSR 2, D3D11 DLSS) (GPL-3.0).
+From r5 DroidDeck leaves out upstream's root-only parts (performance/thermal manager, GPU clock floor, bypass
+charging) and keeps its own NPU detection (`DROIDDECK_UPSCALE_NPU`, set by the app for any HTP generation it
+finds, including the phone's own QNN libraries) and Intel's XeSS 3. That project is a fork of
 [StevenMXZ/Winlator-Ludashi](https://github.com/StevenMXZ/Winlator-Ludashi). The first commit
 that adds this folder holds the upstream files unchanged; the DroidDeck changes are in the
 commits after it.
@@ -37,10 +41,11 @@ Work this code builds on, as credited upstream:
 | --- | --- |
 | `fsr4_layer.c` | Loader interface, device/extension/feature injection, GPU/DLSS spoof, seam mailbox + doorbell, ctrl and status files |
 | `fsr4_pipeline.c/.h` | Backend dispatch and fallbacks, FSR 4.1.1 Full NPU (external pack) path |
-| `fsr4_builtin.c/.h` | FSR 4.0.2 INT8 on the NPU (graph compiled on the device from `fsr4_v07_i8.wpack`) |
+| `fsr4_builtin.c/.h` | FSR 4.0.2 INT8 on the NPU; no longer dispatched since r5 (full FSR 4.1 runs on the NPU instead) |
 | `fsr412_lite.c/.h` | FSR 4.1.2 Lite INT8, GPU DP4a or NPU |
 | `fsr411_full_gpu.c/.h` | FSR 4.1.1 Full INT8 on the GPU |
 | `fsr3_gpu.c/.h` | FSR 3.1 on the GPU, also the fallback for every other backend |
+| `sgsr2_gpu.c/.h` | Snapdragon Game Super Resolution 2 on the GPU (`sgsr2_*.spv`) |
 | `fsr4_qnn.c/.h` | QNN/FastRPC/AHardwareBuffer runtime; stubs only in glibc builds |
 | `fsr4_seam_proto.h` | Shared protocol with the Windows bridge DLLs (do not change) |
 | `fsr_gpu_timer.h` | GPU timestamp helper for the status file |
@@ -76,7 +81,7 @@ Each key is read as `DROIDDECK_UPSCALE_<KEY>` first, then `WINLATOR_FSR4_<KEY>`
 | --- | --- | --- |
 | `DIR` (then `DM_FSR4_DIR`) | `fsr4_pipeline.c:566`, `:826` | Data dir (layout below). Unset: no backend can load its files, frames get a plain blit. No built-in fallback path |
 | `POWER` | `fsr4_pipeline.c:575`, `:830` | HTP power vote: `burst`, `turbo` (default), `balanced`/`nom`, `low` |
-| `BACKEND`, then `ENGINE` | `fsr4_layer.c:458` | Start backend (names under ctrl file). Unset: `fsr4_0_npu` |
+| `BACKEND`, then `ENGINE` | `fsr4_layer.c:458` | Start backend (names under ctrl file). Unset: Auto |
 | `NPU_SYNC` | `fsr4_layer.c:462` | `1` = GPU waits for the NPU each frame. Anything else = async (default). `sync`/`true` also mean sync |
 | `SHARPNESS` | `fsr4_layer.c:464` | RCAS 0.0-1.0, default 0.55 |
 | `PRESET` | `fsr4_pipeline.c:1239` | `ultraperf` or `performance` forces the preset; else from the game's quality mode / ratio |
@@ -116,10 +121,12 @@ npu_sync=async     # 1, sync..., true... = sync; anything else = async
 sharpness=0.55     # clamped to 0..1
 ```
 
-Backend names, matched by prefix (`parse_backend_str`, `fsr4_layer.c:421`): `fsr3`/`gpu` = FSR 3.1
-GPU (0), `xess`/`xess3` = XeSS 3 DP4a (1), `fsr4_0_npu`/`fsr4_npu`/`fsr4`/`npu` = FSR 4.0.2 NPU (2),
-`fsr4_1_lite_npu`/`412_lite_npu` (3), `fsr4_1_full_npu`/`412_full_npu` (4),
-`fsr4_1_lite_gpu`/`412_lite_gpu` (5), `fsr4_1_full_gpu`/`412_full_gpu` (6); anything else = 5.
+Backend names, matched by prefix (`parse_backend_str` in `fsr4_layer.c`): `xess`/`xess3` = XeSS 3 DP4a (1,
+runs in the bridge), `fsr4_0_npu`/`fsr4_npu` = FSR 4.1 Full NPU (4; FSR 4.0.2 is gone since r5),
+`sgsr2`/`snapdragon`/`gsr2` = SGSR 2 (7), `fsr4_1_full_npu`/`412_full_npu` (4),
+`fsr4_1_full_gpu`/`412_full_gpu` (6), `fsr4_1_lite_gpu`/`412_lite_gpu` (5),
+`fsr4_1_lite_npu`/`412_lite_npu`/`fsr4`/`npu` (3), `fsr3`/`gpu` = FSR 3.1 GPU (0), `auto` or anything else =
+Auto (8).
 If the first line has none of these keys, it is a bare flag: containing `0`, `off` or `false` turns
 the upscaler off, anything else on.
 
@@ -136,7 +143,7 @@ ahb=<pending|gpu_only|zc|staging|zc_avail|staging_avail|zc_pending|zc_failed>
 npu_state=<standby|ready|compiling|failed|cached|ready_to_compile|no_pack|fsr3_gpu|xess3_dp4a|fsr412_lite_gpu|fsr411_full_gpu|...>
 rdr2_patch=<none|partial|ok>
 engine=<fsr3|fsr4>
-backend=<fsr3_gpu|xess3_gpu|fsr4_0_npu|fsr4_1_lite_npu|fsr4_1_full_npu|fsr4_1_lite_gpu|fsr4_1_full_gpu>
+backend=<fsr3_gpu|xess3_gpu|sgsr2_gpu|fsr4_1_lite_npu|fsr4_1_full_npu|fsr4_1_lite_gpu|fsr4_1_full_gpu|auto>
 backend_tag=<what really ran, e.g. FSR4.1-Lite-GPU (NPU fallback)>
 npu_sync=<sync|async>
 sharpness=<%.2f>
@@ -169,6 +176,9 @@ run time. Paths the layer opens, relative to the dir:
 | `fsr412_lite/lite_npu_pack.spv`, `lite_npu_unpack.spv` | Lite NPU (`fsr412_lite.c:618`) | Source in `shaders/` |
 | `fsr412_lite/fsr412_lite_i8.wpack` | Lite NPU graph (`fsr412_lite.c:456`) | `scripts/pack_fsr412_lite_weights.py`, needs vela + `weights.bin` |
 | `fsr411_full/{quality,performance}/pass-00.spv` ... `pass-27.spv`, `initializers.bin` | FSR 4.1.1 Full GPU (`fsr411_full_gpu.c:328`, `:346`) | No: precompiled AMD FidelityFX SDK passes (per upstream) |
+| `fsr411_full/performance/fsr411_full_zc_{s8,i8}.wpack` | FSR 4.1.1 Full NPU graph, S8 first then U8 (r5) | No (upstream `scripts/pack_fsr411_full_npu.py`) |
+| `fsr412_lite/fsr412_lite_zc_{s8,i8}.wpack` | FSR 4.1.2 Lite NPU graph, S8 first then U8 (r5) | No (upstream `scripts/build_fsr412_lite_tiers.py`) |
+| `sgsr2_convert.spv`, `sgsr2_activate.spv`, `sgsr2_upscale.spv` | SGSR 2 (`sgsr2_gpu.c`) | Source in `shaders/` |
 | `adsp/libQnnHtpV79Skel.so`, `adsp/libQnnHtpV81Skel.so` | NPU side, loaded by FastRPC through `ADSP_LIBRARY_PATH`; also probed for the arch (`fsr4_qnn.c:224`) | No: Qualcomm QNN |
 | `<arch>/fsr4_v07_i8_cache.bin`, `<arch>/fsr412_lite_i8_cache.bin` | Compiled NPU graphs, written by the layer on first use | Made on the device |
 | `1080/{performance,ultraperf}/pass-00.spv`, `pass-01-npu.spv`, `pass-28.spv`, `initializers.bin`, `v81/nf4_k1h.bin`, `v81/nf4up_k1h.bin` | Optional external FSR 4.1.1 Full NPU pack (`fsr4_pipeline.c:460`-`478`, `fsr4_qnn.c:1018`); v81 only | No |

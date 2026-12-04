@@ -41,6 +41,14 @@ class GameUpscalerTest {
         assertEquals(GameUpscaler.Engine.XESS, GameUpscaler.effectiveEngine(GameUpscaler.Engine.XESS, false))
     }
 
+    @Test fun fsr40NpuChoicesSavedEarlierRunFullFsr4OnTheNpu() {
+        val config = GameEnvironment.Config().withEntries("7", mapOf(
+            GameUpscaler.MODE to "fsr", GameUpscaler.ENGINE to "fsr4_0_npu"))
+        assertEquals(GameUpscaler.Engine.FSR4_NPU, GameUpscaler.choice(config, "7")!!.engine)
+        assertEquals("fsr4_1_full_npu", GameUpscaler.Engine.FSR4_NPU.id)
+        assertEquals(GameUpscaler.Engine.SGSR2, GameUpscaler.Engine.byId("sgsr2_gpu"))
+    }
+
     @Test fun theControlFileUsesTheLayersKeys() {
         assertEquals("enabled=1\nbackend=fsr4_1_lite_gpu\nsharpness=0.55\nnpu_sync=0\n",
             GameUpscaler.controlText(GameUpscaler.Engine.FSR4_LITE_GPU, 55, npuSync = false, enabled = true))

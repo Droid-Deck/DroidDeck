@@ -78,7 +78,8 @@ Seam protocol, struct layouts, magics and backend IDs are unchanged.
 ## Credits and licence
 
 Ported from [michaelisomer-cyber/Winlator-NeuralScale](https://github.com/michaelisomer-cyber/Winlator-NeuralScale)
-at `a0ab6b0f770e1a6786b4e68def46b4edb8baafd0` (`app/src/main/cpp/fsr4npu_win/`), GPL-3.0. That fork
+at `a0ab6b0f770e1a6786b4e68def46b4edb8baafd0`, updated to `71c140d9e5586f659251c3ebc602f2d21923655c` (r5: D3D11
+DLSS through DXVK's interop, `wl_dxvk_interop.h`) (`app/src/main/cpp/fsr4npu_win/`), GPL-3.0. That fork
 builds on [StevenMXZ/Winlator-Ludashi](https://github.com/StevenMXZ/Winlator-Ludashi). The NGX
 and NVAPI shims follow OptiScaler's approach (and fakenvapi's NVAPI interface). These files stay
 under the GPL-3.0, the licence of this repository (`LICENSE`); modified files say so in their

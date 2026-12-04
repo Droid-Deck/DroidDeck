@@ -20,7 +20,7 @@ extern "C" {
 #define WLFSR4_DOORBELL_MAGIC       0x444246535234574CULL /* "LWR4SFBD" */
 #define WLFSR4_HELLO_MAGIC          0x48454C4F46535234ULL /* "4RSFOLEH" */
 #define WLFSR4_TELEMETRY_MAGIC      0x54454C4D46535234ULL /* "4RSFMLET" (XeSS 3.0 direct telemetry ping) */
-#define WLFSR4_PROTO_VERSION        2u
+#define WLFSR4_PROTO_VERSION        3u
 #define WLFSR4_SLOTS                4u
 
 // Multi-backend IDs shared across Android Vulkan layer, Windows bridge DLLs, and Java/Kotlin UI
@@ -32,6 +32,8 @@ enum {
     WL_FSR_BACKEND_FSR4_1_FULL_NPU = 4, /* FSR 4.1.1 Full INT8 (Hexagon HTP NPU) */
     WL_FSR_BACKEND_FSR4_1_LITE_GPU = 5, /* FSR 4.1.2 Lite INT8 (Adreno Vulkan DP4a GPU) */
     WL_FSR_BACKEND_FSR4_1_FULL_GPU = 6, /* FSR 4.1.1 Full INT8 (Adreno Vulkan DP4a GPU) */
+    WL_FSR_BACKEND_SGSR2_GPU       = 7, /* Qualcomm Snapdragon GSR 2 (3-pass Adreno FP16 GPU) */
+    WL_FSR_BACKEND_AUTO            = 8, /* Smart Automatic (30s FPS/power/cap-aware + fault blacklist) */
 };
 
 // Packed live control bits written by the Vulkan layer into mailbox->live_ctrl
@@ -70,6 +72,7 @@ enum {
     WLFSR4_API_FSR3_DX12  = 8,
     WLFSR4_API_FSR2_VK    = 9,
     WLFSR4_API_FSR2_DX12  = 10,
+    WLFSR4_API_NGX_DX11   = 11,
 };
 
 // Preset hint
@@ -98,7 +101,8 @@ typedef struct WlFsr4ImageRef {
     uint32_t width;
     uint32_t height;
     uint32_t aspect;        /* VkImageAspectFlags (0 = auto color/depth) */
-    uint32_t reserved;
+    uint16_t subrect_x;     /* optional subrect origin X (pixels, e.g. RDR2 DLSS subrect) */
+    uint16_t subrect_y;     /* optional subrect origin Y (pixels) */
 } WlFsr4ImageRef;           /* 40 bytes */
 
 typedef struct WlFsr4FrameDesc {
@@ -127,7 +131,9 @@ typedef struct WlFsr4FrameDesc {
     uint32_t preset_hint;
     uint32_t quality_mode;  /* WLFSR4_QUALITY_* */
     uint32_t pad[2];
-} WlFsr4FrameDesc;          /* 256 bytes */
+    WlFsr4ImageRef reactive; /* optional reactive / DLSS BiasCurrentColorMask */
+    WlFsr4ImageRef exposure; /* optional 1x1 ExposureTexture */
+} WlFsr4FrameDesc;          /* 336 bytes */
 
 typedef struct WlFsr4Mailbox {
     volatile uint64_t magic;
@@ -152,7 +158,7 @@ typedef struct WlFsr4DoorbellPayload {
 
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 _Static_assert(sizeof(WlFsr4ImageRef) == 40, "WlFsr4ImageRef size");
-_Static_assert(sizeof(WlFsr4FrameDesc) == 256, "WlFsr4FrameDesc size");
+_Static_assert(sizeof(WlFsr4FrameDesc) == 336, "WlFsr4FrameDesc size");
 _Static_assert(sizeof(WlFsr4Mailbox) <= WLFSR4_MAILBOX_BYTES, "WlFsr4Mailbox fits in 8KB");
 _Static_assert(sizeof(WlFsr4DoorbellPayload) == 16, "WlFsr4DoorbellPayload size");
 #endif

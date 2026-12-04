@@ -58,6 +58,15 @@ class UpscalerSettingsTest(unittest.TestCase):
         self.assertEqual("1", env["PROTON_ENABLE_NVAPI"])
         self.assertTrue(env["DXVK_CONFIG"].startswith("a = 1; dxgi.hideNvidiaGpu = False; dxgi.customVendorId = 10de"))
 
+    def test_upscale_old_fsr4_npu_runs_full_fsr4_and_sgsr2_passes(self):
+        env, _ = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr", "DROIDDECK_UPSCALE_ENGINE": "fsr4_0_npu",
+                                             "DROIDDECK_UPSCALE_NPU": "1"}, None)
+        self.assertEqual("fsr4_1_full_npu", env["DROIDDECK_UPSCALE_BACKEND"])
+        env, _ = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr", "DROIDDECK_UPSCALE_ENGINE": "fsr4_1_full_npu"}, None)
+        self.assertEqual("fsr4_1_full_gpu", env["DROIDDECK_UPSCALE_BACKEND"])
+        env, _ = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr", "DROIDDECK_UPSCALE_ENGINE": "sgsr2_gpu"}, None)
+        self.assertEqual("sgsr2_gpu", env["DROIDDECK_UPSCALE_BACKEND"])
+
     def test_npu_engines_fall_back_to_the_gpu_without_an_npu(self):
         env, notes = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr", "DROIDDECK_UPSCALE_ENGINE": "fsr4_1_lite_npu"}, None)
         self.assertEqual("fsr4_1_lite_gpu", env["DROIDDECK_UPSCALE_BACKEND"])

@@ -529,6 +529,8 @@ __declspec(dllexport) ffxReturnCode_t ffxDispatch(ffxContext *context, const ffx
             fill_vk_img_ref(&f.depth, &d->depth, 1);
             fill_vk_img_ref(&f.motion, &d->motionVectors, 0);
             fill_vk_img_ref(&f.output, &d->output, 0);
+            fill_vk_img_ref(&f.reactive, &d->reactive, 0);
+            fill_vk_img_ref(&f.exposure, &d->exposure, 0);
             if (!wl_seam_dispatch_or_blit(&ctx->seam, (VkCommandBuffer)d->commandList, &f))
                 return FFX_API_RETURN_ERROR_RUNTIME_ERROR;
         } else if (ctx->dx12_interop) {
@@ -537,6 +539,8 @@ __declspec(dllexport) ffxReturnCode_t ffxDispatch(ffxContext *context, const ffx
             fill_dx12_img_ref(ctx->dx12_interop, &f.depth, &d->depth, 1);
             fill_dx12_img_ref(ctx->dx12_interop, &f.motion, &d->motionVectors, 0);
             fill_dx12_img_ref(ctx->dx12_interop, &f.output, &d->output, 0);
+            fill_dx12_img_ref(ctx->dx12_interop, &f.reactive, &d->reactive, 0);
+            fill_dx12_img_ref(ctx->dx12_interop, &f.exposure, &d->exposure, 0);
 
             int live_en = 1;
             int live_backend = wl_seam_live_backend(&ctx->seam, &live_en);

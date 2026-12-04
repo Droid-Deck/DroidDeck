@@ -5,6 +5,7 @@
 //   Pass 3: fsr3_rcas.spv       - Official AMD RCAS sharpening in perceptual mu-law space
 #define _GNU_SOURCE
 #include "fsr3_gpu.h"
+#include "fsr4_pipeline.h"
 #include "fsr_gpu_timer.h"
 
 #include "dd_upscale_compat.h"
@@ -37,6 +38,10 @@ typedef struct {
     uint32_t rw, rh;
     uint32_t ow, oh;
     uint32_t flags;
+    uint32_t col_base;
+    uint32_t dep_base;
+    uint32_t mv_base;
+    uint32_t react_base;
     uint32_t pad0;
 } F3PC;
 
@@ -363,34 +368,38 @@ WlFsr3Gpu *wl_fsr3_gpu_create(const WlVkDispatch *vk, const char *fsr4_dir) {
     if (vk->CreateSampler(vk->device, &sci_lin, NULL, &g->sampler_linear) != VK_SUCCESS ||
         vk->CreateSampler(vk->device, &sci_near, NULL, &g->sampler_nearest) != VK_SUCCESS) goto fail;
 
-    VkDescriptorSetLayoutBinding b_prep[5] = {
+    VkDescriptorSetLayoutBinding b_prep[7] = {
         {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
         {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
         {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
         {3, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
         {4, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
+        {5, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
+        {6, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
     };
-    VkDescriptorSetLayoutBinding b_accum[5] = {
+    VkDescriptorSetLayoutBinding b_accum[6] = {
         {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
         {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
         {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
         {3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
         {4, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
+        {5, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
     };
-    VkDescriptorSetLayoutBinding b_rcas[2] = {
+    VkDescriptorSetLayoutBinding b_rcas[3] = {
         {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
         {1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
+        {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
     };
 
-    if (!f3_create_pipe(vk, fsr4_dir, "fsr3_prepare.spv",    b_prep,  5, sizeof(F3PC), &g->dsl_prep,  &g->pl_prep,  &g->pipe_prep) ||
-        !f3_create_pipe(vk, fsr4_dir, "fsr3_accumulate.spv", b_accum, 5, sizeof(F3PC), &g->dsl_accum, &g->pl_accum, &g->pipe_accum) ||
-        !f3_create_pipe(vk, fsr4_dir, "fsr3_rcas.spv",       b_rcas,  2, sizeof(F3PC), &g->dsl_rcas,  &g->pl_rcas,  &g->pipe_rcas)) {
+    if (!f3_create_pipe(vk, fsr4_dir, "fsr3_prepare.spv",    b_prep,  7, sizeof(F3PC), &g->dsl_prep,  &g->pl_prep,  &g->pipe_prep) ||
+        !f3_create_pipe(vk, fsr4_dir, "fsr3_accumulate.spv", b_accum, 6, sizeof(F3PC), &g->dsl_accum, &g->pl_accum, &g->pipe_accum) ||
+        !f3_create_pipe(vk, fsr4_dir, "fsr3_rcas.spv",       b_rcas,  3, sizeof(F3PC), &g->dsl_rcas,  &g->pl_rcas,  &g->pipe_rcas)) {
         F3_LOGE("failed to create GPU FSR 3.1 compute pipelines (dir=%s)", fsr4_dir);
         goto fail;
     }
 
     VkDescriptorPoolSize psizes[2] = {
-        { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 20 },
+        { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 32 },
         { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 12 },
     };
     VkDescriptorPoolCreateInfo dpci = {
@@ -483,6 +492,33 @@ int wl_fsr3_gpu_dispatch(WlFsr3Gpu *g, VkCommandBuffer cb,
         }
     }
 
+    // Optional Reactive / DLSS BiasCurrentColorMask + 1x1 ExposureTexture (eliminates RDR2 DLSS artifacts!)
+    int has_reactive = 0;
+    VkImage react_img = (VkImage)(uintptr_t)frame->reactive.vk_image;
+    VkFormat react_fmt = (VkFormat)frame->reactive.vk_format;
+    VkImageView react_v = g->dummy_img.view;
+    if (react_img != VK_NULL_HANDLE) {
+        if (react_fmt == VK_FORMAT_UNDEFINED) {
+            wl_fsr4_lookup_image_info(g->vk.device, react_img, &react_fmt, NULL, NULL, NULL);
+        }
+        VkImageView rv = frame->reactive.vk_view ? (VkImageView)(uintptr_t)frame->reactive.vk_view
+                         : (react_fmt != VK_FORMAT_UNDEFINED ? f3_get_view(g, react_img, react_fmt, VK_IMAGE_ASPECT_COLOR_BIT) : VK_NULL_HANDLE);
+        if (rv) { react_v = rv; has_reactive = 1; }
+    }
+
+    int has_expo_tex = 0;
+    VkImage expo_img = (VkImage)(uintptr_t)frame->exposure.vk_image;
+    VkFormat expo_fmt = (VkFormat)frame->exposure.vk_format;
+    VkImageView expo_v = g->dummy_img.view;
+    if (expo_img != VK_NULL_HANDLE) {
+        if (expo_fmt == VK_FORMAT_UNDEFINED) {
+            wl_fsr4_lookup_image_info(g->vk.device, expo_img, &expo_fmt, NULL, NULL, NULL);
+        }
+        VkImageView ev = frame->exposure.vk_view ? (VkImageView)(uintptr_t)frame->exposure.vk_view
+                         : (expo_fmt != VK_FORMAT_UNDEFINED ? f3_get_view(g, expo_img, expo_fmt, VK_IMAGE_ASPECT_COLOR_BIT) : VK_NULL_HANDLE);
+        if (ev) { expo_v = ev; has_expo_tex = 1; }
+    }
+
     const WlVkDispatch *vk = &g->vk;
     if (!g->dummy_img.inited) {
         f3_img_bar(vk, cb, g->dummy_img.img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
@@ -516,18 +552,26 @@ int wl_fsr3_gpu_dispatch(WlFsr3Gpu *g, VkCommandBuffer cb,
     VkDescriptorImageInfo c_ii   = { g->sampler_nearest, color_v, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
     VkDescriptorImageInfo d_ii   = { g->sampler_nearest, dep_v,   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
     VkDescriptorImageInfo mv_ii  = { g->sampler_nearest, mv_v,    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-    VkWriteDescriptorSet w_imgs[4] = {
+    VkDescriptorImageInfo re_ii  = { g->sampler_nearest, react_v, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+    VkDescriptorImageInfo ex_ii  = { g->sampler_nearest, expo_v,  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+    VkWriteDescriptorSet w_imgs[8] = {
         { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g->ds_prep[cur],  .dstBinding = 0, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &c_ii },
         { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g->ds_prep[cur],  .dstBinding = 1, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &d_ii },
         { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g->ds_prep[cur],  .dstBinding = 2, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &mv_ii },
+        { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g->ds_prep[cur],  .dstBinding = 5, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &re_ii },
+        { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g->ds_prep[cur],  .dstBinding = 6, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ex_ii },
         { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g->ds_accum[cur], .dstBinding = 0, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &c_ii },
+        { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g->ds_accum[cur], .dstBinding = 5, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ex_ii },
+        { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g->ds_rcas[cur],  .dstBinding = 2, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ex_ii },
     };
-    vk->UpdateDescriptorSets(vk->device, 4, w_imgs, 0, NULL);
+    vk->UpdateDescriptorSets(vk->device, 8, w_imgs, 0, NULL);
 
     // Transition game inputs -> SHADER_READ_ONLY_OPTIMAL
-    VkImageLayout c_old = frame->color.vk_layout ? (VkImageLayout)frame->color.vk_layout : VK_IMAGE_LAYOUT_GENERAL;
-    VkImageLayout m_old = frame->motion.vk_layout ? (VkImageLayout)frame->motion.vk_layout : VK_IMAGE_LAYOUT_GENERAL;
-    VkImageLayout d_old = frame->depth.vk_layout ? (VkImageLayout)frame->depth.vk_layout : VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+    VkImageLayout c_old  = frame->color.vk_layout    ? (VkImageLayout)frame->color.vk_layout    : VK_IMAGE_LAYOUT_GENERAL;
+    VkImageLayout m_old  = frame->motion.vk_layout   ? (VkImageLayout)frame->motion.vk_layout   : VK_IMAGE_LAYOUT_GENERAL;
+    VkImageLayout d_old  = frame->depth.vk_layout    ? (VkImageLayout)frame->depth.vk_layout    : VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+    VkImageLayout re_old = frame->reactive.vk_layout ? (VkImageLayout)frame->reactive.vk_layout : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    VkImageLayout ex_old = frame->exposure.vk_layout ? (VkImageLayout)frame->exposure.vk_layout : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     if (c_old != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
         f3_img_bar(vk, cb, color_img, c_old, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
@@ -542,6 +586,16 @@ int wl_fsr3_gpu_dispatch(WlFsr3Gpu *g, VkCommandBuffer cb,
         f3_img_bar_asp(vk, cb, depth_img, dep_bar_asp, d_old, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                        VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                        VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+    }
+    if (has_reactive && re_old != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+        f3_img_bar(vk, cb, react_img, re_old, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                   VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                   VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+    }
+    if (has_expo_tex && ex_old != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+        f3_img_bar(vk, cb, expo_img, ex_old, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                   VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                   VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
     }
 
     int disp_res_mv = (frame->flags & WLFSR4_FLAG_DISPLAY_RES_MV) != 0;
@@ -571,13 +625,20 @@ int wl_fsr3_gpu_dispatch(WlFsr3Gpu *g, VkCommandBuffer cb,
     if (frame->flags & WLFSR4_FLAG_DEPTH_INVERTED) pc_flags |= 2u;
     if (disp_res_mv) pc_flags |= 4u;
     if (do_reset) pc_flags |= 8u;
+    if (has_reactive) pc_flags |= 16u;
+    if (has_expo_tex) pc_flags |= 32u;
+
+    uint32_t col_base   = (uint32_t)frame->color.subrect_x    | ((uint32_t)frame->color.subrect_y    << 16);
+    uint32_t dep_base   = (uint32_t)frame->depth.subrect_x    | ((uint32_t)frame->depth.subrect_y    << 16);
+    uint32_t mv_base    = (uint32_t)frame->motion.subrect_x   | ((uint32_t)frame->motion.subrect_y   << 16);
+    uint32_t react_base = (uint32_t)frame->reactive.subrect_x | ((uint32_t)frame->reactive.subrect_y << 16);
 
     F3PC pc = {
         frame->jitter_x, frame->jitter_y,
         mvsx, mvsy, jcx, jcy,
         expo, sharp,
         rw, rh, ow, oh,
-        pc_flags, 0u,
+        pc_flags, col_base, dep_base, mv_base, react_base, 0u,
     };
 
     // Pass 1: Prepare & Dilate Motion Vectors (rw x rh)
@@ -643,11 +704,13 @@ int wl_fsr3_gpu_dispatch(WlFsr3Gpu *g, VkCommandBuffer cb,
                VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_MEMORY_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
 
+    int32_t ox = (int32_t)frame->output.subrect_x;
+    int32_t oy = (int32_t)frame->output.subrect_y;
     VkImageBlit blit = {
         .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
         .srcOffsets = { {0, 0, 0}, {(int32_t)ow, (int32_t)oh, 1} },
         .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
-        .dstOffsets = { {0, 0, 0}, {(int32_t)ow, (int32_t)oh, 1} },
+        .dstOffsets = { {ox, oy, 0}, {ox + (int32_t)ow, oy + (int32_t)oh, 1} },
     };
     vk->CmdBlitImage(cb, g->out_img.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                      out_img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_NEAREST);
@@ -671,6 +734,16 @@ int wl_fsr3_gpu_dispatch(WlFsr3Gpu *g, VkCommandBuffer cb,
         f3_img_bar_asp(vk, cb, depth_img, dep_bar_asp, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, d_old,
                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                        VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
+    }
+    if (has_reactive && re_old != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+        f3_img_bar(vk, cb, react_img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, re_old,
+                   VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                   VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
+    }
+    if (has_expo_tex && ex_old != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+        f3_img_bar(vk, cb, expo_img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, ex_old,
+                   VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                   VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
     }
 
     wl_gpu_timer_end(&g->timer, vk, cb, tslot);

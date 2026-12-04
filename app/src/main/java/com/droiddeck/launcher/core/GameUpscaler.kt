@@ -38,11 +38,18 @@ object GameUpscaler {
         FSR4_FULL_GPU("fsr4_1_full_gpu", false),
         XESS("xess3_gpu", false),
         BASIC("fsr3_gpu", false),
-        FSR4_NPU("fsr4_0_npu", true),
+        SGSR2("sgsr2_gpu", false),
+        FSR4_NPU("fsr4_1_full_npu", true),
         FSR4_LITE_NPU("fsr4_1_lite_npu", true);
 
         companion object {
-            fun byId(id: String?): Engine? = entries.firstOrNull { it.id == id?.trim()?.lowercase() }
+            /** Saved before full FSR 4.1 replaced FSR 4.0 on the NPU (NeuralScale r5). */
+            private const val LEGACY_FSR4_NPU = "fsr4_0_npu"
+
+            fun byId(id: String?): Engine? {
+                val key = id?.trim()?.lowercase()
+                return if (key == LEGACY_FSR4_NPU) FSR4_NPU else entries.firstOrNull { it.id == key }
+            }
         }
     }
 

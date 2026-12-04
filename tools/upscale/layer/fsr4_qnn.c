@@ -24,6 +24,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <pthread.h>
+#include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -63,6 +64,7 @@ typedef struct {
     uint32_t power_id;
     int has_power_id;
     size_t dline;
+    double last_exec_ms;
 } qnn_rt;
 
 static pthread_mutex_t g_rt_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -579,62 +581,264 @@ static int qnn_ahb_alloc(qnn_ahb *b, size_t bytes, size_t dline) {
 }
 
 static int apply_power_profile(qnn_rt *rt, const char *mode) {
-    const QnnHtpDevice_Infrastructure_t *infra = NULL;
-    if (!rt->Q->deviceGetInfrastructure || rt->Q->deviceGetInfrastructure(&infra) != QNN_SUCCESS_CODE ||
-        !infra || infra->infraType != QNN_HTP_DEVICE_INFRA_TYPE_PERF)
-        return -1;
-    rt->perf = &infra->perfInfra;
-    if (!rt->perf->createPowerConfigId || !rt->perf->setPowerConfig) return -1;
-    if (rt->perf->createPowerConfigId(0, 0, &rt->power_id) != QNN_SUCCESS_CODE) return -1;
-    rt->has_power_id = 1;
-
-    uint32_t corner = QNN_HTP_VCORNER_TURBO, hmx_corner = QNN_HTP_EXP_VCORNER_TUR;
-    if (mode && !strcmp(mode, "burst")) {
-        corner = QNN_HTP_VCORNER_MAX; hmx_corner = QNN_HTP_EXP_VCORNER_MAX;
-    } else if (mode && (!strcmp(mode, "balanced") || !strcmp(mode, "nom"))) {
-        corner = QNN_HTP_VCORNER_NOM; hmx_corner = QNN_HTP_EXP_VCORNER_NOM;
-    } else if (mode && !strcmp(mode, "low")) {
-        corner = QNN_HTP_VCORNER_SVS; hmx_corner = QNN_HTP_EXP_VCORNER_SVS;
+    const char *eff_mode = (mode && *mode) ? mode : "balanced";
+    if (!rt->has_power_id) {
+        const QnnHtpDevice_Infrastructure_t *infra = NULL;
+        if (!rt->Q || !rt->Q->deviceGetInfrastructure ||
+            rt->Q->deviceGetInfrastructure(&infra) != QNN_SUCCESS_CODE ||
+            !infra || infra->infraType != QNN_HTP_DEVICE_INFRA_TYPE_PERF)
+            return -1;
+        rt->perf = &infra->perfInfra;
+        if (!rt->perf->createPowerConfigId || !rt->perf->setPowerConfig) return -1;
+        if (rt->perf->createPowerConfigId(0, 0, &rt->power_id) != QNN_SUCCESS_CODE) return -1;
+        rt->has_power_id = 1;
+    } else {
+        if (!rt->perf || !rt->perf->setPowerConfig) return -1;
+        if (strcmp(rt->power_mode, eff_mode) == 0) return 0;
     }
-    QnnHtpPerfInfrastructure_PowerConfig_t dcvs, lat, poll, hmx;
+
+    // Gaming-aware Hexagon HTP power profiles (with HMX_TIMEOUT_INTERVAL_US + runtime gear shifting):
+    //  - idle      : withdraws Bus/Core/HMX votes (DISABLE) during pause menus / loading (>500 ms idle)
+    //  - async_eco : POWER_SAVER, 500 us sleepLat, 0 us RPC poll, SVS2->SVS->NOM, HMX SVS + 250 us timeout
+    //  - async_mid : POWER_SAVER, 200 us sleepLat, 0 us RPC poll, SVS2->NOM->NOM, HMX NOM + 500 us timeout
+    //  - low       : POWER_SAVER, 200 us sleepLat, 0 us RPC poll, SVS2->SVS->NOM, HMX SVS + 250 us timeout
+    //  - balanced  : PERF, 100 us sleepLat, 150 us RPC poll, SVS2->NOM->TURBO, HMX NOM/TUR + 1000 us timeout
+    //  - turbo     : PERF, 100 us sleepLat, 1000 us RPC poll, SVS->TURBO->MAX, HMX TUR + 2000 us timeout
+    //  - burst     : pinned awake (sleepDisable=1), 9999 us poll, MAX pinned (benchmark mode)
+    uint32_t dcvs_mode      = QNN_HTP_POWERMODE_PERF;
+    uint32_t sleep_disable  = 0u;
+    uint32_t sleep_lat_us   = 100u;
+    uint32_t rpc_poll_us    = 150u;
+    uint32_t min_corner     = QNN_HTP_VCORNER_SVS2;
+    uint32_t tgt_corner     = QNN_HTP_VCORNER_NOM;
+    uint32_t max_corner     = QNN_HTP_VCORNER_TURBO;
+    uint32_t hmx_min        = QNN_HTP_EXP_VCORNER_LOW_SVS;
+    uint32_t hmx_tgt        = QNN_HTP_EXP_VCORNER_NOM;
+    uint32_t hmx_max        = QNN_HTP_EXP_VCORNER_TUR;
+    uint32_t hmx_perf       = QNN_HTP_CLK_PERF_HIGH;
+    uint32_t hmx_timeout_us = 1000u;
+    int is_idle = 0;
+
+    if (!strcmp(eff_mode, "idle")) {
+        is_idle        = 1;
+        dcvs_mode      = QNN_HTP_POWERMODE_POWER_SAVER;
+        sleep_disable  = 0u;
+        sleep_lat_us   = 500u;
+        rpc_poll_us    = 0u;
+        min_corner     = QNN_HTP_VCORNER_DISABLE;
+        tgt_corner     = QNN_HTP_VCORNER_DISABLE;
+        max_corner     = QNN_HTP_VCORNER_DISABLE;
+        hmx_min        = QNN_HTP_EXP_VCORNER_DISABLE;
+        hmx_tgt        = QNN_HTP_EXP_VCORNER_DISABLE;
+        hmx_max        = QNN_HTP_EXP_VCORNER_DISABLE;
+        hmx_perf       = QNN_HTP_CLK_PERF_LOW;
+        hmx_timeout_us = 250u;
+    } else if (!strcmp(eff_mode, "async_eco")) {
+        dcvs_mode      = QNN_HTP_POWERMODE_POWER_SAVER;
+        sleep_disable  = 0u;
+        sleep_lat_us   = 500u;
+        rpc_poll_us    = 0u;
+        min_corner     = QNN_HTP_VCORNER_SVS2;
+        tgt_corner     = QNN_HTP_VCORNER_SVS;
+        max_corner     = QNN_HTP_VCORNER_NOM;
+        hmx_min        = QNN_HTP_EXP_VCORNER_LOW_SVS;
+        hmx_tgt        = QNN_HTP_EXP_VCORNER_SVS;
+        hmx_max        = QNN_HTP_EXP_VCORNER_SVS;
+        hmx_perf       = QNN_HTP_CLK_PERF_LOW;
+        hmx_timeout_us = 250u;
+    } else if (!strcmp(eff_mode, "async_mid")) {
+        dcvs_mode      = QNN_HTP_POWERMODE_POWER_SAVER;
+        sleep_disable  = 0u;
+        sleep_lat_us   = 200u;
+        rpc_poll_us    = 0u;
+        min_corner     = QNN_HTP_VCORNER_SVS2;
+        tgt_corner     = QNN_HTP_VCORNER_NOM;
+        max_corner     = QNN_HTP_VCORNER_NOM;
+        hmx_min        = QNN_HTP_EXP_VCORNER_LOW_SVS;
+        hmx_tgt        = QNN_HTP_EXP_VCORNER_NOM;
+        hmx_max        = QNN_HTP_EXP_VCORNER_NOM;
+        hmx_perf       = QNN_HTP_CLK_PERF_LOW;
+        hmx_timeout_us = 500u;
+    } else if (!strcmp(eff_mode, "burst")) {
+        dcvs_mode      = QNN_HTP_POWERMODE_PERF;
+        sleep_disable  = 1u;
+        sleep_lat_us   = 100u;
+        rpc_poll_us    = 9999u;
+        min_corner     = QNN_HTP_VCORNER_MAX;
+        tgt_corner     = QNN_HTP_VCORNER_MAX;
+        max_corner     = QNN_HTP_VCORNER_MAX;
+        hmx_min        = QNN_HTP_EXP_VCORNER_MAX;
+        hmx_tgt        = QNN_HTP_EXP_VCORNER_MAX;
+        hmx_max        = QNN_HTP_EXP_VCORNER_MAX;
+        hmx_timeout_us = 0u;
+    } else if (!strcmp(eff_mode, "turbo")) {
+        dcvs_mode      = QNN_HTP_POWERMODE_PERF;
+        sleep_disable  = 0u;
+        sleep_lat_us   = 100u;
+        rpc_poll_us    = 1000u;
+        min_corner     = QNN_HTP_VCORNER_SVS;
+        tgt_corner     = QNN_HTP_VCORNER_TURBO;
+        max_corner     = QNN_HTP_VCORNER_MAX;
+        hmx_min        = QNN_HTP_EXP_VCORNER_SVS;
+        hmx_tgt        = QNN_HTP_EXP_VCORNER_TUR;
+        hmx_max        = QNN_HTP_EXP_VCORNER_TUR;
+        hmx_timeout_us = 2000u;
+    } else if (!strcmp(eff_mode, "low")) {
+        dcvs_mode      = QNN_HTP_POWERMODE_POWER_SAVER;
+        sleep_disable  = 0u;
+        sleep_lat_us   = 200u;
+        rpc_poll_us    = 0u;
+        min_corner     = QNN_HTP_VCORNER_SVS2;
+        tgt_corner     = QNN_HTP_VCORNER_SVS;
+        max_corner     = QNN_HTP_VCORNER_NOM;
+        hmx_min        = QNN_HTP_EXP_VCORNER_LOW_SVS;
+        hmx_tgt        = QNN_HTP_EXP_VCORNER_SVS;
+        hmx_max        = QNN_HTP_EXP_VCORNER_SVS;
+        hmx_perf       = QNN_HTP_CLK_PERF_LOW;
+        hmx_timeout_us = 250u;
+    }
+
+    QnnHtpPerfInfrastructure_PowerConfig_t dcvs, lat, poll, hmx, hmx_to;
     memset(&dcvs, 0, sizeof dcvs);
     dcvs.option = QNN_HTP_POWER_OPT_DCVS_V3;
     dcvs.dcvsV3Config.contextId = rt->power_id;
-    dcvs.dcvsV3Config.setDcvsEnable = 1; dcvs.dcvsV3Config.dcvsEnable = 1;
-    dcvs.dcvsV3Config.powerMode = QNN_HTP_POWERMODE_PERF;
-    dcvs.dcvsV3Config.setSleepLatency = 1; dcvs.dcvsV3Config.sleepLatency = 100;
-    dcvs.dcvsV3Config.setSleepDisable = 1; dcvs.dcvsV3Config.sleepDisable = 1;
+    dcvs.dcvsV3Config.setDcvsEnable = 1; dcvs.dcvsV3Config.dcvsEnable = is_idle ? 0u : 1u;
+    dcvs.dcvsV3Config.powerMode = dcvs_mode;
+    dcvs.dcvsV3Config.setSleepLatency = 1; dcvs.dcvsV3Config.sleepLatency = sleep_lat_us;
+    dcvs.dcvsV3Config.setSleepDisable = 1; dcvs.dcvsV3Config.sleepDisable = sleep_disable;
     dcvs.dcvsV3Config.setBusParams = 1;
-    dcvs.dcvsV3Config.busVoltageCornerMin = corner;
-    dcvs.dcvsV3Config.busVoltageCornerTarget = corner;
-    dcvs.dcvsV3Config.busVoltageCornerMax = corner;
+    dcvs.dcvsV3Config.busVoltageCornerMin = min_corner;
+    dcvs.dcvsV3Config.busVoltageCornerTarget = tgt_corner;
+    dcvs.dcvsV3Config.busVoltageCornerMax = max_corner;
     dcvs.dcvsV3Config.setCoreParams = 1;
-    dcvs.dcvsV3Config.coreVoltageCornerMin = corner;
-    dcvs.dcvsV3Config.coreVoltageCornerTarget = corner;
-    dcvs.dcvsV3Config.coreVoltageCornerMax = corner;
+    dcvs.dcvsV3Config.coreVoltageCornerMin = min_corner;
+    dcvs.dcvsV3Config.coreVoltageCornerTarget = tgt_corner;
+    dcvs.dcvsV3Config.coreVoltageCornerMax = max_corner;
 
     memset(&lat, 0, sizeof lat);
     lat.option = QNN_HTP_POWER_OPT_RPC_CONTROL_LATENCY;
-    lat.rpcControlLatencyConfig = 100;
+    lat.rpcControlLatencyConfig = sleep_lat_us;
 
     memset(&poll, 0, sizeof poll);
     poll.option = QNN_HTP_POWER_OPT_RPC_POLLING_TIME;
-    poll.rpcPollingTimeConfig = 9999;
+    poll.rpcPollingTimeConfig = rpc_poll_us;
 
     memset(&hmx, 0, sizeof hmx);
     hmx.option = QNN_HTP_POWER_OPT_HMX_V2;
     hmx.hmxV2Config.hmxPickDefault = 0;
-    hmx.hmxV2Config.hmxVoltageCornerMin = hmx_corner;
-    hmx.hmxV2Config.hmxVoltageCornerTarget = hmx_corner;
-    hmx.hmxV2Config.hmxVoltageCornerMax = hmx_corner;
-    hmx.hmxV2Config.hmxPerfMode = QNN_HTP_CLK_PERF_HIGH;
+    hmx.hmxV2Config.hmxVoltageCornerMin = hmx_min;
+    hmx.hmxV2Config.hmxVoltageCornerTarget = hmx_tgt;
+    hmx.hmxV2Config.hmxVoltageCornerMax = hmx_max;
+    hmx.hmxV2Config.hmxPerfMode = hmx_perf;
 
-    const QnnHtpPerfInfrastructure_PowerConfig_t *cfgs[] = {&dcvs, &lat, &poll, &hmx, NULL};
-    if (rt->perf->setPowerConfig(rt->power_id, cfgs) != QNN_SUCCESS_CODE) {
-        const QnnHtpPerfInfrastructure_PowerConfig_t *cfgs3[] = {&dcvs, &lat, &poll, NULL};
-        if (rt->perf->setPowerConfig(rt->power_id, cfgs3) != QNN_SUCCESS_CODE) return -1;
+    memset(&hmx_to, 0, sizeof hmx_to);
+    hmx_to.option = QNN_HTP_POWER_OPT_HMX_TIMEOUT_INTERVAL_US;
+    hmx_to.hmxTimeoutIntervalUsConfig = hmx_timeout_us;
+
+    int applied_hmx_to = 0;
+    Qnn_ErrorHandle_t rc = 1;
+    if (hmx_timeout_us > 0u) {
+        const QnnHtpPerfInfrastructure_PowerConfig_t *cfgs5[] = {&dcvs, &lat, &poll, &hmx, &hmx_to, NULL};
+        rc = rt->perf->setPowerConfig(rt->power_id, cfgs5);
+        if (rc == QNN_SUCCESS_CODE) applied_hmx_to = 1;
     }
+    if (rc != QNN_SUCCESS_CODE) {
+        const QnnHtpPerfInfrastructure_PowerConfig_t *cfgs4[] = {&dcvs, &lat, &poll, &hmx, NULL};
+        rc = rt->perf->setPowerConfig(rt->power_id, cfgs4);
+    }
+    if (rc != QNN_SUCCESS_CODE) {
+        const QnnHtpPerfInfrastructure_PowerConfig_t *cfgs3[] = {&dcvs, &lat, &poll, NULL};
+        rc = rt->perf->setPowerConfig(rt->power_id, cfgs3);
+    }
+    if (rc != QNN_SUCCESS_CODE) return -1;
+
+    if (rt->power_mode != eff_mode) {
+        snprintf(rt->power_mode, sizeof rt->power_mode, "%s", eff_mode);
+    }
+    F4_LOGI("QNN HTP power profile='%s' sleepDisable=%u sleepLat=%uus rpcPoll=%uus hmxTo=%uus(%d) core=0x%x..0x%x..0x%x hmx=0x%x..0x%x..0x%x",
+            eff_mode, sleep_disable, sleep_lat_us, rpc_poll_us, hmx_timeout_us, applied_hmx_to,
+            min_corner, tgt_corner, max_corner, hmx_min, hmx_tgt, hmx_max);
     return 0;
+}
+
+int wl_fsr4_qnn_set_power_mode(const char *power_mode) {
+    if (!power_mode || !*power_mode) return -1;
+    pthread_mutex_lock(&g_rt_mu);
+    // Prevent a dormant worker thread (e.g. Full NPU after switching to Lite NPU, or vice versa)
+    // from wiping shared HTP voltage corners to "idle" while another NPU graph is actively running!
+    if (strcmp(power_mode, "idle") == 0 && g_rt.last_exec_ms > 0.0 &&
+        (mono_ms() - g_rt.last_exec_ms) < 450.0) {
+        pthread_mutex_unlock(&g_rt_mu);
+        return 0;
+    }
+    int rc = -1;
+    if (g_rt.refs > 0 && g_rt.has_power_id && g_rt.perf) {
+        rc = apply_power_profile(&g_rt, power_mode);
+    }
+    pthread_mutex_unlock(&g_rt_mu);
+    return rc;
+}
+
+const char *wl_fsr4_qnn_get_power_mode(void) {
+    return g_rt.power_mode[0] ? g_rt.power_mode : "balanced";
+}
+
+void wl_fsr4_pin_worker_non_prime(const char *worker_name) {
+    long ncpus_l = sysconf(_SC_NPROCESSORS_CONF);
+    int ncpus = (ncpus_l > 0 && ncpus_l <= 32) ? (int)ncpus_l : 8;
+    if (ncpus < 4) return;
+
+    long freqs[32];
+    long max_freq = 0;
+    int freq_count = 0;
+    for (int i = 0; i < ncpus; i++) {
+        freqs[i] = 0;
+        char path[96];
+        snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", i);
+        FILE *f = fopen(path, "r");
+        if (f) {
+            long khz = 0;
+            if (fscanf(f, "%ld", &khz) == 1 && khz > 0) {
+                freqs[i] = khz;
+                if (khz > max_freq) max_freq = khz;
+                freq_count++;
+            }
+            fclose(f);
+        }
+    }
+
+    cpu_set_t cpuset;
+    CPU_ZERO(&cpuset);
+    int pinned = 0;
+    uint32_t mask = 0u;
+    if (freq_count >= 4 && max_freq > 0) {
+        for (int i = 0; i < ncpus; i++) {
+            if (freqs[i] > 0 && freqs[i] < max_freq) {
+                CPU_SET(i, &cpuset);
+                mask |= (1u << i);
+                pinned++;
+            }
+        }
+    }
+    // Fallback if cpufreq sysfs is unreadable on non-root / strict SELinux: exclude top 2 Prime CPUs on 8-core SoCs
+    if (pinned < 2 && ncpus >= 8) {
+        CPU_ZERO(&cpuset);
+        pinned = 0;
+        mask = 0u;
+        int limit = ncpus - 2;
+        if (limit > 6) limit = 6;
+        for (int i = 0; i < limit; i++) {
+            CPU_SET(i, &cpuset);
+            mask |= (1u << i);
+            pinned++;
+        }
+    }
+    if (pinned >= 2) {
+        if (sched_setaffinity(0, sizeof cpuset, &cpuset) == 0) {
+            F4_LOGI("Pinned %s worker to %d non-Prime CPUs (mask=0x%x, max_prime=%ldkHz)",
+                    worker_name ? worker_name : "npu", pinned, mask, max_freq);
+        }
+    }
 }
 
 static void rt_teardown_locked(void) {
@@ -687,7 +891,7 @@ static int rt_acquire_locked(const char *fsr4_dir, const char *power_mode) {
     }
     memset(&g_rt, 0, sizeof g_rt);
     g_rt.dline = query_dcache_line();
-    snprintf(g_rt.power_mode, sizeof g_rt.power_mode, "%s", (power_mode && *power_mode) ? power_mode : "turbo");
+    snprintf(g_rt.power_mode, sizeof g_rt.power_mode, "%s", (power_mode && *power_mode) ? power_mode : "balanced");
 
     ensure_adsp_path(fsr4_dir);
     F4_LOGI("HTP %s: %s QNN libraries", htp_arch_for_dir(fsr4_dir), use_bundled_qnn(fsr4_dir) ? "bundled" : "this device's own");
@@ -1118,8 +1322,11 @@ int wl_fsr4_qnn_exec(wl_fsr4_qnn *q, int preset, int slot, double *out_ms) {
         return 0;
     }
     double t0 = mono_ms();
+    g_rt.last_exec_ms = t0;
     Qnn_ErrorHandle_t qe = g_rt.Q->graphExecute(p->graph, &p->in_t[slot], 1, &p->out_t[slot], 1, NULL, NULL);
-    double dt = mono_ms() - t0;
+    double t1 = mono_ms();
+    g_rt.last_exec_ms = t1;
+    double dt = t1 - t0;
     pthread_mutex_unlock(&g_rt_mu);
 
     civac_range(q->buf.mapped + off_out, WL_FSR4_TENSOR_BYTES, q->dline);
@@ -1137,11 +1344,15 @@ int wl_fsr4_qnn_exec(wl_fsr4_qnn *q, int preset, int slot, double *out_ms) {
 #define WPK_MAGIC 0x314B505734525346ULL /* "FSR4WPK1" */
 
 enum {
-    WPK_TK_APP_WRITE  = 0,
-    WPK_TK_APP_READ   = 1,
-    WPK_TK_NATIVE     = 2,
-    WPK_TK_STATIC_U8  = 3,
-    WPK_TK_STATIC_S32 = 4,
+    WPK_TK_APP_WRITE    = 0,
+    WPK_TK_APP_READ     = 1,
+    WPK_TK_NATIVE       = 2,
+    WPK_TK_STATIC_U8    = 3,
+    WPK_TK_STATIC_S32   = 4,
+    WPK_TK_APP_WRITE_S8 = 5,
+    WPK_TK_APP_READ_S8  = 6,
+    WPK_TK_NATIVE_S8    = 7,
+    WPK_TK_STATIC_S8    = 8,
 
     WPK_OP_CONV2D         = 1,
     WPK_OP_RELU           = 2,
@@ -1150,6 +1361,8 @@ enum {
     WPK_OP_SLICE_CH       = 5,
     WPK_OP_DEPTH_TO_SPACE = 6,
     WPK_OP_CONVERT        = 7,
+    WPK_OP_SLICE_HW       = 8,
+    WPK_OP_PAD_HW         = 9,
 };
 
 typedef struct __attribute__((packed)) {
@@ -1293,8 +1506,11 @@ static int compile_wpack_attempt_locked(const char *fsr4_dir, const uint8_t *wpk
     for (uint32_t i = 0; i < hdr.num_tensors; i++) {
         WlWpkTensor td;
         memcpy(&td, &wt[i], sizeof td);
-        snprintf(qnames[i], 32, (td.kind == WPK_TK_APP_WRITE) ? "input_u8" :
-                                (td.kind == WPK_TK_APP_READ)  ? "output_u8" : "t_%u", i);
+        snprintf(qnames[i], 32,
+                 (td.kind == WPK_TK_APP_WRITE)    ? "input_u8"  :
+                 (td.kind == WPK_TK_APP_READ)     ? "output_u8" :
+                 (td.kind == WPK_TK_APP_WRITE_S8) ? "input_s8"  :
+                 (td.kind == WPK_TK_APP_READ_S8)  ? "output_s8" : "t_%u", i);
         for (int k = 0; k < 4; k++) qdims[i][k] = td.dims[k];
 
         Qnn_Tensor_t *t = &qt[i];
@@ -1318,9 +1534,23 @@ static int compile_wpack_attempt_locked(const char *fsr4_dir, const uint8_t *wpk
         } else if (td.kind == WPK_TK_NATIVE) {
             t->v1.type = QNN_TENSOR_TYPE_NATIVE;
             t->v1.dataType = QNN_DATATYPE_UFIXED_POINT_8;
+        } else if (td.kind == WPK_TK_APP_WRITE_S8) {
+            t->v1.type = QNN_TENSOR_TYPE_APP_WRITE;
+            t->v1.dataType = QNN_DATATYPE_SFIXED_POINT_8;
+        } else if (td.kind == WPK_TK_APP_READ_S8) {
+            t->v1.type = QNN_TENSOR_TYPE_APP_READ;
+            t->v1.dataType = QNN_DATATYPE_SFIXED_POINT_8;
+        } else if (td.kind == WPK_TK_NATIVE_S8) {
+            t->v1.type = QNN_TENSOR_TYPE_NATIVE;
+            t->v1.dataType = QNN_DATATYPE_SFIXED_POINT_8;
         } else if (td.kind == WPK_TK_STATIC_U8) {
             t->v1.type = QNN_TENSOR_TYPE_STATIC;
             t->v1.dataType = QNN_DATATYPE_UFIXED_POINT_8;
+            t->v1.clientBuf.data = payload + td.data_offset;
+            t->v1.clientBuf.dataSize = td.data_size;
+        } else if (td.kind == WPK_TK_STATIC_S8) {
+            t->v1.type = QNN_TENSOR_TYPE_STATIC;
+            t->v1.dataType = QNN_DATATYPE_SFIXED_POINT_8;
             t->v1.clientBuf.data = payload + td.data_offset;
             t->v1.clientBuf.dataSize = td.data_size;
         } else {
@@ -1355,6 +1585,7 @@ static int compile_wpack_attempt_locked(const char *fsr4_dir, const uint8_t *wpk
 
         uint32_t stride_d[2] = { od.p0, od.p0 }, stride_dim[1] = { 2 };
         uint32_t pad_d[4] = { od.p1, od.p1, od.p1, od.p1 }, pad_dim[2] = { 2, 2 };
+        uint32_t pad4_d[8] = { 0u, 0u, od.p0, od.p1, od.p2, od.p3, 0u, 0u }, pad4_dim[2] = { 4, 2 };
         uint32_t d2s_d[2] = { od.p0, od.p0 }, d2s_dim[1] = { 2 };
         int32_t  slice_d[12]; uint32_t slice_dim[2] = { 4, 3 };
 
@@ -1374,7 +1605,7 @@ static int compile_wpack_attempt_locked(const char *fsr4_dir, const uint8_t *wpk
             params[nparams].paramType = QNN_PARAMTYPE_SCALAR;
             params[nparams].name = "group";
             params[nparams].scalarParam.dataType = QNN_DATATYPE_UINT_32;
-            params[nparams].scalarParam.uint32Value = 1u;
+            params[nparams].scalarParam.uint32Value = od.p2 ? od.p2 : 1u;
             nparams++;
         } else if (od.op_type == WPK_OP_RELU) {
             type_name = "Relu";
@@ -1413,6 +1644,35 @@ static int compile_wpack_attempt_locked(const char *fsr4_dir, const uint8_t *wpk
             nparams++;
         } else if (od.op_type == WPK_OP_CONVERT) {
             type_name = "Convert";
+        } else if (od.op_type == WPK_OP_SLICE_HW) {
+            type_name = "StridedSlice";
+            uint32_t *idims = qdims[od.in_ids[0]];
+            slice_d[0] = 0; slice_d[1] = (int32_t)idims[0]; slice_d[2] = 1;
+            slice_d[3] = (int32_t)od.p0; slice_d[4] = (int32_t)od.p1; slice_d[5] = 1;
+            slice_d[6] = (int32_t)od.p2; slice_d[7] = (int32_t)od.p3; slice_d[8] = 1;
+            slice_d[9] = 0; slice_d[10] = (int32_t)idims[3]; slice_d[11] = 1;
+            snprintf(p_name0, sizeof p_name0, "op_%u_ranges", i);
+            params[nparams].paramType = QNN_PARAMTYPE_TENSOR;
+            params[nparams].name = "ranges";
+            params[nparams].tensorParam = make_param_tensor(p_name0, QNN_DATATYPE_INT_32, 2, slice_dim, slice_d, sizeof slice_d);
+            nparams++;
+        } else if (od.op_type == WPK_OP_PAD_HW) {
+            type_name = "Pad";
+            snprintf(p_name0, sizeof p_name0, "op_%u_padamt", i);
+            params[nparams].paramType = QNN_PARAMTYPE_TENSOR;
+            params[nparams].name = "pad_amount";
+            params[nparams].tensorParam = make_param_tensor(p_name0, QNN_DATATYPE_UINT_32, 2, pad4_dim, pad4_d, sizeof pad4_d);
+            nparams++;
+            params[nparams].paramType = QNN_PARAMTYPE_SCALAR;
+            params[nparams].name = "scheme";
+            params[nparams].scalarParam.dataType = QNN_DATATYPE_UINT_32;
+            params[nparams].scalarParam.uint32Value = 0u; /* CONSTANT */
+            nparams++;
+            params[nparams].paramType = QNN_PARAMTYPE_SCALAR;
+            params[nparams].name = "pad_constant_value";
+            params[nparams].scalarParam.dataType = QNN_DATATYPE_FLOAT_32;
+            params[nparams].scalarParam.floatValue = 0.0f;
+            nparams++;
         }
 
         for (uint32_t p = 0; p < nparams; p++) {
@@ -1522,12 +1782,16 @@ static int compile_wpack_to_cache_locked(const char *fsr4_dir, const uint8_t *wp
     return compile_wpack_attempt_locked(fsr4_dir, wpk, wpk_sz, cache_rel, graph_name, 0);
 }
 
-wl_fsr4_qnn *wl_fsr4_qnn_init_wpack(const char *fsr4_dir, const char *wpack_rel,
-                                    const char *cache_name, const char *graph_name,
-                                    const char *power_mode,
-                                    uint32_t in_bytes, uint32_t out_bytes) {
+wl_fsr4_qnn *wl_fsr4_qnn_init_wpack_layout(const char *fsr4_dir, const char *wpack_rel,
+                                           const char *cache_rel, const char *graph_name,
+                                           const char *power_mode,
+                                           size_t total_ahb_bytes,
+                                           const uint64_t in_offs[2], const uint64_t out_offs[2]) {
     set_qnn_err("none");
-    if (!fsr4_dir || !*fsr4_dir || !wpack_rel || !cache_name) { set_qnn_err("qnn_nodir"); return NULL; }
+    if (!fsr4_dir || !*fsr4_dir || !wpack_rel || !cache_rel || !in_offs || !out_offs || total_ahb_bytes == 0u) {
+        set_qnn_err("qnn_nodir");
+        return NULL;
+    }
     char wpk_path[640];
     snprintf(wpk_path, sizeof wpk_path, "%s/%s", fsr4_dir, wpack_rel);
     size_t wpk_sz = 0;
@@ -1551,15 +1815,11 @@ wl_fsr4_qnn *wl_fsr4_qnn_init_wpack(const char *fsr4_dir, const char *wpack_rel,
     q->dline = query_dcache_line();
     snprintf(q->dir, sizeof q->dir, "%s", fsr4_dir);
 
-    size_t ahb_bytes = 2u * (size_t)in_bytes + 2u * (size_t)out_bytes;
-    if (!qnn_ahb_alloc(&q->buf, ahb_bytes, q->dline)) {
+    if (!qnn_ahb_alloc(&q->buf, total_ahb_bytes, q->dline)) {
         free(wpk);
         wl_fsr4_qnn_free(q);
         return NULL;
     }
-
-    uint64_t in_offs[2]  = { 0u, (uint64_t)in_bytes };
-    uint64_t out_offs[2] = { 2u * (uint64_t)in_bytes, 2u * (uint64_t)in_bytes + (uint64_t)out_bytes };
 
     pthread_mutex_lock(&g_rt_mu);
     if (!rt_acquire_locked(fsr4_dir, power_mode)) {
@@ -1570,12 +1830,16 @@ wl_fsr4_qnn *wl_fsr4_qnn_init_wpack(const char *fsr4_dir, const char *wpack_rel,
     }
     q->has_rt = 1;
 
-    char cache_rel[96];
-    cache_rel_path(q->dir, cache_name, cache_rel, sizeof cache_rel);
-    int ok = graph_load_locked(&q->presets[0], q->dir, cache_rel, &q->buf, 2, in_offs, out_offs);
+    // Callers name the cache "<arch>/<file>" (upstream writes v81/); the compiled context only loads on the
+    // HTP arch it was finalized for, so it is kept under this device's arch folder whatever the caller wrote.
+    const char *cache_file = strrchr(cache_rel, '/');
+    cache_file = cache_file ? cache_file + 1 : cache_rel;
+    char arch_rel[96];
+    cache_rel_path(q->dir, cache_file, arch_rel, sizeof arch_rel);
+    int ok = graph_load_locked(&q->presets[0], q->dir, arch_rel, &q->buf, 2, in_offs, out_offs);
     if (!ok) {
-        if (compile_wpack_to_cache_locked(q->dir, wpk, wpk_sz, cache_rel, graph_name)) {
-            ok = graph_load_locked(&q->presets[0], q->dir, cache_rel, &q->buf, 2, in_offs, out_offs);
+        if (compile_wpack_to_cache_locked(q->dir, wpk, wpk_sz, arch_rel, graph_name)) {
+            ok = graph_load_locked(&q->presets[0], q->dir, arch_rel, &q->buf, 2, in_offs, out_offs);
         }
     }
     pthread_mutex_unlock(&g_rt_mu);
@@ -1585,16 +1849,35 @@ wl_fsr4_qnn *wl_fsr4_qnn_init_wpack(const char *fsr4_dir, const char *wpack_rel,
         wl_fsr4_qnn_free(q);
         return NULL;
     }
-    F4_LOGI("On-device QNN HTP graph '%s' ready (ahb=%zu B, dmabuf=%d)",
-            graph_name ? graph_name : cache_name, ahb_bytes, q->buf.dmabuf_fd);
+    F4_LOGI("On-device QNN HTP graph '%s' ready (ahb=%zu B, dmabuf=%d, in=[%llu,%llu], out=[%llu,%llu])",
+            graph_name ? graph_name : arch_rel, total_ahb_bytes, q->buf.dmabuf_fd,
+            (unsigned long long)in_offs[0], (unsigned long long)in_offs[1],
+            (unsigned long long)out_offs[0], (unsigned long long)out_offs[1]);
     return q;
 }
 
-int wl_fsr4_qnn_exec_custom(wl_fsr4_qnn *q, int slot, uint32_t in_bytes, uint32_t out_bytes, double *out_ms) {
+wl_fsr4_qnn *wl_fsr4_qnn_init_wpack(const char *fsr4_dir, const char *wpack_rel,
+                                    const char *cache_rel, const char *graph_name,
+                                    const char *power_mode,
+                                    uint32_t in_bytes, uint32_t out_bytes) {
+    size_t ahb_bytes = 2u * (size_t)in_bytes + 2u * (size_t)out_bytes;
+    uint64_t in_offs[2]  = { 0u, (uint64_t)in_bytes };
+    uint64_t out_offs[2] = { 2u * (uint64_t)in_bytes, 2u * (uint64_t)in_bytes + (uint64_t)out_bytes };
+    return wl_fsr4_qnn_init_wpack_layout(fsr4_dir, wpack_rel, cache_rel, graph_name, power_mode,
+                                         ahb_bytes, in_offs, out_offs);
+}
+
+int wl_fsr4_qnn_exec_offsets_zc(wl_fsr4_qnn *q, int slot,
+                                uint64_t in_off, uint32_t in_bytes,
+                                uint64_t out_off, uint32_t out_bytes,
+                                int zero_copy, double *out_ms) {
     if (!q || (slot != 0 && slot != 1)) return 0;
-    uint64_t off_in  = (uint64_t)slot * (uint64_t)in_bytes;
-    uint64_t off_out = 2u * (uint64_t)in_bytes + (uint64_t)slot * (uint64_t)out_bytes;
-    civac_range(q->buf.mapped + off_in, in_bytes, q->dline);
+    // Only clean/invalidate CPU cache when CPU actually touched the buffer (staging memcpy mode).
+    // In true GPU<->AHB<->Hexagon zero-copy mode, CPU never reads/writes mapped memory after init,
+    // so skipping 16.7 MB of dc civac saves ~0.3-0.6 ms off Sync GPU wait + CPU cycles!
+    if (!zero_copy) {
+        civac_range(q->buf.mapped + in_off, in_bytes, q->dline);
+    }
 
     pthread_mutex_lock(&g_rt_mu);
     qnn_graph *p = &q->presets[0];
@@ -1603,17 +1886,35 @@ int wl_fsr4_qnn_exec_custom(wl_fsr4_qnn *q, int slot, uint32_t in_bytes, uint32_
         return 0;
     }
     double t0 = mono_ms();
+    g_rt.last_exec_ms = t0;
     Qnn_ErrorHandle_t qe = g_rt.Q->graphExecute(p->graph, &p->in_t[slot], 1, &p->out_t[slot], 1, NULL, NULL);
-    double dt = mono_ms() - t0;
+    double t1 = mono_ms();
+    g_rt.last_exec_ms = t1;
+    double dt = t1 - t0;
     pthread_mutex_unlock(&g_rt_mu);
 
-    civac_range(q->buf.mapped + off_out, out_bytes, q->dline);
+    if (!zero_copy) {
+        civac_range(q->buf.mapped + out_off, out_bytes, q->dline);
+    }
     if (out_ms) *out_ms = dt;
     if (qe != QNN_SUCCESS_CODE) {
-        F4_LOGE("QnnGraph_execute(custom) failed rc=0x%llx", (unsigned long long)qe);
+        F4_LOGE("QnnGraph_execute(offsets) failed rc=0x%llx", (unsigned long long)qe);
         return 0;
     }
     return 1;
+}
+
+int wl_fsr4_qnn_exec_offsets(wl_fsr4_qnn *q, int slot,
+                             uint64_t in_off, uint32_t in_bytes,
+                             uint64_t out_off, uint32_t out_bytes,
+                             double *out_ms) {
+    return wl_fsr4_qnn_exec_offsets_zc(q, slot, in_off, in_bytes, out_off, out_bytes, 0, out_ms);
+}
+
+int wl_fsr4_qnn_exec_custom(wl_fsr4_qnn *q, int slot, uint32_t in_bytes, uint32_t out_bytes, double *out_ms) {
+    uint64_t off_in  = (uint64_t)slot * (uint64_t)in_bytes;
+    uint64_t off_out = 2u * (uint64_t)in_bytes + (uint64_t)slot * (uint64_t)out_bytes;
+    return wl_fsr4_qnn_exec_offsets(q, slot, off_in, in_bytes, off_out, out_bytes, out_ms);
 }
 
 wl_fsr4_qnn *wl_fsr4_qnn_init_builtin(const char *fsr4_dir, const char *power_mode,
@@ -1700,8 +2001,11 @@ int wl_fsr4_qnn_exec_builtin(wl_fsr4_qnn *q, int slot, double *out_ms) {
         return 0;
     }
     double t0 = mono_ms();
+    g_rt.last_exec_ms = t0;
     Qnn_ErrorHandle_t qe = g_rt.Q->graphExecute(p->graph, &p->in_t[slot], 1, &p->out_t[slot], 1, NULL, NULL);
-    double dt = mono_ms() - t0;
+    double t1 = mono_ms();
+    g_rt.last_exec_ms = t1;
+    double dt = t1 - t0;
     pthread_mutex_unlock(&g_rt_mu);
 
     civac_range(q->buf.mapped + off_out, WL_FSR4_BUILTIN_OUT_BYTES, q->dline);
@@ -1759,6 +2063,32 @@ wl_fsr4_qnn *wl_fsr4_qnn_init_wpack(const char *fsr4_dir, const char *wpack_rel,
     (void)power_mode; (void)in_bytes; (void)out_bytes;
     return NULL;
 }
+
+wl_fsr4_qnn *wl_fsr4_qnn_init_wpack_layout(const char *fsr4_dir, const char *wpack_rel,
+                                           const char *cache_rel, const char *graph_name,
+                                           const char *power_mode,
+                                           size_t total_ahb_bytes,
+                                           const uint64_t in_offs[2], const uint64_t out_offs[2]) {
+    (void)fsr4_dir; (void)wpack_rel; (void)cache_rel; (void)graph_name;
+    (void)power_mode; (void)total_ahb_bytes; (void)in_offs; (void)out_offs;
+    return NULL;
+}
+
+int wl_fsr4_qnn_exec_offsets_zc(wl_fsr4_qnn *q, int slot, uint64_t in_off, uint32_t in_bytes,
+                                uint64_t out_off, uint32_t out_bytes, int zero_copy, double *out_ms) {
+    (void)q; (void)slot; (void)in_off; (void)in_bytes; (void)out_off; (void)out_bytes; (void)zero_copy;
+    if (out_ms) *out_ms = 0.0;
+    return 0;
+}
+
+int wl_fsr4_qnn_exec_offsets(wl_fsr4_qnn *q, int slot, uint64_t in_off, uint32_t in_bytes,
+                             uint64_t out_off, uint32_t out_bytes, double *out_ms) {
+    return wl_fsr4_qnn_exec_offsets_zc(q, slot, in_off, in_bytes, out_off, out_bytes, 0, out_ms);
+}
+
+int wl_fsr4_qnn_set_power_mode(const char *power_mode) { (void)power_mode; return 0; }
+void wl_fsr4_pin_worker_non_prime(const char *worker_name) { (void)worker_name; }
+const char *wl_fsr4_qnn_get_power_mode(void) { return "n/a"; }
 
 int wl_fsr4_qnn_load_preset(wl_fsr4_qnn *q, int preset) { (void)q; (void)preset; return 0; }
 void *wl_fsr4_qnn_ahb(const wl_fsr4_qnn *q) { (void)q; return NULL; }

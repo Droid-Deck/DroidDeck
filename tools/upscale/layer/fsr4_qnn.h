@@ -28,10 +28,23 @@ enum {
     WL_FSR4_BUILTIN_AHB_BYTES  = 49766400u,
     WL_FSR4_PASS0_WB_BYTES     = 1056u,
 
-    // AMD FSR 4.1.2 Lite INT8 AHB layout (2x 540x960x16 in + 2x 540x960x16 out)
-    WL_FSR4_LITE_IN_BYTES      = 8294400u,
-    WL_FSR4_LITE_OUT_BYTES     = 8294400u,
-    WL_FSR4_LITE_AHB_BYTES     = 33177600u,
+    // AMD FSR 4.1.2 Lite INT8 zero-copy AHB-backed scratch layout (4096-byte page-aligned!):
+    //   slot 0 scratch: [0, 25030656)         -> in at +0 (8342464 B), out at +16687104 (8342464 B)
+    //   slot 1 scratch: [25030656, 50061312)  -> in at +25030656,      out at +41717760
+    WL_FSR4_LITE_IN_BYTES      = 8342464u,
+    WL_FSR4_LITE_OUT_BYTES     = 8342464u,
+    WL_FSR4_LITE_OUT_OFFSET    = 16687104u,
+    WL_FSR4_LITE_SLOT_STRIDE   = 25030656u,
+    WL_FSR4_LITE_AHB_BYTES     = 2u * WL_FSR4_LITE_SLOT_STRIDE,
+
+    // AMD FSR 4.1.1 Full INT8 zero-copy AHB layout (4096-byte page-aligned!):
+    //   slot 0: in at +0 (8342464 B), out at +8343552 (8342464 B)
+    //   slot 1: in at +16687104,      out at +25030656
+    WL_FSR411_FULL_IN_BYTES    = 8342464u,
+    WL_FSR411_FULL_OUT_BYTES   = 8342464u,
+    WL_FSR411_FULL_OUT_OFFSET  = 8343552u,
+    WL_FSR411_FULL_SLOT_STRIDE = 16687104u,
+    WL_FSR411_FULL_AHB_BYTES   = 2u * WL_FSR411_FULL_SLOT_STRIDE,
 };
 
 typedef struct wl_fsr4_qnn wl_fsr4_qnn;
@@ -39,11 +52,17 @@ typedef struct wl_fsr4_qnn wl_fsr4_qnn;
 wl_fsr4_qnn *wl_fsr4_qnn_init(const char *fsr4_dir, int preset, const char *power_mode);
 wl_fsr4_qnn *wl_fsr4_qnn_init_builtin(const char *fsr4_dir, const char *power_mode,
                                       uint8_t out_pass0_wb[WL_FSR4_PASS0_WB_BYTES]);
-// cache_name is a file name only; the compiled context lives in <fsr4_dir>/<htp arch>/<cache_name>.
+// The compiled context lives in <fsr4_dir>/<this device's htp arch>/<file>; a "<arch>/" prefix the caller
+// writes (upstream writes v81/) is replaced by this device's arch.
 wl_fsr4_qnn *wl_fsr4_qnn_init_wpack(const char *fsr4_dir, const char *wpack_rel,
                                     const char *cache_name, const char *graph_name,
                                     const char *power_mode,
                                     uint32_t in_bytes, uint32_t out_bytes);
+wl_fsr4_qnn *wl_fsr4_qnn_init_wpack_layout(const char *fsr4_dir, const char *wpack_rel,
+                                           const char *cache_rel, const char *graph_name,
+                                           const char *power_mode,
+                                           size_t total_ahb_bytes,
+                                           const uint64_t in_offs[2], const uint64_t out_offs[2]);
 int          wl_fsr4_qnn_load_preset(wl_fsr4_qnn *q, int preset);
 void        *wl_fsr4_qnn_ahb(const wl_fsr4_qnn *q);
 void        *wl_fsr4_qnn_mapped(const wl_fsr4_qnn *q);
@@ -51,6 +70,17 @@ int          wl_fsr4_qnn_dmabuf_fd(const wl_fsr4_qnn *q);
 int          wl_fsr4_qnn_exec(wl_fsr4_qnn *q, int preset, int slot, double *out_ms);
 int          wl_fsr4_qnn_exec_builtin(wl_fsr4_qnn *q, int slot, double *out_ms);
 int          wl_fsr4_qnn_exec_custom(wl_fsr4_qnn *q, int slot, uint32_t in_bytes, uint32_t out_bytes, double *out_ms);
+int          wl_fsr4_qnn_exec_offsets(wl_fsr4_qnn *q, int slot,
+                                      uint64_t in_off, uint32_t in_bytes,
+                                      uint64_t out_off, uint32_t out_bytes,
+                                      double *out_ms);
+int          wl_fsr4_qnn_exec_offsets_zc(wl_fsr4_qnn *q, int slot,
+                                         uint64_t in_off, uint32_t in_bytes,
+                                         uint64_t out_off, uint32_t out_bytes,
+                                         int zero_copy, double *out_ms);
+int          wl_fsr4_qnn_set_power_mode(const char *power_mode);
+const char  *wl_fsr4_qnn_get_power_mode(void);
+void         wl_fsr4_pin_worker_non_prime(const char *worker_name);
 const char  *wl_fsr4_qnn_last_error(void);
 void         wl_fsr4_qnn_free(wl_fsr4_qnn *q);
 // Writes <fsr4_dir>/<htp arch>/<name>; returns 0 when it does not fit or an argument is missing.
@@ -259,18 +289,26 @@ typedef struct {
 } QnnHtpPerfInfrastructure_PowerConfig_t;
 
 enum {
-    QNN_HTP_POWER_OPT_DCVS_V3             = 1,
-    QNN_HTP_POWER_OPT_RPC_CONTROL_LATENCY = 2,
-    QNN_HTP_POWER_OPT_RPC_POLLING_TIME    = 3,
-    QNN_HTP_POWER_OPT_HMX_V2              = 5,
+    QNN_HTP_POWER_OPT_DCVS_V3                 = 1,
+    QNN_HTP_POWER_OPT_RPC_CONTROL_LATENCY     = 2,
+    QNN_HTP_POWER_OPT_RPC_POLLING_TIME        = 3,
+    QNN_HTP_POWER_OPT_HMX_TIMEOUT_INTERVAL_US = 4,
+    QNN_HTP_POWER_OPT_HMX_V2                  = 5,
+    QNN_HTP_POWERMODE_ADJUST_UPDOWN       = 0x01,
+    QNN_HTP_POWERMODE_POWER_SAVER         = 0x04,
     QNN_HTP_POWERMODE_PERF                = 0x10,
     QNN_HTP_CLK_PERF_HIGH                 = 0,
+    QNN_HTP_CLK_PERF_LOW                  = 1,
     QNN_HTP_VCORNER_DISABLE               = 0x10,
+    QNN_HTP_VCORNER_MIN                   = 0x20,
+    QNN_HTP_VCORNER_SVS2                  = 0x30,
     QNN_HTP_VCORNER_SVS                   = 0x40,
     QNN_HTP_VCORNER_NOM                   = 0x60,
     QNN_HTP_VCORNER_TURBO                 = 0x80,
     QNN_HTP_VCORNER_MAX                   = 0xA0,
     QNN_HTP_EXP_VCORNER_DISABLE           = 0,
+    QNN_HTP_EXP_VCORNER_MIN               = 0x100,
+    QNN_HTP_EXP_VCORNER_LOW_SVS           = 0x140,
     QNN_HTP_EXP_VCORNER_SVS               = 0x180,
     QNN_HTP_EXP_VCORNER_NOM               = 0x200,
     QNN_HTP_EXP_VCORNER_TUR               = 0x280,

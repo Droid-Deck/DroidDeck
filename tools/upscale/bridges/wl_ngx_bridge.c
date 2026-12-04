@@ -15,6 +15,7 @@
 
 #include "wl_seam_client.h"
 #include "wl_vkd3d_interop.h"
+#include "wl_dxvk_interop.h"
 #include "wl_xess3_direct.h"
 
 typedef uint32_t NVSDK_NGX_Result;
@@ -328,13 +329,55 @@ static WlNgxParam *alloc_param(int owned, int caps) {
     return p;
 }
 
-// ---- Global Vulkan & DX12 runtime state ----
+// ---- Global Vulkan, DX12 & DX11 runtime state ----
 static CRITICAL_SECTION g_cs;
 static int g_cs_ready = 0;
 static WlSeamClient g_vk_seam;
 static WlSeamClient g_dx12_seam;
 static WlID3D12DXVKInteropDevice1 *g_dx12_interop = NULL;
 static void *g_d3d12_dev = NULL;
+
+typedef uint64_t WlVkCommandPool;
+typedef uint64_t WlVkFence;
+typedef void    *WlVkQueue;
+typedef struct { uint32_t sType; const void *pNext; uint32_t flags; uint32_t queueFamilyIndex; } WlVkCommandPoolCreateInfo;
+typedef struct { uint32_t sType; const void *pNext; WlVkCommandPool commandPool; uint32_t level; uint32_t commandBufferCount; } WlVkCommandBufferAllocateInfo;
+typedef struct { uint32_t sType; const void *pNext; uint32_t flags; const void *pInheritanceInfo; } WlVkCommandBufferBeginInfo;
+typedef struct { uint32_t sType; const void *pNext; uint32_t flags; } WlVkFenceCreateInfo;
+typedef struct {
+    uint32_t sType; const void *pNext;
+    uint32_t waitSemaphoreCount; const void *pWaitSemaphores; const uint32_t *pWaitDstStageMask;
+    uint32_t commandBufferCount; const VkCommandBuffer *pCommandBuffers;
+    uint32_t signalSemaphoreCount; const void *pSignalSemaphores;
+} WlVkSubmitInfo;
+typedef VkResult (__stdcall *PFN_wlVkCreateCommandPool)(VkDevice, const WlVkCommandPoolCreateInfo *, const void *, WlVkCommandPool *);
+typedef void     (__stdcall *PFN_wlVkDestroyCommandPool)(VkDevice, WlVkCommandPool, const void *);
+typedef VkResult (__stdcall *PFN_wlVkAllocateCommandBuffers)(VkDevice, const WlVkCommandBufferAllocateInfo *, VkCommandBuffer *);
+typedef VkResult (__stdcall *PFN_wlVkResetCommandBuffer)(VkCommandBuffer, uint32_t);
+typedef VkResult (__stdcall *PFN_wlVkBeginCommandBuffer)(VkCommandBuffer, const WlVkCommandBufferBeginInfo *);
+typedef VkResult (__stdcall *PFN_wlVkEndCommandBuffer)(VkCommandBuffer);
+typedef VkResult (__stdcall *PFN_wlVkCreateFence)(VkDevice, const WlVkFenceCreateInfo *, const void *, WlVkFence *);
+typedef void     (__stdcall *PFN_wlVkDestroyFence)(VkDevice, WlVkFence, const void *);
+typedef VkResult (__stdcall *PFN_wlVkResetFences)(VkDevice, uint32_t, const WlVkFence *);
+typedef VkResult (__stdcall *PFN_wlVkWaitForFences)(VkDevice, uint32_t, const WlVkFence *, VkBool32, uint64_t);
+typedef VkResult (__stdcall *PFN_wlVkQueueSubmit)(WlVkQueue, uint32_t, const WlVkSubmitInfo *, WlVkFence);
+
+static WlSeamClient g_dx11_seam;
+static WlIDXGIVkInteropDevice *g_dx11_interop = NULL;
+static WlVkQueue g_dx11_queue = NULL;
+static uint32_t g_dx11_qf = 0;
+static WlVkCommandPool g_dx11_pool = 0;
+static VkCommandBuffer g_dx11_cmd = NULL;
+static WlVkFence g_dx11_fence = 0;
+static PFN_wlVkDestroyCommandPool g_dx11_DestroyCommandPool = NULL;
+static PFN_wlVkResetCommandBuffer g_dx11_ResetCommandBuffer = NULL;
+static PFN_wlVkBeginCommandBuffer g_dx11_BeginCommandBuffer = NULL;
+static PFN_wlVkEndCommandBuffer   g_dx11_EndCommandBuffer = NULL;
+static PFN_wlVkDestroyFence       g_dx11_DestroyFence = NULL;
+static PFN_wlVkResetFences        g_dx11_ResetFences = NULL;
+static PFN_wlVkWaitForFences      g_dx11_WaitForFences = NULL;
+static PFN_wlVkQueueSubmit        g_dx11_QueueSubmit = NULL;
+
 static WlXess3State g_vk_xess3;
 static WlXess3State g_dx12_xess3;
 static WlNgxParam *g_cap_param = NULL;
@@ -652,8 +695,22 @@ __declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_VULKAN_EvaluateFeature(VkComman
     if (!f.motion.vk_image) extract_ngx_vk_res(&f.motion, &x_mv, p, "__MVecInput", NULL, 0);
     extract_ngx_vk_res(&f.output, &x_out, p, "Output", "#\x22", 0);
     if (!f.output.vk_image) extract_ngx_vk_res(&f.output, &x_out, p, "__Output", NULL, 0);
+    extract_ngx_vk_res(&f.exposure, NULL, p, "ExposureTexture", NULL, 0);
+    extract_ngx_vk_res(&f.reactive, NULL, p, "DLSS.Input.Bias.Current.Color.Mask", NULL, 0);
+    if (!f.reactive.vk_image) extract_ngx_vk_res(&f.reactive, NULL, p, "FSR.reactive", NULL, 0);
 
     uint64_t u = 0;
+    if (kv_get_u(p, "DLSS.Input.Color.Subrect.Base.X", &u)) f.color.subrect_x = (uint16_t)u;
+    if (kv_get_u(p, "DLSS.Input.Color.Subrect.Base.Y", &u)) f.color.subrect_y = (uint16_t)u;
+    if (kv_get_u(p, "DLSS.Input.Depth.Subrect.Base.X", &u)) f.depth.subrect_x = (uint16_t)u;
+    if (kv_get_u(p, "DLSS.Input.Depth.Subrect.Base.Y", &u)) f.depth.subrect_y = (uint16_t)u;
+    if (kv_get_u(p, "DLSS.Input.MV.Subrect.Base.X", &u)) f.motion.subrect_x = (uint16_t)u;
+    if (kv_get_u(p, "DLSS.Input.MV.Subrect.Base.Y", &u)) f.motion.subrect_y = (uint16_t)u;
+    if (kv_get_u(p, "DLSS.Input.Bias.Current.Color.Subrect.Base.X", &u)) f.reactive.subrect_x = (uint16_t)u;
+    if (kv_get_u(p, "DLSS.Input.Bias.Current.Color.Subrect.Base.Y", &u)) f.reactive.subrect_y = (uint16_t)u;
+    if (kv_get_u(p, "DLSS.Output.Subrect.Base.X", &u)) f.output.subrect_x = (uint16_t)u;
+    if (kv_get_u(p, "DLSS.Output.Subrect.Base.Y", &u)) f.output.subrect_y = (uint16_t)u;
+
     f.render_w = kv_get_u(p, "DLSS.Render.Subrect.Dimensions.Width", &u) ? (uint32_t)u
                : (kv_get_u(p, "#\x2a", &u) ? (uint32_t)u : (f.color.width ? f.color.width : feat_rw));
     f.render_h = kv_get_u(p, "DLSS.Render.Subrect.Dimensions.Height", &u) ? (uint32_t)u
@@ -821,8 +878,22 @@ __declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(void *cmd
     if (!f.motion.vk_image) res_mv = extract_ngx_dx12_res(interop, &f.motion, p, "__MVecInput", NULL, 0);
     void *res_out = extract_ngx_dx12_res(interop, &f.output, p, "Output", "#\x22", 0);
     if (!f.output.vk_image) res_out = extract_ngx_dx12_res(interop, &f.output, p, "__Output", NULL, 0);
+    extract_ngx_dx12_res(interop, &f.exposure, p, "ExposureTexture", NULL, 0);
+    extract_ngx_dx12_res(interop, &f.reactive, p, "DLSS.Input.Bias.Current.Color.Mask", NULL, 0);
+    if (!f.reactive.vk_image) extract_ngx_dx12_res(interop, &f.reactive, p, "FSR.reactive", NULL, 0);
 
     uint64_t u = 0;
+    if (kv_get_u(p, "DLSS.Input.Color.Subrect.Base.X", &u)) f.color.subrect_x = (uint16_t)u;
+    if (kv_get_u(p, "DLSS.Input.Color.Subrect.Base.Y", &u)) f.color.subrect_y = (uint16_t)u;
+    if (kv_get_u(p, "DLSS.Input.Depth.Subrect.Base.X", &u)) f.depth.subrect_x = (uint16_t)u;
+    if (kv_get_u(p, "DLSS.Input.Depth.Subrect.Base.Y", &u)) f.depth.subrect_y = (uint16_t)u;
+    if (kv_get_u(p, "DLSS.Input.MV.Subrect.Base.X", &u)) f.motion.subrect_x = (uint16_t)u;
+    if (kv_get_u(p, "DLSS.Input.MV.Subrect.Base.Y", &u)) f.motion.subrect_y = (uint16_t)u;
+    if (kv_get_u(p, "DLSS.Input.Bias.Current.Color.Subrect.Base.X", &u)) f.reactive.subrect_x = (uint16_t)u;
+    if (kv_get_u(p, "DLSS.Input.Bias.Current.Color.Subrect.Base.Y", &u)) f.reactive.subrect_y = (uint16_t)u;
+    if (kv_get_u(p, "DLSS.Output.Subrect.Base.X", &u)) f.output.subrect_x = (uint16_t)u;
+    if (kv_get_u(p, "DLSS.Output.Subrect.Base.Y", &u)) f.output.subrect_y = (uint16_t)u;
+
     f.render_w = kv_get_u(p, "DLSS.Render.Subrect.Dimensions.Width", &u) ? (uint32_t)u
                : (kv_get_u(p, "#\x2a", &u) ? (uint32_t)u : (feat_rw ? feat_rw : 960u));
     f.render_h = kv_get_u(p, "DLSS.Render.Subrect.Dimensions.Height", &u) ? (uint32_t)u
@@ -876,56 +947,246 @@ __declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(void *cmd
     return ok ? NVSDK_NGX_Result_Success : NVSDK_NGX_Result_Fail;
 }
 
-// ---- D3D11 & CUDA stubs (prevent unresolved symbol crashes on multi-API games) ----
-__declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D11_Init(uint64_t a, const wchar_t *b, void *c, void *d, uint32_t e) { (void)a;(void)b;(void)c;(void)d;(void)e; return NVSDK_NGX_Result_Success; }
-__declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D11_Init_Ext(uint64_t a, const wchar_t *b, void *c, uint32_t d, void *e) { (void)a;(void)b;(void)c;(void)d;(void)e; return NVSDK_NGX_Result_Success; }
-__declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D11_Init_ProjectID(const char *a, uint32_t b, const char *c, const wchar_t *d, void *e, void *f, uint32_t g) { (void)a;(void)b;(void)c;(void)d;(void)e;(void)f;(void)g; return NVSDK_NGX_Result_Success; }
-__declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D11_Init_with_ProjectID(const char *a, uint32_t b, const char *c, const wchar_t *d, void *e, void *f, uint32_t g) { (void)a;(void)b;(void)c;(void)d;(void)e;(void)f;(void)g; return NVSDK_NGX_Result_Success; }
-__declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D11_Shutdown(void) { return NVSDK_NGX_Result_Success; }
-__declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D11_Shutdown1(void *a) { (void)a; return NVSDK_NGX_Result_Success; }
-// DroidDeck: D3D11 has no path to the Vulkan layer, so it reports DLSS unavailable and games hide it.
-static void populate_d3d11_cap_params(WlNgxParam *p) {
-    if (!p) return;
-    populate_cap_params(p);
-    P_SetI(p, "SuperSampling.Available", 0);
-    P_SetUI(p, "SuperSampling.FeatureInitResult", NVSDK_NGX_Result_FAIL_FeatureNotSupported);
-    P_SetI(p, "DLSS.Available", 0);
-    P_SetI(p, "#\x01", 0); /* SuperSampling_Available */
+// ---- D3D11 NGX API (via DXVK IDXGIVkInteropDevice / IDXGIVkInteropSurface -> Hexagon NPU / GPU Vulkan layer!) ----
+static void dx11_ngx_attach(void *d3d11_dev) {
+    ensure_cs();
+    EnterCriticalSection(&g_cs);
+    if (!g_dx11_seam.ready && d3d11_dev) {
+        if (!g_dx11_interop) g_dx11_interop = wl_query_dxvk_interop_device(d3d11_dev);
+        if (g_dx11_interop) {
+            void *vk_inst = NULL, *vk_phys = NULL, *vk_dev = NULL;
+            g_dx11_interop->lpVtbl->GetVulkanHandles(g_dx11_interop, &vk_inst, &vk_phys, &vk_dev);
+            uint32_t q_idx = 0, q_fam = 0;
+            void *vk_q = NULL;
+            g_dx11_interop->lpVtbl->GetSubmissionQueue(g_dx11_interop, &vk_q, &q_idx, &q_fam);
+            if (vk_dev && vk_q && wl_seam_init(&g_dx11_seam, vk_inst, vk_phys, vk_dev, NULL)) {
+                HMODULE vkmod = GetModuleHandleA("vulkan-1.dll");
+                if (!vkmod) vkmod = LoadLibraryA("vulkan-1.dll");
+                PFN_wlVkGetDeviceProcAddr gdpa = vkmod
+                        ? (PFN_wlVkGetDeviceProcAddr)(void *)GetProcAddress(vkmod, "vkGetDeviceProcAddr")
+                        : NULL;
+                if (gdpa) {
+                    PFN_wlVkCreateCommandPool CreatePool = (PFN_wlVkCreateCommandPool)gdpa(vk_dev, "vkCreateCommandPool");
+                    PFN_wlVkAllocateCommandBuffers AllocCb = (PFN_wlVkAllocateCommandBuffers)gdpa(vk_dev, "vkAllocateCommandBuffers");
+                    PFN_wlVkCreateFence CreateFence = (PFN_wlVkCreateFence)gdpa(vk_dev, "vkCreateFence");
+                    g_dx11_DestroyCommandPool = (PFN_wlVkDestroyCommandPool)gdpa(vk_dev, "vkDestroyCommandPool");
+                    g_dx11_ResetCommandBuffer = (PFN_wlVkResetCommandBuffer)gdpa(vk_dev, "vkResetCommandBuffer");
+                    g_dx11_BeginCommandBuffer = (PFN_wlVkBeginCommandBuffer)gdpa(vk_dev, "vkBeginCommandBuffer");
+                    g_dx11_EndCommandBuffer   = (PFN_wlVkEndCommandBuffer)gdpa(vk_dev, "vkEndCommandBuffer");
+                    g_dx11_DestroyFence       = (PFN_wlVkDestroyFence)gdpa(vk_dev, "vkDestroyFence");
+                    g_dx11_ResetFences        = (PFN_wlVkResetFences)gdpa(vk_dev, "vkResetFences");
+                    g_dx11_WaitForFences      = (PFN_wlVkWaitForFences)gdpa(vk_dev, "vkWaitForFences");
+                    g_dx11_QueueSubmit        = (PFN_wlVkQueueSubmit)gdpa(vk_dev, "vkQueueSubmit");
+                    if (CreatePool && AllocCb && CreateFence && g_dx11_ResetCommandBuffer &&
+                        g_dx11_BeginCommandBuffer && g_dx11_EndCommandBuffer && g_dx11_QueueSubmit &&
+                        g_dx11_ResetFences && g_dx11_WaitForFences) {
+                        WlVkCommandPoolCreateInfo pci = { 39u /* VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO */, NULL, 2u /* RESET_COMMAND_BUFFER_BIT */, q_fam };
+                        if (CreatePool(vk_dev, &pci, NULL, &g_dx11_pool) == VK_SUCCESS && g_dx11_pool) {
+                            WlVkCommandBufferAllocateInfo ai = { 40u /* VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO */, NULL, g_dx11_pool, 0u, 1u };
+                            WlVkFenceCreateInfo fci = { 8u /* VK_STRUCTURE_TYPE_FENCE_CREATE_INFO */, NULL, 0u };
+                            if (AllocCb(vk_dev, &ai, &g_dx11_cmd) == VK_SUCCESS && g_dx11_cmd &&
+                                CreateFence(vk_dev, &fci, NULL, &g_dx11_fence) == VK_SUCCESS && g_dx11_fence) {
+                                g_dx11_queue = vk_q;
+                                g_dx11_qf = q_fam;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    LeaveCriticalSection(&g_cs);
 }
-static WlNgxParam *g_d3d11_cap_param = NULL;
 
-__declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D11_GetFeatureRequirements(void *a, const void *b, NVSDK_NGX_FeatureRequirement *c) {
-    (void)a; (void)b;
-    if (!c) return NVSDK_NGX_Result_FAIL_InvalidParameter;
-    memset(c, 0, sizeof *c);
-    strcpy(c->MinOSVersion, "10.0.10240.16384");
-    c->FeatureSupported = 4u; /* NVSDK_NGX_FeatureSupportResult_AdapterUnsupported */
-    c->MinHWArchitecture = 0x0190u;
+static void extract_ngx_dx11_res(WlFsr4ImageRef *dst, WlNgxParam *p, const char *k1, const char *k2, int is_depth) {
+    memset(dst, 0, sizeof *dst);
+    void *res = NULL;
+    if (!kv_get_p(p, k1, &res) && k2) kv_get_p(p, k2, &res);
+    if (!res) return;
+    WlIDXGIVkInteropSurface *surf = wl_query_dxvk_interop_surface(res);
+    if (!surf) return;
+    uint64_t vk_img = 0;
+    uint32_t vk_layout = 0;
+    WlVkImageCreateInfo info;
+    memset(&info, 0, sizeof info);
+    if (surf->lpVtbl->GetVulkanImageInfo(surf, &vk_img, &vk_layout, &info) == S_OK && vk_img) {
+        dst->vk_image  = vk_img;
+        dst->vk_format = info.format;
+        dst->vk_layout = vk_layout ? vk_layout : (is_depth ? 4u : 5u);
+        dst->width     = info.extentWidth;
+        dst->height    = info.extentHeight;
+        dst->aspect    = is_depth ? 2u : 1u;
+    }
+    surf->lpVtbl->Release(surf);
+}
+
+__declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D11_Init(uint64_t appId, const wchar_t *path, void *dev, void *info, uint32_t ver) {
+    (void)appId; (void)path; (void)info; (void)ver;
+    dx11_ngx_attach(dev);
     return NVSDK_NGX_Result_Success;
 }
-__declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D11_GetCapabilityParameters(WlNgxParam **p) {
+__declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D11_Init_Ext(uint64_t appId, const wchar_t *path, void *dev, uint32_t ver, void *info) {
+    (void)appId; (void)path; (void)ver; (void)info;
+    dx11_ngx_attach(dev);
+    return NVSDK_NGX_Result_Success;
+}
+__declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D11_Init_ProjectID(const char *proj, uint32_t eng, const char *engv, const wchar_t *path, void *dev, void *info, uint32_t ver) {
+    (void)proj; (void)eng; (void)engv; (void)path; (void)info; (void)ver;
+    dx11_ngx_attach(dev);
+    return NVSDK_NGX_Result_Success;
+}
+__declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D11_Init_with_ProjectID(const char *proj, uint32_t eng, const char *engv, const wchar_t *path, void *dev, void *info, uint32_t ver) {
+    (void)proj; (void)eng; (void)engv; (void)path; (void)info; (void)ver;
+    dx11_ngx_attach(dev);
+    return NVSDK_NGX_Result_Success;
+}
+__declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D11_Shutdown(void) {
     ensure_cs(); EnterCriticalSection(&g_cs);
-    if (!g_d3d11_cap_param) {
-        g_d3d11_cap_param = alloc_param(0, 0);
-        populate_d3d11_cap_params(g_d3d11_cap_param);
+    if (g_dx11_seam.ready && g_dx11_seam.dev) {
+        if (g_dx11_fence && g_dx11_DestroyFence) { g_dx11_DestroyFence(g_dx11_seam.dev, g_dx11_fence, NULL); g_dx11_fence = 0; }
+        if (g_dx11_pool && g_dx11_DestroyCommandPool) { g_dx11_DestroyCommandPool(g_dx11_seam.dev, g_dx11_pool, NULL); g_dx11_pool = 0; }
+        g_dx11_cmd = NULL;
     }
-    if (p) *p = g_d3d11_cap_param;
+    wl_seam_destroy(&g_dx11_seam);
+    if (g_dx11_interop) { g_dx11_interop->lpVtbl->Release(g_dx11_interop); g_dx11_interop = NULL; }
+    g_dx11_queue = NULL;
     LeaveCriticalSection(&g_cs);
     return NVSDK_NGX_Result_Success;
 }
-__declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D11_GetParameters(WlNgxParam **p) { return NVSDK_NGX_D3D11_GetCapabilityParameters(p); }
+__declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D11_Shutdown1(void *dev) { (void)dev; return NVSDK_NGX_D3D11_Shutdown(); }
+__declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D11_GetFeatureRequirements(void *adapter, const void *info, NVSDK_NGX_FeatureRequirement *outReq) { return NVSDK_NGX_D3D12_GetFeatureRequirements(adapter, info, outReq); }
+__declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D11_GetCapabilityParameters(WlNgxParam **p) { return NVSDK_NGX_VULKAN_GetCapabilityParameters(p); }
+__declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D11_GetParameters(WlNgxParam **p) { return NVSDK_NGX_VULKAN_GetCapabilityParameters(p); }
 __declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D11_AllocateParameters(WlNgxParam **p) { return NVSDK_NGX_VULKAN_AllocateParameters(p); }
 __declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D11_DestroyParameters(WlNgxParam *p) { return NVSDK_NGX_VULKAN_DestroyParameters(p); }
 __declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D11_PopulateParameters_Impl(WlNgxParam *p) { populate_d3d11_cap_params(p); return NVSDK_NGX_Result_Success; }
 __declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D11_GetScratchBufferSize(uint32_t a, WlNgxParam *b, size_t *c) { return NVSDK_NGX_VULKAN_GetScratchBufferSize(a, b, c); }
-__declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D11_CreateFeature(void *a, uint32_t b, WlNgxParam *c, NVSDK_NGX_Handle **d) {
-    (void)a; (void)b; (void)c;
-    if (d) *d = NULL;
-    return NVSDK_NGX_Result_FAIL_FeatureNotSupported;
+__declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D11_CreateFeature(void *ctx, uint32_t feat, WlNgxParam *p, NVSDK_NGX_Handle **outH) {
+    (void)ctx; (void)feat;
+    ensure_cs(); EnterCriticalSection(&g_cs);
+    create_feat(2, p, outH);
+    LeaveCriticalSection(&g_cs);
+    return NVSDK_NGX_Result_Success;
 }
 __declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D11_ReleaseFeature(NVSDK_NGX_Handle *h) { return NVSDK_NGX_VULKAN_ReleaseFeature(h); }
-__declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D11_EvaluateFeature(void *a, const NVSDK_NGX_Handle *b, WlNgxParam *c, void *d) { (void)a;(void)b;(void)c;(void)d; return NVSDK_NGX_Result_FAIL_FeatureNotSupported; }
-__declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D11_EvaluateFeature_C(void *a, const NVSDK_NGX_Handle *b, WlNgxParam *c, void *d) { (void)a;(void)b;(void)c;(void)d; return NVSDK_NGX_Result_FAIL_FeatureNotSupported; }
+__declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D11_EvaluateFeature(void *ctx, const NVSDK_NGX_Handle *h, WlNgxParam *p, void *cbk) {
+    (void)ctx; (void)cbk;
+    if (!p) return NVSDK_NGX_Result_FAIL_InvalidParameter;
+    ensure_cs();
+    EnterCriticalSection(&g_cs);
+    WlNgxFeature *feat = find_feat(h);
+    WlIDXGIVkInteropDevice *interop = g_dx11_interop;
+    int ready = g_dx11_seam.ready && g_dx11_cmd && g_dx11_queue && g_dx11_fence;
+    int do_reset = 0;
+    uint32_t feat_cf = 0, feat_pq = 0;
+    int feat_has_pq = 0;
+    uint32_t feat_rw = 0, feat_rh = 0, feat_ow = 0, feat_oh = 0;
+    if (feat) {
+        if (feat->needs_reset) { do_reset = 1; feat->needs_reset = 0; }
+        feat_cf = feat->create_flags;
+        feat_pq = feat->perf_quality;
+        feat_has_pq = feat->has_perf_quality;
+        feat_rw = feat->rw; feat_rh = feat->rh; feat_ow = feat->ow; feat_oh = feat->oh;
+    }
+    if (!ready || !interop) {
+        LeaveCriticalSection(&g_cs);
+        return NVSDK_NGX_Result_Success;
+    }
+
+    WlFsr4FrameDesc f;
+    memset(&f, 0, sizeof f);
+    f.api_source = WLFSR4_API_NGX_DX11;
+    extract_ngx_dx11_res(&f.color, p, "Color", "#\x1e", 0);
+    if (!f.color.vk_image) extract_ngx_dx11_res(&f.color, p, "__ColorInput", NULL, 0);
+    extract_ngx_dx11_res(&f.depth, p, "Depth", "#\x3d", 1);
+    extract_ngx_dx11_res(&f.motion, p, "MotionVectors", "#\x27", 0);
+    if (!f.motion.vk_image) extract_ngx_dx11_res(&f.motion, p, "__MVecInput", NULL, 0);
+    extract_ngx_dx11_res(&f.output, p, "Output", "#\x22", 0);
+    if (!f.output.vk_image) extract_ngx_dx11_res(&f.output, p, "__Output", NULL, 0);
+    extract_ngx_dx11_res(&f.exposure, p, "ExposureTexture", NULL, 0);
+    extract_ngx_dx11_res(&f.reactive, p, "DLSS.Input.Bias.Current.Color.Mask", NULL, 0);
+    if (!f.reactive.vk_image) extract_ngx_dx11_res(&f.reactive, p, "FSR.reactive", NULL, 0);
+
+    if (!f.color.vk_image || !f.output.vk_image) {
+        LeaveCriticalSection(&g_cs);
+        return NVSDK_NGX_Result_Fail;
+    }
+
+    uint64_t u = 0;
+    if (kv_get_u(p, "DLSS.Input.Color.Subrect.Base.X", &u)) f.color.subrect_x = (uint16_t)u;
+    if (kv_get_u(p, "DLSS.Input.Color.Subrect.Base.Y", &u)) f.color.subrect_y = (uint16_t)u;
+    if (kv_get_u(p, "DLSS.Input.Depth.Subrect.Base.X", &u)) f.depth.subrect_x = (uint16_t)u;
+    if (kv_get_u(p, "DLSS.Input.Depth.Subrect.Base.Y", &u)) f.depth.subrect_y = (uint16_t)u;
+    if (kv_get_u(p, "DLSS.Input.MV.Subrect.Base.X", &u)) f.motion.subrect_x = (uint16_t)u;
+    if (kv_get_u(p, "DLSS.Input.MV.Subrect.Base.Y", &u)) f.motion.subrect_y = (uint16_t)u;
+    if (kv_get_u(p, "DLSS.Input.Bias.Current.Color.Subrect.Base.X", &u)) f.reactive.subrect_x = (uint16_t)u;
+    if (kv_get_u(p, "DLSS.Input.Bias.Current.Color.Subrect.Base.Y", &u)) f.reactive.subrect_y = (uint16_t)u;
+    if (kv_get_u(p, "DLSS.Output.Subrect.Base.X", &u)) f.output.subrect_x = (uint16_t)u;
+    if (kv_get_u(p, "DLSS.Output.Subrect.Base.Y", &u)) f.output.subrect_y = (uint16_t)u;
+
+    f.render_w = kv_get_u(p, "DLSS.Render.Subrect.Dimensions.Width", &u) ? (uint32_t)u
+               : (kv_get_u(p, "#\x2a", &u) ? (uint32_t)u : (f.color.width ? f.color.width : feat_rw));
+    f.render_h = kv_get_u(p, "DLSS.Render.Subrect.Dimensions.Height", &u) ? (uint32_t)u
+               : (kv_get_u(p, "#\x2b", &u) ? (uint32_t)u : (f.color.height ? f.color.height : feat_rh));
+    f.output_w = f.output.width ? f.output.width : (feat_ow ? feat_ow : 1920u);
+    f.output_h = f.output.height ? f.output.height : (feat_oh ? feat_oh : 1080u);
+
+    kv_get_f(p, "Jitter.Offset.X", &f.jitter_x);
+    kv_get_f(p, "Jitter.Offset.Y", &f.jitter_y);
+    f.mv_scale_x = 1.0f; f.mv_scale_y = 1.0f;
+    if (!kv_get_f(p, "MV.Scale.X", &f.mv_scale_x)) kv_get_f(p, "#\x2c", &f.mv_scale_x);
+    if (!kv_get_f(p, "MV.Scale.Y", &f.mv_scale_y)) kv_get_f(p, "#\x2d", &f.mv_scale_y);
+    f.pre_exposure = 1.0f;
+    kv_get_f(p, "DLSS.Pre.Exposure", &f.pre_exposure);
+    if (!kv_get_f(p, "Sharpness", &f.sharpness)) kv_get_f(p, "#\x14", &f.sharpness);
+    if (f.sharpness > 0.01f) f.flags |= WLFSR4_FLAG_SHARPEN;
+    if ((kv_get_u(p, "Reset", &u) && u) || (kv_get_u(p, "#\x25", &u) && u) || do_reset) f.flags |= WLFSR4_FLAG_RESET;
+    apply_ngx_create_flags(&f, feat_cf);
+
+    uint32_t qm = WLFSR4_QUALITY_AUTO;
+    if (kv_get_u(p, "PerfQualityValue", &u)) {
+        g_last_perf_quality = (uint32_t)u;
+        qm = ngx_pq_to_wl_quality((uint32_t)u);
+    } else if (feat_has_pq) {
+        qm = ngx_pq_to_wl_quality(feat_pq);
+    } else if (g_last_perf_quality != 0xFFFFFFFFu) {
+        qm = ngx_pq_to_wl_quality(g_last_perf_quality);
+    } else {
+        qm = infer_quality_from_res(f.render_w, f.output_w);
+    }
+    f.quality_mode = qm;
+    if (qm == WLFSR4_QUALITY_ULTRA_PERF) f.preset_hint = WLFSR4_PRESET_ULTRAPERF;
+
+    interop->lpVtbl->FlushRenderingCommands(interop);
+    interop->lpVtbl->LockSubmissionQueue(interop);
+
+    int ok = 0;
+    g_dx11_ResetCommandBuffer(g_dx11_cmd, 0u);
+    WlVkCommandBufferBeginInfo bi = { 42u /* VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO */, NULL, 1u /* ONE_TIME_SUBMIT_BIT */, NULL };
+    if (g_dx11_BeginCommandBuffer(g_dx11_cmd, &bi) == VK_SUCCESS) {
+        ok = wl_seam_dispatch_or_blit(&g_dx11_seam, g_dx11_cmd, &f);
+        if (g_dx11_EndCommandBuffer(g_dx11_cmd) == VK_SUCCESS && ok) {
+            g_dx11_ResetFences(g_dx11_seam.dev, 1u, &g_dx11_fence);
+            WlVkSubmitInfo si;
+            memset(&si, 0, sizeof si);
+            si.sType = 4u; /* VK_STRUCTURE_TYPE_SUBMIT_INFO */
+            si.commandBufferCount = 1u;
+            si.pCommandBuffers = &g_dx11_cmd;
+            if (g_dx11_QueueSubmit(g_dx11_queue, 1u, &si, g_dx11_fence) == VK_SUCCESS) {
+                g_dx11_WaitForFences(g_dx11_seam.dev, 1u, &g_dx11_fence, 1u, 1000000000ULL);
+            } else {
+                ok = 0;
+            }
+        }
+    }
+
+    interop->lpVtbl->ReleaseSubmissionQueue(interop);
+    LeaveCriticalSection(&g_cs);
+    return ok ? NVSDK_NGX_Result_Success : NVSDK_NGX_Result_Fail;
+}
+__declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_D3D11_EvaluateFeature_C(void *ctx, const NVSDK_NGX_Handle *h, WlNgxParam *p, void *cbk) {
+    return NVSDK_NGX_D3D11_EvaluateFeature(ctx, h, p, cbk);
+}
 
 __declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_CUDA_Init(uint64_t a, const wchar_t *b, void *c, uint32_t d) { (void)a;(void)b;(void)c;(void)d; return NVSDK_NGX_Result_FAIL_FeatureNotSupported; }
 __declspec(dllexport) NVSDK_NGX_Result NVSDK_NGX_CUDA_Init_with_ProjectID(const char *a, uint32_t b, const char *c, const wchar_t *d, void *e, uint32_t f) { (void)a;(void)b;(void)c;(void)d;(void)e;(void)f; return NVSDK_NGX_Result_FAIL_FeatureNotSupported; }

@@ -659,6 +659,10 @@ __declspec(dllexport) FfxErrorCode ffxFsr3UpscalerContextDispatch(void *pContext
     fsr_fill_ref(ctx, &f.output, d30->output.resource,        d30->output.description.format,        d30->output.state,
                  d30->output.description.width  ? d30->output.description.width  : ow,
                  d30->output.description.height ? d30->output.description.height : oh, 0);
+    fsr_fill_ref(ctx, &f.reactive, d30->reactive.resource,    d30->reactive.description.format,      d30->reactive.state,
+                 d30->reactive.description.width  ? d30->reactive.description.width  : rw,
+                 d30->reactive.description.height ? d30->reactive.description.height : rh, 0);
+    fsr_fill_ref(ctx, &f.exposure, d30->exposure.resource,    d30->exposure.description.format,      d30->exposure.state, 1u, 1u, 0);
 
     int ok = fsr_submit_frame_ex(ctx, d30->commandList, &f,
                                  d30->color.resource, d30->depth.resource,
@@ -821,6 +825,8 @@ __declspec(dllexport) FfxErrorCode ffxFsr2ContextDispatch(void *pContext, const 
         fsr_fill_ref(ctx, &f.output, d21->output.resource,        d21->output.description.format,        d21->output.state,
                      d21->output.description.width  ? d21->output.description.width  : ow,
                      d21->output.description.height ? d21->output.description.height : oh, 0);
+        fsr_fill_ref(ctx, &f.reactive, d21->reactive.resource,    d21->reactive.description.format,      d21->reactive.state, rw, rh, 0);
+        fsr_fill_ref(ctx, &f.exposure, d21->exposure.resource,    d21->exposure.description.format,      d21->exposure.state, 1u, 1u, 0);
     } else {
         fsr_fill_ref(ctx, &f.color,  d20->color.resource,         d20->color.description.format,         d20->color.state,
                      d20->color.description.width  ? d20->color.description.width  : rw,
@@ -834,6 +840,8 @@ __declspec(dllexport) FfxErrorCode ffxFsr2ContextDispatch(void *pContext, const 
         fsr_fill_ref(ctx, &f.output, d20->output.resource,        d20->output.description.format,        d20->output.state,
                      d20->output.description.width  ? d20->output.description.width  : ow,
                      d20->output.description.height ? d20->output.description.height : oh, 0);
+        fsr_fill_ref(ctx, &f.reactive, d20->reactive.resource,    d20->reactive.description.format,      d20->reactive.state, rw, rh, 0);
+        fsr_fill_ref(ctx, &f.exposure, d20->exposure.resource,    d20->exposure.description.format,      d20->exposure.state, 1u, 1u, 0);
     }
 
     int ok = fsr_submit_frame_ex(ctx, d21->commandList, &f,

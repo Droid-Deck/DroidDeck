@@ -1142,8 +1142,11 @@ def directaudio_settings(env):
 UPSCALE_ROOT = "/usr/local/lib/droiddeck-upscale"
 UPSCALE_RUN = "/run/droiddeck-hud/upscale"
 UPSCALE_MODES = ("fsr", "dlss", "native")
-UPSCALE_ENGINES = ("fsr4_1_lite_gpu", "fsr4_1_full_gpu", "xess3_gpu", "fsr3_gpu", "fsr4_0_npu", "fsr4_1_lite_npu")
-UPSCALE_NPU_FALLBACK = {"fsr4_0_npu": "fsr4_1_full_gpu", "fsr4_1_lite_npu": "fsr4_1_lite_gpu"}
+UPSCALE_ENGINES = ("fsr4_1_lite_gpu", "fsr4_1_full_gpu", "xess3_gpu", "fsr3_gpu", "sgsr2_gpu", "fsr4_1_full_npu",
+                   "fsr4_1_lite_npu")
+# fsr4_0_npu: saved before full FSR 4.1 replaced FSR 4.0 on the NPU.
+UPSCALE_ENGINE_ALIASES = {"fsr4_0_npu": "fsr4_1_full_npu"}
+UPSCALE_NPU_FALLBACK = {"fsr4_1_full_npu": "fsr4_1_full_gpu", "fsr4_1_lite_npu": "fsr4_1_lite_gpu"}
 UPSCALE_FSR_DLLS = ("libxess", "ffx_fsr3upscaler_x64", "ffx_fsr2_api_x64", "amd_fidelityfx_vk", "amd_fidelityfx_dx12",
                     "amd_fidelityfx_upscaler_vk", "amd_fidelityfx_upscaler_dx12", "amd_fidelityfx_loader_dx12")
 UPSCALE_DLSS_DLLS = ("nvngx", "_nvngx", "nvngx_dlss", "nvapi64")
@@ -1235,6 +1238,7 @@ def upscale_settings(env, prefix):
         return env, ["in-game upscaler chosen but its bridge pack is not installed; launched without it"]
     result = dict(env)
     engine = (env.get("DROIDDECK_UPSCALE_ENGINE") or "").strip().lower()
+    engine = UPSCALE_ENGINE_ALIASES.get(engine, engine)
     if engine not in UPSCALE_ENGINES:
         engine = "fsr4_1_lite_gpu"
     if engine in UPSCALE_NPU_FALLBACK and env.get("DROIDDECK_UPSCALE_NPU") != "1":

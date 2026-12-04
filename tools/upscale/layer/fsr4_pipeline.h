@@ -119,15 +119,20 @@ typedef struct WlFsr4Pipeline WlFsr4Pipeline;
 
 // Legacy aliases kept for source clarity
 enum {
-    WL_FSR_ENGINE_FSR4_NPU = WL_FSR_BACKEND_FSR4_0_NPU,
+    WL_FSR_ENGINE_FSR4_NPU = WL_FSR_BACKEND_FSR4_1_LITE_NPU,
     WL_FSR_ENGINE_FSR3_GPU = WL_FSR_BACKEND_FSR3_GPU,
 };
 
 typedef struct WlFsrDispatchConfig {
-    int   force_bypass;  /* 1 = live OFF bypass */
-    int   backend;       /* WL_FSR_BACKEND_* */
-    int   npu_sync;      /* 1 = Sync (low-latency same-frame wait), 0 = Async (pipelined 1-frame) */
-    float sharpness;     /* 0.0f..1.0f user RCAS sharpness (-1.0f = default 0.55f) */
+    int   force_bypass;      /* 1 = live OFF bypass */
+    int   backend;           /* WL_FSR_BACKEND_* (including WL_FSR_BACKEND_AUTO) */
+    int   npu_sync;          /* 1 = Sync (low-latency same-frame wait), 0 = Async (pipelined 1-frame) */
+    float sharpness;         /* 0.0f..1.0f user RCAS sharpness (-1.0f = default 0.55f) */
+    int   fps_limit;         /* 0 = uncapped, >0 = active FPS limit */
+    int   has_supported_npu; /* 1 = Snapdragon 8 Elite / 8 Elite Gen 5 with bundled HTP v79/v81 pack */
+    int   anti_throttle;     /* 1 = proactive anti-throttling enabled (Auto mode + capped FPS ONLY) */
+    float thermal_headroom;  /* Android PowerManager.getThermalHeadroom(10); < 0 if unavailable/NaN */
+    float batt_temp_c;       /* Battery temperature in C (fallback if thermal_headroom < 0); <= 0 if unknown */
 } WlFsrDispatchConfig;
 
 typedef struct WlFsrDispatchResult {
@@ -147,6 +152,7 @@ void            wl_fsr4_pipe_destroy(WlFsr4Pipeline *p);
 uint64_t        wl_fsr4_pipe_caps(const WlFsr4Pipeline *p);
 void            wl_fsr4_pipe_diag(const WlFsr4Pipeline *p, const char **out_ahb, const char **out_npu_state);
 void            wl_fsr4_pipe_release_sync_events(WlFsr4Pipeline *p);
+void            wl_fsr4_pipe_record_present(WlFsr4Pipeline *p, int64_t dt_ns);
 
 // Execute one upscaling dispatch inside the game's command buffer.
 int wl_fsr4_pipe_dispatch(WlFsr4Pipeline *p, VkCommandBuffer cb,

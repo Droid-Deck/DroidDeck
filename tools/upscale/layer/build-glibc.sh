@@ -40,7 +40,7 @@ if [ -d "$vkinc/vk_video" ]; then cp -R "$vkinc/vk_video" "$work/include/"; fi
     -fvisibility=hidden -pthread -Wl,-z,defs -Wl,-Bsymbolic -DDD_UPSCALE_NO_ANDROID -I"$work/include" -I"$here" \
     -o "$work/out/libVkLayer_droiddeck_upscale.so" \
     "$here/fsr4_layer.c" "$here/fsr4_pipeline.c" "$here/fsr4_builtin.c" "$here/fsr412_lite.c" \
-    "$here/fsr411_full_gpu.c" "$here/fsr3_gpu.c" "$here/fsr4_qnn.c" -lm -ldl
+    "$here/fsr411_full_gpu.c" "$here/fsr3_gpu.c" "$here/sgsr2_gpu.c" "$here/fsr4_qnn.c" -lm -ldl
 "$strip" --strip-unneeded "$work/out/libVkLayer_droiddeck_upscale.so"
 
 sed "s|\"library_path\": \"[^\"]*\"|\"library_path\": \"$guest_lib\"|" \

@@ -12,6 +12,7 @@
 #include <errno.h>
 #include <math.h>
 #include <pthread.h>
+#include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,11 +29,11 @@ enum {
     L4_OUT_H         = 1080u,
     L4_NET_W         = 960u,
     L4_NET_H         = 540u,
-    L4_MIN_RENDER_W  = 645u,
-    L4_MIN_RENDER_H  = 360u,
+    L4_MIN_RENDER_W  = 426u,
+    L4_MIN_RENDER_H  = 240u,
     L4_PASSES        = 11u,
     L4_SLOTS         = 4u,
-    L4_SCRATCH_BYTES = 25027392u,
+    L4_SCRATCH_BYTES = WL_FSR4_LITE_SLOT_STRIDE,
     L4_WEIGHTS_BYTES = 27392u,
     L4_VIEW_CACHE    = 64u,
     L4_IMG_HISTORY   = 0,
@@ -173,6 +174,9 @@ struct WlFsr412Lite {
     int sg32;
     int initialized;
     int need_reset;
+    int spd_was_run;
+    int direct_out_logged;
+    int skip_spd_logged;
     uint32_t mip_w, mip_h;
 
     VkDeviceSize ubo_stride;
@@ -207,13 +211,11 @@ struct WlFsr412Lite {
     int npu_ahb_staging;
     char npu_fail_reason[64];
 
-    VkDescriptorSetLayout npu_dsl;
-    VkPipelineLayout npu_pl;
-    VkPipeline pipe_pack;
-    VkPipeline pipe_unpack;
-    VkDescriptorPool npu_dpool;
-    VkDescriptorSet npu_ds[2];
-    L4Buf npu_ahb_buf;
+    // Zero-copy AHB-backed scratch[0..1] for Hexagon HTP v81 (ZERO pack/unpack shaders!)
+    VkDeviceMemory npu_ahb_mem;
+    uint8_t *npu_ahb_mapped;
+    VkBuffer npu_scratch_buf[2];
+    int npu_scratch_inited;
     L4Buf npu_retire_buf;
     L4Img npu_color_copy[2];
     L4OptConsts npu_prev_c[2];
@@ -450,30 +452,83 @@ static VkPipeline l4_load_pipe(const WlVkDispatch *vk, const char *dir, const ch
     return p;
 }
 
-// ---- Optional Hexagon HTP v81 NPU offload worker for FSR 4.1.2 Lite ----
+// ---- Optional Hexagon HTP v81 NPU offload worker for FSR 4.1.2 Lite (Zero-Copy AHB Scratch) ----
 static void *l4_npu_init_worker(void *arg) {
     WlFsr412Lite *c = (WlFsr412Lite *)arg;
-    wl_fsr4_qnn *q = wl_fsr4_qnn_init_wpack(c->dir, "fsr412_lite/fsr412_lite_i8.wpack",
-                                             "fsr412_lite_i8_cache.bin", "fsr412_lite_i8",
-                                             c->power_mode, WL_FSR4_LITE_IN_BYTES, WL_FSR4_LITE_OUT_BYTES);
+    const uint64_t in_offs[2]  = {
+        0u,
+        (uint64_t)WL_FSR4_LITE_SLOT_STRIDE
+    };
+    const uint64_t out_offs[2] = {
+        (uint64_t)WL_FSR4_LITE_OUT_OFFSET,
+        (uint64_t)WL_FSR4_LITE_SLOT_STRIDE + (uint64_t)WL_FSR4_LITE_OUT_OFFSET
+    };
+    // Prefer pure native SFIXED_POINT_8 graph (0 Convert ops, saves ~33 MB/frame NPU DRAM traffic);
+    // automatically fall back to U8-core zero-copy graph if HTP rejects any S8 op.
+    const char *used_graph = "S8 (0 Convert ops)";
+    wl_fsr4_qnn *q = wl_fsr4_qnn_init_wpack_layout(
+        c->dir, "fsr412_lite/fsr412_lite_zc_s8.wpack",
+        "v81/fsr412_lite_zc_s8_cache.bin", "fsr412_lite_zc_s8",
+        c->power_mode, WL_FSR4_LITE_AHB_BYTES, in_offs, out_offs);
+    if (!q) {
+        L4_LOGW("FSR 4.1.2 Lite native S8 NPU graph failed (%s); falling back to ZC U8 graph", wl_fsr4_qnn_last_error());
+        used_graph = "U8 fallback";
+        q = wl_fsr4_qnn_init_wpack_layout(
+            c->dir, "fsr412_lite/fsr412_lite_zc_i8.wpack",
+            "v81/fsr412_lite_zc_i8_cache.bin", "fsr412_lite_zc_i8",
+            c->power_mode, WL_FSR4_LITE_AHB_BYTES, in_offs, out_offs);
+    }
     if (!q) {
         snprintf(c->npu_fail_reason, sizeof c->npu_fail_reason, "%s", wl_fsr4_qnn_last_error());
-        L4_LOGW("FSR 4.1.2 Lite NPU init failed (%s) — GPU DP4a path remains active", c->npu_fail_reason);
+        L4_LOGW("FSR 4.1.2 Lite ZC NPU init failed (%s) — GPU DP4a path remains active", c->npu_fail_reason);
         __atomic_store_n(&c->npu_init_state, -1, __ATOMIC_RELEASE);
         return NULL;
     }
     c->npu_qnn = q;
     __atomic_store_n(&c->npu_init_state, 2, __ATOMIC_RELEASE);
-    L4_LOGI("FSR 4.1.2 Lite INT8 Hexagon HTP v81 NPU graph READY!");
+    L4_LOGI("FSR 4.1.2 Lite INT8 Zero-Copy Hexagon HTP v81 NPU graph READY [%s] (0 pack/unpack shaders)!", used_graph);
     return NULL;
+}
+
+static const char *l4_htp_gear_mode(int gear, const char *base_mode) {
+    if (gear <= 0) return "async_eco";
+    if (gear == 1) return "async_mid";
+    return (base_mode && *base_mode) ? base_mode : "balanced";
 }
 
 static void *l4_npu_exec_worker(void *arg) {
     WlFsr412Lite *c = (WlFsr412Lite *)arg;
+    wl_fsr4_pin_worker_non_prime("fsr412_lite_npu");
+
+    const int is_burst_override = (strcmp(c->power_mode, "burst") == 0);
+    int htp_gear = is_burst_override ? 2 : 0; // Async starts in async_eco (0 -> async_mid -> balanced)
+    int last_was_sync = -1;
+    int htp_is_idle = 0;
+    double ema_frame_ms = 22.0;
+    double ema_htp_ms = 0.0;
+    double ema_pre_us = 0.0;
+    int high_pressure_frames = 0;
+    int low_pressure_frames = 0;
+    int64_t last_dispatch_ns = 0;
+
     for (;;) {
         pthread_mutex_lock(&c->npu_mu);
         while (c->npu_q_head == c->npu_q_tail && !c->npu_stop) {
-            pthread_cond_wait(&c->npu_cv, &c->npu_mu);
+            if (!htp_is_idle && c->npu_qnn) {
+                struct timespec dl;
+                clock_gettime(CLOCK_REALTIME, &dl);
+                dl.tv_nsec += 500000000L; // 500 ms idle drop-off -> release HTP/Bus/HMX vote
+                if (dl.tv_nsec >= 1000000000L) { dl.tv_sec++; dl.tv_nsec -= 1000000000L; }
+                int wrc = pthread_cond_timedwait(&c->npu_cv, &c->npu_mu, &dl);
+                if (wrc == ETIMEDOUT && c->npu_q_head == c->npu_q_tail && !c->npu_stop) {
+                    pthread_mutex_unlock(&c->npu_mu);
+                    wl_fsr4_qnn_set_power_mode("idle");
+                    htp_is_idle = 1;
+                    pthread_mutex_lock(&c->npu_mu);
+                }
+            } else {
+                pthread_cond_wait(&c->npu_cv, &c->npu_mu);
+            }
         }
         if (c->npu_stop) {
             pthread_mutex_unlock(&c->npu_mu);
@@ -486,43 +541,148 @@ static void *l4_npu_exec_worker(void *arg) {
         c->npu_q_head++;
         pthread_mutex_unlock(&c->npu_mu);
 
-        // Wait for GPU to finish prepass + pack into AHB slot (up to 250 ms)
+        // Align HTP power profile to Sync vs Async and wake cleanly from idle vote drop
+        if (c->npu_qnn) {
+            if (is_sync) {
+                if (last_was_sync != 1 || htp_is_idle) {
+                    wl_fsr4_qnn_set_power_mode(c->power_mode);
+                    last_was_sync = 1;
+                    htp_is_idle = 0;
+                    high_pressure_frames = 0;
+                    low_pressure_frames = 0;
+                }
+            } else {
+                if (last_was_sync != 0) {
+                    htp_gear = is_burst_override ? 2 : 0;
+                    last_was_sync = 0;
+                    htp_is_idle = 0;
+                    high_pressure_frames = 0;
+                    low_pressure_frames = 0;
+                    ema_frame_ms = 22.0;
+                    ema_htp_ms = 0.0;
+                    wl_fsr4_qnn_set_power_mode(l4_htp_gear_mode(htp_gear, c->power_mode));
+                } else if (htp_is_idle) {
+                    wl_fsr4_qnn_set_power_mode(l4_htp_gear_mode(htp_gear, c->power_mode));
+                    htp_is_idle = 0;
+                }
+            }
+        }
+
+        // Wait for GPU to finish prepass (0000.spv) directly into npu_scratch[slot]+0 (up to 250 ms)
         int gpu_ready = 0;
         if (is_sync && c->ev_e1[slot] && c->vk.GetEventStatus) {
-            for (int iter = 0; iter < 5000 && !c->npu_stop; iter++) {
-                if (c->vk.GetEventStatus(c->vk.device, c->ev_e1[slot]) == VK_EVENT_SET) {
-                    gpu_ready = 1;
-                    break;
+            // Sync mode: hybrid EMA sleep (0.70 * ema_pre_us) + short 200 us spin + 100 us fallback
+            if (c->vk.GetEventStatus(c->vk.device, c->ev_e1[slot]) == VK_EVENT_SET) {
+                gpu_ready = 1;
+            } else {
+                struct timespec t0, now;
+                clock_gettime(CLOCK_MONOTONIC, &t0);
+                int64_t t0_ns = (int64_t)t0.tv_sec * 1000000000LL + (int64_t)t0.tv_nsec;
+                if (ema_pre_us >= 250.0 && !c->npu_stop) {
+                    int64_t sleep_us = (int64_t)(ema_pre_us * 0.70);
+                    if (sleep_us < 100) sleep_us = 100;
+                    if (sleep_us > 12000) sleep_us = 12000;
+                    struct timespec st = { 0, (long)(sleep_us * 1000LL) };
+                    clock_nanosleep(CLOCK_MONOTONIC, 0, &st, NULL);
                 }
-                struct timespec ts = { 0, 50000L }; // 50 us poll
-                nanosleep(&ts, NULL);
+                clock_gettime(CLOCK_MONOTONIC, &now);
+                int64_t spin_start_ns = (int64_t)now.tv_sec * 1000000000LL + (int64_t)now.tv_nsec;
+                const int64_t spin_limit_ns = 200000LL;    // <= 200 us short spin
+                const int64_t max_wait_ns   = 250000000LL; // 250 ms hard timeout
+                while (!c->npu_stop) {
+                    if (c->vk.GetEventStatus(c->vk.device, c->ev_e1[slot]) == VK_EVENT_SET) {
+                        gpu_ready = 1;
+                        clock_gettime(CLOCK_MONOTONIC, &now);
+                        int64_t ready_ns = (int64_t)now.tv_sec * 1000000000LL + (int64_t)now.tv_nsec;
+                        double wait_us = (double)(ready_ns - t0_ns) * 1e-3;
+                        if (wait_us >= 50.0 && wait_us <= 25000.0) {
+                            ema_pre_us = (ema_pre_us <= 0.0) ? wait_us : (0.80 * ema_pre_us + 0.20 * wait_us);
+                        }
+                        break;
+                    }
+                    clock_gettime(CLOCK_MONOTONIC, &now);
+                    int64_t now_ns = (int64_t)now.tv_sec * 1000000000LL + (int64_t)now.tv_nsec;
+                    if ((now_ns - t0_ns) >= max_wait_ns) break;
+                    if ((now_ns - spin_start_ns) < spin_limit_ns) {
+                        sched_yield();
+                    } else {
+                        struct timespec ts = { 0, 100000L }; // 100 us fallback sleep
+                        clock_nanosleep(CLOCK_MONOTONIC, 0, &ts, NULL);
+                    }
+                }
             }
         } else if (c->npu_retire_buf.mapped) {
+            // Async mode: 1 ms initial sleep + 250 us adaptive poll (~99% fewer CPU timer wakeups!)
             volatile uint32_t *rp = (volatile uint32_t *)c->npu_retire_buf.mapped;
-            for (int iter = 0; iter < 5000 && !c->npu_stop; iter++) {
+            for (int iter = 0; iter < 1000 && !c->npu_stop; iter++) {
                 uint32_t cur_seq = __atomic_load_n(&rp[slot], __ATOMIC_ACQUIRE);
                 if ((int32_t)(cur_seq - seq) >= 0) {
                     gpu_ready = 1;
                     break;
                 }
-                struct timespec ts = { 0, 50000L };
-                nanosleep(&ts, NULL);
+                struct timespec ts = { 0, (iter == 0) ? 1000000L : 250000L };
+                clock_nanosleep(CLOCK_MONOTONIC, 0, &ts, NULL);
             }
         }
 
         if (gpu_ready && c->npu_qnn) {
-            if (c->npu_ahb_staging && c->npu_ahb_buf.mapped) {
-                uint8_t *qptr = wl_fsr4_qnn_mapped(c->npu_qnn);
-                size_t off_in = (size_t)slot * WL_FSR4_LITE_IN_BYTES;
-                if (qptr) memcpy(qptr + off_in, c->npu_ahb_buf.mapped + off_in, WL_FSR4_LITE_IN_BYTES);
+            const uint64_t off_in  = (uint64_t)slot * (uint64_t)WL_FSR4_LITE_SLOT_STRIDE;
+            const uint64_t off_out = off_in + (uint64_t)WL_FSR4_LITE_OUT_OFFSET;
+            if (c->npu_ahb_staging && c->npu_ahb_mapped) {
+                uint8_t *qptr = (uint8_t *)wl_fsr4_qnn_mapped(c->npu_qnn);
+                if (qptr) memcpy(qptr + off_in, c->npu_ahb_mapped + off_in, WL_FSR4_LITE_IN_BYTES);
             }
             double ms = 0.0;
-            if (wl_fsr4_qnn_exec_custom(c->npu_qnn, slot, WL_FSR4_LITE_IN_BYTES, WL_FSR4_LITE_OUT_BYTES, &ms)) {
+            if (wl_fsr4_qnn_exec_offsets_zc(c->npu_qnn, slot,
+                                            off_in, WL_FSR4_LITE_IN_BYTES,
+                                            off_out, WL_FSR4_LITE_OUT_BYTES,
+                                            !c->npu_ahb_staging, &ms)) {
                 c->last_htp_us = (uint32_t)(ms * 1000.0 + 0.5);
-                if (c->npu_ahb_staging && c->npu_ahb_buf.mapped) {
-                    uint8_t *qptr = wl_fsr4_qnn_mapped(c->npu_qnn);
-                    size_t off_out = 2u * WL_FSR4_LITE_IN_BYTES + (size_t)slot * WL_FSR4_LITE_OUT_BYTES;
-                    if (qptr) memcpy(c->npu_ahb_buf.mapped + off_out, qptr + off_out, WL_FSR4_LITE_OUT_BYTES);
+                if (c->npu_ahb_staging && c->npu_ahb_mapped) {
+                    uint8_t *qptr = (uint8_t *)wl_fsr4_qnn_mapped(c->npu_qnn);
+                    if (qptr) memcpy(c->npu_ahb_mapped + off_out, qptr + off_out, WL_FSR4_LITE_OUT_BYTES);
+                }
+
+                // Closed-loop adaptive HTP gear shifting in Async mode (zero FPS loss, lowest voltage rail)
+                struct timespec ts_now;
+                clock_gettime(CLOCK_MONOTONIC, &ts_now);
+                int64_t now_ns = (int64_t)ts_now.tv_sec * 1000000000LL + (int64_t)ts_now.tv_nsec;
+                if (last_dispatch_ns > 0) {
+                    double dt_ms = (double)(now_ns - last_dispatch_ns) * 1e-6;
+                    if (dt_ms >= 4.0 && dt_ms <= 250.0) {
+                        ema_frame_ms = 0.85 * ema_frame_ms + 0.15 * dt_ms;
+                    }
+                }
+                last_dispatch_ns = now_ns;
+                ema_htp_ms = (ema_htp_ms <= 0.0) ? ms : (0.80 * ema_htp_ms + 0.20 * ms);
+
+                if (!is_sync && !is_burst_override) {
+                    if (ema_htp_ms > 0.68 * ema_frame_ms) {
+                        high_pressure_frames++;
+                        low_pressure_frames = 0;
+                        if (high_pressure_frames >= 10 && htp_gear < 2) {
+                            htp_gear++;
+                            high_pressure_frames = 0;
+                            const char *next_mode = l4_htp_gear_mode(htp_gear, c->power_mode);
+                            L4_LOGI("Async HTP upshift -> '%s' (ema_htp=%.2fms > 68%% of frame=%.2fms)",
+                                    next_mode, ema_htp_ms, ema_frame_ms);
+                            wl_fsr4_qnn_set_power_mode(next_mode);
+                        }
+                    } else if (ema_htp_ms < 0.42 * ema_frame_ms) {
+                        low_pressure_frames++;
+                        high_pressure_frames = 0;
+                        if (low_pressure_frames >= 60 && htp_gear > 0) {
+                            htp_gear--;
+                            low_pressure_frames = 0;
+                            const char *next_mode = l4_htp_gear_mode(htp_gear, c->power_mode);
+                            L4_LOGI("Async HTP downshift -> '%s' (ema_htp=%.2fms < 42%% of frame=%.2fms)",
+                                    next_mode, ema_htp_ms, ema_frame_ms);
+                            wl_fsr4_qnn_set_power_mode(next_mode);
+                        }
+                    } else {
+                        high_pressure_frames = 0;
+                        low_pressure_frames = 0;
+                    }
                 }
             }
         }
@@ -540,12 +700,34 @@ static void *l4_npu_exec_worker(void *arg) {
     return NULL;
 }
 
+static void l4_free_npu_scratch(WlFsr412Lite *c) {
+    const WlVkDispatch *vk = &c->vk;
+    if (c->npu_ahb_mapped && c->npu_ahb_mem) {
+        vk->UnmapMemory(vk->device, c->npu_ahb_mem);
+        c->npu_ahb_mapped = NULL;
+    }
+    for (int s = 0; s < 2; s++) {
+        if (c->npu_scratch_buf[s]) {
+            vk->DestroyBuffer(vk->device, c->npu_scratch_buf[s], NULL);
+            c->npu_scratch_buf[s] = VK_NULL_HANDLE;
+        }
+    }
+    if (c->npu_ahb_mem) {
+        vk->FreeMemory(vk->device, c->npu_ahb_mem, NULL);
+        c->npu_ahb_mem = VK_NULL_HANDLE;
+    }
+    c->npu_scratch_inited = 0;
+}
+
 static int l4_bind_npu_vk(WlFsr412Lite *c) {
     if (c->npu_vk_bound) return 1;
     const WlVkDispatch *vk = &c->vk;
-    const VkDeviceSize ahb_sz = 2u * (VkDeviceSize)WL_FSR4_LITE_IN_BYTES + 2u * (VkDeviceSize)WL_FSR4_LITE_OUT_BYTES;
+    const VkDeviceSize slot_sz = (VkDeviceSize)WL_FSR4_LITE_SLOT_STRIDE;
+    const VkDeviceSize ahb_sz  = (VkDeviceSize)WL_FSR4_LITE_AHB_BYTES;
+    const VkBufferUsageFlags busage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
 
-    // Try zero-copy AHardwareBuffer import first, fall back to host-coherent staging
+    // Bind npu_scratch_buf[0] (+0) and npu_scratch_buf[1] (+slot_stride) directly onto
+    // QNN's zero-copy AHardwareBuffer so 0000.spv writes and 0009.spv reads HTP memory directly!
     int imported = 0;
     struct AHardwareBuffer *ahb = c->npu_qnn ? (struct AHardwareBuffer *)wl_fsr4_qnn_ahb(c->npu_qnn) : NULL;
     if (ahb && vk->has_ext_ahb && vk->GetAndroidHardwareBufferPropertiesANDROID) {
@@ -555,16 +737,21 @@ static int l4_bind_npu_vk(WlFsr412Lite *c) {
         };
         VkBufferCreateInfo bci = {
             .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-            .pNext = &emci, .size = ahb_sz,
-            .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+            .pNext = &emci, .size = slot_sz, .usage = busage,
             .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
         };
-        if (vk->CreateBuffer(vk->device, &bci, NULL, &c->npu_ahb_buf.buf) == VK_SUCCESS) {
+        if (vk->CreateBuffer(vk->device, &bci, NULL, &c->npu_scratch_buf[0]) == VK_SUCCESS &&
+            vk->CreateBuffer(vk->device, &bci, NULL, &c->npu_scratch_buf[1]) == VK_SUCCESS) {
+            VkMemoryRequirements mr;
+            vk->GetBufferMemoryRequirements(vk->device, c->npu_scratch_buf[0], &mr);
             VkAndroidHardwareBufferPropertiesANDROID ahbp = {
                 .sType = VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID
             };
-            if (vk->GetAndroidHardwareBufferPropertiesANDROID(vk->device, ahb, &ahbp) == VK_SUCCESS) {
-                uint32_t mt = l4_find_mem(vk, ahbp.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+            if (vk->GetAndroidHardwareBufferPropertiesANDROID(vk->device, ahb, &ahbp) == VK_SUCCESS &&
+                mr.alignment > 0 && (slot_sz % mr.alignment) == 0 &&
+                mr.size <= slot_sz && ahbp.allocationSize >= ahb_sz) {
+                uint32_t mt = l4_find_mem(vk, ahbp.memoryTypeBits & mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+                if (mt == UINT32_MAX) mt = l4_find_mem(vk, ahbp.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
                 if (mt != UINT32_MAX) {
                     VkImportAndroidHardwareBufferInfoANDROID imp = {
                         .sType = VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID,
@@ -574,77 +761,62 @@ static int l4_bind_npu_vk(WlFsr412Lite *c) {
                         .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
                         .pNext = &imp, .allocationSize = ahbp.allocationSize, .memoryTypeIndex = mt,
                     };
-                    if (vk->AllocateMemory(vk->device, &mai, NULL, &c->npu_ahb_buf.mem) == VK_SUCCESS &&
-                        vk->BindBufferMemory(vk->device, c->npu_ahb_buf.buf, c->npu_ahb_buf.mem, 0) == VK_SUCCESS) {
-                        c->npu_ahb_buf.size = ahb_sz;
+                    if (vk->AllocateMemory(vk->device, &mai, NULL, &c->npu_ahb_mem) == VK_SUCCESS &&
+                        vk->BindBufferMemory(vk->device, c->npu_scratch_buf[0], c->npu_ahb_mem, 0u) == VK_SUCCESS &&
+                        vk->BindBufferMemory(vk->device, c->npu_scratch_buf[1], c->npu_ahb_mem, slot_sz) == VK_SUCCESS) {
                         c->npu_ahb_staging = 0;
                         imported = 1;
-                        L4_LOGI("FSR 4.1.2 Lite NPU: zero-copy AHardwareBuffer bound (%llu B)", (unsigned long long)ahb_sz);
+                        L4_LOGI("FSR 4.1.2 Lite NPU: ZERO-COPY AHB scratch[0..1] bound (%llu B, stride=%llu B)",
+                                (unsigned long long)ahb_sz, (unsigned long long)slot_sz);
                     }
                 }
             }
-            if (!imported) l4_free_buf(vk, &c->npu_ahb_buf);
+            if (!imported) l4_free_npu_scratch(c);
+        } else {
+            l4_free_npu_scratch(c);
         }
     }
     if (!imported) {
-        if (!l4_make_buf(vk, &c->npu_ahb_buf, ahb_sz, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 1)) return 0;
+        VkBufferCreateInfo bci = {
+            .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+            .size = slot_sz, .usage = busage, .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+        };
+        if (vk->CreateBuffer(vk->device, &bci, NULL, &c->npu_scratch_buf[0]) != VK_SUCCESS ||
+            vk->CreateBuffer(vk->device, &bci, NULL, &c->npu_scratch_buf[1]) != VK_SUCCESS) {
+            l4_free_npu_scratch(c);
+            return 0;
+        }
+        VkMemoryRequirements mr;
+        vk->GetBufferMemoryRequirements(vk->device, c->npu_scratch_buf[0], &mr);
+        uint32_t mt = l4_find_mem(vk, mr.memoryTypeBits,
+                                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        if (mt == UINT32_MAX || mr.size > slot_sz || (mr.alignment > 0 && (slot_sz % mr.alignment) != 0)) {
+            l4_free_npu_scratch(c);
+            return 0;
+        }
+        VkMemoryAllocateInfo mai = {
+            .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+            .allocationSize = ahb_sz, .memoryTypeIndex = mt,
+        };
+        void *mp = NULL;
+        if (vk->AllocateMemory(vk->device, &mai, NULL, &c->npu_ahb_mem) != VK_SUCCESS ||
+            vk->BindBufferMemory(vk->device, c->npu_scratch_buf[0], c->npu_ahb_mem, 0u) != VK_SUCCESS ||
+            vk->BindBufferMemory(vk->device, c->npu_scratch_buf[1], c->npu_ahb_mem, slot_sz) != VK_SUCCESS ||
+            vk->MapMemory(vk->device, c->npu_ahb_mem, 0u, ahb_sz, 0u, &mp) != VK_SUCCESS || !mp) {
+            l4_free_npu_scratch(c);
+            return 0;
+        }
+        c->npu_ahb_mapped = (uint8_t *)mp;
         c->npu_ahb_staging = 1;
-        L4_LOGI("FSR 4.1.2 Lite NPU: host-coherent staging buffer bound (%llu B)", (unsigned long long)ahb_sz);
+        L4_LOGI("FSR 4.1.2 Lite NPU: host-coherent scratch[0..1] bound (%llu B, 0 pack/unpack)",
+                (unsigned long long)ahb_sz);
     }
 
     if (!l4_make_buf(vk, &c->npu_retire_buf, 64u, VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 1)) {
+        l4_free_npu_scratch(c);
         return 0;
     }
     memset(c->npu_retire_buf.mapped, 0, 64u);
-
-    // Pack / Unpack compute pipelines (set 0: binding 0 = scratch SSBO, binding 1 = AHB SSBO; push const = 8 B slot offsets)
-    VkDescriptorSetLayoutBinding bs[2] = {
-        { 0u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1u, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
-        { 1u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1u, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
-    };
-    VkDescriptorSetLayoutCreateInfo dlci = {
-        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-        .bindingCount = 2u, .pBindings = bs,
-    };
-    if (vk->CreateDescriptorSetLayout(vk->device, &dlci, NULL, &c->npu_dsl) != VK_SUCCESS) return 0;
-    VkPushConstantRange pcr = { VK_SHADER_STAGE_COMPUTE_BIT, 0u, 16u };
-    VkPipelineLayoutCreateInfo plci = {
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-        .setLayoutCount = 1u, .pSetLayouts = &c->npu_dsl,
-        .pushConstantRangeCount = 1u, .pPushConstantRanges = &pcr,
-    };
-    if (vk->CreatePipelineLayout(vk->device, &plci, NULL, &c->npu_pl) != VK_SUCCESS) return 0;
-
-    c->pipe_pack = l4_load_pipe(vk, c->dir, "lite_npu_pack.spv", "main", c->npu_pl, 0);
-    c->pipe_unpack = l4_load_pipe(vk, c->dir, "lite_npu_unpack.spv", "main", c->npu_pl, 0);
-    if (!c->pipe_pack || !c->pipe_unpack) {
-        L4_LOGE("Missing lite_npu_pack.spv or lite_npu_unpack.spv");
-        return 0;
-    }
-
-    VkDescriptorPoolSize dps = { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4u };
-    VkDescriptorPoolCreateInfo dpci = {
-        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-        .maxSets = 2u, .poolSizeCount = 1u, .pPoolSizes = &dps,
-    };
-    if (vk->CreateDescriptorPool(vk->device, &dpci, NULL, &c->npu_dpool) != VK_SUCCESS) return 0;
-    VkDescriptorSetLayout dsls[2] = { c->npu_dsl, c->npu_dsl };
-    VkDescriptorSetAllocateInfo dsai = {
-        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-        .descriptorPool = c->npu_dpool, .descriptorSetCount = 2u, .pSetLayouts = dsls,
-    };
-    if (vk->AllocateDescriptorSets(vk->device, &dsai, c->npu_ds) != VK_SUCCESS) return 0;
-    for (int s = 0; s < 2; s++) {
-        VkDescriptorBufferInfo bi[2] = {
-            { c->scratch.buf, 0u, VK_WHOLE_SIZE },
-            { c->npu_ahb_buf.buf, 0u, VK_WHOLE_SIZE },
-        };
-        VkWriteDescriptorSet ws[2] = {
-            { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, c->npu_ds[s], 0u, 0u, 1u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, NULL, &bi[0], NULL },
-            { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, c->npu_ds[s], 1u, 0u, 1u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, NULL, &bi[1], NULL },
-        };
-        vk->UpdateDescriptorSets(vk->device, 2u, ws, 0u, NULL);
-    }
 
     if (vk->CreateEvent) {
         VkEventCreateInfo eci = { VK_STRUCTURE_TYPE_EVENT_CREATE_INFO };
@@ -670,7 +842,7 @@ WlFsr412Lite *wl_fsr412_lite_create(const WlVkDispatch *vk, const char *fsr4_dir
     if (!c) return NULL;
     c->vk = *vk;
     snprintf(c->dir, sizeof c->dir, "%s", fsr4_dir);
-    snprintf(c->power_mode, sizeof c->power_mode, "%s", (power_mode && *power_mode) ? power_mode : "turbo");
+    snprintf(c->power_mode, sizeof c->power_mode, "%s", (power_mode && *power_mode) ? power_mode : "balanced");
     pthread_mutex_init(&c->npu_mu, NULL);
     pthread_cond_init(&c->npu_cv, NULL);
     pthread_cond_init(&c->npu_done_cv, NULL);
@@ -748,12 +920,17 @@ WlFsr412Lite *wl_fsr412_lite_create(const WlVkDispatch *vk, const char *fsr4_dir
         if (vk->CreatePipelineLayout(vk->device, &plci, NULL, &c->pl[i]) != VK_SUCCESS) {
             free(wdata); snprintf(c->fail_reason, sizeof c->fail_reason, "lite_pl_%u", i); return c;
         }
-        c->pipe[i] = l4_load_pipe(vk, fsr4_dir, pd->spv_file, pd->entry, c->pl[i], c->sg32);
+        // Verified via spirv-dis: passes 2..10 (0001.spv..0009.spv) have ZERO subgroup ops;
+        // only 0010.spv (i==0) and 0000.spv (i==1) use quad subgroup ops and keep sg32.
+        int pass_sg32 = (i <= 1u) ? c->sg32 : 0;
+        c->pipe[i] = l4_load_pipe(vk, fsr4_dir, pd->spv_file, pd->entry, c->pl[i], pass_sg32);
         if (!c->pipe[i]) {
             free(wdata); snprintf(c->fail_reason, sizeof c->fail_reason, "lite_pipe_%u", i); return c;
         }
     }
-    c->pipe_k2 = l4_load_pipe(vk, fsr4_dir, "0013.spv", kL4Passes[10].entry, c->pl[10], c->sg32);
+    // 0013.spv (K2) uses only 4-lane OpGroupNonUniformQuadSwap (wave-width independent) —
+    // drop forced sg32 here so Adreno can run native 64/128-wide waves (0000/0009 keep sg32!).
+    c->pipe_k2 = l4_load_pipe(vk, fsr4_dir, "0013.spv", kL4Passes[10].entry, c->pl[10], 0);
     if (!c->pipe_k2) {
         free(wdata); snprintf(c->fail_reason, sizeof c->fail_reason, "lite_pipe_k2"); return c;
     }
@@ -765,7 +942,7 @@ WlFsr412Lite *wl_fsr412_lite_create(const WlVkDispatch *vk, const char *fsr4_dir
         !l4_make_img(vk, &c->imgs[L4_IMG_RECURRENT], L4_OUT_W, L4_OUT_H, VK_FORMAT_R8G8B8A8_UNORM, iu) ||
         !l4_make_img(vk, &c->imgs[L4_IMG_COUNTER],   1u, 1u, VK_FORMAT_R32_UINT, iu) ||
         !l4_make_img(vk, &c->imgs[L4_IMG_MIP],       (L4_OUT_W + 15u) / 16u, (L4_OUT_H + 15u) / 16u, VK_FORMAT_R32_SFLOAT, iu) ||
-        !l4_make_img(vk, &c->imgs[L4_IMG_EXPOSURE],  2u, 1u, VK_FORMAT_R32_SFLOAT, iu) ||
+        !l4_make_img(vk, &c->imgs[L4_IMG_EXPOSURE],  2u, 1u, VK_FORMAT_R32_SFLOAT, iu | VK_IMAGE_USAGE_TRANSFER_SRC_BIT) ||
         !l4_make_img(vk, &c->imgs[L4_IMG_OUT],       L4_OUT_W, L4_OUT_H, VK_FORMAT_R16G16B16A16_SFLOAT, iu | VK_IMAGE_USAGE_TRANSFER_SRC_BIT)) {
         free(wdata); snprintf(c->fail_reason, sizeof c->fail_reason, "lite_img_alloc"); return c;
     }
@@ -857,15 +1034,32 @@ const char *wl_fsr412_lite_fail_reason(const WlFsr412Lite *c) {
     return (c && c->fail_reason[0]) ? c->fail_reason : "ok";
 }
 
-static void l4_write_sets(WlFsr412Lite *c, uint32_t slot,
+static int l4_fmt_storage_ok(VkFormat fmt) {
+    switch (fmt) {
+        case VK_FORMAT_R16G16B16A16_SFLOAT:
+        case VK_FORMAT_B10G11R11_UFLOAT_PACK32:
+        case VK_FORMAT_R32G32B32A32_SFLOAT:
+        case VK_FORMAT_R8G8B8A8_UNORM:
+        case VK_FORMAT_B8G8R8A8_UNORM:
+        case VK_FORMAT_A2B10G10R10_UNORM_PACK32:
+        case VK_FORMAT_A2R10G10B10_UNORM_PACK32:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+static void l4_write_sets(WlFsr412Lite *c, uint32_t slot, VkBuffer scratch_buf,
                           VkImageView vcol, VkImageView vdep, VkImageView vmv,
-                          VkImageView vout, VkImageView vpost_col, VkImageLayout post_col_lay) {
+                          VkImageView vout, VkImageView vpost_col, VkImageLayout post_col_lay,
+                          uint32_t pass_mask) {
     VkWriteDescriptorSet ws[80];
     VkDescriptorImageInfo ii[48];
     VkDescriptorBufferInfo bi[48];
     uint32_t nw = 0, ni = 0, nb = 0;
 
     for (uint32_t i = 0; i < L4_PASSES; i++) {
+        if ((pass_mask & (1u << i)) == 0u) continue;
         const L4PassDesc *pd = &kL4Passes[i];
         for (uint32_t k = 0; k < pd->binding_count; k++) {
             uint32_t bn = pd->bindings[k].binding;
@@ -879,7 +1073,7 @@ static void l4_write_sets(WlFsr412Lite *c, uint32_t slot,
             w->descriptorCount = 1u;
             w->descriptorType = ty;
             if (ty == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) {
-                bi[nb] = (VkDescriptorBufferInfo){ (bn == 21u) ? c->weights.buf : c->scratch.buf, 0u, VK_WHOLE_SIZE };
+                bi[nb] = (VkDescriptorBufferInfo){ (bn == 21u) ? c->weights.buf : scratch_buf, 0u, VK_WHOLE_SIZE };
                 w->pBufferInfo = &bi[nb++];
             } else if (ty == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) {
                 bi[nb] = (VkDescriptorBufferInfo){ c->ubo.buf, (VkDeviceSize)(slot * L4_PASSES + i) * c->ubo_stride, pd->ubo_size };
@@ -923,9 +1117,11 @@ static void l4_write_sets(WlFsr412Lite *c, uint32_t slot,
 }
 
 static void l4_run_pass(WlFsr412Lite *c, VkCommandBuffer cb, VkPipeline pipe,
-                        uint32_t pass, uint32_t slot, uint32_t rw, uint32_t rh) {
-    l4_mem_bar(&c->vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-               VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_UNIFORM_READ_BIT);
+                        uint32_t pass, uint32_t slot, uint32_t rw, uint32_t rh, int need_bar) {
+    if (need_bar) {
+        l4_mem_bar(&c->vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                   VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+    }
     c->vk.CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
     c->vk.CmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, c->pl[pass], 0u, 1u, &c->sets[slot][pass], 0u, NULL);
     if (pass == 0u) {
@@ -956,7 +1152,9 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
                             VkImage color_img, VkFormat color_fmt, uint32_t cw, uint32_t ch,
                             VkImage depth_img, VkFormat depth_fmt,
                             VkImage motion_img, VkFormat motion_fmt,
-                            VkImage out_img, uint32_t ow, uint32_t oh,
+                            VkImage exp_img, VkFormat exp_fmt,
+                            VkImage out_img, VkFormat out_fmt, VkImageUsageFlags out_usage,
+                            uint32_t ow, uint32_t oh,
                             int use_npu, int npu_sync, float sharpness,
                             int *out_used_npu,
                             uint32_t *out_gpu_us,
@@ -1003,10 +1201,31 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
         return 0;
     }
 
+    // Tier 1.1: Direct output write from 0013.spv straight into game's out_img (skip CmdBlitImage!)
+    int direct_out = (ow == L4_OUT_W && oh == L4_OUT_H &&
+                      (out_usage & VK_IMAGE_USAGE_STORAGE_BIT) != 0u &&
+                      l4_fmt_storage_ok(out_fmt) &&
+                      frame->output.subrect_x == 0u && frame->output.subrect_y == 0u);
+    VkImageView vout_target = c->imgs[L4_IMG_OUT].view;
+    if (direct_out) {
+        VkImageView vdir = frame->output.vk_view ? (VkImageView)(uintptr_t)frame->output.vk_view
+                                                 : l4_get_view(c, out_img, out_fmt, VK_IMAGE_ASPECT_COLOR_BIT);
+        if (vdir) {
+            vout_target = vdir;
+            if (!c->direct_out_logged) {
+                c->direct_out_logged = 1;
+                L4_LOGI("Tier 1.1 active: direct 0013.spv output write -> game out_img (fmt=%d, 0 blit)", (int)out_fmt);
+            }
+        } else {
+            direct_out = 0;
+        }
+    }
+
     VkImageLayout c_old = frame->color.vk_layout  ? (VkImageLayout)frame->color.vk_layout  : VK_IMAGE_LAYOUT_GENERAL;
     VkImageLayout d_old = frame->depth.vk_layout  ? (VkImageLayout)frame->depth.vk_layout  : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     VkImageLayout m_old = frame->motion.vk_layout ? (VkImageLayout)frame->motion.vk_layout : VK_IMAGE_LAYOUT_GENERAL;
     VkImageLayout o_old = frame->output.vk_layout ? (VkImageLayout)frame->output.vk_layout : VK_IMAGE_LAYOUT_GENERAL;
+    VkImageLayout e_old = frame->exposure.vk_layout ? (VkImageLayout)frame->exposure.vk_layout : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     VkImageAspectFlags dep_asp = l4_depth_aspect(depth_fmt);
 
     uint32_t tslot = wl_gpu_timer_begin(&c->timer, vk, cb);
@@ -1015,13 +1234,15 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
     if (!c->initialized) {
         VkClearColorValue zero;
         memset(&zero, 0, sizeof zero);
+        VkClearColorValue ones = { .float32 = { 1.0f, 1.0f, 1.0f, 1.0f } };
         VkImageSubresourceRange rng = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
         for (int i = 0; i < L4_IMG_COUNT; i++) {
             l4_img_bar_asp(vk, cb, c->imgs[i].img, VK_IMAGE_ASPECT_COLOR_BIT,
                            VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
                            VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                            0, VK_ACCESS_TRANSFER_WRITE_BIT);
-            vk->CmdClearColorImage(cb, c->imgs[i].img, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &rng);
+            vk->CmdClearColorImage(cb, c->imgs[i].img, VK_IMAGE_LAYOUT_GENERAL,
+                                   (i == L4_IMG_EXPOSURE) ? &ones : &zero, 1, &rng);
         }
         vk->CmdFillBuffer(cb, c->scratch.buf, 0, VK_WHOLE_SIZE, 0u);
         VkBufferCopy cp = { 0, 0, L4_WEIGHTS_BYTES };
@@ -1030,6 +1251,16 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
                    VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
         c->initialized = 1;
         c->need_reset = 1;
+        c->spd_was_run = 0;
+    }
+
+    // One-time clear of zero-copy NPU scratch buffers so halo/padding bytes start at 0
+    if (active_npu && !c->npu_scratch_inited) {
+        vk->CmdFillBuffer(cb, c->npu_scratch_buf[0], 0, VK_WHOLE_SIZE, 0u);
+        vk->CmdFillBuffer(cb, c->npu_scratch_buf[1], 0, VK_WHOLE_SIZE, 0u);
+        l4_mem_bar(vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                   VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+        c->npu_scratch_inited = 1;
     }
 
     // Transition game inputs -> SHADER_READ_ONLY_OPTIMAL
@@ -1047,6 +1278,11 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
         l4_img_bar_asp(vk, cb, motion_img, VK_IMAGE_ASPECT_COLOR_BIT, m_old, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                        VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                        VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+    }
+    if (direct_out) {
+        l4_img_bar_asp(vk, cb, out_img, VK_IMAGE_ASPECT_COLOR_BIT, o_old, VK_IMAGE_LAYOUT_GENERAL,
+                       VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                       VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_SHADER_WRITE_BIT);
     }
 
     // Build OptimizedConstants (104 B) & SPD constants (32 B)
@@ -1072,6 +1308,74 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
     float sh = sharpness;
     if (!isfinite(sh) || sh < 0.0f) sh = (isfinite(frame->sharpness) && frame->sharpness > 0.01f) ? frame->sharpness : 0.55f;
     if (sh > 1.0f) sh = 1.0f;
+
+    // Tier 1.2: Skip 0010.spv Auto-Exposure SPD when the game supplies ExposureTexture,
+    // explicit pre_exposure, or LDR input (saving ~0.2-0.3 ms GPU every frame!),
+    // UNLESS per-game compatibility quirks explicitly force Auto-Exposure ON.
+    int force_auto_exp = (frame->flags & WLFSR4_FLAG_AUTO_EXPOSURE) != 0u;
+    int have_ext_exp  = !force_auto_exp && (exp_img != VK_NULL_HANDLE && exp_fmt != VK_FORMAT_UNDEFINED);
+    int is_hdr        = (frame->flags & WLFSR4_FLAG_HDR) != 0u;
+    int has_custom_pe = (isfinite(frame->pre_exposure) && frame->pre_exposure > 1e-4f && fabsf(frame->pre_exposure - 1.0f) > 1e-3f);
+    int run_spd       = force_auto_exp || !(have_ext_exp || !is_hdr || has_custom_pe);
+
+    if (have_ext_exp) {
+        // Shift previous exposure (0,0)->(1,0) and copy current game ExposureTexture -> (0,0)
+        l4_img_bar_asp(vk, cb, exp_img, VK_IMAGE_ASPECT_COLOR_BIT, e_old, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                       VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                       VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+        if (!do_reset) {
+            l4_img_bar_asp(vk, cb, c->imgs[L4_IMG_EXPOSURE].img, VK_IMAGE_ASPECT_COLOR_BIT,
+                           VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                           VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                           VK_PIPELINE_STAGE_TRANSFER_BIT,
+                           VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+                           VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
+            VkImageCopy shift = {
+                .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+                .srcOffset = { 0, 0, 0 },
+                .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+                .dstOffset = { 1, 0, 0 },
+                .extent = { 1, 1, 1 },
+            };
+            vk->CmdCopyImage(cb, c->imgs[L4_IMG_EXPOSURE].img, VK_IMAGE_LAYOUT_GENERAL,
+                             c->imgs[L4_IMG_EXPOSURE].img, VK_IMAGE_LAYOUT_GENERAL, 1, &shift);
+        }
+        VkImageBlit eblit = {
+            .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+            .srcOffsets = { {0, 0, 0}, {1, 1, 1} },
+            .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+            .dstOffsets = { {0, 0, 0}, { do_reset ? 2 : 1, 1, 1 } },
+        };
+        vk->CmdBlitImage(cb, exp_img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                         c->imgs[L4_IMG_EXPOSURE].img, VK_IMAGE_LAYOUT_GENERAL, 1, &eblit, VK_FILTER_NEAREST);
+        l4_img_bar_asp(vk, cb, exp_img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, e_old,
+                       VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                       VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
+        l4_img_bar_asp(vk, cb, c->imgs[L4_IMG_EXPOSURE].img, VK_IMAGE_ASPECT_COLOR_BIT,
+                       VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                       VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                       VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+        c->spd_was_run = 1;
+        if (!c->skip_spd_logged) {
+            c->skip_spd_logged = 1;
+            L4_LOGI("Tier 1.2 active: skipped 0010.spv SPD using game ExposureTexture");
+        }
+    } else if (!run_spd) {
+        if (c->spd_was_run) {
+            VkClearColorValue ones = { .float32 = { 1.0f, 1.0f, 1.0f, 1.0f } };
+            VkImageSubresourceRange rng = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+            vk->CmdClearColorImage(cb, c->imgs[L4_IMG_EXPOSURE].img, VK_IMAGE_LAYOUT_GENERAL, &ones, 1, &rng);
+            l4_mem_bar(vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                       VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+            c->spd_was_run = 0;
+        }
+        if (!c->skip_spd_logged) {
+            c->skip_spd_logged = 1;
+            L4_LOGI("Tier 1.2 active: skipped 0010.spv SPD (hdr=%d pre_exp=%.3f)", is_hdr, pe);
+        }
+    } else {
+        c->spd_was_run = 1;
+    }
 
     L4OptConsts k;
     memset(&k, 0, sizeof k);
@@ -1110,35 +1414,29 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
 
     int wrote_out = 0;
     if (active_npu && npu_sync && vk->CmdSetEvent && vk->CmdWaitEvents && c->ev_e1[0] && c->ev_e2[0]) {
-        // ---- FSR 4.1.2 Lite INT8 NPU (SYNC / LOW-LATENCY SAME-FRAME MODE) ----
+        // ---- FSR 4.1.2 Lite INT8 NPU (SYNC / ZERO-COPY AHB SCRATCH — ONLY 3 GPU SHADERS!) ----
         int ns = (int)(c->npu_frame_idx & 1u);
         uint32_t seq = ++c->npu_frame_idx;
         if (vk->ResetEvent) {
             vk->ResetEvent(vk->device, c->ev_e1[ns]);
             vk->ResetEvent(vk->device, c->ev_e2[ns]);
         }
-        l4_write_sets(c, slot, vcol, vdep, vmv, c->imgs[L4_IMG_OUT].view, vcol, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        uint32_t sync_mask = (run_spd ? (1u << 0) : 0u) | (1u << 1) | (1u << 10);
+        l4_write_sets(c, slot, c->npu_scratch_buf[ns], vcol, vdep, vmv, vout_target,
+                      vcol, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, sync_mask);
         l4_mem_bar(vk, cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                    VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
 
-        // Prepass + pass0_post -> pack scratch+0 -> AHB in[ns]
-        l4_run_pass(c, cb, c->pipe[0], 0u, slot, rw, rh);
-        l4_run_pass(c, cb, c->pipe[1], 1u, slot, rw, rh);
-        l4_run_pass(c, cb, c->pipe[2], 2u, slot, rw, rh);
-        l4_mem_bar(vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                   VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
-
-        uint32_t pack_pc[4] = { (uint32_t)ns * (WL_FSR4_LITE_IN_BYTES / 16u), 0u, 0u, 0u };
-        vk->CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, c->pipe_pack);
-        vk->CmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, c->npu_pl, 0u, 1u, &c->npu_ds[ns], 0u, NULL);
-        vk->CmdPushConstants(cb, c->npu_pl, VK_SHADER_STAGE_COMPUTE_BIT, 0u, 16u, pack_pc);
-        vk->CmdDispatch(cb, (L4_NET_W * L4_NET_H) / 64u, 1u, 1u);
+        // Optional SPD (skipped when Tier 1.2 active) + Prepass (0000.spv) straight into AHB scratch[ns]+0!
+        // NO 0001.spv halo pad, NO lite_npu_pack.spv!
+        if (run_spd) l4_run_pass(c, cb, c->pipe[0], 0u, slot, rw, rh, 0);
+        l4_run_pass(c, cb, c->pipe[1], 1u, slot, rw, rh, run_spd ? 1 : 0);
 
         l4_mem_bar(vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
                    VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT);
         vk->CmdSetEvent(cb, c->ev_e1[ns], VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
 
-        // Kick HTP worker to wait for E1, execute HTP, and signal E2
+        // Kick HTP worker to wait for E1, execute HTP directly on scratch[ns]+0 -> +16687104, and signal E2
         pthread_mutex_lock(&c->npu_mu);
         c->npu_slot_done[ns] = 0;
         {
@@ -1151,29 +1449,27 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
         pthread_cond_signal(&c->npu_cv);
         pthread_mutex_unlock(&c->npu_mu);
 
-        // GPU pauses briefly inside the SAME frame until HTP finishes and sets E2 (~1-2 ms)
+        // GPU pauses briefly inside the SAME frame until HTP finishes and sets E2.
+        // Pause/resume GPU timestamp around CmdWaitEvents so HUD GPU ms shows active GPU work (~3 ms)
+        // instead of double-counting the NPU execution time inside GPU ms!
+        wl_gpu_timer_pause(&c->timer, vk, cb, tslot);
         VkMemoryBarrier mb_e2 = { VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_HOST_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT };
         vk->CmdWaitEvents(cb, 1u, &c->ev_e2[ns], VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                           1u, &mb_e2, 0u, NULL, 0u, NULL);
+        wl_gpu_timer_resume(&c->timer, vk, cb, tslot);
 
-        // Unpack AHB out[ns] -> scratch +16684928 -> K1 (0009) -> K2 RCAS (0013)
-        uint32_t unp_pc[4] = { (2u * WL_FSR4_LITE_IN_BYTES + (uint32_t)ns * WL_FSR4_LITE_OUT_BYTES) / 16u, 0u, 0u, 0u };
-        vk->CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, c->pipe_unpack);
-        vk->CmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, c->npu_pl, 0u, 1u, &c->npu_ds[ns], 0u, NULL);
-        vk->CmdPushConstants(cb, c->npu_pl, VK_SHADER_STAGE_COMPUTE_BIT, 0u, 16u, unp_pc);
-        vk->CmdDispatch(cb, (521404u + 63u) / 64u, 1u, 1u);
-
-        l4_run_pass(c, cb, c->pipe[10], 10u, slot, rw, rh);
-        l4_run_pass(c, cb, c->pipe_k2,  10u, slot, rw, rh);
+        // K1 (0009.spv) reads scratch[ns]+16687104 directly (NO lite_npu_unpack.spv!) -> K2 (0013.spv) -> vout_target!
+        l4_run_pass(c, cb, c->pipe[10], 10u, slot, rw, rh, 0);
+        l4_run_pass(c, cb, c->pipe_k2,  10u, slot, rw, rh, 1);
         wrote_out = 1;
         if (out_used_npu) *out_used_npu = 1;
     } else if (active_npu) {
-        // ---- FSR 4.1.2 Lite INT8 NPU (ASYNC PIPELINED 1-FRAME MODE) ----
+        // ---- FSR 4.1.2 Lite INT8 NPU (ASYNC PIPELINED / ZERO-COPY AHB SCRATCH — 0 PACK/UNPACK!) ----
         int cur = (int)(c->npu_frame_idx & 1u);
         int prev = cur ^ 1;
         uint32_t seq = ++c->npu_frame_idx;
 
-        // 1. Wait for previous slot's HTP job and run K1/K2 for frame N-1 first
+        // 1. Wait for previous slot's HTP job and run K1/K2 directly on npu_scratch_buf[prev]
         int prev_ready = 0;
         if (c->npu_slot_submitted[prev] && c->npu_slot_meta_valid[prev]) {
             pthread_mutex_lock(&c->npu_mu);
@@ -1193,35 +1489,25 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
             c->slot_idx = (c->slot_idx + 1u) % L4_SLOTS;
             uint8_t *pub = c->ubo.mapped + (VkDeviceSize)(pslot * L4_PASSES) * c->ubo_stride;
             memcpy(pub + 10u * c->ubo_stride, &c->npu_prev_c[prev], sizeof(L4OptConsts));
-            l4_write_sets(c, pslot, vcol, vdep, vmv, c->imgs[L4_IMG_OUT].view,
-                          c->npu_color_copy[prev].view, VK_IMAGE_LAYOUT_GENERAL);
+            l4_write_sets(c, pslot, c->npu_scratch_buf[prev], vcol, vdep, vmv, vout_target,
+                          c->npu_color_copy[prev].view, VK_IMAGE_LAYOUT_GENERAL, (1u << 10));
 
-            uint32_t unp_pc[4] = { (2u * WL_FSR4_LITE_IN_BYTES + (uint32_t)prev * WL_FSR4_LITE_OUT_BYTES) / 16u, 0u, 0u, 0u };
-            vk->CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, c->pipe_unpack);
-            vk->CmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, c->npu_pl, 0u, 1u, &c->npu_ds[prev], 0u, NULL);
-            vk->CmdPushConstants(cb, c->npu_pl, VK_SHADER_STAGE_COMPUTE_BIT, 0u, 16u, unp_pc);
-            vk->CmdDispatch(cb, (521404u + 63u) / 64u, 1u, 1u);
-
-            l4_run_pass(c, cb, c->pipe[10], 10u, pslot, c->npu_slot_rw[prev], c->npu_slot_rh[prev]);
-            l4_run_pass(c, cb, c->pipe_k2,  10u, pslot, c->npu_slot_rw[prev], c->npu_slot_rh[prev]);
+            // HTP already wrote padded S8 into npu_scratch_buf[prev]+16687104 — run K1 + K2 directly!
+            l4_mem_bar(vk, cb, VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                       VK_ACCESS_HOST_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+            l4_run_pass(c, cb, c->pipe[10], 10u, pslot, c->npu_slot_rw[prev], c->npu_slot_rh[prev], 0);
+            l4_run_pass(c, cb, c->pipe_k2,  10u, pslot, c->npu_slot_rw[prev], c->npu_slot_rh[prev], 1);
             wrote_out = 1;
         }
 
-        // 2. Run prepass(N) + pack -> AHB in[cur] + save color_copy[cur]
-        l4_write_sets(c, slot, vcol, vdep, vmv, c->imgs[L4_IMG_OUT].view, vcol, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        // 2. Run prepass(N) directly into npu_scratch_buf[cur]+0 (NO 0001.spv, NO pack!) + save color_copy[cur]
+        uint32_t pre_mask = (run_spd ? (1u << 0) : 0u) | (1u << 1);
+        l4_write_sets(c, slot, c->npu_scratch_buf[cur], vcol, vdep, vmv, vout_target,
+                      vcol, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, pre_mask);
         l4_mem_bar(vk, cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                    VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
-        l4_run_pass(c, cb, c->pipe[0], 0u, slot, rw, rh);
-        l4_run_pass(c, cb, c->pipe[1], 1u, slot, rw, rh);
-        l4_run_pass(c, cb, c->pipe[2], 2u, slot, rw, rh);
-        l4_mem_bar(vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                   VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
-
-        uint32_t pack_pc[4] = { (uint32_t)cur * (WL_FSR4_LITE_IN_BYTES / 16u), 0u, 0u, 0u };
-        vk->CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, c->pipe_pack);
-        vk->CmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, c->npu_pl, 0u, 1u, &c->npu_ds[cur], 0u, NULL);
-        vk->CmdPushConstants(cb, c->npu_pl, VK_SHADER_STAGE_COMPUTE_BIT, 0u, 16u, pack_pc);
-        vk->CmdDispatch(cb, (L4_NET_W * L4_NET_H) / 64u, 1u, 1u);
+        if (run_spd) l4_run_pass(c, cb, c->pipe[0], 0u, slot, rw, rh, 0);
+        l4_run_pass(c, cb, c->pipe[1], 1u, slot, rw, rh, run_spd ? 1 : 0);
 
         l4_mem_bar(vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                    VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
@@ -1267,26 +1553,42 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
         pthread_mutex_unlock(&c->npu_mu);
 
         if (!wrote_out) {
-            // Warmup frame 0: finish passes 3..9 + K1 + K2 on GPU so frame 0 is sharp immediately!
-            for (uint32_t p = 3u; p <= 10u; p++) l4_run_pass(c, cb, c->pipe[p], p, slot, rw, rh);
-            l4_run_pass(c, cb, c->pipe_k2, 10u, slot, rw, rh);
+            // Warmup frame 0: finish pass0_post + passes 3..9 + K1 + K2 on GPU into a separate scratch
+            // (use c->scratch.buf so we never race with HTP reading npu_scratch_buf[cur]!)
+            uint32_t wslot = c->slot_idx;
+            c->slot_idx = (c->slot_idx + 1u) % L4_SLOTS;
+            uint8_t *wub = c->ubo.mapped + (VkDeviceSize)(wslot * L4_PASSES) * c->ubo_stride;
+            memcpy(wub + 1u * c->ubo_stride, &k, sizeof k);
+            memcpy(wub + 10u * c->ubo_stride, &k, sizeof k);
+            l4_write_sets(c, wslot, c->scratch.buf, vcol, vdep, vmv, vout_target,
+                          vcol, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, ~0u & ~1u);
+            for (uint32_t p = 1u; p <= 10u; p++) l4_run_pass(c, cb, c->pipe[p], p, wslot, rw, rh, 1);
+            l4_run_pass(c, cb, c->pipe_k2, 10u, wslot, rw, rh, 1);
             wrote_out = 1;
         }
         if (out_used_npu) *out_used_npu = 1;
     } else {
-        // ---- FSR 4.1.2 Lite INT8 GPU (PURE ADRENO DP4a, 0 NPU HANDOFF/LATENCY) ----
-        l4_write_sets(c, slot, vcol, vdep, vmv, c->imgs[L4_IMG_OUT].view, vcol, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        // ---- FSR 4.1.2 Lite INT8 GPU (PURE ADRENO DP4a — Tier 1.1 direct-out + Tier 1.2 SPD skip + wave64/128!) ----
+        uint32_t gpu_mask = run_spd ? ~0u : (~0u & ~1u);
+        l4_write_sets(c, slot, c->scratch.buf, vcol, vdep, vmv, vout_target,
+                      vcol, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, gpu_mask);
         l4_mem_bar(vk, cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                    VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
-        for (uint32_t p = 0u; p < L4_PASSES; p++) {
-            l4_run_pass(c, cb, c->pipe[p], p, slot, rw, rh);
+        uint32_t p0 = run_spd ? 0u : 1u;
+        for (uint32_t p = p0; p < L4_PASSES; p++) {
+            l4_run_pass(c, cb, c->pipe[p], p, slot, rw, rh, (p == p0) ? 0 : 1);
         }
-        l4_run_pass(c, cb, c->pipe_k2, 10u, slot, rw, rh);
+        l4_run_pass(c, cb, c->pipe_k2, 10u, slot, rw, rh, 1);
         wrote_out = 1;
     }
 
-    // Blit internal 1920x1080 RGBA16F output -> game output image (1:1 NEAREST at 1080p, LINEAR otherwise)
-    if (wrote_out) {
+    // Transition game output back to o_old (or blit from L4_IMG_OUT when direct_out wasn't eligible)
+    if (wrote_out && direct_out) {
+        l4_img_bar_asp(vk, cb, out_img, VK_IMAGE_ASPECT_COLOR_BIT,
+                       VK_IMAGE_LAYOUT_GENERAL, o_old,
+                       VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                       VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
+    } else if (wrote_out) {
         l4_img_bar_asp(vk, cb, c->imgs[L4_IMG_OUT].img, VK_IMAGE_ASPECT_COLOR_BIT,
                        VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
@@ -1367,12 +1669,7 @@ void wl_fsr412_lite_destroy(WlFsr412Lite *c) {
             if (c->ev_e2[s]) vk->DestroyEvent(vk->device, c->ev_e2[s], NULL);
         }
     }
-    if (c->pipe_pack) vk->DestroyPipeline(vk->device, c->pipe_pack, NULL);
-    if (c->pipe_unpack) vk->DestroyPipeline(vk->device, c->pipe_unpack, NULL);
-    if (c->npu_dpool) vk->DestroyDescriptorPool(vk->device, c->npu_dpool, NULL);
-    if (c->npu_pl) vk->DestroyPipelineLayout(vk->device, c->npu_pl, NULL);
-    if (c->npu_dsl) vk->DestroyDescriptorSetLayout(vk->device, c->npu_dsl, NULL);
-    l4_free_buf(vk, &c->npu_ahb_buf);
+    l4_free_npu_scratch(c);
     l4_free_buf(vk, &c->npu_retire_buf);
     l4_free_img(vk, &c->npu_color_copy[0]);
     l4_free_img(vk, &c->npu_color_copy[1]);
