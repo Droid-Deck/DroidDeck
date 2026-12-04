@@ -61,7 +61,6 @@ object GameEnvironment {
         return withScopeValue(config, scope, NO_STEAM, if (on) "1" else null)
     }
 
-<<<<<<< ours
     const val GAME_RESOLUTION = "DROIDDECK_GAME_RESOLUTION"
 
     fun gameResolution(config: Config, scope: String): GameResolution.Choice? =
@@ -87,8 +86,6 @@ object GameEnvironment {
     fun withKnownGames(config: Config): Config =
         config.copy(games = config.games + knownGames.mapValues { (scope, known) -> known + config.games[scope].orEmpty() })
 
-=======
->>>>>>> theirs
     fun hasOverride(config: Config, scope: String, name: String): Boolean =
         scope.isNotEmpty() && config.entries(scope).containsKey(name)
 
