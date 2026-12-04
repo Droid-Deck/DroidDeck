@@ -15,9 +15,12 @@ class FramegenHangBreakerTest(unittest.TestCase):
             self.skipTest('A host C compiler is required')
         root = Path(__file__).resolve().parents[2]
         source = (root / 'app/src/main/cpp/waylandcomp/src/framegen_bridge.c').read_text()
-        code = '#include <assert.h>\n#include <stdint.h>\n#define FG_PROVEN_FRAMES 120\n#define FG_HANG_STRIKES 2\n'
-        code += 'static int g_hang_strikes;\n'
+        code = '#include <assert.h>\n#include <stdatomic.h>\n#include <stdint.h>\n'
+        code += '#define FG_PROVEN_FRAMES 120\n#define FG_HANG_STRIKES 2\n'
+        code += 'static _Atomic int g_hang_strikes, g_dev_lost;\n'
+        code += 'static int g_submitted_since_ready;\nstatic uint64_t g_total_generated, g_generated_at_ready;\n'
         code += function(source, 'framegen_loss_strike')
+        code += function(source, 'framegen_count_loss')
         code += 'int main(void) {\n' + body + '\n}\n'
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
@@ -47,6 +50,18 @@ class FramegenHangBreakerTest(unittest.TestCase):
     assert(framegen_loss_strike(1, 0) == 0);
     assert(framegen_loss_strike(0, 0) == 0);
     assert(framegen_loss_strike(1, 0) == 0);
+''')
+
+    def test_a_loss_reported_twice_counts_once(self):
+        self.run_c('''
+    for (int loss = 0; loss < 2; loss++) {
+        g_dev_lost = 0;
+        g_submitted_since_ready = 1;
+        int first = framegen_count_loss();
+        int again = framegen_count_loss();
+        assert(again == 0);
+        assert(first == (loss == 1));
+    }
 ''')
 
 
