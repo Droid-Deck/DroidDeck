@@ -21,6 +21,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -495,7 +496,13 @@ internal class PetWindows(private val context: Context) {
  * under it. Its contents are built while it is closed, so opening only animates.
  */
 @Composable
-internal fun PetChat(open: Boolean, motion: PetMotion, onClose: () -> Unit, onClosed: () -> Unit) {
+internal fun PetChat(
+    open: Boolean, motion: PetMotion, onClose: () -> Unit,
+    page: @Composable ColumnScope.(AgentMenuSlot) -> Unit = { slot ->
+        AgentPage(Modifier.weight(1f).fillMaxWidth(), visible = open, startTyping = AgentHost.entries.isEmpty(), hidesPet = false, menuSlot = slot)
+    },
+    onClosed: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
     val density = androidx.compose.ui.platform.LocalDensity.current
@@ -552,14 +559,16 @@ internal fun PetChat(open: Boolean, motion: PetMotion, onClose: () -> Unit, onCl
                     alpha = fade.value
                 }
                 .clip(Shape16).background(colors.background).border(1.dp, pal.line, Shape16)
-                .clickable(remember { MutableInteractionSource() }, null, enabled = open) {}
+                // Never disabled: a disabled clickable leaves the focus tree, and the one it puts back on reopening
+                // sits unfocused above the still-focused editor, where key events then find no focus target.
+                .clickable(remember { MutableInteractionSource() }, null) {}
                 .padding(start = 12.dp, end = 12.dp, top = 6.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp)) {
                 Box(Modifier.weight(1f)) { menuSlot.content?.invoke() }
                 HeaderAction(Icons.Outlined.Close, stringResource(R.string.agent_close), size = 34.dp, tag = "agent-pet-close", onClick = onClose)
             }
-            AgentPage(Modifier.weight(1f).fillMaxWidth(), visible = open, startTyping = AgentHost.entries.isEmpty(), hidesPet = false, menuSlot = menuSlot)
+            page(menuSlot)
         }
     }
 }
