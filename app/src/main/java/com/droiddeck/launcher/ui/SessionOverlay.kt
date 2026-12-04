@@ -438,10 +438,15 @@ class DrawerActions(
     val quickButtons: Map<com.droiddeck.launcher.input.InputCommand, Boolean> = emptyMap(),
     val onQuickButton: (com.droiddeck.launcher.input.InputCommand, Boolean) -> Unit = { _, _ -> },
     val onUnfoldedControls: (Boolean) -> Unit = {},
-    val deckPanel: com.droiddeck.launcher.input.DeckPanel? = null,
-    val onDeckPanel: (com.droiddeck.launcher.input.DeckPanel) -> Unit = {},
+    val unfoldedControlsPercent: Int = 0,
     val unfoldedControlsWithController: Boolean = false,
+    val unfoldedControlsSecondScreen: Boolean = false,
+    val unfoldedControlsPanel: SecondScreenMode = SecondScreenMode.CUSTOM_CONTROLS,
+    val unfoldedDeckAvailable: Boolean = false,
+    val onUnfoldedControlsPercent: (Int) -> Unit = {},
     val onUnfoldedControlsWithController: (Boolean) -> Unit = {},
+    val onUnfoldedControlsSecondScreen: (Boolean) -> Unit = {},
+    val onUnfoldedControlsPanel: (SecondScreenMode) -> Unit = {},
     val onShareLogs: () -> Unit,
     val onStop: () -> Unit,
     val onStopFrom: ((androidx.compose.ui.geometry.Rect?) -> Unit)? = null,
@@ -864,19 +869,17 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
             ToggleRow(host, key, stringResource(quickButtonLabel(button)), null, shown,
                 chipModifier = track(key)) { a.onQuickButton(button, it) }
         }
-        if (a.steam && a.unfoldedControls != null) ToggleRow(host, "unfolded-controls", stringResource(R.string.unfolded_controls),
+        if (a.unfoldedControls != null) ToggleRow(host, "unfolded-controls", stringResource(R.string.unfolded_controls),
             stringResource(R.string.unfolded_controls_hint), a.unfoldedControls,
             chipModifier = track("unfolded-controls"), onChange = a.onUnfoldedControls)
-        a.deckPanel?.let { panel ->
-            ChoiceRow(host, "deck-panel", stringResource(R.string.ctrl_layout), null,
-                com.droiddeck.launcher.input.DeckPanel.entries.map { it to stringResource(it.label) }, panel,
-                chipModifier = track("deck-panel"), onPick = a.onDeckPanel)
+        if (a.unfoldedControls == true) {
+            UnfoldedControlsHeightRow(a.unfoldedControlsPercent, track("unfolded-controls-height"), a.onUnfoldedControlsPercent)
+            UnfoldedControlsScreenRow(host, a.unfoldedControlsSecondScreen, track("unfolded-controls-screen"), a.onUnfoldedControlsSecondScreen)
+            if (a.unfoldedControlsSecondScreen) UnfoldedControlsPanelRow(host, a.unfoldedControlsPanel,
+                a.unfoldedDeckAvailable, track("unfolded-controls-panel"), a.onUnfoldedControlsPanel)
+            UnfoldedControlsWithControllerRow(host, a.unfoldedControlsWithController,
+                track("unfolded-controls-with-controller"), a.onUnfoldedControlsWithController)
         }
-        if (a.steam && a.unfoldedControls == true) ToggleRow(host, "unfolded-controls-with-controller",
-            stringResource(R.string.unfolded_controls_with_controller),
-            stringResource(R.string.unfolded_controls_with_controller_hint), a.unfoldedControlsWithController,
-            chipModifier = track("unfolded-controls-with-controller"),
-            onChange = a.onUnfoldedControlsWithController)
     }
     val touchChoices = listOf(SessionPrefs.TOUCH_AUTO to stringResource(R.string.drawer_touch_auto, a.touchAuto), SessionPrefs.TOUCH_PAD to stringResource(R.string.mode_touch_touchpad), SessionPrefs.TOUCH_DIRECT to stringResource(R.string.mode_touch_direct), SessionPrefs.TOUCH_GESTURES to stringResource(R.string.mode_touch_gestures), SessionPrefs.TOUCH_OFF to stringResource(R.string.widgets_off))
     SettingsGroup(stringResource(R.string.flow_mouse_touch), key = "controller-touch", tag = noPadTag, detail = touchChoices.labelOf(a.touchMode)) {
