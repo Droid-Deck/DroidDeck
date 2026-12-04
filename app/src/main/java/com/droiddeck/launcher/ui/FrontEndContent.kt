@@ -78,6 +78,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.geometry.Offset
@@ -110,14 +111,13 @@ internal fun Pane(
     onOpenDeveloperOptions: () -> Unit, onRequestWirelessAdb: (Boolean) -> Unit, onPairWirelessDebugging: () -> Unit,
 ) {
     BoxWithConstraints(modifier = modifier) {
-      val cutout = paneCutout(besideRail = !s.dualScreen)
-      val artEdge = when {
-          !s.launcherFullscreen -> ArtEdge.None
-          maxHeight > maxWidth -> ArtEdge.Top
-          androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Ltr -> ArtEdge.Right
-          else -> ArtEdge.Left
-      }
-      CompositionLocalProvider(LocalNarrowPane provides (maxWidth < NarrowPaneWidth), LocalPaneCutout provides cutout, LocalArtEdge provides artEdge) {
+      // Outside fullscreen the cutout is covered in black.
+      val cutout = if (s.launcherFullscreen) paneCutout(besideRail = !s.dualScreen) else PaneCutout()
+      val edgeShade = edgeShade(
+          tall = maxHeight > maxWidth, fullscreen = s.launcherFullscreen,
+          ltr = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Ltr,
+      )
+      CompositionLocalProvider(LocalNarrowPane provides (maxWidth < NarrowPaneWidth), LocalPaneCutout provides cutout, LocalEdgeShade provides edgeShade) {
         val backdropArt: File? = when {
             s.pageKey != null && page != null -> null
             selected.startsWith("app:") -> s.steamGames.firstOrNull { "app:${it.appId}" == selected }?.art
@@ -126,7 +126,11 @@ internal fun Pane(
             selected.startsWith("rom:") -> romFor(s, selected)?.second?.art
             else -> null
         }
-        Box(Modifier.fillMaxSize().underCutout(cutout)) { Backdrop(backdropArt) }
+        val ground = MaterialTheme.colorScheme.background
+        Box(
+            Modifier.fillMaxSize().underCutout(cutout)
+                .drawWithContent { drawContent(); drawEdgeShade(edgeShade, ground) },
+        ) { Backdrop(backdropArt) }
         val pal = LocalPalette.current
         val pages = remember { HashMap<String, @Composable () -> Unit>() }
         val origins = remember { HashMap<String, Origin>() }

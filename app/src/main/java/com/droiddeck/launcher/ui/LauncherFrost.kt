@@ -92,7 +92,6 @@ internal fun Palette.frosted(look: FrostLook): Palette = Palette(
 )
 
 
-// Black beside a display cutout, like the system bars next to it.
 private class CutoutCover(private val view: View) : Drawable() {
     var shown = false
         set(value) {

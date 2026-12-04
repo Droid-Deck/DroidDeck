@@ -69,27 +69,31 @@ internal fun Modifier.clipToPane(cutout: PaneCutout): Modifier = drawWithContent
     clipRect(-cutout.left.toPx(), -cutout.top.toPx(), size.width + cutout.right.toPx(), size.height) { this@drawWithContent.drawContent() }
 }
 
-/** The edge of a fullscreen page its art fades to black at: the top, or the side away from the rail. */
-internal enum class ArtEdge { None, Top, Left, Right }
+internal class EdgeShade(val top: Dp = 0.dp, val left: Dp = 0.dp, val right: Dp = 0.dp)
 
-internal val LocalArtEdge = compositionLocalOf { ArtEdge.None }
+internal val LocalEdgeShade = compositionLocalOf { EdgeShade() }
 
-private val ArtEdgeTop = 60.dp
-private val ArtEdgeSide = 76.dp
+private val ShadeTop = 60.dp
+private val ShadeTopLow = 36.dp
+private val ShadeSide = 76.dp
 
-internal fun DrawScope.shadeArtEdge(edge: ArtEdge, background: Color) {
+internal fun edgeShade(tall: Boolean, fullscreen: Boolean, ltr: Boolean): EdgeShade = when {
+    tall -> EdgeShade(top = ShadeTop)
+    else -> EdgeShade(top = if (fullscreen) 0.dp else ShadeTopLow, left = if (ltr) 0.dp else ShadeSide, right = if (ltr) ShadeSide else 0.dp)
+}
+
+internal fun DrawScope.drawEdgeShade(shade: EdgeShade, background: Color) {
     val color = if (background.luminance() > 0.5f) background else Color.Black
     val stops = arrayOf(0f to color, 0.35f to color.copy(alpha = 0.62f), 0.7f to color.copy(alpha = 0.2f), 1f to color.copy(alpha = 0f))
-    val side = ArtEdgeSide.toPx()
-    when (edge) {
-        ArtEdge.None -> Unit
-        ArtEdge.Top -> ArtEdgeTop.toPx().let { drawRect(Brush.verticalGradient(*stops, startY = 0f, endY = it), size = Size(size.width, it)) }
-        ArtEdge.Left -> drawRect(Brush.horizontalGradient(*stops, startX = 0f, endX = side), size = Size(side, size.height))
-        ArtEdge.Right -> drawRect(
-            Brush.horizontalGradient(*stops, startX = size.width, endX = size.width - side),
-            topLeft = Offset(size.width - side, 0f), size = Size(side, size.height),
-        )
-    }
+    val top = shade.top.toPx()
+    val left = shade.left.toPx()
+    val right = shade.right.toPx()
+    if (top > 0f) drawRect(Brush.verticalGradient(*stops, startY = 0f, endY = top), size = Size(size.width, top))
+    if (left > 0f) drawRect(Brush.horizontalGradient(*stops, startX = 0f, endX = left), size = Size(left, size.height))
+    if (right > 0f) drawRect(
+        Brush.horizontalGradient(*stops, startX = size.width, endX = size.width - right),
+        topLeft = Offset(size.width - right, 0f), size = Size(right, size.height),
+    )
 }
 
 @Composable
