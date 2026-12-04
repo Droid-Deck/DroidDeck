@@ -57,6 +57,10 @@ The source is checked out at `/root/DroidDeck` once the Agent tab's build tools 
   build in a process of its own and shows its progress; `dd-lab-build` follows its log. Run it in
   the background and keep checking, so the user can talk to you meanwhile. The restart ends your
   process, and the conversation continues on the new build.
+- To try a change, commit it and go straight to `dd-lab-build`: it compiles the app, so a Gradle
+  compile first only adds time. It refuses changes since the installed build (`apkCommit` in
+  `droiddeckctl state`) that need a new APK. For a branch from a newer `origin/main`, cherry-pick
+  its commits onto a branch from `apkCommit` and build that.
 - Python tests run from the repository root: `python3 -m unittest tools.tests.test_x`. Some fail on
   the device on `origin/main` too; run them on a worktree of `origin/main` before blaming a change.
 - Gradle runs on the device once the build tools are set up, but slowly: run the test classes that cover
