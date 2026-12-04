@@ -13,15 +13,15 @@ writes to code in them invalidate translated blocks.
 Builds on StonkGuy's anti-cheat emulation from https://github.com/StonkGuy/FEX (eac-2611, MIT).
 ---
  Source/Tools/LinuxEmulation/CMakeLists.txt    |    1 +
- .../LinuxSyscalls/GuestHighMemory.cpp         | 2436 +++++++++++++++++
- .../LinuxSyscalls/GuestHighMemory.h           |   64 +
+ .../LinuxSyscalls/GuestHighMemory.cpp         | 2546 +++++++++++++++++
+ .../LinuxSyscalls/GuestHighMemory.h           |   65 +
  .../LinuxSyscalls/SignalDelegator.cpp         |    5 +
  .../LinuxEmulation/LinuxSyscalls/Syscalls.cpp |   53 +-
  .../LinuxSyscalls/Syscalls/Memory.cpp         |   30 +
  .../LinuxSyscalls/SyscallsSMCTracking.cpp     |   65 +-
  .../LinuxSyscalls/ThreadManager.cpp           |    2 +
- .../LinuxSyscalls/ThreadManager.h             |   30 +
- 9 files changed, 2656 insertions(+), 30 deletions(-)
+ .../LinuxSyscalls/ThreadManager.h             |   34 +
+ 9 files changed, 2771 insertions(+), 30 deletions(-)
  create mode 100644 Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
  create mode 100644 Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
 
@@ -39,10 +39,10 @@ index 3f02104..acf4c4c 100644
    LinuxSyscalls/SyscallsVMATracking.cpp
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
 new file mode 100644
-index 0000000..2e3c923
+index 0000000..13f9e70
 --- /dev/null
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
-@@ -0,0 +1,2436 @@
+@@ -0,0 +1,2546 @@
 +#include "LinuxSyscalls/GuestHighMemory.h"
 +#include "LinuxSyscalls/Syscalls.h"
 +#include "LinuxSyscalls/SignalDelegator.h"
@@ -795,36 +795,82 @@ index 0000000..2e3c923
 +    return Parts;
 +  }
 +
-+  constexpr uint64_t SynchronousSignalMask() {
++  constexpr int HeldSignals[] = {SIGSEGV, SIGBUS, SIGTRAP};
++
++  constexpr uint64_t HeldSignalMask() {
 +    uint64_t Mask = 0;
-+    for (int Sig : {SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGFPE}) {
++    for (int Sig : HeldSignals) {
 +      Mask |= 1ULL << (Sig - 1);
 +    }
 +    return Mask;
 +  }
 +
-+  void ReleaseMappings(bool& Held) {
-+    if (Held) {
-+      Held = false;
-+      FEX::HLE::_SyscallHandler->VMATracking.Mutex.unlock_shared();
++  constexpr int HeldSignalSlot(int Signal) {
++    for (int Slot = 0; Slot < static_cast<int>(std::size(HeldSignals)); ++Slot) {
++      if (HeldSignals[Slot] == Signal) {
++        return Slot;
++      }
 +    }
++    return -1;
 +  }
 +
++  template<typename HoldState>
++  bool DeferWhileHeld(HoldState& Hold, int Signal, const siginfo_t* Info) {
++    const int Slot = HeldSignalSlot(Signal);
++    if (!Hold.Held || Info->si_code > SI_USER || Slot < 0) {
++      return false;
++    }
++    Hold.Deferred |= 1U << Slot;
++    Hold.DeferredInfo[Slot] = *Info;
++    return true;
++  }
++
++  template<typename HoldState>
++  uint64_t ReleaseMappings(HoldState& Hold) {
++    if (!Hold.Held) {
++      return 0;
++    }
++    FEX::HLE::_SyscallHandler->VMATracking.Mutex.unlock_shared();
++    Hold.Held = false;
++    uint64_t Requeued = 0;
++    for (int Slot = 0; Slot < static_cast<int>(std::size(HeldSignals)); ++Slot) {
++      if (Hold.Deferred & (1U << Slot)) {
++        Requeued |= 1ULL << (HeldSignals[Slot] - 1);
++      }
++    }
++    if (Requeued == 0) {
++      return 0;
++    }
++    ::syscall(SYS_rt_sigprocmask, SIG_BLOCK, &Requeued, nullptr, sizeof(Requeued));
++    const auto Process = ::syscall(SYS_getpid);
++    const auto Self = ::syscall(SYS_gettid);
++    for (int Slot = 0; Slot < static_cast<int>(std::size(HeldSignals)); ++Slot) {
++      if (Hold.Deferred & (1U << Slot)) {
++        ::syscall(SYS_rt_tgsigqueueinfo, Process, Self, HeldSignals[Slot], &Hold.DeferredInfo[Slot]);
++      }
++    }
++    Hold.Deferred = 0;
++    return Requeued;
++  }
++
++  template<typename HoldState>
 +  class MappingHold final {
 +  public:
-+    explicit MappingHold(bool& Held)
-+      : Held {Held} {
-+      const uint64_t Blocked = ~SynchronousSignalMask();
-+      ::syscall(SYS_rt_sigprocmask, SIG_SETMASK, &Blocked, &Mask, sizeof(Mask));
++    explicit MappingHold(HoldState& Hold)
++      : Hold {Hold} {
++      const uint64_t All = ~0ULL;
++      ::syscall(SYS_rt_sigprocmask, SIG_SETMASK, &All, &Mask, sizeof(Mask));
 +      FEX::HLE::_SyscallHandler->VMATracking.Mutex.lock_shared();
-+      Held = true;
++      Hold.Held = true;
++      const uint64_t Blocked = ~HeldSignalMask();
++      ::syscall(SYS_rt_sigprocmask, SIG_SETMASK, &Blocked, nullptr, sizeof(Blocked));
 +    }
 +    MappingHold(const MappingHold&) = delete;
 +    MappingHold& operator=(const MappingHold&) = delete;
 +    ~MappingHold() {
 +      if (!Kept) {
-+        ReleaseMappings(Held);
-+        ::syscall(SYS_rt_sigprocmask, SIG_SETMASK, &Mask, nullptr, sizeof(Mask));
++        const uint64_t Restored = Mask | ReleaseMappings(Hold);
++        ::syscall(SYS_rt_sigprocmask, SIG_SETMASK, &Restored, nullptr, sizeof(Restored));
 +      }
 +    }
 +    void Keep() {
@@ -832,7 +878,7 @@ index 0000000..2e3c923
 +    }
 +
 +  private:
-+    bool& Held;
++    HoldState& Hold;
 +    uint64_t Mask {};
 +    bool Kept {};
 +  };
@@ -886,7 +932,7 @@ index 0000000..2e3c923
 +    Trap.Parts = 0;
 +    Trap.Probe = false;
 +    Trap.Active = false;
-+    ReleaseMappings(Trap.Held);
++    ReleaseMappings(Trap.Mappings);
 +  }
 +
 +  void RedeliverFromTrap(TrapState& Trap, siginfo_t* SigInfo, void* UContext) {
@@ -1807,10 +1853,56 @@ index 0000000..2e3c923
 +    if (PendingCount.load(std::memory_order_acquire) == 0) {
 +      return;
 +    }
-+    auto lk = FEXCore::MaskSignalsAndLockMutex(PendingMutex, ~SynchronousSignalMask());
++    auto lk = FEXCore::MaskSignalsAndLockMutex(PendingMutex, ~HeldSignalMask());
 +    fextl::vector<PendingRestore> Left;
 +    for (auto& Pending : PendingRestores) {
 +      RestoreWords(&Pending.Words);
++      if (!Pending.Words.empty()) {
++        Left.push_back(std::move(Pending));
++      }
++    }
++    PendingRestores = std::move(Left);
++    PendingCount.store(PendingRestores.size(), std::memory_order_release);
++  }
++
++  bool RestoreInWindow(const SavedWord& Saved, int Prot) {
++    uint64_t Host {};
++    if (!TranslateRange(Saved.Address, sizeof(Saved.Value), &Host) || Host != Saved.Host || !HostMapped(Host, sizeof(Saved.Value))) {
++      return true;
++    }
++    constexpr uint64_t Mask = FEXCore::Utils::FEX_PAGE_SIZE - 1;
++    const auto First = Host & ~Mask;
++    const auto Span = ((Host + sizeof(Saved.Value) - 1) & ~Mask) - First + FEXCore::Utils::FEX_PAGE_SIZE;
++    auto* Window = reinterpret_cast<void*>(First);
++    if (::mprotect(Window, Span, PROT_READ | PROT_WRITE) != 0) {
++      return false;
++    }
++    uint64_t Current {};
++    auto* Word = reinterpret_cast<void*>(Host);
++    const bool Restored = FaultSafeUserMemAccess::CopyFromUser(&Current, Word, sizeof(Current)) == 0 &&
++                          (Current != Saved.Patched || FaultSafeUserMemAccess::CopyToUser(Word, &Saved.Value, sizeof(Saved.Value)) == 0);
++    ::mprotect(Window, Span, Prot);
++    return Restored;
++  }
++
++  void RestoreProtected(uint64_t Address, uint64_t Length, int Prot) {
++    ReconcilePending();
++    if (PendingCount.load(std::memory_order_acquire) == 0) {
++      return;
++    }
++    const auto End = FEXCore::AlignUp(Address + Length, FEXCore::Utils::FEX_PAGE_SIZE);
++    auto lk = FEXCore::MaskSignalsAndLockMutex(PendingMutex, ~HeldSignalMask());
++    fextl::vector<PendingRestore> Left;
++    for (auto& Pending : PendingRestores) {
++      fextl::vector<SavedWord> Kept;
++      for (auto Saved = Pending.Words.rbegin(); Saved != Pending.Words.rend(); ++Saved) {
++        const bool Inside = Saved->Address >= Address && Saved->Address + sizeof(Saved->Value) <= End;
++        if (!Inside || !RestoreInWindow(*Saved, Prot)) {
++          Kept.push_back(*Saved);
++        }
++      }
++      std::reverse(Kept.begin(), Kept.end());
++      Pending.Words = std::move(Kept);
 +      if (!Pending.Words.empty()) {
 +        Left.push_back(std::move(Pending));
 +      }
@@ -1823,7 +1915,7 @@ index 0000000..2e3c923
 +    if (Storage->PendingSlot) {
 +      return true;
 +    }
-+    auto lk = FEXCore::MaskSignalsAndLockMutex(PendingMutex, ~SynchronousSignalMask());
++    auto lk = FEXCore::MaskSignalsAndLockMutex(PendingMutex, ~HeldSignalMask());
 +    if (PendingRestores.size() + PendingReservations >= MaxPendingRestores) {
 +      return false;
 +    }
@@ -1836,13 +1928,13 @@ index 0000000..2e3c923
 +    if (!Storage->PendingSlot) {
 +      return;
 +    }
-+    auto lk = FEXCore::MaskSignalsAndLockMutex(PendingMutex, ~SynchronousSignalMask());
++    auto lk = FEXCore::MaskSignalsAndLockMutex(PendingMutex, ~HeldSignalMask());
 +    --PendingReservations;
 +    Storage->PendingSlot = false;
 +  }
 +
 +  void KeepPending(ArgumentStorage* Storage) {
-+    auto lk = FEXCore::MaskSignalsAndLockMutex(PendingMutex, ~SynchronousSignalMask());
++    auto lk = FEXCore::MaskSignalsAndLockMutex(PendingMutex, ~HeldSignalMask());
 +    if (Storage->PendingSlot) {
 +      --PendingReservations;
 +      Storage->PendingSlot = false;
@@ -1875,7 +1967,7 @@ index 0000000..2e3c923
 +      return 0;
 +    }
 +    Storage->Restores.reserve(Blocks);
-+    auto lk = FEXCore::MaskSignalsAndLockMutex<std::shared_lock>(FEX::HLE::_SyscallHandler->VMATracking.Mutex, ~SynchronousSignalMask());
++    auto lk = FEXCore::MaskSignalsAndLockMutex<std::shared_lock>(FEX::HLE::_SyscallHandler->VMATracking.Mutex, ~HeldSignalMask());
 +    ReconcilePending();
 +    bool Refused = false;
 +    bool Changed = false;
@@ -2113,7 +2205,11 @@ index 0000000..2e3c923
 +    CoalesceLocked(Address, Address + std::min(FEXCore::AlignUp(Length, FEXCore::Utils::FEX_PAGE_SIZE), TaskTop - Address));
 +  }
 +  EndWrite();
-+  ReconcilePending();
++  if (Result == 0) {
++    RestoreProtected(Address, Length, Prot);
++  } else {
++    ReconcilePending();
++  }
 +  return Result;
 +}
 +
@@ -2178,7 +2274,7 @@ index 0000000..2e3c923
 +uint64_t TranslateSyscallArguments(uint64_t Syscall, uint64_t* Args, uint32_t NumArgs, ArgumentStorage* Storage) {
 +  if (Count.load(std::memory_order_relaxed) == 0) [[likely]] {
 +    if (Syscall == x64::SYSCALL_x64_io_submit && PendingCount.load(std::memory_order_acquire) != 0) {
-+      auto lk = FEXCore::MaskSignalsAndLockMutex<std::shared_lock>(FEX::HLE::_SyscallHandler->VMATracking.Mutex, ~SynchronousSignalMask());
++      auto lk = FEXCore::MaskSignalsAndLockMutex<std::shared_lock>(FEX::HLE::_SyscallHandler->VMATracking.Mutex, ~HeldSignalMask());
 +      ReconcilePending();
 +    }
 +    return 0;
@@ -2232,8 +2328,12 @@ index 0000000..2e3c923
 +  ReconcilePending();
 +}
 +
++void ReconcileProtected(uint64_t Address, uint64_t Length, int Prot) {
++  RestoreProtected(Address, Length, Prot);
++}
++
 +bool HoldsMappings(FEXCore::Core::InternalThreadState* Thread) {
-+  return FEX::HLE::ThreadManager::GetStateObjectFromFEXCoreThread(Thread)->HighMemoryTrap.Held;
++  return FEX::HLE::ThreadManager::GetStateObjectFromFEXCoreThread(Thread)->HighMemoryTrap.Mappings.Held;
 +}
 +
 +uint64_t FinishSyscallArguments(uint64_t Result, ArgumentStorage* Storage) {
@@ -2246,7 +2346,7 @@ index 0000000..2e3c923
 +    }
 +  } Socket {std::exchange(Storage->Socket, -1)};
 +  if (!Storage->Restores.empty()) {
-+    auto lk = FEXCore::MaskSignalsAndLockMutex<std::shared_lock>(FEX::HLE::_SyscallHandler->VMATracking.Mutex, ~SynchronousSignalMask());
++    auto lk = FEXCore::MaskSignalsAndLockMutex<std::shared_lock>(FEX::HLE::_SyscallHandler->VMATracking.Mutex, ~HeldSignalMask());
 +    RestoreWords(&Storage->Restores);
 +    if (!Storage->Restores.empty()) {
 +      KeepPending(Storage);
@@ -2305,12 +2405,15 @@ index 0000000..2e3c923
 +  auto& Trap = ThreadObject->HighMemoryTrap;
 +  const auto PC = ArchHelpers::Context::GetPc(UContext);
 +
++  if (DeferWhileHeld(Trap.Mappings, Signal, SigInfo)) {
++    return true;
++  }
 +  if (Trap.Active && PC == reinterpret_cast<uint64_t>(Trap.Code)) {
 +    RedeliverFromTrap(Trap, SigInfo, UContext);
 +    return false;
 +  }
 +
-+  if (!Contains(FaultAddress) || Trap.Active || Trap.Held) {
++  if (!Contains(FaultAddress) || Trap.Active || Trap.Mappings.Held) {
 +    return false;
 +  }
 +
@@ -2326,7 +2429,7 @@ index 0000000..2e3c923
 +    return false;
 +  }
 +
-+  MappingHold Hold {Trap.Held};
++  MappingHold Hold {Trap.Mappings};
 +  AccessPiece Pieces[MaxAccessPieces] {};
 +  const auto Parts = ReadConsistent([&] { return PlanAccessLocked(Address, Size, Pieces); });
 +  if (Parts == 0) {
@@ -2415,7 +2518,7 @@ index 0000000..2e3c923
 +
 +  auto* Mask = &ArchHelpers::Context::GetUContext(UContext)->uc_sigmask;
 +  memcpy(&Trap.SavedMask, Mask, sizeof(Trap.SavedMask));
-+  const uint64_t Blocked = ~SynchronousSignalMask();
++  const uint64_t Blocked = ~HeldSignalMask();
 +  memcpy(Mask, &Blocked, sizeof(Blocked));
 +  if (Failed != Parts) {
 +    ArmProbe(Trap, UContext, Pieces[Failed].Guest, Pieces[Failed].Host);
@@ -2430,6 +2533,9 @@ index 0000000..2e3c923
 +  auto* SigInfo = static_cast<siginfo_t*>(Info);
 +  auto& Trap = FEX::HLE::ThreadManager::GetStateObjectFromFEXCoreThread(Thread)->HighMemoryTrap;
 +  const auto PC = ArchHelpers::Context::GetPc(UContext);
++  if (DeferWhileHeld(Trap.Mappings, Signal, SigInfo)) {
++    return true;
++  }
 +  if (Trap.Active && PC == reinterpret_cast<uint64_t>(Trap.Code)) {
 +    RedeliverFromTrap(Trap, SigInfo, UContext);
 +    return false;
@@ -2445,7 +2551,11 @@ index 0000000..2e3c923
 +bool HandleTrap(FEXCore::Core::InternalThreadState* Thread, int Signal, void* Info, void* UContext) {
 +  auto ThreadObject = FEX::HLE::ThreadManager::GetStateObjectFromFEXCoreThread(Thread);
 +  auto& Trap = ThreadObject->HighMemoryTrap;
-+  if (!Trap.Active || ArchHelpers::Context::GetPc(UContext) != reinterpret_cast<uint64_t>(Trap.Code) + 4) {
++  auto* SigInfo = static_cast<siginfo_t*>(Info);
++  if (DeferWhileHeld(Trap.Mappings, Signal, SigInfo)) {
++    return true;
++  }
++  if (!Trap.Active || SigInfo->si_code != TRAP_BRKPT || ArchHelpers::Context::GetPc(UContext) != reinterpret_cast<uint64_t>(Trap.Code) + 4) {
 +    return false;
 +  }
 +
@@ -2481,10 +2591,10 @@ index 0000000..2e3c923
 +} // namespace FEX::HLE::GuestHighMemory
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
 new file mode 100644
-index 0000000..3b24a81
+index 0000000..28341bf
 --- /dev/null
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,65 @@
 +#pragma once
 +
 +#include <FEXCore/fextl/vector.h>
@@ -2543,6 +2653,7 @@ index 0000000..3b24a81
 +uint64_t TranslateSyscallArguments(uint64_t Syscall, uint64_t* Args, uint32_t Count, ArgumentStorage* Storage);
 +uint64_t FinishSyscallArguments(uint64_t Result, ArgumentStorage* Storage);
 +void ReconcileRestores();
++void ReconcileProtected(uint64_t Address, uint64_t Length, int Prot);
 +bool HoldsMappings(FEXCore::Core::InternalThreadState* Thread);
 +bool HandleFault(FEXCore::Core::InternalThreadState* Thread, int Signal, void* Info, void* UContext);
 +bool HandleBusFault(FEXCore::Core::InternalThreadState* Thread, int Signal, void* Info, void* UContext);
@@ -2706,7 +2817,7 @@ index 9397c9e..6095bf3 100644
  
      if (Result != -1) {
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
-index f9e85a2..b5265fa 100644
+index f9e85a2..3326a90 100644
 --- a/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
 @@ -21,6 +21,7 @@ $end_info$
@@ -2869,7 +2980,7 @@ index f9e85a2..b5265fa 100644
 +      if (Result == -1) {
 +        return -errno;
 +      }
-+      FEX::HLE::GuestHighMemory::ReconcileRestores();
++      FEX::HLE::GuestHighMemory::ReconcileProtected(reinterpret_cast<uint64_t>(addr), len, prot);
      }
  
      TrackMprotect(Thread, addr, len, prot);
@@ -2894,10 +3005,10 @@ index e13cb1c..49df38c 100644
    FEX::HLE::_SyscallHandler->SeccompEmulator.FreeSeccompFilters(Thread);
  
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.h b/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.h
-index 657de6c..a1f7eac 100644
+index 657de6c..4aa2080 100644
 --- a/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.h
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.h
-@@ -103,6 +103,36 @@ struct ThreadStateObject : public FEXCore::Allocator::FEXAllocOperators {
+@@ -103,6 +103,40 @@ struct ThreadStateObject : public FEXCore::Allocator::FEXAllocOperators {
      bool Enabled;
    } SyscallUserDispatch {};
  
@@ -2913,7 +3024,11 @@ index 657de6c..a1f7eac 100644
 +    bool Active;
 +    bool Store;
 +    bool Probe;
-+    bool Held;
++    struct {
++      bool Held;
++      uint32_t Deferred;
++      siginfo_t DeferredInfo[3];
++    } Mappings;
 +    uint32_t Parts;
 +    uint32_t BounceOffset;
 +    struct {
