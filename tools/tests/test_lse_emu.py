@@ -73,7 +73,7 @@ class LseEmuTest(unittest.TestCase):
                              "LSE_EMU_STATS=1", f"LSE_EMU_LOG={log}", threads=threads)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("lse ok", result.stdout)
-        self.assertRegex(result.stderr, r"patched=[1-9]\\d* failed=0")
+        self.assertRegex(result.stderr, r"patched=[1-9]\d* failed=0")
         self.assertTrue(log.is_file(), "patch log was not created")
         instructions = [
             int(match, 16)
@@ -92,7 +92,7 @@ class LseEmuTest(unittest.TestCase):
             ),
             "NZCV-sensitive min/max did not use a generated stub",
         )
-        stats = re.search(r"traps=(\\d+) patched=", result.stderr)
+        stats = re.search(r"traps=(\d+) patched=", result.stderr)
         self.assertIsNotNone(stats, result.stderr)
         self.assertLess(
             int(stats.group(1)), 1000,
