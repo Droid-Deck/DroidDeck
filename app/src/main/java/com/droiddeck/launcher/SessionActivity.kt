@@ -3727,7 +3727,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 // the reset gate and DirectTouchHold can remain latched.
                 cancelTouchGestures()
                 sessionTouchDown = false
-                dismissTouch = false
                 sessionOverlay.requestFocus()
                 gestureTouchStreamGate.reset()
                 updateKeyboardRoute()
