@@ -822,7 +822,7 @@ private fun AgentEditor(composer: ComposerState, draftState: MutableState<String
     var focused by remember { mutableStateOf(false) }
     val field = remember { FocusRequester() }
     LaunchedEffect(composer.focusRequests) { if (composer.hasUnconsumedFocusRequest()) runCatching { field.requestFocus() } }
-    val attach = LocalActivityResultRegistryOwner.current != null
+    val picks = LocalActivityResultRegistryOwner.current != null
     val density = LocalDensity.current
     val imeHeight = WindowInsets.ime.getBottom(density)
     LaunchedEffect(imeHeight) {
@@ -830,10 +830,10 @@ private fun AgentEditor(composer: ComposerState, draftState: MutableState<String
         if (height > composer.keyboardHeight) composer.keyboardHeight = height
     }
     LaunchedEffect(hideAttach) { if (hideAttach) composer.tray = false }
-    // The front end hosts this page in a view with no back dispatcher, where BackHandler throws.
+    // BackHandler throws where the host provides no back dispatcher: the front end and the floating pet.
     if (LocalOnBackPressedDispatcherOwner.current != null) BackHandler(composer.tray) { composer.tray = false }
     val focusManager = LocalFocusManager.current
-    val files = if (attach) rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { attachUris(context, it) } else null
+    val files = if (picks) rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { attachUris(context, it) } else null
     val toggleTray = {
         if (composer.tray) {
             composer.tray = false
@@ -896,23 +896,23 @@ private fun AgentEditor(composer: ComposerState, draftState: MutableState<String
         if (stacked) Column {
             text(Modifier.fillMaxWidth())
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                AnimatedVisibility(attach && !hideAttach, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) { AttachButton(composer.tray, toggleTray) }
+                AnimatedVisibility(!hideAttach, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) { AttachButton(composer.tray, toggleTray) }
                 AnimatedVisibility(AgentAttachments.gameFrame != null && !hideAttach, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) { GameFrameButton() }
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f).height(42.dp).horizontalScroll(rememberScrollState(), reverseScrolling = true)) { if (controls != null && !focused) controls() }
                 actions()
             }
         } else Row(verticalAlignment = Alignment.Bottom) {
-            AnimatedVisibility(attach && !hideAttach, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) { AttachButton(composer.tray, toggleTray) }
+            AnimatedVisibility(!hideAttach, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) { AttachButton(composer.tray, toggleTray) }
             AnimatedVisibility(AgentAttachments.gameFrame != null && !hideAttach, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) { GameFrameButton() }
             text(Modifier.weight(1f))
             if (controls != null && !focused) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(42.dp)) { controls() }
             actions()
         }
     }
-    AnimatedVisibility(composer.tray && files != null, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+    AnimatedVisibility(composer.tray, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
         val most = LocalConfiguration.current.screenHeightDp.dp * 0.45f
         val height = (if (composer.keyboardHeight > 0.dp) composer.keyboardHeight else 280.dp).coerceIn(160.dp, most)
-        AgentPhotoTray(height) { runCatching { files?.launch(arrayOf("*/*")) } }
+        AgentPhotoTray(height, files?.let { { runCatching { it.launch(arrayOf("*/*")) } } })
     }
 }
 

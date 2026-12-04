@@ -3,11 +3,14 @@ package com.droiddeck.launcher.ui
 import android.Manifest
 import android.content.ContentUris
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.Settings
+import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -116,15 +119,24 @@ internal fun attachUris(context: Context, uris: List<Uri>, onCopied: (List<Pair<
 
 /** Shown in place of the keyboard: recent photos to tap onto the message, and the system picker for anything else. */
 @Composable
-internal fun AgentPhotoTray(height: Dp, onFiles: () -> Unit) {
+internal fun AgentPhotoTray(height: Dp, onFiles: (() -> Unit)?) {
     val context = LocalContext.current
     val pal = LocalPalette.current
     var access by remember { mutableStateOf(AgentPhotos.access(context)) }
     var photos by remember { mutableStateOf<List<Uri>?>(null) }
     var reloads by remember { mutableStateOf(0) }
-    val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        access = AgentPhotos.access(context)
-        reloads++
+    // A window no activity owns (the floating pet's chat) cannot ask for a permission, so it sends the user to the app's settings.
+    val request: () -> Unit = if (LocalActivityResultRegistryOwner.current != null) {
+        val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            access = AgentPhotos.access(context)
+            reloads++
+        }
+        { runCatching { launcher.launch(AgentPhotos.permissions()) } }
+    } else {
+        {
+            val details = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + context.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(details) }
+        }
     }
     // Access can change in Settings, and new pictures arrive, while the app is in the background.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -149,13 +161,14 @@ internal fun AgentPhotoTray(height: Dp, onFiles: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        item { TrayTile(Icons.Outlined.FolderOpen, stringResource(R.string.agent_attach_files), "agent-attach-files", onFiles) }
+        if (onFiles != null) item { TrayTile(Icons.Outlined.FolderOpen, stringResource(R.string.agent_attach_files), "agent-attach-files", onFiles) }
         if (access != AgentPhotos.Access.ALL) item {
             TrayTile(
                 Icons.Outlined.PhotoLibrary,
                 stringResource(if (access == AgentPhotos.Access.NONE) R.string.agent_photos_allow else R.string.agent_photos_more),
                 "agent-photos-allow",
-            ) { runCatching { request.launch(AgentPhotos.permissions()) } }
+                onClick = request,
+            )
         }
         val list = photos
         if (list != null && list.isEmpty() && access != AgentPhotos.Access.NONE) item(span = { GridItemSpan(maxLineSpan) }) {
