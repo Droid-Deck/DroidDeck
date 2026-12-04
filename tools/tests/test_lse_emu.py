@@ -1,4 +1,5 @@
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -66,11 +67,37 @@ class LseEmuTest(unittest.TestCase):
         self.assertRegex(result.stderr, r"traps=[1-9]\d* patched=0 ")
 
     def patched(self, threads):
+        log = Path(self.tmp.name) / f"patched-{threads}.log"
+        log.unlink(missing_ok=True)
         result = self.run_on("cortex-a57", f"LD_PRELOAD={self.library}", "LSE_EMU=1", "LSE_EMU_PATCH=1",
-                             "LSE_EMU_STATS=1", threads=threads)
+                             "LSE_EMU_STATS=1", f"LSE_EMU_LOG={log}", threads=threads)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("lse ok", result.stdout)
-        self.assertRegex(result.stderr, r"patched=[1-9]\d* failed=0")
+        self.assertRegex(result.stderr, r"patched=[1-9]\\d* failed=0")
+        self.assertTrue(log.is_file(), "patch log was not created")
+        instructions = [
+            int(match, 16)
+            for match in re.findall(r"patched pc=0x[0-9a-f]+ insn=0x([0-9a-f]+)", log.read_text())
+        ]
+        self.assertTrue(
+            any((insn & 0xBFA07C00) == 0x08207C00 for insn in instructions),
+            "CASP did not use a generated stub",
+        )
+        self.assertTrue(
+            any(
+                (insn & 0x3F200C00) == 0x38200000
+                and ((insn >> 15) & 1) == 0
+                and ((insn >> 12) & 7) >= 4
+                for insn in instructions
+            ),
+            "NZCV-sensitive min/max did not use a generated stub",
+        )
+        stats = re.search(r"traps=(\\d+) patched=", result.stderr)
+        self.assertIsNotNone(stats, result.stderr)
+        self.assertLess(
+            int(stats.group(1)), 1000,
+            "repeated execution kept trapping instead of following patched stubs",
+        )
 
     def test_patching_runs_every_form_on_an_armv8_0_cpu(self):
         self.patched(threads=1)
