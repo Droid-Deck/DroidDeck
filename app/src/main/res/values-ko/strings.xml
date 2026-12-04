@@ -3182,7 +3182,7 @@
     <string name="display_picture_position">화면 위치</string>
     <string name="display_position_top">위</string>
     <string name="display_position_bottom">아래</string>
-    <string name="display_position_center">가운데(기본)</string>
+    <string name="display_position_center">가운데</string>
     <string name="display_position_left">왼쪽</string>
     <string name="display_position_right">오른쪽</string>
     <string name="setup_tab_storage">저장 공간</string>

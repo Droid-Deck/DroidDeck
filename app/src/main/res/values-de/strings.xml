@@ -3211,7 +3211,7 @@
     <string name="display_picture_position">Bildposition</string>
     <string name="display_position_top">Oben</string>
     <string name="display_position_bottom">Unten</string>
-    <string name="display_position_center">Mitte (Standard)</string>
+    <string name="display_position_center">Mitte</string>
     <string name="display_position_left">Links</string>
     <string name="display_position_right">Rechts</string>
     <string name="setup_tab_storage">Speicher</string>

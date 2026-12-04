@@ -3267,7 +3267,7 @@
     <string name="display_position_left">Esquerda</string>
     <string name="display_position_right">Direita</string>
     <string name="display_position_bottom">Base</string>
-    <string name="display_position_center">Centro (padrão)</string>
+    <string name="display_position_center">Centro</string>
     <string name="setup_tab_storage">Armazenamento</string>
     <string name="storage_measuring">Medindo o armazenamento…</string>
     <string name="storage_measuring_hint">Na primeira vez leva alguns segundos.</string>

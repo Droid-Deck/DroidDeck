@@ -3583,7 +3583,7 @@
     <string name="display_position_left">Left</string>
     <string name="display_position_right">Right</string>
     <string name="display_position_bottom">Bottom</string>
-    <string name="display_position_center">Center (default)</string>
+    <string name="display_position_center">Center</string>
     <string name="glasses_6dof">6DoF virtual screen</string>
     <string name="glasses_position">Positional tracking — experimental</string>
     <string name="glasses_position_hint">Physical movement in VR and around virtual screens. Restarting tracking takes a moment.</string>
