@@ -699,6 +699,22 @@ long syscall(long n, ...) {
     return result;
 }
 
+/* Forward application SIGILL handlers with their registered signal mask. */
+static void forward_app_sigill(void *h, unsigned long flags, int sig,
+                               siginfo_t *si, void *ctx) {
+    uint64_t mask = 0, oldmask = 0;
+    memcpy(&mask, &app_mask, sizeof mask);
+    if (!(flags & SA_NODEFER)) mask |= 1ULL << (SIGILL - 1);
+    long blocked = sc(SYS_rt_sigprocmask, SIG_BLOCK, (long)&mask,
+                      (long)&oldmask, 8, 0, 0);
+    if (flags & SA_SIGINFO)
+        ((void (*)(int, siginfo_t *, void *))h)(sig, si, ctx);
+    else
+        ((void (*)(int))h)(sig);
+    if (blocked == 0)
+        (void)sc(SYS_rt_sigprocmask, SIG_SETMASK, (long)&oldmask, 0, 8, 0, 0);
+}
+
 /* ======================= handler ========================================== */
 
 static void put_hex(uint64_t v) {
@@ -717,8 +733,7 @@ static void on_sigill(int sig, siginfo_t *si, void *ctx) {
                 app_valid = 0; app_h = (void *)SIG_DFL; app_f = 0;
                 memset(&app_mask, 0, sizeof app_mask);
             }
-            if (flags & SA_SIGINFO) ((void (*)(int, siginfo_t *, void *))h)(sig, si, ctx);
-            else                    ((void (*)(int))h)(sig);
+            forward_app_sigill(h, flags, sig, si, ctx);
             return;
         }
         struct ksa dfl = { (void *)SIG_DFL, 0, 0, 0 };
@@ -759,8 +774,7 @@ static void on_sigill(int sig, siginfo_t *si, void *ctx) {
             app_valid = 0; app_h = (void *)SIG_DFL; app_f = 0;
             memset(&app_mask, 0, sizeof app_mask);
         }
-        if (flags & SA_SIGINFO) ((void (*)(int, siginfo_t *, void *))h)(sig, si, ctx);
-        else                    ((void (*)(int))h)(sig);
+        forward_app_sigill(h, flags, sig, si, ctx);
         return;
     }
     struct ksa dfl = { (void *)SIG_DFL, 0, 0, 0 };
