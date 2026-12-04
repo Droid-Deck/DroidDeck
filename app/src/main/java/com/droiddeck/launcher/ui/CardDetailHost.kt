@@ -47,7 +47,7 @@ internal val LocalDetailFloor = compositionLocalOf<() -> Float> { { Float.MAX_VA
 internal class DetailInset(val left: Dp, val top: Dp, val right: Dp)
 internal val LocalDetailInset = compositionLocalOf { DetailInset(0.dp, 0.dp, 0.dp) }
 
-private fun Modifier.bleed(left: Dp, top: Dp, right: Dp): Modifier =
+internal fun Modifier.bleed(left: Dp, top: Dp, right: Dp): Modifier =
     if (left == 0.dp && top == 0.dp && right == 0.dp) this else layout { measurable, constraints ->
         val l = left.roundToPx()
         val t = top.roundToPx()
@@ -56,6 +56,17 @@ private fun Modifier.bleed(left: Dp, top: Dp, right: Dp): Modifier =
         )
         layout(constraints.maxWidth, placeable.height - t) { placeable.place(-l, -t) }
     }
+
+internal fun Modifier.topFade(scrolled: () -> Boolean): Modifier =
+    graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            val fade = 14.dp.toPx()
+            if (scrolled() && size.height > fade) drawRect(
+                Brush.verticalGradient(0f to Color.Transparent, fade / size.height to Color.Black),
+                blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+            )
+        }
 
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
@@ -105,24 +116,14 @@ internal fun CardDetailHost(
     val coveringNow = rememberUpdatedState(covering)
     val gridScale by animateFloatAsState(if (covering) 0.95f else 1f, if (covering) Motion.tw(480) else Motion.tw(460, 40), label = "gridSink")
     val gridAlpha by animateFloatAsState(if (covering) 0f else 1f, if (covering) Motion.tw(320, 80) else Motion.tw(300, 100), label = "gridFade")
-    val fade = with(density) { 14.dp.toPx() }
     val cutout = LocalPaneCutout.current
     val left = bleedHorizontal + cutout.left
     val right = bleedHorizontal + cutout.right
-    // Without a bleed at the top something sits above this, and the cutout is not next to it.
-    val top = if (bleedTop > 0.dp) bleedTop + cutout.top else 0.dp
+    val top = bleedTop + cutout.top
     Box(
         modifier.bleed(left, top, right).clipToBounds()
             .onGloballyPositioned { viewportAt = it.positionInRoot(); viewportH = it.size.height }
-            .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
-            .drawWithContent {
-                drawContent()
-                val scrolled = if (shown != null) detailScroll.value > 0 else gridScrolled()
-                if (scrolled && size.height > fade) drawRect(
-                    Brush.verticalGradient(0f to Color.Transparent, fade / size.height to Color.Black),
-                    blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
-                )
-            },
+            .topFade { if (shown != null) detailScroll.value > 0 else gridScrolled() },
     ) {
         CompositionLocalProvider(LocalFrontFocus provides if (covering) null else ff) {
             Column(
