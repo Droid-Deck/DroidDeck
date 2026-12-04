@@ -107,7 +107,8 @@ object WinlatorLayouts {
         val actions = mutableMapOf<String, InputAction>()
         fun place(kind: InputElementKind, name: String, cx: Float, cy: Float, halfW: Float, halfH: Float, action: InputAction,
             shape: InputButtonShape = InputButtonShape.ROUNDED, toggle: Boolean = false) {
-            if (elements.size >= 64) return
+            // Too many controls fails the import instead of leaving some out.
+            require(elements.size < 64)
             val w = halfW * .01f; val h = halfH * .01f * aspect
             val element = InputSurfaceElement(kind.control, cx - w, cy - h, 2 * w, 2 * h, newInputId(), kind, name.ifBlank { "?" }.take(80),
                 toggle = toggle && (kind == InputElementKind.BUTTON || kind == InputElementKind.TRIGGER), buttonShape = shape).bounded()
@@ -146,13 +147,20 @@ object WinlatorLayouts {
                     val across = bindings.size.coerceIn(1, range.size)
                     val vertical = e.optInt("orientation", 0) == 1
                     val step = 4 * scale * .01f
-                    for ((n, name) in range.withIndex()) {
-                        val code = keys[name] ?: continue
+                    val centres = range.indices.map { n ->
                         val along = (n % across - (across - 1) / 2f) * step
                         val line = (n / across) * step
-                        val x = if (vertical) cx + line else cx + along
-                        val y = if (vertical) cy + along * aspect else cy + line * aspect
-                        place(InputElementKind.BUTTON, label("KEY_$name"), x, y, 2 * scale, 2 * scale, InputAction.Keys(listOf(code)), shape)
+                        if (vertical) cx + line to cy + along * aspect else cx + along to cy + line * aspect
+                    }
+                    // The whole block moves to fit on screen, so rows never get pushed onto each other at an edge.
+                    val halfX = step / 2; val halfY = step / 2 * aspect
+                    fun shift(low: Float, high: Float) = when { low < 0f -> -low; high > 1f -> 1f - high; else -> 0f }
+                    val dx = shift(centres.minOf { it.first } - halfX, centres.maxOf { it.first } + halfX)
+                    val dy = shift(centres.minOf { it.second } - halfY, centres.maxOf { it.second } + halfY)
+                    for ((n, name) in range.withIndex()) {
+                        val code = keys[name] ?: continue
+                        place(InputElementKind.BUTTON, label("KEY_$name"), centres[n].first + dx, centres[n].second + dy, 2 * scale, 2 * scale,
+                            InputAction.Keys(listOf(code)), shape)
                     }
                 }
             }

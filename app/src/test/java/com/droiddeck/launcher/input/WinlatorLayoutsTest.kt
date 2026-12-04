@@ -110,6 +110,23 @@ class WinlatorLayoutsTest {
         assertEquals(InputAction.Keys(listOf(57)), actions.elements[imported.id])
     }
 
+    @Test fun aRangeAtTheScreenEdgeKeepsEveryKeySeparate() {
+        val raw = """{"cursorSpeed":1,"elements":[{"type":"RANGE_BUTTON","shape":"CIRCLE","bindings":["NONE","NONE","NONE","NONE"],"scale":1,"x":0.5,"y":0.95,"range":"FROM_F1_TO_F12"}]}"""
+        val (layout, _) = WinlatorLayouts.import(raw, "x", InputLayoutScreen.MAIN, 2400, 1080)!!
+        assertEquals(12, layout.elements.size)
+        assertTrue(layout.elements.all { it.y >= 0f && it.y + it.height <= 1.0001f })
+        for (a in layout.elements) for (b in layout.elements) if (a !== b) {
+            val overlap = a.x < b.x + b.width - 1e-4f && b.x < a.x + a.width - 1e-4f && a.y < b.y + b.height - 1e-4f && b.y < a.y + a.height - 1e-4f
+            assertFalse("${a.name} overlaps ${b.name}", overlap)
+        }
+    }
+
+    @Test fun aFileNeedingMoreThan64ControlsFailsInsteadOfDroppingSome() {
+        val buttons = (0 until 60).joinToString(",") { """{"type":"BUTTON","shape":"CIRCLE","bindings":["KEY_A"],"scale":0.5,"x":0.5,"y":0.5}""" }
+        val raw = """{"cursorSpeed":1,"elements":[$buttons,{"type":"RANGE_BUTTON","bindings":["NONE","NONE","NONE","NONE"],"scale":1,"x":0.5,"y":0.1,"range":"FROM_F1_TO_F12"}]}"""
+        assertNull(WinlatorLayouts.import(raw, "x", InputLayoutScreen.MAIN, 1920, 1080))
+    }
+
     @Test fun aKeyboardTrackpadKeepsItsKeys() {
         val raw = """{"cursorSpeed":1,"elements":[{"type":"TRACKPAD","shape":"CIRCLE","bindings":["KEY_W","KEY_D","KEY_S","KEY_A"],"scale":1,"x":0.5,"y":0.5}]}"""
         val (layout, bindings) = WinlatorLayouts.import(raw, "x", InputLayoutScreen.MAIN, 1920, 1080)!!
