@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.session
 
 import com.droiddeck.launcher.core.AddonPack
+import com.droiddeck.launcher.gpu.GpuInfo
 import com.droiddeck.launcher.gpu.LinuxVulkanDriver
 import com.droiddeck.launcher.gpu.LinuxVulkanDriverManager
 import com.droiddeck.launcher.gpu.SystemVulkanDriver
@@ -1128,7 +1129,7 @@ class SessionService : Service() {
         }
         val tuOverride = tuDebugOverride()
         val tuDriver = sysmemDriver(linuxDriverId)
-        if (!venus && com.droiddeck.launcher.core.DeviceSupport.adreno()) (tuOverride ?: "sysmem".takeIf { tuDriver || SessionPrefs.tuSysmem(this) })?.let { guest.add("TU_DEBUG=$it") }
+        if (!venus && com.droiddeck.launcher.core.DeviceSupport.adreno()) tuDebugFor(tuOverride, SessionPrefs.tuSysmem(this), if (tuDriver) "710-720" else "", GpuInfo.detect().model)?.let { guest.add("TU_DEBUG=$it") }
         if (SessionPrefs.zinkLazy(this)) {
             guest.add("ZINK_DESCRIPTORS=lazy")
             guest.add("ZINK_DEBUG=compact")
@@ -1165,7 +1166,12 @@ class SessionService : Service() {
         }
         guest.add("AUDIO_DIRECT_DECAY=0")
         val extra = customEnvironment + agentEnvironment
-        guest.addAll(TurnipEnvironment.gameEnvironment(tuOverride, tuDriver, SessionPrefs.tuSysmem(this), extra))
+        val gameTuOverride = if (venus) {
+            tuDebugFor(tuOverride, SessionPrefs.tuSysmem(this), if (tuDriver) "710-720" else "", GpuInfo.detect().model)
+        } else {
+            tuOverride
+        }
+        guest.addAll(TurnipEnvironment.gameEnvironment(gameTuOverride, extra))
         if (extra.none { it.startsWith("MESA_NO_ERROR=") }) guest.add("${GAME_PREFIX}MESA_NO_ERROR=")
         extra.forEach { guest.add(it) }
         com.droiddeck.launcher.gpu.TpUbwcHint.forThisDevice(this)?.let { guest.add("${com.droiddeck.launcher.gpu.TpUbwcHint.ENV}=$it") }
@@ -2720,6 +2726,25 @@ class SessionService : Service() {
         private const val MIC_RELEASE_TIMEOUT_MS = 5_000L
         private const val TU_DEBUG_SWITCH = "Download/droiddeck-tu-debug"
         private const val GAME_PREFIX = "DROIDDECK_GAME_"
+        internal fun tuDebugFor(
+            override: String?,
+            tuSysmem: Boolean,
+            driverName: String,
+            gpuModel: Int = GpuInfo.detect().model
+        ): String? {
+            if (!override.isNullOrEmpty()) return override
+            val flags = mutableListOf<String>()
+            if (tuSysmem || driverName.contains("710-720") || driverName.contains("710_720")) {
+                flags.add("sysmem")
+            }
+            if (gpuModel == 741) {
+                flags.add("nolrz")
+                flags.add("nolrzfc")
+            }
+            return if (flags.isNotEmpty()) flags.joinToString(",") else null
+        }
+
+        private const val GAME_TU_DEBUG = "DROIDDECK_GAME_TU_DEBUG"
         private const val LEGACY_ENV_SWITCH = "Download/droiddeck-env"
         private const val ENV_SWITCH_NAME = "droiddeck-env"
 

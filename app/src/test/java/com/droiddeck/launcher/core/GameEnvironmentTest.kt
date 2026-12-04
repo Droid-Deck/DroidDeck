@@ -122,6 +122,13 @@ class GameEnvironmentTest {
         for (scope in listOf("0", "-1", "01", "+1", "4294967296", "../42")) assertFalse(GameEnvironment.validScope(scope))
     }
 
+    @Test fun sessionOwnsGpuSpecificTuDebugDefaults() {
+        assertNull(GameEnvironment.defaults("")["TU_DEBUG"])
+
+        val config = GameEnvironment.Config(shared = mapOf("TU_DEBUG" to "noubwc"))
+        assertEquals("noubwc", GameEnvironment.effective(config, "", "42")["TU_DEBUG"])
+    }
+
     @Test fun gameFexPresetOverridesGeneralAndCanInheritAgain() {
         val performance = GameEnvironment.withGameFexPreset(GameEnvironment.Config(), "42", "PERFORMANCE")
         assertEquals("PERFORMANCE", GameEnvironment.gameFexPreset(performance, "42"))

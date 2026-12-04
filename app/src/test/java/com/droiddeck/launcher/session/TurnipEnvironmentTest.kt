@@ -4,23 +4,21 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class TurnipEnvironmentTest {
-    @Test fun sysmemSettingAppliesToGames() {
-        assertEquals(listOf("DROIDDECK_GAME_TU_DEBUG=sysmem"), TurnipEnvironment.gameEnvironment(null, false, true, emptyList()))
+    @Test fun noExplicitOverrideLeavesSessionGpuDefaultInPlace() {
+        assertEquals(emptyList<String>(), TurnipEnvironment.gameEnvironment(null, emptyList()))
     }
 
-    @Test fun disablingSysmemKeepsTheDriverDefault() {
-        assertEquals(listOf("DROIDDECK_GAME_TU_DEBUG="), TurnipEnvironment.gameEnvironment(null, false, false, emptyList()))
+    @Test fun overrideIsPassedToGames() {
+        assertEquals(listOf("DROIDDECK_GAME_TU_DEBUG=nolrz"), TurnipEnvironment.gameEnvironment("nolrz", emptyList()))
     }
 
-    @Test fun overrideWinsOverTheSetting() {
-        assertEquals(listOf("DROIDDECK_GAME_TU_DEBUG=nolrz"), TurnipEnvironment.gameEnvironment("nolrz", false, true, emptyList()))
-    }
-
-    @Test fun sysmemDriverForcesSysmem() {
-        assertEquals(listOf("DROIDDECK_GAME_TU_DEBUG=sysmem"), TurnipEnvironment.gameEnvironment(null, true, false, emptyList()))
+    @Test fun persistedSysmemIsPassedToVenusGames() {
+        val venusTuDebug = SessionService.tuDebugFor(null, tuSysmem = true, driverName = "", gpuModel = 0)
+        assertEquals("sysmem", venusTuDebug)
+        assertEquals(listOf("DROIDDECK_GAME_TU_DEBUG=sysmem"), TurnipEnvironment.gameEnvironment(venusTuDebug, emptyList()))
     }
 
     @Test fun gameEnvironmentOverrideWins() {
-        assertEquals(emptyList<String>(), TurnipEnvironment.gameEnvironment(null, false, true, listOf("TU_DEBUG=nolrz")))
+        assertEquals(emptyList<String>(), TurnipEnvironment.gameEnvironment(null, listOf("TU_DEBUG=nolrz")))
     }
 }
