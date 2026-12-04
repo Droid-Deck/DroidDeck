@@ -1886,7 +1886,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onBlackFrameInsertion = { on ->
                 SessionPrefs.setBlackFrameInsertion(this@SessionActivity, on)
                 blackFrameInsertion = on
-                CompositorHost.setBlackFrameInsertion(on, refreshHz(), compositorFpsLimit())
+                CompositorHost.setBlackFrameInsertion(on, refreshHz(), compositorFpsLimit(), outputFpsLimit())
             },
             hdr = hdrWanted,
             hdrAvailable = hdrAvailable,
@@ -3123,7 +3123,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         CompositorHost.startOrAttach(
             this, holder.surface, runtimeDir.path,
             driverId?.let { turnip.driverPath(it) }, driverId?.let { turnip.libraryName(it) },
-            applicationInfo.nativeLibraryDir, size.first, size.second, refreshHz(holder), compositorFpsLimit(),
+            applicationInfo.nativeLibraryDir, size.first, size.second, refreshHz(holder), compositorFpsLimit(), outputFpsLimit(),
         )
         onOutputAttached(holder)
         if (SessionState.running && size != previous) {
@@ -3398,7 +3398,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             )
             val hz = refreshHz()
             val changed = kotlin.math.abs(SessionState.refreshHz - hz) > 0.1f
-            CompositorHost.updatePacing(hz, compositorFpsLimit())
+            CompositorHost.updatePacing(hz, compositorFpsLimit(), outputFpsLimit())
             pushCardboard(activeCardboard)
             if (changed && ::surfaceView.isInitialized) applyFrameGen()
         }
