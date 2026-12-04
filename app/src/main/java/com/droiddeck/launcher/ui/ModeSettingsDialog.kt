@@ -263,7 +263,9 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
             ResolutionRow(host, "resolution-portrait", stringResource(R.string.display_resolution_portrait), s.resolutionPortrait, portraitChoice,
                 com.droiddeck.launcher.session.SessionDisplay.LINK_LANDSCAPE,
                 if (sessionDisplay.isLink(s.resolution)) portraitChoice else sessionDisplay.orientCustom(s.resolution, true),
-                s.panelSize, a.onResolutionPortrait, portrait = true)
+                s.panelSize, a.onResolutionPortrait, portrait = true,
+                defaultChoice = if (s.mode == SessionService.MODE_STEAM) sessionDisplay.DEFAULT_STEAM_PORTRAIT_RESOLUTION
+                    else sessionDisplay.DEFAULT_RESOLUTION)
             s.picturePositionLandscape?.let { position ->
                 PicturePositionRow(host, position, key = "picture-position-landscape",
                     labelRes = R.string.display_picture_position_landscape) { a.onPicturePosition(false, it) }

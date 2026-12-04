@@ -72,6 +72,7 @@ int main(void) {
         check(1920, 1080, 2400, 1080, alignment);
         check(1240, 1100, 2480, 1394, alignment);
         check(1280, 720, 1080, 1920, alignment);
+        check(1280, 800, 1080, 1920, alignment);
         check_zoomed_portrait(alignment);
     }
     g_extent.width = 2480; g_extent.height = 1394;
