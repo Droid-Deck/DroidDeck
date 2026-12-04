@@ -122,9 +122,7 @@ class GameEnvironmentTest {
         for (scope in listOf("0", "-1", "01", "+1", "4294967296", "../42")) assertFalse(GameEnvironment.validScope(scope))
     }
 
-    @Test fun tuDebugDefaultsToNolrzOnAdrenoX185() {
-        assertNull(GameEnvironment.defaults("")["TU_DEBUG"])
-        assertNull(GameEnvironment.defaults("")["TU_DEBUG"])
+    @Test fun sessionOwnsGpuSpecificTuDebugDefaults() {
         assertNull(GameEnvironment.defaults("")["TU_DEBUG"])
 
         // User override in shared or game profile should override the default
