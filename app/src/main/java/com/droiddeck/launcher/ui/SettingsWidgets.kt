@@ -10,6 +10,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.semantics.role
@@ -211,7 +212,8 @@ internal fun TabStrip(
     val scroll = rememberScrollState()
     val bounds = remember(tabs) { androidx.compose.runtime.mutableStateMapOf<Int, androidx.compose.ui.geometry.Rect>() }
     var ringAt by remember(tabs) { mutableStateOf<Int?>(null) }
-    KeepChipRoom(scroll, tabs.indices.toList(), ringAt ?: selected, ringAt, bounds)
+    val room = remember(tabs) { RoomTarget(selected, ringAt) }
+    KeepChipRoom(scroll, tabs.indices.toList(), room.of(selected, ringAt), ringAt, bounds)
     var tight by remember(tabs) { mutableStateOf(false) }
     LaunchedEffect(scroll.maxValue) { if (scroll.maxValue in 1 until Int.MAX_VALUE) tight = true }
     val tabPadding = if (compact) 10.dp else if (tight) 10.dp else 16.dp
@@ -316,6 +318,14 @@ private fun launcherOf(view: android.view.View) = view.context.findActivity() as
 private fun Modifier.passSteps(host: android.view.View): Modifier = onPreviewKeyEvent { event ->
     PadHints.onKey(event.nativeKeyEvent)
     event.nativeKeyEvent.keyCode in StepKeys && launcherOf(host) != null && host.rootView.dispatchKeyEvent(event.nativeKeyEvent)
+}.pointerInput(Unit) {
+    awaitEachGesture {
+        do {
+            val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+            val lifted = event.changes.none { it.pressed }
+            if (lifted && event.changes.any { it.type == androidx.compose.ui.input.pointer.PointerType.Touch }) PadHints.shown = false
+        } while (!lifted)
+    }
 }
 
 @Composable
