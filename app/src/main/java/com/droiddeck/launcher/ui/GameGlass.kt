@@ -161,6 +161,7 @@ internal fun GameBackdrop(
     glass.painter = if (ambient != null || art != null) wash else null
     val edge = 24.dp
     val artMin = with(LocalDensity.current) { ArtMin.toPx() }
+    val artEdge = LocalArtEdge.current.takeIf { it != ArtEdge.Top || !fadeTop } ?: ArtEdge.None
     Box(
         modifier.fillMaxWidth().onGloballyPositioned {
             glass.coords = it
@@ -182,17 +183,18 @@ internal fun GameBackdrop(
                 .drawWithContent {
                     if (glass.painter == null) drawRect(artBrush(fallbackHue), alpha = 0.55f) else glass.paint(this, size)
                     drawRect(colors.background.copy(alpha = if (glass.light) 0.7f else 0.58f))
+                    shadeArtEdge(artEdge, colors.background)
                     if (fadeTop) drawRect(Brush.verticalGradient(0f to Color.Transparent, (edge.toPx() / size.height).coerceAtMost(0.5f) to Color.Black), blendMode = BlendMode.DstIn)
                     glass.fadeBottom(this, size)
                 },
         )
-        if (art != null) ArtLayer(art, ambient ?: art, fadeTop, artBlur, onArtPlaced)
+        if (art != null) ArtLayer(art, ambient ?: art, fadeTop, artEdge, artBlur, onArtPlaced)
         CompositionLocalProvider(LocalGlass provides glass) { content() }
     }
 }
 
 @Composable
-private fun ArtLayer(model: Any?, sample: Any?, fadeTop: Boolean, blur: androidx.compose.ui.unit.Dp, onPlaced: (androidx.compose.ui.geometry.Rect?) -> Unit) {
+private fun ArtLayer(model: Any?, sample: Any?, fadeTop: Boolean, edge: ArtEdge, blur: androidx.compose.ui.unit.Dp, onPlaced: (androidx.compose.ui.geometry.Rect?) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val light = colors.background.luminance() > 0.5f
     val look = HeroLook(rememberArtBrightness(sample), light, colors.background)
@@ -208,6 +210,7 @@ private fun ArtLayer(model: Any?, sample: Any?, fadeTop: Boolean, blur: androidx
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                 .drawWithContent {
                     drawContent()
+                    shadeArtEdge(edge, colors.background)
                     drawRect(Brush.horizontalGradient(0.08f to Color.Transparent, 0.55f to Color.Black), blendMode = BlendMode.DstIn)
                     drawRect(Brush.verticalGradient(0.55f to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn)
                     if (fadeTop) drawRect(Brush.verticalGradient(0f to Color.Transparent, (24.dp.toPx() / size.height) to Color.Black), blendMode = BlendMode.DstIn)

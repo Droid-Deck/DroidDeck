@@ -12,8 +12,11 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
@@ -64,6 +67,29 @@ internal fun Modifier.clearOfCutout(cutout: PaneCutout): Modifier =
 
 internal fun Modifier.clipToPane(cutout: PaneCutout): Modifier = drawWithContent {
     clipRect(-cutout.left.toPx(), -cutout.top.toPx(), size.width + cutout.right.toPx(), size.height) { this@drawWithContent.drawContent() }
+}
+
+/** The edge of a fullscreen page its art fades to black at: the top, or the side away from the rail. */
+internal enum class ArtEdge { None, Top, Left, Right }
+
+internal val LocalArtEdge = compositionLocalOf { ArtEdge.None }
+
+private val ArtEdgeTop = 60.dp
+private val ArtEdgeSide = 76.dp
+
+internal fun DrawScope.shadeArtEdge(edge: ArtEdge, background: Color) {
+    val color = if (background.luminance() > 0.5f) background else Color.Black
+    val stops = arrayOf(0f to color, 0.35f to color.copy(alpha = 0.62f), 0.7f to color.copy(alpha = 0.2f), 1f to color.copy(alpha = 0f))
+    val side = ArtEdgeSide.toPx()
+    when (edge) {
+        ArtEdge.None -> Unit
+        ArtEdge.Top -> ArtEdgeTop.toPx().let { drawRect(Brush.verticalGradient(*stops, startY = 0f, endY = it), size = Size(size.width, it)) }
+        ArtEdge.Left -> drawRect(Brush.horizontalGradient(*stops, startX = 0f, endX = side), size = Size(side, size.height))
+        ArtEdge.Right -> drawRect(
+            Brush.horizontalGradient(*stops, startX = size.width, endX = size.width - side),
+            topLeft = Offset(size.width - side, 0f), size = Size(side, size.height),
+        )
+    }
 }
 
 @Composable
