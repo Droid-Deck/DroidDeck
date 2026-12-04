@@ -27,6 +27,7 @@ PRELUDE = r"""
 #include <cstring>
 #include <initializer_list>
 #include <iterator>
+#include <utility>
 #include <vector>
 #include <sys/mman.h>
 #include <sys/socket.h>
@@ -66,6 +67,8 @@ int main() {
   Show("contains_task_top", Contains(TaskTop));
   Show("contains_host_limit", Contains(1ULL << 39));
   Show("contains_below_limit", Contains((1ULL << 39) - Page));
+  Show("claims_without_atomics", ClaimsMapping(High, Page, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED));
+  SetHostAtomics(true);
   Show("claims_fixed", ClaimsMapping(High, Page, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED));
   Show("claims_noreplace", ClaimsMapping(High, Page, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE));
   Show("claims_low", ClaimsMapping(Low, Page, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED));
@@ -150,6 +153,42 @@ int main() {
 
   Show("to_guest", ToGuest(Base + 6 * Page + 8) - Joined);
   Show("to_guest_low", ToGuest(Low) == Low);
+
+  const uint32_t ExclusiveOps[] = {0xc85f7c20, 0x885ffc20, 0x085ffc20, 0x485f7c20, 0xc8027c20, 0xc802fc20,
+                                   0x0802fc20, 0xc87f0820, 0x887f8820, 0xc8230820, 0xc8238820};
+  const uint32_t OtherOps[] = {0xc8dffc20, 0xc89ffc20, 0xc8e0fc41, 0x4860fc82, 0x08207c82, 0xf8e00041,
+                               0xf8e08041, 0xf9400020, 0xf9000420, 0xa9000440, 0xf8bfc020};
+  uint64_t Refused = 0;
+  for (auto Op : ExclusiveOps) {
+    Refused += IsExclusive(Op);
+  }
+  uint64_t Allowed = 0;
+  for (auto Op : OtherOps) {
+    Allowed += !IsExclusive(Op);
+  }
+  Show("exclusive_refused", Refused);
+  Show("others_allowed", Allowed);
+
+  std::vector<std::pair<uint64_t, uint64_t>> Applied;
+  auto Record = [&](void* Host, uint64_t Size) {
+    Applied.emplace_back(reinterpret_cast<uint64_t>(Host), Size);
+    return 0;
+  };
+  Show("split_apply_result", ApplyToRegionsLocked(Split, 2 * Page, Record));
+  Show("split_apply_count", Applied.size());
+  Show("split_apply_first", Applied[0].first - Base);
+  Show("split_apply_second", Applied[1].first - Base);
+  Show("split_apply_sizes", Applied[0].second + Applied[1].second);
+  Applied.clear();
+  Show("gap_apply_result", ApplyToRegionsLocked(Single, 2 * Page, Record));
+  Show("gap_apply_count", Applied.size());
+  Show("advise_split", Advise(Split, 2 * Page, MADV_DONTNEED));
+  Show("advise_gap", Advise(Single, 2 * Page, MADV_DONTNEED));
+  Show("advise_unaligned", Advise(Single + 8, Page, MADV_DONTNEED));
+  Show("protect_split", Protect(Split, 2 * Page, PROT_READ | PROT_WRITE));
+
+  SetHostAtomics(false);
+  Show("claims_after_disable", ClaimsMapping(High, Page, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED));
   return 0;
 }
 """
@@ -203,11 +242,15 @@ def harness():
         block(source, "void SetEntry("),
         block(source, "bool AddEntry("),
         span(source, "  bool FindLocked(", "  uint64_t NeighbourHint("),
+        block(source, "constexpr bool IsExclusive("),
         span(source, "  constexpr uint64_t MaxIoVectors", "} // namespace"),
     ])
     public = "\n".join(block(source, signature) for signature in (
+        "void SetHostAtomics(",
         "bool Contains(",
         "bool ClaimsMapping(",
+        "uint64_t Protect(",
+        "uint64_t Advise(",
         "uint64_t ToGuest(",
         "bool TranslateRange(",
         "uint64_t TranslateSyscallArguments(",
@@ -248,6 +291,8 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertEqual(self.value("contains_below_limit"), 0)
 
     def test_only_fixed_mappings_above_the_host_limit_are_relocated(self):
+        self.assertEqual(self.value("claims_without_atomics"), 0)
+        self.assertEqual(self.value("claims_after_disable"), 0)
         self.assertEqual(
             [self.value(name) for name in ("claims_fixed", "claims_noreplace", "claims_low", "claims_hint", "claims_task_top")],
             [1, 0, 0, 0, 0],
@@ -293,6 +338,34 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertEqual(self.value("to_guest_low"), 1)
         text = PATCH.read_text()
         self.assertRegex(text, r"\n\+  Buf = reinterpret_cast<const void\*>\(FEX::HLE::GuestHighMemory::ToGuest\(")
+
+    def test_hosts_without_atomics_keep_the_old_mapping_path(self):
+        text = PATCH.read_text()
+        self.assertRegex(text, r"\n\+    FEX::HLE::GuestHighMemory::SetHostAtomics\(HostFeatures\.SupportsAtomics\);")
+        self.assertRegex(text, r"\n\+  if \(!HostAtomics \|\| !\(Flags & MAP_FIXED\)")
+
+    def test_exclusive_accesses_are_never_single_stepped(self):
+        self.assertEqual(self.value("exclusive_refused"), 11)
+        self.assertEqual(self.value("others_allowed"), 11)
+        text = PATCH.read_text()
+        self.assertRegex(text, r"\n\+  if \(!IsLoadStore\(Insn\) \|\| IsLiteralLoad\(Insn\) \|\| IsExclusive\(Insn\)")
+
+    def test_high_code_writes_invalidate_every_alias(self):
+        text = PATCH.read_text()
+        self.assertRegex(text, r"\n\+        FEX::HLE::SyscallHandler::InvalidateWrittenCodePage\(Thread, FaultBase, Entry->first, Entry->second\);")
+
+    def test_madvise_applies_to_each_overlapping_region(self):
+        self.assertEqual(self.value("split_apply_result"), 0)
+        self.assertEqual(self.value("split_apply_count"), 2)
+        self.assertEqual(self.value("split_apply_first"), 2 * 4096)
+        self.assertEqual(self.value("split_apply_second"), 4 * 4096)
+        self.assertEqual(self.value("split_apply_sizes"), 2 * 4096)
+        self.assertEqual(self.value("gap_apply_result"), (1 << 64) - 12)
+        self.assertEqual(self.value("gap_apply_count"), 1)
+        self.assertEqual(self.value("advise_split"), 0)
+        self.assertEqual(self.value("advise_gap"), (1 << 64) - 12)
+        self.assertEqual(self.value("advise_unaligned"), (1 << 64) - 22)
+        self.assertEqual(self.value("protect_split"), 0)
 
     def test_no_replace_probes_reach_the_host(self):
         text = PATCH.read_text()
