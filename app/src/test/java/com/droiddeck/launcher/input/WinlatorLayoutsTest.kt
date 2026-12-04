@@ -159,6 +159,15 @@ class WinlatorLayoutsTest {
         assertEquals(52, layout.elements.size)
     }
 
+    @Test fun aFileWithoutCursorSpeedOver64ControlsIsRefusedByTheOtherImporter() {
+        val buttons = (0 until 65).joinToString(",") { """{"type":"BUTTON","shape":"CIRCLE","bindings":["KEY_A"],"scale":0.5,"x":0.5,"y":0.5}""" }
+        val raw = """{"name":"Many","elements":[$buttons]}"""
+        assertFalse(WinlatorLayouts.isIcp(raw))
+        assertNull(InputLayoutFile.import(context, raw, "Many", InputLayoutScreen.MAIN, InputSurfaceStyle(), 1920, 1080, 2f))
+        val sixtyFour = """{"name":"Fits","elements":[${(0 until 64).joinToString(",") { """{"type":"BUTTON","bindings":["KEY_A"],"x":0.5,"y":0.5}""" }}]}"""
+        assertEquals(64, InputLayoutFile.import(context, sixtyFour, "Fits", InputLayoutScreen.MAIN, InputSurfaceStyle(), 1920, 1080, 2f)!!.first.elements.size)
+    }
+
     @Test fun aKeyboardTrackpadKeepsItsKeys() {
         val raw = """{"cursorSpeed":1,"elements":[{"type":"TRACKPAD","shape":"CIRCLE","bindings":["KEY_W","KEY_D","KEY_S","KEY_A"],"scale":1,"x":0.5,"y":0.5}]}"""
         val (layout, bindings) = WinlatorLayouts.import(raw, "x", InputLayoutScreen.MAIN, 1920, 1080)!!
