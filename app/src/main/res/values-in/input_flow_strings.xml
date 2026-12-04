@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="flow_controls">Kontrol</string>
+    <string name="flow_default_profile">Default (%1$s)</string>
+    <string name="flow_game_changes">%1$s: %2$d diubah</string>
+    <string name="flow_save_for">Simpan perubahan untuk</string>
+    <string name="flow_save_for_hint">Perubahan untuk satu game ditumpuk di atas profilnya.</string>
+    <string name="flow_all_games">Semua game</string>
+    <string name="flow_buttons">Tombol dan stik</string>
+    <string name="flow_layout">Tata letak layar</string>
+    <string name="flow_use_profile">Gunakan kontrol profil</string>
+    <string name="flow_use_profile_hint">Menghapus perubahan %1$s</string>
+    <string name="flow_all_settings">Semua setelan controller</string>
+    <string name="flow_touch_controls">Kontrol sentuh</string>
+    <string name="flow_touch_type">Jenis</string>
+    <string name="flow_show">Tampilkan</string>
+    <string name="flow_saving_for">Menyimpan untuk %1$s</string>
+    <string name="flow_buttons_hint">Ketuk kontrol, atau tekan di controller Anda.</string>
+    <string name="flow_press">Tekan tombol</string>
+    <string name="flow_press_now">Tekan tombol di controller Anda…</string>
+    <string name="flow_more_buttons">Tombol perangkat dan tombol tambahan</string>
+    <string name="flow_other_controls">Kontrol lain</string>
+    <string name="flow_profile_binding">Kembali ke profil: %1$s</string>
+    <string name="flow_duplicate">Duplikat</string>
+    <string name="flow_grid">Kisi</string>
+    <string name="flow_grid_fine">Rapat</string>
+    <string name="flow_grid_coarse">Renggang</string>
+    <string name="flow_games">Game dengan kontrol sendiri</string>
+    <string name="flow_games_hint">Ubah kontrol game dari menu saat game berjalan.</string>
+    <string name="flow_default_for">Default untuk</string>
+    <string name="flow_both_modes">Kedua mode</string>
+    <string name="flow_no_mode">Tidak ada</string>
+    <string name="flow_used_games">Disematkan oleh %1$d game</string>
+    <string name="flow_mine">Milik saya</string>
+    <string name="flow_community">Komunitas</string>
+    <string name="flow_community_hint">Tata letak yang dibagikan pemain Winlator. Tombolnya mengirim tombol keyboard dan mouse.</string>
+    <string name="flow_community_failed">Tidak dapat memuat tata letak bersama. Periksa koneksi lalu coba lagi.</string>
+    <string name="flow_preview">Pratinjau</string>
+    <string name="flow_use">Gunakan</string>
+    <string name="flow_loading">Memuat…</string>
+</resources>

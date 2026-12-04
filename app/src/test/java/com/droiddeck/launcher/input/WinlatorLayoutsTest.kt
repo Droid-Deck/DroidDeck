@@ -1,0 +1,81 @@
+package com.droiddeck.launcher.input
+
+import android.content.Context
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], manifest = Config.NONE)
+class WinlatorLayoutsTest {
+    private val context: Context get() = RuntimeEnvironment.getApplication()
+
+    private val profile = """
+        {"id":3,"name":"Shooter","cursorSpeed":1,"elements":[
+          {"type":"D_PAD","shape":"CIRCLE","bindings":["KEY_W","KEY_D","KEY_S","KEY_A"],"scale":1,"x":0.1,"y":0.7,"toggleSwitch":false,"text":"","iconId":0},
+          {"type":"BUTTON","shape":"CIRCLE","bindings":["MOUSE_LEFT_BUTTON","NONE","NONE","NONE"],"scale":1,"x":0.85,"y":0.75,"toggleSwitch":false,"text":"","iconId":0},
+          {"type":"BUTTON","shape":"RECT","bindings":["KEY_SPACE","NONE","NONE","NONE"],"scale":1.2,"x":0.9,"y":0.5,"toggleSwitch":true,"text":"Jump","iconId":0},
+          {"type":"BUTTON","shape":"ROUND_RECT","bindings":["GAMEPAD_BUTTON_L2","NONE","NONE","NONE"],"scale":1,"x":0.1,"y":0.1,"toggleSwitch":false,"text":"","iconId":0},
+          {"type":"STICK","shape":"CIRCLE","bindings":["GAMEPAD_RIGHT_THUMB_UP","GAMEPAD_RIGHT_THUMB_RIGHT","GAMEPAD_RIGHT_THUMB_DOWN","GAMEPAD_RIGHT_THUMB_LEFT"],"scale":1,"x":0.7,"y":0.7,"toggleSwitch":false,"text":"","iconId":0},
+          {"type":"TRACKPAD","shape":"CIRCLE","bindings":["MOUSE_MOVE_UP","MOUSE_MOVE_RIGHT","MOUSE_MOVE_DOWN","MOUSE_MOVE_LEFT"],"scale":1,"x":0.5,"y":0.5,"toggleSwitch":false,"text":"","iconId":0},
+          {"type":"RANGE_BUTTON","shape":"CIRCLE","bindings":["NONE","NONE","NONE","NONE"],"scale":0.85,"x":0.5,"y":0.07,"toggleSwitch":false,"text":"","iconId":0,"range":"FROM_F1_TO_F12"},
+          {"type":"BUTTON","shape":"CIRCLE","bindings":["NONE","NONE","NONE","NONE"],"scale":1,"x":0.3,"y":0.3,"toggleSwitch":false,"text":"","iconId":0}
+        ]}
+    """.trimIndent()
+
+    @Test fun recognisesWinlatorFilesOnly() {
+        assertTrue(WinlatorLayouts.isIcp(profile))
+        assertFalse(WinlatorLayouts.isIcp("""{"version":1,"keys":[]}"""))
+        assertFalse(WinlatorLayouts.isIcp("not json"))
+    }
+
+    @Test fun convertsEachKindOfControl() {
+        val (layout, bindings) = WinlatorLayouts.import(profile, "fallback", InputLayoutScreen.MAIN, 2400, 1080)!!
+        assertEquals("Shooter", layout.name)
+        assertEquals(10, layout.elements.size)
+        assertTrue(layout.elements.all { it.x in 0f..1f && it.y in 0f..1f && it.x + it.width <= 1.001f && it.y + it.height <= 1.001f })
+        fun action(name: String) = bindings.elements.getValue(layout.elements.first { it.name == name }.id)
+
+        val dpad = layout.elements.single { it.kind == InputElementKind.DPAD }
+        assertEquals(InputAction.Directions(17, 32, 31, 30), bindings.elements[dpad.id])
+        assertEquals(InputAction.MouseButton(272), action("Left"))
+        val jump = layout.elements.single { it.name == "Jump" }
+        assertTrue(jump.toggle)
+        assertEquals(InputButtonShape.RECTANGLE, jump.buttonShape)
+        assertEquals(InputAction.Keys(listOf(57)), bindings.elements[jump.id])
+        val trigger = layout.elements.single { it.kind == InputElementKind.TRIGGER }
+        assertEquals(InputAction.Native(InputControl.LT), bindings.elements[trigger.id])
+        val stick = layout.elements.single { it.kind == InputElementKind.STICK }
+        assertEquals(InputAction.Native(InputControl.RS), bindings.elements[stick.id])
+        val pad = layout.elements.single { it.kind == InputElementKind.TRACKPAD }
+        assertEquals(InputAction.Pointer(), bindings.elements[pad.id])
+        assertEquals(listOf("F1", "F2", "F3", "F4"), layout.elements.filter { it.name.matches(Regex("F[0-9]+")) }.map { it.name })
+        assertEquals(InputAction.Keys(listOf(59)), action("F1"))
+
+        val dpadWide = dpad.width * 2400
+        val dpadTall = dpad.height * 1080
+        assertEquals(dpadWide, dpadTall, 2f)
+    }
+
+    @Test fun theImportedLayoutJoinsTheLibrary() {
+        val (layout, bindings) = WinlatorLayouts.import(profile, "fallback", InputLayoutScreen.MAIN, 2400, 1080)!!
+        val library = InputLibraries.read(context)
+        val updated = library.withLayout(layout).withPreset(bindings).chooseLayout(InputProfile.GAME, InputRole.PRIMARY, layout.id).validate()
+        assertEquals(layout.id, updated.activeLayout(false, InputRole.PRIMARY)?.id)
+        assertEquals(updated, InputLibraries.decode(InputLibraries.encode(updated)))
+    }
+
+    @Test fun readsTheCommunityIndex() {
+        assertEquals(listOf("Bioshock.icp", "Dark Souls 2.icp"),
+            WinlatorLayouts.parseIndex("Bioshock.icp\n\nDark Souls 2.icp\r\nREADME.md\n../evil.icp\nBioshock.icp\n"))
+        assertEquals("https://raw.githubusercontent.com/brunodev85/winlator/main/input_controls/Dark%20Souls%202.icp",
+            WinlatorLayouts.fileUrl("Dark Souls 2.icp"))
+    }
+
+    @Test fun rejectsAFileWithNothingToPlace() {
+        assertNull(WinlatorLayouts.import("""{"cursorSpeed":1,"elements":[]}""", "x", InputLayoutScreen.MAIN, 100, 100))
+    }
+}

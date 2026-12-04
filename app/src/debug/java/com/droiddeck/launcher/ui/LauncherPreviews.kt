@@ -108,6 +108,22 @@ private fun BottomPanelBar() = PreviewHost {
 @DroidDeckPreviews @Composable private fun SessionMenuDockedDisplayPreview() = DockedMenu(SessionDrawerPage.DISPLAY)
 @DroidDeckPreviews @Composable private fun BottomPanelBarPreview() = BottomPanelBar()
 
+/** Controller settings as the launcher opens them: profiles, what they are used for, and touch control size. */
+@Composable
+private fun ControllerSettings() = PreviewHost { InputSettingsPage(onBack = {}) }
+
+/** Buttons and sticks: the controller drawing with A picked, and what it does. */
+@Composable
+private fun ControllerButtons() = PreviewHost {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val library = androidx.compose.runtime.remember { com.droiddeck.launcher.input.InputLibraries.read(context) }
+    InputButtonsPane(library.profile(com.droiddeck.launcher.input.InputProfile.GAME).binding(com.droiddeck.launcher.input.InputRole.PHYSICAL),
+        library.profile(com.droiddeck.launcher.input.InputProfile.GAME).name, null, {}, {})
+}
+
+@DroidDeckPreviews @Composable private fun ControllerSettingsPreview() = ControllerSettings()
+@DroidDeckPreviews @Composable private fun ControllerButtonsPreview() = ControllerButtons()
+
 /** The Library and Stores tabs read store accounts, which load on a background thread. */
 private val storesLoaded = { com.droiddeck.launcher.stores.StoresState.accountsLoaded }
 
@@ -133,4 +149,6 @@ internal val previewCases: List<PreviewCase> = listOf(
     PreviewCase("session-menu-docked") { DockedMenu(SessionDrawerPage.CONTROLLER) },
     PreviewCase("session-menu-docked-display") { DockedMenu(SessionDrawerPage.DISPLAY) },
     PreviewCase("bottom-panel-bar") { BottomPanelBar() },
+    PreviewCase("controller-settings") { ControllerSettings() },
+    PreviewCase("controller-buttons") { ControllerButtons() },
 )

@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="flow_controls">Comenzi</string>
+    <string name="flow_default_profile">Implicit (%1$s)</string>
+    <string name="flow_game_changes">%1$s: %2$d modificate</string>
+    <string name="flow_save_for">Salvează modificările pentru</string>
+    <string name="flow_save_for_hint">Modificările pentru un joc se adaugă peste profilul lui.</string>
+    <string name="flow_all_games">Toate jocurile</string>
+    <string name="flow_buttons">Butoane și stick-uri</string>
+    <string name="flow_layout">Aranjament pe ecran</string>
+    <string name="flow_use_profile">Folosește comenzile profilului</string>
+    <string name="flow_use_profile_hint">Renunță la ce a modificat %1$s</string>
+    <string name="flow_all_settings">Toate setările controlerului</string>
+    <string name="flow_touch_controls">Comenzi tactile</string>
+    <string name="flow_touch_type">Tip</string>
+    <string name="flow_show">Afișare</string>
+    <string name="flow_saving_for">Se salvează pentru %1$s</string>
+    <string name="flow_buttons_hint">Atinge o comandă sau apas-o pe controler.</string>
+    <string name="flow_press">Apasă un buton</string>
+    <string name="flow_press_now">Apasă un buton de pe controler…</string>
+    <string name="flow_more_buttons">Butoanele dispozitivului și taste suplimentare</string>
+    <string name="flow_other_controls">Alte comenzi</string>
+    <string name="flow_profile_binding">Înapoi la profil: %1$s</string>
+    <string name="flow_duplicate">Duplică</string>
+    <string name="flow_grid">Grilă</string>
+    <string name="flow_grid_fine">Fină</string>
+    <string name="flow_grid_coarse">Rară</string>
+    <string name="flow_games">Jocuri cu comenzi proprii</string>
+    <string name="flow_games_hint">Schimbă comenzile unui joc din meniu cât timp rulează.</string>
+    <string name="flow_default_for">Implicit pentru</string>
+    <string name="flow_both_modes">Ambele moduri</string>
+    <string name="flow_no_mode">Niciunul</string>
+    <string name="flow_used_games">Fixat de %1$d jocuri</string>
+    <string name="flow_mine">Ale mele</string>
+    <string name="flow_community">Comunitate</string>
+    <string name="flow_community_hint">Aranjamente partajate de jucătorii Winlator. Butoanele lor trimit taste de tastatură și mouse.</string>
+    <string name="flow_community_failed">Aranjamentele partajate nu au putut fi încărcate. Verifică conexiunea și încearcă din nou.</string>
+    <string name="flow_preview">Previzualizare</string>
+    <string name="flow_use">Folosește</string>
+    <string name="flow_loading">Se încarcă…</string>
+</resources>

@@ -88,6 +88,8 @@ private class SurfaceDraft(val layout: SavedInputLayout, val preset: SavedInputB
     var toolsX by mutableFloatStateOf(-1f)
     var toolsY by mutableFloatStateOf(.02f)
     var snap by mutableStateOf(snap)
+    var grid by mutableIntStateOf(0)
+    var hidden by mutableStateOf(layout.style.hidden)
     var adding by mutableStateOf(false)
     var properties by mutableStateOf(false)
     var clickProperties by mutableStateOf(false)
@@ -117,9 +119,11 @@ private class SurfaceDraft(val layout: SavedInputLayout, val preset: SavedInputB
         return OnScreenLayout.fit(placed, from, 1f, (aspect * 1000).roundToInt().coerceAtLeast(1), 1000, Rect())
     }
     val element get() = elements.firstOrNull { it.id == selected } ?: shown.firstOrNull { it.id == selected }
-    val dirty get() = elements != layout.elements || actions != preset.elements || clicks != preset.clicks || layoutScale != layout.scale || aspect != layout.aspect
-    fun checkpoint() { history = (history + SurfaceSnapshot(elements, actions, clicks, layoutScale, aspect)).takeLast(40) }
-    fun undo() { history.lastOrNull()?.let { elements = it.elements; actions = it.actions; clicks = it.clicks; layoutScale = it.scale; aspect = it.aspect; history = history.dropLast(1) } }
+    val dirty get() = elements != layout.elements || actions != preset.elements || clicks != preset.clicks || layoutScale != layout.scale ||
+        aspect != layout.aspect || hidden != layout.style.hidden
+    private var lastAssigned: String? = null
+    fun checkpoint() { lastAssigned = null; history = (history + SurfaceSnapshot(elements, actions, clicks, layoutScale, aspect)).takeLast(40) }
+    fun undo() { lastAssigned = null; history.lastOrNull()?.let { elements = it.elements; actions = it.actions; clicks = it.clicks; layoutScale = it.scale; aspect = it.aspect; history = history.dropLast(1) } }
     private fun adoptDisplayedFrame(context: android.content.Context): Boolean {
         if (canvas.width <= 0 || canvas.height <= 0 || shown.isEmpty() || aspect <= 0f || (aspect < 1f) == (canvasAspect < 1f)) return false
         val open = toolsExpanded
@@ -203,6 +207,34 @@ private class SurfaceDraft(val layout: SavedInputLayout, val preset: SavedInputB
         elements = elements.map { if (it.id == element.id) element else it }
     }
 
+    /** A D-pad arm is part of one control and can't be copied on its own. */
+    fun canDuplicate(e: InputSurfaceElement) = !e.dpadPiece && elements.size < 64
+
+    /** Adds a copy of [id] next to it, doing what the original does, and selects it. */
+    fun duplicate(id: String) {
+        val original = (elements.firstOrNull { it.id == id } ?: shown.firstOrNull { it.id == id })?.takeIf(::canDuplicate) ?: return
+        if (elements.any { it.id == id }) checkpoint() else stored(id)
+        val copy = original.copy(id = newInputId(), control = original.kind.control,
+            x = original.x + .03f, y = original.y + .03f).bounded()
+        fun resolved(action: InputAction) = if (action is InputAction.Native && action.target == null && original.kind != InputElementKind.DPAD)
+            InputAction.Native(original.control) else action
+        val action = resolved(action(original)).takeIf { it.validFor(copy) } ?: InputAction.Disabled
+        elements = elements + copy
+        actions = actions + (copy.id to action)
+        if (copy.hasClick) clickAction(original).takeIf { it.validForClick() }?.let { clicks = clicks + (copy.id to it) }
+        selected = copy.id
+    }
+
+    /** Sets what [id] does (or, with [click], what clicking it does), keeping one undo step per control. */
+    fun assign(id: String, action: InputAction, click: Boolean) {
+        val e = elements.firstOrNull { it.id == id } ?: shown.firstOrNull { it.id == id } ?: return
+        if (if (click) clickAction(e) == action else action(e) == action) return
+        val key = "$id/$click"
+        if (lastAssigned != key) { checkpoint(); lastAssigned = key }
+        stored(id)
+        if (click) clicks = clicks + (id to action) else actions = actions + (id to action)
+    }
+
     fun resetPositions(context: android.content.Context) {
         val adopted = adoptDisplayedFrame(context)
         positioned?.let { if (!adopted) checkpoint(); elements = it; if (rescales) layoutScale = 1f }
@@ -229,6 +261,7 @@ fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChanged: () -> 
         }
         val defaults = InputLibraries.defaultPositions(context, library, savedLayout)
         SurfaceDraft(savedLayout, savedBindings, defaults?.first, defaults?.second ?: 0f, gamepad, ControllerPrefs.snap(context))
+            .also { it.grid = ControllerPrefs.editorGrid(context) }
     }
     val manager = remember { context.getSystemService(DisplayManager::class.java) }
     var revision by remember { mutableIntStateOf(0) }
@@ -249,7 +282,8 @@ fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChanged: () -> 
             InputLibraries.update(context) { latest ->
                 val l = latest.layouts.first { it.id == savedLayout.id }
                 val p = latest.preset(savedBindings.id)
-                latest.withLayout(OnScreenLayout.withFrame(context, l, draft.elements, draft.aspect, draft.layoutScale)).withPreset(p.copy(elements = draft.actions.filterKeys { id -> draft.elements.any { it.id == id } },
+                latest.withLayout(OnScreenLayout.withFrame(context, l, draft.elements, draft.aspect, draft.layoutScale)
+                    .let { it.copy(style = it.style.copy(hidden = draft.hidden)) }).withPreset(p.copy(elements = draft.actions.filterKeys { id -> draft.elements.any { it.id == id } },
                     clicks = draft.clicks.filterKeys { id -> draft.elements.any { it.id == id && it.hasClick } }))
             }
         }.onSuccess { onChanged(); onDismiss() }.onFailure { failure = it.message ?: context.getString(R.string.input_save_failed) }
@@ -323,7 +357,9 @@ fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChanged: () -> 
                 }
                 else -> Box(Modifier.fillMaxSize()) {
                     SurfaceCanvas(draft, transparent = host is SessionActivity && role == InputRole.PRIMARY)
-                    FloatingSurfaceTools(draft, ::save, ::leave)
+                    val selected = draft.element
+                    if (selected != null) DockedElementPanel(draft, selected, ::save)
+                    else FloatingSurfaceTools(draft, ::save, ::leave)
                 }
             }
         }
@@ -356,6 +392,7 @@ private fun SurfaceCanvas(draft: SurfaceDraft, transparent: Boolean = false) {
             view.setBackgroundColor(if (transparent) android.graphics.Color.TRANSPARENT else android.graphics.Color.rgb(10, 11, 13))
             view.style = draft.layout.style.copy(hidden = emptySet()); view.sourceLayout = draft.layout.copy(scale = draft.layoutScale); view.aspect = draft.aspect; view.elements = draft.elements; view.selected = draft.selected; view.snap = draft.snap
             view.isEnabled = !draft.properties && !draft.adding
+            view.grid = if (draft.grid > 0) 1f / draft.grid else 0f
             view.onSelect = { if (!draft.properties) draft.selected = it }
             view.onBeginEdit = { e, w, h -> draft.beginEdit(e, w.toFloat() / h, if (draft.hasGamepad) GamepadScaler(view.context, w, h, draft.layout) else null) }
             view.onResize = { w, h -> draft.canvas = IntSize(w, h) }
@@ -415,10 +452,55 @@ private fun FloatingSurfaceTools(draft: SurfaceDraft, onSave: () -> Unit, onLeav
     }
 }
 
+/** The selected control's settings, docked on the side of the screen away from it so it never covers what is being edited. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DockedElementPanel(draft: SurfaceDraft, element: InputSurfaceElement, onSave: () -> Unit) {
+    val context = LocalContext.current
+    val host = rememberMenuHost()
+    val onRight = element.x + element.width / 2 < .5f
+    var click by remember(element.id) { mutableStateOf(false) }
+    val clicking = click && element.hasClick
+    val current = if (clicking) draft.clickAction(element) else draft.action(element)
+    val actionDraft = remember(element.id, clicking) { InputActionDraft(current) }
+    val control = if (clicking) InputControl.A else element.control
+    LaunchedEffect(actionDraft.action) {
+        if (actionDraft.action.validAs(control, element.takeUnless { clicking }, clicking)) draft.assign(element.id, actionDraft.action, clicking)
+    }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        Surface(Modifier.align(if (onRight) Alignment.CenterEnd else Alignment.CenterStart).padding(8.dp)
+            .width(minOf(380.dp, maxWidth * .48f)).fillMaxHeight().testTag("input-editor-panel"),
+            shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 6.dp, shadowElevation = 10.dp) {
+            Column {
+            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(element.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                SecondaryButton(stringResource(R.string.input_editor_undo), enabled = draft.history.isNotEmpty(), compact = true) { draft.undo() }
+                PrimaryButton(stringResource(R.string.input_editor_done), compact = true, modifier = Modifier.testTag("input-editor-done"), onClick = onSave)
+            }
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (element.hasClick) SheetChips(listOf(stringResource(R.string.input_action), stringResource(R.string.input_click_name, element.name)),
+                    if (clicking) 1 else 0) { click = it == 1 }
+                InputActionFields(host, control, actionDraft, element.takeUnless { clicking }, click = clicking)
+                if (!clicking) InputElementProperties(element, actionDraft.action) { draft.update(it) }
+                SliderRow(stringResource(R.string.ctrl_size), null, draft.scale, draft.scaleRange, step = 5,
+                    format = { "$it%" }, modifier = Modifier.testTag("input-editor-scale")) { draft.scaleSelected(context, it) }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    SecondaryButton(stringResource(R.string.flow_duplicate), enabled = draft.canDuplicate(element), compact = true,
+                        modifier = Modifier.testTag("input-editor-duplicate")) { draft.duplicate(element.id) }
+                    SecondaryButton(stringResource(R.string.input_remove_element), compact = true) { draft.remove(element.id) }
+                    SecondaryButton(stringResource(R.string.common_close), compact = true) { draft.selected = null }
+                }
+            }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SurfaceToolbar(draft: SurfaceDraft, onSave: () -> Unit, onLeave: () -> Unit) {
     val context = LocalContext.current
+    val host = rememberMenuHost()
     FlowRow(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         SecondaryButton(stringResource(R.string.common_cancel), compact = true, onClick = onLeave)
         SecondaryButton(stringResource(R.string.input_editor_add), enabled = draft.elements.size < 64, compact = true) { draft.adding = true }
@@ -432,6 +514,14 @@ private fun SurfaceToolbar(draft: SurfaceDraft, onSave: () -> Unit, onLeave: () 
     }
     if (draft.elements.isNotEmpty()) SliderRow(stringResource(R.string.ctrl_size), null, draft.scale, draft.scaleRange, step = 5,
         format = { "$it%" }, modifier = Modifier.testTag("input-editor-scale")) { if (draft.element != null) draft.scaleSelected(context, it) else draft.scaleAll(context, it) }
+    ChoiceRow(host, "editor-grid", stringResource(R.string.flow_grid), null,
+        ControllerPrefs.editorGrids.map { it to stringResource(when (it) { 0 -> R.string.widgets_off; 50 -> R.string.flow_grid_fine; else -> R.string.flow_grid_coarse }) },
+        draft.grid) { draft.grid = it; ControllerPrefs.setEditorGrid(context, it) }
+    for (button in QUICK_BUTTONS.filter { b -> draft.elements.any { it.quickButton == b } }) {
+        ToggleRow(host, "editor-quick-${button.name.lowercase()}", stringResource(quickButtonLabel(button)), null, button !in draft.hidden) { shown ->
+            draft.hidden = if (shown) draft.hidden - button else draft.hidden + button
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)

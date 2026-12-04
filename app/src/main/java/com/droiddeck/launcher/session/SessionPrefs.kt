@@ -828,13 +828,23 @@ object SessionPrefs {
         prefs(context).getString("shape", null)
             ?: if (context.packageManager.hasSystemFeature("android.hardware.sensor.hinge_angle")) SHAPE_WIDE else SHAPE_AUTO
 
+    /** Until the player picks, Steam sessions use Steam's own touch controls and other sessions DroidDeck's. */
     fun oscMode(context: Context, steamSession: Boolean = true): String {
-        val saved = prefs(context).getString("osc", OSC_AUTO) ?: OSC_AUTO
+        val saved = prefs(context).getString("osc", null) ?: return if (steamSession) OSC_STEAM_TOUCH else OSC_AUTO
         return if (!steamSession && saved == OSC_STEAM_QAM) OSC_AUTO else saved
     }
 
     fun setOscMode(context: Context, mode: String) {
         prefs(context).edit().putString("osc", mode).apply()
+    }
+
+    fun oscChosen(context: Context) = prefs(context).contains("osc")
+
+    /** Whether changes made in a game apply to that game alone, or to the profile every game shares. */
+    fun inputForAllGames(context: Context) = prefs(context).getBoolean("inputForAllGames", false)
+
+    fun setInputForAllGames(context: Context, all: Boolean) {
+        prefs(context).edit().putBoolean("inputForAllGames", all).apply()
     }
 
     fun oscRearButtons(context: Context): Boolean = prefs(context).getBoolean("oscRearButtons", false)

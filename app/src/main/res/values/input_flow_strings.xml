@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="flow_controls">Controls</string>
+    <string name="flow_default_profile">Default (%1$s)</string>
+    <string name="flow_game_changes">%1$s: %2$d changed</string>
+    <string name="flow_save_for">Save changes for</string>
+    <string name="flow_save_for_hint">Changes for one game sit on top of its profile.</string>
+    <string name="flow_all_games">All games</string>
+    <string name="flow_buttons">Buttons and sticks</string>
+    <string name="flow_layout">On-screen layout</string>
+    <string name="flow_use_profile">Use the profile\'s controls</string>
+    <string name="flow_use_profile_hint">Drops what %1$s changed</string>
+    <string name="flow_all_settings">All controller settings</string>
+    <string name="flow_touch_controls">Touch controls</string>
+    <string name="flow_touch_type">Type</string>
+    <string name="flow_touch_droiddeck" translatable="false">DroidDeck</string>
+    <string name="flow_show">Show</string>
+    <string name="flow_saving_for">Saving for %1$s</string>
+    <string name="flow_buttons_hint">Tap a control, or press it on your controller.</string>
+    <string name="flow_press">Press a button</string>
+    <string name="flow_press_now">Press a button on your controller…</string>
+    <string name="flow_more_buttons">Device buttons and extra keys</string>
+    <string name="flow_other_controls">Other controls</string>
+    <string name="flow_profile_binding">Back to profile: %1$s</string>
+    <string name="flow_duplicate">Duplicate</string>
+    <string name="flow_grid">Grid</string>
+    <string name="flow_grid_fine">Fine</string>
+    <string name="flow_grid_coarse">Coarse</string>
+    <string name="flow_games">Games with their own controls</string>
+    <string name="flow_games_hint">Change a game\'s controls from the menu while it runs.</string>
+    <string name="flow_default_for">Default for</string>
+    <string name="flow_both_modes">Both modes</string>
+    <string name="flow_no_mode">Neither</string>
+    <string name="flow_used_games">Pinned by %1$d games</string>
+    <string name="flow_mine">Mine</string>
+    <string name="flow_community">Community</string>
+    <string name="flow_community_hint">Layouts shared by Winlator players. Their buttons send keyboard and mouse keys.</string>
+    <string name="flow_community_failed">Could not load the shared layouts. Check the connection and try again.</string>
+    <string name="flow_preview">Preview</string>
+    <string name="flow_use">Use</string>
+    <string name="flow_loading">Loading…</string>
+</resources>

@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="flow_controls">Controlli</string>
+    <string name="flow_default_profile">Predefinito (%1$s)</string>
+    <string name="flow_game_changes">%1$s: %2$d modificati</string>
+    <string name="flow_save_for">Salva le modifiche per</string>
+    <string name="flow_save_for_hint">Le modifiche per un gioco si aggiungono al suo profilo.</string>
+    <string name="flow_all_games">Tutti i giochi</string>
+    <string name="flow_buttons">Pulsanti e levette</string>
+    <string name="flow_layout">Layout su schermo</string>
+    <string name="flow_use_profile">Usa i controlli del profilo</string>
+    <string name="flow_use_profile_hint">Annulla ciò che %1$s ha modificato</string>
+    <string name="flow_all_settings">Tutte le impostazioni del controller</string>
+    <string name="flow_touch_controls">Controlli touch</string>
+    <string name="flow_touch_type">Tipo</string>
+    <string name="flow_show">Mostra</string>
+    <string name="flow_saving_for">Salvataggio per %1$s</string>
+    <string name="flow_buttons_hint">Tocca un controllo o premilo sul controller.</string>
+    <string name="flow_press">Premi un pulsante</string>
+    <string name="flow_press_now">Premi un pulsante sul controller…</string>
+    <string name="flow_more_buttons">Pulsanti del dispositivo e tasti extra</string>
+    <string name="flow_other_controls">Altri controlli</string>
+    <string name="flow_profile_binding">Torna al profilo: %1$s</string>
+    <string name="flow_duplicate">Duplica</string>
+    <string name="flow_grid">Griglia</string>
+    <string name="flow_grid_fine">Fine</string>
+    <string name="flow_grid_coarse">Larga</string>
+    <string name="flow_games">Giochi con controlli propri</string>
+    <string name="flow_games_hint">Cambia i controlli di un gioco dal menu mentre è in esecuzione.</string>
+    <string name="flow_default_for">Predefinito per</string>
+    <string name="flow_both_modes">Entrambe le modalità</string>
+    <string name="flow_no_mode">Nessuna</string>
+    <string name="flow_used_games">Fissato da %1$d giochi</string>
+    <string name="flow_mine">Miei</string>
+    <string name="flow_community">Community</string>
+    <string name="flow_community_hint">Layout condivisi dai giocatori di Winlator. I loro pulsanti inviano tasti di tastiera e mouse.</string>
+    <string name="flow_community_failed">Impossibile caricare i layout condivisi. Controlla la connessione e riprova.</string>
+    <string name="flow_preview">Anteprima</string>
+    <string name="flow_use">Usa</string>
+    <string name="flow_loading">Caricamento…</string>
+</resources>

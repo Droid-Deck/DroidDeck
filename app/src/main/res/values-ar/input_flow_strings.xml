@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="flow_controls">عناصر التحكم</string>
+    <string name="flow_default_profile">الافتراضي (%1$s)</string>
+    <string name="flow_game_changes">%1$s: تم تغيير %2$d</string>
+    <string name="flow_save_for">حفظ التغييرات لـ</string>
+    <string name="flow_save_for_hint">تغييرات اللعبة الواحدة تُضاف فوق ملفها الشخصي.</string>
+    <string name="flow_all_games">كل الألعاب</string>
+    <string name="flow_buttons">الأزرار وعصا التحكم</string>
+    <string name="flow_layout">تخطيط الشاشة</string>
+    <string name="flow_use_profile">استخدام عناصر تحكم الملف الشخصي</string>
+    <string name="flow_use_profile_hint">يزيل ما غيّرته %1$s</string>
+    <string name="flow_all_settings">كل إعدادات وحدة التحكم</string>
+    <string name="flow_touch_controls">عناصر التحكم باللمس</string>
+    <string name="flow_touch_type">النوع</string>
+    <string name="flow_show">الإظهار</string>
+    <string name="flow_saving_for">الحفظ لـ %1$s</string>
+    <string name="flow_buttons_hint">المس عنصر تحكم أو اضغطه على وحدة التحكم.</string>
+    <string name="flow_press">اضغط زرًا</string>
+    <string name="flow_press_now">اضغط زرًا على وحدة التحكم…</string>
+    <string name="flow_more_buttons">أزرار الجهاز والمفاتيح الإضافية</string>
+    <string name="flow_other_controls">عناصر تحكم أخرى</string>
+    <string name="flow_profile_binding">العودة إلى الملف الشخصي: %1$s</string>
+    <string name="flow_duplicate">تكرار</string>
+    <string name="flow_grid">الشبكة</string>
+    <string name="flow_grid_fine">دقيقة</string>
+    <string name="flow_grid_coarse">واسعة</string>
+    <string name="flow_games">ألعاب لها عناصر تحكم خاصة</string>
+    <string name="flow_games_hint">غيّر عناصر تحكم اللعبة من القائمة أثناء تشغيلها.</string>
+    <string name="flow_default_for">الافتراضي لـ</string>
+    <string name="flow_both_modes">كلا الوضعين</string>
+    <string name="flow_no_mode">لا شيء</string>
+    <string name="flow_used_games">مثبّت في %1$d ألعاب</string>
+    <string name="flow_mine">الخاصة بي</string>
+    <string name="flow_community">المجتمع</string>
+    <string name="flow_community_hint">تخطيطات شاركها لاعبو Winlator. ترسل أزرارها مفاتيح لوحة المفاتيح والماوس.</string>
+    <string name="flow_community_failed">تعذّر تحميل التخطيطات المشتركة. تحقق من الاتصال وحاول مرة أخرى.</string>
+    <string name="flow_preview">معاينة</string>
+    <string name="flow_use">استخدام</string>
+    <string name="flow_loading">جارٍ التحميل…</string>
+</resources>

@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="flow_controls">Управление</string>
+    <string name="flow_default_profile">По умолчанию (%1$s)</string>
+    <string name="flow_game_changes">%1$s: изменено %2$d</string>
+    <string name="flow_save_for">Сохранять изменения для</string>
+    <string name="flow_save_for_hint">Изменения для одной игры накладываются на её профиль.</string>
+    <string name="flow_all_games">Всех игр</string>
+    <string name="flow_buttons">Кнопки и стики</string>
+    <string name="flow_layout">Экранная раскладка</string>
+    <string name="flow_use_profile">Использовать управление профиля</string>
+    <string name="flow_use_profile_hint">Сбрасывает изменения для %1$s</string>
+    <string name="flow_all_settings">Все настройки контроллера</string>
+    <string name="flow_touch_controls">Сенсорное управление</string>
+    <string name="flow_touch_type">Тип</string>
+    <string name="flow_show">Показывать</string>
+    <string name="flow_saving_for">Сохранение для %1$s</string>
+    <string name="flow_buttons_hint">Коснитесь элемента или нажмите его на контроллере.</string>
+    <string name="flow_press">Нажать кнопку</string>
+    <string name="flow_press_now">Нажмите кнопку на контроллере…</string>
+    <string name="flow_more_buttons">Кнопки устройства и дополнительные клавиши</string>
+    <string name="flow_other_controls">Другие элементы</string>
+    <string name="flow_profile_binding">Вернуть как в профиле: %1$s</string>
+    <string name="flow_duplicate">Дублировать</string>
+    <string name="flow_grid">Сетка</string>
+    <string name="flow_grid_fine">Мелкая</string>
+    <string name="flow_grid_coarse">Крупная</string>
+    <string name="flow_games">Игры со своим управлением</string>
+    <string name="flow_games_hint">Меняйте управление игры через меню, пока она запущена.</string>
+    <string name="flow_default_for">По умолчанию для</string>
+    <string name="flow_both_modes">Обоих режимов</string>
+    <string name="flow_no_mode">Ни для какого</string>
+    <string name="flow_used_games">Закреплён в играх: %1$d</string>
+    <string name="flow_mine">Мои</string>
+    <string name="flow_community">Сообщество</string>
+    <string name="flow_community_hint">Раскладки от игроков Winlator. Их кнопки отправляют клавиши клавиатуры и мыши.</string>
+    <string name="flow_community_failed">Не удалось загрузить общие раскладки. Проверьте подключение и повторите попытку.</string>
+    <string name="flow_preview">Просмотр</string>
+    <string name="flow_use">Использовать</string>
+    <string name="flow_loading">Загрузка…</string>
+</resources>

@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="flow_controls">Điều khiển</string>
+    <string name="flow_default_profile">Mặc định (%1$s)</string>
+    <string name="flow_game_changes">%1$s: đã đổi %2$d</string>
+    <string name="flow_save_for">Lưu thay đổi cho</string>
+    <string name="flow_save_for_hint">Thay đổi cho một trò chơi được đặt chồng lên hồ sơ của nó.</string>
+    <string name="flow_all_games">Mọi trò chơi</string>
+    <string name="flow_buttons">Nút và cần</string>
+    <string name="flow_layout">Bố cục trên màn hình</string>
+    <string name="flow_use_profile">Dùng điều khiển của hồ sơ</string>
+    <string name="flow_use_profile_hint">Bỏ những gì %1$s đã đổi</string>
+    <string name="flow_all_settings">Mọi cài đặt tay cầm</string>
+    <string name="flow_touch_controls">Điều khiển cảm ứng</string>
+    <string name="flow_touch_type">Loại</string>
+    <string name="flow_show">Hiện</string>
+    <string name="flow_saving_for">Đang lưu cho %1$s</string>
+    <string name="flow_buttons_hint">Chạm vào một điều khiển hoặc nhấn nó trên tay cầm.</string>
+    <string name="flow_press">Nhấn một nút</string>
+    <string name="flow_press_now">Nhấn một nút trên tay cầm…</string>
+    <string name="flow_more_buttons">Nút thiết bị và phím bổ sung</string>
+    <string name="flow_other_controls">Điều khiển khác</string>
+    <string name="flow_profile_binding">Trở về hồ sơ: %1$s</string>
+    <string name="flow_duplicate">Nhân bản</string>
+    <string name="flow_grid">Lưới</string>
+    <string name="flow_grid_fine">Mịn</string>
+    <string name="flow_grid_coarse">Thưa</string>
+    <string name="flow_games">Trò chơi có điều khiển riêng</string>
+    <string name="flow_games_hint">Đổi điều khiển của trò chơi từ menu khi nó đang chạy.</string>
+    <string name="flow_default_for">Mặc định cho</string>
+    <string name="flow_both_modes">Cả hai chế độ</string>
+    <string name="flow_no_mode">Không</string>
+    <string name="flow_used_games">Được %1$d trò chơi ghim</string>
+    <string name="flow_mine">Của tôi</string>
+    <string name="flow_community">Cộng đồng</string>
+    <string name="flow_community_hint">Bố cục do người chơi Winlator chia sẻ. Các nút gửi phím bàn phím và chuột.</string>
+    <string name="flow_community_failed">Không tải được bố cục chia sẻ. Kiểm tra kết nối rồi thử lại.</string>
+    <string name="flow_preview">Xem trước</string>
+    <string name="flow_use">Dùng</string>
+    <string name="flow_loading">Đang tải…</string>
+</resources>

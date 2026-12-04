@@ -116,10 +116,10 @@ class InputSettingsTest {
         compose.setContent { DroidDeckTheme { InputSettingsPage({}, { changed = true }) } }
         compose.onNodeWithTag("input-profile-game").performScrollTo().performClick()
         compose.onNodeWithTag("input-part-physical").performScrollTo().performClick()
-        compose.onNodeWithTag("input-binding-a").performScrollTo().performClick()
+        compose.onNodeWithTag("input-buttons-pad").assertExists()
         compose.onNodeWithText("Disabled", substring = false).performScrollTo().performClick()
         compose.runOnIdle { assertFalse(changed) }
-        compose.onNodeWithTag("input-action-save").performClick()
+        compose.onNodeWithTag("input-buttons-save").performScrollTo().performClick()
         compose.runOnIdle {
             assertTrue(changed)
             val profile = InputProfiles.read(context, InputProfile.GAME)
@@ -137,9 +137,8 @@ class InputSettingsTest {
         compose.onNodeWithTag("input-editor-tools").performClick()
         compose.onNodeWithText(context.getString(R.string.input_editor_add)).performClick()
         compose.onNodeWithText(context.getString(R.string.input_element_button), substring = false).performClick()
-        compose.onNodeWithTag("input-editor-tools").performClick()
-        compose.onNodeWithText(context.getString(R.string.input_properties)).assertExists()
-        compose.onNodeWithText(context.getString(R.string.input_editor_done)).performClick()
+        compose.onNodeWithTag("input-editor-panel").assertExists()
+        compose.onNodeWithTag("input-editor-done").performClick()
         compose.runOnIdle {
             assertTrue(changed)
             val updated = InputLibraries.read(context)
@@ -167,10 +166,10 @@ class InputSettingsTest {
         compose.setContent { DroidDeckTheme { InputSettingsPage({}) } }
         compose.onNodeWithTag("input-profile-desktop").performScrollTo().performClick()
         compose.onNodeWithTag("input-part-physical").performScrollTo().performClick()
-        compose.onNodeWithTag("input-binding-a").performScrollTo().performClick()
-        compose.onNodeWithTag("input-action-save").performClick()
-        compose.onNodeWithTag("input-binding-a").assertExists()
-        compose.onNodeWithText(context.getString(R.string.mode_back)).performClick()
+        compose.onNodeWithText("Disabled", substring = false).performScrollTo().performClick()
+        compose.onNodeWithTag("input-buttons-save").performScrollTo().performClick()
+        compose.onNodeWithTag("input-buttons-pad").assertExists()
+        compose.onNodeWithText(context.getString(R.string.input_editor_done)).performScrollTo().performClick()
         compose.onNodeWithTag("input-part-secondary").assertExists()
         compose.runOnIdle { assertEquals(InputProfiles.AUTO, InputLibraries.read(context).selected) }
     }
@@ -198,6 +197,7 @@ class InputSettingsTest {
         compose.onNodeWithText(context.getString(R.string.input_editor_add)).performClick()
         compose.onNodeWithText(context.getString(R.string.input_element_button)).performClick()
         compose.onNodeWithTag("input-layout-canvas").performTouchInput { click(center) }
+        compose.onNodeWithText(context.getString(R.string.common_close)).performScrollTo().performClick()
         compose.onNodeWithTag("input-editor-tools").performClick()
         compose.onNodeWithText(context.getString(R.string.input_hide_tools)).performClick()
         compose.onNodeWithText(context.getString(R.string.input_editor_add)).assertDoesNotExist()
@@ -462,19 +462,77 @@ class InputSettingsTest {
         com.droiddeck.launcher.input.ControllerPrefs.setSnap(context, true)
     }
 
-    @Test fun quickButtonTogglesHideBuiltInButtonsWithoutDeletingThem() {
-        compose.setContent { DroidDeckTheme { InputSettingsPage({}) } }
-        compose.onNodeWithTag("input-profile-game").performScrollTo().performClick()
-        compose.onNodeWithTag("input-part-primary").performScrollTo().performClick()
-        val before = InputLibraries.read(context).layout("game", InputRole.PRIMARY)!!
-        compose.onNodeWithTag("setting-quick-keyboard").performScrollTo().performClick()
+    @Test fun quickButtonTogglesInTheEditorHideBuiltInButtonsWithoutDeletingThem() {
+        val library = InputLibraries.read(context)
+        val before = library.layout("game", InputRole.PRIMARY)!!
+        val round = mutableStateOf(0)
+        compose.setContent { DroidDeckTheme { androidx.compose.runtime.key(round.value) { InputSurfaceDialog("game", {}, {}, role = InputRole.PRIMARY,
+            layoutId = before.id, bindingsId = library.profile("game").binding(InputRole.PRIMARY)) } } }
+        compose.onNodeWithTag("input-editor-tools").performClick()
+        compose.onNodeWithTag("setting-editor-quick-keyboard").performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.input_editor_done)).performScrollTo().performClick()
         compose.runOnIdle {
             val after = InputLibraries.read(context).layout("game", InputRole.PRIMARY)!!
-            assertEquals(before.elements, after.elements)
+            assertEquals(before.elements.map { it.id }, after.elements.map { it.id })
             assertEquals(setOf(InputCommand.KEYBOARD), after.style.hidden)
+            round.value = 1
         }
-        compose.onNodeWithTag("setting-quick-keyboard").performScrollTo().performClick()
+        compose.onNodeWithTag("input-editor-tools").performClick()
+        compose.onNodeWithTag("setting-editor-quick-keyboard").performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.input_editor_done)).performScrollTo().performClick()
         compose.runOnIdle { assertTrue(InputLibraries.read(context).layout("game", InputRole.PRIMARY)!!.style.hidden.isEmpty()) }
+    }
+
+    @Test fun duplicatingACustomButtonCopiesWhatItDoes() {
+        val library = InputLibraries.read(context)
+        val layout = library.layout("game", InputRole.SECONDARY)!!
+        compose.setContent { DroidDeckTheme { InputSurfaceDialog("game", {}, {}, role = InputRole.PRIMARY,
+            layoutId = layout.id, bindingsId = library.profile("game").binding(InputRole.SECONDARY)) } }
+        compose.onNodeWithTag("input-editor-tools").performClick()
+        compose.onNodeWithText(context.getString(R.string.input_editor_add)).performClick()
+        compose.onNodeWithText(context.getString(R.string.input_element_button), substring = false).performClick()
+        compose.onNodeWithText(context.getString(R.string.input_route_local), substring = false).performScrollTo().performClick()
+        compose.onNodeWithTag("input-editor-duplicate").performScrollTo().performClick()
+        compose.onNodeWithTag("input-editor-done").performClick()
+        compose.runOnIdle {
+            val updated = InputLibraries.read(context)
+            val added = updated.layout("game", InputRole.SECONDARY)!!.elements.filter { e -> layout.elements.none { it.id == e.id } }
+            assertEquals(2, added.size)
+            val profile = updated.compile("game")
+            assertEquals(InputAction.Keys(listOf(28)), profile.elementAction(InputRole.SECONDARY, added[0].id, added[0].control))
+            assertEquals(InputAction.Keys(listOf(28)), profile.elementAction(InputRole.SECONDARY, added[1].id, added[1].control))
+            assertEquals(added[0].x + .03f, added[1].x, .001f)
+        }
+    }
+
+    @Test fun theProfilePageSetsWhatItIsTheDefaultFor() {
+        InputLibraries.update(context) { it.duplicateProfile(InputProfile.GAME, "Racing", "racing") }
+        compose.setContent { DroidDeckTheme { InputSettingsPage({}) } }
+        compose.onNodeWithTag("input-profile-racing").performScrollTo().performClick()
+        compose.onNodeWithTag("setting-profile-default").performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.flow_both_modes)).performClick()
+        compose.runOnIdle {
+            val library = InputLibraries.read(context)
+            assertEquals("racing", library.steam); assertEquals("racing", library.desktop)
+        }
+        compose.onNodeWithTag("setting-profile-default").performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.flow_no_mode)).performClick()
+        compose.runOnIdle {
+            val library = InputLibraries.read(context)
+            assertEquals(InputProfile.GAME, library.steam); assertEquals(InputProfile.DESKTOP, library.desktop)
+        }
+    }
+
+    @Test fun gamesWithTheirOwnControlsAreListedAndCanBeReset() {
+        InputLibraries.update(context) { l -> l.withGamePart(false, "620", "Portal 2", InputRole.PHYSICAL).let { forked ->
+            val id = forked.activePart(false, InputRole.PHYSICAL, "620").bindings
+            forked.withPreset(forked.preset(id).let { it.copy(controls = it.controls + (InputControl.A to InputAction.Disabled)) })
+        } }
+        compose.setContent { DroidDeckTheme { InputSettingsPage({}) } }
+        compose.onNodeWithTag("input-game-620").performScrollTo().assertExists()
+        compose.onAllNodesWithText("Portal 2", substring = true).onFirst().assertExists()
+        compose.onNodeWithText(context.getString(R.string.ctrl_reset)).performScrollTo().performClick()
+        compose.runOnIdle { assertTrue(InputLibraries.read(context).games.isEmpty()) }
     }
 
     @Test fun layoutsCanBeImportedAndExported() {
@@ -587,11 +645,10 @@ class InputSettingsTest {
         }
         val moved = compose.runOnIdle { editor().rendered().associateBy { it.id } }
         assertEquals(resized.getValue("legacy:b").x - .1f, moved.getValue("legacy:b").x, .002f)
-        compose.onNodeWithTag("input-editor-tools").performClick()
         compose.runOnIdle { editor().onSelect("legacy:a") }
         slider().assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "100%"))
         slider().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(120f) }
-        compose.onNodeWithText(context.getString(R.string.input_editor_undo)).performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.input_editor_undo)).performClick()
         val undone = compose.runOnIdle { editor().rendered().associateBy { it.id } }
         assertEquals(moved.getValue("legacy:b").x, undone.getValue("legacy:b").x, .0001f)
         assertEquals(resized.getValue("legacy:a").width, undone.getValue("legacy:a").width, .0001f)

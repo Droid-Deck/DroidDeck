@@ -138,6 +138,8 @@ object SessionState {
     @Volatile var secondScreenMode = com.droiddeck.launcher.input.SecondScreenMode.NONE
     @Volatile var bottomMenu = false
     @Volatile var secondScreenDisplay = -1
+    /** The game whose own controls apply now, keyed like its other per-game session settings. */
+    @Volatile var inputGame: String? = null
     @Volatile var secondScreenAutoOpened = false
     @Volatile var secondScreenProvisional = false
     @Volatile var secondScreenAutomatic = false

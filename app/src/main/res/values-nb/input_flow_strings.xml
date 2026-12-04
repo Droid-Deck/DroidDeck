@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="flow_controls">Kontroller</string>
+    <string name="flow_default_profile">Standard (%1$s)</string>
+    <string name="flow_game_changes">%1$s: %2$d endret</string>
+    <string name="flow_save_for">Lagre endringer for</string>
+    <string name="flow_save_for_hint">Endringer for ett spill legges oppå profilen til spillet.</string>
+    <string name="flow_all_games">Alle spill</string>
+    <string name="flow_buttons">Knapper og stikker</string>
+    <string name="flow_layout">Skjermoppsett</string>
+    <string name="flow_use_profile">Bruk profilens kontroller</string>
+    <string name="flow_use_profile_hint">Fjerner det %1$s har endret</string>
+    <string name="flow_all_settings">Alle kontrollerinnstillinger</string>
+    <string name="flow_touch_controls">Berøringskontroller</string>
+    <string name="flow_touch_type">Type</string>
+    <string name="flow_show">Vis</string>
+    <string name="flow_saving_for">Lagrer for %1$s</string>
+    <string name="flow_buttons_hint">Trykk på en kontroll, eller trykk den på kontrolleren.</string>
+    <string name="flow_press">Trykk på en knapp</string>
+    <string name="flow_press_now">Trykk på en knapp på kontrolleren…</string>
+    <string name="flow_more_buttons">Enhetsknapper og ekstra taster</string>
+    <string name="flow_other_controls">Andre kontroller</string>
+    <string name="flow_profile_binding">Tilbake til profilen: %1$s</string>
+    <string name="flow_duplicate">Dupliser</string>
+    <string name="flow_grid">Rutenett</string>
+    <string name="flow_grid_fine">Fint</string>
+    <string name="flow_grid_coarse">Grovt</string>
+    <string name="flow_games">Spill med egne kontroller</string>
+    <string name="flow_games_hint">Endre kontrollene til et spill i menyen mens det kjører.</string>
+    <string name="flow_default_for">Standard for</string>
+    <string name="flow_both_modes">Begge moduser</string>
+    <string name="flow_no_mode">Ingen</string>
+    <string name="flow_used_games">Festet av %1$d spill</string>
+    <string name="flow_mine">Mine</string>
+    <string name="flow_community">Fellesskap</string>
+    <string name="flow_community_hint">Oppsett delt av Winlator-spillere. Knappene sender tastatur- og musetaster.</string>
+    <string name="flow_community_failed">Kunne ikke laste inn de delte oppsettene. Sjekk tilkoblingen og prøv igjen.</string>
+    <string name="flow_preview">Forhåndsvis</string>
+    <string name="flow_use">Bruk</string>
+    <string name="flow_loading">Laster inn…</string>
+</resources>

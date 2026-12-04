@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="flow_controls">Sterowanie</string>
+    <string name="flow_default_profile">Domyślny (%1$s)</string>
+    <string name="flow_game_changes">%1$s: zmieniono %2$d</string>
+    <string name="flow_save_for">Zapisuj zmiany dla</string>
+    <string name="flow_save_for_hint">Zmiany dla jednej gry nakładają się na jej profil.</string>
+    <string name="flow_all_games">Wszystkich gier</string>
+    <string name="flow_buttons">Przyciski i gałki</string>
+    <string name="flow_layout">Układ na ekranie</string>
+    <string name="flow_use_profile">Użyj sterowania z profilu</string>
+    <string name="flow_use_profile_hint">Odrzuca to, co zmieniono dla %1$s</string>
+    <string name="flow_all_settings">Wszystkie ustawienia kontrolera</string>
+    <string name="flow_touch_controls">Sterowanie dotykowe</string>
+    <string name="flow_touch_type">Rodzaj</string>
+    <string name="flow_show">Pokazuj</string>
+    <string name="flow_saving_for">Zapisywanie dla %1$s</string>
+    <string name="flow_buttons_hint">Dotknij elementu sterowania lub naciśnij go na kontrolerze.</string>
+    <string name="flow_press">Naciśnij przycisk</string>
+    <string name="flow_press_now">Naciśnij przycisk na kontrolerze…</string>
+    <string name="flow_more_buttons">Przyciski urządzenia i dodatkowe klawisze</string>
+    <string name="flow_other_controls">Inne elementy sterowania</string>
+    <string name="flow_profile_binding">Wróć do profilu: %1$s</string>
+    <string name="flow_duplicate">Duplikuj</string>
+    <string name="flow_grid">Siatka</string>
+    <string name="flow_grid_fine">Drobna</string>
+    <string name="flow_grid_coarse">Gruba</string>
+    <string name="flow_games">Gry z własnym sterowaniem</string>
+    <string name="flow_games_hint">Zmień sterowanie gry z menu, gdy jest uruchomiona.</string>
+    <string name="flow_default_for">Domyślny dla</string>
+    <string name="flow_both_modes">Obu trybów</string>
+    <string name="flow_no_mode">Żadnego</string>
+    <string name="flow_used_games">Przypięty przez gry: %1$d</string>
+    <string name="flow_mine">Moje</string>
+    <string name="flow_community">Społeczność</string>
+    <string name="flow_community_hint">Układy udostępnione przez graczy Winlatora. Ich przyciski wysyłają klawisze klawiatury i myszy.</string>
+    <string name="flow_community_failed">Nie udało się wczytać udostępnionych układów. Sprawdź połączenie i spróbuj ponownie.</string>
+    <string name="flow_preview">Podgląd</string>
+    <string name="flow_use">Użyj</string>
+    <string name="flow_loading">Wczytywanie…</string>
+</resources>

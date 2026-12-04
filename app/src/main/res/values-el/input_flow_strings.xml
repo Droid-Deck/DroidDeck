@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="flow_controls">Χειριστήρια</string>
+    <string name="flow_default_profile">Προεπιλογή (%1$s)</string>
+    <string name="flow_game_changes">%1$s: %2$d αλλαγές</string>
+    <string name="flow_save_for">Αποθήκευση αλλαγών για</string>
+    <string name="flow_save_for_hint">Οι αλλαγές για ένα παιχνίδι μπαίνουν πάνω από το προφίλ του.</string>
+    <string name="flow_all_games">Όλα τα παιχνίδια</string>
+    <string name="flow_buttons">Κουμπιά και μοχλοί</string>
+    <string name="flow_layout">Διάταξη στην οθόνη</string>
+    <string name="flow_use_profile">Χρήση των χειριστηρίων του προφίλ</string>
+    <string name="flow_use_profile_hint">Καταργεί ό,τι άλλαξε το %1$s</string>
+    <string name="flow_all_settings">Όλες οι ρυθμίσεις χειριστηρίου</string>
+    <string name="flow_touch_controls">Χειριστήρια αφής</string>
+    <string name="flow_touch_type">Τύπος</string>
+    <string name="flow_show">Εμφάνιση</string>
+    <string name="flow_saving_for">Αποθήκευση για %1$s</string>
+    <string name="flow_buttons_hint">Πατήστε ένα στοιχείο ή πατήστε το στο χειριστήριό σας.</string>
+    <string name="flow_press">Πατήστε ένα κουμπί</string>
+    <string name="flow_press_now">Πατήστε ένα κουμπί στο χειριστήριό σας…</string>
+    <string name="flow_more_buttons">Κουμπιά συσκευής και επιπλέον πλήκτρα</string>
+    <string name="flow_other_controls">Άλλα στοιχεία</string>
+    <string name="flow_profile_binding">Πίσω στο προφίλ: %1$s</string>
+    <string name="flow_duplicate">Αντίγραφο</string>
+    <string name="flow_grid">Πλέγμα</string>
+    <string name="flow_grid_fine">Πυκνό</string>
+    <string name="flow_grid_coarse">Αραιό</string>
+    <string name="flow_games">Παιχνίδια με δικά τους χειριστήρια</string>
+    <string name="flow_games_hint">Αλλάξτε τα χειριστήρια ενός παιχνιδιού από το μενού όσο τρέχει.</string>
+    <string name="flow_default_for">Προεπιλογή για</string>
+    <string name="flow_both_modes">Και τις δύο λειτουργίες</string>
+    <string name="flow_no_mode">Καμία</string>
+    <string name="flow_used_games">Καρφιτσωμένο από %1$d παιχνίδια</string>
+    <string name="flow_mine">Δικές μου</string>
+    <string name="flow_community">Κοινότητα</string>
+    <string name="flow_community_hint">Διατάξεις που μοιράστηκαν παίκτες του Winlator. Τα κουμπιά τους στέλνουν πλήκτρα πληκτρολογίου και ποντικιού.</string>
+    <string name="flow_community_failed">Δεν ήταν δυνατή η φόρτωση των κοινόχρηστων διατάξεων. Ελέγξτε τη σύνδεση και δοκιμάστε ξανά.</string>
+    <string name="flow_preview">Προεπισκόπηση</string>
+    <string name="flow_use">Χρήση</string>
+    <string name="flow_loading">Φόρτωση…</string>
+</resources>

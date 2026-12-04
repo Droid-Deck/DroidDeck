@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="flow_controls">การควบคุม</string>
+    <string name="flow_default_profile">ค่าเริ่มต้น (%1$s)</string>
+    <string name="flow_game_changes">%1$s: เปลี่ยน %2$d รายการ</string>
+    <string name="flow_save_for">บันทึกการเปลี่ยนแปลงสำหรับ</string>
+    <string name="flow_save_for_hint">การเปลี่ยนแปลงของเกมหนึ่งจะซ้อนทับโปรไฟล์ของเกมนั้น</string>
+    <string name="flow_all_games">ทุกเกม</string>
+    <string name="flow_buttons">ปุ่มและแท่งควบคุม</string>
+    <string name="flow_layout">เลย์เอาต์บนหน้าจอ</string>
+    <string name="flow_use_profile">ใช้การควบคุมของโปรไฟล์</string>
+    <string name="flow_use_profile_hint">ลบสิ่งที่ %1$s เปลี่ยนไว้</string>
+    <string name="flow_all_settings">การตั้งค่าคอนโทรลเลอร์ทั้งหมด</string>
+    <string name="flow_touch_controls">การควบคุมแบบสัมผัส</string>
+    <string name="flow_touch_type">ประเภท</string>
+    <string name="flow_show">แสดง</string>
+    <string name="flow_saving_for">กำลังบันทึกสำหรับ %1$s</string>
+    <string name="flow_buttons_hint">แตะตัวควบคุม หรือกดบนคอนโทรลเลอร์ของคุณ</string>
+    <string name="flow_press">กดปุ่ม</string>
+    <string name="flow_press_now">กดปุ่มบนคอนโทรลเลอร์ของคุณ…</string>
+    <string name="flow_more_buttons">ปุ่มของอุปกรณ์และปุ่มเพิ่มเติม</string>
+    <string name="flow_other_controls">ตัวควบคุมอื่น</string>
+    <string name="flow_profile_binding">กลับไปใช้โปรไฟล์: %1$s</string>
+    <string name="flow_duplicate">ทำสำเนา</string>
+    <string name="flow_grid">ตาราง</string>
+    <string name="flow_grid_fine">ละเอียด</string>
+    <string name="flow_grid_coarse">หยาบ</string>
+    <string name="flow_games">เกมที่มีการควบคุมของตัวเอง</string>
+    <string name="flow_games_hint">เปลี่ยนการควบคุมของเกมจากเมนูขณะเกมกำลังทำงาน</string>
+    <string name="flow_default_for">ค่าเริ่มต้นสำหรับ</string>
+    <string name="flow_both_modes">ทั้งสองโหมด</string>
+    <string name="flow_no_mode">ไม่มี</string>
+    <string name="flow_used_games">ปักหมุดโดย %1$d เกม</string>
+    <string name="flow_mine">ของฉัน</string>
+    <string name="flow_community">ชุมชน</string>
+    <string name="flow_community_hint">เลย์เอาต์ที่ผู้เล่น Winlator แชร์ไว้ ปุ่มจะส่งปุ่มคีย์บอร์ดและเมาส์</string>
+    <string name="flow_community_failed">โหลดเลย์เอาต์ที่แชร์ไม่ได้ ตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง</string>
+    <string name="flow_preview">ดูตัวอย่าง</string>
+    <string name="flow_use">ใช้</string>
+    <string name="flow_loading">กำลังโหลด…</string>
+</resources>

@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="flow_controls">Ohjaimet</string>
+    <string name="flow_default_profile">Oletus (%1$s)</string>
+    <string name="flow_game_changes">%1$s: %2$d muutettu</string>
+    <string name="flow_save_for">Tallenna muutokset</string>
+    <string name="flow_save_for_hint">Yhden pelin muutokset lisätään sen profiilin päälle.</string>
+    <string name="flow_all_games">Kaikki pelit</string>
+    <string name="flow_buttons">Painikkeet ja tikut</string>
+    <string name="flow_layout">Näytön asettelu</string>
+    <string name="flow_use_profile">Käytä profiilin ohjaimia</string>
+    <string name="flow_use_profile_hint">Poistaa pelin %1$s muutokset</string>
+    <string name="flow_all_settings">Kaikki ohjainasetukset</string>
+    <string name="flow_touch_controls">Kosketusohjaimet</string>
+    <string name="flow_touch_type">Tyyppi</string>
+    <string name="flow_show">Näytä</string>
+    <string name="flow_saving_for">Tallennetaan: %1$s</string>
+    <string name="flow_buttons_hint">Napauta ohjainta tai paina sitä ohjaimessasi.</string>
+    <string name="flow_press">Paina painiketta</string>
+    <string name="flow_press_now">Paina ohjaimesi painiketta…</string>
+    <string name="flow_more_buttons">Laitteen painikkeet ja lisänäppäimet</string>
+    <string name="flow_other_controls">Muut ohjaimet</string>
+    <string name="flow_profile_binding">Takaisin profiiliin: %1$s</string>
+    <string name="flow_duplicate">Monista</string>
+    <string name="flow_grid">Ruudukko</string>
+    <string name="flow_grid_fine">Tiheä</string>
+    <string name="flow_grid_coarse">Harva</string>
+    <string name="flow_games">Pelit omilla ohjaimilla</string>
+    <string name="flow_games_hint">Muuta pelin ohjaimia valikosta pelin ollessa käynnissä.</string>
+    <string name="flow_default_for">Oletus tilalle</string>
+    <string name="flow_both_modes">Molemmat tilat</string>
+    <string name="flow_no_mode">Ei mikään</string>
+    <string name="flow_used_games">Kiinnittänyt %1$d peliä</string>
+    <string name="flow_mine">Omat</string>
+    <string name="flow_community">Yhteisö</string>
+    <string name="flow_community_hint">Winlator-pelaajien jakamat asettelut. Niiden painikkeet lähettävät näppäimistön ja hiiren painalluksia.</string>
+    <string name="flow_community_failed">Jaettuja asetteluja ei voitu ladata. Tarkista yhteys ja yritä uudelleen.</string>
+    <string name="flow_preview">Esikatselu</string>
+    <string name="flow_use">Käytä</string>
+    <string name="flow_loading">Ladataan…</string>
+</resources>

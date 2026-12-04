@@ -1,0 +1,78 @@
+package com.droiddeck.launcher.ui
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import com.droiddeck.launcher.R
+import com.droiddeck.launcher.input.*
+import com.droiddeck.launcher.session.SessionPrefs
+
+/** The library as it is saved now, re-read whenever something else saves it. */
+@Composable
+internal fun rememberInputLibrary(): State<InputLibrary> {
+    val context = LocalContext.current
+    val library = remember { mutableStateOf(InputLibraries.read(context)) }
+    DisposableEffect(context) {
+        val preferences = context.getSharedPreferences("input-profiles", Context.MODE_PRIVATE)
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key -> if (key == "library") library.value = InputLibraries.read(context) }
+        preferences.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    return library
+}
+
+/** The session menu's Controls section: which profile applies, whether changes are for this game, and the two editors. */
+@Composable
+internal fun DrawerControlsGroup(host: MenuHost, a: DrawerActions, track: (String) -> Modifier) {
+    val context = LocalContext.current
+    val library by rememberInputLibrary()
+    var forAll by remember { mutableStateOf(SessionPrefs.inputForAllGames(context)) }
+    var failure by remember { mutableStateOf<String?>(null) }
+    val game = a.inputGame
+    val gameScope = game != null && !forAll
+    fun update(change: (InputLibrary) -> InputLibrary) {
+        runCatching { InputLibraries.update(context, change) }.onSuccess { a.onInputSelection(null) }
+            .onFailure { failure = it.message ?: context.getString(R.string.input_save_failed) }
+    }
+    val gameKey = game?.first
+    val active = library.profile(library.activeId(a.desktop, gameKey))
+    val changes = gameKey?.let { library.gameChanges(a.desktop, it) } ?: 0
+    val own = gameKey?.let { library.games[it] }
+    val defaultName = library.profile(library.defaultId(a.desktop)).name
+    val profiles = listOf(InputProfiles.AUTO to stringResource(R.string.flow_default_profile, defaultName)) + library.profiles.map { it.id to it.name }
+    val selected = if (gameScope) own?.profile ?: InputProfiles.AUTO else library.selection(a.desktop).profile
+    val detail = listOfNotNull(active.name, if (changes > 0 && game != null) stringResource(R.string.flow_game_changes, game.second, changes) else null).joinToString(" · ")
+    SettingsGroup(stringResource(R.string.flow_controls), key = "controller-input", detail = detail) {
+        ChoiceRow(host, "input-profile", stringResource(R.string.input_profile), null, profiles, selected, chipModifier = track("input-profile")) { id ->
+            if (gameScope && game != null) update { it.withGameProfile(game.first, game.second, id.takeUnless { it == InputProfiles.AUTO }) }
+            else update { it.selectProfile(a.desktop, id) }
+        }
+        if (game != null) ChoiceRow(host, "input-scope", stringResource(R.string.flow_save_for), stringResource(R.string.flow_save_for_hint),
+            listOf(false to game.second, true to stringResource(R.string.flow_all_games)), forAll, chipModifier = track("input-scope")) {
+            forAll = it; SessionPrefs.setInputForAllGames(context, it)
+        }
+        val physical = if (gameKey != null && own?.parts?.containsKey(InputRole.PHYSICAL) == true)
+            stringResource(R.string.flow_game_changes, game.second, library.gameChanges(a.desktop, gameKey, InputRole.PHYSICAL))
+            else active.name
+        ActionRow(stringResource(R.string.flow_buttons), physical, stringResource(R.string.ctrl_edit), a.onEditButtons,
+            modifier = track("input-buttons").testTag("input-edit-buttons"))
+        a.onEditLayout?.let { edit ->
+            val layoutName = if (a.oscMode == SessionPrefs.OSC_STEAM_TOUCH && a.steam) stringResource(R.string.osc_steam_layout)
+                else library.activeLayout(a.desktop, InputRole.PRIMARY, gameKey)?.name
+            ActionRow(stringResource(R.string.flow_layout), layoutName, stringResource(R.string.ctrl_edit), edit,
+                modifier = track("input-layout").testTag("input-edit-layout"))
+        }
+        if (gameKey != null && own != null) ActionRow(stringResource(R.string.flow_use_profile), stringResource(R.string.flow_use_profile_hint, game.second),
+            stringResource(R.string.ctrl_reset), { update { it.resetGame(gameKey) } }, modifier = track("input-game-reset").testTag("input-game-reset"))
+        ActionRow(stringResource(R.string.flow_all_settings), null, stringResource(R.string.ctrl_edit), a.onInputSettings,
+            modifier = track("input-settings").testTag("input-profile-edit"))
+    }
+    failure?.let { message -> AlertDialog(onDismissRequest = { failure = null }, title = { Text(stringResource(R.string.input_save_failed)) },
+        text = { Text(message) }, confirmButton = { PadTextButton(onClick = { failure = null }) { Text(stringResource(R.string.common_ok)) } }) }
+}

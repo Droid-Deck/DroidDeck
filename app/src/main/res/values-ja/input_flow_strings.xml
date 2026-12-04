@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="flow_controls">操作</string>
+    <string name="flow_default_profile">デフォルト (%1$s)</string>
+    <string name="flow_game_changes">%1$s: %2$d 件変更</string>
+    <string name="flow_save_for">変更の保存先</string>
+    <string name="flow_save_for_hint">ゲームごとの変更はそのプロファイルの上に重ねて適用されます。</string>
+    <string name="flow_all_games">すべてのゲーム</string>
+    <string name="flow_buttons">ボタンとスティック</string>
+    <string name="flow_layout">画面上のレイアウト</string>
+    <string name="flow_use_profile">プロファイルの操作を使う</string>
+    <string name="flow_use_profile_hint">%1$s の変更を取り消します</string>
+    <string name="flow_all_settings">すべてのコントローラー設定</string>
+    <string name="flow_touch_controls">タッチ操作</string>
+    <string name="flow_touch_type">種類</string>
+    <string name="flow_show">表示</string>
+    <string name="flow_saving_for">%1$s に保存中</string>
+    <string name="flow_buttons_hint">操作をタップするか、コントローラーで押してください。</string>
+    <string name="flow_press">ボタンを押す</string>
+    <string name="flow_press_now">コントローラーのボタンを押してください…</string>
+    <string name="flow_more_buttons">デバイスのボタンと追加キー</string>
+    <string name="flow_other_controls">その他の操作</string>
+    <string name="flow_profile_binding">プロファイルに戻す: %1$s</string>
+    <string name="flow_duplicate">複製</string>
+    <string name="flow_grid">グリッド</string>
+    <string name="flow_grid_fine">細かい</string>
+    <string name="flow_grid_coarse">粗い</string>
+    <string name="flow_games">専用の操作があるゲーム</string>
+    <string name="flow_games_hint">ゲームの実行中にメニューから操作を変更できます。</string>
+    <string name="flow_default_for">デフォルトにするモード</string>
+    <string name="flow_both_modes">両方のモード</string>
+    <string name="flow_no_mode">なし</string>
+    <string name="flow_used_games">%1$d 本のゲームで固定</string>
+    <string name="flow_mine">自分</string>
+    <string name="flow_community">コミュニティ</string>
+    <string name="flow_community_hint">Winlator プレイヤーが共有したレイアウトです。ボタンはキーボードとマウスのキーを送ります。</string>
+    <string name="flow_community_failed">共有レイアウトを読み込めませんでした。接続を確認してもう一度お試しください。</string>
+    <string name="flow_preview">プレビュー</string>
+    <string name="flow_use">使う</string>
+    <string name="flow_loading">読み込み中…</string>
+</resources>

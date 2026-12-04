@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="flow_controls">Controlos</string>
+    <string name="flow_default_profile">Predefinido (%1$s)</string>
+    <string name="flow_game_changes">%1$s: %2$d alterados</string>
+    <string name="flow_save_for">Guardar alterações para</string>
+    <string name="flow_save_for_hint">As alterações de um jogo ficam por cima do respetivo perfil.</string>
+    <string name="flow_all_games">Todos os jogos</string>
+    <string name="flow_buttons">Botões e manípulos</string>
+    <string name="flow_layout">Disposição no ecrã</string>
+    <string name="flow_use_profile">Usar os controlos do perfil</string>
+    <string name="flow_use_profile_hint">Descarta o que %1$s alterou</string>
+    <string name="flow_all_settings">Todas as definições do comando</string>
+    <string name="flow_touch_controls">Controlos táteis</string>
+    <string name="flow_touch_type">Tipo</string>
+    <string name="flow_show">Mostrar</string>
+    <string name="flow_saving_for">A guardar para %1$s</string>
+    <string name="flow_buttons_hint">Toque num controlo ou prima-o no seu comando.</string>
+    <string name="flow_press">Premir um botão</string>
+    <string name="flow_press_now">Prima um botão no seu comando…</string>
+    <string name="flow_more_buttons">Botões do dispositivo e teclas extra</string>
+    <string name="flow_other_controls">Outros controlos</string>
+    <string name="flow_profile_binding">Voltar ao perfil: %1$s</string>
+    <string name="flow_duplicate">Duplicar</string>
+    <string name="flow_grid">Grelha</string>
+    <string name="flow_grid_fine">Fina</string>
+    <string name="flow_grid_coarse">Larga</string>
+    <string name="flow_games">Jogos com controlos próprios</string>
+    <string name="flow_games_hint">Altere os controlos de um jogo no menu enquanto está a correr.</string>
+    <string name="flow_default_for">Predefinido para</string>
+    <string name="flow_both_modes">Ambos os modos</string>
+    <string name="flow_no_mode">Nenhum</string>
+    <string name="flow_used_games">Fixado por %1$d jogos</string>
+    <string name="flow_mine">Os meus</string>
+    <string name="flow_community">Comunidade</string>
+    <string name="flow_community_hint">Disposições partilhadas por jogadores do Winlator. Os botões enviam teclas de teclado e rato.</string>
+    <string name="flow_community_failed">Não foi possível carregar as disposições partilhadas. Verifique a ligação e tente novamente.</string>
+    <string name="flow_preview">Pré-visualizar</string>
+    <string name="flow_use">Usar</string>
+    <string name="flow_loading">A carregar…</string>
+</resources>

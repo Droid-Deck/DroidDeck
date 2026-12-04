@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="flow_controls">Besturing</string>
+    <string name="flow_default_profile">Standaard (%1$s)</string>
+    <string name="flow_game_changes">%1$s: %2$d gewijzigd</string>
+    <string name="flow_save_for">Wijzigingen opslaan voor</string>
+    <string name="flow_save_for_hint">Wijzigingen voor één game komen bovenop zijn profiel.</string>
+    <string name="flow_all_games">Alle games</string>
+    <string name="flow_buttons">Knoppen en sticks</string>
+    <string name="flow_layout">Schermindeling</string>
+    <string name="flow_use_profile">Besturing van het profiel gebruiken</string>
+    <string name="flow_use_profile_hint">Verwijdert wat %1$s heeft gewijzigd</string>
+    <string name="flow_all_settings">Alle controllerinstellingen</string>
+    <string name="flow_touch_controls">Aanraakbesturing</string>
+    <string name="flow_touch_type">Soort</string>
+    <string name="flow_show">Tonen</string>
+    <string name="flow_saving_for">Opslaan voor %1$s</string>
+    <string name="flow_buttons_hint">Tik op een bedieningselement of druk erop op je controller.</string>
+    <string name="flow_press">Druk op een knop</string>
+    <string name="flow_press_now">Druk op een knop van je controller…</string>
+    <string name="flow_more_buttons">Apparaatknoppen en extra toetsen</string>
+    <string name="flow_other_controls">Andere bediening</string>
+    <string name="flow_profile_binding">Terug naar profiel: %1$s</string>
+    <string name="flow_duplicate">Dupliceren</string>
+    <string name="flow_grid">Raster</string>
+    <string name="flow_grid_fine">Fijn</string>
+    <string name="flow_grid_coarse">Grof</string>
+    <string name="flow_games">Games met eigen besturing</string>
+    <string name="flow_games_hint">Wijzig de besturing van een game via het menu terwijl hij draait.</string>
+    <string name="flow_default_for">Standaard voor</string>
+    <string name="flow_both_modes">Beide modi</string>
+    <string name="flow_no_mode">Geen</string>
+    <string name="flow_used_games">Vastgezet door %1$d games</string>
+    <string name="flow_mine">Van mij</string>
+    <string name="flow_community">Community</string>
+    <string name="flow_community_hint">Indelingen gedeeld door Winlator-spelers. Hun knoppen sturen toetsenbord- en muistoetsen.</string>
+    <string name="flow_community_failed">Kan de gedeelde indelingen niet laden. Controleer de verbinding en probeer het opnieuw.</string>
+    <string name="flow_preview">Voorbeeld</string>
+    <string name="flow_use">Gebruiken</string>
+    <string name="flow_loading">Laden…</string>
+</resources>

@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="flow_controls">Ovládání</string>
+    <string name="flow_default_profile">Výchozí (%1$s)</string>
+    <string name="flow_game_changes">%1$s: změněno %2$d</string>
+    <string name="flow_save_for">Ukládat změny pro</string>
+    <string name="flow_save_for_hint">Změny pro jednu hru se přidávají k jejímu profilu.</string>
+    <string name="flow_all_games">Všechny hry</string>
+    <string name="flow_buttons">Tlačítka a páčky</string>
+    <string name="flow_layout">Rozložení na obrazovce</string>
+    <string name="flow_use_profile">Použít ovládání z profilu</string>
+    <string name="flow_use_profile_hint">Zahodí, co se pro %1$s změnilo</string>
+    <string name="flow_all_settings">Všechna nastavení ovladače</string>
+    <string name="flow_touch_controls">Dotykové ovládání</string>
+    <string name="flow_touch_type">Typ</string>
+    <string name="flow_show">Zobrazit</string>
+    <string name="flow_saving_for">Ukládání pro %1$s</string>
+    <string name="flow_buttons_hint">Klepněte na ovládací prvek nebo ho stiskněte na ovladači.</string>
+    <string name="flow_press">Stisknout tlačítko</string>
+    <string name="flow_press_now">Stiskněte tlačítko na ovladači…</string>
+    <string name="flow_more_buttons">Tlačítka zařízení a další klávesy</string>
+    <string name="flow_other_controls">Další ovládací prvky</string>
+    <string name="flow_profile_binding">Zpět na profil: %1$s</string>
+    <string name="flow_duplicate">Duplikovat</string>
+    <string name="flow_grid">Mřížka</string>
+    <string name="flow_grid_fine">Jemná</string>
+    <string name="flow_grid_coarse">Hrubá</string>
+    <string name="flow_games">Hry s vlastním ovládáním</string>
+    <string name="flow_games_hint">Ovládání hry změníte v nabídce, když hra běží.</string>
+    <string name="flow_default_for">Výchozí pro</string>
+    <string name="flow_both_modes">Oba režimy</string>
+    <string name="flow_no_mode">Žádný</string>
+    <string name="flow_used_games">Připnuto hrami: %1$d</string>
+    <string name="flow_mine">Moje</string>
+    <string name="flow_community">Komunita</string>
+    <string name="flow_community_hint">Rozložení sdílená hráči Winlatoru. Jejich tlačítka posílají klávesy klávesnice a myši.</string>
+    <string name="flow_community_failed">Sdílená rozložení se nepodařilo načíst. Zkontrolujte připojení a zkuste to znovu.</string>
+    <string name="flow_preview">Náhled</string>
+    <string name="flow_use">Použít</string>
+    <string name="flow_loading">Načítání…</string>
+</resources>

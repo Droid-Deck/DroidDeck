@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="flow_controls">कंट्रोल</string>
+    <string name="flow_default_profile">डिफ़ॉल्ट (%1$s)</string>
+    <string name="flow_game_changes">%1$s: %2$d बदले गए</string>
+    <string name="flow_save_for">बदलाव इसके लिए सहेजें</string>
+    <string name="flow_save_for_hint">किसी एक गेम के बदलाव उसकी प्रोफ़ाइल के ऊपर लागू होते हैं।</string>
+    <string name="flow_all_games">सभी गेम</string>
+    <string name="flow_buttons">बटन और स्टिक</string>
+    <string name="flow_layout">स्क्रीन लेआउट</string>
+    <string name="flow_use_profile">प्रोफ़ाइल के कंट्रोल इस्तेमाल करें</string>
+    <string name="flow_use_profile_hint">%1$s में किए बदलाव हटाता है</string>
+    <string name="flow_all_settings">कंट्रोलर की सभी सेटिंग</string>
+    <string name="flow_touch_controls">टच कंट्रोल</string>
+    <string name="flow_touch_type">प्रकार</string>
+    <string name="flow_show">दिखाएँ</string>
+    <string name="flow_saving_for">%1$s के लिए सहेजा जा रहा है</string>
+    <string name="flow_buttons_hint">किसी कंट्रोल पर टैप करें या उसे अपने कंट्रोलर पर दबाएँ।</string>
+    <string name="flow_press">बटन दबाएँ</string>
+    <string name="flow_press_now">अपने कंट्रोलर पर कोई बटन दबाएँ…</string>
+    <string name="flow_more_buttons">डिवाइस बटन और अतिरिक्त कुंजियाँ</string>
+    <string name="flow_other_controls">अन्य कंट्रोल</string>
+    <string name="flow_profile_binding">प्रोफ़ाइल पर वापस: %1$s</string>
+    <string name="flow_duplicate">डुप्लिकेट</string>
+    <string name="flow_grid">ग्रिड</string>
+    <string name="flow_grid_fine">बारीक</string>
+    <string name="flow_grid_coarse">मोटा</string>
+    <string name="flow_games">अपने कंट्रोल वाले गेम</string>
+    <string name="flow_games_hint">गेम चलते समय मेन्यू से उसके कंट्रोल बदलें।</string>
+    <string name="flow_default_for">इसके लिए डिफ़ॉल्ट</string>
+    <string name="flow_both_modes">दोनों मोड</string>
+    <string name="flow_no_mode">कोई नहीं</string>
+    <string name="flow_used_games">%1$d गेम में पिन</string>
+    <string name="flow_mine">मेरे</string>
+    <string name="flow_community">कम्युनिटी</string>
+    <string name="flow_community_hint">Winlator खिलाड़ियों के साझा किए लेआउट। इनके बटन कीबोर्ड और माउस कुंजियाँ भेजते हैं।</string>
+    <string name="flow_community_failed">साझा लेआउट लोड नहीं हो सके। कनेक्शन जाँचें और फिर से कोशिश करें।</string>
+    <string name="flow_preview">प्रीव्यू</string>
+    <string name="flow_use">इस्तेमाल करें</string>
+    <string name="flow_loading">लोड हो रहा है…</string>
+</resources>

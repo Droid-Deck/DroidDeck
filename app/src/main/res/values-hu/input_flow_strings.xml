@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="flow_controls">Irányítás</string>
+    <string name="flow_default_profile">Alapértelmezett (%1$s)</string>
+    <string name="flow_game_changes">%1$s: %2$d módosítva</string>
+    <string name="flow_save_for">Változások mentése ehhez:</string>
+    <string name="flow_save_for_hint">Egy játék változásai a profilja fölé kerülnek.</string>
+    <string name="flow_all_games">Összes játék</string>
+    <string name="flow_buttons">Gombok és karok</string>
+    <string name="flow_layout">Képernyős elrendezés</string>
+    <string name="flow_use_profile">A profil irányításának használata</string>
+    <string name="flow_use_profile_hint">Elveti, amit a(z) %1$s módosított</string>
+    <string name="flow_all_settings">Minden kontrollerbeállítás</string>
+    <string name="flow_touch_controls">Érintéses irányítás</string>
+    <string name="flow_touch_type">Típus</string>
+    <string name="flow_show">Megjelenítés</string>
+    <string name="flow_saving_for">Mentés ehhez: %1$s</string>
+    <string name="flow_buttons_hint">Koppints egy vezérlőre, vagy nyomd meg a kontrolleren.</string>
+    <string name="flow_press">Gomb lenyomása</string>
+    <string name="flow_press_now">Nyomj meg egy gombot a kontrolleren…</string>
+    <string name="flow_more_buttons">Eszközgombok és extra billentyűk</string>
+    <string name="flow_other_controls">Egyéb vezérlők</string>
+    <string name="flow_profile_binding">Vissza a profilhoz: %1$s</string>
+    <string name="flow_duplicate">Duplikálás</string>
+    <string name="flow_grid">Rács</string>
+    <string name="flow_grid_fine">Sűrű</string>
+    <string name="flow_grid_coarse">Ritka</string>
+    <string name="flow_games">Saját irányítású játékok</string>
+    <string name="flow_games_hint">A játék irányítását futás közben a menüben módosíthatod.</string>
+    <string name="flow_default_for">Alapértelmezett ehhez</string>
+    <string name="flow_both_modes">Mindkét mód</string>
+    <string name="flow_no_mode">Egyik sem</string>
+    <string name="flow_used_games">%1$d játék rögzítette</string>
+    <string name="flow_mine">Sajátok</string>
+    <string name="flow_community">Közösség</string>
+    <string name="flow_community_hint">Winlator-játékosok által megosztott elrendezések. A gombjaik billentyűzet- és egérgombokat küldenek.</string>
+    <string name="flow_community_failed">Nem sikerült betölteni a megosztott elrendezéseket. Ellenőrizd a kapcsolatot, és próbáld újra.</string>
+    <string name="flow_preview">Előnézet</string>
+    <string name="flow_use">Használat</string>
+    <string name="flow_loading">Betöltés…</string>
+</resources>

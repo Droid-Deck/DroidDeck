@@ -335,7 +335,6 @@ class DrawerActions(
     val achievementsTitle: String? = null,
     val achievementsProgress: Pair<Int, Int>? = null,
     val onOsc: (String) -> Unit,
-    val onEditSteamTouch: (() -> Unit)? = null,
     val controller: com.droiddeck.launcher.input.ControllerPrefs.Settings? = null,
     val onControllerSize: (Int) -> Unit = {},
     val onControllerOpacity: (Int) -> Unit = {},
@@ -354,6 +353,10 @@ class DrawerActions(
     val onTouch: (String) -> Unit,
     val onInputSettings: () -> Unit = {},
     val onInputSelection: (com.droiddeck.launcher.input.InputRole?) -> Unit = {},
+    /** The game in front, as its key and name, when its controls can differ from the profile's. */
+    val inputGame: Pair<String, String>? = null,
+    val onEditButtons: () -> Unit = {},
+    val onEditLayout: (() -> Unit)? = null,
     val onGestureSettings: () -> Unit = {},
     val touchActive: String = "",
     val directHoldBehavior: String = MOUSE_BEHAVIOR_CLICK,
@@ -731,9 +734,7 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
     val off = stringResource(R.string.widgets_off)
     val padTag = if (padConnected) stringResource(R.string.drawer_tag_controller) else null
     val noPadTag = if (padConnected) null else stringResource(R.string.drawer_tag_no_controller)
-    SettingsGroup(stringResource(R.string.drawer_section_input), key = "controller-input") {
-        InputQuickSettings(host, desktop = a.desktop, onChanged = a.onInputSelection, onEdit = a.onInputSettings, track = track)
-    }
+    DrawerControlsGroup(host, a, track)
     val c = a.controller
     val padTypes = listOf(SessionPrefs.CONTROLLER_DECK to stringResource(R.string.mode_controller_deck),
         SessionPrefs.CONTROLLER_STEAM to stringResource(R.string.mode_controller_steam),
@@ -753,12 +754,19 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
             ToggleRow(host, "rumble", rumbleLabel, null, it.rumble, chipModifier = track("rumble"), onChange = a.onRumble)
         }
     }
-    val oscChoices = if (a.steam) listOf(SessionPrefs.OSC_AUTO to stringResource(R.string.common_auto), SessionPrefs.OSC_ALWAYS to stringResource(R.string.common_always), SessionPrefs.OSC_STEAM_TOUCH to stringResource(R.string.osc_steam_touch), SessionPrefs.OSC_STEAM_QAM to stringResource(R.string.mode_osc_qam), SessionPrefs.OSC_NEVER to stringResource(R.string.common_never))
-        else listOf(SessionPrefs.OSC_AUTO to stringResource(R.string.common_auto), SessionPrefs.OSC_ALWAYS to stringResource(R.string.common_always), SessionPrefs.OSC_NEVER to stringResource(R.string.common_never))
     val oscValue = if (!a.steam && a.oscMode == SessionPrefs.OSC_STEAM_TOUCH) SessionPrefs.OSC_AUTO else a.oscMode
-    SettingsGroup(stringResource(R.string.input_screen_visibility), key = "controller-osc", tag = noPadTag,
-        detail = summary(oscChoices.labelOf(oscValue), c?.let { "${it.size}%" })) {
-        ChoiceRow(host, "osc", stringResource(R.string.mode_osc), null, oscChoices, oscValue, chipModifier = track("osc"), onPick = a.onOsc)
+    val source = touchSource(oscValue)
+    val sources = listOfNotNull(if (a.steam) TOUCH_STEAM to stringResource(R.string.osc_steam_touch) else null,
+        TOUCH_DROIDDECK to stringResource(R.string.flow_touch_droiddeck), TOUCH_OFF to stringResource(R.string.widgets_off))
+    val shows = listOfNotNull(SessionPrefs.OSC_AUTO to stringResource(R.string.common_auto), SessionPrefs.OSC_ALWAYS to stringResource(R.string.common_always),
+        if (a.steam) SessionPrefs.OSC_STEAM_QAM to stringResource(R.string.mode_osc_qam) else null)
+    SettingsGroup(stringResource(R.string.flow_touch_controls), key = "controller-osc", tag = noPadTag,
+        detail = summary(sources.labelOf(source), if (source == TOUCH_DROIDDECK) shows.labelOf(oscValue) else null, c?.let { "${it.size}%" }, c?.let { "${it.onScreenOpacity}%" })) {
+        ChoiceRow(host, "osc", stringResource(R.string.flow_touch_type), null, sources, source, chipModifier = track("osc")) { picked ->
+            a.onOsc(touchMode(picked))
+        }
+        if (source == TOUCH_DROIDDECK) ChoiceRow(host, "osc-show", stringResource(R.string.flow_show), null, shows, oscValue,
+            chipModifier = track("osc-show"), onPick = a.onOsc)
         c?.let {
             SliderRow(stringResource(R.string.ctrl_size), null, it.size, 80..125, step = 5,
                 format = { v -> "$v%" }, modifier = track("controller-size"), onChange = a.onControllerSize)
@@ -780,10 +788,6 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
             val key = "quick-${button.name.lowercase()}"
             ToggleRow(host, key, stringResource(quickButtonLabel(button)), null, shown,
                 chipModifier = track(key)) { a.onQuickButton(button, it) }
-        }
-        a.onEditSteamTouch?.let { edit ->
-            ActionRow(stringResource(R.string.osc_steam_layout), stringResource(R.string.osc_steam_layout_hint), stringResource(R.string.ctrl_edit), edit,
-                modifier = track("steam-touch-layout"))
         }
         if (a.steam && a.unfoldedControls != null) ToggleRow(host, "unfolded-controls", stringResource(R.string.unfolded_controls),
             stringResource(R.string.unfolded_controls_hint), a.unfoldedControls,
@@ -1154,6 +1158,23 @@ private fun DrawerSessionPage(host: MenuHost, a: DrawerActions, track: (String) 
 private fun <T> List<Pair<T, String>>.labelOf(value: T): String? = firstOrNull { it.first == value }?.second
 
 private fun summary(vararg parts: String?): String = parts.filterNot { it.isNullOrEmpty() }.joinToString(" · ")
+
+internal const val TOUCH_STEAM = "steam"
+internal const val TOUCH_DROIDDECK = "droiddeck"
+internal const val TOUCH_OFF = "off"
+
+/** Which touch controls a stored mode draws: Steam's, DroidDeck's, or none. How DroidDeck's show is the rest of the mode. */
+internal fun touchSource(mode: String) = when (mode) {
+    SessionPrefs.OSC_STEAM_TOUCH -> TOUCH_STEAM
+    SessionPrefs.OSC_NEVER -> TOUCH_OFF
+    else -> TOUCH_DROIDDECK
+}
+
+internal fun touchMode(source: String) = when (source) {
+    TOUCH_STEAM -> SessionPrefs.OSC_STEAM_TOUCH
+    TOUCH_OFF -> SessionPrefs.OSC_NEVER
+    else -> SessionPrefs.OSC_AUTO
+}
 
 @Composable
 private fun DrawerActionButton(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector, modifier: Modifier = Modifier, onClick: () -> Unit) {
