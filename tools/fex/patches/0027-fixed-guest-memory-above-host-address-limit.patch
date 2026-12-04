@@ -26,7 +26,7 @@ Builds on StonkGuy's anti-cheat emulation from https://github.com/StonkGuy/FEX (
  create mode 100644 Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
 
 diff --git a/Source/Tools/LinuxEmulation/CMakeLists.txt b/Source/Tools/LinuxEmulation/CMakeLists.txt
-index 3f02104..acf4c4c 100644
+index 3f02104ea..acf4c4c13 100644
 --- a/Source/Tools/LinuxEmulation/CMakeLists.txt
 +++ b/Source/Tools/LinuxEmulation/CMakeLists.txt
 @@ -18,6 +18,7 @@ add_library(LinuxEmulation STATIC
@@ -39,7 +39,7 @@ index 3f02104..acf4c4c 100644
    LinuxSyscalls/SyscallsVMATracking.cpp
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
 new file mode 100644
-index 0000000..13f9e70
+index 000000000..13f9e70e9
 --- /dev/null
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
 @@ -0,0 +1,2546 @@
@@ -2591,7 +2591,7 @@ index 0000000..13f9e70
 +} // namespace FEX::HLE::GuestHighMemory
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
 new file mode 100644
-index 0000000..28341bf
+index 000000000..28341bf50
 --- /dev/null
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
 @@ -0,0 +1,65 @@
@@ -2661,7 +2661,7 @@ index 0000000..28341bf
 +void ReleaseThread(FEX::HLE::ThreadStateObject* Thread);
 +} // namespace FEX::HLE::GuestHighMemory
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator.cpp
-index efe49db..e8723e8 100644
+index c6ef3fe04..22a5a7f36 100644
 --- a/Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator.cpp
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator.cpp
 @@ -7,6 +7,7 @@ $end_info$
@@ -2672,7 +2672,7 @@ index efe49db..e8723e8 100644
  #include "LinuxSyscalls/Syscalls.h"
  #include "LinuxSyscalls/PtraceEmu.h"
  #include "LinuxSyscalls/SignalTrace.h"
-@@ -748,6 +749,10 @@ uint64_t SignalDelegator::GetNewSigMask(int Signal) const {
+@@ -767,6 +768,10 @@ uint64_t SignalDelegator::GetNewSigMask(int Signal) const {
  }
  
  bool SignalDelegator::HandleFrontendSIGSEGV(FEXCore::Core::InternalThreadState* Thread, int Signal, void* Info, void* UContext) {
@@ -2684,7 +2684,7 @@ index efe49db..e8723e8 100644
  
    if (FaultSafeUserMemAccess::TryHandleSafeFault(Signal, SigInfo, UContext)) {
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
-index 607ab0b..5e684c4 100644
+index 607ab0b97..5e684c4c7 100644
 --- a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
 @@ -16,6 +16,7 @@ $end_info$
@@ -2763,7 +2763,7 @@ index 607ab0b..5e684c4 100644
  #ifdef DEBUG_STRACE
    Strace(Frame, Result);
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Memory.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Memory.cpp
-index 9397c9e..6095bf3 100644
+index 9397c9eb4..6095bf37f 100644
 --- a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Memory.cpp
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Memory.cpp
 @@ -5,12 +5,19 @@ tags: LinuxSyscalls|syscalls-shared
@@ -2817,7 +2817,7 @@ index 9397c9e..6095bf3 100644
  
      if (Result != -1) {
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
-index f9e85a2..3326a90 100644
+index f9e85a26f..3326a90fd 100644
 --- a/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
 @@ -21,6 +21,7 @@ $end_info$
@@ -2985,7 +2985,7 @@ index f9e85a2..3326a90 100644
  
      TrackMprotect(Thread, addr, len, prot);
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.cpp
-index e13cb1c..49df38c 100644
+index 2e59f2fb5..ee28680a7 100644
 --- a/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.cpp
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.cpp
 @@ -1,6 +1,7 @@
@@ -3005,10 +3005,10 @@ index e13cb1c..49df38c 100644
    FEX::HLE::_SyscallHandler->SeccompEmulator.FreeSeccompFilters(Thread);
  
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.h b/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.h
-index 657de6c..4aa2080 100644
+index 9c5f9f1c2..e43dfc79c 100644
 --- a/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.h
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.h
-@@ -103,6 +103,40 @@ struct ThreadStateObject : public FEXCore::Allocator::FEXAllocOperators {
+@@ -104,6 +104,40 @@ struct ThreadStateObject : public FEXCore::Allocator::FEXAllocOperators {
      bool Enabled;
    } SyscallUserDispatch {};
  

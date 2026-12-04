@@ -216,9 +216,10 @@ alone would then read as an installed client.
     NullReferenceException, internal CLR errors). A writable mapping or mprotect now write-protects the
     overlapping part of any alias that is already executable, so the first write faults and invalidates.
     `FEX_SMCCHECKS=full` was the only workaround; no setting is needed with the patch.
-  - `0007-cmake-install-code-without-depends`: CMake 4.5 rejects the `DEPENDS` argument FEX passes to
-    `install(CODE ...)` for the guest thunk libraries, so builds with host thunks stopped at configure.
-    The guest libraries are external projects in the default build, which `install` already follows.
+  - `0007-cmake-install-code-without-depends` (`Fixed-upstream: FEX-2612`): CMake 4.5 rejects the
+    `DEPENDS` argument FEX passes to `install(CODE ...)` for the guest thunk libraries, so builds with
+    host thunks stopped at configure. The guest libraries are external projects in the default build,
+    which `install` already follows.
   - `0008-signal-return-restores-syscall-state`: a guest `rt_sigreturn` is a system call, so FEX's
     syscall stub marks every static register as spilled (`InSyscallInfo = 0xFFFF`). When the handler
     left RIP alone, the return resumed the interrupted JIT code without passing the stub's reset, and

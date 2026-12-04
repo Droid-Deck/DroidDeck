@@ -11,10 +11,10 @@ Builds on StonkGuy's anti-cheat emulation from https://github.com/StonkGuy/FEX (
  2 files changed, 15 insertions(+), 1 deletion(-)
 
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
-index 156e3964c..c1a91d122 100644
+index 65b0521c9..ce36b988b 100644
 --- a/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
-@@ -796,7 +796,11 @@ int32_t EmulatedFDManager::ProcStatus(FEXCore::Context::Context* ctx, int32_t fd
+@@ -797,7 +797,11 @@ int32_t EmulatedFDManager::ProcStatus(FEXCore::Context::Context* ctx, int32_t fd
    Buf[Len] = '\0';
  
    uint32_t SeccompMode = SECCOMP_MODE_DISABLED;
@@ -28,10 +28,10 @@ index 156e3964c..c1a91d122 100644
    }
  
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.h b/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.h
-index c5bfe3c25..657de6ceb 100644
+index 0a46703ca..9c5f9f1c2 100644
 --- a/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.h
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.h
-@@ -289,6 +289,16 @@ public:
+@@ -290,6 +290,16 @@ public:
      return &Threads;
    }
  

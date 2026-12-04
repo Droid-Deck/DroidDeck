@@ -4,7 +4,7 @@ Subject: [PATCH] List only guest mappings in /proc/<pid>/maps on hosts below 47 
 Builds on StonkGuy's /proc emulation from https://github.com/StonkGuy/FEX (eac-2611, MIT).
 
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
-index 1b2396b01..156e3964c 100644
+index eb12945e4..65b0521c9 100644
 --- a/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
 @@ -17,7 +17,11 @@ $end_info$
@@ -33,7 +33,7 @@ index 1b2396b01..156e3964c 100644
  #include <fcntl.h>
  #include <filesystem>
  #include <ostream>
-@@ -608,6 +616,37 @@ EmulatedFDManager::EmulatedFDManager(FEXCore::Context::Context* ctx)
+@@ -609,6 +617,37 @@ EmulatedFDManager::EmulatedFDManager(FEXCore::Context::Context* ctx)
  
  EmulatedFDManager::~EmulatedFDManager() {}
  
@@ -71,7 +71,7 @@ index 1b2396b01..156e3964c 100644
  static bool IsProcMapsPath(const char* Path) {
    if (strncmp(Path, "/proc/", 6) != 0) {
      return false;
-@@ -660,14 +699,56 @@ int32_t EmulatedFDManager::ProcMaps(FEXCore::Context::Context* ctx, int32_t fd,
+@@ -661,14 +700,56 @@ int32_t EmulatedFDManager::ProcMaps(FEXCore::Context::Context* ctx, int32_t fd,
    ::close(HostFD);
  
    constexpr uint64_t X86_64TaskSizeMax = (1ULL << 47) - 4096;

@@ -14,10 +14,10 @@ argument area and argv points there, which needs no privilege.
  1 file changed, 22 insertions(+), 1 deletion(-)
 
 diff --git a/Source/Tools/FEXInterpreter/ELFCodeLoader.h b/Source/Tools/FEXInterpreter/ELFCodeLoader.h
-index cebf1f5..f21d755 100644
+index b1a72d227..6d2157365 100644
 --- a/Source/Tools/FEXInterpreter/ELFCodeLoader.h
 +++ b/Source/Tools/FEXInterpreter/ELFCodeLoader.h
-@@ -855,13 +855,34 @@ public:
+@@ -874,13 +874,34 @@ public:
  
        int r = prctl(PR_SET_MM, PR_SET_MM_MAP, &map, sizeof(map), 0L);
        if (r != 0) {

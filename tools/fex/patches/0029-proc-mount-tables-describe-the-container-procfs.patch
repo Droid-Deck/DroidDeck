@@ -15,7 +15,7 @@ mountinfo now list the proc mount without the host instance's access options
  2 files changed, 170 insertions(+), 61 deletions(-)
 
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
-index 49adaaa..a7a4f1d 100644
+index 19bfc814f..85f1b3e15 100644
 --- a/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
 @@ -37,6 +37,7 @@ $end_info$
@@ -26,7 +26,7 @@ index 49adaaa..a7a4f1d 100644
  #include <fcntl.h>
  #include <filesystem>
  #include <ostream>
-@@ -648,6 +649,149 @@ static bool IsHostArchModule(const char* Path, fextl::unordered_map<fextl::strin
+@@ -649,6 +650,149 @@ static bool IsHostArchModule(const char* Path, fextl::unordered_map<fextl::strin
    return Host;
  }
  
@@ -176,7 +176,7 @@ index 49adaaa..a7a4f1d 100644
  static bool IsProcMapsPath(const char* Path) {
    if (strncmp(Path, "/proc/", 6) != 0) {
      return false;
-@@ -672,6 +816,9 @@ int32_t EmulatedFDManager::Open(const char* pathname, int flags, uint32_t mode)
+@@ -673,6 +817,9 @@ int32_t EmulatedFDManager::Open(const char* pathname, int flags, uint32_t mode)
      if (pathname && IsProcMapsPath(pathname)) {
        return ProcMaps(CTX, AT_FDCWD, pathname, flags, mode);
      }
@@ -186,7 +186,7 @@ index 49adaaa..a7a4f1d 100644
      return -1;
    }
  
-@@ -679,25 +826,10 @@ int32_t EmulatedFDManager::Open(const char* pathname, int flags, uint32_t mode)
+@@ -680,25 +827,10 @@ int32_t EmulatedFDManager::Open(const char* pathname, int flags, uint32_t mode)
  }
  
  int32_t EmulatedFDManager::ProcMaps(FEXCore::Context::Context* ctx, int32_t fd, const char* pathname, int32_t flags, mode_t mode) {
@@ -214,7 +214,7 @@ index 49adaaa..a7a4f1d 100644
  
    constexpr uint64_t X86_64TaskSizeMax = (1ULL << 47) - 4096;
    const bool HostSharesGuestRange = FEXCore::Allocator::GetHostVABits() < 47;
-@@ -755,30 +887,29 @@ int32_t EmulatedFDManager::ProcMaps(FEXCore::Context::Context* ctx, int32_t fd,
+@@ -756,30 +888,29 @@ int32_t EmulatedFDManager::ProcMaps(FEXCore::Context::Context* ctx, int32_t fd,
      Pos = End;
    }
  
@@ -264,7 +264,7 @@ index 49adaaa..a7a4f1d 100644
  }
  
  int32_t EmulatedFDManager::ProcStatus(FEXCore::Context::Context* ctx, int32_t fd, const char* pathname, int32_t flags, mode_t mode) {
-@@ -831,30 +962,7 @@ int32_t EmulatedFDManager::ProcStatus(FEXCore::Context::Context* ctx, int32_t fd
+@@ -832,30 +963,7 @@ int32_t EmulatedFDManager::ProcStatus(FEXCore::Context::Context* ctx, int32_t fd
      Cursor = Eol + 1;
    }
  
@@ -297,7 +297,7 @@ index 49adaaa..a7a4f1d 100644
  
  int32_t EmulatedFDManager::ProcAuxv(FEXCore::Context::Context* ctx, int32_t fd, const char* pathname, int32_t flags, mode_t mode) {
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.h b/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.h
-index b98ef4b..b1ec241 100644
+index b98ef4bda..b1ec241a7 100644
 --- a/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.h
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.h
 @@ -35,6 +35,7 @@ private:
