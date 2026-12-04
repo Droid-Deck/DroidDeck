@@ -110,14 +110,20 @@ class WinlatorLayoutsTest {
         assertEquals(InputAction.Keys(listOf(57)), actions.elements[imported.id])
     }
 
-    @Test fun aRangeAtTheScreenEdgeKeepsEveryKeySeparate() {
-        val raw = """{"cursorSpeed":1,"elements":[{"type":"RANGE_BUTTON","shape":"CIRCLE","bindings":["NONE","NONE","NONE","NONE"],"scale":1,"x":0.5,"y":0.95,"range":"FROM_F1_TO_F12"}]}"""
-        val (layout, _) = WinlatorLayouts.import(raw, "x", InputLayoutScreen.MAIN, 2400, 1080)!!
-        assertEquals(12, layout.elements.size)
-        assertTrue(layout.elements.all { it.y >= 0f && it.y + it.height <= 1.0001f })
-        for (a in layout.elements) for (b in layout.elements) if (a !== b) {
-            val overlap = a.x < b.x + b.width - 1e-4f && b.x < a.x + a.width - 1e-4f && a.y < b.y + b.height - 1e-4f && b.y < a.y + a.height - 1e-4f
-            assertFalse("${a.name} overlaps ${b.name}", overlap)
+    @Test fun aRangeKeepsEveryKeySeparateAndOnScreenAtAnyScaleOrPlace() {
+        for ((scale, y, orientation, range) in listOf(
+            listOf(1, .95, 0, "FROM_F1_TO_F12"), listOf(.5, .5, 0, "FROM_F1_TO_F12"), listOf(5, .5, 0, "FROM_F1_TO_F12"),
+            listOf(5, .9, 1, "FROM_A_TO_Z"), listOf(.3, .02, 1, "FROM_0_TO_9"))) {
+            val raw = """{"cursorSpeed":1,"elements":[{"type":"RANGE_BUTTON","shape":"CIRCLE","bindings":["NONE","NONE","NONE","NONE"],
+                "scale":$scale,"x":0.98,"y":$y,"orientation":$orientation,"range":"$range"}]}"""
+            val (layout, _) = WinlatorLayouts.import(raw, "x", InputLayoutScreen.MAIN, 2400, 1080)!!
+            val case = "$scale $y $orientation $range"
+            assertEquals(case, if (range == "FROM_A_TO_Z") 26 else if (range == "FROM_0_TO_9") 10 else 12, layout.elements.size)
+            assertTrue(case, layout.elements.all { it.x >= 0f && it.y >= 0f && it.x + it.width <= 1.0001f && it.y + it.height <= 1.0001f })
+            for (a in layout.elements) for (b in layout.elements) if (a !== b) {
+                val overlap = a.x < b.x + b.width - 1e-4f && b.x < a.x + a.width - 1e-4f && a.y < b.y + b.height - 1e-4f && b.y < a.y + a.height - 1e-4f
+                assertFalse("$case: ${a.name} overlaps ${b.name}", overlap)
+            }
         }
     }
 
