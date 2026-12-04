@@ -42,7 +42,7 @@ new file mode 100644
 index 0000000..9722689
 --- /dev/null
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
-@@ -0,0 +1,1431 @@
+@@ -0,0 +1,1770 @@
 +#include "LinuxSyscalls/GuestHighMemory.h"
 +#include "LinuxSyscalls/Syscalls.h"
 +#include "LinuxSyscalls/SignalDelegator.h"
@@ -62,11 +62,14 @@ index 0000000..9722689
 +#include <atomic>
 +#include <cerrno>
 +#include <csignal>
++#include <cstddef>
 +#include <cstring>
++#include <fcntl.h>
 +#include <initializer_list>
 +#include <iterator>
 +#include <shared_mutex>
 +#include <sys/mman.h>
++#include <unistd.h>
 +
 +namespace FEX::HLE::GuestHighMemory {
 +namespace {
@@ -619,15 +622,25 @@ index 0000000..9722689
 +    ReceivedMessage,
 +    SentMessageArray,
 +    ReceivedMessageArray,
++    IoSubmit,
++    IoEvents,
++    PageList,
++    FutexWaiters,
++    FutexRequeue,
++    FileControl,
 +  };
 +
 +  constexpr uint8_t BitmapElements = 0xff;
++  constexpr uint8_t MessageElements = 0xfe;
++  constexpr uint8_t PageElements = 0xfd;
 +
 +  struct Layout {
 +    uint8_t Pointers;
 +    uint32_t Lengths;
 +    VectorKind Vector {VectorKind::None};
 +    uint64_t ElementSizes {};
++    uint64_t FixedSizes {};
++    uint8_t Strings {};
 +  };
 +
 +  struct LayoutEntry {
@@ -643,8 +656,28 @@ index 0000000..9722689
 +    return (Length + 1) << (Pointer * 4);
 +  }
 +
++  constexpr uint32_t Through(uint32_t Pointer, uint32_t Length) {
++    return (Length + 9) << (Pointer * 4);
++  }
++
 +  constexpr uint32_t LengthArgument(const Layout& Arguments, uint32_t Pointer) {
-+    return (Arguments.Lengths >> (Pointer * 4)) & 0xf;
++    return (Arguments.Lengths >> (Pointer * 4)) & 0x7;
++  }
++
++  constexpr bool LengthThroughPointer(const Layout& Arguments, uint32_t Pointer) {
++    return (Arguments.Lengths >> (Pointer * 4)) & 0x8;
++  }
++
++  constexpr uint64_t Fixed(uint32_t Pointer, uint64_t Bytes) {
++    return Bytes << (Pointer * 10);
++  }
++
++  constexpr uint64_t FixedSize(const Layout& Arguments, uint32_t Pointer) {
++    return (Arguments.FixedSizes >> (Pointer * 10)) & 0x3ff;
++  }
++
++  constexpr uint8_t Text(uint32_t Arg) {
++    return 1U << Arg;
 +  }
 +
 +  constexpr uint64_t Each(uint32_t Pointer, uint8_t Size) {
@@ -663,6 +696,50 @@ index 0000000..9722689
 +  constexpr uint64_t SemaphoreOpSize = 6;
 +  constexpr uint64_t IoEventSize = 32;
 +  constexpr uint64_t FutexWaitSize = 24;
++  constexpr uint64_t StatSize = 144;
++  constexpr uint64_t StatfsSize = 120;
++  constexpr uint64_t StatxSize = 256;
++  constexpr uint64_t TimeSize = 16;
++  constexpr uint64_t TimePairSize = 32;
++  constexpr uint64_t TimezoneSize = 8;
++  constexpr uint64_t LongSize = 8;
++  constexpr uint64_t FdPairSize = 8;
++  constexpr uint64_t UtimbufSize = 16;
++  constexpr uint64_t SigactionSize = 32;
++  constexpr uint64_t SiginfoSize = 128;
++  constexpr uint64_t SigeventSize = 64;
++  constexpr uint64_t StackSize = 24;
++  constexpr uint64_t RlimitSize = 16;
++  constexpr uint64_t RusageSize = 144;
++  constexpr uint64_t SysinfoSize = 112;
++  constexpr uint64_t TmsSize = 32;
++  constexpr uint64_t UtsnameSize = 390;
++  constexpr uint64_t TimexSize = 208;
++  constexpr uint64_t UstatSize = 32;
++  constexpr uint64_t UserDescSize = 16;
++  constexpr uint64_t MqAttrSize = 64;
++  constexpr uint64_t IoControlBlockSize = 64;
++  constexpr uint64_t IoEventObjectOffset = 8;
++  constexpr uint64_t CapHeaderSize = 8;
++  constexpr uint64_t CapDataSize = 12;
++  constexpr uint64_t SchedAttrSize = 48;
++  constexpr uint64_t PerfAttrSize = 64;
++  constexpr uint64_t FileHandleSize = 8;
++  constexpr uint64_t FileLockSize = 32;
++  constexpr uint64_t IoUringParamsSize = 120;
++  constexpr uint64_t CachestatRangeSize = 16;
++  constexpr uint64_t CachestatSize = 40;
++  constexpr uint64_t MountIdRequestSize = 24;
++  constexpr uint64_t LandlockRuleSize = 12;
++  constexpr uint64_t KcmpSlotSize = 12;
++  constexpr uint64_t KexecSegmentSize = 32;
++  constexpr uint64_t SigsetArgumentSize = 16;
++  constexpr uint64_t SocketAddressSize = 128;
++  constexpr uint64_t MessageHeaderSize = 8;
++  constexpr uint64_t MaxString = 4096;
++  constexpr uint64_t StringChunk = 256;
++  constexpr uint64_t MaxPageList = 65536;
++  constexpr uint64_t MaxFutexWaiters = 128;
 +  constexpr uint64_t MaxElements = 1ULL << 32;
 +
 +  bool ByteLength(const Layout& Arguments, uint32_t Pointer, uint64_t Count, uint64_t* Bytes) {
@@ -676,8 +753,16 @@ index 0000000..9722689
 +      *Bytes = (static_cast<uint64_t>(Elements) + 63) / 64 * 8;
 +      return true;
 +    }
++    if (Size == PageElements) {
++      *Bytes = Count / FEXCore::Utils::FEX_PAGE_SIZE + (Count % FEXCore::Utils::FEX_PAGE_SIZE != 0);
++      return true;
++    }
 +    if (Count >= MaxElements) {
 +      return false;
++    }
++    if (Size == MessageElements) {
++      *Bytes = Count + MessageHeaderSize;
++      return true;
 +    }
 +    *Bytes = Count * Size;
 +    return true;
@@ -686,260 +771,260 @@ index 0000000..9722689
 +  constexpr LayoutEntry LayoutEntries[] = {
 +    {x64::SYSCALL_x64_read, {Ptr(1), Sized(1, 2)}},
 +    {x64::SYSCALL_x64_write, {Ptr(1), Sized(1, 2)}},
-+    {x64::SYSCALL_x64_open, {Ptr(0)}},
-+    {x64::SYSCALL_x64_stat, {Ptr(0) | Ptr(1)}},
-+    {x64::SYSCALL_x64_fstat, {Ptr(1)}},
-+    {x64::SYSCALL_x64_lstat, {Ptr(0) | Ptr(1)}},
++    {x64::SYSCALL_x64_open, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_stat, {Ptr(0) | Ptr(1), 0, VectorKind::None, 0, Fixed(1, StatSize), Text(0)}},
++    {x64::SYSCALL_x64_fstat, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, StatSize)}},
++    {x64::SYSCALL_x64_lstat, {Ptr(0) | Ptr(1), 0, VectorKind::None, 0, Fixed(1, StatSize), Text(0)}},
 +    {x64::SYSCALL_x64_poll, {Ptr(0), Sized(0, 1), VectorKind::None, Each(0, PollFdSize)}},
-+    {x64::SYSCALL_x64_rt_sigaction, {Ptr(1) | Ptr(2)}},
-+    {x64::SYSCALL_x64_rt_sigprocmask, {Ptr(1) | Ptr(2)}},
++    {x64::SYSCALL_x64_rt_sigaction, {Ptr(1) | Ptr(2), 0, VectorKind::None, 0, Fixed(1, SigactionSize) | Fixed(2, SigactionSize)}},
++    {x64::SYSCALL_x64_rt_sigprocmask, {Ptr(1) | Ptr(2), Sized(1, 3) | Sized(2, 3)}},
 +    {x64::SYSCALL_x64_ioctl, {Ptr(2)}},
 +    {x64::SYSCALL_x64_pread_64, {Ptr(1), Sized(1, 2)}},
 +    {x64::SYSCALL_x64_pwrite_64, {Ptr(1), Sized(1, 2)}},
 +    {x64::SYSCALL_x64_readv, {0, 0, VectorKind::Io}},
 +    {x64::SYSCALL_x64_writev, {0, 0, VectorKind::Io}},
-+    {x64::SYSCALL_x64_access, {Ptr(0)}},
-+    {x64::SYSCALL_x64_pipe, {Ptr(0)}},
-+    {x64::SYSCALL_x64_select, {Ptr(1) | Ptr(2) | Ptr(3) | Ptr(4), Sized(1, 0) | Sized(2, 0) | Sized(3, 0), VectorKind::None, Each(1, BitmapElements) | Each(2, BitmapElements) | Each(3, BitmapElements)}},
++    {x64::SYSCALL_x64_access, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_pipe, {Ptr(0), 0, VectorKind::None, 0, Fixed(0, FdPairSize)}},
++    {x64::SYSCALL_x64_select, {Ptr(1) | Ptr(2) | Ptr(3) | Ptr(4), Sized(1, 0) | Sized(2, 0) | Sized(3, 0), VectorKind::None, Each(1, BitmapElements) | Each(2, BitmapElements) | Each(3, BitmapElements), Fixed(4, TimeSize)}},
 +    {x64::SYSCALL_x64_msync, {Ptr(0), Sized(0, 1)}},
-+    {x64::SYSCALL_x64_mincore, {Ptr(0) | Ptr(2), Sized(0, 1)}},
++    {x64::SYSCALL_x64_mincore, {Ptr(0) | Ptr(2), Sized(0, 1) | Sized(2, 1), VectorKind::None, Each(2, PageElements)}},
 +    {x64::SYSCALL_x64_shmctl, {Ptr(2)}},
-+    {x64::SYSCALL_x64_nanosleep, {Ptr(0) | Ptr(1)}},
-+    {x64::SYSCALL_x64_getitimer, {Ptr(1)}},
-+    {x64::SYSCALL_x64_setitimer, {Ptr(1) | Ptr(2)}},
-+    {x64::SYSCALL_x64_sendfile, {Ptr(2)}},
++    {x64::SYSCALL_x64_nanosleep, {Ptr(0) | Ptr(1), 0, VectorKind::None, 0, Fixed(0, TimeSize) | Fixed(1, TimeSize)}},
++    {x64::SYSCALL_x64_getitimer, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, TimePairSize)}},
++    {x64::SYSCALL_x64_setitimer, {Ptr(1) | Ptr(2), 0, VectorKind::None, 0, Fixed(1, TimePairSize) | Fixed(2, TimePairSize)}},
++    {x64::SYSCALL_x64_sendfile, {Ptr(2), 0, VectorKind::None, 0, Fixed(2, LongSize)}},
 +    {x64::SYSCALL_x64_connect, {Ptr(1), Sized(1, 2)}},
-+    {x64::SYSCALL_x64_accept, {Ptr(1) | Ptr(2)}},
++    {x64::SYSCALL_x64_accept, {Ptr(1) | Ptr(2), Through(1, 2), VectorKind::None, 0, Fixed(1, SocketAddressSize) | Fixed(2, IntSize)}},
 +    {x64::SYSCALL_x64_sendto, {Ptr(1) | Ptr(4), Sized(1, 2) | Sized(4, 5)}},
-+    {x64::SYSCALL_x64_recvfrom, {Ptr(1) | Ptr(4) | Ptr(5), Sized(1, 2)}},
++    {x64::SYSCALL_x64_recvfrom, {Ptr(1) | Ptr(4) | Ptr(5), Sized(1, 2) | Through(4, 5), VectorKind::None, 0, Fixed(4, SocketAddressSize) | Fixed(5, IntSize)}},
 +    {x64::SYSCALL_x64_sendmsg, {0, 0, VectorKind::SentMessage}},
 +    {x64::SYSCALL_x64_recvmsg, {0, 0, VectorKind::ReceivedMessage}},
 +    {x64::SYSCALL_x64_bind, {Ptr(1), Sized(1, 2)}},
-+    {x64::SYSCALL_x64_getsockname, {Ptr(1) | Ptr(2)}},
-+    {x64::SYSCALL_x64_getpeername, {Ptr(1) | Ptr(2)}},
-+    {x64::SYSCALL_x64_socketpair, {Ptr(3)}},
++    {x64::SYSCALL_x64_getsockname, {Ptr(1) | Ptr(2), Through(1, 2), VectorKind::None, 0, Fixed(1, SocketAddressSize) | Fixed(2, IntSize)}},
++    {x64::SYSCALL_x64_getpeername, {Ptr(1) | Ptr(2), Through(1, 2), VectorKind::None, 0, Fixed(1, SocketAddressSize) | Fixed(2, IntSize)}},
++    {x64::SYSCALL_x64_socketpair, {Ptr(3), 0, VectorKind::None, 0, Fixed(3, FdPairSize)}},
 +    {x64::SYSCALL_x64_setsockopt, {Ptr(3), Sized(3, 4)}},
-+    {x64::SYSCALL_x64_getsockopt, {Ptr(3) | Ptr(4)}},
-+    {x64::SYSCALL_x64_execve, {Ptr(0) | Ptr(1) | Ptr(2)}},
-+    {x64::SYSCALL_x64_wait4, {Ptr(1) | Ptr(3)}},
-+    {x64::SYSCALL_x64_uname, {Ptr(0)}},
++    {x64::SYSCALL_x64_getsockopt, {Ptr(3) | Ptr(4), Through(3, 4), VectorKind::None, 0, Fixed(4, IntSize)}},
++    {x64::SYSCALL_x64_execve, {Ptr(0) | Ptr(1) | Ptr(2), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_wait4, {Ptr(1) | Ptr(3), 0, VectorKind::None, 0, Fixed(1, IntSize) | Fixed(3, RusageSize)}},
++    {x64::SYSCALL_x64_uname, {Ptr(0), 0, VectorKind::None, 0, Fixed(0, UtsnameSize)}},
 +    {x64::SYSCALL_x64_semop, {Ptr(1), Sized(1, 2), VectorKind::None, Each(1, SemaphoreOpSize)}},
 +    {x64::SYSCALL_x64_semctl, {Ptr(3)}},
-+    {x64::SYSCALL_x64_msgsnd, {Ptr(1)}},
-+    {x64::SYSCALL_x64_msgrcv, {Ptr(1)}},
++    {x64::SYSCALL_x64_msgsnd, {Ptr(1), Sized(1, 2), VectorKind::None, Each(1, MessageElements)}},
++    {x64::SYSCALL_x64_msgrcv, {Ptr(1), Sized(1, 2), VectorKind::None, Each(1, MessageElements)}},
 +    {x64::SYSCALL_x64_msgctl, {Ptr(2)}},
-+    {x64::SYSCALL_x64_fcntl, {Ptr(2)}},
-+    {x64::SYSCALL_x64_truncate, {Ptr(0)}},
++    {x64::SYSCALL_x64_fcntl, {0, 0, VectorKind::FileControl}},
++    {x64::SYSCALL_x64_truncate, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
 +    {x64::SYSCALL_x64_getdents, {Ptr(1), Sized(1, 2)}},
 +    {x64::SYSCALL_x64_getcwd, {Ptr(0), Sized(0, 1)}},
-+    {x64::SYSCALL_x64_chdir, {Ptr(0)}},
-+    {x64::SYSCALL_x64_rename, {Ptr(0) | Ptr(1)}},
-+    {x64::SYSCALL_x64_mkdir, {Ptr(0)}},
-+    {x64::SYSCALL_x64_rmdir, {Ptr(0)}},
-+    {x64::SYSCALL_x64_creat, {Ptr(0)}},
-+    {x64::SYSCALL_x64_link, {Ptr(0) | Ptr(1)}},
-+    {x64::SYSCALL_x64_unlink, {Ptr(0)}},
-+    {x64::SYSCALL_x64_symlink, {Ptr(0) | Ptr(1)}},
-+    {x64::SYSCALL_x64_readlink, {Ptr(0) | Ptr(1), Sized(1, 2)}},
-+    {x64::SYSCALL_x64_chmod, {Ptr(0)}},
-+    {x64::SYSCALL_x64_chown, {Ptr(0)}},
-+    {x64::SYSCALL_x64_lchown, {Ptr(0)}},
-+    {x64::SYSCALL_x64_gettimeofday, {Ptr(0) | Ptr(1)}},
-+    {x64::SYSCALL_x64_getrlimit, {Ptr(1)}},
-+    {x64::SYSCALL_x64_getrusage, {Ptr(1)}},
-+    {x64::SYSCALL_x64_sysinfo, {Ptr(0)}},
-+    {x64::SYSCALL_x64_times, {Ptr(0)}},
++    {x64::SYSCALL_x64_chdir, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_rename, {Ptr(0) | Ptr(1), 0, VectorKind::None, 0, 0, Text(0) | Text(1)}},
++    {x64::SYSCALL_x64_mkdir, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_rmdir, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_creat, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_link, {Ptr(0) | Ptr(1), 0, VectorKind::None, 0, 0, Text(0) | Text(1)}},
++    {x64::SYSCALL_x64_unlink, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_symlink, {Ptr(0) | Ptr(1), 0, VectorKind::None, 0, 0, Text(0) | Text(1)}},
++    {x64::SYSCALL_x64_readlink, {Ptr(0) | Ptr(1), Sized(1, 2), VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_chmod, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_chown, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_lchown, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_gettimeofday, {Ptr(0) | Ptr(1), 0, VectorKind::None, 0, Fixed(0, TimeSize) | Fixed(1, TimezoneSize)}},
++    {x64::SYSCALL_x64_getrlimit, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, RlimitSize)}},
++    {x64::SYSCALL_x64_getrusage, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, RusageSize)}},
++    {x64::SYSCALL_x64_sysinfo, {Ptr(0), 0, VectorKind::None, 0, Fixed(0, SysinfoSize)}},
++    {x64::SYSCALL_x64_times, {Ptr(0), 0, VectorKind::None, 0, Fixed(0, TmsSize)}},
 +    {x64::SYSCALL_x64_syslog, {Ptr(1), Sized(1, 2)}},
 +    {x64::SYSCALL_x64_getgroups, {Ptr(1), Sized(1, 0), VectorKind::None, Each(1, GroupIdSize)}},
 +    {x64::SYSCALL_x64_setgroups, {Ptr(1), Sized(1, 0), VectorKind::None, Each(1, GroupIdSize)}},
-+    {x64::SYSCALL_x64_getresuid, {Ptr(0) | Ptr(1) | Ptr(2)}},
-+    {x64::SYSCALL_x64_getresgid, {Ptr(0) | Ptr(1) | Ptr(2)}},
-+    {x64::SYSCALL_x64_capget, {Ptr(0) | Ptr(1)}},
-+    {x64::SYSCALL_x64_capset, {Ptr(0) | Ptr(1)}},
-+    {x64::SYSCALL_x64_rt_sigpending, {Ptr(0)}},
-+    {x64::SYSCALL_x64_rt_sigtimedwait, {Ptr(0) | Ptr(1) | Ptr(2)}},
-+    {x64::SYSCALL_x64_rt_sigqueueinfo, {Ptr(2)}},
-+    {x64::SYSCALL_x64_rt_sigsuspend, {Ptr(0)}},
-+    {x64::SYSCALL_x64_sigaltstack, {Ptr(0) | Ptr(1)}},
-+    {x64::SYSCALL_x64_utime, {Ptr(0) | Ptr(1)}},
-+    {x64::SYSCALL_x64_mknod, {Ptr(0)}},
-+    {x64::SYSCALL_x64_uselib, {Ptr(0)}},
-+    {x64::SYSCALL_x64_ustat, {Ptr(1)}},
-+    {x64::SYSCALL_x64_statfs, {Ptr(0) | Ptr(1)}},
-+    {x64::SYSCALL_x64_fstatfs, {Ptr(1)}},
-+    {x64::SYSCALL_x64_sysfs, {Ptr(1) | Ptr(2)}},
-+    {x64::SYSCALL_x64_sched_setparam, {Ptr(1)}},
-+    {x64::SYSCALL_x64_sched_getparam, {Ptr(1)}},
-+    {x64::SYSCALL_x64_sched_setscheduler, {Ptr(2)}},
-+    {x64::SYSCALL_x64_sched_rr_get_interval, {Ptr(1)}},
++    {x64::SYSCALL_x64_getresuid, {Ptr(0) | Ptr(1) | Ptr(2), 0, VectorKind::None, 0, Fixed(0, IntSize) | Fixed(1, IntSize) | Fixed(2, IntSize)}},
++    {x64::SYSCALL_x64_getresgid, {Ptr(0) | Ptr(1) | Ptr(2), 0, VectorKind::None, 0, Fixed(0, IntSize) | Fixed(1, IntSize) | Fixed(2, IntSize)}},
++    {x64::SYSCALL_x64_capget, {Ptr(0) | Ptr(1), 0, VectorKind::None, 0, Fixed(0, CapHeaderSize) | Fixed(1, CapDataSize)}},
++    {x64::SYSCALL_x64_capset, {Ptr(0) | Ptr(1), 0, VectorKind::None, 0, Fixed(0, CapHeaderSize) | Fixed(1, CapDataSize)}},
++    {x64::SYSCALL_x64_rt_sigpending, {Ptr(0), Sized(0, 1)}},
++    {x64::SYSCALL_x64_rt_sigtimedwait, {Ptr(0) | Ptr(1) | Ptr(2), Sized(0, 3), VectorKind::None, 0, Fixed(1, SiginfoSize) | Fixed(2, TimeSize)}},
++    {x64::SYSCALL_x64_rt_sigqueueinfo, {Ptr(2), 0, VectorKind::None, 0, Fixed(2, SiginfoSize)}},
++    {x64::SYSCALL_x64_rt_sigsuspend, {Ptr(0), Sized(0, 1)}},
++    {x64::SYSCALL_x64_sigaltstack, {Ptr(0) | Ptr(1), 0, VectorKind::None, 0, Fixed(0, StackSize) | Fixed(1, StackSize)}},
++    {x64::SYSCALL_x64_utime, {Ptr(0) | Ptr(1), 0, VectorKind::None, 0, Fixed(1, UtimbufSize), Text(0)}},
++    {x64::SYSCALL_x64_mknod, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_uselib, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_ustat, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, UstatSize)}},
++    {x64::SYSCALL_x64_statfs, {Ptr(0) | Ptr(1), 0, VectorKind::None, 0, Fixed(1, StatfsSize), Text(0)}},
++    {x64::SYSCALL_x64_fstatfs, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, StatfsSize)}},
++    {x64::SYSCALL_x64_sysfs, {Ptr(1) | Ptr(2), 0, VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_sched_setparam, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, IntSize)}},
++    {x64::SYSCALL_x64_sched_getparam, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, IntSize)}},
++    {x64::SYSCALL_x64_sched_setscheduler, {Ptr(2), 0, VectorKind::None, 0, Fixed(2, IntSize)}},
++    {x64::SYSCALL_x64_sched_rr_get_interval, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, TimeSize)}},
 +    {x64::SYSCALL_x64_mlock, {Ptr(0), Sized(0, 1)}},
 +    {x64::SYSCALL_x64_munlock, {Ptr(0), Sized(0, 1)}},
 +    {x64::SYSCALL_x64_modify_ldt, {Ptr(1), Sized(1, 2)}},
-+    {x64::SYSCALL_x64_pivot_root, {Ptr(0) | Ptr(1)}},
++    {x64::SYSCALL_x64_pivot_root, {Ptr(0) | Ptr(1), 0, VectorKind::None, 0, 0, Text(0) | Text(1)}},
 +    {x64::SYSCALL_x64__sysctl, {Ptr(0)}},
-+    {x64::SYSCALL_x64_adjtimex, {Ptr(0)}},
-+    {x64::SYSCALL_x64_setrlimit, {Ptr(1)}},
-+    {x64::SYSCALL_x64_chroot, {Ptr(0)}},
-+    {x64::SYSCALL_x64_acct, {Ptr(0)}},
-+    {x64::SYSCALL_x64_settimeofday, {Ptr(0) | Ptr(1)}},
-+    {x64::SYSCALL_x64_mount, {Ptr(0) | Ptr(1) | Ptr(2) | Ptr(4)}},
-+    {x64::SYSCALL_x64_umount2, {Ptr(0)}},
-+    {x64::SYSCALL_x64_swapon, {Ptr(0)}},
-+    {x64::SYSCALL_x64_swapoff, {Ptr(0)}},
-+    {x64::SYSCALL_x64_reboot, {Ptr(3)}},
++    {x64::SYSCALL_x64_adjtimex, {Ptr(0), 0, VectorKind::None, 0, Fixed(0, TimexSize)}},
++    {x64::SYSCALL_x64_setrlimit, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, RlimitSize)}},
++    {x64::SYSCALL_x64_chroot, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_acct, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_settimeofday, {Ptr(0) | Ptr(1), 0, VectorKind::None, 0, Fixed(0, TimeSize) | Fixed(1, TimezoneSize)}},
++    {x64::SYSCALL_x64_mount, {Ptr(0) | Ptr(1) | Ptr(2) | Ptr(4), 0, VectorKind::None, 0, 0, Text(0) | Text(1) | Text(2)}},
++    {x64::SYSCALL_x64_umount2, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_swapon, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_swapoff, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_reboot, {Ptr(3), 0, VectorKind::None, 0, 0, Text(3)}},
 +    {x64::SYSCALL_x64_sethostname, {Ptr(0), Sized(0, 1)}},
 +    {x64::SYSCALL_x64_setdomainname, {Ptr(0), Sized(0, 1)}},
-+    {x64::SYSCALL_x64_create_module, {Ptr(0)}},
-+    {x64::SYSCALL_x64_init_module, {Ptr(0) | Ptr(2), Sized(0, 1)}},
-+    {x64::SYSCALL_x64_delete_module, {Ptr(0)}},
++    {x64::SYSCALL_x64_create_module, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_init_module, {Ptr(0) | Ptr(2), Sized(0, 1), VectorKind::None, 0, 0, Text(2)}},
++    {x64::SYSCALL_x64_delete_module, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
 +    {x64::SYSCALL_x64_get_kernel_syms, {Ptr(0)}},
 +    {x64::SYSCALL_x64_query_module, {Ptr(0) | Ptr(2) | Ptr(4), Sized(2, 3)}},
-+    {x64::SYSCALL_x64_quotactl, {Ptr(1) | Ptr(3)}},
++    {x64::SYSCALL_x64_quotactl, {Ptr(1) | Ptr(3), 0, VectorKind::None, 0, 0, Text(1)}},
 +    {x64::SYSCALL_x64_nfsservctl, {Ptr(1) | Ptr(2)}},
-+    {x64::SYSCALL_x64_setxattr, {Ptr(0) | Ptr(1) | Ptr(2), Sized(2, 3)}},
-+    {x64::SYSCALL_x64_lsetxattr, {Ptr(0) | Ptr(1) | Ptr(2), Sized(2, 3)}},
-+    {x64::SYSCALL_x64_fsetxattr, {Ptr(1) | Ptr(2), Sized(2, 3)}},
-+    {x64::SYSCALL_x64_getxattr, {Ptr(0) | Ptr(1) | Ptr(2), Sized(2, 3)}},
-+    {x64::SYSCALL_x64_lgetxattr, {Ptr(0) | Ptr(1) | Ptr(2), Sized(2, 3)}},
-+    {x64::SYSCALL_x64_fgetxattr, {Ptr(1) | Ptr(2), Sized(2, 3)}},
-+    {x64::SYSCALL_x64_listxattr, {Ptr(0) | Ptr(1), Sized(1, 2)}},
-+    {x64::SYSCALL_x64_llistxattr, {Ptr(0) | Ptr(1), Sized(1, 2)}},
++    {x64::SYSCALL_x64_setxattr, {Ptr(0) | Ptr(1) | Ptr(2), Sized(2, 3), VectorKind::None, 0, 0, Text(0) | Text(1)}},
++    {x64::SYSCALL_x64_lsetxattr, {Ptr(0) | Ptr(1) | Ptr(2), Sized(2, 3), VectorKind::None, 0, 0, Text(0) | Text(1)}},
++    {x64::SYSCALL_x64_fsetxattr, {Ptr(1) | Ptr(2), Sized(2, 3), VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_getxattr, {Ptr(0) | Ptr(1) | Ptr(2), Sized(2, 3), VectorKind::None, 0, 0, Text(0) | Text(1)}},
++    {x64::SYSCALL_x64_lgetxattr, {Ptr(0) | Ptr(1) | Ptr(2), Sized(2, 3), VectorKind::None, 0, 0, Text(0) | Text(1)}},
++    {x64::SYSCALL_x64_fgetxattr, {Ptr(1) | Ptr(2), Sized(2, 3), VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_listxattr, {Ptr(0) | Ptr(1), Sized(1, 2), VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_llistxattr, {Ptr(0) | Ptr(1), Sized(1, 2), VectorKind::None, 0, 0, Text(0)}},
 +    {x64::SYSCALL_x64_flistxattr, {Ptr(1), Sized(1, 2)}},
-+    {x64::SYSCALL_x64_removexattr, {Ptr(0) | Ptr(1)}},
-+    {x64::SYSCALL_x64_lremovexattr, {Ptr(0) | Ptr(1)}},
-+    {x64::SYSCALL_x64_fremovexattr, {Ptr(1)}},
-+    {x64::SYSCALL_x64_time, {Ptr(0)}},
-+    {x64::SYSCALL_x64_futex, {Ptr(0) | Ptr(3) | Ptr(4)}},
++    {x64::SYSCALL_x64_removexattr, {Ptr(0) | Ptr(1), 0, VectorKind::None, 0, 0, Text(0) | Text(1)}},
++    {x64::SYSCALL_x64_lremovexattr, {Ptr(0) | Ptr(1), 0, VectorKind::None, 0, 0, Text(0) | Text(1)}},
++    {x64::SYSCALL_x64_fremovexattr, {Ptr(1), 0, VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_time, {Ptr(0), 0, VectorKind::None, 0, Fixed(0, LongSize)}},
++    {x64::SYSCALL_x64_futex, {Ptr(0) | Ptr(3) | Ptr(4), 0, VectorKind::None, 0, Fixed(0, IntSize) | Fixed(3, TimeSize) | Fixed(4, IntSize)}},
 +    {x64::SYSCALL_x64_sched_setaffinity, {Ptr(2), Sized(2, 1)}},
 +    {x64::SYSCALL_x64_sched_getaffinity, {Ptr(2), Sized(2, 1)}},
-+    {x64::SYSCALL_x64_set_thread_area, {Ptr(0)}},
-+    {x64::SYSCALL_x64_io_setup, {Ptr(1)}},
-+    {x64::SYSCALL_x64_io_getevents, {Ptr(3) | Ptr(4), Sized(3, 2), VectorKind::None, Each(3, IoEventSize)}},
-+    {x64::SYSCALL_x64_io_submit, {Ptr(2), Sized(2, 1), VectorKind::None, Each(2, PointerSize)}},
-+    {x64::SYSCALL_x64_io_cancel, {Ptr(1) | Ptr(2)}},
-+    {x64::SYSCALL_x64_get_thread_area, {Ptr(0)}},
++    {x64::SYSCALL_x64_set_thread_area, {Ptr(0), 0, VectorKind::None, 0, Fixed(0, UserDescSize)}},
++    {x64::SYSCALL_x64_io_setup, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, LongSize)}},
++    {x64::SYSCALL_x64_io_getevents, {Ptr(3) | Ptr(4), Sized(3, 2), VectorKind::IoEvents, Each(3, IoEventSize), Fixed(4, TimeSize)}},
++    {x64::SYSCALL_x64_io_submit, {Ptr(2), Sized(2, 1), VectorKind::IoSubmit, Each(2, PointerSize)}},
++    {x64::SYSCALL_x64_io_cancel, {Ptr(1) | Ptr(2), 0, VectorKind::None, 0, Fixed(1, IoControlBlockSize) | Fixed(2, IoEventSize)}},
++    {x64::SYSCALL_x64_get_thread_area, {Ptr(0), 0, VectorKind::None, 0, Fixed(0, UserDescSize)}},
 +    {x64::SYSCALL_x64_lookup_dcookie, {Ptr(1), Sized(1, 2)}},
 +    {x64::SYSCALL_x64_remap_file_pages, {Ptr(0), Sized(0, 1)}},
 +    {x64::SYSCALL_x64_getdents64, {Ptr(1), Sized(1, 2)}},
-+    {x64::SYSCALL_x64_semtimedop, {Ptr(1) | Ptr(3), Sized(1, 2), VectorKind::None, Each(1, SemaphoreOpSize)}},
-+    {x64::SYSCALL_x64_timer_create, {Ptr(1) | Ptr(2)}},
-+    {x64::SYSCALL_x64_timer_settime, {Ptr(2) | Ptr(3)}},
-+    {x64::SYSCALL_x64_timer_gettime, {Ptr(1)}},
-+    {x64::SYSCALL_x64_clock_settime, {Ptr(1)}},
-+    {x64::SYSCALL_x64_clock_gettime, {Ptr(1)}},
-+    {x64::SYSCALL_x64_clock_getres, {Ptr(1)}},
-+    {x64::SYSCALL_x64_clock_nanosleep, {Ptr(2) | Ptr(3)}},
++    {x64::SYSCALL_x64_semtimedop, {Ptr(1) | Ptr(3), Sized(1, 2), VectorKind::None, Each(1, SemaphoreOpSize), Fixed(3, TimeSize)}},
++    {x64::SYSCALL_x64_timer_create, {Ptr(1) | Ptr(2), 0, VectorKind::None, 0, Fixed(1, SigeventSize) | Fixed(2, IntSize)}},
++    {x64::SYSCALL_x64_timer_settime, {Ptr(2) | Ptr(3), 0, VectorKind::None, 0, Fixed(2, TimePairSize) | Fixed(3, TimePairSize)}},
++    {x64::SYSCALL_x64_timer_gettime, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, TimePairSize)}},
++    {x64::SYSCALL_x64_clock_settime, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, TimeSize)}},
++    {x64::SYSCALL_x64_clock_gettime, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, TimeSize)}},
++    {x64::SYSCALL_x64_clock_getres, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, TimeSize)}},
++    {x64::SYSCALL_x64_clock_nanosleep, {Ptr(2) | Ptr(3), 0, VectorKind::None, 0, Fixed(2, TimeSize) | Fixed(3, TimeSize)}},
 +    {x64::SYSCALL_x64_epoll_wait, {Ptr(1), Sized(1, 2), VectorKind::None, Each(1, EpollEventSize)}},
-+    {x64::SYSCALL_x64_epoll_ctl, {Ptr(3)}},
-+    {x64::SYSCALL_x64_utimes, {Ptr(0) | Ptr(1)}},
++    {x64::SYSCALL_x64_epoll_ctl, {Ptr(3), 0, VectorKind::None, 0, Fixed(3, EpollEventSize)}},
++    {x64::SYSCALL_x64_utimes, {Ptr(0) | Ptr(1), 0, VectorKind::None, 0, Fixed(1, TimePairSize), Text(0)}},
 +    {x64::SYSCALL_x64_mbind, {Ptr(0) | Ptr(3), Sized(0, 1)}},
 +    {x64::SYSCALL_x64_set_mempolicy, {Ptr(1)}},
-+    {x64::SYSCALL_x64_get_mempolicy, {Ptr(0) | Ptr(1) | Ptr(3)}},
-+    {x64::SYSCALL_x64_mq_open, {Ptr(0) | Ptr(3)}},
-+    {x64::SYSCALL_x64_mq_unlink, {Ptr(0)}},
-+    {x64::SYSCALL_x64_mq_timedsend, {Ptr(1) | Ptr(4), Sized(1, 2)}},
-+    {x64::SYSCALL_x64_mq_timedreceive, {Ptr(1) | Ptr(3) | Ptr(4), Sized(1, 2)}},
-+    {x64::SYSCALL_x64_mq_notify, {Ptr(1)}},
-+    {x64::SYSCALL_x64_mq_getsetattr, {Ptr(1) | Ptr(2)}},
-+    {x64::SYSCALL_x64_kexec_load, {Ptr(2)}},
-+    {x64::SYSCALL_x64_waitid, {Ptr(2) | Ptr(4)}},
-+    {x64::SYSCALL_x64_add_key, {Ptr(0) | Ptr(1) | Ptr(2), Sized(2, 3)}},
-+    {x64::SYSCALL_x64_request_key, {Ptr(0) | Ptr(1) | Ptr(2)}},
++    {x64::SYSCALL_x64_get_mempolicy, {Ptr(0) | Ptr(1) | Ptr(3), 0, VectorKind::None, 0, Fixed(0, IntSize)}},
++    {x64::SYSCALL_x64_mq_open, {Ptr(0) | Ptr(3), 0, VectorKind::None, 0, Fixed(3, MqAttrSize), Text(0)}},
++    {x64::SYSCALL_x64_mq_unlink, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_mq_timedsend, {Ptr(1) | Ptr(4), Sized(1, 2), VectorKind::None, 0, Fixed(4, TimeSize)}},
++    {x64::SYSCALL_x64_mq_timedreceive, {Ptr(1) | Ptr(3) | Ptr(4), Sized(1, 2), VectorKind::None, 0, Fixed(3, IntSize) | Fixed(4, TimeSize)}},
++    {x64::SYSCALL_x64_mq_notify, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, SigeventSize)}},
++    {x64::SYSCALL_x64_mq_getsetattr, {Ptr(1) | Ptr(2), 0, VectorKind::None, 0, Fixed(1, MqAttrSize) | Fixed(2, MqAttrSize)}},
++    {x64::SYSCALL_x64_kexec_load, {Ptr(2), Sized(2, 1), VectorKind::None, Each(2, KexecSegmentSize)}},
++    {x64::SYSCALL_x64_waitid, {Ptr(2) | Ptr(4), 0, VectorKind::None, 0, Fixed(2, SiginfoSize) | Fixed(4, RusageSize)}},
++    {x64::SYSCALL_x64_add_key, {Ptr(0) | Ptr(1) | Ptr(2), Sized(2, 3), VectorKind::None, 0, 0, Text(0) | Text(1)}},
++    {x64::SYSCALL_x64_request_key, {Ptr(0) | Ptr(1) | Ptr(2), 0, VectorKind::None, 0, 0, Text(0) | Text(1) | Text(2)}},
 +    {x64::SYSCALL_x64_keyctl, {Ptr(1) | Ptr(2) | Ptr(3) | Ptr(4)}},
-+    {x64::SYSCALL_x64_inotify_add_watch, {Ptr(1)}},
++    {x64::SYSCALL_x64_inotify_add_watch, {Ptr(1), 0, VectorKind::None, 0, 0, Text(1)}},
 +    {x64::SYSCALL_x64_migrate_pages, {Ptr(2) | Ptr(3)}},
-+    {x64::SYSCALL_x64_openat, {Ptr(1)}},
-+    {x64::SYSCALL_x64_mkdirat, {Ptr(1)}},
-+    {x64::SYSCALL_x64_mknodat, {Ptr(1)}},
-+    {x64::SYSCALL_x64_fchownat, {Ptr(1)}},
-+    {x64::SYSCALL_x64_futimesat, {Ptr(1) | Ptr(2)}},
-+    {x64::SYSCALL_x64_newfstatat, {Ptr(1) | Ptr(2)}},
-+    {x64::SYSCALL_x64_unlinkat, {Ptr(1)}},
-+    {x64::SYSCALL_x64_renameat, {Ptr(1) | Ptr(3)}},
-+    {x64::SYSCALL_x64_linkat, {Ptr(1) | Ptr(3)}},
-+    {x64::SYSCALL_x64_symlinkat, {Ptr(0) | Ptr(2)}},
-+    {x64::SYSCALL_x64_readlinkat, {Ptr(1) | Ptr(2), Sized(2, 3)}},
-+    {x64::SYSCALL_x64_fchmodat, {Ptr(1)}},
-+    {x64::SYSCALL_x64_faccessat, {Ptr(1)}},
-+    {x64::SYSCALL_x64_pselect6, {Ptr(1) | Ptr(2) | Ptr(3) | Ptr(4) | Ptr(5), Sized(1, 0) | Sized(2, 0) | Sized(3, 0), VectorKind::None, Each(1, BitmapElements) | Each(2, BitmapElements) | Each(3, BitmapElements)}},
-+    {x64::SYSCALL_x64_ppoll, {Ptr(0) | Ptr(2) | Ptr(3), Sized(0, 1) | Sized(3, 4), VectorKind::None, Each(0, PollFdSize)}},
-+    {x64::SYSCALL_x64_get_robust_list, {Ptr(1) | Ptr(2)}},
-+    {x64::SYSCALL_x64_splice, {Ptr(1) | Ptr(3)}},
++    {x64::SYSCALL_x64_openat, {Ptr(1), 0, VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_mkdirat, {Ptr(1), 0, VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_mknodat, {Ptr(1), 0, VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_fchownat, {Ptr(1), 0, VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_futimesat, {Ptr(1) | Ptr(2), 0, VectorKind::None, 0, Fixed(2, TimePairSize), Text(1)}},
++    {x64::SYSCALL_x64_newfstatat, {Ptr(1) | Ptr(2), 0, VectorKind::None, 0, Fixed(2, StatSize), Text(1)}},
++    {x64::SYSCALL_x64_unlinkat, {Ptr(1), 0, VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_renameat, {Ptr(1) | Ptr(3), 0, VectorKind::None, 0, 0, Text(1) | Text(3)}},
++    {x64::SYSCALL_x64_linkat, {Ptr(1) | Ptr(3), 0, VectorKind::None, 0, 0, Text(1) | Text(3)}},
++    {x64::SYSCALL_x64_symlinkat, {Ptr(0) | Ptr(2), 0, VectorKind::None, 0, 0, Text(0) | Text(2)}},
++    {x64::SYSCALL_x64_readlinkat, {Ptr(1) | Ptr(2), Sized(2, 3), VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_fchmodat, {Ptr(1), 0, VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_faccessat, {Ptr(1), 0, VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_pselect6, {Ptr(1) | Ptr(2) | Ptr(3) | Ptr(4) | Ptr(5), Sized(1, 0) | Sized(2, 0) | Sized(3, 0), VectorKind::None, Each(1, BitmapElements) | Each(2, BitmapElements) | Each(3, BitmapElements), Fixed(4, TimeSize) | Fixed(5, SigsetArgumentSize)}},
++    {x64::SYSCALL_x64_ppoll, {Ptr(0) | Ptr(2) | Ptr(3), Sized(0, 1) | Sized(3, 4), VectorKind::None, Each(0, PollFdSize), Fixed(2, TimeSize)}},
++    {x64::SYSCALL_x64_get_robust_list, {Ptr(1) | Ptr(2), 0, VectorKind::None, 0, Fixed(1, PointerSize) | Fixed(2, PointerSize)}},
++    {x64::SYSCALL_x64_splice, {Ptr(1) | Ptr(3), 0, VectorKind::None, 0, Fixed(1, LongSize) | Fixed(3, LongSize)}},
 +    {x64::SYSCALL_x64_vmsplice, {0, 0, VectorKind::Io}},
-+    {x64::SYSCALL_x64_move_pages, {Ptr(2) | Ptr(3) | Ptr(4), Sized(2, 1) | Sized(3, 1) | Sized(4, 1), VectorKind::None, Each(2, PointerSize) | Each(3, IntSize) | Each(4, IntSize)}},
-+    {x64::SYSCALL_x64_utimensat, {Ptr(1) | Ptr(2)}},
++    {x64::SYSCALL_x64_move_pages, {Ptr(2) | Ptr(3) | Ptr(4), Sized(2, 1) | Sized(3, 1) | Sized(4, 1), VectorKind::PageList, Each(2, PointerSize) | Each(3, IntSize) | Each(4, IntSize)}},
++    {x64::SYSCALL_x64_utimensat, {Ptr(1) | Ptr(2), 0, VectorKind::None, 0, Fixed(2, TimePairSize), Text(1)}},
 +    {x64::SYSCALL_x64_epoll_pwait, {Ptr(1) | Ptr(4), Sized(1, 2) | Sized(4, 5), VectorKind::None, Each(1, EpollEventSize)}},
-+    {x64::SYSCALL_x64_signalfd, {Ptr(1)}},
-+    {x64::SYSCALL_x64_timerfd_settime, {Ptr(2) | Ptr(3)}},
-+    {x64::SYSCALL_x64_timerfd_gettime, {Ptr(1)}},
-+    {x64::SYSCALL_x64_accept4, {Ptr(1) | Ptr(2)}},
-+    {x64::SYSCALL_x64_signalfd4, {Ptr(1)}},
-+    {x64::SYSCALL_x64_pipe2, {Ptr(0)}},
++    {x64::SYSCALL_x64_signalfd, {Ptr(1), Sized(1, 2)}},
++    {x64::SYSCALL_x64_timerfd_settime, {Ptr(2) | Ptr(3), 0, VectorKind::None, 0, Fixed(2, TimePairSize) | Fixed(3, TimePairSize)}},
++    {x64::SYSCALL_x64_timerfd_gettime, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, TimePairSize)}},
++    {x64::SYSCALL_x64_accept4, {Ptr(1) | Ptr(2), Through(1, 2), VectorKind::None, 0, Fixed(1, SocketAddressSize) | Fixed(2, IntSize)}},
++    {x64::SYSCALL_x64_signalfd4, {Ptr(1), Sized(1, 2)}},
++    {x64::SYSCALL_x64_pipe2, {Ptr(0), 0, VectorKind::None, 0, Fixed(0, FdPairSize)}},
 +    {x64::SYSCALL_x64_preadv, {0, 0, VectorKind::Io}},
 +    {x64::SYSCALL_x64_pwritev, {0, 0, VectorKind::Io}},
-+    {x64::SYSCALL_x64_rt_tgsigqueueinfo, {Ptr(3)}},
-+    {x64::SYSCALL_x64_perf_event_open, {Ptr(0)}},
-+    {x64::SYSCALL_x64_recvmmsg, {Ptr(4), 0, VectorKind::ReceivedMessageArray}},
-+    {x64::SYSCALL_x64_fanotify_mark, {Ptr(4)}},
-+    {x64::SYSCALL_x64_prlimit_64, {Ptr(2) | Ptr(3)}},
-+    {x64::SYSCALL_x64_name_to_handle_at, {Ptr(1) | Ptr(2) | Ptr(3)}},
-+    {x64::SYSCALL_x64_open_by_handle_at, {Ptr(1)}},
-+    {x64::SYSCALL_x64_clock_adjtime, {Ptr(1)}},
++    {x64::SYSCALL_x64_rt_tgsigqueueinfo, {Ptr(3), 0, VectorKind::None, 0, Fixed(3, SiginfoSize)}},
++    {x64::SYSCALL_x64_perf_event_open, {Ptr(0), 0, VectorKind::None, 0, Fixed(0, PerfAttrSize)}},
++    {x64::SYSCALL_x64_recvmmsg, {Ptr(4), 0, VectorKind::ReceivedMessageArray, 0, Fixed(4, TimeSize)}},
++    {x64::SYSCALL_x64_fanotify_mark, {Ptr(4), 0, VectorKind::None, 0, 0, Text(4)}},
++    {x64::SYSCALL_x64_prlimit_64, {Ptr(2) | Ptr(3), 0, VectorKind::None, 0, Fixed(2, RlimitSize) | Fixed(3, RlimitSize)}},
++    {x64::SYSCALL_x64_name_to_handle_at, {Ptr(1) | Ptr(2) | Ptr(3), 0, VectorKind::None, 0, Fixed(2, FileHandleSize) | Fixed(3, IntSize), Text(1)}},
++    {x64::SYSCALL_x64_open_by_handle_at, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, FileHandleSize)}},
++    {x64::SYSCALL_x64_clock_adjtime, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, TimexSize)}},
 +    {x64::SYSCALL_x64_sendmmsg, {0, 0, VectorKind::SentMessageArray}},
-+    {x64::SYSCALL_x64_getcpu, {Ptr(0) | Ptr(1) | Ptr(2)}},
-+    {x64::SYSCALL_x64_kcmp, {Ptr(4)}},
-+    {x64::SYSCALL_x64_finit_module, {Ptr(1)}},
-+    {x64::SYSCALL_x64_sched_setattr, {Ptr(1)}},
++    {x64::SYSCALL_x64_getcpu, {Ptr(0) | Ptr(1), 0, VectorKind::None, 0, Fixed(0, IntSize) | Fixed(1, IntSize)}},
++    {x64::SYSCALL_x64_kcmp, {Ptr(4), 0, VectorKind::None, 0, Fixed(4, KcmpSlotSize)}},
++    {x64::SYSCALL_x64_finit_module, {Ptr(1), 0, VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_sched_setattr, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, SchedAttrSize)}},
 +    {x64::SYSCALL_x64_sched_getattr, {Ptr(1), Sized(1, 2)}},
-+    {x64::SYSCALL_x64_renameat2, {Ptr(1) | Ptr(3)}},
++    {x64::SYSCALL_x64_renameat2, {Ptr(1) | Ptr(3), 0, VectorKind::None, 0, 0, Text(1) | Text(3)}},
 +    {x64::SYSCALL_x64_seccomp, {Ptr(2)}},
 +    {x64::SYSCALL_x64_getrandom, {Ptr(0), Sized(0, 1)}},
-+    {x64::SYSCALL_x64_memfd_create, {Ptr(0)}},
++    {x64::SYSCALL_x64_memfd_create, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
 +    {x64::SYSCALL_x64_kexec_file_load, {Ptr(3), Sized(3, 2)}},
 +    {x64::SYSCALL_x64_bpf, {Ptr(1), Sized(1, 2)}},
-+    {x64::SYSCALL_x64_execveat, {Ptr(1) | Ptr(2) | Ptr(3)}},
++    {x64::SYSCALL_x64_execveat, {Ptr(1) | Ptr(2) | Ptr(3), 0, VectorKind::None, 0, 0, Text(1)}},
 +    {x64::SYSCALL_x64_mlock2, {Ptr(0), Sized(0, 1)}},
-+    {x64::SYSCALL_x64_copy_file_range, {Ptr(1) | Ptr(3)}},
++    {x64::SYSCALL_x64_copy_file_range, {Ptr(1) | Ptr(3), 0, VectorKind::None, 0, Fixed(1, LongSize) | Fixed(3, LongSize)}},
 +    {x64::SYSCALL_x64_preadv2, {0, 0, VectorKind::Io}},
 +    {x64::SYSCALL_x64_pwritev2, {0, 0, VectorKind::Io}},
 +    {x64::SYSCALL_x64_pkey_mprotect, {Ptr(0), Sized(0, 1)}},
-+    {x64::SYSCALL_x64_statx, {Ptr(1) | Ptr(4)}},
-+    {x64::SYSCALL_x64_io_pgetevents, {Ptr(3) | Ptr(4) | Ptr(5), Sized(3, 2), VectorKind::None, Each(3, IoEventSize)}},
++    {x64::SYSCALL_x64_statx, {Ptr(1) | Ptr(4), 0, VectorKind::None, 0, Fixed(4, StatxSize), Text(1)}},
++    {x64::SYSCALL_x64_io_pgetevents, {Ptr(3) | Ptr(4) | Ptr(5), Sized(3, 2), VectorKind::IoEvents, Each(3, IoEventSize), Fixed(4, TimeSize) | Fixed(5, SigsetArgumentSize)}},
 +    {x64::SYSCALL_x64_rseq, {Ptr(0), Sized(0, 1)}},
-+    {x64::SYSCALL_x64_pidfd_send_signal, {Ptr(2)}},
-+    {x64::SYSCALL_x64_io_uring_setup, {Ptr(1)}},
++    {x64::SYSCALL_x64_pidfd_send_signal, {Ptr(2), 0, VectorKind::None, 0, Fixed(2, SiginfoSize)}},
++    {x64::SYSCALL_x64_io_uring_setup, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, IoUringParamsSize)}},
 +    {x64::SYSCALL_x64_io_uring_enter, {Ptr(4), Sized(4, 5)}},
 +    {x64::SYSCALL_x64_io_uring_register, {Ptr(2)}},
-+    {x64::SYSCALL_x64_open_tree, {Ptr(1)}},
-+    {x64::SYSCALL_x64_move_mount, {Ptr(1) | Ptr(3)}},
-+    {x64::SYSCALL_x64_fsopen, {Ptr(0)}},
-+    {x64::SYSCALL_x64_fsconfig, {Ptr(2) | Ptr(3)}},
-+    {x64::SYSCALL_x64_fspick, {Ptr(1)}},
-+    {x64::SYSCALL_x64_openat2, {Ptr(1) | Ptr(2), Sized(2, 3)}},
-+    {x64::SYSCALL_x64_faccessat2, {Ptr(1)}},
++    {x64::SYSCALL_x64_open_tree, {Ptr(1), 0, VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_move_mount, {Ptr(1) | Ptr(3), 0, VectorKind::None, 0, 0, Text(1) | Text(3)}},
++    {x64::SYSCALL_x64_fsopen, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_fsconfig, {Ptr(2) | Ptr(3), 0, VectorKind::None, 0, 0, Text(2)}},
++    {x64::SYSCALL_x64_fspick, {Ptr(1), 0, VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_openat2, {Ptr(1) | Ptr(2), Sized(2, 3), VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_faccessat2, {Ptr(1), 0, VectorKind::None, 0, 0, Text(1)}},
 +    {x64::SYSCALL_x64_process_madvise, {Ptr(1)}},
-+    {x64::SYSCALL_x64_epoll_pwait2, {Ptr(1) | Ptr(3) | Ptr(4), Sized(1, 2) | Sized(4, 5), VectorKind::None, Each(1, EpollEventSize)}},
-+    {x64::SYSCALL_x64_mount_setattr, {Ptr(1) | Ptr(3), Sized(3, 4)}},
++    {x64::SYSCALL_x64_epoll_pwait2, {Ptr(1) | Ptr(3) | Ptr(4), Sized(1, 2) | Sized(4, 5), VectorKind::None, Each(1, EpollEventSize), Fixed(3, TimeSize)}},
++    {x64::SYSCALL_x64_mount_setattr, {Ptr(1) | Ptr(3), Sized(3, 4), VectorKind::None, 0, 0, Text(1)}},
 +    {x64::SYSCALL_x64_quotactl_fd, {Ptr(3)}},
 +    {x64::SYSCALL_x64_landlock_create_ruleset, {Ptr(0), Sized(0, 1)}},
-+    {x64::SYSCALL_x64_landlock_add_rule, {Ptr(2)}},
-+    {x64::SYSCALL_x64_futex_waitv, {Ptr(0) | Ptr(3), Sized(0, 1), VectorKind::None, Each(0, FutexWaitSize)}},
++    {x64::SYSCALL_x64_landlock_add_rule, {Ptr(2), 0, VectorKind::None, 0, Fixed(2, LandlockRuleSize)}},
++    {x64::SYSCALL_x64_futex_waitv, {Ptr(0) | Ptr(3), Sized(0, 1), VectorKind::FutexWaiters, Each(0, FutexWaitSize), Fixed(3, TimeSize)}},
 +    {x64::SYSCALL_x64_set_mempolicy_home_node, {Ptr(0), Sized(0, 1)}},
-+    {x64::SYSCALL_x64_cachestat, {Ptr(1) | Ptr(2)}},
-+    {x64::SYSCALL_x64_fchmodat2, {Ptr(1)}},
-+    {x64::SYSCALL_x64_futex_wake, {Ptr(0)}},
-+    {x64::SYSCALL_x64_futex_wait, {Ptr(0) | Ptr(4)}},
-+    {x64::SYSCALL_x64_futex_requeue, {Ptr(0)}},
-+    {x64::SYSCALL_x64_statmount, {Ptr(0) | Ptr(1), Sized(1, 2)}},
-+    {x64::SYSCALL_x64_listmount, {Ptr(0) | Ptr(1), Sized(1, 2), VectorKind::None, Each(1, PointerSize)}},
-+    {x64::SYSCALL_x64_lsm_get_self_attr, {Ptr(1) | Ptr(2)}},
++    {x64::SYSCALL_x64_cachestat, {Ptr(1) | Ptr(2), 0, VectorKind::None, 0, Fixed(1, CachestatRangeSize) | Fixed(2, CachestatSize)}},
++    {x64::SYSCALL_x64_fchmodat2, {Ptr(1), 0, VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_futex_wake, {Ptr(0), 0, VectorKind::None, 0, Fixed(0, IntSize)}},
++    {x64::SYSCALL_x64_futex_wait, {Ptr(0) | Ptr(4), 0, VectorKind::None, 0, Fixed(0, IntSize) | Fixed(4, TimeSize)}},
++    {x64::SYSCALL_x64_futex_requeue, {Ptr(0), 0, VectorKind::FutexRequeue, 0, Fixed(0, 2 * FutexWaitSize)}},
++    {x64::SYSCALL_x64_statmount, {Ptr(0) | Ptr(1), Sized(1, 2), VectorKind::None, 0, Fixed(0, MountIdRequestSize)}},
++    {x64::SYSCALL_x64_listmount, {Ptr(0) | Ptr(1), Sized(1, 2), VectorKind::None, Each(1, PointerSize), Fixed(0, MountIdRequestSize)}},
++    {x64::SYSCALL_x64_lsm_get_self_attr, {Ptr(1) | Ptr(2), Through(1, 2), VectorKind::None, 0, Fixed(2, IntSize)}},
 +    {x64::SYSCALL_x64_lsm_set_self_attr, {Ptr(1), Sized(1, 2)}},
-+    {x64::SYSCALL_x64_lsm_list_modules, {Ptr(0) | Ptr(1)}},
++    {x64::SYSCALL_x64_lsm_list_modules, {Ptr(0) | Ptr(1), Through(0, 1), VectorKind::None, 0, Fixed(1, IntSize)}},
 +    {x64::SYSCALL_x64_mseal, {Ptr(0), Sized(0, 1)}},
-+    {x64::SYSCALL_x64_setxattrat, {Ptr(1) | Ptr(3) | Ptr(4), Sized(4, 5)}},
-+    {x64::SYSCALL_x64_getxattrat, {Ptr(1) | Ptr(3) | Ptr(4), Sized(4, 5)}},
-+    {x64::SYSCALL_x64_listxattrat, {Ptr(1) | Ptr(3), Sized(3, 4)}},
-+    {x64::SYSCALL_x64_removexattrat, {Ptr(1) | Ptr(3)}},
++    {x64::SYSCALL_x64_setxattrat, {Ptr(1) | Ptr(3) | Ptr(4), Sized(4, 5), VectorKind::None, 0, 0, Text(1) | Text(3)}},
++    {x64::SYSCALL_x64_getxattrat, {Ptr(1) | Ptr(3) | Ptr(4), Sized(4, 5), VectorKind::None, 0, 0, Text(1) | Text(3)}},
++    {x64::SYSCALL_x64_listxattrat, {Ptr(1) | Ptr(3), Sized(3, 4), VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_removexattrat, {Ptr(1) | Ptr(3), 0, VectorKind::None, 0, 0, Text(1) | Text(3)}},
 +  };
 +
 +  constexpr uint32_t LayoutCount() {
@@ -968,12 +1053,36 @@ index 0000000..9722689
 +        }
 +      }
 +      const auto& Arguments = LayoutEntries[i].Arguments;
++      if ((Arguments.Strings & ~Arguments.Pointers) != 0) {
++        return false;
++      }
 +      for (uint32_t Arg = 0; Arg < 6; ++Arg) {
++        const bool Pointer = Arguments.Pointers & Ptr(Arg);
 +        const auto Length = LengthArgument(Arguments, Arg);
++        const bool Indirect = LengthThroughPointer(Arguments, Arg);
++        const auto Bytes = FixedSize(Arguments, Arg);
++        const bool String = Arguments.Strings & Ptr(Arg);
++        const bool Elements = ElementSize(Arguments, Arg) != 0;
++        if (!Pointer && (Length != 0 || Indirect || Bytes != 0 || Elements)) {
++          return false;
++        }
++        if (String && (Length != 0 || Indirect || Bytes != 0)) {
++          return false;
++        }
++        if (Elements && (Length == 0 || Indirect)) {
++          return false;
++        }
 +        if (Length == 0) {
++          if (Indirect) {
++            return false;
++          }
 +          continue;
 +        }
-+        if (!(Arguments.Pointers & Ptr(Arg)) || Length > 6 || (Arguments.Pointers & Ptr(Length - 1))) {
++        if (Length > 6) {
++          return false;
++        }
++        const bool Target = Arguments.Pointers & Ptr(Length - 1);
++        if (Indirect ? !Target : (Target || Bytes != 0)) {
 +          return false;
 +        }
 +      }
@@ -1148,6 +1257,213 @@ index 0000000..9722689
 +    static_cast<void>(FaultSafeUserMemAccess::CopyToUser(&Guest->msg_controllen, &Message.msg_controllen, sizeof(Message.msg_controllen)));
 +    static_cast<void>(FaultSafeUserMemAccess::CopyToUser(&Guest->msg_flags, &Message.msg_flags, sizeof(Message.msg_flags)));
 +  }
++
++  uint64_t StringLength(uint64_t Address) {
++    uint64_t Length = 0;
++    while (Length < MaxString) {
++      const auto Here = Address + Length;
++      const auto Chunk = std::min<uint64_t>({FEXCore::Utils::FEX_PAGE_SIZE - (Here & (FEXCore::Utils::FEX_PAGE_SIZE - 1)), MaxString - Length, StringChunk});
++      char Chars[StringChunk];
++      uint64_t Host {};
++      if (!TranslateRange(Here, Chunk, &Host) || (Host == Here && Contains(Here)) ||
++          FaultSafeUserMemAccess::CopyFromUser(Chars, reinterpret_cast<const void*>(Host), Chunk) != 0) {
++        return Length + 1;
++      }
++      if (const auto* End = static_cast<const char*>(memchr(Chars, 0, Chunk)); End != nullptr) {
++        return Length + (End - Chars) + 1;
++      }
++      Length += Chunk;
++    }
++    return MaxString;
++  }
++
++  bool PointerLength(const Layout& Arguments, uint32_t Pointer, const uint64_t* Args, uint32_t NumArgs, uint64_t* Length) {
++    if (Arguments.Strings & Ptr(Pointer)) {
++      *Length = StringLength(Args[Pointer]);
++      return true;
++    }
++    const auto LengthArg = LengthArgument(Arguments, Pointer);
++    const auto Cap = FixedSize(Arguments, Pointer);
++    if (LengthArg == 0 || LengthArg > NumArgs) {
++      *Length = Cap;
++      return true;
++    }
++    const auto Source = Args[LengthArg - 1];
++    if (!LengthThroughPointer(Arguments, Pointer)) {
++      return ByteLength(Arguments, Pointer, Source, Length);
++    }
++    *Length = 0;
++    uint32_t Value {};
++    uint64_t Host {};
++    if (Source == 0 || !TranslateRange(Source, sizeof(Value), &Host) ||
++        FaultSafeUserMemAccess::CopyFromUser(&Value, reinterpret_cast<const void*>(Host), sizeof(Value)) != 0) {
++      return true;
++    }
++    *Length = Cap != 0 ? std::min<uint64_t>(Value, Cap) : Value;
++    return true;
++  }
++
++  uint64_t FileControlSize(uint64_t Command) {
++    switch (static_cast<int>(Command)) {
++    case F_GETLK:
++    case F_SETLK:
++    case F_SETLKW:
++    case F_OFD_GETLK:
++    case F_OFD_SETLK:
++    case F_OFD_SETLKW: return FileLockSize;
++    case F_GETOWN_EX:
++    case F_SETOWN_EX:
++    case F_GET_RW_HINT:
++    case F_SET_RW_HINT:
++    case F_GET_FILE_RW_HINT:
++    case F_SET_FILE_RW_HINT: return LongSize;
++    default: return 0;
++    }
++  }
++
++  struct IoControlBlock {
++    uint64_t Data;
++    uint32_t Key;
++    int32_t ReadWriteFlags;
++    uint16_t Opcode;
++    int16_t Priority;
++    uint32_t File;
++    uint64_t Buffer;
++    uint64_t Bytes;
++    int64_t Offset;
++    uint64_t Reserved;
++    uint32_t Flags;
++    uint32_t ResultFile;
++  };
++  static_assert(sizeof(IoControlBlock) == IoControlBlockSize);
++
++  constexpr uint16_t IoRead = 0;
++  constexpr uint16_t IoWrite = 1;
++  constexpr uint16_t IoReadVector = 7;
++  constexpr uint16_t IoWriteVector = 8;
++
++  uint64_t TranslateIoBuffer(const IoControlBlock& Block, struct iovec* Copy, uint64_t* Out) {
++    *Out = Block.Buffer;
++    switch (Block.Opcode) {
++    case IoRead:
++    case IoWrite: return TranslateRange(Block.Buffer, Block.Bytes, Out) ? 0 : -EFAULT;
++    case IoReadVector:
++    case IoWriteVector: return TranslateIoVector(Block.Buffer, Block.Bytes, Copy, Out);
++    default: return 0;
++    }
++  }
++
++  bool Patch(uint64_t Field, uint64_t Value, ArgumentStorage* Storage) {
++    uint64_t Original {};
++    if (FaultSafeUserMemAccess::CopyFromUser(&Original, reinterpret_cast<const void*>(Field), sizeof(Original)) != 0 ||
++        FaultSafeUserMemAccess::CopyToUser(reinterpret_cast<void*>(Field), &Value, sizeof(Value)) != 0) {
++      return false;
++    }
++    Storage->Restores.push_back({Field, Original});
++    return true;
++  }
++
++  uint64_t TranslateIoSubmit(uint64_t* Entries, uint64_t* Array, ArgumentStorage* Storage) {
++    const auto Requested = static_cast<int64_t>(*Entries);
++    if (Requested <= 0) {
++      return 0;
++    }
++    const auto Blocks = std::min<uint64_t>(Requested, MaxIoVectors);
++    Storage->Words.resize(Blocks);
++    auto* List = Storage->Words.data();
++    if (FaultSafeUserMemAccess::CopyFromUser(List, reinterpret_cast<const void*>(*Array), Blocks * PointerSize) != 0) {
++      return 0;
++    }
++    Storage->Restores.reserve(Blocks);
++    bool Changed = false;
++    uint64_t Vectors = 0;
++    uint64_t Usable = 0;
++    for (; Usable < Blocks; ++Usable) {
++      IoControlBlock Block {};
++      uint64_t Host {};
++      if (!TranslateRange(List[Usable], sizeof(Block), &Host) ||
++          FaultSafeUserMemAccess::CopyFromUser(&Block, reinterpret_cast<const void*>(Host), sizeof(Block)) != 0) {
++        break;
++      }
++      const bool Vectored = (Block.Opcode == IoReadVector || Block.Opcode == IoWriteVector) && Block.Bytes <= MaxIoVectors;
++      if (Vectored) {
++        if (Block.Bytes > MaxIoVectors - Vectors) {
++          break;
++        }
++        Storage->Heap.resize(MaxIoVectors);
++      }
++      uint64_t Buffer {};
++      if (TranslateIoBuffer(Block, Storage->Heap.data() + Vectors, &Buffer) != 0 ||
++          (Buffer != Block.Buffer && !Patch(Host + offsetof(IoControlBlock, Buffer), Buffer, Storage))) {
++        break;
++      }
++      if (Vectored) {
++        Vectors += Block.Bytes;
++      }
++      Changed = Changed || Host != List[Usable];
++      List[Usable] = Host;
++    }
++    if (Usable == 0) {
++      return -EFAULT;
++    }
++    if (Changed) {
++      *Array = reinterpret_cast<uint64_t>(List);
++    }
++    *Entries = Usable;
++    return 0;
++  }
++
++  uint64_t TranslatePageList(uint64_t* Args, ArgumentStorage* Storage) {
++    const auto Process = static_cast<int32_t>(Args[0]);
++    const auto Pages = Args[1];
++    if ((Process != 0 && Process != getpid()) || Pages == 0 || Pages > MaxPageList) {
++      return 0;
++    }
++    Storage->Words.resize(Pages);
++    auto* List = Storage->Words.data();
++    if (FaultSafeUserMemAccess::CopyFromUser(List, reinterpret_cast<const void*>(Args[2]), Pages * PointerSize) != 0) {
++      return 0;
++    }
++    bool Changed = false;
++    for (uint64_t i = 0; i < Pages; ++i) {
++      uint64_t Host {};
++      if (!TranslateRange(List[i], 1, &Host)) {
++        return -EFAULT;
++      }
++      Changed = Changed || Host != List[i];
++      List[i] = Host;
++    }
++    if (Changed) {
++      Args[2] = reinterpret_cast<uint64_t>(List);
++    }
++    return 0;
++  }
++
++  uint64_t TranslateWaiters(uint64_t* Waiters, uint64_t Entries, ArgumentStorage* Storage) {
++    constexpr uint64_t Words = FutexWaitSize / sizeof(uint64_t);
++    if (Entries == 0 || Entries > MaxFutexWaiters) {
++      return 0;
++    }
++    Storage->Words.resize(Entries * Words);
++    auto* Copy = Storage->Words.data();
++    if (FaultSafeUserMemAccess::CopyFromUser(Copy, reinterpret_cast<const void*>(*Waiters), Entries * FutexWaitSize) != 0) {
++      return 0;
++    }
++    bool Changed = false;
++    for (uint64_t i = 0; i < Entries; ++i) {
++      auto& Address = Copy[i * Words + 1];
++      uint64_t Host {};
++      if (!TranslateRange(Address, 1ULL << (Copy[i * Words + 2] & 3), &Host)) {
++        return -EFAULT;
++      }
++      Changed = Changed || Host != Address;
++      Address = Host;
++    }
++    if (Changed) {
++      *Waiters = reinterpret_cast<uint64_t>(Copy);
++    }
++    return 0;
++  }
 +} // namespace
 +
 +bool Contains(uint64_t Address) {
@@ -1188,6 +1504,9 @@ index 0000000..9722689
 +  }
 +  if (Result == 0 && !AddEntry(Address, Size, reinterpret_cast<uint64_t>(Host), false, TrackedProt(Prot))) {
 +    Result = -ENOMEM;
++  }
++  if (Result == 0) {
++    CoalesceLocked(Address, Address + Size);
 +  }
 +  EndWrite();
 +  if (Result != 0) {
@@ -1297,20 +1616,19 @@ index 0000000..9722689
 +    return 0;
 +  }
 +  const auto& Arguments = Layouts[Syscall];
-+  for (uint32_t i = 0; i < NumArgs; ++i) {
-+    if (!(Arguments.Pointers & Ptr(i))) {
-+      continue;
-+    }
-+    const auto LengthArg = LengthArgument(Arguments, i);
-+    uint64_t Length = 0;
-+    if (LengthArg != 0 && LengthArg <= NumArgs && !ByteLength(Arguments, i, Args[LengthArg - 1], &Length)) {
-+      return -EFAULT;
-+    }
-+    if (!TranslateRange(Args[i], Length, &Args[i])) {
++  const auto Used = std::min<uint32_t>(NumArgs, 6);
++  uint64_t Lengths[6] {};
++  for (uint32_t i = 0; i < Used; ++i) {
++    if ((Arguments.Pointers & Ptr(i)) && Contains(Args[i]) && !PointerLength(Arguments, i, Args, Used, &Lengths[i])) {
 +      return -EFAULT;
 +    }
 +  }
-+  if (NumArgs < 3) {
++  for (uint32_t i = 0; i < Used; ++i) {
++    if ((Arguments.Pointers & Ptr(i)) && !TranslateRange(Args[i], Lengths[i], &Args[i])) {
++      return -EFAULT;
++    }
++  }
++  if (Used < 6) {
 +    return 0;
 +  }
 +  switch (Arguments.Vector) {
@@ -1319,14 +1637,35 @@ index 0000000..9722689
 +  case VectorKind::ReceivedMessage: return TranslateMessage(&Args[1], true, Storage);
 +  case VectorKind::SentMessageArray: return TranslateMessages(&Args[1], &Args[2], false, Storage);
 +  case VectorKind::ReceivedMessageArray: return TranslateMessages(&Args[1], &Args[2], true, Storage);
++  case VectorKind::IoSubmit: return TranslateIoSubmit(&Args[1], &Args[2], Storage);
++  case VectorKind::IoEvents: Storage->Events = Args[3]; return 0;
++  case VectorKind::PageList: return TranslatePageList(Args, Storage);
++  case VectorKind::FutexWaiters: return TranslateWaiters(&Args[0], static_cast<uint32_t>(Args[1]), Storage);
++  case VectorKind::FutexRequeue: return TranslateWaiters(&Args[0], 2, Storage);
++  case VectorKind::FileControl: return TranslateRange(Args[2], FileControlSize(Args[1]), &Args[2]) ? 0 : -EFAULT;
 +  case VectorKind::None: break;
 +  }
 +  return 0;
 +}
 +
 +void FinishSyscallArguments(uint64_t Result, ArgumentStorage* Storage) {
++  for (auto Saved = Storage->Restores.rbegin(); Saved != Storage->Restores.rend(); ++Saved) {
++    static_cast<void>(FaultSafeUserMemAccess::CopyToUser(reinterpret_cast<void*>(Saved->Address), &Saved->Value, sizeof(Saved->Value)));
++  }
 +  if (FEX::HLE::HasSyscallError(Result)) {
 +    return;
++  }
++  if (Storage->Events != 0) {
++    for (uint64_t i = 0; i < Result; ++i) {
++      auto* Field = reinterpret_cast<uint64_t*>(Storage->Events + i * IoEventSize + IoEventObjectOffset);
++      uint64_t Object {};
++      if (FaultSafeUserMemAccess::CopyFromUser(&Object, Field, sizeof(Object)) != 0) {
++        break;
++      }
++      if (const auto Guest = ToGuest(Object); Guest != Object) {
++        static_cast<void>(FaultSafeUserMemAccess::CopyToUser(Field, &Guest, sizeof(Guest)));
++      }
++    }
 +  }
 +  if (Storage->GuestMessages != 0) {
 +    auto* Guest = reinterpret_cast<struct mmsghdr*>(Storage->GuestMessages);
@@ -1479,7 +1818,7 @@ new file mode 100644
 index 0000000..30c2db4
 --- /dev/null
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
-@@ -0,0 +1,44 @@
+@@ -0,0 +1,52 @@
 +#pragma once
 +
 +#include <FEXCore/fextl/vector.h>
@@ -1498,6 +1837,11 @@ index 0000000..30c2db4
 +}
 +
 +namespace FEX::HLE::GuestHighMemory {
++struct SavedWord {
++  uint64_t Address;
++  uint64_t Value;
++};
++
 +struct ArgumentStorage {
 +  struct iovec Inline[8];
 +  fextl::vector<struct iovec> Heap;
@@ -1506,6 +1850,9 @@ index 0000000..30c2db4
 +  fextl::vector<struct mmsghdr> Messages;
 +  uint64_t GuestMessages {};
 +  bool ReceivedMessages {};
++  fextl::vector<uint64_t> Words;
++  fextl::vector<SavedWord> Restores;
++  uint64_t Events {};
 +};
 +
 +bool Contains(uint64_t Address);

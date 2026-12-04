@@ -26,6 +26,7 @@ PRELUDE = r"""
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <fcntl.h>
 #include <initializer_list>
 #include <iterator>
 #include <utility>
@@ -34,6 +35,7 @@ PRELUDE = r"""
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <sys/uio.h>
+#include <unistd.h>
 namespace fextl { template<typename T> using vector = std::vector<T>; }
 namespace FEXCore {
 namespace Utils { constexpr uint64_t FEX_PAGE_SIZE = 4096; }
@@ -419,6 +421,250 @@ int main() {
   Show("recvmmsg_wide_count", Wide[2]);
   uint64_t BatchApart[6] = {3, Split + Page - 64, 2, 0, 0, 0};
   Show("sendmmsg_split_result", Call(Sys::SYSCALL_x64_sendmmsg, BatchApart, &ManyBatch));
+
+  ArgumentStorage Sizes;
+  uint64_t StatSplit[6] = {3, Split + Page - 64, 0, 0, 0, 0};
+  Show("fstat_split_result", Call(Sys::SYSCALL_x64_fstat, StatSplit, &Sizes));
+  uint64_t StatEdge[6] = {3, Single + Page - 144, 0, 0, 0, 0};
+  Show("fstat_edge_result", Call(Sys::SYSCALL_x64_fstat, StatEdge, &Sizes));
+  uint64_t NameEdge[6] = {Single + Page - 390, 0, 0, 0, 0, 0};
+  Show("uname_edge_result", Call(Sys::SYSCALL_x64_uname, NameEdge, &Sizes));
+  uint64_t NameOver[6] = {Single + Page - 389, 0, 0, 0, 0, 0};
+  Show("uname_over_result", Call(Sys::SYSCALL_x64_uname, NameOver, &Sizes));
+  uint64_t Action[6] = {10, Single + Page - 32, 0, 8, 0, 0};
+  Show("sigaction_edge_result", Call(Sys::SYSCALL_x64_rt_sigaction, Action, &Sizes));
+  uint64_t ActionOver[6] = {10, Single + Page - 24, 0, 8, 0, 0};
+  Show("sigaction_over_result", Call(Sys::SYSCALL_x64_rt_sigaction, ActionOver, &Sizes));
+  uint64_t MaskApart[6] = {0, Split + Page - 4, 0, 8, 0, 0};
+  Show("sigprocmask_split_result", Call(Sys::SYSCALL_x64_rt_sigprocmask, MaskApart, &Sizes));
+  uint64_t MaskFits[6] = {0, Split + Page - 8, 0, 8, 0, 0};
+  Show("sigprocmask_fits_result", Call(Sys::SYSCALL_x64_rt_sigprocmask, MaskFits, &Sizes));
+  uint64_t Sleep[6] = {Single + Page - 16, 0, 0, 0, 0, 0};
+  Show("nanosleep_edge_result", Call(Sys::SYSCALL_x64_nanosleep, Sleep, &Sizes));
+  uint64_t SleepOver[6] = {Single + Page - 8, 0, 0, 0, 0, 0};
+  Show("nanosleep_over_result", Call(Sys::SYSCALL_x64_nanosleep, SleepOver, &Sizes));
+  uint64_t Residency[6] = {Low, 3 * Page, Split + Page - 2, 0, 0, 0};
+  Show("mincore_split_result", Call(Sys::SYSCALL_x64_mincore, Residency, &Sizes));
+  uint64_t ResidencyFits[6] = {Low, 2 * Page, Split + Page - 2, 0, 0, 0};
+  Show("mincore_fits_result", Call(Sys::SYSCALL_x64_mincore, ResidencyFits, &Sizes));
+  uint64_t Lock[6] = {3, F_GETLK, Split + Page - 16, 0, 0, 0};
+  Show("fcntl_lock_split_result", Call(Sys::SYSCALL_x64_fcntl, Lock, &Sizes));
+  uint64_t LockFits[6] = {3, F_GETLK, Single + Page - 32, 0, 0, 0};
+  Show("fcntl_lock_fits_result", Call(Sys::SYSCALL_x64_fcntl, LockFits, &Sizes));
+  Show("fcntl_lock_fits_buffer", LockFits[2] - Base);
+
+  std::memcpy(Backing + 3 * Page - 2, "ab", 2);
+  std::memcpy(Backing + 4 * Page, "cd", 3);
+  uint64_t PathApart[6] = {Split + Page - 2, 0, 0, 0, 0, 0};
+  Show("open_split_result", Call(Sys::SYSCALL_x64_open, PathApart, &Sizes));
+  std::memcpy(Backing + 6 * Page - 2, "ab", 2);
+  std::memcpy(Backing + 6 * Page, "cd", 3);
+  uint64_t PathJoined[6] = {Joined + Page - 2, 0, 0, 0, 0, 0};
+  Show("open_joined_result", Call(Sys::SYSCALL_x64_open, PathJoined, &Sizes));
+  Show("open_joined_path", PathJoined[0] - Base);
+  std::memcpy(Backing + 3000, "dir/file", 9);
+  uint64_t PathInside[6] = {static_cast<uint64_t>(AT_FDCWD), Single + 3000, 0, 0, 0, 0};
+  Show("openat_inside_result", Call(Sys::SYSCALL_x64_openat, PathInside, &Sizes));
+  Show("openat_inside_path", PathInside[1] - Base);
+  std::memset(Backing + Page - 8, 'x', 8);
+  uint64_t PathOpen[6] = {Single + Page - 8, 0, 0, 0, 0, 0};
+  Show("open_unterminated_result", Call(Sys::SYSCALL_x64_open, PathOpen, &Sizes));
+  uint64_t RenameApart[6] = {Single + 3000, Split + Page - 2, 0, 0, 0, 0};
+  Show("rename_split_result", Call(Sys::SYSCALL_x64_rename, RenameApart, &Sizes));
+
+  socklen_t AddressLength = 16;
+  uint64_t Accept[6] = {3, Split + Page - 16, reinterpret_cast<uint64_t>(&AddressLength), 0, 0, 0};
+  Show("accept_fits_result", Call(Sys::SYSCALL_x64_accept, Accept, &Sizes));
+  AddressLength = 32;
+  uint64_t AcceptOver[6] = {3, Split + Page - 16, reinterpret_cast<uint64_t>(&AddressLength), 0, 0, 0};
+  Show("accept_split_result", Call(Sys::SYSCALL_x64_accept, AcceptOver, &Sizes));
+  AddressLength = 4096;
+  uint64_t AcceptCapped[6] = {3, Single + Page - 128, reinterpret_cast<uint64_t>(&AddressLength), 0, 0, 0};
+  Show("accept_capped_result", Call(Sys::SYSCALL_x64_accept, AcceptCapped, &Sizes));
+  const uint32_t HighLength = 32;
+  std::memcpy(Backing + 40, &HighLength, sizeof(HighLength));
+  uint64_t AcceptHigh[6] = {3, Split + Page - 16, Single + 40, 0, 0, 0};
+  Show("accept_high_length_result", Call(Sys::SYSCALL_x64_accept, AcceptHigh, &Sizes));
+  uint32_t OptionLength = 8;
+  uint64_t Option[6] = {3, 1, 2, Split + Page - 4, reinterpret_cast<uint64_t>(&OptionLength), 0};
+  Show("getsockopt_split_result", Call(Sys::SYSCALL_x64_getsockopt, Option, &Sizes));
+  OptionLength = 4;
+  uint64_t OptionFits[6] = {3, 1, 2, Split + Page - 4, reinterpret_cast<uint64_t>(&OptionLength), 0};
+  Show("getsockopt_fits_result", Call(Sys::SYSCALL_x64_getsockopt, OptionFits, &Sizes));
+
+  uint64_t QueueFits[6] = {1, Split + Page - 16, 8, 0, 0, 0};
+  Show("msgsnd_fits_result", Call(Sys::SYSCALL_x64_msgsnd, QueueFits, &Sizes));
+  uint64_t QueueOver[6] = {1, Split + Page - 16, 9, 0, 0, 0};
+  Show("msgsnd_split_result", Call(Sys::SYSCALL_x64_msgsnd, QueueOver, &Sizes));
+  uint64_t QueueReceive[6] = {1, Split + Page - 16, 9, 0, 0, 0};
+  Show("msgrcv_split_result", Call(Sys::SYSCALL_x64_msgrcv, QueueReceive, &Sizes));
+  uint64_t QueueHuge[6] = {1, Single, 1ULL << 40, 0, 0, 0};
+  Show("msgsnd_huge_result", Call(Sys::SYSCALL_x64_msgsnd, QueueHuge, &Sizes));
+
+  std::memcpy(Backing + 100, "x", 2);
+  uint64_t ValidFailures = 0;
+  uint64_t ValidTranslated = 0;
+  uint64_t StatValid[6] = {Single + 100, Single + 1024, 0, 0, 0, 0};
+  ValidFailures += Call(Sys::SYSCALL_x64_stat, StatValid, &Sizes) != 0;
+  ValidTranslated += StatValid[0] == Base + 100 && StatValid[1] == Base + 1024;
+  uint64_t StatxValid[6] = {static_cast<uint64_t>(AT_FDCWD), Single + 100, 0, 0x7ff, Single + 1536, 0};
+  ValidFailures += Call(Sys::SYSCALL_x64_statx, StatxValid, &Sizes) != 0;
+  ValidTranslated += StatxValid[1] == Base + 100 && StatxValid[4] == Base + 1536;
+  uint64_t ClockValid[6] = {1, Single + 2048, 0, 0, 0, 0};
+  ValidFailures += Call(Sys::SYSCALL_x64_clock_gettime, ClockValid, &Sizes) != 0;
+  ValidTranslated += ClockValid[1] == Base + 2048;
+  uint64_t WaitValid[6] = {static_cast<uint64_t>(-1), Single + 64, 0, Single + 512, 0, 0};
+  ValidFailures += Call(Sys::SYSCALL_x64_wait4, WaitValid, &Sizes) != 0;
+  ValidTranslated += WaitValid[1] == Base + 64 && WaitValid[3] == Base + 512;
+  uint64_t PipeValid[6] = {Single + 8, 0, 0, 0, 0, 0};
+  ValidFailures += Call(Sys::SYSCALL_x64_pipe2, PipeValid, &Sizes) != 0;
+  ValidTranslated += PipeValid[0] == Base + 8;
+  uint64_t LimitValid[6] = {0, 7, Single + 2560, Single + 2600, 0, 0};
+  ValidFailures += Call(Sys::SYSCALL_x64_prlimit_64, LimitValid, &Sizes) != 0;
+  ValidTranslated += LimitValid[2] == Base + 2560 && LimitValid[3] == Base + 2600;
+  uint64_t TimerValid[6] = {1, 0, Single + 2304, Single + 2336, 0, 0};
+  ValidFailures += Call(Sys::SYSCALL_x64_timer_settime, TimerValid, &Sizes) != 0;
+  ValidTranslated += TimerValid[2] == Base + 2304 && TimerValid[3] == Base + 2336;
+  AddressLength = 16;
+  uint64_t AcceptValid[6] = {3, Single + 256, reinterpret_cast<uint64_t>(&AddressLength), 0, 0, 0};
+  ValidFailures += Call(Sys::SYSCALL_x64_accept, AcceptValid, &Sizes) != 0;
+  ValidTranslated += AcceptValid[1] == Base + 256;
+  uint64_t NameValid[6] = {Single, 0, 0, 0, 0, 0};
+  ValidFailures += Call(Sys::SYSCALL_x64_uname, NameValid, &Sizes) != 0;
+  ValidTranslated += NameValid[0] == Base;
+  uint64_t SignalValid[6] = {10, Single + 2800, Single + 2900, 8, 0, 0};
+  ValidFailures += Call(Sys::SYSCALL_x64_rt_sigaction, SignalValid, &Sizes) != 0;
+  ValidTranslated += SignalValid[1] == Base + 2800 && SignalValid[2] == Base + 2900;
+  Show("single_valid_failures", ValidFailures);
+  Show("single_valid_translated", ValidTranslated);
+
+  struct TestIocb {
+    uint64_t Data;
+    uint32_t Key;
+    int32_t ReadWriteFlags;
+    uint16_t Opcode;
+    int16_t Priority;
+    uint32_t File;
+    uint64_t Buffer;
+    uint64_t Bytes;
+    int64_t Offset;
+    uint64_t Reserved;
+    uint32_t Flags;
+    uint32_t ResultFile;
+  };
+  TestIocb ReadBlock {};
+  ReadBlock.Buffer = Single + 768;
+  ReadBlock.Bytes = 64;
+  char VectorLow[16];
+  struct iovec Scatter[2] = {{reinterpret_cast<void*>(Single + 800), 16}, {VectorLow, sizeof(VectorLow)}};
+  TestIocb Vectored {};
+  Vectored.Opcode = 7;
+  Vectored.Buffer = reinterpret_cast<uint64_t>(Scatter);
+  Vectored.Bytes = 2;
+  uint64_t Submitted[2] = {reinterpret_cast<uint64_t>(&ReadBlock), reinterpret_cast<uint64_t>(&Vectored)};
+  ArgumentStorage Submit;
+  uint64_t SubmitArgs[6] = {1, 2, reinterpret_cast<uint64_t>(Submitted), 0, 0, 0};
+  Show("io_submit_result", Call(Sys::SYSCALL_x64_io_submit, SubmitArgs, &Submit));
+  Show("io_submit_count", SubmitArgs[1]);
+  Show("io_submit_list_kept", SubmitArgs[2] == reinterpret_cast<uint64_t>(Submitted));
+  Show("io_submit_buffer", ReadBlock.Buffer - Base);
+  const auto* HostScatter = reinterpret_cast<const struct iovec*>(Vectored.Buffer);
+  Show("io_submit_vector_copied", HostScatter != Scatter);
+  Show("io_submit_vector_base", reinterpret_cast<uint64_t>(HostScatter[0].iov_base) - Base);
+  Show("io_submit_vector_low", HostScatter[1].iov_base == VectorLow);
+  FinishSyscallArguments(2, &Submit);
+  Show("io_submit_buffer_restored", ReadBlock.Buffer - Single);
+  Show("io_submit_vector_restored", Vectored.Buffer == reinterpret_cast<uint64_t>(Scatter));
+
+  auto* HighBlock = reinterpret_cast<TestIocb*>(Backing + 1536);
+  *HighBlock = {};
+  HighBlock->Opcode = 1;
+  HighBlock->Buffer = reinterpret_cast<uint64_t>(LowBuffer);
+  HighBlock->Bytes = sizeof(LowBuffer);
+  uint64_t HighList[1] = {Single + 1536};
+  ArgumentStorage HighSubmit;
+  uint64_t HighArgs[6] = {1, 1, reinterpret_cast<uint64_t>(HighList), 0, 0, 0};
+  Show("io_submit_high_result", Call(Sys::SYSCALL_x64_io_submit, HighArgs, &HighSubmit));
+  Show("io_submit_high_copied", HighArgs[2] != reinterpret_cast<uint64_t>(HighList));
+  Show("io_submit_high_block", reinterpret_cast<const uint64_t*>(HighArgs[2])[0] - Base);
+  Show("io_submit_high_guest_list", HighList[0] - Single);
+
+  TestIocb BadBlock {};
+  BadBlock.Buffer = Split + Page - 8;
+  BadBlock.Bytes = 16;
+  uint64_t Mixed[2] = {reinterpret_cast<uint64_t>(&ReadBlock), reinterpret_cast<uint64_t>(&BadBlock)};
+  ArgumentStorage Partial;
+  uint64_t PartialArgs[6] = {1, 2, reinterpret_cast<uint64_t>(Mixed), 0, 0, 0};
+  Show("io_submit_partial_result", Call(Sys::SYSCALL_x64_io_submit, PartialArgs, &Partial));
+  Show("io_submit_partial_count", PartialArgs[1]);
+  Show("io_submit_partial_patched", ReadBlock.Buffer - Base);
+  FinishSyscallArguments(static_cast<uint64_t>(-EFAULT), &Partial);
+  Show("io_submit_partial_restored", ReadBlock.Buffer - Single);
+  uint64_t OnlyCrossing[1] = {reinterpret_cast<uint64_t>(&BadBlock)};
+  ArgumentStorage FirstBad;
+  uint64_t FirstBadArgs[6] = {1, 1, reinterpret_cast<uint64_t>(OnlyCrossing), 0, 0, 0};
+  Show("io_submit_first_bad_result", Call(Sys::SYSCALL_x64_io_submit, FirstBadArgs, &FirstBad));
+
+  struct {
+    uint64_t Data;
+    uint64_t Object;
+    int64_t Result;
+    int64_t Result2;
+  } Completions[2] = {{7, Base + 1536, 16, 0}, {8, Base + 1536, 16, 0}};
+  ArgumentStorage Reap;
+  uint64_t ReapArgs[6] = {1, 1, 2, reinterpret_cast<uint64_t>(Completions), 0, 0};
+  Show("io_getevents_result", Call(Sys::SYSCALL_x64_io_getevents, ReapArgs, &Reap));
+  FinishSyscallArguments(1, &Reap);
+  Show("io_getevents_object", Completions[0].Object - Single);
+  Show("io_getevents_unreported", Completions[1].Object - Base);
+
+  uint64_t Pages[2] = {Single + 16, Low};
+  int PageStatus[2] = {};
+  ArgumentStorage Move;
+  uint64_t MoveArgs[6] = {0, 2, reinterpret_cast<uint64_t>(Pages), 0, reinterpret_cast<uint64_t>(PageStatus), 0};
+  Show("move_pages_result", Call(Sys::SYSCALL_x64_move_pages, MoveArgs, &Move));
+  Show("move_pages_copied", MoveArgs[2] != reinterpret_cast<uint64_t>(Pages));
+  Show("move_pages_first", reinterpret_cast<const uint64_t*>(MoveArgs[2])[0] - Base);
+  Show("move_pages_second", reinterpret_cast<const uint64_t*>(MoveArgs[2])[1] == Low);
+  Show("move_pages_guest_list", Pages[0] - Single);
+  ArgumentStorage Remote;
+  uint64_t RemoteArgs[6] = {1, 2, reinterpret_cast<uint64_t>(Pages), 0, reinterpret_cast<uint64_t>(PageStatus), 0};
+  Show("move_pages_remote_result", Call(Sys::SYSCALL_x64_move_pages, RemoteArgs, &Remote));
+  Show("move_pages_remote_kept", RemoteArgs[2] == reinterpret_cast<uint64_t>(Pages));
+
+  uint32_t LowWord = 0;
+  uint64_t Waiters[2][3] = {{0, Single + 64, 2}, {0, reinterpret_cast<uint64_t>(&LowWord), 2}};
+  ArgumentStorage Wait;
+  uint64_t WaitArgs[6] = {reinterpret_cast<uint64_t>(Waiters), 2, 0, 0, 1, 0};
+  Show("futex_waitv_result", Call(Sys::SYSCALL_x64_futex_waitv, WaitArgs, &Wait));
+  Show("futex_waitv_copied", WaitArgs[0] != reinterpret_cast<uint64_t>(Waiters));
+  Show("futex_waitv_first", reinterpret_cast<const uint64_t*>(WaitArgs[0])[1] - Base);
+  Show("futex_waitv_second", reinterpret_cast<const uint64_t*>(WaitArgs[0])[4] == reinterpret_cast<uint64_t>(&LowWord));
+  Show("futex_waitv_guest", Waiters[0][1] - Single);
+  uint64_t Straddling[1][3] = {{0, Split + Page - 2, 2}};
+  ArgumentStorage WaitBad;
+  uint64_t WaitBadArgs[6] = {reinterpret_cast<uint64_t>(Straddling), 1, 0, 0, 1, 0};
+  Show("futex_waitv_split_result", Call(Sys::SYSCALL_x64_futex_waitv, WaitBadArgs, &WaitBad));
+  uint64_t Requeue[2][3] = {{0, Single + 64, 2}, {0, Single + 128, 2}};
+  ArgumentStorage RequeueStorage;
+  uint64_t RequeueArgs[6] = {reinterpret_cast<uint64_t>(Requeue), 0, 1, 1, 0, 0};
+  Show("futex_requeue_result", Call(Sys::SYSCALL_x64_futex_requeue, RequeueArgs, &RequeueStorage));
+  Show("futex_requeue_second", reinterpret_cast<const uint64_t*>(RequeueArgs[0])[4] - Base);
+
+  const uint64_t Mapped = 0x780000000000ULL;
+  const int Anonymous = MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED;
+  Show("map_result", Map(Mapped, 2 * Page, PROT_READ | PROT_WRITE, Anonymous, -1, 0) - Mapped);
+  const uint32_t MappedEntries = Count.load();
+  Show("map_unmap", Unmap(Mapped + Page, Page));
+  Show("map_again", Map(Mapped + Page, Page, PROT_READ | PROT_WRITE, Anonymous, -1, 0) - Mapped);
+  FindLocked(Mapped, &Part);
+  Show("map_merged_size", Part.Size);
+  Show("map_merged_entries", Count.load() - MappedEntries);
+  Show("map_unmap_again", Unmap(Mapped + Page, Page));
+  Show("map_readonly", Map(Mapped + Page, Page, PROT_READ, Anonymous, -1, 0) - Mapped);
+  FindLocked(Mapped, &Part);
+  Show("map_readonly_size", Part.Size);
+  Show("map_readonly_entries", Count.load() - MappedEntries);
   return 0;
 }
 """
@@ -482,6 +728,7 @@ def harness():
         block(source, "int SplitLocked("),
         block(source, "void CoalesceLocked("),
         span(source, "  bool FindLocked(", "  uint64_t NeighbourHint("),
+        block(source, "uint64_t NeighbourHint("),
         span(source, "  constexpr uint32_t RtField(", "  constexpr bool IsLoadStore("),
         block(source, "constexpr bool IsExclusive("),
         span(source, "  constexpr bool IsExclusiveLoad(", "  int PickScratch("),
@@ -490,6 +737,8 @@ def harness():
     public = "\n".join(block(source, signature) for signature in (
         "bool Contains(",
         "bool ClaimsMapping(",
+        "uint64_t Map(",
+        "uint64_t Unmap(",
         "uint64_t Protect(",
         "uint64_t Advise(",
         "bool DiscardsContents(",
@@ -623,6 +872,105 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertEqual(self.value("recvmmsg_wide_result"), 0)
         self.assertEqual(self.value("recvmmsg_wide_count"), 1024)
         self.assertEqual(self.value("sendmmsg_split_result"), self.efault())
+
+    def test_fixed_size_pointers_must_map_to_one_host_range(self):
+        self.assertEqual(self.value("fstat_split_result"), self.efault())
+        self.assertEqual(self.value("fstat_edge_result"), 0)
+        self.assertEqual(self.value("uname_edge_result"), 0)
+        self.assertEqual(self.value("uname_over_result"), self.efault())
+        self.assertEqual(self.value("sigaction_edge_result"), 0)
+        self.assertEqual(self.value("sigaction_over_result"), self.efault())
+        self.assertEqual(self.value("sigprocmask_split_result"), self.efault())
+        self.assertEqual(self.value("sigprocmask_fits_result"), 0)
+        self.assertEqual(self.value("nanosleep_edge_result"), 0)
+        self.assertEqual(self.value("nanosleep_over_result"), self.efault())
+        self.assertEqual(self.value("mincore_split_result"), self.efault())
+        self.assertEqual(self.value("mincore_fits_result"), 0)
+        self.assertEqual(self.value("fcntl_lock_split_result"), self.efault())
+        self.assertEqual(self.value("fcntl_lock_fits_result"), 0)
+        self.assertEqual(self.value("fcntl_lock_fits_buffer"), 4096 - 32)
+
+    def test_strings_are_checked_up_to_their_terminator(self):
+        self.assertEqual(self.value("open_split_result"), self.efault())
+        self.assertEqual(self.value("open_joined_result"), 0)
+        self.assertEqual(self.value("open_joined_path"), 6 * 4096 - 2)
+        self.assertEqual(self.value("openat_inside_result"), 0)
+        self.assertEqual(self.value("openat_inside_path"), 3000)
+        self.assertEqual(self.value("open_unterminated_result"), self.efault())
+        self.assertEqual(self.value("rename_split_result"), self.efault())
+
+    def test_lengths_read_through_pointers(self):
+        self.assertEqual(self.value("accept_fits_result"), 0)
+        self.assertEqual(self.value("accept_split_result"), self.efault())
+        self.assertEqual(self.value("accept_capped_result"), 0)
+        self.assertEqual(self.value("accept_high_length_result"), self.efault())
+        self.assertEqual(self.value("getsockopt_split_result"), self.efault())
+        self.assertEqual(self.value("getsockopt_fits_result"), 0)
+
+    def test_message_queue_buffers_include_the_type_word(self):
+        self.assertEqual(self.value("msgsnd_fits_result"), 0)
+        self.assertEqual(self.value("msgsnd_split_result"), self.efault())
+        self.assertEqual(self.value("msgrcv_split_result"), self.efault())
+        self.assertEqual(self.value("msgsnd_huge_result"), self.efault())
+
+    def test_valid_calls_inside_one_mapping_still_succeed(self):
+        self.assertEqual(self.value("single_valid_failures"), 0)
+        self.assertEqual(self.value("single_valid_translated"), 10)
+
+    def test_aio_submissions_translate_every_buffer(self):
+        self.assertEqual(self.value("io_submit_result"), 0)
+        self.assertEqual(self.value("io_submit_count"), 2)
+        self.assertEqual(self.value("io_submit_list_kept"), 1)
+        self.assertEqual(self.value("io_submit_buffer"), 768)
+        self.assertEqual(self.value("io_submit_vector_copied"), 1)
+        self.assertEqual(self.value("io_submit_vector_base"), 800)
+        self.assertEqual(self.value("io_submit_vector_low"), 1)
+        self.assertEqual(self.value("io_submit_buffer_restored"), 768)
+        self.assertEqual(self.value("io_submit_vector_restored"), 1)
+        self.assertEqual(self.value("io_submit_high_result"), 0)
+        self.assertEqual(self.value("io_submit_high_copied"), 1)
+        self.assertEqual(self.value("io_submit_high_block"), 1536)
+        self.assertEqual(self.value("io_submit_high_guest_list"), 1536)
+        self.assertEqual(self.value("io_submit_partial_result"), 0)
+        self.assertEqual(self.value("io_submit_partial_count"), 1)
+        self.assertEqual(self.value("io_submit_partial_patched"), 768)
+        self.assertEqual(self.value("io_submit_partial_restored"), 768)
+        self.assertEqual(self.value("io_submit_first_bad_result"), self.efault())
+
+    def test_aio_completions_report_guest_control_blocks(self):
+        self.assertEqual(self.value("io_getevents_result"), 0)
+        self.assertEqual(self.value("io_getevents_object"), 1536)
+        self.assertEqual(self.value("io_getevents_unreported"), 1536)
+
+    def test_move_pages_translates_own_page_addresses(self):
+        self.assertEqual(self.value("move_pages_result"), 0)
+        self.assertEqual(self.value("move_pages_copied"), 1)
+        self.assertEqual(self.value("move_pages_first"), 16)
+        self.assertEqual(self.value("move_pages_second"), 1)
+        self.assertEqual(self.value("move_pages_guest_list"), 16)
+        self.assertEqual(self.value("move_pages_remote_result"), 0)
+        self.assertEqual(self.value("move_pages_remote_kept"), 1)
+
+    def test_futex_waiters_translate_each_address(self):
+        self.assertEqual(self.value("futex_waitv_result"), 0)
+        self.assertEqual(self.value("futex_waitv_copied"), 1)
+        self.assertEqual(self.value("futex_waitv_first"), 64)
+        self.assertEqual(self.value("futex_waitv_second"), 1)
+        self.assertEqual(self.value("futex_waitv_guest"), 64)
+        self.assertEqual(self.value("futex_waitv_split_result"), self.efault())
+        self.assertEqual(self.value("futex_requeue_result"), 0)
+        self.assertEqual(self.value("futex_requeue_second"), 128)
+
+    def test_new_mappings_merge_with_matching_neighbours(self):
+        self.assertEqual(self.value("map_result"), 0)
+        self.assertEqual(self.value("map_unmap"), 0)
+        self.assertEqual(self.value("map_again"), 4096)
+        self.assertEqual(self.value("map_merged_size"), 2 * 4096)
+        self.assertEqual(self.value("map_merged_entries"), 0)
+        self.assertEqual(self.value("map_unmap_again"), 0)
+        self.assertEqual(self.value("map_readonly"), 4096)
+        self.assertEqual(self.value("map_readonly_size"), 4096)
+        self.assertEqual(self.value("map_readonly_entries"), 1)
 
     def test_io_vectors_get_a_translated_host_copy(self):
         self.assertEqual(self.value("readv_result"), 0)
