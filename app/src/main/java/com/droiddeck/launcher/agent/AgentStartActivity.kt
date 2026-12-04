@@ -106,6 +106,7 @@ class AgentStartActivity : Activity() {
                     putExtra(SessionService.EXTRA_STEAM_URL, it)
                 }
                 if (request.optBoolean("steamVr")) putExtra(SessionActivity.EXTRA_STEAMVR, true)
+                if (request.optBoolean("restore")) putExtra(SessionService.EXTRA_RESTORE_SNAPSHOT, true)
             }
         }
         startActivity(sessionIntent)

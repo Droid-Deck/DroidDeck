@@ -346,6 +346,10 @@ class SessionService : Service() {
                 resumeSession()
                 return START_NOT_STICKY
             }
+            ACTION_SAVE_SNAPSHOT -> {
+                saveSnapshot()
+                return START_NOT_STICKY
+            }
         }
         if (com.droiddeck.launcher.runtime.LinuxRuntimeInstaller.isMaintaining()) {
             stopSelf(startId)
@@ -359,6 +363,14 @@ class SessionService : Service() {
             return START_NOT_STICKY
         }
         SessionState.mode = intent?.getStringExtra(EXTRA_MODE) ?: MODE_STEAM
+        snapshotSaved = false
+        restoreFrom = if (intent?.getBooleanExtra(EXTRA_RESTORE_SNAPSHOT, false) == true && SessionState.mode == MODE_STEAM)
+            SessionSnapshots.saved(this) else null
+        // A new session leaves nothing for a saved one to come back to.
+        if (restoreFrom == null && SessionSnapshots.saved(this) != null) {
+            val app = applicationContext
+            Thread({ SessionSnapshots.purge(app) }, "snapshot-purge").start()
+        }
         SessionState.fpsLimit = 0
         suspendPolicy = SessionPrefs.suspendPolicy(this, SessionState.mode)
         steamDownloadsInBackground = SessionPrefs.steamDownloadsInBackground(this)
@@ -760,9 +772,26 @@ class SessionService : Service() {
             add("cd \"\$HOME\" && exec /bin/bash -i")
         }
         val desktopGuest = ArrayList(guest)
-        guest.add(LinuxRuntime.SESSION_SCRIPT)
-        guest.add(SessionState.mode)
-        if (SessionState.mode == MODE_STEAM) launchSteamUrl?.takeIf { it.startsWith("steam://") }?.let {
+        val restoring = restoreFrom
+        val snapshots = SessionState.mode == MODE_STEAM && (restoring != null || SessionPrefs.sessionSnapshots(this)) &&
+            com.droiddeck.launcher.runtime.NativeGuest.enabled(this)
+        mainHandler.post { SessionState.snapshotsOn = snapshots }
+        if (snapshots) guest.add("DD_SNAPSHOTS=1")
+        if (restoring != null) {
+            // The saved session's own processes come back, the session script among them: ddsnap stands in
+            // for it as the process the app watches, and ends when the restored session's does.
+            if (ownWorkers > 0) com.droiddeck.launcher.runtime.GuestWorkers.alias(restoring.spawnSession, ownWorkers)
+            guest.add("DDSNAP_LOG=" + File(sessionDir, "ddsnap.log").absolutePath)
+            guest.add("DDSNAP_VERBOSE=1")
+            guest.add("/usr/local/bin/ddsnap")
+            guest.add("restore")
+            guest.add(SessionSnapshots.guestPath())
+            Log.i(TAG, "restoring the session saved ${java.util.Date(restoring.savedAt)}")
+        } else {
+            guest.add(LinuxRuntime.SESSION_SCRIPT)
+            guest.add(SessionState.mode)
+        }
+        if (restoring == null && SessionState.mode == MODE_STEAM) launchSteamUrl?.takeIf { it.startsWith("steam://") }?.let {
             guest.add(it)
             Log.i(TAG, "steam: handing the client $it")
         }
@@ -780,7 +809,11 @@ class SessionService : Service() {
             Log.i(TAG, "run: $program (${SessionState.programArgs.size} arguments) under gamescope")
         }
 
-        SessionEvents.step("shm-clear") { FileUtils.clear(File(LinuxRuntime.liveDir(this), "shm")) }
+        // a restored session maps its shared memory files again by name
+        if (restoring == null) SessionEvents.step("shm-clear") { FileUtils.clear(File(LinuxRuntime.liveDir(this), "shm")) }
+        // A restored session's pid table: every guest process maps it as it starts, and a new session's
+        // processes must see their own pids (tools/linuxfs/preload/pidmap.c).
+        if (restoring == null) File(LinuxRuntime.rootDir(this), "tmp/.dd-pidmap").delete()
 
         val sharedStorage = LinuxRuntime.sharedStorage(this)
         val binds = sessionBinds(controllersOn, fakeInputDir, sessionDir, guest, sessionRoot, runtimeDir, sharedStorage)
@@ -832,6 +865,9 @@ class SessionService : Service() {
             Log.i(TAG, "native userland: no proot (${sessionBindSpecs.size} mounts)")
             com.droiddeck.launcher.runtime.NativeGuest.sessionEnvironment(root, sessionBindSpecs, guest.first(), SessionPrefs.guestHostname(this))
                 .forEach { (k, v) -> env[k] = v }
+            // A session that may be saved keeps reaching the exec helper after the app is reinstalled,
+            // which moves its native libraries: through a link this app keeps current.
+            if (snapshots) com.droiddeck.launcher.runtime.NativeGuest.stableExecLoader(this)?.let { env["DDNATV_EXEC"] = it }
         } else prootEnv
 
         // The terminal and the bottom desktop run the way the session does: without proot when it does
@@ -909,7 +945,8 @@ class SessionService : Service() {
             }
             val program = programStatus(sessionRoot)
             Log.i(TAG, "session ended: $status" + if (program != null) " (program $program)" else "")
-            stopSession(program ?: status ?: -1, gen)
+            // saved to storage: its processes were ended on purpose
+            stopSession(if (snapshotSaved) 0 else program ?: status ?: -1, gen)
         }, null, sessionLog.takeIf { "PROOT_PROFILE=1" in hostEnv.asArray() }) }
         Log.i(TAG, "session pid $pid, log ${sessionLog.path}")
         if (gen != sessionGen || !SessionState.running) {
@@ -1610,6 +1647,44 @@ class SessionService : Service() {
 
     // The workers' session number of the session running now (GuestWorkers.serve)
     @Volatile private var guestWorkerSession = 0
+    // The saved session this one restores, null for a new session
+    @Volatile private var restoreFrom: SessionSnapshots.Saved? = null
+    // Set once the session's processes were saved and ended: their exit is the session's normal end
+    @Volatile private var snapshotSaved = false
+    @Volatile private var snapshotSaving = false
+
+    private fun saveSnapshot() {
+        if (!SessionState.running || !SessionState.snapshotsOn || snapshotSaving) return
+        val gen = sessionGen
+        val root = SessionState.guestPid
+        val spawnSession = guestWorkerSession
+        val focusedApp = com.droiddeck.launcher.agent.AgentGuest.focus(this)?.optLong("focusedApp", 0L)?.takeIf { it > 0 }
+        snapshotSaving = true
+        SessionState.savingSnapshot = true
+        Thread({
+            // A sleeping session's threads are held (and its memory possibly written out) by the sleep's
+            // own helper, which the dump cannot stop them through: wake it first.
+            if (SessionState.suspended) {
+                mainHandler.post { resumeSession() }
+                val until = android.os.SystemClock.elapsedRealtime() + 30_000
+                while ((SessionState.suspended || SessionState.resuming) && android.os.SystemClock.elapsedRealtime() < until) Thread.sleep(100)
+            }
+            snapshotSaved = true
+            val failure = SessionSnapshots.save(this, root, spawnSession, focusedApp?.toString(), null)
+            snapshotSaving = false
+            mainHandler.post {
+                SessionState.savingSnapshot = false
+                if (failure != null) {
+                    snapshotSaved = false
+                    Toast.makeText(this, getString(R.string.snapshot_save_failed, failure), Toast.LENGTH_LONG).show()
+                    // the dump ends what it stopped even when it fails: the session cannot go on
+                    if (gen == sessionGen && SessionState.running) stopSession(0, gen)
+                } else if (gen == sessionGen && SessionState.running) {
+                    stopSession(0, gen)
+                }
+            }
+        }, "snapshot-save").start()
+    }
 
     private fun teardown(prootPid: Int, expectedStartTime: Long? = null, workerSession: Int = guestWorkerSession) {
         fun stillSameProcess(): Boolean = expectedStartTime == null || readStat(prootPid)?.second == expectedStartTime
@@ -2345,6 +2420,7 @@ class SessionService : Service() {
                 SessionState.pipActive = false
                 pipTask = false
                 SessionState.guestPid = -1
+                SessionState.snapshotsOn = false
                 com.droiddeck.launcher.agent.AgentGuest.stop()
                 com.droiddeck.launcher.stores.StoreLaunchRequests.stop()
                 Thread({ com.droiddeck.launcher.stores.CloudSaves.uploadAllDirty(applicationContext, "session-end", running = false) }, "cloud-session-end").start()
@@ -2750,6 +2826,9 @@ class SessionService : Service() {
         private const val NOTIFICATION_ID = 1001
         const val ACTION_STOP = "com.droiddeck.launcher.STOP_SESSION"
         const val ACTION_RESUME = "com.droiddeck.launcher.RESUME_SESSION"
+        private const val ACTION_SAVE_SNAPSHOT = "com.droiddeck.launcher.SAVE_SESSION"
+        /** Restores the session saved to storage (SessionSnapshots) instead of starting a new one. */
+        const val EXTRA_RESTORE_SNAPSHOT = "com.droiddeck.launcher.RESTORE_SNAPSHOT"
         const val ACTION_SUSPEND_NOW = "com.droiddeck.launcher.SUSPEND_NOW"
         private const val ACTION_PAUSE_NOW = "com.droiddeck.launcher.PAUSE_NOW"
         private const val ACTION_PIP_BEGIN = "com.droiddeck.launcher.PIP_BEGIN"
@@ -2814,12 +2893,14 @@ class SessionService : Service() {
             gameId: String? = null,
             displayId: Int = Display.DEFAULT_DISPLAY,
             frontendSteamGame: Boolean = false,
+            restore: Boolean = false,
         ) {
             SteamClientPrefetch.cancel()
             SessionState.activityDisplayId = displayId
             val intent = Intent(context, SessionService::class.java).putExtra(EXTRA_MODE, mode)
                 .putExtra(EXTRA_DISPLAY_ID, displayId)
                 .putExtra(EXTRA_ACTIVITY_DISPLAY_ID, displayId)
+            if (restore) intent.putExtra(EXTRA_RESTORE_SNAPSHOT, true)
             if (program != null) intent.putExtra(EXTRA_PROGRAM, program)
             if (programArgs != null) intent.putExtra(EXTRA_PROGRAM_ARGS, programArgs)
             if (steamUi != null) intent.putExtra(EXTRA_STEAM_UI, steamUi)
@@ -2828,6 +2909,11 @@ class SessionService : Service() {
             if (gameId != null) intent.putExtra(EXTRA_GAME_ID, gameId)
             if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent)
             else context.startService(intent)
+        }
+
+        /** Saves the running Steam session to storage and ends it. */
+        fun saveToStorage(context: Context) {
+            if (SessionState.running) context.startService(Intent(context, SessionService::class.java).setAction(ACTION_SAVE_SNAPSHOT))
         }
 
         fun stop(context: Context) {

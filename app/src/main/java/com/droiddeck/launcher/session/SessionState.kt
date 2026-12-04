@@ -64,6 +64,10 @@ object SessionState {
     var resumeFailures by mutableIntStateOf(0)
     var resumeFailed by mutableStateOf(false)
     var manualPause by mutableStateOf(false)
+    /** The session is being saved to storage (SessionSnapshots). */
+    var savingSnapshot by mutableStateOf(false)
+    /** The running session can be saved to storage: it started with snapshots on, or from a snapshot. */
+    var snapshotsOn by mutableStateOf(false)
     @Volatile var pipActive = false
     @Volatile
     var program: String? = null

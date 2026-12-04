@@ -1058,6 +1058,8 @@ def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
                 request["steamUrl"] = args.url
             if args.steamvr:
                 request["steamVr"] = True
+            if args.restore:
+                request["restore"] = True
         if args.reuse:
             current = get_state(adb, serial)["session"]
             wanted = {"steam": "steam", "desktop": "lxqt"}[args.mode]
@@ -1093,6 +1095,11 @@ def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
                                          lambda s: focused(s, None), args.timeout, 0.5), serial)
         phases = {"ready": "READY", "idle": "IDLE", "failed": "FAILED"}
         return add_serial(wait_for_phase(adb, serial, phases[args.phase], args.timeout), serial)
+
+    if command == "save":
+        checked(provider_call(adb, serial, "save"), "SAVE_FAILED")
+        state = wait_for_phase(adb, serial, "IDLE", args.timeout)
+        return add_serial(wait_for_artifacts(adb, serial, state, args.artifact_timeout), serial)
 
     if command == "stop":
         current = get_state(adb, serial)
@@ -1398,6 +1405,8 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument("--ui", choices=["bigpicture", "desktop"], default="bigpicture")
     start.add_argument("--steamvr", action="store_true", help="start SteamVR with the session (VITURE glasses)")
     start.add_argument("--url", help="steam:// URL to pass to the client")
+    start.add_argument("--restore", action="store_true",
+                       help="restore the Steam session saved to storage instead of starting a new one")
     start.add_argument("--wait", action="store_true", help="wait for READY after starting")
     start.add_argument("--reuse", action="store_true", help="keep a running session of this mode instead of failing")
     start.add_argument("--timeout", type=float, default=90)
@@ -1415,6 +1424,10 @@ def build_parser() -> argparse.ArgumentParser:
     stop = commands.add_parser("stop", help="stop the session and wait for IDLE")
     stop.add_argument("--timeout", type=float, default=90)
     stop.add_argument("--artifact-timeout", type=float, default=300)
+    save = commands.add_parser("save", help="save the Steam session to storage, end it and wait for IDLE "
+                                            "(start steam --restore brings it back)")
+    save.add_argument("--timeout", type=float, default=600)
+    save.add_argument("--artifact-timeout", type=float, default=300)
     commands.add_parser("resume", help="resume a suspended session")
 
     launch = commands.add_parser("launch", help="launch a Steam game in the running Steam session, or any library game with --game")

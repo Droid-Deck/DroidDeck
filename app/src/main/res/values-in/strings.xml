@@ -317,6 +317,11 @@
     <string name="mode_suspend_steam_note">Otomatis menjeda dan melanjutkan saat ditampilkan. Native menyiapkan Steam untuk tidur terlebih dahulu. Manual menunggu Lanjutkan. Tidak pernah terus berjalan.</string>
     <string name="mode_background_downloads">Pertahankan unduhan tetap berjalan</string>
     <string name="mode_background_downloads_hint">Menunda penjedaan latar belakang saat Steam sedang aktif mengunduh.</string>
+    <string name="session_snapshots">Simpan ke penyimpanan</string>
+    <string name="session_snapshots_hint">Menambahkan Simpan dan keluar ke menu sesi. Seluruh sesi, termasuk game, kembali ke tempat Anda tinggalkan dari Lanjutkan, bahkan setelah memulai ulang. Berlaku pada mulai berikutnya.</string>
+    <string name="drawer_save_quit">Simpan dan keluar</string>
+    <string name="snapshot_saving">Menyimpan sesi…</string>
+    <string name="snapshot_save_failed">Sesi tidak dapat disimpan: %1$s</string>
     <string name="mode_suspend_note">Otomatis menjeda di latar belakang dan melanjutkan saat ditampilkan. Manual menunggu Lanjutkan. Tidak pernah terus berjalan.</string>
     <string name="mode_startup">Mulai</string>
     <string name="mode_startup_session">Buka saat peluncuran</string>

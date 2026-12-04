@@ -1251,20 +1251,57 @@ def stop_adopting_orphans():
         pass
 
 
-def serve(agent_dir, focus=True, poll=0.1):
-    stop_adopting_orphans()
+def real_pid():
+    # In a session restored from a snapshot getpid() answers with the pid from before; the app checks the
+    # real one.
+    try:
+        return int(os.readlink("/proc/self"))
+    except (OSError, ValueError):
+        return os.getpid()
+
+
+def steam_cdp_port():
+    for entry in os.scandir("/proc"):
+        if not entry.name.isdigit():
+            continue
+        try:
+            args = Path(entry.path, "cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if b"-devtools-port" in args and args.index(b"-devtools-port") + 1 < len(args):
+            port = args[args.index(b"-devtools-port") + 1].decode(errors="replace")
+            if port.isdigit():
+                return port
+    return None
+
+
+def announce(agent_dir, can_focus):
     (agent_dir / "req").mkdir(parents=True, exist_ok=True)
     (agent_dir / "resp").mkdir(parents=True, exist_ok=True)
+    write_json(agent_dir / "hello.json", {"pid": real_pid(), "version": VERSION, "started": int(time.time() * 1000),
+                                          "displays": displays(), "focus": can_focus})
+
+
+def serve(agent_dir, focus=True, poll=0.1):
+    stop_adopting_orphans()
     can_focus = focus and bool(os.environ.get("DISPLAY"))
     if can_focus:
         FocusWatcher(agent_dir / "focus.json").start()
     if focus:
         KeyboardWatcher(agent_dir).start()
-    write_json(agent_dir / "hello.json", {"pid": os.getpid(), "version": VERSION, "started": int(time.time() * 1000),
-                                          "displays": displays(), "focus": can_focus})
+    announce(agent_dir, can_focus)
     log("serving %s (focus %s)" % (agent_dir, "on" if can_focus else "off"))
     taken = set()
     while True:
+        if not (agent_dir / "hello.json").exists():
+            # A new session of the app adopted this one (restored from a snapshot) and cleared the
+            # directory: announce again, with what the session script wrote there at its start.
+            announce(agent_dir, can_focus)
+            port = steam_cdp_port()
+            if port and not (agent_dir / "cdp-port").exists():
+                (agent_dir / "cdp-port").write_text(port + "\n")
+            taken.clear()
+            log("announced again to a new session of the app")
         for path in sorted((agent_dir / "req").glob("*.json")):
             if path.name in taken:
                 continue

@@ -74,6 +74,14 @@ class AgentBridgeProvider : ContentProvider() {
         "state" -> state(context).put("ok", true)
         "start" -> error("USE_DROIDDECKCTL", "Start sessions with tools/droiddeckctl so Android launches a visible Activity")
         "stop" -> stop(context)
+        "save" -> {
+            if (!SessionState.running) error("NO_ACTIVE_SESSION", "There is no running session")
+            else if (!SessionState.snapshotsOn) error("SNAPSHOTS_OFF", "This session was not started with session snapshots on")
+            else {
+                SessionService.saveToStorage(context)
+                JSONObject().put("ok", true).put("command", "save")
+            }
+        }
         "resume" -> resume(context)
         "launch" -> launch(context, request)
         "library" -> AgentStores.library(context, request)

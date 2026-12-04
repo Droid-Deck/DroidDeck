@@ -375,6 +375,16 @@ object GuestWorkers {
     @Volatile private var session = 0
     // The latest session whose teardown has begun
     @Volatile private var stopped = 0
+    // A session restored from a snapshot: its programs still name the number of the session they were
+    // saved from, which may be stopped, or not yet reached, in this run of the app.
+    private val aliases = java.util.concurrent.ConcurrentHashMap<Int, Int>()
+
+    /** Treats requests naming [old] (a restored session's number when it was saved) as [current]'s. */
+    fun alias(old: Int, current: Int) {
+        if (old > 0 && old != current) aliases[old] = current
+    }
+
+    private fun ownerOf(named: Int): Int = aliases[named] ?: named
     // Held for a launch's last word and for marking a session stopped
     private val authorizing = Any()
     private val warming = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -709,6 +719,7 @@ object GuestWorkers {
         }
         context?.let { app -> drained.forEach { release(app, it) } }
         FrameAcquireWorkerProbe.revoke(of)
+        aliases.entries.removeIf { it.value == of }
         val pids = guestPids(of)
         if (pids.isEmpty()) return
         pids.forEach { Process.sendSignal(it, OsConstants.SIGTERM) }
@@ -923,7 +934,7 @@ object GuestWorkers {
             // older one's guests are still sending, and that older one's teardown must find its programs.
             // A request that names none is refused (start() runs nothing for session 0): the hook and
             // droiddeck-spawn always name it, and which session's it is cannot be told otherwise.
-            val owner = request.optInt("session", 0).coerceAtLeast(0)
+            val owner = ownerOf(request.optInt("session", 0).coerceAtLeast(0))
             // The sender is the forked child (or droiddeck-spawn): its priority is the one the program would inherit
             val nice = runCatching { Process.getThreadPriority(client.peerCredentials.pid) }.getOrDefault(Process.THREAD_PRIORITY_DEFAULT)
             val testWorker = FrameAcquireWorkerProbe.match(owner, root, file, argv, ack)

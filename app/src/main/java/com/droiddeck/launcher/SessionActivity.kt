@@ -175,6 +175,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     override val petBlocked: Boolean get() = drawerOpenState || pipUi || pcKeyboardOpen
     private var pipAutoEnter by mutableStateOf(false)
+    private var sessionSnapshotsPref by mutableStateOf(false)
     private var unfoldedControls by mutableStateOf(false)
     private var unfoldedControlsWithController by mutableStateOf(false)
     private var adaptiveSticks by mutableStateOf<Boolean?>(null)
@@ -2044,6 +2045,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onPip = { pip.enter() },
             onPause = ::pauseNow,
             paused = SessionState.suspended || SessionState.manualPause,
+            snapshotsOn = SessionState.snapshotsOn,
+            savingSnapshot = SessionState.savingSnapshot,
+            onSaveToStorage = { SessionService.saveToStorage(this@SessionActivity) },
+            sessionSnapshots = sessionSnapshotsPref.takeIf { SessionState.mode == SessionService.MODE_STEAM },
+            onSessionSnapshots = { on ->
+                SessionPrefs.setSessionSnapshots(this@SessionActivity, on)
+                sessionSnapshotsPref = on
+            },
             onResume = { SessionService.resume(this@SessionActivity) },
             orientation = sessionOrientation,
             onOrientation = { value ->
@@ -2799,6 +2808,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun readPrefs() {
         pipAutoEnter = SessionPrefs.pipAutoEnter(this)
+        sessionSnapshotsPref = SessionPrefs.sessionSnapshots(this)
         unfoldedControls = SessionPrefs.unfoldedControls(this)
         unfoldedControlsWithController = SessionPrefs.unfoldedControlsWithController(this)
         picturePosition = SessionPrefs.picturePosition(this, picturePortrait())
@@ -3142,6 +3152,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 intent.getStringExtra(SessionService.EXTRA_GAME_ID),
                 sessionActivityDisplayId,
                 frontendSteamGame = intent.getBooleanExtra(SessionService.EXTRA_FRONTEND_STEAM_GAME, false),
+                restore = intent.getBooleanExtra(SessionService.EXTRA_RESTORE_SNAPSHOT, false),
             )
             intent.getStringExtra(EXTRA_PLAYED_GAME)?.let { com.droiddeck.launcher.frontend.Library.recordPlayed(this, it) }
         }

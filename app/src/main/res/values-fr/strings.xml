@@ -317,6 +317,11 @@
     <string name="mode_suspend_steam_note">Auto : met en pause, puis reprend à l\'affichage. Natif : prépare d\'abord Steam à la mise en veille. Manuel : attend « Reprendre ». Jamais : continue de fonctionner.</string>
     <string name="mode_background_downloads">Poursuivre les téléchargements</string>
     <string name="mode_background_downloads_hint">Retarde la mise en pause en arrière-plan tant que Steam télécharge.</string>
+    <string name="session_snapshots">Enregistrer dans le stockage</string>
+    <string name="session_snapshots_hint">Ajoute Enregistrer et quitter au menu de la session. Toute la session, jeu compris, reprend là où vous l’avez laissée depuis Reprendre, même après un redémarrage. Prend effet au prochain démarrage.</string>
+    <string name="drawer_save_quit">Enregistrer et quitter</string>
+    <string name="snapshot_saving">Enregistrement de la session…</string>
+    <string name="snapshot_save_failed">Impossible d’enregistrer la session : %1$s</string>
     <string name="mode_suspend_note">Le mode automatique met en pause en arrière-plan et reprend à l\'affichage. Le mode manuel nécessite d\'appuyer sur « Reprendre ». Ne reste jamais en cours d\'exécution.</string>
     <string name="mode_startup">Démarrage</string>
     <string name="mode_startup_session">Ouvrir au démarrage</string>
