@@ -1168,6 +1168,11 @@
     <string name="agent_tools_missing">Τα εργαλεία του πράκτορα δεν εγκαταστάθηκαν: %1$s</string>
     <string name="agent_unqueue">Να μην σταλεί</string>
     <string name="agent_attach">Επισύναψη</string>
+    <string name="agent_attach_files">Αρχεία</string>
+    <string name="agent_photos_allow">Να επιτρέπεται η πρόσβαση στις φωτογραφίες</string>
+    <string name="agent_photos_more">Επιλογή περισσότερων φωτογραφιών</string>
+    <string name="agent_photos_empty">Δεν υπάρχουν φωτογραφίες ακόμα</string>
+    <string name="agent_keyboard">Πληκτρολόγιο</string>
     <string name="agent_remove_attachment">Αφαίρεση</string>
     <string name="agent_model_default">Προεπιλογή</string>
     <string name="agent_effort">Προσπάθεια συλλογισμού</string>
