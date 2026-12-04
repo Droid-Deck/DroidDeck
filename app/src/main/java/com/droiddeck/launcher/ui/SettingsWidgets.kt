@@ -199,6 +199,25 @@ internal object PageBumpers {
 
 internal val LocalRevealChecked = androidx.compose.runtime.compositionLocalOf { true }
 
+internal fun Modifier.onTouched(change: (Boolean) -> Unit): Modifier = pointerInput(Unit) {
+    awaitEachGesture {
+        try {
+            do {
+                val down = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial).changes.any { it.pressed }
+                change(down)
+            } while (down)
+        } finally { change(false) }
+    }
+}
+
+/** [shown], but a touch that turns it off only does so once it ends. */
+@Composable
+internal fun rememberWhileTouched(shown: Boolean, touched: Boolean): Boolean {
+    val was = remember { booleanArrayOf(shown) }
+    was[0] = shown || (was[0] && touched)
+    return was[0]
+}
+
 private val BumperKeysWidth = (44.dp + 6.dp) * 2
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
