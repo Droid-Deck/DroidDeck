@@ -13,14 +13,15 @@ writes to code in them invalidate translated blocks.
 Builds on StonkGuy's anti-cheat emulation from https://github.com/StonkGuy/FEX (eac-2611, MIT).
 ---
  Source/Tools/LinuxEmulation/CMakeLists.txt    |   1 +
- .../LinuxSyscalls/GuestHighMemory.cpp         | 471 ++++++++++++++++++
- .../LinuxSyscalls/GuestHighMemory.h           |  26 +
+ .../LinuxSyscalls/GuestHighMemory.cpp         | 999 ++++++++++++++++++
+ .../LinuxSyscalls/GuestHighMemory.h           |  40 +
  .../LinuxSyscalls/SignalDelegator.cpp         |   5 +
- .../LinuxEmulation/LinuxSyscalls/Syscalls.cpp |  30 +-
- .../LinuxSyscalls/SyscallsSMCTracking.cpp     |  60 ++-
+ .../LinuxEmulation/LinuxSyscalls/Syscalls.cpp |  52 +-
+ .../LinuxSyscalls/Syscalls/Memory.cpp         |   7 +-
+ .../LinuxSyscalls/SyscallsSMCTracking.cpp     |  61 +-
  .../LinuxSyscalls/ThreadManager.cpp           |   2 +
  .../LinuxSyscalls/ThreadManager.h             |  12 +
- 8 files changed, 585 insertions(+), 22 deletions(-)
+ 9 files changed, 1148 insertions(+), 31 deletions(-)
  create mode 100644 Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
  create mode 100644 Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
 
@@ -38,14 +39,15 @@ index 3f02104..acf4c4c 100644
    LinuxSyscalls/SyscallsVMATracking.cpp
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
 new file mode 100644
-index 0000000..5be6708
+index 0000000..cd103b4
 --- /dev/null
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
-@@ -0,0 +1,471 @@
+@@ -0,0 +1,999 @@
 +#include "LinuxSyscalls/GuestHighMemory.h"
 +#include "LinuxSyscalls/Syscalls.h"
 +#include "LinuxSyscalls/SignalDelegator.h"
 +#include "LinuxSyscalls/ThreadManager.h"
++#include "LinuxSyscalls/x64/SyscallsEnum.h"
 +#include "ArchHelpers/MContext.h"
 +
 +#include <FEXCore/Debug/InternalThreadState.h>
@@ -55,10 +57,13 @@ index 0000000..5be6708
 +#include <FEXCore/Utils/TypeDefines.h>
 +
 +#include <algorithm>
++#include <array>
 +#include <atomic>
 +#include <cerrno>
 +#include <csignal>
 +#include <cstring>
++#include <initializer_list>
++#include <iterator>
 +#include <sys/mman.h>
 +
 +namespace FEX::HLE::GuestHighMemory {
@@ -101,32 +106,79 @@ index 0000000..5be6708
 +    Sequence.fetch_add(1, std::memory_order_release);
 +  }
 +
-+  bool Lookup(uint64_t Address, RegionView* Out) {
++  bool FindLocked(uint64_t Address, RegionView* Out) {
++    const auto Entries = Count.load(std::memory_order_acquire);
++    for (uint32_t i = 0; i < Entries; ++i) {
++      const auto Guest = Regions[i].Guest.load(std::memory_order_relaxed);
++      const auto Size = Regions[i].Size.load(std::memory_order_relaxed);
++      if (Address >= Guest && Address - Guest < Size) {
++        Out->Guest = Guest;
++        Out->Size = Size;
++        Out->Host = Regions[i].Host.load(std::memory_order_relaxed);
++        Out->Code = Regions[i].Code.load(std::memory_order_relaxed);
++        Out->Index = i;
++        return true;
++      }
++    }
++    return false;
++  }
++
++  template<typename Fn>
++  auto ReadConsistent(Fn&& Body) {
 +    for (;;) {
 +      const auto Before = Sequence.load(std::memory_order_acquire);
 +      if (Before & 1) {
 +        continue;
 +      }
-+      bool Found = false;
-+      const auto Entries = Count.load(std::memory_order_acquire);
-+      for (uint32_t i = 0; i < Entries; ++i) {
-+        const auto Guest = Regions[i].Guest.load(std::memory_order_relaxed);
-+        const auto Size = Regions[i].Size.load(std::memory_order_relaxed);
-+        if (Address >= Guest && Address - Guest < Size) {
-+          Out->Guest = Guest;
-+          Out->Size = Size;
-+          Out->Host = Regions[i].Host.load(std::memory_order_relaxed);
-+          Out->Code = Regions[i].Code.load(std::memory_order_relaxed);
-+          Out->Index = i;
-+          Found = true;
-+          break;
-+        }
-+      }
++      const auto Result = Body();
 +      std::atomic_thread_fence(std::memory_order_acquire);
 +      if (Sequence.load(std::memory_order_relaxed) == Before) {
-+        return Found;
++        return Result;
 +      }
 +    }
++  }
++
++  bool Lookup(uint64_t Address, RegionView* Out) {
++    return ReadConsistent([&] { return FindLocked(Address, Out); });
++  }
++
++  bool SpanLocked(uint64_t Address, uint64_t Length, uint64_t* Host) {
++    RegionView View;
++    if (!FindLocked(Address, &View)) {
++      *Host = Address;
++      return true;
++    }
++    *Host = View.Host + (Address - View.Guest);
++    if (Length > TaskTop - Address) {
++      return false;
++    }
++    const auto End = Address + Length;
++    auto GuestEnd = View.Guest + View.Size;
++    auto HostEnd = View.Host + View.Size;
++    while (End > GuestEnd) {
++      if (!FindLocked(GuestEnd, &View) || View.Host != HostEnd) {
++        return false;
++      }
++      GuestEnd += View.Size;
++      HostEnd += View.Size;
++    }
++    return true;
++  }
++
++  uint64_t NeighbourHint(uint64_t Address, uint64_t Size) {
++    const auto Entries = Count.load(std::memory_order_relaxed);
++    for (uint32_t i = 0; i < Entries; ++i) {
++      const auto Guest = Regions[i].Guest.load(std::memory_order_relaxed);
++      const auto RegionSize = Regions[i].Size.load(std::memory_order_relaxed);
++      const auto Host = Regions[i].Host.load(std::memory_order_relaxed);
++      if (Guest + RegionSize == Address) {
++        return Host + RegionSize;
++      }
++      if (Guest == Address + Size && Host >= Size) {
++        return Host - Size;
++      }
++    }
++    return 0;
 +  }
 +
 +  void SetEntry(uint32_t i, uint64_t Guest, uint64_t Size, uint64_t Host, bool Code) {
@@ -192,8 +244,9 @@ index 0000000..5be6708
 +      }
 +      const auto OverlapStart = std::max(Guest, Address);
 +      const auto OverlapEnd = std::min(RegionEnd, End);
-+      if (::munmap(reinterpret_cast<void*>(Host + (OverlapStart - Guest)), OverlapEnd - OverlapStart) != 0) {
-+        return -errno;
++      auto* HostStart = reinterpret_cast<void*>(Host + (OverlapStart - Guest));
++      if (::munmap(HostStart, OverlapEnd - OverlapStart) != 0) {
++        ::madvise(HostStart, OverlapEnd - OverlapStart, MADV_DONTNEED);
 +      }
 +
 +      if (OverlapStart == Guest && OverlapEnd == RegionEnd) {
@@ -269,6 +322,439 @@ index 0000000..5be6708
 +  }
 +
 +  constexpr uint32_t TrapInstruction = 0xd4200000 | (0xf3e << 5);
++
++  constexpr uint64_t MaxIoVectors = 1024;
++
++  enum class VectorKind : uint8_t {
++    None,
++    Io,
++    SentMessage,
++    ReceivedMessage,
++  };
++
++  struct Layout {
++    uint8_t Pointers;
++    uint32_t Lengths;
++    VectorKind Vector {VectorKind::None};
++  };
++
++  struct LayoutEntry {
++    uint32_t Syscall;
++    Layout Arguments;
++  };
++
++  constexpr uint8_t Ptr(uint32_t Arg) {
++    return 1U << Arg;
++  }
++
++  constexpr uint32_t Sized(uint32_t Pointer, uint32_t Length) {
++    return (Length + 1) << (Pointer * 4);
++  }
++
++  constexpr uint32_t LengthArgument(const Layout& Arguments, uint32_t Pointer) {
++    return (Arguments.Lengths >> (Pointer * 4)) & 0xf;
++  }
++
++  constexpr LayoutEntry LayoutEntries[] = {
++    {x64::SYSCALL_x64_read, {Ptr(1), Sized(1, 2)}},
++    {x64::SYSCALL_x64_write, {Ptr(1), Sized(1, 2)}},
++    {x64::SYSCALL_x64_open, {Ptr(0)}},
++    {x64::SYSCALL_x64_stat, {Ptr(0) | Ptr(1)}},
++    {x64::SYSCALL_x64_fstat, {Ptr(1)}},
++    {x64::SYSCALL_x64_lstat, {Ptr(0) | Ptr(1)}},
++    {x64::SYSCALL_x64_poll, {Ptr(0)}},
++    {x64::SYSCALL_x64_rt_sigaction, {Ptr(1) | Ptr(2)}},
++    {x64::SYSCALL_x64_rt_sigprocmask, {Ptr(1) | Ptr(2)}},
++    {x64::SYSCALL_x64_ioctl, {Ptr(2)}},
++    {x64::SYSCALL_x64_pread_64, {Ptr(1), Sized(1, 2)}},
++    {x64::SYSCALL_x64_pwrite_64, {Ptr(1), Sized(1, 2)}},
++    {x64::SYSCALL_x64_readv, {0, 0, VectorKind::Io}},
++    {x64::SYSCALL_x64_writev, {0, 0, VectorKind::Io}},
++    {x64::SYSCALL_x64_access, {Ptr(0)}},
++    {x64::SYSCALL_x64_pipe, {Ptr(0)}},
++    {x64::SYSCALL_x64_select, {Ptr(1) | Ptr(2) | Ptr(3) | Ptr(4)}},
++    {x64::SYSCALL_x64_msync, {Ptr(0), Sized(0, 1)}},
++    {x64::SYSCALL_x64_mincore, {Ptr(0) | Ptr(2), Sized(0, 1)}},
++    {x64::SYSCALL_x64_shmctl, {Ptr(2)}},
++    {x64::SYSCALL_x64_nanosleep, {Ptr(0) | Ptr(1)}},
++    {x64::SYSCALL_x64_getitimer, {Ptr(1)}},
++    {x64::SYSCALL_x64_setitimer, {Ptr(1) | Ptr(2)}},
++    {x64::SYSCALL_x64_sendfile, {Ptr(2)}},
++    {x64::SYSCALL_x64_connect, {Ptr(1), Sized(1, 2)}},
++    {x64::SYSCALL_x64_accept, {Ptr(1) | Ptr(2)}},
++    {x64::SYSCALL_x64_sendto, {Ptr(1) | Ptr(4), Sized(1, 2) | Sized(4, 5)}},
++    {x64::SYSCALL_x64_recvfrom, {Ptr(1) | Ptr(4) | Ptr(5), Sized(1, 2)}},
++    {x64::SYSCALL_x64_sendmsg, {0, 0, VectorKind::SentMessage}},
++    {x64::SYSCALL_x64_recvmsg, {0, 0, VectorKind::ReceivedMessage}},
++    {x64::SYSCALL_x64_bind, {Ptr(1), Sized(1, 2)}},
++    {x64::SYSCALL_x64_getsockname, {Ptr(1) | Ptr(2)}},
++    {x64::SYSCALL_x64_getpeername, {Ptr(1) | Ptr(2)}},
++    {x64::SYSCALL_x64_socketpair, {Ptr(3)}},
++    {x64::SYSCALL_x64_setsockopt, {Ptr(3), Sized(3, 4)}},
++    {x64::SYSCALL_x64_getsockopt, {Ptr(3) | Ptr(4)}},
++    {x64::SYSCALL_x64_execve, {Ptr(0) | Ptr(1) | Ptr(2)}},
++    {x64::SYSCALL_x64_wait4, {Ptr(1) | Ptr(3)}},
++    {x64::SYSCALL_x64_uname, {Ptr(0)}},
++    {x64::SYSCALL_x64_semop, {Ptr(1)}},
++    {x64::SYSCALL_x64_semctl, {Ptr(3)}},
++    {x64::SYSCALL_x64_msgsnd, {Ptr(1)}},
++    {x64::SYSCALL_x64_msgrcv, {Ptr(1)}},
++    {x64::SYSCALL_x64_msgctl, {Ptr(2)}},
++    {x64::SYSCALL_x64_fcntl, {Ptr(2)}},
++    {x64::SYSCALL_x64_truncate, {Ptr(0)}},
++    {x64::SYSCALL_x64_getdents, {Ptr(1), Sized(1, 2)}},
++    {x64::SYSCALL_x64_getcwd, {Ptr(0), Sized(0, 1)}},
++    {x64::SYSCALL_x64_chdir, {Ptr(0)}},
++    {x64::SYSCALL_x64_rename, {Ptr(0) | Ptr(1)}},
++    {x64::SYSCALL_x64_mkdir, {Ptr(0)}},
++    {x64::SYSCALL_x64_rmdir, {Ptr(0)}},
++    {x64::SYSCALL_x64_creat, {Ptr(0)}},
++    {x64::SYSCALL_x64_link, {Ptr(0) | Ptr(1)}},
++    {x64::SYSCALL_x64_unlink, {Ptr(0)}},
++    {x64::SYSCALL_x64_symlink, {Ptr(0) | Ptr(1)}},
++    {x64::SYSCALL_x64_readlink, {Ptr(0) | Ptr(1), Sized(1, 2)}},
++    {x64::SYSCALL_x64_chmod, {Ptr(0)}},
++    {x64::SYSCALL_x64_chown, {Ptr(0)}},
++    {x64::SYSCALL_x64_lchown, {Ptr(0)}},
++    {x64::SYSCALL_x64_gettimeofday, {Ptr(0) | Ptr(1)}},
++    {x64::SYSCALL_x64_getrlimit, {Ptr(1)}},
++    {x64::SYSCALL_x64_getrusage, {Ptr(1)}},
++    {x64::SYSCALL_x64_sysinfo, {Ptr(0)}},
++    {x64::SYSCALL_x64_times, {Ptr(0)}},
++    {x64::SYSCALL_x64_syslog, {Ptr(1), Sized(1, 2)}},
++    {x64::SYSCALL_x64_getgroups, {Ptr(1)}},
++    {x64::SYSCALL_x64_setgroups, {Ptr(1)}},
++    {x64::SYSCALL_x64_getresuid, {Ptr(0) | Ptr(1) | Ptr(2)}},
++    {x64::SYSCALL_x64_getresgid, {Ptr(0) | Ptr(1) | Ptr(2)}},
++    {x64::SYSCALL_x64_capget, {Ptr(0) | Ptr(1)}},
++    {x64::SYSCALL_x64_capset, {Ptr(0) | Ptr(1)}},
++    {x64::SYSCALL_x64_rt_sigpending, {Ptr(0)}},
++    {x64::SYSCALL_x64_rt_sigtimedwait, {Ptr(0) | Ptr(1) | Ptr(2)}},
++    {x64::SYSCALL_x64_rt_sigqueueinfo, {Ptr(2)}},
++    {x64::SYSCALL_x64_rt_sigsuspend, {Ptr(0)}},
++    {x64::SYSCALL_x64_sigaltstack, {Ptr(0) | Ptr(1)}},
++    {x64::SYSCALL_x64_utime, {Ptr(0) | Ptr(1)}},
++    {x64::SYSCALL_x64_mknod, {Ptr(0)}},
++    {x64::SYSCALL_x64_uselib, {Ptr(0)}},
++    {x64::SYSCALL_x64_ustat, {Ptr(1)}},
++    {x64::SYSCALL_x64_statfs, {Ptr(0) | Ptr(1)}},
++    {x64::SYSCALL_x64_fstatfs, {Ptr(1)}},
++    {x64::SYSCALL_x64_sysfs, {Ptr(1) | Ptr(2)}},
++    {x64::SYSCALL_x64_sched_setparam, {Ptr(1)}},
++    {x64::SYSCALL_x64_sched_getparam, {Ptr(1)}},
++    {x64::SYSCALL_x64_sched_setscheduler, {Ptr(2)}},
++    {x64::SYSCALL_x64_sched_rr_get_interval, {Ptr(1)}},
++    {x64::SYSCALL_x64_mlock, {Ptr(0), Sized(0, 1)}},
++    {x64::SYSCALL_x64_munlock, {Ptr(0), Sized(0, 1)}},
++    {x64::SYSCALL_x64_modify_ldt, {Ptr(1), Sized(1, 2)}},
++    {x64::SYSCALL_x64_pivot_root, {Ptr(0) | Ptr(1)}},
++    {x64::SYSCALL_x64__sysctl, {Ptr(0)}},
++    {x64::SYSCALL_x64_adjtimex, {Ptr(0)}},
++    {x64::SYSCALL_x64_setrlimit, {Ptr(1)}},
++    {x64::SYSCALL_x64_chroot, {Ptr(0)}},
++    {x64::SYSCALL_x64_acct, {Ptr(0)}},
++    {x64::SYSCALL_x64_settimeofday, {Ptr(0) | Ptr(1)}},
++    {x64::SYSCALL_x64_mount, {Ptr(0) | Ptr(1) | Ptr(2) | Ptr(4)}},
++    {x64::SYSCALL_x64_umount2, {Ptr(0)}},
++    {x64::SYSCALL_x64_swapon, {Ptr(0)}},
++    {x64::SYSCALL_x64_swapoff, {Ptr(0)}},
++    {x64::SYSCALL_x64_reboot, {Ptr(3)}},
++    {x64::SYSCALL_x64_sethostname, {Ptr(0), Sized(0, 1)}},
++    {x64::SYSCALL_x64_setdomainname, {Ptr(0), Sized(0, 1)}},
++    {x64::SYSCALL_x64_create_module, {Ptr(0)}},
++    {x64::SYSCALL_x64_init_module, {Ptr(0) | Ptr(2), Sized(0, 1)}},
++    {x64::SYSCALL_x64_delete_module, {Ptr(0)}},
++    {x64::SYSCALL_x64_get_kernel_syms, {Ptr(0)}},
++    {x64::SYSCALL_x64_query_module, {Ptr(0) | Ptr(2) | Ptr(4), Sized(2, 3)}},
++    {x64::SYSCALL_x64_quotactl, {Ptr(1) | Ptr(3)}},
++    {x64::SYSCALL_x64_nfsservctl, {Ptr(1) | Ptr(2)}},
++    {x64::SYSCALL_x64_setxattr, {Ptr(0) | Ptr(1) | Ptr(2), Sized(2, 3)}},
++    {x64::SYSCALL_x64_lsetxattr, {Ptr(0) | Ptr(1) | Ptr(2), Sized(2, 3)}},
++    {x64::SYSCALL_x64_fsetxattr, {Ptr(1) | Ptr(2), Sized(2, 3)}},
++    {x64::SYSCALL_x64_getxattr, {Ptr(0) | Ptr(1) | Ptr(2), Sized(2, 3)}},
++    {x64::SYSCALL_x64_lgetxattr, {Ptr(0) | Ptr(1) | Ptr(2), Sized(2, 3)}},
++    {x64::SYSCALL_x64_fgetxattr, {Ptr(1) | Ptr(2), Sized(2, 3)}},
++    {x64::SYSCALL_x64_listxattr, {Ptr(0) | Ptr(1), Sized(1, 2)}},
++    {x64::SYSCALL_x64_llistxattr, {Ptr(0) | Ptr(1), Sized(1, 2)}},
++    {x64::SYSCALL_x64_flistxattr, {Ptr(1), Sized(1, 2)}},
++    {x64::SYSCALL_x64_removexattr, {Ptr(0) | Ptr(1)}},
++    {x64::SYSCALL_x64_lremovexattr, {Ptr(0) | Ptr(1)}},
++    {x64::SYSCALL_x64_fremovexattr, {Ptr(1)}},
++    {x64::SYSCALL_x64_time, {Ptr(0)}},
++    {x64::SYSCALL_x64_futex, {Ptr(0) | Ptr(3) | Ptr(4)}},
++    {x64::SYSCALL_x64_sched_setaffinity, {Ptr(2), Sized(2, 1)}},
++    {x64::SYSCALL_x64_sched_getaffinity, {Ptr(2), Sized(2, 1)}},
++    {x64::SYSCALL_x64_set_thread_area, {Ptr(0)}},
++    {x64::SYSCALL_x64_io_setup, {Ptr(1)}},
++    {x64::SYSCALL_x64_io_getevents, {Ptr(3) | Ptr(4)}},
++    {x64::SYSCALL_x64_io_submit, {Ptr(2)}},
++    {x64::SYSCALL_x64_io_cancel, {Ptr(1) | Ptr(2)}},
++    {x64::SYSCALL_x64_get_thread_area, {Ptr(0)}},
++    {x64::SYSCALL_x64_lookup_dcookie, {Ptr(1), Sized(1, 2)}},
++    {x64::SYSCALL_x64_remap_file_pages, {Ptr(0), Sized(0, 1)}},
++    {x64::SYSCALL_x64_getdents64, {Ptr(1), Sized(1, 2)}},
++    {x64::SYSCALL_x64_semtimedop, {Ptr(1) | Ptr(3)}},
++    {x64::SYSCALL_x64_timer_create, {Ptr(1) | Ptr(2)}},
++    {x64::SYSCALL_x64_timer_settime, {Ptr(2) | Ptr(3)}},
++    {x64::SYSCALL_x64_timer_gettime, {Ptr(1)}},
++    {x64::SYSCALL_x64_clock_settime, {Ptr(1)}},
++    {x64::SYSCALL_x64_clock_gettime, {Ptr(1)}},
++    {x64::SYSCALL_x64_clock_getres, {Ptr(1)}},
++    {x64::SYSCALL_x64_clock_nanosleep, {Ptr(2) | Ptr(3)}},
++    {x64::SYSCALL_x64_epoll_wait, {Ptr(1)}},
++    {x64::SYSCALL_x64_epoll_ctl, {Ptr(3)}},
++    {x64::SYSCALL_x64_utimes, {Ptr(0) | Ptr(1)}},
++    {x64::SYSCALL_x64_mbind, {Ptr(0) | Ptr(3), Sized(0, 1)}},
++    {x64::SYSCALL_x64_set_mempolicy, {Ptr(1)}},
++    {x64::SYSCALL_x64_get_mempolicy, {Ptr(0) | Ptr(1) | Ptr(3)}},
++    {x64::SYSCALL_x64_mq_open, {Ptr(0) | Ptr(3)}},
++    {x64::SYSCALL_x64_mq_unlink, {Ptr(0)}},
++    {x64::SYSCALL_x64_mq_timedsend, {Ptr(1) | Ptr(4), Sized(1, 2)}},
++    {x64::SYSCALL_x64_mq_timedreceive, {Ptr(1) | Ptr(3) | Ptr(4), Sized(1, 2)}},
++    {x64::SYSCALL_x64_mq_notify, {Ptr(1)}},
++    {x64::SYSCALL_x64_mq_getsetattr, {Ptr(1) | Ptr(2)}},
++    {x64::SYSCALL_x64_kexec_load, {Ptr(2)}},
++    {x64::SYSCALL_x64_waitid, {Ptr(2) | Ptr(4)}},
++    {x64::SYSCALL_x64_add_key, {Ptr(0) | Ptr(1) | Ptr(2), Sized(2, 3)}},
++    {x64::SYSCALL_x64_request_key, {Ptr(0) | Ptr(1) | Ptr(2)}},
++    {x64::SYSCALL_x64_keyctl, {Ptr(1) | Ptr(2) | Ptr(3) | Ptr(4)}},
++    {x64::SYSCALL_x64_inotify_add_watch, {Ptr(1)}},
++    {x64::SYSCALL_x64_migrate_pages, {Ptr(2) | Ptr(3)}},
++    {x64::SYSCALL_x64_openat, {Ptr(1)}},
++    {x64::SYSCALL_x64_mkdirat, {Ptr(1)}},
++    {x64::SYSCALL_x64_mknodat, {Ptr(1)}},
++    {x64::SYSCALL_x64_fchownat, {Ptr(1)}},
++    {x64::SYSCALL_x64_futimesat, {Ptr(1) | Ptr(2)}},
++    {x64::SYSCALL_x64_newfstatat, {Ptr(1) | Ptr(2)}},
++    {x64::SYSCALL_x64_unlinkat, {Ptr(1)}},
++    {x64::SYSCALL_x64_renameat, {Ptr(1) | Ptr(3)}},
++    {x64::SYSCALL_x64_linkat, {Ptr(1) | Ptr(3)}},
++    {x64::SYSCALL_x64_symlinkat, {Ptr(0) | Ptr(2)}},
++    {x64::SYSCALL_x64_readlinkat, {Ptr(1) | Ptr(2), Sized(2, 3)}},
++    {x64::SYSCALL_x64_fchmodat, {Ptr(1)}},
++    {x64::SYSCALL_x64_faccessat, {Ptr(1)}},
++    {x64::SYSCALL_x64_pselect6, {Ptr(1) | Ptr(2) | Ptr(3) | Ptr(4) | Ptr(5)}},
++    {x64::SYSCALL_x64_ppoll, {Ptr(0) | Ptr(2) | Ptr(3)}},
++    {x64::SYSCALL_x64_get_robust_list, {Ptr(1) | Ptr(2)}},
++    {x64::SYSCALL_x64_splice, {Ptr(1) | Ptr(3)}},
++    {x64::SYSCALL_x64_vmsplice, {0, 0, VectorKind::Io}},
++    {x64::SYSCALL_x64_move_pages, {Ptr(2) | Ptr(3) | Ptr(4)}},
++    {x64::SYSCALL_x64_utimensat, {Ptr(1) | Ptr(2)}},
++    {x64::SYSCALL_x64_epoll_pwait, {Ptr(1) | Ptr(4)}},
++    {x64::SYSCALL_x64_signalfd, {Ptr(1)}},
++    {x64::SYSCALL_x64_timerfd_settime, {Ptr(2) | Ptr(3)}},
++    {x64::SYSCALL_x64_timerfd_gettime, {Ptr(1)}},
++    {x64::SYSCALL_x64_accept4, {Ptr(1) | Ptr(2)}},
++    {x64::SYSCALL_x64_signalfd4, {Ptr(1)}},
++    {x64::SYSCALL_x64_pipe2, {Ptr(0)}},
++    {x64::SYSCALL_x64_preadv, {0, 0, VectorKind::Io}},
++    {x64::SYSCALL_x64_pwritev, {0, 0, VectorKind::Io}},
++    {x64::SYSCALL_x64_rt_tgsigqueueinfo, {Ptr(3)}},
++    {x64::SYSCALL_x64_perf_event_open, {Ptr(0)}},
++    {x64::SYSCALL_x64_recvmmsg, {Ptr(1) | Ptr(4)}},
++    {x64::SYSCALL_x64_fanotify_mark, {Ptr(4)}},
++    {x64::SYSCALL_x64_prlimit_64, {Ptr(2) | Ptr(3)}},
++    {x64::SYSCALL_x64_name_to_handle_at, {Ptr(1) | Ptr(2) | Ptr(3)}},
++    {x64::SYSCALL_x64_open_by_handle_at, {Ptr(1)}},
++    {x64::SYSCALL_x64_clock_adjtime, {Ptr(1)}},
++    {x64::SYSCALL_x64_sendmmsg, {Ptr(1)}},
++    {x64::SYSCALL_x64_getcpu, {Ptr(0) | Ptr(1) | Ptr(2)}},
++    {x64::SYSCALL_x64_kcmp, {Ptr(4)}},
++    {x64::SYSCALL_x64_finit_module, {Ptr(1)}},
++    {x64::SYSCALL_x64_sched_setattr, {Ptr(1)}},
++    {x64::SYSCALL_x64_sched_getattr, {Ptr(1), Sized(1, 2)}},
++    {x64::SYSCALL_x64_renameat2, {Ptr(1) | Ptr(3)}},
++    {x64::SYSCALL_x64_seccomp, {Ptr(2)}},
++    {x64::SYSCALL_x64_getrandom, {Ptr(0), Sized(0, 1)}},
++    {x64::SYSCALL_x64_memfd_create, {Ptr(0)}},
++    {x64::SYSCALL_x64_kexec_file_load, {Ptr(3), Sized(3, 2)}},
++    {x64::SYSCALL_x64_bpf, {Ptr(1), Sized(1, 2)}},
++    {x64::SYSCALL_x64_execveat, {Ptr(1) | Ptr(2) | Ptr(3)}},
++    {x64::SYSCALL_x64_mlock2, {Ptr(0), Sized(0, 1)}},
++    {x64::SYSCALL_x64_copy_file_range, {Ptr(1) | Ptr(3)}},
++    {x64::SYSCALL_x64_preadv2, {0, 0, VectorKind::Io}},
++    {x64::SYSCALL_x64_pwritev2, {0, 0, VectorKind::Io}},
++    {x64::SYSCALL_x64_pkey_mprotect, {Ptr(0), Sized(0, 1)}},
++    {x64::SYSCALL_x64_statx, {Ptr(1) | Ptr(4)}},
++    {x64::SYSCALL_x64_io_pgetevents, {Ptr(3) | Ptr(4) | Ptr(5)}},
++    {x64::SYSCALL_x64_rseq, {Ptr(0), Sized(0, 1)}},
++    {x64::SYSCALL_x64_pidfd_send_signal, {Ptr(2)}},
++    {x64::SYSCALL_x64_io_uring_setup, {Ptr(1)}},
++    {x64::SYSCALL_x64_io_uring_enter, {Ptr(4), Sized(4, 5)}},
++    {x64::SYSCALL_x64_io_uring_register, {Ptr(2)}},
++    {x64::SYSCALL_x64_open_tree, {Ptr(1)}},
++    {x64::SYSCALL_x64_move_mount, {Ptr(1) | Ptr(3)}},
++    {x64::SYSCALL_x64_fsopen, {Ptr(0)}},
++    {x64::SYSCALL_x64_fsconfig, {Ptr(2) | Ptr(3)}},
++    {x64::SYSCALL_x64_fspick, {Ptr(1)}},
++    {x64::SYSCALL_x64_openat2, {Ptr(1) | Ptr(2), Sized(2, 3)}},
++    {x64::SYSCALL_x64_faccessat2, {Ptr(1)}},
++    {x64::SYSCALL_x64_process_madvise, {Ptr(1)}},
++    {x64::SYSCALL_x64_epoll_pwait2, {Ptr(1) | Ptr(3) | Ptr(4)}},
++    {x64::SYSCALL_x64_mount_setattr, {Ptr(1) | Ptr(3), Sized(3, 4)}},
++    {x64::SYSCALL_x64_quotactl_fd, {Ptr(3)}},
++    {x64::SYSCALL_x64_landlock_create_ruleset, {Ptr(0), Sized(0, 1)}},
++    {x64::SYSCALL_x64_landlock_add_rule, {Ptr(2)}},
++    {x64::SYSCALL_x64_futex_waitv, {Ptr(0) | Ptr(3)}},
++    {x64::SYSCALL_x64_set_mempolicy_home_node, {Ptr(0), Sized(0, 1)}},
++    {x64::SYSCALL_x64_cachestat, {Ptr(1) | Ptr(2)}},
++    {x64::SYSCALL_x64_fchmodat2, {Ptr(1)}},
++    {x64::SYSCALL_x64_futex_wake, {Ptr(0)}},
++    {x64::SYSCALL_x64_futex_wait, {Ptr(0) | Ptr(4)}},
++    {x64::SYSCALL_x64_futex_requeue, {Ptr(0)}},
++    {x64::SYSCALL_x64_statmount, {Ptr(0) | Ptr(1), Sized(1, 2)}},
++    {x64::SYSCALL_x64_listmount, {Ptr(0) | Ptr(1)}},
++    {x64::SYSCALL_x64_lsm_get_self_attr, {Ptr(1) | Ptr(2)}},
++    {x64::SYSCALL_x64_lsm_set_self_attr, {Ptr(1), Sized(1, 2)}},
++    {x64::SYSCALL_x64_lsm_list_modules, {Ptr(0) | Ptr(1)}},
++    {x64::SYSCALL_x64_mseal, {Ptr(0), Sized(0, 1)}},
++    {x64::SYSCALL_x64_setxattrat, {Ptr(1) | Ptr(3) | Ptr(4), Sized(4, 5)}},
++    {x64::SYSCALL_x64_getxattrat, {Ptr(1) | Ptr(3) | Ptr(4), Sized(4, 5)}},
++    {x64::SYSCALL_x64_listxattrat, {Ptr(1) | Ptr(3), Sized(3, 4)}},
++    {x64::SYSCALL_x64_removexattrat, {Ptr(1) | Ptr(3)}},
++  };
++
++  constexpr uint32_t LayoutCount() {
++    uint32_t Max = 0;
++    for (const auto& Entry : LayoutEntries) {
++      Max = std::max(Max, Entry.Syscall);
++    }
++    return Max + 1;
++  }
++
++  constexpr std::array<Layout, LayoutCount()> BuildLayouts() {
++    std::array<Layout, LayoutCount()> Table {};
++    for (const auto& Entry : LayoutEntries) {
++      Table[Entry.Syscall] = Entry.Arguments;
++    }
++    return Table;
++  }
++
++  constexpr auto Layouts = BuildLayouts();
++
++  constexpr bool LayoutsAreConsistent() {
++    for (size_t i = 0; i < std::size(LayoutEntries); ++i) {
++      for (size_t j = i + 1; j < std::size(LayoutEntries); ++j) {
++        if (LayoutEntries[i].Syscall == LayoutEntries[j].Syscall) {
++          return false;
++        }
++      }
++      const auto& Arguments = LayoutEntries[i].Arguments;
++      for (uint32_t Arg = 0; Arg < 6; ++Arg) {
++        const auto Length = LengthArgument(Arguments, Arg);
++        if (Length == 0) {
++          continue;
++        }
++        if (!(Arguments.Pointers & Ptr(Arg)) || Length > 6 || (Arguments.Pointers & Ptr(Length - 1))) {
++          return false;
++        }
++      }
++    }
++    return true;
++  }
++
++  constexpr bool LeavesUntranslated(std::initializer_list<uint32_t> Syscalls) {
++    for (const auto Syscall : Syscalls) {
++      if (Syscall < Layouts.size() && (Layouts[Syscall].Pointers != 0 || Layouts[Syscall].Vector != VectorKind::None)) {
++        return false;
++      }
++    }
++    return true;
++  }
++
++  static_assert(LayoutsAreConsistent());
++  static_assert(LeavesUntranslated({
++    x64::SYSCALL_x64_mmap,
++    x64::SYSCALL_x64_mprotect,
++    x64::SYSCALL_x64_munmap,
++    x64::SYSCALL_x64_brk,
++    x64::SYSCALL_x64_rt_sigreturn,
++    x64::SYSCALL_x64_mremap,
++    x64::SYSCALL_x64_madvise,
++    x64::SYSCALL_x64_shmat,
++    x64::SYSCALL_x64_clone,
++    x64::SYSCALL_x64_shmdt,
++    x64::SYSCALL_x64_ptrace,
++    x64::SYSCALL_x64_prctl,
++    x64::SYSCALL_x64_arch_prctl,
++    x64::SYSCALL_x64_set_tid_address,
++    x64::SYSCALL_x64_set_robust_list,
++    x64::SYSCALL_x64_process_vm_readv,
++    x64::SYSCALL_x64_process_vm_writev,
++    x64::SYSCALL_x64_clone3,
++    x64::SYSCALL_x64_map_shadow_stack,
++  }));
++
++  uint64_t TranslateIoVector(uint64_t Vector, uint64_t Entries, ArgumentStorage* Storage, uint64_t* Out) {
++    if (Entries == 0 || Entries > MaxIoVectors) {
++      return 0;
++    }
++    const auto Bytes = Entries * sizeof(struct iovec);
++    uint64_t HostVector {};
++    if (!TranslateRange(Vector, Bytes, &HostVector)) {
++      return -EFAULT;
++    }
++    *Out = HostVector;
++    struct iovec* Copy = Storage->Inline;
++    if (Entries > std::size(Storage->Inline)) {
++      Storage->Heap.resize(Entries);
++      Copy = Storage->Heap.data();
++    }
++    if (FaultSafeUserMemAccess::CopyFromUser(Copy, reinterpret_cast<const void*>(HostVector), Bytes) != 0) {
++      return 0;
++    }
++    bool Changed = false;
++    for (uint64_t i = 0; i < Entries; ++i) {
++      const auto Base = reinterpret_cast<uint64_t>(Copy[i].iov_base);
++      uint64_t Host {};
++      if (!TranslateRange(Base, Copy[i].iov_len, &Host)) {
++        return -EFAULT;
++      }
++      if (Host != Base) {
++        Copy[i].iov_base = reinterpret_cast<void*>(Host);
++        Changed = true;
++      }
++    }
++    if (Changed) {
++      *Out = reinterpret_cast<uint64_t>(Copy);
++    }
++    return 0;
++  }
++
++  uint64_t TranslateMessage(uint64_t* Header, bool Received, ArgumentStorage* Storage) {
++    uint64_t HostHeader {};
++    if (!TranslateRange(*Header, sizeof(struct msghdr), &HostHeader)) {
++      return -EFAULT;
++    }
++    *Header = HostHeader;
++    auto* Message = &Storage->Message;
++    if (FaultSafeUserMemAccess::CopyFromUser(Message, reinterpret_cast<const void*>(HostHeader), sizeof(*Message)) != 0) {
++      return 0;
++    }
++    const auto Name = reinterpret_cast<uint64_t>(Message->msg_name);
++    const auto Control = reinterpret_cast<uint64_t>(Message->msg_control);
++    const auto Vector = reinterpret_cast<uint64_t>(Message->msg_iov);
++    uint64_t HostName {};
++    uint64_t HostControl {};
++    uint64_t HostVector = Vector;
++    if (!TranslateRange(Name, Message->msg_namelen, &HostName) || !TranslateRange(Control, Message->msg_controllen, &HostControl)) {
++      return -EFAULT;
++    }
++    if (const auto Result = TranslateIoVector(Vector, Message->msg_iovlen, Storage, &HostVector); Result != 0) {
++      return Result;
++    }
++    if (HostName == Name && HostControl == Control && HostVector == Vector) {
++      return 0;
++    }
++    Message->msg_name = reinterpret_cast<void*>(HostName);
++    Message->msg_control = reinterpret_cast<void*>(HostControl);
++    Message->msg_iov = reinterpret_cast<struct iovec*>(HostVector);
++    *Header = reinterpret_cast<uint64_t>(Message);
++    if (Received) {
++      Storage->ReceivedHeader = HostHeader;
++    }
++    return 0;
++  }
 +} // namespace
 +
 +bool Contains(uint64_t Address) {
@@ -289,7 +775,13 @@ index 0000000..5be6708
 +uint64_t Map(uint64_t Address, uint64_t Length, int Prot, int Flags, int FD, off_t Offset) {
 +  const auto Size = FEXCore::AlignUp(Length, FEXCore::Utils::FEX_PAGE_SIZE);
 +  const int HostFlags = Flags & ~MAP_FIXED;
-+  void* Host = ::mmap(nullptr, Size, Prot, HostFlags, FD, Offset);
++  void* Host = MAP_FAILED;
++  if (const auto Hint = NeighbourHint(Address, Size); Hint != 0) {
++    Host = ::mmap(reinterpret_cast<void*>(Hint), Size, Prot, HostFlags | MAP_FIXED_NOREPLACE, FD, Offset);
++  }
++  if (Host == MAP_FAILED) {
++    Host = ::mmap(nullptr, Size, Prot, HostFlags, FD, Offset);
++  }
 +  if (Host == MAP_FAILED) {
 +    return -errno;
 +  }
@@ -362,6 +854,31 @@ index 0000000..5be6708
 +  return View.Host + (Address - View.Guest);
 +}
 +
++uint64_t ToGuest(uint64_t Address) {
++  if (Count.load(std::memory_order_relaxed) == 0) [[likely]] {
++    return Address;
++  }
++  return ReadConsistent([&] {
++    const auto Entries = Count.load(std::memory_order_acquire);
++    for (uint32_t i = 0; i < Entries; ++i) {
++      const auto Host = Regions[i].Host.load(std::memory_order_relaxed);
++      const auto Size = Regions[i].Size.load(std::memory_order_relaxed);
++      if (Address >= Host && Address - Host < Size) {
++        return Regions[i].Guest.load(std::memory_order_relaxed) + (Address - Host);
++      }
++    }
++    return Address;
++  });
++}
++
++bool TranslateRange(uint64_t Address, uint64_t Length, uint64_t* Host) {
++  if (Count.load(std::memory_order_relaxed) == 0 || !Contains(Address)) [[likely]] {
++    *Host = Address;
++    return true;
++  }
++  return ReadConsistent([&] { return SpanLocked(Address, Length, Host); });
++}
++
 +void MarkCode(uint64_t Address, uint64_t Length) {
 +  const auto End = Address + Length;
 +  const auto Entries = Count.load(std::memory_order_acquire);
@@ -374,33 +891,45 @@ index 0000000..5be6708
 +  }
 +}
 +
-+void TranslateSyscallArguments(uint64_t Syscall, uint64_t* Args, uint32_t NumArgs) {
++uint64_t TranslateSyscallArguments(uint64_t Syscall, uint64_t* Args, uint32_t NumArgs, ArgumentStorage* Storage) {
 +  if (Count.load(std::memory_order_relaxed) == 0) [[likely]] {
++    return 0;
++  }
++  if (Syscall >= Layouts.size()) {
++    return 0;
++  }
++  const auto& Arguments = Layouts[Syscall];
++  for (uint32_t i = 0; i < NumArgs; ++i) {
++    if (!(Arguments.Pointers & Ptr(i))) {
++      continue;
++    }
++    const auto LengthArg = LengthArgument(Arguments, i);
++    const uint64_t Length = LengthArg != 0 && LengthArg <= NumArgs ? Args[LengthArg - 1] : 0;
++    if (!TranslateRange(Args[i], Length, &Args[i])) {
++      return -EFAULT;
++    }
++  }
++  if (NumArgs < 3) {
++    return 0;
++  }
++  switch (Arguments.Vector) {
++  case VectorKind::Io: return TranslateIoVector(Args[1], Args[2], Storage, &Args[1]);
++  case VectorKind::SentMessage: return TranslateMessage(&Args[1], false, Storage);
++  case VectorKind::ReceivedMessage: return TranslateMessage(&Args[1], true, Storage);
++  case VectorKind::None: break;
++  }
++  return 0;
++}
++
++void FinishSyscallArguments(uint64_t Result, ArgumentStorage* Storage) {
++  if (Storage->ReceivedHeader == 0 || FEX::HLE::HasSyscallError(Result)) {
 +    return;
 +  }
-+  switch (Syscall) {
-+  case 9:
-+  case 10:
-+  case 11:
-+  case 12:
-+  case 15:
-+  case 25:
-+  case 30:
-+  case 56:
-+  case 67:
-+  case 101:
-+  case 157:
-+  case 158:
-+  case 218:
-+  case 273:
-+  case 310:
-+  case 311:
-+  case 435: return;
-+  default: break;
-+  }
-+  for (uint32_t i = 0; i < NumArgs; ++i) {
-+    Args[i] = ToHost(Args[i]);
-+  }
++  auto* Guest = reinterpret_cast<struct msghdr*>(Storage->ReceivedHeader);
++  const auto& Message = Storage->Message;
++  static_cast<void>(FaultSafeUserMemAccess::CopyToUser(&Guest->msg_namelen, &Message.msg_namelen, sizeof(Message.msg_namelen)));
++  static_cast<void>(FaultSafeUserMemAccess::CopyToUser(&Guest->msg_controllen, &Message.msg_controllen, sizeof(Message.msg_controllen)));
++  static_cast<void>(FaultSafeUserMemAccess::CopyToUser(&Guest->msg_flags, &Message.msg_flags, sizeof(Message.msg_flags)));
 +}
 +
 +bool HandleFault(FEXCore::Core::InternalThreadState* Thread, int Signal, void* Info, void* UContext) {
@@ -515,14 +1044,18 @@ index 0000000..5be6708
 +} // namespace FEX::HLE::GuestHighMemory
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
 new file mode 100644
-index 0000000..326b1a3
+index 0000000..a92c169
 --- /dev/null
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
-@@ -0,0 +1,26 @@
+@@ -0,0 +1,40 @@
 +#pragma once
 +
++#include <FEXCore/fextl/vector.h>
++
 +#include <cstdint>
++#include <sys/socket.h>
 +#include <sys/types.h>
++#include <sys/uio.h>
 +
 +namespace FEXCore::Core {
 +struct InternalThreadState;
@@ -533,14 +1066,24 @@ index 0000000..326b1a3
 +}
 +
 +namespace FEX::HLE::GuestHighMemory {
++struct ArgumentStorage {
++  struct iovec Inline[8];
++  fextl::vector<struct iovec> Heap;
++  struct msghdr Message;
++  uint64_t ReceivedHeader {};
++};
++
 +bool Contains(uint64_t Address);
 +bool ClaimsMapping(uint64_t Address, uint64_t Length, int Flags);
 +uint64_t Map(uint64_t Address, uint64_t Length, int Prot, int Flags, int FD, off_t Offset);
 +uint64_t Unmap(uint64_t Address, uint64_t Length);
 +uint64_t Protect(uint64_t Address, uint64_t Length, int Prot);
 +uint64_t ToHost(uint64_t Address);
++uint64_t ToGuest(uint64_t Address);
++bool TranslateRange(uint64_t Address, uint64_t Length, uint64_t* Host);
 +void MarkCode(uint64_t Address, uint64_t Length);
-+void TranslateSyscallArguments(uint64_t Syscall, uint64_t* Args, uint32_t Count);
++uint64_t TranslateSyscallArguments(uint64_t Syscall, uint64_t* Args, uint32_t Count, ArgumentStorage* Storage);
++void FinishSyscallArguments(uint64_t Result, ArgumentStorage* Storage);
 +bool HandleFault(FEXCore::Core::InternalThreadState* Thread, int Signal, void* Info, void* UContext);
 +bool HandleTrap(FEXCore::Core::InternalThreadState* Thread, int Signal, void* Info, void* UContext);
 +void ReleaseThread(FEX::HLE::ThreadStateObject* Thread);
@@ -569,7 +1112,7 @@ index efe49db..e8723e8 100644
  
    if (FaultSafeUserMemAccess::TryHandleSafeFault(Signal, SigInfo, UContext)) {
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
-index 607ab0b..078faed 100644
+index 607ab0b..5e8bba1 100644
 --- a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
 @@ -16,6 +16,7 @@ $end_info$
@@ -588,7 +1131,7 @@ index 607ab0b..078faed 100644
    SignalDelegation->RegisterHostSignalHandler(
      SIGTRAP, [](FEXCore::Core::InternalThreadState*, int, void*, void*) { return false; }, true);
  
-@@ -894,24 +896,22 @@ void SyscallHandler::HandleSyscallImpl(FEXCore::Core::CpuStateFrame* Frame, uint
+@@ -894,30 +896,34 @@ void SyscallHandler::HandleSyscallImpl(FEXCore::Core::CpuStateFrame* Frame, uint
    }
  
    auto& Def = Definitions[SyscallNum];
@@ -596,12 +1139,10 @@ index 607ab0b..078faed 100644
 +  for (unsigned i = 1; i < 7; ++i) {
 +    A[i] = GetArg(Is64Bit, Frame, i);
 +  }
-+  if constexpr (Is64Bit) {
-+    FEX::HLE::GuestHighMemory::TranslateSyscallArguments(SyscallNum, &A[1], 6);
-+  }
++  FEX::HLE::GuestHighMemory::ArgumentStorage HighMemoryArguments;
    uint64_t Result {};
-   switch (Def.NumArgs) {
-   case 0: Result = std::invoke(Def.Ptr0, Frame); break;
+-  switch (Def.NumArgs) {
+-  case 0: Result = std::invoke(Def.Ptr0, Frame); break;
 -  case 1: Result = std::invoke(Def.Ptr1, Frame, GetArg(Is64Bit, Frame, 1)); break;
 -  case 2: Result = std::invoke(Def.Ptr2, Frame, GetArg(Is64Bit, Frame, 1), GetArg(Is64Bit, Frame, 2)); break;
 -  case 3: Result = std::invoke(Def.Ptr3, Frame, GetArg(Is64Bit, Frame, 1), GetArg(Is64Bit, Frame, 2), GetArg(Is64Bit, Frame, 3)); break;
@@ -617,17 +1158,64 @@ index 607ab0b..078faed 100644
 -    Result = std::invoke(Def.Ptr6, Frame, GetArg(Is64Bit, Frame, 1), GetArg(Is64Bit, Frame, 2), GetArg(Is64Bit, Frame, 3),
 -                         GetArg(Is64Bit, Frame, 4), GetArg(Is64Bit, Frame, 5), GetArg(Is64Bit, Frame, 6));
 -    break;
-+  case 1: Result = std::invoke(Def.Ptr1, Frame, A[1]); break;
-+  case 2: Result = std::invoke(Def.Ptr2, Frame, A[1], A[2]); break;
-+  case 3: Result = std::invoke(Def.Ptr3, Frame, A[1], A[2], A[3]); break;
-+  case 4: Result = std::invoke(Def.Ptr4, Frame, A[1], A[2], A[3], A[4]); break;
-+  case 5: Result = std::invoke(Def.Ptr5, Frame, A[1], A[2], A[3], A[4], A[5]); break;
-+  case 6: Result = std::invoke(Def.Ptr6, Frame, A[1], A[2], A[3], A[4], A[5], A[6]); break;
-   // for missing syscalls
-   case 255: Result = std::invoke(Def.Ptr1, Frame, GetArg(Is64Bit, Frame, 0)); break;
-   default:
+-  // for missing syscalls
+-  case 255: Result = std::invoke(Def.Ptr1, Frame, GetArg(Is64Bit, Frame, 0)); break;
+-  default:
+-    LOGMAN_MSG_A_FMT("Unhandled syscall: {}", GetArg(Is64Bit, Frame, 0));
+-    Result = -ENOSYS;
+-    break;
++  if constexpr (Is64Bit) {
++    Result = FEX::HLE::GuestHighMemory::TranslateSyscallArguments(SyscallNum, &A[1], 6, &HighMemoryArguments);
++  }
++  if (!FEX::HLE::HasSyscallError(Result)) {
++    switch (Def.NumArgs) {
++    case 0: Result = std::invoke(Def.Ptr0, Frame); break;
++    case 1: Result = std::invoke(Def.Ptr1, Frame, A[1]); break;
++    case 2: Result = std::invoke(Def.Ptr2, Frame, A[1], A[2]); break;
++    case 3: Result = std::invoke(Def.Ptr3, Frame, A[1], A[2], A[3]); break;
++    case 4: Result = std::invoke(Def.Ptr4, Frame, A[1], A[2], A[3], A[4]); break;
++    case 5: Result = std::invoke(Def.Ptr5, Frame, A[1], A[2], A[3], A[4], A[5]); break;
++    case 6: Result = std::invoke(Def.Ptr6, Frame, A[1], A[2], A[3], A[4], A[5], A[6]); break;
++    // for missing syscalls
++    case 255: Result = std::invoke(Def.Ptr1, Frame, GetArg(Is64Bit, Frame, 0)); break;
++    default:
++      LOGMAN_MSG_A_FMT("Unhandled syscall: {}", GetArg(Is64Bit, Frame, 0));
++      Result = -ENOSYS;
++      break;
++    }
++  }
++  if constexpr (Is64Bit) {
++    FEX::HLE::GuestHighMemory::FinishSyscallArguments(Result, &HighMemoryArguments);
+   }
+ #ifdef DEBUG_STRACE
+   Strace(Frame, Result);
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Memory.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Memory.cpp
+index 9397c9e..bf68936 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Memory.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Memory.cpp
+@@ -5,6 +5,7 @@ tags: LinuxSyscalls|syscalls-shared
+ $end_info$
+ */
+ 
++#include "LinuxSyscalls/GuestHighMemory.h"
+ #include "LinuxSyscalls/Syscalls.h"
+ #include "LinuxSyscalls/x64/Syscalls.h"
+ #include "LinuxSyscalls/x32/Syscalls.h"
+@@ -25,7 +26,11 @@ void RegisterMemory(FEX::HLE::SyscallHandler* Handler) {
+   });
+ 
+   REGISTER_SYSCALL_IMPL(madvise, [](FEXCore::Core::CpuStateFrame* Frame, void* addr, size_t length, int32_t advice) -> uint64_t {
+-    uint64_t Result = ::madvise(addr, length, advice);
++    uint64_t Host {};
++    if (!FEX::HLE::GuestHighMemory::TranslateRange(reinterpret_cast<uint64_t>(addr), length, &Host)) {
++      return -ENOMEM;
++    }
++    uint64_t Result = ::madvise(reinterpret_cast<void*>(Host), length, advice);
+ 
+     if (Result != -1) {
+       FEX::HLE::_SyscallHandler->TrackMadvise(Frame->Thread, (uintptr_t)addr, length, advice);
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
-index f9e85a2..ad4106d 100644
+index f9e85a2..4c65a1d 100644
 --- a/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
 @@ -21,6 +21,7 @@ $end_info$
@@ -659,7 +1247,15 @@ index f9e85a2..ad4106d 100644
    {
      // Can't use the deferred signal lock in the SIGSEGV handler.
      auto lk = FEXCore::MaskSignalsAndLockMutex<std::shared_lock>(_SyscallHandler->VMATracking.Mutex);
-@@ -176,6 +184,9 @@ void SyscallHandler::PrepareGuestBufferForKernelWrite(FEXCore::Core::InternalThr
+@@ -150,6 +158,7 @@ void SyscallHandler::PrepareGuestBufferForKernelWrite(FEXCore::Core::InternalThr
+     return;
+   }
+ 
++  Buf = reinterpret_cast<const void*>(FEX::HLE::GuestHighMemory::ToGuest(reinterpret_cast<uint64_t>(Buf)));
+   const uint64_t Start = FEXCore::AlignDown(reinterpret_cast<uint64_t>(Buf), FEXCore::Utils::FEX_PAGE_SIZE);
+   const uint64_t Last = reinterpret_cast<uint64_t>(Buf) + Length - 1 < reinterpret_cast<uint64_t>(Buf) ?
+                           UINT64_MAX :
+@@ -176,6 +185,9 @@ void SyscallHandler::PrepareGuestBufferForKernelWrite(FEXCore::Core::InternalThr
        }
      } else {
        TM.InvalidateGuestCodeRange(Thread, From, To - From, [](uintptr_t Start, uintptr_t Length) {
@@ -669,7 +1265,7 @@ index f9e85a2..ad4106d 100644
          auto rv = mprotect(reinterpret_cast<void*>(Start), Length, PROT_READ | PROT_WRITE);
          LogMan::Throw::AFmt(rv == 0, "mprotect({}, {}) failed", Start, Length);
        });
-@@ -227,6 +238,10 @@ void SyscallHandler::MarkGuestExecutableRange(FEXCore::Core::InternalThreadState
+@@ -227,6 +239,10 @@ void SyscallHandler::MarkGuestExecutableRange(FEXCore::Core::InternalThreadState
          const auto ProtectBase = std::max(MapBase, Base);
          const auto ProtectSize = std::min(MapTop, Top) - ProtectBase;
  
@@ -680,7 +1276,7 @@ index f9e85a2..ad4106d 100644
          if (Mapping->second.Flags.Shared) {
            LOGMAN_THROW_A_FMT(Mapping->second.Resource, "VMA tracking error");
  
-@@ -245,13 +260,17 @@ void SyscallHandler::MarkGuestExecutableRange(FEXCore::Core::InternalThreadState
+@@ -245,13 +261,17 @@ void SyscallHandler::MarkGuestExecutableRange(FEXCore::Core::InternalThreadState
  
                const auto MirroredBase = std::max(VMAOffsetBase, OffsetBase);
                const auto MirroredSize = std::min(OffsetTop, VMAOffsetTop) - MirroredBase;
@@ -699,7 +1295,7 @@ index f9e85a2..ad4106d 100644
            int rv = mprotect((void*)ProtectBase, ProtectSize, PROT_READ);
  
            LogMan::Throw::AFmt(rv == 0, "mprotect({}, {}) failed", ProtectBase, ProtectSize);
-@@ -293,6 +312,10 @@ void SyscallHandler::ProtectWritableAliasOfCode(uint64_t Base, uint64_t Length)
+@@ -293,6 +313,10 @@ void SyscallHandler::ProtectWritableAliasOfCode(uint64_t Base, uint64_t Length)
  
        const auto OverlapBase = std::max(VMA->Offset, OffsetBase);
        const auto OverlapTop = std::min(VMA->Offset + VMA->Length, OffsetTop);
@@ -710,7 +1306,7 @@ index f9e85a2..ad4106d 100644
        auto rv = mprotect((void*)(MapBase + (OverlapBase - OffsetBase)), OverlapTop - OverlapBase, PROT_READ);
        LogMan::Throw::AFmt(rv == 0, "mprotect({}, {}) failed", OverlapBase, OverlapTop - OverlapBase);
      }
-@@ -429,6 +452,11 @@ void* SyscallHandler::GuestMmap(bool Is64Bit, FEXCore::Core::InternalThreadState
+@@ -429,6 +453,11 @@ void* SyscallHandler::GuestMmap(bool Is64Bit, FEXCore::Core::InternalThreadState
          return reinterpret_cast<void*>(Result);
        }
        LOGMAN_THROW_A_FMT(Is64Bit || (Result >> 32) == 0 || (Result >> 32) == 0xFFFFFFFF, "values must fit to 32 bits");
@@ -722,7 +1318,7 @@ index f9e85a2..ad4106d 100644
      } else {
        Result = reinterpret_cast<uint64_t>(::mmap(reinterpret_cast<void*>(addr), length, prot, flags, fd, offset));
        if (Result == ~0ULL) {
-@@ -483,9 +511,16 @@ uint64_t SyscallHandler::GuestMunmap(bool Is64Bit, FEXCore::Core::InternalThread
+@@ -483,9 +512,16 @@ uint64_t SyscallHandler::GuestMunmap(bool Is64Bit, FEXCore::Core::InternalThread
        if (Addr > X86_64TaskSizeMax || Size > X86_64TaskSizeMax - Addr || (length != 0 && Size == 0)) {
          return -EINVAL;
        }
@@ -742,7 +1338,7 @@ index f9e85a2..ad4106d 100644
        }
        if (reinterpret_cast<uintptr_t>(addr) < 0x1'0000'0000ULL) {
          Get32BitAllocator()->TrackUnmapped(addr, length);
-@@ -511,6 +546,10 @@ uint64_t SyscallHandler::GuestMremap(bool Is64Bit, FEXCore::Core::InternalThread
+@@ -511,6 +547,10 @@ uint64_t SyscallHandler::GuestMremap(bool Is64Bit, FEXCore::Core::InternalThread
    {
      auto lk = FEXCore::GuardSignalDeferringSection(VMATracking.Mutex, Thread);
      if (Is64Bit) {
@@ -753,7 +1349,7 @@ index f9e85a2..ad4106d 100644
        Result = reinterpret_cast<uint64_t>(::mremap(old_address, old_size, new_size, flags, new_address));
        if (Result == -1) {
          return -errno;
-@@ -602,9 +641,16 @@ uint64_t SyscallHandler::GuestMprotect(FEXCore::Core::InternalThreadState* Threa
+@@ -602,9 +642,16 @@ uint64_t SyscallHandler::GuestMprotect(FEXCore::Core::InternalThreadState* Threa
        }
      }
  
