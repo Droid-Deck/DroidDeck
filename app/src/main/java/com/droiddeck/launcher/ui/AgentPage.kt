@@ -759,6 +759,7 @@ private fun AgentComposer(
                 if (text.isEmpty() && AgentAttachments.pending.isEmpty()) return@send
                 AgentHost.send(context, text, AgentAttachments.pending.toList())
                 AgentAttachments.pending.clear()
+                composer.photosCopying.clear()
                 composer.tray = false
                 onSent()
             }
