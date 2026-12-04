@@ -14,6 +14,27 @@ export HOME=${HOME:-/root}
 mode=${1:-desktop}
 shift || true
 
+# Session snapshots: the guest's Wayland clients reach the app's compositor through ddwlrelay, which
+# can rebuild their connections on the compositor of a later session the snapshot is restored into.
+if [ "${DD_SNAPSHOTS:-0}" = 1 ] && [ -z "${DD_INSIDE:-}" ] && [ -z "${DD_RELAY_DISPLAY:-}" ] \
+   && [ -x /usr/local/bin/ddwlrelay ] && [ -n "${WAYLAND_DISPLAY:-}" ]; then
+  export DD_RELAY_DISPLAY=droiddeck-relay-0
+  rm -f "${XDG_RUNTIME_DIR:-/tmp}/$DD_RELAY_DISPLAY"
+  if [ -n "${DD_SPAWN:-}" ] && [ -x /usr/local/bin/droiddeck-spawn ]; then
+    /usr/local/bin/droiddeck-spawn -- /usr/local/bin/ddwlrelay "$DD_RELAY_DISPLAY" "$WAYLAND_DISPLAY" >/dev/null
+  else
+    /usr/local/bin/ddwlrelay "$DD_RELAY_DISPLAY" "$WAYLAND_DISPLAY" &
+  fi
+  for _dd_i in $(seq 1 50); do [ -S "${XDG_RUNTIME_DIR:-/tmp}/$DD_RELAY_DISPLAY" ] && break; sleep 0.02; done
+  if [ -S "${XDG_RUNTIME_DIR:-/tmp}/$DD_RELAY_DISPLAY" ]; then
+    echo "== wayland: clients reach the compositor through ddwlrelay ($DD_RELAY_DISPLAY)"
+    export WAYLAND_DISPLAY=$DD_RELAY_DISPLAY
+  else
+    echo "== wayland: ddwlrelay did not start; snapshots of this session cannot show a picture"
+  fi
+  unset _dd_i
+fi
+
 # Steam and its helpers share one session bus per session; an existing desktop bus is inherited.
 if [ "$mode" = steam ] && [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
   exec dbus-run-session -- "$0" "$mode" "$@"
