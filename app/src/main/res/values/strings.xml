@@ -1224,6 +1224,10 @@
     <string name="lab_not_loaded">Not loaded: %1$s</string>
     <string name="lab_waiting">Waiting for a restart</string>
     <string name="lab_kept">Kept</string>
+    <plurals name="lab_kept_count">
+        <item quantity="one">%d kept build</item>
+        <item quantity="other">%d kept builds</item>
+    </plurals>
     <string name="lab_other_install">For another version</string>
     <string name="lab_rebuild">Rebuild</string>
     <string name="lab_delete_warning">Deletes this build from the device</string>
@@ -2838,6 +2842,9 @@
     <string name="display_image_scaling">Image scaling</string>
     <string name="game_zoom_hint">Adjust game magnification from 100% to 300%</string>
     <string name="game_zoom_title">Game zoom</string>
+    <string name="game_zoom_value">%1$d%%</string>
+    <string name="frame_gen_engine">Engine</string>
+    <string name="frame_gen_use_global">Use global setting</string>
     <string name="display_integer_scaling">Integer scaling</string>
     <string name="display_integer_scaling_hint">Uses the largest whole-number scale that fits. May crop screen edges. If the source is larger than the output, fractional scaling fits the full image. Resolution is configured separately.</string>
     <string name="display_scaling_fit">Fit</string>

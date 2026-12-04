@@ -18,9 +18,11 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import kotlin.math.roundToInt
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -82,6 +84,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -89,6 +92,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -545,8 +549,8 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
     }
     androidx.compose.foundation.layout.BoxWithConstraints(modifier = Modifier.fillMaxSize().exposeTestTags(), contentAlignment = Alignment.CenterEnd) {
         val short = maxHeight < 440.dp
-        // The handle keeps a strip on the left free, so a sheet dragged wide can always be dragged back.
-        val maxSheet = (maxWidth - DRAWER_EDGE_GAP).coerceAtLeast(0.dp)
+        // At full width the handle's strip sits on the screen's left edge, so the sheet can still be dragged back.
+        val maxSheet = (maxWidth - DRAWER_HANDLE_STRIP).coerceAtLeast(0.dp)
         val minSheet = minOf(DRAWER_MIN_WIDTH, maxSheet)
         val defaultSheet = minOf(420.dp, maxWidth * 0.92f)
         val sheetWidth = if (docked) maxWidth else (savedWidth?.dp ?: defaultSheet).coerceIn(minSheet, maxSheet)
@@ -933,6 +937,7 @@ private fun DrawerFrameGenSettings(host: MenuHost, a: DrawerActions, track: (Str
             hasGameOverride = a.hasGameOverride,
             onResetGame = a.onFrameGenReset,
             focusModifier = track("frame-generation"),
+            sessionHost = host,
         )
     }
 }
@@ -948,7 +953,7 @@ private fun DrawerDisplayPage(host: MenuHost, a: DrawerActions, track: (String) 
     val orientations = SessionPrefs.orientationOptions.map { (value, label) -> value to stringResource(label) }
     SettingsGroup(stringResource(R.string.drawer_page_display), key = "display",
         detail = summary(if (a.gameZoomAvailable) "${(a.gameZoom * 100.0f).toInt()}%" else null, orientations.labelOf(a.orientation))) {
-        if (a.gameZoomAvailable) GameZoomRow(a, track)
+        if (a.gameZoomAvailable) GameZoomRow(a.gameZoom, track, a.onGameZoom)
         ChoiceRow(host, "orientation", stringResource(R.string.setup_session_orientation), null,
             orientations, a.orientation, chipModifier = track("orientation"), onPick = a.onOrientation)
         if (a.steam) PicturePositionRow(host, a.picturePosition, track("picture-position"), onPick = a.onPicturePosition)
@@ -970,27 +975,66 @@ private fun DrawerDisplayPage(host: MenuHost, a: DrawerActions, track: (String) 
     SecondScreenGroup(host, a, track)
 }
 
+private const val GAME_ZOOM_MIN = 100
+private const val GAME_ZOOM_MAX = 300
+private const val GAME_ZOOM_STEP = 25
+private const val GAME_ZOOM_INTERVALS = (GAME_ZOOM_MAX - GAME_ZOOM_MIN) / GAME_ZOOM_STEP
+
 @Composable
-private fun GameZoomRow(a: DrawerActions, track: (String) -> Modifier) {
-    SettingsRow(stringResource(R.string.game_zoom_title), stringResource(R.string.game_zoom_hint)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            val zoomOutEnabled = a.gameZoom > 1.0f
-            val zoomInEnabled = a.gameZoom < 3.0f
-            val zoomOut = { a.onGameZoom((a.gameZoom - 0.25f).coerceAtLeast(1.0f)) }
-            val zoomIn = { a.onGameZoom((a.gameZoom + 0.25f).coerceAtMost(3.0f)) }
-            val zoomReset = { a.onGameZoom(1.0f) }
-            OutlinedButton(onClick = zoomOut, enabled = zoomOutEnabled,
-                modifier = track("game-zoom-out").width(42.dp).controllerConfirm(enabled = zoomOutEnabled, onClick = zoomOut),
-                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) { Text("−") }
-            Text("${(a.gameZoom * 100.0f).toInt()}%", fontSize = 12.sp)
-            OutlinedButton(onClick = zoomIn, enabled = zoomInEnabled,
-                modifier = track("game-zoom-in").width(42.dp).controllerConfirm(enabled = zoomInEnabled, onClick = zoomIn),
-                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) { Text("+") }
-            OutlinedButton(onClick = zoomReset, enabled = zoomOutEnabled,
-                modifier = track("game-zoom-reset").width(48.dp).controllerConfirm(enabled = zoomOutEnabled, onClick = zoomReset),
-                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp)) { Text("1×") }
-        }
+internal fun GameZoomRow(
+    zoom: Float,
+    track: (String) -> Modifier,
+    onZoom: (Float) -> Unit,
+) {
+    val source = remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    val label = stringResource(R.string.game_zoom_title)
+    val percent = (zoom * 100f).roundToInt().coerceIn(GAME_ZOOM_MIN, GAME_ZOOM_MAX)
+    val value = stringResource(R.string.game_zoom_value, percent)
+    fun detent(value: Float): Int = ((value - GAME_ZOOM_MIN) / GAME_ZOOM_STEP).roundToInt()
+    val selectedDetent = detent(percent.toFloat())
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val pal = LocalPalette.current
+    val colors = MaterialTheme.colorScheme
+
+    fun chooseDetent(index: Int) {
+        val next = GAME_ZOOM_MIN + index.coerceIn(0, GAME_ZOOM_INTERVALS) * GAME_ZOOM_STEP
+        if (next != percent) onZoom(next / 100f)
     }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground)
+            Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                color = colors.onSurface, modifier = Modifier.testTag("game-zoom-value"))
+        }
+        Slider(
+            value = (GAME_ZOOM_MIN + selectedDetent * GAME_ZOOM_STEP).toFloat(),
+            onValueChange = { chooseDetent(detent(it)) },
+            valueRange = GAME_ZOOM_MIN.toFloat()..GAME_ZOOM_MAX.toFloat(),
+            steps = GAME_ZOOM_INTERVALS - 1,
+            interactionSource = source,
+            modifier = track("game-zoom-slider").fillMaxWidth().heightIn(min = 48.dp)
+                .glideBorder(focused, RoundedCornerShape(10.dp), pal.signal)
+                .testTag("game-zoom-slider")
+                .semantics { contentDescription = label; stateDescription = value }
+                .onPreviewKeyEvent { event ->
+                    val delta = when (event.key) {
+                        Key.DirectionLeft -> if (rtl) 1 else -1
+                        Key.DirectionRight -> if (rtl) -1 else 1
+                        else -> return@onPreviewKeyEvent false
+                    }
+                    if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                        chooseDetent(selectedDetent + delta)
+                    }
+                    true
+                },
+        )
+    }
+    Box(Modifier.fillMaxWidth().height(1.dp).background(pal.line))
 }
 
 @Composable
@@ -1513,7 +1557,6 @@ internal fun secondScreenModes(none: Boolean, deckPad: Boolean, dashboard: Boole
 
 private val DRAWER_MIN_WIDTH = 300.dp
 private val DRAWER_HANDLE_STRIP = 24.dp
-private val DRAWER_EDGE_GAP = 80.dp
 
 /** A grip on the sheet's left edge: dragging it, or pressing left and right on a controller, resizes the sheet. */
 @Composable
@@ -1535,6 +1578,8 @@ private fun DrawerResizeHandle(width: Dp, min: Dp, max: Dp, onWidth: (Dp) -> Uni
         contentAlignment = Alignment.Center,
         modifier = modifier.width(24.dp).height(96.dp)
             .onGloballyPositioned { coords = it }
+            // On the screen's edge, Android's back swipe would take the drag.
+            .systemGestureExclusion()
             .focusable(true, source)
             .onPreviewKeyEvent { event ->
                 val key = event.nativeKeyEvent
