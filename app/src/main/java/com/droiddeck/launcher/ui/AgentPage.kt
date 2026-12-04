@@ -81,6 +81,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -351,6 +352,8 @@ private class ComposerState {
     /** The photo tray stands in for the keyboard, at the height the keyboard last had. */
     var tray by mutableStateOf(false)
     var keyboardHeight by mutableStateOf(0.dp)
+    /** The copies of tray photos already made for this conversation, so reopening the tray keeps their marks and copies nothing twice. */
+    val photoCopies = mutableStateMapOf<android.net.Uri, String>()
     var focusRequests by mutableIntStateOf(0)
         private set
     private var consumedFocusRequests by mutableIntStateOf(0)
@@ -829,6 +832,7 @@ private fun AgentEditor(composer: ComposerState, draftState: MutableState<String
         if (height > composer.keyboardHeight) composer.keyboardHeight = height
     }
     LaunchedEffect(hideAttach) { if (hideAttach) composer.tray = false }
+    LaunchedEffect(AgentHost.chat) { composer.photoCopies.clear() }
     // BackHandler throws where the host provides no back dispatcher: the front end and the floating pet.
     if (LocalOnBackPressedDispatcherOwner.current != null) BackHandler(composer.tray) { composer.tray = false }
     val focusManager = LocalFocusManager.current
@@ -911,8 +915,8 @@ private fun AgentEditor(composer: ComposerState, draftState: MutableState<String
     }
     AnimatedVisibility(composer.tray, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
         val most = LocalConfiguration.current.screenHeightDp.dp * 0.45f
-        val height = (if (composer.keyboardHeight > 0.dp) composer.keyboardHeight else 280.dp).coerceIn(160.dp, most)
-        AgentPhotoTray(height, files?.let { { AgentAttachments.pick { it.launch(arrayOf("*/*")) } } })
+        val height = (if (composer.keyboardHeight > 0.dp) composer.keyboardHeight else 280.dp).coerceAtLeast(160.dp).coerceAtMost(most)
+        AgentPhotoTray(height, composer.photoCopies, files?.let { { AgentAttachments.pick { it.launch(arrayOf("*/*")) } } })
     }
 }
 

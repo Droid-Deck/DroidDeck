@@ -46,6 +46,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,6 +57,7 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -72,6 +74,9 @@ import kotlinx.coroutines.withContext
 /** The device's photos, newest first, as MediaStore lets the app see them. */
 internal object AgentPhotos {
     enum class Access { NONE, SELECTED, ALL }
+
+    /** Android stops showing the request after repeated denials and answers it at once, so a denied request sends later ones to Settings. */
+    var refused = false
 
     fun permissions(sdk: Int = Build.VERSION.SDK_INT): Array<String> = when {
         sdk >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
@@ -144,7 +149,7 @@ private fun attachGameFrame(context: Context) {
 
 /** Shown in place of the keyboard: recent photos to tap onto the message, and the system picker for anything else. */
 @Composable
-internal fun AgentPhotoTray(height: Dp, onFiles: (() -> Unit)?) {
+internal fun AgentPhotoTray(height: Dp, copies: SnapshotStateMap<Uri, String>, onFiles: (() -> Unit)?) {
     val context = LocalContext.current
     val pal = LocalPalette.current
     var access by remember { mutableStateOf(AgentPhotos.access(context)) }
@@ -155,11 +160,12 @@ internal fun AgentPhotoTray(height: Dp, onFiles: (() -> Unit)?) {
         rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
             AgentAttachments.picking = false
             access = AgentPhotos.access(context)
+            if (access == AgentPhotos.Access.NONE) AgentPhotos.refused = true
             reloads++
         }
     } else null
     val request = {
-        if (launcher != null) {
+        if (launcher != null && !AgentPhotos.refused) {
             AgentAttachments.pick { launcher.launch(AgentPhotos.permissions()) }
         } else {
             val details = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + context.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -182,7 +188,6 @@ internal fun AgentPhotoTray(height: Dp, onFiles: (() -> Unit)?) {
     LaunchedEffect(access, reloads) {
         photos = if (access == AgentPhotos.Access.NONE) emptyList() else withContext(Dispatchers.IO) { AgentPhotos.recent(context) }
     }
-    val copies = remember { mutableStateMapOf<Uri, String>() }
     val copying = remember { mutableStateMapOf<Uri, Boolean>() }
     LazyVerticalGrid(
         GridCells.Adaptive(96.dp),
@@ -254,7 +259,7 @@ private fun TrayTile(icon: ImageVector, label: String, tag: String, onClick: () 
     ) {
         Icon(icon, null, tint = pal.onBackground, modifier = Modifier.size(26.dp))
         Text(
-            label, fontSize = 12.sp, color = pal.onBackground, textAlign = TextAlign.Center, maxLines = 3,
+            label, fontSize = 12.sp, color = pal.onBackground, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 6.dp),
         )
     }

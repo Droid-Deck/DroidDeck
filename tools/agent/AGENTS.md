@@ -45,8 +45,9 @@ from what tripped agents up on real devices.
 - Session scripts are APK assets, copied into the rootfs at every session start over any local
   edit. A Lab build (`dd-lab-build`, see `docs/lab-builds.md`) carries app code and resources only:
   session scripts, native code, assets and `AndroidManifest.xml` need a new APK, such as the pull
-  request's CI test build (DroidDeck > Updates > Test builds). `dd-lab-build` refuses a checkout
-  that changes them; to try the rest, build a copy without those changes.
+  request's CI test build (DroidDeck > Updates > Test builds). `dd-lab-build` refuses changes to the
+  manifest, native code, Gradle files and a few startup classes, but builds session script and asset
+  changes without them. To try the rest of a branch, build a copy without those changes.
 
 ## Changing DroidDeck
 
