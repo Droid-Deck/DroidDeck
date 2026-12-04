@@ -93,11 +93,11 @@ int main() {
   const uint64_t Single = 0x7f0000000000ULL;
   const uint64_t Split = 0x7e0000000000ULL;
   const uint64_t Joined = 0x7d0000000000ULL;
-  AddEntry(Single, Page, Base, false);
-  AddEntry(Split, Page, Base + 2 * Page, false);
-  AddEntry(Split + Page, Page, Base + 4 * Page, false);
-  AddEntry(Joined, Page, Base + 5 * Page, false);
-  AddEntry(Joined + Page, Page, Base + 6 * Page, false);
+  AddEntry(Single, Page, Base, false, PROT_READ | PROT_WRITE);
+  AddEntry(Split, Page, Base + 2 * Page, false, PROT_READ | PROT_WRITE);
+  AddEntry(Split + Page, Page, Base + 4 * Page, false, PROT_READ | PROT_WRITE);
+  AddEntry(Joined, Page, Base + 5 * Page, false, PROT_READ | PROT_WRITE);
+  AddEntry(Joined + Page, Page, Base + 6 * Page, false, PROT_READ | PROT_WRITE);
   ArgumentStorage Storage;
 
   uint64_t Read[6] = {3, Single + 16, 32, 0, 0, 0};
@@ -128,6 +128,25 @@ int main() {
 
   uint64_t Write[6] = {3, Split + Page - 96, 96, 0, 0, 0};
   Show("fits_result", Call(Sys::SYSCALL_x64_write, Write, &Storage));
+
+  uint64_t PollApart[6] = {Split + Page - 96, 25, 0, 0, 0, 0};
+  Show("poll_split_result", Call(Sys::SYSCALL_x64_poll, PollApart, &Storage));
+  uint64_t PollFits[6] = {Split + Page - 96, 12, 0, 0, 0, 0};
+  Show("poll_fits_result", Call(Sys::SYSCALL_x64_poll, PollFits, &Storage));
+  uint64_t PollJoined[6] = {Joined + Page - 96, 25, 0, 0, 0, 0};
+  Show("poll_joined_result", Call(Sys::SYSCALL_x64_poll, PollJoined, &Storage));
+  uint64_t PollHuge[6] = {Single, 1ULL << 61, 0, 0, 0, 0};
+  Show("poll_huge_result", Call(Sys::SYSCALL_x64_poll, PollHuge, &Storage));
+  uint64_t EpollApart[6] = {3, Split + Page - 96, 9, 0, 0, 0};
+  Show("epoll_split_result", Call(Sys::SYSCALL_x64_epoll_wait, EpollApart, &Storage));
+  uint64_t EpollFits[6] = {3, Split + Page - 96, 8, 0, 0, 0};
+  Show("epoll_fits_result", Call(Sys::SYSCALL_x64_epoll_wait, EpollFits, &Storage));
+  uint64_t SelectApart[6] = {1024, Split + Page - 64, 0, 0, 0, 0};
+  Show("select_split_result", Call(Sys::SYSCALL_x64_select, SelectApart, &Storage));
+  uint64_t SelectFits[6] = {512, Split + Page - 64, 0, 0, 0, 0};
+  Show("select_fits_result", Call(Sys::SYSCALL_x64_select, SelectFits, &Storage));
+  uint64_t SelectWide[6] = {(1ULL << 32) + 1, Single, 0, 0, 0, 0};
+  Show("select_wide_result", Call(Sys::SYSCALL_x64_select, SelectWide, &Storage));
   Show("fits_buffer", Write[1] - Base);
 
   char LowBuffer[16];
@@ -183,7 +202,7 @@ int main() {
   Show("others_allowed", Allowed);
 
   std::vector<std::pair<uint64_t, uint64_t>> Applied;
-  auto Record = [&](void* Host, uint64_t Size) {
+  auto Record = [&](void* Host, uint64_t Size, uint32_t) {
     Applied.emplace_back(reinterpret_cast<uint64_t>(Host), Size);
     return 0;
   };
@@ -208,6 +227,27 @@ int main() {
   Show("protect_split", Protect(Split, 2 * Page, PROT_READ | PROT_WRITE));
   Show("protect_zero", Protect(Single, 0, PROT_READ | PROT_WRITE));
   Show("protect_wrap", Protect(Single, UINT64_MAX - 16, PROT_READ | PROT_WRITE));
+
+  auto* Guarded = static_cast<uint8_t*>(mmap(nullptr, 3 * Page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+  const uint64_t Guard = 0x7b0000000000ULL;
+  RegionView Part {};
+  AddEntry(Guard, 3 * Page, reinterpret_cast<uint64_t>(Guarded), false, PROT_READ | PROT_WRITE);
+  Show("guard_protect", Protect(Guard + Page, Page, PROT_READ));
+  FindLocked(Guard, &Part);
+  Show("guard_low_size", Part.Size);
+  Show("guard_low_prot", Part.Prot);
+  FindLocked(Guard + Page, &Part);
+  Show("guard_mid_size", Part.Size);
+  Show("guard_mid_host", Part.Host - reinterpret_cast<uint64_t>(Guarded));
+  Show("guard_mid_prot", Part.Prot);
+  FindLocked(Guard + 2 * Page, &Part);
+  Show("guard_high_size", Part.Size);
+  Show("guard_high_prot", Part.Prot);
+  Show("guard_store_readonly", ExclusiveReachable(0xc8027c20, PROT_READ));
+  Show("guard_load_readonly", ExclusiveReachable(0xc85f7c20, PROT_READ));
+  Show("guard_store_writable", ExclusiveReachable(0xc8027c20, PROT_READ | PROT_WRITE));
+  Show("guard_load_none", ExclusiveReachable(0xc85f7c20, PROT_NONE));
+  Show("guard_pair_store_readonly", ExclusiveReachable(0xc8220c20, PROT_READ));
   Show("discards", DiscardsContents(MADV_DONTNEED) + DiscardsContents(MADV_FREE) + DiscardsContents(MADV_REMOVE) +
                        DiscardsContents(MADV_DONTNEED_LOCKED));
   Show("keeps", DiscardsContents(MADV_WILLNEED) + DiscardsContents(MADV_NORMAL) + DiscardsContents(MADV_HUGEPAGE));
@@ -216,7 +256,7 @@ int main() {
   const uint64_t Retire = 0x7c0000000000ULL;
   unsigned char Resident = 0;
   RegionView View {};
-  AddEntry(Retire, 2 * Page, reinterpret_cast<uint64_t>(Spare), false);
+  AddEntry(Retire, 2 * Page, reinterpret_cast<uint64_t>(Spare), false, PROT_READ | PROT_WRITE);
   MunmapFailures = 1;
   Show("retire_unmap", UnmapLocked(Retire, Page));
   Show("retire_pending", RetiredCount);
@@ -328,6 +368,10 @@ def harness():
         block(source, "void ReleaseRetiredLocked("),
         block(source, "void UnmapHost("),
         block(source, "int UnmapLocked("),
+        block(source, "void BeginWrite("),
+        block(source, "void EndWrite("),
+        block(source, "constexpr uint8_t TrackedProt("),
+        block(source, "int SplitLocked("),
         span(source, "  bool FindLocked(", "  uint64_t NeighbourHint("),
         span(source, "  constexpr uint32_t RtField(", "  constexpr bool IsLoadStore("),
         block(source, "constexpr bool IsExclusive("),
@@ -402,6 +446,32 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertEqual(self.value("joined_buffer"), 6 * 4096 - 96)
         self.assertEqual(self.value("fits_result"), 0)
         self.assertEqual(self.value("fits_buffer"), 3 * 4096 - 96)
+
+    def test_element_counts_size_their_buffers(self):
+        self.assertEqual(self.value("poll_split_result"), self.efault())
+        self.assertEqual(self.value("poll_fits_result"), 0)
+        self.assertEqual(self.value("poll_joined_result"), 0)
+        self.assertEqual(self.value("poll_huge_result"), self.efault())
+        self.assertEqual(self.value("epoll_split_result"), self.efault())
+        self.assertEqual(self.value("epoll_fits_result"), 0)
+        self.assertEqual(self.value("select_split_result"), self.efault())
+        self.assertEqual(self.value("select_fits_result"), 0)
+        self.assertEqual(self.value("select_wide_result"), 0)
+
+    def test_exclusive_access_respects_guest_protection(self):
+        self.assertEqual(self.value("guard_protect"), 0)
+        self.assertEqual(self.value("guard_low_size"), 4096)
+        self.assertEqual(self.value("guard_low_prot"), 3)
+        self.assertEqual(self.value("guard_mid_size"), 4096)
+        self.assertEqual(self.value("guard_mid_host"), 4096)
+        self.assertEqual(self.value("guard_mid_prot"), 1)
+        self.assertEqual(self.value("guard_high_size"), 4096)
+        self.assertEqual(self.value("guard_high_prot"), 3)
+        self.assertEqual(self.value("guard_store_readonly"), 0)
+        self.assertEqual(self.value("guard_load_readonly"), 1)
+        self.assertEqual(self.value("guard_store_writable"), 1)
+        self.assertEqual(self.value("guard_load_none"), 0)
+        self.assertEqual(self.value("guard_pair_store_readonly"), 0)
 
     def test_io_vectors_get_a_translated_host_copy(self):
         self.assertEqual(self.value("readv_result"), 0)
