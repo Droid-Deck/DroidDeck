@@ -16,19 +16,12 @@ object SocNames {
         "SM6375" to "Snapdragon 695",
         // Handheld parts: AYANEO Pocket FIT (SG8350P), Retroid Pocket Duo (CQ7790S).
         "SG8350P" to "Snapdragon G3 Gen 3", "CQ7790S" to "Dragonwing Q-7790",
-        "SC8380XP" to "Snapdragon X Elite", "X1E80100" to "Snapdragon X Elite", "X1E-80-100" to "Snapdragon X Elite",
-        "X1E84100" to "Snapdragon X Elite", "X1E-84-100" to "Snapdragon X Elite",
-        "X1E78100" to "Snapdragon X Elite", "X1E-78-100" to "Snapdragon X Elite",
-        "X1P64100" to "Snapdragon X Plus", "X1P-64-100" to "Snapdragon X Plus",
-        "X1P42100" to "Snapdragon X Plus", "X1P-42-100" to "Snapdragon X Plus",
     )
 
     private val PLATFORMS = mapOf(
         "msmnile" to "Snapdragon 855/860", "kona" to "Snapdragon 865/870", "lahaina" to "Snapdragon 888",
         "taro" to "Snapdragon 8 Gen 1", "cape" to "Snapdragon 8+ Gen 1", "kalama" to "Snapdragon 8 Gen 2",
         "pineapple" to "Snapdragon 8 Gen 3", "sun" to "Snapdragon 8 Elite", "canoe" to "Snapdragon 8 Elite Gen 5",
-        "hamoa" to "Snapdragon X Elite", "purwa" to "Snapdragon X Plus",
-        "sc8380xp" to "Snapdragon X Elite", "x1e80100" to "Snapdragon X Elite",
     )
 
     fun model(prop: (String) -> String = GpuInfo::systemProperty): String {
