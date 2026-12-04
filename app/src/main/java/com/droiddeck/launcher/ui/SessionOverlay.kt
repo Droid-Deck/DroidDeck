@@ -933,6 +933,7 @@ private fun DrawerFrameGenSettings(host: MenuHost, a: DrawerActions, track: (Str
             hasGameOverride = a.hasGameOverride,
             onResetGame = a.onFrameGenReset,
             focusModifier = track("frame-generation"),
+            sessionHost = host,
         )
     }
 }
@@ -948,7 +949,7 @@ private fun DrawerDisplayPage(host: MenuHost, a: DrawerActions, track: (String) 
     val orientations = SessionPrefs.orientationOptions.map { (value, label) -> value to stringResource(label) }
     SettingsGroup(stringResource(R.string.drawer_page_display), key = "display",
         detail = summary(if (a.gameZoomAvailable) "${(a.gameZoom * 100.0f).toInt()}%" else null, orientations.labelOf(a.orientation))) {
-        if (a.gameZoomAvailable) GameZoomRow(a, track)
+        if (a.gameZoomAvailable) GameZoomRow(a.gameZoom, track, a.onGameZoom)
         ChoiceRow(host, "orientation", stringResource(R.string.setup_session_orientation), null,
             orientations, a.orientation, chipModifier = track("orientation"), onPick = a.onOrientation)
         if (a.steam) PicturePositionRow(host, a.picturePosition, track("picture-position"), onPick = a.onPicturePosition)
@@ -971,26 +972,110 @@ private fun DrawerDisplayPage(host: MenuHost, a: DrawerActions, track: (String) 
 }
 
 @Composable
-private fun GameZoomRow(a: DrawerActions, track: (String) -> Modifier) {
-    SettingsRow(stringResource(R.string.game_zoom_title), stringResource(R.string.game_zoom_hint)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            val zoomOutEnabled = a.gameZoom > 1.0f
-            val zoomInEnabled = a.gameZoom < 3.0f
-            val zoomOut = { a.onGameZoom((a.gameZoom - 0.25f).coerceAtLeast(1.0f)) }
-            val zoomIn = { a.onGameZoom((a.gameZoom + 0.25f).coerceAtMost(3.0f)) }
-            val zoomReset = { a.onGameZoom(1.0f) }
-            OutlinedButton(onClick = zoomOut, enabled = zoomOutEnabled,
-                modifier = track("game-zoom-out").width(42.dp).controllerConfirm(enabled = zoomOutEnabled, onClick = zoomOut),
-                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) { Text("−") }
-            Text("${(a.gameZoom * 100.0f).toInt()}%", fontSize = 12.sp)
-            OutlinedButton(onClick = zoomIn, enabled = zoomInEnabled,
-                modifier = track("game-zoom-in").width(42.dp).controllerConfirm(enabled = zoomInEnabled, onClick = zoomIn),
-                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) { Text("+") }
-            OutlinedButton(onClick = zoomReset, enabled = zoomOutEnabled,
-                modifier = track("game-zoom-reset").width(48.dp).controllerConfirm(enabled = zoomOutEnabled, onClick = zoomReset),
-                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp)) { Text("1×") }
+internal fun GameZoomRow(
+    zoom: Float,
+    track: (String) -> Modifier,
+    onZoom: (Float) -> Unit,
+) {
+    val less = remember { FocusRequester() }
+    val more = remember { FocusRequester() }
+    val reset = remember { FocusRequester() }
+    var focused by remember { mutableStateOf<String?>(null) }
+    var focusIncreaseOnReset by remember { mutableStateOf(false) }
+    val canDecrease = zoom > 1f
+    val canIncrease = zoom < 3f
+    LaunchedEffect(focusIncreaseOnReset, canIncrease) {
+        if (focusIncreaseOnReset && canIncrease) {
+            withFrameNanos { }
+            more.requestFocus()
+            focusIncreaseOnReset = false
         }
     }
+    fun observeFocus(key: String) = Modifier.onFocusChanged {
+        if (it.isFocused) focused = key else if (focused == key) focused = null
+    }
+
+    SettingsRow(stringResource(R.string.game_zoom_title), hint = null, stacked = true) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            ZoomControl(
+                "−", stringResource(R.string.game_zoom_out), canDecrease,
+                track("game-zoom-out").focusRequester(less)
+                    .focusProperties { end = if (canIncrease) more else reset }
+                    .then(observeFocus("out"))
+                    .testTag("game-zoom-out"),
+            ) {
+                val next = (zoom - 0.25f).coerceAtLeast(1f)
+                if (next == 1f && focused == "out") more.requestFocus()
+                onZoom(next)
+            }
+            Text(
+                stringResource(R.string.game_zoom_value, (zoom * 100f).roundToInt()),
+                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 4.dp).testTag("game-zoom-value"),
+            )
+            ZoomControl(
+                "+", stringResource(R.string.game_zoom_in), canIncrease,
+                track("game-zoom-in").focusRequester(more)
+                    .focusProperties {
+                        if (canDecrease) { start = less; end = reset }
+                    }
+                    .then(observeFocus("in"))
+                    .testTag("game-zoom-in"),
+            ) {
+                val next = (zoom + 0.25f).coerceAtMost(3f)
+                if (next == 3f && focused == "in") less.requestFocus()
+                onZoom(next)
+            }
+            Spacer(Modifier.weight(1f))
+            ZoomControl(
+                stringResource(R.string.ctrl_reset), stringResource(R.string.game_zoom_reset), canDecrease,
+                track("game-zoom-reset").focusRequester(reset)
+                    .focusProperties { start = if (canIncrease) more else less }
+                    .then(observeFocus("reset"))
+                    .testTag("game-zoom-reset"),
+            ) {
+                if (focused == "reset") {
+                    // At 300%, Zoom in becomes focusable only after the reset is applied.
+                    if (canIncrease) more.requestFocus() else focusIncreaseOnReset = true
+                }
+                onZoom(1f)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ZoomControl(
+    label: String,
+    description: String,
+    enabled: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    val source = remember { MutableInteractionSource() }
+    val focused = source.collectIsFocusedAsState().value
+    val colors = MaterialTheme.colorScheme
+    val signal = LocalPalette.current.signal
+    OutlinedButton(
+        onClick = onClick, enabled = enabled, interactionSource = source,
+        modifier = modifier.widthIn(min = 48.dp).heightIn(min = 48.dp)
+            .semantics { contentDescription = description }
+            .controllerConfirm(enabled, onClick),
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(if (focused) 2.dp else 1.dp,
+            if (focused) signal else colors.outline.copy(alpha = if (enabled) 1f else 0.45f)),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = if (focused) signal.copy(alpha = 0.16f) else colors.surfaceVariant,
+            contentColor = colors.onSurface,
+        ),
+        contentPadding = PaddingValues(horizontal = 8.dp),
+    ) { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
 }
 
 @Composable
