@@ -1163,6 +1163,11 @@
     <string name="agent_tools_missing">Strumenti dell’agente non installati: %1$s</string>
     <string name="agent_unqueue">Non inviare</string>
     <string name="agent_attach">Allega</string>
+    <string name="agent_attach_files">File</string>
+    <string name="agent_photos_allow">Consenti accesso alle foto</string>
+    <string name="agent_photos_more">Scegli altre foto</string>
+    <string name="agent_photos_empty">Ancora nessuna foto</string>
+    <string name="agent_keyboard">Tastiera</string>
     <string name="agent_remove_attachment">Rimuovi</string>
     <string name="agent_model_default">Predefinito</string>
     <string name="agent_effort">Livello di ragionamento</string>

@@ -5,6 +5,7 @@ import android.content.ContextWrapper
 import android.os.Build
 import android.view.KeyEvent
 import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -56,6 +57,7 @@ import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Close
@@ -108,6 +110,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -301,7 +304,7 @@ private fun AgentPageContent(
                     readingBack = false
                     scope.launch { list.scrollToItem(maxOf(0, list.layoutInfo.totalItemsCount - 1), Int.MAX_VALUE / 2) }
                 }
-                val hidden = !composer.focused && !composer.hasUnconsumedFocusRequest() && readingBack && AgentHost.entries.isNotEmpty() &&
+                val hidden = !composer.focused && !composer.tray && !composer.hasUnconsumedFocusRequest() && readingBack && AgentHost.entries.isNotEmpty() &&
                     AgentHost.approvals.isEmpty()
                 var listHeight by remember { mutableIntStateOf(0) }
                 Box(
@@ -319,6 +322,7 @@ private fun AgentPageContent(
                             awaitEachGesture {
                                 awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                                 if (panel == AgentPanel.MODEL || panel == AgentPanel.USAGE) panel = AgentPanel.NONE
+                                composer.tray = false
                                 // Forced: the unforced path walks the focus chain and throws ("ActiveParent with no focused child") when a tap lands while focus is moving.
                                 if (composer.focused) focusManager.clearFocus(force = true)
                             }
@@ -344,6 +348,9 @@ private fun AgentPageContent(
 @Stable
 private class ComposerState {
     var focused by mutableStateOf(false)
+    /** The photo tray stands in for the keyboard, at the height the keyboard last had. */
+    var tray by mutableStateOf(false)
+    var keyboardHeight by mutableStateOf(0.dp)
     var focusRequests by mutableIntStateOf(0)
         private set
     private var consumedFocusRequests by mutableIntStateOf(0)
@@ -748,6 +755,7 @@ private fun AgentComposer(
                 if (text.isEmpty() && AgentAttachments.pending.isEmpty()) return@send
                 AgentHost.send(context, text, AgentAttachments.pending.toList())
                 AgentAttachments.pending.clear()
+                composer.tray = false
                 onSent()
             }
         }
@@ -814,6 +822,25 @@ private fun AgentEditor(composer: ComposerState, draftState: MutableState<String
     val field = remember { FocusRequester() }
     LaunchedEffect(composer.focusRequests) { if (composer.hasUnconsumedFocusRequest()) runCatching { field.requestFocus() } }
     val attach = LocalActivityResultRegistryOwner.current != null
+    val density = LocalDensity.current
+    val imeHeight = WindowInsets.ime.getBottom(density)
+    LaunchedEffect(imeHeight) {
+        val height = with(density) { imeHeight.toDp() }
+        if (height > composer.keyboardHeight) composer.keyboardHeight = height
+    }
+    LaunchedEffect(hideAttach) { if (hideAttach) composer.tray = false }
+    BackHandler(composer.tray) { composer.tray = false }
+    val focusManager = LocalFocusManager.current
+    val files = if (attach) rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { attachUris(context, it) } else null
+    val toggleTray = {
+        if (composer.tray) {
+            composer.tray = false
+            composer.open()
+        } else {
+            focusManager.clearFocus(force = true)
+            composer.tray = true
+        }
+    }
     BoxWithConstraints(
         Modifier.fillMaxWidth().padding(top = 8.dp).clip(Shape16).background(colors.surface)
             .border(if (focused) 2.dp else 1.dp, if (focused) pal.primary else pal.line, Shape16).padding(6.dp),
@@ -841,6 +868,7 @@ private fun AgentEditor(composer: ComposerState, draftState: MutableState<String
                     Modifier.fillMaxWidth().focusRequester(field).onFocusChanged {
                         focused = it.isFocused
                         composer.focused = it.isFocused
+                        if (it.isFocused) composer.tray = false
                         if (it.isFocused) composer.consumeFocusRequest()
                     }.testTag("agent-input"),
                     textStyle = TextStyle(fontSize = 16.sp, color = colors.onSurface),
@@ -866,18 +894,23 @@ private fun AgentEditor(composer: ComposerState, draftState: MutableState<String
         if (stacked) Column {
             text(Modifier.fillMaxWidth())
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                AnimatedVisibility(attach && !hideAttach, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) { AttachButton() }
+                AnimatedVisibility(attach && !hideAttach, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) { AttachButton(composer.tray, toggleTray) }
                 AnimatedVisibility(AgentAttachments.gameFrame != null && !hideAttach, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) { GameFrameButton() }
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f).height(42.dp).horizontalScroll(rememberScrollState(), reverseScrolling = true)) { if (controls != null && !focused) controls() }
                 actions()
             }
         } else Row(verticalAlignment = Alignment.Bottom) {
-            AnimatedVisibility(attach && !hideAttach, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) { AttachButton() }
+            AnimatedVisibility(attach && !hideAttach, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) { AttachButton(composer.tray, toggleTray) }
             AnimatedVisibility(AgentAttachments.gameFrame != null && !hideAttach, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) { GameFrameButton() }
             text(Modifier.weight(1f))
             if (controls != null && !focused) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(42.dp)) { controls() }
             actions()
         }
+    }
+    AnimatedVisibility(composer.tray && files != null, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+        val most = LocalConfiguration.current.screenHeightDp.dp * 0.45f
+        val height = (if (composer.keyboardHeight > 0.dp) composer.keyboardHeight else 280.dp).coerceIn(160.dp, most)
+        AgentPhotoTray(height) { runCatching { files?.launch(arrayOf("*/*")) } }
     }
 }
 
@@ -1002,25 +1035,15 @@ private fun GameFrameButton() {
     }
 }
 
+/** Opens the photo tray in place of the keyboard; while it is open, brings the keyboard back. */
 @Composable
-private fun AttachButton() {
-    val context = LocalContext.current
+private fun AttachButton(trayOpen: Boolean, onClick: () -> Unit) {
     val pal = LocalPalette.current
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        AgentAttachments.picking = false
-        if (uris.isEmpty()) return@rememberLauncherForActivityResult
-        val chat = AgentHost.chat
-        Thread({
-            val paths = AgentAttachments.copy(context, chat, uris)
-            android.os.Handler(android.os.Looper.getMainLooper()).post {
-                if (AgentHost.chat == chat) AgentAttachments.pending.addAll(paths) else AgentAttachments.discard(context, paths)
-            }
-        }, "agent-attach").start()
-    }
-    RoundButton(Icons.Outlined.AttachFile, stringResource(R.string.agent_attach), pal.surfaceVariant, pal.onBackground, "agent-attach") {
-        AgentAttachments.picking = true
-        if (runCatching { picker.launch(arrayOf("*/*")) }.isFailure) AgentAttachments.picking = false
-    }
+    RoundButton(
+        if (trayOpen) Icons.Outlined.Keyboard else Icons.Outlined.AttachFile,
+        stringResource(if (trayOpen) R.string.agent_keyboard else R.string.agent_attach),
+        if (trayOpen) pal.primary else pal.surfaceVariant, if (trayOpen) pal.onPrimary else pal.onBackground, "agent-attach", onClick = onClick,
+    )
 }
 
 @Composable

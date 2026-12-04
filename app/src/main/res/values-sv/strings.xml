@@ -1168,6 +1168,11 @@
     <string name="agent_tools_missing">Agentens verktyg är inte installerade: %1$s</string>
     <string name="agent_unqueue">Skicka inte</string>
     <string name="agent_attach">Bifoga</string>
+    <string name="agent_attach_files">Filer</string>
+    <string name="agent_photos_allow">Tillåt åtkomst till bilder</string>
+    <string name="agent_photos_more">Välj fler bilder</string>
+    <string name="agent_photos_empty">Inga bilder än</string>
+    <string name="agent_keyboard">Tangentbord</string>
     <string name="agent_remove_attachment">Ta bort</string>
     <string name="agent_model_default">Standard</string>
     <string name="agent_effort">Resonemangsnivå</string>

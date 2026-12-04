@@ -1174,6 +1174,11 @@
     <string name="agent_tools_missing">Narzędzia agenta nie są zainstalowane: %1$s</string>
     <string name="agent_unqueue">Nie wysyłaj</string>
     <string name="agent_attach">Załącz</string>
+    <string name="agent_attach_files">Pliki</string>
+    <string name="agent_photos_allow">Zezwól na dostęp do zdjęć</string>
+    <string name="agent_photos_more">Wybierz więcej zdjęć</string>
+    <string name="agent_photos_empty">Brak zdjęć</string>
+    <string name="agent_keyboard">Klawiatura</string>
     <string name="agent_remove_attachment">Usuń</string>
     <string name="agent_model_default">Domyślny</string>
     <string name="agent_effort">Poziom rozumowania</string>
