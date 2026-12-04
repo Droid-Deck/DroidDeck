@@ -699,18 +699,23 @@ long syscall(long n, ...) {
     return result;
 }
 
-/* Forward application SIGILL handlers with their registered signal mask. */
+/* Preserve the application's mask, but let nested SIGILL reach emulation. */
+static volatile sig_atomic_t forwarding_app_handler;
+
 static void forward_app_sigill(void *h, unsigned long flags, int sig,
                                siginfo_t *si, void *ctx) {
     uint64_t mask = 0, oldmask = 0;
     memcpy(&mask, &app_mask, sizeof mask);
-    if (!(flags & SA_NODEFER)) mask |= 1ULL << (SIGILL - 1);
+    mask &= ~(1ULL << (SIGILL - 1));
     long blocked = sc(SYS_rt_sigprocmask, SIG_BLOCK, (long)&mask,
                       (long)&oldmask, 8, 0, 0);
+    sig_atomic_t was_forwarding = forwarding_app_handler;
+    forwarding_app_handler = 1;
     if (flags & SA_SIGINFO)
         ((void (*)(int, siginfo_t *, void *))h)(sig, si, ctx);
     else
         ((void (*)(int))h)(sig);
+    forwarding_app_handler = was_forwarding;
     if (blocked == 0)
         (void)sc(SYS_rt_sigprocmask, SIG_SETMASK, (long)&oldmask, 0, 8, 0, 0);
 }
@@ -725,6 +730,14 @@ static void put_hex(uint64_t v) {
 
 static void on_sigill(int sig, siginfo_t *si, void *ctx) {
     if (!si || si->si_code <= 0) {
+        /* Do not recursively invoke the application handler for nested SIGILL. */
+        if (forwarding_app_handler) {
+            struct ksa dfl = { (void *)SIG_DFL, 0, 0, 0 };
+            (void)sc(SYS_rt_sigaction, SIGILL, (long)&dfl, 0, 8, 0, 0);
+            (void)sc(SYS_tgkill, sc(SYS_getpid, 0, 0, 0, 0, 0, 0),
+                     sc(SYS_gettid, 0, 0, 0, 0, 0, 0), SIGILL, 0, 0, 0);
+            return;
+        }
         void *h = app_h;
         unsigned long flags = app_f;
         if (app_valid && h == (void *)SIG_IGN) return;
@@ -766,6 +779,13 @@ static void on_sigill(int sig, siginfo_t *si, void *ctx) {
     (void)!write(2, " insn=", 6);
     put_hex(insn);
     (void)!write(2, "\n", 1);
+
+    /* A nested synchronous fault gets one emulation attempt, never re-forwarding. */
+    if (forwarding_app_handler) {
+        struct ksa dfl = { (void *)SIG_DFL, 0, 0, 0 };
+        (void)sc(SYS_rt_sigaction, SIGILL, (long)&dfl, 0, 8, 0, 0);
+        return;
+    }
 
     void *h = app_h;
     unsigned long flags = app_f;
