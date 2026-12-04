@@ -13,7 +13,7 @@ writes to code in them invalidate translated blocks.
 Builds on StonkGuy's anti-cheat emulation from https://github.com/StonkGuy/FEX (eac-2611, MIT).
 ---
  Source/Tools/LinuxEmulation/CMakeLists.txt    |    1 +
- .../LinuxSyscalls/GuestHighMemory.cpp         | 1932 +++++++++++++++++
+ .../LinuxSyscalls/GuestHighMemory.cpp         | 1994 +++++++++++++++++
  .../LinuxSyscalls/GuestHighMemory.h           |   59 +
  .../LinuxSyscalls/SignalDelegator.cpp         |    5 +
  .../LinuxEmulation/LinuxSyscalls/Syscalls.cpp |   52 +-
@@ -21,7 +21,7 @@ Builds on StonkGuy's anti-cheat emulation from https://github.com/StonkGuy/FEX (
  .../LinuxSyscalls/SyscallsSMCTracking.cpp     |   61 +-
  .../LinuxSyscalls/ThreadManager.cpp           |    2 +
  .../LinuxSyscalls/ThreadManager.h             |   19 +
- 9 files changed, 2131 insertions(+), 30 deletions(-)
+ 9 files changed, 2193 insertions(+), 30 deletions(-)
  create mode 100644 Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
  create mode 100644 Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
 
@@ -39,10 +39,10 @@ index 3f02104..acf4c4c 100644
    LinuxSyscalls/SyscallsVMATracking.cpp
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
 new file mode 100644
-index 0000000..4323999
+index 0000000..003db87
 --- /dev/null
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
-@@ -0,0 +1,1932 @@
+@@ -0,0 +1,1994 @@
 +#include "LinuxSyscalls/GuestHighMemory.h"
 +#include "LinuxSyscalls/Syscalls.h"
 +#include "LinuxSyscalls/SignalDelegator.h"
@@ -67,9 +67,11 @@ index 0000000..4323999
 +#include <fcntl.h>
 +#include <initializer_list>
 +#include <iterator>
++#include <mutex>
 +#include <shared_mutex>
 +#include <sys/mman.h>
 +#include <unistd.h>
++#include <utility>
 +
 +namespace FEX::HLE::GuestHighMemory {
 +namespace {
@@ -1326,9 +1328,26 @@ index 0000000..4323999
 +    *Entries = Received ? Ready : 1;
 +    Storage->GuestMessages = GuestArray;
 +    Storage->ReceivedMessages = Received;
-+    Storage->Socket = static_cast<int>(Args[0]);
 +    Storage->SendFlags = static_cast<int>(Args[3]);
++    if (!Received && Ready > 1) {
++      Storage->Socket = fcntl(static_cast<int>(Args[0]), F_DUPFD_CLOEXEC, 0);
++      if (Storage->Socket < 0) {
++        Storage->Messages.resize(1);
++      }
++    }
 +    return 0;
++  }
++
++  uint64_t MessageBytes(const struct msghdr& Message) {
++    uint64_t Bytes = 0;
++    for (uint64_t i = 0; i < std::min<uint64_t>(Message.msg_iovlen, MaxIoVectors); ++i) {
++      struct iovec Vector {};
++      if (FaultSafeUserMemAccess::CopyFromUser(&Vector, Message.msg_iov + i, sizeof(Vector)) != 0) {
++        return 0;
++      }
++      Bytes += Vector.iov_len;
++    }
++    return Bytes;
 +  }
 +
 +  bool ReturnMessageFields(uint64_t Guest, const struct msghdr& Message) {
@@ -1431,6 +1450,34 @@ index 0000000..4323999
 +    case IoWriteVector: return TranslateIoVector(Block.Buffer, Block.Bytes, Copy, Out);
 +    default: return 0;
 +    }
++  }
++
++  std::mutex RetainedMutex;
++  fextl::vector<fextl::vector<struct iovec>> RetainedVectors;
++
++  bool ForceAccess(uint64_t Host, uint64_t* Value, bool Write) {
++    const int FD = open("/proc/self/mem", (Write ? O_RDWR : O_RDONLY) | O_CLOEXEC);
++    if (FD < 0) {
++      return false;
++    }
++    const auto Offset = static_cast<off_t>(Host);
++    const auto Done = Write ? pwrite(FD, Value, sizeof(*Value), Offset) : pread(FD, Value, sizeof(*Value), Offset);
++    close(FD);
++    return Done == static_cast<ssize_t>(sizeof(*Value));
++  }
++
++  bool ReadWord(uint64_t Host, uint64_t* Value) {
++    return FaultSafeUserMemAccess::CopyFromUser(Value, reinterpret_cast<const void*>(Host), sizeof(*Value)) == 0 || ForceAccess(Host, Value, false);
++  }
++
++  bool WriteWord(uint64_t Host, uint64_t Value) {
++    return FaultSafeUserMemAccess::CopyToUser(reinterpret_cast<void*>(Host), &Value, sizeof(Value)) == 0 || ForceAccess(Host, &Value, true);
++  }
++
++  void RetainVectors(ArgumentStorage* Storage) {
++    auto lk = FEXCore::MaskSignalsAndLockMutex(RetainedMutex);
++    RetainedVectors.push_back(std::move(Storage->Heap));
++    Storage->Heap = {};
 +  }
 +
 +  bool Patch(uint64_t Guest, uint64_t Field, uint64_t Value, ArgumentStorage* Storage) {
@@ -1793,20 +1840,32 @@ index 0000000..4323999
 +}
 +
 +uint64_t FinishSyscallArguments(uint64_t Result, ArgumentStorage* Storage) {
++  struct PinnedSocket {
++    int FD;
++    ~PinnedSocket() {
++      if (FD >= 0) {
++        close(FD);
++      }
++    }
++  } Socket {std::exchange(Storage->Socket, -1)};
 +  if (!Storage->Restores.empty()) {
 +    auto lk = FEXCore::MaskSignalsAndLockMutex<std::shared_lock>(FEX::HLE::_SyscallHandler->VMATracking.Mutex);
++    bool Stranded = false;
 +    for (auto Saved = Storage->Restores.rbegin(); Saved != Storage->Restores.rend(); ++Saved) {
 +      uint64_t Host {};
 +      uint64_t Current {};
-+      if (TranslateRange(Saved->Address, sizeof(Current), &Host) && Host == Saved->Host &&
-+          FaultSafeUserMemAccess::CopyFromUser(&Current, reinterpret_cast<const void*>(Host), sizeof(Current)) == 0 &&
-+          Current == Saved->Patched) {
-+        static_cast<void>(FaultSafeUserMemAccess::CopyToUser(reinterpret_cast<void*>(Host), &Saved->Value, sizeof(Saved->Value)));
++      if (TranslateRange(Saved->Address, sizeof(Current), &Host) && Host == Saved->Host && ReadWord(Host, &Current) &&
++          Current == Saved->Patched && !WriteWord(Host, Saved->Value)) {
++        Stranded = true;
 +      }
 +    }
++    if (Stranded) {
++      RetainVectors(Storage);
++    }
 +  }
-+  if (Storage->GuestCapabilityHeader != 0 && Storage->CapabilityHeader[0] != Storage->CapabilityVersion) {
-+    static_cast<void>(CopyToGuest(Storage->GuestCapabilityHeader, &Storage->CapabilityHeader[0], sizeof(Storage->CapabilityHeader[0])));
++  if (Storage->GuestCapabilityHeader != 0 && Storage->CapabilityHeader[0] != Storage->CapabilityVersion &&
++      !CopyToGuest(Storage->GuestCapabilityHeader, &Storage->CapabilityHeader[0], sizeof(Storage->CapabilityHeader[0]))) {
++    return -EFAULT;
 +  }
 +  if (FEX::HLE::HasSyscallError(Result)) {
 +    return Result;
@@ -1828,13 +1887,16 @@ index 0000000..4323999
 +    uint64_t Done = 0;
 +    for (; Done < Total; ++Done) {
 +      auto& Message = Storage->Messages[Done];
-+      if (Done >= Result && ::sendmmsg(Storage->Socket, &Message, 1, Storage->SendFlags) != 1) {
++      if (Done >= Result && ::sendmmsg(Socket.FD, &Message, 1, Storage->SendFlags) != 1) {
 +        break;
 +      }
 +      const auto Guest = Storage->GuestMessages + Done * sizeof(struct mmsghdr);
 +      if ((Storage->ReceivedMessages && !ReturnMessageFields(Guest + offsetof(struct mmsghdr, msg_hdr), Message.msg_hdr)) ||
 +          !CopyToGuest(Guest + offsetof(struct mmsghdr, msg_len), &Message.msg_len, sizeof(Message.msg_len))) {
 +        return Done == 0 ? -EFAULT : Done;
++      }
++      if (!Storage->ReceivedMessages && Message.msg_len < MessageBytes(Message.msg_hdr)) {
++        return Done + 1;
 +      }
 +    }
 +    return Done;
@@ -1977,7 +2039,7 @@ index 0000000..4323999
 +} // namespace FEX::HLE::GuestHighMemory
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
 new file mode 100644
-index 0000000..0217ee2
+index 0000000..8f6f010
 --- /dev/null
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
 @@ -0,0 +1,59 @@
@@ -2014,7 +2076,7 @@ index 0000000..0217ee2
 +  fextl::vector<struct mmsghdr> Messages;
 +  uint64_t GuestMessages {};
 +  bool ReceivedMessages {};
-+  int Socket {};
++  int Socket {-1};
 +  int SendFlags {};
 +  uint32_t CapabilityHeader[2] {};
 +  uint32_t CapabilityVersion {};
