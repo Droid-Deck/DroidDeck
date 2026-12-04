@@ -19,6 +19,9 @@ object AgentAttachments {
     /** Guest paths waiting to go with the next message. */
     val pending = mutableStateListOf<String>()
 
+    /** True while the file picker is open over a session: it answers the drawer's agent page, so the drawer must stay. */
+    @Volatile var picking = false
+
     private const val NEW = "new"
     private const val GUEST_DIR = "/root/.cache/droiddeck/attachments"
     private val IMAGE = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp")
