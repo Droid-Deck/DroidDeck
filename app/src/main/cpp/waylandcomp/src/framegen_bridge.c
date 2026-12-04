@@ -79,6 +79,24 @@ static int format_refused(VkFormat f) {
 
 static _Atomic unsigned g_stat_generated;
 static uint64_t g_total_generated;
+
+#define FG_PROVEN_FRAMES 120
+#define FG_HANG_STRIKES 2
+static _Atomic int g_hang_strikes;
+static int g_submitted_since_ready;
+static uint64_t g_generated_at_ready;
+
+// A driver that hangs on the engine's shaders loses the device on its first generated frame after every
+// recovery, so the compositor would recover and hang again for as long as frame generation stays armed.
+static int framegen_loss_strike(int submitted, uint64_t completed_since_ready) {
+    if (!submitted || completed_since_ready >= FG_PROVEN_FRAMES) {
+        atomic_store(&g_hang_strikes, 0);
+        return 0;
+    }
+    if (atomic_fetch_add(&g_hang_strikes, 1) + 1 < FG_HANG_STRIKES) return 0;
+    atomic_store(&g_hang_strikes, 0);
+    return 1;
+}
 static float g_presented_rate, g_source_rate;
 static uint32_t g_present_accum, g_source_accum;
 static int64_t g_window_start_ns;
@@ -129,6 +147,7 @@ void vkp_framegen_set_engine(int kind) {
     atomic_store(&g_kind, kind);
     atomic_store(&g_failed_kind, -1);
     atomic_store(&g_cfg_dirty, 1);
+    atomic_store(&g_hang_strikes, 0);
 }
 
 void vkp_framegen_set_armed(int armed, int multiplier, int target_fps) {
@@ -230,6 +249,8 @@ void vkp_framegen_device_ready(VkDevice dev, VkQueue queue, uint32_t qfam, int f
     atomic_store(&g_caps_ddfg_ok, fge_caps_ok(VKP_FG_ENGINE_DDFG));
     atomic_store(&g_caps_zero_ok, fge_caps_ok(VKP_FG_ENGINE_ZEROFG));
     atomic_store(&g_dev_lost, 0);
+    g_submitted_since_ready = 0;
+    g_generated_at_ready = g_total_generated;
     atomic_store(&g_dev_ready,
         vk.CreateImage && vk.CreateImageView && vk.CmdPipelineBarrier);
     FGLOG("engines ready on compositor device: LSFG %s, DD-FG %s, ZeroFG %s",
@@ -238,8 +259,21 @@ void vkp_framegen_device_ready(VkDevice dev, VkQueue queue, uint32_t qfam, int f
           fge_caps_ok(VKP_FG_ENGINE_ZEROFG) ? "available" : "unavailable");
 }
 
+// The compositor reports one loss twice: when it happens and again while releasing the lost device.
+static int framegen_count_loss(void) {
+    if (atomic_exchange(&g_dev_lost, 1)) return 0;
+    int failed = framegen_loss_strike(g_submitted_since_ready, g_total_generated - g_generated_at_ready);
+    g_submitted_since_ready = 0;
+    return failed;
+}
+
 void vkp_framegen_device_lost(void) {
-    atomic_store(&g_dev_lost, 1);
+    if (framegen_count_loss()) {
+        int kind = atomic_load(&g_kind);
+        mark_failed(kind);
+        FGLOG("%s lost the GPU %d times in a row before its frames completed; frame generation stays off "
+              "until it is set again", fge_engine_name(kind), FG_HANG_STRIKES);
+    }
     atomic_store(&g_dev_ready, 0);
     fge_device_lost();
     if (g_dev) {
@@ -523,6 +557,7 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
                           VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                           0, 0, NULL, 0, NULL, nb, bars);
 
+    if (n_gen) g_submitted_since_ready = 1;
     fge_process(cmd, scene, scene_view, (uint32_t)w, (uint32_t)h, fmt, planning_sequence, n_gen);
     for (uint32_t g = 0; g < n_gen; g++) {
         fge_generate(cmd, g, n_gen, g_ring[g].img, g_ring[g].view, (uint32_t)w, (uint32_t)h);
