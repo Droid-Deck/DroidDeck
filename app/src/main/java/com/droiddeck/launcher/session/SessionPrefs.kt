@@ -364,13 +364,13 @@ object SessionPrefs {
         prefs(context).edit().putInt("libraryCardLevel", level).apply()
     }
 
-    fun libraryShowTitle(context: Context): Boolean = prefs(context).getBoolean("libraryShowTitle", true)
+    fun libraryShowTitle(context: Context): Boolean = prefs(context).getBoolean("libraryShowTitle", false)
 
     fun setLibraryShowTitle(context: Context, show: Boolean) {
         prefs(context).edit().putBoolean("libraryShowTitle", show).apply()
     }
 
-    fun libraryShowSize(context: Context): Boolean = prefs(context).getBoolean("libraryShowSize", true)
+    fun libraryShowSize(context: Context): Boolean = prefs(context).getBoolean("libraryShowSize", false)
 
     fun setLibraryShowSize(context: Context, show: Boolean) {
         prefs(context).edit().putBoolean("libraryShowSize", show).apply()
@@ -946,13 +946,21 @@ object SessionPrefs {
     }
 
 
-    fun picturePosition(context: Context): String =
-        prefs(context).getString("picturePosition", "center")
-            ?.takeIf { it in listOf("top", "bottom", "left", "right", "center") } ?: "center"
+    private val picturePositions = setOf("center", "top", "bottom", "left", "right")
 
-    fun setPicturePosition(context: Context, position: String) {
-        prefs(context).edit().putString("picturePosition",
-            position.takeIf { it in listOf("top", "bottom", "left", "right", "center") } ?: "center").apply()
+    private fun picturePositionKey(portrait: Boolean) =
+        if (portrait) "picturePosition.portrait" else "picturePosition.landscape"
+
+    fun picturePosition(context: Context, portrait: Boolean): String {
+        val preferences = prefs(context)
+        return preferences.getString(picturePositionKey(portrait), null)?.takeIf { it in picturePositions }
+            ?: preferences.getString("picturePosition", null)?.takeIf { it in picturePositions }
+            ?: if (portrait) "top" else "center"
+    }
+
+    fun setPicturePosition(context: Context, portrait: Boolean, position: String) {
+        require(position in picturePositions)
+        prefs(context).edit().putString(picturePositionKey(portrait), position).apply()
     }
 
     fun integerScaling(context: Context): Boolean =
@@ -1513,10 +1521,12 @@ object SessionPrefs {
 
     fun resolutionStored(context: Context, mode: String, panel: Pair<Int, Int>, portrait: Boolean): String {
         if (!portrait) return landscapeResolutionStored(context, mode, panel)
-        val value = prefs(context).getString("displayResolution.portrait.$mode", null) ?: return SessionDisplay.LINK_LANDSCAPE
+        val fallback = if (mode == SessionService.MODE_STEAM) SessionDisplay.DEFAULT_STEAM_PORTRAIT_RESOLUTION
+            else SessionDisplay.LINK_LANDSCAPE
+        val value = prefs(context).getString("displayResolution.portrait.$mode", null) ?: return fallback
         if (value == SessionDisplay.LINK_LANDSCAPE || value == SessionDisplay.MATCH_SCREEN || SessionDisplay.isFollow(value) ||
             SessionDisplay.presetHeight(value) != null) return value
-        return parseOrientedResolution(value)?.let { "${it.first}x${it.second}" } ?: SessionDisplay.LINK_LANDSCAPE
+        return parseOrientedResolution(value)?.let { "${it.first}x${it.second}" } ?: fallback
     }
 
     fun parseOrientedResolution(text: String): Pair<Int, Int>? =
@@ -1778,6 +1788,9 @@ object SessionPrefs {
             name.removeSuffix(from) + to to moved
         }
 
+    fun storedAddedGameAppId(context: Context, folderPath: String): Long? =
+        prefs(context).getLong("addedAppId:$folderPath", 0L).takeIf { it != 0L }
+
     fun addedGameAppId(context: Context, folderPath: String, first: Long): Long = synchronized(addedGameLock) {
         val p = prefs(context)
         p.getLong("addedAppId:$folderPath", 0L).takeIf { it != 0L }
@@ -1872,6 +1885,13 @@ object SessionPrefs {
 
     fun setHdr(context: Context, mode: String, on: Boolean) {
         prefs(context).edit().putBoolean(hdrKey(mode), on).apply()
+    }
+
+    /** Restart-scoped opt-in; not inferred from Zero-copy (which defaults on). */
+    fun producerAcquireFences(context: Context): Boolean = prefs(context).getBoolean("producerAcquireFences", false)
+
+    fun setProducerAcquireFences(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("producerAcquireFences", on).apply()
     }
 
     fun zeroCopy(context: Context, mode: String): Boolean = prefs(context).getBoolean("zeroCopy.${prefMode(mode)}", true)

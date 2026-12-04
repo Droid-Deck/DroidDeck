@@ -34,7 +34,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -861,7 +860,7 @@ internal fun ReadinessCard(
 
 @Composable
 private fun FrameGenMenu(s: FrontEndState, a: FrontEndActions, host: MenuHost) {
-    FrameGenMenu(s.frameGen, s.lossless, a.onFrameGenPick, a.onImportLossless)
+    FrameGenMenu(s.frameGen, s.lossless, a.onFrameGenPick, legacyButtons = true)
 }
 
 @Composable
@@ -888,6 +887,33 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
     val steamCard: (@Composable (Modifier) -> Unit)? = if (game != null && steamScope != null) { m ->
         Box(m) { GameSettingsCard(host, game, steamScope) }
     } else null
+    val frameGenMenuContent: @Composable () -> Unit = {
+        FrameGenMenu(
+            mode = if (frameGenProfileKey != null) gameFrameGenMode else s.frameGen,
+            lossless = s.lossless,
+            onPick = { mode ->
+                val key = frameGenProfileKey
+                if (key == null) {
+                    a.onFrameGenPick(mode)
+                } else {
+                    com.droiddeck.launcher.gpu.FrameGen.setForGame(context, key, mode)
+                    gameFrameGenMode = mode
+                    gameFrameGenOverride = true
+                }
+            },
+            legacyButtons = true,
+            gameProfileId = frameGenProfileKey,
+            hasGameOverride = gameFrameGenOverride,
+            onResetGame = {
+                val key = frameGenProfileKey
+                if (key != null) {
+                    com.droiddeck.launcher.gpu.FrameGen.clearGame(context, key)
+                    gameFrameGenMode = com.droiddeck.launcher.gpu.FrameGen.mode(context)
+                    gameFrameGenOverride = false
+                }
+            },
+        )
+    }
     val cards = if (game?.library == com.droiddeck.launcher.frontend.Library.EPIC_LAUNCHER) listOfNotNull(steamCard) else buildList<@Composable (Modifier) -> Unit> {
         add { m ->
             val back = stringResource(R.string.hop_from_games)
@@ -908,50 +934,6 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
                     "card:fg", Modifier.fillMaxSize()
                 ) {
                     host.open = if (host.open == "fg") null else "fg"
-                }
-                if (host.open == "fg") androidx.compose.ui.window.Dialog(
-                    onDismissRequest = { host.open = null },
-                ) {
-                    androidx.compose.material3.Surface(
-                        shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 6.dp,
-                    ) {
-                        Column(
-                            Modifier.widthIn(max = 560.dp)
-                                .heightIn(max = 600.dp)
-                                .verticalScroll(rememberScrollState())
-                                .padding(12.dp),
-                        ) {
-                            FrameGenMenu(
-                                mode = if (frameGenProfileKey != null) gameFrameGenMode else s.frameGen,
-                                lossless = s.lossless,
-                                onPick = { mode ->
-                                    val key = frameGenProfileKey
-                                    if (key == null) {
-                                        a.onFrameGenPick(mode)
-                                    } else {
-                                        com.droiddeck.launcher.gpu.FrameGen.setForGame(context, key, mode)
-                                        gameFrameGenMode = mode
-                                        gameFrameGenOverride = true
-                                    }
-                                },
-                                onImportLossless = a.onImportLossless,
-                                listLayout = true,
-                                gameProfileId = frameGenProfileKey,
-                                hasGameOverride = gameFrameGenOverride,
-                                onResetGame = {
-                                    val key = frameGenProfileKey
-                                    if (key != null) {
-                                        com.droiddeck.launcher.gpu.FrameGen.clearGame(context, key)
-                                        gameFrameGenMode =
-                                            com.droiddeck.launcher.gpu.FrameGen.mode(context)
-                                        gameFrameGenOverride = false
-                                    }
-                                },
-                            )
-                        }
-                    }
                 }
 
             }
@@ -983,6 +965,11 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
                 for (card in row) card(Modifier.weight(1f).fillMaxHeight())
                 repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+        if (host.open == "fg") {
+            Box(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                frameGenMenuContent()
             }
         }
     }

@@ -11,13 +11,32 @@ import com.droiddeck.launcher.R
 
 @Composable
 internal fun FrameGenGroup(s: FrontEndState, a: FrontEndActions) {
+    val host = rememberMenuHost()
     SettingsGroup(stringResource(R.string.frame_gen_title)) {
-        FrameGenMenu(
-            mode = s.frameGen,
-            lossless = s.lossless,
-            onPick = a.onFrameGenPick,
-            onImportLossless = a.onImportLossless,
-        )
+        SettingsRow(stringResource(R.string.frame_gen_title), stringResource(R.string.frame_gen_hint), highlighted = host.open == "fg") {
+            Box {
+                val open = host.open == "fg"
+                ValueChip(s.frameGenLabel, open) { host.open = if (open) null else "fg" }
+                AnchoredMenu(
+                    open = open,
+                    onDismiss = { if (host.open == "fg") host.open = null },
+                    title = stringResource(R.string.frame_gen_title),
+                    compact = true,
+                    minWidth = 220.dp,
+                ) { firstItemFocus ->
+                    FrameGenMenu(
+                        mode = s.frameGen,
+                        lossless = s.lossless,
+                        onPick = { mode ->
+                            a.onFrameGenPick(mode)
+                            host.open = null
+                        },
+                        focusModifier = Modifier.focusRequester(firstItemFocus),
+                        legacyButtons = true,
+                    )
+                }
+            }
+        }
     }
 }
 

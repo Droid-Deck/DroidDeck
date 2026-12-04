@@ -45,7 +45,16 @@ open class GuestWorker : Service() {
             val fillBinderFd = data.readInt() != 0
             val go = data.readFileDescriptor()
             val nice = data.readInt()
-            reply?.writeInt(Process.myPid())
+            val pid = Process.myPid()
+            reply?.writeInt(pid)
+            // Optional fixed-size receipt, on the exact local, non-exported worker's Binder.
+            // Nothing in the guest socket request populates these fields.
+            if (reply != null &&
+                Binder.getCallingUid() == Process.myUid() &&
+                data.dataAvail() == Int.SIZE_BYTES && data.readInt() == FrameAcquireWorkerProbe.RECEIPT_TAG) {
+                reply.writeInt(pid)
+                reply.writeLong(FrameAcquireWorkerProbe.selfStartTicks(pid))
+            }
             Handler(Looper.getMainLooper()).post {
                 // The app writes a byte once it has the reply and has taken the launch on: an exec
                 // before then would end this process with the reply undelivered, and with none (the
@@ -395,9 +404,10 @@ object GuestWorkers {
         private set
 
     /** Whether the session runs its programs in workers: the native userland, and not turned off. */
-    fun enabled(context: Context): Boolean =
-        android.os.Build.VERSION.SDK_INT >= 30 && com.droiddeck.launcher.session.SessionPrefs.childProcessHandoff(context) &&
-            NativeGuest.enabled(context)
+    fun enabled(context: Context): Boolean = handoffAllowed(context) && NativeGuest.enabled(context)
+
+    private fun handoffAllowed(context: Context): Boolean =
+        android.os.Build.VERSION.SDK_INT >= 30 && com.droiddeck.launcher.session.SessionPrefs.childProcessHandoff(context)
 
     /** How the running session's root was started: in a worker (true) or counted (false); null with none running. */
     @Volatile var sessionRootUncounted: Boolean? = null
@@ -408,7 +418,7 @@ object GuestWorkers {
      * the next one would start.
      */
     fun limitHandled(context: Context): Boolean =
-        sessionRootUncounted ?: (NativeGuest.sessionMode != false && enabled(context))
+        sessionRootUncounted ?: (NativeGuest.sessionMode != false && handoffAllowed(context) && NativeGuest.nextSession(context))
 
     /** Whether pid is a program running in one of the workers. */
     fun runsInWorker(pid: Int): Boolean = pid > 0 && synchronized(slots) { slots.any { it != null && it.started && it.pid == pid } }
@@ -436,7 +446,8 @@ object GuestWorkers {
     private fun start(context: Context, argv: List<String>, env: List<String>, fds: List<ParcelFileDescriptor>, targets: IntArray,
                       guest: Boolean, onExit: (Int) -> Unit, commit: (Int) -> Boolean = { true },
                       confirmed: () -> Boolean = { true }, owner: Int = session,
-                      nice: Int = Process.getThreadPriority(Process.myTid())): Int {
+                      nice: Int = Process.getThreadPriority(Process.myTid()),
+                      testWorker: FrameAcquireWorkerProbe.Qualified? = null): Int {
         val app = context.applicationContext
         if (guest && owner <= stopped) {
             Log.w(TAG, (if (owner == 0) "a request naming no session" else "session $owner is stopping") +
@@ -472,13 +483,21 @@ object GuestWorkers {
             data.writeInt(if (guest) 0 else 1)
             data.writeFileDescriptor(go[0].fileDescriptor)
             data.writeInt(nice)
-            slot.service!!.transact(GuestWorker.RUN, data, reply, 0)
+            val service = checkNotNull(slot.service)
+            if (testWorker != null) data.writeInt(FrameAcquireWorkerProbe.RECEIPT_TAG)
+            check(service.transact(GuestWorker.RUN, data, reply, 0))
             // The worker has its own copy: with ours closed (and the request's, which holds one too),
             // a worker that gave up leaves no reader
             data.recycle()
             data = null
             go[0].close()
             val pid = reply.readInt()
+            val startTicks = if (testWorker != null) {
+                val size = reply.dataAvail()
+                if (size == FrameAcquireWorkerProbe.RECEIPT_BYTES)
+                    FrameAcquireWorkerProbe.validReceipt(pid, reply.readInt(), reply.readLong(), size)
+                else 0L
+            } else 0L
             // Once a session's teardown has begun (stopGuests), none of its programs may start: it
             // would not find them.
             val stopping = { guest && owner <= stopped }
@@ -507,7 +526,12 @@ object GuestWorkers {
             // launching slot), or never.
             val answered = Os.poll(arrayOf(answer), ANSWER_TIMEOUT_MS) > 0 && Os.read(go[1].fileDescriptor, ByteArray(1), 0, 1) == 1
             val accepted = answered && synchronized(authorizing) {
-                !stopping() && confirmed() && Os.write(go[1].fileDescriptor, byteArrayOf(1), 0, 1) == 1
+                if (stopping() || !confirmed()) false
+                else {
+                    if (testWorker != null) FrameAcquireWorkerProbe.publish(testWorker, pid,
+                        if (slot.service === service) startTicks else 0L)
+                    Os.write(go[1].fileDescriptor, byteArrayOf(1), 0, 1) == 1
+                }
             }
             val endedRunning = synchronized(slots) {
                 slot.launching = false
@@ -684,6 +708,7 @@ object GuestWorkers {
             }
         }
         context?.let { app -> drained.forEach { release(app, it) } }
+        FrameAcquireWorkerProbe.revoke(of)
         val pids = guestPids(of)
         if (pids.isEmpty()) return
         pids.forEach { Process.sendSignal(it, OsConstants.SIGTERM) }
@@ -901,16 +926,19 @@ object GuestWorkers {
             val owner = request.optInt("session", 0).coerceAtLeast(0)
             // The sender is the forked child (or droiddeck-spawn): its priority is the one the program would inherit
             val nice = runCatching { Process.getThreadPriority(client.peerCredentials.pid) }.getOrDefault(Process.THREAD_PRIORITY_DEFAULT)
+            val testWorker = FrameAcquireWorkerProbe.match(owner, root, file, argv, ack)
             val pid = start(app, command, env.map { (k, v) -> "$k=$v" }, programFds, targets, true, owner = owner, nice = nice, onExit = { code ->
+                if (testWorker != null && worker > 1) FrameAcquireWorkerProbe.revoke(owner, worker)
                 status = code
                 if (table != null && slot >= 0) reportExit(table, slot, code, parent, child, worker)
                 exited.countDown()
             }, confirmed = {
-                !ack || runCatching {
+                val confirmed = !ack || runCatching {
                     out.write("ok\n".toByteArray())
                     out.flush()
                     confirmedToHook = true
                 }.isSuccess
+                confirmed
             }, commit = { started ->
                 worker = started
                 if (!ack) return@start true
@@ -929,7 +957,8 @@ object GuestWorkers {
                     }
                     ended && line.toString() == "go"
                 }.getOrDefault(false)
-            })
+            }, testWorker = testWorker)
+            if (pid <= 0 && testWorker != null && worker > 1) FrameAcquireWorkerProbe.revoke(owner, worker)
             handedOver = true
             programFds.filter { it !== table }.forEach { runCatching { it.close() } }
             if (pid <= 0) table?.let { runCatching { it.close() } }

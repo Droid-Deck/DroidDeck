@@ -28,7 +28,6 @@ internal fun FrameGenMenu(
     mode: FrameGen.Mode,
     lossless: Lossless.State,
     onPick: (FrameGen.Mode) -> Unit,
-    onImportLossless: () -> Unit,
     gameProfileId: String? = null,
     hasGameOverride: Boolean = false,
     onResetGame: () -> Unit = {},
@@ -36,11 +35,7 @@ internal fun FrameGenMenu(
     legacyButtons: Boolean = false,
     listLayout: Boolean = false,
 ) {
-    val need = when {
-        lossless.ready -> null
-        lossless.owned -> stringResource(R.string.lsfg_needs_install)
-        else -> stringResource(R.string.lsfg_needs_steam)
-    }
+    val need = stringResource(R.string.lsfg_needs_steam)
     val selectedEngine = mode.engine.takeIf { it != FrameGen.ENGINE_OFF }
     val offLabel = FrameGen.label(LocalContext.current, FrameGen.Mode.OFF)
     val colors = MaterialTheme.colorScheme
@@ -53,6 +48,7 @@ internal fun FrameGenMenu(
         val options = buildList {
             add(FrameGen.Mode.OFF.copy(multiplier = mode.multiplier))
             (2..4).forEach { add(FrameGen.Mode(FrameGen.ENGINE_DDFG, it)) }
+            (2..4).forEach { add(FrameGen.Mode(FrameGen.ENGINE_ZEROFG, it)) }
             (2..4).forEach { add(FrameGen.Mode(FrameGen.ENGINE_LSFG, it)) }
             FrameGen.ADAPTIVE_TARGETS.forEach { add(FrameGen.Mode(FrameGen.ENGINE_LSFG, target = it)) }
         }
@@ -77,7 +73,7 @@ internal fun FrameGenMenu(
             }
             if (selectedEngine == FrameGen.ENGINE_LSFG && !lossless.ready) {
                 Text(
-                    need.orEmpty(),
+                    need,
                     color = colors.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(top = 6.dp),
@@ -92,21 +88,6 @@ internal fun FrameGenMenu(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 ) {
                     Text(stringResource(R.string.comp_game_use_general) + if (hasGameOverride) "" else " ✓")
-                }
-            }
-            if (lossless.owned) {
-                val using = when (lossless.source) {
-                    Lossless.Source.STEAM -> stringResource(R.string.lsfg_using_steam)
-                    Lossless.Source.IMPORT -> stringResource(R.string.lsfg_using_import)
-                    Lossless.Source.NONE -> null
-                }
-                OutlinedButton(
-                    onClick = onImportLossless,
-                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
-                        .controllerConfirm(onClick = onImportLossless),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                ) {
-                    Text(stringResource(R.string.lsfg_import) + (using?.let { " · $it" } ?: ""))
                 }
             }
         }
@@ -263,7 +244,7 @@ internal fun FrameGenMenu(
         }
 
         if (selectedEngine == FrameGen.ENGINE_LSFG && !lossless.ready) {
-            Text(need.orEmpty(), color = colors.onSurfaceVariant,
+            Text(need, color = colors.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(top = 6.dp))
         }
@@ -277,21 +258,6 @@ internal fun FrameGenMenu(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             ) {
                 Text(stringResource(R.string.comp_game_use_general) + if (hasGameOverride) "" else " ✓")
-            }
-        }
-        if (lossless.owned) {
-            val using = when (lossless.source) {
-                Lossless.Source.STEAM -> stringResource(R.string.lsfg_using_steam)
-                Lossless.Source.IMPORT -> stringResource(R.string.lsfg_using_import)
-                Lossless.Source.NONE -> null
-            }
-            OutlinedButton(
-                onClick = onImportLossless,
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
-                    .controllerConfirm(onClick = onImportLossless),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-            ) {
-                Text(stringResource(R.string.lsfg_import) + (using?.let { " · $it" } ?: ""))
             }
         }
     }

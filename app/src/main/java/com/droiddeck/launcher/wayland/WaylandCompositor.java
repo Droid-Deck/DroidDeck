@@ -9,6 +9,10 @@ public final class WaylandCompositor {
 
     private WaylandCompositor() {}
 
+    public static native boolean frameWorkerProbeEnabled();
+    public static native boolean frameWorkerProbeGrant(int owner, int pid, long expires, String path, long dev, long ino, long startTicks);
+    public static native void frameWorkerProbeRevoke(int owner, int pid);
+
     private static volatile Runnable firstFrameListener;
 
     public static void setFirstFrameListener(Runnable r) { firstFrameListener = r; }
