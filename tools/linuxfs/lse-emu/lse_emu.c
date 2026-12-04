@@ -194,6 +194,7 @@ static int gen_casp(uint32_t *w, uintptr_t stub, uintptr_t ret, unsigned sz,
         if (r != rs && r != rs + 1 && r != rt && r != rt + 1 && r != rn) t[k++] = r;
     if (k < 4) return 0;
     unsigned t0 = t[0], t1 = t[1], t2 = t[2], t3 = t[3];
+    W(0xD5033FDFu);                                                 // isb: synchronize instruction fetch on every entry
     W(STP2(t0, t1));
     W(0xA9010000u | (t3 << 10) | (31u << 5) | t2);                          // stp t2,t3,[sp,#16]
     int loop = n;
@@ -222,6 +223,7 @@ static int gen(uint32_t *w, uintptr_t stub, uintptr_t ret, uint32_t i) {
     int n = 0;
 
     if ((i & 0x3FFFFC00u) == 0x38BFC000u) {              // LDAPR[B|H]: stub = LDAR[B|H] (same operands, stronger ordering) ; b ret
+        W(0xD5033FDFu);                                   // isb before executing the generated sequence
         W((i & 0xC0000000u) | 0x08DFFC00u | (i & 0x3FFu));
         { int64_t off = (int64_t)ret - (int64_t)(stub + 4 * (uintptr_t)n);
           W(0x14000000u | (((uint32_t)(off >> 2)) & 0x03FFFFFFu)); }
@@ -243,6 +245,7 @@ static int gen(uint32_t *w, uintptr_t stub, uintptr_t ret, uint32_t i) {
     if (rn == 31) return 0;                              // sp-based: leave to trap path
     if (kind == 3) return gen_casp(w, stub, ret, size, rs, rt, rn, acq, rel);
 
+    W(0xD5033FDFu);                                       // isb after the atomic branch redirects execution here
     unsigned t[3], k = 0;                                // three scratch regs from x9..x17
     for (unsigned r = 9; r <= 17 && k < 3; r++)
         if (r != rs && r != rt && r != rn) t[k++] = r;
