@@ -539,18 +539,23 @@ static void try_patch(uintptr_t pc, uint32_t insn) {
     if (bad[(pc >> 2) & 255] == pc) return;
     if (!gen(w, 0, 0, insn)) { logsite("unsupported-form", pc, insn); return; }   // not a patchable form
 
+    if (patching) return;
+    /* Mark this thread before touching the lock: the lock operation itself
+       can fault and re-enter this handler on CPUs without native LSE. */
+    patching = 1;
     if (!trylock()) {
         /* Another thread may be patching this same hot site. Waiting briefly
-           avoids a storm of repeated traps; never wait on our own interrupted
-           patch operation, which could only be released after this handler returns. */
-        if (patching) return;
+           avoids a storm of repeated traps. Nested faults on this thread see
+           patching and won't wait on a lock that only this frame can release. */
         for (unsigned spin = 0; spin < 100000; spin++) {
             if (!__atomic_load_n(&plock, __ATOMIC_ACQUIRE)) break;
             asm volatile("yield" ::: "memory");
         }
-        if (!trylock()) return;
+        if (!trylock()) {
+            patching = 0;
+            return;
+        }
     }
-    patching = 1;
     if (*(volatile uint32_t *)pc != insn) goto out;      // already patched by another thread
     // Refresh mapping identity before consulting the range cache.
     refresh_ranges();
