@@ -59,7 +59,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -121,7 +120,7 @@ internal fun DesktopPage(s: FrontEndState, a: FrontEndActions, modifier: Modifie
     LiftHero(
         key = "desktop", tabs = tabs,
         onOpen = a.onDesktopSettings, onPrimary = a.onDesktop,
-        modifier = modifier.clipToBounds(),
+        modifier = modifier.clipToPane(LocalPaneCutout.current),
         start = if (narrow) 20.dp else 44.dp, bottom = 44.dp,
         background = {
             DesktopWall(installed.map { it.iconRes } + apps.mapNotNull { it.icon })
