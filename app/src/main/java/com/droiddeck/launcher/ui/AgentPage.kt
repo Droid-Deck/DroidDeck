@@ -7,6 +7,7 @@ import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.expandVertically
@@ -829,7 +830,8 @@ private fun AgentEditor(composer: ComposerState, draftState: MutableState<String
         if (height > composer.keyboardHeight) composer.keyboardHeight = height
     }
     LaunchedEffect(hideAttach) { if (hideAttach) composer.tray = false }
-    BackHandler(composer.tray) { composer.tray = false }
+    // The front end hosts this page in a view with no back dispatcher, where BackHandler throws.
+    if (LocalOnBackPressedDispatcherOwner.current != null) BackHandler(composer.tray) { composer.tray = false }
     val focusManager = LocalFocusManager.current
     val files = if (attach) rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { attachUris(context, it) } else null
     val toggleTray = {
