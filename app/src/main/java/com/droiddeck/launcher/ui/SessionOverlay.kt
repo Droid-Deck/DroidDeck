@@ -875,7 +875,7 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
         if (a.unfoldedControls == true) {
             UnfoldedControlsHeightRow(a.unfoldedControlsPercent, track("unfolded-controls-height"), a.onUnfoldedControlsPercent)
             UnfoldedControlsScreenRow(host, a.unfoldedControlsSecondScreen, track("unfolded-controls-screen"), a.onUnfoldedControlsSecondScreen)
-            if (a.unfoldedControlsSecondScreen) UnfoldedControlsPanelRow(host, a.unfoldedControlsPanel,
+            UnfoldedControlsPanelRow(host, a.unfoldedControlsPanel,
                 a.unfoldedDeckAvailable, track("unfolded-controls-panel"), a.onUnfoldedControlsPanel)
             UnfoldedControlsWithControllerRow(host, a.unfoldedControlsWithController,
                 track("unfolded-controls-with-controller"), a.onUnfoldedControlsWithController)
