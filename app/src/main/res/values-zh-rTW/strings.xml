@@ -371,14 +371,15 @@
     <string name="wincomp_checking">正在檢查這款遊戲需要什麼…</string>
     <string name="wincomp_when_online">連線後可用</string>
     <plurals name="wincomp_turning_on">
+        <item quantity="one">正在開啟 %1$d 個元件…</item>
         <item quantity="other">正在開啟 %1$d 個元件…</item>
     </plurals>
     <string name="wincomp_auto_section">這款遊戲已開啟</string>
-    <string name="wincomp_auto_steam">Steam 會隨 %2$s（應用程式 %3$s）安裝 %1$s</string>
+    <string name="wincomp_auto_steam">Steam 安裝 %1$s 時會一併安裝 %2$s（應用程式 %3$s）</string>
     <string name="wincomp_auto_gog">來自這款遊戲的 GOG 清單</string>
     <string name="wincomp_auto_epic">來自這款遊戲的 Epic 必要元件</string>
     <string name="wincomp_auto_amazon">來自這款遊戲的 Amazon 安裝步驟</string>
-    <string name="wincomp_steam_by_name">Steam 會隨應用程式 %2$s 安裝 %1$s（依名稱比對）</string>
+    <string name="wincomp_steam_by_name">Steam 會安裝 %1$s，並搭配應用程式 %2$s（依名稱比對）</string>
     <string name="wincomp_suggestions">清單中的其他項目</string>
     <string name="wincomp_suggestion_reason">%1$s 列出；這裡不是元件</string>
     <string name="wincomp_src_steam">Steam</string>
@@ -458,6 +459,7 @@
     <string name="mode_height">高度</string>
     <string name="mode_custom_res_range">範圍：320×240 至 3840×2160。</string>
     <plurals name="mode_added_count">
+        <item quantity="one">%1$d 個遊戲</item>
         <item quantity="other">%1$d 個遊戲</item>
     </plurals>
     <string name="common_ok">確定</string>
@@ -850,6 +852,7 @@
     <string name="drawer_component_inherited">使用預設設定檔中的 %1$s。</string>
     <string name="drawer_game_components_note">變更會儲存到 %1$s 的設定檔，並在下次啟動遊戲時生效。</string>
     <plurals name="drawer_profile_environment_overrides">
+        <item quantity="one">%1$d 項遊戲覆寫</item>
         <item quantity="other">%1$d 項遊戲覆寫</item>
     </plurals>
     <string name="drawer_no_proton">尚未安裝 Proton。</string>
@@ -1157,6 +1160,10 @@
     <string name="lab_not_loaded">未載入：%1$s</string>
     <string name="lab_waiting">等待重新啟動</string>
     <string name="lab_kept">已保留</string>
+    <plurals name="lab_kept_count">
+        <item quantity="one">已保留 %d 個組建</item>
+        <item quantity="other">已保留 %d 個組建</item>
+    </plurals>
     <string name="lab_other_install">適用於其他版本</string>
     <string name="lab_rebuild">重新建置</string>
     <string name="lab_delete_warning">會從裝置刪除此版本</string>
@@ -1370,12 +1377,15 @@
     <string name="upd_while_ago">一段時間前</string>
     <string name="upd_just_now">剛剛</string>
     <plurals name="upd_tests_count">
+        <item quantity="one">%1$d 個可嘗試</item>
         <item quantity="other">%1$d 個可嘗試</item>
     </plurals>
     <plurals name="upd_preview_behind">
+        <item quantity="one">自你的組建版本以來的變更 · 落後 %1$d 個組建</item>
         <item quantity="other">自你的組建版本以來的變更 · 落後 %1$d 個組建</item>
     </plurals>
     <plurals name="upd_preview_recent">
+        <item quantity="one">近期變更 · %1$d 個組建</item>
         <item quantity="other">近期變更 · %1$d 個組建</item>
     </plurals>
     <string name="gate_title">需要變更的一項 Android 設定</string>
@@ -1499,6 +1509,7 @@
     <string name="games_delete_addon_title">刪除 %1$s？</string>
     <string name="games_delete_addon_body">這會移除外掛的資料夾，其設定會保留。</string>
     <plurals name="games_addons_count">
+        <item quantity="one">%1$d 個外掛</item>
         <item quantity="other">%1$d 個外掛</item>
     </plurals>
     <string name="games_never_played">從未執行</string>
@@ -1679,10 +1690,12 @@
     <string name="main_saves_close_session">請先關閉 Steam 工作階段，以免遊戲存檔覆蓋匯入的內容</string>
     <string name="main_saves_importing">正在匯入到 %1$s</string>
     <plurals name="main_saves_imported">
-        <item quantity="other">已從 %2$s 匯入 %1$d 個檔案到 %3$s</item>
+        <item quantity="one">已匯入 %1$d 個檔案，從 %2$s 到 %3$s</item>
+        <item quantity="other">已匯入 %1$d 個檔案，從 %2$s 到 %3$s</item>
     </plurals>
     <plurals name="main_saves_imported_backup">
-        <item quantity="other">已從 %2$s 匯入 %1$d 個檔案到 %3$s。舊存檔已備份到 Download/DroidDeck/Saves/backups</item>
+        <item quantity="one">已匯入 %1$d 個檔案，從 %2$s 到 %3$s。舊存檔已備份到 Download/DroidDeck/Saves/backups</item>
+        <item quantity="other">已匯入 %1$d 個檔案，從 %2$s 到 %3$s。舊存檔已備份到 Download/DroidDeck/Saves/backups</item>
     </plurals>
     <string name="main_addons_close_session">請先關閉工作階段，以免遊戲在匯入期間使用外掛</string>
     <string name="main_addons_importing">正在匯入外掛到 %1$s</string>
@@ -1692,11 +1705,13 @@
     <string name="main_addons_deleted">已刪除 %1$s</string>
     <string name="main_addons_none">在 %1$s 中找不到外掛</string>
     <plurals name="main_addons_imported">
+        <item quantity="one">已匯入 %1$d 個外掛到 %2$s</item>
         <item quantity="other">已匯入 %1$d 個外掛到 %2$s</item>
     </plurals>
     <string name="main_saves_pick_zip">選擇 %1$s 的存檔壓縮檔</string>
     <string name="main_saves_exporting">正在匯出 %1$s</string>
     <plurals name="main_saves_exported">
+        <item quantity="one">已將 %1$d 個檔案匯出為 %2$s：%3$s</item>
         <item quantity="other">已將 %1$d 個檔案匯出為 %2$s：%3$s</item>
     </plurals>
     <string name="main_saves_pick_folder">選擇 %1$s 的儲存位置（%2$s）</string>
@@ -1704,6 +1719,7 @@
     <string name="main_no_logs_yet">還沒有工作階段日誌：請先執行一次工作階段。</string>
     <string name="main_no_logs_to_clear">沒有可清除的工作階段日誌。</string>
     <plurals name="main_logs_cleared">
+        <item quantity="one">已清除 %1$d 個工作階段日誌資料夾。</item>
         <item quantity="other">已清除 %1$d 個工作階段日誌資料夾。</item>
     </plurals>
     <string name="main_wadb_unavailable">無法使用無線偵錯</string>
@@ -1719,8 +1735,8 @@
     <string name="runtime_repair">修復執行環境</string>
     <string name="main_applied">已套用：%1$s</string>
     <string name="android_app_open_failed_primary">無法在主螢幕上開啟 %1$s</string>
-    <string name="android_app_open_failed_on">無法在 %2$s 上開啟 %1$s</string>
-    <string name="android_app_open_failed_display">無法在螢幕 %2$d 上開啟 %1$s</string>
+    <string name="android_app_open_failed_on">%1$s 無法在 %2$s 上開啟</string>
+    <string name="android_app_open_failed_display">%1$s 無法在螢幕 %2$d 上開啟</string>
     <string name="comp_busy_importing">正在匯入</string>
     <string name="comp_busy_swapping">正在換入</string>
     <string name="comp_busy_restoring">正在還原</string>
@@ -1797,12 +1813,15 @@
     <string name="drivers_release_status">最新：%1$s · 檢查於 %2$s</string>
     <string name="drivers_release_status_failed">最新：%1$s · 無法連線到 %2$s · 檢查於 %3$s</string>
     <plurals name="drivers_ago_minutes">
+        <item quantity="one">%1$d 分鐘前</item>
         <item quantity="other">%1$d 分鐘前</item>
     </plurals>
     <plurals name="drivers_ago_hours">
+        <item quantity="one">%1$d 小時前</item>
         <item quantity="other">%1$d 小時前</item>
     </plurals>
     <plurals name="drivers_ago_days">
+        <item quantity="one">%1$d 天前</item>
         <item quantity="other">%1$d 天前</item>
     </plurals>
     <string name="drivers_checking_sources">正在檢查 Banners-Turnip、WinNative 和 DroidDeck…</string>
@@ -1842,6 +1861,7 @@
     <string name="session_desktop_install_failed">桌面未能安裝（%1$s）。請檢查網路連線，然後再按一次「桌面」。</string>
     <string name="session_package_resume_failed">無法完成先前中斷的安裝（%1$s）。請檢查網路連線和儲存空間，然後再試一次。</string>
     <plurals name="session_end_runtime_damaged">
+        <item quantity="one">Linux 執行環境已損壞：%1$d 個程式庫連結指向不存在的檔案（%2$s 等），通常是安裝中斷所致。修復會保留你的遊戲和設定。</item>
         <item quantity="other">Linux 執行環境已損壞：%1$d 個程式庫連結指向不存在的檔案（%2$s 等），通常是安裝中斷所致。修復會保留你的遊戲和設定。</item>
     </plurals>
     <string name="session_ended_named">%1$s 意外停止。請在錯誤報告中附上日誌，或再試一次。</string>
@@ -1850,6 +1870,7 @@
     <string name="session_ended_detail">結束狀態 %1$d · %2$s</string>
     <string name="session_ended_no_log">沒有日誌</string>
     <plurals name="session_hint_enosys">
+        <item quantity="one">日誌中出現 %1$d 個「Function not implemented」錯誤：proot 的 seccomp 加速在這部裝置上導致輔助程式失敗。請嘗試 %2$s →「%3$s」（或「%4$s」），然後重新啟動。</item>
         <item quantity="other">日誌中出現 %1$d 個「Function not implemented」錯誤：proot 的 seccomp 加速在這部裝置上導致輔助程式失敗。請嘗試 %2$s →「%3$s」（或「%4$s」），然後重新啟動。</item>
     </plurals>
     <string name="mode_decky_plugins">外掛程式</string>
@@ -1860,6 +1881,7 @@
     <string name="decky_zip_warning_text">Decky Loader 團隊尚未審查此外掛程式。它可能含有惡意軟體，例如竊取你的 Steam 帳戶或損害裝置的軟體。安裝此外掛程式即表示你同意自行承擔裝置的一切風險。</string>
     <string name="decky_zip_warning_continue">繼續</string>
     <plurals name="decky_zip_warning_wait">
+        <item quantity="one">請稍候 %1$d 秒</item>
         <item quantity="other">請稍候 %1$d 秒</item>
     </plurals>
     <string name="store_cat_games">遊戲</string>
@@ -1975,9 +1997,11 @@
     <string name="fm_paste_failed">%1$d 個完成，%2$d 個失敗</string>
     <string name="fm_paste_skipped">%1$d 個完成，%2$d 個略過</string>
     <plurals name="fm_paste_moved">
+        <item quantity="one">已移動 %1$d 個項目</item>
         <item quantity="other">已移動 %1$d 個項目</item>
     </plurals>
     <plurals name="fm_paste_copied">
+        <item quantity="one">已複製 %1$d 個項目</item>
         <item quantity="other">已複製 %1$d 個項目</item>
     </plurals>
     <string name="fm_already_exists">「%1$s」已存在</string>
@@ -1992,14 +2016,17 @@
     <string name="fm_delete_title">要刪除嗎？</string>
     <string name="fm_delete_text">要永久刪除「%1$s」嗎？</string>
     <plurals name="fm_delete_items_title">
+        <item quantity="one">要刪除 %1$d 個項目嗎？</item>
         <item quantity="other">要刪除 %1$d 個項目嗎？</item>
     </plurals>
     <string name="fm_cannot_undo">此動作無法復原。</string>
     <plurals name="fm_and_more">
+        <item quantity="one">…及其他 %1$d 個</item>
         <item quantity="other">…及其他 %1$d 個</item>
     </plurals>
     <string name="fm_op_deleting_batch">正在刪除 %1$d/%2$d - %3$s</string>
     <plurals name="fm_delete_some_failed">
+        <item quantity="one">有 %1$d 個無法刪除</item>
         <item quantity="other">有 %1$d 個無法刪除</item>
     </plurals>
     <string name="fm_conflict_merge_hint">「合併」會在現有資料夾中新增並取代檔案。</string>
@@ -2040,6 +2067,7 @@
     <string name="fm_select_all">全選</string>
     <string name="fm_paste">貼上</string>
     <plurals name="fm_items">
+        <item quantity="one">%1$d 個項目</item>
         <item quantity="other">%1$d 個項目</item>
     </plurals>
     <string name="fm_paste_here">將 %1$s 貼到這裡</string>
@@ -2283,6 +2311,7 @@
     <string name="bottom_telemetry_port_busy">其他程式已在使用連接埠 %1$s，因此該遊戲無法在此顯示。</string>
     <string name="rtinst_removing">正在移除 Linux 執行環境</string>
     <plurals name="rtinst_removing_entries">
+        <item quantity="one">正在移除 Linux 執行環境 · %1$d 個項目</item>
         <item quantity="other">正在移除 Linux 執行環境 · %1$d 個項目</item>
     </plurals>
     <string name="rtinst_removed">已移除 Linux 執行環境</string>
@@ -2468,14 +2497,14 @@
     <string name="cmgr_swap_queued">%1$s %2$s 會在 %3$s 上執行的遊戲關閉後換入。</string>
     <string name="cmgr_swap_done">%1$s %2$s 已換入 %3$s。下次啟動遊戲時生效。</string>
     <string name="cmgr_original_missing">未儲存該原始套件組合</string>
-    <string name="cmgr_restore_queued">%2$s 的 %1$s 會在其上執行的遊戲關閉後還原為原始版本。</string>
-    <string name="cmgr_restore_done">已從 %3$s 的原始版本還原 %2$s 的 %1$s。</string>
-    <string name="cmgr_package_in_use">%2$s 正在使用 %1$s。請先為該 Proton 換入其他版本。</string>
+    <string name="cmgr_restore_queued">%1$s（屬於 %2$s）會在其上執行的遊戲關閉後還原為原始版本。</string>
+    <string name="cmgr_restore_done">%1$s（屬於 %2$s）已從 %3$s 原始版本還原。</string>
+    <string name="cmgr_package_in_use">%1$s 正在 %2$s 中使用。請先為該 Proton 換入其他版本。</string>
     <string name="cmgr_package_not_stored">未儲存 %1$s</string>
     <string name="cmgr_deleted">已刪除 %1$s。</string>
     <string name="cmgr_original_kept">已安裝組建的原始版本會保留，以便還原。</string>
     <string name="cmgr_not_stored">未儲存</string>
-    <string name="cmgr_deleted_original">已刪除 %2$s 來自 %1$s 的原始版本。</string>
+    <string name="cmgr_deleted_original">已刪除 %1$s 原始版本（屬於 %2$s）。</string>
     <string name="cmgr_nightlies_only">只會從 Nightlies 和 DroidDeck 發行版本下載</string>
     <string name="cmgr_nightly_replaced">下載失敗：此每夜版本可能已被較新的版本取代。請重新整理清單後再試一次。</string>
     <string name="cmgr_list_predates_checksums">此套件清單早於校驗碼機制 - 請重新整理後再試一次</string>
@@ -2973,9 +3002,11 @@
     <string name="art_sgdb_server">SteamGridDB 發生問題。請稍後再試。</string>
     <string name="art_sgdb_no_game">SteamGridDB 沒有此遊戲的相符項目。請改用搜尋。</string>
     <plurals name="games_added_n">
+        <item quantity="one">已新增 %1$d 個遊戲</item>
         <item quantity="other">已新增 %1$d 個遊戲</item>
     </plurals>
     <plurals name="games_already_n">
+        <item quantity="one">%1$d 個已在遊戲中</item>
         <item quantity="other">%1$d 個已在遊戲中</item>
     </plurals>
     <string name="hop_back">B · 返回%1$s</string>
@@ -3130,6 +3161,7 @@
     <string name="touch_label_hint">標籤（選用）</string>
     <string name="touch_icons_missing">找不到 Steam 的圖示</string>
     <plurals name="touch_icons_found">
+        <item quantity="one">來自 Steam 的 %1$d 個圖示</item>
         <item quantity="other">來自 Steam 的 %1$d 個圖示</item>
     </plurals>
     <string name="touch_icon_color">圖示顏色</string>
@@ -3140,6 +3172,7 @@
     <string name="stores_sync_game_list">正在取得遊戲清單…</string>
     <string name="stores_sync_details">正在載入遊戲詳細資料…（%1$d/%2$d）</string>
     <plurals name="stores_sync_games">
+        <item quantity="one">正在同步 %1$d 個遊戲…</item>
         <item quantity="other">正在同步 %1$d 個遊戲…</item>
     </plurals>
     <string name="stores_sync_progress">正在同步… %1$d/%2$d</string>
@@ -3498,7 +3531,7 @@
     <string name="storage_clear_shaders">清除著色器</string>
     <string name="storage_reset_prefix">重設前綴</string>
     <string name="storage_reset_prefix_title">要重設 %1$s 的前綴嗎？</string>
-    <string name="storage_reset_prefix_confirm">刪除位於 %2$s 中的 Wine 前綴（%1$s），並在下次啟動時重新建立。其中的存檔、設定和已安裝的可轉散發套件都會遺失；Steam Cloud 存檔仍保留在你的帳戶中。</string>
+    <string name="storage_reset_prefix_confirm">刪除 %1$s（Wine 前綴，位於 %2$s），並在下次啟動時重新建立。其中的存檔、設定和已安裝的可轉散發套件都會遺失；Steam Cloud 存檔仍保留在你的帳戶中。</string>
     <string name="storage_data_leftovers">已解除安裝遊戲</string>
     <string name="storage_steam_app">Steam 應用程式 %1$d</string>
     <string name="storage_leftover_unsure_detail">其前綴仍含檔案，其中可能有本機存檔</string>
@@ -3623,7 +3656,7 @@
     <string name="boot_movie_repo_preview">預覽</string>
     <string name="boot_movie_repo_preview_failed">無法播放此預覽</string>
     <string name="glasses_experimental">Luma Ultra 相機 — 實驗性功能</string>
-    <string name="glasses_joycons">Joy-Con 位置追踪</string>
+    <string name="glasses_joycons">Joy-Con 位置追蹤</string>
     <string name="glasses_joycons_hint">使用智慧眼鏡攝影機定位已配對的 Joy-Con 控制器。旋轉和按鍵輸入來自 Joy-Con 控制器。當您的手腕被遮住時，系統會估算位置。此功能會取代徒手操作的控制器，並暫停手機相機追蹤。連接或重設追蹤中心時，請將 Joy-Con 控制器指向前方。</string>
     <string name="glasses_joycons_requires_position">請先啟用位置追蹤功能。需要 Android 12 或更高版本且 Joy-Con 控制器支援體感功能。預設關閉。</string>
     <string name="setup_tab_glasses">智慧眼鏡</string>
@@ -3647,7 +3680,7 @@
     <string name="glasses_3dof">3DoF 虛擬螢幕</string>
     <string name="glasses_3dof_hint">將平面遊戲固定在您面前，以便您可以環顧四周。無需切換到 3D 模式即可啟用智慧眼鏡遊戲功能。</string>
     <string name="glasses_screen_app_wide">寬度和距離會立即更新 DroidDeck 選單、遊戲和桌面會話的追蹤虛擬畫面。</string>
-    <string name="glasses_head_tracking_spatial_vr_hint">位置追蹤包含 SteamVR 中的頭部旋轉。如需僅進行旋轉追踪，請關閉位置追蹤。</string>
+    <string name="glasses_head_tracking_spatial_vr_hint">位置追蹤包含 SteamVR 中的頭部旋轉。如需僅進行旋轉追蹤，請關閉位置追蹤。</string>
     <string name="glasses_head_tracking_spatial_hint">控制虛擬螢幕上的頭部移動。位置追蹤包含 SteamVR 中的頭部旋轉。</string>
     <string name="glasses_quick_actions">快速操作</string>
     <string name="glasses_recenter_screen_hint">看向您希望螢幕顯示的位置，然後重設追蹤中心以設定其高度和方向。</string>
@@ -3674,7 +3707,7 @@
     <string name="tracking_recovery_restart_help">還卡住了嗎？在手機上：智慧型眼鏡→追蹤→開啟設定→顯示診斷→重新啟動追蹤。</string>
     <string name="tracking_recovery_disconnected">智慧眼鏡斷開連接</string>
     <string name="tracking_recovery_connect">檢查 USB 連接並重新連接智慧眼鏡。\n如果手機上出現 USB 存取提示，請接受該提示。</string>
-    <string name="tracking_recovery_usb_help">連結後，在光線充足的房間中慢慢環顧四周以恢復跟踪。</string>
+    <string name="tracking_recovery_usb_help">連結後，在光線充足的房間中慢慢環顧四周以恢復跟蹤。</string>
     <string name="tracking_recovery_recenter">需要重設中心</string>
     <string name="tracking_recovery_recenter_steps">追蹤已恢復到新位置。\n看向前方，然後在手機上點選「重置追蹤中心」。</string>
     <string name="tracking_recovery_recenter_help">您也可以在智慧眼鏡 → 追蹤 → 開啟設定中找到重置追蹤中心。您儲存的相機校準資訊將會保留。</string>
@@ -3749,7 +3782,7 @@
     <string name="spatial_distance_20in">20 吋（50.8 公分）</string>
     <string name="spatial_distance_50cm">50 公分（19.69 吋）</string>
     <string name="spatial_disabled">已停用</string>
-    <string name="spatial_wait_stable">等待穩定跟踪</string>
+    <string name="spatial_wait_stable">等待穩定跟蹤</string>
     <string name="spatial_disconnected">已斷開連接</string>
     <string name="spatial_hands_off">徒手操作的控制器已關閉</string>
     <string name="spatial_tracking_off">位置追蹤已關閉或智慧眼鏡已斷開連接</string>
@@ -3803,7 +3836,7 @@
     <string name="spatial_capture_saved">已將診斷擷取儲存到 %1$s</string>
     <string name="spatial_hand_error">手部追蹤已停止：%1$s</string>
     <string name="spatial_stereo_loaded">立體聲%1$d×%2$d；%3$s</string>
-    <string name="spatial_alignment_error">頭部追蹤和校準目標不一致 %1$s（限制 5 公分/2 英吋）。保持校準目標固定並等待穩定跟踪，然後再開始新的一組。輕輕轉動、傾斜智慧眼鏡；每次捕獲前暫停。</string>
+    <string name="spatial_alignment_error">頭部追蹤和校準目標不一致 %1$s（限制 5 公分/2 英吋）。保持校準目標固定並等待穩定跟蹤，然後再開始新的一組。輕輕轉動、傾斜智慧眼鏡；每次捕獲前暫停。</string>
     <string name="spatial_need_views">捕捉固定校準目標的至少24個不同視圖。</string>
     <string name="spatial_need_rotation">左右轉動智慧眼鏡，上下傾斜；不旋轉的移動無法校準相機對準。</string>
     <string name="spatial_bad_baseline">難以置信的相機基線</string>
@@ -3812,7 +3845,7 @@
     <string name="spatial_bad_alignment">相機與頭部的對齊不一致。</string>
     <string name="spatial_calibration_error">校準無法完成。 %1$s 您所擷取的視圖已儲存。</string>
     <string name="spatial_reprojection_error">保留重投影錯誤 %1$.2f 像素超過 2 像素。重新校準。</string>
-    <string name="spatial_distance_corners">%1$d / 兩個相機都偵測到 24 個棋盤角。保持完整校準目標可見並保持靜止。如果已經可見，請選擇 12 英寸或 30 厘米，並在重試之前測量更近的距離。</string>
+    <string name="spatial_distance_corners">%1$d / 兩個相機都偵測到 24 個棋盤角。保持完整校準目標可見並保持靜止。如果已經可見，請選擇 12 英寸或 30 公分，並在重試之前測量更近的距離。</string>
     <string name="spatial_distance_depth">校準目標是可見的，但無法可靠地測量其深度。保持智慧眼鏡不動，並保持校準目標平坦且光線充足，然後重試。</string>
     <string name="spatial_distance_invalid">相機測量無效。保持不動，然後再試一次。</string>
     <string name="spatial_distance_passed">距離檢查已通過。</string>
@@ -4099,6 +4132,7 @@
     <string name="apps_sort_installed">最近安裝</string>
     <string name="apps_sort_updated">最近更新</string>
     <plurals name="apps_count">
+        <item quantity="one">%d 個應用程式</item>
         <item quantity="other">%d 個應用程式</item>
     </plurals>
     <string name="desktop_restore_title">正在還原你的軟體</string>
@@ -4413,4 +4447,7 @@
     <string name="glasses_show_shortcut_hint">在遊戲畫面上顯示浮動的 Smart Glasses 按鈕。</string>
     <string name="onboarding_button_getting_ready">準備中 · %1$d%%</string>
     <string name="onboarding_button_finish">完成設定 · %1$d%%</string>
+    <string name="game_zoom_value">%1$d%%</string>
+    <string name="frame_gen_engine">引擎</string>
+    <string name="frame_gen_use_global">使用全域設定</string>
 </resources>
