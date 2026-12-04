@@ -1,6 +1,8 @@
-// ddsnap: checkpoint a running guest process to a directory and restore it into a new process.
+// ddsnap: checkpoint a set of running guest processes to a directory and restore them into new ones.
 // arm64 only. Runs without CONFIG_CHECKPOINT_RESTORE: threads are recreated with rt_sigreturn frames,
-// and pids, pointer authentication keys and the vdso address are whatever the new process gets.
+// shared kernel objects (pipes, sockets, eventfds, timers, epoll sets, shared memory) are recreated by a
+// coordinator, and pids, pointer authentication keys and the vdso address are whatever the new processes
+// get; the preload's pidmap and pacfix make the old ids and signatures work.
 #define _GNU_SOURCE
 #include <asm/ptrace.h>
 #include <asm/sigcontext.h>
@@ -9,6 +11,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
+#include <linux/futex.h>
 #include <sched.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -16,87 +19,44 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/epoll.h>
+#include <sys/eventfd.h>
+#include <sys/file.h>
+#include <sys/inotify.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/ptrace.h>
 #include <sys/resource.h>
+#include <sys/signalfd.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/sysmacros.h>
+#include <sys/timerfd.h>
 #include <sys/uio.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <ucontext.h>
 #include <unistd.h>
 
-#define SNAP_MAGIC 0x31706e7364644444ULL  // "DDdsnp1"
+#define SNAP_MAGIC 0x32706e7364644444ULL  // "DDdsnp2"
+#define MAX_PROCS 256
 #define MAX_THREADS 1024
 #define MAX_VMAS 65536
 #define MAX_FDS 4096
+#define MAX_OBJS 8192
+#define MAX_EPOLL 16384
 #define PATH_LEN 512
 #define CHUNK (8UL << 20)
 #define PM_PRESENT (1ULL << 63)
 #define PM_SWAPPED (1ULL << 62)
 #define PM_FILE (1ULL << 61)
-
-enum vma_kind { VMA_ANON, VMA_FILE_PRIVATE, VMA_FILE_SHARED, VMA_SHARED_COPY, VMA_VDSO, VMA_VVAR, VMA_SKIP };
-enum fd_kind { FD_FILE, FD_PIPE_R, FD_PIPE_W, FD_NULL };
-
-struct snap_thread {
-  int32_t tid;
-  int32_t main;
-  struct user_pt_regs regs;
-  struct user_fpsimd_state fp;
-  uint64_t tls;
-  uint64_t sigmask;
-  uint64_t robust_head;
-  uint64_t robust_len;
-  uint64_t ctid;  // where the thread's own tid lives (glibc's pd->tid), 0 if unknown
-  stack_t altstack;
-  char comm[16];
-};
-
-struct snap_sigaction {
-  uint64_t handler, flags, restorer, mask;
-};
-
-struct snap_vma {
-  uint64_t start, end, offset;
-  uint32_t prot, kind, growsdown, pad;
-  uint64_t data_off;  // first page record in the data file
-  uint64_t pages;     // page records for this vma
-  char path[PATH_LEN];
-};
-
-struct snap_page_run {
-  uint64_t addr, len, data_off;
-};
-
-struct snap_fd {
-  int32_t fd, kind;
-  int32_t flags, pair;  // pair: index of the other end of a pipe in this table, -1 if none
-  int64_t pos;
-  char path[PATH_LEN];
-};
-
-struct snap_header {
-  uint64_t magic;
-  int32_t pid, nthreads, nvmas, nfds, nruns;
-  int32_t umask_value;
-  uint32_t limits_read, pad0;
-  uint64_t brk_start, brk;
-  struct snap_sigaction act[65];
-  struct rlimit limits[RLIM_NLIMITS];
-  char cwd[PATH_LEN];
-  char exe[PATH_LEN];
-};
-
-static struct snap_header hdr;
-static struct snap_thread threads[MAX_THREADS];
-static struct snap_vma *vmas;
-static struct snap_page_run *runs;
-static size_t nruns_cap;
-static struct snap_fd fds[MAX_FDS];
-
 #define TRACE_FD 4095
+#define PIDMAP_FD 9997
+#define BARRIER_FD 9998
+#define OBJ_FD_BASE 10000
+
+/* ------------------------------------------------------------- raw calls */
 
 // The guest's preloads interpose libc's syscall(); the restore closes the descriptors they rely on.
 long rsys(long n, long a, long b, long c, long d, long e, long f);
@@ -114,10 +74,109 @@ __asm__(".text\n"
         "  svc #0\n"
         "  ret\n"
         ".size rsys, . - rsys\n");
-#define RS(n, ...) rsys_n((long)(n), __VA_ARGS__)
-#define rsys_n(n, ...) rsys_pick(n, __VA_ARGS__, 0, 0, 0, 0, 0, 0)
 #define rsys_pick(n, a, b, c, d, e, f, ...) rsys(n, (long)(a), (long)(b), (long)(c), (long)(d), (long)(e), (long)(f))
-#define syscall(n, ...) RS(n, __VA_ARGS__)
+#define RS(...) rsys_pick(__VA_ARGS__, 0, 0, 0, 0, 0, 0, 0)
+#undef syscall
+#define syscall(...) RS(__VA_ARGS__)
+
+/* ---------------------------------------------------------- the format */
+
+enum vma_kind { VMA_ANON, VMA_FILE_PRIVATE, VMA_FILE_SHARED, VMA_SHARED_OBJ, VMA_VDSO, VMA_VVAR, VMA_SKIP };
+enum fd_kind { FD_FILE, FD_OBJ, FD_NULL };
+enum obj_kind { OBJ_PIPE, OBJ_UNIX, OBJ_SOCKET, OBJ_EVENTFD, OBJ_TIMERFD, OBJ_SIGNALFD, OBJ_EPOLL, OBJ_INOTIFY,
+                OBJ_MEMFILE, OBJ_DEV, OBJ_PIDFD, OBJ_NULL };
+
+struct snap_thread {
+  int32_t tid, main;
+  struct user_pt_regs regs;
+  struct user_fpsimd_state fp;
+  uint64_t tls, sigmask, robust_head, robust_len;
+  uint64_t ctid;  // where glibc keeps the thread's own tid, 0 if unknown
+  stack_t altstack;
+  char comm[16];
+};
+
+struct snap_sigaction {
+  uint64_t handler, flags, restorer, mask;
+};
+
+struct snap_vma {
+  uint64_t start, end, offset;
+  uint32_t prot, kind;
+  int32_t obj;  // VMA_SHARED_OBJ: the object mapped
+  int32_t pad;
+  uint64_t run_first, run_count;
+  char path[PATH_LEN];
+};
+
+struct snap_run {
+  uint64_t addr, len, data_off;
+};
+
+struct snap_fd {
+  int32_t fd, kind, obj, status_flags, cloexec, pad;
+  int64_t pos;
+  char path[PATH_LEN];
+};
+
+struct snap_obj {
+  int32_t id, kind;
+  uint64_t dev, ino;
+  int32_t peer;           // OBJ_UNIX: the other end inside the set, -1 if none
+  int32_t sotype, sodomain, listening, external;
+  int32_t namelen;        // OBJ_UNIX: bound name for listeners
+  char name[110];
+  uint64_t data_off, data_len;  // pending bytes for pipes and sockets, contents for memfiles
+  uint64_t size;
+  int64_t evcount;
+  int32_t clockid, flags;
+  struct itimerspec its;
+  uint64_t sigmask;
+  int32_t pidfd_vpid, deleted;
+  char path[PATH_LEN];
+};
+
+struct snap_epoll {
+  int32_t epoll_obj, owner, tfd, pad;
+  uint32_t events, pad2;
+  uint64_t data;
+};
+
+struct snap_proc {
+  int32_t vpid, vppid, vpgid, vsid, parent;  // parent: index in the set, -1 when outside it
+  int32_t nthreads, nvmas, nfds, nruns, umask_value;
+  uint32_t limits_read, pad;
+  uint64_t brk;
+  uint64_t arm_addr;  // dd_pidmap_arm in this process, 0 when its preload has none
+  struct snap_sigaction act[65];
+  struct rlimit limits[RLIM_NLIMITS];
+  char cwd[PATH_LEN];
+  char comm[16];
+};
+
+struct snap_set {
+  uint64_t magic;
+  int32_t nprocs, nobjs, nepoll, pad;
+};
+
+struct barrier {
+  int32_t ready, go, failed, pad;
+};
+
+static struct snap_set set;
+static struct snap_proc *procs;
+static struct snap_obj *objs;
+static struct snap_epoll *epolls;
+
+// The process being dumped or restored.
+static struct snap_thread threads[MAX_THREADS];
+static struct snap_vma *vmas;
+static struct snap_run *runs;
+static size_t runs_cap;
+static struct snap_fd fds[MAX_FDS];
+static int nthreads, nvmas, nfds, nruns;
+
+/* --------------------------------------------------------------- output */
 
 static void die(const char *fmt, ...) {
   char line[512];
@@ -129,35 +188,37 @@ static void die(const char *fmt, ...) {
   if (n > (int)sizeof(line) - 2) n = (int)sizeof(line) - 2;
   line[n++] = '\n';
   syscall(SYS_write, 2, "ddsnap: ", 8);
-  syscall(SYS_write, 2, line, (size_t)n);
-  syscall(SYS_write, TRACE_FD, line, (size_t)n);
-  _exit(1);
+  syscall(SYS_write, 2, line, n);
+  syscall(SYS_write, TRACE_FD, line, n);
+  syscall(SYS_exit_group, 1);
+  __builtin_unreachable();
 }
 
 static int verbose = -1;
 
-// Writes with raw calls to a descriptor the restore keeps, so it still works after the fds move.
 static void say(const char *fmt, ...) {
   if (verbose < 0) verbose = getenv("DDSNAP_VERBOSE") != NULL;
   if (!verbose) return;
   char line[512];
+  int n = snprintf(line, sizeof(line), "[%ld] ", syscall(SYS_getpid));
   va_list ap;
   va_start(ap, fmt);
-  int n = vsnprintf(line, sizeof(line) - 1, fmt, ap);
+  int m = vsnprintf(line + n, sizeof(line) - (size_t)n - 1, fmt, ap);
   va_end(ap);
-  if (n < 0) return;
+  if (m < 0) return;
+  n += m;
   if (n > (int)sizeof(line) - 2) n = (int)sizeof(line) - 2;
   line[n++] = '\n';
-  int fd = (int)syscall(SYS_fcntl, TRACE_FD, F_GETFD) >= 0 ? TRACE_FD : 2;
-  syscall(SYS_write, fd, line, (size_t)n);
+  int fd = syscall(SYS_fcntl, TRACE_FD, F_GETFD) >= 0 ? TRACE_FD : 2;
+  syscall(SYS_write, fd, line, n);
 }
 
 static void write_all(int fd, const void *buf, size_t len) {
   const char *p = buf;
   while (len > 0) {
-    ssize_t n = write(fd, p, len);
-    if (n < 0 && errno == EINTR) continue;
-    if (n <= 0) die("write: %s", strerror(errno));
+    long n = syscall(SYS_write, fd, p, len);
+    if (n == -EINTR) continue;
+    if (n <= 0) die("write: %ld", n);
     p += n;
     len -= (size_t)n;
   }
@@ -166,23 +227,96 @@ static void write_all(int fd, const void *buf, size_t len) {
 static void read_all(int fd, void *buf, size_t len, off_t off) {
   char *p = buf;
   while (len > 0) {
-    ssize_t n = pread(fd, p, len, off);
-    if (n < 0 && errno == EINTR) continue;
-    if (n <= 0) die("read at %lld: %s", (long long)off, n < 0 ? strerror(errno) : "short file");
+    long n = syscall(SYS_pread64, fd, p, len, off);
+    if (n == -EINTR) continue;
+    if (n <= 0) die("read at %lld: %ld", (long long)off, n);
     p += n;
     off += n;
     len -= (size_t)n;
   }
 }
 
-/* ---------------------------------------------------------------- dump */
+static void *xcalloc(size_t n, size_t size) {
+  void *p = calloc(n, size);
+  if (!p) die("out of memory");
+  return p;
+}
+
+static int open_out(const char *dir, const char *name) {
+  char path[PATH_LEN + 64];
+  snprintf(path, sizeof(path), "%s/%s", dir, name);
+  int fd = (int)syscall(SYS_openat, AT_FDCWD, path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+  if (fd < 0) die("create %s: %d", path, fd);
+  return fd;
+}
+
+static int open_in(const char *dir, const char *name) {
+  char path[PATH_LEN + 64];
+  snprintf(path, sizeof(path), "%s/%s", dir, name);
+  int fd = (int)syscall(SYS_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC, 0);
+  if (fd < 0) die("open %s: %d", path, fd);
+  return fd;
+}
 
 // The native guest hook rewrites the links libc reads back into guest paths; the restore opens host paths.
 static ssize_t host_readlink(const char *path, char *buf, size_t len) {
-  return (ssize_t)syscall(SYS_readlinkat, AT_FDCWD, path, buf, len);
+  long n = syscall(SYS_readlinkat, AT_FDCWD, path, buf, len - 1);
+  buf[n > 0 ? n : 0] = 0;
+  return n;
 }
 
+static int read_text(const char *path, char *buf, size_t len) {
+  int fd = (int)syscall(SYS_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC, 0);
+  if (fd < 0) return -1;
+  size_t have = 0;
+  long n;
+  while (have < len - 1 && (n = syscall(SYS_read, fd, buf + have, len - 1 - have)) > 0) have += (size_t)n;
+  syscall(SYS_close, fd);
+  buf[have] = 0;
+  return (int)have;
+}
+
+/* ----------------------------------------------- ELF symbol of a file */
+
+// Address of a dynamic symbol in a library mapped at base (the start of its offset-0 mapping).
+static uint64_t elf_symbol(const char *path, uint64_t base, const char *want) {
+  int fd = (int)syscall(SYS_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC, 0);
+  if (fd < 0) return 0;
+  Elf64_Ehdr eh;
+  uint64_t found = 0;
+  if (syscall(SYS_pread64, fd, &eh, sizeof(eh), 0) != sizeof(eh) || memcmp(eh.e_ident, ELFMAG, SELFMAG)) goto out;
+  Elf64_Shdr *sh = xcalloc(eh.e_shnum, sizeof(*sh));
+  syscall(SYS_pread64, fd, sh, sizeof(*sh) * eh.e_shnum, eh.e_shoff);
+  uint64_t lowest = ~0ULL;
+  Elf64_Phdr ph;
+  for (int i = 0; i < eh.e_phnum; i++) {
+    syscall(SYS_pread64, fd, &ph, sizeof(ph), eh.e_phoff + (uint64_t)i * sizeof(ph));
+    if (ph.p_type == PT_LOAD && (ph.p_vaddr & ~0xfffULL) < lowest) lowest = ph.p_vaddr & ~0xfffULL;
+  }
+  for (int i = 0; i < eh.e_shnum && !found; i++) {
+    if (sh[i].sh_type != SHT_DYNSYM) continue;
+    Elf64_Shdr *str = &sh[sh[i].sh_link];
+    char *names = xcalloc(1, str->sh_size + 1);
+    syscall(SYS_pread64, fd, names, str->sh_size, str->sh_offset);
+    size_t n = sh[i].sh_size / sizeof(Elf64_Sym);
+    Elf64_Sym *syms = xcalloc(n, sizeof(*syms));
+    syscall(SYS_pread64, fd, syms, sh[i].sh_size, sh[i].sh_offset);
+    for (size_t s = 0; s < n; s++)
+      if (syms[s].st_name < str->sh_size && !strcmp(names + syms[s].st_name, want) && syms[s].st_value)
+        found = base + syms[s].st_value - (lowest == ~0ULL ? 0 : lowest);
+    free(names);
+    free(syms);
+  }
+  free(sh);
+out:
+  syscall(SYS_close, fd);
+  return found;
+}
+
+/* ================================================================ dump */
+
 static pid_t target;
+static int mem_fd = -1, pid_fd = -1;
 static uint64_t svc_addr;
 
 static int regs_get(pid_t tid, int type, void *buf, size_t len) {
@@ -195,16 +329,12 @@ static int regs_set(pid_t tid, int type, void *buf, size_t len) {
   return (int)ptrace(PTRACE_SETREGSET, tid, (void *)(long)type, &iov);
 }
 
-static int mem_fd = -1;
-
-static long peek_mem(uint64_t addr, void *buf, size_t len) {
-  return pread(mem_fd, buf, len, (off_t)addr);
-}
+static long peek_mem(uint64_t addr, void *buf, size_t len) { return syscall(SYS_pread64, mem_fd, buf, len, addr); }
 
 // Runs one system call in a stopped thread and puts its registers back.
 static long inject(pid_t tid, long nr, long a0, long a1, long a2, long a3) {
   struct user_pt_regs saved, regs;
-  if (regs_get(tid, NT_PRSTATUS, &saved, sizeof(saved)) != 0) die("regs of %d: %s", tid, strerror(errno));
+  if (regs_get(tid, NT_PRSTATUS, &saved, sizeof(saved)) != 0) die("regs of %d", tid);
   regs = saved;
   regs.pc = svc_addr;
   regs.regs[8] = (uint64_t)nr;
@@ -212,44 +342,43 @@ static long inject(pid_t tid, long nr, long a0, long a1, long a2, long a3) {
   regs.regs[1] = (uint64_t)a1;
   regs.regs[2] = (uint64_t)a2;
   regs.regs[3] = (uint64_t)a3;
-  if (regs_set(tid, NT_PRSTATUS, &regs, sizeof(regs)) != 0) die("set regs of %d: %s", tid, strerror(errno));
-  if (ptrace(PTRACE_SINGLESTEP, tid, 0, 0) != 0) die("step %d: %s", tid, strerror(errno));
+  if (regs_set(tid, NT_PRSTATUS, &regs, sizeof(regs)) != 0) die("set regs of %d", tid);
+  if (ptrace(PTRACE_SINGLESTEP, tid, 0, 0) != 0) die("step %d", tid);
   int status;
-  if (waitpid(tid, &status, __WALL) != tid) die("wait %d: %s", tid, strerror(errno));
-  if (!WIFSTOPPED(status)) die("thread %d left during a call", tid);
-  if (regs_get(tid, NT_PRSTATUS, &regs, sizeof(regs)) != 0) die("regs of %d: %s", tid, strerror(errno));
-  if (regs_set(tid, NT_PRSTATUS, &saved, sizeof(saved)) != 0) die("restore regs of %d: %s", tid, strerror(errno));
+  if (waitpid(tid, &status, __WALL) != tid || !WIFSTOPPED(status)) die("thread %d left during a call", tid);
+  if (regs_get(tid, NT_PRSTATUS, &regs, sizeof(regs)) != 0) die("regs of %d", tid);
+  if (regs_set(tid, NT_PRSTATUS, &saved, sizeof(saved)) != 0) die("restore regs of %d", tid);
   return (long)regs.regs[0];
 }
 
-static int seized_count;
-static pid_t seized[MAX_THREADS];
+static int nseized;
+static pid_t seized[MAX_PROCS * 64];
 
 static int seized_has(pid_t tid) {
-  for (int i = 0; i < seized_count; i++)
+  for (int i = 0; i < nseized; i++)
     if (seized[i] == tid) return 1;
   return 0;
 }
 
-static int seize_new(void) {
+static int seize_process(pid_t pid) {
   char path[64];
-  snprintf(path, sizeof(path), "/proc/%d/task", target);
+  snprintf(path, sizeof(path), "/proc/%d/task", pid);
   DIR *d = opendir(path);
-  if (!d) die("open %s: %s", path, strerror(errno));
+  if (!d) die("open %s", path);
   int added = 0;
   struct dirent *e;
   while ((e = readdir(d))) {
     pid_t tid = (pid_t)atoi(e->d_name);
     if (tid <= 0 || seized_has(tid)) continue;
-    if (seized_count == MAX_THREADS) die("too many threads");
+    if (nseized == (int)(sizeof(seized) / sizeof(seized[0]))) die("too many threads");
     if (ptrace(PTRACE_SEIZE, tid, 0, 0) != 0) {
       if (errno == ESRCH) continue;
       die("seize %d: %s", tid, strerror(errno));
     }
-    if (ptrace(PTRACE_INTERRUPT, tid, 0, 0) != 0) die("interrupt %d: %s", tid, strerror(errno));
+    if (ptrace(PTRACE_INTERRUPT, tid, 0, 0) != 0) die("interrupt %d", tid);
     int status;
-    if (waitpid(tid, &status, __WALL) != tid) die("wait %d: %s", tid, strerror(errno));
-    seized[seized_count++] = tid;
+    if (waitpid(tid, &status, __WALL) != tid) die("wait %d", tid);
+    seized[nseized++] = tid;
     added++;
   }
   closedir(d);
@@ -262,10 +391,11 @@ static void find_svc(void) {
   FILE *f = fopen(path, "r");
   if (!f) die("open %s", path);
   uint32_t buf[4096];
+  svc_addr = 0;
   while (!svc_addr && fgets(line, sizeof(line), f)) {
     uint64_t s, e;
     char perms[8];
-    if (sscanf(line, "%" SCNx64 "-%" SCNx64 " %7s", &s, &e, perms) != 3 || perms[2] != 'x') continue;
+    if (sscanf(line, "%" SCNx64 "-%" SCNx64 " %7s", &s, &e, perms) != 3 || perms[2] != 'x' || perms[0] != 'r') continue;
     for (uint64_t a = s; a < e && !svc_addr; a += sizeof(buf)) {
       size_t len = e - a < sizeof(buf) ? e - a : sizeof(buf);
       if (peek_mem(a, buf, len) != (long)len) break;
@@ -280,33 +410,26 @@ static void find_svc(void) {
   if (!svc_addr) die("no svc instruction in %d", target);
 }
 
-static uint64_t status_hex(pid_t tid, const char *key) {
-  char path[64], line[256];
-  snprintf(path, sizeof(path), "/proc/%d/task/%d/status", target, tid);
-  FILE *f = fopen(path, "r");
-  uint64_t v = 0;
-  while (f && fgets(line, sizeof(line), f))
-    if (!strncmp(line, key, strlen(key))) v = strtoull(line + strlen(key), NULL, 16);
-  if (f) fclose(f);
-  return v;
+static uint64_t status_hex(const char *path, const char *key) {
+  char text[4096];
+  if (read_text(path, text, sizeof(text)) < 0) return 0;
+  char *p = strstr(text, key);
+  return p ? strtoull(p + strlen(key), NULL, 16) : 0;
 }
 
-// glibc keeps the thread's tid a few words before its robust list head in struct pthread.
-// glibc's struct pthread sits just below the thread pointer and holds the thread's tid; the kernel clears
-// that word when the thread exits. Its distance from the thread pointer is the one at which every thread's
-// own tid is found.
 #define CTID_WINDOW 4096
 
+// glibc's struct pthread sits just below the thread pointer and holds the thread's tid; its distance
+// from the thread pointer is the one at which every thread's own tid is found.
 static void assign_ctids(void) {
   static int32_t words[MAX_THREADS][CTID_WINDOW / 4];
-  int usable[MAX_THREADS];
-  for (int t = 0; t < hdr.nthreads; t++)
-    usable[t] = threads[t].tls > CTID_WINDOW &&
-                peek_mem(threads[t].tls - CTID_WINDOW, words[t], CTID_WINDOW) == (long)CTID_WINDOW;
+  static int usable[MAX_THREADS];
+  for (int t = 0; t < nthreads; t++)
+    usable[t] = threads[t].tls > CTID_WINDOW && peek_mem(threads[t].tls - CTID_WINDOW, words[t], CTID_WINDOW) == CTID_WINDOW;
   int found = -1;
   for (int i = CTID_WINDOW / 4 - 1; i >= 0 && found < 0; i--) {
     int all = 1, any = 0;
-    for (int t = 0; t < hdr.nthreads && all; t++) {
+    for (int t = 0; t < nthreads && all; t++) {
       if (!usable[t]) continue;
       any = 1;
       if (words[t][i] != threads[t].tid) all = 0;
@@ -315,23 +438,28 @@ static void assign_ctids(void) {
   }
   if (found < 0) return;
   uint64_t delta = CTID_WINDOW - (uint64_t)found * 4;
-  for (int t = 0; t < hdr.nthreads; t++)
+  for (int t = 0; t < nthreads; t++)
     if (usable[t]) threads[t].ctid = threads[t].tls - delta;
-  say("tid word sits %llu bytes below the thread pointer", (unsigned long long)delta);
 }
 
-static void dump_threads(void) {
-  hdr.nthreads = 0;
-  for (int i = 0; i < seized_count; i++) {
+static void dump_threads(struct snap_proc *p) {
+  nthreads = 0;
+  for (int i = 0; i < nseized; i++) {
     pid_t tid = seized[i];
-    struct snap_thread *t = &threads[hdr.nthreads++];
+    char path[96];
+    snprintf(path, sizeof(path), "/proc/%d/task/%d", target, tid);
+    struct stat st;
+    if (stat(path, &st) != 0) continue;
+    if (nthreads == MAX_THREADS) die("too many threads in %d", target);
+    struct snap_thread *t = &threads[nthreads++];
     memset(t, 0, sizeof(*t));
     t->tid = tid;
     t->main = tid == target;
     if (regs_get(tid, NT_PRSTATUS, &t->regs, sizeof(t->regs)) != 0) die("regs %d", tid);
     if (regs_get(tid, NT_PRFPREG, &t->fp, sizeof(t->fp)) != 0) die("fp regs %d", tid);
     if (regs_get(tid, NT_ARM_TLS, &t->tls, sizeof(t->tls)) != 0) die("tls %d", tid);
-    t->sigmask = status_hex(tid, "SigBlk:");
+    snprintf(path, sizeof(path), "/proc/%d/task/%d/status", target, tid);
+    t->sigmask = status_hex(path, "SigBlk:");
     struct robust_list_head *head = NULL;
     size_t len = 0;
     if (syscall(SYS_get_robust_list, tid, &head, &len) == 0) {
@@ -341,126 +469,392 @@ static void dump_threads(void) {
     uint64_t scratch = (t->regs.sp - 512) & ~15ULL;
     if (inject(tid, SYS_sigaltstack, 0, (long)scratch, 0, 0) == 0) peek_mem(scratch, &t->altstack, sizeof(t->altstack));
     else t->altstack.ss_flags = SS_DISABLE;
-    char path[96];
     snprintf(path, sizeof(path), "/proc/%d/task/%d/comm", target, tid);
-    int fd = open(path, O_RDONLY);
-    if (fd >= 0) {
-      ssize_t n = read(fd, t->comm, sizeof(t->comm) - 1);
-      if (n > 0 && t->comm[n - 1] == '\n') t->comm[n - 1] = 0;
-      close(fd);
-    }
-    say("thread %d pc=%llx sp=%llx tls=%llx robust=%llx ctid=%llx", tid, (unsigned long long)t->regs.pc,
-        (unsigned long long)t->regs.sp, (unsigned long long)t->tls, (unsigned long long)t->robust_head,
-        (unsigned long long)t->ctid);
+    read_text(path, t->comm, sizeof(t->comm));
+    t->comm[strcspn(t->comm, "\n")] = 0;
   }
+  assign_ctids();
+  p->nthreads = nthreads;
 }
 
-static void dump_process(void) {
+static void dump_process_info(struct snap_proc *p) {
   struct user_pt_regs regs;
   regs_get(target, NT_PRSTATUS, &regs, sizeof(regs));
   uint64_t scratch = (regs.sp - 1024) & ~15ULL;
   for (int sig = 1; sig <= 64; sig++) {
     if (sig == SIGKILL || sig == SIGSTOP) continue;
-    if (inject(target, SYS_rt_sigaction, sig, 0, (long)scratch, 8) == 0)
-      peek_mem(scratch, &hdr.act[sig], sizeof(hdr.act[sig]));
+    if (inject(target, SYS_rt_sigaction, sig, 0, (long)scratch, 8) == 0) peek_mem(scratch, &p->act[sig], sizeof(p->act[sig]));
   }
-  hdr.brk = (uint64_t)inject(target, SYS_brk, 0, 0, 0, 0);
-  char path[64], buf[4096];
+  p->brk = (uint64_t)inject(target, SYS_brk, 0, 0, 0, 0);
+  char path[64], text[4096];
   snprintf(path, sizeof(path), "/proc/%d/stat", target);
-  int fd = open(path, O_RDONLY);
-  ssize_t n = fd >= 0 ? read(fd, buf, sizeof(buf) - 1) : -1;
-  if (fd >= 0) close(fd);
-  if (n > 0) {
-    buf[n] = 0;
-    char *p = strrchr(buf, ')');
-    // fields after the command: state is field 3; start_brk is field 47
-    for (int field = 2; p && field < 47; field++) p = strchr(p + 1, ' ');
-    if (p) hdr.brk_start = strtoull(p + 1, NULL, 10);
+  if (read_text(path, text, sizeof(text)) > 0) {
+    char *s = strrchr(text, ')');
+    int ppid = 0, pgid = 0, sid = 0;
+    if (s) sscanf(s + 2, "%*c %d %d %d", &ppid, &pgid, &sid);
+    p->vppid = ppid;
+    p->vpgid = pgid;
+    p->vsid = sid;
   }
   snprintf(path, sizeof(path), "/proc/%d/cwd", target);
-  ssize_t c = host_readlink(path, hdr.cwd, sizeof(hdr.cwd) - 1);
-  hdr.cwd[c > 0 ? c : 0] = 0;
-  snprintf(path, sizeof(path), "/proc/%d/exe", target);
-  c = host_readlink(path, hdr.exe, sizeof(hdr.exe) - 1);
-  hdr.exe[c > 0 ? c : 0] = 0;
+  host_readlink(path, p->cwd, sizeof(p->cwd));
+  snprintf(path, sizeof(path), "/proc/%d/comm", target);
+  read_text(path, p->comm, sizeof(p->comm));
+  p->comm[strcspn(p->comm, "\n")] = 0;
   for (int r = 0; r < RLIM_NLIMITS; r++)
-    if (syscall(SYS_prlimit64, target, r, NULL, &hdr.limits[r]) == 0) hdr.limits_read |= 1u << r;
-  say("limits read: %x", hdr.limits_read);
-  hdr.umask_value = (int)status_hex(target, "Umask:");
+    if (syscall(SYS_prlimit64, target, r, NULL, &p->limits[r]) == 0) p->limits_read |= 1u << r;
+  snprintf(path, sizeof(path), "/proc/%d/status", target);
+  p->umask_value = (int)status_hex(path, "Umask:");
 }
 
 static int add_run(uint64_t addr, uint64_t len, uint64_t off) {
-  if ((size_t)hdr.nruns == nruns_cap) {
-    nruns_cap = nruns_cap ? nruns_cap * 2 : 4096;
-    runs = realloc(runs, nruns_cap * sizeof(*runs));
+  if ((size_t)nruns == runs_cap) {
+    runs_cap = runs_cap ? runs_cap * 2 : 4096;
+    runs = realloc(runs, runs_cap * sizeof(*runs));
     if (!runs) die("out of memory");
   }
-  runs[hdr.nruns++] = (struct snap_page_run){addr, len, off};
-  return hdr.nruns - 1;
+  runs[nruns++] = (struct snap_run){addr, len, off};
+  return nruns - 1;
 }
 
-static void dump_memory(int data) {
+/* ------------------------------------------------------------- objects */
+
+static int obj_find(uint64_t dev, uint64_t ino) {
+  for (int i = 0; i < set.nobjs; i++)
+    if (objs[i].dev == dev && objs[i].ino == ino) return i;
+  return -1;
+}
+
+// eventfds, timerfds, signalfds, epoll sets and the like all share one anonymous inode, so the inode says
+// nothing. flock locks belong to the open file description: with one description holding an exclusive lock
+// on that shared inode, a non-blocking lock through another descriptor succeeds only if it is the same one.
+static int anon_dups[MAX_OBJS];
+
+static int anon_find(int ofd) {
+  for (int i = 0; i < set.nobjs; i++) {
+    if (anon_dups[i] < 0) continue;
+    if (flock(anon_dups[i], LOCK_EX | LOCK_NB) != 0) continue;
+    int same = flock(ofd, LOCK_EX | LOCK_NB) == 0;
+    flock(anon_dups[i], LOCK_UN);
+    if (same) return i;
+  }
+  return -1;
+}
+
+static int anon_link(const char *link) { return !strncmp(link, "anon_inode:", 11); }
+
+static int obj_new(int kind, uint64_t dev, uint64_t ino) {
+  if (set.nobjs == MAX_OBJS) die("too many objects");
+  struct snap_obj *o = &objs[set.nobjs];
+  memset(o, 0, sizeof(*o));
+  o->id = set.nobjs;
+  o->kind = kind;
+  o->dev = dev;
+  o->ino = ino;
+  o->peer = -1;
+  o->pidfd_vpid = 0;
+  return set.nobjs++;
+}
+
+static int objdata = -1;
+static uint64_t objdata_off;
+
+static void obj_append(struct snap_obj *o, const void *buf, size_t len) {
+  if (o->data_len == 0) o->data_off = objdata_off;
+  write_all(objdata, buf, len);
+  o->data_len += len;
+  objdata_off += len;
+}
+
+// Copies a memory file's contents through a descriptor that refers to it.
+static void save_contents(struct snap_obj *o, int fd) {
+  struct stat st;
+  if (fstat(fd, &st) != 0) return;
+  o->size = (uint64_t)st.st_size;
+  char *buf = malloc(CHUNK);
+  for (uint64_t off = 0; off < o->size;) {
+    size_t step = o->size - off > CHUNK ? CHUNK : o->size - off;
+    long n = syscall(SYS_pread64, fd, buf, step, off);
+    if (n <= 0) {
+      memset(buf, 0, step);
+      n = (long)step;
+    }
+    obj_append(o, buf, (size_t)n);
+    off += (uint64_t)n;
+  }
+  free(buf);
+  o->sigmask = (uint64_t)syscall(SYS_fcntl, fd, F_GET_SEALS);
+}
+
+static char *fdinfo_field(char *text, const char *key) {
+  char *p = strstr(text, key);
+  return p ? p + strlen(key) : NULL;
+}
+
+// Holds a dup of every socket so their queues can be drained and their peers found after all are known.
+static int sock_dups[MAX_OBJS];
+
+// Returns the object a descriptor refers to, creating it on first sight; -1 for ordinary files.
+static int classify(int ofd, const char *link, const char *info, int owner_index, int fdnum) {
+  (void)fdnum;
+  struct stat st;
+  if (fstat(ofd, &st) != 0) return -1;
+  int anon = anon_link(link);
+  int existing = anon ? anon_find(ofd) : obj_find((uint64_t)st.st_dev, (uint64_t)st.st_ino);
+  if (existing >= 0) return existing;
+  char text[8192];
+  snprintf(text, sizeof(text), "%s", info);
+  int kind = OBJ_NULL;
+  if (S_ISFIFO(st.st_mode)) kind = OBJ_PIPE;
+  else if (S_ISSOCK(st.st_mode)) kind = OBJ_UNIX;
+  else if (!strcmp(link, "anon_inode:[eventfd]")) kind = OBJ_EVENTFD;
+  else if (!strcmp(link, "anon_inode:[timerfd]")) kind = OBJ_TIMERFD;
+  else if (!strcmp(link, "anon_inode:[signalfd]")) kind = OBJ_SIGNALFD;
+  else if (!strcmp(link, "anon_inode:[eventpoll]")) kind = OBJ_EPOLL;
+  else if (!strcmp(link, "anon_inode:inotify")) kind = OBJ_INOTIFY;
+  else if (!strcmp(link, "anon_inode:[pidfd]")) kind = OBJ_PIDFD;
+  else if (S_ISCHR(st.st_mode)) kind = OBJ_DEV;
+  else if (S_ISREG(st.st_mode) && (strstr(link, "(deleted)") || !strncmp(link, "/memfd:", 7) || strstr(link, "/shm/")))
+    kind = OBJ_MEMFILE;
+  else return -1;  // ordinary files are reopened by path per descriptor
+  int id = obj_new(kind, anon ? 0 : (uint64_t)st.st_dev, anon ? 0 : (uint64_t)st.st_ino);
+  if (anon) anon_dups[id] = (int)syscall(SYS_fcntl, ofd, F_DUPFD_CLOEXEC, 0);
+  struct snap_obj *o = &objs[id];
+  snprintf(o->path, sizeof(o->path), "%s", link);
+  char *f;
+  switch (kind) {
+    case OBJ_PIPE: {
+      // Read ends hold the pending data; the session is killed after the dump, so reading it is fine.
+      long fl = syscall(SYS_fcntl, ofd, F_GETFL);
+      if ((fl & O_ACCMODE) == O_WRONLY) {
+        char p2[64];
+        snprintf(p2, sizeof(p2), "/proc/self/fd/%d", ofd);
+        int r = (int)syscall(SYS_openat, AT_FDCWD, p2, O_RDONLY | O_NONBLOCK | O_CLOEXEC, 0);
+        if (r < 0) break;
+        ofd = r;
+      } else {
+        syscall(SYS_fcntl, ofd, F_SETFL, fl | O_NONBLOCK);
+      }
+      char buf[65536];
+      long n;
+      while ((n = syscall(SYS_read, ofd, buf, sizeof(buf))) > 0) obj_append(o, buf, (size_t)n);
+      break;
+    }
+    case OBJ_UNIX: {
+      int v = 0;
+      socklen_t l = sizeof(v);
+      getsockopt(ofd, SOL_SOCKET, SO_DOMAIN, &v, &l);
+      o->sodomain = v;
+      l = sizeof(v);
+      getsockopt(ofd, SOL_SOCKET, SO_TYPE, &v, &l);
+      o->sotype = v;
+      l = sizeof(v);
+      v = 0;
+      getsockopt(ofd, SOL_SOCKET, SO_ACCEPTCONN, &v, &l);
+      o->listening = v;
+      if (o->sodomain != AF_UNIX) {
+        o->kind = OBJ_SOCKET;
+        break;
+      }
+      struct sockaddr_un a;
+      socklen_t al = sizeof(a);
+      memset(&a, 0, sizeof(a));
+      if (getsockname(ofd, (struct sockaddr *)&a, &al) == 0 && al > sizeof(sa_family_t)) {
+        o->namelen = (int)(al - sizeof(sa_family_t));
+        memcpy(o->name, a.sun_path, (size_t)o->namelen);
+      }
+      if (!o->listening) {
+        al = sizeof(a);
+        memset(&a, 0, sizeof(a));
+        int connected = getpeername(ofd, (struct sockaddr *)&a, &al) == 0;
+        // A peer with a name is a server; it is inside the set only if one of the set's listeners has that name.
+        if (connected && al > sizeof(sa_family_t)) o->external = 1;
+        if (!connected && o->sotype == SOCK_STREAM) o->external = 2;  // unconnected
+      }
+      int d = (int)syscall(SYS_fcntl, ofd, F_DUPFD_CLOEXEC, 0);
+      sock_dups[id] = d;
+      break;
+    }
+    case OBJ_EVENTFD:
+      if ((f = fdinfo_field(text, "eventfd-count:"))) o->evcount = (int64_t)strtoull(f, NULL, 16);
+      break;
+    case OBJ_TIMERFD: {
+      if ((f = fdinfo_field(text, "clockid:"))) o->clockid = atoi(f);
+      long long s1 = 0, n1 = 0, s2 = 0, n2 = 0;
+      if ((f = fdinfo_field(text, "it_value:"))) sscanf(f, " (%lld, %lld)", &s1, &n1);
+      if ((f = fdinfo_field(text, "it_interval:"))) sscanf(f, " (%lld, %lld)", &s2, &n2);
+      o->its.it_value.tv_sec = s1;
+      o->its.it_value.tv_nsec = n1;
+      o->its.it_interval.tv_sec = s2;
+      o->its.it_interval.tv_nsec = n2;
+      break;
+    }
+    case OBJ_SIGNALFD:
+      if ((f = fdinfo_field(text, "sigmask:"))) o->sigmask = strtoull(f, NULL, 16);
+      break;
+    case OBJ_PIDFD:
+      if ((f = fdinfo_field(text, "Pid:"))) o->pidfd_vpid = atoi(f);
+      break;
+    case OBJ_MEMFILE:
+      o->deleted = strstr(link, "(deleted)") != NULL || !strncmp(link, "/memfd:", 7);
+      save_contents(o, ofd);
+      break;
+    default:
+      break;
+  }
+  (void)owner_index;
+  return id;
+}
+
+static void dump_fds(struct snap_proc *p, int owner_index) {
+  char path[64];
+  snprintf(path, sizeof(path), "/proc/%d/fd", target);
+  DIR *d = opendir(path);
+  if (!d) die("open %s", path);
+  struct dirent *e;
+  nfds = 0;
+  while ((e = readdir(d))) {
+    if (e->d_name[0] == '.') continue;
+    if (nfds == MAX_FDS) die("too many fds");
+    struct snap_fd *s = &fds[nfds];
+    memset(s, 0, sizeof(*s));
+    s->fd = atoi(e->d_name);
+    s->obj = -1;
+    char link[96], info[8192];
+    snprintf(link, sizeof(link), "/proc/%d/fd/%d", target, s->fd);
+    host_readlink(link, s->path, sizeof(s->path));
+    snprintf(link, sizeof(link), "/proc/%d/fdinfo/%d", target, s->fd);
+    read_text(link, info, sizeof(info));
+    char *f;
+    if ((f = fdinfo_field(info, "pos:"))) s->pos = strtoll(f, NULL, 10);
+    int flags = 0;
+    if ((f = fdinfo_field(info, "flags:"))) flags = (int)strtol(f, NULL, 8);
+    s->status_flags = flags & ~O_CLOEXEC;
+    s->cloexec = (flags & O_CLOEXEC) != 0;
+    int ofd = (int)syscall(SYS_pidfd_getfd, pid_fd, s->fd, 0);
+    if (ofd >= 0) {
+      s->obj = classify(ofd, s->path, info, owner_index, s->fd);
+      if (s->obj >= 0 && objs[s->obj].kind == OBJ_EPOLL) {
+        // tfd: N events: E data: D pos:P ino:I sdev:S
+        char *line = info;
+        while ((line = strstr(line, "tfd:"))) {
+          if (set.nepoll == MAX_EPOLL) die("too many epoll registrations");
+          struct snap_epoll *ep = &epolls[set.nepoll++];
+          memset(ep, 0, sizeof(*ep));
+          ep->epoll_obj = s->obj;
+          ep->owner = owner_index;
+          unsigned long long data = 0;
+          sscanf(line, "tfd: %d events: %x data: %llx", &ep->tfd, &ep->events, &data);
+          ep->data = data;
+          line += 4;
+        }
+      }
+      syscall(SYS_close, ofd);
+    }
+    if (s->obj >= 0) s->kind = FD_OBJ;
+    else if (s->path[0] == '/' && !strstr(s->path, "(deleted)")) s->kind = FD_FILE;
+    else s->kind = FD_NULL;
+    nfds++;
+  }
+  closedir(d);
+  p->nfds = nfds;
+}
+
+static void dump_memory(struct snap_proc *p, int data) {
   char path[64], line[1024 + PATH_LEN];
   snprintf(path, sizeof(path), "/proc/%d/maps", target);
   FILE *f = fopen(path, "r");
   snprintf(path, sizeof(path), "/proc/%d/pagemap", target);
-  int pagemap = open(path, O_RDONLY);
+  int pagemap = (int)syscall(SYS_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC, 0);
   if (!f || pagemap < 0) die("maps or pagemap of %d", target);
   long page = sysconf(_SC_PAGESIZE);
   uint64_t entries[512];
   char *buf = malloc(CHUNK);
   uint64_t off = 0;
+  nvmas = 0;
+  nruns = 0;
+  p->arm_addr = 0;
   while (fgets(line, sizeof(line), f)) {
-    if (hdr.nvmas == MAX_VMAS) die("too many mappings");
-    struct snap_vma *v = &vmas[hdr.nvmas];
+    if (nvmas == MAX_VMAS) die("too many mappings");
+    struct snap_vma *v = &vmas[nvmas];
     memset(v, 0, sizeof(*v));
+    v->obj = -1;
     char perms[8], dev[16];
     unsigned long long ino;
     int name = 0;
-    if (sscanf(line, "%" SCNx64 "-%" SCNx64 " %7s %" SCNx64 " %15s %llu %n", &v->start, &v->end, perms, &v->offset, dev, &ino,
-               &name) < 6)
+    if (sscanf(line, "%" SCNx64 "-%" SCNx64 " %7s %" SCNx64 " %15s %llu %n", &v->start, &v->end, perms, &v->offset, dev,
+               &ino, &name) < 6)
       continue;
-    char *p = line + name;
-    p[strcspn(p, "\n")] = 0;
-    snprintf(v->path, sizeof(v->path), "%s", p);
+    char *nm = line + name;
+    nm[strcspn(nm, "\n")] = 0;
+    snprintf(v->path, sizeof(v->path), "%s", nm);
+    unsigned maj = 0, min = 0;
+    sscanf(dev, "%x:%x", &maj, &min);
+    uint64_t devno = makedev(maj, min);
     v->prot = (perms[0] == 'r' ? PROT_READ : 0) | (perms[1] == 'w' ? PROT_WRITE : 0) | (perms[2] == 'x' ? PROT_EXEC : 0);
     int shared = perms[3] == 's';
-    int file = v->path[0] == '/' && ino != 0 && !strstr(v->path, " (deleted)") && strncmp(v->path, "/memfd:", 7) &&
-               strncmp(v->path, "/dev/", 5);
+    int named_file = v->path[0] == '/' && ino != 0;
     if (!strcmp(v->path, "[vdso]")) v->kind = VMA_VDSO;
     else if (!strcmp(v->path, "[vvar]")) v->kind = VMA_VVAR;
-    else if (!strncmp(v->path, "/dev/", 5) && strncmp(v->path, "/dev/shm/", 9) && strncmp(v->path, "/dev/zero", 9)) v->kind = VMA_SKIP;
-    else if (file && shared) v->kind = VMA_FILE_SHARED;
-    else if (file) v->kind = VMA_FILE_PRIVATE;
-    else if (shared) v->kind = VMA_SHARED_COPY;
-    else v->kind = VMA_ANON;
-    v->growsdown = !strcmp(v->path, "[stack]");
-    v->data_off = (uint64_t)hdr.nruns;
-    if (v->kind == VMA_ANON || v->kind == VMA_FILE_PRIVATE || v->kind == VMA_SHARED_COPY) {
+    else if (shared && ino != 0) {
+      v->obj = obj_find(devno, ino);
+      if (v->obj < 0 && (strstr(v->path, "(deleted)") || !strncmp(v->path, "/memfd:", 7) || strstr(v->path, "/shm/") ||
+                         !strncmp(v->path, "/dev/zero", 9))) {
+        // A shared memory segment nobody holds a descriptor to: its contents come from the mapping.
+        int id = obj_new(OBJ_MEMFILE, devno, ino);
+        struct snap_obj *o = &objs[id];
+        snprintf(o->path, sizeof(o->path), "%s", v->path);
+        o->deleted = 1;
+        char mp[96];
+        snprintf(mp, sizeof(mp), "/proc/%d/map_files/%" PRIx64 "-%" PRIx64, target, v->start, v->end);
+        int mf = (int)syscall(SYS_openat, AT_FDCWD, mp, O_RDONLY | O_CLOEXEC, 0);
+        if (mf >= 0) {
+          save_contents(o, mf);
+          syscall(SYS_close, mf);
+        } else {
+          o->size = v->offset + (v->end - v->start);
+          for (uint64_t a = 0; a < v->offset; a += CHUNK) {
+            size_t step = v->offset - a > CHUNK ? CHUNK : v->offset - a;
+            memset(buf, 0, step);
+            obj_append(o, buf, step);
+          }
+          for (uint64_t a = v->start; a < v->end; a += CHUNK) {
+            size_t step = v->end - a > CHUNK ? CHUNK : v->end - a;
+            if (!(v->prot & PROT_READ) || peek_mem(a, buf, step) != (long)step) memset(buf, 0, step);
+            obj_append(o, buf, step);
+          }
+        }
+        v->obj = id;
+      }
+      if (v->obj >= 0) v->kind = VMA_SHARED_OBJ;
+      else if (!strncmp(v->path, "/dev/", 5)) v->kind = VMA_SKIP;
+      else v->kind = VMA_FILE_SHARED;
+    } else if (named_file && !strstr(v->path, "(deleted)") && strncmp(v->path, "/dev/", 5)) {
+      v->kind = VMA_FILE_PRIVATE;
+      if (v->offset == 0 && !p->arm_addr && strstr(v->path, "libddsession.so"))
+        p->arm_addr = elf_symbol(v->path, v->start, "dd_pidmap_arm");
+    } else if (!strncmp(v->path, "/dev/", 5) && strncmp(v->path, "/dev/zero", 9)) {
+      v->kind = VMA_SKIP;
+    } else {
+      v->kind = VMA_ANON;  // also private mappings of deleted files: their pages are copied below
+    }
+    v->run_first = (uint64_t)nruns;
+    if (v->kind == VMA_ANON || v->kind == VMA_FILE_PRIVATE) {
       for (uint64_t a = v->start; a < v->end;) {
         uint64_t count = (v->end - a) / (uint64_t)page;
         if (count > 512) count = 512;
-        if (pread(pagemap, entries, count * 8, (off_t)(a / (uint64_t)page * 8)) != (ssize_t)(count * 8)) die("pagemap");
+        if (syscall(SYS_pread64, pagemap, entries, count * 8, a / (uint64_t)page * 8) != (long)(count * 8)) die("pagemap");
         for (uint64_t i = 0; i < count;) {
-          int want;
-          if (v->kind == VMA_SHARED_COPY) want = 1;
-          else if (v->kind == VMA_ANON) want = (entries[i] & (PM_PRESENT | PM_SWAPPED)) != 0;
-          else want = (entries[i] & PM_SWAPPED) || ((entries[i] & PM_PRESENT) && !(entries[i] & PM_FILE));
-          if (!want) {
+#define WANT(e) (v->kind == VMA_ANON ? ((e) & (PM_PRESENT | PM_SWAPPED)) != 0 : (((e) & PM_SWAPPED) || (((e) & PM_PRESENT) && !((e) & PM_FILE))))
+          if (!WANT(entries[i])) {
             i++;
             continue;
           }
           uint64_t j = i;
-          while (j < count) {
-            int w2 = v->kind == VMA_SHARED_COPY ? 1
-                     : v->kind == VMA_ANON     ? (entries[j] & (PM_PRESENT | PM_SWAPPED)) != 0
-                                               : ((entries[j] & PM_SWAPPED) || ((entries[j] & PM_PRESENT) && !(entries[j] & PM_FILE)));
-            if (!w2) break;
-            j++;
-          }
+          while (j < count && WANT(entries[j])) j++;
+#undef WANT
           uint64_t from = a + i * (uint64_t)page, len = (j - i) * (uint64_t)page;
           add_run(from, len, off);
-          v->pages += j - i;
           for (uint64_t done = 0; done < len;) {
             size_t step = len - done > CHUNK ? CHUNK : len - done;
             if (!(v->prot & PROT_READ) || peek_mem(from + done, buf, step) != (long)step) memset(buf, 0, step);
@@ -473,102 +867,198 @@ static void dump_memory(int data) {
         a += count * (uint64_t)page;
       }
     }
-    v->pages = (uint64_t)hdr.nruns - v->data_off;
-    hdr.nvmas++;
+    v->run_count = (uint64_t)nruns - v->run_first;
+    nvmas++;
   }
   free(buf);
-  close(pagemap);
+  syscall(SYS_close, pagemap);
   fclose(f);
+  p->nvmas = nvmas;
+  p->nruns = nruns;
 }
 
-static void dump_fds(void) {
-  char path[64];
-  snprintf(path, sizeof(path), "/proc/%d/fd", target);
-  DIR *d = opendir(path);
-  if (!d) die("open %s", path);
-  struct dirent *e;
-  hdr.nfds = 0;
-  while ((e = readdir(d))) {
-    if (e->d_name[0] == '.') continue;
-    if (hdr.nfds == MAX_FDS) die("too many fds");
-    struct snap_fd *s = &fds[hdr.nfds];
-    memset(s, 0, sizeof(*s));
-    s->fd = atoi(e->d_name);
-    s->pair = -1;
-    char link[96], info[512];
-    snprintf(link, sizeof(link), "/proc/%d/fd/%d", target, s->fd);
-    ssize_t n = host_readlink(link, s->path, sizeof(s->path) - 1);
-    s->path[n > 0 ? n : 0] = 0;
-    snprintf(link, sizeof(link), "/proc/%d/fdinfo/%d", target, s->fd);
-    int fi = open(link, O_RDONLY);
-    n = fi >= 0 ? read(fi, info, sizeof(info) - 1) : -1;
-    if (fi >= 0) close(fi);
-    info[n > 0 ? n : 0] = 0;
-    char *p;
-    if ((p = strstr(info, "pos:"))) s->pos = strtoll(p + 4, NULL, 10);
-    if ((p = strstr(info, "flags:"))) s->flags = (int)strtol(p + 6, NULL, 8);
-    if (!strncmp(s->path, "pipe:", 5)) s->kind = (s->flags & O_ACCMODE) == O_WRONLY ? FD_PIPE_W : FD_PIPE_R;
-    else if (s->path[0] == '/' && !strstr(s->path, " (deleted)")) s->kind = FD_FILE;
-    else s->kind = FD_NULL;
-    hdr.nfds++;
-  }
-  closedir(d);
-  for (int i = 0; i < hdr.nfds; i++)
-    for (int j = 0; j < hdr.nfds; j++)
-      if (i != j && fds[i].kind == FD_PIPE_R && fds[j].kind == FD_PIPE_W && !strcmp(fds[i].path, fds[j].path)) {
-        fds[i].pair = j;
-        fds[j].pair = i;
+// Pairs the unix sockets inside the set. sock_diag is closed to apps, so each socket whose peer may be in
+// the set sends a token and the socket that receives it is the peer. Every queue was drained first.
+static void pair_sockets(void) {
+  for (int i = 0; i < set.nobjs; i++) {
+    struct snap_obj *o = &objs[i];
+    if (o->kind != OBJ_UNIX || o->listening || sock_dups[i] < 0) continue;
+    // drain what is queued for this end
+    for (;;) {
+      char buf[65536];
+      long n = recv(sock_dups[i], buf, sizeof(buf), MSG_DONTWAIT);
+      if (n <= 0) break;
+      if (o->sotype != SOCK_STREAM) {
+        uint32_t len = (uint32_t)n;
+        obj_append(o, &len, sizeof(len));
       }
+      obj_append(o, buf, (size_t)n);
+    }
+  }
+  for (int i = 0; i < set.nobjs; i++) {
+    struct snap_obj *o = &objs[i];
+    if (o->kind != OBJ_UNIX || o->listening || o->peer >= 0 || o->external == 2 || sock_dups[i] < 0) continue;
+    if (o->external == 1) {
+      // Connected to a named server: inside the set if a listener here has that name.
+      struct sockaddr_un a;
+      socklen_t al = sizeof(a);
+      if (getpeername(sock_dups[i], (struct sockaddr *)&a, &al) != 0) continue;
+      int internal = 0;
+      for (int j = 0; j < set.nobjs; j++)
+        if (objs[j].kind == OBJ_UNIX && objs[j].listening && objs[j].namelen == (int)(al - sizeof(sa_family_t)) &&
+            !memcmp(objs[j].name, a.sun_path, (size_t)objs[j].namelen))
+          internal = 1;
+      if (!internal) continue;
+    }
+    uint64_t token = 0x646473746f6b0000ULL | (uint64_t)i;
+    if (send(sock_dups[i], &token, sizeof(token), MSG_DONTWAIT | MSG_NOSIGNAL) != sizeof(token)) continue;
+    for (int j = 0; j < set.nobjs; j++) {
+      if (j == i || objs[j].kind != OBJ_UNIX || objs[j].listening || sock_dups[j] < 0) continue;
+      uint64_t got = 0;
+      if (recv(sock_dups[j], &got, sizeof(got), MSG_DONTWAIT) == sizeof(got) && got == token) {
+        o->peer = j;
+        objs[j].peer = i;
+        o->external = 0;
+        objs[j].external = 0;
+        break;
+      }
+    }
+  }
+  for (int i = 0; i < set.nobjs; i++) {
+    if (objs[i].kind == OBJ_UNIX && !objs[i].listening && objs[i].peer < 0 && objs[i].external == 0) objs[i].external = 3;
+    if (sock_dups[i] >= 0) close(sock_dups[i]);
+  }
 }
 
-static int cmd_dump(pid_t pid, const char *dir, int kill_after) {
-  target = pid;
-  vmas = calloc(MAX_VMAS, sizeof(*vmas));
-  if (!vmas) die("out of memory");
-  if (mkdir(dir, 0700) != 0 && errno != EEXIST) die("mkdir %s: %s", dir, strerror(errno));
-  while (seize_new() > 0) {
+static void collect_set(pid_t *roots, int nroots, pid_t *list, int *count) {
+  *count = 0;
+  for (int i = 0; i < nroots; i++) list[(*count)++] = roots[i];
+  for (int changed = 1; changed;) {
+    changed = 0;
+    DIR *d = opendir("/proc");
+    struct dirent *e;
+    while (d && (e = readdir(d))) {
+      pid_t pid = (pid_t)atoi(e->d_name);
+      if (pid <= 0) continue;
+      int have = 0;
+      for (int i = 0; i < *count; i++)
+        if (list[i] == pid) have = 1;
+      if (have) continue;
+      char path[64], text[1024];
+      snprintf(path, sizeof(path), "/proc/%d/stat", pid);
+      if (read_text(path, text, sizeof(text)) <= 0) continue;
+      char *s = strrchr(text, ')');
+      int ppid = 0;
+      if (s) sscanf(s + 2, "%*c %d", &ppid);
+      for (int i = 0; i < *count; i++)
+        if (list[i] == ppid && *count < MAX_PROCS) {
+          list[(*count)++] = pid;
+          changed = 1;
+          break;
+        }
+    }
+    if (d) closedir(d);
   }
-  char path[PATH_LEN + 32];
-  snprintf(path, sizeof(path), "/proc/%d/mem", target);
-  mem_fd = open(path, O_RDWR);
-  if (mem_fd < 0) die("open %s: %s", path, strerror(errno));
-  find_svc();
-  hdr.magic = SNAP_MAGIC;
-  hdr.pid = target;
-  dump_threads();
-  assign_ctids();
-  dump_process();
-  dump_fds();
-  snprintf(path, sizeof(path), "%s/pages", dir);
-  int data = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-  if (data < 0) die("create %s: %s", path, strerror(errno));
-  dump_memory(data);
-  close(data);
-  snprintf(path, sizeof(path), "%s/index", dir);
-  int idx = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-  if (idx < 0) die("create %s", path);
-  write_all(idx, &hdr, sizeof(hdr));
-  write_all(idx, threads, sizeof(threads[0]) * (size_t)hdr.nthreads);
-  write_all(idx, vmas, sizeof(vmas[0]) * (size_t)hdr.nvmas);
-  write_all(idx, runs, sizeof(runs[0]) * (size_t)hdr.nruns);
-  write_all(idx, fds, sizeof(fds[0]) * (size_t)hdr.nfds);
-  close(idx);
-  uint64_t bytes = 0;
-  for (int i = 0; i < hdr.nruns; i++) bytes += runs[i].len;
-  fprintf(stderr, "ddsnap: saved %d threads, %d mappings, %d fds, %" PRIu64 " MB\n", hdr.nthreads, hdr.nvmas, hdr.nfds,
-          bytes >> 20);
-  if (kill_after) {
-    kill(target, SIGKILL);
-  } else {
-    for (int i = 0; i < seized_count; i++) ptrace(PTRACE_DETACH, seized[i], 0, 0);
+}
+
+static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
+  procs = xcalloc(MAX_PROCS, sizeof(*procs));
+  objs = xcalloc(MAX_OBJS, sizeof(*objs));
+  epolls = xcalloc(MAX_EPOLL, sizeof(*epolls));
+  vmas = xcalloc(MAX_VMAS, sizeof(*vmas));
+  for (int i = 0; i < MAX_OBJS; i++) sock_dups[i] = anon_dups[i] = -1;
+  long made = syscall(SYS_mkdirat, AT_FDCWD, dir, 0700);
+  if (made != 0 && made != -EEXIST) die("mkdir %s: %ld", dir, made);
+  pid_t list[MAX_PROCS];
+  int count;
+  collect_set(roots, nroots, list, &count);
+  // Stop everything before reading anything: the processes share objects.
+  for (int again = 1; again;) {
+    again = 0;
+    for (int i = 0; i < count; i++)
+      if (seize_process(list[i]) > 0) again = 1;
   }
+  set.magic = SNAP_MAGIC;
+  set.nprocs = count;
+  objdata = open_out(dir, "objects.data");
+  for (int i = 0; i < count; i++) {
+    struct snap_proc *p = &procs[i];
+    target = list[i];
+    p->vpid = target;
+    char path[PATH_LEN + 32];
+    snprintf(path, sizeof(path), "/proc/%d/mem", target);
+    mem_fd = (int)syscall(SYS_openat, AT_FDCWD, path, O_RDWR | O_CLOEXEC, 0);
+    if (mem_fd < 0) die("open %s", path);
+    pid_fd = (int)syscall(SYS_pidfd_open, target, 0);
+    if (pid_fd < 0) die("pidfd of %d", target);
+    find_svc();
+    // only this process's threads
+    pid_t all[sizeof(seized) / sizeof(seized[0])];
+    int nall = nseized;
+    memcpy(all, seized, sizeof(pid_t) * (size_t)nall);
+    nseized = 0;
+    snprintf(path, sizeof(path), "/proc/%d/task", target);
+    DIR *d = opendir(path);
+    struct dirent *e;
+    while (d && (e = readdir(d))) {
+      pid_t tid = (pid_t)atoi(e->d_name);
+      if (tid > 0) seized[nseized++] = tid;
+    }
+    if (d) closedir(d);
+    dump_threads(p);
+    nseized = nall;
+    memcpy(seized, all, sizeof(pid_t) * (size_t)nall);
+    dump_process_info(p);
+    dump_fds(p, i);
+    char name[64];
+    snprintf(name, sizeof(name), "p%d.pages", target);
+    int data = open_out(dir, name);
+    dump_memory(p, data);
+    syscall(SYS_close, data);
+    snprintf(name, sizeof(name), "p%d.idx", target);
+    int idx = open_out(dir, name);
+    write_all(idx, threads, sizeof(threads[0]) * (size_t)nthreads);
+    write_all(idx, vmas, sizeof(vmas[0]) * (size_t)nvmas);
+    write_all(idx, runs, sizeof(runs[0]) * (size_t)nruns);
+    write_all(idx, fds, sizeof(fds[0]) * (size_t)nfds);
+    syscall(SYS_close, idx);
+    syscall(SYS_close, mem_fd);
+    syscall(SYS_close, pid_fd);
+    say("dumped %d (%s): %d threads, %d mappings, %d fds", target, p->comm, nthreads, nvmas, nfds);
+  }
+  for (int i = 0; i < count; i++) {
+    procs[i].parent = -1;
+    for (int j = 0; j < count; j++)
+      if (procs[j].vpid == procs[i].vppid) procs[i].parent = j;
+  }
+  pair_sockets();
+  syscall(SYS_close, objdata);
+  int out = open_out(dir, "set");
+  write_all(out, &set, sizeof(set));
+  write_all(out, procs, sizeof(procs[0]) * (size_t)set.nprocs);
+  write_all(out, objs, sizeof(objs[0]) * (size_t)set.nobjs);
+  write_all(out, epolls, sizeof(epolls[0]) * (size_t)set.nepoll);
+  syscall(SYS_close, out);
+  int pairs = 0, external = 0;
+  for (int i = 0; i < set.nobjs; i++) {
+    if (objs[i].kind == OBJ_UNIX && objs[i].peer > i) pairs++;
+    if (objs[i].kind == OBJ_UNIX && objs[i].external) external++;
+  }
+  fprintf(stderr, "ddsnap: saved %d processes, %d objects (%d socket pairs, %d sockets leaving the set), %d epoll entries\n",
+          set.nprocs, set.nobjs, pairs, external, set.nepoll);
+  for (int i = 0; i < count; i++) {
+    if (kill_after) kill(list[i], SIGKILL);
+  }
+  if (!kill_after)
+    for (int i = 0; i < nseized; i++) ptrace(PTRACE_DETACH, seized[i], 0, 0);
   return 0;
 }
 
-/* ------------------------------------------------------------- restore */
+/* ============================================================= restore */
 
 struct frame {
   uint64_t robust_head, robust_len;
+  uint64_t go_addr, pad;
   siginfo_t info;
   ucontext_t uc;
 };
@@ -576,6 +1066,7 @@ struct frame {
 long ddsnap_clone(unsigned long flags, void *stack, int *ptid, unsigned long tls, int *ctid);
 void ddsnap_enter(void *frame_base) __attribute__((noreturn));
 
+// New threads wait on the barrier's go word, set their robust list and return into their saved state.
 __asm__(".text\n"
         ".global ddsnap_clone\n"
         ".type ddsnap_clone, %function\n"
@@ -585,38 +1076,44 @@ __asm__(".text\n"
         "  cbz x0, 1f\n"
         "  ret\n"
         "1:\n"
-        "  mov x9, sp\n"
-        "  ldr x0, [x9]\n"
-        "  ldr x1, [x9, #8]\n"
-        "  cbz x0, 2f\n"
-        "  mov x8, #99\n"
-        "  svc #0\n"
-        "2:\n"
-        "  add sp, sp, #16\n"
-        "  mov x8, #139\n"
-        "  svc #0\n"
-        "  brk #0\n"
-        ".size ddsnap_clone, . - ddsnap_clone\n"
+        "  mov x0, sp\n"
         ".global ddsnap_enter\n"
         ".type ddsnap_enter, %function\n"
         "ddsnap_enter:\n"
         "  mov sp, x0\n"
+        "  ldr x9, [sp, #16]\n"
+        "2:\n"
+        "  ldr w1, [x9]\n"
+        "  cbnz w1, 3f\n"
+        "  mov x0, x9\n"
+        "  mov x1, #0\n"  // FUTEX_WAIT (shared: the barrier lives in a memfd)
+        "  mov x2, #0\n"
+        "  mov x3, #0\n"
+        "  mov x8, #98\n"
+        "  svc #0\n"
+        "  b 2b\n"
+        "3:\n"
         "  ldr x0, [sp]\n"
         "  ldr x1, [sp, #8]\n"
-        "  cbz x0, 3f\n"
+        "  cbz x0, 4f\n"
         "  mov x8, #99\n"
         "  svc #0\n"
-        "3:\n"
-        "  add sp, sp, #16\n"
+        "4:\n"
+        "  add sp, sp, #32\n"
         "  mov x8, #139\n"
         "  svc #0\n"
         "  brk #0\n"
-        ".size ddsnap_enter, . - ddsnap_enter\n");
+        ".size ddsnap_clone, . - ddsnap_clone\n");
+
+static struct barrier *bar;
+static const char *snapdir;
+static char **self_argv;
 
 static void build_frame(struct frame *f, const struct snap_thread *t) {
   memset(f, 0, sizeof(*f));
   f->robust_head = t->robust_head;
   f->robust_len = t->robust_len;
+  f->go_addr = (uint64_t)&bar->go;
   mcontext_t *mc = &f->uc.uc_mcontext;
   for (int i = 0; i < 31; i++) mc->regs[i] = t->regs.regs[i];
   mc->sp = t->regs.sp;
@@ -624,7 +1121,7 @@ static void build_frame(struct frame *f, const struct snap_thread *t) {
   mc->pstate = t->regs.pstate;
   memcpy(&f->uc.uc_sigmask, &t->sigmask, sizeof(t->sigmask));
   f->uc.uc_stack = t->altstack;
-  if (f->uc.uc_stack.ss_flags & SS_ONSTACK) f->uc.uc_stack.ss_flags &= ~SS_ONSTACK;
+  f->uc.uc_stack.ss_flags &= ~SS_ONSTACK;
   struct fpsimd_context *fp = (struct fpsimd_context *)mc->__reserved;
   fp->head.magic = FPSIMD_MAGIC;
   fp->head.size = sizeof(*fp);
@@ -636,14 +1133,8 @@ static void build_frame(struct frame *f, const struct snap_thread *t) {
   end->size = 0;
 }
 
-struct own_map {
-  uint64_t start, end;
-  char name[64];
-};
-
 static int overlaps(uint64_t s1, uint64_t e1, uint64_t s2, uint64_t e2) { return s1 < e2 && s2 < e1; }
 
-// Our own mappings must not sit where the target's go; the vdso and vvar move to the target's addresses.
 static int collides(uint64_t *vdso, uint64_t *vdso_end, uint64_t *vvar, uint64_t *vvar_end) {
   FILE *f = fopen("/proc/self/maps", "r");
   char line[1024];
@@ -651,122 +1142,344 @@ static int collides(uint64_t *vdso, uint64_t *vdso_end, uint64_t *vvar, uint64_t
   while (f && fgets(line, sizeof(line), f)) {
     uint64_t s, e;
     if (sscanf(line, "%" SCNx64 "-%" SCNx64, &s, &e) != 2) continue;
-    if (strstr(line, "[vdso]")) {
+    int is_vdso = strstr(line, "[vdso]") != NULL, is_vvar = strstr(line, "[vvar]") != NULL;
+    if (is_vdso) {
       *vdso = s;
       *vdso_end = e;
-    } else if (strstr(line, "[vvar]")) {
+    } else if (is_vvar) {
       *vvar = s;
       *vvar_end = e;
     }
-    for (int i = 0; i < hdr.nvmas && !clash; i++) {
+    for (int i = 0; i < nvmas && !clash; i++) {
       if (vmas[i].kind == VMA_SKIP) continue;
-      if (overlaps(s, e, vmas[i].start, vmas[i].end)) {
-        if ((strstr(line, "[vdso]") && vmas[i].kind == VMA_VDSO) || (strstr(line, "[vvar]") && vmas[i].kind == VMA_VVAR))
-          continue;
-        clash = 1;
-        say("clash: own %s at %llx with target %s", strtok(line + strcspn(line, " "), "\n"),
-            (unsigned long long)vmas[i].start, vmas[i].path);
-      }
+      if (!overlaps(s, e, vmas[i].start, vmas[i].end)) continue;
+      if ((is_vdso && vmas[i].kind == VMA_VDSO) || (is_vvar && vmas[i].kind == VMA_VVAR)) continue;
+      clash = 1;
     }
   }
   if (f) fclose(f);
   return clash;
 }
 
-// Raw calls only: the guest's libc hooks keep descriptors of their own, which this closes.
-static void restore_fds(void) {
-  static int pipes[MAX_FDS][2], temp[MAX_FDS];
-  for (int i = 0; i < hdr.nfds; i++) pipes[i][0] = pipes[i][1] = -1;
-  for (int i = 0; i < hdr.nfds; i++) {
-    struct snap_fd *s = &fds[i];
-    long fd = -1;
-    if (s->kind == FD_FILE) {
-      int flags = (s->flags & ~(O_CREAT | O_TRUNC | O_EXCL | O_NOCTTY)) | O_CLOEXEC;
-      fd = syscall(SYS_openat, AT_FDCWD, s->path, flags, 0);
-      if (fd >= 0 && s->pos > 0) syscall(SYS_lseek, fd, s->pos, SEEK_SET);
-    } else if ((s->kind == FD_PIPE_R || s->kind == FD_PIPE_W) && s->pair >= 0) {
-      int r = s->kind == FD_PIPE_R ? i : s->pair, w = s->kind == FD_PIPE_W ? i : s->pair;
-      if (pipes[r][0] < 0) {
-        int p[2];
-        if (syscall(SYS_pipe2, p, O_CLOEXEC) == 0) {
-          pipes[r][0] = p[0];
-          pipes[w][1] = p[1];
-        }
-      }
-      long end = s->kind == FD_PIPE_R ? pipes[r][0] : pipes[w][1];
-      if (end >= 0) fd = syscall(SYS_fcntl, end, F_DUPFD_CLOEXEC, 2048);
-    }
-    if (fd < 0) fd = syscall(SYS_openat, AT_FDCWD, "/dev/null", O_RDWR | O_CLOEXEC, 0);
-    temp[i] = (int)syscall(SYS_fcntl, fd, F_DUPFD_CLOEXEC, 3000 + i);
+static void load_set(void) {
+  int in = open_in(snapdir, "set");
+  read_all(in, &set, sizeof(set), 0);
+  if (set.magic != SNAP_MAGIC) die("%s is not a snapshot", snapdir);
+  procs = xcalloc((size_t)set.nprocs, sizeof(*procs));
+  objs = xcalloc((size_t)set.nobjs + 1, sizeof(*objs));
+  epolls = xcalloc((size_t)set.nepoll + 1, sizeof(*epolls));
+  off_t at = sizeof(set);
+  read_all(in, procs, sizeof(procs[0]) * (size_t)set.nprocs, at);
+  at += (off_t)(sizeof(procs[0]) * (size_t)set.nprocs);
+  if (set.nobjs) read_all(in, objs, sizeof(objs[0]) * (size_t)set.nobjs, at);
+  at += (off_t)(sizeof(objs[0]) * (size_t)set.nobjs);
+  if (set.nepoll) read_all(in, epolls, sizeof(epolls[0]) * (size_t)set.nepoll, at);
+  syscall(SYS_close, in);
+}
+
+static void load_proc(int index) {
+  struct snap_proc *p = &procs[index];
+  char name[64];
+  snprintf(name, sizeof(name), "p%d.idx", p->vpid);
+  int in = open_in(snapdir, name);
+  nthreads = p->nthreads;
+  nvmas = p->nvmas;
+  nfds = p->nfds;
+  nruns = p->nruns;
+  vmas = xcalloc((size_t)nvmas + 1, sizeof(*vmas));
+  runs = xcalloc((size_t)nruns + 1, sizeof(*runs));
+  off_t at = 0;
+  read_all(in, threads, sizeof(threads[0]) * (size_t)nthreads, at);
+  at += (off_t)(sizeof(threads[0]) * (size_t)nthreads);
+  read_all(in, vmas, sizeof(vmas[0]) * (size_t)nvmas, at);
+  at += (off_t)(sizeof(vmas[0]) * (size_t)nvmas);
+  if (nruns) read_all(in, runs, sizeof(runs[0]) * (size_t)nruns, at);
+  at += (off_t)(sizeof(runs[0]) * (size_t)nruns);
+  read_all(in, fds, sizeof(fds[0]) * (size_t)nfds, at);
+  syscall(SYS_close, in);
+}
+
+/* -------------------------------------------- the coordinator's objects */
+
+static int obj_fd(int id) { return OBJ_FD_BASE + id; }
+
+static void place(int fd, int id) {
+  if (fd < 0) fd = (int)syscall(SYS_openat, AT_FDCWD, "/dev/null", O_RDWR, 0);
+  if (fd != obj_fd(id)) {
+    syscall(SYS_dup3, fd, obj_fd(id), 0);
     syscall(SYS_close, fd);
   }
-  for (int i = 0; i < hdr.nfds; i++)
-    for (int j = 0; j < 2; j++)
-      if (pipes[i][j] >= 0) syscall(SYS_close, pipes[i][j]);
-  for (int fd = 0; fd < 3000; fd++) syscall(SYS_close, fd);
-  for (int i = 0; i < hdr.nfds; i++) {
-    int flags = (fds[i].flags & O_CLOEXEC) ? O_CLOEXEC : 0;
-    if (syscall(SYS_dup3, temp[i], fds[i].fd, flags) < 0) die("dup fd %d", fds[i].fd);
+}
+
+static void send_pending(int fd, struct snap_obj *o, int data) {
+  if (!o->data_len) return;
+  char *buf = malloc(o->data_len);
+  read_all(data, buf, o->data_len, (off_t)o->data_off);
+  if (o->kind == OBJ_PIPE) {
+    syscall(SYS_fcntl, fd, F_SETPIPE_SZ, (long)(o->data_len + 65536));
+    write_all(fd, buf, o->data_len);
+  } else if (o->sotype == SOCK_STREAM) {
+    write_all(fd, buf, o->data_len);
+  } else {
+    for (uint64_t at = 0; at + 4 <= o->data_len;) {
+      uint32_t len;
+      memcpy(&len, buf + at, 4);
+      at += 4;
+      send(fd, buf + at, len, MSG_DONTWAIT | MSG_NOSIGNAL);
+      at += len;
+    }
+  }
+  free(buf);
+}
+
+// Creates every object once, at OBJ_FD_BASE + id, before any process is started.
+static void create_objects(void) {
+  int data = open_in(snapdir, "objects.data");
+  for (int i = 0; i < set.nobjs; i++) {
+    struct snap_obj *o = &objs[i];
+    int fd = -1;
+    switch (o->kind) {
+      case OBJ_PIPE: {
+        int p[2];
+        if (syscall(SYS_pipe2, p, 0) == 0) {
+          send_pending(p[1], o, data);
+          // The read end and the write end share the object id; descriptors pick their end by access mode.
+          syscall(SYS_dup3, p[1], OBJ_FD_BASE + MAX_OBJS + i, 0);
+          syscall(SYS_close, p[1]);
+          fd = p[0];
+        }
+        break;
+      }
+      case OBJ_UNIX:
+        if (o->listening) {
+          fd = socket(AF_UNIX, o->sotype, 0);
+          struct sockaddr_un a;
+          memset(&a, 0, sizeof(a));
+          a.sun_family = AF_UNIX;
+          memcpy(a.sun_path, o->name, (size_t)o->namelen);
+          if (o->name[0]) unlink(a.sun_path);
+          if (bind(fd, (struct sockaddr *)&a, (socklen_t)(sizeof(sa_family_t) + (size_t)o->namelen)) != 0 || listen(fd, 128) != 0)
+            say("listener %s: %s", o->name[0] ? o->name : o->name + 1, strerror(errno));
+        } else if (o->peer >= 0 && o->peer < i) {
+          break;  // made with its peer
+        } else {
+          int sv[2];
+          if (socketpair(AF_UNIX, o->sotype, 0, sv) == 0) {
+            if (o->peer > i) {
+              send_pending(sv[0], &objs[o->peer], data);
+              send_pending(sv[1], o, data);
+              place(sv[1], o->peer);
+            } else {
+              send_pending(sv[1], o, data);
+              syscall(SYS_close, sv[1]);  // the other end left the set: reads see end of file
+            }
+            fd = sv[0];
+          }
+        }
+        break;
+      case OBJ_SOCKET: {
+        int sv[2];
+        if (socketpair(AF_UNIX, o->sotype == SOCK_DGRAM ? SOCK_DGRAM : SOCK_STREAM, 0, sv) == 0) {
+          syscall(SYS_close, sv[1]);
+          fd = sv[0];
+        }
+        break;
+      }
+      case OBJ_EVENTFD:
+        fd = eventfd((unsigned)o->evcount, 0);
+        break;
+      case OBJ_TIMERFD:
+        fd = timerfd_create(o->clockid, 0);
+        if (fd >= 0 && (o->its.it_value.tv_sec || o->its.it_value.tv_nsec)) timerfd_settime(fd, 0, &o->its, NULL);
+        break;
+      case OBJ_SIGNALFD: {
+        sigset_t m;
+        sigemptyset(&m);
+        memcpy(&m, &o->sigmask, sizeof(o->sigmask));
+        fd = signalfd(-1, &m, 0);
+        break;
+      }
+      case OBJ_EPOLL:
+        fd = epoll_create1(0);
+        break;
+      case OBJ_INOTIFY:
+        fd = inotify_init1(0);
+        break;
+      case OBJ_MEMFILE: {
+        char *path = o->path, clean[PATH_LEN];
+        snprintf(clean, sizeof(clean), "%s", path);
+        char *del = strstr(clean, " (deleted)");
+        if (del) *del = 0;
+        if (!o->deleted && clean[0] == '/') fd = (int)syscall(SYS_openat, AT_FDCWD, clean, O_RDWR | O_CREAT | O_TRUNC, 0600);
+        // A neutral name: the native hook closes memfds it takes for its own handoff table at every exec.
+        if (fd < 0) fd = (int)syscall(SYS_memfd_create, "ddsnap", MFD_ALLOW_SEALING);
+        if (fd >= 0) {
+          char *buf = malloc(CHUNK);
+          for (uint64_t at = 0; at < o->data_len; at += CHUNK) {
+            size_t step = o->data_len - at > CHUNK ? CHUNK : o->data_len - at;
+            read_all(data, buf, step, (off_t)(o->data_off + at));
+            syscall(SYS_pwrite64, fd, buf, step, at);
+          }
+          free(buf);
+          syscall(SYS_ftruncate, fd, (long)o->size);
+        }
+        break;
+      }
+      case OBJ_DEV: {
+        char clean[PATH_LEN];
+        snprintf(clean, sizeof(clean), "%s", o->path);
+        if (!strncmp(clean, "/dev/kgsl", 9) || !strncmp(clean, "/dev/dri", 8) || !strncmp(clean, "/dev/dma_heap", 13) ||
+            strstr(clean, "binder"))
+          break;  // the GPU and binder come back elsewhere
+        fd = (int)syscall(SYS_openat, AT_FDCWD, clean, O_RDWR, 0);
+        if (fd < 0) fd = (int)syscall(SYS_openat, AT_FDCWD, clean, O_RDONLY, 0);
+        break;
+      }
+      default:
+        break;
+    }
+    if (o->kind == OBJ_UNIX && o->peer >= 0 && o->peer < i) continue;
+    place(fd, i);
+  }
+  syscall(SYS_close, data);
+}
+
+/* ------------------------------------------------- one process's restore */
+
+static void restore_fds(void) {
+  static int temp[MAX_FDS];
+  for (int i = 0; i < nfds; i++) {
+    struct snap_fd *s = &fds[i];
+    long fd = -1;
+    if (s->kind == FD_OBJ && s->obj >= 0) {
+      int src = obj_fd(s->obj);
+      if (objs[s->obj].kind == OBJ_PIPE && (s->status_flags & O_ACCMODE) == O_WRONLY) src = OBJ_FD_BASE + MAX_OBJS + s->obj;
+      fd = syscall(SYS_fcntl, src, F_DUPFD_CLOEXEC, 3000);
+      if (fd >= 0 && (s->status_flags & O_NONBLOCK)) syscall(SYS_fcntl, fd, F_SETFL, O_NONBLOCK);
+    } else if (s->kind == FD_FILE) {
+      int flags = (s->status_flags & ~(O_CREAT | O_TRUNC | O_EXCL | O_NOCTTY)) | O_CLOEXEC;
+      fd = syscall(SYS_openat, AT_FDCWD, s->path, flags, 0);
+      if (fd >= 0 && s->pos > 0) syscall(SYS_lseek, fd, s->pos, SEEK_SET);
+    }
+    if (fd < 0) fd = syscall(SYS_openat, AT_FDCWD, "/dev/null", O_RDWR | O_CLOEXEC, 0);
+    temp[i] = (int)syscall(SYS_fcntl, fd, F_DUPFD_CLOEXEC, 3000);
+    syscall(SYS_close, fd);
+  }
+  for (int i = 0; i < nfds; i++) {
+    if (syscall(SYS_dup3, temp[i], fds[i].fd, fds[i].cloexec ? O_CLOEXEC : 0) < 0) die("dup fd %d", fds[i].fd);
     syscall(SYS_close, temp[i]);
+  }
+}
+
+static void close_others(void) {
+  for (int fd = 0; fd < OBJ_FD_BASE + 2 * MAX_OBJS; fd++) {
+    if (fd == TRACE_FD || fd == PIDMAP_FD || fd == BARRIER_FD) continue;
+    int mine = 0;
+    for (int i = 0; i < nfds && !mine; i++)
+      if (fds[i].fd == fd) mine = 1;
+    if (!mine) syscall(SYS_close, fd);
+  }
+}
+
+// A shared epoll set shows the same registrations in every holder; the first holder in the set adds them,
+// with the descriptor numbers they were registered under there.
+static void restore_epolls(int index) {
+  for (int i = 0; i < set.nepoll; i++) {
+    struct snap_epoll *ep = &epolls[i];
+    if (ep->owner != index) continue;
+    int first = index;
+    for (int j = 0; j < set.nepoll; j++)
+      if (epolls[j].epoll_obj == ep->epoll_obj && epolls[j].owner < first) first = epolls[j].owner;
+    if (first != index) continue;
+    int epfd = -1;
+    for (int f = 0; f < nfds; f++)
+      if (fds[f].obj == ep->epoll_obj) epfd = fds[f].fd;
+    if (epfd < 0) continue;
+    struct epoll_event ev;
+    ev.events = ep->events;
+    ev.data.u64 = ep->data;
+    syscall(SYS_epoll_ctl, epfd, EPOLL_CTL_ADD, ep->tfd, &ev);
   }
 }
 
 static void move_special(uint64_t from, uint64_t from_end, uint64_t to, uint64_t to_end) {
   if (!from || !to || from == to) return;
-  if (from_end - from != to_end - to) die("vdso size changed: the kernel is not the one that made the snapshot");
-  if (mremap((void *)from, from_end - from, to_end - to, MREMAP_MAYMOVE | MREMAP_FIXED, (void *)to) == MAP_FAILED)
-    die("move vdso: %s", strerror(errno));
+  if (from_end - from != to_end - to) die("vdso size changed: not the kernel that made the snapshot");
+  if ((long)syscall(SYS_mremap, from, from_end - from, to_end - to, MREMAP_MAYMOVE | MREMAP_FIXED, to) < 0) die("move vdso");
 }
 
-static int cmd_restore(const char *dir, char **argv) {
-  char path[PATH_LEN + 32];
-  const char *log = getenv("DDSNAP_LOG");
-  if (log) {
-    int fd = open(log, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
-    if (fd >= 0 && fd != TRACE_FD) {
-      dup3(fd, TRACE_FD, O_CLOEXEC);
-      close(fd);
-    }
-  }
-  snprintf(path, sizeof(path), "%s/index", dir);
-  int idx = open(path, O_RDONLY | O_CLOEXEC);
-  if (idx < 0) die("open %s: %s", path, strerror(errno));
-  vmas = calloc(MAX_VMAS, sizeof(*vmas));
-  read_all(idx, &hdr, sizeof(hdr), 0);
-  if (hdr.magic != SNAP_MAGIC) die("%s is not a snapshot", dir);
-  off_t at = sizeof(hdr);
-  read_all(idx, threads, sizeof(threads[0]) * (size_t)hdr.nthreads, at);
-  at += (off_t)(sizeof(threads[0]) * (size_t)hdr.nthreads);
-  read_all(idx, vmas, sizeof(vmas[0]) * (size_t)hdr.nvmas, at);
-  at += (off_t)(sizeof(vmas[0]) * (size_t)hdr.nvmas);
-  runs = malloc(sizeof(runs[0]) * (size_t)(hdr.nruns + 1));
-  read_all(idx, runs, sizeof(runs[0]) * (size_t)hdr.nruns, at);
-  at += (off_t)(sizeof(runs[0]) * (size_t)hdr.nruns);
-  read_all(idx, fds, sizeof(fds[0]) * (size_t)hdr.nfds, at);
-  close(idx);
+struct pm_entry {
+  int32_t virt, real;
+};
+struct pm_table {
+  uint64_t magic;
+  int32_t count, fresh;
+  struct pm_entry e[16384];
+};
+#define PM_MAGIC 0x70616d6469706464ULL
 
-  struct frame *frames = aligned_alloc(16, sizeof(struct frame) * (size_t)hdr.nthreads);
-  char *stacks = aligned_alloc(16, (size_t)(hdr.nthreads + 1) * 16384);
-  if (!frames || !stacks) die("out of memory");
+static struct pm_table *pm_table;
+
+static void pm_register(int32_t virt, int32_t real) {
+  if (!pm_table) {
+    long p = syscall(SYS_mmap, 0, sizeof(struct pm_table), PROT_READ | PROT_WRITE, MAP_SHARED, PIDMAP_FD, 0);
+    if ((unsigned long)p > -4096UL) die("map the pid table");
+    pm_table = (struct pm_table *)p;
+  }
+  int32_t i = __atomic_fetch_add(&pm_table->count, 1, __ATOMIC_ACQ_REL);
+  if (i < 16384) {
+    pm_table->e[i].real = real;
+    __atomic_store_n(&pm_table->e[i].virt, virt, __ATOMIC_RELEASE);
+  }
+}
+
+static void spawn_process(int index);
+
+// Becomes process `index`: maps its memory, places its descriptors, starts its threads at the barrier.
+static void restore_process(int index) __attribute__((noreturn));
+static void restore_process(int index) {
+  struct snap_proc *p = &procs[index];
+  load_proc(index);
   uint64_t vdso = 0, vdso_end = 0, vvar = 0, vvar_end = 0;
   if (collides(&vdso, &vdso_end, &vvar, &vvar_end)) {
     int tries = getenv("DDSNAP_TRIES") ? atoi(getenv("DDSNAP_TRIES")) : 0;
-    if (tries >= 64) die("could not find a free layout");
-    char n[16];
+    if (tries >= 64) die("no free layout for %d", p->vpid);
+    char n[16], ix[16];
     snprintf(n, sizeof(n), "%d", tries + 1);
+    snprintf(ix, sizeof(ix), "%d", index);
     setenv("DDSNAP_TRIES", n, 1);
-    execv(argv[0], argv);
-    die("re-exec %s: %s", argv[0], strerror(errno));
+    char *args[] = {self_argv[0], "restore-proc", (char *)snapdir, ix, NULL};
+    execv(self_argv[0], args);
+    die("re-exec: %s", strerror(errno));
   }
-  say("restore: layout free after %s tries; vdso %llx vvar %llx", getenv("DDSNAP_TRIES") ? getenv("DDSNAP_TRIES") : "0",
-      (unsigned long long)vdso, (unsigned long long)vvar);
-  snprintf(path, sizeof(path), "%s/pages", dir);
-  int data = open(path, O_RDONLY | O_CLOEXEC);
-  if (data < 0) die("open %s: %s", path, strerror(errno));
-  data = fcntl(data, F_DUPFD_CLOEXEC, 4000);
+  unsetenv("DDSNAP_TRIES");
+  {
+    char have[256];
+    int n = 0;
+    for (int i = 0; i < set.nobjs && n < 200; i++)
+      if (syscall(SYS_fcntl, obj_fd(i), F_GETFD) < 0) n += snprintf(have + n, sizeof(have) - (size_t)n, " %d", i);
+    have[n] = 0;
+    say("process %d starts; object descriptors missing:%s", p->vpid, n ? have : " none");
+  }
+  bar = mmap(NULL, sizeof(struct barrier), PROT_READ | PROT_WRITE, MAP_SHARED, BARRIER_FD, 0);
+  if (bar == MAP_FAILED) die("map the barrier");
+  // Children are forked here, so the kernel sees the same parents.
+  for (int c = 0; c < set.nprocs; c++)
+    if (procs[c].parent == index) spawn_process(c);
+  pm_register(p->vpid, (int32_t)syscall(SYS_getpid));
+  if (p->vsid == p->vpid) syscall(SYS_setsid);
+  else if (p->vpgid == p->vpid) syscall(SYS_setpgid, 0, 0);
+
+  struct frame *frames = aligned_alloc(16, sizeof(struct frame) * (size_t)nthreads);
+  char *stacks = aligned_alloc(16, (size_t)(nthreads + 1) * 16384);
+  if (!frames || !stacks) die("out of memory");
+  char name[64];
+  snprintf(name, sizeof(name), "p%d.pages", p->vpid);
+  int data = open_in(snapdir, name);
+  data = (int)syscall(SYS_fcntl, data, F_DUPFD_CLOEXEC, 4000);
 
   uint64_t t_vdso = 0, t_vdso_end = 0, t_vvar = 0, t_vvar_end = 0;
-  for (int i = 0; i < hdr.nvmas; i++) {
+  for (int i = 0; i < nvmas; i++) {
     struct snap_vma *v = &vmas[i];
     if (v->kind == VMA_VDSO) {
       t_vdso = v->start;
@@ -780,72 +1493,75 @@ static int cmd_restore(const char *dir, char **argv) {
     }
     if (v->kind == VMA_SKIP) continue;
     size_t len = v->end - v->start;
-    void *want = (void *)v->start, *got;
+    long got;
     int prot = PROT_READ | PROT_WRITE;
-    if (v->kind == VMA_FILE_PRIVATE || v->kind == VMA_FILE_SHARED) {
-      int fd = open(v->path, (v->kind == VMA_FILE_SHARED && (v->prot & PROT_WRITE)) ? O_RDWR : O_RDONLY);
-      if (fd < 0) die("open %s: %s", v->path, strerror(errno));
-      int flags = (v->kind == VMA_FILE_SHARED ? MAP_SHARED : MAP_PRIVATE) | MAP_FIXED_NOREPLACE;
-      got = mmap(want, len, v->kind == VMA_FILE_SHARED ? (int)v->prot : prot, flags, fd, (off_t)v->offset);
-      close(fd);
-    } else if (v->kind == VMA_SHARED_COPY) {
-      got = mmap(want, len, prot, MAP_SHARED | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+    if (v->kind == VMA_SHARED_OBJ) {
+      got = syscall(SYS_mmap, v->start, len, v->prot, MAP_SHARED | MAP_FIXED_NOREPLACE, obj_fd(v->obj), v->offset);
+    } else if (v->kind == VMA_FILE_PRIVATE || v->kind == VMA_FILE_SHARED) {
+      int shared = v->kind == VMA_FILE_SHARED;
+      long fd = syscall(SYS_openat, AT_FDCWD, v->path, shared && (v->prot & PROT_WRITE) ? O_RDWR : O_RDONLY, 0);
+      if (fd < 0) die("open %s: %ld", v->path, fd);
+      got = syscall(SYS_mmap, v->start, len, shared ? (int)v->prot : prot, (shared ? MAP_SHARED : MAP_PRIVATE) | MAP_FIXED_NOREPLACE,
+                    fd, v->offset);
+      syscall(SYS_close, fd);
     } else {
-      got = mmap(want, len, prot, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+      got = syscall(SYS_mmap, v->start, len, prot, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
     }
-    if (got != want) die("map %llx-%llx %s: %s", (unsigned long long)v->start, (unsigned long long)v->end, v->path,
-                         got == MAP_FAILED ? strerror(errno) : "moved");
-    for (uint64_t r = v->data_off; r < v->data_off + v->pages; r++) read_all(data, (void *)runs[r].addr, runs[r].len,
-                                                                             (off_t)runs[r].data_off);
-    if (v->kind != VMA_FILE_SHARED && mprotect(want, len, (int)v->prot) != 0)
-      die("protect %llx %s: %s", (unsigned long long)v->start, v->path, strerror(errno));
+    if (got != (long)v->start)
+      die("map %llx-%llx %s: %ld (kind %u, object %d, fd %d open %ld)", (unsigned long long)v->start,
+          (unsigned long long)v->end, v->path, got, v->kind, v->obj, v->obj >= 0 ? obj_fd(v->obj) : -1,
+          v->obj >= 0 ? syscall(SYS_fcntl, obj_fd(v->obj), F_GETFD) : -1L);
+    for (uint64_t r = v->run_first; r < v->run_first + v->run_count; r++)
+      read_all(data, (void *)runs[r].addr, runs[r].len, (off_t)runs[r].data_off);
+    if (v->kind != VMA_SHARED_OBJ && v->kind != VMA_FILE_SHARED && syscall(SYS_mprotect, v->start, len, v->prot) != 0)
+      die("protect %llx %s", (unsigned long long)v->start, v->path);
   }
-  close(data);
-  say("restore: memory in place");
+  syscall(SYS_close, data);
 
   sigset_t all;
   sigfillset(&all);
   syscall(SYS_rt_sigprocmask, SIG_SETMASK, &all, NULL, 8);
   for (int sig = 1; sig <= 64; sig++) {
     if (sig == SIGKILL || sig == SIGSTOP) continue;
-    syscall(SYS_rt_sigaction, sig, &hdr.act[sig], NULL, 8);
+    syscall(SYS_rt_sigaction, sig, &p->act[sig], NULL, 8);
   }
   for (int r = 0; r < RLIM_NLIMITS; r++)
-    if (hdr.limits_read & (1u << r)) syscall(SYS_prlimit64, 0, r, &hdr.limits[r], NULL);
-  umask((mode_t)hdr.umask_value);
-  if (hdr.cwd[0] && syscall(SYS_chdir, hdr.cwd) != 0) say("chdir %s failed", hdr.cwd);
-
+    if (p->limits_read & (1u << r)) syscall(SYS_prlimit64, 0, r, &p->limits[r], NULL);
+  syscall(SYS_umask, p->umask_value);
+  if (p->cwd[0]) syscall(SYS_chdir, p->cwd);
   int main_index = 0;
-  for (int i = 0; i < hdr.nthreads; i++) {
+  for (int i = 0; i < nthreads; i++) {
     build_frame(&frames[i], &threads[i]);
     if (threads[i].main) main_index = i;
   }
-  say("restore: handlers, limits and frames ready");
   restore_fds();
-  say("restore: fds in place; vdso %llx -> %llx, vvar %llx -> %llx", (unsigned long long)vdso, (unsigned long long)t_vdso,
-      (unsigned long long)vvar, (unsigned long long)t_vvar);
+  restore_epolls(index);
+  close_others();
+  say("process %d (%s) in place as %ld", p->vpid, p->comm, syscall(SYS_getpid));
 
-  // Every syscall from here is raw: our own libc may still read the vdso address it cached.
+  // Raw calls only from here: our own libc may still read the vdso address it cached.
   move_special(vvar, vvar_end, t_vvar, t_vvar_end);
   move_special(vdso, vdso_end, t_vdso, t_vdso_end);
-  say("restore: vdso moved, starting %d threads", hdr.nthreads);
-
-  for (int i = 0; i < hdr.nthreads; i++) {
+  if (p->arm_addr) {
+    int (*arm)(int) = (int (*)(int))p->arm_addr;
+    if (arm(PIDMAP_FD) != 0) say("pid translation not armed in %d", p->vpid);
+  }
+  for (int i = 0; i < nthreads; i++) {
     if (i == main_index) continue;
     struct snap_thread *t = &threads[i];
     char *top = stacks + (size_t)(i + 1) * 16384;
     struct frame *f = (struct frame *)(((uintptr_t)top - sizeof(struct frame)) & ~(uintptr_t)15);
     *f = frames[i];
     unsigned long flags = CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD | CLONE_SYSVSEM | CLONE_SETTLS;
+    // glibc's own raw calls use the real tid it keeps; the libc calls programs make translate.
     if (t->ctid) flags |= CLONE_CHILD_SETTID | CLONE_CHILD_CLEARTID;
     long r = ddsnap_clone(flags, f, NULL, t->tls, (int *)t->ctid);
-    say("restore: thread %d is now %ld (pc %llx)", t->tid, r, (unsigned long long)t->regs.pc);
-    if (r < 0) _exit(70);
+    if (r < 0) die("thread: %ld", r);
+    pm_register(t->tid, (int32_t)r);
     if (t->comm[0]) {
-      char p[64];
-      int n = snprintf(p, sizeof(p), "/proc/self/task/%ld/comm", r);
-      (void)n;
-      int fd = (int)syscall(SYS_openat, AT_FDCWD, p, O_WRONLY);
+      char cp[64];
+      snprintf(cp, sizeof(cp), "/proc/self/task/%ld/comm", r);
+      long fd = syscall(SYS_openat, AT_FDCWD, cp, O_WRONLY, 0);
       if (fd >= 0) {
         syscall(SYS_write, fd, t->comm, strlen(t->comm));
         syscall(SYS_close, fd);
@@ -853,23 +1569,125 @@ static int cmd_restore(const char *dir, char **argv) {
     }
   }
   struct snap_thread *m = &threads[main_index];
-  if (m->ctid) {
-    long tid = syscall(SYS_set_tid_address, (int *)m->ctid);
-    *(int *)m->ctid = (int)tid;
-  }
-  if (m->comm[0]) syscall(SYS_prctl, PR_SET_NAME, m->comm, 0, 0, 0);
-  say("restore: entering main thread at pc %llx", (unsigned long long)m->regs.pc);
+  if (m->ctid) *(int *)m->ctid = (int)syscall(SYS_set_tid_address, m->ctid);
+  if (p->comm[0]) syscall(SYS_prctl, PR_SET_NAME, p->comm);
+  __atomic_add_fetch(&bar->ready, 1, __ATOMIC_ACQ_REL);
+  syscall(SYS_futex, &bar->ready, FUTEX_WAKE, 1);
   if (!getenv("DDSNAP_KEEP_TRACE")) syscall(SYS_close, TRACE_FD);
+  syscall(SYS_close, PIDMAP_FD);
+  syscall(SYS_close, BARRIER_FD);
   __asm__ volatile("msr tpidr_el0, %0" ::"r"(m->tls));
-  char *main_top = stacks + (size_t)(hdr.nthreads + 1) * 16384;
+  char *main_top = stacks + (size_t)(nthreads + 1) * 16384;
   struct frame *f = (struct frame *)(((uintptr_t)main_top - sizeof(struct frame)) & ~(uintptr_t)15);
   *f = frames[main_index];
   ddsnap_enter(f);
 }
 
+static void spawn_process(int index) {
+  long pid = syscall(SYS_clone, SIGCHLD, 0, 0, 0, 0);
+  if (pid < 0) die("fork: %ld", pid);
+  if (pid == 0) {
+    char ix[16];
+    snprintf(ix, sizeof(ix), "%d", index);
+    char *args[] = {self_argv[0], "restore-proc", (char *)snapdir, ix, NULL};
+    // A fresh image per process: the coordinator's heap holds every table.
+    execv(self_argv[0], args);
+    die("exec: %s", strerror(errno));
+  }
+}
+
+static void open_trace(void) {
+  const char *log = getenv("DDSNAP_LOG");
+  if (!log) return;
+  int fd = open(log, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+  if (fd >= 0 && fd != TRACE_FD) {
+    syscall(SYS_dup3, fd, TRACE_FD, 0);
+    close(fd);
+  }
+}
+
+static int cmd_restore(void) {
+  load_set();
+  struct rlimit nofile;
+  getrlimit(RLIMIT_NOFILE, &nofile);
+  nofile.rlim_cur = nofile.rlim_max;
+  setrlimit(RLIMIT_NOFILE, &nofile);
+  char pmpath[PATH_LEN];
+  const char *root = getenv("DDNATV_ROOT");
+  snprintf(pmpath, sizeof(pmpath), "%s/tmp/.dd-pidmap", root ? root : "");
+  int pmfd = (int)syscall(SYS_openat, AT_FDCWD, pmpath, O_RDWR | O_CREAT | O_TRUNC, 0600);
+  if (pmfd < 0) die("create %s", pmpath);
+  struct pm_table *pm = calloc(1, sizeof(*pm));
+  pm->magic = PM_MAGIC;
+  write_all(pmfd, pm, sizeof(*pm));
+  free(pm);
+  syscall(SYS_dup3, pmfd, PIDMAP_FD, 0);
+  syscall(SYS_close, pmfd);
+  int bfd = (int)syscall(SYS_memfd_create, "ddsnap-barrier", 0);
+  syscall(SYS_ftruncate, bfd, (long)sizeof(struct barrier));
+  syscall(SYS_dup3, bfd, BARRIER_FD, 0);
+  syscall(SYS_close, bfd);
+  bar = mmap(NULL, sizeof(struct barrier), PROT_READ | PROT_WRITE, MAP_SHARED, BARRIER_FD, 0);
+  create_objects();
+  for (int i = 0; i < set.nobjs; i++)
+    say("object %d kind %d at %d: %ld (%s)", i, objs[i].kind, obj_fd(i), syscall(SYS_fcntl, obj_fd(i), F_GETFD), objs[i].path);
+  say("restore: %d processes, %d objects", set.nprocs, set.nobjs);
+  for (int i = 0; i < set.nprocs; i++)
+    if (procs[i].parent < 0) spawn_process(i);
+  for (;;) {
+    int ready = __atomic_load_n(&bar->ready, __ATOMIC_ACQUIRE);
+    if (ready >= set.nprocs) break;
+    struct timespec t = {1, 0};
+    syscall(SYS_futex, &bar->ready, FUTEX_WAIT, ready, &t);
+    int status;
+    if (waitpid(-1, &status, WNOHANG) > 0) die("a process died while being restored (status %x)", status);
+  }
+  say("restore: all processes ready, starting them");
+  __atomic_store_n(&bar->go, 1, __ATOMIC_RELEASE);
+  syscall(SYS_futex, &bar->go, FUTEX_WAKE, 0x7fffffff);
+  for (int fd = OBJ_FD_BASE; fd < OBJ_FD_BASE + 2 * MAX_OBJS; fd++) syscall(SYS_close, fd);
+  // Stay as the parent of the processes whose parent was outside the set.
+  int status = 0;
+  while (waitpid(-1, &status, 0) > 0) {
+  }
+  return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+}
+
+// Raw calls see host paths; in a native guest the guest's root is a directory of the host.
+static char *host_path(const char *path) {
+  static char out[PATH_LEN];
+  const char *root = getenv("DDNATV_ROOT");
+  size_t r = root ? strlen(root) : 0;
+  while (r > 1 && root[r - 1] == '/') r--;
+  if (path[0] == '/' && r > 1 && strncmp(path, root, r) != 0) snprintf(out, sizeof(out), "%.*s%s", (int)r, root, path);
+  else snprintf(out, sizeof(out), "%s", path);
+  return strdup(out);
+}
+
 int main(int argc, char **argv) {
-  if (argc >= 4 && !strcmp(argv[1], "dump")) return cmd_dump((pid_t)atoi(argv[2]), argv[3], argc > 4 && !strcmp(argv[4], "--kill"));
-  if (argc >= 3 && !strcmp(argv[1], "restore")) return cmd_restore(argv[2], argv);
-  fprintf(stderr, "usage: ddsnap dump <pid> <dir> [--kill] | ddsnap restore <dir>\n");
+  self_argv = argv;
+  if (argc >= 3) argv[2] = host_path(argv[2]);
+  if (argc >= 4 && !strcmp(argv[1], "dump")) {
+    int kill_after = 0, first = 3;
+    if (!strcmp(argv[3], "--kill")) {
+      kill_after = 1;
+      first = 4;
+    }
+    pid_t roots[MAX_PROCS];
+    int n = 0;
+    for (int i = first; i < argc && n < MAX_PROCS; i++) roots[n++] = (pid_t)atoi(argv[i]);
+    return cmd_dump(argv[2], kill_after, roots, n);
+  }
+  if (argc >= 3 && !strcmp(argv[1], "restore")) {
+    snapdir = argv[2];
+    open_trace();
+    return cmd_restore();
+  }
+  if (argc >= 4 && !strcmp(argv[1], "restore-proc")) {
+    snapdir = argv[2];
+    load_set();
+    restore_process(atoi(argv[3]));
+  }
+  fprintf(stderr, "usage: ddsnap dump <dir> [--kill] <pid>... | ddsnap restore <dir>\n");
   return 2;
 }

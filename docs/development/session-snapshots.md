@@ -60,13 +60,42 @@ memory pressure but not the app being killed.
    (threads in a mutex and condition variable hand-off, a thread 200 calls deep, a 64 MB heap and
    a log file) carried on after being killed and restored on the Thor, and its deep thread returned
    the right value through all 200 old frames. Its pid changed.
-2. Pid and tid translation in the preload (libc hooks plus a seccomp trap for raw syscalls), then a
-   set of processes with the pipes, socket pairs, memfds and shared memory between them, starting
-   with a Wine console program and its `wineserver`.
+2. A whole process set. An idle Steam session on the Thor is 48 processes and 310 threads; most
+   are exec-handoff workers (Android app processes whose parent is zygote and which hold a binder
+   descriptor), the rest are real children of other session processes. Between them: about 300
+   unix sockets, 110 eventfds, 60 epoll sets, 50 pidfds, 20 inotify instances, timerfds, signalfds
+   and a hundred shared memory files. Plan:
+   - The dump stops every thread of every process first, then records objects by identity
+     (`mnt_id` and `ino` from `fdinfo`), with pipe contents copied through `tee` and socket queues
+     read through `pidfd_getfd` dups. `sock_diag` is denied to apps, so socket peers are found by
+     draining both queues and sending a token; the originals are killed afterwards anyway.
+     Epoll registrations, timer settings, eventfd counts and pidfd targets come from `fdinfo`.
+     Inotify watches cannot be mapped back to paths without `CAP_DAC_READ_SEARCH` and come back
+     empty. Network sockets come back closed, so clients reconnect.
+   - A coordinator creates every shared object, then recreates the same topology: workers are
+     requested from the app through the handoff protocol, children are forked by their restored
+     parent. Each process restorer gets its descriptors over a unix socket, may re-execute itself
+     until its own mappings are clear of the process's, rebuilds the process and waits at a
+     barrier until every process is ready.
+   - Pids and tids cannot be chosen, so each restored process sees its old ones through a table
+     in the preload: a seccomp filter traps the pid-carrying system calls (`getpid`, `gettid`,
+     `getppid`, `kill`, `tgkill`, `wait4`, `waitid`, `pidfd_open` and the like) and a `SIGSYS`
+     handler translates them; the filter lets the handler's own `svc` through by instruction
+     pointer. A new process whose real pid collides with an old one gets a fresh virtual pid.
+     `/proc/<pid>` paths are translated by the native hook.
+3. Driver and links (below), then the GPU.
 3. The links that leave the guest, all DroidDeck's own: the Wayland compositor, PulseAudio, the
    DirectAudio relay, input rings, the spawn socket and the handoff workers' binder.
-4. A Vulkan layer under DXVK, zink and ANGLE that wraps handles, records object state, reads back
-   device memory at checkpoint and rebuilds it into a fresh driver (`VK_EXT_map_memory_placed` keeps
-   mappings at their addresses; Turnip has it).
+4. GPU state. A Vulkan layer cannot do it: the loader above any layer keeps the old driver's
+   handles. It has to be the driver itself, an ICD shim that the loader loads in place of Turnip
+   and that loads Turnip. The shim hands out its own handles, records every object's create info,
+   descriptor writes and fence and timeline state, and at checkpoint waits for the device to go
+   idle and reads each allocation back raw through a buffer bound over it (raw bytes keep tiling
+   and UBWC metadata valid for the same driver and GPU). After a restore it creates a new instance
+   and device in the same Turnip, recreates everything in dependency order, maps memory at the old
+   addresses with `VK_EXT_map_memory_placed` and returns `VK_ERROR_OUT_OF_DATE_KHR` once so
+   swapchains are rebuilt. Turnip's own threads in the snapshot are not restarted. The Mali bridge
+   was tried as an alternative on the Thor: its server does create an Adreno device, but gamescope
+   needs `VK_EXT_external_memory_dma_buf`, which the Adreno driver does not offer through it.
 5. The DroidDeck side: suspend to storage from the session menu, and at the next start a choice
    between restoring the snapshot and starting fresh, which deletes it.
