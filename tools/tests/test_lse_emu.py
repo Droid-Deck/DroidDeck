@@ -28,20 +28,35 @@ class LseEmuTest(unittest.TestCase):
         cls.program = out / "lse-test"
         subprocess.run(["aarch64-linux-gnu-gcc", "-O1", "-march=armv8.1-a", "-Wall", "-Wextra", "-Werror", "-pthread",
                         str(Path(__file__).with_name("lse_emu_test.c")), "-o", str(cls.program)], check=True)
+        cls.early_library = out / "liblse_emu_early.so"
+        subprocess.run(["aarch64-linux-gnu-gcc", "-shared", "-fPIC", "-O1", "-march=armv8.1-a", "-Wall", "-Wextra", "-Werror",
+                        str(Path(__file__).with_name("lse_emu_early_dependency.c")), "-o", str(cls.early_library)], check=True)
+        cls.early_program = out / "lse-early-test"
+        subprocess.run(["aarch64-linux-gnu-gcc", "-O1", "-Wall", "-Wextra", "-Werror",
+                        str(Path(__file__).with_name("lse_emu_early_main.c")), "-L", str(out),
+                        "-Wl,--no-as-needed", "-llse_emu_early", "-Wl,-rpath,$ORIGIN", "-o", str(cls.early_program)], check=True)
 
     @classmethod
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def run_on(self, cpu, *env, threads=4):
+    def run_on(self, cpu, *env, threads=4, program=None):
         command = ["qemu-aarch64", "-cpu", cpu, "-L", str(SYSROOT)]
         for item in env:
             command += ["-E", item]
-        return subprocess.run(command + [str(self.program), str(threads)], capture_output=True, text=True, timeout=120)
+        args = [str(program or self.program)]
+        if program is None:
+            args.append(str(threads))
+        return subprocess.run(command + args, capture_output=True, text=True, timeout=120)
 
     def test_an_armv8_0_cpu_faults_without_the_emulator(self):
         result = self.run_on("cortex-a57")
         self.assertEqual(result.returncode, -4, result.stdout + result.stderr)
+
+    def test_dependency_constructor_can_execute_lse_before_preload_init(self):
+        result = self.run_on("cortex-a57", f"LD_PRELOAD={self.library}", "LSE_EMU=1", program=self.early_program)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("early lse ok", result.stdout)
 
     def test_trapping_alone_runs_every_form_on_an_armv8_0_cpu(self):
         result = self.run_on("cortex-a57", f"LD_PRELOAD={self.library}", "LSE_EMU=1", "LSE_EMU_STATS=1")

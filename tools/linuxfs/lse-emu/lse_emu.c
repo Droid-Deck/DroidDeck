@@ -562,6 +562,7 @@ static void resolve(void) {
 static volatile int           active, app_valid;
 static void * volatile        app_h;
 static volatile unsigned long app_f;
+static sigset_t                app_mask;
 struct ksa { void *h; unsigned long f; void *restorer; uint64_t mask; };
 
 int sigaction(int sig, const struct sigaction *act, struct sigaction *old) {
@@ -569,10 +570,18 @@ int sigaction(int sig, const struct sigaction *act, struct sigaction *old) {
     if (!active || sig != SIGILL) return real_sigaction(sig, act, old);
     if (old) {
         memset(old, 0, sizeof *old);
-        if (app_valid) { old->sa_sigaction = app_h; old->sa_flags = (int)(app_f & ~(unsigned long)SA_RESTORER); }
-        else old->sa_handler = SIG_DFL;
+        if (app_valid) {
+            old->sa_sigaction = app_h;
+            old->sa_flags = (int)(app_f & ~(unsigned long)SA_RESTORER);
+            old->sa_mask = app_mask;
+        } else old->sa_handler = SIG_DFL;
     }
-    if (act) { app_h = (void *)act->sa_sigaction; app_f = (unsigned long)act->sa_flags; app_valid = 1; }
+    if (act) {
+        app_h = (void *)act->sa_sigaction;
+        app_f = (unsigned long)act->sa_flags;
+        app_mask = act->sa_mask;
+        app_valid = 1;
+    }
     return 0;
 }
 
@@ -628,9 +637,19 @@ long syscall(long n, ...) {
             struct ksa *act = (struct ksa *)a[1], *old = (struct ksa *)a[2];
             if (old) {
                 memset(old, 0, sizeof *old);
-                if (app_valid) { old->h = app_h; old->f = app_f; }
+                if (app_valid) {
+                    old->h = app_h;
+                    old->f = app_f;
+                    memcpy(&old->mask, &app_mask, sizeof old->mask);
+                }
             }
-            if (act) { app_h = act->h; app_f = act->f; app_valid = 1; }
+            if (act) {
+                app_h = act->h;
+                app_f = act->f;
+                memset(&app_mask, 0, sizeof app_mask);
+                memcpy(&app_mask, &act->mask, sizeof act->mask);
+                app_valid = 1;
+            }
             return 0;
         }
         if (n == SYS_rt_sigprocmask && a[1] && a[3] == 8 && a[0] != SIG_UNBLOCK) {
@@ -682,10 +701,23 @@ static void on_sigill(int sig, siginfo_t *si, void *ctx) {
         else                    ((void (*)(int))h)(sig);
         return;
     }
-    struct sigaction dfl; memset(&dfl, 0, sizeof dfl);
-    dfl.sa_handler = SIG_DFL;
-    real_sigaction(SIGILL, &dfl, NULL);
+    struct ksa dfl = { (void *)SIG_DFL, 0, 0, 0 };
+    sc(SYS_rt_sigaction, SIGILL, (long)&dfl, 0, 8, 0, 0);
 }
+
+/* ======================= early install ==================================== */
+
+// A dependency may execute LSE in its constructor before this preload's constructor.
+static void early_target(void) {}
+static void (*early_install(uint64_t hwcap))(void) {
+    if (!(hwcap & HWCAP_ATOMICS) && sc(SYS_getuid, 0, 0, 0, 0, 0, 0) != 0) {
+        struct ksa k = { (void *)on_sigill, SA_SIGINFO | SA_ONSTACK | SA_NODEFER, 0, 0 };
+        if (sc(SYS_rt_sigaction, SIGILL, (long)&k, 0, 8, 0, 0) == 0) active = 1;
+    }
+    return early_target;
+}
+__attribute__((visibility("hidden"))) void lse_emu_early(void) __attribute__((ifunc("early_install")));
+void (*volatile lse_emu_early_ref)(void) = lse_emu_early;
 
 /* ======================= init / fini ====================================== */
 
@@ -715,14 +747,31 @@ static int skipped(void) {                               // LSE_EMU_SKIP=name:na
     return 0;
 }
 
+static void disable_early(void) {
+    if (!active) return;
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    if (app_valid) {
+        if (app_f & SA_SIGINFO) sa.sa_sigaction = app_h;
+        else sa.sa_handler = app_h;
+        sa.sa_flags = (int)(app_f & ~(unsigned long)SA_RESTORER);
+        sa.sa_mask = app_mask;
+    } else {
+        sa.sa_handler = SIG_DFL;
+    }
+    real_sigaction(SIGILL, &sa, NULL);
+    active = 0;
+}
+
 __attribute__((constructor)) static void init(void) {
     resolve();
     if (getauxval(AT_HWCAP) & HWCAP_ATOMICS) return;     // CPU has real LSE
     
-    // Exit silently if LSE_EMU is missing or not set to "1"
+    // Keep the early handler only when the session explicitly enables emulation.
     const char *emu_env = getenv("LSE_EMU");
     if (!emu_env || emu_env[0] != '1') {
-        return; 
+        disable_early();
+        return;
     } 
 
     struct sigaction sa; memset(&sa, 0, sizeof sa);
