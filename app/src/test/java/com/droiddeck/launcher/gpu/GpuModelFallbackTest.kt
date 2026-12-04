@@ -35,6 +35,8 @@ class GpuModelFallbackTest {
         assertEquals("Adreno X1-45", GpuInfo.x1Name(raw = "Adreno X1-45"))
         assertEquals("Adreno X1-45", GpuInfo.x1Name(vulkan = "Adreno(TM) X1-45"))
         assertEquals("Adreno X1-45", GpuInfo.x1Name(platform = "purwa"))
+        assertEquals("Adreno X1-45", GpuInfo.x1Name(platform = "unknown", qtiSoc = "purwa"))
+        assertEquals("Adreno X1-85", GpuInfo.x1Name(platform = "unknown", qtiSoc = "hamoa"))
         assertEquals("Adreno X1-45", GpuInfo.x1Name(raw = "X1-45", platform = "hamoa"))
         assertEquals("Adreno X1", GpuInfo.x1Name(raw = "Adreno 741", platform = "unknown"))
         assertEquals("Adreno X1", GpuInfo.x1Name())
