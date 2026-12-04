@@ -9,7 +9,7 @@ export MOZ_ENABLE_WAYLAND=1 MOZ_USE_XINPUT2=1
 export SHELL=/bin/bash
 export MOZ_DISABLE_CONTENT_SANDBOX=1 MOZ_DISABLE_GMP_SANDBOX=1 MOZ_DISABLE_RDD_SANDBOX=1
 export MOZ_DISABLE_SOCKET_PROCESS_SANDBOX=1 MOZ_DISABLE_UTILITY_SANDBOX=1
-export MOZ_SHM_NO_SEALS=1
+export MOZ_SHM_NO_SEALS=1 MOZ_CRASHREPORTER_DISABLE=1
 export QTWEBENGINE_DISABLE_SANDBOX=1
 export KWIN_COMPOSE=Q QT_QUICK_BACKEND=software LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
 export KWIN_USE_OVERLAYS=0
@@ -142,11 +142,10 @@ Exec=konsole -e /usr/local/bin/droiddeck-steam-x64
 Icon=steam
 Categories=System;
 ENTRY
-python3 /usr/local/bin/droiddeck-pad-defaults 2>&1 | sed 's/^/[pads] /'
-( while sleep 30; do python3 /usr/local/bin/droiddeck-pad-defaults 2>&1 | sed 's/^/[pads] /'; done ) &
+python3 /usr/local/bin/droiddeck-pad-defaults --every 30 &
 python3 /usr/local/bin/droiddeck-desktop-gpu 2>&1 | sed 's/^/[gpu] /'
 /usr/local/bin/droiddeck-desktop-window-rules 2>&1 | sed 's/^/[rules] /'
-( python3 /usr/local/bin/droiddeck-library-perms 2>&1 | sed 's/^/[perms] /' ) &
+python3 /usr/local/bin/droiddeck-library-perms 2>&1 &
 mkdir -p /usr/local/share/applications
 cat > /usr/local/share/applications/droiddeck-ime.desktop <<'ENTRY'
 [Desktop Entry]
@@ -175,6 +174,15 @@ fi
 if command -v flatpak >/dev/null 2>&1 && [ ! -d /var/lib/pacman ]; then
   FLATPAK_BWRAP=/usr/local/bin/droiddeck-bwrap flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo >/dev/null 2>&1 &
 fi
+# Android counts the desktop's programs against an app's limit of 32. Off unless the user turns them
+# back on in Autostart: Discover's update notifier (the packages follow DroidDeck's releases, and it
+# keeps PackageKit running as root), GeoClue's demo agent (nothing asks for a location) and the
+# global-menu proxy (the panel has no global menu).
+mkdir -p "$HOME/.config/autostart"
+for entry in org.kde.discover.notifier geoclue-demo-agent gmenudbusmenuproxy; do
+  [ -e "$HOME/.config/autostart/$entry.desktop" ] ||
+    printf '[Desktop Entry]\nType=Application\nName=%s\nHidden=true\n' "$entry" > "$HOME/.config/autostart/$entry.desktop"
+done
 skel_done=$HOME/.local/share/droiddeck/skel-copied
 if [ -d /etc/skel ] && [ ! -e "$skel_done" ]; then
   cp -rn /etc/skel/. "$HOME/" 2>/dev/null
@@ -233,7 +241,12 @@ return_gaming=/run/droiddeck/return-gaming
 mkdir -p /run/droiddeck
 rm -f "$return_gaming"
 echo "== droiddeck-desktop: Plasma on $WAYLAND_DISPLAY"
-dbus-run-session -- startplasma-wayland
+as_user=
+if [ "${DD_DESKTOP_USER:-}" = 1 ] && [ -n "${DDNATV_ROOT:-}" ]; then
+  as_user=/usr/local/bin/droiddeck-user
+  echo "== droiddeck-desktop: Plasma runs as an ordinary user"
+fi
+$as_user dbus-run-session -- startplasma-wayland
 rc=$?
 /usr/local/bin/droiddeck-pipewire stop
 echo "== droiddeck-desktop: Plasma ended ($rc)"

@@ -258,8 +258,10 @@ and `--rate` (120 samples a second); `--pressure` and tilt take `FROM:TO` ranges
 `--tilt-x=-30:30` when they start negative. A gesture lasts at most 30 s. `UINPUT_UNAVAILABLE`
 means the shell has no `uinput` or cannot write `/dev/uinput`, `NO_VIEWPORT` that there is no
 internal display or it is off, and `UINPUT_FAILED` that `uinput` stopped early; all three exit 3.
-It needs Android 14 QPR2 or later: the `uinput` of Android 12 to 14 QPR1 takes only numeric codes
-and the USB or Bluetooth bus, so there the pen ends with `UINPUT_FAILED`.
+The `uinput` of Android 12 to 14 QPR1 takes only numeric codes, the USB or Bluetooth bus and no
+`sync` command. Below SDK 34 the pen and the gamepad send that form, with the pen on the USB bus,
+and success is a clean exit. On SDK 34, which spans both sides of QPR2, the named form goes first
+and is resent in that form when `uinput` rejects it before registering the device.
 
 ## State (schema 2)
 

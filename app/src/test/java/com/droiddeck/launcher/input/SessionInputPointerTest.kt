@@ -46,6 +46,7 @@ class SessionInputPointerTest {
         CompositorShadow.pointers.clear()
         CompositorShadow.events.clear()
         CompositorShadow.keys.clear()
+        CompositorShadow.ordered.clear()
         WriterShadow.mouse.clear()
         WriterShadow.beforeWheel = null
     }
@@ -151,7 +152,8 @@ class SessionInputPointerTest {
         fun hardwareCtrl(down: Boolean) = ReflectionHelpers.callInstanceMethod<Unit>(activity, "sendGuestKey",
             ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, 97),
             ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, down),
-            ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, 8))
+            ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, 8),
+            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, false))
         output.key(29, true)
         hardwareCtrl(true)
         hardwareCtrl(false)
@@ -249,10 +251,26 @@ class SessionInputPointerTest {
     @Test fun wowFieldSelectionPreservesCtrlHeldByTheInputProfile() {
         output.key(29, true)
         ReflectionHelpers.callInstanceMethod<Unit>(activity, "selectGameField",
-            ReflectionHelpers.ClassParameter.from(IntArray::class.java, intArrayOf(46)))
-        assertEquals(listOf(29 to 1, 30 to 1, 30 to 0, 46 to 1, 46 to 0), CompositorShadow.keys)
+            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, true))
+        assertEquals(listOf("select:true"), CompositorShadow.ordered)
+        assertEquals(listOf(29 to 1), CompositorShadow.keys)
         output.key(29, false)
-        assertEquals(29 to 0, CompositorShadow.keys.last())
+        assertEquals(listOf(29 to 1, 29 to 0), CompositorShadow.keys)
+    }
+
+    @Test fun wowChatQueuesCaretKeysBeforeAtomicTextAndSubmit() {
+        ReflectionHelpers.setField(activity, "keyboard",
+            KeyboardHost(activity, { false }, WaylandCompositor::textInputCommit))
+        fun send(replace: Boolean) = ReflectionHelpers.callInstanceMethod<Unit>(activity, "sendWowChat",
+            ReflectionHelpers.ClassParameter.from(String::class.java, "中文"),
+            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType!!, replace))
+        send(true)
+        assertEquals(listOf("select:false", "submit:中文"),
+            CompositorShadow.ordered)
+        CompositorShadow.ordered.clear()
+        send(false)
+        assertEquals(listOf("key:107:1", "key:107:0", "submit:中文"), CompositorShadow.ordered)
+        assertEquals(emptyList<Pair<Int, Int>>(), CompositorShadow.keys)
     }
 
     @Test fun horizontalWheelFinishesBeforeRawMouseDestruction() {
@@ -311,10 +329,15 @@ class SessionInputPointerTest {
             val pointers = mutableListOf<Triple<Int, Int, Int>>()
             val events = mutableListOf<Triple<Int, Int, Int>>()
             val keys = mutableListOf<Pair<Int, Int>>()
+            val ordered = mutableListOf<String>()
             @JvmStatic @Implementation fun __staticInitializer__() {}
             @JvmStatic @Implementation fun nativeSendPointer(action: Int, x: Int, y: Int) { pointers += Triple(action, x, y) }
             @JvmStatic @Implementation fun nativeSendSceneInput(type: Int, code: Int, value: Int) { events += Triple(type, code, value) }
             @JvmStatic @Implementation fun nativeSendKey(code: Int, value: Int) { keys += code to value }
+            @JvmStatic @Implementation fun nativeSendKeyOrdered(code: Int, value: Int) { ordered += "key:$code:$value" }
+            @JvmStatic @Implementation fun nativeSelectGameField(copy: Boolean) { ordered += "select:$copy" }
+            @JvmStatic @Implementation fun textInputCommit(text: String) { ordered += "text:$text" }
+            @JvmStatic @Implementation fun textInputCommitAndSubmit(text: String) { ordered += "submit:$text" }
         }
     }
 

@@ -28,6 +28,7 @@ VkImage vkp_effects_run_generated(VkCommandBuffer cmd, VkImage scene, int scene_
 void vkp_effects_destroy(void);
 
 void vkp_effects_forget_image(VkImage img);
+VkImageView vkp_effects_framegen_image_view(VkImage img, int w, int h, VkFormat fmt);
 
 void vkp_effects_set_formats(VkFormat scene_fmt, VkFormat target_fmt, int scene_is_pq);
 
