@@ -397,7 +397,7 @@ private fun ModelChip(panel: AgentPanel, onPanel: (AgentPanel) -> Unit, firstCon
             .clickable { onPanel(AgentPanel.MODEL) }.padding(horizontal = 8.dp).testTag("agent-model"),
     ) {
         val mode = AgentHost.harness.permissions.drop(1).firstOrNull { it.id == AgentHost.permission }?.let { stringResource(it.label) }
-        val parts = if (compact) listOfNotNull(mode ?: model)
+        val parts = if (compact) listOf(model)
         else listOfNotNull(
             AgentHost.harness.name, model, AgentHost.effort, mode,
             stringResource(R.string.agent_plan_short).takeIf { AgentHost.plan && AgentHost.harness.plans },
