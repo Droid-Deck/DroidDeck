@@ -16,6 +16,11 @@ class QuestBackdropTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             work = Path(folder)
             (work / 'vkp_render_under_test.inc').write_text(source[start:end])
+            compositor = (ROOT / 'app/src/main/cpp/waylandcomp/src/compositor.c').read_text()
+            route_start = compositor.index('    if (hdr_route == 0 && vkp_quest_layer_presentation()')
+            route_end = compositor.index('    } else if (hdr_route == 0 || hdr_route == 3)', route_start)
+            (work / 'quest_route_under_test.inc').write_text(
+                compositor[route_start:route_end] + '    }\n')
             binary = work / 'test-first-frame'
             subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra',
                             '-Wno-unused-parameter', '-Wno-unused-function', f'-I{work}',
@@ -55,6 +60,20 @@ void AHardwareBuffer_describe(const AHardwareBuffer *, AHardwareBuffer_Desc *);
 int AHardwareBuffer_lock(AHardwareBuffer *, uint64_t, int32_t, const ARect *, void **);
 int AHardwareBuffer_unlock(AHardwareBuffer *, int32_t *);
 void AHardwareBuffer_release(AHardwareBuffer *);
+''')
+            vulkan = work / 'vulkan'
+            vulkan.mkdir()
+            (vulkan / 'vulkan.h').write_text('''#pragma once
+#include <stdint.h>
+typedef void *VkInstance;
+typedef void *VkPhysicalDevice;
+typedef void *VkDevice;
+typedef void *VkQueue;
+typedef void *VkCommandBuffer;
+typedef void *VkImage;
+typedef void *VkImageView;
+typedef int VkFormat;
+typedef void (*PFN_vkGetInstanceProcAddr)(void);
 ''')
             binary = work / 'test-presentation'
             subprocess.run(['cc', '-std=c11', '-O1', '-g', '-Wall', '-Wextra',
