@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG アダプティブ %1$d</string>
     <string name="lsfg_needs_steam">Steam版のLossless Scalingが必要です</string>
     <string name="lsfg_problem_failed">LSFGはこのLossless.dllからシェーダーを準備できませんでした</string>
+    <string name="lsfg_npu_title">NPUを使用</string>
+    <string name="lsfg_npu_hint">LSFGの動き計算をGPUからNPUに移します。1フレーム分の遅延が加わります。</string>
+    <string name="lsfg_npu_checking">NPUを確認中</string>
+    <string name="lsfg_npu_unavailable">このデバイスのNPUはアプリから使用できません</string>
+    <string name="lsfg_npu_dll">このバージョンのLossless ScalingはNPUに対応していません</string>
+    <string name="lsfg_npu_failed">NPUエンジンを起動できませんでした</string>
     <string name="hud_fg_unsupported">%1$s：サポート外</string>
     <string name="hud_fg_failed">%1$s：エンジンエラー</string>
     <string name="hud_fg_needs_lossless">%1$s：Lossless Scalingが必要です</string>

@@ -11,10 +11,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -22,6 +24,9 @@ import androidx.compose.ui.unit.dp
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.gpu.FrameGen
 import com.droiddeck.launcher.gpu.Lossless
+import com.droiddeck.launcher.gpu.LsfgNpu
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun FrameGenMenu(
@@ -54,10 +59,10 @@ internal fun FrameGenMenu(
         }
         Column(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 8.dp)) {
             options.forEachIndexed { index, option ->
-                val selected = mode == option ||
+                val selected = mode.copy(npu = false) == option ||
                     (option.engine == FrameGen.ENGINE_OFF && selectedEngine == null)
                 val enabled = option.engine != FrameGen.ENGINE_LSFG || lossless.ready || selected
-                val pick = { onPick(option) }
+                val pick = { onPick(option.copy(npu = mode.npu)) }
                 OutlinedButton(
                     onClick = pick,
                     enabled = enabled,
@@ -71,6 +76,7 @@ internal fun FrameGenMenu(
                     ),
                 ) { Text(FrameGen.label(context, option)) }
             }
+            if (selectedEngine == FrameGen.ENGINE_LSFG) LsfgNpuRow(mode, onPick)
             if (selectedEngine == FrameGen.ENGINE_LSFG && !lossless.ready) {
                 Text(
                     need,
@@ -96,9 +102,9 @@ internal fun FrameGenMenu(
 
     Column(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 0.dp, bottom = 8.dp)) {
         OutlinedButton(
-            onClick = { onPick(FrameGen.Mode.OFF.copy(multiplier = mode.multiplier)) },
+            onClick = { onPick(FrameGen.Mode.OFF.copy(multiplier = mode.multiplier, npu = mode.npu)) },
             modifier = Modifier.fillMaxWidth().controllerConfirm(
-                onClick = { onPick(FrameGen.Mode.OFF.copy(multiplier = mode.multiplier)) },
+                onClick = { onPick(FrameGen.Mode.OFF.copy(multiplier = mode.multiplier, npu = mode.npu)) },
             ),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             colors = ButtonDefaults.outlinedButtonColors(
@@ -113,7 +119,10 @@ internal fun FrameGenMenu(
                     val selected = selectedEngine == engine
                     val enabled = selected || engine != FrameGen.ENGINE_LSFG || lossless.ready
                     val pick = {
-                        onPick(if (selected) FrameGen.Mode.OFF.copy(multiplier = mode.multiplier) else FrameGen.Mode(engine, mode.multiplier.coerceIn(2, 4)))
+                        onPick(
+                            if (selected) FrameGen.Mode.OFF.copy(multiplier = mode.multiplier, npu = mode.npu)
+                            else FrameGen.Mode(engine, mode.multiplier.coerceIn(2, 4), npu = mode.npu),
+                        )
                     }
                     OutlinedButton(
                         onClick = pick,
@@ -136,7 +145,10 @@ internal fun FrameGenMenu(
                     val selected = selectedEngine == engine
                     val enabled = selected || engine != FrameGen.ENGINE_LSFG || lossless.ready
                     val pick = {
-                        onPick(if (selected) FrameGen.Mode.OFF.copy(multiplier = mode.multiplier) else FrameGen.Mode(engine, mode.multiplier.coerceIn(2, 4)))
+                        onPick(
+                            if (selected) FrameGen.Mode.OFF.copy(multiplier = mode.multiplier, npu = mode.npu)
+                            else FrameGen.Mode(engine, mode.multiplier.coerceIn(2, 4), npu = mode.npu),
+                        )
                     }
                     OutlinedButton(
                         onClick = pick,
@@ -223,7 +235,7 @@ internal fun FrameGenMenu(
                 FrameGen.ADAPTIVE_TARGETS.forEach { target ->
                     val adaptiveMode = FrameGen.Mode(FrameGen.ENGINE_LSFG, target = target)
                     val selected = mode.target == target
-                    val pickTarget = { onPick(adaptiveMode) }
+                    val pickTarget = { onPick(adaptiveMode.copy(npu = mode.npu)) }
                     OutlinedButton(
                         onClick = pickTarget,
                         enabled = lossless.ready,
@@ -243,6 +255,8 @@ internal fun FrameGenMenu(
             }
         }
 
+        if (selectedEngine == FrameGen.ENGINE_LSFG) LsfgNpuRow(mode, onPick)
+
         if (selectedEngine == FrameGen.ENGINE_LSFG && !lossless.ready) {
             Text(need, color = colors.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
@@ -261,4 +275,22 @@ internal fun FrameGenMenu(
             }
         }
     }
+}
+
+@Composable
+private fun LsfgNpuRow(mode: FrameGen.Mode, onPick: (FrameGen.Mode) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { LsfgNpu.refresh(context.applicationContext) } }
+    val title = stringResource(R.string.lsfg_npu_title)
+    val reason = LsfgNpu.blocked(context, LsfgNpu.state)
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, color = colors.onSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        ToggleSwitch(mode.npu, enabled = reason == null || mode.npu, label = title) { on -> onPick(mode.copy(npu = on)) }
+    }
+    Text(
+        reason ?: stringResource(R.string.lsfg_npu_hint),
+        color = colors.onSurfaceVariant,
+        style = MaterialTheme.typography.bodySmall,
+    )
 }

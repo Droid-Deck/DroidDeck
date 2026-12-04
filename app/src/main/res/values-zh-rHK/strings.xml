@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG 自適應 %1$d</string>
     <string name="lsfg_needs_steam">需要 Steam 上的 Lossless Scaling</string>
     <string name="lsfg_problem_failed">LSFG 無法從 Lossless.dll 準備著色器</string>
+    <string name="lsfg_npu_title">使用 NPU</string>
+    <string name="lsfg_npu_hint">將 LSFG 的動態計算由 GPU 轉移至 NPU。會增加一格畫面的延遲。</string>
+    <string name="lsfg_npu_checking">正在檢查 NPU</string>
+    <string name="lsfg_npu_unavailable">應用程式無法使用此裝置的 NPU</string>
+    <string name="lsfg_npu_dll">此版本的 Lossless Scaling 不支援 NPU</string>
+    <string name="lsfg_npu_failed">NPU 引擎未能啟動</string>
     <string name="hud_fg_unsupported">%1$s：不支援</string>
     <string name="hud_fg_failed">%1$s：引擎故障</string>
     <string name="hud_fg_needs_lossless">%1$s：需要 Lossless Scaling</string>

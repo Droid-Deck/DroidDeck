@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG thích ứng %1$d</string>
     <string name="lsfg_needs_steam">Cần Lossless Scaling trên Steam</string>
     <string name="lsfg_problem_failed">LSFG không thể chuẩn bị shader từ Lossless.dll</string>
+    <string name="lsfg_npu_title">Dùng NPU</string>
+    <string name="lsfg_npu_hint">Chuyển phần tính chuyển động của LSFG từ GPU sang NPU. Thêm độ trễ một khung hình.</string>
+    <string name="lsfg_npu_checking">Đang kiểm tra NPU</string>
+    <string name="lsfg_npu_unavailable">Ứng dụng không thể dùng NPU của thiết bị này</string>
+    <string name="lsfg_npu_dll">Phiên bản Lossless Scaling này không hoạt động với NPU</string>
+    <string name="lsfg_npu_failed">Công cụ NPU không khởi động được</string>
     <string name="hud_fg_unsupported">%1$s: không hỗ trợ</string>
     <string name="hud_fg_failed">%1$s: engine lỗi</string>
     <string name="hud_fg_needs_lossless">%1$s: cần Lossless Scaling</string>
