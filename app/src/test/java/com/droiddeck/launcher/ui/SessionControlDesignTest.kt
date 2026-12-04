@@ -83,6 +83,32 @@ class SessionControlDesignTest {
     }
 
     @Test
+    fun gameOverrideCanReturnToGlobalWithoutLosingControllerFocus() {
+        val override = mutableStateOf(true)
+        lateinit var input: InputModeManager
+        compose.setContent {
+            DroidDeckTheme {
+                input = LocalInputModeManager.current
+                FrameGenMenu(
+                    mode = if (override.value) FrameGen.Mode(FrameGen.ENGINE_ZEROFG, 2) else FrameGen.Mode.OFF,
+                    lossless = Lossless.State.NONE,
+                    onPick = {},
+                    gameProfileId = "8400",
+                    hasGameOverride = override.value,
+                    onResetGame = { override.value = false },
+                    sessionHost = rememberMenuHost(),
+                )
+            }
+        }
+        compose.runOnIdle { input.requestInputMode(InputMode.Keyboard) }
+        val reset = compose.onNodeWithTag("framegen-use-global")
+        reset.assertTextEquals("Use global setting").performSemanticsAction(SemanticsActions.RequestFocus)
+        reset.assertIsFocused().performKeyInput { pressKey(Key.ButtonA) }
+        reset.assertDoesNotExist()
+        engineAnchor.assertIsFocused()
+    }
+
+    @Test
     fun legacyFrameGenerationStillUsesTheFlatOptions() {
         compose.setContent {
             DroidDeckTheme {

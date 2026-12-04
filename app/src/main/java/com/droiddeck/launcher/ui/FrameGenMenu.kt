@@ -49,6 +49,7 @@ internal fun FrameGenMenu(
     listLayout: Boolean = false,
     sessionHost: MenuHost? = null,
 ) {
+    val sessionEngineAnchor = remember { FocusRequester() }
     val need = stringResource(R.string.lsfg_needs_steam)
     val selectedEngine = mode.engine.takeIf { it != FrameGen.ENGINE_OFF }
     val offLabel = FrameGen.label(LocalContext.current, FrameGen.Mode.OFF)
@@ -112,7 +113,7 @@ internal fun FrameGenMenu(
         if (sessionHost != null) {
             SessionFrameGenEngine(
                 sessionHost, mode, listOf(FrameGen.ENGINE_OFF to offLabel) + engines,
-                lossless.ready, need, focusModifier, onPick,
+                lossless.ready, need, focusModifier, sessionEngineAnchor, onPick,
             )
         } else {
             OutlinedButton(
@@ -270,15 +271,22 @@ internal fun FrameGenMenu(
                 modifier = Modifier.padding(top = 6.dp))
         }
 
-        if (gameProfileId != null) {
-            val resetGame = onResetGame
+        if (gameProfileId != null && (sessionHost == null || hasGameOverride)) {
+            val input = LocalInputModeManager.current
+            val resetGame = {
+                if (sessionHost != null && input.inputMode == InputMode.Keyboard) {
+                    sessionEngineAnchor.requestFocus()
+                }
+                onResetGame()
+            }
             OutlinedButton(
                 onClick = resetGame,
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
-                    .controllerConfirm(onClick = resetGame),
+                    .testTag("framegen-use-global").controllerConfirm(onClick = resetGame),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             ) {
-                Text(stringResource(R.string.comp_game_use_general) + if (hasGameOverride) "" else " ✓")
+                Text(if (sessionHost != null) stringResource(R.string.frame_gen_use_global)
+                else stringResource(R.string.comp_game_use_general) + if (hasGameOverride) "" else " ✓")
             }
         }
     }
@@ -292,6 +300,7 @@ private fun SessionFrameGenEngine(
     losslessReady: Boolean,
     losslessNote: String,
     focusModifier: Modifier,
+    anchor: FocusRequester,
     onPick: (FrameGen.Mode) -> Unit,
 ) {
     val label = stringResource(R.string.frame_gen_engine)
@@ -300,7 +309,6 @@ private fun SessionFrameGenEngine(
     val key = "frame-generation-engine"
     val open = host.open == key
     val input = LocalInputModeManager.current
-    val anchor = remember { FocusRequester() }
     var anchorFocused by remember { mutableStateOf(false) }
     var restoreFocus by remember { mutableStateOf(false) }
 

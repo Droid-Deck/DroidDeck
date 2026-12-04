@@ -2841,6 +2841,7 @@
     <string name="game_zoom_reset">Reset zoom to 100%</string>
     <string name="game_zoom_value">%1$d%%</string>
     <string name="frame_gen_engine">Engine</string>
+    <string name="frame_gen_use_global">Use global setting</string>
     <string name="display_integer_scaling">Integer scaling</string>
     <string name="display_integer_scaling_hint">Uses the largest whole-number scale that fits. May crop screen edges. If the source is larger than the output, fractional scaling fits the full image. Resolution is configured separately.</string>
     <string name="display_scaling_fit">Fit</string>
