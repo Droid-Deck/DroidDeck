@@ -66,7 +66,7 @@ object ControllerPrefs {
             opacity = p.getInt("opacity", 100).takeIf { it in opacities } ?: 100,
             size = p.getInt("size", 100).takeIf { it in sizes } ?: 100,
             stickClick = p.getBoolean("stickClick", true),
-            adaptiveSticks = p.getBoolean("adaptiveSticks", true),
+            adaptiveSticks = p.getBoolean("adaptiveSticks", false),
             rumble = rumbleEnabled(context),
             steamButton = p.getBoolean("steamButton", true),
             qamButton = p.getBoolean("qamButton", true),
