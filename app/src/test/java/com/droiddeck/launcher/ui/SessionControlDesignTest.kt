@@ -53,13 +53,6 @@ class SessionControlDesignTest {
     private fun zoom(name: String) = compose.onNodeWithTag("game-zoom-$name")
     private fun zoomValue(value: Int) = zoom("value").assertTextEquals("$value%")
 
-    // Popup focus transfers after the other window attaches or finishes exiting.
-    private fun settlePopupFocus() {
-        compose.runOnIdle { resumeDroppedUiDispatch() }
-        compose.mainClock.advanceTimeBy(500)
-        compose.waitForIdle()
-    }
-
     @Test
     fun enginePickerStartsOnSelectionSkipsUnavailableEngineAndRestoresFocus() {
         val mode = mutableStateOf(FrameGen.Mode(FrameGen.ENGINE_DDFG, 3))
@@ -76,19 +69,19 @@ class SessionControlDesignTest {
         compose.runOnIdle { input.requestInputMode(InputMode.Keyboard) }
         engineAnchor.performSemanticsAction(SemanticsActions.RequestFocus)
         engineAnchor.assertIsFocused().performKeyInput { pressKey(Key.ButtonA) }
-        settlePopupFocus()
+        compose.mainClock.advanceTimeByFrame()
         engine(FrameGen.ENGINE_LSFG).assertIsNotEnabled()
         engine(FrameGen.ENGINE_DDFG).assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
         engine(FrameGen.ENGINE_OFF).assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
         engine(FrameGen.ENGINE_DDFG).assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
         engine(FrameGen.ENGINE_ZEROFG).assertIsFocused().performKeyInput { pressKey(Key.ButtonA) }
-        settlePopupFocus()
+        compose.mainClock.advanceTimeByFrame()
         engine(FrameGen.ENGINE_ZEROFG).assertDoesNotExist()
         assertEquals(FrameGen.Mode(FrameGen.ENGINE_ZEROFG, 3), mode.value)
         engineAnchor.assertIsFocused().performKeyInput { pressKey(Key.ButtonA) }
-        settlePopupFocus()
+        compose.mainClock.advanceTimeByFrame()
         engine(FrameGen.ENGINE_ZEROFG).assertIsFocused().performKeyInput { pressKey(Key.ButtonB) }
-        settlePopupFocus()
+        compose.mainClock.advanceTimeByFrame()
         engine(FrameGen.ENGINE_ZEROFG).assertDoesNotExist()
         assertEquals(FrameGen.Mode(FrameGen.ENGINE_ZEROFG, 3), mode.value)
         engineAnchor.assertIsFocused()

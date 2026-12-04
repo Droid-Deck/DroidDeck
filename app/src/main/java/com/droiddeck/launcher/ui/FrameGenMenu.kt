@@ -1,7 +1,6 @@
 package com.droiddeck.launcher.ui
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -318,55 +317,52 @@ private fun SessionFrameGenEngine(
     val open = host.open == key
     val input = LocalInputModeManager.current
     var anchorFocused by remember { mutableStateOf(false) }
-    var restoreFocus by remember { mutableStateOf(false) }
+    val selectedOption = remember { FocusRequester() }
+    var keyboardOpened by remember { mutableStateOf(false) }
+    val initial = options.firstOrNull { (engine, _) -> engine == mode.engine }?.first
+        ?: FrameGen.ENGINE_OFF
+    val close = { if (host.open == key) host.open = null }
 
-    // The menu has its own focusable window; wait for its exit transition before restoring the anchor.
+    // Keep the options in the drawer's focus tree. A separate popup window can
+    // steal focus from the controller before Compose can focus the selected row.
     LaunchedEffect(open) {
-        if (!open && restoreFocus && host.open == null) {
-            repeat(24) {
-                withFrameNanos { }
-                runCatching { anchor.requestFocus() }
-                if (anchorFocused) {
-                    restoreFocus = false
-                    return@LaunchedEffect
-                }
-            }
-            restoreFocus = false
-        }
+        if (!keyboardOpened || (!open && host.open != null)) return@LaunchedEffect
+        val target = if (open) selectedOption else anchor
+        withFrameNanos { }
+        target.requestFocus()
+        if (!open) keyboardOpened = false
     }
 
     val blockedSelection = !losslessReady && mode.engine == FrameGen.ENGINE_LSFG
     SettingsRow(label, losslessNote.takeIf { blockedSelection && !open }, highlighted = open) {
-        Box {
-            ValueChip(
-                selectedLabel, open,
-                modifier = focusModifier.focusRequester(anchor).onFocusChanged { anchorFocused = it.isFocused }
-                    .heightIn(min = 48.dp).testTag("setting-$key")
-                    .semantics { contentDescription = label; stateDescription = selectedLabel },
-            ) {
-                if (open) host.open = null
-                else {
-                    restoreFocus = anchorFocused || input.inputMode == InputMode.Keyboard
-                    host.open = key
-                }
+        ValueChip(
+            selectedLabel, open,
+            modifier = focusModifier.focusRequester(anchor).onFocusChanged { anchorFocused = it.isFocused }
+                .heightIn(min = 48.dp).testTag("setting-$key")
+                .semantics { contentDescription = label; stateDescription = selectedLabel },
+        ) {
+            if (open) close()
+            else {
+                keyboardOpened = anchorFocused || input.inputMode == InputMode.Keyboard
+                host.open = key
             }
-            AnchoredMenu(open, onDismiss = { if (host.open == key) host.open = null }, keyboardFocus = restoreFocus) { firstFocus ->
-                val initial = options.firstOrNull { (engine, _) -> engine == mode.engine }?.first
-                    ?: FrameGen.ENGINE_OFF
-                options.forEach { (engine, text) ->
-                    val selected = engine == mode.engine
-                    val enabled = selected || engine != FrameGen.ENGINE_LSFG || losslessReady
-                    MenuItem(
-                        label = text, checked = selected, enabled = enabled,
-                        detail = losslessNote.takeIf { engine == FrameGen.ENGINE_LSFG && !losslessReady },
-                        focusRequester = firstFocus.takeIf { engine == initial },
-                        modifier = Modifier.heightIn(min = 48.dp).testTag("framegen-engine:$engine"),
-                    ) {
-                        host.open = null
-                        if (!selected) {
-                            onPick(if (engine == FrameGen.ENGINE_OFF) FrameGen.Mode.OFF.copy(multiplier = mode.multiplier)
-                            else FrameGen.Mode(engine, mode.multiplier.coerceIn(2, 4)))
-                        }
+        }
+    }
+    if (open) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp).controllerBack(close)) {
+            options.forEach { (engine, text) ->
+                val selected = engine == mode.engine
+                val enabled = selected || engine != FrameGen.ENGINE_LSFG || losslessReady
+                MenuItem(
+                    label = text, checked = selected, enabled = enabled,
+                    detail = losslessNote.takeIf { engine == FrameGen.ENGINE_LSFG && !losslessReady },
+                    focusRequester = selectedOption.takeIf { engine == initial },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("framegen-engine:$engine"),
+                ) {
+                    close()
+                    if (!selected) {
+                        onPick(if (engine == FrameGen.ENGINE_OFF) FrameGen.Mode.OFF.copy(multiplier = mode.multiplier)
+                        else FrameGen.Mode(engine, mode.multiplier.coerceIn(2, 4)))
                     }
                 }
             }

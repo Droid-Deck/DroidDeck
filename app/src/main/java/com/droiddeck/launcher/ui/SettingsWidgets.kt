@@ -322,7 +322,6 @@ private fun PassTriggerMotion(host: android.view.View) {
 fun AnchoredMenu(
     open: Boolean, onDismiss: () -> Unit, title: String? = null, note: String? = null,
     compact: Boolean = false, minWidth: androidx.compose.ui.unit.Dp = 120.dp,
-    keyboardFocus: Boolean = false,
     content: @Composable ColumnScope.(FocusRequester) -> Unit,
 ) {
     val state = remember { MutableTransitionState(false) }
@@ -336,9 +335,9 @@ fun AnchoredMenu(
     }
     val hostView = androidx.compose.ui.platform.LocalView.current
     val firstItemFocus = remember { FocusRequester() }
-    val requestKeyboardFocus = keyboardFocus || LocalInputModeManager.current.inputMode == InputMode.Keyboard
-    LaunchedEffect(open, requestKeyboardFocus) {
-        if (open && requestKeyboardFocus) {
+    val inputMode = LocalInputModeManager.current.inputMode
+    LaunchedEffect(open, inputMode) {
+        if (open && inputMode == InputMode.Keyboard) {
             repeat(2) { androidx.compose.runtime.withFrameNanos { } }
             runCatching { firstItemFocus.requestFocus() }
             android.util.Log.i("AnchoredMenu", "requested first option focus")
@@ -354,10 +353,10 @@ fun AnchoredMenu(
       TrackKeyWindow()
       PassTriggerMotion(hostView)
       val popupInput = LocalInputModeManager.current
-      LaunchedEffect(open, requestKeyboardFocus) {
-          if (!open || !requestKeyboardFocus) return@LaunchedEffect
+      LaunchedEffect(open, inputMode) {
+          if (!open || inputMode != InputMode.Keyboard) return@LaunchedEffect
           popupInput.requestInputMode(InputMode.Keyboard)
-          repeat(if (keyboardFocus) 24 else 8) {
+          repeat(8) {
               androidx.compose.runtime.withFrameNanos { }
               if (runCatching { firstItemFocus.captureFocus() }.getOrDefault(false)) {
                   firstItemFocus.freeFocus()
