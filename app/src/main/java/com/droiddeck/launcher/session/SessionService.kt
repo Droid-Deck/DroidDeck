@@ -1162,7 +1162,7 @@ class SessionService : Service() {
         }
         guest.add("AUDIO_DIRECT_DECAY=0")
         val extra = customEnvironment + agentEnvironment
-        guest.addAll(TurnipEnvironment.gameEnvironment(tuOverride, tuDriver, SessionPrefs.tuSysmem(this), extra))
+        guest.addAll(TurnipEnvironment.gameEnvironment(tuOverride, extra))
         if (extra.none { it.startsWith("MESA_NO_ERROR=") }) guest.add("${GAME_PREFIX}MESA_NO_ERROR=")
         extra.forEach { guest.add(it) }
         com.droiddeck.launcher.gpu.TpUbwcHint.forThisDevice(this)?.let { guest.add("${com.droiddeck.launcher.gpu.TpUbwcHint.ENV}=$it") }
