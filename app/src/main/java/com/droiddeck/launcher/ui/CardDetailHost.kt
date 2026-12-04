@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -43,17 +44,17 @@ import androidx.compose.runtime.getValue
 
 internal val LocalDetailFloor = compositionLocalOf<() -> Float> { { Float.MAX_VALUE } }
 
-internal class DetailInset(val horizontal: Dp, val top: Dp)
-internal val LocalDetailInset = compositionLocalOf { DetailInset(0.dp, 0.dp) }
+internal class DetailInset(val left: Dp, val top: Dp, val right: Dp)
+internal val LocalDetailInset = compositionLocalOf { DetailInset(0.dp, 0.dp, 0.dp) }
 
-private fun Modifier.bleed(horizontal: Dp, top: Dp): Modifier =
-    if (horizontal == 0.dp && top == 0.dp) this else layout { measurable, constraints ->
-        val h = horizontal.roundToPx()
+private fun Modifier.bleed(left: Dp, top: Dp, right: Dp): Modifier =
+    if (left == 0.dp && top == 0.dp && right == 0.dp) this else layout { measurable, constraints ->
+        val l = left.roundToPx()
         val t = top.roundToPx()
         val placeable = measurable.measure(
-            Constraints.fixed(constraints.maxWidth + h * 2, if (constraints.hasBoundedHeight) constraints.maxHeight + t else constraints.minHeight),
+            Constraints.fixed(constraints.maxWidth + l + right.roundToPx(), if (constraints.hasBoundedHeight) constraints.maxHeight + t else constraints.minHeight),
         )
-        layout(constraints.maxWidth, placeable.height - t) { placeable.place(-h, -t) }
+        layout(constraints.maxWidth, placeable.height - t) { placeable.place(-l, -t) }
     }
 
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
@@ -105,8 +106,13 @@ internal fun CardDetailHost(
     val gridScale by animateFloatAsState(if (covering) 0.95f else 1f, if (covering) Motion.tw(480) else Motion.tw(460, 40), label = "gridSink")
     val gridAlpha by animateFloatAsState(if (covering) 0f else 1f, if (covering) Motion.tw(320, 80) else Motion.tw(300, 100), label = "gridFade")
     val fade = with(density) { 14.dp.toPx() }
+    val cutout = LocalPaneCutout.current
+    val left = bleedHorizontal + cutout.left
+    val right = bleedHorizontal + cutout.right
+    // Without a bleed at the top something sits above this, and the cutout is not next to it.
+    val top = if (bleedTop > 0.dp) bleedTop + cutout.top else 0.dp
     Box(
-        modifier.bleed(bleedHorizontal, bleedTop).clipToBounds()
+        modifier.bleed(left, top, right).clipToBounds()
             .onGloballyPositioned { viewportAt = it.positionInRoot(); viewportH = it.size.height }
             .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
             .drawWithContent {
@@ -120,7 +126,7 @@ internal fun CardDetailHost(
     ) {
         CompositionLocalProvider(LocalFrontFocus provides if (covering) null else ff) {
             Column(
-                modifier = Modifier.fillMaxSize().padding(horizontal = bleedHorizontal).padding(top = bleedTop)
+                modifier = Modifier.fillMaxSize().absolutePadding(left = left, top = top, right = right)
                     .graphicsLayer { scaleX = gridScale; scaleY = gridScale; alpha = gridAlpha }
                     .focusProperties { enter = { if (coveringNow.value) FocusRequester.Cancel else FocusRequester.Default } }
                     .focusGroup(),
@@ -140,7 +146,7 @@ internal fun CardDetailHost(
                                 .focusGroup(),
                         ) {
                             val floor = { viewportAt.y + viewportH - with(density) { 16.dp.toPx() } - detailScroll.value }
-                            CompositionLocalProvider(LocalDetailFloor provides floor, LocalDetailInset provides DetailInset(bleedHorizontal, bleedTop + 4.dp)) { detail(key) }
+                            CompositionLocalProvider(LocalDetailFloor provides floor, LocalDetailInset provides DetailInset(left, top + 4.dp, right)) { detail(key) }
                         }
                     }
                 }

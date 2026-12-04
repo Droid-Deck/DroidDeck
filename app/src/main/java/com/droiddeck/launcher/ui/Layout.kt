@@ -5,17 +5,23 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
 
 
@@ -26,18 +32,38 @@ val LocalNarrowPane = compositionLocalOf { false }
 @Composable
 internal fun isNarrowScreen(): Boolean = LocalConfiguration.current.screenWidthDp < 600
 
-/** Grows a page's background under the display cutout, except on the side of the rail, which covers that itself. */
+/** The display cutout's space beside a page, which its content keeps clear of and its background covers. */
+internal class PaneCutout(val left: Dp = 0.dp, val top: Dp = 0.dp, val right: Dp = 0.dp)
+
+internal val LocalPaneCutout = compositionLocalOf { PaneCutout() }
+
+/** The side of the rail is left out; [railGround] covers that. */
 @Composable
-internal fun Modifier.underCutout(besideRail: Boolean): Modifier {
+internal fun paneCutout(besideRail: Boolean): PaneCutout {
     val cutout = WindowInsets.displayCutout
-    return layout { measurable, constraints ->
-        val ltr = layoutDirection == LayoutDirection.Ltr
-        val left = if (besideRail && ltr) 0 else cutout.getLeft(this, layoutDirection)
-        val right = if (besideRail && !ltr) 0 else cutout.getRight(this, layoutDirection)
-        val top = cutout.getTop(this)
-        val page = measurable.measure(Constraints.fixed(constraints.maxWidth + left + right, constraints.maxHeight + top))
-        layout(constraints.maxWidth, constraints.maxHeight) { page.place(-left, -top) }
+    val direction = LocalLayoutDirection.current
+    val ltr = direction == LayoutDirection.Ltr
+    return with(LocalDensity.current) {
+        PaneCutout(
+            left = if (besideRail && ltr) 0.dp else cutout.getLeft(this, direction).toDp(),
+            top = cutout.getTop(this).toDp(),
+            right = if (besideRail && !ltr) 0.dp else cutout.getRight(this, direction).toDp(),
+        )
     }
+}
+
+internal fun Modifier.underCutout(cutout: PaneCutout): Modifier = layout { measurable, constraints ->
+    val left = cutout.left.roundToPx()
+    val top = cutout.top.roundToPx()
+    val page = measurable.measure(Constraints.fixed(constraints.maxWidth + left + cutout.right.roundToPx(), constraints.maxHeight + top))
+    layout(constraints.maxWidth, constraints.maxHeight) { page.place(-left, -top) }
+}
+
+internal fun Modifier.clearOfCutout(cutout: PaneCutout): Modifier =
+    absolutePadding(left = cutout.left, top = cutout.top, right = cutout.right)
+
+internal fun Modifier.clipToPane(cutout: PaneCutout): Modifier = drawWithContent {
+    clipRect(-cutout.left.toPx(), -cutout.top.toPx(), size.width + cutout.right.toPx(), size.height) { this@drawWithContent.drawContent() }
 }
 
 @Composable
