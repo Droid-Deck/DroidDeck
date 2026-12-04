@@ -126,16 +126,16 @@ internal fun AgentReply(text: String, modifier: Modifier) {
 private fun AgentPicture(picture: ReplyPart.Picture) {
     val context = LocalContext.current
     val file = remember(picture.path) { agentHostFile(context, picture.path) }
-    var full by remember(picture.path) { mutableStateOf(false) }
+    var viewing by remember(picture.path) { mutableStateOf(false) }
     if (!file.isFile) {
         Text(stringResource(R.string.agent_image_missing, picture.alt.ifBlank { picture.path }), color = MaterialTheme.colorScheme.onSurfaceVariant)
         return
     }
     AsyncImage(
         model = file, contentDescription = picture.alt.ifBlank { file.name }, contentScale = ContentScale.Fit,
-        modifier = Modifier.widthIn(max = 560.dp).then(if (full) Modifier else Modifier.heightIn(max = 420.dp))
-            .clip(Shape12).clickable { full = !full },
+        modifier = Modifier.widthIn(max = 560.dp).heightIn(max = 420.dp).clip(Shape12).clickable { viewing = true },
     )
+    if (viewing) PictureViewer(file, picture.alt.ifBlank { file.name }) { viewing = false }
 }
 
 @Composable
