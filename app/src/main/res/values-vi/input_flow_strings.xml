@@ -48,4 +48,5 @@
     <string name="flow_mouse_touch">Chuột và cảm ứng</string>
     <string name="flow_editor_hint">Kéo để di chuyển, kéo một góc để đổi kích thước. Chạm vào một nút để chọn chức năng của nó.</string>
     <string name="flow_snap_controls">Vào các nút khác</string>
+    <string name="flow_default_profile">Mặc định (%1$s)</string>
 </resources>

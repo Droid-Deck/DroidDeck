@@ -48,4 +48,5 @@
     <string name="flow_mouse_touch">Souris et tactile</string>
     <string name="flow_editor_hint">Faites glisser pour déplacer, tirez un coin pour redimensionner. Touchez une commande pour choisir son action.</string>
     <string name="flow_snap_controls">Aux autres commandes</string>
+    <string name="flow_default_profile">Par défaut (%1$s)</string>
 </resources>

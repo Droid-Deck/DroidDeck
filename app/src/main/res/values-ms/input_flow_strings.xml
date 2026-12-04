@@ -48,4 +48,5 @@
     <string name="flow_mouse_touch">Tetikus dan sentuhan</string>
     <string name="flow_editor_hint">Seret untuk alih, seret penjuru untuk ubah saiz. Ketik kawalan untuk menetapkan fungsinya.</string>
     <string name="flow_snap_controls">Ke kawalan lain</string>
+    <string name="flow_default_profile">Lalai (%1$s)</string>
 </resources>

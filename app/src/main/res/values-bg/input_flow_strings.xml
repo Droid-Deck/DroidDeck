@@ -48,4 +48,5 @@
     <string name="flow_mouse_touch">Мишка и докосване</string>
     <string name="flow_editor_hint">Плъзнете, за да преместите, или плъзнете ъгъл, за да промените размера. Докоснете контрола, за да зададете действието ѝ.</string>
     <string name="flow_snap_controls">Към другите контроли</string>
+    <string name="flow_default_profile">По подразбиране (%1$s)</string>
 </resources>

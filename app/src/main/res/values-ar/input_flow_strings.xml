@@ -48,4 +48,5 @@
     <string name="flow_mouse_touch">الماوس واللمس</string>
     <string name="flow_editor_hint">اسحب للتحريك، واسحب زاوية لتغيير الحجم. انقر على عنصر لتحديد وظيفته.</string>
     <string name="flow_snap_controls">إلى عناصر التحكم الأخرى</string>
+    <string name="flow_default_profile">الافتراضي (%1$s)</string>
 </resources>

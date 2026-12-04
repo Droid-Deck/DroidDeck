@@ -48,4 +48,5 @@
     <string name="flow_mouse_touch">เมาส์และการแตะ</string>
     <string name="flow_editor_hint">ลากเพื่อย้าย ลากมุมเพื่อปรับขนาด แตะตัวควบคุมเพื่อกำหนดสิ่งที่ทำ</string>
     <string name="flow_snap_controls">ไปยังตัวควบคุมอื่น</string>
+    <string name="flow_default_profile">ค่าเริ่มต้น (%1$s)</string>
 </resources>

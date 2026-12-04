@@ -48,4 +48,5 @@
     <string name="flow_mouse_touch">Mus og berøring</string>
     <string name="flow_editor_hint">Træk for at flytte, træk i et hjørne for at ændre størrelse. Tryk på en kontrol for at vælge, hvad den gør.</string>
     <string name="flow_snap_controls">Til andre kontroller</string>
+    <string name="flow_default_profile">Standard (%1$s)</string>
 </resources>

@@ -48,4 +48,5 @@
     <string name="flow_mouse_touch">Maus und Touch</string>
     <string name="flow_editor_hint">Ziehen zum Verschieben, an einer Ecke ziehen zum Skalieren. Tippe auf ein Element, um seine Aktion festzulegen.</string>
     <string name="flow_snap_controls">An anderen Elementen</string>
+    <string name="flow_default_profile">Standard (%1$s)</string>
 </resources>

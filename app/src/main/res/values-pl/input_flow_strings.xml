@@ -48,4 +48,5 @@
     <string name="flow_mouse_touch">Mysz i dotyk</string>
     <string name="flow_editor_hint">Przeciągnij, aby przesunąć, przeciągnij róg, aby zmienić rozmiar. Stuknij element, aby ustawić jego działanie.</string>
     <string name="flow_snap_controls">Do innych elementów</string>
+    <string name="flow_default_profile">Domyślny (%1$s)</string>
 </resources>

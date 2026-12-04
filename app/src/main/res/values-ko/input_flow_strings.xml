@@ -48,4 +48,5 @@
     <string name="flow_mouse_touch">마우스 및 터치</string>
     <string name="flow_editor_hint">드래그하여 이동하고 모서리를 드래그하여 크기를 조정하세요. 컨트롤을 탭하여 동작을 설정하세요.</string>
     <string name="flow_snap_controls">다른 컨트롤에 맞춤</string>
+    <string name="flow_default_profile">기본값 (%1$s)</string>
 </resources>

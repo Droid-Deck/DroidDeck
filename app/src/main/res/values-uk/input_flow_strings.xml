@@ -48,4 +48,5 @@
     <string name="flow_mouse_touch">Миша й дотик</string>
     <string name="flow_editor_hint">Перетягніть, щоб перемістити, потягніть за кут, щоб змінити розмір. Торкніться елемента, щоб задати його дію.</string>
     <string name="flow_snap_controls">До інших елементів</string>
+    <string name="flow_default_profile">Типовий (%1$s)</string>
 </resources>

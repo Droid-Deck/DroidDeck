@@ -48,4 +48,5 @@
     <string name="flow_mouse_touch">Muis en aanraken</string>
     <string name="flow_editor_hint">Sleep om te verplaatsen, sleep een hoek om het formaat te wijzigen. Tik op een bediening om in te stellen wat die doet.</string>
     <string name="flow_snap_controls">Aan andere bedieningen</string>
+    <string name="flow_default_profile">Standaard (%1$s)</string>
 </resources>

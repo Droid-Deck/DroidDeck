@@ -48,4 +48,5 @@
     <string name="flow_mouse_touch">Mouse dan sentuh</string>
     <string name="flow_editor_hint">Seret untuk memindahkan, seret sudut untuk mengubah ukuran. Ketuk kontrol untuk mengatur fungsinya.</string>
     <string name="flow_snap_controls">Ke kontrol lain</string>
+    <string name="flow_default_profile">Default (%1$s)</string>
 </resources>

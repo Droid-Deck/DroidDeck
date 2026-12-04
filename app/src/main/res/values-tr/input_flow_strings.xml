@@ -48,4 +48,5 @@
     <string name="flow_mouse_touch">Fare ve dokunma</string>
     <string name="flow_editor_hint">Taşımak için sürükleyin, boyutlandırmak için bir köşeyi sürükleyin. Ne yapacağını seçmek için bir kontrole dokunun.</string>
     <string name="flow_snap_controls">Diğer kontrollere</string>
+    <string name="flow_default_profile">Varsayılan (%1$s)</string>
 </resources>

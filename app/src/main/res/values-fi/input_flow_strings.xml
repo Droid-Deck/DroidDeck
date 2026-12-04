@@ -48,4 +48,5 @@
     <string name="flow_mouse_touch">Hiiri ja kosketus</string>
     <string name="flow_editor_hint">Siirrä vetämällä, muuta kokoa vetämällä kulmasta. Valitse ohjaimen toiminto napauttamalla sitä.</string>
     <string name="flow_snap_controls">Muihin ohjaimiin</string>
+    <string name="flow_default_profile">Oletus (%1$s)</string>
 </resources>

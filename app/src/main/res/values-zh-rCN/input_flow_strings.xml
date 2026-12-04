@@ -48,4 +48,5 @@
     <string name="flow_mouse_touch">鼠标和触摸</string>
     <string name="flow_editor_hint">拖动可移动，拖动角落可调整大小。点按控件可设置其功能。</string>
     <string name="flow_snap_controls">对齐其他控件</string>
+    <string name="flow_default_profile">默认（%1$s）</string>
 </resources>

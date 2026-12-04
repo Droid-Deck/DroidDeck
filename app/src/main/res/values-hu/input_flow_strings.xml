@@ -48,4 +48,5 @@
     <string name="flow_mouse_touch">Egér és érintés</string>
     <string name="flow_editor_hint">Húzd az áthelyezéshez, egy sarkot a méretezéshez. Koppints egy vezérlőre, hogy beállítsd, mit csinál.</string>
     <string name="flow_snap_controls">Más vezérlőkhöz</string>
+    <string name="flow_default_profile">Alapértelmezett (%1$s)</string>
 </resources>

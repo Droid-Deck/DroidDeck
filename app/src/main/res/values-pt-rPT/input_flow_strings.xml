@@ -48,4 +48,5 @@
     <string name="flow_mouse_touch">Rato e toque</string>
     <string name="flow_editor_hint">Arraste para mover, arraste um canto para redimensionar. Toque num controlo para definir o que faz.</string>
     <string name="flow_snap_controls">Aos outros controlos</string>
+    <string name="flow_default_profile">Predefinido (%1$s)</string>
 </resources>

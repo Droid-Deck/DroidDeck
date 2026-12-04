@@ -80,6 +80,13 @@ class InputSettingsTest {
             assertEquals(original.profiles, changed.profiles)
             assertEquals(original.compileActive(false), changed.compileActive(false))
         }
+        compose.onNodeWithTag("setting-input-profile").performClick()
+        compose.onNodeWithText(context.getString(R.string.flow_default_profile, context.getString(R.string.flow_profile_desktop)), substring = false).performClick()
+        compose.runOnIdle {
+            val changed = InputLibraries.read(context)
+            assertEquals(InputProfiles.AUTO, changed.selection(true).profile)
+            assertEquals(InputProfile.DESKTOP, changed.activeId(true))
+        }
     }
 
     @Test fun actionDraftSurvivesRouteAndTypeChanges() {

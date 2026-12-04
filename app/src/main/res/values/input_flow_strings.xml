@@ -49,4 +49,5 @@
     <string name="flow_mouse_touch">Mouse and touch</string>
     <string name="flow_editor_hint">Drag to move, drag a corner to resize. Tap a control to set what it does.</string>
     <string name="flow_snap_controls">To other controls</string>
+    <string name="flow_default_profile">Default (%1$s)</string>
 </resources>

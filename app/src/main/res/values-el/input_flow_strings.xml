@@ -48,4 +48,5 @@
     <string name="flow_mouse_touch">Ποντίκι και αφή</string>
     <string name="flow_editor_hint">Σύρετε για μετακίνηση, σύρετε μια γωνία για αλλαγή μεγέθους. Πατήστε ένα στοιχείο για να ορίσετε τι κάνει.</string>
     <string name="flow_snap_controls">Σε άλλα στοιχεία</string>
+    <string name="flow_default_profile">Προεπιλογή (%1$s)</string>
 </resources>

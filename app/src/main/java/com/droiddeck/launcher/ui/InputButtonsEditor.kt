@@ -81,7 +81,7 @@ internal fun InputButtonsPane(bindingsId: String, scope: String, baseId: String?
     val draft = remember(selected) { InputActionDraft(current) }
     fun save(action: InputAction) {
         runCatching { InputLibraries.update(context) { l -> l.withPreset(l.preset(bindingsId).let { it.copy(controls = it.controls + (selected to action)) }) } }
-            .onSuccess { onChanged() }.onFailure { failure = it.message ?: context.getString(R.string.input_save_failed) }
+            .onSuccess { onChanged() }.onFailure { draft.action = current; failure = it.message ?: context.getString(R.string.input_save_failed) }
     }
     // Every change applies as it is made, as in the layout editor, so leaving never loses an edit.
     LaunchedEffect(draft.action) { if (draft.action != current && draft.action.validFor(selected)) save(draft.action) }

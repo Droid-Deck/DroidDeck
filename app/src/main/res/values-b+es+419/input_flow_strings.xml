@@ -48,4 +48,5 @@
     <string name="flow_mouse_touch">Mouse y toque</string>
     <string name="flow_editor_hint">Arrastra para mover y arrastra una esquina para cambiar el tamaño. Toca un control para elegir qué hace.</string>
     <string name="flow_snap_controls">A otros controles</string>
+    <string name="flow_default_profile">Predeterminado (%1$s)</string>
 </resources>

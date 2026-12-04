@@ -48,4 +48,5 @@
     <string name="flow_mouse_touch">Myš a dotyk</string>
     <string name="flow_editor_hint">Přetažením přesunete, tažením za roh změníte velikost. Klepnutím na ovládací prvek nastavíte, co dělá.</string>
     <string name="flow_snap_controls">K ostatním prvkům</string>
+    <string name="flow_default_profile">Výchozí (%1$s)</string>
 </resources>

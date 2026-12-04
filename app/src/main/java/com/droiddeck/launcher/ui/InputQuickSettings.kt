@@ -15,8 +15,11 @@ internal fun InputQuickSettings(host: MenuHost, desktop: Boolean, onChanged: (In
     val context = LocalContext.current
     val library by rememberInputLibrary()
     var failure by remember { mutableStateOf<String?>(null) }
-    ChoiceRow(host, "input-profile", stringResource(R.string.input_profile), null, library.profiles.map { it.id to profileLabel(context, it) },
-        library.activeId(desktop), chipModifier = track("input-profile")) { id ->
+    val fallback = profileLabel(context, library.profile(library.defaultId(desktop)))
+    val choices = listOf(InputProfiles.AUTO to stringResource(R.string.flow_default_profile, fallback)) +
+        library.profiles.map { it.id to profileLabel(context, it) }
+    ChoiceRow(host, "input-profile", stringResource(R.string.input_profile), null, choices,
+        library.selection(desktop).profile, chipModifier = track("input-profile")) { id ->
         runCatching { InputLibraries.update(context) { it.selectProfile(desktop, id) } }.onSuccess { onChanged(null) }
             .onFailure { failure = it.message ?: context.getString(R.string.input_save_failed) }
     }

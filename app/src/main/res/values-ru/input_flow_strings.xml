@@ -48,4 +48,5 @@
     <string name="flow_mouse_touch">Мышь и касание</string>
     <string name="flow_editor_hint">Перетащите, чтобы переместить, потяните за угол, чтобы изменить размер. Нажмите на элемент, чтобы задать его действие.</string>
     <string name="flow_snap_controls">К другим элементам</string>
+    <string name="flow_default_profile">По умолчанию (%1$s)</string>
 </resources>

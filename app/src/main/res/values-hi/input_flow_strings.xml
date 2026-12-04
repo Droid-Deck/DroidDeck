@@ -48,4 +48,5 @@
     <string name="flow_mouse_touch">माउस और टच</string>
     <string name="flow_editor_hint">खिसकाने के लिए खींचें, आकार बदलने के लिए कोना खींचें। कंट्रोल का काम चुनने के लिए उस पर टैप करें।</string>
     <string name="flow_snap_controls">दूसरे कंट्रोल पर</string>
+    <string name="flow_default_profile">डिफ़ॉल्ट (%1$s)</string>
 </resources>

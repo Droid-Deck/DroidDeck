@@ -48,4 +48,5 @@
     <string name="flow_mouse_touch">Mouse e tocco</string>
     <string name="flow_editor_hint">Trascina per spostare, trascina un angolo per ridimensionare. Tocca un controllo per scegliere cosa fa.</string>
     <string name="flow_snap_controls">Agli altri controlli</string>
+    <string name="flow_default_profile">Predefinito (%1$s)</string>
 </resources>

@@ -48,4 +48,5 @@
     <string name="flow_mouse_touch">マウスとタッチ</string>
     <string name="flow_editor_hint">ドラッグで移動、角をドラッグでサイズ変更。コントロールをタップして動作を設定します。</string>
     <string name="flow_snap_controls">ほかのコントロールに</string>
+    <string name="flow_default_profile">デフォルト (%1$s)</string>
 </resources>

@@ -48,4 +48,5 @@
     <string name="flow_mouse_touch">Mouse și atingere</string>
     <string name="flow_editor_hint">Trage pentru a muta, trage de un colț pentru a redimensiona. Atinge un control pentru a alege ce face.</string>
     <string name="flow_snap_controls">La alte controale</string>
+    <string name="flow_default_profile">Implicit (%1$s)</string>
 </resources>
