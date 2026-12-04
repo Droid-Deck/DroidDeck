@@ -652,6 +652,7 @@ long syscall(long n, ...) {
 #ifdef SYS_seccomp
 #endif
         if (n == SYS_rt_sigaction && a[0] == SIGILL) {
+            if (a[3] != 8) { errno = EINVAL; return -1; }
             struct ksa *act = (struct ksa *)a[1], *old = (struct ksa *)a[2];
             if (old) {
                 memset(old, 0, sizeof *old);
@@ -811,8 +812,7 @@ static void disable_early(void) {
     } else {
         sa.sa_handler = SIG_DFL;
     }
-    real_sigaction(SIGILL, &sa, NULL);
-    active = 0;
+    if (real_sigaction(SIGILL, &sa, NULL) == 0) active = 0;
 }
 
 __attribute__((constructor)) static void init(void) {
