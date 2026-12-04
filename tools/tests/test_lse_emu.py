@@ -42,7 +42,9 @@ class LseEmuTest(unittest.TestCase):
         cls.tmp.cleanup()
 
     def run_on(self, cpu, *env, threads=4, program=None):
-        command = ["qemu-aarch64", "-U", "LSE_EMU", "-U", "LSE_EMU_PATCH",
+        command = ["qemu-aarch64",
+                   "-U", "LSE_EMU", "-U", "LSE_EMU_PATCH",
+                   "-U", "LSE_EMU_STATS", "-U", "LSE_EMU_LOG", "-U", "LSE_EMU_SKIP",
                    "-cpu", cpu, "-L", str(SYSROOT)]
         for item in env:
             command += ["-E", item]

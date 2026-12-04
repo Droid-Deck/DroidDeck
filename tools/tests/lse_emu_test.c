@@ -131,14 +131,14 @@ int main(int argc, char **argv) {
     int err = pthread_create(&threads[started], NULL, worker, NULL);
     if (err != 0) {
       for (int i = 0; i < started; i++) pthread_join(threads[i], NULL);
-      fprintf(stderr, "pthread_create failed: %s\\n", strerror(err));
+      fprintf(stderr, "pthread_create failed: %s\n", strerror(err));
       return err;
     }
   }
   for (int i = 0; i < started; i++) {
     int err = pthread_join(threads[i], NULL);
     if (err != 0) {
-      fprintf(stderr, "pthread_join failed: %s\\n", strerror(err));
+      fprintf(stderr, "pthread_join failed: %s\n", strerror(err));
       return err;
     }
   }

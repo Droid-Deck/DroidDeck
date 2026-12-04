@@ -4,6 +4,7 @@
 
 #define _GNU_SOURCE
 #include <signal.h>
+#include <errno.h>
 #include <ucontext.h>
 #include <stdint.h>
 #include <stdarg.h>
@@ -183,7 +184,7 @@ static uint32_t alu(unsigned op, unsigned d, unsigned n, unsigned m) {
     return base[op] | (m << 16) | (n << 5) | d;          // add, bic, eor, orr
 }
 
-// CASP{A}{L} Xs,Xs+1,Xt,Xt+1,[Xn] (64-bit pair): ldxp/ldaxp + compare + stxp/stlxp. Four scratch registers, no flag changes, 16 words.
+// CASP{A}{L} Xs,Xs+1,Xt,Xt+1,[Xn] (64-bit pair): ldxp/ldaxp + compare + stxp/stlxp. Four scratch registers, no flag changes, 17 words.
 static int gen_casp(uint32_t *w, uintptr_t stub, uintptr_t ret, unsigned sz,
                     unsigned rs, unsigned rt, unsigned rn, unsigned acq, unsigned rel) {
     // sz 1: 64-bit pair (LDXP x), sz 0: 32-bit pair (LDXP w, 8-byte aligned)
@@ -308,7 +309,7 @@ static int gen(uint32_t *w, uintptr_t stub, uintptr_t ret, uint32_t i) {
 /* ---- stub arenas (must sit within +-128 MiB of the patched code) ---- */
 
 #define ARENA_SZ   0x10000
-#define SLOT       64
+#define SLOT       68
 #define MAX_ARENAS 256
 #define REACH      0x7000000          // 112 MiB, safely inside the 128 MiB branch range
 static struct { uintptr_t base, used; } arena[MAX_ARENAS];
@@ -532,7 +533,7 @@ static int patch_word(uintptr_t pc, uint32_t v) {
 }
 
 static void try_patch(uintptr_t pc, uint32_t insn) {
-    uint32_t w[16];
+    uint32_t w[17];
     if (bad[(pc >> 2) & 255] == pc) return;
     if (!gen(w, 0, 0, insn)) { logsite("unsupported-form", pc, insn); return; }   // not a patchable form
 
@@ -707,6 +708,7 @@ static void on_sigill(int sig, siginfo_t *si, void *ctx) {
     if (!si || si->si_code <= 0) {
         void *h = app_h;
         unsigned long flags = app_f;
+        if (app_valid && h == (void *)SIG_IGN) return;
         if (app_valid && h != (void *)SIG_DFL && h != (void *)SIG_IGN) {
             if (flags & SA_RESETHAND) {
                 app_valid = 0; app_h = (void *)SIG_DFL; app_f = 0;
