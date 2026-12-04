@@ -993,6 +993,26 @@ class SessionService : Service() {
                         ))
                     }
                 },
+                spilled = { processes, spilledKb, residentKb, millis ->
+                    Log.i(TAG, "wrote $processes processes to storage in $millis ms: ${spilledKb / 1024} MB, " +
+                        "resident ${residentKb / 1024} MB")
+                    mainHandler.post {
+                        SessionEvents.record("session.spilled", mapOf(
+                            "processes" to processes, "spilledMb" to spilledKb / 1024, "residentMb" to residentKb / 1024,
+                            "ms" to millis,
+                        ))
+                    }
+                },
+                restored = { processes, unacknowledged, residentKb, millis ->
+                    Log.i(TAG, "restored $processes processes ($unacknowledged unacknowledged) from storage in $millis ms: " +
+                        "resident ${residentKb / 1024} MB")
+                    mainHandler.post {
+                        SessionEvents.record("session.restored", mapOf(
+                            "processes" to processes, "unacknowledged" to unacknowledged,
+                            "residentMb" to residentKb / 1024, "ms" to millis,
+                        ))
+                    }
+                },
             )
             updateDownloadMonitoring()
             mainHandler.post { updateSuspendPolicy() }
@@ -2175,9 +2195,8 @@ class SessionService : Service() {
             freezeCancelled = false
             val freezeSteamToken = steamSleepToken
             val freezeNativeToken = nativeSleepToken
-            controller.freeze(
-                pageOut = steamSleepToken != null || nativeSleepToken != null || !activityVisible || !screenOn,
-            ) { success ->
+            val pageOut = steamSleepToken != null || nativeSleepToken != null || !activityVisible || !screenOn
+            controller.freeze(pageOut = pageOut, spill = pageOut && SessionPrefs.diskSpill(this)) { success ->
                 mainHandler.post {
                     if (gen != sessionGen || !SessionState.running) return@post
                     SessionState.suspending = false
