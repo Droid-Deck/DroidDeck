@@ -115,7 +115,7 @@ internal fun PageFlood(
         glide?.hidden = true
         target = onto?.let { get ->
             kotlinx.coroutines.withTimeoutOrNull(300) { snapshotFlow { get() }.first { it != null } }
-        }?.translate(-at)?.takeIf { it.height > 1f && it.overlaps(Rect(Offset.Zero, size)) }
+        }?.translate(-at)?.takeIf { it.height > 1f }?.belowTop()?.takeIf { leaving || it.overlaps(Rect(Offset.Zero, size)) }
         if (target != null) {
             // A tile with no picture yet would cover the card with a blank box, so wait briefly for the art.
             if (!leaving) kotlinx.coroutines.withTimeoutOrNull(250) {
@@ -200,7 +200,7 @@ internal fun PageFlood(
         val rise = if (onto != null) 0f else 1f
         val onCorner = with(density) { ontoCorner.toPx() }
         val paintTile: DrawScope.() -> Unit = {
-            val live = target?.let { landed -> onto?.invoke()?.translate(-at)?.takeIf { it.height > 1f } ?: landed }
+            val live = target?.let { landed -> onto?.invoke()?.translate(-at)?.takeIf { it.height > 1f }?.belowTop() ?: landed }
             if (tile.value > 0.01f && (live == null || art.ready())) drawTile(from, edges.map { it.value }, pal.surface, pal.line2, tile.value, art, live, onCorner, ontoLook, ontoArt, edgeShade)
         }
         androidx.compose.runtime.SideEffect {
@@ -214,6 +214,9 @@ internal fun PageFlood(
         }
     }
 }
+
+/** Art scrolled far out of view flies back from just above the top edge, so the distance does not change its speed. */
+internal fun Rect.belowTop(): Rect = if (bottom < 0f) translate(0f, -bottom) else this
 
 private fun DrawScope.drawTile(
     from: Origin, v: List<Float>, fill: Color, line: Color, alpha: Float, art: Painter? = null,

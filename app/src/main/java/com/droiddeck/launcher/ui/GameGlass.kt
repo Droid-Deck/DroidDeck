@@ -46,12 +46,12 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
 import coil.compose.AsyncImage
 import coil.imageLoader
 import coil.compose.rememberAsyncImagePainter
@@ -170,8 +170,7 @@ internal fun GameBackdrop(
             glass.coords = it
             if (!glass.ready) glass.ready = true
             if (art == null) {
-                val at = it.boundsInRoot()
-                onArtPlaced(Rect(at.left, at.top, at.right, at.top + artMin))
+                onArtPlaced(Rect(it.positionInRoot(), Size(it.size.width.toFloat(), artMin)))
             }
         },
     ) {
@@ -215,7 +214,7 @@ private fun ArtLayer(model: Any?, sample: Any?, fadeTop: Boolean, shade: EdgeSha
         DisposableEffect(Unit) { onDispose { onPlaced(null) } }
         Box(
             Modifier.fillMaxWidth().height(height)
-                .onGloballyPositioned { onPlaced(it.boundsInRoot()) }
+                .onGloballyPositioned { onPlaced(Rect(it.positionInRoot(), it.size.toSize())) }
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen; alpha = flight?.heroAlpha() ?: 1f }
                 .drawWithContent {
                     drawContent()
