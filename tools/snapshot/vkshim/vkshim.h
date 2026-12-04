@@ -39,13 +39,14 @@ struct shim_rec {
   struct shim_steer *made;           // handles a creating call returned
   size_t nmade;
   void *out;                         // where a replay writes the handles it gets
+  uint64_t import_ino;               // memory imported from a dma-buf: that buffer's inode
 };
 
 void *shim_rec_new(int cmd, size_t size, uint64_t owner);
 void shim_enter(void);
 void shim_leave(void);
 const VkAllocationCallbacks *shim_allocator(void);
-void shim_create_begin(void);
+void shim_create_begin(struct shim_rec *r);
 void shim_created(struct shim_rec *r, VkResult res, const uint64_t *handles, size_t hsize, size_t n);
 void shim_destroyed(uint64_t owner, const uint64_t *handles, size_t hsize, size_t n);
 void shim_recorded(struct shim_rec *r, VkResult res);

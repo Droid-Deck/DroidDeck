@@ -327,7 +327,7 @@ STATEFUL = {
     'vkEndCommandBuffer', 'vkResetCommandBuffer', 'vkResetCommandPool', 'vkResetDescriptorPool', 'vkGetDeviceQueue',
     'vkGetDeviceQueue2', 'vkEnumeratePhysicalDevices', 'vkGetSwapchainImagesKHR', 'vkSetEvent', 'vkResetEvent',
     'vkResetFences', 'vkSignalSemaphore', 'vkQueueSubmit', 'vkQueueSubmit2', 'vkQueuePresentKHR', 'vkAcquireNextImageKHR',
-    'vkAcquireNextImage2KHR', 'vkResetQueryPool', 'vkTrimCommandPool',
+    'vkAcquireNextImage2KHR', 'vkResetQueryPool', 'vkTrimCommandPool', 'vkGetMemoryFdKHR',
 }
 
 # Calls that hand out handles of objects the driver made in another call; they are logged like creates.
@@ -337,7 +337,7 @@ HANDS_OUT = {'vkEnumeratePhysicalDevices', 'vkGetDeviceQueue', 'vkGetDeviceQueue
 MANUAL = {
     'vkGetInstanceProcAddr', 'vkGetDeviceProcAddr', 'vkCreateInstance', 'vkCreateDevice', 'vkCreateDescriptorPool',
     'vkEnumerateInstanceExtensionProperties', 'vkEnumerateInstanceLayerProperties', 'vkEnumerateInstanceVersion',
-    'vkDestroyInstance', 'vkDestroyDevice',
+    'vkDestroyInstance', 'vkDestroyDevice', 'vkAcquireNextImageKHR', 'vkAcquireNextImage2KHR', 'vkQueuePresentKHR',
 }
 
 # Commands whose arguments are deep-copied for replay.
@@ -471,7 +471,7 @@ for n in core_names:
         for p in c.params:
             out_c.append(f'  r->{p.name} = {param_copy(c, p)};')
     if k == 'CREATE' or n in HANDS_OUT:
-        out_c.append('  shim_create_begin();')
+        out_c.append('  shim_create_begin(&r->base);')
     if c.ret == 'void':
         out_c.append(f'  down.{n}({", ".join(call_args)});')
         res = 'VK_SUCCESS'

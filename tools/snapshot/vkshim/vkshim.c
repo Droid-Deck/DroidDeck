@@ -10,7 +10,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/time.h>
+#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 #include <vulkan/vk_icd.h>
@@ -363,6 +367,9 @@ struct obj_state {
   int ended;
   uint64_t pool;           // command buffers and descriptor sets: their pool
   struct shim_rec *writes; // descriptor sets: updates, newest last (through cb_next)
+  uint64_t import_ino;     // device memory: the dma-buf it was imported from
+  uint64_t export_ino;     // device memory: the dma-buf it was exported as
+  int lost;                // swapchains: rebuilt by a restore, the application must recreate it
 };
 
 struct shim_obj_rec {
@@ -442,9 +449,23 @@ static void rec_unlink(struct shim_rec *r) {
   r->prev = r->next = NULL;
 }
 
-void shim_create_begin(void) {
+// The dma-buf an allocation imports, found before the driver takes the descriptor.
+static uint64_t import_ino_of(const void *chain, int *fd_out) {
+  for (const VkBaseInStructure *s = chain; s; s = s->pNext)
+    if (s->sType == VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR) {
+      const VkImportMemoryFdInfoKHR *im = (const VkImportMemoryFdInfoKHR *)s;
+      struct stat st;
+      if (fd_out) *fd_out = im->fd;
+      if (im->fd >= 0 && fstat(im->fd, &st) == 0) return (uint64_t)st.st_ino;
+    }
+  return 0;
+}
+
+void shim_create_begin(struct shim_rec *r) {
   logging = 1;
   log_count = 0;
+  if (r && r->cmd == SHIM_vkAllocateMemory)
+    r->import_ino = import_ino_of(((struct rec_vkAllocateMemory *)r)->pAllocateInfo->pNext, NULL);
 }
 
 // The allocation of the current call that holds h.
@@ -544,6 +565,7 @@ void shim_created(struct shim_rec *r, VkResult res, const uint64_t *handles, siz
     struct obj_state *st = state_get(handles[0], 1);
     st->alloc_size = m->pAllocateInfo->allocationSize;
     st->type_index = m->pAllocateInfo->memoryTypeIndex;
+    st->import_ino = r->import_ino;
   } else if (type == VK_OBJECT_TYPE_COMMAND_BUFFER || type == VK_OBJECT_TYPE_DESCRIPTOR_SET) {
     uint64_t pool = create_info_pool(r);
     for (size_t i = 0; i < n; i++) state_get(handles[i], 1)->pool = pool;
@@ -678,6 +700,14 @@ void shim_recorded(struct shim_rec *r, VkResult res) {
     case SHIM_vkUnmapMemory:
       state_get((uint64_t)(uintptr_t)((struct rec_vkUnmapMemory *)r)->memory, 1)->mapped = NULL;
       break;
+    case SHIM_vkGetMemoryFdKHR: {
+      // the dma-buf this memory was shared as: a restore hands the new one to whoever imported it
+      struct rec_vkGetMemoryFdKHR *g = (struct rec_vkGetMemoryFdKHR *)r;
+      struct stat sb;
+      if (g->pFd && *g->pFd >= 0 && fstat(*g->pFd, &sb) == 0)
+        state_get((uint64_t)(uintptr_t)g->pGetFdInfo->memory, 1)->export_ino = (uint64_t)sb.st_ino;
+      break;
+    }
     case SHIM_vkUnmapMemory2:
       state_get((uint64_t)(uintptr_t)((struct rec_vkUnmapMemory2 *)r)->pMemoryUnmapInfo->memory, 1)->mapped = NULL;
       break;
@@ -1049,6 +1079,144 @@ static int checkpoint(void) {
   return 0;  // the gate stays closed: the process is about to be stopped
 }
 
+/* -------------------------------------------------- dma-buf broker */
+
+// During a restore the snapshot coordinator brokers dma-bufs between processes: the process that exported
+// memory offers the new buffer under the old buffer's inode, the processes that imported it ask for it.
+struct broker_msg {
+  uint32_t op;  // 1 offer, 2 ask
+  uint32_t pad;
+  uint64_t ino;
+};
+
+static int broker_connect(void) {
+  int s = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  if (s < 0) return -1;
+  struct sockaddr_un a = {.sun_family = AF_UNIX};
+  int n = snprintf(a.sun_path + 1, sizeof(a.sun_path) - 1, "ddsnap-vkbroker-%d", (int)getuid());
+  if (connect(s, (struct sockaddr *)&a, (socklen_t)(offsetof(struct sockaddr_un, sun_path) + 1 + (size_t)n)) != 0) {
+    close(s);
+    return -1;
+  }
+  struct timeval tv = {20, 0};
+  setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+  return s;
+}
+
+static int broker_send(int s, uint32_t op, uint64_t ino, int fd) {
+  struct broker_msg m = {op, 0, ino};
+  struct iovec iov = {&m, sizeof(m)};
+  char cbuf[CMSG_SPACE(sizeof(int))];
+  struct msghdr mh = {.msg_iov = &iov, .msg_iovlen = 1};
+  if (fd >= 0) {
+    mh.msg_control = cbuf;
+    mh.msg_controllen = sizeof(cbuf);
+    struct cmsghdr *c = CMSG_FIRSTHDR(&mh);
+    c->cmsg_level = SOL_SOCKET;
+    c->cmsg_type = SCM_RIGHTS;
+    c->cmsg_len = CMSG_LEN(sizeof(int));
+    memcpy(CMSG_DATA(c), &fd, sizeof(int));
+  }
+  return sendmsg(s, &mh, MSG_NOSIGNAL) == sizeof(m) ? 0 : -1;
+}
+
+static void broker_offer(uint64_t ino, int fd) {
+  int s = broker_connect();
+  if (s < 0) return;
+  broker_send(s, 1, ino, fd);
+  close(s);
+}
+
+static int broker_ask(uint64_t ino) {
+  int s = broker_connect();
+  if (s < 0) return -1;
+  int fd = -1;
+  if (broker_send(s, 2, ino, -1) == 0) {
+    struct broker_msg m;
+    struct iovec iov = {&m, sizeof(m)};
+    char cbuf[CMSG_SPACE(sizeof(int))];
+    struct msghdr mh = {.msg_iov = &iov, .msg_iovlen = 1, .msg_control = cbuf, .msg_controllen = sizeof(cbuf)};
+    if (recvmsg(s, &mh, MSG_CMSG_CLOEXEC) == sizeof(m) && m.op == 1) {
+      struct cmsghdr *c = CMSG_FIRSTHDR(&mh);
+      if (c && c->cmsg_type == SCM_RIGHTS) memcpy(&fd, CMSG_DATA(c), sizeof(int));
+    }
+  }
+  close(s);
+  return fd;
+}
+
+// An imported allocation is replayed with the buffer its exporter made again; without one it becomes a
+// plain allocation and its contents come from the checkpoint.
+static void reimport(struct shim_rec *r) {
+  if (!r->import_ino) return;
+  struct rec_vkAllocateMemory *m = (struct rec_vkAllocateMemory *)r;
+  int fd = broker_ask(r->import_ino);
+  VkBaseOutStructure *prev = (VkBaseOutStructure *)m->pAllocateInfo;
+  for (VkBaseOutStructure *s = prev->pNext; s; prev = s, s = s->pNext) {
+    if (s->sType != VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR) continue;
+    if (fd >= 0) {
+      ((VkImportMemoryFdInfoKHR *)s)->fd = fd;
+    } else {
+      shim_log("no exporter offered dma-buf %llu; allocating it anew", (unsigned long long)r->import_ino);
+      prev->pNext = s->pNext;
+    }
+    break;
+  }
+}
+
+static void reexport(struct shim_rec *r) {
+  struct obj_state *st = state_get(r->made[0].handle, 0);
+  if (!st || !st->export_ino || !down.vkGetMemoryFdKHR) return;
+  VkExternalMemoryHandleTypeFlagBits types[] = {VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT};
+  for (int i = 0; i < 2; i++) {
+    VkMemoryGetFdInfoKHR gi = {VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR, NULL, (VkDeviceMemory)(uintptr_t)r->made[0].handle, types[i]};
+    int fd = -1;
+    if (down.vkGetMemoryFdKHR((VkDevice)(uintptr_t)r->owner, &gi, &fd) == VK_SUCCESS && fd >= 0) {
+      broker_offer(st->export_ino, fd);
+      close(fd);
+      return;
+    }
+  }
+}
+
+/* ------------------------------------------------- presentation */
+
+static int swapchain_lost(VkSwapchainKHR sc) {
+  struct obj_state *st = state_get((uint64_t)(uintptr_t)sc, 0);
+  return st && st->lost;
+}
+
+// After a restore the application's idea of which images it holds is stale: it is told to recreate the
+// swapchain, which it does with the old one as oldSwapchain.
+VKAPI_ATTR VkResult VKAPI_CALL shim_vkAcquireNextImageKHR(VkDevice device, VkSwapchainKHR sc, uint64_t timeout, VkSemaphore sem,
+                                                          VkFence fence, uint32_t *index) {
+  if (swapchain_lost(sc)) return VK_ERROR_OUT_OF_DATE_KHR;
+  return gen_vkAcquireNextImageKHR(device, sc, timeout, sem, fence, index);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL shim_vkAcquireNextImage2KHR(VkDevice device, const VkAcquireNextImageInfoKHR *info, uint32_t *index) {
+  if (swapchain_lost(info->swapchain)) return VK_ERROR_OUT_OF_DATE_KHR;
+  return gen_vkAcquireNextImage2KHR(device, info, index);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL shim_vkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *info) {
+  int lost = 0;
+  for (uint32_t i = 0; i < info->swapchainCount; i++) lost |= swapchain_lost(info->pSwapchains[i]);
+  if (!lost) return gen_vkQueuePresentKHR(queue, info);
+  // the semaphores the present would have waited on are consumed by an empty submit instead
+  if (info->waitSemaphoreCount) {
+    VkPipelineStageFlags stages[64];
+    for (uint32_t i = 0; i < info->waitSemaphoreCount && i < 64; i++) stages[i] = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+    VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, NULL, info->waitSemaphoreCount < 64 ? info->waitSemaphoreCount : 64,
+                       info->pWaitSemaphores, stages, 0, NULL, 0, NULL};
+    shim_enter();
+    down.vkQueueSubmit(queue, 1, &si, VK_NULL_HANDLE);
+    shim_leave();
+  }
+  for (uint32_t i = 0; info->pResults && i < info->swapchainCount; i++) info->pResults[i] = VK_ERROR_OUT_OF_DATE_KHR;
+  return VK_ERROR_OUT_OF_DATE_KHR;
+}
+
 /* ------------------------------------------------------- restore */
 
 static int dispatchable(VkObjectType t) {
@@ -1188,11 +1356,18 @@ static int restore(void) {
       }
       shim_log("restore: %s (%zu handles, first %llx)", shim_cmd_names[r->cmd], r->nmade,
                (unsigned long long)(r->nmade ? r->made[0].handle : 0));
+      if (is_type(r, VK_OBJECT_TYPE_DEVICE_MEMORY)) reimport(r);
       if (replay_create(r) != 0) failures++;
       if (is_type(r, VK_OBJECT_TYPE_INSTANCE)) {
         down_instance = (VkInstance)(uintptr_t)r->made[0].handle;
       }
-      if (is_type(r, VK_OBJECT_TYPE_DEVICE_MEMORY) && r->made[0].live && restore_memory(r) != 0) failures++;
+      if (is_type(r, VK_OBJECT_TYPE_DEVICE_MEMORY) && r->made[0].live) {
+        if (!r->import_ino && restore_memory(r) != 0) failures++;
+        reexport(r);
+      }
+      if (is_type(r, VK_OBJECT_TYPE_SWAPCHAIN_KHR))
+        for (size_t i = 0; i < r->nmade; i++)
+          if (r->made[i].live && r->made[i].handle) state_get(r->made[i].handle, 1)->lost = 1;
     } else if (r->cmd == SHIM_vkBindBufferMemory) {
       struct rec_vkBindBufferMemory *b = (struct rec_vkBindBufferMemory *)r;
       if (live_handle((uint64_t)(uintptr_t)b->buffer) && live_handle((uint64_t)(uintptr_t)b->memory)) shim_replay(r);

@@ -21,6 +21,8 @@
 #include <string.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
+#include <poll.h>
+#include <stddef.h>
 #include <sys/file.h>
 #include <sys/inotify.h>
 #include <sys/mman.h>
@@ -473,6 +475,8 @@ static void dump_threads(struct snap_proc *p) {
     snprintf(path, sizeof(path), "/proc/%d/task/%d/comm", target, tid);
     read_text(path, t->comm, sizeof(t->comm));
     t->comm[strcspn(t->comm, "\n")] = 0;
+    say("thread %d (%s) pc %llx lr %llx sp %llx", tid, t->comm, (unsigned long long)t->regs.pc,
+        (unsigned long long)t->regs.regs[30], (unsigned long long)t->regs.sp);
   }
   assign_ctids();
   p->nthreads = nthreads;
@@ -1010,7 +1014,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   collect_set(roots, nroots, list, &count);
   // GPU state first, while every process still runs: each shim waits for its GPU and lets the driver go.
   uint64_t vk_controls[MAX_PROCS] = {0};
-  for (int i = 0; i < count; i++) {
+  for (int i = 0; i < count && !getenv("DDSNAP_NO_VK"); i++) {
     vk_controls[i] = vk_control_of(list[i]);
     if (vk_controls[i] && vk_checkpoint(list[i], vk_controls[i]) != 0) die("process %d's GPU state could not be saved", list[i]);
     if (vk_controls[i]) say("GPU state of %d saved", list[i]);
@@ -1646,6 +1650,99 @@ static void spawn_process(int index) {
   }
 }
 
+/* ------------------------------------------------------ dma-buf broker */
+
+// The Vulkan shims of restored processes exchange dma-bufs through this: an exporter offers its new buffer
+// under the old buffer's inode, an importer asks for it and may have to wait for the offer.
+struct broker_msg {
+  uint32_t op, pad;  // 1 offer, 2 ask; a reply to an ask is op 1 with a descriptor, or op 0
+  uint64_t ino;
+};
+
+static int broker_listen(void) {
+  int s = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  struct sockaddr_un a = {.sun_family = AF_UNIX};
+  int n = snprintf(a.sun_path + 1, sizeof(a.sun_path) - 1, "ddsnap-vkbroker-%d", (int)getuid());
+  if (s < 0 || bind(s, (struct sockaddr *)&a, (socklen_t)(offsetof(struct sockaddr_un, sun_path) + 1 + (size_t)n)) != 0 ||
+      listen(s, 128) != 0) {
+    say("broker: %s", strerror(errno));
+    return -1;
+  }
+  return s;
+}
+
+static void broker_reply(int conn, int fd) {
+  struct broker_msg m = {fd >= 0 ? 1u : 0u, 0, 0};
+  struct iovec iov = {&m, sizeof(m)};
+  char cbuf[CMSG_SPACE(sizeof(int))];
+  struct msghdr mh = {.msg_iov = &iov, .msg_iovlen = 1};
+  if (fd >= 0) {
+    mh.msg_control = cbuf;
+    mh.msg_controllen = sizeof(cbuf);
+    struct cmsghdr *c = CMSG_FIRSTHDR(&mh);
+    c->cmsg_level = SOL_SOCKET;
+    c->cmsg_type = SCM_RIGHTS;
+    c->cmsg_len = CMSG_LEN(sizeof(int));
+    memcpy(CMSG_DATA(c), &fd, sizeof(int));
+  }
+  sendmsg(conn, &mh, MSG_NOSIGNAL);
+  close(conn);
+}
+
+static void broker_run(int ls) {
+  if (ls < 0) return;
+  static struct { uint64_t ino; int fd; } offers[4096];
+  static struct { uint64_t ino; int conn; } asks[4096];
+  int noffers = 0, nasks = 0, quiet = 0;
+  while (quiet < 5 || nasks > 0) {
+    struct pollfd pfd = {ls, POLLIN, 0};
+    if (poll(&pfd, 1, 1000) <= 0) {
+      if (++quiet >= 20) break;  // asks nobody answered in 20 seconds
+      continue;
+    }
+    quiet = 0;
+    int conn = accept4(ls, NULL, NULL, SOCK_CLOEXEC);
+    if (conn < 0) continue;
+    struct broker_msg m;
+    struct iovec iov = {&m, sizeof(m)};
+    char cbuf[CMSG_SPACE(sizeof(int))];
+    struct msghdr mh = {.msg_iov = &iov, .msg_iovlen = 1, .msg_control = cbuf, .msg_controllen = sizeof(cbuf)};
+    if (recvmsg(conn, &mh, MSG_CMSG_CLOEXEC) != sizeof(m)) {
+      close(conn);
+      continue;
+    }
+    if (m.op == 1) {
+      int fd = -1;
+      struct cmsghdr *c = CMSG_FIRSTHDR(&mh);
+      if (c && c->cmsg_type == SCM_RIGHTS) memcpy(&fd, CMSG_DATA(c), sizeof(int));
+      close(conn);
+      if (fd < 0 || noffers == 4096) continue;
+      offers[noffers].ino = m.ino;
+      offers[noffers++].fd = fd;
+      for (int i = 0; i < nasks;)
+        if (asks[i].ino == m.ino) {
+          broker_reply(asks[i].conn, fd);
+          asks[i] = asks[--nasks];
+        } else {
+          i++;
+        }
+    } else if (m.op == 2) {
+      int fd = -1;
+      for (int i = 0; i < noffers; i++)
+        if (offers[i].ino == m.ino) fd = offers[i].fd;
+      if (fd >= 0) broker_reply(conn, fd);
+      else if (nasks < 4096) asks[nasks++] = (typeof(asks[0])){m.ino, conn};
+      else close(conn);
+    } else {
+      close(conn);
+    }
+  }
+  for (int i = 0; i < nasks; i++) broker_reply(asks[i].conn, -1);
+  for (int i = 0; i < noffers; i++) close(offers[i].fd);
+  close(ls);
+  say("broker: %d buffers offered", noffers);
+}
+
 static void open_trace(void) {
   const char *log = getenv("DDSNAP_LOG");
   if (!log) return;
@@ -1679,6 +1776,7 @@ static int cmd_restore(void) {
   syscall(SYS_close, bfd);
   bar = mmap(NULL, sizeof(struct barrier), PROT_READ | PROT_WRITE, MAP_SHARED, BARRIER_FD, 0);
   create_objects();
+  int broker = broker_listen();
   for (int i = 0; i < set.nobjs; i++)
     say("object %d kind %d at %d: %ld (%s)", i, objs[i].kind, obj_fd(i), syscall(SYS_fcntl, obj_fd(i), F_GETFD), objs[i].path);
   say("restore: %d processes, %d objects", set.nprocs, set.nobjs);
@@ -1696,6 +1794,7 @@ static int cmd_restore(void) {
   __atomic_store_n(&bar->go, 1, __ATOMIC_RELEASE);
   syscall(SYS_futex, &bar->go, FUTEX_WAKE, 0x7fffffff);
   for (int fd = OBJ_FD_BASE; fd < OBJ_FD_BASE + 2 * MAX_OBJS; fd++) syscall(SYS_close, fd);
+  broker_run(broker);
   // Stay as the parent of the processes whose parent was outside the set.
   int status = 0;
   while (waitpid(-1, &status, 0) > 0) {
