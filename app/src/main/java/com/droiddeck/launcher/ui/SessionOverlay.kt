@@ -109,6 +109,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.droiddeck.launcher.HomeApp
+import com.droiddeck.launcher.input.ControllerPrefs
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -269,6 +270,8 @@ class DrawerActions(
     val upscaleSharpness: Int = 75,
     val integerScaling: Boolean = false,
     val onIntegerScaling: (Boolean) -> Unit = {},
+    val picturePosition: String = "center",
+    val onPicturePosition: (String) -> Unit = {},
     val gameZoomAvailable: Boolean = false,
     val gameZoom: Float = 1.0f,
     val onGameZoom: (Float) -> Unit = {},
@@ -316,7 +319,6 @@ class DrawerActions(
     val hdr: Boolean = false,
     val hdrAvailable: Boolean = false,
     val onHdr: (Boolean) -> Unit = {},
-    val onImportLossless: () -> Unit,
     val onKeyboard: () -> Unit,
     val onHardwareKeyboard: () -> Unit,
     val wowChatShown: Boolean = false,
@@ -332,6 +334,7 @@ class DrawerActions(
     val onEditSteamTouch: (() -> Unit)? = null,
     val controller: com.droiddeck.launcher.input.ControllerPrefs.Settings? = null,
     val onControllerSize: (Int) -> Unit = {},
+    val onControllerOpacity: (Int) -> Unit = {},
     val onRumble: (Boolean) -> Unit = {},
     val onSuspendPolicy: (String) -> Unit,
     val onSteamDownloadsInBackground: (Boolean) -> Unit = {},
@@ -391,6 +394,8 @@ class DrawerActions(
     val quickButtons: Map<com.droiddeck.launcher.input.InputCommand, Boolean> = emptyMap(),
     val onQuickButton: (com.droiddeck.launcher.input.InputCommand, Boolean) -> Unit = { _, _ -> },
     val onUnfoldedControls: (Boolean) -> Unit = {},
+    val deckPanel: com.droiddeck.launcher.input.DeckPanel? = null,
+    val onDeckPanel: (com.droiddeck.launcher.input.DeckPanel) -> Unit = {},
     val unfoldedControlsWithController: Boolean = false,
     val onUnfoldedControlsWithController: (Boolean) -> Unit = {},
     val onShareLogs: () -> Unit,
@@ -746,6 +751,9 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
         c?.let {
             SliderRow(stringResource(R.string.ctrl_size), null, it.size, 80..125, step = 5,
                 format = { v -> "$v%" }, modifier = track("controller-size"), onChange = a.onControllerSize)
+            SliderRow(stringResource(R.string.ctrl_opacity), null, it.onScreenOpacity, ControllerPrefs.onScreenOpacityRange, step = 5,
+                format = { v -> "$v%" }, modifier = track("controller-opacity").testTag("controller-opacity"),
+                onChange = a.onControllerOpacity)
         }
         a.adaptiveSticks?.let { adaptive ->
             ToggleRow(host, "adaptive-sticks", stringResource(R.string.ctrl_adaptive), null, adaptive,
@@ -769,6 +777,11 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
         if (a.steam && a.unfoldedControls != null) ToggleRow(host, "unfolded-controls", stringResource(R.string.unfolded_controls),
             stringResource(R.string.unfolded_controls_hint), a.unfoldedControls,
             chipModifier = track("unfolded-controls"), onChange = a.onUnfoldedControls)
+        a.deckPanel?.let { panel ->
+            ChoiceRow(host, "deck-panel", stringResource(R.string.ctrl_layout), null,
+                com.droiddeck.launcher.input.DeckPanel.entries.map { it to stringResource(it.label) }, panel,
+                chipModifier = track("deck-panel"), onPick = a.onDeckPanel)
+        }
         if (a.steam && a.unfoldedControls == true) ToggleRow(host, "unfolded-controls-with-controller",
             stringResource(R.string.unfolded_controls_with_controller),
             stringResource(R.string.unfolded_controls_with_controller_hint), a.unfoldedControlsWithController,
@@ -906,7 +919,7 @@ private fun DrawerFrameGenPage(host: MenuHost, a: DrawerActions, track: (String)
     SettingsGroup(stringResource(R.string.frame_gen_title), compact = true, key = "frame-generation", detail = summary(fgLabel, scope)) {
         SettingsRow(stringResource(R.string.frame_gen_title), scope, stacked = true, tightControlSpacing = true) {
             FrameGenMenu(
-                a.frameGen, a.lossless, a.onFrameGenPick, a.onImportLossless,
+                a.frameGen, a.lossless, a.onFrameGenPick,
                 gameProfileId = a.frameGenTargetGameId,
                 hasGameOverride = a.hasGameOverride,
                 onResetGame = a.onFrameGenReset,
@@ -924,6 +937,7 @@ private fun DrawerDisplayPage(host: MenuHost, a: DrawerActions, track: (String) 
         if (a.gameZoomAvailable) GameZoomRow(a, track)
         ChoiceRow(host, "orientation", stringResource(R.string.setup_session_orientation), null,
             orientations, a.orientation, chipModifier = track("orientation"), onPick = a.onOrientation)
+        if (a.steam) PicturePositionRow(host, a.picturePosition, track("picture-position"), onPick = a.onPicturePosition)
     }
     val filters = SessionPrefs.upscalerChoices(LocalContext.current)
     val integer = stringResource(if (a.integerScaling) R.string.display_scaling_integer else R.string.display_scaling_fit)

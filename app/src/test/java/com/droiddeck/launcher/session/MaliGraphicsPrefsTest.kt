@@ -360,8 +360,8 @@ class MaliGraphicsPrefsTest {
         val choice = if (DeviceSupport.mali()) SessionPrefs.maliGraphicsMode(context) else null
         val route = MaliGraphics.resolve(context, choice)
         SessionService::class.java.getDeclaredMethod("addClientEnvironment", MutableList::class.java,
-            Boolean::class.javaPrimitiveType, List::class.java, MaliGraphicsMode::class.java, MaliGraphicsMode::class.java)
-            .apply { isAccessible = true }.invoke(service, guest, false, emptyList<String>(), choice, route)
+            Boolean::class.javaPrimitiveType, List::class.java, List::class.java, MaliGraphicsMode::class.java, MaliGraphicsMode::class.java)
+            .apply { isAccessible = true }.invoke(service, guest, false, emptyList<String>(), emptyList<String>(), choice, route)
         SessionService::class.java.getDeclaredMethod("addGraphicsComponents", MutableList::class.java,
             File::class.java, MaliGraphicsMode::class.java)
             .apply { isAccessible = true }.invoke(service, guest, temporary.newFolder(), route)
@@ -375,12 +375,15 @@ class MaliGraphicsPrefsTest {
         override.parentFile!!.mkdirs()
         override.writeText("DD_MALI_GRAPHICS_MODE=auto\nDD_INSIDE=1\nVK_LOADER_DEBUG=all\n")
         try {
+            val customEnvironment = SessionService::class.java.getDeclaredMethod("extraEnv")
+                .apply { isAccessible = true }.invoke(service)
+            override.writeText("VK_LOADER_DEBUG=warn\n")
             SessionPrefs.setLinuxDriver(context, "other-runtime")
             val guest = mutableListOf<String>()
             SessionService::class.java.getDeclaredMethod("addClientEnvironment", MutableList::class.java,
-                Boolean::class.javaPrimitiveType, List::class.java, MaliGraphicsMode::class.java, MaliGraphicsMode::class.java)
+                Boolean::class.javaPrimitiveType, List::class.java, List::class.java, MaliGraphicsMode::class.java, MaliGraphicsMode::class.java)
                 .apply { isAccessible = true }.invoke(service, guest, false,
-                    listOf("DD_VENUS=0", "GALLIUM_DRIVER=llvmpipe"), MaliGraphicsMode.VENUS, MaliGraphicsMode.VENUS)
+                    listOf("DD_VENUS=0", "GALLIUM_DRIVER=llvmpipe"), customEnvironment, MaliGraphicsMode.VENUS, MaliGraphicsMode.VENUS)
             val env = guest.filter { '=' in it }.associate { it.substringBefore('=') to it.substringAfter('=') }
             assertEquals("venus", env["DD_MALI_GRAPHICS_MODE"])
             assertEquals("1", env["DD_VENUS"])

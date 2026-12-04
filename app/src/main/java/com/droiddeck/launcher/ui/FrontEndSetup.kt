@@ -874,7 +874,7 @@ internal fun ReadinessCard(
 
 @Composable
 private fun FrameGenMenu(s: FrontEndState, a: FrontEndActions, host: MenuHost) {
-    FrameGenMenu(s.frameGen, s.lossless, a.onFrameGenPick, a.onImportLossless, legacyButtons = true)
+    FrameGenMenu(s.frameGen, s.lossless, a.onFrameGenPick, legacyButtons = true)
 }
 
 @Composable
@@ -915,7 +915,6 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
                     gameFrameGenOverride = true
                 }
             },
-            onImportLossless = a.onImportLossless,
             legacyButtons = true,
             gameProfileId = frameGenProfileKey,
             hasGameOverride = gameFrameGenOverride,

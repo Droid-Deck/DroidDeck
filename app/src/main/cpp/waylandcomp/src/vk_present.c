@@ -604,6 +604,10 @@ static void update_map(int scene_w, int scene_h) {
             float min_y = (float)g_map.ry + g_map.rh - image_h;
             if (g_map.off_y < min_y) g_map.off_y = min_y;
             if (g_map.off_y > g_map.ry) g_map.off_y = (float)g_map.ry;
+        } else if (align == VKP_ALIGN_PICTURE_TOP) {
+            g_map.off_y = 0;
+        } else if (align == VKP_ALIGN_PICTURE_BOTTOM) {
+            g_map.off_y = H - image_h;
         } else {
             g_map.off_y = (float)g_map.ry + (g_map.rh - image_h) * 0.5f;
         }
