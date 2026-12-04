@@ -22,10 +22,12 @@ class SocNamesTest {
         assertEquals("Snapdragon G3 Gen 3 (SG8350P)", SocNames.label("SG8350P", "pineapple"))
         assertEquals("Snapdragon X Elite", SocNames.name("SC8380XP", ""))
         assertEquals("Snapdragon X Elite", SocNames.name("X1E80100", ""))
-        assertEquals("Snapdragon X Elite family", SocNames.name("other", "hamoa"))
-        assertEquals("Snapdragon X Plus family", SocNames.name("other", "purwa"))
+        assertEquals("Snapdragon X Elite family", SocNames.name("", "hamoa"))
+        assertNull(SocNames.name("other", "hamoa"))
+        assertEquals("other", SocNames.label("other", "hamoa"))
+        assertEquals("Snapdragon X Plus family", SocNames.name("", "purwa"))
         assertEquals("Snapdragon X Elite (SC8380XP)", SocNames.label("SC8380XP", "hamoa"))
-        assertEquals("Snapdragon X Elite family (other)", SocNames.label("other", "hamoa"))
+        assertEquals("Snapdragon X Elite family", SocNames.label("", "hamoa"))
         assertEquals("XYZ123", SocNames.label("XYZ123", ""))
     }
     @Test fun platformFamilyOnlyForPhonePartsOrNoModel() {
