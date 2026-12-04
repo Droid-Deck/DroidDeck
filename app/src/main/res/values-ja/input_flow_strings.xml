@@ -1,17 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">操作</string>
-    <string name="flow_game_changes">%1$s の変更: %2$d</string>
-    <string name="flow_all_games">すべてのゲーム</string>
+    <string name="flow_game_changes">%1$s の個別設定: %2$d</string>
     <string name="flow_buttons">ボタンとスティック</string>
     <string name="flow_layout">画面上のレイアウト</string>
-    <string name="flow_use_profile">プロファイルの操作を使う</string>
-    <string name="flow_use_profile_hint">%1$s の変更を取り消します</string>
     <string name="flow_all_settings">すべてのコントローラー設定</string>
     <string name="flow_touch_controls">タッチ操作</string>
     <string name="flow_touch_type">種類</string>
     <string name="flow_show">表示</string>
-    <string name="flow_saving_for">%1$s に保存中</string>
     <string name="flow_buttons_hint">操作をタップするか、コントローラーで押してください。</string>
     <string name="flow_press">ボタンを押す</string>
     <string name="flow_press_now">コントローラーのボタンを押してください…</string>
@@ -22,7 +18,7 @@
     <string name="flow_appearance">名前と見た目</string>
     <string name="flow_grid_fine">細かいグリッド</string>
     <string name="flow_grid_coarse">粗いグリッド</string>
-    <string name="flow_games">専用の操作があるゲーム</string>
+    <string name="flow_games">個別設定のあるゲーム</string>
     <string name="flow_games_hint">ゲームの実行中にメニューから操作を変更できます。</string>
     <string name="flow_default_for">デフォルトにするモード</string>
     <string name="flow_both_modes">両方のモード</string>
@@ -38,7 +34,6 @@
     <string name="flow_profile_game">標準</string>
     <string name="flow_profile_desktop">標準デスクトップ</string>
     <string name="flow_apply_to">変更の適用先</string>
-    <string name="flow_same_as_all">すべてのゲームと同じ（%1$s）</string>
     <string name="flow_route_pad">ゲームパッド</string>
     <string name="flow_route_keys">キーボードとマウス</string>
     <string name="flow_route_none">なし</string>
@@ -58,4 +53,10 @@
     <string name="flow_in_use_game">ゲームモードで使用中</string>
     <string name="flow_in_use_desktop">デスクトップモードで使用中</string>
     <string name="flow_in_use_both">両方のモードで使用中</string>
+    <string name="flow_shared_defaults">共通のデフォルト</string>
+    <string name="flow_shared_defaults_of">共通のデフォルト（%1$s）</string>
+    <string name="flow_editing">編集中: %1$s</string>
+    <string name="flow_clear_overrides">このゲームの個別設定を消去</string>
+    <string name="flow_clear_overrides_hint">%1$s は共通のデフォルトに戻ります</string>
+    <string name="flow_clear">消去</string>
 </resources>

@@ -1,17 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">Kontroller</string>
-    <string name="flow_game_changes">%1$s için değişiklik: %2$d</string>
-    <string name="flow_all_games">Tüm oyunlar</string>
+    <string name="flow_game_changes">%1$s özel ayarları: %2$d</string>
     <string name="flow_buttons">Düğmeler ve çubuklar</string>
     <string name="flow_layout">Ekran düzeni</string>
-    <string name="flow_use_profile">Profilin kontrollerini kullan</string>
-    <string name="flow_use_profile_hint">%1$s için yapılan değişiklikleri kaldırır</string>
     <string name="flow_all_settings">Tüm kumanda ayarları</string>
     <string name="flow_touch_controls">Dokunmatik kontroller</string>
     <string name="flow_touch_type">Tür</string>
     <string name="flow_show">Göster</string>
-    <string name="flow_saving_for">%1$s için kaydediliyor</string>
     <string name="flow_buttons_hint">Bir kontrole dokunun veya kumandanızda basın.</string>
     <string name="flow_press">Bir düğmeye basın</string>
     <string name="flow_press_now">Kumandanızda bir düğmeye basın…</string>
@@ -22,7 +18,7 @@
     <string name="flow_appearance">Ad ve görünüm</string>
     <string name="flow_grid_fine">İnce ızgara</string>
     <string name="flow_grid_coarse">Kaba ızgara</string>
-    <string name="flow_games">Kendi kontrolleri olan oyunlar</string>
+    <string name="flow_games">Özel ayarlı oyunlar</string>
     <string name="flow_games_hint">Bir oyunun kontrollerini oyun çalışırken menüden değiştirin.</string>
     <string name="flow_default_for">Varsayılan olduğu mod</string>
     <string name="flow_both_modes">İki mod da</string>
@@ -38,7 +34,6 @@
     <string name="flow_profile_game">Standart</string>
     <string name="flow_profile_desktop">Standart masaüstü</string>
     <string name="flow_apply_to">Değişiklikleri uygula</string>
-    <string name="flow_same_as_all">Tüm oyunlardaki gibi (%1$s)</string>
     <string name="flow_route_pad">Oyun kumandası</string>
     <string name="flow_route_keys">Klavye ve fare</string>
     <string name="flow_route_none">Hiçbiri</string>
@@ -58,4 +53,10 @@
     <string name="flow_in_use_game">Oyun modunda kullanılıyor</string>
     <string name="flow_in_use_desktop">Masaüstü modunda kullanılıyor</string>
     <string name="flow_in_use_both">İki modda da kullanılıyor</string>
+    <string name="flow_shared_defaults">Ortak varsayılanlar</string>
+    <string name="flow_shared_defaults_of">Ortak varsayılanlar (%1$s)</string>
+    <string name="flow_editing">Düzenleniyor: %1$s</string>
+    <string name="flow_clear_overrides">Bu oyunun özel ayarlarını temizle</string>
+    <string name="flow_clear_overrides_hint">%1$s ortak varsayılanlara döner</string>
+    <string name="flow_clear">Temizle</string>
 </resources>

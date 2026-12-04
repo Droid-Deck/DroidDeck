@@ -2,16 +2,12 @@
 <resources>
     <string name="flow_controls">कंट्रोल</string>
     <string name="flow_game_changes">%1$s के बदलाव: %2$d</string>
-    <string name="flow_all_games">सभी गेम</string>
     <string name="flow_buttons">बटन और स्टिक</string>
     <string name="flow_layout">स्क्रीन लेआउट</string>
-    <string name="flow_use_profile">प्रोफ़ाइल के कंट्रोल इस्तेमाल करें</string>
-    <string name="flow_use_profile_hint">%1$s में किए बदलाव हटाता है</string>
     <string name="flow_all_settings">कंट्रोलर की सभी सेटिंग</string>
     <string name="flow_touch_controls">टच कंट्रोल</string>
     <string name="flow_touch_type">प्रकार</string>
     <string name="flow_show">दिखाएँ</string>
-    <string name="flow_saving_for">%1$s के लिए सहेजा जा रहा है</string>
     <string name="flow_buttons_hint">किसी कंट्रोल पर टैप करें या उसे अपने कंट्रोलर पर दबाएँ।</string>
     <string name="flow_press">बटन दबाएँ</string>
     <string name="flow_press_now">अपने कंट्रोलर पर कोई बटन दबाएँ…</string>
@@ -22,7 +18,7 @@
     <string name="flow_appearance">नाम और रूप</string>
     <string name="flow_grid_fine">बारीक ग्रिड</string>
     <string name="flow_grid_coarse">मोटा ग्रिड</string>
-    <string name="flow_games">अपने कंट्रोल वाले गेम</string>
+    <string name="flow_games">अपने बदलावों वाले गेम</string>
     <string name="flow_games_hint">गेम चलते समय मेन्यू से उसके कंट्रोल बदलें।</string>
     <string name="flow_default_for">इसके लिए डिफ़ॉल्ट</string>
     <string name="flow_both_modes">दोनों मोड</string>
@@ -38,7 +34,6 @@
     <string name="flow_profile_game">मानक</string>
     <string name="flow_profile_desktop">मानक डेस्कटॉप</string>
     <string name="flow_apply_to">बदलाव यहाँ लागू करें</string>
-    <string name="flow_same_as_all">सभी गेम जैसा (%1$s)</string>
     <string name="flow_route_pad">गेमपैड</string>
     <string name="flow_route_keys">कीबोर्ड और माउस</string>
     <string name="flow_route_none">कुछ नहीं</string>
@@ -58,4 +53,10 @@
     <string name="flow_in_use_game">गेम मोड में उपयोग में</string>
     <string name="flow_in_use_desktop">डेस्कटॉप मोड में उपयोग में</string>
     <string name="flow_in_use_both">दोनों मोड में उपयोग में</string>
+    <string name="flow_shared_defaults">साझा डिफ़ॉल्ट</string>
+    <string name="flow_shared_defaults_of">साझा डिफ़ॉल्ट (%1$s)</string>
+    <string name="flow_editing">संपादन: %1$s</string>
+    <string name="flow_clear_overrides">इस गेम के बदलाव हटाएँ</string>
+    <string name="flow_clear_overrides_hint">%1$s साझा डिफ़ॉल्ट पर लौट जाएगा</string>
+    <string name="flow_clear">हटाएँ</string>
 </resources>

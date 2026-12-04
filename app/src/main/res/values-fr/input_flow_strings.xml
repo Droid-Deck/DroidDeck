@@ -1,17 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">Commandes</string>
-    <string name="flow_game_changes">Modifications pour %1$s : %2$d</string>
-    <string name="flow_all_games">Tous les jeux</string>
+    <string name="flow_game_changes">Réglages propres à %1$s : %2$d</string>
     <string name="flow_buttons">Boutons et sticks</string>
     <string name="flow_layout">Disposition à l\'écran</string>
-    <string name="flow_use_profile">Utiliser les commandes du profil</string>
-    <string name="flow_use_profile_hint">Annule ce que %1$s a modifié</string>
     <string name="flow_all_settings">Tous les réglages de la manette</string>
     <string name="flow_touch_controls">Commandes tactiles</string>
     <string name="flow_touch_type">Type</string>
     <string name="flow_show">Afficher</string>
-    <string name="flow_saving_for">Enregistrement pour %1$s</string>
     <string name="flow_buttons_hint">Touchez une commande ou appuyez dessus sur votre manette.</string>
     <string name="flow_press">Appuyer sur un bouton</string>
     <string name="flow_press_now">Appuyez sur un bouton de votre manette…</string>
@@ -22,7 +18,7 @@
     <string name="flow_appearance">Nom et apparence</string>
     <string name="flow_grid_fine">Grille fine</string>
     <string name="flow_grid_coarse">Grille large</string>
-    <string name="flow_games">Jeux avec leurs propres commandes</string>
+    <string name="flow_games">Jeux avec réglages propres</string>
     <string name="flow_games_hint">Modifiez les commandes d\'un jeu depuis le menu pendant qu\'il tourne.</string>
     <string name="flow_default_for">Par défaut pour</string>
     <string name="flow_both_modes">Les deux modes</string>
@@ -38,7 +34,6 @@
     <string name="flow_profile_game">Standard</string>
     <string name="flow_profile_desktop">Bureau standard</string>
     <string name="flow_apply_to">Appliquer les modifications à</string>
-    <string name="flow_same_as_all">Comme tous les jeux (%1$s)</string>
     <string name="flow_route_pad">Manette</string>
     <string name="flow_route_keys">Clavier et souris</string>
     <string name="flow_route_none">Rien</string>
@@ -58,4 +53,10 @@
     <string name="flow_in_use_game">Utilisé en mode Jeu</string>
     <string name="flow_in_use_desktop">Utilisé en mode Bureau</string>
     <string name="flow_in_use_both">Utilisé dans les deux modes</string>
+    <string name="flow_shared_defaults">Réglages communs</string>
+    <string name="flow_shared_defaults_of">Réglages communs (%1$s)</string>
+    <string name="flow_editing">Modification : %1$s</string>
+    <string name="flow_clear_overrides">Effacer les réglages propres à ce jeu</string>
+    <string name="flow_clear_overrides_hint">%1$s revient aux réglages communs</string>
+    <string name="flow_clear">Effacer</string>
 </resources>

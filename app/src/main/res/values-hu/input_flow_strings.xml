@@ -1,17 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">Irányítás</string>
-    <string name="flow_game_changes">Módosítások (%1$s): %2$d</string>
-    <string name="flow_all_games">Összes játék</string>
+    <string name="flow_game_changes">%1$s saját beállításai: %2$d</string>
     <string name="flow_buttons">Gombok és karok</string>
     <string name="flow_layout">Képernyős elrendezés</string>
-    <string name="flow_use_profile">A profil irányításának használata</string>
-    <string name="flow_use_profile_hint">Elveti, amit a(z) %1$s módosított</string>
     <string name="flow_all_settings">Minden kontrollerbeállítás</string>
     <string name="flow_touch_controls">Érintéses irányítás</string>
     <string name="flow_touch_type">Típus</string>
     <string name="flow_show">Megjelenítés</string>
-    <string name="flow_saving_for">Mentés ehhez: %1$s</string>
     <string name="flow_buttons_hint">Koppints egy vezérlőre, vagy nyomd meg a kontrolleren.</string>
     <string name="flow_press">Gomb lenyomása</string>
     <string name="flow_press_now">Nyomj meg egy gombot a kontrolleren…</string>
@@ -22,7 +18,7 @@
     <string name="flow_appearance">Név és megjelenés</string>
     <string name="flow_grid_fine">Sűrű rács</string>
     <string name="flow_grid_coarse">Ritka rács</string>
-    <string name="flow_games">Saját irányítású játékok</string>
+    <string name="flow_games">Saját beállítású játékok</string>
     <string name="flow_games_hint">A játék irányítását futás közben a menüben módosíthatod.</string>
     <string name="flow_default_for">Alapértelmezett ehhez</string>
     <string name="flow_both_modes">Mindkét mód</string>
@@ -38,7 +34,6 @@
     <string name="flow_profile_game">Normál</string>
     <string name="flow_profile_desktop">Normál asztal</string>
     <string name="flow_apply_to">Módosítások alkalmazása erre</string>
-    <string name="flow_same_as_all">Mint az összes játéknál (%1$s)</string>
     <string name="flow_route_pad">Kontroller</string>
     <string name="flow_route_keys">Billentyűzet és egér</string>
     <string name="flow_route_none">Semmi</string>
@@ -58,4 +53,10 @@
     <string name="flow_in_use_game">Használatban játék módban</string>
     <string name="flow_in_use_desktop">Használatban asztali módban</string>
     <string name="flow_in_use_both">Használatban mindkét módban</string>
+    <string name="flow_shared_defaults">Közös alapértékek</string>
+    <string name="flow_shared_defaults_of">Közös alapértékek (%1$s)</string>
+    <string name="flow_editing">Szerkesztés: %1$s</string>
+    <string name="flow_clear_overrides">A játék saját beállításainak törlése</string>
+    <string name="flow_clear_overrides_hint">%1$s visszaáll a közös alapértékekre</string>
+    <string name="flow_clear">Törlés</string>
 </resources>

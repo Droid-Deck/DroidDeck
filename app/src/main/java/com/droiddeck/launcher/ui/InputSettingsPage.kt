@@ -242,7 +242,7 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                             val pinned = game.profile?.let { id -> library.profiles.firstOrNull { it.id == id }?.let { profileLabel(context, it) } }
                             val changes = library.gameChanges(false, key)
                             ActionRow(game.name, listOfNotNull(pinned, if (changes > 0) stringResource(R.string.flow_game_changes, game.name, changes) else null)
-                                .joinToString(" · ").ifEmpty { null }, stringResource(R.string.ctrl_reset), { update { it.resetGame(key) } },
+                                .joinToString(" · ").ifEmpty { null }, stringResource(R.string.flow_clear), { update { it.resetGame(key) } },
                                 modifier = Modifier.testTag("input-game-$key"))
                         }
                     }

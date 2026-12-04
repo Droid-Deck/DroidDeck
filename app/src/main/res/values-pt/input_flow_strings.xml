@@ -1,17 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">Controles</string>
-    <string name="flow_game_changes">Alterações em %1$s: %2$d</string>
-    <string name="flow_all_games">Todos os jogos</string>
+    <string name="flow_game_changes">Alterações de %1$s: %2$d</string>
     <string name="flow_buttons">Botões e analógicos</string>
     <string name="flow_layout">Layout na tela</string>
-    <string name="flow_use_profile">Usar os controles do perfil</string>
-    <string name="flow_use_profile_hint">Descarta o que %1$s alterou</string>
     <string name="flow_all_settings">Todas as configurações do controle</string>
     <string name="flow_touch_controls">Controles por toque</string>
     <string name="flow_touch_type">Tipo</string>
     <string name="flow_show">Mostrar</string>
-    <string name="flow_saving_for">Salvando para %1$s</string>
     <string name="flow_buttons_hint">Toque em um controle ou pressione-o no seu controle.</string>
     <string name="flow_press">Pressionar um botão</string>
     <string name="flow_press_now">Pressione um botão no seu controle…</string>
@@ -22,7 +18,7 @@
     <string name="flow_appearance">Nome e aparência</string>
     <string name="flow_grid_fine">Grade fina</string>
     <string name="flow_grid_coarse">Grade larga</string>
-    <string name="flow_games">Jogos com controles próprios</string>
+    <string name="flow_games">Jogos com alterações próprias</string>
     <string name="flow_games_hint">Altere os controles de um jogo pelo menu enquanto ele roda.</string>
     <string name="flow_default_for">Padrão para</string>
     <string name="flow_both_modes">Ambos os modos</string>
@@ -38,7 +34,6 @@
     <string name="flow_profile_game">Padrão</string>
     <string name="flow_profile_desktop">Área de trabalho padrão</string>
     <string name="flow_apply_to">Aplicar alterações a</string>
-    <string name="flow_same_as_all">Igual a todos os jogos (%1$s)</string>
     <string name="flow_route_pad">Controle</string>
     <string name="flow_route_keys">Teclado e mouse</string>
     <string name="flow_route_none">Nada</string>
@@ -58,4 +53,10 @@
     <string name="flow_in_use_game">Em uso no modo Jogo</string>
     <string name="flow_in_use_desktop">Em uso no modo Área de trabalho</string>
     <string name="flow_in_use_both">Em uso nos dois modos</string>
+    <string name="flow_shared_defaults">Padrões compartilhados</string>
+    <string name="flow_shared_defaults_of">Padrões compartilhados (%1$s)</string>
+    <string name="flow_editing">Editando: %1$s</string>
+    <string name="flow_clear_overrides">Limpar as alterações deste jogo</string>
+    <string name="flow_clear_overrides_hint">%1$s volta aos padrões compartilhados</string>
+    <string name="flow_clear">Limpar</string>
 </resources>

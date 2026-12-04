@@ -555,7 +555,7 @@ class InputSettingsTest {
         compose.setContent { DroidDeckTheme { InputSettingsPage({}) } }
         compose.onNodeWithTag("input-game-620").performScrollTo().assertExists()
         compose.onAllNodesWithText("Portal 2", substring = true).onFirst().assertExists()
-        compose.onNodeWithText(context.getString(R.string.ctrl_reset)).performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.flow_clear)).performScrollTo().performClick()
         compose.runOnIdle { assertTrue(InputLibraries.read(context).games.isEmpty()) }
     }
 

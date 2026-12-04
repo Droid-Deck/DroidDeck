@@ -1,17 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">Χειριστήρια</string>
-    <string name="flow_game_changes">Αλλαγές για %1$s: %2$d</string>
-    <string name="flow_all_games">Όλα τα παιχνίδια</string>
+    <string name="flow_game_changes">Προσαρμογές για %1$s: %2$d</string>
     <string name="flow_buttons">Κουμπιά και μοχλοί</string>
     <string name="flow_layout">Διάταξη στην οθόνη</string>
-    <string name="flow_use_profile">Χρήση των χειριστηρίων του προφίλ</string>
-    <string name="flow_use_profile_hint">Καταργεί ό,τι άλλαξε το %1$s</string>
     <string name="flow_all_settings">Όλες οι ρυθμίσεις χειριστηρίου</string>
     <string name="flow_touch_controls">Χειριστήρια αφής</string>
     <string name="flow_touch_type">Τύπος</string>
     <string name="flow_show">Εμφάνιση</string>
-    <string name="flow_saving_for">Αποθήκευση για %1$s</string>
     <string name="flow_buttons_hint">Πατήστε ένα στοιχείο ή πατήστε το στο χειριστήριό σας.</string>
     <string name="flow_press">Πατήστε ένα κουμπί</string>
     <string name="flow_press_now">Πατήστε ένα κουμπί στο χειριστήριό σας…</string>
@@ -22,7 +18,7 @@
     <string name="flow_appearance">Όνομα και εμφάνιση</string>
     <string name="flow_grid_fine">Λεπτό πλέγμα</string>
     <string name="flow_grid_coarse">Αραιό πλέγμα</string>
-    <string name="flow_games">Παιχνίδια με δικά τους χειριστήρια</string>
+    <string name="flow_games">Παιχνίδια με προσαρμογές</string>
     <string name="flow_games_hint">Αλλάξτε τα χειριστήρια ενός παιχνιδιού από το μενού όσο τρέχει.</string>
     <string name="flow_default_for">Προεπιλογή για</string>
     <string name="flow_both_modes">Και τις δύο λειτουργίες</string>
@@ -38,7 +34,6 @@
     <string name="flow_profile_game">Τυπικό</string>
     <string name="flow_profile_desktop">Τυπική επιφάνεια εργασίας</string>
     <string name="flow_apply_to">Εφαρμογή αλλαγών σε</string>
-    <string name="flow_same_as_all">Όπως όλα τα παιχνίδια (%1$s)</string>
     <string name="flow_route_pad">Χειριστήριο</string>
     <string name="flow_route_keys">Πληκτρολόγιο και ποντίκι</string>
     <string name="flow_route_none">Τίποτα</string>
@@ -58,4 +53,10 @@
     <string name="flow_in_use_game">Σε χρήση στη λειτουργία παιχνιδιών</string>
     <string name="flow_in_use_desktop">Σε χρήση στη λειτουργία επιφάνειας εργασίας</string>
     <string name="flow_in_use_both">Σε χρήση και στις δύο λειτουργίες</string>
+    <string name="flow_shared_defaults">Κοινές προεπιλογές</string>
+    <string name="flow_shared_defaults_of">Κοινές προεπιλογές (%1$s)</string>
+    <string name="flow_editing">Επεξεργασία: %1$s</string>
+    <string name="flow_clear_overrides">Διαγραφή προσαρμογών αυτού του παιχνιδιού</string>
+    <string name="flow_clear_overrides_hint">Το %1$s επιστρέφει στις κοινές προεπιλογές</string>
+    <string name="flow_clear">Διαγραφή</string>
 </resources>

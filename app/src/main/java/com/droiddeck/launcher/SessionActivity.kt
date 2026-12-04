@@ -4746,7 +4746,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             val layout = part.layout?.let { id -> library.layouts.first { it.id == id } }
             if (role != InputRole.PHYSICAL && layout?.editable != true) null
             else com.droiddeck.launcher.ui.InputEditorTarget(role, library.activeId(desktop, game), part.bindings, part.layout,
-                scope = if (game != null) name else com.droiddeck.launcher.ui.profileLabel(this, library.profile(library.activeId(desktop, game))),
+                scope = if (game != null) name else getString(R.string.flow_shared_defaults_of, com.droiddeck.launcher.ui.profileLabel(this, library.profile(library.activeId(desktop, game)))),
                 game = game?.takeIf { forked }, desktop = desktop)
         }.onFailure { Toast.makeText(this, it.message ?: getString(R.string.input_save_failed), Toast.LENGTH_LONG).show() }.getOrNull()
         leaveImmersiveForDialog(); releasePads(); drawerOpen = false

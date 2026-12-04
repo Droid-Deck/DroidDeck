@@ -2,16 +2,12 @@
 <resources>
     <string name="flow_controls">Управление</string>
     <string name="flow_game_changes">Промени за %1$s: %2$d</string>
-    <string name="flow_all_games">Всички игри</string>
     <string name="flow_buttons">Бутони и стикове</string>
     <string name="flow_layout">Екранна подредба</string>
-    <string name="flow_use_profile">Използване на управлението от профила</string>
-    <string name="flow_use_profile_hint">Премахва промененото за %1$s</string>
     <string name="flow_all_settings">Всички настройки на контролера</string>
     <string name="flow_touch_controls">Сензорно управление</string>
     <string name="flow_touch_type">Тип</string>
     <string name="flow_show">Показване</string>
-    <string name="flow_saving_for">Запазване за %1$s</string>
     <string name="flow_buttons_hint">Докоснете контрола или го натиснете на контролера.</string>
     <string name="flow_press">Натиснете бутон</string>
     <string name="flow_press_now">Натиснете бутон на контролера…</string>
@@ -22,7 +18,7 @@
     <string name="flow_appearance">Име и облик</string>
     <string name="flow_grid_fine">Ситна мрежа</string>
     <string name="flow_grid_coarse">Едра мрежа</string>
-    <string name="flow_games">Игри със собствено управление</string>
+    <string name="flow_games">Игри със свои промени</string>
     <string name="flow_games_hint">Променете управлението на игра от менюто, докато тя работи.</string>
     <string name="flow_default_for">По подразбиране за</string>
     <string name="flow_both_modes">И двата режима</string>
@@ -38,7 +34,6 @@
     <string name="flow_profile_game">Стандартен</string>
     <string name="flow_profile_desktop">Стандартен работен плот</string>
     <string name="flow_apply_to">Прилагане на промените към</string>
-    <string name="flow_same_as_all">Като за всички игри (%1$s)</string>
     <string name="flow_route_pad">Геймпад</string>
     <string name="flow_route_keys">Клавиатура и мишка</string>
     <string name="flow_route_none">Нищо</string>
@@ -58,4 +53,10 @@
     <string name="flow_in_use_game">Използва се в режим Игри</string>
     <string name="flow_in_use_desktop">Използва се в режим Работен плот</string>
     <string name="flow_in_use_both">Използва се и в двата режима</string>
+    <string name="flow_shared_defaults">Общи настройки</string>
+    <string name="flow_shared_defaults_of">Общи настройки (%1$s)</string>
+    <string name="flow_editing">Редактиране: %1$s</string>
+    <string name="flow_clear_overrides">Изчистване на промените за тази игра</string>
+    <string name="flow_clear_overrides_hint">%1$s се връща към общите настройки</string>
+    <string name="flow_clear">Изчистване</string>
 </resources>

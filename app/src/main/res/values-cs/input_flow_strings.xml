@@ -1,17 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">Ovládání</string>
-    <string name="flow_game_changes">Změny pro %1$s: %2$d</string>
-    <string name="flow_all_games">Všechny hry</string>
+    <string name="flow_game_changes">Úpravy pro %1$s: %2$d</string>
     <string name="flow_buttons">Tlačítka a páčky</string>
     <string name="flow_layout">Rozložení na obrazovce</string>
-    <string name="flow_use_profile">Použít ovládání z profilu</string>
-    <string name="flow_use_profile_hint">Zahodí, co se pro %1$s změnilo</string>
     <string name="flow_all_settings">Všechna nastavení ovladače</string>
     <string name="flow_touch_controls">Dotykové ovládání</string>
     <string name="flow_touch_type">Typ</string>
     <string name="flow_show">Zobrazit</string>
-    <string name="flow_saving_for">Ukládání pro %1$s</string>
     <string name="flow_buttons_hint">Klepněte na ovládací prvek nebo ho stiskněte na ovladači.</string>
     <string name="flow_press">Stisknout tlačítko</string>
     <string name="flow_press_now">Stiskněte tlačítko na ovladači…</string>
@@ -22,7 +18,7 @@
     <string name="flow_appearance">Název a vzhled</string>
     <string name="flow_grid_fine">Jemná mřížka</string>
     <string name="flow_grid_coarse">Hrubá mřížka</string>
-    <string name="flow_games">Hry s vlastním ovládáním</string>
+    <string name="flow_games">Hry s vlastními úpravami</string>
     <string name="flow_games_hint">Ovládání hry změníte v nabídce, když hra běží.</string>
     <string name="flow_default_for">Výchozí pro</string>
     <string name="flow_both_modes">Oba režimy</string>
@@ -38,7 +34,6 @@
     <string name="flow_profile_game">Standardní</string>
     <string name="flow_profile_desktop">Standardní plocha</string>
     <string name="flow_apply_to">Použít změny pro</string>
-    <string name="flow_same_as_all">Stejné jako všechny hry (%1$s)</string>
     <string name="flow_route_pad">Gamepad</string>
     <string name="flow_route_keys">Klávesnice a myš</string>
     <string name="flow_route_none">Nic</string>
@@ -58,4 +53,10 @@
     <string name="flow_in_use_game">Používá se v herním režimu</string>
     <string name="flow_in_use_desktop">Používá se v režimu plochy</string>
     <string name="flow_in_use_both">Používá se v obou režimech</string>
+    <string name="flow_shared_defaults">Sdílené výchozí</string>
+    <string name="flow_shared_defaults_of">Sdílené výchozí (%1$s)</string>
+    <string name="flow_editing">Úpravy: %1$s</string>
+    <string name="flow_clear_overrides">Vymazat úpravy této hry</string>
+    <string name="flow_clear_overrides_hint">%1$s se vrátí ke sdíleným výchozím</string>
+    <string name="flow_clear">Vymazat</string>
 </resources>

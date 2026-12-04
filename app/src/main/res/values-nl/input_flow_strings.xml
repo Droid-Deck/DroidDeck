@@ -1,17 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">Besturing</string>
-    <string name="flow_game_changes">Wijzigingen voor %1$s: %2$d</string>
-    <string name="flow_all_games">Alle games</string>
+    <string name="flow_game_changes">Aanpassingen voor %1$s: %2$d</string>
     <string name="flow_buttons">Knoppen en sticks</string>
     <string name="flow_layout">Schermindeling</string>
-    <string name="flow_use_profile">Besturing van het profiel gebruiken</string>
-    <string name="flow_use_profile_hint">Verwijdert wat %1$s heeft gewijzigd</string>
     <string name="flow_all_settings">Alle controllerinstellingen</string>
     <string name="flow_touch_controls">Aanraakbesturing</string>
     <string name="flow_touch_type">Soort</string>
     <string name="flow_show">Tonen</string>
-    <string name="flow_saving_for">Opslaan voor %1$s</string>
     <string name="flow_buttons_hint">Tik op een bedieningselement of druk erop op je controller.</string>
     <string name="flow_press">Druk op een knop</string>
     <string name="flow_press_now">Druk op een knop van je controller…</string>
@@ -22,7 +18,7 @@
     <string name="flow_appearance">Naam en uiterlijk</string>
     <string name="flow_grid_fine">Fijn raster</string>
     <string name="flow_grid_coarse">Grof raster</string>
-    <string name="flow_games">Games met eigen besturing</string>
+    <string name="flow_games">Games met aanpassingen</string>
     <string name="flow_games_hint">Wijzig de besturing van een game via het menu terwijl hij draait.</string>
     <string name="flow_default_for">Standaard voor</string>
     <string name="flow_both_modes">Beide modi</string>
@@ -38,7 +34,6 @@
     <string name="flow_profile_game">Standaard</string>
     <string name="flow_profile_desktop">Standaard bureaublad</string>
     <string name="flow_apply_to">Wijzigingen toepassen op</string>
-    <string name="flow_same_as_all">Zelfde als alle games (%1$s)</string>
     <string name="flow_route_pad">Gamepad</string>
     <string name="flow_route_keys">Toetsenbord en muis</string>
     <string name="flow_route_none">Niets</string>
@@ -58,4 +53,10 @@
     <string name="flow_in_use_game">In gebruik in gamemodus</string>
     <string name="flow_in_use_desktop">In gebruik in bureaubladmodus</string>
     <string name="flow_in_use_both">In gebruik in beide modi</string>
+    <string name="flow_shared_defaults">Gedeelde standaarden</string>
+    <string name="flow_shared_defaults_of">Gedeelde standaarden (%1$s)</string>
+    <string name="flow_editing">Bewerken: %1$s</string>
+    <string name="flow_clear_overrides">Aanpassingen van deze game wissen</string>
+    <string name="flow_clear_overrides_hint">%1$s gaat terug naar de gedeelde standaarden</string>
+    <string name="flow_clear">Wissen</string>
 </resources>

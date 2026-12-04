@@ -1,18 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">Controls</string>
-    <string name="flow_game_changes">Changes for %1$s: %2$d</string>
-    <string name="flow_all_games">All games</string>
+    <string name="flow_game_changes">Overrides for %1$s: %2$d</string>
     <string name="flow_buttons">Buttons and sticks</string>
     <string name="flow_layout">On-screen layout</string>
-    <string name="flow_use_profile">Use the profile\'s controls</string>
-    <string name="flow_use_profile_hint">Drops what %1$s changed</string>
     <string name="flow_all_settings">All controller settings</string>
     <string name="flow_touch_controls">Touch controls</string>
     <string name="flow_touch_type">Type</string>
     <string name="flow_touch_droiddeck" translatable="false">DroidDeck</string>
     <string name="flow_show">Show</string>
-    <string name="flow_saving_for">Saving for %1$s</string>
     <string name="flow_buttons_hint">Tap a control, or press it on your controller.</string>
     <string name="flow_press">Press a button</string>
     <string name="flow_press_now">Press a button on your controller…</string>
@@ -23,7 +19,7 @@
     <string name="flow_appearance">Name and look</string>
     <string name="flow_grid_fine">Fine grid</string>
     <string name="flow_grid_coarse">Coarse grid</string>
-    <string name="flow_games">Games with their own controls</string>
+    <string name="flow_games">Games with overrides</string>
     <string name="flow_games_hint">Change a game\'s controls from the menu while it runs.</string>
     <string name="flow_default_for">Default for</string>
     <string name="flow_both_modes">Both modes</string>
@@ -39,7 +35,6 @@
     <string name="flow_profile_game">Standard</string>
     <string name="flow_profile_desktop">Standard desktop</string>
     <string name="flow_apply_to">Apply changes to</string>
-    <string name="flow_same_as_all">Same as all games (%1$s)</string>
     <string name="flow_route_pad">Gamepad</string>
     <string name="flow_route_keys">Keys &amp; mouse</string>
     <string name="flow_route_none">Nothing</string>
@@ -59,4 +54,10 @@
     <string name="flow_in_use_game">In use in Game mode</string>
     <string name="flow_in_use_desktop">In use in Desktop mode</string>
     <string name="flow_in_use_both">In use in both modes</string>
+    <string name="flow_shared_defaults">Shared defaults</string>
+    <string name="flow_shared_defaults_of">Shared defaults (%1$s)</string>
+    <string name="flow_editing">Editing: %1$s</string>
+    <string name="flow_clear_overrides">Clear this game’s overrides</string>
+    <string name="flow_clear_overrides_hint">%1$s goes back to the shared defaults</string>
+    <string name="flow_clear">Clear</string>
 </resources>

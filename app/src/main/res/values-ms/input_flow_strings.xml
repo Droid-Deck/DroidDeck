@@ -1,17 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">Kawalan</string>
-    <string name="flow_game_changes">Perubahan untuk %1$s: %2$d</string>
-    <string name="flow_all_games">Semua permainan</string>
+    <string name="flow_game_changes">Tetapan khas %1$s: %2$d</string>
     <string name="flow_buttons">Butang dan kayu bedik</string>
     <string name="flow_layout">Susun atur skrin</string>
-    <string name="flow_use_profile">Guna kawalan profil</string>
-    <string name="flow_use_profile_hint">Membuang perubahan %1$s</string>
     <string name="flow_all_settings">Semua tetapan pengawal</string>
     <string name="flow_touch_controls">Kawalan sentuh</string>
     <string name="flow_touch_type">Jenis</string>
     <string name="flow_show">Tunjukkan</string>
-    <string name="flow_saving_for">Menyimpan untuk %1$s</string>
     <string name="flow_buttons_hint">Ketik kawalan, atau tekan pada pengawal anda.</string>
     <string name="flow_press">Tekan butang</string>
     <string name="flow_press_now">Tekan butang pada pengawal anda…</string>
@@ -22,7 +18,7 @@
     <string name="flow_appearance">Nama dan rupa</string>
     <string name="flow_grid_fine">Grid halus</string>
     <string name="flow_grid_coarse">Grid kasar</string>
-    <string name="flow_games">Permainan dengan kawalan sendiri</string>
+    <string name="flow_games">Permainan dengan tetapan khas</string>
     <string name="flow_games_hint">Tukar kawalan permainan dari menu semasa ia berjalan.</string>
     <string name="flow_default_for">Lalai untuk</string>
     <string name="flow_both_modes">Kedua-dua mod</string>
@@ -38,7 +34,6 @@
     <string name="flow_profile_game">Standard</string>
     <string name="flow_profile_desktop">Desktop standard</string>
     <string name="flow_apply_to">Gunakan perubahan pada</string>
-    <string name="flow_same_as_all">Sama seperti semua permainan (%1$s)</string>
     <string name="flow_route_pad">Gamepad</string>
     <string name="flow_route_keys">Papan kekunci &amp; tetikus</string>
     <string name="flow_route_none">Tiada</string>
@@ -58,4 +53,10 @@
     <string name="flow_in_use_game">Digunakan dalam mod Permainan</string>
     <string name="flow_in_use_desktop">Digunakan dalam mod Desktop</string>
     <string name="flow_in_use_both">Digunakan dalam kedua-dua mod</string>
+    <string name="flow_shared_defaults">Lalai dikongsi</string>
+    <string name="flow_shared_defaults_of">Lalai dikongsi (%1$s)</string>
+    <string name="flow_editing">Mengedit: %1$s</string>
+    <string name="flow_clear_overrides">Kosongkan tetapan khas permainan ini</string>
+    <string name="flow_clear_overrides_hint">%1$s kembali kepada lalai dikongsi</string>
+    <string name="flow_clear">Kosongkan</string>
 </resources>

@@ -107,7 +107,7 @@ internal fun InputButtonsPane(bindingsId: String, scope: String, baseId: String?
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(stringResource(R.string.flow_buttons), fontSize = if (wide) 22.sp else 19.sp, fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
-                    ScopePill(stringResource(R.string.flow_saving_for, scope))
+                    ScopePill(stringResource(R.string.flow_editing, scope))
                 }
                 PrimaryButton(stringResource(R.string.input_editor_done), compact = true, modifier = Modifier.testTag("input-buttons-done"), onClick = onBack)
             }

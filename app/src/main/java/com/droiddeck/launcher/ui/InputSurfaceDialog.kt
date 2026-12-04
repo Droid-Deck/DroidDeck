@@ -437,7 +437,7 @@ private fun FloatingSurfaceTools(draft: SurfaceDraft, onSave: () -> Unit, onLeav
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("⠿", color = MaterialTheme.colorScheme.primary)
                     Text(stringResource(if (draft.toolsExpanded) R.string.input_hide_tools else R.string.input_tools), style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                    if (draft.toolsExpanded && scope != null) ScopePill(stringResource(R.string.flow_saving_for, scope))
+                    if (draft.toolsExpanded && scope != null) ScopePill(stringResource(R.string.flow_editing, scope))
                 }
                 AnimatedVisibility(draft.toolsExpanded, enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
                     exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut()) {
@@ -488,7 +488,7 @@ private fun DockedElementPanel(draft: SurfaceDraft, element: InputSurfaceElement
                     // The D-pad is picked by one arm but moves and sizes as one control.
                     Text(if (element.dpadPiece) stringResource(R.string.input_element_dpad) else element.name, style = MaterialTheme.typography.titleMedium,
                         maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                    scope?.let { ScopePill(stringResource(R.string.flow_saving_for, it)) }
+                    scope?.let { ScopePill(stringResource(R.string.flow_editing, it)) }
                 }
                 SecondaryButton(stringResource(R.string.input_editor_undo), enabled = draft.history.isNotEmpty(), compact = true) { draft.undo() }
                 PrimaryButton(stringResource(R.string.input_editor_done), compact = true, modifier = Modifier.testTag("input-editor-done"), onClick = onSave)

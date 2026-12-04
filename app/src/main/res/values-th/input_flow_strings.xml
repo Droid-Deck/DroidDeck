@@ -1,17 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">การควบคุม</string>
-    <string name="flow_game_changes">การเปลี่ยนแปลงของ %1$s: %2$d</string>
-    <string name="flow_all_games">ทุกเกม</string>
+    <string name="flow_game_changes">การปรับแต่งของ %1$s: %2$d</string>
     <string name="flow_buttons">ปุ่มและแท่งควบคุม</string>
     <string name="flow_layout">เลย์เอาต์บนหน้าจอ</string>
-    <string name="flow_use_profile">ใช้การควบคุมของโปรไฟล์</string>
-    <string name="flow_use_profile_hint">ลบสิ่งที่ %1$s เปลี่ยนไว้</string>
     <string name="flow_all_settings">การตั้งค่าคอนโทรลเลอร์ทั้งหมด</string>
     <string name="flow_touch_controls">การควบคุมแบบสัมผัส</string>
     <string name="flow_touch_type">ประเภท</string>
     <string name="flow_show">แสดง</string>
-    <string name="flow_saving_for">กำลังบันทึกสำหรับ %1$s</string>
     <string name="flow_buttons_hint">แตะตัวควบคุม หรือกดบนคอนโทรลเลอร์ของคุณ</string>
     <string name="flow_press">กดปุ่ม</string>
     <string name="flow_press_now">กดปุ่มบนคอนโทรลเลอร์ของคุณ…</string>
@@ -22,7 +18,7 @@
     <string name="flow_appearance">ชื่อและหน้าตา</string>
     <string name="flow_grid_fine">กริดละเอียด</string>
     <string name="flow_grid_coarse">กริดหยาบ</string>
-    <string name="flow_games">เกมที่มีการควบคุมของตัวเอง</string>
+    <string name="flow_games">เกมที่มีการปรับแต่ง</string>
     <string name="flow_games_hint">เปลี่ยนการควบคุมของเกมจากเมนูขณะเกมกำลังทำงาน</string>
     <string name="flow_default_for">ค่าเริ่มต้นสำหรับ</string>
     <string name="flow_both_modes">ทั้งสองโหมด</string>
@@ -38,7 +34,6 @@
     <string name="flow_profile_game">มาตรฐาน</string>
     <string name="flow_profile_desktop">เดสก์ท็อปมาตรฐาน</string>
     <string name="flow_apply_to">ใช้การเปลี่ยนแปลงกับ</string>
-    <string name="flow_same_as_all">เหมือนทุกเกม (%1$s)</string>
     <string name="flow_route_pad">เกมแพด</string>
     <string name="flow_route_keys">คีย์บอร์ดและเมาส์</string>
     <string name="flow_route_none">ไม่มี</string>
@@ -58,4 +53,10 @@
     <string name="flow_in_use_game">ใช้อยู่ในโหมดเกม</string>
     <string name="flow_in_use_desktop">ใช้อยู่ในโหมดเดสก์ท็อป</string>
     <string name="flow_in_use_both">ใช้อยู่ในทั้งสองโหมด</string>
+    <string name="flow_shared_defaults">ค่าเริ่มต้นที่ใช้ร่วมกัน</string>
+    <string name="flow_shared_defaults_of">ค่าเริ่มต้นที่ใช้ร่วมกัน (%1$s)</string>
+    <string name="flow_editing">กำลังแก้ไข: %1$s</string>
+    <string name="flow_clear_overrides">ล้างการปรับแต่งของเกมนี้</string>
+    <string name="flow_clear_overrides_hint">%1$s จะกลับไปใช้ค่าเริ่มต้นที่ใช้ร่วมกัน</string>
+    <string name="flow_clear">ล้าง</string>
 </resources>

@@ -1,17 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">Kontrol</string>
-    <string name="flow_game_changes">Perubahan untuk %1$s: %2$d</string>
-    <string name="flow_all_games">Semua game</string>
+    <string name="flow_game_changes">Pengaturan khusus %1$s: %2$d</string>
     <string name="flow_buttons">Tombol dan stik</string>
     <string name="flow_layout">Tata letak layar</string>
-    <string name="flow_use_profile">Gunakan kontrol profil</string>
-    <string name="flow_use_profile_hint">Menghapus perubahan %1$s</string>
     <string name="flow_all_settings">Semua setelan controller</string>
     <string name="flow_touch_controls">Kontrol sentuh</string>
     <string name="flow_touch_type">Jenis</string>
     <string name="flow_show">Tampilkan</string>
-    <string name="flow_saving_for">Menyimpan untuk %1$s</string>
     <string name="flow_buttons_hint">Ketuk kontrol, atau tekan di controller Anda.</string>
     <string name="flow_press">Tekan tombol</string>
     <string name="flow_press_now">Tekan tombol di controller Anda…</string>
@@ -22,7 +18,7 @@
     <string name="flow_appearance">Nama dan tampilan</string>
     <string name="flow_grid_fine">Kisi halus</string>
     <string name="flow_grid_coarse">Kisi kasar</string>
-    <string name="flow_games">Game dengan kontrol sendiri</string>
+    <string name="flow_games">Game dengan pengaturan khusus</string>
     <string name="flow_games_hint">Ubah kontrol game dari menu saat game berjalan.</string>
     <string name="flow_default_for">Default untuk</string>
     <string name="flow_both_modes">Kedua mode</string>
@@ -38,7 +34,6 @@
     <string name="flow_profile_game">Standar</string>
     <string name="flow_profile_desktop">Desktop standar</string>
     <string name="flow_apply_to">Terapkan perubahan ke</string>
-    <string name="flow_same_as_all">Sama seperti semua game (%1$s)</string>
     <string name="flow_route_pad">Gamepad</string>
     <string name="flow_route_keys">Keyboard &amp; mouse</string>
     <string name="flow_route_none">Tidak ada</string>
@@ -58,4 +53,10 @@
     <string name="flow_in_use_game">Digunakan di mode Game</string>
     <string name="flow_in_use_desktop">Digunakan di mode Desktop</string>
     <string name="flow_in_use_both">Digunakan di kedua mode</string>
+    <string name="flow_shared_defaults">Default bersama</string>
+    <string name="flow_shared_defaults_of">Default bersama (%1$s)</string>
+    <string name="flow_editing">Mengedit: %1$s</string>
+    <string name="flow_clear_overrides">Hapus pengaturan khusus game ini</string>
+    <string name="flow_clear_overrides_hint">%1$s kembali ke default bersama</string>
+    <string name="flow_clear">Hapus</string>
 </resources>

@@ -1,17 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">컨트롤</string>
-    <string name="flow_game_changes">%1$s 변경 사항: %2$d</string>
-    <string name="flow_all_games">모든 게임</string>
+    <string name="flow_game_changes">%1$s 개별 설정: %2$d</string>
     <string name="flow_buttons">버튼 및 스틱</string>
     <string name="flow_layout">화면 레이아웃</string>
-    <string name="flow_use_profile">프로필의 컨트롤 사용</string>
-    <string name="flow_use_profile_hint">%1$s에서 변경한 내용을 지웁니다</string>
     <string name="flow_all_settings">모든 컨트롤러 설정</string>
     <string name="flow_touch_controls">터치 컨트롤</string>
     <string name="flow_touch_type">유형</string>
     <string name="flow_show">표시</string>
-    <string name="flow_saving_for">%1$s에 저장 중</string>
     <string name="flow_buttons_hint">컨트롤을 탭하거나 컨트롤러에서 누르세요.</string>
     <string name="flow_press">버튼 누르기</string>
     <string name="flow_press_now">컨트롤러의 버튼을 누르세요…</string>
@@ -22,7 +18,7 @@
     <string name="flow_appearance">이름 및 모양</string>
     <string name="flow_grid_fine">촘촘한 격자</string>
     <string name="flow_grid_coarse">넓은 격자</string>
-    <string name="flow_games">자체 컨트롤이 있는 게임</string>
+    <string name="flow_games">개별 설정이 있는 게임</string>
     <string name="flow_games_hint">게임 실행 중에 메뉴에서 게임의 컨트롤을 바꾸세요.</string>
     <string name="flow_default_for">기본값 모드</string>
     <string name="flow_both_modes">두 모드 모두</string>
@@ -38,7 +34,6 @@
     <string name="flow_profile_game">표준</string>
     <string name="flow_profile_desktop">표준 데스크톱</string>
     <string name="flow_apply_to">변경 사항 적용 대상</string>
-    <string name="flow_same_as_all">모든 게임과 동일 (%1$s)</string>
     <string name="flow_route_pad">게임패드</string>
     <string name="flow_route_keys">키보드 및 마우스</string>
     <string name="flow_route_none">없음</string>
@@ -58,4 +53,10 @@
     <string name="flow_in_use_game">게임 모드에서 사용 중</string>
     <string name="flow_in_use_desktop">데스크톱 모드에서 사용 중</string>
     <string name="flow_in_use_both">두 모드 모두에서 사용 중</string>
+    <string name="flow_shared_defaults">공유 기본값</string>
+    <string name="flow_shared_defaults_of">공유 기본값 (%1$s)</string>
+    <string name="flow_editing">편집 중: %1$s</string>
+    <string name="flow_clear_overrides">이 게임의 개별 설정 지우기</string>
+    <string name="flow_clear_overrides_hint">%1$s이(가) 공유 기본값으로 돌아갑니다</string>
+    <string name="flow_clear">지우기</string>
 </resources>

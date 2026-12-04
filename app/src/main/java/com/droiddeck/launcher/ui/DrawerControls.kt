@@ -54,14 +54,14 @@ internal fun DrawerControlsGroup(host: MenuHost, a: DrawerActions, track: (Strin
     val own = gameKey?.let { library.games[it] }
     val named = library.profiles.map { it.id to profileLabel(context, it) }
     // For one game the first choice follows whatever all games use; for all games the profile itself is the choice.
-    val profiles = if (gameScope) listOf(InputProfiles.AUTO to stringResource(R.string.flow_same_as_all,
+    val profiles = if (gameScope) listOf(InputProfiles.AUTO to stringResource(R.string.flow_shared_defaults_of,
         profileLabel(context, library.profile(library.activeId(a.desktop))))) + named
         else listOf(InputProfiles.AUTO to stringResource(R.string.flow_default_profile, profileLabel(context, library.profile(library.defaultId(a.desktop))))) + named
     val selected = if (gameScope) own?.profile ?: InputProfiles.AUTO else library.selection(a.desktop).profile
     val detail = listOfNotNull(profileLabel(context, active), if (changes > 0 && game != null) stringResource(R.string.flow_game_changes, game.second, changes) else null).joinToString(" · ")
     SettingsGroup(stringResource(R.string.flow_controls), key = "controller-input", detail = detail) {
         if (game != null) ChoiceRow(host, "input-scope", stringResource(R.string.flow_apply_to), null,
-            listOf(false to game.second, true to stringResource(R.string.flow_all_games)), forAll, chipModifier = track("input-scope")) {
+            listOf(false to game.second, true to stringResource(R.string.flow_shared_defaults)), forAll, chipModifier = track("input-scope")) {
             forAll = it; com.droiddeck.launcher.session.SessionState.inputForAllGames = it
         }
         ChoiceRow(host, "input-profile", stringResource(R.string.input_profile), null, profiles, selected, chipModifier = track("input-profile")) { id ->
@@ -79,8 +79,8 @@ internal fun DrawerControlsGroup(host: MenuHost, a: DrawerActions, track: (Strin
             ActionRow(stringResource(R.string.flow_layout), layoutName, stringResource(R.string.ctrl_edit), edit,
                 modifier = track("input-layout").testTag("input-edit-layout"))
         }
-        if (gameKey != null && own != null) ActionRow(stringResource(R.string.flow_use_profile), stringResource(R.string.flow_use_profile_hint, game.second),
-            stringResource(R.string.ctrl_reset), { update { it.resetGame(gameKey) } }, modifier = track("input-game-reset").testTag("input-game-reset"))
+        if (gameKey != null && own != null) ActionRow(stringResource(R.string.flow_clear_overrides), stringResource(R.string.flow_clear_overrides_hint, game.second),
+            stringResource(R.string.flow_clear), { update { it.resetGame(gameKey) } }, modifier = track("input-game-reset").testTag("input-game-reset"))
         ActionRow(stringResource(R.string.flow_all_settings), null, stringResource(R.string.ctrl_edit), a.onInputSettings,
             modifier = track("input-settings").testTag("input-profile-edit"))
     }

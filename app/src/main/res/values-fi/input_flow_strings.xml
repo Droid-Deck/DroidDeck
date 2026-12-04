@@ -1,17 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">Ohjaimet</string>
-    <string name="flow_game_changes">Muutokset (%1$s): %2$d</string>
-    <string name="flow_all_games">Kaikki pelit</string>
+    <string name="flow_game_changes">Omat muutokset, %1$s: %2$d</string>
     <string name="flow_buttons">Painikkeet ja tikut</string>
     <string name="flow_layout">Näytön asettelu</string>
-    <string name="flow_use_profile">Käytä profiilin ohjaimia</string>
-    <string name="flow_use_profile_hint">Poistaa pelin %1$s muutokset</string>
     <string name="flow_all_settings">Kaikki ohjainasetukset</string>
     <string name="flow_touch_controls">Kosketusohjaimet</string>
     <string name="flow_touch_type">Tyyppi</string>
     <string name="flow_show">Näytä</string>
-    <string name="flow_saving_for">Tallennetaan: %1$s</string>
     <string name="flow_buttons_hint">Napauta ohjainta tai paina sitä ohjaimessasi.</string>
     <string name="flow_press">Paina painiketta</string>
     <string name="flow_press_now">Paina ohjaimesi painiketta…</string>
@@ -22,7 +18,7 @@
     <string name="flow_appearance">Nimi ja ulkoasu</string>
     <string name="flow_grid_fine">Tiheä ruudukko</string>
     <string name="flow_grid_coarse">Harva ruudukko</string>
-    <string name="flow_games">Pelit omilla ohjaimilla</string>
+    <string name="flow_games">Pelit, joilla on omia muutoksia</string>
     <string name="flow_games_hint">Muuta pelin ohjaimia valikosta pelin ollessa käynnissä.</string>
     <string name="flow_default_for">Oletus tilalle</string>
     <string name="flow_both_modes">Molemmat tilat</string>
@@ -38,7 +34,6 @@
     <string name="flow_profile_game">Vakio</string>
     <string name="flow_profile_desktop">Vakiotyöpöytä</string>
     <string name="flow_apply_to">Käytä muutokset kohteeseen</string>
-    <string name="flow_same_as_all">Sama kuin kaikissa peleissä (%1$s)</string>
     <string name="flow_route_pad">Peliohjain</string>
     <string name="flow_route_keys">Näppäimistö ja hiiri</string>
     <string name="flow_route_none">Ei mitään</string>
@@ -58,4 +53,10 @@
     <string name="flow_in_use_game">Käytössä pelitilassa</string>
     <string name="flow_in_use_desktop">Käytössä työpöytätilassa</string>
     <string name="flow_in_use_both">Käytössä molemmissa tiloissa</string>
+    <string name="flow_shared_defaults">Yhteiset oletukset</string>
+    <string name="flow_shared_defaults_of">Yhteiset oletukset (%1$s)</string>
+    <string name="flow_editing">Muokataan: %1$s</string>
+    <string name="flow_clear_overrides">Tyhjennä tämän pelin omat muutokset</string>
+    <string name="flow_clear_overrides_hint">%1$s palaa yhteisiin oletuksiin</string>
+    <string name="flow_clear">Tyhjennä</string>
 </resources>
