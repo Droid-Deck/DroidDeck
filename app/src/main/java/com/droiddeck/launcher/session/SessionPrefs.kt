@@ -384,6 +384,12 @@ object SessionPrefs {
         prefs(context).edit().putInt("libraryCardLevel", level).apply()
     }
 
+    fun libraryListBanner(context: Context): Boolean = prefs(context).getBoolean("libraryListBanner", false)
+
+    fun setLibraryListBanner(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("libraryListBanner", on).apply()
+    }
+
     fun libraryShowTitle(context: Context): Boolean = prefs(context).getBoolean("libraryShowTitle", false)
 
     fun setLibraryShowTitle(context: Context, show: Boolean) {

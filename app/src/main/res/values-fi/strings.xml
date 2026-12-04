@@ -2657,6 +2657,8 @@
     <string name="library_display_smaller">Pienemmät kortit</string>
     <string name="library_display_title">Näytä nimi</string>
     <string name="library_display_size">Näytä koko</string>
+    <string name="library_display_row_picture">Pieni kuva</string>
+    <string name="library_display_row_banner">Koko leveyden kuva</string>
     <string name="stores_sort_last_played">Viimeksi pelatut</string>
     <string name="stores_sort_recently_installed">Viimeksi asennetut</string>
     <string name="stores_sort_title_asc">Nimi A–Ö</string>

@@ -2683,6 +2683,8 @@
     <string name="library_display_smaller">Tarjetas más pequeñas</string>
     <string name="library_display_title">Mostrar título</string>
     <string name="library_display_size">Mostrar tamaño</string>
+    <string name="library_display_row_picture">Imagen pequeña</string>
+    <string name="library_display_row_banner">Imagen a todo el ancho</string>
     <string name="stores_sort_last_played">Jugados recientemente</string>
     <string name="stores_sort_recently_installed">Instalados recientemente</string>
     <string name="stores_sort_title_asc">Título A–Z</string>

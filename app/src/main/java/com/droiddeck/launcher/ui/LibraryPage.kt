@@ -212,7 +212,12 @@ internal object LibraryDisplay {
     var size by mutableStateOf(false)
         private set
 
+    /** Whether the list shows a game's art across the whole row instead of as a small picture. */
+    var banner by mutableStateOf(false)
+        private set
+
     fun load(context: android.content.Context) {
+        banner = SessionPrefs.libraryListBanner(context)
         level = SessionPrefs.libraryCardLevel(context).coerceIn(0, scales.lastIndex)
         title = SessionPrefs.libraryShowTitle(context)
         size = SessionPrefs.libraryShowSize(context)
@@ -224,6 +229,11 @@ internal object LibraryDisplay {
         if (next == shown) return
         level = next
         SessionPrefs.setLibraryCardLevel(context, level)
+    }
+
+    fun showBanner(context: android.content.Context, on: Boolean) {
+        banner = on
+        SessionPrefs.setLibraryListBanner(context, on)
     }
 
     fun toggleTitle(context: android.content.Context) {
@@ -917,7 +927,7 @@ private fun LibraryHeader(
         if (collections != null) CollectionsButton(collections)
         SortButton(s, a)
         ViewButton(s, a)
-        if (s.storesView != "list") DisplayButton { topLevel.value }
+        DisplayButton(list = s.storesView == "list") { topLevel.value }
         if (!soundMode) GameFileFolderActions(s, a)
         // No sign-out in a preview: it would sign the real account out.
         Store.byId(source)?.takeIf { !soundMode && DevPreview.library == LibraryPreview.OFF && StoresState.isSignedIn(it) }?.let { StoreAccountButton(it) }
@@ -1242,6 +1252,13 @@ internal fun LibraryMarker(e: LibraryEntry, download: DownloadEntry?, showDownlo
 private fun libraryUpdateAvailable(e: LibraryEntry): Boolean = e.storeKey?.let { it in ItchUpdates.available || it in GameJoltUpdates.available || it in com.droiddeck.launcher.stores.ea.EaUpdates.available } == true ||
     e.source == Store.GOG.id && (e.item?.id ?: e.game?.storeId)?.let { GogMaintenance.checks[it]?.state } == GogMaintenance.State.AVAILABLE
 
+private const val BANNER_LEAN = -0.35f
+
+private fun bannerShade(rtl: Boolean): Brush {
+    val stops = listOf(0f to 0.86f, 0.4f to 0.6f, 0.85f to 0f).map { (at, dark) -> at to Color.Black.copy(alpha = dark) }
+    return Brush.horizontalGradient(*(if (rtl) stops.map { (at, c) -> (1f - at) to c }.reversed() else stops).toTypedArray())
+}
+
 @Composable
 private fun LibraryRow(e: LibraryEntry, first: Boolean, navigation: Modifier, choose: (() -> Unit)?, onOpen: (String) -> Unit) {
     val colors = MaterialTheme.colorScheme
@@ -1250,12 +1267,19 @@ private fun LibraryRow(e: LibraryEntry, first: Boolean, navigation: Modifier, ch
     val hot = rememberHot(src)
     val download = e.storeKey?.let { StoresState.download(it) }?.takeIf { it.isActive }
     val dimmed = !e.installed && download == null
+    val banner = LibraryDisplay.banner
+    val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+    val shade = remember(rtl) { bannerShade(rtl) }
     val placed = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
-    val corner = with(androidx.compose.ui.platform.LocalDensity.current) { 8.dp.toPx() }
+    val corner = with(androidx.compose.ui.platform.LocalDensity.current) { (if (banner) 10.dp else 8.dp).toPx() }
     val wide = entryArt(e, tall = false)
     val open = {
         placed[0]?.takeIf { it.isAttached }?.let {
-            StoresMotion.markCard(CardMark(e.key, Rect(it.positionInRoot(), it.size.toSize()), corner, (wide as? java.io.File)?.path ?: wide as? String, veil = if (dimmed) artBrush(hueOf(e.title)) else null, seen = it.boundsInRoot()))
+            StoresMotion.markCard(CardMark(
+                e.key, Rect(it.positionInRoot(), it.size.toSize()), corner, (wide as? java.io.File)?.path ?: wide as? String,
+                veil = if (dimmed) artBrush(hueOf(e.title)) else null, seen = it.boundsInRoot(),
+                shade = if (banner) shade else null, lean = if (banner) BANNER_LEAN else 0f,
+            ))
         }
         onOpen(e.key)
     }
@@ -1271,6 +1295,35 @@ private fun LibraryRow(e: LibraryEntry, first: Boolean, navigation: Modifier, ch
         else -> stringResource(R.string.stores_installed_chip)
     }
     val meta = listOfNotNull(status, size?.let { formatBytes(it) }?.takeIf { it.isNotEmpty() })
+    if (banner) {
+        val dressing = rememberCardDressing(e.key)
+        Box(
+            contentAlignment = Alignment.CenterStart,
+            modifier = Modifier.fillMaxWidth().heightIn(min = if (LocalNarrowPane.current) 88.dp else 108.dp).onGloballyPositioned { placed[0] = it }
+                .then(navigation).paneItem("card:${e.key}").then(if (first) Modifier.firstTile().paneEntry() else Modifier)
+                .graphicsLayer { alpha = if (StoresMotion.flying == e.key) 0f else 1f }
+                .clip(RoundedCornerShape(10.dp)).glideBorder(hot, RoundedCornerShape(10.dp), pal.signal, pal.line)
+                .hoverable(src).clickable(role = Role.Button, interactionSource = src, indication = LocalIndication.current, onClick = open)
+                .controllerConfirm(onClick = choose ?: open),
+        ) {
+            Spacer(Modifier.matchParentSize().background(artBrush(hueOf(e.title))))
+            if (wide != null) AsyncImage(
+                model = wide, contentDescription = null, contentScale = ContentScale.Crop, alignment = androidx.compose.ui.BiasAlignment(0f, BANNER_LEAN),
+                modifier = Modifier.matchParentSize().graphicsLayer { alpha = if (dimmed) 1f - UNINSTALLED_VEIL else 1f },
+            )
+            Spacer(Modifier.matchParentSize().background(shade))
+            Column(Modifier.fillMaxWidth(0.8f).padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(e.title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.dress(dressing, 0))
+                Row(Modifier.dress(dressing, 1), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SourceChip(e.source, small = true, label = favoritesBadge(e), colours = favoritesColours(e))
+                    if (download != null) Text("${download.percent}%", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = pal.signal, maxLines = 1)
+                    else if (!e.installed) Icon(Icons.Outlined.Download, null, tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(14.dp))
+                    Text(meta.joinToString("  ·  "), fontSize = 12.sp, color = Color.White.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+        return
+    }
     Row(
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).then(navigation).paneItem("card:${e.key}")
@@ -1422,7 +1475,7 @@ private fun CollectionsButton(store: Store) {
 }
 
 @Composable
-internal fun DisplayButton(topLevel: () -> Int = { LibraryDisplay.scales.lastIndex }) {
+internal fun DisplayButton(list: Boolean = false, topLevel: () -> Int = { LibraryDisplay.scales.lastIndex }) {
     val pal = LocalPalette.current
     val ctx = LocalContext.current
     val title = stringResource(R.string.library_display)
@@ -1431,11 +1484,18 @@ internal fun DisplayButton(topLevel: () -> Int = { LibraryDisplay.scales.lastInd
         HeaderIconButton(title, Icons.Filled.Visibility, "display") {
             val from = at ?: return@HeaderIconButton
             Steps.ask(StepAsk(
-                anchor = from, side = StepSide.Left, accent = pal.signal, pillCorner = 8.dp, items = 4,
+                anchor = from, side = StepSide.Left, accent = pal.signal, pillCorner = 8.dp, items = if (list) 2 else 4,
                 handle = { Icon(Icons.Filled.Visibility, null, tint = pal.signal, modifier = Modifier.size(18.dp)) },
             ) {
                 StepTitle(title)
-                StepList {
+                if (list) StepList {
+                    listOf(false to R.string.library_display_row_picture, true to R.string.library_display_row_banner).forEachIndexed { i, (banner, label) ->
+                        StepChoice(
+                            stringResource(label), selected = LibraryDisplay.banner == banner, enabled = open,
+                            modifier = Modifier.fillMaxWidth().stepItem(i).then(if (i == 0) Modifier.focusRequester(first) else Modifier),
+                        ) { LibraryDisplay.showBanner(ctx, banner) }
+                    }
+                } else StepList {
                     val last = topLevel()
                     StepChoice(
                         stringResource(R.string.library_display_larger), icon = Icons.Filled.Add, enabled = open,

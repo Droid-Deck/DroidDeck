@@ -2674,6 +2674,8 @@
     <string name="library_display_smaller">Schede più piccole</string>
     <string name="library_display_title">Mostra titolo</string>
     <string name="library_display_size">Mostra dimensione</string>
+    <string name="library_display_row_picture">Immagine piccola</string>
+    <string name="library_display_row_banner">Immagine a tutta larghezza</string>
     <string name="stores_sort_last_played">Giocate di recente</string>
     <string name="stores_sort_recently_installed">Installate di recente</string>
     <string name="stores_sort_title_asc">Titolo A–Z</string>

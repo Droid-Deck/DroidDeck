@@ -2632,6 +2632,8 @@
     <string name="library_display_smaller">카드 작게</string>
     <string name="library_display_title">제목 표시</string>
     <string name="library_display_size">크기 표시</string>
+    <string name="library_display_row_picture">작은 이미지</string>
+    <string name="library_display_row_banner">전체 너비 이미지</string>
     <string name="stores_sort_last_played">최근 플레이</string>
     <string name="stores_sort_recently_installed">최근 설치</string>
     <string name="stores_sort_title_asc">제목 A–Z</string>

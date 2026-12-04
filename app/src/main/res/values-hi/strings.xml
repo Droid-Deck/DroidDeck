@@ -2657,6 +2657,8 @@
     <string name="library_display_smaller">छोटे कार्ड</string>
     <string name="library_display_title">टाइटल दिखाएं</string>
     <string name="library_display_size">साइज़ दिखाएं</string>
+    <string name="library_display_row_picture">छोटी तस्वीर</string>
+    <string name="library_display_row_banner">पूरी चौड़ाई की तस्वीर</string>
     <string name="stores_sort_last_played">हाल में खेले गए</string>
     <string name="stores_sort_recently_installed">हाल में इंस्टॉल किए गए</string>
     <string name="stores_sort_title_asc">शीर्षक A–Z</string>

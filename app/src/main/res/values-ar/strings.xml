@@ -2761,6 +2761,8 @@
     <string name="library_display_smaller">بطاقات أصغر</string>
     <string name="library_display_title">إظهار العنوان</string>
     <string name="library_display_size">إظهار الحجم</string>
+    <string name="library_display_row_picture">صورة صغيرة</string>
+    <string name="library_display_row_banner">صورة بعرض كامل</string>
     <string name="stores_sort_last_played">لُعب مؤخرًا</string>
     <string name="stores_sort_recently_installed">ثُبت مؤخرًا</string>
     <string name="stores_sort_title_asc">العنوان أ–ي</string>
