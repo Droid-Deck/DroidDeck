@@ -82,7 +82,7 @@ internal fun InputActionFields(
     when (route) {
         0 -> SettingsGroup(stringResource(R.string.flow_route_pad)) {
             ChoiceRow(host, "native-target", stringResource(R.string.flow_acts_as), stringResource(R.string.input_controller_route_hint),
-                nativeOptions.map { it to (it.target?.label ?: stringResource(if (nativeTargets) R.string.flow_unchanged else R.string.input_normal_binding)) },
+                nativeOptions.map { it to (it.target?.label ?: if (nativeTargets) stringResource(R.string.flow_as_itself, control.label) else stringResource(R.string.input_normal_binding)) },
                 draft.action as InputAction.Native) { draft.action = it }
         }
         2 -> Text(stringResource(R.string.input_disabled_hint), Modifier.padding(16.dp))

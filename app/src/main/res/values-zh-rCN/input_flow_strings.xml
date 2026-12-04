@@ -42,11 +42,20 @@
     <string name="flow_route_pad">手柄</string>
     <string name="flow_route_keys">键盘和鼠标</string>
     <string name="flow_route_none">无</string>
-    <string name="flow_unchanged">不变</string>
     <string name="flow_acts_as">作用为</string>
     <string name="flow_steam_remap_hint">Steam Input 也可以重新映射按键。请只在这里或 Steam 中更改按键，不要两边都改。</string>
     <string name="flow_mouse_touch">鼠标和触摸</string>
     <string name="flow_editor_hint">拖动可移动，拖动角落可调整大小。点按控件可设置其功能。</string>
     <string name="flow_snap_controls">对齐其他控件</string>
     <string name="flow_default_profile">默认（%1$s）</string>
+    <string name="flow_size_overall">整体大小</string>
+    <string name="flow_size_layout">布局缩放</string>
+    <string name="flow_size_control">大小</string>
+    <string name="flow_as_itself">%1$s（不变）</string>
+    <string name="flow_show_steam_qam">Steam 和 QAM 按钮</string>
+    <string name="flow_second_screen_hint">当第二屏幕的会话菜单设为“配置文件控件”时显示在第二屏幕上。</string>
+    <string name="flow_press_other">该按钮不在图中。请在“设备按钮和额外按键”中设置。</string>
+    <string name="flow_in_use_game">游戏模式使用中</string>
+    <string name="flow_in_use_desktop">桌面模式使用中</string>
+    <string name="flow_in_use_both">两种模式均在使用</string>
 </resources>

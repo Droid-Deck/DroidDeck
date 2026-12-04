@@ -54,7 +54,6 @@
     <string name="input_edit_layout">在屏幕上编辑</string>
     <string name="input_saved_layouts">已保存的布局…</string>
     <string name="input_saved_layouts_hint">选择一个布局或自建一个</string>
-    <string name="input_second_screen_enable">在副屏会话菜单里选「配置控制」。控制菜单里的配置和副屏选择决定显示哪些控件。</string>
     <string name="input_assign_actions">按键动作</string>
     <string name="input_shared_with">与 %1$s 共享。修改也会应用到这些配置。</string>
     <string name="input_reuse">复用设置</string>

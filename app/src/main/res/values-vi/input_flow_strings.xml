@@ -42,11 +42,20 @@
     <string name="flow_route_pad">Tay cầm</string>
     <string name="flow_route_keys">Bàn phím và chuột</string>
     <string name="flow_route_none">Không có</string>
-    <string name="flow_unchanged">Không đổi</string>
     <string name="flow_acts_as">Hoạt động như</string>
     <string name="flow_steam_remap_hint">Steam Input cũng có thể gán lại nút. Hãy đổi nút ở đây hoặc trong Steam, không phải cả hai.</string>
     <string name="flow_mouse_touch">Chuột và cảm ứng</string>
     <string name="flow_editor_hint">Kéo để di chuyển, kéo một góc để đổi kích thước. Chạm vào một nút để chọn chức năng của nó.</string>
     <string name="flow_snap_controls">Vào các nút khác</string>
     <string name="flow_default_profile">Mặc định (%1$s)</string>
+    <string name="flow_size_overall">Kích thước chung</string>
+    <string name="flow_size_layout">Tỷ lệ bố cục</string>
+    <string name="flow_size_control">Kích thước</string>
+    <string name="flow_as_itself">%1$s (không đổi)</string>
+    <string name="flow_show_steam_qam">Nút Steam và QAM</string>
+    <string name="flow_second_screen_hint">Hiện trên màn hình thứ hai khi menu phiên của nó đặt ở Điều khiển hồ sơ.</string>
+    <string name="flow_press_other">Nút này không có trong hình. Hãy đặt nó trong Nút thiết bị và phím bổ sung.</string>
+    <string name="flow_in_use_game">Đang dùng ở chế độ Trò chơi</string>
+    <string name="flow_in_use_desktop">Đang dùng ở chế độ Máy tính</string>
+    <string name="flow_in_use_both">Đang dùng ở cả hai chế độ</string>
 </resources>

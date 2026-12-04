@@ -21,7 +21,6 @@
     <string name="input_edit_layout">Editar no ecrã</string>
     <string name="input_saved_layouts">Disposições guardadas…</string>
     <string name="input_saved_layouts_hint">Escolha uma disposição ou crie a sua</string>
-    <string name="input_second_screen_enable">Escolha Controlos do perfil no menu de sessão do ecrã secundário. Os seletores Perfil e Ecrã secundário no menu do comando escolhem os controlos a mostrar.</string>
     <string name="input_assign_actions">Ações dos botões</string>
     <string name="input_shared_with">Partilhado com %1$s. As edições também se aplicam a esses perfis.</string>
     <string name="input_reuse">Reutilizar definições</string>

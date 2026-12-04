@@ -42,11 +42,20 @@
     <string name="flow_route_pad">يد التحكم</string>
     <string name="flow_route_keys">لوحة المفاتيح والماوس</string>
     <string name="flow_route_none">لا شيء</string>
-    <string name="flow_unchanged">دون تغيير</string>
     <string name="flow_acts_as">يعمل كـ</string>
     <string name="flow_steam_remap_hint">يمكن لـ Steam Input أيضًا إعادة تعيين الأزرار. غيّر الزر هنا أو في Steam، وليس في كليهما.</string>
     <string name="flow_mouse_touch">الماوس واللمس</string>
     <string name="flow_editor_hint">اسحب للتحريك، واسحب زاوية لتغيير الحجم. انقر على عنصر لتحديد وظيفته.</string>
     <string name="flow_snap_controls">إلى عناصر التحكم الأخرى</string>
     <string name="flow_default_profile">الافتراضي (%1$s)</string>
+    <string name="flow_size_overall">الحجم العام</string>
+    <string name="flow_size_layout">مقياس التخطيط</string>
+    <string name="flow_size_control">الحجم</string>
+    <string name="flow_as_itself">%1$s (دون تغيير)</string>
+    <string name="flow_show_steam_qam">زرّا Steam وQAM</string>
+    <string name="flow_second_screen_hint">يظهر على الشاشة الثانية عندما تكون قائمة الجلسة فيها على عناصر تحكم الملف الشخصي.</string>
+    <string name="flow_press_other">هذا الزر غير موجود في الرسم. اضبطه من أزرار الجهاز والمفاتيح الإضافية.</string>
+    <string name="flow_in_use_game">مستخدم في وضع الألعاب</string>
+    <string name="flow_in_use_desktop">مستخدم في وضع سطح المكتب</string>
+    <string name="flow_in_use_both">مستخدم في الوضعين</string>
 </resources>

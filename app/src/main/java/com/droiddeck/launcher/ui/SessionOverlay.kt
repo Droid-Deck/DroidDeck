@@ -764,7 +764,7 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
     val sources = listOfNotNull(if (a.steam) TOUCH_STEAM to stringResource(R.string.osc_steam_touch) else null,
         TOUCH_DROIDDECK to stringResource(R.string.flow_touch_droiddeck), TOUCH_OFF to stringResource(R.string.widgets_off))
     val shows = listOfNotNull(SessionPrefs.OSC_AUTO to stringResource(R.string.common_auto), SessionPrefs.OSC_ALWAYS to stringResource(R.string.common_always),
-        if (a.steam) SessionPrefs.OSC_STEAM_QAM to stringResource(R.string.mode_osc_qam) else null)
+        if (a.steam) SessionPrefs.OSC_STEAM_QAM to stringResource(R.string.flow_show_steam_qam) else null)
     SettingsGroup(stringResource(R.string.flow_touch_controls), key = "controller-osc", tag = noPadTag,
         detail = summary(sources.labelOf(source), if (source == TOUCH_DROIDDECK) shows.labelOf(oscValue) else null, c?.let { "${it.size}%" }, c?.let { "${it.onScreenOpacity}%" })) {
         ChoiceRow(host, "osc", stringResource(R.string.flow_touch_type), null, sources, source, chipModifier = track("osc")) { picked ->
@@ -773,7 +773,7 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
         if (source == TOUCH_DROIDDECK) ChoiceRow(host, "osc-show", stringResource(R.string.flow_show), stringResource(R.string.mode_osc_note), shows, oscValue,
             chipModifier = track("osc-show"), onPick = a.onOsc)
         c?.let {
-            SliderRow(stringResource(R.string.ctrl_size), null, it.size, 80..125, step = 5,
+            SliderRow(stringResource(R.string.flow_size_overall), null, it.size, 80..125, step = 5,
                 format = { v -> "$v%" }, modifier = track("controller-size"), onChange = a.onControllerSize)
             SliderRow(stringResource(R.string.ctrl_opacity), null, it.onScreenOpacity, ControllerPrefs.onScreenOpacityRange, step = 5,
                 format = { v -> "$v%" }, modifier = track("controller-opacity").testTag("controller-opacity"),

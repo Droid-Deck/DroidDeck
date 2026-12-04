@@ -42,11 +42,20 @@
     <string name="flow_route_pad">Gamepad</string>
     <string name="flow_route_keys">Tastatură și mouse</string>
     <string name="flow_route_none">Nimic</string>
-    <string name="flow_unchanged">Neschimbat</string>
     <string name="flow_acts_as">Funcționează ca</string>
     <string name="flow_steam_remap_hint">Steam Input poate și el remapa butoanele. Schimbă un buton aici sau în Steam, nu în ambele.</string>
     <string name="flow_mouse_touch">Mouse și atingere</string>
     <string name="flow_editor_hint">Trage pentru a muta, trage de un colț pentru a redimensiona. Atinge un control pentru a alege ce face.</string>
     <string name="flow_snap_controls">La alte controale</string>
     <string name="flow_default_profile">Implicit (%1$s)</string>
+    <string name="flow_size_overall">Dimensiune generală</string>
+    <string name="flow_size_layout">Scara aspectului</string>
+    <string name="flow_size_control">Dimensiune</string>
+    <string name="flow_as_itself">%1$s (neschimbat)</string>
+    <string name="flow_show_steam_qam">Butoanele Steam și QAM</string>
+    <string name="flow_second_screen_hint">Afișat pe al doilea ecran când meniul sesiunii de acolo este setat pe Controalele profilului.</string>
+    <string name="flow_press_other">Butonul nu e pe desen. Setează-l în Butoanele dispozitivului și taste suplimentare.</string>
+    <string name="flow_in_use_game">Folosit în modul Joc</string>
+    <string name="flow_in_use_desktop">Folosit în modul Desktop</string>
+    <string name="flow_in_use_both">Folosit în ambele moduri</string>
 </resources>

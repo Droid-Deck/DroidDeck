@@ -283,7 +283,6 @@
     <string name="mode_pen_touch">Pekskärm</string>
     <string name="mode_pen_button">Sidoknapp</string>
     <string name="mode_osc">Skärmkontroller</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">Auto visar kontrollerna när ingen handkontroll är ansluten.</string>
     <string name="osc_steam_touch">Steam-pekstyrning (beta)</string>
     <string name="osc_style_next_session">Steams pekstyrning startar med nästa Steam-session</string>

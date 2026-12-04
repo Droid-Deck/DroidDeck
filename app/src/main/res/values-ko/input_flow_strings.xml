@@ -42,11 +42,20 @@
     <string name="flow_route_pad">게임패드</string>
     <string name="flow_route_keys">키보드 및 마우스</string>
     <string name="flow_route_none">없음</string>
-    <string name="flow_unchanged">변경 안 함</string>
     <string name="flow_acts_as">동작</string>
     <string name="flow_steam_remap_hint">Steam Input에서도 버튼을 다시 매핑할 수 있습니다. 버튼은 여기나 Steam 중 한 곳에서만 바꾸세요.</string>
     <string name="flow_mouse_touch">마우스 및 터치</string>
     <string name="flow_editor_hint">드래그하여 이동하고 모서리를 드래그하여 크기를 조정하세요. 컨트롤을 탭하여 동작을 설정하세요.</string>
     <string name="flow_snap_controls">다른 컨트롤에 맞춤</string>
     <string name="flow_default_profile">기본값 (%1$s)</string>
+    <string name="flow_size_overall">전체 크기</string>
+    <string name="flow_size_layout">레이아웃 배율</string>
+    <string name="flow_size_control">크기</string>
+    <string name="flow_as_itself">%1$s (변경 안 함)</string>
+    <string name="flow_show_steam_qam">Steam 및 QAM 버튼</string>
+    <string name="flow_second_screen_hint">두 번째 화면의 세션 메뉴가 프로필 컨트롤로 설정되어 있을 때 표시됩니다.</string>
+    <string name="flow_press_other">이 버튼은 그림에 없습니다. 기기 버튼 및 추가 키에서 설정하세요.</string>
+    <string name="flow_in_use_game">게임 모드에서 사용 중</string>
+    <string name="flow_in_use_desktop">데스크톱 모드에서 사용 중</string>
+    <string name="flow_in_use_both">두 모드 모두에서 사용 중</string>
 </resources>

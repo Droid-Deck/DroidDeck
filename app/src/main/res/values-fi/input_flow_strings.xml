@@ -42,11 +42,20 @@
     <string name="flow_route_pad">Peliohjain</string>
     <string name="flow_route_keys">Näppäimistö ja hiiri</string>
     <string name="flow_route_none">Ei mitään</string>
-    <string name="flow_unchanged">Ennallaan</string>
     <string name="flow_acts_as">Toimii kuin</string>
     <string name="flow_steam_remap_hint">Steam Input voi myös muuttaa painikkeita. Muuta painiketta täällä tai Steamissa, ei molemmissa.</string>
     <string name="flow_mouse_touch">Hiiri ja kosketus</string>
     <string name="flow_editor_hint">Siirrä vetämällä, muuta kokoa vetämällä kulmasta. Valitse ohjaimen toiminto napauttamalla sitä.</string>
     <string name="flow_snap_controls">Muihin ohjaimiin</string>
     <string name="flow_default_profile">Oletus (%1$s)</string>
+    <string name="flow_size_overall">Kokonaiskoko</string>
+    <string name="flow_size_layout">Asettelun skaala</string>
+    <string name="flow_size_control">Koko</string>
+    <string name="flow_as_itself">%1$s (ennallaan)</string>
+    <string name="flow_show_steam_qam">Steam- ja QAM-painikkeet</string>
+    <string name="flow_second_screen_hint">Näkyy toisella näytöllä, kun sen istuntovalikko on asetettu profiilin ohjaimiin.</string>
+    <string name="flow_press_other">Painike ei ole kuvassa. Aseta se kohdassa Laitteen painikkeet ja lisänäppäimet.</string>
+    <string name="flow_in_use_game">Käytössä pelitilassa</string>
+    <string name="flow_in_use_desktop">Käytössä työpöytätilassa</string>
+    <string name="flow_in_use_both">Käytössä molemmissa tiloissa</string>
 </resources>

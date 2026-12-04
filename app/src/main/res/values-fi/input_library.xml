@@ -21,7 +21,6 @@
     <string name="input_edit_layout">Muokkaa näytöllä</string>
     <string name="input_saved_layouts">Tallennetut asettelut…</string>
     <string name="input_saved_layouts_hint">Valitse asettelu tai luo oma</string>
-    <string name="input_second_screen_enable">Valitse Profiilin ohjaimet toissijaisen näytön istuntovalikosta. Ohjainvalikon Profiili- ja Toissijainen näyttö -valinnat määräävät näytettävät ohjaimet.</string>
     <string name="input_assign_actions">Painikkeiden toiminnot</string>
     <string name="input_shared_with">Jaettu kohteen %1$s kanssa. Muutokset koskevat myös näitä profiileja.</string>
     <string name="input_reuse">Käytä asetuksia uudelleen</string>

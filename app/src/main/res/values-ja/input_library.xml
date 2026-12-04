@@ -21,7 +21,6 @@
     <string name="input_edit_layout">画面上で編集</string>
     <string name="input_saved_layouts">保存済みレイアウト…</string>
     <string name="input_saved_layouts_hint">レイアウトを選択するか、新規作成します</string>
-    <string name="input_second_screen_enable">セカンド画面のセッションメニューでプロファイルコントロールを選択します。コントローラーメニューのプロファイルとセカンド画面の選択で表示するコントロールを決めます。</string>
     <string name="input_assign_actions">ボタンのアクション</string>
     <string name="input_shared_with">%1$s と共有中。編集はそれらのプロファイルにも適用されます。</string>
     <string name="input_reuse">設定を再利用</string>

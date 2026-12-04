@@ -42,11 +42,20 @@
     <string name="flow_route_pad">Comando</string>
     <string name="flow_route_keys">Teclado e rato</string>
     <string name="flow_route_none">Nada</string>
-    <string name="flow_unchanged">Sem alteração</string>
     <string name="flow_acts_as">Funciona como</string>
     <string name="flow_steam_remap_hint">O Steam Input também pode remapear botões. Altere um botão aqui ou no Steam, não em ambos.</string>
     <string name="flow_mouse_touch">Rato e toque</string>
     <string name="flow_editor_hint">Arraste para mover, arraste um canto para redimensionar. Toque num controlo para definir o que faz.</string>
     <string name="flow_snap_controls">Aos outros controlos</string>
     <string name="flow_default_profile">Predefinido (%1$s)</string>
+    <string name="flow_size_overall">Tamanho geral</string>
+    <string name="flow_size_layout">Escala do esquema</string>
+    <string name="flow_size_control">Tamanho</string>
+    <string name="flow_as_itself">%1$s (sem alteração)</string>
+    <string name="flow_show_steam_qam">Botões Steam e QAM</string>
+    <string name="flow_second_screen_hint">Mostrado no segundo ecrã quando o menu de sessão está em Controlos do perfil.</string>
+    <string name="flow_press_other">Esse botão não está no desenho. Defina-o em Botões do dispositivo e teclas extra.</string>
+    <string name="flow_in_use_game">Em uso no modo Jogo</string>
+    <string name="flow_in_use_desktop">Em uso no modo Ambiente de trabalho</string>
+    <string name="flow_in_use_both">Em uso nos dois modos</string>
 </resources>

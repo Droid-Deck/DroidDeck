@@ -21,7 +21,6 @@
     <string name="input_edit_layout">Modifica su schermo</string>
     <string name="input_saved_layouts">Layout salvati…</string>
     <string name="input_saved_layouts_hint">Scegli un layout o creane uno tuo</string>
-    <string name="input_second_screen_enable">Scegli Controlli profilo nel menu sessione dello schermo secondario. I selettori Profilo e Schermo secondario nel menu del controller scelgono i controlli da mostrare.</string>
     <string name="input_assign_actions">Azioni dei pulsanti</string>
     <string name="input_shared_with">Condiviso con %1$s. Le modifiche valgono anche per quei profili.</string>
     <string name="input_reuse">Riusa impostazioni</string>

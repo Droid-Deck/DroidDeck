@@ -42,11 +42,20 @@
     <string name="flow_route_pad">गेमपैड</string>
     <string name="flow_route_keys">कीबोर्ड और माउस</string>
     <string name="flow_route_none">कुछ नहीं</string>
-    <string name="flow_unchanged">अपरिवर्तित</string>
     <string name="flow_acts_as">इस रूप में काम करे</string>
     <string name="flow_steam_remap_hint">Steam Input भी बटन रीमैप कर सकता है। बटन यहाँ या Steam में बदलें, दोनों जगह नहीं।</string>
     <string name="flow_mouse_touch">माउस और टच</string>
     <string name="flow_editor_hint">खिसकाने के लिए खींचें, आकार बदलने के लिए कोना खींचें। कंट्रोल का काम चुनने के लिए उस पर टैप करें।</string>
     <string name="flow_snap_controls">दूसरे कंट्रोल पर</string>
     <string name="flow_default_profile">डिफ़ॉल्ट (%1$s)</string>
+    <string name="flow_size_overall">कुल आकार</string>
+    <string name="flow_size_layout">लेआउट स्केल</string>
+    <string name="flow_size_control">आकार</string>
+    <string name="flow_as_itself">%1$s (अपरिवर्तित)</string>
+    <string name="flow_show_steam_qam">Steam और QAM बटन</string>
+    <string name="flow_second_screen_hint">दूसरी स्क्रीन पर तब दिखता है जब उसका सेशन मेन्यू प्रोफ़ाइल कंट्रोल पर हो।</string>
+    <string name="flow_press_other">यह बटन चित्र में नहीं है। इसे डिवाइस बटन और अतिरिक्त कुंजियाँ में सेट करें।</string>
+    <string name="flow_in_use_game">गेम मोड में उपयोग में</string>
+    <string name="flow_in_use_desktop">डेस्कटॉप मोड में उपयोग में</string>
+    <string name="flow_in_use_both">दोनों मोड में उपयोग में</string>
 </resources>

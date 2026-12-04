@@ -497,7 +497,7 @@ private fun DockedElementPanel(draft: SurfaceDraft, element: InputSurfaceElement
                 if (element.hasClick) SheetChips(listOf(stringResource(R.string.input_action), stringResource(R.string.input_click_name, element.name)),
                     if (clicking) 1 else 0) { click = it == 1 }
                 InputActionFields(host, control, actionDraft, element.takeUnless { clicking }, click = clicking)
-                SliderRow(stringResource(R.string.ctrl_size), null, draft.scale, draft.scaleRange, step = 5,
+                SliderRow(stringResource(R.string.flow_size_control), null, draft.scale, draft.scaleRange, step = 5,
                     format = { "$it%" }, modifier = Modifier.testTag("input-editor-scale")) { draft.scaleSelected(context, it) }
                 if (!clicking) {
                     Row(Modifier.fillMaxWidth().focusRow { appearance = !appearance }.padding(horizontal = 10.dp, vertical = 10.dp).testTag("input-editor-appearance"),
@@ -533,7 +533,7 @@ private fun SurfaceToolbar(draft: SurfaceDraft, onSave: () -> Unit, onLeave: () 
         if (draft.defaults != null) SecondaryButton(stringResource(R.string.input_reset_positions), enabled = draft.positioned != null, compact = true) { draft.resetPositions(context) }
         PrimaryButton(stringResource(R.string.input_editor_done), compact = true, onClick = onSave)
     }
-    if (draft.elements.isNotEmpty()) SliderRow(stringResource(R.string.ctrl_size), null, draft.scale, draft.scaleRange, step = 5,
+    if (draft.elements.isNotEmpty()) SliderRow(stringResource(if (draft.element != null) R.string.flow_size_control else R.string.flow_size_layout), null, draft.scale, draft.scaleRange, step = 5,
         format = { "$it%" }, modifier = Modifier.testTag("input-editor-scale")) { if (draft.element != null) draft.scaleSelected(context, it) else draft.scaleAll(context, it) }
     // One choice for both kinds of snapping: lining up with other controls, and lining up with other controls or a grid.
     val snapping = when { draft.grid == 50 -> "fine"; draft.grid == 25 -> "coarse"; draft.snap -> "controls"; else -> "off" }

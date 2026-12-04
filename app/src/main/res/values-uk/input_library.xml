@@ -54,7 +54,6 @@
     <string name="input_edit_layout">Редагувати на екрані</string>
     <string name="input_saved_layouts">Збережені компонування…</string>
     <string name="input_saved_layouts_hint">Виберіть компонування або створіть своє</string>
-    <string name="input_second_screen_enable">Виберіть «Керування профілю» в меню сеансу другого екрана. Селектори «Профіль» і «Другий екран» у меню контролера визначають, яке керування показувати.</string>
     <string name="input_assign_actions">Дії кнопок</string>
     <string name="input_shared_with">Спільний доступ із %1$s. Зміни застосуються й до цих профілів.</string>
     <string name="input_reuse">Повторно використати налаштування</string>

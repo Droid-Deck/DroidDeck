@@ -21,7 +21,6 @@
     <string name="input_edit_layout">화면에서 편집</string>
     <string name="input_saved_layouts">저장된 레이아웃…</string>
     <string name="input_saved_layouts_hint">레이아웃을 선택하거나 새로 만드세요</string>
-    <string name="input_second_screen_enable">보조 화면 세션 메뉴에서 프로필 컨트롤을 선택하세요. 컨트롤러 메뉴의 프로필 및 보조 화면 선택으로 표시할 컨트롤을 정합니다.</string>
     <string name="input_assign_actions">버튼 동작</string>
     <string name="input_shared_with">%1$s와(과) 공유 중입니다. 편집 내용은 해당 프로필에도 적용됩니다.</string>
     <string name="input_reuse">설정 재사용</string>

@@ -42,11 +42,20 @@
     <string name="flow_route_pad">เกมแพด</string>
     <string name="flow_route_keys">คีย์บอร์ดและเมาส์</string>
     <string name="flow_route_none">ไม่มี</string>
-    <string name="flow_unchanged">ไม่เปลี่ยน</string>
     <string name="flow_acts_as">ทำงานเป็น</string>
     <string name="flow_steam_remap_hint">Steam Input ก็แมปปุ่มใหม่ได้เช่นกัน เปลี่ยนปุ่มที่นี่หรือใน Steam อย่างใดอย่างหนึ่ง ไม่ใช่ทั้งสองที่</string>
     <string name="flow_mouse_touch">เมาส์และการแตะ</string>
     <string name="flow_editor_hint">ลากเพื่อย้าย ลากมุมเพื่อปรับขนาด แตะตัวควบคุมเพื่อกำหนดสิ่งที่ทำ</string>
     <string name="flow_snap_controls">ไปยังตัวควบคุมอื่น</string>
     <string name="flow_default_profile">ค่าเริ่มต้น (%1$s)</string>
+    <string name="flow_size_overall">ขนาดโดยรวม</string>
+    <string name="flow_size_layout">สเกลเลย์เอาต์</string>
+    <string name="flow_size_control">ขนาด</string>
+    <string name="flow_as_itself">%1$s (ไม่เปลี่ยน)</string>
+    <string name="flow_show_steam_qam">ปุ่ม Steam และ QAM</string>
+    <string name="flow_second_screen_hint">แสดงบนหน้าจอที่สองเมื่อเมนูเซสชันของหน้าจอนั้นตั้งเป็นการควบคุมของโปรไฟล์</string>
+    <string name="flow_press_other">ปุ่มนี้ไม่มีในภาพ ตั้งค่าได้ที่ปุ่มของอุปกรณ์และปุ่มเพิ่มเติม</string>
+    <string name="flow_in_use_game">ใช้อยู่ในโหมดเกม</string>
+    <string name="flow_in_use_desktop">ใช้อยู่ในโหมดเดสก์ท็อป</string>
+    <string name="flow_in_use_both">ใช้อยู่ในทั้งสองโหมด</string>
 </resources>

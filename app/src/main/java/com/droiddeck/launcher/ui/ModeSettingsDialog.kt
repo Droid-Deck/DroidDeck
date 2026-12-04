@@ -347,7 +347,7 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                 if (source == TOUCH_DROIDDECK) ChoiceRow(
                     host, "osc-show", stringResource(R.string.flow_show), null,
                     listOf(SessionPrefs.OSC_AUTO to stringResource(R.string.common_auto), SessionPrefs.OSC_ALWAYS to stringResource(R.string.common_always),
-                        SessionPrefs.OSC_STEAM_QAM to stringResource(R.string.mode_osc_qam)), s.oscMode, onPick = a.onOsc,
+                        SessionPrefs.OSC_STEAM_QAM to stringResource(R.string.flow_show_steam_qam)), s.oscMode, onPick = a.onOsc,
                 )
             }
             if (steam && s.steamController != null) ChoiceRow(

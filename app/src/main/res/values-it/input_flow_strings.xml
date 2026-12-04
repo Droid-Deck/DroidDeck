@@ -42,11 +42,20 @@
     <string name="flow_route_pad">Controller</string>
     <string name="flow_route_keys">Tastiera e mouse</string>
     <string name="flow_route_none">Niente</string>
-    <string name="flow_unchanged">Invariato</string>
     <string name="flow_acts_as">Funziona come</string>
     <string name="flow_steam_remap_hint">Anche Steam Input può rimappare i pulsanti. Modifica un pulsante qui o in Steam, non in entrambi.</string>
     <string name="flow_mouse_touch">Mouse e tocco</string>
     <string name="flow_editor_hint">Trascina per spostare, trascina un angolo per ridimensionare. Tocca un controllo per scegliere cosa fa.</string>
     <string name="flow_snap_controls">Agli altri controlli</string>
     <string name="flow_default_profile">Predefinito (%1$s)</string>
+    <string name="flow_size_overall">Dimensione generale</string>
+    <string name="flow_size_layout">Scala del layout</string>
+    <string name="flow_size_control">Dimensione</string>
+    <string name="flow_as_itself">%1$s (invariato)</string>
+    <string name="flow_show_steam_qam">Pulsanti Steam e QAM</string>
+    <string name="flow_second_screen_hint">Mostrato sul secondo schermo quando il suo menu di sessione è su Controlli del profilo.</string>
+    <string name="flow_press_other">Quel pulsante non è nel disegno. Impostalo in Pulsanti del dispositivo e tasti extra.</string>
+    <string name="flow_in_use_game">In uso in modalità Gioco</string>
+    <string name="flow_in_use_desktop">In uso in modalità Desktop</string>
+    <string name="flow_in_use_both">In uso in entrambe le modalità</string>
 </resources>

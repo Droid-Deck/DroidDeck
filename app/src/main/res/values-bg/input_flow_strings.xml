@@ -42,11 +42,20 @@
     <string name="flow_route_pad">Геймпад</string>
     <string name="flow_route_keys">Клавиатура и мишка</string>
     <string name="flow_route_none">Нищо</string>
-    <string name="flow_unchanged">Без промяна</string>
     <string name="flow_acts_as">Действа като</string>
     <string name="flow_steam_remap_hint">Steam Input също може да пренасочва бутоните. Променяйте бутон тук или в Steam, не и на двете места.</string>
     <string name="flow_mouse_touch">Мишка и докосване</string>
     <string name="flow_editor_hint">Плъзнете, за да преместите, или плъзнете ъгъл, за да промените размера. Докоснете контрола, за да зададете действието ѝ.</string>
     <string name="flow_snap_controls">Към другите контроли</string>
     <string name="flow_default_profile">По подразбиране (%1$s)</string>
+    <string name="flow_size_overall">Общ размер</string>
+    <string name="flow_size_layout">Мащаб на подредбата</string>
+    <string name="flow_size_control">Размер</string>
+    <string name="flow_as_itself">%1$s (без промяна)</string>
+    <string name="flow_show_steam_qam">Бутоните Steam и QAM</string>
+    <string name="flow_second_screen_hint">Показва се на втория екран, когато менюто на сесията там е на Контроли от профила.</string>
+    <string name="flow_press_other">Този бутон не е на рисунката. Задайте го в Бутони на устройството и допълнителни клавиши.</string>
+    <string name="flow_in_use_game">Използва се в режим Игри</string>
+    <string name="flow_in_use_desktop">Използва се в режим Работен плот</string>
+    <string name="flow_in_use_both">Използва се и в двата режима</string>
 </resources>

@@ -76,7 +76,7 @@ internal fun sampleDrawerActions(
     oscMode = SessionPrefs.OSC_AUTO, onOsc = {},
     suspendPolicy = SessionPrefs.SUSPEND_MANUAL, onSuspendPolicy = {},
     backActionsInverted = false, onBackActionsInverted = {},
-    touchMode = SessionPrefs.TOUCH_AUTO, onTouch = {}, touchAuto = "Auto (direct)",
+    touchMode = SessionPrefs.TOUCH_AUTO, onTouch = {}, touchAuto = "direct",
     fexPreset = "", onFexPreset = {},
     secondScreenMode = secondScreen ?: SecondScreenMode.NONE, onSecondScreenMode = {}, secondScreenNone = secondScreen == null,
     secondScreenDisplays = listOfNotNull(secondScreen?.let { SecondScreenDisplay(2, "Built-in · 1240×1080") }),

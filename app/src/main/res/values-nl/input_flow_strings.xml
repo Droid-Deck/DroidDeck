@@ -42,11 +42,20 @@
     <string name="flow_route_pad">Gamepad</string>
     <string name="flow_route_keys">Toetsenbord en muis</string>
     <string name="flow_route_none">Niets</string>
-    <string name="flow_unchanged">Ongewijzigd</string>
     <string name="flow_acts_as">Werkt als</string>
     <string name="flow_steam_remap_hint">Steam Input kan knoppen ook opnieuw toewijzen. Wijzig een knop hier of in Steam, niet op allebei.</string>
     <string name="flow_mouse_touch">Muis en aanraken</string>
     <string name="flow_editor_hint">Sleep om te verplaatsen, sleep een hoek om het formaat te wijzigen. Tik op een bediening om in te stellen wat die doet.</string>
     <string name="flow_snap_controls">Aan andere bedieningen</string>
     <string name="flow_default_profile">Standaard (%1$s)</string>
+    <string name="flow_size_overall">Totale grootte</string>
+    <string name="flow_size_layout">Schaal van indeling</string>
+    <string name="flow_size_control">Grootte</string>
+    <string name="flow_as_itself">%1$s (ongewijzigd)</string>
+    <string name="flow_show_steam_qam">Steam- en QAM-knoppen</string>
+    <string name="flow_second_screen_hint">Wordt op het tweede scherm getoond als het sessiemenu daar op Profielbediening staat.</string>
+    <string name="flow_press_other">Die knop staat niet op de tekening. Stel hem in bij Apparaatknoppen en extra toetsen.</string>
+    <string name="flow_in_use_game">In gebruik in gamemodus</string>
+    <string name="flow_in_use_desktop">In gebruik in bureaubladmodus</string>
+    <string name="flow_in_use_both">In gebruik in beide modi</string>
 </resources>

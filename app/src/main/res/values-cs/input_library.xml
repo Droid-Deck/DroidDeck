@@ -21,7 +21,6 @@
     <string name="input_edit_layout">Upravit na obrazovce</string>
     <string name="input_saved_layouts">Uložená rozložení…</string>
     <string name="input_saved_layouts_hint">Vyberte rozložení nebo si vytvořte vlastní</string>
-    <string name="input_second_screen_enable">V menu relace vedlejší obrazovky vyberte Ovládání profilu. Volby Profil a Vedlejší obrazovka v menu ovladače určují, které ovládání se zobrazí.</string>
     <string name="input_assign_actions">Akce tlačítek</string>
     <string name="input_shared_with">Sdíleno s %1$s. Úpravy se projeví i v těchto profilech.</string>
     <string name="input_reuse">Znovu použít nastavení</string>

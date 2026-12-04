@@ -76,6 +76,7 @@ internal fun InputButtonsPane(bindingsId: String, scope: String, baseId: String?
     val base = baseId?.let { id -> library.bindings.firstOrNull { it.id == id } }
     var selected by remember { mutableStateOf(InputControl.A) }
     var capturing by remember { mutableStateOf(false) }
+    var unknownKey by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<String?>(null) }
     val current = preset.controls[selected] ?: InputAction.Native()
     val draft = remember(selected) { InputActionDraft(current) }
@@ -91,9 +92,10 @@ internal fun InputButtonsPane(bindingsId: String, scope: String, baseId: String?
     }
     BackHandlerCompat(onBack)
     BoxWithConstraints(Modifier.fillMaxSize().padding(16.dp).onPreviewKeyEvent { event ->
-        val control = controlForKey(event.nativeKeyEvent.keyCode)
-        if (!capturing || control == null) return@onPreviewKeyEvent false
-        if (event.nativeKeyEvent.action == KeyEvent.ACTION_UP) { selected = control; capturing = false }
+        val key = event.nativeKeyEvent
+        if (!capturing || key.keyCode == KeyEvent.KEYCODE_BACK) return@onPreviewKeyEvent false
+        val control = controlForKey(key.keyCode)
+        if (key.action == KeyEvent.ACTION_UP) { capturing = false; unknownKey = control == null; if (control != null) selected = control }
         true
     }.testTag("input-buttons")) {
         val wide = maxWidth > 700.dp
@@ -109,8 +111,12 @@ internal fun InputButtonsPane(bindingsId: String, scope: String, baseId: String?
                 }
                 PrimaryButton(stringResource(R.string.input_editor_done), compact = true, modifier = Modifier.testTag("input-buttons-done"), onClick = onBack)
             }
-            Text(stringResource(if (capturing) R.string.flow_press_now else R.string.flow_buttons_hint), fontSize = 13.sp,
-                color = if (capturing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(stringResource(when {
+                capturing -> R.string.flow_press_now
+                unknownKey && onMore != null -> R.string.flow_press_other
+                else -> R.string.flow_buttons_hint
+            }), fontSize = 13.sp, color = if (capturing || unknownKey) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("input-buttons-hint"))
             Text(stringResource(R.string.flow_steam_remap_hint), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         val drawing: @Composable (Modifier) -> Unit = { modifier ->

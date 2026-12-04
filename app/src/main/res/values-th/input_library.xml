@@ -54,7 +54,6 @@
     <string name="input_edit_layout">แก้ไขบนหน้าจอ</string>
     <string name="input_saved_layouts">เลย์เอาต์ที่บันทึก…</string>
     <string name="input_saved_layouts_hint">เลือกเลย์เอาต์หรือสร้างของคุณเอง</string>
-    <string name="input_second_screen_enable">เลือกการควบคุมโปรไฟล์ในเมนูเซสชันของหน้าจอรอง ตัวเลือกโปรไฟล์และหน้าจอรองในเมนูคอนโทรลเลอร์กำหนดว่าจะแสดงการควบคุมใด</string>
     <string name="input_assign_actions">การทำงานของปุ่ม</string>
     <string name="input_shared_with">แชร์กับ %1$s การแก้ไขมีผลกับโปรไฟล์เหล่านั้นด้วย</string>
     <string name="input_reuse">ใช้การตั้งค่าซ้ำ</string>

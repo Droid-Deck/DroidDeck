@@ -42,11 +42,20 @@
     <string name="flow_route_pad">Handkontroll</string>
     <string name="flow_route_keys">Tangentbord och mus</string>
     <string name="flow_route_none">Ingenting</string>
-    <string name="flow_unchanged">Oförändrad</string>
     <string name="flow_acts_as">Fungerar som</string>
     <string name="flow_steam_remap_hint">Steam Input kan också mappa om knappar. Ändra en knapp här eller i Steam, inte båda.</string>
     <string name="flow_mouse_touch">Mus och pekskärm</string>
     <string name="flow_editor_hint">Dra för att flytta, dra i ett hörn för att ändra storlek. Tryck på en kontroll för att välja vad den gör.</string>
     <string name="flow_snap_controls">Till andra kontroller</string>
     <string name="flow_default_profile">Standard (%1$s)</string>
+    <string name="flow_size_overall">Total storlek</string>
+    <string name="flow_size_layout">Layoutskala</string>
+    <string name="flow_size_control">Storlek</string>
+    <string name="flow_as_itself">%1$s (oförändrad)</string>
+    <string name="flow_show_steam_qam">Steam- och QAM-knappar</string>
+    <string name="flow_second_screen_hint">Visas på den andra skärmen när dess sessionsmeny är inställd på Profilkontroller.</string>
+    <string name="flow_press_other">Den knappen finns inte på ritningen. Ställ in den under Enhetsknappar och extra tangenter.</string>
+    <string name="flow_in_use_game">Används i spelläge</string>
+    <string name="flow_in_use_desktop">Används i skrivbordsläge</string>
+    <string name="flow_in_use_both">Används i båda lägena</string>
 </resources>

@@ -153,6 +153,14 @@ class InputSettingsTest {
         }
     }
 
+    @Test fun theProfileListSaysWhichProfileIsInUse() {
+        compose.setContent { DroidDeckTheme { InputSettingsPage({}) } }
+        compose.onNodeWithTag("input-profile-game").performScrollTo()
+            .assert(hasText(context.getString(R.string.flow_in_use_game), substring = true))
+        compose.onNodeWithTag("input-profile-desktop").performScrollTo()
+            .assert(hasText(context.getString(R.string.flow_in_use_desktop), substring = true))
+    }
+
     @Test fun openingAProfileDoesNotActivateItAndBackKeepsItsContext() {
         compose.setContent { DroidDeckTheme { InputSettingsPage({}) } }
         compose.onNodeWithTag("input-profile-desktop").performScrollTo().performClick()

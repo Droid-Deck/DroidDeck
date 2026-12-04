@@ -42,11 +42,20 @@
     <string name="flow_route_pad">Gamepad</string>
     <string name="flow_route_keys">Papan kekunci &amp; tetikus</string>
     <string name="flow_route_none">Tiada</string>
-    <string name="flow_unchanged">Tidak berubah</string>
     <string name="flow_acts_as">Bertindak sebagai</string>
     <string name="flow_steam_remap_hint">Steam Input juga boleh memeta semula butang. Tukar butang di sini atau dalam Steam, bukan kedua-duanya.</string>
     <string name="flow_mouse_touch">Tetikus dan sentuhan</string>
     <string name="flow_editor_hint">Seret untuk alih, seret penjuru untuk ubah saiz. Ketik kawalan untuk menetapkan fungsinya.</string>
     <string name="flow_snap_controls">Ke kawalan lain</string>
     <string name="flow_default_profile">Lalai (%1$s)</string>
+    <string name="flow_size_overall">Saiz keseluruhan</string>
+    <string name="flow_size_layout">Skala susun atur</string>
+    <string name="flow_size_control">Saiz</string>
+    <string name="flow_as_itself">%1$s (tidak berubah)</string>
+    <string name="flow_show_steam_qam">Butang Steam dan QAM</string>
+    <string name="flow_second_screen_hint">Dipaparkan pada skrin kedua apabila menu sesinya ditetapkan kepada Kawalan profil.</string>
+    <string name="flow_press_other">Butang itu tiada dalam lukisan. Tetapkannya di Butang peranti dan kekunci tambahan.</string>
+    <string name="flow_in_use_game">Digunakan dalam mod Permainan</string>
+    <string name="flow_in_use_desktop">Digunakan dalam mod Desktop</string>
+    <string name="flow_in_use_both">Digunakan dalam kedua-dua mod</string>
 </resources>

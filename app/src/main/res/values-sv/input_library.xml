@@ -54,7 +54,6 @@
     <string name="input_edit_layout">Redigera på skärmen</string>
     <string name="input_saved_layouts">Sparade layouter…</string>
     <string name="input_saved_layouts_hint">Välj en layout eller skapa din egen</string>
-    <string name="input_second_screen_enable">Välj Profilstyrning i sekundärskärmens sessionsmeny. Valen Profil och Sekundär skärm i handkontrollsmenyn avgör vilken styrning som visas.</string>
     <string name="input_assign_actions">Knappåtgärder</string>
     <string name="input_shared_with">Delad med %1$s. Ändringar gäller även dessa profiler.</string>
     <string name="input_reuse">Återanvänd inställningar</string>

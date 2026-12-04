@@ -42,11 +42,20 @@
     <string name="flow_route_pad">Kontroller</string>
     <string name="flow_route_keys">Billentyűzet és egér</string>
     <string name="flow_route_none">Semmi</string>
-    <string name="flow_unchanged">Változatlan</string>
     <string name="flow_acts_as">Így működik</string>
     <string name="flow_steam_remap_hint">A Steam Input is át tudja képezni a gombokat. Egy gombot itt vagy a Steamben módosíts, ne mindkettőben.</string>
     <string name="flow_mouse_touch">Egér és érintés</string>
     <string name="flow_editor_hint">Húzd az áthelyezéshez, egy sarkot a méretezéshez. Koppints egy vezérlőre, hogy beállítsd, mit csinál.</string>
     <string name="flow_snap_controls">Más vezérlőkhöz</string>
     <string name="flow_default_profile">Alapértelmezett (%1$s)</string>
+    <string name="flow_size_overall">Teljes méret</string>
+    <string name="flow_size_layout">Elrendezés mérete</string>
+    <string name="flow_size_control">Méret</string>
+    <string name="flow_as_itself">%1$s (változatlan)</string>
+    <string name="flow_show_steam_qam">Steam és QAM gombok</string>
+    <string name="flow_second_screen_hint">A második képernyőn jelenik meg, ha ott a munkamenet menüje Profil vezérlőire van állítva.</string>
+    <string name="flow_press_other">Ez a gomb nincs a rajzon. Állítsd be az Eszközgombok és extra billentyűk alatt.</string>
+    <string name="flow_in_use_game">Használatban játék módban</string>
+    <string name="flow_in_use_desktop">Használatban asztali módban</string>
+    <string name="flow_in_use_both">Használatban mindkét módban</string>
 </resources>

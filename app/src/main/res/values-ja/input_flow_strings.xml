@@ -42,11 +42,20 @@
     <string name="flow_route_pad">ゲームパッド</string>
     <string name="flow_route_keys">キーボードとマウス</string>
     <string name="flow_route_none">なし</string>
-    <string name="flow_unchanged">変更なし</string>
     <string name="flow_acts_as">動作</string>
     <string name="flow_steam_remap_hint">Steam Input でもボタンを割り当て直せます。ボタンの変更はここか Steam のどちらか一方で行ってください。</string>
     <string name="flow_mouse_touch">マウスとタッチ</string>
     <string name="flow_editor_hint">ドラッグで移動、角をドラッグでサイズ変更。コントロールをタップして動作を設定します。</string>
     <string name="flow_snap_controls">ほかのコントロールに</string>
     <string name="flow_default_profile">デフォルト (%1$s)</string>
+    <string name="flow_size_overall">全体のサイズ</string>
+    <string name="flow_size_layout">レイアウトの倍率</string>
+    <string name="flow_size_control">サイズ</string>
+    <string name="flow_as_itself">%1$s（変更なし）</string>
+    <string name="flow_show_steam_qam">Steam と QAM ボタン</string>
+    <string name="flow_second_screen_hint">セカンドスクリーンのセッションメニューがプロファイルのコントロールのときに表示されます。</string>
+    <string name="flow_press_other">そのボタンは図にありません。「デバイスのボタンと追加キー」で設定してください。</string>
+    <string name="flow_in_use_game">ゲームモードで使用中</string>
+    <string name="flow_in_use_desktop">デスクトップモードで使用中</string>
+    <string name="flow_in_use_both">両方のモードで使用中</string>
 </resources>

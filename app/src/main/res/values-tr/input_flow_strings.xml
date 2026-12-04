@@ -42,11 +42,20 @@
     <string name="flow_route_pad">Oyun kumandası</string>
     <string name="flow_route_keys">Klavye ve fare</string>
     <string name="flow_route_none">Hiçbiri</string>
-    <string name="flow_unchanged">Değişmedi</string>
     <string name="flow_acts_as">Şu şekilde çalışır</string>
     <string name="flow_steam_remap_hint">Steam Input da düğmeleri yeniden atayabilir. Bir düğmeyi burada ya da Steam’de değiştirin, ikisinde birden değil.</string>
     <string name="flow_mouse_touch">Fare ve dokunma</string>
     <string name="flow_editor_hint">Taşımak için sürükleyin, boyutlandırmak için bir köşeyi sürükleyin. Ne yapacağını seçmek için bir kontrole dokunun.</string>
     <string name="flow_snap_controls">Diğer kontrollere</string>
     <string name="flow_default_profile">Varsayılan (%1$s)</string>
+    <string name="flow_size_overall">Genel boyut</string>
+    <string name="flow_size_layout">Düzen ölçeği</string>
+    <string name="flow_size_control">Boyut</string>
+    <string name="flow_as_itself">%1$s (değişmedi)</string>
+    <string name="flow_show_steam_qam">Steam ve QAM düğmeleri</string>
+    <string name="flow_second_screen_hint">İkinci ekranın oturum menüsü Profil kontrollerine ayarlıysa orada gösterilir.</string>
+    <string name="flow_press_other">Bu düğme çizimde yok. Cihaz düğmeleri ve ek tuşlar bölümünden ayarlayın.</string>
+    <string name="flow_in_use_game">Oyun modunda kullanılıyor</string>
+    <string name="flow_in_use_desktop">Masaüstü modunda kullanılıyor</string>
+    <string name="flow_in_use_both">İki modda da kullanılıyor</string>
 </resources>

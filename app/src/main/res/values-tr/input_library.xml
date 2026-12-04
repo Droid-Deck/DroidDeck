@@ -54,7 +54,6 @@
     <string name="input_edit_layout">Ekranda düzenle</string>
     <string name="input_saved_layouts">Kaydedilen düzenler…</string>
     <string name="input_saved_layouts_hint">Bir düzen seçin veya kendinizinkini oluşturun</string>
-    <string name="input_second_screen_enable">İkincil ekran oturum menüsünde Profil kontrollerini seçin. Denetleyici menüsündeki Profil ve İkincil ekran seçicileri hangi kontrollerin gösterileceğini belirler.</string>
     <string name="input_assign_actions">Düğme eylemleri</string>
     <string name="input_shared_with">%1$s ile paylaşılıyor. Düzenlemeler o profillere de uygulanır.</string>
     <string name="input_reuse">Ayarları yeniden kullan</string>

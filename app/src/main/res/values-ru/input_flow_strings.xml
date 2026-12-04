@@ -42,11 +42,20 @@
     <string name="flow_route_pad">Геймпад</string>
     <string name="flow_route_keys">Клавиатура и мышь</string>
     <string name="flow_route_none">Ничего</string>
-    <string name="flow_unchanged">Без изменений</string>
     <string name="flow_acts_as">Работает как</string>
     <string name="flow_steam_remap_hint">Steam Input тоже умеет переназначать кнопки. Меняйте кнопку здесь или в Steam, но не в обоих местах.</string>
     <string name="flow_mouse_touch">Мышь и касание</string>
     <string name="flow_editor_hint">Перетащите, чтобы переместить, потяните за угол, чтобы изменить размер. Нажмите на элемент, чтобы задать его действие.</string>
     <string name="flow_snap_controls">К другим элементам</string>
     <string name="flow_default_profile">По умолчанию (%1$s)</string>
+    <string name="flow_size_overall">Общий размер</string>
+    <string name="flow_size_layout">Масштаб раскладки</string>
+    <string name="flow_size_control">Размер</string>
+    <string name="flow_as_itself">%1$s (без изменений)</string>
+    <string name="flow_show_steam_qam">Кнопки Steam и QAM</string>
+    <string name="flow_second_screen_hint">Показывается на втором экране, когда его меню сеанса настроено на Управление профиля.</string>
+    <string name="flow_press_other">Этой кнопки нет на рисунке. Настройте её в разделе «Кнопки устройства и дополнительные клавиши».</string>
+    <string name="flow_in_use_game">Используется в игровом режиме</string>
+    <string name="flow_in_use_desktop">Используется в режиме рабочего стола</string>
+    <string name="flow_in_use_both">Используется в обоих режимах</string>
 </resources>

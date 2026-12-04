@@ -43,11 +43,20 @@
     <string name="flow_route_pad">Gamepad</string>
     <string name="flow_route_keys">Keys &amp; mouse</string>
     <string name="flow_route_none">Nothing</string>
-    <string name="flow_unchanged">Unchanged</string>
     <string name="flow_acts_as">Acts as</string>
     <string name="flow_steam_remap_hint">Steam Input can remap buttons too. Change a button here or in Steam, not both.</string>
     <string name="flow_mouse_touch">Mouse and touch</string>
     <string name="flow_editor_hint">Drag to move, drag a corner to resize. Tap a control to set what it does.</string>
     <string name="flow_snap_controls">To other controls</string>
     <string name="flow_default_profile">Default (%1$s)</string>
+    <string name="flow_size_overall">Overall size</string>
+    <string name="flow_size_layout">Layout scale</string>
+    <string name="flow_size_control">Size</string>
+    <string name="flow_as_itself">%1$s (unchanged)</string>
+    <string name="flow_show_steam_qam">Steam and QAM buttons</string>
+    <string name="flow_second_screen_hint">Shown on the second screen when its session menu is set to Profile controls.</string>
+    <string name="flow_press_other">That button isn’t on the drawing. Set it under Device buttons and extra keys.</string>
+    <string name="flow_in_use_game">In use in Game mode</string>
+    <string name="flow_in_use_desktop">In use in Desktop mode</string>
+    <string name="flow_in_use_both">In use in both modes</string>
 </resources>

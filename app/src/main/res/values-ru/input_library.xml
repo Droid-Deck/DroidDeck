@@ -21,7 +21,6 @@
     <string name="input_edit_layout">Редактировать на экране</string>
     <string name="input_saved_layouts">Сохранённые раскладки…</string>
     <string name="input_saved_layouts_hint">Выберите раскладку или создайте свою</string>
-    <string name="input_second_screen_enable">Выберите «Управление профиля» в меню сеанса второго экрана. Селекторы «Профиль» и «Второй экран» в меню контроллера определяют, какое управление показывать.</string>
     <string name="input_assign_actions">Действия кнопок</string>
     <string name="input_shared_with">Общий доступ с %1$s. Изменения также применятся к этим профилям.</string>
     <string name="input_reuse">Повторно использовать настройки</string>

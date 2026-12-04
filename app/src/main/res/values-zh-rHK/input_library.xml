@@ -54,7 +54,6 @@
     <string name="input_edit_layout">在螢幕上編輯</string>
     <string name="input_saved_layouts">已儲存的版面…</string>
     <string name="input_saved_layouts_hint">選擇版面或自行建立</string>
-    <string name="input_second_screen_enable">在副螢幕工作階段選單中選擇「設定檔控制」。控制器選單中的設定檔與副螢幕選擇決定顯示哪些控制項。</string>
     <string name="input_assign_actions">按鍵動作</string>
     <string name="input_shared_with">與 %1$s 共用。修改也會套用到這些設定檔。</string>
     <string name="input_reuse">重複使用設定</string>

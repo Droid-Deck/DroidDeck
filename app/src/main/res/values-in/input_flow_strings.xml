@@ -42,11 +42,20 @@
     <string name="flow_route_pad">Gamepad</string>
     <string name="flow_route_keys">Keyboard &amp; mouse</string>
     <string name="flow_route_none">Tidak ada</string>
-    <string name="flow_unchanged">Tidak berubah</string>
     <string name="flow_acts_as">Berfungsi sebagai</string>
     <string name="flow_steam_remap_hint">Steam Input juga dapat memetakan ulang tombol. Ubah tombol di sini atau di Steam, jangan keduanya.</string>
     <string name="flow_mouse_touch">Mouse dan sentuh</string>
     <string name="flow_editor_hint">Seret untuk memindahkan, seret sudut untuk mengubah ukuran. Ketuk kontrol untuk mengatur fungsinya.</string>
     <string name="flow_snap_controls">Ke kontrol lain</string>
     <string name="flow_default_profile">Default (%1$s)</string>
+    <string name="flow_size_overall">Ukuran keseluruhan</string>
+    <string name="flow_size_layout">Skala tata letak</string>
+    <string name="flow_size_control">Ukuran</string>
+    <string name="flow_as_itself">%1$s (tidak berubah)</string>
+    <string name="flow_show_steam_qam">Tombol Steam dan QAM</string>
+    <string name="flow_second_screen_hint">Ditampilkan di layar kedua saat menu sesinya diatur ke Kontrol profil.</string>
+    <string name="flow_press_other">Tombol itu tidak ada di gambar. Atur di Tombol perangkat dan tombol tambahan.</string>
+    <string name="flow_in_use_game">Digunakan di mode Game</string>
+    <string name="flow_in_use_desktop">Digunakan di mode Desktop</string>
+    <string name="flow_in_use_both">Digunakan di kedua mode</string>
 </resources>

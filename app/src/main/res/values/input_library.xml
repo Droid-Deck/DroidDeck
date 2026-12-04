@@ -54,7 +54,6 @@
     <string name="input_edit_layout">Edit on screen</string>
     <string name="input_saved_layouts">Saved layouts…</string>
     <string name="input_saved_layouts_hint">Choose a layout or create your own</string>
-    <string name="input_second_screen_enable">Choose Profile controls in the second-screen session menu. The Profile and Second screen selectors in the Controller menu choose the controls to show.</string>
     <string name="input_assign_actions">Button actions</string>
     <string name="input_shared_with">Shared with %1$s. Edits apply to those profiles too.</string>
     <string name="input_reuse">Reuse settings</string>

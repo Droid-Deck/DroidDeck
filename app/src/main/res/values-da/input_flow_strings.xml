@@ -42,11 +42,20 @@
     <string name="flow_route_pad">Gamepad</string>
     <string name="flow_route_keys">Tastatur og mus</string>
     <string name="flow_route_none">Intet</string>
-    <string name="flow_unchanged">Uændret</string>
     <string name="flow_acts_as">Virker som</string>
     <string name="flow_steam_remap_hint">Steam Input kan også omtildele knapper. Skift en knap her eller i Steam, ikke begge steder.</string>
     <string name="flow_mouse_touch">Mus og berøring</string>
     <string name="flow_editor_hint">Træk for at flytte, træk i et hjørne for at ændre størrelse. Tryk på en kontrol for at vælge, hvad den gør.</string>
     <string name="flow_snap_controls">Til andre kontroller</string>
     <string name="flow_default_profile">Standard (%1$s)</string>
+    <string name="flow_size_overall">Samlet størrelse</string>
+    <string name="flow_size_layout">Layoutskala</string>
+    <string name="flow_size_control">Størrelse</string>
+    <string name="flow_as_itself">%1$s (uændret)</string>
+    <string name="flow_show_steam_qam">Steam- og QAM-knapper</string>
+    <string name="flow_second_screen_hint">Vises på den anden skærm, når dens sessionsmenu er sat til Profilkontroller.</string>
+    <string name="flow_press_other">Den knap er ikke på tegningen. Indstil den under Enhedsknapper og ekstra taster.</string>
+    <string name="flow_in_use_game">I brug i spiltilstand</string>
+    <string name="flow_in_use_desktop">I brug i skrivebordstilstand</string>
+    <string name="flow_in_use_both">I brug i begge tilstande</string>
 </resources>

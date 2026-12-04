@@ -42,11 +42,20 @@
     <string name="flow_route_pad">Χειριστήριο</string>
     <string name="flow_route_keys">Πληκτρολόγιο και ποντίκι</string>
     <string name="flow_route_none">Τίποτα</string>
-    <string name="flow_unchanged">Χωρίς αλλαγή</string>
     <string name="flow_acts_as">Λειτουργεί ως</string>
     <string name="flow_steam_remap_hint">Το Steam Input μπορεί επίσης να αντιστοιχίσει ξανά κουμπιά. Αλλάξτε ένα κουμπί εδώ ή στο Steam, όχι και στα δύο.</string>
     <string name="flow_mouse_touch">Ποντίκι και αφή</string>
     <string name="flow_editor_hint">Σύρετε για μετακίνηση, σύρετε μια γωνία για αλλαγή μεγέθους. Πατήστε ένα στοιχείο για να ορίσετε τι κάνει.</string>
     <string name="flow_snap_controls">Σε άλλα στοιχεία</string>
     <string name="flow_default_profile">Προεπιλογή (%1$s)</string>
+    <string name="flow_size_overall">Συνολικό μέγεθος</string>
+    <string name="flow_size_layout">Κλίμακα διάταξης</string>
+    <string name="flow_size_control">Μέγεθος</string>
+    <string name="flow_as_itself">%1$s (χωρίς αλλαγή)</string>
+    <string name="flow_show_steam_qam">Κουμπιά Steam και QAM</string>
+    <string name="flow_second_screen_hint">Εμφανίζεται στη δεύτερη οθόνη όταν το μενού συνεδρίας της είναι ρυθμισμένο σε Χειρισμούς προφίλ.</string>
+    <string name="flow_press_other">Αυτό το κουμπί δεν υπάρχει στο σχέδιο. Ορίστε το στα Κουμπιά συσκευής και επιπλέον πλήκτρα.</string>
+    <string name="flow_in_use_game">Σε χρήση στη λειτουργία παιχνιδιών</string>
+    <string name="flow_in_use_desktop">Σε χρήση στη λειτουργία επιφάνειας εργασίας</string>
+    <string name="flow_in_use_both">Σε χρήση και στις δύο λειτουργίες</string>
 </resources>

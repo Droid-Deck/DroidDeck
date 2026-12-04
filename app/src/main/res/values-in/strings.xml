@@ -283,7 +283,6 @@
     <string name="mode_pen_touch">Sentuhan</string>
     <string name="mode_pen_button">Tombol samping</string>
     <string name="mode_osc">Kontrol di layar</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">Otomatis menampilkan kontrol saat tidak ada pengontrol yang terhubung.</string>
     <string name="osc_steam_touch">Sentuhan Steam (beta)</string>
     <string name="osc_style_next_session">Kontrol sentuh Steam dimulai pada sesi Steam berikutnya</string>

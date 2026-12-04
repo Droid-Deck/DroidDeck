@@ -42,11 +42,20 @@
     <string name="flow_route_pad">Gamepad</string>
     <string name="flow_route_keys">Klávesnice a myš</string>
     <string name="flow_route_none">Nic</string>
-    <string name="flow_unchanged">Beze změny</string>
     <string name="flow_acts_as">Funguje jako</string>
     <string name="flow_steam_remap_hint">Steam Input umí tlačítka také přemapovat. Měňte tlačítko tady, nebo ve Steamu, ne na obou místech.</string>
     <string name="flow_mouse_touch">Myš a dotyk</string>
     <string name="flow_editor_hint">Přetažením přesunete, tažením za roh změníte velikost. Klepnutím na ovládací prvek nastavíte, co dělá.</string>
     <string name="flow_snap_controls">K ostatním prvkům</string>
     <string name="flow_default_profile">Výchozí (%1$s)</string>
+    <string name="flow_size_overall">Celková velikost</string>
+    <string name="flow_size_layout">Měřítko rozložení</string>
+    <string name="flow_size_control">Velikost</string>
+    <string name="flow_as_itself">%1$s (beze změny)</string>
+    <string name="flow_show_steam_qam">Tlačítka Steam a QAM</string>
+    <string name="flow_second_screen_hint">Zobrazí se na druhé obrazovce, když je její nabídka relace nastavená na Ovládání profilu.</string>
+    <string name="flow_press_other">Toto tlačítko na obrázku není. Nastavte ho v Tlačítka zařízení a další klávesy.</string>
+    <string name="flow_in_use_game">Používá se v herním režimu</string>
+    <string name="flow_in_use_desktop">Používá se v režimu plochy</string>
+    <string name="flow_in_use_both">Používá se v obou režimech</string>
 </resources>

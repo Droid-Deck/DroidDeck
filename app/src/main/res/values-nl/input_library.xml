@@ -54,7 +54,6 @@
     <string name="input_edit_layout">Op scherm bewerken</string>
     <string name="input_saved_layouts">Opgeslagen indelingen…</string>
     <string name="input_saved_layouts_hint">Kies een indeling of maak je eigen</string>
-    <string name="input_second_screen_enable">Kies Profielbediening in het sessiemenu van het secundaire scherm. De keuzes Profiel en Secundair scherm in het controllermenu bepalen welke bediening wordt getoond.</string>
     <string name="input_assign_actions">Knopacties</string>
     <string name="input_shared_with">Gedeeld met %1$s. Bewerkingen gelden ook voor die profielen.</string>
     <string name="input_reuse">Instellingen hergebruiken</string>

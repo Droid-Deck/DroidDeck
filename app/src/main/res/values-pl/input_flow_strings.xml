@@ -42,11 +42,20 @@
     <string name="flow_route_pad">Gamepad</string>
     <string name="flow_route_keys">Klawiatura i mysz</string>
     <string name="flow_route_none">Nic</string>
-    <string name="flow_unchanged">Bez zmian</string>
     <string name="flow_acts_as">Działa jako</string>
     <string name="flow_steam_remap_hint">Steam Input też może przypisywać przyciski. Zmieniaj przycisk tutaj albo w Steam, nie w obu miejscach.</string>
     <string name="flow_mouse_touch">Mysz i dotyk</string>
     <string name="flow_editor_hint">Przeciągnij, aby przesunąć, przeciągnij róg, aby zmienić rozmiar. Stuknij element, aby ustawić jego działanie.</string>
     <string name="flow_snap_controls">Do innych elementów</string>
     <string name="flow_default_profile">Domyślny (%1$s)</string>
+    <string name="flow_size_overall">Rozmiar ogólny</string>
+    <string name="flow_size_layout">Skala układu</string>
+    <string name="flow_size_control">Rozmiar</string>
+    <string name="flow_as_itself">%1$s (bez zmian)</string>
+    <string name="flow_show_steam_qam">Przyciski Steam i QAM</string>
+    <string name="flow_second_screen_hint">Wyświetlane na drugim ekranie, gdy jego menu sesji jest ustawione na Sterowanie profilu.</string>
+    <string name="flow_press_other">Tego przycisku nie ma na rysunku. Ustaw go w Przyciski urządzenia i dodatkowe klawisze.</string>
+    <string name="flow_in_use_game">Używany w trybie gry</string>
+    <string name="flow_in_use_desktop">Używany w trybie pulpitu</string>
+    <string name="flow_in_use_both">Używany w obu trybach</string>
 </resources>

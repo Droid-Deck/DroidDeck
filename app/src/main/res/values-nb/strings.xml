@@ -283,7 +283,6 @@
     <string name="mode_pen_touch">Berøring</string>
     <string name="mode_pen_button">Sideknapp</string>
     <string name="mode_osc">Skjermkontroller</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">Auto viser kontrollene når ingen kontroller er tilkoblet.</string>
     <string name="osc_steam_touch">Steam-berøring (beta)</string>
     <string name="osc_style_next_session">Steams berøringskontroller starter med neste Steam-sesjon</string>

@@ -214,7 +214,14 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                     SettingsGroup(stringResource(R.string.input_profiles)) {
                         for (p in library.profiles) {
                             val pinned = library.games.values.count { it.profile == p.id }
+                            val inGame = library.activeId(false) == p.id
+                            val inDesktop = library.activeId(true) == p.id
                             val uses = listOfNotNull(when {
+                                inGame && inDesktop -> stringResource(R.string.flow_in_use_both)
+                                inGame -> stringResource(R.string.flow_in_use_game)
+                                inDesktop -> stringResource(R.string.flow_in_use_desktop)
+                                else -> null
+                            }, when {
                                 p.id == library.steam && p.id == library.desktop -> stringResource(R.string.input_default_both)
                                 p.id == library.steam -> stringResource(R.string.input_default_game)
                                 p.id == library.desktop -> stringResource(R.string.input_default_desktop)
@@ -232,7 +239,7 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                     if (library.games.isNotEmpty()) SettingsGroup(stringResource(R.string.flow_games)) {
                         InputHint(stringResource(R.string.flow_games_hint))
                         for ((key, game) in library.games.entries.sortedBy { it.value.name.lowercase() }) {
-                            val pinned = game.profile?.let { id -> library.profiles.firstOrNull { it.id == id }?.name }
+                            val pinned = game.profile?.let { id -> library.profiles.firstOrNull { it.id == id }?.let { profileLabel(context, it) } }
                             val changes = library.gameChanges(false, key)
                             ActionRow(game.name, listOfNotNull(pinned, if (changes > 0) stringResource(R.string.flow_game_changes, game.name, changes) else null)
                                 .joinToString(" · ").ifEmpty { null }, stringResource(R.string.ctrl_reset), { update { it.resetGame(key) } },
@@ -241,7 +248,7 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                     }
                     SettingsGroup(stringResource(R.string.flow_touch_controls)) {
                         var touch by remember { mutableStateOf(ControllerPrefs.read(context)) }
-                        SliderRow(stringResource(R.string.ctrl_size), null, touch.size, ControllerPrefs.sizes.first()..ControllerPrefs.sizes.last(), step = 5,
+                        SliderRow(stringResource(R.string.flow_size_overall), null, touch.size, ControllerPrefs.sizes.first()..ControllerPrefs.sizes.last(), step = 5,
                             format = { "$it%" }) { ControllerPrefs.setSize(context, it); touch = ControllerPrefs.read(context); onChanged() }
                         SliderRow(stringResource(R.string.ctrl_opacity), null, touch.onScreenOpacity, ControllerPrefs.onScreenOpacityRange, step = 5,
                             format = { "$it%" }) { ControllerPrefs.setOnScreenOpacity(context, it); touch = ControllerPrefs.read(context); onChanged() }
@@ -326,7 +333,7 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                                 InputColorRow(host, layout.style.tint) { color -> update { it.withLayout(layout.copy(style = layout.style.copy(tint = color))) } }
                             }
                         }
-                        if (role == InputRole.SECONDARY) InputHint(stringResource(R.string.input_second_screen_enable))
+                        if (role == InputRole.SECONDARY) InputHint(stringResource(R.string.flow_second_screen_hint))
                     }
                     SettingsGroup(stringResource(R.string.input_assign_actions)) {
                         val users = library.usersOfBindings(preset.id)
@@ -400,7 +407,7 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                 InputPage.REUSE -> {
                     InputHint(stringResource(R.string.input_reuse_explanation, roleLabel(role)))
                     SettingsGroup(stringResource(R.string.input_profiles)) {
-                        for (p in library.profiles.filterNot { it.id == profileId }) InputNavigationRow(p.name, library.layout(p.id, role)?.name) {
+                        for (p in library.profiles.filterNot { it.id == profileId }) InputNavigationRow(profileLabel(context, p), library.layout(p.id, role)?.name) {
                             reuse = InputReuseRequest(profileLabel(context, p), layoutOnly = false) { shared -> if (update { it.usePart(profileId, role, p.id, shared) }) go(InputPage.SOURCE) }
                         }
                     }

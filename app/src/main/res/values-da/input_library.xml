@@ -21,7 +21,6 @@
     <string name="input_edit_layout">Rediger på skærmen</string>
     <string name="input_saved_layouts">Gemte layouts…</string>
     <string name="input_saved_layouts_hint">Vælg et layout, eller opret dit eget</string>
-    <string name="input_second_screen_enable">Vælg Profilbetjening i sekundærskærmens sessionsmenu. Valgene Profil og Sekundær skærm i controllermenuen bestemmer, hvilken betjening der vises.</string>
     <string name="input_assign_actions">Knaphandlinger</string>
     <string name="input_shared_with">Delt med %1$s. Ændringer gælder også for disse profiler.</string>
     <string name="input_reuse">Genbrug indstillinger</string>

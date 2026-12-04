@@ -21,7 +21,6 @@
     <string name="input_edit_layout">Редактиране на екрана</string>
     <string name="input_saved_layouts">Запазени оформления…</string>
     <string name="input_saved_layouts_hint">Изберете оформление или създайте свое</string>
-    <string name="input_second_screen_enable">Изберете Управление на профила в менюто на сесията на втория екран. Изборите Профил и Втори екран в менюто на контролера определят кое управление да се показва.</string>
     <string name="input_assign_actions">Действия на бутоните</string>
     <string name="input_shared_with">Споделено с %1$s. Промените важат и за тези профили.</string>
     <string name="input_reuse">Повторно използване на настройки</string>

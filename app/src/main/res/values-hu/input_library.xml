@@ -54,7 +54,6 @@
     <string name="input_edit_layout">Szerkesztés a képernyőn</string>
     <string name="input_saved_layouts">Mentett elrendezések…</string>
     <string name="input_saved_layouts_hint">Válasszon elrendezést, vagy hozzon létre sajátot</string>
-    <string name="input_second_screen_enable">Válassza a Profil vezérlőit a másodlagos képernyő munkamenet-menüjében. A vezérlő menüjében a Profil és a Másodlagos képernyő választó dönti el, mely vezérlők jelenjenek meg.</string>
     <string name="input_assign_actions">Gombműveletek</string>
     <string name="input_shared_with">Megosztva ezzel: %1$s. A szerkesztések azokra a profilokra is érvényesek.</string>
     <string name="input_reuse">Beállítások újrafelhasználása</string>

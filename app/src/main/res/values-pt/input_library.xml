@@ -21,7 +21,6 @@
     <string name="input_edit_layout">Editar na tela</string>
     <string name="input_saved_layouts">Layouts salvos…</string>
     <string name="input_saved_layouts_hint">Escolha um layout ou crie o seu</string>
-    <string name="input_second_screen_enable">Escolha Controles do perfil no menu de sessão da tela secundária. Os seletores Perfil e Tela secundária no menu do controle escolhem os controles exibidos.</string>
     <string name="input_assign_actions">Ações dos botões</string>
     <string name="input_shared_with">Compartilhado com %1$s. As edições também valem para esses perfis.</string>
     <string name="input_reuse">Reutilizar configurações</string>

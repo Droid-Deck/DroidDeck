@@ -42,11 +42,20 @@
     <string name="flow_route_pad">Gamepad</string>
     <string name="flow_route_keys">Tastatur und Maus</string>
     <string name="flow_route_none">Nichts</string>
-    <string name="flow_unchanged">Unverändert</string>
     <string name="flow_acts_as">Wirkt als</string>
     <string name="flow_steam_remap_hint">Steam Input kann Tasten ebenfalls neu belegen. Ändere eine Taste hier oder in Steam, nicht an beiden Stellen.</string>
     <string name="flow_mouse_touch">Maus und Touch</string>
     <string name="flow_editor_hint">Ziehen zum Verschieben, an einer Ecke ziehen zum Skalieren. Tippe auf ein Element, um seine Aktion festzulegen.</string>
     <string name="flow_snap_controls">An anderen Elementen</string>
     <string name="flow_default_profile">Standard (%1$s)</string>
+    <string name="flow_size_overall">Gesamtgröße</string>
+    <string name="flow_size_layout">Layout-Skalierung</string>
+    <string name="flow_size_control">Größe</string>
+    <string name="flow_as_itself">%1$s (unverändert)</string>
+    <string name="flow_show_steam_qam">Steam- und QAM-Tasten</string>
+    <string name="flow_second_screen_hint">Wird auf dem zweiten Bildschirm angezeigt, wenn sein Sitzungsmenü auf Profilsteuerung steht.</string>
+    <string name="flow_press_other">Diese Taste ist nicht in der Zeichnung. Lege sie unter Gerätetasten und Zusatztasten fest.</string>
+    <string name="flow_in_use_game">Im Spielmodus aktiv</string>
+    <string name="flow_in_use_desktop">Im Desktopmodus aktiv</string>
+    <string name="flow_in_use_both">In beiden Modi aktiv</string>
 </resources>

@@ -54,7 +54,6 @@
     <string name="input_edit_layout">Edit di layar</string>
     <string name="input_saved_layouts">Tata letak tersimpan…</string>
     <string name="input_saved_layouts_hint">Pilih tata letak atau buat sendiri</string>
-    <string name="input_second_screen_enable">Pilih Kontrol profil di menu sesi layar sekunder. Pemilih Profil dan Layar sekunder di menu pengontrol menentukan kontrol yang ditampilkan.</string>
     <string name="input_assign_actions">Tindakan tombol</string>
     <string name="input_shared_with">Dibagikan dengan %1$s. Edit juga berlaku untuk profil tersebut.</string>
     <string name="input_reuse">Gunakan ulang setelan</string>

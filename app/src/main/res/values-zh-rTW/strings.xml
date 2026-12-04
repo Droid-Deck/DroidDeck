@@ -283,7 +283,6 @@
     <string name="mode_pen_touch">觸控</string>
     <string name="mode_pen_button">側鍵</string>
     <string name="mode_osc">螢幕控制</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">自動模式會在未連接控制器時顯示螢幕控制。</string>
     <string name="osc_steam_touch">Steam 觸控（測試版）</string>
     <string name="osc_style_next_session">Steam 觸控控制會在下次 Steam 工作階段啟用</string>
