@@ -174,18 +174,30 @@ int main() {
     Applied.emplace_back(reinterpret_cast<uint64_t>(Host), Size);
     return 0;
   };
-  Show("split_apply_result", ApplyToRegionsLocked(Split, 2 * Page, Record));
+  Show("split_apply_result", ApplyToRegionsLocked(Split, 2 * Page, -EINVAL, Record));
   Show("split_apply_count", Applied.size());
   Show("split_apply_first", Applied[0].first - Base);
   Show("split_apply_second", Applied[1].first - Base);
   Show("split_apply_sizes", Applied[0].second + Applied[1].second);
   Applied.clear();
-  Show("gap_apply_result", ApplyToRegionsLocked(Single, 2 * Page, Record));
+  Show("gap_apply_result", ApplyToRegionsLocked(Single, 2 * Page, -EINVAL, Record));
   Show("gap_apply_count", Applied.size());
-  Show("advise_split", Advise(Split, 2 * Page, MADV_DONTNEED));
-  Show("advise_gap", Advise(Single, 2 * Page, MADV_DONTNEED));
-  Show("advise_unaligned", Advise(Single + 8, Page, MADV_DONTNEED));
+  bool Advised = false;
+  Show("advise_split", Advise(Split, 2 * Page, MADV_DONTNEED, &Advised));
+  Show("advise_split_applied", Advised);
+  Show("advise_gap", Advise(Single, 2 * Page, MADV_DONTNEED, &Advised));
+  Show("advise_gap_applied", Advised);
+  Show("advise_unaligned", Advise(Single + 8, Page, MADV_DONTNEED, &Advised));
+  Show("advise_unaligned_applied", Advised);
+  Show("advise_zero", Advise(Single, 0, MADV_DONTNEED, &Advised));
+  Show("advise_wrap", Advise(Single, UINT64_MAX - 16, MADV_DONTNEED, &Advised));
+  Show("advise_wrap_applied", Advised);
   Show("protect_split", Protect(Split, 2 * Page, PROT_READ | PROT_WRITE));
+  Show("protect_zero", Protect(Single, 0, PROT_READ | PROT_WRITE));
+  Show("protect_wrap", Protect(Single, UINT64_MAX - 16, PROT_READ | PROT_WRITE));
+  Show("discards", DiscardsContents(MADV_DONTNEED) + DiscardsContents(MADV_FREE) + DiscardsContents(MADV_REMOVE) +
+                       DiscardsContents(MADV_DONTNEED_LOCKED));
+  Show("keeps", DiscardsContents(MADV_WILLNEED) + DiscardsContents(MADV_NORMAL) + DiscardsContents(MADV_HUGEPAGE));
 
   SetHostAtomics(false);
   Show("claims_after_disable", ClaimsMapping(High, Page, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED));
@@ -251,6 +263,7 @@ def harness():
         "bool ClaimsMapping(",
         "uint64_t Protect(",
         "uint64_t Advise(",
+        "bool DiscardsContents(",
         "uint64_t ToGuest(",
         "bool TranslateRange(",
         "uint64_t TranslateSyscallArguments(",
@@ -363,9 +376,25 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertEqual(self.value("gap_apply_result"), (1 << 64) - 12)
         self.assertEqual(self.value("gap_apply_count"), 1)
         self.assertEqual(self.value("advise_split"), 0)
+        self.assertEqual(self.value("advise_split_applied"), 1)
         self.assertEqual(self.value("advise_gap"), (1 << 64) - 12)
+        self.assertEqual(self.value("advise_gap_applied"), 1)
         self.assertEqual(self.value("advise_unaligned"), (1 << 64) - 22)
+        self.assertEqual(self.value("advise_unaligned_applied"), 0)
         self.assertEqual(self.value("protect_split"), 0)
+
+    def test_wrapping_lengths_fail_like_linux(self):
+        self.assertEqual(self.value("advise_zero"), 0)
+        self.assertEqual(self.value("advise_wrap"), (1 << 64) - 22)
+        self.assertEqual(self.value("advise_wrap_applied"), 0)
+        self.assertEqual(self.value("protect_zero"), 0)
+        self.assertEqual(self.value("protect_wrap"), (1 << 64) - 12)
+
+    def test_discarding_advice_invalidates_high_code(self):
+        self.assertEqual(self.value("discards"), 4)
+        self.assertEqual(self.value("keeps"), 0)
+        text = PATCH.read_text()
+        self.assertRegex(text, r"\n\+      if \(Applied && FEX::HLE::GuestHighMemory::DiscardsContents\(advice\)\) \{")
 
     def test_no_replace_probes_reach_the_host(self):
         text = PATCH.read_text()
