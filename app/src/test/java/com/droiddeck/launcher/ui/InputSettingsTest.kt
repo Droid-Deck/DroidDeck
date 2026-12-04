@@ -460,6 +460,18 @@ class InputSettingsTest {
         com.droiddeck.launcher.input.ControllerPrefs.setSnap(context, true)
     }
 
+    @Test fun undoRestoresAHiddenQuickButton() {
+        val library = InputLibraries.read(context)
+        val before = library.layout("game", InputRole.PRIMARY)!!
+        compose.setContent { DroidDeckTheme { InputSurfaceDialog("game", {}, {}, role = InputRole.PRIMARY,
+            layoutId = before.id, bindingsId = library.profile("game").binding(InputRole.PRIMARY)) } }
+        compose.onNodeWithTag("input-editor-tools").performClick()
+        compose.onNodeWithTag("setting-editor-quick-keyboard").performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.input_editor_undo)).performClick()
+        compose.onNodeWithText(context.getString(R.string.input_editor_done)).performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(before.style.hidden, InputLibraries.read(context).layout("game", InputRole.PRIMARY)!!.style.hidden) }
+    }
+
     @Test fun quickButtonTogglesInTheEditorHideBuiltInButtonsWithoutDeletingThem() {
         val library = InputLibraries.read(context)
         val before = library.layout("game", InputRole.PRIMARY)!!

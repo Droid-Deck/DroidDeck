@@ -41,7 +41,7 @@ internal fun DrawerControlsGroup(host: MenuHost, a: DrawerActions, track: (Strin
     val library by rememberInputLibrary()
     var forAll by remember { mutableStateOf(com.droiddeck.launcher.session.SessionState.inputForAllGames) }
     var failure by remember { mutableStateOf<String?>(null) }
-    var clearing by remember { mutableStateOf(false) }
+    var clearing by remember { mutableStateOf<Pair<String, String>?>(null) }
     val game = a.inputGame
     val gameScope = game != null && !forAll
     fun update(change: (InputLibrary) -> InputLibrary) {
@@ -84,16 +84,16 @@ internal fun DrawerControlsGroup(host: MenuHost, a: DrawerActions, track: (Strin
                 modifier = track("input-layout").testTag("input-edit-layout"))
         }
         if (gameKey != null && own != null) ActionRow(stringResource(R.string.flow_clear_overrides), stringResource(R.string.flow_clear_overrides_hint, game.second),
-            stringResource(R.string.flow_clear), { clearing = true }, modifier = track("input-game-reset").testTag("input-game-reset"))
-        if (clearing && gameKey != null) AlertDialog(onDismissRequest = { clearing = false },
-            title = { Text(stringResource(R.string.flow_clear_title, game.second)) },
-            text = { Text(stringResource(R.string.flow_clear_body, game.second)) },
-            confirmButton = { PadTextButton(onClick = { clearing = false; update { it.resetGame(gameKey) } }, modifier = Modifier.testTag("input-game-reset-confirm")) {
-                Text(stringResource(R.string.flow_clear)) } },
-            dismissButton = { PadTextButton(onClick = { clearing = false }) { Text(stringResource(R.string.common_cancel)) } })
+            stringResource(R.string.flow_clear), { clearing = gameKey to game.second }, modifier = track("input-game-reset").testTag("input-game-reset"))
         ActionRow(stringResource(R.string.flow_all_settings), null, stringResource(R.string.ctrl_edit), a.onInputSettings,
             modifier = track("input-settings").testTag("input-profile-edit"))
     }
+    clearing?.let { (key, name) -> AlertDialog(onDismissRequest = { clearing = null },
+        title = { Text(stringResource(R.string.flow_clear_title, name)) },
+        text = { Text(stringResource(R.string.flow_clear_body, name)) },
+        confirmButton = { PadTextButton(onClick = { clearing = null; update { it.resetGame(key) } }, modifier = Modifier.testTag("input-game-reset-confirm")) {
+            Text(stringResource(R.string.flow_clear)) } },
+        dismissButton = { PadTextButton(onClick = { clearing = null }) { Text(stringResource(R.string.common_cancel)) } }) }
     failure?.let { message -> AlertDialog(onDismissRequest = { failure = null }, title = { Text(stringResource(R.string.input_save_failed)) },
         text = { Text(message) }, confirmButton = { PadTextButton(onClick = { failure = null }) { Text(stringResource(R.string.common_ok)) } }) }
 }
