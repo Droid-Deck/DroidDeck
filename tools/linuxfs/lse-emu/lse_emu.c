@@ -407,7 +407,6 @@ static uintptr_t alloc_slot(uintptr_t pc) {
 #define MAX_RANGES 512
 static struct { uintptr_t lo, hi; } rng[MAX_RANGES];
 static volatile int nrng;
-static int misses;
 
 static int in_ranges(uintptr_t pc) {
     for (int k = 0; k < nrng; k++) if (pc >= rng[k].lo && pc < rng[k].hi) return 1;
@@ -469,11 +468,19 @@ static int add_hex(char *b, int n, uint64_t v, int digits) {
 // One line per site, patched is logged as it happens, failures are de-duplicated.
 static void logsite(const char *why, uintptr_t pc, uint32_t insn) {
     if (!logon) return;
-    static uintptr_t seen[256]; static volatile int ns;
-    if (why[0] != 'p') {                                  // only "patched" is logged every time
-        for (int k = 0; k < ns; k++) if (seen[k] == pc) return;
-        if (ns >= 256) return;
-        seen[ns] = pc; ns = ns + 1;
+    static uintptr_t seen[256];
+    if (why[0] != 'p') {
+        for (int k = 0; k < 256; k++)
+            if (__atomic_load_n(&seen[k], __ATOMIC_ACQUIRE) == pc) return;
+        int claimed = 0;
+        for (int k = 0; k < 256; k++) {
+            uintptr_t empty = 0;
+            if (__atomic_compare_exchange_n(&seen[k], &empty, pc, 0,
+                                            __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+                claimed = 1; break;
+            }
+        }
+        if (!claimed) return;
     }
     char b[160]; int n = 0;
     n = add_str(b, n, "pid="); n = add_dec(b, n, (unsigned long)sc(SYS_getpid, 0, 0, 0, 0, 0, 0));
@@ -498,7 +505,8 @@ static void logstats(const char *tag) {
 
 /* ---- patching ---- */
 
-static volatile int plock, patch_enabled, stats;
+static volatile int plock, patch_enabled, stats, seccomp_filter_installed;
+static size_t kernel_page_size = 4096;
 static uintptr_t bad[256];
 
 // Try-lock, a handler that interrupts try_patch on the same thread and traps again must never spin on a lock it already owns. A skipped site is simply retried on its next trap.
@@ -507,11 +515,16 @@ static void unlock(void)  { __atomic_store_n(&plock, 0, __ATOMIC_RELEASE); }
 
 // Overwrite one instruction word with a branch (single aligned release store), then flush the icache.
 static int patch_word(uintptr_t pc, uint32_t v) {
-    uintptr_t page = pc & ~(uintptr_t)4095;
-    if (sc(SYS_mprotect, page, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, 0, 0, 0)) return -1;
+    size_t page_size = kernel_page_size ? kernel_page_size : 4096;
+    uintptr_t page = pc & ~((uintptr_t)page_size - 1);
+    if (sc(SYS_mprotect, page, page_size, PROT_READ | PROT_WRITE | PROT_EXEC, 0, 0, 0)) return -1;
     __atomic_store_n((uint32_t *)pc, v, __ATOMIC_RELEASE);
     __builtin___clear_cache((char *)pc, (char *)pc + 4);
-    sc(SYS_mprotect, page, 4096, PROT_READ | PROT_EXEC, 0, 0, 0);
+    if (sc(SYS_mprotect, page, page_size, PROT_READ | PROT_EXEC, 0, 0, 0)) {
+        if (sc(SYS_mprotect, page, page_size, PROT_READ, 0, 0, 0))
+            (void)sc(SYS_mprotect, page, page_size, PROT_NONE, 0, 0, 0);
+        return -1;
+    }
     return 0;
 }
 
@@ -522,9 +535,12 @@ static void try_patch(uintptr_t pc, uint32_t insn) {
 
     if (!trylock()) return;
     if (*(volatile uint32_t *)pc != insn) goto out;      // already patched by another thread
+    // Refresh mapping identity before consulting the range cache.
+    refresh_ranges();
     if (!in_ranges(pc)) {
-        if (misses++ < 16) refresh_ranges();
-        if (!in_ranges(pc)) { logsite("not-file-backed", pc, insn); bad[(pc >> 2) & 255] = pc; goto out; }
+        logsite("not-file-backed", pc, insn);
+        bad[(pc >> 2) & 255] = pc;
+        goto out;
     }
     uintptr_t slot = alloc_slot(pc);
     if (!slot) { logsite("no-arena", pc, insn); bad[(pc >> 2) & 255] = pc; st_failed++; goto out; }
@@ -618,8 +634,12 @@ int prctl(int opt, ...) {
     unsigned long a3 = va_arg(ap, unsigned long), a4 = va_arg(ap, unsigned long);
     va_end(ap);
     resolve();
-    if (opt == PR_SET_SECCOMP) patch_enabled = 0;
-    return (int)real_syscall(SYS_prctl, (long)opt, a1, a2, a3, a4);
+    int result = (int)real_syscall(SYS_prctl, (long)opt, a1, a2, a3, a4);
+    if (opt == PR_SET_SECCOMP && result == 0) {
+        seccomp_filter_installed = 1;
+        patch_enabled = 0;
+    }
+    return result;
 }
 
 long syscall(long n, ...) {
@@ -630,9 +650,7 @@ long syscall(long n, ...) {
     resolve();
     if (active) {
 #ifdef SYS_seccomp
-        if (n == SYS_seccomp) patch_enabled = 0;
 #endif
-        if (n == SYS_prctl && a[0] == PR_SET_SECCOMP) patch_enabled = 0;
         if (n == SYS_rt_sigaction && a[0] == SIGILL) {
             struct ksa *act = (struct ksa *)a[1], *old = (struct ksa *)a[2];
             if (old) {
@@ -658,7 +676,18 @@ long syscall(long n, ...) {
             return real_syscall(n, a[0], &m, a[2], a[3], a[4], a[5]);
         }
     }
-    return real_syscall(n, a[0], a[1], a[2], a[3], a[4], a[5]);
+    long result = real_syscall(n, a[0], a[1], a[2], a[3], a[4], a[5]);
+#ifdef SYS_seccomp
+    if (active && n == SYS_seccomp && result == 0) {
+        seccomp_filter_installed = 1;
+        patch_enabled = 0;
+    }
+#endif
+    if (active && n == SYS_prctl && a[0] == PR_SET_SECCOMP && result == 0) {
+        seccomp_filter_installed = 1;
+        patch_enabled = 0;
+    }
+    return result;
 }
 
 /* ======================= handler ========================================== */
@@ -670,6 +699,24 @@ static void put_hex(uint64_t v) {
 }
 
 static void on_sigill(int sig, siginfo_t *si, void *ctx) {
+    if (!si || si->si_code <= 0) {
+        void *h = app_h;
+        unsigned long flags = app_f;
+        if (app_valid && h != (void *)SIG_DFL && h != (void *)SIG_IGN) {
+            if (flags & SA_RESETHAND) {
+                app_valid = 0; app_h = (void *)SIG_DFL; app_f = 0;
+                memset(&app_mask, 0, sizeof app_mask);
+            }
+            if (flags & SA_SIGINFO) ((void (*)(int, siginfo_t *, void *))h)(sig, si, ctx);
+            else                    ((void (*)(int))h)(sig);
+            return;
+        }
+        struct ksa dfl = { (void *)SIG_DFL, 0, 0, 0 };
+        (void)sc(SYS_rt_sigaction, SIGILL, (long)&dfl, 0, 8, 0, 0);
+        (void)sc(SYS_tgkill, sc(SYS_getpid, 0, 0, 0, 0, 0, 0),
+                 sc(SYS_gettid, 0, 0, 0, 0, 0, 0), SIGILL, 0, 0, 0);
+        return;
+    }
     ucontext_t *uc = (ucontext_t *)ctx;
     uintptr_t pc = uc->uc_mcontext.pc;
     uint32_t insn = __atomic_load_n((uint32_t *)pc, __ATOMIC_ACQUIRE);   // pairs with the release store in patch_word
@@ -696,8 +743,13 @@ static void on_sigill(int sig, siginfo_t *si, void *ctx) {
     (void)!write(2, "\n", 1);
 
     void *h = app_h;
+    unsigned long flags = app_f;
     if (app_valid && h != (void *)SIG_DFL && h != (void *)SIG_IGN) {
-        if (app_f & SA_SIGINFO) ((void (*)(int, siginfo_t *, void *))h)(sig, si, ctx);
+        if (flags & SA_RESETHAND) {
+            app_valid = 0; app_h = (void *)SIG_DFL; app_f = 0;
+            memset(&app_mask, 0, sizeof app_mask);
+        }
+        if (flags & SA_SIGINFO) ((void (*)(int, siginfo_t *, void *))h)(sig, si, ctx);
         else                    ((void (*)(int))h)(sig);
         return;
     }
@@ -765,6 +817,9 @@ static void disable_early(void) {
 
 __attribute__((constructor)) static void init(void) {
     resolve();
+    long page_size = sysconf(_SC_PAGESIZE);
+    if (page_size > 0 && (((unsigned long)page_size & ((unsigned long)page_size - 1)) == 0))
+        kernel_page_size = (size_t)page_size;
     if (getauxval(AT_HWCAP) & HWCAP_ATOMICS) return;     // CPU has real LSE
     
     // Keep the early handler only when the session explicitly enables emulation.
@@ -783,7 +838,7 @@ __attribute__((constructor)) static void init(void) {
 
     const char *p = getenv("LSE_EMU_PATCH");
     stats = getenv("LSE_EMU_STATS") != NULL;
-    if (p && p[0] == '1' && !skipped()) {
+    if (p && p[0] == '1' && !skipped() && !seccomp_filter_installed) {
         refresh_ranges();
         patch_enabled = 1;
     }

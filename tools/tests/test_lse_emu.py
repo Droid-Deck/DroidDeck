@@ -41,7 +41,8 @@ class LseEmuTest(unittest.TestCase):
         cls.tmp.cleanup()
 
     def run_on(self, cpu, *env, threads=4, program=None):
-        command = ["qemu-aarch64", "-cpu", cpu, "-L", str(SYSROOT)]
+        command = ["qemu-aarch64", "-U", "LSE_EMU", "-U", "LSE_EMU_PATCH",
+                   "-cpu", cpu, "-L", str(SYSROOT)]
         for item in env:
             command += ["-E", item]
         args = [str(program or self.program)]
@@ -78,7 +79,7 @@ class LseEmuTest(unittest.TestCase):
         self.patched(threads=4)
 
     def test_it_stays_off_without_the_switch(self):
-        result = self.run_on("cortex-a57", f"LD_PRELOAD={self.library}")
+        result = self.run_on("cortex-a57", f"LD_PRELOAD={self.library}", "LSE_EMU=0", "LSE_EMU_PATCH=0")
         self.assertEqual(result.returncode, -4, result.stdout + result.stderr)
 
     def test_it_stays_off_on_a_cpu_with_lse(self):

@@ -12,7 +12,8 @@ if [ "${DD_RAISE_NOFILE:-0}" = 1 ] && [ -z "${DD_INSIDE:-}" ]; then
 fi
 export HOME=${HOME:-/root}
 if grep -qs '/liblse_emu\.so$' /etc/ld.so.preload; then
-  export LSE_EMU=1 LSE_EMU_PATCH=${LSE_EMU_PATCH:-1}
+  if [ "${LSE_EMU+x}" != x ]; then export LSE_EMU=1; fi
+  export LSE_EMU_PATCH=${LSE_EMU_PATCH:-1}
   [ -n "${DD_DEBUG_DIR:-}" ] && export LSE_EMU_LOG=${LSE_EMU_LOG:-$DD_DEBUG_DIR/lse_emu.log}
 fi
 mode=${1:-desktop}

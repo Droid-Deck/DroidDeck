@@ -126,8 +126,22 @@ int main(int argc, char **argv) {
   single_forms();
 
   pthread_t threads[MAX_THREADS];
-  for (int i = 0; i < threads_wanted; i++) pthread_create(&threads[i], NULL, worker, NULL);
-  for (int i = 0; i < threads_wanted; i++) pthread_join(threads[i], NULL);
+  int started = 0;
+  for (; started < threads_wanted; started++) {
+    int err = pthread_create(&threads[started], NULL, worker, NULL);
+    if (err != 0) {
+      for (int i = 0; i < started; i++) pthread_join(threads[i], NULL);
+      fprintf(stderr, "pthread_create failed: %s\\n", strerror(err));
+      return err;
+    }
+  }
+  for (int i = 0; i < started; i++) {
+    int err = pthread_join(threads[i], NULL);
+    if (err != 0) {
+      fprintf(stderr, "pthread_join failed: %s\\n", strerror(err));
+      return err;
+    }
+  }
   uint64_t total = (uint64_t)threads_wanted * ROUNDS;
   check(counter64 == total, "64-bit counter");
   check(counter32 == (uint32_t)total, "32-bit counter");
