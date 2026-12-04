@@ -95,7 +95,7 @@ internal fun CardDetailHost(
     LaunchedEffect(open) {
         if (open != null) {
             val mark = StoresMotion.takeCard(open)
-            from = mark?.let { Origin(it.bounds.translate(-viewportAt), it.corner) }
+            from = mark?.let { Origin(it.bounds.translate(-viewportAt), it.corner, caption = it.caption) }
             art = mark?.art
             hero = mark?.hero
             StoresMotion.heroLands = mark != null
@@ -109,8 +109,10 @@ internal fun CardDetailHost(
             shown = null
             leaving = false
             from = null
+            StoresMotion.flying = null
         }
     }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { StoresMotion.flying = null } }
     LaunchedEffect(shown) { detailScroll.scrollTo(0) }
     val covering = shown != null && !leaving
     val coveringNow = rememberUpdatedState(covering)
@@ -167,7 +169,7 @@ internal fun CardDetailHost(
                         coil.compose.rememberAsyncImagePainter(remember(url) { coil.request.ImageRequest.Builder(ctx).data(url).size(1280, 720).placeholderMemoryCacheKey(url).build() })
                     } ?: painter
                     val look = HeroLook(rememberArtBrightness(hero ?: art), light, androidx.compose.material3.MaterialTheme.colorScheme.background)
-                    PageFlood(origin, leaving, painter, onto = { StoresMotion.heroAt }, ontoCorner = 0.dp, ontoLook = look, ontoArt = heroPainter) { body() }
+                    PageFlood(origin, leaving, painter, onto = { StoresMotion.heroAt }, ontoCorner = 0.dp, ontoLook = look, ontoArt = heroPainter, onFly = { StoresMotion.flying = if (it) key else null }) { body() }
                 }
             }
         }

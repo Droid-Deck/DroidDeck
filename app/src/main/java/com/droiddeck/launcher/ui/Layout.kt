@@ -82,17 +82,20 @@ internal fun edgeShade(tall: Boolean, fullscreen: Boolean, ltr: Boolean): EdgeSh
     else -> EdgeShade(top = if (fullscreen) 0.dp else ShadeTopLow, left = if (ltr) 0.dp else ShadeSide, right = if (ltr) ShadeSide else 0.dp)
 }
 
-internal fun DrawScope.drawEdgeShade(shade: EdgeShade, background: Color) {
+internal fun DrawScope.drawEdgeShade(shade: EdgeShade, background: Color, area: Size = size, strength: Float = 1f) {
     val color = if (background.luminance() > 0.5f) background else Color.Black
-    val stops = arrayOf(0f to color, 0.35f to color.copy(alpha = 0.62f), 0.7f to color.copy(alpha = 0.2f), 1f to color.copy(alpha = 0f))
+    val stops = arrayOf(
+        0f to color.copy(alpha = strength), 0.35f to color.copy(alpha = 0.62f * strength),
+        0.7f to color.copy(alpha = 0.2f * strength), 1f to color.copy(alpha = 0f),
+    )
     val top = shade.top.toPx()
     val left = shade.left.toPx()
     val right = shade.right.toPx()
-    if (top > 0f) drawRect(Brush.verticalGradient(*stops, startY = 0f, endY = top), size = Size(size.width, top))
-    if (left > 0f) drawRect(Brush.horizontalGradient(*stops, startX = 0f, endX = left), size = Size(left, size.height))
+    if (top > 0f) drawRect(Brush.verticalGradient(*stops, startY = 0f, endY = top), size = Size(area.width, top))
+    if (left > 0f) drawRect(Brush.horizontalGradient(*stops, startX = 0f, endX = left), size = Size(left, area.height))
     if (right > 0f) drawRect(
-        Brush.horizontalGradient(*stops, startX = size.width, endX = size.width - right),
-        topLeft = Offset(size.width - right, 0f), size = Size(right, size.height),
+        Brush.horizontalGradient(*stops, startX = area.width, endX = area.width - right),
+        topLeft = Offset(area.width - right, 0f), size = Size(right, area.height),
     )
 }
 
