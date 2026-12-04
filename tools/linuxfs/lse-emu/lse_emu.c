@@ -575,11 +575,10 @@ static void resolve(void) {
     if (!real_syscall)         real_syscall         = dlsym(RTLD_NEXT, "syscall");
 }
 
-static volatile int           active, app_valid;
-static void * volatile        app_h;
-static volatile unsigned long app_f;
-static sigset_t                app_mask;
+static volatile int active, app_valid, app_replaced;
 struct ksa { void *h; unsigned long f; void *restorer; uint64_t mask; };
+static struct ksa early_previous;
+static volatile int early_saved_valid;
 
 int sigaction(int sig, const struct sigaction *act, struct sigaction *old) {
     resolve();
@@ -597,6 +596,7 @@ int sigaction(int sig, const struct sigaction *act, struct sigaction *old) {
         app_f = (unsigned long)act->sa_flags;
         app_mask = act->sa_mask;
         app_valid = 1;
+        app_replaced = 1;
     }
     return 0;
 }
@@ -668,6 +668,7 @@ long syscall(long n, ...) {
                 memset(&app_mask, 0, sizeof app_mask);
                 memcpy(&app_mask, &act->mask, sizeof act->mask);
                 app_valid = 1;
+                app_replaced = 1;
             }
             return 0;
         }
@@ -765,7 +766,15 @@ static void early_target(void) {}
 static void (*early_install(uint64_t hwcap))(void) {
     if (!(hwcap & HWCAP_ATOMICS)) {
         struct ksa k = { (void *)on_sigill, SA_SIGINFO | SA_ONSTACK | SA_NODEFER, 0, 0 };
-        if (sc(SYS_rt_sigaction, SIGILL, (long)&k, 0, 8, 0, 0) == 0) active = 1;
+        if (sc(SYS_rt_sigaction, SIGILL, (long)&k, (long)&early_previous, 8, 0, 0) == 0) {
+            early_saved_valid = 1;
+            app_h = early_previous.h;
+            app_f = early_previous.f;
+            memset(&app_mask, 0, sizeof app_mask);
+            memcpy(&app_mask, &early_previous.mask, sizeof early_previous.mask);
+            app_valid = early_previous.h != (void *)SIG_DFL;
+            active = 1;
+        }
     }
     return early_target;
 }
@@ -804,14 +813,19 @@ static void disable_early(void) {
     if (!active) return;
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);
-    if (app_valid) {
-        if (app_f & SA_SIGINFO) sa.sa_sigaction = app_h;
-        else sa.sa_handler = app_h;
-        sa.sa_flags = (int)(app_f & ~(unsigned long)SA_RESTORER);
-        sa.sa_mask = app_mask;
-    } else {
-        sa.sa_handler = SIG_DFL;
-    }
+    if (app_replaced) {
+        if (app_valid) {
+            if (app_f & SA_SIGINFO) sa.sa_sigaction = app_h;
+            else sa.sa_handler = app_h;
+            sa.sa_flags = (int)(app_f & ~(unsigned long)SA_RESTORER);
+            sa.sa_mask = app_mask;
+        } else sa.sa_handler = SIG_DFL;
+    } else if (early_saved_valid) {
+        if (early_previous.f & SA_SIGINFO) sa.sa_sigaction = early_previous.h;
+        else sa.sa_handler = early_previous.h;
+        sa.sa_flags = (int)(early_previous.f & ~(unsigned long)SA_RESTORER);
+        memcpy(&sa.sa_mask, &early_previous.mask, sizeof early_previous.mask);
+    } else sa.sa_handler = SIG_DFL;
     if (real_sigaction(SIGILL, &sa, NULL) == 0) active = 0;
 }
 
