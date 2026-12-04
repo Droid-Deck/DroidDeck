@@ -366,6 +366,44 @@ void vkp_effects_forget_image(VkImage img) {
     g_context = saved;
 }
 
+VkImageView vkp_effects_framegen_image_view(VkImage img, int w, int h, VkFormat fmt) {
+    if (!g_dev || !img || w <= 0 || h <= 0 || fmt == VK_FORMAT_UNDEFINED) return VK_NULL_HANDLE;
+
+    for (int i = 0; i < FX_CONTEXTS; ++i) {
+        struct fx_context *ctx = &g_contexts[i];
+        if (ctx->scene.img == img && ctx->scene.view) return ctx->scene.view;
+        for (int j = 0; j < 2; ++j)
+            if (ctx->targets[j].img == img && ctx->targets[j].view) return ctx->targets[j].view;
+        if (ctx->mid.img == img && ctx->mid.view) return ctx->mid.view;
+        if (ctx->nissrc.img == img && ctx->nissrc.view) return ctx->nissrc.view;
+    }
+    if (g_smaa_edges.img == img && g_smaa_edges.view) return g_smaa_edges.view;
+    if (g_smaa_weights.img == img && g_smaa_weights.view) return g_smaa_weights.view;
+
+    /* The effects chain can bypass every pass and return the compositor's scene image
+     * directly. Keep a view for that image in the existing per-context cache so the
+     * normal image-forget path destroys it before the image itself. */
+    int saved = g_context;
+    g_context = 0;
+    if (g_scene.img != img || g_scene.view == VK_NULL_HANDLE ||
+        g_scene.w != w || g_scene.h != h) {
+        scene_release();
+        VkImageView view = make_view(img, fmt);
+        if (!view) {
+            g_context = saved;
+            return VK_NULL_HANDLE;
+        }
+        g_scene.img = img;
+        g_scene.view = view;
+        g_scene.w = w;
+        g_scene.h = h;
+        g_scene.ds = VK_NULL_HANDLE;
+    }
+    VkImageView result = g_scene.view;
+    g_context = saved;
+    return result;
+}
+
 void vkp_effects_release_generated_sources(void) {
     for (g_context = 1; g_context < FX_CONTEXTS; g_context++) scene_release();
     g_context = 0;
@@ -1026,13 +1064,18 @@ VkImage vkp_effects_run_generated(VkCommandBuffer cmd, VkImage scene, int scene_
     struct fx_source_state source_state = {0};
     VkImage result = effects_run(cmd, scene, scene_w, scene_h, out_w, out_h, res_w, res_h,
                                  VK_IMAGE_LAYOUT_GENERAL, &g_generated_settings, &source_state);
-    barrier(cmd, result, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
-            VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
-            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
-    if (result != scene)
+    if (result != scene) {
+        barrier(cmd, result, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
+                VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
         barrier(cmd, scene, source_state.layout, VK_IMAGE_LAYOUT_GENERAL,
                 source_state.stage, source_state.access,
                 VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
+    } else if (source_state.layout == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL) {
+        barrier(cmd, scene, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
+                VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+    }
     g_context = 0;
     return result;
 }

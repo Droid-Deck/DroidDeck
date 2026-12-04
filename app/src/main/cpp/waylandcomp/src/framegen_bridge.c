@@ -3,6 +3,7 @@
 #include "framegen_engine.h"
 #include "effects_chain.h"
 #include "vk_loader.h"
+#include "sc_layer.h"
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -36,7 +37,7 @@ static VkQueue g_queue;
 static uint32_t g_qfam;
 static _Atomic int g_dev_ready, g_dev_lost;
 static int g_features_enabled;
-static _Atomic int g_caps_lsfg_ok, g_caps_ddfg_ok;
+static _Atomic int g_caps_lsfg_ok, g_caps_ddfg_ok, g_caps_zero_ok;
 static VkPhysicalDeviceMemoryProperties g_memprops;
 static struct {
     PFN_vkCreateImage CreateImage;
@@ -87,9 +88,44 @@ static int64_t now_ns(void) {
     return (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
 }
 
+/* The pair the last run made, for the display probe and the pacer: when its real frame reached the
+ * compositor, the game moment each generated frame shows, and the refresh the pacer timed each for. */
+static _Atomic int g_pacer_on;
+static int g_layer_path;
+static int g_out_gens;
+static int64_t g_out_planned[VKP_FG_MAX_GENERATIONS + 1];
+static int64_t g_completion_issue;
+
+void vkp_framegen_set_pacer(int on) {
+    if (atomic_exchange(&g_pacer_on, on ? 1 : 0) != (on ? 1 : 0)) {
+        fge_pacer_reset();
+        FGLOG("ZeroFG pacer %s", on ? "on: frame generation times its frames itself" : "off: the display layer times them");
+    }
+}
+
+static int pacer_wanted(void) { return atomic_load(&g_pacer_on); }
+
+void vkp_framegen_pacer_abort(void) {
+    g_completion_issue = 0;
+    fge_pacer_reset();
+}
+
+void vkp_framegen_output_planned(int k, int gens, int64_t *planned) {
+    *planned = (k < 0 || k >= gens || k >= g_out_gens)
+        ? g_out_planned[g_out_gens] : g_out_planned[k];
+}
+
+void vkp_framegen_completed(void) {
+    if (!g_completion_issue) return;
+    fge_pacer_completed(g_completion_issue, now_ns());
+    g_completion_issue = 0;
+}
+
+void vkp_framegen_real_shown(int64_t planned_ns, int64_t shown_ns) { fge_pacer_shown(planned_ns, shown_ns); }
+
 
 void vkp_framegen_set_engine(int kind) {
-    if (kind != VKP_FG_ENGINE_LSFG && kind != VKP_FG_ENGINE_DDFG) kind = VKP_FG_ENGINE_LSFG;
+    if (kind != VKP_FG_ENGINE_LSFG && kind != VKP_FG_ENGINE_DDFG && kind != VKP_FG_ENGINE_ZEROFG) kind = VKP_FG_ENGINE_LSFG;
     atomic_store(&g_kind, kind);
     atomic_store(&g_failed_kind, -1);
     atomic_store(&g_cfg_dirty, 1);
@@ -116,6 +152,11 @@ void vkp_framegen_set_lsfg_cache_path(const char *path) {
         atomic_fetch_add(&g_cache_gen, 1);
     }
     pthread_mutex_unlock(&g_lock);
+}
+
+void vkp_framegen_set_layer_timing(int layer) {
+    g_layer_path = layer;
+    fge_set_layer_timing(layer);
 }
 
 void vkp_framegen_set_tuning(float flow_scale, float refresh_hz) {
@@ -146,15 +187,15 @@ static void mark_failed(int kind) {
 int vkp_framegen_problem(void) {
     if (!atomic_load(&g_dev_ready)) return -1;
     int kind = atomic_load(&g_kind);
-    int caps_ok = kind == VKP_FG_ENGINE_DDFG
-        ? atomic_load(&g_caps_ddfg_ok)
-        : atomic_load(&g_caps_lsfg_ok);
+    int caps_ok = kind == VKP_FG_ENGINE_ZEROFG ? atomic_load(&g_caps_zero_ok) :
+                  kind == VKP_FG_ENGINE_DDFG ? atomic_load(&g_caps_ddfg_ok) :
+                  atomic_load(&g_caps_lsfg_ok);
     if (!caps_ok) return 1;
     if (start_failed_for(kind)) return 2;
     if (g_engine_ok && g_engine_kind == kind && fge_unavailable()) return 2;
     return 0;
 }
-const char *vkp_framegen_caps_reason(void) { return fge_caps_reason(); }
+const char *vkp_framegen_caps_reason(void) { return fge_caps_reason(atomic_load(&g_kind)); }
 
 void vkp_framegen_stats(float out[6]) {
     float accepted = 0.0f, src = 0.0f, thermal = -1.0f;
@@ -187,12 +228,14 @@ void vkp_framegen_device_ready(VkDevice dev, VkQueue queue, uint32_t qfam, int f
     fge_device_ready(g_gipa, g_inst, g_pd, dev, queue, qfam, features_enabled);
     atomic_store(&g_caps_lsfg_ok, fge_caps_ok(VKP_FG_ENGINE_LSFG));
     atomic_store(&g_caps_ddfg_ok, fge_caps_ok(VKP_FG_ENGINE_DDFG));
+    atomic_store(&g_caps_zero_ok, fge_caps_ok(VKP_FG_ENGINE_ZEROFG));
     atomic_store(&g_dev_lost, 0);
     atomic_store(&g_dev_ready,
         vk.CreateImage && vk.CreateImageView && vk.CmdPipelineBarrier);
-    FGLOG("engines ready on the compositor's device: LSFG Native %s (%s), DD-FG Native %s",
-          fge_caps_ok(VKP_FG_ENGINE_LSFG) ? "available" : "unavailable", fge_caps_reason(),
-          fge_caps_ok(VKP_FG_ENGINE_DDFG) ? "available" : "unavailable");
+    FGLOG("engines ready on compositor device: LSFG %s, DD-FG %s, ZeroFG %s",
+          fge_caps_ok(VKP_FG_ENGINE_LSFG) ? "available" : "unavailable",
+          fge_caps_ok(VKP_FG_ENGINE_DDFG) ? "available" : "unavailable",
+          fge_caps_ok(VKP_FG_ENGINE_ZEROFG) ? "available" : "unavailable");
 }
 
 void vkp_framegen_device_lost(void) {
@@ -283,16 +326,18 @@ static int engine_usable(void) {
     int kind = atomic_load(&g_kind);
     int ready = atomic_load(&g_dev_ready);
     int lost = atomic_load(&g_dev_lost);
-    int caps_ok = kind == VKP_FG_ENGINE_DDFG
-        ? atomic_load(&g_caps_ddfg_ok)
-        : atomic_load(&g_caps_lsfg_ok);
+    int caps_ok = kind == VKP_FG_ENGINE_ZEROFG ? atomic_load(&g_caps_zero_ok) :
+                  kind == VKP_FG_ENGINE_DDFG ? atomic_load(&g_caps_ddfg_ok) :
+                  atomic_load(&g_caps_lsfg_ok);
     return ready && !lost && caps_ok && !start_failed_for(kind);
 }
 
 int vkp_framegen_format_ok(VkFormat fmt) {
-    if (fmt == VK_FORMAT_R8G8B8A8_UNORM) return 1;
     if (!g_dev_ready || g_dev_lost || format_refused(fmt)) return 0;
-    return fge_format_ok(fmt);
+    int kind = atomic_load(&g_kind);
+    if (kind == VKP_FG_ENGINE_ZEROFG) return fge_format_ok(VKP_FG_ENGINE_ZEROFG, fmt);
+    if (fmt == VK_FORMAT_R8G8B8A8_UNORM) return 1;
+    return fge_format_ok(kind, fmt);
 }
 
 static void refuse_format(VkFormat fmt, int kind, int w, int h, const char *what) {
@@ -377,11 +422,14 @@ static void log_arm_transition(int armed, int kind, int mult) {
 
 int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view, int w, int h,
                      VkFormat fmt, VkImage gens[VKP_FG_MAX_GENERATIONS]) {
-    (void)scene_view;
     int kind = atomic_load(&g_kind);
     int armed = atomic_load(&g_armed);
     int mult = atomic_load(&g_mult);
     g_planned = 0;
+    const int64_t issue = now_ns();
+    g_out_gens = 0;
+    memset(g_out_planned, 0, sizeof(g_out_planned));
+    g_completion_issue = 0;
     if (!armed || !engine_usable() || w <= 0 || h <= 0) { log_arm_transition(0, kind, mult); return 0; }
     if (!ensure_engine(kind)) { log_arm_transition(0, kind, mult); return 0; }
     log_arm_transition(1, kind, mult);
@@ -423,8 +471,31 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
 
     ++g_source_frames;
     const uint64_t game_frames = droiddeck_game_frames();
-    uint32_t n_gen = fge_plan(g_ring_n, game_frames ? game_frames : g_source_frames, g_presented_rate);
+    const uint64_t planning_sequence = game_frames ? game_frames : g_source_frames;
+    uint32_t n_gen = fge_plan(g_ring_n, planning_sequence, g_presented_rate);
     if (n_gen > g_ring_n) n_gen = g_ring_n;
+    if (kind == VKP_FG_ENGINE_ZEROFG && n_gen > 0 && !scene_view) {
+        scene_view = vkp_effects_framegen_image_view(scene, w, h, fmt);
+        if (!scene_view) {
+            static int view_warning;
+            if (!view_warning++) FGLOG("ZeroFG could not create a view for the source image; showing real frames only");
+            n_gen = 0;
+        }
+    }
+    fge_set_phases(NULL, 0);
+    if (kind == VKP_FG_ENGINE_ZEROFG && pacer_wanted() && g_layer_path) {
+        int64_t vsync = 0, period = 0;
+        sc_layer_timeline(&vsync, &period);
+        int64_t planned[VKP_FG_MAX_GENERATIONS + 1];
+        float phases[VKP_FG_MAX_GENERATIONS + 1];
+        const uint32_t count = period > 0
+            ? fge_pacer_plan((uint32_t)mult, period, vsync, issue, n_gen, planned, phases) : 0;
+        if (count >= 1 && count - 1 <= n_gen) {
+            n_gen = count - 1;
+            for (uint32_t i = 0; i < count; i++) g_out_planned[i] = planned[i];
+            fge_set_phases(phases, n_gen);
+        }
+    }
     g_planned = n_gen;
 
     VkImageMemoryBarrier bars[1 + VKP_FG_MAX_GENERATIONS];
@@ -452,21 +523,25 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
                           VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                           0, 0, NULL, 0, NULL, nb, bars);
 
-    fge_process(cmd, scene, (uint32_t)w, (uint32_t)h, n_gen);
+    fge_process(cmd, scene, scene_view, (uint32_t)w, (uint32_t)h, fmt, planning_sequence, n_gen);
     for (uint32_t g = 0; g < n_gen; g++) {
         fge_generate(cmd, g, n_gen, g_ring[g].img, g_ring[g].view, (uint32_t)w, (uint32_t)h);
         gens[g] = g_ring[g].img;
     }
     if (n_gen) {
         nb = 0;
+        const VkAccessFlags generated_access = kind == VKP_FG_ENGINE_ZEROFG
+            ? VK_ACCESS_MEMORY_WRITE_BIT : VK_ACCESS_SHADER_WRITE_BIT;
+        const VkPipelineStageFlags generated_stage = kind == VKP_FG_ENGINE_ZEROFG
+            ? VK_PIPELINE_STAGE_ALL_COMMANDS_BIT : VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
         for (uint32_t g = 0; g < n_gen; g++)
             bars[nb++] = (VkImageMemoryBarrier){
                 .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-                .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT, .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
+                .srcAccessMask = generated_access, .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
                 .oldLayout = VK_IMAGE_LAYOUT_GENERAL, .newLayout = VK_IMAGE_LAYOUT_GENERAL,
                 .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
                 .image = g_ring[g].img, .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
-        vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+        vk.CmdPipelineBarrier(cmd, generated_stage, VK_PIPELINE_STAGE_TRANSFER_BIT,
                               0, 0, NULL, 0, NULL, nb, bars);
         if (!g_generating_logged) {
             g_generating_logged = 1;
@@ -476,6 +551,8 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
                   fmt == VK_FORMAT_R16G16B16A16_SFLOAT ? ", FP16: the HDR picture" : "");
         }
     }
+    g_out_gens = (int)n_gen;
+    if (n_gen > 0) g_completion_issue = issue;
     return (int)n_gen;
 }
 

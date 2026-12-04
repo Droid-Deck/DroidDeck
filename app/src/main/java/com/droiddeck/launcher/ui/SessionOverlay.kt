@@ -482,6 +482,13 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
         }
     }
     LaunchedEffect(page) { host.open = null; appToChooseDisplay = null; managing = false }
+    LaunchedEffect(host.open) {
+        if (host.open == "frame-generation") repeat(24) {
+            androidx.compose.runtime.withFrameNanos { }
+            focus.request("frame-generation")
+            if (focus.focused == "frame-generation") return@LaunchedEffect
+        }
+    }
     LaunchedEffect(a.selectedGameProfileId) {
         if (host.open == "fex") host.open = null
     }
@@ -910,22 +917,29 @@ private fun DrawerPerformancePage(host: MenuHost, a: DrawerActions, track: (Stri
 
 
 @Composable
-private fun DrawerFrameGenPage(host: MenuHost, a: DrawerActions, track: (String) -> Modifier) {
+private fun DrawerFrameGenSettings(host: MenuHost, a: DrawerActions, track: (String) -> Modifier) {
     val fgLabel = FrameGen.label(LocalContext.current, a.frameGen)
     val scope = if (a.frameGenTargetGameId != null)
         "${stringResource(R.string.frame_gen_scope_game)} · ${a.frameGenTargetGameName ?: "ID ${a.frameGenTargetGameId}"}"
     else stringResource(R.string.frame_gen_scope_global)
 
     SettingsGroup(stringResource(R.string.frame_gen_title), compact = true, key = "frame-generation", detail = summary(fgLabel, scope)) {
-        SettingsRow(stringResource(R.string.frame_gen_title), scope, stacked = true, tightControlSpacing = true) {
-            FrameGenMenu(
-                a.frameGen, a.lossless, a.onFrameGenPick,
-                gameProfileId = a.frameGenTargetGameId,
-                hasGameOverride = a.hasGameOverride,
-                onResetGame = a.onFrameGenReset,
-            )
-        }
+        FrameGenMenu(
+            mode = a.frameGen,
+            lossless = a.lossless,
+            onPick = a.onFrameGenPick,
+
+            gameProfileId = a.frameGenTargetGameId,
+            hasGameOverride = a.hasGameOverride,
+            onResetGame = a.onFrameGenReset,
+            focusModifier = track("frame-generation"),
+        )
     }
+}
+
+@Composable
+private fun DrawerFrameGenPage(host: MenuHost, a: DrawerActions, track: (String) -> Modifier) {
+    DrawerFrameGenSettings(host, a, track)
 }
 
 

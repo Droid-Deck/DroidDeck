@@ -64,6 +64,7 @@ if (TARGET dxbc AND EXISTS ${DROIDDECK_FRAMEGEN_LSFG_DIR}/lsfg_engine.cpp
     message(STATUS "droiddeckwayland: frame-generation engines built in (LSFG Native, DD-FG Native)")
     target_sources(droiddeckwayland PRIVATE
             src/framegen_engine.cpp
+            src/framegen_zerofg.cpp
             ${DROIDDECK_FRAMEGEN_LSFG_DIR}/lsfg_probe.cpp
             ${DROIDDECK_FRAMEGEN_LSFG_DIR}/lsfg_dll.cpp
             ${DROIDDECK_FRAMEGEN_LSFG_DIR}/lsfg_dxbc.cpp
@@ -90,12 +91,12 @@ if (TARGET dxbc AND EXISTS ${DROIDDECK_FRAMEGEN_LSFG_DIR}/lsfg_engine.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/../framegen
     )
     target_compile_options(droiddeckwayland PRIVATE
-            $<$<COMPILE_LANGUAGE:CXX>:-std=c++17 -fvisibility=hidden>)
+            $<$<COMPILE_LANGUAGE:CXX>:-std=c++20 -fvisibility=hidden>)
     target_compile_definitions(droiddeckwayland PRIVATE
             DDFG_UPSTREAM="${DDFG_UPSTREAM}"
             DDFG_CHAIN_HASH="${DDFG_CHAIN_HASH}"
     )
-    target_link_libraries(droiddeckwayland dxbc atomic)
+    target_link_libraries(droiddeckwayland dxbc atomic zerofg::zerofg)
 else()
     message(STATUS "droiddeckwayland: frame-generation engines NOT built in (standalone build): stub")
     target_sources(droiddeckwayland PRIVATE src/framegen_engine_stub.c)

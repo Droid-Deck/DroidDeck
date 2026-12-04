@@ -11,6 +11,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -29,18 +33,22 @@ internal fun FrameGenMenu(
     onResetGame: () -> Unit = {},
     focusModifier: Modifier = Modifier,
     legacyButtons: Boolean = false,
+    listLayout: Boolean = false,
 ) {
     val need = stringResource(R.string.lsfg_needs_steam)
     val selectedEngine = mode.engine.takeIf { it != FrameGen.ENGINE_OFF }
     val offLabel = FrameGen.label(LocalContext.current, FrameGen.Mode.OFF)
     val colors = MaterialTheme.colorScheme
-    val engines = listOf(FrameGen.ENGINE_LSFG to "LSFG", FrameGen.ENGINE_DDFG to "DDFG")
+    val context = LocalContext.current
+    var pacerEnabled by remember { mutableStateOf(FrameGen.pacerEnabled(context)) }
+    val engines = listOf(FrameGen.ENGINE_LSFG to "LSFG", FrameGen.ENGINE_DDFG to "DDFG", FrameGen.ENGINE_ZEROFG to "ZeroFG")
 
     if (legacyButtons) {
         val context = LocalContext.current
         val options = buildList {
             add(FrameGen.Mode.OFF.copy(multiplier = mode.multiplier))
             (2..4).forEach { add(FrameGen.Mode(FrameGen.ENGINE_DDFG, it)) }
+            (2..4).forEach { add(FrameGen.Mode(FrameGen.ENGINE_ZEROFG, it)) }
             (2..4).forEach { add(FrameGen.Mode(FrameGen.ENGINE_LSFG, it)) }
             FrameGen.ADAPTIVE_TARGETS.forEach { add(FrameGen.Mode(FrameGen.ENGINE_LSFG, target = it)) }
         }
@@ -99,48 +107,85 @@ internal fun FrameGenMenu(
             ),
         ) { Text(offLabel) }
 
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val focusIndex = engines.indexOfFirst { (engine, _) ->
-                selectedEngine == engine || engine != FrameGen.ENGINE_LSFG || lossless.ready
-            }
-            engines.forEachIndexed { index, (engine, label) ->
-                val selected = selectedEngine == engine
-                val enabled = selected || engine != FrameGen.ENGINE_LSFG || lossless.ready
-                val pick = {
-                    onPick(if (selected) FrameGen.Mode.OFF.copy(multiplier = mode.multiplier) else FrameGen.Mode(engine, mode.multiplier.coerceIn(2, 4)))
+        if (listLayout) {
+            Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                engines.forEach { (engine, label) ->
+                    val selected = selectedEngine == engine
+                    val enabled = selected || engine != FrameGen.ENGINE_LSFG || lossless.ready
+                    val pick = {
+                        onPick(if (selected) FrameGen.Mode.OFF.copy(multiplier = mode.multiplier) else FrameGen.Mode(engine, mode.multiplier.coerceIn(2, 4)))
+                    }
+                    OutlinedButton(
+                        onClick = pick,
+                        enabled = enabled,
+                        modifier = Modifier.fillMaxWidth().controllerConfirm(enabled = enabled, onClick = pick),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = if (selected) colors.primary.copy(alpha = 0.16f) else colors.surface,
+                            contentColor = if (selected) colors.primary else colors.onSurface,
+                        ),
+                    ) { Text(label) }
                 }
-                OutlinedButton(
-                    onClick = pick,
-                    enabled = enabled,
-                    modifier = (if (index == focusIndex) focusModifier else Modifier)
-                        .weight(1f).controllerConfirm(enabled = enabled, onClick = pick),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = if (selected) colors.primary.copy(alpha = 0.16f) else colors.surface,
-                        contentColor = if (selected) colors.primary else colors.onSurface,
-                    ),
-                ) { Text(label) }
+            }
+        } else {
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val focusIndex = engines.indexOfFirst { (engine, _) ->
+                    selectedEngine == engine || engine != FrameGen.ENGINE_LSFG || lossless.ready
+                }
+                engines.forEachIndexed { index, (engine, label) ->
+                    val selected = selectedEngine == engine
+                    val enabled = selected || engine != FrameGen.ENGINE_LSFG || lossless.ready
+                    val pick = {
+                        onPick(if (selected) FrameGen.Mode.OFF.copy(multiplier = mode.multiplier) else FrameGen.Mode(engine, mode.multiplier.coerceIn(2, 4)))
+                    }
+                    OutlinedButton(
+                        onClick = pick,
+                        enabled = enabled,
+                        modifier = (if (index == focusIndex) focusModifier else Modifier)
+                            .weight(1f).controllerConfirm(enabled = enabled, onClick = pick),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = if (selected) colors.primary.copy(alpha = 0.16f) else colors.surface,
+                            contentColor = if (selected) colors.primary else colors.onSurface,
+                        ),
+                    ) { Text(label) }
+                }
             }
         }
 
-        if (selectedEngine != null) {
-            val multiplierEnabled = mode.engine != FrameGen.ENGINE_LSFG || lossless.ready
+        val multiplierEnabled = mode.engine != FrameGen.ENGINE_LSFG || lossless.ready
+        if (listLayout) {
+            Column(
+                Modifier.fillMaxWidth().padding(top = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                (2..4).forEach { multiplier ->
+                    val selected = mode.multiplier == multiplier && mode.target == 0
+                    val pickMultiplier = { onPick(mode.copy(multiplier = multiplier, target = 0)) }
+                    OutlinedButton(
+                        onClick = pickMultiplier,
+                        enabled = multiplierEnabled,
+                        modifier = Modifier.fillMaxWidth().controllerConfirm(enabled = multiplierEnabled, onClick = pickMultiplier),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = if (selected) colors.secondary.copy(alpha = 0.18f) else colors.surface,
+                            contentColor = if (selected) colors.secondary else colors.onSurface,
+                        ),
+                    ) { Text("${multiplier}×") }
+                }
+            }
+        } else {
             Row(
                 Modifier.fillMaxWidth().padding(top = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 (2..4).forEach { multiplier ->
                     val selected = mode.multiplier == multiplier && mode.target == 0
-                    val pickMultiplier = {
-                        onPick(mode.copy(multiplier = multiplier, target = 0))
-                    }
+                    val pickMultiplier = { onPick(mode.copy(multiplier = multiplier, target = 0)) }
                     OutlinedButton(
                         onClick = pickMultiplier,
                         enabled = multiplierEnabled,
-                        modifier = Modifier.weight(1f).controllerConfirm(
-                            enabled = multiplierEnabled,
-                            onClick = pickMultiplier,
-                        ),
+                        modifier = Modifier.weight(1f).controllerConfirm(enabled = multiplierEnabled, onClick = pickMultiplier),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         colors = ButtonDefaults.outlinedButtonColors(
                             containerColor = if (selected) colors.secondary.copy(alpha = 0.18f) else colors.surface,
@@ -150,6 +195,25 @@ internal fun FrameGenMenu(
                 }
             }
         }
+
+        val togglePacer = {
+            val enabled = !pacerEnabled
+            FrameGen.setPacer(context, enabled)
+            pacerEnabled = enabled
+        }
+        OutlinedButton(
+            onClick = togglePacer,
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                .controllerConfirm(onClick = togglePacer),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = if (pacerEnabled) colors.primary.copy(alpha = 0.16f) else colors.surface,
+                contentColor = if (pacerEnabled) colors.primary else colors.onSurface,
+            ),
+        ) {
+            Text("ZeroPacer" + if (pacerEnabled) " ✓" else "")
+        }
+
 
         if (selectedEngine == FrameGen.ENGINE_LSFG) {
             Row(
@@ -196,6 +260,5 @@ internal fun FrameGenMenu(
                 Text(stringResource(R.string.comp_game_use_general) + if (hasGameOverride) "" else " ✓")
             }
         }
-
     }
 }
