@@ -14,7 +14,12 @@ SOURCE = "Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp"
 HEADER = "Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h"
 
 KERNEL_NAMES = {"pread_64": "pread64", "pwrite_64": "pwrite64", "prlimit_64": "prlimit64"}
-NEWER_SYSCALLS = {"mseal": 462, "setxattrat": 463, "getxattrat": 464, "listxattrat": 465, "removexattrat": 466}
+NEWER_SYSCALLS = {
+    "futex_wake": 454, "futex_wait": 455, "futex_requeue": 456, "statmount": 457, "listmount": 458,
+    "lsm_get_self_attr": 459, "lsm_set_self_attr": 460, "lsm_list_modules": 461,
+    "mseal": 462, "setxattrat": 463, "getxattrat": 464, "listxattrat": 465, "removexattrat": 466,
+}
+OLDEST_HEADERS_LAST_SYSCALL = 453
 
 PRELUDE = r"""
 #include <algorithm>
@@ -35,6 +40,7 @@ PRELUDE = r"""
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <sys/uio.h>
+#include <type_traits>
 #include <unistd.h>
 namespace fextl { template<typename T> using vector = std::vector<T>; }
 namespace FEXCore {
@@ -62,8 +68,16 @@ inline void SetArmReg(void* UContext, uint32_t Reg, uint64_t Value) { static_cas
 namespace FEX::HLE {
 inline bool HasSyscallError(uint64_t Result) { return Result >= 0xFFFF'FFFF'FFFF'0001ULL; }
 namespace FaultSafeUserMemAccess {
-inline size_t CopyFromUser(void* Dest, const void* Src, size_t Size) { std::memcpy(Dest, Src, Size); return 0; }
-inline size_t CopyToUser(void* Dest, const void* Src, size_t Size) { std::memcpy(Dest, Src, Size); return 0; }
+inline size_t CopyFromUser(void* Dest, const void* Src, size_t Size) {
+  struct iovec Local {Dest, Size};
+  struct iovec Remote {const_cast<void*>(Src), Size};
+  return Size == 0 || process_vm_readv(getpid(), &Local, 1, &Remote, 1, 0) == static_cast<ssize_t>(Size) ? 0 : Size;
+}
+inline size_t CopyToUser(void* Dest, const void* Src, size_t Size) {
+  struct iovec Local {const_cast<void*>(Src), Size};
+  struct iovec Remote {Dest, Size};
+  return Size == 0 || process_vm_writev(getpid(), &Local, 1, &Remote, 1, 0) == static_cast<ssize_t>(Size) ? 0 : Size;
+}
 }
 namespace x64 {
 ENUM
@@ -76,6 +90,15 @@ using namespace FEX::HLE::GuestHighMemory;
 namespace Sys = FEX::HLE::x64;
 static void Show(const char* Name, uint64_t Value) { std::printf("%s %llx\n", Name, static_cast<unsigned long long>(Value)); }
 static uint64_t Call(uint32_t Syscall, uint64_t* Args, ArgumentStorage* Storage) { return TranslateSyscallArguments(Syscall, Args, 6, Storage); }
+template<typename Arguments>
+static uint64_t FinishResult(uint64_t Result, Arguments* Storage) {
+  if constexpr (std::is_void_v<decltype(FinishSyscallArguments(Result, Storage))>) {
+    FinishSyscallArguments(Result, Storage);
+    return Result;
+  } else {
+    return FinishSyscallArguments(Result, Storage);
+  }
+}
 int main() {
   const uint64_t Page = 4096;
   const uint64_t High = TaskTop - Page;
@@ -665,6 +688,150 @@ int main() {
   FindLocked(Mapped, &Part);
   Show("map_readonly_size", Part.Size);
   Show("map_readonly_entries", Count.load() - MappedEntries);
+
+  auto* Order = static_cast<uint8_t*>(mmap(nullptr, 5 * Page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+  const uint64_t OrderHost = reinterpret_cast<uint64_t>(Order);
+  const uint64_t Ordered = 0x770000000000ULL;
+  const uint32_t OrderEntries = Count.load();
+  AddEntry(Ordered + Page, Page, OrderHost + Page, false, PROT_READ);
+  AddEntry(Ordered + 3 * Page, Page, OrderHost + 4 * Page, false, PROT_READ);
+  AddEntry(Ordered, Page, OrderHost, false, PROT_READ);
+  AddEntry(Ordered + 2 * Page, Page, OrderHost + 3 * Page, false, PROT_READ);
+  Show("slot_order_restore", Protect(Ordered, 4 * Page, PROT_READ | PROT_WRITE));
+  Show("slot_order_entries", Count.load() - OrderEntries);
+  FindLocked(Ordered + 2 * Page, &Part);
+  Show("slot_order_second_size", Part.Size);
+
+  ArgumentStorage Widths;
+  uint64_t GroupsWide[6] = {(1ULL << 32) + 1, Single + Page - 4, 0, 0, 0, 0};
+  Show("getgroups_wide_result", Call(Sys::SYSCALL_x64_getgroups, GroupsWide, &Widths));
+  Show("getgroups_wide_list", GroupsWide[1] - Base);
+  uint64_t GroupsNegative[6] = {0xffffffffULL, Single + Page - 4, 0, 0, 0, 0};
+  Show("getgroups_negative_result", Call(Sys::SYSCALL_x64_getgroups, GroupsNegative, &Widths));
+  uint64_t GroupsLarge[6] = {(1ULL << 32) + 2, Single + Page - 4, 0, 0, 0, 0};
+  Show("getgroups_large_result", Call(Sys::SYSCALL_x64_getgroups, GroupsLarge, &Widths));
+  uint64_t PollWide[6] = {Single + Page - 8, (1ULL << 32) + 1, 0, 0, 0, 0};
+  Show("poll_wide_result", Call(Sys::SYSCALL_x64_poll, PollWide, &Widths));
+  uint64_t EpollNegative[6] = {3, Single + Page - 12, 0xffffffffULL, 0, 0, 0};
+  Show("epoll_negative_result", Call(Sys::SYSCALL_x64_epoll_wait, EpollNegative, &Widths));
+  ArgumentStorage NegativeReap;
+  uint64_t EventsNegative[6] = {1, 1, static_cast<uint64_t>(-1), Single, 0, 0};
+  Show("io_getevents_negative_result", Call(Sys::SYSCALL_x64_io_getevents, EventsNegative, &NegativeReap));
+
+  struct iovec PrefixVectors[2] = {{reinterpret_cast<void*>(Single + 256), 32}, {reinterpret_cast<void*>(Split + Page - 8), 16}};
+  struct mmsghdr Prefix[2] {};
+  Prefix[0].msg_hdr.msg_iov = &PrefixVectors[0];
+  Prefix[0].msg_hdr.msg_iovlen = 1;
+  Prefix[1].msg_hdr.msg_iov = &PrefixVectors[1];
+  Prefix[1].msg_hdr.msg_iovlen = 1;
+  ArgumentStorage PrefixBatch;
+  uint64_t PrefixArgs[6] = {3, reinterpret_cast<uint64_t>(Prefix), 2, 0, 0, 0};
+  Show("sendmmsg_prefix_result", Call(Sys::SYSCALL_x64_sendmmsg, PrefixArgs, &PrefixBatch));
+  Show("sendmmsg_prefix_count", PrefixArgs[2]);
+  ArgumentStorage PrefixBad;
+  uint64_t PrefixBadArgs[6] = {3, reinterpret_cast<uint64_t>(&Prefix[1]), 1, 0, 0, 0};
+  Show("sendmmsg_first_bad_result", Call(Sys::SYSCALL_x64_sendmmsg, PrefixBadArgs, &PrefixBad));
+  ArgumentStorage ApartBatch;
+  uint64_t HeadersApart[6] = {3, Split + Page - sizeof(struct mmsghdr), 2, 0, 0, 0};
+  Show("sendmmsg_headers_apart_result", Call(Sys::SYSCALL_x64_sendmmsg, HeadersApart, &ApartBatch));
+  Show("sendmmsg_headers_apart_count", HeadersApart[2]);
+
+  struct iovec MovingVector = {reinterpret_cast<void*>(Single + 256), 32};
+  const uint64_t Moving = 0x760000000000ULL;
+  Map(Moving, Page, PROT_READ | PROT_WRITE, Anonymous, -1, 0);
+  uint64_t OldHost {};
+  TranslateRange(Moving, Page, &OldHost);
+  auto* MovingHeaders = reinterpret_cast<struct mmsghdr*>(OldHost);
+  MovingHeaders[0] = {};
+  MovingHeaders[0].msg_hdr.msg_iov = &MovingVector;
+  MovingHeaders[0].msg_hdr.msg_iovlen = 1;
+  ArgumentStorage MovingBatch;
+  uint64_t MovingArgs[6] = {3, Moving, 1, 0, 0, 0};
+  Show("moved_result", Call(Sys::SYSCALL_x64_sendmmsg, MovingArgs, &MovingBatch));
+  reinterpret_cast<struct mmsghdr*>(MovingArgs[1])[0].msg_len = 32;
+  Unmap(Moving, Page);
+  auto* Unrelated = static_cast<struct mmsghdr*>(mmap(reinterpret_cast<void*>(OldHost), Page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0));
+  Map(Moving, Page, PROT_READ | PROT_WRITE, Anonymous, -1, 0);
+  uint64_t NewHost {};
+  TranslateRange(Moving, Page, &NewHost);
+  Show("moved_finish", FinishResult(1, &MovingBatch));
+  Show("moved_unrelated_placed", reinterpret_cast<uint64_t>(Unrelated) == OldHost && NewHost != OldHost);
+  Show("moved_unrelated_length", Unrelated[0].msg_len);
+  Show("moved_new_length", reinterpret_cast<struct mmsghdr*>(NewHost)[0].msg_len);
+
+  const uint64_t Sealed = 0x750000000000ULL;
+  Map(Sealed, 2 * Page, PROT_READ | PROT_WRITE, Anonymous, -1, 0);
+  uint64_t SealedHost {};
+  TranslateRange(Sealed, 2 * Page, &SealedHost);
+  auto* SealedHeaders = reinterpret_cast<struct mmsghdr*>(SealedHost + Page - sizeof(struct mmsghdr));
+  for (int i = 0; i < 2; ++i) {
+    SealedHeaders[i] = {};
+    SealedHeaders[i].msg_hdr.msg_iov = &MovingVector;
+    SealedHeaders[i].msg_hdr.msg_iovlen = 1;
+  }
+  Protect(Sealed + Page, Page, PROT_READ);
+  ArgumentStorage SealedBatch;
+  uint64_t SealedArgs[6] = {3, Sealed + Page - sizeof(struct mmsghdr), 2, 0, 0, 0};
+  Show("sealed_result", Call(Sys::SYSCALL_x64_sendmmsg, SealedArgs, &SealedBatch));
+  auto* SealedCopy = reinterpret_cast<struct mmsghdr*>(SealedArgs[1]);
+  SealedCopy[0].msg_len = 32;
+  SealedCopy[1].msg_len = 32;
+  Show("sealed_finish", FinishResult(2, &SealedBatch));
+  Show("sealed_first_length", SealedHeaders[0].msg_len);
+  Show("sealed_second_length", SealedHeaders[1].msg_len);
+  ArgumentStorage SealedOnly;
+  uint64_t SealedOnlyArgs[6] = {3, Sealed + Page, 1, 0, 0, 0};
+  Show("sealed_only_result", Call(Sys::SYSCALL_x64_sendmmsg, SealedOnlyArgs, &SealedOnly));
+  reinterpret_cast<struct mmsghdr*>(SealedOnlyArgs[1])[0].msg_len = 32;
+  Show("sealed_only_finish", FinishResult(1, &SealedOnly));
+
+  ArgumentStorage Embedded;
+  uint8_t* SplitEnd = Backing + 3 * Page;
+  const uint32_t Sizes32[] = {64, 0, 72};
+  const char* PerfNames[] = {"perf_attr_fits_result", "perf_attr_default_result", "perf_attr_large_result"};
+  for (int i = 0; i < 3; ++i) {
+    std::memcpy(SplitEnd - 64 + 4, &Sizes32[i], 4);
+    uint64_t PerfArgs[6] = {Split + Page - 64, 0, static_cast<uint64_t>(-1), static_cast<uint64_t>(-1), 0, 0};
+    Show(PerfNames[i], Call(Sys::SYSCALL_x64_perf_event_open, PerfArgs, &Embedded));
+  }
+  const uint32_t SchedSizes[] = {48, 56};
+  const char* SchedNames[] = {"sched_attr_fits_result", "sched_attr_large_result"};
+  for (int i = 0; i < 2; ++i) {
+    std::memcpy(SplitEnd - 48, &SchedSizes[i], 4);
+    uint64_t SchedArgs[6] = {0, Split + Page - 48, 0, 0, 0, 0};
+    Show(SchedNames[i], Call(Sys::SYSCALL_x64_sched_setattr, SchedArgs, &Embedded));
+  }
+  const uint32_t CapHeader1[2] = {0x19980330, 0};
+  const uint32_t CapHeader3[2] = {0x20080522, 0};
+  uint64_t CapV1[6] = {reinterpret_cast<uint64_t>(CapHeader1), Split + Page - 12, 0, 0, 0, 0};
+  Show("capget_v1_result", Call(Sys::SYSCALL_x64_capget, CapV1, &Embedded));
+  Show("capget_v1_data", CapV1[1] - Base);
+  uint64_t CapV3[6] = {reinterpret_cast<uint64_t>(CapHeader3), Split + Page - 12, 0, 0, 0, 0};
+  Show("capget_v3_result", Call(Sys::SYSCALL_x64_capget, CapV3, &Embedded));
+  uint64_t CapSetV3[6] = {reinterpret_cast<uint64_t>(CapHeader3), Split + Page - 12, 0, 0, 0, 0};
+  Show("capset_v3_result", Call(Sys::SYSCALL_x64_capset, CapSetV3, &Embedded));
+  const uint32_t HandleBytes[] = {8, 16};
+  const char* HandleNames[] = {"name_to_handle_fits_result", "name_to_handle_large_result"};
+  const char* OpenNames[] = {"open_by_handle_fits_result", "open_by_handle_large_result"};
+  int MountId = 0;
+  for (int i = 0; i < 2; ++i) {
+    std::memcpy(SplitEnd - 16, &HandleBytes[i], 4);
+    uint64_t HandleArgs[6] = {static_cast<uint64_t>(AT_FDCWD), reinterpret_cast<uint64_t>("x"), Split + Page - 16, reinterpret_cast<uint64_t>(&MountId), 0, 0};
+    Show(HandleNames[i], Call(Sys::SYSCALL_x64_name_to_handle_at, HandleArgs, &Embedded));
+    uint64_t OpenArgs[6] = {3, Split + Page - 16, 0, 0, 0, 0};
+    Show(OpenNames[i], Call(Sys::SYSCALL_x64_open_by_handle_at, OpenArgs, &Embedded));
+  }
+  const uint32_t RequestSizes[] = {24, 32};
+  const char* RequestNames[] = {"statmount_fits_result", "statmount_large_result"};
+  for (int i = 0; i < 2; ++i) {
+    std::memcpy(SplitEnd - 24, &RequestSizes[i], 4);
+    uint64_t RequestArgs[6] = {Split + Page - 24, 0, 0, 0, 0, 0};
+    Show(RequestNames[i], Call(Sys::SYSCALL_x64_statmount, RequestArgs, &Embedded));
+  }
+  uint64_t PathRule[6] = {3, 1, Split + Page - 12, 0, 0, 0};
+  Show("landlock_path_result", Call(Sys::SYSCALL_x64_landlock_add_rule, PathRule, &Embedded));
+  uint64_t PortRule[6] = {3, 2, Split + Page - 12, 0, 0, 0};
+  Show("landlock_port_result", Call(Sys::SYSCALL_x64_landlock_add_rule, PortRule, &Embedded));
   return 0;
 }
 """
@@ -745,7 +912,7 @@ def harness():
         "uint64_t ToGuest(",
         "bool TranslateRange(",
         "uint64_t TranslateSyscallArguments(",
-        "void FinishSyscallArguments(",
+        ("void FinishSyscallArguments(", "uint64_t FinishSyscallArguments("),
     ))
     body = "namespace FEX::HLE::GuestHighMemory {\nnamespace {\n" + hidden + "\n}\n" + public + "\n}\n"
     stubs = STUBS.replace("ENUM", syscall_enum(hidden + MAIN))
@@ -809,7 +976,7 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertEqual(self.value("poll_split_result"), self.efault())
         self.assertEqual(self.value("poll_fits_result"), 0)
         self.assertEqual(self.value("poll_joined_result"), 0)
-        self.assertEqual(self.value("poll_huge_result"), self.efault())
+        self.assertEqual(self.value("poll_huge_result"), 0)
         self.assertEqual(self.value("epoll_split_result"), self.efault())
         self.assertEqual(self.value("epoll_fits_result"), 0)
         self.assertEqual(self.value("select_split_result"), self.efault())
@@ -846,6 +1013,9 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertEqual(self.value("toggle_failures"), 0)
         self.assertEqual(self.value("toggle_entries"), 0)
         self.assertEqual(self.value("toggle_pages"), 1100)
+        self.assertEqual(self.value("slot_order_restore"), 0)
+        self.assertEqual(self.value("slot_order_entries"), 2)
+        self.assertEqual(self.value("slot_order_second_size"), 2 * 4096)
 
     def test_counted_arrays_must_map_to_one_host_range(self):
         self.assertEqual(self.value("semop_split_result"), self.efault())
@@ -871,7 +1041,7 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertEqual(self.value("recvmmsg_guest_iov"), 1)
         self.assertEqual(self.value("recvmmsg_wide_result"), 0)
         self.assertEqual(self.value("recvmmsg_wide_count"), 1024)
-        self.assertEqual(self.value("sendmmsg_split_result"), self.efault())
+        self.assertEqual(self.value("sendmmsg_split_result"), 0)
 
     def test_fixed_size_pointers_must_map_to_one_host_range(self):
         self.assertEqual(self.value("fstat_split_result"), self.efault())
@@ -960,6 +1130,68 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertEqual(self.value("futex_waitv_split_result"), self.efault())
         self.assertEqual(self.value("futex_requeue_result"), 0)
         self.assertEqual(self.value("futex_requeue_second"), 128)
+
+    def test_counts_follow_the_kernel_argument_width(self):
+        self.assertEqual(self.value("getgroups_wide_result"), 0)
+        self.assertEqual(self.value("getgroups_wide_list"), 4096 - 4)
+        self.assertEqual(self.value("getgroups_negative_result"), 0)
+        self.assertEqual(self.value("getgroups_large_result"), self.efault())
+        self.assertEqual(self.value("poll_wide_result"), 0)
+        self.assertEqual(self.value("epoll_negative_result"), 0)
+        self.assertEqual(self.value("io_getevents_negative_result"), 0)
+
+    def test_message_batches_keep_the_translated_prefix(self):
+        self.assertEqual(self.value("sendmmsg_prefix_result"), 0)
+        self.assertEqual(self.value("sendmmsg_prefix_count"), 1)
+        self.assertEqual(self.value("sendmmsg_first_bad_result"), self.efault())
+        self.assertEqual(self.value("sendmmsg_headers_apart_result"), 0)
+        self.assertEqual(self.value("sendmmsg_headers_apart_count"), 2)
+
+    def test_message_results_return_through_the_current_guest_mapping(self):
+        self.assertEqual(self.value("moved_result"), 0)
+        self.assertEqual(self.value("moved_unrelated_placed"), 1)
+        self.assertEqual(self.value("moved_finish"), 1)
+        self.assertEqual(self.value("moved_unrelated_length"), 0)
+        self.assertEqual(self.value("moved_new_length"), 32)
+
+    def test_unwritable_message_lengths_are_not_counted(self):
+        self.assertEqual(self.value("sealed_result"), 0)
+        self.assertEqual(self.value("sealed_finish"), 1)
+        self.assertEqual(self.value("sealed_first_length"), 32)
+        self.assertEqual(self.value("sealed_second_length"), 0)
+        self.assertEqual(self.value("sealed_only_result"), 0)
+        self.assertEqual(self.value("sealed_only_finish"), self.efault())
+
+    def test_structures_are_sized_by_their_own_size_fields(self):
+        self.assertEqual(self.value("perf_attr_fits_result"), 0)
+        self.assertEqual(self.value("perf_attr_default_result"), 0)
+        self.assertEqual(self.value("perf_attr_large_result"), self.efault())
+        self.assertEqual(self.value("sched_attr_fits_result"), 0)
+        self.assertEqual(self.value("sched_attr_large_result"), self.efault())
+        self.assertEqual(self.value("capget_v1_result"), 0)
+        self.assertEqual(self.value("capget_v1_data"), 3 * 4096 - 12)
+        self.assertEqual(self.value("capget_v3_result"), self.efault())
+        self.assertEqual(self.value("capset_v3_result"), self.efault())
+        self.assertEqual(self.value("name_to_handle_fits_result"), 0)
+        self.assertEqual(self.value("name_to_handle_large_result"), self.efault())
+        self.assertEqual(self.value("open_by_handle_fits_result"), 0)
+        self.assertEqual(self.value("open_by_handle_large_result"), self.efault())
+        self.assertEqual(self.value("statmount_fits_result"), 0)
+        self.assertEqual(self.value("statmount_large_result"), self.efault())
+        self.assertEqual(self.value("landlock_path_result"), 0)
+        self.assertEqual(self.value("landlock_port_result"), self.efault())
+
+    def test_newer_syscalls_have_fallback_numbers(self):
+        names = set(re.findall(r"SYSCALL_x64_(\w+)", "\n".join(added_lines(PATCH.read_text(), SOURCE))))
+        headers = [Path("/usr/include/x86_64-linux-gnu/asm/unistd_64.h"), Path("/usr/include/asm/unistd_64.h")]
+        header = next((path for path in headers if path.exists()), None)
+        if header is None:
+            self.skipTest("needs x86-64 syscall headers")
+        numbers = {name: int(number) for name, number in re.findall(r"#define __NR_(\w+) (\d+)", header.read_text())}
+        for name in sorted(names):
+            number = numbers.get(KERNEL_NAMES.get(name, name))
+            if number is not None and number > OLDEST_HEADERS_LAST_SYSCALL:
+                self.assertEqual(NEWER_SYSCALLS.get(name), number, name)
 
     def test_new_mappings_merge_with_matching_neighbours(self):
         self.assertEqual(self.value("map_result"), 0)
