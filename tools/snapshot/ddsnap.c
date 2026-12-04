@@ -128,6 +128,8 @@ struct snap_obj {
   int32_t sotype, sodomain, listening, external;
   int32_t namelen;        // OBJ_UNIX: bound name for listeners
   char name[110];
+  int32_t peer_namelen;   // OBJ_UNIX leaving the set: the server's name it is connected to
+  char peer_name[110];
   uint64_t data_off, data_len;  // pending bytes for pipes and sockets, contents for memfiles
   uint64_t size;
   int64_t evcount;
@@ -363,20 +365,59 @@ static int seized_has(pid_t tid) {
   return 0;
 }
 
+static int process_alive(pid_t pid) {
+  char path[64], text[512];
+  snprintf(path, sizeof(path), "/proc/%d/stat", pid);
+  if (read_text(path, text, sizeof(text)) <= 0) return 0;
+  char *s = strrchr(text, ')');
+  return s && s[2] != 'Z' && s[2] != 'X';
+}
+
+static int task_alive(pid_t pid, pid_t tid) {
+  char path[96], text[512];
+  snprintf(path, sizeof(path), "/proc/%d/task/%d/stat", pid, tid);
+  if (read_text(path, text, sizeof(text)) <= 0) return 0;
+  char *s = strrchr(text, ')');
+  return s && s[2] != 'Z' && s[2] != 'X';
+}
+
+// Returns the threads newly stopped, or -1 when the process exited before it could be stopped.
 static int seize_process(pid_t pid) {
   char path[64];
   snprintf(path, sizeof(path), "/proc/%d/task", pid);
   DIR *d = opendir(path);
-  if (!d) die("open %s", path);
+  if (!d) return process_alive(pid) ? (die("open %s", path), 0) : -1;
   int added = 0;
   struct dirent *e;
   while ((e = readdir(d))) {
     pid_t tid = (pid_t)atoi(e->d_name);
     if (tid <= 0 || seized_has(tid)) continue;
     if (nseized == (int)(sizeof(seized) / sizeof(seized[0]))) die("too many threads");
-    if (ptrace(PTRACE_SEIZE, tid, 0, 0) != 0) {
-      if (errno == ESRCH) continue;
-      die("seize %d: %s", tid, strerror(errno));
+    // The kernel refuses exiting threads (EPERM) and threads in the middle of an exec for a moment.
+    int ok = 0, err = 0;
+    for (int tries = 0; tries < 40; tries++) {
+      if (ptrace(PTRACE_SEIZE, tid, 0, 0) == 0) {
+        ok = 1;
+        break;
+      }
+      err = errno;
+      if (err != EPERM && err != ESRCH) die("seize %d: %s", tid, strerror(err));
+      if (err == ESRCH || !task_alive(pid, tid)) break;
+      struct timespec t = {0, 50 * 1000000};
+      nanosleep(&t, NULL);
+    }
+    if (!ok) {
+      if (task_alive(pid, tid)) {
+        char path[96], text[512] = "";
+        snprintf(path, sizeof(path), "/proc/%d/task/%d/stat", pid, tid);
+        read_text(path, text, sizeof(text));
+        die("seize %d of %d: %s (%s)", tid, pid, strerror(err), text);
+      }
+      if (tid == pid) {
+        closedir(d);
+        return -1;
+      }
+      continue;
     }
     if (ptrace(PTRACE_INTERRUPT, tid, 0, 0) != 0) die("interrupt %d", tid);
     int status;
@@ -673,7 +714,11 @@ static int classify(int ofd, const char *link, const char *info, int owner_index
         memset(&a, 0, sizeof(a));
         int connected = getpeername(ofd, (struct sockaddr *)&a, &al) == 0;
         // A peer with a name is a server; it is inside the set only if one of the set's listeners has that name.
-        if (connected && al > sizeof(sa_family_t)) o->external = 1;
+        if (connected && al > sizeof(sa_family_t)) {
+          o->external = 1;
+          o->peer_namelen = (int)(al - sizeof(sa_family_t));
+          memcpy(o->peer_name, a.sun_path, (size_t)o->peer_namelen);
+        }
         if (!connected && o->sotype == SOCK_STREAM) o->external = 2;  // unconnected
       }
       int d = (int)syscall(SYS_fcntl, ofd, F_DUPFD_CLOEXEC, 0);
@@ -970,6 +1015,27 @@ static int vk_checkpoint(pid_t pid, uint64_t control) {
   return -1;
 }
 
+static pid_t parent_of(pid_t pid) {
+  char path[64], text[512];
+  snprintf(path, sizeof(path), "/proc/%d/stat", pid);
+  if (read_text(path, text, sizeof(text)) <= 0) return 0;
+  char *s = strrchr(text, ')');
+  int ppid = 0;
+  if (s) sscanf(s + 2, "%*c %d", &ppid);
+  return ppid;
+}
+
+// This process and the ones named with --exclude stay out of a dump, with their descendants.
+static pid_t excluded[17];
+static int nexcluded;
+
+static int is_excluded(pid_t pid) {
+  for (int depth = 0; pid > 1 && depth < 64; pid = parent_of(pid), depth++)
+    for (int i = 0; i < nexcluded; i++)
+      if (pid == excluded[i]) return 1;
+  return 0;
+}
+
 static void collect_set(pid_t *roots, int nroots, pid_t *list, int *count) {
   *count = 0;
   for (int i = 0; i < nroots; i++) list[(*count)++] = roots[i];
@@ -984,14 +1050,9 @@ static void collect_set(pid_t *roots, int nroots, pid_t *list, int *count) {
       for (int i = 0; i < *count; i++)
         if (list[i] == pid) have = 1;
       if (have) continue;
-      char path[64], text[1024];
-      snprintf(path, sizeof(path), "/proc/%d/stat", pid);
-      if (read_text(path, text, sizeof(text)) <= 0) continue;
-      char *s = strrchr(text, ')');
-      int ppid = 0;
-      if (s) sscanf(s + 2, "%*c %d", &ppid);
+      pid_t ppid = parent_of(pid);
       for (int i = 0; i < *count; i++)
-        if (list[i] == ppid && *count < MAX_PROCS) {
+        if (list[i] == ppid && *count < MAX_PROCS && !is_excluded(pid)) {
           list[(*count)++] = pid;
           changed = 1;
           break;
@@ -999,6 +1060,28 @@ static void collect_set(pid_t *roots, int nroots, pid_t *list, int *count) {
     }
     if (d) closedir(d);
   }
+}
+
+// Every guest process of the session (they all load the session preload) that is not excluded.
+static int session_processes(pid_t *out, int max) {
+  int n = 0;
+  DIR *d = opendir("/proc");
+  struct dirent *e;
+  while (d && (e = readdir(d)) && n < max) {
+    pid_t pid = (pid_t)atoi(e->d_name);
+    if (pid <= 0 || is_excluded(pid) || !process_alive(pid)) continue;
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/%d/maps", pid);
+    FILE *f = fopen(path, "r");
+    if (!f) continue;
+    char line[1024];
+    int guest = 0;
+    while (!guest && fgets(line, sizeof(line), f)) guest = strstr(line, "/libddsession.so") != NULL;
+    fclose(f);
+    if (guest) out[n++] = pid;
+  }
+  if (d) closedir(d);
+  return n;
 }
 
 static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
@@ -1019,11 +1102,25 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
     if (vk_controls[i] && vk_checkpoint(list[i], vk_controls[i]) != 0) die("process %d's GPU state could not be saved", list[i]);
     if (vk_controls[i]) say("GPU state of %d saved", list[i]);
   }
-  // Stop everything before reading anything: the processes share objects.
+  // Stop everything before reading anything: the processes share objects. Processes keep forking and
+  // exiting until they are stopped, so this repeats until the set holds still.
   for (int again = 1; again;) {
     again = 0;
-    for (int i = 0; i < count; i++)
-      if (seize_process(list[i]) > 0) again = 1;
+    for (int i = 0; i < count; i++) {
+      int r = seize_process(list[i]);
+      if (r < 0) {
+        say("process %d exited before it was stopped", list[i]);
+        list[i--] = list[--count];
+        uint64_t c = vk_controls[i + 1];
+        vk_controls[i + 1] = vk_controls[count];
+        vk_controls[count] = c;
+        continue;
+      }
+      if (r > 0) again = 1;
+    }
+    int before = count;
+    collect_set(list, count, list, &count);
+    if (count != before) again = 1;
   }
   set.magic = SNAP_MAGIC;
   set.nprocs = count;
@@ -1247,6 +1344,52 @@ static void load_proc(int index) {
   syscall(SYS_close, in);
 }
 
+static const char *sockname(const char *name, int len) {
+  static char out[2][128];
+  static int which;
+  char *o = out[which ^= 1];
+  if (len <= 0) return "(unnamed)";
+  if (len > 110) len = 110;
+  if (name[0] == 0) {
+    snprintf(o, 128, "@%.*s", len - 1, name + 1);
+  } else {
+    snprintf(o, 128, "%.*s", (int)strnlen(name, (size_t)len), name);
+  }
+  return o;
+}
+
+// Prints a snapshot's processes and the sockets that leave it.
+static int cmd_info(void) {
+  load_set();
+  static const char *kinds[] = {"pipe", "unix", "socket", "eventfd", "timerfd", "signalfd", "epoll", "inotify", "memfile",
+                                "dev", "pidfd", "null"};
+  int counts[OBJ_NULL + 1] = {0};
+  for (int i = 0; i < set.nobjs; i++)
+    if (objs[i].kind >= 0 && objs[i].kind <= OBJ_NULL) counts[objs[i].kind]++;
+  printf("%d processes, %d objects:", set.nprocs, set.nobjs);
+  for (int k = 0; k <= OBJ_NULL; k++)
+    if (counts[k]) printf(" %d %s", counts[k], kinds[k]);
+  printf("\n");
+  for (int i = 0; i < set.nprocs; i++) {
+    struct snap_proc *p = &procs[i];
+    load_proc(i);
+    printf("%3d pid %-6d parent %-3d %-16s %3d threads %4d mappings %3d fds%s\n", i, p->vpid, p->parent, p->comm, p->nthreads,
+           p->nvmas, p->nfds, p->vk_control ? " gpu" : "");
+    for (int f = 0; f < nfds; f++) {
+      if (fds[f].kind != FD_OBJ) continue;
+      struct snap_obj *o = &objs[fds[f].obj];
+      if (o->kind == OBJ_UNIX && o->external)
+        printf("      fd %-5d -> %s%s\n", fds[f].fd, o->external == 1 ? sockname(o->peer_name, o->peer_namelen) : "",
+               o->external == 2 ? "(unconnected)" : o->external == 3 ? "(peer outside, unnamed)" : "");
+      if (o->kind == OBJ_SOCKET) printf("      fd %-5d -> network socket (domain %d)\n", fds[f].fd, o->sodomain);
+      if (o->kind == OBJ_DEV) printf("      fd %-5d -> device %s\n", fds[f].fd, o->path);
+    }
+    free(vmas);
+    free(runs);
+  }
+  return 0;
+}
+
 /* -------------------------------------------- the coordinator's objects */
 
 static int obj_fd(int id) { return OBJ_FD_BASE + id; }
@@ -1394,12 +1537,62 @@ static void create_objects(void) {
 
 /* ------------------------------------------------- one process's restore */
 
+static int is_binder_fd(int fd) {
+  char path[64], target[128];
+  snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
+  long n = syscall(SYS_readlinkat, AT_FDCWD, path, target, sizeof(target) - 1);
+  if (n <= 0) return 0;
+  target[n] = 0;
+  return strstr(target, "binder") != NULL;
+}
+
+// An app worker keeps its binder descriptors open across its exec; they tie the process to the app, which
+// kills a worker whose binder closes. A restored process takes the new worker's ones where it held its old
+// worker's, and keeps the rest too.
+static int worker_binders[8], worker_binder_at[8], nworker_binders, kept_binders[8], nkept_binders;
+
+static void find_worker_binders(void) {
+  nworker_binders = 0;
+  // The worker places them above every descriptor it was given, which can be anywhere.
+  int found[8], n = 0;
+  DIR *d = opendir("/proc/self/fd");
+  struct dirent *e;
+  while (d && (e = readdir(d)) && n < 8) {
+    int fd = atoi(e->d_name);
+    if (e->d_name[0] >= '0' && e->d_name[0] <= '9' && fd != dirfd(d) && is_binder_fd(fd)) found[n++] = fd;
+  }
+  if (d) closedir(d);
+  for (int i = 0; i < n; i++) {
+    worker_binder_at[nworker_binders] = found[i];
+    worker_binders[nworker_binders++] = (int)syscall(SYS_fcntl, found[i], F_DUPFD_CLOEXEC, 3000);
+  }
+}
+
+static int in_fd_table(int fd) {
+  for (int i = 0; i < nfds; i++)
+    if (fds[i].fd == fd) return 1;
+  return 0;
+}
+
+static void keep_other_binders(int used) {
+  nkept_binders = 0;
+  for (int b = used; b < nworker_binders; b++) {
+    int at = worker_binder_at[b];
+    for (int fd = 900; in_fd_table(at); fd++) at = fd;
+    if (syscall(SYS_dup3, worker_binders[b], at, 0) >= 0) kept_binders[nkept_binders++] = at;
+  }
+}
+
 static void restore_fds(void) {
   static int temp[MAX_FDS];
+  int next_binder = 0;
   for (int i = 0; i < nfds; i++) {
     struct snap_fd *s = &fds[i];
     long fd = -1;
-    if (s->kind == FD_OBJ && s->obj >= 0) {
+    if (s->kind == FD_OBJ && s->obj >= 0 && objs[s->obj].kind == OBJ_DEV && strstr(objs[s->obj].path, "binder") &&
+        next_binder < nworker_binders) {
+      fd = syscall(SYS_fcntl, worker_binders[next_binder++], F_DUPFD_CLOEXEC, 3000);
+    } else if (s->kind == FD_OBJ && s->obj >= 0) {
       int src = obj_fd(s->obj);
       if (objs[s->obj].kind == OBJ_PIPE && (s->status_flags & O_ACCMODE) == O_WRONLY) src = OBJ_FD_BASE + MAX_OBJS + s->obj;
       fd = syscall(SYS_fcntl, src, F_DUPFD_CLOEXEC, 3000);
@@ -1417,12 +1610,15 @@ static void restore_fds(void) {
     if (syscall(SYS_dup3, temp[i], fds[i].fd, fds[i].cloexec ? O_CLOEXEC : 0) < 0) die("dup fd %d", fds[i].fd);
     syscall(SYS_close, temp[i]);
   }
+  keep_other_binders(next_binder);
 }
 
 static void close_others(void) {
   for (int fd = 0; fd < OBJ_FD_BASE + 2 * MAX_OBJS; fd++) {
     if (fd == TRACE_FD || fd == PIDMAP_FD || fd == BARRIER_FD) continue;
     int mine = 0;
+    for (int i = 0; i < nkept_binders && !mine; i++)
+      if (kept_binders[i] == fd) mine = 1;
     for (int i = 0; i < nfds && !mine; i++)
       if (fds[i].fd == fd) mine = 1;
     if (!mine) syscall(SYS_close, fd);
@@ -1482,11 +1678,18 @@ static void pm_register(int32_t virt, int32_t real) {
 }
 
 static void spawn_process(int index);
+static void fetch_objects(int index);
 
 // Becomes process `index`: maps its memory, places its descriptors, starts its threads at the barrier.
 static void restore_process(int index) __attribute__((noreturn));
 static void restore_process(int index) {
   struct snap_proc *p = &procs[index];
+  struct rlimit nofile;
+  if (getrlimit(RLIMIT_NOFILE, &nofile) == 0 && nofile.rlim_cur < nofile.rlim_max) {
+    nofile.rlim_cur = nofile.rlim_max;
+    setrlimit(RLIMIT_NOFILE, &nofile);
+  }
+  fetch_objects(index);
   load_proc(index);
   uint64_t vdso = 0, vdso_end = 0, vvar = 0, vvar_end = 0;
   if (collides(&vdso, &vdso_end, &vvar, &vvar_end)) {
@@ -1509,6 +1712,7 @@ static void restore_process(int index) {
     have[n] = 0;
     say("process %d starts; object descriptors missing:%s", p->vpid, n ? have : " none");
   }
+  find_worker_binders();
   bar = mmap(NULL, sizeof(struct barrier), PROT_READ | PROT_WRITE, MAP_SHARED, BARRIER_FD, 0);
   if (bar == MAP_FAILED) die("map the barrier");
   // Children are forked here, so the kernel sees the same parents.
@@ -1644,6 +1848,7 @@ static void spawn_process(int index) {
     char ix[16];
     snprintf(ix, sizeof(ix), "%d", index);
     char *args[] = {self_argv[0], "restore-proc", (char *)snapdir, ix, NULL};
+    unsetenv("DDSNAP_FETCHED");  // the child fetches its own objects
     // A fresh image per process: the coordinator's heap holds every table.
     execv(self_argv[0], args);
     die("exec: %s", strerror(errno));
@@ -1743,6 +1948,231 @@ static void broker_run(int ls) {
   say("broker: %d buffers offered", noffers);
 }
 
+/* ------------------------------------------------- object service */
+
+// Processes restored in app workers are not the coordinator's children, so they fetch their descriptors
+// from it: a restore-proc connects, names its process, and gets every object its descriptors and shared
+// mappings use, plus the barrier, the pid table and the trace log, in chunks of SCM_RIGHTS.
+#define SLOT_TRACE (-2)
+#define SLOT_PIDMAP (-3)
+#define SLOT_BARRIER (-4)
+#define SLOT_PIPE_WRITE 0x40000000
+#define FETCH_CHUNK 60
+
+struct fetch_msg {
+  int32_t n;
+  int32_t ids[FETCH_CHUNK];
+};
+
+static int coord_listen(char *name, size_t len) {
+  int s = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  struct sockaddr_un a = {.sun_family = AF_UNIX};
+  int n = snprintf(name, len, "ddsnap-restore-%d", (int)rsys(SYS_getpid, 0, 0, 0, 0, 0, 0));
+  memcpy(a.sun_path + 1, name, (size_t)n);
+  if (s < 0 || bind(s, (struct sockaddr *)&a, (socklen_t)(offsetof(struct sockaddr_un, sun_path) + 1 + (size_t)n)) != 0 ||
+      listen(s, 128) != 0)
+    die("object service: %s", strerror(errno));
+  return s;
+}
+
+static int slot_fd(int32_t id) {
+  if (id == SLOT_TRACE) return TRACE_FD;
+  if (id == SLOT_PIDMAP) return PIDMAP_FD;
+  if (id == SLOT_BARRIER) return BARRIER_FD;
+  if (id & SLOT_PIPE_WRITE) return OBJ_FD_BASE + MAX_OBJS + (id & ~SLOT_PIPE_WRITE);
+  return obj_fd(id);
+}
+
+static void send_chunk(int conn, struct fetch_msg *m) {
+  int fds_out[FETCH_CHUNK];
+  for (int i = 0; i < m->n; i++) fds_out[i] = slot_fd(m->ids[i]);
+  char cbuf[CMSG_SPACE(sizeof(int) * FETCH_CHUNK)];
+  struct iovec iov = {m, sizeof(*m)};
+  struct msghdr mh = {.msg_iov = &iov, .msg_iovlen = 1};
+  if (m->n) {
+    mh.msg_control = cbuf;
+    mh.msg_controllen = CMSG_SPACE(sizeof(int) * (size_t)m->n);
+    struct cmsghdr *c = CMSG_FIRSTHDR(&mh);
+    c->cmsg_level = SOL_SOCKET;
+    c->cmsg_type = SCM_RIGHTS;
+    c->cmsg_len = CMSG_LEN(sizeof(int) * (size_t)m->n);
+    memcpy(CMSG_DATA(c), fds_out, sizeof(int) * (size_t)m->n);
+  }
+  if (sendmsg(conn, &mh, MSG_NOSIGNAL) != (ssize_t)sizeof(*m)) say("object service: send: %s", strerror(errno));
+  m->n = 0;
+}
+
+static void offer_slot(int conn, struct fetch_msg *m, int32_t id, unsigned char *sent) {
+  int key = id < 0 ? MAX_OBJS * 2 - id : (id & SLOT_PIPE_WRITE) ? MAX_OBJS + (id & ~SLOT_PIPE_WRITE) : id;
+  if (sent[key] || syscall(SYS_fcntl, slot_fd(id), F_GETFD) < 0) return;
+  sent[key] = 1;
+  m->ids[m->n++] = id;
+  if (m->n == FETCH_CHUNK) send_chunk(conn, m);
+}
+
+static void serve_objects(int conn) {
+  int32_t index = -1;
+  if (read(conn, &index, sizeof(index)) != sizeof(index) || index < 0 || index >= set.nprocs) {
+    close(conn);
+    return;
+  }
+  load_proc(index);
+  static unsigned char sent[MAX_OBJS * 2 + 8];
+  memset(sent, 0, sizeof(sent));
+  struct fetch_msg m = {0};
+  offer_slot(conn, &m, SLOT_TRACE, sent);
+  offer_slot(conn, &m, SLOT_PIDMAP, sent);
+  offer_slot(conn, &m, SLOT_BARRIER, sent);
+  for (int i = 0; i < nfds; i++) {
+    if (fds[i].kind != FD_OBJ || fds[i].obj < 0) continue;
+    offer_slot(conn, &m, fds[i].obj, sent);
+    if (objs[fds[i].obj].kind == OBJ_PIPE) offer_slot(conn, &m, fds[i].obj | SLOT_PIPE_WRITE, sent);
+  }
+  for (int i = 0; i < nvmas; i++)
+    if (vmas[i].kind == VMA_SHARED_OBJ && vmas[i].obj >= 0) offer_slot(conn, &m, vmas[i].obj, sent);
+  if (m.n) send_chunk(conn, &m);
+  send_chunk(conn, &m);  // n == 0: done
+  free(vmas);
+  free(runs);
+  close(conn);
+}
+
+static void fetch_objects(int index) {
+  const char *name = getenv("DDSNAP_COORD");
+  if (!name || getenv("DDSNAP_FETCHED")) return;
+  int s = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  struct sockaddr_un a = {.sun_family = AF_UNIX};
+  size_t n = strlen(name);
+  memcpy(a.sun_path + 1, name, n);
+  if (s < 0 || connect(s, (struct sockaddr *)&a, (socklen_t)(offsetof(struct sockaddr_un, sun_path) + 1 + n)) != 0)
+    die("object service %s: %s", name, strerror(errno));
+  int32_t ix = index;
+  if (write(s, &ix, sizeof(ix)) != sizeof(ix)) die("object service: request");
+  int got = 0;
+  for (;;) {
+    struct fetch_msg m;
+    char cbuf[CMSG_SPACE(sizeof(int) * FETCH_CHUNK)];
+    struct iovec iov = {&m, sizeof(m)};
+    struct msghdr mh = {.msg_iov = &iov, .msg_iovlen = 1, .msg_control = cbuf, .msg_controllen = sizeof(cbuf)};
+    ssize_t r = recvmsg(s, &mh, MSG_CMSG_CLOEXEC | MSG_WAITALL);
+    if (r != (ssize_t)sizeof(m)) die("object service: %zd", r);
+    if (m.n == 0) break;
+    struct cmsghdr *c = CMSG_FIRSTHDR(&mh);
+    if (!c || c->cmsg_type != SCM_RIGHTS || c->cmsg_len != CMSG_LEN(sizeof(int) * (size_t)m.n)) die("object service: no descriptors");
+    int in[FETCH_CHUNK];
+    memcpy(in, CMSG_DATA(c), sizeof(int) * (size_t)m.n);
+    for (int i = 0; i < m.n; i++) {
+      // Not close-on-exec: they have to survive the re-executions that look for a free layout.
+      if (syscall(SYS_dup3, in[i], slot_fd(m.ids[i]), 0) < 0) die("place object %d", m.ids[i]);
+      syscall(SYS_close, in[i]);
+      got++;
+    }
+  }
+  close(s);
+  setenv("DDSNAP_FETCHED", "1", 1);
+  say("fetched %d descriptors for process %d", got, index);
+}
+
+/* ------------------------------------------------- app workers */
+
+static char self_path[PATH_LEN];
+
+static void json_str(char **at, char *end, const char *s) {
+  char *o = *at;
+  if (o < end) *o++ = '"';
+  for (; *s && o + 7 < end; s++) {
+    unsigned char ch = (unsigned char)*s;
+    if (ch == '"' || ch == '\\') {
+      *o++ = '\\';
+      *o++ = (char)ch;
+    } else if (ch < 0x20) {
+      o += snprintf(o, (size_t)(end - o), "\\u%04x", ch);
+    } else {
+      *o++ = (char)ch;
+    }
+  }
+  if (o < end) *o++ = '"';
+  *at = o;
+}
+
+// Starts restore-proc for a process whose parent was outside the set in a fresh app worker, as the
+// session starts its programs, so the app counts and stops it like any other.
+static pid_t spawn_worker(int index) {
+  const char *name = getenv("DD_SPAWN"), *session = getenv("DD_SPAWN_SESSION");
+  if (!name || !session || !self_path[0]) return -1;
+  extern char **environ;
+  size_t cap = 1 << 20;
+  char *buf = malloc(cap), *o = buf + 4, *end = buf + cap - 64;
+  char ix[16];
+  snprintf(ix, sizeof(ix), "%d", index);
+  o += snprintf(o, (size_t)(end - o), "{\"argv\":[");
+  const char *argv[] = {self_path, "restore-proc", snapdir, ix};
+  for (int i = 0; i < 4; i++) {
+    if (i) *o++ = ',';
+    json_str(&o, end, argv[i]);
+  }
+  o += snprintf(o, (size_t)(end - o), "],\"file\":");
+  json_str(&o, end, self_path);
+  o += snprintf(o, (size_t)(end - o), ",\"envlist\":[");
+  int first = 1;
+  for (char **e = environ; *e && o < end - 4096; e++) {
+    if (!strncmp(*e, "DDH_", 4) || !strncmp(*e, "DDSNAP_FETCHED=", 15)) continue;
+    if (!first) *o++ = ',';
+    first = 0;
+    json_str(&o, end, *e);
+  }
+  int trace = syscall(SYS_fcntl, TRACE_FD, F_GETFD) >= 0;
+  o += snprintf(o, (size_t)(end - o), "],\"cwd\":\"/\",\"session\":%s,\"fds\":[0,1,2%s]}", session, trace ? ",4095" : "");
+  uint32_t len = (uint32_t)(o - buf - 4);
+  buf[0] = (char)(len >> 24);
+  buf[1] = (char)(len >> 16);
+  buf[2] = (char)(len >> 8);
+  buf[3] = (char)len;
+
+  int s = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  struct sockaddr_un a = {.sun_family = AF_UNIX};
+  size_t n = strlen(name);
+  memcpy(a.sun_path + 1, name, n);
+  if (s < 0 || connect(s, (struct sockaddr *)&a, (socklen_t)(offsetof(struct sockaddr_un, sun_path) + 1 + n)) != 0) {
+    say("spawn socket %s: %s", name, strerror(errno));
+    free(buf);
+    if (s >= 0) close(s);
+    return -1;
+  }
+  int null = open("/dev/null", O_RDONLY | O_CLOEXEC);
+  int out[4] = {null, 2, 2, TRACE_FD};
+  char cbuf[CMSG_SPACE(sizeof(out))];
+  struct iovec iov = {buf, (size_t)(o - buf)};
+  struct msghdr mh = {.msg_iov = &iov, .msg_iovlen = 1, .msg_control = cbuf, .msg_controllen = CMSG_SPACE(sizeof(int) * (trace ? 4 : 3))};
+  struct cmsghdr *c = CMSG_FIRSTHDR(&mh);
+  c->cmsg_level = SOL_SOCKET;
+  c->cmsg_type = SCM_RIGHTS;
+  c->cmsg_len = CMSG_LEN(sizeof(int) * (trace ? 4 : 3));
+  memcpy(CMSG_DATA(c), out, sizeof(int) * (trace ? 4 : 3));
+  ssize_t w = sendmsg(s, &mh, MSG_NOSIGNAL);
+  close(null);
+  free(buf);
+  if (w != (ssize_t)iov.iov_len) {
+    say("spawn request: %s", strerror(errno));
+    close(s);
+    return -1;
+  }
+  char line[256];
+  size_t got = 0;
+  while (got < sizeof(line) - 1) {
+    ssize_t r = read(s, line + got, 1);
+    if (r <= 0 || line[got] == '\n') break;
+    got++;
+  }
+  line[got] = 0;
+  close(s);
+  if (strncmp(line, "pid ", 4) != 0) {
+    say("spawn of process %d refused: %s", index, line);
+    return -1;
+  }
+  return (pid_t)atoi(line + 4);
+}
+
 static void open_trace(void) {
   const char *log = getenv("DDSNAP_LOG");
   if (!log) return;
@@ -1780,16 +2210,36 @@ static int cmd_restore(void) {
   for (int i = 0; i < set.nobjs; i++)
     say("object %d kind %d at %d: %ld (%s)", i, objs[i].kind, obj_fd(i), syscall(SYS_fcntl, obj_fd(i), F_GETFD), objs[i].path);
   say("restore: %d processes, %d objects", set.nprocs, set.nobjs);
-  for (int i = 0; i < set.nprocs; i++)
-    if (procs[i].parent < 0) spawn_process(i);
+  char coord[64];
+  int service = coord_listen(coord, sizeof(coord));
+  setenv("DDSNAP_COORD", coord, 1);
+  unsetenv("DDSNAP_FETCHED");
+  static pid_t workers[MAX_PROCS];
+  int nworkers = 0;
+  for (int i = 0; i < set.nprocs; i++) {
+    if (procs[i].parent >= 0) continue;
+    pid_t w = getenv("DDSNAP_NO_WORKERS") ? -1 : spawn_worker(i);
+    if (w > 0) {
+      workers[nworkers++] = w;
+      say("process %d (%s) starts in worker %d", procs[i].vpid, procs[i].comm, w);
+    } else {
+      spawn_process(i);
+    }
+  }
   for (;;) {
     int ready = __atomic_load_n(&bar->ready, __ATOMIC_ACQUIRE);
     if (ready >= set.nprocs) break;
-    struct timespec t = {1, 0};
-    syscall(SYS_futex, &bar->ready, FUTEX_WAIT, ready, &t);
+    struct pollfd pfd = {service, POLLIN, 0};
+    if (poll(&pfd, 1, 200) > 0) {
+      int conn = accept4(service, NULL, NULL, SOCK_CLOEXEC);
+      if (conn >= 0) serve_objects(conn);
+    }
     int status;
     if (waitpid(-1, &status, WNOHANG) > 0) die("a process died while being restored (status %x)", status);
+    for (int i = 0; i < nworkers; i++)
+      if (kill(workers[i], 0) != 0 && errno == ESRCH) die("worker %d died while being restored", workers[i]);
   }
+  close(service);
   say("restore: all processes ready, starting them");
   __atomic_store_n(&bar->go, 1, __ATOMIC_RELEASE);
   syscall(SYS_futex, &bar->go, FUTEX_WAKE, 0x7fffffff);
@@ -1815,17 +2265,32 @@ static char *host_path(const char *path) {
 
 int main(int argc, char **argv) {
   self_argv = argv;
+  // The guest's view of our own path: app workers start programs through the guest's bash.
+  ssize_t sl = readlink("/proc/self/exe", self_path, sizeof(self_path) - 1);
+  self_path[sl > 0 ? sl : 0] = 0;
   if (argc >= 3) argv[2] = host_path(argv[2]);
   if (argc >= 4 && !strcmp(argv[1], "dump")) {
-    int kill_after = 0, first = 3;
-    if (!strcmp(argv[3], "--kill")) {
-      kill_after = 1;
-      first = 4;
-    }
+    int kill_after = 0, session = 0;
     pid_t roots[MAX_PROCS];
     int n = 0;
-    for (int i = first; i < argc && n < MAX_PROCS; i++) roots[n++] = (pid_t)atoi(argv[i]);
+    excluded[nexcluded++] = (pid_t)rsys(SYS_getpid, 0, 0, 0, 0, 0, 0);  // the preload's getpid translates
+    for (int i = 3; i < argc; i++) {
+      if (!strcmp(argv[i], "--kill"))
+        kill_after = 1;
+      else if (!strcmp(argv[i], "--session"))
+        session = 1;
+      else if (!strcmp(argv[i], "--exclude") && i + 1 < argc && nexcluded < 17)
+        excluded[nexcluded++] = (pid_t)atoi(argv[++i]);
+      else if (n < MAX_PROCS)
+        roots[n++] = (pid_t)atoi(argv[i]);
+    }
+    if (session) n = session_processes(roots, MAX_PROCS);
+    if (!n) die("no processes to dump");
     return cmd_dump(argv[2], kill_after, roots, n);
+  }
+  if (argc >= 3 && !strcmp(argv[1], "info")) {
+    snapdir = argv[2];
+    return cmd_info();
   }
   if (argc >= 3 && !strcmp(argv[1], "restore")) {
     snapdir = argv[2];
@@ -1837,6 +2302,6 @@ int main(int argc, char **argv) {
     load_set();
     restore_process(atoi(argv[3]));
   }
-  fprintf(stderr, "usage: ddsnap dump <dir> [--kill] <pid>... | ddsnap restore <dir>\n");
+  fprintf(stderr, "usage: ddsnap dump <dir> [--kill] (<pid>... | --session [--exclude <pid>]...) | ddsnap restore <dir>\n");
   return 2;
 }
