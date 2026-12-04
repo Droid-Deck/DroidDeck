@@ -27,7 +27,6 @@ object SocNames {
         "msmnile" to "Snapdragon 855/860", "kona" to "Snapdragon 865/870", "lahaina" to "Snapdragon 888",
         "taro" to "Snapdragon 8 Gen 1", "cape" to "Snapdragon 8+ Gen 1", "kalama" to "Snapdragon 8 Gen 2",
         "pineapple" to "Snapdragon 8 Gen 3", "sun" to "Snapdragon 8 Elite", "canoe" to "Snapdragon 8 Elite Gen 5",
-        "pineapple" to "Snapdragon 8 Gen 3", "sun" to "Snapdragon 8 Elite",
         "hamoa" to "Snapdragon X Elite", "purwa" to "Snapdragon X Plus",
         "sc8380xp" to "Snapdragon X Elite", "x1e80100" to "Snapdragon X Elite",
     )
