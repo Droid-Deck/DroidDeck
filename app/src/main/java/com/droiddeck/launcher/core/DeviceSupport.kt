@@ -7,9 +7,9 @@ import com.droiddeck.launcher.gpu.SystemVulkanDriver
 import java.io.File
 
 object DeviceSupport {
-<<<<<<< ours
     private val adrenoGpu by lazy {
-        File("/sys/class/kgsl/kgsl-3d0").exists() || File("/vendor/lib64/hw/vulkan.adreno.so").exists()
+        File("/sys/class/kgsl/kgsl-3d0").exists() || File("/vendor/lib64/hw/vulkan.adreno.so").exists() ||
+            runCatching { File("/sys/class/drm/renderD128/device/driver").canonicalFile.name in setOf("msm", "msm_drm") }.getOrDefault(false)
     }
 
     fun adreno(): Boolean = adrenoGpu
@@ -43,12 +43,6 @@ object DeviceSupport {
 
     fun canDraw(context: Context): Boolean = graphicsAvailable() || openDriverActive(context) || vkBridge(context) ||
         com.droiddeck.launcher.session.VenusComponent.wanted(context)
-=======
-    fun adreno(): Boolean =
-        File("/sys/class/kgsl/kgsl-3d0").exists()
-            || File("/vendor/lib64/hw/vulkan.adreno.so").exists()
-            || File("/sys/bus/platform/drivers/msm_drm").exists()
->>>>>>> theirs
 
     fun gpuName(context: Context): String {
         val soc = if (Build.VERSION.SDK_INT >= 31) Build.SOC_MODEL.takeIf { it.isNotBlank() && it != Build.UNKNOWN } else null
