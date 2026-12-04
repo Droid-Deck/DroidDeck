@@ -27,10 +27,12 @@ object WinlatorLayouts {
      */
     fun needsConversion(raw: String): Boolean = runCatching {
         val elements = JSONObject(raw).getJSONArray("elements")
-        (0 until elements.length()).any { i ->
-            val e = elements.optJSONObject(i) ?: return@any false
-            val bindings = e.optJSONArray("bindings")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
-            e.optString("type") in setOf("TRACKPAD", "RANGE_BUTTON") || bindings.any { it.isNotBlank() && it != "NONE" && !InputLayoutFile.knows(it) }
+        val bound = (0 until elements.length()).mapNotNull { i ->
+            elements.optJSONObject(i)?.let { e -> e.optString("type") to e.optJSONArray("bindings")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty() }
+        }.filter { (type, bindings) -> type in setOf("TRACKPAD", "RANGE_BUTTON") || bindings.any { it.isNotBlank() && it != "NONE" } }
+        // Over 64 controls: the converter refuses the file, where the other importer would quietly keep the first 64.
+        bound.size > 64 || bound.any { (type, bindings) ->
+            type in setOf("TRACKPAD", "RANGE_BUTTON") || bindings.any { it.isNotBlank() && it != "NONE" && !InputLayoutFile.knows(it) }
         }
     }.getOrDefault(false)
 
@@ -121,7 +123,7 @@ object WinlatorLayouts {
             val w = halfW * .01f; val h = halfH * .01f * aspect
             placeRect(kind, name, cx - w, cy - h, 2 * w, 2 * h, action, shape, toggle)
         }
-        for (i in 0 until minOf(source.length(), 128)) {
+        for (i in 0 until source.length()) {
             val e = source.optJSONObject(i) ?: continue
             val bindings = e.optJSONArray("bindings")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
             val scale = e.optDouble("scale", 1.0).toFloat().coerceIn(.2f, 5f)

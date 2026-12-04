@@ -133,6 +133,22 @@ class WinlatorLayoutsTest {
         assertNull(WinlatorLayouts.import(raw, "x", InputLayoutScreen.MAIN, 1920, 1080))
     }
 
+    @Test fun aKeyOnlyFileOver64ControlsGoesToTheConverterWhichRefusesIt() {
+        val buttons = (0 until 65).joinToString(",") { """{"type":"BUTTON","shape":"CIRCLE","bindings":["KEY_A"],"scale":0.5,"x":0.5,"y":0.5}""" }
+        val raw = """{"cursorSpeed":1,"elements":[$buttons]}"""
+        assertTrue(WinlatorLayouts.needsConversion(raw))
+        assertNull(WinlatorLayouts.import(raw, "x", InputLayoutScreen.MAIN, 1920, 1080))
+    }
+
+    @Test fun controlsAfterManyEmptyEntriesStillCount() {
+        val empty = (0 until 127).joinToString(",") { """{"type":"BUTTON","bindings":["NONE"],"x":0.5,"y":0.5}""" }
+        val bound = (0 until 64).joinToString(",") { """{"type":"BUTTON","shape":"CIRCLE","bindings":["KEY_B"],"scale":0.5,"x":0.5,"y":0.5}""" }
+        val raw = """{"cursorSpeed":1,"elements":[{"type":"BUTTON","bindings":["KEY_A"],"x":0.5,"y":0.5},$empty,$bound]}"""
+        assertNull(WinlatorLayouts.import(raw, "x", InputLayoutScreen.MAIN, 1920, 1080))
+        val fits = """{"cursorSpeed":1,"elements":[$empty,{"type":"BUTTON","bindings":["KEY_A"],"x":0.5,"y":0.5}]}"""
+        assertEquals(1, WinlatorLayouts.import(fits, "x", InputLayoutScreen.MAIN, 1920, 1080)!!.first.elements.size)
+    }
+
     @Test fun aKeyboardTrackpadKeepsItsKeys() {
         val raw = """{"cursorSpeed":1,"elements":[{"type":"TRACKPAD","shape":"CIRCLE","bindings":["KEY_W","KEY_D","KEY_S","KEY_A"],"scale":1,"x":0.5,"y":0.5}]}"""
         val (layout, bindings) = WinlatorLayouts.import(raw, "x", InputLayoutScreen.MAIN, 1920, 1080)!!
