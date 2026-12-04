@@ -3721,6 +3721,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (!::sessionOverlay.isInitialized || isFinishing || isDestroyed) return
         uiHandler.post {
             if (!isFinishing && !isDestroyed && !drawerOpen) {
+                // Closing the drawer can race with a touch that started on the
+                // surface. Cancel that stream before releasing its source
+                // ownership; otherwise its eventual UP/CANCEL is rejected by
+                // the reset gate and DirectTouchHold can remain latched.
+                cancelTouchGestures()
+                sessionTouchDown = false
+                dismissTouch = false
                 sessionOverlay.requestFocus()
                 gestureTouchStreamGate.reset()
                 updateKeyboardRoute()
