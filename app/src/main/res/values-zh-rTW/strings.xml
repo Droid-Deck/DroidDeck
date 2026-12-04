@@ -3177,9 +3177,11 @@
     <string name="drawer_component_downloads_hint">下載內容與「元件」頁面共用。在上方選擇已下載的版本，即可在下次啟動遊戲時使用。</string>
     <string name="drawer_component_choose_download">選擇要下載的版本</string>
     <string name="display_picture_position">畫面位置</string>
+    <string name="display_picture_position_landscape">畫面位置（橫向）</string>
+    <string name="display_picture_position_portrait">畫面位置（直向）</string>
     <string name="display_position_top">置頂</string>
     <string name="display_position_bottom">置底</string>
-    <string name="display_position_center">置中（預設）</string>
+    <string name="display_position_center">置中</string>
     <string name="display_position_left">左側</string>
     <string name="display_position_right">右側</string>
     <string name="setup_tab_storage">儲存空間</string>

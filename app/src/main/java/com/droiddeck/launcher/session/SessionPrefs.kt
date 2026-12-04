@@ -946,13 +946,21 @@ object SessionPrefs {
     }
 
 
-    fun picturePosition(context: Context): String =
-        prefs(context).getString("picturePosition", "center")
-            ?.takeIf { it in listOf("top", "bottom", "left", "right", "center") } ?: "center"
+    private val picturePositions = setOf("center", "top", "bottom", "left", "right")
 
-    fun setPicturePosition(context: Context, position: String) {
-        prefs(context).edit().putString("picturePosition",
-            position.takeIf { it in listOf("top", "bottom", "left", "right", "center") } ?: "center").apply()
+    private fun picturePositionKey(portrait: Boolean) =
+        if (portrait) "picturePosition.portrait" else "picturePosition.landscape"
+
+    fun picturePosition(context: Context, portrait: Boolean): String {
+        val preferences = prefs(context)
+        return preferences.getString(picturePositionKey(portrait), null)?.takeIf { it in picturePositions }
+            ?: preferences.getString("picturePosition", null)?.takeIf { it in picturePositions }
+            ?: if (portrait) "top" else "center"
+    }
+
+    fun setPicturePosition(context: Context, portrait: Boolean, position: String) {
+        require(position in picturePositions)
+        prefs(context).edit().putString(picturePositionKey(portrait), position).apply()
     }
 
     fun integerScaling(context: Context): Boolean =
@@ -1513,10 +1521,12 @@ object SessionPrefs {
 
     fun resolutionStored(context: Context, mode: String, panel: Pair<Int, Int>, portrait: Boolean): String {
         if (!portrait) return landscapeResolutionStored(context, mode, panel)
-        val value = prefs(context).getString("displayResolution.portrait.$mode", null) ?: return SessionDisplay.LINK_LANDSCAPE
+        val fallback = if (mode == SessionService.MODE_STEAM) SessionDisplay.DEFAULT_STEAM_PORTRAIT_RESOLUTION
+            else SessionDisplay.LINK_LANDSCAPE
+        val value = prefs(context).getString("displayResolution.portrait.$mode", null) ?: return fallback
         if (value == SessionDisplay.LINK_LANDSCAPE || value == SessionDisplay.MATCH_SCREEN || SessionDisplay.isFollow(value) ||
             SessionDisplay.presetHeight(value) != null) return value
-        return parseOrientedResolution(value)?.let { "${it.first}x${it.second}" } ?: SessionDisplay.LINK_LANDSCAPE
+        return parseOrientedResolution(value)?.let { "${it.first}x${it.second}" } ?: fallback
     }
 
     fun parseOrientedResolution(text: String): Pair<Int, Int>? =

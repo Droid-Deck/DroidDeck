@@ -3209,9 +3209,11 @@
     <string name="stores_hltb_hours">%1$s óra</string>
     <string name="stores_hltb_minutes">%1$d perc</string>
     <string name="display_picture_position">A kép pozíciója</string>
+    <string name="display_picture_position_landscape">A kép pozíciója (Fekvő)</string>
+    <string name="display_picture_position_portrait">A kép pozíciója (Álló)</string>
     <string name="display_position_top">Fent</string>
     <string name="display_position_bottom">Lent</string>
-    <string name="display_position_center">Középen (alapértelmezett)</string>
+    <string name="display_position_center">Középen</string>
     <string name="display_position_left">Bal</string>
     <string name="display_position_right">Jobb</string>
     <string name="setup_tab_storage">Tárhely</string>

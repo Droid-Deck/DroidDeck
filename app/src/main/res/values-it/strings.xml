@@ -3238,9 +3238,11 @@
     <string name="stores_storage_low">Spazio insufficiente (%1$s liberi, ne servono %2$s)</string>
     <string name="stores_target_free_unknown">Spazio libero sconosciuto</string>
     <string name="display_picture_position">Posizione immagine</string>
+    <string name="display_picture_position_landscape">Posizione immagine (Orizzontale)</string>
+    <string name="display_picture_position_portrait">Posizione immagine (Verticale)</string>
     <string name="display_position_top">In alto</string>
     <string name="display_position_bottom">In basso</string>
-    <string name="display_position_center">Centro (predefinito)</string>
+    <string name="display_position_center">Centro</string>
     <string name="display_position_left">Sinistra</string>
     <string name="display_position_right">Destra</string>
     <string name="setup_tab_storage">Archiviazione</string>

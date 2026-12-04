@@ -3209,9 +3209,11 @@
     <string name="stores_hltb_hours">%1$s h</string>
     <string name="stores_hltb_minutes">%1$d min</string>
     <string name="display_picture_position">Bildens position</string>
+    <string name="display_picture_position_landscape">Bildens position (Liggande)</string>
+    <string name="display_picture_position_portrait">Bildens position (Stående)</string>
     <string name="display_position_top">Överst</string>
     <string name="display_position_bottom">Nederst</string>
-    <string name="display_position_center">Mitten (standard)</string>
+    <string name="display_position_center">Mitten</string>
     <string name="display_position_left">Vänster</string>
     <string name="display_position_right">Höger</string>
     <string name="setup_tab_storage">Lagring</string>

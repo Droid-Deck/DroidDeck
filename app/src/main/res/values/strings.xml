@@ -3577,11 +3577,13 @@
     <string name="glasses_xreal_experimental">Experimental XREAL 1S, One, One Pro, One Pro+ and Aura support. Use Follow mode and turn off stabilization in the glasses menu; on the Aura, also turn off Spatial Anchor. Head tracking and 2D/3D switching are tested on the Aura and One Pro+.</string>
     <string name="glasses_pro2_experimental">Experimental Pro 2 head tracking. Brightness, volume, and display switching are not supported yet.</string>
     <string name="display_picture_position">Picture position</string>
+    <string name="display_picture_position_landscape">Landscape picture position</string>
+    <string name="display_picture_position_portrait">Portrait picture position</string>
     <string name="display_position_top">Top</string>
     <string name="display_position_left">Left</string>
     <string name="display_position_right">Right</string>
     <string name="display_position_bottom">Bottom</string>
-    <string name="display_position_center">Center (default)</string>
+    <string name="display_position_center">Center</string>
     <string name="glasses_6dof">6DoF virtual screen</string>
     <string name="glasses_position">Positional tracking — experimental</string>
     <string name="glasses_position_hint">Physical movement in VR and around virtual screens. Restarting tracking takes a moment.</string>

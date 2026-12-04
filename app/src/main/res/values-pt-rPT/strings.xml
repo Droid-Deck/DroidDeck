@@ -3253,11 +3253,13 @@
     <string name="stores_storage_insufficient">Espaço livre insuficiente: são necessários %1$s, só há %2$s livres</string>
     <string name="stores_target_free_unknown">Espaço livre desconhecido</string>
     <string name="display_picture_position">Posição da imagem</string>
+    <string name="display_picture_position_landscape">Posição da imagem (Horizontal)</string>
+    <string name="display_picture_position_portrait">Posição da imagem (Vertical)</string>
     <string name="display_position_top">Topo</string>
     <string name="display_position_left">Esquerda</string>
     <string name="display_position_right">Direita</string>
     <string name="display_position_bottom">Fundo</string>
-    <string name="display_position_center">Centro (predefinido)</string>
+    <string name="display_position_center">Centro</string>
     <string name="setup_tab_storage">Armazenamento</string>
     <string name="storage_measuring">A medir o armazenamento…</string>
     <string name="storage_measuring_hint">Na primeira vez demora alguns segundos.</string>
