@@ -125,7 +125,6 @@ class GameEnvironmentTest {
     @Test fun sessionOwnsGpuSpecificTuDebugDefaults() {
         assertNull(GameEnvironment.defaults("")["TU_DEBUG"])
 
-        // User override in shared or game profile should override the default
         val config = GameEnvironment.Config(shared = mapOf("TU_DEBUG" to "noubwc"))
         assertEquals("noubwc", GameEnvironment.effective(config, "", "42")["TU_DEBUG"])
     }
