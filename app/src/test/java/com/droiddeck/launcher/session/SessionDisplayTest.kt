@@ -73,8 +73,6 @@ class SessionDisplayTest {
             assertTrue(600 - auto - header >= input)
             assertEquals(356, auto)
         }
-        assertEquals(450, SessionDisplay.unfoldedGameHeight(1000, 600, controlsPercent = 25,
-            minControlsHeight = header + input))
     }
 
     @Test fun autoHeightCapsTheControlsReservationBeforeItConsumesTheGameSurface() {
@@ -84,8 +82,19 @@ class SessionDisplayTest {
         }
         assertEquals(4, SessionDisplay.unfoldedGameHeight(1000, 248, minControlsHeight = reservation))
         assertEquals(0, SessionDisplay.unfoldedGameHeight(1000, 1, minControlsHeight = reservation))
-        assertEquals(150, SessionDisplay.unfoldedGameHeight(1000, 200, controlsPercent = 25,
-            minControlsHeight = reservation))
+    }
+
+    @Test fun fixedHeightHonorsTheDeckMinimumWithoutConsumingTheGameSurface() {
+        assertEquals(1262, SessionDisplay.unfoldedGameHeight(1000, 1840, controlsPercent = 25,
+            minControlsHeight = 577))
+        assertEquals(1104, SessionDisplay.unfoldedGameHeight(1000, 1840, controlsPercent = 40,
+            minControlsHeight = 577))
+        for (height in listOf(2, 3, 200)) {
+            assertEquals(2, SessionDisplay.unfoldedGameHeight(1000, height, controlsPercent = 60,
+                minControlsHeight = 244))
+        }
+        assertEquals(0, SessionDisplay.unfoldedGameHeight(1000, 1, controlsPercent = 25,
+            minControlsHeight = 244))
     }
 
     @Test fun aManualSplitReservesTheRequestedShareOfTheWindowForControls() {

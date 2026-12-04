@@ -95,14 +95,15 @@ object SessionDisplay {
     fun unfoldedGameHeight(
         width: Int, height: Int, aspect: Float = 0f, controlsPercent: Int = 0, minControlsHeight: Int = 0,
     ): Int {
-        val gameHeight = if (controlsPercent in UNFOLDED_CONTROLS_SHARES && controlsPercent != 0)
-            height * (100 - controlsPercent) / 100
-        else {
+        // The game surface needs at least two pixels because its height is rounded down to an even number.
+        val minGameHeight = if (width > 0 && height >= 2) 2 else 0
+        val reservation = minControlsHeight.coerceIn(0, (height - minGameHeight).coerceAtLeast(0))
+        val gameHeight = if (controlsPercent in UNFOLDED_CONTROLS_SHARES && controlsPercent != 0) {
+            val fixed = height * (100 - controlsPercent) / 100
+            if (minControlsHeight > 0) minOf(fixed, height - reservation).coerceAtLeast(minGameHeight) else fixed
+        } else {
             val cap = (height * UNFOLDED_MAX_GAME_SHARE).toInt()
             val fitted = if (aspect > 0f && aspect < 16f / 9f) (width / aspect).toInt() else width * 9 / 16
-            // The game surface needs at least two pixels because its height is rounded down to an even number.
-            val minGameHeight = if (width > 0 && height >= 2) 2 else 0
-            val reservation = minControlsHeight.coerceIn(0, (height - minGameHeight).coerceAtLeast(0))
             minOf(fitted, cap, height - reservation).coerceAtLeast(minGameHeight)
         }
         return gameHeight.coerceAtLeast(0) and 1.inv()

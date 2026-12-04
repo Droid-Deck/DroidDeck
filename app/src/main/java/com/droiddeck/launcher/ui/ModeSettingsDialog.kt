@@ -378,7 +378,7 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
             if (steam && s.unfoldedControls == true) {
                 UnfoldedControlsHeightRow(s.unfoldedControlsPercent, onChange = a.onUnfoldedControlsPercent)
                 UnfoldedControlsScreenRow(host, s.unfoldedControlsSecondScreen, onPick = a.onUnfoldedControlsSecondScreen)
-                if (s.unfoldedControlsSecondScreen) UnfoldedControlsPanelRow(host, s.unfoldedControlsPanel,
+                UnfoldedControlsPanelRow(host, s.unfoldedControlsPanel,
                     deckPad = s.unfoldedDeckAvailable, onPick = a.onUnfoldedControlsPanel)
                 UnfoldedControlsWithControllerRow(host, s.unfoldedControlsWithController, onChange = a.onUnfoldedControlsWithController)
             }
