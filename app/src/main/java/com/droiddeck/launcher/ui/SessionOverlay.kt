@@ -77,6 +77,7 @@ import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -1573,14 +1574,11 @@ private val SessionDrawerPage.inColumns: Boolean
  * height, so a group keeps its column while others fold and unfold.
  */
 @Composable
-private fun DrawerColumns(two: Boolean, content: @Composable () -> Unit) {
-    if (!two) {
-        content()
-        return
-    }
+internal fun DrawerColumns(two: Boolean, content: @Composable () -> Unit) {
+    // Keep a single composition so resizing only remeasures existing children.
     Layout(content, Modifier.fillMaxWidth()) { measurables, constraints ->
         val width = constraints.maxWidth
-        if (measurables.size < 2) {
+        if (!two || measurables.size < 2) {
             val placeables = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
             return@Layout layout(width, placeables.sumOf { it.height }) {
                 var y = 0
@@ -1938,7 +1936,7 @@ private fun ComponentsDrawerPage(host: MenuHost, a: DrawerActions, track: (Strin
             }
             return
         }
-        SettingsGroup(stringResource(R.string.drawer_page_components), key = "game-components") {
+        DrawerComponentSettingsGroup(stringResource(R.string.drawer_game_components_note, gameProfile.name)) {
             DrawerStackedChoice(
                 host = host,
                 key = "game-cmp-proton",
@@ -1981,12 +1979,6 @@ private fun ComponentsDrawerPage(host: MenuHost, a: DrawerActions, track: (Strin
                 )
             }
         }
-        Text(
-            stringResource(R.string.drawer_game_components_note, gameProfile.name),
-            fontSize = 12.sp,
-            color = colors.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 12.dp),
-        )
         return
     }
     val running = snap.protons.filter { it.inUseByGame }
@@ -2027,7 +2019,7 @@ private fun ComponentsDrawerPage(host: MenuHost, a: DrawerActions, track: (Strin
         return
     }
     val p = view.proton
-    SettingsGroup(stringResource(R.string.drawer_page_components), key = "game-components") {
+    DrawerComponentSettingsGroup(stringResource(R.string.drawer_components_note)) {
         DrawerStackedChoice(
             host, "cmp-proton", stringResource(R.string.comp_proton),
             listOfNotNull(
@@ -2063,10 +2055,16 @@ private fun ComponentsDrawerPage(host: MenuHost, a: DrawerActions, track: (Strin
             )
         }
     }
-    Text(
-        stringResource(R.string.drawer_components_note),
-        fontSize = 12.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp, vertical = 12.dp),
-    )
+}
+
+@Composable
+internal fun DrawerComponentSettingsGroup(note: String, content: @Composable ColumnScope.() -> Unit) {
+    // The note stays visible when collapsed, but both belong to one drawer column item.
+    Column(Modifier.fillMaxWidth()) {
+        SettingsGroup(stringResource(R.string.drawer_page_components), key = "game-components", content = content)
+        Text(note, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 12.dp))
+    }
 }
 
 @Composable

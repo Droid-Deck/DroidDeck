@@ -3,6 +3,8 @@ package com.droiddeck.launcher.ui
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
@@ -67,6 +69,25 @@ class ComponentDownloadsDrawerTest {
         assertEquals(listOf(nightly), requested)
     }
 
+    @Test fun nightlySelectionSurvivesCrossingTheColumnThreshold() {
+        val stable = ComponentsManager.CatalogItem("dxvk-3.1.1-linux.wcp", "dxvk", "Dxvk-Linux", "https://github.com/example/s", 100, "sha256:test")
+        val nightly = ComponentsManager.CatalogItem("DD-dxvk-3.1.1+153-nightly.wcp", "dxvk", ComponentsManager.DD_NIGHTLY, "https://github.com/example/n", 100, "sha256:test")
+        val twoColumns = mutableStateOf(false)
+        lateinit var menu: MenuHost
+        show(catalog = listOf(stable, nightly), twoColumns = twoColumns, captureHost = { menu = it })
+        val chooser = compose.onNodeWithTag("cmp-download-dxvk")
+        val nightlyRow = compose.onNodeWithText(nightly.file.removeSuffix(".wcp"))
+        chooser.performClick()
+        compose.onNodeWithText(RuntimeEnvironment.getApplication().getString(R.string.comp_channel_nightly)).performClick()
+        nightlyRow.assertExists()
+        compose.runOnIdle { menu.open = null; twoColumns.value = true }
+        chooser.performClick()
+        nightlyRow.assertExists()
+        compose.runOnIdle { menu.open = null; twoColumns.value = false }
+        chooser.performClick()
+        nightlyRow.assertExists()
+    }
+
     @Test fun controllerPicksNightlyOnItsTabThenDownloadsItFromTheRow() {
         val stable = ComponentsManager.CatalogItem("dxvk-3.1.1-linux.wcp", "dxvk", "Dxvk-Linux", "https://github.com/example/s", 100, "sha256:test")
         val nightly = ComponentsManager.CatalogItem("DD-dxvk-3.1.1+153-nightly.wcp", "dxvk", ComponentsManager.DD_NIGHTLY, "https://github.com/example/n", 100, "sha256:test")
@@ -107,18 +128,25 @@ class ComponentDownloadsDrawerTest {
         checking: Boolean = false,
         onRefresh: () -> Unit = {},
         onDownload: (ComponentsManager.CatalogItem) -> Unit = {},
+        twoColumns: State<Boolean>? = null,
+        captureHost: (MenuHost) -> Unit = {},
     ) {
         compose.setContent {
             inputMode = LocalInputModeManager.current
             DroidDeckTheme {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    ComponentDownloadsDrawerGroup(
-                        host = rememberMenuHost(), catalog = catalog, catalogAt = 0,
-                        checking = checking,
-                        packages = listOf(ComponentsManager.Package(stored.file, "dxvk", "2.3", "", 100)),
-                        downloads = downloads, onRefresh = onRefresh, onDownload = onDownload,
-                        track = { Modifier.testTag(it) },
-                    )
+                    val host = rememberMenuHost()
+                    captureHost(host)
+                    val content: @androidx.compose.runtime.Composable () -> Unit = {
+                        ComponentDownloadsDrawerGroup(
+                            host = host, catalog = catalog, catalogAt = 0,
+                            checking = checking,
+                            packages = listOf(ComponentsManager.Package(stored.file, "dxvk", "2.3", "", 100)),
+                            downloads = downloads, onRefresh = onRefresh, onDownload = onDownload,
+                            track = { Modifier.testTag(it) },
+                        )
+                    }
+                    if (twoColumns == null) content() else DrawerColumns(twoColumns.value, content)
                 }
             }
         }
