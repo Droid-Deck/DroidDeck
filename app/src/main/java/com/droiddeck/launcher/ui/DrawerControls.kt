@@ -54,8 +54,9 @@ internal fun DrawerControlsGroup(host: MenuHost, a: DrawerActions, track: (Strin
     val named = library.profiles.map { it.id to profileLabel(context, it) }
     // For one game the first choice follows whatever all games use; for all games the profile itself is the choice.
     val profiles = if (gameScope) listOf(InputProfiles.AUTO to stringResource(R.string.flow_same_as_all,
-        profileLabel(context, library.profile(library.activeId(a.desktop))))) + named else named
-    val selected = if (gameScope) own?.profile ?: InputProfiles.AUTO else library.activeId(a.desktop)
+        profileLabel(context, library.profile(library.activeId(a.desktop))))) + named
+        else listOf(InputProfiles.AUTO to stringResource(R.string.flow_default_profile, profileLabel(context, library.profile(library.defaultId(a.desktop))))) + named
+    val selected = if (gameScope) own?.profile ?: InputProfiles.AUTO else library.selection(a.desktop).profile
     val detail = listOfNotNull(profileLabel(context, active), if (changes > 0 && game != null) stringResource(R.string.flow_game_changes, game.second, changes) else null).joinToString(" · ")
     SettingsGroup(stringResource(R.string.flow_controls), key = "controller-input", detail = detail) {
         if (game != null) ChoiceRow(host, "input-scope", stringResource(R.string.flow_apply_to), null,
