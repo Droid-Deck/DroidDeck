@@ -1165,6 +1165,11 @@
     <string name="agent_tools_missing">Chưa cài công cụ của tác tử: %1$s</string>
     <string name="agent_unqueue">Không gửi</string>
     <string name="agent_attach">Đính kèm</string>
+    <string name="agent_attach_files">Tệp</string>
+    <string name="agent_photos_allow">Cho phép truy cập ảnh</string>
+    <string name="agent_photos_more">Chọn thêm ảnh</string>
+    <string name="agent_photos_empty">Chưa có ảnh</string>
+    <string name="agent_keyboard">Bàn phím</string>
     <string name="agent_remove_attachment">Xóa</string>
     <string name="agent_model_default">Mặc định</string>
     <string name="agent_effort">Mức độ lập luận</string>

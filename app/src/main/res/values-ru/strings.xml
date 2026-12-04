@@ -1174,6 +1174,11 @@
     <string name="agent_tools_missing">Инструменты агента не установлены: %1$s</string>
     <string name="agent_unqueue">Не отправлять</string>
     <string name="agent_attach">Прикрепить</string>
+    <string name="agent_attach_files">Файлы</string>
+    <string name="agent_photos_allow">Разрешить доступ к фото</string>
+    <string name="agent_photos_more">Выбрать ещё фото</string>
+    <string name="agent_photos_empty">Пока нет фото</string>
+    <string name="agent_keyboard">Клавиатура</string>
     <string name="agent_remove_attachment">Удалить</string>
     <string name="agent_model_default">По умолчанию</string>
     <string name="agent_effort">Уровень рассуждений</string>

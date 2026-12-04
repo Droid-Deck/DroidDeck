@@ -6408,7 +6408,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun holdComposedOutput(hold: Boolean) {
+        val wasHeld = composedHolds > 0
         composedHolds = (composedHolds + if (hold) 1 else -1).coerceAtLeast(0)
+        val held = composedHolds > 0
+        if (held == wasHeld) return
+        WaylandCompositor.nativeSetMirrorCapture(held)
+        // Importable HDR is redirected by the compositor hold. Keep its layer-only fallback available.
         if (zeroCopyActive()) WaylandCompositor.nativeSetZeroCopy(composedOutputFree())
     }
 

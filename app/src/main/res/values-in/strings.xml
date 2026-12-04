@@ -1165,6 +1165,11 @@
     <string name="agent_tools_missing">Alat agen tidak terpasang: %1$s</string>
     <string name="agent_unqueue">Jangan kirim</string>
     <string name="agent_attach">Lampirkan</string>
+    <string name="agent_attach_files">File</string>
+    <string name="agent_photos_allow">Izinkan akses foto</string>
+    <string name="agent_photos_more">Pilih foto lainnya</string>
+    <string name="agent_photos_empty">Belum ada foto</string>
+    <string name="agent_keyboard">Keyboard</string>
     <string name="agent_remove_attachment">Hapus</string>
     <string name="agent_model_default">Default</string>
     <string name="agent_effort">Upaya penalaran</string>
