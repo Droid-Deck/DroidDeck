@@ -22,6 +22,12 @@ object AgentAttachments {
     /** True while the file picker is open over a session: it answers the drawer's agent page, so the drawer must stay. */
     @Volatile var picking = false
 
+    /** Launches a system screen that answers the agent page, keeping the drawer for it; the result callback clears [picking]. */
+    fun pick(launch: () -> Unit) {
+        picking = true
+        if (runCatching(launch).isFailure) picking = false
+    }
+
     private const val NEW = "new"
     private const val GUEST_DIR = "/root/.cache/droiddeck/attachments"
     private val IMAGE = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp")

@@ -153,13 +153,14 @@ internal fun AgentPhotoTray(height: Dp, onFiles: (() -> Unit)?) {
     // A window no activity owns (the floating pet's chat) cannot ask for a permission, so it sends the user to the app's settings.
     val launcher = if (LocalActivityResultRegistryOwner.current != null) {
         rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            AgentAttachments.picking = false
             access = AgentPhotos.access(context)
             reloads++
         }
     } else null
     val request = {
         if (launcher != null) {
-            runCatching { launcher.launch(AgentPhotos.permissions()) }
+            AgentAttachments.pick { launcher.launch(AgentPhotos.permissions()) }
         } else {
             val details = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + context.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             runCatching { context.startActivity(details) }

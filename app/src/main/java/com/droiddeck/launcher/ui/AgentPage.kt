@@ -832,7 +832,10 @@ private fun AgentEditor(composer: ComposerState, draftState: MutableState<String
     // BackHandler throws where the host provides no back dispatcher: the front end and the floating pet.
     if (LocalOnBackPressedDispatcherOwner.current != null) BackHandler(composer.tray) { composer.tray = false }
     val focusManager = LocalFocusManager.current
-    val files = if (picks) rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { attachUris(context, it) } else null
+    val files = if (picks) rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
+        AgentAttachments.picking = false
+        attachUris(context, it)
+    } else null
     val toggleTray = {
         if (composer.tray) {
             composer.tray = false
@@ -909,7 +912,7 @@ private fun AgentEditor(composer: ComposerState, draftState: MutableState<String
     AnimatedVisibility(composer.tray, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
         val most = LocalConfiguration.current.screenHeightDp.dp * 0.45f
         val height = (if (composer.keyboardHeight > 0.dp) composer.keyboardHeight else 280.dp).coerceIn(160.dp, most)
-        AgentPhotoTray(height, files?.let { { runCatching { it.launch(arrayOf("*/*")) } } })
+        AgentPhotoTray(height, files?.let { { AgentAttachments.pick { it.launch(arrayOf("*/*")) } } })
     }
 }
 
