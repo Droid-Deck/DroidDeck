@@ -4224,6 +4224,25 @@ class DotLocalDllRedirectionTest(unittest.TestCase):
         )
         self.assertNotIn("WINEPATH", unset)
 
+    def test_apply_config_keeps_shared_winepath_when_merge_exceeds_limit(self):
+        fix_path = r"Z:\root\Kelvin\Fahrenheit.exe.local"
+        shared = "C:\\" + ("a" * 8180)
+        got_shared = MODULE["apply_config"](
+            {},
+            {"version": 1, "shared": {"WINEPATH": shared}, "games": {}},
+            "312840",
+            {"WINEPATH": fix_path},
+        )
+        self.assertEqual(shared, got_shared["WINEPATH"])
+
+        got_inherited = MODULE["apply_config"](
+            {"WINEPATH": shared},
+            {"version": 1, "shared": {}, "games": {}},
+            "312840",
+            {"WINEPATH": fix_path},
+        )
+        self.assertEqual(shared, got_inherited["WINEPATH"])
+
 
 if __name__ == "__main__":
     unittest.main()
