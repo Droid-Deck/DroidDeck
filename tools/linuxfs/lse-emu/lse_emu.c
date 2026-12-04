@@ -731,9 +731,9 @@ static void on_sigill(int sig, siginfo_t *si, void *ctx) {
         if (app_valid && h != (void *)SIG_DFL && h != (void *)SIG_IGN) {
             if (flags & SA_RESETHAND) {
                 app_valid = 0; app_h = (void *)SIG_DFL; app_f = 0;
-                memset(&app_mask, 0, sizeof app_mask);
             }
             forward_app_sigill(h, flags, sig, si, ctx);
+            if (!app_valid) memset(&app_mask, 0, sizeof app_mask);
             return;
         }
         struct ksa dfl = { (void *)SIG_DFL, 0, 0, 0 };
@@ -772,9 +772,9 @@ static void on_sigill(int sig, siginfo_t *si, void *ctx) {
     if (app_valid && h != (void *)SIG_DFL && h != (void *)SIG_IGN) {
         if (flags & SA_RESETHAND) {
             app_valid = 0; app_h = (void *)SIG_DFL; app_f = 0;
-            memset(&app_mask, 0, sizeof app_mask);
         }
         forward_app_sigill(h, flags, sig, si, ctx);
+        if (!app_valid) memset(&app_mask, 0, sizeof app_mask);
         return;
     }
     struct ksa dfl = { (void *)SIG_DFL, 0, 0, 0 };
