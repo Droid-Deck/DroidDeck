@@ -1191,10 +1191,12 @@ static int g_queue_w, g_queue_h;
 
 static void queued_discard(struct layer *l, const struct queued *q) {
     /* The GPU may still be writing them: the slots carry its fence on. */
-    for (int i = 0; i < q->m; i++) slot_keep_fence(&l->slots[q->idx[i]], dup(q->fd));
-    slot_keep_fence(&l->slots[q->idx[VKP_FG_MAX_GENERATIONS]], dup(q->fd));
-    slots_idle(l, q->idx, 0, q->m);
-    slots_idle(l, q->idx, VKP_FG_MAX_GENERATIONS, VKP_FG_MAX_GENERATIONS + 1);
+    for (int i = 0; i <= q->m; i++) {
+        const int at = i < q->m ? i : VKP_FG_MAX_GENERATIONS, fd = dup(q->fd);
+        if (fd >= 0) slot_keep_fence(&l->slots[q->idx[at]], fd);
+        else if (fence_wait(q->fd, 1000) <= 0) continue;   /* nothing to tell by when it is free: it stays taken */
+        slots_idle(l, q->idx, at, at + 1);
+    }
     close(q->fd);
 }
 
@@ -1250,6 +1252,7 @@ static void pool_shrink(struct layer *l) {
 /* The game is shown another way now: nothing that is still on its way may follow. */
 static void queue_drop(struct layer *l) {
     g_queue_w = 0;
+    vkp_framegen_queue_drop();
     while (g_queued_n) {
         const struct queued q = queued_pop();
         queued_discard(l, &q);

@@ -2365,6 +2365,7 @@ static void effects_overlay_draws(VkCommandBuffer cmd, VkImage result, int resul
 
 static void destroy_scene_image(void) {
     vkp_queue_settle();
+    if (vkp_completion_unknown()) return;
     if (g_scene.img) vkp_effects_forget_image(g_scene.img);
     if (g_scene.img) hdrc_forget_image(g_scene.img);
     if (g_scene.img) blendp_forget_image(g_scene.img);
@@ -2376,6 +2377,7 @@ static void destroy_scene_image(void) {
 static int ensure_scene_image(int w, int h) {
     if (g_scene.img && g_scene.w == w && g_scene.h == h) return 0;
     destroy_scene_image();
+    if (vkp_completion_unknown()) return -1;
     VkImageCreateInfo ici = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
         .format = VK_FORMAT_R8G8B8A8_UNORM, .extent = {(uint32_t)w, (uint32_t)h, 1}, .mipLevels = 1, .arrayLayers = 1,
@@ -3533,14 +3535,18 @@ VkFence vkp_pass_queue(void) {
 
 int vkp_queue_passed(uint64_t mark) {
     if (!mark || !g_unsettled || g_dev_state != 1 || g_flights_in - mark >= FLIGHTS) return 1;
-    return g_vk.WaitForFences(g_dev, 1, &g_flight[(mark - 1) % FLIGHTS].in_done, VK_TRUE, 0) != VK_TIMEOUT;
+    const VkResult r = g_vk.WaitForFences(g_dev, 1, &g_flight[(mark - 1) % FLIGHTS].in_done, VK_TRUE, 0);
+    return r == VK_SUCCESS || r == VK_ERROR_DEVICE_LOST;   /* any other error is no answer */
 }
 
 uint64_t vkp_queue_mark(void) { return vkp_queue_passed(g_flights_in) ? 0 : g_flights_in; }
 
 int vkp_pass_begin_queued(int make_room, int *rw, int *rh) {
     if (g_flights_state != 1 || g_dev_state != 1 || !vkp_framegen_queue_ready(make_room)) return -1;
-    if (g_pass.active) vkp_pass_abort();
+    if (g_pass.active) {
+        vkp_pass_abort();
+        if (g_dev_state != 1 || !vkp_framegen_queue_ready(make_room)) return -1;
+    }
     VkCommandBuffer cmd = g_cmds[0];
     const VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
                                          .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
@@ -3591,7 +3597,8 @@ static int send_queued_pass(VkCommandBuffer cmd, int gpu_wait) {
                                         .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT};
     if (g_export_sem_fd(g_dev, &gi, &g_pass.finished_fd) != VK_SUCCESS) {
         g_pass.finished_fd = -1;
-        refuse_queue();
+        refuse_queue();   /* waits for the pass */
+        if (vkp_completion_unknown()) return -1;
     }
     return 0;
 }

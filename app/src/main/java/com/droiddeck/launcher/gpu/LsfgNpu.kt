@@ -63,17 +63,14 @@ object LsfgNpu {
             Log.w(TAG, "no engine in this build", t)
             NO_TRANSPORT
         }
-        // An open engine can't be asked again, so the last answer stands.
-        if (status == BUSY) {
-            if (state == State.NONE) state = State(OK)
-            return
-        }
+        // An engine that is starting can't be asked, so the last answer stands.
+        if (status == BUSY) return
         val found = State(status, detail[0].orEmpty())
         if (found != state) Log.i(TAG, "engine status ${found.status}: ${found.detail}")
         state = found
     }
 
-    /** Copies the DSP library out of the APK when the build ships one; a library placed there by other means is kept. */
+    /** Copies the DSP library out of the APK. Without one in the APK, what is there stays. */
     @Synchronized
     fun install(context: Context) {
         val dir = dspDir(context)

@@ -425,7 +425,7 @@ uint32_t fge_lsfg_npu_queue_out(VkCommandBuffer cmd, const VkImage *images, cons
 }
 
 void fge_lsfg_npu_queue_drop(void) {
-    if (g_kind == 0 && g_lsfg) g_lsfg->npu().queueDrop("a newer frame was not queued");
+    if (g_kind == 0 && g_lsfg) g_lsfg->npu().queueDrop("the game is shown another way now");
 }
 
 int fge_lsfg_npu_answer_fd(void) { return lsfg::NpuHost::answerFd(); }

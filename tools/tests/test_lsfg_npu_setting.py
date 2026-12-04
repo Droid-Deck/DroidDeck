@@ -58,6 +58,7 @@ HOST_PREAMBLE = r'''
 #include <cstring>
 #include <string>
 #include <sys/eventfd.h>
+#include <unistd.h>
 struct lsfg_npu;
 struct lsfg_npu_pipe {};
 struct lsfg_npu_host {

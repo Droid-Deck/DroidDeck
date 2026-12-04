@@ -33,8 +33,12 @@ JNIEXPORT void JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetLsfgNpu(JNIEnv *env, jclass clazz, jboolean on,
                                                                    jstring dspDir, jstring paramsDir) {
     (void)clazz;
-    const char *dsp = dspDir ? (*env)->GetStringUTFChars(env, dspDir, NULL) : NULL;
-    const char *params = paramsDir ? (*env)->GetStringUTFChars(env, paramsDir, NULL) : NULL;
+    const char *dsp = NULL, *params = NULL;
+    if (dspDir && !(dsp = (*env)->GetStringUTFChars(env, dspDir, NULL))) return;
+    if (paramsDir && !(params = (*env)->GetStringUTFChars(env, paramsDir, NULL))) {
+        if (dsp) (*env)->ReleaseStringUTFChars(env, dspDir, dsp);
+        return;
+    }
     vkp_framegen_set_lsfg_npu(on && dsp && params, dsp, params);
     if (dsp) (*env)->ReleaseStringUTFChars(env, dspDir, dsp);
     if (params) (*env)->ReleaseStringUTFChars(env, paramsDir, params);

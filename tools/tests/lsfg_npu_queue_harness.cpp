@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <cassert>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -26,6 +27,13 @@ static constexpr int kPlaces = 6;
 static std::atomic<int> signalled[kPlaces + 1], waiting[kPlaces + 1];
 static uint64_t sent, finished;
 static int supported = 1, supportedAsked, canQueue = 1, settles;
+/* The host's clock (the build renames its clock_gettime to this one): a paused test machine is no pause of the game. */
+static double clockMs = 1000;
+extern "C" int clock_gettime(clockid_t, struct timespec* t) noexcept {
+    t->tv_sec = (time_t)(clockMs / 1e3);
+    t->tv_nsec = (long)((clockMs - (double)t->tv_sec * 1e3) * 1e6);
+    return 0;
+}
 static void gpu(int n) {
     for (; n > 0 && finished < sent; n--) signalled[finished++ % kPlaces + 1] = 1;
 }
@@ -33,6 +41,7 @@ extern "C" {
 int vkp_queue_supported(void) { supportedAsked++; return supported; }
 int vkp_pass_can_queue(void) { return canQueue; }
 void vkp_queue_settle(void) { settles++; gpu(1000); }
+int vkp_completion_unknown(void) { return 0; }
 VkFence vkp_pass_queue(void) {
     const int f = (int)(sent++ % kPlaces) + 1;
     while (sent - finished > kPlaces) gpu(1);
@@ -116,6 +125,10 @@ int lsfg_npu_send_ts(lsfg_npu* n, uint32_t plan, uint32_t frame, uint32_t ts, ui
     assert(numbers.empty() || frame > numbers.back());
     history = !numbers.empty() && frame == numbers.back() + 1 ? history + 1 : 1;
     numbers.push_back(frame);
+    for (int i = 0; i < 3; i++) {   /* as early as a run can rewrite them */
+        const lsfg_npu_region& r = n->layout.motion[i];
+        std::fill_n(reinterpret_cast<uint16_t*>(n->mem + r.off), r.w * r.h * 4, (uint16_t)frame);
+    }
     return 1;
 }
 int lsfg_npu_send_word(lsfg_npu* n, uint32_t plan, uint32_t frame, uint32_t a, uint32_t b) { return lsfg_npu_send_ts(n, plan, frame, 0, a, b); }
@@ -144,6 +157,7 @@ static std::vector<uint64_t> in;
 
 static bool frame() {
     const uint64_t n = count++;
+    clockMs += 16;
     if (!host.queueFrame(VK_NULL_HANDLE, VK_NULL_HANDLE, n, planned, true, 3, ++serial)) return false;
     in.push_back(n);
     return true;
@@ -206,6 +220,65 @@ static void late() {
     run(10);
     drain();
     assert(opened == before + 1 && generated.back() == 2);
+}
+
+/* A failed answer while the worker still waits for the next frame's inputs: the compositor does not wait for it. */
+static void stuck() {
+    run(20);
+    drain();
+    failNext = 1;
+    assert(frame() && frame());
+    gpu(1);
+    for (int i = 0; i < 1000 && !host.queueReady(false); i++) usleep(500);
+    const auto before = std::chrono::steady_clock::now();
+    take(false);
+    assert(std::chrono::steady_clock::now() - before < std::chrono::milliseconds(100));
+    assert(out.size() == in.size() - 1 && generated.back() == 0);
+    drain();
+    assert(generated.back() == 0);
+}
+
+/* x2, the next frame posted before the last is answered: each gets its own motion, not the next one's. */
+static void motion() {
+    lsfg_npu_pipe* p = lsfg_npu_pipe_new(nullptr);
+    lsfg_npu_pipe_set_connect(p, lsfg_npu_local_open, nullptr);
+    static std::vector<uint8_t> mips(64 * 32);
+    static std::vector<uint16_t> images[2][LSFG_NPU_IMAGES];
+    lsfg_npu_xfer x[2]{};
+    for (int k = 0; k < 2; k++) {
+        for (int l = 0; l < LSFG_NPU_LEVELS; l++) {
+            x[k].w[l] = std::max(1u, 64u >> l);
+            x[k].h[l] = std::max(1u, 32u >> l);
+            x[k].mip[l] = mips.data();
+        }
+        x[k].ow = 16;
+        x[k].oh = 8;
+        for (int i = 0; i < LSFG_NPU_IMAGES; i++) {
+            images[k][i].resize(16 * 8 * 4);
+            x[k].mot[0][i] = images[k][i].data();
+        }
+    }
+    assert(lsfg_npu_pipe_service(p, &x[0], 1, nullptr, nullptr) && lsfg_npu_pipe_start(p));
+    lsfg_npu_pipe_post(p, 0, 1, &x[1], 0, 1000, 0, 1);
+    for (uint32_t n = 1; n <= 300; n++) {
+        while (!lsfg_npu_pipe_room(p)) usleep(20);
+        lsfg_npu_pipe_post(p, 0, n + 1, &x[(n + 1) % 2], 0, 1000, 0, 1);
+        lsfg_npu_answer a{};
+        assert(lsfg_npu_pipe_join(p, &a) && a.sets == (n < 3 ? 0 : 1));
+        if (a.sets) for (uint16_t v : images[n % 2][0]) assert(lsfg_npu_half_to(v) == (float)n);
+        lsfg_npu_pipe_mot_release(p, 0);
+    }
+}
+
+/* The game stood still: what it showed last is old, and the engine's history begins anew. */
+static void standstill() {
+    run(10);
+    drain();
+    const size_t before = numbers.size();
+    clockMs += 300;
+    run(10);
+    drain();
+    assert(numbers[before] > numbers[before - 1] + 1 && generated[generated.size() - 10] == 0 && generated.back() == 2);
 }
 
 /* Frame generation goes off: what is on its way is given up, and a later start begins its history anew. */
@@ -289,6 +362,9 @@ int main(int argc, char** argv) {
     assert(host.queues());
     if (name == "order") order();
     else if (name == "late") late();
+    else if (name == "stuck") stuck();
+    else if (name == "pause") standstill();
+    else if (name == "motion") motion();
     else if (name == "off") off();
     else if (name == "between") between();
     else if (name == "fit") fit();

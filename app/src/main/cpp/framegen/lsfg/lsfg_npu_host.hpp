@@ -59,7 +59,8 @@ public:
         shaders_ = &shaders;
         format_ = format;
     }
-    void detach();
+    // False when the GPU may still use the chain: then its owner must not destroy it.
+    bool detach();
     void release();
     uint32_t genCap();
 
@@ -108,6 +109,7 @@ private:
     void queueFeed();
     void takeOwed();
     void queueBare();
+    void letGo();
     void readMips(VkCommandBuffer cmd, int flight = -1);
     void writeMotion(VkCommandBuffer cmd, uint32_t generation, VkBuffer from);
     void copyFrame(VkCommandBuffer cmd, VkImage from, VkImageLayout fromOld, VkAccessFlags fromAccess,
@@ -152,6 +154,7 @@ private:
     Flight flight_[kFlights]{};
     uint64_t queueIn_{}, queuePosted_{}, queueOut_{};   // frames taken in, given to the worker, and taken out, ever
     int owed_{};                                        // answers the worker still owes
+    bool failed_{};                                     // an answer failed: the engine is let go when none is owed
     bool queueMade_{}, queueRefused_{}, queuedLast_{};
     int quiet_{};
     float room_{};

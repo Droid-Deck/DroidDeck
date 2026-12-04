@@ -64,7 +64,9 @@ static void set_z(ASurfaceTransaction *t, ASurfaceControl *s, int32_t z) {}
 static void set_visible(ASurfaceTransaction *t, ASurfaceControl *s, int8_t v) {}
 static void set_geometry(ASurfaceTransaction *t, ASurfaceControl *s, const ARect *a, const ARect *b, int32_t r) {}
 static void set_parent(ASurfaceTransaction *t, ASurfaceControl *s, ASurfaceControl *p) {}
-static void set_complete(ASurfaceTransaction *t, void *ctx, sc_complete_fn fn) { display_complete(ctx, (void (*)(void *, void *))fn); }
+static sc_complete_fn on_shown;
+static void shown_adapter(void *ctx, void *stats) { on_shown(ctx, stats); }
+static void set_complete(ASurfaceTransaction *t, void *ctx, sc_complete_fn fn) { on_shown = fn; display_complete(ctx, shown_adapter); }
 static int release_fence(ASurfaceTransactionStats *s, ASurfaceControl *c) { return -1; }
 static void set_time(ASurfaceTransaction *t, int64_t ns) { display_time(ns); }
 
@@ -441,6 +443,13 @@ static void stopped(void) {
     assert(sc_layer_queue_fd() < 0);
     for (int i = 0; i < 40; i++) { finish(2); sc_layer_queue_pump(0); refresh(); }
     assert(nshown == before && !nflights);
+    for (int i = 0; i < 10; i++) { frame(); finish(3); sc_layer_queue_pump(0); refresh(); }
+    frame(); frame(); frame();
+    const int hidden = frame_number, until = nshown;
+    sc_layer_hide();   /* and shown again at once */
+    for (int i = 0; i < 10; i++) { frame(); finish(3); sc_layer_queue_pump(0); refresh(); }
+    for (int i = until; i < nshown; i++) assert(shown[i] / 10 > hidden);
+    assert(nshown > until);
     frame(); frame(); frame();   /* given up by the engine, and still on the GPU when the ring comes round */
     nflights = 0;
     for (int i = 0; i < 5; i++) frame();

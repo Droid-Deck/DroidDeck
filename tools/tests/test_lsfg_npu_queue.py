@@ -97,7 +97,7 @@ class LsfgNpuQueueTest(unittest.TestCase):
         include = ['-I', str(tmp), '-idirafter', str(headers)]
         cls.binary = tmp / 'queue'
         for command in ([cc, '-std=gnu11', '-g', '-c', str(LSFG / 'npu/lsfg_npu_pipe.c'), '-o', str(tmp / 'pipe.o')],
-                        [cxx, '-std=c++17', '-g', '-Wall', '-Wextra', '-Wno-unused-parameter', '-UNDEBUG', *include,
+                        [cxx, '-std=c++17', '-g', '-Wall', '-Wextra', '-Wno-unused-parameter', '-UNDEBUG', '-Dclock_gettime=test_clock', *include,
                          str(tmp / 'lsfg_npu_host.cpp'), str(tmp / 'lsfg_npu_queue_harness.cpp'), str(tmp / 'pipe.o'),
                          '-pthread', '-o', str(cls.binary)]):
             built = subprocess.run(command, capture_output=True, text=True)
@@ -113,6 +113,15 @@ class LsfgNpuQueueTest(unittest.TestCase):
 
     def test_no_game_frame_is_lost_to_a_failed_answer(self):
         self.check('late')
+
+    def test_a_failed_answer_is_not_followed_by_a_wait_for_the_next(self):
+        self.check('stuck')
+
+    def test_every_frame_gets_its_own_motion(self):
+        self.check('motion')
+
+    def test_history_begins_anew_after_a_pause(self):
+        self.check('pause')
 
     def test_frames_are_given_up_when_frame_generation_goes_off(self):
         self.check('off')

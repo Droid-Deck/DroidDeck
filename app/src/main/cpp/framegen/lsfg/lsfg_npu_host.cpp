@@ -25,6 +25,7 @@ int vkp_queue_supported(void);
 int vkp_pass_can_queue(void);
 VkFence vkp_pass_queue(void);
 void vkp_queue_settle(void);
+int vkp_completion_unknown(void);
 }
 #define NLOG(...) droiddeck_log("framegen", __VA_ARGS__)
 
@@ -50,6 +51,8 @@ VkDevice g_device{VK_NULL_HANDLE};
 VkFence g_inputsDone[NpuHost::kFlights]{};
 // An engine of this process may be open. The gate keeps a probe and an engine's start from overlapping.
 std::atomic<bool> g_engaged{false};
+// The engine of this process has answered.
+std::atomic<bool> g_open{false};
 std::mutex g_gate;
 
 // The user's Lossless.dll is kept in the folder that holds the engine's own (files/lsfg, beside files/lsfg/npu).
@@ -88,9 +91,16 @@ lsfg_npu_pipe* pipe() {
         host.log = logLine;
         host.wait_inputs = waitInputs;
         host.answered = answered;
-        g_answerFd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+        // Without it the compositor would never hear of an answer.
+        const int fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+        if (fd < 0) return nullptr;
         g_pipe = lsfg_npu_pipe_new(&host);
-        if (g_pipe) lsfg_npu_pipe_set_connect(g_pipe, lsfg_npu_local_open, &g_config);
+        if (!g_pipe) {
+            close(fd);
+            return nullptr;
+        }
+        g_answerFd = fd;
+        lsfg_npu_pipe_set_connect(g_pipe, lsfg_npu_local_open, &g_config);
     }
     return g_pipe;
 }
@@ -139,7 +149,7 @@ NpuHost::~NpuHost() { detach(); }
 int NpuHost::probe(const char* dspDir, const char* paramsDir, char* reason, size_t n) {
     std::lock_guard<std::mutex> lock(g_gate);
     if (reason && n) reason[0] = 0;
-    if (g_engaged.load()) return kBusy;
+    if (g_engaged.load()) return g_open.load() ? (int)LSFG_NPU_LOCAL_OK : kBusy;
     lsfg_npu_local_config config;
     lsfg_npu_local_config_init(&config);
     config.dsp_dir = dspDir;
@@ -273,6 +283,7 @@ bool NpuHost::engineReady() {
     uint32_t ow = 0, oh = 0;
     const bool ready = lsfg_npu_pipe_service(g_pipe, &x_, 1, &ow, &oh) && lsfg_npu_pipe_motion_ok(g_pipe)
         && lsfg_npu_pipe_start(g_pipe);
+    g_open.store(ready);
     if (ow && oh) {
         fit_ = VkExtent2D{ow, oh};
         fitFor_ = extent_;
@@ -296,13 +307,20 @@ void NpuHost::release() {
     if (!g_engaged.load()) return;
     quiesce();
     lsfg_npu_pipe_close(g_pipe);
+    g_open.store(false);
     g_engaged.store(false);
 }
 
-void NpuHost::detach() {
+bool NpuHost::detach() {
     release();
     // Frames that were not waited for may still use the chain's images and these buffers.
     vkp_queue_settle();
+    const bool done = !vkp_completion_unknown();
+    if (!done) {
+        // Left to the device's own teardown.
+        in_ = out_ = Mem{};
+        for (Flight& f : flight_) f.in = f.out = Mem{};
+    }
     freeMem(in_);
     freeMem(out_);
     if (queueMade_)
@@ -313,6 +331,7 @@ void NpuHost::detach() {
     queueMade_ = queueRefused_ = false;
     chain_ = nullptr;
     refused_ = nullptr;
+    return done;
 }
 
 void NpuHost::readMips(VkCommandBuffer cmd, int flight) {
@@ -334,8 +353,13 @@ void NpuHost::readMips(VkCommandBuffer cmd, int flight) {
         b[l].srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
         b[l].dstAccessMask = kShader;
     }
-    vkd.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr,
-                           0, nullptr, LSFG_NPU_LEVELS, b);
+    VkMemoryBarrier host{};
+    host.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    host.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    host.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+    vkd.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                           VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &host, 0, nullptr,
+                           LSFG_NPU_LEVELS, b);
 }
 
 void NpuHost::writeMotion(VkCommandBuffer cmd, uint32_t generation, VkBuffer from) {
@@ -470,7 +494,7 @@ bool NpuHost::queueFrame(VkCommandBuffer cmd, VkImage source, uint64_t count, ui
         if (inside_) skip_ += 2;
         quiesce();
     }
-    const bool service = owed_ > 0 || engineReady();
+    const bool service = !failed_ && (owed_ > 0 || engineReady());
     if (!(service || queueMade_) || !makeQueue()) return false;
     // After a gap the pictures shown last are old: the engine starts its history again.
     if (!follows || (queueIn_ && nowMs() - flight_[(queueIn_ - 1) % kFlights].sentMs > kStaleMs)) skip_ += 2;
@@ -485,12 +509,6 @@ bool NpuHost::queueFrame(VkCommandBuffer cmd, VkImage source, uint64_t count, ui
     if (service) {
         chain_->DispatchQueued(cmd, k);
         readMips(cmd, (int)k);
-        VkMemoryBarrier host{};
-        host.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-        host.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        host.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
-        vkd.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &host, 0, nullptr,
-                               0, nullptr);
     }
     const VkFence done = vkp_pass_queue();
     if (done == VK_NULL_HANDLE) return true;   // the recording is closed: this frame is not shown
@@ -524,7 +542,7 @@ uint32_t NpuHost::queueOut(VkCommandBuffer cmd, const VkImage* images, const VkI
     const bool posted = !f.bare;
     lsfg_npu_answer a{};
     const double t0 = nowMs();
-    const bool ok = posted && lsfg_npu_pipe_join(p, &a) != 0;
+    const bool ok = posted && lsfg_npu_pipe_join(p, &a) != 0 && !failed_;
     const double joinMs = nowMs() - t0;
     if (posted) {
         // Every frame on its way has a motion area of its own.
@@ -533,6 +551,7 @@ uint32_t NpuHost::queueOut(VkCommandBuffer cmd, const VkImage* images, const VkI
     }
     queueOut_++;
     if (posted && !ok) queueBare();
+    letGo();
     queueFeed();
     LsfgImage& picture = chain_->Queued(k);
     LsfgImage& now = chain_->Input(f.count);
@@ -564,11 +583,18 @@ void NpuHost::takeOwed() {
     }
 }
 
-// After a late or failed answer the engine is let go, with no frame inside, and asked for again later. The frames on their
-// way are shown all the same, each in its turn and without a generated one.
+// After a late or failed answer the frames on their way are shown all the same, each in its turn and without a generated
+// one. Those the worker has keep their turn until it is through with them: nothing waits for it here.
 void NpuHost::queueBare() {
-    takeOwed();
-    for (uint64_t i = queueOut_; i < queueIn_; i++) flight_[i % kFlights].bare = true;
+    failed_ = true;
+    for (uint64_t i = queuePosted_; i < queueIn_; i++) flight_[i % kFlights].bare = true;
+}
+
+// The engine is let go with no frame inside, and asked for again later.
+void NpuHost::letGo() {
+    if (!failed_ || owed_ > 0) return;
+    failed_ = false;
+    g_open.store(false);
     lsfg_npu_pipe_drop(g_pipe, "late or failed", 1);
 }
 
@@ -576,6 +602,7 @@ void NpuHost::queueDrop(const char* why) {
     if (queueOut_ == queueIn_) return;
     const unsigned n = (unsigned)(queueIn_ - queueOut_);
     takeOwed();
+    letGo();
     queuePosted_ = queueOut_ = queueIn_;
     queuedLast_ = false;
     skip_ += 2;

@@ -83,7 +83,10 @@ void copyPresentedFrame(VkCommandBuffer cmd, VkImage source, LsfgImage& destinat
 Engine::Engine() = default;
 
 Engine::~Engine() {
-    npu_.detach();
+    if (!npu_.detach()) {
+        (void)chain_.release();
+        (void)shaders_.release();
+    }
     chain_.reset();
     shaders_.reset();
 }
@@ -172,7 +175,7 @@ bool Engine::prepare(uint32_t width, uint32_t height, VkFormat format) {
 
     const float scale = effectiveFlowScale(width);
 
-    npu_.detach();
+    if (!npu_.detach()) (void)chain_.release();
     chain_.reset();
     chain_ = std::make_unique<LsfgChain>(device_, *shaders_, VkExtent2D{width, height}, format,
                                          fitNow_.width ? (float)fitNow_.width / (float)width : scale,
