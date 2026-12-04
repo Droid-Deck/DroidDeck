@@ -48,12 +48,12 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 
-/** [caption] is the part of its height a card's caption covers from the bottom, [veil] what dims the picture of a game that is not installed, [seen] the part of it that the list it scrolls in does not cut off, [whole] whether a card shows art of another shape whole. */
-internal class Origin(val bounds: Rect, val corner: Float, val owner: String? = null, val art: Any? = null, val caption: Float = 0f, val veil: androidx.compose.ui.graphics.Brush? = null, val seen: Rect = bounds, val whole: Boolean = false) {
+/** [caption] is the part of its height a card's caption covers from the bottom, [veil] what dims the picture of a game that is not installed, [seen] the part of it that the list it scrolls in does not cut off, [whole] whether a card shows art of another shape whole, [shade] what darkens the art under a list row's text, [lean] where the row crops its art vertically, from -1 at the top to 1. */
+internal class Origin(val bounds: Rect, val corner: Float, val owner: String? = null, val art: Any? = null, val caption: Float = 0f, val veil: androidx.compose.ui.graphics.Brush? = null, val seen: Rect = bounds, val whole: Boolean = false, val shade: androidx.compose.ui.graphics.Brush? = null, val lean: Float = 0f) {
     internal val fill = CardFill()
 
-    fun translate(by: Offset) = Origin(bounds.translate(by), corner, owner, art, caption, veil, seen.translate(by), whole)
-    fun ownedBy(key: String) = Origin(bounds, corner, key, art, caption, veil, seen, whole)
+    fun translate(by: Offset) = Origin(bounds.translate(by), corner, owner, art, caption, veil, seen.translate(by), whole, shade, lean)
+    fun ownedBy(key: String) = Origin(bounds, corner, key, art, caption, veil, seen, whole, shade, lean)
 }
 
 internal enum class PageExit {
@@ -304,12 +304,12 @@ private fun DrawScope.drawHeroTile(
                 drawRect(cardFillShade(), Offset(left, top), Size(w, h))
             }
         }
-        if (hero !== card && swap < 1f) drawCropped(card, left, top, w, h, 0f, 0f, 1f, scaled)
+        if (hero !== card && swap < 1f) drawCropped(card, left, top, w, h, 0f, from.lean, 1f, scaled)
         withTransform({
             translate(w * HeroDrift.DX * drift, h * HeroDrift.DY * drift)
             scale(HeroDrift.zoom(drift), HeroDrift.zoom(drift), Offset(left + w * HeroDrift.PX, top + h * HeroDrift.PY))
             clipRect(left, top, left + w, top + h)
-        }) { drawCropped(hero, left, top, w, h, lerp(0f, 0.45f, t), lerp(0f, -0.35f, t), swap, if (hero === card) scaled else 1f) }
+        }) { drawCropped(hero, left, top, w, h, lerp(0f, 0.45f, t), lerp(from.lean, -0.35f, t), swap, if (hero === card) scaled else 1f) }
         if (look != null) {
             if (look.dim < 1f) drawRect(Color.Black, Offset(left, top), Size(w, h), alpha = ((1f - look.dim) * t).coerceIn(0f, 1f))
             translate(left, top) {
@@ -318,6 +318,7 @@ private fun DrawScope.drawHeroTile(
             }
         }
         if (veil != null) drawOver(veil, left, top, w, h, UNINSTALLED_VEIL * (1f - t))
+        from.shade?.let { drawOver(it, left, top, w, h, 1f - t) }
         val captionAlpha = (1f - 2f * t).coerceIn(0f, 1f)
         if (caption > 0f && captionAlpha > 0f) drawRect(
             captionShade(top + h * (1f - caption), top + h), Offset(left, top + h * (1f - caption)), Size(w, h * caption), alpha = captionAlpha,
