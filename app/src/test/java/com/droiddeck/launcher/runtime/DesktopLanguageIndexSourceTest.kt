@@ -17,7 +17,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33])
+@Config(sdk = [33], application = android.app.Application::class)
 class DesktopLanguageIndexSourceTest {
     private val base = "https://github.com/Droid-Deck/desktop/releases/download/t/"
     private val tunnels = CopyOnWriteArrayList<String>()

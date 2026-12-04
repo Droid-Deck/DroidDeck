@@ -898,6 +898,7 @@
     <string name="setup_log_size_date">%1$s · %2$s</string>
     <string name="setup_log_current">Aktuelle Sitzung</string>
     <string name="setup_log_share">Teilen</string>
+    <string name="stores_export_library">Bibliothek exportieren</string>
     <string name="setup_log_save">Auf Gerät speichern</string>
     <string name="setup_log_delete">Löschen</string>
     <string name="setup_log_delete_title">Sitzungsprotokolle löschen?</string>
@@ -1356,7 +1357,7 @@
     <string name="desktop_removal_unknown">Aktualisiere DroidDeck, bevor du diese Desktop-Version entfernst.</string>
     <string name="content_linux_desktop">Linux-Desktop</string>
     <string name="content_linux_desktop_hint">KDE Plasma, Firefox und deine Emulatoren</string>
-    <string name="games_empty">Spiele, die du in Steam installierst, erscheinen hier nach der Sitzung.</string>
+    <string name="games_empty">Melde dich unter „Shops“ bei Steam an, um hier deine gesamte Bibliothek zu sehen.</string>
     <string name="games_play_steam">Mit Steam spielen</string>
     <string name="games_play_steamvr">Mit SteamVR spielen</string>
     <string name="games_files">Spieldateien</string>
@@ -4165,4 +4166,5 @@
     <string name="glasses_shortcut_group">Ingame-Verknüpfung</string>
     <string name="glasses_show_shortcut">Smart-Glasses-Verknüpfung anzeigen</string>
     <string name="glasses_show_shortcut_hint">Die schwebende Smart-Glasses-Schaltfläche über dem Spiel anzeigen.</string>
+    <string name="stores_library_export_failed">Die Bibliothek konnte nicht exportiert werden. Wähle einen anderen Speicherort und versuche es erneut.</string>
 </resources>

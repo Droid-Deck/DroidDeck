@@ -4,6 +4,7 @@ import android.content.Intent
 import com.droiddeck.launcher.core.SteamIntegration
 import com.droiddeck.launcher.frontend.GameRequest
 import com.droiddeck.launcher.session.LaunchCoordinator
+import com.droiddeck.launcher.stores.steam.SteamClientSignIn
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -65,6 +66,22 @@ class FrontEndIntentSupersedeTest {
 
         assertFalse(coordinator.hasPending())
         assertFalse(coordinator.isCurrent(ticket))
+        assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    @Test
+    fun aReplayedSteamSignInRequestDoesNotSupersedeAQueuedLaunch() {
+        val ticket = coordinator.beginLaunch()
+        activity.getSharedPreferences("stores", android.content.Context.MODE_PRIVATE).edit()
+            .putString("steam_client_sign_in_open_request", "new-request")
+            .commit()
+        val replay = Intent(activity, FrontEndActivity::class.java)
+            .setAction(SteamClientSignIn.ACTION_OPEN)
+            .putExtra("com.droiddeck.launcher.extra.STEAM_STORE_SIGN_IN_REQUEST", "consumed-request")
+
+        deliver(replay)
+
+        assertTrue(coordinator.isCurrent(ticket))
         assertNull(shadowOf(activity).nextStartedActivity)
     }
 

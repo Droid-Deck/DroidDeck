@@ -143,6 +143,38 @@ class StoreAccountsCipherTest {
         assertTrue(CredentialCipher.isEnvelope(JSONObject(file(Store.ROCKSTAR).readText())))
     }
 
+    @Test fun steamWebCookiesRequireEncryptionAndASealFailurePreservesThePreviousRecord() {
+        val account = JSONObject()
+            .put("steam_id", "76561198000000001")
+            .put("display_name", "Steam account")
+            .put("steam_login_secure", "76561198000000001%7C%7Csecret")
+            .put("session_id", "session-secret")
+        StoreAccounts.write(app, Store.STEAM, account)
+        val previous = file(Store.STEAM).readText()
+
+        StoreAccounts.keys = broken
+        assertFalse(StoreAccounts.writeEncrypted(app, Store.STEAM, account.put("steam_id", "76561198000000002")))
+        assertEquals(previous, file(Store.STEAM).readText())
+        org.junit.Assert.assertThrows(IllegalStateException::class.java) {
+            StoreAccounts.write(app, Store.STEAM, account)
+        }
+        assertEquals(previous, file(Store.STEAM).readText())
+        assertFalse(file(Store.STEAM).readText().contains("secret"))
+    }
+
+    @Test fun aCredentialRevisionCannotApplyAfterTheAccountRecordChanges() {
+        val revision = StoreAccounts.revision(Store.STEAM)
+        StoreAccounts.write(app, Store.STEAM, JSONObject().put("steam_id", "76561198000000001"))
+        var applied = false
+
+        assertFalse(StoreAccounts.ifRevisionUnchanged(Store.STEAM, revision) { applied = true })
+        assertFalse(applied)
+
+        val current = StoreAccounts.revision(Store.STEAM)
+        assertTrue(StoreAccounts.ifRevisionUnchanged(Store.STEAM, current) { applied = true })
+        assertTrue(applied)
+    }
+
     @Test fun xboxShowsTheGamertagElseAMaskedEmail() {
         StoreAccounts.write(app, Store.XBOX, JSONObject().put("username", "player@example.test"))
         assertEquals("p•••@example.test", StoreAccounts.displayName(app, Store.XBOX))
@@ -167,6 +199,89 @@ class StoreAccountsCipherTest {
         StoreAccounts.clear(app, Store.GOG)
         assertFalse(file(Store.GOG).exists())
         assertNull(StoreAccounts.read(app, Store.GOG))
+    }
+
+    @Test fun conditionalSteamRelabelCannotRecreateAnAccountClearedBySignOut() {
+        val account = JSONObject()
+            .put("steam_id", "76561198000000001")
+            .put("display_name", "Old name")
+            .put("steam_login_secure", "session-cookie")
+        StoreAccounts.write(app, Store.STEAM, account)
+
+        StoreAccounts.clear(app, Store.STEAM)
+        val updated = StoreAccounts.updateIf(app, Store.STEAM, { it.optString("steam_id") == "76561198000000001" }) {
+            it.put("display_name", "New name")
+        }
+
+        assertFalse(updated)
+        assertNull(StoreAccounts.read(app, Store.STEAM))
+    }
+
+    @Test fun conditionalSteamRelabelPreservesTheCurrentWebSession() {
+        StoreAccounts.write(app, Store.STEAM, JSONObject()
+            .put("steam_id", "76561198000000001")
+            .put("display_name", "Old name")
+            .put("steam_login_secure", "current-session-cookie"))
+
+        val updated = StoreAccounts.updateIf(app, Store.STEAM, { it.optString("steam_id") == "76561198000000001" }) {
+            it.put("display_name", "New name")
+        }
+
+        assertTrue(updated)
+        val saved = StoreAccounts.read(app, Store.STEAM)
+        assertEquals("New name", saved?.optString("display_name"))
+        assertEquals("current-session-cookie", saved?.optString("steam_login_secure"))
+    }
+
+    @Test fun conditionalSteamRelabelSkipsWhenSecureStorageIsUnavailable() {
+        StoreAccounts.write(app, Store.STEAM, JSONObject()
+            .put("steam_id", "76561198000000001")
+            .put("display_name", "Old name")
+            .put("steam_login_secure", "current-session-cookie"))
+        val previous = file(Store.STEAM).readText()
+        StoreAccounts.keys = object : CredentialCipher.KeyProvider {
+            override fun key(): SecretKey = throw java.security.KeyStoreException("keystore cannot seal")
+            override fun existing(): SecretKey = this@StoreAccountsCipherTest.key
+        }
+
+        val updated = StoreAccounts.updateIf(app, Store.STEAM, { it.optString("steam_id") == "76561198000000001" }) {
+            it.put("display_name", "New name")
+        }
+
+        assertFalse(updated)
+        assertEquals(previous, file(Store.STEAM).readText())
+        assertFalse(file(Store.STEAM).readText().contains("current-session-cookie"))
+        StoreAccounts.keys = fake
+        StoreAccounts.keystoreFailed = false
+        assertEquals("Old name", StoreAccounts.read(app, Store.STEAM)?.optString("display_name"))
+    }
+
+    @Test fun steamCredentialsFromThePreviousStoreIdAreMigrated() {
+        val previous = File(File(File(app.filesDir, "stores"), "steam-account"), "credentials.json")
+        previous.parentFile?.mkdirs()
+        previous.writeText(JSONObject().put("steam_id", "76561198000000001").put("display_name", "GuideAhon").toString())
+
+        assertEquals("GuideAhon", StoreAccounts.signedInAs(app, Store.STEAM))
+        assertTrue(file(Store.STEAM).isFile)
+        assertFalse(previous.exists())
+    }
+
+    @Test fun steamSignOutRemovesCanonicalAndLegacyCredentialsAndTemporaryFiles() {
+        val current = file(Store.STEAM)
+        val legacy = File(File(File(app.filesDir, "stores"), "steam-account"), "credentials.json")
+        current.writeText(creds.toString())
+        legacy.parentFile?.mkdirs()
+        legacy.writeText(creds.toString())
+        File(current.path + ".tmp").writeText("pending")
+        File(legacy.path + ".tmp").writeText("pending")
+
+        StoreAccounts.clear(app, Store.STEAM)
+
+        assertFalse(current.exists())
+        assertFalse(legacy.exists())
+        assertFalse(File(current.path + ".tmp").exists())
+        assertFalse(File(legacy.path + ".tmp").exists())
+        assertNull(StoreAccounts.read(app, Store.STEAM))
     }
 
     private class Flaky(private val key: SecretKey, var failures: Int, private val error: () -> Exception) : CredentialCipher.KeyProvider {

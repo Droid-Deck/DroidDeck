@@ -910,6 +910,7 @@
     <string name="setup_log_size_date">%1$s · %2$s</string>
     <string name="setup_log_current">الجلسة الحالية</string>
     <string name="setup_log_share">مشاركة</string>
+    <string name="stores_export_library">تصدير المكتبة</string>
     <string name="setup_log_save">الحفظ على الجهاز</string>
     <string name="setup_log_delete">حذف</string>
     <string name="setup_log_delete_title">حذف سجلات الجلسة؟</string>
@@ -1392,7 +1393,7 @@
     <string name="desktop_removal_unknown">حدِّث DroidDeck قبل إزالة إصدار سطح المكتب هذا.</string>
     <string name="content_linux_desktop">سطح مكتب Linux</string>
     <string name="content_linux_desktop_hint">KDE Plasma وFirefox ومحاكياتك</string>
-    <string name="games_empty">الألعاب التي تثبّتها في Steam تظهر هنا بعد الجلسة.</string>
+    <string name="games_empty">سجّل الدخول إلى Steam من قسم المتاجر لعرض مكتبتك كاملة هنا.</string>
     <string name="games_play_steam">تشغيل Steam</string>
     <string name="games_play_steamvr">تشغيل SteamVR</string>
     <string name="games_files">ملفات اللعبة</string>
@@ -4325,4 +4326,5 @@
     <string name="glasses_shortcut_group">اختصار داخل اللعبة</string>
     <string name="glasses_show_shortcut">إظهار اختصار النظارات الذكية</string>
     <string name="glasses_show_shortcut_hint">إظهار زر النظارات الذكية العائم فوق اللعبة.</string>
+    <string name="stores_library_export_failed">تعذّر تصدير المكتبة. اختر موقعًا آخر وحاول مرة أخرى。</string>
 </resources>

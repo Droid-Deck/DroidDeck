@@ -895,6 +895,7 @@
     <string name="setup_log_size_date">%1$s · %2$s</string>
     <string name="setup_log_current">Sesi saat ini</string>
     <string name="setup_log_share">Bagikan</string>
+    <string name="stores_export_library">Ekspor pustaka</string>
     <string name="setup_log_save">Simpan ke perangkat</string>
     <string name="setup_log_delete">Hapus</string>
     <string name="setup_log_delete_title">Hapus log sesi?</string>
@@ -1358,7 +1359,7 @@
     <string name="desktop_removal_unknown">Perbarui DroidDeck sebelum menghapus versi desktop ini.</string>
     <string name="content_linux_desktop">Desktop Linux</string>
     <string name="content_linux_desktop_hint">KDE Plasma, Firefox, dan emulator Anda</string>
-    <string name="games_empty">Gim yang Anda instal di Steam akan muncul di sini setelah sesi.</string>
+    <string name="games_empty">Masuk ke Steam dari Toko untuk melihat seluruh pustaka Anda di sini.</string>
     <string name="games_play_steam">Mainkan Steam</string>
     <string name="games_play_steamvr">Mainkan SteamVR</string>
     <string name="games_files">File gim</string>
@@ -4135,4 +4136,5 @@
     <string name="glasses_shortcut_group">Pintasan dalam game</string>
     <string name="glasses_show_shortcut">Tampilkan pintasan Smart Glasses</string>
     <string name="glasses_show_shortcut_hint">Tampilkan tombol Smart Glasses mengambang di atas game.</string>
+    <string name="stores_library_export_failed">Pustaka tidak dapat diekspor. Pilih lokasi lain lalu coba lagi.</string>
 </resources>

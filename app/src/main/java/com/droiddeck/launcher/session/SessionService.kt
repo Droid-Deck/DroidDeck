@@ -2343,6 +2343,7 @@ class SessionService : Service() {
                 com.droiddeck.launcher.glasses.Glasses.setVrActive(false)
                 com.droiddeck.launcher.glasses.Glasses.set3dForVr(false)
                 SessionState.notifyEnded(status)
+                com.droiddeck.launcher.stores.steam.SteamClientSignIn.finishIfSessionEnded(applicationContext)
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             } finally {

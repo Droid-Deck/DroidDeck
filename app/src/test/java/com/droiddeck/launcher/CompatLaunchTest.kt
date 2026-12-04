@@ -5,7 +5,9 @@ import android.os.Bundle
 import android.os.Looper
 import com.droiddeck.launcher.session.LoadingState
 import com.droiddeck.launcher.session.ProtonExtras
+import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.session.SessionService
+import com.droiddeck.launcher.frontend.SteamOwnedLibrary
 import com.droiddeck.launcher.ui.LaunchOrigin
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
@@ -49,6 +51,7 @@ class CompatLaunchTest {
         setString("setPkgStage", null)
         installing(false)
         LaunchOrigin.take()
+        SteamOwnedLibrary.allowClientSessionImport(activity)
     }
 
     @Test fun waitingShowsRealProgressThenStartsTheOriginalRequestOnce() {
@@ -77,6 +80,33 @@ class CompatLaunchTest {
         advance()
         assertNull(waiting())
         assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    @Test fun aSteamSignInResumeThatLostItsSessionDoesNotClearTheClientImportBlock() {
+        val previousSessionId = SessionState.sessionId
+        val previousRunning = SessionState.running
+        try {
+            SessionState.sessionId = "ended-session"
+            SessionState.running = false
+            activity.getSharedPreferences("stores", android.content.Context.MODE_PRIVATE).edit()
+                .putString("steam_client_sign_in_target", "ended-session")
+                .commit()
+            SteamOwnedLibrary.blockClientSessionImport(activity, null)
+            val resume = Intent(activity, SessionActivity::class.java)
+                .setAction(SessionService.ACTION_RESUME)
+                .putExtra("com.droiddeck.launcher.extra.STEAM_STORE_SIGN_IN", true)
+
+            activity.startActivity(resume)
+            protons.protonBusyId = null
+            advance()
+
+            assertNull(waiting())
+            assertTrue(SteamOwnedLibrary.clientSessionImportBlocked(activity))
+            assertNull(shadowOf(activity).nextStartedActivity)
+        } finally {
+            SessionState.sessionId = previousSessionId
+            SessionState.running = previousRunning
+        }
     }
 
     @Test fun installationFailureStaysOnTheLoadingErrorWithoutStarting() {

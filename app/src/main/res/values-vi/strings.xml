@@ -895,6 +895,7 @@
     <string name="setup_log_size_date">%1$s · %2$s</string>
     <string name="setup_log_current">Phiên hiện tại</string>
     <string name="setup_log_share">Chia sẻ</string>
+    <string name="stores_export_library">Xuất thư viện</string>
     <string name="setup_log_save">Lưu vào thiết bị</string>
     <string name="setup_log_delete">Xóa</string>
     <string name="setup_log_delete_title">Xóa nhật ký phiên?</string>
@@ -1358,7 +1359,7 @@
     <string name="desktop_removal_unknown">Cập nhật DroidDeck trước khi gỡ phiên bản desktop này.</string>
     <string name="content_linux_desktop">Desktop Linux</string>
     <string name="content_linux_desktop_hint">KDE Plasma, Firefox và các trình giả lập của bạn</string>
-    <string name="games_empty">Game bạn cài trong Steam sẽ xuất hiện ở đây sau phiên.</string>
+    <string name="games_empty">Đăng nhập Steam từ mục Cửa hàng để xem toàn bộ thư viện của bạn tại đây.</string>
     <string name="games_play_steam">Chơi trên Steam</string>
     <string name="games_play_steamvr">Chơi trên SteamVR</string>
     <string name="games_files">Tệp game</string>
@@ -4135,4 +4136,5 @@
     <string name="glasses_shortcut_group">Lối tắt trong trò chơi</string>
     <string name="glasses_show_shortcut">Hiển thị lối tắt Smart Glasses</string>
     <string name="glasses_show_shortcut_hint">Hiển thị nút Smart Glasses nổi phía trên trò chơi.</string>
+    <string name="stores_library_export_failed">Không thể xuất thư viện. Hãy chọn vị trí khác rồi thử lại.</string>
 </resources>

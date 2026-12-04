@@ -901,6 +901,7 @@
     <string name="setup_log_size_date">%1$s · %2$s</string>
     <string name="setup_log_current">Session en cours</string>
     <string name="setup_log_share">Partager</string>
+    <string name="stores_export_library">Exporter la bibliothèque</string>
     <string name="setup_log_save">Enregistrer sur l\'appareil</string>
     <string name="setup_log_delete">Supprimer</string>
     <string name="setup_log_delete_title">Supprimer les journaux de session ?</string>
@@ -1370,7 +1371,7 @@
     <string name="desktop_removal_unknown">Mettez à jour DroidDeck avant de supprimer cette version du bureau.</string>
     <string name="content_linux_desktop">Bureau Linux</string>
     <string name="content_linux_desktop_hint">KDE Plasma, Firefox et vos émulateurs</string>
-    <string name="games_empty">Les jeux installés sur Steam apparaîtront ici après la fin de la session.</string>
+    <string name="games_empty">Connectez-vous à Steam depuis Boutiques pour voir toute votre bibliothèque ici.</string>
     <string name="games_play_steam">Lancer Steam</string>
     <string name="games_play_steamvr">Lancer SteamVR</string>
     <string name="games_files">Fichiers du jeu</string>
@@ -4204,4 +4205,5 @@
     <string name="glasses_shortcut_group">Raccourci en jeu</string>
     <string name="glasses_show_shortcut">Afficher le raccourci Smart Glasses</string>
     <string name="glasses_show_shortcut_hint">Afficher le bouton flottant Smart Glasses par-dessus le jeu.</string>
+    <string name="stores_library_export_failed">Impossible d’exporter la bibliothèque. Choisissez un autre emplacement et réessayez.</string>
 </resources>

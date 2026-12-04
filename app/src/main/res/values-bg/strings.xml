@@ -898,6 +898,7 @@
     <string name="setup_log_size_date">%1$s · %2$s</string>
     <string name="setup_log_current">Текуща сесия</string>
     <string name="setup_log_share">Сподели</string>
+    <string name="stores_export_library">Експортиране на библиотеката</string>
     <string name="setup_log_save">Запази на устройството</string>
     <string name="setup_log_delete">Изтрий</string>
     <string name="setup_log_delete_title">Да се изтрият ли логовете от сесията?</string>
@@ -1364,7 +1365,7 @@
     <string name="desktop_removal_unknown">Актуализирайте DroidDeck, преди да премахнете тази версия на работния плот.</string>
     <string name="content_linux_desktop">Работен плот на Linux</string>
     <string name="content_linux_desktop_hint">KDE Plasma, Firefox и вашите емулатори</string>
-    <string name="games_empty">Игрите, които инсталирате в Steam, се показват тук след сесията.</string>
+    <string name="games_empty">Влезте в Steam от „Магазини“, за да видите цялата си библиотека тук.</string>
     <string name="games_play_steam">Пускане на Steam</string>
     <string name="games_play_steamvr">Пускане на SteamVR</string>
     <string name="games_files">Файлове на играта</string>
@@ -4165,4 +4166,5 @@
     <string name="glasses_shortcut_group">Пряк път в играта</string>
     <string name="glasses_show_shortcut">Показване на прекия път за Smart Glasses</string>
     <string name="glasses_show_shortcut_hint">Показва плаващия бутон за Smart Glasses върху играта.</string>
+    <string name="stores_library_export_failed">Библиотеката не можа да бъде експортирана. Изберете друго местоположение и опитайте отново.</string>
 </resources>
