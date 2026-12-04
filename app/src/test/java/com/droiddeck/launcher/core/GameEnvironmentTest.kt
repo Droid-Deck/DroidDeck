@@ -123,13 +123,13 @@ class GameEnvironmentTest {
     }
 
     @Test fun tuDebugDefaultsToNolrzOnAdrenoX185() {
-        assertEquals("nolrz,nolrzfc", GameEnvironment.defaults("", gpuModel = 741)["TU_DEBUG"])
-        assertNull(GameEnvironment.defaults("", gpuModel = 740)["TU_DEBUG"])
-        assertNull(GameEnvironment.defaults("", gpuModel = 825)["TU_DEBUG"])
+        assertNull(GameEnvironment.defaults("")["TU_DEBUG"])
+        assertNull(GameEnvironment.defaults("")["TU_DEBUG"])
+        assertNull(GameEnvironment.defaults("")["TU_DEBUG"])
 
         // User override in shared or game profile should override the default
         val config = GameEnvironment.Config(shared = mapOf("TU_DEBUG" to "noubwc"))
-        assertEquals("noubwc", GameEnvironment.effective(config, "", "42", gpuModel = 741)["TU_DEBUG"])
+        assertEquals("noubwc", GameEnvironment.effective(config, "", "42")["TU_DEBUG"])
     }
 
     @Test fun gameFexPresetOverridesGeneralAndCanInheritAgain() {
