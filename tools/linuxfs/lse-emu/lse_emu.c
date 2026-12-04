@@ -743,14 +743,8 @@ static void on_sigill(int sig, siginfo_t *si, void *ctx) {
             forwarding_app_handler = 0;
             forwarding_app_stack = 0;
         }
-        /* Application-generated SIGILL may nest when the saved action allows it. */
-        if (forwarding_app_handler && !(app_f & SA_NODEFER)) {
-            struct ksa dfl = { (void *)SIG_DFL, 0, 0, 0 };
-            (void)sc(SYS_rt_sigaction, SIGILL, (long)&dfl, 0, 8, 0, 0);
-            (void)sc(SYS_tgkill, sc(SYS_getpid, 0, 0, 0, 0, 0, 0),
-                     sc(SYS_gettid, 0, 0, 0, 0, 0, 0), SIGILL, 0, 0, 0);
-            return;
-        }
+        /* With SA_NODEFER, a nested application-generated SIGILL may be
+           delivered recursively; otherwise the forwarded mask keeps it pending. */
         void *h = app_h;
         unsigned long flags = app_f;
         if (app_valid && h == (void *)SIG_IGN) return;
