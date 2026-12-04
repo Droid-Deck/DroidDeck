@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">عناصر التحكم</string>
     <string name="flow_default_profile">الافتراضي (%1$s)</string>
-    <string name="flow_game_changes">%1$s: تم تغيير %2$d</string>
+    <string name="flow_game_changes">تغييرات %1$s: %2$d</string>
     <string name="flow_save_for">حفظ التغييرات لـ</string>
     <string name="flow_save_for_hint">تغييرات اللعبة الواحدة تُضاف فوق ملفها الشخصي.</string>
     <string name="flow_all_games">كل الألعاب</string>
@@ -30,7 +30,7 @@
     <string name="flow_default_for">الافتراضي لـ</string>
     <string name="flow_both_modes">كلا الوضعين</string>
     <string name="flow_no_mode">لا شيء</string>
-    <string name="flow_used_games">مثبّت في %1$d ألعاب</string>
+    <string name="flow_used_games">الألعاب المثبِّتة له: %1$d</string>
     <string name="flow_mine">الخاصة بي</string>
     <string name="flow_community">المجتمع</string>
     <string name="flow_community_hint">تخطيطات شاركها لاعبو Winlator. ترسل أزرارها مفاتيح لوحة المفاتيح والماوس.</string>

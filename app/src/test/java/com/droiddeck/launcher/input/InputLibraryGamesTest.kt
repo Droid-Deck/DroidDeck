@@ -87,6 +87,26 @@ class InputLibraryGamesTest {
         assertTrue(cleared.games.getValue("620").parts.isEmpty())
     }
 
+    @Test fun changesAreCountedAgainstTheGamesPinnedProfile() {
+        val base = library().duplicateProfile(InputProfile.GAME, "Racing", "racing")
+        val racing = base.profile("racing").binding(InputRole.PHYSICAL)
+        val pinned = base.withPreset(base.preset(racing).let { it.copy(controls = it.controls + (InputControl.A to InputAction.Keys(listOf(18)))) })
+            .withGameProfile("620", "Portal 2", "racing")
+        val forked = pinned.withGamePart(false, "620", "Portal 2", InputRole.PHYSICAL)
+        assertEquals(0, forked.gameChanges(false, "620"))
+        val own = forked.activePart(false, InputRole.PHYSICAL, "620").bindings
+        val native = forked.withPreset(forked.preset(own).let { it.copy(controls = it.controls + (InputControl.A to InputAction.Native())) })
+        assertEquals(1, native.gameChanges(false, "620"))
+    }
+
+    @Test fun hidingAQuickButtonInAGamesLayoutCountsAsAChange() {
+        val forked = library().withGamePart(false, "620", "Portal 2", InputRole.PRIMARY)
+        val layout = forked.activeLayout(false, InputRole.PRIMARY, "620")!!
+        if (!layout.editable) return
+        val hidden = forked.withLayout(layout.withQuickButton(InputCommand.KEYBOARD, false))
+        assertEquals(1, hidden.gameChanges(false, "620", InputRole.PRIMARY))
+    }
+
     @Test fun aGamesCopiesCantBeDeletedFromUnderIt() {
         val forked = library().withGamePart(false, "620", "Portal 2", InputRole.PHYSICAL)
         val id = forked.activePart(false, InputRole.PHYSICAL, "620").bindings

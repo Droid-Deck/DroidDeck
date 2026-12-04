@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">कंट्रोल</string>
     <string name="flow_default_profile">डिफ़ॉल्ट (%1$s)</string>
-    <string name="flow_game_changes">%1$s: %2$d बदले गए</string>
+    <string name="flow_game_changes">%1$s के बदलाव: %2$d</string>
     <string name="flow_save_for">बदलाव इसके लिए सहेजें</string>
     <string name="flow_save_for_hint">किसी एक गेम के बदलाव उसकी प्रोफ़ाइल के ऊपर लागू होते हैं।</string>
     <string name="flow_all_games">सभी गेम</string>
@@ -30,7 +30,7 @@
     <string name="flow_default_for">इसके लिए डिफ़ॉल्ट</string>
     <string name="flow_both_modes">दोनों मोड</string>
     <string name="flow_no_mode">कोई नहीं</string>
-    <string name="flow_used_games">%1$d गेम में पिन</string>
+    <string name="flow_used_games">पिन करने वाले गेम: %1$d</string>
     <string name="flow_mine">मेरे</string>
     <string name="flow_community">कम्युनिटी</string>
     <string name="flow_community_hint">Winlator खिलाड़ियों के साझा किए लेआउट। इनके बटन कीबोर्ड और माउस कुंजियाँ भेजते हैं।</string>

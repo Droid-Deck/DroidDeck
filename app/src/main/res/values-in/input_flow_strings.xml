@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">Kontrol</string>
     <string name="flow_default_profile">Default (%1$s)</string>
-    <string name="flow_game_changes">%1$s: %2$d diubah</string>
+    <string name="flow_game_changes">Perubahan untuk %1$s: %2$d</string>
     <string name="flow_save_for">Simpan perubahan untuk</string>
     <string name="flow_save_for_hint">Perubahan untuk satu game ditumpuk di atas profilnya.</string>
     <string name="flow_all_games">Semua game</string>
@@ -30,7 +30,7 @@
     <string name="flow_default_for">Default untuk</string>
     <string name="flow_both_modes">Kedua mode</string>
     <string name="flow_no_mode">Tidak ada</string>
-    <string name="flow_used_games">Disematkan oleh %1$d game</string>
+    <string name="flow_used_games">Game yang menyematkannya: %1$d</string>
     <string name="flow_mine">Milik saya</string>
     <string name="flow_community">Komunitas</string>
     <string name="flow_community_hint">Tata letak yang dibagikan pemain Winlator. Tombolnya mengirim tombol keyboard dan mouse.</string>

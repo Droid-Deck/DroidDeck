@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">การควบคุม</string>
     <string name="flow_default_profile">ค่าเริ่มต้น (%1$s)</string>
-    <string name="flow_game_changes">%1$s: เปลี่ยน %2$d รายการ</string>
+    <string name="flow_game_changes">การเปลี่ยนแปลงของ %1$s: %2$d</string>
     <string name="flow_save_for">บันทึกการเปลี่ยนแปลงสำหรับ</string>
     <string name="flow_save_for_hint">การเปลี่ยนแปลงของเกมหนึ่งจะซ้อนทับโปรไฟล์ของเกมนั้น</string>
     <string name="flow_all_games">ทุกเกม</string>
@@ -30,7 +30,7 @@
     <string name="flow_default_for">ค่าเริ่มต้นสำหรับ</string>
     <string name="flow_both_modes">ทั้งสองโหมด</string>
     <string name="flow_no_mode">ไม่มี</string>
-    <string name="flow_used_games">ปักหมุดโดย %1$d เกม</string>
+    <string name="flow_used_games">เกมที่ปักหมุด: %1$d</string>
     <string name="flow_mine">ของฉัน</string>
     <string name="flow_community">ชุมชน</string>
     <string name="flow_community_hint">เลย์เอาต์ที่ผู้เล่น Winlator แชร์ไว้ ปุ่มจะส่งปุ่มคีย์บอร์ดและเมาส์</string>

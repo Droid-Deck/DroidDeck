@@ -467,6 +467,8 @@ private fun DockedElementPanel(draft: SurfaceDraft, element: InputSurfaceElement
     LaunchedEffect(actionDraft.action) {
         if (actionDraft.action.validAs(control, element.takeUnless { clicking }, clicking)) draft.assign(element.id, actionDraft.action, clicking)
     }
+    // Undo, or any other change to the saved action, shows here too.
+    LaunchedEffect(current) { if (actionDraft.action != current) actionDraft.action = current }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         Surface(Modifier.align(if (onRight) Alignment.CenterEnd else Alignment.CenterStart).padding(8.dp)
             .width(minOf(380.dp, maxWidth * .48f)).fillMaxHeight().testTag("input-editor-panel"),

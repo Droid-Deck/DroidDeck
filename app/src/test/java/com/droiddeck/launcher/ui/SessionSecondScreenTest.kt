@@ -30,7 +30,6 @@ import com.droiddeck.launcher.input.InputProfile
 import com.droiddeck.launcher.input.InputRole
 import com.droiddeck.launcher.input.InputElementKind
 import com.droiddeck.launcher.input.InputSurfaceElement
-import com.droiddeck.launcher.input.InputSurfaceStyle
 import com.droiddeck.launcher.input.InputControl
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertNotNull
@@ -271,10 +270,10 @@ class SessionSecondScreenTest {
             shown.value = true
             ReflectionHelpers.setField(panel, "imeSeen", true)
             val controls = descendants(panel.window!!.decorView).filterIsInstance<InputSurfaceView>().single()
-            val element = InputSurfaceElement(InputControl.A, .3f, .2f, .2f, .2f, "updated")
+            val element = InputSurfaceElement(InputControl.A, .3f, .2f, .2f, .2f, "updated", opacity = .35f)
             InputLibraries.update(activity) { library ->
                 val layout = library.activeLayout(false, InputRole.SECONDARY)!!
-                library.withLayout(layout.copy(elements = listOf(element), style = InputSurfaceStyle(opacity = 35)))
+                library.withLayout(layout.copy(elements = listOf(element)))
             }
             panel.refreshControls()
             assertSame(controls, descendants(panel.window!!.decorView).filterIsInstance<InputSurfaceView>().single())

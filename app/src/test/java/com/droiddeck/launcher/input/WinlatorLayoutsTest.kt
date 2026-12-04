@@ -75,6 +75,17 @@ class WinlatorLayoutsTest {
             WinlatorLayouts.fileUrl("Dark Souls 2.icp"))
     }
 
+    @Test fun multiKeyButtonsBecomeChordsAndOldModifierNamesWork() {
+        val raw = """{"cursorSpeed":1,"elements":[
+          {"type":"BUTTON","shape":"RECT","bindings":["KEY_CTRL_L","KEY_C","NONE","NONE"],"scale":1,"x":0.5,"y":0.5,"text":""},
+          {"type":"BUTTON","shape":"CIRCLE","bindings":["KEY_SHIFT","NONE","NONE","NONE"],"scale":1,"x":0.2,"y":0.5,"text":""},
+          {"type":"BUTTON","shape":"CIRCLE","bindings":["KEY_ALT","KEY_CTRL","NONE","NONE"],"scale":1,"x":0.8,"y":0.5,"text":""}]}"""
+        val (layout, bindings) = WinlatorLayouts.import(raw, "x", InputLayoutScreen.MAIN, 1920, 1080)!!
+        val actions = layout.elements.map { bindings.elements.getValue(it.id) }
+        assertEquals(listOf(InputAction.Keys(listOf(29, 46)), InputAction.Keys(listOf(42)), InputAction.Keys(listOf(56, 29))), actions)
+        assertEquals("Ctrl l+C", layout.elements[0].name)
+    }
+
     @Test fun rejectsAFileWithNothingToPlace() {
         assertNull(WinlatorLayouts.import("""{"cursorSpeed":1,"elements":[]}""", "x", InputLayoutScreen.MAIN, 100, 100))
     }

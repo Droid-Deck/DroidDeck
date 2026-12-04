@@ -274,15 +274,22 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                         library.desktop == profileId -> "desktop"
                         else -> "none"
                     }
-                    val builtIn = profileId == InputProfile.GAME || profileId == InputProfile.DESKTOP
+                    fun applyDefault(l: InputLibrary, pick: String) =
+                        l.copy(steam = if (pick == "game" || pick == "both") profileId else if (l.steam == profileId) InputProfile.GAME else l.steam,
+                            desktop = if (pick == "desktop" || pick == "both") profileId else if (l.desktop == profileId) InputProfile.DESKTOP else l.desktop)
+                    fun usesIn(l: InputLibrary) = when {
+                        l.steam == profileId && l.desktop == profileId -> "both"
+                        l.steam == profileId -> "game"
+                        l.desktop == profileId -> "desktop"
+                        else -> "none"
+                    }
+                    // A built-in profile is the fallback for its own mode, so it can't give that mode up.
+                    val defaults = listOf("game" to stringResource(R.string.input_game_mode), "desktop" to stringResource(R.string.input_desktop_mode),
+                        "both" to stringResource(R.string.flow_both_modes), "none" to stringResource(R.string.flow_no_mode))
+                        .filter { (pick, _) -> pick == uses || usesIn(applyDefault(library, pick)) == pick }
                     SettingsGroup(stringResource(R.string.flow_default_for)) {
-                        ChoiceRow(host, "profile-default", stringResource(R.string.flow_default_for), null, listOfNotNull(
-                            "game" to stringResource(R.string.input_game_mode), "desktop" to stringResource(R.string.input_desktop_mode),
-                            "both" to stringResource(R.string.flow_both_modes), if (builtIn) null else "none" to stringResource(R.string.flow_no_mode)), uses) { pick ->
-                            update { l ->
-                                l.copy(steam = if (pick == "game" || pick == "both") profileId else if (l.steam == profileId) InputProfile.GAME else l.steam,
-                                    desktop = if (pick == "desktop" || pick == "both") profileId else if (l.desktop == profileId) InputProfile.DESKTOP else l.desktop)
-                            }
+                        ChoiceRow(host, "profile-default", stringResource(R.string.flow_default_for), null, defaults, uses) { pick ->
+                            update { applyDefault(it, pick) }
                         }
                     }
                     SettingsGroup(stringResource(R.string.input_profile_controls)) {

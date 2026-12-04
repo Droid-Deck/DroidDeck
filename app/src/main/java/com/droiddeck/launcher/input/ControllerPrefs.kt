@@ -115,10 +115,16 @@ object ControllerPrefs {
 
     fun opacityFolded(context: Context) = prefs(context).getBoolean("opacityFolded", false)
 
-    /** Multiplies the old per-layout opacity into the global one, once. */
-    fun foldOpacity(context: Context, layoutPercent: Int) {
-        val folded = (onScreenOpacity(context) * layoutPercent / 100f).toInt().coerceIn(onScreenOpacityRange)
-        prefs(context).edit().putInt("onScreenOpacity", folded).putBoolean("opacityFolded", true).commit()
+    /** Multiplies the old per-layout opacity into the global one, once. False when it could not be saved. */
+    fun foldOpacity(context: Context, layoutPercent: Int): Boolean {
+        val p = prefs(context)
+        val before = onScreenOpacity(context)
+        val hadValue = p.contains("onScreenOpacity")
+        val folded = (before * layoutPercent / 100f).toInt().coerceIn(onScreenOpacityRange)
+        if (p.edit().putInt("onScreenOpacity", folded).putBoolean("opacityFolded", true).commit()) return true
+        // SharedPreferences keeps a failed commit's values in memory.
+        p.edit().apply { if (hadValue) putInt("onScreenOpacity", before) else remove("onScreenOpacity") }.remove("opacityFolded").apply()
+        return false
     }
 
     fun setAdaptiveSticks(context: Context, on: Boolean) {

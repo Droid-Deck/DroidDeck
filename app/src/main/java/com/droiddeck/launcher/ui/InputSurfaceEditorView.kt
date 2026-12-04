@@ -132,10 +132,11 @@ internal class InputSurfaceEditorView(context: Context) : FrameLayout(context) {
         val sy = grid * width / height.coerceAtLeast(1)
         fun round(value: Float, step: Float) = (Math.round(value / step) * step)
         if (corner == 0) return e.copy(x = round(e.x, sx).coerceIn(0f, 1f - e.width), y = round(e.y, sy).coerceIn(0f, 1f - e.height))
-        val right = if (corner and 2 != 0) round(e.x + e.width, sx).coerceIn(e.x + .03f, 1f) else e.x + e.width
-        val bottom = if (corner and 8 != 0) round(e.y + e.height, sy).coerceIn(e.y + .03f, 1f) else e.y + e.height
-        val left = if (corner and 1 != 0) round(e.x, sx).coerceIn(0f, right - .03f) else e.x
-        val top = if (corner and 4 != 0) round(e.y, sy).coerceIn(0f, bottom - .03f) else e.y
+        fun Float.within(low: Float, high: Float) = coerceIn(minOf(low, high), maxOf(low, high))
+        val right = if (corner and 2 != 0) round(e.x + e.width, sx).within(e.x + .03f, 1f) else e.x + e.width
+        val bottom = if (corner and 8 != 0) round(e.y + e.height, sy).within(e.y + .03f, 1f) else e.y + e.height
+        val left = if (corner and 1 != 0) round(e.x, sx).within(0f, right - .03f) else e.x
+        val top = if (corner and 4 != 0) round(e.y, sy).within(0f, bottom - .03f) else e.y
         return e.copy(x = left, y = top, width = right - left, height = bottom - top).bounded()
     }
 

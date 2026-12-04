@@ -82,7 +82,7 @@ internal fun InputButtonsPane(bindingsId: String, scope: String, baseId: String?
         runCatching { InputLibraries.update(context) { l -> l.withPreset(l.preset(bindingsId).let { it.copy(controls = it.controls + (selected to action)) }) } }
             .onSuccess { onChanged() }.onFailure { failure = it.message ?: context.getString(R.string.input_save_failed) }
     }
-    val changed = InputControl.padControls.filter { c ->
+    val changed = InputControl.entries.filter { c ->
         (preset.controls[c] ?: InputAction.Native()) != (base?.controls?.get(c) ?: InputAction.Native())
     }
     BackHandlerCompat(onBack)
@@ -160,10 +160,13 @@ internal fun ScopePill(text: String) {
 private fun ControllerDrawing(selected: InputControl, modifier: Modifier, onPick: (InputControl) -> Unit) {
     val context = LocalContext.current
     val pick by rememberUpdatedState(onPick)
+    val current by rememberUpdatedState(selected)
     AndroidView(factory = { InputSurfaceEditorView(it).apply { selectOnly = true; setBackgroundColor(android.graphics.Color.TRANSPARENT) } },
         modifier = modifier.testTag("input-buttons-pad"), update = { view ->
-            view.onSelect = { id -> id?.removePrefix("legacy:")?.let(InputControl::fromId)?.let(pick) }
-            view.onResize = { _, _ -> }
+            view.onSelect = { id ->
+                val control = id?.removePrefix("legacy:")?.let(InputControl::fromId)
+                if (control != null) pick(control) else view.selected = "legacy:${current.id}"
+            }
             fun place() {
                 if (view.width <= 0 || view.height <= 0) return
                 val stock = LegacyGamepadLayout(context, view.width, view.height).elements().filter { it.id.startsWith("legacy:") }
@@ -172,6 +175,7 @@ private fun ControllerDrawing(selected: InputControl, modifier: Modifier, onPick
                 view.aspect = view.width.toFloat() / view.height
                 view.elements = OnScreenLayout.editorElements(context, layout, view.width, view.height).filter { it.id.startsWith("legacy:") }
             }
+            view.onResize = { _, _ -> place() }
             view.selected = "legacy:${selected.id}"
             if (view.elements.isEmpty()) view.post { place() }
         })

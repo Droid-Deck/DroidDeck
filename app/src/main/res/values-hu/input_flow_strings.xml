@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">Irányítás</string>
     <string name="flow_default_profile">Alapértelmezett (%1$s)</string>
-    <string name="flow_game_changes">%1$s: %2$d módosítva</string>
+    <string name="flow_game_changes">Módosítások (%1$s): %2$d</string>
     <string name="flow_save_for">Változások mentése ehhez:</string>
     <string name="flow_save_for_hint">Egy játék változásai a profilja fölé kerülnek.</string>
     <string name="flow_all_games">Összes játék</string>
@@ -30,7 +30,7 @@
     <string name="flow_default_for">Alapértelmezett ehhez</string>
     <string name="flow_both_modes">Mindkét mód</string>
     <string name="flow_no_mode">Egyik sem</string>
-    <string name="flow_used_games">%1$d játék rögzítette</string>
+    <string name="flow_used_games">Rögzítő játékok: %1$d</string>
     <string name="flow_mine">Sajátok</string>
     <string name="flow_community">Közösség</string>
     <string name="flow_community_hint">Winlator-játékosok által megosztott elrendezések. A gombjaik billentyűzet- és egérgombokat küldenek.</string>

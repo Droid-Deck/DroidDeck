@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">控制</string>
     <string name="flow_default_profile">默认（%1$s）</string>
-    <string name="flow_game_changes">%1$s：已更改 %2$d 项</string>
+    <string name="flow_game_changes">%1$s 的更改：%2$d</string>
     <string name="flow_save_for">更改保存到</string>
     <string name="flow_save_for_hint">单个游戏的更改叠加在其配置文件之上。</string>
     <string name="flow_all_games">所有游戏</string>
@@ -30,7 +30,7 @@
     <string name="flow_default_for">默认用于</string>
     <string name="flow_both_modes">两种模式</string>
     <string name="flow_no_mode">无</string>
-    <string name="flow_used_games">已被 %1$d 个游戏固定</string>
+    <string name="flow_used_games">固定它的游戏：%1$d</string>
     <string name="flow_mine">我的</string>
     <string name="flow_community">社区</string>
     <string name="flow_community_hint">Winlator 玩家分享的布局。它们的按钮发送键盘和鼠标按键。</string>

@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">Ovládání</string>
     <string name="flow_default_profile">Výchozí (%1$s)</string>
-    <string name="flow_game_changes">%1$s: změněno %2$d</string>
+    <string name="flow_game_changes">Změny pro %1$s: %2$d</string>
     <string name="flow_save_for">Ukládat změny pro</string>
     <string name="flow_save_for_hint">Změny pro jednu hru se přidávají k jejímu profilu.</string>
     <string name="flow_all_games">Všechny hry</string>
@@ -30,7 +30,7 @@
     <string name="flow_default_for">Výchozí pro</string>
     <string name="flow_both_modes">Oba režimy</string>
     <string name="flow_no_mode">Žádný</string>
-    <string name="flow_used_games">Připnuto hrami: %1$d</string>
+    <string name="flow_used_games">Hry, které ho připnuly: %1$d</string>
     <string name="flow_mine">Moje</string>
     <string name="flow_community">Komunita</string>
     <string name="flow_community_hint">Rozložení sdílená hráči Winlatoru. Jejich tlačítka posílají klávesy klávesnice a myši.</string>

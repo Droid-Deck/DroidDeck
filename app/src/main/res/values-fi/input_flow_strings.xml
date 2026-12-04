@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">Ohjaimet</string>
     <string name="flow_default_profile">Oletus (%1$s)</string>
-    <string name="flow_game_changes">%1$s: %2$d muutettu</string>
+    <string name="flow_game_changes">Muutokset (%1$s): %2$d</string>
     <string name="flow_save_for">Tallenna muutokset</string>
     <string name="flow_save_for_hint">Yhden pelin muutokset lisätään sen profiilin päälle.</string>
     <string name="flow_all_games">Kaikki pelit</string>
@@ -30,7 +30,7 @@
     <string name="flow_default_for">Oletus tilalle</string>
     <string name="flow_both_modes">Molemmat tilat</string>
     <string name="flow_no_mode">Ei mikään</string>
-    <string name="flow_used_games">Kiinnittänyt %1$d peliä</string>
+    <string name="flow_used_games">Sen kiinnittäneet pelit: %1$d</string>
     <string name="flow_mine">Omat</string>
     <string name="flow_community">Yhteisö</string>
     <string name="flow_community_hint">Winlator-pelaajien jakamat asettelut. Niiden painikkeet lähettävät näppäimistön ja hiiren painalluksia.</string>

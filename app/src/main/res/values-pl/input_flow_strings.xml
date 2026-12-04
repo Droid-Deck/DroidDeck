@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">Sterowanie</string>
     <string name="flow_default_profile">Domyślny (%1$s)</string>
-    <string name="flow_game_changes">%1$s: zmieniono %2$d</string>
+    <string name="flow_game_changes">Zmiany dla %1$s: %2$d</string>
     <string name="flow_save_for">Zapisuj zmiany dla</string>
     <string name="flow_save_for_hint">Zmiany dla jednej gry nakładają się na jej profil.</string>
     <string name="flow_all_games">Wszystkich gier</string>
@@ -30,7 +30,7 @@
     <string name="flow_default_for">Domyślny dla</string>
     <string name="flow_both_modes">Obu trybów</string>
     <string name="flow_no_mode">Żadnego</string>
-    <string name="flow_used_games">Przypięty przez gry: %1$d</string>
+    <string name="flow_used_games">Gry, które go przypięły: %1$d</string>
     <string name="flow_mine">Moje</string>
     <string name="flow_community">Społeczność</string>
     <string name="flow_community_hint">Układy udostępnione przez graczy Winlatora. Ich przyciski wysyłają klawisze klawiatury i myszy.</string>

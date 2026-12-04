@@ -1370,8 +1370,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                         if (nextGame != null) gameStarts++
                         gestureGame = nextGame
                         refreshGestureConfig()
+                        val inputChanges = inputGameKey() != SessionState.inputGame
+                        if (inputChanges) releasePads()
                         restoreGamePanel(nextGame)
-                        if (inputGameKey() != SessionState.inputGame) { releasePads(); refreshInputProfile() }
+                        if (inputGameKey() != SessionState.inputGame) refreshInputProfile()
                     }
                     if (
                         SessionState.mode == SessionService.MODE_STEAM &&

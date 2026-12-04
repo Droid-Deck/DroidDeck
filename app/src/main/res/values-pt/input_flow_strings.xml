@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">Controles</string>
     <string name="flow_default_profile">Padrão (%1$s)</string>
-    <string name="flow_game_changes">%1$s: %2$d alterados</string>
+    <string name="flow_game_changes">Alterações em %1$s: %2$d</string>
     <string name="flow_save_for">Salvar alterações para</string>
     <string name="flow_save_for_hint">As alterações de um jogo ficam por cima do perfil dele.</string>
     <string name="flow_all_games">Todos os jogos</string>
@@ -30,7 +30,7 @@
     <string name="flow_default_for">Padrão para</string>
     <string name="flow_both_modes">Ambos os modos</string>
     <string name="flow_no_mode">Nenhum</string>
-    <string name="flow_used_games">Fixado por %1$d jogos</string>
+    <string name="flow_used_games">Jogos que o fixam: %1$d</string>
     <string name="flow_mine">Meus</string>
     <string name="flow_community">Comunidade</string>
     <string name="flow_community_hint">Layouts compartilhados por jogadores do Winlator. Os botões enviam teclas de teclado e mouse.</string>

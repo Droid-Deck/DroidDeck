@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">Comenzi</string>
     <string name="flow_default_profile">Implicit (%1$s)</string>
-    <string name="flow_game_changes">%1$s: %2$d modificate</string>
+    <string name="flow_game_changes">Modificări pentru %1$s: %2$d</string>
     <string name="flow_save_for">Salvează modificările pentru</string>
     <string name="flow_save_for_hint">Modificările pentru un joc se adaugă peste profilul lui.</string>
     <string name="flow_all_games">Toate jocurile</string>
@@ -30,7 +30,7 @@
     <string name="flow_default_for">Implicit pentru</string>
     <string name="flow_both_modes">Ambele moduri</string>
     <string name="flow_no_mode">Niciunul</string>
-    <string name="flow_used_games">Fixat de %1$d jocuri</string>
+    <string name="flow_used_games">Jocuri care îl fixează: %1$d</string>
     <string name="flow_mine">Ale mele</string>
     <string name="flow_community">Comunitate</string>
     <string name="flow_community_hint">Aranjamente partajate de jucătorii Winlator. Butoanele lor trimit taste de tastatură și mouse.</string>

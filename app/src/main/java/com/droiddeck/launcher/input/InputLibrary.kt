@@ -190,7 +190,7 @@ data class InputLibrary(
     fun gameChanges(isDesktop: Boolean, game: String, only: InputRole? = null): Int {
         val current = games[game] ?: return 0
         return current.parts.entries.filter { only == null || it.key == only }.sumOf { (role, part) ->
-            val base = copy(games = games - game).activePart(isDesktop, role)
+            val base = copy(games = games + (game to current.copy(parts = current.parts - role))).activePart(isDesktop, role, game)
             val mine = preset(part.bindings)
             val theirs = preset(base.bindings)
             val controls = (mine.controls.keys + theirs.controls.keys).count { (mine.controls[it] ?: InputAction.Native()) != (theirs.controls[it] ?: InputAction.Native()) }
@@ -201,7 +201,8 @@ data class InputLibrary(
                 val before = baseLayout?.elements?.firstOrNull { it.id == e.id }
                 before == null || before != e || mine.action(e) != theirs.action(e) || (e.hasClick && mine.clickAction(e) != theirs.clickAction(e))
             } + if (layout == null) 0 else baseLayout?.elements.orEmpty().count { e -> layout.elements.none { it.id == e.id } }
-            controls + keys + if (layout?.id == baseLayout?.id) 0 else elements
+            val styled = if (layout != null && layout.id != baseLayout?.id && layout.style != baseLayout?.style) 1 else 0
+            controls + keys + styled + if (layout?.id == baseLayout?.id) 0 else elements
         }
     }
     fun withProfile(value: SavedInputProfile) = copy(profiles = profiles.filterNot { it.id == value.id } + value)

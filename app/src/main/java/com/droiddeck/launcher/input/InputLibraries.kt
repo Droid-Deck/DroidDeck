@@ -46,7 +46,8 @@ object InputLibraries {
         if (version < 12) library = barStockLayouts(library)
         if (version < 13) library = LegacyScreenKeyMigration.pin(library)
         if (version < 14) library = deckGamepadSurfaces(context, library)
-        if (version < 17) library = singleOpacity(context, library)
+        // Not tied to the version: a fold that could not be saved is tried again on the next read.
+        library = singleOpacity(context, library)
         if (version < 6 || !p.contains(LegacyScreenKeyMigration.BACKUP)) {
             val legacy = LegacyScreenKeyMigration.snapshot(context)
             if (legacy != null) {
@@ -300,7 +301,7 @@ object InputLibraries {
         if (library.layouts.all { it.style.opacity == 100 }) return library
         if (!ControllerPrefs.opacityFolded(context)) {
             val main = runCatching { library.activeLayout(false, InputRole.PRIMARY) }.getOrNull()?.style?.opacity ?: 100
-            ControllerPrefs.foldOpacity(context, main)
+            if (!ControllerPrefs.foldOpacity(context, main)) return library
         }
         return library.copy(layouts = library.layouts.map { it.copy(style = it.style.copy(opacity = 100)) })
     }

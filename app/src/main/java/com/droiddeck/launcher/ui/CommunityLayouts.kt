@@ -37,6 +37,7 @@ internal fun CommunityLayouts(role: InputRole, onUse: (Pair<SavedInputLayout, Sa
     var failed by remember { mutableStateOf(false) }
     var attempt by remember { mutableIntStateOf(0) }
     val previews = remember { mutableStateMapOf<String, Pair<SavedInputLayout, SavedInputBindings>?>() }
+    val broken = remember { mutableStateMapOf<String, Boolean>() }
     var loading by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(attempt) {
         failed = false
@@ -54,7 +55,7 @@ internal fun CommunityLayouts(role: InputRole, onUse: (Pair<SavedInputLayout, Sa
             else -> for (file in list) {
                 val title = file.removeSuffix(".icp").removeSuffix(".ICP")
                 val preview = previews[file]
-                SettingsRow(title, null) {
+                SettingsRow(title, if (broken[file] == true) stringResource(R.string.flow_community_failed) else null) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         preview?.let { InputLayoutThumbnail(it.first, role) }
                         if (preview == null) SecondaryButton(stringResource(if (loading == file) R.string.flow_loading else R.string.flow_preview),
@@ -67,7 +68,7 @@ internal fun CommunityLayouts(role: InputRole, onUse: (Pair<SavedInputLayout, Sa
                                     WinlatorLayouts.import(it, title, if (role == InputRole.PRIMARY) InputLayoutScreen.MAIN else InputLayoutScreen.SECONDARY,
                                         metrics.widthPixels, metrics.heightPixels)
                                 }
-                                if (previews[file] == null) failed = raw == null
+                                broken[file] = previews[file] == null
                                 loading = null
                             }
                         }

@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">Kontroller</string>
     <string name="flow_default_profile">Standard (%1$s)</string>
-    <string name="flow_game_changes">%1$s: %2$d ändrade</string>
+    <string name="flow_game_changes">Ändringar för %1$s: %2$d</string>
     <string name="flow_save_for">Spara ändringar för</string>
     <string name="flow_save_for_hint">Ändringar för ett spel läggs ovanpå dess profil.</string>
     <string name="flow_all_games">Alla spel</string>
@@ -30,7 +30,7 @@
     <string name="flow_default_for">Standard för</string>
     <string name="flow_both_modes">Båda lägena</string>
     <string name="flow_no_mode">Inget</string>
-    <string name="flow_used_games">Fäst av %1$d spel</string>
+    <string name="flow_used_games">Spel som fäst den: %1$d</string>
     <string name="flow_mine">Mina</string>
     <string name="flow_community">Gemenskap</string>
     <string name="flow_community_hint">Layouter som Winlator-spelare delat. Deras knappar skickar tangentbords- och mustangenter.</string>

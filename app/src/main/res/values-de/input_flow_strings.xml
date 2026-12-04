@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">Steuerung</string>
     <string name="flow_default_profile">Standard (%1$s)</string>
-    <string name="flow_game_changes">%1$s: %2$d geändert</string>
+    <string name="flow_game_changes">Änderungen für %1$s: %2$d</string>
     <string name="flow_save_for">Änderungen speichern für</string>
     <string name="flow_save_for_hint">Änderungen für ein Spiel liegen über seinem Profil.</string>
     <string name="flow_all_games">Alle Spiele</string>
@@ -30,7 +30,7 @@
     <string name="flow_default_for">Standard für</string>
     <string name="flow_both_modes">Beide Modi</string>
     <string name="flow_no_mode">Keiner</string>
-    <string name="flow_used_games">Von %1$d Spielen festgelegt</string>
+    <string name="flow_used_games">Festlegende Spiele: %1$d</string>
     <string name="flow_mine">Meine</string>
     <string name="flow_community">Community</string>
     <string name="flow_community_hint">Von Winlator-Spielern geteilte Layouts. Ihre Tasten senden Tastatur- und Maustasten.</string>

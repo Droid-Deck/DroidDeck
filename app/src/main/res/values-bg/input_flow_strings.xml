@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">Управление</string>
     <string name="flow_default_profile">По подразбиране (%1$s)</string>
-    <string name="flow_game_changes">%1$s: променени %2$d</string>
+    <string name="flow_game_changes">Промени за %1$s: %2$d</string>
     <string name="flow_save_for">Запазване на промените за</string>
     <string name="flow_save_for_hint">Промените за една игра се добавят върху профила ѝ.</string>
     <string name="flow_all_games">Всички игри</string>
@@ -30,7 +30,7 @@
     <string name="flow_default_for">По подразбиране за</string>
     <string name="flow_both_modes">И двата режима</string>
     <string name="flow_no_mode">Нито един</string>
-    <string name="flow_used_games">Закачен от %1$d игри</string>
+    <string name="flow_used_games">Игри, които го закачат: %1$d</string>
     <string name="flow_mine">Мои</string>
     <string name="flow_community">Общност</string>
     <string name="flow_community_hint">Подредби, споделени от играчи на Winlator. Бутоните им изпращат клавиши от клавиатура и мишка.</string>

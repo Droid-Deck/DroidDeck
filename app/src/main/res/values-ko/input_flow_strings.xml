@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">컨트롤</string>
     <string name="flow_default_profile">기본값 (%1$s)</string>
-    <string name="flow_game_changes">%1$s: %2$d개 변경됨</string>
+    <string name="flow_game_changes">%1$s 변경 사항: %2$d</string>
     <string name="flow_save_for">변경 사항 저장 대상</string>
     <string name="flow_save_for_hint">한 게임의 변경 사항은 해당 프로필 위에 적용됩니다.</string>
     <string name="flow_all_games">모든 게임</string>
@@ -30,7 +30,7 @@
     <string name="flow_default_for">기본값 모드</string>
     <string name="flow_both_modes">두 모드 모두</string>
     <string name="flow_no_mode">없음</string>
-    <string name="flow_used_games">게임 %1$d개에 고정됨</string>
+    <string name="flow_used_games">고정한 게임: %1$d</string>
     <string name="flow_mine">내 레이아웃</string>
     <string name="flow_community">커뮤니티</string>
     <string name="flow_community_hint">Winlator 플레이어들이 공유한 레이아웃입니다. 버튼은 키보드와 마우스 키를 보냅니다.</string>

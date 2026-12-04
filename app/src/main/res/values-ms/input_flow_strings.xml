@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">Kawalan</string>
     <string name="flow_default_profile">Lalai (%1$s)</string>
-    <string name="flow_game_changes">%1$s: %2$d diubah</string>
+    <string name="flow_game_changes">Perubahan untuk %1$s: %2$d</string>
     <string name="flow_save_for">Simpan perubahan untuk</string>
     <string name="flow_save_for_hint">Perubahan untuk satu permainan ditambah di atas profilnya.</string>
     <string name="flow_all_games">Semua permainan</string>
@@ -30,7 +30,7 @@
     <string name="flow_default_for">Lalai untuk</string>
     <string name="flow_both_modes">Kedua-dua mod</string>
     <string name="flow_no_mode">Tiada</string>
-    <string name="flow_used_games">Dipin oleh %1$d permainan</string>
+    <string name="flow_used_games">Permainan yang memin: %1$d</string>
     <string name="flow_mine">Saya</string>
     <string name="flow_community">Komuniti</string>
     <string name="flow_community_hint">Susun atur yang dikongsi pemain Winlator. Butangnya menghantar kekunci papan kekunci dan tetikus.</string>

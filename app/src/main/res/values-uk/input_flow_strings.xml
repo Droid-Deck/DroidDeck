@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">Керування</string>
     <string name="flow_default_profile">Типовий (%1$s)</string>
-    <string name="flow_game_changes">%1$s: змінено %2$d</string>
+    <string name="flow_game_changes">Зміни для %1$s: %2$d</string>
     <string name="flow_save_for">Зберігати зміни для</string>
     <string name="flow_save_for_hint">Зміни для однієї гри накладаються на її профіль.</string>
     <string name="flow_all_games">Усіх ігор</string>
@@ -30,7 +30,7 @@
     <string name="flow_default_for">Типовий для</string>
     <string name="flow_both_modes">Обох режимів</string>
     <string name="flow_no_mode">Жодного</string>
-    <string name="flow_used_games">Закріплено в іграх: %1$d</string>
+    <string name="flow_used_games">Ігор, де його закріплено: %1$d</string>
     <string name="flow_mine">Мої</string>
     <string name="flow_community">Спільнота</string>
     <string name="flow_community_hint">Розташування від гравців Winlator. Їхні кнопки надсилають клавіші клавіатури та миші.</string>

@@ -32,6 +32,8 @@ object WinlatorLayouts {
         "KP_3" to 81, "KP_0" to 82, "KP_DEL" to 83, "F11" to 87, "F12" to 88, "KP_ENTER" to 96, "CTRL_R" to 97, "KP_DIVIDE" to 98,
         "PRTSCN" to 99, "ALT_R" to 100, "HOME" to 102, "UP" to 103, "PG_UP" to 104, "PRIOR" to 104, "LEFT" to 105, "RIGHT" to 106,
         "END" to 107, "DOWN" to 108, "PG_DOWN" to 109, "NEXT" to 109, "INSERT" to 110, "DEL" to 111,
+        // Older profiles name the left modifiers without a side.
+        "SHIFT" to 42, "CTRL" to 29, "ALT" to 56,
     )
 
     private val gamepad: Map<String, InputControl> = mapOf(
@@ -108,11 +110,15 @@ object WinlatorLayouts {
             val shape = when (e.optString("shape")) { "CIRCLE" -> InputButtonShape.CIRCLE; "RECT", "SQUARE" -> InputButtonShape.RECTANGLE; else -> InputButtonShape.ROUNDED }
             when (e.optString("type")) {
                 "BUTTON" -> {
-                    val binding = bindings.firstOrNull { it != "NONE" } ?: continue
-                    val action = buttonAction(binding) ?: InputAction.Disabled
+                    val bound = bindings.filter { it != "NONE" && it.isNotBlank() }
+                    val binding = bound.firstOrNull() ?: continue
+                    // A button presses every bound slot at once, so several keys make one chord.
+                    val chord = bound.mapNotNull(::key).distinct().take(8)
+                    val action = if (bound.size > 1 && chord.size == bound.size) InputAction.Keys(chord)
+                        else buttonAction(binding) ?: InputAction.Disabled
                     val trigger = action is InputAction.Native && (action.target == InputControl.LT || action.target == InputControl.RT)
                     val (hw, hh) = when (e.optString("shape")) { "RECT", "ROUND_RECT" -> 4f to 2f; "SQUARE" -> 2.5f to 2.5f; else -> 3f to 3f }
-                    place(if (trigger) InputElementKind.TRIGGER else InputElementKind.BUTTON, text.ifEmpty { label(binding) }, cx, cy, hw * scale, hh * scale,
+                    place(if (trigger) InputElementKind.TRIGGER else InputElementKind.BUTTON, text.ifEmpty { if (chord.size > 1 && chord.size == bound.size) bound.joinToString("+") { label(it) }.take(80) else label(binding) }, cx, cy, hw * scale, hh * scale,
                         action, shape, e.optBoolean("toggleSwitch"))
                 }
                 "D_PAD" -> place(InputElementKind.DPAD, text.ifEmpty { "D-pad" }, cx, cy, 7 * scale, 7 * scale, directionAction(bindings, InputElementKind.DPAD))
