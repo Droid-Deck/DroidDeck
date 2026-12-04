@@ -247,7 +247,8 @@
     "script": "tools/components/recipes/vkbridge.sh",
     "inputs": [
       "external/MaliBridge",
-      "tools/components/recipes/vkbridge.sh"
+      "tools/components/recipes/vkbridge.sh",
+      "tools/components/patches/malibridge-null-device-diagnostics.patch"
     ],
     "outputs": [
       "app/src/main/assets/linuxfs/usr/local/lib/vkbridge/libvulkan_droidbridge.so",

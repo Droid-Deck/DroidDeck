@@ -1,0 +1,118 @@
+diff --git a/server/server_instance.c b/server/server_instance.c
+index b094762..0000000 100644
+--- a/server/server_instance.c
++++ b/server/server_instance.c
+@@ -676,6 +676,13 @@ void vkb_sv_vkCreateDevice(vkb_srv_call *c)
+         dev = VK_NULL_HANDLE;
+         r = inst->real.vkCreateDevice(pd, ci, NULL, &dev);
+     }
++    if (r == VK_SUCCESS && dev == VK_NULL_HANDLE) {
++        VKB_ERR("vkCreateDevice returned VK_SUCCESS with VK_NULL_HANDLE "
++                "(pid %d, physical device %s, %u extensions)",
++                c->conn && c->conn->proc ? c->conn->proc->pid : 0, k ? k->name : "?", n);
++        r = VK_ERROR_INITIALIZATION_FAILED;
++    }
+     uint32_t id = 0;
+     if (r == VK_SUCCESS) {
+         vkb_srv_table *t = calloc(1, sizeof(*t));
+diff --git a/client/icd.c b/client/icd.c
+index 0bd80b4..0000000 100644
+--- a/client/icd.c
++++ b/client/icd.c
+@@ -562,6 +562,13 @@ VKAPI_ATTR VkResult VKAPI_CALL vkb_ep_vkCreateDevice(VkPhysicalDevice physicalDe
+         dev->obj.table = vkb_dec_u32(&c.d);
+         vkb_call_end(&c);
+     }
++    if (r == VK_SUCCESS && (!dev->obj.remote || !dev->obj.table)) {
++        VKB_ERR("vkCreateDevice returned success with invalid bridge handle "
++                "(remote=%llu, table=%u, physical device %s)",
++                (unsigned long long)dev->obj.remote, dev->obj.table, pd->props.deviceName);
++        r = VK_ERROR_INITIALIZATION_FAILED;
++    }
+     if (r != VK_SUCCESS) {
+         for (uint32_t i = 0; i < dev->enabled_ext_count; i++) free((void *)dev->enabled_exts[i]);
+         free(dev->enabled_exts);
+diff --git a/codegen/gen_vkbridge.py b/codegen/gen_vkbridge.py
+index 4d127f6..0000000 100644
+--- a/codegen/gen_vkbridge.py
++++ b/codegen/gen_vkbridge.py
+@@ -1362,6 +1362,13 @@ def gen_server_command(c, params, ret, aliases):
+             call_args.append(p.name)
+     vw('if (d->err) { vkb_srv_bad_message(c); return; }')
++    if c in ('vkGetDeviceQueue', 'vkGetDeviceQueue2'):
++        vw(f'if (!device || !c->table || !c->table->is_device || c->table->device != device) {{')
++        vw(f'    VKB_ERR("{c} rejected invalid VkDevice=%p (table=%u, expected=%p, pid=%d)", (void *)device, c->table ? c->table->id : 0, c->table ? (void *)c->table->device : NULL, c->conn && c->conn->proc ? c->conn->proc->pid : 0);')
++        vw('    vkb_srv_bad_message(c); return;')
++        vw('}')
+     fn = f'c->dt->{c}'
+     g = physdev_guard(c)
+     if g:
+diff --git a/common/gen/vkb_gen_server.c b/common/gen/vkb_gen_server.c
+index 2061c92..0000000 100644
+--- a/common/gen/vkb_gen_server.c
++++ b/common/gen/vkb_gen_server.c
+@@ -5965,6 +5965,11 @@ void vkb_sv_vkGetDeviceQueue(vkb_srv_call *c)
+     VkQueue *pQueue = has_pQueue ? &pQueue_v : NULL;
+     if (d->err) { vkb_srv_bad_message(c); return; }
++    if (!device || !c->table || !c->table->is_device || c->table->device != device) {
++        VKB_ERR("vkGetDeviceQueue rejected invalid VkDevice=%p (table=%u, expected=%p, pid=%d)", (void *)device, c->table ? c->table->id : 0, c->table ? (void *)c->table->device : NULL, c->conn && c->conn->proc ? c->conn->proc->pid : 0);
++        vkb_srv_bad_message(c); return;
++    }
+     if (!c->dt->vkGetDeviceQueue) { vkb_srv_missing(c, "vkGetDeviceQueue"); return; }
+     c->dt->vkGetDeviceQueue(device, queueFamilyIndex, queueIndex, pQueue);
+     vkb_enc_u8(e, pQueue != NULL);
+@@ -5981,6 +5986,11 @@ void vkb_sv_vkGetDeviceQueue2(vkb_srv_call *c)
+     }
+     if (d->err) { vkb_srv_bad_message(c); return; }
++    if (!device || !c->table || !c->table->is_device || c->table->device != device) {
++        VKB_ERR("vkGetDeviceQueue2 rejected invalid VkDevice=%p (table=%u, expected=%p, pid=%d)", (void *)device, c->table ? c->table->id : 0, c->table ? (void *)c->table->device : NULL, c->conn && c->conn->proc ? c->conn->proc->pid : 0);
++        vkb_srv_bad_message(c); return;
++    }
+     if (!c->dt->vkGetDeviceQueue2) { vkb_srv_missing(c, "vkGetDeviceQueue2"); return; }
+     c->dt->vkGetDeviceQueue2(device, pQueueInfo, pQueue);
+     vkb_enc_u8(e, pQueue != NULL);
+diff --git a/server/vkb_server.h b/server/vkb_server.h
+index 13490d9..0000000 100644
+--- a/server/vkb_server.h
++++ b/server/vkb_server.h
+@@ -369,6 +369,7 @@ void vkb_guard_device_init(vkb_srv_table *t);
+ void vkb_guard_device_destroy(vkb_srv_table *t);
++void vkb_guard_device_retire_charge(vkb_srv_table *t); /* stopped device retained after its process exits */
+ int vkb_guard_mem_faults(const vkb_srv_table *t); /* memory faults contained on this device so far */
+ void vkb_guard_fault(int sig, void *addr, int code, uintptr_t pc, void *uc); /* crash handler: jumps back into a guarded driver call, if any */
+diff --git a/server/server_guard.c b/server/server_guard.c
+index 5c77ac7..0000000 100644
+--- a/server/server_guard.c
++++ b/server/server_guard.c
+@@ -2835,6 +2835,18 @@ int vkb_guard_mem_faults(const vkb_srv_table *t)
+     return g && g->t == t ? __atomic_load_n(&g->mem_crashes, __ATOMIC_RELAXED) : 0;
+ }
+ 
++void vkb_guard_device_retire_charge(vkb_srv_table *t)
++{
++    if (!t || t->id >= MAX_TABLES) return;
++    int was = __atomic_exchange_n(&charged[t->id], 0, __ATOMIC_RELAXED);
++    if (was > 0) {
++        int left = __atomic_sub_fetch(&process_crashes, was, __ATOMIC_RELAXED);
++        VKB_INFO("device %u quarantined after a driver fault: %d contained crash(es) released from the active limit of %d "
++                 "(%d active); the stopped device remains retained and will not be destroyed",
++                 t->id, was, PROCESS_MAX, left);
++    }
++}
++
+ void vkb_guard_device_destroy(vkb_srv_table *t)
+ {
+     if (t->id >= MAX_TABLES) return;
+diff --git a/server/server_conn.c b/server/server_conn.c
+index f893422..0000000 100644
+--- a/server/server_conn.c
++++ b/server/server_conn.c
+@@ -220,6 +220,7 @@ void vkb_proc_cleanup(vkb_srv_proc *p)
+             vkb_srv_set_current_table(t);
+             if (t->is_device ? vkb_lost_settle(t) : vkb_lost_stopped(t)) {
+                 /* stopped (server_lost.c): a driver thread of it faulted after its loss, a driver fault in its
+                  * vkEndCommandBuffer was contained, or the memory fault watchdog ended its program: never touched again */
++                if (t->is_device && vkb_lost_stopped(t)) vkb_guard_device_retire_charge(t);
+                 VKB_WARN("process %d exited without destroying %s %u, which is left as it is (it was stopped after a driver fault)",
+                          p->pid, t->is_device ? "device" : "instance", t->id);
+                 pthread_mutex_lock(&tables_lock);

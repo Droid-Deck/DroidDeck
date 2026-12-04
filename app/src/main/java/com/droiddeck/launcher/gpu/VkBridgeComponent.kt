@@ -20,7 +20,9 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
         }
         socket.parentFile?.mkdirs()
         val cacheDir = cacheDir(app())
-        writeMode(cacheDir, com.droiddeck.launcher.session.SessionPrefs.vkBridgeMode(app()))
+        val mode = com.droiddeck.launcher.session.SessionPrefs.vkBridgeMode(app())
+        writeMode(cacheDir, mode)
+        Log.i(TAG, "starting bridge (mode=$mode, log=$logFile, cache=$cacheDir)")
         if (VkBridgeNative.start(app(), socket, logFile, cacheDir)) {
             Log.i(TAG, "server ready in the app's process at $socket")
             return
@@ -33,7 +35,7 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
         val env = arrayOf("HOME=" + app().filesDir)
         pid = HostProcess.start(cmd, env, app().filesDir, { status ->
             exited = true
-            Log.w(TAG, "server exited with status $status")
+            Log.w(TAG, "server exited with status $status; diagnostic log: $logFile")
             runCatching { logFile.appendText("== vkbridge server exited with status $status\n") }
         }, { line -> Log.i(TAG, line) })
         val began = System.currentTimeMillis()
