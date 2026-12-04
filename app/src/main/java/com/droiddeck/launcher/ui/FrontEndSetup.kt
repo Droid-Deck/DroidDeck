@@ -264,7 +264,16 @@ internal fun SetupPanel(
                     m, searching, query, { query = it; fromHistory = false },
                     onOpen = { searching = true }, onClose = { keepSearch(); searching = false; query = "" },
                     keepOpen = SettingsSearchHistory.items.isNotEmpty(), onSearch = keepSearch,
-                ) { SheetChips(tabs, tab, chipFocus, onPick = pick) }
+                ) {
+                    BoxWithConstraints {
+                        val menu = tabsAsMenu(maxWidth, tabs.size)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            PadHint("LB", vertical = false, inset = 0.dp)
+                            Box(Modifier.weight(1f, fill = !menu)) { SheetChips(tabs, tab, chipFocus, asMenu = menu, onPick = pick) }
+                            PadHint("RB", vertical = false, inset = 0.dp)
+                        }
+                    }
+                }
             }
             val portrait = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
             if (portrait) {
