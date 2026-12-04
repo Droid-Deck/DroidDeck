@@ -148,6 +148,7 @@ struct snap_proc {
   uint32_t limits_read, pad;
   uint64_t brk;
   uint64_t arm_addr;  // dd_pidmap_arm in this process, 0 when its preload has none
+  uint64_t vk_control;  // the Vulkan snapshot shim's control word, 0 when the process has no shim
   struct snap_sigaction act[65];
   struct rlimit limits[RLIM_NLIMITS];
   char cwd[PATH_LEN];
@@ -930,6 +931,41 @@ static void pair_sockets(void) {
   }
 }
 
+// The Vulkan snapshot shim's control word in a running process: {request, state, generation, failures}.
+static uint64_t vk_control_of(pid_t pid) {
+  char path[64], line[1024 + PATH_LEN];
+  snprintf(path, sizeof(path), "/proc/%d/maps", pid);
+  FILE *f = fopen(path, "r");
+  uint64_t found = 0;
+  while (f && !found && fgets(line, sizeof(line), f)) {
+    uint64_t s, e, off;
+    char perms[8];
+    int name = 0;
+    if (sscanf(line, "%" SCNx64 "-%" SCNx64 " %7s %" SCNx64 " %*s %*s %n", &s, &e, perms, &off, &name) < 4 || !name) continue;
+    char *nm = line + name;
+    nm[strcspn(nm, "\n")] = 0;
+    if (off == 0 && strstr(nm, "libvkshim.so")) found = elf_symbol(nm, s, "ddsnap_vk_control");
+  }
+  if (f) fclose(f);
+  return found;
+}
+
+// Asks the process's shim to wait for the GPU, save what lives only there and release the driver, while
+// the process still runs; it answers state 2.
+static int vk_checkpoint(pid_t pid, uint64_t control) {
+  int32_t req[2] = {1, 0};
+  struct iovec local = {req, sizeof(req)}, remote = {(void *)(uintptr_t)control, sizeof(req)};
+  if (process_vm_writev(pid, &local, 1, &remote, 1, 0) != sizeof(req)) return -1;
+  for (int waited = 0; waited < 30000; waited += 20) {
+    int32_t state = 0;
+    struct iovec l2 = {&state, sizeof(state)}, r2 = {(void *)(uintptr_t)(control + 4), sizeof(state)};
+    if (process_vm_readv(pid, &l2, 1, &r2, 1, 0) == sizeof(state) && state != 0) return state == 2 ? 0 : -1;
+    struct timespec t = {0, 20000000};
+    nanosleep(&t, NULL);
+  }
+  return -1;
+}
+
 static void collect_set(pid_t *roots, int nroots, pid_t *list, int *count) {
   *count = 0;
   for (int i = 0; i < nroots; i++) list[(*count)++] = roots[i];
@@ -972,6 +1008,13 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   pid_t list[MAX_PROCS];
   int count;
   collect_set(roots, nroots, list, &count);
+  // GPU state first, while every process still runs: each shim waits for its GPU and lets the driver go.
+  uint64_t vk_controls[MAX_PROCS] = {0};
+  for (int i = 0; i < count; i++) {
+    vk_controls[i] = vk_control_of(list[i]);
+    if (vk_controls[i] && vk_checkpoint(list[i], vk_controls[i]) != 0) die("process %d's GPU state could not be saved", list[i]);
+    if (vk_controls[i]) say("GPU state of %d saved", list[i]);
+  }
   // Stop everything before reading anything: the processes share objects.
   for (int again = 1; again;) {
     again = 0;
@@ -985,6 +1028,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
     struct snap_proc *p = &procs[i];
     target = list[i];
     p->vpid = target;
+    p->vk_control = vk_controls[i];
     char path[PATH_LEN + 32];
     snprintf(path, sizeof(path), "/proc/%d/mem", target);
     mem_fd = (int)syscall(SYS_openat, AT_FDCWD, path, O_RDWR | O_CLOEXEC, 0);
@@ -1537,6 +1581,12 @@ static void restore_process(int index) {
   restore_fds();
   restore_epolls(index);
   close_others();
+  if (p->vk_control) {
+    // the shim's control thread rebuilds the GPU state once the process runs again
+    volatile int32_t *ctl = (volatile int32_t *)(uintptr_t)p->vk_control;
+    ctl[1] = 0;
+    ctl[0] = 2;
+  }
   say("process %d (%s) in place as %ld", p->vpid, p->comm, syscall(SYS_getpid));
 
   // Raw calls only from here: our own libc may still read the vdso address it cached.
