@@ -42,7 +42,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -149,7 +148,7 @@ private fun attachGameFrame(context: Context) {
 
 /** Shown in place of the keyboard: recent photos to tap onto the message, and the system picker for anything else. */
 @Composable
-internal fun AgentPhotoTray(height: Dp, copies: SnapshotStateMap<Uri, String>, onFiles: (() -> Unit)?) {
+internal fun AgentPhotoTray(height: Dp, copies: SnapshotStateMap<Uri, String>, copying: SnapshotStateMap<Uri, Boolean>, onFiles: (() -> Unit)?) {
     val context = LocalContext.current
     val pal = LocalPalette.current
     var access by remember { mutableStateOf(AgentPhotos.access(context)) }
@@ -188,7 +187,6 @@ internal fun AgentPhotoTray(height: Dp, copies: SnapshotStateMap<Uri, String>, o
     LaunchedEffect(access, reloads) {
         photos = if (access == AgentPhotos.Access.NONE) emptyList() else withContext(Dispatchers.IO) { AgentPhotos.recent(context) }
     }
-    val copying = remember { mutableStateMapOf<Uri, Boolean>() }
     LazyVerticalGrid(
         GridCells.Adaptive(96.dp),
         Modifier.fillMaxWidth().height(height).padding(top = 8.dp).testTag("agent-photo-tray"),
