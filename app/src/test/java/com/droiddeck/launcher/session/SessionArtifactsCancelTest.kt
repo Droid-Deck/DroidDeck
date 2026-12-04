@@ -15,6 +15,7 @@ import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
@@ -139,11 +140,18 @@ class SessionArtifactsCancelTest {
 
     @Test fun graphicsReportFinishAbortsWhenCancelled() {
         val dir = tmp.newFolder("2026-12-04-04-steam")
-        val report = File(dir, "graphics.txt").apply { writeText("header\n") }
+        val report = File(dir, GraphicsReport.FILE).apply { writeText("header\n") }
+        File(dir, "app.log").writeText((1..20).joinToString("\n") { "vkbridge line $it" } + "\n")
         File(dir, "session.log").writeText("vkbridge FAIL\n")
 
-        GraphicsReport.finish(dir) { true }
+        val immediateChecks = AtomicInteger(0)
+        GraphicsReport.finish(dir) { immediateChecks.incrementAndGet() >= 1 }
+        assertEquals(1, immediateChecks.get())
+        assertEquals("header\n", report.readText())
 
+        val midScanChecks = AtomicInteger(0)
+        GraphicsReport.finish(dir) { midScanChecks.incrementAndGet() >= 3 }
+        assertTrue(midScanChecks.get() in 3..5)
         assertEquals("header\n", report.readText())
     }
 
