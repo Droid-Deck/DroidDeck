@@ -51,10 +51,10 @@ object LsfgNpu {
 
     /**
      * Asks the engine. It opens a session on the DSP, and decodes a Lossless.dll it has not seen, which takes seconds:
-     * never on the main thread.
+     * never on the main thread. False: an engine is just starting and can't be asked, so the last answer stands.
      */
     @Synchronized
-    fun refresh(context: Context) {
+    fun refresh(context: Context): Boolean {
         install(context)
         val detail = arrayOfNulls<String>(1)
         val status = try {
@@ -63,11 +63,11 @@ object LsfgNpu {
             Log.w(TAG, "no engine in this build", t)
             NO_TRANSPORT
         }
-        // An engine that is starting can't be asked, so the last answer stands.
-        if (status == BUSY) return
+        if (status == BUSY) return false
         val found = State(status, detail[0].orEmpty())
         if (found != state) Log.i(TAG, "engine status ${found.status}: ${found.detail}")
         state = found
+        return true
     }
 
     /** Copies the DSP library out of the APK. Without one in the APK, what is there stays. */
