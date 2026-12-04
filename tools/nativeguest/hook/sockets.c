@@ -94,6 +94,13 @@ int listen(int sockfd, int backlog) {
     return ret;
 }
 
+static void copy_unix_path(const struct sockaddr_un *sun, socklen_t addrlen, char *out) {
+    size_t max = addrlen - offsetof(struct sockaddr_un, sun_path);
+    if (max > sizeof(sun->sun_path)) max = sizeof(sun->sun_path);
+    memcpy(out, sun->sun_path, max);
+    out[max] = '\0';
+}
+
 int bind(int sockfd, const struct sockaddr *addr, socklen_t addrlen) {
     static int (*orig_bind)(int, const struct sockaddr *, socklen_t) = NULL;
     if (!orig_bind) orig_bind = (int (*)(int, const struct sockaddr *, socklen_t))dlsym(RTLD_NEXT, "bind");
@@ -104,7 +111,9 @@ int bind(int sockfd, const struct sockaddr *addr, socklen_t addrlen) {
             struct sockaddr_un mod_sun;
             memset(&mod_sun, 0, sizeof(mod_sun));
             mod_sun.sun_family = AF_UNIX;
-            rewrite_unix_socket_path(sun->sun_path, mod_sun.sun_path, sizeof(mod_sun.sun_path));
+            char guest[sizeof(sun->sun_path) + 1];
+            copy_unix_path(sun, addrlen, guest);
+            rewrite_unix_socket_path(guest, mod_sun.sun_path, sizeof(mod_sun.sun_path));
             return orig_bind ? orig_bind(sockfd, (struct sockaddr *)&mod_sun, sizeof(mod_sun)) : -1;
         }
     }
@@ -133,10 +142,7 @@ int connect(int sockfd, const struct sockaddr *addr, socklen_t addrlen) {
             memset(&mod_sun, 0, sizeof(mod_sun));
             mod_sun.sun_family = AF_UNIX;
             char guest[sizeof(sun->sun_path) + 1];
-            size_t max = addrlen - offsetof(struct sockaddr_un, sun_path);
-            if (max > sizeof(sun->sun_path)) max = sizeof(sun->sun_path);
-            memcpy(guest, sun->sun_path, max);
-            guest[max] = '\0';
+            copy_unix_path(sun, addrlen, guest);
             char followed[PATH_MAX];
             const char *path = guest[0] == '/' ? follow_guest_link(guest, followed, sizeof(followed)) : guest;
             rewrite_unix_socket_path(path, mod_sun.sun_path, sizeof(mod_sun.sun_path));
@@ -228,9 +234,31 @@ ssize_t sendmsg(int sockfd, const struct msghdr *msg, int flags) {
     return orig_sendmsg ? orig_sendmsg(sockfd, msg, flags) : -1;
 }
 
+// Whether process pid runs as the app's user (DDNATV_USER=app, which env.c puts first in the
+// environment of every program it starts that way)
+static int peer_runs_as_app(pid_t pid) {
+    if (pid <= 0) return 0;
+    if (pid == getpid()) return app_user_mode();
+    char path[48];
+    snprintf(path, sizeof(path), "/proc/%d/environ", (int)pid);
+    int fd = (int)call_orig_syscall(__NR_openat, AT_FDCWD, (unsigned long)path, O_RDONLY | O_CLOEXEC, 0, 0, 0);
+    if (fd < 0) return 0;
+    // Servers that pass credentials get them with every message, so only the first entry is read
+    static const char k_var[] = "DDNATV_USER=app";
+    char buf[sizeof(k_var)];
+    long n = call_orig_syscall(__NR_read, fd, (unsigned long)buf, sizeof(buf), 0, 0, 0);
+    call_orig_syscall(__NR_close, fd, 0, 0, 0, 0, 0);
+    return n == (long)sizeof(buf) && memcmp(buf, k_var, sizeof(buf)) == 0;
+}
+
+// The app's ids are root's for a peer that runs as root, and its own for one that runs as the
+// app's user, whichever this process is: a server compares them with what the peer says it is.
 static void present_peer_as_root(struct ucred *cred) {
-    if (cred->uid == (uid_t)call_orig_syscall(DDNATV_NR_REAL_GETUID, 0, 0, 0, 0, 0, 0)) cred->uid = 0;
-    if (cred->gid == (gid_t)call_orig_syscall(DDNATV_NR_REAL_GETGID, 0, 0, 0, 0, 0, 0)) cred->gid = 0;
+    uid_t app_uid = (uid_t)call_orig_syscall(DDNATV_NR_REAL_GETUID, 0, 0, 0, 0, 0, 0);
+    gid_t app_gid = (gid_t)call_orig_syscall(DDNATV_NR_REAL_GETGID, 0, 0, 0, 0, 0, 0);
+    if ((cred->uid != app_uid && cred->gid != app_gid) || peer_runs_as_app(cred->pid)) return;
+    if (cred->uid == app_uid) cred->uid = 0;
+    if (cred->gid == app_gid) cred->gid = 0;
 }
 
 // A server compares a peer's credentials with the user the peer claims, which is getuid()'s 0

@@ -45,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Matrix
@@ -144,11 +145,16 @@ internal class StepOutScope(private val items: List<Animatable<Float, AnimationV
     }
 }
 
+internal object OpenMenus {
+    val leave = ArrayList<(Boolean) -> Unit>()
+
+    fun leaveAll(withPage: Boolean) = leave.toList().forEach { it(withPage) }
+}
+
 private val OutPull = 6.dp
 private val OutBoxCorner = 16.dp
 private val OutFillet = 10.dp
 
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun StepOut(
     open: Boolean,
@@ -160,6 +166,22 @@ internal fun StepOut(
     pillCorner: Dp? = null,
     maxWidth: Dp = 300.dp,
     items: Int = 4,
+    handle: @Composable () -> Unit,
+    content: @Composable StepOutScope.() -> Unit,
+) = SolidSurfaces { StepOutPanel(open, pill, preferredSide, accent, onDismiss, onClosed, pillCorner, maxWidth, items, handle, content) }
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun StepOutPanel(
+    open: Boolean,
+    pill: Rect,
+    preferredSide: StepSide,
+    accent: Color,
+    onDismiss: () -> Unit,
+    onClosed: () -> Unit,
+    pillCorner: Dp?,
+    maxWidth: Dp,
+    items: Int,
     handle: @Composable () -> Unit,
     content: @Composable StepOutScope.() -> Unit,
 ) {
@@ -174,16 +196,29 @@ internal fun StepOut(
     var grown by remember { mutableStateOf(false) }
     var measured by remember { mutableStateOf<IntSize?>(null) }
     val first = remember { FocusRequester() }
+    var holdsFocus by remember { mutableStateOf(false) }
     val glide = LocalFocusGlide.current
     val opener = remember { arrayOfNulls<GlideSource>(1) }
     val openNow = androidx.compose.runtime.rememberUpdatedState(open)
+    val dismissNow = androidx.compose.runtime.rememberUpdatedState(onDismiss)
+    val leavesWithPage = remember { booleanArrayOf(false) }
+    val presence = remember { Animatable(1f) }
+    if (open) androidx.compose.runtime.DisposableEffect(Unit) {
+        val leave = { withPage: Boolean ->
+            opener[0] = null
+            leavesWithPage[0] = withPage
+            dismissNow.value()
+        }
+        OpenMenus.leave += leave
+        onDispose { OpenMenus.leave -= leave }
+    }
     var moving by remember { mutableStateOf(false) }
     val placed = remember { arrayOfNulls<Any>(3) }
     if (moving) VeilRing()
     val pull = with(density) { OutPull.toPx() }
     val corner = pillCorner?.let { with(density) { it.toPx() } } ?: minOf(pill.height, pill.width) / 2f
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { alpha = presence.value }) {
         val hostWidth = constraints.maxWidth.toFloat()
         val hostHeight = constraints.maxHeight.toFloat()
         val availableHeight = with(density) {
@@ -204,9 +239,11 @@ internal fun StepOut(
             if (grown && flipped) edge.snapTo(if (open) out else rest)
             val boxBottom = pill.bottom + pull + c.height
             if (open) {
+                leavesWithPage[0] = false
+                presence.snapTo(1f)
                 if (!grown) {
                     opener[0] = glide?.current
-                    edge.snapTo(rest); bottom.snapTo(pill.bottom); tint.snapTo(0f)
+                    edge.snapTo(rest); bottom.snapTo(pill.bottom); tint.snapTo(0f); dim.snapTo(0f)
                     pieces.forEach { it.snapTo(0f) }
                     grown = true
                 }
@@ -224,7 +261,10 @@ internal fun StepOut(
             } else {
                 opener[0]?.let { o -> if (inputMode.inputMode == InputMode.Keyboard) runCatching { o.requester.requestFocus() } }
                 opener[0] = null
-                coroutineScope {
+                if (leavesWithPage[0]) {
+                    moving = true
+                    presence.animateTo(0f, Motion.tw(160))
+                } else coroutineScope {
                     pieces.forEach { launch { it.animateTo(0f, Motion.tw(90)) } }
                     launch { delay(Motion.ms(60).toLong()); dim.animateTo(0f, Motion.tw(300)) }
                     moving = true
@@ -241,8 +281,12 @@ internal fun StepOut(
         LaunchedEffect(open, measured) {
             if (!open || measured == null || inputMode.inputMode != InputMode.Keyboard) return@LaunchedEffect
             delay(Motion.ms(300).toLong())
-            withFrameNanos { }
-            runCatching { first.requestFocus() }
+            // Another focus group can hold on to focus for a few frames, so the request is repeated until it lands.
+            repeat(30) {
+                withFrameNanos { }
+                if (holdsFocus) return@LaunchedEffect
+                runCatching { first.requestFocus() }
+            }
         }
 
         LaunchedEffect(open, grown, inputMode.inputMode) {
@@ -289,6 +333,7 @@ internal fun StepOut(
                 .heightIn(max = availableHeight)
                 .onSizeChanged { if (measured != it) measured = it }
                 .controllerBack(onDismiss)
+                .onFocusChanged { holdsFocus = it.hasFocus }
                 .focusProperties { exit = { if (openNow.value) FocusRequester.Cancel else FocusRequester.Default } }
                 .focusGroup()
                 .verticalScroll(rememberScrollState())

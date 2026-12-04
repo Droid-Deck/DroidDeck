@@ -36,13 +36,15 @@ public:
                       uint32_t width, uint32_t height);
 
     void reset();
+    bool destroy();
+    void abandon();
 
 private:
     struct Slot { VkImage img = VK_NULL_HANDLE; VkDeviceMemory mem = VK_NULL_HANDLE;
                   VkImageView view = VK_NULL_HANDLE; bool valid = false; };
     bool  makeSlot(Slot& s, uint32_t w, uint32_t h, VkFormat fmt);
     void  destroySlot(Slot& s);
-    void  destroyRing();
+    bool  destroyRing(bool deviceIdleConfirmed = false, bool* deviceLost = nullptr);
     uint32_t memType(uint32_t bits, VkMemoryPropertyFlags props) const;
 
     DeviceDispatch   dd_{};

@@ -16,6 +16,7 @@ import com.droiddeck.launcher.R
 import com.droiddeck.launcher.glasses.Glasses
 import com.droiddeck.launcher.glasses.GlassesSettings
 import com.droiddeck.launcher.glasses.GlassesState
+import com.droiddeck.launcher.session.SessionPrefs
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -71,6 +72,7 @@ class GlobalGlassesSettingsTest {
 
         compose.onNodeWithText(text(R.string.setup_glasses_scope)).assertExists()
         compose.onNodeWithText(text(R.string.setup_glasses_connect)).assertExists()
+        compose.onNodeWithTag("setting-glasses-shortcut").assertExists()
         compose.onNodeWithTag("setting-glasses-game").assertDoesNotExist()
         compose.onNodeWithTag("play-steamvr").assertDoesNotExist()
 
@@ -101,6 +103,29 @@ class GlobalGlassesSettingsTest {
         compose.onNodeWithTag("setting-glasses-hands").assert(
             SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, text(R.string.widgets_on)))
         assertEquals(saved, Glasses.settings.value)
+    }
+
+    @Test fun globalShortcutVisibilitySettingIsSavedAndDefaultsToVisible() {
+        state().value = connected
+        val app = RuntimeEnvironment.getApplication()
+        val prefs = app.getSharedPreferences("session", Context.MODE_PRIVATE)
+        val hadValue = prefs.contains("showGlassesShortcut")
+        val previous = prefs.getBoolean("showGlassesShortcut", true)
+        prefs.edit().remove("showGlassesShortcut").commit()
+        try {
+            assertTrue(SessionPrefs.showGlassesShortcut(app))
+            show()
+            openGlasses()
+            compose.onNodeWithTag("setting-glasses-shortcut").performScrollTo().assert(
+                SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, text(R.string.widgets_on)))
+            compose.onNodeWithTag("setting-glasses-shortcut").performClick()
+            assertEquals(false, SessionPrefs.showGlassesShortcut(app))
+            compose.onNodeWithTag("setting-glasses-shortcut").assert(
+                SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, text(R.string.widgets_off)))
+        } finally {
+            if (hadValue) prefs.edit().putBoolean("showGlassesShortcut", previous).commit()
+            else prefs.edit().remove("showGlassesShortcut").commit()
+        }
     }
 
     @Test fun globalScreenTrackingUsesTheExistingSavedSettings() {
@@ -140,9 +165,9 @@ class GlobalGlassesSettingsTest {
                             onPlay = {}, onPlayDesktopUi = {}, onSteamGame = {}, onDesktop = {}, onEmulator = {},
                             onRom = {}, onResume = {}, onSteamSettings = {}, onDesktopSettings = {},
                             onInstallPackage = {}, onRemovePackage = {}, onRuntime = {}, onFrameGenPick = {},
-                            onImportLossless = {}, onProtons = {}, onComponents = {}, onPerformance = {},
+                            onProtons = {}, onComponents = {}, onPerformance = {},
                             onRoms = {}, onFiles = {}, onLogs = {}, onOffline = {},
-                            onWirelessAdbPair = { _, _, _, _ -> }, onWirelessAdbApply = { _, _, _, _ -> },
+                            
                             onSetPhantomProcessLimit = { _, _ -> },
                         ), onOpenDeveloperOptions = {}, onRequestWirelessAdb = {}, onPairWirelessDebugging = {})
                     }

@@ -1,4 +1,5 @@
 #!/usr/bin/python3
+import hashlib
 import hmac
 import json
 import os
@@ -11,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import xml.etree.ElementTree as ElementTree
 
 BIN = Path(__file__).resolve().parent
 RUNTIME = Path('/usr/local/lib/droiddeck-xbox')
@@ -26,6 +28,19 @@ CLASSES = {
                      'Windows.Storage.Streams.DataWriter'),
 }
 CLASS_KEY = 'Software\\Microsoft\\WindowsRuntime\\ActivatableClassId\\'
+# Microsoft's original Xbox releases for PC install GameInputRedist.msi. The emulator needs the GameInput it installs
+# (Wine's builtin one lacks the interface it asks for), but through the GameInputService class it registers that
+# GameInput starts a service needing Windows notification calls Wine lacks, and the emulator then stops with "Gaming
+# Services must be installed". Without the class it runs the redistributable's GameInput in process.
+BACK_COMPAT_IDENTITY = 'xbox360backwardcompatibil'
+# droiddeck-game-env gives these games the emulator's switches and faster FEX settings. Their install actions run
+# without the switches and with FEX's full memory ordering and x87 precision: under the faster settings
+# GameInputRedist.msi's 32-bit msiexec spun a core and never finished.
+EMULATOR_SWITCHES = ('WINE_SPECIAL_APC_INTERRUPT', 'WINE_MF_DISPLAY_APERTURE', 'WINE_PRECISE_SLEEP', 'FEX_SYNCX87CONTEXT',
+                     'FEX_LOOPSUSPENDCHECK', 'FEX_SAFEIMAGEMAP', 'VKD3D_INTEROP_PRESENT', 'VKD3D_PACKED_422')
+INSTALLER_FEX = {'FEX_TSOENABLED': '1', 'FEX_VECTORTSOENABLED': '1', 'FEX_MEMCPYSETTSOENABLED': '1',
+                 'FEX_HALFBARRIERTSOENABLED': '1', 'FEX_X87REDUCEDPRECISION': '0'}
+GAMEINPUT_SERVICE = 'Software\\Classes\\CLSID\\{B773D0F8-01F8-41E7-9F23-6871DA0AACFF}'
 VIEW_DRIVES = 'xwvutsrqponmlkjihgfe'
 
 
@@ -137,6 +152,171 @@ def register_classes(proton, prefix, env):
         print('droiddeck-xbox: Windows Runtime class registration failed; launching without it', file=sys.stderr)
 
 
+def game_config(exe):
+    path = Path(exe)
+    if not path.is_absolute():
+        return None
+    for folder in list(path.parents)[:4]:
+        config = folder / 'MicrosoftGame.config'
+        if not config.is_file():
+            # The Xbox store accepts the file name in any case (XboxManifest.read).
+            try:
+                config = next((entry for entry in sorted(folder.iterdir())
+                               if entry.name.lower() == 'microsoftgame.config' and entry.is_file()), None)
+            except OSError:
+                config = None
+        if config is None:
+            continue
+        # As in droiddeck-game-env, a manifest that does not parse gives way to one in a parent folder.
+        try:
+            ElementTree.fromstring(config.read_bytes())
+        except (OSError, ElementTree.ParseError):
+            continue
+        return config
+    return None
+
+
+def windows_arguments(text):
+    arguments, current, quoted, started, at = [], [], False, False, 0
+    while at < len(text):
+        char = text[at]
+        if char == '\\':
+            run = len(text) - at - len(text[at:].lstrip('\\'))
+            at += run
+            if at < len(text) and text[at] == '"':
+                current.append('\\' * (run // 2))
+                if run % 2:
+                    current.append('"')
+                    at += 1
+            else:
+                current.append('\\' * run)
+            started = True
+            continue
+        if char == '"':
+            if quoted and text[at + 1:at + 2] == '"':
+                current.append('"')
+                at += 2
+                continue
+            quoted = not quoted
+            started = True
+        elif char in ' \t' and not quoted:
+            if started:
+                arguments.append(''.join(current))
+                current, started = [], False
+        else:
+            current.append(char)
+            started = True
+        at += 1
+    if started:
+        arguments.append(''.join(current))
+    return arguments
+
+
+def back_compat(config):
+    try:
+        root = ElementTree.fromstring(config.read_bytes())
+    except (OSError, ElementTree.ParseError):
+        return False
+    return any(node.tag.rsplit('}', 1)[-1] == 'Identity' and node.get('Name', '').lower().startswith(BACK_COMPAT_IDENTITY)
+               for node in root.iter())
+
+
+def remove_gameinput_service(proton, prefix, env, installed=False):
+    # Just after an install action Wine may not have written system.reg yet; reg.exe sees its registry either way.
+    if not installed:
+        try:
+            registry = (prefix / 'system.reg').read_text(encoding='utf-8', errors='replace')
+        except OSError:
+            return
+        if '[%s]' % GAMEINPUT_SERVICE.replace('\\', '\\\\').lower() not in registry.lower():
+            return
+    try:
+        code = subprocess.run([proton, 'run', 'reg.exe', 'delete', 'HKLM\\' + GAMEINPUT_SERVICE, '/f'],
+                              stdout=sys.stderr, env=env, timeout=90).returncode
+    except subprocess.TimeoutExpired:
+        print('droiddeck-xbox: GameInput service class could not be removed (reg.exe timed out); launching with it',
+              file=sys.stderr)
+        return
+    except OSError as e:
+        print('droiddeck-xbox: GameInput service class could not be removed (%s); launching with it' % (e.strerror or e),
+              file=sys.stderr)
+        return
+    # reg.exe fails when the key is absent, which after an install action only means the action registered no class.
+    if code != 0 and not installed:
+        print('droiddeck-xbox: GameInput service class could not be removed; launching with it', file=sys.stderr)
+
+
+def install_actions(config):
+    try:
+        root = ElementTree.fromstring(config.read_bytes())
+    except (OSError, ElementTree.ParseError):
+        return []
+    actions = []
+    for registration in root.iter():
+        if registration.tag.rsplit('}', 1)[-1] != 'CustomInstallActions':
+            continue
+        folder = next((node.text or '' for node in registration if node.tag.rsplit('}', 1)[-1] == 'Folder'), '')
+        for node in registration.iter():
+            if node.tag.rsplit('}', 1)[-1] != 'InstallAction':
+                continue
+            name, file = node.get('Name', ''), node.get('File', '')
+            parts = [part for part in (folder.strip() + '\\' + file).replace('/', '\\').split('\\') if part]
+            if not name or not file or any(part in ('.', '..') or ':' in part for part in parts):
+                continue
+            target = config.parent.joinpath(*parts)
+            try:
+                inside = target.resolve().is_relative_to(config.parent.resolve())
+            except OSError:
+                inside = False
+            if inside and target.is_file() and target.suffix.lower() in ('.msi', '.exe'):
+                actions.append((name, target, windows_arguments(node.get('Arguments', ''))))
+    return actions
+
+
+def run_install_actions(proton, prefix, exe, env):
+    config = game_config(exe)
+    if config is None:
+        return
+    done = prefix / 'drive_c' / 'ProgramData' / 'DroidDeck' / 'install-actions'
+    original_xbox = back_compat(config)
+    if original_xbox:
+        env = dict({k: v for k, v in env.items() if k not in EMULATOR_SWITCHES}, **INSTALLER_FEX)
+    installed = False
+    for name, target, arguments in install_actions(config):
+        try:
+            content = hashlib.sha256()
+            with target.open('rb') as source:
+                for block in iter(lambda: source.read(1 << 20), b''):
+                    content.update(block)
+            identity = hashlib.sha256(name.encode('utf-8') + b'\0' + content.digest()).hexdigest()[:24]
+            marker = done / ('%s-%s' % (''.join(c for c in name if c.isalnum() or c in '-_')[:64], identity))
+            if marker.exists():
+                continue
+        except OSError as error:
+            print('droiddeck-xbox: install action %s could not be read (%s); launching without it' % (name, error), file=sys.stderr)
+            continue
+        windows = 'Z:' + str(target).replace('/', '\\')
+        if target.suffix.lower() == '.msi':
+            command = [proton, 'run', 'msiexec', '/i', windows, *arguments]
+        else:
+            command = [proton, 'run', windows, *arguments]
+        try:
+            code = subprocess.run(command, stdout=sys.stderr, env=env, timeout=600).returncode
+        except (OSError, subprocess.TimeoutExpired):
+            code = None
+        if code != 0:
+            print('droiddeck-xbox: install action %s did not finish; launching without it' % name, file=sys.stderr)
+            continue
+        installed = True
+        try:
+            done.mkdir(parents=True, exist_ok=True)
+            marker.touch()
+        except OSError as error:
+            print('droiddeck-xbox: install action %s finished but could not be recorded (%s)' % (name, error), file=sys.stderr)
+    if original_xbox:
+        remove_gameinput_service(proton, prefix, env, installed)
+
+
 def view_drive(prefix, exe):
     path = Path(exe)
     view = next((parent for parent in path.parents if parent.name.startswith('droiddeck-xbox-')), None)
@@ -184,6 +364,7 @@ def wine(argv, source_env=None):
             target.unlink()
         shutil.copyfile(RUNTIME / 'windows' / name, target)
     register_classes(command[0], prefix, env)
+    run_install_actions(command[0], prefix, argv[0], env)
     overrides = ';'.join(name[:-4] + '=n' for name in DLLS if name != 'libnghttp2.dll')
     env['WINEDLLOVERRIDES'] = overrides + ';' + env.get('WINEDLLOVERRIDES', '')
     exe, drive = view_drive(prefix, argv[0])
@@ -385,12 +566,12 @@ def launch(command, env):
     for name in DLLS:
         if not (RUNTIME / 'windows' / name).is_file():
             raise RuntimeError('Xbox Windows runtime is missing; update the Linux runtime')
-    launch_dir = env.get('BL_LAUNCH_DIR')
+    launch_dir = env.get('DD_LAUNCH_DIR')
     if not launch_dir:
         raise RuntimeError('No Xbox account channel; start the game from DroidDeck')
     reply = store['ask'](Path(launch_dir) / 'stores', {'op': 'xbox-prepare', 'id': sidecar['id']}, timeout=190)
     if not reply or not reply.get('ok'):
-        raise RuntimeError('Xbox account service is unavailable; sign in again and retry')
+        raise RuntimeError((reply or {}).get('reason') or 'Xbox account service is unavailable; sign in again and retry')
     stopped = threading.Event()
     close = lambda: None
     try:
@@ -404,7 +585,7 @@ def launch(command, env):
             context.chmod(0o600)
             owned_env = dict(env, DROIDDECK_XBOX_ACTIVE='1', DROIDDECK_XBOX_COMMAND_FILE=str(context),
                              XODUS_SOCKET=reply['socket'], XODUS_BRIDGE_PORT=str(port), XODUS_BRIDGE_KEY=key,
-                             XODUS_LOG='off', RUST_LOG='off', XODUS_SAVE_SYNC='auto' if sidecar.get('cloud', True) else 'off')
+                             XODUS_LOG='off', RUST_LOG='off', XODUS_SAVE_SYNC='auto' if sidecar.get('cloud', True) else 'none')
             for name in ('DROIDDECK_XBOX_CREDENTIAL_SOCKET', 'DROIDDECK_XBOX_CREDENTIAL_PORT', 'DROIDDECK_XBOX_CREDENTIAL_KEY'):
                 owned_env.pop(name, None)
             if reply.get('playfab'):
