@@ -264,13 +264,7 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                 if (sessionDisplay.isLink(s.resolution)) portraitChoice else sessionDisplay.orientCustom(s.resolution, true),
                 s.panelSize, a.onResolutionPortrait, portrait = true)
             s.picturePosition?.let { position ->
-                ChoiceRow(host, "picture-position", stringResource(R.string.display_picture_position), null,
-                    listOf("top" to stringResource(R.string.display_position_top),
-                        "bottom" to stringResource(R.string.display_position_bottom),
-                        "left" to stringResource(R.string.display_position_left),
-                        "right" to stringResource(R.string.display_position_right),
-                        "center" to stringResource(R.string.display_position_center)),
-                    position, onPick = a.onPicturePosition)
+                PicturePositionRow(host, position, onPick = a.onPicturePosition)
             }
             if (s.stretch16x9 != null && (com.droiddeck.launcher.session.SessionDisplay.canStretch16x9(s.panelSize) ||
                     com.droiddeck.launcher.session.SessionDisplay.canStretch16x9(displaySize))) {
@@ -741,4 +735,21 @@ internal fun CustomFollowScaleDialog(initial: Float?, onSave: (Float) -> Unit, o
         confirmButton = { androidx.compose.material3.TextButton(enabled = parsed != null, onClick = { parsed?.let(onSave) }, modifier = Modifier.focusGlide(CircleShape)) { Text(stringResource(R.string.common_use)) } },
         dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss, modifier = Modifier.focusGlide(CircleShape)) { Text(stringResource(R.string.common_cancel)) } },
     )
+}
+
+@Composable
+internal fun PicturePositionRow(
+    host: MenuHost, position: String,
+    chipModifier: Modifier = Modifier,
+    onPick: (String) -> Unit,
+) {
+    ChoiceRow(host, "picture-position", stringResource(R.string.display_picture_position), null,
+        listOf(
+            "center" to stringResource(R.string.display_position_center),
+            "top" to stringResource(R.string.display_position_top),
+            "bottom" to stringResource(R.string.display_position_bottom),
+            "left" to stringResource(R.string.display_position_left),
+            "right" to stringResource(R.string.display_position_right),
+        ),
+        position, chipModifier = chipModifier, onPick = onPick)
 }

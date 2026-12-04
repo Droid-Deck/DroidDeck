@@ -1716,6 +1716,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 SessionState.gameZoom = gameZoom
                 runCatching { WaylandCompositor.nativeSetZoom(gameZoom) }
             },
+            picturePosition = picturePosition,
+            onPicturePosition = { position ->
+                SessionPrefs.setPicturePosition(this@SessionActivity, position)
+                picturePosition = position
+            },
             integerScaling = integerScaling,
             onIntegerScaling = { enabled ->
                 SessionPrefs.setIntegerScaling(this@SessionActivity, enabled)
