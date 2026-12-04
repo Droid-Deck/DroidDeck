@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">Commandes</string>
-    <string name="flow_default_profile">Par défaut (%1$s)</string>
     <string name="flow_game_changes">Modifications pour %1$s : %2$d</string>
-    <string name="flow_save_for">Enregistrer les changements pour</string>
-    <string name="flow_save_for_hint">Les changements pour un jeu s\'ajoutent à son profil.</string>
     <string name="flow_all_games">Tous les jeux</string>
     <string name="flow_buttons">Boutons et sticks</string>
     <string name="flow_layout">Disposition à l\'écran</string>
@@ -23,9 +20,8 @@
     <string name="flow_profile_binding">Revenir au profil : %1$s</string>
     <string name="flow_duplicate">Dupliquer</string>
     <string name="flow_appearance">Nom et apparence</string>
-    <string name="flow_grid">Grille</string>
-    <string name="flow_grid_fine">Fine</string>
-    <string name="flow_grid_coarse">Large</string>
+    <string name="flow_grid_fine">Grille fine</string>
+    <string name="flow_grid_coarse">Grille large</string>
     <string name="flow_games">Jeux avec leurs propres commandes</string>
     <string name="flow_games_hint">Modifiez les commandes d\'un jeu depuis le menu pendant qu\'il tourne.</string>
     <string name="flow_default_for">Par défaut pour</string>
@@ -39,4 +35,17 @@
     <string name="flow_preview">Aperçu</string>
     <string name="flow_use">Utiliser</string>
     <string name="flow_loading">Chargement…</string>
+    <string name="flow_profile_game">Standard</string>
+    <string name="flow_profile_desktop">Bureau standard</string>
+    <string name="flow_apply_to">Appliquer les modifications à</string>
+    <string name="flow_same_as_all">Comme tous les jeux (%1$s)</string>
+    <string name="flow_route_pad">Manette</string>
+    <string name="flow_route_keys">Clavier et souris</string>
+    <string name="flow_route_none">Rien</string>
+    <string name="flow_unchanged">Inchangé</string>
+    <string name="flow_acts_as">Agit comme</string>
+    <string name="flow_steam_remap_hint">Steam Input peut aussi réassigner les boutons. Modifiez un bouton ici ou dans Steam, pas aux deux endroits.</string>
+    <string name="flow_mouse_touch">Souris et tactile</string>
+    <string name="flow_editor_hint">Faites glisser pour déplacer, tirez un coin pour redimensionner. Touchez une commande pour choisir son action.</string>
+    <string name="flow_snap_controls">Aux autres commandes</string>
 </resources>

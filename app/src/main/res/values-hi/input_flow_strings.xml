@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">कंट्रोल</string>
-    <string name="flow_default_profile">डिफ़ॉल्ट (%1$s)</string>
     <string name="flow_game_changes">%1$s के बदलाव: %2$d</string>
-    <string name="flow_save_for">बदलाव इसके लिए सहेजें</string>
-    <string name="flow_save_for_hint">किसी एक गेम के बदलाव उसकी प्रोफ़ाइल के ऊपर लागू होते हैं।</string>
     <string name="flow_all_games">सभी गेम</string>
     <string name="flow_buttons">बटन और स्टिक</string>
     <string name="flow_layout">स्क्रीन लेआउट</string>
@@ -23,9 +20,8 @@
     <string name="flow_profile_binding">प्रोफ़ाइल पर वापस: %1$s</string>
     <string name="flow_duplicate">डुप्लिकेट</string>
     <string name="flow_appearance">नाम और रूप</string>
-    <string name="flow_grid">ग्रिड</string>
-    <string name="flow_grid_fine">बारीक</string>
-    <string name="flow_grid_coarse">मोटा</string>
+    <string name="flow_grid_fine">बारीक ग्रिड</string>
+    <string name="flow_grid_coarse">मोटा ग्रिड</string>
     <string name="flow_games">अपने कंट्रोल वाले गेम</string>
     <string name="flow_games_hint">गेम चलते समय मेन्यू से उसके कंट्रोल बदलें।</string>
     <string name="flow_default_for">इसके लिए डिफ़ॉल्ट</string>
@@ -39,4 +35,17 @@
     <string name="flow_preview">प्रीव्यू</string>
     <string name="flow_use">इस्तेमाल करें</string>
     <string name="flow_loading">लोड हो रहा है…</string>
+    <string name="flow_profile_game">मानक</string>
+    <string name="flow_profile_desktop">मानक डेस्कटॉप</string>
+    <string name="flow_apply_to">बदलाव यहाँ लागू करें</string>
+    <string name="flow_same_as_all">सभी गेम जैसा (%1$s)</string>
+    <string name="flow_route_pad">गेमपैड</string>
+    <string name="flow_route_keys">कीबोर्ड और माउस</string>
+    <string name="flow_route_none">कुछ नहीं</string>
+    <string name="flow_unchanged">अपरिवर्तित</string>
+    <string name="flow_acts_as">इस रूप में काम करे</string>
+    <string name="flow_steam_remap_hint">Steam Input भी बटन रीमैप कर सकता है। बटन यहाँ या Steam में बदलें, दोनों जगह नहीं।</string>
+    <string name="flow_mouse_touch">माउस और टच</string>
+    <string name="flow_editor_hint">खिसकाने के लिए खींचें, आकार बदलने के लिए कोना खींचें। कंट्रोल का काम चुनने के लिए उस पर टैप करें।</string>
+    <string name="flow_snap_controls">दूसरे कंट्रोल पर</string>
 </resources>

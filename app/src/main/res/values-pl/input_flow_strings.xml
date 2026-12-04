@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">Sterowanie</string>
-    <string name="flow_default_profile">Domyślny (%1$s)</string>
     <string name="flow_game_changes">Zmiany dla %1$s: %2$d</string>
-    <string name="flow_save_for">Zapisuj zmiany dla</string>
-    <string name="flow_save_for_hint">Zmiany dla jednej gry nakładają się na jej profil.</string>
     <string name="flow_all_games">Wszystkich gier</string>
     <string name="flow_buttons">Przyciski i gałki</string>
     <string name="flow_layout">Układ na ekranie</string>
@@ -23,9 +20,8 @@
     <string name="flow_profile_binding">Wróć do profilu: %1$s</string>
     <string name="flow_duplicate">Duplikuj</string>
     <string name="flow_appearance">Nazwa i wygląd</string>
-    <string name="flow_grid">Siatka</string>
-    <string name="flow_grid_fine">Drobna</string>
-    <string name="flow_grid_coarse">Gruba</string>
+    <string name="flow_grid_fine">Gęsta siatka</string>
+    <string name="flow_grid_coarse">Rzadka siatka</string>
     <string name="flow_games">Gry z własnym sterowaniem</string>
     <string name="flow_games_hint">Zmień sterowanie gry z menu, gdy jest uruchomiona.</string>
     <string name="flow_default_for">Domyślny dla</string>
@@ -39,4 +35,17 @@
     <string name="flow_preview">Podgląd</string>
     <string name="flow_use">Użyj</string>
     <string name="flow_loading">Wczytywanie…</string>
+    <string name="flow_profile_game">Standardowy</string>
+    <string name="flow_profile_desktop">Standardowy pulpit</string>
+    <string name="flow_apply_to">Zastosuj zmiany do</string>
+    <string name="flow_same_as_all">Tak jak we wszystkich grach (%1$s)</string>
+    <string name="flow_route_pad">Gamepad</string>
+    <string name="flow_route_keys">Klawiatura i mysz</string>
+    <string name="flow_route_none">Nic</string>
+    <string name="flow_unchanged">Bez zmian</string>
+    <string name="flow_acts_as">Działa jako</string>
+    <string name="flow_steam_remap_hint">Steam Input też może przypisywać przyciski. Zmieniaj przycisk tutaj albo w Steam, nie w obu miejscach.</string>
+    <string name="flow_mouse_touch">Mysz i dotyk</string>
+    <string name="flow_editor_hint">Przeciągnij, aby przesunąć, przeciągnij róg, aby zmienić rozmiar. Stuknij element, aby ustawić jego działanie.</string>
+    <string name="flow_snap_controls">Do innych elementów</string>
 </resources>

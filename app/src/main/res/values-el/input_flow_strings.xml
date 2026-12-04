@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">Χειριστήρια</string>
-    <string name="flow_default_profile">Προεπιλογή (%1$s)</string>
     <string name="flow_game_changes">Αλλαγές για %1$s: %2$d</string>
-    <string name="flow_save_for">Αποθήκευση αλλαγών για</string>
-    <string name="flow_save_for_hint">Οι αλλαγές για ένα παιχνίδι μπαίνουν πάνω από το προφίλ του.</string>
     <string name="flow_all_games">Όλα τα παιχνίδια</string>
     <string name="flow_buttons">Κουμπιά και μοχλοί</string>
     <string name="flow_layout">Διάταξη στην οθόνη</string>
@@ -23,9 +20,8 @@
     <string name="flow_profile_binding">Πίσω στο προφίλ: %1$s</string>
     <string name="flow_duplicate">Αντίγραφο</string>
     <string name="flow_appearance">Όνομα και εμφάνιση</string>
-    <string name="flow_grid">Πλέγμα</string>
-    <string name="flow_grid_fine">Πυκνό</string>
-    <string name="flow_grid_coarse">Αραιό</string>
+    <string name="flow_grid_fine">Λεπτό πλέγμα</string>
+    <string name="flow_grid_coarse">Αραιό πλέγμα</string>
     <string name="flow_games">Παιχνίδια με δικά τους χειριστήρια</string>
     <string name="flow_games_hint">Αλλάξτε τα χειριστήρια ενός παιχνιδιού από το μενού όσο τρέχει.</string>
     <string name="flow_default_for">Προεπιλογή για</string>
@@ -39,4 +35,17 @@
     <string name="flow_preview">Προεπισκόπηση</string>
     <string name="flow_use">Χρήση</string>
     <string name="flow_loading">Φόρτωση…</string>
+    <string name="flow_profile_game">Τυπικό</string>
+    <string name="flow_profile_desktop">Τυπική επιφάνεια εργασίας</string>
+    <string name="flow_apply_to">Εφαρμογή αλλαγών σε</string>
+    <string name="flow_same_as_all">Όπως όλα τα παιχνίδια (%1$s)</string>
+    <string name="flow_route_pad">Χειριστήριο</string>
+    <string name="flow_route_keys">Πληκτρολόγιο και ποντίκι</string>
+    <string name="flow_route_none">Τίποτα</string>
+    <string name="flow_unchanged">Χωρίς αλλαγή</string>
+    <string name="flow_acts_as">Λειτουργεί ως</string>
+    <string name="flow_steam_remap_hint">Το Steam Input μπορεί επίσης να αντιστοιχίσει ξανά κουμπιά. Αλλάξτε ένα κουμπί εδώ ή στο Steam, όχι και στα δύο.</string>
+    <string name="flow_mouse_touch">Ποντίκι και αφή</string>
+    <string name="flow_editor_hint">Σύρετε για μετακίνηση, σύρετε μια γωνία για αλλαγή μεγέθους. Πατήστε ένα στοιχείο για να ορίσετε τι κάνει.</string>
+    <string name="flow_snap_controls">Σε άλλα στοιχεία</string>
 </resources>

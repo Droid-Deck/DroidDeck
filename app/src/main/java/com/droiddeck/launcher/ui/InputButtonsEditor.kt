@@ -44,7 +44,7 @@ internal fun InputEditorWindow(target: InputEditorTarget, onDismiss: () -> Unit,
             val base = library.profiles.firstOrNull { it.id == target.profile }?.binding(InputRole.PHYSICAL)?.takeIf { it != target.bindings }
             InputButtonsPane(target.bindings, target.scope, base, onDismiss, onChanged)
         }
-    } else InputSurfaceDialog(target.profile, onDismiss, onChanged, role = target.role, layoutId = target.layout, bindingsId = target.bindings)
+    } else InputSurfaceDialog(target.profile, onDismiss, onChanged, role = target.role, layoutId = target.layout, bindingsId = target.bindings, scope = target.scope)
 }
 
 private val controllerKeys = mapOf(
@@ -78,11 +78,14 @@ internal fun InputButtonsPane(bindingsId: String, scope: String, baseId: String?
     var capturing by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<String?>(null) }
     val current = preset.controls[selected] ?: InputAction.Native()
-    val draft = remember(selected, current) { InputActionDraft(current) }
+    val draft = remember(selected) { InputActionDraft(current) }
     fun save(action: InputAction) {
         runCatching { InputLibraries.update(context) { l -> l.withPreset(l.preset(bindingsId).let { it.copy(controls = it.controls + (selected to action)) }) } }
             .onSuccess { onChanged() }.onFailure { failure = it.message ?: context.getString(R.string.input_save_failed) }
     }
+    // Every change applies as it is made, as in the layout editor, so leaving never loses an edit.
+    LaunchedEffect(draft.action) { if (draft.action != current && draft.action.validFor(selected)) save(draft.action) }
+    LaunchedEffect(current) { if (draft.action != current) draft.action = current }
     val changed = InputControl.entries.filter { c ->
         (preset.controls[c] ?: InputAction.Native()) != (base?.controls?.get(c) ?: InputAction.Native())
     }
@@ -108,6 +111,7 @@ internal fun InputButtonsPane(bindingsId: String, scope: String, baseId: String?
             }
             Text(stringResource(if (capturing) R.string.flow_press_now else R.string.flow_buttons_hint), fontSize = 13.sp,
                 color = if (capturing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(stringResource(R.string.flow_steam_remap_hint), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         val drawing: @Composable (Modifier) -> Unit = { modifier ->
             Box(modifier.clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.background)
@@ -125,6 +129,8 @@ internal fun InputButtonsPane(bindingsId: String, scope: String, baseId: String?
                 onMore?.let { SecondaryButton(stringResource(R.string.flow_more_buttons), compact = true, onClick = it) }
             }
             if (wide || others) OtherControls(selected, showTitle = wide) { selected = it }
+        }
+        val summary: @Composable () -> Unit = {
             val summaries = mutableListOf<String>()
             for (c in changed) summaries += "${c.label} → ${actionLabel(preset.controls[c] ?: InputAction.Native())}"
             if (summaries.isNotEmpty()) Text(summaries.joinToString("  ·  "),
@@ -136,11 +142,9 @@ internal fun InputButtonsPane(bindingsId: String, scope: String, baseId: String?
                 Spacer(Modifier.height(12.dp))
                 InputActionFields(host, selected, draft)
                 Spacer(Modifier.height(12.dp))
-                Actions {
-                    PrimaryButton(stringResource(R.string.gesture_save_changes), enabled = draft.action != current && draft.action.validFor(selected),
-                        modifier = Modifier.testTag("input-buttons-save")) { save(draft.action) }
-                    val profileAction = base?.controls?.get(selected) ?: InputAction.Native()
-                    if (base != null && current != profileAction) SecondaryButton(stringResource(R.string.flow_profile_binding, actionLabel(profileAction)),
+                val profileAction = base?.controls?.get(selected) ?: InputAction.Native()
+                if (base != null && current != profileAction) Actions {
+                    SecondaryButton(stringResource(R.string.flow_profile_binding, actionLabel(profileAction)),
                         modifier = Modifier.testTag("input-buttons-reset")) { save(profileAction) }
                 }
             }
@@ -148,7 +152,7 @@ internal fun InputButtonsPane(bindingsId: String, scope: String, baseId: String?
         if (wide) Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
             // The drawing keeps a fixed share of the height; the controls under it scroll rather than squeezing it.
             Column(Modifier.weight(1.2f).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                header(); drawing(Modifier.fillMaxWidth().height((boxHeight * .55f).coerceAtLeast(180.dp))); tools()
+                header(); drawing(Modifier.fillMaxWidth().height((boxHeight * .55f).coerceAtLeast(180.dp))); tools(); summary()
             }
             panel(Modifier.weight(1f))
         }
@@ -156,6 +160,7 @@ internal fun InputButtonsPane(bindingsId: String, scope: String, baseId: String?
         else Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             header(); drawing(Modifier.fillMaxWidth().height(boxWidth * .62f)); tools()
             CompositionLocalProvider(LocalCompactSettings provides true) { panel(Modifier.fillMaxWidth()) }
+            summary()
         }
     }
     failure?.let { message -> androidx.compose.material3.AlertDialog(onDismissRequest = { failure = null }, title = { Text(stringResource(R.string.input_save_failed)) },

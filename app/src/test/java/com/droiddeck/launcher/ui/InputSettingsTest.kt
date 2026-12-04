@@ -60,48 +60,34 @@ class InputSettingsTest {
                 ModeSettingsActions(onResolution = {}, onHdr = {}, onTouch = {}, onSuspendPolicy = {}, onOsc = {},
                     onInputSettings = { opened++ }, onDirectAudio = {}, onMic = {}, onDismiss = {}), SheetTab.CONTROLS)
         } }
-        compose.onNodeWithTag("input-profile-expand").performClick()
         compose.onNodeWithText(context.getString(R.string.ctrl_edit)).performClick()
         compose.runOnIdle { assertEquals(1, opened); mode.value = SessionService.MODE_DESKTOP }
         compose.onNodeWithText(context.getString(R.string.ctrl_edit)).performClick()
         compose.runOnIdle { assertEquals(2, opened) }
     }
 
-    @Test fun quickMenuCombinesPartsWithoutChangingTheSavedProfile() {
+    @Test fun quickMenuOnlyPicksAProfileForTheMode() {
         val original = InputLibraries.read(context)
         compose.setContent { DroidDeckTheme {
             androidx.compose.foundation.layout.Column { InputQuickSettings(rememberMenuHost(), desktop = true) }
         } }
-        compose.onNodeWithTag("setting-input-profile").assertExists()
         compose.onNodeWithTag("setting-input-part-PHYSICAL").assertDoesNotExist()
-        compose.onNodeWithTag("input-profile-expand").performClick()
-        compose.onNodeWithTag("setting-input-part-PHYSICAL").assertExists()
-        compose.onNodeWithTag("setting-input-part-PRIMARY").assertExists()
-        compose.onNodeWithTag("setting-input-part-SECONDARY").performClick()
-        compose.onNodeWithText("Deck grips + trackpads").performScrollTo().performClick()
+        compose.onNodeWithTag("setting-input-profile").performClick()
+        compose.onNodeWithText(context.getString(R.string.flow_profile_game), substring = false).performClick()
         compose.runOnIdle {
             val changed = InputLibraries.read(context)
-            assertEquals(InputStockLayouts.DECK, changed.activePart(true, InputRole.SECONDARY).bindings)
+            assertEquals(InputProfile.GAME, changed.activeId(true))
             assertEquals(original.profiles, changed.profiles)
             assertEquals(original.compileActive(false), changed.compileActive(false))
-        }
-        compose.onNodeWithText(context.getString(R.string.input_save_combination)).performClick()
-        compose.onNode(hasSetTextAction()).performTextInput("Reading")
-        compose.onNodeWithText(context.getString(R.string.gesture_save_changes)).performClick()
-        compose.runOnIdle {
-            val saved = InputLibraries.read(context)
-            assertEquals("Reading", saved.profile(saved.activeId(true)).name)
-            assertTrue(saved.selection(true).parts.isEmpty())
-            assertEquals(original.profile("desktop"), saved.profile("desktop"))
         }
     }
 
     @Test fun actionDraftSurvivesRouteAndTypeChanges() {
         var saved: InputAction? = null
         compose.setContent { DroidDeckTheme { InputActionEditor(InputControl.RS, InputAction.Scroll(27f, true), "Right stick", {}, { saved = it }) } }
-        compose.onNodeWithText(context.getString(R.string.input_route_controller), substring = false).performClick()
-        compose.onNodeWithText(context.getString(R.string.input_disabled), substring = false).performClick()
-        compose.onNodeWithText(context.getString(R.string.input_route_local), substring = false).performClick()
+        compose.onNodeWithText(context.getString(R.string.flow_route_pad), substring = false).performClick()
+        compose.onNodeWithText(context.getString(R.string.flow_route_none), substring = false).performClick()
+        compose.onNodeWithText(context.getString(R.string.flow_route_keys), substring = false).performClick()
         compose.onNodeWithText(context.getString(R.string.input_scroll_speed, 27)).assertExists()
         compose.onNodeWithTag("setting-action-type").performClick()
         compose.onNodeWithText(context.getString(R.string.input_mouse_click)).performClick()
@@ -117,9 +103,7 @@ class InputSettingsTest {
         compose.onNodeWithTag("input-profile-game").performScrollTo().performClick()
         compose.onNodeWithTag("input-part-physical").performScrollTo().performClick()
         compose.onNodeWithTag("input-buttons-pad").assertExists()
-        compose.onNodeWithText("Disabled", substring = false).performScrollTo().performClick()
-        compose.runOnIdle { assertFalse(changed) }
-        compose.onNodeWithTag("input-buttons-save").performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.flow_route_none), substring = false).performScrollTo().performClick()
         compose.runOnIdle {
             assertTrue(changed)
             val profile = InputProfiles.read(context, InputProfile.GAME)
@@ -166,8 +150,7 @@ class InputSettingsTest {
         compose.setContent { DroidDeckTheme { InputSettingsPage({}) } }
         compose.onNodeWithTag("input-profile-desktop").performScrollTo().performClick()
         compose.onNodeWithTag("input-part-physical").performScrollTo().performClick()
-        compose.onNodeWithText("Disabled", substring = false).performScrollTo().performClick()
-        compose.onNodeWithTag("input-buttons-save").performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.flow_route_none), substring = false).performScrollTo().performClick()
         compose.onNodeWithTag("input-buttons-pad").assertExists()
         compose.onNodeWithTag("input-buttons-done").performClick()
         compose.onNodeWithTag("input-part-secondary").assertExists()
@@ -282,7 +265,7 @@ class InputSettingsTest {
         compose.onNodeWithTag("input-profile-desktop").performScrollTo().performClick()
         compose.onNodeWithTag("input-part-secondary").performScrollTo().performClick()
         compose.onNodeWithTag("input-click-legacy:right-pad").performScrollTo().performClick()
-        compose.onNodeWithText("Disabled", substring = false).performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.flow_route_none), substring = false).performScrollTo().performClick()
         compose.onNodeWithTag("input-action-save").performClick()
         compose.runOnIdle {
             val library = InputLibraries.read(context)
@@ -374,7 +357,7 @@ class InputSettingsTest {
             compose.onNodeWithTag("input-layout-canvas").performTouchInput { click(percentOffset(.25f, .25f)) }
             compose.onAllNodesWithText(context.getString(R.string.input_properties)).onFirst().performClick()
             compose.onNodeWithTag("input-action-save").assertIsDisplayed()
-            compose.onNodeWithText("Disabled", substring = false).performScrollTo().performClick()
+            compose.onNodeWithText(context.getString(R.string.flow_route_none), substring = false).performScrollTo().performClick()
             compose.runOnIdle {
                 assertTrue(ShadowDialog.getShownDialogs().any { it !is Presentation && it.isShowing && it.window?.decorView?.display?.displayId == Display.DEFAULT_DISPLAY })
                 ShadowDisplayManager.removeDisplay(displayId)
@@ -452,13 +435,13 @@ class InputSettingsTest {
         val round = mutableStateOf(0)
         compose.setContent { DroidDeckTheme { androidx.compose.runtime.key(round.value) { InputSurfaceDialog("game", {}, {}, role = InputRole.PRIMARY,
             layoutId = layout.id, bindingsId = library.profile("game").binding(InputRole.SECONDARY)) } } }
-        val snap = isToggleable() and hasAnySibling(hasText(context.getString(R.string.ctrl_editor_snap)))
         compose.onNodeWithTag("input-editor-tools").performClick()
-        compose.onNode(snap).performScrollTo().assertIsOn().performClick()
+        compose.onNodeWithTag("setting-editor-snap").performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.widgets_off), substring = false).performClick()
         compose.runOnIdle { assertFalse(com.droiddeck.launcher.input.ControllerPrefs.snap(context)) }
         compose.runOnIdle { round.value = 1 }
         compose.onNodeWithTag("input-editor-tools").performClick()
-        compose.onNode(snap).performScrollTo().assertIsOff()
+        compose.onNodeWithTag("setting-editor-snap").performScrollTo().assert(hasText(context.getString(R.string.widgets_off), substring = true))
         com.droiddeck.launcher.input.ControllerPrefs.setSnap(context, true)
     }
 
@@ -491,7 +474,7 @@ class InputSettingsTest {
         compose.onNodeWithTag("input-editor-tools").performClick()
         compose.onNodeWithText(context.getString(R.string.input_editor_add)).performClick()
         compose.onNodeWithText(context.getString(R.string.input_element_button), substring = false).performClick()
-        compose.onNodeWithText(context.getString(R.string.input_route_local), substring = false).performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.flow_route_keys), substring = false).performScrollTo().performClick()
         compose.onNodeWithTag("input-editor-duplicate").performScrollTo().performClick()
         compose.onNodeWithTag("input-editor-done").performClick()
         compose.runOnIdle {
@@ -512,12 +495,21 @@ class InputSettingsTest {
             l.withPreset(l.preset(id).let { p -> p.copy(controls = p.controls + listOf(InputControl.A, InputControl.B, InputControl.X, InputControl.Y,
                 InputControl.LB, InputControl.RB).associateWith { InputAction.Keys(listOf(57)) }) })
         }
-        compose.setContent { DroidDeckTheme { InputSettingsPage({}) } }
+        var root: android.view.View? = null
+        compose.setContent { root = androidx.compose.ui.platform.LocalView.current; DroidDeckTheme { InputSettingsPage({}) } }
         compose.onNodeWithTag("input-profile-game").performScrollTo().performClick()
         compose.onNodeWithTag("input-part-physical").performScrollTo().performClick()
         compose.onNodeWithTag("input-buttons-changed").assertExists()
         val pad = compose.onNodeWithTag("input-buttons-pad").fetchSemanticsNode().boundsInRoot
         assertTrue("drawing height ${pad.height}", pad.height >= 180f * context.resources.displayMetrics.density - 1f)
+        val drawing = compose.runOnIdle { generateSequence(listOf(root!!)) { views ->
+            views.filterIsInstance<android.view.ViewGroup>().flatMap { g -> (0 until g.childCount).map(g::getChildAt) }.ifEmpty { null }
+        }.flatten().filterIsInstance<InputSurfaceEditorView>().first() }
+        val y = compose.runOnIdle { drawing.elements.first { it.id == "legacy:y" } }
+        compose.onNodeWithTag("input-buttons-pad").performTouchInput {
+            click(androidx.compose.ui.geometry.Offset((y.x + y.width / 2) * width, (y.y + y.height / 2) * height))
+        }
+        compose.runOnIdle { assertEquals("legacy:y", drawing.selected) }
         compose.onNodeWithTag("input-other-right-click").performScrollTo().performClick()
         compose.onAllNodesWithText(InputControl.RIGHT_CLICK.label, substring = false).assertCountEquals(2)
     }

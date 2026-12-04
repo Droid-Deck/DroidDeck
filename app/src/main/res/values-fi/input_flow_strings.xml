@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">Ohjaimet</string>
-    <string name="flow_default_profile">Oletus (%1$s)</string>
     <string name="flow_game_changes">Muutokset (%1$s): %2$d</string>
-    <string name="flow_save_for">Tallenna muutokset</string>
-    <string name="flow_save_for_hint">Yhden pelin muutokset lisätään sen profiilin päälle.</string>
     <string name="flow_all_games">Kaikki pelit</string>
     <string name="flow_buttons">Painikkeet ja tikut</string>
     <string name="flow_layout">Näytön asettelu</string>
@@ -23,9 +20,8 @@
     <string name="flow_profile_binding">Takaisin profiiliin: %1$s</string>
     <string name="flow_duplicate">Monista</string>
     <string name="flow_appearance">Nimi ja ulkoasu</string>
-    <string name="flow_grid">Ruudukko</string>
-    <string name="flow_grid_fine">Tiheä</string>
-    <string name="flow_grid_coarse">Harva</string>
+    <string name="flow_grid_fine">Tiheä ruudukko</string>
+    <string name="flow_grid_coarse">Harva ruudukko</string>
     <string name="flow_games">Pelit omilla ohjaimilla</string>
     <string name="flow_games_hint">Muuta pelin ohjaimia valikosta pelin ollessa käynnissä.</string>
     <string name="flow_default_for">Oletus tilalle</string>
@@ -39,4 +35,17 @@
     <string name="flow_preview">Esikatselu</string>
     <string name="flow_use">Käytä</string>
     <string name="flow_loading">Ladataan…</string>
+    <string name="flow_profile_game">Vakio</string>
+    <string name="flow_profile_desktop">Vakiotyöpöytä</string>
+    <string name="flow_apply_to">Käytä muutokset kohteeseen</string>
+    <string name="flow_same_as_all">Sama kuin kaikissa peleissä (%1$s)</string>
+    <string name="flow_route_pad">Peliohjain</string>
+    <string name="flow_route_keys">Näppäimistö ja hiiri</string>
+    <string name="flow_route_none">Ei mitään</string>
+    <string name="flow_unchanged">Ennallaan</string>
+    <string name="flow_acts_as">Toimii kuin</string>
+    <string name="flow_steam_remap_hint">Steam Input voi myös muuttaa painikkeita. Muuta painiketta täällä tai Steamissa, ei molemmissa.</string>
+    <string name="flow_mouse_touch">Hiiri ja kosketus</string>
+    <string name="flow_editor_hint">Siirrä vetämällä, muuta kokoa vetämällä kulmasta. Valitse ohjaimen toiminto napauttamalla sitä.</string>
+    <string name="flow_snap_controls">Muihin ohjaimiin</string>
 </resources>

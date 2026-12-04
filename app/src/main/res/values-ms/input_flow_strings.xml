@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">Kawalan</string>
-    <string name="flow_default_profile">Lalai (%1$s)</string>
     <string name="flow_game_changes">Perubahan untuk %1$s: %2$d</string>
-    <string name="flow_save_for">Simpan perubahan untuk</string>
-    <string name="flow_save_for_hint">Perubahan untuk satu permainan ditambah di atas profilnya.</string>
     <string name="flow_all_games">Semua permainan</string>
     <string name="flow_buttons">Butang dan kayu bedik</string>
     <string name="flow_layout">Susun atur skrin</string>
@@ -23,9 +20,8 @@
     <string name="flow_profile_binding">Kembali ke profil: %1$s</string>
     <string name="flow_duplicate">Pendua</string>
     <string name="flow_appearance">Nama dan rupa</string>
-    <string name="flow_grid">Grid</string>
-    <string name="flow_grid_fine">Halus</string>
-    <string name="flow_grid_coarse">Kasar</string>
+    <string name="flow_grid_fine">Grid halus</string>
+    <string name="flow_grid_coarse">Grid kasar</string>
     <string name="flow_games">Permainan dengan kawalan sendiri</string>
     <string name="flow_games_hint">Tukar kawalan permainan dari menu semasa ia berjalan.</string>
     <string name="flow_default_for">Lalai untuk</string>
@@ -39,4 +35,17 @@
     <string name="flow_preview">Pratonton</string>
     <string name="flow_use">Guna</string>
     <string name="flow_loading">Memuatkan…</string>
+    <string name="flow_profile_game">Standard</string>
+    <string name="flow_profile_desktop">Desktop standard</string>
+    <string name="flow_apply_to">Gunakan perubahan pada</string>
+    <string name="flow_same_as_all">Sama seperti semua permainan (%1$s)</string>
+    <string name="flow_route_pad">Gamepad</string>
+    <string name="flow_route_keys">Papan kekunci &amp; tetikus</string>
+    <string name="flow_route_none">Tiada</string>
+    <string name="flow_unchanged">Tidak berubah</string>
+    <string name="flow_acts_as">Bertindak sebagai</string>
+    <string name="flow_steam_remap_hint">Steam Input juga boleh memeta semula butang. Tukar butang di sini atau dalam Steam, bukan kedua-duanya.</string>
+    <string name="flow_mouse_touch">Tetikus dan sentuhan</string>
+    <string name="flow_editor_hint">Seret untuk alih, seret penjuru untuk ubah saiz. Ketik kawalan untuk menetapkan fungsinya.</string>
+    <string name="flow_snap_controls">Ke kawalan lain</string>
 </resources>

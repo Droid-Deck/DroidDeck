@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">Kontroller</string>
-    <string name="flow_default_profile">Varsayılan (%1$s)</string>
     <string name="flow_game_changes">%1$s için değişiklik: %2$d</string>
-    <string name="flow_save_for">Değişiklikleri kaydet:</string>
-    <string name="flow_save_for_hint">Bir oyunun değişiklikleri profilinin üstüne eklenir.</string>
     <string name="flow_all_games">Tüm oyunlar</string>
     <string name="flow_buttons">Düğmeler ve çubuklar</string>
     <string name="flow_layout">Ekran düzeni</string>
@@ -23,9 +20,8 @@
     <string name="flow_profile_binding">Profile dön: %1$s</string>
     <string name="flow_duplicate">Çoğalt</string>
     <string name="flow_appearance">Ad ve görünüm</string>
-    <string name="flow_grid">Izgara</string>
-    <string name="flow_grid_fine">Sık</string>
-    <string name="flow_grid_coarse">Seyrek</string>
+    <string name="flow_grid_fine">İnce ızgara</string>
+    <string name="flow_grid_coarse">Kaba ızgara</string>
     <string name="flow_games">Kendi kontrolleri olan oyunlar</string>
     <string name="flow_games_hint">Bir oyunun kontrollerini oyun çalışırken menüden değiştirin.</string>
     <string name="flow_default_for">Varsayılan olduğu mod</string>
@@ -39,4 +35,17 @@
     <string name="flow_preview">Önizle</string>
     <string name="flow_use">Kullan</string>
     <string name="flow_loading">Yükleniyor…</string>
+    <string name="flow_profile_game">Standart</string>
+    <string name="flow_profile_desktop">Standart masaüstü</string>
+    <string name="flow_apply_to">Değişiklikleri uygula</string>
+    <string name="flow_same_as_all">Tüm oyunlardaki gibi (%1$s)</string>
+    <string name="flow_route_pad">Oyun kumandası</string>
+    <string name="flow_route_keys">Klavye ve fare</string>
+    <string name="flow_route_none">Hiçbiri</string>
+    <string name="flow_unchanged">Değişmedi</string>
+    <string name="flow_acts_as">Şu şekilde çalışır</string>
+    <string name="flow_steam_remap_hint">Steam Input da düğmeleri yeniden atayabilir. Bir düğmeyi burada ya da Steam’de değiştirin, ikisinde birden değil.</string>
+    <string name="flow_mouse_touch">Fare ve dokunma</string>
+    <string name="flow_editor_hint">Taşımak için sürükleyin, boyutlandırmak için bir köşeyi sürükleyin. Ne yapacağını seçmek için bir kontrole dokunun.</string>
+    <string name="flow_snap_controls">Diğer kontrollere</string>
 </resources>

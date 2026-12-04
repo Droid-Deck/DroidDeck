@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">Besturing</string>
-    <string name="flow_default_profile">Standaard (%1$s)</string>
     <string name="flow_game_changes">Wijzigingen voor %1$s: %2$d</string>
-    <string name="flow_save_for">Wijzigingen opslaan voor</string>
-    <string name="flow_save_for_hint">Wijzigingen voor één game komen bovenop zijn profiel.</string>
     <string name="flow_all_games">Alle games</string>
     <string name="flow_buttons">Knoppen en sticks</string>
     <string name="flow_layout">Schermindeling</string>
@@ -23,9 +20,8 @@
     <string name="flow_profile_binding">Terug naar profiel: %1$s</string>
     <string name="flow_duplicate">Dupliceren</string>
     <string name="flow_appearance">Naam en uiterlijk</string>
-    <string name="flow_grid">Raster</string>
-    <string name="flow_grid_fine">Fijn</string>
-    <string name="flow_grid_coarse">Grof</string>
+    <string name="flow_grid_fine">Fijn raster</string>
+    <string name="flow_grid_coarse">Grof raster</string>
     <string name="flow_games">Games met eigen besturing</string>
     <string name="flow_games_hint">Wijzig de besturing van een game via het menu terwijl hij draait.</string>
     <string name="flow_default_for">Standaard voor</string>
@@ -39,4 +35,17 @@
     <string name="flow_preview">Voorbeeld</string>
     <string name="flow_use">Gebruiken</string>
     <string name="flow_loading">Laden…</string>
+    <string name="flow_profile_game">Standaard</string>
+    <string name="flow_profile_desktop">Standaard bureaublad</string>
+    <string name="flow_apply_to">Wijzigingen toepassen op</string>
+    <string name="flow_same_as_all">Zelfde als alle games (%1$s)</string>
+    <string name="flow_route_pad">Gamepad</string>
+    <string name="flow_route_keys">Toetsenbord en muis</string>
+    <string name="flow_route_none">Niets</string>
+    <string name="flow_unchanged">Ongewijzigd</string>
+    <string name="flow_acts_as">Werkt als</string>
+    <string name="flow_steam_remap_hint">Steam Input kan knoppen ook opnieuw toewijzen. Wijzig een knop hier of in Steam, niet op allebei.</string>
+    <string name="flow_mouse_touch">Muis en aanraken</string>
+    <string name="flow_editor_hint">Sleep om te verplaatsen, sleep een hoek om het formaat te wijzigen. Tik op een bediening om in te stellen wat die doet.</string>
+    <string name="flow_snap_controls">Aan andere bedieningen</string>
 </resources>

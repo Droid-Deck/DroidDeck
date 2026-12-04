@@ -118,7 +118,7 @@ private fun ControllerButtons() = PreviewHost {
     val context = androidx.compose.ui.platform.LocalContext.current
     val library = androidx.compose.runtime.remember { com.droiddeck.launcher.input.InputLibraries.read(context) }
     InputButtonsPane(library.profile(com.droiddeck.launcher.input.InputProfile.GAME).binding(com.droiddeck.launcher.input.InputRole.PHYSICAL),
-        library.profile(com.droiddeck.launcher.input.InputProfile.GAME).name, null, {}, {})
+        profileLabel(context, library.profile(com.droiddeck.launcher.input.InputProfile.GAME)), null, {}, {})
 }
 
 /** The on-screen layout editor with the D-pad's down arm picked, its panel docked away from it. */

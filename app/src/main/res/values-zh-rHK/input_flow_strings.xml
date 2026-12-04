@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">控制</string>
-    <string name="flow_default_profile">預設（%1$s）</string>
     <string name="flow_game_changes">%1$s 的變更：%2$d</string>
-    <string name="flow_save_for">變更儲存至</string>
-    <string name="flow_save_for_hint">單一遊戲的變更會疊加在其設定檔之上。</string>
     <string name="flow_all_games">所有遊戲</string>
     <string name="flow_buttons">按鈕及搖桿</string>
     <string name="flow_layout">螢幕佈局</string>
@@ -23,9 +20,8 @@
     <string name="flow_profile_binding">還原為設定檔：%1$s</string>
     <string name="flow_duplicate">複製</string>
     <string name="flow_appearance">名稱及外觀</string>
-    <string name="flow_grid">格線</string>
-    <string name="flow_grid_fine">細</string>
-    <string name="flow_grid_coarse">粗</string>
+    <string name="flow_grid_fine">細格線</string>
+    <string name="flow_grid_coarse">粗格線</string>
     <string name="flow_games">有自己控制的遊戲</string>
     <string name="flow_games_hint">遊戲執行時可在選單中變更其控制。</string>
     <string name="flow_default_for">預設用於</string>
@@ -39,4 +35,17 @@
     <string name="flow_preview">預覽</string>
     <string name="flow_use">使用</string>
     <string name="flow_loading">載入中…</string>
+    <string name="flow_profile_game">標準</string>
+    <string name="flow_profile_desktop">標準桌面</string>
+    <string name="flow_apply_to">變更套用至</string>
+    <string name="flow_same_as_all">與所有遊戲相同（%1$s）</string>
+    <string name="flow_route_pad">手掣</string>
+    <string name="flow_route_keys">鍵盤及滑鼠</string>
+    <string name="flow_route_none">無</string>
+    <string name="flow_unchanged">不變</string>
+    <string name="flow_acts_as">作用為</string>
+    <string name="flow_steam_remap_hint">Steam Input 亦可重新對應按鍵。請只在這裡或 Steam 中更改按鍵，不要兩邊都改。</string>
+    <string name="flow_mouse_touch">滑鼠及觸控</string>
+    <string name="flow_editor_hint">拖曳可移動，拖曳角落可調整大小。輕按控制項可設定其功能。</string>
+    <string name="flow_snap_controls">對齊其他控制項</string>
 </resources>

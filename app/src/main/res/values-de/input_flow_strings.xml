@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">Steuerung</string>
-    <string name="flow_default_profile">Standard (%1$s)</string>
     <string name="flow_game_changes">Änderungen für %1$s: %2$d</string>
-    <string name="flow_save_for">Änderungen speichern für</string>
-    <string name="flow_save_for_hint">Änderungen für ein Spiel liegen über seinem Profil.</string>
     <string name="flow_all_games">Alle Spiele</string>
     <string name="flow_buttons">Tasten und Sticks</string>
     <string name="flow_layout">Bildschirm-Layout</string>
@@ -23,9 +20,8 @@
     <string name="flow_profile_binding">Zurück zum Profil: %1$s</string>
     <string name="flow_duplicate">Duplizieren</string>
     <string name="flow_appearance">Name und Aussehen</string>
-    <string name="flow_grid">Raster</string>
-    <string name="flow_grid_fine">Fein</string>
-    <string name="flow_grid_coarse">Grob</string>
+    <string name="flow_grid_fine">Feines Raster</string>
+    <string name="flow_grid_coarse">Grobes Raster</string>
     <string name="flow_games">Spiele mit eigener Steuerung</string>
     <string name="flow_games_hint">Ändere die Steuerung eines Spiels im Menü, während es läuft.</string>
     <string name="flow_default_for">Standard für</string>
@@ -39,4 +35,17 @@
     <string name="flow_preview">Vorschau</string>
     <string name="flow_use">Verwenden</string>
     <string name="flow_loading">Wird geladen…</string>
+    <string name="flow_profile_game">Standard</string>
+    <string name="flow_profile_desktop">Standard-Desktop</string>
+    <string name="flow_apply_to">Änderungen anwenden auf</string>
+    <string name="flow_same_as_all">Wie alle Spiele (%1$s)</string>
+    <string name="flow_route_pad">Gamepad</string>
+    <string name="flow_route_keys">Tastatur und Maus</string>
+    <string name="flow_route_none">Nichts</string>
+    <string name="flow_unchanged">Unverändert</string>
+    <string name="flow_acts_as">Wirkt als</string>
+    <string name="flow_steam_remap_hint">Steam Input kann Tasten ebenfalls neu belegen. Ändere eine Taste hier oder in Steam, nicht an beiden Stellen.</string>
+    <string name="flow_mouse_touch">Maus und Touch</string>
+    <string name="flow_editor_hint">Ziehen zum Verschieben, an einer Ecke ziehen zum Skalieren. Tippe auf ein Element, um seine Aktion festzulegen.</string>
+    <string name="flow_snap_controls">An anderen Elementen</string>
 </resources>

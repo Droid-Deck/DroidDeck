@@ -770,7 +770,7 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
         ChoiceRow(host, "osc", stringResource(R.string.flow_touch_type), null, sources, source, chipModifier = track("osc")) { picked ->
             a.onOsc(touchMode(picked))
         }
-        if (source == TOUCH_DROIDDECK) ChoiceRow(host, "osc-show", stringResource(R.string.flow_show), null, shows, oscValue,
+        if (source == TOUCH_DROIDDECK) ChoiceRow(host, "osc-show", stringResource(R.string.flow_show), stringResource(R.string.mode_osc_note), shows, oscValue,
             chipModifier = track("osc-show"), onPick = a.onOsc)
         c?.let {
             SliderRow(stringResource(R.string.ctrl_size), null, it.size, 80..125, step = 5,
@@ -809,7 +809,7 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
             onChange = a.onUnfoldedControlsWithController)
     }
     val touchChoices = listOf(SessionPrefs.TOUCH_AUTO to stringResource(R.string.drawer_touch_auto, a.touchAuto), SessionPrefs.TOUCH_PAD to stringResource(R.string.mode_touch_touchpad), SessionPrefs.TOUCH_DIRECT to stringResource(R.string.mode_touch_direct), SessionPrefs.TOUCH_GESTURES to stringResource(R.string.mode_touch_gestures), SessionPrefs.TOUCH_OFF to stringResource(R.string.widgets_off))
-    SettingsGroup(stringResource(R.string.input_touchscreen), key = "controller-touch", tag = noPadTag, detail = touchChoices.labelOf(a.touchMode)) {
+    SettingsGroup(stringResource(R.string.flow_mouse_touch), key = "controller-touch", tag = noPadTag, detail = touchChoices.labelOf(a.touchMode)) {
         ChoiceRow(host, "touch", stringResource(R.string.input_touchscreen), stringResource(R.string.input_touchscreen_hint),
             touchChoices, a.touchMode, chipModifier = track("touch"), onPick = a.onTouch)
         if (a.touchActive == SessionPrefs.TOUCH_PAD) RelativeMouseRow(host, a, track("relative-mouse"))
@@ -826,14 +826,11 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
                     MOUSE_BEHAVIOR_HOLD to stringResource(R.string.gesture_hold_right)),
                 a.directHoldBehavior, chipModifier = track("long-press"), onPick = a.onDirectHoldBehavior)
         }
-    }
-    a.pen?.let { PenSettingsGroup(host, it, track = track, onPick = a.onPen) }
-    SettingsGroup(stringResource(R.string.drawer_section_mouse), key = "controller-mouse",
-        detail = "${stringResource(R.string.drawer_evdev_mouse)} ${if (a.evdevMouse) on else off}") {
         ToggleRow(host, "evdev-mouse", stringResource(R.string.drawer_evdev_mouse), null, a.evdevMouse,
             chipModifier = track("evdev-mouse"), onChange = a.onEvdevMouse)
         if (a.touchActive != SessionPrefs.TOUCH_PAD) RelativeMouseRow(host, a, track("relative-mouse"))
     }
+    a.pen?.let { PenSettingsGroup(host, it, track = track, onPick = a.onPen) }
     val backOrders = listOf(false to stringResource(SessionPrefs.BACK_MENU_THEN_QAM), true to stringResource(SessionPrefs.BACK_QAM_THEN_MENU))
     SettingsGroup(stringResource(R.string.shortcuts_title), key = "controller-shortcuts",
         detail = if (a.steam) summary(backOrders.labelOf(a.backActionsInverted), stringResource(R.string.back_tap_ms, a.backDoubleTapMs)) else null) {

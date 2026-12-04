@@ -62,7 +62,7 @@ class InputUiLayoutTest {
         compose.onNodeWithTag("input-profile-desktop").performScrollTo().assertIsDisplayed().performClick()
         compose.onNodeWithTag("input-part-physical").performScrollTo().assertIsDisplayed().performClick()
         compose.onNodeWithTag("input-buttons-pad").assertIsDisplayed()
-        compose.onNodeWithTag("input-buttons-save").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("setting-action-type").performScrollTo().assertIsDisplayed()
         screenshot("phone-properties")
     }
 

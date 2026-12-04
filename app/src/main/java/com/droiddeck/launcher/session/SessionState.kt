@@ -140,6 +140,8 @@ object SessionState {
     @Volatile var secondScreenDisplay = -1
     /** The game whose own controls apply now, keyed like its other per-game session settings. */
     @Volatile var inputGame: String? = null
+    /** Whether control edits made in a game go to the shared profile; every session starts with edits for the game alone. */
+    @Volatile var inputForAllGames = false
     @Volatile var secondScreenAutoOpened = false
     @Volatile var secondScreenProvisional = false
     @Volatile var secondScreenAutomatic = false

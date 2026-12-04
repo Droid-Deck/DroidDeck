@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">Styring</string>
-    <string name="flow_default_profile">Standard (%1$s)</string>
     <string name="flow_game_changes">Ændringer for %1$s: %2$d</string>
-    <string name="flow_save_for">Gem ændringer for</string>
-    <string name="flow_save_for_hint">Ændringer for ét spil lægges oven på dets profil.</string>
     <string name="flow_all_games">Alle spil</string>
     <string name="flow_buttons">Knapper og pinde</string>
     <string name="flow_layout">Skærmlayout</string>
@@ -23,9 +20,8 @@
     <string name="flow_profile_binding">Tilbage til profil: %1$s</string>
     <string name="flow_duplicate">Dupliker</string>
     <string name="flow_appearance">Navn og udseende</string>
-    <string name="flow_grid">Gitter</string>
-    <string name="flow_grid_fine">Fint</string>
-    <string name="flow_grid_coarse">Groft</string>
+    <string name="flow_grid_fine">Fint gitter</string>
+    <string name="flow_grid_coarse">Groft gitter</string>
     <string name="flow_games">Spil med egen styring</string>
     <string name="flow_games_hint">Skift et spils styring i menuen, mens det kører.</string>
     <string name="flow_default_for">Standard for</string>
@@ -39,4 +35,17 @@
     <string name="flow_preview">Forhåndsvis</string>
     <string name="flow_use">Brug</string>
     <string name="flow_loading">Indlæser…</string>
+    <string name="flow_profile_game">Standard</string>
+    <string name="flow_profile_desktop">Standardskrivebord</string>
+    <string name="flow_apply_to">Anvend ændringer på</string>
+    <string name="flow_same_as_all">Samme som alle spil (%1$s)</string>
+    <string name="flow_route_pad">Gamepad</string>
+    <string name="flow_route_keys">Tastatur og mus</string>
+    <string name="flow_route_none">Intet</string>
+    <string name="flow_unchanged">Uændret</string>
+    <string name="flow_acts_as">Virker som</string>
+    <string name="flow_steam_remap_hint">Steam Input kan også omtildele knapper. Skift en knap her eller i Steam, ikke begge steder.</string>
+    <string name="flow_mouse_touch">Mus og berøring</string>
+    <string name="flow_editor_hint">Træk for at flytte, træk i et hjørne for at ændre størrelse. Tryk på en kontrol for at vælge, hvad den gør.</string>
+    <string name="flow_snap_controls">Til andre kontroller</string>
 </resources>

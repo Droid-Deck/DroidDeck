@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">Controlli</string>
-    <string name="flow_default_profile">Predefinito (%1$s)</string>
     <string name="flow_game_changes">Modifiche per %1$s: %2$d</string>
-    <string name="flow_save_for">Salva le modifiche per</string>
-    <string name="flow_save_for_hint">Le modifiche per un gioco si aggiungono al suo profilo.</string>
     <string name="flow_all_games">Tutti i giochi</string>
     <string name="flow_buttons">Pulsanti e levette</string>
     <string name="flow_layout">Layout su schermo</string>
@@ -23,9 +20,8 @@
     <string name="flow_profile_binding">Torna al profilo: %1$s</string>
     <string name="flow_duplicate">Duplica</string>
     <string name="flow_appearance">Nome e aspetto</string>
-    <string name="flow_grid">Griglia</string>
-    <string name="flow_grid_fine">Fine</string>
-    <string name="flow_grid_coarse">Larga</string>
+    <string name="flow_grid_fine">Griglia fine</string>
+    <string name="flow_grid_coarse">Griglia larga</string>
     <string name="flow_games">Giochi con controlli propri</string>
     <string name="flow_games_hint">Cambia i controlli di un gioco dal menu mentre è in esecuzione.</string>
     <string name="flow_default_for">Predefinito per</string>
@@ -39,4 +35,17 @@
     <string name="flow_preview">Anteprima</string>
     <string name="flow_use">Usa</string>
     <string name="flow_loading">Caricamento…</string>
+    <string name="flow_profile_game">Standard</string>
+    <string name="flow_profile_desktop">Desktop standard</string>
+    <string name="flow_apply_to">Applica modifiche a</string>
+    <string name="flow_same_as_all">Come tutti i giochi (%1$s)</string>
+    <string name="flow_route_pad">Controller</string>
+    <string name="flow_route_keys">Tastiera e mouse</string>
+    <string name="flow_route_none">Niente</string>
+    <string name="flow_unchanged">Invariato</string>
+    <string name="flow_acts_as">Funziona come</string>
+    <string name="flow_steam_remap_hint">Anche Steam Input può rimappare i pulsanti. Modifica un pulsante qui o in Steam, non in entrambi.</string>
+    <string name="flow_mouse_touch">Mouse e tocco</string>
+    <string name="flow_editor_hint">Trascina per spostare, trascina un angolo per ridimensionare. Tocca un controllo per scegliere cosa fa.</string>
+    <string name="flow_snap_controls">Agli altri controlli</string>
 </resources>

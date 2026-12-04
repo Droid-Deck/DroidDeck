@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">Controles</string>
-    <string name="flow_default_profile">Predeterminado (%1$s)</string>
     <string name="flow_game_changes">Cambios para %1$s: %2$d</string>
-    <string name="flow_save_for">Guardar cambios para</string>
-    <string name="flow_save_for_hint">Los cambios de un juego se aplican sobre su perfil.</string>
     <string name="flow_all_games">Todos los juegos</string>
     <string name="flow_buttons">Botones y sticks</string>
     <string name="flow_layout">Diseño en pantalla</string>
@@ -23,9 +20,8 @@
     <string name="flow_profile_binding">Volver al perfil: %1$s</string>
     <string name="flow_duplicate">Duplicar</string>
     <string name="flow_appearance">Nombre y aspecto</string>
-    <string name="flow_grid">Cuadrícula</string>
-    <string name="flow_grid_fine">Fina</string>
-    <string name="flow_grid_coarse">Gruesa</string>
+    <string name="flow_grid_fine">Cuadrícula fina</string>
+    <string name="flow_grid_coarse">Cuadrícula gruesa</string>
     <string name="flow_games">Juegos con controles propios</string>
     <string name="flow_games_hint">Cambia los controles de un juego desde el menú mientras se ejecuta.</string>
     <string name="flow_default_for">Predeterminado para</string>
@@ -39,4 +35,17 @@
     <string name="flow_preview">Vista previa</string>
     <string name="flow_use">Usar</string>
     <string name="flow_loading">Cargando…</string>
+    <string name="flow_profile_game">Estándar</string>
+    <string name="flow_profile_desktop">Escritorio estándar</string>
+    <string name="flow_apply_to">Aplicar cambios a</string>
+    <string name="flow_same_as_all">Igual que todos los juegos (%1$s)</string>
+    <string name="flow_route_pad">Mando</string>
+    <string name="flow_route_keys">Teclado y ratón</string>
+    <string name="flow_route_none">Nada</string>
+    <string name="flow_unchanged">Sin cambios</string>
+    <string name="flow_acts_as">Funciona como</string>
+    <string name="flow_steam_remap_hint">Steam Input también puede reasignar botones. Cambia un botón aquí o en Steam, no en ambos.</string>
+    <string name="flow_mouse_touch">Ratón y toque</string>
+    <string name="flow_editor_hint">Arrastra para mover y arrastra una esquina para cambiar el tamaño. Toca un control para elegir qué hace.</string>
+    <string name="flow_snap_controls">A otros controles</string>
 </resources>

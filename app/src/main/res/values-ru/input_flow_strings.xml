@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">Управление</string>
-    <string name="flow_default_profile">По умолчанию (%1$s)</string>
     <string name="flow_game_changes">Изменения для %1$s: %2$d</string>
-    <string name="flow_save_for">Сохранять изменения для</string>
-    <string name="flow_save_for_hint">Изменения для одной игры накладываются на её профиль.</string>
     <string name="flow_all_games">Всех игр</string>
     <string name="flow_buttons">Кнопки и стики</string>
     <string name="flow_layout">Экранная раскладка</string>
@@ -23,9 +20,8 @@
     <string name="flow_profile_binding">Вернуть как в профиле: %1$s</string>
     <string name="flow_duplicate">Дублировать</string>
     <string name="flow_appearance">Название и вид</string>
-    <string name="flow_grid">Сетка</string>
-    <string name="flow_grid_fine">Мелкая</string>
-    <string name="flow_grid_coarse">Крупная</string>
+    <string name="flow_grid_fine">Мелкая сетка</string>
+    <string name="flow_grid_coarse">Крупная сетка</string>
     <string name="flow_games">Игры со своим управлением</string>
     <string name="flow_games_hint">Меняйте управление игры через меню, пока она запущена.</string>
     <string name="flow_default_for">По умолчанию для</string>
@@ -39,4 +35,17 @@
     <string name="flow_preview">Просмотр</string>
     <string name="flow_use">Использовать</string>
     <string name="flow_loading">Загрузка…</string>
+    <string name="flow_profile_game">Стандартный</string>
+    <string name="flow_profile_desktop">Стандартный рабочий стол</string>
+    <string name="flow_apply_to">Применять изменения к</string>
+    <string name="flow_same_as_all">Как во всех играх (%1$s)</string>
+    <string name="flow_route_pad">Геймпад</string>
+    <string name="flow_route_keys">Клавиатура и мышь</string>
+    <string name="flow_route_none">Ничего</string>
+    <string name="flow_unchanged">Без изменений</string>
+    <string name="flow_acts_as">Работает как</string>
+    <string name="flow_steam_remap_hint">Steam Input тоже умеет переназначать кнопки. Меняйте кнопку здесь или в Steam, но не в обоих местах.</string>
+    <string name="flow_mouse_touch">Мышь и касание</string>
+    <string name="flow_editor_hint">Перетащите, чтобы переместить, потяните за угол, чтобы изменить размер. Нажмите на элемент, чтобы задать его действие.</string>
+    <string name="flow_snap_controls">К другим элементам</string>
 </resources>

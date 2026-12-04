@@ -415,7 +415,7 @@ class SessionSecondScreenTest {
             }
             compose.openSection("controller-input")
             compose.onNodeWithTag("setting-input-profile").performScrollTo().performClick()
-            compose.onNodeWithText(original.profile(target).name).performScrollTo().performClick()
+            compose.onNodeWithText(profileLabel(context, original.profile(target))).performScrollTo().performClick()
             compose.onNode(hasContentDescription(context.getString(R.string.common_close)) and
                 SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Button)).performClick()
             compose.runOnIdle {

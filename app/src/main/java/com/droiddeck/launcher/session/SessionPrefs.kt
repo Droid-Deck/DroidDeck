@@ -837,12 +837,6 @@ object SessionPrefs {
         prefs(context).edit().putString("osc", mode).apply()
     }
 
-    /** Whether changes made in a game apply to that game alone, or to the profile every game shares. */
-    fun inputForAllGames(context: Context) = prefs(context).getBoolean("inputForAllGames", false)
-
-    fun setInputForAllGames(context: Context, all: Boolean) {
-        prefs(context).edit().putBoolean("inputForAllGames", all).apply()
-    }
 
     fun oscRearButtons(context: Context): Boolean = prefs(context).getBoolean("oscRearButtons", false)
     fun setOscRearButtons(context: Context, shown: Boolean) { prefs(context).edit().putBoolean("oscRearButtons", shown).apply() }

@@ -27,12 +27,19 @@ internal fun rememberInputLibrary(): State<InputLibrary> {
     return library
 }
 
+/** A profile's name as players see it: the two built-in profiles keep their stored names in data but read as the standard ones. */
+internal fun profileLabel(context: Context, profile: SavedInputProfile): String = when {
+    profile.id == InputProfile.GAME && profile.name == "Game" -> context.getString(R.string.flow_profile_game)
+    profile.id == InputProfile.DESKTOP && profile.name == "Desktop" -> context.getString(R.string.flow_profile_desktop)
+    else -> profile.name
+}
+
 /** The session menu's Controls section: which profile applies, whether changes are for this game, and the two editors. */
 @Composable
 internal fun DrawerControlsGroup(host: MenuHost, a: DrawerActions, track: (String) -> Modifier) {
     val context = LocalContext.current
     val library by rememberInputLibrary()
-    var forAll by remember { mutableStateOf(SessionPrefs.inputForAllGames(context)) }
+    var forAll by remember { mutableStateOf(com.droiddeck.launcher.session.SessionState.inputForAllGames) }
     var failure by remember { mutableStateOf<String?>(null) }
     val game = a.inputGame
     val gameScope = game != null && !forAll
@@ -44,22 +51,24 @@ internal fun DrawerControlsGroup(host: MenuHost, a: DrawerActions, track: (Strin
     val active = library.profile(library.activeId(a.desktop, gameKey))
     val changes = gameKey?.let { library.gameChanges(a.desktop, it) } ?: 0
     val own = gameKey?.let { library.games[it] }
-    val defaultName = library.profile(library.defaultId(a.desktop)).name
-    val profiles = listOf(InputProfiles.AUTO to stringResource(R.string.flow_default_profile, defaultName)) + library.profiles.map { it.id to it.name }
-    val selected = if (gameScope) own?.profile ?: InputProfiles.AUTO else library.selection(a.desktop).profile
-    val detail = listOfNotNull(active.name, if (changes > 0 && game != null) stringResource(R.string.flow_game_changes, game.second, changes) else null).joinToString(" · ")
+    val named = library.profiles.map { it.id to profileLabel(context, it) }
+    // For one game the first choice follows whatever all games use; for all games the profile itself is the choice.
+    val profiles = if (gameScope) listOf(InputProfiles.AUTO to stringResource(R.string.flow_same_as_all,
+        profileLabel(context, library.profile(library.activeId(a.desktop))))) + named else named
+    val selected = if (gameScope) own?.profile ?: InputProfiles.AUTO else library.activeId(a.desktop)
+    val detail = listOfNotNull(profileLabel(context, active), if (changes > 0 && game != null) stringResource(R.string.flow_game_changes, game.second, changes) else null).joinToString(" · ")
     SettingsGroup(stringResource(R.string.flow_controls), key = "controller-input", detail = detail) {
+        if (game != null) ChoiceRow(host, "input-scope", stringResource(R.string.flow_apply_to), null,
+            listOf(false to game.second, true to stringResource(R.string.flow_all_games)), forAll, chipModifier = track("input-scope")) {
+            forAll = it; com.droiddeck.launcher.session.SessionState.inputForAllGames = it
+        }
         ChoiceRow(host, "input-profile", stringResource(R.string.input_profile), null, profiles, selected, chipModifier = track("input-profile")) { id ->
             if (gameScope && game != null) update { it.withGameProfile(game.first, game.second, id.takeUnless { it == InputProfiles.AUTO }) }
             else update { it.selectProfile(a.desktop, id) }
         }
-        if (game != null) ChoiceRow(host, "input-scope", stringResource(R.string.flow_save_for), stringResource(R.string.flow_save_for_hint),
-            listOf(false to game.second, true to stringResource(R.string.flow_all_games)), forAll, chipModifier = track("input-scope")) {
-            forAll = it; SessionPrefs.setInputForAllGames(context, it)
-        }
         val physical = if (gameKey != null && own?.parts?.containsKey(InputRole.PHYSICAL) == true)
             stringResource(R.string.flow_game_changes, game.second, library.gameChanges(a.desktop, gameKey, InputRole.PHYSICAL))
-            else active.name
+            else profileLabel(context, active)
         ActionRow(stringResource(R.string.flow_buttons), physical, stringResource(R.string.ctrl_edit), a.onEditButtons,
             modifier = track("input-buttons").testTag("input-edit-buttons"))
         a.onEditLayout?.let { edit ->

@@ -245,7 +245,7 @@ private class SurfaceDraft(val layout: SavedInputLayout, val preset: SavedInputB
 
 @Composable
 fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChanged: () -> Unit,
-    role: InputRole = InputRole.SECONDARY, layoutId: String? = null, bindingsId: String? = null, initialSelection: String? = null) {
+    role: InputRole = InputRole.SECONDARY, layoutId: String? = null, bindingsId: String? = null, initialSelection: String? = null, scope: String? = null) {
     val context = LocalContext.current
     val host = LocalInputActivity.current ?: context.findActivity() as? ComponentActivity
     val library = remember { InputLibraries.read(context) }
@@ -358,8 +358,8 @@ fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChanged: () -> 
                 else -> Box(Modifier.fillMaxSize()) {
                     SurfaceCanvas(draft, transparent = host is SessionActivity && role == InputRole.PRIMARY)
                     val selected = draft.element
-                    if (selected != null) DockedElementPanel(draft, selected, ::save)
-                    else FloatingSurfaceTools(draft, ::save, ::leave)
+                    if (selected != null) DockedElementPanel(draft, selected, ::save, scope)
+                    else FloatingSurfaceTools(draft, ::save, ::leave, scope)
                 }
             }
         }
@@ -403,7 +403,7 @@ private fun SurfaceCanvas(draft: SurfaceDraft, transparent: Boolean = false) {
 }
 
 @Composable
-private fun FloatingSurfaceTools(draft: SurfaceDraft, onSave: () -> Unit, onLeave: () -> Unit) {
+private fun FloatingSurfaceTools(draft: SurfaceDraft, onSave: () -> Unit, onLeave: () -> Unit, scope: String? = null) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val density = LocalDensity.current
         val screenWidth = with(density) { maxWidth.toPx() }
@@ -437,6 +437,7 @@ private fun FloatingSurfaceTools(draft: SurfaceDraft, onSave: () -> Unit, onLeav
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("⠿", color = MaterialTheme.colorScheme.primary)
                     Text(stringResource(if (draft.toolsExpanded) R.string.input_hide_tools else R.string.input_tools), style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                    if (draft.toolsExpanded && scope != null) ScopePill(stringResource(R.string.flow_saving_for, scope))
                 }
                 AnimatedVisibility(draft.toolsExpanded, enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
                     exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut()) {
@@ -455,7 +456,7 @@ private fun FloatingSurfaceTools(draft: SurfaceDraft, onSave: () -> Unit, onLeav
 /** The selected control's settings, docked on the side of the screen away from it so it never covers what is being edited. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DockedElementPanel(draft: SurfaceDraft, element: InputSurfaceElement, onSave: () -> Unit) {
+private fun DockedElementPanel(draft: SurfaceDraft, element: InputSurfaceElement, onSave: () -> Unit, scope: String? = null) {
     val context = LocalContext.current
     val host = rememberMenuHost()
     val onRight = element.x + element.width / 2 < .5f
@@ -483,8 +484,12 @@ private fun DockedElementPanel(draft: SurfaceDraft, element: InputSurfaceElement
             CompositionLocalProvider(LocalCompactSettings provides true, LocalNarrowPane provides false) {
             Column {
             Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(element.name, style = MaterialTheme.typography.titleMedium, maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    // The D-pad is picked by one arm but moves and sizes as one control.
+                    Text(if (element.dpadPiece) stringResource(R.string.input_element_dpad) else element.name, style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    scope?.let { ScopePill(stringResource(R.string.flow_saving_for, it)) }
+                }
                 SecondaryButton(stringResource(R.string.input_editor_undo), enabled = draft.history.isNotEmpty(), compact = true) { draft.undo() }
                 PrimaryButton(stringResource(R.string.input_editor_done), compact = true, modifier = Modifier.testTag("input-editor-done"), onClick = onSave)
             }
@@ -526,17 +531,18 @@ private fun SurfaceToolbar(draft: SurfaceDraft, onSave: () -> Unit, onLeave: () 
         SecondaryButton(stringResource(R.string.input_editor_add), enabled = draft.elements.size < 64, compact = true) { draft.adding = true }
         SecondaryButton(stringResource(R.string.input_editor_undo), enabled = draft.history.isNotEmpty(), compact = true) { draft.undo() }
         if (draft.defaults != null) SecondaryButton(stringResource(R.string.input_reset_positions), enabled = draft.positioned != null, compact = true) { draft.resetPositions(context) }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(draft.snap, { draft.snap = it; ControllerPrefs.setSnap(context, it) })
-            Text(stringResource(R.string.ctrl_editor_snap))
-        }
         PrimaryButton(stringResource(R.string.input_editor_done), compact = true, onClick = onSave)
     }
     if (draft.elements.isNotEmpty()) SliderRow(stringResource(R.string.ctrl_size), null, draft.scale, draft.scaleRange, step = 5,
         format = { "$it%" }, modifier = Modifier.testTag("input-editor-scale")) { if (draft.element != null) draft.scaleSelected(context, it) else draft.scaleAll(context, it) }
-    ChoiceRow(host, "editor-grid", stringResource(R.string.flow_grid), null,
-        ControllerPrefs.editorGrids.map { it to stringResource(when (it) { 0 -> R.string.widgets_off; 50 -> R.string.flow_grid_fine; else -> R.string.flow_grid_coarse }) },
-        draft.grid) { draft.grid = it; ControllerPrefs.setEditorGrid(context, it) }
+    // One choice for both kinds of snapping: lining up with other controls, and lining up with other controls or a grid.
+    val snapping = when { draft.grid == 50 -> "fine"; draft.grid == 25 -> "coarse"; draft.snap -> "controls"; else -> "off" }
+    ChoiceRow(host, "editor-snap", stringResource(R.string.ctrl_editor_snap), null, listOf("off" to stringResource(R.string.widgets_off),
+        "controls" to stringResource(R.string.flow_snap_controls), "fine" to stringResource(R.string.flow_grid_fine),
+        "coarse" to stringResource(R.string.flow_grid_coarse)), snapping) { pick ->
+        draft.snap = pick != "off"; ControllerPrefs.setSnap(context, draft.snap)
+        draft.grid = when (pick) { "fine" -> 50; "coarse" -> 25; else -> 0 }; ControllerPrefs.setEditorGrid(context, draft.grid)
+    }
     for (button in QUICK_BUTTONS.filter { b -> draft.elements.any { it.quickButton == b } }) {
         ToggleRow(host, "editor-quick-${button.name.lowercase()}", stringResource(quickButtonLabel(button)), null, button !in draft.hidden) { shown ->
             draft.hidden = if (shown) draft.hidden - button else draft.hidden + button
@@ -555,7 +561,7 @@ private fun SurfaceSelection(draft: SurfaceDraft) {
                 if (e.hasClick) SecondaryButton(stringResource(R.string.input_click_properties), compact = true) { draft.clickProperties = true; draft.properties = true }
                 SecondaryButton(stringResource(R.string.input_remove_element), compact = true) { draft.remove(e.id) }
             }
-        } ?: Text(stringResource(R.string.input_editor_hint))
+        } ?: Text(stringResource(R.string.flow_editor_hint))
     }
 }
 

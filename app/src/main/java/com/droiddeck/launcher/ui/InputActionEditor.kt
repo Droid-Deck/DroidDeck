@@ -71,7 +71,7 @@ internal fun InputActionFields(
             .filter { it.validAs(control, element, click) }
     }
     val route = when (draft.action) { is InputAction.Native -> 0; InputAction.Disabled -> 2; else -> 1 }
-    SheetChips(listOf(stringResource(R.string.input_route_controller), stringResource(R.string.input_route_local), stringResource(R.string.input_disabled)), route) {
+    SheetChips(listOf(stringResource(R.string.flow_route_pad), stringResource(R.string.flow_route_keys), stringResource(R.string.flow_route_none)), route, width = 64.dp) {
         when (it) {
             0 -> draft.switch("native") { nativeOptions.firstOrNull() ?: InputAction.Disabled }
             2 -> draft.switch("disabled") { InputAction.Disabled }
@@ -80,9 +80,9 @@ internal fun InputActionFields(
     }
     Spacer(Modifier.height(16.dp))
     when (route) {
-        0 -> SettingsGroup(stringResource(R.string.input_route_controller)) {
-            ChoiceRow(host, "native-target", stringResource(R.string.input_remap_native), stringResource(R.string.input_controller_route_hint),
-                nativeOptions.map { it to (it.target?.label ?: stringResource(if (nativeTargets) R.string.input_native else R.string.input_normal_binding)) },
+        0 -> SettingsGroup(stringResource(R.string.flow_route_pad)) {
+            ChoiceRow(host, "native-target", stringResource(R.string.flow_acts_as), stringResource(R.string.input_controller_route_hint),
+                nativeOptions.map { it to (it.target?.label ?: stringResource(if (nativeTargets) R.string.flow_unchanged else R.string.input_normal_binding)) },
                 draft.action as InputAction.Native) { draft.action = it }
         }
         2 -> Text(stringResource(R.string.input_disabled_hint), Modifier.padding(16.dp))

@@ -867,6 +867,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) SessionState.inputForAllGames = false
         com.droiddeck.launcher.session.xr.XrPanels.setMenuHost(this)
         AgentGuest.readyListener = agentReadyListener
         com.droiddeck.launcher.agent.AgentAttachments.gameFrame = gameFrame
@@ -4735,7 +4736,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     /** Opens the button binder or the on-screen layout editor on what this game uses, giving the game its own copy first when changes are for it. */
     private fun openInputEditor(role: InputRole) {
         val desktop = loadingMode() == SessionService.MODE_DESKTOP
-        val game = inputGameKey()?.takeUnless { SessionPrefs.inputForAllGames(this) }
+        val game = inputGameKey()?.takeUnless { SessionState.inputForAllGames }
         val name = inputGameName()
         val forked = game != null && runCatching { com.droiddeck.launcher.input.InputLibraries.read(this).games[game]?.parts?.containsKey(role) != true }.getOrDefault(false)
         val opened = runCatching {
@@ -4745,7 +4746,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             val layout = part.layout?.let { id -> library.layouts.first { it.id == id } }
             if (role != InputRole.PHYSICAL && layout?.editable != true) null
             else com.droiddeck.launcher.ui.InputEditorTarget(role, library.activeId(desktop, game), part.bindings, part.layout,
-                scope = if (game != null) name else library.profile(library.activeId(desktop, game)).name,
+                scope = if (game != null) name else com.droiddeck.launcher.ui.profileLabel(this, library.profile(library.activeId(desktop, game))),
                 game = game?.takeIf { forked }, desktop = desktop)
         }.onFailure { Toast.makeText(this, it.message ?: getString(R.string.input_save_failed), Toast.LENGTH_LONG).show() }.getOrNull()
         leaveImmersiveForDialog(); releasePads(); drawerOpen = false

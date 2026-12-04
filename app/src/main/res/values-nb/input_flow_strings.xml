@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">Kontroller</string>
-    <string name="flow_default_profile">Standard (%1$s)</string>
     <string name="flow_game_changes">Endringer for %1$s: %2$d</string>
-    <string name="flow_save_for">Lagre endringer for</string>
-    <string name="flow_save_for_hint">Endringer for ett spill legges oppå profilen til spillet.</string>
     <string name="flow_all_games">Alle spill</string>
     <string name="flow_buttons">Knapper og stikker</string>
     <string name="flow_layout">Skjermoppsett</string>
@@ -23,9 +20,8 @@
     <string name="flow_profile_binding">Tilbake til profilen: %1$s</string>
     <string name="flow_duplicate">Dupliser</string>
     <string name="flow_appearance">Navn og utseende</string>
-    <string name="flow_grid">Rutenett</string>
-    <string name="flow_grid_fine">Fint</string>
-    <string name="flow_grid_coarse">Grovt</string>
+    <string name="flow_grid_fine">Fint rutenett</string>
+    <string name="flow_grid_coarse">Grovt rutenett</string>
     <string name="flow_games">Spill med egne kontroller</string>
     <string name="flow_games_hint">Endre kontrollene til et spill i menyen mens det kjører.</string>
     <string name="flow_default_for">Standard for</string>
@@ -39,4 +35,17 @@
     <string name="flow_preview">Forhåndsvis</string>
     <string name="flow_use">Bruk</string>
     <string name="flow_loading">Laster inn…</string>
+    <string name="flow_profile_game">Standard</string>
+    <string name="flow_profile_desktop">Standard skrivebord</string>
+    <string name="flow_apply_to">Bruk endringer på</string>
+    <string name="flow_same_as_all">Samme som alle spill (%1$s)</string>
+    <string name="flow_route_pad">Spillkontroller</string>
+    <string name="flow_route_keys">Tastatur og mus</string>
+    <string name="flow_route_none">Ingenting</string>
+    <string name="flow_unchanged">Uendret</string>
+    <string name="flow_acts_as">Virker som</string>
+    <string name="flow_steam_remap_hint">Steam Input kan også tilordne knapper på nytt. Endre en knapp her eller i Steam, ikke begge steder.</string>
+    <string name="flow_mouse_touch">Mus og berøring</string>
+    <string name="flow_editor_hint">Dra for å flytte, dra i et hjørne for å endre størrelse. Trykk på en kontroll for å velge hva den gjør.</string>
+    <string name="flow_snap_controls">Til andre kontroller</string>
 </resources>

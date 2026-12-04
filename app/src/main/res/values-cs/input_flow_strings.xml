@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">Ovládání</string>
-    <string name="flow_default_profile">Výchozí (%1$s)</string>
     <string name="flow_game_changes">Změny pro %1$s: %2$d</string>
-    <string name="flow_save_for">Ukládat změny pro</string>
-    <string name="flow_save_for_hint">Změny pro jednu hru se přidávají k jejímu profilu.</string>
     <string name="flow_all_games">Všechny hry</string>
     <string name="flow_buttons">Tlačítka a páčky</string>
     <string name="flow_layout">Rozložení na obrazovce</string>
@@ -23,9 +20,8 @@
     <string name="flow_profile_binding">Zpět na profil: %1$s</string>
     <string name="flow_duplicate">Duplikovat</string>
     <string name="flow_appearance">Název a vzhled</string>
-    <string name="flow_grid">Mřížka</string>
-    <string name="flow_grid_fine">Jemná</string>
-    <string name="flow_grid_coarse">Hrubá</string>
+    <string name="flow_grid_fine">Jemná mřížka</string>
+    <string name="flow_grid_coarse">Hrubá mřížka</string>
     <string name="flow_games">Hry s vlastním ovládáním</string>
     <string name="flow_games_hint">Ovládání hry změníte v nabídce, když hra běží.</string>
     <string name="flow_default_for">Výchozí pro</string>
@@ -39,4 +35,17 @@
     <string name="flow_preview">Náhled</string>
     <string name="flow_use">Použít</string>
     <string name="flow_loading">Načítání…</string>
+    <string name="flow_profile_game">Standardní</string>
+    <string name="flow_profile_desktop">Standardní plocha</string>
+    <string name="flow_apply_to">Použít změny pro</string>
+    <string name="flow_same_as_all">Stejné jako všechny hry (%1$s)</string>
+    <string name="flow_route_pad">Gamepad</string>
+    <string name="flow_route_keys">Klávesnice a myš</string>
+    <string name="flow_route_none">Nic</string>
+    <string name="flow_unchanged">Beze změny</string>
+    <string name="flow_acts_as">Funguje jako</string>
+    <string name="flow_steam_remap_hint">Steam Input umí tlačítka také přemapovat. Měňte tlačítko tady, nebo ve Steamu, ne na obou místech.</string>
+    <string name="flow_mouse_touch">Myš a dotyk</string>
+    <string name="flow_editor_hint">Přetažením přesunete, tažením za roh změníte velikost. Klepnutím na ovládací prvek nastavíte, co dělá.</string>
+    <string name="flow_snap_controls">K ostatním prvkům</string>
 </resources>

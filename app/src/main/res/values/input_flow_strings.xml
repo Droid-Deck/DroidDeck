@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="flow_controls">Controls</string>
-    <string name="flow_default_profile">Default (%1$s)</string>
     <string name="flow_game_changes">Changes for %1$s: %2$d</string>
-    <string name="flow_save_for">Save changes for</string>
-    <string name="flow_save_for_hint">Changes for one game sit on top of its profile.</string>
     <string name="flow_all_games">All games</string>
     <string name="flow_buttons">Buttons and sticks</string>
     <string name="flow_layout">On-screen layout</string>
@@ -24,9 +21,8 @@
     <string name="flow_profile_binding">Back to profile: %1$s</string>
     <string name="flow_duplicate">Duplicate</string>
     <string name="flow_appearance">Name and look</string>
-    <string name="flow_grid">Grid</string>
-    <string name="flow_grid_fine">Fine</string>
-    <string name="flow_grid_coarse">Coarse</string>
+    <string name="flow_grid_fine">Fine grid</string>
+    <string name="flow_grid_coarse">Coarse grid</string>
     <string name="flow_games">Games with their own controls</string>
     <string name="flow_games_hint">Change a game\'s controls from the menu while it runs.</string>
     <string name="flow_default_for">Default for</string>
@@ -40,4 +36,17 @@
     <string name="flow_preview">Preview</string>
     <string name="flow_use">Use</string>
     <string name="flow_loading">Loading…</string>
+    <string name="flow_profile_game">Standard</string>
+    <string name="flow_profile_desktop">Standard desktop</string>
+    <string name="flow_apply_to">Apply changes to</string>
+    <string name="flow_same_as_all">Same as all games (%1$s)</string>
+    <string name="flow_route_pad">Gamepad</string>
+    <string name="flow_route_keys">Keys &amp; mouse</string>
+    <string name="flow_route_none">Nothing</string>
+    <string name="flow_unchanged">Unchanged</string>
+    <string name="flow_acts_as">Acts as</string>
+    <string name="flow_steam_remap_hint">Steam Input can remap buttons too. Change a button here or in Steam, not both.</string>
+    <string name="flow_mouse_touch">Mouse and touch</string>
+    <string name="flow_editor_hint">Drag to move, drag a corner to resize. Tap a control to set what it does.</string>
+    <string name="flow_snap_controls">To other controls</string>
 </resources>
