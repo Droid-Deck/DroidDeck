@@ -203,6 +203,8 @@ android {
         release {
             minifyEnabled false
             signingConfig signingConfigs.testkey
+            // TEST BUILD ONLY (Red Magic NPU test, no root): run-as reaches the app's files. Never merge.
+            debuggable true
         }
     }
 
