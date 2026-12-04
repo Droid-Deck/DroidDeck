@@ -43,6 +43,20 @@ namespace Allocator { inline uint64_t GetHostVABits() { return 39; } }
 """
 
 STUBS = r"""
+static int MunmapFailures;
+static int TestMunmap(void* Address, size_t Size) {
+  if (MunmapFailures > 0) {
+    --MunmapFailures;
+    errno = ENOMEM;
+    return -1;
+  }
+  return munmap(Address, Size);
+}
+#define munmap TestMunmap
+namespace ArchHelpers::Context {
+inline uint64_t GetArmReg(void* UContext, uint32_t Reg) { return static_cast<uint64_t*>(UContext)[Reg]; }
+inline void SetArmReg(void* UContext, uint32_t Reg, uint64_t Value) { static_cast<uint64_t*>(UContext)[Reg] = Value; }
+}
 namespace FEX::HLE {
 inline bool HasSyscallError(uint64_t Result) { return Result >= 0xFFFF'FFFF'FFFF'0001ULL; }
 namespace FaultSafeUserMemAccess {
@@ -68,8 +82,6 @@ int main() {
   Show("contains_task_top", Contains(TaskTop));
   Show("contains_host_limit", Contains(1ULL << 39));
   Show("contains_below_limit", Contains((1ULL << 39) - Page));
-  Show("claims_without_atomics", ClaimsMapping(High, Page, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED));
-  SetHostAtomics(true);
   Show("claims_fixed", ClaimsMapping(High, Page, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED));
   Show("claims_noreplace", ClaimsMapping(High, Page, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE));
   Show("claims_low", ClaimsMapping(Low, Page, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED));
@@ -200,8 +212,65 @@ int main() {
                        DiscardsContents(MADV_DONTNEED_LOCKED));
   Show("keeps", DiscardsContents(MADV_WILLNEED) + DiscardsContents(MADV_NORMAL) + DiscardsContents(MADV_HUGEPAGE));
 
-  SetHostAtomics(false);
-  Show("claims_after_disable", ClaimsMapping(High, Page, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED));
+  auto* Spare = static_cast<uint8_t*>(mmap(nullptr, 2 * Page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+  const uint64_t Retire = 0x7c0000000000ULL;
+  unsigned char Resident = 0;
+  RegionView View {};
+  AddEntry(Retire, 2 * Page, reinterpret_cast<uint64_t>(Spare), false);
+  MunmapFailures = 1;
+  Show("retire_unmap", UnmapLocked(Retire, Page));
+  Show("retire_pending", RetiredCount);
+  Show("retire_untracked", !FindLocked(Retire, &View));
+  Show("retire_host_held", mincore(Spare, Page, &Resident) == 0);
+  Show("retire_second", UnmapLocked(Retire + Page, Page));
+  Show("retire_released", RetiredCount);
+  Show("retire_host_gone", mincore(Spare, Page, &Resident) != 0 && errno == ENOMEM);
+  Show("retire_rest_gone", mincore(Spare + Page, Page, &Resident) != 0 && errno == ENOMEM);
+
+  struct {
+    uint64_t Host;
+    uint64_t Low;
+    uint64_t High;
+    uint32_t Size;
+    bool Valid;
+  } Monitor {};
+  uint64_t Context[32] {};
+  alignas(16) uint64_t Cell[2] = {5, 0};
+  const auto CellHost = reinterpret_cast<uint64_t>(Cell);
+  EmulateExclusive(Monitor, 0xc85f7c20, CellHost, Context);
+  Show("ldxr_value", Context[0]);
+  Context[0] = 9;
+  EmulateExclusive(Monitor, 0xc8027c20, CellHost, Context);
+  Show("stxr_status", Context[2]);
+  Show("stxr_memory", Cell[0]);
+  EmulateExclusive(Monitor, 0xc85f7c20, CellHost, Context);
+  Cell[0] = 11;
+  Context[0] = 12;
+  EmulateExclusive(Monitor, 0xc8027c20, CellHost, Context);
+  Show("contended_status", Context[2]);
+  Show("contended_memory", Cell[0]);
+  Context[0] = 13;
+  EmulateExclusive(Monitor, 0xc8027c20, CellHost, Context);
+  Show("unarmed_status", Context[2]);
+  Show("unarmed_memory", Cell[0]);
+  Cell[0] = 1;
+  Cell[1] = 2;
+  EmulateExclusive(Monitor, 0xc87f0c20, CellHost, Context);
+  Show("ldxp_low", Context[0]);
+  Show("ldxp_high", Context[3]);
+  Context[0] = 7;
+  Context[3] = 8;
+  EmulateExclusive(Monitor, 0xc8220c20, CellHost, Context);
+  Show("stxp_status", Context[2]);
+  Show("stxp_memory", Cell[0] * 16 + Cell[1]);
+  Cell[0] = 0x1122334455667788ULL;
+  EmulateExclusive(Monitor, 0x085f7c20, CellHost, Context);
+  Show("ldxrb_value", Context[0]);
+  Context[0] = 0x1ab;
+  EmulateExclusive(Monitor, 0x0802fc20, CellHost, Context);
+  Show("stlxrb_status", Context[2]);
+  Show("stlxrb_memory", Cell[0]);
+  Show("misaligned", EmulateExclusive(Monitor, 0xc85f7c20, CellHost + 4, Context));
   return 0;
 }
 """
@@ -254,12 +323,18 @@ def harness():
         span(source, "  constexpr uint64_t TaskTop", "  void BeginWrite()"),
         block(source, "void SetEntry("),
         block(source, "bool AddEntry("),
+        block(source, "void RemoveEntry("),
+        block(source, "bool HasRoomLocked("),
+        block(source, "void ReleaseRetiredLocked("),
+        block(source, "void UnmapHost("),
+        block(source, "int UnmapLocked("),
         span(source, "  bool FindLocked(", "  uint64_t NeighbourHint("),
+        span(source, "  constexpr uint32_t RtField(", "  constexpr bool IsLoadStore("),
         block(source, "constexpr bool IsExclusive("),
+        span(source, "  constexpr bool IsExclusiveLoad(", "  int PickScratch("),
         span(source, "  constexpr uint64_t MaxIoVectors", "} // namespace"),
     ])
     public = "\n".join(block(source, signature) for signature in (
-        "void SetHostAtomics(",
         "bool Contains(",
         "bool ClaimsMapping(",
         "uint64_t Protect(",
@@ -286,7 +361,7 @@ class GuestHighMemoryTest(unittest.TestCase):
             source = Path(tmp) / "high.cpp"
             binary = Path(tmp) / "high"
             source.write_text(harness())
-            subprocess.run([compiler, "-std=c++20", "-o", str(binary), str(source)], check=True)
+            subprocess.run([compiler, "-std=c++20", "-o", str(binary), str(source), "-latomic"], check=True)
             output = subprocess.run([str(binary)], capture_output=True, text=True, check=True).stdout
         cls.results = dict(line.split() for line in output.splitlines())
 
@@ -305,8 +380,6 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertEqual(self.value("contains_below_limit"), 0)
 
     def test_only_fixed_mappings_above_the_host_limit_are_relocated(self):
-        self.assertEqual(self.value("claims_without_atomics"), 0)
-        self.assertEqual(self.value("claims_after_disable"), 0)
         self.assertEqual(
             [self.value(name) for name in ("claims_fixed", "claims_noreplace", "claims_low", "claims_hint", "claims_task_top")],
             [1, 0, 0, 0, 0],
@@ -353,16 +426,27 @@ class GuestHighMemoryTest(unittest.TestCase):
         text = PATCH.read_text()
         self.assertRegex(text, r"\n\+  Buf = reinterpret_cast<const void\*>\(FEX::HLE::GuestHighMemory::ToGuest\(")
 
-    def test_hosts_without_atomics_keep_the_old_mapping_path(self):
+    def test_exclusive_pairs_become_compare_and_swap(self):
+        self.assertEqual(self.value("ldxr_value"), 5)
+        self.assertEqual([self.value("stxr_status"), self.value("stxr_memory")], [0, 9])
+        self.assertEqual([self.value("contended_status"), self.value("contended_memory")], [1, 11])
+        self.assertEqual([self.value("unarmed_status"), self.value("unarmed_memory")], [1, 11])
+        self.assertEqual([self.value("ldxp_low"), self.value("ldxp_high")], [1, 2])
+        self.assertEqual([self.value("stxp_status"), self.value("stxp_memory")], [0, 7 * 16 + 8])
+        self.assertEqual(self.value("ldxrb_value"), 0x88)
+        self.assertEqual([self.value("stlxrb_status"), self.value("stlxrb_memory")], [0, 0x11223344556677AB])
+        self.assertEqual(self.value("misaligned"), 0)
+
+    def test_every_host_relocates_high_mappings(self):
         text = PATCH.read_text()
-        self.assertRegex(text, r"\n\+    FEX::HLE::GuestHighMemory::SetHostAtomics\(HostFeatures\.SupportsAtomics\);")
-        self.assertRegex(text, r"\n\+  if \(!HostAtomics \|\| !\(Flags & MAP_FIXED\)")
+        self.assertNotIn("SetHostAtomics", text)
+        self.assertNotIn("HostAtomics", text)
 
     def test_exclusive_accesses_are_never_single_stepped(self):
         self.assertEqual(self.value("exclusive_refused"), 11)
         self.assertEqual(self.value("others_allowed"), 11)
         text = PATCH.read_text()
-        self.assertRegex(text, r"\n\+  if \(!IsLoadStore\(Insn\) \|\| IsLiteralLoad\(Insn\) \|\| IsExclusive\(Insn\)")
+        self.assertRegex(text, r"\n\+  if \(IsExclusive\(Insn\)\) \{\n(?:\+.*\n){3}\+        !EmulateExclusive\(")
 
     def test_high_code_writes_invalidate_every_alias(self):
         text = PATCH.read_text()
@@ -396,6 +480,16 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertEqual(self.value("keeps"), 0)
         text = PATCH.read_text()
         self.assertRegex(text, r"\n\+      if \(Applied && FEX::HLE::GuestHighMemory::DiscardsContents\(advice\)\) \{")
+
+    def test_failed_host_unmap_is_released_later(self):
+        self.assertEqual(self.value("retire_unmap"), 0)
+        self.assertEqual(self.value("retire_pending"), 1)
+        self.assertEqual(self.value("retire_untracked"), 1)
+        self.assertEqual(self.value("retire_host_held"), 1)
+        self.assertEqual(self.value("retire_second"), 0)
+        self.assertEqual(self.value("retire_released"), 0)
+        self.assertEqual(self.value("retire_host_gone"), 1)
+        self.assertEqual(self.value("retire_rest_gone"), 1)
 
     def test_no_replace_probes_reach_the_host(self):
         text = PATCH.read_text()

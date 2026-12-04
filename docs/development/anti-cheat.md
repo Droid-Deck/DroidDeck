@@ -29,8 +29,8 @@ game in Steam always runs it under FEX.
 ## Why the x86-64 build needs its own Wine patches
 
 Android kernels use 39-bit user address spaces. Easy Anti-Cheat's launcher maps fixed memory at
-`0x7001_0000_0000`, which FEX serves from emulated guest pages (`tools/fex/patches/0027`). FEX claims such mappings only on
-hosts with LSE atomics; elsewhere the map fails as in stock FEX. `tools/fex/probes/guest-high-memory.c`
+`0x7001_0000_0000`, which FEX serves from emulated guest pages (`tools/fex/patches/0027`). Exclusive load and store pairs on that
+memory are emulated as a compare-and-swap, so hosts without LSE atomics work too. `tools/fex/probes/guest-high-memory.c`
 checks loads, stores, atomics, iovec system calls, `madvise` and code written through a high alias. The x86-64 Wine
 in DroidDeck-Proton carries `ntdll-fixed-allocations-above-host-address-limit.patch` (fixed mappings above
 the host limit go to the emulator) and `ntdll-keep-libc-in-native-syscall-dispatch-range.patch` (the

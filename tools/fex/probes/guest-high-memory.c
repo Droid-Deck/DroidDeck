@@ -62,11 +62,12 @@ int main(void) {
   ssize_t w = writev(p[1], out, 2);
   memset(high + 12288, 0, 64);
   struct iovec in[2] = {{high + 12288, 3}, {high + 12291, 8}};
-  ssize_t r = readv(p[0], in, 2);
+  ssize_t r = w == 11 ? readv(p[0], in, 2) : -1;
   check("writev-readv", w == 11 && r == 11 && memcmp(high + 12288, "hello world", 11) == 0);
 
-  check("write", write(p[1], "abcdef", 6) == 6);
-  check("read", read(p[0], high + 20000, 6) == 6 && memcmp(high + 20000, "abcdef", 6) == 0);
+  int wrote = write(p[1], "abcdef", 6) == 6;
+  check("write", wrote);
+  check("read", wrote && read(p[0], high + 20000, 6) == 6 && memcmp(high + 20000, "abcdef", 6) == 0);
 
   high[30000] = 7;
   check("madvise-dontneed", madvise(high + 28672, 4096, MADV_DONTNEED) == 0 && high[30000] == 0);
