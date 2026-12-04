@@ -13,19 +13,19 @@ writes to code in them invalidate translated blocks.
 Builds on StonkGuy's anti-cheat emulation from https://github.com/StonkGuy/FEX (eac-2611, MIT).
 ---
  Source/Tools/LinuxEmulation/CMakeLists.txt    |   1 +
- .../LinuxSyscalls/GuestHighMemory.cpp         | 485 ++++++++++++++++++
+ .../LinuxSyscalls/GuestHighMemory.cpp         | 471 ++++++++++++++++++
  .../LinuxSyscalls/GuestHighMemory.h           |  26 +
  .../LinuxSyscalls/SignalDelegator.cpp         |   5 +
  .../LinuxEmulation/LinuxSyscalls/Syscalls.cpp |  30 +-
  .../LinuxSyscalls/SyscallsSMCTracking.cpp     |  60 ++-
  .../LinuxSyscalls/ThreadManager.cpp           |   2 +
  .../LinuxSyscalls/ThreadManager.h             |  12 +
- 8 files changed, 599 insertions(+), 22 deletions(-)
+ 8 files changed, 585 insertions(+), 22 deletions(-)
  create mode 100644 Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
  create mode 100644 Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
 
 diff --git a/Source/Tools/LinuxEmulation/CMakeLists.txt b/Source/Tools/LinuxEmulation/CMakeLists.txt
-index 3f02104ea..acf4c4c13 100644
+index 3f02104..acf4c4c 100644
 --- a/Source/Tools/LinuxEmulation/CMakeLists.txt
 +++ b/Source/Tools/LinuxEmulation/CMakeLists.txt
 @@ -18,6 +18,7 @@ add_library(LinuxEmulation STATIC
@@ -38,10 +38,10 @@ index 3f02104ea..acf4c4c13 100644
    LinuxSyscalls/SyscallsVMATracking.cpp
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
 new file mode 100644
-index 000000000..23781b213
+index 0000000..5be6708
 --- /dev/null
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
-@@ -0,0 +1,485 @@
+@@ -0,0 +1,471 @@
 +#include "LinuxSyscalls/GuestHighMemory.h"
 +#include "LinuxSyscalls/Syscalls.h"
 +#include "LinuxSyscalls/SignalDelegator.h"
@@ -153,18 +153,6 @@ index 000000000..23781b213
 +    SetEntry(Entries, Guest, Size, Host, Code);
 +    Count.store(Entries + 1, std::memory_order_release);
 +    return true;
-+  }
-+
-+  bool OverlapsLocked(uint64_t Address, uint64_t Length) {
-+    const auto Entries = Count.load(std::memory_order_relaxed);
-+    for (uint32_t i = 0; i < Entries; ++i) {
-+      const auto Guest = Regions[i].Guest.load(std::memory_order_relaxed);
-+      const auto Size = Regions[i].Size.load(std::memory_order_relaxed);
-+      if (Guest < Address + Length && Address < Guest + Size) {
-+        return true;
-+      }
-+    }
-+    return false;
 +  }
 +
 +  bool HasRoomLocked(uint64_t Address, uint64_t Length, uint32_t Added) {
@@ -288,7 +276,7 @@ index 000000000..23781b213
 +}
 +
 +bool ClaimsMapping(uint64_t Address, uint64_t Length, int Flags) {
-+  if (!(Flags & (MAP_FIXED | MAP_FIXED_NOREPLACE)) || Length == 0) {
++  if (!(Flags & MAP_FIXED) || (Flags & MAP_FIXED_NOREPLACE) || Length == 0) {
 +    return false;
 +  }
 +  if (Address & (FEXCore::Utils::FEX_PAGE_SIZE - 1)) {
@@ -300,7 +288,7 @@ index 000000000..23781b213
 +
 +uint64_t Map(uint64_t Address, uint64_t Length, int Prot, int Flags, int FD, off_t Offset) {
 +  const auto Size = FEXCore::AlignUp(Length, FEXCore::Utils::FEX_PAGE_SIZE);
-+  const int HostFlags = Flags & ~(MAP_FIXED | MAP_FIXED_NOREPLACE);
++  const int HostFlags = Flags & ~MAP_FIXED;
 +  void* Host = ::mmap(nullptr, Size, Prot, HostFlags, FD, Offset);
 +  if (Host == MAP_FAILED) {
 +    return -errno;
@@ -308,9 +296,7 @@ index 000000000..23781b213
 +
 +  BeginWrite();
 +  int Result = 0;
-+  if ((Flags & MAP_FIXED_NOREPLACE) && OverlapsLocked(Address, Size)) {
-+    Result = -EEXIST;
-+  } else if (!HasRoomLocked(Address, Size, 1)) {
++  if (!HasRoomLocked(Address, Size, 1)) {
 +    Result = -ENOMEM;
 +  } else {
 +    Result = UnmapLocked(Address, Size);
@@ -529,7 +515,7 @@ index 000000000..23781b213
 +} // namespace FEX::HLE::GuestHighMemory
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
 new file mode 100644
-index 000000000..326b1a37d
+index 0000000..326b1a3
 --- /dev/null
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
 @@ -0,0 +1,26 @@
@@ -560,7 +546,7 @@ index 000000000..326b1a37d
 +void ReleaseThread(FEX::HLE::ThreadStateObject* Thread);
 +} // namespace FEX::HLE::GuestHighMemory
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator.cpp
-index efe49dbf1..e8723e8f1 100644
+index efe49db..e8723e8 100644
 --- a/Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator.cpp
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator.cpp
 @@ -7,6 +7,7 @@ $end_info$
@@ -583,7 +569,7 @@ index efe49dbf1..e8723e8f1 100644
  
    if (FaultSafeUserMemAccess::TryHandleSafeFault(Signal, SigInfo, UContext)) {
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
-index 607ab0b97..078faedac 100644
+index 607ab0b..078faed 100644
 --- a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
 @@ -16,6 +16,7 @@ $end_info$
@@ -641,7 +627,7 @@ index 607ab0b97..078faedac 100644
    case 255: Result = std::invoke(Def.Ptr1, Frame, GetArg(Is64Bit, Frame, 0)); break;
    default:
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
-index f9e85a26f..ad4106d51 100644
+index f9e85a2..ad4106d 100644
 --- a/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
 @@ -21,6 +21,7 @@ $end_info$
@@ -788,7 +774,7 @@ index f9e85a26f..ad4106d51 100644
  
      TrackMprotect(Thread, addr, len, prot);
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.cpp
-index e13cb1ca9..49df38c30 100644
+index e13cb1c..49df38c 100644
 --- a/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.cpp
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.cpp
 @@ -1,6 +1,7 @@
@@ -808,7 +794,7 @@ index e13cb1ca9..49df38c30 100644
    FEX::HLE::_SyscallHandler->SeccompEmulator.FreeSeccompFilters(Thread);
  
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.h b/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.h
-index 657de6ceb..16ef19209 100644
+index 657de6c..16ef192 100644
 --- a/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.h
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.h
 @@ -103,6 +103,18 @@ struct ThreadStateObject : public FEXCore::Allocator::FEXAllocOperators {
