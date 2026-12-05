@@ -976,7 +976,8 @@
     <string name="setup_game_debug_logs_hint">Include Proton, Wine and graphics diagnostics on the next game launch. Turns itself off when that session ends. Can reduce performance and use more storage.</string>
     <string name="setup_game_debug_logs_restart">Restart this session to save game debug logs</string>
     <string name="setup_logging_update_failed">Couldn\'t update logging. Check the switch and try again.</string>
-    <string name="setup_agent_commands">Debugging tools</string>
+    <string name="setup_agent_commands" translatable="false">droiddeckctl</string>
+    <string name="setup_agent_commands_hint">Allow command-line control of DroidDeck sessions, input, and logs.</string>
     <string name="setup_graphics_logs">Detailed graphics logs</string>
     <string name="setup_steam_gpu_drawing">Steam interface: GPU drawing</string>
     <string name="setup_steam_gpu_drawing_hint">With the Xclipse driver pair, Steam draws its pages in software (GPU drawing showed broken tiles). Turn on for a faster Steam interface if it looks right on this phone.</string>
@@ -4460,7 +4461,12 @@
     <string name="settings_place_drawer">In-game menu</string>
     <string name="settings_place_sheet">Steam or Desktop options (swipe up)</string>
     <string name="settings_place_steam_qam">Steam quick menu (•••)</string>
-    <string name="dev_group_logs">Logs</string>
+    <string name="dev_group_diagnostics">Diagnostics</string>
+    <string name="dev_group_previews">UI previews</string>
+    <string name="dev_group_log_files">Log files</string>
+    <string name="dev_group_reset">Reset</string>
+    <string name="dev_log_manage_hint">Share, save, or delete individual session logs.</string>
+    <string name="dev_harness_overlay_hint">Show Dev Harness over the launcher and games.</string>
     <string name="dev_ui_zoo">UI zoo</string>
     <string name="dev_ui_zoo_hint">Screens that are hard to reach, shown only when you pick one</string>
     <string name="dev_ui_zoo_open">Open</string>
@@ -4509,7 +4515,8 @@
     <string name="rail_sync">Syncthing</string>
     <string name="downloads_settings">Download settings</string>
     <string name="dev_tools_title">Developer tools</string>
-    <string name="dev_tools_hint">Agent, graphics logs and other tools for testing DroidDeck</string>
+    <string name="dev_tools_show">Show developer tools</string>
+    <string name="dev_tools_hint">Show advanced testing and diagnostics controls.</string>
     <string name="sheet_lip">Options</string>
     <string name="sheet_scope_steam">Steam defaults · used each time Steam starts</string>
     <string name="sheet_scope_desktop">Desktop defaults · used each time Desktop starts</string>

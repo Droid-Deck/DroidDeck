@@ -526,7 +526,7 @@ fun SettingsGroup(title: String, compact: Boolean = false, detail: String? = nul
 }
 
 @Composable
-fun SettingsRow(label: String, hint: String?, highlighted: Boolean = false, hintLines: Int? = null, stacked: Boolean = false, tightControlSpacing: Boolean = false, control: @Composable () -> Unit) {
+fun SettingsRow(label: String, hint: String?, highlighted: Boolean = false, hintLines: Int? = null, stacked: Boolean = false, tightControlSpacing: Boolean = false, sideBySide: Boolean = false, control: @Composable () -> Unit) {
     val compact = LocalCompactSettings.current
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
@@ -536,7 +536,7 @@ fun SettingsRow(label: String, hint: String?, highlighted: Boolean = false, hint
             lineHeight = if (compact) 14.sp else androidx.compose.ui.unit.TextUnit.Unspecified,
             minLines = hintLines ?: 1, maxLines = hintLines ?: Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
     }
-    if (compact && !stacked) Column(
+    if (compact && !stacked && !sideBySide) Column(
         modifier = Modifier.searchTarget(label).fillMaxWidth().background(bg).padding(horizontal = 10.dp, vertical = 6.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -545,7 +545,7 @@ fun SettingsRow(label: String, hint: String?, highlighted: Boolean = false, hint
             control()
         }
         if (hint != null || hintLines != null) hintText(11.sp)
-    } else if (stacked || LocalNarrowPane.current) Column(
+    } else if (stacked || (LocalNarrowPane.current && !sideBySide)) Column(
         modifier = Modifier.searchTarget(label).fillMaxWidth().background(bg).padding(
             horizontal = if (compact) 10.dp else 14.dp,
             vertical = if (tightControlSpacing) 2.dp else if (compact) 6.dp else 12.dp),
@@ -613,8 +613,8 @@ fun UncertainMark(description: String) {
 }
 
 @Composable
-fun ToggleRow(host: MenuHost, key: String, label: String, hint: String?, checked: Boolean, enabled: Boolean = true, chipModifier: Modifier = Modifier, onChange: (Boolean) -> Unit) =
-    SettingsRow(label, hint) {
+fun ToggleRow(host: MenuHost, key: String, label: String, hint: String?, checked: Boolean, enabled: Boolean = true, chipModifier: Modifier = Modifier, sideBySide: Boolean = false, onChange: (Boolean) -> Unit) =
+    SettingsRow(label, hint, sideBySide = sideBySide) {
         ToggleSwitch(checked, enabled, label, chipModifier.testTag("setting-$key")) { host.open = null; onChange(it) }
     }
 
@@ -774,8 +774,10 @@ fun MultiRow(
 }
 
 @Composable
-fun ActionRow(label: String, hint: String?, button: String, onClick: () -> Unit, progress: Float? = null, modifier: Modifier = Modifier) {
-    SettingsRow(label, hint) { SecondaryButton(button, modifier = modifier, progress = progress, onClick = onClick) }
+fun ActionRow(label: String, hint: String?, button: String, onClick: () -> Unit, progress: Float? = null, modifier: Modifier = Modifier, sideBySide: Boolean = false) {
+    SettingsRow(label, hint, sideBySide = sideBySide) {
+        SecondaryButton(button, compact = sideBySide, modifier = modifier, progress = progress, onClick = onClick)
+    }
 }
 
 @Composable
