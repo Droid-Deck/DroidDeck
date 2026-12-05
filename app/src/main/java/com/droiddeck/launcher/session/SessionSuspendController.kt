@@ -321,7 +321,9 @@ internal class SessionSuspendController(
         addSnapshot(records, root, helpers)
         // A restore that finished after the last resume stopped waiting is counted before its marker goes; one
         // still reading is not asked to spill again.
-        spilledTargets = spilledTargets.filterNot { settled(control, it) }
+        val (done, still) = spilledTargets.partition { settled(control, it) }
+        release(control, done)
+        spilledTargets = still
         val targets = preloaded(records.values).filterNot { it in spilledTargets }
         if (targets.isEmpty()) return
         targets.forEach { ackFile(control, "ack", it).delete(); ackFile(control, "restored", it).delete() }
@@ -342,10 +344,11 @@ internal class SessionSuspendController(
             total += kb
             kb > 0L
         }
-        // A process that answered 0 paged out to zram instead and has no spill to release. One that has not
-        // answered may still be writing: it is waited for like a spilled one, its acknowledgement kept.
-        val unanswered = targets.filter { (acks[it] ?: -1L) < 0L && !isGone(it) }
-        spillAsked = spillAsked.filterNot { acks[it] == 0L }
+        // A process that answered 0 paged out to zram instead and has no spill to release. One whose handler
+        // started (its acknowledgement is there, still empty) may still be writing: it is waited for like a
+        // spilled one, its acknowledgement kept. One with no acknowledgement at all has no handler and was never held.
+        val unanswered = targets.filter { (acks[it] ?: -1L) < 0L && ackFile(control, "ack", it).exists() && !isGone(it) }
+        spillAsked = spillAsked.filterNot { it in targets && (acks[it] == 0L || !ackFile(control, "ack", it).exists()) }
         spilledTargets = (spilledTargets + written + unanswered).distinct()
         pagedOutTargets = (pagedOutTargets + targets.filter { acks[it] == 0L }).distinct()
         targets.filterNot { it in unanswered }.forEach { ackFile(control, "ack", it).delete() }
@@ -356,6 +359,17 @@ internal class SessionSuspendController(
     private fun settled(control: File, record: ProcessRecord) =
         readAck(ackFile(control, "restored", record)) != null || readAck(ackFile(control, "ack", record)) == 0L ||
             isGone(record)
+
+    // Settled targets stop being tracked; one that fell back to zram late is read back like any paged-out one.
+    private fun release(control: File, settledTargets: List<ProcessRecord>) {
+        val lateZram = settledTargets.filter { readAck(ackFile(control, "ack", it)) == 0L && !isGone(it) }
+        pagedOutTargets = (pagedOutTargets + lateZram).distinct()
+        spillAsked = spillAsked.filterNot { it in settledTargets }
+        settledTargets.forEach {
+            ackFile(control, "restored", it).delete()
+            ackFile(control, "ack", it).delete()
+        }
+    }
 
     private fun resumeFile(control: File) = File(control.parentFile, "${control.name}.resume")
 
@@ -401,10 +415,7 @@ internal class SessionSuspendController(
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         }
-        targets.filterNot { it in waiting }.forEach {
-            ackFile(control, "restored", it).delete()
-            ackFile(control, "ack", it).delete()
-        }
+        release(control, targets.filterNot { it in waiting })
         spilledTargets = waiting.toList()
         restored(targets.size, waiting.size, memoryKb(targets).first, nowMillis() - start)
         return waiting.isEmpty()

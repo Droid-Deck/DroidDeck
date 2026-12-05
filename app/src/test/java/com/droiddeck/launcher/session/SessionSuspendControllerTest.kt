@@ -205,6 +205,28 @@ class SessionSuspendControllerTest {
         assertTrue(fixture.game.threads.none { it.state == 't' || it.state == 'T' })
     }
 
+    @Test fun aGuestWithoutTheSpillHandlerIsNotWaitedForOnResume() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.handlerReplaced = true
+        fixture.controller.freeze(pageOut = true, spill = true) { }
+        File(fixture.control.parentFile, ".dd-zram.resume.new").mkdirs()
+        fixture.controller.resume { assertTrue(it) }
+        assertTrue(fixture.restores.isEmpty())
+    }
+
+    @Test fun aLateFallbackToZramIsReadBack() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.spillSilent = true
+        fixture.controller.freeze(pageOut = true, spill = true) { }
+        fixture.spillSilent = false
+        fixture.spillFallsBack = true
+        fixture.advance(1_000L)
+        fixture.controller.resume { assertTrue(it) }
+        assertEquals(1, fixture.pagedIn.size)
+    }
+
     @Test fun aGuestThatFellBackToZramResumesWhenTheCountCannotBeWritten() {
         val fixture = fixture(17)
         fixture.control.writeText("0")
@@ -692,7 +714,10 @@ class SessionSuspendControllerTest {
                 }?.state = 't'
             } else if (signal == URG) {
                 if (request?.startsWith("4") == true) {
-                    spilling = true
+                    if (!handlerReplaced) {
+                        spilling = true
+                        File(control.parentFile, "${control.name}.ack.$GAME").writeText("")
+                    }
                     spilledBase = request.substringAfter(' ', "0").trim()
                 }
                 else if (request == "0") { pagingOut = false; pagingIn = true } else pagingOut = true
