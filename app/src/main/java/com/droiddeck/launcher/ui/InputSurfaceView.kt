@@ -132,12 +132,12 @@ class InputSurfaceView(
         if (over == null) owners.remove(pointer) else { owners[pointer] = over; over.press(pointer, true) }
     }
 
-    private fun cancelOwners(event: MotionEvent, touchesOnly: Boolean = true) {
+    private fun cancelOwners(event: MotionEvent) {
         if (owners.isEmpty()) return
         val views = owners.values.distinct()
         owners.clear()
         for (view in views) {
-            if (view is HoldButton) { if (touchesOnly) view.cancelTouches() else view.cancel(); continue }
+            if (view is HoldButton) { view.cancelTouches(); continue }
             val cancel = MotionEvent.obtain(event.downTime, event.eventTime, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
             try { view.dispatchTouchEvent(cancel) } finally { cancel.recycle() }
         }
@@ -175,7 +175,8 @@ class InputSurfaceView(
     fun releaseInputs() {
         val now = android.os.SystemClock.uptimeMillis()
         val cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
-        try { cancelOwners(cancel, touchesOnly = false) } finally { cancel.recycle() }
+        try { cancelOwners(cancel) } finally { cancel.recycle() }
+        customCanvas?.let { canvas -> for (i in 0 until canvas.childCount) (canvas.getChildAt(i) as? HoldButton)?.cancel() }
         forwardedPointers = 0
         elementSources.forEach { it.release() }
     }

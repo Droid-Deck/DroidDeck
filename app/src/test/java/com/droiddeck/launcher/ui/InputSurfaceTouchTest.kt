@@ -104,6 +104,22 @@ class InputSurfaceTouchTest {
         assertFalse(state().isDown(PadState.A))
     }
 
+    @Test fun releasingAllInputLetsGoOfAnOutsideHold() {
+        val surface = view.inputSurface
+        val button = (surface.javaClass.getDeclaredField("customCanvas").also { it.isAccessible = true }.get(surface) as ViewGroup).getChildAt(0)
+        fun lit() = button.javaClass.getDeclaredMethod("getHighlighted").also { it.isAccessible = true }.invoke(button) as Boolean
+
+        assertTrue(surface.hold(a.id, 0, true))
+        view.releaseAll()
+        assertFalse(state().isDown(PadState.A))
+        assertFalse(lit())
+        touch(MotionEvent.ACTION_DOWN, 1 to (800f to 240f))
+        assertTrue(state().isDown(PadState.A))
+        touch(MotionEvent.ACTION_UP, 1 to (800f to 240f))
+        assertTrue(surface.hold(a.id, 0, false))
+        assertFalse(state().isDown(PadState.A))
+    }
+
     @Test fun aCancelledOutsideHoldDoesNotRunTheButtonsCommand() {
         val surface = view.inputSurface
         assertTrue(surface.hold(keyboard.id, 0, true))
