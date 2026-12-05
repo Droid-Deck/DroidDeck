@@ -773,6 +773,20 @@ class ZramPreloadTest(unittest.TestCase):
         self.assertEqual([1], out["trimmed"], out)
         self.assertEqual([1], out["named"], out)
 
+    def test_loads_at_runtime_without_spare_static_tls(self):
+        loader = self.dir / "loader"
+        source = self.dir / "loader.c"
+        source.write_text("#include <dlfcn.h>\n#include <stdio.h>\n"
+                          "int main(int c, char **v) { (void)c; void *h = dlopen(v[1], RTLD_NOW);"
+                          " puts(h ? \"loaded\" : dlerror()); return h == NULL; }\n")
+        subprocess.run(["cc", "-O2", "-o", str(loader), str(source), "-ldl"], check=True)
+        environment = dict(os.environ, GLIBC_TUNABLES="glibc.rtld.optional_static_tls=0")
+        environment.pop("LD_PRELOAD", None)
+        result = subprocess.run([str(loader), str(self.lib)], env=environment, capture_output=True, text=True,
+                                timeout=60)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertEqual("loaded", result.stdout.strip())
+
 
 if __name__ == "__main__":
     unittest.main()

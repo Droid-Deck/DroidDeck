@@ -542,7 +542,7 @@ static int zr_start(void) {
   return 0;
 }
 
-static __thread volatile unsigned char *zr_dispatch __attribute__((tls_model("initial-exec")));
+static __thread volatile unsigned char *zr_dispatch;
 
 int prctl(int option, ...) {
   va_list ap;
