@@ -119,10 +119,10 @@ On an ARMv8.0 phone or handheld (no `atomics` in `/proc/cpuinfo`):
 3. In the default-mode run, check that `lse_emu.log` contains `start` and `exit` records,
    and that the affected process's `exit` record has a nonzero `traps=` value. Confirm there are
    no `patched` records. Summarise events with `cut -d' ' -f2 lse_emu.log | sort | uniq -c`.
-   Then repeat with `LSE_EMU_PATCH=1` explicitly set in the session environment. Under the
-   test APK's SDK 34 configuration, `mprotect-failed` is expected and patching is not required
-   to succeed; do not require `patched` records for this run. `unhandled` means an instruction
-   the library does not cover, and `no-arena` also means sites left on the trap path.
+   Then repeat with `LSE_EMU_PATCH=1` explicitly set in the session environment and confirm
+   that `mprotect-failed` records appear. Under the test APK's SDK 34 configuration, patching is
+   expected to be blocked, so `patched` records are not required for this run. `unhandled` means
+   an instruction the library does not cover, and `no-arena` also means sites left on the trap path.
 4. Compare UI responsiveness against an ARMv8.2 device, and note any `lse_emu: unhandled`
    lines in `session.log`.
 
