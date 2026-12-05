@@ -22,9 +22,6 @@
 #ifndef HWCAP_ATOMICS
 #define HWCAP_ATOMICS (1UL << 8)
 #endif
-#ifndef PR_GET_SECCOMP
-#define PR_GET_SECCOMP 21
-#endif
 #ifndef SA_RESTORER
 #define SA_RESTORER 0x04000000
 #endif
@@ -1044,18 +1041,13 @@ __attribute__((constructor)) static void init(void) {
 
     const char *p = getenv("LSE_EMU_PATCH");
     stats = getenv("LSE_EMU_STATS") != NULL;
-    long inherited_seccomp_mode = sc(SYS_prctl, PR_GET_SECCOMP, 0, 0, 0, 0, 0);
     /* LSE_EMU_PATCH=1 is an explicit opt-in to code modification. If a
        restrictive seccomp filter was inherited, patching may fail or the
        process may be terminated when mmap/mprotect is denied. Trap-only mode
        remains the default; hooks veto patching when this process installs a
-       filter later. Do not treat seccomp_filter_installed as an inventory of
-       filters inherited before the constructor ran. */
+       filter later. */
     if (p && p[0] == '1' && !skipped() &&
         !__atomic_load_n(&seccomp_filter_installed, __ATOMIC_ACQUIRE)) {
-        if (inherited_seccomp_mode > 0) {
-            /* Explicit patch-mode opt-in accepts the inherited-filter risk. */
-        }
         refresh_ranges();
         if (!__atomic_load_n(&seccomp_filter_installed, __ATOMIC_ACQUIRE))
             __atomic_store_n(&patch_enabled, 1, __ATOMIC_RELEASE);
