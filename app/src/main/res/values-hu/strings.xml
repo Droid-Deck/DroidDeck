@@ -2315,7 +2315,6 @@
     <string name="adbpair_waiting_text">Kapcsolja be a vezeték nélküli hibakeresést, majd koppintson az „Eszköz párosítása párosítási kóddal” lehetőségre.</string>
     <string name="adbpair_waiting_long">Kapcsolja be a vezeték nélküli hibakeresést, majd koppintson az „Eszköz párosítása párosítási kóddal” lehetőségre. Maradjon a Beállításokban: a kód ebbe az értesítésbe kerül.</string>
     <string name="adbpair_code_label">6 számjegyű párosítási kód</string>
-    <string name="adbpair_code_hint">Koppintson a Kód megadására, és írja be a Beállításokban megjelenő 6 számjegyet.</string>
     <string name="adbpair_title_code">Adja meg a Wi-Fi párosítási kódot</string>
     <string name="adbpair_title_retry">Próbálja meg újra a kódot</string>
     <string name="adbpair_enter_code">Kód megadása</string>

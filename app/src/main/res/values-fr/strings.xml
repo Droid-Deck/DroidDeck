@@ -2340,7 +2340,6 @@
     <string name="adbpair_waiting_text">Activez le débogage sans fil, puis appuyez sur « Associer l\'appareil avec un code d\'appairage ».</string>
     <string name="adbpair_waiting_long">Activez le débogage sans fil, puis appuyez sur « Associer l\'appareil avec un code d\'appairage ». Restez dans les paramètres : le code se saisit dans cette notification.</string>
     <string name="adbpair_code_label">Code d\'appairage à 6 chiffres</string>
-    <string name="adbpair_code_hint">Appuyez sur « Saisir le code » et tapez les 6 chiffres affichés dans les paramètres.</string>
     <string name="adbpair_title_code">Saisissez le code d\'appairage Wi-Fi</string>
     <string name="adbpair_title_retry">Saisissez à nouveau le code</string>
     <string name="adbpair_enter_code">Saisir le code</string>

@@ -157,6 +157,13 @@ DroidDeck is [GPL-3.0](LICENSE). Steam and Proton belong to Valve Corporation. V
 
 </details>
 
+<details>
+<summary><b>Setup and tools</b></summary>
+
+- The wireless debugging pairing keypad was inspired by Ryan Retro’s Handheld Toolkit.
+
+</details>
+
 ## Star history
 
 <a href="https://www.star-history.com/#Droid-Deck/DroidDeck&Date">

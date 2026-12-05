@@ -2411,7 +2411,6 @@
     <string name="adbpair_waiting_text">Activa la Depuración inalámbrica y toca “Vincular dispositivo con código de vinculación”.</string>
     <string name="adbpair_waiting_long">Activa la Depuración inalámbrica y toca “Vincular dispositivo con código de vinculación”. Quédate en Ajustes: el código se ingresa en esta notificación.</string>
     <string name="adbpair_code_label">Código de vinculación de 6 dígitos</string>
-    <string name="adbpair_code_hint">Toca Ingresar código y escribe los 6 dígitos que muestra Ajustes.</string>
     <string name="adbpair_title_code">Ingresa el código de vinculación Wi-Fi</string>
     <string name="adbpair_title_retry">Vuelve a probar el código</string>
     <string name="adbpair_enter_code">Ingresar código</string>

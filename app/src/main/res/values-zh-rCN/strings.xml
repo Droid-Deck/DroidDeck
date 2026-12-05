@@ -2367,7 +2367,6 @@
     <string name="adbpair_waiting_text">开启无线调试，然后点按“使用配对码配对设备”。</string>
     <string name="adbpair_waiting_long">开启无线调试，然后点按“使用配对码配对设备”。请停留在“设置”中：配对码在此通知中输入。</string>
     <string name="adbpair_code_label">6 位配对码</string>
-    <string name="adbpair_code_hint">点按“输入配对码”，然后输入“设置”中显示的 6 位数字。</string>
     <string name="adbpair_title_code">输入 Wi-Fi 配对码</string>
     <string name="adbpair_title_retry">请重新输入配对码</string>
     <string name="adbpair_enter_code">输入配对码</string>

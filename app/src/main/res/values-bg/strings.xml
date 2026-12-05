@@ -2315,7 +2315,6 @@
     <string name="adbpair_waiting_text">Включи безжичното отстраняване на грешки, после докосни „Чифтосване на устройство с код за чифтосване“.</string>
     <string name="adbpair_waiting_long">Включи безжичното отстраняване на грешки, после докосни „Чифтосване на устройство с код за чифтосване“. Остани в Настройки: кодът ще се появи в това известие.</string>
     <string name="adbpair_code_label">6-цифрен код за чифтосване</string>
-    <string name="adbpair_code_hint">Докосни „Въвеждане на код“ и напиши 6-те цифри, показани в Настройки.</string>
     <string name="adbpair_title_code">Въведи кода за чифтосване по Wi-Fi</string>
     <string name="adbpair_title_retry">Опитай кода отново</string>
     <string name="adbpair_enter_code">Въвеждане на код</string>

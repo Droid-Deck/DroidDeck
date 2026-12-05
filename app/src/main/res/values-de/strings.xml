@@ -2307,7 +2307,6 @@
     <string name="adbpair_waiting_text">Aktiviere Debugging über WLAN und tippe dann auf „Gerät mit Kopplungscode koppeln“.</string>
     <string name="adbpair_waiting_long">Aktiviere Debugging über WLAN und tippe dann auf „Gerät mit Kopplungscode koppeln“. Bleib in den Einstellungen: Der Code wird in dieser Benachrichtigung eingegeben.</string>
     <string name="adbpair_code_label">6-stelliger Kopplungscode</string>
-    <string name="adbpair_code_hint">Tippe auf „Code eingeben“ und gib die 6 Ziffern aus den Einstellungen ein.</string>
     <string name="adbpair_title_code">WLAN-Kopplungscode eingeben</string>
     <string name="adbpair_title_retry">Code noch einmal eingeben</string>
     <string name="adbpair_enter_code">Code eingeben</string>
