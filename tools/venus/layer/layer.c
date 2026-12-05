@@ -784,6 +784,17 @@ static const struct hook device_hooks[] = {
 
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDeviceProcAddr(VkDevice device, const char *name);
 
+static PFN_vkVoidFunction next_device_proc(const struct device *dev, VkDevice device, const char *name)
+{
+    PFN_vkVoidFunction next = dev->gdpa(device, name);
+    static const char *const suffixes[] = {"KHR", "EXT"};
+    char alias[256];
+    for (size_t i = 0; !next && dev->active && i < sizeof(suffixes) / sizeof(suffixes[0]); i++)
+        if (snprintf(alias, sizeof(alias), "%s%s", name, suffixes[i]) < (int)sizeof(alias))
+            next = dev->gdpa(device, alias);
+    return next;
+}
+
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDeviceProcAddr(VkDevice device, const char *name)
 {
     if (!strcmp(name, "vkGetDeviceProcAddr"))
@@ -793,7 +804,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDeviceProcAddr(VkDevice devic
         return NULL;
     if (!strcmp(name, "vkDestroyDevice"))
         return (PFN_vkVoidFunction)DestroyDevice;
-    PFN_vkVoidFunction next = dev->gdpa(device, name);
+    PFN_vkVoidFunction next = next_device_proc(dev, device, name);
     if (!next)
         return NULL;
     for (size_t i = 0; i < sizeof(device_hooks) / sizeof(device_hooks[0]); i++) {
