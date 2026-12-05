@@ -21,9 +21,21 @@ internal fun ScalingFilterMenu(
     hasGameOverride: Boolean,
     onPick: (Int) -> Unit,
     onResetGame: () -> Unit,
+    gameName: String? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 8.dp)) {
+        val selectedLabel = options.firstOrNull { it.first == mode }?.second ?: mode.toString()
+        Text(
+            stringResource(
+                if (hasGameOverride) R.string.display_filter_game_profile else R.string.display_filter_default_profile,
+                if (hasGameOverride) gameName.orEmpty() else selectedLabel,
+                selectedLabel,
+            ),
+            color = colors.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(bottom = 6.dp),
+        )
         options.forEachIndexed { index, (option, label) ->
             val selected = mode == option
             val pick = { onPick(option) }
