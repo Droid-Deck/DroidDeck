@@ -107,12 +107,21 @@ object SessionFiles {
     }
 
     private val STAGE_LOCK = Any()
+    @Volatile private var activeSessionLseEmu: String? = null
 
     fun stage(context: Context, root: File, startsSession: Boolean = false) =
         stage(context, root, startsSession, lseEmu = null)
 
     fun stage(context: Context, root: File, startsSession: Boolean, lseEmu: String?) =
-        synchronized(STAGE_LOCK) { stageNow(context, root, startsSession, lseEmu) }
+        synchronized(STAGE_LOCK) {
+            val selection = if (startsSession) {
+                activeSessionLseEmu = lseEmu
+                lseEmu
+            } else {
+                lseEmu ?: activeSessionLseEmu
+            }
+            stageNow(context, root, startsSession, selection)
+        }
 
     private fun stageNow(context: Context, root: File, startsSession: Boolean, lseEmu: String?) {
         if (DesktopCatalog.desktopInstalled(root) && !DesktopCatalog.desktopFromPack(root)) try { DesktopCatalog.cleanLegacy(context) }
