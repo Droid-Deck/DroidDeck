@@ -607,30 +607,43 @@ static void resolve(void) {
     if (!real_syscall)         real_syscall         = dlsym(RTLD_NEXT, "syscall");
 }
 
-static volatile int active, app_valid, app_replaced;
-static void *app_h;
-static unsigned long app_f;
-static sigset_t app_mask;
+static volatile int active, app_replaced;
+struct app_action { void *h; unsigned long f; sigset_t mask; int valid; };
+/* Snapshots are immutable and retained while signal handlers may read them. */
+static struct app_action default_app_action;
+static struct app_action early_app_action;
+static struct app_action *volatile current_app_action = &default_app_action;
 struct ksa { void *h; unsigned long f; void *restorer; uint64_t mask; };
 static struct ksa early_previous;
 static volatile int early_saved_valid, early_disabled;
+static struct app_action *load_app_action(void) {
+    return __atomic_load_n(&current_app_action, __ATOMIC_ACQUIRE);
+}
+static int publish_app_action(void *h, unsigned long flags, const sigset_t *mask, int valid) {
+    struct app_action *next = malloc(sizeof *next);
+    if (!next) { errno = ENOMEM; return -1; }
+    next->h = h; next->f = flags; next->mask = *mask; next->valid = valid;
+    __atomic_store_n(&current_app_action, next, __ATOMIC_RELEASE);
+    return 0;
+}
+static void reset_app_action(void) {
+    __atomic_store_n(&current_app_action, &default_app_action, __ATOMIC_RELEASE);
+}
 
 int sigaction(int sig, const struct sigaction *act, struct sigaction *old) {
     resolve();
     if (!active || sig != SIGILL) return real_sigaction(sig, act, old);
+    struct app_action *snapshot = load_app_action();
     if (old) {
         memset(old, 0, sizeof *old);
-        if (app_valid) {
-            old->sa_sigaction = app_h;
-            old->sa_flags = (int)(app_f & ~(unsigned long)SA_RESTORER);
-            old->sa_mask = app_mask;
+        if (snapshot->valid) {
+            old->sa_sigaction = snapshot->h;
+            old->sa_flags = (int)(snapshot->f & ~(unsigned long)SA_RESTORER);
+            old->sa_mask = snapshot->mask;
         } else old->sa_handler = SIG_DFL;
     }
     if (act) {
-        app_h = (void *)act->sa_sigaction;
-        app_f = (unsigned long)act->sa_flags;
-        app_mask = act->sa_mask;
-        app_valid = 1;
+        if (publish_app_action((void *)act->sa_sigaction, (unsigned long)act->sa_flags, &act->sa_mask, 1) < 0) return -1;
         app_replaced = 1;
     }
     return 0;
@@ -689,20 +702,19 @@ long syscall(long n, ...) {
         if (n == SYS_rt_sigaction && a[0] == SIGILL) {
             if (a[3] != 8) { errno = EINVAL; return -1; }
             struct ksa *act = (struct ksa *)a[1], *old = (struct ksa *)a[2];
+            struct app_action *snapshot = load_app_action();
             if (old) {
                 memset(old, 0, sizeof *old);
-                if (app_valid) {
-                    old->h = app_h;
-                    old->f = app_f;
-                    memcpy(&old->mask, &app_mask, sizeof old->mask);
+                if (snapshot->valid) {
+                    old->h = snapshot->h; old->f = snapshot->f;
+                    memcpy(&old->mask, &snapshot->mask, sizeof old->mask);
                 }
             }
             if (act) {
-                app_h = act->h;
-                app_f = act->f;
-                memset(&app_mask, 0, sizeof app_mask);
-                memcpy(&app_mask, &act->mask, sizeof act->mask);
-                app_valid = 1;
+                sigset_t mask;
+                memset(&mask, 0, sizeof mask);
+                memcpy(&mask, &act->mask, sizeof act->mask);
+                if (publish_app_action(act->h, act->f, &mask, 1) < 0) return -1;
                 app_replaced = 1;
             }
             return 0;
@@ -731,10 +743,10 @@ long syscall(long n, ...) {
 static __thread volatile sig_atomic_t forwarding_app_handler;
 static __thread uintptr_t forwarding_app_stack;
 
-static void forward_app_sigill(void *h, unsigned long flags, int sig,
-                               siginfo_t *si, void *ctx) {
+static void forward_app_sigill(void *h, unsigned long flags, const sigset_t *mask_set,
+                               int sig, siginfo_t *si, void *ctx) {
     uint64_t mask = 0, oldmask = 0;
-    memcpy(&mask, &app_mask, sizeof mask);
+    memcpy(&mask, mask_set, sizeof mask);
     if (!(flags & SA_NODEFER)) mask |= 1ULL << (SIGILL - 1);
     long blocked = sc(SYS_rt_sigprocmask, SIG_BLOCK, (long)&mask,
                       (long)&oldmask, 8, 0, 0);
@@ -772,15 +784,12 @@ static void on_sigill(int sig, siginfo_t *si, void *ctx) {
         }
         /* With SA_NODEFER, a nested application-generated SIGILL may be
            delivered recursively; otherwise the forwarded mask keeps it pending. */
-        void *h = app_h;
-        unsigned long flags = app_f;
-        if (app_valid && h == (void *)SIG_IGN) return;
-        if (app_valid && h != (void *)SIG_DFL && h != (void *)SIG_IGN) {
-            if (flags & SA_RESETHAND) {
-                app_valid = 0; app_h = (void *)SIG_DFL; app_f = 0;
-            }
-            forward_app_sigill(h, flags, sig, si, ctx);
-            if (!app_valid) memset(&app_mask, 0, sizeof app_mask);
+        struct app_action *snapshot = load_app_action();
+        void *h = snapshot->h; unsigned long flags = snapshot->f;
+        if (snapshot->valid && h == (void *)SIG_IGN) return;
+        if (snapshot->valid && h != (void *)SIG_DFL && h != (void *)SIG_IGN) {
+            if (flags & SA_RESETHAND) reset_app_action();
+            forward_app_sigill(h, flags, &snapshot->mask, sig, si, ctx);
             return;
         }
         struct ksa dfl = { (void *)SIG_DFL, 0, 0, 0 };
@@ -820,14 +829,11 @@ static void on_sigill(int sig, siginfo_t *si, void *ctx) {
         return;
     }
 
-    void *h = app_h;
-    unsigned long flags = app_f;
-    if (app_valid && h != (void *)SIG_DFL && h != (void *)SIG_IGN) {
-        if (flags & SA_RESETHAND) {
-            app_valid = 0; app_h = (void *)SIG_DFL; app_f = 0;
-        }
-        forward_app_sigill(h, flags, sig, si, ctx);
-        if (!app_valid) memset(&app_mask, 0, sizeof app_mask);
+    struct app_action *snapshot = load_app_action();
+    void *h = snapshot->h; unsigned long flags = snapshot->f;
+    if (snapshot->valid && h != (void *)SIG_DFL && h != (void *)SIG_IGN) {
+        if (flags & SA_RESETHAND) reset_app_action();
+        forward_app_sigill(h, flags, &snapshot->mask, sig, si, ctx);
         return;
     }
     struct ksa dfl = { (void *)SIG_DFL, 0, 0, 0 };
@@ -845,11 +851,11 @@ static void (*early_install(uint64_t hwcap))(void) {
         struct ksa k = { (void *)on_sigill, SA_SIGINFO | SA_ONSTACK | SA_NODEFER, 0, 0 };
         if (sc(SYS_rt_sigaction, SIGILL, (long)&k, (long)&early_previous, 8, 0, 0) == 0) {
             early_saved_valid = 1;
-            app_h = early_previous.h;
-            app_f = early_previous.f;
-            memset(&app_mask, 0, sizeof app_mask);
-            memcpy(&app_mask, &early_previous.mask, sizeof early_previous.mask);
-            app_valid = early_previous.h != (void *)SIG_DFL;
+            early_app_action.h = early_previous.h; early_app_action.f = early_previous.f;
+            memset(&early_app_action.mask, 0, sizeof early_app_action.mask);
+            memcpy(&early_app_action.mask, &early_previous.mask, sizeof early_previous.mask);
+            early_app_action.valid = early_previous.h != (void *)SIG_DFL;
+            __atomic_store_n(&current_app_action, &early_app_action, __ATOMIC_RELEASE);
             active = 1;
         }
     }
@@ -890,12 +896,13 @@ static void disable_early(void) {
     if (!active) return;
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);
+    struct app_action *snapshot = load_app_action();
     if (app_replaced) {
-        if (app_valid) {
-            if (app_f & SA_SIGINFO) sa.sa_sigaction = app_h;
-            else sa.sa_handler = app_h;
-            sa.sa_flags = (int)(app_f & ~(unsigned long)SA_RESTORER);
-            sa.sa_mask = app_mask;
+        if (snapshot->valid) {
+            if (snapshot->f & SA_SIGINFO) sa.sa_sigaction = snapshot->h;
+            else sa.sa_handler = snapshot->h;
+            sa.sa_flags = (int)(snapshot->f & ~(unsigned long)SA_RESTORER);
+            sa.sa_mask = snapshot->mask;
         } else sa.sa_handler = SIG_DFL;
     } else if (early_saved_valid) {
         if (early_previous.f & SA_SIGINFO) sa.sa_sigaction = early_previous.h;
