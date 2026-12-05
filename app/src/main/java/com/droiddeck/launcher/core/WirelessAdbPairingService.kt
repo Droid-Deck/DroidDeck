@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.util.TypedValue
 import android.widget.RemoteViews
 import com.droiddeck.launcher.FrontEndActivity
 import com.droiddeck.launcher.R
@@ -251,7 +252,7 @@ class WirelessAdbPairingService : Service() {
                     .setContentIntent(null)
                     .setStyle(Notification.DecoratedCustomViewStyle())
                     .setCustomBigContentView(keys)
-                    .setCustomHeadsUpContentView(keys)
+                    .setCustomHeadsUpContentView(pairingKeypad(compact = true))
                     .setVisibility(Notification.VISIBILITY_SECRET)
                     .setLocalOnly(true)
                     .setOngoing(true)
@@ -278,11 +279,19 @@ class WirelessAdbPairingService : Service() {
         return builder.build()
     }
 
-    private fun pairingKeypad(): RemoteViews = RemoteViews(packageName, R.layout.wireless_pairing_keypad).apply {
+    private fun pairingKeypad(compact: Boolean = false): RemoteViews = RemoteViews(packageName, R.layout.wireless_pairing_keypad).apply {
         val ids = intArrayOf(R.id.pair_key_0, R.id.pair_key_1, R.id.pair_key_2, R.id.pair_key_3, R.id.pair_key_4,
             R.id.pair_key_5, R.id.pair_key_6, R.id.pair_key_7, R.id.pair_key_8, R.id.pair_key_9,
             R.id.pair_key_delete, R.id.pair_key_submit)
         ids.forEachIndexed { key, id ->
+            if (compact && Build.VERSION.SDK_INT >= 31) {
+                // The Thor gives the heads-up custom content only 56dp, not the
+                // full notification height. Keep both rows inside that space.
+                setViewLayoutHeight(id, 24f, TypedValue.COMPLEX_UNIT_DIP)
+                setViewLayoutMargin(id, RemoteViews.MARGIN_TOP, 1f, TypedValue.COMPLEX_UNIT_DIP)
+                setViewLayoutMargin(id, RemoteViews.MARGIN_BOTTOM, 1f, TypedValue.COMPLEX_UNIT_DIP)
+                setTextViewTextSize(id, TypedValue.COMPLEX_UNIT_SP, 15f)
+            }
             val intent = Intent(this@WirelessAdbPairingService, WirelessAdbPairingService::class.java)
                 .setAction(ACTION_KEYPAD)
                 .setData(Uri.Builder().scheme("droiddeck-pairing").authority(keypadToken).appendPath(key.toString()).build())
