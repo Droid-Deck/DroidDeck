@@ -32,6 +32,26 @@ enum class AirTrigger(val keyCode: Int, val control: InputControl, val pressLigh
     }
 }
 
+/** Game Space's single tap holds the button while the trigger is touched; its long press latches it until the next touch. */
+enum class AirTriggerAction { TAP, LATCH, RAPID }
+
+/** Game Space's rapid fire counts for its low, normal and high click frequency. */
+enum class RapidFireRate(val clicksPerSecond: Int) { LOW(2), NORMAL(5), HIGH(10) }
+
+/** Game Space's touch atmosphere lamp cases, by their name in RedMagic's shoulder light settings. */
+enum class AirTriggerLed(val effect: String, val fallback: String) {
+    OFF("close", "02000000"), STEADY("steady", "02101000"), PULSE("pulse", "02102000")
+}
+
+data class AirTriggerSetup(
+    val element: InputSurfaceElement,
+    val action: AirTriggerAction = AirTriggerAction.TAP,
+    val rate: RapidFireRate = RapidFireRate.NORMAL,
+) {
+    /** Long press and rapid fire decide when the button is let go, so they press a toggle button as a plain one. */
+    internal val target get() = if (action != AirTriggerAction.TAP && element.toggle) element.copy(toggle = false) else element
+}
+
 object AirTriggerButtons {
     fun options(layout: SavedInputLayout?): List<InputSurfaceElement> {
         val placed = layout?.let { (it.elements + it.rotated).distinctBy { element -> element.id } }.orEmpty()
@@ -49,6 +69,9 @@ object AirTriggerButtons {
 object AirTriggerPrefs {
     private const val FILE = "redmagic-air-triggers"
     private const val ENABLED = "enabled"
+    private const val VIBRATION = "vibration"
+    private const val SCREEN_LIGHT = "screen-light"
+    private const val LED = "led"
     internal const val OWNED = "distribute-owned"
 
     fun prefs(context: Context): SharedPreferences = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -57,8 +80,24 @@ object AirTriggerPrefs {
     fun button(context: Context, layoutId: String, trigger: AirTrigger): String? = prefs(context).getString(key(layoutId, trigger), null)
     fun setButton(context: Context, layoutId: String, trigger: AirTrigger, elementId: String) =
         prefs(context).edit().putString(key(layoutId, trigger), elementId).apply()
+    fun action(context: Context, layoutId: String, trigger: AirTrigger) = read(context, key(layoutId, trigger, "action"), AirTriggerAction.TAP)
+    fun setAction(context: Context, layoutId: String, trigger: AirTrigger, action: AirTriggerAction) =
+        prefs(context).edit().putString(key(layoutId, trigger, "action"), action.name).apply()
+    fun rate(context: Context, layoutId: String, trigger: AirTrigger) = read(context, key(layoutId, trigger, "rate"), RapidFireRate.NORMAL)
+    fun setRate(context: Context, layoutId: String, trigger: AirTrigger, rate: RapidFireRate) =
+        prefs(context).edit().putString(key(layoutId, trigger, "rate"), rate.name).apply()
+    fun vibration(context: Context) = prefs(context).getBoolean(VIBRATION, false)
+    fun setVibration(context: Context, on: Boolean) = prefs(context).edit().putBoolean(VIBRATION, on).apply()
+    fun screenLight(context: Context) = prefs(context).getBoolean(SCREEN_LIGHT, false)
+    fun setScreenLight(context: Context, on: Boolean) = prefs(context).edit().putBoolean(SCREEN_LIGHT, on).apply()
+    fun led(context: Context) = read(context, LED, AirTriggerLed.STEADY)
+    fun setLed(context: Context, led: AirTriggerLed) = prefs(context).edit().putString(LED, led.name).apply()
 
-    private fun key(layoutId: String, trigger: AirTrigger) = "${trigger.name.lowercase()}.$layoutId"
+    private inline fun <reified E : Enum<E>> read(context: Context, key: String, default: E): E =
+        prefs(context).getString(key, null)?.let { name -> enumValues<E>().firstOrNull { it.name == name } } ?: default
+
+    private fun key(layoutId: String, trigger: AirTrigger, setting: String? = null) =
+        listOfNotNull(trigger.name.lowercase(), setting).joinToString("-") + ".$layoutId"
 }
 
 /** Game Space's exported provider switches the triggers to plain F7/F8 keys without its panel, and needs no permission. */
@@ -100,15 +139,15 @@ object RedMagicAirTriggers {
         if (!prefs.getBoolean(AirTriggerPrefs.OWNED, false)) return
         lights.request(SHOULDER_LIGHT_ON)
         // The light service drops every trigger light until an effect is set, which Game Space only does from its own view.
-        shoulderEffect(Settings.Global.getString(app.contentResolver, SHOULDER_SETTINGS))?.let(lights::setEffect)
+        lights.setEffect(shoulderEffect(Settings.Global.getString(app.contentResolver, SHOULDER_SETTINGS), AirTriggerPrefs.led(app)))
         // Entering the scene turns the lights off; the release actions show the idle light picked in RedMagic's lighting settings.
         AirTrigger.entries.forEach { lights.request(it.releaseLight) }
     }
 
-    /** The trigger light effect the user picked in RedMagic's lighting settings, such as "02101000" for steady. */
-    internal fun shoulderEffect(settings: String?): String? = settings
-        ?.let { runCatching { JSONObject(it).optString("selection") }.getOrNull() }
-        ?.takeIf { it.length == 8 }
+    /** The code RedMagic's shoulder light settings give the effect, such as "02101000" for steady. */
+    internal fun shoulderEffect(settings: String?, led: AirTriggerLed): String = settings
+        ?.let { runCatching { JSONObject(it).optJSONObject("shoulder_effects")?.optString(led.effect) }.getOrNull() }
+        ?.takeIf { it.length == 8 } ?: led.fallback
 
     /** Closes only what this app opened, so a distribute another app turned on stays on. Call on the main thread. */
     fun restore(context: Context) {
@@ -175,19 +214,28 @@ private object ColorfulLights : TriggerLights {
 class AirTriggerInput(
     private val pad: PadBridge,
     private val onScreen: (elementId: String, trigger: AirTrigger, held: Boolean, cancelled: Boolean) -> Boolean = { _, _, _, _ -> false },
-    private val light: (Int) -> Unit = {},
+    private val touched: (AirTrigger, Boolean) -> Unit = { _, _ -> },
+    private val handler: Handler = Handler(Looper.getMainLooper()),
 ) {
     private val sources = EnumMap<AirTrigger, InputSurfaceSource>(AirTrigger::class.java)
+    private val setups = EnumMap<AirTrigger, AirTriggerSetup>(AirTrigger::class.java)
     private val held = EnumSet.noneOf(AirTrigger::class.java)
+    private val pressed = EnumSet.noneOf(AirTrigger::class.java)
     private val heldOnScreen = EnumMap<AirTrigger, String>(AirTrigger::class.java)
+    private val timers = EnumMap<AirTrigger, Runnable>(AirTrigger::class.java)
 
-    fun configure(elements: Map<AirTrigger, InputSurfaceElement>) {
+    fun configure(setups: Map<AirTrigger, AirTriggerSetup>) {
         for (trigger in AirTrigger.entries) {
-            val element = elements[trigger]
-            if (sources[trigger]?.element == element) continue
-            heldOnScreen.remove(trigger)?.let { onScreen(it, trigger, false, true) }
-            sources.remove(trigger)?.close()
-            if (element != null) sources[trigger] = InputSurfaceSource(pad, InputRole.PRIMARY, element)
+            val setup = setups[trigger]
+            if (this.setups[trigger] == setup) continue
+            stop(trigger)
+            if (sources[trigger]?.element != setup?.target) {
+                pressed.remove(trigger)
+                heldOnScreen.remove(trigger)?.let { onScreen(it, trigger, false, true) }
+                sources.remove(trigger)?.close()
+                if (setup != null) sources[trigger] = InputSurfaceSource(pad, InputRole.PRIMARY, setup.target)
+            } else if (trigger in pressed) unpress(trigger, cancelled = true)
+            if (setup != null) this.setups[trigger] = setup else this.setups.remove(trigger)
         }
     }
 
@@ -200,29 +248,61 @@ class AirTriggerInput(
     fun onKey(trigger: AirTrigger, action: Int, repeatCount: Int, enabled: Boolean): Boolean {
         val source = sources[trigger]
         when (action) {
-            KeyEvent.ACTION_DOWN -> if (source != null && enabled && repeatCount == 0 && held.add(trigger)) press(trigger, source)
-            KeyEvent.ACTION_UP -> if (held.remove(trigger)) { unpress(trigger, cancelled = false); return true }
+            KeyEvent.ACTION_DOWN -> if (source != null && enabled && repeatCount == 0 && held.add(trigger)) {
+                touched(trigger, true)
+                val setup = setups[trigger]
+                if (setup?.action == AirTriggerAction.LATCH && trigger in pressed) unpress(trigger, cancelled = false)
+                else if (trigger !in pressed) {
+                    press(trigger, source)
+                    if (setup?.action == AirTriggerAction.RAPID) rapid(trigger, 500L / setup.rate.clicksPerSecond)
+                }
+            }
+            KeyEvent.ACTION_UP -> if (held.remove(trigger)) {
+                touched(trigger, false)
+                if (setups[trigger]?.action != AirTriggerAction.LATCH) {
+                    stop(trigger)
+                    if (trigger in pressed) unpress(trigger, cancelled = false)
+                }
+                return true
+            }
         }
         return source != null
     }
 
+    private fun rapid(trigger: AirTrigger, halfPeriod: Long) {
+        val tick = object : Runnable {
+            override fun run() {
+                if (trigger in pressed) unpress(trigger, cancelled = false) else sources[trigger]?.let { press(trigger, it) }
+                handler.postDelayed(this, halfPeriod)
+            }
+        }
+        timers[trigger] = tick
+        handler.postDelayed(tick, halfPeriod)
+    }
+
+    private fun stop(trigger: AirTrigger) {
+        timers.remove(trigger)?.let(handler::removeCallbacks)
+    }
+
     private fun press(trigger: AirTrigger, source: InputSurfaceSource) {
-        if (onScreen(source.element.id, trigger, true, false)) {
+        pressed += trigger
+        if (source.element == setups[trigger]?.element && onScreen(source.element.id, trigger, true, false)) {
             heldOnScreen[trigger] = source.element.id
             // The router counts held keys, so a toggle latched while its button was hidden is released before the button takes over.
             if (source.latched) source.release()
         } else source.update(1f)
-        light(trigger.pressLight)
     }
 
     private fun unpress(trigger: AirTrigger, cancelled: Boolean) {
+        pressed -= trigger
         heldOnScreen.remove(trigger)?.let { onScreen(it, trigger, false, cancelled) }
             ?: sources[trigger]?.let { if (cancelled) it.cancel() else it.update(0f) }
-        light(trigger.releaseLight)
     }
 
     fun release() {
-        held.toList().forEach { held.remove(it); unpress(it, cancelled = true) }
+        AirTrigger.entries.forEach(::stop)
+        held.toList().forEach { held.remove(it); touched(it, false) }
+        pressed.toList().forEach { unpress(it, cancelled = true) }
         sources.values.forEach { it.release() }
     }
 
@@ -230,5 +310,6 @@ class AirTriggerInput(
         release()
         sources.values.forEach { it.close() }
         sources.clear()
+        setups.clear()
     }
 }
