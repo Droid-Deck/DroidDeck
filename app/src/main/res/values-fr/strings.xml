@@ -4209,4 +4209,6 @@
     <string name="glasses_shortcut_group">Raccourci en jeu</string>
     <string name="glasses_show_shortcut">Afficher le raccourci Smart Glasses</string>
     <string name="glasses_show_shortcut_hint">Afficher le bouton flottant Smart Glasses par-dessus le jeu.</string>
+    <string name="display_filter_game_profile">Profil %1$s utilisé : %2$s</string>
+    <string name="display_filter_default_profile">Profil par défaut utilisé : %1$s</string>
 </resources>
