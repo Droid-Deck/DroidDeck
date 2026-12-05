@@ -47,17 +47,17 @@ class AllFilesAccessTest {
     }
 
     @Test
-    fun sharedStorageHidesFilesOnlyWithoutAccess() {
-        assertTrue(AllFilesAccess.hidesFilesIn("/storage/emulated/0", sdk = 34) { false })
-        assertTrue(AllFilesAccess.hidesFilesIn("/storage/1A2B-3C4D/Games", sdk = 34) { false })
-        assertFalse(AllFilesAccess.hidesFilesIn("/storage/emulated/0", sdk = 34) { true })
-        assertFalse(AllFilesAccess.hidesFilesIn("/storage/emulated/0", sdk = 29) { false })
+    fun sharedStorageMayHideFilesOnlyWithoutAccess() {
+        assertTrue(AllFilesAccess.mayHideFilesIn("/storage/emulated/0", sdk = 34) { false })
+        assertTrue(AllFilesAccess.mayHideFilesIn("/storage/1A2B-3C4D/Games", sdk = 34) { false })
+        assertFalse(AllFilesAccess.mayHideFilesIn("/storage/emulated/0", sdk = 34) { true })
+        assertFalse(AllFilesAccess.mayHideFilesIn("/storage/emulated/0", sdk = 29) { false })
     }
 
     @Test
     fun appFoldersAndPrivateStorageNeverHideFiles() {
-        assertFalse(AllFilesAccess.hidesFilesIn("/storage/emulated/0/Android/data/com.droiddeck.launcher/files", sdk = 34) { false })
-        assertFalse(AllFilesAccess.hidesFilesIn("/data/user/0/com.droiddeck.launcher/files/Games", sdk = 34) { false })
-        assertFalse(AllFilesAccess.hidesFilesIn("/mnt/media_rw/1A2B-3C4D", sdk = 34) { false })
+        assertFalse(AllFilesAccess.mayHideFilesIn("/storage/emulated/0/Android/data/com.droiddeck.launcher/files", sdk = 34) { false })
+        assertFalse(AllFilesAccess.mayHideFilesIn("/data/user/0/com.droiddeck.launcher/files/Games", sdk = 34) { false })
+        assertFalse(AllFilesAccess.mayHideFilesIn("/mnt/media_rw/1A2B-3C4D", sdk = 34) { false })
     }
 }
