@@ -1752,6 +1752,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 } else {
                     val profileId = screenEffectsProfileIdForTarget(target)
                     SessionPrefs.setScreenEffectsUpscaler(this@SessionActivity, profileId, m)
+                    screenEffectsProfileRevision++
 
                     if (target == screenEffectsTarget) {
                         upscaler = m
@@ -1787,6 +1788,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 } else {
                     val profileId = screenEffectsProfileIdForTarget(target)
                     SessionPrefs.setScreenEffectsUpscaler(this@SessionActivity, profileId, m)
+                    screenEffectsProfileRevision++
                     if (target == screenEffectsTarget) {
                         upscaler = m
                         if (screenEffectsUpscalerTargetAppliesToLiveOutput(target)) {
@@ -2652,12 +2654,18 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val targetUpscaler = SessionPrefs.screenEffectsUpscaler(this, profileId)
         effects = targetEffects
         upscaler = targetUpscaler
-        if (screenEffectsUpscalerTargetAppliesToLiveOutput(target)) {
-            WaylandCompositor.nativeSetUpscaler(targetUpscaler)
+        val upscalerAppliesToLiveOutput = screenEffectsUpscalerTargetAppliesToLiveOutput(target)
+        val liveUpscaler = if (upscalerAppliesToLiveOutput) {
+            targetUpscaler
+        } else {
+            SessionPrefs.screenEffectsUpscaler(this, currentScreenEffectsProfileId())
+        }
+        if (upscalerAppliesToLiveOutput) {
+            WaylandCompositor.nativeSetUpscaler(liveUpscaler)
         }
         if (screenEffectsTargetAppliesToLiveOutput(target)) {
-            WaylandCompositor.nativeSetLookName(ScreenEffectLooks.match(targetEffects, targetUpscaler)?.name)
-            targetEffects.push(targetUpscaler)
+            WaylandCompositor.nativeSetLookName(ScreenEffectLooks.match(targetEffects, liveUpscaler)?.name)
+            targetEffects.push(liveUpscaler)
         }
     }
 
