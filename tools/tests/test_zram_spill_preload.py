@@ -147,6 +147,28 @@ static pid_t find_helper(pid_t owner) {
   return -1;
 }
 
+static int thread_in_state(pid_t pid, char state) {
+  char path[64];
+  snprintf(path, sizeof(path), "/proc/%d/task", pid);
+  DIR *tasks = opendir(path);
+  struct dirent *entry;
+  int found = 0;
+  while (tasks && !found && (entry = readdir(tasks)) != NULL) {
+    if (atoi(entry->d_name) <= 0) continue;
+    char stat[64], text[512];
+    snprintf(stat, sizeof(stat), "/proc/%d/task/%s/stat", pid, entry->d_name);
+    FILE *f = fopen(stat, "r");
+    if (!f) continue;
+    size_t n = fread(text, 1, sizeof(text) - 1, f);
+    fclose(f);
+    text[n] = 0;
+    char *close = strrchr(text, ')');
+    found = close && close[1] == ' ' && close[2] == state;
+  }
+  if (tasks) closedir(tasks);
+  return found;
+}
+
 int main(int argc, char **argv) {
   if (argc > 1 && !strcmp(argv[1], "probe")) {
     // whether a child may seize its parent, as the spill helper does (Yama's ptrace_scope 1 refuses)
@@ -223,23 +245,61 @@ int main(int argc, char **argv) {
   // a request asked under the current count, which the same handler answers
   put(".hold", stale ? "4 1" : "4 0");
   kill(child, SIGURG);
-  long spilled = wait_for(".ack.", child, 20000);
-  if (argc > 3 && !strcmp(argv[3], "killhelper")) {
-    // the helper dies holding pages it dropped: the owner must die with it rather than run without them
-    pid_t helper = find_helper(child);
-    if (helper > 0) kill(helper, SIGKILL);
-    int status = 0, waited = 0;
-    while (waitpid(child, &status, WNOHANG) == 0 && waited < 5000) {
-      nap(10);
-      waited += 10;
+  if (argc > 3 && (!strcmp(argv[3], "killspill") || !strcmp(argv[3], "killrestore"))) {
+    // The helper dies while it writes the pages out or reads them back: no owner thread may run after that.
+    int restore = !strcmp(argv[3], "killrestore");
+    long low = before, caught = 0;
+    if (restore) {
+      if (wait_for(".ack.", child, 20000) > 0) low = rss_kb(child);
+      put(".resume", "1");
     }
-    if (waited >= 5000) {
-      shared->stop = 1;
+    for (int waited = 0; !caught && waited < 20000; waited++) {
+      if ((restore ? get(".restored.", child) : get(".ack.", child)) >= 0) break;  // finished before it was caught
+      long rss = rss_kb(child);
+      if (restore ? rss > low + 16 * 1024 : rss < low - 16 * 1024) caught = 1;
+      else nap(1);
+    }
+    pid_t helper = caught ? find_helper(child) : -1;
+    long at = shared->progress, errors = shared->errors;
+    if (helper > 0) kill(helper, SIGKILL);
+    int status = 0, waited = 0, died;
+    while (!(died = waitpid(child, &status, WNOHANG) == child) && waited < 2000) {
+      nap(1);
+      waited += 1;
+    }
+    if (!died) {
       kill(child, SIGKILL);
       waitpid(child, &status, 0);
     }
-    printf("spilled=%ld helper=%d waited=%d exit=%d\n", spilled, (int)helper, waited,
-           WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status));
+    printf("caught=%ld helper=%d died=%d exit=%d moved=%ld errors=%ld\n", caught, (int)helper, died,
+           WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status), shared->progress - at,
+           shared->errors - errors);
+    return 0;
+  }
+  long spilled = wait_for(".ack.", child, 20000);
+  if (argc > 3 && !strcmp(argv[3], "killhelper")) {
+    // the helper dies holding pages it dropped: the owner must die with it rather than run without them
+    // The owner's worker, the one thread the helper does not trace, is group-stopped first: it cannot reap the
+    // helper and kill the owner itself, so only the kernel's PTRACE_O_EXITKILL can end the owner.
+    pid_t helper = find_helper(child);
+    kill(child, SIGSTOP);
+    int stopped = 0;
+    for (int waited = 0; !stopped && waited < 1000; waited += 10) {
+      stopped = thread_in_state(child, 'T');
+      if (!stopped) nap(10);
+    }
+    if (helper > 0) kill(helper, SIGKILL);
+    int status = 0, waited = 0, died;
+    while (!(died = waitpid(child, &status, WNOHANG) == child) && waited < 2000) {
+      nap(10);
+      waited += 10;
+    }
+    if (!died) {
+      kill(child, SIGKILL);
+      waitpid(child, &status, 0);
+    }
+    printf("spilled=%ld helper=%d stopped=%d waited=%d died=%d exit=%d\n", spilled, (int)helper, stopped, waited,
+           died, WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status));
     return 0;
   }
   long after = rss_kb(child);
@@ -335,8 +395,28 @@ class ZramSpillPreloadTest(unittest.TestCase):
         r = self.run_spill("killhelper")
         self.assertGreater(r["spilled"], 0)
         self.assertGreater(r["helper"], 0)
-        self.assertLess(r["waited"], 5000)
+        # the worker was stopped before the helper died, so the kernel, not the worker, ended the owner
+        self.assertEqual(r["stopped"], 1)
+        self.assertEqual(r["died"], 1)
         self.assertEqual(r["exit"], 128 + 9)
+
+    def test_no_owner_thread_runs_after_its_helper_dies_mid_spill(self):
+        self.need_tracing()
+        r = self.run_spill("killspill")
+        self.assertEqual(r["caught"], 1)  # the helper was killed while it was still writing
+        self.assertEqual(r["died"], 1)
+        self.assertEqual(r["exit"], 128 + 9)
+        self.assertEqual(r["moved"], 0)
+        self.assertEqual(r["errors"], 0)
+
+    def test_no_owner_thread_runs_after_its_helper_dies_mid_read_back(self):
+        self.need_tracing()
+        r = self.run_spill("killrestore")
+        self.assertEqual(r["caught"], 1)  # the helper was killed while it was still reading back
+        self.assertEqual(r["died"], 1)
+        self.assertEqual(r["exit"], 128 + 9)
+        self.assertEqual(r["moved"], 0)
+        self.assertEqual(r["errors"], 0)
 
     def test_a_process_that_cannot_be_traced_falls_back_to_zram(self):
         r = self.run_spill("undumpable")
