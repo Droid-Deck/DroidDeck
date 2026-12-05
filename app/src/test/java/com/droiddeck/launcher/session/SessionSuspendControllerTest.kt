@@ -234,6 +234,7 @@ class SessionSuspendControllerTest {
             assertTrue(it)
             assertEquals(listOf(1 to 0), fixture.restores)
             assertEquals(4_000_000L, fixture.gameResident)
+            assertEquals(1, fixture.readBacks)
             assertTrue(fixture.game.threads.none { thread -> thread.state == 't' || thread.state == 'T' })
             called = true
         }
@@ -249,9 +250,80 @@ class SessionSuspendControllerTest {
         fixture.startLateSpill()
         fixture.controller.resume { assertTrue(it) }
         assertEquals(listOf(1 to 0), fixture.restores)
+        assertEquals(0, fixture.readBacks)
+        assertEquals(4_000_000L, fixture.gameResident)
         assertTrue(fixture.pagedIn.isEmpty())
         assertFalse(File(fixture.control.parentFile, ".dd-zram.ack.$GAME").exists())
         assertTrue(fixture.game.threads.none { it.state == 't' || it.state == 'T' })
+    }
+
+    @Test fun aHelperThatReadsBackBeforeTheContinueStillResumes() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.controller.freeze(pageOut = true, spill = true) { assertTrue(it) }
+        fixture.restoreDelayMs = 0L
+        fixture.controller.resume { assertTrue(it) }
+        assertTrue(fixture.releasedBeforeContinue)
+        assertEquals(listOf(1 to 0), fixture.restores)
+        assertTrue(fixture.game.threads.none { it.state == 't' || it.state == 'T' })
+    }
+
+    @Test fun aLateSpillWithoutAnAcknowledgementFailsTheResumeUntilItsHelperLetsGo() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.handlerReplaced = true
+        fixture.controller.freeze(pageOut = true, spill = true) { }
+        fixture.ackFails = true
+        fixture.startLateSpill()
+        fixture.restoreDelayMs = 5_000L
+        fixture.controller.resume { assertFalse(it) }
+        assertTrue(fixture.game.threads.all { it.state == 't' })
+        fixture.advance(5_000L)
+        fixture.controller.resume { assertTrue(it) }
+        assertEquals(1, fixture.readBacks)
+        assertTrue(fixture.game.threads.none { it.state == 't' || it.state == 'T' })
+    }
+
+    @Test fun aReadBackWhoseMarkerCouldNotBeWrittenEndsWhenTheHelperLetsGo() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.game.tracer = HELPER
+        fixture.sync()
+        fixture.markerFails = true
+        fixture.controller.freeze(pageOut = true, spill = true) { assertTrue(it) }
+        val start = fixture.now
+        fixture.controller.resume { assertTrue(it) }
+        assertTrue(fixture.now - start < 5_000L)
+        fixture.controller.freeze { assertTrue(it) }
+        fixture.controller.resume { assertTrue(it) }
+    }
+
+    @Test fun aLateFallbackDoesNotNeedTheCountWritten() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.spillSilent = true
+        fixture.controller.freeze(pageOut = true, spill = true) { }
+        fixture.spillSilent = false
+        fixture.spillFallsBack = true
+        fixture.advance(1_000L)
+        File(fixture.control.parentFile, ".dd-zram.resume.new").mkdirs()
+        fixture.controller.resume { assertTrue(it) }
+        assertEquals(1, fixture.pagedIn.size)
+        assertTrue(fixture.game.threads.none { it.state == 't' || it.state == 'T' })
+    }
+
+    @Test fun aCancelledFreezeWhoseRestoreDoesNotFinishLeavesTheRollbackPending() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.restoreDelayMs = 60_000L
+        fixture.afterSleep = { if (fixture.spills.isNotEmpty()) fixture.controller.cancelFreeze() }
+        fixture.controller.freeze(pageOut = true, spill = true) { assertFalse(it) }
+        assertTrue(fixture.controller.rollbackPending)
+        assertEquals(listOf(1 to 1), fixture.restores)
+        fixture.afterSleep = null
+        fixture.restoreDelayMs = 0L
+        fixture.controller.resume { assertTrue(it) }
+        assertFalse(fixture.controller.rollbackPending)
     }
 
     @Test fun aSpilledGuestThatEndsWhileReadingBackFailsTheResume() {
@@ -779,13 +851,18 @@ class SessionSuspendControllerTest {
         val restores = mutableListOf<Pair<Int, Int>>()
         val resumeAtContinue = mutableListOf<String?>()
         var lateSpillSeesTheCount = false
+        var markerFails = false
+        var readBacks = 0
         val gameResident get() = gameResidentKb
         private var spilling = false
         private var spilledBase: String? = null
         private var restoring = false
         private var restoredPending = false
         private var gameStopPending = false
-        private var continuedAt = -1L
+        private var countSeenAt = -1L
+        private var gameContinued = false
+        var releasedBeforeContinue = false
+        var ackFails = false
         private val resume = File(tmp, ".dd-zram.resume")
         private var continuing = false
         val controller = SessionSuspendController(
@@ -808,6 +885,7 @@ class SessionSuspendControllerTest {
 
         private fun signal(pid: Int, signal: Int) {
             signals += SentSignal(pid, signal)
+            helperStep()
             val request = if (signal == URG) File(control.parentFile, "${control.name}.hold").takeIf { it.isFile }?.readText() else null
             if (signal == URG) held += request
             val group = groups.first { it.pid == pid }
@@ -833,7 +911,7 @@ class SessionSuspendControllerTest {
                 }
                 continuing = true
                 if (pid == GAME) gameStopPending = false
-                if (pid == GAME && parked && continuedAt < 0) continuedAt = now
+                if (pid == GAME) gameContinued = true
                 // a spilled guest stays in its tracing stop until its helper has read the memory back
                 if (!(pid == GAME && (blockGameContinue || parked))) group.threads.forEach { if (it.state != 'Z') it.state = 'S' }
             }
@@ -854,7 +932,7 @@ class SessionSuspendControllerTest {
         private val parked get() = spilling || restoring
 
         private fun releaseGame() {
-            continuedAt = -1L
+            countSeenAt = -1L
             game.threads.forEach { if (it.state != 'Z') it.state = if (gameStopPending) 'T' else 'S' }
         }
 
@@ -864,7 +942,30 @@ class SessionSuspendControllerTest {
         fun startLateSpill() {
             handlerReplaced = false
             spilling = true
-            File(control.parentFile, "${control.name}.ack.$GAME").writeText("")
+            if (!ackFails) File(control.parentFile, "${control.name}.ack.$GAME").writeText("")
+        }
+
+        // The helper reads back as soon as it sees a new count, SIGCONT or not; it detaches first and publishes
+        // its marker on a later step.
+        private fun helperStep() {
+            val count = resume.takeIf { it.isFile }?.readText()?.trim() ?: "0"
+            if (restoredPending) {
+                restoredPending = false
+                if (!markerFails) File(control.parentFile, "${control.name}.restored.$GAME").writeText("120")
+            }
+            if (!restoring || count == spilledBase) return
+            if (countSeenAt < 0) {
+                countSeenAt = now
+                gameContinued = false
+            }
+            if (now - countSeenAt < restoreDelayMs) return
+            restoring = false
+            readBacks++
+            gameResidentKb = 4_000_000L
+            if (markerFails) game.tracer = 0
+            if (!gameContinued) releasedBeforeContinue = true
+            releaseGame()
+            restoredPending = true
         }
 
         private fun sleep(millis: Long) {
@@ -881,22 +982,12 @@ class SessionSuspendControllerTest {
                     gameResidentKb = 0L
                     ack.writeText("0")
                 } else {
-                    ack.writeText(gameResidentKb.toString())
+                    if (!ackFails) ack.writeText(gameResidentKb.toString())
                     gameResidentKb = 0L
                     restoring = true
                 }
             }
-            // the helper detaches first and publishes its marker after
-            if (restoredPending) {
-                restoredPending = false
-                File(control.parentFile, "${control.name}.restored.$GAME").writeText("120")
-            }
-            if (restoring && count != spilledBase && continuedAt >= 0 && now - continuedAt >= restoreDelayMs) {
-                restoring = false
-                gameResidentKb = 4_000_000L
-                releaseGame()
-                restoredPending = true
-            }
+            helperStep()
             if (pagingOut && !handlerReplaced) {
                 File(control.parentFile, "${control.name}.ack.$GAME").apply { if (!exists()) writeText("") }
             }
@@ -986,5 +1077,6 @@ class SessionSuspendControllerTest {
         const val CONT = 18
         const val URG = 23
         const val RESTORE_DELAY_MS = 300L
+        const val HELPER = 300
     }
 }

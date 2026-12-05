@@ -111,6 +111,8 @@ class SessionService : Service() {
     private var suspendOperationPending = false
     private var pipTask = false
     private var suspendAttemptFailed = false
+    private val resumeRecovery = SuspendRecovery()
+    private val retryResume = Runnable { updateSuspendPolicy() }
     private var freezePending = false
     private var freezeCancelled = false
     private var pendingSteamGameId: String? = null
@@ -380,6 +382,8 @@ class SessionService : Service() {
         suspendOperationPending = false
         freezePending = false
         suspendAttemptFailed = false
+        resumeRecovery.reset()
+        mainHandler.removeCallbacks(retryResume)
         suspendController = null
         SessionState.micAvailable = false
         SessionState.micEnabled = false
@@ -2180,7 +2184,10 @@ class SessionService : Service() {
             controller.cancelFreeze()
         }
         if (shouldSuspend && SessionState.suspended && !suspendOperationPending) SessionState.resumeRequested = false
-        if (suspendOperationPending || suspendAttemptFailed || shouldSuspend == SessionState.suspended) return
+        // A session still held after a failed suspend or resume is released by paced resumes, whatever the latch.
+        val recovering = suspendAttemptFailed && SessionState.suspended && !shouldSuspend &&
+            resumeRecovery.due(SystemClock.elapsedRealtime())
+        if (suspendOperationPending || (suspendAttemptFailed && !recovering) || shouldSuspend == SessionState.suspended) return
         val gen = sessionGen
         suspendOperationPending = true
         SessionEvents.record(if (shouldSuspend) "session.suspend_requested" else "session.resume_requested", mapOf(
@@ -2206,6 +2213,7 @@ class SessionService : Service() {
                     if (success) {
                         SessionState.suspended = true
                         SessionState.resumeFailed = false
+                        resumeRecovery.reset()
                         SessionEvents.transition(SessionPhase.SUSPENDED, "session.suspended")
                         releaseLocks()
                         refreshNotification()
@@ -2242,6 +2250,9 @@ class SessionService : Service() {
                     if (success) {
                         SessionState.suspended = false
                         SessionState.resumeFailed = false
+                        suspendAttemptFailed = false
+                        resumeRecovery.reset()
+                        mainHandler.removeCallbacks(retryResume)
                         SessionEvents.transition(SessionEvents.resumePhase(), "session.resumed")
                         refreshNotification()
                     } else {
@@ -2249,6 +2260,7 @@ class SessionService : Service() {
                         SessionState.resumeFailures++
                         SessionState.resumeFailed = true
                         Log.w(TAG, "could not confirm that the session resumed")
+                        resumeRecovery.failed(SystemClock.elapsedRealtime())?.let { mainHandler.postDelayed(retryResume, it) }
                     }
                     updateSuspendPolicy()
                 }

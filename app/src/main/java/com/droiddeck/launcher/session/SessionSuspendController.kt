@@ -59,6 +59,8 @@ internal class SessionSuspendController(
     // Asked to spill and not yet released by a resume count they saw: acknowledged or not, each may park its process.
     private var spillAsked = emptyList<ProcessRecord>()
     private var counterUnpublished = false
+    // Spilled targets whose positive answer was taken (and its acknowledgement removed).
+    private var spillWritten = emptyList<ProcessRecord>()
 
     // A failed freeze that could not return every process to running: only a resume releases them.
     @Volatile var rollbackPending = false
@@ -115,7 +117,9 @@ internal class SessionSuspendController(
                 frozen = records.values.toList()
                 if (complete && frozenSince == null) frozenSince = nowNanos()
                 if (!complete) {
-                    if (restoreSafely(frozen)) frozen = emptyList()
+                    // A spilled process is back only once its helper has read it back: until then a resume retries.
+                    val running = startedAlive()
+                    if (restoreSafely(frozen) && awaitRestored(running)) frozen = emptyList()
                     runAudio(resumeAudio)
                 }
                 rollbackPending = !complete && frozen.isNotEmpty()
@@ -135,7 +139,7 @@ internal class SessionSuspendController(
             val records = frozen
             val advancedTo = advanceClock()
             runAudio(resumeAudio)
-            val running = (spilledTargets + spillAsked).filterNot { isGone(it) }
+            val running = startedAlive()
             val resumed = restoreSafely(records)
             if (resumed) {
                 frozen = emptyList()
@@ -153,7 +157,10 @@ internal class SessionSuspendController(
         closing = true
         submit({
             advanceClock()
+            val running = startedAlive()
             if (restoreSafely(frozen)) frozen = emptyList()
+            // the teardown asks the guests to exit, which a process still reading back cannot answer
+            if (frozen.isEmpty()) awaitRestored(running, whileClosing = true)
             completion()
             executor.shutdown()
         }, completion)
@@ -367,6 +374,7 @@ internal class SessionSuspendController(
         val unanswered = targets.filter { acks[it] == null && ackFile(control, "ack", it).exists() && !isGone(it) }
         spillAsked = spillAsked.filterNot { acks[it] == 0L || acks[it] == SPILL_CANCELLED }
         spilledTargets = (spilledTargets + written + unanswered).distinct()
+        spillWritten = (spillWritten + written).distinct()
         pagedOutTargets = (pagedOutTargets + targets.filter { acks[it] == 0L }).distinct()
         targets.filterNot { it in unanswered }.forEach { ackFile(control, "ack", it).delete() }
         spilled(written.size, total, memoryKb(targets).first, nowMillis() - start)
@@ -385,6 +393,7 @@ internal class SessionSuspendController(
         val lateZram = settledTargets.filter { readAck(ackFile(control, "ack", it)) == 0L && !isGone(it) }
         pagedOutTargets = (pagedOutTargets + lateZram).distinct()
         spillAsked = spillAsked.filterNot { it in settledTargets }
+        spillWritten = spillWritten.filterNot { it in settledTargets }
         settledTargets.forEach {
             ackFile(control, "restored", it).delete()
             ackFile(control, "ack", it).delete()
@@ -403,6 +412,15 @@ internal class SessionSuspendController(
     // put in place whole, so a failed write leaves the one before.
     private fun bumpResume(): Boolean {
         val control = zramControl?.takeIf { it.isFile } ?: return spillAsked.isEmpty()
+        // A late answer of 0 or a cancellation already let its process go: it needs no count.
+        val answered = spillAsked.filter {
+            val ack = readAck(ackFile(control, "ack", it))
+            ack == 0L || ack == SPILL_CANCELLED
+        }
+        if (answered.isNotEmpty()) {
+            spilledTargets = spilledTargets.filterNot { it in answered }
+            release(control, answered)
+        }
         val counter = resumeFile(control)
         val ok = try {
             val next = resumeCount(control) + 1
@@ -421,15 +439,15 @@ internal class SessionSuspendController(
     // True when every spilled process has its memory back (or was gone already). Ones still reading stay
     // tracked, so a later resume waits for them again. One of [running] that ends without its memory back fails
     // this resume.
-    private fun awaitRestored(running: Collection<ProcessRecord> = emptyList()): Boolean {
+    private fun awaitRestored(running: Collection<ProcessRecord> = emptyList(), whileClosing: Boolean = false): Boolean {
         val control = zramControl ?: return true
         val targets = spilledTargets
-        if (targets.isEmpty()) return true
         val start = nowMillis()
         val waiting = targets.toMutableList()
+        val untraced = HashMap<ProcessRecord, Long>()
         try {
-            while (!closing && nowMillis() - start < RESTORE_TIMEOUT_MS) {
-                waiting.removeAll { settled(control, it) }
+            while (targets.isNotEmpty() && (whileClosing || !closing) && nowMillis() - start < RESTORE_TIMEOUT_MS) {
+                waiting.removeAll { settled(control, it) || detached(control, it, untraced) }
                 if (waiting.isEmpty()) break
                 sleep(PAGE_OUT_POLL_MS)
             }
@@ -438,13 +456,36 @@ internal class SessionSuspendController(
         }
         val lost = running.filter { record ->
             val ack = readAck(ackFile(control, "ack", record))
-            record in targets && isGone(record) && readAck(ackFile(control, "restored", record)) == null &&
-                ack != 0L && ack != SPILL_CANCELLED
+            isGone(record) && readAck(ackFile(control, "restored", record)) == null && ack != 0L && ack != SPILL_CANCELLED
         }
-        release(control, targets.filterNot { it in waiting })
-        spilledTargets = waiting.toList()
-        restored(targets.size, waiting.size, memoryKb(targets).first, nowMillis() - start)
+        if (targets.isNotEmpty()) {
+            release(control, targets.filterNot { it in waiting })
+            spilledTargets = waiting.toList()
+            restored(targets.size, waiting.size, memoryKb(targets).first, nowMillis() - start)
+        }
         return waiting.isEmpty() && lost.isEmpty()
+    }
+
+    // A process that wrote its spill is traced by its helper until the read-back ends; one that stays untraced
+    // and alive for a while has its memory back even if the helper could not write its marker (a helper that
+    // dies first has its owner killed).
+    private fun detached(control: File, record: ProcessRecord, untraced: MutableMap<ProcessRecord, Long>): Boolean {
+        if (record !in spillWritten && (readAck(ackFile(control, "ack", record)) ?: 0L) <= 0L) return false
+        val current = try { readProcess(record.pid) } catch (_: IOException) { null }
+        if (current == null || current.started != record.started || current.tracer != 0) {
+            untraced.remove(record)
+            return false
+        }
+        return nowMillis() - untraced.getOrPut(record) { nowMillis() } >= MARKER_GRACE_MS
+    }
+
+    // Started or written spills of processes alive now: one of them that ends without its memory back is lost.
+    private fun startedAlive(): List<ProcessRecord> {
+        val control = zramControl ?: return emptyList()
+        return (spilledTargets + spillAsked.filter { ackFile(control, "ack", it).exists() }).distinct().filter {
+            val ack = readAck(ackFile(control, "ack", it))
+            ack != 0L && ack != SPILL_CANCELLED && !isGone(it)
+        }
     }
 
     private fun pageOut(control: File, records: MutableMap<Pair<Int, Long>, ProcessRecord>, root: Int, helpers: List<Int>) {
@@ -649,6 +690,7 @@ internal class SessionSuspendController(
         const val SPILL_CANCELLED = -2L
         const val SPILL_TIMEOUT_MS = 30_000L
         const val RESTORE_TIMEOUT_MS = 30_000L
+        const val MARKER_GRACE_MS = 1_000L
         const val PAGE_OUT_POLL_MS = 100L
         const val PAGE_OUT_START_MS = 2_000L
         const val PAGE_OUT_TIMEOUT_MS = 12_000L
