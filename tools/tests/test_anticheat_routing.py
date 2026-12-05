@@ -88,6 +88,17 @@ class AntiCheatRoutingTest(unittest.TestCase):
         _, routed = self.launch()
         self.assertEqual((routed["argv"][1], routed["be"], routed["eac"]), (str(tool / "proton"), str(runtime), None))
 
+    def test_anti_cheat_in_an_unreal_binaries_folder_is_found(self):
+        for found in ("Project/Binaries/Win64/BattlEye/BEService_x64.exe", "Project/Binaries/Win64/EasyAntiCheat/Settings.json"):
+            with self.subTest(found=found):
+                self.setUp()
+                self.file(found)
+                tool = self.tool("DroidDeck-Proton-11.0-1-x86_64")
+                self.runtime("Proton BattlEye Runtime", "beclient_x64.so")
+                self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+                _, routed = self.launch()
+                self.assertEqual(routed["argv"][1], str(tool / "proton"))
+
     def test_a_runtime_already_set_with_files_is_kept(self):
         self.file("EasyAntiCheat/Settings.json")
         self.tool("DroidDeck-Proton-11.0-1-x86_64")

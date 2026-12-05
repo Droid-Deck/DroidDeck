@@ -340,7 +340,7 @@ dd_anticheat() {
   case ${DROIDDECK_ANTICHEAT:-auto} in off | 0 | false) return 0 ;; esac
   local game=${STEAM_COMPAT_INSTALL_PATH:-} found tool runtime
   [ -d "$game" ] || return 0
-  found=$(find "$game" -maxdepth 3 \\( -ipath '*/easyanticheat/settings.json' -o -iname 'easyanticheat_x64.so' \\
+  found=$(find "$game" -maxdepth 5 \\( -ipath '*/easyanticheat/settings.json' -o -iname 'easyanticheat_x64.so' \\
     -o -iname 'beclient_x64.so' -o -iname 'beservice_x64.exe' \\) -print -quit 2>/dev/null)
   [ -n "$found" ] || return 0
   case ${DD_AC_TOOL:-DroidDeck-Proton} in
