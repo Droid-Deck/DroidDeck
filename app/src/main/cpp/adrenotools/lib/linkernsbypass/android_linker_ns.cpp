@@ -164,7 +164,7 @@ __attribute__((constructor)) static void resolve_linker_symbols() {
 
     auto libdlAndroidHandle{loader_dlopen("libdl_android.so", RTLD_LAZY, reinterpret_cast<void *>(&dlopen))};
     if (!libdlAndroidHandle)
-        return;
+        libdlAndroidHandle = ldHandle;
 
     loader_android_create_namespace = reinterpret_cast<loader_android_create_namespace_t>(dlsym(libdlAndroidHandle, "__loader_android_create_namespace"));
     if (!loader_android_create_namespace)
