@@ -254,10 +254,7 @@ static int copy_memfd_contents(int from, int to, off_t size) {
     return 0;
 }
 
-static int reopen_denied_memfd(const char *path, int flags) {
-    if ((flags & O_ACCMODE) != O_RDONLY || (flags & (O_CREAT | O_TRUNC | O_DIRECTORY | O_PATH))) return -1;
-    int src = own_fd_of_path(path);
-    if (src < 0) return -1;
+static int copy_of_memfd(int src, int flags) {
     char link[48], target[PATH_MAX];
     snprintf(link, sizeof(link), "/proc/self/fd/%d", src);
     long n = call_orig_syscall(SYS_readlinkat, (unsigned long)AT_FDCWD, (unsigned long)link, (unsigned long)target, sizeof(target) - 1, 0, 0);
@@ -270,21 +267,32 @@ static int reopen_denied_memfd(const char *path, int flags) {
     struct stat st;
     if (call_orig_syscall(SYS_fstat, (unsigned long)src, (unsigned long)&st, 0, 0, 0, 0) != 0 || !S_ISREG(st.st_mode)) return -1;
     long seals = call_orig_syscall(SYS_fcntl, (unsigned long)src, F_GET_SEALS, 0, 0, 0, 0);
-    if (seals < 0) seals = F_SEAL_SEAL;
+    if (seals < 0) return -1;
     unsigned long mfd_flags = MFD_ALLOW_SEALING | ((flags & O_CLOEXEC) ? MFD_CLOEXEC : 0);
     long copy = -1;
     if (st.st_mode & 0111) copy = call_orig_syscall(SYS_memfd_create, (unsigned long)name, mfd_flags | MFD_EXEC, 0, 0, 0, 0);
     if (copy < 0) copy = call_orig_syscall(SYS_memfd_create, (unsigned long)name, mfd_flags, 0, 0, 0, 0);
     if (copy < 0) return -1;
     int ok = copy_memfd_contents(src, (int)copy, st.st_size) == 0 &&
-        call_orig_syscall(SYS_lseek, (unsigned long)copy, 0, SEEK_SET, 0, 0, 0) == 0;
-    if (ok) call_orig_syscall(SYS_fchmod, (unsigned long)copy, st.st_mode & 07777, 0, 0, 0, 0);
-    if (ok) ok = call_orig_syscall(SYS_fcntl, (unsigned long)copy, F_ADD_SEALS, (unsigned long)(seals | F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK), 0, 0, 0) == 0;
+        call_orig_syscall(SYS_lseek, (unsigned long)copy, 0, SEEK_SET, 0, 0, 0) == 0 &&
+        call_orig_syscall(SYS_fchmod, (unsigned long)copy, st.st_mode & 07777, 0, 0, 0, 0) == 0 &&
+        call_orig_syscall(SYS_fcntl, (unsigned long)copy, F_ADD_SEALS, (unsigned long)(seals | F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK), 0, 0, 0) == 0;
     if (!ok) {
         call_orig_syscall(SYS_close, (unsigned long)copy, 0, 0, 0, 0, 0);
         return -1;
     }
     return (int)copy;
+}
+
+static int reopen_denied_memfd(const char *path, int flags) {
+    if ((flags & O_ACCMODE) != O_RDONLY || (flags & (O_CREAT | O_TRUNC | O_DIRECTORY | O_PATH))) return -1;
+    int named = own_fd_of_path(path);
+    if (named < 0) return -1;
+    long src = call_orig_syscall(SYS_fcntl, (unsigned long)named, F_DUPFD_CLOEXEC, 0, 0, 0, 0);
+    if (src < 0) return -1;
+    int copy = copy_of_memfd((int)src, flags);
+    call_orig_syscall(SYS_close, (unsigned long)src, 0, 0, 0, 0, 0);
+    return copy;
 }
 
 static int open_or_reopen_memfd(int fd, const char *path, int flags) {

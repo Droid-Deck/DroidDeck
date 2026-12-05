@@ -14,12 +14,14 @@ PROBE = r"""
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #define SIZE 100003
@@ -92,7 +94,17 @@ int main(int argc, char **argv) {
   snprintf(path, sizeof(path), "/proc/self/fd/%d", src);
   report("keep-cloexec-off", open(path, O_RDONLY), src);
   report("write", open(path, O_RDWR), src);
-  report("other-pid", open("/proc/1/fd/0", O_RDONLY), src);
+  int foreign = memfd_create("probe-foreign", 0);
+  fchmod(foreign, 0);
+  pid_t child = fork();
+  if (child == 0) {
+    pause();
+    _exit(0);
+  }
+  snprintf(path, sizeof(path), "/proc/%d/fd/%d", (int)child, foreign);
+  report("other-pid", open(path, O_RDONLY), src);
+  kill(child, SIGKILL);
+  waitpid(child, NULL, 0);
 
   int plain = open(argv[1], O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
   if (write(plain, "x", 1) != 1) return 4;
@@ -114,8 +126,12 @@ int main(int argc, char **argv) {
   printf("kernel-openat2\t%d\n", direct >= 0 || errno != ENOSYS);
   int (*open2)(int, const char *, void *, size_t) = dlsym(RTLD_DEFAULT, "openat2");
   snprintf(path, sizeof(path), "/proc/self/fd/%d", src);
-  errno = 0;
-  if (open2 && argc > 2) printf("unreadable-how\t%d\t%d\n", open2(AT_FDCWD, path, (void *)8, 24), errno);
+  if (open2 && argc > 2) {
+    errno = 0;
+    int refused = open2(AT_FDCWD, path, (void *)8, 24);
+    int refused_errno = errno;
+    printf("unreadable-how\t%d\t%d\n", refused, refused_errno);
+  }
   return 0;
 }
 """
@@ -196,7 +212,8 @@ class NativeHookMemfdReopenTest(unittest.TestCase):
         self.assertEqual(["err", str(errno.EACCES)], self.hooked["write"])
 
     def test_another_process_descriptor_is_not_copied(self):
-        self.assertEqual("err", self.hooked["other-pid"][0])
+        self.assertEqual(["err", str(errno.EACCES)], self.bare["other-pid"])
+        self.assertEqual(["err", str(errno.EACCES)], self.hooked["other-pid"])
 
     def test_a_refused_regular_file_stays_refused(self):
         self.assertEqual(["err", str(errno.EACCES)], self.hooked["plain-file"])
