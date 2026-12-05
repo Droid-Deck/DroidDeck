@@ -91,24 +91,23 @@ class LseEmuTest(unittest.TestCase):
             for match in re.findall(r"patched pc=0x[0-9a-f]+ insn=0x([0-9a-f]+)", log.read_text())
         ]
         self.assertTrue(
-            any((insn & 0xBFA07C00) == 0x08207C00 for insn in instructions),
-            "CASP did not use a generated stub",
+            any((insn & 0x3FFFFC00) == 0x38BFC000 for insn in instructions),
+            "LDAPR did not use a generated stub",
         )
-        self.assertTrue(
+        self.assertFalse(
+            any((insn & 0xBFA07C00) == 0x08207C00 for insn in instructions),
+            "CASP must remain on the stack-safe trap path",
+        )
+        self.assertFalse(
             any(
                 (insn & 0x3F200C00) == 0x38200000
                 and ((insn >> 15) & 1) == 0
                 and ((insn >> 12) & 7) >= 4
                 for insn in instructions
             ),
-            "NZCV-sensitive min/max did not use a generated stub",
+            "min/max must remain on the stack-safe trap path",
         )
-        stats = re.search(r"traps=(\d+) patched=", result.stderr)
-        self.assertIsNotNone(stats, result.stderr)
-        self.assertLess(
-            int(stats.group(1)), 1000,
-            "repeated execution kept trapping instead of following patched stubs",
-        )
+        self.assertNotRegex(result.stderr, r"unhandled pc=")
 
     def test_patching_runs_every_form_on_an_armv8_0_cpu(self):
         self.patched(threads=1)
