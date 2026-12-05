@@ -1029,13 +1029,18 @@ __attribute__((constructor)) static void init(void) {
 
     const char *p = getenv("LSE_EMU_PATCH");
     stats = getenv("LSE_EMU_STATS") != NULL;
-    /* Do not disable patching merely because the process inherited a
-       seccomp filter. Sandboxed runtimes (including qemu-user test runners)
-       may inherit one that still permits the required mmap/mprotect calls.
-       Filters installed by this process are detected by the syscall hooks and
-       atomically veto patching before later instructions are modified. */
+    long inherited_seccomp_mode = sc(SYS_prctl, PR_GET_SECCOMP, 0, 0, 0, 0, 0);
+    /* LSE_EMU_PATCH=1 is an explicit opt-in to code modification. If a
+       restrictive seccomp filter was inherited, patching may fail or the
+       process may be terminated when mmap/mprotect is denied. Trap-only mode
+       remains the default; hooks veto patching when this process installs a
+       filter later. Do not treat seccomp_filter_installed as an inventory of
+       filters inherited before the constructor ran. */
     if (p && p[0] == '1' && !skipped() &&
         !__atomic_load_n(&seccomp_filter_installed, __ATOMIC_ACQUIRE)) {
+        if (inherited_seccomp_mode > 0) {
+            /* Explicit patch-mode opt-in accepts the inherited-filter risk. */
+        }
         refresh_ranges();
         if (!__atomic_load_n(&seccomp_filter_installed, __ATOMIC_ACQUIRE))
             __atomic_store_n(&patch_enabled, 1, __ATOMIC_RELEASE);
