@@ -204,6 +204,24 @@ class DroidDeckHudPanelTest {
         assertEquals(ramFirst.toString(), listOf("RAM", "FPS", "PWR"), ramFirst.map { it.take(3) })
     }
 
+    @Test fun optionalLowsCanBeSavedAndResetToOff() {
+        val app = RuntimeEnvironment.getApplication()
+        val defaults = DroidDeckHudConfig.load(app)
+        assertEquals("1", defaults["showFPS"])
+        assertEquals("1", defaults["showLow1"])
+        assertEquals("0", defaults["showLow01"])
+        assertEquals("0", defaults["showLow001"])
+
+        val switches = mapOf("showLow01" to true, "showLow001" to true)
+        DroidDeckHudConfig.choose(app, switches, emptyList())
+        val saved = DroidDeckHudConfig.load(app)
+        for (key in switches.keys) assertEquals("1", saved[key])
+
+        DroidDeckHudConfig.reset(app)
+        val reset = DroidDeckHudConfig.load(app)
+        for (key in switches.keys) assertEquals("0", reset[key])
+    }
+
     @Test fun aSaveKeepsTheLegacyOrderForTheOtherSizes() {
         val app = RuntimeEnvironment.getApplication()
         SessionPrefs.setDroidDeckHudConfig(app, "hudSize=strip,hudOrder=showRAM|showFPS")
@@ -251,7 +269,9 @@ class DroidDeckHudPanelTest {
         val lines = view.linesForTest()
         assertEquals(lines.toString(), 1, lines.size)
         val line = lines.single()
-        listOf("DXVK", "fps", "GPU", "CPU", "RAM", "BAT 79%").forEach { assertTrue(line, it in line) }
+        listOf("DXVK", "fps", "1%", "GPU", "CPU", "RAM", "BAT 79%").forEach { assertTrue(line, it in line) }
+        assertFalse(line, "0.1%" in line)
+        assertFalse(line, "0.01%" in line)
         assertTrue(line, line.indexOf("DXVK") < line.indexOf("GPU") && line.indexOf("GPU") < line.indexOf("BAT"))
 
         val bitmap = Bitmap.createBitmap(view.measuredWidth, view.measuredHeight, Bitmap.Config.ARGB_8888)
