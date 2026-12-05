@@ -73,6 +73,56 @@ class ToolPlatformsTest(unittest.TestCase):
         self.assertEqual(auto["900001"], TOOL)
         self.assertEqual(auto["976730"], TOOL)
 
+    def add_launch_only_linux_tool(self):
+        self.entries[900007] = {"common": {"type": "Tool", "oslist": "windows"}, "config": {"launch": {
+            "0": {"executable": "bin\\win64\\start.exe", "config": {"oslist": "windows"}},
+            "1": {"executable": "bin\\start.sh", "config": {"oslist": "linux", "osarch": "64"}},
+        }}}
+        self.write_appinfo()
+
+    def test_linux_launch_entry_counts_as_a_linux_platform(self):
+        self.add_launch_only_linux_tool()
+        self.assertEqual(self.platforms()["900007"], {"windows", "linux"})
+        self.assertEqual(self.platforms()["900001"], {"windows"})
+
+    def test_tool_with_a_linux_build_is_not_given_proton_before_install(self):
+        self.add_launch_only_linux_tool()
+        changes, auto = self.plan({"0": TOOL})
+        self.assertNotIn("900007", changes)
+        self.assertNotIn("900007", auto)
+        self.assertEqual(changes["900001"], TOOL)
+
+    def test_own_proton_mapping_on_a_tool_with_a_linux_build_is_cleared(self):
+        self.add_launch_only_linux_tool()
+        changes, auto = self.plan({"0": TOOL, "900007": TOOL}, {"900007": TOOL})
+        self.assertIsNone(changes["900007"])
+        self.assertNotIn("900007", auto)
+
+    def test_user_selection_on_a_tool_with_a_linux_build_survives(self):
+        self.add_launch_only_linux_tool()
+        for name in (TOOL, "custom-windows"):
+            with self.subTest(name=name):
+                changes, auto = self.plan({"0": TOOL, "900007": name}, {"976730": TOOL})
+                self.assertNotIn("900007", changes)
+
+    def test_stale_tool_on_a_tool_with_a_linux_build_is_cleared(self):
+        self.add_launch_only_linux_tool()
+        for name, removed in (("GE-Proton11-7", ("GE-Proton11-7",)), ("proton_9", ())):
+            with self.subTest(name=name):
+                changes, auto = self.plan({"0": TOOL, "900007": name}, removed=removed)
+                self.assertIsNone(changes["900007"])
+                self.assertNotIn("900007", auto)
+
+    def test_explicit_request_on_a_tool_with_a_linux_build_is_applied(self):
+        self.add_launch_only_linux_tool()
+        changes, auto = self.plan({"0": TOOL}, overrides={"900007": TOOL})
+        self.assertEqual(changes["900007"], TOOL)
+        changes, auto = self.plan({"0": TOOL, "900007": TOOL}, overrides={"900007": None})
+        self.assertIsNone(changes["900007"])
+        changes, auto = self.plan({"0": TOOL, "900007": TOOL}, overrides={"900007": TOOL})
+        self.assertNotIn("900007", changes)
+        self.assertNotIn("900007", auto)
+
     def test_removed_ge_proton_is_cleared_with_or_without_saved_ownership(self):
         for saved in ({}, {"1826330": "GE-Proton11-7"}):
             with self.subTest(saved=saved):
