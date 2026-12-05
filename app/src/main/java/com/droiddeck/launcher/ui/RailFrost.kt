@@ -145,37 +145,42 @@ internal fun Modifier.railSkin(floating: Float): Modifier {
     val rimBase = if (light) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.14f)
     val rim = rimBase.copy(alpha = rimBase.alpha * floating)
     val shape = androidx.compose.foundation.shape.RoundedCornerShape(percent = (50 * floating).roundToInt())
-    val blurNode = androidx.compose.runtime.remember { arrayOfNulls<RenderNode>(1) }
+    val blurNode = androidx.compose.runtime.remember { arrayOfNulls<Any>(1) }
     val at = androidx.compose.runtime.remember { arrayOf(Offset.Zero) }
     val blurs = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     return onGloballyPositioned { at[0] = it.positionInRoot() }
         .clip(shape)
         .drawBehind {
-            val page = RailFrost.page as? RenderNode
             if (!blurs || floating <= 0f) drawRect(surface)
             else {
-                if (page != null) drawIntoCanvas { canvas ->
-                    val native = canvas.nativeCanvas
-                    if (!native.isHardwareAccelerated) return@drawIntoCanvas
-                    val radius = 28.dp.toPx()
-                    val pad = (radius * 2).toInt()
-                    val node = blurNode[0] ?: RenderNode("railFrost").also {
-                        it.setRenderEffect(RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP))
-                        blurNode[0] = it
-                    }
-                    node.setPosition(0, 0, size.width.toInt() + 2 * pad, size.height.toInt() + 2 * pad)
-                    val recording = node.beginRecording()
-                    recording.translate(RailFrost.pageAt.x - at[0].x + pad, RailFrost.pageAt.y - at[0].y + pad)
-                    recording.drawRenderNode(page)
-                    node.endRecording()
-                    native.save()
-                    native.translate(-pad.toFloat(), -pad.toFloat())
-                    native.drawRenderNode(node)
-                    native.restore()
-                }
+                drawRailFrost(blurNode, at[0])
                 drawRect(tint)
                 drawRect(solid)
             }
         }
         .then(if (floating > 0f) Modifier.border(1.dp, rim, shape) else Modifier)
+}
+
+@androidx.annotation.RequiresApi(Build.VERSION_CODES.S)
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawRailFrost(holder: Array<Any?>, at: Offset) {
+    val page = RailFrost.page as? RenderNode ?: return
+    drawIntoCanvas { canvas ->
+        val native = canvas.nativeCanvas
+        if (!native.isHardwareAccelerated) return@drawIntoCanvas
+        val radius = 28.dp.toPx()
+        val pad = (radius * 2).toInt()
+        val node = holder[0] as? RenderNode ?: RenderNode("railFrost").also {
+            it.setRenderEffect(RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP))
+            holder[0] = it
+        }
+        node.setPosition(0, 0, size.width.toInt() + 2 * pad, size.height.toInt() + 2 * pad)
+        val recording = node.beginRecording()
+        recording.translate(RailFrost.pageAt.x - at.x + pad, RailFrost.pageAt.y - at.y + pad)
+        recording.drawRenderNode(page)
+        node.endRecording()
+        native.save()
+        native.translate(-pad.toFloat(), -pad.toFloat())
+        native.drawRenderNode(node)
+        native.restore()
+    }
 }

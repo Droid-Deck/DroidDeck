@@ -65,9 +65,9 @@ internal fun LauncherLayout(
                 edge.placeRelative(0, pane.height)
                 nav.placeRelative((width - nav.width) / 2, height - nav.height - margin)
             } else {
-                nav.placeRelative(margin, (height - nav.height) / 2)
-                edge.placeRelative(nav.width, 0)
                 pane.placeRelative(docked, 0)
+                edge.placeRelative(nav.width, 0)
+                nav.placeRelative(margin, (height - nav.height) / 2)
             }
         }
     }

@@ -128,7 +128,7 @@ internal fun EditTabsSheet(s: FrontEndState, a: FrontEndActions) {
                 MoreTabs.editing = false
             }
         }
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).focusRoom().padding(bottom = railBottomRoom())) {
             TabsSettingsGroup(rememberMenuHost(), s, a)
             if (!NavTabs.isDefault()) ResetTabsRow()
         }

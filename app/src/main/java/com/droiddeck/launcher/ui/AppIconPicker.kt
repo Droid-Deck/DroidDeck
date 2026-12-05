@@ -137,7 +137,7 @@ internal fun AppIconPicker(app: HomeApp.LaunchableApp, padH: androidx.compose.ui
             columns = GridCells.Adaptive(64.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
-            contentPadding = PaddingValues(horizontal = padH, vertical = 8.dp),
+            contentPadding = PaddingValues(start = padH, end = padH, top = 8.dp, bottom = 8.dp + railBottomRoom()),
             modifier = Modifier.fillMaxSize(),
         ) {
             when {

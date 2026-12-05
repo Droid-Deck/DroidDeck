@@ -34,10 +34,11 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Smart glasses | Settings › Smart glasses (`droiddeck://settings/glasses`) | xreal, viture, vr, ar |
 | Theme | Settings › Launcher (`droiddeck://settings/launcher`) | color, dark |
 | Frosted | Settings › Launcher (`droiddeck://settings/launcher`) | blur, wallpaper, background, cards, transparent, transparency, opacity, glass |
+| Floating tabs | Settings › Launcher (`droiddeck://settings/launcher`) | tab bar, sidebar, rail, pill, glass, blur |
+| Sidebar labels | Settings › Launcher (`droiddeck://settings/launcher`) | sidebar |
 | App scale | Settings › Launcher (`droiddeck://settings/launcher`) | size, zoom |
 | App icon | Settings › Launcher (`droiddeck://settings/launcher`) |  |
 | Animations | Settings › Launcher (`droiddeck://settings/launcher`) |  |
-| Sidebar labels | Settings › Launcher (`droiddeck://settings/launcher`) | sidebar |
 | Language | Settings › Launcher (`droiddeck://settings/launcher`) | translate |
 | Use as Home screen | Settings › Launcher (`droiddeck://settings/launcher`) | home screen, launcher |
 | Launcher orientation | Settings › Launcher (`droiddeck://settings/launcher`) | rotate, portrait |
