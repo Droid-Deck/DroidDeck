@@ -543,6 +543,11 @@ static int zr_start(void) {
 }
 
 static __thread volatile unsigned char *zr_dispatch;
+static int zr_dispatch_used;
+
+static volatile unsigned char *zr_selector(void) {
+  return __atomic_load_n(&zr_dispatch_used, __ATOMIC_ACQUIRE) ? zr_dispatch : NULL;
+}
 
 int prctl(int option, ...) {
   va_list ap;
@@ -552,7 +557,7 @@ int prctl(int option, ...) {
   unsigned long arg4 = va_arg(ap, unsigned long);
   unsigned long arg5 = va_arg(ap, unsigned long);
   va_end(ap);
-  volatile unsigned char *dispatch = zr_dispatch;
+  volatile unsigned char *dispatch = zr_selector();
   unsigned char selector = dispatch != NULL ? *dispatch : 0;
   if (selector) *dispatch = 0;
   long result = zr_sys(SYS_prctl, option, arg2, arg3, arg4, arg5);
@@ -561,7 +566,10 @@ int prctl(int option, ...) {
     errno = (int)-result;
     return -1;
   }
-  if (option == PR_SET_SYSCALL_USER_DISPATCH) zr_dispatch = arg2 ? (volatile unsigned char *)arg5 : NULL;
+  if (option == PR_SET_SYSCALL_USER_DISPATCH) {
+    zr_dispatch = arg2 ? (volatile unsigned char *)arg5 : NULL;
+    if (arg2) __atomic_store_n(&zr_dispatch_used, 1, __ATOMIC_RELEASE);
+  }
   return (int)result;
 }
 
@@ -569,7 +577,7 @@ static void zr_handler(int sig, siginfo_t *info, void *context) {
   (void)sig;
   (void)context;
   if (info == NULL || info->si_code != SI_USER) return;
-  volatile unsigned char *dispatch = zr_dispatch;
+  volatile unsigned char *dispatch = zr_selector();
   unsigned char selector = dispatch != NULL ? *dispatch : 0;
   if (selector) *dispatch = 0;
   int saved = errno;
