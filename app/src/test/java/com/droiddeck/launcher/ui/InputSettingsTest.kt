@@ -541,6 +541,22 @@ class InputSettingsTest {
         compose.onAllNodesWithText(InputControl.RIGHT_CLICK.label, substring = false).assertCountEquals(2)
     }
 
+    @Test fun theGameBinderGoesBackToTheSharedActionByDroppingTheOverride() {
+        val library = InputLibraries.update(context) { it.withGameControl(false, "620", "Portal 2", InputControl.A, InputAction.Disabled) }
+        val target = InputEditorTarget(InputRole.PHYSICAL, InputProfile.GAME, library.activePart(false, InputRole.PHYSICAL, "620").bindings, null,
+            scope = "Portal 2", game = "620")
+        compose.setContent { DroidDeckTheme { InputEditorWindow(target, {}, {}) } }
+        compose.onNodeWithText(context.getString(R.string.flow_editing, "Portal 2")).assertExists()
+        compose.onNodeWithTag("input-buttons-changed").assertExists()
+        compose.onNodeWithTag("input-buttons-reset").performScrollTo().performClick()
+        compose.runOnIdle {
+            val updated = InputLibraries.read(context)
+            assertTrue(updated.games.isEmpty())
+            assertEquals(library.bindings, updated.bindings)
+        }
+        compose.onNodeWithTag("input-buttons-changed").assertDoesNotExist()
+    }
+
     @Test fun theProfilePageSetsWhatItIsTheDefaultFor() {
         InputLibraries.update(context) { it.duplicateProfile(InputProfile.GAME, "Racing", "racing") }
         compose.setContent { DroidDeckTheme { InputSettingsPage({}) } }
@@ -560,10 +576,7 @@ class InputSettingsTest {
     }
 
     @Test fun gamesWithTheirOwnControlsAreListedAndCanBeReset() {
-        InputLibraries.update(context) { l -> l.withGamePart(false, "620", "Portal 2", InputRole.PHYSICAL).let { forked ->
-            val id = forked.activePart(false, InputRole.PHYSICAL, "620").bindings
-            forked.withPreset(forked.preset(id).let { it.copy(controls = it.controls + (InputControl.A to InputAction.Disabled)) })
-        } }
+        InputLibraries.update(context) { it.withGameControl(false, "620", "Portal 2", InputControl.A, InputAction.Disabled) }
         compose.setContent { DroidDeckTheme { InputSettingsPage({}) } }
         compose.onNodeWithTag("input-game-620").performScrollTo().assertExists()
         compose.onAllNodesWithText("Portal 2", substring = true).onFirst().assertExists()

@@ -21,15 +21,18 @@ class InputLibraryGamesTest {
 
     private fun library() = InputLibraries.read(context)
 
-    @Test fun aGameCopyChangesOnlyThatGame() {
-        val base = library()
-        val forked = base.withGamePart(false, "620", "Portal 2", InputRole.PHYSICAL)
-        val part = forked.activePart(false, InputRole.PHYSICAL, "620")
-        assertNotEquals(base.activePart(false, InputRole.PHYSICAL).bindings, part.bindings)
-        assertEquals(0, forked.gameChanges(false, "620"))
+    private val jump = InputAction.Keys(listOf(18))
 
-        val changed = forked.withPreset(forked.preset(part.bindings).let { it.copy(controls = it.controls + (InputControl.A to InputAction.Keys(listOf(18)))) })
-        assertEquals(InputAction.Keys(listOf(18)), changed.compileActive(false, game = "620").action(InputRole.PHYSICAL, InputControl.A))
+    private fun InputLibrary.withShared(control: InputControl, action: InputAction, profile: String = InputProfile.GAME) =
+        withPreset(preset(profile(profile).binding(InputRole.PHYSICAL)).let { it.copy(controls = it.controls + (control to action)) })
+
+    @Test fun aGameOverrideChangesOnlyThatGame() {
+        val base = library()
+        val changed = base.withGameControl(false, "620", "Portal 2", InputControl.A, jump)
+        assertEquals(mapOf(InputControl.A to jump), changed.games.getValue("620").controls)
+        assertEquals(base.bindings, changed.bindings)
+        assertEquals(base.activePart(false, InputRole.PHYSICAL), changed.activePart(false, InputRole.PHYSICAL, "620"))
+        assertEquals(jump, changed.compileActive(false, game = "620").action(InputRole.PHYSICAL, InputControl.A))
         assertEquals(InputAction.Native(), changed.compileActive(false).action(InputRole.PHYSICAL, InputControl.A))
         assertEquals(InputAction.Native(), changed.compileActive(false, game = "413150").action(InputRole.PHYSICAL, InputControl.A))
         assertEquals(1, changed.gameChanges(false, "620"))
@@ -38,9 +41,56 @@ class InputLibraryGamesTest {
         changed.validate()
         assertEquals(changed, InputLibraries.decode(InputLibraries.encode(changed)))
 
-        val reset = changed.resetGame("620")
-        assertTrue(reset.games.isEmpty())
-        assertEquals(base.bindings.map { it.id }.toSet(), reset.bindings.map { it.id }.toSet())
+        assertTrue(changed.resetGame("620").games.isEmpty())
+        assertTrue(changed.resetGame("620", InputRole.PHYSICAL).games.isEmpty())
+    }
+
+    @Test fun aSharedChangeReachesButtonsTheGameLeftAlone() {
+        val changed = library().withGameControl(false, "620", "Portal 2", InputControl.A, jump)
+        val shared = changed.withShared(InputControl.B, InputAction.Keys(listOf(57)))
+        assertEquals(InputAction.Keys(listOf(57)), shared.compileActive(false, game = "620").action(InputRole.PHYSICAL, InputControl.B))
+        assertEquals(1, shared.gameChanges(false, "620"))
+    }
+
+    @Test fun anOverrideSurvivesASharedChangeToTheSameButton() {
+        val changed = library().withGameControl(false, "620", "Portal 2", InputControl.A, jump)
+        val shared = changed.withShared(InputControl.A, InputAction.Keys(listOf(57)))
+        assertEquals(jump, shared.compileActive(false, game = "620").action(InputRole.PHYSICAL, InputControl.A))
+        assertEquals(InputAction.Keys(listOf(57)), shared.compileActive(false).action(InputRole.PHYSICAL, InputControl.A))
+        assertEquals(1, shared.gameChanges(false, "620"))
+    }
+
+    @Test fun settingAButtonBackToTheSharedActionDropsItsOverride() {
+        val changed = library().withGameControl(false, "620", "Portal 2", InputControl.A, jump)
+            .withGameControl(false, "620", "Portal 2", InputControl.B, InputAction.Disabled)
+        val back = changed.withGameControl(false, "620", "Portal 2", InputControl.A, InputAction.Native())
+        assertEquals(mapOf(InputControl.B to InputAction.Disabled), back.games.getValue("620").controls)
+        assertEquals(1, back.gameChanges(false, "620"))
+        assertTrue(back.withGameControl(false, "620", "Portal 2", InputControl.B, InputAction.Native()).games.isEmpty())
+    }
+
+    @Test fun oldGameCopiesBecomeOverridesOnUpgrade() {
+        val base = library().withShared(InputControl.X, InputAction.Keys(listOf(57)))
+        val shared = base.preset(base.profile(InputProfile.GAME).binding(InputRole.PHYSICAL))
+        val copy = shared.copy(id = "portal-copy", name = "Portal 2 / physical",
+            controls = shared.controls + (InputControl.A to jump) + (InputControl.B to InputAction.Disabled))
+        val untouched = shared.copy(id = "hades-copy", name = "Hades / physical")
+        val old = base.withPreset(copy).withPreset(untouched).copy(games = mapOf(
+            "620" to GameInput("Portal 2", parts = mapOf(InputRole.PHYSICAL to InputPart(copy.id))),
+            "1145360" to GameInput("Hades", parts = mapOf(InputRole.PHYSICAL to InputPart(untouched.id)))))
+        val raw = org.json.JSONObject(InputLibraries.encode(old)).put("version", 17).toString()
+        context.getSharedPreferences("input-profiles", Context.MODE_PRIVATE).edit().putString("library", raw).commit()
+
+        val upgraded = library()
+        assertEquals(mapOf(InputControl.A to jump, InputControl.B to InputAction.Disabled), upgraded.games.getValue("620").controls)
+        assertTrue(upgraded.games.getValue("620").parts.isEmpty())
+        assertFalse(upgraded.games.containsKey("1145360"))
+        assertTrue(upgraded.bindings.none { it.id == copy.id || it.id == untouched.id })
+        assertEquals(InputAction.Keys(listOf(57)), upgraded.compileActive(false, game = "620").action(InputRole.PHYSICAL, InputControl.X))
+        assertEquals(jump, upgraded.compileActive(false, game = "620").action(InputRole.PHYSICAL, InputControl.A))
+        assertEquals(2, upgraded.gameChanges(false, "620"))
+        val stored = context.getSharedPreferences("input-profiles", Context.MODE_PRIVATE).getString("library", null)!!
+        assertEquals(18, org.json.JSONObject(stored).getInt("version"))
     }
 
     @Test fun aGameCopyOfTheMainScreenLayoutKeepsItsGamepadOrigin() {
@@ -76,27 +126,23 @@ class InputLibraryGamesTest {
         assertTrue(pinned.withGameProfile("1293830", "Forza Horizon 4", null).games.isEmpty())
     }
 
-    @Test fun aGamesOwnPartWinsOverItsPinnedProfile() {
+    @Test fun aGamesOverridesSitOnTopOfItsPinnedProfile() {
         val base = library().duplicateProfile(InputProfile.GAME, "Racing", "racing")
-        val both = base.withGameProfile("620", "Portal 2", "racing").withGamePart(false, "620", "Portal 2", InputRole.PHYSICAL)
-        val own = both.games.getValue("620").parts.getValue(InputRole.PHYSICAL)
-        assertEquals(own, both.activePart(false, InputRole.PHYSICAL, "620"))
-        assertEquals(both.profile("racing").parts.getValue(InputRole.PRIMARY), both.activePart(false, InputRole.PRIMARY, "620"))
+        val both = base.withGameProfile("620", "Portal 2", "racing").withGameControl(false, "620", "Portal 2", InputControl.A, jump)
+        assertEquals(both.profile("racing").parts.getValue(InputRole.PHYSICAL), both.activePart(false, InputRole.PHYSICAL, "620"))
+        val shared = both.withShared(InputControl.B, InputAction.Disabled, "racing")
+        assertEquals(InputAction.Disabled, shared.compileActive(false, game = "620").action(InputRole.PHYSICAL, InputControl.B))
+        assertEquals(jump, shared.compileActive(false, game = "620").action(InputRole.PHYSICAL, InputControl.A))
         val cleared = both.resetGame("620", InputRole.PHYSICAL)
         assertEquals("racing", cleared.games.getValue("620").profile)
-        assertTrue(cleared.games.getValue("620").parts.isEmpty())
+        assertTrue(cleared.games.getValue("620").controls.isEmpty())
     }
 
-    @Test fun changesAreCountedAgainstTheGamesPinnedProfile() {
+    @Test fun overridesAreComparedWithTheGamesPinnedProfile() {
         val base = library().duplicateProfile(InputProfile.GAME, "Racing", "racing")
-        val racing = base.profile("racing").binding(InputRole.PHYSICAL)
-        val pinned = base.withPreset(base.preset(racing).let { it.copy(controls = it.controls + (InputControl.A to InputAction.Keys(listOf(18)))) })
-            .withGameProfile("620", "Portal 2", "racing")
-        val forked = pinned.withGamePart(false, "620", "Portal 2", InputRole.PHYSICAL)
-        assertEquals(0, forked.gameChanges(false, "620"))
-        val own = forked.activePart(false, InputRole.PHYSICAL, "620").bindings
-        val native = forked.withPreset(forked.preset(own).let { it.copy(controls = it.controls + (InputControl.A to InputAction.Native())) })
-        assertEquals(1, native.gameChanges(false, "620"))
+        val pinned = base.withShared(InputControl.A, jump, "racing").withGameProfile("620", "Portal 2", "racing")
+        assertEquals(0, pinned.withGameControl(false, "620", "Portal 2", InputControl.A, jump).gameChanges(false, "620"))
+        assertEquals(1, pinned.withGameControl(false, "620", "Portal 2", InputControl.A, InputAction.Native()).gameChanges(false, "620"))
     }
 
     @Test fun hidingAQuickButtonInAGamesLayoutCountsAsAChange() {
@@ -117,8 +163,8 @@ class InputLibraryGamesTest {
     }
 
     @Test fun aGamesCopiesCantBeDeletedFromUnderIt() {
-        val forked = library().withGamePart(false, "620", "Portal 2", InputRole.PHYSICAL)
-        val id = forked.activePart(false, InputRole.PHYSICAL, "620").bindings
+        val forked = library().withGamePart(false, "620", "Portal 2", InputRole.PRIMARY)
+        val id = forked.activePart(false, InputRole.PRIMARY, "620").bindings
         assertTrue(forked.selectedBindings(id))
         assertTrue(runCatching { forked.removeBindings(id) }.isFailure)
     }
