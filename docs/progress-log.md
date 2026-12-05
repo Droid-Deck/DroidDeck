@@ -78,6 +78,12 @@ the timeline, then lessons and backlog. Companion to the README (what the app *d
   ("failed to load C:\windows\system32\_nvngx.dll", D3D12_Init FeatureNotSupported). Putting the DLLs into system32
   did not help (`73442ad3`, reverted in `bb5c53a7`). The game also picks its upscaler from its own menu.
 - **Not used:** a Deep Rock Galactic copy that carries a DRM-bypass DLL.
+- **Real-game DLSS (Bright Memory: Infinite), 12-05 02:2x-03:0x EST:** with nvapi64.dll + NGX DLLs in its system32
+  (`04a67aa7` now does this in DLSS mode) the signature-fix hooks install and NGX reports "DLSS supported 1"; the game
+  creates DLSS features (795x360 -> 1590x720, title 5 -> 20 fps). The bridge's new log shows attach ok, seam ready,
+  images found, dispatch 1, yet the layer upscaled nothing (status reason ok, api None, 0x0). `e5d7bddf` guessed a
+  full buffer table (not confirmed); cause found after: the layer read doorbells from the last mailbox (the XeSS
+  bridge's), fixed by pairing markers with their mailbox (next commit). Device test pending.
 - **User decisions 12-05:** (1) signature fix ON by default in DLSS mode (switch stays, off is stored as `0`);
   (2) no PR yet: keep testing and fixing on the branch.
 
