@@ -52,6 +52,7 @@ class FexTestCase(unittest.TestCase):
             "FONT_RULES": str(self.tmp / "66-droiddeck-device-fonts.conf"),
             "OWN_FEX": str(self.tmp / "own"),
             "OWN_FEX_TAG": str(self.tmp / "own/share/fex-emu/.droiddeck-tag"),
+            "PROC_MAPS": str(self.tmp / "maps"),
         }
         patcher = mock.patch.dict(G, patches)
         patcher.start()
@@ -1291,6 +1292,48 @@ class LaunchTest(FexTestCase):
             self.quiet(FEX["launch"], [str(program)], {}, "off")
         native.assert_called_once()
         emulated.assert_not_called()
+
+    def test_a_bundled_java_runtime_leaves_zgc_when_its_x86_heap_cannot_fit(self):
+        self.fex_tool()
+        self.runtime()
+        maps = self.tmp / "maps"
+
+        def host(top):
+            maps.write_text("5580000000-5580001000 r-xp 00000000 fe:00 1 /usr/bin/python3\n"
+                            "%x-%x rw-p 00000000 00:00 0 [stack]\n" % (top - 0x21000, top))
+
+        def app(name, jvm=elf(62) + b"\0UseZGC\0UseG1GC\0", where="usr/lib/game/runtime/lib/server"):
+            run = self.write(self.tmp / name / "AppRun", "#!/bin/sh\n", 0o755)
+            if jvm is not None:
+                self.write(self.tmp / name / where / "libjvm.so", jvm)
+            return run
+
+        def started(program, env=None):
+            with mock.patch("os.execve") as emulated:
+                _, said = self.quiet(FEX["launch"], [str(program)], dict(env or {}), "on")
+            return emulated.call_args[0][2], said
+
+        host(0x7FFFFFF000)
+        env, said = started(app("zgc"))
+        self.assertEqual(env["_JAVA_OPTIONS"], "-XX:+UnlockExperimentalVMOptions -XX:-UseZGC")
+        self.assertIn("39-bit address space", said)
+        env, _ = started(app("zgc"), {"_JAVA_OPTIONS": "-Xmx2g"})
+        self.assertEqual(env["_JAVA_OPTIONS"], "-Xmx2g -XX:+UnlockExperimentalVMOptions -XX:-UseZGC")
+        env, _ = started(app("jdk8", where="jre/lib/amd64/server", jvm=elf(62) + b"\0UseG1GC\0"))
+        self.assertNotIn("_JAVA_OPTIONS", env)
+        env, _ = started(app("arm-jvm", jvm=elf(183) + b"\0UseZGC\0"))
+        self.assertNotIn("_JAVA_OPTIONS", env)
+        env, said = started(app("no-java", jvm=None), {"_JAVA_OPTIONS": "-Xmx2g"})
+        self.assertEqual(env["_JAVA_OPTIONS"], "-Xmx2g")
+        self.assertNotIn("ZGC", said)
+        env, _ = started(app("too-deep", where="a/b/c/d/e/f/g/server"))
+        self.assertNotIn("_JAVA_OPTIONS", env)
+        host(0xFFFFFFFFF000)
+        env, _ = started(app("zgc"))
+        self.assertNotIn("_JAVA_OPTIONS", env)
+        maps.unlink()
+        env, _ = started(app("zgc"))
+        self.assertNotIn("_JAVA_OPTIONS", env)
 
     def test_programs_that_bring_a_new_enough_runtime_get_the_vulkan_thunk(self):
         tool = self.fex_tool()

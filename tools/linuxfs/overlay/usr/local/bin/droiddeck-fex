@@ -81,6 +81,10 @@ STEAM_VERBS = ("run", "waitforexitandrun")
 ESCAPE = re.compile(rb"\\([0-7]{3})")
 DEVICE_FONTS = "/usr/local/share/fonts/android"
 FONT_RULES = "/etc/fonts/conf.d/66-droiddeck-device-fonts.conf"
+PROC_MAPS = "/proc/self/maps"
+JVM_DEPTH = 6
+X86_ZGC_ADDRESS_BITS = 45
+WITHOUT_ZGC = "-XX:+UnlockExperimentalVMOptions -XX:-UseZGC"
 
 
 def say(message):
@@ -749,6 +753,47 @@ def vulkan_thunk_loads(fex, folder):
     return True
 
 
+def host_address_bits():
+    try:
+        with open(PROC_MAPS) as maps:
+            ends = [int(line.split("-", 1)[1].split(None, 1)[0], 16) for line in maps if "-" in line]
+    except (OSError, ValueError, IndexError):
+        return None
+    return max(ends).bit_length() if ends else None
+
+
+def bundled_zgc_jvm(folder):
+    seen = 0
+    base = folder.rstrip("/").count("/")
+    for directory, dirs, files in os.walk(folder):
+        seen += 1
+        if seen > SCAN_LIMIT:
+            return None
+        if directory.count("/") - base >= JVM_DEPTH:
+            dirs[:] = []
+        jvm = os.path.join(directory, "libjvm.so")
+        if "libjvm.so" in files and elf_arch(jvm) == "x86_64":
+            try:
+                with open(jvm, "rb") as f:
+                    if b"UseZGC" in f.read():
+                        return jvm
+            except OSError:
+                pass
+    return None
+
+
+def without_zgc(guest, folder):
+    bits = host_address_bits()
+    if bits is None or bits >= X86_ZGC_ADDRESS_BITS:
+        return
+    jvm = bundled_zgc_jvm(folder)
+    if not jvm:
+        return
+    guest["_JAVA_OPTIONS"] = " ".join(part for part in (guest.get("_JAVA_OPTIONS"), WITHOUT_ZGC) if part)
+    say("%s: ZGC cannot reserve its x86 heap in this device's %d-bit address space, so Java uses its default collector"
+        % (jvm, bits))
+
+
 def required_runtime(program):
     folder = os.path.dirname(program)
     for name in ("toolmanifest.vdf.droiddeck-orig", "toolmanifest.vdf"):
@@ -780,6 +825,7 @@ def launch(command, env, mode, decide=None, keep_compat=False):
             and vulkan_thunk_loads(fex, folder):
         guest["LD_LIBRARY_PATH"] = ":".join(["/usr/" + VULKAN_PIN_DIR] + split_paths(guest.get("LD_LIBRARY_PATH")))
         thunks = "on, its own Vulkan loader too"
+    without_zgc(guest, folder)
     say("running %s with %s (runtime %s, thunks %s)" % (program, fex["bin"], guest.get("FEX_ROOTFS", "none"), thunks))
     return os.execve(fex["bin"], [fex["bin"], program] + command[1:], guest)
 
