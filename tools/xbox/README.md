@@ -40,8 +40,8 @@ artifact; distribute corresponding sources with published binaries.
 
 `droiddeck-credential-fallback.patch` names the reason when the backend cannot reach the
 app's credential socket (`NEXUS_CREDENTIAL_ERROR_V1 socket-refused`, `-denied`, ...) and then
-uses a keyed loopback port the app also listens on; some devices refuse the abstract socket
-from inside PRoot. The key is passed in the backend's environment only.
+uses a keyed loopback port the app also listens on. The key is passed in the backend's
+environment only.
 
 `droiddeck-licensing-device-ticket.patch` sends a delegation-compact device ticket to content
 licensing in the licensing wire form (`t=` or a bare compact JWE), as user tickets already are;
@@ -65,11 +65,10 @@ write using its existing Keystore cipher, verifies backend read-backs, and
 rejects writes when Keystore is unavailable. No token values enter process
 arguments, external storage, application logs or a plaintext credential file.
 Account-generation invalidation prevents a signed-out child's later writes from
-restoring credentials. Each backend gets its own socket. The host checks the peer UID, the PRoot tracer
-owned by its live child, and an executable mapping of the backend file with a matching inode and
-SHA-256 against the APK asset. PRoot's loader can occupy `/proc/<pid>/exe`, so
-authentication checks the mapped backend image instead. A socket name alone grants no credential operations, including to another
-copy of Xodus started by the guest.
+restoring credentials. Each backend gets its own socket. The host checks the peer UID, ancestry under its live backend process, and an executable
+mapping of the backend file with a matching inode and SHA-256 against the APK asset.
+A socket name alone grants no credential operations, including to another copy of Xodus
+started by the guest.
 
 Licensed launch-view preparation runs in an Android-owned Xodus child, which
 never starts Wine or a game. Steam and DroidDeck launch paths can request

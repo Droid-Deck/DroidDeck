@@ -3,6 +3,7 @@ package com.droiddeck.launcher.runtime
 import java.io.File
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -13,11 +14,13 @@ class NativeGuestTest {
     }
 
     @Test
-    fun aRuntimeStillToBeInstalledRunsTheNextSessionNatively() {
-        val empty = Files.createTempDirectory("native-root").toFile()
-        assertTrue(NativeGuest.willRun(empty, installed = false))
-        assertEquals(false, NativeGuest.willRun(empty, installed = true))
-        assertTrue(NativeGuest.willRun(rootWithLoader(), installed = true))
+    fun anInstalledRuntimeNeedsBothTheLoaderAndTheHook() {
+        val root = rootWithLoader()
+        assertFalse(NativeGuest.available(root))
+        NativeGuest.hook(root).writeText("")
+        assertTrue(NativeGuest.available(root))
+        File(root, "usr/lib/ld-linux-aarch64.so.1").delete()
+        assertFalse(NativeGuest.available(root))
     }
 
     @Test
