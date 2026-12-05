@@ -244,15 +244,16 @@ private class SurfaceDraft(val layout: SavedInputLayout, val preset: SavedInputB
 }
 
 @Composable
-fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChanged: () -> Unit,
-    role: InputRole = InputRole.SECONDARY, layoutId: String? = null, bindingsId: String? = null, initialSelection: String? = null, scope: String? = null) {
+internal fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChanged: () -> Unit,
+    role: InputRole = InputRole.SECONDARY, layoutId: String? = null, bindingsId: String? = null, initialSelection: String? = null,
+    scope: String? = null, gameEdit: GameInputEdit? = null) {
     val context = LocalContext.current
     val host = LocalInputActivity.current ?: context.findActivity() as? ComponentActivity
     val library = remember { InputLibraries.read(context) }
     val savedLayout = remember { library.layouts.first { it.id == (layoutId ?: library.profile(profile).parts.getValue(role).layout) } }
     val savedBindings = remember { library.preset(bindingsId ?: library.profile(profile).binding(role)) }
-    val layoutUsers = library.usersOfLayout(savedLayout.id).size
-    val bindingUsers = library.usersOfBindings(savedBindings.id).size
+    val layoutUsers = if (gameEdit == null) library.usersOfLayout(savedLayout.id).size else 1
+    val bindingUsers = if (gameEdit == null) library.usersOfBindings(savedBindings.id).size else 1
     val draft = remember {
         val (display, metrics) = InputLibraries.primaryDisplay(context)
         val gamepad = savedLayout.elements.takeIf { e -> e.any { it.id.startsWith("legacy:") } }?.let {
@@ -278,13 +279,26 @@ fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChanged: () -> 
     val remote = target != null && target.displayId != host?.window?.decorView?.display?.displayId
     fun leave() { if (draft.dirty) discard = true else onDismiss() }
     fun save() {
+        if (!draft.dirty) {
+            onDismiss()
+            return
+        }
+        fun change(library: InputLibrary, layoutId: String, bindingsId: String): InputLibrary {
+            val layout = library.layouts.first { it.id == layoutId }
+            check(layout.editable)
+            val bindings = library.preset(bindingsId)
+            return library.withLayout(OnScreenLayout.withFrame(context, layout, draft.elements, draft.aspect, draft.layoutScale)
+                .let { it.copy(style = it.style.copy(hidden = draft.hidden)) }).withPreset(bindings.copy(
+                    elements = draft.actions.filterKeys { id -> draft.elements.any { it.id == id } },
+                    clicks = draft.clicks.filterKeys { id -> draft.elements.any { it.id == id && it.hasClick } },
+                ))
+        }
         runCatching {
             InputLibraries.update(context) { latest ->
-                val l = latest.layouts.first { it.id == savedLayout.id }
-                val p = latest.preset(savedBindings.id)
-                latest.withLayout(OnScreenLayout.withFrame(context, l, draft.elements, draft.aspect, draft.layoutScale)
-                    .let { it.copy(style = it.style.copy(hidden = draft.hidden)) }).withPreset(p.copy(elements = draft.actions.filterKeys { id -> draft.elements.any { it.id == id } },
-                    clicks = draft.clicks.filterKeys { id -> draft.elements.any { it.id == id && it.hasClick } }))
+                if (gameEdit == null) change(latest, savedLayout.id, savedBindings.id)
+                else gameEdit.apply(latest) { editable, part ->
+                    change(editable, requireNotNull(part.layout), part.bindings)
+                }
             }
         }.onSuccess { onChanged(); onDismiss() }.onFailure { failure = it.message ?: context.getString(R.string.input_save_failed) }
     }

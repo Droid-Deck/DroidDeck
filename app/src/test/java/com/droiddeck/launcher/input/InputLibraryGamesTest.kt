@@ -1,7 +1,11 @@
 package com.droiddeck.launcher.input
 
 import android.content.Context
+import android.view.View
+import android.widget.FrameLayout
 import com.droiddeck.launcher.session.SessionPrefs
+import com.droiddeck.launcher.ui.InputSurfaceView
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -123,16 +127,68 @@ class InputLibraryGamesTest {
         assertTrue(runCatching { forked.removeBindings(id) }.isFailure)
     }
 
-    @Test fun theOldPerLayoutOpacityFoldsIntoTheGlobalOneOnce() {
-        val base = library()
-        val main = base.activeLayout(false, InputRole.PRIMARY)!!
-        val faded = base.copy(layouts = base.layouts.map { if (it.id == main.id) it.copy(style = it.style.copy(opacity = 50)) else it })
+    @Test fun v14PreservesCustomPortraitAndBottomScreenOpacitySeparatelyFromGlobalOpacity() {
+        val button = InputSurfaceElement(InputControl.A, .1f, .1f, .2f, .2f, opacity = .5f)
+        val portrait = SavedInputLayout("portrait", "Portrait custom", listOf(button), screen = InputLayoutScreen.MAIN,
+            style = InputSurfaceStyle(opacity = 50), rotated = listOf(button.copy(y = .6f)), rotatedAspect = .6f)
+        val bottom = SavedInputLayout("bottom", "Bottom custom", listOf(button), screen = InputLayoutScreen.SECONDARY,
+            style = InputSurfaceStyle(opacity = 75))
+        val customized = library().withLayout(portrait).withLayout(bottom)
+            .chooseLayout(InputProfile.GAME, InputRole.PRIMARY, portrait.id)
+            .chooseLayout(InputProfile.GAME, InputRole.SECONDARY, bottom.id)
+        val old = JSONObject(InputLibraries.encode(customized)).apply { put("version", 14); remove("games") }
+        val prefs = context.getSharedPreferences("input-profiles", Context.MODE_PRIVATE)
+        assertTrue(prefs.edit().putString("library", old.toString()).commit())
         ControllerPrefs.setOnScreenOpacity(context, 80)
-        val folded = InputLibraries.singleOpacity(context, faded)
-        assertTrue(folded.layouts.all { it.style.opacity == 100 })
-        assertEquals(40, ControllerPrefs.onScreenOpacity(context))
-        InputLibraries.singleOpacity(context, faded)
-        assertEquals(40, ControllerPrefs.onScreenOpacity(context))
+
+        val migrated = library()
+        assertEquals(portrait, migrated.activeLayout(false, InputRole.PRIMARY))
+        assertEquals(bottom, migrated.activeLayout(false, InputRole.SECONDARY))
+        assertEquals(80, ControllerPrefs.onScreenOpacity(context))
+        assertEquals(17, JSONObject(prefs.getString("library", null)!!).getInt("version"))
+
+        ControllerPrefs.setOnScreenOpacity(context, 25)
+        assertEquals(portrait, library().activeLayout(false, InputRole.PRIMARY))
+        assertEquals(bottom, library().activeLayout(false, InputRole.SECONDARY))
+        assertEquals(25, ControllerPrefs.onScreenOpacity(context))
+    }
+
+    @Test fun aGameOwnedLayoutKeepsInheritedOpacityButStaysOutOfSharedChoices() {
+        val shared = SavedInputLayout("shared_custom", "Shared custom", style = InputSurfaceStyle(opacity = 50))
+        val base = library().withLayout(shared).chooseLayout(InputProfile.GAME, InputRole.PRIMARY, shared.id)
+        val forked = base.withGamePart(false, "620", "Portal 2", InputRole.PRIMARY)
+        val own = forked.activeLayout(false, InputRole.PRIMARY, "620")!!
+        assertEquals(50, own.style.opacity)
+        assertNotEquals(shared.id, own.id)
+        assertFalse(forked.sharedLayouts(InputRole.PRIMARY).any { it.id == own.id })
+        assertTrue(forked.sharedLayouts(InputRole.PRIMARY).any { it.id == shared.id })
+        assertTrue(runCatching { forked.useLayout(InputProfile.GAME, InputRole.PRIMARY, own.id, shared = true) }.isFailure)
+        assertTrue(runCatching { forked.chooseLayout(InputProfile.GAME, InputRole.PRIMARY, own.id) }.isFailure)
+        val changed = forked.withLayout(own.copy(style = own.style.copy(opacity = 65)))
+        InputLibraries.update(context) { changed }
+
+        assertEquals(65, library().activeLayout(false, InputRole.PRIMARY, "620")!!.style.opacity)
+        assertEquals(50, library().activeLayout(false, InputRole.PRIMARY)!!.style.opacity)
+        assertEquals(1, library().gameChanges(false, "620", InputRole.PRIMARY))
+    }
+
+    @Test fun renderedControlsMultiplyLayoutAndElementOpacityIndependentlyOfGlobalOpacity() {
+        val button = InputSurfaceElement(InputControl.A, .1f, .1f, .2f, .2f, opacity = .5f)
+        ControllerPrefs.setOnScreenOpacity(context, 80)
+        val content = InputSurfaceView(context, customLayout = listOf(button), surfaceStyle = InputSurfaceStyle(opacity = 75))
+        // The live session applies global opacity on the parent; hiding/previewing a layout doesn't change that preference.
+        val parent = FrameLayout(context).apply {
+            alpha = ControllerPrefs.onScreenOpacity(context) / 100f
+            addView(content)
+        }
+        val rendered = content.findViewWithTag<View>(button)
+        assertEquals(.375f, rendered.alpha, .001f)
+        assertEquals(.3f, parent.alpha * rendered.alpha, .001f)
+
+        content.updateStyle(InputSurfaceStyle(opacity = 40))
+        assertEquals(.2f, rendered.alpha, .001f)
+        assertEquals(.16f, parent.alpha * rendered.alpha, .001f)
+        assertEquals(80, ControllerPrefs.onScreenOpacity(context))
     }
 
     @Test fun steamTouchIsOptIn() {

@@ -145,6 +145,14 @@ data class InputLibrary(
     fun usersOfBindings(id: String) = profiles.filter { p -> p.parts.values.any { it.bindings == id } }
     fun selectedBindings(id: String) = selections.values.any { id in it.parts.values } || games.values.any { g -> g.parts.values.any { it.bindings == id } }
     fun usersOfLayout(id: String) = profiles.filter { p -> p.parts.values.any { it.layout == id } }
+    /** Game-owned editable copies are not reusable shared defaults; built-in layouts can still be used by both. */
+    fun isGameOwnedLayout(id: String) = layouts.any { it.id == id && it.editable } && gamesUsingLayout(id)
+
+    fun sharedLayouts(role: InputRole): List<SavedInputLayout> {
+        val gameLayouts = games.values.flatMap { it.parts.values }.mapNotNull { it.layout }.toSet()
+        return layouts.filter { it.supports(role) && !(it.editable && it.id in gameLayouts) }
+    }
+
     private fun gamesUsingLayout(id: String) = games.values.any { g -> g.parts.values.any { it.layout == id } }
 
     /** Gives [game] its own copy of the part it uses for [role], so edits made for it leave the profile alone. */
@@ -235,6 +243,7 @@ data class InputLibrary(
     }
 
     fun useLayout(profileId: String, role: InputRole, layoutId: String, shared: Boolean): InputLibrary {
+        require(!isGameOwnedLayout(layoutId)) { "A game-owned layout cannot be used as a shared layout" }
         val source = layouts.first { it.id == layoutId }
         require(source.supports(role))
         val target = profile(profileId)
@@ -263,6 +272,7 @@ data class InputLibrary(
     }
 
     fun chooseLayout(profileId: String, role: InputRole, id: String): InputLibrary {
+        require(!isGameOwnedLayout(id)) { "A game-owned layout cannot be used as a shared layout" }
         val layout = layouts.first { it.id == id }
         require(layout.supports(role))
         val profile = profile(profileId)

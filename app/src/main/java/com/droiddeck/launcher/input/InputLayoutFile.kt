@@ -115,12 +115,12 @@ internal object InputLayoutFile {
                 else -> 4f * snap * scale
             }
             fun coordinate(name: String) = element.optDouble(name, .5).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: .5f
-            // A layout holds 64 controls; a file with more is refused rather than cut short.
-            if (keys.size == 64) return null
             keys += LegacyScreenKey(codes, coordinate("x"), coordinate("y"), (sizePx / density).roundToInt().coerceIn(24, 140).toFloat(),
                 text = element.optString("text").trim().take(24),
                 opacity = element.optDouble("opacity", 1.0).toFloat().takeIf { it.isFinite() }?.coerceIn(.2f, 1f) ?: 1f,
                 shape = shape, toggle = element.optBoolean("toggleSwitch"))
+            // Preserve main's import behavior: accept the first 64 usable controls.
+            if (keys.size == 64) break
         }
         return keys
     }

@@ -4809,37 +4809,39 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun inputGameKey(): String? = bottomGameKey()
 
-    /** Opens the button binder or the on-screen layout editor on what this game uses, giving the game its own copy first when changes are for it. */
+    /** Opens the effective controls. Fork a per-game part only when the editor saves an actual change. */
     private fun openInputEditor(role: InputRole) {
         val desktop = loadingMode() == SessionService.MODE_DESKTOP
         val game = inputGameKey()?.takeUnless { SessionState.inputForAllGames }
         val name = inputGameName()
-        val forked = game != null && runCatching { com.droiddeck.launcher.input.InputLibraries.read(this).games[game]?.parts?.containsKey(role) != true }.getOrDefault(false)
         val opened = runCatching {
-            val library = if (game != null) com.droiddeck.launcher.input.InputLibraries.update(this) { it.withGamePart(desktop, game, name, role) }
-                else com.droiddeck.launcher.input.InputLibraries.read(this)
+            val library = com.droiddeck.launcher.input.InputLibraries.read(this)
             val part = library.activePart(desktop, role, game)
             val layout = part.layout?.let { id -> library.layouts.first { it.id == id } }
             if (role != InputRole.PHYSICAL && layout?.editable != true) null
-            else com.droiddeck.launcher.ui.InputEditorTarget(role, library.activeId(desktop, game), part.bindings, part.layout,
-                scope = if (game != null) name else getString(R.string.flow_shared_defaults_of, com.droiddeck.launcher.ui.profileLabel(this, library.profile(library.activeId(desktop, game)))),
-                game = game?.takeIf { forked }, desktop = desktop)
+            else com.droiddeck.launcher.ui.InputEditorTarget(
+                role, library.activeId(desktop, game), part.bindings, part.layout,
+                scope = if (game != null) name else getString(R.string.flow_shared_defaults_of,
+                    com.droiddeck.launcher.ui.profileLabel(this, library.profile(library.activeId(desktop, null)))),
+                gameEdit = game?.let { com.droiddeck.launcher.ui.GameInputEdit(desktop, it, name, role) },
+                wasInherited = game != null && library.games[game]?.parts?.containsKey(role) != true,
+            )
         }.onFailure { Toast.makeText(this, it.message ?: getString(R.string.input_save_failed), Toast.LENGTH_LONG).show() }.getOrNull()
         leaveImmersiveForDialog(); releasePads(); drawerOpen = false
         inputEditor = opened
         inputSettingsOpen = true
-        if (forked) refreshInputProfile()
     }
 
     private fun closeInputEditor() {
         val target = inputEditor
         inputSettingsOpen = false
         inputEditor = null
-        val game = target?.game
-        if (game != null) runCatching {
+        val edit = target?.takeIf { it.wasInherited }?.gameEdit
+        if (edit != null) runCatching {
             val library = com.droiddeck.launcher.input.InputLibraries.read(this)
-            if (library.gameChanges(target.desktop, game, target.role) == 0)
-                com.droiddeck.launcher.input.InputLibraries.update(this) { it.resetGame(game, target.role) }
+            if (library.games[edit.game]?.parts?.containsKey(edit.role) == true &&
+                library.gameChanges(edit.desktop, edit.game, edit.role) == 0)
+                com.droiddeck.launcher.input.InputLibraries.update(this) { it.resetGame(edit.game, edit.role) }
         }
         releasePads()
         refreshInputProfile()

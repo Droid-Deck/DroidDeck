@@ -332,6 +332,16 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                             if (PadKit.forOverlay(context, layout).let { kit -> role != InputRole.PRIMARY || kit == null || layout.elements.any { !kit.artwork(it) } }) {
                                 InputColorRow(host, layout.style.tint) { color -> update { it.withLayout(layout.copy(style = layout.style.copy(tint = color))) } }
                             }
+                            if (!library.isGameOwnedLayout(layout.id)) {
+                                SliderRow(stringResource(R.string.ctrl_opacity), layout.name, layout.style.opacity, 1..100,
+                                    format = { "$it%" }, modifier = Modifier.testTag("input-layout-opacity")) { opacity ->
+                                    update { current ->
+                                        val saved = current.layouts.firstOrNull { it.id == layout.id }
+                                        if (saved == null || current.isGameOwnedLayout(saved.id)) current
+                                        else current.withLayout(saved.copy(style = saved.style.copy(opacity = opacity)))
+                                    }
+                                }
+                            }
                         }
                         if (role == InputRole.SECONDARY) InputHint(stringResource(R.string.flow_second_screen_hint))
                     }
@@ -380,7 +390,7 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                     else InputHint(stringResource(R.string.input_layout_geometry_hint))
                     if (!community) SettingsGroup(stringResource(R.string.input_saved_layouts)) {
                         var showOther by remember { mutableStateOf(false) }
-                        val available = library.layouts.filter { it.supports(role) }
+                        val available = library.sharedLayouts(role)
                         val other = available.filter { saved -> !saved.id.startsWith("builtin.") && saved.id != layout?.id &&
                             library.usersOfLayout(saved.id).isEmpty() && library.bindings.none { it.layoutId == saved.id && library.selectedBindings(it.id) } }
                         for (saved in available.filter { showOther || it !in other }) {

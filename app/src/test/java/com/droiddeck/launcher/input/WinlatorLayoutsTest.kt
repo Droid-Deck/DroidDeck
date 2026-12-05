@@ -160,11 +160,12 @@ class WinlatorLayoutsTest {
         assertNull(WinlatorLayouts.import(raw, "x", InputLayoutScreen.MAIN, 1920, 1080))
     }
 
-    @Test fun aKeyOnlyFileOver64ControlsGoesToTheConverterWhichRefusesIt() {
+    @Test fun keyOnlyFilesOver64ControlsKeepTheFirst64UsableControls() {
         val buttons = (0 until 65).joinToString(",") { """{"type":"BUTTON","shape":"CIRCLE","bindings":["KEY_A"],"scale":0.5,"x":0.5,"y":0.5}""" }
         val raw = """{"cursorSpeed":1,"elements":[$buttons]}"""
-        assertTrue(WinlatorLayouts.needsConversion(raw))
-        assertNull(WinlatorLayouts.import(raw, "x", InputLayoutScreen.MAIN, 1920, 1080))
+        assertFalse(WinlatorLayouts.needsConversion(raw))
+        assertEquals(64, InputLayoutFile.import(context, raw, "x", InputLayoutScreen.MAIN,
+            InputSurfaceStyle(), 1920, 1080, 2f)!!.first.elements.size)
     }
 
     @Test fun controlsAfterManyEmptyEntriesStillCount() {
@@ -186,11 +187,11 @@ class WinlatorLayoutsTest {
         assertEquals(52, layout.elements.size)
     }
 
-    @Test fun aFileWithoutCursorSpeedOver64ControlsIsRefusedByTheOtherImporter() {
+    @Test fun aFileWithoutCursorSpeedOver64ControlsAlsoKeepsTheFirst64() {
         val buttons = (0 until 65).joinToString(",") { """{"type":"BUTTON","shape":"CIRCLE","bindings":["KEY_A"],"scale":0.5,"x":0.5,"y":0.5}""" }
         val raw = """{"name":"Many","elements":[$buttons]}"""
         assertFalse(WinlatorLayouts.isIcp(raw))
-        assertNull(InputLayoutFile.import(context, raw, "Many", InputLayoutScreen.MAIN, InputSurfaceStyle(), 1920, 1080, 2f))
+        assertEquals(64, InputLayoutFile.import(context, raw, "Many", InputLayoutScreen.MAIN, InputSurfaceStyle(), 1920, 1080, 2f)!!.first.elements.size)
         val sixtyFour = """{"name":"Fits","elements":[${(0 until 64).joinToString(",") { """{"type":"BUTTON","bindings":["KEY_A"],"x":0.5,"y":0.5}""" }}]}"""
         assertEquals(64, InputLayoutFile.import(context, sixtyFour, "Fits", InputLayoutScreen.MAIN, InputSurfaceStyle(), 1920, 1080, 2f)!!.first.elements.size)
     }

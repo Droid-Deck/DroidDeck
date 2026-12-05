@@ -44,8 +44,8 @@ internal fun DrawerControlsGroup(host: MenuHost, a: DrawerActions, track: (Strin
     var clearing by remember { mutableStateOf<Pair<String, String>?>(null) }
     val game = a.inputGame
     val gameScope = game != null && !forAll
-    fun update(change: (InputLibrary) -> InputLibrary) {
-        runCatching { InputLibraries.update(context, change) }.onSuccess { a.onInputSelection(null) }
+    fun update(role: InputRole? = null, change: (InputLibrary) -> InputLibrary) {
+        runCatching { InputLibraries.update(context, change) }.onSuccess { a.onInputSelection(role) }
             .onFailure { failure = it.message ?: context.getString(R.string.input_save_failed) }
     }
     val gameKey = game?.first
@@ -54,12 +54,18 @@ internal fun DrawerControlsGroup(host: MenuHost, a: DrawerActions, track: (Strin
     val changes = scopeKey?.let { library.gameChanges(a.desktop, it) } ?: 0
     val own = gameKey?.let { library.games[it] }
     val named = library.profiles.map { it.id to profileLabel(context, it) }
-    // For one game the first choice follows whatever all games use; for all games the profile itself is the choice.
-    val profiles = if (gameScope) listOf(InputProfiles.AUTO to stringResource(R.string.flow_shared_defaults_of,
-        profileLabel(context, library.profile(library.activeId(a.desktop))))) + named
-        else listOf(InputProfiles.AUTO to stringResource(R.string.flow_default_profile, profileLabel(context, library.profile(library.defaultId(a.desktop))))) + named
-    val selected = if (gameScope) own?.profile ?: InputProfiles.AUTO else library.selection(a.desktop).profile
-    val detail = listOfNotNull(profileLabel(context, active), if (changes > 0 && game != null) stringResource(R.string.flow_game_changes, changes) else null).joinToString(" · ")
+    val mixedId = quickMixedChoiceId(library)
+    val sharedMixed = library.selection(a.desktop).parts.isNotEmpty()
+    val activeLabel = profileLabel(context, active)
+    val sharedLabel = profileLabel(context, library.profile(library.activeId(a.desktop)))
+    val sharedSummary = if (sharedMixed) stringResource(R.string.input_quick_mixed, sharedLabel) else sharedLabel
+    // The per-game choice follows or pins a whole profile; the live mix belongs to shared defaults.
+    val profiles = if (gameScope) listOf(InputProfiles.AUTO to stringResource(R.string.flow_shared_defaults_of, sharedSummary)) + named
+        else listOf(InputProfiles.AUTO to stringResource(R.string.flow_default_profile, profileLabel(context, library.profile(library.defaultId(a.desktop))))) +
+            named + if (sharedMixed) listOf(mixedId to sharedSummary) else emptyList()
+    val selected = if (gameScope) own?.profile ?: InputProfiles.AUTO else if (sharedMixed) mixedId else library.selection(a.desktop).profile
+    val detail = listOfNotNull(if (gameScope && own?.profile != null) activeLabel else sharedSummary,
+        if (changes > 0 && game != null) stringResource(R.string.flow_game_changes, changes) else null).joinToString(" · ")
     SettingsGroup(stringResource(R.string.flow_controls), key = "controller-input", detail = detail) {
         if (game != null) ChoiceRow(host, "input-scope", stringResource(R.string.flow_apply_to), null,
             listOf(false to game.second, true to stringResource(R.string.flow_shared_defaults)), forAll, chipModifier = track("input-scope")) {
@@ -67,8 +73,9 @@ internal fun DrawerControlsGroup(host: MenuHost, a: DrawerActions, track: (Strin
         }
         ChoiceRow(host, "input-profile", stringResource(R.string.input_profile), null, profiles, selected, chipModifier = track("input-profile")) { id ->
             if (gameScope && game != null) update { it.withGameProfile(game.first, game.second, id.takeUnless { it == InputProfiles.AUTO }) }
-            else update { it.selectProfile(a.desktop, id) }
+            else if (id != mixedId) update { it.selectProfile(a.desktop, id) }
         }
+        if (!gameScope) SharedInputRoleMix(host, a.desktop, library, track, ::update)
         val physical = if (gameScope && gameKey != null && own?.parts?.containsKey(InputRole.PHYSICAL) == true)
             stringResource(R.string.flow_game_changes, library.gameChanges(a.desktop, gameKey, InputRole.PHYSICAL))
             else profileLabel(context, active)

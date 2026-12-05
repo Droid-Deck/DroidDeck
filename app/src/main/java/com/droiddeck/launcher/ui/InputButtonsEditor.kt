@@ -27,13 +27,19 @@ import androidx.compose.ui.window.DialogProperties
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.input.*
 
-/**
- * What an in-game editor works on: the bindings (and layout) one role uses now, already copied for the game when changes
- * are for it alone. [scope] names whose controls these are; [game] is set when the copy was made just for this edit.
- */
+/** A game edit reads its effective part until a real change needs a private copy. */
+internal data class GameInputEdit(val desktop: Boolean, val game: String, val name: String, val role: InputRole) {
+    fun part(library: InputLibrary) = library.activePart(desktop, role, game)
+
+    fun apply(library: InputLibrary, change: (InputLibrary, InputPart) -> InputLibrary): InputLibrary {
+        val editable = library.withGamePart(desktop, game, name, role)
+        return change(editable, part(editable))
+    }
+}
+
 internal data class InputEditorTarget(
     val role: InputRole, val profile: String, val bindings: String, val layout: String?,
-    val scope: String, val game: String? = null, val desktop: Boolean = false,
+    val scope: String, val gameEdit: GameInputEdit? = null, val wasInherited: Boolean = false,
 )
 
 @Composable
@@ -41,10 +47,12 @@ internal fun InputEditorWindow(target: InputEditorTarget, onDismiss: () -> Unit,
     if (target.role == InputRole.PHYSICAL) Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize().systemBarsPadding().padding(8.dp), color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(18.dp)) {
             val library by rememberInputLibrary()
-            val base = library.profiles.firstOrNull { it.id == target.profile }?.binding(InputRole.PHYSICAL)?.takeIf { it != target.bindings }
-            InputButtonsPane(target.bindings, target.scope, base, onDismiss, onChanged)
+            val base = library.profiles.firstOrNull { it.id == target.profile }?.binding(InputRole.PHYSICAL)
+                ?.takeIf { target.gameEdit != null || it != target.bindings }
+            InputButtonsPane(target.bindings, target.scope, base, onDismiss, onChanged, gameEdit = target.gameEdit)
         }
-    } else InputSurfaceDialog(target.profile, onDismiss, onChanged, role = target.role, layoutId = target.layout, bindingsId = target.bindings, scope = target.scope)
+    } else InputSurfaceDialog(target.profile, onDismiss, onChanged, role = target.role, layoutId = target.layout,
+        bindingsId = target.bindings, scope = target.scope, gameEdit = target.gameEdit)
 }
 
 private val controllerKeys = mapOf(
@@ -68,11 +76,12 @@ internal fun controlForKey(keyCode: Int): InputControl? = controllerKeys[keyCode
  */
 @Composable
 internal fun InputButtonsPane(bindingsId: String, scope: String, baseId: String?, onBack: () -> Unit, onChanged: () -> Unit,
-    onMore: (() -> Unit)? = null) {
+    onMore: (() -> Unit)? = null, gameEdit: GameInputEdit? = null) {
     val context = LocalContext.current
     val host = rememberMenuHost()
     val library by rememberInputLibrary()
-    val preset = library.bindings.firstOrNull { it.id == bindingsId } ?: return
+    val activeBindings = gameEdit?.part(library)?.bindings ?: bindingsId
+    val preset = library.bindings.firstOrNull { it.id == activeBindings } ?: return
     val base = baseId?.let { id -> library.bindings.firstOrNull { it.id == id } }
     var selected by remember { mutableStateOf(InputControl.A) }
     var capturing by remember { mutableStateOf(false) }
@@ -81,7 +90,16 @@ internal fun InputButtonsPane(bindingsId: String, scope: String, baseId: String?
     val current = preset.controls[selected] ?: InputAction.Native()
     val draft = remember(selected) { InputActionDraft(current) }
     fun save(action: InputAction) {
-        runCatching { InputLibraries.update(context) { l -> l.withPreset(l.preset(bindingsId).let { it.copy(controls = it.controls + (selected to action)) }) } }
+        fun change(library: InputLibrary, id: String): InputLibrary {
+            val current = library.preset(id)
+            return library.withPreset(current.copy(controls = current.controls + (selected to action)))
+        }
+        runCatching {
+            InputLibraries.update(context) { latest ->
+                if (gameEdit == null) change(latest, bindingsId)
+                else gameEdit.apply(latest) { editable, part -> change(editable, part.bindings) }
+            }
+        }
             .onSuccess { onChanged() }.onFailure { draft.action = current; failure = it.message ?: context.getString(R.string.input_save_failed) }
     }
     // Every change applies as it is made, as in the layout editor, so leaving never loses an edit.

@@ -30,8 +30,9 @@ object WinlatorLayouts {
         val bound = (0 until elements.length()).mapNotNull { i ->
             elements.optJSONObject(i)?.let { e -> e.optString("type") to e.optJSONArray("bindings")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty() }
         }.filter { (type, bindings) -> type in setOf("TRACKPAD", "RANGE_BUTTON") || bindings.any { it.isNotBlank() && it != "NONE" } }
-        // Over 64 controls: the converter refuses the file, where the other importer would quietly keep the first 64.
-        bound.size > 64 || bound.any { (type, bindings) ->
+        // Keep existing key-only files on the compatible importer, including
+        // layouts exceeding the legacy 64-control cap.
+        bound.any { (type, bindings) ->
             type in setOf("TRACKPAD", "RANGE_BUTTON") || bindings.any { it.isNotBlank() && it != "NONE" && !InputLayoutFile.knows(it) }
         }
     }.getOrDefault(false)
