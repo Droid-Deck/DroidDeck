@@ -1235,6 +1235,29 @@ class LaunchTest(FexTestCase):
         self.assertEqual(emulated.call_args[0][2]["FEX_ROOTFS"], str(platform / "files"))
         self.assertEqual(FEX["required_runtime"](str(self.proton("1391110"))), "1628350")
 
+    def test_an_adopted_proton_keeps_the_runtime_of_its_original_manifest(self):
+        proton = self.proton("4183110")
+        folder = proton.parent
+        os.rename(folder / "toolmanifest.vdf", folder / "toolmanifest.vdf.droiddeck-orig")
+        self.write(folder / "toolmanifest.vdf", '"manifest"\n{\n  "commandline" "/droiddeck-proton-wrap %verb%"\n}\n')
+        self.assertEqual(FEX["required_runtime"](str(proton)), "4183110")
+        os.unlink(folder / "toolmanifest.vdf.droiddeck-orig")
+        self.assertEqual(FEX["required_runtime"](str(proton)), "1628350")
+
+    def test_proton_action_keeps_the_prefix_and_runs_under_fex(self):
+        self.fex_tool()
+        self.runtime()
+        proton = self.proton("1628350")
+        prefix = str(self.tmp / "compatdata" / "730")
+        env = {"STEAM_COMPAT_DATA_PATH": prefix}
+        with mock.patch.dict(os.environ, env, clear=False), mock.patch("os.execve") as emulated:
+            self.quiet(FEX["main"], ["proton", str(proton), "waitforexitandrun", "game.exe"])
+        command, guest = emulated.call_args[0][1], emulated.call_args[0][2]
+        self.assertEqual(command[1:], [str(proton), "waitforexitandrun", "game.exe"])
+        self.assertEqual(guest["STEAM_COMPAT_DATA_PATH"], prefix)
+        self.assertNotEqual(FEX["guest_environment"]({"portable": True}, env)["STEAM_COMPAT_DATA_PATH"], prefix)
+        self.assertEqual(FEX["main"](["proton", str(proton)]), 2)
+
     def test_native_programs_run_directly(self):
         program = self.write(self.tmp / "native", elf(183), 0o755)
         with mock.patch("os.execvpe") as native, mock.patch("os.execve") as emulated:
@@ -1350,6 +1373,48 @@ class LaunchTest(FexTestCase):
         config.unlink()
         self.assertEqual(started(unity, "10")[:2], ("1", None))
         self.assertEqual(started(other, "10")[:2], (None, None))
+
+    def test_x86_64_proton_launches_keep_the_game_debug_and_graphics_logs(self):
+        config = self.home / ".config/droiddeck/game-environment.json"
+        session = self.tmp / "session"
+        session.mkdir()
+        proton = str(self.tmp / "Proton x86-64/proton")
+
+        def started(verb, debug, extra=None):
+            self.write(config, json.dumps({"version": 1, "gameDebugLogs": debug,
+                                           "games": {"976730": {"DXVK_HUD": "fps"}}}))
+            env = {"SteamAppId": "976730", "SteamGameId": "976730", "DD_DEBUG_DIR": str(session), **(extra or {})}
+            with mock.patch.dict(G, {"launch": mock.Mock(return_value=0), "GAME_ENVIRONMENT": str(config)}), \
+                    mock.patch.dict(os.environ, env, clear=True), mock.patch("subprocess.Popen") as capped:
+                _, said = self.quiet(FEX["main"], ["proton", proton, verb, "C:/game/game.exe"])
+                command, guest, mode = G["launch"].call_args[0]
+            self.assertEqual((command, mode), ([proton, verb, "C:/game/game.exe"], "on"))
+            return guest, said, capped
+
+        guest, said, capped = started("waitforexitandrun", True)
+        self.assertEqual((guest["PROTON_LOG"], guest["PROTON_LOG_DIR"]), ("1", str(session)))
+        self.assertIn("+seh", guest["WINEDEBUG"])
+        self.assertEqual(guest["DXVK_HUD"], "fps")
+        self.assertIn("game debug logs enabled for this launch", said)
+        self.assertIn(str(session / "steam-976730.log"), capped.call_args[0][0])
+
+        guest, said, _ = started("waitforexitandrun", False, {"DD_GAME_LOGS": "1"})
+        folder = Path(guest["PROTON_LOG_DIR"])
+        self.assertEqual((guest["PROTON_LOG"], folder.parent), ("1", session / "games"))
+        self.assertTrue(folder.name.endswith("-976730"))
+        self.assertNotIn("game debug logs enabled", said)
+
+        guest, _, capped = started("waitforexitandrun", False)
+        self.assertNotIn("PROTON_LOG", guest)
+        self.assertEqual(guest["DXVK_HUD"], "fps")
+        capped.assert_not_called()
+
+        guest, _, capped = started("run", True)
+        self.assertNotIn("PROTON_LOG", guest)
+        capped.assert_not_called()
+
+        guest, _, _ = started("waitforexitandrun", True, {"PROTON_LOG": "1", "PROTON_LOG_DIR": "/mine"})
+        self.assertEqual(guest["PROTON_LOG_DIR"], str(session))
 
 
 class AppInfoTest(unittest.TestCase):

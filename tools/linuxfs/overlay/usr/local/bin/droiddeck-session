@@ -1567,6 +1567,7 @@ case $mode in
           decky_exits=0
           # The guest has no "deck" user, which Decky otherwise requires at startup.
           export UNPRIVILEGED_USER=root
+          export LIVE_RELOAD=0
           while :; do
             if [ "$decky_arch" = x86_64 ]; then /usr/local/bin/droiddeck-fex run --mode on -- "$decky_loader" >>"$HOME/homebrew/services/PluginLoader.log" 2>&1 &
             else "$decky_loader" >>"$HOME/homebrew/services/PluginLoader.log" 2>&1 &

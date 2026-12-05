@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import platform
 import signal
 import shutil
 import subprocess
@@ -29,6 +30,7 @@ PROGRAM = r"""
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
+#include <ucontext.h>
 #include <unistd.h>
 
 static const char *ctl;
@@ -220,6 +222,45 @@ static void *writer(void *arg) {
   return NULL;
 }
 
+static volatile unsigned char dispatch_selector;
+static int dispatch_traps, dispatch_done, dispatch_ready;
+static long dispatch_result = -1;
+
+static void dispatch_trap(int sig, siginfo_t *info, void *context) {
+  (void)sig;
+  (void)info;
+  __atomic_add_fetch(&dispatch_traps, 1, __ATOMIC_RELAXED);
+#ifdef __x86_64__
+  ((ucontext_t *)context)->uc_mcontext.gregs[REG_RAX] = -ENOSYS;
+#endif
+}
+
+static void *dispatch_signaller(void *arg) {
+  (void)arg;
+  sigset_t set;
+  sigemptyset(&set);
+  sigaddset(&set, SIGURG);
+  pthread_sigmask(SIG_BLOCK, &set, NULL);
+  char ack[256], text[32];
+  snprintf(ack, sizeof(ack), "%s.trim.%d", ctl, getpid());
+  unlink(ack);
+  FILE *f = fopen(ctl, "w");
+  if (!f) exit(3);
+  fprintf(f, "2 %ld\n", 1L << 30);
+  fclose(f);
+  while (!__atomic_load_n(&dispatch_ready, __ATOMIC_ACQUIRE)) usleep(1000);
+  kill(getpid(), SIGURG);
+  for (int i = 0; i < 1200 && dispatch_result < 0; i++) {
+    f = fopen(ack, "r");
+    char *line = f ? fgets(text, sizeof(text), f) : NULL;
+    if (f) fclose(f);
+    if (line) dispatch_result = atol(text);
+    else usleep(10000);
+  }
+  __atomic_store_n(&dispatch_done, 1, __ATOMIC_RELEASE);
+  return NULL;
+}
+
 int main(int argc, char **argv) {
   ctl = argv[1];
   size = strtoul(argv[2], NULL, 0) << 20;
@@ -390,6 +431,38 @@ int main(int argc, char **argv) {
       stop = 1;
       for (int i = 0; i < 2; i++) pthread_join(t[i], NULL);
       printf("filtered_trim %ld\n", trim('2', 1L << 30));
+      return 0;
+    } else if (!strcmp(argv[4], "dispatch")) {
+      stop = 1;
+      for (int i = 0; i < 2; i++) pthread_join(t[i], NULL);
+      struct sigaction trap;
+      memset(&trap, 0, sizeof(trap));
+      trap.sa_sigaction = dispatch_trap;
+      trap.sa_flags = SA_SIGINFO;
+      sigemptyset(&trap.sa_mask);
+      sigaction(SIGSYS, &trap, NULL);
+      errno = 0;
+      printf("prctlerr %d\n", prctl(-1, 0, 0, 0, 0) == -1 && errno == EINVAL);
+      if (prctl(59, 1, (unsigned long)sa.sa_restorer, 16, &dispatch_selector)) {
+        printf("dispatch 0\n");
+        return 0;
+      }
+      printf("dispatch 1\n");
+      fflush(stdout);
+      pthread_t signaller;
+      pthread_create(&signaller, NULL, dispatch_signaller, NULL);
+      dispatch_selector = 1;
+      __atomic_store_n(&dispatch_ready, 1, __ATOMIC_RELEASE);
+      while (!__atomic_load_n(&dispatch_done, __ATOMIC_ACQUIRE)) {
+      }
+      char name[16] = {0};
+      int named = prctl(PR_GET_NAME, name, 0, 0, 0) == 0 && name[0] != 0;
+      dispatch_selector = 0;
+      prctl(59, 0, 0, 0, 0);
+      pthread_join(signaller, NULL);
+      printf("traps %d\n", __atomic_load_n(&dispatch_traps, __ATOMIC_RELAXED));
+      printf("trimmed %d\n", dispatch_result >= 0);
+      printf("named %d\n", named);
       return 0;
     } else if (!strcmp(argv[4], "burst")) {
       send_request('0');
@@ -689,6 +762,16 @@ class ZramPreloadTest(unittest.TestCase):
     def test_worker_acknowledges_back_to_back_requests(self):
         out = self.run_program(None, 48, 0, "burst")
         self.assertEqual([1], out["burstack"])
+
+    @unittest.skipUnless(platform.machine() == "x86_64", "selector check is x86-64 only")
+    def test_requests_are_served_while_syscall_user_dispatch_blocks(self):
+        out = self.run_program(None, 8, 0, "dispatch")
+        self.assertEqual([1], out["prctlerr"])
+        if out["dispatch"] != [1]:
+            self.skipTest("kernel lacks syscall user dispatch")
+        self.assertEqual([0], out["traps"], out)
+        self.assertEqual([1], out["trimmed"], out)
+        self.assertEqual([1], out["named"], out)
 
 
 if __name__ == "__main__":

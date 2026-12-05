@@ -1138,6 +1138,7 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
     if (vkp_update_map(scene_w, scene_h) != 0) return -1;
     const int deep = hf && !hf->tonemap;
     if (hf) composed = 1;
+    vkp_framegen_set_paced_route(composed);
     if (hf && hf->tonemap) color = NULL;
     int n = vkp_pass_begin_generate(scene_w, scene_h, draws, n_draws, hf, &rw, &rh);
     if (n < 0) return -1;

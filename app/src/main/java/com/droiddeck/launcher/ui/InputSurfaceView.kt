@@ -137,7 +137,7 @@ class InputSurfaceView(
         val views = owners.values.distinct()
         owners.clear()
         for (view in views) {
-            if (view is HoldButton) { view.cancel(); continue }
+            if (view is HoldButton) { view.cancelTouches(); continue }
             val cancel = MotionEvent.obtain(event.downTime, event.eventTime, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
             try { view.dispatchTouchEvent(cancel) } finally { cancel.recycle() }
         }
@@ -176,8 +176,21 @@ class InputSurfaceView(
         val now = android.os.SystemClock.uptimeMillis()
         val cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
         try { cancelOwners(cancel) } finally { cancel.recycle() }
+        customCanvas?.let { canvas -> for (i in 0 until canvas.childCount) (canvas.getChildAt(i) as? HoldButton)?.cancel() }
         forwardedPointers = 0
         elementSources.forEach { it.release() }
+    }
+
+    /** Presses a button as a finger would, for input from outside the screen; [holder] tells holds apart. */
+    fun hold(elementId: String, holder: Int, held: Boolean, cancelled: Boolean = false): Boolean {
+        val canvas = customCanvas ?: return false
+        for (i in 0 until canvas.childCount) {
+            val button = canvas.getChildAt(i) as? HoldButton ?: continue
+            if ((button.tag as? InputSurfaceElement)?.id != elementId) continue
+            button.press(-1 - holder, held, cancelled)
+            return true
+        }
+        return false
     }
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
@@ -482,17 +495,22 @@ class InputSurfaceView(
 
         fun press(pointer: Int, pressed: Boolean, cancelled: Boolean = false) {
             if (pressed) pointers.add(pointer) else pointers.remove(pointer)
-            set(pointers.isNotEmpty(), cancelled)
+            set(pointers.isNotEmpty(), cancelled, touch = pointer >= 0)
         }
 
         fun cancel() { pointers.clear(); set(false, cancelled = true); source?.release() }
 
+        fun cancelTouches() {
+            pointers.removeAll { it >= 0 }
+            if (pointers.isEmpty()) cancel()
+        }
+
         override fun onDetachedFromWindow() { cancel(); super.onDetachedFromWindow() }
 
-        private fun set(pressed: Boolean, cancelled: Boolean = false) {
+        private fun set(pressed: Boolean, cancelled: Boolean = false, touch: Boolean = true) {
             if (down == pressed) return
             down = pressed
-            if (pressed) feedback(this, HapticFeedbackConstants.VIRTUAL_KEY)
+            if (pressed && touch) feedback(this, HapticFeedbackConstants.VIRTUAL_KEY)
             if (!pressed && cancelled) source?.cancel() else source?.update(if (pressed) 1f else 0f)
             invalidate()
             if (artwork != null && this in artworkDpad) customCanvas?.invalidate()
