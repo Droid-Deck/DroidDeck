@@ -934,24 +934,6 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
                     gameFrameGenOverride = false
                 }
             },
-            scalingFilterMode = gameUpscaler.takeIf { frameGenProfileKey != null },
-            scalingFilterOptions = scalingFilterChoices,
-            hasGameUpscalerOverride = gameUpscalerOverride,
-            onPickScalingFilter = { mode ->
-                frameGenProfileKey?.let { key ->
-                    SessionPrefs.setGameUpscaler(context, key, mode)
-                    gameUpscaler = SessionPrefs.screenEffectsUpscaler(context, "game:$key")
-                    gameUpscalerOverride = SessionPrefs.hasGameUpscalerOverride(context, key)
-                }
-            },
-            onResetGameUpscaler = {
-                frameGenProfileKey?.let { key ->
-                    SessionPrefs.clearGameUpscaler(context, key)
-                    gameUpscaler = SessionPrefs.upscaler(context)
-                    gameUpscalerOverride = false
-                }
-            },
-            scalingFilterGameName = game?.name,
         )
     }
     val scalingFilterMenuContent: @Composable () -> Unit = {
