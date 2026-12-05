@@ -116,10 +116,12 @@ On an ARMv8.0 phone or handheld (no `atomics` in `/proc/cpuinfo`):
 
 1. Install the test APK and start a Steam session.
 2. `session.log` should have `== cpu: no LSE atomics` and no `steam exited rc=132`.
-3. In the session debug folder, `lse_emu.log` should show `start`, `patched` and `exit` lines.
-   `cut -d' ' -f2 lse_emu.log | sort | uniq -c` summarises it. `unhandled` means an
-   instruction the library does not cover, and `mprotect-failed` or `no-arena` mean sites left
-   on the trap path.
+3. In the default-mode run, check that `lse_emu.log` contains `start` and `exit` records
+   and no `patched` records; this confirms execution stayed on the SIGILL trap path. Summarise
+   events with `cut -d' ' -f2 lse_emu.log | sort | uniq -c`. Then repeat the run with
+   `LSE_EMU_PATCH=1` explicitly set in the session environment and confirm that `patched` records
+   appear. `unhandled` means an instruction the library does not cover, and `mprotect-failed` or
+   `no-arena` mean sites left on the trap path.
 4. Compare UI responsiveness against an ARMv8.2 device, and note any `lse_emu: unhandled`
    lines in `session.log`.
 
