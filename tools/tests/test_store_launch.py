@@ -1147,6 +1147,13 @@ class Ubisoft(unittest.TestCase):
         self.assertEqual('C:/users/steamuser/Saved Games/Ubisoft/u1/109/', launch['saves'])
         self.assertTrue((self.compat_data / 'pfx/drive_c/users/steamuser/Saved Games/Ubisoft/u1/109').is_dir())
 
+    def test_the_launch_file_keeps_each_products_cd_key(self):
+        self.runtime()
+        products = [{'id': 109, 'type': 0, 'cdKey': 'GAME-KEY'}, {'id': 82, 'type': 1}]
+        self.prepare(lambda *_a, **_k: dict(self.answer(), products=products))
+        launch = json.loads((self.folder / store.UBISOFT_LAUNCH).read_text())
+        self.assertEqual(products, launch['products'])
+
     def test_a_bionic_launch_names_the_android_files(self):
         self.runtime()
         tool = self.root / 'DroidDeck-Bionic-12.8-r41-Proton'
