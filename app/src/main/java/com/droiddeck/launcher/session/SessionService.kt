@@ -1169,9 +1169,18 @@ class SessionService : Service() {
         if (extra.none { it.startsWith("MESA_NO_ERROR=") }) guest.add("${GAME_PREFIX}MESA_NO_ERROR=")
         extra.forEach { guest.add(it) }
         com.droiddeck.launcher.gpu.TpUbwcHint.forThisDevice(this)?.let { guest.add("${com.droiddeck.launcher.gpu.TpUbwcHint.ENV}=$it") }
-        val clientPinned = steamHere && SessionPrefs.clientCpusOverride(this)
+        val clientOverride = SessionPrefs.clientCpusOverride(this)
+        val clientCpus = if (!steamHere) {
+            ""
+        } else if (clientOverride) {
+            CpuCores.listOrAll(SessionPrefs.clientCpus(this))
+        } else {
+            CpuCores.nonPrimeList()
+        }
+        val clientPinned = steamHere && clientCpus.isNotEmpty()
         if (clientPinned) {
-            guest.add("DD_CLIENT_CPUS=" + CpuCores.listOrAll(SessionPrefs.clientCpus(this)))
+            guest.add("DD_CLIENT_CPUS=$clientCpus")
+            if (!clientOverride) guest.add("DD_CLIENT_CPUS_AUTO=1")
         }
         CpuCores.gameLaunchList(SessionPrefs.gameCpus(this), clientPinned)
             .takeIf { it.isNotEmpty() }?.let { guest.add("DD_GAME_CPUS=$it") }

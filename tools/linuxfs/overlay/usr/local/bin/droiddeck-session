@@ -532,6 +532,14 @@ program_cores() {
   echo "$list"
 }
 
+client_pin_target() {
+  case $1 in
+    *steamwebhelper*|*steamrtarm64/steam|*steamrt64/steam) return 0 ;;
+    *gamescope*) [ "${DD_CLIENT_CPUS_AUTO:-0}" != 1 ] ;;
+    *) return 1 ;;
+  esac
+}
+
 if [ -z "${DD_INSIDE:-}" ]; then
   /usr/local/bin/droiddeck-fonts 2>&1 | sed 's/^/[fonts] /'
   device_fonts=/usr/local/share/fonts/android
@@ -1894,7 +1902,7 @@ case $mode in
           for _d in /proc/[0-9]*; do
             { IFS= read -r -d '' _c && { IFS= read -r -d '' _c1 || _c1=; }; } < "$_d/cmdline" 2>/dev/null || continue
             case $_c in FEX|*/FEX|FEXInterpreter|*/FEXInterpreter) _c=$_c1 ;; esac
-            case $_c in *steamwebhelper*|*steamrtarm64/steam|*steamrt64/steam|*gamescope*) ;; *) continue ;; esac
+            client_pin_target "$_c" || continue
             _t=("$_d"/task/*)
             _p=${_d#/proc/}
             [ "${_dd_pinned[$_p]:-}" = "${#_t[@]}" ] && client_single_core_matches "$DD_CLIENT_CPUS" "${_t[@]}" && continue
