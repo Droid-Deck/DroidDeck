@@ -2316,7 +2316,8 @@
     <string name="loadstate_steam_client">Steam istemcisi indiriliyor · %1$s</string>
     <string name="pextra_busy">Zaten çalışan bir uyumluluk aracı yüklemesi var</string>
     <string name="pextra_stop_session">Uyumluluk araçlarını yüklemeden önce etkin oturumu durdurun</string>
-    <string name="pextra_no_release">%1$s için bir ARM64 yayını bulunamadı</string>
+    <string name="pextra_no_release">%1$s için bir %2$s yayını bulunamadı</string>
+    <string name="pextra_anticheat">Anti-cheat</string>
     <string name="pextra_no_space">%1$s\'i yüklemek için indirme boyutuna ek olarak en az 4 GB boş alan gerekir</string>
     <string name="pextra_downloading">%1$s %2$s indiriliyor</string>
     <string name="pextra_retrying">İndirme yeniden deneniyor · %2$d denemenin %1$d\'i</string>

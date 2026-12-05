@@ -2316,7 +2316,8 @@
     <string name="loadstate_steam_client">Steam-Client wird heruntergeladen · %1$s</string>
     <string name="pextra_busy">Es läuft bereits die Installation eines Kompatibilitätstools</string>
     <string name="pextra_stop_session">Beende die aktive Sitzung, bevor du Kompatibilitätstools installierst</string>
-    <string name="pextra_no_release">Kein ARM64-Release für %1$s gefunden</string>
+    <string name="pextra_no_release">Kein %2$s-Release für %1$s gefunden</string>
+    <string name="pextra_anticheat">Anti-Cheat</string>
     <string name="pextra_no_space">Zum Installieren von %1$s werden mindestens 4 GB freier Speicherplatz plus die Downloadgröße benötigt</string>
     <string name="pextra_downloading">%1$s %2$s wird heruntergeladen</string>
     <string name="pextra_retrying">Download wird wiederholt · Versuch %1$d von %2$d</string>

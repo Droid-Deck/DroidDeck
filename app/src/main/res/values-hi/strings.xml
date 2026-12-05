@@ -2324,7 +2324,8 @@
     <string name="loadstate_steam_client">Steam क्लाइंट डाउनलोड हो रहा है · %1$s</string>
     <string name="pextra_busy">एक कम्पैटिबिलिटी टूल इंस्टॉल पहले से चल रहा है</string>
     <string name="pextra_stop_session">कम्पैटिबिलिटी टूल इंस्टॉल करने से पहले चल रहा सेशन बंद करें</string>
-    <string name="pextra_no_release">%1$s के लिए कोई ARM64 रिलीज़ नहीं मिली</string>
+    <string name="pextra_no_release">%1$s के लिए कोई %2$s रिलीज़ नहीं मिली</string>
+    <string name="pextra_anticheat">एंटी-चीट</string>
     <string name="pextra_no_space">%1$s इंस्टॉल करने के लिए कम से कम 4 GB खाली जगह और डाउनलोड आकार चाहिए</string>
     <string name="pextra_downloading">%1$s %2$s डाउनलोड हो रहा है</string>
     <string name="pextra_retrying">डाउनलोड फिर से कोशिश हो रहा है · %2$d में से %1$d प्रयास</string>

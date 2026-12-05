@@ -2299,7 +2299,8 @@
     <string name="loadstate_steam_client">Memuat turun klien Steam · %1$s</string>
     <string name="pextra_busy">Pemasangan alat keserasian sudah berjalan</string>
     <string name="pextra_stop_session">Hentikan sesi aktif sebelum memasang alat keserasian</string>
-    <string name="pextra_no_release">Tidak dapat mencari keluaran ARM64 untuk %1$s</string>
+    <string name="pextra_no_release">Tidak dapat mencari keluaran %2$s untuk %1$s</string>
+    <string name="pextra_anticheat">Anti-cheat</string>
     <string name="pextra_no_space">Sekurang-kurangnya 4 GB bebas tambah saiz muat turun diperlukan untuk memasang %1$s</string>
     <string name="pextra_downloading">Memuat turun %1$s %2$s</string>
     <string name="pextra_retrying">Mencuba semula muat turun · percubaan %1$d daripada %2$d</string>

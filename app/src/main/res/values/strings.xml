@@ -2651,7 +2651,8 @@
 
     <string name="pextra_busy">A compatibility tool install is already running</string>
     <string name="pextra_stop_session">Stop the active session before installing compatibility tools</string>
-    <string name="pextra_no_release">Could not find an ARM64 release for %1$s</string>
+    <string name="pextra_no_release">Could not find an %2$s release for %1$s</string>
+    <string name="pextra_anticheat">Anti-Cheat</string>
     <string name="pextra_no_space">At least 4 GB free plus the download size is required to install %1$s</string>
     <string name="pextra_downloading">Downloading %1$s %2$s</string>
     <string name="pextra_retrying">Retrying download · attempt %1$d of %2$d</string>

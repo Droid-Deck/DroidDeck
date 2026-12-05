@@ -2324,7 +2324,8 @@
     <string name="loadstate_steam_client">A Steam-kliens letöltése · %1$s</string>
     <string name="pextra_busy">Már fut egy kompatibilitási eszköz telepítése</string>
     <string name="pextra_stop_session">Állítsa le az aktív munkamenetet a kompatibilitási eszközök telepítése előtt</string>
-    <string name="pextra_no_release">Nem található ARM64-es kiadás a %1$s-hez</string>
+    <string name="pextra_no_release">Nem található %2$s-es kiadás a %1$s-hez</string>
+    <string name="pextra_anticheat">Csalás elleni védelem</string>
     <string name="pextra_no_space">Legalább 4 GB szabad hely, plusz a letöltés mérete szükséges a %1$s telepítéséhez</string>
     <string name="pextra_downloading">%1$s %2$s letöltése</string>
     <string name="pextra_retrying">A letöltés újrapróbálása · %1$d. próbálkozás a %2$d-ből</string>

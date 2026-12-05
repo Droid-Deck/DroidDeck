@@ -2324,7 +2324,8 @@
     <string name="loadstate_steam_client">Downloader Steam-klienten · %1$s</string>
     <string name="pextra_busy">En installation af et kompatibilitetsværktøj er allerede i gang</string>
     <string name="pextra_stop_session">Stop den aktive session, før du installerer kompatibilitetsværktøjer</string>
-    <string name="pextra_no_release">Kunne ikke finde en ARM64-udgivelse af %1$s</string>
+    <string name="pextra_no_release">Kunne ikke finde en %2$s-udgivelse af %1$s</string>
+    <string name="pextra_anticheat">Anti-cheat</string>
     <string name="pextra_no_space">Mindst 4 GB ledig plads plus downloadets størrelse er nødvendig for at installere %1$s</string>
     <string name="pextra_downloading">Downloader %1$s %2$s</string>
     <string name="pextra_retrying">Forsøger download igen · forsøg %1$d af %2$d</string>

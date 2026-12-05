@@ -2356,7 +2356,8 @@
     <string name="loadstate_steam_client">A transferir o cliente Steam · %1$s</string>
     <string name="pextra_busy">Já está em curso a instalação de uma ferramenta de compatibilidade</string>
     <string name="pextra_stop_session">Pare a sessão ativa antes de instalar ferramentas de compatibilidade</string>
-    <string name="pextra_no_release">Não foi possível encontrar uma versão ARM64 de %1$s</string>
+    <string name="pextra_no_release">Não foi possível encontrar uma versão %2$s de %1$s</string>
+    <string name="pextra_anticheat">Anti-cheat</string>
     <string name="pextra_no_space">São necessários pelo menos 4 GB livres, mais o tamanho da transferência, para instalar %1$s</string>
     <string name="pextra_downloading">A transferir %1$s %2$s</string>
     <string name="pextra_retrying">A repetir a transferência · tentativa %1$d de %2$d</string>

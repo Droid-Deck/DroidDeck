@@ -2420,7 +2420,8 @@
     <string name="loadstate_steam_client">Descargando el cliente de Steam · %1$s</string>
     <string name="pextra_busy">Ya se está instalando una herramienta de compatibilidad</string>
     <string name="pextra_stop_session">Detén la sesión activa antes de instalar herramientas de compatibilidad</string>
-    <string name="pextra_no_release">No se encontró una versión ARM64 de %1$s</string>
+    <string name="pextra_no_release">No se encontró una versión %2$s de %1$s</string>
+    <string name="pextra_anticheat">Antitrampas</string>
     <string name="pextra_no_space">Para instalar %1$s se necesitan al menos 4 GB libres más el tamaño de la descarga</string>
     <string name="pextra_downloading">Descargando %1$s %2$s</string>
     <string name="pextra_retrying">Reintentando la descarga · intento %1$d de %2$d</string>

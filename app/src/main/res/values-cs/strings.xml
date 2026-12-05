@@ -2376,7 +2376,8 @@
     <string name="loadstate_steam_client">Stahování klienta Steam · %1$s</string>
     <string name="pextra_busy">Instalace nástroje kompatibility už běží</string>
     <string name="pextra_stop_session">Před instalací nástrojů kompatibility zastavte aktivní relaci</string>
-    <string name="pextra_no_release">Nepodařilo se najít vydání ARM64 pro %1$s</string>
+    <string name="pextra_no_release">Nepodařilo se najít vydání %2$s pro %1$s</string>
+    <string name="pextra_anticheat">Anti-cheat</string>
     <string name="pextra_no_space">Pro instalaci %1$s je potřeba alespoň 4 GB volného místa navíc k velikosti stahování</string>
     <string name="pextra_downloading">Stahování %1$s %2$s</string>
     <string name="pextra_retrying">Opakování stahování · pokus %1$d z %2$d</string>
