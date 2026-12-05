@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.ui
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.ui.graphics.drawscope.withTransform
 import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
@@ -28,6 +30,8 @@ import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.graphicsLayer
@@ -44,9 +48,11 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 
-internal class Origin(val bounds: Rect, val corner: Float, val owner: String? = null, val art: Any? = null) {
-    fun translate(by: Offset) = Origin(bounds.translate(by), corner, owner, art)
-    fun ownedBy(key: String) = Origin(bounds, corner, key, art)
+internal class Origin(val bounds: Rect, val corner: Float, val owner: String? = null, val art: Any? = null, val caption: Float = 0f, val veil: androidx.compose.ui.graphics.Brush? = null, val seen: Rect = bounds, val whole: Boolean = false, val shade: androidx.compose.ui.graphics.Brush? = null, val lean: Float = 0f) {
+    internal val fill = CardFill()
+
+    fun translate(by: Offset) = Origin(bounds.translate(by), corner, owner, art, caption, veil, seen.translate(by), whole, shade, lean)
+    fun ownedBy(key: String) = Origin(bounds, corner, key, art, caption, veil, seen, whole, shade, lean)
 }
 
 internal enum class PageExit {
@@ -76,6 +82,7 @@ internal object PageOrigin {
 }
 
 internal const val PAGE_RETURN_MS = 900
+internal const val UNINSTALLED_VEIL = 0.45f
 
 @Composable
 internal fun PageFlood(
@@ -87,13 +94,16 @@ internal fun PageFlood(
     ontoCorner: androidx.compose.ui.unit.Dp = 0.dp,
     ontoLook: HeroLook? = null,
     ontoArt: Painter? = null,
+    onFly: (Boolean) -> Unit = {},
     content: @Composable () -> Unit,
 ) {
     val pal = LocalPalette.current
     val glide = LocalFocusGlide.current
+    val edgeShade = LocalEdgeShade.current
     val edges = remember { List(4) { Animatable(0f) } }
-    val shown = remember { Animatable(0f) }
-    val tile = remember { Animatable(1f) }
+    val shown = remember { Animatable(if (Motion.scale == 0f) 1f else 0f) }
+    val tile = remember { Animatable(if (onto == null && Motion.scale != 0f) 1f else 0f) }
+    val flight = remember { HeroFlight(active = onto != null && Motion.scale != 0f) }
     var size by remember { mutableStateOf(Size.Zero) }
     var at by remember { mutableStateOf(Offset.Zero) }
     var target by remember { mutableStateOf<Rect?>(null) }
@@ -105,11 +115,21 @@ internal fun PageFlood(
             glide?.hidden = false
             return@LaunchedEffect
         }
+        if (Motion.scale == 0f) {
+            onFly(false)
+            flight.active = false
+            flight.landed = true
+            tile.snapTo(0f)
+            edges.forEach { it.snapTo(if (leaving) 0f else 1f) }
+            shown.snapTo(if (leaving) 0f else 1f)
+            glide?.hidden = false
+            return@LaunchedEffect
+        }
         if (size == Size.Zero) return@LaunchedEffect
         glide?.hidden = true
         target = onto?.let { get ->
             kotlinx.coroutines.withTimeoutOrNull(300) { snapshotFlow { get() }.first { it != null } }
-        }?.translate(-at)?.takeIf { it.height > 1f && it.overlaps(Rect(Offset.Zero, size)) }
+        }?.translate(-at)?.takeIf { it.height > 1f }?.belowTop()?.takeIf { leaving || it.overlaps(Rect(Offset.Zero, size)) }
         if (target != null) {
             // A tile with no picture yet would cover the card with a blank box, so wait briefly for the art.
             if (!leaving) kotlinx.coroutines.withTimeoutOrNull(250) {
@@ -117,22 +137,45 @@ internal fun PageFlood(
             }
             coroutineScope {
                 if (!leaving) {
+                    shown.snapTo(1f)
+                    tile.animateTo(1f, Motion.tw(40))
+                    onFly(art.ready())
+                    launch { flight.ground.animateTo(1f, Motion.tw(420, easing = FastOutSlowInEasing)) }
                     val runs = edges.map { launch { it.animateTo(1f, Motion.sp(0.85f, 320f)) } }
-                    snapshotFlow { edges.all { it.value >= 0.985f } }.first { it }
-                    launch { shown.animateTo(1f, Motion.tw(220)) }
-                    launch { delay(Motion.ms(120).toLong()); tile.animateTo(0f, Motion.tw(200)) }
+                    snapshotFlow { edges.all { it.value >= 0.8f } }.first { it }
+                    launch { flight.items.animateTo(1f, Motion.tw(ARRIVE_MS, easing = LinearEasing)) }
                     runs.forEach { it.join() }
+                    val same = art != null && kotlinx.coroutines.withTimeoutOrNull(400) { snapshotFlow { StoresMotion.heroLoaded }.first { it } } != null
+                    flight.landed = true
+                    if (same) tile.snapTo(0f) else tile.animateTo(0f, Motion.tw(200))
+                    glide?.hidden = false
                 } else {
-                    launch { shown.animateTo(0f, Motion.tw(160)) }
-                    tile.animateTo(1f, Motion.tw(120))
-                    edges.map { launch { it.animateTo(0f, Motion.sp(0.9f, 320f)) } }.forEach { it.join() }
-                    tile.animateTo(0f, Motion.tw(120))
+                    onFly(art.ready())
+                    if (!flight.active) {
+                        flight.ground.snapTo(1f)
+                        flight.items.snapTo(1f)
+                        flight.active = true
+                    }
+                    if (flight.landed && art != null && art.ready()) tile.snapTo(1f) else launch { tile.animateTo(1f, Motion.tw(120)) }
+                    flight.landed = false
+                    launch { flight.items.animateTo(0f, Motion.tw(170, easing = LinearEasing)) }
+                    launch { flight.ground.animateTo(0f, Motion.tw(300, easing = FastOutSlowInEasing)) }
+                    delay(Motion.ms(70).toLong())
+                    val runs = edges.map { launch { it.animateTo(0f, Motion.sp(0.9f, 320f)) } }
+                    snapshotFlow { edges.all { it.value <= 0.005f } }.first { it }
+                    onFly(false)
+                    tile.animateTo(0f, Motion.tw(220))
+                    runs.forEach { it.join() }
                 }
             }
             glide?.hidden = false
             return@LaunchedEffect
         }
-        val b = from.bounds
+        onFly(false)
+        flight.active = false
+        flight.landed = true
+        if (!leaving) tile.snapTo(1f)
+        val b = from.seen
         val travel = listOf(b.left, b.top, size.width - b.right, size.height - b.bottom).map { it.coerceAtLeast(0f) }
         val far = travel.max().coerceAtLeast(1f)
         coroutineScope {
@@ -169,22 +212,32 @@ internal fun PageFlood(
             .onGloballyPositioned { at = it.positionInRoot() },
     ) {
         val rise = if (onto != null) 0f else 1f
-        Box(Modifier.fillMaxSize().graphicsLayer { alpha = shown.value; translationY = (1f - shown.value) * 14.dp.toPx() * rise }) { content() }
         val onCorner = with(density) { ontoCorner.toPx() }
+        val paintTile: DrawScope.() -> Unit = {
+            val live = target?.let { landed -> onto?.invoke()?.translate(-at)?.takeIf { it.height > 1f }?.belowTop() ?: landed }
+            if (tile.value > 0.01f && (live == null || art.ready())) drawTile(from, edges.map { it.value }, pal.surface, pal.line2, tile.value, art, live, onCorner, ontoLook, ontoArt, edgeShade)
+        }
+        androidx.compose.runtime.SideEffect {
+            flight.paint = { here -> if (flight.active && target != null) translate(at.x - here.x, at.y - here.y) { paintTile() } }
+        }
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = shown.value; translationY = (1f - shown.value) * 14.dp.toPx() * rise }) {
+            androidx.compose.runtime.CompositionLocalProvider(LocalHeroFlight provides flight.takeIf { onto != null }) { content() }
+        }
         Canvas(Modifier.fillMaxSize().graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }) {
-            val live = target?.let { landed -> onto?.invoke()?.translate(-at)?.takeIf { it.height > 1f } ?: landed }
-            if (tile.value > 0.01f && (live == null || art.ready())) drawTile(from, edges.map { it.value }, pal.surface, pal.line2, tile.value, art, live, onCorner, ontoLook, ontoArt)
+            if (!flight.active) paintTile()
         }
     }
 }
 
+internal fun Rect.belowTop(): Rect = if (bottom < 0f) translate(0f, -bottom) else this
+
 private fun DrawScope.drawTile(
     from: Origin, v: List<Float>, fill: Color, line: Color, alpha: Float, art: Painter? = null,
-    to: Rect? = null, toCorner: Float = 0f, look: HeroLook? = null, toArt: Painter? = null,
+    to: Rect? = null, toCorner: Float = 0f, look: HeroLook? = null, toArt: Painter? = null, shade: EdgeShade = EdgeShade(),
 ) {
     val (l, t, r, b) = v
     val mean = v.sumOf { it.coerceIn(0f, 1f).toDouble() }.toFloat() / 4f
-    val f = from.bounds
+    val f = if (to != null) from.bounds else from.seen
     val left: Float; val top: Float; val right: Float; val bottom: Float
     if (to != null) {
         left = lerp(f.left, to.left, l); top = lerp(f.top, to.top, t)
@@ -204,7 +257,11 @@ private fun DrawScope.drawTile(
     else lerp(from.corner * (1f - mean), minOf(w, h) * 0.42f, sin(PI * mean).toFloat().coerceAtLeast(0f))
     val pic = art?.intrinsicSize?.takeIf { it.isSpecified && it.width > 0f && it.height > 0f }
     if (to != null && art != null && pic != null && w > 0f && h > 0f) {
-        drawHeroTile(art, toArt ?: art, left, top, w, h, corner, mean, alpha, fill, look, StoresMotion.heroDrift() * mean, StoresMotion.heroFadeTop)
+        val cut = (1f - mean).coerceIn(0f, 1f)
+        val seen = from.seen
+        clipRect(left + (seen.left - f.left) * cut, top + (seen.top - f.top) * cut, right - (f.right - seen.right) * cut, bottom - (f.bottom - seen.bottom) * cut) {
+            drawHeroTile(art, toArt ?: art, left, top, w, h, corner, mean, alpha, fill, look, StoresMotion.heroDrift() * mean, StoresMotion.heroFadeTop, shade, from)
+        }
         return
     }
     drawRoundRect(fill, Offset(left, top), Size(w, h), CornerRadius(corner), alpha = alpha)
@@ -224,23 +281,46 @@ private fun DrawScope.drawTile(
 // dimmed, faded in from the left and out at the bottom, so the hand-off to the real hero has nothing to jump.
 private fun DrawScope.drawHeroTile(
     card: Painter, hero: Painter, left: Float, top: Float, w: Float, h: Float, corner: Float, t: Float, alpha: Float, fill: Color, look: HeroLook?,
-    drift: Float, fadeTop: Boolean,
+    drift: Float, fadeTop: Boolean, edgeShade: EdgeShade, from: Origin,
 ) {
+    val caption = from.caption
+    val veil = from.veil
     val shape = Path().apply { addRoundRect(RoundRect(left, top, left + w, top + h, CornerRadius(corner))) }
-    drawContext.canvas.saveLayer(Rect(left, top, left + w, top + h), androidx.compose.ui.graphics.Paint())
+    drawContext.canvas.saveLayer(Rect(left, top, left + w, top + h), androidx.compose.ui.graphics.Paint().also { it.alpha = alpha.coerceIn(0f, 1f) })
     clipPath(shape) {
-        drawRect(fill, Offset(left, top), Size(w, h), alpha = alpha * (1f - t))
+        drawRect(fill, Offset(left, top), Size(w, h), alpha = (1f - t).coerceIn(0f, 1f))
         val swap = if (hero === card) 1f else if (!hero.ready()) 0f else ((t - 0.15f) / 0.6f).coerceIn(0f, 1f)
-        if (hero !== card) drawCropped(card, left, top, w, h, 0f, 0f, alpha * (1f - swap))
+        val artShape = card.intrinsicSize.let { it.width / it.height }
+        val ratio = if (from.bounds.height > 0f) from.bounds.width / from.bounds.height else artShape
+        val fit = if (from.whole) cardArtFit(artShape, ratio, capsule = ratio < 1f) else null
+        val filled = FastOutSlowInEasing.transform((t / 0.45f).coerceIn(0f, 1f))
+        val scaled = if (fit == null || fit.trim) 1f else lerp(wholeScale(artShape, ratio), 1f, filled)
+        if (scaled < 1f) {
+            drawRect(CardGround, Offset(left, top), Size(w, h))
+            if (fit?.offRatio == true) {
+                from.fill.draw(this, card, from.bounds.size, left, top, w, h)
+                drawRect(cardFillShade(), Offset(left, top), Size(w, h))
+            }
+        }
+        if (hero !== card && swap < 1f) drawCropped(card, left, top, w, h, 0f, from.lean, 1f, scaled)
         withTransform({
             translate(w * HeroDrift.DX * drift, h * HeroDrift.DY * drift)
             scale(HeroDrift.zoom(drift), HeroDrift.zoom(drift), Offset(left + w * HeroDrift.PX, top + h * HeroDrift.PY))
             clipRect(left, top, left + w, top + h)
-        }) { drawCropped(hero, left, top, w, h, lerp(0f, 0.45f, t), lerp(0f, -0.35f, t), alpha * swap) }
+        }) { drawCropped(hero, left, top, w, h, lerp(0f, 0.45f, t), lerp(from.lean, -0.35f, t), swap, if (hero === card) scaled else 1f) }
         if (look != null) {
-            if (look.dim < 1f) drawRect(Color.Black, Offset(left, top), Size(w, h), alpha = alpha * (1f - look.dim) * t)
-            translate(left, top) { with(look) { shade(Size(w, h), t * alpha) } }
+            if (look.dim < 1f) drawRect(Color.Black, Offset(left, top), Size(w, h), alpha = ((1f - look.dim) * t).coerceIn(0f, 1f))
+            translate(left, top) {
+                with(look) { shade(Size(w, h), t.coerceIn(0f, 1f)) }
+                drawEdgeShade(edgeShade, look.background, Size(w, h), t.coerceIn(0f, 1f))
+            }
         }
+        if (veil != null) drawOver(veil, left, top, w, h, UNINSTALLED_VEIL * (1f - t))
+        from.shade?.let { drawOver(it, left, top, w, h, 1f - t) }
+        val captionAlpha = (1f - 2f * t).coerceIn(0f, 1f)
+        if (caption > 0f && captionAlpha > 0f) drawRect(
+            captionShade(top + h * (1f - caption), top + h), Offset(left, top + h * (1f - caption)), Size(w, h * caption), alpha = captionAlpha,
+        )
         val keep = Color.Black
         val gone = Color.Black.copy(alpha = 1f - t)
         drawRect(
@@ -259,10 +339,15 @@ private fun DrawScope.drawHeroTile(
     drawContext.canvas.restore()
 }
 
-private fun DrawScope.drawCropped(art: Painter, left: Float, top: Float, w: Float, h: Float, bx: Float, by: Float, alpha: Float) {
+private fun DrawScope.drawOver(brush: androidx.compose.ui.graphics.Brush, left: Float, top: Float, w: Float, h: Float, alpha: Float) {
+    if (alpha <= 0.001f || w < 1f || h < 1f) return
+    inset(left, top, size.width - left - w, size.height - top - h) { drawRect(brush, alpha = alpha.coerceAtMost(1f)) }
+}
+
+private fun DrawScope.drawCropped(art: Painter, left: Float, top: Float, w: Float, h: Float, bx: Float, by: Float, alpha: Float, size: Float = 1f) {
     if (alpha <= 0.001f) return
     val pic = art.intrinsicSize.takeIf { it.isSpecified && it.width > 0f && it.height > 0f } ?: return
-    val k = maxOf(w / pic.width, h / pic.height)
+    val k = maxOf(w / pic.width, h / pic.height) * size
     val dw = pic.width * k
     val dh = pic.height * k
     translate(left + (w - dw) / 2f * (1f + bx), top + (h - dh) / 2f * (1f + by)) { with(art) { draw(Size(dw, dh), alpha = alpha) } }

@@ -1,9 +1,15 @@
 package com.droiddeck.launcher.ui
 
 import android.app.Activity
+import android.graphics.Canvas
+import android.graphics.ColorFilter
+import android.graphics.Paint
+import android.graphics.PixelFormat
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.PowerManager
+import android.view.View
 import android.view.WindowManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -86,6 +92,28 @@ internal fun Palette.frosted(look: FrostLook): Palette = Palette(
 )
 
 
+private class CutoutCover(private val view: View) : Drawable() {
+    var shown = false
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidateSelf()
+        }
+    private val paint = Paint().apply { color = android.graphics.Color.BLACK }
+
+    override fun draw(canvas: Canvas) {
+        val cutout = (if (shown && Build.VERSION.SDK_INT >= 28) view.rootWindowInsets?.displayCutout else null) ?: return
+        val area = bounds
+        canvas.drawRect(area.left.toFloat(), area.top.toFloat(), (area.left + cutout.safeInsetLeft).toFloat(), area.bottom.toFloat(), paint)
+        canvas.drawRect((area.right - cutout.safeInsetRight).toFloat(), area.top.toFloat(), area.right.toFloat(), area.bottom.toFloat(), paint)
+    }
+
+    override fun setAlpha(alpha: Int) = Unit
+    override fun setColorFilter(filter: ColorFilter?) = Unit
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity(): Int = PixelFormat.TRANSPARENT
+}
+
 internal class LauncherFrost(private val activity: Activity) {
     var available by mutableStateOf(false)
         private set
@@ -93,6 +121,7 @@ internal class LauncherFrost(private val activity: Activity) {
         private set
 
     private var stopListening: (() -> Unit)? = null
+    private var cutoutCover: CutoutCover? = null
 
     val supported: Boolean
         get() = Build.VERSION.SDK_INT >= 31 &&
@@ -115,7 +144,14 @@ internal class LauncherFrost(private val activity: Activity) {
     // A window made see-through after its first frame keeps drawing over its old frames, so this runs before setContent.
     fun prepare(on: Boolean) {
         prepared = on && Build.VERSION.SDK_INT >= 31
-        if (prepared) activity.window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+        if (!prepared) return
+        activity.window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+        val decor = activity.window.decorView
+        decor.foreground = CutoutCover(decor).also { cutoutCover = it }
+    }
+
+    fun coverCutout(on: Boolean) {
+        cutoutCover?.shown = on
     }
 
     fun show(on: Boolean) {
