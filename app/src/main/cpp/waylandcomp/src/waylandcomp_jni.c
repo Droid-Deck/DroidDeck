@@ -960,3 +960,9 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_frameWorkerProbeRevoke(JNI
     droiddeck_frame_worker_revoke(owner, pid);
 #endif
 }
+
+JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetCompositorGpuPriority(JNIEnv *env, jclass clazz, jboolean on) {
+    (void)env; (void)clazz;
+    vkp_present_set_gpu_priority(on ? 1 : 0);
+}
