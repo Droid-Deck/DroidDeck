@@ -51,7 +51,15 @@ the timeline, then lessons and backlog. Companion to the README (what the app *d
   Cyberpunk 2077 (README).
 - **CI:** 47457143185 failed (flaky test_dircache_preload + IME download reset), cancelled; 47459802031 (`2446d48e`)
   green after a rerun of the IME download step. Staged APK sha256 `6f267e61`; user said "device is yours".
-- **Next:** install, then picture tests A (direct off), B (control), C (exposure off), D (guard).
+- **Picture tests on `2446d48e` (installed 20:36 EST, `/root/src/npu-rm/fulltest.sh`):** A direct write off -> black
+  0/6; C direct write + exposure pass off -> black 0/6 (hdr=1); E `VKD3D_DISABLE_EXTENSIONS=VK_EXT_descriptor_buffer`
+  with the direct write on -> picture 5/6. Root cause: vkd3d-proton's own descriptor buffers in the command buffers
+  the upscaler records into break Full's descriptor-buffer passes on Turnip.
+- **Fix `7aa54ab9`:** the layer hides `VK_EXT_descriptor_buffer` from games (still uses it itself;
+  `APP_DESCRIPTOR_BUFFER=1` shows it); Lite fallback only when a game enables it anyway; test switches removed.
+  CI Build APK 47463181144 (`26811a77`).
+- **Open:** vkd3d classic-vs-descriptor-buffer speed in a real DX12 game; D3D11 DLSS (demo blocked by NGX
+  PlatformError before our bridge).
 
 ---
 
