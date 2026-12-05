@@ -8,7 +8,7 @@ namespace ddfg {
 namespace {
 
 float alphaFor(uint32_t k, uint32_t n) {
-    if (n <= 1) return 0.35f;
+    if (n <= 1) return 0.5f;
     return (float)(k + 1) / (float)(n + 1);
 }
 
