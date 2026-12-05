@@ -41,9 +41,8 @@ static char **clean_env_for_system(char *const envp[]) {
     return new_env;
 }
 
-static int preload_has_entry(const char *chain, const char *entry) {
-    if (!chain || !entry || !*entry) return 0;
-    size_t entry_len = strlen(entry);
+static int preload_has_entry(const char *chain, const char *entry, size_t entry_len) {
+    if (!chain || !entry_len) return 0;
     const char *p = chain;
     while (*p) {
         size_t len = strcspn(p, ": ");
@@ -52,6 +51,30 @@ static int preload_has_entry(const char *chain, const char *entry) {
         if (*p) p++;
     }
     return 0;
+}
+
+static char *merge_preload_env(const char *host, const char *mapped) {
+    size_t host_len = host ? strlen(host) : 0;
+    char *out = malloc(11 + host_len + 1 + strlen(mapped) + 1);
+    if (!out) return NULL;
+    memcpy(out, "LD_PRELOAD=", 11);
+    size_t used = 11;
+    if (host_len) {
+        memcpy(out + used, host, host_len);
+        used += host_len;
+    }
+    for (const char *p = mapped; *p; ) {
+        size_t n = strcspn(p, ": ");
+        if (n && !preload_has_entry(host, p, n)) {
+            if (used > 11) out[used++] = ':';
+            memcpy(out + used, p, n);
+            used += n;
+        }
+        p += n;
+        if (*p) p++;
+    }
+    out[used] = '\0';
+    return out;
 }
 
 // Filter the LSE emulator from colon/space-separated preload chains when explicitly disabled.
@@ -227,18 +250,12 @@ static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const
             // program loads (DDNATV_PRELOAD) come first
             char *mapped = map_preload_paths(preload_value, lse_emu_disabled);
             if (mapped) {
-                size_t chain = host_preload ? strlen(host_preload) : 0;
-                int has_chain = chain > 0 && preload_has_entry(mapped, host_preload);
-                size_t len = 11 + chain + 1 + strlen(mapped) + 1;
-                char *str = malloc(len);
+                char *str = merge_preload_env(host_preload, mapped);
+                free(mapped);
                 if (str) {
-                    if (chain > 0 && !has_chain) snprintf(str, len, "LD_PRELOAD=%s:%s", host_preload, mapped);
-                    else snprintf(str, len, "LD_PRELOAD=%s", mapped);
                     new_env[dst++] = str;
-                    free(mapped);
                     continue;
                 }
-                free(mapped);
             }
             if (lse_emu_disabled) continue;
         }
