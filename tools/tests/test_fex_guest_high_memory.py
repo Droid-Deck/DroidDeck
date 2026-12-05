@@ -30,6 +30,7 @@ PRELUDE = r"""
 #include <asm/unistd_64.h>
 #include <atomic>
 #include <cerrno>
+#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -40,6 +41,8 @@ PRELUDE = r"""
 #include <iterator>
 #include <mutex>
 #include <shared_mutex>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 #include <sys/mman.h>
@@ -50,7 +53,7 @@ PRELUDE = r"""
 #include <thread>
 #include <type_traits>
 #include <unistd.h>
-namespace fextl { template<typename T> using vector = std::vector<T>; }
+namespace fextl { template<typename T> using vector = std::vector<T>; using string = std::string; }
 namespace FEXCore {
 namespace Utils { constexpr uint64_t FEX_PAGE_SIZE = 4096; }
 constexpr uint64_t AlignUp(uint64_t V, uint64_t A) { return (V + A - 1) & ~(A - 1); }
@@ -158,6 +161,42 @@ static ssize_t TestPwrite(int FD, const void* Buffer, size_t Size, off_t Offset)
   return ForcedEmulated ? EmulatedAccess(const_cast<void*>(Buffer), Size, Offset, true) : pwrite(FD, Buffer, Size, Offset);
 }
 #define pwrite TestPwrite
+static int ProtectCalls;
+static int FailProtectCall;
+static uint64_t* WatchWord;
+static uint64_t WatchOriginal;
+static int WatchProt = -1;
+static int ScratchExposed;
+static int TestMprotect(void* Address, size_t Size, int Prot) {
+  if (++ProtectCalls == FailProtectCall) {
+    errno = ENOMEM;
+    return -1;
+  }
+  const int Result = mprotect(Address, Size, Prot);
+  const auto Word = reinterpret_cast<uintptr_t>(WatchWord);
+  const auto First = reinterpret_cast<uintptr_t>(Address);
+  if (Result == 0 && WatchWord && Prot == WatchProt && Word >= First && Word < First + Size && *WatchWord != WatchOriginal) {
+    ++ScratchExposed;
+  }
+  return Result;
+}
+#define mprotect TestMprotect
+namespace FEXCore::FileLoading {
+inline bool LoadFile(std::string& Data, const std::string& Path, size_t = 0) {
+  const int FD = open(Path.c_str(), O_RDONLY | O_CLOEXEC);
+  if (FD < 0) {
+    return false;
+  }
+  char Chunk[4096];
+  ssize_t Read;
+  Data.clear();
+  while ((Read = read(FD, Chunk, sizeof(Chunk))) > 0) {
+    Data.append(Chunk, static_cast<size_t>(Read));
+  }
+  close(FD);
+  return Read == 0;
+}
+}
 namespace FEXCore {
 template<template<typename> class LockType = std::unique_lock, typename MutexType>
 inline auto MaskSignalsAndLockMutex(MutexType& Mutex, uint64_t = ~0ULL) { return LockType<MutexType> {Mutex}; }
@@ -202,6 +241,11 @@ struct TestHold {
 static std::atomic<int> TrapsSeen;
 static std::atomic<int> TrapCode;
 static std::atomic<int> TrapValue;
+static bool ExclusiveFromAnotherThread() {
+  std::thread Writer([] { std::unique_lock Exclusive {FEX::HLE::_SyscallHandler->VMATracking.Mutex}; });
+  Writer.join();
+  return true;
+}
 static void CountTrap(int, siginfo_t* Info, void*) {
   ++TrapsSeen;
   TrapCode = Info->si_code;
@@ -1223,26 +1267,69 @@ int main() {
   Show("io_submit_hidden_restored", SealingBlock->Buffer == reinterpret_cast<uint64_t>(Scatter));
   Show("io_submit_hidden_freed", PendingRestores.size() - PendingBefore);
 
-  SealingBlock->Buffer = reinterpret_cast<uint64_t>(Scatter);
+  auto StrandSealed = [&](ArgumentStorage* Pending) {
+    SealingBlock->Buffer = reinterpret_cast<uint64_t>(Scatter);
+    uint64_t Args[6] = {1, 1, reinterpret_cast<uint64_t>(SealingList), 0, 0, 0};
+    Call(Sys::SYSCALL_x64_io_submit, Args, Pending);
+    Protect(Sealing, Page, PROT_NONE);
+    ForcedPageProt = PROT_NONE;
+    ForcedReadFailures = 1;
+    FinishResult(1, Pending);
+    ForcedReadFailures = 0;
+    ForcedWriteFailures = 1 << 20;
+    return PendingRestores.size() - PendingBefore;
+  };
+  auto Unseal = [&] {
+    ForcedWriteFailures = 0;
+    ForcedPageProt = PROT_READ;
+    Protect(Sealing, Page, PROT_READ | PROT_WRITE);
+  };
   ArgumentStorage Readable;
-  uint64_t ReadableArgs[6] = {1, 1, reinterpret_cast<uint64_t>(SealingList), 0, 0, 0};
-  Call(Sys::SYSCALL_x64_io_submit, ReadableArgs, &Readable);
-  Protect(Sealing, Page, PROT_NONE);
-  ForcedPageProt = PROT_NONE;
-  ForcedReadFailures = 1;
-  FinishResult(1, &Readable);
-  Show("io_submit_readable_pending", PendingRestores.size() - PendingBefore);
-  ForcedReadFailures = 0;
-  ForcedWriteFailures = 1 << 20;
-  ForcedWrites = 0;
-  Protect(Sealing, Page, PROT_READ);
+  Show("io_submit_readable_pending", StrandSealed(&Readable));
+  WatchWord = &SealingBlock->Buffer;
+  WatchOriginal = reinterpret_cast<uint64_t>(Scatter);
+  WatchProt = PROT_READ;
+  ScratchExposed = 0;
+  Show("io_submit_readable_result", Protect(Sealing, Page, PROT_READ));
+  WatchWord = nullptr;
+  Show("io_submit_readable_exposed", ScratchExposed);
   Show("io_submit_readable_restored", SealingBlock->Buffer == reinterpret_cast<uint64_t>(Scatter));
   Show("io_submit_readable_freed", PendingRestores.size() - PendingBefore);
-  ForcedWriteFailures = 0;
-  ForcedPageProt = PROT_READ;
   uint64_t SealedProbe = 0;
   Show("io_submit_readable_sealed", FEX::HLE::FaultSafeUserMemAccess::CopyToUser(&SealingBlock->Buffer, &SealedProbe, sizeof(SealedProbe)) != 0);
-  Protect(Sealing, Page, PROT_READ | PROT_WRITE);
+  Unseal();
+
+  ArgumentStorage Stuck;
+  Show("io_submit_refused_pending", StrandSealed(&Stuck));
+  ProtectCalls = 0;
+  FailProtectCall = 1;
+  Show("io_submit_refused_result", Protect(Sealing, Page, PROT_READ));
+  FailProtectCall = 0;
+  Show("io_submit_refused_kept", PendingRestores.size() - PendingBefore);
+  Show("io_submit_refused_unreadable", FEX::HLE::FaultSafeUserMemAccess::CopyFromUser(&SealedProbe, &SealingBlock->Buffer, sizeof(SealedProbe)) != 0);
+  Show("io_submit_refused_retry", Protect(Sealing, Page, PROT_READ));
+  Show("io_submit_refused_restored", SealingBlock->Buffer == reinterpret_cast<uint64_t>(Scatter));
+  Show("io_submit_refused_freed", PendingRestores.size() - PendingBefore);
+  Unseal();
+
+  ArgumentStorage Unsealed;
+  Show("io_submit_unsealed_pending", StrandSealed(&Unsealed));
+  ProtectCalls = 0;
+  FailProtectCall = 2;
+  Show("io_submit_unsealed_result", Protect(Sealing, Page, PROT_READ));
+  FailProtectCall = 0;
+  Show("io_submit_unsealed_restored", SealingBlock->Buffer == reinterpret_cast<uint64_t>(Scatter));
+  Show("io_submit_unsealed_freed", PendingRestores.size() - PendingBefore);
+  Unseal();
+
+  ArgumentStorage Hiding;
+  Show("io_submit_hiding_pending", StrandSealed(&Hiding));
+  ProtectCalls = 0;
+  Show("io_submit_hiding_result", Protect(Sealing, Page, PROT_NONE));
+  Show("io_submit_hiding_kept", PendingRestores.size() - PendingBefore);
+  Show("io_submit_hiding_unwindowed", ProtectCalls);
+  Unseal();
+  Show("io_submit_hiding_freed", PendingRestores.size() - PendingBefore);
 
   Protect(Sealing, Page, PROT_NONE);
   ForcedReadFailures = 1 << 20;
@@ -1379,28 +1466,62 @@ int main() {
 
   LowBlock = static_cast<TestIocb*>(mmap(nullptr, Page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
   LowList[0] = reinterpret_cast<uint64_t>(LowBlock);
-  *LowBlock = {};
-  LowBlock->Opcode = 7;
-  LowBlock->Buffer = reinterpret_cast<uint64_t>(Scatter);
-  LowBlock->Bytes = 2;
+  auto StrandLowSealed = [&](ArgumentStorage* Pending) {
+    *LowBlock = {};
+    LowBlock->Opcode = 7;
+    LowBlock->Buffer = reinterpret_cast<uint64_t>(Scatter);
+    LowBlock->Bytes = 2;
+    uint64_t Args[6] = {1, 1, reinterpret_cast<uint64_t>(LowList), 0, 0, 0};
+    Call(Sys::SYSCALL_x64_io_submit, Args, Pending);
+    mprotect(LowBlock, Page, PROT_NONE);
+    ForcedPageProt = PROT_NONE;
+    ForcedReadFailures = 1;
+    FinishResult(1, Pending);
+    ForcedReadFailures = 0;
+    ForcedWriteFailures = 1 << 20;
+    return PendingRestores.size() - PendingBefore;
+  };
+  auto GuestLowProtect = [&](int Prot) -> uint64_t {
+    const uint64_t Result = RestoreBeforeProtect(reinterpret_cast<uint64_t>(LowBlock), Page, Prot);
+    if (FEX::HLE::HasSyscallError(Result)) {
+      return Result;
+    }
+    return mprotect(LowBlock, Page, Prot) == 0 ? 0 : -errno;
+  };
+  auto UnsealLow = [&] {
+    ForcedWriteFailures = 0;
+    ForcedPageProt = PROT_READ;
+    GuestLowProtect(PROT_READ | PROT_WRITE);
+  };
   ArgumentStorage LowHidden;
-  uint64_t LowHiddenArgs[6] = {1, 1, reinterpret_cast<uint64_t>(LowList), 0, 0, 0};
-  Call(Sys::SYSCALL_x64_io_submit, LowHiddenArgs, &LowHidden);
-  mprotect(LowBlock, Page, PROT_NONE);
-  ForcedPageProt = PROT_NONE;
-  ForcedReadFailures = 1;
-  FinishResult(1, &LowHidden);
-  Show("low_iocb_readable_pending", PendingRestores.size() - PendingBefore);
-  ForcedReadFailures = 0;
-  ForcedWriteFailures = 1 << 20;
-  mprotect(LowBlock, Page, PROT_READ);
-  ReconcileProtected(reinterpret_cast<uint64_t>(LowBlock), Page, PROT_READ);
-  ForcedWriteFailures = 0;
-  ForcedPageProt = PROT_READ;
+  Show("low_iocb_readable_pending", StrandLowSealed(&LowHidden));
+  WatchWord = &LowBlock->Buffer;
+  WatchOriginal = reinterpret_cast<uint64_t>(Scatter);
+  WatchProt = PROT_READ;
+  ScratchExposed = 0;
+  Show("low_iocb_readable_result", GuestLowProtect(PROT_READ));
+  WatchWord = nullptr;
+  Show("low_iocb_readable_exposed", ScratchExposed);
   Show("low_iocb_readable_restored", LowBlock->Buffer == reinterpret_cast<uint64_t>(Scatter));
   Show("low_iocb_readable_freed", PendingRestores.size() - PendingBefore);
   uint64_t LowProbe = 0;
   Show("low_iocb_readable_sealed", FEX::HLE::FaultSafeUserMemAccess::CopyToUser(&LowBlock->Buffer, &LowProbe, sizeof(LowProbe)) != 0);
+  UnsealLow();
+  ArgumentStorage LowRefused;
+  Show("low_iocb_refused_pending", StrandLowSealed(&LowRefused));
+  ProtectCalls = 0;
+  FailProtectCall = 1;
+  Show("low_iocb_refused_result", GuestLowProtect(PROT_READ));
+  FailProtectCall = 0;
+  Show("low_iocb_refused_kept", PendingRestores.size() - PendingBefore);
+  Show("low_iocb_refused_unreadable", FEX::HLE::FaultSafeUserMemAccess::CopyFromUser(&LowProbe, &LowBlock->Buffer, sizeof(LowProbe)) != 0);
+  ProtectCalls = 0;
+  FailProtectCall = 2;
+  Show("low_iocb_unsealed_result", GuestLowProtect(PROT_READ));
+  FailProtectCall = 0;
+  Show("low_iocb_unsealed_restored", LowBlock->Buffer == reinterpret_cast<uint64_t>(Scatter));
+  Show("low_iocb_unsealed_freed", PendingRestores.size() - PendingBefore);
+  UnsealLow();
   munmap(LowBlock, Page);
 
   auto* CapPage = static_cast<uint32_t*>(mmap(nullptr, Page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
@@ -1782,11 +1903,7 @@ int main() {
     {
       MappingHold Hold {Held};
     }
-    const bool Free = FEX::HLE::_SyscallHandler->VMATracking.Mutex.try_lock();
-    if (Free) {
-      FEX::HLE::_SyscallHandler->VMATracking.Mutex.unlock();
-    }
-    HoldResults[3] = Free * 0x10 + Held.Held;
+    HoldResults[3] = ExclusiveFromAnotherThread() * 0x10 + Held.Held;
   });
   Holder.join();
   Show("hold_kept_held", HoldResults[0]);
@@ -1823,11 +1940,7 @@ int main() {
     DeferResults[3] = TrapsSeen.load();
     DeferResults[4] = ReleaseMappings(Deferred);
     DeferResults[5] = TrapsSeen.load() * 0x10 + Deferred.Held;
-    const bool Free = FEX::HLE::_SyscallHandler->VMATracking.Mutex.try_lock();
-    if (Free) {
-      FEX::HLE::_SyscallHandler->VMATracking.Mutex.unlock();
-    }
-    DeferResults[6] = Free;
+    DeferResults[6] = ExclusiveFromAnotherThread();
     sigset_t Trap;
     sigemptyset(&Trap);
     sigaddset(&Trap, SIGTRAP);
@@ -1940,7 +2053,7 @@ def harness():
         "bool TranslateRange(",
         "uint64_t TranslateSyscallArguments(",
         "void ReconcileRestores(",
-        "void ReconcileProtected(",
+        "uint64_t RestoreBeforeProtect(",
         ("void FinishSyscallArguments(", "uint64_t FinishSyscallArguments("),
     ))
     body = "namespace FEX::HLE::GuestHighMemory {\nnamespace {\n" + hidden + "\n}\n" + public + "\n}\n"
@@ -2585,8 +2698,9 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertEqual(text.count("FEX::HLE::GuestHighMemory::ReconcileRestores();"), 3)
         self.assertIn("        Result = ::munmap(addr, length);\n        if (Result == -1) {\n          return -errno;\n        }\n"
                       "        FEX::HLE::GuestHighMemory::ReconcileRestores();", text)
-        self.assertIn("      Result = ::mprotect(addr, len, prot);\n      if (Result == -1) {\n        return -errno;\n      }\n"
-                      "      FEX::HLE::GuestHighMemory::ReconcileProtected(reinterpret_cast<uint64_t>(addr), len, prot);", text)
+        self.assertIn("      Result = FEX::HLE::GuestHighMemory::RestoreBeforeProtect(reinterpret_cast<uint64_t>(addr), len, prot);\n"
+                      "      if (FEX::HLE::HasSyscallError(Result)) {\n        return Result;\n      }\n"
+                      "      Result = ::mprotect(addr, len, prot);\n      if (Result == -1) {\n        return -errno;\n      }", text)
 
     def test_split_ordered_accesses_keep_their_ordering(self):
         self.assertEqual(self.value("ordered_load_parts"), 2)
@@ -2650,17 +2764,52 @@ class GuestHighMemoryTest(unittest.TestCase):
         smc = added_lines(text, "Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp")
         self.assertIn("  if (FEX::HLE::GuestHighMemory::Contains(FaultAddress) || FEX::HLE::GuestHighMemory::HoldsMappings(Thread)) {", smc)
 
-    def test_readable_protection_restores_stranded_aio_words(self):
-        self.assertEqual(self.value("io_submit_readable_pending"), 1)
-        self.assertEqual(self.value("io_submit_readable_restored"), 1)
-        self.assertEqual(self.value("io_submit_readable_freed"), 0)
-        self.assertEqual(self.value("io_submit_readable_sealed"), 1)
-        self.assertEqual(self.value("low_iocb_readable_pending"), 1)
-        self.assertEqual(self.value("low_iocb_readable_restored"), 1)
-        self.assertEqual(self.value("low_iocb_readable_freed"), 0)
-        self.assertEqual(self.value("low_iocb_readable_sealed"), 1)
-        protect = block(added_lines(PATCH.read_text(), SOURCE), "uint64_t Protect(")
-        self.assertIn("RestoreProtected(Address, Length, Prot);", protect)
+    def test_readable_protection_restores_stranded_aio_words_first(self):
+        for prefix in ("io_submit_readable", "low_iocb_readable"):
+            self.assertEqual(self.value(prefix + "_pending"), 1)
+            self.assertEqual(self.value(prefix + "_result"), 0)
+            self.assertEqual(self.value(prefix + "_exposed"), 0)
+            self.assertEqual(self.value(prefix + "_restored"), 1)
+            self.assertEqual(self.value(prefix + "_freed"), 0)
+            self.assertEqual(self.value(prefix + "_sealed"), 1)
+        lines = added_lines(PATCH.read_text(), SOURCE)
+        protect = block(lines, "uint64_t Protect(")
+        self.assertLess(protect.index("RestoreBeforeProtect(Address, Length, Prot);"), protect.index("BeginWrite();"))
+        self.assertNotIn("RestoreProtected", PATCH.read_text())
+
+    def test_protection_fails_when_a_stranded_word_cannot_be_restored(self):
+        enomem = (1 << 64) - 12
+        for prefix in ("io_submit_refused", "low_iocb_refused"):
+            self.assertEqual(self.value(prefix + "_pending"), 1)
+            self.assertEqual(self.value(prefix + "_result"), enomem)
+            self.assertEqual(self.value(prefix + "_kept"), 1)
+            self.assertEqual(self.value(prefix + "_unreadable"), 1)
+        self.assertEqual(self.value("io_submit_refused_retry"), 0)
+        self.assertEqual(self.value("io_submit_refused_restored"), 1)
+        self.assertEqual(self.value("io_submit_refused_freed"), 0)
+
+    def test_protection_fails_when_the_window_cannot_be_closed(self):
+        enomem = (1 << 64) - 12
+        self.assertEqual(self.value("io_submit_unsealed_pending"), 1)
+        for prefix in ("io_submit_unsealed", "low_iocb_unsealed"):
+            self.assertEqual(self.value(prefix + "_result"), enomem)
+            self.assertEqual(self.value(prefix + "_restored"), 1)
+            self.assertEqual(self.value(prefix + "_freed"), 0)
+        window = block(added_lines(PATCH.read_text(), SOURCE), "int RestoreInWindow(")
+        self.assertIn("if (::mprotect(reinterpret_cast<void*>(Pages[i]), FEXCore::Utils::FEX_PAGE_SIZE, Old[i]) != 0) {", window)
+
+    def test_hiding_protection_leaves_stranded_words_pending(self):
+        self.assertEqual(self.value("io_submit_hiding_pending"), 1)
+        self.assertEqual(self.value("io_submit_hiding_result"), 0)
+        self.assertEqual(self.value("io_submit_hiding_kept"), 1)
+        self.assertEqual(self.value("io_submit_hiding_unwindowed"), 1)
+        self.assertEqual(self.value("io_submit_hiding_freed"), 0)
+
+    def test_user_faults_skip_replay(self):
+        fault = block(added_lines(PATCH.read_text(), SOURCE), "bool HandleFault(")
+        check = fault.index("SigInfo->si_code <= SI_USER")
+        self.assertLess(fault.index("DeferWhileHeld("), check)
+        self.assertLess(check, fault.index("MappingHold Hold {Trap.Mappings};"))
 
     def test_user_signals_wait_until_the_mappings_are_released(self):
         self.assertEqual(self.value("defer_unheld"), 0)

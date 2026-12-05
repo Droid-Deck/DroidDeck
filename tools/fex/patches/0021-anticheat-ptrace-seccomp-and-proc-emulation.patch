@@ -977,7 +977,7 @@ index e7e88f8f2..26b8186c8 100644
    SyscallHandler->DeserializeSeccompFD(ParentThread, FEXSeccompFD);
  
 diff --git a/Source/Tools/LinuxEmulation/ArchHelpers/MContext.h b/Source/Tools/LinuxEmulation/ArchHelpers/MContext.h
-index 2e724929f..980aec485 100644
+index 2e724929f..62135b824 100644
 --- a/Source/Tools/LinuxEmulation/ArchHelpers/MContext.h
 +++ b/Source/Tools/LinuxEmulation/ArchHelpers/MContext.h
 @@ -20,6 +20,7 @@ namespace FEX::ArchHelpers::Context {
@@ -1012,6 +1012,18 @@ index 2e724929f..980aec485 100644
  
    // Guest state
    int Signal;
+@@ -92,6 +101,11 @@ struct ArmContextBackup {
+   static constexpr int RedZoneSize = 0;
+ };
+ 
++template<typename Backup>
++static inline uint16_t SavedSyscallInfo(const Backup* Context) {
++  return (Context->Flags & CONTEXT_FLAG_SYSCALLINFO_CLEARED) ? Context->ClearedSyscallInfo : Context->InSyscallInfo;
++}
++
+ static inline ucontext_t* GetUContext(void* ucontext) {
+   ucontext_t* _context = (ucontext_t*)ucontext;
+   return _context;
 diff --git a/Source/Tools/LinuxEmulation/CMakeLists.txt b/Source/Tools/LinuxEmulation/CMakeLists.txt
 index 715a8f132..3f02104ea 100644
 --- a/Source/Tools/LinuxEmulation/CMakeLists.txt
@@ -2905,7 +2917,7 @@ index a4c7b70e0..31b489216 100644
    // Multiple filter instruction count penalty.
    // When multiple filters are installed there is a penalty per filter counted towards the maximum number of instructions.
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator.cpp
-index e8e04b056..c6ef3fe04 100644
+index e8e04b056..87b890e19 100644
 --- a/Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator.cpp
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator.cpp
 @@ -8,6 +8,8 @@ $end_info$
@@ -2937,7 +2949,7 @@ index e8e04b056..c6ef3fe04 100644
  void SignalDelegator::RestoreThreadState(FEXCore::Core::InternalThreadState* Thread, void* ucontext, RestoreType Type) {
    uint64_t OldSP {};
    if (Type == RestoreType::TYPE_PAUSE) [[unlikely]] {
-@@ -315,8 +323,38 @@ void SignalDelegator::RestoreThreadState(FEXCore::Core::InternalThreadState* Thr
+@@ -315,8 +323,36 @@ void SignalDelegator::RestoreThreadState(FEXCore::Core::InternalThreadState* Thr
    uintptr_t NewSP = OldSP;
    auto Context = reinterpret_cast<ArchHelpers::Context::ContextBackup*>(NewSP);
  
@@ -2953,9 +2965,7 @@ index e8e04b056..c6ef3fe04 100644
 +
    // Restore host state
    ArchHelpers::Context::RestoreContext(ucontext, Context);
-+  Thread->CurrentFrame->InSyscallInfo = (Context->Flags & ArchHelpers::Context::ContextFlags::CONTEXT_FLAG_SYSCALLINFO_CLEARED) ?
-+                                          Context->ClearedSyscallInfo :
-+                                          Context->InSyscallInfo;
++  Thread->CurrentFrame->InSyscallInfo = ArchHelpers::Context::SavedSyscallInfo(Context);
 +
 +  {
 +    auto ThreadObject = FEX::HLE::ThreadManager::GetStateObjectFromFEXCoreThread(Thread);
@@ -2976,7 +2986,16 @@ index e8e04b056..c6ef3fe04 100644
  
    // Reset the guest state
    memcpy(&Thread->CurrentFrame->State, &Context->GuestState, sizeof(FEXCore::Core::CPUState));
-@@ -343,7 +381,36 @@ void SignalDelegator::RestoreThreadState(FEXCore::Core::InternalThreadState* Thr
+@@ -327,7 +363,7 @@ void SignalDelegator::RestoreThreadState(FEXCore::Core::InternalThreadState* Thr
+     // XXX: Unsupported since it needs state reconstruction
+     // If we are in the JIT then SRA might need to be restored to values from the context
+     // We can't currently support this since it might result in tearing without real state reconstruction
+-    Frame->InSyscallInfo = Context->InSyscallInfo;
++    Frame->InSyscallInfo = ArchHelpers::Context::SavedSyscallInfo(Context);
+ 
+     if (Is64BitMode) {
+       RestoreFrame_x64(Thread, Context, Frame, ucontext);
+@@ -343,7 +379,36 @@ void SignalDelegator::RestoreThreadState(FEXCore::Core::InternalThreadState* Thr
  
  bool SignalDelegator::HandleDispatcherGuestSignal(FEXCore::Core::InternalThreadState* Thread, int Signal, void* info, void* ucontext,
                                                    GuestSigAction* GuestAction, stack_t* GuestStack) {
@@ -3013,7 +3032,7 @@ index e8e04b056..c6ef3fe04 100644
  
    auto Frame = Thread->CurrentFrame;
    auto& SignalInfo = FEX::HLE::ThreadManager::GetStateObjectFromFEXCoreThread(Thread)->SignalInfo;
-@@ -382,8 +449,13 @@ bool SignalDelegator::HandleDispatcherGuestSignal(FEXCore::Core::InternalThreadS
+@@ -382,8 +447,13 @@ bool SignalDelegator::HandleDispatcherGuestSignal(FEXCore::Core::InternalThreadS
      ContextBackup->InSyscallInfo = Thread->CurrentFrame->InSyscallInfo;
      Thread->CurrentFrame->InSyscallInfo = 0;
    } else {
@@ -3029,7 +3048,7 @@ index e8e04b056..c6ef3fe04 100644
  
      if (!IsAddressInDispatcher(OldPC)) {
        // This is likely to cause issues but in some cases it isn't fatal
-@@ -462,6 +534,14 @@ bool SignalDelegator::HandleDispatcherGuestSignal(FEXCore::Core::InternalThreadS
+@@ -462,6 +532,14 @@ bool SignalDelegator::HandleDispatcherGuestSignal(FEXCore::Core::InternalThreadS
  
    if (Is64BitMode) {
      NewGuestSP = SetupFrame_x64(Thread, ContextBackup, Frame, Signal, HostSigInfo, ucontext, GuestAction, GuestStack, NewGuestSP, eflags);
@@ -3044,7 +3063,7 @@ index e8e04b056..c6ef3fe04 100644
    } else {
      const bool SigInfoFrame = (GuestAction->sa_flags & SA_SIGINFO) == SA_SIGINFO;
      if (SigInfoFrame) {
-@@ -483,8 +563,8 @@ bool SignalDelegator::HandleDispatcherGuestSignal(FEXCore::Core::InternalThreadS
+@@ -483,8 +561,8 @@ bool SignalDelegator::HandleDispatcherGuestSignal(FEXCore::Core::InternalThreadS
    // This way signal handlers always go back to their original operating mode.
    // Doesn't matter for 32-bit processes as they can only be 32-bit, but does
    // matter for 64-bit processes as they could have potentially installed a 32-bit code segment.
@@ -3055,7 +3074,7 @@ index e8e04b056..c6ef3fe04 100644
    Frame->State.cs_cached = Frame->State.CalculateGDTBase(*Frame->State.GetSegmentFromIndex(Frame->State, Frame->State.cs_idx));
    Frame->State.ss_cached = Frame->State.CalculateGDTBase(*Frame->State.GetSegmentFromIndex(Frame->State, Frame->State.ss_idx));
  
-@@ -690,7 +770,7 @@ bool SignalDelegator::HandleFrontendSIGSEGV(FEXCore::Core::InternalThreadState*
+@@ -690,7 +768,7 @@ bool SignalDelegator::HandleFrontendSIGSEGV(FEXCore::Core::InternalThreadState*
    auto SigInfo = *static_cast<siginfo_t*>(Info);
  
    if (FaultSafeUserMemAccess::TryHandleSafeFault(Signal, SigInfo, UContext)) {
@@ -3064,7 +3083,7 @@ index e8e04b056..c6ef3fe04 100644
    }
  
  #ifdef ARCHITECTURE_arm64
-@@ -714,10 +794,21 @@ bool SignalDelegator::HandleFrontendSIGSEGV(FEXCore::Core::InternalThreadState*
+@@ -714,10 +792,21 @@ bool SignalDelegator::HandleFrontendSIGSEGV(FEXCore::Core::InternalThreadState*
  
  void SignalDelegator::HandleGuestSignal(FEX::HLE::ThreadStateObject* ThreadObject, int Signal, void* Info, void* UContext) {
    auto Thread = ThreadObject->Thread;
@@ -3086,7 +3105,7 @@ index e8e04b056..c6ef3fe04 100644
    if (Signal == SIGSEGV && SigInfo.si_code == SEGV_ACCERR && SigInfo.si_addr == reinterpret_cast<void*>(&Thread->InterruptFaultPage)) {
      if (!MustDeferSignal) {
        // We just reached the end of the outermost signal-deferring section and faulted to check for pending signals.
-@@ -781,6 +872,8 @@ void SignalDelegator::HandleGuestSignal(FEX::HLE::ThreadStateObject* ThreadObjec
+@@ -781,6 +870,8 @@ void SignalDelegator::HandleGuestSignal(FEX::HLE::ThreadStateObject* ThreadObjec
      // This allows us to maintain the expected signal mask through the guest signal handling and then all the way back again
      sigmask_val[0] = GetNewSigMask(Signal);
  
@@ -3095,7 +3114,7 @@ index e8e04b056..c6ef3fe04 100644
      // Now update the faulting page permissions so it will fault on write.
      mprotect(reinterpret_cast<void*>(&Thread->InterruptFaultPage), sizeof(Thread->InterruptFaultPage), PROT_NONE);
  
-@@ -793,6 +886,7 @@ void SignalDelegator::HandleGuestSignal(FEX::HLE::ThreadStateObject* ThreadObjec
+@@ -793,6 +884,7 @@ void SignalDelegator::HandleGuestSignal(FEX::HLE::ThreadStateObject* ThreadObjec
      // This signal is masked, must defer until the guest updates the signal mask.
      // Add it to the pending signal list
      ThreadObject->SignalInfo.PendingSignals |= 1ULL << (Signal - 1);
@@ -3103,7 +3122,7 @@ index e8e04b056..c6ef3fe04 100644
      return;
    }
  
-@@ -814,6 +908,21 @@ void SignalDelegator::HandleGuestSignal(FEX::HLE::ThreadStateObject* ThreadObjec
+@@ -814,6 +906,21 @@ void SignalDelegator::HandleGuestSignal(FEX::HLE::ThreadStateObject* ThreadObjec
      if (Handler.GuestHandler &&
          Handler.GuestHandler(Thread, Signal, &SigInfo, UContext, &Handler.GuestAction, &ThreadObject->SignalInfo.GuestAltStack)) {
        uint64_t NewMask = GetNewSigMask(Signal);
@@ -3125,7 +3144,7 @@ index e8e04b056..c6ef3fe04 100644
  
        // Update our host signal mask so we don't hit race conditions with signals
        // This allows us to maintain the expected signal mask through the guest signal handling and then all the way back again
-@@ -961,6 +1070,30 @@ void SignalDelegator::UninstallHostHandler(int Signal) {
+@@ -961,6 +1068,30 @@ void SignalDelegator::UninstallHostHandler(int Signal) {
    ::syscall(SYS_rt_sigaction, Signal, &SignalHandler.OldAction, nullptr, 8);
  }
  
@@ -3156,7 +3175,7 @@ index e8e04b056..c6ef3fe04 100644
  void SignalDelegator::QueueSignal(pid_t tgid, pid_t tid, int Signal, siginfo_t* info, bool IgnoreMask) {
    bool WasIgnored {};
    bool WasMasked {};
-@@ -995,11 +1128,34 @@ void SignalDelegator::QueueSignal(pid_t tgid, pid_t tid, int Signal, siginfo_t*
+@@ -995,11 +1126,34 @@ void SignalDelegator::QueueSignal(pid_t tgid, pid_t tid, int Signal, siginfo_t*
    }
  }
  
@@ -3191,7 +3210,7 @@ index e8e04b056..c6ef3fe04 100644
    // Signal zero isn't real
    HostHandlers[0].Installed = true;
  
-@@ -1162,23 +1318,36 @@ void SignalDelegator::RegisterTLSState(FEX::HLE::ThreadStateObject* Thread) {
+@@ -1162,23 +1316,36 @@ void SignalDelegator::RegisterTLSState(FEX::HLE::ThreadStateObject* Thread) {
    }
  }
  
@@ -3235,7 +3254,7 @@ index e8e04b056..c6ef3fe04 100644
  void SignalDelegator::FrontendRegisterHostSignalHandler(int Signal, bool Required) {
    // Linux signal handlers are per-process rather than per thread
    // Multiple threads could be calling in to this
-@@ -1321,6 +1490,7 @@ static void CheckForPendingSignals(const FEX::HLE::ThreadStateObject* Thread) {
+@@ -1321,6 +1488,7 @@ static void CheckForPendingSignals(const FEX::HLE::ThreadStateObject* Thread) {
    if (PendingSignals != 0) {
      for (int i = 0; i < 64; ++i) {
        if (PendingSignals & (1ULL << i)) {
@@ -3243,7 +3262,7 @@ index e8e04b056..c6ef3fe04 100644
          FHU::Syscalls::tgkill(Thread->ThreadInfo.PID, Thread->ThreadInfo.TID, i + 1);
          // We might not even return here which is spooky
        }
-@@ -1361,6 +1531,9 @@ uint64_t SignalDelegator::GuestSigProcMask(FEX::HLE::ThreadStateObject* Thread,
+@@ -1361,6 +1529,9 @@ uint64_t SignalDelegator::GuestSigProcMask(FEX::HLE::ThreadStateObject* Thread,
      }
  
      ::syscall(SYS_rt_sigprocmask, SIG_SETMASK, &HostMask, nullptr, 8);
@@ -3287,7 +3306,7 @@ index 43898e700..0d5b5597d 100644
    FEX_CONFIG_OPT(HalfBarrierTSOEnabled, HALFBARRIERTSOENABLED);
  
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator/GuestFramesManagement.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator/GuestFramesManagement.cpp
-index 38dc524f1..87199e10c 100644
+index 38dc524f1..d0bcdbecb 100644
 --- a/Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator/GuestFramesManagement.cpp
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator/GuestFramesManagement.cpp
 @@ -7,6 +7,7 @@ $end_info$
@@ -3314,7 +3333,7 @@ index 38dc524f1..87199e10c 100644
  
  namespace FEX::HLE {
  constexpr uint32_t X86_SA_RESTORER = 0x04000000;
-@@ -106,19 +111,35 @@ template<typename T>
+@@ -106,26 +111,42 @@ template<typename T>
  static void SetXStateInfo(T* xstate, bool is_avx_enabled) {
    auto* fpstate = &xstate->fpstate;
  
@@ -3356,6 +3375,14 @@ index 38dc524f1..87199e10c 100644
    }
  }
  
+ void SignalDelegator::ResumeWithGuestGPRs(ArchHelpers::Context::ContextBackup* Context, FEXCore::Core::CpuStateFrame* Frame, void* ucontext,
+                                           const uint64_t* GuestGPRs, size_t Count, uint64_t Mask) {
+ #ifdef ARCHITECTURE_arm64
+-  const uint32_t Spilled = Context->InSyscallInfo & 0xFFFF;
++  const uint32_t Spilled = ArchHelpers::Context::SavedSyscallInfo(Context) & 0xFFFF;
+   const bool AllSpilled = Spilled == 0xFFFF;
+   if (!AllSpilled && !(Context->Flags & ArchHelpers::Context::ContextFlags::CONTEXT_FLAG_INJIT)) {
+     return;
 @@ -153,14 +174,19 @@ void SignalDelegator::RestoreFrame_x64(FEXCore::Core::InternalThreadState* Threa
    auto* guest_uctx = reinterpret_cast<FEXCore::x86_64::ucontext_t*>(Context->UContextLocation);
    [[maybe_unused]] auto* guest_siginfo = reinterpret_cast<siginfo_t*>(Context->SigInfoLocation);
