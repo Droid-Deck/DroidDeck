@@ -576,6 +576,9 @@ static void try_patch(uintptr_t pc, uint32_t insn) {
         !__atomic_load_n(&patch_enabled, __ATOMIC_ACQUIRE)) return;
     if (bad[(pc >> 2) & 255] == pc) return;
     if (!gen(w, 0, 0, insn)) { logsite("unsupported-form", pc, insn); return; }   // not a patchable form
+    // The remaining generated atomic stubs save scratch registers on the guest
+    // stack. Keep them on the trap path: a later caller may have no stack headroom.
+    if ((insn & 0x3FFFFC00u) != 0x38BFC000u) return;
 
     if (patching) return;
     /* Mark this thread before touching the lock: the lock operation itself
