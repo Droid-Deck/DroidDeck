@@ -210,7 +210,6 @@ internal fun Modifier.onTouched(change: (Boolean) -> Unit): Modifier = pointerIn
     }
 }
 
-/** [shown], but a touch that turns it off only does so once it ends. */
 @Composable
 internal fun rememberWhileTouched(shown: Boolean, touched: Boolean): Boolean {
     val was = remember { booleanArrayOf(shown) }

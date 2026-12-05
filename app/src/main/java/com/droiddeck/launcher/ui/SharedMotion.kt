@@ -228,7 +228,6 @@ internal fun roomyScroll(viewport: Int, max: Int, value: Int, before: Rect?, chi
 internal class RoomTarget(private var selected: Int, private var ringAt: Int?) {
     private var target = ringAt ?: selected
 
-    /** The tab to keep in view: the one selected last, or the one the ring moved to since. */
     fun of(selected: Int, ringAt: Int?): Int {
         if (selected != this.selected) target = selected
         else if (ringAt != this.ringAt) target = ringAt ?: selected
@@ -244,7 +243,6 @@ internal fun <K> KeepChipRoom(scroll: androidx.compose.foundation.ScrollState, k
     LaunchedEffect(target, ringAt, scroll.viewportSize, keys) {
         if (scroll.viewportSize == 0) return@LaunchedEffect
         androidx.compose.runtime.snapshotFlow { bounds[target] }.first { it != null }
-        // Compose scrolls a chip that takes the focus only just into view; this scroll starts after that one and replaces it.
         androidx.compose.runtime.withFrameNanos { }
         val at = keysNow.value.indexOf(target)
         val chip = bounds[target] ?: return@LaunchedEffect
