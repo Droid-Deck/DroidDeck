@@ -442,12 +442,17 @@ static uintptr_t alloc_slot(uintptr_t pc) {
 /* ---- known executable file-backed ranges (parsed from /proc/self/maps) ---- */
 
 #define MAX_RANGES 512
-static struct { uintptr_t lo, hi; } rng[MAX_RANGES];
-static volatile int nrng;
+struct file_range {
+    uintptr_t lo, hi;
+    unsigned long offset, major, minor, inode;
+};
+static struct file_range rng[MAX_RANGES];
+static int nrng;
 
-static int in_ranges(uintptr_t pc) {
-    for (int k = 0; k < nrng; k++) if (pc >= rng[k].lo && pc < rng[k].hi) return 1;
-    return 0;
+static const struct file_range *recorded_range(uintptr_t pc) {
+    for (int k = 0; k < nrng; k++)
+        if (pc >= rng[k].lo && pc < rng[k].hi) return &rng[k];
+    return NULL;
 }
 static unsigned long hexv(const char **p) {
     unsigned long v = 0;
@@ -460,31 +465,75 @@ static unsigned long hexv(const char **p) {
     }
     return v;
 }
-static void parse_line(const char *p) {
-    uintptr_t lo = hexv(&p); if (*p != '-') return; p++;
-    uintptr_t hi = hexv(&p); if (*p != ' ') return; p++;
-    if (nmap < MAX_MAPS) {
-        maprng[nmap].lo = lo; maprng[nmap].hi = hi;
+static const char *skip_spaces(const char *p) {
+    while (*p == ' ') p++;
+    return p;
+}
+
+static int file_range_at(const char *p, struct file_range *out, int remember_gap) {
+    struct file_range map = {0};
+    map.lo = hexv(&p);
+    if (*p != '-') return 0;
+    p++;
+    map.hi = hexv(&p);
+    if (*p != ' ' || map.hi <= map.lo) return 0;
+    if (remember_gap && nmap < MAX_MAPS) {
+        maprng[nmap].lo = map.lo; maprng[nmap].hi = map.hi;
         nmap = nmap + 1;
     }
-    if (!(p[0] == 'r' && p[1] == '-' && p[2] == 'x' && p[3] == 'p')) return;
-    for (int f = 0; f < 4 && *p; f++) { while (*p && *p != ' ') p++; while (*p == ' ') p++; }
-    if (*p != '/') return;
-    if (nrng < MAX_RANGES) { rng[nrng].lo = lo; rng[nrng].hi = hi; nrng = nrng + 1; }
+    p = skip_spaces(p);
+    if (p[0] != 'r' || p[1] != '-' || p[2] != 'x' || p[3] != 'p' || p[4] != ' ') return 0;
+    p = skip_spaces(p + 4);
+    map.offset = hexv(&p);
+    if (*p != ' ') return 0;
+    p = skip_spaces(p);
+    map.major = hexv(&p);
+    if (*p != ':') return 0;
+    p++;
+    map.minor = hexv(&p);
+    if (*p != ' ') return 0;
+    p = skip_spaces(p);
+    while (*p >= '0' && *p <= '9') map.inode = map.inode * 10 + (unsigned)(*p++ - '0');
+    if (map.inode == 0 || *p != ' ' || *skip_spaces(p) != '/') return 0;
+    *out = map;
+    return 1;
 }
-static void refresh_ranges(void) {
+
+static int same_file_at(const struct file_range *first, const struct file_range *now, uintptr_t pc) {
+    return pc >= now->lo && pc < now->hi && first->major == now->major &&
+           first->minor == now->minor && first->inode == now->inode &&
+           first->offset + (pc - first->lo) == now->offset + (pc - now->lo);
+}
+
+/* The constructor records candidates. The patch lock serializes live reads
+   in the signal handler. Never treat a failed live read as a match. */
+static int read_ranges(const struct file_range *wanted, uintptr_t pc) {
     static char buf[4096], line[512];
     long fd = sc(SYS_openat, -100, (long)"/proc/self/maps", O_RDONLY | O_CLOEXEC, 0, 0, 0);
-    if (fd < 0) return;
-    nrng = 0; nmap = 0;
-    int ll = 0; long n;
-    while ((n = sc(SYS_read, fd, (long)buf, sizeof buf, 0, 0, 0)) > 0)
+    if (fd < 0) return 0;
+    int ll = 0, found = 0; long n;
+    while (!found && (n = sc(SYS_read, fd, (long)buf, sizeof buf, 0, 0, 0)) > 0)
         for (long k = 0; k < n; k++) {
             char c = buf[k];
-            if (c == '\n') { line[ll] = 0; parse_line(line); ll = 0; }
-            else if (ll < 511) line[ll++] = c;
+            if (c == '\n') {
+                struct file_range map;
+                line[ll] = 0;
+                ll = 0;
+                if (!file_range_at(line, &map, wanted == NULL)) continue;
+                if (wanted) {
+                    if (same_file_at(wanted, &map, pc)) { found = 1; break; }
+                } else if (nrng < MAX_RANGES) {
+                    rng[nrng++] = map;
+                }
+            } else if (ll < (int)sizeof line - 1) line[ll++] = c;
         }
     sc(SYS_close, fd, 0, 0, 0, 0, 0);
+    return found;
+}
+
+static void refresh_ranges(void) {
+    nrng = 0; nmap = 0;
+    (void)read_ranges(NULL, 0);
 }
 
 /* ---- debug log (LSE_EMU_LOG=1) ---- */
@@ -599,13 +648,13 @@ static void try_patch(uintptr_t pc, uint32_t insn) {
             if (trylock()) break;
         }
     }
-    if (*(volatile uint32_t *)pc != insn) goto out;      // already patched by another thread
-    // Use the immutable constructor-time executable-range snapshot.
-    if (!in_ranges(pc)) {
-        logsite("not-file-backed", pc, insn);
+    const struct file_range *recorded = recorded_range(pc);
+    if (!recorded || !read_ranges(recorded, pc)) {
+        logsite("not-current-file-mapping", pc, insn);
         bad[(pc >> 2) & 255] = pc;
         goto out;
     }
+    if (*(volatile uint32_t *)pc != insn) goto out;
     uintptr_t slot = alloc_slot(pc);
     if (!slot) { logsite("no-arena", pc, insn); bad[(pc >> 2) & 255] = pc; st_failed++; goto out; }
     int n = gen(w, slot, pc + 4, insn);
@@ -615,6 +664,10 @@ static void try_patch(uintptr_t pc, uint32_t insn) {
 
     long off = (long)slot - (long)pc;
     uint32_t b = 0x14000000u | (((uint32_t)(off >> 2)) & 0x03FFFFFFu);
+    if (!read_ranges(recorded, pc) || *(volatile uint32_t *)pc != insn) {
+        bad[(pc >> 2) & 255] = pc;
+        goto out;
+    }
     int patch_result = patch_word(pc, b);
     if (patch_result) {
         logsite(patch_result == -2 ? "rx-restore-failed" : "mprotect-failed", pc, insn);

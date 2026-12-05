@@ -12,6 +12,9 @@ IFUNC resolver installs a minimal early handler on CPUs without LSE before depen
 constructors, covering LSE instructions executed before the preload constructor. The early handler
 is removed after initialization unless `LSE_EMU=1` is set. With `LSE_EMU_PATCH=1` the first trap at a site
 writes an LL/SC stub nearby and replaces the instruction with a branch to it, so later runs do not trap.
+Patching is off by default. It is restricted to private file-backed executable mappings whose
+live file and offset still match the original mapping. Leave patching off for programs that
+can remap executable pages concurrently: checking the mapping cannot lock it against a remap.
 
 The session stages it as `/usr/local/lib/droiddeck-lse/liblse_emu.so` and only lists it in
 `/etc/ld.so.preload` when `/proc/cpuinfo` has no `atomics` flag. See
