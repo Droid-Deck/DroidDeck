@@ -94,6 +94,16 @@ class InputSurfaceTouchTest {
         assertFalse(surface.hold("custom:missing", 0, true))
     }
 
+    @Test fun aCancelledTouchLeavesAnOutsideHoldOnTheButton() {
+        val surface = view.inputSurface
+        assertTrue(surface.hold(a.id, 0, true))
+        touch(MotionEvent.ACTION_DOWN, 1 to (800f to 240f))
+        touch(MotionEvent.ACTION_CANCEL, 1 to (800f to 240f))
+        assertTrue(state().isDown(PadState.A))
+        assertTrue(surface.hold(a.id, 0, false))
+        assertFalse(state().isDown(PadState.A))
+    }
+
     @Test fun aCancelledOutsideHoldDoesNotRunTheButtonsCommand() {
         val surface = view.inputSurface
         assertTrue(surface.hold(keyboard.id, 0, true))
