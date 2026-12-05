@@ -113,7 +113,22 @@ static int emulate(ucontext_t *uc, uint32_t i) {
 #define RD(r)    ((r) >= 31 ? 0 : x[r])
 #define WR(r, v) do { if ((r) < 31) x[r] = (v); } while (0)
 
-    if ((i & 0x3f200c00) == 0x38200000) {            // LD<op>, SWP, LDAPR
+    /* LDAPR is not covered by the LD<op>/SWP encoding mask below. Emulate it
+       as an acquire load so patch mode can safely fall back if stub allocation
+       or code modification is unavailable. */
+    if ((i & 0x3FFFFC00u) == 0x38BFC000u) {
+        uint64_t v;
+        switch (size) {
+        case 0:  v = __atomic_load_n((uint8_t  *)p, __ATOMIC_ACQUIRE); break;
+        case 1:  v = __atomic_load_n((uint16_t *)p, __ATOMIC_ACQUIRE); break;
+        case 2:  v = __atomic_load_n((uint32_t *)p, __ATOMIC_ACQUIRE); break;
+        default: v = __atomic_load_n((uint64_t *)p, __ATOMIC_ACQUIRE); break;
+        }
+        WR(rt, v);
+        return 1;
+    }
+
+    if ((i & 0x3f200c00) == 0x38200000) {            // LD<op>, SWP
         unsigned o3 = (i >> 15) & 1, opc = (i >> 12) & 7, op;
         uint64_t v, old;
         if (!o3)            op = opc;
