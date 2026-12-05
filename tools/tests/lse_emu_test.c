@@ -131,6 +131,10 @@ static void check_reused_actions(void) {
 static __attribute__((noinline)) void single_forms(void) {
   uint64_t v = 0xF0;
   uint64_t old;
+  register uint64_t ldap_result __asm__("x0");
+  register uintptr_t ldap_address __asm__("x1") = (uintptr_t)&v;
+  __asm__ volatile(".inst 0xf8bfc020" : "=r"(ldap_result) : "r"(ldap_address) : "memory");
+  check(ldap_result == v, "ldapr");
   __asm__ volatile("ldclral %x1, %x0, [%2]" : "=r"(old) : "r"((uint64_t)0x30), "r"(&v) : "memory");
   check(old == 0xF0 && v == 0xC0, "ldclral");
   __asm__ volatile("ldeora %x1, %x0, [%2]" : "=r"(old) : "r"((uint64_t)0xFF), "r"(&v) : "memory");
