@@ -288,8 +288,9 @@ object BwrapSpawner {
     }
 
     private fun preload(session: List<Bind>, rootfs: String, env: MutableMap<String, String>): List<Bind> {
-        val libs = FileUtils.readString(File(rootfs, "etc/ld.so.preload"))?.lines()
+        val configured = FileUtils.readString(File(rootfs, "etc/ld.so.preload"))?.lines()
             ?.map { it.trim() }?.filter { it.startsWith("/") && File(rootfs + it).isFile } ?: return emptyList()
+        val libs = configured.filterNot { it.endsWith("/liblse_emu.so") && env["LSE_EMU"] == "0" }
         if (libs.isEmpty()) return emptyList()
         val binds = ArrayList<Bind>()
         val paths = libs.map { lib -> "$PRELOAD_DIR/${lib.substringAfterLast('/')}".also { binds.add(Bind(rootfs + lib, it)) } }
