@@ -268,7 +268,7 @@ internal fun SetupPanel(
             } else PageHeader(stringResource(R.string.setup_title)) { sectionBar(Modifier.weight(1f)) }
             val listing = searching && query.isNotBlank()
             val fixed = tab == CONTROLLER_TAB && !listing
-            Column(modifier = Modifier.weight(1f).fillMaxWidth().then(if (fixed) Modifier else Modifier.verticalScroll(rememberScrollState())).padding(bottom = (if (fixed) 0.dp else 24.dp) + railBottomRoom())) {
+            Column(modifier = Modifier.weight(1f).fillMaxWidth().then(if (fixed) Modifier else Modifier.verticalScroll(rememberScrollState()).focusRoom()).padding(bottom = (if (fixed) 0.dp else 24.dp) + railBottomRoom())) {
                 if (listing) SettingsSearchResults(query, frostRow) { section -> pick(section.ordinal) }
                 else when (tab) {
                     OVERVIEW_TAB -> {

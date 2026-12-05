@@ -1160,7 +1160,7 @@ private fun LazyGridScope.storeGrid(games: List<CatalogItem>, empty: String, car
             Text(empty, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
-    else items(games, key = { it.key }, contentType = { "game" }) { card(it) }
+    else items(games, key = { it.key }, contentType = { "game" }) { Box(Modifier.focusRoom()) { card(it) } }
 }
 
 internal val CardWidth = 112.dp

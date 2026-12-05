@@ -864,7 +864,7 @@ private fun LazyGridScope.libraryGrid(entries: List<LibraryEntry>, empty: Int, t
             Text(stringResource(empty), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
-    else items(entries, key = { it.key }, contentType = { "game" }) { tile(it) }
+    else items(entries, key = { it.key }, contentType = { "game" }) { Box(Modifier.focusRoom()) { tile(it) } }
 }
 
 @Composable
