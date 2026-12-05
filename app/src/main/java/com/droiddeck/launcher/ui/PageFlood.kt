@@ -48,7 +48,6 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 
-/** [caption] is the part of its height a card's caption covers from the bottom, [veil] what dims the picture of a game that is not installed, [seen] the part of it that the list it scrolls in does not cut off, [whole] whether a card shows art of another shape whole, [shade] what darkens the art under a list row's text, [lean] where the row crops its art vertically, from -1 at the top to 1. */
 internal class Origin(val bounds: Rect, val corner: Float, val owner: String? = null, val art: Any? = null, val caption: Float = 0f, val veil: androidx.compose.ui.graphics.Brush? = null, val seen: Rect = bounds, val whole: Boolean = false, val shade: androidx.compose.ui.graphics.Brush? = null, val lean: Float = 0f) {
     internal val fill = CardFill()
 
@@ -230,7 +229,6 @@ internal fun PageFlood(
     }
 }
 
-/** Art scrolled far out of view flies back from just above the top edge, so the distance does not change its speed. */
 internal fun Rect.belowTop(): Rect = if (bottom < 0f) translate(0f, -bottom) else this
 
 private fun DrawScope.drawTile(
@@ -341,7 +339,6 @@ private fun DrawScope.drawHeroTile(
     drawContext.canvas.restore()
 }
 
-// A brush without fixed ends spans the scope it is drawn in, not the rectangle.
 private fun DrawScope.drawOver(brush: androidx.compose.ui.graphics.Brush, left: Float, top: Float, w: Float, h: Float, alpha: Float) {
     if (alpha <= 0.001f || w < 1f || h < 1f) return
     inset(left, top, size.width - left - w, size.height - top - h) { drawRect(brush, alpha = alpha.coerceAtMost(1f)) }

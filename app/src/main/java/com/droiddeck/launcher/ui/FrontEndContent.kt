@@ -111,7 +111,6 @@ internal fun Pane(
     onOpenDeveloperOptions: () -> Unit, onRequestWirelessAdb: (Boolean) -> Unit, onPairWirelessDebugging: () -> Unit,
 ) {
     BoxWithConstraints(modifier = modifier) {
-      // Outside fullscreen the cutout is covered in black.
       val cutout = if (s.launcherFullscreen) paneCutout(besideRail = !s.dualScreen) else PaneCutout()
       val edgeShade = edgeShade(
           tall = maxHeight > maxWidth, fullscreen = s.launcherFullscreen,

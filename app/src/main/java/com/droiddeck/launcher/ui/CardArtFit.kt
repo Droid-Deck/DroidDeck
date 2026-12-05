@@ -22,7 +22,6 @@ import kotlin.math.roundToInt
 internal val CardGround = Color(0xFF101318)
 internal val CardFillBlur = 32.dp
 
-/** How a card shows art of another shape than its own: cropped, or whole on a blurred copy of itself. */
 internal class CardArtFit(val trim: Boolean, val offRatio: Boolean)
 
 internal fun cardArtFit(shape: Float, ratio: Float, capsule: Boolean): CardArtFit {
@@ -32,10 +31,8 @@ internal fun cardArtFit(shape: Float, ratio: Float, capsule: Boolean): CardArtFi
 
 internal fun cardFillShade(): Color = Color.Black.copy(alpha = if (Build.VERSION.SDK_INT >= 31) 0.18f else 0.6f)
 
-/** The size of whole art in a card, relative to art that fills it. */
 internal fun wholeScale(shape: Float, ratio: Float): Float = if (shape > ratio) ratio / shape else shape / ratio
 
-/** Draws the blurred copy behind whole art, recorded once per flight at the card's size. */
 internal class CardFill {
     private var node: Any? = null
     private var of: Painter? = null
