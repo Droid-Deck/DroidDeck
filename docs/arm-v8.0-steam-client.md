@@ -67,9 +67,9 @@ opt in to patching for testing, set `LSE_EMU_PATCH=1` explicitly. With a session
 the script also sets `LSE_EMU_LOG=$DD_DEBUG_DIR/lse_emu.log`, and `session.log` gets a line
 starting with `== cpu: no LSE atomics`.
 
-The app targets SDK 28, so the app domain still has `execmod` and the in-place patching can
-make file-backed code pages writable. If the target SDK goes up, `mprotect` on those pages is
-refused, every site logs `mprotect-failed`, and execution stays on the slower trap path.
+The test APK targets SDK 34, so `mprotect` on file-backed executable code pages is refused
+under this configuration. Attempts to patch log `mprotect-failed`, and execution stays on the
+slower trap path.
 
 ## Tests
 
@@ -116,12 +116,13 @@ On an ARMv8.0 phone or handheld (no `atomics` in `/proc/cpuinfo`):
 
 1. Install the test APK and start a Steam session.
 2. `session.log` should have `== cpu: no LSE atomics` and no `steam exited rc=132`.
-3. In the default-mode run, check that `lse_emu.log` contains `start` and `exit` records
-   and no `patched` records; this confirms execution stayed on the SIGILL trap path. Summarise
-   events with `cut -d' ' -f2 lse_emu.log | sort | uniq -c`. Then repeat the run with
-   `LSE_EMU_PATCH=1` explicitly set in the session environment and confirm that `patched` records
-   appear. `unhandled` means an instruction the library does not cover, and `mprotect-failed` or
-   `no-arena` mean sites left on the trap path.
+3. In the default-mode run, check that `lse_emu.log` contains `start` and `exit` records,
+   and that the affected process's `exit` record has a nonzero `traps=` value. Confirm there are
+   no `patched` records. Summarise events with `cut -d' ' -f2 lse_emu.log | sort | uniq -c`.
+   Then repeat with `LSE_EMU_PATCH=1` explicitly set in the session environment. Under the
+   test APK's SDK 34 configuration, `mprotect-failed` is expected and patching is not required
+   to succeed; do not require `patched` records for this run. `unhandled` means an instruction
+   the library does not cover, and `no-arena` also means sites left on the trap path.
 4. Compare UI responsiveness against an ARMv8.2 device, and note any `lse_emu: unhandled`
    lines in `session.log`.
 
