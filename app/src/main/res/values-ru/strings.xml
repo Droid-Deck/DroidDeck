@@ -3265,6 +3265,12 @@
     <string name="stores_fact_developer">Разработчик</string>
     <string name="stores_fact_publisher">Издатель</string>
     <string name="stores_fact_released">Дата выхода</string>
+    <string name="stores_controller_full">Полная поддержка геймпада</string>
+    <string name="stores_controller_partial">Частичная поддержка геймпада</string>
+    <string name="stores_controller_none">Клавиатура и мышь</string>
+    <string name="stores_ram_min">Мин. %1$s ОЗУ</string>
+    <string name="stores_ram_tight">Мин. %1$s ОЗУ · впритык</string>
+    <string name="stores_ram_low">Нужно %1$s ОЗУ</string>
     <string name="stores_hltb_main">Сюжет</string>
     <string name="stores_hltb_extras">+ Доп. задания</string>
     <string name="stores_hltb_completionist">Полностью</string>

@@ -115,6 +115,7 @@ import com.droiddeck.launcher.frontend.SoundtrackTracks
 import com.droiddeck.launcher.playback.SoundtrackController
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.stores.CatalogItem
+import com.droiddeck.launcher.stores.Lookup
 import com.droiddeck.launcher.stores.Store
 import com.droiddeck.launcher.stores.StoreSizes
 import com.droiddeck.launcher.stores.StoresState
@@ -1110,16 +1111,25 @@ private fun LibraryArt(e: LibraryEntry, wide: Any?, tall: Any?, download: Downlo
         e.installed && libraryUpdateAvailable(e) -> stringResource(R.string.common_update)
         else -> null
     }
+    val steamAppId = e.game?.appId?.takeIf { e.source == Library.SOURCE_STEAM && it > 0 }
+        ?: e.item?.takeIf { it.store == Store.STEAM }?.id?.toIntOrNull()
+    val compat = if (e.source != Library.ADDED) {
+        (rememberGameCompatibility(e.title.takeIf { it.isNotBlank() }, steamAppId, fetch = hot, debounceMs = 250L) as? Lookup.Found)?.value
+    } else null
+    val deviceRam = rememberDeviceRamBytes()
     ArtCard(
         e.title, wide, tall, download, hot, capsule, chip,
         badge = if (showSource) ({ SourceChip(e.source, small = true, modifier = Modifier.align(Alignment.TopStart).padding(6.dp), label = favoritesBadge(e), colours = favoritesColours(e)) }) else null,
+        topEndOverlay = if (hot && compat != null) ({ CardCompatOverlay(compat, deviceRam, Modifier.align(Alignment.TopEnd).padding(6.dp)) }) else null,
     ) { LibrarySize(e) }
 }
 
 @Composable
 internal fun ArtCard(
     title: String, wide: Any?, tall: Any?, download: DownloadEntry?, hot: Boolean, capsule: Boolean, chip: String?,
-    badge: (@Composable BoxScope.() -> Unit)? = null, detail: @Composable () -> Unit,
+    badge: (@Composable BoxScope.() -> Unit)? = null,
+    topEndOverlay: (@Composable BoxScope.() -> Unit)? = null,
+    detail: @Composable () -> Unit,
 ) {
     val url = if (capsule) tall ?: wide else wide ?: tall
     val art = cardArtRequest(url, tall)
@@ -1149,6 +1159,8 @@ internal fun ArtCard(
         badge?.invoke(this)
         if (chip != null) Box(Modifier.align(Alignment.TopEnd).padding(6.dp)) {
             StateChip(chip, ChipTone.BUSY, small = true, fraction = download?.let { steadyProgress(it) }, key = download?.key)
+        } else {
+            topEndOverlay?.invoke(this)
         }
         val showName = LibraryDisplay.title || hot
         val showDetail = LibraryDisplay.size || hot

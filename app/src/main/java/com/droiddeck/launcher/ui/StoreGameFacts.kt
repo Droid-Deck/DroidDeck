@@ -32,6 +32,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.outlined.Keyboard
+import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -64,11 +67,108 @@ import com.droiddeck.launcher.R
 import com.droiddeck.launcher.stores.GameFacts
 import com.droiddeck.launcher.stores.Lookup
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 
 internal class GameScores(val metacritic: Lookup<GameFacts.Metacritic>, val hltb: Lookup<GameFacts.Hltb>)
+
+@Composable
+internal fun rememberGameCompatibility(
+    title: String?,
+    steamAppId: Int? = null,
+    fetch: Boolean = true,
+    debounceMs: Long = 0L,
+): Lookup<GameFacts.Compatibility> {
+    val ctx = LocalContext.current.applicationContext
+    var compat by remember(title, steamAppId) {
+        mutableStateOf(
+            title?.let { GameFacts.peekCompatibility(it, steamAppId) }
+                ?: if (title == null) Lookup.None else Lookup.Pending,
+        )
+    }
+    LaunchedEffect(title, steamAppId, fetch) {
+        if (title == null || !fetch || compat != Lookup.Pending) return@LaunchedEffect
+        if (debounceMs > 0L) delay(debounceMs)
+        compat = withContext(Dispatchers.IO) { GameFacts.compatibility(ctx, title, steamAppId) }?.let { Lookup.Found(it) } ?: Lookup.None
+    }
+    return compat
+}
+
+@Composable
+internal fun rememberDeviceRamBytes(): Long {
+    val ctx = LocalContext.current.applicationContext
+    return remember(ctx) { GameFacts.deviceTotalRamBytes(ctx) }
+}
+
+@Composable
+internal fun CardControllerIcon(controller: GameFacts.ControllerSupport, modifier: Modifier = Modifier) {
+    val pal = LocalPalette.current
+    val (icon, tint, label) = when (controller) {
+        GameFacts.ControllerSupport.FULL -> Triple(Icons.Outlined.SportsEsports, pal.good, stringResource(R.string.stores_controller_full))
+        GameFacts.ControllerSupport.PARTIAL -> Triple(Icons.Outlined.SportsEsports, Color.White.copy(alpha = 0.9f), stringResource(R.string.stores_controller_partial))
+        GameFacts.ControllerSupport.NONE -> Triple(Icons.Outlined.Keyboard, MaterialTheme.colorScheme.error, stringResource(R.string.stores_controller_none))
+    }
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier.clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.78f)).padding(horizontal = 5.dp, vertical = 3.dp),
+    ) {
+        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(14.dp))
+    }
+}
+
+@Composable
+internal fun CardCompatOverlay(
+    compat: GameFacts.Compatibility,
+    deviceRamBytes: Long,
+    modifier: Modifier = Modifier,
+) {
+    val minRamMb = compat.minRamMb
+    if (compat.controller == null && minRamMb == null) return
+    Column(
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = modifier,
+    ) {
+        compat.controller?.let { CardControllerIcon(it) }
+        minRamMb?.let { CardRamBadge(it, GameFacts.ramFit(it, deviceRamBytes)) }
+    }
+}
+
+@Composable
+internal fun CardRamBadge(minRamMb: Int, fit: GameFacts.RamFit, modifier: Modifier = Modifier) {
+    val tint = when (fit) {
+        GameFacts.RamFit.OK -> Color.White.copy(alpha = 0.88f)
+        GameFacts.RamFit.TIGHT -> LocalPalette.current.warning
+        GameFacts.RamFit.LOW -> MaterialTheme.colorScheme.error
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        modifier = modifier.clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.78f)).padding(horizontal = 5.dp, vertical = 2.dp),
+    ) {
+        Icon(Icons.Outlined.Memory, contentDescription = null, tint = tint, modifier = Modifier.size(11.dp))
+        Text(GameFacts.formatRam(minRamMb), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = tint, maxLines = 1)
+    }
+}
+
+@Composable
+internal fun controllerChipInfo(controller: GameFacts.ControllerSupport): Triple<String, androidx.compose.ui.graphics.vector.ImageVector, Color> = when (controller) {
+    GameFacts.ControllerSupport.FULL -> Triple(stringResource(R.string.stores_controller_full), Icons.Outlined.SportsEsports, LocalPalette.current.good)
+    GameFacts.ControllerSupport.PARTIAL -> Triple(stringResource(R.string.stores_controller_partial), Icons.Outlined.SportsEsports, MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f))
+    GameFacts.ControllerSupport.NONE -> Triple(stringResource(R.string.stores_controller_none), Icons.Outlined.Keyboard, MaterialTheme.colorScheme.error)
+}
+
+@Composable
+internal fun ramChipInfo(minRamMb: Int, fit: GameFacts.RamFit): Pair<String, Color> {
+    val label = GameFacts.formatRam(minRamMb)
+    return when (fit) {
+        GameFacts.RamFit.OK -> stringResource(R.string.stores_ram_min, label) to MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f)
+        GameFacts.RamFit.TIGHT -> stringResource(R.string.stores_ram_tight, label) to LocalPalette.current.warning
+        GameFacts.RamFit.LOW -> stringResource(R.string.stores_ram_low, label) to MaterialTheme.colorScheme.error
+    }
+}
 
 @Composable
 internal fun rememberGameScores(title: String?): GameScores {

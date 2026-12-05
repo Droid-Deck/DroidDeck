@@ -14,10 +14,11 @@ import java.nio.ByteOrder
 object SteamAppInfo {
     private const val TAG = "SteamAppInfo"
     private const val CACHE = "steam-appinfo.json"
+    private const val CACHE_VERSION = 2
     private const val RETRY_AFTER_MS = 7L * 24 * 3600 * 1000
     const val SHARED_APP = "228980"
 
-    class Info(val name: String, val sharedDepots: List<String>)
+    class Info(val name: String, val sharedDepots: List<String>, val controllerSupport: String? = null)
 
     fun appinfoFile(context: Context) = File(com.droiddeck.launcher.session.SessionPrefs.activeSteamRoot(context), "appcache/appinfo.vdf")
 
@@ -28,14 +29,22 @@ object SteamAppInfo {
         val now = System.currentTimeMillis()
         val mtime = appinfo.lastModified()
         val known = cache.optJSONObject(appId.toString())
-        known?.let { o ->
-            if (!o.optBoolean("miss")) return Info(o.optString("name"), o.optJSONArray("depots").strings())
-            if (now - o.optLong("at") < RETRY_AFTER_MS && o.optLong("mtime") == mtime) return null
+        val cachedHit = known?.takeIf { !it.optBoolean("miss") }?.let { o ->
+            val info = Info(o.optString("name"), o.optJSONArray("depots").strings(), o.optString("controller").ifEmpty { null })
+            if (o.optInt("v", 0) >= CACHE_VERSION && (o.optString("source") == "pics" || o.optLong("mtime") == mtime)) return info
+            info
+        }
+        if (cachedHit == null && known != null) {
+            if (now - known.optLong("at") < RETRY_AFTER_MS && known.optLong("mtime") == mtime) return null
         }
         val read = runCatching { read(appinfo, appId) }.onFailure { Log.w(TAG, "appinfo: ${it.javaClass.simpleName}") }.getOrNull()
-        val entry = JSONObject().put("at", now).put("mtime", mtime)
+        if (read == null && cachedHit != null) return cachedHit
+        val entry = JSONObject().put("at", now).put("mtime", mtime).put("v", CACHE_VERSION)
         known?.optLong("picsAt")?.takeIf { it > 0 }?.let { entry.put("picsAt", it) }
-        if (read == null) entry.put("miss", true) else entry.put("name", read.name).put("depots", JSONArray(read.sharedDepots))
+        if (read == null) entry.put("miss", true) else {
+            entry.put("name", read.name).put("depots", JSONArray(read.sharedDepots))
+            read.controllerSupport?.let { entry.put("controller", it) }
+        }
         cache.put(appId.toString(), entry)
         val out = cacheFile.startWrite()
         try { out.write(cache.toString().toByteArray()); cacheFile.finishWrite(out) } catch (e: Exception) { cacheFile.failWrite(out) }
@@ -63,8 +72,11 @@ object SteamAppInfo {
         val mtime = appinfoFile(context).lastModified()
         for (id in need) {
             val info = answers[id]
-            val entry = JSONObject().put("at", now).put("mtime", mtime).put("picsAt", now)
-            if (info == null) entry.put("miss", true) else entry.put("name", info.name).put("depots", JSONArray(info.sharedDepots)).put("source", "pics")
+            val entry = JSONObject().put("at", now).put("mtime", mtime).put("picsAt", now).put("v", CACHE_VERSION)
+            if (info == null) entry.put("miss", true) else {
+                entry.put("name", info.name).put("depots", JSONArray(info.sharedDepots)).put("source", "pics")
+                info.controllerSupport?.let { entry.put("controller", it) }
+            }
             cache.put(id.toString(), entry)
         }
         val file = AtomicFile(File(context.filesDir, CACHE))
@@ -122,13 +134,15 @@ object SteamAppInfo {
 
     @Suppress("UNCHECKED_CAST")
     internal fun infoOf(app: Map<String, Any>): Info {
-        val name = (app["common"] as? Map<String, Any>)?.get("name") as? String ?: ""
+        val common = app["common"] as? Map<String, Any>
+        val name = common?.get("name") as? String ?: ""
+        val controllerSupport = (common?.get("controller_support") as? String)?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
         val depots = (app["depots"] as? Map<String, Any>).orEmpty()
         val shared = depots.mapNotNull { (key, value) ->
             val depot = value as? Map<String, Any> ?: return@mapNotNull null
             key.takeIf { (depot["depotfromapp"] as? String) == SHARED_APP || (key in SteamRedists.DEPOTS && depot["sharedinstall"] != null) }
         }
-        return Info(name, shared)
+        return Info(name, shared, controllerSupport)
     }
 
     private fun readStrings(raf: RandomAccessFile, at: Long): List<String> {
