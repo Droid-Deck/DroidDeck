@@ -22,8 +22,10 @@ the timeline, then lessons and backlog. Companion to the README (what the app *d
 - **CI:** Build APK 47450218949 (`d6f8736e`) FAILED in "Prepare verified components": the glibc layer build has no
   `sys/system_properties.h` (upstream r5 include; my local check compiled with Android headers, so it missed it).
   Fix `1a621bcf` (include dropped, heartbeat write checked); `build-glibc.sh` now run locally with the container's gcc
-  = builds, 0 warnings. Bridges had already built and passed their export check in that run. Rerun: Build APK
-  47450693166 on `23621838` (= `1a621bcf` + the debuggable-only commit).
+  = builds, 0 warnings. Rerun Build APK 47450693166 (`23621838`) FAILED at the bridges: `nvngx.dll` did not link
+  (merge kept our old D3D11 `PopulateParameters` line calling the removed "DLSS unavailable" helper). I had wrongly
+  read a cache-hash line in run 1 as "bridges built". Fix in the next commit; all six DLLs now built locally with
+  mingw-w64 13.2 (`tools/upscale/bridges/build.sh`), exports match.
 - **Next:** sign the pubg variant, stage, ask before install, retest on the Red Magic 12 Pro: Full on the NPU,
   ghosting, SGSR 2, D3D11 DLSS.
 
@@ -1487,6 +1489,8 @@ State: **main = `90c7574`** (PR #14 merge), main build run 35895701784. No tag, 
 
 - Check the PRoot layer with `tools/upscale/layer/build-glibc.sh` and a real glibc gcc (`CC=/usr/bin/gcc` in the
   container), not clang with an Android target: Android headers hide glibc-only breaks (2026-12-04, r5 port).
+- Build the bridge DLLs locally (`apt install gcc-mingw-w64-x86-64`, `tools/upscale/bridges/build.sh <dir>`) before CI
+  after any merge touching them; read the CI step's own output lines, not a hash line, before saying a step passed.
 - Nothing in teardown may do bulk filesystem work on the main thread (0.1.1's ANR).
 - A CI closure check on a multi-line variable must flatten it first (`libaaudio.so` refusal).
 - A runtime script must be named `bannerlator-*` or CI never packages it.
