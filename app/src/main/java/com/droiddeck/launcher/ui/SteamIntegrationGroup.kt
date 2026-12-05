@@ -37,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,13 +75,24 @@ internal fun SteamIntegrationGroup(
     onFeature: (Feature) -> Unit,
     onAppInfo: () -> Unit,
     onLocation: () -> Unit = {},
+    collapsible: Boolean = false,
 ) {
+    var expanded by rememberSaveable { mutableStateOf(focus != null) }
+    LaunchedEffect(focus) { if (focus != null) expanded = true }
+    val count = stringResource(R.string.integration_count, state.enabledCount(), Feature.entries.size)
     SettingsGroup(
         stringResource(R.string.integration_title),
-        detail = stringResource(R.string.integration_count, state.enabledCount(), Feature.entries.size),
+        detail = count.takeUnless { collapsible },
     ) {
-        Feature.entries.forEachIndexed { i, feature ->
-            IntegrationRow(state, feature, focus == feature, i < Feature.entries.lastIndex, onFeature, onAppInfo, onLocation)
+        if (collapsible) ActionRow(
+            count, stringResource(R.string.integration_manage_hint),
+            stringResource(if (expanded) R.string.common_close else R.string.setup_manage),
+            onClick = { expanded = !expanded }, sideBySide = true,
+        )
+        if (!collapsible || expanded) {
+            Feature.entries.forEachIndexed { i, feature ->
+                IntegrationRow(state, feature, focus == feature, i < Feature.entries.lastIndex, onFeature, onAppInfo, onLocation)
+            }
         }
     }
 }

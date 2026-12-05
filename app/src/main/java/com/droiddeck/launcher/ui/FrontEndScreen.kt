@@ -257,7 +257,7 @@ class FrontEndActions(
     val onAddonDelete: (com.droiddeck.launcher.runtime.WowAddons.Target, String) -> Unit = { _, _ -> },
     val onSaveExport: (Library.SteamGame, com.droiddeck.launcher.session.GameSaves.Layout) -> Unit = { _, _ -> },
     val onPerformance: () -> Unit,
-    val performancePanel: @Composable () -> Unit = {},
+    val performancePanel: @Composable (memory: @Composable () -> Unit) -> Unit = { memory -> memory() },
     val onRoms: () -> Unit,
     val onFiles: () -> Unit,
     val onBrowseFiles: (File) -> Unit = {},

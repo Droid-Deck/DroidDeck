@@ -22,6 +22,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [33], qualifiers = "w960dp-h540dp-land")
 class SteamIntegrationGroupTest {
     @get:Rule val compose = createRobolectricComposeRule()
+    private val focus = mutableStateOf<Feature?>(null)
     private val state = mutableStateOf(SteamIntegration.State())
     private val requests = mutableListOf<Feature>()
     private var appInfo = 0
@@ -29,10 +30,25 @@ class SteamIntegrationGroupTest {
 
     private fun stateIs(value: String) = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, value)
 
-    private fun show() = compose.setContent {
+    private fun show(collapsible: Boolean = false) = compose.setContent {
         DroidDeckTheme {
-            SteamIntegrationGroup(state.value, onFeature = { requests.add(it) }, onAppInfo = { appInfo++ }, onLocation = { location++ })
+            SteamIntegrationGroup(
+                state.value, focus = focus.value, onFeature = { requests.add(it) },
+                onAppInfo = { appInfo++ }, onLocation = { location++ }, collapsible = collapsible,
+            )
         }
+    }
+
+    @Test fun overviewIntegrationCanBeManagedOrOpenedByFeature() {
+        show(collapsible = true)
+        val wifi = compose.onNodeWithTag("integration-action-wifi")
+        wifi.assertDoesNotExist()
+        compose.onNodeWithText("Manage").performClick()
+        wifi.assertExists()
+        compose.onNodeWithText("Close").performClick()
+        wifi.assertDoesNotExist()
+        compose.runOnIdle { focus.value = Feature.WIFI }
+        wifi.assertExists()
     }
 
     @Test fun everySwitchRequestsOnlyItsOwnFeature() {
