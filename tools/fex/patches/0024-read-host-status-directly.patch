@@ -1,0 +1,105 @@
+From ab6a01db9e93e7f143b9a3da5b40dcb160b960f3 Mon Sep 17 00:00:00 2001
+From: maxjivi05 <maxjividen@gmail.com>
+Date: Wed, 2 Dec 2026 18:25:20 -0500
+Subject: [PATCH] Read FEX's own /proc/self/status with a direct openat system
+ call
+
+Builds on StonkGuy's anti-cheat emulation from https://github.com/StonkGuy/FEX (eac-2611, MIT).
+
+---
+ FEXHeaderUtils/FEXHeaderUtils/Syscalls.h      | 30 +++++++++++++++++++
+ .../EmulatedFiles/EmulatedFiles.cpp           |  3 +-
+ .../LinuxSyscalls/PtraceEmu.cpp               |  3 +-
+ 3 files changed, 34 insertions(+), 2 deletions(-)
+
+diff --git a/FEXHeaderUtils/FEXHeaderUtils/Syscalls.h b/FEXHeaderUtils/FEXHeaderUtils/Syscalls.h
+index dae3d3bcc..c0f3eb3ed 100644
+--- a/FEXHeaderUtils/FEXHeaderUtils/Syscalls.h
++++ b/FEXHeaderUtils/FEXHeaderUtils/Syscalls.h
+@@ -4,6 +4,7 @@
+ #include <FEXCore/Utils/LogManager.h>
+ 
+ #include <cstdint>
++#include <errno.h>
+ #include <sched.h>
+ #include <signal.h>
+ #include <stdio.h>
+@@ -123,4 +124,33 @@ inline int32_t gettid() {
+ 
+ #endif
+ 
++#ifndef _WIN32
++inline int32_t openat_kernel(int dirfd, const char* pathname, int flags) {
++#if defined(__aarch64__)
++  register long x0 asm("x0") = dirfd;
++  register long x1 asm("x1") = reinterpret_cast<long>(pathname);
++  register long x2 asm("x2") = flags;
++  register long x3 asm("x3") = 0;
++  register long x8 asm("x8") = SYS_openat;
++  asm volatile("svc #0" : "+r"(x0) : "r"(x1), "r"(x2), "r"(x3), "r"(x8) : "memory");
++  if (x0 < 0) {
++    errno = static_cast<int>(-x0);
++    return -1;
++  }
++  return static_cast<int32_t>(x0);
++#elif defined(__x86_64__)
++  long ret;
++  register long r10 asm("r10") = 0;
++  asm volatile("syscall" : "=a"(ret) : "a"(SYS_openat), "D"(dirfd), "S"(pathname), "d"(flags), "r"(r10) : "rcx", "r11", "memory");
++  if (ret < 0) {
++    errno = static_cast<int>(-ret);
++    return -1;
++  }
++  return static_cast<int32_t>(ret);
++#else
++  return static_cast<int32_t>(::syscall(SYS_openat, dirfd, pathname, flags));
++#endif
++}
++#endif
++
+ } // namespace FHU::Syscalls
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
+index ce36b988b..19bfc814f 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
+@@ -14,6 +14,7 @@ $end_info$
+ #include "LinuxSyscalls/Syscalls.h"
+ #include "LinuxSyscalls/EmulatedFiles/EmulatedFiles.h"
+ 
++#include <FEXHeaderUtils/Syscalls.h>
+ #include <FEXCore/Config/Config.h>
+ #include <FEXCore/Core/Context.h>
+ #include <FEXCore/Core/CPUID.h>
+@@ -785,7 +786,7 @@ int32_t EmulatedFDManager::ProcStatus(FEXCore::Context::Context* ctx, int32_t fd
+   char Buf[8192];
+   ssize_t Len = 0;
+   {
+-    int HostFD = ::open("/proc/self/status", O_RDONLY | O_CLOEXEC);
++    int HostFD = FHU::Syscalls::openat_kernel(AT_FDCWD, "/proc/self/status", O_RDONLY | O_CLOEXEC);
+     if (HostFD >= 0) {
+       Len = ::read(HostFD, Buf, sizeof(Buf) - 1);
+       ::close(HostFD);
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/PtraceEmu.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/PtraceEmu.cpp
+index ca4c86063..49ece24a3 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/PtraceEmu.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/PtraceEmu.cpp
+@@ -3,6 +3,7 @@
+ #include "LinuxSyscalls/PtraceEmu.h"
+ #include "LinuxSyscalls/Syscalls.h"
+ 
++#include <FEXHeaderUtils/Syscalls.h>
+ #include <FEXCore/Core/CoreState.h>
+ #include <FEXCore/Core/X86Enums.h>
+ 
+@@ -133,7 +134,7 @@ namespace {
+   }
+ 
+   bool HasHostTracer() {
+-    const int fd = ::open("/proc/self/status", O_RDONLY | O_CLOEXEC);
++    const int fd = FHU::Syscalls::openat_kernel(AT_FDCWD, "/proc/self/status", O_RDONLY | O_CLOEXEC);
+     if (fd < 0) {
+       return true;
+     }
+-- 
+2.43.0
+

@@ -66,10 +66,13 @@ object ProtonExtras {
 
     internal fun installedIn(dir: File, tool: Tool): List<String> =
         dir.listFiles()
-            ?.filter { it.isDirectory && it.name.startsWith(tool.prefix) && usable(it) }
+            ?.filter { it.isDirectory && it.name.startsWith(tool.prefix) && !x86_64Build(it) && usable(it) }
             ?.map { it.name }
             ?.sortedWith { a, b -> compareVersions(a, b) }
             ?: emptyList()
+
+    internal fun x86_64Build(dir: File): Boolean =
+        File(dir, "files/lib/wine/x86_64-unix").isDirectory && !File(dir, "files/bin-arm64").isDirectory
 
     private fun usable(dir: File): Boolean {
         val manifest = runCatching { File(dir, "toolmanifest.vdf").readText() }.getOrNull() ?: return false
