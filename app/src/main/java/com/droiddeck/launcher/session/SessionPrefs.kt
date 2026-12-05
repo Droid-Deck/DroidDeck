@@ -1912,6 +1912,9 @@ object SessionPrefs {
         return if (pip && mirrorRefreshLimit <= 0 && (limit <= 0 || limit > PIP_FPS)) PIP_FPS else limit
     }
 
+    fun layerFrameRate(ownLimit: Int, refreshHz: Float, blackFrameInsertion: Boolean): Float =
+        if (ownLimit > 0 && !blackFrameInsertion) ownLimit.toFloat() else refreshHz
+
     /** The per-app rate Android holds this window to (Game Mode's FPS override), or 0 when the panel's rate applies. */
     fun hostFrameCap(overrideHz: Float, panelHz: Float): Int =
         if (overrideHz > 1f && panelHz - overrideHz > 1f) Math.round(overrideHz) else 0
