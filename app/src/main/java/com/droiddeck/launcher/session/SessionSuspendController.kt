@@ -129,7 +129,8 @@ internal class SessionSuspendController(
             runAudio(resumeAudio)
             val resumed = restoreSafely(records)
             if (resumed) frozen = emptyList()
-            completion(resumed)
+            // a spilled process runs again only once its helper has read its memory back
+            completion(resumed && awaitRestored())
             if (resumed) readBack()
         }, { completion(false) })
     }
@@ -282,7 +283,9 @@ internal class SessionSuspendController(
         val control = zramControl?.takeIf { it.isFile } ?: return
         val hold = holdFile(control)
         try {
-            hold.writeText(if (spill) SPILL_REQUEST else PAGE_OUT_REQUEST)
+            // A spill names the resume count it was asked under: any later count releases the helper, however
+            // late it starts reading.
+            hold.writeText(if (spill) "$SPILL_REQUEST ${resumeCount(control)}" else PAGE_OUT_REQUEST)
             sleep(PAGE_OUT_POLL_MS)
             if (spill) spill(control, records, root, helpers) else pageOut(control, records, root, helpers)
         } catch (_: IOException) {
@@ -338,21 +341,33 @@ internal class SessionSuspendController(
         spilled(written.size, total, memoryKb(targets).first, nowMillis() - start)
     }
 
-    private fun bumpResume() {
-        val control = zramControl?.takeIf { it.isFile } ?: return
-        val counter = File(control.parentFile, "${control.name}.resume")
-        try {
-            val next = (counter.takeIf { it.isFile }?.readText()?.trim()?.toLongOrNull() ?: 0L) + 1
+    private fun resumeFile(control: File) = File(control.parentFile, "${control.name}.resume")
+
+    private fun resumeCount(control: File): Long = try {
+        resumeFile(control).takeIf { it.isFile }?.readText()?.trim()?.toLongOrNull() ?: 0L
+    } catch (_: IOException) {
+        0L
+    }
+
+    // False when a spilled process's helper may not have seen the new count: it would stay stopped.
+    private fun bumpResume(): Boolean {
+        val control = zramControl?.takeIf { it.isFile } ?: return spilledTargets.isEmpty()
+        val counter = resumeFile(control)
+        return try {
+            val next = resumeCount(control) + 1
             counter.writeText(next.toString())
+            resumeCount(control) == next
         } catch (_: IOException) {
+            spilledTargets.isEmpty()
         }
     }
 
-    private fun awaitRestored() {
+    // True when every spilled process has its memory back (or is gone).
+    private fun awaitRestored(): Boolean {
         val targets = spilledTargets
         spilledTargets = emptyList()
-        val control = zramControl ?: return
-        if (targets.isEmpty()) return
+        val control = zramControl ?: return true
+        if (targets.isEmpty()) return true
         val start = nowMillis()
         val waiting = targets.toMutableList()
         try {
@@ -366,6 +381,7 @@ internal class SessionSuspendController(
         }
         targets.forEach { ackFile(control, "restored", it).delete() }
         restored(targets.size, waiting.size, memoryKb(targets).first, nowMillis() - start)
+        return waiting.isEmpty()
     }
 
     private fun pageOut(control: File, records: MutableMap<Pair<Int, Long>, ProcessRecord>, root: Int, helpers: List<Int>) {
@@ -504,7 +520,7 @@ internal class SessionSuspendController(
                 Role.HELPER_CHILD -> 3
             }
         }
-        bumpResume()
+        if (!bumpResume()) return false
         for (record in ordered) send(record, SIGCONT)
         val waiting = ordered.toMutableList()
         repeat(RESTORE_CHECKS) { check ->

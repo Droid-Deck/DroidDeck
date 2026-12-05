@@ -977,7 +977,7 @@ class SessionService : Service() {
                         SessionEvents.record("session.paged_out", mapOf(
                             "processes" to processes, "unacknowledged" to unacknowledged, "residentMb" to residentKb / 1024,
                             "swapMb" to swapKb / 1024, "swapBeforeMb" to swapBeforeKb / 1024, "ms" to millis,
-                        ))
+                        ), sessionDir)
                     }
                 },
                 pagedIn = { processes, swapKb, swapBeforeKb, availableKb, millis ->
@@ -990,7 +990,7 @@ class SessionService : Service() {
                         SessionEvents.record("session.paged_in", mapOf(
                             "processes" to processes, "swapMb" to swapKb / 1024, "swapBeforeMb" to swapBeforeKb / 1024,
                             "availableMb" to availableKb / 1024, "ms" to millis,
-                        ))
+                        ), sessionDir)
                     }
                 },
                 spilled = { processes, spilledKb, residentKb, millis ->
@@ -1000,7 +1000,7 @@ class SessionService : Service() {
                         SessionEvents.record("session.spilled", mapOf(
                             "processes" to processes, "spilledMb" to spilledKb / 1024, "residentMb" to residentKb / 1024,
                             "ms" to millis,
-                        ))
+                        ), sessionDir)
                     }
                 },
                 restored = { processes, unacknowledged, residentKb, millis ->
@@ -1010,7 +1010,7 @@ class SessionService : Service() {
                         SessionEvents.record("session.restored", mapOf(
                             "processes" to processes, "unacknowledged" to unacknowledged,
                             "residentMb" to residentKb / 1024, "ms" to millis,
-                        ))
+                        ), sessionDir)
                     }
                 },
             )

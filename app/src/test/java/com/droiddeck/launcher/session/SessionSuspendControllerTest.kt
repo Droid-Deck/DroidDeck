@@ -128,7 +128,7 @@ class SessionSuspendControllerTest {
         val fixture = fixture(17)
         fixture.control.writeText("0")
         fixture.controller.freeze(pageOut = true, spill = true) { assertTrue(it) }
-        assertEquals(listOf<String?>("4"), fixture.held)
+        assertEquals(listOf<String?>("4 0"), fixture.held)
         assertTrue(fixture.signals.indexOfFirst { it.signal == URG } < fixture.signals.indexOfFirst { it.signal == STOP })
         assertEquals(listOf(1 to 4_000_000L), fixture.spills)
         assertTrue(fixture.pagedOut.isEmpty())
@@ -142,7 +142,15 @@ class SessionSuspendControllerTest {
         fixture.control.writeText("0")
         fixture.controller.freeze(pageOut = true, spill = true) { assertTrue(it) }
         val before = fixture.signals.size
-        fixture.controller.resume { assertTrue(it) }
+        var called = false
+        fixture.controller.resume {
+            // success is reported once the guest has its memory back and has left its tracing stop
+            assertTrue(it)
+            assertEquals(listOf(1 to 0), fixture.restores)
+            assertTrue(fixture.game.threads.none { thread -> thread.state == 't' })
+            called = true
+        }
+        assertTrue(called)
         assertEquals(listOf<String?>("1"), fixture.resumeAtContinue)
         assertFalse(fixture.signals.drop(before).any { it.signal == URG })
         assertEquals(listOf(1 to 0), fixture.restores)
@@ -581,6 +589,7 @@ class SessionSuspendControllerTest {
         private var spilling = false
         private var spilledBase: String? = null
         private var restoring = false
+        private var continuedAt = 0L
         private val resume = File(tmp, ".dd-zram.resume")
         private var continuing = false
         val controller = SessionSuspendController(
@@ -613,7 +622,10 @@ class SessionSuspendControllerTest {
                     it.state !in listOf('T', 't', 'Z', 'X') && !(neverStop && it == game.threads.last())
                 }?.state = 't'
             } else if (signal == URG) {
-                if (request == "4") spilling = true
+                if (request?.startsWith("4") == true) {
+                    spilling = true
+                    spilledBase = request.substringAfter(' ', "0").trim()
+                }
                 else if (request == "0") { pagingOut = false; pagingIn = true } else pagingOut = true
             } else if (signal == CONT) {
                 if (pid == GAME) resumeAtContinue += resume.takeIf { it.isFile }?.readText()
@@ -621,7 +633,9 @@ class SessionSuspendControllerTest {
                     clockAtContinue = ByteBuffer.wrap(clock.readBytes()).order(ByteOrder.LITTLE_ENDIAN).long
                 }
                 continuing = true
-                if (!(pid == GAME && blockGameContinue)) group.threads.forEach { if (it.state != 'Z') it.state = 'S' }
+                if (pid == GAME && restoring) continuedAt = now
+                // a spilled guest stays in its tracing stop until its helper has read the memory back
+                if (!(pid == GAME && (blockGameContinue || restoring))) group.threads.forEach { if (it.state != 'Z') it.state = 'S' }
             }
             sync()
         }
@@ -645,15 +659,16 @@ class SessionSuspendControllerTest {
                     gameResidentKb = 0L
                     ack.writeText("0")
                 } else {
-                    spilledBase = resume.takeIf { it.isFile }?.readText()
                     ack.writeText(gameResidentKb.toString())
                     gameResidentKb = 0L
                     restoring = true
                 }
             }
-            if (restoring && continuing && resume.takeIf { it.isFile }?.readText() != spilledBase) {
+            val count = resume.takeIf { it.isFile }?.readText()?.trim() ?: "0"
+            if (restoring && continuing && count != spilledBase && now - continuedAt >= RESTORE_DELAY_MS) {
                 restoring = false
                 gameResidentKb = 4_000_000L
+                game.threads.forEach { if (it.state != 'Z') it.state = 'S' }
                 File(control.parentFile, "${control.name}.restored.$GAME").writeText("120")
             }
             if (pagingOut && !handlerReplaced) {
@@ -744,5 +759,6 @@ class SessionSuspendControllerTest {
         const val STOP = 19
         const val CONT = 18
         const val URG = 23
+        const val RESTORE_DELAY_MS = 300L
     }
 }

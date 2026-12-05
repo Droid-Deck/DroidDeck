@@ -224,8 +224,8 @@ static int zr_tids[ZR_SPILL_TIDS];
 static signed char zr_stopped[ZR_SPILL_TIDS];
 static char *zr_helper_stack;
 static int zr_helper_done;
-static char zr_baseline[24];
-static int zr_base_len;
+static unsigned long zr_helper_spilled;
+static unsigned long zr_baseline;  // the resume count the spill was asked under
 
 static int zr_prefix(const char *text, const char *prefix) {
   while (*prefix)
@@ -252,6 +252,9 @@ static int zr_open(const char *path) {
   return (int)zr_sys(SYS_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC, 0);
 }
 
+// The number after a request's mode: kB to trim, or for a spill the resume count it was asked under.
+static unsigned long zr_request_arg;
+
 static int zr_mode(unsigned long *want) {
   char text[24];
   long n = 0;
@@ -270,6 +273,7 @@ static int zr_mode(unsigned long *want) {
   unsigned long kb = 0;
   for (long i = 2; i < n && text[i] >= '0' && text[i] <= '9'; i++)
     kb = kb * 10 + (unsigned long)(text[i] - '0');
+  zr_request_arg = kb;
   *want = kb / (zr_page / 1024);
   if ((text[0] == '2' || text[0] == '3') && *want == 0) return -1;
   return text[0] - '0';
@@ -692,8 +696,9 @@ static unsigned long zr_spill_all(int fd, int *direct) {
         take = zr_spillable(line, &s, &e, &writable) && e > s && !zr_own(s, e);
       } else if (take && zr_prefix(line, "VmFlags:")) {
         const char *flags = line + 8;
+        // Tagged memory (mt) stays: dropping its pages drops the tags, which reading the bytes back cannot restore.
         if (!zr_flag(flags, 'u', 'm') && !zr_flag(flags, 'u', 'w') && !zr_flag(flags, 'l', 'o') &&
-            !zr_flag(flags, 'i', 'o') && !zr_flag(flags, 'p', 'f'))
+            !zr_flag(flags, 'i', 'o') && !zr_flag(flags, 'p', 'f') && !zr_flag(flags, 'm', 't'))
           spilled += zr_spill_range(pagemap, fd, s, e, writable, &off, direct, &full);
         take = 0;
       }
@@ -723,13 +728,14 @@ static int zr_spill_file(void) {
   return fd;
 }
 
+// A count other than the request's; a marker that cannot be read is no resume.
 static int zr_resumed(void) {
-  char now[sizeof(zr_baseline)];
+  char now[24];
   int got = zr_read_small(zr_resume, now, sizeof(now));
-  if (got != zr_base_len) return 1;
-  for (int i = 0; i < got; i++)
-    if (now[i] != zr_baseline[i]) return 1;
-  return 0;
+  unsigned long count = 0;
+  int digits = 0;
+  for (int i = 0; i < got && now[i] >= '0' && now[i] <= '9'; i++, digits++) count = count * 10 + (unsigned long)(now[i] - '0');
+  return digits > 0 && count != zr_baseline;
 }
 
 // Runs in a process that shares the owner's memory, so it keeps running while every owner thread is stopped.
@@ -747,9 +753,11 @@ static void zr_helper(void) {
   int direct = 1, idle = 0;
   zr_run_count = 0;
   unsigned long spilled = zr_spill_all(fd, &direct);
+  zr_helper_spilled = spilled;
   zr_helper_done = 1;
-  zr_ack((long)(spilled / 1024), ".ack.");
+  // nothing written (a full volume): the owner pages out to zram instead and acknowledges that
   if (spilled > 0) {
+    zr_ack((long)(spilled / 1024), ".ack.");
     while (!zr_resumed()) zr_nap(&idle, 0, ZR_RESUME_POLL_MS);
     long start = zr_now_ms();
     char path[48] = "/proc/";
@@ -757,11 +765,15 @@ static void zr_helper(void) {
     for (const char *p = "/mem"; *p; p++) path[n++] = *p;
     path[n] = 0;
     int mem = (int)zr_sys(SYS_openat, AT_FDCWD, path, O_RDWR | O_CLOEXEC, 0);
+    int restored = 1;
     for (unsigned long i = 0; i < zr_run_count; i++) {
-      if (zr_restore_run(fd, mem, &zr_runs[i], &direct) < 0) zr_sys(SYS_kill, zr_owner, SIGKILL);
+      if (zr_restore_run(fd, mem, &zr_runs[i], &direct) < 0) {
+        zr_sys(SYS_kill, zr_owner, SIGKILL);
+        restored = 0;
+      }
     }
     if (mem >= 0) zr_sys(SYS_close, mem);
-    zr_ack(zr_now_ms() - start, ".restored.");
+    if (restored) zr_ack(zr_now_ms() - start, ".restored.");
   }
   zr_sys(SYS_close, fd);
   zr_detach_all();
@@ -779,8 +791,9 @@ static int zr_spill(void) {
   if (zr_helper_stack == NULL) zr_helper_stack = zr_area(ZR_STACK);
   if (zr_bounce == NULL) zr_bounce = zr_area(ZR_SPILL_CHUNK);
   if (zr_runs == NULL || zr_helper_stack == NULL || zr_bounce == NULL) return 0;
-  zr_base_len = zr_read_small(zr_resume, zr_baseline, sizeof(zr_baseline));
+  zr_baseline = zr_request_arg;
   zr_helper_done = 0;
+  zr_helper_spilled = 0;
   zr_reaper = zr_sys(SYS_gettid);
   __atomic_store_n(&zr_owner, zr_sys(SYS_getpid), __ATOMIC_RELEASE);
   long child = zr_clone(CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SYSVSEM, zr_helper_stack + ZR_STACK, NULL, NULL, NULL);
@@ -790,7 +803,7 @@ static int zr_spill(void) {
     }
   }
   __atomic_store_n(&zr_owner, 0, __ATOMIC_RELEASE);
-  return child > 0 && zr_helper_done;
+  return child > 0 && zr_helper_done && zr_helper_spilled > 0;
 }
 #endif
 

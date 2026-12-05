@@ -20,6 +20,7 @@ PROGRAM = r"""
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
+#include <sys/ptrace.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -108,6 +109,24 @@ static long wait_for(const char *suffix, pid_t pid, long ms) {
 }
 
 int main(int argc, char **argv) {
+  if (argc > 1 && !strcmp(argv[1], "probe")) {
+    // whether a child may seize its parent, as the spill helper does (Yama's ptrace_scope 1 refuses)
+    pid_t parent = getpid(), probe = fork();
+    if (probe == 0) _exit(ptrace(PTRACE_SEIZE, parent, 0, 0) == 0 ? 0 : 1);
+    int status = 0;
+    waitpid(probe, &status, 0);
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+  }
+  if (argc > 1 && !strcmp(argv[1], "pageout")) {
+    // whether this host pages anonymous memory out at all (swap, and a kernel that is not emulated)
+    size_t n = 64u << 20;
+    unsigned char *p = mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED) return 1;
+    fill(p, n, 3);
+    long before = rss_kb(getpid());
+    madvise(p, n, 21 /* MADV_PAGEOUT */);
+    return rss_kb(getpid()) < before - 32 * 1024 ? 0 : 1;
+  }
   ctl = argv[1];
   size = (size_t)atol(argv[2]) << 20;
   block_urg = argc > 3 && !strcmp(argv[3], "block");
@@ -133,7 +152,7 @@ int main(int argc, char **argv) {
   }
   while (shared->progress < 50) nap(10);
   long before = rss_kb(child);
-  put(".hold", "4");
+  put(".hold", "4 0");
   kill(child, SIGURG);
   long spilled = wait_for(".ack.", child, 20000);
   long after = rss_kb(child);
@@ -173,6 +192,12 @@ class ZramSpillPreloadTest(unittest.TestCase):
                         str(PRELOAD / "zram.c")], check=True)
         subprocess.run(["cc", "-O2", "-pthread", "-o", str(prog), str(cls.dir / "spill.c")], check=True)
         cls.lib, cls.prog = lib, prog
+        cls.can_trace = subprocess.run([str(prog), "probe"]).returncode == 0
+        cls.can_page_out = subprocess.run([str(prog), "pageout"]).returncode == 0
+
+    def need_tracing(self):
+        if not self.can_trace:
+            self.skipTest("this host does not let a child seize its parent (Yama ptrace_scope)")
 
     @classmethod
     def tearDownClass(cls):
@@ -187,6 +212,7 @@ class ZramSpillPreloadTest(unittest.TestCase):
         return _fields(out)
 
     def test_spills_to_disk_holds_every_thread_and_restores_intact(self):
+        self.need_tracing()
         r = self.run_spill()
         self.assertEqual(r["exit"], 0)
         self.assertGreater(r["spilled"], 200 * 1024)
@@ -197,6 +223,7 @@ class ZramSpillPreloadTest(unittest.TestCase):
         self.assertEqual(r["errors"], 0)
 
     def test_a_thread_that_blocks_every_signal_is_held_too(self):
+        self.need_tracing()
         r = self.run_spill("block")
         self.assertEqual(r["exit"], 0)
         self.assertGreater(r["spilled"], 200 * 1024)
@@ -208,6 +235,10 @@ class ZramSpillPreloadTest(unittest.TestCase):
         r = self.run_spill("undumpable")
         self.assertEqual(r["exit"], 0)
         self.assertEqual(r["spilled"], 0)
+        # the fallback pages out to zram before it answers: where the host can page out, the resident set
+        # has shrunk by then
+        if self.can_page_out:
+            self.assertLess(r["after"], r["before"] - 64 * 1024)
         self.assertGreater(r["resumed"], 0)
         self.assertEqual(r["errors"], 0)
 
