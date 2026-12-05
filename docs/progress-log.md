@@ -34,7 +34,13 @@ the timeline, then lessons and backlog. Companion to the README (what the app *d
 - **Bug found while staging:** the local-copy bridge stamp is `local-<libxess size>-<mtime>`; CI DLLs have mtime 0 and
   libxess.dll kept its size (31232), so the app would keep the old DLLs. Test worked around by removing the staged
   `.pack` (backup `.pack.bak-r5`); fix = stamp from the files' contents.
-- **Next:** retest on the phone: Full on the NPU, ghosting, SGSR 2, XeSS 3, D3D11 DLSS.
+- **First run (XeSS DX12 demo, 19:27 EST):** menu lists Snapdragon GSR 2 and FSR 4 on NPU; Full FSR 4.1 S8 graph compiled
+  on the phone's V85 NPU in 2.65 s and ran zero-copy (GPU 6.5 ms + NPU 5.4 ms, 960x540 to 1080p); the depth stand-in
+  for depth-less games logged. Most status rows were junk: the game still loaded the OLD bridge DLLs, because
+  `ensure()` staged only when no DLLs were staged. Fix `aabacc10` (re-stage when present, content-hash stamp, test).
+  For this test the 24 new DLLs were copied into the rootfs by hand (run-as), hashes == CI.
+- **CI:** Build APK 47455548997 (`50864970` = `aabacc10` + debuggable commit), unit tests 47455552638.
+- **Next:** rerun the demo round with the new DLLs, then Vulkan, D3D11 DLSS, Bright Memory.
 
 ---
 
