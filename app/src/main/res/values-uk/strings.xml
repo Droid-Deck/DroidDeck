@@ -885,7 +885,6 @@
     <string name="setup_game_debug_logs_hint">Додавати діагностику Proton, Wine і графіки під час наступного запуску гри. Може знизити продуктивність і зайняти більше місця.</string>
     <string name="setup_game_debug_logs_restart">Перезапустіть цей сеанс, щоб зберігати журнали налагодження ігор</string>
     <string name="setup_logging_update_failed">Не вдалося оновити журналювання. Перевірте перемикач і спробуйте ще раз.</string>
-    <string name="setup_agent_commands">Засоби діагностики</string>
     <string name="setup_graphics_logs">Детальні журнали графіки</string>
     <string name="setup_steam_gpu_drawing">Інтерфейс Steam: малювання на GPU</string>
     <string name="setup_steam_gpu_drawing_hint">Із парою драйверів Xclipse Steam малює свої сторінки програмно (малювання на GPU давало пошкоджені фрагменти). Увімкніть для швидшого інтерфейсу Steam, якщо на цьому телефоні все виглядає правильно.</string>
