@@ -8,6 +8,10 @@
     <string name="steamvr_recovery_restarting">正在重設圖形並重新開啟 SteamVR…</string>
     <string name="steamvr_recovery_failed">DroidDeck 無法自動重新啟動。請完全關閉應用程式，然後重新開啟。</string>
     <string name="app_name">DroidDeck</string>
+    <string name="steam_wall_label" translatable="false">DroidDeck Wall</string>
+    <string name="wall_settings_fps" translatable="false">Frame rate (fps)</string>
+    <string name="wall_settings_match" translatable="false">Match screen</string>
+    <string name="wall_settings_speed" translatable="false">Scroll speed</string>
     <string name="loading_first_run">首次啟動也會下載 Proton Experimental（約 400 MB）並完成 Steam 設定。之後啟動會快上許多。</string>
     <string-array name="loading_hints">
         <item>首次執行會下載 Steam，可能需要幾分鐘。</item>
@@ -153,6 +157,7 @@
     <string name="user_apps_remove">移除</string>
     <string name="user_apps_remove_confirm">再次點擊以移除</string>
     <string name="user_apps_stop_session">請先結束工作階段再移除</string>
+    <string name="bnet_name" translatable="false">Battle.net</string>
     <string name="user_apps_script_linked">從其所在資料夾執行 %1$s，該資料夾會原地連結到工作階段中。移除應用程式不會動到該資料夾。</string>
     <string name="user_apps_script_copied">從複製到 DroidDeck 內部的資料夾中執行 %1$s。移除應用程式會刪除複本，不會刪除原始檔案。</string>
     <string name="user_apps_runtime_required">請先安裝 Linux 執行環境</string>
@@ -1266,6 +1271,11 @@
     <string name="agent_tools_missing">智慧代理工具未安裝：%1$s</string>
     <string name="agent_unqueue">不要傳送</string>
     <string name="agent_attach">附加</string>
+    <string name="agent_attach_files">檔案</string>
+    <string name="agent_photos_allow">允許存取照片</string>
+    <string name="agent_photos_more">選擇更多照片</string>
+    <string name="agent_photos_empty">尚無照片</string>
+    <string name="agent_keyboard">鍵盤</string>
     <string name="agent_remove_attachment">移除</string>
     <string name="agent_model_default">預設</string>
     <string name="agent_effort">推理強度</string>
@@ -1419,6 +1429,7 @@
     <string name="gate_some_roms">部分 ROM 仍會提供此開關。請在開發人員選項中搜尋「子處理程序」。</string>
     <string name="gate_from_computer">使用電腦上的 ADB：</string>
     <string name="gate_copy_command">複製指令</string>
+    <string name="gate_sidequest" translatable="false">SideQuest</string>
     <string name="gate_sidequest_steps">將頭戴裝置連接到電腦並開啟 SideQuest。依序選擇「Run ADB Command」和「Custom Command」，輸入下方顯示的指令，然後選擇「Run Command」。</string>
     <string name="gate_choose_display">選擇在哪個螢幕上開啟 Android 設定。</string>
     <string name="gate_main_screen">主螢幕</string>
@@ -2123,6 +2134,17 @@
     <string name="ctrl_button_rt">右扳機</string>
     <string name="ctrl_button_view">檢視按鈕</string>
     <string name="ctrl_button_menu">選單按鈕</string>
+    <string name="ctrl_target_a" translatable="false">A</string>
+    <string name="ctrl_target_b" translatable="false">B</string>
+    <string name="ctrl_target_x" translatable="false">X</string>
+    <string name="ctrl_target_y" translatable="false">Y</string>
+    <string name="ctrl_target_lb" translatable="false">LB</string>
+    <string name="ctrl_target_rb" translatable="false">RB</string>
+    <string name="ctrl_target_lt" translatable="false">LT</string>
+    <string name="ctrl_target_rt" translatable="false">RT</string>
+    <string name="ctrl_target_l3" translatable="false">L3</string>
+    <string name="ctrl_target_r3" translatable="false">R3</string>
+    <string name="ctrl_target_steam" translatable="false">Steam</string>
     <string name="ctrl_target_view">檢視</string>
     <string name="ctrl_target_menu">選單</string>
     <string name="ctrl_target_up">方向鍵上</string>
@@ -2211,6 +2233,7 @@
     <string name="bottom_idle_never">尚未玩過</string>
     <string name="bottom_idle_minutes">已玩 %1$d 分鐘</string>
     <string name="bottom_idle_hours">已玩 %1$d 小時</string>
+    <string name="bottom_idle_details" translatable="false">%1$s · %2$s</string>
     <string name="bottom_telemetry_send_title">傳送儀表板資料</string>
     <string name="bottom_telemetry_send_auto">自動</string>
     <string name="bottom_telemetry_send_auto_hint">為這裡列出的所有遊戲開啟，包括之後找到的遊戲。你關閉的遊戲會維持關閉。</string>
@@ -2270,6 +2293,17 @@
     <string name="bottom_mirror_hide_off">顯示</string>
     <string name="bottom_mirror_hide_black">隱藏</string>
     <string name="bottom_mirror_hide_dim">變暗</string>
+    <string name="bottom_guides_protondb" translatable="false">ProtonDB</string>
+    <string name="bottom_guides_link_strategywiki" translatable="false">StrategyWiki</string>
+    <string name="bottom_guides_link_gamefaqs" translatable="false">GameFAQs</string>
+    <string name="bottom_guides_link_ign" translatable="false">IGN</string>
+    <string name="bottom_guides_link_hltb" translatable="false">HowLongToBeat</string>
+    <string name="bottom_guides_search_mapgenie" translatable="false">Map Genie</string>
+    <string name="bottom_guides_tier_platinum" translatable="false">Platinum</string>
+    <string name="bottom_guides_tier_gold" translatable="false">Gold</string>
+    <string name="bottom_guides_tier_silver" translatable="false">Silver</string>
+    <string name="bottom_guides_tier_bronze" translatable="false">Bronze</string>
+    <string name="bottom_guides_tier_borked" translatable="false">Borked</string>
     <string name="bottom_guides_steam">Steam 指南</string>
     <string name="bottom_guides_category">分類</string>
     <string name="bottom_guides_maps_empty">尚未釘選地圖</string>
@@ -2581,6 +2615,7 @@
     <string name="bundle_too_large">不是驅動程式套件組合：解壓縮後超過 %1$d MB</string>
     <string name="gstore_sd_card">SD 卡</string>
     <string name="gstore_folder">資料夾</string>
+    <string name="gstore_folder_on_volume" translatable="false">%1$s (%2$s)</string>
     <string name="logshare_chooser">分享工作階段日誌</string>
     <string name="hdr_needs_android_10">需要 Android 10 或更新版本（具備色彩空間的顯示圖層）</string>
     <string name="hdr_none">此顯示器未回報支援 HDR</string>
@@ -2748,6 +2783,12 @@
     <string name="stores_itch_platform_mobile_web">行動網頁</string>
     <string name="stores_itch_tag_add">新增標籤</string>
     <string name="stores_itch_tag_title">依標籤篩選</string>
+    <string name="stores_itch_platform_windows" translatable="false">Windows</string>
+    <string name="stores_itch_platform_macos" translatable="false">macOS</string>
+    <string name="stores_itch_platform_linux" translatable="false">Linux</string>
+    <string name="stores_itch_platform_android" translatable="false">Android</string>
+    <string name="stores_itch_platform_ios" translatable="false">iOS</string>
+    <string name="stores_itch_platform_web" translatable="false">Web</string>
     <string name="stores_itch_browse_failed">無法從 itch.io 載入遊戲</string>
     <string name="stores_itch_archive">不支援 %1$s 壓縮檔</string>
     <string name="stores_itch_download_failed">itch.io 回應 HTTP %1$d</string>
@@ -2758,6 +2799,11 @@
     <string name="stores_itch_build_open">在 itch.io 開啟</string>
     <string name="stores_itch_build_linux_soon">尚未支援</string>
     <string name="stores_itch_no_game">在 itch.io 找不到這款遊戲</string>
+    <string name="stores_itch_build_windows" translatable="false">Windows</string>
+    <string name="stores_itch_build_macos" translatable="false">macOS</string>
+    <string name="stores_itch_build_linux" translatable="false">Linux</string>
+    <string name="stores_itch_build_android" translatable="false">Android</string>
+    <string name="stores_itch_build_web" translatable="false">Web</string>
     <string name="stores_free">免費</string>
     <string name="stores_resume">繼續</string>
     <string name="stores_refresh">重新整理</string>
@@ -2793,6 +2839,7 @@
     <string name="epic_eos">Epic 登入（EOS）</string>
     <string name="epic_offline">離線啟動</string>
     <string name="epic_resolve">解決 Epic 登入問題</string>
+    <string name="epic_client_title" translatable="false">Epic Games Launcher</string>
     <string name="epic_client_version">版本 %1$s</string>
     <string name="epic_client_no_runtime">請先安裝 Linux 執行環境</string>
     <string name="epic_client_checking">正在檢查最新版本…</string>
@@ -3336,6 +3383,8 @@
     <string name="stores_fact_developer">開發商</string>
     <string name="stores_fact_publisher">發行商</string>
     <string name="stores_fact_released">發行日期</string>
+    <string name="stores_fact_metacritic" translatable="false">Metacritic</string>
+    <string name="stores_fact_hltb" translatable="false">HowLongToBeat</string>
     <string name="stores_hltb_main">主線</string>
     <string name="stores_hltb_extras">+ 支線</string>
     <string name="stores_hltb_completionist">全收集</string>
@@ -3993,7 +4042,9 @@
     <string name="epic_client_install">安裝</string>
     <string name="game_tab_about">關於</string>
     <string name="game_resources_browser">在瀏覽器中開啟</string>
+    <string name="game_resource_pcgw" translatable="false">PCGamingWiki</string>
     <string name="game_resource_guides">指南</string>
+    <string name="game_resource_protondb" translatable="false">ProtonDB</string>
     <string name="game_resource_protondb_detail">Linux / Proton 相容性報告</string>
     <string name="game_resource_steam_cloud">Steam Cloud</string>
     <string name="game_resource_steam_cloud_detail">適用於存檔儲存在 Steam 帳戶中的遊戲</string>
@@ -4012,6 +4063,8 @@
     <string name="stores_xbox_content_update">%1$s · 更新 / 驗證</string>
     <string name="stores_xbox_content_install">%1$s · 安裝</string>
     <string name="stores_xbox_choose_content">選擇 PC 內容</string>
+    <string name="stores_xbox_choice" translatable="false">%1$s (%2$s)</string>
+    <string name="stores_game_pass" translatable="false">PC Game Pass</string>
     <string name="stores_eyebrow_pass">%1$s 可玩</string>
     <string name="stores_owned_in_library">收藏庫中已擁有的遊戲</string>
     <string name="library_filter_added">已加入</string>
@@ -4020,6 +4073,7 @@
     <string name="library_filter_all_owned">所有擁有的遊戲</string>
     <string name="library_no_installed_matches">沒有符合這些篩選條件的已安裝遊戲。</string>
     <string name="library_browse_owned">瀏覽擁有的遊戲</string>
+    <string name="game_tab_achievements_count" translatable="false">%1$s %2$d/%3$d</string>
     <string name="game_tab_launch">啟動</string>
     <string name="game_tab_saves_cloud">存檔與雲端</string>
     <string name="game_launch_shortcut">Steam 捷徑</string>
@@ -4060,6 +4114,8 @@
     <string name="integration_shortcuts_install_failed_with">無法安裝系統按鍵：%1$s</string>
     <string name="integration_shortcuts_restricted">已被 Android 封鎖 · 應用程式資訊 → ⋮ → 允許受限制的設定</string>
     <string name="integration_brightness_needed">請在「初始設定 → Steam 整合」中開啟「亮度」</string>
+    <string name="xbox_cloud_gaming" translatable="false">Xbox Cloud Gaming</string>
+    <string name="xbox_filter_game_pass" translatable="false">Game Pass</string>
     <string name="setup_bridge_dxvk">DXVK</string>
     <string name="setup_bridge_dxvk_auto">DXVK：自動</string>
     <string name="setup_bridge_dxvk_proton">DXVK：Proton 內建</string>
@@ -4220,6 +4276,8 @@
     <string name="addons_curse_busy">請先關閉 CurseForge</string>
     <string name="addons_unreachable">無法連線至 %1$s</string>
     <string name="addons_no_file">沒有適用於此遊戲版本的檔案</string>
+    <string name="addons_source_wowi" translatable="false">WoWInterface</string>
+    <string name="addons_source_curse" translatable="false">CurseForge</string>
     <string name="input_reset_positions">重設位置</string>
     <string name="input_show_label">顯示標籤</string>
     <string name="input_layout_import_failed">無法匯入此版面配置</string>
