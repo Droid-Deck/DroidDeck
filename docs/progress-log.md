@@ -95,6 +95,22 @@ the timeline, then lessons and backlog. Companion to the README (what the app *d
   - All-engine rounds (XeSS samples DX12 + Vulkan, 9 engine/sync specs each): every engine active with its own
     tag, picture present, same flicker pattern as the rounds before this change, no crash.
   - Open: Deep Rock Galactic not tested (the installed copy is a cracked build; not worked around).
+- **Cyberpunk A/B on the phone (12-05 04:33-05:06 EST, unplugged, build 97188d37):** game's own benchmark via launch
+  option `-benchmark -skipStartScreen` (writes summary.json + frames.csv, exits); window 1590x720, upscaler runs on the
+  game's XeSS Performance (795x360). One run each, native repeated last (same 11.41 avg = no heat drift).
+  | setup | avg | 1% low | W (battery, benchmark only) | fps/W | GPU load (HUD) |
+  |---|---|---|---|---|---|
+  | native | 11.41 | 7.9 | 10.09 (repeat 9.67) | 1.13 | 99 % |
+  | FSR 4.1 Full NPU | 12.25 | 8.5 | 9.71 | 1.26 | 92-93 % |
+  | SGSR 2 | 15.89 | 10.0 | 12.79 | 1.24 | 99 % |
+  | plain stretch (upscaler off live) | 15.67 | 9.6 | 10.39 | 1.51 | 99 % |
+  Findings: (1) FSR 4.1 Full NPU costs ~18 ms per frame vs the plain stretch (81.6 vs 63.8 ms) while the status reports
+  GPU 8.2 + NPU 6.2 ms and the GPU sits partly idle: the async NPU path still stalls each frame (same pattern as Bright
+  Memory: 15 vs 20 fps). Open, not investigated. (2) With FSR 4.1 Full NPU on, Cyberpunk hangs on exit after the
+  benchmark (black, GPU 0 %, process alive 6+ min); SGSR 2, stretch, native exit normally. Open. (3) Picture (zoomed
+  crops at the same spot): FSR 4.1 close to native; SGSR 2 looks nearly as blocky as the plain stretch.
+  The benchmark moves its camera at most 66 ms per frame: every run = 64.2 s of path (used to match screenshots).
+  Report: /sdcard/Download/Cyberpunk-upscaler-test-RM12-20261205.html (phone).
 - **User decisions 12-05:** (1) signature fix ON by default in DLSS mode (switch stays, off is stored as `0`);
   (2) no PR yet: keep testing and fixing on the branch.
 
