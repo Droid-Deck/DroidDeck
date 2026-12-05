@@ -972,8 +972,8 @@ static int is_rootfs_real_path(const char *path) {
     return path && g_ddnatv_root_len > 0 && is_path_prefix(path, g_ddnatv_root, g_ddnatv_root_len);
 }
 
-static int link_answers_in_kernel_form(const char *linkpath) {
-    return is_proc_fd_link(linkpath) || is_proc_cwd_link(linkpath) || is_rootfs_real_path(linkpath);
+static int link_answers_in_kernel_form(const char *linkpath, const char *named) {
+    return is_proc_fd_link(linkpath) || is_proc_cwd_link(linkpath) || is_rootfs_real_path(named);
 }
 
 // The guest path of a folder that a session mount puts outside the rootfs, for what the kernel
@@ -1013,7 +1013,7 @@ static char *guest_path_of_allocated_mount_source(char *res) {
     return grown;
 }
 
-static ssize_t postprocess_readlink(const char *linkpath, char *buf, ssize_t ret, size_t bufsiz) {
+static ssize_t postprocess_named_readlink(const char *linkpath, const char *named, char *buf, ssize_t ret, size_t bufsiz) {
     if (ret <= 0) return ret;
     if ((size_t)ret < bufsiz) {
         buf[ret] = '\0';
@@ -1022,7 +1022,7 @@ static ssize_t postprocess_readlink(const char *linkpath, char *buf, ssize_t ret
     ret = (ssize_t)guest_path_of_mount_source(buf, (size_t)ret, bufsiz, NULL);
 
     // 1. Strip g_ddnatv_root if target starts with it
-    if (g_ddnatv_root_len > 0 && !link_answers_in_kernel_form(linkpath)) {
+    if (g_ddnatv_root_len > 0 && !link_answers_in_kernel_form(linkpath, named)) {
         size_t rlen = g_ddnatv_root_len;
         if ((size_t)ret >= rlen && memcmp(buf, g_ddnatv_root, rlen) == 0 &&
             ((size_t)ret == rlen || buf[rlen] == '/')) {
@@ -1075,6 +1075,10 @@ static ssize_t postprocess_readlink(const char *linkpath, char *buf, ssize_t ret
     }
 
     return ret;
+}
+
+static ssize_t postprocess_readlink(const char *linkpath, char *buf, ssize_t ret, size_t bufsiz) {
+    return postprocess_named_readlink(linkpath, linkpath, buf, ret, bufsiz);
 }
 
 // Android's SELinux label, which the xattr hooks keep away from Ubuntu programs.

@@ -11,6 +11,7 @@ HOOK_BUILD = Path(__file__).resolve().parents[1] / "nativeguest/build.sh"
 
 PROBE = r"""
 #define _GNU_SOURCE
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -55,8 +56,12 @@ static void report(const char *label, int fd, int src) {
   struct stat a, b;
   fstat(fd, &a);
   fstat(src, &b);
-  printf("%s\tok\t%lu\t%d\t%s\t%d\t%ld\t%o\n", label, sum_of(fd), fcntl(fd, F_GET_SEALS), target,
-         (fcntl(fd, F_GETFD) & FD_CLOEXEC) != 0, (long)lseek(src, 0, SEEK_CUR), (unsigned)(a.st_mode & 07777));
+  unsigned long sum = sum_of(fd);
+  int write_errno = pwrite(fd, "x", 1, 0) < 0 ? errno : 0;
+  int grow_errno = ftruncate(fd, SIZE + 1) < 0 ? errno : 0;
+  printf("%s\tok\t%lu\t%d\t%s\t%d\t%ld\t%o\t%d\t%d\n", label, sum, fcntl(fd, F_GET_SEALS), target,
+         (fcntl(fd, F_GETFD) & FD_CLOEXEC) != 0, (long)lseek(src, 0, SEEK_CUR), (unsigned)(a.st_mode & 07777),
+         write_errno != 0, grow_errno != 0);
   close(fd);
 }
 
@@ -103,6 +108,14 @@ int main(int argc, char **argv) {
   fstat(again, &a);
   fstat(open_mfd, &b);
   printf("readable-memfd\t%d\n", again >= 0 && a.st_ino == b.st_ino);
+  unsigned long long how[3] = {O_RDONLY | O_CLOEXEC, 0, 0};
+  errno = 0;
+  long direct = syscall(437, AT_FDCWD, "/", how, sizeof(how));
+  printf("kernel-openat2\t%d\n", direct >= 0 || errno != ENOSYS);
+  int (*open2)(int, const char *, void *, size_t) = dlsym(RTLD_DEFAULT, "openat2");
+  snprintf(path, sizeof(path), "/proc/self/fd/%d", src);
+  errno = 0;
+  if (open2 && argc > 2) printf("unreadable-how\t%d\t%d\n", open2(AT_FDCWD, path, (void *)8, 24), errno);
   return 0;
 }
 """
@@ -126,8 +139,9 @@ class NativeHookMemfdReopenTest(unittest.TestCase):
         cls.root = tmp / "root"
         cls.root.mkdir()
         cls.plain = cls.root / "plain"
-        cls.hooked = cls.run_probe(True)
         cls.bare = cls.run_probe(False)
+        cls.kernel_openat2 = cls.bare["kernel-openat2"] == ["1"]
+        cls.hooked = cls.run_probe(True, *(["how"] if cls.kernel_openat2 else []))
 
     @classmethod
     def tearDownClass(cls):
@@ -135,7 +149,7 @@ class NativeHookMemfdReopenTest(unittest.TestCase):
         cls.tmp.cleanup()
 
     @classmethod
-    def run_probe(cls, hook):
+    def run_probe(cls, hook, *extra):
         if cls.plain.exists():
             os.chmod(cls.plain, 0o600)
         hook_env = {"DDNATV_ROOT": str(cls.root), "LD_PRELOAD": str(cls.hook)} if hook else {}
@@ -145,7 +159,7 @@ class NativeHookMemfdReopenTest(unittest.TestCase):
         else:
             cmd = []
             env.update(hook_env)
-        out = subprocess.run(cmd + [str(cls.probe), str(cls.plain)], env=env, capture_output=True, text=True, timeout=120)
+        out = subprocess.run(cmd + [str(cls.probe), str(cls.plain), *extra], env=env, capture_output=True, text=True, timeout=120)
         if out.returncode != 0:
             raise AssertionError(out.stdout + out.stderr)
         return {line.split("\t")[0]: line.split("\t")[1:] for line in out.stdout.splitlines()}
@@ -159,10 +173,12 @@ class NativeHookMemfdReopenTest(unittest.TestCase):
         for form in ("self", "thread", "pid", "dev"):
             for how in ("open", "openat", "syscall"):
                 with self.subTest(form=form, how=how):
-                    status, total, seals, name, cloexec, offset, mode = self.hooked[f"{form}-{how}"]
+                    status, total, seals, name, cloexec, offset, mode, unwritable, fixed = self.hooked[f"{form}-{how}"]
                     self.assertEqual("ok", status)
                     self.assertEqual(want, total)
-                    self.assertEqual(str(0x2 | 0x4), seals)
+                    self.assertEqual(str(0x2 | 0x4 | 0x8), seals)
+                    self.assertEqual("1", unwritable)
+                    self.assertEqual("1", fixed)
                     self.assertEqual("/memfd:probe-module", name)
                     self.assertEqual("1", cloexec)
                     self.assertEqual("100003", offset)
@@ -170,6 +186,11 @@ class NativeHookMemfdReopenTest(unittest.TestCase):
 
     def test_close_on_exec_follows_the_open_flags(self):
         self.assertEqual("0", self.hooked["keep-cloexec-off"][4])
+
+    def test_an_unreadable_open_how_gets_the_kernel_error(self):
+        if not self.kernel_openat2:
+            self.skipTest("the runner has no openat2")
+        self.assertEqual(["-1", str(errno.EFAULT)], self.hooked["unreadable-how"])
 
     def test_a_writable_reopen_stays_refused(self):
         self.assertEqual(["err", str(errno.EACCES)], self.hooked["write"])

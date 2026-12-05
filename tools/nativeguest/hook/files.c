@@ -279,7 +279,7 @@ static int reopen_denied_memfd(const char *path, int flags) {
     int ok = copy_memfd_contents(src, (int)copy, st.st_size) == 0 &&
         call_orig_syscall(SYS_lseek, (unsigned long)copy, 0, SEEK_SET, 0, 0, 0) == 0;
     if (ok) call_orig_syscall(SYS_fchmod, (unsigned long)copy, st.st_mode & 07777, 0, 0, 0, 0);
-    if (ok && seals) ok = call_orig_syscall(SYS_fcntl, (unsigned long)copy, F_ADD_SEALS, (unsigned long)seals, 0, 0, 0) == 0;
+    if (ok) ok = call_orig_syscall(SYS_fcntl, (unsigned long)copy, F_ADD_SEALS, (unsigned long)(seals | F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK), 0, 0, 0) == 0;
     if (!ok) {
         call_orig_syscall(SYS_close, (unsigned long)copy, 0, 0, 0, 0, 0);
         return -1;
@@ -402,6 +402,11 @@ static long call_orig_syscall(long number, unsigned long a1, unsigned long a2, u
     return orig_syscall ? orig_syscall(number, a1, a2, a3, a4, a5, a6) : syscall(number, a1, a2, a3, a4, a5, a6);
 }
 
+static int openat2_or_reopen_memfd(int fd, const char *pathname, const struct ddnatv_open_how *how) {
+    if (fd >= 0 || errno != EACCES || pathname[0] != '/' || !how || how->resolve) return fd;
+    return open_or_reopen_memfd(fd, pathname, (int)how->flags);
+}
+
 // Hook openat2 (used by GNU tar 1.35+/gnulib for RESOLVE_BENEATH traversal).
 // Rewrites absolute paths like openat, then delegates; on ENOSYS (kernels
 // without openat2, e.g. Android < 5.6) emulates with plain openat instead of
@@ -432,12 +437,12 @@ int openat2(int dirfd, const char *pathname, struct ddnatv_open_how *how, size_t
     const char *target = (pathname[0] == '/') ? rewrite_path(pathname, buf, sizeof(buf)) : pathname;
     if (orig_openat2) {
         int ret = orig_openat2(dirfd, target, how, usize);
-        if (ret >= 0 || errno != ENOSYS) return open_or_reopen_memfd(ret, pathname[0] == '/' && how && !how->resolve ? pathname : NULL, how ? (int)how->flags : 0);
+        if (ret >= 0 || errno != ENOSYS) return openat2_or_reopen_memfd(ret, pathname, how);
     }
 #ifdef __NR_openat2
     long sret = call_orig_syscall(__NR_openat2, (unsigned long)dirfd, (unsigned long)target, (unsigned long)how, (unsigned long)usize, 0, 0);
     if (sret >= 0 || errno != ENOSYS) {
-        return open_or_reopen_memfd((int)sret, pathname[0] == '/' && how && !how->resolve ? pathname : NULL, how ? (int)how->flags : 0);
+        return openat2_or_reopen_memfd((int)sret, pathname, how);
     }
 #endif
     if (!how || usize < 16) {
@@ -744,6 +749,7 @@ int lstat(const char *pathname, struct stat *statbuf) {
 int fstatat(int dirfd, const char *pathname, struct stat *statbuf, int flags) {
     static int (*orig_fstatat)(int, const char *, struct stat *, int) = NULL;
     if (!orig_fstatat) orig_fstatat = (int (*)(int, const char *, struct stat *, int))dlsym(RTLD_NEXT, "fstatat");
+    const char *given = pathname;
     DDNATV_AT_REMAP(dirfd, pathname);
     char buf[PATH_MAX];
     const char *target = (pathname && pathname[0] == '/') ? ((flags & AT_SYMLINK_NOFOLLOW) ? rewrite_path : rewrite_path_follow)(pathname, buf, sizeof(buf)) : pathname;
@@ -763,7 +769,7 @@ int fstatat(int dirfd, const char *pathname, struct stat *statbuf, int flags) {
         if (!orig_readlinkat) orig_readlinkat = (ssize_t (*)(int, const char *, char *, size_t))dlsym(RTLD_NEXT, "readlinkat");
         ssize_t llen = orig_readlinkat ? orig_readlinkat(dirfd, target, link_buf, sizeof(link_buf) - 1) : -1;
         if (llen > 0) {
-            ssize_t post_len = postprocess_readlink(pathname, link_buf, llen, sizeof(link_buf));
+            ssize_t post_len = postprocess_named_readlink(pathname, pathname == given ? pathname : NULL, link_buf, llen, sizeof(link_buf));
             if (post_len > 0) {
                 statbuf->st_size = post_len;
             }

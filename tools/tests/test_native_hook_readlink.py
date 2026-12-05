@@ -46,7 +46,10 @@ int main(int argc, char **argv) {
 """
 
 FORMS = r"""
+#define _GNU_SOURCE
+#include <fcntl.h>
 #include <limits.h>
+#include <sys/stat.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -59,6 +62,12 @@ int main(int argc, char **argv) {
   printf("proc-cwd\t%.*s\n", n > 0 ? (int)n : 0, buf);
   n = readlink(argv[2], buf, sizeof(buf) - 1);
   printf("relative\t%.*s\n", n > 0 ? (int)n : 0, buf);
+  char climbing[PATH_MAX];
+  snprintf(climbing, sizeof(climbing), "../../../../../../../../../../../../etc/alternatives/%s", argv[2]);
+  n = readlinkat(AT_FDCWD, climbing, buf, sizeof(buf) - 1);
+  printf("climbing-at\t%.*s\n", n > 0 ? (int)n : 0, buf);
+  struct stat st;
+  printf("climbing-size\t%ld\n", fstatat(AT_FDCWD, climbing, &st, AT_SYMLINK_NOFOLLOW) == 0 ? (long)st.st_size : -1L);
   for (int i = 3; i < argc; i++) {
     char *got = realpath(argv[i], NULL);
     printf("realpath:%s\t%s\n", argv[i], got ? got : "");
@@ -172,6 +181,8 @@ class NativeHookReadlinkTest(unittest.TestCase):
         guest_drive = "/root/pfx/dosdevices/s:/steamapps/common/Game/Game.exe"
         result = self.path_forms(str(self.root / "etc/alternatives"), "editor", guest_drive, "/etc/alternatives/editor")
         self.assertEqual("/bin/nano", result["relative"])
+        self.assertEqual("/bin/nano", result["climbing-at"])
+        self.assertEqual("9", result["climbing-size"])
         self.assertEqual("/root/.local/share/Steam/steamapps/common/Game/Game.exe", result[f"realpath:{guest_drive}"])
         self.assertEqual("/bin/nano", result["realpath:/etc/alternatives/editor"])
 
