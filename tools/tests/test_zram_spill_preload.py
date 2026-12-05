@@ -179,9 +179,11 @@ int main(int argc, char **argv) {
       return 5;
     }
   }
+  int stale = argc > 3 && !strcmp(argv[3], "stale");
+  if (stale) put(".resume", "1");  // resumed already: the request below comes too late
   put(".hold", "4 0");
   kill(child, SIGURG);
-  long spilled = wait_for(".ack.", child, 20000);
+  long spilled = wait_for(".ack.", child, stale ? 2000 : 20000);
   long after = rss_kb(child);
   shared->quiet = 0;
   long frozen_at = shared->progress;
@@ -257,6 +259,13 @@ class ZramSpillPreloadTest(unittest.TestCase):
         self.assertGreater(r["spilled"], 200 * 1024)
         self.assertEqual(r["frozen"], 0)
         self.assertGreater(r["resumed"], 0)
+        self.assertEqual(r["errors"], 0)
+
+    def test_a_request_that_arrives_after_the_resume_is_dropped(self):
+        r = self.run_spill("stale")
+        self.assertEqual(r["exit"], 0)
+        self.assertLess(r["spilled"], 0)  # no answer: nothing was held or written
+        self.assertGreater(r["frozen"], 0)  # it kept running throughout
         self.assertEqual(r["errors"], 0)
 
     def test_a_process_that_cannot_be_traced_falls_back_to_zram(self):

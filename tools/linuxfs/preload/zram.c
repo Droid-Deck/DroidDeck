@@ -745,7 +745,7 @@ static int zr_resumed(void) {
 // Runs in a process that shares the owner's memory, so it keeps running while every owner thread is stopped.
 static void zr_helper(void) {
   zr_sys(SYS_prctl, PR_SET_NAME, "zr-spill");
-  if (!zr_seize_all()) {
+  if (!zr_seize_all() || zr_resumed()) {
     zr_detach_all();
     return;
   }
@@ -816,9 +816,16 @@ static void zr_request(int worker) {
   int mode = zr_mode(&want);
   if (mode < 0) return;
   if (mode == 4) {
+    // A request that reaches this after the resume it was asked before has nothing left to do: the
+    // controller no longer waits for it, and holding the process now would stop it after the resume.
+#if defined(__aarch64__)
+    zr_baseline = zr_request_arg;
+    if (zr_resumed()) return;
+#endif
     zr_ack(-1, ".ack.");
 #if defined(__aarch64__)
     if (worker && zr_spill()) return;
+    if (zr_resumed()) return;
 #endif
     zr_visits = worker ? ZR_FAILED : ZR_INLINE_CHUNKS;
     zr_walk(1, 1, 0, 0);
