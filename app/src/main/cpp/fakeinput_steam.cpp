@@ -329,16 +329,28 @@ static constexpr int kWatchedFds = 1 << 16;
 static constexpr int kWatchedBits = sizeof(unsigned long) * 8;
 static std::atomic<unsigned long> watched_fds[kWatchedFds / kWatchedBits];
 static std::atomic<bool> watched_beyond{false};
+static std::atomic<int> watched_count{0};
 
 static void watch_fd(int fd) {
   if (fd < 0) return;
-  if (fd >= kWatchedFds) watched_beyond.store(true, std::memory_order_release);
-  else watched_fds[fd / kWatchedBits].fetch_or(1UL << (fd % kWatchedBits), std::memory_order_release);
+  if (fd >= kWatchedFds) {
+    watched_beyond.store(true, std::memory_order_release);
+    return;
+  }
+  const unsigned long bit = 1UL << (fd % kWatchedBits);
+  if (!(watched_fds[fd / kWatchedBits].fetch_or(bit, std::memory_order_acq_rel) & bit))
+    watched_count.fetch_add(1, std::memory_order_acq_rel);
 }
 
 static void unwatch_fd(int fd) {
-  if (fd >= 0 && fd < kWatchedFds)
-    watched_fds[fd / kWatchedBits].fetch_and(~(1UL << (fd % kWatchedBits)), std::memory_order_release);
+  if (fd < 0 || fd >= kWatchedFds) return;
+  const unsigned long bit = 1UL << (fd % kWatchedBits);
+  if (watched_fds[fd / kWatchedBits].fetch_and(~bit, std::memory_order_acq_rel) & bit)
+    watched_count.fetch_sub(1, std::memory_order_acq_rel);
+}
+
+static bool any_watched() {
+  return watched_count.load(std::memory_order_acquire) > 0 || watched_beyond.load(std::memory_order_acquire);
 }
 
 static bool watched(int fd) {
@@ -4269,7 +4281,7 @@ static int poll_fake(struct pollfd *fds, nfds_t nfds, int timeout,
   const auto my_poll = next_symbol<decltype(&::poll)>(Next::poll);
   const auto my_ppoll = next_symbol<decltype(&::ppoll)>(Next::ppoll);
 
-  nfds_t first = 0;
+  nfds_t first = any_watched() ? 0 : nfds;
   while (first < nfds && !watched(fds[first].fd)) first++;
   bool has_fake_fds = false;
   std::vector<struct pollfd> real_fds;
@@ -4372,12 +4384,12 @@ EXPORT int poll(struct pollfd *fds, nfds_t nfds, int timeout) {
 EXPORT int ppoll(struct pollfd *fds, nfds_t nfds,
                  const struct timespec *timeout, const sigset_t *sigmask) {
   const auto my_ppoll = next_symbol<decltype(&::ppoll)>(Next::ppoll);
-  if (timeout && (timeout->tv_sec < 0 || timeout->tv_nsec < 0 || timeout->tv_nsec >= 1000000000L)) {
-    errno = EINVAL;
-    return -1;
-  }
-  for (nfds_t i = 0; i < nfds; ++i) {
+  for (nfds_t i = 0; any_watched() && i < nfds; ++i) {
     if (!is_fake_input_fd(fds[i].fd)) continue;
+    if (timeout && (timeout->tv_sec < 0 || timeout->tv_nsec < 0 || timeout->tv_nsec >= 1000000000L)) {
+      errno = EINVAL;
+      return -1;
+    }
     if (!sigmask)
       return poll_fake(fds, nfds, static_cast<int>(timespec_to_ms(timeout)), nullptr);
     sigset_t all_signals, original_mask;
@@ -4410,6 +4422,8 @@ EXPORT int __ppoll_chk(struct pollfd *fds, nfds_t nfds, const struct timespec *t
 EXPORT int select(int nfds, fd_set *readfds, fd_set *writefds,
                   fd_set *exceptfds, struct timeval *timeout) {
   const auto my_select = next_symbol<decltype(&::select)>(Next::select);
+  if (!any_watched())
+    return my_select ? my_select(nfds, readfds, writefds, exceptfds, timeout) : -1;
 
   fd_set original_readfds;
   fd_set original_writefds;
