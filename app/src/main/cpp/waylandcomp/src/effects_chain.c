@@ -1042,8 +1042,14 @@ int vkp_effects_prepare_generated(void) {
     pthread_mutex_lock(&g_lock);
     g_generated_settings = g_cur;
     pthread_mutex_unlock(&g_lock);
-    return spatial_mode(g_generated_settings.scaling) && g_generated_settings.scaling != 6 &&
-           effect_count(&g_generated_settings) == 0;
+    const int spatial = g_generated_settings.scaling;
+    if (!spatial_mode(spatial) || spatial == 6 || effect_count(&g_generated_settings) != 0) return 0;
+    /* Build the spatial filter's pipelines now, before frame generation records commands that sample the
+     * chain's views: one failing later in the same pass would tear the chain down (chain_failed) under a
+     * recorded command buffer. NIS can fall back to FSR at run time, so build that too. */
+    if (objects_ensure() != 0 || pipelines_ensure(spatial, &g_generated_settings) != 0) return 0;
+    if (spatial == 7 && pipelines_ensure(4, &g_generated_settings) != 0) return 0;
+    return 1;
 }
 
 VkImage vkp_effects_run_before_generated(VkCommandBuffer cmd, VkImage scene, int w, int h,
