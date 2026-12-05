@@ -685,7 +685,6 @@ int main() {
   Vectored.Buffer = reinterpret_cast<uint64_t>(Scatter);
   Vectored.Bytes = 2;
   TestIocb ReadExpected = ReadBlock;
-  ReadExpected.Key = 0;
   const TestIocb VectoredExpected = Vectored;
   auto GuestBlocksUntouched = [&] {
     return std::memcmp(&ReadBlock, &ReadExpected, sizeof(TestIocb)) == 0 && std::memcmp(&Vectored, &VectoredExpected, sizeof(TestIocb)) == 0;
@@ -695,6 +694,9 @@ int main() {
     uint64_t Object;
     int64_t Result;
     int64_t Result2;
+  };
+  auto Deliver = [](const uint64_t* Args, const void* Events, size_t Size) {
+    static_cast<void>(FEX::HLE::FaultSafeUserMemAccess::CopyToUser(reinterpret_cast<void*>(Args[3]), Events, Size));
   };
   uint64_t Submitted[2] = {reinterpret_cast<uint64_t>(&ReadBlock), reinterpret_cast<uint64_t>(&Vectored)};
   ArgumentStorage Submit;
@@ -709,7 +711,7 @@ int main() {
   const auto* SentVector = reinterpret_cast<const TestIocb*>(Sent[1]);
   Show("io_submit_private_blocks", SentRead != &ReadBlock && SentVector != &Vectored);
   Show("io_submit_buffer", SentRead->Buffer - Base);
-  Show("io_submit_fields_kept", SentRead->Data == 0x77 && SentRead->Bytes == 64 && SentRead->Key == 0);
+  Show("io_submit_fields_kept", SentRead->Data == 0x77 && SentRead->Bytes == 64 && SentRead->Key == 5);
   const auto* HostScatter = reinterpret_cast<const struct iovec*>(SentVector->Buffer);
   Show("io_submit_vector_copied", HostScatter != Scatter);
   Show("io_submit_vector_base", reinterpret_cast<uint64_t>(HostScatter[0].iov_base) - Base);
@@ -718,6 +720,8 @@ int main() {
   Show("io_submit_guest_untouched", GuestBlocksUntouched());
   Show("io_submit_copies", IoCopyCount.load() - CopiesBefore);
   FinishSyscallArguments(2, &Submit);
+  Show("io_submit_accepted_key", ReadBlock.Key);
+  ReadExpected.Key = 0;
   Show("io_submit_copies_kept", IoCopyCount.load() - CopiesBefore);
   Show("io_submit_finished_untouched", GuestBlocksUntouched());
 
@@ -735,6 +739,8 @@ int main() {
   ArgumentStorage ReapCopies;
   uint64_t ReapCopiesArgs[6] = {1, 1, 3, reinterpret_cast<uint64_t>(Reaped), 0, 0};
   Call(Sys::SYSCALL_x64_io_getevents, ReapCopiesArgs, &ReapCopies);
+  Show("io_getevents_host_buffer", ReapCopiesArgs[3] == reinterpret_cast<uint64_t>(ReapCopies.EventBuffer.data()));
+  Deliver(ReapCopiesArgs, Reaped, sizeof(Reaped));
   FinishSyscallArguments(3, &ReapCopies);
   Show("io_getevents_copy_object", Reaped[0].Object == reinterpret_cast<uint64_t>(&ReadBlock));
   Show("io_getevents_vector_object", Reaped[1].Object == reinterpret_cast<uint64_t>(&Vectored));
@@ -802,11 +808,59 @@ int main() {
   Show("io_submit_first_bad_result", Call(Sys::SYSCALL_x64_io_submit, FirstBadArgs, &FirstBad));
   FinishSyscallArguments(static_cast<uint64_t>(-EFAULT), &FirstBad);
   Show("io_submit_first_bad_copies", IoCopyCount.load() - CopiesBefore);
+  TestIocb KeyFirst = ReadBlock;
+  KeyFirst.Key = 5;
+  TestIocb KeySecond = ReadBlock;
+  KeySecond.Key = 6;
+  uint64_t KeyList[2] = {reinterpret_cast<uint64_t>(&KeyFirst), reinterpret_cast<uint64_t>(&KeySecond)};
+  ArgumentStorage KeySubmit;
+  uint64_t KeySubmitArgs[6] = {4, 2, reinterpret_cast<uint64_t>(KeyList), 0, 0, 0};
+  Call(Sys::SYSCALL_x64_io_submit, KeySubmitArgs, &KeySubmit);
+  const uint64_t KeyFirstSent = reinterpret_cast<const uint64_t*>(KeySubmitArgs[2])[0];
+  Show("io_submit_keys_prepared", KeyFirst.Key == 5 && KeySecond.Key == 6);
+  TestEvent KeyCancelEvent {};
+  ArgumentStorage EarlyCancel;
+  uint64_t EarlyCancelArgs[6] = {4, reinterpret_cast<uint64_t>(&KeyFirst), reinterpret_cast<uint64_t>(&KeyCancelEvent), 0, 0, 0};
+  Call(Sys::SYSCALL_x64_io_cancel, EarlyCancelArgs, &EarlyCancel);
+  Show("io_cancel_keyed_native", EarlyCancelArgs[1] == reinterpret_cast<uint64_t>(&KeyFirst));
+  FinishSyscallArguments(1, &KeySubmit);
+  Show("io_submit_key_accepted", KeyFirst.Key);
+  Show("io_submit_key_after_rejected", KeySecond.Key);
+  Show("io_submit_key_rejected_released", IoCopyCount.load() - CopiesBefore);
+  ArgumentStorage LateCancel;
+  uint64_t LateCancelArgs[6] = {4, reinterpret_cast<uint64_t>(&KeyFirst), reinterpret_cast<uint64_t>(&KeyCancelEvent), 0, 0, 0};
+  Call(Sys::SYSCALL_x64_io_cancel, LateCancelArgs, &LateCancel);
+  Show("io_cancel_accepted_private", LateCancelArgs[1] == KeyFirstSent);
+  auto* SealedEvents = static_cast<TestEvent*>(mmap(nullptr, Page, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+  ArgumentStorage SealedReap;
+  uint64_t SealedReapArgs[6] = {4, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
+  Call(Sys::SYSCALL_x64_io_getevents, SealedReapArgs, &SealedReap);
+  const TestEvent SealedEvent {0x77, KeyFirstSent, 64, 0};
+  Deliver(SealedReapArgs, &SealedEvent, sizeof(SealedEvent));
+  Show("io_getevents_sealed_result", FinishSyscallArguments(1, &SealedReap));
+  Show("io_getevents_sealed_released", IoCopyCount.load() - CopiesBefore);
+  munmap(SealedEvents, Page);
+  uint32_t Ring[8] = {0, 128, 0, 0, 0xa10a10a1, 1, 0, 32};
+  uint64_t RingContext = reinterpret_cast<uint64_t>(Ring);
+  ArgumentStorage Setup;
+  uint64_t SetupArgs[6] = {128, reinterpret_cast<uint64_t>(&RingContext), 0, 0, 0, 0};
+  Call(Sys::SYSCALL_x64_io_setup, SetupArgs, &Setup);
+  FinishSyscallArguments(0, &Setup);
+  Show("io_setup_magic", Ring[4]);
+  Show("io_setup_header_kept", Ring[0] == 0 && Ring[1] == 128 && Ring[2] == 0 && Ring[3] == 0 && Ring[5] == 1 && Ring[6] == 0 && Ring[7] == 32);
+  uint32_t KeptRing[8] = {0, 128, 0, 0, 0xa10a10a1, 1, 0, 32};
+  uint64_t KeptContext = reinterpret_cast<uint64_t>(KeptRing);
+  ArgumentStorage FailedSetup;
+  uint64_t FailedSetupArgs[6] = {128, reinterpret_cast<uint64_t>(&KeptContext), 0, 0, 0, 0};
+  Call(Sys::SYSCALL_x64_io_setup, FailedSetupArgs, &FailedSetup);
+  FinishSyscallArguments(static_cast<uint64_t>(-EINVAL), &FailedSetup);
+  Show("io_setup_failed_magic", KeptRing[4]);
 
   TestEvent Completions[2] = {{7, Base + 1536, 16, 0}, {8, Base + 1536, 16, 0}};
   ArgumentStorage Reap;
   uint64_t ReapArgs[6] = {1, 1, 2, reinterpret_cast<uint64_t>(Completions), 0, 0};
   Show("io_getevents_result", Call(Sys::SYSCALL_x64_io_getevents, ReapArgs, &Reap));
+  Deliver(ReapArgs, Completions, sizeof(Completions));
   FinishSyscallArguments(1, &Reap);
   Show("io_getevents_object", Completions[0].Object - Single);
   Show("io_getevents_unreported", Completions[1].Object - Base);
@@ -1121,6 +1175,10 @@ int main() {
   Show("io_submit_high_copy_private", HighSent != BlocksHost && FindIoCopyLocked(HighSent) != nullptr);
   Show("io_submit_high_copy_vector", reinterpret_cast<const struct iovec*>(reinterpret_cast<const TestIocb*>(HighSent)->Buffer)[0].iov_base == reinterpret_cast<void*>(Base + 800));
   Show("io_submit_high_copy_untouched", std::memcmp(HighIocb, &HighExpected, sizeof(TestIocb)) == 0);
+  ArgumentStorage HighCancel;
+  uint64_t HighCancelArgs[6] = {1, Blocks, reinterpret_cast<uint64_t>(&CancelEvent), 0, 0, 0};
+  Call(Sys::SYSCALL_x64_io_cancel, HighCancelArgs, &HighCancel);
+  Show("io_cancel_high_private", HighCancelArgs[1] == HighSent);
   Show("io_submit_high_copy_hidden", Protect(Blocks, Page, PROT_NONE));
   uint64_t SealedProbe = 0;
   auto HiddenRead = [&] { return FEX::HLE::FaultSafeUserMemAccess::CopyFromUser(&SealedProbe, &HighIocb->Buffer, sizeof(SealedProbe)) != 0; };
@@ -1128,14 +1186,15 @@ int main() {
   ProtectCalls = 0;
   FinishSyscallArguments(1, &HighCopy);
   Show("io_submit_high_copy_sealed", HiddenRead() && HiddenWrite());
-  ArgumentStorage HighCancel;
-  uint64_t HighCancelArgs[6] = {1, Blocks, reinterpret_cast<uint64_t>(&CancelEvent), 0, 0, 0};
-  Call(Sys::SYSCALL_x64_io_cancel, HighCancelArgs, &HighCancel);
-  Show("io_cancel_high_private", HighCancelArgs[1] == HighSent);
+  ArgumentStorage HiddenCancel;
+  uint64_t HiddenCancelArgs[6] = {1, Blocks, reinterpret_cast<uint64_t>(&CancelEvent), 0, 0, 0};
+  Call(Sys::SYSCALL_x64_io_cancel, HiddenCancelArgs, &HiddenCancel);
+  Show("io_cancel_hidden_native", HiddenCancelArgs[1] == BlocksHost);
   TestEvent HighReaped[1] = {{0x99, HighSent, 16, 0}};
   ArgumentStorage HighReap;
   uint64_t HighReapArgs[6] = {1, 1, 1, reinterpret_cast<uint64_t>(HighReaped), 0, 0};
   Call(Sys::SYSCALL_x64_io_getevents, HighReapArgs, &HighReap);
+  Deliver(HighReapArgs, HighReaped, sizeof(HighReaped));
   FinishSyscallArguments(1, &HighReap);
   Show("io_getevents_high_object", HighReaped[0].Object - Blocks);
   Show("io_getevents_high_sealed", HiddenRead() && HiddenWrite());
@@ -1189,7 +1248,16 @@ int main() {
   ArgumentStorage QuietReap;
   uint64_t QuietReapArgs[6] = {1, 1, 1, reinterpret_cast<uint64_t>(QuietReaped), 0, 0};
   Call(Sys::SYSCALL_x64_io_getevents, QuietReapArgs, &QuietReap);
+  Show("low_iocb_quiet_host_buffer", QuietReapArgs[3] == reinterpret_cast<uint64_t>(QuietReap.EventBuffer.data()));
+  Deliver(QuietReapArgs, QuietReaped, sizeof(QuietReaped));
   FinishSyscallArguments(1, &QuietReap);
+  uint32_t QuietRing[8] = {0, 64, 0, 0, 0xa10a10a1, 1, 0, 32};
+  uint64_t QuietRingContext = reinterpret_cast<uint64_t>(QuietRing);
+  ArgumentStorage QuietSetup;
+  uint64_t QuietSetupArgs[6] = {64, reinterpret_cast<uint64_t>(&QuietRingContext), 0, 0, 0, 0};
+  Call(Sys::SYSCALL_x64_io_setup, QuietSetupArgs, &QuietSetup);
+  FinishSyscallArguments(0, &QuietSetup);
+  Show("low_quiet_setup_magic", QuietRing[4]);
   Count.store(Regions);
   Show("low_iocb_quiet_object", QuietReaped[0].Object == reinterpret_cast<uint64_t>(LowBlock));
   Show("low_iocb_quiet_freed", IoCopyCount.load() - CopiesBefore);
@@ -1921,7 +1989,8 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertEqual(self.value("io_submit_vector_copied"), 1)
         self.assertEqual(self.value("io_submit_vector_base"), 800)
         self.assertEqual(self.value("io_submit_vector_low"), 1)
-        self.assertEqual(self.value("io_submit_guest_key"), 0)
+        self.assertEqual(self.value("io_submit_guest_key"), 5)
+        self.assertEqual(self.value("io_submit_accepted_key"), 0)
         self.assertEqual(self.value("io_submit_copies"), 2)
         self.assertEqual(self.value("io_submit_copies_kept"), 2)
         self.assertEqual(self.value("io_submit_high_result"), 0)
@@ -1971,6 +2040,29 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertEqual(self.value("io_cancel_private"), 1)
         self.assertEqual(self.value("io_cancel_other_context"), 1)
         self.assertEqual(self.value("io_cancel_high_private"), 1)
+        self.assertEqual(self.value("io_cancel_accepted_private"), 1)
+
+    def test_aio_cancel_on_unreadable_or_unkeyed_blocks_stays_native(self):
+        self.assertEqual(self.value("io_cancel_hidden_native"), 1)
+        self.assertEqual(self.value("io_cancel_keyed_native"), 1)
+
+    def test_aio_keys_clear_only_for_accepted_submissions(self):
+        self.assertEqual(self.value("io_submit_keys_prepared"), 1)
+        self.assertEqual(self.value("io_submit_key_accepted"), 0)
+        self.assertEqual(self.value("io_submit_key_after_rejected"), 6)
+        self.assertEqual(self.value("io_submit_key_rejected_released"), 1)
+
+    def test_aio_completions_are_reaped_into_emulator_storage(self):
+        self.assertEqual(self.value("io_getevents_host_buffer"), 1)
+        self.assertEqual(self.value("low_iocb_quiet_host_buffer"), 1)
+        self.assertEqual(self.value("io_getevents_sealed_result"), self.efault())
+        self.assertEqual(self.value("io_getevents_sealed_released"), 0)
+
+    def test_aio_rings_send_userspace_reapers_to_the_kernel(self):
+        self.assertEqual(self.value("io_setup_magic"), 0)
+        self.assertEqual(self.value("io_setup_header_kept"), 1)
+        self.assertEqual(self.value("io_setup_failed_magic"), 0xa10a10a1)
+        self.assertEqual(self.value("low_quiet_setup_magic"), 0)
 
     def test_aio_copies_follow_completions_without_relocated_mappings(self):
         self.assertEqual(self.value("low_iocb_quiet_cancel"), 1)

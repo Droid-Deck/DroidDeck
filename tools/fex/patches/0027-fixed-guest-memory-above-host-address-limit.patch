@@ -13,15 +13,15 @@ writes to code in them invalidate translated blocks.
 Builds on StonkGuy's anti-cheat emulation from https://github.com/StonkGuy/FEX (eac-2611, MIT).
 ---
  Source/Tools/LinuxEmulation/CMakeLists.txt    |    1 +
- .../LinuxSyscalls/GuestHighMemory.cpp         | 2464 +++++++++++++++++
- .../LinuxSyscalls/GuestHighMemory.h           |   57 +
+ .../LinuxSyscalls/GuestHighMemory.cpp         | 2503 +++++++++++++++++
+ .../LinuxSyscalls/GuestHighMemory.h           |   60 +
  .../LinuxSyscalls/SignalDelegator.cpp         |    5 +
  .../LinuxEmulation/LinuxSyscalls/Syscalls.cpp |   53 +-
  .../LinuxSyscalls/Syscalls/Memory.cpp         |   30 +
  .../LinuxSyscalls/SyscallsSMCTracking.cpp     |   61 +-
  .../LinuxSyscalls/ThreadManager.cpp           |    2 +
  .../LinuxSyscalls/ThreadManager.h             |   34 +
- 9 files changed, 2677 insertions(+), 30 deletions(-)
+ 9 files changed, 2719 insertions(+), 30 deletions(-)
  create mode 100644 Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
  create mode 100644 Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
 
@@ -39,10 +39,10 @@ index 3f02104..acf4c4c 100644
    LinuxSyscalls/SyscallsVMATracking.cpp
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
 new file mode 100644
-index 0000000..df71a2e
+index 0000000..414f6e7
 --- /dev/null
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
-@@ -0,0 +1,2464 @@
+@@ -0,0 +1,2503 @@
 +#include "LinuxSyscalls/GuestHighMemory.h"
 +#include "LinuxSyscalls/Syscalls.h"
 +#include "LinuxSyscalls/SignalDelegator.h"
@@ -1577,11 +1577,6 @@ index 0000000..df71a2e
 +    return 0;
 +  }
 +
-+  bool CopyFromGuest(void* Value, uint64_t Address, uint64_t Size) {
-+    uint64_t Host {};
-+    return TranslateRange(Address, Size, &Host) && FaultSafeUserMemAccess::CopyFromUser(Value, reinterpret_cast<const void*>(Host), Size) == 0;
-+  }
-+
 +  bool CopyToGuest(uint64_t Address, const void* Value, uint64_t Size) {
 +    uint64_t Host {};
 +    return TranslateRange(Address, Size, &Host) && FaultSafeUserMemAccess::CopyToUser(reinterpret_cast<void*>(Host), Value, Size) == 0;
@@ -1861,7 +1856,10 @@ index 0000000..df71a2e
 +  }
 +
 +  uint64_t CancelTarget(uint64_t Context, uint64_t Guest, uint64_t Host) {
-+    if (IoCopyCount.load(std::memory_order_acquire) == 0) {
++    uint32_t Key {};
++    if (IoCopyCount.load(std::memory_order_acquire) == 0 ||
++        FaultSafeUserMemAccess::CopyFromUser(&Key, reinterpret_cast<const void*>(Host + offsetof(IoControlBlock, Key)), sizeof(Key)) != 0 ||
++        Key != 0) {
 +      return Host;
 +    }
 +    auto lk = FEXCore::MaskSignalsAndLockMutex(IoCopyMutex, ~HeldSignalMask());
@@ -1873,10 +1871,44 @@ index 0000000..df71a2e
 +    return Host;
 +  }
 +
++  constexpr uint64_t MaxIoEvents = 65536;
++  constexpr uint64_t IoEventWords = IoEventSize / sizeof(uint64_t);
++  constexpr uint64_t AioRingMagicOffset = 16;
++  constexpr uint32_t AioRingMagic = 0xa10a10a1;
++
++  void ClearRingMagic(uint64_t ContextPointer) {
++    uint64_t Ring {};
++    uint32_t Magic {};
++    if (FaultSafeUserMemAccess::CopyFromUser(&Ring, reinterpret_cast<const void*>(ContextPointer), sizeof(Ring)) != 0 || Ring == 0 ||
++        FaultSafeUserMemAccess::CopyFromUser(&Magic, reinterpret_cast<const void*>(Ring + AioRingMagicOffset), sizeof(Magic)) != 0 ||
++        Magic != AioRingMagic) {
++      return;
++    }
++    Magic = 0;
++    static_cast<void>(FaultSafeUserMemAccess::CopyToUser(reinterpret_cast<void*>(Ring + AioRingMagicOffset), &Magic, sizeof(Magic)));
++  }
++
 +  void TrackIoCopies(uint64_t Syscall, const uint64_t* Guest, uint64_t* Args, ArgumentStorage* Storage) {
 +    switch (Syscall) {
++    case x64::SYSCALL_x64_io_setup: Storage->SetupContext = Args[1]; break;
 +    case x64::SYSCALL_x64_io_getevents:
-+    case x64::SYSCALL_x64_io_pgetevents: Storage->Events = Guest[3]; break;
++    case x64::SYSCALL_x64_io_pgetevents: {
++      const auto Wanted = static_cast<int64_t>(Args[2]);
++      if (Wanted <= 0 || Guest[3] == 0) {
++        break;
++      }
++      const auto Events = std::min<uint64_t>(Wanted, MaxIoEvents);
++      if (static_cast<uint64_t>(Wanted) > Events) {
++        if (static_cast<int64_t>(Args[1]) > static_cast<int64_t>(Events) && static_cast<int64_t>(Args[1]) <= Wanted) {
++          Args[1] = Events;
++        }
++        Args[2] = Events;
++      }
++      Storage->EventBuffer.resize(Events * IoEventWords);
++      Storage->Events = Guest[3];
++      Args[3] = reinterpret_cast<uint64_t>(Storage->EventBuffer.data());
++      break;
++    }
 +    case x64::SYSCALL_x64_io_cancel: Args[1] = CancelTarget(Args[0], Guest[1], Args[1]); break;
 +    case x64::SYSCALL_x64_io_destroy:
 +      Storage->DestroyedContext = Args[0];
@@ -1898,6 +1930,7 @@ index 0000000..df71a2e
 +      return 0;
 +    }
 +    Storage->IoCopies.reserve(Blocks);
++    Storage->IoKeys.reserve(Blocks);
 +    bool Refused = false;
 +    bool Changed = false;
 +    uint64_t Vectors = 0;
@@ -1922,15 +1955,13 @@ index 0000000..df71a2e
 +      }
 +      uint64_t Submitted = Host;
 +      if (Buffer != Block.Buffer) {
-+        Block.Key = 0;
++        if (FaultSafeUserMemAccess::CopyToUser(reinterpret_cast<void*>(Host + offsetof(IoControlBlock, Key)), &Block.Key, sizeof(Block.Key)) != 0) {
++          break;
++        }
 +        Block.Buffer = Buffer;
 +        Submitted = ClaimIoCopy(Block, Context, List[Usable]);
 +        if (Submitted == 0) {
 +          Refused = true;
-+          break;
-+        }
-+        if (FaultSafeUserMemAccess::CopyToUser(reinterpret_cast<void*>(Host + offsetof(IoControlBlock, Key)), &Block.Key, sizeof(Block.Key)) != 0) {
-+          ReleaseIoCopies(&Submitted, 1);
 +          break;
 +        }
 +      }
@@ -1938,6 +1969,7 @@ index 0000000..df71a2e
 +        Vectors += Block.Bytes;
 +      }
 +      Storage->IoCopies.push_back(Submitted != Host ? Submitted : 0);
++      Storage->IoKeys.push_back(Submitted != Host ? Host + offsetof(IoControlBlock, Key) : 0);
 +      Changed = Changed || Submitted != List[Usable];
 +      List[Usable] = Submitted;
 +    }
@@ -2266,7 +2298,16 @@ index 0000000..df71a2e
 +  } Socket {std::exchange(Storage->Socket, -1)};
 +  if (!Storage->IoCopies.empty()) {
 +    const auto Submitted = FEX::HLE::HasSyscallError(Result) ? 0 : std::min<uint64_t>(Result, Storage->IoCopies.size());
++    const uint32_t Accepted {};
++    for (uint64_t i = 0; i < Submitted; ++i) {
++      if (Storage->IoKeys[i] != 0) {
++        static_cast<void>(FaultSafeUserMemAccess::CopyToUser(reinterpret_cast<void*>(Storage->IoKeys[i]), &Accepted, sizeof(Accepted)));
++      }
++    }
 +    ReleaseIoCopies(Storage->IoCopies.data() + Submitted, Storage->IoCopies.size() - Submitted);
++  }
++  if (Storage->SetupContext != 0 && Result == 0) {
++    ClearRingMagic(Storage->SetupContext);
 +  }
 +  if (Storage->Destroying && Result == 0) {
 +    ReleaseContext(Storage->DestroyedContext);
@@ -2278,16 +2319,14 @@ index 0000000..df71a2e
 +  if (FEX::HLE::HasSyscallError(Result)) {
 +    return Result;
 +  }
-+  if (Storage->Events != 0 && (Count.load(std::memory_order_acquire) != 0 || IoCopyCount.load(std::memory_order_acquire) != 0)) {
-+    for (uint64_t i = 0; i < Result; ++i) {
-+      const auto Field = Storage->Events + i * IoEventSize + IoEventObjectOffset;
-+      uint64_t Object {};
-+      if (!CopyFromGuest(&Object, Field, sizeof(Object))) {
-+        break;
-+      }
-+      if (const auto Guest = ReportedObject(Object); Guest != Object) {
-+        static_cast<void>(CopyToGuest(Field, &Guest, sizeof(Guest)));
-+      }
++  if (Storage->Events != 0) {
++    const auto Reaped = std::min<uint64_t>(Result, Storage->EventBuffer.size() / IoEventWords);
++    for (uint64_t i = 0; i < Reaped; ++i) {
++      auto& Object = Storage->EventBuffer[i * IoEventWords + IoEventObjectOffset / sizeof(uint64_t)];
++      Object = ReportedObject(Object);
++    }
++    if (Reaped != 0 && !CopyToGuest(Storage->Events, Storage->EventBuffer.data(), Reaped * IoEventSize)) {
++      return -EFAULT;
 +    }
 +  }
 +  if (Storage->GuestMessages != 0) {
@@ -2509,10 +2548,10 @@ index 0000000..df71a2e
 +} // namespace FEX::HLE::GuestHighMemory
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
 new file mode 100644
-index 0000000..9091b27
+index 0000000..b5a8ee3
 --- /dev/null
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,60 @@
 +#pragma once
 +
 +#include <FEXCore/fextl/vector.h>
@@ -2547,7 +2586,10 @@ index 0000000..9091b27
 +  uint64_t GuestCapabilityHeader {};
 +  fextl::vector<uint64_t> Words;
 +  fextl::vector<uint64_t> IoCopies;
++  fextl::vector<uint64_t> IoKeys;
++  fextl::vector<uint64_t> EventBuffer;
 +  uint64_t Events {};
++  uint64_t SetupContext {};
 +  uint64_t DestroyedContext {};
 +  bool Destroying {};
 +};
