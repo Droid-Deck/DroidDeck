@@ -61,7 +61,6 @@ private class TabSwap(var menu: Boolean) {
     var held = false
 }
 
-/** Keeps the focus on the tabs when the screen turns and they change between a row and a [TabMenu], which drops the focused one. */
 @Composable
 internal fun KeepTabFocus(menu: Boolean, within: () -> Boolean, target: () -> FocusRequester?) {
     val inputMode = LocalInputModeManager.current

@@ -676,7 +676,6 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                 }
                     StopSessionButton(modifier = focus.track(page, "stop").onGloballyPositioned { stopCoords = it }) { host.open = null; confirmStop = true }
                 }
-                // A touch ends controller use as it starts, so the keys stay until it is over and a tap on them counts.
                 var tabsTouched by remember { mutableStateOf(false) }
                 val bumperKeys = rememberWhileTouched(controllerActive, tabsTouched)
                 Row(
