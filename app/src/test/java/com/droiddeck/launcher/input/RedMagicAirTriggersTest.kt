@@ -105,6 +105,31 @@ class RedMagicAirTriggersTest {
         assertEquals(2, events.size)
     }
 
+    @Test fun aButtonShownOnScreenTakesThePressAndTheTriggersLight() {
+        val screen = mutableListOf<String>()
+        val lights = mutableListOf<Int>()
+        val onScreen = AirTriggerInput(bridge, { id, trigger, held -> screen += "$id:$trigger:$held"; id == "custom:jump" }, { lights += it })
+        bind("legacy:lt" to InputAction.Keys(listOf(42)), "custom:jump" to InputAction.Keys(listOf(57)))
+        onScreen.configure(mapOf(AirTrigger.LEFT to lt, AirTrigger.RIGHT to jump))
+        onScreen.onKey(AirTrigger.RIGHT, KeyEvent.ACTION_DOWN, 0, true); onScreen.onKey(AirTrigger.LEFT, KeyEvent.ACTION_DOWN, 0, true)
+        onScreen.onKey(AirTrigger.RIGHT, KeyEvent.ACTION_UP, 0, true); onScreen.onKey(AirTrigger.LEFT, KeyEvent.ACTION_UP, 0, true)
+        onScreen.onKey(AirTrigger.LEFT, KeyEvent.ACTION_DOWN, 0, false); onScreen.onKey(AirTrigger.LEFT, KeyEvent.ACTION_UP, 0, true)
+        onScreen.close()
+        assertEquals(listOf("custom:jump:RIGHT:true", "legacy:lt:LEFT:true", "custom:jump:RIGHT:false"), screen)
+        assertEquals(listOf("key:42:true", "key:42:false"), events)
+        assertEquals(listOf(108, 106, 109, 107), lights)
+    }
+
+    @Test fun switchingOffLetsGoOfTheOnScreenButton() {
+        val screen = mutableListOf<String>()
+        val onScreen = AirTriggerInput(bridge, { id, trigger, held -> screen += "$id:$trigger:$held"; true })
+        onScreen.configure(mapOf(AirTrigger.LEFT to jump))
+        onScreen.onKey(AirTrigger.LEFT, KeyEvent.ACTION_DOWN, 0, true)
+        onScreen.configure(emptyMap())
+        assertTrue(onScreen.onKey(AirTrigger.LEFT, KeyEvent.ACTION_UP, 0, true))
+        assertEquals(listOf("custom:jump:LEFT:true", "custom:jump:LEFT:false"), screen)
+    }
+
     @Test fun choosingAnotherButtonMovesTheTriggerWithoutLeavingTheOldOneHeld() {
         bind("legacy:lt" to InputAction.Keys(listOf(42)), "custom:jump" to InputAction.Keys(listOf(57)))
         input.configure(mapOf(AirTrigger.LEFT to lt))

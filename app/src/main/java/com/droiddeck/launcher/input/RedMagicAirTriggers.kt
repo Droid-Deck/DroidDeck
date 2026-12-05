@@ -3,6 +3,8 @@ package com.droiddeck.launcher.input
 import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
+import android.os.IBinder
+import android.os.Parcel
 import android.provider.Settings
 import android.util.Log
 import android.view.InputDevice
@@ -13,8 +15,8 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
-enum class AirTrigger(val keyCode: Int, val control: InputControl) {
-    LEFT(KeyEvent.KEYCODE_F7, InputControl.LT), RIGHT(KeyEvent.KEYCODE_F8, InputControl.RT);
+enum class AirTrigger(val keyCode: Int, val control: InputControl, val pressLight: Int, val releaseLight: Int) {
+    LEFT(KeyEvent.KEYCODE_F7, InputControl.LT, 106, 107), RIGHT(KeyEvent.KEYCODE_F8, InputControl.RT, 108, 109);
 
     companion object {
         // InputReader merges both trigger nodes into one device named after the left one.
@@ -62,7 +64,17 @@ object RedMagicAirTriggers {
     private val URI = Uri.parse("content://$AUTHORITY")
     private const val OPEN = "openTouchGameKeyDistribute"
     private const val CLOSE = "closeTouchGameKeyDistribute"
+    private const val LIGHT_SERVICE = "ColorfulLightService"
+    private const val LIGHT_INTERFACE = "com.zte.hardware.IColorfulLightManager"
+    // requestColorfulLight is the interface's first method; its ColorfulLightManager wrapper is a blocked hidden API.
+    private const val REQUEST_LIGHT = IBinder.FIRST_CALL_TRANSACTION
+    private const val SHOULDER_LIGHT_ON = 110
+    private const val SHOULDER_LIGHT_OFF = 111
     private val worker = ThreadPoolExecutor(0, 1, 10, TimeUnit.SECONDS, LinkedBlockingQueue()) { Thread(it, "air-triggers") }
+    private val lights: IBinder? by lazy {
+        runCatching { Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, LIGHT_SERVICE) as IBinder? }
+            .getOrNull()?.takeIf { runCatching { it.interfaceDescriptor }.getOrNull() == LIGHT_INTERFACE }
+    }
 
     @Suppress("DEPRECATION")
     fun supported(context: Context) = context.packageManager.resolveContentProvider(AUTHORITY, 0) != null &&
@@ -75,6 +87,7 @@ object RedMagicAirTriggers {
             if (!prefs.getBoolean(AirTriggerPrefs.OWNED, false) && Settings.Global.getInt(app.contentResolver, OPEN, 0) != 1)
                 prefs.edit().putBoolean(AirTriggerPrefs.OWNED, true).commit()
             call(app, OPEN)
+            if (prefs.getBoolean(AirTriggerPrefs.OWNED, false)) requestLight(SHOULDER_LIGHT_ON)
         }
     }
 
@@ -83,7 +96,28 @@ object RedMagicAirTriggers {
         val app = context.applicationContext
         worker.execute {
             val prefs = AirTriggerPrefs.prefs(app)
-            if (prefs.getBoolean(AirTriggerPrefs.OWNED, false) && call(app, CLOSE)) prefs.edit().remove(AirTriggerPrefs.OWNED).commit()
+            if (!prefs.getBoolean(AirTriggerPrefs.OWNED, false)) return@execute
+            requestLight(SHOULDER_LIGHT_OFF)
+            if (call(app, CLOSE)) prefs.edit().remove(AirTriggerPrefs.OWNED).commit()
+        }
+    }
+
+    fun light(code: Int) = worker.execute { requestLight(code) }
+
+    private fun requestLight(code: Int) {
+        val binder = lights ?: return
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        try {
+            data.writeInterfaceToken(LIGHT_INTERFACE)
+            data.writeInt(code)
+            binder.transact(REQUEST_LIGHT, data, reply, 0)
+            reply.readException()
+        } catch (e: Exception) {
+            Log.w(TAG, "light $code failed", e)
+        } finally {
+            data.recycle()
+            reply.recycle()
         }
     }
 
@@ -91,14 +125,21 @@ object RedMagicAirTriggers {
         .onFailure { Log.w(TAG, "$method failed", it) }.getOrDefault(false)
 }
 
-class AirTriggerInput(private val pad: PadBridge) {
+/** Presses the chosen button on screen when it is shown, so it animates and keeps one toggle state; otherwise uses a source of its own. */
+class AirTriggerInput(
+    private val pad: PadBridge,
+    private val onScreen: (elementId: String, trigger: AirTrigger, held: Boolean) -> Boolean = { _, _, _ -> false },
+    private val light: (Int) -> Unit = {},
+) {
     private val sources = EnumMap<AirTrigger, InputSurfaceSource>(AirTrigger::class.java)
     private val held = EnumSet.noneOf(AirTrigger::class.java)
+    private val heldOnScreen = EnumMap<AirTrigger, String>(AirTrigger::class.java)
 
     fun configure(elements: Map<AirTrigger, InputSurfaceElement>) {
         for (trigger in AirTrigger.entries) {
             val element = elements[trigger]
             if (sources[trigger]?.element == element) continue
+            heldOnScreen.remove(trigger)?.let { onScreen(it, trigger, false) }
             sources.remove(trigger)?.close()
             if (element != null) sources[trigger] = InputSurfaceSource(pad, InputRole.PRIMARY, element)
         }
@@ -113,19 +154,29 @@ class AirTriggerInput(private val pad: PadBridge) {
     fun onKey(trigger: AirTrigger, action: Int, repeatCount: Int, enabled: Boolean): Boolean {
         val source = sources[trigger]
         when (action) {
-            KeyEvent.ACTION_DOWN -> if (source != null && enabled && repeatCount == 0 && held.add(trigger)) source.update(1f)
-            KeyEvent.ACTION_UP -> if (held.remove(trigger)) { source?.update(0f); return true }
+            KeyEvent.ACTION_DOWN -> if (source != null && enabled && repeatCount == 0 && held.add(trigger)) press(trigger, source)
+            KeyEvent.ACTION_UP -> if (held.remove(trigger)) { unpress(trigger); return true }
         }
         return source != null
     }
 
+    private fun press(trigger: AirTrigger, source: InputSurfaceSource) {
+        if (onScreen(source.element.id, trigger, true)) heldOnScreen[trigger] = source.element.id else source.update(1f)
+        light(trigger.pressLight)
+    }
+
+    private fun unpress(trigger: AirTrigger) {
+        heldOnScreen.remove(trigger)?.let { onScreen(it, trigger, false) } ?: sources[trigger]?.update(0f)
+        light(trigger.releaseLight)
+    }
+
     fun release() {
-        held.clear()
+        held.toList().forEach { held.remove(it); unpress(it) }
         sources.values.forEach { it.release() }
     }
 
     fun close() {
-        held.clear()
+        release()
         sources.values.forEach { it.close() }
         sources.clear()
     }

@@ -77,6 +77,23 @@ class InputSurfaceTouchTest {
         assertFalse(state().isDown(PadState.A))
     }
 
+    @Test fun anOutsideHoldPressesAndLightsTheButtonAlongsideAFinger() {
+        val surface = view.inputSurface
+        val button = (surface.javaClass.getDeclaredField("customCanvas").also { it.isAccessible = true }.get(surface) as ViewGroup).getChildAt(0)
+        fun lit() = button.javaClass.getDeclaredMethod("getHighlighted").also { it.isAccessible = true }.invoke(button) as Boolean
+
+        assertTrue(surface.hold(a.id, 0, true))
+        assertTrue(state().isDown(PadState.A))
+        assertTrue(lit())
+        touch(MotionEvent.ACTION_DOWN, 1 to (800f to 240f))
+        touch(MotionEvent.ACTION_UP, 1 to (800f to 240f))
+        assertTrue(state().isDown(PadState.A))
+        assertTrue(surface.hold(a.id, 0, false))
+        assertFalse(state().isDown(PadState.A))
+        assertFalse(lit())
+        assertFalse(surface.hold("custom:missing", 0, true))
+    }
+
     @Test fun steamDeckStylingKeepsTheHeldButtonAndItsHitArea() {
         val button = a.copy(buttonShape = InputButtonShape.CIRCLE)
         show(button)

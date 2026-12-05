@@ -983,7 +983,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         padBridge = bridge
         inputRouter = InputRouter(inputOutput).also { bridge.setInputRouter(it); DeckControls.setRouter(it); physicalInputBindings = com.droiddeck.launcher.input.PhysicalInputBindings(it) }
         if (RedMagicAirTriggers.supported(this)) {
-            airTriggerInput = AirTriggerInput(bridge)
+            airTriggerInput = AirTriggerInput(bridge, ::holdOnScreen, RedMagicAirTriggers::light)
             RedMagicAirTriggers.restore(this)
         }
         refreshInputProfile()
@@ -5621,10 +5621,20 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var sessionTouchDown = false
     private var screenTapsClick = true
 
-    private fun onScreenLeftMouseButtonShown(): Boolean = listOfNotNull(
+    private fun inputSurfaces() = listOfNotNull(
         onScreenControls?.inputSurface, bottomInputControls?.inputSurface, unfoldedPanel?.inputSurface, unfoldedDeckSurface,
         secondScreenPresentation?.controlsView, swappedInputSurface,
-    ).any { it.isShown && inputProfile.showsLeftMouseButton(it.inputRole, it.shownElements, stockInputProfile) }
+    )
+
+    private fun onScreenLeftMouseButtonShown(): Boolean =
+        inputSurfaces().any { it.isShown && inputProfile.showsLeftMouseButton(it.inputRole, it.shownElements, stockInputProfile) }
+
+    private fun holdOnScreen(elementId: String, trigger: AirTrigger, held: Boolean): Boolean {
+        val surfaces = inputSurfaces().filter { it.inputRole == InputRole.PRIMARY }
+        if (held) return surfaces.any { it.isShown && it.hold(elementId, trigger.ordinal, true) }
+        surfaces.forEach { it.hold(elementId, trigger.ordinal, false) }
+        return true
+    }
 
     override fun onTouchEvent(event: MotionEvent): Boolean = inSurfaceSpace(event) { handleTouch(event) }
 
