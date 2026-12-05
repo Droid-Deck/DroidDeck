@@ -79,6 +79,7 @@ class WirelessAdbPairingService : Service() {
         pairingPort = null
         working = false
         publish(Stage.Waiting)
+        getSystemService(NotificationManager::class.java)?.cancel(KEYPAD_NOTIFICATION_ID)
         startForeground(NOTIFICATION_ID, notification(Stage.Waiting))
         startDiscovery()
         main.removeCallbacks(timeout)
@@ -176,7 +177,15 @@ class WirelessAdbPairingService : Service() {
 
     private fun show(stage: Stage, quietUpdate: Boolean = false) {
         publish(stage)
-        getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification(stage, quietUpdate))
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        if (stage is Stage.CodeNeeded) {
+            // A new high-priority notification can pop over Settings. Updating the
+            // quiet foreground-service notification can leave the keypad in the shade.
+            manager.notify(KEYPAD_NOTIFICATION_ID, notification(stage, quietUpdate))
+        } else {
+            manager.cancel(KEYPAD_NOTIFICATION_ID)
+            manager.notify(NOTIFICATION_ID, notification(stage, quietUpdate))
+        }
     }
 
     private fun resetKeypad() {
@@ -191,6 +200,7 @@ class WirelessAdbPairingService : Service() {
         stopDiscovery()
         publish(stage)
         val manager = getSystemService(NotificationManager::class.java)
+        manager?.cancel(KEYPAD_NOTIFICATION_ID)
         if (stage is Stage.Done || stage is Stage.Failed) {
             manager?.notify(NOTIFICATION_ID, notification(stage))
             stopForeground(STOP_FOREGROUND_DETACH)
@@ -208,6 +218,7 @@ class WirelessAdbPairingService : Service() {
     }
 
     override fun onDestroy() {
+        getSystemService(NotificationManager::class.java)?.cancel(KEYPAD_NOTIFICATION_ID)
         main.removeCallbacks(timeout)
         stopDiscovery()
         if (current.value.let { it is Stage.Waiting || it is Stage.CodeNeeded || it is Stage.Working }) publish(Stage.Idle)
@@ -308,6 +319,7 @@ class WirelessAdbPairingService : Service() {
         private const val CHANNEL_ID = "wireless-adb-pairing"
         private const val PROGRESS_CHANNEL_ID = "wireless-adb-pairing-progress"
         private const val NOTIFICATION_ID = 3
+        private const val KEYPAD_NOTIFICATION_ID = 3403
         private const val PAIRING_TYPE = "_adb-tls-pairing._tcp"
         private const val ACTION_KEYPAD = "com.droiddeck.launcher.action.WIRELESS_ADB_KEYPAD"
         private const val ACTION_CANCEL = "com.droiddeck.launcher.action.WIRELESS_ADB_CANCEL"
