@@ -2324,7 +2324,8 @@
     <string name="loadstate_steam_client">Λήψη του πελάτη Steam · %1$s</string>
     <string name="pextra_busy">Μια εγκατάσταση εργαλείου συμβατότητας εκτελείται ήδη</string>
     <string name="pextra_stop_session">Διακόψτε την ενεργή συνεδρία πριν εγκαταστήσετε εργαλεία συμβατότητας</string>
-    <string name="pextra_no_release">Δεν βρέθηκε κυκλοφορία ARM64 για το %1$s</string>
+    <string name="pextra_no_release">Δεν βρέθηκε κυκλοφορία %2$s για το %1$s</string>
+    <string name="pextra_anticheat">Anti-cheat</string>
     <string name="pextra_no_space">Απαιτούνται τουλάχιστον 4 GB ελεύθερα συν το μέγεθος της λήψης για να εγκατασταθεί το %1$s</string>
     <string name="pextra_downloading">Λήψη %1$s %2$s</string>
     <string name="pextra_retrying">Επανάληψη λήψης · προσπάθεια %1$d από %2$d</string>

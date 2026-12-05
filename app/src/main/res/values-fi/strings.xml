@@ -2324,7 +2324,8 @@
     <string name="loadstate_steam_client">Ladataan Steam-asiakasohjelmaa · %1$s</string>
     <string name="pextra_busy">Yhteensopivuustyökalun asennus on jo käynnissä</string>
     <string name="pextra_stop_session">Pysäytä käynnissä oleva istunto ennen yhteensopivuustyökalujen asentamista</string>
-    <string name="pextra_no_release">ARM64-julkaisua kohteelle %1$s ei löytynyt</string>
+    <string name="pextra_no_release">%2$s-julkaisua kohteelle %1$s ei löytynyt</string>
+    <string name="pextra_anticheat">Huijauksenesto</string>
     <string name="pextra_no_space">Kohteen %1$s asentaminen vaatii vähintään 4 GB vapaata tilaa latauksen koon lisäksi</string>
     <string name="pextra_downloading">Ladataan %1$s %2$s</string>
     <string name="pextra_retrying">Yritetään latausta uudelleen · yritys %1$d/%2$d</string>

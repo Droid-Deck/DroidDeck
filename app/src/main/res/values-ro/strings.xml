@@ -2350,7 +2350,8 @@
     <string name="loadstate_steam_client">Se descarcă clientul Steam · %1$s</string>
     <string name="pextra_busy">O instalare a unui instrument de compatibilitate este deja în curs</string>
     <string name="pextra_stop_session">Oprește sesiunea activă înainte de a instala instrumente de compatibilitate</string>
-    <string name="pextra_no_release">Nu s-a găsit o versiune ARM64 pentru %1$s</string>
+    <string name="pextra_no_release">Nu s-a găsit o versiune %2$s pentru %1$s</string>
+    <string name="pextra_anticheat">Anti-cheat</string>
     <string name="pextra_no_space">Este necesar cel puțin 4 GB liber, plus dimensiunea descărcării, pentru a instala %1$s</string>
     <string name="pextra_downloading">Se descarcă %1$s %2$s</string>
     <string name="pextra_retrying">Se reîncearcă descărcarea · tentativa %1$d din %2$d</string>

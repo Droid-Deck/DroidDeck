@@ -2376,7 +2376,8 @@
     <string name="loadstate_steam_client">正在下载 Steam 客户端 · %1$s</string>
     <string name="pextra_busy">已有兼容性工具正在安装</string>
     <string name="pextra_stop_session">安装兼容性工具前请先停止当前会话</string>
-    <string name="pextra_no_release">找不到 %1$s 的 ARM64 发布版本</string>
+    <string name="pextra_no_release">找不到 %1$s 的 %2$s 发布版本</string>
+    <string name="pextra_anticheat">反作弊</string>
     <string name="pextra_no_space">安装 %1$s 需要至少 4 GB 可用空间外加下载大小</string>
     <string name="pextra_downloading">正在下载 %1$s %2$s</string>
     <string name="pextra_retrying">正在重试下载 · 第 %1$d 次，共 %2$d 次</string>

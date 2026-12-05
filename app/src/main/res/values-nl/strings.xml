@@ -2324,7 +2324,8 @@
     <string name="loadstate_steam_client">Steam-client downloaden · %1$s</string>
     <string name="pextra_busy">Er wordt al een compatibiliteitstool geïnstalleerd</string>
     <string name="pextra_stop_session">Stop de actieve sessie voordat je compatibiliteitstools installeert</string>
-    <string name="pextra_no_release">Kan geen ARM64-release vinden voor %1$s</string>
+    <string name="pextra_no_release">Kan geen %2$s-release vinden voor %1$s</string>
+    <string name="pextra_anticheat">Anti-cheat</string>
     <string name="pextra_no_space">Om %1$s te installeren is minstens 4 GB vrije ruimte nodig, plus de downloadgrootte</string>
     <string name="pextra_downloading">%1$s %2$s downloaden</string>
     <string name="pextra_retrying">Download opnieuw proberen · poging %1$d van %2$d</string>

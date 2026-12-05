@@ -2376,7 +2376,8 @@
     <string name="loadstate_steam_client">Pobieranie klienta Steam · %1$s</string>
     <string name="pextra_busy">Instalacja narzędzia zgodności już trwa</string>
     <string name="pextra_stop_session">Zatrzymaj aktywną sesję przed instalacją narzędzi zgodności</string>
-    <string name="pextra_no_release">Nie znaleziono wydania ARM64 dla %1$s</string>
+    <string name="pextra_no_release">Nie znaleziono wydania %2$s dla %1$s</string>
+    <string name="pextra_anticheat">Antycheat</string>
     <string name="pextra_no_space">Do instalacji %1$s potrzeba co najmniej 4 GB wolnego miejsca plus rozmiar pobierania</string>
     <string name="pextra_downloading">Pobieranie %1$s %2$s</string>
     <string name="pextra_retrying">Ponawianie pobierania · próba %1$d z %2$d</string>
