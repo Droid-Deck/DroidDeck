@@ -274,7 +274,7 @@ internal fun SetupPanel(
             val listing = searching && query.isNotBlank()
             val history = searching && query.isBlank() && SettingsSearchHistory.items.isNotEmpty()
             val fixed = tab == CONTROLLER_TAB && !listing && !history
-            Column(modifier = Modifier.weight(1f).fillMaxWidth().then(if (fixed) Modifier else Modifier.verticalScroll(rememberScrollState())).padding(bottom = (if (fixed) 0.dp else 24.dp) + railBottomRoom())) {
+            Column(modifier = Modifier.weight(1f).fillMaxWidth().then(if (fixed) Modifier else Modifier.verticalScroll(rememberScrollState()).focusRoom()).padding(bottom = (if (fixed) 0.dp else 24.dp) + railBottomRoom())) {
                 if (listing) SettingsSearchResults(query, frostRow, focusFirst = fromHistory, onSearched = keepSearch) { section -> pick(section.ordinal) }
                 else if (history) SettingsSearchHistoryList(onPick = { fromHistory = true; query = it }) { SettingsSearchHistory.clear(ctx) }
                 else when (tab) {

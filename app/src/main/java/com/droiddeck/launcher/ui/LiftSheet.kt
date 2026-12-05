@@ -554,7 +554,7 @@ internal fun LiftHero(
                                 Modifier.fillMaxSize()
                                     .focusProperties { enter = { if (leavingNow.value) FocusRequester.Cancel else FocusRequester.Default } }
                                     .focusGroup()
-                                    .verticalScroll(rememberScrollState())
+                                    .verticalScroll(rememberScrollState()).focusRoom()
                                     .padding(start = 16.dp, end = 16.dp, bottom = 24.dp + railBottomRoom()),
                             ) { rows(tabs[t].first) }
                         }

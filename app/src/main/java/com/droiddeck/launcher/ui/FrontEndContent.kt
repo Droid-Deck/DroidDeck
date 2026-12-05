@@ -319,7 +319,7 @@ private fun Content(
         AndroidAppsPage(s, a, modifier, onAndroidAppClick)
         return
     }
-    Column(modifier = modifier.verticalScroll(rememberScrollState()).padding(horizontal = padH).padding(top = padV, bottom = padV + railBottomRoom())) {
+    Column(modifier = modifier.verticalScroll(rememberScrollState()).focusRoom().padding(horizontal = padH).padding(top = padV, bottom = padV + railBottomRoom())) {
         when {
             selected.startsWith("user:") -> {
                 val app = UserAppsState.items.firstOrNull { "user:${it.key}" == selected }

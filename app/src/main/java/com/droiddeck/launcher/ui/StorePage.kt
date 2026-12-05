@@ -335,7 +335,7 @@ internal fun Storefront(s: FrontEndState, a: FrontEndActions) {
                 Modifier.fillMaxSize().focusProperties {
                     enter = { if (detail == null) androidx.compose.ui.focus.FocusRequester.Default else androidx.compose.ui.focus.FocusRequester.Cancel }
                 }.focusGroup()
-                    .graphicsLayer { scaleX = sink; scaleY = sink; alpha = fade }.verticalScroll(rememberScrollState()).padding(bottom = 16.dp + railBottomRoom()),
+                    .graphicsLayer { scaleX = sink; scaleY = sink; alpha = fade }.verticalScroll(rememberScrollState()).focusRoom().padding(bottom = 16.dp + railBottomRoom()),
             ) {
                 val open: (String) -> Unit = { openApp = it }
                 when (mode) {
@@ -350,7 +350,7 @@ internal fun Storefront(s: FrontEndState, a: FrontEndActions) {
                 val body: @Composable () -> Unit = {
                     Column(
                         Modifier.fillMaxSize().background(colors.background).pointerInput(Unit) { detectTapGestures { } }
-                            .verticalScroll(rememberScrollState()).padding(bottom = 16.dp + railBottomRoom()).focusGroup(),
+                            .verticalScroll(rememberScrollState()).focusRoom().padding(bottom = 16.dp + railBottomRoom()).focusGroup(),
                     ) { AppDetail(s, a, id) { openApp = null } }
                 }
                 if (from == null) body()

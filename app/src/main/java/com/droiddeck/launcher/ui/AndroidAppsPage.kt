@@ -467,15 +467,17 @@ internal fun AndroidAppsPage(s: FrontEndState, a: FrontEndActions, modifier: Mod
                         )
                     }
                     items(entries, key = { it.key }) { entry ->
-                        when (entry) {
-                            is AppEntry.App -> AppTile(
-                                entry.app, folderId = null, onLaunch = onLaunch, onNewFolder = newFolder, onChangeIcon = { iconFor = it },
-                                first = entry === entries.first(),
-                            )
-                            is AppEntry.Shortcut -> PinnedTile(entry.pinned, first = entry === entries.first())
-                            is AppEntry.Folder -> FolderTile(entry, first = entry === entries.first(), onOpen = { renameOnOpen = false; openFolder = entry.folder.id }) {
-                                renameOnOpen = true
-                                openFolder = entry.folder.id
+                        Box(Modifier.focusRoom()) {
+                            when (entry) {
+                                is AppEntry.App -> AppTile(
+                                    entry.app, folderId = null, onLaunch = onLaunch, onNewFolder = newFolder, onChangeIcon = { iconFor = it },
+                                    first = entry === entries.first(),
+                                )
+                                is AppEntry.Shortcut -> PinnedTile(entry.pinned, first = entry === entries.first())
+                                is AppEntry.Folder -> FolderTile(entry, first = entry === entries.first(), onOpen = { renameOnOpen = false; openFolder = entry.folder.id }) {
+                                    renameOnOpen = true
+                                    openFolder = entry.folder.id
+                                }
                             }
                         }
                     }

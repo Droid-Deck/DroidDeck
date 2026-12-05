@@ -41,7 +41,7 @@ import com.droiddeck.launcher.R
 internal fun MorePage(s: FrontEndState, a: FrontEndActions, onSelect: (String) -> Unit, modifier: Modifier) {
     val keys = NavTabs.more(s)
     val open: (String) -> Unit = { key -> if (key == "components") a.onComponents(true) else onSelect(key) }
-    Column(modifier.verticalScroll(rememberScrollState()).padding(bottom = railBottomRoom())) {
+    Column(modifier.verticalScroll(rememberScrollState()).focusRoom().padding(bottom = railBottomRoom())) {
         PageHeader(stringResource(R.string.rail_more)) {
             Spacer(Modifier.weight(1f))
             SecondaryButton(stringResource(R.string.more_edit_tabs), compact = true,

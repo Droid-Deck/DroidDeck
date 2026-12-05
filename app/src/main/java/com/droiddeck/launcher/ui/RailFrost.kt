@@ -5,6 +5,7 @@ import android.graphics.RenderNode
 import android.graphics.Shader
 import android.os.Build
 import androidx.compose.foundation.border
+import androidx.compose.foundation.relocation.bringIntoViewResponder
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -86,6 +87,26 @@ internal fun Modifier.clipBesideRail(): Modifier = drawWithContent {
         this@drawWithContent.drawContent()
     }
 }
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+internal fun Modifier.focusRoom(): Modifier {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val responder = androidx.compose.runtime.remember(density) {
+        object : androidx.compose.foundation.relocation.BringIntoViewResponder {
+            override fun calculateRectForParent(localRect: androidx.compose.ui.geometry.Rect): androidx.compose.ui.geometry.Rect {
+                val room = minOf(localRect.height, with(density) { FocusRoomMax.toPx() })
+                val rail = with(density) { RailFrost.bottomRoom.toPx() }
+                return androidx.compose.ui.geometry.Rect(localRect.left, localRect.top - room, localRect.right, localRect.bottom + room + rail)
+            }
+
+            override suspend fun bringChildIntoView(localRect: () -> androidx.compose.ui.geometry.Rect?) {}
+        }
+    }
+    return bringIntoViewResponder(responder)
+}
+
+private val FocusRoomMax = 160.dp
 
 internal class RailRoomUse { var taken by mutableStateOf(false) }
 
