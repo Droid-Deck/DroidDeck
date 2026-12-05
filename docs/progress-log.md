@@ -70,7 +70,14 @@ the timeline, then lessons and backlog. Companion to the README (what the app *d
   E_INVALIDARG unless sType is IMAGE_CREATE_INFO. Fix `ffe46fe5`. DLSS sample now runs Full FSR 4.1 NPU in D3D11
   (1280x720 -> 2560x1440, GPU 5.1 + NPU 4.6 ms, ~52 fps) and in D3D12 (GPU 5.1 + NPU 4.4-6.0 ms, ~49 fps).
   SIGFIX stays opt-in (default = user decision).
-- **CI:** Build APK 47488918399 (`5546b35e` = `ffe46fe5` + the debuggable-only commit).
+- **CI:** Build APK 47488918399 (`5546b35e` = `ffe46fe5` + the debuggable-only commit), green; installed on the phone
+  12-05 02:1x EST (sha256 `cfbc4be0`) with its CI-built bridge DLLs. Final device check with exactly these files is
+  still owed (phone screen locked at 02:03 EST).
+- **Real-game DLSS still open:** Bright Memory: Infinite (UE4, D3D12) never loads the bridge's nvapi64.dll ("Failed to
+  initialize NVAPI", no bridge log), so the signature-fix hooks do not run and NGX's own loader rejects the core
+  ("failed to load C:\windows\system32\_nvngx.dll", D3D12_Init FeatureNotSupported). Putting the DLLs into system32
+  did not help (`73442ad3`, reverted in `bb5c53a7`). The game also picks its upscaler from its own menu.
+- **Not used:** a Deep Rock Galactic copy that carries a DRM-bypass DLL.
 
 ---
 
