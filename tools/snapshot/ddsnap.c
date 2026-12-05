@@ -15,6 +15,7 @@
 #include <netinet/in.h>
 #include <limits.h>
 #include <linux/futex.h>
+#include <linux/netlink.h>
 #include <malloc.h>
 #include <sched.h>
 #include <signal.h>
@@ -144,6 +145,7 @@ struct snap_obj {
   struct itimerspec its;
   uint64_t sigmask;
   int32_t pidfd_vpid, deleted;
+  int32_t sockproto, pad3;  // OBJ_SOCKET: the socket's protocol (a netlink family)
   char path[PATH_LEN];
 };
 
@@ -848,8 +850,20 @@ static int classify(int ofd, const char *link, const char *info, int owner_index
       getsockopt(ofd, SOL_SOCKET, SO_ACCEPTCONN, &v, &l);
       o->listening = v;
       if (o->sodomain != AF_UNIX) {
-        // An IP socket keeps its own and its peer's address (raw sockaddr) in name and peer_name.
+        // An IP socket keeps its own and its peer's address (raw sockaddr) in name and peer_name; a netlink
+        // socket its address (the groups it listens to) and protocol.
         o->kind = OBJ_SOCKET;
+        if (o->sodomain == AF_NETLINK) {
+          l = sizeof(v);
+          if (getsockopt(ofd, SOL_SOCKET, SO_PROTOCOL, &v, &l) == 0) o->sockproto = v;
+          struct sockaddr_nl a;
+          socklen_t al = sizeof(a);
+          if (getsockname(ofd, (struct sockaddr *)&a, &al) == 0 && al <= sizeof(o->name)) {
+            o->namelen = (int)al;
+            memcpy(o->name, &a, al);
+          }
+          break;
+        }
         if (o->sodomain != AF_INET && o->sodomain != AF_INET6) break;
         struct sockaddr_storage s;
         socklen_t sl = sizeof(s);
@@ -2024,6 +2038,17 @@ static void create_objects(void) {
           place(sv[1], o->peer);
           fd = sv[0];
           break;
+        }
+        if (o->sodomain == AF_NETLINK) {
+          // listening to the kernel again (libusb's hotplug monitor); a stand-in would read as hung up
+          fd = socket(AF_NETLINK, o->sotype | SOCK_CLOEXEC, o->sockproto);
+          if (fd >= 0 && o->namelen >= (int)sizeof(struct sockaddr_nl)) {
+            struct sockaddr_nl a;
+            memcpy(&a, o->name, sizeof(a));
+            a.nl_pid = 0;
+            if (bind(fd, (struct sockaddr *)&a, sizeof(a)) != 0) say("netlink %d: bind: %s", o->sockproto, strerror(errno));
+          }
+          if (fd >= 0) break;
         }
         if ((o->listening || o->sotype == SOCK_DGRAM) && (fd = ip_rebind(o)) >= 0) break;
         if (socketpair(AF_UNIX, o->sotype == SOCK_DGRAM ? SOCK_DGRAM : SOCK_STREAM, 0, sv) == 0) {
