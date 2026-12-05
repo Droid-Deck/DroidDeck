@@ -711,6 +711,10 @@ internal fun SheetChips(
         Modifier.fillMaxWidth().onFocusChanged { within = it.hasFocus },
         contentAlignment = Alignment.CenterStart,
     ) {
+        if (tabsAsMenu(maxWidth, labels.size)) {
+            TabMenu(labels, selected, onPick, focus = chips)
+            return@BoxWithConstraints
+        }
         val equal = !width.isSpecified && maxWidth / labels.size.coerceAtLeast(1) >= 96.dp
         val least = if (width.isSpecified) maxOf(width, 64.dp) else 64.dp
         val scroll = rememberScrollState()

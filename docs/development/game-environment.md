@@ -117,7 +117,7 @@ the UI shows a restart reminder instead of enabling logs that would be discarded
 | `PROTON_LOG` | `1` |
 | `PROTON_LOG_DIR`, `PROTON_CRASH_REPORT_DIR`, `DXVK_LOG_PATH` | The actual session log directory |
 | `DXVK_LOG_LEVEL` | `debug` |
-| `VKD3D_DEBUG` | `info` |
+| `VKD3D_DEBUG`, `VKD3D_SHADER_DEBUG` | `warn` |
 | `WINEDEBUG` | Valid custom channels plus Proton's standard diagnostic channels |
 
 Diagnostics take precedence over conflicting inherited, shared, or per-game log
@@ -192,6 +192,23 @@ A Unity game under FEX (`UnityPlayer.dll` for Windows builds under Proton,
 **Linux x86 (FEX)**) keeps FEX's TSO on when the Default profile's FEX preset
 turns it off: without TSO such games can deadlock or crash (seen with Megabonk
 and Crab Game). A FEX preset chosen for the game itself still applies.
+
+A game that ships the PlayStation PC SDK runtime installer
+(`install_pspc_sdk_runtime.bat`, `PsPcSdkRuntimeInstaller.msi` or
+`PsPcSdkRuntimeManager.msi`, next to the executable, one folder below, or in an
+Unreal launcher's `<Project>/Binaries/Win64`) gets FEX's full x87 precision.
+The SDK's obfuscated x87 code depends on full precision; with reduced precision
+the game crashes or hangs at startup (FEX-Emu/FEX#4556, FEX-Emu/FEX#5988). A
+FEX preset or value chosen for the game itself still applies.
+
+An Inno Setup installer added as a game runs with the Stability preset's FEX
+settings (full TSO, full x87 precision, no multiblock). Under the default
+Performance + TSO preset the 32-bit setup stub corrupts its own paths and stops
+with Wine's "Path not fpund." dialog (#1277, #3067). The stub is found by the
+setup loader's offset-table ID in its resources, or by the `Inno` marker that
+loaders older than 5.1.5 keep at offset 0x30. GOG installs avoid the stub by
+extracting natively. A FEX preset chosen for the installer's own entry still
+applies.
 
 Games launched through Proton get `vblank_mode=0`, so OpenGL does not wait for
 each screen refresh. Wine asks for a swap interval of 1 on every OpenGL window, and WineD3D's front-buffer

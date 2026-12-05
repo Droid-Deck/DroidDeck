@@ -235,7 +235,7 @@ internal fun GameDetail(
             steppedTo = null
             return@LaunchedEffect
         }
-        focusSoon { tabFocus.getValue(t) }
+        holdFocus({ onStrip }) { tabFocus.getValue(t) }
         steppedTo = null
     }
     fun cycle(step: Int) {
@@ -243,7 +243,7 @@ internal fun GameDetail(
         val at = tabs.indexOf(tab).coerceAtLeast(0)
         val next = tabs[(at + step + tabs.size) % tabs.size]
         picked = next
-        if (inPage) steppedTo = next
+        steppedTo = next
     }
     val art: Any? = game?.hero ?: item?.imageUrl ?: installed?.sidecar?.hero ?: installed?.sidecar?.cover
     val artModel: Any? = if (art is String) cardArtRequest(art, item?.tallImageUrl) else art
@@ -396,7 +396,7 @@ private fun GameCapsule(scores: GameScores?, actions: @Composable () -> Unit) {
 }
 
 @Composable
-private fun GameTabBar(
+internal fun GameTabBar(
     tabs: List<String>, selected: Int, onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier, focusRequesters: List<FocusRequester>? = null,
     bumpers: Boolean = true, compact: Boolean = false,

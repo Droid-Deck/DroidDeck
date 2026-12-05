@@ -41,7 +41,18 @@ class DesktopLanguageIndexSourceTest {
         context = ApplicationProvider.getApplicationContext()
         DownloadSource.init(context)
         DownloadSource.setMode(context, DownloadSource.MODE_MIRROR)
+    }
+
+    // Downloads other tests leave running also go through this proxy while it is set, so it is set only around [block].
+    private fun tunnelsDuring(block: () -> Unit): List<String> {
         DownloadSource.setProxy(context, "127.0.0.1:${proxy.localPort}")
+        tunnels.clear()
+        try {
+            block()
+        } finally {
+            DownloadSource.setProxy(context, "")
+        }
+        return tunnels.toList()
     }
 
     @After fun tearDown() {
@@ -51,12 +62,12 @@ class DesktopLanguageIndexSourceTest {
     }
 
     @Test fun mirrorModeWouldOtherwiseSendTheIndexThroughAMirror() {
-        Downloader.downloadString(base + "desktop-kde.i18n.txt")
-        assertTrue(tunnels.toString(), tunnels.any { host -> DownloadSource.MIRRORS.any { it.host == host } })
+        val seen = tunnelsDuring { Downloader.downloadString(base + "desktop-kde.i18n.txt") }
+        assertTrue(seen.toString(), seen.any { host -> DownloadSource.MIRRORS.any { it.host == host } })
     }
 
     @Test fun indexIsFetchedOnlyFromGithubInMirrorMode() {
-        assertNull(DesktopLanguage.fetchIndex(base))
-        assertEquals(listOf("github.com"), tunnels.toList())
+        val seen = tunnelsDuring { assertNull(DesktopLanguage.fetchIndex(base)) }
+        assertEquals(listOf("github.com"), seen)
     }
 }
