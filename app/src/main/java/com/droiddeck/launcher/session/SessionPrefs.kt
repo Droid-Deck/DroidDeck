@@ -2136,6 +2136,7 @@ object SessionPrefs {
         val profiles = runCatching {
             JSONObject(sessionPrefs.getString(SCREEN_EFFECTS_PROFILES_KEY, null) ?: "{}")
         }.getOrElse { JSONObject() }
+        if (profileId.startsWith("game:")) clearGameUpscaler(context, profileId.removePrefix("game:"))
         if (!profiles.has(profileId)) return
         profiles.remove(profileId)
         sessionPrefs.edit().apply {
