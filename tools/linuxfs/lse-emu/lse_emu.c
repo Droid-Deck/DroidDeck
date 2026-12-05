@@ -651,13 +651,15 @@ static void load_app_action(struct app_action *out) {
     *out = *snapshot;
     __atomic_sub_fetch(&app_action_readers, 1, __ATOMIC_SEQ_CST);
 }
-static void replace_app_action(struct app_action *next) {
+static void replace_app_action(struct app_action *next, struct app_action *old_out) {
     struct app_action *old = __atomic_exchange_n(&current_app_action, next, __ATOMIC_SEQ_CST);
+    if (old_out) *old_out = *old;
     if (old != &default_app_action && old != &early_app_action) {
         __atomic_store_n(&app_action_state[old - app_action_slots], ACTION_RETIRED, __ATOMIC_RELEASE);
     }
 }
-static int publish_app_action(void *h, unsigned long flags, const sigset_t *mask, int valid) {
+static int publish_app_action(void *h, unsigned long flags, const sigset_t *mask, int valid,
+                              struct app_action *old_out) {
     /* Never wait for a suspended publisher or reader in a nested handler. */
     for (int reclaim = 0; reclaim <= 1; reclaim++) {
         unsigned char state = reclaim ? ACTION_RETIRED : ACTION_FREE;
@@ -672,7 +674,7 @@ static int publish_app_action(void *h, unsigned long flags, const sigset_t *mask
             }
             struct app_action *next = &app_action_slots[i];
             next->h = h; next->f = flags; next->mask = *mask; next->valid = valid;
-            replace_app_action(next);
+            replace_app_action(next, old_out);
             return 0;
         }
     }
@@ -680,13 +682,22 @@ static int publish_app_action(void *h, unsigned long flags, const sigset_t *mask
     return -1;
 }
 static void reset_app_action(void) {
-    replace_app_action(&default_app_action);
+    replace_app_action(&default_app_action, NULL);
 }
 
 int sigaction(int sig, const struct sigaction *act, struct sigaction *old) {
     resolve();
     if (!active || sig != SIGILL) return real_sigaction(sig, act, old);
-    struct app_action snapshot; load_app_action(&snapshot);
+    struct sigaction requested;
+    if (act) requested = *act;
+    struct app_action snapshot;
+    if (act) {
+        if (publish_app_action((void *)requested.sa_sigaction, (unsigned long)requested.sa_flags,
+                               &requested.sa_mask, 1, &snapshot) < 0) return -1;
+        app_replaced = 1;
+    } else {
+        load_app_action(&snapshot);
+    }
     if (old) {
         memset(old, 0, sizeof *old);
         if (snapshot.valid) {
@@ -694,10 +705,6 @@ int sigaction(int sig, const struct sigaction *act, struct sigaction *old) {
             old->sa_flags = (int)(snapshot.f & ~(unsigned long)SA_RESTORER);
             old->sa_mask = snapshot.mask;
         } else old->sa_handler = SIG_DFL;
-    }
-    if (act) {
-        if (publish_app_action((void *)act->sa_sigaction, (unsigned long)act->sa_flags, &act->sa_mask, 1) < 0) return -1;
-        app_replaced = 1;
     }
     return 0;
 }
@@ -757,7 +764,13 @@ long syscall(long n, ...) {
             struct ksa *act = (struct ksa *)a[1], *old = (struct ksa *)a[2];
             struct ksa requested;
             if (act) requested = *act;
-            struct app_action snapshot; load_app_action(&snapshot);
+            struct app_action snapshot;
+            if (act) {
+                if (publish_app_action(requested.h, requested.f, (const sigset_t *)&requested.mask, 1, &snapshot) < 0) return -1;
+                app_replaced = 1;
+            } else {
+                load_app_action(&snapshot);
+            }
             if (old) {
                 memset(old, 0, sizeof *old);
                 if (snapshot.valid) {
@@ -769,8 +782,7 @@ long syscall(long n, ...) {
                 sigset_t mask;
                 memset(&mask, 0, sizeof mask);
                 memcpy(&mask, &requested.mask, sizeof requested.mask);
-                if (publish_app_action(requested.h, requested.f, &mask, 1) < 0) return -1;
-                app_replaced = 1;
+                /* Publication above used a staged copy, so act/old may alias safely. */
             }
             return 0;
         }
