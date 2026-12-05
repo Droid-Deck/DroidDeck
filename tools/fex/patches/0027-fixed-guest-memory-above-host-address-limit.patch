@@ -13,15 +13,15 @@ writes to code in them invalidate translated blocks.
 Builds on StonkGuy's anti-cheat emulation from https://github.com/StonkGuy/FEX (eac-2611, MIT).
 ---
  Source/Tools/LinuxEmulation/CMakeLists.txt    |    1 +
- .../LinuxSyscalls/GuestHighMemory.cpp         | 2503 +++++++++++++++++
- .../LinuxSyscalls/GuestHighMemory.h           |   60 +
+ .../LinuxSyscalls/GuestHighMemory.cpp         | 2531 +++++++++++++++++
+ .../LinuxSyscalls/GuestHighMemory.h           |   61 +
  .../LinuxSyscalls/SignalDelegator.cpp         |    5 +
  .../LinuxEmulation/LinuxSyscalls/Syscalls.cpp |   53 +-
  .../LinuxSyscalls/Syscalls/Memory.cpp         |   30 +
  .../LinuxSyscalls/SyscallsSMCTracking.cpp     |   61 +-
  .../LinuxSyscalls/ThreadManager.cpp           |    2 +
  .../LinuxSyscalls/ThreadManager.h             |   34 +
- 9 files changed, 2719 insertions(+), 30 deletions(-)
+ 9 files changed, 2748 insertions(+), 30 deletions(-)
  create mode 100644 Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
  create mode 100644 Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
 
@@ -39,10 +39,10 @@ index 3f02104..acf4c4c 100644
    LinuxSyscalls/SyscallsVMATracking.cpp
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
 new file mode 100644
-index 0000000..414f6e7
+index 0000000..c81a146
 --- /dev/null
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
-@@ -0,0 +1,2503 @@
+@@ -0,0 +1,2531 @@
 +#include "LinuxSyscalls/GuestHighMemory.h"
 +#include "LinuxSyscalls/Syscalls.h"
 +#include "LinuxSyscalls/SignalDelegator.h"
@@ -1876,6 +1876,20 @@ index 0000000..414f6e7
 +  constexpr uint64_t AioRingMagicOffset = 16;
 +  constexpr uint32_t AioRingMagic = 0xa10a10a1;
 +
++  uint64_t WritableEvents(uint64_t Host, uint64_t Events) {
++    const auto End = Host + Events * IoEventSize;
++    auto Probe = Host;
++    while (Probe < End) {
++      uint8_t Byte {};
++      if (FaultSafeUserMemAccess::CopyFromUser(&Byte, reinterpret_cast<const void*>(Probe), sizeof(Byte)) != 0 ||
++          FaultSafeUserMemAccess::CopyToUser(reinterpret_cast<void*>(Probe), &Byte, sizeof(Byte)) != 0) {
++        break;
++      }
++      Probe = (Probe | (FEXCore::Utils::FEX_PAGE_SIZE - 1)) + 1;
++    }
++    return (std::min(Probe, End) - Host) / IoEventSize;
++  }
++
 +  void ClearRingMagic(uint64_t ContextPointer) {
 +    uint64_t Ring {};
 +    uint32_t Magic {};
@@ -1897,7 +1911,10 @@ index 0000000..414f6e7
 +      if (Wanted <= 0 || Guest[3] == 0) {
 +        break;
 +      }
-+      const auto Events = std::min<uint64_t>(Wanted, MaxIoEvents);
++      const auto Events = WritableEvents(Args[3], std::min<uint64_t>(Wanted, MaxIoEvents));
++      if (Events == 0) {
++        break;
++      }
 +      if (static_cast<uint64_t>(Wanted) > Events) {
 +        if (static_cast<int64_t>(Args[1]) > static_cast<int64_t>(Events) && static_cast<int64_t>(Args[1]) <= Wanted) {
 +          Args[1] = Events;
@@ -1931,6 +1948,7 @@ index 0000000..414f6e7
 +    }
 +    Storage->IoCopies.reserve(Blocks);
 +    Storage->IoKeys.reserve(Blocks);
++    Storage->IoKeyValues.reserve(Blocks);
 +    bool Refused = false;
 +    bool Changed = false;
 +    uint64_t Vectors = 0;
@@ -1956,6 +1974,11 @@ index 0000000..414f6e7
 +      uint64_t Submitted = Host;
 +      if (Buffer != Block.Buffer) {
 +        if (FaultSafeUserMemAccess::CopyToUser(reinterpret_cast<void*>(Host + offsetof(IoControlBlock, Key)), &Block.Key, sizeof(Block.Key)) != 0) {
++          Storage->IoCopies.push_back(0);
++          Storage->IoKeys.push_back(0);
++          Storage->IoKeyValues.push_back(Block.Key);
++          Changed = Changed || Host != List[Usable];
++          List[Usable++] = Host;
 +          break;
 +        }
 +        Block.Buffer = Buffer;
@@ -1969,7 +1992,8 @@ index 0000000..414f6e7
 +        Vectors += Block.Bytes;
 +      }
 +      Storage->IoCopies.push_back(Submitted != Host ? Submitted : 0);
-+      Storage->IoKeys.push_back(Submitted != Host ? Host + offsetof(IoControlBlock, Key) : 0);
++      Storage->IoKeys.push_back(Submitted != Host ? List[Usable] + offsetof(IoControlBlock, Key) : 0);
++      Storage->IoKeyValues.push_back(Block.Key);
 +      Changed = Changed || Submitted != List[Usable];
 +      List[Usable] = Submitted;
 +    }
@@ -2298,10 +2322,14 @@ index 0000000..414f6e7
 +  } Socket {std::exchange(Storage->Socket, -1)};
 +  if (!Storage->IoCopies.empty()) {
 +    const auto Submitted = FEX::HLE::HasSyscallError(Result) ? 0 : std::min<uint64_t>(Result, Storage->IoCopies.size());
-+    const uint32_t Accepted {};
-+    for (uint64_t i = 0; i < Submitted; ++i) {
-+      if (Storage->IoKeys[i] != 0) {
-+        static_cast<void>(FaultSafeUserMemAccess::CopyToUser(reinterpret_cast<void*>(Storage->IoKeys[i]), &Accepted, sizeof(Accepted)));
++    const auto Examined = std::min<uint64_t>(Submitted + 1, Storage->IoCopies.size());
++    for (uint64_t i = 0; i < Examined; ++i) {
++      if (Storage->IoKeys[i] == 0) {
++        continue;
++      }
++      const uint32_t Key = i < Submitted ? 0 : reinterpret_cast<const IoControlBlock*>(Storage->IoCopies[i])->Key;
++      if (Key != Storage->IoKeyValues[i]) {
++        static_cast<void>(CopyToGuest(Storage->IoKeys[i], &Key, sizeof(Key)));
 +      }
 +    }
 +    ReleaseIoCopies(Storage->IoCopies.data() + Submitted, Storage->IoCopies.size() - Submitted);
@@ -2548,10 +2576,10 @@ index 0000000..414f6e7
 +} // namespace FEX::HLE::GuestHighMemory
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
 new file mode 100644
-index 0000000..b5a8ee3
+index 0000000..22a429d
 --- /dev/null
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,61 @@
 +#pragma once
 +
 +#include <FEXCore/fextl/vector.h>
@@ -2587,6 +2615,7 @@ index 0000000..b5a8ee3
 +  fextl::vector<uint64_t> Words;
 +  fextl::vector<uint64_t> IoCopies;
 +  fextl::vector<uint64_t> IoKeys;
++  fextl::vector<uint32_t> IoKeyValues;
 +  fextl::vector<uint64_t> EventBuffer;
 +  uint64_t Events {};
 +  uint64_t SetupContext {};

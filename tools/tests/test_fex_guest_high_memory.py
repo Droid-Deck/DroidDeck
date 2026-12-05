@@ -831,15 +831,62 @@ int main() {
   uint64_t LateCancelArgs[6] = {4, reinterpret_cast<uint64_t>(&KeyFirst), reinterpret_cast<uint64_t>(&KeyCancelEvent), 0, 0, 0};
   Call(Sys::SYSCALL_x64_io_cancel, LateCancelArgs, &LateCancel);
   Show("io_cancel_accepted_private", LateCancelArgs[1] == KeyFirstSent);
+  TestIocb KeyA = ReadBlock;
+  KeyA.Key = 7;
+  TestIocb KeyB = ReadBlock;
+  KeyB.Key = 8;
+  TestIocb KeyC = ReadBlock;
+  KeyC.Key = 9;
+  uint64_t KeyTriple[3] = {reinterpret_cast<uint64_t>(&KeyA), reinterpret_cast<uint64_t>(&KeyB), reinterpret_cast<uint64_t>(&KeyC)};
+  ArgumentStorage RejectSubmit;
+  uint64_t RejectSubmitArgs[6] = {6, 3, reinterpret_cast<uint64_t>(KeyTriple), 0, 0, 0};
+  Call(Sys::SYSCALL_x64_io_submit, RejectSubmitArgs, &RejectSubmit);
+  const auto* RejectSent = reinterpret_cast<const uint64_t*>(RejectSubmitArgs[2]);
+  reinterpret_cast<TestIocb*>(RejectSent[0])->Key = 0;
+  reinterpret_cast<TestIocb*>(RejectSent[1])->Key = 0;
+  FinishSyscallArguments(1, &RejectSubmit);
+  Show("io_submit_rejected_key_cleared", KeyA.Key == 0 && KeyB.Key == 0);
+  Show("io_submit_unreached_key", KeyC.Key);
+  TestIocb KeyD = ReadBlock;
+  KeyD.Key = 3;
+  uint64_t KeySingle[1] = {reinterpret_cast<uint64_t>(&KeyD)};
+  ArgumentStorage FirstRejected;
+  uint64_t FirstRejectedArgs[6] = {6, 1, reinterpret_cast<uint64_t>(KeySingle), 0, 0, 0};
+  Call(Sys::SYSCALL_x64_io_submit, FirstRejectedArgs, &FirstRejected);
+  reinterpret_cast<TestIocb*>(reinterpret_cast<const uint64_t*>(FirstRejectedArgs[2])[0])->Key = 0;
+  FinishSyscallArguments(static_cast<uint64_t>(-EBADF), &FirstRejected);
+  Show("io_submit_first_rejected_key", KeyD.Key);
+  ArgumentStorage RejectDestroy;
+  uint64_t RejectDestroyArgs[6] = {6, 0, 0, 0, 0, 0};
+  Call(Sys::SYSCALL_x64_io_destroy, RejectDestroyArgs, &RejectDestroy);
+  FinishSyscallArguments(0, &RejectDestroy);
+  Show("io_submit_rejected_released", IoCopyCount.load() - CopiesBefore);
   auto* SealedEvents = static_cast<TestEvent*>(mmap(nullptr, Page, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+  ArgumentStorage UnwritableReap;
+  uint64_t UnwritableReapArgs[6] = {4, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
+  Call(Sys::SYSCALL_x64_io_getevents, UnwritableReapArgs, &UnwritableReap);
+  Show("io_getevents_unwritable_native", UnwritableReapArgs[3] == reinterpret_cast<uint64_t>(SealedEvents) && UnwritableReap.EventBuffer.empty());
+  Show("io_getevents_unwritable_result", FinishSyscallArguments(static_cast<uint64_t>(-EFAULT), &UnwritableReap));
+  Show("io_getevents_unwritable_kept", IoCopyCount.load() - CopiesBefore);
+  mprotect(SealedEvents, Page, PROT_READ | PROT_WRITE);
   ArgumentStorage SealedReap;
   uint64_t SealedReapArgs[6] = {4, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
   Call(Sys::SYSCALL_x64_io_getevents, SealedReapArgs, &SealedReap);
+  mprotect(SealedEvents, Page, PROT_READ);
   const TestEvent SealedEvent {0x77, KeyFirstSent, 64, 0};
   Deliver(SealedReapArgs, &SealedEvent, sizeof(SealedEvent));
   Show("io_getevents_sealed_result", FinishSyscallArguments(1, &SealedReap));
   Show("io_getevents_sealed_released", IoCopyCount.load() - CopiesBefore);
   munmap(SealedEvents, Page);
+  auto* EdgeEvents = static_cast<char*>(mmap(nullptr, 2 * Page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+  mprotect(EdgeEvents + Page, Page, PROT_READ);
+  ArgumentStorage EdgeReap;
+  uint64_t EdgeReapArgs[6] = {4, 3, 4, reinterpret_cast<uint64_t>(EdgeEvents + Page - 2 * sizeof(TestEvent)), 0, 0};
+  Call(Sys::SYSCALL_x64_io_getevents, EdgeReapArgs, &EdgeReap);
+  Show("io_getevents_writable_prefix", EdgeReapArgs[2]);
+  Show("io_getevents_writable_min", EdgeReapArgs[1]);
+  Show("io_getevents_writable_buffer", EdgeReap.EventBuffer.size() * sizeof(uint64_t) / sizeof(TestEvent));
+  munmap(EdgeEvents, 2 * Page);
   uint32_t Ring[8] = {0, 128, 0, 0, 0xa10a10a1, 1, 0, 32};
   uint64_t RingContext = reinterpret_cast<uint64_t>(Ring);
   ArgumentStorage Setup;
@@ -1207,7 +1254,23 @@ int main() {
   ArgumentStorage SealedSubmit;
   uint64_t SealedSubmitArgs[6] = {1, 1, reinterpret_cast<uint64_t>(HighIocbList), 0, 0, 0};
   Show("io_submit_read_only_result", Call(Sys::SYSCALL_x64_io_submit, SealedSubmitArgs, &SealedSubmit));
+  Show("io_submit_read_only_count", SealedSubmitArgs[1]);
+  Show("io_submit_read_only_passed", reinterpret_cast<const uint64_t*>(SealedSubmitArgs[2])[0] == BlocksHost);
   Show("io_submit_read_only_copies", IoCopyCount.load() - CopiesBefore);
+  FinishSyscallArguments(static_cast<uint64_t>(-EBADF), &SealedSubmit);
+  TestIocb Leading = ReadBlock;
+  uint64_t LeadingList[2] = {reinterpret_cast<uint64_t>(&Leading), Blocks};
+  ArgumentStorage LeadingSubmit;
+  uint64_t LeadingSubmitArgs[6] = {5, 2, reinterpret_cast<uint64_t>(LeadingList), 0, 0, 0};
+  Call(Sys::SYSCALL_x64_io_submit, LeadingSubmitArgs, &LeadingSubmit);
+  const auto* LeadingSent = reinterpret_cast<const uint64_t*>(LeadingSubmitArgs[2]);
+  Show("io_submit_read_only_after_copy", LeadingSubmitArgs[1] == 2 && FindIoCopyLocked(LeadingSent[0]) != nullptr && LeadingSent[1] == BlocksHost);
+  FinishSyscallArguments(1, &LeadingSubmit);
+  ArgumentStorage LeadingDestroy;
+  uint64_t LeadingDestroyArgs[6] = {5, 0, 0, 0, 0, 0};
+  Call(Sys::SYSCALL_x64_io_destroy, LeadingDestroyArgs, &LeadingDestroy);
+  FinishSyscallArguments(0, &LeadingDestroy);
+  Show("io_submit_read_only_after_copy_released", IoCopyCount.load() - CopiesBefore);
   Show("io_submit_read_only_untouched", std::memcmp(HighIocb, &HighExpected, sizeof(TestIocb)) == 0);
   Protect(Blocks, Page, PROT_READ | PROT_WRITE);
   HighIocb->Opcode = 1;
@@ -1220,7 +1283,33 @@ int main() {
   Show("io_submit_read_only_native_block", reinterpret_cast<const uint64_t*>(ReadOnlyNativeArgs[2])[0] == BlocksHost);
   Show("io_submit_read_only_native_copies", IoCopyCount.load() - CopiesBefore);
   Protect(Blocks, Page, PROT_READ | PROT_WRITE);
+  HighIocb->Opcode = 7;
+  HighIocb->Buffer = reinterpret_cast<uint64_t>(Scatter);
+  HighIocb->Bytes = 2;
+  HighIocb->Key = 4;
+  ArgumentStorage KeyedHigh;
+  uint64_t KeyedHighArgs[6] = {7, 1, reinterpret_cast<uint64_t>(HighIocbList), 0, 0, 0};
+  Call(Sys::SYSCALL_x64_io_submit, KeyedHighArgs, &KeyedHigh);
+  FinishSyscallArguments(1, &KeyedHigh);
+  Show("io_submit_high_key_accepted", HighIocb->Key);
+  HighIocb->Key = 4;
+  ArgumentStorage MovedHigh;
+  uint64_t MovedHighArgs[6] = {7, 1, reinterpret_cast<uint64_t>(HighIocbList), 0, 0, 0};
+  Call(Sys::SYSCALL_x64_io_submit, MovedHighArgs, &MovedHigh);
   Unmap(Blocks, Page);
+  void* ReusedPage = mmap(reinterpret_cast<void*>(BlocksHost), Page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+  Show("io_submit_key_reused_mapped", ReusedPage == reinterpret_cast<void*>(BlocksHost));
+  if (ReusedPage == reinterpret_cast<void*>(BlocksHost)) {
+    static_cast<TestIocb*>(ReusedPage)->Key = 4;
+    FinishSyscallArguments(1, &MovedHigh);
+    Show("io_submit_key_unmapped_skipped", static_cast<TestIocb*>(ReusedPage)->Key);
+    munmap(ReusedPage, Page);
+  }
+  ArgumentStorage KeyedDestroy;
+  uint64_t KeyedDestroyArgs[6] = {7, 0, 0, 0, 0, 0};
+  Call(Sys::SYSCALL_x64_io_destroy, KeyedDestroyArgs, &KeyedDestroy);
+  FinishSyscallArguments(0, &KeyedDestroy);
+  Show("io_submit_keyed_high_released", IoCopyCount.load() - CopiesBefore);
 
   auto* LowBlock = static_cast<TestIocb*>(mmap(nullptr, Page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
   *LowBlock = {};
@@ -2058,6 +2147,26 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertEqual(self.value("io_getevents_sealed_result"), self.efault())
         self.assertEqual(self.value("io_getevents_sealed_released"), 0)
 
+    def test_aio_reaps_only_into_writable_guest_events(self):
+        self.assertEqual(self.value("io_getevents_unwritable_native"), 1)
+        self.assertEqual(self.value("io_getevents_unwritable_result"), self.efault())
+        self.assertEqual(self.value("io_getevents_unwritable_kept"), 1)
+        self.assertEqual(self.value("io_getevents_writable_prefix"), 2)
+        self.assertEqual(self.value("io_getevents_writable_min"), 2)
+        self.assertEqual(self.value("io_getevents_writable_buffer"), 2)
+
+    def test_aio_keys_follow_the_kernel_through_the_first_rejection(self):
+        self.assertEqual(self.value("io_submit_rejected_key_cleared"), 1)
+        self.assertEqual(self.value("io_submit_unreached_key"), 9)
+        self.assertEqual(self.value("io_submit_first_rejected_key"), 0)
+        self.assertEqual(self.value("io_submit_rejected_released"), 1)
+
+    def test_aio_keys_are_stored_through_the_current_guest_mapping(self):
+        self.assertEqual(self.value("io_submit_high_key_accepted"), 0)
+        self.assertEqual(self.value("io_submit_key_reused_mapped"), 1)
+        self.assertEqual(self.value("io_submit_key_unmapped_skipped"), 4)
+        self.assertEqual(self.value("io_submit_keyed_high_released"), 0)
+
     def test_aio_rings_send_userspace_reapers_to_the_kernel(self):
         self.assertEqual(self.value("io_setup_magic"), 0)
         self.assertEqual(self.value("io_setup_header_kept"), 1)
@@ -2085,8 +2194,12 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertEqual(self.value("io_destroy_other_released"), 0)
 
     def test_read_only_control_blocks_fault_like_the_kernel(self):
-        self.assertEqual(self.value("io_submit_read_only_result"), self.efault())
+        self.assertEqual(self.value("io_submit_read_only_result"), 0)
+        self.assertEqual(self.value("io_submit_read_only_count"), 1)
+        self.assertEqual(self.value("io_submit_read_only_passed"), 1)
         self.assertEqual(self.value("io_submit_read_only_copies"), 0)
+        self.assertEqual(self.value("io_submit_read_only_after_copy"), 1)
+        self.assertEqual(self.value("io_submit_read_only_after_copy_released"), 0)
         self.assertEqual(self.value("io_submit_read_only_native_result"), 0)
         self.assertEqual(self.value("io_submit_read_only_native_block"), 1)
         self.assertEqual(self.value("io_submit_read_only_native_copies"), 0)
