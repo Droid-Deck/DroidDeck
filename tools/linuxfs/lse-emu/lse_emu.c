@@ -328,7 +328,7 @@ static int in_arena(uintptr_t a) {
 }
 static unsigned long hexv(const char **p);
 
-//Find a free 64 KiB-aligned hole within REACH of pc by walking /proc/self/maps called with the patch lock held, so the static buffers are safe
+// Find a free 64 KiB-aligned hole within REACH using the cached map snapshot.
 // Use the constructor-time mapping snapshot in the SIGILL path. mmap with
 // MAP_FIXED_NOREPLACE remains the authority if another thread changes mappings.
 static uintptr_t find_gap(uintptr_t pc, const uintptr_t *tr, int ntr) {
