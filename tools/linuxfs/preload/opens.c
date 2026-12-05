@@ -11,7 +11,6 @@
 #include <string.h>
 #include <sys/types.h>
 
-int dd_status_without_tracer(const char *path, int flags, const void *caller) __attribute__((visibility("hidden")));
 int dd_writable_retry(int dirfd, const char *path, int flags) __attribute__((visibility("hidden")));
 int dd_ntsync_open(const char *path, int flags) __attribute__((visibility("hidden")));
 const char *dd_oom_adj_redirect(const char *path, int writing) __attribute__((visibility("hidden")));
@@ -43,7 +42,7 @@ static int is_trace_marker(const char *path) {
           || strcmp(path, "/sys/kernel/debug/tracing/trace_marker") == 0);
 }
 
-static int open_from(const char *path, int flags, mode_t mode, const void *caller) {
+static int session_open(const char *path, int flags, mode_t mode) {
   int fd;
 
   if (is_trace_marker(path)) {
@@ -51,7 +50,6 @@ static int open_from(const char *path, int flags, mode_t mode, const void *calle
     return -1;
   }
   path = dd_oom_adj_redirect(path, (flags & O_ACCMODE) != O_RDONLY);
-  if ((fd = dd_status_without_tracer(path, flags, caller)) >= 0) return fd;
   if ((fd = dd_ntsync_open(path, flags)) != -2) return fd;
   if ((fd = dd_venc_open(path, flags)) != -2) return fd;
   if ((fd = dd_vdec_open(path, flags)) != -2) return fd;
@@ -66,7 +64,7 @@ static int open_from(const char *path, int flags, mode_t mode, const void *calle
   return dd_net_open(path, flags, fd);
 }
 
-static int openat_from(int dirfd, const char *path, int flags, mode_t mode, const void *caller) {
+static int session_openat(int dirfd, const char *path, int flags, mode_t mode) {
   int fd;
 
   if (is_trace_marker(path)) {
@@ -74,7 +72,6 @@ static int openat_from(int dirfd, const char *path, int flags, mode_t mode, cons
     return -1;
   }
   path = dd_oom_adj_redirect(path, (flags & O_ACCMODE) != O_RDONLY);
-  if ((fd = dd_status_without_tracer(path, flags, caller)) >= 0) return fd;
   if ((fd = dd_ntsync_open(path, flags)) != -2) return fd;
   if ((fd = dd_venc_open(path, flags)) != -2) return fd;
   if ((fd = dd_vdec_open(path, flags)) != -2) return fd;
@@ -96,7 +93,7 @@ int open(const char *path, int flags, ...) {
   va_start(ap, flags);
   mode = va_arg(ap, mode_t);
   va_end(ap);
-  return open_from(path, flags, mode, __builtin_return_address(0));
+  return session_open(path, flags, mode);
 }
 
 int openat(int dirfd, const char *path, int flags, ...) {
@@ -106,7 +103,7 @@ int openat(int dirfd, const char *path, int flags, ...) {
   va_start(ap, flags);
   mode = va_arg(ap, mode_t);
   va_end(ap);
-  return openat_from(dirfd, path, flags, mode, __builtin_return_address(0));
+  return session_openat(dirfd, path, flags, mode);
 }
 
 #ifdef __OFF_T_MATCHES_OFF64_T
@@ -120,7 +117,7 @@ int open64(const char *path, int flags, ...) {
   va_start(ap, flags);
   mode = va_arg(ap, mode_t);
   va_end(ap);
-  return open_from(path, flags | O_LARGEFILE, mode, __builtin_return_address(0));
+  return session_open(path, flags | O_LARGEFILE, mode);
 }
 
 int openat64(int dirfd, const char *path, int flags, ...) {
@@ -130,6 +127,6 @@ int openat64(int dirfd, const char *path, int flags, ...) {
   va_start(ap, flags);
   mode = va_arg(ap, mode_t);
   va_end(ap);
-  return openat_from(dirfd, path, flags | O_LARGEFILE, mode, __builtin_return_address(0));
+  return session_openat(dirfd, path, flags | O_LARGEFILE, mode);
 }
 #endif

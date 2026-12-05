@@ -83,6 +83,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import com.droiddeck.launcher.core.AppLanguage
 import com.droiddeck.launcher.core.DeviceSupport
 import com.droiddeck.launcher.core.DownloadSource
+import com.droiddeck.launcher.session.FullscreenMode
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.stores.download.StoreDownloadTier
 import com.droiddeck.launcher.R
@@ -522,11 +523,17 @@ internal fun SetupPanel(
                                         SessionPrefs.setOrientation(ctx, "desktop", value)
                                     },
                                 )
-                                ToggleRow(
-                                    host, "launcher-fullscreen", stringResource(R.string.setup_fullscreen),
-                                    if (s.launcherFullscreen) stringResource(R.string.setup_fullscreen_on) else stringResource(R.string.setup_fullscreen_off),
-                                    s.launcherFullscreen,
-                                ) { a.onLauncherFullscreen(it) }
+                                val fullscreenModes = FullscreenMode.entries.map { it to stringResource(it.label) }
+                                ChoiceRow(
+                                    host, "launcher-fullscreen", stringResource(R.string.setup_launcher_fullscreen),
+                                    stringResource(R.string.setup_fullscreen_on),
+                                    fullscreenModes, s.launcherFullscreenMode, onPick = a.onLauncherFullscreenMode,
+                                )
+                                ChoiceRow(
+                                    host, "session-fullscreen", stringResource(R.string.setup_session_fullscreen),
+                                    stringResource(R.string.setup_fullscreen_on),
+                                    fullscreenModes, s.sessionFullscreenMode, onPick = a.onSessionFullscreenMode,
+                                )
                                 ToggleRow(
                                     host, "page-swipe", stringResource(R.string.setup_page_swipe),
                                     stringResource(R.string.setup_page_swipe_hint), PageSwipe.on,

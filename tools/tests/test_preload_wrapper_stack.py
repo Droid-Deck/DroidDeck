@@ -8,7 +8,6 @@ PRELOAD = Path(__file__).resolve().parents[1] / "linuxfs/preload"
 LIMIT = 1024
 WRAPPERS = {
     "descriptor.c": ("dd_descriptor_unlink", "dd_descriptor_rmdir", "dd_descriptor_remove", "dd_descriptor_rename"),
-    "tracer.c": ("dd_status_without_tracer",),
 }
 
 

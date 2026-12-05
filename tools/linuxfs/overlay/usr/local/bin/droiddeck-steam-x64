@@ -805,7 +805,6 @@ export STEAM_RUNTIME=1
 [ -d "$X64_HOME/steamrt-shim/bin" ] && export PATH=$X64_HOME/steamrt-shim/bin:$PATH
 export LD_LIBRARY_PATH=$STEAM_X64/steamrt64:$STEAM_X64/steamrt64/panorama:$X64_HOME/steamrt-libs
 export STEAM_STEAMRT_RECURSION_GUARD=1
-export DD_WEBHELPER_HIDE_TRACER=1
 }
 
 x64_manifest_version() {

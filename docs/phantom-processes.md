@@ -522,11 +522,8 @@ the old behavior and the old requirement.
      Steam client under FEX (14, against 55 without the handoff), Splinter Cell through Ubisoft
      Connect (14, against 65), Star Wars: Galaxy of Heroes (EA, 14), 9 Years of Shadows (GOG, 14),
      run mode with 40 background jobs (1), the desktop at rest (17–20) and
-     with a terminal's 40 background jobs (20). PRoot sessions keep the old behavior and still need
-     the developer option: with the limit on, Android killed 30 of their processes and the session
-     failed;
-   - Wine-heavy launchers and anti-cheat;
-   - a settings switch for `childProcessHandoff`.
+     with a terminal's 40 background jobs (20).
+   - Wine-heavy launchers and anti-cheat.
 7. A (the isolated tier) only if B stops working on a future Android; it needs a file and socket
    broker and keeps the GPU outside.
 
