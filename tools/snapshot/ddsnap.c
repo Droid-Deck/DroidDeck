@@ -1539,21 +1539,24 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
     if (count != before) again = 1;
   }
   set.magic = SNAP_MAGIC;
-  set.nprocs = count;
-  set.root = -1;
-  for (int i = 0; i < count; i++)
-    if (list[i] == dump_root) set.root = i;
-  if (dump_root > 0 && set.root < 0) say("the session's root %d is not among the processes saved", dump_root);
   objdata = open_out(dir, "objects.data");
   for (int i = 0; i < count; i++) {
     struct snap_proc *p = &procs[i];
     target = list[i];
-    p->vpid = target;
-    p->vk_control = vk_controls[i];
     char path[PATH_LEN + 32];
     snprintf(path, sizeof(path), "/proc/%d/mem", target);
     mem_fd = (int)syscall(SYS_openat, AT_FDCWD, path, O_RDWR | O_CLOEXEC, 0);
-    if (mem_fd < 0) die("open %s", path);
+    if (mem_fd < 0 && !process_alive(target)) {
+      // killed while the session was being saved (Android's low-memory killer): the rest is still a session
+      say("process %d ended while being saved: left out", target);
+      list[i] = list[--count];
+      vk_controls[i] = vk_controls[count];
+      i--;
+      continue;
+    }
+    if (mem_fd < 0) die("open %s: %s", path, strerror(-mem_fd));
+    p->vpid = target;
+    p->vk_control = vk_controls[i];
     pid_fd = (int)syscall(SYS_pidfd_open, target, 0);
     if (pid_fd < 0) die("pidfd of %d", target);
     find_svc();
@@ -1591,6 +1594,11 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
     syscall(SYS_close, pid_fd);
     say("dumped %d (%s): %d threads, %d mappings, %d fds", target, p->comm, nthreads, nvmas, nfds);
   }
+  set.nprocs = count;
+  set.root = -1;
+  for (int i = 0; i < count; i++)
+    if (list[i] == dump_root) set.root = i;
+  if (dump_root > 0 && set.root < 0) say("the session's root %d is not among the processes saved", dump_root);
   for (int i = 0; i < count; i++) {
     procs[i].parent = -1;
     for (int j = 0; j < count; j++)
