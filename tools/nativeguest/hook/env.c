@@ -38,7 +38,6 @@ static char **clean_env_for_system(char *const envp[]) {
         new_env[dst++] = strdup("PATH=/system/bin:/system/xbin:/sbin:/vendor/bin");
     }
     new_env[dst] = NULL;
-    free(filtered_host_chain);
     return new_env;
 }
 
@@ -377,6 +376,7 @@ static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const
         new_env[dst++] = strdup("DEBCONF_NONINTERACTIVE_SEEN=true");
     }
     new_env[dst] = NULL;
+    free(filtered_host_chain);
     return new_env;
 }
 
