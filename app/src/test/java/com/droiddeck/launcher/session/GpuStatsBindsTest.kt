@@ -13,7 +13,7 @@ class GpuStatsBindsTest {
     @Test fun feedsWithNoValueYetAreStillBound() {
         val dir = tmp.newFolder("kgsl-3d0")
         GpuStatsComponent.createMissing(listOf(File(dir, "perf_now"), File(dir, "cur_freq")))
-        val binds = GpuStatsComponent(dir, tmp.root).binds()
+        val binds = GpuStatsComponent(dir, tmp.root, kgsl = true).binds()
         assertTrue(binds.contains(File(dir, "perf_now").path + ":" + GpuStatsComponent.MSM_LOAD))
         assertTrue(binds.contains(File(dir, "cur_freq").path + ":" + GpuStatsComponent.MSM_CLOCK))
     }
