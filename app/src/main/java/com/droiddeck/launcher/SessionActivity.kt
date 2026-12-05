@@ -1642,7 +1642,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             screenEffectsTarget = screenEffectsTarget,
             screenEffectsTargets = screenEffectsTargetOptions(),
             screenEffectsCanDelete = screenEffectsProfileIdForTarget(screenEffectsTarget)?.let {
-                SessionPrefs.hasScreenEffectsOverride(this@SessionActivity, it)
+                SessionPrefs.hasScreenEffectsOverride(this@SessionActivity, it) ||
+                    SessionPrefs.hasScreenEffectsUpscalerOverride(this@SessionActivity, it)
             } == true,
             cardboard = cardboard,
             cardboardSensor = hasRotationSensor,
