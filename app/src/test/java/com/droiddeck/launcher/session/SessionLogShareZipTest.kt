@@ -144,6 +144,33 @@ class SessionLogShareZipTest {
         }
     }
 
+    @Test fun theEasyAntiCheatLauncherLogsFromGamePrefixesComeAlong() {
+        val session = File(LinuxRuntime.logDir(app), "2026-12-05-09-steam").apply { mkdirs() }
+        val out = File(app.getExternalFilesDir(null), "agent-logs/anticheat")
+        val prefix = File(SessionPrefs.steamRoot(app, SessionPrefs.activeSteamClientArch(app)), "steamapps/compatdata/976730")
+        try {
+            File(session, "session.log").writeText("booted\n")
+            val eac = File(prefix, "pfx/drive_c/users/steamuser/AppData/Roaming/EasyAntiCheat/b1d0a8c3").apply { mkdirs() }
+            File(eac, "anticheatlauncher.log").writeText("[Error] Launch Error: 261\n")
+            File(eac, "old.log").apply {
+                writeText("stale\n")
+                setLastModified(System.currentTimeMillis() - TimeUnit.DAYS.toMillis(30))
+            }
+
+            val zip = EnhancedSessionLogShare.createLegacy(app, session, outputDirectory = out)!!
+            ZipFile(zip).use { archive ->
+                val logs = archive.entries().toList().filter { it.name.startsWith("anticheat/976730/") }
+                assertEquals(1, logs.size)
+                assertTrue(logs.single().name.endsWith("/anticheatlauncher.log"))
+                assertTrue(archive.getInputStream(logs.single()).bufferedReader().readText().contains("Launch Error: 261"))
+            }
+        } finally {
+            out.deleteRecursively()
+            session.deleteRecursively()
+            prefix.deleteRecursively()
+        }
+    }
+
     @Test fun everyTextFileInTheZipIsScrubbedAndTheStoresAndToolsLogsComeAlong() {
         val logs = LinuxRuntime.logDir(app)
         val session = File(logs, "2026-10-08-01-steam").apply { mkdirs() }
