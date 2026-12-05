@@ -1785,7 +1785,7 @@ class SessionService : Service() {
             return
         }
         if (SessionState.suspended) {
-            resumeSession()
+            resumeSession(restartRecovery = false)
             mainHandler.postDelayed(flushSteamGame, GAME_LAUNCH_RETRY_MS)
             return
         }
@@ -1954,7 +1954,7 @@ class SessionService : Service() {
     private fun steamGameRunning(gameId: String): Boolean =
         SteamGameProcess.running(gameId)
 
-    private fun resumeSession(panelVisible: Boolean = true) {
+    private fun resumeSession(panelVisible: Boolean = true, restartRecovery: Boolean = true) {
         if (SessionState.suspended) SessionState.resumeRequested = true
         if (panelVisible) activityVisible = true
         screenOn = readScreenOn()
@@ -1966,6 +1966,7 @@ class SessionService : Service() {
         completeNativeSleep()
         completeSteamSleep()
         suspendAttemptFailed = false
+        if (restartRecovery) resumeRecovery.reset()
         updateSuspendPolicy()
     }
 
@@ -2184,9 +2185,11 @@ class SessionService : Service() {
             controller.cancelFreeze()
         }
         if (shouldSuspend && SessionState.suspended && !suspendOperationPending) SessionState.resumeRequested = false
-        // A session still held after a failed suspend or resume is released by paced resumes, whatever the latch.
-        val recovering = suspendAttemptFailed && SessionState.suspended && !shouldSuspend &&
-            resumeRecovery.due(SystemClock.elapsedRealtime())
+        // A session still held after a failed suspend or resume is released by paced resumes, whatever clears or
+        // sets the latch; only an explicit resume (resumeSession) restarts the pacing.
+        val held = SessionState.suspended && SessionState.resumeFailed && !shouldSuspend
+        if (!suspendOperationPending && resumeRecovery.holds(held, SystemClock.elapsedRealtime())) return
+        val recovering = suspendAttemptFailed && held
         if (suspendOperationPending || (suspendAttemptFailed && !recovering) || shouldSuspend == SessionState.suspended) return
         val gen = sessionGen
         suspendOperationPending = true
@@ -2242,6 +2245,7 @@ class SessionService : Service() {
             acquireLocks()
             SessionState.resuming = true
             controller.resume { success ->
+                val lost = !success && controller.guestLost
                 mainHandler.post {
                     if (gen != sessionGen || !SessionState.running) return@post
                     suspendOperationPending = false
@@ -2254,6 +2258,17 @@ class SessionService : Service() {
                         resumeRecovery.reset()
                         mainHandler.removeCallbacks(retryResume)
                         SessionEvents.transition(SessionEvents.resumePhase(), "session.resumed")
+                        refreshNotification()
+                    } else if (lost) {
+                        // Everything was continued, but a game ended without its memory back: no retry restores
+                        // it, and the failure stays reported.
+                        SessionState.suspended = false
+                        SessionState.resumeFailures++
+                        SessionState.resumeFailed = true
+                        resumeRecovery.reset()
+                        mainHandler.removeCallbacks(retryResume)
+                        SessionEvents.record("session.resume_lost_guest")
+                        Log.w(TAG, "a game ended before its memory was read back from storage")
                         refreshNotification()
                     } else {
                         suspendAttemptFailed = true

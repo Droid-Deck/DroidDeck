@@ -61,6 +61,14 @@ internal class SessionSuspendController(
     private var counterUnpublished = false
     // Spilled targets whose positive answer was taken (and its acknowledgement removed).
     private var spillWritten = emptyList<ProcessRecord>()
+    // Taken into the restore wait by this resume: alive then, so one that ends without its memory back is lost.
+    private var adopted = emptyList<ProcessRecord>()
+    // Released by this attempt on a late answer of 0 or a cancellation: not lost if they end afterwards.
+    private var answeredLate = emptyList<ProcessRecord>()
+
+    // The last restore wait saw a spilled process end without its memory back: retrying cannot bring it back.
+    @Volatile var guestLost = false
+        private set
 
     // A failed freeze that could not return every process to running: only a resume releases them.
     @Volatile var rollbackPending = false
@@ -118,6 +126,8 @@ internal class SessionSuspendController(
                 if (complete && frozenSince == null) frozenSince = nowNanos()
                 if (!complete) {
                     // A spilled process is back only once its helper has read it back: until then a resume retries.
+                    adopted = emptyList()
+                    answeredLate = emptyList()
                     val running = startedAlive()
                     if (restoreSafely(frozen) && awaitRestored(running)) frozen = emptyList()
                     runAudio(resumeAudio)
@@ -138,8 +148,11 @@ internal class SessionSuspendController(
         submit({
             val records = frozen
             val advancedTo = advanceClock()
-            runAudio(resumeAudio)
+            guestLost = false
+            adopted = emptyList()
+            answeredLate = emptyList()
             val running = startedAlive()
+            runAudio(resumeAudio)
             val resumed = restoreSafely(records)
             if (resumed) {
                 frozen = emptyList()
@@ -385,7 +398,16 @@ internal class SessionSuspendController(
     private fun settled(control: File, record: ProcessRecord): Boolean {
         val ack = readAck(ackFile(control, "ack", record))
         return readAck(ackFile(control, "restored", record)) != null || ack == 0L || ack == SPILL_CANCELLED ||
-            isGone(record)
+            ended(record)
+    }
+
+    // Gone, or every thread has exited and only an unreaped zombie is left.
+    private fun ended(record: ProcessRecord): Boolean {
+        if (isGone(record)) return true
+        val tasks = File(procRoot, "${record.pid}/task").listFiles()?.filter { it.name.toIntOrNull() != null } ?: return false
+        return tasks.all { entry ->
+            try { readStat(File(entry, "stat"))[0].first().let { it == 'Z' || it == 'X' } } catch (_: IOException) { false }
+        }
     }
 
     // Settled targets stop being tracked; one that fell back to zram late is read back like any paged-out one.
@@ -418,6 +440,7 @@ internal class SessionSuspendController(
             ack == 0L || ack == SPILL_CANCELLED
         }
         if (answered.isNotEmpty()) {
+            answeredLate = (answeredLate + answered).distinct()
             spilledTargets = spilledTargets.filterNot { it in answered }
             release(control, answered)
         }
@@ -454,10 +477,13 @@ internal class SessionSuspendController(
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         }
-        val lost = running.filter { record ->
+        val lost = (running + adopted).distinct().filterNot { it in answeredLate }.filter { record ->
             val ack = readAck(ackFile(control, "ack", record))
-            isGone(record) && readAck(ackFile(control, "restored", record)) == null && ack != 0L && ack != SPILL_CANCELLED
+            ended(record) && readAck(ackFile(control, "restored", record)) == null && ack != 0L && ack != SPILL_CANCELLED
         }
+        adopted = emptyList()
+        answeredLate = emptyList()
+        guestLost = lost.isNotEmpty()
         if (targets.isNotEmpty()) {
             release(control, targets.filterNot { it in waiting })
             spilledTargets = waiting.toList()
@@ -471,12 +497,26 @@ internal class SessionSuspendController(
     // dies first has its owner killed).
     private fun detached(control: File, record: ProcessRecord, untraced: MutableMap<ProcessRecord, Long>): Boolean {
         if (record !in spillWritten && (readAck(ackFile(control, "ack", record)) ?: 0L) <= 0L) return false
+        // The helper detaches thread by thread, so every live thread must be out of its trace.
         val current = try { readProcess(record.pid) } catch (_: IOException) { null }
-        if (current == null || current.started != record.started || current.tracer != 0) {
+        if (current == null || current.started != record.started || ended(record) || anyThreadTraced(record)) {
             untraced.remove(record)
             return false
         }
         return nowMillis() - untraced.getOrPut(record) { nowMillis() } >= MARKER_GRACE_MS
+    }
+
+    private fun anyThreadTraced(record: ProcessRecord): Boolean {
+        val tasks = File(procRoot, "${record.pid}/task").listFiles() ?: return true
+        return tasks.any { entry ->
+            entry.name.toIntOrNull() != null && try {
+                File(entry, "status").useLines { lines ->
+                    lines.firstOrNull { it.startsWith("TracerPid:") }?.substringAfter(':')?.trim()?.toIntOrNull() != 0
+                }
+            } catch (_: IOException) {
+                File(entry, "stat").exists()
+            }
+        }
     }
 
     // Started or written spills of processes alive now: one of them that ends without its memory back is lost.
@@ -484,7 +524,7 @@ internal class SessionSuspendController(
         val control = zramControl ?: return emptyList()
         return (spilledTargets + spillAsked.filter { ackFile(control, "ack", it).exists() }).distinct().filter {
             val ack = readAck(ackFile(control, "ack", it))
-            ack != 0L && ack != SPILL_CANCELLED && !isGone(it)
+            ack != 0L && ack != SPILL_CANCELLED && !ended(it)
         }
     }
 
@@ -645,8 +685,9 @@ internal class SessionSuspendController(
     // that answered in time.
     private fun adoptStartedSpills(asked: List<ProcessRecord>) {
         val control = zramControl ?: return
-        val started = asked.filter { it !in spilledTargets && ackFile(control, "ack", it).exists() && !isGone(it) }
+        val started = asked.filter { it !in spilledTargets && ackFile(control, "ack", it).exists() && !ended(it) }
         if (started.isNotEmpty()) spilledTargets = spilledTargets + started
+        adopted = started
     }
 
     private fun restoreSafely(records: List<ProcessRecord>): Boolean = try {

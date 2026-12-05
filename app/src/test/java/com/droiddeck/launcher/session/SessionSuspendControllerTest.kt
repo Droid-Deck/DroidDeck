@@ -337,6 +337,64 @@ class SessionSuspendControllerTest {
             }
         }
         fixture.controller.resume { assertFalse(it) }
+        assertTrue(fixture.controller.guestLost)
+    }
+
+    @Test fun aSpillThatStartsDuringTheResumeAndIsLostFailsIt() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.handlerReplaced = true
+        fixture.controller.freeze(pageOut = true, spill = true) { }
+        // after the resume took its snapshot, before it publishes the count
+        fixture.onAudioResume = {
+            fixture.startLateSpill()
+            fixture.readBackKills = true
+        }
+        fixture.controller.resume { assertFalse(it) }
+        assertTrue(fixture.controller.guestLost)
+    }
+
+    @Test fun aGuestThatFellBackLateAndEndedIsNotLost() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.spillSilent = true
+        fixture.controller.freeze(pageOut = true, spill = true) { }
+        fixture.onAudioResume = {
+            File(fixture.control.parentFile, ".dd-zram.ack.$GAME").writeText("0")
+            fixture.game.threads.forEach { it.state = 'Z' }
+            fixture.sync()
+        }
+        fixture.controller.resume { assertTrue(it) }
+        assertFalse(fixture.controller.guestLost)
+    }
+
+    @Test fun aSpilledGuestKilledByAFailedReadBackIsLostWhileStillAZombie() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.game.tracer = HELPER
+        fixture.sync()
+        fixture.controller.freeze(pageOut = true, spill = true) { assertTrue(it) }
+        fixture.readBackKills = true
+        fixture.controller.resume { assertFalse(it) }
+        assertTrue(fixture.controller.guestLost)
+        assertTrue(fixture.game.threads.all { it.state == 'Z' })
+    }
+
+    @Test fun theMarkerlessFallbackWaitsForEveryThreadToLeaveTheTrace() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.game.tracer = HELPER
+        fixture.sync()
+        fixture.markerFails = true
+        fixture.workerStaysTraced = true
+        fixture.controller.freeze(pageOut = true, spill = true) { assertTrue(it) }
+        var called = false
+        fixture.controller.resume {
+            assertTrue(it)
+            assertTrue(fixture.workerReleaseAt < 0)
+            called = true
+        }
+        assertTrue(called)
     }
 
     @Test fun aRefreezeStopsAGuestThatOnlyItsHelperStillHolds() {
@@ -807,7 +865,7 @@ class SessionSuspendControllerTest {
     private fun fixture(count: Int, executor: QueueExecutor = InlineExecutor()) =
         Fixture(temporary.newFolder(), temporary.newFolder(), count, executor)
 
-    private data class Task(val tid: Int, var started: Long, var state: Char, var cpu: Long = 0)
+    private data class Task(val tid: Int, var started: Long, var state: Char, var cpu: Long = 0, var tracer: Int? = null)
     private data class Group(val pid: Int, var parent: Int, var tracer: Int, val threads: MutableList<Task>)
     private data class SentSignal(val pid: Int, val signal: Int)
 
@@ -829,6 +887,7 @@ class SessionSuspendControllerTest {
         var emptyGameTasks = false
         var rootGone = false
         var afterSleep: (() -> Unit)? = null
+        var onAudioResume: (() -> Unit)? = null
         val control = File(tmp, ".dd-zram")
         val clock = File(tmp, ".dd-clock")
         var clockAtContinue: Long? = null
@@ -852,6 +911,9 @@ class SessionSuspendControllerTest {
         val resumeAtContinue = mutableListOf<String?>()
         var lateSpillSeesTheCount = false
         var markerFails = false
+        var workerStaysTraced = false
+        var workerReleaseAt = -1L
+        var readBackKills = false
         var readBacks = 0
         val gameResident get() = gameResidentKb
         private var spilling = false
@@ -866,7 +928,7 @@ class SessionSuspendControllerTest {
         private val resume = File(tmp, ".dd-zram.resume")
         private var continuing = false
         val controller = SessionSuspendController(
-            { rootPid }, { helpers }, { audioSuspends++ }, { audioResumes++ },
+            { rootPid }, { helpers }, { audioSuspends++ }, { audioResumes++; onAudioResume?.invoke() },
             proc, ::signal, ::threadSignal, ::sleep, { now }, executor,
             zramControl = control,
             clockControl = clock,
@@ -953,6 +1015,10 @@ class SessionSuspendControllerTest {
                 restoredPending = false
                 if (!markerFails) File(control.parentFile, "${control.name}.restored.$GAME").writeText("120")
             }
+            if (workerReleaseAt in 0..now) {
+                game.threads.last().tracer = null
+                workerReleaseAt = -1L
+            }
             if (!restoring || count == spilledBase) return
             if (countSeenAt < 0) {
                 countSeenAt = now
@@ -960,9 +1026,20 @@ class SessionSuspendControllerTest {
             }
             if (now - countSeenAt < restoreDelayMs) return
             restoring = false
+            if (readBackKills) {
+                // the helper kills its owner on a failed read-back; nobody has reaped it yet
+                game.tracer = 0
+                game.threads.forEach { it.state = 'Z' }
+                countSeenAt = -1L
+                return
+            }
             readBacks++
             gameResidentKb = 4_000_000L
             if (markerFails) game.tracer = 0
+            if (markerFails && workerStaysTraced) {
+                game.threads.last().tracer = HELPER
+                workerReleaseAt = now + 3_000L
+            }
             if (!gameContinued) releasedBeforeContinue = true
             releaseGame()
             restoredPending = true
@@ -1034,6 +1111,7 @@ class SessionSuspendControllerTest {
                 for (task in group.threads) {
                     val entry = File(taskDir, task.tid.toString()).apply { mkdirs() }
                     File(entry, "stat").writeText(stat(group, task))
+                    File(entry, "status").writeText("TracerPid: ${task.tracer ?: group.tracer}\n")
                 }
             }
         }

@@ -10,6 +10,9 @@ internal class SuspendRecovery(
 
     fun due(now: Long): Boolean = attempts < maxAttempts && now >= nextAt
 
+    // Whether a session that is still held must wait instead of starting another resume now.
+    fun holds(held: Boolean, now: Long): Boolean = held && !due(now)
+
     // The delay before the next attempt is due, or null when no attempt is left.
     fun failed(now: Long): Long? {
         attempts++
