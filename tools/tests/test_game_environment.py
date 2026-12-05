@@ -24,6 +24,65 @@ STATE = tempfile.TemporaryDirectory()
 COMPAT["main"].__globals__["COMPAT_DIR"] = STATE.name
 
 
+class FollowSteamFexTest(unittest.TestCase):
+    fallback = {"FEX_TSOENABLED": "1", "FEX_MULTIBLOCK": "1", "FEX_X87REDUCEDPRECISION": "1"}
+    steam = {"SteamAppId": "42", "STEAM_FEX_TSOENABLED": "0", "STEAM_FEX_MULTIBLOCK": "0"}
+
+    def options(self, env=None, config=None, fixes=None, app_id="42", steam_proton=True):
+        result = MODULE["apply_config"](env or {}, {"version": 1, "followSteamFex": self.fallback, **(config or {})},
+                                        app_id, fixes, steam_proton=steam_proton)
+        return {key: value for key, value in result.items() if key.startswith("FEX_")}
+
+    def test_defaults_apply_only_valid_per_flag_hints_for_matching_steam_games(self):
+        self.assertEqual(self.options(self.steam), dict(self.fallback, FEX_TSOENABLED="0", FEX_MULTIBLOCK="0"))
+        self.assertEqual(self.options({**self.steam, "STEAM_FEX_MULTIBLOCK": "unknown"}),
+                         dict(self.fallback, FEX_TSOENABLED="0"))
+        self.assertEqual(self.options({"SteamAppId": "42", "STEAM_FEX_TSOENABLED": "2"}), self.fallback)
+
+    def test_non_steam_and_mismatched_app_ids_use_fallback(self):
+        self.assertEqual(self.options(self.steam, steam_proton=False), self.fallback)
+        self.assertEqual(self.options(self.steam, app_id="99"), self.fallback)
+        self.assertEqual(self.options({**self.steam, "DROIDDECK_DIRECT_PROTON": "1"}), self.fallback)
+        self.assertEqual(self.options({**self.steam, "SteamAppId": "2147483648"}, app_id="2147483648"), self.fallback)
+
+    def test_steam_local_override_precedes_hints_without_mistaking_unknown_flags_for_off(self):
+        local = {**self.steam, "STEAM_FEX_MULTIBLOCK": "1", "STEAM_COMPAT_FEX_CONFIG": "TSOEnabled:1"}
+        self.assertEqual(self.options(local), dict(self.fallback, FEX_MULTIBLOCK="0"))
+        self.assertEqual(self.options({**local, "STEAM_COMPAT_FEX_CONFIG": "Unknown:1"}),
+                         dict(self.fallback, FEX_TSOENABLED="0"))
+
+    def test_dd_manual_settings_and_known_fixes_keep_their_precedence(self):
+        config = {"shared": {"FEX_TSOENABLED": "1"}, "games": {"42": {"FEX_MULTIBLOCK": None}}}
+        result = self.options(self.steam, config, {"FEX_X87REDUCEDPRECISION": "0"})
+        self.assertEqual(result, {"FEX_TSOENABLED": "1", "FEX_X87REDUCEDPRECISION": "0"})
+
+    def test_an_existing_fex_app_config_is_not_replaced_or_masked_by_the_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fex_config = Path(tmp) / "fex.json"
+            fex_config.write_text('{"Config":{"TSOEnabled":"0"}}')
+            result = self.options({**self.steam, "FEX_APP_CONFIG": str(fex_config)}, fixes={"FEX_MULTIBLOCK": "1"})
+            self.assertEqual(result, {"FEX_APP_CONFIG": str(fex_config), "FEX_MULTIBLOCK": "1"})
+            self.assertEqual(json.loads(fex_config.read_text()), {"Config": {"TSOEnabled": "0"}})
+
+    def test_real_game_wrapper_delivers_steam_values_only_for_the_proton_game_verb(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            config = home / ".config/droiddeck/game-environment.json"
+            config.parent.mkdir(parents=True)
+            config.write_text(json.dumps({"version": 1, "followSteamFex": self.fallback}))
+            probe = home / "proton"
+            probe.write_text("#!" + sys.executable + "\nimport os\nprint(os.getenv('FEX_TSOENABLED', 'unset'))\n")
+            probe.chmod(0o755)
+            env = {**os.environ, **self.steam, "HOME": tmp, "DROIDDECK_FASTEST_CORES": "0",
+                   "STEAM_COMPAT_DATA_PATH": str(home / "compatdata/42")}
+            env.pop("FEX_TSOENABLED", None)
+            for verb, direct, expected in (("waitforexitandrun", "0", "0"), ("waitforexitandrun", "1", "1"), ("run", "0", "unset")):
+                with self.subTest(verb=verb, direct=direct):
+                    output = subprocess.check_output([sys.executable, str(BIN / "droiddeck-game-env"), str(probe), verb, "game.exe"],
+                                                     env={**env, "DROIDDECK_DIRECT_PROTON": direct}, text=True)
+                    self.assertEqual(output.strip(), expected)
+
+
 class ProducerAcquireGameEnvironmentTest(unittest.TestCase):
     def test_prefixed_opt_in_enters_only_the_game_environment(self):
         key = "DROIDDECK_GAME_FRAME_ACQUIRE"

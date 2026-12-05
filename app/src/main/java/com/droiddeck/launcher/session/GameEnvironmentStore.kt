@@ -3,6 +3,7 @@ package com.droiddeck.launcher.session
 import android.content.Context
 import android.util.AtomicFile
 import android.util.Log
+import com.droiddeck.launcher.core.FexPreset
 import com.droiddeck.launcher.core.GameEnvironment
 import com.droiddeck.launcher.core.TextureFiltering
 import com.droiddeck.launcher.runtime.LinuxRuntime
@@ -114,8 +115,13 @@ object GameEnvironmentStore {
     ) {
         publishGameCores(context)
         val stored = config ?: read(context)
-        val resolved = GameEnvironment.withKnownGames(stored).copy(shared = GameEnvironment.defaults(SessionPrefs.fexPreset(context), SessionPrefs.forceSsbs(context)) + stored.shared)
+        val preset = SessionPrefs.fexPreset(context)
+        val resolved = GameEnvironment.withKnownGames(stored).copy(shared = GameEnvironment.defaults(preset, SessionPrefs.forceSsbs(context)) + stored.shared)
         val json = encode(resolved)
+        // Keep preset values separate from raw shared overrides so the guest can replace only defaults.
+        if (preset == FexPreset.FOLLOW_STEAM) {
+            json.put("followSteamFex", JSONObject(FexPreset.environment(FexPreset.FOLLOW_STEAM_FALLBACK)))
+        }
         val dxvk = TextureFiltering.dxvkOptions(
             SessionPrefs.textureAnisotropy(context), SessionPrefs.textureLodBias(context),
             TextureFiltering.autoLodBias(SessionState.upscaleRatio),

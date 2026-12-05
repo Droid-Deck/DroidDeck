@@ -61,7 +61,8 @@ object GameEnvironment {
     }
 
     fun effective(config: Config, preset: String, scope: String, forceSsbs: Boolean = false): Map<String, String?> =
-        defaults(preset, forceSsbs) + config.shared + if (scope.isEmpty()) emptyMap() else knownGames[scope].orEmpty() + config.games[scope].orEmpty()
+        defaults(if (preset == FexPreset.FOLLOW_STEAM) FexPreset.FOLLOW_STEAM_FALLBACK else preset, forceSsbs) +
+            config.shared + if (scope.isEmpty()) emptyMap() else knownGames[scope].orEmpty() + config.games[scope].orEmpty()
 
     /**
      * What some Steam games need here whatever the shared settings say; the game's own settings still win.
@@ -89,7 +90,7 @@ object GameEnvironment {
         require(scope.isNotEmpty() && validScope(scope))
         val entries = config.games[scope].orEmpty()
         if (FexPreset.environmentKeys.none(entries::containsKey)) return null
-        return FexPreset.all.firstOrNull { preset ->
+        return FexPreset.forGame.firstOrNull { preset ->
             val expected = presetFor(scope, preset.id)
             FexPreset.environmentKeys.all { key -> entries.containsKey(key) && entries[key] == expected[key] }
         }?.id ?: CUSTOM_FEX_PRESET
@@ -97,7 +98,7 @@ object GameEnvironment {
 
     fun withGameFexPreset(config: Config, scope: String, preset: String?): Config {
         require(scope.isNotEmpty() && validScope(scope))
-        require(preset == null || FexPreset.all.any { it.id == preset })
+        require(preset == null || FexPreset.forGame.any { it.id == preset })
         val entries = config.entries(scope).filterKeys { it !in FexPreset.environmentKeys }.toMutableMap()
         if (preset != null) {
             val values = presetFor(scope, preset)

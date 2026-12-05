@@ -1228,7 +1228,7 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
         if (fex == com.droiddeck.launcher.core.GameEnvironment.CUSTOM_FEX_PRESET) {
             MenuItem(custom, checked = true, enabled = false) {}
         }
-        com.droiddeck.launcher.core.FexPreset.all.forEach { option ->
+        com.droiddeck.launcher.core.FexPreset.forGame.forEach { option ->
             MenuItem(stringResource(option.label), checked = fex == option.id, enabled = ready, detail = stringResource(option.detail)) {
                 host.open = key
                 save { com.droiddeck.launcher.session.GameEnvironmentStore.setGameFexPreset(it, scope, option.id) }
