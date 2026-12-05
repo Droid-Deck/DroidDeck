@@ -55,6 +55,12 @@ VkImage g_current = VK_NULL_HANDLE;
 VkImageView g_current_view = VK_NULL_HANDLE;
 uint64_t g_current_sequence = 0;
 bool g_pair_pending = false;
+// The interpolator keeps per-pair work and the prepared Real by sequence. A pass dropped after recording
+// Interpolate never ran on the GPU, so the next pair is recorded with unknown sequences (a full record, no
+// reuse of what the dropped pass would have prepared); phases inside one recording still share their work.
+bool g_interpolate_uncommitted = false;
+bool g_record_stale = false;
+bool g_pair_anonymous = false;
 
 // Pacing. The compositor presents a pair's generated frames and its real frame back to back in FIFO,
 // so they reach the panel on consecutive refreshes right after the tick that drew them.
@@ -540,6 +546,8 @@ void zfg_process(VkCommandBuffer cmd, VkImage source, VkImageView source_view,
     g_current_view = source_view;
     g_current_sequence = sequence;
     g_pair_pending = true;
+    g_pair_anonymous = g_record_stale;
+    g_record_stale = false;
 }
 
 void zfg_generate(VkCommandBuffer cmd, uint32_t index, uint32_t count,
@@ -564,6 +572,8 @@ void zfg_generate(VkCommandBuffer cmd, uint32_t index, uint32_t count,
     result.width = width; result.height = height;
     result.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                    VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    if (g_pair_anonymous) previous.sequence = current.sequence = 0;
+    g_interpolate_uncommitted = true;
 
     const zerofg::Status status =
         g_interpolator->Interpolate(cmd, index, previous, current, phase, result);
@@ -579,6 +589,7 @@ void zfg_generate(VkCommandBuffer cmd, uint32_t index, uint32_t count,
 }
 
 void zfg_commit_history_update(void) {
+    g_interpolate_uncommitted = false;
     if (!g_history_recorded_pending) return;
     g_history_layout_defined = true;
     g_history_valid = true;
@@ -589,10 +600,15 @@ void zfg_commit_history_update(void) {
 void zfg_discard_history_update(void) {
     g_history_recorded_pending = false;
     g_history_recorded_sequence = 0;
+    if (g_interpolate_uncommitted) g_record_stale = true;
+    g_interpolate_uncommitted = false;
+    g_pair_pending = false;
 }
 
 void zfg_forget_targets(void) {
     g_pair_pending = false;
+    if (g_interpolate_uncommitted) g_record_stale = true;
+    g_interpolate_uncommitted = false;
     g_history_recorded_pending = false;
     g_history_recorded_sequence = 0;
     g_history_valid = false;
