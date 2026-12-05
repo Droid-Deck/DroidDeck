@@ -162,6 +162,35 @@ class SessionSuspendControllerTest {
         assertEquals(2, fixture.restores.size)
     }
 
+    @Test fun aRestoreThatOutlastsTheWaitIsWaitedForAgainByTheNextResume() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.controller.freeze(pageOut = true, spill = true) { assertTrue(it) }
+        fixture.restoreDelayMs = 60_000L
+        fixture.controller.resume { assertFalse(it) }
+        assertEquals(listOf(1 to 1), fixture.restores)
+        assertTrue(fixture.game.threads.all { it.state == 't' })
+        fixture.restoreDelayMs = 0L
+        var called = false
+        fixture.controller.resume {
+            assertTrue(it)
+            assertTrue(fixture.game.threads.none { thread -> thread.state == 't' })
+            called = true
+        }
+        assertTrue(called)
+        assertEquals(listOf(1 to 1, 1 to 0), fixture.restores)
+    }
+
+    @Test fun aResumeCountThatCannotBeWrittenFailsWhileASpillHasNotAnswered() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.spillSilent = true
+        fixture.controller.freeze(pageOut = true, spill = true) { }
+        File(fixture.control.parentFile, ".dd-zram.resume.new").mkdirs()
+        fixture.controller.resume { assertFalse(it) }
+        assertFalse(File(fixture.control.parentFile, ".dd-zram.resume").isFile)
+    }
+
     @Test fun aGuestThatCouldNotSpillIsReadBackFromZram() {
         val fixture = fixture(17)
         fixture.control.writeText("0")
@@ -583,6 +612,8 @@ class SessionSuspendControllerTest {
         var handlerStalls = false
         var handlerReplaced = false
         var spillFallsBack = false
+        var spillSilent = false
+        var restoreDelayMs = RESTORE_DELAY_MS
         val spills = mutableListOf<Pair<Int, Long>>()
         val restores = mutableListOf<Pair<Int, Int>>()
         val resumeAtContinue = mutableListOf<String?>()
@@ -651,7 +682,7 @@ class SessionSuspendControllerTest {
 
         private fun sleep(millis: Long) {
             now += millis
-            if (spilling) {
+            if (spilling && !spillSilent) {
                 spilling = false
                 val ack = File(control.parentFile, "${control.name}.ack.$GAME")
                 if (spillFallsBack) {
@@ -665,7 +696,7 @@ class SessionSuspendControllerTest {
                 }
             }
             val count = resume.takeIf { it.isFile }?.readText()?.trim() ?: "0"
-            if (restoring && continuing && count != spilledBase && now - continuedAt >= RESTORE_DELAY_MS) {
+            if (restoring && continuing && count != spilledBase && now - continuedAt >= restoreDelayMs) {
                 restoring = false
                 gameResidentKb = 4_000_000L
                 game.threads.forEach { if (it.state != 'Z') it.state = 'S' }

@@ -56,6 +56,8 @@ internal class SessionSuspendController(
     private var frozenSince: Long? = null
     private var pagedOutTargets = emptyList<ProcessRecord>()
     private var spilledTargets = emptyList<ProcessRecord>()
+    // Asked to spill and not yet released by a resume count they saw: acknowledged or not, each may park its process.
+    private var spillAsked = emptyList<ProcessRecord>()
 
     fun freeze(pageOut: Boolean = false, spill: Boolean = false, completion: (Boolean) -> Unit) {
         cancelled = false
@@ -131,7 +133,7 @@ internal class SessionSuspendController(
             if (resumed) frozen = emptyList()
             // a spilled process runs again only once its helper has read its memory back
             completion(resumed && awaitRestored())
-            if (resumed) readBack()
+            if (resumed) readBack(waitForRestore = false)
         }, { completion(false) })
     }
 
@@ -321,6 +323,7 @@ internal class SessionSuspendController(
         if (targets.isEmpty()) return
         targets.forEach { ackFile(control, "ack", it).delete(); ackFile(control, "restored", it).delete() }
         val start = nowMillis()
+        spillAsked = (spillAsked + targets).distinct()
         for (record in targets) send(record, SIGURG)
         val waiting = targets.toMutableList()
         while (!closing && !cancelled && nowMillis() - start < SPILL_TIMEOUT_MS) {
@@ -349,24 +352,30 @@ internal class SessionSuspendController(
         0L
     }
 
-    // False when a spilled process's helper may not have seen the new count: it would stay stopped.
+    // False when a process asked to spill may not have seen the new count: it would stay stopped. The count is
+    // put in place whole, so a failed write leaves the one before.
     private fun bumpResume(): Boolean {
-        val control = zramControl?.takeIf { it.isFile } ?: return spilledTargets.isEmpty()
+        val control = zramControl?.takeIf { it.isFile } ?: return spillAsked.isEmpty()
         val counter = resumeFile(control)
-        return try {
+        val ok = try {
             val next = resumeCount(control) + 1
-            counter.writeText(next.toString())
+            val fresh = File(counter.parentFile, "${counter.name}.new")
+            fresh.writeText(next.toString())
+            java.nio.file.Files.move(fresh.toPath(), counter.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE)
             resumeCount(control) == next
         } catch (_: IOException) {
-            spilledTargets.isEmpty()
+            false
         }
+        if (ok) spillAsked = emptyList()
+        return ok || spillAsked.isEmpty()
     }
 
-    // True when every spilled process has its memory back (or is gone).
+    // True when every spilled process has its memory back (or is gone). Ones still reading stay tracked, so a
+    // later resume waits for them again.
     private fun awaitRestored(): Boolean {
-        val targets = spilledTargets
-        spilledTargets = emptyList()
         val control = zramControl ?: return true
+        val targets = spilledTargets
         if (targets.isEmpty()) return true
         val start = nowMillis()
         val waiting = targets.toMutableList()
@@ -379,7 +388,8 @@ internal class SessionSuspendController(
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         }
-        targets.forEach { ackFile(control, "restored", it).delete() }
+        targets.filterNot { it in waiting }.forEach { ackFile(control, "restored", it).delete() }
+        spilledTargets = waiting.toList()
         restored(targets.size, waiting.size, memoryKb(targets).first, nowMillis() - start)
         return waiting.isEmpty()
     }
@@ -413,8 +423,8 @@ internal class SessionSuspendController(
         false
     }
 
-    private fun readBack() {
-        awaitRestored()
+    private fun readBack(waitForRestore: Boolean = true) {
+        if (waitForRestore) awaitRestored()
         val targets = pagedOutTargets.filterNot { isGone(it) }
         pagedOutTargets = emptyList()
         val control = zramControl?.takeIf { it.isFile } ?: return

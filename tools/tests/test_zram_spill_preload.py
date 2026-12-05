@@ -31,6 +31,7 @@ struct shared {
   volatile long progress;
   volatile long errors;
   volatile int stop;
+  volatile int quiet;  // readers leave the blocks alone (a page-out they would undo is being measured)
 };
 
 static const char *ctl;
@@ -58,6 +59,7 @@ static void *work(void *arg) {
   }
   unsigned seed = (unsigned)id * 77u + 1u;
   while (!shared->stop) {
+    if (shared->quiet) continue;
     if (!same(blocks[id], size, seed)) __atomic_add_fetch(&shared->errors, 1, __ATOMIC_RELAXED);
     __atomic_add_fetch(&shared->progress, 1, __ATOMIC_RELAXED);
   }
@@ -130,21 +132,23 @@ int main(int argc, char **argv) {
   ctl = argv[1];
   size = (size_t)atol(argv[2]) << 20;
   block_urg = argc > 3 && !strcmp(argv[3], "block");
-  if (argc > 3 && !strcmp(argv[3], "undumpable")) prctl(PR_SET_DUMPABLE, 0);
+  int undumpable = argc > 3 && !strcmp(argv[3], "undumpable");
+  if (undumpable) prctl(PR_SET_DUMPABLE, 0);
   shared = mmap(NULL, sizeof(*shared), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
   if (shared == MAP_FAILED) return 2;
   char resume[512];
   snprintf(resume, sizeof(resume), "%s.resume", ctl);
   unlink(resume);
   put(".hold", "");
-  for (int i = 0; i < THREADS; i++) {
-    blocks[i] = i % 2 ? malloc(size) : mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (!blocks[i] || blocks[i] == MAP_FAILED) return 3;
-    fill(blocks[i], size, (unsigned)i * 77u + 1u);
-  }
-  if (mprotect(blocks[2], size, PROT_READ) != 0) return 4;
   pid_t child = fork();
   if (child == 0) {
+    // the blocks are the child's alone: a page-out skips pages another process still maps
+    for (int i = 0; i < THREADS; i++) {
+      blocks[i] = i % 2 ? malloc(size) : mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+      if (!blocks[i] || blocks[i] == MAP_FAILED) _exit(3);
+      fill(blocks[i], size, (unsigned)i * 77u + 1u);
+    }
+    if (mprotect(blocks[2], size, PROT_READ) != 0) _exit(4);
     pthread_t t[THREADS];
     for (long i = 0; i < THREADS; i++) pthread_create(&t[i], NULL, work, (void *)i);
     for (int i = 0; i < THREADS; i++) pthread_join(t[i], NULL);
@@ -152,10 +156,12 @@ int main(int argc, char **argv) {
   }
   while (shared->progress < 50) nap(10);
   long before = rss_kb(child);
+  if (undumpable) shared->quiet = 1;
   put(".hold", "4 0");
   kill(child, SIGURG);
   long spilled = wait_for(".ack.", child, 20000);
   long after = rss_kb(child);
+  shared->quiet = 0;
   long frozen_at = shared->progress;
   nap(500);
   long frozen_now = shared->progress;
