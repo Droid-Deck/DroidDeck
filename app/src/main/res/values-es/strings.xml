@@ -1316,6 +1316,13 @@
     <string name="ctrl_size">Tamaño de botones</string>
     <string name="ctrl_adaptive">Sticks adaptables</string>
     <string name="ctrl_rumble">Vibración en juegos</string>
+    <string name="air_triggers_title">Redmagic Air Triggers</string>
+    <string name="air_triggers_open">Abrir</string>
+    <string name="air_triggers_use">Usar los Air Triggers</string>
+    <string name="air_triggers_use_hint">Activa los gatillos de hombro sin el panel ni los marcadores de RedMagic. En su lugar, pulsan botones de la disposición táctil.</string>
+    <string name="air_trigger_left">Air Trigger izquierdo</string>
+    <string name="air_trigger_right">Air Trigger derecho</string>
+    <string name="air_trigger_button_hint">Se guarda para esta disposición</string>
     <string name="ctrl_dead_zone">Zona muerta de la palanca</string>
     <string name="ctrl_steam_button">Botón Steam</string>
     <string name="ctrl_qam_button">Botón QAM</string>

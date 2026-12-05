@@ -1323,6 +1323,13 @@
     <string name="ctrl_size">Размер кнопок</string>
     <string name="ctrl_adaptive">Адаптивные стики</string>
     <string name="ctrl_rumble">Вибрация в играх</string>
+    <string name="air_triggers_title">Redmagic Air Triggers</string>
+    <string name="air_triggers_open">Открыть</string>
+    <string name="air_triggers_use">Использовать Air Triggers</string>
+    <string name="air_triggers_use_hint">Включает плечевые триггеры без панели и меток RedMagic. Вместо этого они нажимают кнопки сенсорной раскладки.</string>
+    <string name="air_trigger_left">Левый Air Trigger</string>
+    <string name="air_trigger_right">Правый Air Trigger</string>
+    <string name="air_trigger_button_hint">Сохраняется для этой раскладки</string>
     <string name="ctrl_dead_zone">Мёртвая зона стика</string>
     <string name="ctrl_steam_button">Кнопка Steam</string>
     <string name="ctrl_qam_button">Кнопка QAM</string>

@@ -1316,6 +1316,13 @@
     <string name="ctrl_size">Dimensiunea butoanelor</string>
     <string name="ctrl_adaptive">Manșe adaptive</string>
     <string name="ctrl_rumble">Vibrații de joc</string>
+    <string name="air_triggers_title">Redmagic Air Triggers</string>
+    <string name="air_triggers_open">Deschide</string>
+    <string name="air_triggers_use">Folosește Air Triggers</string>
+    <string name="air_triggers_use_hint">Pornește triggerele de umăr fără panoul sau marcajele RedMagic. În schimb, ele apasă butoane din aranjamentul tactil.</string>
+    <string name="air_trigger_left">Air Trigger stâng</string>
+    <string name="air_trigger_right">Air Trigger drept</string>
+    <string name="air_trigger_button_hint">Salvat pentru acest aranjament</string>
     <string name="ctrl_dead_zone">Zonă moartă a manetei</string>
     <string name="ctrl_steam_button">Butonul Steam</string>
     <string name="ctrl_qam_button">Butonul QAM</string>

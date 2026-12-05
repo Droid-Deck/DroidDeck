@@ -1315,6 +1315,13 @@
     <string name="ctrl_size">Tamanho dos botões</string>
     <string name="ctrl_adaptive">Analógicos adaptáveis</string>
     <string name="ctrl_rumble">Vibração do jogo</string>
+    <string name="air_triggers_title">Redmagic Air Triggers</string>
+    <string name="air_triggers_open">Abrir</string>
+    <string name="air_triggers_use">Usar os Air Triggers</string>
+    <string name="air_triggers_use_hint">Liga os gatilhos de ombro sem o painel nem os marcadores da RedMagic. Em vez disso, eles apertam botões do layout de toque.</string>
+    <string name="air_trigger_left">Air Trigger esquerdo</string>
+    <string name="air_trigger_right">Air Trigger direito</string>
+    <string name="air_trigger_button_hint">Salvo para este layout</string>
     <string name="ctrl_dead_zone">Zona morta do analógico</string>
     <string name="ctrl_steam_button">Botão Steam</string>
     <string name="ctrl_qam_button">Botão QAM</string>

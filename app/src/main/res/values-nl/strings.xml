@@ -1309,6 +1309,13 @@
     <string name="ctrl_size">Knopgrootte</string>
     <string name="ctrl_adaptive">Adaptieve sticks</string>
     <string name="ctrl_rumble">Trillen in games</string>
+    <string name="air_triggers_title">Redmagic Air Triggers</string>
+    <string name="air_triggers_open">Openen</string>
+    <string name="air_triggers_use">Air Triggers gebruiken</string>
+    <string name="air_triggers_use_hint">Zet de schoudertriggers aan zonder het triggerpaneel of de markeringen van RedMagic. Ze drukken in plaats daarvan knoppen van de aanraakindeling in.</string>
+    <string name="air_trigger_left">Linker Air Trigger</string>
+    <string name="air_trigger_right">Rechter Air Trigger</string>
+    <string name="air_trigger_button_hint">Opgeslagen voor deze indeling</string>
     <string name="ctrl_dead_zone">Dode zone van stick</string>
     <string name="ctrl_steam_button">Steam-knop</string>
     <string name="ctrl_qam_button">QAM-knop</string>

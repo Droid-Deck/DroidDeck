@@ -1309,6 +1309,13 @@
     <string name="ctrl_size">Knappstorlek</string>
     <string name="ctrl_adaptive">Adaptiva spakar</string>
     <string name="ctrl_rumble">Spelvibration</string>
+    <string name="air_triggers_title">Redmagic Air Triggers</string>
+    <string name="air_triggers_open">Öppna</string>
+    <string name="air_triggers_use">Använd Air Triggers</string>
+    <string name="air_triggers_use_hint">Slår på axelavtryckarna utan RedMagics avtryckarpanel eller markeringar. De trycker i stället på knappar i pekskärmslayouten.</string>
+    <string name="air_trigger_left">Vänster Air Trigger</string>
+    <string name="air_trigger_right">Höger Air Trigger</string>
+    <string name="air_trigger_button_hint">Sparas för den här layouten</string>
     <string name="ctrl_dead_zone">Styrspakens dödzon</string>
     <string name="ctrl_steam_button">Steam-knappen</string>
     <string name="ctrl_qam_button">QAM-knappen</string>

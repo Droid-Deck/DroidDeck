@@ -1303,6 +1303,13 @@
     <string name="ctrl_size">버튼 크기</string>
     <string name="ctrl_adaptive">적응형 스틱</string>
     <string name="ctrl_rumble">게임 진동</string>
+    <string name="air_triggers_title">Redmagic 에어 트리거</string>
+    <string name="air_triggers_open">열기</string>
+    <string name="air_triggers_use">에어 트리거 사용</string>
+    <string name="air_triggers_use_hint">RedMagic 트리거 패널이나 표시 없이 숄더 트리거를 켜고, 대신 터치 레이아웃의 버튼을 누릅니다.</string>
+    <string name="air_trigger_left">왼쪽 에어 트리거</string>
+    <string name="air_trigger_right">오른쪽 에어 트리거</string>
+    <string name="air_trigger_button_hint">이 레이아웃에 저장됨</string>
     <string name="ctrl_dead_zone">스틱 데드존</string>
     <string name="ctrl_steam_button">Steam 버튼</string>
     <string name="ctrl_qam_button">QAM 버튼</string>

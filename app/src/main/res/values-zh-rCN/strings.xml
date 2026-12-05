@@ -1386,6 +1386,13 @@
     <string name="ctrl_size">按钮大小</string>
     <string name="ctrl_adaptive">自适应摇杆</string>
     <string name="ctrl_rumble">游戏震动</string>
+    <string name="air_triggers_title">红魔肩键</string>
+    <string name="air_triggers_open">打开</string>
+    <string name="air_triggers_use">使用肩键</string>
+    <string name="air_triggers_use_hint">开启肩键，但不显示红魔的肩键面板和屏幕标记。肩键改为按下触控布局中的按钮。</string>
+    <string name="air_trigger_left">左肩键</string>
+    <string name="air_trigger_right">右肩键</string>
+    <string name="air_trigger_button_hint">按此布局保存</string>
     <string name="ctrl_dead_zone">摇杆死区</string>
     <string name="ctrl_steam_button">Steam 按钮</string>
     <string name="ctrl_qam_button">QAM 按钮</string>

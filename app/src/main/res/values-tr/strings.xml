@@ -1301,6 +1301,13 @@
     <string name="ctrl_size">Düğme boyutu</string>
     <string name="ctrl_adaptive">Uyarlanabilir çubuklar</string>
     <string name="ctrl_rumble">Oyun titreşimi</string>
+    <string name="air_triggers_title">Redmagic Air Triggers</string>
+    <string name="air_triggers_open">Aç</string>
+    <string name="air_triggers_use">Air Triggers kullan</string>
+    <string name="air_triggers_use_hint">Omuz tetiklerini RedMagic tetik paneli veya işaretleri olmadan açar. Bunun yerine dokunmatik düzenin düğmelerine basarlar.</string>
+    <string name="air_trigger_left">Sol Air Trigger</string>
+    <string name="air_trigger_right">Sağ Air Trigger</string>
+    <string name="air_trigger_button_hint">Bu düzen için kaydedilir</string>
     <string name="ctrl_dead_zone">Çubuk ölü bölgesi</string>
     <string name="ctrl_steam_button">Steam düğmesi</string>
     <string name="ctrl_qam_button">QAM düğmesi</string>

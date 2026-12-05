@@ -1307,6 +1307,13 @@
     <string name="ctrl_size">Dimensione dei tasti</string>
     <string name="ctrl_adaptive">Levette adattive</string>
     <string name="ctrl_rumble">Vibrazione di gioco</string>
+    <string name="air_triggers_title">Redmagic Air Triggers</string>
+    <string name="air_triggers_open">Apri</string>
+    <string name="air_triggers_use">Usa gli Air Triggers</string>
+    <string name="air_triggers_use_hint">Attiva i grilletti dorsali senza il pannello né gli indicatori di RedMagic. Premono invece i pulsanti del layout touch.</string>
+    <string name="air_trigger_left">Air Trigger sinistro</string>
+    <string name="air_trigger_right">Air Trigger destro</string>
+    <string name="air_trigger_button_hint">Salvato per questo layout</string>
     <string name="ctrl_dead_zone">Zona morta dello stick</string>
     <string name="ctrl_steam_button">Tasto Steam</string>
     <string name="ctrl_qam_button">Tasto QAM</string>

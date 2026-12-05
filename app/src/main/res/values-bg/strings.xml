@@ -1309,6 +1309,13 @@
     <string name="ctrl_size">Размер на бутоните</string>
     <string name="ctrl_adaptive">Адаптивни стикове</string>
     <string name="ctrl_rumble">Вибрация от играта</string>
+    <string name="air_triggers_title">Redmagic Air Triggers</string>
+    <string name="air_triggers_open">Отвори</string>
+    <string name="air_triggers_use">Използвай Air Triggers</string>
+    <string name="air_triggers_use_hint">Включва раменните спусъци без панела и маркерите на RedMagic. Вместо това те натискат бутони от сензорното разположение.</string>
+    <string name="air_trigger_left">Ляв Air Trigger</string>
+    <string name="air_trigger_right">Десен Air Trigger</string>
+    <string name="air_trigger_button_hint">Запазва се за това разположение</string>
     <string name="ctrl_dead_zone">Мъртва зона на стика</string>
     <string name="ctrl_steam_button">Бутон Steam</string>
     <string name="ctrl_qam_button">Бутон QAM</string>
