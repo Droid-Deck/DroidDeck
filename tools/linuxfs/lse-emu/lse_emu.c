@@ -891,19 +891,15 @@ static void disable_early(void) {
         sa.sa_flags = (int)(early_previous.f & ~(unsigned long)SA_RESTORER);
         memcpy(&sa.sa_mask, &early_previous.mask, sizeof early_previous.mask);
     } else sa.sa_handler = SIG_DFL;
-    struct ksa kernel_sa = { (void *)SIG_DFL, 0, 0, 0 };
+    int restored = -1;
     if (app_replaced) {
-        kernel_sa.h = app_valid ? app_h : (void *)SIG_DFL;
-        kernel_sa.f = app_valid ? (app_f & ~(unsigned long)SA_RESTORER) : 0;
-        memcpy(&kernel_sa.mask, &app_mask, sizeof kernel_sa.mask);
-    } else if (early_saved_valid) {
-        kernel_sa.h = early_previous.h;
-        kernel_sa.f = early_previous.f;
-        kernel_sa.restorer = early_previous.restorer;
-        kernel_sa.mask = early_previous.mask;
+        restored = real_sigaction(SIGILL, &sa, NULL);
+    } else {
+        struct ksa kernel_sa = { (void *)SIG_DFL, 0, 0, 0 };
+        if (early_saved_valid) kernel_sa = early_previous;
+        restored = (int)sc(SYS_rt_sigaction, SIGILL, (long)&kernel_sa, 0, 8, 0, 0);
     }
-    if (sc(SYS_rt_sigaction, SIGILL, (long)&kernel_sa, 0, 8, 0, 0) == 0)
-        active = 0;
+    if (restored == 0) active = 0;
 }
 
 __attribute__((constructor)) static void init(void) {
