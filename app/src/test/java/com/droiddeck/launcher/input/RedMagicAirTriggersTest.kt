@@ -1,7 +1,10 @@
 package com.droiddeck.launcher.input
 
+import android.hardware.input.InputManager
 import android.os.Looper
 import android.provider.Settings
+import android.view.InputDevice
+import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import java.io.File
 import java.time.Duration
@@ -15,6 +18,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.InputDeviceBuilder
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE, shadows = [JoyConPadTest.RecordingWriter::class])
@@ -49,12 +53,35 @@ class RedMagicAirTriggersTest {
     private fun up(trigger: AirTrigger) = input.onKey(trigger, KeyEvent.ACTION_UP, 0, true)
     private fun idle(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
 
+    private fun keyboard(id: Int, name: String, vararg keys: Int, external: Boolean = false): InputDevice {
+        val device = InputDeviceBuilder.newBuilder().setId(id).setName(name).setDescriptor("keyboard-$id")
+            .setExternal(external).setSources(InputDevice.SOURCE_KEYBOARD)
+            .setKeyCharacterMap(KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD)).build()
+        val manager = shadowOf(context.getSystemService(InputManager::class.java))
+        manager.addInputDevice(device)
+        manager.addInputDeviceKeys(id, keys)
+        return device
+    }
+
     @Test fun onlyTheTriggerDeviceKeysAreAirTriggers() {
-        assertEquals(AirTrigger.LEFT, AirTrigger.of(KeyEvent.KEYCODE_F7, "nubia_tgk_aw_sar0_ch0"))
-        assertEquals(AirTrigger.RIGHT, AirTrigger.of(KeyEvent.KEYCODE_F8, "nubia_tgk_aw_sar0_ch0"))
-        assertNull(AirTrigger.of(KeyEvent.KEYCODE_F7, "Keychron K2"))
+        val triggers = keyboard(10, "nubia_tgk_aw_sar0_ch0")
+        val externalKeyboard = keyboard(11, "Keychron K2", KeyEvent.KEYCODE_F7, KeyEvent.KEYCODE_F8, external = true)
+        assertEquals(AirTrigger.LEFT, AirTrigger.of(KeyEvent.KEYCODE_F7, triggers))
+        assertEquals(AirTrigger.RIGHT, AirTrigger.of(KeyEvent.KEYCODE_F8, triggers))
+        assertNull(AirTrigger.of(KeyEvent.KEYCODE_F7, externalKeyboard))
         assertNull(AirTrigger.of(KeyEvent.KEYCODE_F8, null))
-        assertNull(AirTrigger.of(KeyEvent.KEYCODE_VOLUME_DOWN, "nubia_tgk_aw_sar0_ch0"))
+        assertNull(AirTrigger.of(KeyEvent.KEYCODE_VOLUME_DOWN, triggers))
+    }
+
+    @Test fun theUnnamedInternalKeyboardCanContainBothTriggers() {
+        val left = KeyEvent.KEYCODE_F7
+        val right = KeyEvent.KEYCODE_F8
+        val merged = keyboard(10, "", left, right, KeyEvent.KEYCODE_POWER)
+        assertEquals(AirTrigger.LEFT, AirTrigger.of(left, merged))
+        assertEquals(AirTrigger.RIGHT, AirTrigger.of(right, merged))
+        assertNull(AirTrigger.of(left, keyboard(11, "", left, right, external = true)))
+        assertNull(AirTrigger.of(left, keyboard(12, "", left)))
+        assertNull(AirTrigger.of(left, keyboard(-1, "", left, right)))
     }
 
     @Test fun theTriggerLightUsesTheCodeRedMagicsSettingsGiveTheChosenEffect() {
