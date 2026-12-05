@@ -6,11 +6,11 @@ case ":${XDG_DATA_DIRS:-}:" in
   *"/flatpak/exports/share:"*) ;;
   *) export XDG_DATA_DIRS=$HOME/.local/share/flatpak/exports/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share} ;;
 esac
-socket=()
+options=()
 if [ -n "${DD_INSIDE:-}" ] || [ -n "${GAMESCOPE_WAYLAND_DISPLAY:-}" ]; then
   unset WAYLAND_DISPLAY
   export XDG_SESSION_TYPE=x11
-  socket=(--nosocket=wayland --socket=x11)
+  options=(--nosocket=wayland --socket=x11)
 fi
 app=
 for arg in "$@"; do
@@ -20,8 +20,15 @@ gpu=("${BASH_SOURCE[0]%/*}/droiddeck-game-gpu")
 location=
 [ -n "$app" ] && location=$(flatpak info --show-location "$app" 2>/dev/null)
 [ -n "$location" ] && gpu+=(--for "$location/files")
-echo "== flatpak run ${socket[*]} $*"
+filesystems=
+[ -n "$location" ] && filesystems=$(flatpak info --show-permissions "$app" 2>/dev/null | sed -n 's/^filesystems=//p')
+case ";$filesystems" in
+  *";home;"*|*";home:"*) ;;
+  *";host:ro;"*) options+=(--filesystem=home:ro) ;;
+  *";host;"*|*";host:"*) options+=(--filesystem=home) ;;
+esac
+echo "== flatpak run ${options[*]} $*"
 if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-run-session >/dev/null 2>&1; then
-  exec "${gpu[@]}" -- dbus-run-session -- flatpak run "${socket[@]}" "$@"
+  exec "${gpu[@]}" -- dbus-run-session -- flatpak run "${options[@]}" "$@"
 fi
-exec "${gpu[@]}" -- flatpak run "${socket[@]}" "$@"
+exec "${gpu[@]}" -- flatpak run "${options[@]}" "$@"
