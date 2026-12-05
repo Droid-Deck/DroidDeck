@@ -617,6 +617,7 @@ static struct app_action early_app_action;
 static struct app_action app_action_slots[APP_ACTION_SLOTS];
 static unsigned char app_action_state[APP_ACTION_SLOTS]; /* 0 free, 1 reserved, 2 published */
 static volatile unsigned int app_action_readers;
+static volatile int app_action_publisher_lock;
 static struct app_action *volatile current_app_action = &default_app_action;
 struct ksa { void *h; unsigned long f; void *restorer; uint64_t mask; };
 static struct ksa early_previous;
@@ -628,6 +629,11 @@ static void load_app_action(struct app_action *out) {
     __atomic_sub_fetch(&app_action_readers, 1, __ATOMIC_RELEASE);
 }
 static int publish_app_action(void *h, unsigned long flags, const sigset_t *mask, int valid) {
+    /* Serialize publishers so a slot cannot become current between the
+       reclamation check and its reuse. Readers never take this lock. */
+    while (__atomic_exchange_n(&app_action_publisher_lock, 1, __ATOMIC_ACQUIRE))
+        while (__atomic_load_n(&app_action_publisher_lock, __ATOMIC_RELAXED)) { }
+
     int slot = -1;
     for (int i = 0; i < APP_ACTION_SLOTS; i++) {
         unsigned char expected = 0;
@@ -653,11 +659,16 @@ static int publish_app_action(void *h, unsigned long flags, const sigset_t *mask
             }
         }
     }
-    if (slot < 0) { errno = ENOMEM; return -1; }
+    if (slot < 0) {
+        __atomic_store_n(&app_action_publisher_lock, 0, __ATOMIC_RELEASE);
+        errno = ENOMEM;
+        return -1;
+    }
     struct app_action *next = &app_action_slots[slot];
     next->h = h; next->f = flags; next->mask = *mask; next->valid = valid;
     __atomic_store_n(&current_app_action, next, __ATOMIC_RELEASE);
     __atomic_store_n(&app_action_state[slot], 2, __ATOMIC_RELEASE);
+    __atomic_store_n(&app_action_publisher_lock, 0, __ATOMIC_RELEASE);
     return 0;
 }
 static void reset_app_action(void) {
