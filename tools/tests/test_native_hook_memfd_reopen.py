@@ -97,6 +97,7 @@ int main(int argc, char **argv) {
   int foreign = memfd_create("probe-foreign", 0);
   fchmod(foreign, 0);
   pid_t child = fork();
+  if (child < 0) return 6;
   if (child == 0) {
     pause();
     _exit(0);

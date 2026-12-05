@@ -256,7 +256,7 @@ static int copy_memfd_contents(int from, int to, off_t size) {
 
 static int copy_of_memfd(int src, int flags) {
     char link[48], target[PATH_MAX];
-    snprintf(link, sizeof(link), "/proc/self/fd/%d", src);
+    snprintf(link, sizeof(link), "/proc/thread-self/fd/%d", src);
     long n = call_orig_syscall(SYS_readlinkat, (unsigned long)AT_FDCWD, (unsigned long)link, (unsigned long)target, sizeof(target) - 1, 0, 0);
     if (n <= 7 || strncmp(target, "/memfd:", 7) != 0) return -1;
     target[n] = '\0';
@@ -290,7 +290,11 @@ static int reopen_denied_memfd(const char *path, int flags) {
     if (named < 0) return -1;
     long src = call_orig_syscall(SYS_fcntl, (unsigned long)named, F_DUPFD_CLOEXEC, 0, 0, 0, 0);
     if (src < 0) return -1;
-    int copy = copy_of_memfd((int)src, flags);
+    struct stat by_path, by_fd;
+    int same = call_orig_syscall(SYS_newfstatat, (unsigned long)AT_FDCWD, (unsigned long)path, (unsigned long)&by_path, 0, 0, 0) == 0 &&
+        call_orig_syscall(SYS_fstat, (unsigned long)src, (unsigned long)&by_fd, 0, 0, 0, 0) == 0 &&
+        by_path.st_dev == by_fd.st_dev && by_path.st_ino == by_fd.st_ino;
+    int copy = same ? copy_of_memfd((int)src, flags) : -1;
     call_orig_syscall(SYS_close, (unsigned long)src, 0, 0, 0, 0, 0);
     return copy;
 }
