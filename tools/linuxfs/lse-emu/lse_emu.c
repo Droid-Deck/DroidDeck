@@ -17,6 +17,7 @@
 #include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/syscall.h>
+#include <pthread.h>
 
 #ifndef HWCAP_ATOMICS
 #define HWCAP_ATOMICS (1UL << 8)
@@ -512,6 +513,12 @@ static void logstats(const char *tag) {
 static volatile int plock, patch_enabled, stats, seccomp_filter_installed;
 /* A per-thread guard prevents recursive acquisition from a nested SIGILL. */
 static __thread volatile sig_atomic_t patching;
+
+/* A fork child may inherit a lock owned by a vanished thread. */
+static void reset_patch_lock_after_fork(void) {
+    __atomic_store_n(&plock, 0, __ATOMIC_RELEASE);
+    patching = 0;
+}
 #define FUTEX_WAIT_PRIVATE 128
 #define FUTEX_WAKE_PRIVATE 129
 static size_t kernel_page_size = 4096;
@@ -577,9 +584,9 @@ static void try_patch(uintptr_t pc, uint32_t insn) {
     st_patched++;
     logsite("patched", pc, insn);
 out:
-    patching = 0;
     unlock();
     (void)sc(SYS_futex, (long)&plock, FUTEX_WAKE_PRIVATE, INT32_MAX, 0, 0, 0);
+    patching = 0;
 }
 
 /* ======================= libc hooks (unchanged logic) ===================== */
@@ -902,6 +909,7 @@ static void disable_early(void) {
 }
 
 __attribute__((constructor)) static void init(void) {
+    (void)pthread_atfork(NULL, NULL, reset_patch_lock_after_fork);
     resolve();
     long page_size = sysconf(_SC_PAGESIZE);
     if (page_size > 0 && (((unsigned long)page_size & ((unsigned long)page_size - 1)) == 0))
