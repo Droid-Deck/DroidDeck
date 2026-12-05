@@ -27,7 +27,7 @@ constexpr size_t LSFG_DELTA_INSTANCES = LSFG_LAST_DELTA_LEVEL + 1 - LSFG_FIRST_D
 class LsfgChain {
 public:
     LsfgChain(const Device& device, const LsfgShaders& shaders, VkExtent2D extent, VkFormat format,
-              float flow_scale);
+              float flow_scale, VkExtent2D flow_override = {});
     ~LsfgChain();
 
     LsfgChain(const LsfgChain&) = delete;
@@ -59,6 +59,45 @@ public:
         return valid;
     }
 
+    // The three images the generate pass reads: gamma's finest motion and delta's two outputs.
+    [[nodiscard]] LsfgImage& Motion(size_t index) {
+        return index == 0 ? gamma[LSFG_MIP_LEVELS - 1].Output()
+             : index == 1 ? delta[LSFG_DELTA_INSTANCES - 1].Output1()
+                          : delta[LSFG_DELTA_INSTANCES - 1].Output2();
+    }
+
+    void DispatchMipmaps(VkCommandBuffer cmdbuf, uint64_t frame_count) {
+        mipmaps.Dispatch(cmdbuf, frame_count);
+    }
+
+    // Frames queued on the GPU: a picture for each, and the mipmaps pass and its levels for two in turn.
+    bool MakeQueue(const Device& device, const LsfgShaders& shaders, VkFormat format) {
+        for (size_t pair = 0; pair < queue_frames.size(); ++pair) {
+            for (auto& image : queue_frames[pair]) {
+                image = LsfgImage(device, frames[0].Extent(), format);
+                if (!image.Valid()) return false;
+            }
+            queue_mipmaps[pair] = LsfgMipmaps(device, shaders, resources, descriptor_pool,
+                                              queue_frames[pair], 1.0f, mipmaps.Output(0).Extent());
+            if (!queue_mipmaps[pair].Valid()) return false;
+        }
+        return true;
+    }
+
+    [[nodiscard]] LsfgImage& Queued(size_t slot) { return queue_frames[slot / 2][slot % 2]; }
+    [[nodiscard]] LsfgImage& QueuedLevel(size_t slot, size_t level) {
+        return queue_mipmaps[slot / 2].Output(level);
+    }
+    void DispatchQueued(VkCommandBuffer cmdbuf, size_t slot) {
+        queue_mipmaps[slot / 2].Dispatch(cmdbuf, slot % 2);
+    }
+
+    void DispatchGenerate(VkCommandBuffer cmdbuf, uint64_t frame_count, size_t generation_count,
+                          size_t generation, uint32_t target, VkImage image, VkExtent2D extent) {
+        generate.Dispatch(cmdbuf, frame_count, LsfgGenerationSlot(generation_count, generation),
+                          target, image, extent);
+    }
+
 private:
     LsfgResources resources;
     VkDevice owner{VK_NULL_HANDLE};
@@ -72,6 +111,8 @@ private:
     std::array<LsfgGamma, LSFG_MIP_LEVELS> gamma;
     std::array<LsfgDelta, LSFG_DELTA_INSTANCES> delta;
     LsfgGenerate generate;
+    std::array<LsfgImagePair, 3> queue_frames;
+    std::array<LsfgMipmaps, 3> queue_mipmaps;
     bool valid{};
 };
 

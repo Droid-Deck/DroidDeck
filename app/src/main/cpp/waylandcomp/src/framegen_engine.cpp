@@ -17,6 +17,10 @@
 #include "framegen_zerofg.h"
 
 #include <zerofg/inline_pacer.h>
+extern "C" {
+#include "framegen_bridge.h"
+}
+static_assert(lsfg::NpuHost::kFlights == VKP_QUEUE_FRAMES, "a queued frame's fence serves the frame VKP_QUEUE_FRAMES later");
 
 #define ELOG(...) __android_log_print(ANDROID_LOG_INFO, "DroidDeckWayland", "framegen: " __VA_ARGS__)
 #define ELOGE(...) __android_log_print(ANDROID_LOG_ERROR, "DroidDeckWayland", "framegen: " __VA_ARGS__)
@@ -62,7 +66,8 @@ char g_build[96] = "";
     X(ResetFences) X(GetFenceStatus) X(CreateSemaphore) X(DestroySemaphore)                 \
     X(CreateCommandPool) X(DestroyCommandPool) X(AllocateCommandBuffers)                    \
     X(FreeCommandBuffers) X(BeginCommandBuffer) X(EndCommandBuffer) X(ResetCommandBuffer)   \
-    X(CmdBlitImage) X(CmdCopyBufferToImage) X(FreeDescriptorSets) X(FlushMappedMemoryRanges) \
+    X(CmdBlitImage) X(CmdCopyBufferToImage) X(CmdCopyImageToBuffer) X(FreeDescriptorSets)   \
+    X(FlushMappedMemoryRanges)                                                              \
     X(GetDeviceQueue) X(CreateQueryPool) X(DestroyQueryPool) X(CmdResetQueryPool)           \
     X(CmdWriteTimestamp) X(GetQueryPoolResults)
 
@@ -392,6 +397,42 @@ void fge_telemetry(float *accepted, float *source_rate, float *thermal) {
         zfg_telemetry(accepted, source_rate);
     }
 }
+
+void fge_configure_lsfg_npu(int on, const char *dsp_dir, const char *params_dir) {
+    if (g_kind == 0 && g_lsfg) g_lsfg->configureNpu(on != 0, dsp_dir, params_dir);
+}
+
+int fge_lsfg_npu_active(void) { return g_kind == 0 && g_lsfg && g_lsfg->npuActive() ? 1 : 0; }
+
+uint32_t fge_lsfg_npu_frame(VkCommandBuffer cmd, VkImage source, uint32_t planned, const VkImage *images,
+                            const VkImageView *views, uint32_t capacity, uint32_t serial) {
+    return g_kind == 0 && g_lsfg ? g_lsfg->npuFrame(cmd, source, planned, images, views, capacity, serial) : 0;
+}
+
+int fge_lsfg_npu_queues(void) { return fge_lsfg_npu_active() && g_lsfg->npu().queues() ? 1 : 0; }
+
+int fge_lsfg_npu_queue_ready(int make_room) {
+    return fge_lsfg_npu_active() && g_lsfg->npu().queueReady(make_room != 0) ? 1 : 0;
+}
+
+uint32_t fge_lsfg_npu_queue_out(VkCommandBuffer cmd, const VkImage *images, const VkImageView *views, uint32_t capacity,
+                                VkImage *real, uint32_t *w, uint32_t *h) {
+    VkExtent2D e{};
+    const uint32_t n = g_lsfg->npu().queueOut(cmd, images, views, capacity, real, &e);
+    *w = e.width;
+    *h = e.height;
+    return n;
+}
+
+void fge_lsfg_npu_queue_drop(void) {
+    if (g_kind == 0 && g_lsfg) g_lsfg->npu().queueDrop("the game is shown another way now");
+}
+
+int fge_lsfg_npu_answer_fd(void) { return lsfg::NpuHost::answerFd(); }
+
+void fge_frame_done(void) { if (g_kind == 0 && g_lsfg) g_lsfg->frameDone(); }
+
+void fge_idle(void) { if (g_kind == 0 && g_lsfg) g_lsfg->idle(); }
 
 const char *fge_engine_name(int kind) {
     return kind == 2 ? "ZeroFG" : kind == 1 ? "DD-FG Native" : "LSFG Native";

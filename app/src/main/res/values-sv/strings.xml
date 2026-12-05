@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG adaptiv %1$d</string>
     <string name="lsfg_needs_steam">Kräver Lossless Scaling på Steam</string>
     <string name="lsfg_problem_failed">LSFG kunde inte förbereda sina shaders från Lossless.dll</string>
+    <string name="lsfg_npu_title">Använd NPU:n</string>
+    <string name="lsfg_npu_hint">Flyttar LSFG:s rörelseberäkning från GPU:n till NPU:n. Lägger till en bildrutas fördröjning.</string>
+    <string name="lsfg_npu_checking">Kontrollerar NPU:n</string>
+    <string name="lsfg_npu_unavailable">Appar kan inte använda den här enhetens NPU</string>
+    <string name="lsfg_npu_dll">Den här versionen av Lossless Scaling fungerar inte med NPU:n</string>
+    <string name="lsfg_npu_failed">NPU-motorn startade inte</string>
     <string name="hud_fg_unsupported">%1$s: stöds inte</string>
     <string name="hud_fg_failed">%1$s: motorn misslyckades</string>
     <string name="hud_fg_needs_lossless">%1$s: kräver Lossless Scaling</string>
