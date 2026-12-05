@@ -343,7 +343,11 @@ static int target_ensure_format(struct fx_target *t, int w, int h,
                    (unsigned long long)req.size, (int)r);
         target_destroy(t); return -1;
     }
-    g_vk.BindImageMemory(g_dev, t->img, t->mem, 0);
+    r = g_vk.BindImageMemory(g_dev, t->img, t->mem, 0);
+    if (r != VK_SUCCESS) {
+        droiddeck_log("error", "effects: %s image %dx%d: vkBindImageMemory %d", what, w, h, (int)r);
+        target_destroy(t); return -1;
+    }
     if (!(t->view = make_view(t->img, format))) { target_destroy(t); return -1; }
     VkFramebufferCreateInfo fi = {.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = render_pass,
                                   .attachmentCount = 1, .pAttachments = &t->view, .width = (uint32_t)w,
