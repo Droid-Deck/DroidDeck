@@ -26,7 +26,7 @@ class FrameAcquireWorkerProbeTest {
                 "-e", "--xwayland-count", "2", "--default-touch-mode", "4", "--hdr-enabled",
                 "--", script, "steam")
             fun valid(argv: List<String>) = FrameAcquireWorkerProbe.exactGamescopeArgs(argv) {
-                FrameAcquireWorkerProbe.exactSteamScript(it, root, configured)
+                FrameAcquireWorkerProbe.exactSessionScript(it, root, configured)
             }
             fun child(path: String) = args.dropLast(2) + listOf(path, "steam")
 
@@ -64,7 +64,8 @@ class FrameAcquireWorkerProbeTest {
         val args = listOf("gamescope", "--backend", "wayland", "--expose-wayland", "-f",
             "-W", "1280", "-H", "720", "-w", "1280", "-h", "720", "--", script, "steam")
         val url = com.droiddeck.launcher.frontend.GameLaunchLink.steamUrl("3902570")
-        fun valid(actual: List<String>, expected: String?) = probe.exactGamescopeArgs(actual, expected) { it == script }
+        fun valid(actual: List<String>, expected: String?) = probe.permittedLaunch(expected, expected != null) &&
+            probe.exactGamescopeArgs(actual, listOf("steam") + listOfNotNull(expected)) { it == script }
 
         assertTrue(probe.permittedLaunch(null, false))
         assertFalse(probe.permittedLaunch(null, true))
@@ -85,6 +86,28 @@ class FrameAcquireWorkerProbeTest {
             assertFalse(probe.permittedLaunch(bad, true))
             assertFalse(valid(args + bad, bad))
         }
+    }
+
+    @Test fun directProtonRequiresTheFrontendGameIdAndExactCommand() {
+        val probe = FrameAcquireWorkerProbe
+        val launcher = com.droiddeck.launcher.session.NoSteamLaunch.PROTON_RUN
+        val game = "/root/Games/Example Game"
+        val appId = "3367158699"
+        val args = listOf("--app", appId, "--dir", game, "--options", "PROTON_DXVK_D3D8=1 %command%", "--", "$game/launcher.exe")
+        val command = requireNotNull(probe.directProtonCommand(appId, launcher, args))
+        val script = "/usr/local/bin/droiddeck-session"
+        val gamescope = listOf("gamescope", "--backend", "wayland", "--expose-wayland", "-f",
+            "-W", "1280", "-H", "720", "-w", "1280", "-h", "720", "--", script)
+        assertTrue(probe.exactGamescopeArgs(gamescope + command, command) { it == script })
+        assertFalse(probe.exactGamescopeArgs(gamescope + command) { it == script })
+        assertFalse(probe.exactGamescopeArgs(gamescope + command.dropLast(1) + "$game/other.exe", command) { it == script })
+        assertFalse(probe.exactGamescopeArgs(gamescope + command, command) { false })
+        assertTrue(probe.directProtonCommand(appId, launcher, args.take(2)) != null)
+        assertTrue(probe.directProtonCommand(appId, launcher, args.take(4) + args.takeLast(2)) != null)
+        assertTrue(probe.directProtonCommand(null, launcher, args) == null)
+        assertTrue(probe.directProtonCommand("1", launcher, args) == null)
+        assertTrue(probe.directProtonCommand(appId, "/tmp/launcher", args) == null)
+        assertTrue(probe.directProtonCommand(appId, launcher, args + "extra") == null)
     }
 
     @Test fun selfStatAndFixedBinderReceiptRejectWrongWorkerAndExtraBytes() {

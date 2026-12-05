@@ -45,6 +45,26 @@ class SessionRunDisplayTest(unittest.TestCase):
     def test_without_gamescope_the_display_is_left_alone(self):
         self.assertEqual(["wayland-0", "wayland"], self.display(WAYLAND_DISPLAY="wayland-0", XDG_SESSION_TYPE="wayland"))
 
+    def test_direct_acquire_starts_a_child_worker_and_propagates_its_status(self):
+        session = SESSION.read_text()
+        start = session.index('  if [ "$mode" = run ] && [ "${GAMESCOPE_DROIDDECK_PRODUCER_ACQUIRE:-0}" = 1 ]; then')
+        end = session.index('\nfi\n', start)
+        script = 'mode=run\nargs=(--backend wayland)\nexport SESSION_PID=$$\n' + session[start:end]
+        gamescope = self.dir / "gamescope"
+        gamescope.write_text('#!/bin/bash\nprintf "%s\\n" "$SESSION_PID" "$$" "$@"\nexit 37\n')
+        gamescope.chmod(0o755)
+
+        for acquire in ("0", "1"):
+            with self.subTest(acquire=acquire):
+                env = {**os.environ, "PATH": f"{self.dir}:{os.environ['PATH']}",
+                       "GAMESCOPE_DROIDDECK_PRODUCER_ACQUIRE": acquire}
+                run = subprocess.run(["bash", "-c", script, "droiddeck-session", "proton", "game.exe"],
+                                     env=env, capture_output=True, text=True, timeout=30)
+                self.assertEqual(37, run.returncode, run.stderr)
+                session_pid, worker_pid, *args = run.stdout.splitlines()
+                self.assertEqual(acquire == "0", session_pid == worker_pid)
+                self.assertEqual(["--backend", "wayland", "--", "droiddeck-session", "run", "proton", "game.exe"], args)
+
     def steam_env(self, **env):
         base = {k: v for k, v in os.environ.items()
                 if k not in ("GAMESCOPE_WAYLAND_DISPLAY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE")}
