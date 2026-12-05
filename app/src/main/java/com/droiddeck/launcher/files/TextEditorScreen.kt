@@ -2,18 +2,16 @@ package com.droiddeck.launcher.files
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -41,11 +39,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -54,6 +54,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -65,7 +67,9 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.droiddeck.launcher.R
@@ -81,6 +85,9 @@ import java.nio.charset.CharacterCodingException
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
+import kotlin.math.ceil
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 internal const val EDITOR_FONT_SIZE_SP = 13
@@ -88,6 +95,11 @@ internal const val EDITOR_LINE_HEIGHT_SP = 18
 internal const val EDITOR_TAB_WIDTH = 4
 internal const val EDITOR_MAX_OPEN_BYTES = 4L * 1024 * 1024
 internal const val EDITOR_MAX_EDIT_BYTES = 512L * 1024
+
+/** Rows measured per call, so no single layout ever spans the document. */
+private const val EDITOR_ROW_BATCH = 4096
+/** Lines the caret may sit outside the window before the view follows it instead. */
+private const val EDITOR_CARET_MARGIN_LINES = 16
 
 internal enum class EditorCharset(val label: String, private val charsetName: String) {
     UTF8("UTF-8", "UTF-8"),
@@ -224,6 +236,28 @@ internal fun replaceEditorMatches(text: String, matches: List<IntRange>, replace
     return out.toString()
 }
 
+/** Visual row count per logical line. Zero means "not measured yet". */
+private class EditorRowCounts {
+    var counts: IntArray = IntArray(0)
+        private set
+
+    /** Drops every measurement, keeping the first [keep] lines that the edit cannot have touched. */
+    fun reset(size: Int, keep: Int = 0) {
+        val preserved = keep.coerceIn(0, minOf(size, counts.size))
+        counts = IntArray(size).also {
+            if (preserved > 0) counts.copyInto(it, 0, 0, preserved)
+        }
+    }
+
+    operator fun get(index: Int): Int = counts[index]
+
+    operator fun set(index: Int, value: Int) {
+        counts[index] = value
+    }
+
+    val size: Int get() = counts.size
+}
+
 @Composable
 internal fun TextEditorScreen(
     file: File,
@@ -240,6 +274,7 @@ internal fun TextEditorScreen(
     var loadState by remember { mutableStateOf(EditorLoadState.LOADING) }
     var lock by remember { mutableStateOf(EditorLock.NONE) }
     var charset by remember { mutableStateOf(EditorCharset.UTF8) }
+    var saveTarget by remember { mutableStateOf<File?>(null) }
     var dirty by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var showDiscard by remember { mutableStateOf(false) }
@@ -249,12 +284,20 @@ internal fun TextEditorScreen(
     var matchCase by remember { mutableStateOf(false) }
     var matchIndex by remember { mutableIntStateOf(0) }
 
-    val scrollState = rememberScrollState()
-    val textHorizontalState = rememberScrollState()
+    // Only a slice of the document reaches Compose's text layout at a time; yTop is the absolute
+    // pixel position of the window's first line, kept in Double so scrolling never drifts.
+    var window by remember { mutableStateOf(EditorWindow(0, 0, 0, 0)) }
+    var yTop by remember { mutableDoubleStateOf(0.0) }
+    var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    var editVersion by remember { mutableIntStateOf(0) }
     var viewportHeight by remember { mutableIntStateOf(0) }
     var viewportWidth by remember { mutableIntStateOf(0) }
 
-    val lineHeightDp = with(density) { EDITOR_LINE_HEIGHT_SP.sp.toDp() }
+    val scrollState = rememberScrollState()
+    val rowCounts = remember { EditorRowCounts() }
+    val textMeasurer = rememberTextMeasurer()
+
+    val lineHeightDp = EDITOR_LINE_HEIGHT_SP.dp
     val lineHeightPx = with(density) { lineHeightDp.toPx() }
     val totalLines = remember(text) { lineCountOf(text) }
     val cursorLine = lineIndexOfOffset(text, selection.end)
@@ -267,18 +310,192 @@ internal fun TextEditorScreen(
         lineHeight = EDITOR_LINE_HEIGHT_SP.sp,
         color = MaterialTheme.colorScheme.onBackground,
     )
-    val textMeasurer = rememberTextMeasurer()
-    val charWidthPx = remember(bodyStyle) { textMeasurer.measure(text = "0", style = bodyStyle).size.width.toFloat() }
+    val gutterStyle = bodyStyle.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val digitWidthPx = remember(gutterStyle) { textMeasurer.measure("0", gutterStyle).size.width.toFloat() }
+    val gutterWidth = with(density) {
+        val digits = totalLines.coerceAtLeast(1).toString().length
+        maxOf(40.dp, (digitWidthPx * digits).toDp() + 18.dp)
+    }
+    val gutterWidthPx = with(density) { gutterWidth.toPx() }
+    val fieldWidthPx = if (viewportWidth > 0) {
+        (viewportWidth - gutterWidthPx).coerceAtLeast(200f)
+    } else {
+        1000f
+    }
+
+    fun measureRowSlice(from: Int, until: Int) {
+        if (from >= until) return
+        val start = lineStartOffset(text, from)
+        val end = lineStartOffset(text, until)
+        val block = text.substring(start, end)
+        if (block.isEmpty()) {
+            for (line in from until until) rowCounts[line] = 1
+            return
+        }
+        val result = textMeasurer.measure(
+            text = AnnotatedString(block),
+            style = bodyStyle,
+            constraints = Constraints(maxWidth = fieldWidthPx.roundToInt().coerceAtLeast(1)),
+            maxLines = Int.MAX_VALUE,
+            overflow = TextOverflow.Clip,
+            softWrap = true,
+        )
+        // Walk the slice once instead of calling lineStartOffset per line, which rescans the
+        // document from the start each time and turns a large file into quadratic work.
+        var at = start
+        for (line in from until until) {
+            val lineStart = at - start
+            val nextBreak = text.indexOf('\n', at)
+            at = if (nextBreak < 0) text.length else nextBreak + 1
+            val lineEnd = at - start
+            rowCounts[line] = maxOf(1, result.getLineForOffset(lineEnd) - result.getLineForOffset(lineStart))
+        }
+    }
+
+    fun ensureRows(from: Int, until: Int) {
+        val limit = minOf(until, rowCounts.size)
+        var at = maxOf(0, from)
+        while (at < limit) {
+            if (rowCounts[at] != 0) {
+                at++
+                continue
+            }
+            var unknownEnd = at
+            while (unknownEnd < limit && rowCounts[unknownEnd] == 0) unknownEnd++
+            var slice = at
+            while (slice < unknownEnd) {
+                val sliceEnd = minOf(unknownEnd, slice + EDITOR_ROW_BATCH)
+                measureRowSlice(slice, sliceEnd)
+                slice = sliceEnd
+            }
+            at = unknownEnd
+        }
+    }
+
+    fun rowsOf(line: Int): Int {
+        if (line !in 0 until rowCounts.size) return 1
+        if (rowCounts[line] == 0) ensureRows(line, line + 1)
+        return maxOf(1, rowCounts[line])
+    }
+
+    fun yOfLine(line: Int): Double {
+        if (window.isEmpty) return 0.0
+        val target = line.coerceIn(0, maxOf(0, rowCounts.size - 1))
+        val rowHeight = lineHeightPx.toDouble()
+        if (target > window.startLine) {
+            ensureRows(window.startLine, target)
+            var y = yTop
+            for (at in window.startLine until target) y += maxOf(1, rowCounts[at]) * rowHeight
+            return y
+        }
+        if (target < window.startLine) {
+            ensureRows(target, window.startLine)
+            var y = yTop
+            for (at in target until window.startLine) y -= maxOf(1, rowCounts[at]) * rowHeight
+            return y
+        }
+        return yTop
+    }
+
+    /**
+     * Rebuilds the window around the line at the top of the viewport. The window always spans a few
+     * viewports of wrapped rows, so neither the text field nor the gutter ever sees more than that.
+     */
+    fun rewindow(topLine: Int, topY: Double, caretLine: Int) {
+        if (totalLines <= 0) return
+        val rowHeight = lineHeightPx.toDouble()
+        val viewportRows = max(1, ceil(max(viewportHeight, 1200) / lineHeightPx).toInt())
+        val above = viewportRows * 2
+        val below = viewportRows * 3
+
+        var start = topLine.coerceIn(0, totalLines - 1)
+        var y = topY
+        var collected = 0
+        while (start > 0 && collected < above) {
+            val from = max(0, start - EDITOR_ROW_BATCH)
+            ensureRows(from, start)
+            while (start > from && collected < above) {
+                start--
+                val rows = maxOf(1, rowCounts[start])
+                collected += rows
+                y -= rows * rowHeight
+            }
+        }
+
+        var end = min(totalLines, start + 1)
+        var covered = 0
+        if (topLine in 0 until totalLines) {
+            ensureRows(topLine, min(totalLines, topLine + EDITOR_ROW_BATCH))
+            covered = maxOf(1, rowCounts[topLine])
+            end = topLine + 1
+            while (end < totalLines && covered < below) {
+                val to = min(totalLines, end + EDITOR_ROW_BATCH)
+                ensureRows(end, to)
+                while (end < to && covered < below) {
+                    covered += maxOf(1, rowCounts[end])
+                    end++
+                }
+            }
+        }
+
+        // The caret has to be part of the rendered text, but only when it is close: reaching any
+        // further would grow the window back towards the whole document.
+        if (caretLine >= end && caretLine < end + EDITOR_CARET_MARGIN_LINES) {
+            ensureRows(end, min(totalLines, caretLine + 1))
+            end = min(totalLines, caretLine + 1)
+        } else if (caretLine < start && start - caretLine <= EDITOR_CARET_MARGIN_LINES) {
+            ensureRows(caretLine, start)
+            for (at in caretLine until start) y -= maxOf(1, rowCounts[at]) * rowHeight
+            start = caretLine
+        }
+
+        if (end <= start) end = min(totalLines, start + 1)
+        val next = editorWindow(text, start, end)
+        if (next != window) window = next
+        if (y != yTop) yTop = y
+    }
+
+    suspend fun revealLine(line: Int) {
+        if (viewportHeight <= 0) return
+        val top = yOfLine(line)
+        val bottom = top + rowsOf(line) * lineHeightPx
+        val current = scrollState.value.toDouble()
+        val viewport = viewportHeight.toDouble()
+        val target = when {
+            top < current -> top
+            bottom > current + viewport -> bottom - viewport
+            else -> return
+        }
+        val clamped = target.roundToInt().coerceIn(0, scrollState.maxValue)
+        if (clamped != scrollState.value) scrollState.scrollTo(clamped)
+    }
+
+    // Every path that replaces the document has to rebuild the window offsets against the new text,
+    // otherwise substring() runs on stale offsets.
+    fun commitDocument(next: String, nextSelection: TextRange, nextComposing: TextRange? = null) {
+        val lines = lineCountOf(next)
+        text = next
+        selection = nextSelection
+        composing = nextComposing
+        val start = window.startLine.coerceIn(0, (lines - 1).coerceAtLeast(0))
+        val end = minOf(lines, maxOf(start + 1, window.endLine))
+        // Everything before the new window start sits before the edit, so its row counts still hold.
+        if (rowCounts.size != lines) rowCounts.reset(lines, start)
+        window = editorWindow(next, start, end)
+        editVersion++
+    }
 
     LaunchedEffect(file) {
         loadState = EditorLoadState.LOADING
-        val size = withContext(Dispatchers.IO) { file.length() }
+        val target = withContext(Dispatchers.IO) { resolveEditorSaveTarget(file) }
+        saveTarget = target
+        val size = withContext(Dispatchers.IO) { target.length() }
         if (size > EDITOR_MAX_OPEN_BYTES) {
             loadState = EditorLoadState.TOO_LARGE
             return@LaunchedEffect
         }
         val read = withContext(Dispatchers.IO) {
-            runCatching { file.inputStream().use { readCapped(it, EDITOR_MAX_OPEN_BYTES) } }
+            runCatching { target.inputStream().use { readCapped(it, EDITOR_MAX_OPEN_BYTES) } }
         }
         val bytes = read.getOrNull()
         if (bytes == null) {
@@ -292,41 +509,61 @@ internal fun TextEditorScreen(
             editorIsBinary(bytes) -> EditorLock.BINARY
             decoded.lossy -> EditorLock.LOSSY
             bytes.size > EDITOR_MAX_EDIT_BYTES -> EditorLock.TOO_LARGE
-            !file.canWrite() -> EditorLock.PERMISSION
+            !target.canWrite() -> EditorLock.PERMISSION
             else -> EditorLock.NONE
         }
+        rowCounts.reset(lineCountOf(text))
+        window = editorWindow(text, 0, 0)
+        yTop = 0.0
+        textLayout = null
         selection = TextRange.Zero
+        editVersion++
         loadState = EditorLoadState.READY
     }
 
-    suspend fun revealLine(line: Int) {
-        val current = scrollState.value
-        val top = line * lineHeightPx
-        val target = when {
-            top < current -> top
-            top + lineHeightPx > current + viewportHeight -> top + lineHeightPx - viewportHeight
-            else -> return
+    LaunchedEffect(loadState, viewportHeight, viewportWidth) {
+        if (loadState != EditorLoadState.READY || viewportHeight <= 0 || viewportWidth <= 0) {
+            return@LaunchedEffect
         }
-        val clamped = target.roundToInt().coerceIn(0, scrollState.maxValue)
-        if (clamped != current) scrollState.scrollTo(clamped)
-    }
+        var lastScroll = scrollState.value
+        var lastSelection = selection.end
+        snapshotFlow { Triple(scrollState.value, selection.end, editVersion) }
+            .collect { (rawScroll, rawSelection, _) ->
+                val scrolled = rawScroll != lastScroll
+                val caretMoved = rawSelection != lastSelection
+                lastScroll = rawScroll
+                lastSelection = rawSelection
 
-    LaunchedEffect(text, selection.end, viewportHeight, viewportWidth) {
-        if (loadState != EditorLoadState.READY) return@LaunchedEffect
-        revealLine(lineIndexOfOffset(text, selection.end))
-        if (viewportWidth > 0 && charWidthPx > 0) {
-            val x = (columnOfOffset(text, selection.end) - 1) * charWidthPx
-            val current = textHorizontalState.value
-            val target = when {
-                x < current -> x
-                x + charWidthPx > current + viewportWidth -> x + charWidthPx - viewportWidth
-                else -> null
+                if (window.isEmpty) {
+                    rewindow(0, 0.0, lineIndexOfOffset(text, rawSelection))
+                    return@collect
+                }
+
+                val offset = rawScroll.toDouble()
+                val rowHeight = lineHeightPx.toDouble()
+                ensureRows(window.startLine, window.endLine)
+                var topLine = window.startLine
+                var topY = yTop
+                while (topLine + 1 < window.endLine && topY + maxOf(1, rowCounts[topLine]) * rowHeight <= offset) {
+                    topY += maxOf(1, rowCounts[topLine]) * rowHeight
+                    topLine++
+                }
+                while (topLine > window.startLine && topY > offset) {
+                    topLine--
+                    topY -= maxOf(1, rowCounts[topLine]) * rowHeight
+                }
+
+                rewindow(topLine, topY, lineIndexOfOffset(text, rawSelection))
+
+                val caretLine = lineIndexOfOffset(text, rawSelection)
+                if (caretMoved) {
+                    revealLine(caretLine)
+                } else if (scrolled && (caretLine < window.startLine || caretLine >= window.endLine)) {
+                    // Scrolling left the caret behind: follow what is on screen instead of growing
+                    // the window across the document to keep it.
+                    selection = TextRange(lineStartOffset(text, topLine))
+                }
             }
-            if (target != null) {
-                val clamped = target.roundToInt().coerceIn(0, textHorizontalState.maxValue)
-                if (clamped != current) textHorizontalState.scrollTo(clamped)
-            }
-        }
     }
 
     LaunchedEffect(query, matchCase) {
@@ -350,32 +587,32 @@ internal fun TextEditorScreen(
     fun replaceCurrent() {
         if (readOnly) return
         val m = matches.getOrNull(matchIndex) ?: return
-        text = text.replaceRange(m.first, m.last + 1, replacement)
         dirty = true
         matchIndex = 0
-        selection = TextRange(m.first + replacement.length)
-        composing = TextRange.Zero
+        commitDocument(
+            text.replaceRange(m.first, m.last + 1, replacement),
+            TextRange(m.first + replacement.length),
+            TextRange.Zero,
+        )
     }
 
     fun replaceAll() {
         if (readOnly || matches.isEmpty()) return
         val all = findEditorMatches(text, query, matchCase, limit = Int.MAX_VALUE)
-        text = replaceEditorMatches(text, all, replacement)
         dirty = true
         matchIndex = 0
-        selection = TextRange.Zero
-        composing = TextRange.Zero
+        commitDocument(replaceEditorMatches(text, all, replacement), TextRange.Zero, TextRange.Zero)
     }
 
     fun save() {
         if (readOnly || saving || loadState != EditorLoadState.READY) return
         val snapshot = text
         val bytes = snapshot.toByteArray(charset.charset)
+        val target = saveTarget ?: resolveEditorSaveTarget(file)
         saving = true
         scope.launch {
             val ok = withContext(Dispatchers.IO) {
                 runCatching {
-                    val target = resolveEditorSaveTarget(file)
                     val parent = target.parentFile
                     if (parent == null) {
                         target.writeBytes(bytes)
@@ -425,6 +662,17 @@ internal fun TextEditorScreen(
                 }
             },
         )
+    }
+
+    val windowText = text.substring(window.startOffset, window.endOffset)
+    val shownSelection = clampSelectionToWindow(window, selection.start, selection.end)
+    val localSelection = TextRange(
+        shownSelection.first - window.startOffset,
+        shownSelection.last - window.startOffset,
+    )
+    val localComposition = composing?.let {
+        val range = clampSelectionToWindow(window, it.start, it.end)
+        TextRange(range.first - window.startOffset, range.last - window.startOffset)
     }
 
     Column(
@@ -516,20 +764,20 @@ internal fun TextEditorScreen(
                         textStyle = MaterialTheme.typography.bodySmall,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { gotoMatch(1) }),
-                        modifier = Modifier.weight(1f).focusGlide(),
+                        modifier = Modifier.weight(1f).height(44.dp).focusGlide(),
                     )
                     Text(
-                        text = if (matches.isEmpty()) "0/${matches.size}" else "${matchIndex.coerceAtMost(matches.size - 1) + 1}/${matches.size}",
+                        text = if (matches.isEmpty()) "0/0" else "${matchIndex.coerceAtMost(matches.size - 1) + 1}/${matches.size}",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 6.dp).widthIn(min = 44.dp, max = 80.dp),
+                        modifier = Modifier.padding(horizontal = 6.dp).widthIn(min = 44.dp, max = 72.dp),
                     )
                     IconButton(
                         onClick = { gotoMatch(-1) },
                         enabled = matches.isNotEmpty(),
-                        modifier = Modifier.focusGlide(CircleShape),
+                        modifier = Modifier.focusGlide(CircleShape).size(40.dp),
                     ) {
                         Icon(
                             Icons.Filled.KeyboardArrowUp,
@@ -541,7 +789,7 @@ internal fun TextEditorScreen(
                     IconButton(
                         onClick = { gotoMatch(1) },
                         enabled = matches.isNotEmpty(),
-                        modifier = Modifier.focusGlide(CircleShape),
+                        modifier = Modifier.focusGlide(CircleShape).size(40.dp),
                     ) {
                         Icon(
                             Icons.Filled.KeyboardArrowDown,
@@ -557,7 +805,7 @@ internal fun TextEditorScreen(
                             fontSize = 13.sp,
                         )
                     }
-                    IconButton(onClick = { showSearch = false }, modifier = Modifier.focusGlide(CircleShape)) {
+                    IconButton(onClick = { showSearch = false }, modifier = Modifier.focusGlide(CircleShape).size(40.dp)) {
                         Icon(
                             Icons.Filled.Close,
                             stringResource(R.string.common_cancel),
@@ -568,7 +816,7 @@ internal fun TextEditorScreen(
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().padding(start = 8.dp, top = 2.dp, end = 4.dp, bottom = 2.dp),
+                    modifier = Modifier.fillMaxWidth().padding(start = 8.dp, top = 2.dp, end = 4.dp, bottom = 4.dp),
                 ) {
                     OutlinedTextField(
                         value = replacement,
@@ -576,7 +824,7 @@ internal fun TextEditorScreen(
                         singleLine = true,
                         placeholder = { Text(stringResource(R.string.fm_edit_replace), fontSize = 13.sp) },
                         textStyle = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.weight(1f).focusGlide(),
+                        modifier = Modifier.weight(1f).height(44.dp).focusGlide(),
                     )
                     TextButton(
                         onClick = { replaceCurrent() },
@@ -600,7 +848,7 @@ internal fun TextEditorScreen(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .onSizeChanged { viewportHeight = it.height },
+                .onSizeChanged { viewportHeight = it.height; viewportWidth = it.width },
         ) {
             when (loadState) {
                 EditorLoadState.LOADING -> CircularProgressIndicator(
@@ -624,32 +872,63 @@ internal fun TextEditorScreen(
                     )
                 }
 
-                EditorLoadState.READY -> Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(scrollState),
-                ) {
-                    Row(modifier = Modifier.fillMaxWidth().height(lineHeightDp * totalLines.toFloat())) {
-                        LineNumbers(
-                            scrollState = scrollState,
-                            viewportHeight = viewportHeight,
-                            lineHeightDp = lineHeightDp,
-                            lineHeightPx = lineHeightPx,
-                            totalLines = totalLines,
-                            cursorLine = cursorLine,
-                            style = bodyStyle,
-                            mutedColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            cursorColor = MaterialTheme.colorScheme.primary,
-                        )
-                        Box(modifier = Modifier.weight(1f).onSizeChanged { viewportWidth = it.width }.horizontalScroll(textHorizontalState)) {
+                EditorLoadState.READY -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(start = gutterWidth)
+                            .verticalScroll(scrollState),
+                    ) {
+                        Spacer(modifier = Modifier.height(with(density) { yTop.toFloat().toDp() }))
+                        Box {
+                            val cursorRow = textLayout?.let { layout ->
+                                if (window.isEmpty) -1 else {
+                                    val local = (selection.end - window.startOffset).coerceIn(0, windowText.length)
+                                    if (selection.end in window.startOffset..window.endOffset) {
+                                        layout.getLineForOffset(local)
+                                    } else {
+                                        -1
+                                    }
+                                }
+                            } ?: -1
+                            if (cursorRow in 0 until (textLayout?.lineCount ?: 0)) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .offset { IntOffset(0, textLayout!!.getLineTop(cursorRow).roundToInt()) }
+                                        .fillMaxWidth()
+                                        .height(lineHeightDp)
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)),
+                                )
+                            }
                             BasicTextField(
-                                value = TextFieldValue(text = text, selection = selection, composition = composing),
+                                value = TextFieldValue(
+                                    text = windowText,
+                                    selection = localSelection,
+                                    composition = localComposition,
+                                ),
                                 onValueChange = { next ->
-                                    val changed = next.text != text
-                                    text = next.text
-                                    selection = next.selection
-                                    composing = next.composition
-                                    if (changed) dirty = true
+                                    val edited = applyWindowEdit(
+                                        text,
+                                        window,
+                                        next.text,
+                                        next.selection.start,
+                                        next.selection.end,
+                                    )
+                                    val nextComposing = next.composition?.let {
+                                        TextRange(window.startOffset + it.start, window.startOffset + it.end)
+                                    }
+                                    if (edited.text != text) {
+                                        dirty = true
+                                        commitDocument(
+                                            edited.text,
+                                            TextRange(edited.selectionStart, edited.selectionEnd),
+                                            nextComposing,
+                                        )
+                                    } else {
+                                        selection = TextRange(edited.selectionStart, edited.selectionEnd)
+                                        composing = nextComposing
+                                    }
                                 },
                                 readOnly = readOnly,
                                 textStyle = bodyStyle,
@@ -658,9 +937,42 @@ internal fun TextEditorScreen(
                                     keyboardType = KeyboardType.Text,
                                     capitalization = KeyboardCapitalization.None,
                                 ),
-                                modifier = Modifier.fillMaxHeight().focusGlide(),
+                                onTextLayout = { result ->
+                                    textLayout = result
+                                    val counts = rowCounts.counts
+                                    if (!window.isEmpty && window.endLine <= counts.size) {
+                                        var at = 0
+                                        for (line in window.startLine until window.endLine) {
+                                            val lineStart = at
+                                            val nextBreak = windowText.indexOf('\n', at)
+                                            at = if (nextBreak < 0) windowText.length else nextBreak + 1
+                                            counts[line] = maxOf(
+                                                1,
+                                                result.getLineForOffset(at) - result.getLineForOffset(lineStart),
+                                            )
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
                             )
                         }
+                    }
+
+                    if (textLayout != null && !window.isEmpty) {
+                        EditorGutter(
+                            layout = textLayout!!,
+                            window = window,
+                            windowText = windowText,
+                            scrollY = scrollState.value.toDouble(),
+                            yTop = yTop,
+                            viewportHeight = viewportHeight,
+                            lineHeightDp = lineHeightDp,
+                            cursorLine = cursorLine,
+                            gutterWidth = gutterWidth,
+                            gutterStyle = gutterStyle,
+                            highlight = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+                            modifier = Modifier.align(Alignment.TopStart),
+                        )
                     }
                 }
             }
@@ -690,37 +1002,67 @@ internal fun TextEditorScreen(
 }
 
 @Composable
-private fun LineNumbers(
-    scrollState: ScrollState,
+private fun EditorGutter(
+    layout: TextLayoutResult,
+    window: EditorWindow,
+    windowText: String,
+    scrollY: Double,
+    yTop: Double,
     viewportHeight: Int,
     lineHeightDp: Dp,
-    lineHeightPx: Float,
-    totalLines: Int,
     cursorLine: Int,
-    style: TextStyle,
-    mutedColor: Color,
-    cursorColor: Color,
+    gutterWidth: Dp,
+    gutterStyle: TextStyle,
+    highlight: Color,
     modifier: Modifier = Modifier,
 ) {
-    val firstLine = (scrollState.value / lineHeightPx).toInt().coerceIn(0, totalLines - 1)
-    val lastLine = ((scrollState.value + viewportHeight) / lineHeightPx)
-        .toInt()
-        .coerceIn(firstLine, totalLines - 1)
-    Column(
-        horizontalAlignment = Alignment.End,
+    val top = yTop - scrollY
+    val firstRow = if (layout.lineCount > 0) {
+        ((-top) / lineHeightDp.value).toInt().coerceIn(0, layout.lineCount - 1)
+    } else {
+        0
+    }
+    val lastRow = if (layout.lineCount > 0) {
+        ((viewportHeight - top) / lineHeightDp.value).toInt().coerceIn(firstRow, layout.lineCount - 1)
+    } else {
+        -1
+    }
+
+    Box(
         modifier = modifier
-            .width(IntrinsicSize.Min)
-            .padding(top = lineHeightDp * firstLine.toFloat()),
+            .width(gutterWidth)
+            .fillMaxHeight()
+            .background(MaterialTheme.colorScheme.surfaceContainer),
     ) {
-        for (line in firstLine..lastLine) {
-            Text(
-                text = (line + 1).toString(),
-                color = if (line == cursorLine) cursorColor else mutedColor,
-                textAlign = TextAlign.End,
-                maxLines = 1,
-                style = style,
-                modifier = Modifier.fillMaxWidth().height(lineHeightDp),
-            )
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .width(1.dp)
+                .fillMaxHeight()
+                .background(MaterialTheme.colorScheme.outlineVariant),
+        )
+        for (row in firstRow..lastRow) {
+            val line = window.startLine + lineIndexOfOffset(windowText, layout.getLineStart(row))
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(0, (top + layout.getLineTop(row)).roundToInt()) }
+                    .fillMaxWidth()
+                    .height(lineHeightDp)
+                    .then(if (line == cursorLine) Modifier.background(highlight) else Modifier),
+            ) {
+                Text(
+                    text = (line + 1).toString(),
+                    color = if (line == cursorLine) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    textAlign = TextAlign.End,
+                    maxLines = 1,
+                    style = gutterStyle,
+                    modifier = Modifier.fillMaxWidth().padding(end = 6.dp),
+                )
+            }
         }
     }
 }
