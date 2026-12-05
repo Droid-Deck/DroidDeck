@@ -10,13 +10,14 @@ import android.graphics.Shader
 import android.view.View
 import android.widget.FrameLayout
 import com.droiddeck.launcher.input.AirTrigger
+import java.util.EnumMap
 import java.util.EnumSet
 
 @SuppressLint("ViewConstructor")
 class AirTriggerGlow(context: Context) : View(context) {
     private val lit = EnumSet.noneOf(AirTrigger::class.java)
-    private val paint = Paint()
     private val density = resources.displayMetrics.density
+    private val paints = EnumMap<AirTrigger, Paint>(AirTrigger::class.java)
 
     init {
         isClickable = false
@@ -24,9 +25,14 @@ class AirTriggerGlow(context: Context) : View(context) {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         val top = TOP_DP * density
-        paint.shader = LinearGradient(0f, top, 0f, top + HEIGHT_DP * density,
-            intArrayOf(RED, RED, Color.argb(150, 230, 23, 57), Color.argb(60, 230, 23, 57), Color.argb(0, 230, 23, 57)),
-            floatArrayOf(0f, 0.04f, 0.05f, 0.4f, 1f), Shader.TileMode.CLAMP)
+        for ((trigger, look) in mapOf(AirTrigger.LEFT to LEFT, AirTrigger.RIGHT to RIGHT)) {
+            val (color, fade) = look
+            paints[trigger] = Paint().apply {
+                shader = LinearGradient(0f, top, 0f, top + HEIGHT_DP * density,
+                    fade.map { Color.argb(it, Color.red(color), Color.green(color), Color.blue(color)) }.toIntArray(),
+                    STOPS, Shader.TileMode.CLAMP)
+            }
+        }
     }
 
     fun show(trigger: AirTrigger, on: Boolean) {
@@ -39,7 +45,7 @@ class AirTriggerGlow(context: Context) : View(context) {
         val top = TOP_DP * density
         for (trigger in lit) {
             val left = if (trigger == AirTrigger.LEFT) margin else this.width - margin - width
-            canvas.drawRect(left, top, left + width, top + HEIGHT_DP * density, paint)
+            canvas.drawRect(left, top, left + width, top + HEIGHT_DP * density, paints.getValue(trigger))
         }
     }
 
@@ -49,6 +55,8 @@ class AirTriggerGlow(context: Context) : View(context) {
         const val HEIGHT_DP = 33f
         const val SIDE_DP = 37f
         const val TOP_DP = 2f
-        val RED = Color.rgb(230, 23, 57)
+        val STOPS = floatArrayOf(0f, 0.04f, 0.05f, 0.2f, 0.4f, 0.6f, 0.8f, 1f)
+        val LEFT = Color.rgb(230, 23, 57) to listOf(255, 255, 150, 102, 55, 36, 18, 0)
+        val RIGHT = Color.rgb(23, 91, 230) to listOf(255, 255, 151, 94, 41, 27, 14, 0)
     }
 }
