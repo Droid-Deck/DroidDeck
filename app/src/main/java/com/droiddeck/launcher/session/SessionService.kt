@@ -2197,6 +2197,7 @@ class SessionService : Service() {
             val freezeNativeToken = nativeSleepToken
             val pageOut = steamSleepToken != null || nativeSleepToken != null || !activityVisible || !screenOn
             controller.freeze(pageOut = pageOut, spill = pageOut && SessionPrefs.diskSpill(this)) { success ->
+                val rollbackPending = !success && controller.rollbackPending
                 mainHandler.post {
                     if (gen != sessionGen || !SessionState.running) return@post
                     SessionState.suspending = false
@@ -2218,6 +2219,12 @@ class SessionService : Service() {
                             manualHold = false
                             SessionState.manualPause = false
                             Log.w(TAG, "could not confirm that the session stopped")
+                        }
+                        // Some processes are still held: only a resume can release them.
+                        if (rollbackPending) {
+                            SessionState.suspended = true
+                            SessionState.resumeFailed = true
+                            Log.w(TAG, "could not return the session to running after the suspend failed")
                         }
                     }
                     updateSuspendPolicy()
