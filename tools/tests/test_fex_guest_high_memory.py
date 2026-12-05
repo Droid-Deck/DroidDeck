@@ -35,15 +35,15 @@ PRELUDE = r"""
 #include <cstdio>
 #include <cstring>
 #include <csignal>
+#include <ctime>
 #include <fcntl.h>
+#include <functional>
 #include <initializer_list>
 #include <iterator>
 #include <mutex>
-#include <poll.h>
 #include <shared_mutex>
 #include <utility>
 #include <vector>
-#include <sys/eventfd.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
@@ -129,10 +129,11 @@ static int TestMprotect(void* Address, size_t Size, int Prot) {
   return mprotect(Address, Size, Prot);
 }
 #define mprotect TestMprotect
-static int AioSubmits;
-static uint64_t AioSubmitContext;
-static uint64_t AioSubmitBlock;
 static uint64_t AioDestroyed;
+static std::function<void(uint64_t)> AioDestroyHook;
+static int AioReaps;
+static uint64_t AioReapArgs[7];
+static std::function<long(const uint64_t*)> AioReapHook;
 template<typename T> static uint64_t SyscallWord(T Value) {
   if constexpr (std::is_null_pointer_v<T>) {
     return 0;
@@ -144,15 +145,21 @@ template<typename T> static uint64_t SyscallWord(T Value) {
 }
 template<typename... T> static long TestSyscall(long Number, T... Args) {
   const uint64_t Words[] = {0, SyscallWord(Args)...};
-  if (Number == SYS_io_submit) {
-    ++AioSubmits;
-    AioSubmitContext = Words[1];
-    AioSubmitBlock = reinterpret_cast<const uint64_t*>(Words[3])[0];
-    errno = EINVAL;
+  if (Number == SYS_io_getevents || Number == SYS_io_pgetevents) {
+    ++AioReaps;
+    std::copy_n(Words, std::min<size_t>(std::size(Words), 7), AioReapArgs);
+    AioReapArgs[0] = Number;
+    if (AioReapHook) {
+      return AioReapHook(Words);
+    }
+    errno = EINTR;
     return -1;
   }
   if (Number == SYS_io_destroy) {
     AioDestroyed = Words[1];
+    if (AioDestroyHook) {
+      AioDestroyHook(Words[1]);
+    }
     errno = EINVAL;
     return -1;
   }
@@ -180,6 +187,9 @@ struct TestThreadObject {
       siginfo_t DeferredInfo[3];
     } Mappings;
   } HighMemoryTrap;
+  struct {
+    std::vector<int> DeferredSignalFrames;
+  } SignalInfo;
 };
 inline TestThreadObject TestThread {};
 struct ThreadManager {
@@ -924,6 +934,8 @@ int main() {
   FinishSyscallArguments(0, &RejectDestroy);
   Show("io_submit_rejected_released", IoCopyCount.load() - CopiesBefore);
   auto* SealedEvents = static_cast<TestEvent*>(mmap(nullptr, Page, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+  int64_t NoWait[2] = {0, 0};
+  const uint64_t Immediate = reinterpret_cast<uint64_t>(NoWait);
   ArgumentStorage UnwritableReap;
   uint64_t UnwritableReapArgs[6] = {4, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
   Call(Sys::SYSCALL_x64_io_getevents, UnwritableReapArgs, &UnwritableReap);
@@ -949,7 +961,7 @@ int main() {
   Show("io_getevents_stash_result", FinishSyscallArguments(0, &StashedReap));
   Show("io_getevents_stash_event", SealedEvents[0].Object == reinterpret_cast<uint64_t>(&KeyFirst) && SealedEvents[0].Data == 0x77);
   ArgumentStorage DrainedReap;
-  uint64_t DrainedReapArgs[6] = {4, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
+  uint64_t DrainedReapArgs[6] = {4, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), Immediate, 0};
   Call(Sys::SYSCALL_x64_io_getevents, DrainedReapArgs, &DrainedReap);
   Show("io_getevents_stash_once", DrainedReapArgs[1] == 1 && DrainedReapArgs[2] == 1 && FinishSyscallArguments(0, &DrainedReap) == 0);
   auto FailReap = [&](uint64_t Context, const TestEvent& Event) {
@@ -1012,12 +1024,12 @@ int main() {
   Call(Sys::SYSCALL_x64_io_destroy, InFlightDestroyArgs, &InFlightDestroy);
   FinishSyscallArguments(0, &InFlightDestroy);
   ArgumentStorage Recreated;
-  uint64_t RecreatedArgs[6] = {12, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
+  uint64_t RecreatedArgs[6] = {12, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), Immediate, 0};
   Call(Sys::SYSCALL_x64_io_getevents, RecreatedArgs, &Recreated);
   FinishSyscallArguments(static_cast<uint64_t>(-EINVAL), &InFlight);
   Show("io_getevents_stash_recreated_result", FinishSyscallArguments(0, &Recreated));
   ArgumentStorage AfterDestroy;
-  uint64_t AfterDestroyArgs[6] = {12, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
+  uint64_t AfterDestroyArgs[6] = {12, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), Immediate, 0};
   Call(Sys::SYSCALL_x64_io_getevents, AfterDestroyArgs, &AfterDestroy);
   Show("io_getevents_stash_destroyed_in_flight", AfterDestroyArgs[1] == 1 && AfterDestroyArgs[2] == 1 && FinishSyscallArguments(0, &AfterDestroy) == 0);
   std::vector<TestEvent> FullStash(65536);
@@ -1108,29 +1120,125 @@ int main() {
   FinishSyscallArguments(static_cast<uint64_t>(-EINVAL), &WakeRejected);
   Show("io_setup_generation_kept", SetupPrivate && WakeGeneration != 0 && AioContextsLocked().count(Woken) == 1 &&
        AioContextsLocked()[Woken].Generation == WakeGeneration && AioContextsLocked()[Woken].Live);
+  const uint64_t EventWords = sizeof(TestEvent) / sizeof(uint64_t);
+  const int ReapsBefore = AioReaps;
   ArgumentStorage Blocked;
-  uint64_t BlockedArgs[6] = {Woken, 1, 2, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
+  uint64_t BlockedArgs[6] = {Woken, 2, 2, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
   Call(Sys::SYSCALL_x64_io_getevents, BlockedArgs, &Blocked);
-  const int SubmitsBefore = AioSubmits;
-  FailReap(Woken, {0x4a, reinterpret_cast<uint64_t>(&KeyB), 1, 0});
-  Show("io_getevents_stash_wakes_blocked", Blocked.Blocking && AioSubmits == SubmitsBefore + 1 && AioSubmitContext == Woken &&
-       AioSubmitBlock == reinterpret_cast<uint64_t>(&WakeBlock) && WakeBlock.Opcode == 5 && WakeBlock.Buffer == POLLIN);
-  const TestEvent Marker {0, reinterpret_cast<uint64_t>(&WakeBlock), 1, 0};
-  Deliver(BlockedArgs, &Marker, sizeof(Marker));
-  Show("io_getevents_woken_result", FinishSyscallArguments(1, &Blocked));
-  Show("io_getevents_woken_event", SealedEvents[0].Data == 0x4a && SealedEvents[0].Object == reinterpret_cast<uint64_t>(&KeyB));
-  ArgumentStorage Spurious;
-  uint64_t SpuriousArgs[6] = {Woken, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
-  Call(Sys::SYSCALL_x64_io_getevents, SpuriousArgs, &Spurious);
-  Deliver(SpuriousArgs, &Marker, sizeof(Marker));
-  Show("io_getevents_woken_empty", FinishSyscallArguments(1, &Spurious));
-  ArgumentStorage Unwoken;
-  uint64_t UnwokenArgs[6] = {Woken, 0, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
-  Call(Sys::SYSCALL_x64_io_getevents, UnwokenArgs, &Unwoken);
-  const int SubmitsQuiet = AioSubmits;
-  FailReap(Woken, {0x4b, reinterpret_cast<uint64_t>(&KeyB), 1, 0});
-  FinishSyscallArguments(0, &Unwoken);
-  Show("io_getevents_stash_quiet_without_waiters", AioSubmits == SubmitsQuiet);
+  Show("io_getevents_blocking_sliced", Blocked.Blocking && BlockedArgs[1] == 2 && BlockedArgs[2] == 2 &&
+       BlockedArgs[4] == reinterpret_cast<uint64_t>(Blocked.Wait) && Blocked.Wait[0] == 0 && Blocked.Wait[1] == 20000000 && Blocked.Deadline < 0);
+  ArgumentStorage StashPair;
+  uint64_t StashPairArgs[6] = {Woken, 2, 2, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
+  Call(Sys::SYSCALL_x64_io_getevents, StashPairArgs, &StashPair);
+  mprotect(SealedEvents, Page, PROT_READ);
+  const TestEvent StashPairEvents[2] = {{0x4a, reinterpret_cast<uint64_t>(&KeyB), 1, 0}, {0x4b, reinterpret_cast<uint64_t>(&KeyC), 1, 0}};
+  Deliver(StashPairArgs, StashPairEvents, sizeof(StashPairEvents));
+  const auto StashPairResult = FinishSyscallArguments(2, &StashPair);
+  mprotect(SealedEvents, Page, PROT_READ | PROT_WRITE);
+  Show("io_getevents_slice_collects_stash", StashPairResult == static_cast<uint64_t>(-EFAULT) && FinishSyscallArguments(0, &Blocked) == 2 &&
+       AioReaps == ReapsBefore && SealedEvents[0].Data == 0x4a && SealedEvents[1].Data == 0x4b &&
+       SealedEvents[1].Object == reinterpret_cast<uint64_t>(&KeyC));
+  ArgumentStorage Waiting;
+  uint64_t WaitingArgs[6] = {Woken, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
+  Call(Sys::SYSCALL_x64_io_getevents, WaitingArgs, &Waiting);
+  bool SiblingStashed = false;
+  AioReapHook = [&](const uint64_t* Words) -> long {
+    SiblingStashed = Words[1] == Woken && Words[2] == 1 && Words[3] == 1 && Words[4] == reinterpret_cast<uint64_t>(Waiting.EventBuffer.data()) &&
+                     Words[5] == reinterpret_cast<uint64_t>(Waiting.Wait) && Waiting.Wait[1] == 20000000 &&
+                     FailReap(Woken, {0x4c, reinterpret_cast<uint64_t>(&KeyB), 1, 0}) == static_cast<uint64_t>(-EFAULT);
+    return 0;
+  };
+  const auto WaitingResult = FinishSyscallArguments(0, &Waiting);
+  AioReapHook = nullptr;
+  Show("io_getevents_slice_without_notification", SiblingStashed && WaitingResult == 1 && AioReaps == ReapsBefore + 1 &&
+       AioReapArgs[0] == SYS_io_getevents && SealedEvents[0].Data == 0x4c);
+  ArgumentStorage Gathering;
+  uint64_t GatheringArgs[6] = {Woken, 3, 3, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
+  Call(Sys::SYSCALL_x64_io_getevents, GatheringArgs, &Gathering);
+  const TestEvent Trickle[3] = {{0x51, reinterpret_cast<uint64_t>(&KeyA), 1, 0}, {0x52, reinterpret_cast<uint64_t>(&KeyB), 1, 0},
+                                {0x53, reinterpret_cast<uint64_t>(&KeyC), 1, 0}};
+  Deliver(GatheringArgs, &Trickle[0], sizeof(TestEvent));
+  int Waits = 0;
+  bool Remaining = true;
+  AioReapHook = [&](const uint64_t* Words) -> long {
+    ++Waits;
+    if (Waits == 1) {
+      Remaining = Remaining && Words[2] == 2 && Words[3] == 2 && Words[4] == reinterpret_cast<uint64_t>(Gathering.EventBuffer.data() + EventWords);
+      return 0;
+    }
+    const uint64_t Have = Waits == 2 ? 1 : 2;
+    Remaining = Remaining && Words[2] == 3 - Have && Words[3] == 3 - Have &&
+                Words[4] == reinterpret_cast<uint64_t>(Gathering.EventBuffer.data() + Have * EventWords);
+    std::memcpy(reinterpret_cast<void*>(Words[4]), &Trickle[Have], sizeof(TestEvent));
+    return 1;
+  };
+  const auto GatheringResult = FinishSyscallArguments(1, &Gathering);
+  AioReapHook = nullptr;
+  Show("io_getevents_slices_accumulate", GatheringResult == 3 && Waits == 3 && Remaining && SealedEvents[0].Data == 0x51 &&
+       SealedEvents[1].Data == 0x52 && SealedEvents[2].Data == 0x53 && SealedEvents[2].Object == reinterpret_cast<uint64_t>(&KeyC));
+  ArgumentStorage Interrupt;
+  uint64_t InterruptArgs[6] = {Woken, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
+  Call(Sys::SYSCALL_x64_io_getevents, InterruptArgs, &Interrupt);
+  const int ReapsInterrupt = AioReaps;
+  Show("io_getevents_slice_host_eintr", FinishSyscallArguments(0, &Interrupt) == static_cast<uint64_t>(-EINTR) && AioReaps == ReapsInterrupt + 1);
+  FEX::HLE::TestThread.SignalInfo.DeferredSignalFrames.push_back(SIGUSR1);
+  ArgumentStorage Signalled;
+  uint64_t SignalledArgs[6] = {Woken, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
+  Call(Sys::SYSCALL_x64_io_getevents, SignalledArgs, &Signalled);
+  const int ReapsSignalled = AioReaps;
+  const auto SignalledResult = FinishSyscallArguments(0, &Signalled);
+  ArgumentStorage SignalledSome;
+  uint64_t SignalledSomeArgs[6] = {Woken, 2, 2, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
+  Call(Sys::SYSCALL_x64_io_getevents, SignalledSomeArgs, &SignalledSome);
+  Deliver(SignalledSomeArgs, &Trickle[1], sizeof(TestEvent));
+  const auto SignalledSomeResult = FinishSyscallArguments(1, &SignalledSome);
+  FEX::HLE::TestThread.SignalInfo.DeferredSignalFrames.clear();
+  Show("io_getevents_slice_deferred_signal", SignalledResult == static_cast<uint64_t>(-EINTR) && SignalledSomeResult == 1 &&
+       AioReaps == ReapsSignalled && SealedEvents[0].Data == 0x52);
+  ArgumentStorage Polled;
+  uint64_t PolledArgs[6] = {Woken, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), Immediate, 0};
+  Call(Sys::SYSCALL_x64_io_getevents, PolledArgs, &Polled);
+  const int ReapsPolled = AioReaps;
+  Show("io_getevents_zero_timeout", PolledArgs[4] == reinterpret_cast<uint64_t>(Polled.Wait) && Polled.Wait[0] == 0 && Polled.Wait[1] == 0 &&
+       FinishSyscallArguments(0, &Polled) == 0 && AioReaps == ReapsPolled);
+  int64_t ShortWait[2] = {0, 1000000};
+  ArgumentStorage Timed;
+  uint64_t TimedArgs[6] = {Woken, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), reinterpret_cast<uint64_t>(ShortWait), 0};
+  const auto TimedStart = std::chrono::steady_clock::now();
+  Call(Sys::SYSCALL_x64_io_getevents, TimedArgs, &Timed);
+  const bool TimedFirst = Timed.Wait[0] == 0 && Timed.Wait[1] > 0 && Timed.Wait[1] <= 1000000;
+  bool TimedBounded = true;
+  AioReapHook = [&](const uint64_t* Words) -> long {
+    const auto* Wait = reinterpret_cast<const int64_t*>(Words[5]);
+    TimedBounded = TimedBounded && Wait[0] == 0 && Wait[1] > 0 && Wait[1] <= 1000000;
+    return 0;
+  };
+  const auto TimedResult = FinishSyscallArguments(0, &Timed);
+  const auto TimedTook = std::chrono::steady_clock::now() - TimedStart;
+  AioReapHook = nullptr;
+  Show("io_getevents_timeout_returns_empty", TimedFirst && TimedBounded && TimedResult == 0 && TimedTook >= std::chrono::milliseconds(1) &&
+       ShortWait[0] == 0 && ShortWait[1] == 1000000);
+  int64_t LongWait[2] = {5, 0};
+  uint64_t MaskWords[2] = {0, 8};
+  ArgumentStorage Masked;
+  uint64_t MaskedArgs[6] = {Woken, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), reinterpret_cast<uint64_t>(LongWait), reinterpret_cast<uint64_t>(MaskWords)};
+  Call(Sys::SYSCALL_x64_io_pgetevents, MaskedArgs, &Masked);
+  const bool MaskedSliced = Masked.Wait[0] == 0 && Masked.Wait[1] == 20000000 && Masked.Deadline > 0;
+  AioReapHook = [&](const uint64_t* Words) -> long {
+    std::memcpy(reinterpret_cast<void*>(Words[4]), &Trickle[2], sizeof(TestEvent));
+    return 1;
+  };
+  const auto MaskedResult = FinishSyscallArguments(0, &Masked);
+  AioReapHook = nullptr;
+  Show("io_pgetevents_slices_keep_mask", MaskedSliced && MaskedResult == 1 && AioReapArgs[0] == SYS_io_pgetevents &&
+       AioReapArgs[6] == reinterpret_cast<uint64_t>(MaskWords) && SealedEvents[0].Data == 0x53);
+  int64_t BadWait[2] = {0, 2000000000};
+  ArgumentStorage Unsliced;
+  uint64_t UnslicedArgs[6] = {Woken, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), reinterpret_cast<uint64_t>(BadWait), 0};
+  Call(Sys::SYSCALL_x64_io_getevents, UnslicedArgs, &Unsliced);
+  const int ReapsUnsliced = AioReaps;
+  Show("io_getevents_odd_timeout_native", !Unsliced.Blocking && UnslicedArgs[1] == 1 && UnslicedArgs[4] == reinterpret_cast<uint64_t>(BadWait) &&
+       FinishSyscallArguments(0, &Unsliced) == 0 && AioReaps == ReapsUnsliced);
   uint64_t* Published = static_cast<uint64_t*>(mmap(nullptr, Page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
   uint32_t LostRing[8] = {0, 128, 0, 0, 0xa10a10a1, 1, 0, 32};
   *Published = reinterpret_cast<uint64_t>(LostRing);
@@ -1141,6 +1249,27 @@ int main() {
   Show("io_setup_unpublished_result", FinishSyscallArguments(0, &Unpublished));
   Show("io_setup_unpublished_destroyed", AioDestroyed == reinterpret_cast<uint64_t>(LostRing) &&
        AioContextsLocked().count(reinterpret_cast<uint64_t>(LostRing)) == 0);
+  mprotect(Published, Page, PROT_READ | PROT_WRITE);
+  uint32_t ReusedRing[8] = {0, 128, 0, 0, 0xa10a10a1, 1, 0, 32};
+  const uint64_t Reused = reinterpret_cast<uint64_t>(ReusedRing);
+  *Published = Reused;
+  uint64_t ReusedGeneration = 0;
+  AioDestroyHook = [&](uint64_t Ring) { ReusedGeneration = BeginContext(Ring); };
+  ArgumentStorage ReusedSetup;
+  uint64_t ReusedSetupArgs[6] = {128, reinterpret_cast<uint64_t>(Published), 0, 0, 0, 0};
+  Call(Sys::SYSCALL_x64_io_setup, ReusedSetupArgs, &ReusedSetup);
+  mprotect(Published, Page, PROT_READ);
+  const auto ReusedResult = FinishSyscallArguments(0, &ReusedSetup);
+  AioDestroyHook = nullptr;
+  Show("io_setup_rollback_keeps_reused_context", ReusedResult == static_cast<uint64_t>(-EFAULT) && ReusedGeneration != 0 &&
+       AioContextsLocked().count(Reused) == 1 && AioContextsLocked()[Reused].Generation == ReusedGeneration);
+  ReleaseContext(Reused, ReusedGeneration);
+  mprotect(Published, Page, PROT_NONE);
+  ArgumentStorage UnreadableSetup;
+  uint64_t UnreadableArgs[6] = {128, reinterpret_cast<uint64_t>(Published), 0, 0, 0, 0};
+  Show("io_setup_unreadable_output_faults", Call(Sys::SYSCALL_x64_io_setup, UnreadableArgs, &UnreadableSetup) == static_cast<uint64_t>(-EFAULT) &&
+       UnreadableArgs[1] == reinterpret_cast<uint64_t>(Published) && UnreadableSetup.SetupContext == 0 &&
+       FinishSyscallArguments(static_cast<uint64_t>(-EFAULT), &UnreadableSetup) == static_cast<uint64_t>(-EFAULT));
   munmap(Published, Page);
   ArgumentStorage BogusReap;
   uint64_t BogusReapArgs[6] = {0x5bad, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
@@ -1170,7 +1299,7 @@ int main() {
   Call(Sys::SYSCALL_x64_io_destroy, StashDestroyArgs, &StashDestroy);
   FinishSyscallArguments(0, &StashDestroy);
   ArgumentStorage DestroyedReap;
-  uint64_t DestroyedReapArgs[6] = {10, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
+  uint64_t DestroyedReapArgs[6] = {10, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), Immediate, 0};
   Call(Sys::SYSCALL_x64_io_getevents, DestroyedReapArgs, &DestroyedReap);
   Show("io_getevents_stash_destroyed", DestroyedReapArgs[2] == 1 && FinishSyscallArguments(0, &DestroyedReap) == 0);
   ArgumentStorage TripleFailed;
@@ -2654,11 +2783,6 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertEqual(self.value("io_destroy_replacement_stash_kept"), 1)
         self.assertEqual(self.value("io_destroy_replacement_released"), 0)
         self.assertEqual(self.value("io_setup_generation_kept"), 1)
-        self.assertEqual(self.value("io_getevents_stash_wakes_blocked"), 1)
-        self.assertEqual(self.value("io_getevents_woken_result"), 1)
-        self.assertEqual(self.value("io_getevents_woken_event"), 1)
-        self.assertEqual(self.value("io_getevents_woken_empty"), (1 << 64) - 4)
-        self.assertEqual(self.value("io_getevents_stash_quiet_without_waiters"), 1)
         self.assertEqual(self.value("io_setup_unpublished_result"), self.efault())
         self.assertEqual(self.value("io_setup_unpublished_destroyed"), 1)
         self.assertEqual(self.value("io_getevents_invalid_context_forgotten"), 0)
@@ -2670,6 +2794,31 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertEqual(self.value("io_getevents_stash_retry_failed"), self.efault())
         self.assertEqual(self.value("io_getevents_stash_ordered_result"), 3)
         self.assertEqual(self.value("io_getevents_stash_ordered"), 1)
+
+    def test_blocked_aio_reapers_wait_in_bounded_slices(self):
+        self.assertEqual(self.value("io_getevents_blocking_sliced"), 1)
+        self.assertEqual(self.value("io_getevents_slices_accumulate"), 1)
+        self.assertEqual(self.value("io_pgetevents_slices_keep_mask"), 1)
+        self.assertEqual(self.value("io_getevents_odd_timeout_native"), 1)
+
+    def test_stashed_completions_reach_blocked_reapers_without_notification(self):
+        self.assertEqual(self.value("io_getevents_slice_collects_stash"), 1)
+        self.assertEqual(self.value("io_getevents_slice_without_notification"), 1)
+        code = "\n".join(added_lines(PATCH.read_text(), SOURCE))
+        for gone in ("eventfd", "SYS_io_submit", "WakeBlock", "State.Blocked"):
+            self.assertNotIn(gone, code)
+
+    def test_sliced_aio_waits_keep_linux_timeout_and_signal_semantics(self):
+        self.assertEqual(self.value("io_getevents_slice_host_eintr"), 1)
+        self.assertEqual(self.value("io_getevents_slice_deferred_signal"), 1)
+        self.assertEqual(self.value("io_getevents_zero_timeout"), 1)
+        self.assertEqual(self.value("io_getevents_timeout_returns_empty"), 1)
+
+    def test_io_setup_rollback_uses_the_generation_it_installed(self):
+        self.assertEqual(self.value("io_setup_rollback_keeps_reused_context"), 1)
+
+    def test_io_setup_with_unreadable_output_faults_before_dispatch(self):
+        self.assertEqual(self.value("io_setup_unreadable_output_faults"), 1)
 
     def test_aio_reaps_never_expose_private_control_blocks(self):
         self.assertEqual(self.value("io_getevents_unwritable_first_staged"), 1)

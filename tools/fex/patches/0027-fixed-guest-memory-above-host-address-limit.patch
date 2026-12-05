@@ -13,15 +13,15 @@ writes to code in them invalidate translated blocks.
 Builds on StonkGuy's anti-cheat emulation from https://github.com/StonkGuy/FEX (eac-2611, MIT).
 ---
  Source/Tools/LinuxEmulation/CMakeLists.txt    |    1 +
- .../LinuxSyscalls/GuestHighMemory.cpp         | 2730 +++++++++++++++++
- .../LinuxSyscalls/GuestHighMemory.h           |   70 +
+ .../LinuxSyscalls/GuestHighMemory.cpp         | 2754 +++++++++++++++++
+ .../LinuxSyscalls/GuestHighMemory.h           |   74 +
  .../LinuxSyscalls/SignalDelegator.cpp         |    5 +
  .../LinuxEmulation/LinuxSyscalls/Syscalls.cpp |   53 +-
  .../LinuxSyscalls/Syscalls/Memory.cpp         |   30 +
  .../LinuxSyscalls/SyscallsSMCTracking.cpp     |   61 +-
  .../LinuxSyscalls/ThreadManager.cpp           |    2 +
  .../LinuxSyscalls/ThreadManager.h             |   34 +
- 9 files changed, 2956 insertions(+), 30 deletions(-)
+ 9 files changed, 2984 insertions(+), 30 deletions(-)
  create mode 100644 Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
  create mode 100644 Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
 
@@ -42,7 +42,7 @@ new file mode 100644
 index 0000000..4483499
 --- /dev/null
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
-@@ -0,0 +1,2730 @@
+@@ -0,0 +1,2754 @@
 +#include "LinuxSyscalls/GuestHighMemory.h"
 +#include "LinuxSyscalls/Syscalls.h"
 +#include "LinuxSyscalls/SignalDelegator.h"
@@ -67,13 +67,12 @@ index 0000000..4483499
 +#include <csignal>
 +#include <cstddef>
 +#include <cstring>
++#include <ctime>
 +#include <fcntl.h>
 +#include <initializer_list>
 +#include <iterator>
 +#include <mutex>
-+#include <poll.h>
 +#include <shared_mutex>
-+#include <sys/eventfd.h>
 +#include <sys/mman.h>
 +#include <sys/syscall.h>
 +#include <unistd.h>
@@ -1791,7 +1790,6 @@ index 0000000..4483499
 +  constexpr uint16_t IoWrite = 1;
 +  constexpr uint16_t IoReadVector = 7;
 +  constexpr uint16_t IoWriteVector = 8;
-+  constexpr uint16_t IoPoll = 5;
 +
 +  uint64_t TranslateIoBuffer(const IoControlBlock& Block, struct iovec* Copy, uint64_t* Out) {
 +    *Out = Block.Buffer;
@@ -1822,7 +1820,6 @@ index 0000000..4483499
 +  struct AioContextState {
 +    uint64_t Generation;
 +    uint64_t Active;
-+    uint64_t Blocked;
 +    bool Live;
 +    fextl::list<fextl::vector<uint64_t>> Batches;
 +  };
@@ -1898,28 +1895,12 @@ index 0000000..4483499
 +    }
 +  }
 +
-+  void BeginContext(uint64_t Context) {
++  uint64_t BeginContext(uint64_t Context) {
 +    auto lk = FEXCore::MaskSignalsAndLockMutex(IoCopyMutex, ~HeldSignalMask());
 +    auto& Table = AioContextsLocked();
 +    Table.erase(Context);
-+    Table[Context] = {++AioGeneration, 0, 0, true, {}};
-+  }
-+
-+  int WakeFile = -1;
-+  IoControlBlock WakeBlock {};
-+
-+  void WakeReapersLocked(uint64_t Context) {
-+    if (WakeFile < 0) {
-+      WakeFile = eventfd(1, EFD_CLOEXEC | EFD_NONBLOCK);
-+      if (WakeFile < 0) {
-+        return;
-+      }
-+      WakeBlock.Opcode = IoPoll;
-+      WakeBlock.File = static_cast<uint32_t>(WakeFile);
-+      WakeBlock.Buffer = POLLIN;
-+    }
-+    uint64_t Blocks[1] = {reinterpret_cast<uint64_t>(&WakeBlock)};
-+    static_cast<void>(::syscall(SYS_io_submit, Context, 1, Blocks));
++    Table[Context] = {++AioGeneration, 0, true, {}};
++    return AioGeneration;
 +  }
 +
 +  uint64_t ReportedObject(uint64_t Object) {
@@ -1955,10 +1936,13 @@ index 0000000..4483499
 +  constexpr uint64_t AioRingMagicOffset = 16;
 +  constexpr uint32_t AioRingMagic = 0xa10a10a1;
 +
++  constexpr int64_t NanosPerSecond = 1'000'000'000;
++  constexpr int64_t ReapSlice = 20'000'000;
++  constexpr int64_t MaxWaitSeconds = 1LL << 32;
++
 +  struct StashTicket {
 +    uint64_t Taken;
 +    uint64_t Generation;
-+    bool Blocking;
 +  };
 +
 +  uint64_t TakeEventsLocked(AioContextState& State, uint64_t* Words, uint64_t Events) {
@@ -1977,17 +1961,14 @@ index 0000000..4483499
 +    return Taken;
 +  }
 +
-+  StashTicket ReserveEvents(uint64_t Context, uint64_t* Words, uint64_t Events, bool Take, uint64_t Least) {
++  StashTicket ReserveEvents(uint64_t Context, uint64_t* Words, uint64_t Events, bool Take) {
 +    auto lk = FEXCore::MaskSignalsAndLockMutex(IoCopyMutex, ~HeldSignalMask());
 +    auto& State = AioContextsLocked()[Context];
 +    if (State.Generation == 0) {
 +      State.Generation = ++AioGeneration;
 +    }
 +    ++State.Active;
-+    const auto Taken = Take ? TakeEventsLocked(State, Words, Events) : 0;
-+    const bool Blocking = Take && Taken < Least;
-+    State.Blocked += Blocking;
-+    return {Taken, State.Generation, Blocking};
++    return {Take ? TakeEventsLocked(State, Words, Events) : 0, State.Generation};
 +  }
 +
 +  uint64_t TopUpEvents(uint64_t Context, uint64_t Generation, uint64_t* Words, uint64_t Events) {
@@ -2009,15 +1990,11 @@ index 0000000..4483499
 +    }
 +    auto& State = Found->second;
 +    --State.Active;
-+    State.Blocked -= Storage->Blocking;
 +    if (Kept != 0) {
 +      auto& Batch = Storage->Recovery.front();
 +      Batch.swap(Storage->EventBuffer);
 +      Batch.resize(Kept * IoEventWords);
 +      State.Batches.splice(State.Batches.begin(), Storage->Recovery);
-+    }
-+    if (!State.Batches.empty() && State.Blocked != 0) {
-+      WakeReapersLocked(Context);
 +    }
 +    if (Forget && !State.Live && State.Active == 0 && State.Batches.empty()) {
 +      Table.erase(Found);
@@ -2039,8 +2016,52 @@ index 0000000..4483499
 +    return (std::min(Probe, End) - Host) / IoEventSize;
 +  }
 +
++  int64_t MonotonicNanos() {
++    struct timespec Now {};
++    clock_gettime(CLOCK_MONOTONIC, &Now);
++    return Now.tv_sec * NanosPerSecond + Now.tv_nsec;
++  }
++
++  void SetWait(ArgumentStorage* Storage, int64_t Left) {
++    const auto Wait = std::clamp<int64_t>(Left, 0, ReapSlice);
++    Storage->Wait[0] = Wait / NanosPerSecond;
++    Storage->Wait[1] = Wait % NanosPerSecond;
++  }
++
++  bool StartWait(uint64_t Timeout, ArgumentStorage* Storage) {
++    int64_t Given[2] {};
++    if (Timeout != 0 && (FaultSafeUserMemAccess::CopyFromUser(Given, reinterpret_cast<const void*>(Timeout), sizeof(Given)) != 0 ||
++                         Given[0] < 0 || Given[1] < 0 || Given[1] >= NanosPerSecond)) {
++      return false;
++    }
++    const auto Now = MonotonicNanos();
++    Storage->Deadline = Timeout != 0 && Given[0] < MaxWaitSeconds ? Now + Given[0] * NanosPerSecond + Given[1] : -1;
++    SetWait(Storage, Storage->Deadline < 0 ? ReapSlice : Storage->Deadline - Now);
++    Storage->Blocking = true;
++    return true;
++  }
++
++  bool ContinueWait(ArgumentStorage* Storage) {
++    if (Storage->Deadline < 0) {
++      SetWait(Storage, ReapSlice);
++      return true;
++    }
++    const auto Left = Storage->Deadline - MonotonicNanos();
++    SetWait(Storage, Left);
++    return Left > 0;
++  }
++
++  uint64_t WaitForEvents(ArgumentStorage* Storage, uint64_t* Words, uint64_t Events, uint64_t Reaped) {
++    if (!FEX::HLE::ThreadManager::GetCurrentThreadObject()->SignalInfo.DeferredSignalFrames.empty()) {
++      return -EINTR;
++    }
++    const auto Result = ::syscall(Storage->EventSyscall, Storage->EventContext, Storage->Least - Reaped, Events - Reaped,
++                                  Words + Reaped * IoEventWords, Storage->Wait, Storage->EventMask);
++    return Result == -1 ? -errno : Result;
++  }
++
 +  uint64_t StartContext(uint64_t ContextPointer, uint64_t Ring) {
-+    BeginContext(Ring);
++    const auto Generation = BeginContext(Ring);
 +    uint32_t Magic {};
 +    if (FaultSafeUserMemAccess::CopyFromUser(&Magic, reinterpret_cast<const void*>(Ring + AioRingMagicOffset), sizeof(Magic)) == 0 &&
 +        Magic == AioRingMagic) {
@@ -2051,17 +2072,18 @@ index 0000000..4483499
 +      return 0;
 +    }
 +    static_cast<void>(::syscall(SYS_io_destroy, Ring));
-+    ReleaseContext(Ring, ContextGeneration(Ring));
++    ReleaseContext(Ring, Generation);
 +    return -EFAULT;
 +  }
 +
-+  void TrackIoCopies(uint64_t Syscall, const uint64_t* Guest, uint64_t* Args, ArgumentStorage* Storage) {
++  uint64_t TrackIoCopies(uint64_t Syscall, const uint64_t* Guest, uint64_t* Args, ArgumentStorage* Storage) {
 +    switch (Syscall) {
 +    case x64::SYSCALL_x64_io_setup:
-+      if (FaultSafeUserMemAccess::CopyFromUser(&Storage->SetupId, reinterpret_cast<const void*>(Args[1]), sizeof(Storage->SetupId)) == 0) {
-+        Storage->SetupContext = Guest[1];
-+        Args[1] = reinterpret_cast<uint64_t>(&Storage->SetupId);
++      if (FaultSafeUserMemAccess::CopyFromUser(&Storage->SetupId, reinterpret_cast<const void*>(Args[1]), sizeof(Storage->SetupId)) != 0) {
++        return -EFAULT;
 +      }
++      Storage->SetupContext = Guest[1];
++      Args[1] = reinterpret_cast<uint64_t>(&Storage->SetupId);
 +      break;
 +    case x64::SYSCALL_x64_io_getevents:
 +    case x64::SYSCALL_x64_io_pgetevents: {
@@ -2082,15 +2104,19 @@ index 0000000..4483499
 +      Storage->EventContext = Args[0];
 +      const auto Least = static_cast<int64_t>(Args[1]);
 +      const bool Valid = Least >= 0 && Least <= static_cast<int64_t>(Events);
-+      const auto Ticket = ReserveEvents(Args[0], Storage->EventBuffer.data(), Events, Valid, Least);
++      const auto Ticket = ReserveEvents(Args[0], Storage->EventBuffer.data(), Events, Valid);
 +      Storage->Stashed = Ticket.Taken;
-+      Storage->Fresh = Events - Ticket.Taken;
 +      Storage->StashGeneration = Ticket.Generation;
-+      Storage->Blocking = Ticket.Blocking;
 +      if (Valid) {
-+        Args[1] = Ticket.Taken >= static_cast<uint64_t>(Least) ? 0 : Least - Ticket.Taken;
++        Storage->Least = Least;
++        Args[1] = Ticket.Taken >= Storage->Least ? 0 : Storage->Least - Ticket.Taken;
++        if (Args[1] != 0 && StartWait(Args[4], Storage)) {
++          Storage->EventSyscall = Syscall == x64::SYSCALL_x64_io_pgetevents ? SYS_io_pgetevents : SYS_io_getevents;
++          Storage->EventMask = Args[5];
++          Args[4] = reinterpret_cast<uint64_t>(Storage->Wait);
++        }
 +      }
-+      Args[2] = Storage->Fresh;
++      Args[2] = Events - Ticket.Taken;
 +      Args[3] = reinterpret_cast<uint64_t>(Storage->EventBuffer.data() + Ticket.Taken * IoEventWords);
 +      break;
 +    }
@@ -2102,6 +2128,7 @@ index 0000000..4483499
 +      break;
 +    default: break;
 +    }
++    return 0;
 +  }
 +
 +  uint64_t TranslateIoSubmit(uint64_t Context, uint64_t* Entries, uint64_t* Array, ArgumentStorage* Storage) {
@@ -2427,8 +2454,7 @@ index 0000000..4483499
 +
 +uint64_t TranslateSyscallArguments(uint64_t Syscall, uint64_t* Args, uint32_t NumArgs, ArgumentStorage* Storage) {
 +  if (Count.load(std::memory_order_relaxed) == 0) [[likely]] {
-+    TrackIoCopies(Syscall, Args, Args, Storage);
-+    return 0;
++    return TrackIoCopies(Syscall, Args, Args, Storage);
 +  }
 +  if (Syscall >= Layouts.size()) {
 +    return 0;
@@ -2448,7 +2474,9 @@ index 0000000..4483499
 +      return -EFAULT;
 +    }
 +  }
-+  TrackIoCopies(Syscall, Guest, Args, Storage);
++  if (const auto Failed = TrackIoCopies(Syscall, Guest, Args, Storage); Failed != 0) {
++    return Failed;
++  }
 +  if (Used < 6) {
 +    return 0;
 +  }
@@ -2520,30 +2548,26 @@ index 0000000..4483499
 +      SettleEvents(Storage->EventContext, Storage->StashGeneration, Storage, Taken, Result == static_cast<uint64_t>(-EINVAL));
 +      return Result;
 +    }
-+    const auto Fresh = FEX::HLE::HasSyscallError(Result) ? 0 : std::min(Result, Storage->Fresh);
++    const auto Events = Storage->EventBuffer.size() / IoEventWords;
 +    auto Reaped = Taken;
-+    bool Woken = false;
-+    for (uint64_t i = Taken; i < Taken + Fresh; ++i) {
-+      auto* Event = Words + i * IoEventWords;
-+      auto& Object = Event[IoEventObjectOffset / sizeof(uint64_t)];
-+      if (Object == reinterpret_cast<uint64_t>(&WakeBlock)) {
-+        Woken = true;
-+        continue;
++    while (!FEX::HLE::HasSyscallError(Result)) {
++      const auto Fresh = std::min(Result, Events - Reaped);
++      for (uint64_t i = Reaped; i < Reaped + Fresh; ++i) {
++        auto& Object = Words[i * IoEventWords + IoEventObjectOffset / sizeof(uint64_t)];
++        Object = ReportedObject(Object);
 +      }
-+      Object = ReportedObject(Object);
-+      if (Reaped != i) {
-+        std::copy_n(Event, IoEventWords, Words + Reaped * IoEventWords);
++      Reaped += Fresh;
++      if (!Storage->Blocking || Reaped >= Storage->Least) {
++        break;
 +      }
-+      ++Reaped;
-+    }
-+    if (Woken) {
-+      const auto Events = Storage->EventBuffer.size() / IoEventWords;
-+      const auto Added = TopUpEvents(Storage->EventContext, Storage->StashGeneration, Words + Reaped * IoEventWords, Events - Reaped);
-+      std::rotate(Words + Taken * IoEventWords, Words + Reaped * IoEventWords, Words + (Reaped + Added) * IoEventWords);
-+      Reaped += Added;
-+      if (Reaped == 0 && Storage->Blocking) {
-+        SettleEvents(Storage->EventContext, Storage->StashGeneration, Storage, 0, false);
-+        return -EINTR;
++      Reaped += TopUpEvents(Storage->EventContext, Storage->StashGeneration, Words + Reaped * IoEventWords, Events - Reaped);
++      if (Reaped >= Storage->Least || !ContinueWait(Storage)) {
++        break;
++      }
++      Result = WaitForEvents(Storage, Words, Events, Reaped);
++      if (FEX::HLE::HasSyscallError(Result) && Reaped == 0) {
++        SettleEvents(Storage->EventContext, Storage->StashGeneration, Storage, 0, Result == static_cast<uint64_t>(-EINVAL));
++        return Result;
 +      }
 +    }
 +    const bool Delivered = Reaped == 0 || CopyToGuest(Storage->Events, Words, Reaped * IoEventSize);
@@ -2778,7 +2802,7 @@ new file mode 100644
 index 0000000..661b200
 --- /dev/null
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,74 @@
 +#pragma once
 +
 +#include <FEXCore/fextl/list.h>
@@ -2821,8 +2845,12 @@ index 0000000..661b200
 +  uint64_t Events {};
 +  uint64_t EventContext {};
 +  uint64_t Stashed {};
-+  uint64_t Fresh {};
 +  uint64_t StashGeneration {};
++  uint64_t Least {};
++  int64_t Deadline {};
++  int64_t Wait[2] {};
++  long EventSyscall {};
++  uint64_t EventMask {};
 +  bool Blocking {};
 +  uint64_t SetupContext {};
 +  uint64_t SetupId {};
