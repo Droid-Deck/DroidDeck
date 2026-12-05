@@ -4138,4 +4138,6 @@
     <string name="glasses_shortcut_group">游戏内快捷方式</string>
     <string name="glasses_show_shortcut">显示 Smart Glasses 快捷方式</string>
     <string name="glasses_show_shortcut_hint">在游戏画面上显示悬浮的 Smart Glasses 按钮。</string>
+    <string name="display_filter_game_profile">正在使用 %1$s 配置：%2$s</string>
+    <string name="display_filter_default_profile">正在使用默认配置：%1$s</string>
 </resources>

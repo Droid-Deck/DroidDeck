@@ -2011,29 +2011,93 @@ object SessionPrefs {
         sessionPrefs.edit().putString(SCREEN_EFFECTS_PROFILES_KEY, profiles.toString()).apply()
     }
 
+    private const val GAME_UPSCALER_OVERRIDES_KEY = "upscaler.gameOverrides"
+
+    private fun gameUpscalerOverrides(context: Context): JSONObject = runCatching {
+        JSONObject(prefs(context).getString(GAME_UPSCALER_OVERRIDES_KEY, null) ?: "{}")
+    }.getOrDefault(JSONObject())
+
+    private fun legacyScreenEffectsUpscaler(context: Context, profileId: String): Int? =
+        runCatching {
+            val profiles = JSONObject(prefs(context).getString(SCREEN_EFFECTS_PROFILES_KEY, null) ?: "{}")
+            val profile = profiles.optJSONObject(profileId)
+            if (profile?.has(SCREEN_EFFECTS_PROFILE_UPSCALER_KEY) == true) {
+                profile.optInt(SCREEN_EFFECTS_PROFILE_UPSCALER_KEY, -1).takeIf { it >= 0 }
+            } else null
+        }.getOrNull()?.let(::canonicalUpscaler)
+
+    private fun clearLegacyScreenEffectsUpscaler(context: Context, profileId: String) {
+        val sessionPrefs = prefs(context)
+        val profiles = runCatching {
+            JSONObject(sessionPrefs.getString(SCREEN_EFFECTS_PROFILES_KEY, null) ?: "{}")
+        }.getOrNull() ?: return
+        val profile = profiles.optJSONObject(profileId) ?: return
+        if (!profile.has(SCREEN_EFFECTS_PROFILE_UPSCALER_KEY)) return
+        profile.remove(SCREEN_EFFECTS_PROFILE_UPSCALER_KEY)
+        if (profile.length() == 0) profiles.remove(profileId)
+        sessionPrefs.edit().apply {
+            if (profiles.length() == 0) remove(SCREEN_EFFECTS_PROFILES_KEY)
+            else putString(SCREEN_EFFECTS_PROFILES_KEY, profiles.toString())
+        }.apply()
+    }
+
+    fun hasGameUpscalerOverride(context: Context, gameId: String): Boolean {
+        if (gameId.isBlank()) return false
+        val stored = gameUpscalerOverrides(context)
+        return (stored.has(gameId) && stored.optInt(gameId, -1) >= 0) ||
+            legacyScreenEffectsUpscaler(context, "game:$gameId") != null
+    }
+
+    fun setGameUpscaler(context: Context, gameId: String, mode: Int) {
+        if (gameId.isBlank()) return
+        val overrides = gameUpscalerOverrides(context)
+        overrides.put(gameId, canonicalUpscaler(mode))
+        prefs(context).edit().putString(GAME_UPSCALER_OVERRIDES_KEY, overrides.toString()).apply()
+        clearLegacyScreenEffectsUpscaler(context, "game:$gameId")
+    }
+
+    fun clearGameUpscaler(context: Context, gameId: String) {
+        if (gameId.isBlank()) return
+        val sessionPrefs = prefs(context)
+        val overrides = gameUpscalerOverrides(context)
+        if (overrides.has(gameId)) {
+            overrides.remove(gameId)
+            sessionPrefs.edit().apply {
+                if (overrides.length() == 0) remove(GAME_UPSCALER_OVERRIDES_KEY)
+                else putString(GAME_UPSCALER_OVERRIDES_KEY, overrides.toString())
+            }.apply()
+        }
+        clearLegacyScreenEffectsUpscaler(context, "game:$gameId")
+    }
+
     fun hasScreenEffectsUpscalerOverride(context: Context, profileId: String?): Boolean {
         if (profileId.isNullOrBlank()) return false
-        return runCatching {
-            val profiles = JSONObject(prefs(context).getString(SCREEN_EFFECTS_PROFILES_KEY, null) ?: "{}")
-            profiles.optJSONObject(profileId)?.has(SCREEN_EFFECTS_PROFILE_UPSCALER_KEY) == true
-        }.getOrDefault(false)
+        if (profileId.startsWith("game:")) {
+            return hasGameUpscalerOverride(context, profileId.removePrefix("game:"))
+        }
+        return legacyScreenEffectsUpscaler(context, profileId) != null
     }
 
     fun screenEffectsUpscaler(context: Context, profileId: String?): Int {
         if (profileId.isNullOrBlank()) return upscaler(context)
-        val stored = runCatching {
-            val profiles = JSONObject(prefs(context).getString(SCREEN_EFFECTS_PROFILES_KEY, null) ?: "{}")
-            val profile = profiles.optJSONObject(profileId)
-            if (profile?.has(SCREEN_EFFECTS_PROFILE_UPSCALER_KEY) == true) {
-                profile.optInt(SCREEN_EFFECTS_PROFILE_UPSCALER_KEY, -1)
-            } else -1
-        }.getOrDefault(-1)
-        return if (stored >= 0) canonicalUpscaler(stored) else upscaler(context)
+        if (profileId.startsWith("game:")) {
+            val gameId = profileId.removePrefix("game:")
+            val overrides = gameUpscalerOverrides(context)
+            if (overrides.has(gameId)) {
+                val stored = overrides.optInt(gameId, -1)
+                if (stored >= 0) return canonicalUpscaler(stored)
+            }
+        }
+        return legacyScreenEffectsUpscaler(context, profileId) ?: upscaler(context)
     }
 
     fun setScreenEffectsUpscaler(context: Context, profileId: String?, mode: Int) {
         if (profileId.isNullOrBlank()) {
             setUpscaler(context, mode)
+            return
+        }
+        if (profileId.startsWith("game:")) {
+            setGameUpscaler(context, profileId.removePrefix("game:"), mode)
             return
         }
         val sessionPrefs = prefs(context)
@@ -2072,6 +2136,7 @@ object SessionPrefs {
         val profiles = runCatching {
             JSONObject(sessionPrefs.getString(SCREEN_EFFECTS_PROFILES_KEY, null) ?: "{}")
         }.getOrElse { JSONObject() }
+        if (profileId.startsWith("game:")) clearGameUpscaler(context, profileId.removePrefix("game:"))
         if (!profiles.has(profileId)) return
         profiles.remove(profileId)
         sessionPrefs.edit().apply {

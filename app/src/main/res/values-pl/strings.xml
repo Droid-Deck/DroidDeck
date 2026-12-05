@@ -4250,4 +4250,6 @@
     <string name="glasses_shortcut_group">Skrót w grze</string>
     <string name="glasses_show_shortcut">Pokaż skrót Smart Glasses</string>
     <string name="glasses_show_shortcut_hint">Pokaż pływający przycisk Smart Glasses nad grą.</string>
+    <string name="display_filter_game_profile">Używany profil %1$s: %2$s</string>
+    <string name="display_filter_default_profile">Używany profil domyślny: %1$s</string>
 </resources>
