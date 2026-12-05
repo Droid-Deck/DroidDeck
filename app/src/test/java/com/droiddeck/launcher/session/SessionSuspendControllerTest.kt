@@ -191,6 +191,20 @@ class SessionSuspendControllerTest {
         assertFalse(File(fixture.control.parentFile, ".dd-zram.resume").isFile)
     }
 
+    @Test fun aSpillThatAnswersAfterTheWaitIsStillRestoredOnResume() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.spillSilent = true
+        fixture.controller.freeze(pageOut = true, spill = true) { }
+        fixture.spillSilent = false
+        fixture.advance(1_000L)
+        assertTrue(File(fixture.control.parentFile, ".dd-zram.ack.$GAME").isFile)
+        fixture.controller.resume { assertTrue(it) }
+        assertEquals(listOf(1 to 0), fixture.restores)
+        assertTrue(fixture.pagedIn.isEmpty())
+        assertTrue(fixture.game.threads.none { it.state == 't' || it.state == 'T' })
+    }
+
     @Test fun aGuestThatFellBackToZramResumesWhenTheCountCannotBeWritten() {
         val fixture = fixture(17)
         fixture.control.writeText("0")
