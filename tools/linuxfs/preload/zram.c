@@ -547,7 +547,8 @@ static int zr_key_ready;
 static pthread_once_t zr_key_once = PTHREAD_ONCE_INIT;
 
 static void zr_key_make(void) {
-  if (pthread_key_create(&zr_key, NULL) == 0) __atomic_store_n(&zr_key_ready, 1, __ATOMIC_RELEASE);
+  if (pthread_key_create(&zr_key, NULL) != 0) return;
+  if (pthread_getspecific(zr_key) == NULL) __atomic_store_n(&zr_key_ready, 1, __ATOMIC_RELEASE);
 }
 
 static volatile unsigned char *zr_selector(void) {
@@ -562,19 +563,27 @@ int prctl(int option, ...) {
   unsigned long arg4 = va_arg(ap, unsigned long);
   unsigned long arg5 = va_arg(ap, unsigned long);
   va_end(ap);
-  volatile unsigned char *dispatch = zr_selector();
-  unsigned char selector = dispatch != NULL ? *dispatch : 0;
-  if (selector) *dispatch = 0;
   int arming = option == PR_SET_SYSCALL_USER_DISPATCH && arg2;
   if (arming) {
     pthread_once(&zr_key_once, zr_key_make);
-    if (__atomic_load_n(&zr_key_ready, __ATOMIC_ACQUIRE)) pthread_setspecific(zr_key, (void *)arg5);
+    if (!__atomic_load_n(&zr_key_ready, __ATOMIC_ACQUIRE)) {
+      errno = EAGAIN;
+      return -1;
+    }
+  }
+  volatile unsigned char *dispatch = zr_selector();
+  unsigned char selector = dispatch != NULL ? *dispatch : 0;
+  if (selector) *dispatch = 0;
+  if (arming && pthread_setspecific(zr_key, (void *)arg5) != 0) {
+    if (selector) *dispatch = selector;
+    errno = ENOMEM;
+    return -1;
   }
   long result = zr_sys(SYS_prctl, option, arg2, arg3, arg4, arg5);
   if (selector) *dispatch = selector;
   int ready = __atomic_load_n(&zr_key_ready, __ATOMIC_ACQUIRE);
   if ((unsigned long)result > -4096UL) {
-    if (arming && ready) pthread_setspecific(zr_key, (void *)dispatch);
+    if (arming) pthread_setspecific(zr_key, (void *)dispatch);
     errno = (int)-result;
     return -1;
   }

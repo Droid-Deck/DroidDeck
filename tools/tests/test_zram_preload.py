@@ -563,6 +563,8 @@ CROSS_THREAD = r"""
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/prctl.h>
+#include <errno.h>
+#include <string.h>
 #include <unistd.h>
 
 #ifndef PR_SET_SYSCALL_USER_DISPATCH
@@ -597,20 +599,26 @@ static void *idle(void *arg) {
 }
 
 int main(int argc, char **argv) {
-  (void)argc;
   sigset_t urg;
   sigemptyset(&urg);
   sigaddset(&urg, SIGURG);
   pthread_sigmask(SIG_BLOCK, &urg, NULL);
-  void *lib = dlopen(argv[1], RTLD_NOW);
+  void *lib = dlopen(argv[1], RTLD_LAZY);
   if (lib == NULL) { puts(dlerror()); return 1; }
   int (*control)(int, ...) = (int (*)(int, ...))dlsym(lib, "prctl");
   volatile char selector = 0;
+  if (argc > 2) {
+    pthread_key_t key;
+    while (pthread_key_create(&key, NULL) == 0) {}
+    int r = control(PR_SET_SYSCALL_USER_DISPATCH, 1, 0, 0, &selector);
+    printf("refused %d %s\n", r, r != 0 && errno == EAGAIN ? "again" : "other");
+    return 0;
+  }
   if (control(PR_SET_SYSCALL_USER_DISPATCH, 1, 0, 0, &selector) != 0) { puts("nodispatch"); return 0; }
-  control(PR_SET_SYSCALL_USER_DISPATCH, 0, 0, 0, 0);
   pthread_t thread;
   pthread_create(&thread, NULL, idle, NULL);
   while (!watching) usleep(1000);
+  write(2, "signal\n", 7);
   kill(getpid(), SIGURG);
   pthread_join(thread, NULL);
   printf("allocations %d\n", allocations);
@@ -841,13 +849,19 @@ class ZramPreloadTest(unittest.TestCase):
         program = self.dir / "crossthread"
         source.write_text(CROSS_THREAD)
         subprocess.run(["cc", "-O2", "-pthread", "-o", str(program), str(source), "-ldl"], check=True)
-        environment = dict(os.environ, GLIBC_TUNABLES="glibc.rtld.optional_static_tls=0")
-        environment.pop("LD_PRELOAD", None)
+        environment = dict(os.environ, GLIBC_TUNABLES="glibc.rtld.optional_static_tls=0", LD_DEBUG="bindings")
+        for name in ("LD_PRELOAD", "LD_BIND_NOW"):
+            environment.pop(name, None)
         result = subprocess.run([str(program), str(self.lib)], env=environment, capture_output=True, text=True, timeout=60)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         if result.stdout.strip() == "nodispatch":
             self.skipTest("kernel lacks syscall user dispatch")
         self.assertEqual("allocations 0", result.stdout.strip())
+        after = result.stderr.split("signal\n", 1)[1]
+        self.assertNotIn("pthread_getspecific", after)
+        refused = subprocess.run([str(program), str(self.lib), "exhaust"], env=environment, capture_output=True,
+                                 text=True, timeout=60)
+        self.assertEqual("refused -1 again", refused.stdout.strip())
 
     def test_loads_at_runtime_without_spare_static_tls(self):
         loader = self.dir / "loader"
