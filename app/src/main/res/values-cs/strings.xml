@@ -1174,6 +1174,11 @@
     <string name="agent_tools_missing">Nástroje agenta nejsou nainstalované: %1$s</string>
     <string name="agent_unqueue">Neposílat</string>
     <string name="agent_attach">Přiložit</string>
+    <string name="agent_attach_files">Soubory</string>
+    <string name="agent_photos_allow">Povolit přístup k fotkám</string>
+    <string name="agent_photos_more">Vybrat další fotky</string>
+    <string name="agent_photos_empty">Zatím žádné fotky</string>
+    <string name="agent_keyboard">Klávesnice</string>
     <string name="agent_remove_attachment">Odebrat</string>
     <string name="agent_model_default">Výchozí</string>
     <string name="agent_effort">Náročnost uvažování</string>

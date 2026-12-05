@@ -1165,6 +1165,11 @@
     <string name="agent_tools_missing">에이전트 도구가 설치되지 않음: %1$s</string>
     <string name="agent_unqueue">보내지 않기</string>
     <string name="agent_attach">첨부</string>
+    <string name="agent_attach_files">파일</string>
+    <string name="agent_photos_allow">사진 접근 허용</string>
+    <string name="agent_photos_more">사진 더 선택</string>
+    <string name="agent_photos_empty">아직 사진이 없습니다</string>
+    <string name="agent_keyboard">키보드</string>
     <string name="agent_remove_attachment">제거</string>
     <string name="agent_model_default">기본</string>
     <string name="agent_effort">추론 수준</string>

@@ -1272,9 +1272,9 @@
     <string name="agent_unqueue">不要傳送</string>
     <string name="agent_attach">附加</string>
     <string name="agent_attach_files">檔案</string>
-    <string name="agent_photos_allow">允許存取照片</string>
-    <string name="agent_photos_more">選擇更多照片</string>
-    <string name="agent_photos_empty">尚無照片</string>
+    <string name="agent_photos_allow">允許存取相片</string>
+    <string name="agent_photos_more">選擇更多相片</string>
+    <string name="agent_photos_empty">還沒有相片</string>
     <string name="agent_keyboard">鍵盤</string>
     <string name="agent_remove_attachment">移除</string>
     <string name="agent_model_default">預設</string>

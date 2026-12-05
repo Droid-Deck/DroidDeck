@@ -1163,6 +1163,11 @@
     <string name="agent_tools_missing">Ferramentas do agente não instaladas: %1$s</string>
     <string name="agent_unqueue">Não enviar</string>
     <string name="agent_attach">Anexar</string>
+    <string name="agent_attach_files">Ficheiros</string>
+    <string name="agent_photos_allow">Permitir acesso às fotos</string>
+    <string name="agent_photos_more">Escolher mais fotos</string>
+    <string name="agent_photos_empty">Ainda não há fotos</string>
+    <string name="agent_keyboard">Teclado</string>
     <string name="agent_remove_attachment">Remover</string>
     <string name="agent_model_default">Predefinido</string>
     <string name="agent_effort">Esforço de raciocínio</string>
