@@ -154,6 +154,11 @@ bool Engine::prepare(uint32_t width, uint32_t height, VkFormat format) {
 
     const float scale = effectiveFlowScale(width);
 
+    /* Frames that use the old chain may still be on the GPU. */
+    if (chain_) {
+        const VkResult idle = vkd.DeviceWaitIdle(device_.Handle());
+        if (idle != VK_SUCCESS && idle != VK_ERROR_DEVICE_LOST) return false;
+    }
     chain_.reset();
     chain_ = std::make_unique<LsfgChain>(device_, *shaders_, VkExtent2D{width, height}, format,
                                          scale);
