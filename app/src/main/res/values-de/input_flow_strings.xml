@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">Steuerung</string>
     <string name="flow_game_changes">Änderungen in diesem Spiel: %1$d</string>
-    <string name="flow_buttons">Tasten und Sticks</string>
+    <string name="flow_buttons">Controller-Belegung</string>
     <string name="flow_layout">Bildschirm-Layout</string>
     <string name="flow_all_settings">Alle Controller-Einstellungen</string>
     <string name="flow_touch_controls">Touch-Steuerung</string>
@@ -56,17 +56,18 @@
     <string name="flow_shared_defaults">Gemeinsame Standards</string>
     <string name="flow_shared_defaults_of">Gemeinsame Standards (%1$s)</string>
     <string name="flow_editing">Bearbeitet: %1$s</string>
-    <string name="flow_clear_overrides">Anpassungen dieses Spiels löschen</string>
-    <string name="flow_clear_overrides_hint">%1$s nutzt wieder die gemeinsamen Standards</string>
+    <string name="flow_clear_overrides">Steuerung dieses Spiels auf gemeinsame Standards zurücksetzen</string>
+    <string name="flow_clear_overrides_hint">Betrifft nur %1$s</string>
     <string name="flow_clear">Löschen</string>
     <string name="flow_portrait">Hochformat</string>
     <string name="flow_landscape">Querformat</string>
     <string name="flow_landscape_separate">Das Querformat behält eigene Positionen.</string>
     <string name="flow_portrait_separate">Das Hochformat behält eigene Positionen.</string>
-    <string name="flow_clear_title">Anpassungen für %1$s löschen?</string>
-    <string name="flow_clear_body">%1$s nutzt wieder die gemeinsamen Standards. Das lässt sich nicht rückgängig machen.</string>
+    <string name="flow_clear_title">Gemeinsame Standards für %1$s wiederherstellen?</string>
+    <string name="flow_clear_body">Löscht die Tastenbelegungen, Hoch- und Querformat-Layouts und ein angeheftetes Profil von %1$s. Die gemeinsamen Standards bleiben unverändert.</string>
     <string name="flow_changes_count">Änderungen: %1$d</string>
     <string name="flow_mode_override_hint">%1$s nutzt ein im Sitzungsmenü gewähltes Profil. Wähle dort Standard folgen, um wieder den Standard zu nutzen.</string>
     <string name="flow_scope_every_game">Gilt für alle Spiele.</string>
     <string name="flow_scope_this_game">Nur für dieses Spiel gespeichert.</string>
+    <string name="flow_remap">Neu belegen</string>
 </resources>

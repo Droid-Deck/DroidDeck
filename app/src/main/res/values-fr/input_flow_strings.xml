@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">Commandes</string>
     <string name="flow_game_changes">Modifications pour ce jeu : %1$d</string>
-    <string name="flow_buttons">Boutons et sticks</string>
+    <string name="flow_buttons">Assignations de la manette</string>
     <string name="flow_layout">Disposition à l\'écran</string>
     <string name="flow_all_settings">Tous les réglages de la manette</string>
     <string name="flow_touch_controls">Commandes tactiles</string>
@@ -56,17 +56,18 @@
     <string name="flow_shared_defaults">Réglages communs</string>
     <string name="flow_shared_defaults_of">Réglages communs (%1$s)</string>
     <string name="flow_editing">Modification : %1$s</string>
-    <string name="flow_clear_overrides">Effacer les réglages propres à ce jeu</string>
-    <string name="flow_clear_overrides_hint">%1$s revient aux réglages communs</string>
+    <string name="flow_clear_overrides">Rétablir les commandes de ce jeu aux réglages communs</string>
+    <string name="flow_clear_overrides_hint">Seul %1$s est concerné</string>
     <string name="flow_clear">Effacer</string>
     <string name="flow_portrait">Portrait</string>
     <string name="flow_landscape">Paysage</string>
     <string name="flow_landscape_separate">Le mode paysage garde ses propres positions.</string>
     <string name="flow_portrait_separate">Le mode portrait garde ses propres positions.</string>
-    <string name="flow_clear_title">Effacer les réglages propres à %1$s ?</string>
-    <string name="flow_clear_body">%1$s revient aux réglages communs. Impossible d’annuler.</string>
+    <string name="flow_clear_title">Rétablir les réglages communs pour %1$s ?</string>
+    <string name="flow_clear_body">Efface les réassignations de la manette, les dispositions portrait et paysage et tout profil épinglé de %1$s. Les réglages communs ne changent pas.</string>
     <string name="flow_changes_count">Modifications : %1$d</string>
     <string name="flow_mode_override_hint">%1$s utilise un profil choisi dans le menu de session. Choisissez Suivre le défaut pour revenir au profil par défaut.</string>
     <string name="flow_scope_every_game">S’applique à tous les jeux.</string>
     <string name="flow_scope_this_game">Enregistré pour ce jeu seulement.</string>
+    <string name="flow_remap">Réassigner</string>
 </resources>

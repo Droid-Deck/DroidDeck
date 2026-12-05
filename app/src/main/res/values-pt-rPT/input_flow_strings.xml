@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">Controlos</string>
     <string name="flow_game_changes">Alterações neste jogo: %1$d</string>
-    <string name="flow_buttons">Botões e manípulos</string>
+    <string name="flow_buttons">Mapeamentos do comando</string>
     <string name="flow_layout">Disposição no ecrã</string>
     <string name="flow_all_settings">Todas as definições do comando</string>
     <string name="flow_touch_controls">Controlos táteis</string>
@@ -56,17 +56,18 @@
     <string name="flow_shared_defaults">Predefinições partilhadas</string>
     <string name="flow_shared_defaults_of">Predefinições partilhadas (%1$s)</string>
     <string name="flow_editing">A editar: %1$s</string>
-    <string name="flow_clear_overrides">Limpar as alterações deste jogo</string>
-    <string name="flow_clear_overrides_hint">%1$s volta às predefinições partilhadas</string>
+    <string name="flow_clear_overrides">Repor os controlos deste jogo nas predefinições partilhadas</string>
+    <string name="flow_clear_overrides_hint">Só afeta %1$s</string>
     <string name="flow_clear">Limpar</string>
     <string name="flow_portrait">Vertical</string>
     <string name="flow_landscape">Horizontal</string>
     <string name="flow_landscape_separate">O modo horizontal mantém as suas posições.</string>
     <string name="flow_portrait_separate">O modo vertical mantém as suas posições.</string>
-    <string name="flow_clear_title">Limpar as alterações de %1$s?</string>
-    <string name="flow_clear_body">%1$s volta às predefinições partilhadas. Não é possível anular.</string>
+    <string name="flow_clear_title">Repor as predefinições partilhadas para %1$s?</string>
+    <string name="flow_clear_body">Isto limpa os remapeamentos do comando, os esquemas vertical e horizontal e qualquer perfil fixado de %1$s. As predefinições partilhadas não mudam.</string>
     <string name="flow_changes_count">Alterações: %1$d</string>
     <string name="flow_mode_override_hint">%1$s usa um perfil escolhido no menu da sessão. Escolha Seguir a predefinição lá para voltar à predefinição.</string>
     <string name="flow_scope_every_game">Aplica-se a todos os jogos.</string>
     <string name="flow_scope_this_game">Guardado só para este jogo.</string>
+    <string name="flow_remap">Remapear</string>
 </resources>

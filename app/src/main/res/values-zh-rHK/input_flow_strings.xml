@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">控制</string>
     <string name="flow_game_changes">此遊戲的變更：%1$d</string>
-    <string name="flow_buttons">按鈕及搖桿</string>
+    <string name="flow_buttons">手掣對應</string>
     <string name="flow_layout">螢幕佈局</string>
     <string name="flow_all_settings">所有控制器設定</string>
     <string name="flow_touch_controls">觸控控制</string>
@@ -56,17 +56,18 @@
     <string name="flow_shared_defaults">共用預設設定</string>
     <string name="flow_shared_defaults_of">共用預設設定（%1$s）</string>
     <string name="flow_editing">正在編輯：%1$s</string>
-    <string name="flow_clear_overrides">清除此遊戲的個別設定</string>
-    <string name="flow_clear_overrides_hint">%1$s 會回復為共用預設設定</string>
+    <string name="flow_clear_overrides">將此遊戲的控制回復為共用預設設定</string>
+    <string name="flow_clear_overrides_hint">只影響 %1$s</string>
     <string name="flow_clear">清除</string>
     <string name="flow_portrait">直向</string>
     <string name="flow_landscape">橫向</string>
     <string name="flow_landscape_separate">橫向會保留自己的位置。</string>
     <string name="flow_portrait_separate">直向會保留自己的位置。</string>
-    <string name="flow_clear_title">清除 %1$s 的個別設定？</string>
-    <string name="flow_clear_body">%1$s 會回復為共用預設設定。此操作無法還原。</string>
+    <string name="flow_clear_title">要為 %1$s 回復共用預設設定嗎？</string>
+    <string name="flow_clear_body">這會清除 %1$s 的手掣對應、直向和橫向版面以及固定的設定檔。共用預設設定不會改變。</string>
     <string name="flow_changes_count">變更：%1$d</string>
     <string name="flow_mode_override_hint">%1$s 使用了在工作階段選單中選擇的設定檔。在那裡選擇「跟隨預設」即可回復預設。</string>
     <string name="flow_scope_every_game">適用於所有遊戲。</string>
     <string name="flow_scope_this_game">只為此遊戲儲存。</string>
+    <string name="flow_remap">重新對應</string>
 </resources>

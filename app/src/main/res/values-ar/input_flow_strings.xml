@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">عناصر التحكم</string>
     <string name="flow_game_changes">تغييرات هذه اللعبة: %1$d</string>
-    <string name="flow_buttons">الأزرار وعصا التحكم</string>
+    <string name="flow_buttons">تعيينات يد التحكم</string>
     <string name="flow_layout">تخطيط الشاشة</string>
     <string name="flow_all_settings">كل إعدادات وحدة التحكم</string>
     <string name="flow_touch_controls">عناصر التحكم باللمس</string>
@@ -56,17 +56,18 @@
     <string name="flow_shared_defaults">الإعدادات المشتركة</string>
     <string name="flow_shared_defaults_of">الإعدادات المشتركة (%1$s)</string>
     <string name="flow_editing">تعديل: %1$s</string>
-    <string name="flow_clear_overrides">مسح تخصيصات هذه اللعبة</string>
-    <string name="flow_clear_overrides_hint">تعود %1$s إلى الإعدادات المشتركة</string>
+    <string name="flow_clear_overrides">استعادة عناصر تحكم هذه اللعبة إلى الإعدادات المشتركة</string>
+    <string name="flow_clear_overrides_hint">يتأثر %1$s فقط</string>
     <string name="flow_clear">مسح</string>
     <string name="flow_portrait">عمودي</string>
     <string name="flow_landscape">أفقي</string>
     <string name="flow_landscape_separate">يحتفظ الوضع الأفقي بمواضعه الخاصة.</string>
     <string name="flow_portrait_separate">يحتفظ الوضع العمودي بمواضعه الخاصة.</string>
-    <string name="flow_clear_title">مسح تخصيصات %1$s؟</string>
-    <string name="flow_clear_body">تعود %1$s إلى الإعدادات المشتركة. لا يمكن التراجع عن ذلك.</string>
+    <string name="flow_clear_title">استعادة الإعدادات المشتركة لـ %1$s؟</string>
+    <string name="flow_clear_body">يمسح هذا إعادة تعيين أزرار %1$s وتخطيطاتها العمودية والأفقية وأي ملف شخصي مثبّت. لن تتغير الإعدادات المشتركة.</string>
     <string name="flow_changes_count">التغييرات: %1$d</string>
     <string name="flow_mode_override_hint">يستخدم %1$s ملفًا شخصيًا مختارًا من قائمة الجلسة. اختر اتباع الافتراضي هناك لاستخدام الافتراضي مجددًا.</string>
     <string name="flow_scope_every_game">ينطبق على كل الألعاب.</string>
     <string name="flow_scope_this_game">محفوظ لهذه اللعبة فقط.</string>
+    <string name="flow_remap">إعادة تعيين</string>
 </resources>

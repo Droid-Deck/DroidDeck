@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">Керування</string>
     <string name="flow_game_changes">Зміни в цій грі: %1$d</string>
-    <string name="flow_buttons">Кнопки та стіки</string>
+    <string name="flow_buttons">Призначення контролера</string>
     <string name="flow_layout">Екранне розташування</string>
     <string name="flow_all_settings">Усі налаштування контролера</string>
     <string name="flow_touch_controls">Сенсорне керування</string>
@@ -56,17 +56,18 @@
     <string name="flow_shared_defaults">Спільні налаштування</string>
     <string name="flow_shared_defaults_of">Спільні налаштування (%1$s)</string>
     <string name="flow_editing">Редагування: %1$s</string>
-    <string name="flow_clear_overrides">Скинути зміни цієї гри</string>
-    <string name="flow_clear_overrides_hint">%1$s повернеться до спільних налаштувань</string>
+    <string name="flow_clear_overrides">Повернути керування цієї гри до спільних налаштувань</string>
+    <string name="flow_clear_overrides_hint">Стосується лише %1$s</string>
     <string name="flow_clear">Скинути</string>
     <string name="flow_portrait">Книжкова</string>
     <string name="flow_landscape">Альбомна</string>
     <string name="flow_landscape_separate">Альбомна орієнтація зберігає власні позиції.</string>
     <string name="flow_portrait_separate">Книжкова орієнтація зберігає власні позиції.</string>
-    <string name="flow_clear_title">Скинути зміни для %1$s?</string>
-    <string name="flow_clear_body">%1$s повернеться до спільних налаштувань. Це не можна скасувати.</string>
+    <string name="flow_clear_title">Повернути спільні налаштування для %1$s?</string>
+    <string name="flow_clear_body">Скидає перепризначення контролера, книжкову й альбомну розкладки та закріплений профіль %1$s. Спільні налаштування не зміняться.</string>
     <string name="flow_changes_count">Зміни: %1$d</string>
     <string name="flow_mode_override_hint">%1$s використовує профіль, вибраний у меню сеансу. Виберіть там «Як за замовчуванням», щоб повернутися.</string>
     <string name="flow_scope_every_game">Діє для всіх ігор.</string>
     <string name="flow_scope_this_game">Збережено лише для цієї гри.</string>
+    <string name="flow_remap">Перепризначити</string>
 </resources>

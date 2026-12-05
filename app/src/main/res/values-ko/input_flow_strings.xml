@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">컨트롤</string>
     <string name="flow_game_changes">이 게임의 변경: %1$d</string>
-    <string name="flow_buttons">버튼 및 스틱</string>
+    <string name="flow_buttons">컨트롤러 매핑</string>
     <string name="flow_layout">화면 레이아웃</string>
     <string name="flow_all_settings">모든 컨트롤러 설정</string>
     <string name="flow_touch_controls">터치 컨트롤</string>
@@ -56,17 +56,18 @@
     <string name="flow_shared_defaults">공유 기본값</string>
     <string name="flow_shared_defaults_of">공유 기본값 (%1$s)</string>
     <string name="flow_editing">편집 중: %1$s</string>
-    <string name="flow_clear_overrides">이 게임의 개별 설정 지우기</string>
-    <string name="flow_clear_overrides_hint">%1$s이(가) 공유 기본값으로 돌아갑니다</string>
+    <string name="flow_clear_overrides">이 게임의 컨트롤을 공유 기본값으로 복원</string>
+    <string name="flow_clear_overrides_hint">%1$s에만 적용됩니다</string>
     <string name="flow_clear">지우기</string>
     <string name="flow_portrait">세로</string>
     <string name="flow_landscape">가로</string>
     <string name="flow_landscape_separate">가로 모드는 별도의 위치를 유지합니다.</string>
     <string name="flow_portrait_separate">세로 모드는 별도의 위치를 유지합니다.</string>
-    <string name="flow_clear_title">%1$s의 개별 설정을 지울까요?</string>
-    <string name="flow_clear_body">%1$s이(가) 공유 기본값으로 돌아갑니다. 되돌릴 수 없습니다.</string>
+    <string name="flow_clear_title">%1$s을(를) 공유 기본값으로 복원할까요?</string>
+    <string name="flow_clear_body">%1$s의 컨트롤러 매핑, 세로 및 가로 레이아웃, 고정한 프로필이 지워집니다. 공유 기본값은 바뀌지 않습니다.</string>
     <string name="flow_changes_count">변경: %1$d</string>
     <string name="flow_mode_override_hint">%1$s은(는) 세션 메뉴에서 고른 프로필을 사용합니다. 기본값으로 돌아가려면 거기서 기본값 따르기를 선택하세요.</string>
     <string name="flow_scope_every_game">모든 게임에 적용됩니다.</string>
     <string name="flow_scope_this_game">이 게임에만 저장됩니다.</string>
+    <string name="flow_remap">다시 매핑</string>
 </resources>

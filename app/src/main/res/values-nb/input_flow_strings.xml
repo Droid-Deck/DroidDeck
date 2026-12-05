@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">Kontroller</string>
     <string name="flow_game_changes">Endringer i dette spillet: %1$d</string>
-    <string name="flow_buttons">Knapper og stikker</string>
+    <string name="flow_buttons">Kontrollertilordninger</string>
     <string name="flow_layout">Skjermoppsett</string>
     <string name="flow_all_settings">Alle kontrollerinnstillinger</string>
     <string name="flow_touch_controls">Berøringskontroller</string>
@@ -56,17 +56,18 @@
     <string name="flow_shared_defaults">Felles standarder</string>
     <string name="flow_shared_defaults_of">Felles standarder (%1$s)</string>
     <string name="flow_editing">Redigerer: %1$s</string>
-    <string name="flow_clear_overrides">Fjern dette spillets tilpasninger</string>
-    <string name="flow_clear_overrides_hint">%1$s går tilbake til de felles standardene</string>
+    <string name="flow_clear_overrides">Gjenopprett spillets kontroller til felles standarder</string>
+    <string name="flow_clear_overrides_hint">Bare %1$s påvirkes</string>
     <string name="flow_clear">Fjern</string>
     <string name="flow_portrait">Stående</string>
     <string name="flow_landscape">Liggende</string>
     <string name="flow_landscape_separate">Liggende beholder sine egne plasseringer.</string>
     <string name="flow_portrait_separate">Stående beholder sine egne plasseringer.</string>
-    <string name="flow_clear_title">Fjerne tilpasningene for %1$s?</string>
-    <string name="flow_clear_body">%1$s går tilbake til de felles standardene. Dette kan ikke angres.</string>
+    <string name="flow_clear_title">Gjenopprette felles standarder for %1$s?</string>
+    <string name="flow_clear_body">Dette fjerner kontrollertilordningene, stående og liggende oppsett og en festet profil for %1$s. Felles standarder endres ikke.</string>
     <string name="flow_changes_count">Endringer: %1$d</string>
     <string name="flow_mode_override_hint">%1$s bruker en profil valgt i øktmenyen. Velg Følg standarden der for å bruke standarden igjen.</string>
     <string name="flow_scope_every_game">Gjelder alle spill.</string>
     <string name="flow_scope_this_game">Lagret bare for dette spillet.</string>
+    <string name="flow_remap">Tilordne på nytt</string>
 </resources>

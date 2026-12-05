@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">Điều khiển</string>
     <string name="flow_game_changes">Thay đổi trong trò chơi này: %1$d</string>
-    <string name="flow_buttons">Nút và cần</string>
+    <string name="flow_buttons">Ánh xạ tay cầm</string>
     <string name="flow_layout">Bố cục trên màn hình</string>
     <string name="flow_all_settings">Mọi cài đặt tay cầm</string>
     <string name="flow_touch_controls">Điều khiển cảm ứng</string>
@@ -56,17 +56,18 @@
     <string name="flow_shared_defaults">Mặc định dùng chung</string>
     <string name="flow_shared_defaults_of">Mặc định dùng chung (%1$s)</string>
     <string name="flow_editing">Đang sửa: %1$s</string>
-    <string name="flow_clear_overrides">Xóa thiết lập riêng của trò chơi này</string>
-    <string name="flow_clear_overrides_hint">%1$s quay về mặc định dùng chung</string>
+    <string name="flow_clear_overrides">Khôi phục điều khiển của trò chơi này về mặc định dùng chung</string>
+    <string name="flow_clear_overrides_hint">Chỉ ảnh hưởng đến %1$s</string>
     <string name="flow_clear">Xóa</string>
     <string name="flow_portrait">Dọc</string>
     <string name="flow_landscape">Ngang</string>
     <string name="flow_landscape_separate">Chế độ ngang giữ vị trí riêng.</string>
     <string name="flow_portrait_separate">Chế độ dọc giữ vị trí riêng.</string>
-    <string name="flow_clear_title">Xóa thiết lập riêng của %1$s?</string>
-    <string name="flow_clear_body">%1$s quay về mặc định dùng chung. Không thể hoàn tác.</string>
+    <string name="flow_clear_title">Khôi phục mặc định dùng chung cho %1$s?</string>
+    <string name="flow_clear_body">Thao tác này xóa phần gán lại tay cầm, bố cục dọc và ngang và hồ sơ đã ghim của %1$s. Mặc định dùng chung không đổi.</string>
     <string name="flow_changes_count">Thay đổi: %1$d</string>
     <string name="flow_mode_override_hint">%1$s dùng hồ sơ chọn trong menu phiên. Chọn Theo mặc định ở đó để dùng lại mặc định.</string>
     <string name="flow_scope_every_game">Áp dụng cho mọi trò chơi.</string>
     <string name="flow_scope_this_game">Chỉ lưu cho trò chơi này.</string>
+    <string name="flow_remap">Gán lại</string>
 </resources>

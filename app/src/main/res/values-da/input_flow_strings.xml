@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">Styring</string>
     <string name="flow_game_changes">Ændringer i dette spil: %1$d</string>
-    <string name="flow_buttons">Knapper og pinde</string>
+    <string name="flow_buttons">Controller-tildelinger</string>
     <string name="flow_layout">Skærmlayout</string>
     <string name="flow_all_settings">Alle controllerindstillinger</string>
     <string name="flow_touch_controls">Touchstyring</string>
@@ -56,17 +56,18 @@
     <string name="flow_shared_defaults">Fælles standarder</string>
     <string name="flow_shared_defaults_of">Fælles standarder (%1$s)</string>
     <string name="flow_editing">Redigerer: %1$s</string>
-    <string name="flow_clear_overrides">Ryd dette spils tilpasninger</string>
-    <string name="flow_clear_overrides_hint">%1$s går tilbage til de fælles standarder</string>
+    <string name="flow_clear_overrides">Gendan dette spils kontroller til fælles standarder</string>
+    <string name="flow_clear_overrides_hint">Kun %1$s påvirkes</string>
     <string name="flow_clear">Ryd</string>
     <string name="flow_portrait">Stående</string>
     <string name="flow_landscape">Liggende</string>
     <string name="flow_landscape_separate">Liggende beholder sine egne placeringer.</string>
     <string name="flow_portrait_separate">Stående beholder sine egne placeringer.</string>
-    <string name="flow_clear_title">Ryd tilpasningerne for %1$s?</string>
-    <string name="flow_clear_body">%1$s går tilbage til de fælles standarder. Det kan ikke fortrydes.</string>
+    <string name="flow_clear_title">Gendan fælles standarder for %1$s?</string>
+    <string name="flow_clear_body">Dette rydder %1$s’s controller-omtildelinger, stående og liggende layouts og en fastgjort profil. Fælles standarder ændres ikke.</string>
     <string name="flow_changes_count">Ændringer: %1$d</string>
     <string name="flow_mode_override_hint">%1$s bruger en profil valgt i sessionsmenuen. Vælg Følg standarden der for at bruge standarden igen.</string>
     <string name="flow_scope_every_game">Gælder for alle spil.</string>
     <string name="flow_scope_this_game">Gemt kun for dette spil.</string>
+    <string name="flow_remap">Omtildel</string>
 </resources>

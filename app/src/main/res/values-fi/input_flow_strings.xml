@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">Ohjaimet</string>
     <string name="flow_game_changes">Muutokset tässä pelissä: %1$d</string>
-    <string name="flow_buttons">Painikkeet ja tikut</string>
+    <string name="flow_buttons">Ohjaimen määritykset</string>
     <string name="flow_layout">Näytön asettelu</string>
     <string name="flow_all_settings">Kaikki ohjainasetukset</string>
     <string name="flow_touch_controls">Kosketusohjaimet</string>
@@ -56,17 +56,18 @@
     <string name="flow_shared_defaults">Yhteiset oletukset</string>
     <string name="flow_shared_defaults_of">Yhteiset oletukset (%1$s)</string>
     <string name="flow_editing">Muokataan: %1$s</string>
-    <string name="flow_clear_overrides">Tyhjennä tämän pelin omat muutokset</string>
-    <string name="flow_clear_overrides_hint">%1$s palaa yhteisiin oletuksiin</string>
+    <string name="flow_clear_overrides">Palauta tämän pelin ohjaimet yhteisiin oletuksiin</string>
+    <string name="flow_clear_overrides_hint">Koskee vain peliä %1$s</string>
     <string name="flow_clear">Tyhjennä</string>
     <string name="flow_portrait">Pysty</string>
     <string name="flow_landscape">Vaaka</string>
     <string name="flow_landscape_separate">Vaakasuunta pitää omat sijaintinsa.</string>
     <string name="flow_portrait_separate">Pystysuunta pitää omat sijaintinsa.</string>
-    <string name="flow_clear_title">Tyhjennetäänkö pelin %1$s omat muutokset?</string>
-    <string name="flow_clear_body">%1$s palaa yhteisiin oletuksiin. Tätä ei voi kumota.</string>
+    <string name="flow_clear_title">Palautetaanko yhteiset oletukset pelille %1$s?</string>
+    <string name="flow_clear_body">Tämä tyhjentää pelin %1$s ohjainmääritykset, pysty- ja vaaka-asettelut sekä kiinnitetyn profiilin. Yhteiset oletukset eivät muutu.</string>
     <string name="flow_changes_count">Muutokset: %1$d</string>
     <string name="flow_mode_override_hint">%1$s käyttää istuntovalikosta valittua profiilia. Valitse siellä Seuraa oletusta palataksesi oletukseen.</string>
     <string name="flow_scope_every_game">Koskee kaikkia pelejä.</string>
     <string name="flow_scope_this_game">Tallennettu vain tälle pelille.</string>
+    <string name="flow_remap">Määritä uudelleen</string>
 </resources>

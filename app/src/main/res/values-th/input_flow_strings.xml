@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">การควบคุม</string>
     <string name="flow_game_changes">การเปลี่ยนแปลงในเกมนี้: %1$d</string>
-    <string name="flow_buttons">ปุ่มและแท่งควบคุม</string>
+    <string name="flow_buttons">การแมปคอนโทรลเลอร์</string>
     <string name="flow_layout">เลย์เอาต์บนหน้าจอ</string>
     <string name="flow_all_settings">การตั้งค่าคอนโทรลเลอร์ทั้งหมด</string>
     <string name="flow_touch_controls">การควบคุมแบบสัมผัส</string>
@@ -56,17 +56,18 @@
     <string name="flow_shared_defaults">ค่าเริ่มต้นที่ใช้ร่วมกัน</string>
     <string name="flow_shared_defaults_of">ค่าเริ่มต้นที่ใช้ร่วมกัน (%1$s)</string>
     <string name="flow_editing">กำลังแก้ไข: %1$s</string>
-    <string name="flow_clear_overrides">ล้างการปรับแต่งของเกมนี้</string>
-    <string name="flow_clear_overrides_hint">%1$s จะกลับไปใช้ค่าเริ่มต้นที่ใช้ร่วมกัน</string>
+    <string name="flow_clear_overrides">คืนค่าการควบคุมของเกมนี้เป็นค่าเริ่มต้นที่ใช้ร่วมกัน</string>
+    <string name="flow_clear_overrides_hint">มีผลกับ %1$s เท่านั้น</string>
     <string name="flow_clear">ล้าง</string>
     <string name="flow_portrait">แนวตั้ง</string>
     <string name="flow_landscape">แนวนอน</string>
     <string name="flow_landscape_separate">แนวนอนเก็บตำแหน่งของตัวเองไว้</string>
     <string name="flow_portrait_separate">แนวตั้งเก็บตำแหน่งของตัวเองไว้</string>
-    <string name="flow_clear_title">ล้างการปรับแต่งของ %1$s ไหม</string>
-    <string name="flow_clear_body">%1$s จะกลับไปใช้ค่าเริ่มต้นที่ใช้ร่วมกัน ย้อนกลับไม่ได้</string>
+    <string name="flow_clear_title">คืนค่าเริ่มต้นที่ใช้ร่วมกันให้ %1$s ไหม</string>
+    <string name="flow_clear_body">จะล้างการแมปคอนโทรลเลอร์ เลย์เอาต์แนวตั้งและแนวนอน และโปรไฟล์ที่ปักหมุดของ %1$s ค่าเริ่มต้นที่ใช้ร่วมกันจะไม่เปลี่ยน</string>
     <string name="flow_changes_count">การเปลี่ยนแปลง: %1$d</string>
     <string name="flow_mode_override_hint">%1$s ใช้โปรไฟล์ที่เลือกในเมนูเซสชัน เลือก ทำตามค่าเริ่มต้น ที่นั่นเพื่อกลับไปใช้ค่าเริ่มต้น</string>
     <string name="flow_scope_every_game">ใช้กับทุกเกม</string>
     <string name="flow_scope_this_game">บันทึกไว้สำหรับเกมนี้เท่านั้น</string>
+    <string name="flow_remap">แมปใหม่</string>
 </resources>

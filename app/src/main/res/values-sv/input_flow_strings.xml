@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">Kontroller</string>
     <string name="flow_game_changes">Ändringar i det här spelet: %1$d</string>
-    <string name="flow_buttons">Knappar och spakar</string>
+    <string name="flow_buttons">Handkontrollmappningar</string>
     <string name="flow_layout">Skärmlayout</string>
     <string name="flow_all_settings">Alla handkontrollsinställningar</string>
     <string name="flow_touch_controls">Pekkontroller</string>
@@ -56,17 +56,18 @@
     <string name="flow_shared_defaults">Gemensamma standarder</string>
     <string name="flow_shared_defaults_of">Gemensamma standarder (%1$s)</string>
     <string name="flow_editing">Redigerar: %1$s</string>
-    <string name="flow_clear_overrides">Rensa spelets egna ändringar</string>
-    <string name="flow_clear_overrides_hint">%1$s går tillbaka till de gemensamma standarderna</string>
+    <string name="flow_clear_overrides">Återställ spelets kontroller till gemensamma standarder</string>
+    <string name="flow_clear_overrides_hint">Bara %1$s påverkas</string>
     <string name="flow_clear">Rensa</string>
     <string name="flow_portrait">Stående</string>
     <string name="flow_landscape">Liggande</string>
     <string name="flow_landscape_separate">Liggande behåller sina egna positioner.</string>
     <string name="flow_portrait_separate">Stående behåller sina egna positioner.</string>
-    <string name="flow_clear_title">Rensa egna ändringar för %1$s?</string>
-    <string name="flow_clear_body">%1$s går tillbaka till de gemensamma standarderna. Det går inte att ångra.</string>
+    <string name="flow_clear_title">Återställa gemensamma standarder för %1$s?</string>
+    <string name="flow_clear_body">Det här rensar ommappningar, stående och liggande layouter och en fäst profil för %1$s. De gemensamma standarderna ändras inte.</string>
     <string name="flow_changes_count">Ändringar: %1$d</string>
     <string name="flow_mode_override_hint">%1$s använder en profil vald i sessionsmenyn. Välj Följ standard där för att använda standarden igen.</string>
     <string name="flow_scope_every_game">Gäller alla spel.</string>
     <string name="flow_scope_this_game">Sparas bara för det här spelet.</string>
+    <string name="flow_remap">Mappa om</string>
 </resources>

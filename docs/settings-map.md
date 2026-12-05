@@ -86,7 +86,7 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Touchscreen | In-game menu › Controller | touch, mouse, direct, touchpad, click |
 | Touch controls | In-game menu › Controller | on-screen, controls, steam touch, visibility, opacity, size |
 | On-screen layout | In-game menu › Controller | touch layout, edit layout, on-screen, osc |
-| Buttons and sticks | In-game menu › Controller | remap, mapping, bindings, buttons, per game, profile |
+| Controller mappings | In-game menu › Controller | remap, mapping, bindings, buttons, per game, profile |
 | PC keyboard | In-game menu › Controller | keyboard, typing |
 | Report a problem | In-game menu › Session | logs, log, bug, crash, share, zip |
 | Background behavior | In-game menu › Session | sleep, background, native, resume |

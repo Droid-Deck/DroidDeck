@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">Besturing</string>
     <string name="flow_game_changes">Wijzigingen in deze game: %1$d</string>
-    <string name="flow_buttons">Knoppen en sticks</string>
+    <string name="flow_buttons">Controller-toewijzingen</string>
     <string name="flow_layout">Schermindeling</string>
     <string name="flow_all_settings">Alle controllerinstellingen</string>
     <string name="flow_touch_controls">Aanraakbesturing</string>
@@ -56,17 +56,18 @@
     <string name="flow_shared_defaults">Gedeelde standaarden</string>
     <string name="flow_shared_defaults_of">Gedeelde standaarden (%1$s)</string>
     <string name="flow_editing">Bewerken: %1$s</string>
-    <string name="flow_clear_overrides">Aanpassingen van deze game wissen</string>
-    <string name="flow_clear_overrides_hint">%1$s gaat terug naar de gedeelde standaarden</string>
+    <string name="flow_clear_overrides">Bediening van deze game terugzetten naar gedeelde standaarden</string>
+    <string name="flow_clear_overrides_hint">Alleen %1$s wordt beïnvloed</string>
     <string name="flow_clear">Wissen</string>
     <string name="flow_portrait">Staand</string>
     <string name="flow_landscape">Liggend</string>
     <string name="flow_landscape_separate">Liggend houdt eigen posities.</string>
     <string name="flow_portrait_separate">Staand houdt eigen posities.</string>
-    <string name="flow_clear_title">Aanpassingen van %1$s wissen?</string>
-    <string name="flow_clear_body">%1$s gaat terug naar de gedeelde standaarden. Dit kan niet ongedaan worden gemaakt.</string>
+    <string name="flow_clear_title">Gedeelde standaarden terugzetten voor %1$s?</string>
+    <string name="flow_clear_body">Dit wist de controller-toewijzingen, staande en liggende indelingen en een vastgezet profiel van %1$s. Gedeelde standaarden veranderen niet.</string>
     <string name="flow_changes_count">Wijzigingen: %1$d</string>
     <string name="flow_mode_override_hint">%1$s gebruikt een profiel gekozen in het sessiemenu. Kies daar Standaard volgen om de standaard weer te gebruiken.</string>
     <string name="flow_scope_every_game">Geldt voor alle games.</string>
     <string name="flow_scope_this_game">Alleen voor deze game opgeslagen.</string>
+    <string name="flow_remap">Opnieuw toewijzen</string>
 </resources>

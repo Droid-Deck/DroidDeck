@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">Comenzi</string>
     <string name="flow_game_changes">Modificări în acest joc: %1$d</string>
-    <string name="flow_buttons">Butoane și stick-uri</string>
+    <string name="flow_buttons">Mapări controler</string>
     <string name="flow_layout">Aranjament pe ecran</string>
     <string name="flow_all_settings">Toate setările controlerului</string>
     <string name="flow_touch_controls">Comenzi tactile</string>
@@ -56,17 +56,18 @@
     <string name="flow_shared_defaults">Valori implicite comune</string>
     <string name="flow_shared_defaults_of">Valori implicite comune (%1$s)</string>
     <string name="flow_editing">Editare: %1$s</string>
-    <string name="flow_clear_overrides">Șterge ajustările acestui joc</string>
-    <string name="flow_clear_overrides_hint">%1$s revine la valorile implicite comune</string>
+    <string name="flow_clear_overrides">Restabilește controalele acestui joc la valorile implicite comune</string>
+    <string name="flow_clear_overrides_hint">Afectează doar %1$s</string>
     <string name="flow_clear">Șterge</string>
     <string name="flow_portrait">Portret</string>
     <string name="flow_landscape">Peisaj</string>
     <string name="flow_landscape_separate">Peisajul își păstrează propriile poziții.</string>
     <string name="flow_portrait_separate">Portretul își păstrează propriile poziții.</string>
-    <string name="flow_clear_title">Ștergi ajustările pentru %1$s?</string>
-    <string name="flow_clear_body">%1$s revine la valorile implicite comune. Nu se poate anula.</string>
+    <string name="flow_clear_title">Restabilești valorile implicite comune pentru %1$s?</string>
+    <string name="flow_clear_body">Șterge remapările controlerului, aspectele portret și peisaj și profilul fixat pentru %1$s. Valorile implicite comune nu se schimbă.</string>
     <string name="flow_changes_count">Modificări: %1$d</string>
     <string name="flow_mode_override_hint">%1$s folosește un profil ales din meniul sesiunii. Alege acolo Urmează implicitul pentru a reveni.</string>
     <string name="flow_scope_every_game">Se aplică tuturor jocurilor.</string>
     <string name="flow_scope_this_game">Salvat doar pentru acest joc.</string>
+    <string name="flow_remap">Remapează</string>
 </resources>

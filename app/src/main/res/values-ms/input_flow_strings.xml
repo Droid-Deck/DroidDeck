@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">Kawalan</string>
     <string name="flow_game_changes">Perubahan dalam permainan ini: %1$d</string>
-    <string name="flow_buttons">Butang dan kayu bedik</string>
+    <string name="flow_buttons">Pemetaan pengawal</string>
     <string name="flow_layout">Susun atur skrin</string>
     <string name="flow_all_settings">Semua tetapan pengawal</string>
     <string name="flow_touch_controls">Kawalan sentuh</string>
@@ -56,17 +56,18 @@
     <string name="flow_shared_defaults">Lalai dikongsi</string>
     <string name="flow_shared_defaults_of">Lalai dikongsi (%1$s)</string>
     <string name="flow_editing">Mengedit: %1$s</string>
-    <string name="flow_clear_overrides">Kosongkan tetapan khas permainan ini</string>
-    <string name="flow_clear_overrides_hint">%1$s kembali kepada lalai dikongsi</string>
+    <string name="flow_clear_overrides">Pulihkan kawalan permainan ini kepada lalai dikongsi</string>
+    <string name="flow_clear_overrides_hint">Hanya %1$s terjejas</string>
     <string name="flow_clear">Kosongkan</string>
     <string name="flow_portrait">Potret</string>
     <string name="flow_landscape">Landskap</string>
     <string name="flow_landscape_separate">Landskap menyimpan kedudukannya sendiri.</string>
     <string name="flow_portrait_separate">Potret menyimpan kedudukannya sendiri.</string>
-    <string name="flow_clear_title">Kosongkan tetapan khas %1$s?</string>
-    <string name="flow_clear_body">%1$s kembali kepada lalai dikongsi. Ini tidak boleh dibuat asal.</string>
+    <string name="flow_clear_title">Pulihkan lalai dikongsi untuk %1$s?</string>
+    <string name="flow_clear_body">Ini mengosongkan pemetaan semula pengawal, susun atur potret dan landskap serta profil yang disemat bagi %1$s. Lalai dikongsi tidak berubah.</string>
     <string name="flow_changes_count">Perubahan: %1$d</string>
     <string name="flow_mode_override_hint">%1$s menggunakan profil yang dipilih dalam menu sesi. Pilih Ikut lalai di sana untuk kembali ke lalai.</string>
     <string name="flow_scope_every_game">Digunakan untuk semua permainan.</string>
     <string name="flow_scope_this_game">Disimpan untuk permainan ini sahaja.</string>
+    <string name="flow_remap">Peta semula</string>
 </resources>

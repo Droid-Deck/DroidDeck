@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">Irányítás</string>
     <string name="flow_game_changes">Változások ebben a játékban: %1$d</string>
-    <string name="flow_buttons">Gombok és karok</string>
+    <string name="flow_buttons">Kontroller-kiosztás</string>
     <string name="flow_layout">Képernyős elrendezés</string>
     <string name="flow_all_settings">Minden kontrollerbeállítás</string>
     <string name="flow_touch_controls">Érintéses irányítás</string>
@@ -56,17 +56,18 @@
     <string name="flow_shared_defaults">Közös alapértékek</string>
     <string name="flow_shared_defaults_of">Közös alapértékek (%1$s)</string>
     <string name="flow_editing">Szerkesztés: %1$s</string>
-    <string name="flow_clear_overrides">A játék saját beállításainak törlése</string>
-    <string name="flow_clear_overrides_hint">%1$s visszaáll a közös alapértékekre</string>
+    <string name="flow_clear_overrides">A játék vezérlésének visszaállítása a közös alapértékekre</string>
+    <string name="flow_clear_overrides_hint">Csak a(z) %1$s érintett</string>
     <string name="flow_clear">Törlés</string>
     <string name="flow_portrait">Álló</string>
     <string name="flow_landscape">Fekvő</string>
     <string name="flow_landscape_separate">A fekvő nézet saját pozíciókat tart.</string>
     <string name="flow_portrait_separate">Az álló nézet saját pozíciókat tart.</string>
-    <string name="flow_clear_title">Törlöd %1$s saját beállításait?</string>
-    <string name="flow_clear_body">%1$s visszaáll a közös alapértékekre. Nem vonható vissza.</string>
+    <string name="flow_clear_title">Visszaállítod a közös alapértékeket ehhez: %1$s?</string>
+    <string name="flow_clear_body">Ez törli a(z) %1$s kontroller-átkiosztásait, álló és fekvő elrendezéseit és a rögzített profilt. A közös alapértékek nem változnak.</string>
     <string name="flow_changes_count">Változások: %1$d</string>
     <string name="flow_mode_override_hint">%1$s a munkamenet menüjében választott profilt használja. Válaszd ott az Alapértelmezés követése lehetőséget.</string>
     <string name="flow_scope_every_game">Minden játékra vonatkozik.</string>
     <string name="flow_scope_this_game">Csak ehhez a játékhoz mentve.</string>
+    <string name="flow_remap">Átkiosztás</string>
 </resources>

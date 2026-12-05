@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">Controlli</string>
     <string name="flow_game_changes">Modifiche in questo gioco: %1$d</string>
-    <string name="flow_buttons">Pulsanti e levette</string>
+    <string name="flow_buttons">Mappature del controller</string>
     <string name="flow_layout">Layout su schermo</string>
     <string name="flow_all_settings">Tutte le impostazioni del controller</string>
     <string name="flow_touch_controls">Controlli touch</string>
@@ -56,17 +56,18 @@
     <string name="flow_shared_defaults">Predefiniti condivisi</string>
     <string name="flow_shared_defaults_of">Predefiniti condivisi (%1$s)</string>
     <string name="flow_editing">Modifica: %1$s</string>
-    <string name="flow_clear_overrides">Cancella le personalizzazioni di questo gioco</string>
-    <string name="flow_clear_overrides_hint">%1$s torna ai predefiniti condivisi</string>
+    <string name="flow_clear_overrides">Ripristina i controlli di questo gioco ai predefiniti condivisi</string>
+    <string name="flow_clear_overrides_hint">Riguarda solo %1$s</string>
     <string name="flow_clear">Cancella</string>
     <string name="flow_portrait">Verticale</string>
     <string name="flow_landscape">Orizzontale</string>
     <string name="flow_landscape_separate">L’orizzontale mantiene le proprie posizioni.</string>
     <string name="flow_portrait_separate">Il verticale mantiene le proprie posizioni.</string>
-    <string name="flow_clear_title">Cancellare le personalizzazioni di %1$s?</string>
-    <string name="flow_clear_body">%1$s torna ai predefiniti condivisi. Non si può annullare.</string>
+    <string name="flow_clear_title">Ripristinare i predefiniti condivisi per %1$s?</string>
+    <string name="flow_clear_body">Cancella le rimappature del controller, i layout verticale e orizzontale e il profilo fissato di %1$s. I predefiniti condivisi non cambiano.</string>
     <string name="flow_changes_count">Modifiche: %1$d</string>
     <string name="flow_mode_override_hint">%1$s usa un profilo scelto nel menu della sessione. Scegli lì Segui il predefinito per tornare al predefinito.</string>
     <string name="flow_scope_every_game">Vale per tutti i giochi.</string>
     <string name="flow_scope_this_game">Salvato solo per questo gioco.</string>
+    <string name="flow_remap">Rimappa</string>
 </resources>

@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">Ovládání</string>
     <string name="flow_game_changes">Změny v této hře: %1$d</string>
-    <string name="flow_buttons">Tlačítka a páčky</string>
+    <string name="flow_buttons">Mapování ovladače</string>
     <string name="flow_layout">Rozložení na obrazovce</string>
     <string name="flow_all_settings">Všechna nastavení ovladače</string>
     <string name="flow_touch_controls">Dotykové ovládání</string>
@@ -56,17 +56,18 @@
     <string name="flow_shared_defaults">Sdílené výchozí</string>
     <string name="flow_shared_defaults_of">Sdílené výchozí (%1$s)</string>
     <string name="flow_editing">Úpravy: %1$s</string>
-    <string name="flow_clear_overrides">Vymazat úpravy této hry</string>
-    <string name="flow_clear_overrides_hint">%1$s se vrátí ke sdíleným výchozím</string>
+    <string name="flow_clear_overrides">Obnovit ovládání této hry na sdílené výchozí</string>
+    <string name="flow_clear_overrides_hint">Týká se jen hry %1$s</string>
     <string name="flow_clear">Vymazat</string>
     <string name="flow_portrait">Na výšku</string>
     <string name="flow_landscape">Na šířku</string>
     <string name="flow_landscape_separate">Režim na šířku má vlastní pozice.</string>
     <string name="flow_portrait_separate">Režim na výšku má vlastní pozice.</string>
-    <string name="flow_clear_title">Vymazat úpravy hry %1$s?</string>
-    <string name="flow_clear_body">%1$s se vrátí ke sdíleným výchozím. Nelze vrátit zpět.</string>
+    <string name="flow_clear_title">Obnovit sdílené výchozí pro %1$s?</string>
+    <string name="flow_clear_body">Vymaže přemapování ovladače, rozložení na výšku i na šířku a připnutý profil hry %1$s. Sdílené výchozí se nezmění.</string>
     <string name="flow_changes_count">Změny: %1$d</string>
     <string name="flow_mode_override_hint">%1$s používá profil vybraný v nabídce relace. Výchozí obnovíte volbou Řídit se výchozím.</string>
     <string name="flow_scope_every_game">Platí pro všechny hry.</string>
     <string name="flow_scope_this_game">Uloženo jen pro tuto hru.</string>
+    <string name="flow_remap">Přemapovat</string>
 </resources>

@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">Kontroller</string>
     <string name="flow_game_changes">Bu oyundaki değişiklikler: %1$d</string>
-    <string name="flow_buttons">Düğmeler ve çubuklar</string>
+    <string name="flow_buttons">Kumanda eşlemeleri</string>
     <string name="flow_layout">Ekran düzeni</string>
     <string name="flow_all_settings">Tüm kumanda ayarları</string>
     <string name="flow_touch_controls">Dokunmatik kontroller</string>
@@ -56,17 +56,18 @@
     <string name="flow_shared_defaults">Ortak varsayılanlar</string>
     <string name="flow_shared_defaults_of">Ortak varsayılanlar (%1$s)</string>
     <string name="flow_editing">Düzenleniyor: %1$s</string>
-    <string name="flow_clear_overrides">Bu oyunun özel ayarlarını temizle</string>
-    <string name="flow_clear_overrides_hint">%1$s ortak varsayılanlara döner</string>
+    <string name="flow_clear_overrides">Bu oyunun kontrollerini ortak varsayılanlara döndür</string>
+    <string name="flow_clear_overrides_hint">Yalnızca %1$s etkilenir</string>
     <string name="flow_clear">Temizle</string>
     <string name="flow_portrait">Dikey</string>
     <string name="flow_landscape">Yatay</string>
     <string name="flow_landscape_separate">Yatay kendi konumlarını korur.</string>
     <string name="flow_portrait_separate">Dikey kendi konumlarını korur.</string>
-    <string name="flow_clear_title">%1$s özel ayarları temizlensin mi?</string>
-    <string name="flow_clear_body">%1$s ortak varsayılanlara döner. Bu geri alınamaz.</string>
+    <string name="flow_clear_title">%1$s için ortak varsayılanlar geri yüklensin mi?</string>
+    <string name="flow_clear_body">%1$s için kumanda eşlemeleri, dikey ve yatay düzenler ve sabitlenmiş profil temizlenir. Ortak varsayılanlar değişmez.</string>
     <string name="flow_changes_count">Değişiklikler: %1$d</string>
     <string name="flow_mode_override_hint">%1$s, oturum menüsünde seçilen bir profili kullanıyor. Varsayılana dönmek için orada Varsayılanı izle’yi seçin.</string>
     <string name="flow_scope_every_game">Tüm oyunlar için geçerli.</string>
     <string name="flow_scope_this_game">Yalnızca bu oyun için kaydedilir.</string>
+    <string name="flow_remap">Yeniden eşle</string>
 </resources>

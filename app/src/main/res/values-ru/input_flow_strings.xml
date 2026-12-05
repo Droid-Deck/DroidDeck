@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">Управление</string>
     <string name="flow_game_changes">Изменения в этой игре: %1$d</string>
-    <string name="flow_buttons">Кнопки и стики</string>
+    <string name="flow_buttons">Назначения контроллера</string>
     <string name="flow_layout">Экранная раскладка</string>
     <string name="flow_all_settings">Все настройки контроллера</string>
     <string name="flow_touch_controls">Сенсорное управление</string>
@@ -56,17 +56,18 @@
     <string name="flow_shared_defaults">Общие настройки</string>
     <string name="flow_shared_defaults_of">Общие настройки (%1$s)</string>
     <string name="flow_editing">Изменяется: %1$s</string>
-    <string name="flow_clear_overrides">Сбросить изменения этой игры</string>
-    <string name="flow_clear_overrides_hint">%1$s вернётся к общим настройкам</string>
+    <string name="flow_clear_overrides">Вернуть управление этой игры к общим настройкам</string>
+    <string name="flow_clear_overrides_hint">Затрагивает только %1$s</string>
     <string name="flow_clear">Сбросить</string>
     <string name="flow_portrait">Книжная</string>
     <string name="flow_landscape">Альбомная</string>
     <string name="flow_landscape_separate">Альбомная ориентация хранит свои позиции.</string>
     <string name="flow_portrait_separate">Книжная ориентация хранит свои позиции.</string>
-    <string name="flow_clear_title">Сбросить изменения для %1$s?</string>
-    <string name="flow_clear_body">%1$s вернётся к общим настройкам. Это нельзя отменить.</string>
+    <string name="flow_clear_title">Вернуть общие настройки для %1$s?</string>
+    <string name="flow_clear_body">Сбрасывает переназначения контроллера, книжную и альбомную раскладки и закреплённый профиль %1$s. Общие настройки не изменятся.</string>
     <string name="flow_changes_count">Изменения: %1$d</string>
     <string name="flow_mode_override_hint">%1$s использует профиль, выбранный в меню сеанса. Выберите там «Как по умолчанию», чтобы вернуться.</string>
     <string name="flow_scope_every_game">Действует для всех игр.</string>
     <string name="flow_scope_this_game">Сохраняется только для этой игры.</string>
+    <string name="flow_remap">Переназначить</string>
 </resources>

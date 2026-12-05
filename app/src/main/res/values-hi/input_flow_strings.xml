@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">कंट्रोल</string>
     <string name="flow_game_changes">इस गेम में बदलाव: %1$d</string>
-    <string name="flow_buttons">बटन और स्टिक</string>
+    <string name="flow_buttons">कंट्रोलर मैपिंग</string>
     <string name="flow_layout">स्क्रीन लेआउट</string>
     <string name="flow_all_settings">कंट्रोलर की सभी सेटिंग</string>
     <string name="flow_touch_controls">टच कंट्रोल</string>
@@ -56,17 +56,18 @@
     <string name="flow_shared_defaults">साझा डिफ़ॉल्ट</string>
     <string name="flow_shared_defaults_of">साझा डिफ़ॉल्ट (%1$s)</string>
     <string name="flow_editing">संपादन: %1$s</string>
-    <string name="flow_clear_overrides">इस गेम के बदलाव हटाएँ</string>
-    <string name="flow_clear_overrides_hint">%1$s साझा डिफ़ॉल्ट पर लौट जाएगा</string>
+    <string name="flow_clear_overrides">इस गेम के कंट्रोल साझा डिफ़ॉल्ट पर लौटाएँ</string>
+    <string name="flow_clear_overrides_hint">सिर्फ़ %1$s पर असर होगा</string>
     <string name="flow_clear">हटाएँ</string>
     <string name="flow_portrait">पोर्ट्रेट</string>
     <string name="flow_landscape">लैंडस्केप</string>
     <string name="flow_landscape_separate">लैंडस्केप अपनी अलग स्थितियाँ रखता है।</string>
     <string name="flow_portrait_separate">पोर्ट्रेट अपनी अलग स्थितियाँ रखता है।</string>
-    <string name="flow_clear_title">%1$s के बदलाव हटाएँ?</string>
-    <string name="flow_clear_body">%1$s साझा डिफ़ॉल्ट पर लौट जाएगा। इसे वापस नहीं किया जा सकता।</string>
+    <string name="flow_clear_title">%1$s के लिए साझा डिफ़ॉल्ट लौटाएँ?</string>
+    <string name="flow_clear_body">इससे %1$s के कंट्रोलर रीमैप, पोर्ट्रेट और लैंडस्केप लेआउट और पिन की गई प्रोफ़ाइल हट जाएगी। साझा डिफ़ॉल्ट नहीं बदलेंगे।</string>
     <string name="flow_changes_count">बदलाव: %1$d</string>
     <string name="flow_mode_override_hint">%1$s सेशन मेन्यू में चुनी गई प्रोफ़ाइल इस्तेमाल करता है। डिफ़ॉल्ट पर लौटने के लिए वहाँ डिफ़ॉल्ट का पालन करें चुनें।</string>
     <string name="flow_scope_every_game">सभी गेम पर लागू।</string>
     <string name="flow_scope_this_game">सिर्फ़ इस गेम के लिए सहेजा गया।</string>
+    <string name="flow_remap">रीमैप</string>
 </resources>

@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">Sterowanie</string>
     <string name="flow_game_changes">Zmiany w tej grze: %1$d</string>
-    <string name="flow_buttons">Przyciski i gałki</string>
+    <string name="flow_buttons">Mapowanie kontrolera</string>
     <string name="flow_layout">Układ na ekranie</string>
     <string name="flow_all_settings">Wszystkie ustawienia kontrolera</string>
     <string name="flow_touch_controls">Sterowanie dotykowe</string>
@@ -56,17 +56,18 @@
     <string name="flow_shared_defaults">Wspólne domyślne</string>
     <string name="flow_shared_defaults_of">Wspólne domyślne (%1$s)</string>
     <string name="flow_editing">Edycja: %1$s</string>
-    <string name="flow_clear_overrides">Wyczyść zmiany tej gry</string>
-    <string name="flow_clear_overrides_hint">%1$s wróci do wspólnych domyślnych</string>
+    <string name="flow_clear_overrides">Przywróć sterowanie tej gry do wspólnych domyślnych</string>
+    <string name="flow_clear_overrides_hint">Dotyczy tylko gry %1$s</string>
     <string name="flow_clear">Wyczyść</string>
     <string name="flow_portrait">Pionowo</string>
     <string name="flow_landscape">Poziomo</string>
     <string name="flow_landscape_separate">Układ poziomy ma własne pozycje.</string>
     <string name="flow_portrait_separate">Układ pionowy ma własne pozycje.</string>
-    <string name="flow_clear_title">Wyczyścić zmiany gry %1$s?</string>
-    <string name="flow_clear_body">%1$s wróci do wspólnych domyślnych. Nie można tego cofnąć.</string>
+    <string name="flow_clear_title">Przywrócić wspólne domyślne dla %1$s?</string>
+    <string name="flow_clear_body">Usuwa zmiany przypisań kontrolera, układy pionowy i poziomy oraz przypięty profil gry %1$s. Wspólne domyślne się nie zmienią.</string>
     <string name="flow_changes_count">Zmiany: %1$d</string>
     <string name="flow_mode_override_hint">%1$s używa profilu wybranego w menu sesji. Wybierz tam Zgodnie z domyślnym, aby wrócić do domyślnego.</string>
     <string name="flow_scope_every_game">Dotyczy wszystkich gier.</string>
     <string name="flow_scope_this_game">Zapisane tylko dla tej gry.</string>
+    <string name="flow_remap">Zmień przypisanie</string>
 </resources>

@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">Χειριστήρια</string>
     <string name="flow_game_changes">Αλλαγές σε αυτό το παιχνίδι: %1$d</string>
-    <string name="flow_buttons">Κουμπιά και μοχλοί</string>
+    <string name="flow_buttons">Αντιστοιχίσεις χειριστηρίου</string>
     <string name="flow_layout">Διάταξη στην οθόνη</string>
     <string name="flow_all_settings">Όλες οι ρυθμίσεις χειριστηρίου</string>
     <string name="flow_touch_controls">Χειριστήρια αφής</string>
@@ -56,17 +56,18 @@
     <string name="flow_shared_defaults">Κοινές προεπιλογές</string>
     <string name="flow_shared_defaults_of">Κοινές προεπιλογές (%1$s)</string>
     <string name="flow_editing">Επεξεργασία: %1$s</string>
-    <string name="flow_clear_overrides">Διαγραφή προσαρμογών αυτού του παιχνιδιού</string>
-    <string name="flow_clear_overrides_hint">Το %1$s επιστρέφει στις κοινές προεπιλογές</string>
+    <string name="flow_clear_overrides">Επαναφορά χειρισμών αυτού του παιχνιδιού στις κοινές προεπιλογές</string>
+    <string name="flow_clear_overrides_hint">Επηρεάζεται μόνο το %1$s</string>
     <string name="flow_clear">Διαγραφή</string>
     <string name="flow_portrait">Κατακόρυφα</string>
     <string name="flow_landscape">Οριζόντια</string>
     <string name="flow_landscape_separate">Η οριζόντια διάταξη κρατά δικές της θέσεις.</string>
     <string name="flow_portrait_separate">Η κατακόρυφη διάταξη κρατά δικές της θέσεις.</string>
-    <string name="flow_clear_title">Διαγραφή προσαρμογών για %1$s;</string>
-    <string name="flow_clear_body">Το %1$s επιστρέφει στις κοινές προεπιλογές. Δεν αναιρείται.</string>
+    <string name="flow_clear_title">Επαναφορά κοινών προεπιλογών για %1$s;</string>
+    <string name="flow_clear_body">Διαγράφει τις αντιστοιχίσεις χειριστηρίου, τις κατακόρυφες και οριζόντιες διατάξεις και το καρφιτσωμένο προφίλ του %1$s. Οι κοινές προεπιλογές δεν αλλάζουν.</string>
     <string name="flow_changes_count">Αλλαγές: %1$d</string>
     <string name="flow_mode_override_hint">Το %1$s χρησιμοποιεί προφίλ από το μενού συνεδρίας. Επιλέξτε Ακολουθία προεπιλογής εκεί για να επανέλθει.</string>
     <string name="flow_scope_every_game">Ισχύει για όλα τα παιχνίδια.</string>
     <string name="flow_scope_this_game">Αποθηκεύεται μόνο για αυτό το παιχνίδι.</string>
+    <string name="flow_remap">Αντιστοίχιση</string>
 </resources>

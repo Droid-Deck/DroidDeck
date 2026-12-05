@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">控制</string>
     <string name="flow_game_changes">此游戏的更改：%1$d</string>
-    <string name="flow_buttons">按键和摇杆</string>
+    <string name="flow_buttons">手柄映射</string>
     <string name="flow_layout">屏幕布局</string>
     <string name="flow_all_settings">所有控制器设置</string>
     <string name="flow_touch_controls">触控按键</string>
@@ -56,17 +56,18 @@
     <string name="flow_shared_defaults">共享默认设置</string>
     <string name="flow_shared_defaults_of">共享默认设置（%1$s）</string>
     <string name="flow_editing">正在编辑：%1$s</string>
-    <string name="flow_clear_overrides">清除此游戏的单独设置</string>
-    <string name="flow_clear_overrides_hint">%1$s 将恢复为共享默认设置</string>
+    <string name="flow_clear_overrides">将此游戏的操作恢复为共享默认设置</string>
+    <string name="flow_clear_overrides_hint">仅影响 %1$s</string>
     <string name="flow_clear">清除</string>
     <string name="flow_portrait">竖屏</string>
     <string name="flow_landscape">横屏</string>
     <string name="flow_landscape_separate">横屏保留各自的位置。</string>
     <string name="flow_portrait_separate">竖屏保留各自的位置。</string>
-    <string name="flow_clear_title">清除 %1$s 的单独设置？</string>
-    <string name="flow_clear_body">%1$s 将恢复为共享默认设置。此操作无法撤销。</string>
+    <string name="flow_clear_title">要为 %1$s 恢复共享默认设置吗？</string>
+    <string name="flow_clear_body">这会清除 %1$s 的手柄映射、竖屏和横屏布局以及固定的配置文件。共享默认设置不会改变。</string>
     <string name="flow_changes_count">更改：%1$d</string>
     <string name="flow_mode_override_hint">%1$s 使用了在会话菜单中选择的配置文件。在那里选择“跟随默认”即可恢复默认。</string>
     <string name="flow_scope_every_game">适用于所有游戏。</string>
     <string name="flow_scope_this_game">仅为此游戏保存。</string>
+    <string name="flow_remap">重新映射</string>
 </resources>

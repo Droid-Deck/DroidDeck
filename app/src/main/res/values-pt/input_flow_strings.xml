@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">Controles</string>
     <string name="flow_game_changes">Alterações neste jogo: %1$d</string>
-    <string name="flow_buttons">Botões e analógicos</string>
+    <string name="flow_buttons">Mapeamentos do controle</string>
     <string name="flow_layout">Layout na tela</string>
     <string name="flow_all_settings">Todas as configurações do controle</string>
     <string name="flow_touch_controls">Controles por toque</string>
@@ -56,17 +56,18 @@
     <string name="flow_shared_defaults">Padrões compartilhados</string>
     <string name="flow_shared_defaults_of">Padrões compartilhados (%1$s)</string>
     <string name="flow_editing">Editando: %1$s</string>
-    <string name="flow_clear_overrides">Limpar as alterações deste jogo</string>
-    <string name="flow_clear_overrides_hint">%1$s volta aos padrões compartilhados</string>
+    <string name="flow_clear_overrides">Restaurar os controles deste jogo aos padrões compartilhados</string>
+    <string name="flow_clear_overrides_hint">Só afeta %1$s</string>
     <string name="flow_clear">Limpar</string>
     <string name="flow_portrait">Retrato</string>
     <string name="flow_landscape">Paisagem</string>
     <string name="flow_landscape_separate">O modo paisagem mantém as próprias posições.</string>
     <string name="flow_portrait_separate">O modo retrato mantém as próprias posições.</string>
-    <string name="flow_clear_title">Limpar as alterações de %1$s?</string>
-    <string name="flow_clear_body">%1$s volta aos padrões compartilhados. Não dá para desfazer.</string>
+    <string name="flow_clear_title">Restaurar os padrões compartilhados para %1$s?</string>
+    <string name="flow_clear_body">Isso limpa os remapeamentos do controle, os layouts retrato e paisagem e qualquer perfil fixado de %1$s. Os padrões compartilhados não mudam.</string>
     <string name="flow_changes_count">Alterações: %1$d</string>
     <string name="flow_mode_override_hint">%1$s usa um perfil escolhido no menu da sessão. Escolha Seguir o padrão lá para voltar ao padrão.</string>
     <string name="flow_scope_every_game">Vale para todos os jogos.</string>
     <string name="flow_scope_this_game">Salvo só para este jogo.</string>
+    <string name="flow_remap">Remapear</string>
 </resources>

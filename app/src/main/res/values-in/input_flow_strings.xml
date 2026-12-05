@@ -2,7 +2,7 @@
 <resources>
     <string name="flow_controls">Kontrol</string>
     <string name="flow_game_changes">Perubahan di game ini: %1$d</string>
-    <string name="flow_buttons">Tombol dan stik</string>
+    <string name="flow_buttons">Pemetaan kontroler</string>
     <string name="flow_layout">Tata letak layar</string>
     <string name="flow_all_settings">Semua setelan controller</string>
     <string name="flow_touch_controls">Kontrol sentuh</string>
@@ -56,17 +56,18 @@
     <string name="flow_shared_defaults">Default bersama</string>
     <string name="flow_shared_defaults_of">Default bersama (%1$s)</string>
     <string name="flow_editing">Mengedit: %1$s</string>
-    <string name="flow_clear_overrides">Hapus pengaturan khusus game ini</string>
-    <string name="flow_clear_overrides_hint">%1$s kembali ke default bersama</string>
+    <string name="flow_clear_overrides">Kembalikan kontrol game ini ke default bersama</string>
+    <string name="flow_clear_overrides_hint">Hanya %1$s yang terpengaruh</string>
     <string name="flow_clear">Hapus</string>
     <string name="flow_portrait">Potret</string>
     <string name="flow_landscape">Lanskap</string>
     <string name="flow_landscape_separate">Lanskap menyimpan posisinya sendiri.</string>
     <string name="flow_portrait_separate">Potret menyimpan posisinya sendiri.</string>
-    <string name="flow_clear_title">Hapus pengaturan khusus %1$s?</string>
-    <string name="flow_clear_body">%1$s kembali ke default bersama. Tindakan ini tidak dapat dibatalkan.</string>
+    <string name="flow_clear_title">Kembalikan default bersama untuk %1$s?</string>
+    <string name="flow_clear_body">Ini menghapus pemetaan ulang kontroler, tata letak potret dan lanskap, serta profil yang disematkan untuk %1$s. Default bersama tidak berubah.</string>
     <string name="flow_changes_count">Perubahan: %1$d</string>
     <string name="flow_mode_override_hint">%1$s memakai profil yang dipilih di menu sesi. Pilih Ikuti default di sana untuk memakai default lagi.</string>
     <string name="flow_scope_every_game">Berlaku untuk semua game.</string>
     <string name="flow_scope_this_game">Disimpan hanya untuk game ini.</string>
+    <string name="flow_remap">Petakan ulang</string>
 </resources>
