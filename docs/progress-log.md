@@ -26,8 +26,15 @@ the timeline, then lessons and backlog. Companion to the README (what the app *d
   (merge kept our old D3D11 `PopulateParameters` line calling the removed "DLSS unavailable" helper). I had wrongly
   read a cache-hash line in run 1 as "bridges built". Fix in the next commit; all six DLLs now built locally with
   mingw-w64 13.2 (`tools/upscale/bridges/build.sh`), exports match.
-- **Next:** sign the pubg variant, stage, ask before install, retest on the Red Magic 12 Pro: Full on the NPU,
-  ghosting, SGSR 2, D3D11 DLSS.
+- **CI run 3:** Build APK 47451847785 GREEN on `e67bd76e` (= `379198e4` code + the debuggable-only commit): layer glibc
+  built, 6 bridges match their exports, APK compiled. App unit tests (separate workflow) 47452868772 on `379198e4`:
+  5512 tests, 0 failures (GameUpscalerTest 8, UpscaleComponentNpuTest 4).
+- **Installed (user yes, 19:23 EST):** Red Magic 12 Pro, pubg variant signed b241ea7d, installed sha256 `65e09d96`;
+  the 24 new bridge DLLs copied to the app's external `droiddeck-upscale/bridges`.
+- **Bug found while staging:** the local-copy bridge stamp is `local-<libxess size>-<mtime>`; CI DLLs have mtime 0 and
+  libxess.dll kept its size (31232), so the app would keep the old DLLs. Test worked around by removing the staged
+  `.pack` (backup `.pack.bak-r5`); fix = stamp from the files' contents.
+- **Next:** retest on the phone: Full on the NPU, ghosting, SGSR 2, XeSS 3, D3D11 DLSS.
 
 ---
 
