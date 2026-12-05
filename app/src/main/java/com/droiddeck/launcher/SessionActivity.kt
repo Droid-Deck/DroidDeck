@@ -661,6 +661,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var effects by mutableStateOf(ScreenEffects.OFF)
     private var observedScreenEffectsProfileId by mutableStateOf<String?>(null)
     private var screenEffectsTarget by mutableStateOf(SCREEN_EFFECTS_TARGET_AUTO)
+    private var screenEffectsProfileRevision by mutableIntStateOf(0)
     private var cardboard by mutableStateOf(Cardboard.OFF)
     private var headTracker: HeadTracker? = null
     private var steamVrStatus by mutableStateOf<SteamVr.Status?>(null)
@@ -1641,9 +1642,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             effects = effects,
             screenEffectsTarget = screenEffectsTarget,
             screenEffectsTargets = screenEffectsTargetOptions(),
-            screenEffectsCanDelete = screenEffectsProfileIdForTarget(screenEffectsTarget)?.let {
+            screenEffectsCanDelete = screenEffectsProfileRevision.let {
+                screenEffectsProfileIdForTarget(screenEffectsTarget)?.let {
                 SessionPrefs.hasScreenEffectsOverride(this@SessionActivity, it) ||
                     SessionPrefs.hasScreenEffectsUpscalerOverride(this@SessionActivity, it)
+                }
             } == true,
             cardboard = cardboard,
             cardboardSensor = hasRotationSensor,
@@ -2649,8 +2652,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val targetUpscaler = SessionPrefs.screenEffectsUpscaler(this, profileId)
         effects = targetEffects
         upscaler = targetUpscaler
-        if (screenEffectsTargetAppliesToLiveOutput(target)) {
+        if (screenEffectsUpscalerTargetAppliesToLiveOutput(target)) {
             WaylandCompositor.nativeSetUpscaler(targetUpscaler)
+        }
+        if (screenEffectsTargetAppliesToLiveOutput(target)) {
             WaylandCompositor.nativeSetLookName(ScreenEffectLooks.match(targetEffects, targetUpscaler)?.name)
             targetEffects.push(targetUpscaler)
         }
@@ -2665,6 +2670,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun resetScreenEffectsTarget(target: String) {
         if (target != screenEffectsTarget) return
         SessionPrefs.resetScreenEffectsProfile(this, screenEffectsProfileIdForTarget(target))
+        screenEffectsProfileRevision++
         syncScreenEffectsTarget(target)
     }
 
@@ -2672,6 +2678,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (target != screenEffectsTarget) return
         val profileId = screenEffectsProfileIdForTarget(target) ?: return
         SessionPrefs.deleteScreenEffectsProfile(this, profileId)
+        screenEffectsProfileRevision++
         syncScreenEffectsTarget(target)
     }
 
