@@ -862,6 +862,22 @@ class GogSavePaths(unittest.TestCase):
             self.assertEqual('ready', store.gog_save_paths(folder, root + '/compat', '/proton'))
             self.assertEqual('player', (saves / 'my settings.ini').read_text())
 
+    def test_existing_prefix_base_names_keep_their_actual_case(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = game(root, store_id='gog', ident='9')
+            user = self.prefix(root)
+            (user / 'documents' / 'fixture').mkdir(parents=True)
+            (user / 'aPPdATA' / 'roaming').mkdir(parents=True)
+            gog_script(folder, '9', [
+                save_path(savePath='{UserDocs}/Fixture/Saves'),
+                save_path(savePath='{UserAppData}/Fixture/Settings'),
+            ])
+            self.assertEqual('paths=2', store.gog_save_paths(folder, root + '/compat', '/proton'))
+            self.assertTrue((user / 'documents/fixture/Saves').is_dir())
+            self.assertTrue((user / 'aPPdATA/roaming/Fixture/Settings').is_dir())
+            self.assertEqual({'documents', 'aPPdATA'}, {p.name for p in user.iterdir()})
+            self.assertEqual({'roaming'}, {p.name for p in (user / 'aPPdATA').iterdir()})
+
     def test_only_save_path_actions_create_known_folders(self):
         with tempfile.TemporaryDirectory() as root:
             folder = game(root, store_id='gog', ident='9')

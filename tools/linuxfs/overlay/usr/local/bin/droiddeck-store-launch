@@ -1737,12 +1737,24 @@ def gog_support_actions(folder):
     return gog_script_actions(folder, "supportData")
 
 
+def gog_case_child(path, part):
+    exact = path / part
+    try:
+        if not exact.exists() and path.is_dir():
+            return next((child for child in path.iterdir() if child.name.lower() == part.lower()), exact)
+    except OSError:
+        pass
+    return exact
+
+
 def gog_support_bases(folder, product, pfx):
     user = Path(pfx) / "drive_c" / "users" / "steamuser"
     support = Path(folder) / "support" / product
+    appdata = gog_case_child(user, "AppData")
     return {"app": Path(folder), "supportdir": support, "support": support,
-            "userdocs": user / "Documents", "localappdata": user / "AppData" / "Local",
-            "userappdata": user / "AppData" / "Roaming"}
+            "userdocs": gog_case_child(user, "Documents"),
+            "localappdata": gog_case_child(appdata, "Local"),
+            "userappdata": gog_case_child(appdata, "Roaming")}
 
 
 def gog_inside(path, base):
@@ -1761,10 +1773,7 @@ def gog_support_path(text, bases):
     base = bases[match.group(1).lower()]
     path = base
     for part in parts:
-        exact = path / part
-        if not exact.exists() and path.is_dir():
-            exact = next((child for child in path.iterdir() if child.name.lower() == part.lower()), exact)
-        path = exact
+        path = gog_case_child(path, part)
     if path != base and not gog_inside(path.parent, base):
         return None
     return path, base
