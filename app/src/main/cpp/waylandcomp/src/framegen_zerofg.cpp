@@ -9,6 +9,7 @@
 #include <memory>
 
 #include <android/log.h>
+#include <sys/system_properties.h>
 #include <zerofg/zerofg.h>
 
 #define ZFG_LOG(...) __android_log_print(ANDROID_LOG_INFO, "DroidDeckWayland", "ZeroFG: " __VA_ARGS__)
@@ -434,6 +435,14 @@ int zfg_start(void) {
     info.vulkan.get_instance_proc_addr = g_gipa;
     info.mode = zerofg::Mode::kReallyZero;
     info.backend = zerofg::Backend::kAuto;
+    {
+        // TEST ONLY A/B switch, read when the engine is created (turn frame generation off and on to change it):
+        // adb shell setprop debug.droiddeck.zfg_backend compat runs ReallyZero on Compat; unset or auto keeps Auto.
+        char prop[PROP_VALUE_MAX] = {0};
+        __system_property_get("debug.droiddeck.zfg_backend", prop);
+        if (prop[0] == 'c') info.backend = zerofg::Backend::kCompat;
+        ZFG_LOG("A/B: backend %s (debug.droiddeck.zfg_backend)", info.backend == zerofg::Backend::kCompat ? "Compat" : "Auto");
+    }
     info.frame_context_count = 4;
     info.capabilities.effective_api_version = g_api_version;
     info.capabilities.synchronization2_enabled = g_synchronization2;
