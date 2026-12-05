@@ -247,6 +247,47 @@ class Browser(unittest.TestCase):
             self.assertEqual({'op': 'open-url', 'url': 'https://www.epicgames.com/activate'}, json.loads(reqs[0].read_text()))
             self.assertEqual('https://www.epicgames.com', xdg.where('https://www.epicgames.com/activate?code=SECRET'))
 
+    def run_open(self, xdg, url, path):
+        calls = []
+        saved_exec, saved_path = os.execv, os.environ.get('PATH')
+        os.execv = lambda prog, args: calls.append((prog, args))
+        os.environ['PATH'] = path
+        try:
+            result = xdg.main([url])
+        finally:
+            os.execv = saved_exec
+            if saved_path is None:
+                del os.environ['PATH']
+            else:
+                os.environ['PATH'] = saved_path
+        return result, calls
+
+    def test_a_steam_link_goes_to_the_steam_client(self):
+        xdg = load_path(BIN / 'droiddeck-open-url', 'open_url_steam')
+        with tempfile.TemporaryDirectory() as root:
+            steam = Path(root) / 'steam'
+            steam.write_text('#!/bin/sh\n')
+            steam.chmod(0o755)
+            xdg.STEAM = str(steam)
+            result, calls = self.run_open(xdg, 'steam://install/1161040', root)
+        self.assertEqual([(str(steam), [str(steam), 'steam://install/1161040'])], calls)
+
+    def test_another_path_to_this_helper_is_never_run_again(self):
+        xdg = load_path(BIN / 'droiddeck-open-url', 'open_url_alias')
+        with tempfile.TemporaryDirectory() as root:
+            own, alias, real = (Path(root) / d for d in ('own', 'alias', 'real'))
+            for d in (own, alias, real):
+                d.mkdir()
+            (own / 'xdg-open').write_text((BIN / 'droiddeck-open-url').read_text())
+            (own / 'xdg-open').chmod(0o755)
+            os.link(own / 'xdg-open', alias / 'xdg-open')
+            (real / 'xdg-open').write_text('#!/bin/sh\n')
+            (real / 'xdg-open').chmod(0o755)
+            xdg.__file__ = str(own / 'xdg-open')
+            xdg.STEAM = str(Path(root) / 'missing')
+            result, calls = self.run_open(xdg, 'mailto:someone', os.pathsep.join(map(str, (alias, own, real))))
+        self.assertEqual([(str(real / 'xdg-open'), [str(real / 'xdg-open'), 'mailto:someone'])], calls)
+
 
 class ExeTarget(unittest.TestCase):
     def test_a_game_started_by_its_exe_is_found_from_a_subfolder(self):

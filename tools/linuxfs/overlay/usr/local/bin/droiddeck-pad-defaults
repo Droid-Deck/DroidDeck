@@ -1,6 +1,8 @@
 #!/usr/bin/python3
 import glob
 import os
+import sys
+import time
 
 HOME = os.environ.get("HOME", "/root")
 CONFIG = os.environ.get("XDG_CONFIG_HOME", os.path.join(HOME, ".config"))
@@ -1048,8 +1050,19 @@ def switch_emulators():
         print(f"droiddeck-pad-defaults: {name}: Player 1 on the controller ({cfg})")
 
 
-for step in (rpcs3, duckstation, pcsx2, armsx2, dolphin, cemu, melonds, ppsspp, retroarch, switch_emulators):
-    try:
-        step()
-    except Exception as e:
-        print(f"droiddeck-pad-defaults: {step.__name__}: {e}")
+def run_all():
+    for step in (rpcs3, duckstation, pcsx2, armsx2, dolphin, cemu, melonds, ppsspp, retroarch, switch_emulators):
+        try:
+            step()
+        except Exception as e:
+            print(f"droiddeck-pad-defaults: {step.__name__}: {e}", flush=True)
+
+
+# --every SECONDS: again at that interval, for emulators set up while the desktop runs. One process
+# for the whole desktop session rather than a shell loop starting a new one each time.
+sys.stdout.reconfigure(line_buffering=True)
+run_all()
+if len(sys.argv) == 3 and sys.argv[1] == "--every":
+    while True:
+        time.sleep(float(sys.argv[2]))
+        run_all()
