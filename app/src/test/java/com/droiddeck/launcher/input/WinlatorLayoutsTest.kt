@@ -7,6 +7,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import kotlin.math.abs
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
@@ -41,6 +42,21 @@ class WinlatorLayoutsTest {
         assertEquals(exported, InputLayoutFile.export(landscape.first, landscape.second, 600, 1000))
         val back = InputLayoutFile.import(context, exported, "x", InputLayoutScreen.MAIN, InputSurfaceStyle(), 600, 1000, 2f)!!
         assertTrue(back.first.aspect > 1f)
+    }
+
+    @Test fun aPortraitOnlyLayoutKeepsItsFrameThroughExportAndImport() {
+        // A 100 px circle on a 600×1000 portrait screen.
+        val circle = InputSurfaceElement(InputControl.A, .4f, .5f, 100f / 600f, 100f / 1000f, "jump", InputElementKind.BUTTON, "Jump",
+            buttonShape = InputButtonShape.CIRCLE)
+        val tall = SavedInputLayout("l", "Tall", listOf(circle), screen = InputLayoutScreen.MAIN, aspect = .6f)
+        val preset = SavedInputBindings("b", "Tall", false, "l", elements = mapOf("jump" to InputAction.Keys(listOf(57))))
+        val exported = InputLayoutFile.export(tall, preset, 1000, 600)!!
+        assertEquals(exported, InputLayoutFile.export(tall, preset, 600, 1000))
+        val back = InputLayoutFile.import(context, exported, "x", InputLayoutScreen.MAIN, InputSurfaceStyle(), 1000, 600, 1f)!!.first
+        assertEquals(.6f, back.aspect, .001f)
+        val again = back.elements.single()
+        assertEquals(circle.height, again.height, circle.height * .1f)
+        assertEquals(circle.x + circle.width / 2, again.x + again.width / 2, .01f)
     }
 
     @Test fun convertsEachKindOfControl() {
