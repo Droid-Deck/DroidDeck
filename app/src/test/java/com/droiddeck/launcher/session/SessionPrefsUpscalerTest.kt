@@ -67,4 +67,13 @@ class SessionPrefsUpscalerTest {
         assertEquals(2, SessionPrefs.screenEffectsUpscaler(context, "game:12345"))
         assertFalse(SessionPrefs.hasScreenEffectsOverride(context, "game:12345"))
     }
+
+    @Test fun deletingGameScreenEffectsProfileClearsUpscalerOverrideEvenWithoutEffectsProfile() {
+        SessionPrefs.setGameUpscaler(context, "12345", 6)
+
+        SessionPrefs.deleteScreenEffectsProfile(context, "game:12345")
+
+        assertFalse(SessionPrefs.hasGameUpscalerOverride(context, "12345"))
+        assertEquals(SessionPrefs.upscaler(context), SessionPrefs.screenEffectsUpscaler(context, "game:12345"))
+    }
 }
