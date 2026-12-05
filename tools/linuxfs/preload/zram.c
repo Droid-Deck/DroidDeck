@@ -47,6 +47,8 @@
 #define ZR_PTRACE_DETACH 17
 #define ZR_PTRACE_SEIZE 0x4206
 #define ZR_PTRACE_INTERRUPT 0x4207
+#define ZR_PTRACE_SETOPTIONS 0x4200
+#define ZR_PTRACE_O_EXITKILL (1 << 20)
 #define ZR_SPILL_CHUNK (8UL << 20)
 #define ZR_SPILL_RUNS ((16UL << 20) / sizeof(struct zr_run))
 #define ZR_SPILL_TIDS 8192
@@ -762,9 +764,20 @@ static int zr_resumed(void) {
 }
 
 // Runs in a process that shares the owner's memory, so it keeps running while every owner thread is stopped.
+// Once pages are dropped, the owner must not outlive a helper that ends without detaching: the kernel kills
+// every thread still traced when its tracer exits. Only a stopped tracee takes options, which all are here.
+static int zr_exit_kill(void) {
+  for (int i = 0; i < zr_seized; i++) {
+    if (zr_stopped[i] <= 0) continue;
+    long r = zr_sys(SYS_ptrace, ZR_PTRACE_SETOPTIONS, zr_tids[i], 0, ZR_PTRACE_O_EXITKILL);
+    if (r < 0 && r != -ESRCH) return 0;
+  }
+  return 1;
+}
+
 static void zr_helper(void) {
   zr_sys(SYS_prctl, PR_SET_NAME, "zr-spill");
-  if (!zr_seize_all() || zr_resumed()) {
+  if (!zr_seize_all() || zr_resumed() || !zr_exit_kill()) {
     zr_detach_all();
     return;
   }
