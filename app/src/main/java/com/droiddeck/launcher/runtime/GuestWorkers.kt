@@ -96,12 +96,15 @@ open class GuestWorker : Service() {
             // Out of the way first, so that placing one fd cannot overwrite another not yet placed.
             val above = maxOf(MOVED_FDS, top + 1, binderTop + 1)
             val moved = fds.map { pfd -> pfd?.let { Os.fcntlInt(it.fileDescriptor, OsConstants.F_DUPFD, above) } }
+            val deferred = argv.firstOrNull() == NativeGuest.execLoaderFile(this).path
             moved.forEachIndexed { i, fd ->
                 if (fd == null || i >= targets.size) return@forEachIndexed
                 val source = ParcelFileDescriptor.adoptFd(fd).also { kept.add(it) }.fileDescriptor
+                if (deferred) return@forEachIndexed
                 Os.dup2(source, targets[i])
                 Os.fcntlInt(source, OsConstants.F_SETFD, OsConstants.FD_CLOEXEC)
             }
+            val place = if (deferred) listOfNotNull(NativeGuest.placeFds(moved, targets)) else emptyList()
             // A session of its own: in zygote's process group, a program signalling its group
             // (kill(0, sig)) would reach every process of the app.
             runCatching { Os.setsid() }
@@ -121,8 +124,8 @@ open class GuestWorker : Service() {
             // run ahead of the game. They get the asker's priority instead, as a forked child would.
             runCatching { Process.setThreadPriority(nice) }
             Os.execve(argv[0], argv.map(fill).toTypedArray(),
-                env.filterNot { it.startsWith("DDH_WORKER_PID=") }.map(fill).toTypedArray() + mask +
-                    "DDH_WORKER_PID=${Process.myPid()}")
+                env.filterNot { it.startsWith("DDH_WORKER_PID=") || it.startsWith("${NativeGuest.PLACE_FDS}=") }.map(fill)
+                    .toTypedArray() + mask + place + "DDH_WORKER_PID=${Process.myPid()}")
         } catch (e: ErrnoException) {
             Log.e(TAG, "could not exec ${argv.firstOrNull()}", e)
         }
