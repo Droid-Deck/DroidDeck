@@ -67,9 +67,9 @@ opt in to patching for testing, set `LSE_EMU_PATCH=1` explicitly. With a session
 the script also sets `LSE_EMU_LOG=$DD_DEBUG_DIR/lse_emu.log`, and `session.log` gets a line
 starting with `== cpu: no LSE atomics`.
 
-The test APK targets SDK 34, so `mprotect` on file-backed executable code pages is refused
-under this configuration. Attempts to patch log `mprotect-failed`, and execution stays on the
-slower trap path.
+The test APK targets SDK 34. Verify the expected `mprotect` restriction separately with a
+controlled, known-patchable file-backed instruction site under this APK configuration; a normal
+Steam run alone cannot establish that restriction.
 
 ## Tests
 
@@ -116,13 +116,17 @@ On an ARMv8.0 phone or handheld (no `atomics` in `/proc/cpuinfo`):
 
 1. Install the test APK and start a Steam session.
 2. `session.log` should have `== cpu: no LSE atomics` and no `steam exited rc=132`.
-3. In the default-mode run, check that `lse_emu.log` contains `start` and `exit` records,
-   and that the affected process's `exit` record has a nonzero `traps=` value. Confirm there are
-   no `patched` records. Summarise events with `cut -d' ' -f2 lse_emu.log | sort | uniq -c`.
-   Then repeat with `LSE_EMU_PATCH=1` explicitly set in the session environment and confirm
-   that `mprotect-failed` records appear. Under the test APK's SDK 34 configuration, patching is
-   expected to be blocked, so `patched` records are not required for this run. `unhandled` means
-   an instruction the library does not cover, and `no-arena` also means sites left on the trap path.
+3. In the default-mode run, check that `lse_emu.log` contains a `start` record for the
+   affected PID and that the process remains on the trap path. While Steam is running, its
+   `exit` record may not exist yet: either confirm a `no-patch` record for that PID, or exit
+   Steam normally before checking that its `exit` record has a nonzero `traps=` value. Confirm
+   there are no `patched` records. Summarise events with
+   `cut -d' ' -f2 lse_emu.log | sort | uniq -c`.
+   Then repeat with `LSE_EMU_PATCH=1` explicitly set in the session environment. Do not require
+   `mprotect-failed` for a valid trap-path run: `no-arena` means arena allocation failed before
+   `mprotect` was attempted, so it is inconclusive about the SDK restriction. Check that
+   restriction separately using the controlled patchable site described above. `unhandled`
+   means an instruction the library does not cover.
 4. Compare UI responsiveness against an ARMv8.2 device, and note any `lse_emu: unhandled`
    lines in `session.log`.
 
