@@ -124,8 +124,17 @@ the timeline, then lessons and backlog. Companion to the README (what the app *d
     FSR 4.1, 98-99 % otherwise. Same-spot pictures: FSR 4.1 close to native at both settings; SGSR 2 shows a blocky
     mosaic on moving people and edges (our shader uses Qualcomm's 9-tap filter, so this looks like a setup problem;
     not checked yet); plain stretch is soft, not blocky. FSR 4.1 exit hang seen again in all 4 FSR 4.1 runs.
-  - **Rerun at 1280x720 (user, 12-05 14:4x EST, running):** same plan with the game at 1280x720
-    (`DROIDDECK_GAME_RESOLUTION`) on DroidDeck's 720p output.
+  - **Rerun at 1280x720 (user, 12-05 14:34-15:24 EST, done):** same plan with the game at 1280x720
+    (`DROIDDECK_GAME_RESOLUTION`) on DroidDeck's 720p output; XeSS Quality 853x480, Performance 640x360. Phone
+    unplugged. Warm native (battery 41-42 C) 13.23 / 13.44 fps (the first native run started at 36 C: 16.02, not
+    used). FSR 4.1 NPU Quality 11.83 (-12 %), Performance 13.54 (+1 %); SGSR 2 Quality 14.91 (+11 %), Performance
+    17.16 (+28 %); plain stretch 17.45 (+30 %). GPU load (HUD) 90-93 % with FSR 4.1, 98-99 % otherwise. Pictures at
+    the same spots: same verdict as at 1590x720. Report replaced in the phone's Download
+    (Cyberpunk-upscaler-test-RM12-20261205.html, 8 MB). Test-kit fixes: close Wine services left after the game
+    (they kept a session open once), route start = after the last run of 5+ black frames. Cyberpunk restored
+    (no DroidDeck entry, original UserSettings, launch option empty).
+  - Lesson: phone temperature moves fps by ~20 % here (cool start 16.0 vs warm 13.4 fps, same setup); every
+    numbers run must start at the same warmth, and a native repeat at the end is needed to see it.
 - **User decisions 12-05:** (1) signature fix ON by default in DLSS mode (switch stays, off is stored as `0`);
   (2) no PR yet: keep testing and fixing on the branch.
 
