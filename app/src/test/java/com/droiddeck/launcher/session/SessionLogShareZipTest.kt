@@ -194,6 +194,32 @@ class SessionLogShareZipTest {
         }
     }
 
+    @Test fun theSessionsGameLogComesAlongWhenManyAntiCheatLogsAreFound() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val session = File(LinuxRuntime.logDir(app), "2026-12-05-11-steam").apply { mkdirs() }
+        val out = File(app.getExternalFilesDir(null), "agent-logs/anticheat-flood")
+        val compatdata = File(SessionPrefs.steamRoot(app, SessionPrefs.activeSteamClientArch(app)), "steamapps/compatdata")
+        val prefixes = (0 until 300).map { File(compatdata, "${900000 + it}") }
+        try {
+            File(session, "session.log").writeText("booted\n")
+            File(session, "steam-976730.log").writeText("proton: game started\n")
+            prefixes.forEach { prefix ->
+                val eac = File(prefix, "pfx/drive_c/users/steamuser/AppData/Roaming/EasyAntiCheat/0a1b").apply { mkdirs() }
+                File(eac, "anticheatlauncher.log").writeText("[Error] Launch Error: 206\n" + "x".repeat(64 * 1024))
+            }
+
+            val zip = EnhancedSessionLogShare.createLegacy(app, session, outputDirectory = out)!!
+            ZipFile(zip).use { archive ->
+                val game = archive.entries().toList().single { it.name.endsWith("/steam-976730.log") }
+                assertTrue(archive.getInputStream(game).bufferedReader().readText().contains("game started"))
+            }
+        } finally {
+            out.deleteRecursively()
+            session.deleteRecursively()
+            prefixes.forEach { it.deleteRecursively() }
+        }
+    }
+
     @Test fun aDiscoveryFailureStaysInTheManifestWhenRecordsPassTheLimit() {
         assumeFilePermissionsEnforced()
         SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")

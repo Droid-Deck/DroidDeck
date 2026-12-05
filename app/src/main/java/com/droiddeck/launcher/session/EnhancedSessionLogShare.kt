@@ -726,9 +726,6 @@ internal object EnhancedSessionLogShare {
         } else {
             battleNetRoots(context).forEach { (prefix, root) -> addRecentLogs(root, "battlenet/$prefix", "battlenet") }
         }
-        val antiCheat = antiCheatRoots(context)
-        partial = partial || antiCheat.partial
-        antiCheat.roots.forEach { (appId, root) -> addRecentLogs(root, "anticheat/$appId", "anticheat") }
         val sessionScan = walk(folder, remaining(maxFiles, out.size))
         truncated = truncated || sessionScan.truncated
         partial = partial || sessionScan.partial
@@ -738,6 +735,9 @@ internal object EnhancedSessionLogShare {
             if (relative == EnhancedDiagnostics.MANIFEST_FILE) return@forEach
             add(file, folder, "${folder.name}/$relative", "session")
         }
+        val antiCheat = antiCheatRoots(context)
+        partial = partial || antiCheat.partial
+        antiCheat.roots.forEach { (appId, root) -> addRecentLogs(root, "anticheat/$appId", "anticheat") }
         if (SessionPaths.current()?.canonicalFile == folder.canonicalFile && !File(folder, "steam").exists()) {
             val steam = File(SessionPrefs.activeSteamRoot(context), "logs")
             val scan = directFiles(steam, remaining(maxFiles, out.size))
@@ -753,8 +753,8 @@ internal object EnhancedSessionLogShare {
     private fun sharePriority(candidate: Candidate): Int = when {
         candidate.origin == "session-critical" -> 0
         candidate.origin == "session" && candidate.category == Category.GAMES -> 1
-        candidate.origin == "anticheat" -> 1
-        else -> 2
+        candidate.origin == "anticheat" -> 2
+        else -> 3
     }
 
     private fun remaining(maxFiles: Int, found: Int): Int = (maxFiles - found + 1).coerceAtLeast(0)
