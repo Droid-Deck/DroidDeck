@@ -85,6 +85,7 @@ Each key is read as `DROIDDECK_UPSCALE_<KEY>` first, then `WINLATOR_FSR4_<KEY>`
 | `APP_DESCRIPTOR_BUFFER` | `fsr4_layer.c` `hide_app_descriptor_buffer` | `1` = let the game see `VK_EXT_descriptor_buffer`. Default: hidden from the game (the layer still uses it), because vkd3d-proton's own descriptor buffers make FSR 4.1.1 Full write a black frame on Turnip |
 | `FULL_ON_TURNIP` | `fsr4_pipeline.c` `full_black_here` | `1` = run FSR 4.1.1 Full on Turnip even when the game enabled descriptor buffers itself. Default: Lite stands in then |
 | `NPU_SYNC` | `fsr4_layer.c:462` | `1` = GPU waits for the NPU each frame. Anything else = async (default). `sync`/`true` also mean sync |
+| `NPU_CPU_WAIT` | `dd_upscale_compat.h` `dd_upscale_npu_gpu_wait` | Async only. `1`/`true` = the game's recording thread waits for the previous frame's NPU result (old behaviour). Default: the next frame's command buffer waits for it on the GPU, so recording never blocks |
 | `SHARPNESS` | `fsr4_layer.c:464` | RCAS 0.0-1.0, default 0.55 |
 | `PRESET` | `fsr4_pipeline.c:1239` | `ultraperf` or `performance` forces the preset; else from the game's quality mode / ratio |
 | `CTRL_FILE` | `fsr4_layer.c:472` | Live control file, format below |

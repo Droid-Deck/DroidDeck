@@ -8,6 +8,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 static inline const char *dd_upscale_env(const char *key) {
     char name[96];
@@ -17,6 +18,13 @@ static inline const char *dd_upscale_env(const char *key) {
     snprintf(name, sizeof name, "WINLATOR_FSR4_%s", key);
     v = getenv(name);
     return (v && *v) ? v : NULL;
+}
+
+// Async NPU: the next frame's command buffer waits on the GPU for the NPU result, so the game's recording thread never
+// blocks on the NPU. DROIDDECK_UPSCALE_NPU_CPU_WAIT=1 brings back the old wait on the recording thread.
+static inline int dd_upscale_npu_gpu_wait(void) {
+    const char *v = dd_upscale_env("NPU_CPU_WAIT");
+    return !(v && (!strcmp(v, "1") || !strcmp(v, "true")));
 }
 
 // Data dir with the SPIR-V passes, weights and QNN files. NULL when no launcher set one.
