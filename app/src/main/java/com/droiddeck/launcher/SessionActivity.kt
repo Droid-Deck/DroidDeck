@@ -3845,8 +3845,16 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         EndHint(getString(R.string.session_end_present_fault, it), evenOnSuccess = true)
     }
 
-    private fun sessionExitHint(status: Int): EndHint? = if (status == 0) presentationFaultHint()
-        else runtimeDamageHint() ?: sessionEndHint(SessionState.logFile) ?: startFailureHint()
+    private fun sessionExitHint(status: Int): EndHint? = if (status == 0) bridgeKilledHint() ?: presentationFaultHint()
+        else runtimeDamageHint() ?: bridgeKilledHint() ?: sessionEndHint(SessionState.logFile) ?: startFailureHint()
+
+    /** The bridge server killed by the system while the session ran (MaliBridge#18): the game ended with it,
+     *  so say why instead of closing as if it had ended by itself. */
+    private fun bridgeKilledHint(): EndHint? {
+        val killed = com.droiddeck.launcher.gpu.VkBridgeComponent.killedDuringSession() ?: return null
+        return EndHint(if (killed.lowMemory) getString(R.string.session_end_bridge_low_memory)
+            else getString(R.string.session_end_bridge_killed, getString(R.string.report_problem)), evenOnSuccess = true)
+    }
 
     private fun sessionEndHint(log: File?): EndHint? {
         presentationFaultHint()?.let { return it }
