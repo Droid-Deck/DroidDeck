@@ -216,6 +216,10 @@ static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const
     }
 
     char *filtered_host_chain = lse_emu_disabled ? filter_lse_emu_preloads(g_preload_host, 1) : NULL;
+    if (lse_emu_disabled && g_preload_host && !filtered_host_chain) {
+        errno = ENOMEM;
+        return NULL;
+    }
     const char *host_preload = lse_emu_disabled ? (filtered_host_chain ? filtered_host_chain : "") : g_preload_host;
     char **new_env = calloc(count + 26, sizeof(char *));
     int dst = 0;
@@ -236,15 +240,24 @@ static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const
         }
         if (lse_emu_disabled && envp[i][0] == 'D' && strncmp(envp[i], "DDNATV_PRELOAD=", 15) == 0) {
             char *filtered = filter_lse_emu_preloads(envp[i] + 15, 1);
-            if (filtered) {
-                size_t len = 15 + strlen(filtered) + 1;
-                char *str = malloc(len);
-                if (str) {
-                    snprintf(str, len, "DDNATV_PRELOAD=%s", filtered);
-                    new_env[dst++] = str;
-                }
-                free(filtered);
+            if (!filtered) {
+                free_modified_env(new_env, envp);
+                free(filtered_host_chain);
+                errno = ENOMEM;
+                return NULL;
             }
+            size_t len = 15 + strlen(filtered) + 1;
+            char *str = malloc(len);
+            if (!str) {
+                free(filtered);
+                free_modified_env(new_env, envp);
+                free(filtered_host_chain);
+                errno = ENOMEM;
+                return NULL;
+            }
+            snprintf(str, len, "DDNATV_PRELOAD=%s", filtered);
+            new_env[dst++] = str;
+            free(filtered);
             continue;
         }
         if (has_preload && envp[i][0] == 'L' && strncmp(envp[i], "LD_PRELOAD=", 11) == 0) {
@@ -316,15 +329,26 @@ static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const
     }
     if (!has_preload_list && g_preload_guest) {
         char *filtered = lse_emu_disabled ? filter_lse_emu_preloads(g_preload_guest, 1) : NULL;
+        if (lse_emu_disabled && !filtered) {
+            free_modified_env(new_env, envp);
+            free(filtered_host_chain);
+            errno = ENOMEM;
+            return NULL;
+        }
         const char *guest_preload = lse_emu_disabled ? filtered : g_preload_guest;
         if (guest_preload) {
             size_t len = strlen(guest_preload);
             char *str = malloc(15 + len + 1);
-            if (str) {
-                memcpy(str, "DDNATV_PRELOAD=", 15);
-                memcpy(str + 15, guest_preload, len + 1);
-                new_env[dst++] = str;
+            if (!str) {
+                free(filtered);
+                free_modified_env(new_env, envp);
+                free(filtered_host_chain);
+                errno = ENOMEM;
+                return NULL;
             }
+            memcpy(str, "DDNATV_PRELOAD=", 15);
+            memcpy(str + 15, guest_preload, len + 1);
+            new_env[dst++] = str;
         }
         free(filtered);
     }
