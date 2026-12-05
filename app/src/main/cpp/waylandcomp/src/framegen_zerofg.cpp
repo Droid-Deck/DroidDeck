@@ -41,6 +41,7 @@ PFN_vkDeviceWaitIdle g_DeviceWaitIdle = nullptr;
 VkPhysicalDeviceMemoryProperties g_memory_properties{};
 
 std::unique_ptr<zerofg::Interpolator> g_interpolator;
+zerofg::CreateInfo g_create_info{};  // what the live engine was created with, to recreate it on Compat
 VkImage g_history = VK_NULL_HANDLE;
 VkImageView g_history_view = VK_NULL_HANDLE;
 VkDeviceMemory g_history_memory = VK_NULL_HANDLE;
@@ -456,12 +457,23 @@ int zfg_start(void) {
     zerofg::Status status = zerofg::Status::kSuccess;
     g_interpolator = zerofg::Interpolator::Create(info, &status);
     if (!g_interpolator) {
+        /* ZeroFG's contract: if Auto fails, try once more on Compat, the portable form that uses no optional feature. */
+        ZFG_ERR("interpolator creation on Auto failed (%d); retrying on Compat", (int)status);
+        info.backend = zerofg::Backend::kCompat;
+        g_interpolator = zerofg::Interpolator::Create(info, &status);
+    }
+    if (!g_interpolator) {
         std::snprintf(g_reason, sizeof(g_reason), "interpolator creation failed (%d)", (int)status);
         g_failed = true;
         ZFG_ERR("%s", g_reason);
         return 0;
     }
+    g_create_info = info;
     g_failed = false;
+    if (info.backend == zerofg::Backend::kCompat) {
+        ZFG_LOG("ReallyZero engine ready: Compat (fallback after Auto failed)");
+        return 1;
+    }
     /* The pinned ZeroFG resolves Auto to Modern and picks ReallyZero's patch pass from these facts
      * (src/df/df_context.cc): quad shuffle (q8), else subgroup arithmetic (sg), else workgroup (wg, Compat's form). */
     const zerofg::Capabilities &caps = info.capabilities;
@@ -516,7 +528,17 @@ int zfg_prepare(uint32_t width, uint32_t height, VkFormat format) {
     if (width < 64 || height < 64 || width > 16384 || height > 16384) return 0;
     if (g_DeviceWaitIdle) g_DeviceWaitIdle(g_device);
     destroy_history();
-    const zerofg::Status resized = g_interpolator->Resize(width, height, format, format);
+    zerofg::Status resized = g_interpolator->Resize(width, height, format, format);
+    if (resized != zerofg::Status::kSuccess && g_create_info.backend == zerofg::Backend::kAuto) {
+        /* Same contract as at creation: a Resize that fails on Auto gets one more try on a Compat engine. */
+        ZFG_ERR("resize on Auto failed (%d); recreating the engine on Compat", (int)resized);
+        g_interpolator.reset();
+        g_create_info.backend = zerofg::Backend::kCompat;
+        zerofg::Status status = zerofg::Status::kSuccess;
+        g_interpolator = zerofg::Interpolator::Create(g_create_info, &status);
+        resized = g_interpolator ? g_interpolator->Resize(width, height, format, format) : status;
+        if (resized == zerofg::Status::kSuccess) ZFG_LOG("ReallyZero engine on Compat (fallback after Auto's resize failed)");
+    }
     if (resized != zerofg::Status::kSuccess) {
         std::snprintf(g_reason, sizeof(g_reason), "resize failed (%d)", (int)resized);
         g_failed = true;
