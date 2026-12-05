@@ -98,6 +98,7 @@ internal fun Modifier.focusRoom(): Modifier {
     val responder = androidx.compose.runtime.remember(density) {
         object : androidx.compose.foundation.relocation.BringIntoViewResponder {
             override fun calculateRectForParent(localRect: androidx.compose.ui.geometry.Rect): androidx.compose.ui.geometry.Rect {
+                if (localRect.height > with(density) { FocusRoomMax.toPx() } * 2) return localRect
                 val room = minOf(localRect.height, with(density) { FocusRoomMax.toPx() })
                 val rail = with(density) { RailFrost.bottomRoom.toPx() }
                 return androidx.compose.ui.geometry.Rect(localRect.left, localRect.top - room, localRect.right, localRect.bottom + room + rail)
