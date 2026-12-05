@@ -9,6 +9,7 @@
 #include <memory>
 
 #include <android/log.h>
+#include <sys/system_properties.h>
 #include <zerofg/zerofg.h>
 
 #define ZFG_LOG(...) __android_log_print(ANDROID_LOG_INFO, "DroidDeckWayland", "ZeroFG: " __VA_ARGS__)
@@ -41,6 +42,7 @@ PFN_vkDeviceWaitIdle g_DeviceWaitIdle = nullptr;
 VkPhysicalDeviceMemoryProperties g_memory_properties{};
 
 std::unique_ptr<zerofg::Interpolator> g_interpolator;
+zerofg::CreateInfo g_create_info{};  // what the live engine was created with, to recreate it on Compat
 VkImage g_history = VK_NULL_HANDLE;
 VkImageView g_history_view = VK_NULL_HANDLE;
 VkDeviceMemory g_history_memory = VK_NULL_HANDLE;
@@ -55,6 +57,15 @@ VkImage g_current = VK_NULL_HANDLE;
 VkImageView g_current_view = VK_NULL_HANDLE;
 uint64_t g_current_sequence = 0;
 bool g_pair_pending = false;
+// The interpolator keeps per-pair work and the prepared Real by sequence. A pass dropped after recording
+// Interpolate never ran on the GPU, so the next pair's A gets a fresh identity no record has seen: nothing the
+// dropped pass would have prepared is reused, nor its flow start. The identity is stable for the whole pair, so
+// its phases still share their work (and ReallyZero sees one pair, not a first picture per phase).
+bool g_interpolate_uncommitted = false;
+bool g_record_stale = false;
+uint64_t g_pair_anonymous = 0;  // the recovery pair's A identity, 0 for an ordinary pair
+uint64_t g_anonymous_count = 0;
+constexpr uint64_t kAnonymousSequence = 1ull << 63;  // above any frame sequence the compositor hands out
 
 // Pacing. The compositor presents a pair's generated frames and its real frame back to back in FIFO,
 // so they reach the panel on consecutive refreshes right after the tick that drew them.
@@ -423,21 +434,67 @@ int zfg_start(void) {
     info.vulkan.device = g_device;
     info.vulkan.get_instance_proc_addr = g_gipa;
     info.mode = zerofg::Mode::kReallyZero;
-    info.backend = zerofg::Backend::kCompat;
+    info.backend = zerofg::Backend::kAuto;
+    {
+        // TEST ONLY A/B switch, read when the engine is created (turn frame generation off and on to change it):
+        // adb shell setprop debug.droiddeck.zfg_backend compat runs ReallyZero on Compat; unset or auto keeps Auto.
+        char prop[PROP_VALUE_MAX] = {0};
+        __system_property_get("debug.droiddeck.zfg_backend", prop);
+        if (prop[0] == 'c') info.backend = zerofg::Backend::kCompat;
+        ZFG_LOG("A/B: backend %s (debug.droiddeck.zfg_backend)", info.backend == zerofg::Backend::kCompat ? "Compat" : "Auto");
+    }
     info.frame_context_count = 4;
     info.capabilities.effective_api_version = g_api_version;
     info.capabilities.synchronization2_enabled = g_synchronization2;
     info.capabilities.shader_storage_image_extended_formats_enabled = g_extended_formats;
+    /* Auto resolves to Modern, whose subgroup reductions need the device's subgroup facts (core since Vulkan 1.1/1.3). */
+    auto properties2 = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(
+        g_gipa(g_instance, "vkGetPhysicalDeviceProperties2"));
+    if (properties2) {
+        VkPhysicalDeviceVulkan13Properties v13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES};
+        VkPhysicalDeviceSubgroupProperties subgroup{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
+        subgroup.pNext = &v13;
+        VkPhysicalDeviceProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+        props.pNext = &subgroup;
+        properties2(g_physical, &props);
+        info.capabilities.subgroup_size = subgroup.subgroupSize;
+        info.capabilities.subgroup_supported_stages = subgroup.supportedStages;
+        info.capabilities.subgroup_supported_operations = subgroup.supportedOperations;
+        info.capabilities.subgroup_min_size = v13.minSubgroupSize;
+        info.capabilities.subgroup_max_size = v13.maxSubgroupSize;
+    }
     zerofg::Status status = zerofg::Status::kSuccess;
     g_interpolator = zerofg::Interpolator::Create(info, &status);
+    if (!g_interpolator) {
+        /* ZeroFG's contract: if Auto fails, try once more on Compat, the portable form that uses no optional feature. */
+        ZFG_ERR("interpolator creation on Auto failed (%d); retrying on Compat", (int)status);
+        info.backend = zerofg::Backend::kCompat;
+        g_interpolator = zerofg::Interpolator::Create(info, &status);
+    }
     if (!g_interpolator) {
         std::snprintf(g_reason, sizeof(g_reason), "interpolator creation failed (%d)", (int)status);
         g_failed = true;
         ZFG_ERR("%s", g_reason);
         return 0;
     }
+    g_create_info = info;
     g_failed = false;
-    ZFG_LOG("ReallyZero engine ready (Compat backend)");
+    if (info.backend == zerofg::Backend::kCompat) {
+        ZFG_LOG("ReallyZero engine ready: Compat (fallback after Auto failed)");
+        return 1;
+    }
+    /* The pinned ZeroFG resolves Auto to Modern and picks ReallyZero's patch pass from these facts
+     * (src/df/df_context.cc): quad shuffle (q8), else subgroup arithmetic (sg), else workgroup (wg, Compat's form). */
+    const zerofg::Capabilities &caps = info.capabilities;
+    const bool compute = (caps.subgroup_supported_stages & VK_SHADER_STAGE_COMPUTE_BIT) != 0;
+    const bool quad = compute && caps.subgroup_size >= 8 && (caps.subgroup_min_size == 0 || caps.subgroup_min_size >= 8) &&
+                      (caps.subgroup_supported_operations & VK_SUBGROUP_FEATURE_SHUFFLE_BIT) != 0;
+    const bool sg = compute && caps.subgroup_size >= 64 && (caps.subgroup_min_size == 0 || caps.subgroup_min_size >= 64) &&
+                    (caps.subgroup_supported_operations & VK_SUBGROUP_FEATURE_ARITHMETIC_BIT) != 0;
+    ZFG_LOG("ReallyZero engine ready: Auto -> Modern, patch pass %s (subgroup %u, min %u, ops 0x%x, compute %s)",
+            quad ? "q8 (quad shuffle)" : sg ? "sg (subgroup arithmetic)" : "wg (workgroup, as Compat)",
+            caps.subgroup_size, caps.subgroup_min_size, (unsigned)caps.subgroup_supported_operations,
+            compute ? "yes" : "no");
     return 1;
 }
 
@@ -475,9 +532,22 @@ int zfg_prepare(uint32_t width, uint32_t height, VkFormat format) {
         return 0;
     }
     if (g_width == width && g_height == height && g_format == format && g_history) return 1;
+    // ReallyZero's Resize accepts 64..16384 per side: refuse this frame only, before touching the
+    // engine's state, so a supported size later still generates.
+    if (width < 64 || height < 64 || width > 16384 || height > 16384) return 0;
     if (g_DeviceWaitIdle) g_DeviceWaitIdle(g_device);
     destroy_history();
-    const zerofg::Status resized = g_interpolator->Resize(width, height, format, format);
+    zerofg::Status resized = g_interpolator->Resize(width, height, format, format);
+    if (resized != zerofg::Status::kSuccess && g_create_info.backend == zerofg::Backend::kAuto) {
+        /* Same contract as at creation: a Resize that fails on Auto gets one more try on a Compat engine. */
+        ZFG_ERR("resize on Auto failed (%d); recreating the engine on Compat", (int)resized);
+        g_interpolator.reset();
+        g_create_info.backend = zerofg::Backend::kCompat;
+        zerofg::Status status = zerofg::Status::kSuccess;
+        g_interpolator = zerofg::Interpolator::Create(g_create_info, &status);
+        resized = g_interpolator ? g_interpolator->Resize(width, height, format, format) : status;
+        if (resized == zerofg::Status::kSuccess) ZFG_LOG("ReallyZero engine on Compat (fallback after Auto's resize failed)");
+    }
     if (resized != zerofg::Status::kSuccess) {
         std::snprintf(g_reason, sizeof(g_reason), "resize failed (%d)", (int)resized);
         g_failed = true;
@@ -540,6 +610,8 @@ void zfg_process(VkCommandBuffer cmd, VkImage source, VkImageView source_view,
     g_current_view = source_view;
     g_current_sequence = sequence;
     g_pair_pending = true;
+    g_pair_anonymous = g_record_stale ? (kAnonymousSequence | ++g_anonymous_count) : 0;
+    g_record_stale = false;
 }
 
 void zfg_generate(VkCommandBuffer cmd, uint32_t index, uint32_t count,
@@ -564,6 +636,8 @@ void zfg_generate(VkCommandBuffer cmd, uint32_t index, uint32_t count,
     result.width = width; result.height = height;
     result.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                    VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    if (g_pair_anonymous) previous.sequence = g_pair_anonymous;
+    g_interpolate_uncommitted = true;
 
     const zerofg::Status status =
         g_interpolator->Interpolate(cmd, index, previous, current, phase, result);
@@ -579,6 +653,7 @@ void zfg_generate(VkCommandBuffer cmd, uint32_t index, uint32_t count,
 }
 
 void zfg_commit_history_update(void) {
+    g_interpolate_uncommitted = false;
     if (!g_history_recorded_pending) return;
     g_history_layout_defined = true;
     g_history_valid = true;
@@ -589,10 +664,15 @@ void zfg_commit_history_update(void) {
 void zfg_discard_history_update(void) {
     g_history_recorded_pending = false;
     g_history_recorded_sequence = 0;
+    if (g_interpolate_uncommitted) g_record_stale = true;
+    g_interpolate_uncommitted = false;
+    g_pair_pending = false;
 }
 
 void zfg_forget_targets(void) {
     g_pair_pending = false;
+    if (g_interpolate_uncommitted) g_record_stale = true;
+    g_interpolate_uncommitted = false;
     g_history_recorded_pending = false;
     g_history_recorded_sequence = 0;
     g_history_valid = false;

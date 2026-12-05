@@ -185,6 +185,12 @@ int vkp_effects_postprocessing(void) {
     return effect_count(&g_cur) > 0;
 }
 
+int vkp_effects_linear_pass(void) {
+    vkp_effects_sync();
+    /* The menu's Linear is mode 0 (canonicalUpscaler folds 1 into it). */
+    return (g_cur.scaling == 0 || g_cur.scaling == 1) && effect_count(&g_cur) == 0;
+}
+
 VkFilter vkp_effects_blit_filter(void) {
     vkp_effects_sync();
     return g_cur.scaling == 2 ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
@@ -785,6 +791,12 @@ struct fx_source_state {
     VkAccessFlags access;
 };
 
+/* NIS here is the SDR implementation and is documented for <=2x upscales: other outputs run FSR instead. */
+static int nis_falls_back(int scene_w, int scene_h, int cw, int ch) {
+    return g_scene_is_pq || cw < scene_w || ch < scene_h || (double)cw > (double)scene_w * 2.0 ||
+           (double)ch > (double)scene_h * 2.0;
+}
+
 static VkImage effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int scene_h,
                            int out_w, int out_h, int *res_w, int *res_h,
                            VkImageLayout input_layout, const struct fx_settings *frozen,
@@ -810,11 +822,7 @@ static VkImage effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int 
     const int upscaling = cw > scene_w || ch > scene_h;
     int spatial = 0;
     if (spatial_mode(s->scaling) && (s->scaling == 6 || upscaling)) spatial = s->scaling;
-    /* NIS here is the SDR implementation and is documented for <=2x upscales. */
-    const int nis_fallback = spatial == 7 &&
-        (g_scene_is_pq || cw < scene_w || ch < scene_h ||
-         (double)cw > (double)scene_w * 2.0 ||
-         (double)ch > (double)scene_h * 2.0);
+    const int nis_fallback = spatial == 7 && nis_falls_back(scene_w, scene_h, cw, ch);
     static int last_nis_fallback = 0;
     const int was_nis_fallback =
         __atomic_exchange_n(&last_nis_fallback, nis_fallback, __ATOMIC_RELAXED);
@@ -1037,13 +1045,23 @@ VkImage vkp_effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int sce
                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, NULL, NULL);
 }
 
-int vkp_effects_prepare_generated(void) {
+int vkp_effects_prepare_generated(int in_w, int in_h, int out_w, int out_h) {
     vkp_effects_sync();
     pthread_mutex_lock(&g_lock);
     g_generated_settings = g_cur;
     pthread_mutex_unlock(&g_lock);
-    return spatial_mode(g_generated_settings.scaling) && g_generated_settings.scaling != 6 &&
-           effect_count(&g_generated_settings) == 0;
+    int spatial = g_generated_settings.scaling;
+    if (!spatial_mode(spatial) || spatial == 6 || effect_count(&g_generated_settings) != 0) return 0;
+    /* Build the spatial filter's pipelines now, before frame generation records commands that sample the
+     * chain's views: one failing later in the same pass would tear the chain down (chain_failed) under a
+     * recorded command buffer. Build only what effects_run will use for this output, as it decides it:
+     * NIS on an output it hands to FSR builds FSR, so a NIS that cannot build here costs nothing. */
+    int cw = out_w > FX_MAX_DIM ? FX_MAX_DIM : out_w < 1 ? 1 : out_w;
+    int ch = out_h > FX_MAX_DIM ? FX_MAX_DIM : out_h < 1 ? 1 : out_h;
+    if (cw <= in_w && ch <= in_h) return 1;  /* clamped, it no longer upscales: effects_run builds no filter */
+    if (spatial == 7 && nis_falls_back(in_w, in_h, cw, ch)) spatial = 4;
+    if (objects_ensure() != 0 || pipelines_ensure(spatial, &g_generated_settings) != 0) return 0;
+    return 1;
 }
 
 VkImage vkp_effects_run_before_generated(VkCommandBuffer cmd, VkImage scene, int w, int h,
