@@ -510,8 +510,10 @@ static void logstats(const char *tag) {
 /* ---- patching ---- */
 
 static volatile int plock, patch_enabled, stats, seccomp_filter_installed;
-/* Avoid waiting on a lock interrupted by a nested SIGILL on this thread. */
+/* A per-thread guard prevents recursive acquisition from a nested SIGILL. */
 static __thread volatile sig_atomic_t patching;
+#define FUTEX_WAIT_PRIVATE 128
+#define FUTEX_WAKE_PRIVATE 129
 static size_t kernel_page_size = 4096;
 static uintptr_t bad[256];
 
@@ -544,16 +546,12 @@ static void try_patch(uintptr_t pc, uint32_t insn) {
        can fault and re-enter this handler on CPUs without native LSE. */
     patching = 1;
     if (!trylock()) {
-        /* Another thread may be patching this same hot site. Waiting briefly
-           avoids a storm of repeated traps. Nested faults on this thread see
-           patching and won't wait on a lock that only this frame can release. */
-        for (unsigned spin = 0; spin < 100000; spin++) {
-            if (!__atomic_load_n(&plock, __ATOMIC_ACQUIRE)) break;
-            asm volatile("yield" ::: "memory");
-        }
-        if (!trylock()) {
-            patching = 0;
-            return;
+        /* The lock owner is another thread. Wait for its release, but don't
+           block a nested fault in this thread's own patch operation. */
+        if (patching) return;
+        for (;;) {
+            (void)sc(SYS_futex, (long)&plock, FUTEX_WAIT_PRIVATE, 1, 0, 0, 0);
+            if (trylock()) break;
         }
     }
     if (*(volatile uint32_t *)pc != insn) goto out;      // already patched by another thread
@@ -582,6 +580,7 @@ static void try_patch(uintptr_t pc, uint32_t insn) {
 out:
     patching = 0;
     unlock();
+    (void)sc(SYS_futex, (long)&plock, FUTEX_WAKE_PRIVATE, INT32_MAX, 0, 0, 0);
 }
 
 /* ======================= libc hooks (unchanged logic) ===================== */
@@ -892,7 +891,19 @@ static void disable_early(void) {
         sa.sa_flags = (int)(early_previous.f & ~(unsigned long)SA_RESTORER);
         memcpy(&sa.sa_mask, &early_previous.mask, sizeof early_previous.mask);
     } else sa.sa_handler = SIG_DFL;
-    if (real_sigaction(SIGILL, &sa, NULL) == 0) active = 0;
+    struct ksa kernel_sa = { (void *)SIG_DFL, 0, 0, 0 };
+    if (app_replaced) {
+        kernel_sa.h = app_valid ? app_h : (void *)SIG_DFL;
+        kernel_sa.f = app_valid ? (app_f & ~(unsigned long)SA_RESTORER) : 0;
+        memcpy(&kernel_sa.mask, &app_mask, sizeof kernel_sa.mask);
+    } else if (early_saved_valid) {
+        kernel_sa.h = early_previous.h;
+        kernel_sa.f = early_previous.f;
+        kernel_sa.restorer = early_previous.restorer;
+        kernel_sa.mask = early_previous.mask;
+    }
+    if (sc(SYS_rt_sigaction, SIGILL, (long)&kernel_sa, 0, 8, 0, 0) == 0)
+        active = 0;
 }
 
 __attribute__((constructor)) static void init(void) {
