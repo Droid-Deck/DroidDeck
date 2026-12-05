@@ -128,7 +128,7 @@ object ProtonExtras {
     private fun antiCheatRuntimeInstalled(context: Context): Boolean =
         antiCheatRuntimeIn(listOf("arm64", SteamClient.X86_64).flatMap { arch ->
             runCatching { SteamClient.libraries(context, arch).map { it.host } }.getOrDefault(emptyList())
-        })
+        } + listOfNotNull(GameStorage.effective(context)?.let { File(it.path) }, GameStorage.x64CardLibrary(context)))
 
     internal fun antiCheatRuntimeIn(libraries: List<File>): Boolean = libraries.any { library ->
         ANTICHEAT_RUNTIMES.any { File(library, "steamapps/appmanifest_$it.acf").isFile }
