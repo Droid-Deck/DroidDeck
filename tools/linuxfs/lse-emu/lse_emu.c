@@ -835,7 +835,9 @@ static void on_sigill(int sig, siginfo_t *si, void *ctx) {
 // A dependency may execute LSE in its constructor before this preload's constructor.
 static void early_target(void) {}
 static void (*early_install(uint64_t hwcap))(void) {
-    if (!(hwcap & HWCAP_ATOMICS)) {
+    /* IFUNC resolution may happen more than once; never save our own handler
+       as the original action or re-enable emulation after init disables it. */
+    if (!(hwcap & HWCAP_ATOMICS) && !early_saved_valid) {
         struct ksa k = { (void *)on_sigill, SA_SIGINFO | SA_ONSTACK | SA_NODEFER, 0, 0 };
         if (sc(SYS_rt_sigaction, SIGILL, (long)&k, (long)&early_previous, 8, 0, 0) == 0) {
             early_saved_valid = 1;
