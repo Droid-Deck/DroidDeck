@@ -1835,7 +1835,22 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                         val profileId = screenEffectsProfileIdForTarget(editorTarget)
                         SessionPrefs.setScreenEffects(this@SessionActivity, profileId, e)
                         effects = e
-                        if (screenEffectsTargetAppliesToLiveOutput(editorTarget)) e.push(upscaler)
+                        if (screenEffectsTargetAppliesToLiveOutput(editorTarget)) {
+                            val upscalerAppliesToLiveOutput =
+                                screenEffectsUpscalerTargetAppliesToLiveOutput(editorTarget)
+                            val liveUpscaler = if (upscalerAppliesToLiveOutput) {
+                                SessionPrefs.screenEffectsUpscaler(
+                                    this@SessionActivity,
+                                    screenEffectsProfileIdForTarget(editorTarget)
+                                )
+                            } else {
+                                SessionPrefs.screenEffectsUpscaler(
+                                    this@SessionActivity,
+                                    currentScreenEffectsProfileId()
+                                )
+                            }
+                            e.push(liveUpscaler)
+                        }
                     }
                 }
             },
@@ -2666,6 +2681,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (screenEffectsTargetAppliesToLiveOutput(target)) {
             WaylandCompositor.nativeSetLookName(ScreenEffectLooks.match(targetEffects, liveUpscaler)?.name)
             targetEffects.push(liveUpscaler)
+        } else if (upscalerAppliesToLiveOutput) {
+            val liveEffects = SessionPrefs.screenEffects(this, currentScreenEffectsProfileId())
+            WaylandCompositor.nativeSetLookName(ScreenEffectLooks.match(liveEffects, liveUpscaler)?.name)
         }
     }
 
