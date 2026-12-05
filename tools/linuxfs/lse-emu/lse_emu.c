@@ -792,7 +792,8 @@ long syscall(long n, ...) {
     }
     long result = real_syscall(n, a[0], a[1], a[2], a[3], a[4], a[5]);
 #ifdef SYS_seccomp
-    if (active && n == SYS_seccomp && result >= 0) {
+    if (active && n == SYS_seccomp &&
+        (result == 0 || (result >= 0 && (a[1] & 8UL) != 0))) {
         __atomic_store_n(&seccomp_filter_installed, 1, __ATOMIC_RELEASE);
         __atomic_store_n(&patch_enabled, 0, __ATOMIC_RELEASE);
     }
