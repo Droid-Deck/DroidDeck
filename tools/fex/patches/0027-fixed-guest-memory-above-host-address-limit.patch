@@ -13,15 +13,15 @@ writes to code in them invalidate translated blocks.
 Builds on StonkGuy's anti-cheat emulation from https://github.com/StonkGuy/FEX (eac-2611, MIT).
 ---
  Source/Tools/LinuxEmulation/CMakeLists.txt    |    1 +
- .../LinuxSyscalls/GuestHighMemory.cpp         | 2631 +++++++++++++++++
- .../LinuxSyscalls/GuestHighMemory.h           |   65 +
+ .../LinuxSyscalls/GuestHighMemory.cpp         | 2658 +++++++++++++++++
+ .../LinuxSyscalls/GuestHighMemory.h           |   68 +
  .../LinuxSyscalls/SignalDelegator.cpp         |    5 +
  .../LinuxEmulation/LinuxSyscalls/Syscalls.cpp |   53 +-
  .../LinuxSyscalls/Syscalls/Memory.cpp         |   30 +
  .../LinuxSyscalls/SyscallsSMCTracking.cpp     |   61 +-
  .../LinuxSyscalls/ThreadManager.cpp           |    2 +
  .../LinuxSyscalls/ThreadManager.h             |   34 +
- 9 files changed, 2852 insertions(+), 30 deletions(-)
+ 9 files changed, 2882 insertions(+), 30 deletions(-)
  create mode 100644 Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
  create mode 100644 Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
 
@@ -39,10 +39,10 @@ index 3f02104..acf4c4c 100644
    LinuxSyscalls/SyscallsVMATracking.cpp
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
 new file mode 100644
-index 0000000..17688d0
+index 0000000..4483499
 --- /dev/null
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
-@@ -0,0 +1,2631 @@
+@@ -0,0 +1,2658 @@
 +#include "LinuxSyscalls/GuestHighMemory.h"
 +#include "LinuxSyscalls/Syscalls.h"
 +#include "LinuxSyscalls/SignalDelegator.h"
@@ -56,6 +56,7 @@ index 0000000..17688d0
 +#include <FEXCore/Utils/MathUtils.h>
 +#include <FEXCore/Utils/SignalScopeGuards.h>
 +#include <FEXCore/Utils/TypeDefines.h>
++#include <FEXCore/fextl/list.h>
 +#include <FEXCore/fextl/memory.h>
 +#include <FEXCore/fextl/unordered_map.h>
 +
@@ -1804,6 +1805,7 @@ index 0000000..17688d0
 +    IoControlBlock Block;
 +    uint64_t Context;
 +    uint64_t Guest;
++    uint64_t Generation;
 +    bool Used;
 +  };
 +  static_assert(offsetof(IoCopy, Block) == 0);
@@ -1813,6 +1815,27 @@ index 0000000..17688d0
 +  std::array<IoCopy, MaxIoCopies> IoCopies {};
 +  size_t IoCopyNext {};
 +  std::atomic<size_t> IoCopyCount {0};
++
++  struct AioContextState {
++    uint64_t Generation;
++    uint64_t Active;
++    fextl::list<fextl::vector<uint64_t>> Batches;
++  };
++
++  using AioContextTable = fextl::unordered_map<uint64_t, AioContextState>;
++
++  AioContextTable& AioContextsLocked() {
++    static auto* Table = fextl::make_unique<AioContextTable>().release();
++    return *Table;
++  }
++
++  uint64_t AioGeneration {};
++
++  uint64_t ContextGenerationLocked(uint64_t Context) {
++    const auto& Table = AioContextsLocked();
++    const auto Found = Table.find(Context);
++    return Found == Table.end() ? AioGeneration : Found->second.Generation;
++  }
 +
 +  IoCopy* FindIoCopyLocked(uint64_t Address) {
 +    const auto First = reinterpret_cast<uint64_t>(IoCopies.data());
@@ -1834,7 +1857,7 @@ index 0000000..17688d0
 +      auto& Copy = IoCopies[IoCopyNext];
 +      IoCopyNext = (IoCopyNext + 1) % MaxIoCopies;
 +      if (!Copy.Used) {
-+        Copy = {Block, Context, Guest, true};
++        Copy = {Block, Context, Guest, ContextGenerationLocked(Context), true};
 +        IoCopyCount.fetch_add(1, std::memory_order_release);
 +        return reinterpret_cast<uint64_t>(&Copy);
 +      }
@@ -1851,13 +1874,29 @@ index 0000000..17688d0
 +    }
 +  }
 +
-+  void ReleaseContext(uint64_t Context) {
++  uint64_t ContextGeneration(uint64_t Context) {
++    auto lk = FEXCore::MaskSignalsAndLockMutex(IoCopyMutex, ~HeldSignalMask());
++    return ContextGenerationLocked(Context);
++  }
++
++  void ReleaseContext(uint64_t Context, uint64_t Generation) {
 +    auto lk = FEXCore::MaskSignalsAndLockMutex(IoCopyMutex, ~HeldSignalMask());
 +    for (auto& Copy : IoCopies) {
-+      if (Copy.Used && Copy.Context == Context) {
++      if (Copy.Used && Copy.Context == Context && Copy.Generation <= Generation) {
 +        ReleaseIoCopyLocked(&Copy);
 +      }
 +    }
++    auto& Table = AioContextsLocked();
++    const auto Found = Table.find(Context);
++    if (Found != Table.end() && Found->second.Generation <= Generation) {
++      Table.erase(Found);
++    }
++  }
++
++  void BeginContext(uint64_t Context) {
++    auto lk = FEXCore::MaskSignalsAndLockMutex(IoCopyMutex, ~HeldSignalMask());
++    ++AioGeneration;
++    AioContextsLocked().erase(Context);
 +  }
 +
 +  uint64_t ReportedObject(uint64_t Object) {
@@ -1893,67 +1932,51 @@ index 0000000..17688d0
 +  constexpr uint64_t AioRingMagicOffset = 16;
 +  constexpr uint32_t AioRingMagic = 0xa10a10a1;
 +
-+  struct EventStash {
-+    fextl::vector<uint64_t> Words;
-+    uint64_t Reserved;
-+    uint64_t Generation;
-+  };
-+
 +  struct StashTicket {
 +    uint64_t Taken;
-+    uint64_t Fresh;
 +    uint64_t Generation;
 +  };
-+
-+  using StashTable = fextl::unordered_map<uint64_t, EventStash>;
-+
-+  StashTable& EventStashesLocked() {
-+    static auto* Table = fextl::make_unique<StashTable>().release();
-+    return *Table;
-+  }
-+
-+  uint64_t StashGeneration {};
 +
 +  StashTicket ReserveEvents(uint64_t Context, uint64_t* Words, uint64_t Events, bool Take) {
 +    auto lk = FEXCore::MaskSignalsAndLockMutex(IoCopyMutex, ~HeldSignalMask());
-+    auto& Table = EventStashesLocked();
-+    auto& Stash = Table[Context];
-+    if (Stash.Generation == 0) {
-+      Stash.Generation = ++StashGeneration;
++    auto& State = AioContextsLocked()[Context];
++    if (State.Generation == 0) {
++      State.Generation = ++AioGeneration;
 +    }
-+    const uint64_t Stashed = Stash.Words.size() / IoEventWords;
-+    const auto Taken = Take ? std::min(Stashed, Events) : 0;
-+    std::copy_n(Stash.Words.begin(), Taken * IoEventWords, Words);
-+    Stash.Words.erase(Stash.Words.begin(), Stash.Words.begin() + Taken * IoEventWords);
-+    const auto Held = std::min(Stashed - Taken + Stash.Reserved, MaxIoEvents);
-+    const auto Fresh = std::min(Events - Taken, MaxIoEvents - Held);
-+    Stash.Reserved += Taken + Fresh;
-+    const StashTicket Ticket {Taken, Fresh, Stash.Generation};
-+    if (Stash.Words.empty() && Stash.Reserved == 0) {
-+      Table.erase(Context);
++    ++State.Active;
++    uint64_t Taken = 0;
++    while (Take && Taken < Events && !State.Batches.empty()) {
++      auto& Batch = State.Batches.front();
++      const auto Count = std::min<uint64_t>(Batch.size() / IoEventWords, Events - Taken);
++      std::copy_n(Batch.begin(), Count * IoEventWords, Words + Taken * IoEventWords);
++      Taken += Count;
++      if (Count * IoEventWords == Batch.size()) {
++        State.Batches.pop_front();
++      } else {
++        Batch.erase(Batch.begin(), Batch.begin() + Count * IoEventWords);
++      }
 +    }
-+    return Ticket;
++    return {Taken, State.Generation};
 +  }
 +
-+  void SettleEvents(uint64_t Context, const StashTicket& Ticket, const uint64_t* Words, uint64_t Taken, uint64_t Fresh) {
++  void SettleEvents(uint64_t Context, uint64_t Generation, ArgumentStorage* Storage, uint64_t Kept, bool Forget) {
 +    auto lk = FEXCore::MaskSignalsAndLockMutex(IoCopyMutex, ~HeldSignalMask());
-+    auto& Table = EventStashesLocked();
++    auto& Table = AioContextsLocked();
 +    const auto Found = Table.find(Context);
-+    if (Found == Table.end() || Found->second.Generation != Ticket.Generation) {
++    if (Found == Table.end() || Found->second.Generation != Generation) {
 +      return;
 +    }
-+    auto& Stash = Found->second;
-+    Stash.Reserved -= Ticket.Taken + Ticket.Fresh;
-+    Stash.Words.insert(Stash.Words.begin(), Words, Words + Taken * IoEventWords);
-+    Stash.Words.insert(Stash.Words.end(), Words + Taken * IoEventWords, Words + (Taken + Fresh) * IoEventWords);
-+    if (Stash.Words.empty() && Stash.Reserved == 0) {
++    auto& State = Found->second;
++    --State.Active;
++    if (Kept != 0) {
++      auto& Batch = Storage->Recovery.front();
++      Batch.swap(Storage->EventBuffer);
++      Batch.resize(Kept * IoEventWords);
++      State.Batches.splice(State.Batches.begin(), Storage->Recovery);
++    }
++    if (Forget && State.Active == 0 && State.Batches.empty()) {
 +      Table.erase(Found);
 +    }
-+  }
-+
-+  void DropStash(uint64_t Context) {
-+    auto lk = FEXCore::MaskSignalsAndLockMutex(IoCopyMutex, ~HeldSignalMask());
-+    EventStashesLocked().erase(Context);
 +  }
 +
 +  uint64_t WritableEvents(uint64_t Host, uint64_t Events) {
@@ -1971,11 +1994,14 @@ index 0000000..17688d0
 +    return (std::min(Probe, End) - Host) / IoEventSize;
 +  }
 +
-+  void ClearRingMagic(uint64_t ContextPointer) {
++  void StartContext(uint64_t ContextPointer) {
 +    uint64_t Ring {};
++    if (FaultSafeUserMemAccess::CopyFromUser(&Ring, reinterpret_cast<const void*>(ContextPointer), sizeof(Ring)) != 0) {
++      Ring = 0;
++    }
++    BeginContext(Ring);
 +    uint32_t Magic {};
-+    if (FaultSafeUserMemAccess::CopyFromUser(&Ring, reinterpret_cast<const void*>(ContextPointer), sizeof(Ring)) != 0 || Ring == 0 ||
-+        FaultSafeUserMemAccess::CopyFromUser(&Magic, reinterpret_cast<const void*>(Ring + AioRingMagicOffset), sizeof(Magic)) != 0 ||
++    if (Ring == 0 || FaultSafeUserMemAccess::CopyFromUser(&Magic, reinterpret_cast<const void*>(Ring + AioRingMagicOffset), sizeof(Magic)) != 0 ||
 +        Magic != AioRingMagic) {
 +      return;
 +    }
@@ -2000,24 +2026,26 @@ index 0000000..17688d0
 +        Args[2] = Events;
 +      }
 +      Storage->EventBuffer.resize(Events * IoEventWords);
++      Storage->Recovery.emplace_back();
 +      Storage->Events = Guest[3];
 +      Storage->EventContext = Args[0];
 +      const auto Least = static_cast<int64_t>(Args[1]);
 +      const bool Valid = Least >= 0 && Least <= static_cast<int64_t>(Events);
 +      const auto Ticket = ReserveEvents(Args[0], Storage->EventBuffer.data(), Events, Valid);
 +      Storage->Stashed = Ticket.Taken;
-+      Storage->Fresh = Ticket.Fresh;
++      Storage->Fresh = Events - Ticket.Taken;
 +      Storage->StashGeneration = Ticket.Generation;
 +      if (Valid) {
-+        Args[1] = Ticket.Taken >= static_cast<uint64_t>(Least) ? 0 : std::min<uint64_t>(Least - Ticket.Taken, Ticket.Fresh);
++        Args[1] = Ticket.Taken >= static_cast<uint64_t>(Least) ? 0 : Least - Ticket.Taken;
 +      }
-+      Args[2] = Ticket.Fresh;
++      Args[2] = Storage->Fresh;
 +      Args[3] = reinterpret_cast<uint64_t>(Storage->EventBuffer.data() + Ticket.Taken * IoEventWords);
 +      break;
 +    }
 +    case x64::SYSCALL_x64_io_cancel: Args[1] = CancelTarget(Args[0], Guest[1], Args[1]); break;
 +    case x64::SYSCALL_x64_io_destroy:
 +      Storage->DestroyedContext = Args[0];
++      Storage->DestroyedGeneration = ContextGeneration(Args[0]);
 +      Storage->Destroying = true;
 +      break;
 +    default: break;
@@ -2424,31 +2452,30 @@ index 0000000..17688d0
 +    ReleaseIoCopies(Storage->IoCopies.data() + Submitted, Storage->IoCopies.size() - Submitted);
 +  }
 +  if (Storage->SetupContext != 0 && Result == 0) {
-+    ClearRingMagic(Storage->SetupContext);
++    StartContext(Storage->SetupContext);
 +  }
 +  if (Storage->Destroying && Result == 0) {
-+    ReleaseContext(Storage->DestroyedContext);
-+    DropStash(Storage->DestroyedContext);
++    ReleaseContext(Storage->DestroyedContext, Storage->DestroyedGeneration);
 +  }
 +  if (Storage->GuestCapabilityHeader != 0 && Storage->CapabilityHeader[0] != Storage->CapabilityVersion &&
 +      !CopyToGuest(Storage->GuestCapabilityHeader, &Storage->CapabilityHeader[0], sizeof(Storage->CapabilityHeader[0]))) {
 +    return -EFAULT;
 +  }
 +  if (Storage->Events != 0) {
-+    const StashTicket Ticket {Storage->Stashed, Storage->Fresh, Storage->StashGeneration};
++    const auto Taken = Storage->Stashed;
 +    auto* Words = Storage->EventBuffer.data();
-+    if (FEX::HLE::HasSyscallError(Result) && (Result != static_cast<uint64_t>(-EINTR) || Ticket.Taken == 0)) {
-+      SettleEvents(Storage->EventContext, Ticket, Words, Ticket.Taken, 0);
++    if (FEX::HLE::HasSyscallError(Result) && (Result != static_cast<uint64_t>(-EINTR) || Taken == 0)) {
++      SettleEvents(Storage->EventContext, Storage->StashGeneration, Storage, Taken, Result == static_cast<uint64_t>(-EINVAL));
 +      return Result;
 +    }
-+    const auto Fresh = FEX::HLE::HasSyscallError(Result) ? 0 : std::min(Result, Ticket.Fresh);
-+    const auto Reaped = Ticket.Taken + Fresh;
-+    for (uint64_t i = Ticket.Taken; i < Reaped; ++i) {
++    const auto Fresh = FEX::HLE::HasSyscallError(Result) ? 0 : std::min(Result, Storage->Fresh);
++    const auto Reaped = Taken + Fresh;
++    for (uint64_t i = Taken; i < Reaped; ++i) {
 +      auto& Object = Words[i * IoEventWords + IoEventObjectOffset / sizeof(uint64_t)];
 +      Object = ReportedObject(Object);
 +    }
 +    const bool Delivered = Reaped == 0 || CopyToGuest(Storage->Events, Words, Reaped * IoEventSize);
-+    SettleEvents(Storage->EventContext, Ticket, Words, Delivered ? 0 : Ticket.Taken, Delivered ? 0 : Fresh);
++    SettleEvents(Storage->EventContext, Storage->StashGeneration, Storage, Delivered ? 0 : Reaped, false);
 +    if (!Delivered) {
 +      return -EFAULT;
 +    }
@@ -2676,12 +2703,13 @@ index 0000000..17688d0
 +} // namespace FEX::HLE::GuestHighMemory
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
 new file mode 100644
-index 0000000..376a5e2
+index 0000000..661b200
 --- /dev/null
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,68 @@
 +#pragma once
 +
++#include <FEXCore/fextl/list.h>
 +#include <FEXCore/fextl/vector.h>
 +
 +#include <cstdint>
@@ -2717,6 +2745,7 @@ index 0000000..376a5e2
 +  fextl::vector<uint64_t> IoKeys;
 +  fextl::vector<uint32_t> IoKeyValues;
 +  fextl::vector<uint64_t> EventBuffer;
++  fextl::list<fextl::vector<uint64_t>> Recovery;
 +  uint64_t Events {};
 +  uint64_t EventContext {};
 +  uint64_t Stashed {};
@@ -2724,6 +2753,7 @@ index 0000000..376a5e2
 +  uint64_t StashGeneration {};
 +  uint64_t SetupContext {};
 +  uint64_t DestroyedContext {};
++  uint64_t DestroyedGeneration {};
 +  bool Destroying {};
 +};
 +

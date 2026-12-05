@@ -49,10 +49,12 @@ PRELUDE = r"""
 #include <sys/uio.h>
 #include <thread>
 #include <type_traits>
+#include <list>
 #include <unordered_map>
 #include <unistd.h>
 namespace fextl {
 template<typename T> using vector = std::vector<T>;
+template<typename T> using list = std::list<T>;
 template<typename K, typename V> using unordered_map = std::unordered_map<K, V>;
 using std::make_unique;
 }
@@ -993,7 +995,7 @@ int main() {
   ArgumentStorage Contended;
   uint64_t ContendedArgs[6] = {31, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
   Call(Sys::SYSCALL_x64_io_getevents, ContendedArgs, &Contended);
-  Show("io_getevents_stash_reserved_concurrent", FillingArgs[2] == FullStash.size() && ContendedArgs[1] == 0 && ContendedArgs[2] == 0);
+  Show("io_getevents_stash_blocking_kept", FillingArgs[2] == FullStash.size() && ContendedArgs[1] == 1 && ContendedArgs[2] == 1);
   FinishSyscallArguments(0, &Contended);
   FinishSyscallArguments(0, &Filling);
   ArgumentStorage Uncrowded;
@@ -1001,6 +1003,83 @@ int main() {
   Call(Sys::SYSCALL_x64_io_getevents, UncrowdedArgs, &Uncrowded);
   Show("io_getevents_stash_reserve_released", UncrowdedArgs[1] == 1 && UncrowdedArgs[2] == 1);
   FinishSyscallArguments(0, &Uncrowded);
+  mprotect(SealedEvents, Page, PROT_READ | PROT_WRITE);
+  ArgumentStorage Owned;
+  uint64_t OwnedArgs[6] = {32, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
+  Call(Sys::SYSCALL_x64_io_getevents, OwnedArgs, &Owned);
+  const auto* OwnedBuffer = Owned.EventBuffer.data();
+  const bool OwnedReady = Owned.Recovery.size() == 1;
+  mprotect(SealedEvents, Page, PROT_READ);
+  const TestEvent OwnedEvent {0x47, reinterpret_cast<uint64_t>(&KeyB), 1, 0};
+  Deliver(OwnedArgs, &OwnedEvent, sizeof(OwnedEvent));
+  const auto OwnedResult = FinishSyscallArguments(1, &Owned);
+  mprotect(SealedEvents, Page, PROT_READ | PROT_WRITE);
+  const auto& OwnedState = AioContextsLocked()[32];
+  Show("io_getevents_recovery_preallocated", OwnedReady && OwnedResult == static_cast<uint64_t>(-EFAULT) && Owned.Recovery.empty() &&
+       OwnedState.Batches.size() == 1 && OwnedState.Batches.front().data() == OwnedBuffer);
+  ArgumentStorage OwnedRetry;
+  uint64_t OwnedRetryArgs[6] = {32, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
+  Call(Sys::SYSCALL_x64_io_getevents, OwnedRetryArgs, &OwnedRetry);
+  Show("io_getevents_recovery_delivered", FinishSyscallArguments(0, &OwnedRetry) == 1 && SealedEvents[0].Data == 0x47);
+  uint32_t ReplacementRing[8] = {0, 128, 0, 0, 0xa10a10a1, 1, 0, 32};
+  const uint64_t Replaced = reinterpret_cast<uint64_t>(ReplacementRing);
+  FailReap(Replaced, {0x48, reinterpret_cast<uint64_t>(&KeyB), 1, 0});
+  const auto ReplacedCopies = IoCopyCount.load();
+  ArgumentStorage OldSubmit;
+  uint64_t OldSubmitArgs[6] = {Replaced, 1, reinterpret_cast<uint64_t>(Submitted), 0, 0, 0};
+  Call(Sys::SYSCALL_x64_io_submit, OldSubmitArgs, &OldSubmit);
+  FinishSyscallArguments(1, &OldSubmit);
+  ArgumentStorage OldDestroy;
+  uint64_t OldDestroyArgs[6] = {Replaced, 0, 0, 0, 0, 0};
+  Call(Sys::SYSCALL_x64_io_destroy, OldDestroyArgs, &OldDestroy);
+  uint64_t ReplacementContext = Replaced;
+  ArgumentStorage Replacement;
+  uint64_t ReplacementArgs[6] = {128, reinterpret_cast<uint64_t>(&ReplacementContext), 0, 0, 0, 0};
+  Call(Sys::SYSCALL_x64_io_setup, ReplacementArgs, &Replacement);
+  FinishSyscallArguments(0, &Replacement);
+  ArgumentStorage NewSubmit;
+  uint64_t NewSubmitArgs[6] = {Replaced, 1, reinterpret_cast<uint64_t>(Submitted), 0, 0, 0};
+  Call(Sys::SYSCALL_x64_io_submit, NewSubmitArgs, &NewSubmit);
+  FinishSyscallArguments(1, &NewSubmit);
+  ArgumentStorage StaleReap;
+  uint64_t StaleReapArgs[6] = {Replaced, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
+  Call(Sys::SYSCALL_x64_io_getevents, StaleReapArgs, &StaleReap);
+  const bool StaleSkipped = StaleReapArgs[1] == 1 && StaleReapArgs[2] == 1;
+  FinishSyscallArguments(0, &StaleReap);
+  FailReap(Replaced, {0x49, reinterpret_cast<uint64_t>(&KeyB), 1, 0});
+  FinishSyscallArguments(0, &OldDestroy);
+  Show("io_destroy_replacement_copies_kept", StaleSkipped && IoCopyCount.load() - ReplacedCopies == 1);
+  ArgumentStorage ReplacementRetry;
+  uint64_t ReplacementRetryArgs[6] = {Replaced, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
+  Call(Sys::SYSCALL_x64_io_getevents, ReplacementRetryArgs, &ReplacementRetry);
+  Show("io_destroy_replacement_stash_kept", FinishSyscallArguments(0, &ReplacementRetry) == 1 && SealedEvents[0].Data == 0x49);
+  ArgumentStorage NewDestroy;
+  uint64_t NewDestroyArgs[6] = {Replaced, 0, 0, 0, 0, 0};
+  Call(Sys::SYSCALL_x64_io_destroy, NewDestroyArgs, &NewDestroy);
+  FinishSyscallArguments(0, &NewDestroy);
+  Show("io_destroy_replacement_released", IoCopyCount.load() - ReplacedCopies);
+  ArgumentStorage BogusReap;
+  uint64_t BogusReapArgs[6] = {0x5bad, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
+  Call(Sys::SYSCALL_x64_io_getevents, BogusReapArgs, &BogusReap);
+  FinishSyscallArguments(static_cast<uint64_t>(-EINVAL), &BogusReap);
+  Show("io_getevents_invalid_context_forgotten", AioContextsLocked().count(0x5bad));
+  mprotect(SealedEvents, Page, PROT_READ | PROT_WRITE);
+  ArgumentStorage Pending;
+  uint64_t PendingArgs[6] = {33, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
+  Call(Sys::SYSCALL_x64_io_getevents, PendingArgs, &Pending);
+  ArgumentStorage Rejected;
+  uint64_t RejectedArgs[6] = {33, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
+  Call(Sys::SYSCALL_x64_io_pgetevents, RejectedArgs, &Rejected);
+  FinishSyscallArguments(static_cast<uint64_t>(-EINVAL), &Rejected);
+  mprotect(SealedEvents, Page, PROT_READ);
+  const TestEvent PendingEvent {0x4a, reinterpret_cast<uint64_t>(&KeyB), 1, 0};
+  Deliver(PendingArgs, &PendingEvent, sizeof(PendingEvent));
+  FinishSyscallArguments(1, &Pending);
+  mprotect(SealedEvents, Page, PROT_READ | PROT_WRITE);
+  ArgumentStorage PendingRetry;
+  uint64_t PendingRetryArgs[6] = {33, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
+  Call(Sys::SYSCALL_x64_io_getevents, PendingRetryArgs, &PendingRetry);
+  Show("io_getevents_rejected_sibling_kept", FinishSyscallArguments(0, &PendingRetry) == 1 && SealedEvents[0].Data == 0x4a);
   FailReap(10, {0x33, reinterpret_cast<uint64_t>(&KeyC), 1, 0});
   ArgumentStorage StashDestroy;
   uint64_t StashDestroyArgs[6] = {10, 0, 0, 0, 0, 0};
@@ -2483,8 +2562,15 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertEqual(self.value("io_getevents_stash_einval_kept"), 1)
         self.assertEqual(self.value("io_getevents_stash_recreated_result"), 0)
         self.assertEqual(self.value("io_getevents_stash_destroyed_in_flight"), 1)
-        self.assertEqual(self.value("io_getevents_stash_reserved_concurrent"), 1)
+        self.assertEqual(self.value("io_getevents_stash_blocking_kept"), 1)
         self.assertEqual(self.value("io_getevents_stash_reserve_released"), 1)
+        self.assertEqual(self.value("io_getevents_recovery_preallocated"), 1)
+        self.assertEqual(self.value("io_getevents_recovery_delivered"), 1)
+        self.assertEqual(self.value("io_destroy_replacement_copies_kept"), 1)
+        self.assertEqual(self.value("io_destroy_replacement_stash_kept"), 1)
+        self.assertEqual(self.value("io_destroy_replacement_released"), 0)
+        self.assertEqual(self.value("io_getevents_invalid_context_forgotten"), 0)
+        self.assertEqual(self.value("io_getevents_rejected_sibling_kept"), 1)
         self.assertEqual(self.value("io_getevents_stash_many_failed"), self.efault())
         self.assertEqual(self.value("io_getevents_stash_many_kept"), 1)
         self.assertEqual(self.value("io_getevents_stash_every_context"), 1)
