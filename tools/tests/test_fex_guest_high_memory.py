@@ -30,7 +30,6 @@ PRELUDE = r"""
 #include <asm/unistd_64.h>
 #include <atomic>
 #include <cerrno>
-#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -41,8 +40,6 @@ PRELUDE = r"""
 #include <iterator>
 #include <mutex>
 #include <shared_mutex>
-#include <string>
-#include <string_view>
 #include <utility>
 #include <vector>
 #include <sys/mman.h>
@@ -53,7 +50,7 @@ PRELUDE = r"""
 #include <thread>
 #include <type_traits>
 #include <unistd.h>
-namespace fextl { template<typename T> using vector = std::vector<T>; using string = std::string; }
+namespace fextl { template<typename T> using vector = std::vector<T>; }
 namespace FEXCore {
 namespace Utils { constexpr uint64_t FEX_PAGE_SIZE = 4096; }
 constexpr uint64_t AlignUp(uint64_t V, uint64_t A) { return (V + A - 1) & ~(A - 1); }
@@ -117,86 +114,12 @@ static int TestFcntl(int FD, int Command, int Argument = 0) {
   return fcntl(FD, Command, Argument);
 }
 #define fcntl TestFcntl
-static bool ForcedEmulated;
-static int ForcedPageProt = PROT_READ;
-static int ForcedReads;
-static int ForcedReadFailures;
-static int ForcedWrites;
-static int ForcedWriteFailures;
-static int TestOpen(const char* Path, int Flags) {
-  if (ForcedEmulated && std::strcmp(Path, "/proc/self/mem") == 0) {
-    return open("/dev/null", O_RDONLY | O_CLOEXEC);
-  }
-  return open(Path, Flags);
-}
-#define open TestOpen
-static ssize_t EmulatedAccess(void* Buffer, size_t Size, off_t Offset, bool Write) {
-  const auto First = static_cast<uintptr_t>(Offset) & ~uintptr_t {4095};
-  const auto End = (static_cast<uintptr_t>(Offset) + Size + 4095) & ~uintptr_t {4095};
-  if (mprotect(reinterpret_cast<void*>(First), End - First, PROT_READ | PROT_WRITE) != 0) {
-    return -1;
-  }
-  auto* Target = reinterpret_cast<void*>(Offset);
-  std::memcpy(Write ? Target : Buffer, Write ? Buffer : Target, Size);
-  mprotect(reinterpret_cast<void*>(First), End - First, ForcedPageProt);
-  return static_cast<ssize_t>(Size);
-}
-static ssize_t TestPread(int FD, void* Buffer, size_t Size, off_t Offset) {
-  ++ForcedReads;
-  if (ForcedReadFailures > 0) {
-    --ForcedReadFailures;
-    errno = EIO;
-    return -1;
-  }
-  return ForcedEmulated ? EmulatedAccess(Buffer, Size, Offset, false) : pread(FD, Buffer, Size, Offset);
-}
-#define pread TestPread
-static ssize_t TestPwrite(int FD, const void* Buffer, size_t Size, off_t Offset) {
-  ++ForcedWrites;
-  if (ForcedWriteFailures > 0) {
-    --ForcedWriteFailures;
-    errno = EIO;
-    return -1;
-  }
-  return ForcedEmulated ? EmulatedAccess(const_cast<void*>(Buffer), Size, Offset, true) : pwrite(FD, Buffer, Size, Offset);
-}
-#define pwrite TestPwrite
 static int ProtectCalls;
-static int FailProtectCall;
-static uint64_t* WatchWord;
-static uint64_t WatchOriginal;
-static int WatchProt = -1;
-static int ScratchExposed;
 static int TestMprotect(void* Address, size_t Size, int Prot) {
-  if (++ProtectCalls == FailProtectCall) {
-    errno = ENOMEM;
-    return -1;
-  }
-  const int Result = mprotect(Address, Size, Prot);
-  const auto Word = reinterpret_cast<uintptr_t>(WatchWord);
-  const auto First = reinterpret_cast<uintptr_t>(Address);
-  if (Result == 0 && WatchWord && Prot == WatchProt && Word >= First && Word < First + Size && *WatchWord != WatchOriginal) {
-    ++ScratchExposed;
-  }
-  return Result;
+  ++ProtectCalls;
+  return mprotect(Address, Size, Prot);
 }
 #define mprotect TestMprotect
-namespace FEXCore::FileLoading {
-inline bool LoadFile(std::string& Data, const std::string& Path, size_t = 0) {
-  const int FD = open(Path.c_str(), O_RDONLY | O_CLOEXEC);
-  if (FD < 0) {
-    return false;
-  }
-  char Chunk[4096];
-  ssize_t Read;
-  Data.clear();
-  while ((Read = read(FD, Chunk, sizeof(Chunk))) > 0) {
-    Data.append(Chunk, static_cast<size_t>(Read));
-  }
-  close(FD);
-  return Read == 0;
-}
-}
 namespace FEXCore {
 template<template<typename> class LockType = std::unique_lock, typename MutexType>
 inline auto MaskSignalsAndLockMutex(MutexType& Mutex, uint64_t = ~0ULL) { return LockType<MutexType> {Mutex}; }
@@ -751,6 +674,8 @@ int main() {
     uint32_t ResultFile;
   };
   TestIocb ReadBlock {};
+  ReadBlock.Data = 0x77;
+  ReadBlock.Key = 5;
   ReadBlock.Buffer = Single + 768;
   ReadBlock.Bytes = 64;
   char VectorLow[16];
@@ -759,20 +684,64 @@ int main() {
   Vectored.Opcode = 7;
   Vectored.Buffer = reinterpret_cast<uint64_t>(Scatter);
   Vectored.Bytes = 2;
+  TestIocb ReadExpected = ReadBlock;
+  ReadExpected.Key = 0;
+  const TestIocb VectoredExpected = Vectored;
+  auto GuestBlocksUntouched = [&] {
+    return std::memcmp(&ReadBlock, &ReadExpected, sizeof(TestIocb)) == 0 && std::memcmp(&Vectored, &VectoredExpected, sizeof(TestIocb)) == 0;
+  };
+  struct TestEvent {
+    uint64_t Data;
+    uint64_t Object;
+    int64_t Result;
+    int64_t Result2;
+  };
   uint64_t Submitted[2] = {reinterpret_cast<uint64_t>(&ReadBlock), reinterpret_cast<uint64_t>(&Vectored)};
   ArgumentStorage Submit;
   uint64_t SubmitArgs[6] = {1, 2, reinterpret_cast<uint64_t>(Submitted), 0, 0, 0};
+  const auto CopiesBefore = IoCopyCount.load();
+  ProtectCalls = 0;
   Show("io_submit_result", Call(Sys::SYSCALL_x64_io_submit, SubmitArgs, &Submit));
   Show("io_submit_count", SubmitArgs[1]);
-  Show("io_submit_list_kept", SubmitArgs[2] == reinterpret_cast<uint64_t>(Submitted));
-  Show("io_submit_buffer", ReadBlock.Buffer - Base);
-  const auto* HostScatter = reinterpret_cast<const struct iovec*>(Vectored.Buffer);
+  Show("io_submit_list_copied", SubmitArgs[2] != reinterpret_cast<uint64_t>(Submitted));
+  const auto* Sent = reinterpret_cast<const uint64_t*>(SubmitArgs[2]);
+  const auto* SentRead = reinterpret_cast<const TestIocb*>(Sent[0]);
+  const auto* SentVector = reinterpret_cast<const TestIocb*>(Sent[1]);
+  Show("io_submit_private_blocks", SentRead != &ReadBlock && SentVector != &Vectored);
+  Show("io_submit_buffer", SentRead->Buffer - Base);
+  Show("io_submit_fields_kept", SentRead->Data == 0x77 && SentRead->Bytes == 64 && SentRead->Key == 0);
+  const auto* HostScatter = reinterpret_cast<const struct iovec*>(SentVector->Buffer);
   Show("io_submit_vector_copied", HostScatter != Scatter);
   Show("io_submit_vector_base", reinterpret_cast<uint64_t>(HostScatter[0].iov_base) - Base);
   Show("io_submit_vector_low", HostScatter[1].iov_base == VectorLow);
+  Show("io_submit_guest_key", ReadBlock.Key);
+  Show("io_submit_guest_untouched", GuestBlocksUntouched());
+  Show("io_submit_copies", IoCopyCount.load() - CopiesBefore);
   FinishSyscallArguments(2, &Submit);
-  Show("io_submit_buffer_restored", ReadBlock.Buffer - Single);
-  Show("io_submit_vector_restored", Vectored.Buffer == reinterpret_cast<uint64_t>(Scatter));
+  Show("io_submit_copies_kept", IoCopyCount.load() - CopiesBefore);
+  Show("io_submit_finished_untouched", GuestBlocksUntouched());
+
+  TestEvent CancelEvent {};
+  ArgumentStorage Cancel;
+  uint64_t CancelArgs[6] = {1, reinterpret_cast<uint64_t>(&ReadBlock), reinterpret_cast<uint64_t>(&CancelEvent), 0, 0, 0};
+  Show("io_cancel_result", Call(Sys::SYSCALL_x64_io_cancel, CancelArgs, &Cancel));
+  Show("io_cancel_private", CancelArgs[1] == Sent[0]);
+  ArgumentStorage CancelElsewhere;
+  uint64_t ElsewhereArgs[6] = {2, reinterpret_cast<uint64_t>(&ReadBlock), reinterpret_cast<uint64_t>(&CancelEvent), 0, 0, 0};
+  Call(Sys::SYSCALL_x64_io_cancel, ElsewhereArgs, &CancelElsewhere);
+  Show("io_cancel_other_context", ElsewhereArgs[1] == reinterpret_cast<uint64_t>(&ReadBlock));
+
+  TestEvent Reaped[3] = {{0x77, Sent[0], 64, 0}, {0, Sent[1], 16, 0}, {8, Base + 1536, 16, 0}};
+  ArgumentStorage ReapCopies;
+  uint64_t ReapCopiesArgs[6] = {1, 1, 3, reinterpret_cast<uint64_t>(Reaped), 0, 0};
+  Call(Sys::SYSCALL_x64_io_getevents, ReapCopiesArgs, &ReapCopies);
+  FinishSyscallArguments(3, &ReapCopies);
+  Show("io_getevents_copy_object", Reaped[0].Object == reinterpret_cast<uint64_t>(&ReadBlock));
+  Show("io_getevents_vector_object", Reaped[1].Object == reinterpret_cast<uint64_t>(&Vectored));
+  Show("io_getevents_alias_object", Reaped[2].Object - Single);
+  Show("io_getevents_copies_freed", IoCopyCount.load() - CopiesBefore);
+  Show("io_getevents_untouched", GuestBlocksUntouched());
+  Show("io_submit_protect_calls", ProtectCalls);
 
   auto* HighBlock = reinterpret_cast<TestIocb*>(Backing + 1536);
   *HighBlock = {};
@@ -786,6 +755,8 @@ int main() {
   Show("io_submit_high_copied", HighArgs[2] != reinterpret_cast<uint64_t>(HighList));
   Show("io_submit_high_block", reinterpret_cast<const uint64_t*>(HighArgs[2])[0] - Base);
   Show("io_submit_high_guest_list", HighList[0] - Single);
+  Show("io_submit_high_uncopied", IoCopyCount.load() - CopiesBefore);
+  FinishSyscallArguments(1, &HighSubmit);
 
   TestIocb BadBlock {};
   BadBlock.Buffer = Split + Page - 8;
@@ -795,20 +766,44 @@ int main() {
   uint64_t PartialArgs[6] = {1, 2, reinterpret_cast<uint64_t>(Mixed), 0, 0, 0};
   Show("io_submit_partial_result", Call(Sys::SYSCALL_x64_io_submit, PartialArgs, &Partial));
   Show("io_submit_partial_count", PartialArgs[1]);
-  Show("io_submit_partial_patched", ReadBlock.Buffer - Base);
+  Show("io_submit_partial_copies", IoCopyCount.load() - CopiesBefore);
   FinishSyscallArguments(static_cast<uint64_t>(-EFAULT), &Partial);
-  Show("io_submit_partial_restored", ReadBlock.Buffer - Single);
+  Show("io_submit_partial_released", IoCopyCount.load() - CopiesBefore);
+  Show("io_submit_partial_untouched", GuestBlocksUntouched());
+  ArgumentStorage Truncated;
+  uint64_t TruncatedArgs[6] = {1, 2, reinterpret_cast<uint64_t>(Submitted), 0, 0, 0};
+  Call(Sys::SYSCALL_x64_io_submit, TruncatedArgs, &Truncated);
+  const uint64_t TruncatedFirst = reinterpret_cast<const uint64_t*>(TruncatedArgs[2])[0];
+  FinishSyscallArguments(1, &Truncated);
+  Show("io_submit_short_kept", IoCopyCount.load() - CopiesBefore);
+  Show("io_submit_short_first_live", FindIoCopyLocked(TruncatedFirst) != nullptr);
+  ArgumentStorage OtherContext;
+  uint64_t OtherContextArgs[6] = {3, 1, reinterpret_cast<uint64_t>(Submitted), 0, 0, 0};
+  Call(Sys::SYSCALL_x64_io_submit, OtherContextArgs, &OtherContext);
+  FinishSyscallArguments(1, &OtherContext);
+  ArgumentStorage Destroy;
+  uint64_t DestroyArgs[6] = {1, 0, 0, 0, 0, 0};
+  Call(Sys::SYSCALL_x64_io_destroy, DestroyArgs, &Destroy);
+  FinishSyscallArguments(0, &Destroy);
+  Show("io_destroy_released", IoCopyCount.load() - CopiesBefore);
+  ArgumentStorage DestroyFailed;
+  uint64_t DestroyFailedArgs[6] = {3, 0, 0, 0, 0, 0};
+  Call(Sys::SYSCALL_x64_io_destroy, DestroyFailedArgs, &DestroyFailed);
+  FinishSyscallArguments(static_cast<uint64_t>(-EINVAL), &DestroyFailed);
+  Show("io_destroy_failed_kept", IoCopyCount.load() - CopiesBefore);
+  ArgumentStorage DestroyOther;
+  uint64_t DestroyOtherArgs[6] = {3, 0, 0, 0, 0, 0};
+  Call(Sys::SYSCALL_x64_io_destroy, DestroyOtherArgs, &DestroyOther);
+  FinishSyscallArguments(0, &DestroyOther);
+  Show("io_destroy_other_released", IoCopyCount.load() - CopiesBefore);
   uint64_t OnlyCrossing[1] = {reinterpret_cast<uint64_t>(&BadBlock)};
   ArgumentStorage FirstBad;
   uint64_t FirstBadArgs[6] = {1, 1, reinterpret_cast<uint64_t>(OnlyCrossing), 0, 0, 0};
   Show("io_submit_first_bad_result", Call(Sys::SYSCALL_x64_io_submit, FirstBadArgs, &FirstBad));
+  FinishSyscallArguments(static_cast<uint64_t>(-EFAULT), &FirstBad);
+  Show("io_submit_first_bad_copies", IoCopyCount.load() - CopiesBefore);
 
-  struct {
-    uint64_t Data;
-    uint64_t Object;
-    int64_t Result;
-    int64_t Result2;
-  } Completions[2] = {{7, Base + 1536, 16, 0}, {8, Base + 1536, 16, 0}};
+  TestEvent Completions[2] = {{7, Base + 1536, 16, 0}, {8, Base + 1536, 16, 0}};
   ArgumentStorage Reap;
   uint64_t ReapArgs[6] = {1, 1, 2, reinterpret_cast<uint64_t>(Completions), 0, 0};
   Show("io_getevents_result", Call(Sys::SYSCALL_x64_io_getevents, ReapArgs, &Reap));
@@ -1111,418 +1106,116 @@ int main() {
   Map(Blocks, Page, PROT_READ | PROT_WRITE, Anonymous, -1, 0);
   uint64_t BlocksHost {};
   TranslateRange(Blocks, Page, &BlocksHost);
-  auto* KeptBlock = reinterpret_cast<TestIocb*>(BlocksHost);
-  *KeptBlock = {};
-  KeptBlock->Buffer = Single + 768;
-  KeptBlock->Bytes = 64;
-  uint64_t KeptList[1] = {Blocks};
-  ArgumentStorage KeptSubmit;
-  uint64_t KeptArgs[6] = {1, 1, reinterpret_cast<uint64_t>(KeptList), 0, 0, 0};
-  Show("io_submit_kept_result", Call(Sys::SYSCALL_x64_io_submit, KeptArgs, &KeptSubmit));
-  Show("io_submit_kept_patched", KeptBlock->Buffer - Base);
-  FinishResult(static_cast<uint64_t>(-EFAULT), &KeptSubmit);
-  Show("io_submit_kept_restored", KeptBlock->Buffer - Single);
-  ArgumentStorage ReplacedSubmit;
-  uint64_t ReplacedArgs[6] = {1, 1, reinterpret_cast<uint64_t>(KeptList), 0, 0, 0};
-  Show("io_submit_replaced_result", Call(Sys::SYSCALL_x64_io_submit, ReplacedArgs, &ReplacedSubmit));
-  Unmap(Blocks, Page);
-  auto* UnrelatedBlock = static_cast<TestIocb*>(mmap(reinterpret_cast<void*>(BlocksHost), Page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0));
-  Map(Blocks, Page, PROT_READ | PROT_WRITE, Anonymous, -1, 0);
-  uint64_t ReplacementHost {};
-  TranslateRange(Blocks, Page, &ReplacementHost);
-  auto* ReplacementBlock = reinterpret_cast<TestIocb*>(ReplacementHost);
-  ReplacementBlock->Buffer = 0x1234;
-  FinishResult(1, &ReplacedSubmit);
-  Show("io_submit_replaced_unrelated_placed", reinterpret_cast<uint64_t>(UnrelatedBlock) == BlocksHost && ReplacementHost != BlocksHost);
-  Show("io_submit_replaced_unrelated", UnrelatedBlock->Buffer);
-  Show("io_submit_replaced_new", ReplacementBlock->Buffer);
-
-  const uint64_t Sealing = 0x710000000000ULL;
-  Map(Sealing, Page, PROT_READ | PROT_WRITE, Anonymous, -1, 0);
-  uint64_t SealingHost {};
-  TranslateRange(Sealing, Page, &SealingHost);
-  auto* SealingBlock = reinterpret_cast<TestIocb*>(SealingHost);
-  *SealingBlock = {};
-  SealingBlock->Opcode = 7;
-  SealingBlock->Buffer = reinterpret_cast<uint64_t>(Scatter);
-  SealingBlock->Bytes = 2;
-  uint64_t SealingList[1] = {Sealing};
-  ArgumentStorage SealingSubmit;
-  uint64_t SealingArgs[6] = {1, 1, reinterpret_cast<uint64_t>(SealingList), 0, 0, 0};
-  Show("io_submit_sealed_result", Call(Sys::SYSCALL_x64_io_submit, SealingArgs, &SealingSubmit));
-  Show("io_submit_sealed_patched", SealingBlock->Buffer == reinterpret_cast<uint64_t>(SealingSubmit.Heap.data()));
-  Protect(Sealing, Page, PROT_READ);
-  ForcedEmulated = true;
-  ForcedPageProt = PROT_READ;
-  ForcedWrites = 0;
-  FinishResult(1, &SealingSubmit);
-  Show("io_submit_sealed_forced", ForcedWrites);
-  Show("io_submit_sealed_restored", SealingBlock->Buffer == reinterpret_cast<uint64_t>(Scatter));
-  Protect(Sealing, Page, PROT_READ | PROT_WRITE);
-  ArgumentStorage StrandedSubmit;
-  uint64_t StrandedArgs[6] = {1, 1, reinterpret_cast<uint64_t>(SealingList), 0, 0, 0};
-  Show("io_submit_stranded_result", Call(Sys::SYSCALL_x64_io_submit, StrandedArgs, &StrandedSubmit));
-  const auto* StrandedVectors = StrandedSubmit.Heap.data();
-  Protect(Sealing, Page, PROT_READ);
-  const auto PendingBefore = PendingRestores.size();
-  ForcedWriteFailures = 1;
-  FinishResult(1, &StrandedSubmit);
-  Show("io_submit_stranded_points", SealingBlock->Buffer == reinterpret_cast<uint64_t>(StrandedVectors));
-  Show("io_submit_stranded_pending", PendingRestores.size() - PendingBefore);
-  Show("io_submit_stranded_kept", !PendingRestores.empty() && PendingRestores.back().Storage.data() == StrandedVectors && StrandedSubmit.Heap.empty());
-  const auto StrandedWord = PendingRestores.empty() ? fextl::vector<SavedWord> {} : PendingRestores.back().Words;
-  Show("io_submit_stranded_word", StrandedWord.size() == 1 && StrandedWord[0].Address == Sealing + offsetof(TestIocb, Buffer) &&
-                                    StrandedWord[0].Patched == reinterpret_cast<uint64_t>(StrandedVectors) &&
-                                    StrandedWord[0].Value == reinterpret_cast<uint64_t>(Scatter));
-  Show("io_submit_stranded_base", reinterpret_cast<uint64_t>(StrandedVectors[0].iov_base) - Base);
-
-  char TriggerLow[16];
-  TestIocb TriggerBlock {};
-  TriggerBlock.Buffer = reinterpret_cast<uint64_t>(TriggerLow);
-  TriggerBlock.Bytes = sizeof(TriggerLow);
-  uint64_t TriggerList[1] = {reinterpret_cast<uint64_t>(&TriggerBlock)};
-  auto Reconcile = [&] {
-    ArgumentStorage Trigger;
-    uint64_t TriggerArgs[6] = {1, 1, reinterpret_cast<uint64_t>(TriggerList), 0, 0, 0};
-    const auto Result = Call(Sys::SYSCALL_x64_io_submit, TriggerArgs, &Trigger);
-    FinishResult(1, &Trigger);
-    return Result;
-  };
-  auto Strand = [&](ArgumentStorage* Pending) {
-    Protect(Sealing, Page, PROT_READ | PROT_WRITE);
-    *SealingBlock = {};
-    SealingBlock->Opcode = 7;
-    SealingBlock->Buffer = reinterpret_cast<uint64_t>(Scatter);
-    SealingBlock->Bytes = 2;
-    uint64_t Args[6] = {1, 1, reinterpret_cast<uint64_t>(SealingList), 0, 0, 0};
-    Call(Sys::SYSCALL_x64_io_submit, Args, Pending);
-    Protect(Sealing, Page, PROT_READ);
-    ForcedWriteFailures = 1;
-    FinishResult(1, Pending);
-    ForcedWriteFailures = 0;
-  };
-
-  ForcedWrites = 0;
-  Show("io_submit_reconcile_forced_result", Reconcile());
-  Show("io_submit_reconcile_forced_writes", ForcedWrites);
-  Show("io_submit_reconcile_forced_restored", SealingBlock->Buffer == reinterpret_cast<uint64_t>(Scatter));
-  Show("io_submit_reconcile_forced_pending", PendingRestores.size() - PendingBefore);
-
-  ArgumentStorage Writable;
-  Strand(&Writable);
-  Show("io_submit_reconcile_plain_pending", PendingRestores.size() - PendingBefore);
-  Protect(Sealing, Page, PROT_READ | PROT_WRITE);
-  Show("io_submit_protect_restored", SealingBlock->Buffer == reinterpret_cast<uint64_t>(Scatter));
-  Show("io_submit_protect_freed", PendingRestores.size() - PendingBefore);
-  ForcedWrites = 0;
-  Reconcile();
-  Show("io_submit_reconcile_plain_writes", ForcedWrites);
-  Show("io_submit_reconcile_plain_restored", SealingBlock->Buffer == reinterpret_cast<uint64_t>(Scatter));
-  Show("io_submit_reconcile_plain_freed", PendingRestores.size() - PendingBefore);
-
-  ArgumentStorage Overwritten;
-  Strand(&Overwritten);
-  mprotect(reinterpret_cast<void*>(SealingHost), Page, PROT_READ | PROT_WRITE);
-  SealingBlock->Buffer = 0x5678;
-  Show("io_submit_overwritten_pending", PendingRestores.size() - PendingBefore);
-  Reconcile();
-  Show("io_submit_overwritten_freed", PendingRestores.size() - PendingBefore);
-  Show("io_submit_overwritten_value", SealingBlock->Buffer);
-
-  ArgumentStorage Vanishing;
-  Strand(&Vanishing);
-  Show("io_submit_vanished_pending", PendingRestores.size() - PendingBefore);
-  Unmap(Sealing, Page);
-  Show("io_submit_vanished_unmapped", PendingRestores.size() - PendingBefore);
-  Reconcile();
-  Show("io_submit_vanished_freed", PendingRestores.size() - PendingBefore);
-  Map(Sealing, Page, PROT_READ | PROT_WRITE, Anonymous, -1, 0);
-  TranslateRange(Sealing, Page, &SealingHost);
-  SealingBlock = reinterpret_cast<TestIocb*>(SealingHost);
-
-  *SealingBlock = {};
-  SealingBlock->Opcode = 7;
-  SealingBlock->Buffer = reinterpret_cast<uint64_t>(Scatter);
-  SealingBlock->Bytes = 2;
-  ArgumentStorage Hidden;
-  uint64_t HiddenArgs[6] = {1, 1, reinterpret_cast<uint64_t>(SealingList), 0, 0, 0};
-  Show("io_submit_hidden_result", Call(Sys::SYSCALL_x64_io_submit, HiddenArgs, &Hidden));
-  const auto* HiddenVectors = Hidden.Heap.data();
-  Protect(Sealing, Page, PROT_NONE);
-  ForcedPageProt = PROT_NONE;
-  ForcedReads = 0;
-  ForcedWrites = 0;
-  ForcedReadFailures = 1;
-  FinishResult(1, &Hidden);
-  Show("io_submit_hidden_reads", ForcedReads);
-  Show("io_submit_hidden_writes", ForcedWrites);
-  Show("io_submit_hidden_pending", PendingRestores.size() - PendingBefore);
-  Show("io_submit_hidden_kept", !PendingRestores.empty() && PendingRestores.back().Storage.data() == HiddenVectors && Hidden.Heap.empty());
-  ForcedReadFailures = 1;
-  Reconcile();
-  Show("io_submit_hidden_still_pending", PendingRestores.size() - PendingBefore);
-  Protect(Sealing, Page, PROT_READ | PROT_WRITE);
-  ForcedPageProt = PROT_READ;
-  Reconcile();
-  Show("io_submit_hidden_restored", SealingBlock->Buffer == reinterpret_cast<uint64_t>(Scatter));
-  Show("io_submit_hidden_freed", PendingRestores.size() - PendingBefore);
-
-  auto StrandSealed = [&](ArgumentStorage* Pending) {
-    SealingBlock->Buffer = reinterpret_cast<uint64_t>(Scatter);
-    uint64_t Args[6] = {1, 1, reinterpret_cast<uint64_t>(SealingList), 0, 0, 0};
-    Call(Sys::SYSCALL_x64_io_submit, Args, Pending);
-    Protect(Sealing, Page, PROT_NONE);
-    ForcedPageProt = PROT_NONE;
-    ForcedReadFailures = 1;
-    FinishResult(1, Pending);
-    ForcedReadFailures = 0;
-    ForcedWriteFailures = 1 << 20;
-    return PendingRestores.size() - PendingBefore;
-  };
-  auto Unseal = [&] {
-    ForcedWriteFailures = 0;
-    ForcedPageProt = PROT_READ;
-    Protect(Sealing, Page, PROT_READ | PROT_WRITE);
-  };
-  ArgumentStorage Readable;
-  Show("io_submit_readable_pending", StrandSealed(&Readable));
-  WatchWord = &SealingBlock->Buffer;
-  WatchOriginal = reinterpret_cast<uint64_t>(Scatter);
-  WatchProt = PROT_READ;
-  ScratchExposed = 0;
-  Show("io_submit_readable_result", Protect(Sealing, Page, PROT_READ));
-  WatchWord = nullptr;
-  Show("io_submit_readable_exposed", ScratchExposed);
-  Show("io_submit_readable_restored", SealingBlock->Buffer == reinterpret_cast<uint64_t>(Scatter));
-  Show("io_submit_readable_freed", PendingRestores.size() - PendingBefore);
+  auto* HighIocb = reinterpret_cast<TestIocb*>(BlocksHost);
+  *HighIocb = {};
+  HighIocb->Data = 0x99;
+  HighIocb->Opcode = 7;
+  HighIocb->Buffer = reinterpret_cast<uint64_t>(Scatter);
+  HighIocb->Bytes = 2;
+  const TestIocb HighExpected = *HighIocb;
+  uint64_t HighIocbList[1] = {Blocks};
+  ArgumentStorage HighCopy;
+  uint64_t HighCopyArgs[6] = {1, 1, reinterpret_cast<uint64_t>(HighIocbList), 0, 0, 0};
+  Show("io_submit_high_copy_result", Call(Sys::SYSCALL_x64_io_submit, HighCopyArgs, &HighCopy));
+  const uint64_t HighSent = reinterpret_cast<const uint64_t*>(HighCopyArgs[2])[0];
+  Show("io_submit_high_copy_private", HighSent != BlocksHost && FindIoCopyLocked(HighSent) != nullptr);
+  Show("io_submit_high_copy_vector", reinterpret_cast<const struct iovec*>(reinterpret_cast<const TestIocb*>(HighSent)->Buffer)[0].iov_base == reinterpret_cast<void*>(Base + 800));
+  Show("io_submit_high_copy_untouched", std::memcmp(HighIocb, &HighExpected, sizeof(TestIocb)) == 0);
+  Show("io_submit_high_copy_hidden", Protect(Blocks, Page, PROT_NONE));
   uint64_t SealedProbe = 0;
-  Show("io_submit_readable_sealed", FEX::HLE::FaultSafeUserMemAccess::CopyToUser(&SealingBlock->Buffer, &SealedProbe, sizeof(SealedProbe)) != 0);
-  Unseal();
-
-  ArgumentStorage Stuck;
-  Show("io_submit_refused_pending", StrandSealed(&Stuck));
+  auto HiddenRead = [&] { return FEX::HLE::FaultSafeUserMemAccess::CopyFromUser(&SealedProbe, &HighIocb->Buffer, sizeof(SealedProbe)) != 0; };
+  auto HiddenWrite = [&] { return FEX::HLE::FaultSafeUserMemAccess::CopyToUser(&HighIocb->Buffer, &SealedProbe, sizeof(SealedProbe)) != 0; };
   ProtectCalls = 0;
-  FailProtectCall = 1;
-  Show("io_submit_refused_result", Protect(Sealing, Page, PROT_READ));
-  FailProtectCall = 0;
-  Show("io_submit_refused_kept", PendingRestores.size() - PendingBefore);
-  Show("io_submit_refused_unreadable", FEX::HLE::FaultSafeUserMemAccess::CopyFromUser(&SealedProbe, &SealingBlock->Buffer, sizeof(SealedProbe)) != 0);
-  Show("io_submit_refused_retry", Protect(Sealing, Page, PROT_READ));
-  Show("io_submit_refused_restored", SealingBlock->Buffer == reinterpret_cast<uint64_t>(Scatter));
-  Show("io_submit_refused_freed", PendingRestores.size() - PendingBefore);
-  Unseal();
+  FinishSyscallArguments(1, &HighCopy);
+  Show("io_submit_high_copy_sealed", HiddenRead() && HiddenWrite());
+  ArgumentStorage HighCancel;
+  uint64_t HighCancelArgs[6] = {1, Blocks, reinterpret_cast<uint64_t>(&CancelEvent), 0, 0, 0};
+  Call(Sys::SYSCALL_x64_io_cancel, HighCancelArgs, &HighCancel);
+  Show("io_cancel_high_private", HighCancelArgs[1] == HighSent);
+  TestEvent HighReaped[1] = {{0x99, HighSent, 16, 0}};
+  ArgumentStorage HighReap;
+  uint64_t HighReapArgs[6] = {1, 1, 1, reinterpret_cast<uint64_t>(HighReaped), 0, 0};
+  Call(Sys::SYSCALL_x64_io_getevents, HighReapArgs, &HighReap);
+  FinishSyscallArguments(1, &HighReap);
+  Show("io_getevents_high_object", HighReaped[0].Object - Blocks);
+  Show("io_getevents_high_sealed", HiddenRead() && HiddenWrite());
+  Show("io_getevents_high_protect_calls", ProtectCalls);
+  Show("io_getevents_high_freed", IoCopyCount.load() - CopiesBefore);
+  Protect(Blocks, Page, PROT_READ | PROT_WRITE);
+  Show("io_getevents_high_untouched", std::memcmp(HighIocb, &HighExpected, sizeof(TestIocb)) == 0);
 
-  ArgumentStorage Unsealed;
-  Show("io_submit_unsealed_pending", StrandSealed(&Unsealed));
-  ProtectCalls = 0;
-  FailProtectCall = 2;
-  Show("io_submit_unsealed_result", Protect(Sealing, Page, PROT_READ));
-  FailProtectCall = 0;
-  Show("io_submit_unsealed_restored", SealingBlock->Buffer == reinterpret_cast<uint64_t>(Scatter));
-  Show("io_submit_unsealed_freed", PendingRestores.size() - PendingBefore);
-  Unseal();
-
-  ArgumentStorage Hiding;
-  Show("io_submit_hiding_pending", StrandSealed(&Hiding));
-  ProtectCalls = 0;
-  Show("io_submit_hiding_result", Protect(Sealing, Page, PROT_NONE));
-  Show("io_submit_hiding_kept", PendingRestores.size() - PendingBefore);
-  Show("io_submit_hiding_unwindowed", ProtectCalls);
-  Unseal();
-  Show("io_submit_hiding_freed", PendingRestores.size() - PendingBefore);
-
-  Protect(Sealing, Page, PROT_NONE);
-  ForcedReadFailures = 1 << 20;
-  while (PendingRestores.size() < MaxPendingRestores) {
-    PendingRestores.push_back({{{Sealing + offsetof(TestIocb, Buffer), SealingHost + offsetof(TestIocb, Buffer), 1, 2}}, {}});
-  }
-  PendingCount = PendingRestores.size();
-  TestIocb FullBlock {};
-  FullBlock.Buffer = Single + 768;
-  FullBlock.Bytes = 64;
-  uint64_t FullList[1] = {reinterpret_cast<uint64_t>(&FullBlock)};
-  ArgumentStorage FullSubmit;
-  uint64_t FullArgs[6] = {1, 1, reinterpret_cast<uint64_t>(FullList), 0, 0, 0};
-  Show("io_submit_full_result", Call(Sys::SYSCALL_x64_io_submit, FullArgs, &FullSubmit));
-  FinishResult(static_cast<uint64_t>(-EAGAIN), &FullSubmit);
-  Show("io_submit_full_untouched", FullBlock.Buffer - Single);
-  Show("io_submit_full_plain_result", Reconcile());
-  Show("io_submit_full_kept", PendingRestores.size() == MaxPendingRestores);
-  Show("io_submit_reservations_idle", PendingReservations);
-  PendingRestores.pop_back();
-  PendingCount = PendingRestores.size();
-  TestIocb FirstBlock {};
-  FirstBlock.Buffer = Single + 768;
-  FirstBlock.Bytes = 64;
-  uint64_t FirstList[1] = {reinterpret_cast<uint64_t>(&FirstBlock)};
-  ArgumentStorage FirstSubmit;
-  uint64_t FirstSubmitArgs[6] = {1, 1, reinterpret_cast<uint64_t>(FirstList), 0, 0, 0};
-  Show("io_submit_last_slot_first", Call(Sys::SYSCALL_x64_io_submit, FirstSubmitArgs, &FirstSubmit));
-  Show("io_submit_last_slot_reserved", PendingReservations * 0x10 + FirstSubmit.PendingSlot);
-  TestIocb SecondBlock {};
-  SecondBlock.Buffer = Single + 768;
-  SecondBlock.Bytes = 64;
-  uint64_t SecondList[1] = {reinterpret_cast<uint64_t>(&SecondBlock)};
-  ArgumentStorage SecondSubmit;
-  uint64_t SecondSubmitArgs[6] = {1, 1, reinterpret_cast<uint64_t>(SecondList), 0, 0, 0};
-  Show("io_submit_last_slot_second", Call(Sys::SYSCALL_x64_io_submit, SecondSubmitArgs, &SecondSubmit));
-  Show("io_submit_last_slot_second_untouched", SecondBlock.Buffer - Single);
-  Show("io_submit_last_slot_second_holds", SecondSubmit.PendingSlot);
-  Show("io_submit_last_slot_reserved_still", PendingReservations);
-  std::atomic<size_t> Granted {0};
-  std::vector<std::vector<ArgumentStorage>> Contenders(16);
-  std::vector<std::thread> Threads;
-  for (auto& Contender : Contenders) {
-    Contender.resize(8);
-    Threads.emplace_back([&Contender, &Granted] {
-      for (auto& Attempt : Contender) {
-        if (ReserveSlot(&Attempt)) {
-          ++Granted;
-        }
-      }
-    });
-  }
-  for (auto& Thread : Threads) {
-    Thread.join();
-  }
-  Show("io_submit_contended_granted", Granted);
-  Show("io_submit_contended_reservations", PendingReservations);
-  for (auto& Contender : Contenders) {
-    for (auto& Attempt : Contender) {
-      ReleaseSlot(&Attempt);
-    }
-  }
-  Show("io_submit_contended_released", PendingReservations);
-  FinishResult(1, &SecondSubmit);
-  Show("io_submit_last_slot_finish", FinishResult(1, &FirstSubmit));
-  Show("io_submit_last_slot_restored", FirstBlock.Buffer - Single);
-  Show("io_submit_last_slot_free", PendingReservations * 0x10 + FirstSubmit.PendingSlot);
-  Show("io_submit_last_slot_pending", PendingRestores.size() == MaxPendingRestores - 1);
-
-  std::vector<std::vector<ArgumentStorage>> Room(16);
-  std::atomic<size_t> Fitted {0};
-  const size_t Vacancies = MaxPendingRestores - PendingRestores.size() - PendingReservations;
-  std::vector<std::thread> Crowd;
-  for (auto& Contender : Room) {
-    Contender.resize(8);
-    Crowd.emplace_back([&Contender, &Fitted] {
-      for (auto& Attempt : Contender) {
-        if (ReserveSlot(&Attempt)) {
-          ++Fitted;
-        }
-      }
-    });
-  }
-  for (auto& Thread : Crowd) {
-    Thread.join();
-  }
-  Show("io_submit_crowd_fitted", Fitted == Vacancies && PendingReservations == Vacancies);
-  for (auto& Contender : Room) {
-    for (auto& Attempt : Contender) {
-      ReleaseSlot(&Attempt);
-    }
-  }
-  Show("io_submit_crowd_released", PendingReservations);
-  ForcedReadFailures = 0;
-  Protect(Sealing, Page, PROT_READ | PROT_WRITE);
-  Reconcile();
-  Show("io_submit_full_drained", PendingRestores.size() - PendingBefore);
+  Protect(Blocks, Page, PROT_READ);
+  ArgumentStorage SealedSubmit;
+  uint64_t SealedSubmitArgs[6] = {1, 1, reinterpret_cast<uint64_t>(HighIocbList), 0, 0, 0};
+  Show("io_submit_read_only_result", Call(Sys::SYSCALL_x64_io_submit, SealedSubmitArgs, &SealedSubmit));
+  Show("io_submit_read_only_copies", IoCopyCount.load() - CopiesBefore);
+  Show("io_submit_read_only_untouched", std::memcmp(HighIocb, &HighExpected, sizeof(TestIocb)) == 0);
+  Protect(Blocks, Page, PROT_READ | PROT_WRITE);
+  HighIocb->Opcode = 1;
+  HighIocb->Buffer = reinterpret_cast<uint64_t>(LowBuffer);
+  HighIocb->Bytes = sizeof(LowBuffer);
+  Protect(Blocks, Page, PROT_READ);
+  ArgumentStorage ReadOnlyNative;
+  uint64_t ReadOnlyNativeArgs[6] = {1, 1, reinterpret_cast<uint64_t>(HighIocbList), 0, 0, 0};
+  Show("io_submit_read_only_native_result", Call(Sys::SYSCALL_x64_io_submit, ReadOnlyNativeArgs, &ReadOnlyNative));
+  Show("io_submit_read_only_native_block", reinterpret_cast<const uint64_t*>(ReadOnlyNativeArgs[2])[0] == BlocksHost);
+  Show("io_submit_read_only_native_copies", IoCopyCount.load() - CopiesBefore);
+  Protect(Blocks, Page, PROT_READ | PROT_WRITE);
+  Unmap(Blocks, Page);
 
   auto* LowBlock = static_cast<TestIocb*>(mmap(nullptr, Page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+  *LowBlock = {};
+  LowBlock->Opcode = 7;
+  LowBlock->Buffer = reinterpret_cast<uint64_t>(Scatter);
+  LowBlock->Bytes = 2;
+  const TestIocb LowExpected = *LowBlock;
   uint64_t LowList[1] = {reinterpret_cast<uint64_t>(LowBlock)};
-  auto StrandLow = [&](ArgumentStorage* Pending) {
-    *LowBlock = {};
-    LowBlock->Opcode = 7;
-    LowBlock->Buffer = reinterpret_cast<uint64_t>(Scatter);
-    LowBlock->Bytes = 2;
-    uint64_t Args[6] = {1, 1, reinterpret_cast<uint64_t>(LowList), 0, 0, 0};
-    Call(Sys::SYSCALL_x64_io_submit, Args, Pending);
-    mprotect(LowBlock, Page, PROT_READ);
-    ForcedWriteFailures = 1;
-    FinishResult(1, Pending);
-    ForcedWriteFailures = 0;
-    return PendingRestores.size() - PendingBefore;
-  };
-  ArgumentStorage LowProtected;
-  Show("low_iocb_protect_pending", StrandLow(&LowProtected));
-  mprotect(LowBlock, Page, PROT_READ | PROT_WRITE);
-  ReconcileRestores();
-  Show("low_iocb_protect_freed", PendingRestores.size() - PendingBefore);
-  Show("low_iocb_protect_restored", LowBlock->Buffer == reinterpret_cast<uint64_t>(Scatter));
-  ArgumentStorage LowQuiet;
-  Show("low_iocb_quiet_pending", StrandLow(&LowQuiet));
-  mprotect(LowBlock, Page, PROT_READ | PROT_WRITE);
+  ArgumentStorage LowCopy;
+  uint64_t LowCopyArgs[6] = {1, 1, reinterpret_cast<uint64_t>(LowList), 0, 0, 0};
+  Show("low_iocb_result", Call(Sys::SYSCALL_x64_io_submit, LowCopyArgs, &LowCopy));
+  const uint64_t LowSent = reinterpret_cast<const uint64_t*>(LowCopyArgs[2])[0];
+  Show("low_iocb_private", LowSent != reinterpret_cast<uint64_t>(LowBlock) && FindIoCopyLocked(LowSent) != nullptr);
+  mprotect(LowBlock, Page, PROT_READ);
+  ProtectCalls = 0;
+  FinishSyscallArguments(1, &LowCopy);
+  Show("low_iocb_untouched", std::memcmp(LowBlock, &LowExpected, sizeof(TestIocb)) == 0);
   const auto Regions = Count.load();
   Count.store(0);
-  Show("low_iocb_quiet_result", Reconcile());
+  ArgumentStorage QuietCancel;
+  uint64_t QuietCancelArgs[6] = {1, reinterpret_cast<uint64_t>(LowBlock), 0, 0, 0, 0};
+  Call(Sys::SYSCALL_x64_io_cancel, QuietCancelArgs, &QuietCancel);
+  Show("low_iocb_quiet_cancel", QuietCancelArgs[1] == LowSent);
+  TestEvent QuietReaped[1] = {{0, LowSent, 16, 0}};
+  ArgumentStorage QuietReap;
+  uint64_t QuietReapArgs[6] = {1, 1, 1, reinterpret_cast<uint64_t>(QuietReaped), 0, 0};
+  Call(Sys::SYSCALL_x64_io_getevents, QuietReapArgs, &QuietReap);
+  FinishSyscallArguments(1, &QuietReap);
   Count.store(Regions);
-  Show("low_iocb_quiet_freed", PendingRestores.size() - PendingBefore);
-  Show("low_iocb_quiet_restored", LowBlock->Buffer == reinterpret_cast<uint64_t>(Scatter));
-  ArgumentStorage LowUnmapped;
-  Show("low_iocb_unmap_pending", StrandLow(&LowUnmapped));
+  Show("low_iocb_quiet_object", QuietReaped[0].Object == reinterpret_cast<uint64_t>(LowBlock));
+  Show("low_iocb_quiet_freed", IoCopyCount.load() - CopiesBefore);
+  Show("low_iocb_protect_calls", ProtectCalls);
+  Show("low_iocb_reaped_untouched", std::memcmp(LowBlock, &LowExpected, sizeof(TestIocb)) == 0);
   munmap(LowBlock, Page);
-  ReconcileRestores();
-  Show("low_iocb_unmap_freed", PendingRestores.size() - PendingBefore);
 
-  LowBlock = static_cast<TestIocb*>(mmap(nullptr, Page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
-  LowList[0] = reinterpret_cast<uint64_t>(LowBlock);
-  auto StrandLowSealed = [&](ArgumentStorage* Pending) {
-    *LowBlock = {};
-    LowBlock->Opcode = 7;
-    LowBlock->Buffer = reinterpret_cast<uint64_t>(Scatter);
-    LowBlock->Bytes = 2;
-    uint64_t Args[6] = {1, 1, reinterpret_cast<uint64_t>(LowList), 0, 0, 0};
-    Call(Sys::SYSCALL_x64_io_submit, Args, Pending);
-    mprotect(LowBlock, Page, PROT_NONE);
-    ForcedPageProt = PROT_NONE;
-    ForcedReadFailures = 1;
-    FinishResult(1, Pending);
-    ForcedReadFailures = 0;
-    ForcedWriteFailures = 1 << 20;
-    return PendingRestores.size() - PendingBefore;
-  };
-  auto GuestLowProtect = [&](int Prot) -> uint64_t {
-    const uint64_t Result = RestoreBeforeProtect(reinterpret_cast<uint64_t>(LowBlock), Page, Prot);
-    if (FEX::HLE::HasSyscallError(Result)) {
-      return Result;
-    }
-    return mprotect(LowBlock, Page, Prot) == 0 ? 0 : -errno;
-  };
-  auto UnsealLow = [&] {
-    ForcedWriteFailures = 0;
-    ForcedPageProt = PROT_READ;
-    GuestLowProtect(PROT_READ | PROT_WRITE);
-  };
-  ArgumentStorage LowHidden;
-  Show("low_iocb_readable_pending", StrandLowSealed(&LowHidden));
-  WatchWord = &LowBlock->Buffer;
-  WatchOriginal = reinterpret_cast<uint64_t>(Scatter);
-  WatchProt = PROT_READ;
-  ScratchExposed = 0;
-  Show("low_iocb_readable_result", GuestLowProtect(PROT_READ));
-  WatchWord = nullptr;
-  Show("low_iocb_readable_exposed", ScratchExposed);
-  Show("low_iocb_readable_restored", LowBlock->Buffer == reinterpret_cast<uint64_t>(Scatter));
-  Show("low_iocb_readable_freed", PendingRestores.size() - PendingBefore);
-  uint64_t LowProbe = 0;
-  Show("low_iocb_readable_sealed", FEX::HLE::FaultSafeUserMemAccess::CopyToUser(&LowBlock->Buffer, &LowProbe, sizeof(LowProbe)) != 0);
-  UnsealLow();
-  ArgumentStorage LowRefused;
-  Show("low_iocb_refused_pending", StrandLowSealed(&LowRefused));
-  ProtectCalls = 0;
-  FailProtectCall = 1;
-  Show("low_iocb_refused_result", GuestLowProtect(PROT_READ));
-  FailProtectCall = 0;
-  Show("low_iocb_refused_kept", PendingRestores.size() - PendingBefore);
-  Show("low_iocb_refused_unreadable", FEX::HLE::FaultSafeUserMemAccess::CopyFromUser(&LowProbe, &LowBlock->Buffer, sizeof(LowProbe)) != 0);
-  ProtectCalls = 0;
-  FailProtectCall = 2;
-  Show("low_iocb_unsealed_result", GuestLowProtect(PROT_READ));
-  FailProtectCall = 0;
-  Show("low_iocb_unsealed_restored", LowBlock->Buffer == reinterpret_cast<uint64_t>(Scatter));
-  Show("low_iocb_unsealed_freed", PendingRestores.size() - PendingBefore);
-  UnsealLow();
-  munmap(LowBlock, Page);
+  for (auto& Copy : IoCopies) {
+    Copy.Used = true;
+  }
+  IoCopyCount = MaxIoCopies;
+  ArgumentStorage Crowded;
+  uint64_t CrowdedArgs[6] = {1, 2, reinterpret_cast<uint64_t>(Submitted), 0, 0, 0};
+  Show("io_submit_crowded_result", Call(Sys::SYSCALL_x64_io_submit, CrowdedArgs, &Crowded));
+  Show("io_submit_crowded_untouched", GuestBlocksUntouched());
+  IoCopies[5].Used = false;
+  IoCopyCount = MaxIoCopies - 1;
+  ArgumentStorage LastCopy;
+  uint64_t LastCopyArgs[6] = {1, 2, reinterpret_cast<uint64_t>(Submitted), 0, 0, 0};
+  Show("io_submit_last_copy_result", Call(Sys::SYSCALL_x64_io_submit, LastCopyArgs, &LastCopy));
+  Show("io_submit_last_copy_count", LastCopyArgs[1]);
+  Show("io_submit_last_copy_slot", reinterpret_cast<const uint64_t*>(LastCopyArgs[2])[0] == reinterpret_cast<uint64_t>(&IoCopies[5]));
+  for (auto& Copy : IoCopies) {
+    Copy.Used = false;
+  }
+  IoCopyCount = 0;
 
   auto* CapPage = static_cast<uint32_t*>(mmap(nullptr, Page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
   CapPage[0] = 0x1234;
@@ -1729,27 +1422,6 @@ int main() {
   Show("sendmmsg_vanished_sends", SendCalls);
   Show("sendmmsg_vanished_unmapped", UnmapAfterSend == nullptr && msync(LowVectors, Page, MS_ASYNC) == -1 && errno == ENOMEM);
   Show("sendmmsg_vanished_lengths", Growing[0].msg_len * 0x10000 + Growing[1].msg_len * 0x100 + Growing[2].msg_len);
-
-  ForcedEmulated = false;
-  auto* ProbePage = static_cast<uint64_t*>(mmap(nullptr, Page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
-  ProbePage[0] = 1;
-  mprotect(ProbePage, Page, PROT_READ);
-  uint64_t ProbeValue = 2;
-  Show("procfs_forced_write", ForceAccess(reinterpret_cast<uint64_t>(ProbePage), &ProbeValue, true) && ProbePage[0] == 2);
-  Protect(Sealing, Page, PROT_READ | PROT_WRITE);
-  *SealingBlock = {};
-  SealingBlock->Opcode = 7;
-  SealingBlock->Buffer = reinterpret_cast<uint64_t>(Scatter);
-  SealingBlock->Bytes = 2;
-  ArgumentStorage ProcfsSubmit;
-  uint64_t ProcfsArgs[6] = {1, 1, reinterpret_cast<uint64_t>(SealingList), 0, 0, 0};
-  Show("io_submit_procfs_result", Call(Sys::SYSCALL_x64_io_submit, ProcfsArgs, &ProcfsSubmit));
-  Show("io_submit_procfs_patched", SealingBlock->Buffer == reinterpret_cast<uint64_t>(ProcfsSubmit.Heap.data()));
-  Protect(Sealing, Page, PROT_READ);
-  ForcedWrites = 0;
-  FinishResult(1, &ProcfsSubmit);
-  Show("io_submit_procfs_forced", ForcedWrites);
-  Show("io_submit_procfs_restored", SealingBlock->Buffer == reinterpret_cast<uint64_t>(Scatter));
 
   uint64_t AccessRegs[32] {};
   AccessRegs[0] = 0x10000;
@@ -2052,8 +1724,6 @@ def harness():
         "uint64_t ToGuest(",
         "bool TranslateRange(",
         "uint64_t TranslateSyscallArguments(",
-        "void ReconcileRestores(",
-        "uint64_t RestoreBeforeProtect(",
         ("void FinishSyscallArguments(", "uint64_t FinishSyscallArguments("),
     ))
     body = "namespace FEX::HLE::GuestHighMemory {\nnamespace {\n" + hidden + "\n}\n" + public + "\n}\n"
@@ -2241,103 +1911,99 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertEqual(self.value("single_valid_failures"), 0)
         self.assertEqual(self.value("single_valid_translated"), 10)
 
-    def test_aio_submissions_translate_every_buffer(self):
+    def test_aio_submissions_use_private_control_blocks(self):
         self.assertEqual(self.value("io_submit_result"), 0)
         self.assertEqual(self.value("io_submit_count"), 2)
-        self.assertEqual(self.value("io_submit_list_kept"), 1)
+        self.assertEqual(self.value("io_submit_list_copied"), 1)
+        self.assertEqual(self.value("io_submit_private_blocks"), 1)
         self.assertEqual(self.value("io_submit_buffer"), 768)
+        self.assertEqual(self.value("io_submit_fields_kept"), 1)
         self.assertEqual(self.value("io_submit_vector_copied"), 1)
         self.assertEqual(self.value("io_submit_vector_base"), 800)
         self.assertEqual(self.value("io_submit_vector_low"), 1)
-        self.assertEqual(self.value("io_submit_buffer_restored"), 768)
-        self.assertEqual(self.value("io_submit_vector_restored"), 1)
+        self.assertEqual(self.value("io_submit_guest_key"), 0)
+        self.assertEqual(self.value("io_submit_copies"), 2)
+        self.assertEqual(self.value("io_submit_copies_kept"), 2)
         self.assertEqual(self.value("io_submit_high_result"), 0)
         self.assertEqual(self.value("io_submit_high_copied"), 1)
         self.assertEqual(self.value("io_submit_high_block"), 1536)
         self.assertEqual(self.value("io_submit_high_guest_list"), 1536)
-        self.assertEqual(self.value("io_submit_partial_result"), 0)
-        self.assertEqual(self.value("io_submit_partial_count"), 1)
-        self.assertEqual(self.value("io_submit_partial_patched"), 768)
-        self.assertEqual(self.value("io_submit_partial_restored"), 768)
-        self.assertEqual(self.value("io_submit_first_bad_result"), self.efault())
+        self.assertEqual(self.value("io_submit_high_uncopied"), 0)
+        self.assertEqual(self.value("io_submit_high_copy_result"), 0)
+        self.assertEqual(self.value("io_submit_high_copy_private"), 1)
+        self.assertEqual(self.value("io_submit_high_copy_vector"), 1)
+        self.assertEqual(self.value("low_iocb_result"), 0)
+        self.assertEqual(self.value("low_iocb_private"), 1)
 
-    def test_aio_restores_only_reach_the_patched_control_block(self):
-        self.assertEqual(self.value("io_submit_kept_result"), 0)
-        self.assertEqual(self.value("io_submit_kept_patched"), 768)
-        self.assertEqual(self.value("io_submit_kept_restored"), 768)
-        self.assertEqual(self.value("io_submit_replaced_result"), 0)
-        self.assertEqual(self.value("io_submit_replaced_unrelated_placed"), 1)
-        self.assertEqual(self.value("io_submit_replaced_unrelated"), 0)
-        self.assertEqual(self.value("io_submit_replaced_new"), 0x1234)
-        lines = added_lines(PATCH.read_text(), SOURCE)
-        lock = "auto lk = FEXCore::MaskSignalsAndLockMutex<std::shared_lock>(FEX::HLE::_SyscallHandler->VMATracking.Mutex, ~HeldSignalMask());"
-        self.assertIn(lock, block(lines, "uint64_t TranslateIoSubmit("))
-        self.assertIn(lock, block(lines, "uint64_t FinishSyscallArguments("))
-
-    def test_aio_restores_reach_read_only_control_blocks(self):
-        self.assertEqual(self.value("io_submit_sealed_result"), 0)
-        self.assertEqual(self.value("io_submit_sealed_patched"), 1)
-        self.assertEqual(self.value("io_submit_sealed_forced"), 1)
-        self.assertEqual(self.value("io_submit_sealed_restored"), 1)
-        self.assertEqual(self.value("io_submit_stranded_result"), 0)
-        self.assertEqual(self.value("io_submit_stranded_points"), 1)
-        self.assertEqual(self.value("io_submit_stranded_pending"), 1)
-        self.assertEqual(self.value("io_submit_stranded_kept"), 1)
-        self.assertEqual(self.value("io_submit_stranded_word"), 1)
-        self.assertEqual(self.value("io_submit_stranded_base"), 800)
-
-    def test_aio_restores_through_real_procfs(self):
-        if not self.value("procfs_forced_write"):
-            self.skipTest("this host denies forced writes through /proc/self/mem (proc_mem.force_override or ptrace policy)")
-        self.assertEqual(self.value("io_submit_procfs_result"), 0)
-        self.assertEqual(self.value("io_submit_procfs_patched"), 1)
-        self.assertEqual(self.value("io_submit_procfs_forced"), 1)
-        self.assertEqual(self.value("io_submit_procfs_restored"), 1)
-
-    def test_pending_aio_restores_finish_on_later_submissions(self):
-        self.assertEqual(self.value("io_submit_reconcile_forced_result"), 0)
-        self.assertEqual(self.value("io_submit_reconcile_forced_writes"), 1)
-        self.assertEqual(self.value("io_submit_reconcile_forced_restored"), 1)
-        self.assertEqual(self.value("io_submit_reconcile_forced_pending"), 0)
-        self.assertEqual(self.value("io_submit_reconcile_plain_pending"), 1)
-        self.assertEqual(self.value("io_submit_reconcile_plain_writes"), 0)
-        self.assertEqual(self.value("io_submit_reconcile_plain_restored"), 1)
-        self.assertEqual(self.value("io_submit_reconcile_plain_freed"), 0)
-
-    def test_pending_aio_restores_drop_changed_or_unmapped_words(self):
-        self.assertEqual(self.value("io_submit_overwritten_pending"), 1)
-        self.assertEqual(self.value("io_submit_overwritten_freed"), 0)
-        self.assertEqual(self.value("io_submit_overwritten_value"), 0x5678)
-        self.assertEqual(self.value("io_submit_vanished_pending"), 1)
-        self.assertEqual(self.value("io_submit_vanished_freed"), 0)
-
-    def test_unreadable_aio_restores_keep_their_storage(self):
-        self.assertEqual(self.value("io_submit_hidden_result"), 0)
-        self.assertEqual(self.value("io_submit_hidden_reads"), 1)
-        self.assertEqual(self.value("io_submit_hidden_writes"), 0)
-        self.assertEqual(self.value("io_submit_hidden_pending"), 1)
-        self.assertEqual(self.value("io_submit_hidden_kept"), 1)
-        self.assertEqual(self.value("io_submit_hidden_still_pending"), 1)
-        self.assertEqual(self.value("io_submit_hidden_restored"), 1)
-        self.assertEqual(self.value("io_submit_hidden_freed"), 0)
-
-    def test_pending_aio_restores_are_bounded(self):
-        self.assertEqual(self.value("io_submit_full_result"), (1 << 64) - 11)
-        self.assertEqual(self.value("io_submit_full_untouched"), 768)
-        self.assertEqual(self.value("io_submit_full_plain_result"), 0)
-        self.assertEqual(self.value("io_submit_full_kept"), 1)
-        self.assertEqual(self.value("io_submit_full_drained"), 0)
-
-    def test_unmapping_reconciles_pending_aio_restores(self):
-        self.assertEqual(self.value("io_submit_vanished_pending"), 1)
-        self.assertEqual(self.value("io_submit_vanished_unmapped"), 0)
-        lines = added_lines(PATCH.read_text(), SOURCE)
-        self.assertIn("ReconcilePending();", block(lines, "uint64_t Unmap("))
+    def test_guest_control_blocks_are_never_patched(self):
+        for name in ("io_submit_guest_untouched", "io_submit_finished_untouched", "io_getevents_untouched",
+                     "io_submit_partial_untouched", "io_submit_high_copy_untouched", "io_getevents_high_untouched",
+                     "io_submit_read_only_untouched", "low_iocb_untouched", "low_iocb_reaped_untouched",
+                     "io_submit_crowded_untouched"):
+            self.assertEqual(self.value(name), 1, name)
+        self.assertEqual(self.value("io_submit_high_copy_hidden"), 0)
+        self.assertEqual(self.value("io_submit_high_copy_sealed"), 1)
+        self.assertEqual(self.value("io_getevents_high_sealed"), 1)
+        for name in ("io_submit_protect_calls", "io_getevents_high_protect_calls", "low_iocb_protect_calls"):
+            self.assertEqual(self.value(name), 0, name)
+        text = PATCH.read_text()
+        for gone in ("PendingRestore", "RestoreInWindow", "ReconcilePending", "ReconcileRestores", "RestoreBeforeProtect",
+                     "SavedWord", "ForceAccess", "/proc/self/mem", "bool Patch("):
+            self.assertNotIn(gone, text)
+        smc = "\n".join(added_lines(text, "Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp"))
+        self.assertIn("    } else {\n      Result = ::mprotect(addr, len, prot);\n      if (Result == -1) {\n        return -errno;\n      }", smc)
+        protect = block(added_lines(text, SOURCE), "uint64_t Protect(")
+        self.assertTrue(protect.splitlines()[1].strip() == "BeginWrite();")
 
     def test_aio_completions_report_guest_control_blocks(self):
         self.assertEqual(self.value("io_getevents_result"), 0)
         self.assertEqual(self.value("io_getevents_object"), 1536)
         self.assertEqual(self.value("io_getevents_unreported"), 1536)
+        self.assertEqual(self.value("io_getevents_copy_object"), 1)
+        self.assertEqual(self.value("io_getevents_vector_object"), 1)
+        self.assertEqual(self.value("io_getevents_alias_object"), 1536)
+        self.assertEqual(self.value("io_getevents_copies_freed"), 0)
+        self.assertEqual(self.value("io_getevents_high_object"), 0)
+        self.assertEqual(self.value("io_getevents_high_freed"), 0)
+
+    def test_aio_cancel_targets_the_submitted_copy(self):
+        self.assertEqual(self.value("io_cancel_result"), 0)
+        self.assertEqual(self.value("io_cancel_private"), 1)
+        self.assertEqual(self.value("io_cancel_other_context"), 1)
+        self.assertEqual(self.value("io_cancel_high_private"), 1)
+
+    def test_aio_copies_follow_completions_without_relocated_mappings(self):
+        self.assertEqual(self.value("low_iocb_quiet_cancel"), 1)
+        self.assertEqual(self.value("low_iocb_quiet_object"), 1)
+        self.assertEqual(self.value("low_iocb_quiet_freed"), 0)
+
+    def test_unsubmitted_aio_copies_are_released(self):
+        self.assertEqual(self.value("io_submit_partial_result"), 0)
+        self.assertEqual(self.value("io_submit_partial_count"), 1)
+        self.assertEqual(self.value("io_submit_partial_copies"), 1)
+        self.assertEqual(self.value("io_submit_partial_released"), 0)
+        self.assertEqual(self.value("io_submit_short_kept"), 1)
+        self.assertEqual(self.value("io_submit_short_first_live"), 1)
+        self.assertEqual(self.value("io_submit_first_bad_result"), self.efault())
+        self.assertEqual(self.value("io_submit_first_bad_copies"), 0)
+
+    def test_destroyed_contexts_release_their_copies(self):
+        self.assertEqual(self.value("io_destroy_released"), 1)
+        self.assertEqual(self.value("io_destroy_failed_kept"), 1)
+        self.assertEqual(self.value("io_destroy_other_released"), 0)
+
+    def test_read_only_control_blocks_fault_like_the_kernel(self):
+        self.assertEqual(self.value("io_submit_read_only_result"), self.efault())
+        self.assertEqual(self.value("io_submit_read_only_copies"), 0)
+        self.assertEqual(self.value("io_submit_read_only_native_result"), 0)
+        self.assertEqual(self.value("io_submit_read_only_native_block"), 1)
+        self.assertEqual(self.value("io_submit_read_only_native_copies"), 0)
+
+    def test_aio_copies_are_bounded(self):
+        self.assertEqual(self.value("io_submit_crowded_result"), (1 << 64) - 11)
+        self.assertEqual(self.value("io_submit_last_copy_result"), 0)
+        self.assertEqual(self.value("io_submit_last_copy_count"), 1)
+        self.assertEqual(self.value("io_submit_last_copy_slot"), 1)
 
     def test_move_pages_translates_own_page_addresses(self):
         self.assertEqual(self.value("move_pages_result"), 0)
@@ -2505,24 +2171,6 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertEqual(self.value("sendmmsg_unreadable_first_error"), 1)
         self.assertEqual(self.value("sendmmsg_unreadable_first_received"), 0)
 
-    def test_pending_aio_slots_are_reserved_before_the_first_edit(self):
-        self.assertEqual(self.value("io_submit_reservations_idle"), 0)
-        self.assertEqual(self.value("io_submit_last_slot_first"), 0)
-        self.assertEqual(self.value("io_submit_last_slot_reserved"), 0x11)
-        self.assertEqual(self.value("io_submit_last_slot_second"), (1 << 64) - 11)
-        self.assertEqual(self.value("io_submit_last_slot_second_untouched"), 768)
-        self.assertEqual(self.value("io_submit_last_slot_second_holds"), 0)
-        self.assertEqual(self.value("io_submit_last_slot_reserved_still"), 1)
-        self.assertEqual(self.value("io_submit_contended_granted"), 0)
-        self.assertEqual(self.value("io_submit_contended_reservations"), 1)
-        self.assertEqual(self.value("io_submit_contended_released"), 1)
-        self.assertEqual(self.value("io_submit_last_slot_finish"), 1)
-        self.assertEqual(self.value("io_submit_last_slot_restored"), 768)
-        self.assertEqual(self.value("io_submit_last_slot_free"), 0)
-        self.assertEqual(self.value("io_submit_last_slot_pending"), 1)
-        self.assertEqual(self.value("io_submit_crowd_fitted"), 1)
-        self.assertEqual(self.value("io_submit_crowd_released"), 0)
-
     def test_received_fields_follow_the_kernel_write_order(self):
         self.assertEqual(self.value("recvmsg_nameless_result"), 0)
         self.assertEqual(self.value("recvmsg_nameless_finish"), 64)
@@ -2673,35 +2321,6 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertIn("Trap.Delta = reinterpret_cast<uint64_t>(Window) - Address;", fault)
         self.assertIn("const auto Failed = CopyPieces(Trap.Bounce + Trap.BounceOffset, Trap.Pieces, Trap.Parts, false);", block(lines, "bool HandleTrap("))
 
-    def test_protect_restores_stranded_aio_words_at_once(self):
-        self.assertEqual(self.value("io_submit_reconcile_plain_pending"), 1)
-        self.assertEqual(self.value("io_submit_protect_restored"), 1)
-        self.assertEqual(self.value("io_submit_protect_freed"), 0)
-        lines = added_lines(PATCH.read_text(), SOURCE)
-        protect = block(lines, "uint64_t Protect(")
-        self.assertIn("ReconcilePending();", protect)
-        self.assertLess(protect.index("EndWrite("), protect.index("ReconcilePending();"))
-        self.assertIn("ReconcilePending();", block(lines, "uint64_t Map("))
-
-    def test_low_control_block_changes_reconcile_pending_restores(self):
-        self.assertEqual(self.value("low_iocb_protect_pending"), 1)
-        self.assertEqual(self.value("low_iocb_protect_freed"), 0)
-        self.assertEqual(self.value("low_iocb_protect_restored"), 1)
-        self.assertEqual(self.value("low_iocb_quiet_pending"), 1)
-        self.assertEqual(self.value("low_iocb_quiet_result"), 0)
-        self.assertEqual(self.value("low_iocb_quiet_freed"), 0)
-        self.assertEqual(self.value("low_iocb_quiet_restored"), 1)
-        self.assertEqual(self.value("low_iocb_unmap_pending"), 1)
-        self.assertEqual(self.value("low_iocb_unmap_freed"), 0)
-        smc = added_lines(PATCH.read_text(), "Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp")
-        text = "\n".join(smc)
-        self.assertEqual(text.count("FEX::HLE::GuestHighMemory::ReconcileRestores();"), 3)
-        self.assertIn("        Result = ::munmap(addr, length);\n        if (Result == -1) {\n          return -errno;\n        }\n"
-                      "        FEX::HLE::GuestHighMemory::ReconcileRestores();", text)
-        self.assertIn("      Result = FEX::HLE::GuestHighMemory::RestoreBeforeProtect(reinterpret_cast<uint64_t>(addr), len, prot);\n"
-                      "      if (FEX::HLE::HasSyscallError(Result)) {\n        return Result;\n      }\n"
-                      "      Result = ::mprotect(addr, len, prot);\n      if (Result == -1) {\n        return -errno;\n      }", text)
-
     def test_split_ordered_accesses_keep_their_ordering(self):
         self.assertEqual(self.value("ordered_load_parts"), 2)
         self.assertEqual(self.value("ordered_load_value"), 0x1122334455667788)
@@ -2763,47 +2382,6 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertIn("ReleaseMappings(Trap.Mappings);", block(lines, "void LeaveTrap("))
         smc = added_lines(text, "Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp")
         self.assertIn("  if (FEX::HLE::GuestHighMemory::Contains(FaultAddress) || FEX::HLE::GuestHighMemory::HoldsMappings(Thread)) {", smc)
-
-    def test_readable_protection_restores_stranded_aio_words_first(self):
-        for prefix in ("io_submit_readable", "low_iocb_readable"):
-            self.assertEqual(self.value(prefix + "_pending"), 1)
-            self.assertEqual(self.value(prefix + "_result"), 0)
-            self.assertEqual(self.value(prefix + "_exposed"), 0)
-            self.assertEqual(self.value(prefix + "_restored"), 1)
-            self.assertEqual(self.value(prefix + "_freed"), 0)
-            self.assertEqual(self.value(prefix + "_sealed"), 1)
-        lines = added_lines(PATCH.read_text(), SOURCE)
-        protect = block(lines, "uint64_t Protect(")
-        self.assertLess(protect.index("RestoreBeforeProtect(Address, Length, Prot);"), protect.index("BeginWrite();"))
-        self.assertNotIn("RestoreProtected", PATCH.read_text())
-
-    def test_protection_fails_when_a_stranded_word_cannot_be_restored(self):
-        enomem = (1 << 64) - 12
-        for prefix in ("io_submit_refused", "low_iocb_refused"):
-            self.assertEqual(self.value(prefix + "_pending"), 1)
-            self.assertEqual(self.value(prefix + "_result"), enomem)
-            self.assertEqual(self.value(prefix + "_kept"), 1)
-            self.assertEqual(self.value(prefix + "_unreadable"), 1)
-        self.assertEqual(self.value("io_submit_refused_retry"), 0)
-        self.assertEqual(self.value("io_submit_refused_restored"), 1)
-        self.assertEqual(self.value("io_submit_refused_freed"), 0)
-
-    def test_protection_fails_when_the_window_cannot_be_closed(self):
-        enomem = (1 << 64) - 12
-        self.assertEqual(self.value("io_submit_unsealed_pending"), 1)
-        for prefix in ("io_submit_unsealed", "low_iocb_unsealed"):
-            self.assertEqual(self.value(prefix + "_result"), enomem)
-            self.assertEqual(self.value(prefix + "_restored"), 1)
-            self.assertEqual(self.value(prefix + "_freed"), 0)
-        window = block(added_lines(PATCH.read_text(), SOURCE), "int RestoreInWindow(")
-        self.assertIn("if (::mprotect(reinterpret_cast<void*>(Pages[i]), FEXCore::Utils::FEX_PAGE_SIZE, Old[i]) != 0) {", window)
-
-    def test_hiding_protection_leaves_stranded_words_pending(self):
-        self.assertEqual(self.value("io_submit_hiding_pending"), 1)
-        self.assertEqual(self.value("io_submit_hiding_result"), 0)
-        self.assertEqual(self.value("io_submit_hiding_kept"), 1)
-        self.assertEqual(self.value("io_submit_hiding_unwindowed"), 1)
-        self.assertEqual(self.value("io_submit_hiding_freed"), 0)
 
     def test_user_faults_skip_replay(self):
         fault = block(added_lines(PATCH.read_text(), SOURCE), "bool HandleFault(")

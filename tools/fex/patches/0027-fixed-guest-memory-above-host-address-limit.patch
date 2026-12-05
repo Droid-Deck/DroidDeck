@@ -13,15 +13,15 @@ writes to code in them invalidate translated blocks.
 Builds on StonkGuy's anti-cheat emulation from https://github.com/StonkGuy/FEX (eac-2611, MIT).
 ---
  Source/Tools/LinuxEmulation/CMakeLists.txt    |    1 +
- .../LinuxSyscalls/GuestHighMemory.cpp         | 2598 +++++++++++++++++
- .../LinuxSyscalls/GuestHighMemory.h           |   65 +
+ .../LinuxSyscalls/GuestHighMemory.cpp         | 2464 +++++++++++++++++
+ .../LinuxSyscalls/GuestHighMemory.h           |   57 +
  .../LinuxSyscalls/SignalDelegator.cpp         |    5 +
  .../LinuxEmulation/LinuxSyscalls/Syscalls.cpp |   53 +-
  .../LinuxSyscalls/Syscalls/Memory.cpp         |   30 +
- .../LinuxSyscalls/SyscallsSMCTracking.cpp     |   68 +-
+ .../LinuxSyscalls/SyscallsSMCTracking.cpp     |   61 +-
  .../LinuxSyscalls/ThreadManager.cpp           |    2 +
  .../LinuxSyscalls/ThreadManager.h             |   34 +
- 9 files changed, 2826 insertions(+), 30 deletions(-)
+ 9 files changed, 2677 insertions(+), 30 deletions(-)
  create mode 100644 Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
  create mode 100644 Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
 
@@ -39,10 +39,10 @@ index 3f02104..acf4c4c 100644
    LinuxSyscalls/SyscallsVMATracking.cpp
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
 new file mode 100644
-index 0000000..fa73c20
+index 0000000..df71a2e
 --- /dev/null
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
-@@ -0,0 +1,2598 @@
+@@ -0,0 +1,2464 @@
 +#include "LinuxSyscalls/GuestHighMemory.h"
 +#include "LinuxSyscalls/Syscalls.h"
 +#include "LinuxSyscalls/SignalDelegator.h"
@@ -53,17 +53,14 @@ index 0000000..fa73c20
 +#include <FEXCore/Debug/InternalThreadState.h>
 +#include <FEXCore/Utils/Allocator.h>
 +#include <FEXCore/Utils/AllocatorHooks.h>
-+#include <FEXCore/Utils/FileLoading.h>
 +#include <FEXCore/Utils/MathUtils.h>
 +#include <FEXCore/Utils/SignalScopeGuards.h>
 +#include <FEXCore/Utils/TypeDefines.h>
-+#include <FEXCore/fextl/string.h>
 +
 +#include <algorithm>
 +#include <array>
 +#include <atomic>
 +#include <cerrno>
-+#include <charconv>
 +#include <csignal>
 +#include <cstddef>
 +#include <cstring>
@@ -72,7 +69,6 @@ index 0000000..fa73c20
 +#include <iterator>
 +#include <mutex>
 +#include <shared_mutex>
-+#include <string_view>
 +#include <sys/mman.h>
 +#include <sys/syscall.h>
 +#include <unistd.h>
@@ -1792,192 +1788,105 @@ index 0000000..fa73c20
 +    }
 +  }
 +
-+  struct PendingRestore {
-+    fextl::vector<SavedWord> Words;
-+    fextl::vector<struct iovec> Storage;
++  struct IoCopy {
++    IoControlBlock Block;
++    uint64_t Context;
++    uint64_t Guest;
++    bool Used;
 +  };
++  static_assert(offsetof(IoCopy, Block) == 0);
 +
-+  constexpr size_t MaxPendingRestores = 64;
-+  std::mutex PendingMutex;
-+  fextl::vector<PendingRestore> PendingRestores;
-+  std::atomic<size_t> PendingCount {0};
-+  size_t PendingReservations {};
++  constexpr size_t MaxIoCopies = 1024;
++  std::mutex IoCopyMutex;
++  std::array<IoCopy, MaxIoCopies> IoCopies {};
++  size_t IoCopyNext {};
++  std::atomic<size_t> IoCopyCount {0};
 +
-+  bool ForceAccess(uint64_t Host, uint64_t* Value, bool Write) {
-+    const int FD = open("/proc/self/mem", (Write ? O_RDWR : O_RDONLY) | O_CLOEXEC);
-+    if (FD < 0) {
-+      return false;
++  IoCopy* FindIoCopyLocked(uint64_t Address) {
++    const auto First = reinterpret_cast<uint64_t>(IoCopies.data());
++    if (Address < First || Address - First >= sizeof(IoCopies) || (Address - First) % sizeof(IoCopy) != 0) {
++      return nullptr;
 +    }
-+    const auto Offset = static_cast<off_t>(Host);
-+    const auto Done = Write ? pwrite(FD, Value, sizeof(*Value), Offset) : pread(FD, Value, sizeof(*Value), Offset);
-+    close(FD);
-+    return Done == static_cast<ssize_t>(sizeof(*Value));
++    auto* Copy = &IoCopies[(Address - First) / sizeof(IoCopy)];
++    return Copy->Used ? Copy : nullptr;
 +  }
 +
-+  bool ReadWord(uint64_t Host, uint64_t* Value) {
-+    return FaultSafeUserMemAccess::CopyFromUser(Value, reinterpret_cast<const void*>(Host), sizeof(*Value)) == 0 || ForceAccess(Host, Value, false);
++  void ReleaseIoCopyLocked(IoCopy* Copy) {
++    Copy->Used = false;
++    IoCopyCount.fetch_sub(1, std::memory_order_release);
 +  }
 +
-+  bool WriteWord(uint64_t Host, uint64_t Value) {
-+    return FaultSafeUserMemAccess::CopyToUser(reinterpret_cast<void*>(Host), &Value, sizeof(Value)) == 0 || ForceAccess(Host, &Value, true);
-+  }
-+
-+  bool HostMapped(uint64_t Host, uint64_t Size) {
-+    constexpr uint64_t Mask = FEXCore::Utils::FEX_PAGE_SIZE - 1;
-+    const auto First = Host & ~Mask;
-+    const auto Last = (Host + Size - 1) & ~Mask;
-+    unsigned char Resident[2] {};
-+    return mincore(reinterpret_cast<void*>(First), Last - First + FEXCore::Utils::FEX_PAGE_SIZE, Resident) == 0 || errno != ENOMEM;
-+  }
-+
-+  bool RestoreWord(const SavedWord& Saved) {
-+    uint64_t Host {};
-+    if (!TranslateRange(Saved.Address, sizeof(Saved.Value), &Host) || Host != Saved.Host || !HostMapped(Host, sizeof(Saved.Value))) {
-+      return true;
-+    }
-+    uint64_t Current {};
-+    if (!ReadWord(Host, &Current)) {
-+      return false;
-+    }
-+    return Current != Saved.Patched || WriteWord(Host, Saved.Value);
-+  }
-+
-+  void RestoreWords(fextl::vector<SavedWord>* Words) {
-+    fextl::vector<SavedWord> Left;
-+    for (auto Saved = Words->rbegin(); Saved != Words->rend(); ++Saved) {
-+      if (!RestoreWord(*Saved)) {
-+        Left.push_back(*Saved);
++  uint64_t ClaimIoCopy(const IoControlBlock& Block, uint64_t Context, uint64_t Guest) {
++    auto lk = FEXCore::MaskSignalsAndLockMutex(IoCopyMutex, ~HeldSignalMask());
++    for (size_t Tried = 0; Tried < MaxIoCopies; ++Tried) {
++      auto& Copy = IoCopies[IoCopyNext];
++      IoCopyNext = (IoCopyNext + 1) % MaxIoCopies;
++      if (!Copy.Used) {
++        Copy = {Block, Context, Guest, true};
++        IoCopyCount.fetch_add(1, std::memory_order_release);
++        return reinterpret_cast<uint64_t>(&Copy);
 +      }
 +    }
-+    std::reverse(Left.begin(), Left.end());
-+    *Words = std::move(Left);
++    return 0;
 +  }
 +
-+  void ReconcilePending() {
-+    if (PendingCount.load(std::memory_order_acquire) == 0) {
-+      return;
-+    }
-+    auto lk = FEXCore::MaskSignalsAndLockMutex(PendingMutex, ~HeldSignalMask());
-+    fextl::vector<PendingRestore> Left;
-+    for (auto& Pending : PendingRestores) {
-+      RestoreWords(&Pending.Words);
-+      if (!Pending.Words.empty()) {
-+        Left.push_back(std::move(Pending));
++  void ReleaseIoCopies(const uint64_t* Copies, uint64_t Entries) {
++    auto lk = FEXCore::MaskSignalsAndLockMutex(IoCopyMutex, ~HeldSignalMask());
++    for (uint64_t i = 0; i < Entries; ++i) {
++      if (auto* Copy = Copies[i] ? FindIoCopyLocked(Copies[i]) : nullptr) {
++        ReleaseIoCopyLocked(Copy);
 +      }
 +    }
-+    PendingRestores = std::move(Left);
-+    PendingCount.store(PendingRestores.size(), std::memory_order_release);
 +  }
 +
-+  bool PageProtection(uint64_t Page, int* Prot) {
-+    fextl::string Maps;
-+    if (!FEXCore::FileLoading::LoadFile(Maps, "/proc/self/maps")) {
-+      return false;
-+    }
-+    std::string_view Rest {Maps};
-+    while (!Rest.empty()) {
-+      const auto LineEnd = std::min(Rest.find('\n'), Rest.size());
-+      const auto Line = Rest.substr(0, LineEnd);
-+      Rest.remove_prefix(std::min(LineEnd + 1, Rest.size()));
-+      const auto Dash = Line.find('-');
-+      const auto Space = Line.find(' ');
-+      if (Dash == std::string_view::npos || Space == std::string_view::npos || Dash > Space || Line.size() < Space + 4) {
-+        continue;
-+      }
-+      uint64_t Start {};
-+      uint64_t End {};
-+      if (std::from_chars(Line.data(), Line.data() + Dash, Start, 16).ec != std::errc {} ||
-+          std::from_chars(Line.data() + Dash + 1, Line.data() + Space, End, 16).ec != std::errc {}) {
-+        continue;
-+      }
-+      if (Page >= Start && Page < End) {
-+        *Prot = (Line[Space + 1] == 'r' ? PROT_READ : 0) | (Line[Space + 2] == 'w' ? PROT_WRITE : 0) | (Line[Space + 3] == 'x' ? PROT_EXEC : 0);
-+        return true;
++  void ReleaseContext(uint64_t Context) {
++    auto lk = FEXCore::MaskSignalsAndLockMutex(IoCopyMutex, ~HeldSignalMask());
++    for (auto& Copy : IoCopies) {
++      if (Copy.Used && Copy.Context == Context) {
++        ReleaseIoCopyLocked(&Copy);
 +      }
 +    }
-+    return false;
 +  }
 +
-+  int RestoreInWindow(const SavedWord& Saved, bool* Restored) {
-+    *Restored = false;
-+    uint64_t Host {};
-+    if (!TranslateRange(Saved.Address, sizeof(Saved.Value), &Host) || Host != Saved.Host || !HostMapped(Host, sizeof(Saved.Value))) {
-+      *Restored = true;
-+      return 0;
-+    }
-+    constexpr uint64_t Mask = FEXCore::Utils::FEX_PAGE_SIZE - 1;
-+    const uint64_t Pages[2] = {Host & ~Mask, (Host + sizeof(Saved.Value) - 1) & ~Mask};
-+    const size_t Count = Pages[0] == Pages[1] ? 1 : 2;
-+    int Old[2] {};
-+    for (size_t i = 0; i < Count; ++i) {
-+      if (!PageProtection(Pages[i], &Old[i])) {
-+        return 0;
++  uint64_t ReportedObject(uint64_t Object) {
++    if (IoCopyCount.load(std::memory_order_acquire) != 0) {
++      auto lk = FEXCore::MaskSignalsAndLockMutex(IoCopyMutex, ~HeldSignalMask());
++      if (auto* Copy = FindIoCopyLocked(Object)) {
++        const auto Guest = Copy->Guest;
++        ReleaseIoCopyLocked(Copy);
++        return Guest;
 +      }
 +    }
-+    size_t Opened = 0;
-+    while (Opened < Count && ::mprotect(reinterpret_cast<void*>(Pages[Opened]), FEXCore::Utils::FEX_PAGE_SIZE, PROT_READ | PROT_WRITE) == 0) {
-+      ++Opened;
++    return ToGuest(Object);
++  }
++
++  uint64_t CancelTarget(uint64_t Context, uint64_t Guest, uint64_t Host) {
++    if (IoCopyCount.load(std::memory_order_acquire) == 0) {
++      return Host;
 +    }
-+    if (Opened == Count) {
-+      uint64_t Current {};
-+      auto* Word = reinterpret_cast<void*>(Host);
-+      *Restored = FaultSafeUserMemAccess::CopyFromUser(&Current, Word, sizeof(Current)) == 0 &&
-+                  (Current != Saved.Patched || FaultSafeUserMemAccess::CopyToUser(Word, &Saved.Value, sizeof(Saved.Value)) == 0);
-+    }
-+    int Result = 0;
-+    for (size_t i = 0; i < Opened; ++i) {
-+      if (::mprotect(reinterpret_cast<void*>(Pages[i]), FEXCore::Utils::FEX_PAGE_SIZE, Old[i]) != 0) {
-+        Result = -errno;
++    auto lk = FEXCore::MaskSignalsAndLockMutex(IoCopyMutex, ~HeldSignalMask());
++    for (auto& Copy : IoCopies) {
++      if (Copy.Used && Copy.Context == Context && Copy.Guest == Guest) {
++        return reinterpret_cast<uint64_t>(&Copy);
 +      }
 +    }
-+    return Result;
++    return Host;
 +  }
 +
-+  bool ReserveSlot(ArgumentStorage* Storage) {
-+    if (Storage->PendingSlot) {
-+      return true;
++  void TrackIoCopies(uint64_t Syscall, const uint64_t* Guest, uint64_t* Args, ArgumentStorage* Storage) {
++    switch (Syscall) {
++    case x64::SYSCALL_x64_io_getevents:
++    case x64::SYSCALL_x64_io_pgetevents: Storage->Events = Guest[3]; break;
++    case x64::SYSCALL_x64_io_cancel: Args[1] = CancelTarget(Args[0], Guest[1], Args[1]); break;
++    case x64::SYSCALL_x64_io_destroy:
++      Storage->DestroyedContext = Args[0];
++      Storage->Destroying = true;
++      break;
++    default: break;
 +    }
-+    auto lk = FEXCore::MaskSignalsAndLockMutex(PendingMutex, ~HeldSignalMask());
-+    if (PendingRestores.size() + PendingReservations >= MaxPendingRestores) {
-+      return false;
-+    }
-+    ++PendingReservations;
-+    Storage->PendingSlot = true;
-+    return true;
 +  }
 +
-+  void ReleaseSlot(ArgumentStorage* Storage) {
-+    if (!Storage->PendingSlot) {
-+      return;
-+    }
-+    auto lk = FEXCore::MaskSignalsAndLockMutex(PendingMutex, ~HeldSignalMask());
-+    --PendingReservations;
-+    Storage->PendingSlot = false;
-+  }
-+
-+  void KeepPending(ArgumentStorage* Storage) {
-+    auto lk = FEXCore::MaskSignalsAndLockMutex(PendingMutex, ~HeldSignalMask());
-+    if (Storage->PendingSlot) {
-+      --PendingReservations;
-+      Storage->PendingSlot = false;
-+    }
-+    PendingRestores.push_back({std::move(Storage->Restores), std::move(Storage->Heap)});
-+    PendingCount.store(PendingRestores.size(), std::memory_order_release);
-+    Storage->Restores = {};
-+    Storage->Heap = {};
-+  }
-+
-+  bool Patch(uint64_t Guest, uint64_t Field, uint64_t Value, ArgumentStorage* Storage) {
-+    uint64_t Original {};
-+    if (FaultSafeUserMemAccess::CopyFromUser(&Original, reinterpret_cast<const void*>(Field), sizeof(Original)) != 0 ||
-+        FaultSafeUserMemAccess::CopyToUser(reinterpret_cast<void*>(Field), &Value, sizeof(Value)) != 0) {
-+      return false;
-+    }
-+    Storage->Restores.push_back({Guest, Field, Original, Value});
-+    return true;
-+  }
-+
-+  uint64_t TranslateIoSubmit(uint64_t* Entries, uint64_t* Array, ArgumentStorage* Storage) {
++  uint64_t TranslateIoSubmit(uint64_t Context, uint64_t* Entries, uint64_t* Array, ArgumentStorage* Storage) {
 +    const auto Requested = static_cast<int64_t>(*Entries);
 +    if (Requested <= 0) {
 +      return 0;
@@ -1988,9 +1897,7 @@ index 0000000..fa73c20
 +    if (FaultSafeUserMemAccess::CopyFromUser(List, reinterpret_cast<const void*>(*Array), Blocks * PointerSize) != 0) {
 +      return 0;
 +    }
-+    Storage->Restores.reserve(Blocks);
-+    auto lk = FEXCore::MaskSignalsAndLockMutex<std::shared_lock>(FEX::HLE::_SyscallHandler->VMATracking.Mutex, ~HeldSignalMask());
-+    ReconcilePending();
++    Storage->IoCopies.reserve(Blocks);
 +    bool Refused = false;
 +    bool Changed = false;
 +    uint64_t Vectors = 0;
@@ -2013,21 +1920,28 @@ index 0000000..fa73c20
 +      if (TranslateIoBuffer(Block, Storage->Heap.data() + Vectors, &Buffer) != 0) {
 +        break;
 +      }
-+      if (Buffer != Block.Buffer && !ReserveSlot(Storage)) {
-+        Refused = true;
-+        break;
-+      }
-+      if (Buffer != Block.Buffer && !Patch(List[Usable] + offsetof(IoControlBlock, Buffer), Host + offsetof(IoControlBlock, Buffer), Buffer, Storage)) {
-+        break;
++      uint64_t Submitted = Host;
++      if (Buffer != Block.Buffer) {
++        Block.Key = 0;
++        Block.Buffer = Buffer;
++        Submitted = ClaimIoCopy(Block, Context, List[Usable]);
++        if (Submitted == 0) {
++          Refused = true;
++          break;
++        }
++        if (FaultSafeUserMemAccess::CopyToUser(reinterpret_cast<void*>(Host + offsetof(IoControlBlock, Key)), &Block.Key, sizeof(Block.Key)) != 0) {
++          ReleaseIoCopies(&Submitted, 1);
++          break;
++        }
 +      }
 +      if (Vectored) {
 +        Vectors += Block.Bytes;
 +      }
-+      Changed = Changed || Host != List[Usable];
-+      List[Usable] = Host;
++      Storage->IoCopies.push_back(Submitted != Host ? Submitted : 0);
++      Changed = Changed || Submitted != List[Usable];
++      List[Usable] = Submitted;
 +    }
 +    if (Usable == 0) {
-+      ReleaseSlot(Storage);
 +      return Refused ? -EAGAIN : -EFAULT;
 +    }
 +    if (Changed) {
@@ -2191,7 +2105,6 @@ index 0000000..fa73c20
 +    ::munmap(Host, Size);
 +    return Result;
 +  }
-+  ReconcilePending();
 +  return Address;
 +}
 +
@@ -2206,17 +2119,12 @@ index 0000000..fa73c20
 +  BeginWrite();
 +  const int Result = UnmapLocked(Address, Size);
 +  EndWrite();
-+  ReconcilePending();
 +  return Result;
 +}
 +
 +uint64_t Protect(uint64_t Address, uint64_t Length, int Prot) {
-+  uint64_t Result = RestoreBeforeProtect(Address, Length, Prot);
-+  if (Result != 0) {
-+    return Result;
-+  }
 +  BeginWrite();
-+  Result = ApplyToRegionsLocked(Address, Length, -ENOMEM, [](void*, uint64_t, uint32_t) { return 0; });
++  uint64_t Result = ApplyToRegionsLocked(Address, Length, -ENOMEM, [](void*, uint64_t, uint32_t) { return 0; });
 +  if (Result == 0) {
 +    Result = SplitLocked(Address, Length);
 +  }
@@ -2231,7 +2139,6 @@ index 0000000..fa73c20
 +    CoalesceLocked(Address, Address + std::min(FEXCore::AlignUp(Length, FEXCore::Utils::FEX_PAGE_SIZE), TaskTop - Address));
 +  }
 +  EndWrite();
-+  ReconcilePending();
 +  return Result;
 +}
 +
@@ -2295,10 +2202,7 @@ index 0000000..fa73c20
 +
 +uint64_t TranslateSyscallArguments(uint64_t Syscall, uint64_t* Args, uint32_t NumArgs, ArgumentStorage* Storage) {
 +  if (Count.load(std::memory_order_relaxed) == 0) [[likely]] {
-+    if (Syscall == x64::SYSCALL_x64_io_submit && PendingCount.load(std::memory_order_acquire) != 0) {
-+      auto lk = FEXCore::MaskSignalsAndLockMutex<std::shared_lock>(FEX::HLE::_SyscallHandler->VMATracking.Mutex, ~HeldSignalMask());
-+      ReconcilePending();
-+    }
++    TrackIoCopies(Syscall, Args, Args, Storage);
 +    return 0;
 +  }
 +  if (Syscall >= Layouts.size()) {
@@ -2319,6 +2223,7 @@ index 0000000..fa73c20
 +      return -EFAULT;
 +    }
 +  }
++  TrackIoCopies(Syscall, Guest, Args, Storage);
 +  if (Used < 6) {
 +    return 0;
 +  }
@@ -2328,8 +2233,8 @@ index 0000000..fa73c20
 +  case VectorKind::ReceivedMessage: return TranslateMessage(&Args[1], true, Storage);
 +  case VectorKind::SentMessageArray: return TranslateMessages(Args, false, Storage);
 +  case VectorKind::ReceivedMessageArray: return TranslateMessages(Args, true, Storage);
-+  case VectorKind::IoSubmit: return TranslateIoSubmit(&Args[1], &Args[2], Storage);
-+  case VectorKind::IoEvents: Storage->Events = Guest[3]; return 0;
++  case VectorKind::IoSubmit: return TranslateIoSubmit(Args[0], &Args[1], &Args[2], Storage);
++  case VectorKind::IoEvents: return 0;
 +  case VectorKind::PageList: return TranslatePageList(Args, Storage);
 +  case VectorKind::FutexWaiters: return TranslateWaiters(&Args[0], static_cast<uint32_t>(Args[1]), Storage);
 +  case VectorKind::FutexRequeue: return TranslateWaiters(&Args[0], 2, Storage);
@@ -2346,44 +2251,6 @@ index 0000000..fa73c20
 +  return 0;
 +}
 +
-+void ReconcileRestores() {
-+  ReconcilePending();
-+}
-+
-+uint64_t RestoreBeforeProtect(uint64_t Address, uint64_t Length, int Prot) {
-+  ReconcilePending();
-+  if (Prot == PROT_NONE || PendingCount.load(std::memory_order_acquire) == 0) {
-+    return 0;
-+  }
-+  const auto End = FEXCore::AlignUp(Address + Length, FEXCore::Utils::FEX_PAGE_SIZE);
-+  auto lk = FEXCore::MaskSignalsAndLockMutex(PendingMutex, ~HeldSignalMask());
-+  uint64_t Result = 0;
-+  fextl::vector<PendingRestore> Left;
-+  for (auto& Pending : PendingRestores) {
-+    fextl::vector<SavedWord> Kept;
-+    for (auto Saved = Pending.Words.rbegin(); Saved != Pending.Words.rend(); ++Saved) {
-+      bool Restored = false;
-+      if (Result == 0 && Saved->Address < End && Saved->Address + sizeof(Saved->Value) > Address) {
-+        Result = RestoreInWindow(*Saved, &Restored);
-+        if (Result == 0 && !Restored) {
-+          Result = -ENOMEM;
-+        }
-+      }
-+      if (!Restored) {
-+        Kept.push_back(*Saved);
-+      }
-+    }
-+    std::reverse(Kept.begin(), Kept.end());
-+    Pending.Words = std::move(Kept);
-+    if (!Pending.Words.empty()) {
-+      Left.push_back(std::move(Pending));
-+    }
-+  }
-+  PendingRestores = std::move(Left);
-+  PendingCount.store(PendingRestores.size(), std::memory_order_release);
-+  return Result;
-+}
-+
 +bool HoldsMappings(FEXCore::Core::InternalThreadState* Thread) {
 +  return FEX::HLE::ThreadManager::GetStateObjectFromFEXCoreThread(Thread)->HighMemoryTrap.Mappings.Held;
 +}
@@ -2397,14 +2264,13 @@ index 0000000..fa73c20
 +      }
 +    }
 +  } Socket {std::exchange(Storage->Socket, -1)};
-+  if (!Storage->Restores.empty()) {
-+    auto lk = FEXCore::MaskSignalsAndLockMutex<std::shared_lock>(FEX::HLE::_SyscallHandler->VMATracking.Mutex, ~HeldSignalMask());
-+    RestoreWords(&Storage->Restores);
-+    if (!Storage->Restores.empty()) {
-+      KeepPending(Storage);
-+    }
++  if (!Storage->IoCopies.empty()) {
++    const auto Submitted = FEX::HLE::HasSyscallError(Result) ? 0 : std::min<uint64_t>(Result, Storage->IoCopies.size());
++    ReleaseIoCopies(Storage->IoCopies.data() + Submitted, Storage->IoCopies.size() - Submitted);
 +  }
-+  ReleaseSlot(Storage);
++  if (Storage->Destroying && Result == 0) {
++    ReleaseContext(Storage->DestroyedContext);
++  }
 +  if (Storage->GuestCapabilityHeader != 0 && Storage->CapabilityHeader[0] != Storage->CapabilityVersion &&
 +      !CopyToGuest(Storage->GuestCapabilityHeader, &Storage->CapabilityHeader[0], sizeof(Storage->CapabilityHeader[0]))) {
 +    return -EFAULT;
@@ -2412,14 +2278,14 @@ index 0000000..fa73c20
 +  if (FEX::HLE::HasSyscallError(Result)) {
 +    return Result;
 +  }
-+  if (Storage->Events != 0) {
++  if (Storage->Events != 0 && (Count.load(std::memory_order_acquire) != 0 || IoCopyCount.load(std::memory_order_acquire) != 0)) {
 +    for (uint64_t i = 0; i < Result; ++i) {
 +      const auto Field = Storage->Events + i * IoEventSize + IoEventObjectOffset;
 +      uint64_t Object {};
 +      if (!CopyFromGuest(&Object, Field, sizeof(Object))) {
 +        break;
 +      }
-+      if (const auto Guest = ToGuest(Object); Guest != Object) {
++      if (const auto Guest = ReportedObject(Object); Guest != Object) {
 +        static_cast<void>(CopyToGuest(Field, &Guest, sizeof(Guest)));
 +      }
 +    }
@@ -2643,10 +2509,10 @@ index 0000000..fa73c20
 +} // namespace FEX::HLE::GuestHighMemory
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
 new file mode 100644
-index 0000000..a73d88e
+index 0000000..9091b27
 --- /dev/null
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,57 @@
 +#pragma once
 +
 +#include <FEXCore/fextl/vector.h>
@@ -2665,13 +2531,6 @@ index 0000000..a73d88e
 +}
 +
 +namespace FEX::HLE::GuestHighMemory {
-+struct SavedWord {
-+  uint64_t Address;
-+  uint64_t Host;
-+  uint64_t Value;
-+  uint64_t Patched;
-+};
-+
 +struct ArgumentStorage {
 +  struct iovec Inline[8];
 +  fextl::vector<struct iovec> Heap;
@@ -2682,14 +2541,15 @@ index 0000000..a73d88e
 +  uint64_t GuestMessages {};
 +  bool ReceivedMessages {};
 +  int Socket {-1};
-+  bool PendingSlot {};
 +  int SendFlags {};
 +  uint32_t CapabilityHeader[2] {};
 +  uint32_t CapabilityVersion {};
 +  uint64_t GuestCapabilityHeader {};
 +  fextl::vector<uint64_t> Words;
-+  fextl::vector<SavedWord> Restores;
++  fextl::vector<uint64_t> IoCopies;
 +  uint64_t Events {};
++  uint64_t DestroyedContext {};
++  bool Destroying {};
 +};
 +
 +bool Contains(uint64_t Address);
@@ -2704,8 +2564,6 @@ index 0000000..a73d88e
 +void MarkCode(uint64_t Address, uint64_t Length);
 +uint64_t TranslateSyscallArguments(uint64_t Syscall, uint64_t* Args, uint32_t Count, ArgumentStorage* Storage);
 +uint64_t FinishSyscallArguments(uint64_t Result, ArgumentStorage* Storage);
-+void ReconcileRestores();
-+uint64_t RestoreBeforeProtect(uint64_t Address, uint64_t Length, int Prot);
 +bool HoldsMappings(FEXCore::Core::InternalThreadState* Thread);
 +bool HandleFault(FEXCore::Core::InternalThreadState* Thread, int Signal, void* Info, void* UContext);
 +bool HandleBusFault(FEXCore::Core::InternalThreadState* Thread, int Signal, void* Info, void* UContext);
@@ -2869,7 +2727,7 @@ index 9397c9e..6095bf3 100644
  
      if (Result != -1) {
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
-index f9e85a2..1781c0a 100644
+index f9e85a2..2dff836 100644
 --- a/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
 @@ -21,6 +21,7 @@ $end_info$
@@ -2960,7 +2818,7 @@ index f9e85a2..1781c0a 100644
        auto rv = mprotect((void*)(MapBase + (OverlapBase - OffsetBase)), OverlapTop - OverlapBase, PROT_READ);
        LogMan::Throw::AFmt(rv == 0, "mprotect({}, {}) failed", OverlapBase, OverlapTop - OverlapBase);
      }
-@@ -429,11 +453,17 @@ void* SyscallHandler::GuestMmap(bool Is64Bit, FEXCore::Core::InternalThreadState
+@@ -429,6 +453,11 @@ void* SyscallHandler::GuestMmap(bool Is64Bit, FEXCore::Core::InternalThreadState
          return reinterpret_cast<void*>(Result);
        }
        LOGMAN_THROW_A_FMT(Is64Bit || (Result >> 32) == 0 || (Result >> 32) == 0xFFFFFFFF, "values must fit to 32 bits");
@@ -2972,13 +2830,7 @@ index f9e85a2..1781c0a 100644
      } else {
        Result = reinterpret_cast<uint64_t>(::mmap(reinterpret_cast<void*>(addr), length, prot, flags, fd, offset));
        if (Result == ~0ULL) {
-         return reinterpret_cast<void*>(-errno);
-       }
-+      FEX::HLE::GuestHighMemory::ReconcileRestores();
-     }
- 
-     LateMetadata = TrackMmap(Thread, Result, length, prot, flags, fd, offset, CachedSection);
-@@ -483,9 +513,17 @@ uint64_t SyscallHandler::GuestMunmap(bool Is64Bit, FEXCore::Core::InternalThread
+@@ -483,9 +512,16 @@ uint64_t SyscallHandler::GuestMunmap(bool Is64Bit, FEXCore::Core::InternalThread
        if (Addr > X86_64TaskSizeMax || Size > X86_64TaskSizeMax - Addr || (length != 0 && Size == 0)) {
          return -EINVAL;
        }
@@ -2995,11 +2847,10 @@ index f9e85a2..1781c0a 100644
 +        if (Result == -1) {
 +          return -errno;
 +        }
-+        FEX::HLE::GuestHighMemory::ReconcileRestores();
        }
        if (reinterpret_cast<uintptr_t>(addr) < 0x1'0000'0000ULL) {
          Get32BitAllocator()->TrackUnmapped(addr, length);
-@@ -511,10 +549,15 @@ uint64_t SyscallHandler::GuestMremap(bool Is64Bit, FEXCore::Core::InternalThread
+@@ -511,6 +547,10 @@ uint64_t SyscallHandler::GuestMremap(bool Is64Bit, FEXCore::Core::InternalThread
    {
      auto lk = FEXCore::GuardSignalDeferringSection(VMATracking.Mutex, Thread);
      if (Is64Bit) {
@@ -3010,12 +2861,7 @@ index f9e85a2..1781c0a 100644
        Result = reinterpret_cast<uint64_t>(::mremap(old_address, old_size, new_size, flags, new_address));
        if (Result == -1) {
          return -errno;
-       }
-+      FEX::HLE::GuestHighMemory::ReconcileRestores();
-     } else {
-       Result = reinterpret_cast<uint64_t>(Get32BitAllocator()->Mremap(old_address, old_size, new_size, flags, new_address));
-       if (FEX::HLE::HasSyscallError(Result)) {
-@@ -602,9 +645,20 @@ uint64_t SyscallHandler::GuestMprotect(FEXCore::Core::InternalThreadState* Threa
+@@ -602,9 +642,16 @@ uint64_t SyscallHandler::GuestMprotect(FEXCore::Core::InternalThreadState* Threa
        }
      }
  
@@ -3028,10 +2874,6 @@ index f9e85a2..1781c0a 100644
 +        return Result;
 +      }
 +    } else {
-+      Result = FEX::HLE::GuestHighMemory::RestoreBeforeProtect(reinterpret_cast<uint64_t>(addr), len, prot);
-+      if (FEX::HLE::HasSyscallError(Result)) {
-+        return Result;
-+      }
 +      Result = ::mprotect(addr, len, prot);
 +      if (Result == -1) {
 +        return -errno;
