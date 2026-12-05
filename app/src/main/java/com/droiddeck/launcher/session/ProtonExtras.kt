@@ -10,6 +10,7 @@ import com.droiddeck.launcher.core.FileUtils
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.runtime.NativeGuest
 import com.droiddeck.launcher.storage.SteamStorage
+import com.droiddeck.launcher.stores.steam.SteamClient
 import java.io.File
 import java.util.Locale
 import org.json.JSONArray
@@ -125,7 +126,9 @@ object ProtonExtras {
     }
 
     private fun antiCheatRuntimeInstalled(context: Context): Boolean =
-        antiCheatRuntimeIn(ComponentsManager.libraryRoots(context))
+        antiCheatRuntimeIn(listOf("arm64", SteamClient.X86_64).flatMap { arch ->
+            runCatching { SteamClient.libraries(context, arch).map { it.host } }.getOrDefault(emptyList())
+        })
 
     internal fun antiCheatRuntimeIn(libraries: List<File>): Boolean = libraries.any { library ->
         ANTICHEAT_RUNTIMES.any { File(library, "steamapps/appmanifest_$it.acf").isFile }
@@ -242,8 +245,8 @@ object ProtonExtras {
                 if (runCatching { ComponentsManager.carryOver(context, old, newest) }.onFailure { Log.w(TAG, "components of $old", it) }.isFailure) continue
                 if (runCatching { keepUserSettings(context, old, newest) }.onFailure { Log.w(TAG, "user settings of $old", it) }.isFailure) continue
                 if (runCatching { ProtonDefault.moveGames(context, setOf(old), newest) }.onFailure { Log.w(TAG, "per-game picks of $old", it) }.isFailure) continue
-                // DroidDeck-Bionic only: the guest finds no default for a deleted Bionic build and falls back to DroidDeck-Proton
-                if (tool.id == BIONIC && runCatching { ProtonDefault.moveDefault(context, setOf(old), newest) }.onFailure { Log.w(TAG, "default pick of $old", it) }.isFailure) continue
+                // DroidDeck-Bionic and the x86-64 build: the guest finds no default for a deleted build and falls back to DroidDeck-Proton
+                if ((tool.id == BIONIC || tool.id == ANTICHEAT) && runCatching { ProtonDefault.moveDefault(context, setOf(old), newest) }.onFailure { Log.w(TAG, "default pick of $old", it) }.isFailure) continue
                 if (deleteTool(context, old)) ComponentsManager.forgetProton(context, old)
                 else Log.w(TAG, "could not remove $old")
             }

@@ -327,7 +327,7 @@ object ComponentsManager {
     }
 
 
-    internal fun libraryRoots(context: Context): List<File> {
+    private fun libraryRoots(context: Context): List<File> {
         val roots = mutableListOf(steam(context))
         val vdf = File(steam(context), "steamapps/libraryfolders.vdf")
         runCatching {
