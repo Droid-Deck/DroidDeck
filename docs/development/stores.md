@@ -345,6 +345,48 @@ GOG uploads stage their gzip body in the app's cache folder, which is created if
   savesync data storage with signed read and write links (`EpicCloud` → `EpicSaveSync` → the Rust
   `epic/savesync.rs`; the template's root token and `{EpicId}` / `{AppName}` are read by
   `EpicSaveTemplate`).
+- **Epic clouds come in two forms:** the engine's `cloud.list` answers with a `mode` field - "raw"
+  when the cloud keeps only plain save files, downloaded and uploaded one signed link at a time as
+  before, and "manifest" when EGL's chunked machinery is present: a `manifests/*.manifest` per
+  snapshot (the lexicographically newest name is the newest snapshot) plus its chunks under
+  `ChunksV2`..`ChunksV5` and `*.chunk`.
+- **Epic manifest saves:** The engine assembles and verifies the newest snapshot in a fresh
+  directory under `cacheDir/epic-saves/<account hash>/<game id>/`. The app atomically updates
+  `manifest.json` to select the complete generation. A failed refresh leaves the previous
+  generation available offline. Each download reads from the generation it listed and verifies
+  the file's digest. A raw listing retires the manifest marker.
+- **Publishing:** The engine merges the changed saves into the base manifest, verifies the contents
+  of unchanged files, stages the packed bytes and uploads any new chunks. File-versus-directory
+  clashes and unsupported manifest names fail before uploading. Ambiguous case-only spellings
+  return `case-collision`; when the old spelling is gone, the rename is published under the new
+  name. Formats the publisher cannot write stay download-only. The UTC manifest timestamp comes
+  from the server's HTTP `Date` header, with the device clock as fallback. The engine checks the latest
+  manifest at the start and again before committing. A detected change returns `changed-in-cloud`
+  and keeps the dirty mark. A concurrent publish can still land between the last check and the PUT.
+  A failure before the PUT can leave unreferenced chunks. If the PUT is unacknowledged, the engine
+  looks up the exact manifest and checks its bytes. An unconfirmed result leaves the dirty mark.
+  A confirmed publish records the committed digests even if the app cannot activate its cache
+  generation. While a publish is pending, the previous marker is disabled so an interrupted or
+  unconfirmed commit cannot expose old cached saves as the latest snapshot.
+  "Keep local" uses the same publish path and clears the resolved conflicts on success.
+- **EGL's bookkeeping never syncs:** `EpicCloud.mechanical` refuses anything under `manifests/` or
+  `Chunks`/`ChunksV2..V5` (case-insensitively; the Rust side matches exact case) or ending in
+  `.chunk`, on the way up and the way down. The catalog's `CloudIncludeList` / `CloudExcludeList`
+  are cached (`cloud_include_<id>`, `cloud_exclude_<id>`) whenever the template is resolved with a
+  successful catalog lookup - and topped up on later syncs while the keys are missing, e.g. for
+  games older builds had cached with the template only - and applied by `EpicSaveRules` as
+  fnmatch globs, where `*` and `?` also match `/`.
+- **The old Epic layout migrates once:** builds before this downloaded manifest and chunk
+  bookkeeping into the save folder and baselined it; `migrateEpicManifest` (`cloud_epic_layout_<id>`)
+  backs up and deletes tracked files whose contents still match the old baseline. Empty parent
+  directories and obsolete baseline entries are removed. A failed deletion leaves the migration
+  pending, and untracked or modified files stay in the save folder.
+- **Syncs on one game are serialized:** each `store:id` pair owns a `ReentrantLock`; a second sync
+  that cannot take it answers at once with `reason=busy` (which is not a final skip - see below),
+  and `prefetchEpic` takes the same lock, skipping when a sync holds it.
+- **The Epic snapshot warms before launch:** `prefetchEpic` mirrors the manifest of every installed
+  Epic game with cloud saves on, in the main process only, so the first launch does not wait for
+  the mirror.
 - **Which launches:** `droiddeck-store-launch` recognises a store game by the launcher .bat Steam runs
   or, for a game without one (most GOG games), by its exe - the folders above it are searched for
   the sidecar.
@@ -357,7 +399,9 @@ GOG uploads stage their gzip body in the app's cache folder, which is created if
   session's end (`trigger=session-end`, after teardown, reading the prefix directly) or the app's
   next start for a mark a killed app left (`trigger=recovery`, not while a session runs). The mark
   goes only after an upload that went through or a final skip (off, no cloud saves, no baseline,
-  not installed, nothing local).
+  not installed, nothing local, upload unsupported). `busy` is deliberately not a
+  final skip: the lock holder is a transient sync, so the mark stays for the next exit,
+  session-end or recovery upload to retry.
 - **Per game:** a GOG or Epic game's hero button reads "Cloud saves" and opens its saves view: the
   Cloud saves switch (on; the sidecar's `"cloud"`, read by both launch paths), the last sync,
   Upload / Download and the conflict actions, or "No cloud saves".
