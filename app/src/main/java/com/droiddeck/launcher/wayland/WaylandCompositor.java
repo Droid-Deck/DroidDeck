@@ -470,6 +470,9 @@ public final class WaylandCompositor {
 
     public static native void nativeSetFrameGenPacer(boolean on);
 
+    /** Opt-in compositor GPU priority; read when the compositor creates its Vulkan device, so set it before it starts. */
+    public static native void nativeSetCompositorGpuPriority(boolean on);
+
     public static native void nativeSetLsfgCachePath(String path);
 
     public static native void nativeSetLsfgNpu(boolean on, String dspDir, String paramsDir);

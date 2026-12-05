@@ -15,6 +15,8 @@ void vk_present_set_driver_fallback(int allow);
 
 void vk_present_set_window(ANativeWindow *window);
 int vkp_apply_window_request(void);
+/* Opt-in compositor GPU priority, read when the compositor creates its Vulkan device (session start). */
+void vkp_present_set_gpu_priority(int on);
 
 int vkp_quest_layer_presentation(void);
 
