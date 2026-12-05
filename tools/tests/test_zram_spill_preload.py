@@ -180,16 +180,26 @@ int main(int argc, char **argv) {
     }
   }
   int stale = argc > 3 && !strcmp(argv[3], "stale");
-  if (stale) put(".resume", "1");  // resumed already: the request below comes too late
-  put(".hold", "4 0");
+  long stale_ack = 0, stale_ran = 0;
+  if (stale) {
+    put(".resume", "1");  // resumed already: this request comes too late
+    put(".hold", "4 0");
+    kill(child, SIGURG);
+    stale_ack = wait_for(".ack.", child, 2000);
+    long at = shared->progress;
+    nap(500);
+    stale_ran = shared->progress - at;
+  }
+  // a request asked under the current count, which the same handler answers
+  put(".hold", stale ? "4 1" : "4 0");
   kill(child, SIGURG);
-  long spilled = wait_for(".ack.", child, stale ? 2000 : 20000);
+  long spilled = wait_for(".ack.", child, 20000);
   long after = rss_kb(child);
   shared->quiet = 0;
   long frozen_at = shared->progress;
   nap(500);
   long frozen_now = shared->progress;
-  put(".resume", "1");
+  put(".resume", stale ? "2" : "1");
   long restored = spilled > 0 ? wait_for(".restored.", child, 20000) : 0;
   for (int waited = 0; shared->progress == frozen_now && waited < 10000; waited += 10) nap(10);
   long resumed = shared->progress;
@@ -197,9 +207,10 @@ int main(int argc, char **argv) {
   shared->stop = 1;
   int status = 0;
   waitpid(child, &status, 0);
-  printf("before=%ld after=%ld back=%ld spilled=%ld restored=%ld frozen=%ld resumed=%ld errors=%ld exit=%d\n",
+  printf("before=%ld after=%ld back=%ld spilled=%ld restored=%ld frozen=%ld resumed=%ld errors=%ld exit=%d "
+         "stale=%ld stale_ran=%ld\n",
          before, after, back, spilled, restored, frozen_now - frozen_at, resumed - frozen_now, shared->errors,
-         WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status));
+         WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status), stale_ack, stale_ran);
   return 0;
 }
 """
@@ -264,8 +275,11 @@ class ZramSpillPreloadTest(unittest.TestCase):
     def test_a_request_that_arrives_after_the_resume_is_dropped(self):
         r = self.run_spill("stale")
         self.assertEqual(r["exit"], 0)
-        self.assertLess(r["spilled"], 0)  # no answer: nothing was held or written
-        self.assertGreater(r["frozen"], 0)  # it kept running throughout
+        self.assertLess(r["stale"], 0)  # no answer: nothing was held or written
+        self.assertGreater(r["stale_ran"], 0)  # it kept running throughout
+        # the next request, asked under the current count, is answered by the same handler
+        self.assertGreaterEqual(r["spilled"], 0)
+        self.assertGreater(r["resumed"], 0)
         self.assertEqual(r["errors"], 0)
 
     def test_a_process_that_cannot_be_traced_falls_back_to_zram(self):
