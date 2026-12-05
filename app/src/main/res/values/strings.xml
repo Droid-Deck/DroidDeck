@@ -1042,6 +1042,9 @@
     <string name="setup_orientation_landscape">Landscape</string>
     <string name="setup_orientation_reverse">Reverse landscape</string>
     <string name="setup_fullscreen">Fullscreen</string>
+    <string name="setup_launcher_fullscreen">Launcher fullscreen</string>
+    <string name="setup_session_fullscreen">Session fullscreen</string>
+    <string name="setup_fullscreen_landscape_only">Landscape only</string>
     <string name="setup_fullscreen_on">Hides the Android status and navigation bars</string>
     <string name="setup_fullscreen_off">Shows the Android status and navigation bars</string>
     <string name="setup_page_swipe">Swipe between pages</string>
