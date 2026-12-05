@@ -532,12 +532,14 @@ static void logstats(const char *tag) {
 /* ---- patching ---- */
 
 static volatile int plock, patch_enabled, stats, seccomp_filter_installed;
+static volatile int app_action_publisher_lock;
 /* A per-thread guard prevents recursive acquisition from a nested SIGILL. */
 static __thread volatile sig_atomic_t patching;
 
-/* A fork child may inherit a lock owned by a vanished thread. */
+/* A fork child may inherit locks owned by vanished threads. */
 static void reset_patch_lock_after_fork(void) {
     __atomic_store_n(&plock, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&app_action_publisher_lock, 0, __ATOMIC_RELEASE);
     patching = 0;
 }
 #define FUTEX_WAIT_PRIVATE 128
@@ -633,7 +635,6 @@ static struct app_action early_app_action;
 static struct app_action app_action_slots[APP_ACTION_SLOTS];
 static unsigned char app_action_state[APP_ACTION_SLOTS]; /* 0 free, 1 reserved, 2 published */
 static volatile unsigned int app_action_readers;
-static volatile int app_action_publisher_lock;
 static struct app_action *volatile current_app_action = &default_app_action;
 struct ksa { void *h; unsigned long f; void *restorer; uint64_t mask; };
 static struct ksa early_previous;
@@ -645,11 +646,9 @@ static void load_app_action(struct app_action *out) {
     __atomic_sub_fetch(&app_action_readers, 1, __ATOMIC_RELEASE);
 }
 static int publish_app_action(void *h, unsigned long flags, const sigset_t *mask, int valid) {
-    /* Serialize publishers so a slot cannot become current between the
-       reclamation check and its reuse. Readers never take this lock. */
-    while (__atomic_exchange_n(&app_action_publisher_lock, 1, __ATOMIC_ACQUIRE))
-        while (__atomic_load_n(&app_action_publisher_lock, __ATOMIC_RELAXED)) { }
-
+    /* Reserve a private slot before writing it. Publishers never wait: a
+       nested SIGILL handler must be able to publish while an outer call is
+       suspended. */
     int slot = -1;
     for (int i = 0; i < APP_ACTION_SLOTS; i++) {
         unsigned char expected = 0;
@@ -664,19 +663,14 @@ static int publish_app_action(void *h, unsigned long flags, const sigset_t *mask
         for (int i = 0; i < APP_ACTION_SLOTS; i++) {
             if (&app_action_slots[i] == current) continue;
             unsigned char expected = 2;
-            if (__atomic_compare_exchange_n(&app_action_state[i], &expected, 0, 0,
+            if (__atomic_compare_exchange_n(&app_action_state[i], &expected, 1, 0,
                                             __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
-                expected = 0;
-                if (__atomic_compare_exchange_n(&app_action_state[i], &expected, 1, 0,
-                                                __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
-                    slot = i;
-                    break;
-                }
+                slot = i;
+                break;
             }
         }
     }
     if (slot < 0) {
-        __atomic_store_n(&app_action_publisher_lock, 0, __ATOMIC_RELEASE);
         errno = ENOMEM;
         return -1;
     }
@@ -684,7 +678,6 @@ static int publish_app_action(void *h, unsigned long flags, const sigset_t *mask
     next->h = h; next->f = flags; next->mask = *mask; next->valid = valid;
     __atomic_store_n(&current_app_action, next, __ATOMIC_RELEASE);
     __atomic_store_n(&app_action_state[slot], 2, __ATOMIC_RELEASE);
-    __atomic_store_n(&app_action_publisher_lock, 0, __ATOMIC_RELEASE);
     return 0;
 }
 static void reset_app_action(void) {
