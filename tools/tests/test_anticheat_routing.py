@@ -99,6 +99,17 @@ class AntiCheatRoutingTest(unittest.TestCase):
                 _, routed = self.launch()
                 self.assertEqual(routed["argv"][1], str(tool / "proton"))
 
+    def test_a_game_with_both_kinds_uses_whichever_runtime_is_installed(self):
+        for installed, key in (("Proton BattlEye Runtime", "be"), ("Proton EasyAntiCheat Runtime", "eac")):
+            with self.subTest(installed=installed):
+                self.setUp()
+                self.file("BattlEye/BEService_x64.exe")
+                self.file("Project/Binaries/Win64/EasyAntiCheat/Settings.json")
+                tool = self.tool("DroidDeck-Proton-11.0-1-x86_64")
+                runtime = self.runtime(installed, "beclient_x64.so" if key == "be" else "easyanticheat_x64.so")
+                _, routed = self.launch()
+                self.assertEqual((routed["argv"][1], routed[key]), (str(tool / "proton"), str(runtime)))
+
     def test_a_runtime_already_set_with_files_is_kept(self):
         self.file("EasyAntiCheat/Settings.json")
         self.tool("DroidDeck-Proton-11.0-1-x86_64")
