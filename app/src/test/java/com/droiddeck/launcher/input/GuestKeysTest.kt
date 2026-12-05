@@ -40,6 +40,14 @@ class GuestKeysTest {
         }
     }
 
+    @Test fun softControlTextMapsToEditingKeys() {
+        assertArrayEquals(intArrayOf(28, 28, 14, 111, 15), GuestKeys.softControlKeys("\r\n\b\u007f\t"))
+    }
+
+    @Test fun textWithAnyPrintableCharacterIsNotSoftControl() {
+        for (text in listOf("", "a", "line\n", "\b中", " ")) assertNull(GuestKeys.softControlKeys(text))
+    }
+
     @Test fun normalizedEscapePreservesRepeatAndCancellation() {
         val event = KeyEvent(10, 20, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK,
             3, 0, 43, 1, KeyEvent.FLAG_CANCELED, InputDevice.SOURCE_KEYBOARD)

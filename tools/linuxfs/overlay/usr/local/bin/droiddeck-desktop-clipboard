@@ -6,7 +6,7 @@ if [ -n "${DD_ANDROID_CLIPBOARD:-}" ]; then
   children+=("$!")
 fi
 if [ -n "${DD_LAUNCH_DIR:-}" ] && [ -x /usr/local/bin/droiddeck-text-input ]; then
-  /usr/local/bin/droiddeck-text-input "$DD_LAUNCH_DIR/text-input.sock" &
+  /usr/local/bin/droiddeck-text-input "$DD_LAUNCH_DIR/text-input.sock" "$DD_LAUNCH_DIR/ime-text.sock" &
   children+=("$!")
 fi
 [ "${#children[@]}" -gt 0 ] || exit 0
