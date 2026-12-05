@@ -373,7 +373,7 @@ object AutoComponents {
 
 
     private const val FINDINGS = "wincomp-findings.json"
-    private const val DETECTORS = "d3"
+    private const val DETECTORS = "d4"
 
     internal fun signature(context: Context, game: Library.SteamGame): String {
         val folder = game.gameFiles
