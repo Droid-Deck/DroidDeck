@@ -49,6 +49,8 @@ struct WlFsr4Pipeline {
     WlSgsr2Gpu *sgsr2_gpu;
     int sgsr2_gpu_tried;
     int last_engine;
+    int turnip;              /* -1 = not asked yet */
+    int full_dx12_logged;
 
     // Smart Automatic controller state
     pthread_mutex_t auto_mu;
@@ -200,6 +202,7 @@ WlFsr4Pipeline *wl_fsr4_pipe_create(const WlVkDispatch *vk) {
     if (!p) return NULL;
     p->vk = *vk;
     p->last_engine = -1;
+    p->turnip = -1;
     p->auto_cur_backend = WL_FSR_BACKEND_FSR3_GPU;
     pthread_mutex_init(&p->auto_mu, NULL);
     return p;
@@ -796,6 +799,34 @@ static int run_fsr411_full(WlFsr4Pipeline *p, VkCommandBuffer cb,
     return 0;
 }
 
+// FSR 4.1.1 Full writes a black frame in D3D12 games on Turnip (Red Magic 12 Pro A850 Dec 2026, Elite A830 Nov 2026;
+// 0 coloured pixels in 9/9 shots of the XeSS DX12 sample, GPU and NPU) while Vulkan games show it (XeSS Vulkan sample).
+// FSR 4.1.2 Lite stands in there; DROIDDECK_UPSCALE_FULL_ON_TURNIP=1 runs Full anyway, for testing.
+static int full_black_here(WlFsr4Pipeline *p, const WlFsr4FrameDesc *frame) {
+    switch (frame->api_source) {
+        case WLFSR4_API_FFX_DX12: case WLFSR4_API_NGX_DX12: case WLFSR4_API_XESS_DX12:
+        case WLFSR4_API_FSR3_DX12: case WLFSR4_API_FSR2_DX12: break;
+        default: return 0;
+    }
+    if (p->turnip < 0) {
+        VkPhysicalDeviceDriverProperties drv = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES };
+        VkPhysicalDeviceProperties2 dp2 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &drv };
+        p->turnip = 0;
+        if (p->vk.GetPhysicalDeviceProperties2) {
+            p->vk.GetPhysicalDeviceProperties2(p->vk.phys_dev, &dp2);
+            p->turnip = drv.driverID == VK_DRIVER_ID_MESA_TURNIP;
+        }
+    }
+    if (!p->turnip) return 0;
+    const char *force = dd_upscale_env("FULL_ON_TURNIP");
+    if (force && force[0] == '1') return 0;
+    if (!p->full_dx12_logged) {
+        p->full_dx12_logged = 1;
+        F4_LOGW("FSR 4.1.1 Full off for D3D12 on Turnip (black frame) - FSR 4.1.2 Lite stands in");
+    }
+    return 1;
+}
+
 static int run_fsr412_lite(WlFsr4Pipeline *p, VkCommandBuffer cb,
                            const WlFsr4FrameDesc *frame,
                            VkImage src_img, VkFormat src_fmt, uint32_t cw, uint32_t ch,
@@ -1022,7 +1053,7 @@ int wl_fsr4_pipe_dispatch(WlFsr4Pipeline *p, VkCommandBuffer cb,
                                    sharpness, 1, "FSR3.1-GPU (SGSR2 fallback)", "sgsr2_unavailable", res);
         }
     } else if (backend == WL_FSR_BACKEND_FSR4_1_FULL_NPU) {
-        if (run_fsr411_full(p, cb, frame, src_img, src_fmt,
+        if (!full_black_here(p, frame) && run_fsr411_full(p, cb, frame, src_img, src_fmt,
                             dep_img, dep_fmt, mv_img, mv_fmt, exp_img, exp_fmt,
                             dst_img, dst_fmt, dst_usage, ow, oh,
                             1 /* NPU */, npu_sync, sharpness, res) == 2) {
@@ -1039,7 +1070,7 @@ int wl_fsr4_pipe_dispatch(WlFsr4Pipeline *p, VkCommandBuffer cb,
                                    sharpness, 1, "FSR3.1-GPU (fallback)", res->reason, res);
         }
     } else if (backend == WL_FSR_BACKEND_FSR4_1_FULL_GPU) {
-        if (run_fsr411_full(p, cb, frame, src_img, src_fmt,
+        if (!full_black_here(p, frame) && run_fsr411_full(p, cb, frame, src_img, src_fmt,
                             dep_img, dep_fmt, mv_img, mv_fmt, exp_img, exp_fmt,
                             dst_img, dst_fmt, dst_usage, ow, oh,
                             0 /* GPU */, 0, sharpness, res) == 2) {

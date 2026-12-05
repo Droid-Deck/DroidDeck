@@ -860,22 +860,6 @@ WlFsr411FullGpu *wl_fsr411_full_gpu_create(const WlVkDispatch *vk, const char *f
         return p;
     }
 
-    // On Turnip this descriptor-buffer path wrote a black frame in D3D12 games (Elite, Adreno 830, Nov 2026) while
-    // binding 11 (prepass/U-Net scratch) was left unbound; upstream now binds 11 next to 62. The Full GPU and NPU
-    // modes share this setup, so it runs by default; DROIDDECK_UPSCALE_FULL_OFF_ON_TURNIP=1 turns it off on Turnip
-    // again (FSR 4.1.2 Lite then stands in).
-    {
-        VkPhysicalDeviceDriverProperties drv = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES };
-        VkPhysicalDeviceProperties2 dp2 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &drv };
-        vk->GetPhysicalDeviceProperties2(vk->phys_dev, &dp2);
-        const char *off = dd_upscale_env("FULL_OFF_ON_TURNIP");
-        if (drv.driverID == VK_DRIVER_ID_MESA_TURNIP && off && off[0] == '1') {
-            snprintf(p->fail_reason, sizeof p->fail_reason, "full_off_on_turnip_lite_used");
-            F411_LOGW("FSR 4.1.1 Full off on Turnip (DROIDDECK_UPSCALE_FULL_OFF_ON_TURNIP=1) - FSR 4.1.2 Lite stands in");
-            return p;
-        }
-    }
-
     vk->GetPhysicalDeviceMemoryProperties(vk->phys_dev, &p->memp);
     memset(&p->db_props, 0, sizeof p->db_props);
     p->db_props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_PROPERTIES_EXT;
