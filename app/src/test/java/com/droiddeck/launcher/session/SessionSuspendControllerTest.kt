@@ -191,6 +191,30 @@ class SessionSuspendControllerTest {
         assertFalse(File(fixture.control.parentFile, ".dd-zram.resume").isFile)
     }
 
+    @Test fun aGuestThatFellBackToZramResumesWhenTheCountCannotBeWritten() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.spillFallsBack = true
+        fixture.controller.freeze(pageOut = true, spill = true) { assertTrue(it) }
+        File(fixture.control.parentFile, ".dd-zram.resume.new").mkdirs()
+        fixture.controller.resume { assertTrue(it) }
+        assertTrue(fixture.game.threads.none { it.state == 't' || it.state == 'T' })
+    }
+
+    @Test fun aRestoreThatFinishedLateDoesNotHoldBackTheNextResume() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.controller.freeze(pageOut = true, spill = true) { assertTrue(it) }
+        fixture.restoreDelayMs = 60_000L
+        fixture.controller.resume { assertFalse(it) }
+        fixture.restoreDelayMs = 0L
+        fixture.advance(1_000L)
+        assertTrue(File(fixture.control.parentFile, ".dd-zram.restored.$GAME").isFile)
+        fixture.spillFallsBack = true
+        fixture.controller.freeze(pageOut = true, spill = true) { assertTrue(it) }
+        fixture.controller.resume { assertTrue(it) }
+    }
+
     @Test fun aGuestThatCouldNotSpillIsReadBackFromZram() {
         val fixture = fixture(17)
         fixture.control.writeText("0")
@@ -679,6 +703,8 @@ class SessionSuspendControllerTest {
             }
             sync()
         }
+
+        fun advance(millis: Long) = sleep(millis)
 
         private fun sleep(millis: Long) {
             now += millis

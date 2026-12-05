@@ -319,7 +319,10 @@ internal class SessionSuspendController(
     // the resume counter changes; its acknowledgement is the kB it wrote, 0 when it paged out to zram instead.
     private fun spill(control: File, records: MutableMap<Pair<Int, Long>, ProcessRecord>, root: Int, helpers: List<Int>) {
         addSnapshot(records, root, helpers)
-        val targets = preloaded(records.values)
+        // A restore that finished after the last resume stopped waiting is counted before its marker goes; one
+        // still reading is not asked to spill again.
+        spilledTargets = spilledTargets.filterNot { readAck(ackFile(control, "restored", it)) != null || isGone(it) }
+        val targets = preloaded(records.values).filterNot { it in spilledTargets }
         if (targets.isEmpty()) return
         targets.forEach { ackFile(control, "ack", it).delete(); ackFile(control, "restored", it).delete() }
         val start = nowMillis()
@@ -333,11 +336,14 @@ internal class SessionSuspendController(
             sleep(PAGE_OUT_POLL_MS)
         }
         var total = 0L
+        val acks = targets.associateWith { readAck(ackFile(control, "ack", it)) }
         val written = targets.filter { record ->
-            val kb = readAck(ackFile(control, "ack", record)) ?: 0L
+            val kb = acks[record] ?: 0L
             total += kb
             kb > 0L
         }
+        // a process that answered 0 paged out to zram instead and has no spill to release
+        spillAsked = spillAsked.filterNot { acks[it] == 0L }
         spilledTargets = (spilledTargets + written).distinct()
         pagedOutTargets = (pagedOutTargets + targets.filterNot { it in written }).distinct()
         targets.forEach { ackFile(control, "ack", it).delete() }

@@ -32,6 +32,7 @@ struct shared {
   volatile long errors;
   volatile int stop;
   volatile int quiet;  // readers leave the blocks alone (a page-out they would undo is being measured)
+  volatile int quieted;  // readers that have stopped reading
 };
 
 static const char *ctl;
@@ -58,8 +59,19 @@ static void *work(void *arg) {
     pthread_sigmask(SIG_BLOCK, &set, NULL);
   }
   unsigned seed = (unsigned)id * 77u + 1u;
+  int idle = 0;
   while (!shared->stop) {
-    if (shared->quiet) continue;
+    if (shared->quiet) {
+      if (!idle) {
+        idle = 1;
+        __atomic_add_fetch(&shared->quieted, 1, __ATOMIC_RELEASE);
+      }
+      continue;
+    }
+    if (idle) {
+      idle = 0;
+      __atomic_sub_fetch(&shared->quieted, 1, __ATOMIC_RELEASE);
+    }
     if (!same(blocks[id], size, seed)) __atomic_add_fetch(&shared->errors, 1, __ATOMIC_RELAXED);
     __atomic_add_fetch(&shared->progress, 1, __ATOMIC_RELAXED);
   }
@@ -156,7 +168,10 @@ int main(int argc, char **argv) {
   }
   while (shared->progress < 50) nap(10);
   long before = rss_kb(child);
-  if (undumpable) shared->quiet = 1;
+  if (undumpable) {
+    shared->quiet = 1;
+    for (int waited = 0; __atomic_load_n(&shared->quieted, __ATOMIC_ACQUIRE) < THREADS && waited < 5000; waited += 1) nap(1);
+  }
   put(".hold", "4 0");
   kill(child, SIGURG);
   long spilled = wait_for(".ack.", child, 20000);
@@ -167,7 +182,7 @@ int main(int argc, char **argv) {
   long frozen_now = shared->progress;
   put(".resume", "1");
   long restored = spilled > 0 ? wait_for(".restored.", child, 20000) : 0;
-  nap(300);
+  for (int waited = 0; shared->progress == frozen_now && waited < 10000; waited += 10) nap(10);
   long resumed = shared->progress;
   long back = rss_kb(child);
   shared->stop = 1;
