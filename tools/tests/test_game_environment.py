@@ -101,6 +101,25 @@ class UpscalerSettingsTest(unittest.TestCase):
         self.assertEqual(b"MZ-xess", target.read_bytes())
         self.assertEqual(source.stat().st_ino, target.stat().st_ino)
 
+    def test_dlss_mode_puts_the_ngx_core_in_system32_and_refreshes_it(self):
+        prefix = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, prefix, True)
+        Path(prefix, "pfx/drive_c/windows/system32").mkdir(parents=True)
+        for name in ("_nvngx.dll", "nvngx.dll"):
+            Path(self.root, "bridges/x86_64-windows", name).write_bytes(b"MZ-v1")
+        MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "dlss"}, prefix)
+        core = Path(prefix, "pfx/drive_c/windows/system32/_nvngx.dll")
+        self.assertEqual(b"MZ-v1", core.read_bytes())
+        Path(self.root, "bridges/x86_64-windows/_nvngx.dll").unlink()
+        Path(self.root, "bridges/x86_64-windows/_nvngx.dll").write_bytes(b"MZ-v2")
+        MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "dlss"}, prefix)
+        self.assertEqual(b"MZ-v2", core.read_bytes())
+        other = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, other, True)
+        Path(other, "pfx/drive_c/windows/system32").mkdir(parents=True)
+        MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr"}, other)
+        self.assertFalse(Path(other, "pfx/drive_c/windows/system32/_nvngx.dll").exists())
+
     def test_a_game_started_on_xess_without_the_runtime_says_so(self):
         prefix = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, prefix, True)
