@@ -39,9 +39,11 @@ PRELUDE = r"""
 #include <initializer_list>
 #include <iterator>
 #include <mutex>
+#include <poll.h>
 #include <shared_mutex>
 #include <utility>
 #include <vector>
+#include <sys/eventfd.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
@@ -127,6 +129,36 @@ static int TestMprotect(void* Address, size_t Size, int Prot) {
   return mprotect(Address, Size, Prot);
 }
 #define mprotect TestMprotect
+static int AioSubmits;
+static uint64_t AioSubmitContext;
+static uint64_t AioSubmitBlock;
+static uint64_t AioDestroyed;
+template<typename T> static uint64_t SyscallWord(T Value) {
+  if constexpr (std::is_null_pointer_v<T>) {
+    return 0;
+  } else if constexpr (std::is_pointer_v<T>) {
+    return reinterpret_cast<uint64_t>(Value);
+  } else {
+    return static_cast<uint64_t>(Value);
+  }
+}
+template<typename... T> static long TestSyscall(long Number, T... Args) {
+  const uint64_t Words[] = {0, SyscallWord(Args)...};
+  if (Number == SYS_io_submit) {
+    ++AioSubmits;
+    AioSubmitContext = Words[1];
+    AioSubmitBlock = reinterpret_cast<const uint64_t*>(Words[3])[0];
+    errno = EINVAL;
+    return -1;
+  }
+  if (Number == SYS_io_destroy) {
+    AioDestroyed = Words[1];
+    errno = EINVAL;
+    return -1;
+  }
+  return syscall(Number, Args...);
+}
+#define syscall TestSyscall
 namespace FEXCore {
 template<template<typename> class LockType = std::unique_lock, typename MutexType>
 inline auto MaskSignalsAndLockMutex(MutexType& Mutex, uint64_t = ~0ULL) { return LockType<MutexType> {Mutex}; }
@@ -1028,6 +1060,7 @@ int main() {
   ArgumentStorage OldSubmit;
   uint64_t OldSubmitArgs[6] = {Replaced, 1, reinterpret_cast<uint64_t>(Submitted), 0, 0, 0};
   Call(Sys::SYSCALL_x64_io_submit, OldSubmitArgs, &OldSubmit);
+  const auto OldCopy = reinterpret_cast<const uint64_t*>(OldSubmitArgs[2])[0];
   FinishSyscallArguments(1, &OldSubmit);
   ArgumentStorage OldDestroy;
   uint64_t OldDestroyArgs[6] = {Replaced, 0, 0, 0, 0, 0};
@@ -1040,6 +1073,7 @@ int main() {
   ArgumentStorage NewSubmit;
   uint64_t NewSubmitArgs[6] = {Replaced, 1, reinterpret_cast<uint64_t>(Submitted), 0, 0, 0};
   Call(Sys::SYSCALL_x64_io_submit, NewSubmitArgs, &NewSubmit);
+  const auto NewCopy = reinterpret_cast<const uint64_t*>(NewSubmitArgs[2])[0];
   FinishSyscallArguments(1, &NewSubmit);
   ArgumentStorage StaleReap;
   uint64_t StaleReapArgs[6] = {Replaced, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
@@ -1048,7 +1082,8 @@ int main() {
   FinishSyscallArguments(0, &StaleReap);
   FailReap(Replaced, {0x49, reinterpret_cast<uint64_t>(&KeyB), 1, 0});
   FinishSyscallArguments(0, &OldDestroy);
-  Show("io_destroy_replacement_copies_kept", StaleSkipped && IoCopyCount.load() - ReplacedCopies == 1);
+  Show("io_destroy_replacement_copies_kept", StaleSkipped && IoCopyCount.load() - ReplacedCopies == 1 && OldCopy != NewCopy &&
+       !FindIoCopyLocked(OldCopy) && FindIoCopyLocked(NewCopy));
   ArgumentStorage ReplacementRetry;
   uint64_t ReplacementRetryArgs[6] = {Replaced, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
   Call(Sys::SYSCALL_x64_io_getevents, ReplacementRetryArgs, &ReplacementRetry);
@@ -1057,7 +1092,56 @@ int main() {
   uint64_t NewDestroyArgs[6] = {Replaced, 0, 0, 0, 0, 0};
   Call(Sys::SYSCALL_x64_io_destroy, NewDestroyArgs, &NewDestroy);
   FinishSyscallArguments(0, &NewDestroy);
-  Show("io_destroy_replacement_released", IoCopyCount.load() - ReplacedCopies);
+  Show("io_destroy_replacement_released", IoCopyCount.load() - ReplacedCopies + (FindIoCopyLocked(NewCopy) != nullptr));
+  uint32_t WakeRing[8] = {0, 128, 0, 0, 0xa10a10a1, 1, 0, 32};
+  const uint64_t Woken = reinterpret_cast<uint64_t>(WakeRing);
+  uint64_t WakeContext = Woken;
+  ArgumentStorage WakeSetup;
+  uint64_t WakeSetupArgs[6] = {128, reinterpret_cast<uint64_t>(&WakeContext), 0, 0, 0, 0};
+  Call(Sys::SYSCALL_x64_io_setup, WakeSetupArgs, &WakeSetup);
+  const bool SetupPrivate = WakeSetupArgs[1] == reinterpret_cast<uint64_t>(&WakeSetup.SetupId);
+  FinishSyscallArguments(0, &WakeSetup);
+  const auto WakeGeneration = AioContextsLocked()[Woken].Generation;
+  ArgumentStorage WakeRejected;
+  uint64_t WakeRejectedArgs[6] = {Woken, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
+  Call(Sys::SYSCALL_x64_io_getevents, WakeRejectedArgs, &WakeRejected);
+  FinishSyscallArguments(static_cast<uint64_t>(-EINVAL), &WakeRejected);
+  Show("io_setup_generation_kept", SetupPrivate && WakeGeneration != 0 && AioContextsLocked().count(Woken) == 1 &&
+       AioContextsLocked()[Woken].Generation == WakeGeneration && AioContextsLocked()[Woken].Live);
+  ArgumentStorage Blocked;
+  uint64_t BlockedArgs[6] = {Woken, 1, 2, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
+  Call(Sys::SYSCALL_x64_io_getevents, BlockedArgs, &Blocked);
+  const int SubmitsBefore = AioSubmits;
+  FailReap(Woken, {0x4a, reinterpret_cast<uint64_t>(&KeyB), 1, 0});
+  Show("io_getevents_stash_wakes_blocked", Blocked.Blocking && AioSubmits == SubmitsBefore + 1 && AioSubmitContext == Woken &&
+       AioSubmitBlock == reinterpret_cast<uint64_t>(&WakeBlock) && WakeBlock.Opcode == 5 && WakeBlock.Buffer == POLLIN);
+  const TestEvent Marker {0, reinterpret_cast<uint64_t>(&WakeBlock), 1, 0};
+  Deliver(BlockedArgs, &Marker, sizeof(Marker));
+  Show("io_getevents_woken_result", FinishSyscallArguments(1, &Blocked));
+  Show("io_getevents_woken_event", SealedEvents[0].Data == 0x4a && SealedEvents[0].Object == reinterpret_cast<uint64_t>(&KeyB));
+  ArgumentStorage Spurious;
+  uint64_t SpuriousArgs[6] = {Woken, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
+  Call(Sys::SYSCALL_x64_io_getevents, SpuriousArgs, &Spurious);
+  Deliver(SpuriousArgs, &Marker, sizeof(Marker));
+  Show("io_getevents_woken_empty", FinishSyscallArguments(1, &Spurious));
+  ArgumentStorage Unwoken;
+  uint64_t UnwokenArgs[6] = {Woken, 0, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
+  Call(Sys::SYSCALL_x64_io_getevents, UnwokenArgs, &Unwoken);
+  const int SubmitsQuiet = AioSubmits;
+  FailReap(Woken, {0x4b, reinterpret_cast<uint64_t>(&KeyB), 1, 0});
+  FinishSyscallArguments(0, &Unwoken);
+  Show("io_getevents_stash_quiet_without_waiters", AioSubmits == SubmitsQuiet);
+  uint64_t* Published = static_cast<uint64_t*>(mmap(nullptr, Page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+  uint32_t LostRing[8] = {0, 128, 0, 0, 0xa10a10a1, 1, 0, 32};
+  *Published = reinterpret_cast<uint64_t>(LostRing);
+  ArgumentStorage Unpublished;
+  uint64_t UnpublishedArgs[6] = {128, reinterpret_cast<uint64_t>(Published), 0, 0, 0, 0};
+  Call(Sys::SYSCALL_x64_io_setup, UnpublishedArgs, &Unpublished);
+  mprotect(Published, Page, PROT_READ);
+  Show("io_setup_unpublished_result", FinishSyscallArguments(0, &Unpublished));
+  Show("io_setup_unpublished_destroyed", AioDestroyed == reinterpret_cast<uint64_t>(LostRing) &&
+       AioContextsLocked().count(reinterpret_cast<uint64_t>(LostRing)) == 0);
+  munmap(Published, Page);
   ArgumentStorage BogusReap;
   uint64_t BogusReapArgs[6] = {0x5bad, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
   Call(Sys::SYSCALL_x64_io_getevents, BogusReapArgs, &BogusReap);
@@ -2569,6 +2653,14 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertEqual(self.value("io_destroy_replacement_copies_kept"), 1)
         self.assertEqual(self.value("io_destroy_replacement_stash_kept"), 1)
         self.assertEqual(self.value("io_destroy_replacement_released"), 0)
+        self.assertEqual(self.value("io_setup_generation_kept"), 1)
+        self.assertEqual(self.value("io_getevents_stash_wakes_blocked"), 1)
+        self.assertEqual(self.value("io_getevents_woken_result"), 1)
+        self.assertEqual(self.value("io_getevents_woken_event"), 1)
+        self.assertEqual(self.value("io_getevents_woken_empty"), (1 << 64) - 4)
+        self.assertEqual(self.value("io_getevents_stash_quiet_without_waiters"), 1)
+        self.assertEqual(self.value("io_setup_unpublished_result"), self.efault())
+        self.assertEqual(self.value("io_setup_unpublished_destroyed"), 1)
         self.assertEqual(self.value("io_getevents_invalid_context_forgotten"), 0)
         self.assertEqual(self.value("io_getevents_rejected_sibling_kept"), 1)
         self.assertEqual(self.value("io_getevents_stash_many_failed"), self.efault())
