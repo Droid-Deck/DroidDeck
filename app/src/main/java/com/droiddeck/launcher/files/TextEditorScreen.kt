@@ -333,7 +333,9 @@ internal fun TextEditorScreen(
     }
     val gutterWidthPx = with(density) { gutterWidth.toPx() }
     val fieldWidthPx = if (viewportWidth > 0) {
-        (viewportWidth - gutterWidthPx).coerceAtLeast(200f)
+        // Exactly what BasicTextField gets after the gutter padding: measuring any wider than the
+        // field wraps lines that the field would keep on one row.
+        (viewportWidth - gutterWidthPx).coerceAtLeast(1f)
     } else {
         1000f
     }
@@ -500,15 +502,49 @@ internal fun TextEditorScreen(
         if (y != yTop) yTop = y
     }
 
+    /**
+     * Absolute pixel Y of the top of the row the caret sits on. A logical line can wrap well past
+     * the viewport, so revealing the whole line would scroll the caret back out of view.
+     */
+    fun caretRowTop(line: Int): Double {
+        val layout = textLayout
+        val key = layoutKey
+        if (layout != null && key != null && key.first == window && key.second == editVersion &&
+            line in window.startLine until window.endLine
+        ) {
+            val local = selection.end - window.startOffset
+            if (local in 0..layout.layoutInput.text.length) {
+                return yTop + layout.getLineTop(layout.getLineForOffset(local)).toDouble()
+            }
+        }
+        val lineTop = yOfLine(line)
+        if (rowsOf(line) <= 1) return lineTop
+        val lineStart = lineStartOffset(text, line)
+        val lineEnd = lineStartOffset(text, line + 1)
+        if (lineEnd <= lineStart) return lineTop
+        val measured = textMeasurer.measure(
+            text = AnnotatedString(text.substring(lineStart, lineEnd)),
+            style = bodyStyle,
+            constraints = Constraints(maxWidth = fieldWidthPx.roundToInt().coerceAtLeast(1)),
+            maxLines = Int.MAX_VALUE,
+            overflow = TextOverflow.Clip,
+            softWrap = true,
+        )
+        if (measured.lineCount == 0) return lineTop
+        val local = (selection.end - lineStart).coerceIn(0, lineEnd - lineStart)
+        val row = measured.getLineForOffset(local).coerceIn(0, measured.lineCount - 1)
+        return lineTop + measured.getLineTop(row).toDouble()
+    }
+
     suspend fun revealLine(line: Int) {
         if (viewportHeight <= 0) return
-        val top = yOfLine(line)
-        val bottom = top + rowsOf(line) * lineHeightPx
+        val caretTop = caretRowTop(line)
+        val caretBottom = caretTop + lineHeightPx.toDouble()
         val current = scrollState.value.toDouble()
         val viewport = viewportHeight.toDouble()
         val target = when {
-            top < current -> top
-            bottom > current + viewport -> bottom - viewport
+            caretTop < current -> caretTop
+            caretBottom > current + viewport -> caretBottom - viewport
             else -> return
         }.roundToInt().coerceAtLeast(0)
 
@@ -562,7 +598,7 @@ internal fun TextEditorScreen(
             yTop += newAbove - oldAbove
         }
 
-        if (wholeDoc) yTop = 0.0
+        if (start == 0) yTop = 0.0
         window = editorWindow(next, start, end)
         editVersion++
     }
