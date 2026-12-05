@@ -1355,10 +1355,17 @@ class SessionService : Service() {
         if (controllersOn) components.add(RumbleComponent().also { it.attach(this) })
         val home = File(LinuxRuntime.rootDir(this), "root")
         File(home, "Storage").mkdirs()
+        val addedExeFolders = com.droiddeck.launcher.frontend.AddedExes.list(this).map { File(it.folder) }.distinctBy { it.path }
+        val addedGameRoots = com.droiddeck.launcher.frontend.AddedGames.roots(this)
+        val addedFolders = (addedExeFolders + addedGameRoots.map { it.host }).distinctBy { it.path }
+        for (folder in addedFolders) {
+            if (com.droiddeck.launcher.files.AllFilesAccess.mayHideFilesIn(folder.path))
+                Log.w(TAG, "added games: Android may hide .exe files in $folder because All files access is missing")
+        }
         if (sharedStorage != null) {
             binds.add(sharedStorage.path + ":/root/Storage")
         } else {
-            for (folder in com.droiddeck.launcher.frontend.AddedExes.list(this).map { File(it.folder) }.distinctBy { it.path }) {
+            for (folder in addedExeFolders) {
                 val guest = com.droiddeck.launcher.frontend.AddedGames.guestPath(this, folder) ?: continue
                 if (!guest.startsWith("/root/Storage/") || !folder.isDirectory) continue
                 File(LinuxRuntime.rootDir(this), guest.removePrefix("/")).mkdirs()
@@ -1409,7 +1416,7 @@ class SessionService : Service() {
                 Log.w(TAG, "storage diagnostics: selected library could not be identified; metadata snapshot only")
             }
         }
-        for (root in com.droiddeck.launcher.frontend.AddedGames.roots(this)) {
+        for (root in addedGameRoots) {
             if (root.host.isDirectory && root.host.canRead()) {
                 File(LinuxRuntime.rootDir(this), root.guest.removePrefix("/")).mkdirs()
                 binds.add(root.host.path + ":" + root.guest)
