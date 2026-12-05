@@ -62,6 +62,7 @@ internal fun FrameGenMenu(
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     var pacerEnabled by remember { mutableStateOf(FrameGen.pacerEnabled(context)) }
+    var gpuPriority by remember { mutableStateOf(FrameGen.gpuPriorityEnabled(context)) }
     val engines = listOf(FrameGen.ENGINE_LSFG to "LSFG", FrameGen.ENGINE_DDFG to "DDFG", FrameGen.ENGINE_ZEROFG to "ZeroFG")
 
     if (legacyButtons) {
@@ -244,6 +245,34 @@ internal fun FrameGenMenu(
         ) {
             Text("ZeroPacer" + if (pacerEnabled) " ✓" else "")
         }
+
+        // Opt-in, and only with frame generation on (it can always be switched off). The compositor reads it when
+        // a session starts, so the hint says when it takes effect.
+        val priorityEnabled = selectedEngine != null || gpuPriority
+        val toggleGpuPriority = {
+            val enabled = !gpuPriority
+            FrameGen.setGpuPriority(context, enabled)
+            gpuPriority = enabled
+        }
+        OutlinedButton(
+            onClick = toggleGpuPriority,
+            enabled = priorityEnabled,
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                .controllerConfirm(enabled = priorityEnabled, onClick = toggleGpuPriority).frameGenFocus(sessionHost),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = if (gpuPriority) colors.primary.copy(alpha = 0.16f) else colors.surface,
+                contentColor = if (gpuPriority) colors.primary else colors.onSurface,
+            ),
+        ) {
+            Text(stringResource(R.string.frame_gen_gpu_priority) + if (gpuPriority) " ✓" else "")
+        }
+        Text(
+            stringResource(R.string.frame_gen_gpu_priority_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+            modifier = Modifier.fillMaxWidth().padding(start = 4.dp, top = 4.dp),
+        )
 
 
         if (selectedEngine == FrameGen.ENGINE_LSFG) {

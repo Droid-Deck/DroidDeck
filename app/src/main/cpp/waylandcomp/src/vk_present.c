@@ -34,8 +34,12 @@
 #define LOGE(...) droiddeck_log("error", __VA_ARGS__)
 #define MOD_INVALID VKP_MOD_INVALID
 #include "../../adrenotools/include/adrenotools/driver.h"
-/* TEST: KGSL priority for the compositor's draw contexts (1 highest .. 15 lowest, KGSL's default 8), as Xendroid+ gives frame generation. */
+/* KGSL priority for the compositor's draw contexts when the opt-in GPU priority is on (1 highest .. 15 lowest, KGSL's
+ * default 8), as in ZeroFG's original Xendroid integration. */
 #define VKP_KGSL_PRIORITY 4
+/* Set from the Frame Generation menu before the compositor starts; read when its device is created. */
+static int g_gpu_priority_wanted;
+void vkp_present_set_gpu_priority(int on) { g_gpu_priority_wanted = on != 0; }
 
 enum vkp_image_source {
     VKP_IMAGE_SOURCE_NONE = 0,
@@ -993,10 +997,14 @@ static int dev_init_once(void) {
         dev_exts[n_dev_exts++] = VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME;
         dev_exts[n_dev_exts++] = VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME;
     }
-    /* TEST: the compositor's queue asks for high global priority, so its work (copy, upscale, frame generation)
-     * is not queued behind a game that saturates the GPU. Any driver may honour it; Turnip on KGSL accepts it
-     * without effect, so the KGSL context priority hook below does it there. */
-    const char *global_priority_ext = has_ext(exts, ne, "VK_KHR_global_priority") ? "VK_KHR_global_priority"
+    /* Opt-in (Frame Generation menu, off by default, read when the session starts): the compositor's queue asks
+     * for high global priority, so its work (copy, upscale, frame generation) is not queued behind a game that
+     * saturates the GPU. Turnip on KGSL accepts the Vulkan request without effect, so the KGSL context priority
+     * hook does it there. KGSL is raised only together with an accepted Vulkan request: a driver without the
+     * extension, or one that refuses it, gets neither. */
+    const int want_priority = g_gpu_priority_wanted;
+    const char *global_priority_ext = !want_priority ? NULL
+                                    : has_ext(exts, ne, "VK_KHR_global_priority") ? "VK_KHR_global_priority"
                                     : has_ext(exts, ne, "VK_EXT_global_priority") ? "VK_EXT_global_priority" : NULL;
     if (global_priority_ext) dev_exts[n_dev_exts++] = global_priority_ext;
     free(exts);
@@ -1013,13 +1021,14 @@ static int dev_init_once(void) {
                               .queueCreateInfoCount = 1, .pQueueCreateInfos = &qci,
                               .enabledExtensionCount = n_dev_exts, .ppEnabledExtensionNames = dev_exts};
     const uint32_t raised_before = adrenotools_context_priority_raised();
-    adrenotools_set_context_priority(VKP_KGSL_PRIORITY);
+    adrenotools_set_context_priority(global_priority_ext ? VKP_KGSL_PRIORITY : 0);
     VkResult dr = g_vk.CreateDevice(g_pd, &dci, NULL, &g_dev);
-    const char *global_priority_state = global_priority_ext ? "high" : "unsupported";
+    const char *global_priority_state = !want_priority ? "off" : global_priority_ext ? "high" : "unsupported";
     if (global_priority_ext && (dr == VK_ERROR_NOT_PERMITTED_KHR || dr == VK_ERROR_INITIALIZATION_FAILED)) {
         global_priority_state = "refused";
         qci.pNext = NULL;
         dci.enabledExtensionCount = --n_dev_exts;
+        adrenotools_set_context_priority(0);
         dr = g_vk.CreateDevice(g_pd, &dci, NULL, &g_dev);
     }
     if (dr != VK_SUCCESS && fg_features) {
@@ -1033,12 +1042,15 @@ static int dev_init_once(void) {
             global_priority_state = "refused";
             qci.pNext = NULL;
             dci.enabledExtensionCount = --n_dev_exts;
+            adrenotools_set_context_priority(0);
             dr = g_vk.CreateDevice(g_pd, &dci, NULL, &g_dev);
         }
     }
     adrenotools_set_context_priority(0);
-    droiddeck_log("perf", "compositor GPU priority: vk_global_priority=%s kgsl_priority requested=%d contexts_raised=%u",
-                  global_priority_state, VKP_KGSL_PRIORITY, adrenotools_context_priority_raised() - raised_before);
+    if (want_priority)
+        droiddeck_log("perf", "compositor GPU priority: vk_global_priority=%s kgsl_priority requested=%d contexts_raised=%u",
+                      global_priority_state, qci.pNext ? VKP_KGSL_PRIORITY : 0,
+                      adrenotools_context_priority_raised() - raised_before);
     if (dr != VK_SUCCESS) {
         LOGE("present: vkCreateDevice failed"); g_dev_state = -1;
         set_fault("vkCreateDevice failed on %s (%s)", g_gpu_name[0] ? g_gpu_name : "the display GPU", vk_result_name(dr));
