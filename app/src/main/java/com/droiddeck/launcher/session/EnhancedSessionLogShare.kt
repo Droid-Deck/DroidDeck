@@ -826,9 +826,9 @@ internal object EnhancedSessionLogShare {
     }
 
     private fun antiCheatRoots(context: Context): List<Pair<String, File>> =
-        runCatching { Library.compatdataDirs(context) }.getOrDefault(emptyList()).flatMap { compatdata ->
-            compatdata.listFiles().orEmpty().filter { !Files.isSymbolicLink(it.toPath()) }.mapNotNull { prefix ->
-                File(prefix, EAC_LOG_DIR).takeIf { it.isDirectory }?.let { prefix.name to it }
+        runCatching { Library.compatdataDirs(context) }.getOrDefault(emptyList()).flatMapIndexed { library, compatdata ->
+            compatdata.listFiles().orEmpty().filter { !Files.isSymbolicLink(it.toPath()) && APP_ID.matches(it.name) }.mapNotNull { prefix ->
+                File(prefix, EAC_LOG_DIR).takeIf { it.isDirectory }?.let { (if (library == 0) prefix.name else "${prefix.name}/library${library + 1}") to it }
             }
         }
 
@@ -938,7 +938,9 @@ internal object EnhancedSessionLogShare {
         val normalized = name.replace('\\', '/').trimStart('/')
         val parts = normalized.split('/')
         if (normalized.isEmpty() || parts.any { it.isEmpty() || it == "." || it == ".." }) return null
-        return parts.joinToString("/") { safeComponent(it) }
+        return parts.mapIndexed { index, part ->
+            if (index == 1 && parts[0] == "anticheat" && APP_ID.matches(part)) part else safeComponent(part)
+        }.joinToString("/")
     }
 
     private fun safeComponent(value: String): String {
@@ -974,9 +976,10 @@ internal object EnhancedSessionLogShare {
         Regex("(?:battle\\.net-[0-9]+|battle\\.net-setup-[0-9]+|Agent-[0-9]+)\\.log"),
         Regex("(?:Agent\\.[0-9]+|bna_[0-9]+)"),
         Regex("stores-[0-9]{4}-[0-9]{2}-[0-9]{2}\\.log"),
-        Regex("[0-9]{1,10}"),
+        Regex("library[0-9]{1,3}"),
         Regex("entry-[0-9a-f]{16}(?:\\.[a-z0-9]{1,8})?"),
     )
+    private val APP_ID = Regex("[0-9]{1,10}")
     private val SAFE_SUFFIX = Regex("\\.[A-Za-z0-9]{1,8}$")
     private val CRITICAL_SESSION_FILES = listOf(
         "session.log", "app.log", "wayland.log", "audio.log", "device.txt", "network.txt",
