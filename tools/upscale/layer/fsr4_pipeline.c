@@ -799,15 +799,13 @@ static int run_fsr411_full(WlFsr4Pipeline *p, VkCommandBuffer cb,
     return 0;
 }
 
-// FSR 4.1.1 Full writes a black frame in D3D12 games on Turnip (Red Magic 12 Pro A850 Dec 2026, Elite A830 Nov 2026;
-// 0 coloured pixels in 9/9 shots of the XeSS DX12 sample, GPU and NPU) while Vulkan games show it (XeSS Vulkan sample).
-// FSR 4.1.2 Lite stands in there; DROIDDECK_UPSCALE_FULL_ON_TURNIP=1 runs Full anyway, for testing.
+// FSR 4.1.1 Full writes a black frame on Turnip when the game itself uses VK_EXT_descriptor_buffer in the command
+// buffers the upscaler records into (vkd3d-proton: XeSS DX12 sample black in 9/9 shots, picture back once vkd3d stops
+// using the extension; Red Magic 12 Pro A850, Dec 2026). The layer hides the extension from games, so this only
+// triggers when a game enables it anyway: FSR 4.1.2 Lite stands in. DROIDDECK_UPSCALE_FULL_ON_TURNIP=1 runs Full anyway.
 static int full_black_here(WlFsr4Pipeline *p, const WlFsr4FrameDesc *frame) {
-    switch (frame->api_source) {
-        case WLFSR4_API_FFX_DX12: case WLFSR4_API_NGX_DX12: case WLFSR4_API_XESS_DX12:
-        case WLFSR4_API_FSR3_DX12: case WLFSR4_API_FSR2_DX12: break;
-        default: return 0;
-    }
+    (void)frame;
+    if (!p->vk.app_desc_buf) return 0;
     if (p->turnip < 0) {
         VkPhysicalDeviceDriverProperties drv = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES };
         VkPhysicalDeviceProperties2 dp2 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &drv };
@@ -822,7 +820,7 @@ static int full_black_here(WlFsr4Pipeline *p, const WlFsr4FrameDesc *frame) {
     if (force && force[0] == '1') return 0;
     if (!p->full_dx12_logged) {
         p->full_dx12_logged = 1;
-        F4_LOGW("FSR 4.1.1 Full off for D3D12 on Turnip (black frame) - FSR 4.1.2 Lite stands in");
+        F4_LOGW("FSR 4.1.1 Full off: the game uses descriptor buffers on Turnip (black frame) - FSR 4.1.2 Lite stands in");
     }
     return 1;
 }

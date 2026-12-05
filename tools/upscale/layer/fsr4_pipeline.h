@@ -17,6 +17,7 @@ typedef struct WlVkDispatch {
 
     // Detected optional extension/feature availability
     int has_desc_buf;
+    int app_desc_buf;       // the game itself enabled VK_EXT_descriptor_buffer
     int has_mut_desc;
     int has_ext_ahb;
     int has_bda;
