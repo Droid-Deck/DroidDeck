@@ -45,7 +45,10 @@ static int opens, closes, kills_asked, kill_domain = -1, kill_rc, opened_over_de
 static int allocs, frees, runs, dead_calls;
 static int hang_next, hanging, release;   /* the next frame call hangs until a kill (or release) */
 static int pause_open, open_paused, open_go;   /* the next open waits, before it looks at the session, until open_go */
+static int open_calls;                         /* opens begun (counted as they enter, before any pause) */
 static int fail_alloc;                         /* the next shared block is refused */
+static int pause_alloc, alloc_paused, alloc_go;   /* the next shared block waits until alloc_go (the server has counted its handle) */
+static int unsigned_rc, unsigned_calls;        /* the unsigned-module session control's answer, and how often it was asked */
 
 static int dead_open_locked(void) {
     for (int i = 1; i < next_h; i++) if (h_open[i] && h_session[i] != session) return 1;
@@ -55,7 +58,11 @@ static int session_control(uint32_t req, void *data, uint32_t len) {
     if (req == LSFG_NPU_RPC_SESSION_UNSIGNED_MODULE) {
         const lsfg_npu_rpc_unsigned *u = data;
         assert(len == sizeof *u && u->domain == LSFG_NPU_RPC_CDSP && u->enable == 1);
-        return 0;
+        pthread_mutex_lock(&mu);
+        unsigned_calls++;
+        const int rc = unsigned_rc;
+        pthread_mutex_unlock(&mu);
+        return rc;
     }
     assert(req == LSFG_NPU_RPC_SESSION_PROCESS_KILL && len == sizeof(lsfg_npu_rpc_process_kill));
     pthread_mutex_lock(&mu);
@@ -69,7 +76,8 @@ static int session_control(uint32_t req, void *data, uint32_t len) {
 static int handle_open(const char *uri, uint64_t *h) {
     assert(strstr(uri, "_dom=cdsp"));
     pthread_mutex_lock(&mu);
-    if (pause_open) {   /* (the server has counted the handle by now: a kill in this pause finds the open under way) */
+    open_calls++;
+    if (pause_open) {   /* (the server has marked its open by now: a kill in this pause finds the open under way) */
         pause_open = 0; open_paused = 1; pthread_cond_broadcast(&cv);
         while (!open_go) pthread_cond_wait(&cv, &mu);
         open_paused = 0; open_go = 0;
@@ -122,6 +130,11 @@ static void *mem_alloc(int heap, uint32_t flags, int size) {
     pthread_mutex_lock(&mu);
     const int refuse = fail_alloc;
     fail_alloc = 0;
+    if (pause_alloc) {
+        pause_alloc = 0; alloc_paused = 1; pthread_cond_broadcast(&cv);
+        while (!alloc_go) pthread_cond_wait(&cv, &mu);
+        alloc_paused = 0; alloc_go = 0;
+    }
     pthread_mutex_unlock(&mu);
     if (refuse) return NULL;
     void *p = aligned_alloc(4096, ((size_t)size + 4095) / 4096 * 4096);
@@ -212,6 +225,8 @@ static int killed_once(void) { return count(&kills_asked) == 1; }
 static int is_open_paused(void) { return count(&open_paused); }
 static int no_dead_open(void) { pthread_mutex_lock(&mu); const int r = !dead_open_locked(); pthread_mutex_unlock(&mu); return r; }
 static void open_proceed(void) { pthread_mutex_lock(&mu); open_go = 1; pthread_cond_broadcast(&cv); pthread_mutex_unlock(&mu); }
+static int is_alloc_paused(void) { return count(&alloc_paused); }
+static void alloc_proceed(void) { pthread_mutex_lock(&mu); alloc_go = 1; pthread_cond_broadcast(&cv); pthread_mutex_unlock(&mu); }
 enum { WATCH_MS = 200 };   /* the watchdog's tick (LSFG_NPU_LOCAL_WATCH_MS) */
 
 /* Another client's engine is dead after the kill. Its next RUN is refused and closes it, or its next HELLO closes it; the
@@ -266,6 +281,35 @@ static void open_during_kill(int open_stuck) {
     assert(answer(b, &r, 3000) && r.type == LSFG_NPU_READY);
     assert(!is_hanging());
     assert(run(b, 2, 1000) == LSFG_NPU_DONE);
+    close(b);
+    assert(wait_for(settled, 2000) && count(&opened_over_dead) == 0 && count(&kills_asked) == 1);
+}
+
+/* A client whose handle was counted before the kill, but whose open had not begun, does not open over the killed
+   session's handles: its HELLO fails without reaching the transport's open, and the next HELLO waits for them to close */
+static void counted_before_kill(void) {
+    pthread_mutex_lock(&mu); kills_asked = 0; pthread_mutex_unlock(&mu);
+    const int a = connect_hello();
+    assert(a >= 0 && run(a, 0, 1000) == LSFG_NPU_DONE);
+    pthread_mutex_lock(&mu); hang_next = 1; pthread_mutex_unlock(&mu);
+    assert(run(a, 1, 100) == 0 && wait_for(is_hanging, 2000));
+    const int b = connect_slot();
+    assert(b >= 0);
+    pthread_mutex_lock(&mu); pause_alloc = 1; pthread_mutex_unlock(&mu);
+    put(b, LSFG_NPU_HELLO, 0, 0);
+    assert(wait_for(is_alloc_paused, 2000));   /* (B's handle is counted, its open not begun) */
+    const int calls = count(&open_calls);
+    close(a);
+    assert(wait_for(killed_once, 5 * STUCK_MS));
+    assert(!no_dead_open());   /* the hung call's handle from the killed session is still open */
+    alloc_proceed();
+    lsfg_npu_msg r;
+    assert(answer(b, &r, 3000) && r.type == LSFG_NPU_FAIL);
+    assert(count(&open_calls) == calls);
+    put(b, LSFG_NPU_HELLO, 0, 0);
+    assert(answer(b, &r, 3000) && r.type == LSFG_NPU_READY);
+    assert(no_dead_open() && !is_hanging());
+    assert(run(b, 1, 1000) == LSFG_NPU_DONE);
     close(b);
     assert(wait_for(settled, 2000) && count(&opened_over_dead) == 0 && count(&kills_asked) == 1);
 }
@@ -360,6 +404,17 @@ int main(int argc, char **argv) {
     assert(run(a, 0, 1000) == LSFG_NPU_DONE && run(c, 0, 1000) == LSFG_NPU_DONE);
     close(a); close(c);
     assert(wait_for(settled, 2000) && count(&kills_asked) == 0);
+    /* a probe refused by the compute DSP leaves no open under way behind it */
+    pthread_mutex_lock(&mu); unsigned_rc = LSFG_NPU_AEE_EUNSUPPORTED; pthread_mutex_unlock(&mu);
+    lsfg_npu_local_status st;
+    assert(lsfg_npu_local_probe(&config, &st) == LSFG_NPU_LOCAL_NO_DSP);
+    pthread_mutex_lock(&mu); unsigned_rc = 0; pthread_mutex_unlock(&mu);
+    a = connect_slot();
+    assert(a >= 0);
+    put(a, LSFG_NPU_HELLO, 0, 0);
+    assert(answer(a, &r, 1000) && r.type == LSFG_NPU_READY);
+    close(a);
+    assert(wait_for(settled, 2000));
 
     /* a frame call that hangs: no kill while its client waits, even past the limit; one kill once it has gone */
     a = connect_hello();
@@ -382,6 +437,7 @@ int main(int argc, char **argv) {
     second_client(1);
     open_during_kill(0);
     open_during_kill(1);
+    counted_before_kill();
     probe_during_kill();
     two_opens_during_kill();
 
