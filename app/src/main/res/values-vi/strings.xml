@@ -1165,6 +1165,11 @@
     <string name="agent_tools_missing">Chưa cài công cụ của tác tử: %1$s</string>
     <string name="agent_unqueue">Không gửi</string>
     <string name="agent_attach">Đính kèm</string>
+    <string name="agent_attach_files">Tệp</string>
+    <string name="agent_photos_allow">Cho phép truy cập ảnh</string>
+    <string name="agent_photos_more">Chọn thêm ảnh</string>
+    <string name="agent_photos_empty">Chưa có ảnh</string>
+    <string name="agent_keyboard">Bàn phím</string>
     <string name="agent_remove_attachment">Xóa</string>
     <string name="agent_model_default">Mặc định</string>
     <string name="agent_effort">Mức độ lập luận</string>
@@ -4135,4 +4140,6 @@
     <string name="glasses_shortcut_group">Lối tắt trong trò chơi</string>
     <string name="glasses_show_shortcut">Hiển thị lối tắt Smart Glasses</string>
     <string name="glasses_show_shortcut_hint">Hiển thị nút Smart Glasses nổi phía trên trò chơi.</string>
+    <string name="display_filter_game_profile">Đang dùng hồ sơ %1$s: %2$s</string>
+    <string name="display_filter_default_profile">Đang dùng hồ sơ mặc định: %1$s</string>
 </resources>

@@ -1168,6 +1168,11 @@
     <string name="agent_tools_missing">एजेंट टूल इंस्टॉल नहीं हुए: %1$s</string>
     <string name="agent_unqueue">न भेजें</string>
     <string name="agent_attach">संलग्न करें</string>
+    <string name="agent_attach_files">फ़ाइलें</string>
+    <string name="agent_photos_allow">फ़ोटो की अनुमति दें</string>
+    <string name="agent_photos_more">और फ़ोटो चुनें</string>
+    <string name="agent_photos_empty">अभी कोई फ़ोटो नहीं</string>
+    <string name="agent_keyboard">कीबोर्ड</string>
     <string name="agent_remove_attachment">हटाएँ</string>
     <string name="agent_model_default">डिफ़ॉल्ट</string>
     <string name="agent_effort">सोचने का स्तर</string>
@@ -4165,4 +4170,6 @@
     <string name="glasses_shortcut_group">गेम में शॉर्टकट</string>
     <string name="glasses_show_shortcut">Smart Glasses शॉर्टकट दिखाएँ</string>
     <string name="glasses_show_shortcut_hint">गेम के ऊपर तैरता हुआ Smart Glasses बटन दिखाएँ।</string>
+    <string name="display_filter_game_profile">%1$s प्रोफ़ाइल का उपयोग: %2$s</string>
+    <string name="display_filter_default_profile">डिफ़ॉल्ट प्रोफ़ाइल का उपयोग: %1$s</string>
 </resources>

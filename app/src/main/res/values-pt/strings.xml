@@ -1170,6 +1170,11 @@
     <string name="agent_tools_missing">Ferramentas do agente não instaladas: %1$s</string>
     <string name="agent_unqueue">Não enviar</string>
     <string name="agent_attach">Anexar</string>
+    <string name="agent_attach_files">Arquivos</string>
+    <string name="agent_photos_allow">Permitir acesso às fotos</string>
+    <string name="agent_photos_more">Escolher mais fotos</string>
+    <string name="agent_photos_empty">Ainda não há fotos</string>
+    <string name="agent_keyboard">Teclado</string>
     <string name="agent_remove_attachment">Remover</string>
     <string name="agent_model_default">Padrão</string>
     <string name="agent_effort">Esforço de raciocínio</string>
@@ -4212,4 +4217,6 @@
     <string name="glasses_shortcut_group">Atalho durante o jogo</string>
     <string name="glasses_show_shortcut">Mostrar atalho do Smart Glasses</string>
     <string name="glasses_show_shortcut_hint">Mostrar o botão flutuante do Smart Glasses sobre o jogo.</string>
+    <string name="display_filter_game_profile">Perfil %1$s em uso: %2$s</string>
+    <string name="display_filter_default_profile">Perfil predefinido em uso: %1$s</string>
 </resources>
