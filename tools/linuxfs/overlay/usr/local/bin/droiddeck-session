@@ -1396,9 +1396,9 @@ case $mode in
     }
     [ -n "${DD_DESKTOP:-}" ] || dd_job _dd_job_properties
     steam_hold_launch() {
-      local game=$1 shortcut= waited=0 status=0
+      local game=$1 appid=$1 shortcut= waited=0 status=0
       _dd_focused() { xprop -root GAMESCOPE_FOCUSED_APP 2>/dev/null | sed -n 's/.*= *//p'; }
-      _dd_starting() { pgrep -f "reaper SteamLaunch AppId=$(((game >> 32) & 0xffffffff))( |$)" >/dev/null 2>&1; }
+      _dd_starting() { pgrep -f "reaper SteamLaunch AppId=$appid( |$)" >/dev/null 2>&1; }
       _dd_hand_off() {
         printf '%s\n' "$game" > "$DD_LAUNCH_DIR/steam-game.tmp" && mv -f "$DD_LAUNCH_DIR/steam-game.tmp" "$DD_LAUNCH_DIR/steam-game"
       }
@@ -1406,7 +1406,10 @@ case $mode in
       until [ "$(_dd_focused)" = 769 ] || [ "$SECONDS" -ge "$_dd_end" ]; do
         sleep 1
       done
-      [ "${#game}" -gt 10 ] && shortcut=1
+      if [ "${#game}" -gt 10 ]; then
+        shortcut=1
+        appid=$(((game >> 32) & 0xffffffff))
+      fi
       _dd_ready_end=$((SECONDS + 30))
       while [ "$waited" -lt 30 ] && [ "$((_dd_ready_end - SECONDS))" -gt 0 ]; do
         timeout "$((_dd_ready_end - SECONDS))" /usr/local/bin/droiddeck-agent --steam-ready >/dev/null 2>&1 && break
@@ -1417,30 +1420,36 @@ case $mode in
       waited=0
       echo "== steam: interface up; launching the requested game $game"
       _dd_hand_off
-      [ -n "$shortcut" ] || return 0
-      while [ "$(_dd_focused)" = 769 ] && [ "$waited" -lt 20 ]; do
+      while [ "$(_dd_focused)" = 769 ] && [ "$waited" -lt 120 ]; do
+        if /usr/local/bin/droiddeck-agent --steam-clear-pending-interstitial "$appid" >/dev/null 2>&1; then
+          echo "== steam: continued a pending launch step for $game"
+        fi
         sleep 1
         waited=$((waited + 1))
+        if [ -n "$shortcut" ] && [ "$waited" -eq 20 ]; then
+          if _dd_starting; then
+            echo "== steam: the requested game is already starting; not launching again"
+            return 0
+          fi
+          echo "== steam: the game is not in front after about 20 s; waiting for the shortcut overview"
+          /usr/local/bin/droiddeck-agent --wait-steam-shortcut-overview "$game" 45 || status=$?
+          if [ "$status" -eq 3 ]; then
+            echo "== steam: not a shortcut CGameID; not launching again"
+          elif _dd_starting; then
+            echo "== steam: the requested game started while waiting; not launching again"
+            return 0
+          elif [ "$(_dd_focused)" = 769 ]; then
+            echo "== steam: clearing the pending launch interstitial for $game (overview status $status)"
+            if ! /usr/local/bin/droiddeck-agent --steam-clear-pending-interstitial "$appid" >/dev/null 2>&1; then
+              echo "== steam: launching the requested game again $game"
+              _dd_hand_off
+            fi
+          else
+            echo "== steam: the game took focus while waiting; not launching again"
+            return 0
+          fi
+        fi
       done
-      [ "$(_dd_focused)" = 769 ] || return 0
-      if _dd_starting; then
-        echo "== steam: the requested game is already starting; not launching again"
-        return 0
-      fi
-      echo "== steam: the game is not in front after about 20 s; waiting for the shortcut overview"
-      /usr/local/bin/droiddeck-agent --wait-steam-shortcut-overview "$game" 45 || status=$?
-      if [ "$status" -eq 3 ]; then
-        echo "== steam: not a shortcut CGameID; not launching again"
-      elif _dd_starting; then
-        echo "== steam: the requested game started while waiting; not launching again"
-      elif [ "$(_dd_focused)" = 769 ]; then
-        echo "== steam: clearing the pending launch interstitial for $game (overview status $status)"
-        /usr/local/bin/droiddeck-agent --steam-clear-pending-interstitial "$(((game >> 32) & 0xffffffff))" >/dev/null 2>&1 && return 0
-        echo "== steam: launching the requested game again $game"
-        _dd_hand_off
-      else
-        echo "== steam: the game took focus while waiting; not launching again"
-      fi
     }
     if [ -n "${DD_LAUNCH_DIR:-}" ] && [ -z "${DD_DESKTOP:-}" ]; then
       _dd_held=

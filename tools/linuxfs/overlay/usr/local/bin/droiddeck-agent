@@ -994,11 +994,22 @@ def steam_clear_pending_interstitial(agent_dir, app_id):
         if (typeof apps?.GetActiveGameActions !== 'function' || typeof apps.ContinueGameAction !== 'function') return false;
         const active = await apps.GetActiveGameActions() || [];
         for (const action of active) {
-            const appid = String(action?.strAppID ?? action?.gameid ?? action?.nAppID ?? '');
-            if (appid === %s && action?.strTaskName === 'ShowInterstitials') {
-                apps.ContinueGameAction(action.nGameActionID, appid, 'ShowInterstitials');
-                return true;
+            const gameid = String(action?.strAppID ?? action?.gameid ?? action?.nAppID ?? '');
+            if (!/^[0-9]+$/.test(gameid)) continue;
+            const numericId = BigInt(gameid);
+            const appid = String(numericId > 0xffffffffn ? numericId >> 32n : numericId);
+            if (appid !== %s || action?.strActionName !== 'LaunchApp' || action?.bWaitingForUI !== true) continue;
+            const task = action.strTaskName;
+            let response;
+            if (task === 'ShowLaunchOption') {
+                response = String(Number.isInteger(action.nLaunchOption) && action.nLaunchOption >= 0 ? action.nLaunchOption : 0);
+            } else if (task === 'ShowInterstitials' || task === 'CreatingProcess') {
+                response = task;
+            } else {
+                continue;
             }
+            apps.ContinueGameAction(action.nGameActionID, response);
+            return true;
         }
         return false;
     })()""" % json.dumps(app_id)
