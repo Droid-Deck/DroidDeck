@@ -220,6 +220,7 @@ fn request(fx: &Fixture, game: &Path) -> Request {
         max_workers: 4,
         process_workers: 2,
         ca_bundle: String::new(),
+        file_list: None,
     }
 }
 
@@ -227,6 +228,159 @@ fn temp_game(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("dd-epic-install-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     dir
+}
+
+#[test]
+fn an_update_removes_files_that_left_the_manifest_and_records_the_list() {
+    let mut c1 = chunk(1, 4096);
+    let mut c2 = chunk(2, 2048);
+    let d1 = pattern(1, 4096);
+    let d2 = pattern(2, 2048);
+    c1.sha1 = Some(Sha1::digest(&d1).into());
+    c2.sha1 = Some(Sha1::digest(&d2).into());
+    let sha = |b: &[u8]| -> [u8; 20] { Sha1::digest(b).into() };
+    let a_bytes = d1.clone();
+    let old_bytes = d2[..1000].to_vec();
+    let file = |path: &str, sha1: [u8; 20], parts: Vec<PartRef>| -> TestFile {
+        TestFile { path: path.into(), sha1, tags: vec![], parts }
+    };
+    let manifest = |version: &str, files: Vec<TestFile>| -> Vec<u8> {
+        build(&TestManifest {
+            version: 21,
+            build: version.into(),
+            exe: "a.bin".into(),
+            prereq: None,
+            chunks: vec![c1.clone(), c2.clone()],
+            files,
+            compress: true,
+            meta_tail: vec![],
+        })
+    };
+    let v1_files = vec![
+        file("a.bin", sha(&a_bytes), vec![PartRef { guid: c1.guid, offset: 0, size: 4096 }]),
+        file("old.bin", sha(&old_bytes), vec![PartRef { guid: c2.guid, offset: 0, size: 1000 }]),
+    ];
+    let v2_files = vec![file("a.bin", sha(&a_bytes), vec![PartRef { guid: c1.guid, offset: 0, size: 4096 }])];
+
+    let mut served = HashMap::new();
+    served.insert("/Builds/x/v1.manifest".to_string(), manifest("1.0", v1_files));
+    served.insert("/Builds/x/v2.manifest".to_string(), manifest("2.0", v2_files));
+    let parsed = crate::epic::manifest::parse(&served["/Builds/x/v1.manifest"]).unwrap();
+    for (info, data) in [(&parsed.chunks[0], &d1), (&parsed.chunks[1], &d2)] {
+        served.insert(format!("/Builds/x/{}", parsed.chunk_path(info)), encode(data, true));
+    }
+    let base = serve(served, Arc::new(AtomicUsize::new(0)), Arc::new(Misses::default()));
+    let game = temp_game("orphans");
+    let list = temp_game("orphans-list").join("installed.files");
+    let cancel = AtomicBool::new(false);
+    let mk = |manifest_file: &str, build: &str| Request {
+        info: BuildInfo {
+            cdns: vec![Cdn { base: base.clone(), dir: "/Builds/x".into(), auth: String::new() }],
+            manifest_file: manifest_file.into(),
+            build_version: build.into(),
+            deployment_id: "dep".into(),
+        },
+        game_dir: game.to_path_buf(),
+        scratch_dir: None,
+        storage_label: "Test storage".into(),
+        tags: vec![],
+        max_workers: 4,
+        process_workers: 2,
+        ca_bundle: String::new(),
+        file_list: Some(list.clone()),
+    };
+
+    run(&mk("v1.manifest", "1.0"), &cancel, &Recorder::default()).unwrap();
+    assert_eq!(fs::read(game.join("old.bin")).unwrap(), old_bytes);
+    assert!(fs::read_to_string(&list).unwrap().contains("old.bin"));
+    fs::write(game.join("notes.txt"), b"keep me").unwrap();
+
+    let events = Recorder::default();
+    let done = run(&mk("v2.manifest", "2.0"), &cancel, &events).unwrap();
+    assert_eq!(done.build_version, "2.0");
+    assert!(!game.join("old.bin").exists(), "the file that left the manifest is removed");
+    assert!(game.join("notes.txt").exists(), "files outside the recorded list are kept");
+    assert_eq!(fs::read(game.join("a.bin")).unwrap(), a_bytes, "the unchanged file is untouched");
+    assert!(events.logs.lock().unwrap().iter().any(|l| l.contains("pruned 1 files")));
+    assert_eq!(fs::read_to_string(&list).unwrap(), "a.bin\n");
+    let _ = fs::remove_dir_all(&game);
+    let _ = fs::remove_dir_all(list.parent().unwrap());
+}
+
+#[test]
+fn an_update_that_downloads_removes_the_files_that_left_the_build_too() {
+    let mut c1 = chunk(1, 4096);
+    let mut c2 = chunk(2, 2048);
+    let mut c3 = chunk(3, 2048);
+    let d1 = pattern(1, 4096);
+    let d2 = pattern(2, 2048);
+    let d3 = pattern(3, 2048);
+    c1.sha1 = Some(Sha1::digest(&d1).into());
+    c2.sha1 = Some(Sha1::digest(&d2).into());
+    c3.sha1 = Some(Sha1::digest(&d3).into());
+    let sha = |b: &[u8]| -> [u8; 20] { Sha1::digest(b).into() };
+    let old_bytes = d2[..1000].to_vec();
+    let file = |path: &str, sha1: [u8; 20], parts: Vec<PartRef>| -> TestFile {
+        TestFile { path: path.into(), sha1, tags: vec![], parts }
+    };
+    let v1_files = vec![
+        file("a.bin", sha(&d1), vec![PartRef { guid: c1.guid, offset: 0, size: 4096 }]),
+        file("old.bin", sha(&old_bytes), vec![PartRef { guid: c2.guid, offset: 0, size: 1000 }]),
+    ];
+    // 2.0 ships other content in a.bin and no longer ships old.bin.
+    let v2_files = vec![file("a.bin", sha(&d3), vec![PartRef { guid: c3.guid, offset: 0, size: 2048 }])];
+    let manifest = |version: &str, files: Vec<TestFile>| -> Vec<u8> {
+        build(&TestManifest {
+            version: 21,
+            build: version.into(),
+            exe: "a.bin".into(),
+            prereq: None,
+            chunks: vec![c1.clone(), c2.clone(), c3.clone()],
+            files,
+            compress: true,
+            meta_tail: vec![],
+        })
+    };
+    let mut served = HashMap::new();
+    served.insert("/Builds/x/v1.manifest".to_string(), manifest("1.0", v1_files));
+    served.insert("/Builds/x/v2.manifest".to_string(), manifest("2.0", v2_files));
+    let parsed = crate::epic::manifest::parse(&served["/Builds/x/v1.manifest"]).unwrap();
+    for (info, data) in [(&parsed.chunks[0], &d1), (&parsed.chunks[1], &d2), (&parsed.chunks[2], &d3)] {
+        served.insert(format!("/Builds/x/{}", parsed.chunk_path(info)), encode(data, true));
+    }
+    let base = serve(served, Arc::new(AtomicUsize::new(0)), Arc::new(Misses::default()));
+    let game = temp_game("orphans-download");
+    let list = temp_game("orphans-download-list").join("installed.files");
+    let cancel = AtomicBool::new(false);
+    let mk = |manifest_file: &str, build: &str| Request {
+        info: BuildInfo {
+            cdns: vec![Cdn { base: base.clone(), dir: "/Builds/x".into(), auth: String::new() }],
+            manifest_file: manifest_file.into(),
+            build_version: build.into(),
+            deployment_id: "dep".into(),
+        },
+        game_dir: game.to_path_buf(),
+        scratch_dir: None,
+        storage_label: "Test storage".into(),
+        tags: vec![],
+        max_workers: 4,
+        process_workers: 2,
+        ca_bundle: String::new(),
+        file_list: Some(list.clone()),
+    };
+
+    run(&mk("v1.manifest", "1.0"), &cancel, &Recorder::default()).unwrap();
+    assert_eq!(fs::read(game.join("old.bin")).unwrap(), old_bytes);
+    let events = Recorder::default();
+    let done = run(&mk("v2.manifest", "2.0"), &cancel, &events).unwrap();
+    assert_eq!(done.build_version, "2.0");
+    assert_eq!(events.replaced.load(Ordering::SeqCst), 1, "a.bin goes through the swap");
+    assert_eq!(fs::read(game.join("a.bin")).unwrap(), d3, "the changed file is replaced");
+    assert!(!game.join("old.bin").exists(), "the file that left the build is removed");
+    assert!(events.logs.lock().unwrap().iter().any(|l| l.contains("pruned 1 files")));
+    assert_eq!(fs::read_to_string(&list).unwrap(), "a.bin\n");
+    let _ = fs::remove_dir_all(&game);
+    let _ = fs::remove_dir_all(list.parent().unwrap());
 }
 
 #[test]

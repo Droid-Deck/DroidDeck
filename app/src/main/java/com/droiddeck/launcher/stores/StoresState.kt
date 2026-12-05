@@ -103,6 +103,7 @@ object StoresState {
                         accountsLoaded = true
                     }
                     com.droiddeck.launcher.stores.gog.GogMaintenance.checkInstalled(app, onDisk)
+                    com.droiddeck.launcher.stores.epic.EpicUpdates.check(app)
                 }
             } while (!refreshRequests.compareAndSet(seen, 0))
         }
@@ -206,6 +207,7 @@ object StoresState {
             if (store == Store.GOG) com.droiddeck.launcher.stores.gog.GogComet.replaceAccount { StoreAccounts.clear(app, store) }
             else if (store != Store.XBOX || backend == null) StoreAccounts.clear(app, store)
             StoreLibraryCache.clear(app, store)
+            if (store == Store.EPIC) com.droiddeck.launcher.stores.epic.EpicUpdates.clear()
             if (store == Store.GAMEJOLT) {
                 com.droiddeck.launcher.stores.gamejolt.GameJoltCollections.clear()
                 com.droiddeck.launcher.stores.gamejolt.GameJoltUpdates.clear(app)
@@ -346,6 +348,7 @@ object StoresState {
                 uninstalling.remove(key)
                 if (game.sidecar.store == Store.ITCH) com.droiddeck.launcher.stores.itch.ItchUpdates.applied(app, key)
                 if (game.sidecar.store == Store.GAMEJOLT) com.droiddeck.launcher.stores.gamejolt.GameJoltUpdates.applied(app, key)
+                if (game.sidecar.store == Store.EPIC) com.droiddeck.launcher.stores.epic.EpicUpdates.applied(app, key)
             }
         })
         main.post(onDone)

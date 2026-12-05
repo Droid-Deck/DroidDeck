@@ -75,6 +75,13 @@ up to date when it has the manifest size and SHA-1; a file without a manifest ha
 rewritten) → space plan → chunk cache preparation → fetch schedule → download and write → the
 installed record (`StoreInstalls.complete`). Resume, update and repair are the same rerun.
 
+When the request names a `fileList`, a run that succeeds also writes the selected files there, one
+path per line, and removes the files the previous run recorded that this build no longer ships. Only
+a recorded path is removed, and only when it is a relative path inside the game folder and a regular
+file; anything else in the folder (saves, mods, the launcher metadata) is never in the list. A run
+that fails or is cancelled neither removes nor records. The first update of an install made before
+the list existed removes nothing.
+
 - **Schedule** (`epic/install/schedule.rs`). The pending files' parts form one timeline. A chunk is
   downloaded at its first use and feeds every later use in the same file directly. If it is used
   again in a later file it is kept, decompressed and verified, in the chunk cache, which has a byte
@@ -179,6 +186,16 @@ Completion writes the installed record with the new version only after all selec
 An already registered live Steam shortcut is not revoked at each file swap; do not launch an
 in-progress update. The launcher and the finished sidecar are written before the
 art and the Steam registration; a failure writing them fails the download with its message.
+
+An installed Epic game is checked for a newer build by `EpicUpdates`: the Live build version from
+`getManifestApiJson` is compared with the sidecar's `installVersion`, and a difference puts the game
+in `EpicUpdates.available`, which the game page's Update button, the store card and the library
+marker read, like the EA and GOG checks. `StoresState.refresh` starts the check after
+`GogMaintenance.checkInstalled`; a game is re-checked at most every 30 minutes. Update starts the
+rerun through `StoresState.install` with the language the game was installed with, and, while
+signed in, a record in the `updating` state is offered as Update again so the run can be
+finished. When the install completes, the `.egstore` manifest is removed so the Epic client
+fetches the new build's manifest at its next sync.
 
 `StoreGameSidecar.parse` refuses anything whose `exe` or `launcher` would point outside the folder.
 Every store install is a Steam shortcut; an `addToSteam` field in a sidecar from an earlier build is
