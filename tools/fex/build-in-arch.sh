@@ -63,6 +63,11 @@ cmake -S fex-src -B fex-build -G Ninja \
   ${FEX_EXTRA_CXXFLAGS:+-DCMAKE_CXX_FLAGS="$FEX_EXTRA_CXXFLAGS"}
 ninja -C fex-build
 DESTDIR="$WORK/out" ninja -C fex-build install
+mkdir -p out/usr/local/share/fex-emu
+for p in tools/fex/patches/*.patch; do
+  p=$(basename "$p" .patch)
+  echo "${p#*-}"
+done > out/usr/local/share/fex-emu/.droiddeck-patches
 install -Dm755 /usr/bin/unsquashfs out/usr/local/bin/unsquashfs
 install -Dm644 "$(readlink -f /usr/lib/libxxhash.so.0)" out/usr/local/lib/libxxhash.so.0
 bundled=$(cd out/usr/local/lib && ls -- *.so* | sort -u)

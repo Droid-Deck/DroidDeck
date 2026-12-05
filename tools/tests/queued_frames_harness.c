@@ -318,7 +318,7 @@ int vkp_effects_upscaling(void) { return 0; }
 int vkp_effects_sharpening(void) { return 0; }
 int vkp_effects_postprocessing(void) { return 0; }
 void vkp_effects_release_generated_sources(void) {}
-int vkp_effects_prepare_generated(void) { return 0; }
+int vkp_effects_prepare_generated(int in_w, int in_h, int out_w, int out_h) { return 0; }
 VkImage vkp_effects_run_before_generated(VkCommandBuffer c, VkImage i, int w, int h, int *rw, int *rh) { return i; }
 VkImage vkp_effects_run_generated(VkCommandBuffer c, VkImage i, int w, int h, int ow, int oh, int slot, int *rw, int *rh) { return i; }
 VkFilter vkp_effects_blit_filter(void) { return VK_FILTER_NEAREST; }
@@ -331,6 +331,7 @@ void vkp_framegen_device_lost(void) {}
 int vkp_framegen_active(void) { return 1; }
 int vkp_framegen_lsfg_npu(void) { return 1; }
 void vkp_framegen_set_layer_timing(int layer) {}
+void vkp_framegen_set_paced_route(int composed) {}
 void vkp_framegen_completed(void) {}
 void vkp_framegen_pacer_abort(void) {}
 void vkp_framegen_output_planned(int k, int gens, int64_t *planned) { *planned = 0; }

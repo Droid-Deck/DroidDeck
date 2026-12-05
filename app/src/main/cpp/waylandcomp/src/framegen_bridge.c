@@ -115,6 +115,7 @@ static int g_layer_path;
 static int g_out_gens;
 static int64_t g_out_planned[VKP_FG_MAX_GENERATIONS + 1];
 static int64_t g_completion_issue;
+static int g_paced_route = 1;
 
 void vkp_framegen_set_pacer(int on) {
     if (atomic_exchange(&g_pacer_on, on ? 1 : 0) != (on ? 1 : 0)) {
@@ -178,6 +179,17 @@ void vkp_framegen_set_lsfg_cache_path(const char *path) {
 void vkp_framegen_set_layer_timing(int layer) {
     g_layer_path = layer;
     fge_set_layer_timing(layer);
+}
+
+void vkp_framegen_set_paced_route(int composed) {
+    composed = composed != 0;
+    if (composed == g_paced_route) return;
+    g_paced_route = composed;
+    if (atomic_load(&g_pacer_on)) {
+        fge_pacer_reset();
+        FGLOG("ZeroPacer %s", composed ? "times the layer's frames again (composed route)"
+                                       : "waits: the direct route presents the real frame on its own timing");
+    }
 }
 
 static int replace_text(char **slot, const char *text) {
@@ -558,7 +570,7 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
         }
     }
     fge_set_phases(NULL, 0);
-    if (kind == VKP_FG_ENGINE_ZEROFG && pacer_wanted() && g_layer_path) {
+    if (kind == VKP_FG_ENGINE_ZEROFG && pacer_wanted() && g_layer_path && g_paced_route) {
         int64_t vsync = 0, period = 0;
         sc_layer_timeline(&vsync, &period);
         int64_t planned[VKP_FG_MAX_GENERATIONS + 1];

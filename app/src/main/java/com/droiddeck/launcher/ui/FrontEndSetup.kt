@@ -881,6 +881,28 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
             com.droiddeck.launcher.gpu.FrameGen.hasGameOverride(context, it)
         } ?: false)
     }
+    val scalingFilterChoices = SessionPrefs.upscalerChoices(context)
+    var gameUpscaler by remember(frameGenProfileKey) {
+        mutableStateOf(frameGenProfileKey?.let {
+            SessionPrefs.screenEffectsUpscaler(context, "game:$it")
+        } ?: SessionPrefs.upscaler(context))
+    }
+    var gameUpscalerOverride by remember(frameGenProfileKey) {
+        mutableStateOf(frameGenProfileKey?.let { SessionPrefs.hasGameUpscalerOverride(context, it) } ?: false)
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, frameGenProfileKey) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                frameGenProfileKey?.let { key ->
+                    gameUpscaler = SessionPrefs.screenEffectsUpscaler(context, "game:$key")
+                    gameUpscalerOverride = SessionPrefs.hasGameUpscalerOverride(context, key)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var wincompOpen by remember(wincompKey) { mutableStateOf<Boolean?>(null) }
     val wincompPicks = remember(wincompKey, wincompOpen) { wincompKey?.let { com.droiddeck.launcher.session.WinComponents.picks(context, it) }.orEmpty() }
     val steamScope = game?.let { com.droiddeck.launcher.session.NoSteamLaunch.scope(it) }
@@ -914,6 +936,25 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
             },
         )
     }
+    val scalingFilterMenuContent: @Composable () -> Unit = {
+        val key = frameGenProfileKey
+        if (key != null) ScalingFilterMenu(
+            mode = gameUpscaler,
+            options = scalingFilterChoices,
+            hasGameOverride = gameUpscalerOverride,
+            onPick = { mode ->
+                SessionPrefs.setGameUpscaler(context, key, mode)
+                gameUpscaler = SessionPrefs.screenEffectsUpscaler(context, "game:$key")
+                gameUpscalerOverride = SessionPrefs.hasGameUpscalerOverride(context, key)
+            },
+            onResetGame = {
+                SessionPrefs.clearGameUpscaler(context, key)
+                gameUpscaler = SessionPrefs.upscaler(context)
+                gameUpscalerOverride = false
+            },
+            gameName = game?.name,
+        )
+    }
     val cards = if (game?.library == com.droiddeck.launcher.frontend.Library.EPIC_LAUNCHER) listOfNotNull(steamCard) else buildList<@Composable (Modifier) -> Unit> {
         add { m ->
             val back = stringResource(R.string.hop_from_games)
@@ -936,6 +977,17 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
                     host.open = if (host.open == "fg") null else "fg"
                 }
 
+            }
+        }
+        if (frameGenProfileKey != null) add { m ->
+            Box(m) {
+                SettingCard(
+                    stringResource(R.string.display_filter),
+                    scalingFilterChoices.firstOrNull { it.first == gameUpscaler }?.second ?: scalingFilterChoices.first().second,
+                    "card:scaling-filter", Modifier.fillMaxSize(),
+                ) {
+                    host.open = if (host.open == "scaling-filter") null else "scaling-filter"
+                }
             }
         }
         if (controller != null) add { m -> SettingCard(stringResource(R.string.setup_card_controls), stringResource(R.string.setup_card_controls_hint), "card:controls", m, controller.onMapping) }
@@ -970,6 +1022,11 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
         if (host.open == "fg") {
             Box(Modifier.fillMaxWidth().padding(top = 4.dp)) {
                 frameGenMenuContent()
+            }
+        }
+        if (host.open == "scaling-filter") {
+            Box(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                scalingFilterMenuContent()
             }
         }
     }
