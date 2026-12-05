@@ -40,7 +40,18 @@ the timeline, then lessons and backlog. Companion to the README (what the app *d
   `ensure()` staged only when no DLLs were staged. Fix `aabacc10` (re-stage when present, content-hash stamp, test).
   For this test the 24 new DLLs were copied into the rootfs by hand (run-as), hashes == CI.
 - **CI:** Build APK 47455548997 (`50864970` = `aabacc10` + debuggable commit), unit tests 47455552638.
-- **Next:** rerun the demo round with the new DLLs, then Vulkan, D3D11 DLSS, Bright Memory.
+- **Device results (19:37-19:58 EST, new DLLs):** XeSS DX12 round: every engine runs (Full NPU sync 4.6+3.3 ms,
+  Full GPU 27.1 ms, Lite NPU 5.0+4.9, Lite GPU 7.2, SGSR 2 1.8, FSR 3 3.3, XeSS 11.6), BUT Full FSR 4.1 shows a black
+  picture in DX12: 0 coloured pixels in 9/9 shots (`/root/src/npu-rm/tools/pngstat.py`), others 28-32k. XeSS Vulkan
+  sample: Full shows the picture (GPU and NPU). DLSS sample with `-d3d11`: same NGX GetFeatureRequirements
+  PlatformError as D3D12, raised before our bridge (D3D11 DLSS untested).
+- **Fixes:** `83de9e38` guard at dispatch: D3D12 frames on Turnip -> Lite (`FULL_ON_TURNIP=1` forces Full);
+  `2446d48e` test switches `FULL_DIRECT_OUT=0` / `FULL_AUTO_EXPOSURE=0`. Prime suspect: the Tier 1.1 direct write
+  into the game's output, which only D3D12 frames take (exactly 1920x1080 output). Upstream validated DX12 only with
+  Cyberpunk 2077 (README).
+- **CI:** 47457143185 failed (flaky test_dircache_preload + IME download reset), cancelled; 47459802031 (`2446d48e`)
+  green after a rerun of the IME download step. Staged APK sha256 `6f267e61`; user said "device is yours".
+- **Next:** install, then picture tests A (direct off), B (control), C (exposure off), D (guard).
 
 ---
 
