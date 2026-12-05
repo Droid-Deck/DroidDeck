@@ -306,6 +306,14 @@ def arkham_city_x87(game):
 
 
 @fix
+def arkham_origins_d3d9(game):
+    if (game.app_id == "209000" or game.stem == "batmanorigins") and not any(
+        re.fullmatch(r"[-/]?d3d(?:9|10|11)", a, re.IGNORECASE) for a in game.args
+    ):
+        return {}, ["-d3d9"], "Batman: Arkham Origins: DirectX 9 renderer (D3D11 requests an R32G32B32_FLOAT texture unsupported by the driver)"
+
+
+@fix
 def split_second_x87_fip(game):
     if game.app_id == "297860" or game.stem == "splitsecond":
         return {"FEX_JITFEATURES": "enablex87fip"}, [], "Split/Second: FEX x87 FIP emulation on (its SecuROM stops with error 8016 without it)"
