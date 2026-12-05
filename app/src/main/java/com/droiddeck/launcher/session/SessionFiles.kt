@@ -108,7 +108,10 @@ object SessionFiles {
 
     private val STAGE_LOCK = Any()
 
-    fun stage(context: Context, root: File, startsSession: Boolean = false, lseEmu: String? = null) =
+    fun stage(context: Context, root: File, startsSession: Boolean = false) =
+        stage(context, root, startsSession, lseEmu = null)
+
+    fun stage(context: Context, root: File, startsSession: Boolean, lseEmu: String?) =
         synchronized(STAGE_LOCK) { stageNow(context, root, startsSession, lseEmu) }
 
     private fun stageNow(context: Context, root: File, startsSession: Boolean, lseEmu: String?) {

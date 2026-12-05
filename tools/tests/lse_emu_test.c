@@ -174,6 +174,11 @@ static __attribute__((noinline)) void single_forms(void) {
 }
 
 int main(int argc, char **argv) {
+  if (argc == 2 && strcmp(argv[1], "sigill-actions") == 0) {
+    check_reused_actions();
+    puts("sigill actions ok");
+    return 0;
+  }
   int threads_wanted = argc > 1 ? atoi(argv[1]) : 4;
   check(threads_wanted >= 1 && threads_wanted <= MAX_THREADS, "thread count");
   single_forms();
@@ -211,7 +216,6 @@ int main(int argc, char **argv) {
   __asm__ volatile("udf #0");
   check(app_handler_ran, "the program's own SIGILL handler still runs");
 
-  check_reused_actions();
   printf("lse ok\n");
   return 0;
 }

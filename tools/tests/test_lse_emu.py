@@ -41,7 +41,7 @@ class LseEmuTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def run_on(self, cpu, *env, threads=4, program=None):
+    def run_on(self, cpu, *env, threads=4, program=None, program_args=None):
         command = ["qemu-aarch64",
                    "-U", "LSE_EMU", "-U", "LSE_EMU_PATCH",
                    "-U", "LSE_EMU_STATS", "-U", "LSE_EMU_LOG", "-U", "LSE_EMU_SKIP",
@@ -49,7 +49,9 @@ class LseEmuTest(unittest.TestCase):
         for item in env:
             command += ["-E", item]
         args = [str(program or self.program)]
-        if program is None:
+        if program_args is not None:
+            args.extend(program_args)
+        elif program is None:
             args.append(str(threads))
         return subprocess.run(command + args, capture_output=True, text=True, timeout=120)
 
@@ -67,6 +69,12 @@ class LseEmuTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("lse ok", result.stdout)
         self.assertRegex(result.stderr, r"traps=[1-9]\d* patched=0 ")
+
+    def test_concurrent_sigill_registrations_keep_recycled_snapshots_coherent(self):
+        result = self.run_on("cortex-a57", f"LD_PRELOAD={self.library}", "LSE_EMU=1",
+                             program_args=["sigill-actions"])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("sigill actions ok", result.stdout)
 
     def patched(self, threads):
         log = Path(self.tmp.name) / f"patched-{threads}.log"
