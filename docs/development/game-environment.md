@@ -193,6 +193,14 @@ A Unity game under FEX (`UnityPlayer.dll` for Windows builds under Proton,
 turns it off: without TSO such games can deadlock or crash (seen with Megabonk
 and Crab Game). A FEX preset chosen for the game itself still applies.
 
+A game that ships the PlayStation PC SDK runtime installer
+(`install_pspc_sdk_runtime.bat`, `PsPcSdkRuntimeInstaller.msi` or
+`PsPcSdkRuntimeManager.msi`, next to the executable, one folder below, or in an
+Unreal launcher's `<Project>/Binaries/Win64`) gets FEX's full x87 precision.
+The SDK's obfuscated x87 code depends on full precision; with reduced precision
+the game crashes or hangs at startup (FEX-Emu/FEX#4556, FEX-Emu/FEX#5988). A
+FEX preset or value chosen for the game itself still applies.
+
 An Inno Setup installer added as a game runs with the Stability preset's FEX
 settings (full TSO, full x87 precision, no multiblock). Under the default
 Performance + TSO preset the 32-bit setup stub corrupts its own paths and stops
