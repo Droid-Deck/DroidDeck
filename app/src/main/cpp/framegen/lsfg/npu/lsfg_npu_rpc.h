@@ -33,6 +33,8 @@ typedef union {
 enum { LSFG_NPU_RPC_CDSP = 3 };                         // the compute DSP's domain id
 enum { LSFG_NPU_RPC_HANDLE_LATENCY = 1 };               // handle control request: the RPC latency vote
 enum { LSFG_NPU_RPC_SESSION_UNSIGNED_MODULE = 2 };      // session control request: run unsigned modules (before the first open)
+enum { LSFG_NPU_RPC_SESSION_PROCESS_KILL = 6 };         // session control request: end this process's session on a DSP
+typedef struct { int domain; } lsfg_npu_rpc_process_kill;   // (after a call that does not return; every handle must then be closed before a new open)
 enum { LSFG_NPU_RPC_PM_QOS = 1, LSFG_NPU_RPC_ADAPTIVE_QOS = 2, LSFG_NPU_RPC_POLL_QOS = 3 };   // latency vote modes
 typedef struct { uint32_t enable, latency; } lsfg_npu_rpc_latency;   // enable: a mode above; latency: microseconds
 typedef struct { int domain, enable; } lsfg_npu_rpc_unsigned;

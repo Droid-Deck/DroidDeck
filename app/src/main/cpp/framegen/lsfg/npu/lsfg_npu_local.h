@@ -39,8 +39,10 @@ void lsfg_npu_local_config_init(lsfg_npu_local_config *c);
 
 // A connected descriptor whose other end is served by a new detached thread (the config is copied), or -1 with errno set.
 // The thread prepares the engine when the client's HELLO asks for a size, and ends, with the engine closed and its
-// shared memory freed, when the client closes its end. One engine at a time per device: the engine holds the DSP's VTCM
-// from its open to its close, so a second one (in this process or another) cannot open until the first is closed.
+// shared memory freed, when the client closes its end. A DSP call that has not returned some seconds after the client
+// left is ended by killing this process's DSP session (lsfg_npu_local.c: "A DSP call that does not return"). At most two
+// serving threads run at a time (EBUSY). One engine at a time per device: the engine holds the DSP's VTCM from its open
+// to its close, so a second one (in this process or another) cannot open until the first is closed.
 int lsfg_npu_local_connect(const lsfg_npu_local_config *cfg);
 
 // The client side of a descriptor the caller connected (defined in lsfg_npu_client.c): sends HELLO, takes the

@@ -22,6 +22,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <poll.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdatomic.h>
@@ -29,6 +30,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/eventfd.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <time.h>
@@ -124,6 +126,10 @@ typedef struct {
     lsfg_npu_engine *eng; uint8_t *mem; size_t mem_size; int fd;
     region_t mip[LSFG_NPU_LEVELS], alpha[LSFG_NPU_LEVELS][2], beta[LSFG_NPU_BETAS], motion[3]; uint32_t nmotion;
     lsfg_npu_msg lay; uint32_t w, h; int made;
+    int counted; unsigned gen;                   // this server's DSP handle is counted (handle_begin), opened after the gen-th kill
+    _Atomic long long busy_ms;                   // when the DSP call under way began (now_ms; 0: none)
+    int wake; _Atomic int done;                  // the watchdog's stop signal (an eventfd; -1: no watchdog) and its flag
+    int killed;                                  // the watchdog asked for the kill (its thread only)
     uint32_t history, last_frame;
     uint32_t mult_bits; run_state rs;
     // since the last statistics line
@@ -134,7 +140,49 @@ typedef struct {
 } server;
 
 static double now_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec + (double)t.tv_nsec / 1e9; }
+static long long now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000 + 1; }   // (never 0)
 static void sleep_us(long us) { struct timespec t = {us / 1000000, (us % 1000000) * 1000}; while (nanosleep(&t, &t) && errno == EINTR) {} }
+
+// ---------- A DSP call that does not return ----------
+// FastRPC sets no time limit on a call. When one has run LSFG_NPU_LOCAL_STUCK_MS and its client has gone, the serving
+// thread's watchdog kills this process's session on the compute DSP (session control PROCESS_KILL, as remote.h of the
+// FastRPC project prescribes for "a remote invocation [that] does not return"). Every handle the process holds there is
+// dead then, and all of them must be closed before a new one is opened: each server closes its own when it next runs,
+// and opens wait for that (LSFG_NPU_LOCAL_REOPEN_WAIT_MS, then they fail). A kill that is refused changes nothing.
+#ifndef LSFG_NPU_LOCAL_STUCK_MS
+#define LSFG_NPU_LOCAL_STUCK_MS 5000          // a frame call takes milliseconds and the engine's open well under a second
+#endif
+#define LSFG_NPU_LOCAL_REOPEN_WAIT_MS 2000
+#define LSFG_NPU_LOCAL_WATCH_MS 200
+static pthread_mutex_t kill_mu = PTHREAD_MUTEX_INITIALIZER;
+static unsigned kills;          // sessions killed in this process
+static int handles;             // compute-DSP handles counted open (from before their open to after their close)
+static int stale;               // of those, the ones open at the last kill and not closed yet
+// Counts a handle about to be opened, or 0 when handles from before a kill are still open after the wait
+static int handle_begin(unsigned *gen) {
+    for (int waited = 0;; waited += 50) {
+        pthread_mutex_lock(&kill_mu);
+        const int ok = !stale;
+        if (ok) { handles++; *gen = kills; }
+        pthread_mutex_unlock(&kill_mu);
+        if (ok) return 1;
+        if (waited >= LSFG_NPU_LOCAL_REOPEN_WAIT_MS) return 0;
+        sleep_us(50000);
+    }
+}
+// The handle counted by handle_begin is closed (or was never opened)
+static void handle_end(unsigned gen) {
+    pthread_mutex_lock(&kill_mu);
+    handles--;
+    if (gen != kills && stale > 0) stale--;
+    pthread_mutex_unlock(&kill_mu);
+}
+static int handle_dead(unsigned gen) {
+    pthread_mutex_lock(&kill_mu);
+    const int dead = gen != kills;
+    pthread_mutex_unlock(&kill_mu);
+    return dead;
+}
 
 __attribute__((format(printf, 2, 3))) static void say(server *s, const char *fmt, ...) {
     char line[768];
@@ -164,7 +212,7 @@ static server *server_new(const lsfg_npu_local_config *c) {
     if ((c->dsp_dir && !s->dsp_dir) || !s->params_dir || (c->dll_path && !s->dll_path)) { free(s->dsp_dir); free(s->params_dir); free(s->dll_path); free(s); errno = ENOMEM; return NULL; }
     s->corner = c->corner; s->map_static = c->map_static; s->allow_sleep = c->allow_sleep; s->rpc = c->rpc;
     s->log = c->log; s->log_ctx = c->log_ctx;
-    s->sock = -1; s->fd = -1; s->page = (size_t)pg;
+    s->sock = -1; s->fd = -1; s->wake = -1; s->page = (size_t)pg;
     s->word_wait_ms = s->word_idle_ms = -1; s->word_least_ms = 1e9;
     return s;
 }
@@ -181,10 +229,14 @@ static void stats_reset(server *s) {
     s->pre_runs = s->flow_runs = s->again_runs = 0;
     s->pre_s = s->pre_max = s->flow_s = s->flow_max = s->flow_dsp_s = s->frame_s = s->frame_max = s->again_s = s->again_max = 0;
 }
+// A DSP call under way (the watchdog's clock)
+static void call_begin(server *s) { atomic_store(&s->busy_ms, now_ms()); }
+static void call_end(server *s) { atomic_store(&s->busy_ms, 0); }
 // The prepared size let go: the engine closed, the block freed
 static void net_free(server *s) {
-    if (s->eng) { lsfg_npu_engine_close(s->eng); s->eng = NULL; }
+    if (s->eng) { call_begin(s); lsfg_npu_engine_close(s->eng); call_end(s); s->eng = NULL; }
     if (s->mem) s->rpc->mem_free(s->mem);   // (the descriptor is the block's own: freed with it)
+    if (s->counted) { handle_end(s->gen); s->counted = 0; }
     s->mem = NULL; s->mem_size = 0; s->fd = -1;
     memset(s->mip, 0, sizeof s->mip); memset(s->alpha, 0, sizeof s->alpha); memset(s->beta, 0, sizeof s->beta); memset(s->motion, 0, sizeof s->motion);
     s->nmotion = 0; memset(&s->lay, 0, sizeof s->lay); s->w = s->h = 0; s->made = 0;
@@ -388,6 +440,8 @@ static int net_make(server *s, uint32_t w, uint32_t h) {
     for (size_t i = first_out; i < nall; i++) { all[i]->off = off; off += round_up(all[i]->bytes, LSFG_NPU_LOCAL_SLOT); }
     s->mem_size = round_up(off + s->page, s->page);   // (a page past the last output: the engine's vector stores may run past a row's end)
     if (s->mem_size > LSFG_NPU_LOCAL_MEM_MAX) { say(s, "%ux%u needs %zu bytes of shared memory: too much", w, h, s->mem_size); s->mem_size = 0; return 0; }
+    if (!handle_begin(&s->gen)) { say(s, "the DSP session killed after a call that did not return still has handles open: %ux%u not prepared", w, h); return 0; }
+    s->counted = 1;
     // map_static: FastRPC maps the block into the DSP session once instead of at every call (it falls back to per-call
     // mapping by itself)
     s->mem = s->rpc->mem_alloc(LSFG_NPU_RPCMEM_HEAP_SYSTEM, LSFG_NPU_RPCMEM_DEFAULT_FLAGS | (s->map_static ? LSFG_NPU_RPCMEM_TRY_MAP_STATIC : 0u), (int)s->mem_size);
@@ -400,7 +454,9 @@ static int net_make(server *s, uint32_t w, uint32_t h) {
     fo.corner = s->corner; fo.allow_sleep = s->allow_sleep;
     fo.sleep_latency = 0; fo.duty_active_ms = 0; fo.duty_period_ms = 0;
     char err[200] = {0};
+    call_begin(s);
     int rc = lsfg_npu_engine_open_frame(s->rpc, &s->eng, (int)w, (int)h, params, &fo, err, sizeof err);
+    call_end(s);
     if (rc) { say(s, "the engine's frame pipeline did not open for %ux%u (%d: %s)", w, h, rc, err); s->eng = NULL; return 0; }
     int fw[7], fh[7], bw[6], bh[6];
     lsfg_npu_engine_sizes(s->eng, fw, fh, bw, bh);
@@ -443,8 +499,10 @@ static int net_run_frame(server *s, uint32_t plan, uint32_t frame, lsfg_npu_msg 
     int64_t st[TFF_ST_N];
     memset(st, 0, sizeof st);
     const double t0 = now_s();
+    call_begin(s);
     const int rc = ts_half(ts) ? lsfg_npu_engine_frame(s->eng, mips, outs, lean ? NULL : halves, lean ? NULL : masks, flags, st)
                                : lsfg_npu_engine_frame_t(s->eng, mips, outs, lean ? NULL : halves, lean ? NULL : masks, flags, (int)lsfg_npu_ts_num(ts), (int)lsfg_npu_ts_den(ts), st);
+    call_end(s);
     const double dt = now_s() - t0;
     after_frame(&s->rs, frame, rc == 0, rc == 0 && st[TFR_ST_RAN]);
     if (rc) { say(s, "the engine's frame pipeline failed (%d)", rc); s->history = 0; return 0; }
@@ -475,8 +533,10 @@ static int net_run_again(server *s, uint32_t ts, lsfg_npu_msg *d) {
     int64_t st[TFF_ST_N];
     memset(st, 0, sizeof st);
     const double t0 = now_s();
+    call_begin(s);
     const int rc = ts_half(ts) ? lsfg_npu_engine_frame_n(s->eng, mips, outs, NULL, NULL, TFR_GEN_ONLY, st, TFF_ST_N)
                                : lsfg_npu_engine_generate(s->eng, mips, outs, (int)lsfg_npu_ts_num(ts), (int)lsfg_npu_ts_den(ts), st);
+    call_end(s);
     const double dt = now_s() - t0;
     after_again(&s->rs, rc == 0);
     if (rc) { say(s, "the engine's call at timestamp %u/%u failed (%d)", lsfg_npu_ts_num(ts), lsfg_npu_ts_den(ts), rc); s->history = 0; return 0; }
@@ -554,14 +614,46 @@ static void server_free(server *s) {
     free(s->dsp_dir); free(s->params_dir); free(s->dll_path); free(s);
 }
 
-// Serving threads. FastRPC sets no time limit on a call: one that never returns keeps its thread, its block and the DSP's memory until the process ends.
-// So only two are let in, one of which may still be closing
+// The kill (see "A DSP call that does not return"), in the order remote.h asks for: no handle is opened between the kill
+// and the count of those that must be closed first
+static void kill_session(server *s, long long ms) {
+    lsfg_npu_rpc_process_kill k = {LSFG_NPU_RPC_CDSP};
+    pthread_mutex_lock(&kill_mu);
+    const int rc = s->rpc->session_control(LSFG_NPU_RPC_SESSION_PROCESS_KILL, &k, (uint32_t)sizeof k);
+    if (!rc) { kills++; stale = handles; }
+    const int n = handles;
+    pthread_mutex_unlock(&kill_mu);
+    if (rc) say(s, "a DSP call has not returned in %lld ms and its client has gone; the DSP session was not killed (0x%x), so the call keeps its thread", ms, (unsigned)rc);
+    else say(s, "a DSP call had not returned in %lld ms and its client had gone: this app's DSP session is killed, %d handle%s to close before the next open", ms, n, n == 1 ? "" : "s");
+}
+// A serving thread's watchdog: the kill when the call under way is LSFG_NPU_LOCAL_STUCK_MS old and the client has gone
+static void *watch(void *arg) {
+    server *s = arg;
+    int gone = 0;
+    while (!atomic_load(&s->done)) {
+        struct pollfd p[2] = {{s->wake, POLLIN, 0}, {s->sock, POLLRDHUP, 0}};
+        const int r = poll(p, gone ? 1 : 2, LSFG_NPU_LOCAL_WATCH_MS);
+        if (r < 0 && errno != EINTR) break;
+        if (r > 0 && p[0].revents) break;   // the serving thread is finishing
+        if (r > 0 && !gone && (p[1].revents & (POLLRDHUP | POLLHUP | POLLERR))) gone = 1;
+        const long long b = atomic_load(&s->busy_ms), ms = b ? now_ms() - b : 0;
+        if (gone && b && !s->killed && ms >= LSFG_NPU_LOCAL_STUCK_MS) { s->killed = 1; kill_session(s, ms); }
+    }
+    return NULL;
+}
+
+// Serving threads. A DSP call that does not return keeps its thread, its block and the DSP's memory until the watchdog's
+// kill, or until the process ends when the kill is refused. So only two are let in, one of which may still be closing
 static _Atomic int serving;
 
 static void *serve(void *arg) {
     server *s = arg;
     const int fd = s->sock;
     say(s, "client connected");
+    pthread_t w;
+    s->wake = eventfd(0, EFD_CLOEXEC);
+    const int we = s->wake < 0 ? errno : pthread_create(&w, NULL, watch, s);
+    if (we) { say(s, "no watchdog for this client's DSP calls (%s)", strerror(we)); if (s->wake >= 0) close(s->wake); s->wake = -1; }
     for (;;) {
         lsfg_npu_msg m;
         memset(&m, 0, sizeof m);
@@ -574,7 +666,7 @@ static void *serve(void *arg) {
         }
         if (m.type == LSFG_NPU_HELLO) {
             if (m.w < LSFG_NPU_LOCAL_FLOW_MIN || m.h < LSFG_NPU_LOCAL_FLOW_MIN || m.w > LSFG_NPU_LOCAL_FLOW_MAX || m.h > LSFG_NPU_LOCAL_FLOW_MAX) { fail(fd, 0, 1, 0, 0); continue; }
-            if (s->made && (s->w != m.w || s->h != m.h)) net_free(s);
+            if (s->made && (s->w != m.w || s->h != m.h || (s->counted && handle_dead(s->gen)))) net_free(s);
             if (!s->made && !net_make(s, m.w, m.h)) {
                 net_free(s);
                 uint32_t ow = 0, oh = 0;
@@ -592,6 +684,8 @@ static void *serve(void *arg) {
             // (RUN's exec_us: the client's word about its room, 1 + microseconds each, 0: none. An AGAIN says nothing)
             const int again = m.plan == LSFG_NPU_PLAN_AGAIN;
             if (!again) { s->word_wait_ms = m.exec_us[0] ? (m.exec_us[0] - 1) / 1e3 : -1; s->word_idle_ms = m.exec_us[1] ? (m.exec_us[1] - 1) / 1e3 : -1; }
+            // an engine from before a kill is dead: closed now (FAIL 3), and opened again by the next HELLO
+            if (s->made && s->counted && handle_dead(s->gen)) { say(s, "the DSP session was killed: the engine is closed until the next HELLO"); net_free(s); }
             // what it asks for, decided before anything changes: a timestamp not offered, an AGAIN on another pair, an unknown plan are refused
             const enum run_kind kind = s->made ? run_kind_of(m.plan, m.frame, m.status, &s->rs) : RUN_REFUSE;
             int ran = 0;
@@ -603,8 +697,16 @@ static void *serve(void *arg) {
         }
     }
     const int had_engine = s->eng != NULL;
-    close(s->sock); s->sock = -1;
+    shutdown(s->sock, SHUT_RDWR);   // (closed after the watchdog, which watches it, and which still watches the engine's close)
     net_free(s);
+    if (s->wake >= 0) {
+        const uint64_t one = 1;
+        atomic_store(&s->done, 1);
+        (void)!write(s->wake, &one, sizeof one);   // (at once; else at its next look)
+        pthread_join(w, NULL);
+        close(s->wake); s->wake = -1;
+    }
+    close(s->sock); s->sock = -1;
     if (had_engine) say(s, "no client: the engine is closed and its power vote dropped until the next one");
     server_free(s);
     atomic_fetch_sub(&serving, 1);
@@ -672,11 +774,14 @@ int lsfg_npu_local_probe(const lsfg_npu_local_config *cfg, lsfg_npu_local_status
         lib_here = snprintf(path, sizeof path, "%s/libthorflow_skel.so", cfg->dsp_dir) < (int)sizeof path && access(path, R_OK) == 0;
         if (!lib_here) return settle(out, LSFG_NPU_LOCAL_NO_DSP_LIBRARY, 0, "The engine's DSP library is not installed.");
     }
+    unsigned gen = 0;
+    if (!handle_begin(&gen)) return settle(out, LSFG_NPU_LOCAL_FAILED, 0, "The DSP session is still being closed after a call that did not return.");
     lsfg_npu_rpc_unsigned u = {LSFG_NPU_RPC_CDSP, 1};
     int rc = p->session_control(LSFG_NPU_RPC_SESSION_UNSIGNED_MODULE, &u, (uint32_t)sizeof u);
-    if (rc) return settle(out, LSFG_NPU_LOCAL_NO_DSP, rc, "The compute DSP refused an app session (0x%x).", (unsigned)rc);
+    if (rc) { handle_end(gen); return settle(out, LSFG_NPU_LOCAL_NO_DSP, rc, "The compute DSP refused an app session (0x%x).", (unsigned)rc); }
     uint64_t h = 0;
     rc = lsfg_npu_thorflow_open(p, LSFG_NPU_THORFLOW_URI_CDSP, &h);
+    if (rc) handle_end(gen);
     if (rc) {
         // Which code means what is read from the published codes, not from every device: the raw code is always in the text.
         // Seen on a device: 0x80000580 (0x180 past the DSP offset: the unsigned process image could not be started for
@@ -694,6 +799,7 @@ int lsfg_npu_local_probe(const lsfg_npu_local_config *cfg, lsfg_npu_local_status
     }
     rc = lsfg_npu_engine_query_dsp(p, h, &out->dsp);
     lsfg_npu_thorflow_close(p, h);
+    handle_end(gen);
     if (rc) return settle(out, LSFG_NPU_LOCAL_FAILED, rc, "The engine's DSP library did not answer (0x%x).", (unsigned)rc);
     out->have_dsp = 1;
     // (only "no HVX at all" is refused here: the layout of the units word is known from one DSP, and the engine's open decides the rest)

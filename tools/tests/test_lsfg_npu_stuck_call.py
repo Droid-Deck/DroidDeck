@@ -1,0 +1,297 @@
+"""The local NPU engine's answer to a DSP call that does not return, against a stand-in for the DSP transport.
+
+Nothing here reaches a DSP. The serving code is the engine's own (framegen/lsfg/npu/lsfg_npu_local.c); the transport it is
+given lets a frame call hang until the process's DSP session is killed, and enforces what FastRPC's remote.h asks after a
+kill: every handle from the killed session is closed before a new one is opened.
+"""
+import os
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+NPU = Path(__file__).resolve().parents[2] / 'app/src/main/cpp/framegen/lsfg/npu'
+SOURCES = ('lsfg_npu_local.c', 'lsfg_npu_engine.c', 'lsfg_npu_rpc.c', 'lsfg_npu_client.c', 'lsfg_npu_pipe.c',
+           'lsfg_npu_params_fit.c', 'lsfg_npu_params_model.c', 'lsfg_npu_params_pack.c', 'lsfg_npu_params_spv.c')
+STUCK_MS = 300   # the watchdog's limit in this build (the app's is seconds)
+
+HARNESS = r'''
+#define _GNU_SOURCE
+#include <assert.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
+#include "lsfg_npu_local.h"
+
+/* ---- the stand-in transport ---- */
+enum { MAX_H = 16 };
+static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
+static unsigned session;              /* the session's number: a kill starts the next */
+static unsigned h_session[MAX_H];     /* the session each handle was opened in */
+static int h_open[MAX_H], next_h = 1;
+static int opens, closes, kills_asked, kill_domain = -1, kill_rc, opened_over_dead;
+static int allocs, frees, runs, dead_calls;
+static int hang_next, hanging, release;   /* the next frame call hangs until a kill (or release) */
+
+static int dead_open_locked(void) {
+    for (int i = 1; i < next_h; i++) if (h_open[i] && h_session[i] != session) return 1;
+    return 0;
+}
+static int session_control(uint32_t req, void *data, uint32_t len) {
+    if (req == LSFG_NPU_RPC_SESSION_UNSIGNED_MODULE) {
+        const lsfg_npu_rpc_unsigned *u = data;
+        assert(len == sizeof *u && u->domain == LSFG_NPU_RPC_CDSP && u->enable == 1);
+        return 0;
+    }
+    assert(req == LSFG_NPU_RPC_SESSION_PROCESS_KILL && len == sizeof(lsfg_npu_rpc_process_kill));
+    pthread_mutex_lock(&mu);
+    kills_asked++;
+    kill_domain = ((const lsfg_npu_rpc_process_kill *)data)->domain;
+    const int rc = kill_rc;
+    if (!rc) { session++; pthread_cond_broadcast(&cv); }
+    pthread_mutex_unlock(&mu);
+    return rc;
+}
+static int handle_open(const char *uri, uint64_t *h) {
+    assert(strstr(uri, "_dom=cdsp"));
+    pthread_mutex_lock(&mu);
+    if (dead_open_locked()) opened_over_dead++;
+    assert(next_h < MAX_H);
+    const int i = next_h++;
+    h_open[i] = 1; h_session[i] = session; opens++;
+    pthread_mutex_unlock(&mu);
+    *h = (uint64_t)i;
+    return 0;
+}
+static int handle_invoke(uint64_t h, uint32_t scalars, lsfg_npu_rpc_arg *args) {
+    const int method = (int)((scalars >> 24) & 0x1f);
+    pthread_mutex_lock(&mu);
+    assert(h > 0 && h < (uint64_t)next_h && h_open[h]);
+    int rc = 0;
+    if (h_session[h] != session) { dead_calls++; rc = LSFG_NPU_AEE_ECONNREFUSED; }   /* the killed session answers nothing */
+    else if (method == LSFG_NPU_MID_FRUN) {
+        runs++;
+        if (hang_next) {
+            hang_next = 0; hanging = 1; pthread_cond_broadcast(&cv);
+            const unsigned at = session;
+            while (session == at && !release) pthread_cond_wait(&cv, &mu);
+            if (session != at) {   /* the kill reaches the hung call late: its handle stays open a while after it */
+                pthread_mutex_unlock(&mu);
+                const struct timespec late = {0, 500 * 1000000L};
+                nanosleep(&late, NULL);
+                pthread_mutex_lock(&mu);
+            }
+            hanging = 0; release = 0;
+            rc = LSFG_NPU_AEE_ECONNREFUSED;
+        }
+    }
+    pthread_mutex_unlock(&mu);
+    (void)args;
+    return rc;
+}
+static int handle_close(uint64_t h) {
+    pthread_mutex_lock(&mu);
+    assert(h > 0 && h < (uint64_t)next_h && h_open[h]);
+    h_open[h] = 0; closes++;
+    pthread_mutex_unlock(&mu);
+    return 0;
+}
+static int handle_control(uint64_t h, uint32_t req, void *data, uint32_t len) { (void)h; (void)req; (void)data; (void)len; return 0; }
+static struct { void *p; int fd; } blocks[MAX_H];
+static void *mem_alloc(int heap, uint32_t flags, int size) {
+    (void)heap; (void)flags;
+    void *p = aligned_alloc(4096, ((size_t)size + 4095) / 4096 * 4096);
+    pthread_mutex_lock(&mu);
+    for (int i = 0; i < MAX_H; i++) if (!blocks[i].p) { blocks[i].p = p; blocks[i].fd = open("/dev/null", O_RDONLY | O_CLOEXEC); break; }
+    allocs++;
+    pthread_mutex_unlock(&mu);
+    return p;
+}
+static void mem_free(void *p) {
+    pthread_mutex_lock(&mu);
+    for (int i = 0; i < MAX_H; i++) if (blocks[i].p == p) { close(blocks[i].fd); blocks[i].p = NULL; }
+    frees++;
+    pthread_mutex_unlock(&mu);
+    free(p);
+}
+static int mem_to_fd(void *p) {
+    int fd = -1;
+    pthread_mutex_lock(&mu);
+    for (int i = 0; i < MAX_H; i++) if (blocks[i].p == p) fd = blocks[i].fd;
+    pthread_mutex_unlock(&mu);
+    return fd;
+}
+static const lsfg_npu_rpc transport = {"stand-in", session_control, handle_open, handle_invoke, handle_close, handle_control,
+                                       mem_alloc, mem_free, mem_to_fd};
+
+/* ---- the client's side: the raw protocol ---- */
+static void log_line(void *ctx, const char *line) { (void)ctx; fprintf(stderr, "  [serve] %s\n", line); }
+static lsfg_npu_local_config config;
+static long long ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
+static void nap(int m) { struct timespec t = {m / 1000, (m % 1000) * 1000000L}; nanosleep(&t, NULL); }
+static int answer(int fd, lsfg_npu_msg *r, int timeout_ms) {   /* 1: a message; 0: none in time */
+    struct pollfd p = {fd, POLLIN, 0};
+    if (poll(&p, 1, timeout_ms) != 1) return 0;
+    union { char buf[CMSG_SPACE(2 * sizeof(int))]; struct cmsghdr align; } c;
+    struct iovec io = {r, sizeof *r};
+    struct msghdr h;
+    memset(&h, 0, sizeof h);
+    h.msg_iov = &io; h.msg_iovlen = 1; h.msg_control = c.buf; h.msg_controllen = sizeof c.buf;
+    if (recvmsg(fd, &h, 0) != (ssize_t)sizeof *r) return 0;
+    for (struct cmsghdr *m = CMSG_FIRSTHDR(&h); m; m = CMSG_NXTHDR(&h, m))
+        if (m->cmsg_type == SCM_RIGHTS) { int got; memcpy(&got, CMSG_DATA(m), sizeof got); close(got); }
+    return 1;
+}
+static void put(int fd, uint32_t type, uint32_t seq, uint32_t frame) {
+    lsfg_npu_msg m;
+    memset(&m, 0, sizeof m);
+    m.magic = LSFG_NPU_MAGIC; m.version = LSFG_NPU_VERSION; m.type = type; m.seq = seq; m.w = 256; m.h = 256;
+    m.plan = LSFG_NPU_PLAN_FULL; m.frame = frame;
+    assert(send(fd, &m, sizeof m, MSG_NOSIGNAL) == (ssize_t)sizeof m);
+}
+static int connect_hello(void) {
+    const int fd = lsfg_npu_local_connect(&config);
+    if (fd < 0) return fd;
+    lsfg_npu_msg r;
+    put(fd, LSFG_NPU_HELLO, 0, 0);
+    assert(answer(fd, &r, 3000) && r.type == LSFG_NPU_READY);
+    return fd;
+}
+static uint32_t run(int fd, uint32_t frame, int timeout_ms) {   /* DONE, FAIL or 0 (no answer) */
+    lsfg_npu_msg r;
+    put(fd, LSFG_NPU_RUN, frame + 1, frame);
+    return answer(fd, &r, timeout_ms) ? r.type : 0;
+}
+static int count(int *v) { pthread_mutex_lock(&mu); const int x = *v; pthread_mutex_unlock(&mu); return x; }
+static int settled(void) { pthread_mutex_lock(&mu); const int s = opens == closes && allocs == frees; pthread_mutex_unlock(&mu); return s; }
+static int wait_for(int (*f)(void), int timeout_ms) { const long long end = ms() + timeout_ms; while (!f()) { if (ms() > end) return 0; nap(10); } return 1; }
+static int is_hanging(void) { return count(&hanging); }
+static int killed_once(void) { return count(&kills_asked) == 1; }
+
+/* Another client's engine is dead after the kill. Its next RUN is refused and closes it, or its next HELLO closes it; the
+   HELLO opens it again only once the hung call's handle is closed too */
+static void second_client(int hello_first) {
+    pthread_mutex_lock(&mu); kills_asked = 0; pthread_mutex_unlock(&mu);
+    const int a = connect_hello();
+    assert(a >= 0 && run(a, 0, 1000) == LSFG_NPU_DONE);
+    pthread_mutex_lock(&mu); hang_next = 1; pthread_mutex_unlock(&mu);
+    assert(run(a, 1, 100) == 0 && wait_for(is_hanging, 2000));
+    const int b = connect_hello();
+    assert(b >= 0 && run(b, 0, 1000) == LSFG_NPU_DONE);
+    close(a);
+    assert(wait_for(killed_once, 5 * STUCK_MS));
+    if (!hello_first) assert(run(b, 1, 1000) == LSFG_NPU_FAIL);
+    lsfg_npu_msg r;
+    put(b, LSFG_NPU_HELLO, 0, 0);
+    assert(answer(b, &r, 3000) && r.type == LSFG_NPU_READY);
+    assert(!is_hanging());   /* (READY came after the hung call's handle was closed) */
+    assert(run(b, 2, 1000) == LSFG_NPU_DONE);
+    close(b);
+    assert(wait_for(settled, 2000) && count(&opened_over_dead) == 0);
+}
+
+int main(int argc, char **argv) {
+    assert(argc == 2);
+    lsfg_npu_local_config_init(&config);
+    config.params_dir = argv[1];
+    config.rpc = &transport;
+    config.log = log_line;
+
+    /* an ordinary client: the engine opened at HELLO, closed when the client leaves */
+    int a = connect_hello();
+    assert(a >= 0 && run(a, 0, 1000) == LSFG_NPU_DONE && run(a, 1, 1000) == LSFG_NPU_DONE);
+    close(a);
+    assert(wait_for(settled, 2000) && count(&kills_asked) == 0);
+
+    /* a frame call that hangs: no kill while its client waits, even past the limit; one kill once it has gone */
+    a = connect_hello();
+    assert(a >= 0 && run(a, 0, 1000) == LSFG_NPU_DONE);
+    pthread_mutex_lock(&mu); hang_next = 1; pthread_mutex_unlock(&mu);
+    assert(run(a, 1, 3 * STUCK_MS) == 0 && wait_for(is_hanging, 2000));
+    assert(count(&kills_asked) == 0);
+    const long long left = ms();
+    close(a);
+    assert(wait_for(killed_once, 5 * STUCK_MS) && kill_domain == LSFG_NPU_RPC_CDSP);
+    assert(wait_for(settled, 2000));   /* the call returned: engine closed, block freed */
+    fprintf(stderr, "killed and closed %lld ms after the client left\n", ms() - left);
+    /* and a new client is served by a new session */
+    a = connect_hello();
+    assert(a >= 0 && run(a, 0, 1000) == LSFG_NPU_DONE && run(a, 1, 1000) == LSFG_NPU_DONE);
+    close(a);
+    assert(wait_for(settled, 2000) && count(&opened_over_dead) == 0 && count(&kills_asked) == 1);
+
+    second_client(0);
+    second_client(1);
+
+    /* a kill that is refused changes nothing: the hung call keeps its thread, a second client is served, a third is not */
+    pthread_mutex_lock(&mu); kills_asked = 0; kill_rc = LSFG_NPU_AEE_EUNSUPPORTED; pthread_mutex_unlock(&mu);
+    a = connect_hello();
+    assert(a >= 0 && run(a, 0, 1000) == LSFG_NPU_DONE);
+    pthread_mutex_lock(&mu); hang_next = 1; pthread_mutex_unlock(&mu);
+    assert(run(a, 1, 100) == 0 && wait_for(is_hanging, 2000));
+    close(a);
+    assert(wait_for(killed_once, 5 * STUCK_MS));
+    nap(3 * STUCK_MS);
+    assert(is_hanging() && count(&kills_asked) == 1);
+    const int b = connect_hello();
+    assert(b >= 0 && run(b, 0, 1000) == LSFG_NPU_DONE);
+    assert(lsfg_npu_local_connect(&config) < 0 && errno == EBUSY);
+    close(b);
+    pthread_mutex_lock(&mu); release = 1; pthread_cond_broadcast(&cv); pthread_mutex_unlock(&mu);
+    assert(wait_for(settled, 2000) && count(&opened_over_dead) == 0);
+    puts("PASS");
+    return 0;
+}
+'''
+
+
+def params_file(w, h):
+    """A TFP2 parameter file with the protocol's level sizes for w x h and no records (the stand-in never reads it)."""
+    def lvl(v, level):
+        return max(v >> level, 1)
+    ow = [((lvl(w, level) + 1) // 2 + 1) // 2 for level in range(7)]
+    oh = [((lvl(h, level) + 1) // 2 + 1) // 2 for level in range(7)]
+    sizes = []
+    for level in range(7):
+        sizes += [ow[level], oh[level]]
+    for k in range(6):
+        sizes += [lvl(ow[0], k), lvl(oh[0], k)]
+    return b'TFP2' + struct.pack('<5I', 2, w, h, 7, 0) + struct.pack('<26i', *sizes)
+
+
+@unittest.skipUnless(sys.platform.startswith('linux'), 'needs a Linux host compiler')
+class LsfgNpuStuckCallTest(unittest.TestCase):
+    def test_a_call_that_does_not_return_is_killed_once_its_client_has_gone(self):
+        compiler = shutil.which(os.environ.get('CC', 'cc'))
+        if compiler is None:
+            self.skipTest('A host C compiler is required')
+        with tempfile.TemporaryDirectory(prefix='droiddeck-lsfg-npu-stuck-') as tmp:
+            folder = Path(tmp)
+            (folder / 'stuck.c').write_text(HARNESS)
+            (folder / 'params').mkdir()
+            (folder / 'params/frame_params_256x256.bin').write_bytes(params_file(256, 256))
+            build = subprocess.run([compiler, '-std=gnu11', '-Wall', '-Wextra', '-Wno-unused-parameter', '-I', str(NPU),
+                                    f'-DLSFG_NPU_LOCAL_STUCK_MS={STUCK_MS}', f'-DSTUCK_MS={STUCK_MS}',
+                                    str(folder / 'stuck.c')] + [str(NPU / name) for name in SOURCES] +
+                                   ['-o', str(folder / 'stuck'), '-pthread', '-ldl', '-lm'],
+                                   capture_output=True, text=True)
+            self.assertEqual(0, build.returncode, build.stderr)
+            run = subprocess.run([str(folder / 'stuck'), str(folder / 'params')], capture_output=True, text=True,
+                                 timeout=60)
+            self.assertEqual(0, run.returncode, run.stdout + run.stderr)
+            self.assertEqual('PASS', run.stdout.strip())
+
+
+if __name__ == '__main__':
+    unittest.main()
