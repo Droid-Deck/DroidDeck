@@ -1793,6 +1793,38 @@ class GameEnvironmentTest(unittest.TestCase):
                 (asylum / name).touch()
             self.assertEqual(MODULE["engine_fixes"](str(asylum / "BmLauncher.exe"), []), ({}, [], []))
 
+    def test_playstation_pc_sdk_games_get_full_x87_precision_over_the_preset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            unreal = Path(tmp) / "StellarBlade"
+            binaries = unreal / "SB/Binaries/Win64"
+            binaries.mkdir(parents=True)
+            for name in ("SB-Win64-Shipping.exe", "PsPcSdkRuntimeInstaller.msi"):
+                (binaries / name).touch()
+            (unreal / "SB.exe").touch()
+            for exe in (unreal / "SB.exe", binaries / "SB-Win64-Shipping.exe"):
+                env, extra, notes = MODULE["engine_fixes"](str(exe), [])
+                self.assertEqual((env, extra), ({"FEX_X87REDUCEDPRECISION": "0"}, []))
+                self.assertIn("PlayStation PC SDK: FEX with full x87 precision", notes)
+            config = {"version": 1, "shared": {"FEX_X87REDUCEDPRECISION": "1"}}
+            self.assertEqual(MODULE["apply_config"]({}, config, "3489700", env)["FEX_X87REDUCEDPRECISION"], "0")
+            config["games"] = {"3489700": {"FEX_X87REDUCEDPRECISION": "1"}}
+            self.assertEqual(MODULE["apply_config"]({}, config, "3489700", env)["FEX_X87REDUCEDPRECISION"], "1")
+
+            port = Path(tmp) / "Port"
+            port.mkdir()
+            for name in ("Game.exe", "install_pspc_sdk_runtime.bat"):
+                (port / name).touch()
+            self.assertEqual(MODULE["engine_fixes"](str(port / "Game.exe"), [])[0], {"FEX_X87REDUCEDPRECISION": "0"})
+
+            other = Path(tmp) / "OtherUnreal"
+            other_binaries = other / "Other/Binaries/Win64"
+            other_binaries.mkdir(parents=True)
+            (other_binaries / "Other-Win64-Shipping.exe").touch()
+            (other / "Other.exe").touch()
+            (other / "Other/Binaries/Win64/PsPcSdkRuntimeInstaller.txt").touch()
+            for exe in (other / "Other.exe", other_binaries / "Other-Win64-Shipping.exe"):
+                self.assertEqual(MODULE["engine_fixes"](str(exe), []), ({}, [], []))
+
     def test_store_launcher_resolves_the_game_executable_from_the_sidecar(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "BatmanArkhamCity"
