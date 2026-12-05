@@ -315,7 +315,14 @@ static void counted_before_kill(void) {
 }
 
 /* The probe's open is waited for the same way */
-static void *probe_thread(void *arg) { lsfg_npu_local_status st; lsfg_npu_local_probe(&config, &st); return arg; }
+static int probe_called;   /* the probe thread is about to call the probe (nothing in the probe waits before its open) */
+static void *probe_thread(void *arg) {
+    pthread_mutex_lock(&mu); probe_called = 1; pthread_mutex_unlock(&mu);
+    lsfg_npu_local_status st;
+    lsfg_npu_local_probe(&config, &st);
+    return arg;
+}
+static int is_probe_called(void) { return count(&probe_called); }
 static void probe_during_kill(void) {
     pthread_mutex_lock(&mu); kills_asked = 0; pthread_mutex_unlock(&mu);
     const int a = connect_hello();
@@ -349,11 +356,15 @@ static void two_opens_during_kill(void) {
     pthread_mutex_lock(&mu); pause_open = 1; pthread_mutex_unlock(&mu);
     put(b, LSFG_NPU_HELLO, 0, 0);
     assert(wait_for(is_open_paused, 2000));
+    const int calls = count(&open_calls), sessions = count(&unsigned_calls);
+    pthread_mutex_lock(&mu); probe_called = 0; pthread_mutex_unlock(&mu);
     pthread_t t;
     assert(pthread_create(&t, NULL, probe_thread, NULL) == 0);
+    assert(wait_for(is_probe_called, 2000));
     close(a);
     nap(STUCK_MS + 3 * WATCH_MS);
     assert(count(&kills_asked) == 0 && is_hanging());
+    assert(count(&open_calls) == calls && count(&unsigned_calls) == sessions);   /* the probe waits, outside the transport */
     open_proceed();
     lsfg_npu_msg r;
     assert(answer(b, &r, 3000) && r.type == LSFG_NPU_READY);
