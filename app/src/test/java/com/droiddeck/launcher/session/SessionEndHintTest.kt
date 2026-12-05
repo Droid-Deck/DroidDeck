@@ -4,8 +4,11 @@ import android.app.Application
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.SessionActivity
 import com.droiddeck.launcher.gpu.GpuInfo
+import com.droiddeck.launcher.gpu.ShadowGpuInfo
+import com.droiddeck.launcher.runtime.LinuxRuntime
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -17,16 +20,17 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.Implementation
-import org.robolectric.annotation.Implements
 import org.robolectric.util.ReflectionHelpers
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.Paths
 
 @RunWith(RobolectricTestRunner::class)
 @Config(
     sdk = [33], application = Application::class, qualifiers = "en-rUS",
     instrumentedPackages = ["com.droiddeck.launcher.gpu.GpuInfo"],
-    shadows = [SessionEndHintTest.DetectedGpu::class],
+    shadows = [ShadowGpuInfo::class],
 )
 class SessionEndHintTest {
     @get:Rule val temporary = TemporaryFolder()
@@ -36,6 +40,7 @@ class SessionEndHintTest {
     private var previousDirectory: File? = null
     private var previousFailureCode: String? = null
     private var previousFailureMessage: String? = null
+    private var brokenLibrary: Path? = null
 
     @Before
     fun setUp() {
@@ -48,8 +53,7 @@ class SessionEndHintTest {
         SessionState.logDirectory = null
         SessionState.failureCode = null
         SessionState.failureMessage = null
-        DetectedGpu.family = GpuInfo.Family.NOT_ADRENO
-        DetectedGpu.name = "test GPU"
+        ShadowGpuInfo.setGpu(GpuInfo.Family.NOT_ADRENO, "test GPU")
         activity = Robolectric.buildActivity(SessionActivity::class.java).get()
         SessionState.steamClientArch = "arm64"
     }
@@ -61,8 +65,55 @@ class SessionEndHintTest {
         SessionState.logDirectory = previousDirectory
         SessionState.failureCode = previousFailureCode
         SessionState.failureMessage = previousFailureMessage
-        DetectedGpu.family = GpuInfo.Family.NOT_ADRENO
-        DetectedGpu.name = "test GPU"
+        ShadowGpuInfo.reset()
+        brokenLibrary?.let { Files.deleteIfExists(it) }
+    }
+
+    @Test
+    fun latestGuestMaliFailureTakesPriorityOverRepairAndPresentationHints() {
+        brokenLibraryLink()
+        SessionState.logDirectory = temporary.root
+        File(temporary.root, "wayland.log").writeText("DD_PRESENT_FAULT: GPU completion is unknown\n")
+        SessionState.logFile = log(
+            "== mali graphics failed: Venus Vulkan probe failed or timed out.\n" +
+                "== mali graphics failed: Venus lacks nullDescriptor required by Zink.\n",
+        )
+
+        val hint = exitHint(69)
+        assertEquals("Venus lacks nullDescriptor required by Zink.", ReflectionHelpers.getField<String>(hint, "text"))
+        assertFalse(ReflectionHelpers.getField(hint, "repair"))
+    }
+
+    @Test
+    fun runtimeRepairStillTakesPriorityWithoutAMaliMarker() {
+        val library = brokenLibraryLink()
+        SessionState.logDirectory = temporary.root
+        File(temporary.root, "wayland.log").writeText("DD_PRESENT_FAULT: GPU completion is unknown\n")
+        SessionState.logFile = sigillLog()
+
+        val hint = exitHint(132)
+        assertEquals(activity.resources.getQuantityString(R.plurals.session_end_runtime_damaged, 1, 1, library),
+            ReflectionHelpers.getField<String>(hint, "text"))
+        assertTrue(ReflectionHelpers.getField(hint, "repair"))
+    }
+
+    @Test
+    fun recordedMaliFailureTakesPriorityOverGuestFailure() {
+        SessionState.logFile = log("== mali graphics failed: Venus lacks nullDescriptor required by Zink.\n")
+        SessionState.failureCode = "MALI_GRAPHICS_FAILED"
+        SessionState.failureMessage = "MaliBridge is unavailable."
+
+        assertEquals("MaliBridge is unavailable.", ReflectionHelpers.getField<String>(exitHint(69), "text"))
+    }
+
+    @Test
+    fun cleanExitRetainsTheRecordedMaliStartupFailure() {
+        SessionState.failureCode = "MALI_GRAPHICS_FAILED"
+        SessionState.failureMessage = "MaliBridge is unavailable."
+        val hint = exitHint(0)
+        assertNotNull(hint)
+        assertEquals("MaliBridge is unavailable.", ReflectionHelpers.getField<String>(hint, "text"))
+        assertTrue(ReflectionHelpers.getField(hint, "evenOnSuccess"))
     }
 
     @Test
@@ -92,7 +143,7 @@ class SessionEndHintTest {
     @Test
     fun vulkanFailureOnAdrenoSelectsTheDriverHint() {
         for (family in listOf(GpuInfo.Family.A6XX, GpuInfo.Family.ADRENO_UNKNOWN)) {
-            DetectedGpu.family = family
+            ShadowGpuInfo.setGpu(family, "test GPU", model = if (family == GpuInfo.Family.A6XX) 610 else 0)
 
             assertEquals(family.name, activity.getString(R.string.session_end_vulkan_device), hintText(vulkanLog()))
         }
@@ -101,12 +152,11 @@ class SessionEndHintTest {
     @Test
     fun vulkanFailureOnNonAdrenoIdentifiesTheGpuAndOffersDriverGuidance() {
         for (family in GpuInfo.Family.entries.filter { it.mali || it == GpuInfo.Family.POWERVR || it == GpuInfo.Family.NOT_ADRENO }) {
-            DetectedGpu.family = family
+            ShadowGpuInfo.setGpu(family, "test GPU")
             val expected = "test GPU (${family.label("test GPU")})\n" + activity.getString(R.string.session_end_vulkan_device)
             assertEquals(family.name, expected, hintText(vulkanLog()))
         }
-        DetectedGpu.family = GpuInfo.Family.POWERVR
-        DetectedGpu.name = "Samsung Xclipse 940"
+        ShadowGpuInfo.setGpu(GpuInfo.Family.POWERVR, "Samsung Xclipse 940")
         assertEquals("Samsung Xclipse 940 (Samsung Xclipse)\n" + activity.getString(R.string.session_end_vulkan_device),
             hintText(vulkanLog()))
     }
@@ -126,7 +176,9 @@ class SessionEndHintTest {
     fun cleanExitIgnoresRecoveredFaultsAndUnrelatedSessionWarnings() {
         SessionState.logDirectory = temporary.root
         File(temporary.root, "wayland.log").writeText("DD_PRESENT_FAULT: old fault\npresentation recovered: fault cleared\n")
-        SessionState.logFile = sigillLog()
+        SessionState.logFile = sigillLog().apply {
+            appendText("== mali graphics failed: Venus Vulkan probe failed or timed out.\n")
+        }
         assertNull(exitHint(0))
     }
 
@@ -160,8 +212,17 @@ class SessionEndHintTest {
 
     private fun log(text: String): File = temporary.newFile().apply { writeText(text) }
 
-    private fun hint(log: File?): Any? = SessionActivity::class.java
-        .getDeclaredMethod("sessionEndHint", File::class.java).apply { isAccessible = true }.invoke(activity, log)
+    private fun brokenLibraryLink(): String {
+        val lib = File(LinuxRuntime.rootDir(activity), "usr/lib").apply { mkdirs() }
+        val name = "libharfbuzz.so.0"
+        brokenLibrary = Files.createSymbolicLink(File(lib, name).toPath(), Paths.get("libharfbuzz.so.0.61460.0"))
+        return name
+    }
+
+    private fun hint(log: File?): Any? {
+        SessionState.logFile = log
+        return exitHint(1)
+    }
 
     private fun exitHint(status: Int): Any? = SessionActivity::class.java
         .getDeclaredMethod("sessionExitHint", Int::class.javaPrimitiveType).apply { isAccessible = true }.invoke(activity, status)
@@ -170,16 +231,5 @@ class SessionEndHintTest {
         val result = hint(log)
         assertNotNull(result)
         return ReflectionHelpers.getField(result, "text")
-    }
-
-    @Implements(value = GpuInfo.Companion::class, isInAndroidSdk = false)
-    class DetectedGpu {
-        @Implementation
-        fun detect(): GpuInfo = GpuInfo(name, if (family == GpuInfo.Family.A6XX) 610 else 0, family, "", false)
-
-        companion object {
-            var family = GpuInfo.Family.NOT_ADRENO
-            var name = "test GPU"
-        }
     }
 }

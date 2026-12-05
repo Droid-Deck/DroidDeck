@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mali_path_choice">กราฟิก Mali</string>
+    <string name="mali_path_selected">กราฟิก Mali: %1$s</string>
+    <string name="mali_bridge_unsupported">MaliBridge ต้องการโหนดอุปกรณ์สำหรับ GPU Mali ที่ใช้งานได้บนอุปกรณ์นี้</string>
+    <string name="mali_bridge_missing">ไม่พบเซิร์ฟเวอร์ MaliBridge ให้ติดตั้ง DroidDeck รุ่นที่รองรับ MaliBridge ใหม่</string>
+    <string name="mali_venus_missing">ไม่พบไดรเวอร์หรือตัวเรนเดอร์ของ Venus ให้ติดตั้ง DroidDeck รุ่นที่รองรับ Venus ใหม่</string>
+    <string name="mali_venus_old_vulkan">Venus ต้องการ Vulkan 1.2 ขึ้นไปบนระบบโฮสต์ อุปกรณ์นี้รายงานเวอร์ชัน %1$s ให้เลือกตัวเลือกกราฟิก Mali อื่น</string>
+    <string name="mali_venus_start_failed">ไม่สามารถเริ่มตัวเรนเดอร์ของ Venus ได้ โปรดดูล็อกเซสชัน</string>
+</resources>

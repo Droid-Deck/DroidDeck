@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mali_path_choice">Mali ग्राफ़िक्स</string>
+    <string name="mali_path_selected">Mali ग्राफ़िक्स: %1$s</string>
+    <string name="mali_bridge_unsupported">MaliBridge को इस डिवाइस पर Mali GPU के लिए इस्तेमाल करने योग्य डिवाइस नोड चाहिए।</string>
+    <string name="mali_bridge_missing">MaliBridge सर्वर मौजूद नहीं है। MaliBridge के समर्थन वाला DroidDeck फिर से इंस्टॉल करें।</string>
+    <string name="mali_venus_missing">Venus ड्राइवर या रेंडरर मौजूद नहीं है। Venus के समर्थन वाला DroidDeck फिर से इंस्टॉल करें।</string>
+    <string name="mali_venus_old_vulkan">Venus को होस्ट सिस्टम पर Vulkan 1.2 या नया वर्शन चाहिए। यह डिवाइस %1$s वर्शन की जानकारी देता है। Mali ग्राफ़िक्स का कोई दूसरा विकल्प चुनें।</string>
+    <string name="mali_venus_start_failed">Venus रेंडरर शुरू नहीं हो सका। सेशन लॉग देखें।</string>
+</resources>

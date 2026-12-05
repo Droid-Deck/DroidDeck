@@ -1630,7 +1630,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 CompositorHost.isStarted && (event.action != KeyEvent.ACTION_DOWN || event.repeatCount == 0) &&
                     com.droiddeck.launcher.input.GuestKeys.send(event) { code, pressed -> sendGuestKey(code, pressed, 16) }
             },
-            sendText = { text -> if (CompositorHost.isStarted) WaylandCompositor.textInputCommit(text) },
+            sendText = { text ->
+                if (CompositorHost.isStarted && !pipUi) WaylandCompositor.textInputCommit(text)
+            },
         )
     }
 
@@ -3845,23 +3847,36 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         EndHint(getString(R.string.session_end_present_fault, it), evenOnSuccess = true)
     }
 
-    private fun sessionExitHint(status: Int): EndHint? = if (status == 0) presentationFaultHint()
-        else runtimeDamageHint() ?: sessionEndHint(SessionState.logFile) ?: startFailureHint()
+    private fun sessionExitHint(status: Int): EndHint? =
+        if (SessionState.failureCode == "MALI_GRAPHICS_FAILED") {
+            SessionState.failureMessage?.let { EndHint(it, evenOnSuccess = true) }
+        } else if (status == 0) presentationFaultHint()
+        else sessionEndHint(SessionState.logFile) ?: startFailureHint()
 
     private fun sessionEndHint(log: File?): EndHint? {
-        presentationFaultHint()?.let { return it }
-        if (log == null || !log.isFile) return null
-        return try {
-            var enosys = 0
-            var fexMissing = false
-            val size = log.length()
-            val text = java.io.RandomAccessFile(log, "r").use { f ->
+        val text = if (log == null || !log.isFile) null else try {
+            java.io.RandomAccessFile(log, "r").use { f ->
+                val size = f.length()
                 val start = maxOf(0L, size - 512L * 1024)
                 f.seek(start)
                 val bytes = ByteArray((size - start).toInt())
                 f.readFully(bytes)
                 String(bytes, Charsets.ISO_8859_1)
             }
+        } catch (_: Exception) {
+            null
+        }
+        val maliFailurePrefix = "== mali graphics failed: "
+        text?.lineSequence()?.lastOrNull { it.startsWith(maliFailurePrefix) }?.let {
+            return EndHint(it.removePrefix(maliFailurePrefix))
+        }
+        runtimeDamageHint()?.let { return it }
+        presentationFaultHint()?.let { return it }
+        if (text == null) return null
+
+        return try {
+            var enosys = 0
+            var fexMissing = false
             text.lineSequence().forEach { line ->
                 if (line.contains("Function not implemented")) enosys++
                 if (line.contains(FEX_MISSING)) fexMissing = true

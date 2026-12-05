@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mali_path_choice">Grafika Mali</string>
+    <string name="mali_path_selected">Grafika Mali: %1$s</string>
+    <string name="mali_bridge_unsupported">MaliBridge na tomto zařízení vyžaduje použitelný uzel zařízení pro GPU Mali.</string>
+    <string name="mali_bridge_missing">Chybí server MaliBridge. Přeinstalujte DroidDeck s podporou MaliBridge.</string>
+    <string name="mali_venus_missing">Chybí ovladač nebo vykreslovací modul Venus. Přeinstalujte DroidDeck s podporou Venus.</string>
+    <string name="mali_venus_old_vulkan">Venus vyžaduje na hostitelském systému Vulkan 1.2 nebo novější. Toto zařízení hlásí verzi %1$s. Vyberte jinou možnost grafiky Mali.</string>
+    <string name="mali_venus_start_failed">Vykreslovací modul Venus se nepodařilo spustit. Podívejte se do protokolů relace.</string>
+</resources>

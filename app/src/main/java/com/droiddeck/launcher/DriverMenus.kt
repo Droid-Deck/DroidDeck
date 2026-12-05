@@ -22,10 +22,13 @@ import com.droiddeck.launcher.gpu.LinuxVulkanDriverManager
 import com.droiddeck.launcher.gpu.SystemVulkanDriver
 import com.droiddeck.launcher.gpu.TurnipDriver
 import com.droiddeck.launcher.gpu.TurnipReleases
+import com.droiddeck.launcher.session.MaliGraphics
+import com.droiddeck.launcher.session.MaliGraphicsMode
 import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.QuestExperimental
 import com.droiddeck.launcher.session.SessionState
+import com.droiddeck.launcher.session.VenusComponent
 import com.droiddeck.launcher.ui.DriverRow
 import com.droiddeck.launcher.ui.DriverSlot
 import com.droiddeck.launcher.ui.GPU_MODE_AUTO
@@ -283,16 +286,6 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
         // A Mali pair set by an earlier build put its PanVK Android half on the display, which fails
         // on Mali gralloc. Under Auto the display is the phone's own driver (Android's loader).
         if (gpu.family.mali) {
-            // Builds before 0.5.0-nad1 turned the bridge on under Auto without recording it, and
-            // left it on for good (it wins over the pair). Under Auto that switch is taken as Auto's.
-            if (!SessionPrefs.maliFallbackKnown(activity))
-                SessionPrefs.setMaliFallbackByAuto(
-                    activity,
-                    MaliAutoRoute.initialOwnership(
-                        SessionPrefs.vkBridge(activity), bridgeExplicit(),
-                        SessionPrefs.venus(activity), venusExplicit(),
-                    ),
-                )
             // A lone imported PanVK Android driver set by hand stalls the display the same way
             // ("black screen with the start-up logo"), so under Auto any imported display goes.
             val display = SessionPrefs.androidDriver(activity)
@@ -363,10 +356,6 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                 val row = pairRows.firstOrNull { it.key == key }
                 when {
                     row?.active == true -> {
-                        if (MaliAutoRoute.shouldEnd(
-                                SessionPrefs.maliFallbackByAuto(activity), gpu.family.mali,
-                                pair?.key?.let { DriverPairs.isNonAdreno(it) } == true,
-                            )) endMaliFallback()
                         autoStatus = problem?.let { activity.getString(R.string.drivers_up_to_date_check_failed, it) }
                             ?: activity.getString(R.string.upd_current_status)
                     }
@@ -413,53 +402,18 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
         }, "gpu-driver-auto").start()
     }
 
-    private fun bridgeExplicit(): Boolean =
-        MaliAutoRoute.userChoice(SessionPrefs.vkBridgeExplicit(activity), SessionPrefs.maliFallbackByAuto(activity), MaliAutoRoute.BRIDGE)
-
-    private fun venusExplicit(): Boolean =
-        MaliAutoRoute.userChoice(SessionPrefs.venusExplicit(activity), SessionPrefs.maliFallbackByAuto(activity), MaliAutoRoute.VENUS)
-
-    /**
-     * A Mali with no open driver pair to install ([missing] names the unpublished pair, or null when
-     * no PanVK build covers this GPU) runs through the phone's own driver: Mali (Venus) where this
-     * apk carries it (Steam runs on it from the G57 to the G1 series), the Mali bridge otherwise.
-     * Venus needs Vulkan 1.2 from the phone's driver; the bridge raises a Vulkan 1.1 driver
-     * (r32p1 on the G77, G78 and G610) for gamescope itself, so there the bridge stands in.
-     * The Linux driver choice is left alone (it is the bridge's fallback), and Auto
-     * switches only its own choice off again once a pair is installed ([endMaliFallback]).
-     */
     private fun useMaliFallback(missing: String?): String {
-        val oldVulkan = com.droiddeck.launcher.session.VenusComponent.hostVulkanTooOld(activity)
-        val venusByUser = venusExplicit()
-        val venus = MaliAutoRoute.venusStandsIn(
-            com.droiddeck.launcher.session.VenusComponent.available(activity), oldVulkan == null,
-            SessionPrefs.venus(activity), venusByUser, gpu.name,
-        )
-        if (oldVulkan != null) Log.i(TAG, "auto: Mali driver reports Vulkan $oldVulkan; Venus needs 1.2, the bridge stands in")
-        val ownership = MaliAutoRoute.fallbackOwnership(
-            venus,
-            SessionPrefs.vkBridge(activity), bridgeExplicit(),
-            SessionPrefs.venus(activity), venusByUser,
-        )
-        if (venus && !SessionPrefs.venus(activity)) {
-            SessionPrefs.setVenus(activity, true)
-            if (SessionPrefs.vkBridge(activity) && !bridgeExplicit())
-                SessionPrefs.setVkBridge(activity, false)
-            SessionPrefs.setMaliFallbackByAuto(activity, ownership)
-        } else if (!venus) {
-            val venusOff = SessionPrefs.venus(activity) && !venusByUser
-            val bridgeOn = !SessionPrefs.vkBridge(activity)
-            if (venusOff) SessionPrefs.clearVenus(activity)
-            if (bridgeOn) SessionPrefs.setVkBridge(activity, true)
-            if (venusOff || bridgeOn || ownership != MaliAutoRoute.NONE) SessionPrefs.setMaliFallbackByAuto(activity, ownership)
-        } else if (ownership != MaliAutoRoute.NONE) {
-            SessionPrefs.setMaliFallbackByAuto(activity, ownership)
+        val choice = SessionPrefs.maliGraphicsMode(activity)
+        val route = MaliGraphics.resolve(activity, choice)
+        if (choice != MaliGraphicsMode.AUTO || route == MaliGraphicsMode.AUTO)
+            return activity.getString(R.string.mali_path_selected, activity.getString(choice.label))
+        val routeName = activity.getString(if (route == MaliGraphicsMode.VENUS) R.string.drivers_route_venus else R.string.drivers_route_bridge)
+        Log.i(TAG, "auto: Mali stand-in route $routeName (missing pair: ${missing ?: "none covers ${gpu.name}"})")
+        if (route == MaliGraphicsMode.BRIDGE) VenusComponent.hostVulkanTooOld(activity)?.let {
+            return activity.getString(R.string.drivers_mali_old_vulkan_bridge, missing ?: gpu.name, it)
         }
-        val route = activity.getString(if (venus) R.string.drivers_route_venus else R.string.drivers_route_bridge)
-        Log.i(TAG, "auto: Mali stand-in route $route (missing pair: ${missing ?: "none covers ${gpu.name}"})")
-        if (oldVulkan != null) return activity.getString(R.string.drivers_mali_old_vulkan_bridge, missing ?: gpu.name, oldVulkan)
-        return if (missing == null) activity.getString(R.string.drivers_mali_no_pair_auto, route)
-        else activity.getString(R.string.drivers_mali_unpublished_auto, missing, route)
+        return if (missing == null) activity.getString(R.string.drivers_mali_no_pair_auto, routeName)
+        else activity.getString(R.string.drivers_mali_unpublished_auto, missing, routeName)
     }
 
     /** Neither an installed open Linux driver nor Venus or the bridge: the runtime's Turnip would run. */
@@ -469,17 +423,6 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
         if (SessionPrefs.venus(activity) && com.droiddeck.launcher.session.VenusComponent.hostVulkanTooOld(activity) == null) return false
         val linux = SessionPrefs.linuxDriver(activity)
         return linux.isEmpty() || !LinuxVulkanDriverManager(activity).isInstalled(linux)
-    }
-
-    /** A pair is installed for this Mali: the route Auto switched on in its place goes off again. */
-    private fun endMaliFallback() {
-        when (SessionPrefs.maliFallbackByAuto(activity)) {
-            "venus" -> SessionPrefs.clearVenus(activity)
-            "bridge" -> SessionPrefs.setVkBridge(activity, false)
-            else -> return
-        }
-        Log.i(TAG, "auto: pair installed; ${SessionPrefs.maliFallbackByAuto(activity)} (Auto's stand-in) off")
-        SessionPrefs.setMaliFallbackByAuto(activity, "")
     }
 
     fun selectPair(key: String) {
@@ -538,12 +481,6 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                     val displayChanged = previousDisplay != displayId
                     SessionPrefs.setAndroidDriver(activity, displayId)
                     SessionPrefs.setLinuxDriver(activity, linuxId)
-                    // A route Auto switched on in place of a missing pair goes off now that one is
-                    // here. A Mali bridge or Venus switch the user set stays: it wins for the session
-                    // (DeviceSupport.vkBridge, VenusComponent.wanted) and the pair waits.
-                    if (MaliAutoRoute.shouldEnd(
-                            SessionPrefs.maliFallbackByAuto(activity), gpu.family.mali, DriverPairs.isNonAdreno(pair.key),
-                        )) endMaliFallback()
                     val restart = displayChanged && CompositorHost.isStarted
                     if (auto) {
                         val trial = AutoDriverTrial.current(activity)

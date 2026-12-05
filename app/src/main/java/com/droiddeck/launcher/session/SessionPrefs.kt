@@ -1257,13 +1257,48 @@ object SessionPrefs {
     fun zinkLazy(context: Context): Boolean = prefs(context).getBoolean("zinkLazy", true)
 
     @JvmStatic
-    fun vkBridge(context: Context): Boolean = prefs(context).getBoolean("vkBridge", com.droiddeck.launcher.core.DeviceSupport.mali())
+    fun vkBridge(context: Context): Boolean =
+        if (com.droiddeck.launcher.core.DeviceSupport.mali()) MaliGraphics.resolve(context) == MaliGraphicsMode.BRIDGE
+        else prefs(context).getBoolean("vkBridge", false)
 
-    fun vkBridgeExplicit(context: Context): Boolean = prefs(context).contains("vkBridge")
+    fun venus(context: Context): Boolean =
+        if (com.droiddeck.launcher.core.DeviceSupport.mali()) MaliGraphics.resolve(context) == MaliGraphicsMode.VENUS
+        else prefs(context).getBoolean("venus", false)
 
-    fun venus(context: Context): Boolean = prefs(context).getBoolean("venus", false)
+    fun setVkBridge(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("vkBridge", on).putBoolean("bridgeFellBack", false)
+            .putString("maliFallbackByAuto", "").apply()
+    }
 
-    fun venusExplicit(context: Context): Boolean = prefs(context).contains("venus")
+    fun setVenus(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("venus", on).putString("maliFallbackByAuto", "").apply()
+    }
+
+    private val maliGraphicsLock = Any()
+
+    fun maliGraphicsMode(context: Context): MaliGraphicsMode = synchronized(maliGraphicsLock) {
+        if (!com.droiddeck.launcher.core.DeviceSupport.mali()) return MaliGraphicsMode.AUTO
+        val saved = prefs(context)
+        MaliGraphicsMode.fromId(saved.getString("maliGraphicsMode", null))?.let { return it }
+        // Legacy Auto routing also wrote these switches.
+        val legacyChoice = MaliGraphics.migrate(
+            if (saved.contains("vkBridge")) saved.getBoolean("vkBridge", false) else null,
+            if (saved.contains("venus")) saved.getBoolean("venus", false) else null,
+            saved.getString("maliFallbackByAuto", null),
+        )
+        val choice = if (legacyChoice == MaliGraphicsMode.BRIDGE &&
+            saved.getBoolean("bridgeFellBack", false) && saved.getString("bridgeFallbackReason", "") in setOf("memory", "draw") &&
+            com.droiddeck.launcher.gpu.LinuxVulkanDriverManager(context).isMaliCompatible(linuxDriver(context)))
+            MaliGraphicsMode.AUTO else legacyChoice
+        setMaliGraphicsMode(context, choice)
+        return choice
+    }
+
+    fun setMaliGraphicsMode(context: Context, choice: MaliGraphicsMode) = synchronized(maliGraphicsLock) {
+        if (!com.droiddeck.launcher.core.DeviceSupport.mali()) return
+        prefs(context).edit().putString("maliGraphicsMode", choice.id)
+            .remove("vkBridge").remove("venus").remove("maliFallbackByAuto").apply()
+    }
 
     fun hostVulkanApi(context: Context): String = prefs(context).getString("hostVulkanApi", "").orEmpty()
 
@@ -1303,27 +1338,6 @@ object SessionPrefs {
 
     fun setMemoryKillNotice(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("memoryKillNotice", on).apply()
-    }
-
-    fun maliFallbackByAuto(context: Context): String = prefs(context).getString("maliFallbackByAuto", "").orEmpty()
-
-    fun maliFallbackKnown(context: Context): Boolean = prefs(context).contains("maliFallbackByAuto")
-
-    fun setMaliFallbackByAuto(context: Context, route: String) {
-        prefs(context).edit().putString("maliFallbackByAuto", route).apply()
-    }
-
-    fun setVenus(context: Context, on: Boolean) {
-        prefs(context).edit().putBoolean("venus", on).apply()
-    }
-
-    /** Venus off with no choice stored, so that Auto turning it off does not read as the user's own choice. */
-    fun clearVenus(context: Context) {
-        prefs(context).edit().remove("venus").apply()
-    }
-
-    fun setVkBridge(context: Context, on: Boolean) {
-        prefs(context).edit().putBoolean("vkBridge", on).putBoolean("bridgeFellBack", false).apply()
     }
 
     @JvmStatic

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mali_path_choice">Mali-grafik</string>
+    <string name="mali_path_selected">Mali-grafik: %1$s</string>
+    <string name="mali_bridge_unsupported">MaliBridge kräver en användbar enhetsnod för Mali-GPU:n på den här enheten.</string>
+    <string name="mali_bridge_missing">MaliBridge-servern saknas. Installera om DroidDeck med stöd för MaliBridge.</string>
+    <string name="mali_venus_missing">Venus-drivrutinen eller Venus-renderaren saknas. Installera om DroidDeck med stöd för Venus.</string>
+    <string name="mali_venus_old_vulkan">Venus kräver Vulkan 1.2 eller senare på värdsystemet. Den här enheten rapporterar version %1$s. Välj ett annat grafikalternativ för Mali.</string>
+    <string name="mali_venus_start_failed">Det gick inte att starta Venus-renderaren. Se sessionsloggarna.</string>
+</resources>

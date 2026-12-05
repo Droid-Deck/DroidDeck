@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mali_path_choice">Mali grafika</string>
+    <string name="mali_path_selected">Mali grafika: %1$s</string>
+    <string name="mali_bridge_unsupported">A MaliBridge működéséhez ezen az eszközön használható Mali GPU-eszközcsomópont szükséges.</string>
+    <string name="mali_bridge_missing">Hiányzik a MaliBridge kiszolgálója. Telepítse újra a DroidDeck alkalmazást MaliBridge-támogatással.</string>
+    <string name="mali_venus_missing">Hiányzik a Venus illesztőprogramja vagy renderelője. Telepítse újra a DroidDeck alkalmazást Venus-támogatással.</string>
+    <string name="mali_venus_old_vulkan">A Venus a gazdarendszeren legalább Vulkan 1.2-es verziót igényel. Ez az eszköz a következő verziót jelzi: %1$s. Válasszon másik Mali grafikai beállítást.</string>
+    <string name="mali_venus_start_failed">Nem sikerült elindítani a Venus renderelőjét. Nézze meg a munkamenet-naplókat.</string>
+</resources>

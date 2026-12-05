@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mali_path_choice">Graphismes Mali</string>
+    <string name="mali_path_selected">Graphismes Mali : %1$s</string>
+    <string name="mali_bridge_unsupported">MaliBridge nécessite un nœud de périphérique utilisable pour le GPU Mali sur cet appareil.</string>
+    <string name="mali_bridge_missing">Le serveur MaliBridge est manquant. Réinstallez DroidDeck avec la prise en charge de MaliBridge.</string>
+    <string name="mali_venus_missing">Le pilote ou le moteur de rendu Venus est manquant. Réinstallez DroidDeck avec la prise en charge de Venus.</string>
+    <string name="mali_venus_old_vulkan">Venus nécessite Vulkan 1.2 ou une version plus récente sur le système hôte. Cet appareil indique la version %1$s. Choisissez une autre option graphique Mali.</string>
+    <string name="mali_venus_start_failed">Impossible de démarrer le moteur de rendu Venus. Consultez les journaux de session.</string>
+</resources>

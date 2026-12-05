@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mali_path_choice">Mali grafikleri</string>
+    <string name="mali_path_selected">Mali grafikleri: %1$s</string>
+    <string name="mali_bridge_unsupported">MaliBridge, bu cihazda Mali GPU için kullanılabilir bir aygıt düğümü gerektirir.</string>
+    <string name="mali_bridge_missing">MaliBridge sunucusu eksik. DroidDeck’i MaliBridge desteğiyle yeniden yükleyin.</string>
+    <string name="mali_venus_missing">Venus sürücüsü veya işleyicisi eksik. DroidDeck’i Venus desteğiyle yeniden yükleyin.</string>
+    <string name="mali_venus_old_vulkan">Venus, ana sistemde Vulkan 1.2 veya üzerini gerektirir. Bu cihaz %1$s sürümünü bildiriyor. Başka bir Mali grafik seçeneği belirleyin.</string>
+    <string name="mali_venus_start_failed">Venus işleyicisi başlatılamadı. Oturum günlüklerine bakın.</string>
+</resources>

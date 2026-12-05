@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mali_path_choice">Đồ họa Mali</string>
+    <string name="mali_path_selected">Đồ họa Mali: %1$s</string>
+    <string name="mali_bridge_unsupported">MaliBridge cần một nút thiết bị cho GPU Mali có thể dùng được trên thiết bị này.</string>
+    <string name="mali_bridge_missing">Thiếu máy chủ MaliBridge. Cài đặt lại DroidDeck có hỗ trợ MaliBridge.</string>
+    <string name="mali_venus_missing">Thiếu trình điều khiển hoặc trình kết xuất Venus. Cài đặt lại DroidDeck có hỗ trợ Venus.</string>
+    <string name="mali_venus_old_vulkan">Venus cần Vulkan 1.2 trở lên trên hệ thống chủ. Thiết bị này báo phiên bản %1$s. Hãy chọn tùy chọn đồ họa Mali khác.</string>
+    <string name="mali_venus_start_failed">Không thể khởi động trình kết xuất Venus. Xem log phiên.</string>
+</resources>

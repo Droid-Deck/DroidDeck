@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mali_path_choice">Mali グラフィックス</string>
+    <string name="mali_path_selected">Mali グラフィックス：%1$s</string>
+    <string name="mali_bridge_unsupported">MaliBridge には、この端末で使用可能な Mali GPU のデバイスノードが必要です。</string>
+    <string name="mali_bridge_missing">MaliBridge サーバーがありません。MaliBridge に対応した DroidDeck を再インストールしてください。</string>
+    <string name="mali_venus_missing">Venus のドライバーまたはレンダラーがありません。Venus に対応した DroidDeck を再インストールしてください。</string>
+    <string name="mali_venus_old_vulkan">Venus には、ホスト側で Vulkan 1.2 以降が必要です。この端末が報告したバージョンは %1$s です。別の Mali グラフィックスオプションを選択してください。</string>
+    <string name="mali_venus_start_failed">Venus レンダラーを起動できませんでした。セッションログを確認してください。</string>
+</resources>

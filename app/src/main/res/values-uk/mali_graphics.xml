@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mali_path_choice">Графіка Mali</string>
+    <string name="mali_path_selected">Графіка Mali: %1$s</string>
+    <string name="mali_bridge_unsupported">Для роботи MaliBridge на цьому пристрої потрібен доступний вузол для графічного процесора Mali.</string>
+    <string name="mali_bridge_missing">Сервер MaliBridge відсутній. Перевстановіть DroidDeck із підтримкою MaliBridge.</string>
+    <string name="mali_venus_missing">Драйвер або модуль рендерингу Venus відсутній. Перевстановіть DroidDeck із підтримкою Venus.</string>
+    <string name="mali_venus_old_vulkan">На хост-системі для Venus потрібна версія Vulkan 1.2 або новіша. Цей пристрій повідомляє версію %1$s. Виберіть інший варіант графіки Mali.</string>
+    <string name="mali_venus_start_failed">Не вдалося запустити модуль рендерингу Venus. Перегляньте журнали сеансу.</string>
+</resources>

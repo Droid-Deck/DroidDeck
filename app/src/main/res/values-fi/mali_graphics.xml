@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mali_path_choice">Mali-grafiikka</string>
+    <string name="mali_path_selected">Mali-grafiikka: %1$s</string>
+    <string name="mali_bridge_unsupported">MaliBridge tarvitsee tällä laitteella käyttökelpoisen laitesolmun Mali-GPU:lle.</string>
+    <string name="mali_bridge_missing">MaliBridge-palvelin puuttuu. Asenna uudelleen MaliBridgeä tukeva DroidDeck.</string>
+    <string name="mali_venus_missing">Venus-ajuri tai -renderöijä puuttuu. Asenna uudelleen Venusta tukeva DroidDeck.</string>
+    <string name="mali_venus_old_vulkan">Venus vaatii isäntälaitteella Vulkan 1.2:n tai uudemman. Tämä laite ilmoittaa versioksi %1$s. Valitse toinen Mali-grafiikka-asetus.</string>
+    <string name="mali_venus_start_failed">Venus-renderöijää ei voitu käynnistää. Katso istunnon lokit.</string>
+</resources>
