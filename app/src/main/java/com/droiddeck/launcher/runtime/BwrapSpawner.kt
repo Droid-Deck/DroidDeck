@@ -292,7 +292,7 @@ object BwrapSpawner {
             ?.map { it.trim() }?.filter { it.startsWith("/") && File(rootfs + it).isFile } ?: emptyList()
         val lseDisabled = env["LSE_EMU"] == "0"
         val libs = configured.filterNot { lseDisabled && it.endsWith("/liblse_emu.so") }
-        val inherited = env["LD_PRELOAD"]?.split(':')?.map { it.trim() }
+        val inherited = env["LD_PRELOAD"]?.split(Regex("[\\s:]+"))
             ?.filter { it.isNotEmpty() && !(lseDisabled && it.substringAfterLast('/') == "liblse_emu.so") }
             ?: emptyList()
         if (libs.isEmpty()) {
