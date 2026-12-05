@@ -4251,4 +4251,6 @@
     <string name="glasses_shortcut_group">Ярлык в игре</string>
     <string name="glasses_show_shortcut">Показывать ярлык Smart Glasses</string>
     <string name="glasses_show_shortcut_hint">Показывать плавающую кнопку Smart Glasses поверх игры.</string>
+    <string name="display_filter_game_profile">Используется профиль %1$s: %2$s</string>
+    <string name="display_filter_default_profile">Используется профиль по умолчанию: %1$s</string>
 </resources>
