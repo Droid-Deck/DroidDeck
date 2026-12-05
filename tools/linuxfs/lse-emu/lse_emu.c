@@ -744,8 +744,8 @@ int prctl(int opt, ...) {
     resolve();
     int result = (int)real_syscall(SYS_prctl, (long)opt, a1, a2, a3, a4);
     if (opt == PR_SET_SECCOMP && result == 0) {
-        seccomp_filter_installed = 1;
-        patch_enabled = 0;
+        __atomic_store_n(&seccomp_filter_installed, 1, __ATOMIC_RELEASE);
+        __atomic_store_n(&patch_enabled, 0, __ATOMIC_RELEASE);
     }
     return result;
 }
@@ -876,7 +876,7 @@ static void on_sigill(int sig, siginfo_t *si, void *ctx) {
     if (emulate(uc, insn)) {
         uc->uc_mcontext.pc = pc + 4;
         st_traps++;
-        if (patch_enabled) try_patch(pc, insn);
+        if (__atomic_load_n(&patch_enabled, __ATOMIC_ACQUIRE)) try_patch(pc, insn);
         else if (logon) logsite("no-patch", pc, insn);
         if (logon && !(st_traps & 0x3FFF)) logstats("stats");    // every 16384 traps
         return;
