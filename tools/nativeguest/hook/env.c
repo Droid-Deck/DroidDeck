@@ -143,6 +143,8 @@ static char *map_preload_paths(const char *value, int lse_emu_disabled) {
     return out;
 }
 
+static void free_modified_env(char **modified_env, char *const orig_env[]);
+
 static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const char *lib_path) {
     init_ddnatv_hook();
     int count = 0;
@@ -257,7 +259,12 @@ static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const
                     continue;
                 }
             }
-            if (lse_emu_disabled) continue;
+            if (lse_emu_disabled) {
+                free_modified_env(new_env, envp);
+                free(filtered_host_chain);
+                errno = ENOMEM;
+                return NULL;
+            }
         }
         // If we have an explicit real executable, drop the inherited entry to replace with the fresh target
         if (chosen_real_exe && envp[i][0] == 'D' && strncmp(envp[i], "DDNATV_REAL_EXE=", 16) == 0) {
