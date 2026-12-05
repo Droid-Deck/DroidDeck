@@ -1301,6 +1301,13 @@
     <string name="ctrl_size">Tastengröße</string>
     <string name="ctrl_adaptive">Adaptive Sticks</string>
     <string name="ctrl_rumble">Spielvibration</string>
+    <string name="air_triggers_title">Redmagic Air Triggers</string>
+    <string name="air_triggers_open">Öffnen</string>
+    <string name="air_triggers_use">Air Triggers verwenden</string>
+    <string name="air_triggers_use_hint">Schaltet die Schultertrigger ohne das Trigger-Panel und die Markierungen von RedMagic ein. Sie drücken stattdessen Tasten des Touch-Layouts.</string>
+    <string name="air_trigger_left">Linker Air Trigger</string>
+    <string name="air_trigger_right">Rechter Air Trigger</string>
+    <string name="air_trigger_button_hint">Für dieses Layout gespeichert</string>
     <string name="ctrl_dead_zone">Stick-Totzone</string>
     <string name="ctrl_steam_button">Steam-Taste</string>
     <string name="ctrl_qam_button">QAM-Taste</string>

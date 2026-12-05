@@ -1315,6 +1315,13 @@
     <string name="ctrl_size">Taille des boutons</string>
     <string name="ctrl_adaptive">Joystick adaptatif</string>
     <string name="ctrl_rumble">Vibration du jeu</string>
+    <string name="air_triggers_title">Redmagic Air Triggers</string>
+    <string name="air_triggers_open">Ouvrir</string>
+    <string name="air_triggers_use">Utiliser les Air Triggers</string>
+    <string name="air_triggers_use_hint">Active les gâchettes d\'épaule sans le panneau ni les repères de RedMagic. Elles appuient à la place sur des boutons de la disposition tactile.</string>
+    <string name="air_trigger_left">Air Trigger gauche</string>
+    <string name="air_trigger_right">Air Trigger droit</string>
+    <string name="air_trigger_button_hint">Enregistré pour cette disposition</string>
     <string name="ctrl_dead_zone">Zone morte du stick</string>
     <string name="ctrl_steam_button">Bouton Steam</string>
     <string name="ctrl_qam_button">Bouton QAM</string>

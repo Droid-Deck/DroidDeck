@@ -100,6 +100,11 @@ import com.droiddeck.launcher.input.SteamControllerBle
 import com.droiddeck.launcher.input.DirectTouchHold
 import com.droiddeck.launcher.input.GestureTouchStreamGate
 import com.droiddeck.launcher.input.PenRouter
+import com.droiddeck.launcher.input.AirTrigger
+import com.droiddeck.launcher.input.AirTriggerButtons
+import com.droiddeck.launcher.input.AirTriggerInput
+import com.droiddeck.launcher.input.AirTriggerPrefs
+import com.droiddeck.launcher.input.RedMagicAirTriggers
 import com.droiddeck.launcher.input.PenStream
 import com.droiddeck.launcher.input.PointerGestures
 import com.droiddeck.launcher.input.PointerSpace
@@ -241,6 +246,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private lateinit var sessionRoot: FrameLayout
     private var inputRouter: InputRouter? = null
     private var physicalInputBindings: com.droiddeck.launcher.input.PhysicalInputBindings? = null
+    private var airTriggerInput: AirTriggerInput? = null
+    private var airTriggersOpen = false
+    private var airTriggerMenu by mutableStateOf<com.droiddeck.launcher.ui.AirTriggerMenu?>(null)
     private var inputSettingsOpen by mutableStateOf(false)
     @Volatile private var inputUsesLocalActions = false
     private var inputUsesPointer = false
@@ -974,6 +982,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         bridge.setBuiltinPad(SessionState.mode != SessionService.MODE_STEAM || SessionPrefs.builtinPad(this))
         padBridge = bridge
         inputRouter = InputRouter(inputOutput).also { bridge.setInputRouter(it); DeckControls.setRouter(it); physicalInputBindings = com.droiddeck.launcher.input.PhysicalInputBindings(it) }
+        if (RedMagicAirTriggers.supported(this)) {
+            airTriggerInput = AirTriggerInput(bridge)
+            RedMagicAirTriggers.restore(this)
+        }
         refreshInputProfile()
         bridge.setOnChordInput(backQamInput::onChordInput)
         SessionState.padBridge = bridge
@@ -1936,6 +1948,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             wowChat = wowChat.remembered,
             onWowChat = wowChat::choose,
             controller = controllerSettings,
+            airTriggers = airTriggerMenu,
+            onAirTriggers = { on -> AirTriggerPrefs.setEnabled(this@SessionActivity, on); refreshAirTriggers() },
+            onAirTriggerButton = { trigger, id ->
+                AirTriggerPrefs.setButton(this@SessionActivity, primaryInputLayout?.id.orEmpty(), trigger, id)
+                refreshAirTriggers()
+            },
             onControllerSize = { percent -> updateControllerPrefs { ControllerPrefs.setSize(this@SessionActivity, percent) } },
             onControllerOpacity = { percent ->
                 ControllerPrefs.setOnScreenOpacity(this@SessionActivity, percent)
@@ -3680,6 +3698,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun onSessionEnded(status: Int) {
         ended = true
+        runOnUiThread { refreshAirTriggers() }
         ++steamVrRequestGeneration
         if (isInPictureInPictureMode) {
             runOnUiThread { finish() }
@@ -3737,6 +3756,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun releasePads(keepBackTap: Boolean = false) {
         inputMotion.stop()
         physicalInputBindings?.release()
+        airTriggerInput?.release()
         com.droiddeck.launcher.input.HomeButtonShortcuts.cancel(this)
         backQamInput.cancel(keepTap = keepBackTap)
         padBridge?.releaseAll()
@@ -3869,6 +3889,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         return dispatchSessionKeyEvent(normalized, orderedImeKey)
     }
 
+    private fun physicalInputAccepted() = resumed && !menuOwnsController && !pcKeyboardOpen && !achievementsOpen &&
+        !inputSettingsOpen && !gestureSettingsOpen && !SessionState.suspended && !loading.visible
+
     private fun dispatchSessionKeyEvent(event: KeyEvent, orderedImeKey: Boolean): Boolean {
         if (com.droiddeck.launcher.ui.AgentPet.handleBack(this, event)) return true
         when (event.keyCode) {
@@ -3888,10 +3911,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             }
         }
         if (penStream.holdsKey(event) || (penSettings.mode != SessionPrefs.PEN_TOUCH && PenStream.isPenKey(event))) return penStream.onKey(event)
+        if (airTriggerInput?.onKey(event) { physicalInputAccepted() && !pipUi && !appTextFocus } == true) return true
         if (appTextFocus) return super.dispatchKeyEvent(event)
         if (!pipUi) {
-            if (physicalInputBindings?.onKey(event, resumed && !menuOwnsController && !pcKeyboardOpen && !achievementsOpen &&
-                    !inputSettingsOpen && !gestureSettingsOpen && !SessionState.suspended && !loading.visible) == true) return true
+            if (physicalInputBindings?.onKey(event, physicalInputAccepted()) == true) return true
             if (physicalShortcuts.onKey(
                     event,
                     enabled = resumed && SessionState.running && !SessionState.suspended &&
@@ -5116,6 +5139,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             || inputProfile.keys.any { it.action is InputAction.MouseButton }
         physicalInputBindings?.configure(inputProfile.keys)
         padBridge?.setInputProfile(inputProfile)
+        refreshAirTriggers()
         DeckControls.refresh()
         onScreenControls?.updateLayout(primaryInputLayout)
         bottomInputControls?.updateLayout(primaryInputLayout)
@@ -5124,6 +5148,21 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         showUnfoldedDeckPanel()
         updateOnScreenPad()
         secondScreenPresentation?.refreshControls()
+    }
+
+    private fun refreshAirTriggers() {
+        val input = airTriggerInput ?: return
+        val layout = primaryInputLayout
+        val enabled = AirTriggerPrefs.enabled(this)
+        val chosen = AirTrigger.entries.associateWith { AirTriggerButtons.resolve(layout, it, AirTriggerPrefs.button(this, layout?.id.orEmpty(), it)) }
+        val active = enabled && resumed && !ended
+        input.configure(if (active) chosen else emptyMap())
+        if (active != airTriggersOpen) {
+            airTriggersOpen = active
+            if (active) RedMagicAirTriggers.open(this) else RedMagicAirTriggers.restore(this)
+        }
+        airTriggerMenu = com.droiddeck.launcher.ui.AirTriggerMenu(enabled, chosen.mapValues { it.value.id },
+            AirTriggerButtons.options(layout).map { it.id to it.name })
     }
 
     private fun tapQam() {
@@ -6703,6 +6742,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (::scrollTouch.isInitialized) scrollTouch.cancel()
         if (::padMouse.isInitialized) padMouse.reset()
         resumed = false
+        refreshAirTriggers()
         boostGpuClock(false)
         updateKeyboardRoute()
         updatePointerCapture()
@@ -7296,7 +7336,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (!hasFocus) {
             cancelTouchGestures()
             releaseHeldGuestInput()
+            airTriggerInput?.release()
         }
+        // Game Space clears the distribute state when the launcher or Game Space itself comes to the front.
+        if (hasFocus && airTriggersOpen) RedMagicAirTriggers.open(this)
         if (hasFocus && !pipUi) {
             retryFieldKeyboard(true)
             goFullscreen()
@@ -7384,6 +7427,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         inputMotion.stop()
         padBridge?.setInputEnabled(false)
         physicalInputBindings?.close()
+        airTriggerInput?.close()
+        airTriggerInput = null
+        if (airTriggersOpen) RedMagicAirTriggers.restore(this)
         padBridge?.stop()
         DeckControls.clearRouter(inputRouter)
         inputRouter = null

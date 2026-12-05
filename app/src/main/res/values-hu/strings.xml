@@ -1309,6 +1309,13 @@
     <string name="ctrl_size">Gombméret</string>
     <string name="ctrl_adaptive">Adaptív karok</string>
     <string name="ctrl_rumble">Játékvibráció</string>
+    <string name="air_triggers_title">Redmagic Air Triggers</string>
+    <string name="air_triggers_open">Megnyitás</string>
+    <string name="air_triggers_use">Air Triggers használata</string>
+    <string name="air_triggers_use_hint">Bekapcsolja a vállravaszokat a RedMagic ravaszpanelje és jelölői nélkül. Helyettük az érintéses elrendezés gombjait nyomják meg.</string>
+    <string name="air_trigger_left">Bal Air Trigger</string>
+    <string name="air_trigger_right">Jobb Air Trigger</string>
+    <string name="air_trigger_button_hint">Ehhez az elrendezéshez mentve</string>
     <string name="ctrl_dead_zone">Kar holtzónája</string>
     <string name="ctrl_steam_button">Steam gomb</string>
     <string name="ctrl_qam_button">QAM gomb</string>

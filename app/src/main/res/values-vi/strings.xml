@@ -1303,6 +1303,13 @@
     <string name="ctrl_size">Kích thước nút</string>
     <string name="ctrl_adaptive">Cần thích ứng</string>
     <string name="ctrl_rumble">Rung khi chơi game</string>
+    <string name="air_triggers_title">Redmagic Air Triggers</string>
+    <string name="air_triggers_open">Mở</string>
+    <string name="air_triggers_use">Dùng Air Triggers</string>
+    <string name="air_triggers_use_hint">Bật trigger vai mà không hiện bảng trigger hay điểm đánh dấu của RedMagic. Thay vào đó, chúng nhấn các nút của bố cục cảm ứng.</string>
+    <string name="air_trigger_left">Air Trigger trái</string>
+    <string name="air_trigger_right">Air Trigger phải</string>
+    <string name="air_trigger_button_hint">Được lưu cho bố cục này</string>
     <string name="ctrl_dead_zone">Vùng chết của cần điều khiển</string>
     <string name="ctrl_steam_button">Nút Steam</string>
     <string name="ctrl_qam_button">Nút QAM</string>

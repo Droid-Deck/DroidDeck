@@ -1309,6 +1309,13 @@
     <string name="ctrl_size">बटन का आकार</string>
     <string name="ctrl_adaptive">एडैप्टिव स्टिक</string>
     <string name="ctrl_rumble">गेम वाइब्रेशन</string>
+    <string name="air_triggers_title">Redmagic Air Triggers</string>
+    <string name="air_triggers_open">खोलें</string>
+    <string name="air_triggers_use">Air Triggers इस्तेमाल करें</string>
+    <string name="air_triggers_use_hint">RedMagic के ट्रिगर पैनल या मार्कर के बिना शोल्डर ट्रिगर चालू करता है। इसके बजाय वे टच लेआउट के बटन दबाते हैं।</string>
+    <string name="air_trigger_left">लेफ़्ट Air Trigger</string>
+    <string name="air_trigger_right">राइट Air Trigger</string>
+    <string name="air_trigger_button_hint">इस लेआउट के लिए सहेजा गया</string>
     <string name="ctrl_dead_zone">स्टिक का डेड ज़ोन</string>
     <string name="ctrl_steam_button">Steam बटन</string>
     <string name="ctrl_qam_button">QAM बटन</string>

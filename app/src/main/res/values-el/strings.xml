@@ -1309,6 +1309,13 @@
     <string name="ctrl_size">Μέγεθος κουμπιών</string>
     <string name="ctrl_adaptive">Προσαρμοστικοί μοχλοί</string>
     <string name="ctrl_rumble">Κραδασμός παιχνιδιού</string>
+    <string name="air_triggers_title">Redmagic Air Triggers</string>
+    <string name="air_triggers_open">Άνοιγμα</string>
+    <string name="air_triggers_use">Χρήση Air Triggers</string>
+    <string name="air_triggers_use_hint">Ενεργοποιεί τις σκανδάλες ώμου χωρίς τον πίνακα ή τους δείκτες του RedMagic. Αντί γι\' αυτό πατούν κουμπιά της διάταξης αφής.</string>
+    <string name="air_trigger_left">Αριστερό Air Trigger</string>
+    <string name="air_trigger_right">Δεξί Air Trigger</string>
+    <string name="air_trigger_button_hint">Αποθηκεύεται για αυτή τη διάταξη</string>
     <string name="ctrl_dead_zone">Νεκρή ζώνη μοχλού</string>
     <string name="ctrl_steam_button">Κουμπί Steam</string>
     <string name="ctrl_qam_button">Κουμπί QAM</string>

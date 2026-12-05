@@ -1499,6 +1499,13 @@
     <string name="ctrl_size">Button size</string>
     <string name="ctrl_adaptive">Adaptive sticks</string>
     <string name="ctrl_rumble">Game vibration</string>
+    <string name="air_triggers_title">Redmagic Air Triggers</string>
+    <string name="air_triggers_open">Open</string>
+    <string name="air_triggers_use">Use Air Triggers</string>
+    <string name="air_triggers_use_hint">Turns on the shoulder triggers without RedMagic\'s trigger panel or markers. They press buttons of the touch layout instead.</string>
+    <string name="air_trigger_left">Left Air Trigger</string>
+    <string name="air_trigger_right">Right Air Trigger</string>
+    <string name="air_trigger_button_hint">Saved for this layout</string>
     <string name="ctrl_dead_zone">Stick dead zone</string>
     <string name="ctrl_steam_button">Steam button</string>
     <string name="ctrl_qam_button">QAM button</string>

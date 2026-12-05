@@ -1309,6 +1309,13 @@
     <string name="ctrl_size">Knapstørrelse</string>
     <string name="ctrl_adaptive">Adaptive styrepinde</string>
     <string name="ctrl_rumble">Spilvibration</string>
+    <string name="air_triggers_title">Redmagic Air Triggers</string>
+    <string name="air_triggers_open">Åbn</string>
+    <string name="air_triggers_use">Brug Air Triggers</string>
+    <string name="air_triggers_use_hint">Tænder skuldertriggerne uden RedMagics triggerpanel eller markører. De trykker i stedet på knapper i touch-layoutet.</string>
+    <string name="air_trigger_left">Venstre Air Trigger</string>
+    <string name="air_trigger_right">Højre Air Trigger</string>
+    <string name="air_trigger_button_hint">Gemt for dette layout</string>
     <string name="ctrl_dead_zone">Dødzone for styrepind</string>
     <string name="ctrl_steam_button">Steam-knap</string>
     <string name="ctrl_qam_button">QAM-knap</string>

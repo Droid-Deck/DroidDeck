@@ -1323,6 +1323,13 @@
     <string name="ctrl_size">Rozmiar przycisków</string>
     <string name="ctrl_adaptive">Adaptacyjne gałki</string>
     <string name="ctrl_rumble">Wibracje gry</string>
+    <string name="air_triggers_title">Redmagic Air Triggers</string>
+    <string name="air_triggers_open">Otwórz</string>
+    <string name="air_triggers_use">Używaj Air Triggers</string>
+    <string name="air_triggers_use_hint">Włącza spusty naramienne bez panelu i znaczników RedMagic. Zamiast tego naciskają przyciski układu dotykowego.</string>
+    <string name="air_trigger_left">Lewy Air Trigger</string>
+    <string name="air_trigger_right">Prawy Air Trigger</string>
+    <string name="air_trigger_button_hint">Zapisane dla tego układu</string>
     <string name="ctrl_dead_zone">Martwa strefa drążka</string>
     <string name="ctrl_steam_button">Przycisk Steam</string>
     <string name="ctrl_qam_button">Przycisk QAM</string>

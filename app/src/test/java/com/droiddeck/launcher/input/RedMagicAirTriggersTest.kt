@@ -1,0 +1,117 @@
+package com.droiddeck.launcher.input
+
+import android.view.KeyEvent
+import java.io.File
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], manifest = Config.NONE, shadows = [JoyConPadTest.RecordingWriter::class])
+class RedMagicAirTriggersTest {
+    private val events = mutableListOf<String>()
+    private val router = InputRouter(object : InputOutput {
+        override fun key(code: Int, down: Boolean) { events += "key:$code:$down" }
+        override fun button(code: Int, down: Boolean) { events += "button:$code:$down" }
+        override fun pointer(dx: Float, dy: Float) {}
+        override fun scroll(steps: Int) {}
+        override fun command(command: InputCommand) { events += command.name }
+        override fun command(command: InputCommand, role: InputRole) { events += "${command.name}:$role" }
+        override fun requestMotion() {}
+    })
+    private val context = RuntimeEnvironment.getApplication()
+    private val bridge = PadBridge(File(context.cacheDir, "air-trigger-input"))
+    private val input = AirTriggerInput(bridge)
+    private val lt = InputSurfaceElement(InputControl.LT, .1f, .1f, .1f, .1f)
+    private val rt = InputSurfaceElement(InputControl.RT, .8f, .1f, .1f, .1f)
+    private val jump = InputSurfaceElement(InputControl.A, .8f, .8f, .1f, .1f, id = "custom:jump", name = "Jump")
+    private val stick = InputSurfaceElement(InputControl.LS, .1f, .7f, .2f, .2f)
+    private val layout = SavedInputLayout("pad", "Pad", listOf(lt, rt, jump, stick))
+
+    @Before fun setup() { bridge.setInputRouter(router); DeckControls.setRouter(router) }
+    @After fun close() { input.close(); bridge.stop(); DeckControls.setRouter(null); DeckControls.releaseAll() }
+
+    private fun bind(vararg actions: Pair<String, InputAction>) {
+        bridge.setInputProfile(InputProfile("test", elements = mapOf(InputRole.PRIMARY to mapOf(*actions))))
+    }
+    private fun down(trigger: AirTrigger, enabled: Boolean = true, repeat: Int = 0) = input.onKey(trigger, KeyEvent.ACTION_DOWN, repeat, enabled)
+    private fun up(trigger: AirTrigger) = input.onKey(trigger, KeyEvent.ACTION_UP, 0, true)
+
+    @Test fun onlyTheTriggerDeviceKeysAreAirTriggers() {
+        assertEquals(AirTrigger.LEFT, AirTrigger.of(KeyEvent.KEYCODE_F7, "nubia_tgk_aw_sar0_ch0"))
+        assertEquals(AirTrigger.RIGHT, AirTrigger.of(KeyEvent.KEYCODE_F8, "nubia_tgk_aw_sar0_ch0"))
+        assertNull(AirTrigger.of(KeyEvent.KEYCODE_F7, "Keychron K2"))
+        assertNull(AirTrigger.of(KeyEvent.KEYCODE_F8, null))
+        assertNull(AirTrigger.of(KeyEvent.KEYCODE_VOLUME_DOWN, "nubia_tgk_aw_sar0_ch0"))
+    }
+
+    @Test fun triggersDefaultToTheLayoutTriggersAndFollowAChoiceThatStillExists() {
+        assertEquals(lt, AirTriggerButtons.resolve(layout, AirTrigger.LEFT, null))
+        assertEquals(rt, AirTriggerButtons.resolve(layout, AirTrigger.RIGHT, null))
+        assertEquals(jump, AirTriggerButtons.resolve(layout, AirTrigger.LEFT, "custom:jump"))
+        assertEquals(lt, AirTriggerButtons.resolve(layout, AirTrigger.LEFT, "custom:removed"))
+        assertEquals(listOf(lt, rt, jump), AirTriggerButtons.options(layout))
+    }
+
+    @Test fun aLayoutWithoutTriggersStillOffersTheControllerTriggers() {
+        val buttons = SavedInputLayout("buttons", "Buttons", listOf(jump))
+        assertEquals(listOf("custom:jump", "legacy:lt", "legacy:rt"), AirTriggerButtons.options(buttons).map { it.id })
+        assertEquals("legacy:rt", AirTriggerButtons.resolve(buttons, AirTrigger.RIGHT, null).id)
+        assertEquals("legacy:lt", AirTriggerButtons.resolve(null, AirTrigger.LEFT, null).id)
+    }
+
+    @Test fun choicesAreSavedPerLayoutAndTheToggleStartsOff() {
+        assertFalse(AirTriggerPrefs.enabled(context))
+        AirTriggerPrefs.setEnabled(context, true)
+        AirTriggerPrefs.setButton(context, "pad", AirTrigger.LEFT, "custom:jump")
+        assertTrue(AirTriggerPrefs.enabled(context))
+        assertEquals("custom:jump", AirTriggerPrefs.button(context, "pad", AirTrigger.LEFT))
+        assertNull(AirTriggerPrefs.button(context, "pad", AirTrigger.RIGHT))
+        assertNull(AirTriggerPrefs.button(context, "other", AirTrigger.LEFT))
+    }
+
+    @Test fun aTriggerPressesTheChosenLayoutButton() {
+        bind("legacy:lt" to InputAction.Keys(listOf(42)), "custom:jump" to InputAction.Keys(listOf(57)))
+        input.configure(mapOf(AirTrigger.LEFT to lt, AirTrigger.RIGHT to jump))
+        assertTrue(down(AirTrigger.LEFT)); assertTrue(down(AirTrigger.RIGHT))
+        assertTrue(up(AirTrigger.RIGHT)); assertTrue(up(AirTrigger.LEFT))
+        assertEquals(listOf("key:42:true", "key:57:true", "key:57:false", "key:42:false"), events)
+    }
+
+    @Test fun keyRepeatsAndPressesWhileInputIsBlockedAreSwallowed() {
+        bind("legacy:lt" to InputAction.Keys(listOf(42)))
+        input.configure(mapOf(AirTrigger.LEFT to lt))
+        assertTrue(down(AirTrigger.LEFT, enabled = false))
+        assertTrue(up(AirTrigger.LEFT))
+        assertTrue(down(AirTrigger.LEFT)); assertTrue(down(AirTrigger.LEFT, repeat = 1))
+        assertTrue(up(AirTrigger.LEFT))
+        assertEquals(listOf("key:42:true", "key:42:false"), events)
+    }
+
+    @Test fun switchingOffReleasesAHeldButtonAndLetsTheKeysThrough() {
+        bind("legacy:lt" to InputAction.Keys(listOf(42)))
+        input.configure(mapOf(AirTrigger.LEFT to lt))
+        assertFalse(down(AirTrigger.RIGHT))
+        down(AirTrigger.LEFT)
+        input.configure(emptyMap())
+        assertEquals(listOf("key:42:true", "key:42:false"), events)
+        assertTrue(up(AirTrigger.LEFT))
+        assertFalse(down(AirTrigger.LEFT))
+        assertEquals(2, events.size)
+    }
+
+    @Test fun choosingAnotherButtonMovesTheTriggerWithoutLeavingTheOldOneHeld() {
+        bind("legacy:lt" to InputAction.Keys(listOf(42)), "custom:jump" to InputAction.Keys(listOf(57)))
+        input.configure(mapOf(AirTrigger.LEFT to lt))
+        down(AirTrigger.LEFT)
+        input.configure(mapOf(AirTrigger.LEFT to jump))
+        up(AirTrigger.LEFT)
+        down(AirTrigger.LEFT); up(AirTrigger.LEFT)
+        assertEquals(listOf("key:42:true", "key:42:false", "key:57:true", "key:57:false"), events)
+    }
+}

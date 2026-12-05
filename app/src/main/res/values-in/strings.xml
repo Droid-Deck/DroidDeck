@@ -1303,6 +1303,13 @@
     <string name="ctrl_size">Ukuran tombol</string>
     <string name="ctrl_adaptive">Stik adaptif</string>
     <string name="ctrl_rumble">Getaran gim</string>
+    <string name="air_triggers_title">Redmagic Air Triggers</string>
+    <string name="air_triggers_open">Buka</string>
+    <string name="air_triggers_use">Gunakan Air Triggers</string>
+    <string name="air_triggers_use_hint">Menyalakan trigger bahu tanpa panel atau penanda trigger RedMagic. Sebagai gantinya, trigger menekan tombol tata letak sentuh.</string>
+    <string name="air_trigger_left">Air Trigger kiri</string>
+    <string name="air_trigger_right">Air Trigger kanan</string>
+    <string name="air_trigger_button_hint">Disimpan untuk tata letak ini</string>
     <string name="ctrl_dead_zone">Zona mati stik</string>
     <string name="ctrl_steam_button">Tombol Steam</string>
     <string name="ctrl_qam_button">Tombol QAM</string>

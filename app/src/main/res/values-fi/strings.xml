@@ -1309,6 +1309,13 @@
     <string name="ctrl_size">Painikkeiden koko</string>
     <string name="ctrl_adaptive">Mukautuvat sauvat</string>
     <string name="ctrl_rumble">Pelin tärinä</string>
+    <string name="air_triggers_title">Redmagic Air Triggers</string>
+    <string name="air_triggers_open">Avaa</string>
+    <string name="air_triggers_use">Käytä Air Triggereitä</string>
+    <string name="air_triggers_use_hint">Ottaa olkaliipaisimet käyttöön ilman RedMagicin liipaisinpaneelia tai merkkejä. Ne painavat sen sijaan kosketusasettelun painikkeita.</string>
+    <string name="air_trigger_left">Vasen Air Trigger</string>
+    <string name="air_trigger_right">Oikea Air Trigger</string>
+    <string name="air_trigger_button_hint">Tallennetaan tälle asettelulle</string>
     <string name="ctrl_dead_zone">Ohjaussauvan kuollut alue</string>
     <string name="ctrl_steam_button">Steam-painike</string>
     <string name="ctrl_qam_button">QAM-painike</string>

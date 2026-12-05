@@ -1323,6 +1323,13 @@
     <string name="ctrl_size">Velikost tlačítek</string>
     <string name="ctrl_adaptive">Adaptivní páčky</string>
     <string name="ctrl_rumble">Vibrace ve hře</string>
+    <string name="air_triggers_title">Redmagic Air Triggers</string>
+    <string name="air_triggers_open">Otevřít</string>
+    <string name="air_triggers_use">Používat Air Triggers</string>
+    <string name="air_triggers_use_hint">Zapne ramenní triggery bez panelu a značek RedMagic. Místo toho mačkají tlačítka dotykového rozložení.</string>
+    <string name="air_trigger_left">Levý Air Trigger</string>
+    <string name="air_trigger_right">Pravý Air Trigger</string>
+    <string name="air_trigger_button_hint">Uloženo pro toto rozložení</string>
     <string name="ctrl_dead_zone">Mrtvá zóna páčky</string>
     <string name="ctrl_steam_button">Tlačítko Steam</string>
     <string name="ctrl_qam_button">Tlačítko QAM</string>
