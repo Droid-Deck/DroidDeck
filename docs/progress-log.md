@@ -119,6 +119,13 @@ the timeline, then lessons and backlog. Companion to the README (what the app *d
     numbers runs (native, FSR 4.1 NPU and SGSR 2 at XeSS Performance 795x360 and Quality 1060x480, plain stretch,
     native repeat), then 6 picture runs with back-to-back raw screenshots, matched across runs by image. Phone on
     the charger: no watts this round. Scripts: npu-rm `cp-ab3.sh` / `cp-ab3-all.sh` (local test kit).
+    Result at 1590x720 (one run each): native 11.25 fps, FSR 4.1 NPU Quality 10.33 (-8 %), Performance 11.67 (+4 %),
+    SGSR 2 Quality 12.91 (+15 %), Performance 14.28 (+27 %), plain stretch 15.01 (+33 %); GPU load (HUD) 89-93 % with
+    FSR 4.1, 98-99 % otherwise. Same-spot pictures: FSR 4.1 close to native at both settings; SGSR 2 shows a blocky
+    mosaic on moving people and edges (our shader uses Qualcomm's 9-tap filter, so this looks like a setup problem;
+    not checked yet); plain stretch is soft, not blocky. FSR 4.1 exit hang seen again in all 4 FSR 4.1 runs.
+  - **Rerun at 1280x720 (user, 12-05 14:4x EST, running):** same plan with the game at 1280x720
+    (`DROIDDECK_GAME_RESOLUTION`) on DroidDeck's 720p output.
 - **User decisions 12-05:** (1) signature fix ON by default in DLSS mode (switch stays, off is stored as `0`);
   (2) no PR yet: keep testing and fixing on the branch.
 
