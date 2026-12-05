@@ -951,6 +951,7 @@ internal object EnhancedSessionLogShare {
         "battlenet.log", "spawned.log", "flatpak-install.log", "cef_log.txt", "cef_log.previous.txt", "droiddeck-bionic.log",
         "console_log.txt", "webhelper_js.txt", "controller_support.txt", "systemperfmanager.txt",
         "rpcs3", "RPCS3.log",
+        "droiddeck-steamvr-launch.log", "droiddeck-vrstartup.log",
     )
     private val KNOWN_COMPONENT_PATTERNS = listOf(
         Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{2,}-[a-z0-9-]{1,24}"),

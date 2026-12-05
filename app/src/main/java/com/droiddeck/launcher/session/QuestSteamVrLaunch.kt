@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.session
 
 import android.content.Context
+import com.droiddeck.launcher.gpu.SteamVr
 import java.io.File
 
 /**
@@ -32,4 +33,7 @@ object QuestSteamVrLaunch {
 
     fun takeRequest(context: Context): Boolean =
         QuestExperimental.isSupported() && File(context.filesDir, "$DIR/$REQUEST").delete()
+
+    fun opensDirectly(status: SteamVr.Status?): Boolean =
+        status == SteamVr.Status.READY || status == SteamVr.Status.RUNNING
 }

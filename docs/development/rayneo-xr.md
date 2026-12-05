@@ -145,8 +145,10 @@ verification against the actual phone's Steam version after installation.
 
 The helper serializes installation/startup and avoids restarting an active
 DroidDeck SteamVR session. Library launch diagnostics are in
-`${XDG_RUNTIME_DIR:-/tmp}/droiddeck-steamvr/library-launch.log`; normal runtime
-logs remain in `vrstartup.log` and Steam's logs directory. It does not intercept
+`droiddeck-steamvr-launch.log` in Steam's logs directory, next to
+`droiddeck-vrstartup.log`, and Share logs includes both. On a Quest the helper
+only asks the app for SteamVR: the app installs it if needed, showing that it is
+downloading, then opens the immersive view. It does not intercept
 arbitrary external `steam://` URLs or change VR game launch arguments.
 
 Only VR-only games (`vr_only`) wait for SteamVR and start it. Games where VR is
