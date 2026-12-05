@@ -181,7 +181,8 @@ object FlatpakManager {
     }
 
     fun install(context: Context, id: String, onProgress: (String, Int) -> Unit) = transaction(context, "install", id, onProgress)
-    fun uninstall(context: Context, id: String, onProgress: (String, Int) -> Unit) = transaction(context, "uninstall", id, onProgress)
+    fun uninstall(context: Context, id: String, onProgress: (String, Int) -> Unit) =
+        transaction(context, "uninstall", id, onProgress).also { if (it == null) UserApps.discardFlatpakShortcut(context, id) }
 
     fun installBundle(context: Context, guestPath: String, onProgress: (String, Int) -> Unit): Pair<String?, String?> {
         var id: String? = null
