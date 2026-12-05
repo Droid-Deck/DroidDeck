@@ -10,7 +10,8 @@ import org.json.JSONObject
 import java.util.UUID
 
 object InputLibraries {
-    private const val VERSION = 14
+    // 15 and 16 belong to the reverted controller redesign; see redesignVersions.
+    private const val VERSION = 17
     private val redesignVersions = 15..16
     private const val KIT_DPAD = "kit:dpad"
     private const val KEYBOARD = "builtin:keyboard"
@@ -45,6 +46,8 @@ object InputLibraries {
         if (version < 12) library = barStockLayouts(library)
         if (version < 13) library = LegacyScreenKeyMigration.pin(library)
         if (version < 14) library = deckGamepadSurfaces(context, library)
+        // Not tied to the version: a fold that could not be saved is tried again on the next read.
+        library = singleOpacity(context, library)
         if (version < 6 || !p.contains(LegacyScreenKeyMigration.BACKUP)) {
             val legacy = LegacyScreenKeyMigration.snapshot(context)
             if (legacy != null) {
@@ -293,6 +296,16 @@ object InputLibraries {
         return addStockLayouts(result)
     }
 
+    /** Each layout used to carry its own opacity on top of the global one; the main-screen layout's share moves into the global value. */
+    internal fun singleOpacity(context: Context, library: InputLibrary): InputLibrary {
+        if (library.layouts.all { it.style.opacity == 100 }) return library
+        if (!ControllerPrefs.opacityFolded(context)) {
+            val main = runCatching { library.activeLayout(false, InputRole.PRIMARY) }.getOrNull()?.style?.opacity ?: 100
+            if (!ControllerPrefs.foldOpacity(context, main)) return library
+        }
+        return library.copy(layouts = library.layouts.map { it.copy(style = it.style.copy(opacity = 100)) })
+    }
+
     private fun deckGamepadSurfaces(context: Context, library: InputLibrary): InputLibrary {
         val leftPad = SessionPrefs.gamepadSurface(context, right = false) == SessionPrefs.SURFACE_TRACKPAD
         val rightStick = SessionPrefs.gamepadSurface(context, right = true) == SessionPrefs.SURFACE_STICK
@@ -371,8 +384,14 @@ object InputLibraries {
             selection.parts.forEach { (role, id) -> parts.put(role.name, id) }
             selections.put(mode, JSONObject().put("profile", selection.profile).put("parts", parts).put("profileSelected", selection.profileSelected))
         }
+        val games = JSONObject()
+        for ((key, game) in library.games) {
+            val parts = JSONObject()
+            game.parts.forEach { (role, part) -> parts.put(role.name, JSONObject().put("bindings", part.bindings).put("layout", part.layout)) }
+            games.put(key, JSONObject().put("name", game.name).put("profile", game.profile ?: JSONObject.NULL).put("parts", parts))
+        }
         return JSONObject().put("selections", selections).put("version", VERSION).put("selected", library.selected).put("steam", library.steam).put("desktop", library.desktop)
-            .put("profiles", profiles).put("layouts", layouts).put("bindings", bindings).toString()
+            .put("profiles", profiles).put("layouts", layouts).put("bindings", bindings).put("games", games).toString()
     }
 
     internal fun decode(raw: String, context: Context? = null): InputLibrary? = runCatching {
@@ -422,7 +441,17 @@ object InputLibraries {
                     value.optBoolean("profileSelected", profile != InputProfiles.AUTO || parts.length() == 0))
             }
         }.orEmpty()
-        val library = InputLibrary(profiles, layouts, bindings, doc.getString("selected"), doc.getString("steam"), doc.getString("desktop"), selections)
+        val games = doc.optJSONObject("games")?.let { saved ->
+            require(saved.length() <= 512)
+            saved.keys().asSequence().associateWith { key ->
+                val game = saved.getJSONObject(key)
+                val parts = game.getJSONObject("parts")
+                GameInput(game.getString("name"), game.optionalString("profile"), parts.keys().asSequence().associate { role ->
+                    val part = parts.getJSONObject(role); InputRole.valueOf(role) to InputPart(part.getString("bindings"), part.optionalString("layout"))
+                })
+            }
+        }.orEmpty()
+        val library = InputLibrary(profiles, layouts, bindings, doc.getString("selected"), doc.getString("steam"), doc.getString("desktop"), selections, games)
         (if (restore) restoreGamepads(requireNotNull(context), library, generated) else library).validate()
     }.getOrNull()
 

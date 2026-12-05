@@ -26,10 +26,10 @@ import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionState
 import org.junit.After
 import com.droiddeck.launcher.input.InputLibraries
+import com.droiddeck.launcher.input.InputProfile
 import com.droiddeck.launcher.input.InputRole
 import com.droiddeck.launcher.input.InputElementKind
 import com.droiddeck.launcher.input.InputSurfaceElement
-import com.droiddeck.launcher.input.InputSurfaceStyle
 import com.droiddeck.launcher.input.InputControl
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertNotNull
@@ -270,10 +270,10 @@ class SessionSecondScreenTest {
             shown.value = true
             ReflectionHelpers.setField(panel, "imeSeen", true)
             val controls = descendants(panel.window!!.decorView).filterIsInstance<InputSurfaceView>().single()
-            val element = InputSurfaceElement(InputControl.A, .3f, .2f, .2f, .2f, "updated")
+            val element = InputSurfaceElement(InputControl.A, .3f, .2f, .2f, .2f, "updated", opacity = .35f)
             InputLibraries.update(activity) { library ->
                 val layout = library.activeLayout(false, InputRole.SECONDARY)!!
-                library.withLayout(layout.copy(elements = listOf(element), style = InputSurfaceStyle(opacity = 35)))
+                library.withLayout(layout.copy(elements = listOf(element)))
             }
             panel.refreshControls()
             assertSame(controls, descendants(panel.window!!.decorView).filterIsInstance<InputSurfaceView>().single())
@@ -395,7 +395,10 @@ class SessionSecondScreenTest {
 
     private fun checkQuickSelection(steam: Boolean, desktop: Boolean, direct: Boolean) {
         SessionState.mode = if (desktop) SessionService.MODE_DESKTOP else if (steam) SessionService.MODE_STEAM else SessionService.MODE_RUN
-        val original = InputLibraries.update(context) { it.chooseLayout("desktop", InputRole.SECONDARY, InputLibraries.DECK) }
+        SessionState.inputGame = null
+        val original = InputLibraries.read(context)
+        val target = if (desktop) InputProfile.GAME else InputProfile.DESKTOP
+        val expected = if (desktop) InputLibraries.DECK else InputLibraries.TRACKPAD
         val activity = Robolectric.buildActivity(SessionActivity::class.java).get()
         val display = activity.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
         val panel = SecondScreenPresentation(activity, display, {}, {}, {})
@@ -412,21 +415,18 @@ class SessionSecondScreenTest {
             }
             compose.openSection("controller-input")
             compose.onNodeWithTag("setting-input-profile").performScrollTo().performClick()
-            compose.onNodeWithText("Desktop").performScrollTo().performClick()
-            compose.onNodeWithTag("input-profile-expand").performScrollTo().performClick()
-            compose.onNodeWithTag("setting-input-part-SECONDARY").performScrollTo().performClick()
-            compose.onNodeWithText("Trackpad + keyboard").performScrollTo().performClick()
+            compose.onNodeWithText(profileLabel(context, original.profile(target))).performScrollTo().performClick()
             compose.onNode(hasContentDescription(context.getString(R.string.common_close)) and
                 SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Button)).performClick()
             compose.runOnIdle {
                 val updated = InputLibraries.read(context)
-                assertEquals("desktop", updated.selection(desktop).profile)
-                assertEquals(InputLibraries.TRACKPAD, updated.activeLayout(desktop, InputRole.SECONDARY)?.id)
+                assertEquals(target, updated.selection(desktop).profile)
+                assertEquals(expected, updated.activeLayout(desktop, InputRole.SECONDARY)?.id)
                 assertEquals(original.selection(!desktop), updated.selection(!desktop))
                 assertEquals(original.profiles, updated.profiles)
                 val controls = descendants(panel.window!!.decorView).filterIsInstance<InputSurfaceView>().single()
                 val pads = descendants(controls).mapNotNull { it.tag as? InputSurfaceElement }.filter { it.kind == InputElementKind.TRACKPAD }.toList()
-                assertEquals(1, pads.size)
+                assertEquals(if (desktop) 2 else 1, pads.size)
             }
         } finally { panel.closeControls() }
     }

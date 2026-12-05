@@ -90,7 +90,7 @@ class InputLibraryTest {
         assertEquals("previous backup", prefs.getString(backup, null))
 
         assertEquals(original, InputLibraries.read(context))
-        assertEquals(14, JSONObject(prefs.getString("library", null)!!).getInt("version"))
+        assertEquals(17, JSONObject(prefs.getString("library", null)!!).getInt("version"))
         assertEquals(raw, prefs.getString(backup, null))
     }
 
@@ -447,10 +447,11 @@ class InputLibraryTest {
         assertEquals(true, overlay.adaptiveSticks)
     }
 
-    @Test fun onScreenOpacityDefaultsToFullAndClampsWithoutChangingLayoutStyle() {
+    @Test fun theOldGamepadOpacityBecomesTheOneOnScreenOpacityAndClamps() {
         ControllerPrefs.setOpacity(context, 60)
         val layout = InputLibraries.read(context).activeLayout(false, InputRole.PRIMARY)!!
-        assertEquals(100, ControllerPrefs.read(context).onScreenOpacity)
+        assertEquals(100, layout.style.opacity)
+        assertEquals(60, ControllerPrefs.read(context).onScreenOpacity)
         for ((requested, expected) in listOf(0 to 10, 45 to 45, 101 to 100)) {
             ControllerPrefs.setOnScreenOpacity(context, requested)
             assertEquals(expected, ControllerPrefs.read(context).onScreenOpacity)

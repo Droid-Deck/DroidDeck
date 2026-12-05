@@ -29,12 +29,24 @@ internal object InputLayoutFile {
     )
     private val CODES: Map<String, Int> = NAMES.entries.associate { (code, name) -> name to code }
 
+    /** Whether [parse] keeps a binding with this name. */
+    internal fun knows(binding: String) = binding in CODES
+
+    /** Winlator lays out every .icp for a landscape screen, whichever way the device is held when it is read or written. */
+    internal fun landscape(width: Int, height: Int) = if (height > width) height to width else width to height
+
+    /** Marks a DroidDeck export of a layout that has only a portrait arrangement; Winlator ignores unknown fields. */
+    private const val PORTRAIT = "droiddeckPortrait"
+
     fun fileName(layout: SavedInputLayout) = layout.name.replace(Regex("[^A-Za-z0-9 _.-]"), "_").trim().ifEmpty { "droiddeck-layout" } + ".icp"
 
-    fun export(layout: SavedInputLayout, bindings: SavedInputBindings?, width: Int, height: Int): String? {
+    fun export(layout: SavedInputLayout, bindings: SavedInputBindings?, screenWidth: Int, screenHeight: Int): String? {
+        val portraitOnly = layout.aspect > 0f && layout.aspect < 1f && (layout.rotated.isEmpty() || layout.rotatedAspect <= 1f)
+        val arrangement = if (layout.aspect > 0f && layout.aspect < 1f && !portraitOnly) layout.rotated else layout.elements
+        val (width, height) = landscape(screenWidth, screenHeight).let { (w, h) -> if (portraitOnly) h to w else w to h }
         val snap = width.coerceAtLeast(1) / 100f
         val elements = JSONArray()
-        for (e in layout.elements) {
+        for (e in arrangement) {
             val action = bindings?.action(e) ?: InputAction.Disabled
             val directional = e.kind == InputElementKind.DPAD || e.kind == InputElementKind.STICK
             val codes = when {
@@ -69,7 +81,8 @@ internal object InputLayoutFile {
                 .apply { if (e.opacity < 1f) put("opacity", e.opacity.toDouble()) })
         }
         if (elements.length() == 0) return null
-        return JSONObject().put("id", 0).put("name", layout.name).put("cursorSpeed", 1.5).put("elements", elements).toString()
+        return JSONObject().put("id", 0).put("name", layout.name).put("cursorSpeed", 1.5).put("elements", elements)
+            .apply { if (portraitOnly) put(PORTRAIT, true) }.toString()
     }
 
     fun parse(raw: String, width: Int, density: Float): List<LegacyScreenKey>? {
@@ -102,17 +115,20 @@ internal object InputLayoutFile {
                 else -> 4f * snap * scale
             }
             fun coordinate(name: String) = element.optDouble(name, .5).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: .5f
+            // A layout holds 64 controls; a file with more is refused rather than cut short.
+            if (keys.size == 64) return null
             keys += LegacyScreenKey(codes, coordinate("x"), coordinate("y"), (sizePx / density).roundToInt().coerceIn(24, 140).toFloat(),
                 text = element.optString("text").trim().take(24),
                 opacity = element.optDouble("opacity", 1.0).toFloat().takeIf { it.isFinite() }?.coerceIn(.2f, 1f) ?: 1f,
                 shape = shape, toggle = element.optBoolean("toggleSwitch"))
-            if (keys.size == 64) break
         }
         return keys
     }
 
     fun import(context: Context, raw: String, fallbackName: String, screen: InputLayoutScreen, style: InputSurfaceStyle,
-        width: Int, height: Int, density: Float, id: String = newInputId()): Pair<SavedInputLayout, SavedInputBindings>? {
+        screenWidth: Int, screenHeight: Int, density: Float, id: String = newInputId()): Pair<SavedInputLayout, SavedInputBindings>? {
+        val portrait = runCatching { JSONObject(raw).optBoolean(PORTRAIT) }.getOrDefault(false)
+        val (width, height) = landscape(screenWidth, screenHeight).let { (w, h) -> if (portrait) h to w else w to h }
         val keys = parse(raw, width, density)?.takeIf { it.isNotEmpty() } ?: return null
         val converted = runCatching { LegacyScreenKeyMigration.convert(context, keys, width, height, density) }.getOrNull() ?: return null
         val name = runCatching { JSONObject(raw).optString("name") }.getOrNull().orEmpty().trim().take(80).ifEmpty { fallbackName.trim().take(80) }

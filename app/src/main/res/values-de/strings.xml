@@ -283,7 +283,6 @@
     <string name="mode_pen_touch">Touch</string>
     <string name="mode_pen_button">Seitentaste</string>
     <string name="mode_osc">Bildschirmsteuerung</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">Auto zeigt die Steuerung an, wenn kein Controller verbunden ist.</string>
     <string name="osc_steam_touch">Steam-Touch (Beta)</string>
     <string name="osc_style_next_session">Steams Touch-Steuerung startet mit der nächsten Steam-Sitzung</string>

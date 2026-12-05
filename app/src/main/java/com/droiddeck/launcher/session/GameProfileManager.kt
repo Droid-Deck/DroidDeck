@@ -23,6 +23,10 @@ object GameProfileManager {
         clear("texture filtering") { SessionPrefs.clearGameTextureFiltering(context, scope) }
         clear("Windows components") { WinComponents.setPicks(context, scope, emptyList()) }
         clear("bottom screen") { SessionPrefs.clearGameBottomScreen(context, scope) }
+        clear("controls") {
+            if (com.droiddeck.launcher.input.InputLibraries.read(context).games.containsKey(scope))
+                com.droiddeck.launcher.input.InputLibraries.update(context) { it.resetGame(scope) }
+        }
         clear("guides") {
             SteamGuides.clear(context, scope)
             GuideLibrary.clear(context, scope)

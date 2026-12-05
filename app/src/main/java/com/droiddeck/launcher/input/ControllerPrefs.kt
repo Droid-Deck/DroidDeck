@@ -113,6 +113,20 @@ object ControllerPrefs {
         prefs(context).edit().putInt("onScreenOpacity", percent.coerceIn(onScreenOpacityRange)).apply()
     }
 
+    fun opacityFolded(context: Context) = prefs(context).getBoolean("opacityFolded", false)
+
+    /** Multiplies the old per-layout opacity into the global one, once. False when it could not be saved. */
+    fun foldOpacity(context: Context, layoutPercent: Int): Boolean {
+        val p = prefs(context)
+        val before = onScreenOpacity(context)
+        val hadValue = p.contains("onScreenOpacity")
+        val folded = (before * layoutPercent / 100f).toInt().coerceIn(onScreenOpacityRange)
+        if (p.edit().putInt("onScreenOpacity", folded).putBoolean("opacityFolded", true).commit()) return true
+        // SharedPreferences keeps a failed commit's values in memory.
+        p.edit().apply { if (hadValue) putInt("onScreenOpacity", before) else remove("onScreenOpacity") }.remove("opacityFolded").apply()
+        return false
+    }
+
     fun setAdaptiveSticks(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("adaptiveSticks", on).apply()
     }
@@ -152,6 +166,15 @@ object ControllerPrefs {
 
     fun setSnap(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("snap", on).apply()
+    }
+
+    /** Layout editor grid cells across the width: 0 (no grid), or one of [editorGrids]. */
+    val editorGrids = listOf(0, 50, 25)
+
+    fun editorGrid(context: Context): Int = prefs(context).getInt("editorGrid", 0).takeIf { it in editorGrids } ?: 0
+
+    fun setEditorGrid(context: Context, cells: Int) {
+        prefs(context).edit().putInt("editorGrid", cells.takeIf { it in editorGrids } ?: 0).apply()
     }
 
     fun layout(context: Context, width: Int, height: Int): Map<String, Pair<Float, Float>> {

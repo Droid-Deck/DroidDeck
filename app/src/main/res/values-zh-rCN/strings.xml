@@ -283,7 +283,6 @@
     <string name="mode_pen_touch">触摸</string>
     <string name="mode_pen_button">侧键</string>
     <string name="mode_osc">屏幕控制</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">自动模式会在未连接手柄时显示屏幕控制。</string>
     <string name="osc_steam_touch">Steam 触控（测试版）</string>
     <string name="osc_style_next_session">Steam 的触控按键将从下次 Steam 会话开始生效</string>

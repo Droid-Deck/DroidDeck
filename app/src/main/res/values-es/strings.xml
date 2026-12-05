@@ -283,7 +283,6 @@
     <string name="mode_pen_touch">Táctil</string>
     <string name="mode_pen_button">Botón lateral</string>
     <string name="mode_osc">Controles en pantalla</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">Auto muestra los controles cuando no hay ningún mando conectado.</string>
     <string name="osc_steam_touch">Táctil de Steam (beta)</string>
     <string name="osc_style_next_session">Los controles táctiles de Steam se activan en la próxima sesión de Steam</string>
