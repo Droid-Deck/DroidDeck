@@ -56,11 +56,14 @@ VkImageView g_current_view = VK_NULL_HANDLE;
 uint64_t g_current_sequence = 0;
 bool g_pair_pending = false;
 // The interpolator keeps per-pair work and the prepared Real by sequence. A pass dropped after recording
-// Interpolate never ran on the GPU, so the next pair is recorded with unknown sequences (a full record, no
-// reuse of what the dropped pass would have prepared); phases inside one recording still share their work.
+// Interpolate never ran on the GPU, so the next pair's A gets a fresh identity no record has seen: nothing the
+// dropped pass would have prepared is reused, nor its flow start. The identity is stable for the whole pair, so
+// its phases still share their work (and ReallyZero sees one pair, not a first picture per phase).
 bool g_interpolate_uncommitted = false;
 bool g_record_stale = false;
-bool g_pair_anonymous = false;
+uint64_t g_pair_anonymous = 0;  // the recovery pair's A identity, 0 for an ordinary pair
+uint64_t g_anonymous_count = 0;
+constexpr uint64_t kAnonymousSequence = 1ull << 63;  // above any frame sequence the compositor hands out
 
 // Pacing. The compositor presents a pair's generated frames and its real frame back to back in FIFO,
 // so they reach the panel on consecutive refreshes right after the tick that drew them.
@@ -549,7 +552,7 @@ void zfg_process(VkCommandBuffer cmd, VkImage source, VkImageView source_view,
     g_current_view = source_view;
     g_current_sequence = sequence;
     g_pair_pending = true;
-    g_pair_anonymous = g_record_stale;
+    g_pair_anonymous = g_record_stale ? (kAnonymousSequence | ++g_anonymous_count) : 0;
     g_record_stale = false;
 }
 
@@ -575,7 +578,7 @@ void zfg_generate(VkCommandBuffer cmd, uint32_t index, uint32_t count,
     result.width = width; result.height = height;
     result.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                    VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-    if (g_pair_anonymous) previous.sequence = current.sequence = 0;
+    if (g_pair_anonymous) previous.sequence = g_pair_anonymous;
     g_interpolate_uncommitted = true;
 
     const zerofg::Status status =
