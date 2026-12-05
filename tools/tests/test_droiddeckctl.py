@@ -373,7 +373,7 @@ class DroiddeckctlTest(FakeAdbTest):
         code, out = self.run_ctl("run", "/usr/bin/sh", "--", "-c", "true")
         self.assertEqual(7, code)
         self.assertEqual("AGENT_COMMANDS_DISABLED", out["error"]["code"])
-        self.assertIn("Setup > Developer > Debugging tools", out["error"]["message"])
+        self.assertIn("Setup > Developer > droiddeckctl", out["error"]["message"])
         self.assertEqual(["access"], [c.get("method") for c in self.calls()])
 
     def test_override_checks_names_before_pushing_any_file(self):
@@ -522,7 +522,9 @@ class DroiddeckctlTest(FakeAdbTest):
             answer = ctl.provider_call("adb", "fake-1", "state", arg="a b", request={"x": 1})
         self.assertEqual({"ok": True, "command": "state"}, answer)
         broadcast = next(c for c in calls if c[:2] == ("shell", "am"))
-        self.assertEqual(("shell", "am", "broadcast", "-a", ctl.PACKAGE + ".AGENT_CALL", "-p", ctl.PACKAGE), broadcast[:7])
+        receiver = ctl.PACKAGE + "/com.droiddeck.launcher.agent.AgentCallReceiver"
+        self.assertEqual(("shell", "am", "broadcast", "-n", receiver), broadcast[:5])
+        self.assertNotIn("-a", broadcast)
         self.assertIn("'a b'", broadcast)
         self.assertEqual(ctl.encode_request({"x": 1}), broadcast[broadcast.index("request") + 1])
         call_id = broadcast[broadcast.index("id") + 1]

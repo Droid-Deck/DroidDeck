@@ -45,7 +45,8 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Use as Home screen | Settings › Launcher (`droiddeck://settings/launcher`) | home screen, launcher |
 | Launcher orientation | Settings › Launcher (`droiddeck://settings/launcher`) | rotate, portrait |
 | Session orientation | Settings › Launcher (`droiddeck://settings/launcher`) | rotate, portrait |
-| Fullscreen | Settings › Launcher (`droiddeck://settings/launcher`) |  |
+| Launcher fullscreen | Settings › Launcher (`droiddeck://settings/launcher`) | status bar, navigation bar, portrait |
+| Session fullscreen | Settings › Launcher (`droiddeck://settings/launcher`) | status bar, navigation bar, portrait |
 | Swipe between pages | Settings › Launcher (`droiddeck://settings/launcher`) | gesture |
 | Controller haptics | Settings › Launcher (`droiddeck://settings/launcher`) | vibration, rumble |
 | Dual screen launcher | Settings › Launcher (`droiddeck://settings/launcher`) | thor, second screen, bottom screen |
@@ -58,7 +59,8 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Game debug logs | Settings › Developer (`droiddeck://settings/developer`) | logs, wine, proton |
 | Enhanced diagnostics for next session | Settings › Developer (`droiddeck://settings/developer`) | logs |
 | Reset all settings | Settings › Developer (`droiddeck://settings/developer`) | default |
-| Developer tools | Settings › Developer (`droiddeck://settings/developer`) | agent, ai, claude, codex |
+| Show developer tools | Settings › Developer (`droiddeck://settings/developer`) | agent, ai, claude, codex |
+| droiddeckctl | Settings › Developer (`droiddeck://settings/developer`) | debugging tools, cli |
 | Detailed graphics logs | Settings › Developer (`droiddeck://settings/developer`) | logs, gpu |
 
 ## Tabs
