@@ -1,7 +1,12 @@
 package com.droiddeck.launcher.stores.gog
 
 import java.io.File
+import com.droiddeck.launcher.stores.Store
+import com.droiddeck.launcher.stores.StoreGameSidecar
+import com.droiddeck.launcher.stores.StoreLaunch
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -334,6 +339,163 @@ class GogGameExeTest {
             val task = GogDownloadManager.pickTask(root, "1207658924", null, "The Witcher: Enhanced Edition")
             assertEquals("System/witcher.exe", task.path)
             assertEquals("System", task.workDir)
+        }
+    }
+
+    private val dosboxManifest = """{"playTasks":[
+        {"category":"game","isPrimary":true,"path":"DOSBOX\\DOSBox.exe","workingDir":"DOSBOX","type":"FileTask",
+         "arguments":"-conf \"..\\dosboxRiva.conf\" -conf \"..\\dosboxRiva_single.conf\" -noconsole -c \"exit\""}]}"""
+
+    @Test
+    fun aCaseMismatchedDosboxTaskWinsOverTheDosExe() {
+        withFolder { root ->
+            root.exe("RIVA.EXE", 65536)
+            root.exe("dosbox/DOSBOX.EXE", 4096)
+            File(root, "goggame-1207658797.info").writeText(dosboxManifest)
+            val task = GogDownloadManager.pickTask(root, "1207658797", null, "Realms of Arkania 3")
+            assertEquals("dosbox/DOSBOX.EXE", task.path)
+        }
+    }
+
+    @Test
+    fun aTasksArgumentsAndWorkingDirectoryAreCarriedThrough() {
+        withFolder { root ->
+            root.exe("RIVA.EXE", 65536)
+            root.exe("dosbox/DOSBOX.EXE", 4096)
+            File(root, "goggame-1207658797.info").writeText(dosboxManifest)
+            val task = GogDownloadManager.pickTask(root, "1207658797", null, "Realms of Arkania 3")
+            assertEquals("dosbox", task.workDir)
+            assertEquals(
+                listOf("-conf", "..\\dosboxRiva.conf", "-conf", "..\\dosboxRiva_single.conf", "-noconsole", "-c", "exit"),
+                task.args,
+            )
+        }
+    }
+
+    @Test
+    fun aTasksArgumentsReachTheLauncherScript() {
+        withFolder { root ->
+            root.exe("dosbox/DOSBOX.EXE", 4096)
+            File(root, "goggame-1207658797.info").writeText(dosboxManifest)
+            val task = GogDownloadManager.pickTask(root, "1207658797", null, "Realms of Arkania 3")
+            val sidecar = StoreGameSidecar(Store.GOG, "1207658797", "Realms of Arkania 3", task.path, workdir = task.workDir, args = task.args)
+            val script = StoreLaunch.launcherText(sidecar)
+            assertTrue(script, script.contains("cd /d \"%~dp0dosbox\""))
+            assertTrue(script, script.contains("\"%~dp0dosbox\\DOSBOX.EXE\" -conf ..\\dosboxRiva.conf -conf ..\\dosboxRiva_single.conf -noconsole -c exit"))
+        }
+    }
+
+    @Test
+    fun anArgumentWithSpacesIsKeptAsOneArgument() {
+        withFolder { root ->
+            root.exe("game.exe", 4096)
+            File(root, "goggame-7.info").writeText(
+                """{"playTasks":[{"category":"game","isPrimary":true,"path":"game.exe","arguments":"-cfg \"my config.ini\" -windowed"}]}""",
+            )
+            assertEquals(listOf("-cfg", "my config.ini", "-windowed"), GogDownloadManager.pickTask(root, "7", null, "Some Game").args)
+        }
+    }
+
+    @Test
+    fun aTaskWithoutArgumentsKeepsNoneAndItsExactCasePath() {
+        withFolder { root ->
+            root.exe("System/witcher.exe", 4096)
+            File(root, "goggame-1207658924.info").writeText(
+                """{"playTasks":[{"category":"game","isPrimary":true,"path":"System\\witcher.exe","workingDir":"System","type":"FileTask"}]}""",
+            )
+            val task = GogDownloadManager.pickTask(root, "1207658924", null, "The Witcher: Enhanced Edition")
+            assertEquals("System/witcher.exe", task.path)
+            assertEquals("System", task.workDir)
+            assertEquals(emptyList<String>(), task.args)
+        }
+    }
+
+    @Test
+    fun aSearchedExecutableHasNoArguments() {
+        withFolder { root ->
+            root.exe("kain.exe", 4096)
+            assertEquals(emptyList<String>(), GogDownloadManager.pickTask(root, null, null, "Blood Omen: Legacy of Kain").args)
+        }
+    }
+
+    @Test
+    fun anInstalledGameWithoutItsTaskArgumentsIsRepairedOnce() {
+        withFolder { root ->
+            root.exe("RIVA.EXE", 65536)
+            root.exe("dosbox/DOSBOX.EXE", 4096)
+            File(root, "goggame-1207658797.info").writeText(dosboxManifest)
+            val stale = StoreGameSidecar(Store.GOG, "1207658797", "Realms of Arkania 3", "RIVA.EXE")
+            stale.write(root)
+            val adopted = StoreLaunch.adopt(root, stale)
+            assertEquals("dosbox/DOSBOX.EXE", adopted.exe)
+            assertEquals("dosbox", adopted.workdir)
+            assertEquals("-noconsole", adopted.args[4])
+            assertEquals(StoreLaunch.LAUNCHER, adopted.launcher)
+            assertTrue(File(root, StoreLaunch.LAUNCHER).readText().contains("DOSBOX.EXE\" -conf"))
+            val saved = StoreGameSidecar.read(root)!!
+            assertEquals("dosbox/DOSBOX.EXE", saved.exe)
+            assertEquals(adopted.args, saved.args)
+            assertEquals("1", saved.extra[GogBackend.PLAY_TASK_READ])
+            assertTrue(StoreLaunch.adopt(root, saved) === saved)
+        }
+    }
+
+    @Test
+    fun anInstalledGameWhoseTaskHasNoArgumentsKeepsItsExe() {
+        withFolder { root ->
+            root.exe("bin/game.exe", 4096)
+            root.exe("other.exe", 65536)
+            File(root, "goggame-1.info").writeText("""{"playTasks":[{"category":"game","isPrimary":true,"path":"bin\\game.exe","type":"FileTask"}]}""")
+            val sidecar = StoreGameSidecar(Store.GOG, "1", "Game", "other.exe")
+            val adopted = StoreLaunch.adopt(root, sidecar)
+            assertEquals("other.exe", adopted.exe)
+            assertTrue(adopted.args.isEmpty())
+            assertEquals("1", adopted.extra[GogBackend.PLAY_TASK_READ])
+        }
+    }
+
+    @Test
+    fun anUnreadableManifestIsRetriedOnceItReadsAgain() {
+        withFolder { root ->
+            root.exe("RIVA.EXE", 65536)
+            root.exe("dosbox/DOSBOX.EXE", 4096)
+            val manifest = File(root, "goggame-1207658797.info")
+            manifest.writeText(dosboxManifest.take(40))
+            val stale = StoreGameSidecar(Store.GOG, "1207658797", "Realms of Arkania 3", "RIVA.EXE")
+            stale.write(root)
+            assertTrue(StoreLaunch.adopt(root, stale) === stale)
+            assertFalse(GogBackend.PLAY_TASK_READ in StoreGameSidecar.read(root)!!.extra)
+            manifest.writeText(dosboxManifest)
+            val adopted = StoreLaunch.adopt(root, StoreGameSidecar.read(root)!!)
+            assertEquals("dosbox/DOSBOX.EXE", adopted.exe)
+            assertEquals("1", adopted.extra[GogBackend.PLAY_TASK_READ])
+        }
+    }
+
+    @Test
+    fun anUpdatedBuildTakesItsNewPlayTask() {
+        withFolder { root ->
+            root.exe("bin/game.exe", 4096)
+            root.exe("old.exe", 65536)
+            File(root, "goggame-1.info").writeText("""{"playTasks":[{"category":"game","isPrimary":true,"path":"bin\\game.exe","arguments":"-a b","type":"FileTask"}]}""")
+            val read = StoreGameSidecar(Store.GOG, "1", "Game", "old.exe", extra = mapOf(GogBackend.PLAY_TASK_READ to "1"))
+            val updated = GogBackend.withPlayTask(root, read, replaceExe = true)
+            assertEquals("bin/game.exe", updated.exe)
+            assertEquals(listOf("-a", "b"), updated.args)
+            File(root, "goggame-1.info").writeText("{")
+            assertFalse(GogBackend.PLAY_TASK_READ in GogBackend.withPlayTask(root, read, replaceExe = true).extra)
+        }
+    }
+
+    @Test
+    fun taskArgumentsWithBatchCharactersStayOneArgument() {
+        withFolder { root ->
+            root.exe("dosbox/DOSBOX.EXE", 4096)
+            val sidecar = StoreGameSidecar(Store.GOG, "1", "Game", "dosbox/DOSBOX.EXE", args = listOf("-conf", "base&extra.conf", "-noconsole", "-savedir", "C:\\My Saves\\", "-windowed"))
+            StoreLaunch.writeLauncher(root, sidecar)
+            val text = File(root, StoreLaunch.LAUNCHER).readText()
+            assertTrue(text.contains("-conf ^\"base^&extra.conf^\" -noconsole"))
+            assertTrue(text.contains("-savedir ^\"C:\\My Saves\\\\^\" -windowed"))
         }
     }
 }
