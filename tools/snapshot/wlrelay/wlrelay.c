@@ -42,7 +42,11 @@ static const char *upstream_path;
 static void say(const char *fmt, ...) {
   va_list ap;
   va_start(ap, fmt);
-  fprintf(stderr, "ddwlrelay[%d]: ", (int)getpid());
+  struct timespec ts;
+  clock_gettime(CLOCK_REALTIME, &ts);
+  struct tm tm;
+  localtime_r(&ts.tv_sec, &tm);
+  fprintf(stderr, "%02d:%02d:%02d.%03ld ddwlrelay[%d]: ", tm.tm_hour, tm.tm_min, tm.tm_sec, ts.tv_nsec / 1000000, (int)getpid());
   vfprintf(stderr, fmt, ap);
   fputc('\n', stderr);
   va_end(ap);
@@ -529,6 +533,8 @@ static void client_destroyed(struct conn *k, struct obj *o) {
   }
 }
 
+static void queue_client(struct conn *k, uint32_t *w, size_t nwords, int *fds, int nfds);
+
 // One request from the client: keeps what a replay needs and passes it on.
 static void on_request(struct conn *k, uint32_t *w, size_t nwords, int *fds, int nfds) {
   uint32_t id = w[0], opcode = w[1] & 0xffff;
@@ -545,6 +551,9 @@ static void on_request(struct conn *k, uint32_t *w, size_t nwords, int *fds, int
     side_queue(&k->s, w, nwords, fds, nfds);
     return;
   }
+  // kept before a destructor below may free o
+  const char *iface_name = o->iface->name;
+  uint32_t attached = o->iface == iface_wl_surface && !strcmp(m->name, "attach") ? w[2] : 0;
   struct obj *made = NULL;
   if (p.new_id) {
     const struct wlp_iface *ni = p.new_iface ? wlp_find(p.new_iface) : NULL;
@@ -592,14 +601,29 @@ static void on_request(struct conn *k, uint32_t *w, size_t nwords, int *fds, int
   // exists, so the new one already counts against it.
   if (m->destructor) client_destroyed(k, o);
   if (translating(k)) {
-    // An object the new compositor never got (its creation was not replayed) takes nothing there.
+    // An object the new compositor never got (its creation was not replayed, as a buffer whose dma-buf
+    // nobody made again) takes nothing there: the client is answered as if the compositor had let it go.
+    uint32_t target = w[0];
     int known = (w[0] = up_of(k, w[0])) != 0;
     for (int i = 0; i < p.nobj; i++) {
       uint32_t a = w[p.obj_at[i]];
       if (a && !(w[p.obj_at[i]] = up_of(k, a)) && !p.obj_null[i]) known = 0;
     }
     if (!known) {
-      if (verbose) say("%s.%s dropped: the compositor does not have its objects", o->iface->name, m->name);
+      static int dropped;
+      if (verbose || dropped++ < 20) say("%s.%s dropped: the compositor does not have its objects", iface_name, m->name);
+      if (attached && obj_get(k, attached) && !up_of(k, attached)) {
+        uint32_t rel[2] = {attached, (8u << 16) | 0};  // wl_buffer.release
+        queue_client(k, rel, 2, NULL, 0);
+        struct obj *b = obj_get(k, attached);
+        if (b) b->busy = 0;
+      }
+      if (m->destructor && target < SERVER_ID_START && !up_of(k, target)) {
+        uint32_t del[3] = {1, (12u << 16) | 1, target};  // wl_display.delete_id
+        queue_client(k, del, 3, NULL, 0);
+        struct obj *d = obj_get(k, target);
+        if (d && !d->alive) d->awaiting_delete = 0;
+      }
       return;
     }
     if (p.new_id && p.new_id < SERVER_ID_START) w[p.new_at] = up_alloc(k, p.new_id);
@@ -647,6 +671,11 @@ static void on_event(struct conn *k, uint32_t *w, size_t nwords, int *fds, int n
   if (!id) return;  // for one of the relay's own objects
   w[0] = id;
   struct obj *o = obj_get(k, id);
+  if (id == 1 && opcode == 0 && nwords >= 5) {
+    struct obj *bad = obj_get(k, cl_of(k, w[2]));
+    say("compositor error on %s#%u (upstream %u): code %u %.*s", bad && bad->iface ? bad->iface->name : "?", cl_of(k, w[2]),
+        w[2], w[3], (int)((nwords - 5) * 4), (const char *)&w[5]);
+  }
   if (id == 1 && opcode == 1 && nwords == 3) {  // wl_display.delete_id
     if (translating(k) && w[2] < SERVER_ID_START) {
       uint32_t c = up_free(k, w[2]);

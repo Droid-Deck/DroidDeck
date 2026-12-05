@@ -210,6 +210,11 @@ int open(const char *pathname, int flags, ...) {
             pathname = exe_buf;
         }
     }
+    int pid_fd = open_proc_pid_file(pathname, flags);
+    if (pid_fd != -2) return pid_fd;
+    char pid_buf[64];
+    const char *pid_path = proc_pid_path(pathname, pid_buf, sizeof(pid_buf));
+    if (pid_path) pathname = pid_path;
     int status_fd = open_proc_status(pathname, flags);
     if (status_fd != -2) return status_fd;
     char buf[PATH_MAX];
@@ -244,6 +249,11 @@ int openat(int dirfd, const char *pathname, int flags, ...) {
             pathname = exe_buf;
         }
     }
+    int pid_fd = open_proc_pid_file(pathname, flags);
+    if (pid_fd != -2) return pid_fd;
+    char pid_buf[64];
+    const char *pid_path = proc_pid_path(pathname, pid_buf, sizeof(pid_buf));
+    if (pid_path) pathname = pid_path;
     int status_fd = (pathname && pathname[0] == '/') ? open_proc_status(pathname, flags) : open_proc_status_at(dirfd, pathname, flags);
     if (status_fd != -2) return status_fd;
     char buf[PATH_MAX];
@@ -406,6 +416,14 @@ int fchmodat2(int dirfd, const char *pathname, mode_t mode, int flags) {
 FILE *fopen(const char *pathname, const char *mode) {
     static FILE *(*orig_fopen)(const char *, const char *) = NULL;
     if (!orig_fopen) orig_fopen = (FILE *(*)(const char *, const char *))dlsym(RTLD_NEXT, "fopen");
+    if (mode && mode[0] == 'r' && !strchr(mode, '+')) {
+        int pid_fd = open_proc_pid_file(pathname, O_RDONLY | (strchr(mode, 'e') ? O_CLOEXEC : 0));
+        if (pid_fd >= 0) return fdopen(pid_fd, mode);
+        if (pid_fd == -1) return NULL;
+    }
+    char pid_buf[64];
+    const char *pid_path = proc_pid_path(pathname, pid_buf, sizeof(pid_buf));
+    if (pid_path) pathname = pid_path;
     if (mode && mode[0] == 'r' && !strchr(mode, '+')) {
         int status_fd = open_proc_status(pathname, O_RDONLY | (strchr(mode, 'e') ? O_CLOEXEC : 0));
         if (status_fd >= 0) return fdopen(status_fd, mode);

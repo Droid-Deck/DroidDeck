@@ -892,9 +892,12 @@ VKAPI_ATTR VkResult VKAPI_CALL shim_vkCreateInstance(const VkInstanceCreateInfo 
                                                      VkInstance *out) {
   if (load_driver() != 0) return VK_ERROR_INITIALIZATION_FAILED;
   VkResult r = gen_vkCreateInstance(ci, a, out);
-  if (r == VK_SUCCESS && !down_instance) {
+  if (r == VK_SUCCESS) {
+    // each instance adds the entry points of the extensions it enables (Wine's debug utils)
+    VkInstance first = down_instance;
     down_instance = *out;
     shim_fill_down(get_down);
+    if (first) down_instance = first;
     pthread_once(&control_once, control_start);
   }
   return r;
@@ -1247,8 +1250,8 @@ static int checkpoint(void) {
 // During a restore the snapshot coordinator brokers dma-bufs between processes: the process that exported
 // memory offers the new buffer under the old buffer's inode, the processes that imported it ask for it.
 struct broker_msg {
-  uint32_t op;  // 1 offer, 2 ask
-  uint32_t pad;
+  uint32_t op;     // 1 offer, 2 ask, 3 done offering
+  uint32_t flags;  // an ask: 1, from a process rebuilding its GPU state (the shim only asks then)
   uint64_t ino;
 };
 
@@ -1267,7 +1270,7 @@ static int broker_connect(void) {
 }
 
 static int broker_send(int s, uint32_t op, uint64_t ino, int fd) {
-  struct broker_msg m = {op, 0, ino};
+  struct broker_msg m = {op, op == 2 ? 1u : 0u, ino};
   struct iovec iov = {&m, sizeof(m)};
   char cbuf[CMSG_SPACE(sizeof(int))];
   struct msghdr mh = {.msg_iov = &iov, .msg_iovlen = 1};
@@ -1290,6 +1293,14 @@ static void broker_offer(uint64_t ino, int fd) {
   close(s);
 }
 
+// Tells the broker this process offers nothing more: asks nobody can answer then end at once.
+static void broker_done(void) {
+  int s = broker_connect();
+  if (s < 0) return;
+  broker_send(s, 3, 0, -1);
+  close(s);
+}
+
 static int broker_ask(uint64_t ino) {
   int s = broker_connect();
   if (s < 0) return -1;
@@ -1308,8 +1319,8 @@ static int broker_ask(uint64_t ino) {
   return fd;
 }
 
-// An imported allocation is replayed with the buffer its exporter made again; without one it becomes a
-// plain allocation and its contents come from the checkpoint.
+// An imported allocation is replayed with the buffer its exporter made again. Without one (a buffer the
+// driver's own presentation code made, which its owner makes anew) it becomes a plain allocation.
 static void reimport(struct shim_rec *r) {
   if (!r->import_ino) return;
   struct rec_vkAllocateMemory *m = (struct rec_vkAllocateMemory *)r;
@@ -1712,6 +1723,7 @@ static int restore(void) {
   pthread_mutex_unlock(&recs_lock);
   ddsnap_vk_control.failures = failures;
   __atomic_store_n(&arena_restoring, 0, __ATOMIC_RELEASE);
+  broker_done();
   shim_log("restore: done, %d failures (swapchain entry points %p %p)", failures, (void *)down.vkCreateSwapchainKHR,
            (void *)down.vkDestroySwapchainKHR);
   return failures ? -1 : 0;

@@ -328,6 +328,7 @@ int inotify_add_watch(int fd, const char *pathname, uint32_t mask) {
         ensure_dir_exists(target);
         wd = orig_inotify_add_watch(fd, target, mask);
     }
+    if (wd > 0) watch_noted(fd, wd, mask, target);
     return wd;
 }
 

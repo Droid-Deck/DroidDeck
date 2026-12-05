@@ -13,7 +13,9 @@
 #include <inttypes.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <linux/filter.h>
 #include <linux/futex.h>
+#include <linux/seccomp.h>
 #include <sched.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -153,7 +155,13 @@ struct snap_proc {
   int32_t nthreads, nvmas, nfds, nruns, umask_value;
   uint32_t limits_read, pad;
   uint64_t brk;
+  // The memory layout the kernel keeps for /proc/<pid>/cmdline, environ and the heap's growth: start_code,
+  // end_code, start_data, end_data, start_brk, start_stack, arg_start, arg_end, env_start, env_end.
+  uint64_t layout[10];
+  uint64_t auxv[64];
+  uint32_t auxv_len, layout_read;
   uint64_t arm_addr[4];  // dd_pidmap_arm in each copy of the session preload this process loaded
+  uint64_t rewatch_addr;  // the native hook's ddnatv_rewatch, which adds its inotify watches again
   uint64_t vk_control;  // the Vulkan snapshot shim's control word, 0 when the process has no shim
   struct snap_sigaction act[65];
   struct rlimit limits[RLIM_NLIMITS];
@@ -553,6 +561,26 @@ static void dump_process_info(struct snap_proc *p) {
     p->vppid = ppid;
     p->vpgid = pgid;
     p->vsid = sid;
+    // fields 26-28 and 45-51 of the line, counted from the state (field 3) after the name
+    unsigned long long f[52] = {0};
+    int n = 3;
+    for (char *t = s ? s + 2 : NULL; t && *t && n < 52; n++) {
+      f[n] = strtoull(t + 0, NULL, 10);
+      t = strchr(t, ' ');
+      if (t) t++;
+    }
+    if (n >= 52) {
+      const int at[10] = {26, 27, 45, 46, 47, 28, 48, 49, 50, 51};
+      for (int i = 0; i < 10; i++) p->layout[i] = f[at[i]];
+      p->layout_read = 1;
+    }
+  }
+  snprintf(path, sizeof(path), "/proc/%d/auxv", target);
+  int auxv = (int)syscall(SYS_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC, 0);
+  if (auxv >= 0) {
+    long got = syscall(SYS_read, auxv, p->auxv, sizeof(p->auxv));
+    p->auxv_len = got > 0 ? (uint32_t)got : 0;
+    syscall(SYS_close, auxv);
   }
   snprintf(path, sizeof(path), "/proc/%d/cwd", target);
   host_readlink(path, p->cwd, sizeof(p->cwd));
@@ -913,6 +941,8 @@ static void dump_memory(struct snap_proc *p, int data) {
             p->arm_addr[a] = elf_symbol(v->path, v->start, "dd_pidmap_arm");
             break;
           }
+      if (v->offset == 0 && !p->rewatch_addr && strstr(v->path, "libddnatv-hook.so"))
+        p->rewatch_addr = elf_symbol(v->path, v->start, "ddnatv_rewatch");
     } else if (!strncmp(v->path, "/dev/", 5) && strncmp(v->path, "/dev/zero", 9)) {
       v->kind = VMA_SKIP;
     } else {
@@ -1314,6 +1344,12 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
     for (int j = 0; j < count; j++)
       if (procs[j].vpid == procs[i].vppid) procs[i].parent = j;
   }
+  // The killed processes' TCP connections end with a reset: one left in TIME_WAIT keeps its listener's
+  // port from being bound again by the restore.
+  if (kill_after)
+    for (int i = 0; i < set.nobjs; i++)
+      if (objs[i].kind == OBJ_SOCKET && sock_dups[i] >= 0)
+        setsockopt(sock_dups[i], SOL_SOCKET, SO_LINGER, &(struct linger){1, 0}, sizeof(struct linger));
   pair_sockets();
   syscall(SYS_close, objdata);
   int out = open_out(dir, "set");
@@ -1322,13 +1358,17 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   write_all(out, objs, sizeof(objs[0]) * (size_t)set.nobjs);
   write_all(out, epolls, sizeof(epolls[0]) * (size_t)set.nepoll);
   syscall(SYS_close, out);
-  int pairs = 0, external = 0;
+  int pairs = 0, external = 0, tcp_pairs = 0, ip = 0;
   for (int i = 0; i < set.nobjs; i++) {
     if (objs[i].kind == OBJ_UNIX && objs[i].peer > i) pairs++;
     if (objs[i].kind == OBJ_UNIX && objs[i].external) external++;
+    if (objs[i].kind == OBJ_SOCKET && objs[i].peer > i) tcp_pairs++;
+    if (objs[i].kind == OBJ_SOCKET) ip++;
   }
-  fprintf(stderr, "ddsnap: saved %d processes, %d objects (%d socket pairs, %d sockets leaving the set), %d epoll entries\n",
-          set.nprocs, set.nobjs, pairs, external, set.nepoll);
+  fprintf(stderr,
+          "ddsnap: saved %d processes, %d objects (%d socket pairs, %d sockets leaving the set, %d IP sockets, %d TCP "
+          "connections inside the set), %d epoll entries\n",
+          set.nprocs, set.nobjs, pairs, external, ip, tcp_pairs, set.nepoll);
   for (int i = 0; i < count; i++) {
     if (kill_after) kill(list[i], SIGKILL);
   }
@@ -1604,13 +1644,22 @@ static int ip_rebind(const struct snap_obj *o) {
   if (fd < 0) return -1;
   int one = 1;
   setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
-  if (bind(fd, (const struct sockaddr *)o->name, (socklen_t)o->namelen) != 0 || (o->listening && listen(fd, 128) != 0) ||
-      (o->sotype == SOCK_DGRAM && o->peer_namelen && connect(fd, (const struct sockaddr *)o->peer_name, (socklen_t)o->peer_namelen) != 0)) {
-    say("IP socket %d: %s", o->id, strerror(errno));
-    close(fd);
-    return -1;
-  }
-  return fd;
+  int ok = bind(fd, (const struct sockaddr *)o->name, (socklen_t)o->namelen) == 0 && (!o->listening || listen(fd, 128) == 0) &&
+           (o->sotype != SOCK_DGRAM || !o->peer_namelen ||
+            connect(fd, (const struct sockaddr *)o->peer_name, (socklen_t)o->peer_namelen) == 0);
+  int err = errno;
+  char addr[64] = "?";
+  const struct sockaddr *sa = (const struct sockaddr *)o->name;
+  if (sa->sa_family == AF_INET)
+    snprintf(addr, sizeof(addr), "%s:%u", inet_ntoa(((const struct sockaddr_in *)sa)->sin_addr),
+             ntohs(((const struct sockaddr_in *)sa)->sin_port));
+  else if (sa->sa_family == AF_INET6)
+    snprintf(addr, sizeof(addr), "[v6]:%u", ntohs(((const struct sockaddr_in6 *)sa)->sin6_port));
+  say("IP socket %d (%s%s) at %s: %s", o->id, o->sotype == SOCK_DGRAM ? "datagram" : "stream", o->listening ? ", listening" : "",
+      addr, ok ? "bound again" : strerror(err));
+  if (ok) return fd;
+  close(fd);
+  return -1;
 }
 
 // Both ends of a TCP connection inside the set, as a new loopback connection: sv[0] for o, sv[1] for its peer.
@@ -1690,6 +1739,7 @@ static void create_objects(void) {
       case OBJ_SOCKET: {
         if (o->peer >= 0 && o->peer < i) break;  // made with its peer
         int sv[2];
+        if (o->peer > i) say("TCP connection %d-%d made again", i, o->peer);
         if (o->peer > i && tcp_pair(o, sv) == 0) {
           send_pending(sv[0], &objs[o->peer], data);
           send_pending(sv[1], o, data);
@@ -2025,6 +2075,19 @@ static void restore_process(int index) {
       die("protect %llx %s", (unsigned long long)v->start, v->path);
   }
   syscall(SYS_close, data);
+  // The kernel's idea of the layout (the heap's break, where /proc/<pid>/cmdline and environ are read) is
+  // still this restorer's: it is set to the saved process's, which an unprivileged process may do with
+  // PR_SET_MM_MAP. Programs find their peers by command line.
+  if (p->layout_read) {
+    struct {
+      uint64_t start_code, end_code, start_data, end_data, start_brk, brk, start_stack, arg_start, arg_end, env_start,
+          env_end, auxv;
+      uint32_t auxv_size, exe_fd;
+    } map = {p->layout[0], p->layout[1], p->layout[2], p->layout[3], p->layout[4], p->brk, p->layout[5],
+             p->layout[6], p->layout[7], p->layout[8], p->layout[9], (uint64_t)(uintptr_t)p->auxv, p->auxv_len, (uint32_t)-1};
+    long r = rsys(SYS_prctl, PR_SET_MM, 14 /* PR_SET_MM_MAP */, (long)&map, (long)sizeof(map), 0, 0);
+    if (r != 0) say("process %d keeps the restorer's memory layout: %s", p->vpid, strerror((int)-r));
+  }
   // The kernel grew the main thread's stack on demand; the restored one is an ordinary mapping of the size
   // it had, so the room it may still grow into is reserved below it (a child forked later would overflow it).
   for (int i = 0; i < nvmas; i++) {
@@ -2082,6 +2145,23 @@ static void restore_process(int index) {
     int (*arm)(int) = (int (*)(int))p->arm_addr[a];
     if (arm(PIDMAP_FD) != 0) say("pid translation not armed in %d", p->vpid);
   }
+  if (p->rewatch_addr) ((void (*)(void))p->rewatch_addr)();
+  // The kernel's heap break is this restorer's, near the restored heaps: a program growing its own with
+  // brk() would be told it succeeded where nothing is mapped, or shrink a neighbour away. brk() answers 0
+  // instead, which glibc takes for no more room there and allocates with mmap. The rule goes to every thread
+  // made below and to the programs this one starts.
+  {
+    struct sock_filter rules[] = {
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_brk, 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | 0),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+    };
+    struct sock_fprog prog = {(unsigned short)(sizeof(rules) / sizeof(rules[0])), rules};
+    rsys(SYS_prctl, PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0, 0);
+    long r = rsys(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, (long)&prog, 0, 0, 0);
+    if (r != 0) say("brk() of process %d left as it is: %ld", p->vpid, r);
+  }
   for (int i = 0; i < nthreads; i++) {
     if (i == main_index) continue;
     struct snap_thread *t = &threads[i];
@@ -2138,7 +2218,8 @@ static void spawn_process(int index) {
 // The Vulkan shims of restored processes exchange dma-bufs through this: an exporter offers its new buffer
 // under the old buffer's inode, an importer asks for it and may have to wait for the offer.
 struct broker_msg {
-  uint32_t op, pad;  // 1 offer, 2 ask; a reply to an ask is op 1 with a descriptor, or op 0
+  uint32_t op;     // 1 offer, 2 ask, 3 done offering; a reply to an ask is op 1 with a descriptor, or op 0
+  uint32_t flags;  // an ask: 1 when a process rebuilding its GPU state asks (it offers nothing while it waits)
   uint64_t ino;
 };
 
@@ -2220,11 +2301,14 @@ static void drain_orphans(struct pollfd *pfd) {
   }
 }
 
+// Processes with GPU state to rebuild, which each say when they are done (op 3).
+static int broker_gpu_processes = 1 << 30;
+
 static void broker_run(int ls, int rootfd) {
   if (ls < 0) return;
   static struct { uint64_t ino; int fd; } offers[4096];
-  static struct { uint64_t ino; int conn; } asks[4096];
-  int noffers = 0, nasks = 0, quiet = 0;
+  static struct { uint64_t ino; int conn, gpu; } asks[4096];
+  int noffers = 0, nasks = 0, quiet = 0, finished = 0, gpu_waiting = 0;
   while (rootfd >= 0 || quiet < 5 || nasks > 0) {
     struct pollfd pfd[2 + 64] = {{ls, POLLIN, 0}, {rootfd, POLLIN, 0}};
     for (int i = 0; i < norphans; i++) pfd[2 + i] = (struct pollfd){orphan_pipes[i], POLLIN, 0};
@@ -2246,6 +2330,8 @@ static void broker_run(int ls, int rootfd) {
       close(conn);
       continue;
     }
+    say("broker: %s %llu (%d of %d done, %d waiting)", m.op == 1 ? "offer" : m.op == 2 ? "ask" : "done",
+        (unsigned long long)m.ino, finished, broker_gpu_processes, gpu_waiting);
     if (m.op == 1) {
       int fd = -1;
       struct cmsghdr *c = CMSG_FIRSTHDR(&mh);
@@ -2257,6 +2343,7 @@ static void broker_run(int ls, int rootfd) {
       for (int i = 0; i < nasks;)
         if (asks[i].ino == m.ino) {
           broker_reply(asks[i].conn, fd);
+          gpu_waiting -= asks[i].gpu;
           asks[i] = asks[--nasks];
         } else {
           i++;
@@ -2265,11 +2352,36 @@ static void broker_run(int ls, int rootfd) {
       int fd = -1;
       for (int i = 0; i < noffers; i++)
         if (offers[i].ino == m.ino) fd = offers[i].fd;
-      if (fd >= 0) broker_reply(conn, fd);
-      else if (nasks < 4096) asks[nasks++] = (typeof(asks[0])){m.ino, conn};
-      else close(conn);
+      if (fd >= 0) {
+        broker_reply(conn, fd);
+      } else if (nasks < 4096) {
+        asks[nasks++] = (typeof(asks[0])){m.ino, conn, m.flags & 1};
+        gpu_waiting += m.flags & 1;
+      } else {
+        close(conn);
+      }
+    } else if (m.op == 3) {
+      close(conn);
+      finished++;
     } else {
       close(conn);
+    }
+    // Every process that could still offer a buffer is done or itself waiting for one: those waiting get
+    // nothing and make theirs anew, which they then offer to the others still asking. Once all are done,
+    // what nobody offered never comes.
+    if (gpu_waiting && finished + gpu_waiting >= broker_gpu_processes) {
+      for (int i = 0; i < nasks;)
+        if (asks[i].gpu) {
+          broker_reply(asks[i].conn, -1);
+          asks[i] = asks[--nasks];
+        } else {
+          i++;
+        }
+      gpu_waiting = 0;
+    }
+    if (finished >= broker_gpu_processes) {
+      for (int i = 0; i < nasks; i++) broker_reply(asks[i].conn, -1);
+      nasks = 0;
     }
   }
   for (int i = 0; i < nasks; i++) broker_reply(asks[i].conn, -1);
@@ -2638,6 +2750,9 @@ static int cmd_restore(void) {
     rootfd = (int)syscall(SYS_pidfd_open, roots_real[set.root], 0);
     say("restore: the session's root %d is %d now", procs[set.root].vpid, roots_real[set.root]);
   }
+  broker_gpu_processes = 0;
+  for (int i = 0; i < set.nprocs; i++)
+    if (procs[i].vk_control) broker_gpu_processes++;
   broker_run(broker, rootfd);
   if (rootfd >= 0) {
     say("restore: the session's root ended");

@@ -78,7 +78,8 @@ for t in reg.find('types').findall('type'):
         handles[name] = 'd' if 'VK_DEFINE_HANDLE' in text_of(t) else 'nd'
         if t.get('objtypeenum'):
             objtype[name] = t.get('objtypeenum')
-    elif t.get('requires') and not cat:
+    elif t.get('requires') and not cat and t.get('requires') != 'vk_platform':
+        # a window system's own types; vk_platform's are C's (uint64_t), whose arrays are copied
         platform_types.add(name)
 aliases = structs.pop('__alias__', {})
 
@@ -558,10 +559,12 @@ out_c.append('  for (size_t i = 0; i < sizeof(shim_names) / sizeof(shim_names[0]
 out_c.append('    if (!strcmp(shim_names[i].name, name)) return shim_names[i].fn;')
 out_c.append('  return NULL;')
 out_c.append('}')
+# Only what is still missing: a later instance adds the entry points of the extensions it enables, and a
+# pointer the driver gave once stays the same.
 out_c.append('void shim_fill_down(PFN_vkVoidFunction (*get)(const char *name)) {')
 for n in core_names:
     alts = [n] + [a for a, b in cmd_alias.items() if b == n]
-    out_c.append(f'  down.{n} = (PFN_{n})get("{n}");')
+    out_c.append(f'  if (!down.{n}) down.{n} = (PFN_{n})get("{n}");')
     for a in alts[1:]:
         out_c.append(f'  if (!down.{n}) down.{n} = (PFN_{n})get("{a}");')
 out_c.append('}')

@@ -744,10 +744,14 @@ static ssize_t handle_proc_exe_at(int dirfd, const char *pathname, char *buf, si
     return handle_proc_other_exe(full, buf, bufsiz);
 }
 
+static __thread char t_pid_path[64];
+
 static const char *rewrite_path(const char *path, char *buffer, size_t bufsize) {
     if (!path) return NULL;
     // Relative paths must NEVER be rewritten to rootfs root
     init_ddnatv_hook();
+    const char *pid_path = proc_pid_path(path, t_pid_path, sizeof(t_pid_path));
+    if (pid_path) path = pid_path;
     if (path[0] != '/') {
         const char *walked = map_at(AT_FDCWD, path, buffer, bufsize);
         return walked ? walked : path;
@@ -763,6 +767,8 @@ static const char *rewrite_path_follow(const char *path, char *buffer, size_t bu
     if (!path) return NULL;
     if (path[0] != '/') return rewrite_path(path, buffer, bufsize);
     init_ddnatv_hook();
+    const char *pid_path = proc_pid_path(path, t_pid_path, sizeof(t_pid_path));
+    if (pid_path) path = pid_path;
     if (path[1] == 'p' && strncmp(path, "/proc/", 6) == 0 && path[6] >= '1' && path[6] <= '9') {
         const char *other = proc_root_host(path, buffer, bufsize, 0, 1);
         if (other) return other;

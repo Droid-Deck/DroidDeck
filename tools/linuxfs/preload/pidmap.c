@@ -4,13 +4,16 @@
 // started after a restore see their real ids; one whose real id is someone's old id gets a fresh one.
 // glibc's own raw calls keep using real ids, and each thread's tid word in glibc holds its real tid.
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <sched.h>
 #include <signal.h>
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -257,6 +260,40 @@ int dd_pid_syscall(long number, const long *args, long *ret) {
 int dd_pid_translate_syscall(long number, const long *args, long *ret) __attribute__((visibility("default")));
 int dd_pid_translate_syscall(long number, const long *args, long *ret) { return dd_pid_syscall(number, args, ret); }
 
+// /proc names processes by their real ids. The native hook asks these to show it in old ids, so that a
+// program finding its peers there sees the ones it remembers (Steam asks lsof who connects to it).
+int dd_pid_translating(void) __attribute__((visibility("default")));
+int dd_pid_translating(void) { return pm && __atomic_load_n(&pm->count, __ATOMIC_ACQUIRE) > 0; }
+int dd_pid_virtual(int real) __attribute__((visibility("default")));
+int dd_pid_virtual(int real) { return pm_to_virtual(real); }
+int dd_pid_real(int virt) __attribute__((visibility("default")));
+int dd_pid_real(int virt) { return pm_to_real(virt); }
+
+// A /proc listing (of processes, or of a process's threads) entry with its id in old ids.
+struct dirent64 *dd_pid_dirent(DIR *d, struct dirent64 *e) __attribute__((visibility("hidden")));
+struct dirent64 *dd_pid_dirent(DIR *d, struct dirent64 *e) {
+  if (!e || e->d_name[0] < '1' || e->d_name[0] > '9' || !dd_pid_translating()) return e;
+  char *end;
+  long real = strtol(e->d_name, &end, 10);
+  if (*end || real <= 0 || real > INT32_MAX) return e;
+  char link[48], dir[64];
+  snprintf(link, sizeof(link), "/proc/self/fd/%d", dirfd(d));
+  long n = SYS(SYS_readlinkat, AT_FDCWD, link, dir, sizeof(dir) - 1);
+  if (n <= 0) return e;
+  dir[n] = 0;
+  const char *rest = strncmp(dir, "/proc", 5) == 0 ? dir + 5 : NULL;
+  if (!rest || (*rest && !(rest[0] == '/' && rest[1] >= '1' && rest[1] <= '9' && strstr(rest, "/task") &&
+                           !strcmp(strstr(rest, "/task"), "/task"))))
+    return e;
+  int32_t v = pm_to_virtual((int32_t)real);
+  if (v == real) return e;
+  static __thread struct dirent64 shown;
+  memcpy(&shown, e, offsetof(struct dirent64, d_name));
+  snprintf(shown.d_name, sizeof(shown.d_name), "%d", (int)v);
+  shown.d_reclen = sizeof(shown);
+  return &shown;
+}
+
 static int pm_map(int fd) {
   long p = SYS(SYS_mmap, 0, sizeof(struct pm_table), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
   if ((unsigned long)p > -4096UL) return -1;
@@ -297,6 +334,12 @@ int dd_pid_syscall(long number, const long *args, long *ret) {
   (void)args;
   (void)ret;
   return 0;
+}
+
+struct dirent64 *dd_pid_dirent(DIR *d, struct dirent64 *e) __attribute__((visibility("hidden")));
+struct dirent64 *dd_pid_dirent(DIR *d, struct dirent64 *e) {
+  (void)d;
+  return e;
 }
 
 #endif
