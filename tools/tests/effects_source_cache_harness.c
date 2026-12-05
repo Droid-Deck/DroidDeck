@@ -67,7 +67,12 @@ static void VKAPI_CALL pipeline_barrier(VkCommandBuffer cmd, VkPipelineStageFlag
 static void VKAPI_CALL begin_pass(VkCommandBuffer c, const VkRenderPassBeginInfo *i, VkSubpassContents s) {}
 static void VKAPI_CALL viewport(VkCommandBuffer c, uint32_t f, uint32_t n, const VkViewport *v) {}
 static void VKAPI_CALL scissor(VkCommandBuffer c, uint32_t f, uint32_t n, const VkRect2D *v) {}
-static void VKAPI_CALL bind_pipeline(VkCommandBuffer c, VkPipelineBindPoint b, VkPipeline p) {}
+static unsigned area_copies, search_copies, weight_passes;
+static void VKAPI_CALL bind_pipeline(VkCommandBuffer c, VkPipelineBindPoint b, VkPipeline p) {
+    if (p != g_pipe[P_SMAA_WEIGHTS]) return;
+    weight_passes++;
+    assert(area_copies == weight_passes && search_copies == weight_passes);
+}
 static void VKAPI_CALL bind_sets(VkCommandBuffer c, VkPipelineBindPoint b, VkPipelineLayout l, uint32_t f,
     uint32_t n, const VkDescriptorSet *s, uint32_t nd, const uint32_t *d) {}
 static void VKAPI_CALL push(VkCommandBuffer c, VkPipelineLayout l, VkShaderStageFlags s, uint32_t o,
@@ -77,9 +82,12 @@ static void VKAPI_CALL end_pass(VkCommandBuffer c) {}
 static void VKAPI_CALL blit(VkCommandBuffer c, VkImage a, VkImageLayout al, VkImage b, VkImageLayout bl,
     uint32_t n, const VkImageBlit *r, VkFilter f) {}
 
-static unsigned table_copies;
 static void VKAPI_CALL copy_table(VkCommandBuffer c, VkBuffer b, VkImage i, VkImageLayout l,
-    uint32_t n, const VkBufferImageCopy *r) { table_copies++; }
+    uint32_t n, const VkBufferImageCopy *r) {
+    assert(i == g_smaa_area.img || i == g_smaa_search.img);
+    if (i == g_smaa_area.img) area_copies++;
+    else search_copies++;
+}
 
 static void record_into_stubs(void) {
     g_vk.CmdPipelineBarrier = pipeline_barrier;
@@ -94,8 +102,10 @@ static void record_into_stubs(void) {
 static void check_smaa_tables(void) {
     record_into_stubs();
     g_rp = g_smaa_edge_rp = g_smaa_weights_rp = (VkRenderPass)(uintptr_t)5;
-    for (int k = P_FXAA; k <= P_SMAA_BLEND; k++) g_pipe[k] = (VkPipeline)(uintptr_t)6;
+    for (int k = P_FXAA; k <= P_SMAA_BLEND; k++) g_pipe[k] = (VkPipeline)(uintptr_t)(60 + k);
     g_smaa_buf = (VkBuffer)(uintptr_t)7;
+    g_smaa_area.img = (VkImage)(uintptr_t)40;
+    g_smaa_search.img = (VkImage)(uintptr_t)41;
     g_ready = 1;
     struct fx_target *targets[] = {&g_t[0], &g_smaa_edges, &g_smaa_weights};
     for (int k = 0; k < 3; k++) {
@@ -105,7 +115,7 @@ static void check_smaa_tables(void) {
     for (unsigned frame = 1; frame <= 2; frame++) {
         int w, h;
         assert(vkp_effects_run(VK_NULL_HANDLE, (VkImage)(uintptr_t)10, 1280, 720, 1280, 720, &w, &h) == g_t[0].img);
-        assert(table_copies == 2 * frame);
+        assert(weight_passes == frame && area_copies == frame && search_copies == frame);
     }
 }
 
