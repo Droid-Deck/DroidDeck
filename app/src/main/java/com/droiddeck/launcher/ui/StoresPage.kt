@@ -1149,7 +1149,7 @@ internal fun SearchIcon(description: String, onClick: () -> Unit) {
 private fun Shelf(title: String, items: List<CatalogItem>?, card: @Composable (CatalogItem) -> Unit) {
     if (items.isNullOrEmpty()) return
     Box(Modifier.padding(top = 10.dp, bottom = 8.dp)) { SectionLabel(title) }
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 2.dp)) {
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().focusRoom().horizontalScroll(rememberScrollState()).padding(vertical = 2.dp)) {
         for (item in items.take(24)) key(item.key) { Box(Modifier.width(libraryTileWidth())) { card(item) } }
     }
 }
