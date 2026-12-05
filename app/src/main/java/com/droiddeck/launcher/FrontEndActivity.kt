@@ -52,6 +52,7 @@ import com.droiddeck.launcher.ui.ComponentsPage
 import com.droiddeck.launcher.session.GameSaves
 import com.droiddeck.launcher.session.SessionLogShare
 import com.droiddeck.launcher.session.SessionPaths
+import com.droiddeck.launcher.session.FullscreenMode
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.SteamRepair
 import com.droiddeck.launcher.session.LaunchCoordinator
@@ -208,7 +209,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var orientation by mutableStateOf(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
     private var launcherOrientation by mutableStateOf(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER)
     private var homePage by mutableStateOf(com.droiddeck.launcher.core.AppUiPrefs.HOME_PAGE_STEAM)
-    private var launcherFullscreen by mutableStateOf(true)
+    private var launcherFullscreenMode by mutableStateOf(FullscreenMode.ALWAYS)
+    private var sessionFullscreenMode by mutableStateOf(FullscreenMode.ALWAYS)
     private var launcherFrost by mutableStateOf(false)
     private var frostWallpaper by mutableStateOf(true)
     private var frostCards by mutableStateOf(true)
@@ -1366,8 +1368,12 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         orientation = SessionPrefs.orientation(this)
         launcherOrientation = com.droiddeck.launcher.core.AppUiPrefs.orientation(this)
         requestedOrientation = launcherOrientation
+        launcherFullscreenMode = SessionPrefs.launcherFullscreenMode(this)
+        sessionFullscreenMode = SessionPrefs.sessionFullscreenMode(this)
+        applyLauncherFullscreen()
         homePage = com.droiddeck.launcher.core.AppUiPrefs.homePage(this)
-        launcherFullscreen = SessionPrefs.launcherFullscreen(this)
+        launcherFullscreenMode = SessionPrefs.launcherFullscreenMode(this)
+        sessionFullscreenMode = SessionPrefs.sessionFullscreenMode(this)
         launcherFrost = SessionPrefs.launcherFrost(this)
         frostWallpaper = SessionPrefs.frostWallpaper(this)
         frostCards = SessionPrefs.frostCards(this)
@@ -1482,7 +1488,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         orientation = orientation,
                         launcherOrientation = launcherOrientation,
                         homePage = homePage,
-                        launcherFullscreen = launcherFullscreen,
+                        launcherFullscreenMode = launcherFullscreenMode,
+                        sessionFullscreenMode = sessionFullscreenMode,
                         launcherFrost = launcherFrost,
                         frostWallpaper = frostWallpaper,
                         frostCards = frostCards,
@@ -1816,10 +1823,14 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                             homePage = value
                         },
                         onControllerHaptics = { on -> SessionPrefs.setControllerHaptics(this, on); controllerHaptics = on },
-                        onLauncherFullscreen = { on ->
-                            SessionPrefs.setLauncherFullscreen(this, on)
-                            launcherFullscreen = on
+                        onLauncherFullscreenMode = { mode ->
+                            SessionPrefs.setLauncherFullscreenMode(this, mode)
+                            launcherFullscreenMode = mode
                             applyLauncherFullscreen()
+                        },
+                        onSessionFullscreenMode = { mode ->
+                            SessionPrefs.setSessionFullscreenMode(this, mode)
+                            sessionFullscreenMode = mode
                         },
                         onLauncherFrost = { on ->
                             SessionPrefs.setLauncherFrost(this, on)
@@ -2152,7 +2163,13 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private fun frostShown(): Boolean =
         launcherFrost && frostWallpaper && frost.prepared && frost.available && theme != com.droiddeck.launcher.ui.Themes.TRUE_BLACK
 
-    private fun applyLauncherFullscreen() {
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyLauncherFullscreen(newConfig)
+    }
+
+    private fun applyLauncherFullscreen(config: android.content.res.Configuration = resources.configuration) {
+        val launcherFullscreen = launcherFullscreenMode.hidesSystemBars(config.orientation)
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = if (launcherFullscreen) {
             (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY

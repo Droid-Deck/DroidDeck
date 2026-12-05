@@ -112,10 +112,21 @@ object SessionPrefs {
         else -> false
     }
 
-    fun launcherFullscreen(context: Context): Boolean = prefs(context).getBoolean("launcherFullscreen", true)
+    fun launcherFullscreenMode(context: Context): FullscreenMode {
+        val preferences = prefs(context)
+        return FullscreenMode.fromStored(preferences.getString("launcherFullscreenMode", null))
+            ?: if (preferences.getBoolean("launcherFullscreen", true)) FullscreenMode.ALWAYS else FullscreenMode.OFF
+    }
 
-    fun setLauncherFullscreen(context: Context, on: Boolean) {
-        prefs(context).edit().putBoolean("launcherFullscreen", on).apply()
+    fun setLauncherFullscreenMode(context: Context, mode: FullscreenMode) {
+        prefs(context).edit().putString("launcherFullscreenMode", mode.name).apply()
+    }
+
+    fun sessionFullscreenMode(context: Context): FullscreenMode =
+        FullscreenMode.fromStored(prefs(context).getString("sessionFullscreenMode", null)) ?: FullscreenMode.ALWAYS
+
+    fun setSessionFullscreenMode(context: Context, mode: FullscreenMode) {
+        prefs(context).edit().putString("sessionFullscreenMode", mode.name).apply()
     }
 
     fun launcherFrost(context: Context): Boolean = prefs(context).getBoolean("launcherFrost", false)
