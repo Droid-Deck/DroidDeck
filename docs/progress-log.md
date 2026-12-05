@@ -58,8 +58,19 @@ the timeline, then lessons and backlog. Companion to the README (what the app *d
 - **Fix `7aa54ab9`:** the layer hides `VK_EXT_descriptor_buffer` from games (still uses it itself;
   `APP_DESCRIPTOR_BUFFER=1` shows it); Lite fallback only when a game enables it anyway; test switches removed.
   CI Build APK 47463181144 (`26811a77`).
-- **Open:** vkd3d classic-vs-descriptor-buffer speed in a real DX12 game; D3D11 DLSS (demo blocked by NGX
-  PlatformError before our bridge).
+- **12-05 device results (builds `26811a77`, then `3bd1d6f9`):** fix device-proven: XeSS DX12 sample Full GPU/NPU show the
+  picture; measured all-engine rounds (4 shots each) DX12 + Vulkan: every engine shows the picture. Staging fix
+  `0750f2d0` proven ("upscaler bridges staged from local-<hash>: 24/24", and again after a real DLL change).
+- **Cyberpunk 2077 (DX12, XeSS route):** Full FSR 4.1 NPU runs on the title scene, 795x360 -> 1590x720, GPU 6.0 ms +
+  NPU 5.8 ms, picture correct. Gotcha: UserSettings.json options are read by `index`, not `value`.
+- **vkd3d descriptor buffers hidden vs shown (Cyberpunk title, Lite NPU):** ~135 vs ~126 fps (noise) -> the fix costs
+  nothing.
+- **DLSS:** the NGX "PlatformError" was NGX's signature check; with `DROIDDECK_UPSCALE_SIGFIX=1` the DLSS sample passes it.
+  D3D11 then failed in EvaluateFeature: upstream's `extract_ngx_dx11_res` zeroed VkImageCreateInfo, DXVK returns
+  E_INVALIDARG unless sType is IMAGE_CREATE_INFO. Fix `ffe46fe5`. DLSS sample now runs Full FSR 4.1 NPU in D3D11
+  (1280x720 -> 2560x1440, GPU 5.1 + NPU 4.6 ms, ~52 fps) and in D3D12 (GPU 5.1 + NPU 4.4-6.0 ms, ~49 fps).
+  SIGFIX stays opt-in (default = user decision).
+- **CI:** Build APK 47488918399 (`5546b35e` = `ffe46fe5` + the debuggable-only commit).
 
 ---
 
