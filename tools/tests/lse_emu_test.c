@@ -78,6 +78,32 @@ static void app_sigill(int sig, siginfo_t *info, void *context) {
 
 static void simple_sigill(int sig) { (void)sig; }
 
+static volatile sig_atomic_t once_calls, persistent_calls, once_saw_default;
+static void persistent_sigill(int sig) { (void)sig; persistent_calls++; }
+
+static void once_sigill(int sig) {
+  struct sigaction previous, next = {0};
+  once_calls++;
+  if (sigaction(sig, NULL, &previous) == 0 && previous.sa_handler == SIG_DFL)
+    once_saw_default = 1;
+  next.sa_handler = persistent_sigill;
+  sigemptyset(&next.sa_mask);
+  if (sigaction(sig, &next, NULL) != 0) _Exit(2);
+}
+
+static void check_one_shot_action(void) {
+  struct sigaction action = {0};
+  action.sa_handler = once_sigill;
+  action.sa_flags = SA_RESETHAND;
+  sigemptyset(&action.sa_mask);
+  check(sigaction(SIGILL, &action, NULL) == 0, "install one-shot SIGILL");
+  check(raise(SIGILL) == 0, "deliver one-shot SIGILL");
+  check(once_calls == 1 && once_saw_default, "one-shot consumed before calling handler");
+  check(raise(SIGILL) == 0, "deliver replacement SIGILL");
+  check(once_calls == 1 && persistent_calls == 1, "replacement survives one-shot consumption");
+}
+
+
 static void set_test_action(int variant) {
   struct sigaction sa = {0};
   sigemptyset(&sa.sa_mask);
@@ -178,6 +204,11 @@ static __attribute__((noinline)) void single_forms(void) {
 }
 
 int main(int argc, char **argv) {
+  if (argc == 2 && strcmp(argv[1], "sigill-oneshot") == 0) {
+    check_one_shot_action();
+    puts("sigill one-shot ok");
+    return 0;
+  }
   if (argc == 2 && strcmp(argv[1], "sigill-actions") == 0) {
     check_reused_actions();
     puts("sigill actions ok");

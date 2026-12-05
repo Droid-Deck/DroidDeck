@@ -672,12 +672,16 @@ static void load_app_action(struct app_action *out) {
     *out = *snapshot;
     __atomic_sub_fetch(&app_action_readers, 1, __ATOMIC_SEQ_CST);
 }
-static void replace_app_action(struct app_action *next, struct app_action *old_out) {
-    struct app_action *old = __atomic_exchange_n(&current_app_action, next, __ATOMIC_SEQ_CST);
-    if (old_out) *old_out = *old;
+static void retire_app_action(struct app_action *old) {
     if (old != &default_app_action && old != &early_app_action) {
         __atomic_store_n(&app_action_state[old - app_action_slots], ACTION_RETIRED, __ATOMIC_RELEASE);
     }
+}
+
+static void replace_app_action(struct app_action *next, struct app_action *old_out) {
+    struct app_action *old = __atomic_exchange_n(&current_app_action, next, __ATOMIC_SEQ_CST);
+    if (old_out) *old_out = *old;
+    retire_app_action(old);
 }
 static int publish_app_action(void *h, unsigned long flags, const sigset_t *mask, int valid,
                               struct app_action *old_out) {
@@ -702,8 +706,22 @@ static int publish_app_action(void *h, unsigned long flags, const sigset_t *mask
     errno = ENOMEM;
     return -1;
 }
-static void reset_app_action(void) {
-    replace_app_action(&default_app_action, NULL);
+/* Keep the publication pinned across snapshot and conditional consumption.
+   Slot reclamation cannot reuse that address while our reader is live. */
+static void select_app_action(struct app_action *out) {
+    __atomic_add_fetch(&app_action_readers, 1, __ATOMIC_SEQ_CST);
+    for (;;) {
+        struct app_action *selected = __atomic_load_n(&current_app_action, __ATOMIC_SEQ_CST);
+        *out = *selected;
+        if (!out->valid || out->h == (void *)SIG_IGN || out->h == (void *)SIG_DFL ||
+            !(out->f & SA_RESETHAND)) break;
+        if (__atomic_compare_exchange_n(&current_app_action, &selected, &default_app_action, 0,
+                                        __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+            retire_app_action(selected);
+            break;
+        }
+    }
+    __atomic_sub_fetch(&app_action_readers, 1, __ATOMIC_SEQ_CST);
 }
 
 int sigaction(int sig, const struct sigaction *act, struct sigaction *old) {
@@ -871,11 +889,10 @@ static void on_sigill(int sig, siginfo_t *si, void *ctx) {
         }
         /* With SA_NODEFER, a nested application-generated SIGILL may be
            delivered recursively; otherwise the forwarded mask keeps it pending. */
-        struct app_action snapshot; load_app_action(&snapshot);
+        struct app_action snapshot; select_app_action(&snapshot);
         void *h = snapshot.h; unsigned long flags = snapshot.f;
         if (snapshot.valid && h == (void *)SIG_IGN) return;
         if (snapshot.valid && h != (void *)SIG_DFL && h != (void *)SIG_IGN) {
-            if (flags & SA_RESETHAND) reset_app_action();
             forward_app_sigill(h, flags, &snapshot.mask, sig, si, ctx);
             return;
         }
@@ -916,10 +933,9 @@ static void on_sigill(int sig, siginfo_t *si, void *ctx) {
         return;
     }
 
-    struct app_action snapshot; load_app_action(&snapshot);
+    struct app_action snapshot; select_app_action(&snapshot);
     void *h = snapshot.h; unsigned long flags = snapshot.f;
     if (snapshot.valid && h != (void *)SIG_DFL && h != (void *)SIG_IGN) {
-        if (flags & SA_RESETHAND) reset_app_action();
         forward_app_sigill(h, flags, &snapshot.mask, sig, si, ctx);
         return;
     }
