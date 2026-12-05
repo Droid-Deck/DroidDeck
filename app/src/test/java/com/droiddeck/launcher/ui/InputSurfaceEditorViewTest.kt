@@ -5,6 +5,7 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import com.droiddeck.launcher.input.InputControl
 import com.droiddeck.launcher.input.InputLibraries
 import com.droiddeck.launcher.input.InputSurfaceElement
@@ -22,6 +23,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Robolectric
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -89,6 +91,22 @@ class InputSurfaceEditorViewTest {
     }
 
     private fun InputSurfaceEditorView.centre(id: String) = rendered().first { it.id == id }.let { (it.x + it.width / 2) * width to (it.y + it.height / 2) * height }
+
+    private fun editorCutoutMode(): Int {
+        val activity = Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
+        val dialog = android.app.Dialog(activity)
+        dialog.window!!.prepareInputEditor()
+        return dialog.window!!.attributes.layoutInDisplayCutoutMode
+    }
+
+    @Test fun theEditorLaysOutIntoTheCutoutLikeTheSession() {
+        assertEquals(WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS, editorCutoutMode())
+    }
+
+    @Config(sdk = [29])
+    @Test fun theEditorLaysOutIntoShortEdgeCutoutsOnOlderAndroid() {
+        assertEquals(WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES, editorCutoutMode())
+    }
 
     @Test fun editingStartsInTheDisplayedFrame() {
         val view = view()
