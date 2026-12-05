@@ -60,10 +60,12 @@ in the rootfs `/etc/ld.so.preload`. `BwrapSpawner` already turns that file into 
 for sandboxed processes. On CPUs with LSE nothing changes: the file is staged but not
 preloaded, and the library would also stay idle on its own because it checks `HWCAP_ATOMICS`.
 
-`droiddeck-session` sees the library in `ld.so.preload` and exports `LSE_EMU=1` and
-`LSE_EMU_PATCH=1`, so the Steam client and everything it starts get the emulation. With a
-session debug folder it also sets `LSE_EMU_LOG=$DD_DEBUG_DIR/lse_emu.log`, and `session.log`
-gets a line starting with `== cpu: no LSE atomics`.
+`droiddeck-session` sees the library in `ld.so.preload` and exports `LSE_EMU=1`. Runtime
+instruction rewriting is disabled by default (`LSE_EMU_PATCH=0`): the emulator uses the slower
+SIGILL path rather than rewriting executable code while other threads may be running it. To
+opt in to patching for testing, set `LSE_EMU_PATCH=1` explicitly. With a session debug folder,
+the script also sets `LSE_EMU_LOG=$DD_DEBUG_DIR/lse_emu.log`, and `session.log` gets a line
+starting with `== cpu: no LSE atomics`.
 
 The app targets SDK 28, so the app domain still has `execmod` and the in-place patching can
 make file-backed code pages writable. If the target SDK goes up, `mprotect` on those pages is
@@ -100,11 +102,13 @@ emulation path:
   one old and one new half. Both the trap path and the stub now store the loaded pair back on a
   mismatch and retry if that store fails, as libatomic does.
 
-Patching also replaces an LSE instruction with a `b` while other threads may be running it.
-The architecture only promises old-or-new behavior for such changes between a few instruction
-types, and `LDADD` is not one of them. Upstream accepts that and reports it working on a
-Cortex-A57. If it ever shows up as random crashes on a device, running with `LSE_EMU_PATCH=0`
-keeps every site on the trap path at the cost of speed.
+Patching replaces an LSE instruction with a `b` while other threads may be running it.
+The architecture does not guarantee safe concurrent replacement for every instruction (including
+`LDADD`), so patching is opt-in and defaults to `LSE_EMU_PATCH=0`. This avoids that specific
+self-modifying-code race by keeping sites on the SIGILL emulation path, at the cost of speed.
+It does not eliminate all signal-handler compatibility risks: direct raw `rt_sigaction` syscalls,
+complex signal masks/flags, and applications that depend on exact kernel signal semantics still
+need dedicated tests. The handler forwarding is not a complete substitute for kernel delivery.
 
 ## Testing on a device
 
