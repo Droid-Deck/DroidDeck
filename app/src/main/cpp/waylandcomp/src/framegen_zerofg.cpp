@@ -481,6 +481,9 @@ int zfg_prepare(uint32_t width, uint32_t height, VkFormat format) {
         return 0;
     }
     if (g_width == width && g_height == height && g_format == format && g_history) return 1;
+    // ReallyZero's Resize accepts 64..16384 per side: refuse this frame only, before touching the
+    // engine's state, so a supported size later still generates.
+    if (width < 64 || height < 64 || width > 16384 || height > 16384) return 0;
     if (g_DeviceWaitIdle) g_DeviceWaitIdle(g_device);
     destroy_history();
     const zerofg::Status resized = g_interpolator->Resize(width, height, format, format);
