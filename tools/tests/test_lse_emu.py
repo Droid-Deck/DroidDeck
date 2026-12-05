@@ -75,7 +75,8 @@ class LseEmuTest(unittest.TestCase):
                              "LSE_EMU_STATS=1", f"LSE_EMU_LOG={log}", threads=threads)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("lse ok", result.stdout)
-        self.assertRegex(result.stderr, r"patched=[1-9]\d* failed=0")
+        self.assertRegex(result.stderr, r"patched=[1-9]\d* failed=0",
+                         f"{result.stderr}\nLSE log:\n{log.read_text() if log.is_file() else '<missing>'}")
         self.assertTrue(log.is_file(), "patch log was not created")
         instructions = [
             int(match, 16)
