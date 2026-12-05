@@ -1395,6 +1395,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 }
                 LaunchedEffect(drawerOpen, menuOwnsController, pcKeyboardOpen, achievementsOpen, gestureSettingsOpen, inputSettingsOpen, pipUi, SessionState.suspended, resumed, appTextFocus) {
                     updateOnScreenControls()
+                    refreshAirTriggers()
                     padBridge?.setInputEnabled(resumed && !menuOwnsController && !pcKeyboardOpen && !achievementsOpen && !gestureSettingsOpen && !inputSettingsOpen && !pipUi && !appTextFocus && !SessionState.suspended)
                     if (!drawerOpen && backTapOpenedDrawer) {
                         backTaps.cancel()
@@ -5155,7 +5156,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val layout = primaryInputLayout
         val enabled = AirTriggerPrefs.enabled(this)
         val chosen = AirTrigger.entries.associateWith { AirTriggerButtons.resolve(layout, it, AirTriggerPrefs.button(this, layout?.id.orEmpty(), it)) }
-        val active = enabled && resumed && !ended
+        val active = enabled && resumed && !ended && !SessionState.suspended
         input.configure(if (active) chosen else emptyMap())
         if (active != airTriggersOpen) {
             airTriggersOpen = active
@@ -5629,10 +5630,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun onScreenLeftMouseButtonShown(): Boolean =
         inputSurfaces().any { it.isShown && inputProfile.showsLeftMouseButton(it.inputRole, it.shownElements, stockInputProfile) }
 
-    private fun holdOnScreen(elementId: String, trigger: AirTrigger, held: Boolean): Boolean {
+    private fun holdOnScreen(elementId: String, trigger: AirTrigger, held: Boolean, cancelled: Boolean): Boolean {
         val surfaces = inputSurfaces().filter { it.inputRole == InputRole.PRIMARY }
         if (held) return surfaces.any { it.isShown && it.hold(elementId, trigger.ordinal, true) }
-        surfaces.forEach { it.hold(elementId, trigger.ordinal, false) }
+        surfaces.forEach { it.hold(elementId, trigger.ordinal, false, cancelled) }
         return true
     }
 

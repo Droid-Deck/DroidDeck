@@ -181,12 +181,12 @@ class InputSurfaceView(
     }
 
     /** Presses a button as a finger would, for input from outside the screen; [holder] tells holds apart. */
-    fun hold(elementId: String, holder: Int, held: Boolean): Boolean {
+    fun hold(elementId: String, holder: Int, held: Boolean, cancelled: Boolean = false): Boolean {
         val canvas = customCanvas ?: return false
         for (i in 0 until canvas.childCount) {
             val button = canvas.getChildAt(i) as? HoldButton ?: continue
             if ((button.tag as? InputSurfaceElement)?.id != elementId) continue
-            button.press(-1 - holder, held)
+            button.press(-1 - holder, held, cancelled)
             return true
         }
         return false

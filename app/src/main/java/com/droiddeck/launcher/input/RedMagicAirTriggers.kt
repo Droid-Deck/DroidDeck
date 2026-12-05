@@ -143,7 +143,7 @@ object RedMagicAirTriggers {
 /** Presses the chosen button on screen when it is shown, so it animates and keeps one toggle state; otherwise uses a source of its own. */
 class AirTriggerInput(
     private val pad: PadBridge,
-    private val onScreen: (elementId: String, trigger: AirTrigger, held: Boolean) -> Boolean = { _, _, _ -> false },
+    private val onScreen: (elementId: String, trigger: AirTrigger, held: Boolean, cancelled: Boolean) -> Boolean = { _, _, _, _ -> false },
     private val light: (Int) -> Unit = {},
 ) {
     private val sources = EnumMap<AirTrigger, InputSurfaceSource>(AirTrigger::class.java)
@@ -154,7 +154,7 @@ class AirTriggerInput(
         for (trigger in AirTrigger.entries) {
             val element = elements[trigger]
             if (sources[trigger]?.element == element) continue
-            heldOnScreen.remove(trigger)?.let { onScreen(it, trigger, false) }
+            heldOnScreen.remove(trigger)?.let { onScreen(it, trigger, false, true) }
             sources.remove(trigger)?.close()
             if (element != null) sources[trigger] = InputSurfaceSource(pad, InputRole.PRIMARY, element)
         }
@@ -170,23 +170,28 @@ class AirTriggerInput(
         val source = sources[trigger]
         when (action) {
             KeyEvent.ACTION_DOWN -> if (source != null && enabled && repeatCount == 0 && held.add(trigger)) press(trigger, source)
-            KeyEvent.ACTION_UP -> if (held.remove(trigger)) { unpress(trigger); return true }
+            KeyEvent.ACTION_UP -> if (held.remove(trigger)) { unpress(trigger, cancelled = false); return true }
         }
         return source != null
     }
 
     private fun press(trigger: AirTrigger, source: InputSurfaceSource) {
-        if (onScreen(source.element.id, trigger, true)) heldOnScreen[trigger] = source.element.id else source.update(1f)
+        if (onScreen(source.element.id, trigger, true, false)) {
+            heldOnScreen[trigger] = source.element.id
+            // The router counts held keys, so a toggle latched while its button was hidden is released before the button takes over.
+            if (source.latched) source.release()
+        } else source.update(1f)
         light(trigger.pressLight)
     }
 
-    private fun unpress(trigger: AirTrigger) {
-        heldOnScreen.remove(trigger)?.let { onScreen(it, trigger, false) } ?: sources[trigger]?.update(0f)
+    private fun unpress(trigger: AirTrigger, cancelled: Boolean) {
+        heldOnScreen.remove(trigger)?.let { onScreen(it, trigger, false, cancelled) }
+            ?: sources[trigger]?.let { if (cancelled) it.cancel() else it.update(0f) }
         light(trigger.releaseLight)
     }
 
     fun release() {
-        held.toList().forEach { held.remove(it); unpress(it) }
+        held.toList().forEach { held.remove(it); unpress(it, cancelled = true) }
         sources.values.forEach { it.release() }
     }
 

@@ -94,6 +94,16 @@ class InputSurfaceTouchTest {
         assertFalse(surface.hold("custom:missing", 0, true))
     }
 
+    @Test fun aCancelledOutsideHoldDoesNotRunTheButtonsCommand() {
+        val surface = view.inputSurface
+        assertTrue(surface.hold(keyboard.id, 0, true))
+        assertTrue(surface.hold(keyboard.id, 0, false, cancelled = true))
+        assertEquals(emptyList<String>(), events)
+        assertTrue(surface.hold(keyboard.id, 0, true))
+        assertTrue(surface.hold(keyboard.id, 0, false))
+        assertEquals(listOf("KEYBOARD:PRIMARY"), events)
+    }
+
     @Test fun steamDeckStylingKeepsTheHeldButtonAndItsHitArea() {
         val button = a.copy(buttonShape = InputButtonShape.CIRCLE)
         show(button)
