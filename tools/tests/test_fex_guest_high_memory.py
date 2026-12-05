@@ -49,8 +49,13 @@ PRELUDE = r"""
 #include <sys/uio.h>
 #include <thread>
 #include <type_traits>
+#include <unordered_map>
 #include <unistd.h>
-namespace fextl { template<typename T> using vector = std::vector<T>; }
+namespace fextl {
+template<typename T> using vector = std::vector<T>;
+template<typename K, typename V> using unordered_map = std::unordered_map<K, V>;
+using std::make_unique;
+}
 namespace FEXCore {
 namespace Utils { constexpr uint64_t FEX_PAGE_SIZE = 4096; }
 constexpr uint64_t AlignUp(uint64_t V, uint64_t A) { return (V + A - 1) & ~(A - 1); }
@@ -204,6 +209,12 @@ static uint64_t FinishResult(uint64_t Result, Arguments* Storage) {
 int main() {
   alarm(HARNESS_SECONDS);
   const uint64_t Page = 4096;
+  static bool FirstHighStoreHeld;
+  FEX::HLE::FaultSafeUserMemAccess::BeforeUserWrite = [] { FirstHighStoreHeld = FEX::HLE::TestThread.HighMemoryTrap.Mappings.Held; };
+  const uint32_t FirstHighValue = 1;
+  Show("high_store_unmapped_result", CopyToGuest(0x720000000000ULL, &FirstHighValue, sizeof(FirstHighValue)));
+  Show("high_store_unmapped_held", FirstHighStoreHeld);
+  Show("high_store_unmapped_released", FEX::HLE::TestThread.HighMemoryTrap.Mappings.Held);
   const uint64_t High = TaskTop - Page;
   const uint64_t Low = 0x140000000ULL;
   Show("contains_last_page", Contains(High));
@@ -882,7 +893,8 @@ int main() {
   ArgumentStorage UnwritableReap;
   uint64_t UnwritableReapArgs[6] = {4, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
   Call(Sys::SYSCALL_x64_io_getevents, UnwritableReapArgs, &UnwritableReap);
-  Show("io_getevents_unwritable_native", UnwritableReapArgs[3] == reinterpret_cast<uint64_t>(SealedEvents) && UnwritableReap.EventBuffer.empty());
+  Show("io_getevents_unwritable_staged", UnwritableReapArgs[3] == reinterpret_cast<uint64_t>(UnwritableReap.EventBuffer.data()) &&
+       UnwritableReapArgs[2] == 1 && UnwritableReap.EventBuffer.size() == sizeof(TestEvent) / sizeof(uint64_t));
   Show("io_getevents_unwritable_result", FinishSyscallArguments(static_cast<uint64_t>(-EFAULT), &UnwritableReap));
   Show("io_getevents_unwritable_kept", IoCopyCount.load() - CopiesBefore);
   mprotect(SealedEvents, Page, PROT_READ | PROT_WRITE);
@@ -898,7 +910,8 @@ int main() {
   ArgumentStorage StashedReap;
   uint64_t StashedReapArgs[6] = {4, 1, 2, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
   Call(Sys::SYSCALL_x64_io_getevents, StashedReapArgs, &StashedReap);
-  Show("io_getevents_stash_skips_kernel", StashedReapArgs[1] == 0 && StashedReapArgs[2] == 0);
+  Show("io_getevents_stash_nonblocking", StashedReapArgs[1] == 0 && StashedReapArgs[2] == 1 &&
+       StashedReapArgs[3] == reinterpret_cast<uint64_t>(StashedReap.EventBuffer.data() + sizeof(TestEvent) / sizeof(uint64_t)));
   Show("io_getevents_stash_result", FinishSyscallArguments(0, &StashedReap));
   Show("io_getevents_stash_event", SealedEvents[0].Object == reinterpret_cast<uint64_t>(&KeyFirst) && SealedEvents[0].Data == 0x77);
   ArgumentStorage DrainedReap;
@@ -916,6 +929,15 @@ int main() {
     mprotect(SealedEvents, Page, PROT_READ | PROT_WRITE);
     return Result;
   };
+  Show("io_getevents_stash_ready_failed", FailReap(4, {0x57, reinterpret_cast<uint64_t>(&KeyD), 1, 0}));
+  ArgumentStorage ReadyReap;
+  uint64_t ReadyReapArgs[6] = {4, 1, 2, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
+  Call(Sys::SYSCALL_x64_io_getevents, ReadyReapArgs, &ReadyReap);
+  const TestEvent Ready {0x58, reinterpret_cast<uint64_t>(&KeyC), 1, 0};
+  Deliver(ReadyReapArgs, &Ready, sizeof(Ready));
+  Show("io_getevents_stash_ready_result", FinishSyscallArguments(1, &ReadyReap));
+  Show("io_getevents_stash_ready_order", SealedEvents[0].Data == 0x57 && SealedEvents[1].Data == 0x58 &&
+       SealedEvents[1].Object == reinterpret_cast<uint64_t>(&KeyC));
   Show("io_getevents_stash_plain_failed", FailReap(4, {0x55, reinterpret_cast<uint64_t>(&KeyD), 1, 0}));
   ArgumentStorage TopUp;
   uint64_t TopUpArgs[6] = {4, 2, 3, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
@@ -938,6 +960,47 @@ int main() {
   Show("io_getevents_stash_kept_after_fault", InterruptedArgs[1] == 1 && InterruptedArgs[2] == 1);
   Show("io_getevents_stash_interrupted", FinishSyscallArguments(static_cast<uint64_t>(-EINTR), &Interrupted));
   Show("io_getevents_stash_interrupted_event", SealedEvents[0].Data == 0x44 && SealedEvents[0].Object == reinterpret_cast<uint64_t>(&KeyB));
+  FailReap(4, {0x45, reinterpret_cast<uint64_t>(&KeyB), 1, 0});
+  ArgumentStorage RejectedMask;
+  uint64_t RejectedMaskArgs[6] = {4, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
+  Call(Sys::SYSCALL_x64_io_pgetevents, RejectedMaskArgs, &RejectedMask);
+  Show("io_getevents_stash_einval_result", FinishSyscallArguments(static_cast<uint64_t>(-EINVAL), &RejectedMask));
+  ArgumentStorage AfterRejected;
+  uint64_t AfterRejectedArgs[6] = {4, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
+  Call(Sys::SYSCALL_x64_io_getevents, AfterRejectedArgs, &AfterRejected);
+  Show("io_getevents_stash_einval_kept", FinishSyscallArguments(0, &AfterRejected) == 1 && SealedEvents[0].Data == 0x45);
+  FailReap(12, {0x46, reinterpret_cast<uint64_t>(&KeyB), 1, 0});
+  ArgumentStorage InFlight;
+  uint64_t InFlightArgs[6] = {12, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
+  Call(Sys::SYSCALL_x64_io_getevents, InFlightArgs, &InFlight);
+  ArgumentStorage InFlightDestroy;
+  uint64_t InFlightDestroyArgs[6] = {12, 0, 0, 0, 0, 0};
+  Call(Sys::SYSCALL_x64_io_destroy, InFlightDestroyArgs, &InFlightDestroy);
+  FinishSyscallArguments(0, &InFlightDestroy);
+  ArgumentStorage Recreated;
+  uint64_t RecreatedArgs[6] = {12, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
+  Call(Sys::SYSCALL_x64_io_getevents, RecreatedArgs, &Recreated);
+  FinishSyscallArguments(static_cast<uint64_t>(-EINVAL), &InFlight);
+  Show("io_getevents_stash_recreated_result", FinishSyscallArguments(0, &Recreated));
+  ArgumentStorage AfterDestroy;
+  uint64_t AfterDestroyArgs[6] = {12, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
+  Call(Sys::SYSCALL_x64_io_getevents, AfterDestroyArgs, &AfterDestroy);
+  Show("io_getevents_stash_destroyed_in_flight", AfterDestroyArgs[1] == 1 && AfterDestroyArgs[2] == 1 && FinishSyscallArguments(0, &AfterDestroy) == 0);
+  std::vector<TestEvent> FullStash(65536);
+  ArgumentStorage Filling;
+  uint64_t FillingArgs[6] = {31, 1, FullStash.size(), reinterpret_cast<uint64_t>(FullStash.data()), 0, 0};
+  Call(Sys::SYSCALL_x64_io_getevents, FillingArgs, &Filling);
+  ArgumentStorage Contended;
+  uint64_t ContendedArgs[6] = {31, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
+  Call(Sys::SYSCALL_x64_io_getevents, ContendedArgs, &Contended);
+  Show("io_getevents_stash_reserved_concurrent", FillingArgs[2] == FullStash.size() && ContendedArgs[1] == 0 && ContendedArgs[2] == 0);
+  FinishSyscallArguments(0, &Contended);
+  FinishSyscallArguments(0, &Filling);
+  ArgumentStorage Uncrowded;
+  uint64_t UncrowdedArgs[6] = {31, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
+  Call(Sys::SYSCALL_x64_io_getevents, UncrowdedArgs, &Uncrowded);
+  Show("io_getevents_stash_reserve_released", UncrowdedArgs[1] == 1 && UncrowdedArgs[2] == 1);
+  FinishSyscallArguments(0, &Uncrowded);
   FailReap(10, {0x33, reinterpret_cast<uint64_t>(&KeyC), 1, 0});
   ArgumentStorage StashDestroy;
   uint64_t StashDestroyArgs[6] = {10, 0, 0, 0, 0, 0};
@@ -968,6 +1031,36 @@ int main() {
   Show("io_getevents_stash_ordered_result", FinishSyscallArguments(0, &OrderedReap));
   Show("io_getevents_stash_ordered", SealedEvents[0].Data == 0x31 && SealedEvents[1].Data == 0x32 && SealedEvents[2].Data == 0x33 &&
        SealedEvents[2].Object == reinterpret_cast<uint64_t>(&KeyC));
+  static TestEvent ManyEvents[100];
+  for (uint64_t i = 0; i < 100; ++i) {
+    ManyEvents[i] = {0x1000 + i, reinterpret_cast<uint64_t>(&KeyA), 1, 0};
+  }
+  ArgumentStorage ManyFailed;
+  uint64_t ManyFailedArgs[6] = {4, 100, 100, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
+  Call(Sys::SYSCALL_x64_io_getevents, ManyFailedArgs, &ManyFailed);
+  mprotect(SealedEvents, Page, PROT_READ);
+  Deliver(ManyFailedArgs, ManyEvents, sizeof(ManyEvents));
+  Show("io_getevents_stash_many_failed", FinishSyscallArguments(100, &ManyFailed));
+  mprotect(SealedEvents, Page, PROT_READ | PROT_WRITE);
+  ArgumentStorage ManyRetry;
+  uint64_t ManyRetryArgs[6] = {4, 100, 100, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
+  Call(Sys::SYSCALL_x64_io_getevents, ManyRetryArgs, &ManyRetry);
+  bool ManyOrdered = FinishSyscallArguments(0, &ManyRetry) == 100;
+  for (uint64_t i = 0; i < 100; ++i) {
+    ManyOrdered = ManyOrdered && SealedEvents[i].Data == 0x1000 + i;
+  }
+  Show("io_getevents_stash_many_kept", ManyOrdered);
+  for (uint64_t Context = 100; Context < 120; ++Context) {
+    FailReap(Context, {Context, reinterpret_cast<uint64_t>(&KeyA), 1, 0});
+  }
+  bool EveryContext = true;
+  for (uint64_t Context = 100; Context < 120; ++Context) {
+    ArgumentStorage ContextRetry;
+    uint64_t ContextRetryArgs[6] = {Context, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
+    Call(Sys::SYSCALL_x64_io_getevents, ContextRetryArgs, &ContextRetry);
+    EveryContext = EveryContext && FinishSyscallArguments(0, &ContextRetry) == 1 && SealedEvents[0].Data == Context;
+  }
+  Show("io_getevents_stash_every_context", EveryContext);
   TestIocb DirectBlock = ReadBlock;
   uint64_t DirectList[1] = {reinterpret_cast<uint64_t>(&DirectBlock)};
   auto SubmitDirect = [&] {
@@ -984,14 +1077,15 @@ int main() {
   ArgumentStorage DirectReap;
   uint64_t DirectReapArgs[6] = {11, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
   Call(Sys::SYSCALL_x64_io_getevents, DirectReapArgs, &DirectReap);
-  Show("io_getevents_direct_native", DirectReapArgs[3] == reinterpret_cast<uint64_t>(SealedEvents) && DirectReap.EventBuffer.empty());
+  Show("io_getevents_unwritable_first_staged", DirectReapArgs[3] == reinterpret_cast<uint64_t>(DirectReap.EventBuffer.data()) && DirectReapArgs[2] == 1);
   mprotect(SealedEvents, Page, PROT_READ | PROT_WRITE);
   const TestEvent DirectEvent {0x21, DirectSent, 64, 0};
   Deliver(DirectReapArgs, &DirectEvent, sizeof(DirectEvent));
-  Show("io_getevents_direct_result", FinishSyscallArguments(1, &DirectReap));
-  Show("io_getevents_direct_object", SealedEvents[0].Object == reinterpret_cast<uint64_t>(&DirectBlock));
-  Show("io_getevents_direct_released", IoCopyCount.load() - DirectBefore);
+  Show("io_getevents_late_writable_result", FinishSyscallArguments(1, &DirectReap));
+  Show("io_getevents_late_writable_object", SealedEvents[0].Object == reinterpret_cast<uint64_t>(&DirectBlock));
+  Show("io_getevents_late_writable_released", IoCopyCount.load() - DirectBefore);
   const auto HiddenSent = SubmitDirect();
+  SealedEvents[0] = {};
   mprotect(SealedEvents, Page, PROT_READ);
   ArgumentStorage HiddenReap;
   uint64_t HiddenReapArgs[6] = {11, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
@@ -1000,20 +1094,26 @@ int main() {
   const TestEvent HiddenEvent {0x22, HiddenSent, 64, 0};
   Deliver(HiddenReapArgs, &HiddenEvent, sizeof(HiddenEvent));
   mprotect(SealedEvents, Page, PROT_NONE);
-  Show("io_getevents_direct_unreadable_result", FinishSyscallArguments(1, &HiddenReap));
-  Show("io_getevents_direct_unreadable_kept", IoCopyCount.load() - DirectBefore);
+  Show("io_getevents_hidden_result", FinishSyscallArguments(1, &HiddenReap));
   mprotect(SealedEvents, Page, PROT_READ | PROT_WRITE);
-  Show("io_getevents_direct_unreadable_untouched", SealedEvents[0].Object == HiddenSent);
+  Show("io_getevents_hidden_no_private", SealedEvents[0].Object == 0);
+  Show("io_getevents_hidden_released", IoCopyCount.load() - DirectBefore);
+  ArgumentStorage HiddenRetry;
+  uint64_t HiddenRetryArgs[6] = {11, 1, 1, reinterpret_cast<uint64_t>(SealedEvents), 0, 0};
+  Call(Sys::SYSCALL_x64_io_getevents, HiddenRetryArgs, &HiddenRetry);
+  Show("io_getevents_hidden_retry", FinishSyscallArguments(0, &HiddenRetry) == 1 && SealedEvents[0].Data == 0x22 &&
+       SealedEvents[0].Object == reinterpret_cast<uint64_t>(&DirectBlock));
   ArgumentStorage DirectDestroy;
   uint64_t DirectDestroyArgs[6] = {11, 0, 0, 0, 0, 0};
   Call(Sys::SYSCALL_x64_io_destroy, DirectDestroyArgs, &DirectDestroy);
   FinishSyscallArguments(0, &DirectDestroy);
-  Show("io_getevents_direct_destroyed", IoCopyCount.load() - DirectBefore);
+  munmap(SealedEvents, Page);
   munmap(SealedEvents, Page);
   ArgumentStorage WrappedReap;
   uint64_t WrappedReapArgs[6] = {4, 1, 1024, 0xFFFF'FFFF'FFFF'F000ULL, 0, 0};
   Call(Sys::SYSCALL_x64_io_getevents, WrappedReapArgs, &WrappedReap);
-  Show("io_getevents_wrapped_native", WrappedReapArgs[3] == 0xFFFF'FFFF'FFFF'F000ULL && WrappedReapArgs[2] == 1024 && WrappedReap.EventBuffer.empty());
+  Show("io_getevents_wrapped_staged", WrappedReapArgs[3] == reinterpret_cast<uint64_t>(WrappedReap.EventBuffer.data()) && WrappedReapArgs[2] == 1 &&
+       WrappedReap.EventBuffer.size() == sizeof(TestEvent) / sizeof(uint64_t));
   Show("io_getevents_wrapped_result", FinishSyscallArguments(static_cast<uint64_t>(-EFAULT), &WrappedReap));
   auto* EdgeEvents = static_cast<char*>(mmap(nullptr, 2 * Page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
   mprotect(EdgeEvents + Page, Page, PROT_READ);
@@ -1447,6 +1547,8 @@ int main() {
   static uint32_t RacedSeen;
   static TestIocb* RacedStandIn;
   static std::thread RacedSibling;
+  static std::atomic<int> RacedAttempted;
+  static bool RacedBlocked;
   TranslateRange(Blocks, Page, &RacedHost);
   auto* RacedIocb = reinterpret_cast<TestIocb*>(RacedHost);
   *RacedIocb = {};
@@ -1459,7 +1561,12 @@ int main() {
   Call(Sys::SYSCALL_x64_io_submit, RacedHighArgs, &RacedHigh);
   FEX::HLE::FaultSafeUserMemAccess::BeforeUserWrite = [] {
     RacedSibling = std::thread([] {
-      std::unique_lock Lock {FEX::HLE::_SyscallHandler->VMATracking.Mutex};
+      std::unique_lock Lock {FEX::HLE::_SyscallHandler->VMATracking.Mutex, std::try_to_lock};
+      RacedBlocked = !Lock.owns_lock();
+      RacedAttempted = 1;
+      if (!Lock.owns_lock()) {
+        Lock.lock();
+      }
       RacedSeen = reinterpret_cast<TestIocb*>(RacedHost)->Key;
       Unmap(Blocks, Page);
       void* StandIn = mmap(reinterpret_cast<void*>(RacedHost), Page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
@@ -1468,10 +1575,13 @@ int main() {
         RacedStandIn->Key = 4;
       }
     });
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    while (RacedAttempted.load() == 0) {
+      std::this_thread::yield();
+    }
   };
   FinishSyscallArguments(1, &RacedHigh);
   RacedSibling.join();
+  Show("io_submit_key_store_blocked_writer", RacedBlocked);
   Show("io_submit_key_store_before_unmap", RacedSeen);
   Show("io_submit_key_store_stand_in", RacedStandIn != nullptr ? RacedStandIn->Key : 0xff);
   Show("io_submit_key_store_released", FEX::HLE::TestThread.HighMemoryTrap.Mappings.Held);
@@ -1973,6 +2083,25 @@ int main() {
   Show("defer_scoped_pending", DeferResults[9]);
   Show("defer_scoped_blocked", DeferResults[10]);
   Show("defer_scoped_delivered", DeferResults[11]);
+  const uint64_t Delivering = 0x730000000000ULL;
+  Map(Delivering, Page, PROT_READ | PROT_WRITE, Anonymous, -1, 0);
+  static int TrapsBefore;
+  TrapsBefore = TrapsSeen.load();
+  FEX::HLE::FaultSafeUserMemAccess::BeforeUserWrite = [] {
+    siginfo_t User {};
+    User.si_signo = SIGTRAP;
+    User.si_code = SI_QUEUE;
+    User.si_pid = getpid();
+    User.si_uid = getuid();
+    DeferWhileHeld(FEX::HLE::TestThread.HighMemoryTrap.Mappings, SIGTRAP, &User);
+  };
+  const uint32_t DeliveringValue = 0x5a;
+  Show("guest_store_deferred_result", CopyToGuest(Delivering, &DeliveringValue, sizeof(DeliveringValue)));
+  Show("guest_store_deferred_delivered", TrapsSeen.load() - TrapsBefore);
+  sigset_t AfterStore;
+  pthread_sigmask(SIG_BLOCK, nullptr, &AfterStore);
+  Show("guest_store_deferred_unblocked", !sigismember(&AfterStore, SIGTRAP));
+  Unmap(Delivering, Page);
   return 0;
 }
 """
@@ -2321,7 +2450,7 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertEqual(self.value("io_getevents_sealed_released"), 0)
 
     def test_aio_reaps_only_into_writable_guest_events(self):
-        self.assertEqual(self.value("io_getevents_unwritable_native"), 1)
+        self.assertEqual(self.value("io_getevents_unwritable_staged"), 1)
         self.assertEqual(self.value("io_getevents_unwritable_result"), self.efault())
         self.assertEqual(self.value("io_getevents_unwritable_kept"), 1)
         self.assertEqual(self.value("io_getevents_writable_prefix"), 2)
@@ -2329,12 +2458,15 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertEqual(self.value("io_getevents_writable_buffer"), 2)
 
     def test_aio_wrapped_event_buffers_stay_native(self):
-        self.assertEqual(self.value("io_getevents_wrapped_native"), 1)
+        self.assertEqual(self.value("io_getevents_wrapped_staged"), 1)
         self.assertEqual(self.value("io_getevents_wrapped_result"), self.efault())
 
     def test_aio_failed_copy_out_is_delivered_on_the_next_reap(self):
         self.assertEqual(self.value("io_getevents_sealed_result"), self.efault())
-        self.assertEqual(self.value("io_getevents_stash_skips_kernel"), 1)
+        self.assertEqual(self.value("io_getevents_stash_nonblocking"), 1)
+        self.assertEqual(self.value("io_getevents_stash_ready_failed"), self.efault())
+        self.assertEqual(self.value("io_getevents_stash_ready_result"), 2)
+        self.assertEqual(self.value("io_getevents_stash_ready_order"), 1)
         self.assertEqual(self.value("io_getevents_stash_result"), 1)
         self.assertEqual(self.value("io_getevents_stash_event"), 1)
         self.assertEqual(self.value("io_getevents_stash_once"), 1)
@@ -2347,25 +2479,45 @@ class GuestHighMemoryTest(unittest.TestCase):
         self.assertEqual(self.value("io_getevents_stash_interrupted"), 1)
         self.assertEqual(self.value("io_getevents_stash_interrupted_event"), 1)
         self.assertEqual(self.value("io_getevents_stash_destroyed"), 1)
+        self.assertEqual(self.value("io_getevents_stash_einval_result"), (1 << 64) - 22)
+        self.assertEqual(self.value("io_getevents_stash_einval_kept"), 1)
+        self.assertEqual(self.value("io_getevents_stash_recreated_result"), 0)
+        self.assertEqual(self.value("io_getevents_stash_destroyed_in_flight"), 1)
+        self.assertEqual(self.value("io_getevents_stash_reserved_concurrent"), 1)
+        self.assertEqual(self.value("io_getevents_stash_reserve_released"), 1)
+        self.assertEqual(self.value("io_getevents_stash_many_failed"), self.efault())
+        self.assertEqual(self.value("io_getevents_stash_many_kept"), 1)
+        self.assertEqual(self.value("io_getevents_stash_every_context"), 1)
         self.assertEqual(self.value("io_getevents_stash_triple_failed"), self.efault())
         self.assertEqual(self.value("io_getevents_stash_retry_failed"), self.efault())
         self.assertEqual(self.value("io_getevents_stash_ordered_result"), 3)
         self.assertEqual(self.value("io_getevents_stash_ordered"), 1)
 
-    def test_aio_direct_reaps_report_guest_objects(self):
-        self.assertEqual(self.value("io_getevents_direct_native"), 1)
-        self.assertEqual(self.value("io_getevents_direct_result"), 1)
-        self.assertEqual(self.value("io_getevents_direct_object"), 1)
-        self.assertEqual(self.value("io_getevents_direct_released"), 0)
-        self.assertEqual(self.value("io_getevents_direct_unreadable_result"), 1)
-        self.assertEqual(self.value("io_getevents_direct_unreadable_kept"), 1)
-        self.assertEqual(self.value("io_getevents_direct_unreadable_untouched"), 1)
-        self.assertEqual(self.value("io_getevents_direct_destroyed"), 0)
+    def test_aio_reaps_never_expose_private_control_blocks(self):
+        self.assertEqual(self.value("io_getevents_unwritable_first_staged"), 1)
+        self.assertEqual(self.value("io_getevents_late_writable_result"), 1)
+        self.assertEqual(self.value("io_getevents_late_writable_object"), 1)
+        self.assertEqual(self.value("io_getevents_late_writable_released"), 0)
+        self.assertEqual(self.value("io_getevents_hidden_result"), self.efault())
+        self.assertEqual(self.value("io_getevents_hidden_no_private"), 1)
+        self.assertEqual(self.value("io_getevents_hidden_released"), 0)
+        self.assertEqual(self.value("io_getevents_hidden_retry"), 1)
 
     def test_aio_key_stores_hold_the_guest_mapping(self):
+        self.assertEqual(self.value("io_submit_key_store_blocked_writer"), 1)
         self.assertEqual(self.value("io_submit_key_store_before_unmap"), 0)
         self.assertEqual(self.value("io_submit_key_store_stand_in"), 4)
         self.assertEqual(self.value("io_submit_key_store_released"), 0)
+
+    def test_high_guest_stores_hold_the_mapping_without_relocations(self):
+        self.assertEqual(self.value("high_store_unmapped_result"), 0)
+        self.assertEqual(self.value("high_store_unmapped_held"), 1)
+        self.assertEqual(self.value("high_store_unmapped_released"), 0)
+
+    def test_guest_stores_deliver_deferred_user_signals(self):
+        self.assertEqual(self.value("guest_store_deferred_result"), 1)
+        self.assertEqual(self.value("guest_store_deferred_delivered"), 1)
+        self.assertEqual(self.value("guest_store_deferred_unblocked"), 1)
 
     def test_aio_keys_follow_the_kernel_through_the_first_rejection(self):
         self.assertEqual(self.value("io_submit_rejected_key_cleared"), 1)
