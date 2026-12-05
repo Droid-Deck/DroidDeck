@@ -4140,4 +4140,6 @@
     <string name="glasses_shortcut_group">Pintasan dalam permainan</string>
     <string name="glasses_show_shortcut">Tunjukkan pintasan Smart Glasses</string>
     <string name="glasses_show_shortcut_hint">Tunjukkan butang Smart Glasses terapung di atas permainan.</string>
+    <string name="display_filter_game_profile">Menggunakan profil %1$s: %2$s</string>
+    <string name="display_filter_default_profile">Menggunakan profil lalai: %1$s</string>
 </resources>
