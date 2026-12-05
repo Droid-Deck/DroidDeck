@@ -38,12 +38,41 @@ static char **clean_env_for_system(char *const envp[]) {
         new_env[dst++] = strdup("PATH=/system/bin:/system/xbin:/sbin:/vendor/bin");
     }
     new_env[dst] = NULL;
+    free(filtered_host_chain);
     return new_env;
+}
+
+// Filter the LSE emulator from colon/space-separated preload chains when explicitly disabled.
+static char *filter_lse_emu_preloads(const char *value, int lse_emu_disabled) {
+    if (!value) return NULL;
+    size_t len = strlen(value);
+    char *out = malloc(len + 1);
+    if (!out) return NULL;
+    size_t used = 0;
+    const char *p = value;
+    while (*p) {
+        size_t n = strcspn(p, ": ");
+        if (n) {
+            const char *base = p + n;
+            while (base > p && base[-1] != '/' && base[-1] != ':' && base[-1] != ' ') base--;
+            int is_lse_emu = n - (size_t)(base - p) == strlen("liblse_emu.so") &&
+                memcmp(base, "liblse_emu.so", strlen("liblse_emu.so")) == 0;
+            if (!(lse_emu_disabled && is_lse_emu)) {
+                if (used) out[used++] = ':';
+                memcpy(out + used, p, n);
+                used += n;
+            }
+        }
+        p += n;
+        if (*p) p++;
+    }
+    out[used] = '\0';
+    return out;
 }
 
 // LD_PRELOAD with every absolute path that is not in the rootfs yet mapped into it. Entries are
 // separated by ':' or ' '. free() the result.
-static char *map_preload_paths(const char *value) {
+static char *map_preload_paths(const char *value, int lse_emu_disabled) {
     if (!value) return NULL;
     size_t cap = strlen(value) + (g_ddnatv_root_len + 1) * 16 + 16;
     char *out = malloc(cap);
@@ -57,6 +86,13 @@ static char *map_preload_paths(const char *value) {
             char entry[PATH_MAX];
             memcpy(entry, p, len);
             entry[len] = '\0';
+            const char *base = strrchr(entry, '/');
+            base = base ? base + 1 : entry;
+            if (lse_emu_disabled && strcmp(base, "liblse_emu.so") == 0) {
+                p += len;
+                if (*p) p++;
+                continue;
+            }
             char buf[PATH_MAX];
             const char *mapped = entry[0] == '/' ? rewrite_path_in_root(entry, buf, sizeof(buf)) : entry;
             size_t mlen = strlen(mapped);
@@ -76,6 +112,7 @@ static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const
     init_ddnatv_hook();
     int count = 0;
     int has_preload = 0;
+    int lse_emu_disabled = 0;
     int has_root = 0;
     int has_tunables = 0;
     int has_path = 0;
@@ -105,6 +142,7 @@ static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const
         switch (e[0]) {
         case 'L':
             if (strncmp(e, "LD_PRELOAD=", 11) == 0) { has_preload = 1; preload_value = e + 11; }
+            else if (strncmp(e, "LSE_EMU=0", 9) == 0 && e[9] == '\0') lse_emu_disabled = 1;
             break;
         case 'G':
             if (strncmp(e, "GLIBC_TUNABLES=", 15) == 0) has_tunables = 1;
@@ -140,6 +178,8 @@ static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const
         count++;
     }
 
+    char *filtered_host_chain = lse_emu_disabled ? filter_lse_emu_preloads(g_preload_host, 1) : NULL;
+    const char *host_preload = lse_emu_disabled ? (filtered_host_chain ? filtered_host_chain : "") : g_preload_host;
     char **new_env = calloc(count + 26, sizeof(char *));
     int dst = 0;
     // The user the program runs as (hardlinks.c): this process's, whatever the environment it passes
@@ -157,17 +197,30 @@ static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const
         if (envp[i][0] == 'D' && (strncmp(envp[i], "DDNATV_USER=", 12) == 0 || strncmp(envp[i], "DDNATV_BECOME=", 14) == 0)) {
             continue;
         }
+        if (lse_emu_disabled && envp[i][0] == 'D' && strncmp(envp[i], "DDNATV_PRELOAD=", 15) == 0) {
+            char *filtered = filter_lse_emu_preloads(envp[i] + 15, 1);
+            if (filtered) {
+                size_t len = 15 + strlen(filtered) + 1;
+                char *str = malloc(len);
+                if (str) {
+                    snprintf(str, len, "DDNATV_PRELOAD=%s", filtered);
+                    new_env[dst++] = str;
+                }
+                free(filtered);
+            }
+            continue;
+        }
         if (has_preload && envp[i][0] == 'L' && strncmp(envp[i], "LD_PRELOAD=", 11) == 0) {
             // ld.so opens these itself: the guest's paths are mapped to the rootfs, and the libraries every
             // program loads (DDNATV_PRELOAD) come first
-            char *mapped = map_preload_paths(preload_value);
+            char *mapped = map_preload_paths(preload_value, lse_emu_disabled);
             if (mapped) {
-                size_t chain = g_preload_host ? strlen(g_preload_host) : 0;
-                int has_chain = chain > 0 && strstr(mapped, g_preload_host) != NULL;
+                size_t chain = host_preload ? strlen(host_preload) : 0;
+                int has_chain = chain > 0 && strstr(mapped, host_preload) != NULL;
                 size_t len = 11 + chain + 1 + strlen(mapped) + 1;
                 char *str = malloc(len);
                 if (str) {
-                    if (chain > 0 && !has_chain) snprintf(str, len, "LD_PRELOAD=%s:%s", g_preload_host, mapped);
+                    if (chain > 0 && !has_chain) snprintf(str, len, "LD_PRELOAD=%s:%s", host_preload, mapped);
                     else snprintf(str, len, "LD_PRELOAD=%s", mapped);
                     new_env[dst++] = str;
                     free(mapped);
@@ -211,13 +264,13 @@ static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const
     const char *hook = (!has_preload && g_ddnatv_root[0] != '\0') ? ddnatv_hook_library(hook_buf, sizeof(hook_buf)) : NULL;
     if (hook) {
         size_t hook_len = strlen(hook);
-        size_t host_len = g_preload_host ? strlen(g_preload_host) + 1 : 0;
+        size_t host_len = host_preload ? strlen(host_preload) + 1 : 0;
         size_t size = 11 + host_len + hook_len + 1;
         char *str = malloc(size);
         if (str) {
             size_t n = ddnatv_append(str, size, 0, "LD_PRELOAD=", 11);
             if (host_len) {
-                n = ddnatv_append(str, size, n, g_preload_host, host_len - 1);
+                n = ddnatv_append(str, size, n, host_preload, host_len - 1);
                 n = ddnatv_append(str, size, n, ":", 1);
             }
             ddnatv_append(str, size, n, hook, hook_len);
@@ -225,13 +278,18 @@ static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const
         }
     }
     if (!has_preload_list && g_preload_guest) {
-        size_t len = strlen(g_preload_guest);
-        char *str = malloc(15 + len + 1);
-        if (str) {
-            memcpy(str, "DDNATV_PRELOAD=", 15);
-            memcpy(str + 15, g_preload_guest, len + 1);
-            new_env[dst++] = str;
+        char *filtered = lse_emu_disabled ? filter_lse_emu_preloads(g_preload_guest, 1) : NULL;
+        const char *guest_preload = lse_emu_disabled ? filtered : g_preload_guest;
+        if (guest_preload) {
+            size_t len = strlen(guest_preload);
+            char *str = malloc(15 + len + 1);
+            if (str) {
+                memcpy(str, "DDNATV_PRELOAD=", 15);
+                memcpy(str + 15, guest_preload, len + 1);
+                new_env[dst++] = str;
+            }
         }
+        free(filtered);
     }
     if (!has_root && g_ddnatv_root[0] != '\0') {
         char *str = malloc(PATH_MAX + 16);

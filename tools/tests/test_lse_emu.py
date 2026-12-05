@@ -1,0 +1,129 @@
+import os
+import re
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+
+TOOLS = Path(__file__).resolve().parents[1]
+SYSROOT = Path("/usr/aarch64-linux-gnu")
+
+
+def toolchain():
+    if not (shutil.which("aarch64-linux-gnu-gcc") and shutil.which("qemu-aarch64") and SYSROOT.is_dir()):
+        if os.environ.get("CI"):
+            raise AssertionError("CI must install gcc-aarch64-linux-gnu, libc6-dev-arm64-cross and qemu-user")
+        raise unittest.SkipTest("needs aarch64-linux-gnu-gcc, libc6-dev-arm64-cross and qemu-user")
+
+
+class LseEmuTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        toolchain()
+        cls.tmp = tempfile.TemporaryDirectory(prefix="droiddeck-lse-")
+        out = Path(cls.tmp.name)
+        subprocess.run(["bash", str(TOOLS / "linuxfs/lse-emu/build.sh"), str(out)], check=True)
+        cls.library = out / "usr/local/lib/droiddeck-lse/liblse_emu.so"
+        cls.program = out / "lse-test"
+        subprocess.run(["aarch64-linux-gnu-gcc", "-O1", "-march=armv8.1-a", "-Wall", "-Wextra", "-Werror", "-pthread",
+                        str(Path(__file__).with_name("lse_emu_test.c")), "-o", str(cls.program)], check=True)
+        cls.early_library = out / "liblse_emu_early.so"
+        subprocess.run(["aarch64-linux-gnu-gcc", "-shared", "-fPIC", "-O1", "-march=armv8.1-a", "-Wall", "-Wextra", "-Werror",
+                        str(Path(__file__).with_name("lse_emu_early_dependency.c")), "-o", str(cls.early_library)], check=True)
+        cls.early_program = out / "lse-early-test"
+        subprocess.run(["aarch64-linux-gnu-gcc", "-O1", "-Wall", "-Wextra", "-Werror",
+                        str(Path(__file__).with_name("lse_emu_early_main.c")), "-L", str(out),
+                        "-Wl,--no-as-needed", "-llse_emu_early", "-Wl,-rpath,$ORIGIN", "-o", str(cls.early_program)], check=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def run_on(self, cpu, *env, threads=4, program=None, program_args=None):
+        command = ["qemu-aarch64",
+                   "-U", "LSE_EMU", "-U", "LSE_EMU_PATCH",
+                   "-U", "LSE_EMU_STATS", "-U", "LSE_EMU_LOG", "-U", "LSE_EMU_SKIP",
+                   "-cpu", cpu, "-L", str(SYSROOT)]
+        for item in env:
+            command += ["-E", item]
+        args = [str(program or self.program)]
+        if program_args is not None:
+            args.extend(program_args)
+        elif program is None:
+            args.append(str(threads))
+        return subprocess.run(command + args, capture_output=True, text=True, timeout=120)
+
+    def test_an_armv8_0_cpu_faults_without_the_emulator(self):
+        result = self.run_on("cortex-a57")
+        self.assertEqual(result.returncode, -4, result.stdout + result.stderr)
+
+    def test_dependency_constructor_can_execute_lse_before_preload_init(self):
+        result = self.run_on("cortex-a57", f"LD_PRELOAD={self.library}", "LSE_EMU=1", program=self.early_program)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("early lse ok", result.stdout)
+
+    def test_trapping_alone_runs_every_form_on_an_armv8_0_cpu(self):
+        result = self.run_on("cortex-a57", f"LD_PRELOAD={self.library}", "LSE_EMU=1", "LSE_EMU_STATS=1")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("lse ok", result.stdout)
+        self.assertRegex(result.stderr, r"traps=[1-9]\d* patched=0 ")
+
+    def test_concurrent_sigill_registrations_keep_recycled_snapshots_coherent(self):
+        result = self.run_on("cortex-a57", f"LD_PRELOAD={self.library}", "LSE_EMU=1",
+                             program_args=["sigill-actions"])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("sigill actions ok", result.stdout)
+
+    def patched(self, threads):
+        log = Path(self.tmp.name) / f"patched-{threads}.log"
+        log.unlink(missing_ok=True)
+        result = self.run_on("cortex-a57", f"LD_PRELOAD={self.library}", "LSE_EMU=1", "LSE_EMU_PATCH=1",
+                             "LSE_EMU_STATS=1", f"LSE_EMU_LOG={log}", threads=threads)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("lse ok", result.stdout)
+        self.assertRegex(result.stderr, r"patched=[1-9]\d* failed=0",
+                         f"{result.stderr}\nLSE log:\n{log.read_text() if log.is_file() else '<missing>'}")
+        self.assertTrue(log.is_file(), "patch log was not created")
+        instructions = [
+            int(match, 16)
+            for match in re.findall(r"patched pc=0x[0-9a-f]+ insn=0x([0-9a-f]+)", log.read_text())
+        ]
+        self.assertTrue(
+            any((insn & 0x3FFFFC00) == 0x38BFC000 for insn in instructions),
+            "LDAPR did not use a generated stub",
+        )
+        self.assertFalse(
+            any((insn & 0xBFA07C00) == 0x08207C00 for insn in instructions),
+            "CASP must remain on the stack-safe trap path",
+        )
+        self.assertFalse(
+            any(
+                (insn & 0x3F200C00) == 0x38200000
+                and ((insn >> 15) & 1) == 0
+                and ((insn >> 12) & 7) >= 4
+                for insn in instructions
+            ),
+            "min/max must remain on the stack-safe trap path",
+        )
+        self.assertNotRegex(result.stderr, r"unhandled pc=")
+
+    def test_patching_runs_every_form_on_an_armv8_0_cpu(self):
+        self.patched(threads=1)
+
+    def test_patching_stays_atomic_across_threads(self):
+        self.patched(threads=4)
+
+    def test_it_stays_off_without_the_switch(self):
+        result = self.run_on("cortex-a57", f"LD_PRELOAD={self.library}", "LSE_EMU=0", "LSE_EMU_PATCH=0")
+        self.assertEqual(result.returncode, -4, result.stdout + result.stderr)
+
+    def test_it_stays_off_on_a_cpu_with_lse(self):
+        result = self.run_on("neoverse-n1", f"LD_PRELOAD={self.library}", "LSE_EMU=1", "LSE_EMU_STATS=1")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("traps=", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
