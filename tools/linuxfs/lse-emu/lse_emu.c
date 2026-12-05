@@ -609,9 +609,14 @@ static void resolve(void) {
 
 static volatile int active, app_replaced;
 struct app_action { void *h; unsigned long f; sigset_t mask; int valid; };
-/* Snapshots are immutable and retained while signal handlers may read them. */
+/* Bounded immutable snapshots avoid allocation in either registration path.
+   Slots are never reused, so an active signal handler cannot observe overwritten
+   handler, flags, or mask data after loading a snapshot. */
+#define APP_ACTION_SLOTS 256
 static struct app_action default_app_action;
 static struct app_action early_app_action;
+static struct app_action app_action_slots[APP_ACTION_SLOTS];
+static unsigned int app_action_count;
 static struct app_action *volatile current_app_action = &default_app_action;
 struct ksa { void *h; unsigned long f; void *restorer; uint64_t mask; };
 static struct ksa early_previous;
@@ -620,8 +625,15 @@ static struct app_action *load_app_action(void) {
     return __atomic_load_n(&current_app_action, __ATOMIC_ACQUIRE);
 }
 static int publish_app_action(void *h, unsigned long flags, const sigset_t *mask, int valid) {
-    struct app_action *next = malloc(sizeof *next);
-    if (!next) { errno = ENOMEM; return -1; }
+    unsigned int slot = __atomic_load_n(&app_action_count, __ATOMIC_RELAXED);
+    for (;;) {
+        if (slot >= APP_ACTION_SLOTS) { errno = ENOMEM; return -1; }
+        unsigned int next = slot + 1;
+        if (__atomic_compare_exchange_n(&app_action_count, &slot, next, 0,
+                                        __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+            break;
+    }
+    struct app_action *next = &app_action_slots[slot];
     next->h = h; next->f = flags; next->mask = *mask; next->valid = valid;
     __atomic_store_n(&current_app_action, next, __ATOMIC_RELEASE);
     return 0;
