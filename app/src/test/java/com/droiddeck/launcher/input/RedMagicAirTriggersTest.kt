@@ -1,7 +1,11 @@
 package com.droiddeck.launcher.input
 
+import android.os.Looper
+import android.provider.Settings
 import android.view.KeyEvent
 import java.io.File
+import java.time.Duration
+import java.util.concurrent.Executor
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -9,6 +13,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -57,6 +62,31 @@ class RedMagicAirTriggersTest {
         assertNull(RedMagicAirTriggers.shoulderEffect("not json"))
         assertNull(RedMagicAirTriggers.shoulderEffect("""{"version":1}"""))
         assertNull(RedMagicAirTriggers.shoulderEffect("""{"selection":"021"}"""))
+    }
+
+    @Test fun openingShowsTheIdleLightAndAppliesAgainAfterGameSpacesOwnSetup() {
+        val calls = mutableListOf<String>()
+        val worker = RedMagicAirTriggers.worker
+        val lights = RedMagicAirTriggers.lights
+        RedMagicAirTriggers.worker = Executor { it.run() }
+        RedMagicAirTriggers.lights = object : TriggerLights {
+            override fun request(action: Int) { calls += "$action" }
+            override fun setEffect(effect: String) { calls += effect }
+        }
+        Settings.Global.putString(context.contentResolver, "lighting_shoulder_config_json", """{"selection":"02101000"}""")
+        try {
+            val opened = listOf("110", "02101000", "107", "109")
+            RedMagicAirTriggers.open(context)
+            assertEquals(opened, calls)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+            assertEquals(opened + opened, calls)
+            RedMagicAirTriggers.restore(context)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(10))
+            assertEquals(opened + opened + "111", calls)
+        } finally {
+            RedMagicAirTriggers.worker = worker
+            RedMagicAirTriggers.lights = lights
+        }
     }
 
     @Test fun triggersDefaultToTheLayoutTriggersAndFollowAChoiceThatStillExists() {
