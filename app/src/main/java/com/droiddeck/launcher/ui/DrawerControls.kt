@@ -72,7 +72,7 @@ internal fun DrawerControlsGroup(host: MenuHost, a: DrawerActions, track: (Strin
         val physical = if (gameScope && gameKey != null && own?.parts?.containsKey(InputRole.PHYSICAL) == true)
             stringResource(R.string.flow_game_changes, library.gameChanges(a.desktop, gameKey, InputRole.PHYSICAL))
             else profileLabel(context, active)
-        ActionRow(stringResource(R.string.flow_buttons), physical, stringResource(R.string.ctrl_edit), a.onEditButtons,
+        ActionRow(stringResource(R.string.flow_buttons), physical, stringResource(R.string.flow_remap), a.onEditButtons,
             modifier = track("input-buttons").testTag("input-edit-buttons"))
         a.onEditLayout?.let { edit ->
             val layoutName = if (a.oscMode == SessionPrefs.OSC_STEAM_TOUCH && a.steam) stringResource(R.string.osc_steam_layout)
@@ -80,11 +80,11 @@ internal fun DrawerControlsGroup(host: MenuHost, a: DrawerActions, track: (Strin
                     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
                     name + " · " + stringResource(if (configuration.screenHeightDp > configuration.screenWidthDp) R.string.flow_portrait else R.string.flow_landscape)
                 }
-            ActionRow(stringResource(R.string.flow_layout), layoutName, stringResource(R.string.ctrl_edit), edit,
+            ActionRow(stringResource(R.string.flow_layout), layoutName, stringResource(R.string.touch_edit_layout), edit,
                 modifier = track("input-layout").testTag("input-edit-layout"))
         }
         if (gameKey != null && own != null) ActionRow(stringResource(R.string.flow_clear_overrides), stringResource(R.string.flow_clear_overrides_hint, game.second),
-            stringResource(R.string.flow_clear), { clearing = gameKey to game.second }, modifier = track("input-game-reset").testTag("input-game-reset"))
+            stringResource(R.string.common_restore), { clearing = gameKey to game.second }, modifier = track("input-game-reset").testTag("input-game-reset"))
         ActionRow(stringResource(R.string.flow_all_settings), null, stringResource(R.string.ctrl_edit), a.onInputSettings,
             modifier = track("input-settings").testTag("input-profile-edit"))
     }
@@ -92,7 +92,7 @@ internal fun DrawerControlsGroup(host: MenuHost, a: DrawerActions, track: (Strin
         title = { Text(stringResource(R.string.flow_clear_title, name)) },
         text = { Text(stringResource(R.string.flow_clear_body, name)) },
         confirmButton = { PadTextButton(onClick = { clearing = null; update { it.resetGame(key) } }, modifier = Modifier.testTag("input-game-reset-confirm")) {
-            Text(stringResource(R.string.flow_clear)) } },
+            Text(stringResource(R.string.common_restore)) } },
         dismissButton = { PadTextButton(onClick = { clearing = null }) { Text(stringResource(R.string.common_cancel)) } }) }
     failure?.let { message -> AlertDialog(onDismissRequest = { failure = null }, title = { Text(stringResource(R.string.input_save_failed)) },
         text = { Text(message) }, confirmButton = { PadTextButton(onClick = { failure = null }) { Text(stringResource(R.string.common_ok)) } }) }

@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="flow_controls">Controls</string>
     <string name="flow_game_changes">Changes for this game: %1$d</string>
-    <string name="flow_buttons">Buttons and sticks</string>
+    <string name="flow_buttons">Controller mappings</string>
+    <string name="flow_remap" tools:ignore="MissingTranslation">Remap</string>
     <string name="flow_layout">On-screen layout</string>
     <string name="flow_all_settings">All controller settings</string>
     <string name="flow_touch_controls">Touch controls</string>
@@ -57,15 +58,15 @@
     <string name="flow_shared_defaults">Shared defaults</string>
     <string name="flow_shared_defaults_of">Shared defaults (%1$s)</string>
     <string name="flow_editing">Editing: %1$s</string>
-    <string name="flow_clear_overrides">Clear this game’s overrides</string>
-    <string name="flow_clear_overrides_hint">%1$s goes back to the shared defaults</string>
+    <string name="flow_clear_overrides">Restore this game’s controls to shared defaults</string>
+    <string name="flow_clear_overrides_hint">Only %1$s is affected</string>
     <string name="flow_clear">Clear</string>
     <string name="flow_portrait">Portrait</string>
     <string name="flow_landscape">Landscape</string>
     <string name="flow_landscape_separate">Landscape keeps its own positions.</string>
     <string name="flow_portrait_separate">Portrait keeps its own positions.</string>
-    <string name="flow_clear_title">Clear %1$s’s overrides?</string>
-    <string name="flow_clear_body">%1$s goes back to the shared defaults. This can’t be undone.</string>
+    <string name="flow_clear_title">Restore shared defaults for %1$s?</string>
+    <string name="flow_clear_body">This clears %1$s’s controller remaps, portrait and landscape layouts, and any pinned profile. Shared defaults won’t change.</string>
     <string name="flow_changes_count">Changes: %1$d</string>
     <string name="flow_mode_override_hint">%1$s uses a profile picked in the session menu. Choose Follow the default there to use the default again.</string>
     <string name="flow_scope_every_game">Applies to every game.</string>
