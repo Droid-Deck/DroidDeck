@@ -244,14 +244,16 @@ class TextEditorLogicTest {
 
     @Test
     fun editorInsertedTextIsTheLocalEditPayload() {
-        assertEquals("x", editorInsertedText("abc", "axbc"))
-        assertEquals("", editorInsertedText("abc", "ac"))
-        assertEquals("xy", editorInsertedText("abc", "axyc"))
-        assertEquals("", editorInsertedText("abc", "abc"))
-        assertEquals("xyz", editorInsertedText("abc", "xyz"))
-        assertEquals("hi", editorInsertedText("", "hi"))
-        assertEquals("", editorInsertedText("hi", ""))
+        assertEquals("x", editorInsertedText("abc", "axbc", 1, 1))
+        assertEquals("", editorInsertedText("abc", "ac", 1, 2))
+        assertEquals("xy", editorInsertedText("abc", "axyc", 1, 2))
+        assertEquals("", editorInsertedText("abc", "abc", 1, 1))
+        assertEquals("xyz", editorInsertedText("abc", "xyz", 0, 3))
+        assertEquals("hi", editorInsertedText("", "hi", 0, 0))
+        assertEquals("", editorInsertedText("hi", "", 0, 2))
         // The shared suffix stops before the inserted run, not at the string end.
-        assertEquals("a", editorInsertedText("aab", "aaab"))
+        assertEquals("a", editorInsertedText("aab", "aaab", 1, 1))
+        // A window slice sharing a suffix with the edit must not swallow the payload.
+        assertEquals("a", editorInsertedText("abab", "aab", 0, 2))
     }
 }

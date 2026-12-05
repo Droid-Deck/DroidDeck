@@ -87,6 +87,7 @@ import java.nio.charset.CharacterCodingException
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
@@ -307,6 +308,11 @@ internal fun TextEditorScreen(
     var editVersion by remember { mutableIntStateOf(0) }
     var viewportHeight by remember { mutableIntStateOf(0) }
     var viewportWidth by remember { mutableIntStateOf(0) }
+    // The field width the row counts in rowCounts were measured at. The physical layout can
+    // report a new width one frame before fieldWidthPx propagates, so onTextLayout only writes
+    // counts while this agrees with the width the field is laid out at; until the width effect
+    // below has rebuilt the counts for the new width, the old width's numbers stay readable.
+    var rewrapWidth by remember { mutableStateOf(Float.NaN) }
 
     val scrollState = rememberScrollState()
     val rowCounts = remember { EditorRowCounts() }
@@ -485,6 +491,30 @@ internal fun TextEditorScreen(
                     end++
                 }
             }
+
+            // A single logical line can wrap past the budget itself. The scroll walk below stops
+            // on such a line with nothing rendered after it, so grow the window until the lines
+            // after the giant one fill a viewport; otherwise scrolling clamps at the window edge
+            // and the next line can never enter the window.
+            var extended = true
+            while (extended) {
+                extended = false
+                var giant = -1
+                for (at in end - 1 downTo topLine) {
+                    if (maxOf(1, rowCounts[at]) > below - viewportRows) giant = at
+                }
+                if (giant < 0) break
+                var after = 0
+                for (at in giant + 1 until end) after += maxOf(1, rowCounts[at])
+                if (after >= viewportRows) break
+                val to = min(rowCount, end + EDITOR_ROW_BATCH)
+                ensureRows(end, to)
+                while (end < to && after < viewportRows) {
+                    after += maxOf(1, rowCounts[end])
+                    end++
+                    extended = true
+                }
+            }
         }
 
         // The caret has to be part of the rendered text, but only when it is close: reaching any
@@ -638,13 +668,15 @@ internal fun TextEditorScreen(
         textLayout = null
         selection = TextRange.Zero
         editVersion++
+        rewrapWidth = fieldWidthPx
         loadState = EditorLoadState.READY
     }
 
     // A width change rewraps every line, so the row counts, the window's absolute origin and the
     // scroll position have to be rebuilt together: keeping the scroll while yTop moves would leave
-    // the viewport inside the spacer. Declared before the collector below because effects run in
-    // declaration order, so the re-anchor lands before its first emission.
+    // the viewport inside the spacer. Until this effect has rebuilt them, the collector below
+    // skips and onTextLayout keeps the old width's counts, so the order the two effects run in
+    // does not decide what the anchor arithmetic reads.
     LaunchedEffect(fieldWidthPx) {
         if (loadState != EditorLoadState.READY || fieldWidthPx <= 0f || rowCounts.size == 0) {
             return@LaunchedEffect
@@ -684,10 +716,16 @@ internal fun TextEditorScreen(
         }
         val clamped = target.coerceAtMost(scrollState.maxValue)
         if (clamped != scrollState.value) scrollState.scrollTo(clamped)
+        rewrapWidth = fieldWidthPx
     }
 
-    LaunchedEffect(loadState, viewportHeight, viewportWidth, fieldWidthPx) {
+    LaunchedEffect(loadState, viewportHeight, viewportWidth, fieldWidthPx, rewrapWidth) {
         if (loadState != EditorLoadState.READY || viewportHeight <= 0 || viewportWidth <= 0) {
+            return@LaunchedEffect
+        }
+        if (rewrapWidth != fieldWidthPx) {
+            // The width effect has not rebuilt the row counts for this width yet; opening the
+            // gate re-keys this collector, so the re-anchor always gets its say first.
             return@LaunchedEffect
         }
         var lastScroll = scrollState.value
@@ -1116,30 +1154,37 @@ internal fun TextEditorScreen(
                                     val nextComposing = next.composition?.let {
                                         TextRange(window.startOffset + it.start, window.startOffset + it.end)
                                     }
-                                    val spansOutside = selection.start != selection.end &&
-                                        (selection.start < window.startOffset ||
-                                            selection.end > window.endOffset)
+                                    // A selection dragged right to left still covers
+                                    // [min, max) in the document; only its display is reversed.
+                                    val selMin = minOf(selection.start, selection.end)
+                                    val selMax = maxOf(selection.start, selection.end)
+                                    val spansOutside = selMin != selMax &&
+                                        (selMin < window.startOffset ||
+                                            selMax > window.endOffset)
                                     if (spansOutside && next.text != windowText) {
                                         // The field only holds the clamped slice of a selection that
                                         // reaches outside the window, so the edit belongs to the
                                         // document selection: replacing it is what the clamped
                                         // caret cannot say, and the caret jump below follows.
-                                        val inserted = editorInsertedText(windowText, next.text)
-                                        val replaced = text.replaceRange(
-                                            selection.start,
-                                            selection.end,
-                                            inserted,
+                                        val localFrom = minOf(localSelection.start, localSelection.end)
+                                        val localTo = maxOf(localSelection.start, localSelection.end)
+                                        val inserted = editorInsertedText(
+                                            windowText,
+                                            next.text,
+                                            localFrom,
+                                            localTo,
                                         )
+                                        val replaced = text.replaceRange(selMin, selMax, inserted)
                                         if (replaced != text) {
                                             dirty = true
                                             val docComposing = if (next.composition != null) {
-                                                TextRange(selection.start, selection.start + inserted.length)
+                                                TextRange(selMin, selMin + inserted.length)
                                             } else {
                                                 null
                                             }
                                             commitDocument(
                                                 replaced,
-                                                TextRange(selection.start + inserted.length),
+                                                TextRange(selMin + inserted.length),
                                                 docComposing,
                                             )
                                         }
@@ -1166,7 +1211,13 @@ internal fun TextEditorScreen(
                                     textLayout = result
                                     layoutKey = window to editVersion
                                     val counts = rowCounts.counts
-                                    if (!window.isEmpty && window.endLine <= counts.size) {
+                                    // Counts are only valid for the width they were measured at:
+                                    // while the physical layout is a frame ahead of rewrapWidth,
+                                    // keep the previous width's numbers for the width effect.
+                                    if (rewrapWidth == fieldWidthPx &&
+                                        abs(result.size.width - fieldWidthPx) <= 1f &&
+                                        !window.isEmpty && window.endLine <= counts.size
+                                    ) {
                                         var at = 0
                                         for (line in window.startLine until window.endLine) {
                                             val lineStart = at

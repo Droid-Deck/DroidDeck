@@ -50,23 +50,24 @@ internal fun applyWindowEdit(
 )
 
 /**
- * The text [new] inserts relative to [old]: the edit payload when only a window slice of the
- * document is compared, so an edit against a selection reaching outside the window can be applied
- * to the document selection instead.
+ * The text [new] makes of [old] with [selectionStart,selectionEnd) replaced: the edit payload when
+ * only a window slice of the document is compared, so an edit against a selection reaching outside
+ * the window can be applied to the document selection instead. The payload is derived from the
+ * field's clamped selection boundaries rather than a string diff, because a window starting with
+ * `abab` whose first `ab` is edited into `aab` shares its suffix with the old slice and a diff
+ * would report the inserted `a` as nothing.
  */
-internal fun editorInsertedText(old: String, new: String): String {
-    var prefix = 0
-    val limit = minOf(old.length, new.length)
-    while (prefix < limit && old[prefix] == new[prefix]) prefix++
-    var suffix = 0
-    while (
-        suffix < old.length - prefix &&
-        suffix < new.length - prefix &&
-        old[old.length - 1 - suffix] == new[new.length - 1 - suffix]
-    ) {
-        suffix++
-    }
-    return new.substring(prefix, new.length - suffix)
+internal fun editorInsertedText(
+    old: String,
+    new: String,
+    selectionStart: Int,
+    selectionEnd: Int,
+): String {
+    val head = selectionStart.coerceIn(0, old.length)
+    val tail = old.length - selectionEnd.coerceIn(0, old.length)
+    val from = head.coerceAtMost(new.length)
+    val to = (new.length - tail).coerceIn(from, new.length)
+    return new.substring(from, to)
 }
 
 /**
