@@ -4,9 +4,11 @@
 // It forwards every message unchanged and keeps what it takes to recreate the client's objects: the
 // requests that created live objects, the latest of each state-setting request and everything a live
 // object was built from (a dma-buf wl_buffer keeps its params). When a session is restored from a
-// snapshot, the compositor it talked to is gone: the relay connects to the new one, replays that record
-// with the client's own object ids, and completes what the client was still waiting for (frame
-// callbacks, buffer releases, presentation feedback, delete_id) so the client carries on unaware.
+// snapshot, the compositor it talked to is gone: the relay connects to the new one, replays that record,
+// and completes what the client was still waiting for (frame callbacks, buffer releases, presentation
+// feedback, delete_id) so the client carries on unaware. A compositor only takes new ids next to the
+// ones in use, and the client's have gaps where objects died: on a new compositor every client id is
+// translated to one the relay hands out densely.
 //
 // Usage: ddwlrelay LISTEN_NAME [UPSTREAM_NAME]
 // Names are sockets in $XDG_RUNTIME_DIR; the upstream defaults to $WAYLAND_DISPLAY.
@@ -29,7 +31,7 @@
 #include <unistd.h>
 
 #define SERVER_ID_START 0xff000000u
-#define RELAY_ID_BASE 0xfeff0000u  // the relay's own objects during a replay, far above any client's
+#define RELAY_OWNED 0xffffffffu  // an upstream id the relay took for itself (its roundtrips' callbacks)
 #define MAX_FDS_OUT 28
 #define MAX_CLIENTS 16
 #define MAX_REC_FDS 8
@@ -122,6 +124,8 @@ struct conn {
   uint32_t nsobjs;
   uint32_t *s2c, *c2s;  // server-range translation after a reconnect; 0 = same id
   uint32_t ns2c, nc2s;
+  uint32_t *c2u, *u2c;  // client-range translation after a reconnect (client id <-> upstream id); 0 = none
+  uint32_t nc2u, nu2c, u_hint;
   struct rec head;  // circular list of kept requests
   int replaying;
   int generation;   // connections made upstream
@@ -467,6 +471,49 @@ static uint32_t map_server_new(struct conn *k, uint32_t sid) {
   return cid;
 }
 
+/* ------------------------------------------------- client-range id translation */
+
+// The lowest upstream id not in use, for the client's object cid (or RELAY_OWNED).
+static uint32_t up_alloc(struct conn *k, uint32_t cid) {
+  uint32_t u = k->u_hint > 2 ? k->u_hint : 2;
+  while (u < k->nu2c && k->u2c[u]) u++;
+  grow_map(&k->u2c, &k->nu2c, u);
+  k->u2c[u] = cid;
+  k->u_hint = u + 1;
+  if (cid != RELAY_OWNED) {
+    grow_map(&k->c2u, &k->nc2u, cid);
+    k->c2u[cid] = u;
+  }
+  return u;
+}
+
+// The compositor deleted upstream id u: it may be handed out again. Returns the client id it stood for.
+static uint32_t up_free(struct conn *k, uint32_t u) {
+  if (u >= k->nu2c || !k->u2c[u]) return 0;
+  uint32_t cid = k->u2c[u];
+  k->u2c[u] = 0;
+  if (cid != RELAY_OWNED && cid < k->nc2u && k->c2u[cid] == u) k->c2u[cid] = 0;
+  if (u < k->u_hint) k->u_hint = u;
+  return cid;
+}
+
+static int translating(const struct conn *k) { return k->generation > 1; }
+
+// A client id as the compositor knows it, 0 if it does not.
+static uint32_t up_of(struct conn *k, uint32_t cid) {
+  if (!translating(k) || cid == 0) return cid;
+  if (cid >= SERVER_ID_START) return to_server(k, cid);
+  return cid < k->nc2u ? k->c2u[cid] : 0;
+}
+
+// An upstream id as the client knows it, 0 if it stands for none of the client's objects.
+static uint32_t cl_of(struct conn *k, uint32_t u) {
+  if (!translating(k) || u == 0) return u;
+  if (u >= SERVER_ID_START) return to_client(k, u);
+  uint32_t cid = u < k->nu2c ? k->u2c[u] : 0;
+  return cid == RELAY_OWNED ? 0 : cid;
+}
+
 /* ------------------------------------------------------------- requests */
 
 static const struct wlp_iface *iface_wl_display, *iface_wl_registry, *iface_wl_callback, *iface_wl_surface, *iface_wl_buffer,
@@ -544,9 +591,18 @@ static void on_request(struct conn *k, uint32_t *w, size_t nwords, int *fds, int
   // A request that both destroys and creates (a creator's create) destroys its object after the new one
   // exists, so the new one already counts against it.
   if (m->destructor) client_destroyed(k, o);
-  if (k->generation > 1) {
-    w[0] = to_server(k, w[0]);
-    for (int i = 0; i < p.nobj; i++) w[p.obj_at[i]] = to_server(k, w[p.obj_at[i]]);
+  if (translating(k)) {
+    // An object the new compositor never got (its creation was not replayed) takes nothing there.
+    int known = (w[0] = up_of(k, w[0])) != 0;
+    for (int i = 0; i < p.nobj; i++) {
+      uint32_t a = w[p.obj_at[i]];
+      if (a && !(w[p.obj_at[i]] = up_of(k, a)) && !p.obj_null[i]) known = 0;
+    }
+    if (!known) {
+      if (verbose) say("%s.%s dropped: the compositor does not have its objects", o->iface->name, m->name);
+      return;
+    }
+    if (p.new_id && p.new_id < SERVER_ID_START) w[p.new_at] = up_alloc(k, p.new_id);
     if (o->iface == iface_wl_registry && p.new_id) {
       for (int i = 0; i < o->nglobs; i++)
         if (o->globs[i].cname == w[p.name_at]) {
@@ -587,10 +643,16 @@ static void queue_client(struct conn *k, uint32_t *w, size_t nwords, int *fds, i
 }
 
 static void on_event(struct conn *k, uint32_t *w, size_t nwords, int *fds, int nfds) {
-  uint32_t id = to_client(k, w[0]), opcode = w[1] & 0xffff;
+  uint32_t id = cl_of(k, w[0]), opcode = w[1] & 0xffff;
+  if (!id) return;  // for one of the relay's own objects
   w[0] = id;
   struct obj *o = obj_get(k, id);
   if (id == 1 && opcode == 1 && nwords == 3) {  // wl_display.delete_id
+    if (translating(k) && w[2] < SERVER_ID_START) {
+      uint32_t c = up_free(k, w[2]);
+      if (!c || c == RELAY_OWNED) return;
+      w[2] = c;
+    }
     struct obj *d = obj_get(k, w[2]);
     if (d && !d->alive) {
       d->awaiting_delete = 0;
@@ -599,12 +661,13 @@ static void on_event(struct conn *k, uint32_t *w, size_t nwords, int *fds, int n
         if (s && *s == d) *s = NULL;
         free(d);
       }
-    } else if (d && d->pending) {
+    } else if (d) {
+      // Still alive for the client: the compositor destroyed it with an event (a callback's done, a
+      // presentation feedback's presented or discarded).
       d->alive = 0;
       d->pending = 0;
-      struct obj **s = slot_of(k, d->id, 0);
-      if (s && *s == d) *s = NULL;
-      if (!d->create && !d->recs) free(d);
+      if (d->deps > 0) d->zombie = 1;
+      else drop_obj(k, d);
     }
     queue_client(k, w, nwords, fds, nfds);
     return;
@@ -621,7 +684,7 @@ static void on_event(struct conn *k, uint32_t *w, size_t nwords, int *fds, int n
       w[p.new_at] = cid;
       obj_new(k, cid, p.new_iface ? wlp_find(p.new_iface) : NULL, o->version, NULL);
     }
-    for (int i = 0; i < p.nobj; i++) w[p.obj_at[i]] = to_client(k, w[p.obj_at[i]]);
+    for (int i = 0; i < p.nobj; i++) w[p.obj_at[i]] = cl_of(k, w[p.obj_at[i]]);
     if (o->iface == iface_wl_callback || o->iface == iface_feedback) o->pending = 0;
     if (o->iface == iface_wl_buffer && !strcmp(m->name, "release")) o->busy = 0;
     if (o->iface == iface_wl_registry && !strcmp(m->name, "global")) {
@@ -701,7 +764,9 @@ struct fresh {
 };
 
 // Reads the new server's events until the relay's own sync answers, noting globals and errors.
-static int replay_roundtrip(struct conn *k, uint32_t sync_id, struct obj *registry, struct fresh *fresh, int *nfresh) {
+static int replay_roundtrip(struct conn *k, struct obj *registry, struct fresh *fresh, int *nfresh) {
+  uint32_t sync_id = up_alloc(k, RELAY_OWNED);
+  uint32_t registry_up = registry ? up_of(k, registry->id) : 0;
   uint32_t w[3] = {1, (12u << 16) | 0, sync_id};  // wl_display.sync
   if (replay_send(k, w, 3, NULL, 0) != 0) return -1;
   for (int rounds = 0; rounds < 500; rounds++) {
@@ -712,12 +777,14 @@ static int replay_roundtrip(struct conn *k, uint32_t sync_id, struct obj *regist
       if (size < 8 || k->s.inlen - at < size) break;
       uint32_t op = m[1] & 0xffff;
       if (m[0] == 1 && op == 0) say("compositor error on object %u: code %u %s", m[2], m[3], (const char *)&m[5]);
+      // The client destroyed these long ago (a replayed destructor) or they were the relay's own.
+      if (m[0] == 1 && op == 1 && size == 12) up_free(k, m[2]);
       if (m[0] == sync_id && op == 0) {
         k->s.inlen -= at + size;
         memmove(k->s.in, k->s.in + at + size, k->s.inlen);
         return 0;
       }
-      if (registry && m[0] == registry->id && op == 0 && *nfresh < 128) {
+      if (registry && m[0] == registry_up && op == 0 && *nfresh < 128) {
         fresh[*nfresh].name = m[2];
         snprintf(fresh[*nfresh].iface, sizeof(fresh[0].iface), "%s", (const char *)&m[4]);
         fresh[(*nfresh)++].used = 0;
@@ -727,7 +794,7 @@ static int replay_roundtrip(struct conn *k, uint32_t sync_id, struct obj *regist
       at += size;
       int drop[16];
       int nf = 0;
-      const struct obj *o = obj_get(k, m[0]);
+      const struct obj *o = obj_get(k, cl_of(k, m[0]));
       if (o && o->iface && op < (uint32_t)o->iface->nev) {
         struct parsed p;
         if (parse(&o->iface->ev[op], m, size / 4, &p) == 0) nf = p.nfds;
@@ -747,10 +814,10 @@ static int replay_roundtrip(struct conn *k, uint32_t sync_id, struct obj *regist
 // The new compositor numbers its globals itself: each global the client knows maps to the new one with
 // the same interface, in the same order. Ones the client never heard of get names of their own, so a
 // later global_remove for them still translates.
-static void match_globals(struct conn *k, struct obj *reg, uint32_t sync_id) {
+static void match_globals(struct conn *k, struct obj *reg) {
   static struct fresh fresh[128];
   int nfresh = 0;
-  replay_roundtrip(k, sync_id, reg, fresh, &nfresh);
+  replay_roundtrip(k, reg, fresh, &nfresh);
   for (int i = 0; i < reg->nglobs; i++) {
     reg->globs[i].sname = 0;
     for (int j = 0; j < nfresh; j++)
@@ -791,8 +858,15 @@ static int replay(struct conn *k) {
   free(k->c2s);
   k->s2c = k->c2s = NULL;
   k->ns2c = k->nc2s = 0;
+  free(k->c2u);
+  free(k->u2c);
+  k->c2u = k->u2c = NULL;
+  k->nc2u = k->nu2c = 0;
+  k->u_hint = 2;
+  grow_map(&k->c2u, &k->nc2u, 1);
+  grow_map(&k->u2c, &k->nu2c, 1);
+  k->c2u[1] = k->u2c[1] = 1;  // wl_display
   k->replaying = 1;
-  uint32_t relay_id = RELAY_ID_BASE;
   // Which objects exist on the new server so far, by client id.
   uint8_t *made = xcalloc(k->nobjs + 1, 1);
   made[1] = 1;
@@ -833,6 +907,11 @@ static int replay(struct conn *k) {
       }
     }
     if (ok) {
+      uint32_t target = w[0];
+      w[0] = up_of(k, w[0]);
+      for (int i = 0; i < p.nobj; i++)
+        if (w[p.obj_at[i]]) w[p.obj_at[i]] = up_of(k, w[p.obj_at[i]]);
+      if (p.new_id && p.new_id < SERVER_ID_START) w[p.new_at] = up_alloc(k, p.new_id);
       if (replay_send(k, w, r->nwords, r->fds, r->nfds) != 0) {
         free(w);
         free(made);
@@ -840,16 +919,16 @@ static int replay(struct conn *k) {
       }
       sent++;
       if (p.new_id && p.new_id < k->nobjs) made[p.new_id] = 1;
-      if (m->destructor && w[0] < k->nobjs) made[w[0]] = 0;
+      if (m->destructor && target < k->nobjs) made[target] = 0;
       if (r->target->iface == iface_wl_display && r->made && r->made->iface == iface_wl_registry && r->made->alive)
-        match_globals(k, r->made, relay_id++);
+        match_globals(k, r->made);
     } else {
       skipped++;
     }
     free(w);
   }
   free(made);
-  int rt = replay_roundtrip(k, relay_id++, NULL, NULL, NULL);
+  int rt = replay_roundtrip(k, NULL, NULL, NULL);
   k->replaying = 0;
   // Complete what the client was waiting for from the old compositor.
   uint32_t now = (uint32_t)time(NULL);
@@ -899,6 +978,8 @@ static void conn_free(struct conn *k) {
   free(k->sobjs);
   free(k->s2c);
   free(k->c2s);
+  free(k->c2u);
+  free(k->u2c);
   free(k->c.in);
   free(k->s.in);
   free(k);
@@ -921,7 +1002,7 @@ static void dispatch(struct conn *k, struct side *from, int requests) {
     at += size;
     // how many descriptors this message carries
     int nf = 0;
-    struct obj *o = obj_get(from == &k->c ? k : k, requests ? w[0] : to_client(k, w[0]));
+    struct obj *o = obj_get(k, requests ? w[0] : cl_of(k, w[0]));
     uint32_t op = w[1] & 0xffff;
     if (o && o->iface) {
       const struct wlp_msg *m = requests ? (op < (uint32_t)o->iface->nreq ? &o->iface->req[op] : NULL)

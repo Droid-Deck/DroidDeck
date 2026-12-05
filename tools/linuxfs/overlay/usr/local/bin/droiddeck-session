@@ -20,11 +20,14 @@ if [ "${DD_SNAPSHOTS:-0}" = 1 ] && [ -z "${DD_INSIDE:-}" ] && [ -z "${DD_RELAY_D
    && [ -x /usr/local/bin/ddwlrelay ] && [ -n "${WAYLAND_DISPLAY:-}" ]; then
   export DD_RELAY_DISPLAY=droiddeck-relay-0
   rm -f "${XDG_RUNTIME_DIR:-/tmp}/$DD_RELAY_DISPLAY"
+  # its own log: it outlives this session's, and goes on writing there in a session it is restored into
+  _dd_relay_log=${DD_DEBUG_DIR:-${XDG_RUNTIME_DIR:-/tmp}}/ddwlrelay.log
   if [ -n "${DD_SPAWN:-}" ] && [ -x /usr/local/bin/droiddeck-spawn ]; then
-    /usr/local/bin/droiddeck-spawn -- /usr/local/bin/ddwlrelay "$DD_RELAY_DISPLAY" "$WAYLAND_DISPLAY" >/dev/null
+    /usr/local/bin/droiddeck-spawn -- /usr/local/bin/ddwlrelay "$DD_RELAY_DISPLAY" "$WAYLAND_DISPLAY" >/dev/null 2>>"$_dd_relay_log"
   else
-    /usr/local/bin/ddwlrelay "$DD_RELAY_DISPLAY" "$WAYLAND_DISPLAY" &
+    /usr/local/bin/ddwlrelay "$DD_RELAY_DISPLAY" "$WAYLAND_DISPLAY" 2>>"$_dd_relay_log" &
   fi
+  unset _dd_relay_log
   for _dd_i in $(seq 1 50); do [ -S "${XDG_RUNTIME_DIR:-/tmp}/$DD_RELAY_DISPLAY" ] && break; sleep 0.02; done
   if [ -S "${XDG_RUNTIME_DIR:-/tmp}/$DD_RELAY_DISPLAY" ]; then
     echo "== wayland: clients reach the compositor through ddwlrelay ($DD_RELAY_DISPLAY)"
