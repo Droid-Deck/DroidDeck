@@ -308,10 +308,11 @@ class XboxTitlePresenceTest {
                             read += n
                         }
                     }.concatToString() else ""
-                    received.add("$requestLine|${headers["authorization"]}|${headers["signature"]}|${headers["x-xbl-contract-version"]}|$body")
                     val code = if (requestLine.startsWith("DELETE ")) "204 No Content" else "201 Created"
                     client.getOutputStream().write("HTTP/1.1 $code\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
                     client.getOutputStream().flush()
+                    received.add("$requestLine|${headers["authorization"]}|${headers["signature"]}|${headers["x-xbl-contract-version"]}|$body")
+                } catch (_: Exception) {
                 } finally {
                     runCatching { client.close() }
                 }
