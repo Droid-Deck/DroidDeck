@@ -162,8 +162,11 @@ object WirelessAdbFix {
     }.getOrDefault(address is Inet4Address)
 
     fun localConnectPort(context: Context): Int? =
-        tlsPortProperty()
-            ?: findConnectPort(context, LOOPBACK)
+        tlsPortProperty()?.takeIf { answers(LOOPBACK, it) }
+            ?: findConnectPort(context, LOOPBACK, accept = { answers(LOOPBACK, it) })
+            // Some devices accept the pairing handshake but never advertise the connect port.
+            // Reuse the same key-verified, loopback-only lookup as reconnecting a saved pairing.
+            ?: loopbackAdbPort(context.applicationContext)
 
     private fun tlsPortProperty(): Int? = runCatching {
         Class.forName("android.os.SystemProperties").getMethod("get", String::class.java)
