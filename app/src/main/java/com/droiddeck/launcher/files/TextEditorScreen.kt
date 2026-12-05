@@ -299,6 +299,9 @@ internal fun TextEditorScreen(
     var window by remember { mutableStateOf(EditorWindow(0, 0, 0, 0)) }
     var yTop by remember { mutableDoubleStateOf(0.0) }
     var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    // Which window and edit the layout was produced for. A window rebuilt back to line 0 must not
+    // read row positions from the window it replaced, so yOfLine only trusts a matching key.
+    var layoutKey by remember { mutableStateOf<Pair<EditorWindow, Int>?>(null) }
     var editVersion by remember { mutableIntStateOf(0) }
     var viewportHeight by remember { mutableIntStateOf(0) }
     var viewportWidth by remember { mutableIntStateOf(0) }
@@ -404,7 +407,10 @@ internal fun TextEditorScreen(
         // With the window anchored at line 0 the layout already holds absolute positions, which is
         // how whole-document rendering reveals a line without measuring anything.
         val layout = textLayout
-        if (layout != null && window.startLine == 0 && line in window.startLine until window.endLine) {
+        val key = layoutKey
+        if (layout != null && key != null && key.first == window && key.second == editVersion &&
+            window.startLine == 0 && line in window.startLine until window.endLine
+        ) {
             val local = lineStartOffset(text, line) - window.startOffset
             if (local in 0..layout.layoutInput.text.length) {
                 return layout.getLineTop(layout.getLineForOffset(local)).toDouble()
@@ -524,13 +530,16 @@ internal fun TextEditorScreen(
         // The shared prefix wraps identically in both strings, so measurements before its line stay
         // valid even when a replace-all changed lines above the window.
         val keep = firstChangedLine(text, next).coerceAtMost(lines)
-        // A document rendered whole always starts at line 0, which is also what keeps yTop at 0.
-        val start = if (isWindowed()) {
-            window.startLine.coerceIn(0, (lines - 1).coerceAtLeast(0))
-        } else {
+        // A document rendered whole always starts at line 0, which is also what keeps yTop at 0. The
+        // mode has to come from the replacement: judging by the outgoing text leaves a partial
+        // window behind when a replace-all drops the file back under the threshold.
+        val wholeDoc = next.length <= EDITOR_MAX_EDIT_BYTES
+        val start = if (wholeDoc) {
             0
+        } else {
+            window.startLine.coerceIn(0, (lines - 1).coerceAtLeast(0))
         }
-        val end = if (isWindowed()) minOf(lines, maxOf(start + 1, window.endLine)) else lines
+        val end = if (wholeDoc) lines else minOf(lines, maxOf(start + 1, window.endLine))
         val oldCounts = rowCounts.counts.copyOf()
         val rowHeight = lineHeightPx.toDouble()
         // Only changes above the window move its absolute origin.
@@ -553,6 +562,7 @@ internal fun TextEditorScreen(
             yTop += newAbove - oldAbove
         }
 
+        if (wholeDoc) yTop = 0.0
         window = editorWindow(next, start, end)
         editVersion++
     }
@@ -628,7 +638,9 @@ internal fun TextEditorScreen(
                 }
 
                 if (!isWindowed()) {
-                    // The whole document is rendered; only the caret has to be brought into view.
+                    // The whole document is rendered, but a replace-all can cross back under the
+                    // threshold while a partial window is still on screen: rewindow restores it.
+                    rewindow(0, 0.0, caretLine)
                     if (caretMoved) revealLine(caretLine)
                     return@collect
                 }
@@ -1037,6 +1049,7 @@ internal fun TextEditorScreen(
                                 ),
                                 onTextLayout = { result ->
                                     textLayout = result
+                                    layoutKey = window to editVersion
                                     val counts = rowCounts.counts
                                     if (!window.isEmpty && window.endLine <= counts.size) {
                                         var at = 0
