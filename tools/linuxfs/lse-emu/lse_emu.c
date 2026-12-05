@@ -612,7 +612,7 @@ static unsigned long app_f;
 static sigset_t app_mask;
 struct ksa { void *h; unsigned long f; void *restorer; uint64_t mask; };
 static struct ksa early_previous;
-static volatile int early_saved_valid;
+static volatile int early_saved_valid, early_disabled;
 
 int sigaction(int sig, const struct sigaction *act, struct sigaction *old) {
     resolve();
@@ -840,7 +840,7 @@ static void early_target(void) {}
 static void (*early_install(uint64_t hwcap))(void) {
     /* IFUNC resolution may happen more than once; never save our own handler
        as the original action or re-enable emulation after init disables it. */
-    if (!(hwcap & HWCAP_ATOMICS) && !early_saved_valid) {
+    if (!(hwcap & HWCAP_ATOMICS) && !early_saved_valid && !early_disabled) {
         struct ksa k = { (void *)on_sigill, SA_SIGINFO | SA_ONSTACK | SA_NODEFER, 0, 0 };
         if (sc(SYS_rt_sigaction, SIGILL, (long)&k, (long)&early_previous, 8, 0, 0) == 0) {
             early_saved_valid = 1;
@@ -924,11 +924,13 @@ __attribute__((constructor)) static void init(void) {
     // the resolver's view of the CPU features.
     const char *emu_env = getenv("LSE_EMU");
     if (!emu_env || emu_env[0] != '1') {
+        early_disabled = 1;
         disable_early();
         return;
     }
 
     if (getauxval(AT_HWCAP) & HWCAP_ATOMICS) {
+        early_disabled = 1;
         disable_early();
         return;                                             // CPU has real LSE
     }
