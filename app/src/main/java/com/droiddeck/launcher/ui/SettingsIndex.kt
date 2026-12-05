@@ -66,7 +66,6 @@ internal object SettingsIndex {
 
     val entries: List<SettingsEntry> = listOf(
         s(SettingsSection.OVERVIEW, R.string.setup_runtime, "ubuntu", "linux", "repair", "update"),
-        s(SettingsSection.OVERVIEW, R.string.setup_limit, "phantom", "process", "killed", "background"),
         s(SettingsSection.OVERVIEW, R.string.setup_account, "steam", "login", "sign in"),
 
         s(SettingsSection.PERFORMANCE, R.string.perf_override, "steam client cores", "cpu"),
@@ -85,9 +84,6 @@ internal object SettingsIndex {
         s(SettingsSection.PERFORMANCE, R.string.perf_esync, "esync", "sync", "wine"),
         s(SettingsSection.PERFORMANCE, R.string.perf_fsync, "fsync", "sync", "wine"),
         s(SettingsSection.PERFORMANCE, R.string.perf_fastsync, "ntsync", "sync", "wine"),
-        s(SettingsSection.PERFORMANCE, R.string.perf_seccomp, "proot"),
-        s(SettingsSection.PERFORMANCE, R.string.perf_fastpath, "proot"),
-        s(SettingsSection.PERFORMANCE, R.string.perf_native_userland, "proot"),
         s(SettingsSection.PERFORMANCE, R.string.perf_cursor_composite, "mouse", "cursor"),
         s(SettingsSection.PERFORMANCE, R.string.perf_hostname, "name"),
         s(SettingsSection.PERFORMANCE, R.string.perf_desktop_as_user, "root", "user", "sudo", "fakeroot"),

@@ -10,7 +10,6 @@ import com.droiddeck.launcher.runtime.BwrapSpawner
 import com.droiddeck.launcher.runtime.DesktopCatalog
 import com.droiddeck.launcher.runtime.LegacyNames
 import com.droiddeck.launcher.runtime.LinuxRuntime
-import com.droiddeck.launcher.runtime.ProotFastPath
 import org.json.JSONObject
 import java.io.File
 
@@ -124,9 +123,7 @@ object SessionFiles {
             "usr/local/bin/droiddeck-fex" to "usr/local/bin/droiddeck-fex",
             "libddsession.so" to "usr/local/lib/libddsession.so",
             "libfakeinput.so" to "usr/local/lib/libfakeinput.so",
-            "libddfastpath.so" to "usr/local/lib/libddfastpath.so",
             "libddnatv-hook.so" to "usr/lib/libddnatv-hook.so",
-            "libddaudit.so" to "usr/local/lib/libddaudit.so",
             "libssbs.so" to "usr/local/lib/libssbs.so",
             "usr/local/bin/droiddeck-session" to "usr/local/bin/droiddeck-session",
             "usr/local/bin/droiddeck-fonts" to "usr/local/bin/droiddeck-fonts",
@@ -347,22 +344,20 @@ object SessionFiles {
         if (!File(Environment.getExternalStorageDirectory(), NO_PAD_SWITCH).exists()) {
             preload.append("/usr/local/lib/libfakeinput.so\n")
         }
-        val nativeUserland = SessionPrefs.nativeUserland(context)
-        if (nativeUserland) com.droiddeck.launcher.runtime.NativeGuest.prepare(context, root)
-        if (ProotFastPath.enabled(context)) {
-            val library = com.droiddeck.launcher.agent.AgentEnv.fastPathLibrary(context)
-            preload.append(library + "\n")
-            if (startsSession && library != ProotFastPath.LIBRARY) Log.i(TAG, "fast path preload: $library (debugging override)")
-        }
+        com.droiddeck.launcher.runtime.NativeGuest.prepare(context, root)
         val etc = File(root, "etc").apply { mkdirs() }
         File(etc, "droiddeck").mkdirs()
         FileUtils.writeString(File(etc, "droiddeck/native-preload"), preload.toString())
-        val staged = File(etc, "ld.so.preload.staged")
-        if (!FileUtils.writeString(staged, preload.toString())
-            || !staged.renameTo(File(etc, "ld.so.preload"))) {
-            staged.delete()
-            Log.e(TAG, "could not write ld.so.preload")
+        File(etc, "ld.so.preload.staged").delete()
+        File(etc, "ld.so.preload").takeIf { it.isFile }?.let { legacy ->
+            val managed = setOf("/usr/local/lib/libddsession.so", "/usr/local/lib/libfakeinput.so")
+            val remaining = legacy.readLines().filterNot { it.trim() in managed || it.trim().endsWith("/libddfastpath.so") }
+            if (remaining.all { it.isBlank() }) legacy.delete()
+            else FileUtils.writeString(legacy, remaining.joinToString("\n", postfix = "\n"))
         }
+        File(root, "usr/local/lib/libddfastpath.so").delete()
+        File(root, "usr/local/lib/libddaudit.so").delete()
+
         if (!FileUtils.writeString(File(etc, "steam-compatibility-label"), context.getString(R.string.steam_compat_label))) {
             Log.e(TAG, "could not write steam-compatibility-label")
         }

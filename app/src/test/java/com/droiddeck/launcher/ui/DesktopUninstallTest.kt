@@ -88,7 +88,7 @@ class DesktopUninstallTest {
                                 onRuntime = {}, onFrameGenPick = {}, onProtons = {}, onComponents = {},
                                 onPerformance = {}, onRoms = {}, onFiles = {}, onLogs = {}, onOffline = {},
                                 
-                                onSetPhantomProcessLimit = { _, _ -> }, onRemoveDesktop = { removals++ },
+                                onRemoveDesktop = { removals++ },
                             ), Modifier.fillMaxSize(), onSelect = {})
                             StepsLayer(Offset.Zero)
                         }

@@ -86,8 +86,6 @@ import com.droiddeck.launcher.gpu.FrameGen
 import com.droiddeck.launcher.gpu.Lossless
 import com.droiddeck.launcher.input.SecondScreenDisplay
 import com.droiddeck.launcher.core.DownloadSource
-import com.droiddeck.launcher.core.PhantomProcessLimit
-import com.droiddeck.launcher.core.PhantomProcessStatus
 import com.droiddeck.launcher.session.FullscreenMode
 import com.droiddeck.launcher.session.SessionPrefs
 import kotlin.math.roundToInt
@@ -166,14 +164,12 @@ class FrontEndState(
     val buildLabel: String = "local",
     val oscMode: String = SessionPrefs.OSC_AUTO,
     val controller: com.droiddeck.launcher.input.ControllerPrefs.Settings? = null,
-    val phantomProcessStatus: PhantomProcessStatus = PhantomProcessStatus.NOT_APPLICABLE,
     val adreno: Boolean = true,
     val vkBridge: Boolean = false,
     val venus: Boolean = false,
     val venusHostVulkan: String? = null,
     val vkBridgeSafe: Boolean = true,
     val bridgeProtonDxvk: Boolean = false,
-    val showPhantomGate: Boolean = false,
     val orientation: Int = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
     val launcherOrientation: Int = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER,
     val homePage: String = com.droiddeck.launcher.core.AppUiPrefs.HOME_PAGE_STEAM,
@@ -328,15 +324,9 @@ class FrontEndActions(
     val onIntegrationLocation: () -> Unit = {},
     val onAndroidApp: (HomeApp.LaunchableApp, Int?) -> Unit = { _, _ -> },
     val onBackActionsInverted: (Boolean) -> Unit = {},
-    val onRefreshPhantomStatus: () -> Unit = {},
     val onOpenDeveloperOptions: (Int?) -> Unit = {},
-    val onSetPhantomProcessLimit: (Boolean, (String?) -> Unit) -> Unit,
-    val onCopyPhantomCommand: (Boolean) -> Unit = {},
-    val onDismissPhantomGate: () -> Unit = {},
-    val onStartWirelessAdbPairing: (Boolean) -> Unit = {},
-    val onStartPairingGuide: (Int?, Boolean) -> Boolean = { _, _ -> false },
-    val onShowPhantomGate: () -> Unit = {},
-    val onQueuePlaySteam: () -> Unit = {},
+    val onStartWirelessAdbPairing: () -> Unit = {},
+    val onStartPairingGuide: (Int?) -> Boolean = { false },
     val onEnsureNotifications: ((Boolean) -> Unit) -> Unit = { it(true) },
     val controller: ControllerActions? = null,
     val updates: UpdatesActions = UpdatesActions(),
@@ -533,92 +523,39 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
         if (com.droiddeck.launcher.stores.StoresState.openGameRequest != null) selected = "stores"
     }
     var showDeveloperDisplayChoice by rememberSaveable { mutableStateOf(false) }
-    var developerChoiceGuided by rememberSaveable { mutableStateOf(false) }
-    var developerChoiceToggle by rememberSaveable { mutableStateOf(false) }
-    var guidedLimitEnabled by rememberSaveable { mutableStateOf(false) }
     var appToChooseDisplay by remember { mutableStateOf<HomeApp.LaunchableApp?>(null) }
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
     val ctx = LocalContext.current
-    val phantomGateVisible = s.showPhantomGate && PhantomProcessLimit.blocksSteam(s.phantomProcessStatus)
-    val processSettingsPageVisible = phantomGateVisible || showDeveloperDisplayChoice
-    val requestDeveloperOptions = {
-        developerChoiceGuided = false
-        developerChoiceToggle = false
-        if (s.secondScreenDisplays.isEmpty()) a.onOpenDeveloperOptions(null)
-        else showDeveloperDisplayChoice = true
+    val openPairingOn: (Int?) -> Unit = { displayId ->
+        a.onStartWirelessAdbPairing()
+        if (!a.onStartPairingGuide(displayId)) a.onOpenDeveloperOptions(displayId)
     }
-    val openDeveloperOptionsOn: (Int?) -> Unit = { displayId ->
-        if (developerChoiceGuided) a.onStartWirelessAdbPairing(guidedLimitEnabled)
-        val guided = developerChoiceGuided || developerChoiceToggle
-        if (!guided || !a.onStartPairingGuide(displayId, developerChoiceToggle)) a.onOpenDeveloperOptions(displayId)
-        developerChoiceGuided = false
-        developerChoiceToggle = false
-    }
-    val requestChildProcessToggle = {
-        if (!PhantomProcessLimit.hasDeveloperToggle() || com.droiddeck.launcher.core.GlobalSettings.developerOptionsOn(ctx)) {
-            requestDeveloperOptions()
-        } else {
-            developerChoiceGuided = false
-            developerChoiceToggle = true
-            if (s.secondScreenDisplays.isEmpty()) openDeveloperOptionsOn(null)
-            else showDeveloperDisplayChoice = true
-        }
-    }
-    val startGuidedPairing: (Boolean) -> Unit = { enabled ->
+    val startGuidedPairing: () -> Unit = {
         a.onEnsureNotifications { granted ->
             if (granted) {
-                guidedLimitEnabled = enabled
-                developerChoiceGuided = true
-                if (s.secondScreenDisplays.isEmpty()) openDeveloperOptionsOn(null)
+                if (s.secondScreenDisplays.isEmpty()) openPairingOn(null)
                 else showDeveloperDisplayChoice = true
             }
         }
     }
-    val childProcessRequest = androidx.compose.runtime.rememberUpdatedState {
-        if (PhantomProcessLimit.hasDeveloperToggle()) requestChildProcessToggle() else a.onShowPhantomGate()
-    }
-    DisposableEffect(Unit) {
-        val handler: () -> Unit = { childProcessRequest.value() }
-        ChildProcessSetup.request = handler
-        onDispose { if (ChildProcessSetup.request === handler) ChildProcessSetup.request = null }
-    }
-    var applyingSavedPairing by remember { mutableStateOf(false) }
-    val fixPhantomLimit = {
-        if (!s.adbPaired || !com.droiddeck.launcher.core.GlobalSettings.wirelessDebuggingOn(ctx)) startGuidedPairing(false)
-        else if (!applyingSavedPairing) {
-            applyingSavedPairing = true
-            a.onSetPhantomProcessLimit(false) { error ->
-                applyingSavedPairing = false
-                if (error != null) startGuidedPairing(false)
-            }
-        }
-    }
-    LaunchedEffect(s.showPhantomGate, s.phantomProcessStatus) {
-        if (phantomGateVisible) {
-            while (true) {
-                kotlinx.coroutines.delay(2_000)
-                a.onRefreshPhantomStatus()
-            }
-        }
-    }
     val pageBack = { if (!Hops.back(a.onPageBack)) a.onPageBack() }
-    BackHandler(enabled = !processSettingsPageVisible && s.pageKey != null && page != null) { pageBack() }
+    BackHandler(enabled = !showDeveloperDisplayChoice && s.pageKey != null && page != null) { pageBack() }
     LaunchedEffect(s.pageKey, selected) { Hops.forget(s.pageKey ?: selected) }
-    BackHandler(enabled = !processSettingsPageVisible && s.pageKey == null && Hops.origin?.page == selected) {
+    BackHandler(enabled = !showDeveloperDisplayChoice && s.pageKey == null && Hops.origin?.page == selected) {
         val rail = Hops.origin?.rail ?: return@BackHandler
         Hops.back { selected = rail }
     }
     val density = androidx.compose.ui.platform.LocalDensity.current.density
     remember(density) { Hops.density = density; true }
     BackHandler(
-        enabled = !processSettingsPageVisible && (s.pageKey == null || page == null) &&
+        enabled = !showDeveloperDisplayChoice && (s.pageKey == null || page == null) &&
             (selected.startsWith("emu:") || selected.startsWith("rom:") || selected.startsWith("user:") || selected == "store"),
     ) {
         selected = if (selected.startsWith("rom:")) "emu:" + selected.removePrefix("rom:").substringBefore(':') else "desktop"
     }
     val backToMore = s.pageKey == null && Hops.origin == null && selected in NavTabs.more(s)
-    BackHandler(enabled = !processSettingsPageVisible && backToMore) {
+    BackHandler(enabled = !showDeveloperDisplayChoice && backToMore) {
         selected = NavTabs.MORE
     }
     LaunchedEffect(s.soundtracksEnabled) {
@@ -723,8 +660,8 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
             .onFocusChanged { anyFocused = it.hasFocus },
     ) {
         val bottomNavigation = maxHeight > maxWidth
-        LaunchedEffect(processSettingsPageVisible) {
-            if (processSettingsPageVisible) return@LaunchedEffect
+        LaunchedEffect(showDeveloperDisplayChoice) {
+            if (showDeveloperDisplayChoice) return@LaunchedEffect
             snapshotFlow { window.isWindowFocused }.first { it }
             if (inputModeManager.inputMode != InputMode.Keyboard) inputModeManager.requestInputMode(InputMode.Keyboard)
             if (s.dualScreen && frontFocus.primaryAttached == 0) focusDualPane()
@@ -734,12 +671,12 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
         LaunchedEffect(s.pageKey) {
             val closed = openPage != null && s.pageKey == null
             openPage = s.pageKey
-            if (!closed || frontFocus.focusedRail != null || processSettingsPageVisible || inputModeManager.inputMode != InputMode.Keyboard) return@LaunchedEffect
+            if (!closed || frontFocus.focusedRail != null || showDeveloperDisplayChoice || inputModeManager.inputMode != InputMode.Keyboard) return@LaunchedEffect
             withFrameNanos { }
             runCatching { frontFocus.paneEntry().requestFocus() }
         }
-        LaunchedEffect(selected, s.pageKey, processSettingsPageVisible) {
-            if (processSettingsPageVisible) return@LaunchedEffect
+        LaunchedEffect(selected, s.pageKey, showDeveloperDisplayChoice) {
+            if (showDeveloperDisplayChoice) return@LaunchedEffect
             kotlinx.coroutines.delay(Motion.ms(PAGE_EXIT_MS).toLong())
             if (inputModeManager.inputMode != InputMode.Keyboard) return@LaunchedEffect
             if (s.pageKey == "performance") {
@@ -754,7 +691,7 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
             else focusWithinFrames({ anyFocused }) { if (frontFocus.primaryAttached > 0) frontFocus.primary else frontFocus.railFor(railSelection) }
         }
         LaunchedEffect(railPicks) {
-            if (railPicks == 0 || processSettingsPageVisible) return@LaunchedEffect
+            if (railPicks == 0 || showDeveloperDisplayChoice) return@LaunchedEffect
             kotlinx.coroutines.delay(Motion.ms(PAGE_EXIT_MS).toLong())
             if (inputModeManager.inputMode != InputMode.Keyboard) return@LaunchedEffect
             val entry = withTimeoutOrNull(1_000) { snapshotFlow { frontFocus.primaryAttached > 0 }.first { it } }
@@ -792,7 +729,7 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
         }
         var screenAt by remember { mutableStateOf(Offset.Zero) }
         if (s.dualScreen) DualPanelPublisher(s, railSelection, openTab, { key ->
-            if (processSettingsPageVisible) return@DualPanelPublisher
+            if (showDeveloperDisplayChoice) return@DualPanelPublisher
             if (inputModeManager.inputMode != InputMode.Keyboard) inputModeManager.requestInputMode(InputMode.Keyboard)
             focusManager.clearFocus(force = true)
             onRailSelect(key)
@@ -802,7 +739,7 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
         var railHold by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
         val stepView = androidx.compose.ui.platform.LocalView.current
         val tabStep = androidx.compose.runtime.rememberUpdatedState { step: Int ->
-            if (!processSettingsPageVisible) {
+            if (!showDeveloperDisplayChoice) {
                 val keys = navigationKeys(s)
                 keys.getOrNull(keys.indexOf(railSelectionNow.value) + step)?.let { key ->
                     releaseFocusedTextField(stepView)
@@ -849,7 +786,7 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
         ) {
                 Pane(
                     s, selected, a, page,
-                    Modifier.fillMaxSize().then(paneFocus).pageSwipe({ !processSettingsPageVisible && appToChooseDisplay == null }, edgeGuard = { !bottomNavigation }) { dir ->
+                    Modifier.fillMaxSize().then(paneFocus).pageSwipe({ !showDeveloperDisplayChoice && appToChooseDisplay == null }, edgeGuard = { !bottomNavigation }) { dir ->
                         val keys = navigationKeys(s)
                         val at = keys.indexOf(railSelectionNow.value)
                         if (at >= 0) keys.getOrNull(at + dir)?.let { key ->
@@ -862,9 +799,7 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
                         if (s.secondScreenDisplays.isEmpty() && s.ownScreen == null) a.onAndroidApp(app, null)
                         else appToChooseDisplay = app
                     },
-                    onOpenDeveloperOptions = requestChildProcessToggle,
-                    onPairWirelessDebugging = { startGuidedPairing(false) },
-                    onRequestWirelessAdb = startGuidedPairing,
+                    onPairWirelessDebugging = startGuidedPairing,
                 )
         }
 
@@ -896,18 +831,6 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
                 onDismiss = { appToChooseDisplay = null },
             )
         }
-        if (phantomGateVisible) {
-            Box(Modifier.fillMaxSize().background(colors.background)) {
-                PhantomProcessGatePage(
-                    status = s.phantomProcessStatus,
-                    onDismiss = a.onDismissPhantomGate,
-                    onOpenDeveloperOptions = requestChildProcessToggle,
-                    applyingSavedPairing = applyingSavedPairing,
-                    onFixWithWirelessDebugging = fixPhantomLimit,
-                    onCopyCommand = { a.onCopyPhantomCommand(false) },
-                )
-            }
-        }
         if (showDeveloperDisplayChoice) {
             DeveloperDisplayChoiceDialog(
                 displays = s.secondScreenDisplays.map { display ->
@@ -915,16 +838,14 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
                 },
                 onMainScreen = {
                     showDeveloperDisplayChoice = false
-                    openDeveloperOptionsOn(null)
+                    openPairingOn(null)
                 },
                 onSecondaryScreen = { displayId ->
                     showDeveloperDisplayChoice = false
-                    openDeveloperOptionsOn(displayId)
+                    openPairingOn(displayId)
                 },
                 onDismiss = {
                     showDeveloperDisplayChoice = false
-                    developerChoiceGuided = false
-                    developerChoiceToggle = false
                 },
             )
         }
@@ -933,7 +854,7 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
         (s.pageKey == null && Hops.origin?.page == selected) ||
         ((s.pageKey == null || page == null) &&
             (selected.startsWith("emu:") || selected.startsWith("rom:") || selected.startsWith("user:") || selected == "store"))
-    val exitArmed = !processSettingsPageVisible && !hasBackTarget
+    val exitArmed = !showDeveloperDisplayChoice && !hasBackTarget
     LaunchedEffect(exitArmed, selected) { ExitGesture.reset() }
     BackHandler(enabled = exitArmed && DevPreview.drawer == null) {
         when (ExitGesture.back()) {
@@ -948,10 +869,6 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
             }
         }
     }
-}
-
-internal object ChildProcessSetup {
-    @Volatile var request: (() -> Unit)? = null
 }
 
 internal object MainTabSteps {

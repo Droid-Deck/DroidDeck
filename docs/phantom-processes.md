@@ -7,8 +7,7 @@ need developer options.
 
 Status: **working on the AYN Thor (Android 13).** With Android's limit on and no developer option,
 a Steam session with a game running keeps 12 processes in the app's counted cgroups (63 without
-this work), and Android killed nothing in minutes of forced scans. DroidDeck's Setup reports the
-limit as handled and no longer blocks Steam. Both counting gaps below are in identical code on
+this work), and Android killed nothing in minutes of forced scans. Current builds use guest workers by default and launch Steam without asking the user to change the limit. Both counting gaps below are in identical code on
 Android 12 through 16; a stock Android 14+ phone is still to be tested. The experiments are in
 `tools/phantomlab` (see the end).
 
@@ -495,12 +494,9 @@ app's uid), and the last 4 s come from the session script's own steps running be
 handed-off daemons. With only the hook's handoffs off (`DD_SPAWN_DAEMONS=0`), READY came at
 14.1 s: the app's own workers (the session root, PulseAudio, logcat) cost nothing there.
 
-**In the app:** `PhantomProcessStatus.UNCOUNTED` is reported when the limit is on but the session
-runs in workers (`GuestWorkers.enabled`: the native userland, Android 11+, and the
-`childProcessHandoff` session preference, on by default). It does not block Steam. Turning the
-preference off (`droiddeckctl prefs set session childProcessHandoff false --type bool`, with
-Setup > Developer > droiddeckctl on; see `docs/agent-control.md`) brings back
-the old behavior and the old requirement.
+**In the app:** The device report records whether the session root started in a guest worker.
+Android 11 and newer use workers when the native runtime is available. Steam launches without
+a child-process setting check.
 
 ### C. Plan
 
@@ -523,11 +519,8 @@ the old behavior and the old requirement.
      Steam client under FEX (14, against 55 without the handoff), Splinter Cell through Ubisoft
      Connect (14, against 65), Star Wars: Galaxy of Heroes (EA, 14), 9 Years of Shadows (GOG, 14),
      run mode with 40 background jobs (1), the desktop at rest (17–20) and
-     with a terminal's 40 background jobs (20). PRoot sessions keep the old behavior and still need
-     the developer option: with the limit on, Android killed 30 of their processes and the session
-     failed;
-   - Wine-heavy launchers and anti-cheat;
-   - a settings switch for `childProcessHandoff`.
+     with a terminal's 40 background jobs (20).
+   - Wine-heavy launchers and anti-cheat.
 7. A (the isolated tier) only if B stops working on a future Android; it needs a file and socket
    broker and keeps the GPU outside.
 

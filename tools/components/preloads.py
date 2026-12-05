@@ -25,6 +25,8 @@ OUTPUTS = {group: DEFINITIONS[name]['snapshot_outputs'] for group, name in
            [('arm64', 'arm64-preloads'), ('x86', 'x86-preloads')]}
 COMMON = [name for name in INPUTS['arm64'] if name in INPUTS['x86']]
 FILES = set(sum(OUTPUTS.values(), []))
+# The pinned snapshot predates removal of Fast Path. Its extra entries stay checksum-verified.
+RETIRED_OUTPUTS = {'libddfastpath.so', 'libddaudit.so'}
 
 
 def sha(data):
@@ -141,7 +143,7 @@ def validate_lock(data):
     if data.get('version') != 1 or set(data['groups']) != set(INPUTS):
         raise ValueError('Unsupported preload snapshot')
     # A lock made before a recipe gained an output lacks it; that group is rebuilt (restore)
-    if not set(data['outputs']) <= FILES:
+    if not set(data['outputs']) <= FILES | RETIRED_OUTPUTS:
         raise ValueError('Unexpected preload output set')
     for digest in [data['archive_sha256'], *data['outputs'].values()]:
         if len(digest) != 64 or any(c not in '0123456789abcdef' for c in digest):

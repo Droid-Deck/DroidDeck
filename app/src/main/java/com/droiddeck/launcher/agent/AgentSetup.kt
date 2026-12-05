@@ -144,8 +144,6 @@ object AgentSetup {
         "apt -f install -y --fix-missing; " +
         "apt install -y --no-install-recommends git gh adb curl ca-certificates python3; $harnessInstall"
 
-    fun runsAsRoot(step: Step) = step == Step.INSTALL
-
     /** Runs [step]'s action. [CONNECTION] is the app's own pairing flow, so the caller opens it. */
     fun run(context: Context, step: Step) = run(context, step, null)
 
@@ -189,7 +187,7 @@ object AgentSetup {
             val result = runCatching {
                 installHelpers(app)
                 runCatching { harness.prepare(LinuxRuntime.rootDir(app)) }
-                val child = AgentHost.guest(app, command, fakeRoot = runsAsRoot(step)).start()
+                val child = AgentHost.guest(app, command).start()
                 val pid = AgentProcesses.pidOf(child)
                 OrphanReaper.keep(pid)
                 try {
@@ -198,7 +196,7 @@ object AgentSetup {
                         child.inputStream.bufferedReader().forEachLine { line ->
                             log.appendLine(line)
                             val text = line.trim()
-                            if (text.isNotEmpty() && !noise(text)) main.post {
+                            if (text.isNotEmpty()) main.post {
                                 detail[step] = text.take(160)
                                 if (step == Step.GITHUB && text.startsWith("GitHub device code:")) AgentHostService.update(app)
                             }
@@ -270,7 +268,7 @@ object AgentSetup {
             // A running or newer Allow owns the row, including the instructions it shows while it waits.
             if (step == Step.CONNECTION && (generation != connectionGeneration || status[step] == Status.WORKING)) return@post
             if (status[step] != Status.WORKING) status[step] = if (ok) Status.DONE else Status.TODO
-            val last = output.lines().lastOrNull { it.isNotBlank() && !noise(it.trim()) }?.trim()?.take(160)
+            val last = output.lines().lastOrNull { it.isNotBlank() }?.trim()?.take(160)
             when {
                 ok -> detail.remove(step)
                 step == Step.CONNECTION -> detail[step] = app.getString(
@@ -280,9 +278,6 @@ object AgentSetup {
             if (ready) AgentHost.prefs(app).edit().putBoolean(completedKey(harness), true).apply()
         }
     }
-
-    /** proot warns about its bindings on every start; that says nothing about the step. */
-    private fun noise(line: String) = line.startsWith("proot warning")
 
     private fun set(step: Step, value: Status) {
         if (Looper.myLooper() == Looper.getMainLooper()) status[step] = value else main.post { status[step] = value }

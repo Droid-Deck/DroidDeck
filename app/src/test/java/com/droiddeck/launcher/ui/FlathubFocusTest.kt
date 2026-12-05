@@ -68,7 +68,6 @@ class FlathubFocusTest {
                             onProtons = {}, onComponents = {}, onPerformance = {},
                             onRoms = {}, onFiles = {}, onLogs = {}, onOffline = {},
                             
-                            onSetPhantomProcessLimit = { _, _ -> },
                         ))
                     }
                 }

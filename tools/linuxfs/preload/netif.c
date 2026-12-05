@@ -609,18 +609,9 @@ static FILE *synthesize(int table) {
     return out;
 }
 
-int dd_status_without_tracer(const char *path, int flags, const void *caller) __attribute__((visibility("hidden")));
-
 const char *dd_oom_adj_redirect(const char *path, int writing) __attribute__((visibility("hidden")));
 
-static FILE *open_stream(fopen_fn real, const char *path, const char *mode, const void *caller) {
-    int status = mode && mode[0] == 'r' && !strchr(mode, '+')
-            ? dd_status_without_tracer(path, O_RDONLY | O_CLOEXEC, caller) : -1;
-    if (status >= 0) {
-        FILE *copy = fdopen(status, "r");
-        if (copy == NULL) close(status);
-        return copy;
-    }
+static FILE *open_stream(fopen_fn real, const char *path, const char *mode) {
     path = dd_oom_adj_redirect(path, mode && (mode[0] == 'w' || mode[0] == 'a' || strchr(mode, '+')));
     int table = path && mode && mode[0] == 'r' ? denied_table(path) : -1;
     FILE *f;
@@ -666,13 +657,13 @@ int dd_net_open(const char *path, int flags, int fd) {
 FILE *fopen(const char *path, const char *mode) {
     static fopen_fn real;
     if (real == NULL) real = (fopen_fn) dlsym(RTLD_NEXT, "fopen");
-    return open_stream(real, path, mode, __builtin_return_address(0));
+    return open_stream(real, path, mode);
 }
 
 FILE *fopen64(const char *path, const char *mode) {
     static fopen_fn real;
     if (real == NULL) real = (fopen_fn) dlsym(RTLD_NEXT, "fopen64");
-    return open_stream(real, path, mode, __builtin_return_address(0));
+    return open_stream(real, path, mode);
 }
 
 #define NL_REQUEST_MAX 1024

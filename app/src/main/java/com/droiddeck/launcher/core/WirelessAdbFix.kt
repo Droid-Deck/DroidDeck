@@ -161,6 +161,12 @@ object WirelessAdbFix {
         }
     }.getOrDefault(address is Inet4Address)
 
+    fun verifyLocalPairing(context: Context) {
+        val port = localConnectPort(context) ?: error(context.getString(R.string.adbpair_command_failed))
+        check(acceptsKey(context, LOOPBACK, port)) { context.getString(R.string.adbpair_command_failed) }
+        saveConnection(context, LOOPBACK, port)
+    }
+
     fun localConnectPort(context: Context): Int? =
         discoverConnectPort(context, LOOPBACK)
 
@@ -260,26 +266,6 @@ object WirelessAdbFix {
             runCatching { manager.stopServiceDiscovery(discoveryListener) }
         }
         return resolvedPort.get().takeIf { it in 1..65535 }
-    }
-
-    fun setChildProcessLimit(context: Context, host: String, port: Int, enabled: Boolean) {
-        loadOrCreateIdentity(context.applicationContext)
-        Kadb.create(host, port).use { adb ->
-            PhantomProcessLimit.shellCommands(enabled).forEach { command ->
-                val change = adb.shell(command)
-                check(change.exitCode == 0) { change.allOutput.ifBlank { context.getString(R.string.adbfix_command_failed, change.exitCode) } }
-            }
-            val result = adb.shell(PhantomProcessLimit.verifyCommand())
-            check(result.exitCode == 0 && PhantomProcessLimit.verified(result.output, enabled)) {
-                context.getString(R.string.adbfix_not_confirmed, result.allOutput.trim())
-            }
-        }
-        if (PhantomProcessLimit.usesDeviceConfig()) PhantomProcessLimit.rememberAndroid12(context, !enabled)
-        saveConnection(context, host, port)
-    }
-
-    fun setUsingSavedPairing(context: Context, enabled: Boolean) {
-        withSavedPairing(context) { appContext, host, port -> setChildProcessLimit(appContext, host, port, enabled) }
     }
 
     fun hasSavedPairing(context: Context): Boolean = savedConnection(context.applicationContext) != null

@@ -283,7 +283,6 @@ private fun action(step: Step): Int = when (step) {
     Step.PREPARE -> R.string.agent_action_prepare
 }
 
-/** The pairing DroidDeck already uses for the phantom process fix; the agent reuses its key. */
 private fun pair(context: android.content.Context) {
     if (QuestExperimental.isSupported()) return AgentSetup.trustOnDevice(context)
     if (!WirelessAdbPairingService.notificationsEnabled(context)) {
@@ -293,5 +292,5 @@ private fun pair(context: android.content.Context) {
         return
     }
     WirelessAdbPairingService.start(context)
-    PairingGuideActivity.start(context, null, false)
+    PairingGuideActivity.start(context, null)
 }

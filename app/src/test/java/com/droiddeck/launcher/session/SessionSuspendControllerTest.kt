@@ -255,21 +255,9 @@ class SessionSuspendControllerTest {
         assertTrue(fixture.signals.count { it.pid == GAME && it.signal == STOP } >= 16)
     }
 
-    @Test fun lateReparentedTraceeIsDiscoveredAndResumed() {
-        val fixture = fixture(17)
-        val late = Group(600, 1, ROOT, mutableListOf(Task(600, 6000, 'S')))
-        fixture.afterSleep = {
-            if (fixture.root.threads.first().state == 'T' && late !in fixture.groups) fixture.groups += late
-        }
-        fixture.controller.freeze { assertTrue(it) }
-        assertEquals('t', late.threads.first().state)
-        fixture.controller.resume { assertTrue(it) }
-        assertEquals('S', late.threads.first().state)
-    }
-
     @Test fun descendantHelperKeepsRootStopAndResumeOrdering() {
         val fixture = fixture(17)
-        val helper = Group(700, ROOT, 0, mutableListOf(Task(700, 7000, 'S')))
+        val helper = Group(700, ROOT, mutableListOf(Task(700, 7000, 'S')))
         fixture.groups += helper
         fixture.helpers += helper.pid
         fixture.sync()
@@ -283,7 +271,7 @@ class SessionSuspendControllerTest {
 
     @Test fun retainedHelperDoesNotAdoptAReusedPidOnRefreeze() {
         val fixture = fixture(17)
-        val helper = Group(700, 9000, 0, mutableListOf(Task(700, 7000, 'S')))
+        val helper = Group(700, 9000, mutableListOf(Task(700, 7000, 'S')))
         fixture.groups += helper
         fixture.helpers += helper.pid
         fixture.sync()
@@ -399,7 +387,6 @@ class SessionSuspendControllerTest {
         fixture.controller.freeze { assertTrue(it) }
         fixture.game.threads.first().apply { started++; state = 'S' }
         fixture.game.parent = 1
-        fixture.game.tracer = 0
         fixture.sync()
         val before = fixture.signals.size
         fixture.controller.resume { assertTrue(it) }
@@ -486,12 +473,12 @@ class SessionSuspendControllerTest {
         Fixture(temporary.newFolder(), temporary.newFolder(), count, executor)
 
     private data class Task(val tid: Int, var started: Long, var state: Char, var cpu: Long = 0)
-    private data class Group(val pid: Int, var parent: Int, var tracer: Int, val threads: MutableList<Task>)
+    private data class Group(val pid: Int, var parent: Int, val threads: MutableList<Task>)
     private data class SentSignal(val pid: Int, val signal: Int)
 
     private class Fixture(val proc: File, tmp: File, count: Int, executor: QueueExecutor) {
-        val root = Group(ROOT, 9000, 0, mutableListOf(Task(ROOT, 1000, 'S')))
-        val game = Group(GAME, ROOT, ROOT, MutableList(count) { Task(GAME + it, 2000L + it, 'S') })
+        val root = Group(ROOT, 9000, mutableListOf(Task(ROOT, 1000, 'S')))
+        val game = Group(GAME, ROOT, MutableList(count) { Task(GAME + it, 2000L + it, 'S') })
         val groups = mutableListOf(root, game)
         val helpers = mutableListOf<Int>()
         val signals = mutableListOf<SentSignal>()
@@ -608,8 +595,7 @@ class SessionSuspendControllerTest {
                 if (group == game && missingGameStat) stat.delete()
                 else stat.writeText(stat(group, group.threads.first()))
                 File(dir, "status").writeText(
-                    "TracerPid: ${group.tracer}\n" +
-                        if (group == game) "VmRSS:\t$gameResidentKb kB\nVmSwap:\t$gameSwapKb kB\n" else "",
+                    if (group == game) "VmRSS:\t$gameResidentKb kB\nVmSwap:\t$gameSwapKb kB\n" else "",
                 )
                 if (group == game) File(dir, "maps").writeText("7f00000000-7f00001000 r-xp 00000000 fe:05 42  /usr/local/lib/libddsession.so\n")
                 val taskDir = File(dir, "task")

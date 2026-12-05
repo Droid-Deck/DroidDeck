@@ -254,6 +254,5 @@ class LibraryVisibilityTest {
         onProtons = {}, onComponents = {}, onPerformance = {},
         onRoms = {}, onFiles = {}, onLogs = {}, onOffline = {},
         
-        onSetPhantomProcessLimit = { _, _ -> },
     )
 }

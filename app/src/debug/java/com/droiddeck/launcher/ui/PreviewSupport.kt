@@ -61,7 +61,6 @@ internal val sampleActions: FrontEndActions = FrontEndActions(
     onSteamSettings = {}, onDesktopSettings = {}, onInstallPackage = {}, onRemovePackage = {}, onRuntime = {},
     onFrameGenPick = {}, onProtons = {}, onComponents = {}, onPerformance = {}, onRoms = {},
     onFiles = {}, onLogs = {}, onOffline = {},
-    onSetPhantomProcessLimit = { _, _ -> },
 )
 
 /** The in-game menu's actions with settled sample values; its switches do nothing. */

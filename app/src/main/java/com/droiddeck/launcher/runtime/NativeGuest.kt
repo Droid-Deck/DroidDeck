@@ -6,7 +6,7 @@ import java.io.File
 import java.nio.file.Files
 
 /**
- * Starts guest programs directly on the Android kernel, with no proot: the glibc loader of the
+ * Starts guest programs directly on the Android kernel: the glibc loader of the
  * rootfs runs the program and [HOOK] translates the guest's absolute paths, execs and the system
  * calls Android's seccomp policy blocks, from inside the process.
  */
@@ -15,34 +15,16 @@ object NativeGuest {
     const val HOOK = "usr/lib/libddnatv-hook.so"
     private val LIB_DIRS = listOf("usr/lib", "usr/lib/aarch64-linux-gnu", "usr/local/lib", "usr/lib/systemd")
 
-    /** Libraries every native program loads before the hook, as /etc/ld.so.preload does for proot. */
+    /** Libraries every guest program loads before the native hook. */
     fun preloadList(root: File): List<String> {
         val listed = File(root, "etc/droiddeck/native-preload").takeIf { it.isFile }?.readLines().orEmpty()
         return listed.map { it.trim() }.filter { it.startsWith("/") && File(root, it.removePrefix("/")).isFile }
     }
 
     fun enabled(context: Context): Boolean =
-        SessionPrefs.nativeUserland(context) && available(LinuxRuntime.rootDir(context))
+        available(LinuxRuntime.rootDir(context))
 
-    /**
-     * Whether the next session will start natively. The session stages the hook from the APK before
-     * it starts, so only the setting and the rootfs's loader decide, and a runtime still to be
-     * installed will have one.
-     */
-    fun nextSession(context: Context): Boolean =
-        SessionPrefs.nativeUserland(context) && willRun(LinuxRuntime.rootDir(context), LinuxRuntime.isInstalled(context))
-
-    internal fun willRun(root: File, installed: Boolean): Boolean = !installed || loader(root) != null
-
-    /** The mode the running session started in; null between sessions. */
-    @Volatile var sessionMode: Boolean? = null
-
-    /**
-     * Whether a session's helpers (root commands, Flatpak sandboxes, installers) run natively: the
-     * session's own mode while one runs, as the setting can change under it and the rootfs is only
-     * prepared for native programs at a session's start.
-     */
-    fun forSession(context: Context): Boolean = sessionMode ?: enabled(context)
+    @Volatile var sessionPrepared = false
 
     /**
      * Development switch: etc/droiddeck/seccomp-sim names a helper (a guest path, then its arguments)
@@ -103,7 +85,7 @@ object NativeGuest {
 
     private fun hostProgram(root: File, program: String): File = File(root, program.removePrefix("/"))
 
-    /** The environment of the session process: the hook's root, the mounts proot used to make, the preload list. */
+    /** The environment of the session process: the hook's root, the guest mounts, the preload list. */
     fun sessionEnvironment(root: File, binds: List<String>, program: String, hostname: String? = null): Map<String, String> {
         val preload = preloadList(root)
         return linkedMapOf(
@@ -121,9 +103,11 @@ object NativeGuest {
     fun workingDirectory(root: File, binds: List<String>, cwd: String): File =
         File(BwrapSpawner.hostPath(binds.map { BwrapSpawner.Bind.parse(it) }, root.path, cwd)).takeIf { it.isDirectory } ?: root
 
-    /** A process for [guest] (argv) started as proot would with [binds], in guest directory [cwd]. */
+    /** A process for [guest] (argv) started with [binds], in guest directory [cwd]. */
     fun processBuilder(context: Context, root: File, binds: List<String>, guest: List<String>, cwd: String = "/root"): ProcessBuilder {
-        if (sessionMode == null) prepare(context, root)
+        if (!available(root)) com.droiddeck.launcher.session.SessionFiles.stage(context, root)
+        check(available(root)) { "The installed Linux runtime is missing its native loader or hook" }
+        if (!sessionPrepared) prepare(context, root)
         return ProcessBuilder(command(root, guest.first(), guest.drop(1)))
             .directory(workingDirectory(root, binds, cwd))
             .also { builder ->
@@ -184,21 +168,15 @@ object NativeGuest {
 
     private const val RELINK_STAMP = "etc/droiddeck/native-symlinks"
 
-    @JvmStatic
-    fun relinkAfterProot(root: File) {
-        File(root, RELINK_STAMP).delete()
-    }
-
     private val HOST_LINK_TARGETS = listOf("/proc", "/dev", "/sys", "/sdcard", "/storage", "/data", "/system", "/vendor", "/apex",
         "/system_ext", "/product", "/odm", "/linkerconfig", "/mnt", "/root/Storage")
 
     /**
      * Symbolic links the kernel follows by itself (ld.so, Steam, anything that skips the hook) read
-     * their absolute target on Android's own filesystem. The image's links were made for proot,
-     * which reads the target inside the rootfs, so each is rewritten as a relative link, which
-     * resolves the same way under proot and without it. Rerun when the runtime changes.
+     * their absolute target on Android's own filesystem. Rewrite rootfs links as relative paths so
+     * the loader resolves them inside the guest. Rerun when the runtime changes.
      */
-    fun relinkAbsoluteSymlinks(context: Context, root: File, commands: () -> Sequence<List<String>> = ::procCommands): Int {
+    fun relinkAbsoluteSymlinks(context: Context, root: File): Int {
         val stamp = File(root, RELINK_STAMP)
         val version = com.droiddeck.launcher.runtime.LinuxRuntimeInstaller.installedVersion(context).orEmpty() + "/3"
         if (stamp.isFile && stamp.readText() == version) return 0
@@ -226,19 +204,10 @@ object NativeGuest {
 
             override fun visitFileFailed(file: java.nio.file.Path, exc: java.io.IOException) = java.nio.file.FileVisitResult.CONTINUE
         })
-        if (!prootRunning(LinuxRuntime.prootBinary(context).path, commands())) {
-            stamp.parentFile?.mkdirs()
-            stamp.writeText(version)
-        }
+        stamp.parentFile?.mkdirs()
+        stamp.writeText(version)
         return rewritten
     }
-
-    internal fun prootRunning(proot: String, commands: Sequence<List<String>>): Boolean =
-        commands.any { args -> args.take(2).any { it == proot } }
-
-    private fun procCommands(): Sequence<List<String>> = (File("/proc").listFiles() ?: emptyArray()).asSequence()
-        .filter { it.name.all(Char::isDigit) }
-        .mapNotNull { runCatching { File(it, "cmdline").readText().split('\u0000') }.getOrNull() }
 
     /**
      * The guest path that host path [target] stands for in a session with [binds] ("src:dst"), or null
@@ -264,8 +233,8 @@ object NativeGuest {
 
     /**
      * Wine prefixes' drive links (dosdevices) hold guest paths ("s:" -> /mnt/droiddeck-sd), which
-     * proot follows and the hook follows inside a mount. Earlier native sessions made them point at
-     * their real places, which proot cannot see: those are given their guest paths back.
+     * the native hook follows inside a mount. Earlier builds pointed them at host paths, so convert
+     * those links back to guest paths.
      */
     fun relinkPrefixDrives(root: File, binds: List<String>): Int {
         val compatdata = listOf(File(root, "root/.local/share/Steam/steamapps/compatdata")) + binds.mapNotNull { spec ->

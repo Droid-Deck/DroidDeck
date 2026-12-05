@@ -3,7 +3,6 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
-#include <link.h>
 #include <linux/futex.h>
 #include <linux/magic.h>
 #include <pthread.h>
@@ -28,11 +27,9 @@
 
 #ifdef SYS_newfstatat
 #define DD_SYS_FSTATAT SYS_newfstatat
-#define DD_FSTATAT_NAME "fstatat"
 typedef struct stat dd_stat;
 #else
 #define DD_SYS_FSTATAT SYS_fstatat64
-#define DD_FSTATAT_NAME "fstatat64"
 typedef struct stat64 dd_stat;
 #endif
 
@@ -45,59 +42,21 @@ struct dd_open_how {
 static long (*real_syscall)(long, ...);
 static void *(*real_dlopen)(const char *, int);
 static int openat2_missing;
-static int (*next_fstatat)(int, const char *, dd_stat *, int);
-static int (*next_openat)(int, const char *, int, ...);
-static ssize_t (*next_readlinkat)(int, const char *, char *, size_t);
-static int (*next_statx)(int, const char *, int, unsigned int, struct statx *);
-
-static int find_fastpath(struct dl_phdr_info *info, size_t size, void *name) {
-  (void)size;
-  const char *slash = strrchr(info->dlpi_name, '/');
-  if (!slash || strcmp(slash + 1, "libddfastpath.so") != 0 || strlen(info->dlpi_name) >= PATH_MAX) {
-    return 0;
-  }
-  strcpy(name, info->dlpi_name);
-  return 1;
-}
-
-__attribute__((constructor)) static void find_fastpath_calls(void) {
-  char name[PATH_MAX] = "";
-  dl_iterate_phdr(find_fastpath, name);
-  void *fastpath = *name ? dlopen(name, RTLD_NOLOAD | RTLD_LAZY) : NULL;
-  if (fastpath) {
-    next_fstatat = (int (*)(int, const char *, dd_stat *, int))dlsym(fastpath, DD_FSTATAT_NAME);
-    next_openat = (int (*)(int, const char *, int, ...))dlsym(fastpath, "openat");
-    next_readlinkat = (ssize_t (*)(int, const char *, char *, size_t))dlsym(fastpath, "readlinkat");
-    next_statx = (int (*)(int, const char *, int, unsigned int, struct statx *))dlsym(fastpath, "statx");
-  }
-}
 
 static long path_stat(int dirfd, const char *path, dd_stat *st, int flags) {
-  if (!next_fstatat) {
-    return real_syscall(DD_SYS_FSTATAT, (long)dirfd, (long)path, (long)st, (long)flags);
-  }
-  return next_fstatat(dirfd, path, st, flags);
+  return real_syscall(DD_SYS_FSTATAT, (long)dirfd, (long)path, (long)st, (long)flags);
 }
 
 static long path_open(int dirfd, const char *path, int flags, long mode) {
-  if (!next_openat) {
-    return real_syscall(SYS_openat, (long)dirfd, (long)path, (long)flags, mode);
-  }
-  return next_openat(dirfd, path, flags, (mode_t)mode);
+  return real_syscall(SYS_openat, (long)dirfd, (long)path, (long)flags, mode);
 }
 
 static long path_readlink(int dirfd, const char *path, char *buf, size_t size) {
-  if (!next_readlinkat) {
-    return real_syscall(SYS_readlinkat, (long)dirfd, (long)path, (long)buf, (long)size);
-  }
-  return next_readlinkat(dirfd, path, buf, size);
+  return real_syscall(SYS_readlinkat, (long)dirfd, (long)path, (long)buf, (long)size);
 }
 
 static long path_statx(int dirfd, const char *path, int flags, unsigned int mask, struct statx *out) {
-  if (!next_statx) {
-    return real_syscall(SYS_statx, (long)dirfd, (long)path, (long)flags, (long)mask, (long)out);
-  }
-  return next_statx(dirfd, path, flags, mask, out);
+  return real_syscall(SYS_statx, (long)dirfd, (long)path, (long)flags, (long)mask, (long)out);
 }
 
 void bl_inputudev_note_dlopen(const char *path, void *handle, void *(*open)(const char *, int))

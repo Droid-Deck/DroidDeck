@@ -8,7 +8,6 @@ import android.os.Process
 import android.util.Log
 import com.droiddeck.launcher.core.HostProcess
 import com.droiddeck.launcher.session.OrphanReaper
-import com.droiddeck.launcher.session.SessionPrefs
 import org.json.JSONObject
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -117,22 +116,7 @@ object RootSpawner {
         val guest = mutableListOf("/usr/bin/env", "-i")
         request.optJSONObject("env")?.let { e -> e.keys().forEach { k -> guest.add("$k=${e.getString(k)}") } }
         guest.addAll(argv)
-        val builder = if (NativeGuest.forSession(context)) {
-            NativeGuest.processBuilder(context, root, binds, guest, cwd)
-        } else {
-            val cmd = LinuxRuntime.rootPrefix(context, root, cwd)
-            binds.forEach { cmd.add("-b"); cmd.add(it) }
-            cmd.addAll(guest)
-            ProcessBuilder(cmd).directory(root).also { b ->
-                b.environment().apply {
-                    clear()
-                    put("PROOT_LOADER", LinuxRuntime.prootLoader(context).path)
-                    put("PROOT_TMP_DIR", LinuxRuntime.prootTempDir(context).path)
-                    if (SessionPrefs.prootNoSeccomp(context)) put("PROOT_NO_SECCOMP", "1")
-                    LinuxRuntime.prootLibraryPath(context).takeIf { it.isNotEmpty() }?.let { put("LD_LIBRARY_PATH", it) }
-                }
-            }
-        }
+        val builder = NativeGuest.processBuilder(context, root, binds, guest, cwd)
         val streams = listOf(stdio(fds.getOrNull(0), false), stdio(fds.getOrNull(1), true), stdio(fds.getOrNull(2), true))
         try {
             builder.redirectInput(streams[0].redirect ?: ProcessBuilder.Redirect.PIPE)
@@ -158,11 +142,11 @@ object RootSpawner {
                     while (true) {
                         val kind = input.readUnsignedByte()
                         val body = ByteArray(input.readInt()).also { input.readFully(it) }
-                        if (kind == 'S'.code) String(body).trim().toIntOrNull()?.let { signal(pid, it) }
+                        if (kind == 'S'.code && pid > 1 && process.isAlive) String(body).trim().toIntOrNull()?.let { signal(pid, it) }
                     }
                 } catch (e: IOException) {
                 }
-                if (process.isAlive) {
+                if (pid > 1 && process.isAlive) {
                     Log.i(TAG, "root $id: its caller is gone; stopping it")
                     signal(pid, android.system.OsConstants.SIGHUP)
                     android.os.Process.sendSignal(pid, android.system.OsConstants.SIGQUIT)
@@ -194,7 +178,7 @@ object RootSpawner {
                 if (pid !in tree && (parent == top || parent in tree)) { tree.add(pid); grew = true }
             }
         }
-        tree.forEach { runCatching { android.os.Process.sendSignal(it, signal) } }
+        (tree + top).forEach { runCatching { android.os.Process.sendSignal(it, signal) } }
     }
 
     private fun frame(out: DataOutputStream, kind: Char, payload: ByteArray) {

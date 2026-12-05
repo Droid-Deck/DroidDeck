@@ -66,7 +66,7 @@ object LegacyNames {
         Files.deleteIfExists(path)
     }
 
-    /** Stands in for a /sys/class/thermal the kernel won't list; proot adds the bound zones' mount points to it. */
+    /** Directory for thermal zones when Android prevents listing /sys/class/thermal. */
     const val NO_THERMAL = "etc/droiddeck/no-thermal"
 
     @Synchronized

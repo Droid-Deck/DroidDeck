@@ -47,7 +47,7 @@ class FexTestCase(unittest.TestCase):
             "STATUS_FILE": str(state / "status.json"),
             "WANTED": str(self.home / ".config/droiddeck/fex-wanted"),
             "PRELOADS": str(self.tmp / "preloads"),
-            "HOST_PRELOAD": str(self.tmp / "ld.so.preload"),
+            "HOST_PRELOAD": str(self.tmp / "native-preload"),
             "DEVICE_FONTS": str(self.tmp / "android-fonts"),
             "FONT_RULES": str(self.tmp / "66-droiddeck-device-fonts.conf"),
             "OWN_FEX": str(self.tmp / "own"),
@@ -318,7 +318,7 @@ class PrepareTest(FexTestCase):
             for name in ("libddsession.so", "libfakeinput.so"):
                 self.write(self.tmp / "preloads" / arch / name, arch.encode() + name.encode())
         self.write(self.tmp / "preloads/x86_64/libvulkan-thunk.so", b"pin")
-        self.write(self.tmp / "ld.so.preload", "/usr/local/lib/libddsession.so\n/usr/local/lib/libfakeinput.so\n")
+        self.write(self.tmp / "native-preload", "/usr/local/lib/libddsession.so\n/usr/local/lib/libfakeinput.so\n")
         FEX["install_preloads"](str(root))
         self.assertEqual((root / "lib/x86_64-linux-gnu/droiddeck/vulkan/libvulkan.so.1").read_bytes(), b"pin")
         self.assertEqual(os.readlink(root / "lib/x86_64-linux-gnu/droiddeck/vulkan/libvulkan.so"), "libvulkan.so.1")
@@ -327,7 +327,7 @@ class PrepareTest(FexTestCase):
         self.assertEqual((root / "lib/i386-linux-gnu/droiddeck/libfakeinput.so").read_bytes(), b"i386libfakeinput.so")
         self.assertEqual((root / "etc/asound.conf").read_text(),
                          "pcm.!default {\n    type pulse\n}\nctl.!default {\n    type pulse\n}\n")
-        self.write(self.tmp / "ld.so.preload", "/usr/local/lib/libddsession.so\n")
+        self.write(self.tmp / "native-preload", "/usr/local/lib/libddsession.so\n")
         FEX["install_preloads"](str(root))
         self.assertEqual((root / "etc/ld.so.preload").read_text(), "/usr/$LIB/droiddeck/libddsession.so\n")
 
@@ -940,7 +940,7 @@ class ExtractTest(FexTestCase):
         return str(self.write(self.tmp / "uruntime", "#!/bin/sh\n" + body, 0o755))
 
     def test_uruntime_unpacks_an_x86_image_without_fex(self):
-        tool = self.uruntime('[ "$1" = --appimage-extract ] && [ "$TARGET_APPIMAGE" = "%s" ] || exit 9\nmkdir -p AppDir && touch AppDir/AppRun\n' % self.image)
+        tool = self.uruntime('[ "$1" = --appimage-extract ] && cmp -s "$TARGET_APPIMAGE" "%s" || exit 9\nmkdir -p AppDir && touch AppDir/AppRun\n' % self.image)
         with mock.patch.dict(G, {"URUNTIME": tool, "fex_install": lambda: None, "steam_running": lambda: False}):
             status, said = self.quiet(FEX["extract"], "image.AppImage")
         self.assertEqual((status, said), (0, ""))
@@ -976,7 +976,7 @@ class ExtractTest(FexTestCase):
     def test_other_uruntime_errors_are_not_taken_as_unpacked(self):
         self.assertFalse(FEX["only_xattrs_failed"]("write_xattr: could not write xattr\nwrite_file: failed to create file x\n"))
         self.assertFalse(FEX["only_xattrs_failed"](""))
-        self.assertTrue(FEX["only_xattrs_failed"]("proot error: execveat() failed\nwrite_xattr: could not write xattr\n"))
+        self.assertTrue(FEX["only_xattrs_failed"]("Failed to exec memfd\nwrite_xattr: could not write xattr\n"))
 
     def test_an_arm64_image_does_not_ask_for_fex(self):
         self.write(self.image, elf(183) + b"payload", 0o755)
@@ -1045,35 +1045,22 @@ class ExtractTest(FexTestCase):
             status, said = self.quiet(FEX["extract"], "image.AppImage")
         return status, said, commands
 
-    def test_without_proot_the_shipped_runtime_reads_the_open_image(self):
+    def test_the_shipped_runtime_reads_the_open_image(self):
         self.write(self.image, elf(183) + b"payload", 0o755)
         tool = self.uruntime('cmp "$TARGET_APPIMAGE" "%s" || exit 9\nmkdir -p AppDir && touch AppDir/AppRun\n' % self.image)
-        with mock.patch.dict(os.environ, {"DDNATV_ROOT": str(self.tmp / "rootfs")}):
-            status, said, commands = self.seven_zip(tool, {"7z": "/usr/bin/7z"})
+        status, said, commands = self.seven_zip(tool, {"7z": "/usr/bin/7z"})
         self.assertEqual((status, said), (0, ""))
         self.assertEqual([], commands)
         self.assertTrue(Path("squashfs-root/AppRun").is_file())
 
-    def test_without_proot_runtime_failure_falls_back_to_7zip(self):
+    def test_runtime_failure_falls_back_to_7zip(self):
         self.write(self.image, elf(183) + b"payload", 0o755)
         tool = self.uruntime("exit 1\n")
-        with mock.patch.dict(os.environ, {"DDNATV_ROOT": str(self.tmp / "rootfs")}):
-            status, said, commands = self.seven_zip(tool, {"7z": "/usr/bin/7z"})
+        status, said, commands = self.seven_zip(tool, {"7z": "/usr/bin/7z"})
         self.assertEqual(status, 0)
         self.assertIn("uruntime could not extract it (status 1)", said)
         self.assertEqual("/usr/bin/7z", commands[-1][0])
         self.assertTrue(Path("squashfs-root/AppRun").is_file())
-
-    def test_with_proot_the_shipped_runtime_is_still_tried_first(self):
-        ran = self.tmp / "uruntime-ran"
-        tool = self.uruntime("touch %s\nexit 1\n" % ran)
-        env = {k: v for k, v in os.environ.items() if k != "DDNATV_ROOT"}
-        with mock.patch.dict(os.environ, env, clear=True):
-            status, said, commands = self.seven_zip(tool, {"7z": "/usr/bin/7z"})
-        self.assertEqual(status, 0)
-        self.assertTrue(ran.exists())
-        self.assertIn("uruntime could not extract it (status 1)", said)
-        self.assertEqual("/usr/bin/7z", commands[-1][0])
 
     def test_unsquashfs_is_preferred_over_7zip(self):
         tool = self.uruntime("exit 1\n")

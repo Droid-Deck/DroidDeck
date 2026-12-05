@@ -3862,7 +3862,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         presentationFaultHint()?.let { return it }
         if (log == null || !log.isFile) return null
         return try {
-            var enosys = 0
             var fexMissing = false
             val size = log.length()
             val text = java.io.RandomAccessFile(log, "r").use { f ->
@@ -3873,7 +3872,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 String(bytes, Charsets.ISO_8859_1)
             }
             text.lineSequence().forEach { line ->
-                if (line.contains("Function not implemented")) enosys++
                 if (line.contains(FEX_MISSING)) fexMissing = true
             }
             val steamSetup = com.droiddeck.launcher.session.SteamClientSetupFailure.find(text.lineSequence())
@@ -3895,9 +3893,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             } else if (fexMissing) {
                 val what = com.droiddeck.launcher.frontend.Library.nameForProgram(SessionState.program) ?: getString(R.string.session_end_program)
                 EndHint(getString(R.string.session_end_fex_missing, what), evenOnSuccess = true)
-            } else if (enosys >= 8) {
-                EndHint(resources.getQuantityString(R.plurals.session_hint_enosys, enosys, enosys,
-                    getString(R.string.perf_title), getString(R.string.perf_seccomp), getString(R.string.perf_xalia)))
             } else null
         } catch (e: Exception) {
             null

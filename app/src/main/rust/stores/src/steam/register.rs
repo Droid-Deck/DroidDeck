@@ -47,7 +47,7 @@ pub const DEPOT_FILE_FLAG_INSTALL_SCRIPT: u32 = 256;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LibraryRoot {
     pub host: PathBuf,
-    /// The path as the Steam client sees it inside proot (what `libraryfolders.vdf` holds).
+    /// The path as the Steam client sees it inside the guest (what `libraryfolders.vdf` holds).
     pub guest: String,
 }
 

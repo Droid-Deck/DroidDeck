@@ -1,15 +1,47 @@
-#!/bin/bash
-# vulkaninfo as the session's Linux processes see the GPU: through Venus, and through the Mali
-# compatibility layer when DROIDDECK_MALI_COMPAT is 1. Needs a running session (the vtest server).
-# Run from Git Bash: MSYS_NO_PATHCONV=1 bash tools/venus/guest-vulkaninfo.sh [0|1] > vulkaninfo.txt
+#!/usr/bin/env bash
+# Run with DroidDeck's debugging tools enabled and a session running the vtest server.
 set -euo pipefail
-COMPAT=${1:-1}
-A=/c/Users/derab/tools/platform-tools/adb.exe
-PKG=com.droiddeck.launcher
-F=/data/user/0/$PKG/files
-APK=$($A shell pm path $PKG | head -1 | tr -d '\r' | sed 's/^package://')
-L=${APK%/base.apk}/lib/arm64
-$A exec-out "run-as $PKG sh -c 'PROOT_TMP_DIR=/data/user/0/$PKG/cache PROOT_LOADER=$L/libproot-loader.so \
-  $L/libproot.so -r $F/linuxfs -w /root -b /dev -b /proc -b /sys -b $F /usr/bin/env -i HOME=/root \
-  PATH=/usr/bin:/bin DROIDDECK_MALI_COMPAT=$COMPAT VK_ICD_FILENAMES=$F/venus/virtio_icd.json VN_DEBUG=vtest \
-  VTEST_SOCKET_NAME=$F/venus/vtest.sock vulkaninfo 2>&1'"
+exec python3 - "$(dirname "$0")/../droiddeckctl" "${1:-1}" <<'PY'
+import json
+import os
+import re
+import runpy
+import shlex
+import subprocess
+import sys
+
+ctl, compat = sys.argv[1:]
+package = os.environ.get("DROIDDECK_PACKAGE") or "com.droiddeck.launcher"
+if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.]*", package):
+    sys.exit("Invalid DroidDeck package name")
+shared = f"/sdcard/Android/data/{package}/files"
+files = f"/data/user/0/{package}/files"
+
+
+def native(args, serial=None):
+    command = [sys.executable, ctl]
+    if serial:
+        command += ["--serial", serial]
+    result = subprocess.run(command + ["native", "--", *args], stdout=subprocess.PIPE, check=True)
+    return json.loads(result.stdout)
+
+
+result = native([
+    "/bin/sh", "-c",
+    'report=$(/usr/bin/mktemp "$1/.dd-vulkaninfo.XXXXXX") || exit; printf "%s\n" "$report"; shift; exec "$@" >"$report" 2>&1',
+    "sh", shared, "/usr/bin/env", "PATH=/usr/local/bin:/usr/bin:/bin", f"DROIDDECK_MALI_COMPAT={compat}", "VN_DEBUG=vtest",
+    f"VK_ICD_FILENAMES={files}/venus/virtio_icd.json", f"VTEST_SOCKET_NAME={files}/venus/vtest.sock",
+    "vulkaninfo",
+])
+serial = result["deviceSerial"]
+report = result["stdout"]["text"].strip()
+if not re.fullmatch(re.escape(shared) + r"/\.dd-vulkaninfo\.[A-Za-z0-9]{6}", report):
+    sys.exit(result["stderr"]["text"].strip() or "Could not create the Vulkan report")
+adb = runpy.run_path(ctl)["adb_path"](None)
+try:
+    pulled = subprocess.run([adb, "-s", serial, "exec-out", "cat", shlex.quote(report)])
+    status = result["exitCode"]
+    sys.exit(pulled.returncode or (status if status >= 0 else 1))
+finally:
+    native(["/usr/bin/rm", "-f", "--", report], serial)
+PY

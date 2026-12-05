@@ -373,7 +373,7 @@ object Codex : AgentHarness {
     override val plans = false
     override val efforts = listOf("low", "medium", "high")
 
-    // Codex's sandbox needs Landlock and seccomp, which proot does not provide, so commands run unsandboxed
+    // Codex's sandbox needs Landlock and seccomp, which the Android guest cannot provide, so commands run unsandboxed
     // and "untrusted" is what makes Codex ask before each one that is not known to be safe.
     override val permissions = listOf(
         AgentHarness.Permission(AgentHarness.ASK, R.string.agent_permission_ask, R.string.agent_permission_ask_hint),

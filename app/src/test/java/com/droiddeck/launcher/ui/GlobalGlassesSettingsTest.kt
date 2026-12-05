@@ -168,8 +168,7 @@ class GlobalGlassesSettingsTest {
                             onProtons = {}, onComponents = {}, onPerformance = {},
                             onRoms = {}, onFiles = {}, onLogs = {}, onOffline = {},
                             
-                            onSetPhantomProcessLimit = { _, _ -> },
-                        ), onOpenDeveloperOptions = {}, onRequestWirelessAdb = {}, onPairWirelessDebugging = {})
+                        ), onPairWirelessDebugging = {})
                     }
                 }
             }

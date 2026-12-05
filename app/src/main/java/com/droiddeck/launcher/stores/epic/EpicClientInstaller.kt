@@ -249,7 +249,7 @@ internal class EpicClientInstaller(private val app: Context) : DownloadQueue.Dow
         desktopParts.forEach { argv += listOf("--desktop", guest(it.file)) }
         if (runtimePart != null && glesPart != null) argv += listOf("--runtime", guest(runtimePart.file), "--gles", guest(glesPart.file))
         var answer: JSONObject? = null
-        val code = GuestCommand.run(app, argv, fakeRoot = true, logName = "epic-client") { line ->
+        val code = GuestCommand.run(app, argv, logName = "epic-client") { line ->
             if (line.startsWith("{")) runCatching { JSONObject(line) }.getOrNull()?.let { answer = it }
         }
         val result = answer

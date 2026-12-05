@@ -24,7 +24,7 @@ class ComponentReuseTest(unittest.TestCase):
         self.root = Path(self.temp.name)
         (self.root / 'tools/ci').mkdir(parents=True)
         (self.root / 'tools/ci/toolchains.env').write_text('CI_ANDROID_NDK_VERSION=30.0.1\n')
-        self.local = {'runtime': 'a', 'proot': 'b'}
+        self.local = {'runtime': 'a', 'nativeguest': 'b'}
         self.unregistered, self.submodules = [], []
         for patcher in [mock.patch.object(prepare, 'registry', lambda root: dict.fromkeys(self.local)),
                         mock.patch.object(prepare, 'identity', lambda name, root: self.local[name]),
@@ -57,10 +57,10 @@ class ComponentReuseTest(unittest.TestCase):
         self.assertFalse(stale.exists())
 
     def test_a_changed_component_is_not_reused(self):
-        self.write_archive(dict(self.local, proot='other'))
+        self.write_archive(dict(self.local, nativeguest='other'))
         with mock.patch('sys.stdout', new_callable=io.StringIO) as stdout:
             self.assertFalse(reuse.reuse(self.archive, self.root))
-        self.assertIn('proot', stdout.getvalue())
+        self.assertIn('nativeguest', stdout.getvalue())
         self.assertFalse((self.root / prepare.LIBRARIES[0]).exists())
 
     def test_a_tampered_file_is_rejected_and_local_outputs_survive(self):

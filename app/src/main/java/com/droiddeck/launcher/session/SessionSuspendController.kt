@@ -43,7 +43,6 @@ internal class SessionSuspendController(
         val parent: Int,
         val started: Long,
         val state: Char,
-        val tracer: Int,
     )
 
     private data class TaskIdentity(val process: ProcessRecord, val tid: Int, val started: Long)
@@ -186,7 +185,7 @@ internal class SessionSuspendController(
         val liveHelpers = helpers.filter { pid ->
             records.values.any { it.pid == pid && it.role == Role.HELPER_ROOT && it.started == byPid[pid]?.started }
         }
-        for (process in descendants(root, processes, byPid) + processes.filter { it.tracer == root }) {
+        for (process in descendants(root, processes, byPid)) {
             records.putIfAbsent(process.pid to process.started, ProcessRecord(process.pid, process.started, Role.SESSION_CHILD))
         }
         for (helper in liveHelpers) {
@@ -229,10 +228,7 @@ internal class SessionSuspendController(
         val base = File(procRoot, pid.toString())
         try {
             val fields = readStat(File(base, "stat"))
-            val tracer = File(base, "status").useLines { lines ->
-                lines.firstOrNull { it.startsWith("TracerPid:") }?.substringAfter(':')?.trim()?.toIntOrNull() ?: 0
-            }
-            return ProcessInfo(pid, fields[1].toInt(), fields[19].toLong(), fields[0].first(), tracer)
+            return ProcessInfo(pid, fields[1].toInt(), fields[19].toLong(), fields[0].first())
         } catch (error: IOException) {
             if (procRoot.list()?.contains(pid.toString()) == false) return null
             throw error

@@ -289,6 +289,6 @@ class NavTabsTest {
         onRuntime = {}, onFrameGenPick = {}, onProtons = {}, onComponents = {},
         onPerformance = {}, onRoms = {}, onFiles = {}, onLogs = {}, onOffline = {},
         
-        onSetPhantomProcessLimit = { _, _ -> }, onRemoveDesktop = {},
+        onRemoveDesktop = {},
     )
 }

@@ -37,6 +37,7 @@ class NativeGuestPrepareTest {
         val loader = File(root, "usr/lib/ld-linux-aarch64.so.1")
         loader.parentFile!!.mkdirs()
         loader.writeBytes(unpatchedLoader())
+        NativeGuest.hook(root).writeBytes(byteArrayOf())
         return root to loader
     }
 
@@ -45,13 +46,13 @@ class NativeGuestPrepareTest {
 
     @After
     fun endSession() {
-        NativeGuest.sessionMode = null
+        NativeGuest.sessionPrepared = false
     }
 
     @Test
     fun aProgramStartedOutsideASessionGetsALoaderThatSurvivesSeccomp() {
         val (root, loader) = rootWithUnpatchedLoader()
-        NativeGuest.sessionMode = null
+        NativeGuest.sessionPrepared = false
         NativeGuest.processBuilder(ApplicationProvider.getApplicationContext(), root, emptyList(), listOf("/usr/bin/true"))
         assertEquals(enosys, instructionAfterRseq(loader))
     }
@@ -60,7 +61,7 @@ class NativeGuestPrepareTest {
     fun aProgramStartedInARunningSessionLeavesTheRootfsAsTheSessionPreparedIt() {
         val (root, loader) = rootWithUnpatchedLoader()
         val before = loader.readBytes()
-        NativeGuest.sessionMode = true
+        NativeGuest.sessionPrepared = true
         NativeGuest.processBuilder(ApplicationProvider.getApplicationContext(), root, emptyList(), listOf("/usr/bin/true"))
         assertArrayEquals(before, loader.readBytes())
     }

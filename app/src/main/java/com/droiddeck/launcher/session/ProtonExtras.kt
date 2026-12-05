@@ -53,12 +53,11 @@ object ProtonExtras {
         Tool("cachyos", "proton-cachyos", "proton-cachyos", "CachyOS/proton-cachyos", Regex("arm64\\.tar\\.(gz|xz)$")),
         Tool("droiddeck", "DroidDeck-Proton", "DroidDeck-Proton", "Droid-Deck/DroidDeck-Proton", Regex("^DroidDeck-Proton-.*aarch64\\.tar\\.(gz|xz)$")),
         Tool(ANTICHEAT, "DroidDeck-Proton x86-64", "DroidDeck-Proton", "Droid-Deck/DroidDeck-Proton", Regex("^DroidDeck-Proton-.*x86_64\\.tar\\.(gz|xz)$"), x86_64 = true, label = R.string.pextra_anticheat),
-        // Bionic (Android libc) Proton started outside the Linux userland; test builds are prereleases. No-proot only.
+        // Bionic (Android libc) Proton started outside the Linux userland; test builds are prereleases.
         Tool(BIONIC, "DroidDeck-Bionic", "DroidDeck-Bionic", "Droid-Deck/DroidDeck-Proton", Regex("^DroidDeck-Bionic-.*aarch64\\.tar\\.(gz|xz)$"), prereleases = true),
     )
 
-    /** The sources offered on this device: DroidDeck-Bionic only with Run without proot on. */
-    fun offered(context: Context): List<Tool> = tools.filter { it.id != BIONIC || NativeGuest.enabled(context) }
+    fun offered(context: Context): List<Tool> = tools.filter { it.id != BIONIC || LinuxRuntime.isInstalled(context) }
 
     private fun home(context: Context) = File(LinuxRuntime.rootDir(context), "root")
     private fun requests(context: Context) = File(home(context), ".dd-proton-extra")
@@ -419,20 +418,8 @@ object ProtonExtras {
     internal fun guestProcess(context: Context, guest: List<String>): ProcessBuilder {
         val root = LinuxRuntime.rootDir(context)
         val runtimeDir = File(context.filesDir, ".proton-install-rt").apply { mkdirs() }
-        return if (com.droiddeck.launcher.runtime.NativeGuest.enabled(context)) {
-            com.droiddeck.launcher.runtime.NativeGuest.processBuilder(context, root,
-                LinuxRuntime.binds(context, null, runtimeDir, null, null), guest).redirectErrorStream(true)
-        } else {
-            ProcessBuilder(LinuxRuntime.command(context, null, runtimeDir, null, guest))
-                .directory(root)
-                .redirectErrorStream(true)
-                .also { builder ->
-                    val hostEnv = builder.environment()
-                    hostEnv["PROOT_LOADER"] = LinuxRuntime.prootLoader(context).path
-                    hostEnv["PROOT_TMP_DIR"] = LinuxRuntime.prootTempDir(context).path
-                    LinuxRuntime.prootLibraryPath(context).takeIf { it.isNotEmpty() }?.let { hostEnv["LD_LIBRARY_PATH"] = it }
-                }
-        }
+        return NativeGuest.processBuilder(context, root,
+            LinuxRuntime.binds(context, null, runtimeDir, null, null), guest).redirectErrorStream(true)
     }
 
     internal fun releases(tool: Tool): JSONArray? = releases(tool) { page ->

@@ -168,7 +168,7 @@ object CurseForgeApp {
     }
 
     internal var guest: (Context, List<String>, AtomicBoolean?, (String) -> Unit) -> Int = { context, argv, cancelled, onLine ->
-        GuestCommand.run(context, argv, logName = "curseforge", extraBinds = BattleNetInstall.binds(context), fastPath = true,
+        GuestCommand.run(context, argv, logName = "curseforge", extraBinds = BattleNetInstall.binds(context),
             cancelled = cancelled, redact = INSPECTOR, onLine = onLine)
     }
 

@@ -102,7 +102,6 @@ class SteamHomeHeadsetTest {
                             onProtons = {}, onComponents = {}, onPerformance = {},
                             onRoms = {}, onFiles = {}, onLogs = {}, onOffline = {},
                             
-                            onSetPhantomProcessLimit = { _, _ -> },
                         ), Modifier.fillMaxSize())
                     }
                 }

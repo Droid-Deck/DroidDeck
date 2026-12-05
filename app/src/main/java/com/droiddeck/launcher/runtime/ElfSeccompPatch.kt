@@ -9,8 +9,7 @@ import java.nio.ByteOrder
  * dynamic linker makes the first two before any preloaded library (so before the hook's SIGSYS
  * handler) exists, so the call sites in the rootfs's ld.so and libc answer by themselves instead: the
  * `svc` after `mov x8, #nr` becomes a no-op for set_robust_list (glibc ignores the result) and
- * `mov x0, #-ENOSYS` for rseq and clone3 (glibc falls back from both). Under proot the same
- * answers are what proot gives.
+ * `mov x0, #-ENOSYS` for rseq and clone3 (glibc falls back from both).
  */
 object ElfSeccompPatch {
     private const val SVC = 0xd4000001.toInt()
@@ -111,13 +110,14 @@ object ElfSeccompPatch {
         val data = target.readBytes()
         val count = patch(data)
         if (count == 0) return 0
-        val temp = File(target.parentFile, "." + target.name + ".seccomp")
-        temp.writeBytes(data)
-        temp.setExecutable(true, false)
-        temp.setReadable(true, false)
-        if (!temp.renameTo(target)) {
+        val temp = File.createTempFile(".seccomp-", ".tmp", target.parentFile)
+        try {
+            temp.writeBytes(data)
+            temp.setExecutable(true, false)
+            temp.setReadable(true, false)
+            if (!temp.renameTo(target)) throw java.io.IOException("could not replace ${target.path}")
+        } finally {
             temp.delete()
-            throw java.io.IOException("could not replace ${target.path}")
         }
         return count
     }
