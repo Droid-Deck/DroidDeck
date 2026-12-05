@@ -111,6 +111,14 @@ the timeline, then lessons and backlog. Companion to the README (what the app *d
   crops at the same spot): FSR 4.1 close to native; SGSR 2 looks nearly as blocky as the plain stretch.
   The benchmark moves its camera at most 66 ms per frame: every run = 64.2 s of path (used to match screenshots).
   Report: /sdcard/Download/Cyberpunk-upscaler-test-RM12-20261205.html (phone).
+  - **Correction (12-05 13:0x EST):** the report's "same spot" screenshot rows were NOT the same spot (e.g. native = a
+    close-up of a woman, FSR 4.1 = the pool table, SGSR 2 = a man in smoke, stretch = the bar), and the zoomed crops
+    were taken at different distances. The 66 ms route model itself holds (64.15-64.19 s in all five runs); the error
+    was mapping screenshot clock times onto the benchmark. Finding (3) above is therefore not reliable.
+  - **Fair test (12-05 13:2x EST, running):** same DroidDeck 720p (1590x720) and game settings for every setup; 7
+    numbers runs (native, FSR 4.1 NPU and SGSR 2 at XeSS Performance 795x360 and Quality 1060x480, plain stretch,
+    native repeat), then 6 picture runs with back-to-back raw screenshots, matched across runs by image. Phone on
+    the charger: no watts this round. Scripts: npu-rm `cp-ab3.sh` / `cp-ab3-all.sh` (local test kit).
 - **User decisions 12-05:** (1) signature fix ON by default in DLSS mode (switch stays, off is stored as `0`);
   (2) no PR yet: keep testing and fixing on the branch.
 
