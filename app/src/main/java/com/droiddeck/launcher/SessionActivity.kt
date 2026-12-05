@@ -1946,6 +1946,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 readPrefs()
                 applyFrameGen(force = true)
             },
+            onLsfgFlowScale = { applyFrameGen(force = true) },
             onKeyboard = { drawerOpen = false; pcKeyboardOpen = false; togglePrimaryKeyboard() },
             onHardwareKeyboard = ::togglePcKeyboard,
             wowChatShown = com.droiddeck.launcher.ui.WowChat.isWow(AgentGuest.gameProgram),

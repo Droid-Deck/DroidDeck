@@ -56,6 +56,8 @@
     <string name="frame_gen_lsfg_adaptive">LSFG Adaptatif %1$d</string>
     <string name="lsfg_needs_steam">Nécessite Lossless Scaling sur Steam</string>
     <string name="lsfg_problem_failed">LSFG ne peut pas préparer ses shaders à partir de ce Lossless.dll</string>
+    <string name="lsfg_flow_scale">Échelle du flux %1$d %%</string>
+    <string name="lsfg_flow_scale_hint">S\'applique à tous les jeux. Plus élevée, elle produit moins d\'artefacts et sollicite davantage le GPU</string>
     <string name="hud_fg_unsupported">%1$s : non pris en charge</string>
     <string name="hud_fg_failed">%1$s : échec du moteur</string>
     <string name="hud_fg_needs_lossless">%1$s : nécessite Lossless Scaling</string>

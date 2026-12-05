@@ -56,6 +56,8 @@
     <string name="frame_gen_lsfg_adaptive">LSFG تكيّفي %1$d</string>
     <string name="lsfg_needs_steam">يتطلب Lossless Scaling على Steam</string>
     <string name="lsfg_problem_failed">تعذّر على LSFG تجهيز أدوات التظليل من Lossless.dll</string>
+    <string name="lsfg_flow_scale">مقياس التدفق %1$d%%</string>
+    <string name="lsfg_flow_scale_hint">ينطبق على جميع الألعاب. القيمة الأعلى تعرض تشوهات أقل وتستهلك المزيد من وحدة معالجة الرسومات</string>
     <string name="hud_fg_unsupported">%1$s: غير مدعوم</string>
     <string name="hud_fg_failed">%1$s: فشل المحرك</string>
     <string name="hud_fg_needs_lossless">%1$s: يتطلب Lossless Scaling</string>
