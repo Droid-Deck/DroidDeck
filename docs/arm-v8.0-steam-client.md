@@ -67,9 +67,10 @@ opt in to patching for testing, set `LSE_EMU_PATCH=1` explicitly. With a session
 the script also sets `LSE_EMU_LOG=$DD_DEBUG_DIR/lse_emu.log`, and `session.log` gets a line
 starting with `== cpu: no LSE atomics`.
 
-The test APK targets SDK 34. Verify the expected `mprotect` restriction separately with a
-controlled, known-patchable file-backed instruction site under this APK configuration; a normal
-Steam run alone cannot establish that restriction.
+The test APK targets SDK 34. To verify the expected `mprotect` restriction, run a controlled
+test executable containing a known-patchable, file-backed LSE instruction with
+`LSE_EMU_PATCH=1` under this APK configuration, and confirm `mprotect-failed` for that site.
+A normal Steam run alone cannot establish the restriction.
 
 ## Tests
 
