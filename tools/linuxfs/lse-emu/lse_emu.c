@@ -313,6 +313,9 @@ static int gen(uint32_t *w, uintptr_t stub, uintptr_t ret, uint32_t i) {
 #define SLOT       68
 #define MAX_ARENAS 256
 #define REACH      0x7000000          // 112 MiB, safely inside the 128 MiB branch range
+#define MAX_MAPS 4096
+static struct { uintptr_t lo, hi; } maprng[MAX_MAPS];
+static volatile int nmap;
 static struct { uintptr_t base, used; } arena[MAX_ARENAS];
 static volatile int narena;
 
@@ -408,10 +411,8 @@ static uintptr_t alloc_slot(uintptr_t pc) {
 /* ---- known executable file-backed ranges (parsed from /proc/self/maps) ---- */
 
 #define MAX_RANGES 512
-#define MAX_MAPS 4096
 static struct { uintptr_t lo, hi; } rng[MAX_RANGES];
-static struct { uintptr_t lo, hi; } maprng[MAX_MAPS];
-static volatile int nrng, nmap;
+static volatile int nrng;
 
 static int in_ranges(uintptr_t pc) {
     for (int k = 0; k < nrng; k++) if (pc >= rng[k].lo && pc < rng[k].hi) return 1;
