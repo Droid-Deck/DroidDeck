@@ -420,8 +420,8 @@ class CloudHooks(unittest.TestCase):
 
     def test_both_launchers_wait_for_proton_only_for_a_store_game(self):
         for sh in (compat.LAUNCHER_SH, compat.EXTRA_WRAPPER_SH):
-            self.assertIn('dd_run ${DD_TASKSET:-} /usr/local/bin/droiddeck-game-env', sh)
-            self.assertNotIn('exec ${DD_TASKSET:-} /usr/local/bin/droiddeck-game-env', sh)
+            self.assertIn('dd_run "${DD_TASKSET[@]}" /usr/local/bin/droiddeck-game-env', sh)
+            self.assertNotIn('exec "${DD_TASKSET[@]}" /usr/local/bin/droiddeck-game-env', sh)
         self.assertIn('[ $rc -eq 10 ] && DD_STORE_EXIT=1', compat.DD_STORE_SETUP)
         self.assertIn('droiddeck-store-launch --exited --code "$rc" "${DD_STORE_ARGS[@]}"', compat.DD_STORE_SETUP)
         self.assertIn('exec "$@"', compat.DD_STORE_SETUP)
