@@ -34,6 +34,7 @@ struct shared {
   volatile int stop;
   volatile int quiet;  // readers leave the blocks alone (a page-out they would undo is being measured)
   volatile int quieted;  // readers that have stopped reading
+  volatile long touched;  // pages readers have looked at, counted as they go
 };
 
 static const char *ctl;
@@ -47,8 +48,13 @@ static void fill(unsigned char *p, size_t n, unsigned seed) {
 }
 
 static int same(const unsigned char *p, size_t n, unsigned seed) {
-  for (size_t i = 0; i < n; i += 61)
+  for (size_t i = 0, next = 0; i < n; i += 61) {
+    if (i >= next) {
+      __atomic_add_fetch(&shared->touched, 1, __ATOMIC_RELAXED);
+      next = i + 4096;
+    }
     if (p[i] != (unsigned char)((i * 2654435761u + seed) >> 7)) return 0;
+  }
   return 1;
 }
 
@@ -259,8 +265,28 @@ int main(int argc, char **argv) {
       if (restore ? rss > low + 16 * 1024 : rss < low - 16 * 1024) caught = 1;
       else nap(1);
     }
+    // The helper is stopped inside the phase and the phase is checked again before it is killed, so it cannot
+    // finish in between.
+    // The owner's worker is stopped too, as in killhelper: only the kernel's exit kill can end the owner.
     pid_t helper = caught ? find_helper(child) : -1;
-    long at = shared->progress, errors = shared->errors;
+    int stopped = 0;
+    if (helper > 0) {
+      kill(child, SIGSTOP);
+      for (int waited = 0; !stopped && waited < 1000; waited++) {
+        stopped = thread_in_state(child, 'T');
+        if (!stopped) nap(1);
+      }
+      kill(helper, SIGSTOP);
+      int held = 0;
+      for (int waited = 0; !held && waited < 1000; waited++) {
+        held = thread_in_state(helper, 'T');
+        if (!held) nap(1);
+      }
+      long rss = rss_kb(child);
+      int done = (restore ? get(".restored.", child) : get(".ack.", child)) >= 0;
+      caught = held && !done && (restore ? rss > low + 16 * 1024 : rss < low - 16 * 1024);
+    }
+    long at = shared->touched, errors = shared->errors;
     if (helper > 0) kill(helper, SIGKILL);
     int status = 0, waited = 0, died;
     while (!(died = waitpid(child, &status, WNOHANG) == child) && waited < 2000) {
@@ -271,8 +297,8 @@ int main(int argc, char **argv) {
       kill(child, SIGKILL);
       waitpid(child, &status, 0);
     }
-    printf("caught=%ld helper=%d died=%d exit=%d moved=%ld errors=%ld\n", caught, (int)helper, died,
-           WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status), shared->progress - at,
+    printf("caught=%ld helper=%d stopped=%d died=%d exit=%d moved=%ld errors=%ld\n", caught, (int)helper, stopped, died,
+           WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status), shared->touched - at,
            shared->errors - errors);
     return 0;
   }
@@ -404,6 +430,7 @@ class ZramSpillPreloadTest(unittest.TestCase):
         self.need_tracing()
         r = self.run_spill("killspill")
         self.assertEqual(r["caught"], 1)  # the helper was killed while it was still writing
+        self.assertEqual(r["stopped"], 1)
         self.assertEqual(r["died"], 1)
         self.assertEqual(r["exit"], 128 + 9)
         self.assertEqual(r["moved"], 0)
@@ -413,6 +440,7 @@ class ZramSpillPreloadTest(unittest.TestCase):
         self.need_tracing()
         r = self.run_spill("killrestore")
         self.assertEqual(r["caught"], 1)  # the helper was killed while it was still reading back
+        self.assertEqual(r["stopped"], 1)
         self.assertEqual(r["died"], 1)
         self.assertEqual(r["exit"], 128 + 9)
         self.assertEqual(r["moved"], 0)
