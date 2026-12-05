@@ -4170,4 +4170,6 @@
     <string name="glasses_shortcut_group">Ingame-Verknüpfung</string>
     <string name="glasses_show_shortcut">Smart-Glasses-Verknüpfung anzeigen</string>
     <string name="glasses_show_shortcut_hint">Die schwebende Smart-Glasses-Schaltfläche über dem Spiel anzeigen.</string>
+    <string name="display_filter_game_profile">Profil %1$s wird verwendet: %2$s</string>
+    <string name="display_filter_default_profile">Standardprofil wird verwendet: %1$s</string>
 </resources>
