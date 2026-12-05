@@ -13,7 +13,8 @@ fi
 export HOME=${HOME:-/root}
 if grep -qs '/liblse_emu\.so$' /etc/ld.so.preload; then
   if [ "${LSE_EMU+x}" != x ]; then export LSE_EMU=1; fi
-  export LSE_EMU_PATCH=${LSE_EMU_PATCH:-1}
+  # Runtime instruction rewriting is opt-in; the SIGILL emulation path remains available.
+  export LSE_EMU_PATCH=${LSE_EMU_PATCH:-0}
   [ -n "${DD_DEBUG_DIR:-}" ] && export LSE_EMU_LOG=${LSE_EMU_LOG:-$DD_DEBUG_DIR/lse_emu.log}
 fi
 mode=${1:-desktop}
