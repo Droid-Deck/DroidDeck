@@ -241,4 +241,17 @@ class TextEditorLogicTest {
         assertEquals(3, rowsBetween(intArrayOf(0, 2), 0, 2))
         assertEquals(0, rowsBetween(IntArray(0), 0, 5))
     }
+
+    @Test
+    fun editorInsertedTextIsTheLocalEditPayload() {
+        assertEquals("x", editorInsertedText("abc", "axbc"))
+        assertEquals("", editorInsertedText("abc", "ac"))
+        assertEquals("xy", editorInsertedText("abc", "axyc"))
+        assertEquals("", editorInsertedText("abc", "abc"))
+        assertEquals("xyz", editorInsertedText("abc", "xyz"))
+        assertEquals("hi", editorInsertedText("", "hi"))
+        assertEquals("", editorInsertedText("hi", ""))
+        // The shared suffix stops before the inserted run, not at the string end.
+        assertEquals("a", editorInsertedText("aab", "aaab"))
+    }
 }

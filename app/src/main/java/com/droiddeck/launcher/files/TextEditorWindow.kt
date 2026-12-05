@@ -50,6 +50,26 @@ internal fun applyWindowEdit(
 )
 
 /**
+ * The text [new] inserts relative to [old]: the edit payload when only a window slice of the
+ * document is compared, so an edit against a selection reaching outside the window can be applied
+ * to the document selection instead.
+ */
+internal fun editorInsertedText(old: String, new: String): String {
+    var prefix = 0
+    val limit = minOf(old.length, new.length)
+    while (prefix < limit && old[prefix] == new[prefix]) prefix++
+    var suffix = 0
+    while (
+        suffix < old.length - prefix &&
+        suffix < new.length - prefix &&
+        old[old.length - 1 - suffix] == new[new.length - 1 - suffix]
+    ) {
+        suffix++
+    }
+    return new.substring(prefix, new.length - suffix)
+}
+
+/**
  * A selection expressed against the whole document, narrowed to what the window can show. Endpoints
  * are clamped but never swapped: a selection dragged right to left has to stay reversed.
  */

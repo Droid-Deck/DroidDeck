@@ -102,6 +102,8 @@ internal const val EDITOR_MAX_EDIT_BYTES = 512L * 1024
 private const val EDITOR_ROW_BATCH = 4096
 /** Lines the caret may sit outside the window before the view follows it instead. */
 private const val EDITOR_CARET_MARGIN_LINES = 16
+/** Compose's Constraints reject a single dimension of 262144px, so the origin spacer is split. */
+private const val EDITOR_SPACER_CHUNK_PX = 200_000f
 
 internal enum class EditorCharset(val label: String, private val charsetName: String) {
     UTF8("UTF-8", "UTF-8"),
@@ -639,19 +641,49 @@ internal fun TextEditorScreen(
         loadState = EditorLoadState.READY
     }
 
-    // A width change rewraps every line, so both the measured row counts and the window's absolute
-    // origin have to be rebuilt from the new layout. Declared before the effect below because
-    // effects run in declaration order and this one does not suspend.
+    // A width change rewraps every line, so the row counts, the window's absolute origin and the
+    // scroll position have to be rebuilt together: keeping the scroll while yTop moves would leave
+    // the viewport inside the spacer. Declared before the collector below because effects run in
+    // declaration order, so the re-anchor lands before its first emission.
     LaunchedEffect(fieldWidthPx) {
         if (loadState != EditorLoadState.READY || fieldWidthPx <= 0f || rowCounts.size == 0) {
             return@LaunchedEffect
         }
-        val startLine = window.startLine
+        val rowHeight = lineHeightPx.toDouble()
+        val offset = scrollState.value.toDouble()
+        // The logical line at the top of the viewport under the old wrapping: what the reader is
+        // actually looking at, and the only position worth preserving across a rewrap.
+        val anchor = if (window.isEmpty || rowCounts[window.startLine] == 0) {
+            window.startLine
+        } else {
+            lineAtY(rowCounts.counts, window.startLine, yTop, offset, rowHeight)
+        }
+        var anchorY = yTop
+        var at = window.startLine
+        while (at > anchor) {
+            at--
+            anchorY -= maxOf(1, rowCounts[at]) * rowHeight
+        }
+        while (at < anchor) {
+            anchorY += maxOf(1, rowCounts[at]) * rowHeight
+            at++
+        }
+        val relative = offset - anchorY
+
         rowCounts.reset(rowCounts.size)
-        ensureRows(0, startLine)
-        var y = 0.0
-        for (line in 0 until startLine) y += maxOf(1, rowCounts[line]) * lineHeightPx
-        yTop = y
+        ensureRows(0, anchor)
+        var newAnchorY = 0.0
+        for (line in 0 until anchor) newAnchorY += maxOf(1, rowCounts[line]) * rowHeight
+        rewindow(anchor, newAnchorY, cursorLine)
+        val target = (newAnchorY + relative).roundToInt().coerceAtLeast(0)
+        if (scrollState.maxValue < target) {
+            // The spacer just changed height; scrollTo would clamp to the range laid out so far.
+            withTimeoutOrNull(1_000) {
+                snapshotFlow { scrollState.maxValue }.first { it >= target }
+            }
+        }
+        val clamped = target.coerceAtMost(scrollState.maxValue)
+        if (clamped != scrollState.value) scrollState.scrollTo(clamped)
     }
 
     LaunchedEffect(loadState, viewportHeight, viewportWidth, fieldWidthPx) {
@@ -710,11 +742,14 @@ internal fun TextEditorScreen(
                     }
                     if (!internalMove) revealLine(caretLine)
                 } else if (scrolled && (caretLine < window.startLine || caretLine >= window.endLine)) {
-                    // Scrolling left the caret behind: follow what is on screen instead of growing
-                    // the window across the document to keep it.
-                    val relocated = lineStartOffset(text, topLine)
-                    internalCaret = relocated
-                    selection = TextRange(relocated)
+                    // Scrolling left a collapsed caret behind: follow what is on screen instead of
+                    // growing the window across the document to keep it. A noncollapsed selection
+                    // belongs to the document rather than the viewport, so it stays put here.
+                    if (selection.start == selection.end) {
+                        val relocated = lineStartOffset(text, topLine)
+                        internalCaret = relocated
+                        selection = TextRange(relocated)
+                    }
                 }
             }
     }
@@ -1032,7 +1067,14 @@ internal fun TextEditorScreen(
                             .padding(start = gutterWidth)
                             .verticalScroll(scrollState),
                     ) {
-                        Spacer(modifier = Modifier.height(with(density) { yTop.toFloat().toDp() }))
+                        // Compose's Constraints reject a single height of 262144px, so the window's
+                        // absolute origin is laid out as several bounded spacers instead of one.
+                        var originLeft = yTop
+                        while (originLeft > EDITOR_SPACER_CHUNK_PX) {
+                            Spacer(modifier = Modifier.height(with(density) { EDITOR_SPACER_CHUNK_PX.toDp() }))
+                            originLeft -= EDITOR_SPACER_CHUNK_PX
+                        }
+                        Spacer(modifier = Modifier.height(with(density) { originLeft.toFloat().toDp() }))
                         Box {
                             // Validation and placement must read the same layout: onTextLayout can
                             // swap textLayout for a shorter one between the two reads.
@@ -1074,7 +1116,34 @@ internal fun TextEditorScreen(
                                     val nextComposing = next.composition?.let {
                                         TextRange(window.startOffset + it.start, window.startOffset + it.end)
                                     }
-                                    if (edited.text != text) {
+                                    val spansOutside = selection.start != selection.end &&
+                                        (selection.start < window.startOffset ||
+                                            selection.end > window.endOffset)
+                                    if (spansOutside && next.text != windowText) {
+                                        // The field only holds the clamped slice of a selection that
+                                        // reaches outside the window, so the edit belongs to the
+                                        // document selection: replacing it is what the clamped
+                                        // caret cannot say, and the caret jump below follows.
+                                        val inserted = editorInsertedText(windowText, next.text)
+                                        val replaced = text.replaceRange(
+                                            selection.start,
+                                            selection.end,
+                                            inserted,
+                                        )
+                                        if (replaced != text) {
+                                            dirty = true
+                                            val docComposing = if (next.composition != null) {
+                                                TextRange(selection.start, selection.start + inserted.length)
+                                            } else {
+                                                null
+                                            }
+                                            commitDocument(
+                                                replaced,
+                                                TextRange(selection.start + inserted.length),
+                                                docComposing,
+                                            )
+                                        }
+                                    } else if (edited.text != text) {
                                         dirty = true
                                         commitDocument(
                                             edited.text,
