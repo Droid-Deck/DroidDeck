@@ -2268,7 +2268,6 @@
     <string name="adbpair_waiting_text">Slå på trådløs feilsøking, og trykk så på «Par enhet med koblingskode».</string>
     <string name="adbpair_waiting_long">Slå på trådløs feilsøking, og trykk så på «Par enhet med koblingskode». Hold deg i Innstillinger: koden kommer i denne varslingen.</string>
     <string name="adbpair_code_label">6-tallers koblingskode</string>
-    <string name="adbpair_code_hint">Trykk på Skriv inn kode og skriv de 6 tallene som vises i Innstillinger.</string>
     <string name="adbpair_title_code">Skriv inn Wi-Fi-koblingskoden</string>
     <string name="adbpair_title_retry">Prøv koden igjen</string>
     <string name="adbpair_enter_code">Skriv inn kode</string>

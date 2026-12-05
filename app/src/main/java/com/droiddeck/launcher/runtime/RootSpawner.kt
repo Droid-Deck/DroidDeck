@@ -142,11 +142,11 @@ object RootSpawner {
                     while (true) {
                         val kind = input.readUnsignedByte()
                         val body = ByteArray(input.readInt()).also { input.readFully(it) }
-                        if (kind == 'S'.code) String(body).trim().toIntOrNull()?.let { signal(pid, it) }
+                        if (kind == 'S'.code && pid > 1 && process.isAlive) String(body).trim().toIntOrNull()?.let { signal(pid, it) }
                     }
                 } catch (e: IOException) {
                 }
-                if (process.isAlive) {
+                if (pid > 1 && process.isAlive) {
                     Log.i(TAG, "root $id: its caller is gone; stopping it")
                     signal(pid, android.system.OsConstants.SIGHUP)
                     android.os.Process.sendSignal(pid, android.system.OsConstants.SIGQUIT)
@@ -178,7 +178,7 @@ object RootSpawner {
                 if (pid !in tree && (parent == top || parent in tree)) { tree.add(pid); grew = true }
             }
         }
-        tree.forEach { runCatching { android.os.Process.sendSignal(it, signal) } }
+        (tree + top).forEach { runCatching { android.os.Process.sendSignal(it, signal) } }
     }
 
     private fun frame(out: DataOutputStream, kind: Char, payload: ByteArray) {

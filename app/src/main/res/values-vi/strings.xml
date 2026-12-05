@@ -2244,7 +2244,6 @@
     <string name="adbpair_waiting_text">Bật Gỡ lỗi qua mạng không dây, rồi nhấn “Pair device with pairing code”.</string>
     <string name="adbpair_waiting_long">Bật Gỡ lỗi qua mạng không dây, rồi nhấn “Pair device with pairing code”. Ở lại trong Settings: mã sẽ hiện trong thông báo này.</string>
     <string name="adbpair_code_label">Mã ghép nối 6 số</string>
-    <string name="adbpair_code_hint">Nhấn Enter code và nhập 6 số hiện trong Settings.</string>
     <string name="adbpair_title_code">Nhập mã ghép nối Wi-Fi</string>
     <string name="adbpair_title_retry">Thử lại mã</string>
     <string name="adbpair_enter_code">Nhập mã</string>

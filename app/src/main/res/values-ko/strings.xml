@@ -2244,7 +2244,6 @@
     <string name="adbpair_waiting_text">무선 디버깅을 켠 다음 “페어링 코드로 기기 페어링”을 탭하세요.</string>
     <string name="adbpair_waiting_long">무선 디버깅을 켠 다음 “페어링 코드로 기기 페어링”을 탭하세요. 코드는 이 알림에 입력하므로 설정 화면에 머물러 있으세요.</string>
     <string name="adbpair_code_label">6자리 페어링 코드</string>
-    <string name="adbpair_code_hint">\"코드 입력\"을 탭하고 설정에 표시된 6자리 숫자를 입력하세요.</string>
     <string name="adbpair_title_code">Wi-Fi 페어링 코드 입력</string>
     <string name="adbpair_title_retry">코드를 다시 입력하세요</string>
     <string name="adbpair_enter_code">코드 입력</string>

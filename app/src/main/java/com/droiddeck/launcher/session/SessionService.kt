@@ -875,8 +875,10 @@ class SessionService : Service() {
         val uncounted = com.droiddeck.launcher.runtime.GuestWorkers.runsInWorker(pid)
         SessionEvents.record("guest.worker", mapOf("handoff" to uncounted))
         synchronized(stopLock) {
-            if (gen == sessionGen && SessionState.running)
+            if (gen == sessionGen && SessionState.running) {
                 com.droiddeck.launcher.runtime.GuestWorkers.sessionRootUncounted = uncounted
+                if (pid > 1) DeviceReport.write(this, File(sessionDir, "device.txt"), SessionState.mode)
+            }
         }
         if (pid > 1) {
             SessionEvents.guestStarted(pid)

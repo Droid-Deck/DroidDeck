@@ -2260,7 +2260,6 @@
     <string name="adbpair_waiting_text">Kablosuz hata ayıklamayı açın, sonra “Eşleştirme koduyla cihaz eşle” seçeneğine dokunun.</string>
     <string name="adbpair_waiting_long">Kablosuz hata ayıklamayı açın, sonra “Eşleştirme koduyla cihaz eşle” seçeneğine dokunun. Ayarlar\'dan çıkmayın: kod bu bildirime gelir.</string>
     <string name="adbpair_code_label">6 haneli eşleştirme kodu</string>
-    <string name="adbpair_code_hint">Kodu gir\'e dokunun ve Ayarlar\'da gösterilen 6 haneyi yazın.</string>
     <string name="adbpair_title_code">Wi-Fi eşleştirme kodunu girin</string>
     <string name="adbpair_title_retry">Kodu yeniden deneyin</string>
     <string name="adbpair_enter_code">Kodu gir</string>

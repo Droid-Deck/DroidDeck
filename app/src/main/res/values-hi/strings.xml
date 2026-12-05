@@ -2268,7 +2268,6 @@
     <string name="adbpair_waiting_text">वायरलेस डीबगिंग चालू करें, फिर “Pair device with pairing code” पर टैप करें।</string>
     <string name="adbpair_waiting_long">वायरलेस डीबगिंग चालू करें, फिर “Pair device with pairing code” पर टैप करें। Settings में बने रहें: कोड इस नोटिफ़िकेशन में आता है।</string>
     <string name="adbpair_code_label">6 अंकों का पेयरिंग कोड</string>
-    <string name="adbpair_code_hint">Enter code पर टैप करें और Settings में दिखाए गए 6 अंक टाइप करें।</string>
     <string name="adbpair_title_code">Wi-Fi पेयरिंग कोड डालें</string>
     <string name="adbpair_title_retry">कोड फिर से आज़माएं</string>
     <string name="adbpair_enter_code">कोड डालें</string>

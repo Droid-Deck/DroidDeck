@@ -2244,7 +2244,6 @@
     <string name="adbpair_waiting_text">Aktifkan Debugging nirkabel, lalu ketuk “Pasangkan perangkat dengan kode pemasangan”.</string>
     <string name="adbpair_waiting_long">Aktifkan Debugging nirkabel, lalu ketuk “Pasangkan perangkat dengan kode pemasangan”. Tetap di Setelan: kodenya akan muncul di notifikasi ini.</string>
     <string name="adbpair_code_label">Kode pemasangan 6 digit</string>
-    <string name="adbpair_code_hint">Ketuk Masukkan kode dan ketikkan 6 digit yang ditampilkan di Setelan.</string>
     <string name="adbpair_title_code">Masukkan kode pemasangan Wi-Fi</string>
     <string name="adbpair_title_retry">Coba kode lagi</string>
     <string name="adbpair_enter_code">Masukkan kode</string>

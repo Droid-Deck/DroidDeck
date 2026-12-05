@@ -2293,7 +2293,6 @@
     <string name="adbpair_waiting_text">Activează Depanarea wireless, apoi apasă „Asociază dispozitivul cu un cod de asociere”.</string>
     <string name="adbpair_waiting_long">Activează Depanarea wireless, apoi apasă „Asociază dispozitivul cu un cod de asociere”. Rămâi în Setări: codul apare în această notificare.</string>
     <string name="adbpair_code_label">Cod de asociere din 6 cifre</string>
-    <string name="adbpair_code_hint">Apasă Introdu codul și scrie cele 6 cifre arătate în Setări.</string>
     <string name="adbpair_title_code">Introdu codul de asociere Wi-Fi</string>
     <string name="adbpair_title_retry">Încearcă codul din nou</string>
     <string name="adbpair_enter_code">Introdu codul</string>

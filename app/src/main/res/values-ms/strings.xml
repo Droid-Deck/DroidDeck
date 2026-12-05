@@ -2244,7 +2244,6 @@
     <string name="adbpair_waiting_text">Hidupkan Debugging Wayarles, kemudian ketik “Gandingkan peranti dengan kod gandingan”.</string>
     <string name="adbpair_waiting_long">Hidupkan Debugging Wayarles, kemudian ketik “Gandingkan peranti dengan kod gandingan”. Kekal dalam Tetapan: kod akan masuk dalam pemberitahuan ini.</string>
     <string name="adbpair_code_label">Kod gandingan 6 digit</string>
-    <string name="adbpair_code_hint">Ketik Masukkan kod dan taip 6 digit yang dipaparkan dalam Tetapan.</string>
     <string name="adbpair_title_code">Masukkan kod gandingan Wi-Fi</string>
     <string name="adbpair_title_retry">Cuba kod itu sekali lagi</string>
     <string name="adbpair_enter_code">Masukkan kod</string>

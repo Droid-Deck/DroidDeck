@@ -28,7 +28,7 @@ BIN_DIR = os.path.dirname(os.path.abspath(__file__))
 PRELOADS = "/usr/local/lib/droiddeck-fex"
 URUNTIME = "/usr/local/lib/droiddeck/uruntime"
 DWARFSEXTRACT = "/usr/local/lib/droiddeck/dwarfsextract"
-HOST_PRELOAD = "/etc/ld.so.preload"
+HOST_PRELOAD = "/etc/droiddeck/native-preload"
 FEX_APPID = "3127680"
 OWN_FEX = "/usr/local"
 OWN_FEX_TAG = os.path.join(OWN_FEX, "share", "fex-emu", ".droiddeck-tag")
@@ -423,7 +423,7 @@ def build_rootfs(base, provider):
 
 def host_preloads():
     listed = read_text(HOST_PRELOAD) or ""
-    return [name for name in PRELOAD_NAMES if name in listed]
+    return [name for name in PRELOAD_NAMES if "/usr/local/lib/" + name in listed.splitlines()]
 
 
 def install_preloads(root):

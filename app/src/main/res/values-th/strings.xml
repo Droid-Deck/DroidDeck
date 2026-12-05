@@ -2244,7 +2244,6 @@
     <string name="adbpair_waiting_text">เปิด Wireless debugging แล้วแตะ “Pair device with pairing code”</string>
     <string name="adbpair_waiting_long">เปิด Wireless debugging แล้วแตะ “Pair device with pairing code” อยู่ในการตั้งค่าต่อไป: รหัสจะอยู่ในการแจ้งเตือนนี้</string>
     <string name="adbpair_code_label">รหัสจับคู่ 6 หลัก</string>
-    <string name="adbpair_code_hint">แตะกรอกรหัสแล้วพิมพ์ตัวเลข 6 หลักที่แสดงในการตั้งค่า</string>
     <string name="adbpair_title_code">กรอกรหัสจับคู่ Wi-Fi</string>
     <string name="adbpair_title_retry">ลองกรอกรหัสอีกครั้ง</string>
     <string name="adbpair_enter_code">กรอกรหัส</string>

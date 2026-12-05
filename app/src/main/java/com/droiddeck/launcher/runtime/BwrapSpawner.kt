@@ -415,8 +415,7 @@ object BwrapSpawner {
         val need = glibcMinor(hook, GLIBC_NEED) { it.maxOrNull() } ?: return null
         val have = glibcMinor(libc, GLIBC_RELEASE) { it.firstOrNull() } ?: return null
         if (have < need) {
-            Log.i(TAG, "native userland: this runtime's glibc 2.$have cannot load the hook (2.$need)")
-            return null
+            throw IOException("This Flatpak runtime uses glibc 2.$have. Update the application or runtime to one with glibc 2.$need or newer.")
         }
         for (file in listOf(loader, libc)) {
             val key = "${file.path}:${file.length()}:${file.lastModified()}"

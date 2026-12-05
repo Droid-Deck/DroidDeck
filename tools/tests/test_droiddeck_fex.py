@@ -47,7 +47,7 @@ class FexTestCase(unittest.TestCase):
             "STATUS_FILE": str(state / "status.json"),
             "WANTED": str(self.home / ".config/droiddeck/fex-wanted"),
             "PRELOADS": str(self.tmp / "preloads"),
-            "HOST_PRELOAD": str(self.tmp / "ld.so.preload"),
+            "HOST_PRELOAD": str(self.tmp / "native-preload"),
             "DEVICE_FONTS": str(self.tmp / "android-fonts"),
             "FONT_RULES": str(self.tmp / "66-droiddeck-device-fonts.conf"),
             "OWN_FEX": str(self.tmp / "own"),
@@ -318,7 +318,7 @@ class PrepareTest(FexTestCase):
             for name in ("libddsession.so", "libfakeinput.so"):
                 self.write(self.tmp / "preloads" / arch / name, arch.encode() + name.encode())
         self.write(self.tmp / "preloads/x86_64/libvulkan-thunk.so", b"pin")
-        self.write(self.tmp / "ld.so.preload", "/usr/local/lib/libddsession.so\n/usr/local/lib/libfakeinput.so\n")
+        self.write(self.tmp / "native-preload", "/usr/local/lib/libddsession.so\n/usr/local/lib/libfakeinput.so\n")
         FEX["install_preloads"](str(root))
         self.assertEqual((root / "lib/x86_64-linux-gnu/droiddeck/vulkan/libvulkan.so.1").read_bytes(), b"pin")
         self.assertEqual(os.readlink(root / "lib/x86_64-linux-gnu/droiddeck/vulkan/libvulkan.so"), "libvulkan.so.1")
@@ -327,7 +327,7 @@ class PrepareTest(FexTestCase):
         self.assertEqual((root / "lib/i386-linux-gnu/droiddeck/libfakeinput.so").read_bytes(), b"i386libfakeinput.so")
         self.assertEqual((root / "etc/asound.conf").read_text(),
                          "pcm.!default {\n    type pulse\n}\nctl.!default {\n    type pulse\n}\n")
-        self.write(self.tmp / "ld.so.preload", "/usr/local/lib/libddsession.so\n")
+        self.write(self.tmp / "native-preload", "/usr/local/lib/libddsession.so\n")
         FEX["install_preloads"](str(root))
         self.assertEqual((root / "etc/ld.so.preload").read_text(), "/usr/$LIB/droiddeck/libddsession.so\n")
 

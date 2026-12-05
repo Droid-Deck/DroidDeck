@@ -2318,7 +2318,6 @@
     <string name="adbpair_waiting_text">Zapněte bezdrátové ladění a pak klepněte na „Párování zařízení pomocí párovacího kódu“.</string>
     <string name="adbpair_waiting_long">Zapněte bezdrátové ladění a pak klepněte na „Párování zařízení pomocí párovacího kódu“. Zůstaňte v Nastavení: kód se zobrazí v tomto oznámení.</string>
     <string name="adbpair_code_label">6místný párovací kód</string>
-    <string name="adbpair_code_hint">Klepněte na Zadat kód a napište 6 číslic zobrazených v Nastavení.</string>
     <string name="adbpair_title_code">Zadejte párovací kód Wi-Fi</string>
     <string name="adbpair_title_retry">Zkusit kód znovu</string>
     <string name="adbpair_enter_code">Zadat kód</string>

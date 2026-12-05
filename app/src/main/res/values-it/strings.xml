@@ -2284,7 +2284,6 @@
     <string name="adbpair_waiting_text">Attiva Debug wireless, poi tocca “Accoppia dispositivo con codice di accoppiamento”.</string>
     <string name="adbpair_waiting_long">Attiva Debug wireless, poi tocca “Accoppia dispositivo con codice di accoppiamento”. Resta in Impostazioni: il codice va inserito in questa notifica.</string>
     <string name="adbpair_code_label">Codice di accoppiamento a 6 cifre</string>
-    <string name="adbpair_code_hint">Tocca Inserisci codice e digita le 6 cifre mostrate in Impostazioni.</string>
     <string name="adbpair_title_code">Inserisci il codice di accoppiamento Wi-Fi</string>
     <string name="adbpair_title_retry">Riprova con il codice</string>
     <string name="adbpair_enter_code">Inserisci codice</string>

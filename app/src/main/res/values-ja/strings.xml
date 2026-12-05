@@ -2244,7 +2244,6 @@
     <string name="adbpair_waiting_text">ワイヤレスデバッグをオンにして、「ペアリングコードでデバイスをペア設定」をタップしてください。</string>
     <string name="adbpair_waiting_long">ワイヤレスデバッグをオンにして、「ペアリングコードでデバイスをペア設定」をタップしてください。設定画面のままにしてください：コードはこの通知に入力します。</string>
     <string name="adbpair_code_label">6桁のペアリングコード</string>
-    <string name="adbpair_code_hint">「コードを入力」をタップし、設定に表示された6桁の数字を入力してください。</string>
     <string name="adbpair_title_code">Wi-Fiペアリングコードを入力</string>
     <string name="adbpair_title_retry">コードをもう一度入力</string>
     <string name="adbpair_enter_code">コードを入力</string>

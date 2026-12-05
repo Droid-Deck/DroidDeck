@@ -2368,7 +2368,6 @@
     <string name="adbpair_waiting_text">فعِّل تصحيح الأخطاء اللاسلكي، ثم اضغط على «إقران الجهاز برمز الإقران».</string>
     <string name="adbpair_waiting_long">فعِّل تصحيح الأخطاء اللاسلكي، ثم اضغط على «إقران الجهاز برمز الإقران». ابقَ في الإعدادات: يُكتب الرمز في هذا الإشعار.</string>
     <string name="adbpair_code_label">رمز الإقران المكوَّن من 6 أرقام</string>
-    <string name="adbpair_code_hint">اضغط على «إدخال الرمز» وأدخِل الأرقام الستة الظاهرة في الإعدادات.</string>
     <string name="adbpair_title_code">أدخِل رمز إقران Wi-Fi</string>
     <string name="adbpair_title_retry">أعِد تجربة الرمز</string>
     <string name="adbpair_enter_code">إدخال الرمز</string>

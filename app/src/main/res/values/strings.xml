@@ -1444,7 +1444,7 @@
     </plurals>
     <string name="gate_notifications_toast">The pairing code goes in a notification. Turn on notifications for DroidDeck, then try again.</string>
     <string name="gate_open_dev">Open Developer options</string>
-    <string name="gate_step3">Type the code into the DroidDeck notification</string>
+    <string name="gate_step3">Tap ▼ to keep the keypad open. Swipe down if it closes.</string>
     <string name="pairguide_build_number">In About phone, tap Build number 7 times</string>
     <string name="pairguide_wireless">Turn on Wireless debugging</string>
     <string name="pairguide_pair">Open Wireless debugging, then tap “Pair device with pairing code”</string>
@@ -2593,10 +2593,11 @@
     <string name="adbpair_waiting_text">Turn on Wireless debugging, then tap “Pair device with pairing code”.</string>
     <string name="adbpair_waiting_long">Turn on Wireless debugging, then tap “Pair device with pairing code”. Stay in Settings: the code goes in this notification.</string>
     <string name="adbpair_code_label">6-digit pairing code</string>
-    <string name="adbpair_code_hint">Tap Enter code and type the 6 digits shown in Settings.</string>
+    <string name="adbpair_keypad_entered">%1$d of 6 digits entered</string>
+    <string name="adbpair_keypad_delete">Delete last digit</string>
     <string name="adbpair_title_code">Enter the Wi-Fi pairing code</string>
     <string name="adbpair_title_retry">Try the code again</string>
-    <string name="adbpair_enter_code">Enter code</string>
+    <string name="adbpair_enter_code">Tap ✓ to pair</string>
     <string name="adbpair_paired">Wireless debugging paired</string>
     <string name="adbpair_return_to_app">Tap to return to DroidDeck.</string>
     <string name="adbpair_title_failed">Wireless debugging setup stopped</string>

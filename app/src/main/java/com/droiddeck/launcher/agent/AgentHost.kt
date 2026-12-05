@@ -395,7 +395,8 @@ object AgentHost {
             // Without a session nothing else keeps the userland's resolver current.
             runCatching { com.droiddeck.launcher.runtime.LinuxNetworkLinkComponent(app, LinuxRuntime.rootDir(app)).publish() }
             val child = try {
-                guest(app, command, workdir).start()
+                guest(app, command, workdir,
+                    appUser = current === ClaudeCode && !options.plan && options.permission == AgentHarness.FULL).start()
             } catch (e: Exception) {
                 Log.w(TAG, "could not start ${current.name}", e)
                 main.post { if (generation == gen) finish(app, e.message ?: "could not start") }
@@ -546,7 +547,7 @@ object AgentHost {
         state = if (installed) State.IDLE else State.MISSING
     }
 
-    fun guest(app: Context, command: List<String>, workdir: String = "/root", connectAdb: Boolean = true): ProcessBuilder {
+    fun guest(app: Context, command: List<String>, workdir: String = "/root", connectAdb: Boolean = true, appUser: Boolean = false): ProcessBuilder {
         val adb = AgentAdb.prepare(app)
         val env = listOf(
             "/usr/bin/env", "HOME=/root", "PATH=$GUEST_PATH", "LANG=C.UTF-8",
@@ -562,7 +563,9 @@ object AgentHost {
         val root = LinuxRuntime.rootDir(app)
         val mounts = LinuxRuntime.binds(app, null, null, LinuxRuntime.sharedStorage(app), null)
         return com.droiddeck.launcher.runtime.NativeGuest.processBuilder(app, root, mounts, env + shell + command)
-            .redirectErrorStream(true)
+            .redirectErrorStream(true).apply {
+                if (appUser) environment()["DDNATV_USER"] = "app"
+            }
     }
 
     fun guestFileExists(context: Context, path: String): Boolean {
