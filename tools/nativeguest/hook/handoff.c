@@ -665,6 +665,10 @@ static void ddh_linger_note(const char *what, long value) {
     if (len > 0) ddh_log(debug, text, (size_t)len);
 }
 
+// Set while this process lingers. A session snapshot leaves such a process out: the program has exited, and
+// what it waits for (the cgroup of its worker) is not what a restored session has.
+__attribute__((visibility("default"))) volatile int ddnatv_lingering;
+
 // Android kills every process in a worker's cgroup when the worker's own process ends: a program's
 // daemon (wineserver forks it and exits) or a job it left running would die with it. So the program's
 // process stays, as if it had exited (no fds but the worker's binder, no signals), until they are gone.
@@ -700,6 +704,7 @@ static void ddh_linger(int flush) {
     sigfillset(&all);
     sigprocmask(SIG_SETMASK, &all, NULL);
     close_range(0, ~0U, 0);
+    ddnatv_lingering = 1;
     while (member > 0) {
         while (syscall(SYS_wait4, -1, NULL, WNOHANG, NULL) > 0) {
         }

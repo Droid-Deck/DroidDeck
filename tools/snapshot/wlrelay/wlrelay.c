@@ -132,6 +132,10 @@ struct conn {
   uint32_t nc2u, nu2c, u_hint;
   struct rec head;  // circular list of kept requests
   int replaying;
+  // Keyboard and pointer focus the new compositor gave during the replay, passed on once it is done: the
+  // client may have heard a leave when the old one went (gamescope then drops every key).
+  uint32_t *focus[32];
+  int nfocus;
   int generation;   // connections made upstream
   time_t lost_at;
 };
@@ -521,7 +525,7 @@ static uint32_t cl_of(struct conn *k, uint32_t u) {
 /* ------------------------------------------------------------- requests */
 
 static const struct wlp_iface *iface_wl_display, *iface_wl_registry, *iface_wl_callback, *iface_wl_surface, *iface_wl_buffer,
-    *iface_feedback;
+    *iface_feedback, *iface_wl_keyboard, *iface_wl_pointer;
 
 static void client_destroyed(struct conn *k, struct obj *o) {
   o->alive = 0;
@@ -819,11 +823,18 @@ static int replay_roundtrip(struct conn *k, struct obj *registry, struct fresh *
         fresh[(*nfresh)++].used = 0;
       }
       // Events for the relay's replay (configures, output and seat state, delete_id) are dropped:
-      // the client already knows the state they describe.
+      // the client already knows the state they describe. Focus is kept for afterwards.
       at += size;
       int drop[16];
       int nf = 0;
       const struct obj *o = obj_get(k, cl_of(k, m[0]));
+      int focus = o && ((o->iface == iface_wl_keyboard && (op == 1 || op == 2 || op == 4)) ||
+                        (o->iface == iface_wl_pointer && (op == 0 || op == 1)));
+      if (focus && k->nfocus < (int)(sizeof(k->focus) / sizeof(k->focus[0]))) {
+        uint32_t *copy = malloc(size);
+        memcpy(copy, m, size);
+        k->focus[k->nfocus++] = copy;
+      }
       if (o && o->iface && op < (uint32_t)o->iface->nev) {
         struct parsed p;
         if (parse(&o->iface->ev[op], m, size / 4, &p) == 0) nf = p.nfds;
@@ -959,6 +970,12 @@ static int replay(struct conn *k) {
   free(made);
   int rt = replay_roundtrip(k, NULL, NULL, NULL);
   k->replaying = 0;
+  for (int i = 0; i < k->nfocus; i++) {
+    on_event(k, k->focus[i], (k->focus[i][1] >> 16) / 4, NULL, 0);
+    free(k->focus[i]);
+  }
+  if (k->nfocus) say("passed on %d keyboard and pointer focus events", k->nfocus);
+  k->nfocus = 0;
   // Complete what the client was waiting for from the old compositor.
   uint32_t now = (uint32_t)time(NULL);
   int answered = 0, released = 0;
@@ -1089,6 +1106,8 @@ int main(int argc, char **argv) {
   iface_wl_surface = wlp_find("wl_surface");
   iface_wl_buffer = wlp_find("wl_buffer");
   iface_feedback = wlp_find("wp_presentation_feedback");
+  iface_wl_keyboard = wlp_find("wl_keyboard");
+  iface_wl_pointer = wlp_find("wl_pointer");
   const char *dir = getenv("XDG_RUNTIME_DIR");
   struct sockaddr_un a = {.sun_family = AF_UNIX};
   if (argv[1][0] == '/') snprintf(a.sun_path, sizeof(a.sun_path), "%s", argv[1]);

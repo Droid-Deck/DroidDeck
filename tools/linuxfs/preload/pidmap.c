@@ -19,6 +19,7 @@
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
+#include <sys/uio.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -193,6 +194,16 @@ int prlimit64(pid_t pid, __rlimit_resource_t resource, const struct rlimit64 *ne
   NEXT(prlimit64);
   return next_prlimit64((pid_t)pm_pid_arg(pid), resource, new, old);
 }
+ssize_t process_vm_readv(pid_t pid, const struct iovec *local, unsigned long liovcnt, const struct iovec *remote,
+                         unsigned long riovcnt, unsigned long flags) {
+  NEXT(process_vm_readv);
+  return next_process_vm_readv((pid_t)pm_pid_arg(pid), local, liovcnt, remote, riovcnt, flags);
+}
+
+// A pid argument for the kernel, for the preload's other overrides (vmwrite.c).
+long dd_pid_arg(long pid) __attribute__((visibility("hidden")));
+long dd_pid_arg(long pid) { return pm_pid_arg(pid); }
+
 int pidfd_open(pid_t pid, unsigned int flags) {
   NEXT(pidfd_open);
   return next_pidfd_open((pid_t)pm_pid_arg(pid), flags);
@@ -248,8 +259,22 @@ int dd_pid_syscall(long number, const long *args, long *ret) {
     case SYS_sched_getscheduler:
     case SYS_sched_setparam:
     case SYS_sched_getparam:
+    case SYS_sched_setattr:
+    case SYS_sched_getattr:
+    case SYS_sched_rr_get_interval:
     case SYS_prlimit64:
+    case SYS_process_vm_readv:
+    case SYS_process_vm_writev:
+    case SYS_get_robust_list:
+    case SYS_getpgid:
+    case SYS_getsid:
       *ret = pm_ret(pm_raw(number, pm_pid_arg(args[0]), args[1], args[2], args[3], args[4], args[5]));
+      return 1;
+    case SYS_setpgid:
+      *ret = pm_ret(pm_raw(number, pm_pid_arg(args[0]), pm_pid_arg(args[1]), args[2], args[3], args[4], args[5]));
+      return 1;
+    case SYS_ptrace:
+      *ret = pm_ret(pm_raw(number, args[0], pm_pid_arg(args[1]), args[2], args[3], args[4], args[5]));
       return 1;
   }
   return 0;
@@ -327,6 +352,9 @@ __attribute__((constructor)) static void pm_init(void) {
 }
 
 #else  // snapshots are arm64 only
+
+long dd_pid_arg(long pid) __attribute__((visibility("hidden")));
+long dd_pid_arg(long pid) { return pid; }
 
 int dd_pid_syscall(long number, const long *args, long *ret) __attribute__((visibility("hidden")));
 int dd_pid_syscall(long number, const long *args, long *ret) {
