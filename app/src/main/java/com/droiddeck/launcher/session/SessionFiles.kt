@@ -25,8 +25,8 @@ object SessionFiles {
     private const val STAGED_LEDGER = "usr/local/.droiddeck-staged"
     internal const val LSE_EMU = "usr/local/lib/droiddeck-lse/liblse_emu.so"
 
-    internal fun lsePreload(lacksAtomics: Boolean, staged: Boolean): String =
-        if (lacksAtomics && staged) "/$LSE_EMU\n" else ""
+    internal fun lsePreload(lacksAtomics: Boolean, staged: Boolean, lseEmu: String? = null): String =
+        if (lacksAtomics && staged && lseEmu != "0") "/$LSE_EMU\n" else ""
     private const val IME_MANIFEST = "usr/local/share/droiddeck/ime-files.json"
     private const val IME_DEFAULT_MODE = 420
     val DIRECTAUDIO_SETS = arrayOf("linux-wine11", "linux-wine11-systhread")
@@ -108,9 +108,10 @@ object SessionFiles {
 
     private val STAGE_LOCK = Any()
 
-    fun stage(context: Context, root: File, startsSession: Boolean = false) = synchronized(STAGE_LOCK) { stageNow(context, root, startsSession) }
+    fun stage(context: Context, root: File, startsSession: Boolean = false, lseEmu: String? = null) =
+        synchronized(STAGE_LOCK) { stageNow(context, root, startsSession, lseEmu) }
 
-    private fun stageNow(context: Context, root: File, startsSession: Boolean) {
+    private fun stageNow(context: Context, root: File, startsSession: Boolean, lseEmu: String?) {
         if (DesktopCatalog.desktopInstalled(root) && !DesktopCatalog.desktopFromPack(root)) try { DesktopCatalog.cleanLegacy(context) }
         catch (e: Exception) { Log.w(TAG, "LXQt cleanup will retry next session", e) }
         GameEnvironmentStore.publish(context)
@@ -349,7 +350,7 @@ object SessionFiles {
         stageImeFiles(context, root, ledger)
         ledger.save()
         for (old in arrayOf("aarch64-unix", "aarch64-windows", "i386-windows")) File(root, "$DIRECTAUDIO_DIR/lib/wine/$old").deleteRecursively()
-        val preload = StringBuilder(lsePreload(CpuFeatures.lacksAtomics, File(root, LSE_EMU).isFile))
+        val preload = StringBuilder(lsePreload(CpuFeatures.lacksAtomics, File(root, LSE_EMU).isFile, lseEmu))
         preload.append("/usr/local/lib/libddsession.so\n")
         if (!File(Environment.getExternalStorageDirectory(), NO_PAD_SWITCH).exists()) {
             preload.append("/usr/local/lib/libfakeinput.so\n")

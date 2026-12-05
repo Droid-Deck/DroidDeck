@@ -1,6 +1,8 @@
 #define _GNU_SOURCE
 #include <pthread.h>
 #include <signal.h>
+#include <errno.h>
+#include <sched.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -72,6 +74,58 @@ static void app_sigill(int sig, siginfo_t *info, void *context) {
   (void)info;
   app_handler_ran = 1;
   ((ucontext_t *)context)->uc_mcontext.pc += 4;
+}
+
+static void simple_sigill(int sig) { (void)sig; }
+
+static void set_test_action(int variant) {
+  struct sigaction sa = {0};
+  sigemptyset(&sa.sa_mask);
+  if (variant == 0) {
+    sa.sa_handler = simple_sigill;
+    sigaddset(&sa.sa_mask, SIGUSR1);
+  } else {
+    sa.sa_sigaction = app_sigill;
+    sa.sa_flags = SA_SIGINFO;
+    sigaddset(&sa.sa_mask, SIGUSR2);
+  }
+  int attempt;
+  for (attempt = 0; attempt < 10000; attempt++) {
+    if (sigaction(SIGILL, &sa, NULL) == 0) return;
+    check(errno == ENOMEM, "unexpected action publication failure");
+    sched_yield();
+  }
+  check(0, "action slots stayed exhausted");
+}
+
+static void *replace_test_action(void *unused) {
+  (void)unused;
+  for (int i = 0; i < 4096; i++) set_test_action(i & 1);
+  return NULL;
+}
+
+static void *query_test_action(void *unused) {
+  (void)unused;
+  for (int i = 0; i < 4096; i++) {
+    struct sigaction sa;
+    check(sigaction(SIGILL, NULL, &sa) == 0, "query SIGILL action");
+    int a = sigismember(&sa.sa_mask, SIGUSR1);
+    int b = sigismember(&sa.sa_mask, SIGUSR2);
+    if (sa.sa_flags & SA_SIGINFO)
+      check(sa.sa_sigaction == app_sigill && !a && b, "coherent siginfo snapshot");
+    else
+      check(sa.sa_handler == simple_sigill && a && !b, "coherent simple snapshot");
+  }
+  return NULL;
+}
+
+static void check_reused_actions(void) {
+  set_test_action(0);
+  pthread_t threads[4];
+  for (int i = 0; i < 4; i++)
+    check(pthread_create(&threads[i], NULL, i < 2 ? replace_test_action : query_test_action, NULL) == 0,
+          "start action worker");
+  for (int i = 0; i < 4; i++) check(pthread_join(threads[i], NULL) == 0, "join action worker");
 }
 
 static __attribute__((noinline)) void single_forms(void) {
@@ -157,6 +211,7 @@ int main(int argc, char **argv) {
   __asm__ volatile("udf #0");
   check(app_handler_ran, "the program's own SIGILL handler still runs");
 
+  check_reused_actions();
   printf("lse ok\n");
   return 0;
 }

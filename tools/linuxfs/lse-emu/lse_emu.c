@@ -625,61 +625,56 @@ static void resolve(void) {
 
 static volatile int active, app_replaced;
 struct app_action { void *h; unsigned long f; sigset_t mask; int valid; };
-/* Readers copy snapshots while counted. Writers only recycle displaced
-   slots after all copies finish; handlers never allocate or wait for reclamation. */
+/* Retire a slot only after taking it out of current_app_action. A reader
+   that still holds it must have entered before that exchange. After claiming
+   the retired slot, a zero reader count therefore permits reuse. */
 #define APP_ACTION_SLOTS 256
+enum { ACTION_FREE, ACTION_IN_USE, ACTION_RETIRED };
 static struct app_action default_app_action;
 static struct app_action early_app_action;
 static struct app_action app_action_slots[APP_ACTION_SLOTS];
-static unsigned char app_action_state[APP_ACTION_SLOTS]; /* 0 free, 1 reserved, 2 published */
-static volatile unsigned int app_action_readers;
-static struct app_action *volatile current_app_action = &default_app_action;
+static unsigned char app_action_state[APP_ACTION_SLOTS];
+static unsigned int app_action_readers;
+static struct app_action *current_app_action = &default_app_action;
 struct ksa { void *h; unsigned long f; void *restorer; uint64_t mask; };
 static struct ksa early_previous;
 static volatile int early_saved_valid, early_disabled;
 static void load_app_action(struct app_action *out) {
-    __atomic_add_fetch(&app_action_readers, 1, __ATOMIC_ACQUIRE);
-    struct app_action *snapshot = __atomic_load_n(&current_app_action, __ATOMIC_ACQUIRE);
+    __atomic_add_fetch(&app_action_readers, 1, __ATOMIC_SEQ_CST);
+    struct app_action *snapshot = __atomic_load_n(&current_app_action, __ATOMIC_SEQ_CST);
     *out = *snapshot;
-    __atomic_sub_fetch(&app_action_readers, 1, __ATOMIC_RELEASE);
+    __atomic_sub_fetch(&app_action_readers, 1, __ATOMIC_SEQ_CST);
+}
+static void replace_app_action(struct app_action *next) {
+    struct app_action *old = __atomic_exchange_n(&current_app_action, next, __ATOMIC_SEQ_CST);
+    if (old != &default_app_action && old != &early_app_action) {
+        __atomic_store_n(&app_action_state[old - app_action_slots], ACTION_RETIRED, __ATOMIC_RELEASE);
+    }
 }
 static int publish_app_action(void *h, unsigned long flags, const sigset_t *mask, int valid) {
-    /* Reserve a private slot before writing it. Publishers never wait: a
-       nested SIGILL handler must be able to publish while an outer call is
-       suspended. */
-    int slot = -1;
-    for (int i = 0; i < APP_ACTION_SLOTS; i++) {
-        unsigned char expected = 0;
-        if (__atomic_compare_exchange_n(&app_action_state[i], &expected, 1, 0,
-                                        __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
-            slot = i;
-            break;
-        }
-    }
-    if (slot < 0 && __atomic_load_n(&app_action_readers, __ATOMIC_ACQUIRE) == 0) {
-        struct app_action *current = __atomic_load_n(&current_app_action, __ATOMIC_ACQUIRE);
+    /* Never wait for a suspended publisher or reader in a nested handler. */
+    for (int reclaim = 0; reclaim <= 1; reclaim++) {
+        unsigned char state = reclaim ? ACTION_RETIRED : ACTION_FREE;
         for (int i = 0; i < APP_ACTION_SLOTS; i++) {
-            if (&app_action_slots[i] == current) continue;
-            unsigned char expected = 2;
-            if (__atomic_compare_exchange_n(&app_action_state[i], &expected, 1, 0,
-                                            __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
-                slot = i;
-                break;
+            unsigned char expected = state;
+            if (__atomic_load_n(&app_action_state[i], __ATOMIC_RELAXED) != state ||
+                !__atomic_compare_exchange_n(&app_action_state[i], &expected, ACTION_IN_USE, 0,
+                                             __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) continue;
+            if (state == ACTION_RETIRED && __atomic_load_n(&app_action_readers, __ATOMIC_SEQ_CST) != 0) {
+                __atomic_store_n(&app_action_state[i], ACTION_RETIRED, __ATOMIC_RELEASE);
+                continue;
             }
+            struct app_action *next = &app_action_slots[i];
+            next->h = h; next->f = flags; next->mask = *mask; next->valid = valid;
+            replace_app_action(next);
+            return 0;
         }
     }
-    if (slot < 0) {
-        errno = ENOMEM;
-        return -1;
-    }
-    struct app_action *next = &app_action_slots[slot];
-    next->h = h; next->f = flags; next->mask = *mask; next->valid = valid;
-    __atomic_store_n(&current_app_action, next, __ATOMIC_RELEASE);
-    __atomic_store_n(&app_action_state[slot], 2, __ATOMIC_RELEASE);
-    return 0;
+    errno = ENOMEM;
+    return -1;
 }
 static void reset_app_action(void) {
-    __atomic_store_n(&current_app_action, &default_app_action, __ATOMIC_RELEASE);
+    replace_app_action(&default_app_action);
 }
 
 int sigaction(int sig, const struct sigaction *act, struct sigaction *old) {

@@ -104,8 +104,11 @@ object NativeGuest {
     private fun hostProgram(root: File, program: String): File = File(root, program.removePrefix("/"))
 
     /** The environment of the session process: the hook's root, the mounts proot used to make, the preload list. */
-    fun sessionEnvironment(root: File, binds: List<String>, program: String, hostname: String? = null): Map<String, String> {
-        val preload = preloadList(root)
+    fun sessionEnvironment(
+        root: File, binds: List<String>, program: String, hostname: String? = null, lseEmu: String? = null,
+    ): Map<String, String> {
+        val preload = preloadList(root).filterNot { lseEmu == "0" && it.substringAfterLast('/') == "liblse_emu.so" }
+        val lse = lseEmu ?: "1".takeIf { preload.any { it.substringAfterLast('/') == "liblse_emu.so" } }
         return linkedMapOf(
             "DDNATV_ROOT" to root.path,
             "DDNATV_EXEC" to execLoader.orEmpty(),
@@ -113,6 +116,7 @@ object NativeGuest {
             "DDNATV_HOSTNAME" to hostname.orEmpty(),
             "DDNATV_BINDS" to binds.joinToString("|") { if (it.contains(':')) it else "$it:$it" },
             "DDNATV_PRELOAD" to preload.joinToString(":"),
+            "LSE_EMU" to lse.orEmpty(),
             "LD_PRELOAD" to (preload.map { File(root, it.removePrefix("/")).path } + hook(root).path).joinToString(":"),
         ).filterValues { it.isNotEmpty() }
     }

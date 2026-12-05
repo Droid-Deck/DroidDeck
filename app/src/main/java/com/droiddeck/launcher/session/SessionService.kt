@@ -566,6 +566,7 @@ class SessionService : Service() {
             .onFailure { Log.w(TAG, "agent environment skipped", it) }
         val agentEnvironment = nextAgentEnvironment.getOrDefault(emptyList())
         val customEnvironment = extraEnv()
+        val lseEmu = (customEnvironment + agentEnvironment).lastOrNull { it.startsWith("LSE_EMU=") }?.substringAfter('=')
         try {
             if (systemVulkan) {
                 SystemVulkanDriver.prepare(this)
@@ -575,7 +576,7 @@ class SessionService : Service() {
                 }
                 pruneSystemVulkanRuntime()
             }
-            SessionFiles.stage(this, root, startsSession = true)
+            SessionFiles.stage(this, root, startsSession = true, lseEmu = lseEmu)
         } catch (error: Exception) {
             Log.e(TAG, "Could not prepare the session graphics runtime", error)
             failSession(gen, "GRAPHICS_RUNTIME_FAILED", getString(R.string.session_graphics_runtime_failed), -1)
@@ -830,7 +831,7 @@ class SessionService : Service() {
         if (drives > 0) Log.i(TAG, "$drives Wine drive links given their guest paths back")
         val hostEnv = if (nativeUserland) HostEnvironment().also { env ->
             Log.i(TAG, "native userland: no proot (${sessionBindSpecs.size} mounts)")
-            com.droiddeck.launcher.runtime.NativeGuest.sessionEnvironment(root, sessionBindSpecs, guest.first(), SessionPrefs.guestHostname(this))
+            com.droiddeck.launcher.runtime.NativeGuest.sessionEnvironment(root, sessionBindSpecs, guest.first(), SessionPrefs.guestHostname(this), lseEmu)
                 .forEach { (k, v) -> env[k] = v }
         } else prootEnv
 
