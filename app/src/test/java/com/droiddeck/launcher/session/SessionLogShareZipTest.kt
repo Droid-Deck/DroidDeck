@@ -161,6 +161,8 @@ class SessionLogShareZipTest {
             }
             val secondEac = File(second, "steamapps/compatdata/976730/pfx/drive_c/users/steamuser/AppData/Roaming/EasyAntiCheat/b1d0a8c3").apply { mkdirs() }
             File(secondEac, "anticheatlauncher.log").writeText("[Error] Launch Error: 206\n")
+            val signedEac = File(prefix.parentFile, "-1768546955/pfx/drive_c/users/steamuser/AppData/Roaming/EasyAntiCheat/0a1b").apply { mkdirs() }
+            File(signedEac, "anticheatlauncher.log").writeText("[Error] Launch Error: 30005\n")
 
             val zip = EnhancedSessionLogShare.createLegacy(app, session, outputDirectory = out)!!
             ZipFile(zip).use { archive ->
@@ -170,12 +172,15 @@ class SessionLogShareZipTest {
                 val texts = logs.map { archive.getInputStream(it).bufferedReader().readText() }
                 assertTrue(texts.any { it.contains("Launch Error: 261") })
                 assertTrue(texts.any { it.contains("Launch Error: 206") })
+                val signed = archive.entries().toList().single { it.name.startsWith("anticheat/2526420341/") }
+                assertTrue(archive.getInputStream(signed).bufferedReader().readText().contains("Launch Error: 30005"))
             }
         } finally {
             SteamLibraries.remove(app, library.entry.id)
             out.deleteRecursively()
             session.deleteRecursively()
             prefix.deleteRecursively()
+            File(prefix.parentFile, "-1768546955").deleteRecursively()
             second.deleteRecursively()
         }
     }

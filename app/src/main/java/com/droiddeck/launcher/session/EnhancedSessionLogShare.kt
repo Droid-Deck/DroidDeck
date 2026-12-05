@@ -725,7 +725,9 @@ internal object EnhancedSessionLogShare {
         } else {
             battleNetRoots(context).forEach { (prefix, root) -> addRecentLogs(root, "battlenet/$prefix", "battlenet") }
         }
-        antiCheatRoots(context).forEach { (appId, root) -> addRecentLogs(root, "anticheat/$appId", "anticheat") }
+        val antiCheat = antiCheatRoots(context)
+        partial = partial || antiCheat.partial
+        antiCheat.roots.forEach { (appId, root) -> addRecentLogs(root, "anticheat/$appId", "anticheat") }
         val sessionScan = walk(folder, remaining(maxFiles, out.size))
         truncated = truncated || sessionScan.truncated
         partial = partial || sessionScan.partial
@@ -825,12 +827,28 @@ internal object EnhancedSessionLogShare {
         return ScanResult(files, truncated, partial)
     }
 
-    private fun antiCheatRoots(context: Context): List<Pair<String, File>> =
-        runCatching { Library.compatdataDirs(context) }.getOrDefault(emptyList()).flatMapIndexed { library, compatdata ->
-            compatdata.listFiles().orEmpty().filter { !Files.isSymbolicLink(it.toPath()) && APP_ID.matches(it.name) }.mapNotNull { prefix ->
-                File(prefix, EAC_LOG_DIR).takeIf { it.isDirectory }?.let { (if (library == 0) prefix.name else "${prefix.name}/library${library + 1}") to it }
+    private class AntiCheatRoots(val roots: List<Pair<String, File>>, val partial: Boolean)
+
+    private fun antiCheatRoots(context: Context): AntiCheatRoots {
+        var partial = false
+        val seen = HashSet<String>()
+        val dirs = runCatching { Library.compatdataDirs(context) }.getOrElse { partial = true; emptyList() }
+        val roots = dirs.flatMapIndexed { library, compatdata ->
+            val prefixes = compatdata.listFiles() ?: run { partial = true; emptyArray() }
+            prefixes.filter { !Files.isSymbolicLink(it.toPath()) }.mapNotNull { prefix ->
+                val appId = steamAppId(prefix.name) ?: return@mapNotNull null
+                val root = File(prefix, EAC_LOG_DIR).takeIf { it.isDirectory } ?: return@mapNotNull null
+                val key = if (library == 0) appId else "$appId/library${library + 1}"
+                if (seen.add(key)) key to root else { partial = true; null }
             }
         }
+        return AntiCheatRoots(roots, partial)
+    }
+
+    private fun steamAppId(name: String): String? =
+        name.takeIf { SIGNED_APP_ID.matches(it) }?.toLongOrNull()
+            ?.takeIf { it in Int.MIN_VALUE.toLong()..0xffffffffL }
+            ?.let { (it and 0xffffffffL).toString() }
 
     private fun battleNetRoots(context: Context): List<Pair<String, File>> {
         val drive = File(BattleNet.prefix(context), "pfx/drive_c")
@@ -980,6 +998,7 @@ internal object EnhancedSessionLogShare {
         Regex("entry-[0-9a-f]{16}(?:\\.[a-z0-9]{1,8})?"),
     )
     private val APP_ID = Regex("[0-9]{1,10}")
+    private val SIGNED_APP_ID = Regex("-?[0-9]{1,10}")
     private val SAFE_SUFFIX = Regex("\\.[A-Za-z0-9]{1,8}$")
     private val CRITICAL_SESSION_FILES = listOf(
         "session.log", "app.log", "wayland.log", "audio.log", "device.txt", "network.txt",
