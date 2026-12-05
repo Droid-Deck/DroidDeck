@@ -3844,13 +3844,6 @@
     <string name="setup_clear_cached">Sulje välimuistissa olevat sovellukset ennen istuntoa</string>
     <string name="setup_clear_cached_hint">Kun istunto alkaa, DroidDeck sulkee sovellukset, joita Android pitää taustalla, jotta pelillä on enemmän muistia. Langattoman virheenkorjauksen on oltava päällä.</string>
     <string name="setup_clear_cached_unpaired">Vaatii, että DroidDeck on pariutettu Langattoman virheenkorjauksen kautta (Pariuta, alla).</string>
-    <string name="setup_memory_hud">Muistinäyttö</string>
-    <string name="setup_memory_hud_hint">Käytössä oleva muisti ja swap istuntonäytöllä. Laajennettu näyttää erikseen pelin, DroidDeckin, Androidin ja GPU:n osuuden.</string>
-    <string name="setup_memory_hud_simple">Yksinkertainen</string>
-    <string name="setup_memory_hud_advanced">Laajennettu</string>
-    <string name="memory_hud_simple">RAM %1$s/%2$s GB · swap %3$s/%4$s GB</string>
-    <string name="memory_hud_split">peli %1$s · DroidDeck %2$s · Android %3$s GB</string>
-    <string name="memory_hud_gpu">GPU %1$s GB</string>
     <string name="setup_bg_limit">Taustasovellukset istunnon aikana</string>
     <string name="setup_bg_limit_hint">Istunnon aikana Android pitää välimuistissa enintään näin monta sovellusta ja sulkee loput, jotta peli saa niiden muistin. DroidDeck palauttaa rajan ennalleen, kun istunto päättyy. Langattoman virheenkorjauksen on oltava päällä.</string>
     <string name="setup_bg_limit_4">Enintään 4</string>

@@ -804,15 +804,6 @@ private fun MemoryGroup(s: FrontEndState, a: FrontEndActions, host: MenuHost, on
             s.backgroundAppLimit, enabled = s.adbPaired || s.backgroundAppLimit != com.droiddeck.launcher.core.BackgroundAppLimit.OFF,
             onPick = a.onBackgroundAppLimit,
         )
-        ChoiceRow(
-            host, "memory-hud", stringResource(R.string.setup_memory_hud), stringResource(R.string.setup_memory_hud_hint),
-            listOf(
-                com.droiddeck.launcher.session.SessionPrefs.MEMORY_HUD_OFF to stringResource(R.string.game_env_off),
-                com.droiddeck.launcher.session.SessionPrefs.MEMORY_HUD_SIMPLE to stringResource(R.string.setup_memory_hud_simple),
-                com.droiddeck.launcher.session.SessionPrefs.MEMORY_HUD_ADVANCED to stringResource(R.string.setup_memory_hud_advanced),
-            ),
-            s.memoryHud, onPick = a.onMemoryHud,
-        )
         if (!s.adbPaired) ActionRow(
             stringResource(R.string.setup_adb_pair), stringResource(R.string.setup_adb_pair_hint),
             stringResource(R.string.setup_adb_pair_button), onPairWirelessDebugging,
