@@ -776,7 +776,7 @@ char *realpath(const char *path, char *resolved_path) {
     char pbuf[PATH_MAX];
     const char *target = rewrite_path(path, pbuf, sizeof(pbuf));
     char *res = orig_realpath ? orig_realpath(target, resolved_path) : NULL;
-    if (res && g_ddnatv_root[0] != '\0') {
+    if (res && g_ddnatv_root[0] != '\0' && !is_rootfs_real_path(path)) {
         size_t rlen = g_ddnatv_root_len;
         if (strncmp(res, g_ddnatv_root, rlen) == 0 && (res[rlen] == '/' || res[rlen] == '\0')) {
             size_t rem_len = strlen(res + rlen);

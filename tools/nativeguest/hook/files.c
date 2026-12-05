@@ -197,6 +197,104 @@ static int open_proc_status_at(int dirfd, const char *name, int flags) {
     return open_proc_status(dir, flags);
 }
 
+static long call_orig_syscall(long number, unsigned long a1, unsigned long a2, unsigned long a3, unsigned long a4, unsigned long a5, unsigned long a6);
+
+#ifndef F_SEAL_EXEC
+#define F_SEAL_EXEC 0x0020
+#endif
+#ifndef MFD_EXEC
+#define MFD_EXEC 0x0010U
+#endif
+
+static int own_fd_of_path(const char *path) {
+    if (!path) return -1;
+    const char *p;
+    if (strncmp(path, "/dev/fd/", 8) == 0) {
+        p = path + 8;
+    } else {
+        if (!is_proc_fd_link(path)) return -1;
+        const char *who = path + 6;
+        if (*who >= '0' && *who <= '9') {
+            long pid = 0;
+            while (*who >= '0' && *who <= '9') pid = pid * 10 + (*who++ - '0');
+            if (pid != (long)call_orig_syscall(SYS_getpid, 0, 0, 0, 0, 0, 0)) {
+                char task[48];
+                snprintf(task, sizeof(task), "/proc/self/task/%ld", pid);
+                if (call_orig_syscall(SYS_faccessat, (unsigned long)AT_FDCWD, (unsigned long)task, F_OK, 0, 0, 0) != 0) return -1;
+            }
+        }
+        p = strstr(path + 6, "/fd/") + 4;
+    }
+    if (*p < '0' || *p > '9') return -1;
+    long fd = 0;
+    while (*p >= '0' && *p <= '9') {
+        fd = fd * 10 + (*p++ - '0');
+        if (fd > INT_MAX) return -1;
+    }
+    return *p == '\0' ? (int)fd : -1;
+}
+
+static int copy_memfd_contents(int from, int to, off_t size) {
+    char chunk[32768];
+    off_t at = 0;
+    while (at < size) {
+        size_t want = (size_t)(size - at) < sizeof(chunk) ? (size_t)(size - at) : sizeof(chunk);
+        long got = call_orig_syscall(SYS_pread64, (unsigned long)from, (unsigned long)chunk, want, (unsigned long)at, 0, 0);
+        if (got < 0 && errno == EINTR) continue;
+        if (got <= 0) return -1;
+        long done = 0;
+        while (done < got) {
+            long put = call_orig_syscall(SYS_write, (unsigned long)to, (unsigned long)(chunk + done), (unsigned long)(got - done), 0, 0, 0);
+            if (put < 0 && errno == EINTR) continue;
+            if (put <= 0) return -1;
+            done += put;
+        }
+        at += got;
+    }
+    return 0;
+}
+
+static int reopen_denied_memfd(const char *path, int flags) {
+    if ((flags & O_ACCMODE) != O_RDONLY || (flags & (O_CREAT | O_TRUNC | O_DIRECTORY | O_PATH))) return -1;
+    int src = own_fd_of_path(path);
+    if (src < 0) return -1;
+    char link[48], target[PATH_MAX];
+    snprintf(link, sizeof(link), "/proc/self/fd/%d", src);
+    long n = call_orig_syscall(SYS_readlinkat, (unsigned long)AT_FDCWD, (unsigned long)link, (unsigned long)target, sizeof(target) - 1, 0, 0);
+    if (n <= 7 || strncmp(target, "/memfd:", 7) != 0) return -1;
+    target[n] = '\0';
+    char *name = target + 7;
+    size_t name_len = (size_t)n - 7;
+    if (name_len >= 10 && strcmp(name + name_len - 10, " (deleted)") == 0) name[name_len -= 10] = '\0';
+    if (name_len > 249) name[249] = '\0';
+    struct stat st;
+    if (call_orig_syscall(SYS_fstat, (unsigned long)src, (unsigned long)&st, 0, 0, 0, 0) != 0 || !S_ISREG(st.st_mode)) return -1;
+    long seals = call_orig_syscall(SYS_fcntl, (unsigned long)src, F_GET_SEALS, 0, 0, 0, 0);
+    if (seals < 0) seals = F_SEAL_SEAL;
+    unsigned long mfd_flags = MFD_ALLOW_SEALING | ((flags & O_CLOEXEC) ? MFD_CLOEXEC : 0);
+    long copy = -1;
+    if (st.st_mode & 0111) copy = call_orig_syscall(SYS_memfd_create, (unsigned long)name, mfd_flags | MFD_EXEC, 0, 0, 0, 0);
+    if (copy < 0) copy = call_orig_syscall(SYS_memfd_create, (unsigned long)name, mfd_flags, 0, 0, 0, 0);
+    if (copy < 0) return -1;
+    int ok = copy_memfd_contents(src, (int)copy, st.st_size) == 0 &&
+        call_orig_syscall(SYS_lseek, (unsigned long)copy, 0, SEEK_SET, 0, 0, 0) == 0;
+    if (ok) call_orig_syscall(SYS_fchmod, (unsigned long)copy, st.st_mode & 07777, 0, 0, 0, 0);
+    if (ok && seals) ok = call_orig_syscall(SYS_fcntl, (unsigned long)copy, F_ADD_SEALS, (unsigned long)seals, 0, 0, 0) == 0;
+    if (!ok) {
+        call_orig_syscall(SYS_close, (unsigned long)copy, 0, 0, 0, 0, 0);
+        return -1;
+    }
+    return (int)copy;
+}
+
+static int open_or_reopen_memfd(int fd, const char *path, int flags) {
+    if (fd >= 0 || errno != EACCES) return fd;
+    int copy = reopen_denied_memfd(path, flags);
+    if (copy >= 0) return copy;
+    errno = EACCES;
+    return -1;
+}
+
 // Hook open
 int open(const char *pathname, int flags, ...) {
     static int (*orig_open)(const char *, int, ...) = NULL;
@@ -225,7 +323,7 @@ int open(const char *pathname, int flags, ...) {
         forget_proc_root_fd(fd);
         return fd;
     }
-    int fd = orig_open(target, flags);
+    int fd = open_or_reopen_memfd(orig_open(target, flags), pathname, flags);
     remember_proc_root_fd(fd, pathname);
     return fd;
 }
@@ -259,7 +357,7 @@ int openat(int dirfd, const char *pathname, int flags, ...) {
         forget_proc_root_fd(fd);
         return fd;
     }
-    int fd = orig_openat(dirfd, target, flags);
+    int fd = open_or_reopen_memfd(orig_openat(dirfd, target, flags), (pathname && pathname[0] == '/') ? pathname : NULL, flags);
     remember_proc_root_fd(fd, pathname);
     return fd;
 }
@@ -334,12 +432,12 @@ int openat2(int dirfd, const char *pathname, struct ddnatv_open_how *how, size_t
     const char *target = (pathname[0] == '/') ? rewrite_path(pathname, buf, sizeof(buf)) : pathname;
     if (orig_openat2) {
         int ret = orig_openat2(dirfd, target, how, usize);
-        if (ret >= 0 || errno != ENOSYS) return ret;
+        if (ret >= 0 || errno != ENOSYS) return open_or_reopen_memfd(ret, pathname[0] == '/' && how && !how->resolve ? pathname : NULL, how ? (int)how->flags : 0);
     }
 #ifdef __NR_openat2
     long sret = call_orig_syscall(__NR_openat2, (unsigned long)dirfd, (unsigned long)target, (unsigned long)how, (unsigned long)usize, 0, 0);
     if (sret >= 0 || errno != ENOSYS) {
-        return (int)sret;
+        return open_or_reopen_memfd((int)sret, pathname[0] == '/' && how && !how->resolve ? pathname : NULL, how ? (int)how->flags : 0);
     }
 #endif
     if (!how || usize < 16) {

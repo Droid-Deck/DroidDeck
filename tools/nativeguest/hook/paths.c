@@ -952,6 +952,30 @@ static int is_proc_fd_link(const char *path) {
     return *p == '\0';
 }
 
+static int is_proc_cwd_link(const char *path) {
+    if (!path || strncmp(path, "/proc/", 6) != 0) return 0;
+    const char *p = path + 6;
+    if (strncmp(p, "self/", 5) == 0) {
+        p += 5;
+    } else if (strncmp(p, "thread-self/", 12) == 0) {
+        p += 12;
+    } else {
+        if (*p < '0' || *p > '9') return 0;
+        while (*p >= '0' && *p <= '9') p++;
+        if (*p != '/') return 0;
+        p++;
+    }
+    return strcmp(p, "cwd") == 0;
+}
+
+static int is_rootfs_real_path(const char *path) {
+    return path && g_ddnatv_root_len > 0 && is_path_prefix(path, g_ddnatv_root, g_ddnatv_root_len);
+}
+
+static int link_answers_in_kernel_form(const char *linkpath) {
+    return is_proc_fd_link(linkpath) || is_proc_cwd_link(linkpath) || is_rootfs_real_path(linkpath);
+}
+
 // The guest path of a folder that a session mount puts outside the rootfs, for what the kernel
 // reports as its real place (getcwd(), /proc/self/cwd and fd links). Wine found no DOS drive for
 // Sekiro's folder on the SD card library ("starting in the Windows directory"), and the game quit.
@@ -998,7 +1022,7 @@ static ssize_t postprocess_readlink(const char *linkpath, char *buf, ssize_t ret
     ret = (ssize_t)guest_path_of_mount_source(buf, (size_t)ret, bufsiz, NULL);
 
     // 1. Strip g_ddnatv_root if target starts with it
-    if (g_ddnatv_root_len > 0 && !is_proc_fd_link(linkpath)) {
+    if (g_ddnatv_root_len > 0 && !link_answers_in_kernel_form(linkpath)) {
         size_t rlen = g_ddnatv_root_len;
         if ((size_t)ret >= rlen && memcmp(buf, g_ddnatv_root, rlen) == 0 &&
             ((size_t)ret == rlen || buf[rlen] == '/')) {
