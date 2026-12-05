@@ -283,6 +283,10 @@ class AgentBridgeProvider : ContentProvider() {
             .put("message", SessionState.failureMessage ?: JSONObject.NULL)
             .put("status", SessionState.failureStatus ?: JSONObject.NULL)
         session.put("failure", failure)
+        session.put("snapshot", JSONObject()
+            .put("saving", SessionState.savingSnapshot)
+            .put("saves", SessionState.snapshotSaves)
+            .put("lastFailure", SessionState.snapshotFailure ?: JSONObject.NULL))
 
         val focus = AgentGuest.focus(context)?.let { snap ->
             JSONObject()

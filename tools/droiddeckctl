@@ -1097,8 +1097,17 @@ def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
         return add_serial(wait_for_phase(adb, serial, phases[args.phase], args.timeout), serial)
 
     if command == "save":
+        saves = (get_state(adb, serial)["session"].get("snapshot") or {}).get("saves", 0)
         checked(provider_call(adb, serial, "save"), "SAVE_FAILED")
         state = wait_for_phase(adb, serial, "IDLE", args.timeout)
+        # the session ends whether the save worked or not: the app says which (builds that report it)
+        snapshot = get_state(adb, serial)["session"].get("snapshot")
+        if snapshot is None:
+            return add_serial(wait_for_artifacts(adb, serial, state, args.artifact_timeout), serial)
+        if snapshot.get("saves", 0) <= saves:
+            raise ControlError("The session ended without finishing a save", "SAVE_FAILED")
+        if snapshot.get("lastFailure"):
+            raise ControlError("Saving the session failed: %s" % snapshot["lastFailure"], "SAVE_FAILED")
         return add_serial(wait_for_artifacts(adb, serial, state, args.artifact_timeout), serial)
 
     if command == "stop":

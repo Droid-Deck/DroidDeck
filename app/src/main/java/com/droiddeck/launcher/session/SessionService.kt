@@ -1672,6 +1672,8 @@ class SessionService : Service() {
             snapshotSaved = true
             val failure = SessionSnapshots.save(this, root, spawnSession, focusedApp?.toString(), null)
             snapshotSaving = false
+            SessionState.snapshotFailure = failure
+            SessionState.snapshotSaves++
             mainHandler.post {
                 SessionState.savingSnapshot = false
                 if (failure != null) {
