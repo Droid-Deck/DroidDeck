@@ -2648,6 +2648,7 @@
     <string name="bnet_dl_failed">Загрузчик Blizzard остановился: %1$s</string>
     <string name="bnet_dl_stalled">Загрузчик Blizzard перестал продвигаться.</string>
     <string name="bnet_dl_agent_error">Ошибка Blizzard %1$s</string>
+    <string name="bnet_dl_folder_access">Blizzard не удалось получить доступ к папке игры (ошибка 703). Проверьте права доступа или выберите другую папку.</string>
     <string name="bnet_update">Обновить</string>
     <string name="bnet_store">Игры Blizzard</string>
     <string name="stores_resume_install">Продолжить установку</string>

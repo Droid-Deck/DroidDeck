@@ -2647,6 +2647,7 @@
     <string name="bnet_dl_failed">Stahovač Blizzardu se zastavil: %1$s</string>
     <string name="bnet_dl_stalled">Stahovač Blizzardu přestal postupovat.</string>
     <string name="bnet_dl_agent_error">Chyba Blizzardu %1$s</string>
+    <string name="bnet_dl_folder_access">Blizzard nemohl získat přístup ke složce hry (chyba 703). Zkontrolujte její oprávnění nebo vyberte jinou složku.</string>
     <string name="bnet_update">Aktualizovat</string>
     <string name="bnet_store">Hry od Blizzardu</string>
     <string name="stores_resume_install">Pokračovat v instalaci</string>

@@ -2595,6 +2595,7 @@
     <string name="bnet_dl_failed">Blizzards downloader stoppede: %1$s</string>
     <string name="bnet_dl_stalled">Blizzards downloader holdt op med at gøre fremskridt.</string>
     <string name="bnet_dl_agent_error">Blizzard-fejl %1$s</string>
+    <string name="bnet_dl_folder_access">Blizzard kunne ikke få adgang til spilmappen (fejl 703). Kontrollér dens tilladelser, eller vælg en anden mappe.</string>
     <string name="bnet_update">Opdater</string>
     <string name="bnet_store">Blizzard-spil</string>
     <string name="stores_resume_install">Genoptag installation</string>

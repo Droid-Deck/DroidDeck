@@ -2621,6 +2621,7 @@
     <string name="bnet_dl_failed">El descargador de Blizzard se ha detenido: %1$s</string>
     <string name="bnet_dl_stalled">El descargador de Blizzard ha dejado de avanzar.</string>
     <string name="bnet_dl_agent_error">Error de Blizzard %1$s</string>
+    <string name="bnet_dl_folder_access">Blizzard no pudo acceder a la carpeta del juego (error 703). Comprueba sus permisos o elige otra carpeta.</string>
     <string name="bnet_update">Actualizar</string>
     <string name="bnet_store">Juegos de Blizzard</string>
     <string name="stores_resume_install">Reanudar instalación</string>

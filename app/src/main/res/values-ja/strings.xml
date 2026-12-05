@@ -2570,6 +2570,7 @@
     <string name="bnet_dl_failed">Blizzard のダウンローダーが停止しました: %1$s</string>
     <string name="bnet_dl_stalled">Blizzard のダウンローダーが進まなくなりました。</string>
     <string name="bnet_dl_agent_error">Blizzard エラー %1$s</string>
+    <string name="bnet_dl_folder_access">Blizzard はゲームフォルダーにアクセスできませんでした（エラー 703）。権限を確認するか、別のフォルダーを選択してください。</string>
     <string name="bnet_update">アップデート</string>
     <string name="bnet_store">Blizzard のゲーム</string>
     <string name="stores_resume_install">インストールを再開</string>

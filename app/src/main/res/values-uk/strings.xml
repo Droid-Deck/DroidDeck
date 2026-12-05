@@ -2647,6 +2647,7 @@
     <string name="bnet_dl_failed">Завантажувач Blizzard зупинився: %1$s</string>
     <string name="bnet_dl_stalled">Завантажувач Blizzard перестав просуватися.</string>
     <string name="bnet_dl_agent_error">Помилка Blizzard %1$s</string>
+    <string name="bnet_dl_folder_access">Blizzard не вдалося отримати доступ до папки гри (помилка 703). Перевірте дозволи або виберіть іншу папку.</string>
     <string name="bnet_update">Оновити</string>
     <string name="bnet_store">Ігри Blizzard</string>
     <string name="stores_resume_install">Продовжити встановлення</string>
