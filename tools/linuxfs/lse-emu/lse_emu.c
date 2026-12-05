@@ -391,7 +391,7 @@ static uintptr_t alloc_slot(uintptr_t pc) {
     uintptr_t tried[16]; int ntried = 0;                 // blocks mmap refused, don't offer them again
     for (int attempt = 0; attempt < 12; attempt++) {
         uintptr_t hint = find_gap(pc, tried, ntried);
-        if (!hint) return 0;
+        if (!hint) break;
         long r = sc(SYS_mmap, hint, ARENA_SZ, PROT_READ | PROT_WRITE | PROT_EXEC,
                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
         if ((unsigned long)r > (unsigned long)-4096) { tried[ntried++] = hint; continue; }
@@ -405,7 +405,23 @@ static uintptr_t alloc_slot(uintptr_t pc) {
         __atomic_store_n(&narena, idx + 1, __ATOMIC_RELEASE);   // publish the slot only after base/used are written
         return arena[idx].base;
     }
-    return 0;
+
+    /* The cached map snapshot may not expose a usable gap (e.g. under QEMU).
+       An advisory mapping is safe: the kernel chooses a free address, and we
+       keep it only if the generated branch can reach it. */
+    uintptr_t hint = pc & ~(uintptr_t)0xFFFF;
+    long r = sc(SYS_mmap, hint, ARENA_SZ, PROT_READ | PROT_WRITE | PROT_EXEC,
+                MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if ((unsigned long)r > (unsigned long)-4096) return 0;
+    if (!near_((uintptr_t)r, pc)) {
+        sc(SYS_munmap, r, ARENA_SZ, 0, 0, 0, 0);
+        return 0;
+    }
+    arena[narena].base = (uintptr_t)r;
+    arena[narena].used = SLOT;
+    int idx = narena;
+    __atomic_store_n(&narena, idx + 1, __ATOMIC_RELEASE);
+    return arena[idx].base;
 }
 
 /* ---- known executable file-backed ranges (parsed from /proc/self/maps) ---- */
