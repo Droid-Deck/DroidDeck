@@ -1822,6 +1822,8 @@
     <string name="theme_gradient_detail">Omat ensisijainen ja toissijainen värisi, sulautettuina painikkeisiin ja korostuksiin.</string>
     <string name="theme_gradient_primary">Ensisijainen</string>
     <string name="theme_gradient_secondary">Toissijainen</string>
+    <string name="theme_gradient_system">Käytä Androidin värejä</string>
+    <string name="theme_gradient_system_hint">Molemmat värit seuraavat taustakuvaasi ja Androidin väriasetuksia.</string>
     <string name="theme_color_hue">Sävy</string>
     <string name="theme_color_saturation">Kylläisyys</string>
     <string name="theme_color_brightness">Kirkkaus</string>

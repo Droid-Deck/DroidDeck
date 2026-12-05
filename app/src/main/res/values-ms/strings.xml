@@ -1804,6 +1804,8 @@
     <string name="theme_gradient_detail">Warna utama dan sekunder pilihan anda, diadun pada butang dan sorotan.</string>
     <string name="theme_gradient_primary">Utama</string>
     <string name="theme_gradient_secondary">Sekunder</string>
+    <string name="theme_gradient_system">Guna warna Android</string>
+    <string name="theme_gradient_system_hint">Kedua-dua warna mengikut kertas dinding anda dan tetapan warna Android.</string>
     <string name="theme_color_hue">Rona</string>
     <string name="theme_color_saturation">Ketepuan</string>
     <string name="theme_color_brightness">Kecerahan</string>

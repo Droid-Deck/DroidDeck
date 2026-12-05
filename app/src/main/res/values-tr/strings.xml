@@ -1814,6 +1814,8 @@
     <string name="theme_gradient_detail">Kendi birincil ve ikincil renklerin, düğmelerde ve vurgularda harmanlanır.</string>
     <string name="theme_gradient_primary">Birincil</string>
     <string name="theme_gradient_secondary">İkincil</string>
+    <string name="theme_gradient_system">Android renklerini kullan</string>
+    <string name="theme_gradient_system_hint">İki renk de duvar kâğıdına ve Android renk ayarlarına uyar.</string>
     <string name="theme_color_hue">Ton</string>
     <string name="theme_color_saturation">Doygunluk</string>
     <string name="theme_color_brightness">Parlaklık</string>

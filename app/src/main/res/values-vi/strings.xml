@@ -1804,6 +1804,8 @@
     <string name="theme_gradient_detail">Màu chính và màu phụ do bạn chọn, hòa trộn trên các nút và phần nổi bật.</string>
     <string name="theme_gradient_primary">Chính</string>
     <string name="theme_gradient_secondary">Phụ</string>
+    <string name="theme_gradient_system">Dùng màu của Android</string>
+    <string name="theme_gradient_system_hint">Cả hai màu đều theo hình nền và cài đặt màu của Android.</string>
     <string name="theme_color_hue">Sắc độ</string>
     <string name="theme_color_saturation">Độ bão hòa</string>
     <string name="theme_color_brightness">Độ sáng</string>

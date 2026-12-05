@@ -1822,6 +1822,8 @@
     <string name="theme_gradient_detail">Вашите основен и вторичен цвят, смесени в бутоните и акцентите.</string>
     <string name="theme_gradient_primary">Основен</string>
     <string name="theme_gradient_secondary">Вторичен</string>
+    <string name="theme_gradient_system">Използване на цветовете на Android</string>
+    <string name="theme_gradient_system_hint">И двата цвята следват тапета ви и настройките за цвят на Android.</string>
     <string name="theme_color_hue">Нюанс</string>
     <string name="theme_color_saturation">Наситеност</string>
     <string name="theme_color_brightness">Яркост</string>

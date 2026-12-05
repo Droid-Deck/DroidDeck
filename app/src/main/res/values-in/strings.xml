@@ -1804,6 +1804,8 @@
     <string name="theme_gradient_detail">Warna primer dan sekunder pilihan Anda, dipadukan pada tombol dan sorotan.</string>
     <string name="theme_gradient_primary">Primer</string>
     <string name="theme_gradient_secondary">Sekunder</string>
+    <string name="theme_gradient_system">Gunakan warna Android</string>
+    <string name="theme_gradient_system_hint">Kedua warna mengikuti wallpaper Anda dan setelan warna Android.</string>
     <string name="theme_color_hue">Rona</string>
     <string name="theme_color_saturation">Saturasi</string>
     <string name="theme_color_brightness">Kecerahan</string>
