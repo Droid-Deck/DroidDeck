@@ -26,6 +26,7 @@ struct shim_steer {
   uint32_t ordinal;  // the allocation's place among the call's allocations
   uint32_t live;
   uint64_t addr, size;
+  uint64_t loader;  // a dispatchable object's first word (the loader's dispatch pointer), kept at checkpoint
 };
 
 struct shim_rec {
@@ -40,6 +41,8 @@ struct shim_rec {
   size_t nmade;
   void *out;                         // where a replay writes the handles it gets
   uint64_t import_ino;               // memory imported from a dma-buf: that buffer's inode
+  struct shim_steer *steer;          // a call that made objects it did not return (the physical devices of
+  size_t nsteer;                     // a count query): its allocations, which its replay is steered to
 };
 
 void *shim_rec_new(int cmd, size_t size, uint64_t owner);

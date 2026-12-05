@@ -135,10 +135,13 @@ def needs_copy(t, seen=None):
         return False
     seen = seen or set()
     if t in seen:
-        return True
+        return False
     seen.add(t)
     for m in structs[t]:
         if m.ptr:
+            return True
+        # a structure held by value whose own pointers need copying (VkComputePipelineCreateInfo.stage)
+        if not m.array and needs_copy(m.type, seen):
             return True
     return False
 
@@ -160,6 +163,8 @@ def member_copy(m, src, dst, prefix):
     """C statements that replace the pointer member m in dst with a deep copy of src's."""
     t = resolve(m.type)
     if not m.ptr:
+        if not m.array and t in structs and t not in unions and needs_copy(t):
+            return [f'dcin_{t}(a, &{dst}->{m.name}, &{src}->{m.name});']
         return []
     if m.name == 'pNext':
         return [f'{dst}->pNext = dc_chain(a, {src}->pNext);']
@@ -193,7 +198,7 @@ def visit(t, seen):
         return
     seen.add(t)
     for m in structs[t]:
-        if m.ptr and m.name != 'pNext':
+        if (m.ptr and m.name != 'pNext') or (not m.ptr and not m.array):
             visit(m.type, seen)
     struct_order.append(t)
 
@@ -241,20 +246,22 @@ for t in struct_order:
 
 for t in struct_order:
     out_c.append(f'static void *dc_{t}(struct dc *a, const {t} *s, size_t n);')
+    out_c.append(f'static void dcin_{t}(struct dc *a, {t} *d, const {t} *s);')
 out_c.append('static const void *dc_chain(struct dc *a, const void *p);')
 for t in struct_order:
+    # dcin_: the copy of one structure already copied byte for byte (an array element, or a structure held
+    # by value inside another) gets copies of what its pointers point to
+    out_c.append(f'static void dcin_{t}(struct dc *a, {t} *d, const {t} *s) {{')
+    out_c.append('  (void)a; (void)d; (void)s;')
+    for m in structs[t]:
+        for b in member_copy(m, 's', 'd', 's->'):
+            out_c.append('  ' + b)
+    out_c.append('}')
     out_c.append(f'static void *dc_{t}(struct dc *a, const {t} *s, size_t n) {{')
     out_c.append('  if (!s || !n) return NULL;')
     out_c.append(f'  {t} *d = dc_alloc(a, sizeof({t}) * n);')
     out_c.append(f'  memcpy(d, s, sizeof({t}) * n);')
-    body = []
-    for m in structs[t]:
-        body += member_copy(m, 's + i', 'd + i', '(s + i)->')
-    if body:
-        out_c.append('  for (size_t i = 0; i < n; i++) {')
-        for b in body:
-            out_c.append('    ' + b.replace('(s + i)->', 's[i].').replace('s + i->', 's[i].').replace('d + i->', 'd[i].'))
-        out_c.append('  }')
+    out_c.append(f'  for (size_t i = 0; i < n; i++) dcin_{t}(a, &d[i], &s[i]);')
     out_c.append('  return d;')
     out_c.append('}')
 

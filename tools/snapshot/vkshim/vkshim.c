@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #include "vkshim_gen.h"  // first: it selects the window system platforms before vulkan.h is read
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <errno.h>
 #include <linux/futex.h>
 #include <pthread.h>
@@ -189,6 +190,7 @@ static char *arena;
 static uint64_t arena_top;
 static void *free_list[CLASSES];
 static void *free_big;  // first fit, linked through the first word
+static int arena_restoring;
 static pthread_mutex_t arena_lock = PTHREAD_MUTEX_INITIALIZER;
 
 struct alloc_log {
@@ -284,6 +286,9 @@ static void VKAPI_PTR shim_free_fn(void *user, void *p) {
   struct hdr *h = (struct hdr *)((char *)p - sizeof(struct hdr));
   if (h->magic != HDR_MAGIC) return;
   h->magic = 0;
+  // While a restore steers objects back to their old addresses, a block freed now may be where one of
+  // them goes: it is not handed out again.
+  if (__atomic_load_n(&arena_restoring, __ATOMIC_ACQUIRE)) return;
   pthread_mutex_lock(&arena_lock);
   size_t cls = class_of(h->size);
   if (cls < CLASSES) {
@@ -446,6 +451,7 @@ static void rec_free(struct shim_rec *r) {
   if (!r) return;
   dc_free(&r->dc);
   free(r->made);
+  free(r->steer);
   free(r);
 }
 
@@ -548,7 +554,16 @@ void shim_created(struct shim_rec *r, VkResult res, const uint64_t *handles, siz
       r->out = dc_alloc(&r->dc, 64 * sizeof(uint64_t));
       rec_link(r);
     } else if (r->cmd == SHIM_vkEnumeratePhysicalDevices && calls && !r->nmade) {
-      rec_link(r);  // a count query that made the physical devices: replay it too
+      // A count query that made the physical devices: replay it too, with its allocations where they
+      // were, which is where the application and the loader hold the physical devices.
+      r->steer = calloc(calls, sizeof(*r->steer));
+      for (uint32_t i = 0; r->steer && i < calls && i < log_cap; i++) {
+        r->steer[i].ordinal = i;
+        r->steer[i].addr = log_entries[i].addr;
+        r->steer[i].size = log_entries[i].size;
+        r->nsteer++;
+      }
+      rec_link(r);
       r->out = NULL;
     } else {
       // the queue or image call is replayed after its parent so its handles are fetched again
@@ -886,6 +901,17 @@ VKAPI_ATTR VkResult VKAPI_CALL shim_vkCreateInstance(const VkInstanceCreateInfo 
 }
 
 VKAPI_ATTR void VKAPI_CALL shim_vkDestroyInstance(VkInstance instance, const VkAllocationCallbacks *a) {
+  // its physical devices' enumerations go with it (handle_died keeps them while the instance lives)
+  pthread_mutex_lock(&recs_lock);
+  for (struct shim_rec *r = recs_head, *next; r; r = next) {
+    next = r->next;
+    if (r->cmd != SHIM_vkEnumeratePhysicalDevices || r->owner != (uint64_t)(uintptr_t)instance) continue;
+    for (size_t i = 0; i < r->nmade; i++)
+      if (r->made[i].handle && hget(r->made[i].handle)) hdel(r->made[i].handle);
+    rec_unlink(r);
+    rec_free(r);
+  }
+  pthread_mutex_unlock(&recs_lock);
   gen_vkDestroyInstance(instance, a);
   if (instance == down_instance) down_instance = NULL;
 }
@@ -929,6 +955,15 @@ VKAPI_ATTR void VKAPI_CALL shim_vkDestroyDevice(VkDevice device, const VkAllocat
     owned[n++] = htab[i].handle;
   }
   for (size_t i = 0; i < n; i++) handle_died(owned[i]);
+  // and the calls made on it that made nothing still kept (queue lookups): not replayed for a device that
+  // is gone, whose address a later device may have
+  for (struct shim_rec *r = recs_head, *next; r; r = next) {
+    next = r->next;
+    if (r->owner == (uint64_t)(uintptr_t)device && (r->cmd == SHIM_vkGetDeviceQueue || r->cmd == SHIM_vkGetDeviceQueue2)) {
+      rec_unlink(r);
+      rec_free(r);
+    }
+  }
   pthread_mutex_unlock(&recs_lock);
   free(owned);
   gen_vkDestroyDevice(device, a);
@@ -1102,6 +1137,8 @@ static int timeline_semaphore(struct shim_rec *r) {
 
 static uint64_t now_ns(void);
 
+static int dispatchable(VkObjectType t);
+
 static int checkpoint(void) {
   uint64_t began = now_ns();
   if (gate_close(10000) != 0) {
@@ -1176,6 +1213,11 @@ static int checkpoint(void) {
   // only what runs threads of the driver's own goes: swapchains (their present threads), then the
   // devices (their queue threads) and instances. The objects in them are left as they are; destroying
   // tens of thousands one by one takes longer than the checkpoint may.
+  // Destroying a device frees it and its queues: the loader's pointers in them are kept for the restore.
+  for (struct shim_rec *r = recs_head; r; r = r->next)
+    if (dispatchable(shim_cmd_objtype[r->cmd]))
+      for (size_t i = 0; i < r->nmade; i++)
+        if (r->made[i].live && r->made[i].handle) r->made[i].loader = *(uint64_t *)(uintptr_t)r->made[i].handle;
   for (struct shim_rec *r = recs_tail; r; r = r->prev) {
     if (shim_cmd_objtype[r->cmd] != VK_OBJECT_TYPE_SWAPCHAIN_KHR) continue;
     for (size_t i = 0; i < r->nmade; i++)
@@ -1422,13 +1464,71 @@ static int dispatchable(VkObjectType t) {
 
 static int live_handle(uint64_t h) { return h == 0 || hget(h) != NULL; }
 
+static void describe_surface(uint64_t surface) {
+  struct hent *e = hget(surface);
+  if (!e) {
+    shim_log("  surface %llx has no record", (unsigned long long)surface);
+    return;
+  }
+  shim_log("  surface %llx made by %s", (unsigned long long)surface, shim_cmd_names[e->rec->cmd]);
+  if (e->rec->cmd != SHIM_vkCreateWaylandSurfaceKHR) return;
+  const VkWaylandSurfaceCreateInfoKHR *ci = ((struct rec_vkCreateWaylandSurfaceKHR *)e->rec)->pCreateInfo;
+  void *wl = dlopen("libwayland-client.so.0", RTLD_NOW | RTLD_NOLOAD);
+  if (!wl) wl = RTLD_DEFAULT;
+  int (*get_error)(void *) = (int (*)(void *))dlsym(wl, "wl_display_get_error");
+  int (*get_fd)(void *) = (int (*)(void *))dlsym(wl, "wl_display_get_fd");
+  uint32_t (*proto)(void *, const void **, uint32_t *) =
+      (uint32_t(*)(void *, const void **, uint32_t *))dlsym(wl, "wl_display_get_protocol_error");
+  const void *iface = NULL;
+  uint32_t id = 0, code = proto && ci->display ? proto(ci->display, &iface, &id) : 0;
+  shim_log("  wayland display %p surface %p: fd %d, error %d, protocol error %u on object %u (%s)", (void *)ci->display,
+           (void *)ci->surface, get_fd && ci->display ? get_fd(ci->display) : -1,
+           get_error && ci->display ? get_error(ci->display) : -1, code, id,
+           iface ? *(const char *const *)iface : "-");
+}
+
+// A handle may have been destroyed and handed out again to an object created later: a call recorded
+// before that object existed was about the old one.
+static int made_before(uint64_t h, const struct shim_rec *r) {
+  if (!h) return 1;
+  struct hent *e = hget(h);
+  return e && e->rec->seq < r->seq;
+}
+
+static void replay_bind_buffers(struct shim_rec *r) {
+  struct rec_vkBindBufferMemory2 *b = (struct rec_vkBindBufferMemory2 *)r;
+  VkBindBufferMemoryInfo keep[b->bindInfoCount ? b->bindInfoCount : 1];
+  uint32_t n = 0;
+  for (uint32_t i = 0; i < b->bindInfoCount; i++)
+    if (made_before((uint64_t)(uintptr_t)b->pBindInfos[i].buffer, r) &&
+        made_before((uint64_t)(uintptr_t)b->pBindInfos[i].memory, r))
+      keep[n++] = b->pBindInfos[i];
+  if (n == b->bindInfoCount) shim_replay(r);
+  else if (n && down.vkBindBufferMemory2) down.vkBindBufferMemory2(b->device, n, keep);
+}
+
+static void replay_bind_images(struct shim_rec *r) {
+  struct rec_vkBindImageMemory2 *b = (struct rec_vkBindImageMemory2 *)r;
+  VkBindImageMemoryInfo keep[b->bindInfoCount ? b->bindInfoCount : 1];
+  uint32_t n = 0;
+  for (uint32_t i = 0; i < b->bindInfoCount; i++)
+    if (made_before((uint64_t)(uintptr_t)b->pBindInfos[i].image, r) &&
+        made_before((uint64_t)(uintptr_t)b->pBindInfos[i].memory, r))
+      keep[n++] = b->pBindInfos[i];
+  if (n == b->bindInfoCount) shim_replay(r);
+  else if (n && down.vkBindImageMemory2) down.vkBindImageMemory2(b->device, n, keep);
+}
+
 static int replay_create(struct shim_rec *r) {
   VkObjectType t = shim_cmd_objtype[r->cmd];
   // the loader's dispatch pointers, which a fresh object would not have
-  uint64_t first[64];
-  size_t n = r->nmade < 64 ? r->nmade : 64;
+  size_t n = dispatchable(t) ? r->nmade : 0;
+  uint64_t first_small[64], *first = n <= 64 ? first_small : malloc(n * sizeof(*first));
+  if (!first) n = 0;
   for (size_t i = 0; i < n; i++)
-    first[i] = r->made[i].handle && r->made[i].live ? *(uint64_t *)(uintptr_t)r->made[i].handle : 0;
+    first[i] = !r->made[i].handle || !r->made[i].live ? 0
+               : r->made[i].loader                  ? r->made[i].loader
+                                                    : *(uint64_t *)(uintptr_t)r->made[i].handle;
   steer_plan = r->made;
   steer_count = r->nmade;
   logging = 0;
@@ -1438,6 +1538,8 @@ static int replay_create(struct shim_rec *r) {
   steer_count = 0;
   if (r->replay_result < 0) {
     shim_log("replay of %s failed: %d", shim_cmd_names[r->cmd], r->replay_result);
+    if (r->cmd == SHIM_vkCreateSwapchainKHR) describe_surface((uint64_t)((struct rec_vkCreateSwapchainKHR *)r)->pCreateInfo->surface);
+    if (first != first_small) free(first);
     return -1;
   }
   uint64_t *got = r->out;
@@ -1449,9 +1551,9 @@ static int replay_create(struct shim_rec *r) {
       bad = 1;
     }
   }
-  if (dispatchable(t))
-    for (size_t i = 0; i < n; i++)
-      if (first[i]) *(uint64_t *)(uintptr_t)r->made[i].handle = first[i];
+  for (size_t i = 0; i < n; i++)
+    if (first[i]) *(uint64_t *)(uintptr_t)r->made[i].handle = first[i];
+  if (first != first_small) free(first);
   // objects freed since: destroy them again
   if (t == VK_OBJECT_TYPE_COMMAND_BUFFER || t == VK_OBJECT_TYPE_DESCRIPTOR_SET)
     for (size_t i = 0; got && i < r->nmade && r->made[i].handle; i++)
@@ -1534,16 +1636,29 @@ static int restore(void) {
   pthread_mutex_lock(&arena_lock);
   memset(free_list, 0, sizeof(free_list));  // the old driver's blocks are garbage now; new ones go above
   free_big = NULL;
+  __atomic_store_n(&arena_restoring, 1, __ATOMIC_RELEASE);
   pthread_mutex_unlock(&arena_lock);
   pthread_mutex_lock(&recs_lock);
   int failures = 0;
   for (struct shim_rec *r = recs_head; r; r = r->next) {
+    // Calls on an instance, device or swapchain that is gone (a GL probe's) made nothing still in use.
+    if (((r->cmd == SHIM_vkEnumeratePhysicalDevices || r->cmd == SHIM_vkGetDeviceQueue || r->cmd == SHIM_vkGetDeviceQueue2 ||
+          r->cmd == SHIM_vkGetSwapchainImagesKHR) && !live_handle(r->owner)) ||
+        (r->cmd == SHIM_vkGetSwapchainImagesKHR &&
+         !live_handle((uint64_t)(uintptr_t)((struct rec_vkGetSwapchainImagesKHR *)r)->swapchain)))
+      continue;
     if (shim_cmd_kind[r->cmd] == SHIM_CREATE || r->cmd == SHIM_vkEnumeratePhysicalDevices || r->cmd == SHIM_vkGetDeviceQueue ||
         r->cmd == SHIM_vkGetDeviceQueue2 || r->cmd == SHIM_vkGetSwapchainImagesKHR) {
       if (r->cmd == SHIM_vkEnumeratePhysicalDevices && !r->out) {
         uint32_t count = 0;
-        steer_plan = NULL;
+        steer_plan = r->steer;
+        steer_count = r->nsteer;
+        logging = 0;
+        log_count = 0;
         down.vkEnumeratePhysicalDevices((VkInstance)(uintptr_t)r->owner, &count, NULL);
+        steer_plan = NULL;
+        steer_count = 0;
+        shim_log("restore: physical devices made again (%u, %zu allocations steered)", count, r->nsteer);
         continue;
       }
       if (r->cmd == SHIM_vkEnumeratePhysicalDevices) {
@@ -1566,12 +1681,14 @@ static int restore(void) {
           if (r->made[i].live && r->made[i].handle) state_get(r->made[i].handle, 1)->lost = 1;
     } else if (r->cmd == SHIM_vkBindBufferMemory) {
       struct rec_vkBindBufferMemory *b = (struct rec_vkBindBufferMemory *)r;
-      if (live_handle((uint64_t)(uintptr_t)b->buffer) && live_handle((uint64_t)(uintptr_t)b->memory)) shim_replay(r);
+      if (made_before((uint64_t)(uintptr_t)b->buffer, r) && made_before((uint64_t)(uintptr_t)b->memory, r)) shim_replay(r);
     } else if (r->cmd == SHIM_vkBindImageMemory) {
       struct rec_vkBindImageMemory *b = (struct rec_vkBindImageMemory *)r;
-      if (live_handle((uint64_t)(uintptr_t)b->image) && live_handle((uint64_t)(uintptr_t)b->memory)) shim_replay(r);
-    } else if (r->cmd == SHIM_vkBindBufferMemory2 || r->cmd == SHIM_vkBindImageMemory2) {
-      shim_replay(r);
+      if (made_before((uint64_t)(uintptr_t)b->image, r) && made_before((uint64_t)(uintptr_t)b->memory, r)) shim_replay(r);
+    } else if (r->cmd == SHIM_vkBindBufferMemory2) {
+      replay_bind_buffers(r);
+    } else if (r->cmd == SHIM_vkBindImageMemory2) {
+      replay_bind_images(r);
     }
   }
   // descriptor writes and command buffers once every object exists
@@ -1594,6 +1711,8 @@ static int restore(void) {
       restore_sync(r);
   pthread_mutex_unlock(&recs_lock);
   ddsnap_vk_control.failures = failures;
-  shim_log("restore: done, %d failures", failures);
+  __atomic_store_n(&arena_restoring, 0, __ATOMIC_RELEASE);
+  shim_log("restore: done, %d failures (swapchain entry points %p %p)", failures, (void *)down.vkCreateSwapchainKHR,
+           (void *)down.vkDestroySwapchainKHR);
   return failures ? -1 : 0;
 }
