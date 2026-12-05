@@ -13,6 +13,14 @@ class NativeGuestTest {
     }
 
     @Test
+    fun aRuntimeStillToBeInstalledRunsTheNextSessionNatively() {
+        val empty = Files.createTempDirectory("native-root").toFile()
+        assertTrue(NativeGuest.willRun(empty, installed = false))
+        assertEquals(false, NativeGuest.willRun(empty, installed = true))
+        assertTrue(NativeGuest.willRun(rootWithLoader(), installed = true))
+    }
+
+    @Test
     fun theSeccompSwitchNamesAHelperAndItsArgumentsInTheRootfs() {
         val root = Files.createTempDirectory("rootfs").toFile()
         assertEquals(null, NativeGuest.simulator(root))

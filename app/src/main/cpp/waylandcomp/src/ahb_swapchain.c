@@ -7,6 +7,7 @@
 #include "droiddeck-ahb-v1-server-protocol.h"
 #include <android/hardware_buffer.h>
 #include <errno.h>
+#include <linux/sync_file.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
@@ -53,6 +54,7 @@ static struct wl_list g_clients;
 static uint64_t g_next_id = 1;
 static struct wl_event_loop *g_loop;
 static unsigned g_stat_zero_copy;
+static unsigned g_stat_producer_fence;
 static int g_export_failed_logged, g_import_failed_logged;
 static int g_advertised;
 static int g_mode_sent = -1;
@@ -133,10 +135,10 @@ static void handle_released(uint64_t id, int fd) {
     if (fd >= 0) {
         struct droiddeck_dma_buf_sync_file imp = {.flags = DROIDDECK_DMA_BUF_SYNC_READ, .fd = fd};
         int dmabuf_fd = droiddeck_dmabuf_fd(ab->b);
-        if (!ab->display && dmabuf_fd >= 0 && ioctl(dmabuf_fd, DROIDDECK_DMA_BUF_IOCTL_IMPORT_SYNC_FILE, &imp) == 0) {
+        if (dmabuf_fd >= 0 && ioctl(dmabuf_fd, DROIDDECK_DMA_BUF_IOCTL_IMPORT_SYNC_FILE, &imp) == 0) {
             close(fd);
         } else {
-            if (!ab->display && !g_import_failed_logged) {
+            if (!g_import_failed_logged) {
                 g_import_failed_logged = 1;
                 droiddeck_log("layer", "zero-copy: DMA_BUF_IOCTL_IMPORT_SYNC_FILE failed (%s): releases wait for the display's fence here instead",
                            strerror(errno));
@@ -145,6 +147,12 @@ static void handle_released(uint64_t id, int fd) {
             if (poll(&p, 1, 0) > 0) {
                 close(fd);
             } else {
+                if (ab->fence_src) {
+                    struct sync_merge_data m = {.name = "droiddeck-release", .fd2 = fd};
+                    if (ioctl(ab->fence_fd, SYNC_IOC_MERGE, &m) == 0) { close(fd); fd = m.fence; }
+                    wl_event_source_remove(ab->fence_src);
+                    close(ab->fence_fd);
+                }
                 ab->fence_fd = fd;
                 ab->fence_src = wl_event_loop_add_fd(g_loop, fd, WL_EVENT_READABLE, on_fence_readable, ab);
                 if (!ab->fence_src) { close(fd); ab->fence_fd = -1; }
@@ -152,6 +160,7 @@ static void handle_released(uint64_t id, int fd) {
             }
         }
     }
+    if (ab->fence_src) return;
     send_deferred_release(ab);
     maybe_free(ab);
 }
@@ -193,27 +202,47 @@ int ahb_swapchain_present(struct dmabuf_buffer *b, struct surface *s, int scene_
     struct ahb_buf *ab = b ? *droiddeck_dmabuf_ahb_slot(b) : NULL;
     if (!ab) return -1;
     int dmabuf_fd = droiddeck_dmabuf_fd(b);
-    int acquire = -1;
-    struct droiddeck_dma_buf_sync_file exp = {.flags = DROIDDECK_DMA_BUF_SYNC_READ, .fd = -1};
-    if (dmabuf_fd >= 0 && ioctl(dmabuf_fd, DROIDDECK_DMA_BUF_IOCTL_EXPORT_SYNC_FILE, &exp) == 0 && exp.fd >= 0) {
-        acquire = exp.fd;
-    } else if (dmabuf_fd >= 0) {
-        if (!g_export_failed_logged) {
-            g_export_failed_logged = 1;
-            droiddeck_log("layer", "zero-copy: DMA_BUF_IOCTL_EXPORT_SYNC_FILE failed (%s): waiting for each frame on the CPU instead",
-                       strerror(errno));
+    int acquire = droiddeck_surface_dup_acquire(s, b);
+    if (acquire == -2) return -1;
+#ifdef DROIDDECK_FRAME_ACQUIRE_PROBE
+    const int explicit_acquire = acquire >= 0;
+#endif
+    if (acquire < 0) {
+        struct droiddeck_dma_buf_sync_file exp = {.flags = DROIDDECK_DMA_BUF_SYNC_READ, .fd = -1};
+        if (dmabuf_fd >= 0 && ioctl(dmabuf_fd, DROIDDECK_DMA_BUF_IOCTL_EXPORT_SYNC_FILE, &exp) == 0 && exp.fd >= 0) {
+            acquire = exp.fd;
+        } else {
+            if (!g_export_failed_logged) {
+                g_export_failed_logged = 1;
+                droiddeck_log("layer", "zero-copy: no acquire fence from the game's dma-buf (%s): %s",
+                           dmabuf_fd >= 0 ? strerror(errno) : "no dma-buf fd",
+                           draw ? "its frames are copied instead" : "it cannot be copied, so each frame is waited for on the CPU");
+            }
+            if (dmabuf_fd >= 0) {
+                struct pollfd p = {.fd = dmabuf_fd, .events = POLLIN};
+                int r;
+                do { r = poll(&p, 1, 100); } while (r < 0 && errno == EINTR);
+            }
+            if (draw) return -1;
         }
-        struct pollfd p = {.fd = dmabuf_fd, .events = POLLIN};
-        int r;
-        do { r = poll(&p, 1, 100); } while (r < 0 && errno == EINTR);
     }
     int r = sc_layer_present_ahb(ab->ahb, ab->w, ab->h, acquire, (void *)(uintptr_t)ab->id, scene_w, scene_h, draw,
                                  s ? droiddeck_surface_color(s) : NULL, ab->format);
     if (r < 0) return -1;
     if (r == 1) return 0;
+#ifdef DROIDDECK_FRAME_ACQUIRE_PROBE
+    static int explicit_logged;
+    if (explicit_acquire && !explicit_logged) {
+        explicit_logged = 1;
+        droiddeck_log("layer", "probe: SurfaceControl accepted a verified producer acquire fence");
+    }
+#endif
     if (!ab->on_layer) {
         ab->on_layer = 1;
         g_stat_zero_copy++;
+#ifdef DROIDDECK_FRAME_ACQUIRE_PROBE
+        if (explicit_acquire) g_stat_producer_fence++;
+#endif
         g_last_zero_copy_ns = now_ns();
     }
     if (s && g_announced != s) {
@@ -250,6 +279,12 @@ void ahb_swapchain_surface_gone(struct surface *s) {
 unsigned ahb_swapchain_stats_take(void) {
     unsigned n = g_stat_zero_copy;
     g_stat_zero_copy = 0;
+    return n;
+}
+
+unsigned ahb_swapchain_producer_fence_stats_take(void) {
+    unsigned n = g_stat_producer_fence;
+    g_stat_producer_fence = 0;
     return n;
 }
 

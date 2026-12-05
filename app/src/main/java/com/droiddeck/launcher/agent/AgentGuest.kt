@@ -19,7 +19,7 @@ import java.util.UUID
 object AgentGuest {
     private val main by lazy { Handler(Looper.getMainLooper()) }
     var focusRevision by mutableIntStateOf(0)
-        private set
+        @androidx.annotation.VisibleForTesting internal set
     var steamKeyboard by mutableStateOf(false)
         private set
     var desktopTextField by mutableStateOf(false)

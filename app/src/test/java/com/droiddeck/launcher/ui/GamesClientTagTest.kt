@@ -56,7 +56,7 @@ class GamesClientTagTest {
                             onPlay = {}, onPlaySteamVr = {}, onPlayDesktopUi = {}, onSteamGame = {}, onDesktop = {}, onEmulator = {},
                             onRom = {}, onResume = {}, onSteamSettings = {}, onDesktopSettings = {},
                             onInstallPackage = {}, onRemovePackage = {}, onRuntime = {}, onFrameGenPick = {},
-                            onImportLossless = {}, onProtons = {}, onComponents = {}, onPerformance = {},
+                            onProtons = {}, onComponents = {}, onPerformance = {},
                             onRoms = {}, onFiles = {}, onLogs = {}, onOffline = {},
                             
                             onSetPhantomProcessLimit = { _, _ -> },

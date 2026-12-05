@@ -55,17 +55,6 @@
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG एडैप्टिव %1$d</string>
     <string name="lsfg_needs_steam">Steam पर Lossless Scaling की ज़रूरत है</string>
-    <string name="lsfg_needs_install">Steam में Lossless Scaling इंस्टॉल करें या Lossless.dll इंपोर्ट करें</string>
-    <string name="lsfg_import">Lossless.dll इंपोर्ट करें…</string>
-    <string name="lsfg_using_steam">Steam वाली कॉपी का उपयोग हो रहा है</string>
-    <string name="lsfg_using_import">इंपोर्ट की गई कॉपी का उपयोग हो रहा है</string>
-    <string name="lsfg_pick_title">Lossless.dll चुनें</string>
-    <string name="lsfg_imported">Lossless.dll इंपोर्ट हो गई</string>
-    <string name="lsfg_import_unchanged">यह Lossless.dll पहले से उपयोग में है</string>
-    <string name="lsfg_import_not_owned">इस Steam खाते में Lossless Scaling नहीं है</string>
-    <string name="lsfg_import_invalid">यह फ़ाइल Lossless Scaling की Lossless.dll नहीं है</string>
-    <string name="lsfg_import_failed">इस Lossless.dll से LSFG तैयार नहीं हो सका</string>
-    <string name="lsfg_problem_missing">LSFG को Steam से Lossless Scaling या इंपोर्ट की गई Lossless.dll चाहिए</string>
     <string name="lsfg_problem_failed">LSFG अपने शेडर Lossless.dll से तैयार नहीं कर सका</string>
     <string name="hud_fg_unsupported">%1$s: असमर्थित</string>
     <string name="hud_fg_failed">%1$s: इंजन विफल</string>
@@ -646,6 +635,9 @@
     <string name="perf_hostname">होस्ट नाम</string>
     <string name="perf_hostname_hint">वह नाम जो Steam इस डिवाइस के लिए देखता है। खाली छोड़ने पर %1$s वापस आ जाता है।</string>
     <string name="perf_hostname_invalid">सिर्फ़ अक्षर, अंक और बीच के हाइफ़न, 63 वर्णों तक।</string>
+    <string name="perf_desktop_as_user">डेस्कटॉप उपयोगकर्ता के रूप में चलता है</string>
+    <string name="perf_desktop_as_user_hint">डेस्कटॉप, उसके ऐप और टर्मिनल root के बजाय सामान्य उपयोगकर्ता deck के रूप में चलते हैं, उन ऐप के लिए जो root को अस्वीकार करते हैं। sudo फिर भी काम करता है। अगले डेस्कटॉप पर लागू होता है।</string>
+    <string name="perf_desktop_as_user_needs_native">proot के बिना चलाएँ आवश्यक है।</string>
     <string name="perf_phantom_warning">Android इस सेशन को बंद करने के लिए सेट है</string>
     <string name="driver_installed">इंस्टॉल है</string>
     <string name="driver_available">डाउनलोड के लिए उपलब्ध</string>
@@ -1176,6 +1168,11 @@
     <string name="agent_tools_missing">एजेंट टूल इंस्टॉल नहीं हुए: %1$s</string>
     <string name="agent_unqueue">न भेजें</string>
     <string name="agent_attach">संलग्न करें</string>
+    <string name="agent_attach_files">फ़ाइलें</string>
+    <string name="agent_photos_allow">फ़ोटो की अनुमति दें</string>
+    <string name="agent_photos_more">और फ़ोटो चुनें</string>
+    <string name="agent_photos_empty">अभी कोई फ़ोटो नहीं</string>
+    <string name="agent_keyboard">कीबोर्ड</string>
     <string name="agent_remove_attachment">हटाएँ</string>
     <string name="agent_model_default">डिफ़ॉल्ट</string>
     <string name="agent_effort">सोचने का स्तर</string>
@@ -1249,6 +1246,11 @@
     <string name="agent_action_prepare">तैयार करें</string>
     <string name="agent_connection_off">वायरलेस डिबगिंग से कनेक्ट नहीं हो पा रहा; पेयर करने से यह चालू हो जाता है</string>
     <string name="agent_action_pair">पेयर करें</string>
+    <string name="agent_step_connection_quest_hint">Quest में पेयरिंग स्क्रीन नहीं है। किसी कंप्यूटर से एक बार चलाएँ: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS और adb tcpip 5555। फिर अनुमति दें पर टैप करें और हेडसेट में संकेत स्वीकार करें</string>
+    <string name="agent_action_allow">अनुमति दें</string>
+    <string name="agent_connection_quest_waiting">हेडसेट में “डीबगिंग की अनुमति दें?” स्वीकार करें, हमेशा अनुमति दें चुना हुआ रखें</string>
+    <string name="agent_connection_quest_failed">कनेक्ट नहीं हो सका। हेडसेट में डीबगिंग संकेत स्वीकार करें, या अगर वह नहीं दिखा, तो कंप्यूटर से adb tcpip 5555 चलाएँ और दोबारा कोशिश करें</string>
+    <string name="agent_connection_quest_off">वायरलेस डीबगिंग तक नहीं पहुँचा जा सकता। इसे फिर से सेट करने के लिए अनुमति दें पर टैप करें</string>
     <string name="agent_action_install">इंस्टॉल करें</string>
     <string name="agent_action_sign_in">साइन इन करें</string>
     <string name="upd_pr">PR #%1$d</string>
@@ -1314,6 +1316,16 @@
     <string name="ctrl_joycon_vr">Joy-Con को VR कंट्रोलर की तरह</string>
     <string name="ctrl_joycon_vr_hint">SteamVR चलते समय हर Joy-Con एक हाथ बन जाता है। उसे सामने की ओर करें और फिर से केंद्रित करने के लिए Home या Capture दबाए रखें।</string>
     <string name="setup_animations">एनिमेशन</string>
+    <string name="setup_frosted_background">फ़्रॉस्टेड</string>
+    <string name="setup_frosted_background_hint">लॉन्चर के पीछे आपका वॉलपेपर धुंधला दिखाता है। ज़्यादा बैटरी खर्च होती है।</string>
+    <string name="setup_frosted_wallpaper">फ़्रॉस्टेड वॉलपेपर</string>
+    <string name="setup_frosted_cards">फ़्रॉस्टेड कार्ड</string>
+    <string name="setup_frosted_cards_hint">कार्ड और समूह वॉलपेपर का थोड़ा हिस्सा दिखाते हैं। मेन्यू और डायलॉग ठोस रहते हैं।</string>
+    <string name="setup_frosted_cards_needs_wallpaper">फ़्रॉस्टेड वॉलपेपर ज़रूरी है।</string>
+    <string name="setup_frost_transparency">वॉलपेपर की पारदर्शिता</string>
+    <string name="setup_frost_transparency_hint">वॉलपेपर कितना दिखता है।</string>
+    <string name="setup_frost_card_transparency">कार्ड की पारदर्शिता</string>
+    <string name="setup_frost_card_transparency_hint">कार्ड के पार वॉलपेपर कितना दिखता है।</string>
     <string name="setup_low_storage_warning">स्टोरेज कम होने पर चेतावनी दें</string>
     <string name="setup_low_storage_warning_hint">खाली जगह 10 GB से कम होने पर Steam शुरू करने से पहले पूछें।</string>
     <string name="ctrl_layout">लेआउट</string>
@@ -1460,6 +1472,7 @@
     <string name="rail_percent">%1$d%%</string>
     <string name="rail_resume_named">%1$s फिर से शुरू करें</string>
     <string name="roms_text">हर सेशन में /root/ROMs के रूप में दिखता है। इंटरनल स्टोरेज /root/Storage पर है।</string>
+    <string name="roms_text_unmounted">हर सेशन में /root/ROMs के रूप में दिखता है।</string>
     <string name="roms_none">कोई फ़ोल्डर नहीं चुना गया</string>
     <string name="roms_applies">अगले सेशन से लागू होता है। SD कार्ड काम करते हैं।</string>
     <string name="roms_choose">फ़ोल्डर चुनें</string>
@@ -2130,6 +2143,7 @@
     <string name="bottom_qam_layout_left">बाएँ</string>
     <string name="bottom_qam_layout_center">बीच में</string>
     <string name="bottom_qam_layout_right">दाएँ</string>
+    <string name="bottom_qam_layout_split">विभाजित</string>
     <string name="bottom_qam_unavailable">Steam का क्विक एक्सेस मेनू अभी उपलब्ध नहीं है।</string>
     <string name="bottom_page_telemetry">इन-गेम आंकड़े</string>
     <string name="bottom_hud_group">निचली स्क्रीन HUD</string>
@@ -2440,6 +2454,8 @@
     <string name="phantom_instructions_fix">%1$s अगर यह संभव नहीं है, तो इस डिवाइस को ADB वाले कंप्यूटर से कनेक्ट करें और नीचे दिया कमांड चलाएं। यहां वापस आएं और फिर से जांचें।</string>
     <string name="phantom_instructions_off">Steam सेशन शुरू हो सकते हैं।</string>
     <string name="phantom_instructions_not_applicable">यह Android वर्शन इस सीमा का उपयोग नहीं करता।</string>
+    <string name="phantom_title_uncounted">चाइल्ड-प्रोसेस सीमा DroidDeck संभालता है</string>
+    <string name="phantom_instructions_uncounted">DroidDeck सत्र के ज़्यादातर प्रोग्राम उन प्रोसेस में चलाता है जिन्हें Android नहीं गिनता, जिससे सत्र सीमा से काफ़ी नीचे रहता है, इसलिए डेवलपर विकल्प बंद रह सकते हैं। Steam और उसके कुछ सहायक प्रोसेस अब भी गिने जाते हैं।</string>
     <string name="phantom_fix_toggle">डेवलपर विकल्प में “चाइल्ड प्रोसेस से जुड़ी पाबंदियां हटाएं” चालू करें, और बाद में डेवलपर विकल्प चालू रहने दें।</string>
     <string name="phantom_fix_no_toggle">इस Android वर्शन में इसके लिए कोई स्विच नहीं है। इसे इस डिवाइस से बदलने के लिए वायरलेस डीबगिंग इस्तेमाल करें।</string>
     <string name="upd_block_no_apk">इस बिल्ड में DroidDeck की इस कॉपी के लिए कोई डाउनलोड नहीं है।</string>
@@ -3198,9 +3214,11 @@
     <string name="stores_hltb_hours">%1$s घं</string>
     <string name="stores_hltb_minutes">%1$d मि</string>
     <string name="display_picture_position">चित्र की स्थिति</string>
+    <string name="display_picture_position_landscape">चित्र की स्थिति (लैंडस्केप)</string>
+    <string name="display_picture_position_portrait">चित्र की स्थिति (पोर्ट्रेट)</string>
     <string name="display_position_top">ऊपर</string>
     <string name="display_position_bottom">नीचे</string>
-    <string name="display_position_center">बीच में (डिफ़ॉल्ट)</string>
+    <string name="display_position_center">बीच में</string>
     <string name="display_position_left">बाएँ</string>
     <string name="display_position_right">दाएँ</string>
     <string name="setup_tab_storage">स्टोरेज</string>
@@ -3219,6 +3237,8 @@
     <string name="storage_default_group">इंस्टॉल की जगह</string>
     <string name="storage_default_title">डिफ़ॉल्ट स्टोरेज</string>
     <string name="storage_default_hint">स्टोर से नए इंस्टॉल चुनी गई जगह पर जाते हैं। मौजूदा गेम जहां हैं वहीं रहते हैं। Steam लाइब्रेरी अपनी सेटिंग रखती हैं।</string>
+    <string name="storage_shared_mount">Linux में फ़ोन स्टोरेज</string>
+    <string name="storage_shared_mount_hint">आपके फ़ोन का इंटरनल स्टोरेज /root/Storage पर माउंट करता है। बंद होने पर केवल वही गेम फ़ोल्डर माउंट होते हैं जो आपने उसमें से जोड़े हैं। SD कार्ड पर असर नहीं पड़ता। अगले सत्र से लागू होता है।</string>
     <string name="storage_default_ask">हर बार पूछें</string>
     <string name="storage_default_ask_detail">हर इंस्टॉल के लिए जगह चुनें</string>
     <string name="storage_default_internal">इंटरनल स्टोरेज</string>
@@ -4145,4 +4165,9 @@
     <string name="steam_store_close_steam">पहले Steam बंद करें</string>
     <string name="steam_store_session_wait">पहले Steam डाउनलोड रोकें</string>
     <string name="steam_store_linux_build">यह गेम अपना Linux संस्करण इंस्टॉल करता है। इसे Steam से इंस्टॉल करें।</string>
+    <string name="game_zoom_title">गेम ज़ूम</string>
+    <string name="game_zoom_hint">गेम का ज़ूम 100% से 300% तक समायोजित करें</string>
+    <string name="glasses_shortcut_group">गेम में शॉर्टकट</string>
+    <string name="glasses_show_shortcut">Smart Glasses शॉर्टकट दिखाएँ</string>
+    <string name="glasses_show_shortcut_hint">गेम के ऊपर तैरता हुआ Smart Glasses बटन दिखाएँ।</string>
 </resources>
