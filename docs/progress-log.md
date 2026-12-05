@@ -30,6 +30,8 @@ the timeline, then lessons and backlog. Companion to the README (what the app *d
   Planned fix: the next frame's command buffer waits on the GPU for a host-set event instead (switch to go back:
   `DROIDDECK_UPSCALE_NPU_CPU_WAIT=1`).
 
+---
+
 ## 2026-12-04 - `feat/neural-upscaler`: Winlator-NeuralScale r5 ported, non-root parts only (CI running)
 
 - **Why:** upstream r5 (`71c140d9`) adds full FSR 4.1 on the NPU, a ghosting fix, S8/U8 Lite graphs, Snapdragon GSR 2
