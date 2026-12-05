@@ -120,7 +120,7 @@ class RedMagicAirTriggersTest {
     }
 
     @Test fun actionsAndRatesAreSavedPerLayoutBesideTheButton() {
-        assertEquals(AirTriggerAction.HOLD, AirTriggerPrefs.action(context, "pad", AirTrigger.LEFT))
+        assertEquals(AirTriggerAction.TAP, AirTriggerPrefs.action(context, "pad", AirTrigger.LEFT))
         assertEquals(RapidFireRate.NORMAL, AirTriggerPrefs.rate(context, "pad", AirTrigger.LEFT))
         AirTriggerPrefs.setButton(context, "pad", AirTrigger.LEFT, "custom:jump")
         AirTriggerPrefs.setAction(context, "pad", AirTrigger.LEFT, AirTriggerAction.RAPID)
@@ -128,26 +128,47 @@ class RedMagicAirTriggersTest {
         assertEquals("custom:jump", AirTriggerPrefs.button(context, "pad", AirTrigger.LEFT))
         assertEquals(AirTriggerAction.RAPID, AirTriggerPrefs.action(context, "pad", AirTrigger.LEFT))
         assertEquals(RapidFireRate.HIGH, AirTriggerPrefs.rate(context, "pad", AirTrigger.LEFT))
-        assertEquals(AirTriggerAction.HOLD, AirTriggerPrefs.action(context, "pad", AirTrigger.RIGHT))
-        assertEquals(AirTriggerAction.HOLD, AirTriggerPrefs.action(context, "other", AirTrigger.LEFT))
+        assertEquals(AirTriggerAction.TAP, AirTriggerPrefs.action(context, "pad", AirTrigger.RIGHT))
+        assertEquals(AirTriggerAction.TAP, AirTriggerPrefs.action(context, "other", AirTrigger.LEFT))
     }
 
-    @Test fun aSingleTapPressesOnceHoweverLongTheTriggerIsHeld() {
+    @Test fun aLongPressLatchesTheButtonUntilTheNextTouch() {
         val touches = mutableListOf<String>()
-        val tap = AirTriggerInput(bridge, touched = { trigger, down -> touches += "$trigger:$down" })
+        val latch = AirTriggerInput(bridge, touched = { trigger, down -> touches += "$trigger:$down" })
         bind("legacy:lt" to InputAction.Keys(listOf(42)))
-        tap.configure(mapOf(AirTrigger.LEFT to AirTriggerSetup(lt, AirTriggerAction.TAP)))
-        tap.onKey(AirTrigger.LEFT, KeyEvent.ACTION_DOWN, 0, true)
+        latch.configure(mapOf(AirTrigger.LEFT to AirTriggerSetup(lt, AirTriggerAction.LATCH)))
+        latch.onKey(AirTrigger.LEFT, KeyEvent.ACTION_DOWN, 0, true)
+        assertTrue(latch.onKey(AirTrigger.LEFT, KeyEvent.ACTION_UP, 0, true))
+        idle(1_000)
         assertEquals(listOf("key:42:true"), events)
-        idle(100)
+        latch.onKey(AirTrigger.LEFT, KeyEvent.ACTION_DOWN, 0, true)
         assertEquals(listOf("key:42:true", "key:42:false"), events)
-        assertTrue(tap.onKey(AirTrigger.LEFT, KeyEvent.ACTION_UP, 0, true))
-        tap.onKey(AirTrigger.LEFT, KeyEvent.ACTION_DOWN, 0, true)
-        assertTrue(tap.onKey(AirTrigger.LEFT, KeyEvent.ACTION_UP, 0, true))
-        idle(100)
-        tap.close()
-        assertEquals(listOf("key:42:true", "key:42:false", "key:42:true", "key:42:false"), events)
+        latch.onKey(AirTrigger.LEFT, KeyEvent.ACTION_UP, 0, true)
+        latch.close()
+        assertEquals(listOf("key:42:true", "key:42:false"), events)
         assertEquals(listOf("LEFT:true", "LEFT:false", "LEFT:true", "LEFT:false"), touches)
+    }
+
+    @Test fun aLongPressOnAToggleButtonLetsGoOnTheNextTouch() {
+        val screen = mutableListOf<String>()
+        val latch = AirTriggerInput(bridge, { id, _, held, _ -> screen += "$id:$held"; true })
+        bind("custom:jump" to InputAction.Keys(listOf(57)))
+        latch.configure(mapOf(AirTrigger.LEFT to AirTriggerSetup(jump.copy(toggle = true), AirTriggerAction.LATCH)))
+        latch.onKey(AirTrigger.LEFT, KeyEvent.ACTION_DOWN, 0, true); latch.onKey(AirTrigger.LEFT, KeyEvent.ACTION_UP, 0, true)
+        latch.onKey(AirTrigger.LEFT, KeyEvent.ACTION_DOWN, 0, true); latch.onKey(AirTrigger.LEFT, KeyEvent.ACTION_UP, 0, true)
+        latch.close()
+        assertEquals(listOf("key:57:true", "key:57:false"), events)
+        assertEquals(emptyList<String>(), screen)
+    }
+
+    @Test fun aSingleTapHoldsTheButtonWhileTheTriggerIsTouched() {
+        bind("legacy:lt" to InputAction.Keys(listOf(42)))
+        input.configure(mapOf(AirTrigger.LEFT to AirTriggerSetup(lt, AirTriggerAction.TAP)))
+        down(AirTrigger.LEFT)
+        idle(1_000)
+        assertEquals(listOf("key:42:true"), events)
+        up(AirTrigger.LEFT)
+        assertEquals(listOf("key:42:true", "key:42:false"), events)
     }
 
     @Test fun rapidFireClicksAtTheChosenRateWhileHeld() {

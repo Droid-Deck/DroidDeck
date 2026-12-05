@@ -1418,7 +1418,7 @@ private fun AirTriggersPanel(host: MenuHost, t: AirTriggerMenu, a: DrawerActions
             ChoiceRow(host, key, label, stringResource(R.string.air_trigger_button_hint), t.buttons, t.selected.getValue(trigger),
                 enabled = t.enabled, chipModifier = track(key)) { a.onAirTriggerButton(trigger, it) }
             AirTriggerActionRow(host, "$key-action", stringResource(if (left) R.string.air_trigger_left_action else R.string.air_trigger_right_action),
-                t.actions[trigger] ?: AirTriggerAction.HOLD, t.rates[trigger] ?: RapidFireRate.NORMAL, t.enabled, track("$key-action"),
+                t.actions[trigger] ?: AirTriggerAction.TAP, t.rates[trigger] ?: RapidFireRate.NORMAL, t.enabled, track("$key-action"),
                 onAction = { a.onAirTriggerAction(trigger, it) }, onRate = { a.onAirTriggerRate(trigger, it) })
         }
     } }
@@ -1432,7 +1432,7 @@ private fun AirTriggerActionRow(
     val open = host.open == key
     var rateOpen by remember { mutableStateOf(false) }
     LaunchedEffect(open) { if (!open) rateOpen = false }
-    val actions = listOf(AirTriggerAction.TAP to R.string.air_trigger_action_tap, AirTriggerAction.HOLD to R.string.air_trigger_action_hold,
+    val actions = listOf(AirTriggerAction.TAP to R.string.air_trigger_action_tap, AirTriggerAction.LATCH to R.string.air_trigger_action_hold,
         AirTriggerAction.RAPID to R.string.air_trigger_action_rapid).map { (value, text) -> value to stringResource(text) }
     val rates = listOf(R.string.air_trigger_rate_low, R.string.air_trigger_rate_normal, R.string.air_trigger_rate_high).map { stringResource(it) }
     val rapidLabel = actions.last().second

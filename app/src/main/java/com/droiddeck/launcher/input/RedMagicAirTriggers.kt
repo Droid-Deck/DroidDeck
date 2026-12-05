@@ -32,7 +32,8 @@ enum class AirTrigger(val keyCode: Int, val control: InputControl, val pressLigh
     }
 }
 
-enum class AirTriggerAction { TAP, HOLD, RAPID }
+/** Game Space's single tap holds the button while the trigger is touched; its long press latches it until the next touch. */
+enum class AirTriggerAction { TAP, LATCH, RAPID }
 
 /** Game Space's rapid fire counts for its low, normal and high click frequency. */
 enum class RapidFireRate(val clicksPerSecond: Int) { LOW(2), NORMAL(5), HIGH(10) }
@@ -44,11 +45,11 @@ enum class AirTriggerLed(val effect: String, val fallback: String) {
 
 data class AirTriggerSetup(
     val element: InputSurfaceElement,
-    val action: AirTriggerAction = AirTriggerAction.HOLD,
+    val action: AirTriggerAction = AirTriggerAction.TAP,
     val rate: RapidFireRate = RapidFireRate.NORMAL,
 ) {
-    /** Rapid fire clicks a toggle button as a plain one, so lifting the trigger never leaves it latched. */
-    internal val target get() = if (action == AirTriggerAction.RAPID && element.toggle) element.copy(toggle = false) else element
+    /** Long press and rapid fire decide when the button is let go, so they press a toggle button as a plain one. */
+    internal val target get() = if (action != AirTriggerAction.TAP && element.toggle) element.copy(toggle = false) else element
 }
 
 object AirTriggerButtons {
@@ -79,7 +80,7 @@ object AirTriggerPrefs {
     fun button(context: Context, layoutId: String, trigger: AirTrigger): String? = prefs(context).getString(key(layoutId, trigger), null)
     fun setButton(context: Context, layoutId: String, trigger: AirTrigger, elementId: String) =
         prefs(context).edit().putString(key(layoutId, trigger), elementId).apply()
-    fun action(context: Context, layoutId: String, trigger: AirTrigger) = read(context, key(layoutId, trigger, "action"), AirTriggerAction.HOLD)
+    fun action(context: Context, layoutId: String, trigger: AirTrigger) = read(context, key(layoutId, trigger, "action"), AirTriggerAction.TAP)
     fun setAction(context: Context, layoutId: String, trigger: AirTrigger, action: AirTriggerAction) =
         prefs(context).edit().putString(key(layoutId, trigger, "action"), action.name).apply()
     fun rate(context: Context, layoutId: String, trigger: AirTrigger) = read(context, key(layoutId, trigger, "rate"), RapidFireRate.NORMAL)
@@ -249,11 +250,16 @@ class AirTriggerInput(
         when (action) {
             KeyEvent.ACTION_DOWN -> if (source != null && enabled && repeatCount == 0 && held.add(trigger)) {
                 touched(trigger, true)
-                start(trigger, source)
+                val setup = setups[trigger]
+                if (setup?.action == AirTriggerAction.LATCH && trigger in pressed) unpress(trigger, cancelled = false)
+                else if (trigger !in pressed) {
+                    press(trigger, source)
+                    if (setup?.action == AirTriggerAction.RAPID) rapid(trigger, 500L / setup.rate.clicksPerSecond)
+                }
             }
             KeyEvent.ACTION_UP -> if (held.remove(trigger)) {
                 touched(trigger, false)
-                if (setups[trigger]?.action != AirTriggerAction.TAP) {
+                if (setups[trigger]?.action != AirTriggerAction.LATCH) {
                     stop(trigger)
                     if (trigger in pressed) unpress(trigger, cancelled = false)
                 }
@@ -263,29 +269,15 @@ class AirTriggerInput(
         return source != null
     }
 
-    private fun start(trigger: AirTrigger, source: InputSurfaceSource) {
-        stop(trigger)
-        if (trigger in pressed) unpress(trigger, cancelled = false)
-        press(trigger, source)
-        val setup = setups[trigger] ?: return
-        when (setup.action) {
-            AirTriggerAction.HOLD -> Unit
-            AirTriggerAction.TAP -> schedule(trigger, TAP_MS) { if (trigger in pressed) unpress(trigger, cancelled = false); false }
-            AirTriggerAction.RAPID -> schedule(trigger, 500L / setup.rate.clicksPerSecond) {
-                if (trigger in pressed) unpress(trigger, cancelled = false) else sources[trigger]?.let { press(trigger, it) }
-                true
-            }
-        }
-    }
-
-    private fun schedule(trigger: AirTrigger, delay: Long, step: () -> Boolean) {
+    private fun rapid(trigger: AirTrigger, halfPeriod: Long) {
         val tick = object : Runnable {
             override fun run() {
-                if (step()) handler.postDelayed(this, delay) else timers.remove(trigger)
+                if (trigger in pressed) unpress(trigger, cancelled = false) else sources[trigger]?.let { press(trigger, it) }
+                handler.postDelayed(this, halfPeriod)
             }
         }
         timers[trigger] = tick
-        handler.postDelayed(tick, delay)
+        handler.postDelayed(tick, halfPeriod)
     }
 
     private fun stop(trigger: AirTrigger) {
@@ -319,9 +311,5 @@ class AirTriggerInput(
         sources.values.forEach { it.close() }
         sources.clear()
         setups.clear()
-    }
-
-    private companion object {
-        const val TAP_MS = 60L
     }
 }
