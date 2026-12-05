@@ -50,6 +50,15 @@ class RedMagicAirTriggersTest {
         assertNull(AirTrigger.of(KeyEvent.KEYCODE_VOLUME_DOWN, "nubia_tgk_aw_sar0_ch0"))
     }
 
+    @Test fun theTriggerLightUsesTheEffectPickedInRedMagicsSettings() {
+        val settings = """{"version":1,"left_up":{"enable":true,"id":"107"},"shoulder_effects":{"close":"02000000","steady":"02101000"},"selection":"02101000"}"""
+        assertEquals("02101000", RedMagicAirTriggers.shoulderEffect(settings))
+        assertNull(RedMagicAirTriggers.shoulderEffect(null))
+        assertNull(RedMagicAirTriggers.shoulderEffect("not json"))
+        assertNull(RedMagicAirTriggers.shoulderEffect("""{"version":1}"""))
+        assertNull(RedMagicAirTriggers.shoulderEffect("""{"selection":"021"}"""))
+    }
+
     @Test fun triggersDefaultToTheLayoutTriggersAndFollowAChoiceThatStillExists() {
         assertEquals(lt, AirTriggerButtons.resolve(layout, AirTrigger.LEFT, null))
         assertEquals(rt, AirTriggerButtons.resolve(layout, AirTrigger.RIGHT, null))

@@ -14,6 +14,7 @@ import java.util.EnumSet
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import org.json.JSONObject
 
 enum class AirTrigger(val keyCode: Int, val control: InputControl, val pressLight: Int, val releaseLight: Int) {
     LEFT(KeyEvent.KEYCODE_F7, InputControl.LT, 106, 107), RIGHT(KeyEvent.KEYCODE_F8, InputControl.RT, 108, 109);
@@ -66,10 +67,12 @@ object RedMagicAirTriggers {
     private const val CLOSE = "closeTouchGameKeyDistribute"
     private const val LIGHT_SERVICE = "ColorfulLightService"
     private const val LIGHT_INTERFACE = "com.zte.hardware.IColorfulLightManager"
-    // requestColorfulLight is the interface's first method; its ColorfulLightManager wrapper is a blocked hidden API.
+    // IColorfulLightManager transaction codes; its ColorfulLightManager wrapper is a blocked hidden API.
     private const val REQUEST_LIGHT = IBinder.FIRST_CALL_TRANSACTION
+    private const val SET_SHOULDER_EFFECT = IBinder.FIRST_CALL_TRANSACTION + 2
     private const val SHOULDER_LIGHT_ON = 110
     private const val SHOULDER_LIGHT_OFF = 111
+    private const val SHOULDER_SETTINGS = "lighting_shoulder_config_json"
     private val worker = ThreadPoolExecutor(0, 1, 10, TimeUnit.SECONDS, LinkedBlockingQueue()) { Thread(it, "air-triggers") }
     private val lights: IBinder? by lazy {
         runCatching { Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, LIGHT_SERVICE) as IBinder? }
@@ -87,9 +90,19 @@ object RedMagicAirTriggers {
             if (!prefs.getBoolean(AirTriggerPrefs.OWNED, false) && Settings.Global.getInt(app.contentResolver, OPEN, 0) != 1)
                 prefs.edit().putBoolean(AirTriggerPrefs.OWNED, true).commit()
             call(app, OPEN)
-            if (prefs.getBoolean(AirTriggerPrefs.OWNED, false)) requestLight(SHOULDER_LIGHT_ON)
+            if (!prefs.getBoolean(AirTriggerPrefs.OWNED, false)) return@execute
+            requestLight(SHOULDER_LIGHT_ON)
+            // The light service drops every trigger light until an effect is set, which Game Space only does from its own view.
+            shoulderEffect(Settings.Global.getString(app.contentResolver, SHOULDER_SETTINGS))?.let { effect ->
+                transact(SET_SHOULDER_EFFECT) { writeString(effect) }
+            }
         }
     }
+
+    /** The trigger light effect the user picked in RedMagic's lighting settings, such as "02101000" for steady. */
+    internal fun shoulderEffect(settings: String?): String? = settings
+        ?.let { runCatching { JSONObject(it).optString("selection") }.getOrNull() }
+        ?.takeIf { it.length == 8 }
 
     /** Closes only what this app opened, so a distribute another app turned on stays on. */
     fun restore(context: Context) {
@@ -104,17 +117,19 @@ object RedMagicAirTriggers {
 
     fun light(code: Int) = worker.execute { requestLight(code) }
 
-    private fun requestLight(code: Int) {
+    private fun requestLight(action: Int) = transact(REQUEST_LIGHT) { writeInt(action) }
+
+    private fun transact(code: Int, write: Parcel.() -> Unit) {
         val binder = lights ?: return
         val data = Parcel.obtain()
         val reply = Parcel.obtain()
         try {
             data.writeInterfaceToken(LIGHT_INTERFACE)
-            data.writeInt(code)
-            binder.transact(REQUEST_LIGHT, data, reply, 0)
+            data.write()
+            binder.transact(code, data, reply, 0)
             reply.readException()
         } catch (e: Exception) {
-            Log.w(TAG, "light $code failed", e)
+            Log.w(TAG, "light call $code failed", e)
         } finally {
             data.recycle()
             reply.recycle()
