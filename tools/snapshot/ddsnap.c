@@ -89,7 +89,7 @@ __asm__(".text\n"
 
 /* ---------------------------------------------------------- the format */
 
-enum vma_kind { VMA_ANON, VMA_FILE_PRIVATE, VMA_FILE_SHARED, VMA_SHARED_OBJ, VMA_VDSO, VMA_VVAR, VMA_SKIP };
+enum vma_kind { VMA_ANON, VMA_FILE_PRIVATE, VMA_FILE_SHARED, VMA_SHARED_OBJ, VMA_VDSO, VMA_VVAR, VMA_SKIP, VMA_PRIVATE_OBJ };
 enum fd_kind { FD_FILE, FD_OBJ, FD_NULL };
 enum obj_kind { OBJ_PIPE, OBJ_UNIX, OBJ_SOCKET, OBJ_EVENTFD, OBJ_TIMERFD, OBJ_SIGNALFD, OBJ_EPOLL, OBJ_INOTIFY,
                 OBJ_MEMFILE, OBJ_DEV, OBJ_PIDFD, OBJ_NULL };
@@ -735,6 +735,7 @@ static void obj_append(struct snap_obj *o, const void *buf, size_t len) {
 }
 
 #define MEMFILE_SPARSE 1  // OBJ_MEMFILE flags: its data is pieces, each an {offset, length} header and the bytes
+#define MEMFILE_PARTIAL 2  // ... its data came from a private view of it, until a fuller source is met
 
 static int all_zero(const char *p, size_t n) {
   size_t i = 0;
@@ -791,6 +792,10 @@ static int classify(int ofd, const char *link, const char *info, int owner_index
   if (fstat(ofd, &st) != 0) return -1;
   int anon = anon_link(link);
   int existing = anon ? anon_find(ofd) : obj_find((uint64_t)st.st_dev, (uint64_t)st.st_ino);
+  if (existing >= 0 && objs[existing].kind == OBJ_MEMFILE && (objs[existing].flags & MEMFILE_PARTIAL)) {
+    objs[existing].data_len = 0;
+    save_contents(&objs[existing], ofd);  // first seen through a private view of it
+  }
   if (existing >= 0) return existing;
   char text[8192];
   snprintf(text, sizeof(text), "%.8000s", info);  // the fields read here come first
@@ -970,6 +975,43 @@ static void dump_fds(struct snap_proc *p, int owner_index) {
   p->nfds = nfds;
 }
 
+// A shared memory segment's contents from a mapping of it: the file's when it can be opened, else what the
+// mapping shows. A private view shows the file only where it was never written, and only its own range: an
+// object filled from one is filled again from the first shared mapping or descriptor of the file met later.
+static void memfile_fill(struct snap_obj *o, const struct snap_vma *v, char *buf, int shared) {
+  char mp[96];
+  snprintf(mp, sizeof(mp), "/proc/%d/map_files/%" PRIx64 "-%" PRIx64, target, v->start, v->end);
+  int mf = (int)syscall(SYS_openat, AT_FDCWD, mp, O_RDONLY | O_CLOEXEC, 0);
+  o->data_len = 0;
+  if (mf >= 0) {
+    save_contents(o, mf);
+    syscall(SYS_close, mf);
+    return;
+  }
+  o->flags = shared ? 0 : MEMFILE_PARTIAL;
+  o->size = v->offset + (v->end - v->start);
+  for (uint64_t a = 0; a < v->offset; a += CHUNK) {
+    size_t step = v->offset - a > CHUNK ? CHUNK : v->offset - a;
+    memset(buf, 0, step);
+    obj_append(o, buf, step);
+  }
+  for (uint64_t a = v->start; a < v->end; a += CHUNK) {
+    size_t step = v->end - a > CHUNK ? CHUNK : v->end - a;
+    if (!(v->prot & PROT_READ) || peek_mem(a, buf, step) != (long)step) memset(buf, 0, step);
+    obj_append(o, buf, step);
+  }
+}
+
+// A shared memory segment nobody holds a descriptor to, made an object from a mapping of it.
+static int memfile_of_mapping(const struct snap_vma *v, uint64_t devno, unsigned long long ino, char *buf, int shared) {
+  int id = obj_new(OBJ_MEMFILE, devno, ino);
+  struct snap_obj *o = &objs[id];
+  snprintf(o->path, sizeof(o->path), "%s", v->path);
+  o->deleted = 1;
+  memfile_fill(o, v, buf, shared);
+  return id;
+}
+
 static void dump_memory(struct snap_proc *p, int data) {
   char path[64], line[1024 + PATH_LEN];
   snprintf(path, sizeof(path), "/proc/%d/maps", target);
@@ -1009,36 +1051,20 @@ static void dump_memory(struct snap_proc *p, int data) {
     else if (shared && ino != 0) {
       v->obj = obj_find(devno, ino);
       if (v->obj < 0 && (strstr(v->path, "(deleted)") || !strncmp(v->path, "/memfd:", 7) || strstr(v->path, "/shm/") ||
-                         !strncmp(v->path, "/dev/zero", 9))) {
-        // A shared memory segment nobody holds a descriptor to: its contents come from the mapping.
-        int id = obj_new(OBJ_MEMFILE, devno, ino);
-        struct snap_obj *o = &objs[id];
-        snprintf(o->path, sizeof(o->path), "%s", v->path);
-        o->deleted = 1;
-        char mp[96];
-        snprintf(mp, sizeof(mp), "/proc/%d/map_files/%" PRIx64 "-%" PRIx64, target, v->start, v->end);
-        int mf = (int)syscall(SYS_openat, AT_FDCWD, mp, O_RDONLY | O_CLOEXEC, 0);
-        if (mf >= 0) {
-          save_contents(o, mf);
-          syscall(SYS_close, mf);
-        } else {
-          o->size = v->offset + (v->end - v->start);
-          for (uint64_t a = 0; a < v->offset; a += CHUNK) {
-            size_t step = v->offset - a > CHUNK ? CHUNK : v->offset - a;
-            memset(buf, 0, step);
-            obj_append(o, buf, step);
-          }
-          for (uint64_t a = v->start; a < v->end; a += CHUNK) {
-            size_t step = v->end - a > CHUNK ? CHUNK : v->end - a;
-            if (!(v->prot & PROT_READ) || peek_mem(a, buf, step) != (long)step) memset(buf, 0, step);
-            obj_append(o, buf, step);
-          }
-        }
-        v->obj = id;
-      }
+                         !strncmp(v->path, "/dev/zero", 9)))
+        v->obj = memfile_of_mapping(v, devno, ino, buf, 1);
+      else if (v->obj >= 0 && objs[v->obj].kind == OBJ_MEMFILE && (objs[v->obj].flags & MEMFILE_PARTIAL))
+        memfile_fill(&objs[v->obj], v, buf, 1);
       if (v->obj >= 0) v->kind = VMA_SHARED_OBJ;
       else if (!strncmp(v->path, "/dev/", 5)) v->kind = VMA_SKIP;
       else v->kind = VMA_FILE_SHARED;
+    } else if (ino != 0 && (!strncmp(v->path, "/memfd:", 7) || (strstr(v->path, "(deleted)") && strstr(v->path, "/shm/")))) {
+      // A private view of shared memory (Wine maps its session memory so, read-only): where it was never
+      // written it shows what the memory holds now, so it is mapped from the memory again, its written pages on top.
+      v->obj = obj_find(devno, ino);
+      if (v->obj < 0) v->obj = memfile_of_mapping(v, devno, ino, buf, 0);
+      v->kind = v->obj >= 0 && objs[v->obj].kind == OBJ_MEMFILE ? VMA_PRIVATE_OBJ : VMA_ANON;
+      if (v->kind == VMA_ANON) v->obj = -1;
     } else if (named_file && !strstr(v->path, "(deleted)") && strncmp(v->path, "/dev/", 5)) {
       v->kind = VMA_FILE_PRIVATE;
       if (v->offset == 0 && strstr(v->path, "libddsession.so"))
@@ -1074,7 +1100,7 @@ static void dump_memory(struct snap_proc *p, int data) {
       }
       off += len;
     }
-    if (v->kind == VMA_ANON || v->kind == VMA_FILE_PRIVATE) {
+    if (v->kind == VMA_ANON || v->kind == VMA_FILE_PRIVATE || v->kind == VMA_PRIVATE_OBJ) {
       for (uint64_t a = v->start; a < v->end;) {
         uint64_t count = (v->end - a) / (uint64_t)page;
         if (count > 512) count = 512;
@@ -2359,6 +2385,8 @@ static void map_vma(const struct snap_vma *v, long fd, int data, uint64_t at) {
   int place = at == v->start ? MAP_FIXED_NOREPLACE : MAP_FIXED;
   if (v->kind == VMA_SHARED_OBJ) {
     got = syscall(SYS_mmap, at, len, v->prot, MAP_SHARED | place, obj_fd(v->obj), v->offset);
+  } else if (v->kind == VMA_PRIVATE_OBJ) {
+    got = syscall(SYS_mmap, at, len, prot, MAP_PRIVATE | place, obj_fd(v->obj), v->offset);
   } else if (v->kind == VMA_FILE_PRIVATE || v->kind == VMA_FILE_SHARED) {
     int shared = v->kind == VMA_FILE_SHARED;
     got = syscall(SYS_mmap, at, len, shared ? (int)v->prot : prot, (shared ? MAP_SHARED : MAP_PRIVATE) | place, fd, v->offset);
@@ -2908,7 +2936,7 @@ static void serve_objects(int conn) {
     if (objs[fds[i].obj].kind == OBJ_PIPE) offer_slot(conn, &m, fds[i].obj | SLOT_PIPE_WRITE, sent);
   }
   for (int i = 0; i < nvmas; i++)
-    if (vmas[i].kind == VMA_SHARED_OBJ && vmas[i].obj >= 0) offer_slot(conn, &m, vmas[i].obj, sent);
+    if ((vmas[i].kind == VMA_SHARED_OBJ || vmas[i].kind == VMA_PRIVATE_OBJ) && vmas[i].obj >= 0) offer_slot(conn, &m, vmas[i].obj, sent);
   if (m.n) send_chunk(conn, &m);
   send_chunk(conn, &m);  // n == 0: done
   free(vmas);
