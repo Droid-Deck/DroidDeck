@@ -3790,7 +3790,7 @@
     <string name="setup_bg_limit_1">Най-много 1</string>
     <string name="setup_bg_limit_0">Нито едно</string>
     <string name="setup_adb_pair">Безжично отстраняване на грешки</string>
-    <string name="setup_adb_pair_hint">Сдвоява DroidDeck с безжичното отстраняване на грешки на Android за опциите по-горе. Ограничението на дъщерните процеси остава изключено.</string>
+    <string name="setup_adb_pair_hint">Сдвоява DroidDeck с безжичното отстраняване на грешки на Android за опциите по-горе.</string>
     <string name="setup_adb_pair_button">Сдвояване</string>
     <string name="epic_client_missing">Не е инсталирано</string>
     <string name="epic_client_open">Отвори</string>

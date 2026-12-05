@@ -3760,7 +3760,7 @@
     <string name="setup_bg_limit_1">Paling banyak 1</string>
     <string name="setup_bg_limit_0">Tiada</string>
     <string name="setup_adb_pair">Debugging Wayarles</string>
-    <string name="setup_adb_pair_hint">Menggandingkan DroidDeck dengan Debugging Wayarles Android untuk pilihan di atas. Had proses anak kekal dimatikan.</string>
+    <string name="setup_adb_pair_hint">Menggandingkan DroidDeck dengan Debugging Wayarles Android untuk pilihan di atas.</string>
     <string name="setup_adb_pair_button">Gandingkan</string>
     <string name="spatial_print_title">DroidDeck - Penentukuran Luma Ultra</string>
     <string name="spatial_base_loaded">Penentukuran asas Luma Ultra dimuatkan</string>

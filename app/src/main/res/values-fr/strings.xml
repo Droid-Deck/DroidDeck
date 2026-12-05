@@ -3827,7 +3827,7 @@
     <string name="setup_bg_limit_1">1 au maximum</string>
     <string name="setup_bg_limit_0">Aucune</string>
     <string name="setup_adb_pair">Débogage sans fil</string>
-    <string name="setup_adb_pair_hint">Associe DroidDeck au débogage sans fil d\'Android pour les options ci-dessus. La limite des processus enfants reste désactivée.</string>
+    <string name="setup_adb_pair_hint">Associe DroidDeck au débogage sans fil d\'Android pour les options ci-dessus.</string>
     <string name="setup_adb_pair_button">Associer</string>
     <string name="epic_client_missing">Non installé</string>
     <string name="epic_client_open">Ouvrir</string>

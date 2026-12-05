@@ -3866,7 +3866,7 @@
     <string name="setup_bg_limit_1">Nejvýše 1</string>
     <string name="setup_bg_limit_0">Žádné</string>
     <string name="setup_adb_pair">Bezdrátové ladění</string>
-    <string name="setup_adb_pair_hint">Spáruje DroidDeck s Bezdrátovým laděním Androidu pro výše uvedené možnosti. Omezení pro dětské procesy zůstane vypnuté.</string>
+    <string name="setup_adb_pair_hint">Spáruje DroidDeck s Bezdrátovým laděním Androidu pro výše uvedené možnosti.</string>
     <string name="setup_adb_pair_button">Spárovat</string>
     <string name="epic_client_missing">Není nainstalováno</string>
     <string name="epic_client_open">Otevřít</string>

@@ -3865,7 +3865,7 @@
     <string name="setup_bg_limit_1">Не більше 1</string>
     <string name="setup_bg_limit_0">Жодного</string>
     <string name="setup_adb_pair">Бездротове налагодження</string>
-    <string name="setup_adb_pair_hint">Поєднує DroidDeck з бездротовим налагодженням Android для параметрів вище. Обмеження дочірніх процесів залишається вимкненим.</string>
+    <string name="setup_adb_pair_hint">Поєднує DroidDeck з бездротовим налагодженням Android для параметрів вище.</string>
     <string name="setup_adb_pair_button">Поєднати</string>
     <string name="spatial_gpu_hint">Типово використовується CPU. Режим GPU є експериментальним і може спричинити перезапуск SteamVR. Вибір скидається після перезапуску відстеження.</string>
     <string name="epic_client_missing">Не встановлено</string>

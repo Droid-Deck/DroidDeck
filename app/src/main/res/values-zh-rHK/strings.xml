@@ -3759,7 +3759,7 @@
     <string name="setup_bg_limit_1">最多 1 個</string>
     <string name="setup_bg_limit_0">無</string>
     <string name="setup_adb_pair">無線偵錯</string>
-    <string name="setup_adb_pair_hint">為上面的選項將 DroidDeck 與 Android 無線偵錯配對。子進程限制保持關閉。</string>
+    <string name="setup_adb_pair_hint">為上面的選項將 DroidDeck 與 Android 無線偵錯配對。</string>
     <string name="setup_adb_pair_button">配對</string>
     <string name="epic_client_missing">未安裝</string>
     <string name="epic_client_open">開啟</string>

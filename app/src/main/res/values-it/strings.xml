@@ -3825,7 +3825,7 @@
     <string name="setup_bg_limit_1">Al massimo 1</string>
     <string name="setup_bg_limit_0">Nessuna</string>
     <string name="setup_adb_pair">Debug wireless</string>
-    <string name="setup_adb_pair_hint">Accoppia DroidDeck al Debug wireless di Android per le opzioni qui sopra. Il limite dei processi figlio resta disattivato.</string>
+    <string name="setup_adb_pair_hint">Accoppia DroidDeck al Debug wireless di Android per le opzioni qui sopra.</string>
     <string name="setup_adb_pair_button">Accoppia</string>
     <string name="setup_glasses_scope">Le impostazioni dello schermo e del tracciamento della testa sono condivise tra menu, giochi e sessioni desktop di DroidDeck.</string>
     <string name="spatial_print_job">DroidDeck ChArUco 30 mm</string>

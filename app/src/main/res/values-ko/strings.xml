@@ -3762,7 +3762,7 @@
     <string name="setup_bg_limit_1">최대 1개</string>
     <string name="setup_bg_limit_0">없음</string>
     <string name="setup_adb_pair">무선 디버깅</string>
-    <string name="setup_adb_pair_hint">위 옵션을 위해 DroidDeck을 Android 무선 디버깅과 페어링합니다. 하위 프로세스 제한은 꺼진 상태로 유지됩니다.</string>
+    <string name="setup_adb_pair_hint">위 옵션을 위해 DroidDeck을 Android 무선 디버깅과 페어링합니다.</string>
     <string name="setup_adb_pair_button">페어링</string>
     <string name="epic_client_missing">설치되지 않음</string>
     <string name="epic_client_open">열기</string>

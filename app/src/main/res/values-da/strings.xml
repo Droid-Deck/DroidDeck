@@ -3790,7 +3790,7 @@
     <string name="setup_bg_limit_1">Højst 1</string>
     <string name="setup_bg_limit_0">Ingen</string>
     <string name="setup_adb_pair">Trådløs fejlretning</string>
-    <string name="setup_adb_pair_hint">Parrer DroidDeck med Androids Trådløs fejlretning til indstillingerne ovenfor. Grænsen for underprocesser forbliver slået fra.</string>
+    <string name="setup_adb_pair_hint">Parrer DroidDeck med Androids Trådløs fejlretning til indstillingerne ovenfor.</string>
     <string name="setup_adb_pair_button">Par</string>
     <string name="epic_client_missing">Ikke installeret</string>
     <string name="epic_client_open">Åbn</string>

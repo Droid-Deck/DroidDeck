@@ -3761,7 +3761,7 @@
     <string name="setup_bg_limit_1">ไม่เกิน 1</string>
     <string name="setup_bg_limit_0">ไม่มี</string>
     <string name="setup_adb_pair">การแก้ไขข้อบกพร่องแบบไร้สาย</string>
-    <string name="setup_adb_pair_hint">จับคู่ DroidDeck กับ Wireless debugging ของ Android สำหรับตัวเลือกด้านบน ขีดจำกัดโพรเซสลูกยังคงปิดอยู่</string>
+    <string name="setup_adb_pair_hint">จับคู่ DroidDeck กับ Wireless debugging ของ Android สำหรับตัวเลือกด้านบน</string>
     <string name="setup_adb_pair_button">จับคู่</string>
     <string name="spatial_restored">กู้คืนมุมมองที่บันทึกไว้แล้ว %1$d รายการ คำนวณการสอบเทียบเพื่อลองอีกครั้ง หรือเริ่มชุดใหม่เพื่อบันทึกข้อมูลเพิ่มเติม</string>
     <string name="epic_client_missing">ยังไม่ติดตั้ง</string>

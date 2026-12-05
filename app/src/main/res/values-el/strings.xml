@@ -3790,7 +3790,7 @@
     <string name="setup_bg_limit_1">Το πολύ 1</string>
     <string name="setup_bg_limit_0">Καμία</string>
     <string name="setup_adb_pair">Ασύρματος εντοπισμός σφαλμάτων</string>
-    <string name="setup_adb_pair_hint">Συζευγνύει το DroidDeck με τον Ασύρματο εντοπισμό σφαλμάτων του Android για τις παραπάνω επιλογές. Το όριο θυγατρικών διαδικασιών παραμένει απενεργοποιημένο.</string>
+    <string name="setup_adb_pair_hint">Συζευγνύει το DroidDeck με τον Ασύρματο εντοπισμό σφαλμάτων του Android για τις παραπάνω επιλογές.</string>
     <string name="setup_adb_pair_button">Σύζευξη</string>
     <string name="epic_client_missing">Δεν είναι εγκατεστημένο</string>
     <string name="epic_client_open">Άνοιγμα</string>

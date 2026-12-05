@@ -3790,7 +3790,7 @@
     <string name="setup_bg_limit_1">Höchstens 1</string>
     <string name="setup_bg_limit_0">Keine</string>
     <string name="setup_adb_pair">Debugging über WLAN</string>
-    <string name="setup_adb_pair_hint">Koppelt DroidDeck mit „Debugging über WLAN“ von Android für die Optionen oben. Das Limit für untergeordnete Prozesse bleibt aus.</string>
+    <string name="setup_adb_pair_hint">Koppelt DroidDeck mit „Debugging über WLAN“ von Android für die Optionen oben.</string>
     <string name="setup_adb_pair_button">Koppeln</string>
     <string name="epic_client_missing">Nicht installiert</string>
     <string name="epic_client_open">Öffnen</string>

@@ -3790,7 +3790,7 @@
     <string name="setup_bg_limit_1">Enintään 1</string>
     <string name="setup_bg_limit_0">Ei mitään</string>
     <string name="setup_adb_pair">Langaton virheenkorjaus</string>
-    <string name="setup_adb_pair_hint">Pariuttaa DroidDeckin Androidin Langattomaan virheenkorjaukseen yllä olevia asetuksia varten. Lapsiprosessien raja pysyy pois päältä.</string>
+    <string name="setup_adb_pair_hint">Pariuttaa DroidDeckin Androidin Langattomaan virheenkorjaukseen yllä olevia asetuksia varten.</string>
     <string name="setup_adb_pair_button">Pariuta</string>
     <string name="epic_client_missing">Ei asennettu</string>
     <string name="epic_client_open">Avaa</string>

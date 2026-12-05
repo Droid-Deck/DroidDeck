@@ -110,13 +110,14 @@ object ElfSeccompPatch {
         val data = target.readBytes()
         val count = patch(data)
         if (count == 0) return 0
-        val temp = File(target.parentFile, "." + target.name + ".seccomp")
-        temp.writeBytes(data)
-        temp.setExecutable(true, false)
-        temp.setReadable(true, false)
-        if (!temp.renameTo(target)) {
+        val temp = File.createTempFile(".seccomp-", ".tmp", target.parentFile)
+        try {
+            temp.writeBytes(data)
+            temp.setExecutable(true, false)
+            temp.setReadable(true, false)
+            if (!temp.renameTo(target)) throw java.io.IOException("could not replace ${target.path}")
+        } finally {
             temp.delete()
-            throw java.io.IOException("could not replace ${target.path}")
         }
         return count
     }

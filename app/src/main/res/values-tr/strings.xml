@@ -3787,7 +3787,7 @@
     <string name="setup_bg_limit_1">En fazla 1</string>
     <string name="setup_bg_limit_0">Yok</string>
     <string name="setup_adb_pair">Kablosuz hata ayıklama</string>
-    <string name="setup_adb_pair_hint">Yukarıdaki seçenekler için DroidDeck\'i Android\'in Kablosuz hata ayıklama özelliğiyle eşler. Alt süreç sınırı kapalı kalır.</string>
+    <string name="setup_adb_pair_hint">Yukarıdaki seçenekler için DroidDeck\'i Android\'in Kablosuz hata ayıklama özelliğiyle eşler.</string>
     <string name="setup_adb_pair_button">Eşle</string>
     <string name="tracking_recovery_look">İyi aydınlatılmış bir odada yavaşça etrafa bakın.\nİzleme kameralarını temiz tutun ve mobilyalara veya diğer görünür ayrıntılara doğru bakın.</string>
     <string name="spatial_need_views">Sabit kalibrasyon hedefinin en az 24 farklı görünümünü yakalayın.</string>

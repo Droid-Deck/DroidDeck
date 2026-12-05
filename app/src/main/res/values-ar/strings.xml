@@ -3942,7 +3942,7 @@
     <string name="setup_bg_limit_1">1 كحد أقصى</string>
     <string name="setup_bg_limit_0">لا شيء</string>
     <string name="setup_adb_pair">تصحيح الأخطاء اللاسلكي</string>
-    <string name="setup_adb_pair_hint">يُقرن DroidDeck بتصحيح الأخطاء اللاسلكي في Android للخيارات أعلاه. يبقى حد العمليات الفرعية متوقفًا.</string>
+    <string name="setup_adb_pair_hint">يُقرن DroidDeck بتصحيح الأخطاء اللاسلكي في Android للخيارات أعلاه.</string>
     <string name="setup_adb_pair_button">إقران</string>
     <string name="epic_client_missing">غير مثبَّت</string>
     <string name="epic_client_open">فتح</string>

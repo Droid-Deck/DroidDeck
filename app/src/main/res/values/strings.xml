@@ -4147,7 +4147,7 @@
     <string name="setup_bg_limit_1">At most 1</string>
     <string name="setup_bg_limit_0">None</string>
     <string name="setup_adb_pair">Wireless debugging</string>
-    <string name="setup_adb_pair_hint">Pairs DroidDeck with Android\'s Wireless debugging for the options above. The child-process limit stays off.</string>
+    <string name="setup_adb_pair_hint">Pairs DroidDeck with Android\'s Wireless debugging for the options above.</string>
     <string name="setup_adb_pair_button">Pair</string>
     <string name="stores_xbox_update">Update / verify</string>
     <string name="stores_xbox_manage">Manage content</string>

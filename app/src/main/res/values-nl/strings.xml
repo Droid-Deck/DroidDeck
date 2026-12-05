@@ -3788,7 +3788,7 @@
     <string name="setup_bg_limit_1">Maximaal 1</string>
     <string name="setup_bg_limit_0">Geen</string>
     <string name="setup_adb_pair">Draadloos debuggen</string>
-    <string name="setup_adb_pair_hint">Koppelt DroidDeck aan Draadloos debuggen van Android voor de opties hierboven. De limiet voor subprocessen blijft uit.</string>
+    <string name="setup_adb_pair_hint">Koppelt DroidDeck aan Draadloos debuggen van Android voor de opties hierboven.</string>
     <string name="setup_adb_pair_button">Koppelen</string>
     <string name="glasses_6dof">Virtueel scherm met 6DoF</string>
     <string name="spatial_print_job">DroidDeck ChArUco 30 mm</string>

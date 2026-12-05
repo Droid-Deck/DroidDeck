@@ -3851,7 +3851,7 @@
     <string name="setup_bg_limit_1">No máximo 1</string>
     <string name="setup_bg_limit_0">Nenhum</string>
     <string name="setup_adb_pair">Depuração por Wi-Fi</string>
-    <string name="setup_adb_pair_hint">Pareia o DroidDeck com a Depuração por Wi-Fi do Android para as opções acima. O limite de processos filhos continua desativado.</string>
+    <string name="setup_adb_pair_hint">Pareia o DroidDeck com a Depuração por Wi-Fi do Android para as opções acima.</string>
     <string name="setup_adb_pair_button">Parear</string>
     <string name="tracking_recovery_look">Olhe ao redor lentamente em um ambiente bem iluminado.\nMantenha as câmeras de rastreamento desobstruídas e voltadas para móveis ou outros detalhes visíveis.</string>
     <string name="epic_client_missing">Não instalado</string>

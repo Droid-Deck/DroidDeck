@@ -3862,7 +3862,7 @@
     <string name="setup_bg_limit_1">Najwyżej 1</string>
     <string name="setup_bg_limit_0">Brak</string>
     <string name="setup_adb_pair">Debugowanie bezprzewodowe</string>
-    <string name="setup_adb_pair_hint">Paruje DroidDeck z Debugowaniem bezprzewodowym Androida na potrzeby opcji powyżej. Limit procesów podrzędnych pozostaje wyłączony.</string>
+    <string name="setup_adb_pair_hint">Paruje DroidDeck z Debugowaniem bezprzewodowym Androida na potrzeby opcji powyżej.</string>
     <string name="setup_adb_pair_button">Sparuj</string>
     <string name="spatial_gpu_hint">Domyślnie używany jest CPU. GPU jest opcją eksperymentalną i może powodować ponowne uruchamianie SteamVR. Wybór jest resetowany po ponownym uruchomieniu śledzenia.</string>
     <string name="spatial_print_job">DroidDeck ChArUco 30 mm</string>

@@ -3762,7 +3762,7 @@
     <string name="setup_bg_limit_1">最多 1 个</string>
     <string name="setup_bg_limit_0">无</string>
     <string name="setup_adb_pair">无线调试</string>
-    <string name="setup_adb_pair_hint">为上面的选项将 DroidDeck 与 Android 无线调试配对。子进程限制保持关闭。</string>
+    <string name="setup_adb_pair_hint">为上面的选项将 DroidDeck 与 Android 无线调试配对。</string>
     <string name="setup_adb_pair_button">配对</string>
     <string name="epic_client_missing">未安装</string>
     <string name="epic_client_open">打开</string>

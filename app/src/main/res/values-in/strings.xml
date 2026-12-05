@@ -3762,7 +3762,7 @@
     <string name="setup_bg_limit_1">Paling banyak 1</string>
     <string name="setup_bg_limit_0">Tidak ada</string>
     <string name="setup_adb_pair">Debugging nirkabel</string>
-    <string name="setup_adb_pair_hint">Menyandingkan DroidDeck dengan Debugging nirkabel Android untuk opsi di atas. Batas proses turunan tetap nonaktif.</string>
+    <string name="setup_adb_pair_hint">Menyandingkan DroidDeck dengan Debugging nirkabel Android untuk opsi di atas.</string>
     <string name="setup_adb_pair_button">Pasangkan</string>
     <string name="epic_client_missing">Belum terinstal</string>
     <string name="epic_client_open">Buka</string>

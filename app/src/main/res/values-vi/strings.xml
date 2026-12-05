@@ -3761,7 +3761,7 @@
     <string name="setup_bg_limit_1">Tối đa 1</string>
     <string name="setup_bg_limit_0">Không có</string>
     <string name="setup_adb_pair">Gỡ lỗi qua mạng không dây</string>
-    <string name="setup_adb_pair_hint">Ghép nối DroidDeck với Gỡ lỗi qua mạng không dây của Android cho các tùy chọn ở trên. Giới hạn tiến trình con vẫn tắt.</string>
+    <string name="setup_adb_pair_hint">Ghép nối DroidDeck với Gỡ lỗi qua mạng không dây của Android cho các tùy chọn ở trên.</string>
     <string name="setup_adb_pair_button">Ghép nối</string>
     <string name="tracking_recovery_look">Nhìn xung quanh chậm rãi trong phòng có đủ ánh sáng.\nGiữ cho camera theo dõi rõ ràng và hướng về phía đồ nội thất hoặc các chi tiết có thể nhìn thấy khác.</string>
     <string name="epic_client_missing">Chưa cài</string>

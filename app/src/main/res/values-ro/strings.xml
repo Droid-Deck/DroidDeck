@@ -3828,7 +3828,7 @@
     <string name="setup_bg_limit_1">Cel mult 1</string>
     <string name="setup_bg_limit_0">Niciuna</string>
     <string name="setup_adb_pair">Depanare wireless</string>
-    <string name="setup_adb_pair_hint">Asociază DroidDeck cu Depanarea wireless din Android pentru opțiunile de mai sus. Limita proceselor-copil rămâne dezactivată.</string>
+    <string name="setup_adb_pair_hint">Asociază DroidDeck cu Depanarea wireless din Android pentru opțiunile de mai sus.</string>
     <string name="setup_adb_pair_button">Asociază</string>
     <string name="epic_client_missing">Neinstalat</string>
     <string name="epic_client_open">Deschide</string>

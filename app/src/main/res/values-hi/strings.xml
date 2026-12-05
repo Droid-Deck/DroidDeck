@@ -3790,7 +3790,7 @@
     <string name="setup_bg_limit_1">ज़्यादा से ज़्यादा 1</string>
     <string name="setup_bg_limit_0">कोई नहीं</string>
     <string name="setup_adb_pair">वायरलेस डीबगिंग</string>
-    <string name="setup_adb_pair_hint">ऊपर दिए गए विकल्पों के लिए DroidDeck को Android की वायरलेस डीबगिंग से पेयर करता है। चाइल्ड-प्रोसेस सीमा बंद ही रहती है।</string>
+    <string name="setup_adb_pair_hint">ऊपर दिए गए विकल्पों के लिए DroidDeck को Android की वायरलेस डीबगिंग से पेयर करता है।</string>
     <string name="setup_adb_pair_button">पेयर करें</string>
     <string name="epic_client_missing">इंस्टॉल नहीं है</string>
     <string name="epic_client_open">खोलें</string>

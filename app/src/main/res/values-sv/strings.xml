@@ -3789,7 +3789,7 @@
     <string name="setup_bg_limit_1">Högst 1</string>
     <string name="setup_bg_limit_0">Ingen</string>
     <string name="setup_adb_pair">Trådlös felsökning</string>
-    <string name="setup_adb_pair_hint">Parar ihop DroidDeck med Androids Trådlös felsökning för alternativen ovan. Gränsen för underprocesser förblir av.</string>
+    <string name="setup_adb_pair_hint">Parar ihop DroidDeck med Androids Trådlös felsökning för alternativen ovan.</string>
     <string name="setup_adb_pair_button">Para ihop</string>
     <string name="glasses_6dof">Virtuell skärm med 6DoF</string>
     <string name="epic_client_missing">Inte installerad</string>

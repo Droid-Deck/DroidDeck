@@ -3762,7 +3762,7 @@
     <string name="setup_bg_limit_1">最大 1 個</string>
     <string name="setup_bg_limit_0">なし</string>
     <string name="setup_adb_pair">ワイヤレスデバッグ</string>
-    <string name="setup_adb_pair_hint">上のオプションのために DroidDeck を Android のワイヤレスデバッグとペア設定します。子プロセス制限はオフのままです。</string>
+    <string name="setup_adb_pair_hint">上のオプションのために DroidDeck を Android のワイヤレスデバッグとペア設定します。</string>
     <string name="setup_adb_pair_button">ペア設定</string>
     <string name="epic_client_missing">未インストール</string>
     <string name="epic_client_open">開く</string>

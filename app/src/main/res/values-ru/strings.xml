@@ -3867,7 +3867,7 @@
     <string name="setup_bg_limit_1">Не больше 1</string>
     <string name="setup_bg_limit_0">Нет</string>
     <string name="setup_adb_pair">Отладка по Wi-Fi</string>
-    <string name="setup_adb_pair_hint">Сопрягает DroidDeck с отладкой Android по Wi-Fi для параметров выше. Ограничение дочерних процессов остаётся отключённым.</string>
+    <string name="setup_adb_pair_hint">Сопрягает DroidDeck с отладкой Android по Wi-Fi для параметров выше.</string>
     <string name="setup_adb_pair_button">Сопрячь</string>
     <string name="epic_client_missing">Не установлено</string>
     <string name="epic_client_open">Открыть</string>

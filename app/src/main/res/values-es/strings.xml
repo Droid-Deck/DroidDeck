@@ -3828,7 +3828,7 @@
     <string name="setup_bg_limit_1">Como máximo 1</string>
     <string name="setup_bg_limit_0">Ninguna</string>
     <string name="setup_adb_pair">Depuración inalámbrica</string>
-    <string name="setup_adb_pair_hint">Vincula DroidDeck con la depuración inalámbrica de Android para las opciones de arriba. El límite de procesos secundarios sigue desactivado.</string>
+    <string name="setup_adb_pair_hint">Vincula DroidDeck con la depuración inalámbrica de Android para las opciones de arriba.</string>
     <string name="setup_adb_pair_button">Vincular</string>
     <string name="epic_client_missing">No instalada</string>
     <string name="epic_client_open">Abrir</string>
