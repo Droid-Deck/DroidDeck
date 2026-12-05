@@ -19,6 +19,13 @@ int main(int argc, char **argv) {
   for (int i = 1; i < argc; i++) {
     char buf[4096];
     ssize_t n;
+    if (strncmp(argv[i], "fill:", 5) == 0 || strncmp(argv[i], "short:", 6) == 0) {
+      size_t size = argv[i][0] == 'f' ? sizeof(buf) : 256;
+      memset(buf, '/', sizeof(buf));
+      n = readlink(strchr(argv[i], ':') + 1, buf, size);
+      printf("%s\t%s\n", argv[i], n > 0 && (size_t)n < size && buf[n] == 0 ? "ends" : "runs on");
+      continue;
+    }
     if (strncmp(argv[i], "at:", 3) == 0) {
       int dfd = open(argv[i] + 3, O_RDONLY | O_DIRECTORY);
       n = dfd >= 0 ? readlinkat(dfd, "exe", buf, sizeof(buf) - 1) : -1;
@@ -57,6 +64,7 @@ class NativeHookProcExeTest(unittest.TestCase):
         (cls.root / "usr/bin").mkdir(parents=True)
         cls.kwin = cls.root / "usr/bin/kwin_wayland"
         shutil.copy(tmp / "sleeper", cls.kwin)
+        (cls.root / "compositor").symlink_to("usr/bin/kwin_wayland")
         cls.runtime = tmp / "runtime"
         cls.runtime.mkdir()
         cls.bound = cls.runtime / "chrome"
@@ -150,6 +158,14 @@ class NativeHookProcExeTest(unittest.TestCase):
         self.assertEqual(b"kwin_wayland", Path(f"/proc/{pid}/cmdline").read_bytes().rstrip(b"\0"))
         link = f"/proc/{pid}/exe"
         self.assertEqual("/usr/bin/kwin_wayland", self.readlink(link)[link])
+
+    def test_the_own_program_answer_ends_where_the_name_ends(self):
+        key = "fill:/proc/self/exe"
+        self.assertEqual("ends", self.readlink(key)[key])
+
+    def test_a_link_read_into_a_short_buffer_ends_where_its_target_ends(self):
+        key = "short:/compositor"
+        self.assertEqual("ends", self.readlink(key)[key])
 
     def test_a_loader_without_a_known_program_keeps_the_kernel_link(self):
         pid = self.start(loader=True)

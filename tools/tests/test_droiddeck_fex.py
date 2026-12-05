@@ -940,7 +940,7 @@ class ExtractTest(FexTestCase):
         return str(self.write(self.tmp / "uruntime", "#!/bin/sh\n" + body, 0o755))
 
     def test_uruntime_unpacks_an_x86_image_without_fex(self):
-        tool = self.uruntime('[ "$1" = --appimage-extract ] && [ "$TARGET_APPIMAGE" = "%s" ] || exit 9\nmkdir -p AppDir && touch AppDir/AppRun\n' % self.image)
+        tool = self.uruntime('[ "$1" = --appimage-extract ] && cmp -s "$TARGET_APPIMAGE" "%s" || exit 9\nmkdir -p AppDir && touch AppDir/AppRun\n' % self.image)
         with mock.patch.dict(G, {"URUNTIME": tool, "fex_install": lambda: None, "steam_running": lambda: False}):
             status, said = self.quiet(FEX["extract"], "image.AppImage")
         self.assertEqual((status, said), (0, ""))
@@ -1045,35 +1045,22 @@ class ExtractTest(FexTestCase):
             status, said = self.quiet(FEX["extract"], "image.AppImage")
         return status, said, commands
 
-    def test_without_proot_the_shipped_runtime_reads_the_open_image(self):
+    def test_the_shipped_runtime_reads_the_open_image(self):
         self.write(self.image, elf(183) + b"payload", 0o755)
         tool = self.uruntime('cmp "$TARGET_APPIMAGE" "%s" || exit 9\nmkdir -p AppDir && touch AppDir/AppRun\n' % self.image)
-        with mock.patch.dict(os.environ, {"DDNATV_ROOT": str(self.tmp / "rootfs")}):
-            status, said, commands = self.seven_zip(tool, {"7z": "/usr/bin/7z"})
+        status, said, commands = self.seven_zip(tool, {"7z": "/usr/bin/7z"})
         self.assertEqual((status, said), (0, ""))
         self.assertEqual([], commands)
         self.assertTrue(Path("squashfs-root/AppRun").is_file())
 
-    def test_without_proot_runtime_failure_falls_back_to_7zip(self):
+    def test_runtime_failure_falls_back_to_7zip(self):
         self.write(self.image, elf(183) + b"payload", 0o755)
         tool = self.uruntime("exit 1\n")
-        with mock.patch.dict(os.environ, {"DDNATV_ROOT": str(self.tmp / "rootfs")}):
-            status, said, commands = self.seven_zip(tool, {"7z": "/usr/bin/7z"})
+        status, said, commands = self.seven_zip(tool, {"7z": "/usr/bin/7z"})
         self.assertEqual(status, 0)
         self.assertIn("uruntime could not extract it (status 1)", said)
         self.assertEqual("/usr/bin/7z", commands[-1][0])
         self.assertTrue(Path("squashfs-root/AppRun").is_file())
-
-    def test_with_proot_the_shipped_runtime_is_still_tried_first(self):
-        ran = self.tmp / "uruntime-ran"
-        tool = self.uruntime("touch %s\nexit 1\n" % ran)
-        env = {k: v for k, v in os.environ.items() if k != "DDNATV_ROOT"}
-        with mock.patch.dict(os.environ, env, clear=True):
-            status, said, commands = self.seven_zip(tool, {"7z": "/usr/bin/7z"})
-        self.assertEqual(status, 0)
-        self.assertTrue(ran.exists())
-        self.assertIn("uruntime could not extract it (status 1)", said)
-        self.assertEqual("/usr/bin/7z", commands[-1][0])
 
     def test_unsquashfs_is_preferred_over_7zip(self):
         tool = self.uruntime("exit 1\n")
@@ -1235,6 +1222,29 @@ class LaunchTest(FexTestCase):
         self.assertEqual(emulated.call_args[0][2]["FEX_ROOTFS"], str(platform / "files"))
         self.assertEqual(FEX["required_runtime"](str(self.proton("1391110"))), "1628350")
 
+    def test_an_adopted_proton_keeps_the_runtime_of_its_original_manifest(self):
+        proton = self.proton("4183110")
+        folder = proton.parent
+        os.rename(folder / "toolmanifest.vdf", folder / "toolmanifest.vdf.droiddeck-orig")
+        self.write(folder / "toolmanifest.vdf", '"manifest"\n{\n  "commandline" "/droiddeck-proton-wrap %verb%"\n}\n')
+        self.assertEqual(FEX["required_runtime"](str(proton)), "4183110")
+        os.unlink(folder / "toolmanifest.vdf.droiddeck-orig")
+        self.assertEqual(FEX["required_runtime"](str(proton)), "1628350")
+
+    def test_proton_action_keeps_the_prefix_and_runs_under_fex(self):
+        self.fex_tool()
+        self.runtime()
+        proton = self.proton("1628350")
+        prefix = str(self.tmp / "compatdata" / "730")
+        env = {"STEAM_COMPAT_DATA_PATH": prefix}
+        with mock.patch.dict(os.environ, env, clear=False), mock.patch("os.execve") as emulated:
+            self.quiet(FEX["main"], ["proton", str(proton), "waitforexitandrun", "game.exe"])
+        command, guest = emulated.call_args[0][1], emulated.call_args[0][2]
+        self.assertEqual(command[1:], [str(proton), "waitforexitandrun", "game.exe"])
+        self.assertEqual(guest["STEAM_COMPAT_DATA_PATH"], prefix)
+        self.assertNotEqual(FEX["guest_environment"]({"portable": True}, env)["STEAM_COMPAT_DATA_PATH"], prefix)
+        self.assertEqual(FEX["main"](["proton", str(proton)]), 2)
+
     def test_native_programs_run_directly(self):
         program = self.write(self.tmp / "native", elf(183), 0o755)
         with mock.patch("os.execvpe") as native, mock.patch("os.execve") as emulated:
@@ -1350,6 +1360,48 @@ class LaunchTest(FexTestCase):
         config.unlink()
         self.assertEqual(started(unity, "10")[:2], ("1", None))
         self.assertEqual(started(other, "10")[:2], (None, None))
+
+    def test_x86_64_proton_launches_keep_the_game_debug_and_graphics_logs(self):
+        config = self.home / ".config/droiddeck/game-environment.json"
+        session = self.tmp / "session"
+        session.mkdir()
+        proton = str(self.tmp / "Proton x86-64/proton")
+
+        def started(verb, debug, extra=None):
+            self.write(config, json.dumps({"version": 1, "gameDebugLogs": debug,
+                                           "games": {"976730": {"DXVK_HUD": "fps"}}}))
+            env = {"SteamAppId": "976730", "SteamGameId": "976730", "DD_DEBUG_DIR": str(session), **(extra or {})}
+            with mock.patch.dict(G, {"launch": mock.Mock(return_value=0), "GAME_ENVIRONMENT": str(config)}), \
+                    mock.patch.dict(os.environ, env, clear=True), mock.patch("subprocess.Popen") as capped:
+                _, said = self.quiet(FEX["main"], ["proton", proton, verb, "C:/game/game.exe"])
+                command, guest, mode = G["launch"].call_args[0]
+            self.assertEqual((command, mode), ([proton, verb, "C:/game/game.exe"], "on"))
+            return guest, said, capped
+
+        guest, said, capped = started("waitforexitandrun", True)
+        self.assertEqual((guest["PROTON_LOG"], guest["PROTON_LOG_DIR"]), ("1", str(session)))
+        self.assertIn("+seh", guest["WINEDEBUG"])
+        self.assertEqual(guest["DXVK_HUD"], "fps")
+        self.assertIn("game debug logs enabled for this launch", said)
+        self.assertIn(str(session / "steam-976730.log"), capped.call_args[0][0])
+
+        guest, said, _ = started("waitforexitandrun", False, {"DD_GAME_LOGS": "1"})
+        folder = Path(guest["PROTON_LOG_DIR"])
+        self.assertEqual((guest["PROTON_LOG"], folder.parent), ("1", session / "games"))
+        self.assertTrue(folder.name.endswith("-976730"))
+        self.assertNotIn("game debug logs enabled", said)
+
+        guest, _, capped = started("waitforexitandrun", False)
+        self.assertNotIn("PROTON_LOG", guest)
+        self.assertEqual(guest["DXVK_HUD"], "fps")
+        capped.assert_not_called()
+
+        guest, _, capped = started("run", True)
+        self.assertNotIn("PROTON_LOG", guest)
+        capped.assert_not_called()
+
+        guest, _, _ = started("waitforexitandrun", True, {"PROTON_LOG": "1", "PROTON_LOG_DIR": "/mine"})
+        self.assertEqual(guest["PROTON_LOG_DIR"], str(session))
 
 
 class AppInfoTest(unittest.TestCase):

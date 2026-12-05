@@ -13,9 +13,10 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+import xml.etree.ElementTree as ElementTree
 
 GAME_PREFIX = "DROIDDECK_GAME_"
-GAME_SPLIT_KEYS = ("TU_DEBUG", "MESA_NO_ERROR")
+GAME_SPLIT_KEYS = ("TU_DEBUG", "MESA_NO_ERROR", "DROIDDECK_GAME_FRAME_ACQUIRE")
 CHROMIUM_FILES = {"chrome-sandbox", "chrome_100_percent.pak", "v8_context_snapshot.bin"}
 SYNC_KEYS = ("DD_SYNC", "DD_SYNC_FALLBACK", "DD_FSYNC_FIRST", "DD_SYNC_MIN_NOFILE", "PROTON_NO_ESYNC", "PROTON_NO_FSYNC", "PROTON_NO_NTSYNC", "WINEESYNC")
 SEED_REDISTS = "/usr/local/bin/droiddeck-seed-redists"
@@ -67,6 +68,30 @@ DOTNET_FEX = {
     "FEX_X87REDUCEDPRECISION": "0",
 }
 STABILITY_FEX = dict(DOTNET_FEX, FEX_MULTIBLOCK="0")
+# Microsoft's original Xbox releases for PC run its emulator (Emu.exe). The switches turn on fixes in the builds of
+# DroidDeck-Bionic's Wine, FEX and VKD3D-Proton made for it, each off by default: Wine delivers the Windows 11 special
+# APCs the emulator interrupts its CPU threads with; FEX keeps the x87 state across those interrupts, checks for one in
+# a loop that branches back into its own block, and maps an image without a lock order that deadlocks; Wine gives the
+# boot video's types a display aperture and reports a 0 timer resolution (DXVK's vblank wait otherwise spins a core);
+# VKD3D-Proton presents frames DXVK drew through D3D11On12 and maps the packed 4:2:2 video formats. FEX keeps
+# DOTNET_FEX (the emulator's menu is .NET) without vector and memcpy TSO and with reduced x87 precision: on an
+# Adreno 750 the emulator's menus ran at ~58 fps instead of ~35.
+XBOX_BACK_COMPAT_IDENTITY = "xbox360backwardcompatibil"
+XBOX_BACK_COMPAT_ENV = dict(
+    DOTNET_FEX,
+    FEX_VECTORTSOENABLED="0",
+    FEX_MEMCPYSETTSOENABLED="0",
+    FEX_X87REDUCEDPRECISION="1",
+    WINE_SPECIAL_APC_INTERRUPT="1",
+    FEX_SYNCX87CONTEXT="1",
+    FEX_LOOPSUSPENDCHECK="1",
+    FEX_SAFEIMAGEMAP="1",
+    WINE_MF_DISPLAY_APERTURE="1",
+    WINE_PRECISE_SLEEP="1",
+    VKD3D_INTEROP_PRESENT="1",
+    VKD3D_PACKED_422="1",
+)
+PSPC_SDK_FILES = {"install_pspc_sdk_runtime.bat", "pspcsdkruntimeinstaller.msi", "pspcsdkruntimemanager.msi"}
 # Setup loader offset-table IDs, as innoextract's known_setup_loader_versions lists them. Loaders
 # from 5.1.5 keep the table in a resource; older ones also put "Inno" at file offset 0x30.
 INNO_LOADER_IDS = (b"rDlPtS", b"nS5W7dT\x83\xaa\x1b\x0fj")
@@ -149,6 +174,40 @@ def game_files(exe):
     return names
 
 
+def unreal_binary_files(exe):
+    project = os.path.splitext(os.path.basename(exe))[0]
+    try:
+        with os.scandir(os.path.join(os.path.dirname(exe), project, "Binaries", "Win64")) as folder:
+            return {entry.name.lower() for entry in folder}
+    except OSError:
+        return set()
+
+
+def xbox_identity(exe):
+    """The identity name in the MicrosoftGame.config of the Xbox package the executable is in, or ""."""
+    folder = os.path.dirname(exe)
+    for _ in range(4):
+        # The Xbox store accepts the file name in any case (XboxManifest.read).
+        name = "MicrosoftGame.config"
+        if not os.path.isfile(os.path.join(folder, name)):
+            try:
+                name = next((entry for entry in sorted(os.listdir(folder)) if entry.lower() == "microsoftgame.config"), name)
+            except OSError:
+                pass
+        try:
+            with open(os.path.join(folder, name), "rb") as source:
+                root = ElementTree.fromstring(source.read(1 << 20))
+        except (OSError, ElementTree.ParseError):
+            root = None
+        if root is not None:
+            return next((node.get("Name", "") for node in root.iter() if node.tag.rsplit("}", 1)[-1] == "Identity"), "")
+        parent = os.path.dirname(folder)
+        if parent == folder:
+            break
+        folder = parent
+    return ""
+
+
 class Game:
 
     def __init__(self, exe, args, app_id=""):
@@ -158,6 +217,7 @@ class Game:
         self.app_id = app_id
         self.stem = os.path.splitext(os.path.basename(exe))[0].lower()
         self.files = game_files(exe)
+        self.xbox_back_compat = os.path.isabs(exe) and xbox_identity(exe).lower().startswith(XBOX_BACK_COMPAT_IDENTITY)
 
     def has_arg(self, name):
         return any(a == name or a.startswith(name + "=") for a in self.args)
@@ -177,8 +237,14 @@ def is_godot(game):
 
 @fix
 def dotnet_memory_ordering(game):
-    if "coreclr.dll" in game.files:
+    if "coreclr.dll" in game.files and not game.xbox_back_compat:
         return DOTNET_FEX, [], ".NET runtime: FEX with full TSO"
+
+
+@fix
+def xbox_back_compat(game):
+    if game.xbox_back_compat:
+        return XBOX_BACK_COMPAT_ENV, [], "Original Xbox game: emulator fixes on, FEX with load/store TSO and reduced x87 precision"
 
 
 @fix
@@ -247,6 +313,12 @@ def kcd2_feature_level(game):
 def arkham_city_x87(game):
     if "batmanac.exe" in game.files:
         return {"FEX_X87REDUCEDPRECISION": "0"}, [], "Batman: Arkham City: FEX with full x87 precision"
+
+
+@fix
+def playstation_pc_sdk_x87(game):
+    if PSPC_SDK_FILES & (game.files | unreal_binary_files(game.exe)):
+        return {"FEX_X87REDUCEDPRECISION": "0"}, [], "PlayStation PC SDK: FEX with full x87 precision"
 
 
 @fix

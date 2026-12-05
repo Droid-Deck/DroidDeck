@@ -52,6 +52,9 @@ for v in $(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p'); do
     DROIDDECK_GPU_LOAD|DROIDDECK_GPU_LOAD_DIR|DROIDDECK_VRAM_CAP|DROIDDECK_VRAM_CAP_MB|DROIDDECK_DISPLAY_DRIVER) ;;
     DROIDDECK_GUEST_ROOT) ;;
     VKD3D_FEATURE_LEVEL|VKD3D_SHADER_MODEL|vk_x11_strict_image_count) ;;
+    # droiddeck-game-env's original Xbox switches for this layer's Wine and the Xbox VKD3D-Proton build
+    WINE_SPECIAL_APC_INTERRUPT|WINE_MF_DISPLAY_APERTURE|WINE_PRECISE_SLEEP) ;;
+    VKD3D_INTEROP_PRESENT|VKD3D_PACKED_422|VKD3D_PACKED_422_SWIZZLE) ;;
     # The exec handoff (../handoff.c): the app's spawn socket and list (the app starts a handed-off program from the
     # glibc root's shell, so its path too), and what a worker hands the program it runs (this script, when it runs
     # in one): the first Wine process's hook knows the worker's binder fds are not its own.

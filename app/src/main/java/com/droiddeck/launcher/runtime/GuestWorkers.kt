@@ -45,7 +45,16 @@ open class GuestWorker : Service() {
             val fillBinderFd = data.readInt() != 0
             val go = data.readFileDescriptor()
             val nice = data.readInt()
-            reply?.writeInt(Process.myPid())
+            val pid = Process.myPid()
+            reply?.writeInt(pid)
+            // Optional fixed-size receipt, on the exact local, non-exported worker's Binder.
+            // Nothing in the guest socket request populates these fields.
+            if (reply != null &&
+                Binder.getCallingUid() == Process.myUid() &&
+                data.dataAvail() == Int.SIZE_BYTES && data.readInt() == FrameAcquireWorkerProbe.RECEIPT_TAG) {
+                reply.writeInt(pid)
+                reply.writeLong(FrameAcquireWorkerProbe.selfStartTicks(pid))
+            }
             Handler(Looper.getMainLooper()).post {
                 // The app writes a byte once it has the reply and has taken the launch on: an exec
                 // before then would end this process with the reply undelivered, and with none (the
@@ -224,6 +233,70 @@ class GuestWorker60 : GuestWorker()
 class GuestWorker61 : GuestWorker()
 class GuestWorker62 : GuestWorker()
 class GuestWorker63 : GuestWorker()
+class GuestWorker64 : GuestWorker()
+class GuestWorker65 : GuestWorker()
+class GuestWorker66 : GuestWorker()
+class GuestWorker67 : GuestWorker()
+class GuestWorker68 : GuestWorker()
+class GuestWorker69 : GuestWorker()
+class GuestWorker70 : GuestWorker()
+class GuestWorker71 : GuestWorker()
+class GuestWorker72 : GuestWorker()
+class GuestWorker73 : GuestWorker()
+class GuestWorker74 : GuestWorker()
+class GuestWorker75 : GuestWorker()
+class GuestWorker76 : GuestWorker()
+class GuestWorker77 : GuestWorker()
+class GuestWorker78 : GuestWorker()
+class GuestWorker79 : GuestWorker()
+class GuestWorker80 : GuestWorker()
+class GuestWorker81 : GuestWorker()
+class GuestWorker82 : GuestWorker()
+class GuestWorker83 : GuestWorker()
+class GuestWorker84 : GuestWorker()
+class GuestWorker85 : GuestWorker()
+class GuestWorker86 : GuestWorker()
+class GuestWorker87 : GuestWorker()
+class GuestWorker88 : GuestWorker()
+class GuestWorker89 : GuestWorker()
+class GuestWorker90 : GuestWorker()
+class GuestWorker91 : GuestWorker()
+class GuestWorker92 : GuestWorker()
+class GuestWorker93 : GuestWorker()
+class GuestWorker94 : GuestWorker()
+class GuestWorker95 : GuestWorker()
+class GuestWorker96 : GuestWorker()
+class GuestWorker97 : GuestWorker()
+class GuestWorker98 : GuestWorker()
+class GuestWorker99 : GuestWorker()
+class GuestWorker100 : GuestWorker()
+class GuestWorker101 : GuestWorker()
+class GuestWorker102 : GuestWorker()
+class GuestWorker103 : GuestWorker()
+class GuestWorker104 : GuestWorker()
+class GuestWorker105 : GuestWorker()
+class GuestWorker106 : GuestWorker()
+class GuestWorker107 : GuestWorker()
+class GuestWorker108 : GuestWorker()
+class GuestWorker109 : GuestWorker()
+class GuestWorker110 : GuestWorker()
+class GuestWorker111 : GuestWorker()
+class GuestWorker112 : GuestWorker()
+class GuestWorker113 : GuestWorker()
+class GuestWorker114 : GuestWorker()
+class GuestWorker115 : GuestWorker()
+class GuestWorker116 : GuestWorker()
+class GuestWorker117 : GuestWorker()
+class GuestWorker118 : GuestWorker()
+class GuestWorker119 : GuestWorker()
+class GuestWorker120 : GuestWorker()
+class GuestWorker121 : GuestWorker()
+class GuestWorker122 : GuestWorker()
+class GuestWorker123 : GuestWorker()
+class GuestWorker124 : GuestWorker()
+class GuestWorker125 : GuestWorker()
+class GuestWorker126 : GuestWorker()
+class GuestWorker127 : GuestWorker()
 
 /** The pool of [GuestWorker] processes, and the socket guests ask it through (`droiddeck-spawn`). */
 object GuestWorkers {
@@ -250,7 +323,28 @@ object GuestWorkers {
         GuestWorker54::class.java, GuestWorker55::class.java, GuestWorker56::class.java,
         GuestWorker57::class.java, GuestWorker58::class.java, GuestWorker59::class.java,
         GuestWorker60::class.java, GuestWorker61::class.java, GuestWorker62::class.java,
-        GuestWorker63::class.java,
+        GuestWorker63::class.java, GuestWorker64::class.java, GuestWorker65::class.java,
+        GuestWorker66::class.java, GuestWorker67::class.java, GuestWorker68::class.java,
+        GuestWorker69::class.java, GuestWorker70::class.java, GuestWorker71::class.java,
+        GuestWorker72::class.java, GuestWorker73::class.java, GuestWorker74::class.java,
+        GuestWorker75::class.java, GuestWorker76::class.java, GuestWorker77::class.java,
+        GuestWorker78::class.java, GuestWorker79::class.java, GuestWorker80::class.java,
+        GuestWorker81::class.java, GuestWorker82::class.java, GuestWorker83::class.java,
+        GuestWorker84::class.java, GuestWorker85::class.java, GuestWorker86::class.java,
+        GuestWorker87::class.java, GuestWorker88::class.java, GuestWorker89::class.java,
+        GuestWorker90::class.java, GuestWorker91::class.java, GuestWorker92::class.java,
+        GuestWorker93::class.java, GuestWorker94::class.java, GuestWorker95::class.java,
+        GuestWorker96::class.java, GuestWorker97::class.java, GuestWorker98::class.java,
+        GuestWorker99::class.java, GuestWorker100::class.java, GuestWorker101::class.java,
+        GuestWorker102::class.java, GuestWorker103::class.java, GuestWorker104::class.java,
+        GuestWorker105::class.java, GuestWorker106::class.java, GuestWorker107::class.java,
+        GuestWorker108::class.java, GuestWorker109::class.java, GuestWorker110::class.java,
+        GuestWorker111::class.java, GuestWorker112::class.java, GuestWorker113::class.java,
+        GuestWorker114::class.java, GuestWorker115::class.java, GuestWorker116::class.java,
+        GuestWorker117::class.java, GuestWorker118::class.java, GuestWorker119::class.java,
+        GuestWorker120::class.java, GuestWorker121::class.java, GuestWorker122::class.java,
+        GuestWorker123::class.java, GuestWorker124::class.java, GuestWorker125::class.java,
+        GuestWorker126::class.java, GuestWorker127::class.java,
     )
 
     private class Slot(val index: Int) {
@@ -343,7 +437,8 @@ object GuestWorkers {
     private fun start(context: Context, argv: List<String>, env: List<String>, fds: List<ParcelFileDescriptor>, targets: IntArray,
                       guest: Boolean, onExit: (Int) -> Unit, commit: (Int) -> Boolean = { true },
                       confirmed: () -> Boolean = { true }, owner: Int = session,
-                      nice: Int = Process.getThreadPriority(Process.myTid())): Int {
+                      nice: Int = Process.getThreadPriority(Process.myTid()),
+                      testWorker: FrameAcquireWorkerProbe.Qualified? = null): Int {
         val app = context.applicationContext
         if (guest && owner <= stopped) {
             Log.w(TAG, (if (owner == 0) "a request naming no session" else "session $owner is stopping") +
@@ -379,13 +474,21 @@ object GuestWorkers {
             data.writeInt(if (guest) 0 else 1)
             data.writeFileDescriptor(go[0].fileDescriptor)
             data.writeInt(nice)
-            slot.service!!.transact(GuestWorker.RUN, data, reply, 0)
+            val service = checkNotNull(slot.service)
+            if (testWorker != null) data.writeInt(FrameAcquireWorkerProbe.RECEIPT_TAG)
+            check(service.transact(GuestWorker.RUN, data, reply, 0))
             // The worker has its own copy: with ours closed (and the request's, which holds one too),
             // a worker that gave up leaves no reader
             data.recycle()
             data = null
             go[0].close()
             val pid = reply.readInt()
+            val startTicks = if (testWorker != null) {
+                val size = reply.dataAvail()
+                if (size == FrameAcquireWorkerProbe.RECEIPT_BYTES)
+                    FrameAcquireWorkerProbe.validReceipt(pid, reply.readInt(), reply.readLong(), size)
+                else 0L
+            } else 0L
             // Once a session's teardown has begun (stopGuests), none of its programs may start: it
             // would not find them.
             val stopping = { guest && owner <= stopped }
@@ -414,7 +517,12 @@ object GuestWorkers {
             // launching slot), or never.
             val answered = Os.poll(arrayOf(answer), ANSWER_TIMEOUT_MS) > 0 && Os.read(go[1].fileDescriptor, ByteArray(1), 0, 1) == 1
             val accepted = answered && synchronized(authorizing) {
-                !stopping() && confirmed() && Os.write(go[1].fileDescriptor, byteArrayOf(1), 0, 1) == 1
+                if (stopping() || !confirmed()) false
+                else {
+                    if (testWorker != null) FrameAcquireWorkerProbe.publish(testWorker, pid,
+                        if (slot.service === service) startTicks else 0L)
+                    Os.write(go[1].fileDescriptor, byteArrayOf(1), 0, 1) == 1
+                }
             }
             val endedRunning = synchronized(slots) {
                 slot.launching = false
@@ -591,6 +699,7 @@ object GuestWorkers {
             }
         }
         context?.let { app -> drained.forEach { release(app, it) } }
+        FrameAcquireWorkerProbe.revoke(of)
         val pids = guestPids(of)
         if (pids.isEmpty()) return
         pids.forEach { Process.sendSignal(it, OsConstants.SIGTERM) }
@@ -808,16 +917,19 @@ object GuestWorkers {
             val owner = request.optInt("session", 0).coerceAtLeast(0)
             // The sender is the forked child (or droiddeck-spawn): its priority is the one the program would inherit
             val nice = runCatching { Process.getThreadPriority(client.peerCredentials.pid) }.getOrDefault(Process.THREAD_PRIORITY_DEFAULT)
+            val testWorker = FrameAcquireWorkerProbe.match(owner, root, file, argv, ack)
             val pid = start(app, command, env.map { (k, v) -> "$k=$v" }, programFds, targets, true, owner = owner, nice = nice, onExit = { code ->
+                if (testWorker != null && worker > 1) FrameAcquireWorkerProbe.revoke(owner, worker)
                 status = code
                 if (table != null && slot >= 0) reportExit(table, slot, code, parent, child, worker)
                 exited.countDown()
             }, confirmed = {
-                !ack || runCatching {
+                val confirmed = !ack || runCatching {
                     out.write("ok\n".toByteArray())
                     out.flush()
                     confirmedToHook = true
                 }.isSuccess
+                confirmed
             }, commit = { started ->
                 worker = started
                 if (!ack) return@start true
@@ -836,7 +948,8 @@ object GuestWorkers {
                     }
                     ended && line.toString() == "go"
                 }.getOrDefault(false)
-            })
+            }, testWorker = testWorker)
+            if (pid <= 0 && testWorker != null && worker > 1) FrameAcquireWorkerProbe.revoke(owner, worker)
             handedOver = true
             programFds.filter { it !== table }.forEach { runCatching { it.close() } }
             if (pid <= 0) table?.let { runCatching { it.close() } }

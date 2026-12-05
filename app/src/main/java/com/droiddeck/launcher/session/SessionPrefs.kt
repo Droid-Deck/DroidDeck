@@ -118,6 +118,39 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("launcherFullscreen", on).apply()
     }
 
+    fun launcherFrost(context: Context): Boolean = prefs(context).getBoolean("launcherFrost", false)
+
+    fun setLauncherFrost(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("launcherFrost", on).apply()
+    }
+
+    fun frostWallpaper(context: Context): Boolean = prefs(context).getBoolean("frostWallpaper", true)
+
+    fun setFrostWallpaper(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("frostWallpaper", on).apply()
+    }
+
+    fun frostCards(context: Context): Boolean = prefs(context).getBoolean("frostCards", true)
+
+    fun setFrostCards(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("frostCards", on).apply()
+    }
+
+    fun frostTransparency(context: Context): Int = frostPercent(context, "frostTransparency", com.droiddeck.launcher.ui.FROST_WALLPAPER_DEFAULT)
+
+    fun setFrostTransparency(context: Context, percent: Int) = setFrostPercent(context, "frostTransparency", percent)
+
+    fun frostCardTransparency(context: Context): Int = frostPercent(context, "frostCardTransparency", com.droiddeck.launcher.ui.FROST_DEFAULT)
+
+    fun setFrostCardTransparency(context: Context, percent: Int) = setFrostPercent(context, "frostCardTransparency", percent)
+
+    private fun frostPercent(context: Context, key: String, default: Int): Int =
+        prefs(context).getInt(key, default).coerceIn(0, com.droiddeck.launcher.ui.FROST_MAX)
+
+    private fun setFrostPercent(context: Context, key: String, percent: Int) {
+        prefs(context).edit().putInt(key, percent.coerceIn(0, com.droiddeck.launcher.ui.FROST_MAX)).apply()
+    }
+
     fun controllerHaptics(context: Context): Boolean = prefs(context).getBoolean("controllerHaptics", true)
 
     fun setControllerHaptics(context: Context, on: Boolean) {
@@ -331,13 +364,13 @@ object SessionPrefs {
         prefs(context).edit().putInt("libraryCardLevel", level).apply()
     }
 
-    fun libraryShowTitle(context: Context): Boolean = prefs(context).getBoolean("libraryShowTitle", true)
+    fun libraryShowTitle(context: Context): Boolean = prefs(context).getBoolean("libraryShowTitle", false)
 
     fun setLibraryShowTitle(context: Context, show: Boolean) {
         prefs(context).edit().putBoolean("libraryShowTitle", show).apply()
     }
 
-    fun libraryShowSize(context: Context): Boolean = prefs(context).getBoolean("libraryShowSize", true)
+    fun libraryShowSize(context: Context): Boolean = prefs(context).getBoolean("libraryShowSize", false)
 
     fun setLibraryShowSize(context: Context, show: Boolean) {
         prefs(context).edit().putBoolean("libraryShowSize", show).apply()
@@ -913,13 +946,21 @@ object SessionPrefs {
     }
 
 
-    fun picturePosition(context: Context): String =
-        prefs(context).getString("picturePosition", "center")
-            ?.takeIf { it in listOf("top", "bottom", "left", "right", "center") } ?: "center"
+    private val picturePositions = setOf("center", "top", "bottom", "left", "right")
 
-    fun setPicturePosition(context: Context, position: String) {
-        prefs(context).edit().putString("picturePosition",
-            position.takeIf { it in listOf("top", "bottom", "left", "right", "center") } ?: "center").apply()
+    private fun picturePositionKey(portrait: Boolean) =
+        if (portrait) "picturePosition.portrait" else "picturePosition.landscape"
+
+    fun picturePosition(context: Context, portrait: Boolean): String {
+        val preferences = prefs(context)
+        return preferences.getString(picturePositionKey(portrait), null)?.takeIf { it in picturePositions }
+            ?: preferences.getString("picturePosition", null)?.takeIf { it in picturePositions }
+            ?: if (portrait) "top" else "center"
+    }
+
+    fun setPicturePosition(context: Context, portrait: Boolean, position: String) {
+        require(position in picturePositions)
+        prefs(context).edit().putString(picturePositionKey(portrait), position).apply()
     }
 
     fun integerScaling(context: Context): Boolean =
@@ -1455,10 +1496,12 @@ object SessionPrefs {
 
     fun resolutionStored(context: Context, mode: String, panel: Pair<Int, Int>, portrait: Boolean): String {
         if (!portrait) return landscapeResolutionStored(context, mode, panel)
-        val value = prefs(context).getString("displayResolution.portrait.$mode", null) ?: return SessionDisplay.LINK_LANDSCAPE
+        val fallback = if (mode == SessionService.MODE_STEAM) SessionDisplay.DEFAULT_STEAM_PORTRAIT_RESOLUTION
+            else SessionDisplay.LINK_LANDSCAPE
+        val value = prefs(context).getString("displayResolution.portrait.$mode", null) ?: return fallback
         if (value == SessionDisplay.LINK_LANDSCAPE || value == SessionDisplay.MATCH_SCREEN || SessionDisplay.isFollow(value) ||
             SessionDisplay.presetHeight(value) != null) return value
-        return parseOrientedResolution(value)?.let { "${it.first}x${it.second}" } ?: SessionDisplay.LINK_LANDSCAPE
+        return parseOrientedResolution(value)?.let { "${it.first}x${it.second}" } ?: fallback
     }
 
     fun parseOrientedResolution(text: String): Pair<Int, Int>? =
@@ -1720,6 +1763,9 @@ object SessionPrefs {
             name.removeSuffix(from) + to to moved
         }
 
+    fun storedAddedGameAppId(context: Context, folderPath: String): Long? =
+        prefs(context).getLong("addedAppId:$folderPath", 0L).takeIf { it != 0L }
+
     fun addedGameAppId(context: Context, folderPath: String, first: Long): Long = synchronized(addedGameLock) {
         val p = prefs(context)
         p.getLong("addedAppId:$folderPath", 0L).takeIf { it != 0L }
@@ -1816,10 +1862,17 @@ object SessionPrefs {
         prefs(context).edit().putBoolean(hdrKey(mode), on).apply()
     }
 
-    fun zeroCopy(context: Context, mode: String): Boolean = prefs(context).getBoolean("zeroCopy.$mode", true)
+    /** Restart-scoped opt-in; not inferred from Zero-copy (which defaults on). */
+    fun producerAcquireFences(context: Context): Boolean = prefs(context).getBoolean("producerAcquireFences", false)
+
+    fun setProducerAcquireFences(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("producerAcquireFences", on).apply()
+    }
+
+    fun zeroCopy(context: Context, mode: String): Boolean = prefs(context).getBoolean("zeroCopy.${prefMode(mode)}", true)
 
     fun setZeroCopy(context: Context, mode: String, on: Boolean) {
-        prefs(context).edit().putBoolean("zeroCopy.$mode", on).apply()
+        prefs(context).edit().putBoolean("zeroCopy.${prefMode(mode)}", on).apply()
     }
 
     const val FPS_UNPACED = -1
@@ -1833,6 +1886,9 @@ object SessionPrefs {
         val limit = listOf(mirrorRefreshLimit, sessionLimit, hostCap).filter { it > 0 }.minOrNull() ?: FPS_UNPACED
         return if (pip && mirrorRefreshLimit <= 0 && (limit <= 0 || limit > PIP_FPS)) PIP_FPS else limit
     }
+
+    fun layerFrameRate(ownLimit: Int, refreshHz: Float, blackFrameInsertion: Boolean): Float =
+        if (ownLimit > 0 && !blackFrameInsertion) ownLimit.toFloat() else refreshHz
 
     /** The per-app rate Android holds this window to (Game Mode's FPS override), or 0 when the panel's rate applies. */
     fun hostFrameCap(overrideHz: Float, panelHz: Float): Int =
@@ -1933,29 +1989,93 @@ object SessionPrefs {
         sessionPrefs.edit().putString(SCREEN_EFFECTS_PROFILES_KEY, profiles.toString()).apply()
     }
 
+    private const val GAME_UPSCALER_OVERRIDES_KEY = "upscaler.gameOverrides"
+
+    private fun gameUpscalerOverrides(context: Context): JSONObject = runCatching {
+        JSONObject(prefs(context).getString(GAME_UPSCALER_OVERRIDES_KEY, null) ?: "{}")
+    }.getOrDefault(JSONObject())
+
+    private fun legacyScreenEffectsUpscaler(context: Context, profileId: String): Int? =
+        runCatching {
+            val profiles = JSONObject(prefs(context).getString(SCREEN_EFFECTS_PROFILES_KEY, null) ?: "{}")
+            val profile = profiles.optJSONObject(profileId)
+            if (profile?.has(SCREEN_EFFECTS_PROFILE_UPSCALER_KEY) == true) {
+                profile.optInt(SCREEN_EFFECTS_PROFILE_UPSCALER_KEY, -1).takeIf { it >= 0 }
+            } else null
+        }.getOrNull()?.let(::canonicalUpscaler)
+
+    private fun clearLegacyScreenEffectsUpscaler(context: Context, profileId: String) {
+        val sessionPrefs = prefs(context)
+        val profiles = runCatching {
+            JSONObject(sessionPrefs.getString(SCREEN_EFFECTS_PROFILES_KEY, null) ?: "{}")
+        }.getOrNull() ?: return
+        val profile = profiles.optJSONObject(profileId) ?: return
+        if (!profile.has(SCREEN_EFFECTS_PROFILE_UPSCALER_KEY)) return
+        profile.remove(SCREEN_EFFECTS_PROFILE_UPSCALER_KEY)
+        if (profile.length() == 0) profiles.remove(profileId)
+        sessionPrefs.edit().apply {
+            if (profiles.length() == 0) remove(SCREEN_EFFECTS_PROFILES_KEY)
+            else putString(SCREEN_EFFECTS_PROFILES_KEY, profiles.toString())
+        }.apply()
+    }
+
+    fun hasGameUpscalerOverride(context: Context, gameId: String): Boolean {
+        if (gameId.isBlank()) return false
+        val stored = gameUpscalerOverrides(context)
+        return (stored.has(gameId) && stored.optInt(gameId, -1) >= 0) ||
+            legacyScreenEffectsUpscaler(context, "game:$gameId") != null
+    }
+
+    fun setGameUpscaler(context: Context, gameId: String, mode: Int) {
+        if (gameId.isBlank()) return
+        val overrides = gameUpscalerOverrides(context)
+        overrides.put(gameId, canonicalUpscaler(mode))
+        prefs(context).edit().putString(GAME_UPSCALER_OVERRIDES_KEY, overrides.toString()).apply()
+        clearLegacyScreenEffectsUpscaler(context, "game:$gameId")
+    }
+
+    fun clearGameUpscaler(context: Context, gameId: String) {
+        if (gameId.isBlank()) return
+        val sessionPrefs = prefs(context)
+        val overrides = gameUpscalerOverrides(context)
+        if (overrides.has(gameId)) {
+            overrides.remove(gameId)
+            sessionPrefs.edit().apply {
+                if (overrides.length() == 0) remove(GAME_UPSCALER_OVERRIDES_KEY)
+                else putString(GAME_UPSCALER_OVERRIDES_KEY, overrides.toString())
+            }.apply()
+        }
+        clearLegacyScreenEffectsUpscaler(context, "game:$gameId")
+    }
+
     fun hasScreenEffectsUpscalerOverride(context: Context, profileId: String?): Boolean {
         if (profileId.isNullOrBlank()) return false
-        return runCatching {
-            val profiles = JSONObject(prefs(context).getString(SCREEN_EFFECTS_PROFILES_KEY, null) ?: "{}")
-            profiles.optJSONObject(profileId)?.has(SCREEN_EFFECTS_PROFILE_UPSCALER_KEY) == true
-        }.getOrDefault(false)
+        if (profileId.startsWith("game:")) {
+            return hasGameUpscalerOverride(context, profileId.removePrefix("game:"))
+        }
+        return legacyScreenEffectsUpscaler(context, profileId) != null
     }
 
     fun screenEffectsUpscaler(context: Context, profileId: String?): Int {
         if (profileId.isNullOrBlank()) return upscaler(context)
-        val stored = runCatching {
-            val profiles = JSONObject(prefs(context).getString(SCREEN_EFFECTS_PROFILES_KEY, null) ?: "{}")
-            val profile = profiles.optJSONObject(profileId)
-            if (profile?.has(SCREEN_EFFECTS_PROFILE_UPSCALER_KEY) == true) {
-                profile.optInt(SCREEN_EFFECTS_PROFILE_UPSCALER_KEY, -1)
-            } else -1
-        }.getOrDefault(-1)
-        return if (stored >= 0) canonicalUpscaler(stored) else upscaler(context)
+        if (profileId.startsWith("game:")) {
+            val gameId = profileId.removePrefix("game:")
+            val overrides = gameUpscalerOverrides(context)
+            if (overrides.has(gameId)) {
+                val stored = overrides.optInt(gameId, -1)
+                if (stored >= 0) return canonicalUpscaler(stored)
+            }
+        }
+        return legacyScreenEffectsUpscaler(context, profileId) ?: upscaler(context)
     }
 
     fun setScreenEffectsUpscaler(context: Context, profileId: String?, mode: Int) {
         if (profileId.isNullOrBlank()) {
             setUpscaler(context, mode)
+            return
+        }
+        if (profileId.startsWith("game:")) {
+            setGameUpscaler(context, profileId.removePrefix("game:"), mode)
             return
         }
         val sessionPrefs = prefs(context)
@@ -1994,6 +2114,7 @@ object SessionPrefs {
         val profiles = runCatching {
             JSONObject(sessionPrefs.getString(SCREEN_EFFECTS_PROFILES_KEY, null) ?: "{}")
         }.getOrElse { JSONObject() }
+        if (profileId.startsWith("game:")) clearGameUpscaler(context, profileId.removePrefix("game:"))
         if (!profiles.has(profileId)) return
         profiles.remove(profileId)
         sessionPrefs.edit().apply {

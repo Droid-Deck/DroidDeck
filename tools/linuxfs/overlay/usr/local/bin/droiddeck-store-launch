@@ -162,7 +162,7 @@ def windows_path(unix):
 
 
 def bionic_tool(proton):
-    if not proton or not os.environ.get("DDNATV_ROOT"):
+    if not proton:
         return None
     tool = Path(proton).parent
     return str(tool / "proton") if (tool / "bionic" / "launch.sh").is_file() else None

@@ -152,6 +152,7 @@ internal fun SetupPanel(
 ) {
     val host = rememberMenuHost()
     val ctx = LocalContext.current
+    val frostRow = s.frostSupported && s.theme != Themes.TRUE_BLACK
     var steamOrientation by remember { mutableStateOf(SessionPrefs.orientation(ctx, "steam")) }
     var desktopOrientation by remember { mutableStateOf(SessionPrefs.orientation(ctx, "desktop")) }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -241,7 +242,7 @@ internal fun SetupPanel(
             val listing = searching && query.isNotBlank()
             val fixed = tab == CONTROLLER_TAB && !listing
             Column(modifier = Modifier.weight(1f).fillMaxWidth().then(if (fixed) Modifier else Modifier.verticalScroll(rememberScrollState())).padding(bottom = if (fixed) 0.dp else 24.dp)) {
-                if (listing) SettingsSearchResults(query) { section -> pick(section.ordinal) }
+                if (listing) SettingsSearchResults(query, frostRow) { section -> pick(section.ordinal) }
                 else when (tab) {
                     OVERVIEW_TAB -> {
                         OnboardingCard()
@@ -401,6 +402,35 @@ internal fun SetupPanel(
                                 if (s.theme == Themes.GRADIENT) GradientColorRows()
                                 if (s.theme == Themes.CUSTOM) CustomColorRows()
                                 if (s.theme == Themes.TRUE_BLACK) HighlightColorRow()
+                                if (frostRow) {
+                                    ToggleRow(
+                                        host, "launcher-frost", stringResource(R.string.setup_frosted_background),
+                                        stringResource(R.string.setup_frosted_background_hint), s.launcherFrost, onChange = a.onLauncherFrost,
+                                    )
+                                    if (s.launcherFrost) {
+                                        val ctx = androidx.compose.ui.platform.LocalContext.current
+                                        val percent: (Int) -> String = { ctx.getString(R.string.ctrl_percent, it) }
+                                        ToggleRow(
+                                            host, "launcher-frost-wallpaper", stringResource(R.string.setup_frosted_wallpaper), null,
+                                            s.frostWallpaper, onChange = a.onFrostWallpaper,
+                                        )
+                                        SliderRow(
+                                            stringResource(R.string.setup_frost_transparency), stringResource(R.string.setup_frost_transparency_hint),
+                                            s.frostTransparency, 0..FROST_MAX, step = FROST_STEP, enabled = s.frostWallpaper, format = percent,
+                                            onChange = a.onFrostTransparency,
+                                        )
+                                        ToggleRow(
+                                            host, "launcher-frost-cards", stringResource(R.string.setup_frosted_cards),
+                                            stringResource(if (s.frostWallpaper) R.string.setup_frosted_cards_hint else R.string.setup_frosted_cards_needs_wallpaper),
+                                            s.frostCards, enabled = s.frostWallpaper, onChange = a.onFrostCards,
+                                        )
+                                        SliderRow(
+                                            stringResource(R.string.setup_frost_card_transparency), stringResource(R.string.setup_frost_card_transparency_hint),
+                                            s.frostCardTransparency, 0..FROST_MAX, step = FROST_STEP, enabled = s.frostWallpaper && s.frostCards, format = percent,
+                                            onChange = a.onFrostCardTransparency,
+                                        )
+                                    }
+                                }
                                 ChoiceRow(
                                     host, "app-scale", stringResource(R.string.setup_app_scale), stringResource(R.string.setup_app_scale_hint),
                                     com.droiddeck.launcher.core.AppUiPrefs.scales.map { percent ->
@@ -617,7 +647,7 @@ internal fun SetupPanel(
                                 ToggleRow(host, "agent-pet", stringResource(R.string.setup_agent_pet), stringResource(R.string.setup_agent_pet_hint), AgentPet.enabled) {
                                     AgentPet.set(agentContext, it)
                                 }
-                                if (AgentPet.enabled && !AgentPet.allowed) ActionRow(
+                                if (AgentPet.enabled && !AgentPet.allowed && AgentPet.usesOverlayWindows(com.droiddeck.launcher.session.QuestExperimental.isSupported())) ActionRow(
                                     stringResource(R.string.setup_agent_pet_float), stringResource(R.string.setup_agent_pet_float_hint),
                                     stringResource(R.string.setup_agent_pet_allow), onClick = { AgentPet.requestFloating(agentContext) },
                                 )
@@ -766,7 +796,7 @@ internal fun ReadinessCard(
 
 @Composable
 private fun FrameGenMenu(s: FrontEndState, a: FrontEndActions, host: MenuHost) {
-    FrameGenMenu(s.frameGen, s.lossless, a.onFrameGenPick, a.onImportLossless, legacyButtons = true)
+    FrameGenMenu(s.frameGen, s.lossless, a.onFrameGenPick, legacyButtons = true)
 }
 
 @Composable
@@ -787,12 +817,80 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
             com.droiddeck.launcher.gpu.FrameGen.hasGameOverride(context, it)
         } ?: false)
     }
+    val scalingFilterChoices = SessionPrefs.upscalerChoices(context)
+    var gameUpscaler by remember(frameGenProfileKey) {
+        mutableStateOf(frameGenProfileKey?.let {
+            SessionPrefs.screenEffectsUpscaler(context, "game:$it")
+        } ?: SessionPrefs.upscaler(context))
+    }
+    var gameUpscalerOverride by remember(frameGenProfileKey) {
+        mutableStateOf(frameGenProfileKey?.let { SessionPrefs.hasGameUpscalerOverride(context, it) } ?: false)
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, frameGenProfileKey) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                frameGenProfileKey?.let { key ->
+                    gameUpscaler = SessionPrefs.screenEffectsUpscaler(context, "game:$key")
+                    gameUpscalerOverride = SessionPrefs.hasGameUpscalerOverride(context, key)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var wincompOpen by remember(wincompKey) { mutableStateOf<Boolean?>(null) }
     val wincompPicks = remember(wincompKey, wincompOpen) { wincompKey?.let { com.droiddeck.launcher.session.WinComponents.picks(context, it) }.orEmpty() }
     val steamScope = game?.let { com.droiddeck.launcher.session.NoSteamLaunch.scope(it) }
     val steamCard: (@Composable (Modifier) -> Unit)? = if (game != null && steamScope != null) { m ->
         Box(m) { GameSettingsCard(host, game, steamScope) }
     } else null
+    val frameGenMenuContent: @Composable () -> Unit = {
+        FrameGenMenu(
+            mode = if (frameGenProfileKey != null) gameFrameGenMode else s.frameGen,
+            lossless = s.lossless,
+            onPick = { mode ->
+                val key = frameGenProfileKey
+                if (key == null) {
+                    a.onFrameGenPick(mode)
+                } else {
+                    com.droiddeck.launcher.gpu.FrameGen.setForGame(context, key, mode)
+                    gameFrameGenMode = mode
+                    gameFrameGenOverride = true
+                }
+            },
+            legacyButtons = true,
+            gameProfileId = frameGenProfileKey,
+            hasGameOverride = gameFrameGenOverride,
+            onResetGame = {
+                val key = frameGenProfileKey
+                if (key != null) {
+                    com.droiddeck.launcher.gpu.FrameGen.clearGame(context, key)
+                    gameFrameGenMode = com.droiddeck.launcher.gpu.FrameGen.mode(context)
+                    gameFrameGenOverride = false
+                }
+            },
+        )
+    }
+    val scalingFilterMenuContent: @Composable () -> Unit = {
+        val key = frameGenProfileKey
+        if (key != null) ScalingFilterMenu(
+            mode = gameUpscaler,
+            options = scalingFilterChoices,
+            hasGameOverride = gameUpscalerOverride,
+            onPick = { mode ->
+                SessionPrefs.setGameUpscaler(context, key, mode)
+                gameUpscaler = SessionPrefs.screenEffectsUpscaler(context, "game:$key")
+                gameUpscalerOverride = SessionPrefs.hasGameUpscalerOverride(context, key)
+            },
+            onResetGame = {
+                SessionPrefs.clearGameUpscaler(context, key)
+                gameUpscaler = SessionPrefs.upscaler(context)
+                gameUpscalerOverride = false
+            },
+            gameName = game?.name,
+        )
+    }
     val cards = if (game?.library == com.droiddeck.launcher.frontend.Library.EPIC_LAUNCHER) listOfNotNull(steamCard) else buildList<@Composable (Modifier) -> Unit> {
         add { m ->
             val back = stringResource(R.string.hop_from_games)
@@ -814,33 +912,18 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
                 ) {
                     host.open = if (host.open == "fg") null else "fg"
                 }
-                if (host.open == "fg") FrameGenMenu(
-                    mode = if (frameGenProfileKey != null) gameFrameGenMode else s.frameGen,
-                    lossless = s.lossless,
-                    onPick = { mode ->
-                        val key = frameGenProfileKey
-                        if (key == null) {
-                            a.onFrameGenPick(mode)
-                        } else {
-                            com.droiddeck.launcher.gpu.FrameGen.setForGame(context, key, mode)
-                            gameFrameGenMode = mode
-                            gameFrameGenOverride = true
-                        }
-                    },
-                    onImportLossless = a.onImportLossless,
-                    legacyButtons = true,
-                    gameProfileId = frameGenProfileKey,
-                    hasGameOverride = gameFrameGenOverride,
-                    onResetGame = {
-                        val key = frameGenProfileKey
-                        if (key != null) {
-                            com.droiddeck.launcher.gpu.FrameGen.clearGame(context, key)
-                            gameFrameGenMode =
-                                com.droiddeck.launcher.gpu.FrameGen.mode(context)
-                            gameFrameGenOverride = false
-                        }
-                    }
-                )
+
+            }
+        }
+        if (frameGenProfileKey != null) add { m ->
+            Box(m) {
+                SettingCard(
+                    stringResource(R.string.display_filter),
+                    scalingFilterChoices.firstOrNull { it.first == gameUpscaler }?.second ?: scalingFilterChoices.first().second,
+                    "card:scaling-filter", Modifier.fillMaxSize(),
+                ) {
+                    host.open = if (host.open == "scaling-filter") null else "scaling-filter"
+                }
             }
         }
         if (controller != null) add { m -> SettingCard(stringResource(R.string.setup_card_controls), stringResource(R.string.setup_card_controls_hint), "card:controls", m, controller.onMapping) }
@@ -870,6 +953,16 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
                 for (card in row) card(Modifier.weight(1f).fillMaxHeight())
                 repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+        if (host.open == "fg") {
+            Box(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                frameGenMenuContent()
+            }
+        }
+        if (host.open == "scaling-filter") {
+            Box(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                scalingFilterMenuContent()
             }
         }
     }

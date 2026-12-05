@@ -58,6 +58,7 @@ static struct {
     void (*reparent)(ASurfaceTransaction *, ASurfaceControl *, ASurfaceControl *);
     void (*setOnComplete)(ASurfaceTransaction *, void *, sc_complete_fn);
     int (*prevReleaseFence)(ASurfaceTransactionStats *, ASurfaceControl *);
+    int (*presentFence)(ASurfaceTransactionStats *);
     void (*setFrameRate)(ASurfaceTransaction *, ASurfaceControl *, float, int8_t);
     void (*setFrameRateStrategy)(ASurfaceTransaction *, ASurfaceControl *, float, int8_t, int8_t);
     void (*setBufferDataSpace)(ASurfaceTransaction *, ASurfaceControl *, int32_t);
@@ -102,6 +103,7 @@ static int load_api(void) {
     SYM(reparent, "ASurfaceTransaction_reparent");
     SYM(setOnComplete, "ASurfaceTransaction_setOnComplete");
     SYM(prevReleaseFence, "ASurfaceTransactionStats_getPreviousReleaseFenceFd");
+    SYM(presentFence, "ASurfaceTransactionStats_getPresentFenceFd");
     SYM(setFrameRate, "ASurfaceTransaction_setFrameRate");
     SYM(setFrameRateStrategy, "ASurfaceTransaction_setFrameRateWithChangeStrategy");
     SYM(setBufferDataSpace, "ASurfaceTransaction_setBufferDataSpace");
@@ -265,7 +267,33 @@ static int64_t cadence_target(int64_t now, int64_t earliest, int64_t period) {
     return target;
 }
 
+static int64_t g_planned_next_ns;
+
+void sc_layer_set_planned(int64_t present_ns) {
+    pthread_mutex_lock(&g_lock);
+    g_planned_next_ns = present_ns;
+    pthread_mutex_unlock(&g_lock);
+}
+
+void sc_layer_timeline(int64_t *present_ns, int64_t *period_ns) {
+    pthread_mutex_lock(&g_timeline_lock);
+    *present_ns = g_timeline_present_ns;
+    *period_ns = g_timeline_period_ns;
+    pthread_mutex_unlock(&g_timeline_lock);
+}
+
+void sc_layer_cadence_info(int64_t *gap_ns, int *group_frames) {
+    if (gap_ns) *gap_ns = g_cadence_gap_ns;
+    if (group_frames) *group_frames = g_group_frames;
+}
+
 static void apply_present_time(ASurfaceTransaction *tx, int game) {
+    pthread_mutex_lock(&g_lock);
+    const int64_t planned = game ? g_planned_next_ns : 0;
+    if (game) {
+        g_planned_next_ns = 0;
+    }
+    pthread_mutex_unlock(&g_lock);
     if (!api.setDesiredPresentTime) return;
     pthread_mutex_lock(&g_timeline_lock);
     const int64_t present = g_timeline_present_ns, deadline = g_timeline_deadline_ns, period = g_timeline_period_ns;
@@ -285,6 +313,9 @@ static void apply_present_time(ASurfaceTransaction *tx, int game) {
         target = cadence_target(now, target, period);
     }
     if (game && g_group_frames > 1 && ++g_group_index >= g_group_frames) { g_group_index = 0; g_group_frames = 1; }
+    if (planned > 0) {
+        target = planned;
+    }
     api.setDesiredPresentTime(tx, target - period / 2);
 }
 
@@ -893,7 +924,9 @@ static int present_slot(struct layer *l, int idx, const int r[8], const struct d
                         int translucent) {
     struct slot *s = &l->slots[idx];
     ASurfaceTransaction *tx = api.txCreate();
-    if (!tx) return -1;
+    if (!tx) {
+        return -1;
+    }
     const int was_shown = l->shown;
     const int32_t ds_applied = l->ds_applied;
     const uint32_t md_applied = l->md_applied;
@@ -1105,6 +1138,7 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
     if (vkp_update_map(scene_w, scene_h) != 0) return -1;
     const int deep = hf && !hf->tonemap;
     if (hf) composed = 1;
+    vkp_framegen_set_paced_route(composed);
     if (hf && hf->tonemap) color = NULL;
     int n = vkp_pass_begin_generate(scene_w, scene_h, draws, n_draws, hf, &rw, &rh);
     if (n < 0) return -1;
@@ -1114,7 +1148,7 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
         if (!mapped) { vkp_pass_abort(); sc_layer_hide(); return 0; }
         idx[VKP_FG_MAX_GENERATIONS] = deep ? take_hdr_slot(l, rw, rh, &first_fd)
                                            : take_free_slot(l, rw, rh, AHB_RGBA8, &first_fd);
-        if (idx[VKP_FG_MAX_GENERATIONS] < 0) { vkp_pass_abort(); log_drop(l); return g_alloc_failed ? -1 : 0; }
+        if (idx[VKP_FG_MAX_GENERATIONS] < 0) { vkp_pass_abort(); vkp_framegen_pacer_abort(); log_drop(l); return g_alloc_failed ? -1 : 0; }
         pthread_mutex_lock(&g_lock);
         l->slots[idx[VKP_FG_MAX_GENERATIONS]].busy = 1;
         pthread_mutex_unlock(&g_lock);
@@ -1136,13 +1170,18 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
         if (!have_fd) { first_fd = fd; have_fd = 1; }
     }
     if (vkp_pass_copy_generated(dst, m, real, first_fd) != 0) {
+        vkp_framegen_pacer_abort();
         slots_idle(l, idx, 0, m);
         if (real) slots_idle(l, idx, VKP_FG_MAX_GENERATIONS, VKP_FG_MAX_GENERATIONS + 1);
         return -1;
     }
     g_group_frames = m + 1;
     for (int k = 0; k < m; k++) {
+        int64_t planned;
+        vkp_framegen_output_planned(k, m, &planned);
+        sc_layer_set_planned(planned);
         if (present_slot(l, idx[k], r, color, 0) == 0) continue;
+        vkp_framegen_pacer_abort();
         slots_idle(l, idx, k, m);
         if (real) slots_idle(l, idx, VKP_FG_MAX_GENERATIONS, VKP_FG_MAX_GENERATIONS + 1);
         g_group_index = 0;
@@ -1151,7 +1190,11 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
     }
     vkp_framegen_presented(m);
     if (real) {
+        int64_t planned;
+        vkp_framegen_output_planned(m, m, &planned);
+        sc_layer_set_planned(planned);
         if (present_slot(l, idx[VKP_FG_MAX_GENERATIONS], r, color, 0) != 0) {
+            vkp_framegen_pacer_abort();
             slots_idle(l, idx, VKP_FG_MAX_GENERATIONS, VKP_FG_MAX_GENERATIONS + 1);
             g_group_index = 0;
             g_group_frames = 1;

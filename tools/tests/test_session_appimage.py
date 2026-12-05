@@ -77,7 +77,7 @@ class AppImageExecTest(unittest.TestCase):
         self.fex.unlink()
         self.assertEqual(["TARGET=%s EXTRACT=1" % self.image, "uruntime", "--no-gui"], self.launch())
 
-    def test_without_proot_an_arm64_image_is_unpacked_once_and_runs_from_its_apprun(self):
+    def test_an_arm64_image_is_unpacked_once_and_runs_from_its_apprun(self):
         self.unpacker()
         expected = ["== appimage: unpacking %s" % self.image]
         ran = ["APPIMAGE=%s APPDIR=%s/squashfs-root TARGET=" % (self.image, "%s"), "apprun", "--no-gui"]
@@ -89,7 +89,7 @@ class AppImageExecTest(unittest.TestCase):
         self.assertEqual(ran, self.native())
         self.assertEqual([str(self.image)], self.unpacks.read_text().splitlines())
 
-    def test_without_proot_a_changed_image_is_unpacked_again(self):
+    def test_a_changed_image_is_unpacked_again(self):
         self.unpacker()
         self.native()
         os.utime(self.image, (1, 1))
@@ -97,7 +97,7 @@ class AppImageExecTest(unittest.TestCase):
         self.assertEqual(2, len(self.unpacks.read_text().splitlines()))
         self.assertEqual(1, len(self.unpacked_dirs()))
 
-    def test_without_proot_a_same_size_change_within_one_second_is_unpacked_again(self):
+    def test_a_same_size_change_within_one_second_is_unpacked_again(self):
         self.unpacker()
         os.utime(self.image, ns=(1_000_000_100_000_000, 1_000_000_100_000_000))
         self.native()
@@ -112,7 +112,7 @@ class AppImageExecTest(unittest.TestCase):
         fcntl.flock(handle, fcntl.LOCK_SH)
         return handle
 
-    def test_without_proot_a_running_copy_survives_an_update_until_it_exits(self):
+    def test_a_running_copy_survives_an_update_until_it_exits(self):
         self.unpacker()
         self.native()
         [old] = self.unpacked_dirs()
@@ -125,7 +125,7 @@ class AppImageExecTest(unittest.TestCase):
         self.assertEqual("apprun", self.native()[1])
         self.assertEqual([new], self.unpacked_dirs())
 
-    def test_without_proot_a_running_copy_of_a_removed_image_is_kept(self):
+    def test_a_running_copy_of_a_removed_image_is_kept(self):
         self.unpacker()
         self.native()
         [old] = self.unpacked_dirs()
@@ -137,11 +137,11 @@ class AppImageExecTest(unittest.TestCase):
         self.assertTrue((old / "squashfs-root/AppRun").exists())
         self.assertEqual(2, len(self.unpacked_dirs()))
 
-    def test_without_proot_the_running_application_holds_its_copy(self):
+    def test_the_running_application_holds_its_copy(self):
         self.unpacker(apprun="#!/bin/sh\nflock -n -x \"$APPDIR/../source\" true && echo free || echo held\n")
         self.assertEqual(["held"], self.native()[1:])
 
-    def test_without_proot_nothing_runs_when_the_cache_cannot_be_locked(self):
+    def test_nothing_runs_when_the_cache_cannot_be_locked(self):
         self.unpacker()
         tools = self.dir / "tools"
         tools.mkdir()
@@ -150,7 +150,7 @@ class AppImageExecTest(unittest.TestCase):
         self.assertEqual([], self.native(PATH="%s:%s" % (tools, os.environ["PATH"])))
         self.assertFalse(self.unpacks.exists())
 
-    def test_without_proot_the_unpacked_copy_of_a_removed_image_is_dropped(self):
+    def test_the_unpacked_copy_of_a_removed_image_is_dropped(self):
         self.unpacker()
         self.native()
         [old] = self.unpacked_dirs()
@@ -161,7 +161,7 @@ class AppImageExecTest(unittest.TestCase):
         self.assertFalse(old.exists())
         self.assertEqual(1, len(self.unpacked_dirs()))
 
-    def test_without_proot_a_linked_cache_entry_and_its_target_survive(self):
+    def test_a_linked_cache_entry_and_its_target_survive(self):
         self.unpacker()
         outside = self.dir / "outside"
         outside.mkdir()
@@ -174,7 +174,7 @@ class AppImageExecTest(unittest.TestCase):
         self.assertTrue(link.is_symlink())
         self.assertEqual("data", (outside / "keep").read_text())
 
-    def test_without_proot_an_image_that_cannot_be_unpacked_runs_nothing(self):
+    def test_an_image_that_cannot_be_unpacked_runs_nothing(self):
         self.unpacker(works=False)
         out = self.native()
         self.assertNotIn("uruntime", out)
@@ -182,7 +182,7 @@ class AppImageExecTest(unittest.TestCase):
         self.assertEqual([], self.unpacked_dirs())
         self.assertEqual([], list(self.cache.glob("droiddeck-appimage/.unpack.*")))
 
-    def test_without_proot_an_x86_image_still_starts_under_fex(self):
+    def test_an_x86_image_still_starts_under_fex(self):
         self.machine(62)
         self.cache = self.dir / "cache"
         self.assertEqual(["TARGET= EXTRACT=1", "fex", "run", "--mode", "on", "--", str(self.image), "--no-gui"], self.native())

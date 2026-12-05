@@ -38,6 +38,7 @@ static unsigned g_stat_zero_copy;
 static int g_export_failed_logged;
 static struct surface *g_announced;
 static volatile int64_t g_last_zero_copy_ns;
+static int explicit_proof;
 static int export_ok, exports, presents, presented_acquire, logs, polls;
 static int fake_ioctl(int fd, unsigned long req, void *arg) {
     struct droiddeck_dma_buf_sync_file *f = arg;
@@ -57,6 +58,13 @@ static int fake_poll(struct pollfd *p, nfds_t n, int timeout) {
 static int64_t now_ns(void) { return 1; }
 static void **droiddeck_dmabuf_ahb_slot(struct dmabuf_buffer *b) { return &b->slot; }
 static int droiddeck_dmabuf_fd(struct dmabuf_buffer *b) { return b->fd; }
+static int droiddeck_surface_dup_acquire(const struct surface *s, const struct dmabuf_buffer *b) {
+    assert(s && b);
+    if (explicit_proof != 1) return explicit_proof ? -2 : -1;
+    int fd = dup(0);
+    assert(fd >= 0);
+    return fd;
+}
 static const void *droiddeck_surface_color(struct surface *s) { (void)s; return NULL; }
 static void droiddeck_surface_describe(struct surface *s, char *out, size_t n) { (void)s; snprintf(out, n, "game"); }
 static void droiddeck_log(const char *tag, const char *fmt, ...) { (void)tag; (void)fmt; ++logs; }
@@ -79,7 +87,15 @@ static void run(int fd, int can_export, int copyable) {
     b.slot = &ab;
     export_ok = can_export;
     int r = ahb_swapchain_present(&b, &s, 64, 64, draw);
-    if (fd >= 0 && can_export) {
+    if (explicit_proof) {
+        assert(exports == 0 && polls == 0);
+        if (explicit_proof == 1) {
+            assert(r == 0 && presents == 1 && presented_acquire >= 0 && ab.on_layer);
+            assert(fcntl(presented_acquire, F_GETFD) == -1 && errno == EBADF);
+        } else {
+            assert(r == -1 && presents == 0 && !ab.on_layer);
+        }
+    } else if (fd >= 0 && can_export) {
         assert(r == 0 && presents == 1 && presented_acquire >= 0 && ab.on_layer && g_stat_zero_copy == 1 && polls == 0);
     } else if (copyable) {
         assert(r == -1 && presents == 0 && !ab.on_layer && g_stat_zero_copy == 0 && polls == (fd >= 0));
@@ -90,7 +106,8 @@ static void run(int fd, int can_export, int copyable) {
     }
 }
 int main(int argc, char **argv) {
-    assert(argc == 4);
+    assert(argc == 5);
+    explicit_proof = atoi(argv[4]);
     run(atoi(argv[1]), atoi(argv[2]), atoi(argv[3]));
     return 0;
 }
@@ -121,10 +138,17 @@ class ZeroCopyAcquireFenceTest(unittest.TestCase):
         if built.returncode:
             raise AssertionError(built.stdout + built.stderr)
 
-    def scenario(self, fd, can_export, copyable=1):
-        result = subprocess.run([str(self.binary), str(fd), str(can_export), str(copyable)], capture_output=True, text=True,
+    def scenario(self, fd, can_export, copyable=1, explicit_proof=0):
+        result = subprocess.run([str(self.binary), str(fd), str(can_export), str(copyable), str(explicit_proof)], capture_output=True, text=True,
                                 timeout=10)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_explicit_fence_goes_to_display_without_dmabuf_ioctl(self):
+        self.scenario(5, 0, explicit_proof=1)
+
+    def test_failed_explicit_dup_never_falls_through_to_legacy(self):
+        self.scenario(5, 1, explicit_proof=2)
+        self.scenario(5, 0, copyable=0, explicit_proof=2)
 
     def test_exported_fence_goes_to_the_display(self):
         self.scenario(5, 1)

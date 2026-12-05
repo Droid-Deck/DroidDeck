@@ -100,7 +100,8 @@ def receiver_call(adb: str, serial: str, method: str, arg: str | None, request: 
         raise ControlError(f"{PACKAGE} is not running and this shell has no `content` command to start it; open DroidDeck once", "APP_NOT_RUNNING")
     call_id = uuid.uuid4().hex[:16]
     remote = f"/sdcard/Android/data/{PACKAGE}/files/agent-calls/{call_id}.json"
-    command = ["shell", "am", "broadcast", "-a", f"{PACKAGE}.AGENT_CALL", "-p", PACKAGE,
+    # By component: release variants rename the package but not the receiver's intent action.
+    command = ["shell", "am", "broadcast", "-n", f"{PACKAGE}/com.droiddeck.launcher.agent.AgentCallReceiver",
                "--es", "method", method, "--es", "id", call_id]
     if arg is not None:
         command += ["--es", "arg", shlex.quote(arg)]

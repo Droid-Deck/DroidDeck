@@ -27,6 +27,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 object DeviceReport {
     private const val TAG = "DeviceReport"
@@ -35,6 +36,10 @@ object DeviceReport {
         .filter { it.substringBefore(':').trim() == "Features" }
         .map { it.substringAfter(':').trim().split(Regex("\\s+")).filter(String::isNotEmpty).joinToString(" ") }
         .filter(String::isNotEmpty).distinct().joinToString(" | ").ifEmpty { "not reported" }
+
+    internal fun buildDate(millis: Long): String? = millis.takeIf { it > 0 }?.let {
+        SimpleDateFormat("yyyy-MM-dd HH:mm 'UTC'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(it))
+    }
 
     fun write(context: Context, target: File, mode: String) {
         try {
@@ -129,6 +134,7 @@ object DeviceReport {
         k("Android", "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
         k("Security patch", Build.VERSION.SECURITY_PATCH)
         k("Build", Build.DISPLAY)
+        k("Build date", buildDate(Build.TIME))
         k("Fingerprint", Build.FINGERPRINT)
         k("Kernel", System.getProperty("os.version"))
         k("ABIs", Build.SUPPORTED_ABIS.joinToString(", "))
@@ -186,6 +192,7 @@ object DeviceReport {
             val fs = StatFs(Environment.getExternalStorageDirectory().path)
             k("Shared storage free", FileUtils.sizeToString(fs.availableBlocksLong * fs.blockSizeLong))
         }
+        k("All files access", runCatching { com.droiddeck.launcher.files.AllFilesAccess.state() }.getOrNull())
 
         h("GPU")
         k("KGSL gpu_model", readSys("/sys/class/kgsl/kgsl-3d0/gpu_model"))

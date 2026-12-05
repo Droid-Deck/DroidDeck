@@ -374,6 +374,7 @@ static int ddnatv_execve(const char *filename, char *const argv[], char *const e
         errno = ENOSYS;
         return -1;
     }
+    if (is_proc_self_exe(filename) && g_real_exe[0] != '\0') filename = g_real_exe;
     if (depth == 0 && !in_exec_rehearsal()) ddh_try(filename, argv, envp);
 
     // Scripts get the path exactly as the caller wrote it ("./x.sh" stays "./x.sh" in $0),
@@ -661,12 +662,14 @@ pid_t fork(void) {
     }
     ddh_prepare();
     pid_t forker = (pid_t)syscall(SYS_gettid);
+    pid_t forking = (pid_t)syscall(SYS_getpid);
     pid_t pid = orig_fork();
     if (pid == 0) {
         kept_forked();
         kept_close_forked();
         ddh_drop_worker_binder();
         ddh_forked(forker);
+        ddh_record_parent((pid_t)syscall(SYS_getpid), forking);
     } else if (pid > 0) {
         ddh_child_created(pid, 1);
     }

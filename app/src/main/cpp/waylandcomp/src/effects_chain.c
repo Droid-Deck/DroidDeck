@@ -22,6 +22,7 @@
 #include "smaa_edge_frag.h"
 #include "smaa_weights_frag.h"
 #include "smaa_blend_frag.h"
+#include "smaa_tables.h"
 #include "toon_frag.h"
 #include "toon_color_frag.h"
 #include "hdr_frag.h"
@@ -196,6 +197,7 @@ struct pc_sgsr  { float ndc[4]; float vp[4]; float edge; };
 struct pc_easu  { float ndc[4]; uint32_t con0[4], con1[4], con2[4], con3[4]; float outW, outH; };
 struct pc_rcas  { float ndc[4]; uint32_t con[4]; float outW, outH; };
 struct pc_res   { float ndc[4]; float res[2]; float extra; float pad; };
+struct pc_smaa  { float ndc[4]; float metrics[4]; };
 struct pc_color { float ndc[4]; float b, c, g, s; };
 struct pc_toon_color {
     float ndc[4]; float res[2]; float b, c, g, s;
@@ -230,7 +232,7 @@ static VkDevice g_dev;
 static VkPhysicalDevice g_pd;
 static VkPhysicalDeviceMemoryProperties g_mp;
 static int g_ready;
-static VkRenderPass g_rp, g_smaa_rp;
+static VkRenderPass g_rp, g_smaa_edge_rp, g_smaa_weights_rp;
 static VkDescriptorSetLayout g_dsl;
 static VkPipelineLayout g_pl;
 static VkDescriptorPool g_dpool;
@@ -247,7 +249,9 @@ static int g_context;
 #define g_t (g_contexts[g_context].targets)
 #define g_mid (g_contexts[g_context].mid)
 #define g_nissrc (g_contexts[g_context].nissrc)
-static struct fx_target g_smaa_edges, g_smaa_weights;
+static struct fx_target g_smaa_edges, g_smaa_weights, g_smaa_area, g_smaa_search;
+static VkBuffer g_smaa_buf;
+static VkDeviceMemory g_smaa_mem;
 /* Half set: NIS = nis_luma prepass (scene rgb + luma in alpha, scene size) into g_nissrc, then
  * nis3 gathers its luma from that alpha, its coefficient banks (nis_coef.h) in a uniform buffer
  * at descriptor set 1 (g_pl_nis = {g_dsl, g_coef_dsl}, same push-constant range as g_pl).
@@ -311,6 +315,7 @@ static void target_destroy(struct fx_target *t) {
 #define FX_TARGET_USAGE (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | \
                             VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)
 #define FX_SCRATCH_USAGE (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)
+#define SMAA_EDGE_FORMAT VK_FORMAT_R8G8_UNORM
 
 static int target_ensure_format(struct fx_target *t, int w, int h,
                                 VkImageUsageFlags usage, const char *what,
@@ -318,8 +323,9 @@ static int target_ensure_format(struct fx_target *t, int w, int h,
     if (t->img && t->w == w && t->h == h) return 0;
     target_destroy(t);
     VkImageCreateInfo ii = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-                            .flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT, .imageType = VK_IMAGE_TYPE_2D,
-                            .format = format, .extent = {(uint32_t)w, (uint32_t)h, 1}, .mipLevels = 1,
+                            /* SMAA's own images need no views in other formats, and the GPU is faster without the flag. */
+                            .flags = render_pass == g_rp ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0,
+                            .imageType = VK_IMAGE_TYPE_2D, .format = format, .extent = {(uint32_t)w, (uint32_t)h, 1}, .mipLevels = 1,
                             .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
                             .usage = usage,
                             .sharingMode = VK_SHARING_MODE_EXCLUSIVE, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
@@ -337,12 +343,16 @@ static int target_ensure_format(struct fx_target *t, int w, int h,
                    (unsigned long long)req.size, (int)r);
         target_destroy(t); return -1;
     }
-    g_vk.BindImageMemory(g_dev, t->img, t->mem, 0);
+    r = g_vk.BindImageMemory(g_dev, t->img, t->mem, 0);
+    if (r != VK_SUCCESS) {
+        droiddeck_log("error", "effects: %s image %dx%d: vkBindImageMemory %d", what, w, h, (int)r);
+        target_destroy(t); return -1;
+    }
     if (!(t->view = make_view(t->img, format))) { target_destroy(t); return -1; }
     VkFramebufferCreateInfo fi = {.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = render_pass,
                                   .attachmentCount = 1, .pAttachments = &t->view, .width = (uint32_t)w,
                                   .height = (uint32_t)h, .layers = 1};
-    if (g_vk.CreateFramebuffer(g_dev, &fi, NULL, &t->fb) != VK_SUCCESS) { target_destroy(t); return -1; }
+    if (render_pass && g_vk.CreateFramebuffer(g_dev, &fi, NULL, &t->fb) != VK_SUCCESS) { target_destroy(t); return -1; }
     if (!(t->ds = alloc_ds(t->view))) { target_destroy(t); return -1; }
     t->w = w; t->h = h;
     return 0;
@@ -364,6 +374,44 @@ void vkp_effects_forget_image(VkImage img) {
     for (g_context = 0; g_context < FX_CONTEXTS; g_context++)
         if (img && g_scene.img == img) scene_release();
     g_context = saved;
+}
+
+VkImageView vkp_effects_framegen_image_view(VkImage img, int w, int h, VkFormat fmt) {
+    if (!g_dev || !img || w <= 0 || h <= 0 || fmt == VK_FORMAT_UNDEFINED) return VK_NULL_HANDLE;
+
+    for (int i = 0; i < FX_CONTEXTS; ++i) {
+        struct fx_context *ctx = &g_contexts[i];
+        if (ctx->scene.img == img && ctx->scene.view) return ctx->scene.view;
+        for (int j = 0; j < 2; ++j)
+            if (ctx->targets[j].img == img && ctx->targets[j].view) return ctx->targets[j].view;
+        if (ctx->mid.img == img && ctx->mid.view) return ctx->mid.view;
+        if (ctx->nissrc.img == img && ctx->nissrc.view) return ctx->nissrc.view;
+    }
+    if (g_smaa_edges.img == img && g_smaa_edges.view) return g_smaa_edges.view;
+    if (g_smaa_weights.img == img && g_smaa_weights.view) return g_smaa_weights.view;
+
+    /* The effects chain can bypass every pass and return the compositor's scene image
+     * directly. Keep a view for that image in the existing per-context cache so the
+     * normal image-forget path destroys it before the image itself. */
+    int saved = g_context;
+    g_context = 0;
+    if (g_scene.img != img || g_scene.view == VK_NULL_HANDLE ||
+        g_scene.w != w || g_scene.h != h) {
+        scene_release();
+        VkImageView view = make_view(img, fmt);
+        if (!view) {
+            g_context = saved;
+            return VK_NULL_HANDLE;
+        }
+        g_scene.img = img;
+        g_scene.view = view;
+        g_scene.w = w;
+        g_scene.h = h;
+        g_scene.ds = VK_NULL_HANDLE;
+    }
+    VkImageView result = g_scene.view;
+    g_context = saved;
+    return result;
 }
 
 void vkp_effects_release_generated_sources(void) {
@@ -423,6 +471,22 @@ static VkPipeline post_pipeline_for_renderpass(VkShaderModule vert,
     return p;
 }
 
+/* The mapped memory of a new host-visible buffer. On failure: NULL, and the caller frees what there is. */
+static void *host_buffer(VkDeviceSize size, VkBufferUsageFlags usage, VkBuffer *buf, VkDeviceMemory *mem) {
+    VkBufferCreateInfo bci = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = size,
+                              .usage = usage, .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
+    if (g_vk.CreateBuffer(g_dev, &bci, NULL, buf) != VK_SUCCESS) return NULL;
+    VkMemoryRequirements req;
+    g_vk.GetBufferMemoryRequirements(g_dev, *buf, &req);
+    int idx = memtype(req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    if (idx < 0) return NULL;
+    VkMemoryAllocateInfo mai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = req.size, .memoryTypeIndex = (uint32_t)idx};
+    if (g_vk.AllocateMemory(g_dev, &mai, NULL, mem) != VK_SUCCESS) return NULL;
+    if (g_vk.BindBufferMemory(g_dev, *buf, *mem, 0) != VK_SUCCESS) return NULL;
+    void *p = NULL;
+    return g_vk.MapMemory(g_dev, *mem, 0, size, 0, &p) == VK_SUCCESS ? p : NULL;
+}
+
 static void coef_destroy(void) {
     if (g_coef_pool) g_vk.DestroyDescriptorPool(g_dev, g_coef_pool, NULL);   /* frees g_coef_ds */
     if (g_coef_buf) g_vk.DestroyBuffer(g_dev, g_coef_buf, NULL);
@@ -444,18 +508,8 @@ static int coef_create(void) {
     VkPipelineLayoutCreateInfo pli = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 2, .pSetLayouts = sets,
                                       .pushConstantRangeCount = 1, .pPushConstantRanges = &pcr};
     if (g_vk.CreatePipelineLayout(g_dev, &pli, NULL, &g_pl_nis) != VK_SUCCESS) goto fail;
-    VkBufferCreateInfo bci = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 4096,
-                              .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
-    if (g_vk.CreateBuffer(g_dev, &bci, NULL, &g_coef_buf) != VK_SUCCESS) goto fail;
-    VkMemoryRequirements req;
-    g_vk.GetBufferMemoryRequirements(g_dev, g_coef_buf, &req);
-    int idx = memtype(req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-    if (idx < 0) goto fail;
-    VkMemoryAllocateInfo mai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = req.size, .memoryTypeIndex = (uint32_t)idx};
-    if (g_vk.AllocateMemory(g_dev, &mai, NULL, &g_coef_mem) != VK_SUCCESS) goto fail;
-    if (g_vk.BindBufferMemory(g_dev, g_coef_buf, g_coef_mem, 0) != VK_SUCCESS) goto fail;
-    void *p = NULL;
-    if (g_vk.MapMemory(g_dev, g_coef_mem, 0, 4096, 0, &p) != VK_SUCCESS || !p) goto fail;
+    void *p = host_buffer(4096, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, &g_coef_buf, &g_coef_mem);
+    if (!p) goto fail;
     memcpy(p, kNisCoefScale, sizeof(kNisCoefScale));
     memcpy((char *)p + sizeof(kNisCoefScale), kNisCoefUsm, sizeof(kNisCoefUsm));
     g_vk.UnmapMemory(g_dev, g_coef_mem);
@@ -473,6 +527,29 @@ static int coef_create(void) {
 fail:
     coef_destroy();
     return -1;
+}
+
+static void smaa_tables_destroy(void) {
+    target_destroy(&g_smaa_area); target_destroy(&g_smaa_search);
+    if (g_smaa_buf) g_vk.DestroyBuffer(g_dev, g_smaa_buf, NULL);
+    if (g_smaa_mem) g_vk.FreeMemory(g_dev, g_smaa_mem, NULL);
+    g_smaa_buf = VK_NULL_HANDLE; g_smaa_mem = VK_NULL_HANDLE;
+}
+
+static int smaa_tables_ensure(void) {
+    if (g_smaa_buf) return 0;
+    const VkImageUsageFlags usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    unsigned char *p = NULL;
+    if (target_ensure_format(&g_smaa_area, SMAA_AREA_W, SMAA_AREA_H, usage, "SMAA area table",
+                             VK_FORMAT_R8G8_UNORM, VK_NULL_HANDLE) == 0 &&
+        target_ensure_format(&g_smaa_search, SMAA_SEARCH_W, SMAA_SEARCH_H, usage, "SMAA search table",
+                             VK_FORMAT_R8_UNORM, VK_NULL_HANDLE) == 0)
+        p = host_buffer(sizeof(kSmaaArea) + sizeof(kSmaaSearch), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &g_smaa_buf, &g_smaa_mem);
+    if (!p) { smaa_tables_destroy(); return -1; }
+    memcpy(p, kSmaaArea, sizeof(kSmaaArea));
+    memcpy(p + sizeof(kSmaaArea), kSmaaSearch, sizeof(kSmaaSearch));
+    g_vk.UnmapMemory(g_dev, g_smaa_mem);
+    return 0;
 }
 
 /* nis_luma keeps luma in the target's alpha: only formats with at least 8 alpha bits (not the
@@ -502,16 +579,19 @@ static void objects_destroy(void) {
     }
     g_context = saved;
     target_destroy(&g_smaa_edges); target_destroy(&g_smaa_weights);
+    smaa_tables_destroy();
     for (int i = 0; i < P_COUNT; i++) { if (g_pipe[i]) g_vk.DestroyPipeline(g_dev, g_pipe[i], NULL); g_pipe[i] = VK_NULL_HANDLE; }
     if (g_dpool) g_vk.DestroyDescriptorPool(g_dev, g_dpool, NULL);
     if (g_pl) g_vk.DestroyPipelineLayout(g_dev, g_pl, NULL);
     coef_destroy();
     if (g_dsl) g_vk.DestroyDescriptorSetLayout(g_dev, g_dsl, NULL);
     if (g_sampler) g_vk.DestroySampler(g_dev, g_sampler, NULL);
-    if (g_smaa_rp) g_vk.DestroyRenderPass(g_dev, g_smaa_rp, NULL);
+    if (g_smaa_edge_rp) g_vk.DestroyRenderPass(g_dev, g_smaa_edge_rp, NULL);
+    if (g_smaa_weights_rp) g_vk.DestroyRenderPass(g_dev, g_smaa_weights_rp, NULL);
     if (g_rp) g_vk.DestroyRenderPass(g_dev, g_rp, NULL);
     g_dpool = VK_NULL_HANDLE; g_pl = VK_NULL_HANDLE; g_dsl = VK_NULL_HANDLE;
-    g_sampler = VK_NULL_HANDLE; g_rp = VK_NULL_HANDLE; g_smaa_rp = VK_NULL_HANDLE;
+    g_sampler = VK_NULL_HANDLE; g_rp = VK_NULL_HANDLE;
+    g_smaa_edge_rp = VK_NULL_HANDLE; g_smaa_weights_rp = VK_NULL_HANDLE;
     g_nis_fast = 0; g_nis_attempted = 0; g_upscale_half = 0;
     g_ready = 0;
 }
@@ -565,9 +645,12 @@ static int objects_ensure(void) {
 
     VkAttachmentDescription smaa_att = att;
     smaa_att.format = FX_FORMAT;
+    smaa_att.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;   /* SMAA.hlsl discards pixels without an edge */
     VkRenderPassCreateInfo smaa_rci = rci;
     smaa_rci.pAttachments = &smaa_att;
-    if (g_vk.CreateRenderPass(g_dev, &smaa_rci, NULL, &g_smaa_rp) != VK_SUCCESS) goto fail;
+    if (g_vk.CreateRenderPass(g_dev, &smaa_rci, NULL, &g_smaa_weights_rp) != VK_SUCCESS) goto fail;
+    smaa_att.format = SMAA_EDGE_FORMAT;
+    if (g_vk.CreateRenderPass(g_dev, &smaa_rci, NULL, &g_smaa_edge_rp) != VK_SUCCESS) goto fail;
 
     VkSamplerCreateInfo sci = {.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO, .magFilter = VK_FILTER_LINEAR,
                                .minFilter = VK_FILTER_LINEAR, .mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST,
@@ -581,13 +664,13 @@ static int objects_ensure(void) {
     VkDescriptorSetLayoutCreateInfo dli = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 1, .pBindings = &b};
     if (g_vk.CreateDescriptorSetLayout(g_dev, &dli, NULL, &g_dsl) != VK_SUCCESS) goto fail;
     VkPushConstantRange pcr = {.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, .offset = 0, .size = PC_MAX_SIZE};
-    VkDescriptorSetLayout set_layouts[2] = {g_dsl, g_dsl};
-    VkPipelineLayoutCreateInfo pli = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 2, .pSetLayouts = set_layouts,
+    VkDescriptorSetLayout set_layouts[3] = {g_dsl, g_dsl, g_dsl};
+    VkPipelineLayoutCreateInfo pli = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 3, .pSetLayouts = set_layouts,
                                       .pushConstantRangeCount = 1, .pPushConstantRanges = &pcr};
     if (g_vk.CreatePipelineLayout(g_dev, &pli, NULL, &g_pl) != VK_SUCCESS) goto fail;
-    VkDescriptorPoolSize ps = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, FX_CONTEXTS * 5 + 2};
+    VkDescriptorPoolSize ps = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, FX_CONTEXTS * 5 + 4};
     VkDescriptorPoolCreateInfo dpi = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-                                      .flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT, .maxSets = FX_CONTEXTS * 5 + 2,
+                                      .flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT, .maxSets = FX_CONTEXTS * 5 + 4,
                                       .poolSizeCount = 1, .pPoolSizes = &ps};
     if (g_vk.CreateDescriptorPool(g_dev, &dpi, NULL, &g_dpool) != VK_SUCCESS) goto fail;
 
@@ -674,8 +757,8 @@ static int pipelines_ensure(int spatial, const struct fx_settings *s) {
     if (s->color_on && !(s->toon && g_fx_fmt == FX_FORMAT)) MK(1, P_COLOR, color_code, "color");
     if (s->aa_mode == 1 || s->aa_mode == 2) MK(1, P_FXAA, fxaa_code, "fxaa");
     if (s->aa_mode == 2) {
-        MKL(1, P_SMAA_EDGE, smaa_edge_code, "smaa_edge", g_smaa_rp, g_pl);
-        MKL(1, P_SMAA_WEIGHTS, smaa_weights_code, "smaa_weights", g_smaa_rp, g_pl);
+        MKL(1, P_SMAA_EDGE, smaa_edge_code, "smaa_edge", g_smaa_edge_rp, g_pl);
+        MKL(1, P_SMAA_WEIGHTS, smaa_weights_code, "smaa_weights", g_smaa_weights_rp, g_pl);
         MK(1, P_SMAA_BLEND, smaa_blend_code, "smaa_blend");
     }
     if (s->toon && s->color_on && g_fx_fmt == FX_FORMAT) MK(1, P_TOON_COLOR, toon_color_code, "toon_color");
@@ -704,14 +787,32 @@ static void barrier(VkCommandBuffer cmd, VkImage img, VkImageLayout from, VkImag
     g_vk.CmdPipelineBarrier(cmd, src_stage, dst_stage, 0, 0, NULL, 0, NULL, 1, &b);
 }
 
-static void pass_renderpass(VkCommandBuffer cmd, VkRenderPass render_pass,
-                 VkPipeline p, struct fx_target *dst, VkDescriptorSet src,
-                 const void *pc, uint32_t pcsz) {
+/* The tables are copied into place in every frame: a recorded frame can be dropped before it is submitted. */
+static void smaa_tables_copy(VkCommandBuffer cmd) {
+    const VkBufferImageCopy area = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                                    .imageExtent = {SMAA_AREA_W, SMAA_AREA_ROWS, 1}};
+    const VkBufferImageCopy search = {.bufferOffset = sizeof(kSmaaArea), .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                                      .imageExtent = {SMAA_SEARCH_W, SMAA_SEARCH_H, 1}};
+    const struct { VkImage img; const VkBufferImageCopy *copy; } t[2] = {{g_smaa_area.img, &area}, {g_smaa_search.img, &search}};
+    for (int i = 0; i < 2; i++) {
+        barrier(cmd, t[i].img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+        g_vk.CmdCopyBufferToImage(cmd, g_smaa_buf, t[i].img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, t[i].copy);
+        barrier(cmd, t[i].img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+    }
+}
+
+static void pass_sets(VkCommandBuffer cmd, VkRenderPass render_pass, VkPipeline p, struct fx_target *dst,
+                      const VkDescriptorSet *src, uint32_t count, const void *pc, uint32_t pcsz) {
+    const VkClearValue clear = {0};
     VkRenderPassBeginInfo rpi = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = render_pass, .framebuffer = dst->fb,
-                                 .renderArea = {{0, 0}, {(uint32_t)dst->w, (uint32_t)dst->h}}};
+                                 .renderArea = {{0, 0}, {(uint32_t)dst->w, (uint32_t)dst->h}},
+                                 .clearValueCount = 1, .pClearValues = &clear};
     g_vk.CmdBeginRenderPass(cmd, &rpi, VK_SUBPASS_CONTENTS_INLINE);
     g_vk.CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
-    g_vk.CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, g_pl, 0, 1, &src, 0, NULL);
+    g_vk.CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, g_pl, 0, count, src, 0, NULL);
     if (g_nis_fast && p == g_pipe[P_NIS] && g_coef_ds) /* nis3: coefficient banks at set 1 */
         g_vk.CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, g_pl_nis, 1, 1, &g_coef_ds, 0, NULL);
     g_vk.CmdPushConstants(cmd, g_pl, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, pcsz, pc);
@@ -721,21 +822,7 @@ static void pass_renderpass(VkCommandBuffer cmd, VkRenderPass render_pass,
 
 static void pass(VkCommandBuffer cmd, VkPipeline p, struct fx_target *dst,
                  VkDescriptorSet src, const void *pc, uint32_t pcsz) {
-    pass_renderpass(cmd, g_rp, p, dst, src, pc, pcsz);
-}
-
-static void pass_dual(VkCommandBuffer cmd, VkPipeline p, struct fx_target *dst,
-                      VkDescriptorSet src, VkDescriptorSet second,
-                      const void *pc, uint32_t pcsz) {
-    VkRenderPassBeginInfo rpi = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = g_rp, .framebuffer = dst->fb,
-                                 .renderArea = {{0, 0}, {(uint32_t)dst->w, (uint32_t)dst->h}}};
-    VkDescriptorSet sets[2] = {src, second};
-    g_vk.CmdBeginRenderPass(cmd, &rpi, VK_SUBPASS_CONTENTS_INLINE);
-    g_vk.CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
-    g_vk.CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, g_pl, 0, 2, sets, 0, NULL);
-    g_vk.CmdPushConstants(cmd, g_pl, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, pcsz, pc);
-    g_vk.CmdDraw(cmd, 4, 1, 0, 0);
-    g_vk.CmdEndRenderPass(cmd);
+    pass_sets(cmd, g_rp, p, dst, &src, 1, pc, pcsz);
 }
 
 static const float FULL_NDC[4] = {-1.0f, -1.0f, 1.0f, 1.0f};
@@ -746,6 +833,12 @@ struct fx_source_state {
     VkPipelineStageFlags stage;
     VkAccessFlags access;
 };
+
+/* NIS here is the SDR implementation and is documented for <=2x upscales: other outputs run FSR instead. */
+static int nis_falls_back(int scene_w, int scene_h, int cw, int ch) {
+    return g_scene_is_pq || cw < scene_w || ch < scene_h || (double)cw > (double)scene_w * 2.0 ||
+           (double)ch > (double)scene_h * 2.0;
+}
 
 static VkImage effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int scene_h,
                            int out_w, int out_h, int *res_w, int *res_h,
@@ -772,11 +865,7 @@ static VkImage effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int 
     const int upscaling = cw > scene_w || ch > scene_h;
     int spatial = 0;
     if (spatial_mode(s->scaling) && (s->scaling == 6 || upscaling)) spatial = s->scaling;
-    /* NIS here is the SDR implementation and is documented for <=2x upscales. */
-    const int nis_fallback = spatial == 7 &&
-        (g_scene_is_pq || cw < scene_w || ch < scene_h ||
-         (double)cw > (double)scene_w * 2.0 ||
-         (double)ch > (double)scene_h * 2.0);
+    const int nis_fallback = spatial == 7 && nis_falls_back(scene_w, scene_h, cw, ch);
     static int last_nis_fallback = 0;
     const int was_nis_fallback =
         __atomic_exchange_n(&last_nis_fallback, nis_fallback, __ATOMIC_RELAXED);
@@ -801,9 +890,10 @@ static VkImage effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int 
          target_ensure(&g_mid, cw, ch, FX_SCRATCH_USAGE, "EASU") == 0)) {
         if (s->aa_mode == 2 &&
             (target_ensure_format(&g_smaa_edges, cw, ch, FX_SCRATCH_USAGE,
-                                  "SMAA edges", FX_FORMAT, g_smaa_rp) != 0 ||
+                                  "SMAA edges", SMAA_EDGE_FORMAT, g_smaa_edge_rp) != 0 ||
              target_ensure_format(&g_smaa_weights, cw, ch, FX_SCRATCH_USAGE,
-                                  "SMAA weights", FX_FORMAT, g_smaa_rp) != 0)) {
+                                  "SMAA weights", FX_FORMAT, g_smaa_weights_rp) != 0 ||
+             smaa_tables_ensure() != 0)) {
             droiddeck_log("error", "effects: SMAA scratch allocation failed; falling back to FXAA");
             snapshot.aa_mode = 1;
             s = &snapshot;
@@ -931,14 +1021,17 @@ static VkImage effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int 
             switch (order[i]) {
             case FX_FXAA: pass(cmd, g_pipe[P_FXAA], dst, cur_ds, &pr, sizeof(pr)); break;
             case FX_FXAA_TOON: pass(cmd, g_pipe[P_FXAA_TOON], dst, cur_ds, &pr, sizeof(pr)); break;
-            case FX_SMAA:
-                pass_renderpass(cmd, g_smaa_rp, g_pipe[P_SMAA_EDGE],
-                                &g_smaa_edges, cur_ds, &pr, sizeof(pr));
-                pass_renderpass(cmd, g_smaa_rp, g_pipe[P_SMAA_WEIGHTS],
-                                &g_smaa_weights, g_smaa_edges.ds, &pr, sizeof(pr));
-                pass_dual(cmd, g_pipe[P_SMAA_BLEND], dst, cur_ds,
-                          g_smaa_weights.ds, &pr, sizeof(pr));
+            case FX_SMAA: {
+                struct pc_smaa pc = {.metrics = {1.0f / (float)cw, 1.0f / (float)ch, (float)cw, (float)ch}};
+                const VkDescriptorSet weigh[3] = {g_smaa_edges.ds, g_smaa_area.ds, g_smaa_search.ds};
+                const VkDescriptorSet blend[2] = {cur_ds, g_smaa_weights.ds};
+                SET_NDC(pc);
+                smaa_tables_copy(cmd);
+                pass_sets(cmd, g_smaa_edge_rp, g_pipe[P_SMAA_EDGE], &g_smaa_edges, &cur_ds, 1, &pc, sizeof(pc));
+                pass_sets(cmd, g_smaa_weights_rp, g_pipe[P_SMAA_WEIGHTS], &g_smaa_weights, weigh, 3, &pc, sizeof(pc));
+                pass_sets(cmd, g_rp, g_pipe[P_SMAA_BLEND], dst, blend, 2, &pc, sizeof(pc));
                 break;
+            }
             case FX_TOON: pass(cmd, g_pipe[P_TOON], dst, cur_ds, &pr, sizeof(pr)); break;
             case FX_TOON_COLOR: {
                 struct pc_toon_color pc = {0};
@@ -999,13 +1092,23 @@ VkImage vkp_effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int sce
                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, NULL, NULL);
 }
 
-int vkp_effects_prepare_generated(void) {
+int vkp_effects_prepare_generated(int in_w, int in_h, int out_w, int out_h) {
     vkp_effects_sync();
     pthread_mutex_lock(&g_lock);
     g_generated_settings = g_cur;
     pthread_mutex_unlock(&g_lock);
-    return spatial_mode(g_generated_settings.scaling) && g_generated_settings.scaling != 6 &&
-           effect_count(&g_generated_settings) == 0;
+    int spatial = g_generated_settings.scaling;
+    if (!spatial_mode(spatial) || spatial == 6 || effect_count(&g_generated_settings) != 0) return 0;
+    /* Build the spatial filter's pipelines now, before frame generation records commands that sample the
+     * chain's views: one failing later in the same pass would tear the chain down (chain_failed) under a
+     * recorded command buffer. Build only what effects_run will use for this output, as it decides it:
+     * NIS on an output it hands to FSR builds FSR, so a NIS that cannot build here costs nothing. */
+    int cw = out_w > FX_MAX_DIM ? FX_MAX_DIM : out_w < 1 ? 1 : out_w;
+    int ch = out_h > FX_MAX_DIM ? FX_MAX_DIM : out_h < 1 ? 1 : out_h;
+    if (cw <= in_w && ch <= in_h) return 1;  /* clamped, it no longer upscales: effects_run builds no filter */
+    if (spatial == 7 && nis_falls_back(in_w, in_h, cw, ch)) spatial = 4;
+    if (objects_ensure() != 0 || pipelines_ensure(spatial, &g_generated_settings) != 0) return 0;
+    return 1;
 }
 
 VkImage vkp_effects_run_before_generated(VkCommandBuffer cmd, VkImage scene, int w, int h,
@@ -1026,13 +1129,18 @@ VkImage vkp_effects_run_generated(VkCommandBuffer cmd, VkImage scene, int scene_
     struct fx_source_state source_state = {0};
     VkImage result = effects_run(cmd, scene, scene_w, scene_h, out_w, out_h, res_w, res_h,
                                  VK_IMAGE_LAYOUT_GENERAL, &g_generated_settings, &source_state);
-    barrier(cmd, result, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
-            VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
-            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
-    if (result != scene)
+    if (result != scene) {
+        barrier(cmd, result, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
+                VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
         barrier(cmd, scene, source_state.layout, VK_IMAGE_LAYOUT_GENERAL,
                 source_state.stage, source_state.access,
                 VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
+    } else if (source_state.layout == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL) {
+        barrier(cmd, scene, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
+                VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+    }
     g_context = 0;
     return result;
 }
