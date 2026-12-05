@@ -173,8 +173,17 @@ static void put(int fd, uint32_t type, uint32_t seq, uint32_t frame) {
     m.plan = LSFG_NPU_PLAN_FULL; m.frame = frame;
     assert(send(fd, &m, sizeof m, MSG_NOSIGNAL) == (ssize_t)sizeof m);
 }
+/* A connection for a scenario's client. The serving thread of the last scenario's client gives its slot back a little
+   after its engine is closed (once its watchdog has finished), so EBUSY is waited out here, for 2 s at most */
+static int connect_slot(void) {
+    for (int waited = 0;; waited += 10) {
+        const int fd = lsfg_npu_local_connect(&config);
+        if (fd >= 0 || errno != EBUSY || waited >= 2000) return fd;
+        nap(10);
+    }
+}
 static int connect_hello(void) {
-    const int fd = lsfg_npu_local_connect(&config);
+    const int fd = connect_slot();
     if (fd < 0) return fd;
     lsfg_npu_msg r;
     put(fd, LSFG_NPU_HELLO, 0, 0);
@@ -182,7 +191,7 @@ static int connect_hello(void) {
     return fd;
 }
 static int connect_hello_fails(void) {   /* a client whose HELLO is refused after the open's wait (2 s) */
-    const int fd = lsfg_npu_local_connect(&config);
+    const int fd = connect_slot();
     assert(fd >= 0);
     lsfg_npu_msg r;
     const long long t = ms();
@@ -236,7 +245,7 @@ static void open_during_kill(int open_stuck) {
     assert(a >= 0 && run(a, 0, 1000) == LSFG_NPU_DONE);
     pthread_mutex_lock(&mu); hang_next = 1; pthread_mutex_unlock(&mu);
     assert(run(a, 1, 100) == 0 && wait_for(is_hanging, 2000));
-    const int b = lsfg_npu_local_connect(&config);
+    const int b = connect_slot();
     assert(b >= 0);
     pthread_mutex_lock(&mu); pause_open = 1; pthread_mutex_unlock(&mu);
     put(b, LSFG_NPU_HELLO, 0, 0);
@@ -291,7 +300,7 @@ static void two_opens_during_kill(void) {
     assert(a >= 0 && run(a, 0, 1000) == LSFG_NPU_DONE);
     pthread_mutex_lock(&mu); hang_next = 1; pthread_mutex_unlock(&mu);
     assert(run(a, 1, 100) == 0 && wait_for(is_hanging, 2000));
-    const int b = lsfg_npu_local_connect(&config);
+    const int b = connect_slot();
     assert(b >= 0);
     pthread_mutex_lock(&mu); pause_open = 1; pthread_mutex_unlock(&mu);
     put(b, LSFG_NPU_HELLO, 0, 0);
@@ -327,7 +336,7 @@ int main(int argc, char **argv) {
     close(a);
     assert(wait_for(settled, 2000) && count(&kills_asked) == 0);
     /* a HELLO that fails before the engine's open leaves no open under way behind it */
-    a = lsfg_npu_local_connect(&config);
+    a = connect_slot();
     assert(a >= 0);
     lsfg_npu_msg r;
     pthread_mutex_lock(&mu); fail_alloc = 1; pthread_mutex_unlock(&mu);
@@ -338,7 +347,7 @@ int main(int argc, char **argv) {
     close(a);
     assert(wait_for(settled, 2000));
     /* opens go one at a time: a HELLO while another client's open has not returned fails after its wait */
-    a = lsfg_npu_local_connect(&config);
+    a = connect_slot();
     assert(a >= 0);
     pthread_mutex_lock(&mu); pause_open = 1; pthread_mutex_unlock(&mu);
     put(a, LSFG_NPU_HELLO, 0, 0);
