@@ -2620,6 +2620,8 @@
     <string name="stores_resume">Sürdür</string>
     <string name="stores_refresh">Yenile</string>
     <string name="stores_sort">Sırala</string>
+    <string name="setup_floating_tabs">Yüzen sekmeler</string>
+    <string name="setup_floating_tabs_hint">Sekme çubuğu sayfanın üzerinde buzlu bir kapsül olarak yüzer ve sayfalar arkasında kayar.</string>
     <string name="setup_rail_labels">Kenar çubuğu etiketleri</string>
     <string name="setup_rail_labels_hint">Kenar çubuğu simgelerinin altında adları gösterir. Daha ince bir kenar çubuğu için kapatın.</string>
     <string name="setup_agent_pet">Ajan evcil hayvanı</string>

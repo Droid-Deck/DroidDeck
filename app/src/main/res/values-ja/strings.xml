@@ -2603,6 +2603,8 @@
     <string name="stores_resume">再開</string>
     <string name="stores_refresh">更新</string>
     <string name="stores_sort">並べ替え</string>
+    <string name="setup_floating_tabs">フローティングタブ</string>
+    <string name="setup_floating_tabs_hint">タブバーがすりガラスのピル型でページの上に浮かび、ページはその下をスクロールします。</string>
     <string name="setup_rail_labels">サイドバーのラベル</string>
     <string name="setup_rail_labels_hint">サイドバーのアイコンの下に名前を表示します。オフにするとサイドバーが細くなります。</string>
     <string name="setup_agent_pet">エージェントのペット</string>

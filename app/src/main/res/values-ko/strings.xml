@@ -2603,6 +2603,8 @@
     <string name="stores_resume">재개</string>
     <string name="stores_refresh">새로 고침</string>
     <string name="stores_sort">정렬</string>
+    <string name="setup_floating_tabs">플로팅 탭</string>
+    <string name="setup_floating_tabs_hint">탭 바가 반투명 알약 모양으로 페이지 위에 떠 있고, 페이지는 그 뒤로 스크롤됩니다.</string>
     <string name="setup_rail_labels">사이드바 레이블</string>
     <string name="setup_rail_labels_hint">사이드바 아이콘 아래에 이름을 표시합니다. 끄면 사이드바가 더 슬림해집니다.</string>
     <string name="setup_agent_pet">에이전트 펫</string>

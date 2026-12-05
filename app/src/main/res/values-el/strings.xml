@@ -2628,6 +2628,8 @@
     <string name="stores_resume">Συνέχιση</string>
     <string name="stores_refresh">Ανανέωση</string>
     <string name="stores_sort">Ταξινόμηση</string>
+    <string name="setup_floating_tabs">Αιωρούμενες καρτέλες</string>
+    <string name="setup_floating_tabs_hint">Η γραμμή καρτελών αιωρείται πάνω από τη σελίδα ως θαμπή κάψουλα και οι σελίδες κυλούν από πίσω της.</string>
     <string name="setup_rail_labels">Ετικέτες πλαϊνής γραμμής</string>
     <string name="setup_rail_labels_hint">Εμφάνιση ονομάτων κάτω από τα εικονίδια της πλαϊνής γραμμής. Απενεργοποιήστε για πιο λεπτή πλαϊνή γραμμή.</string>
     <string name="setup_agent_pet">Κατοικίδιο του πράκτορα</string>

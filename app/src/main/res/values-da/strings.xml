@@ -2628,6 +2628,8 @@
     <string name="stores_resume">Genoptag</string>
     <string name="stores_refresh">Opdater</string>
     <string name="stores_sort">Sortér</string>
+    <string name="setup_floating_tabs">Svævende faner</string>
+    <string name="setup_floating_tabs_hint">Fanebjælken svæver over siden som en matteret pille, og siderne ruller bag den.</string>
     <string name="setup_rail_labels">Sidepanelets etiketter</string>
     <string name="setup_rail_labels_hint">Vis navne under ikonerne i sidepanelet. Slå fra for et smallere sidepanel.</string>
     <string name="setup_agent_pet">Agentkæledyr</string>

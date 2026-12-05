@@ -2628,6 +2628,8 @@
     <string name="stores_resume">फिर से शुरू करें</string>
     <string name="stores_refresh">रीफ़्रेश करें</string>
     <string name="stores_sort">क्रमबद्ध करें</string>
+    <string name="setup_floating_tabs">फ़्लोटिंग टैब</string>
+    <string name="setup_floating_tabs_hint">टैब बार पेज के ऊपर धुंधली गोली की तरह तैरता है, और पेज उसके पीछे स्क्रॉल होते हैं।</string>
     <string name="setup_rail_labels">साइडबार लेबल</string>
     <string name="setup_rail_labels_hint">साइडबार आइकन के नीचे नाम दिखाएं। पतले साइडबार के लिए बंद करें।</string>
     <string name="setup_agent_pet">एजेंट पेट</string>

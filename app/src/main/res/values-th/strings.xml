@@ -2603,6 +2603,8 @@
     <string name="stores_resume">ดำเนินการต่อ</string>
     <string name="stores_refresh">รีเฟรช</string>
     <string name="stores_sort">จัดเรียง</string>
+    <string name="setup_floating_tabs">แท็บลอย</string>
+    <string name="setup_floating_tabs_hint">แถบแท็บลอยอยู่เหนือหน้าเป็นแคปซูลแบบฝ้า และหน้าจะเลื่อนอยู่ด้านหลัง</string>
     <string name="setup_rail_labels">ป้ายแถบด้านข้าง</string>
     <string name="setup_rail_labels_hint">แสดงชื่อใต้ไอคอนในแถบด้านข้าง ปิดเพื่อให้แถบด้านข้างแคบลง</string>
     <string name="setup_agent_pet">สัตว์เลี้ยงเอเจนต์</string>

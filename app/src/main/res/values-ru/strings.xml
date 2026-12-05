@@ -2681,6 +2681,8 @@
     <string name="stores_resume">Продолжить</string>
     <string name="stores_refresh">Обновить</string>
     <string name="stores_sort">Сортировка</string>
+    <string name="setup_floating_tabs">Плавающие вкладки</string>
+    <string name="setup_floating_tabs_hint">Панель вкладок парит над страницей матовой капсулой, а страницы прокручиваются под ней.</string>
     <string name="setup_rail_labels">Подписи боковой панели</string>
     <string name="setup_rail_labels_hint">Показывать названия под значками боковой панели. Отключите, чтобы сделать панель уже.</string>
     <string name="setup_agent_pet">Питомец агента</string>

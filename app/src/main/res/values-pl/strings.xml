@@ -2680,6 +2680,8 @@
     <string name="stores_resume">Wznów</string>
     <string name="stores_refresh">Odśwież</string>
     <string name="stores_sort">Sortuj</string>
+    <string name="setup_floating_tabs">Pływające karty</string>
+    <string name="setup_floating_tabs_hint">Pasek kart unosi się nad stroną jako matowa kapsułka, a strony przewijają się pod nim.</string>
     <string name="setup_rail_labels">Etykiety paska bocznego</string>
     <string name="setup_rail_labels_hint">Pokazuj nazwy pod ikonami paska bocznego. Wyłącz, aby pasek był węższy.</string>
     <string name="setup_agent_pet">Maskotka agenta</string>

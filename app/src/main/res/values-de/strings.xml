@@ -2620,6 +2620,8 @@
     <string name="stores_resume">Fortsetzen</string>
     <string name="stores_refresh">Aktualisieren</string>
     <string name="stores_sort">Sortieren</string>
+    <string name="setup_floating_tabs">Schwebende Tabs</string>
+    <string name="setup_floating_tabs_hint">Die Tableiste schwebt als mattierte Kapsel über der Seite, und Seiten scrollen dahinter.</string>
     <string name="setup_rail_labels">Seitenleisten-Beschriftungen</string>
     <string name="setup_rail_labels_hint">Namen unter den Symbolen der Seitenleiste anzeigen. Ausschalten für eine schmalere Seitenleiste.</string>
     <string name="setup_agent_pet">Agenten-Begleiter</string>

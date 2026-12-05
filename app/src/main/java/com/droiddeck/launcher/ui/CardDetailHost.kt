@@ -131,7 +131,7 @@ internal fun CardDetailHost(
                 val body: @Composable () -> Unit = {
                     Column(
                         Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }
-                            .verticalScroll(detailScroll).padding(bottom = 16.dp),
+                            .verticalScroll(detailScroll).padding(bottom = 16.dp + railBottomRoom()),
                     ) {
                         Column(
                             Modifier.fillMaxWidth()
