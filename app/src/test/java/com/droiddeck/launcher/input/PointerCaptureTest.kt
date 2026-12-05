@@ -35,6 +35,17 @@ class PointerCaptureTest {
         }
     }
 
+    @Test fun motionThatCancelsOutWithinABatchStillTravels() {
+        val event = event(MotionEvent.ACTION_MOVE, InputDevice.SOURCE_MOUSE_RELATIVE, x = 60f, y = 0f)
+        try {
+            event.addBatch(1L, arrayOf(MotionEvent.PointerCoords().apply { x = -60f; y = 0f }), 0)
+            assertArrayEquals(floatArrayOf(0f, 0f), PointerCapture.delta(event), 0.001f)
+            assertEquals(120f, PointerCapture.travel(event), 0.001f)
+        } finally {
+            event.recycle()
+        }
+    }
+
     @Test fun aCapturedTouchpadIsACapturedPointer() {
         val event = event(MotionEvent.ACTION_DOWN, InputDevice.SOURCE_TOUCHPAD, x = 800f, y = 400f)
         try {
