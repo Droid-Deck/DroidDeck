@@ -609,33 +609,55 @@ static void resolve(void) {
 
 static volatile int active, app_replaced;
 struct app_action { void *h; unsigned long f; sigset_t mask; int valid; };
-/* Bounded immutable snapshots avoid allocation in either registration path.
-   Slots are never reused, so an active signal handler cannot observe overwritten
-   handler, flags, or mask data after loading a snapshot. */
+/* Readers copy snapshots while counted. Writers only recycle displaced
+   slots after all copies finish; handlers never allocate or wait for reclamation. */
 #define APP_ACTION_SLOTS 256
 static struct app_action default_app_action;
 static struct app_action early_app_action;
 static struct app_action app_action_slots[APP_ACTION_SLOTS];
-static unsigned int app_action_count;
+static unsigned char app_action_state[APP_ACTION_SLOTS]; /* 0 free, 1 reserved, 2 published */
+static volatile unsigned int app_action_readers;
 static struct app_action *volatile current_app_action = &default_app_action;
 struct ksa { void *h; unsigned long f; void *restorer; uint64_t mask; };
 static struct ksa early_previous;
 static volatile int early_saved_valid, early_disabled;
-static struct app_action *load_app_action(void) {
-    return __atomic_load_n(&current_app_action, __ATOMIC_ACQUIRE);
+static void load_app_action(struct app_action *out) {
+    __atomic_add_fetch(&app_action_readers, 1, __ATOMIC_ACQUIRE);
+    struct app_action *snapshot = __atomic_load_n(&current_app_action, __ATOMIC_ACQUIRE);
+    *out = *snapshot;
+    __atomic_sub_fetch(&app_action_readers, 1, __ATOMIC_RELEASE);
 }
 static int publish_app_action(void *h, unsigned long flags, const sigset_t *mask, int valid) {
-    unsigned int slot = __atomic_load_n(&app_action_count, __ATOMIC_RELAXED);
-    for (;;) {
-        if (slot >= APP_ACTION_SLOTS) { errno = ENOMEM; return -1; }
-        unsigned int next = slot + 1;
-        if (__atomic_compare_exchange_n(&app_action_count, &slot, next, 0,
-                                        __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+    int slot = -1;
+    for (int i = 0; i < APP_ACTION_SLOTS; i++) {
+        unsigned char expected = 0;
+        if (__atomic_compare_exchange_n(&app_action_state[i], &expected, 1, 0,
+                                        __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+            slot = i;
             break;
+        }
     }
+    if (slot < 0 && __atomic_load_n(&app_action_readers, __ATOMIC_ACQUIRE) == 0) {
+        struct app_action *current = __atomic_load_n(&current_app_action, __ATOMIC_ACQUIRE);
+        for (int i = 0; i < APP_ACTION_SLOTS; i++) {
+            if (&app_action_slots[i] == current) continue;
+            unsigned char expected = 2;
+            if (__atomic_compare_exchange_n(&app_action_state[i], &expected, 0, 0,
+                                            __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+                expected = 0;
+                if (__atomic_compare_exchange_n(&app_action_state[i], &expected, 1, 0,
+                                                __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+                    slot = i;
+                    break;
+                }
+            }
+        }
+    }
+    if (slot < 0) { errno = ENOMEM; return -1; }
     struct app_action *next = &app_action_slots[slot];
     next->h = h; next->f = flags; next->mask = *mask; next->valid = valid;
     __atomic_store_n(&current_app_action, next, __ATOMIC_RELEASE);
+    __atomic_store_n(&app_action_state[slot], 2, __ATOMIC_RELEASE);
     return 0;
 }
 static void reset_app_action(void) {
@@ -645,13 +667,13 @@ static void reset_app_action(void) {
 int sigaction(int sig, const struct sigaction *act, struct sigaction *old) {
     resolve();
     if (!active || sig != SIGILL) return real_sigaction(sig, act, old);
-    struct app_action *snapshot = load_app_action();
+    struct app_action snapshot; load_app_action(&snapshot);
     if (old) {
         memset(old, 0, sizeof *old);
-        if (snapshot->valid) {
-            old->sa_sigaction = snapshot->h;
-            old->sa_flags = (int)(snapshot->f & ~(unsigned long)SA_RESTORER);
-            old->sa_mask = snapshot->mask;
+        if (snapshot.valid) {
+            old->sa_sigaction = snapshot.h;
+            old->sa_flags = (int)(snapshot.f & ~(unsigned long)SA_RESTORER);
+            old->sa_mask = snapshot.mask;
         } else old->sa_handler = SIG_DFL;
     }
     if (act) {
@@ -714,12 +736,12 @@ long syscall(long n, ...) {
         if (n == SYS_rt_sigaction && a[0] == SIGILL) {
             if (a[3] != 8) { errno = EINVAL; return -1; }
             struct ksa *act = (struct ksa *)a[1], *old = (struct ksa *)a[2];
-            struct app_action *snapshot = load_app_action();
+            struct app_action snapshot; load_app_action(&snapshot);
             if (old) {
                 memset(old, 0, sizeof *old);
-                if (snapshot->valid) {
-                    old->h = snapshot->h; old->f = snapshot->f;
-                    memcpy(&old->mask, &snapshot->mask, sizeof old->mask);
+                if (snapshot.valid) {
+                    old->h = snapshot.h; old->f = snapshot.f;
+                    memcpy(&old->mask, &snapshot.mask, sizeof old->mask);
                 }
             }
             if (act) {
@@ -796,12 +818,12 @@ static void on_sigill(int sig, siginfo_t *si, void *ctx) {
         }
         /* With SA_NODEFER, a nested application-generated SIGILL may be
            delivered recursively; otherwise the forwarded mask keeps it pending. */
-        struct app_action *snapshot = load_app_action();
-        void *h = snapshot->h; unsigned long flags = snapshot->f;
-        if (snapshot->valid && h == (void *)SIG_IGN) return;
-        if (snapshot->valid && h != (void *)SIG_DFL && h != (void *)SIG_IGN) {
+        struct app_action snapshot; load_app_action(&snapshot);
+        void *h = snapshot.h; unsigned long flags = snapshot.f;
+        if (snapshot.valid && h == (void *)SIG_IGN) return;
+        if (snapshot.valid && h != (void *)SIG_DFL && h != (void *)SIG_IGN) {
             if (flags & SA_RESETHAND) reset_app_action();
-            forward_app_sigill(h, flags, &snapshot->mask, sig, si, ctx);
+            forward_app_sigill(h, flags, &snapshot.mask, sig, si, ctx);
             return;
         }
         struct ksa dfl = { (void *)SIG_DFL, 0, 0, 0 };
@@ -841,11 +863,11 @@ static void on_sigill(int sig, siginfo_t *si, void *ctx) {
         return;
     }
 
-    struct app_action *snapshot = load_app_action();
-    void *h = snapshot->h; unsigned long flags = snapshot->f;
-    if (snapshot->valid && h != (void *)SIG_DFL && h != (void *)SIG_IGN) {
+    struct app_action snapshot; load_app_action(&snapshot);
+    void *h = snapshot.h; unsigned long flags = snapshot.f;
+    if (snapshot.valid && h != (void *)SIG_DFL && h != (void *)SIG_IGN) {
         if (flags & SA_RESETHAND) reset_app_action();
-        forward_app_sigill(h, flags, &snapshot->mask, sig, si, ctx);
+        forward_app_sigill(h, flags, &snapshot.mask, sig, si, ctx);
         return;
     }
     struct ksa dfl = { (void *)SIG_DFL, 0, 0, 0 };
@@ -908,13 +930,13 @@ static void disable_early(void) {
     if (!active) return;
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);
-    struct app_action *snapshot = load_app_action();
+    struct app_action snapshot; load_app_action(&snapshot);
     if (app_replaced) {
-        if (snapshot->valid) {
-            if (snapshot->f & SA_SIGINFO) sa.sa_sigaction = snapshot->h;
-            else sa.sa_handler = snapshot->h;
-            sa.sa_flags = (int)(snapshot->f & ~(unsigned long)SA_RESTORER);
-            sa.sa_mask = snapshot->mask;
+        if (snapshot.valid) {
+            if (snapshot.f & SA_SIGINFO) sa.sa_sigaction = snapshot.h;
+            else sa.sa_handler = snapshot.h;
+            sa.sa_flags = (int)(snapshot.f & ~(unsigned long)SA_RESTORER);
+            sa.sa_mask = snapshot.mask;
         } else sa.sa_handler = SIG_DFL;
     } else if (early_saved_valid) {
         if (early_previous.f & SA_SIGINFO) sa.sa_sigaction = early_previous.h;
