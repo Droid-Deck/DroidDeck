@@ -55,7 +55,7 @@ object SessionLogShare {
     fun deleteSession(context: Context, folder: File): Boolean {
         if (runCatching { SessionPaths.current()?.canonicalFile == folder.canonicalFile }.getOrDefault(false)) return false
         val knownSession = runCatching { folder.canonicalFile }.getOrNull() in sessions(context).mapNotNull { runCatching { it.canonicalFile }.getOrNull() }
-        return knownSession && folder.isDirectory && folder.deleteRecursively()
+        return knownSession && folder.isDirectory && SessionArtifacts.deleteFolder(folder) { it.deleteRecursively() }
     }
 
     fun prepareEnhanced(context: Context, folder: () -> File?, done: (List<File>) -> Unit) {
