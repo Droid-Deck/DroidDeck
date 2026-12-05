@@ -62,7 +62,7 @@ object GameUpscaler {
         val engine: Engine = DEFAULT_ENGINE,
         val sharpness: Int = DEFAULT_SHARPNESS,
         val npuSync: Boolean = false,
-        val signatureFix: Boolean = false,
+        val signatureFix: Boolean = true,
     )
 
     fun choice(config: GameEnvironment.Config, scope: String): Choice? {
@@ -74,7 +74,7 @@ object GameUpscaler {
             engine = Engine.byId(entries[ENGINE]) ?: DEFAULT_ENGINE,
             sharpness = entries[SHARPNESS]?.toIntOrNull()?.coerceIn(0, 100) ?: DEFAULT_SHARPNESS,
             npuSync = entries[NPU_SYNC] == "1",
-            signatureFix = entries[SIGFIX] == "1",
+            signatureFix = entries[SIGFIX] != "0",
         )
     }
 
@@ -83,7 +83,8 @@ object GameUpscaler {
         put(ENGINE, choice.engine.id)
         put(SHARPNESS, choice.sharpness.coerceIn(0, 100).toString())
         if (choice.npuSync) put(NPU_SYNC, "1")
-        if (choice.signatureFix && choice.mode == Mode.DLSS) put(SIGFIX, "1")
+        // DLSS games need NGX to accept the bridge DLLs; on unless the player switched it off (stored as "0").
+        if (choice.mode == Mode.DLSS) put(SIGFIX, if (choice.signatureFix) "1" else "0")
     }
 
     fun withChoice(config: GameEnvironment.Config, scope: String, choice: Choice?): GameEnvironment.Config {

@@ -49,6 +49,16 @@ class GameUpscalerTest {
         assertEquals(GameUpscaler.Engine.SGSR2, GameUpscaler.Engine.byId("sgsr2_gpu"))
     }
 
+    @Test fun dlssGamesHaveTheSignatureFixOnUnlessSwitchedOff() {
+        val saved = GameEnvironment.Config().withEntries("7", mapOf(GameUpscaler.MODE to "dlss"))
+        assertTrue(GameUpscaler.choice(saved, "7")!!.signatureFix)
+        assertEquals("1", GameUpscaler.entries(GameUpscaler.Choice(GameUpscaler.Mode.DLSS))[GameUpscaler.SIGFIX])
+        val off = GameUpscaler.entries(GameUpscaler.Choice(GameUpscaler.Mode.DLSS, signatureFix = false))
+        assertEquals("0", off[GameUpscaler.SIGFIX])
+        val reread = GameUpscaler.choice(GameEnvironment.Config().withEntries("7", off), "7")!!
+        assertFalse(reread.signatureFix)
+    }
+
     @Test fun theControlFileUsesTheLayersKeys() {
         assertEquals("enabled=1\nbackend=fsr4_1_lite_gpu\nsharpness=0.55\nnpu_sync=0\n",
             GameUpscaler.controlText(GameUpscaler.Engine.FSR4_LITE_GPU, 55, npuSync = false, enabled = true))

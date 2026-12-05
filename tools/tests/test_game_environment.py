@@ -101,6 +101,14 @@ class UpscalerSettingsTest(unittest.TestCase):
         self.assertEqual(b"MZ-xess", target.read_bytes())
         self.assertEqual(source.stat().st_ino, target.stat().st_ino)
 
+    def test_dlss_mode_turns_the_signature_fix_on_unless_switched_off(self):
+        env, _ = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "dlss"}, None)
+        self.assertEqual("1", env["DROIDDECK_UPSCALE_SIGFIX"])
+        env, _ = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "dlss", "DROIDDECK_UPSCALE_SIGFIX": "0"}, None)
+        self.assertEqual("0", env["DROIDDECK_UPSCALE_SIGFIX"])
+        env, _ = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr"}, None)
+        self.assertNotIn("DROIDDECK_UPSCALE_SIGFIX", env)
+
     def test_a_game_started_on_xess_without_the_runtime_says_so(self):
         prefix = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, prefix, True)

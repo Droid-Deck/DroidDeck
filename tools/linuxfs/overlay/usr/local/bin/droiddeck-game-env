@@ -1273,8 +1273,8 @@ def upscale_settings(env, prefix):
         result["DXVK_ENABLE_NVAPI"] = "1"
         result["WINE_HIDE_NVIDIA_GPU"] = "0"
         dxvk = 'dxgi.hideNvidiaGpu = False; dxgi.customVendorId = 10de; dxgi.customDeviceId = 1f08; dxgi.customDeviceDesc = "NVIDIA GeForce RTX 2060"'
-        if env.get("DROIDDECK_UPSCALE_SIGFIX") == "1":
-            result["DROIDDECK_UPSCALE_SIGFIX"] = "1"
+        # NGX rejects the bridge DLLs without the signature fix; on unless this game switched it off ("0").
+        result["DROIDDECK_UPSCALE_SIGFIX"] = "0" if env.get("DROIDDECK_UPSCALE_SIGFIX") == "0" else "1"
         try:
             if prefix and upscale_registry(prefix):
                 notes.append("NVIDIA NGX registry entries added to the prefix (DLSS mode)")
