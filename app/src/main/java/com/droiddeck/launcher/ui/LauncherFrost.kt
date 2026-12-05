@@ -10,6 +10,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -25,7 +27,7 @@ private const val FROST_TEXT_LIFT = 0.5f
 private const val FROST_LIFT_STEPS = 5
 private const val FROST_TINT_MAX = 0.9f
 private const val FROST_SEARCH_STEPS = 12
-private const val FROST_BLUR_DP = 28
+private const val FROST_BLUR_DP = 44
 
 private class FrostScale(val solid: Float, val default: Float, val clear: Float) {
     fun at(percent: Int): Float {
@@ -127,4 +129,31 @@ internal class LauncherFrost(private val activity: Activity) {
             blurBehindRadius = if (on) (FROST_BLUR_DP * activity.resources.displayMetrics.density).toInt() else 0
         }
     }
+}
+
+private const val GRAIN_SIZE = 192
+private const val GRAIN_SCALE = 2f
+private const val GRAIN_DARK = 0.08f
+private const val GRAIN_LIGHT = 0.06f
+
+private val grainShader: android.graphics.BitmapShader by lazy {
+    val random = java.util.Random(7)
+    val pixels = IntArray(GRAIN_SIZE * GRAIN_SIZE) {
+        val v = random.nextFloat() * 2f - 1f
+        val a = (kotlin.math.abs(v) * 255f).toInt()
+        if (v > 0f) android.graphics.Color.argb(a, 255, 255, 255) else android.graphics.Color.argb(a, 0, 0, 0)
+    }
+    val bitmap = android.graphics.Bitmap.createBitmap(pixels, GRAIN_SIZE, GRAIN_SIZE, android.graphics.Bitmap.Config.ARGB_8888)
+    android.graphics.BitmapShader(bitmap, android.graphics.Shader.TileMode.REPEAT, android.graphics.Shader.TileMode.REPEAT).apply {
+        setLocalMatrix(android.graphics.Matrix().apply { setScale(GRAIN_SCALE, GRAIN_SCALE) })
+    }
+}
+
+internal fun androidx.compose.ui.Modifier.frostGrain(light: Boolean): androidx.compose.ui.Modifier = drawBehind {
+    val paint = android.graphics.Paint().apply {
+        shader = grainShader
+        alpha = ((if (light) GRAIN_LIGHT else GRAIN_DARK) * 255f).toInt()
+        isFilterBitmap = false
+    }
+    drawContext.canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, paint)
 }
