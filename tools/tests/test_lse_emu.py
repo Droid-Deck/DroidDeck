@@ -107,7 +107,7 @@ class LseEmuTest(unittest.TestCase):
             ),
             "min/max must remain on the stack-safe trap path",
         )
-        self.assertNotRegex(result.stderr, r"unhandled pc=.*insn=(?!0x00000000(?:\n|$))")
+        self.assertNotRegex(result.stderr, r"unhandled pc=.*insn=(?!0x0000000000000000(?:\n|$))")
 
     def test_patching_runs_every_form_on_an_armv8_0_cpu(self):
         self.patched(threads=1)
