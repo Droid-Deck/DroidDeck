@@ -654,16 +654,21 @@ internal fun TextEditorScreen(
         yTop = y
     }
 
-    LaunchedEffect(loadState, viewportHeight, viewportWidth) {
+    LaunchedEffect(loadState, viewportHeight, viewportWidth, fieldWidthPx) {
         if (loadState != EditorLoadState.READY || viewportHeight <= 0 || viewportWidth <= 0) {
             return@LaunchedEffect
         }
         var lastScroll = scrollState.value
         var lastSelection = selection.end
+        // Set when this collector moves the caret to follow the viewport; revealing that
+        // relocation would bounce the scroll straight back to where it was.
+        var internalCaret = -1
         snapshotFlow { Triple(scrollState.value, selection.end, editVersion) }
             .collect { (rawScroll, rawSelection, _) ->
                 val scrolled = rawScroll != lastScroll
                 val caretMoved = rawSelection != lastSelection
+                val internalMove = caretMoved && rawSelection == internalCaret
+                if (caretMoved) internalCaret = -1
                 lastScroll = rawScroll
                 lastSelection = rawSelection
                 val caretLine = lineIndexOfOffset(text, rawSelection)
@@ -677,7 +682,7 @@ internal fun TextEditorScreen(
                     // The whole document is rendered, but a replace-all can cross back under the
                     // threshold while a partial window is still on screen: rewindow restores it.
                     rewindow(0, 0.0, caretLine)
-                    if (caretMoved) revealLine(caretLine)
+                    if (caretMoved && !internalMove) revealLine(caretLine)
                     return@collect
                 }
 
@@ -703,11 +708,13 @@ internal fun TextEditorScreen(
                         // it: revealLine can only scroll as far as the current content height.
                         rewindow(caretLine, yOfLine(caretLine), caretLine)
                     }
-                    revealLine(caretLine)
+                    if (!internalMove) revealLine(caretLine)
                 } else if (scrolled && (caretLine < window.startLine || caretLine >= window.endLine)) {
                     // Scrolling left the caret behind: follow what is on screen instead of growing
                     // the window across the document to keep it.
-                    selection = TextRange(lineStartOffset(text, topLine))
+                    val relocated = lineStartOffset(text, topLine)
+                    internalCaret = relocated
+                    selection = TextRange(relocated)
                 }
             }
     }
@@ -1027,7 +1034,10 @@ internal fun TextEditorScreen(
                     ) {
                         Spacer(modifier = Modifier.height(with(density) { yTop.toFloat().toDp() }))
                         Box {
-                            val cursorRow = textLayout?.let { layout ->
+                            // Validation and placement must read the same layout: onTextLayout can
+                            // swap textLayout for a shorter one between the two reads.
+                            val highlightLayout = textLayout
+                            val cursorRow = highlightLayout?.let { layout ->
                                 if (window.isEmpty) -1 else {
                                     val local = (selection.end - window.startOffset).coerceIn(0, windowText.length)
                                     if (selection.end in window.startOffset..window.endOffset) {
@@ -1037,11 +1047,11 @@ internal fun TextEditorScreen(
                                     }
                                 }
                             } ?: -1
-                            if (cursorRow in 0 until (textLayout?.lineCount ?: 0)) {
+                            if (highlightLayout != null && cursorRow in 0 until highlightLayout.lineCount) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopStart)
-                                        .offset { IntOffset(0, textLayout!!.getLineTop(cursorRow).roundToInt()) }
+                                        .offset { IntOffset(0, highlightLayout.getLineTop(cursorRow).roundToInt()) }
                                         .fillMaxWidth()
                                         .height(lineHeightDp)
                                         .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)),
