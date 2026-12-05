@@ -532,14 +532,12 @@ static void logstats(const char *tag) {
 /* ---- patching ---- */
 
 static volatile int plock, patch_enabled, stats, seccomp_filter_installed;
-static volatile int app_action_publisher_lock;
 /* A per-thread guard prevents recursive acquisition from a nested SIGILL. */
 static __thread volatile sig_atomic_t patching;
 
 /* A fork child may inherit locks owned by vanished threads. */
 static void reset_patch_lock_after_fork(void) {
     __atomic_store_n(&plock, 0, __ATOMIC_RELEASE);
-    __atomic_store_n(&app_action_publisher_lock, 0, __ATOMIC_RELEASE);
     patching = 0;
 }
 #define FUTEX_WAIT_PRIVATE 128
