@@ -1052,6 +1052,7 @@ int vkp_effects_prepare_generated(int in_w, int in_h, int out_w, int out_h) {
      * NIS on an output it hands to FSR builds FSR, so a NIS that cannot build here costs nothing. */
     int cw = out_w > FX_MAX_DIM ? FX_MAX_DIM : out_w < 1 ? 1 : out_w;
     int ch = out_h > FX_MAX_DIM ? FX_MAX_DIM : out_h < 1 ? 1 : out_h;
+    if (cw <= in_w && ch <= in_h) return 1;  /* clamped, it no longer upscales: effects_run builds no filter */
     if (spatial == 7 && nis_falls_back(in_w, in_h, cw, ch)) spatial = 4;
     if (objects_ensure() != 0 || pipelines_ensure(spatial, &g_generated_settings) != 0) return 0;
     return 1;
