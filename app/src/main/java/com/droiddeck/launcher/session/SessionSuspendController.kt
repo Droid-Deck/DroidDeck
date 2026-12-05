@@ -66,8 +66,13 @@ internal class SessionSuspendController(
     // Released by this attempt on a late answer of 0 or a cancellation: not lost if they end afterwards.
     private var answeredLate = emptyList<ProcessRecord>()
 
-    // The last restore wait saw a spilled process end without its memory back: retrying cannot bring it back.
+    // A spilled process ended without its memory back since the last suspend began: retrying cannot bring it
+    // back, so no later resume of this suspension reports success.
     @Volatile var guestLost = false
+        private set
+
+    // Spilled processes still reading back, which a later resume waits for again.
+    @Volatile var restoreOutstanding = false
         private set
 
     // A failed freeze that could not return every process to running: only a resume releases them.
@@ -77,6 +82,7 @@ internal class SessionSuspendController(
     fun freeze(pageOut: Boolean = false, spill: Boolean = false, completion: (Boolean) -> Unit) {
         cancelled = false
         submit({
+            guestLost = false
             val records = frozen.associateByTo(LinkedHashMap()) { it.pid to it.started }
             var complete = false
             var interrupted = false
@@ -148,7 +154,6 @@ internal class SessionSuspendController(
         submit({
             val records = frozen
             val advancedTo = advanceClock()
-            guestLost = false
             adopted = emptyList()
             answeredLate = emptyList()
             val running = startedAlive()
@@ -161,7 +166,9 @@ internal class SessionSuspendController(
             // nothing was continued: the guest clock owes the time from here to the next attempt
             if (!resumed && counterUnpublished && advancedTo != null) frozenSince = advancedTo
             // a spilled process runs again only once its helper has read its memory back
-            completion(resumed && awaitRestored(running))
+            val restoredAll = resumed && awaitRestored(running)
+            restoreOutstanding = frozen.isNotEmpty() || spilledTargets.isNotEmpty()
+            completion(restoredAll && !guestLost)
             if (resumed) readBack(waitForRestore = false)
         }, { completion(false) })
     }
@@ -468,22 +475,25 @@ internal class SessionSuspendController(
         val start = nowMillis()
         val waiting = targets.toMutableList()
         val untraced = HashMap<ProcessRecord, Long>()
+        val releasedWithoutMarker = HashSet<ProcessRecord>()
         try {
             while (targets.isNotEmpty() && (whileClosing || !closing) && nowMillis() - start < RESTORE_TIMEOUT_MS) {
-                waiting.removeAll { settled(control, it) || detached(control, it, untraced) }
+                waiting.removeAll {
+                    settled(control, it) || detached(control, it, untraced).also { done -> if (done) releasedWithoutMarker += it }
+                }
                 if (waiting.isEmpty()) break
                 sleep(PAGE_OUT_POLL_MS)
             }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         }
-        val lost = (running + adopted).distinct().filterNot { it in answeredLate }.filter { record ->
+        val lost = (running + adopted).distinct().filterNot { it in answeredLate || it in releasedWithoutMarker }.filter { record ->
             val ack = readAck(ackFile(control, "ack", record))
             ended(record) && readAck(ackFile(control, "restored", record)) == null && ack != 0L && ack != SPILL_CANCELLED
         }
         adopted = emptyList()
         answeredLate = emptyList()
-        guestLost = lost.isNotEmpty()
+        if (lost.isNotEmpty()) guestLost = true
         if (targets.isNotEmpty()) {
             release(control, targets.filterNot { it in waiting })
             spilledTargets = waiting.toList()
@@ -519,10 +529,11 @@ internal class SessionSuspendController(
         }
     }
 
-    // Started or written spills of processes alive now: one of them that ends without its memory back is lost.
+    // Asked, started or written spills of processes alive now: one that ends without its memory back (or a 0 or
+    // cancelled answer) is lost.
     private fun startedAlive(): List<ProcessRecord> {
         val control = zramControl ?: return emptyList()
-        return (spilledTargets + spillAsked.filter { ackFile(control, "ack", it).exists() }).distinct().filter {
+        return (spilledTargets + spillAsked).distinct().filter {
             val ack = readAck(ackFile(control, "ack", it))
             ack != 0L && ack != SPILL_CANCELLED && !ended(it)
         }

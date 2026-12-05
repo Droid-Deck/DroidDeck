@@ -278,7 +278,7 @@ class SessionService : Service() {
             }
             ACTION_XR_ACTIVITY_VISIBLE -> {
                 xrActivityVisible = true
-                resumeSession(panelVisible = false)
+                resumeSession(panelVisible = false, restartRecovery = false)
                 return START_NOT_STICKY
             }
             ACTION_XR_ACTIVITY_HIDDEN -> {
@@ -1955,7 +1955,9 @@ class SessionService : Service() {
         SteamGameProcess.running(gameId)
 
     private fun resumeSession(panelVisible: Boolean = true, restartRecovery: Boolean = true) {
-        if (SessionState.suspended) SessionState.resumeRequested = true
+        if (SessionState.suspended && (restartRecovery || resumeRecovery.due(SystemClock.elapsedRealtime()))) {
+            SessionState.resumeRequested = true
+        }
         if (panelVisible) activityVisible = true
         screenOn = readScreenOn()
         manualPauseRequested = false
@@ -2245,7 +2247,8 @@ class SessionService : Service() {
             acquireLocks()
             SessionState.resuming = true
             controller.resume { success ->
-                val lost = !success && controller.guestLost
+                // A loss with another spill still reading back is retried for that one; the loss is kept.
+                val lost = !success && controller.guestLost && !controller.restoreOutstanding
                 mainHandler.post {
                     if (gen != sessionGen || !SessionState.running) return@post
                     suspendOperationPending = false
@@ -2267,7 +2270,7 @@ class SessionService : Service() {
                         SessionState.resumeFailed = true
                         resumeRecovery.reset()
                         mainHandler.removeCallbacks(retryResume)
-                        SessionEvents.record("session.resume_lost_guest")
+                        SessionEvents.transition(SessionEvents.resumePhase(), "session.resume_lost_guest")
                         Log.w(TAG, "a game ended before its memory was read back from storage")
                         refreshNotification()
                     } else {

@@ -39,14 +39,17 @@ class SuspendRecoveryTest {
             }
         }
 
+        // Only a scheduled retry or a poll runs a pass; time with neither runs nothing.
         fun runUntil(end: Long, pollMs: Long? = null) {
-            while (now < end) {
+            while (true) {
                 val nextPoll = pollMs?.let { now - now % it + it } ?: Long.MAX_VALUE
-                val next = minOf(nextPoll, scheduled.firstOrNull() ?: Long.MAX_VALUE, end)
+                val next = minOf(nextPoll, scheduled.firstOrNull() ?: Long.MAX_VALUE)
+                if (next > end) break
                 now = next
                 scheduled.remove(next)
                 pass()
             }
+            now = end
         }
     }
 
@@ -62,12 +65,23 @@ class SuspendRecoveryTest {
         val service = Service()
         service.pass()
         assertEquals(1, service.resumes)
+        assertEquals(listOf(5_000L), service.scheduled.toList())
         service.counterWritable = true
         service.runUntil(4_999L)
         assertTrue(service.suspended)
         service.runUntil(5_000L)
         assertFalse(service.suspended)
         assertEquals(2, service.resumes)
+    }
+
+    @Test fun nothingResumesWithoutAScheduledRetryOrAnEvent() {
+        val service = Service(SuspendRecovery(maxAttempts = 1))
+        service.pass()
+        assertTrue(service.scheduled.isEmpty())
+        service.counterWritable = true
+        service.runUntil(600_000L)
+        assertTrue(service.suspended)
+        assertEquals(1, service.resumes)
     }
 
     @Test fun attemptsAreBoundedUntilAResumeSucceeds() {
