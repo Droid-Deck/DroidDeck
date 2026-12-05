@@ -35,12 +35,10 @@ val LocalNarrowPane = compositionLocalOf { false }
 @Composable
 internal fun isNarrowScreen(): Boolean = LocalConfiguration.current.screenWidthDp < 600
 
-/** The display cutout's space beside a page, which its content keeps clear of and its background covers. */
 internal class PaneCutout(val left: Dp = 0.dp, val top: Dp = 0.dp, val right: Dp = 0.dp)
 
 internal val LocalPaneCutout = compositionLocalOf { PaneCutout() }
 
-/** The side of the rail is left out; [railGround] covers that. */
 @Composable
 internal fun paneCutout(besideRail: Boolean): PaneCutout {
     val cutout = WindowInsets.displayCutout

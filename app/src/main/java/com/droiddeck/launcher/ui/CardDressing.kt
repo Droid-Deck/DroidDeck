@@ -17,7 +17,6 @@ private const val DRESS_STEP_MS = 50
 private const val DRESS_ITEM_MS = 260
 private const val DRESS_MS = DRESS_STEP_MS * 2 + DRESS_ITEM_MS
 
-/** The labels on a card's art, which come in one after another once the art is back from its page. */
 internal class CardDressing {
     val progress = Animatable(1f)
 

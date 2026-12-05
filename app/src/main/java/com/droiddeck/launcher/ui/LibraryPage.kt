@@ -212,7 +212,6 @@ internal object LibraryDisplay {
     var size by mutableStateOf(false)
         private set
 
-    /** Whether the list shows a game's art across the whole row instead of as a small picture. */
     var banner by mutableStateOf(false)
         private set
 

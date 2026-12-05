@@ -135,7 +135,6 @@ internal object StoresMotion {
 
     var heroLands by mutableStateOf(false)
 
-    /** The card whose art is on its way to or from the game page, which is hidden meanwhile. */
     var flying by mutableStateOf<String?>(null)
 
     private var card: CardMark? = null
