@@ -312,6 +312,12 @@ class DrawerActions(
     val gameSwapAvailable: Boolean = false,
     val gameSwapBuiltIn: Boolean = true,
     val onGameOnBottom: (Boolean) -> Unit = {},
+    val monitorModes: List<String> = emptyList(),
+    val monitorMode: String = "",
+    val onMonitorMode: (String) -> Unit = {},
+    val monitorSize: Pair<Int, Int>? = null,
+    val monitorResolution: String = "",
+    val onMonitorResolution: (String) -> Unit = {},
     val dashboardAvailable: Boolean = false,
     val desktopAvailable: Boolean = false,
     val secondScreenDisplays: List<SecondScreenDisplay>,
@@ -1832,6 +1838,17 @@ private fun SecondScreenGroup(host: MenuHost, a: DrawerActions, track: (String) 
             if (a.gameSwapBuiltIn) listOf(false to stringResource(R.string.swap_game_screen_top), true to stringResource(R.string.swap_game_screen_bottom))
             else listOf(false to stringResource(R.string.main_primary), true to stringResource(R.string.main_secondary)),
             a.gameOnBottom, chipModifier = track("game-screen"), onPick = a.onGameOnBottom)
+        if (a.monitorModes.isNotEmpty()) ChoiceRow(host, "monitor-mode", stringResource(R.string.monitor_mode), null,
+            listOf("" to stringResource(R.string.monitor_mode_default)) + a.monitorModes.map { it to it },
+            a.monitorMode, chipModifier = track("monitor-mode"), onPick = a.onMonitorMode)
+        a.monitorSize?.let { monitor ->
+            ChoiceRow(host, "monitor-resolution", stringResource(R.string.mode_resolution), null,
+                com.droiddeck.launcher.session.SessionDisplay.resolutionOptions(monitor).filterNot(com.droiddeck.launcher.session.SessionDisplay::isFollow).map {
+                    val size = com.droiddeck.launcher.session.SessionDisplay.resolveChoice(monitor, it)
+                    it to if (it == com.droiddeck.launcher.session.SessionDisplay.MATCH_SCREEN) stringResource(R.string.display_match_screen, size.first, size.second)
+                        else "${size.first}×${size.second}"
+                }, a.monitorResolution, chipModifier = track("monitor-resolution"), onPick = a.onMonitorResolution)
+        }
         if (choosesDisplay) ChoiceRow(host, "second-screen-display", stringResource(R.string.drawer_page_display), null,
             a.secondScreenDisplays.map { it.id to it.label }, a.selectedSecondScreenDisplay,
             chipModifier = track("second-screen-display"), onPick = a.onSecondScreenDisplay)

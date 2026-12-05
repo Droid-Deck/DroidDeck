@@ -2037,6 +2037,8 @@
     <string name="swap_screens_unavailable">Долният екран не е свободен в момента</string>
     <string name="swap_game_screen_group">Екран на играта</string>
     <string name="swap_game_screen">Покажете играта на</string>
+    <string name="monitor_mode">Режим на монитора</string>
+    <string name="monitor_mode_default">По подразбиране за монитора</string>
     <string name="swap_game_screen_top">Горен екран</string>
     <string name="swap_game_screen_bottom">Долен екран</string>
     <string name="bottom_page_downloads">Изтегляния</string>

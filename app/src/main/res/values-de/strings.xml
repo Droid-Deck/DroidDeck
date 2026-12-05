@@ -2029,6 +2029,8 @@
     <string name="swap_screens_unavailable">Der untere Bildschirm ist gerade nicht frei</string>
     <string name="swap_game_screen_group">Spielbildschirm</string>
     <string name="swap_game_screen">Spiel anzeigen auf</string>
+    <string name="monitor_mode">Monitormodus</string>
+    <string name="monitor_mode_default">Monitorstandard</string>
     <string name="swap_game_screen_top">Oberer Bildschirm</string>
     <string name="swap_game_screen_bottom">Unterer Bildschirm</string>
     <string name="bottom_page_downloads">Downloads</string>

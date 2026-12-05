@@ -20,6 +20,7 @@ class BottomGameScreen(
     private val callback: SurfaceHolder.Callback,
     private val onTouch: (MotionEvent) -> Boolean,
     private val onHover: (MotionEvent) -> Boolean,
+    private val modeId: Int,
 ) : Presentation(activity, display) {
     val surfaceView = SurfaceView(getContext())
     val holder: SurfaceHolder get() = surfaceView.holder
@@ -44,8 +45,13 @@ class BottomGameScreen(
             or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
             or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
             or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
+        requestMode(modeId)
         surfaceView.setOnTouchListener { _, event -> onTouch(event) }
         surfaceView.holder.addCallback(callback)
+    }
+
+    fun requestMode(id: Int) {
+        window?.attributes = window?.attributes?.apply { preferredDisplayModeId = id }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean =
@@ -64,4 +70,15 @@ object GameScreenSwap {
         glassesOutput: Boolean,
         bottomScreenFree: Boolean,
     ): Boolean = requested && activityStarted && !sessionEnded && !inPip && !glassesOutput && bottomScreenFree
+}
+
+object MonitorMode {
+    fun modes(display: Display): List<Display.Mode> = display.supportedModes.sortedWith(
+        compareByDescending<Display.Mode> { it.physicalWidth.toLong() * it.physicalHeight }.thenByDescending { it.refreshRate }
+    )
+
+    fun label(m: Display.Mode): String =
+        "${m.physicalWidth} × ${m.physicalHeight} @ ${"%.2f".format(java.util.Locale.ROOT, m.refreshRate).trimEnd('0').trimEnd('.')} Hz"
+
+    fun id(display: Display, label: String?): Int = display.supportedModes.firstOrNull { label(it) == label }?.modeId ?: 0
 }

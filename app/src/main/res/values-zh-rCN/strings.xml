@@ -2090,6 +2090,8 @@
     <string name="swap_screens_unavailable">下屏正被占用</string>
     <string name="swap_game_screen_group">游戏屏幕</string>
     <string name="swap_game_screen">游戏显示在</string>
+    <string name="monitor_mode">显示器模式</string>
+    <string name="monitor_mode_default">显示器默认</string>
     <string name="swap_game_screen_top">上屏</string>
     <string name="swap_game_screen_bottom">下屏</string>
     <string name="bottom_page_downloads">下载</string>

@@ -2013,6 +2013,8 @@
     <string name="swap_screens_unavailable">下部画面は今は空いていません</string>
     <string name="swap_game_screen_group">ゲーム画面</string>
     <string name="swap_game_screen">ゲームを表示する画面</string>
+    <string name="monitor_mode">モニターのモード</string>
+    <string name="monitor_mode_default">モニターの既定</string>
     <string name="swap_game_screen_top">上部画面</string>
     <string name="swap_game_screen_bottom">下部画面</string>
     <string name="bottom_page_downloads">ダウンロード</string>

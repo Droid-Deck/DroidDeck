@@ -2061,6 +2061,8 @@
     <string name="swap_screens_unavailable">Écran du bas occupé pour le moment</string>
     <string name="swap_game_screen_group">Écran du jeu</string>
     <string name="swap_game_screen">Afficher le jeu sur</string>
+    <string name="monitor_mode">Mode du moniteur</string>
+    <string name="monitor_mode_default">Par défaut du moniteur</string>
     <string name="swap_game_screen_top">Écran du haut</string>
     <string name="swap_game_screen_bottom">Écran du bas</string>
     <string name="bottom_page_downloads">Téléchargements</string>
