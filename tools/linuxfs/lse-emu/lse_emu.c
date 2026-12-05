@@ -22,6 +22,9 @@
 #ifndef HWCAP_ATOMICS
 #define HWCAP_ATOMICS (1UL << 8)
 #endif
+#ifndef PR_GET_SECCOMP
+#define PR_GET_SECCOMP 21
+#endif
 #ifndef SA_RESTORER
 #define SA_RESTORER 0x04000000
 #endif
@@ -531,7 +534,8 @@ static void logstats(const char *tag) {
 
 /* ---- patching ---- */
 
-static volatile int plock, patch_enabled, stats, seccomp_filter_installed;
+static volatile int plock, patch_enabled, stats;
+static volatile int seccomp_filter_installed;
 /* A per-thread guard prevents recursive acquisition from a nested SIGILL. */
 static __thread volatile sig_atomic_t patching;
 
@@ -566,6 +570,8 @@ static int patch_word(uintptr_t pc, uint32_t v) {
 
 static void try_patch(uintptr_t pc, uint32_t insn) {
     uint32_t w[17];
+    if (__atomic_load_n(&seccomp_filter_installed, __ATOMIC_ACQUIRE) ||
+        !__atomic_load_n(&patch_enabled, __ATOMIC_ACQUIRE)) return;
     if (bad[(pc >> 2) & 255] == pc) return;
     if (!gen(w, 0, 0, insn)) { logsite("unsupported-form", pc, insn); return; }   // not a patchable form
 
@@ -749,6 +755,8 @@ long syscall(long n, ...) {
         if (n == SYS_rt_sigaction && a[0] == SIGILL) {
             if (a[3] != 8) { errno = EINVAL; return -1; }
             struct ksa *act = (struct ksa *)a[1], *old = (struct ksa *)a[2];
+            struct ksa requested;
+            if (act) requested = *act;
             struct app_action snapshot; load_app_action(&snapshot);
             if (old) {
                 memset(old, 0, sizeof *old);
@@ -760,8 +768,8 @@ long syscall(long n, ...) {
             if (act) {
                 sigset_t mask;
                 memset(&mask, 0, sizeof mask);
-                memcpy(&mask, &act->mask, sizeof act->mask);
-                if (publish_app_action(act->h, act->f, &mask, 1) < 0) return -1;
+                memcpy(&mask, &requested.mask, sizeof requested.mask);
+                if (publish_app_action(requested.h, requested.f, &mask, 1) < 0) return -1;
                 app_replaced = 1;
             }
             return 0;
@@ -774,14 +782,14 @@ long syscall(long n, ...) {
     }
     long result = real_syscall(n, a[0], a[1], a[2], a[3], a[4], a[5]);
 #ifdef SYS_seccomp
-    if (active && n == SYS_seccomp && result == 0) {
-        seccomp_filter_installed = 1;
-        patch_enabled = 0;
+    if (active && n == SYS_seccomp && result >= 0) {
+        __atomic_store_n(&seccomp_filter_installed, 1, __ATOMIC_RELEASE);
+        __atomic_store_n(&patch_enabled, 0, __ATOMIC_RELEASE);
     }
 #endif
     if (active && n == SYS_prctl && a[0] == PR_SET_SECCOMP && result == 0) {
-        seccomp_filter_installed = 1;
-        patch_enabled = 0;
+        __atomic_store_n(&seccomp_filter_installed, 1, __ATOMIC_RELEASE);
+        __atomic_store_n(&patch_enabled, 0, __ATOMIC_RELEASE);
     }
     return result;
 }
@@ -895,7 +903,8 @@ static void (*early_install(uint64_t hwcap))(void) {
     /* IFUNC resolution may happen more than once; never save our own handler
        as the original action or re-enable emulation after init disables it. */
     if (!(hwcap & HWCAP_ATOMICS) && !early_saved_valid && !early_disabled) {
-        struct ksa k = { (void *)on_sigill, SA_SIGINFO | SA_ONSTACK | SA_NODEFER, 0, 0 };
+        unsigned long restart = early_saved_valid ? (early_previous.f & SA_RESTART) : 0;
+        struct ksa k = { (void *)on_sigill, SA_SIGINFO | SA_ONSTACK | SA_NODEFER | restart, 0, 0 };
         if (sc(SYS_rt_sigaction, SIGILL, (long)&k, (long)&early_previous, 8, 0, 0) == 0) {
             early_saved_valid = 1;
             early_app_action.h = early_previous.h; early_app_action.f = early_previous.f;
@@ -992,16 +1001,21 @@ __attribute__((constructor)) static void init(void) {
 
     struct sigaction sa; memset(&sa, 0, sizeof sa);
     sa.sa_sigaction = on_sigill;
-    sa.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_NODEFER;
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_NODEFER |
+                  (early_saved_valid ? (int)(early_previous.f & SA_RESTART) : 0);
     sigemptyset(&sa.sa_mask);
-    real_sigaction(SIGILL, &sa, NULL);
-    active = 1;
+    if (real_sigaction(SIGILL, &sa, NULL) == 0) active = 1;
+    else if (!active) return;
 
     const char *p = getenv("LSE_EMU_PATCH");
     stats = getenv("LSE_EMU_STATS") != NULL;
-    if (p && p[0] == '1' && !skipped() && !seccomp_filter_installed) {
+    long seccomp_mode = sc(SYS_prctl, PR_GET_SECCOMP, 0, 0, 0, 0, 0);
+    if (seccomp_mode > 0) __atomic_store_n(&seccomp_filter_installed, 1, __ATOMIC_RELEASE);
+    if (p && p[0] == '1' && !skipped() &&
+        !__atomic_load_n(&seccomp_filter_installed, __ATOMIC_ACQUIRE) && seccomp_mode == 0) {
         refresh_ranges();
-        patch_enabled = 1;
+        if (!__atomic_load_n(&seccomp_filter_installed, __ATOMIC_ACQUIRE))
+            __atomic_store_n(&patch_enabled, 1, __ATOMIC_RELEASE);
     }
 
     const char *lg = getenv("LSE_EMU_LOG");              // =1 -> /tmp/lse_emu.log, =/path -> that file
