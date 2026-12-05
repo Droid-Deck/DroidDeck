@@ -2096,6 +2096,8 @@
     <string name="bottom_bar_show">막대 표시</string>
     <string name="bottom_brightness">아래쪽 화면 밝기</string>
     <string name="bottom_screen_off">아래 화면 끄기</string>
+    <string name="phone_screen_off">이 화면 끄기</string>
+    <string name="phone_screen_keep_on">이 화면 켜 두기</string>
     <string name="bottom_page_guides">가이드</string>
     <string name="bottom_guides_no_game">게임을 시작하면 여기에 Steam 가이드가 표시됩니다.</string>
     <string name="bottom_guides_continue">이어서 읽기</string>

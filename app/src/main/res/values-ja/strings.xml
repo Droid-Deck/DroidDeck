@@ -2096,6 +2096,8 @@
     <string name="bottom_bar_show">バーを表示</string>
     <string name="bottom_brightness">下画面の明るさ</string>
     <string name="bottom_screen_off">下の画面をオフにする</string>
+    <string name="phone_screen_off">この画面をオフにする</string>
+    <string name="phone_screen_keep_on">この画面をオンのままにする</string>
     <string name="bottom_page_guides">ガイド</string>
     <string name="bottom_guides_no_game">ゲームを起動すると、ここに Steam ガイドが表示されます。</string>
     <string name="bottom_guides_continue">続きを読む</string>

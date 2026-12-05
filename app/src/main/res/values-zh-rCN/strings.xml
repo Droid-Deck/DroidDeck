@@ -2173,6 +2173,8 @@
     <string name="bottom_bar_show">显示栏</string>
     <string name="bottom_brightness">下屏幕亮度</string>
     <string name="bottom_screen_off">关闭下屏</string>
+    <string name="phone_screen_off">关闭此屏幕</string>
+    <string name="phone_screen_keep_on">保持此屏幕开启</string>
     <string name="bottom_page_guides">指南</string>
     <string name="bottom_guides_no_game">启动游戏后，这里会显示它的 Steam 指南。</string>
     <string name="bottom_guides_continue">继续阅读</string>

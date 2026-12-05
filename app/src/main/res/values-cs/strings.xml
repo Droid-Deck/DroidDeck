@@ -2170,6 +2170,8 @@
     <string name="bottom_bar_show">Zobrazit lištu</string>
     <string name="bottom_brightness">Jas spodní obrazovky</string>
     <string name="bottom_screen_off">Vypnout spodní obrazovku</string>
+    <string name="phone_screen_off">Vypnout tuto obrazovku</string>
+    <string name="phone_screen_keep_on">Nechat tuto obrazovku zapnutou</string>
     <string name="bottom_page_guides">Návody</string>
     <string name="bottom_guides_no_game">Spusťte hru a uvidíte zde její návody ze Steamu.</string>
     <string name="bottom_guides_continue">Pokračovat ve čtení</string>

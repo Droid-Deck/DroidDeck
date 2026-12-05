@@ -2120,6 +2120,8 @@
     <string name="bottom_bar_show">Vis bjælke</string>
     <string name="bottom_brightness">Lysstyrke på nederste skærm</string>
     <string name="bottom_screen_off">Sluk den nederste skærm</string>
+    <string name="phone_screen_off">Sluk denne skærm</string>
+    <string name="phone_screen_keep_on">Hold denne skærm tændt</string>
     <string name="bottom_page_guides">Guides</string>
     <string name="bottom_guides_no_game">Start et spil for at se dets Steam-guides her.</string>
     <string name="bottom_guides_continue">Læs videre</string>
