@@ -41,6 +41,19 @@ static char **clean_env_for_system(char *const envp[]) {
     return new_env;
 }
 
+static int preload_has_entry(const char *chain, const char *entry) {
+    if (!chain || !entry || !*entry) return 0;
+    size_t entry_len = strlen(entry);
+    const char *p = chain;
+    while (*p) {
+        size_t len = strcspn(p, ": ");
+        if (len == entry_len && memcmp(p, entry, len) == 0) return 1;
+        p += len;
+        if (*p) p++;
+    }
+    return 0;
+}
+
 // Filter the LSE emulator from colon/space-separated preload chains when explicitly disabled.
 static char *filter_lse_emu_preloads(const char *value, int lse_emu_disabled) {
     if (!value) return NULL;
@@ -215,7 +228,7 @@ static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const
             char *mapped = map_preload_paths(preload_value, lse_emu_disabled);
             if (mapped) {
                 size_t chain = host_preload ? strlen(host_preload) : 0;
-                int has_chain = chain > 0 && strstr(mapped, host_preload) != NULL;
+                int has_chain = chain > 0 && preload_has_entry(mapped, host_preload);
                 size_t len = 11 + chain + 1 + strlen(mapped) + 1;
                 char *str = malloc(len);
                 if (str) {
@@ -227,6 +240,7 @@ static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const
                 }
                 free(mapped);
             }
+            if (lse_emu_disabled) continue;
         }
         // If we have an explicit real executable, drop the inherited entry to replace with the fresh target
         if (chosen_real_exe && envp[i][0] == 'D' && strncmp(envp[i], "DDNATV_REAL_EXE=", 16) == 0) {
