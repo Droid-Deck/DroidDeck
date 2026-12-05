@@ -178,6 +178,7 @@ class SessionLogShareZipTest {
                 assertTrue(texts.any { it.contains("Launch Error: 206") })
                 val aliases = archive.entries().toList().filter { it.name.startsWith("anticheat/2526420341/") }
                 assertEquals(2, aliases.size)
+                assertEquals(2, aliases.map { it.name.split('/')[2] }.filter { it.startsWith("library1") }.toSet().size)
                 val aliasTexts = aliases.map { archive.getInputStream(it).bufferedReader().readText() }
                 assertTrue(aliasTexts.any { it.contains("Launch Error: 30005") })
                 assertTrue(aliasTexts.any { it.contains("Launch Error: 30007") })

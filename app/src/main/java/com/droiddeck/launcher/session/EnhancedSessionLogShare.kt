@@ -839,8 +839,8 @@ internal object EnhancedSessionLogShare {
             prefixes.filter { !Files.isSymbolicLink(it.toPath()) }.mapNotNull { prefix ->
                 val appId = steamAppId(prefix.name) ?: return@mapNotNull null
                 val root = File(prefix, EAC_LOG_DIR).takeIf { it.isDirectory } ?: return@mapNotNull null
-                val base = if (library == 0) appId else "$appId/library${library + 1}"
-                val key = base.takeIf { seen.add(it) } ?: "$base/${prefix.name}".takeIf { seen.add(it) }
+                val base = "$appId/library${library + 1}"
+                val key = base.takeIf { seen.add(it) } ?: "$base-${prefix.name}".takeIf { seen.add(it) }
                 if (key != null) key to root else { partial = true; null }
             }
         }
@@ -993,6 +993,7 @@ internal object EnhancedSessionLogShare {
     private val KNOWN_COMPONENT_PATTERNS = listOf(
         Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{2,}-[a-z0-9-]{1,24}"),
         Regex("steam-[0-9]+\\.(?:log|txt)"),
+        Regex("library[0-9]+(?:--?[0-9]{1,10})?"),
         Regex("(?:battle\\.net-[0-9]+|battle\\.net-setup-[0-9]+|Agent-[0-9]+)\\.log"),
         Regex("(?:Agent\\.[0-9]+|bna_[0-9]+)"),
         Regex("stores-[0-9]{4}-[0-9]{2}-[0-9]{2}\\.log"),
