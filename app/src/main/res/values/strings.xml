@@ -1468,7 +1468,7 @@
     <string name="gate_needs_wifi">Wireless debugging needs Wi-Fi. Any network works; it doesn\'t need internet.</string>
     <string name="gate_step1">Open Settings → Developer options → Wireless debugging and turn it on</string>
     <string name="gate_step2">Tap “Pair device with pairing code”</string>
-    <string name="gate_step3">Enter the code on the keypad. If it closes, swipe down.</string>
+    <string name="gate_step3">Tap ▼ to keep the keypad open. Swipe down if it closes.</string>
     <string name="pairguide_build_number">In About phone, tap Build number 7 times</string>
     <string name="pairguide_wireless">Turn on Wireless debugging</string>
     <string name="pairguide_pair">Open Wireless debugging, then tap “Pair device with pairing code”</string>
