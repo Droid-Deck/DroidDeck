@@ -495,7 +495,7 @@ class InputSurfaceView(
 
         fun press(pointer: Int, pressed: Boolean, cancelled: Boolean = false) {
             if (pressed) pointers.add(pointer) else pointers.remove(pointer)
-            set(pointers.isNotEmpty(), cancelled)
+            set(pointers.isNotEmpty(), cancelled, touch = pointer >= 0)
         }
 
         fun cancel() { pointers.clear(); set(false, cancelled = true); source?.release() }
@@ -507,10 +507,10 @@ class InputSurfaceView(
 
         override fun onDetachedFromWindow() { cancel(); super.onDetachedFromWindow() }
 
-        private fun set(pressed: Boolean, cancelled: Boolean = false) {
+        private fun set(pressed: Boolean, cancelled: Boolean = false, touch: Boolean = true) {
             if (down == pressed) return
             down = pressed
-            if (pressed) feedback(this, HapticFeedbackConstants.VIRTUAL_KEY)
+            if (pressed && touch) feedback(this, HapticFeedbackConstants.VIRTUAL_KEY)
             if (!pressed && cancelled) source?.cancel() else source?.update(if (pressed) 1f else 0f)
             invalidate()
             if (artwork != null && this in artworkDpad) customCanvas?.invalidate()

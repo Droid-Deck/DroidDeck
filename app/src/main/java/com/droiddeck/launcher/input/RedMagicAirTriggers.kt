@@ -46,7 +46,10 @@ data class AirTriggerSetup(
     val element: InputSurfaceElement,
     val action: AirTriggerAction = AirTriggerAction.HOLD,
     val rate: RapidFireRate = RapidFireRate.NORMAL,
-)
+) {
+    /** Rapid fire clicks a toggle button as a plain one, so lifting the trigger never leaves it latched. */
+    internal val target get() = if (action == AirTriggerAction.RAPID && element.toggle) element.copy(toggle = false) else element
+}
 
 object AirTriggerButtons {
     fun options(layout: SavedInputLayout?): List<InputSurfaceElement> {
@@ -225,11 +228,11 @@ class AirTriggerInput(
             val setup = setups[trigger]
             if (this.setups[trigger] == setup) continue
             stop(trigger)
-            if (sources[trigger]?.element != setup?.element) {
+            if (sources[trigger]?.element != setup?.target) {
                 pressed.remove(trigger)
                 heldOnScreen.remove(trigger)?.let { onScreen(it, trigger, false, true) }
                 sources.remove(trigger)?.close()
-                if (setup != null) sources[trigger] = InputSurfaceSource(pad, InputRole.PRIMARY, setup.element)
+                if (setup != null) sources[trigger] = InputSurfaceSource(pad, InputRole.PRIMARY, setup.target)
             } else if (trigger in pressed) unpress(trigger, cancelled = true)
             if (setup != null) this.setups[trigger] = setup else this.setups.remove(trigger)
         }
@@ -291,7 +294,7 @@ class AirTriggerInput(
 
     private fun press(trigger: AirTrigger, source: InputSurfaceSource) {
         pressed += trigger
-        if (onScreen(source.element.id, trigger, true, false)) {
+        if (source.element == setups[trigger]?.element && onScreen(source.element.id, trigger, true, false)) {
             heldOnScreen[trigger] = source.element.id
             // The router counts held keys, so a toggle latched while its button was hidden is released before the button takes over.
             if (source.latched) source.release()

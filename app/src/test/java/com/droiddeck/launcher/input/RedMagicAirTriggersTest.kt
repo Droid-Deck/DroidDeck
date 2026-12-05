@@ -178,6 +178,19 @@ class RedMagicAirTriggersTest {
         assertEquals(listOf("key:42:true", "key:42:false", "key:42:true", "key:42:false"), events)
     }
 
+    @Test fun rapidFireClicksAToggleButtonAsAPlainOneThatEndsReleased() {
+        val screen = mutableListOf<String>()
+        val rapid = AirTriggerInput(bridge, { id, _, held, _ -> screen += "$id:$held"; true })
+        bind("custom:jump" to InputAction.Keys(listOf(57)))
+        rapid.configure(mapOf(AirTrigger.LEFT to AirTriggerSetup(jump.copy(toggle = true), AirTriggerAction.RAPID)))
+        rapid.onKey(AirTrigger.LEFT, KeyEvent.ACTION_DOWN, 0, true)
+        idle(250)
+        rapid.onKey(AirTrigger.LEFT, KeyEvent.ACTION_UP, 0, true)
+        rapid.close()
+        assertEquals(listOf("key:57:true", "key:57:false", "key:57:true", "key:57:false"), events)
+        assertEquals(emptyList<String>(), screen)
+    }
+
     @Test fun changingTheActionMidPressLetsGoOfTheButtonUntilTheNextTouch() {
         bind("legacy:lt" to InputAction.Keys(listOf(42)))
         input.configure(setups(AirTrigger.LEFT to lt))
