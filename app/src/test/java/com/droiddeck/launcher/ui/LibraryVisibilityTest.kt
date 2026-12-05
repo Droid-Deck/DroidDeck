@@ -199,13 +199,13 @@ class LibraryVisibilityTest {
     }
 
     @Test fun battleNetHasAnOpenClientActionEvenWithoutInstalledGames() {
-        var opened = 0
-        show(actions(onBattleNet = { opened++ }))
+        val opened = mutableListOf<Store>()
+        show(actions(onClient = { opened += it }))
         compose.onNodeWithTag("library-battlenet-open").assertDoesNotExist()
         compose.onNodeWithTag("library-source-battlenet").performClick()
         compose.mainClock.advanceTimeBy(1_000)
         compose.onNodeWithTag("library-battlenet-open").assertIsDisplayed().performClick()
-        assertEquals(1, opened)
+        assertEquals(listOf(Store.BATTLENET), opened)
         compose.onNodeWithTag("library-source-steam").performClick()
         compose.mainClock.advanceTimeBy(1_000)
         compose.onNodeWithTag("library-battlenet-open").assertDoesNotExist()
@@ -246,8 +246,8 @@ class LibraryVisibilityTest {
         emulators = emptyList(), running = null,
     )
 
-    private fun actions(onBattleNet: () -> Unit = {}) = FrontEndActions(
-        onBattleNet = onBattleNet,
+    private fun actions(onClient: (Store) -> Unit = {}) = FrontEndActions(
+        onClient = onClient,
         onPlay = {}, onPlayDesktopUi = {}, onSteamGame = {}, onDesktop = {}, onEmulator = {},
         onRom = {}, onResume = {}, onSteamSettings = {}, onDesktopSettings = {},
         onInstallPackage = {}, onRemovePackage = {}, onRuntime = {}, onFrameGenPick = {},

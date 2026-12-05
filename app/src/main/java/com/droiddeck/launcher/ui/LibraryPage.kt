@@ -889,10 +889,11 @@ private fun LibraryHeader(
         clearSearchFocus = searchCleared, inlineWhenStacked = true,
         lead = soundLead,
     ) {
-        if (!soundMode && !s.shortcutPicker && source == Store.BATTLENET.id) {
+        val client = if (!soundMode && !s.shortcutPicker) com.droiddeck.launcher.runtime.WindowsClient.byStore(Store.byId(source)) else null
+        if (client != null) {
             SecondaryButton(
-                stringResource(R.string.bnet_open), enabled = !s.busy && DevPreview.library == LibraryPreview.OFF,
-                compact = true, modifier = Modifier.testTag("library-battlenet-open"), onClick = a.onBattleNet,
+                clientOpenLabel(client), enabled = !s.busy && DevPreview.library == LibraryPreview.OFF,
+                compact = true, modifier = Modifier.testTag("library-${client.store.id}-open"), onClick = { a.onClient(client.store) },
             )
         }
         if (soundMode) HeaderIconButton(stringResource(R.string.soundtracks_saved), Icons.Filled.BookmarkBorder, "collections", onClick = onCollections)

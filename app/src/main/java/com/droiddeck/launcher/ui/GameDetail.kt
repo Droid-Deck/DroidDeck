@@ -593,7 +593,7 @@ internal fun GameActions(
                                 SecondaryButton(stringResource(R.string.bnet_update)) { BattleNetInstall.update(ctx, installed) }
                             }
                         }
-                        SecondaryButton(stringResource(R.string.bnet_open)) { a.onBattleNet() }
+                        SecondaryButton(stringResource(R.string.bnet_open)) { a.onClient(Store.BATTLENET) }
                     }
                     if (game != null && !compactMenu) {
                         HideButton(hideKey(game), game)
