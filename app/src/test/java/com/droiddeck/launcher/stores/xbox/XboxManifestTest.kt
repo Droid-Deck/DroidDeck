@@ -217,4 +217,24 @@ class XboxManifestTest {
         for (url in listOf("http://login.live.com/", "https://login.live.com.evil.test/", "https://evil.test@login.live.com/", "https://login.live.com:8443/"))
             assertFalse(XboxLoginActivity.trusted(url))
     }
+    @Test fun titleIdExtractsCanonicalUnsignedDecimalAndIgnoresMalformedValues() {
+        fun readWith(body: String): String {
+            val root = temporary.newFolder()
+            java.io.File(root, "Game.exe").writeText("encrypted")
+            java.io.File(root, "MicrosoftGame.config").writeText("<Game>$body<ExecutableList><Executable Name=\"Game.exe\"/></ExecutableList></Game>")
+            return XboxManifest.read(root).titleId
+        }
+        assertEquals("1810111157", readWith("<TitleId>6BE41AB5</TitleId>"))
+        assertEquals("1810111157", readWith("<TitleId>  0x6be41ab5 \n</TitleId>"))
+        assertEquals("1810111157", readWith("<TitleId>6BE4<!-- note -->1AB5</TitleId>"))
+        assertEquals("2147483649", readWith("<TitleId>0X80000001</TitleId>"))
+        assertEquals("4294967295", readWith("<TitleId>FFFFFFFF</TitleId>"))
+        assertEquals("", readWith(""))
+        assertEquals("", readWith("<TitleId>00000000</TitleId>"))
+        assertEquals("", readWith("<TitleId>not-hex</TitleId>"))
+        assertEquals("", readWith("<TitleId>100000000</TitleId>"))
+        assertEquals("", readWith("<TitleId>6BE41AB5</TitleId><TitleId>6BE41AB6</TitleId>"))
+        assertEquals("", readWith("<Nested><TitleId>6BE41AB5</TitleId></Nested>"))
+        assertEquals("", XboxManifest.read(legacy("""<Application Id="Game" Executable="Game.exe"/>""")).titleId)
+    }
 }

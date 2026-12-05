@@ -6,7 +6,7 @@ import org.xmlpull.v1.XmlPullParser
 internal object XboxManifest {
     data class Info(val storeId: String, val name: String, val publisher: String, val version: String,
         val dependency: String, val related: List<String>, val executables: List<String>, val entryPoint: String,
-        val runtimeBehavior: String = "")
+        val runtimeBehavior: String = "", val titleId: String = "")
 
     /** A GameCore title describes itself with the config; a legacy package does not. */
     private const val GAME_CONFIG = "MicrosoftGame.config"
@@ -29,6 +29,7 @@ internal object XboxManifest {
         val parser = android.util.Xml.newPullParser().apply { setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false) }
         val identities = ArrayList<List<String>>()
         val storeIds = ArrayList<String>()
+        val titleIds = ArrayList<String>()
         val dependencies = ArrayList<String>()
         val related = ArrayList<String>()
         val entries = ArrayList<String>()
@@ -51,6 +52,7 @@ internal object XboxManifest {
                         when (parser.name) {
                             "Identity" -> identities.add(listOf(attribute("Name"), attribute("Publisher"), attribute("Version")))
                             "StoreId" -> storeIds.add(parser.nextText().trim())
+                            "TitleId" -> if (rootTag == "Game" && parser.depth == 2) titleIds.add(readElementText(parser))
                             "MainPackageDependency" -> dependencies.add(attribute("Name"))
                             "RelatedProduct" -> related.add(parser.nextText().trim())
                             // Both carry the launch path: an attribute on the config's
@@ -76,8 +78,30 @@ internal object XboxManifest {
         val behavior = behaviors.distinct()
         require(entry.size <= 1 && behavior.size <= 1) { "Invalid Xbox game manifest." }
         val identity = identities.singleOrNull()
+        val titleId = titleIds.singleOrNull()?.let(::parseTitleId).orEmpty()
         return Info(storeIds.singleOrNull().orEmpty(), identity?.get(0).orEmpty(), identity?.get(1).orEmpty(), identity?.get(2).orEmpty(),
-            dependencies.singleOrNull().orEmpty(), ids, entries, entry.singleOrNull().orEmpty(), behavior.singleOrNull().orEmpty())
+            dependencies.singleOrNull().orEmpty(), ids, entries, entry.singleOrNull().orEmpty(), behavior.singleOrNull().orEmpty(), titleId)
+    }
+
+    private fun readElementText(parser: XmlPullParser): String {
+        val startDepth = parser.depth
+        val text = StringBuilder()
+        var nested = false
+        while (true) {
+            when (parser.nextToken()) {
+                XmlPullParser.END_DOCUMENT -> return ""
+                XmlPullParser.DOCDECL -> error("Xbox game manifests cannot contain a DTD.")
+                XmlPullParser.TEXT, XmlPullParser.CDSECT -> if (!nested && parser.depth == startDepth && text.length < 64) text.append(parser.text.orEmpty())
+                XmlPullParser.START_TAG -> nested = true
+                XmlPullParser.END_TAG -> if (parser.depth == startDepth) return if (nested) "" else text.toString()
+            }
+        }
+    }
+
+    private fun parseTitleId(raw: String): String {
+        val hex = raw.trim().let { if (it.startsWith("0x", ignoreCase = true)) it.substring(2) else it }
+        if (hex.isEmpty() || hex.length > 8 || hex.any { it !in '0'..'9' && it !in 'a'..'f' && it !in 'A'..'F' }) return ""
+        return hex.toLongOrNull(16)?.takeIf { it in 1L..0xFFFF_FFFFL }?.toString().orEmpty()
     }
 
     /** Microsoft's original Xbox releases for PC, which run its emulator. */

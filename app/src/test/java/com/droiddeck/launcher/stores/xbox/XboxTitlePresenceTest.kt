@@ -1,0 +1,421 @@
+package com.droiddeck.launcher.stores.xbox
+
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+
+class XboxTitlePresenceTest {
+    private val auth = "XBL3.0 x=synthetic;synthetic-token"
+    private val postSig = "A".repeat(102) + "=="
+    private val removeSig = "B".repeat(102) + "=="
+
+    private data class Call(val url: String, val method: String, val headers: Map<String, String>, val body: String?)
+
+    private fun awaitCalls(calls: List<*>, expected: Int, timeoutMs: Long = 3_000L) {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+        while (System.nanoTime() < deadline) {
+            if (calls.size >= expected) return
+            Thread.sleep(10)
+        }
+        assertEquals(expected, calls.size)
+    }
+
+    @Test fun sendsRunningTitlePostAndDrainsDeleteOnStopWithoutLeakingSecrets() {
+        val calls = Collections.synchronizedList(ArrayList<Call>())
+        val logs = Collections.synchronizedList(ArrayList<String>())
+        val presence = XboxTitlePresence(
+            current = { true },
+            report = { logs.add(it) },
+            request = { url, method, headers, body, _ ->
+                calls.add(Call(url, method, headers, body?.toString(Charsets.UTF_8)))
+                XboxTitlePresence.HttpResult(if (method == "POST") 200 else 204)
+            },
+            now = { 1_000L },
+            watchdogIntervalMs = 0L,
+        )
+        assertTrue(presence.accept("42", auth, postSig, removeSig))
+        awaitCalls(calls, 1)
+        assertEquals(XboxTitlePresence.presenceUrl("42"), calls[0].url)
+        assertEquals("POST", calls[0].method)
+        assertEquals(XboxTitlePresence.BODY, calls[0].body)
+        assertEquals(
+            mapOf(
+                "Authorization" to auth,
+                "Signature" to postSig,
+                "x-xbl-contract-version" to "3",
+                "Content-Type" to "application/json",
+            ),
+            calls[0].headers,
+        )
+
+        presence.stop()
+        assertEquals(2, calls.size)
+        assertEquals("DELETE", calls[1].method)
+        assertNull(calls[1].body)
+        assertEquals(removeSig, calls[1].headers["Signature"])
+        assertEquals(auth, calls[1].headers["Authorization"])
+
+        presence.stop()
+        assertEquals(2, calls.size)
+        assertFalse(presence.accept("42", auth, postSig, removeSig))
+
+        val joinedLogs = logs.joinToString("\n")
+        assertTrue(joinedLogs.contains("HTTP 200."))
+        assertTrue(joinedLogs.contains("HTTP 204."))
+        for (secret in listOf("synthetic", "XBL3", "42", "AAAA", "BBBB")) {
+            assertFalse("Log leaked $secret: $joinedLogs", joinedLogs.contains(secret))
+        }
+    }
+
+    @Test fun rejectsMalformedInjectedAndMismatchedCredentialsWithoutNetworkCall() {
+        val calls = AtomicInteger(0)
+        val presence = XboxTitlePresence(
+            current = { true },
+            request = { _, _, _, _, _ -> calls.incrementAndGet(); XboxTitlePresence.HttpResult(200) },
+            now = { 1_000L },
+            watchdogIntervalMs = 0L,
+        )
+        try {
+            for (badUser in listOf("", "0", "-1", "042", "42/foo", "18446744073709551616")) {
+                assertFalse(badUser, presence.accept(badUser, auth, postSig, removeSig))
+            }
+            for (badAuth in listOf("Bearer social", "$auth\r\nInjected: 1", "$auth\u0000", "XBL3.0 x=;token", "XBL3.0 x=u;tok en")) {
+                assertFalse(badAuth, presence.accept("42", badAuth, postSig, removeSig))
+            }
+            for (badSig in listOf("", postSig + "A", postSig.drop(1), postSig.replaceFirst('A', '\n'))) {
+                assertFalse(badSig, presence.accept("42", auth, badSig, removeSig))
+                assertFalse(badSig, presence.accept("42", auth, postSig, badSig))
+            }
+            assertEquals(0, calls.get())
+
+            assertTrue(presence.accept("42", auth, postSig, removeSig))
+            assertFalse(presence.accept("43", auth, postSig, removeSig))
+        } finally {
+            presence.stop()
+        }
+    }
+
+    @Test fun deduplicatesRapidRefreshesAndUsesFreshSignatures() {
+        val time = AtomicLong(1_000L)
+        val calls = Collections.synchronizedList(ArrayList<Call>())
+        val presence = XboxTitlePresence(
+            current = { true },
+            request = { url, method, headers, body, _ ->
+                calls.add(Call(url, method, headers, body?.toString(Charsets.UTF_8)))
+                XboxTitlePresence.HttpResult(200)
+            },
+            now = { time.get() },
+            watchdogIntervalMs = 0L,
+        )
+        assertTrue(presence.accept("42", auth, postSig, removeSig))
+        awaitCalls(calls, 1)
+        repeat(10) { assertTrue(presence.accept("42", auth, postSig, removeSig)) }
+        assertEquals(1, calls.size)
+
+        time.addAndGet(60_000L)
+        val nextPost = "C".repeat(102) + "=="
+        val nextRemove = "D".repeat(102) + "=="
+        assertTrue(presence.accept("42", auth, nextPost, nextRemove))
+        awaitCalls(calls, 2)
+        assertEquals(nextPost, calls[1].headers["Signature"])
+
+        presence.stop()
+        assertEquals(3, calls.size)
+        assertEquals("DELETE", calls[2].method)
+        assertEquals(nextRemove, calls[2].headers["Signature"])
+    }
+
+    @Test fun retiresAfterHeartbeatInactivityRespectsSuspensionAndResumesForSameUser() {
+        val time = AtomicLong(1_000L)
+        val suspended = AtomicBoolean(true)
+        val calls = Collections.synchronizedList(ArrayList<Call>())
+        val presence = XboxTitlePresence(
+            current = { true },
+            suspended = { suspended.get() },
+            request = { url, method, headers, body, _ ->
+                calls.add(Call(url, method, headers, body?.toString(Charsets.UTF_8)))
+                XboxTitlePresence.HttpResult(if (method == "POST") 200 else 204)
+            },
+            now = { time.get() },
+            watchdogIntervalMs = 0L,
+        )
+        assertTrue(presence.accept("42", auth, postSig, removeSig))
+        awaitCalls(calls, 1)
+
+        time.addAndGet(120_000L)
+        presence.watchTick()
+        assertEquals(1, calls.size)
+
+        suspended.set(false)
+        time.addAndGet(90_000L)
+        presence.watchTick()
+        awaitCalls(calls, 2)
+        assertEquals(listOf("POST", "DELETE"), calls.map { it.method })
+
+        assertFalse(presence.accept("43", auth, postSig, removeSig))
+        assertTrue(presence.accept("42", auth, postSig, removeSig))
+        awaitCalls(calls, 3)
+        assertEquals(listOf("POST", "DELETE", "POST"), calls.map { it.method })
+
+        presence.stop()
+        assertEquals(listOf("POST", "DELETE", "POST", "DELETE"), calls.map { it.method })
+    }
+
+    @Test fun revokesWhenSessionOrAccountChangesAndAbortsInFlightPost() {
+        val current = AtomicBoolean(true)
+        val postStarted = CountDownLatch(1)
+        val postCancelled = CountDownLatch(1)
+        val methods = Collections.synchronizedList(ArrayList<String>())
+        val presence = XboxTitlePresence(
+            current = { current.get() },
+            request = { _, method, _, _, registerCancel ->
+                methods.add(method)
+                if (method == "POST") {
+                    registerCancel { postCancelled.countDown() }
+                    postStarted.countDown()
+                    postCancelled.await(3, TimeUnit.SECONDS)
+                    throw java.io.IOException("aborted")
+                }
+                XboxTitlePresence.HttpResult(204)
+            },
+            now = { 1_000L },
+            watchdogIntervalMs = 0L,
+        )
+        assertTrue(presence.accept("42", auth, postSig, removeSig))
+        assertTrue(postStarted.await(3, TimeUnit.SECONDS))
+
+        current.set(false)
+        assertFalse(presence.accept("43", auth, postSig, removeSig))
+        presence.watchTick()
+        assertTrue(postCancelled.await(3, TimeUnit.SECONDS))
+        presence.stop()
+        assertEquals(listOf("POST", "DELETE"), methods)
+    }
+
+    @Test fun honors429ThrottleAnd500BackoffAndContainsErrors() {
+        val time = AtomicLong(1_000L)
+        val statusToReturn = AtomicInteger(429)
+        val retryAfter = arrayOf<String?>("900")
+        val calls = Collections.synchronizedList(ArrayList<Call>())
+        val logs = Collections.synchronizedList(ArrayList<String>())
+        val presence = XboxTitlePresence(
+            current = { true },
+            report = { logs.add(it) },
+            request = { url, method, headers, body, _ ->
+                calls.add(Call(url, method, headers, body?.toString(Charsets.UTF_8)))
+                if (statusToReturn.get() < 0) throw RuntimeException("secret-token synthetic-account")
+                XboxTitlePresence.HttpResult(statusToReturn.get(), if (statusToReturn.get() == 429) retryAfter[0] else null)
+            },
+            now = { time.get() },
+            watchdogIntervalMs = 0L,
+        )
+        assertTrue(presence.accept("42", auth, postSig, removeSig))
+        awaitCalls(calls, 1)
+
+        time.addAndGet(300_000L)
+        assertTrue(presence.accept("42", auth, postSig, removeSig))
+        assertEquals(1, calls.size)
+
+        time.addAndGet(600_000L)
+        statusToReturn.set(500)
+        assertTrue(presence.accept("42", auth, postSig, removeSig))
+        awaitCalls(calls, 2)
+
+        time.addAndGet(30_000L)
+        assertTrue(presence.accept("42", auth, postSig, removeSig))
+        assertEquals(2, calls.size)
+
+        time.addAndGet(30_000L)
+        statusToReturn.set(-1)
+        assertTrue(presence.accept("42", auth, postSig, removeSig))
+        awaitCalls(calls, 3)
+
+        presence.stop()
+        assertEquals(4, calls.size)
+        val joined = logs.joinToString("\n")
+        assertFalse(joined.contains("secret-token"))
+        assertFalse(joined.contains("synthetic-account"))
+        assertTrue(joined.contains("not confirmed"))
+    }
+
+    @Test fun idleLaunchNeverContactsNetworkAndLoggingFailureNeverBreaksStop() {
+        val calls = AtomicInteger(0)
+        val idle = XboxTitlePresence(
+            current = { true },
+            request = { _, _, _, _, _ -> calls.incrementAndGet(); XboxTitlePresence.HttpResult(200) },
+            watchdogIntervalMs = 0L,
+        )
+        idle.stop()
+        assertEquals(0, calls.get())
+
+        val postStarted = CountDownLatch(1)
+        val throwingLog = XboxTitlePresence(
+            current = { true },
+            report = { throw IllegalStateException("log unavailable") },
+            request = { _, method, _, _, _ ->
+                calls.incrementAndGet()
+                if (method == "POST") postStarted.countDown()
+                XboxTitlePresence.HttpResult(200)
+            },
+            now = { 1_000L },
+            watchdogIntervalMs = 0L,
+        )
+        assertTrue(throwingLog.accept("42", auth, postSig, removeSig))
+        assertTrue(postStarted.await(3, TimeUnit.SECONDS))
+        throwingLog.stop()
+        assertEquals(2, calls.get())
+    }
+
+    @Test fun loopbackBridgeValidatesProtocolHandlesInvitesAndDrainsHttpDelete() {
+        val received = Collections.synchronizedList(ArrayList<String>())
+        val httpServer = ServerSocket(0, 8, InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
+        val httpRunning = AtomicBoolean(true)
+        val httpThread = Thread {
+            while (httpRunning.get()) {
+                val client = try { httpServer.accept() } catch (_: Exception) { break }
+                try {
+                    client.soTimeout = 3_000
+                    val reader = client.getInputStream().bufferedReader(Charsets.US_ASCII)
+                    val requestLine = reader.readLine() ?: continue
+                    var contentLength = 0
+                    val headers = HashMap<String, String>()
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (line.isEmpty()) break
+                        val colon = line.indexOf(':')
+                        if (colon > 0) {
+                            val name = line.substring(0, colon).trim().lowercase()
+                            val value = line.substring(colon + 1).trim()
+                            headers[name] = value
+                            if (name == "content-length") contentLength = value.toInt()
+                        }
+                    }
+                    val body = if (contentLength > 0) CharArray(contentLength).also {
+                        var read = 0
+                        while (read < contentLength) {
+                            val n = reader.read(it, read, contentLength - read)
+                            if (n < 0) break
+                            read += n
+                        }
+                    }.concatToString() else ""
+                    val code = if (requestLine.startsWith("DELETE ")) "204 No Content" else "201 Created"
+                    client.getOutputStream().write("HTTP/1.1 $code\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
+                    client.getOutputStream().flush()
+                    received.add("$requestLine|${headers["authorization"]}|${headers["signature"]}|${headers["x-xbl-contract-version"]}|$body")
+                } catch (_: Exception) {
+                } finally {
+                    runCatching { client.close() }
+                }
+            }
+        }.apply { isDaemon = true; start() }
+
+        val presence = XboxTitlePresence(
+            current = { true },
+            request = { url, method, headers, body, registerCancel ->
+                assertEquals(XboxTitlePresence.presenceUrl("42"), url)
+                val path = java.net.URI(url).rawPath
+                val localUrl = "http://127.0.0.1:${httpServer.localPort}$path"
+                val conn = (java.net.URL(localUrl).openConnection() as java.net.HttpURLConnection).apply {
+                    requestMethod = method
+                    instanceFollowRedirects = false
+                    connectTimeout = 3_000
+                    readTimeout = 3_000
+                    headers.forEach { (k, v) -> setRequestProperty(k, v) }
+                    if (body != null) {
+                        doOutput = true
+                        setFixedLengthStreamingMode(body.size)
+                    } else {
+                        doOutput = false
+                    }
+                }
+                registerCancel { runCatching { conn.disconnect() } }
+                try {
+                    if (body != null) conn.outputStream.use { it.write(body) }
+                    val status = conn.responseCode
+                    runCatching { (if (status < 400) conn.inputStream else conn.errorStream)?.close() }
+                    XboxTitlePresence.HttpResult(status)
+                } finally {
+                    registerCancel(null)
+                    runCatching { conn.disconnect() }
+                }
+            },
+            now = { 1_000L },
+            watchdogIntervalMs = 0L,
+        )
+        val bridge = XboxPresenceBridge("123", { true }, presence)
+        try {
+            Socket("127.0.0.1", bridge.port).use { bad ->
+                bad.soTimeout = 2_000
+                bad.getOutputStream().write(("0".repeat(64) + "NXSI").toByteArray(Charsets.US_ASCII) + byteArrayOf(4, 0, 0, 0, 0, 0, 0, 0))
+                assertEquals(-1, bad.getInputStream().read())
+            }
+
+            assertEquals(XboxPresenceBridge.S_OK, sendNxsi(bridge.port, bridge.key, listOf("presence-ready")))
+            assertEquals(XboxPresenceBridge.E_INVALIDARG, sendNxsi(bridge.port, bridge.key, listOf("presence", "42", "999", auth, postSig, removeSig)))
+            assertEquals(XboxPresenceBridge.E_ACCESSDENIED, sendNxsi(bridge.port, bridge.key, listOf("hello-events", "42", "123")))
+            assertEquals(XboxPresenceBridge.E_NOTIMPL, sendNxsi(bridge.port, bridge.key, listOf("hello", "42", "123")))
+            assertEquals(XboxPresenceBridge.S_OK, sendNxsi(bridge.port, bridge.key, listOf("presence", "42", "123", auth, postSig, removeSig)))
+
+            awaitCalls(received, 1)
+            bridge.stopAndAwait()
+            assertEquals(2, received.size)
+            assertEquals("POST /users/xuid(42)/devices/current/titles/current HTTP/1.1|$auth|$postSig|3|{\"state\":\"active\"}", received[0])
+            assertEquals("DELETE /users/xuid(42)/devices/current/titles/current HTTP/1.1|$auth|$removeSig|3|", received[1])
+        } finally {
+            bridge.stopAndAwait()
+            httpRunning.set(false)
+            runCatching { httpServer.close() }
+            httpThread.join(1_000)
+        }
+    }
+
+    private fun sendNxsi(port: Int, key: String, fields: List<String>): Int {
+        val body = XboxPresenceBridge.encodeFields(fields)
+        val frame = ByteArrayOutputStream(72 + body.size)
+        frame.write(key.toByteArray(Charsets.US_ASCII))
+        frame.write("NXSI".toByteArray(Charsets.US_ASCII))
+        frame.write(body.size and 0xFF)
+        frame.write((body.size ushr 8) and 0xFF)
+        frame.write((body.size ushr 16) and 0xFF)
+        frame.write((body.size ushr 24) and 0xFF)
+        frame.write(body)
+        Socket("127.0.0.1", port).use { socket ->
+            socket.soTimeout = 3_000
+            socket.getOutputStream().write(frame.toByteArray())
+            socket.getOutputStream().flush()
+            val input = socket.getInputStream()
+            val header = readBytes(input, 8)
+            val size = u32Le(header, 0)
+            assertTrue(size in 8..32772)
+            readBytes(input, size - 4)
+            return u32Le(header, 4)
+        }
+    }
+
+    private fun readBytes(input: InputStream, count: Int): ByteArray {
+        val out = ByteArray(count)
+        var offset = 0
+        while (offset < count) {
+            val n = input.read(out, offset, count - offset)
+            assertTrue("Unexpected EOF after $offset/$count bytes", n >= 0)
+            offset += n
+        }
+        return out
+    }
+
+    private fun u32Le(bytes: ByteArray, offset: Int): Int =
+        (bytes[offset].toInt() and 0xFF) or
+            ((bytes[offset + 1].toInt() and 0xFF) shl 8) or
+            ((bytes[offset + 2].toInt() and 0xFF) shl 16) or
+            ((bytes[offset + 3].toInt() and 0xFF) shl 24)
+}
