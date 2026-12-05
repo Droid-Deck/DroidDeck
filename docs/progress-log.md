@@ -7,7 +7,7 @@ the timeline, then lessons and backlog. Companion to the README (what the app *d
 
 ---
 
-## 2026-12-05 - `feat/neural-upscaler`: brought up to main, test build for the Red Magic (CI running)
+## 2026-12-05 - `feat/neural-upscaler`: brought up to main, installed on the Red Magic; stall fix built
 
 - **Why:** user 12-05 ~17:4x EST: "bring our npu upscaling branch up to main and install it". The branch was 56
   commits behind main. The phone's DroidDeck had been moved to the Preview build of main `423f600d` at 17:45 EST
@@ -17,10 +17,16 @@ the timeline, then lessons and backlog. Companion to the README (what the app *d
   SessionOverlay.kt, strings.xml, droiddeck-game-env, test_game_environment.py (234 tests OK locally, isolated
   env). Main did not touch `tools/bionic-runtime/tool`, so the bionic patch script still applies. Test branch
   `test/neural-upscaler-rm12` = `f80d581e` (merge + the debuggable commit, never merge).
-- **CI:** Build APK 47579062115 (headSha `f80d581e`), Unit tests 47579064807 (headSha `898b6376`), both running.
-- **Next:** sign the pubg variant with the release key (b241ea7d), stage in the phone's Download with sha256,
-  install over the Preview build (same signer, keeps data), check the bridges copy and the DroidDeck-Bionic tool
-  patch, then a short launch check.
+- **CI:** Build APK 47579062115 (headSha `f80d581e`) green, all jobs (skips = the usual cached / PR-only steps);
+  Unit tests 47579064807 (headSha `898b6376`) green.
+- **Installed (Red Magic, 12-05 18:02 EST):** `/sdcard/Download/DroidDeck-upscale-rm12-f80d581e-pubg.apk`, sha256
+  `79242728...`, signer b241ea7d, debuggable; installed base.apk hash == staged; `run-as` works; crash buffer empty
+  after install. DroidDeck-Bionic r104 `proton` + `bionic/launch.sh` on the phone == branch (`edb9c6c6` /
+  `e8890a4f`), 24 bridge DLLs present. Proof level: installed, app not opened, no game run yet.
+- **Stall fix:** committed `69f4d4ad` (GPU waits on a host-set event in the next frame; Full + Lite NPU paths;
+  `DROIDDECK_UPSCALE_NPU_CPU_WAIT=1` = old wait). Compiles clean (glibc build + Android-target clang syntax check).
+  Test branch `test/neural-upscaler-rm12-gpuwait` = `9aa10e10`, Build APK 47579674322 running. Not installed;
+  install = user word.
 - **Resume point:** if the session dies, check the two runs above; `bash /root/src/npu-rm/sign-stage.sh <build run>
   f80d581e` (temp key dir must exist; delete it after signing). Rollback = `/sdcard/Download/DroidDeck-0.7.11-pubg-rollback.apk`
   or the pulled Preview APK `/root/src/npu-rm/installed/now-1745.apk` (`adb install -r`).
