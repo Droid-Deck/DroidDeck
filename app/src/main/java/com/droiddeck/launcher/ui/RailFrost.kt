@@ -108,15 +108,19 @@ internal fun Modifier.focusRoom(): Modifier {
 
 private val FocusRoomMax = 160.dp
 
-internal class RailRoomUse { var taken by mutableStateOf(false) }
+internal class RailRoomUse {
+    val takers = androidx.compose.runtime.mutableStateListOf<Any>()
+    val taken: Boolean get() = takers.isNotEmpty()
+}
 
 internal val LocalRailRoom = androidx.compose.runtime.compositionLocalOf<RailRoomUse?> { null }
 
 @Composable
 internal fun railBottomRoom(): Dp {
     val use = LocalRailRoom.current ?: return 0.dp
-    if (!use.taken) use.taken = true
-    androidx.compose.runtime.DisposableEffect(use) { onDispose { use.taken = false } }
+    val taker = androidx.compose.runtime.remember(use) { Any() }
+    if (use.takers.none { it === taker }) use.takers.add(taker)
+    androidx.compose.runtime.DisposableEffect(use, taker) { onDispose { use.takers.removeAll { it === taker } } }
     return RailFrost.bottomRoom
 }
 
