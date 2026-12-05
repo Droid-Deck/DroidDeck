@@ -210,9 +210,29 @@ class SessionSuspendControllerTest {
         fixture.control.writeText("0")
         fixture.handlerReplaced = true
         fixture.controller.freeze(pageOut = true, spill = true) { }
-        File(fixture.control.parentFile, ".dd-zram.resume.new").mkdirs()
         fixture.controller.resume { assertTrue(it) }
         assertTrue(fixture.restores.isEmpty())
+    }
+
+    @Test fun aSpillThatStartsAfterTheWaitFailsAResumeCountThatCannotBeWritten() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.handlerReplaced = true
+        fixture.controller.freeze(pageOut = true, spill = true) { }
+        File(fixture.control.parentFile, ".dd-zram.resume.new").mkdirs()
+        fixture.controller.resume { assertFalse(it) }
+    }
+
+    @Test fun aSpillThatStartsAfterTheWaitIsReleasedByTheNextCount() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.handlerReplaced = true
+        fixture.controller.freeze(pageOut = true, spill = true) { }
+        fixture.startLateSpill()
+        fixture.controller.resume { assertTrue(it) }
+        fixture.advance(1_000L)
+        assertTrue(File(fixture.control.parentFile, ".dd-zram.restored.$GAME").isFile)
+        assertTrue(fixture.game.threads.none { it.state == 't' || it.state == 'T' })
     }
 
     @Test fun aLateFallbackToZramIsReadBack() {
@@ -744,6 +764,13 @@ class SessionSuspendControllerTest {
         }
 
         fun advance(millis: Long) = sleep(millis)
+
+        // the handler takes the spill request only now, after the controller stopped waiting for it
+        fun startLateSpill() {
+            handlerReplaced = false
+            spilling = true
+            File(control.parentFile, "${control.name}.ack.$GAME").writeText("")
+        }
 
         private fun sleep(millis: Long) {
             now += millis

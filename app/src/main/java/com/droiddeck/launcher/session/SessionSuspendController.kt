@@ -346,9 +346,11 @@ internal class SessionSuspendController(
         }
         // A process that answered 0 paged out to zram instead and has no spill to release. One whose handler
         // started (its acknowledgement is there, still empty) may still be writing: it is waited for like a
-        // spilled one, its acknowledgement kept. One with no acknowledgement at all has no handler and was never held.
+        // spilled one, its acknowledgement kept. One with no acknowledgement may have no handler, or one that has
+        // not got that far: it is not waited for, but stays asked, so a resume count that cannot be written still
+        // fails (a late spill waits for any count other than the one it was asked with).
         val unanswered = targets.filter { (acks[it] ?: -1L) < 0L && ackFile(control, "ack", it).exists() && !isGone(it) }
-        spillAsked = spillAsked.filterNot { it in targets && (acks[it] == 0L || !ackFile(control, "ack", it).exists()) }
+        spillAsked = spillAsked.filterNot { acks[it] == 0L }
         spilledTargets = (spilledTargets + written + unanswered).distinct()
         pagedOutTargets = (pagedOutTargets + targets.filter { acks[it] == 0L }).distinct()
         targets.filterNot { it in unanswered }.forEach { ackFile(control, "ack", it).delete() }
