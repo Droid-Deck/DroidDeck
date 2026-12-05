@@ -43,7 +43,7 @@ static char **clean_env_for_system(char *const envp[]) {
 
 // LD_PRELOAD with every absolute path that is not in the rootfs yet mapped into it. Entries are
 // separated by ':' or ' '. free() the result.
-static char *map_preload_paths(const char *value) {
+static char *map_preload_paths(const char *value, int lse_emu_disabled) {
     if (!value) return NULL;
     size_t cap = strlen(value) + (g_ddnatv_root_len + 1) * 16 + 16;
     char *out = malloc(cap);
@@ -57,6 +57,13 @@ static char *map_preload_paths(const char *value) {
             char entry[PATH_MAX];
             memcpy(entry, p, len);
             entry[len] = '\0';
+            const char *base = strrchr(entry, '/');
+            base = base ? base + 1 : entry;
+            if (lse_emu_disabled && strcmp(base, "liblse_emu.so") == 0) {
+                p += len;
+                if (*p) p++;
+                continue;
+            }
             char buf[PATH_MAX];
             const char *mapped = entry[0] == '/' ? rewrite_path_in_root(entry, buf, sizeof(buf)) : entry;
             size_t mlen = strlen(mapped);
@@ -76,6 +83,7 @@ static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const
     init_ddnatv_hook();
     int count = 0;
     int has_preload = 0;
+    int lse_emu_disabled = 0;
     int has_root = 0;
     int has_tunables = 0;
     int has_path = 0;
@@ -105,6 +113,7 @@ static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const
         switch (e[0]) {
         case 'L':
             if (strncmp(e, "LD_PRELOAD=", 11) == 0) { has_preload = 1; preload_value = e + 11; }
+            else if (strncmp(e, "LSE_EMU=0", 9) == 0 && e[9] == '\0') lse_emu_disabled = 1;
             break;
         case 'G':
             if (strncmp(e, "GLIBC_TUNABLES=", 15) == 0) has_tunables = 1;
@@ -160,7 +169,7 @@ static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const
         if (has_preload && envp[i][0] == 'L' && strncmp(envp[i], "LD_PRELOAD=", 11) == 0) {
             // ld.so opens these itself: the guest's paths are mapped to the rootfs, and the libraries every
             // program loads (DDNATV_PRELOAD) come first
-            char *mapped = map_preload_paths(preload_value);
+            char *mapped = map_preload_paths(preload_value, lse_emu_disabled);
             if (mapped) {
                 size_t chain = g_preload_host ? strlen(g_preload_host) : 0;
                 int has_chain = chain > 0 && strstr(mapped, g_preload_host) != NULL;
