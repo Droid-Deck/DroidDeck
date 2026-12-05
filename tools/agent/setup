@@ -16,6 +16,9 @@ command -v claude >/dev/null || [ -x "$HOME/.local/bin/claude" ] ||
 
 mkdir -p "$HOME/.local/bin"
 for tool in dd-agent dd-lab-build dd-gh-login android-open; do install -m755 "$here/$tool" "$HOME/.local/bin/$tool"; done
+if gh auth status >/dev/null 2>&1 && ! "$here/dd-gh-login" --git; then
+  echo "setup: git could not use the GitHub sign-in; run dd-gh-login --git" >&2
+fi
 # DroidDeck passes the live loopback adb port; a fixed one here would go stale whenever wireless debugging is toggled.
 sed -i 's|ADB_SERIAL=127.0.0.1:5555 |ADB_SERIAL="${ADB_SERIAL:-127.0.0.1:5555}" |' "$HOME/.bashrc" 2>/dev/null || true
 grep -q 'droiddeck-agent-path' "$HOME/.bashrc" 2>/dev/null ||
@@ -63,6 +66,29 @@ if [ ! -x "$sdk/cmdline-tools/latest/bin/sdkmanager" ]; then
   mv "$sdk/cmdline-tools/cmdline-tools" "$sdk/cmdline-tools/latest"
 fi
 export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-arm64
+# Ubuntu's default JDK can be newer than the Gradle wrapper supports, so every shell and Gradle run
+# here uses 17, the SDK above and the qemu-wrapped aapt2, not only dd-lab-build's.
+sed -i '/^# droiddeck-agent-gradle$/,+1d' "$HOME/.bashrc" 2>/dev/null || true
+printf '# droiddeck-agent-gradle\nexport JAVA_HOME=%s ANDROID_HOME="$HOME/android-sdk"\n' "$JAVA_HOME" >> "$HOME/.bashrc"
+mkdir -p "$HOME/.gradle"
+touch "$HOME/.gradle/gradle.properties"
+# Gradle's own settings carry the SDK too, for shells that do not read ~/.bashrc.
+for setting in "org.gradle.java.home=$JAVA_HOME" "android.aapt2FromMavenOverride=$HOME/aapt2/aapt2" "systemProp.android.home=$sdk"; do
+  sed -i "/^${setting%%=*}=/d" "$HOME/.gradle/gradle.properties"
+  echo "$setting" >> "$HOME/.gradle/gradle.properties"
+done
+# The NDK's compilers are x86-64 only, so DroidDeck's native code is left to CI, as dd-lab-build does,
+# and Conscrypt ships no aarch64 Linux library for Robolectric to load.
+mkdir -p "$HOME/.gradle/init.d"
+cat > "$HOME/.gradle/init.d/droiddeck-device.gradle" <<'GRADLE'
+settingsEvaluated { settings ->
+  if (settings.rootProject.name != 'DroidDeck') return
+  gradle.startParameter.excludedTaskNames += ':app:buildVkBridgeServer'
+  gradle.allprojects {
+    tasks.withType(org.gradle.api.tasks.testing.Test).configureEach { systemProperty 'robolectric.conscryptMode', 'OFF' }
+  }
+}
+GRADLE
 (set +o pipefail; yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null)
 "$sdk/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;35.0.0" >/dev/null
 

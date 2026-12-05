@@ -55,17 +55,6 @@
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG Uyarlanabilir %1$d</string>
     <string name="lsfg_needs_steam">Steam\'de Lossless Scaling gerekli</string>
-    <string name="lsfg_needs_install">Lossless Scaling\'i Steam\'den yükleyin veya Lossless.dll dosyasını içe aktarın</string>
-    <string name="lsfg_import">Lossless.dll içe aktar…</string>
-    <string name="lsfg_using_steam">Steam\'deki kopya kullanılıyor</string>
-    <string name="lsfg_using_import">İçe aktarılan kopya kullanılıyor</string>
-    <string name="lsfg_pick_title">Lossless.dll seçin</string>
-    <string name="lsfg_imported">Lossless.dll içe aktarıldı</string>
-    <string name="lsfg_import_unchanged">Bu Lossless.dll zaten kullanılıyor</string>
-    <string name="lsfg_import_not_owned">Bu Steam hesabı Lossless Scaling\'e sahip değil</string>
-    <string name="lsfg_import_invalid">Bu dosya Lossless Scaling\'in Lossless.dll dosyası değil</string>
-    <string name="lsfg_import_failed">Bu Lossless.dll ile LSFG hazırlanamadı</string>
-    <string name="lsfg_problem_missing">LSFG için Steam\'den Lossless Scaling veya içe aktarılmış bir Lossless.dll gerekir</string>
     <string name="lsfg_problem_failed">LSFG, gölgelendiricilerini Lossless.dll dosyasından hazırlayamadı</string>
     <string name="hud_fg_unsupported">%1$s: desteklenmiyor</string>
     <string name="hud_fg_failed">%1$s: motor hatası</string>
@@ -1171,6 +1160,11 @@
     <string name="agent_tools_missing">Ajan araçları yüklenmedi: %1$s</string>
     <string name="agent_unqueue">Gönderme</string>
     <string name="agent_attach">Ekle</string>
+    <string name="agent_attach_files">Dosyalar</string>
+    <string name="agent_photos_allow">Fotoğraflara erişime izin ver</string>
+    <string name="agent_photos_more">Daha fazla fotoğraf seç</string>
+    <string name="agent_photos_empty">Henüz fotoğraf yok</string>
+    <string name="agent_keyboard">Klavye</string>
     <string name="agent_remove_attachment">Kaldır</string>
     <string name="agent_model_default">Varsayılan</string>
     <string name="agent_effort">Akıl yürütme çabası</string>
@@ -3220,9 +3214,11 @@
     <string name="stores_storage_low">Yetersiz alan (%1$s boş, %2$s gerekli)</string>
     <string name="stores_target_free_unknown">Boş alan bilinmiyor</string>
     <string name="display_picture_position">Görüntü konumu</string>
+    <string name="display_picture_position_landscape">Görüntü konumu (Yatay)</string>
+    <string name="display_picture_position_portrait">Görüntü konumu (Dikey)</string>
     <string name="display_position_top">Üst</string>
     <string name="display_position_bottom">Alt</string>
-    <string name="display_position_center">Orta (varsayılan)</string>
+    <string name="display_position_center">Orta</string>
     <string name="display_position_left">Sol</string>
     <string name="display_position_right">Sağ</string>
     <string name="setup_tab_storage">Depolama</string>
@@ -4174,4 +4170,6 @@
     <string name="glasses_shortcut_group">Oyun içi kısayol</string>
     <string name="glasses_show_shortcut">Smart Glasses kısayolunu göster</string>
     <string name="glasses_show_shortcut_hint">Oyun üzerinde yüzen Smart Glasses düğmesini göster.</string>
+    <string name="display_filter_game_profile">%1$s profili kullanılıyor: %2$s</string>
+    <string name="display_filter_default_profile">Varsayılan profil kullanılıyor: %1$s</string>
 </resources>

@@ -125,6 +125,12 @@ download plus two copies of the largest container, and each container is deleted
 The download has no control channel: cancelling kills it and the next attempt starts that
 container from zero.
 
+`droiddeck-legacy-offer-parent.patch` keeps an entitlement whose `satisfiedByProductId` is a GUID.
+A purchased original Xbox or Xbox 360 title names its marketplace offer there (Red Faction II did),
+not a Store product, so it is not a subscription plan; the backend dropped the whole row as malformed
+and the game never reached the library. The row keeps its own status, trial, sharing and expiry
+checks, and any other parent that is not a product id is still rejected.
+
 `droiddeck-msixvc2.patch` installs MSIXVC2 packages, the format Xbox 360 backward-compatible
 titles ship in. The package Windows Update serves is only an index (`XboxPackage.cbor`, chunk and
 file tables); the files are encrypted, Brotli-compressed segments inside `.box` blobs on the Xbox

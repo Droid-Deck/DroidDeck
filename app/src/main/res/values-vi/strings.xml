@@ -55,17 +55,6 @@
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG thích ứng %1$d</string>
     <string name="lsfg_needs_steam">Cần Lossless Scaling trên Steam</string>
-    <string name="lsfg_needs_install">Cài Lossless Scaling trong Steam hoặc nhập Lossless.dll</string>
-    <string name="lsfg_import">Nhập Lossless.dll…</string>
-    <string name="lsfg_using_steam">Đang dùng bản sao từ Steam</string>
-    <string name="lsfg_using_import">Đang dùng bản đã nhập</string>
-    <string name="lsfg_pick_title">Chọn Lossless.dll</string>
-    <string name="lsfg_imported">Đã nhập Lossless.dll</string>
-    <string name="lsfg_import_unchanged">Lossless.dll này đã đang được dùng</string>
-    <string name="lsfg_import_not_owned">Tài khoản Steam này không sở hữu Lossless Scaling</string>
-    <string name="lsfg_import_invalid">Tệp này không phải là Lossless.dll của Lossless Scaling</string>
-    <string name="lsfg_import_failed">Không thể chuẩn bị LSFG từ Lossless.dll này</string>
-    <string name="lsfg_problem_missing">LSFG cần Lossless Scaling từ Steam hoặc một Lossless.dll đã nhập</string>
     <string name="lsfg_problem_failed">LSFG không thể chuẩn bị shader từ Lossless.dll</string>
     <string name="hud_fg_unsupported">%1$s: không hỗ trợ</string>
     <string name="hud_fg_failed">%1$s: engine lỗi</string>
@@ -1176,6 +1165,11 @@
     <string name="agent_tools_missing">Chưa cài công cụ của tác tử: %1$s</string>
     <string name="agent_unqueue">Không gửi</string>
     <string name="agent_attach">Đính kèm</string>
+    <string name="agent_attach_files">Tệp</string>
+    <string name="agent_photos_allow">Cho phép truy cập ảnh</string>
+    <string name="agent_photos_more">Chọn thêm ảnh</string>
+    <string name="agent_photos_empty">Chưa có ảnh</string>
+    <string name="agent_keyboard">Bàn phím</string>
     <string name="agent_remove_attachment">Xóa</string>
     <string name="agent_model_default">Mặc định</string>
     <string name="agent_effort">Mức độ lập luận</string>
@@ -3191,9 +3185,11 @@
     <string name="stores_hltb_hours">%1$s giờ</string>
     <string name="stores_hltb_minutes">%1$d phút</string>
     <string name="display_picture_position">Vị trí ảnh</string>
+    <string name="display_picture_position_landscape">Vị trí ảnh (Ngang)</string>
+    <string name="display_picture_position_portrait">Vị trí ảnh (Dọc)</string>
     <string name="display_position_top">Trên</string>
     <string name="display_position_bottom">Dưới</string>
-    <string name="display_position_center">Giữa (mặc định)</string>
+    <string name="display_position_center">Giữa</string>
     <string name="display_position_left">Trái</string>
     <string name="display_position_right">Phải</string>
     <string name="setup_tab_storage">Lưu trữ</string>
@@ -4144,4 +4140,6 @@
     <string name="glasses_shortcut_group">Lối tắt trong trò chơi</string>
     <string name="glasses_show_shortcut">Hiển thị lối tắt Smart Glasses</string>
     <string name="glasses_show_shortcut_hint">Hiển thị nút Smart Glasses nổi phía trên trò chơi.</string>
+    <string name="display_filter_game_profile">Đang dùng hồ sơ %1$s: %2$s</string>
+    <string name="display_filter_default_profile">Đang dùng hồ sơ mặc định: %1$s</string>
 </resources>

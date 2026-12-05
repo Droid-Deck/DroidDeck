@@ -36,6 +36,13 @@ object OnScreenLayout {
     fun elements(context: Context, saved: SavedInputLayout?, width: Int, height: Int, safe: Rect,
         buttonsOnly: Boolean = false, dock: Dock? = null, rearButtons: Boolean? = null,
         trackpads: Boolean? = null): List<InputSurfaceElement> {
+        val placed = placeElements(context, saved, width, height, safe, buttonsOnly, dock, rearButtons, trackpads)
+        // Below the game a stick covers nothing, so it keeps its base in view instead of appearing only under the thumb.
+        return if (dock == null) placed else placed.map { if (it.kind == InputElementKind.STICK) it.copy(hideWhenIdle = false) else it }
+    }
+
+    private fun placeElements(context: Context, saved: SavedInputLayout?, width: Int, height: Int, safe: Rect,
+        buttonsOnly: Boolean, dock: Dock?, rearButtons: Boolean?, trackpads: Boolean?): List<InputSurfaceElement> {
         if (saved == null) return emptyList()
         if (width <= 0 || height <= 0) return saved.elements
         val layout = oriented(saved, dock?.portrait ?: (height > width))

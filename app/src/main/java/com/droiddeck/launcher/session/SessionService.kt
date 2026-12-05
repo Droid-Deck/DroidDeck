@@ -394,8 +394,10 @@ class SessionService : Service() {
         SessionState.program = intent?.getStringExtra(EXTRA_PROGRAM)
         SessionState.programArgs = intent?.getStringArrayExtra(EXTRA_PROGRAM_ARGS)?.toList().orEmpty()
         SessionState.steamUi = intent?.getStringExtra(EXTRA_STEAM_UI)
-        SessionState.steamUrl = intent?.getStringExtra(EXTRA_STEAM_URL)
-        val steamUrlGameId = SessionState.steamUrl
+        val launchSteamUrl = intent?.getStringExtra(EXTRA_STEAM_URL)
+        val frontendSteamGame = intent?.getBooleanExtra(EXTRA_FRONTEND_STEAM_GAME, false) == true
+        SessionState.steamUrl = launchSteamUrl
+        val steamUrlGameId = launchSteamUrl
             ?.let { url ->
                 when {
                     url.startsWith(GAME_URL_PREFIX) ->
@@ -426,6 +428,11 @@ class SessionService : Service() {
                 ++sessionGen
             }
         }
+        val trimGen = gen
+        PageCacheTrim.start(
+            roots = { listOfNotNull(File(filesDir, "linuxfs"), GameStorage.effective(applicationContext)?.let { File(it.path) }).filter(File::isDirectory) },
+            alive = { SessionState.running && sessionGen == trimGen },
+        )
         if (SessionState.stopRequested) {
             stopSession(0)
             return START_NOT_STICKY
@@ -447,7 +454,7 @@ class SessionService : Service() {
         Thread({
             OrphanReaper.reap("session starting")
             ProtonExtras.awaitReplacement(120_000)
-            runSession(gen)
+            runSession(gen, launchSteamUrl, frontendSteamGame)
         }, "session-start").start()
         return START_NOT_STICKY
     }
@@ -500,7 +507,7 @@ class SessionService : Service() {
     }
 
 
-    private fun runSession(gen: Int) {
+    private fun runSession(gen: Int, launchSteamUrl: String?, frontendSteamGame: Boolean) {
         SessionPrefs.ensurePowerVrAutoDriversAfterGpuQuery(this)
         if (!com.droiddeck.launcher.core.DeviceSupport.adreno()) {
             com.droiddeck.launcher.gpu.VulkanInfo.query()["api"]?.let { SessionPrefs.setHostVulkanApi(this, it) }
@@ -555,9 +562,10 @@ class SessionService : Service() {
                 return
             }
         }
-        val agentEnvironment = runCatching { com.droiddeck.launcher.agent.AgentEnv.beginSession(this) }
+        val nextAgentEnvironment = runCatching { com.droiddeck.launcher.agent.AgentEnv.beginSession(this) }
             .onFailure { Log.w(TAG, "agent environment skipped", it) }
-            .getOrDefault(emptyList())
+        val agentEnvironment = nextAgentEnvironment.getOrDefault(emptyList())
+        val customEnvironment = extraEnv()
         try {
             if (systemVulkan) {
                 SystemVulkanDriver.prepare(this)
@@ -614,6 +622,9 @@ class SessionService : Service() {
         val size = SessionState.outputSize
         val guest = ArrayList<String>()
         val steamHere = SessionState.mode == MODE_STEAM || SessionState.mode == MODE_DESKTOP
+        runCatching { SessionEvents.step("components-xbox") { XboxBackCompatComponents.ensure(this) } }
+            .onSuccess { if (it != null) Log.i(TAG, it) }
+            .onFailure { Log.w(TAG, "original Xbox components", it) }
         runCatching { SessionEvents.step("components-republish") { ComponentsManager.republish(this) } }
             .onSuccess { if (it) Log.i(TAG, "component selections published for the installed Proton builds") }
             .onFailure { Log.w(TAG, "component selections", it) }
@@ -623,7 +634,7 @@ class SessionService : Service() {
                 .onFailure { Log.w(TAG, "forced components", it) }
         }
         try {
-            SessionEvents.step("client-environment") { addClientEnvironment(guest, steamHere, agentEnvironment) }
+            SessionEvents.step("client-environment") { addClientEnvironment(guest, steamHere, agentEnvironment, customEnvironment) }
         } catch (e: IllegalStateException) {
             Log.e(TAG, "Could not resolve the selected Linux Vulkan driver", e)
             failSession(gen, "VULKAN_DRIVER_UNAVAILABLE", e.message ?: "Selected Linux Vulkan driver is unavailable", -1)
@@ -708,15 +719,28 @@ class SessionService : Service() {
         // this session's worker number: the shared field may be a newer session's by the time it is used
         var ownWorkers = 0
         if (com.droiddeck.launcher.runtime.GuestWorkers.enabled(this)) {
+            val fenceWorker = com.droiddeck.launcher.runtime.FrameAcquireWorkerProbe
+            val preparedFence = if (steamHere && !systemVulkan && !VenusComponent.wanted(this) &&
+                SessionPrefs.zeroCopy(this, MODE_STEAM) && SessionPrefs.producerAcquireFences(this) &&
+                nextAgentEnvironment.isSuccess && fenceWorker.validEnvironment(agentEnvironment, customEnvironment)
+            ) fenceWorker.prepare(this, launchSteamUrl, frontendSteamGame) else null
+            var fenceArmed = false
             // Under the lock a stop takes its number with: a stop either comes first (and this session
             // starts no workers) or owns them
             ownWorkers = synchronized(stopLock) {
                 if (gen != sessionGen || !SessionState.running) 0
-                else com.droiddeck.launcher.runtime.GuestWorkers.serve(this).also { guestWorkerSession = it }
+                else com.droiddeck.launcher.runtime.GuestWorkers.serve(this).also {
+                    guestWorkerSession = it
+                    if (preparedFence != null) fenceArmed = fenceWorker.arm(it, preparedFence)
+                }
             }
             if (ownWorkers > 0) {
                 guest.add("DD_SPAWN=" + com.droiddeck.launcher.runtime.GuestWorkers.socketName(this))
                 guest.add("DD_SPAWN_SESSION=$ownWorkers")
+                if (fenceArmed) {
+                    guest.add(fenceWorker.GAMESCOPE_ENABLE)
+                    guest.add(fenceWorker.GAME_ENABLE)
+                }
             }
         }
         // Proton builds up to 11.12 report X11 text fields under this name.
@@ -738,7 +762,7 @@ class SessionService : Service() {
         val desktopGuest = ArrayList(guest)
         guest.add(LinuxRuntime.SESSION_SCRIPT)
         guest.add(SessionState.mode)
-        if (SessionState.mode == MODE_STEAM) SessionState.steamUrl?.takeIf { it.startsWith("steam://") }?.let {
+        if (SessionState.mode == MODE_STEAM) launchSteamUrl?.takeIf { it.startsWith("steam://") }?.let {
             guest.add(it)
             Log.i(TAG, "steam: handing the client $it")
         }
@@ -921,11 +945,15 @@ class SessionService : Service() {
             return
         }
         if (gen == sessionGen && SessionState.running) {
+            val workers = ownWorkers
             suspendController = SessionSuspendController(
                 sessionRoot = { sessionPid },
+                // Programs handed off to worker processes are not descendants of the session root, and
+                // the clock shift applied at resume would move their monotonic time backwards.
                 helperRoots = {
                     components.mapNotNull { it.suspendPid().takeIf { pid -> pid > 1 } } +
-                        listOfNotNull(BottomDesktop.suspendPid.takeIf { it > 1 })
+                        listOfNotNull(BottomDesktop.suspendPid.takeIf { it > 1 }) +
+                        (if (workers > 0) com.droiddeck.launcher.runtime.GuestWorkers.guestPids(workers) else emptyList())
                 },
                 suspendAudio = {
                     if (!pulse.setSinkSuspended(true)) Log.w(TAG, "could not suspend audio sink")
@@ -1017,7 +1045,8 @@ class SessionService : Service() {
         return com.droiddeck.launcher.input.GesturePrefs.read(this, game).relativeMouseMode
     }
 
-    private fun addClientEnvironment(guest: MutableList<String>, steamHere: Boolean, agentEnvironment: List<String>) {
+    private fun addClientEnvironment(guest: MutableList<String>, steamHere: Boolean,
+                                     agentEnvironment: List<String>, customEnvironment: List<String>) {
         guest.add("/usr/bin/env")
         guest.add("-i")
         guest.add("DROIDDECK_BWRAP_SOCKET=" + com.droiddeck.launcher.runtime.BwrapSpawner.socket(this))
@@ -1135,7 +1164,7 @@ class SessionService : Service() {
             guest.add("DD_ZRAM=1")
         }
         guest.add("AUDIO_DIRECT_DECAY=0")
-        val extra = extraEnv() + agentEnvironment
+        val extra = customEnvironment + agentEnvironment
         guest.addAll(TurnipEnvironment.gameEnvironment(tuOverride, tuDriver, SessionPrefs.tuSysmem(this), extra))
         if (extra.none { it.startsWith("MESA_NO_ERROR=") }) guest.add("${GAME_PREFIX}MESA_NO_ERROR=")
         extra.forEach { guest.add(it) }
@@ -2755,6 +2784,9 @@ class SessionService : Service() {
         const val EXTRA_PROGRAM_ARGS = "programArgs"
         const val EXTRA_STEAM_UI = "steamUi"
         const val EXTRA_STEAM_URL = "steamUrl"
+        // Set by the first-party Library play action on the private SessionActivity/Service path.
+        // Never copied from an exported intent or Agent command.
+        internal const val EXTRA_FRONTEND_STEAM_GAME = "com.droiddeck.launcher.FRONTEND_STEAM_GAME"
         const val EXTRA_GAME_ID = "gameId"
 
         fun start(
@@ -2762,6 +2794,7 @@ class SessionService : Service() {
             steamUi: String? = null, steamUrl: String? = null, programArgs: Array<String>? = null,
             gameId: String? = null,
             displayId: Int = Display.DEFAULT_DISPLAY,
+            frontendSteamGame: Boolean = false,
         ) {
             SteamClientPrefetch.cancel()
             SessionState.activityDisplayId = displayId
@@ -2772,6 +2805,7 @@ class SessionService : Service() {
             if (programArgs != null) intent.putExtra(EXTRA_PROGRAM_ARGS, programArgs)
             if (steamUi != null) intent.putExtra(EXTRA_STEAM_UI, steamUi)
             if (steamUrl != null) intent.putExtra(EXTRA_STEAM_URL, steamUrl)
+            if (frontendSteamGame) intent.putExtra(EXTRA_FRONTEND_STEAM_GAME, true)
             if (gameId != null) intent.putExtra(EXTRA_GAME_ID, gameId)
             if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent)
             else context.startService(intent)

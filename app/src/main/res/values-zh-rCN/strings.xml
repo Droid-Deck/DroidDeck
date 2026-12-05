@@ -55,17 +55,6 @@
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG 自适应 %1$d</string>
     <string name="lsfg_needs_steam">需要 Steam 上的 Lossless Scaling</string>
-    <string name="lsfg_needs_install">请在 Steam 中安装 Lossless Scaling，或导入 Lossless.dll</string>
-    <string name="lsfg_import">导入 Lossless.dll…</string>
-    <string name="lsfg_using_steam">正在使用 Steam 中的副本</string>
-    <string name="lsfg_using_import">正在使用已导入的副本</string>
-    <string name="lsfg_pick_title">选择 Lossless.dll</string>
-    <string name="lsfg_imported">Lossless.dll 已导入</string>
-    <string name="lsfg_import_unchanged">该 Lossless.dll 已在使用中</string>
-    <string name="lsfg_import_not_owned">此 Steam 账户未拥有 Lossless Scaling</string>
-    <string name="lsfg_import_invalid">该文件不是 Lossless Scaling 的 Lossless.dll</string>
-    <string name="lsfg_import_failed">无法由此 Lossless.dll 准备 LSFG</string>
-    <string name="lsfg_problem_missing">LSFG 需要 Steam 上的 Lossless Scaling 或已导入的 Lossless.dll</string>
     <string name="lsfg_problem_failed">LSFG 无法从 Lossless.dll 准备其着色器</string>
     <string name="hud_fg_unsupported">%1$s：不支持</string>
     <string name="hud_fg_failed">%1$s：引擎失败</string>
@@ -1259,6 +1248,11 @@
     <string name="agent_tools_missing">智能体工具未安装：%1$s</string>
     <string name="agent_unqueue">不发送</string>
     <string name="agent_attach">添加附件</string>
+    <string name="agent_attach_files">文件</string>
+    <string name="agent_photos_allow">允许访问照片</string>
+    <string name="agent_photos_more">选择更多照片</string>
+    <string name="agent_photos_empty">还没有照片</string>
+    <string name="agent_keyboard">键盘</string>
     <string name="agent_remove_attachment">移除</string>
     <string name="agent_model_default">默认</string>
     <string name="agent_effort">推理强度</string>
@@ -3191,9 +3185,11 @@
     <string name="drawer_component_downloads_hint">下载内容与“组件”页面共享。在上方选择已下载的版本，即可在下次启动游戏时使用。</string>
     <string name="drawer_component_choose_download">选择要下载的版本</string>
     <string name="display_picture_position">画面位置</string>
+    <string name="display_picture_position_landscape">画面位置（横屏）</string>
+    <string name="display_picture_position_portrait">画面位置（竖屏）</string>
     <string name="display_position_top">置顶</string>
     <string name="display_position_bottom">置底</string>
-    <string name="display_position_center">居中（默认）</string>
+    <string name="display_position_center">居中</string>
     <string name="display_position_left">左侧</string>
     <string name="display_position_right">右侧</string>
     <string name="setup_tab_storage">存储</string>
@@ -4142,4 +4138,6 @@
     <string name="glasses_shortcut_group">游戏内快捷方式</string>
     <string name="glasses_show_shortcut">显示 Smart Glasses 快捷方式</string>
     <string name="glasses_show_shortcut_hint">在游戏画面上显示悬浮的 Smart Glasses 按钮。</string>
+    <string name="display_filter_game_profile">正在使用 %1$s 配置：%2$s</string>
+    <string name="display_filter_default_profile">正在使用默认配置：%1$s</string>
 </resources>

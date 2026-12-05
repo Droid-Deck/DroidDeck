@@ -55,17 +55,6 @@
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG แบบปรับอัตโนมัติ %1$d</string>
     <string name="lsfg_needs_steam">ต้องมี Lossless Scaling บน Steam</string>
-    <string name="lsfg_needs_install">ติดตั้ง Lossless Scaling ใน Steam หรือนำเข้า Lossless.dll</string>
-    <string name="lsfg_import">นำเข้า Lossless.dll…</string>
-    <string name="lsfg_using_steam">ใช้ชุดที่มาจาก Steam</string>
-    <string name="lsfg_using_import">ใช้ชุดที่นำเข้ามา</string>
-    <string name="lsfg_pick_title">เลือก Lossless.dll</string>
-    <string name="lsfg_imported">นำเข้า Lossless.dll แล้ว</string>
-    <string name="lsfg_import_unchanged">Lossless.dll นี้ถูกใช้งานอยู่แล้ว</string>
-    <string name="lsfg_import_not_owned">บัญชี Steam นี้ไม่ได้เป็นเจ้าของ Lossless Scaling</string>
-    <string name="lsfg_import_invalid">ไฟล์นี้ไม่ใช่ Lossless.dll ของ Lossless Scaling</string>
-    <string name="lsfg_import_failed">ไม่สามารถเตรียม LSFG จาก Lossless.dll นี้ได้</string>
-    <string name="lsfg_problem_missing">LSFG ต้องใช้ Lossless Scaling จาก Steam หรือ Lossless.dll ที่นำเข้ามา</string>
     <string name="lsfg_problem_failed">LSFG ไม่สามารถเตรียมเชดเดอร์จาก Lossless.dll ได้</string>
     <string name="hud_fg_unsupported">%1$s: ไม่รองรับ</string>
     <string name="hud_fg_failed">%1$s: เอนจินล้มเหลว</string>
@@ -1176,6 +1165,11 @@
     <string name="agent_tools_missing">ยังไม่ได้ติดตั้งเครื่องมือของเอเจนต์: %1$s</string>
     <string name="agent_unqueue">ไม่ต้องส่ง</string>
     <string name="agent_attach">แนบ</string>
+    <string name="agent_attach_files">ไฟล์</string>
+    <string name="agent_photos_allow">อนุญาตให้เข้าถึงรูปภาพ</string>
+    <string name="agent_photos_more">เลือกรูปภาพเพิ่ม</string>
+    <string name="agent_photos_empty">ยังไม่มีรูปภาพ</string>
+    <string name="agent_keyboard">แป้นพิมพ์</string>
     <string name="agent_remove_attachment">นำออก</string>
     <string name="agent_model_default">ค่าเริ่มต้น</string>
     <string name="agent_effort">ระดับการใช้เหตุผล</string>
@@ -3191,9 +3185,11 @@
     <string name="stores_hltb_hours">%1$s ชม.</string>
     <string name="stores_hltb_minutes">%1$d นาที</string>
     <string name="display_picture_position">ตำแหน่งภาพ</string>
+    <string name="display_picture_position_landscape">ตำแหน่งภาพ (แนวนอน)</string>
+    <string name="display_picture_position_portrait">ตำแหน่งภาพ (แนวตั้ง)</string>
     <string name="display_position_top">บน</string>
     <string name="display_position_bottom">ล่าง</string>
-    <string name="display_position_center">กลาง (ค่าเริ่มต้น)</string>
+    <string name="display_position_center">กลาง</string>
     <string name="display_position_left">ซ้าย</string>
     <string name="display_position_right">ขวา</string>
     <string name="setup_tab_storage">พื้นที่จัดเก็บ</string>
@@ -4144,4 +4140,6 @@
     <string name="glasses_shortcut_group">ทางลัดในเกม</string>
     <string name="glasses_show_shortcut">แสดงทางลัด Smart Glasses</string>
     <string name="glasses_show_shortcut_hint">แสดงปุ่ม Smart Glasses แบบลอยทับบนเกม</string>
+    <string name="display_filter_game_profile">ใช้โปรไฟล์ %1$s: %2$s</string>
+    <string name="display_filter_default_profile">ใช้โปรไฟล์เริ่มต้น: %1$s</string>
 </resources>
