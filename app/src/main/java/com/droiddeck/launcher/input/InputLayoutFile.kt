@@ -32,9 +32,13 @@ internal object InputLayoutFile {
     /** Whether [parse] keeps a binding with this name. */
     internal fun knows(binding: String) = binding in CODES
 
+    /** Winlator lays out every .icp for a landscape screen, whichever way the device is held when it is read or written. */
+    internal fun landscape(width: Int, height: Int) = if (height > width) height to width else width to height
+
     fun fileName(layout: SavedInputLayout) = layout.name.replace(Regex("[^A-Za-z0-9 _.-]"), "_").trim().ifEmpty { "droiddeck-layout" } + ".icp"
 
-    fun export(layout: SavedInputLayout, bindings: SavedInputBindings?, width: Int, height: Int): String? {
+    fun export(layout: SavedInputLayout, bindings: SavedInputBindings?, screenWidth: Int, screenHeight: Int): String? {
+        val (width, height) = landscape(screenWidth, screenHeight)
         val snap = width.coerceAtLeast(1) / 100f
         val elements = JSONArray()
         for (e in layout.elements) {
@@ -116,7 +120,8 @@ internal object InputLayoutFile {
     }
 
     fun import(context: Context, raw: String, fallbackName: String, screen: InputLayoutScreen, style: InputSurfaceStyle,
-        width: Int, height: Int, density: Float, id: String = newInputId()): Pair<SavedInputLayout, SavedInputBindings>? {
+        screenWidth: Int, screenHeight: Int, density: Float, id: String = newInputId()): Pair<SavedInputLayout, SavedInputBindings>? {
+        val (width, height) = landscape(screenWidth, screenHeight)
         val keys = parse(raw, width, density)?.takeIf { it.isNotEmpty() } ?: return null
         val converted = runCatching { LegacyScreenKeyMigration.convert(context, keys, width, height, density) }.getOrNull() ?: return null
         val name = runCatching { JSONObject(raw).optString("name") }.getOrNull().orEmpty().trim().take(80).ifEmpty { fallbackName.trim().take(80) }

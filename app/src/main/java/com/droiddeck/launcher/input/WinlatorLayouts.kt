@@ -101,9 +101,10 @@ object WinlatorLayouts {
     }.lowercase().replaceFirstChar { it.uppercase() }.take(80)
 
     /** Converts an `.icp` file for a [width]×[height] screen into a layout and the actions of its controls. */
-    fun import(raw: String, fallbackName: String, screen: InputLayoutScreen, width: Int, height: Int,
+    fun import(raw: String, fallbackName: String, screen: InputLayoutScreen, screenWidth: Int, screenHeight: Int,
         id: String = newInputId(), bindingsId: String = newInputId()): Pair<SavedInputLayout, SavedInputBindings>? = runCatching {
         require(raw.length <= 1_000_000)
+        val (width, height) = InputLayoutFile.landscape(screenWidth, screenHeight)
         val doc = JSONObject(raw)
         val source = doc.getJSONArray("elements")
         val aspect = (width.coerceAtLeast(1).toFloat() / height.coerceAtLeast(1)).coerceIn(.05f, 20f)

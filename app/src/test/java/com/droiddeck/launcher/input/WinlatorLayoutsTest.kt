@@ -32,6 +32,17 @@ class WinlatorLayoutsTest {
         assertFalse(WinlatorLayouts.isIcp("not json"))
     }
 
+    @Test fun aLayoutImportedInPortraitMatchesTheLandscapeImport() {
+        val landscape = WinlatorLayouts.import(profile, "x", InputLayoutScreen.MAIN, 2400, 1080, id = "l", bindingsId = "b")!!
+        val portrait = WinlatorLayouts.import(profile, "x", InputLayoutScreen.MAIN, 1080, 2400, id = "l", bindingsId = "b")!!
+        assertEquals(2400f / 1080f, portrait.first.aspect, .001f)
+        assertEquals(landscape.first.elements.map { it.copy(id = "") }, portrait.first.elements.map { it.copy(id = "") })
+        val exported = InputLayoutFile.export(landscape.first, landscape.second, 1000, 600)!!
+        assertEquals(exported, InputLayoutFile.export(landscape.first, landscape.second, 600, 1000))
+        val back = InputLayoutFile.import(context, exported, "x", InputLayoutScreen.MAIN, InputSurfaceStyle(), 600, 1000, 2f)!!
+        assertTrue(back.first.aspect > 1f)
+    }
+
     @Test fun convertsEachKindOfControl() {
         val (layout, bindings) = WinlatorLayouts.import(profile, "fallback", InputLayoutScreen.MAIN, 2400, 1080)!!
         assertEquals("Shooter", layout.name)
