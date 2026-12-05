@@ -244,11 +244,10 @@ class WirelessAdbPairingService : Service() {
                 .setOnlyAlertOnce(true)
                 .addAction(Notification.Action.Builder(null, getString(R.string.common_cancel), cancel).build())
             is Stage.CodeNeeded -> {
-                val text = stage.error ?: getString(R.string.adbpair_code_hint)
                 val keys = pairingKeypad()
                 builder
                     .setContentTitle(getString(if (stage.error == null) R.string.adbpair_title_code else R.string.adbpair_title_retry))
-                    .setContentText(text)
+                    .setContentText(stage.error)
                     .setContentIntent(null)
                     .setStyle(Notification.DecoratedCustomViewStyle())
                     .setCustomBigContentView(keys)
