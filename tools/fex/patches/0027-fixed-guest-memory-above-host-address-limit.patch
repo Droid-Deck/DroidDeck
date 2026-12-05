@@ -13,15 +13,15 @@ writes to code in them invalidate translated blocks.
 Builds on StonkGuy's anti-cheat emulation from https://github.com/StonkGuy/FEX (eac-2611, MIT).
 ---
  Source/Tools/LinuxEmulation/CMakeLists.txt    |    1 +
- .../LinuxSyscalls/GuestHighMemory.cpp         | 2531 +++++++++++++++++
- .../LinuxSyscalls/GuestHighMemory.h           |   61 +
+ .../LinuxSyscalls/GuestHighMemory.cpp         | 2679 +++++++++++++++++
+ .../LinuxSyscalls/GuestHighMemory.h           |   64 +
  .../LinuxSyscalls/SignalDelegator.cpp         |    5 +
  .../LinuxEmulation/LinuxSyscalls/Syscalls.cpp |   53 +-
  .../LinuxSyscalls/Syscalls/Memory.cpp         |   30 +
  .../LinuxSyscalls/SyscallsSMCTracking.cpp     |   61 +-
  .../LinuxSyscalls/ThreadManager.cpp           |    2 +
  .../LinuxSyscalls/ThreadManager.h             |   34 +
- 9 files changed, 2748 insertions(+), 30 deletions(-)
+ 9 files changed, 2899 insertions(+), 30 deletions(-)
  create mode 100644 Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
  create mode 100644 Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
 
@@ -39,10 +39,10 @@ index 3f02104..acf4c4c 100644
    LinuxSyscalls/SyscallsVMATracking.cpp
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
 new file mode 100644
-index 0000000..c81a146
+index 0000000..60cd21c
 --- /dev/null
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
-@@ -0,0 +1,2531 @@
+@@ -0,0 +1,2679 @@
 +#include "LinuxSyscalls/GuestHighMemory.h"
 +#include "LinuxSyscalls/Syscalls.h"
 +#include "LinuxSyscalls/SignalDelegator.h"
@@ -1577,9 +1577,29 @@ index 0000000..c81a146
 +    return 0;
 +  }
 +
++  template<typename Fn>
++  bool WithStableMapping(uint64_t Address, Fn&& Body) {
++    auto* Thread =
++      Count.load(std::memory_order_relaxed) != 0 && Contains(Address) ? FEX::HLE::ThreadManager::GetCurrentThreadObject() : nullptr;
++    if (Thread == nullptr || Thread->HighMemoryTrap.Mappings.Held) {
++      return Body();
++    }
++    MappingHold Hold {Thread->HighMemoryTrap.Mappings};
++    return Body();
++  }
++
 +  bool CopyToGuest(uint64_t Address, const void* Value, uint64_t Size) {
-+    uint64_t Host {};
-+    return TranslateRange(Address, Size, &Host) && FaultSafeUserMemAccess::CopyToUser(reinterpret_cast<void*>(Host), Value, Size) == 0;
++    return WithStableMapping(Address, [&] {
++      uint64_t Host {};
++      return TranslateRange(Address, Size, &Host) && FaultSafeUserMemAccess::CopyToUser(reinterpret_cast<void*>(Host), Value, Size) == 0;
++    });
++  }
++
++  bool CopyFromGuest(void* Value, uint64_t Address, uint64_t Size) {
++    return WithStableMapping(Address, [&] {
++      uint64_t Host {};
++      return TranslateRange(Address, Size, &Host) && FaultSafeUserMemAccess::CopyFromUser(Value, reinterpret_cast<const void*>(Host), Size) == 0;
++    });
 +  }
 +
 +  uint64_t TranslateMessages(uint64_t* Args, bool Received, ArgumentStorage* Storage) {
@@ -1855,6 +1875,16 @@ index 0000000..c81a146
 +    return ToGuest(Object);
 +  }
 +
++  uint64_t GuestObject(uint64_t Object) {
++    if (IoCopyCount.load(std::memory_order_acquire) != 0) {
++      auto lk = FEXCore::MaskSignalsAndLockMutex(IoCopyMutex, ~HeldSignalMask());
++      if (const auto* Copy = FindIoCopyLocked(Object)) {
++        return Copy->Guest;
++      }
++    }
++    return ToGuest(Object);
++  }
++
 +  uint64_t CancelTarget(uint64_t Context, uint64_t Guest, uint64_t Host) {
 +    uint32_t Key {};
 +    if (IoCopyCount.load(std::memory_order_acquire) == 0 ||
@@ -1876,7 +1906,100 @@ index 0000000..c81a146
 +  constexpr uint64_t AioRingMagicOffset = 16;
 +  constexpr uint32_t AioRingMagic = 0xa10a10a1;
 +
++  constexpr size_t MaxStashedContexts = 16;
++  constexpr uint64_t MaxStashedEvents = 64;
++
++  struct EventStash {
++    uint64_t Context;
++    uint64_t Count;
++    std::array<uint64_t, MaxStashedEvents * IoEventWords> Words;
++  };
++
++  std::array<EventStash, MaxStashedContexts> EventStashes {};
++  std::atomic<uint64_t> StashedEvents {0};
++
++  EventStash* FindStashLocked(uint64_t Context) {
++    for (auto& Stash : EventStashes) {
++      if (Stash.Count != 0 && Stash.Context == Context) {
++        return &Stash;
++      }
++    }
++    return nullptr;
++  }
++
++  void StashEvents(uint64_t Context, const uint64_t* Words, uint64_t Taken, uint64_t Fresh) {
++    auto lk = FEXCore::MaskSignalsAndLockMutex(IoCopyMutex, ~HeldSignalMask());
++    auto* Stash = FindStashLocked(Context);
++    for (size_t i = 0; Stash == nullptr && i < MaxStashedContexts; ++i) {
++      if (EventStashes[i].Count == 0) {
++        Stash = &EventStashes[i];
++      }
++    }
++    if (Stash == nullptr) {
++      return;
++    }
++    const auto Room = MaxStashedEvents - Stash->Count;
++    const auto Front = std::min(Taken, Room);
++    const auto Back = std::min(Fresh, Room - Front);
++    auto* Data = Stash->Words.data();
++    std::memmove(Data + Front * IoEventWords, Data, Stash->Count * IoEventSize);
++    std::memcpy(Data, Words, Front * IoEventSize);
++    std::memcpy(Data + (Front + Stash->Count) * IoEventWords, Words + Taken * IoEventWords, Back * IoEventSize);
++    Stash->Context = Context;
++    Stash->Count += Front + Back;
++    StashedEvents.fetch_add(Front + Back, std::memory_order_release);
++  }
++
++  uint64_t TakeStashed(uint64_t Context, uint64_t* Words, uint64_t Limit) {
++    if (StashedEvents.load(std::memory_order_acquire) == 0) {
++      return 0;
++    }
++    auto lk = FEXCore::MaskSignalsAndLockMutex(IoCopyMutex, ~HeldSignalMask());
++    auto* Stash = FindStashLocked(Context);
++    if (Stash == nullptr) {
++      return 0;
++    }
++    const auto Taken = std::min(Stash->Count, Limit);
++    auto* Data = Stash->Words.data();
++    std::memcpy(Words, Data, Taken * IoEventSize);
++    std::memmove(Data, Data + Taken * IoEventWords, (Stash->Count - Taken) * IoEventSize);
++    Stash->Count -= Taken;
++    StashedEvents.fetch_sub(Taken, std::memory_order_release);
++    return Taken;
++  }
++
++  void DropStash(uint64_t Context) {
++    if (StashedEvents.load(std::memory_order_acquire) == 0) {
++      return;
++    }
++    auto lk = FEXCore::MaskSignalsAndLockMutex(IoCopyMutex, ~HeldSignalMask());
++    if (auto* Stash = FindStashLocked(Context)) {
++      StashedEvents.fetch_sub(Stash->Count, std::memory_order_release);
++      Stash->Count = 0;
++    }
++  }
++
++  void ReportDirectEvents(uint64_t Guest, uint64_t Reaped) {
++    if (IoCopyCount.load(std::memory_order_acquire) == 0 && Count.load(std::memory_order_relaxed) == 0) {
++      return;
++    }
++    for (uint64_t i = 0; i < Reaped; ++i) {
++      const auto Address = Guest + i * IoEventSize + IoEventObjectOffset;
++      uint64_t Object {};
++      if (!CopyFromGuest(&Object, Address, sizeof(Object))) {
++        continue;
++      }
++      const auto Reported = GuestObject(Object);
++      if (Reported != Object && CopyToGuest(Address, &Reported, sizeof(Reported))) {
++        ReleaseIoCopies(&Object, 1);
++      }
++    }
++  }
++
 +  uint64_t WritableEvents(uint64_t Host, uint64_t Events) {
++    if (Events > (~0ULL - Host) / IoEventSize) {
++      return 0;
++    }
 +    const auto End = Host + Events * IoEventSize;
 +    auto Probe = Host;
 +    while (Probe < End) {
@@ -1913,6 +2036,7 @@ index 0000000..c81a146
 +      }
 +      const auto Events = WritableEvents(Args[3], std::min<uint64_t>(Wanted, MaxIoEvents));
 +      if (Events == 0) {
++        Storage->DirectEvents = Guest[3];
 +        break;
 +      }
 +      if (static_cast<uint64_t>(Wanted) > Events) {
@@ -1923,7 +2047,16 @@ index 0000000..c81a146
 +      }
 +      Storage->EventBuffer.resize(Events * IoEventWords);
 +      Storage->Events = Guest[3];
-+      Args[3] = reinterpret_cast<uint64_t>(Storage->EventBuffer.data());
++      Storage->EventContext = Args[0];
++      const auto Least = static_cast<int64_t>(Args[1]);
++      const auto Taken = Least >= 0 && Least <= static_cast<int64_t>(Events) ? TakeStashed(Args[0], Storage->EventBuffer.data(), Events) : 0;
++      if (Taken != 0) {
++        const bool Satisfied = Taken >= static_cast<uint64_t>(Least);
++        Args[1] = Satisfied ? 0 : Least - Taken;
++        Args[2] = Satisfied ? 0 : Events - Taken;
++      }
++      Storage->Stashed = Taken;
++      Args[3] = reinterpret_cast<uint64_t>(Storage->EventBuffer.data() + Taken * IoEventWords);
 +      break;
 +    }
 +    case x64::SYSCALL_x64_io_cancel: Args[1] = CancelTarget(Args[0], Guest[1], Args[1]); break;
@@ -2339,23 +2472,38 @@ index 0000000..c81a146
 +  }
 +  if (Storage->Destroying && Result == 0) {
 +    ReleaseContext(Storage->DestroyedContext);
++    DropStash(Storage->DestroyedContext);
 +  }
 +  if (Storage->GuestCapabilityHeader != 0 && Storage->CapabilityHeader[0] != Storage->CapabilityVersion &&
 +      !CopyToGuest(Storage->GuestCapabilityHeader, &Storage->CapabilityHeader[0], sizeof(Storage->CapabilityHeader[0]))) {
 +    return -EFAULT;
 +  }
++  if (Storage->Stashed != 0 && FEX::HLE::HasSyscallError(Result)) {
++    if (Result != static_cast<uint64_t>(-EINTR)) {
++      if (Result != static_cast<uint64_t>(-EINVAL)) {
++        StashEvents(Storage->EventContext, Storage->EventBuffer.data(), Storage->Stashed, 0);
++      }
++      return Result;
++    }
++    Result = 0;
++  }
 +  if (FEX::HLE::HasSyscallError(Result)) {
 +    return Result;
 +  }
 +  if (Storage->Events != 0) {
-+    const auto Reaped = std::min<uint64_t>(Result, Storage->EventBuffer.size() / IoEventWords);
-+    for (uint64_t i = 0; i < Reaped; ++i) {
++    const auto Reaped = Storage->Stashed + std::min<uint64_t>(Result, Storage->EventBuffer.size() / IoEventWords - Storage->Stashed);
++    for (uint64_t i = Storage->Stashed; i < Reaped; ++i) {
 +      auto& Object = Storage->EventBuffer[i * IoEventWords + IoEventObjectOffset / sizeof(uint64_t)];
 +      Object = ReportedObject(Object);
 +    }
 +    if (Reaped != 0 && !CopyToGuest(Storage->Events, Storage->EventBuffer.data(), Reaped * IoEventSize)) {
++      StashEvents(Storage->EventContext, Storage->EventBuffer.data(), Storage->Stashed, Reaped - Storage->Stashed);
 +      return -EFAULT;
 +    }
++    Result = Reaped;
++  }
++  if (Storage->DirectEvents != 0) {
++    ReportDirectEvents(Storage->DirectEvents, Result);
 +  }
 +  if (Storage->GuestMessages != 0) {
 +    const bool FollowUps = !Storage->ReceivedMessages && Socket.FD >= 0;
@@ -2576,10 +2724,10 @@ index 0000000..c81a146
 +} // namespace FEX::HLE::GuestHighMemory
 diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
 new file mode 100644
-index 0000000..22a429d
+index 0000000..724251e
 --- /dev/null
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,64 @@
 +#pragma once
 +
 +#include <FEXCore/fextl/vector.h>
@@ -2618,6 +2766,9 @@ index 0000000..22a429d
 +  fextl::vector<uint32_t> IoKeyValues;
 +  fextl::vector<uint64_t> EventBuffer;
 +  uint64_t Events {};
++  uint64_t EventContext {};
++  uint64_t Stashed {};
++  uint64_t DirectEvents {};
 +  uint64_t SetupContext {};
 +  uint64_t DestroyedContext {};
 +  bool Destroying {};
