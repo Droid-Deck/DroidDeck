@@ -232,7 +232,8 @@ object UpscaleComponent {
         Thread({
             val ok = try {
                 val files = filesReady(app, groups) || download(app, groups)
-                val bridges = files && (bridgesReady(app) || fetchBridges(app))
+                // Staged DLLs are refreshed when the pack or local copy changed; a download only when none are staged.
+                val bridges = files && (if (bridgesReady(app)) stageBridges(app) else fetchBridges(app))
                 when {
                     bridges -> mutableState.value = State.Ready
                     files -> mutableState.value = State.Failed("upscaler DLLs not installed")
@@ -319,6 +320,16 @@ object UpscaleComponent {
         return stageBridges(context)
     }
 
+    /** Content hash of a local bridges/ tree: CI builds every DLL with the same date, and sizes often stay the same. */
+    internal fun localVersion(source: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        for (name in BRIDGE_FILES) {
+            digest.update(name.toByteArray())
+            digest.update(sha256(File(source, name)).toByteArray())
+        }
+        return digest.digest().take(8).joinToString("") { "%02x".format(it) }
+    }
+
     /** A complete, readable bridges/ tree in one of [localRoots]: builds without a published pack. */
     private fun localBridges(context: Context): File? = localRoots(context).map { File(it, "bridges") }.firstOrNull { dir ->
         runCatching { BRIDGE_FILES.all { File(dir, it).let { f -> f.isFile && f.canRead() && f.length() > 0 } } }.getOrDefault(false)
@@ -338,8 +349,7 @@ object UpscaleComponent {
             if (!ready) Log.w(TAG, "upscaler bridges: no add-on pack and no readable local copy")
             return ready
         }
-        val version = if (packDir != null && source == pack) packDir.name
-            else "local-" + File(source, "x86_64-windows/libxess.dll").let { it.length().toString() + "-" + it.lastModified() }
+        val version = if (packDir != null && source == pack) packDir.name else "local-" + localVersion(source)
         val target = bridgesDir(context)
         val stamp = File(target, BRIDGES_STAMP)
         if (bridgesReady(context) && runCatching { stamp.readText() }.getOrNull() == version) return true
