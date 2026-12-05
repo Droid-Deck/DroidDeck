@@ -108,6 +108,28 @@ class UpscalerSettingsTest(unittest.TestCase):
         self.assertEqual("0", env["DROIDDECK_UPSCALE_SIGFIX"])
         env, _ = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr"}, None)
         self.assertNotIn("DROIDDECK_UPSCALE_SIGFIX", env)
+    def test_dlss_mode_puts_nvapi_and_ngx_in_system32_and_other_modes_take_ours_out(self):
+        prefix = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, prefix, True)
+        system32 = Path(prefix, "pfx/drive_c/windows/system32")
+        system32.mkdir(parents=True)
+        for name in ("nvapi64.dll", "_nvngx.dll", "nvngx.dll", "nvngx_dlss.dll"):
+            Path(self.root, "bridges/x86_64-windows", name).write_bytes(b"MZ-v1-" + name.encode())
+        MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "dlss"}, prefix)
+        self.assertEqual(b"MZ-v1-nvapi64.dll", (system32 / "nvapi64.dll").read_bytes())
+        self.assertEqual(b"MZ-v1-_nvngx.dll", (system32 / "_nvngx.dll").read_bytes())
+        Path(self.root, "bridges/x86_64-windows/_nvngx.dll").unlink()
+        Path(self.root, "bridges/x86_64-windows/_nvngx.dll").write_bytes(b"MZ-v2-_nvngx.dll")
+        env, _ = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "dlss"}, prefix)
+        self.assertEqual(b"MZ-v2-_nvngx.dll", (system32 / "_nvngx.dll").read_bytes())
+        self.assertEqual("rtx", env["DROIDDECK_UPSCALE_GPU_SPOOF"])
+        (system32 / "nvngx.dll").write_bytes(b"someone else's nvngx")
+        env, _ = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr"}, prefix)
+        self.assertEqual("off", env["DROIDDECK_UPSCALE_GPU_SPOOF"])
+        self.assertFalse((system32 / "nvapi64.dll").exists())
+        self.assertFalse((system32 / "_nvngx.dll").exists())
+        self.assertEqual(b"someone else's nvngx", (system32 / "nvngx.dll").read_bytes())
+
 
     def test_a_game_started_on_xess_without_the_runtime_says_so(self):
         prefix = tempfile.mkdtemp()
