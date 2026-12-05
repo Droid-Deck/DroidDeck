@@ -1648,6 +1648,7 @@
     <string name="game_link_invalid">无效的游戏启动链接。</string>
     <string name="game_link_missing">该游戏已不在你的 DroidDeck 库中。</string>
     <string name="game_link_session_busy">启动 Steam 游戏前请先停止当前会话。</string>
+    <string name="session_still_settling">上一场会话仍在退出，请稍后再试。</string>
     <string name="game_link_failed">无法把游戏发送给 Steam。请再次尝试启动。</string>
     <string name="setup_retry_removal">重试移除</string>
     <string name="runtime_removing">正在移除</string>
