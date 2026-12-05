@@ -2646,6 +2646,8 @@
     <string name="stores_resume">Gjenoppta</string>
     <string name="stores_refresh">Oppdater</string>
     <string name="stores_sort">Sorter</string>
+    <string name="setup_floating_tabs">Flytende faner</string>
+    <string name="setup_floating_tabs_hint">Fanelinjen flyter over siden som en frostet kapsel, og sidene ruller bak den.</string>
     <string name="setup_rail_labels">Etiketter i sidepanelet</string>
     <string name="setup_rail_labels_hint">Vis navn under ikonene i sidepanelet. Slå av for et smalere sidepanel.</string>
     <string name="setup_agent_pet">Agentkjæledyr</string>

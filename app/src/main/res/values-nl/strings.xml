@@ -2646,6 +2646,8 @@
     <string name="stores_resume">Hervatten</string>
     <string name="stores_refresh">Vernieuwen</string>
     <string name="stores_sort">Sorteren</string>
+    <string name="setup_floating_tabs">Zwevende tabbladen</string>
+    <string name="setup_floating_tabs_hint">De tabbalk zweeft als een matte pil boven de pagina, en pagina\'s scrollen erachter.</string>
     <string name="setup_rail_labels">Labels in zijbalk</string>
     <string name="setup_rail_labels_hint">Toon namen onder de pictogrammen in de zijbalk. Zet uit voor een smallere zijbalk.</string>
     <string name="setup_agent_pet">Agenthuisdier</string>

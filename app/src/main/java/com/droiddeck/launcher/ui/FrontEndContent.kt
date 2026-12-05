@@ -178,8 +178,11 @@ internal fun Pane(
             val hopSink by androidx.compose.animation.core.animateFloatAsState(
                 if (Hops.sinking == key) 1f else 0f, Motion.tw(260), label = "hopSink",
             )
+            val railRoom = remember { RailRoomUse() }
             val shown: @Composable () -> Unit = {
-                Box(Modifier.fillMaxSize().graphicsLayer { val k = 1f - 0.05f * hopSink; scaleX = k; scaleY = k; alpha = 1f - 0.35f * hopSink }) { drawn() }
+                Box(Modifier.fillMaxSize().graphicsLayer { val k = 1f - 0.05f * hopSink; scaleX = k; scaleY = k; alpha = 1f - 0.35f * hopSink }.clearOfRail(railRoom)) {
+                    CompositionLocalProvider(LocalRailRoom provides railRoom) { drawn() }
+                }
             }
             run {
                 DisposableEffect(key) { onDispose { if (key != livePage && key != targetNow) { pages.remove(key); origins.remove(key) } } }
@@ -274,7 +277,7 @@ private fun Content(
     if (selected == "steam") {
         Box(modifier) {
             SteamHome(s, a, Modifier.fillMaxSize())
-            SteamHomePreviewPill(Modifier.align(androidx.compose.ui.Alignment.BottomCenter).padding(bottom = 20.dp))
+            SteamHomePreviewPill(Modifier.align(androidx.compose.ui.Alignment.BottomCenter).padding(bottom = 20.dp + railBottomRoom()))
         }
         return
     }
@@ -292,7 +295,7 @@ private fun Content(
     if (selected == "games" || selected.startsWith("app:") || selected == "soundtracks" || selected.startsWith("sound:")) {
         Box(modifier) {
             LibraryPage(s, a, selected, onSelect, Modifier.fillMaxSize())
-            if (selected == "games") LibraryPreviewPill(Modifier.align(androidx.compose.ui.Alignment.BottomCenter).padding(bottom = 20.dp))
+            if (selected == "games") LibraryPreviewPill(Modifier.align(androidx.compose.ui.Alignment.BottomCenter).padding(bottom = 20.dp + railBottomRoom()))
             ManageStoresSheet()
         }
         return
@@ -316,7 +319,7 @@ private fun Content(
         AndroidAppsPage(s, a, modifier, onAndroidAppClick)
         return
     }
-    Column(modifier = modifier.verticalScroll(rememberScrollState()).padding(horizontal = padH, vertical = padV)) {
+    Column(modifier = modifier.verticalScroll(rememberScrollState()).focusRoom().padding(horizontal = padH).padding(top = padV, bottom = padV + railBottomRoom())) {
         when {
             selected.startsWith("user:") -> {
                 val app = UserAppsState.items.firstOrNull { "user:${it.key}" == selected }

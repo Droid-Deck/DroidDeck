@@ -679,7 +679,7 @@ fun ComponentsPage(
         else Column(Modifier.fillMaxSize()) {
             AnimatedContent(l, transitionSpec = { fadeIn(Motion.tw(240)) togetherWith fadeOut(Motion.tw(160)) }, label = "inUse") { k -> bar(k) }
             val detailScroll = androidx.compose.runtime.key(l) { rememberScrollState() }
-            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(detailScroll).padding(top = 12.dp, bottom = 16.dp)) {
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(detailScroll).focusRoom().padding(top = 12.dp, bottom = 16.dp + railBottomRoom())) {
                 if (l == PROTON_TAB) {
                     if (!protons.runtimeReady) EmptyLine(stringResource(R.string.content_needs_runtime))
                     if (protons.sessionRunning) EmptyLine(stringResource(R.string.proton_stop_first))
@@ -1026,7 +1026,7 @@ private fun Stack(
             onFocus = { onFocus(l) }, onClick = { onOpen(l) },
         )
     }
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).focusRoom().padding(bottom = 16.dp + railBottomRoom()), verticalArrangement = Arrangement.spacedBy(3.dp)) {
         StackHeading(stringResource(R.string.comp_this_device))
         card(GPU_TAB)
         Spacer(Modifier.height(6.dp))
@@ -1175,7 +1175,7 @@ private fun GameComponentOverrides(
     val picks = remember(game.profileKey, winComponentsRevision) { WinComponents.picks(context, game.profileKey) }
     Column(
         verticalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = modifier.verticalScroll(rememberScrollState()).padding(top = 14.dp, bottom = 16.dp),
+        modifier = modifier.verticalScroll(rememberScrollState()).focusRoom().padding(top = 14.dp, bottom = 16.dp + railBottomRoom()),
     ) {
         Text(
             stringResource(R.string.comp_game_hint),

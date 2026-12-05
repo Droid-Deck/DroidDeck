@@ -2698,6 +2698,8 @@
     <string name="stores_resume">Pokračovat</string>
     <string name="stores_refresh">Obnovit</string>
     <string name="stores_sort">Řazení</string>
+    <string name="setup_floating_tabs">Plovoucí karty</string>
+    <string name="setup_floating_tabs_hint">Lišta karet se vznáší nad stránkou jako matná kapsle a stránky se posouvají za ní.</string>
     <string name="setup_rail_labels">Popisky postranního panelu</string>
     <string name="setup_rail_labels_hint">Zobrazovat názvy pod ikonami postranního panelu. Vypněte pro užší panel.</string>
     <string name="setup_agent_pet">Mazlíček agenta</string>

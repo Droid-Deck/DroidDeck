@@ -121,7 +121,7 @@ internal fun DesktopPage(s: FrontEndState, a: FrontEndActions, modifier: Modifie
     LiftHero(
         key = "desktop", tabs = tabs,
         onOpen = a.onDesktopSettings, onPrimary = a.onDesktop,
-        modifier = modifier.clipToBounds(),
+        modifier = modifier.clipBesideRail(),
         start = if (narrow) 20.dp else 44.dp, bottom = 44.dp,
         background = {
             DesktopWall(installed.map { it.iconRes } + apps.mapNotNull { it.icon })

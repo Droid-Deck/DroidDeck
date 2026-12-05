@@ -2646,6 +2646,8 @@
     <string name="stores_resume">Återuppta</string>
     <string name="stores_refresh">Uppdatera</string>
     <string name="stores_sort">Sortera</string>
+    <string name="setup_floating_tabs">Flytande flikar</string>
+    <string name="setup_floating_tabs_hint">Flikfältet svävar över sidan som en frostad kapsel, och sidorna rullar bakom det.</string>
     <string name="setup_rail_labels">Sidofältets etiketter</string>
     <string name="setup_rail_labels_hint">Visa namn under ikonerna i sidofältet. Stäng av för ett smalare sidofält.</string>
     <string name="setup_agent_pet">Agentens husdjur</string>

@@ -2621,6 +2621,8 @@
     <string name="stores_resume">Tiếp tục</string>
     <string name="stores_refresh">Làm mới</string>
     <string name="stores_sort">Sắp xếp</string>
+    <string name="setup_floating_tabs">Thẻ nổi</string>
+    <string name="setup_floating_tabs_hint">Thanh thẻ nổi phía trên trang như một viên thuốc mờ, và trang cuộn phía sau nó.</string>
     <string name="setup_rail_labels">Nhãn thanh bên</string>
     <string name="setup_rail_labels_hint">Hiện tên dưới các biểu tượng thanh bên. Tắt để thanh bên gọn hơn.</string>
     <string name="setup_agent_pet">Thú cưng của trợ lý</string>

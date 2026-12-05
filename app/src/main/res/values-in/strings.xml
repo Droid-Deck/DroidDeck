@@ -2621,6 +2621,8 @@
     <string name="stores_resume">Lanjutkan</string>
     <string name="stores_refresh">Segarkan</string>
     <string name="stores_sort">Urutkan</string>
+    <string name="setup_floating_tabs">Tab mengambang</string>
+    <string name="setup_floating_tabs_hint">Bilah tab mengambang di atas halaman sebagai kapsul buram, dan halaman bergulir di belakangnya.</string>
     <string name="setup_rail_labels">Label bilah samping</string>
     <string name="setup_rail_labels_hint">Tampilkan nama di bawah ikon bilah samping. Nonaktifkan untuk bilah samping yang lebih ramping.</string>
     <string name="setup_agent_pet">Peliharaan agen</string>

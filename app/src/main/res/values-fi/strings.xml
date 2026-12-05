@@ -2646,6 +2646,8 @@
     <string name="stores_resume">Jatka</string>
     <string name="stores_refresh">Päivitä</string>
     <string name="stores_sort">Järjestä</string>
+    <string name="setup_floating_tabs">Kelluvat välilehdet</string>
+    <string name="setup_floating_tabs_hint">Välilehtipalkki kelluu sivun päällä huurrettuna kapselina, ja sivut vierivät sen takana.</string>
     <string name="setup_rail_labels">Sivupalkin nimikkeet</string>
     <string name="setup_rail_labels_hint">Näytä nimet sivupalkin kuvakkeiden alla. Poista käytöstä kapeampaa sivupalkkia varten.</string>
     <string name="setup_agent_pet">Agenttilemmikki</string>

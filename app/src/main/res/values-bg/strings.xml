@@ -2646,6 +2646,8 @@
     <string name="stores_resume">Продължи</string>
     <string name="stores_refresh">Обнови</string>
     <string name="stores_sort">Сортиране</string>
+    <string name="setup_floating_tabs">Плаващи раздели</string>
+    <string name="setup_floating_tabs_hint">Лентата с раздели се носи над страницата като матирана капсула, а страниците се превъртат зад нея.</string>
     <string name="setup_rail_labels">Етикети в страничната лента</string>
     <string name="setup_rail_labels_hint">Показване на имена под иконите в страничната лента. Изключете за по-тясна странична лента.</string>
     <string name="setup_agent_pet">Любимец на агента</string>
