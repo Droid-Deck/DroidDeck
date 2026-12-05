@@ -325,6 +325,56 @@ class AsleepSteamTest(FakeAgentCase):
                           "--steam-idle-inhibit", "off"], self.asked())
 
 
+@unittest.skipUnless(Gio and os.environ.get("DBUS_SESSION_BUS_ADDRESS"), "requires dbus-run-session and PyGObject")
+class NativePrepareTest(FakeAgentCase):
+    AGENT_EXIT = 0
+
+    def prepare_agent(self, delay):
+        script = self.dir / "bin/droiddeck-agent"
+        script.write_text(
+            f'#!/bin/sh\necho "$@" >> "{self.dir / "agent-calls"}"\n'
+            f'case "$1" in --steam-prepare-native-suspend) sleep {delay}; echo prepared;; esac\n'
+            "exit 0\n"
+        )
+
+    def test_native_prepare_precedes_real_sleep_and_normal_wake_does_not_call_recovery(self):
+        self.prepare_agent(0.45)
+        token = self.request_native()
+        self.wait_for(lambda: "--steam-prepare-native-suspend" in self.asked())
+        self.assertEqual(self.signals, [])
+        self.wait_for(lambda: self.signals == [True])
+        self.wait_for(lambda: (self.dir / "steam-native-ready").exists())
+        self.state(token, "paused")
+        self.state(token, "awake")
+        self.wait_for(lambda: self.signals == [True, False])
+        self.assertNotIn("--steam-wake-native-suspend", self.asked())
+
+    def test_awake_during_rpc_never_notifies_or_publishes_a_stale_pause(self):
+        self.prepare_agent(0.45)
+        token = self.request_native()
+        self.wait_for(lambda: "--steam-prepare-native-suspend" in self.asked())
+        self.state(token, "awake")
+        self.wait_for(lambda: "unsignaled" in self.asked())
+        time.sleep(0.6)
+        self.assertFalse((self.dir / "steam-native-ready").exists())
+        self.assertEqual(self.signals, [])
+        subsequent = self.request_native("3" * 32)
+        self.wait_for(lambda: (self.dir / "steam-native-ready").exists())
+        self.assertEqual((self.dir / "steam-native-ready").read_text().strip(), subsequent)
+        self.state(subsequent, "awake")
+        self.wait_for(lambda: self.signals == [True, False])
+
+    def test_timed_out_rpc_allows_sleep_and_wake_recovers_that_token(self):
+        self.prepare_agent(6)
+        token = self.request_native()
+        self.wait_for(lambda: self.signals == [True], timeout=3.0)
+        self.wait_for(lambda: (self.dir / "steam-native-ready").exists(), timeout=2.0)
+        self.state(token, "paused")
+        self.state(token, "awake")
+        self.wait_for(lambda: self.signals == [True, False] and "uncertain" in self.asked())
+        self.assertIn(token, self.asked())
+
+
 class WithNetworkManagerTest(SleepHandshakeTest):
     ARGS = ["--with-netmanager"]
 

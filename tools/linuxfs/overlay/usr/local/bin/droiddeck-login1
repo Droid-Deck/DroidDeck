@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 import uuid
 
 import gi
@@ -20,6 +21,9 @@ INTERFACE = NAME + ".Manager"
 UPOWER = "org.freedesktop.UPower"
 UPOWER_ROOT = "/org/freedesktop/UPower"
 NATIVE_PREPARE_MS = 1500
+STEAM_PREPARE_WAIT = 1.95
+STEAM_PREPARE_START_MS = 850
+STEAM_WAKE_WAIT = 1.25
 AGENT = Path(__file__).resolve().with_name("droiddeck-agent")
 ASLEEP_WAIT = 6
 INHIBIT_WAIT = 12
@@ -55,6 +59,8 @@ class LoginManager:
         self.native_ready = self.directory / "steam-native-ready"
         self.pending = None
         self.pending_idle = False
+        self.native_preparation = None
+        self.native_signaled = False
         self.waiting = set()
         self.timeout = None
         self.preparation = None
@@ -137,15 +143,33 @@ class LoginManager:
         self.hold(token, self.prepared, token, "hold")
         if self.pending_idle:
             return
+        self.native_preparation = "pending"
+        deadline = int(time.time() * 1000) + STEAM_PREPARE_START_MS
+
+        def prepare():
+            _, out = agent("--steam-prepare-native-suspend", token, str(deadline), timeout=STEAM_PREPARE_WAIT)
+            GLib.idle_add(self.steam_prepared, token, out.strip() or "uncertain")
+
+        threading.Thread(target=prepare, daemon=True).start()
+
+    def steam_prepared(self, token, outcome):
+        self.check_state()
+        if self.pending != token:
+            return False
+        self.native_preparation = outcome
+        self.native_signaled = True
+        print("== login1: Steam native preparation " + outcome, flush=True)
         self.notify(True)
         self.bus.flush(None, self.prepare_after_flush, token)
+        return False
 
     def prepare_after_flush(self, connection, result, token):
         try:
             connection.flush_finish(result)
         except GLib.Error as error:
             print("== login1: cannot prepare native sleep: " + str(error), file=sys.stderr)
-            self.resume()
+            if self.pending == token:
+                self.resume()
             return
         self.check_state()
         if self.pending == token:
@@ -269,17 +293,26 @@ class LoginManager:
                 self.notify(True)
                 self.bus.flush(None, self.finish_recovery, None)
             return
+        token = self.pending
         idle = self.pending_idle
+        native = self.native_preparation
+        signaled = self.native_signaled
         self.pending = None
         self.pending_idle = False
+        self.native_preparation = None
+        self.native_signaled = False
         if self.preparation is not None:
             GLib.source_remove(self.preparation)
             self.preparation = None
         if self.timeout is not None:
             GLib.source_remove(self.timeout)
             self.timeout = None
-        if not idle:
+        if not idle and (native is None or signaled):
             self.notify(False)
+        if native in ("pending", "uncertain", "coalesced") or native == "prepared" and not signaled:
+            phase = "uncertain" if signaled else "unsignaled"
+            threading.Thread(target=lambda: agent("--steam-wake-native-suspend", token, phase, timeout=STEAM_WAKE_WAIT),
+                             daemon=True).start()
         self.release_later()
 
     def finish_recovery(self, connection, result, _data):
