@@ -265,6 +265,11 @@ class BwrapSpawnerPlanTest {
                 .apply { getJSONObject("env").put("LSE_EMU_PATCH", "0") }, dir)
             assertEquals("0", chosen.env["LSE_EMU_PATCH"])
             assertEquals("1", chosen.env["LSE_EMU"])
+            val disabled = BwrapSpawner.plan(context, request(op("t" to "dir", "dest" to "/tmp"))
+                .apply { getJSONObject("env").put("LSE_EMU", "0") }, dir)
+            assertEquals("0", disabled.env["LSE_EMU"])
+            assertFalse(disabled.env.containsKey("LD_PRELOAD"))
+            assertFalse(disabled.binds.any { it.guest == "/run/droiddeck-preload/liblse_emu.so" })
         } finally {
             listOf(emu, preload).forEach { it.delete() }
         }
