@@ -403,7 +403,7 @@ static int wl_seam_parse_backend_env(void) {
         if (_stricmp(buf, "fsr4_1_full_gpu") == 0 || _stricmp(buf, "fsr411_full_gpu") == 0) return WL_FSR_BACKEND_FSR4_1_FULL_GPU;
         if (_stricmp(buf, "fsr4_0_npu") == 0 || _stricmp(buf, "fsr4_npu") == 0 || _stricmp(buf, "fsr4") == 0) return WL_FSR_BACKEND_FSR4_1_FULL_NPU;
     }
-    return WL_FSR_BACKEND_FSR4_0_NPU;
+    return WL_FSR_BACKEND_FSR4_1_FULL_NPU;
 }
 
 static int wl_seam_live_backend(const WlSeamClient *c, int *out_enabled) {
