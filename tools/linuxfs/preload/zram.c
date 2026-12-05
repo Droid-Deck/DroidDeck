@@ -544,11 +544,27 @@ static int zr_start(void) {
 
 static pthread_key_t zr_key;
 static int zr_key_ready;
-static pthread_once_t zr_key_once = PTHREAD_ONCE_INIT;
+static pthread_mutex_t zr_key_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static void zr_key_make(void) {
-  if (pthread_key_create(&zr_key, NULL) != 0) return;
-  if (pthread_getspecific(zr_key) == NULL) __atomic_store_n(&zr_key_ready, 1, __ATOMIC_RELEASE);
+  if (__atomic_load_n(&zr_key_ready, __ATOMIC_ACQUIRE)) return;
+  pthread_mutex_lock(&zr_key_lock);
+  if (!__atomic_load_n(&zr_key_ready, __ATOMIC_ACQUIRE)) {
+    pthread_key_t key;
+    if (pthread_key_create(&key, NULL) == 0) {
+      if (pthread_getspecific(key) == NULL) {
+        zr_key = key;
+        __atomic_store_n(&zr_key_ready, 1, __ATOMIC_RELEASE);
+      } else {
+        pthread_key_delete(key);
+      }
+    }
+  }
+  pthread_mutex_unlock(&zr_key_lock);
+}
+
+static void zr_key_child(void) {
+  pthread_mutex_init(&zr_key_lock, NULL);
 }
 
 static volatile unsigned char *zr_selector(void) {
@@ -565,7 +581,7 @@ int prctl(int option, ...) {
   va_end(ap);
   int arming = option == PR_SET_SYSCALL_USER_DISPATCH && arg2;
   if (arming) {
-    pthread_once(&zr_key_once, zr_key_make);
+    zr_key_make();
     if (!__atomic_load_n(&zr_key_ready, __ATOMIC_ACQUIRE)) {
       errno = EAGAIN;
       return -1;
@@ -624,6 +640,7 @@ static void zr_paths(void) {
 }
 
 __attribute__((constructor)) static void zr_init(void) {
+  pthread_atfork(NULL, NULL, zr_key_child);
   zr_paths();
   int fd = zr_open(zr_ctl);
   if (fd < 0) return;

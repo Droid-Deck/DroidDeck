@@ -575,12 +575,12 @@ extern void *__libc_malloc(size_t);
 extern void *__libc_calloc(size_t, size_t);
 extern void *__libc_realloc(void *, size_t);
 
-static volatile int watching;
-static volatile pid_t victim;
-static volatile int allocations;
+static int watching;
+static pid_t victim;
+static int allocations;
 
 static void count(void) {
-  if (watching && gettid() == victim) __atomic_add_fetch(&allocations, 1, __ATOMIC_RELAXED);
+  if (__atomic_load_n(&watching, __ATOMIC_ACQUIRE) && gettid() == __atomic_load_n(&victim, __ATOMIC_RELAXED)) __atomic_add_fetch(&allocations, 1, __ATOMIC_RELAXED);
 }
 
 void *malloc(size_t n) { count(); return __libc_malloc(n); }
@@ -591,10 +591,10 @@ static void *idle(void *arg) {
   (void)arg;
   sigset_t none;
   sigemptyset(&none);
-  victim = gettid();
-  watching = 1;
+  __atomic_store_n(&victim, gettid(), __ATOMIC_RELAXED);
+  __atomic_store_n(&watching, 1, __ATOMIC_RELEASE);
   sigsuspend(&none);
-  watching = 0;
+  __atomic_store_n(&watching, 0, __ATOMIC_RELEASE);
   return NULL;
 }
 
@@ -608,17 +608,19 @@ int main(int argc, char **argv) {
   int (*control)(int, ...) = (int (*)(int, ...))dlsym(lib, "prctl");
   volatile char selector = 0;
   if (argc > 2) {
-    pthread_key_t key;
-    while (pthread_key_create(&key, NULL) == 0) {}
+    pthread_key_t key, last = 0;
+    while (pthread_key_create(&key, NULL) == 0) last = key;
     int r = control(PR_SET_SYSCALL_USER_DISPATCH, 1, 0, 0, &selector);
     printf("refused %d %s\n", r, r != 0 && errno == EAGAIN ? "again" : "other");
+    pthread_key_delete(last);
+    printf("retried %d\n", control(PR_SET_SYSCALL_USER_DISPATCH, 1, 0, 0, &selector));
     return 0;
   }
   if (control(PR_SET_SYSCALL_USER_DISPATCH, 1, 0, 0, &selector) != 0) { puts("nodispatch"); return 0; }
   pthread_t thread;
   pthread_create(&thread, NULL, idle, NULL);
-  while (!watching) usleep(1000);
-  write(2, "signal\n", 7);
+  while (!__atomic_load_n(&watching, __ATOMIC_ACQUIRE)) usleep(1000);
+  if (write(2, "signal\n", 7) != 7) return 1;
   kill(getpid(), SIGURG);
   pthread_join(thread, NULL);
   printf("allocations %d\n", allocations);
@@ -861,7 +863,7 @@ class ZramPreloadTest(unittest.TestCase):
         self.assertNotIn("pthread_getspecific", after)
         refused = subprocess.run([str(program), str(self.lib), "exhaust"], env=environment, capture_output=True,
                                  text=True, timeout=60)
-        self.assertEqual("refused -1 again", refused.stdout.strip())
+        self.assertEqual("refused -1 again\nretried 0", refused.stdout.strip())
 
     def test_loads_at_runtime_without_spare_static_tls(self):
         loader = self.dir / "loader"
