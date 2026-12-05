@@ -48,12 +48,6 @@ internal fun FrameGenMenu(
     legacyButtons: Boolean = false,
     listLayout: Boolean = false,
     sessionHost: MenuHost? = null,
-    scalingFilterMode: Int? = null,
-    scalingFilterOptions: List<Pair<Int, String>> = emptyList(),
-    hasGameUpscalerOverride: Boolean = false,
-    onPickScalingFilter: (Int) -> Unit = {},
-    onResetGameUpscaler: () -> Unit = {},
-    scalingFilterGameName: String? = null,
 ) {
     val sessionEngineAnchor = remember { FocusRequester() }
     val need = stringResource(R.string.lsfg_needs_steam)
@@ -109,16 +103,6 @@ internal fun FrameGenMenu(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 ) {
                     Text(stringResource(R.string.comp_game_use_general) + if (hasGameOverride) "" else " ✓")
-                }
-                if (scalingFilterMode != null) {
-                    ScalingFilterMenu(
-                        mode = scalingFilterMode,
-                        options = scalingFilterOptions,
-                        hasGameOverride = hasGameUpscalerOverride,
-                        onPick = onPickScalingFilter,
-                        onResetGame = onResetGameUpscaler,
-                        gameName = scalingFilterGameName,
-                    )
                 }
             }
         }
