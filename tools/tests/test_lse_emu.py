@@ -76,6 +76,12 @@ class LseEmuTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("sigill actions ok", result.stdout)
 
+    def test_child_inherits_the_sigill_handler_but_not_other_threads_action_slots(self):
+        result = self.run_on("cortex-a57", f"LD_PRELOAD={self.library}", "LSE_EMU=1",
+                             program_args=["sigill-fork"])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("sigill fork ok", result.stdout)
+
     def test_oneshot_sigill_is_consumed_before_dispatch_and_replacement_survives(self):
         result = self.run_on("cortex-a57", f"LD_PRELOAD={self.library}", "LSE_EMU=1",
                              program_args=["sigill-oneshot"])

@@ -8,6 +8,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ucontext.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #define MAX_THREADS 8
 #define ROUNDS 20000
@@ -145,6 +147,43 @@ static void *query_test_action(void *unused) {
   return NULL;
 }
 
+static unsigned int fork_readers_stop;
+
+static void *read_during_fork(void *unused) {
+  (void)unused;
+  while (!__atomic_load_n(&fork_readers_stop, __ATOMIC_RELAXED)) {
+    struct sigaction out;
+    if (sigaction(SIGILL, NULL, &out) != 0) _Exit(4);
+  }
+  return NULL;
+}
+
+static void check_forked_actions(void) {
+  struct sigaction install = {0};
+  install.sa_handler = simple_sigill;
+  sigemptyset(&install.sa_mask);
+  check(sigaction(SIGILL, &install, NULL) == 0, "install SIGILL before fork");
+  pthread_t readers[4];
+  for (int i = 0; i < 4; i++)
+    check(pthread_create(&readers[i], NULL, read_during_fork, NULL) == 0, "start fork reader");
+  for (int child = 0; child < 8; child++) {
+    pid_t pid = fork();
+    check(pid >= 0, "fork SIGILL snapshot child");
+    if (pid == 0) {
+      struct sigaction inherited;
+      if (sigaction(SIGILL, NULL, &inherited) != 0 || inherited.sa_handler != simple_sigill) _Exit(2);
+      for (int i = 0; i < 1024; i++)
+        if (sigaction(SIGILL, &install, NULL) != 0) _Exit(3);
+      _Exit(0);
+    }
+    int status = 0;
+    check(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+          "child keeps action and can recycle more than 256 slots");
+  }
+  __atomic_store_n(&fork_readers_stop, 1, __ATOMIC_RELAXED);
+  for (int i = 0; i < 4; i++) check(pthread_join(readers[i], NULL) == 0, "join fork reader");
+}
+
 static void check_reused_actions(void) {
   set_test_action(0);
   pthread_t threads[4];
@@ -204,6 +243,11 @@ static __attribute__((noinline)) void single_forms(void) {
 }
 
 int main(int argc, char **argv) {
+  if (argc == 2 && strcmp(argv[1], "sigill-fork") == 0) {
+    check_forked_actions();
+    puts("sigill fork ok");
+    return 0;
+  }
   if (argc == 2 && strcmp(argv[1], "sigill-oneshot") == 0) {
     check_one_shot_action();
     puts("sigill one-shot ok");

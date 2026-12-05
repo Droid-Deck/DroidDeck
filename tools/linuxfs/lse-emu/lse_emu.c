@@ -551,11 +551,6 @@ static volatile int seccomp_filter_installed;
 /* A per-thread guard prevents recursive acquisition from a nested SIGILL. */
 static __thread volatile sig_atomic_t patching;
 
-/* A fork child may inherit locks owned by vanished threads. */
-static void reset_patch_lock_after_fork(void) {
-    __atomic_store_n(&plock, 0, __ATOMIC_RELEASE);
-    patching = 0;
-}
 #define FUTEX_WAIT_PRIVATE 128
 #define FUTEX_WAKE_PRIVATE 129
 static size_t kernel_page_size = 4096;
@@ -666,11 +661,42 @@ static struct app_action *current_app_action = &default_app_action;
 struct ksa { void *h; unsigned long f; void *restorer; uint64_t mask; };
 static struct ksa early_previous;
 static volatile int early_saved_valid, early_disabled;
+
+/* fork() can be called from an unrelated signal handler. Prevent that handler
+   from interrupting this thread inside a snapshot or slot publication. This
+   does not run on the ordinary LSE emulation path. */
+static long block_action_signals(uint64_t *previous) {
+    uint64_t all = UINT64_MAX;
+    return sc(SYS_rt_sigprocmask, SIG_BLOCK, (long)&all, (long)previous, 8, 0, 0);
+}
+static void restore_action_signals(long blocked, const uint64_t *previous) {
+    if (blocked == 0)
+        (void)sc(SYS_rt_sigprocmask, SIG_SETMASK, (long)previous, 0, 8, 0, 0);
+}
+
+/* Only the forking thread survives. Its live action is the last published
+   complete slot, not an unpublished write or the old process's reader count. */
+static void reset_after_fork(void) {
+    uint64_t previous = 0;
+    long blocked = block_action_signals(&previous);
+    struct app_action *current = __atomic_load_n(&current_app_action, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&app_action_readers, 0, __ATOMIC_SEQ_CST);
+    for (int i = 0; i < APP_ACTION_SLOTS; i++)
+        __atomic_store_n(&app_action_state[i], current == &app_action_slots[i] ? ACTION_IN_USE : ACTION_FREE,
+                         __ATOMIC_RELEASE);
+    __atomic_store_n(&plock, 0, __ATOMIC_RELEASE);
+    patching = 0;
+    restore_action_signals(blocked, &previous);
+}
+
 static void load_app_action(struct app_action *out) {
+    uint64_t previous = 0;
+    long blocked = block_action_signals(&previous);
     __atomic_add_fetch(&app_action_readers, 1, __ATOMIC_SEQ_CST);
     struct app_action *snapshot = __atomic_load_n(&current_app_action, __ATOMIC_SEQ_CST);
     *out = *snapshot;
     __atomic_sub_fetch(&app_action_readers, 1, __ATOMIC_SEQ_CST);
+    restore_action_signals(blocked, &previous);
 }
 static void retire_app_action(struct app_action *old) {
     if (old != &default_app_action && old != &early_app_action) {
@@ -685,6 +711,8 @@ static void replace_app_action(struct app_action *next, struct app_action *old_o
 }
 static int publish_app_action(void *h, unsigned long flags, const sigset_t *mask, int valid,
                               struct app_action *old_out) {
+    uint64_t previous = 0;
+    long blocked = block_action_signals(&previous);
     /* Never wait for a suspended publisher or reader in a nested handler. */
     for (int reclaim = 0; reclaim <= 1; reclaim++) {
         unsigned char state = reclaim ? ACTION_RETIRED : ACTION_FREE;
@@ -700,15 +728,19 @@ static int publish_app_action(void *h, unsigned long flags, const sigset_t *mask
             struct app_action *next = &app_action_slots[i];
             next->h = h; next->f = flags; next->mask = *mask; next->valid = valid;
             replace_app_action(next, old_out);
+            restore_action_signals(blocked, &previous);
             return 0;
         }
     }
+    restore_action_signals(blocked, &previous);
     errno = ENOMEM;
     return -1;
 }
 /* Keep the publication pinned across snapshot and conditional consumption.
    Slot reclamation cannot reuse that address while our reader is live. */
 static void select_app_action(struct app_action *out) {
+    uint64_t previous = 0;
+    long blocked = block_action_signals(&previous);
     __atomic_add_fetch(&app_action_readers, 1, __ATOMIC_SEQ_CST);
     for (;;) {
         struct app_action *selected = __atomic_load_n(&current_app_action, __ATOMIC_SEQ_CST);
@@ -722,6 +754,7 @@ static void select_app_action(struct app_action *out) {
         }
     }
     __atomic_sub_fetch(&app_action_readers, 1, __ATOMIC_SEQ_CST);
+    restore_action_signals(blocked, &previous);
 }
 
 int sigaction(int sig, const struct sigaction *act, struct sigaction *old) {
@@ -1026,7 +1059,7 @@ static void disable_early(void) {
 }
 
 __attribute__((constructor)) static void init(void) {
-    (void)pthread_atfork(NULL, NULL, reset_patch_lock_after_fork);
+    (void)pthread_atfork(NULL, NULL, reset_after_fork);
     resolve();
     long page_size = sysconf(_SC_PAGESIZE);
     if (page_size > 0 && (((unsigned long)page_size & ((unsigned long)page_size - 1)) == 0))
