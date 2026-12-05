@@ -40,7 +40,8 @@ internal fun LauncherLayout(
         val margin = RailFrost.Margin.roundToPx()
         val nav = children[1].measure(Constraints(
             minWidth = 0, maxWidth = if (bottomNavigation) (width - 2 * margin).coerceAtLeast(0) else width,
-            minHeight = if (bottomNavigation) 0 else (height - 2 * margin).coerceAtLeast(0), maxHeight = height,
+            minHeight = if (bottomNavigation) 0 else (height - 2 * margin).coerceAtLeast(0),
+            maxHeight = if (bottomNavigation) height else (height - 2 * margin).coerceAtLeast(0),
         ))
         val shown = (if (bottomNavigation) nav.height else nav.width) > 0
         RailFrost.room(
