@@ -546,9 +546,8 @@ static void try_patch(uintptr_t pc, uint32_t insn) {
        can fault and re-enter this handler on CPUs without native LSE. */
     patching = 1;
     if (!trylock()) {
-        /* The lock owner is another thread. Wait for its release, but don't
-           block a nested fault in this thread's own patch operation. */
-        if (patching) return;
+        /* Nested faults return at the function entry while this thread
+           owns or waits for the patch operation. */
         for (;;) {
             (void)sc(SYS_futex, (long)&plock, FUTEX_WAIT_PRIVATE, 1, 0, 0, 0);
             if (trylock()) break;
