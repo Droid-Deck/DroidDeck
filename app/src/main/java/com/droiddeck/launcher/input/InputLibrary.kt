@@ -93,6 +93,7 @@ data class InputLibrary(
     }
     fun selectProfile(isDesktop: Boolean, id: String) = copy(selections = selections + (mode(isDesktop) to InputSelection(id, profileSelected = true)))
     fun selectPart(isDesktop: Boolean, role: InputRole, bindingsId: String): InputLibrary {
+        require(!isGameOwnedBindings(bindingsId)) { "Game-owned mappings cannot be used as shared mappings" }
         val previous = selection(isDesktop)
         return copy(selections = selections + (mode(isDesktop) to previous.copy(parts = previous.parts + (role to bindingsId))))
     }
@@ -100,6 +101,11 @@ data class InputLibrary(
         games[game]?.parts?.get(role)?.let { return it }
         val binding = selection(isDesktop).parts[role]?.takeIf { games[game]?.profile == null }?.let(::preset)
         return if (binding != null) InputPart(binding.id, binding.layoutId) else profile(activeId(isDesktop, game)).parts.getValue(role)
+    }
+    /** The part the game would use without its own copy, including the live shared mix when unpinned. */
+    fun inheritedGamePart(isDesktop: Boolean, role: InputRole, game: String): InputPart {
+        val current = games[game] ?: return activePart(isDesktop, role)
+        return copy(games = games + (game to current.copy(parts = current.parts - role))).activePart(isDesktop, role, game)
     }
     fun activeLayout(isDesktop: Boolean, role: InputRole, game: String? = null) =
         activePart(isDesktop, role, game).layout?.let { id -> layouts.first { it.id == id } }
@@ -142,6 +148,7 @@ data class InputLibrary(
             parts.mapValues { it.value.clicks }.filterValues { it.isNotEmpty() })
     }
 
+    fun isGameOwnedBindings(id: String) = games.values.any { game -> game.parts.values.any { it.bindings == id } }
     fun usersOfBindings(id: String) = profiles.filter { p -> p.parts.values.any { it.bindings == id } }
     fun selectedBindings(id: String) = selections.values.any { id in it.parts.values } || games.values.any { g -> g.parts.values.any { it.bindings == id } }
     fun usersOfLayout(id: String) = profiles.filter { p -> p.parts.values.any { it.layout == id } }
@@ -198,7 +205,7 @@ data class InputLibrary(
     fun gameChanges(isDesktop: Boolean, game: String, only: InputRole? = null): Int {
         val current = games[game] ?: return 0
         return current.parts.entries.filter { only == null || it.key == only }.sumOf { (role, part) ->
-            val base = copy(games = games + (game to current.copy(parts = current.parts - role))).activePart(isDesktop, role, game)
+            val base = inheritedGamePart(isDesktop, role, game)
             val mine = preset(part.bindings)
             val theirs = preset(base.bindings)
             val controls = (mine.controls.keys + theirs.controls.keys).count { (mine.controls[it] ?: InputAction.Native()) != (theirs.controls[it] ?: InputAction.Native()) }
@@ -266,6 +273,7 @@ data class InputLibrary(
     }
 
     fun chooseBindings(profileId: String, role: InputRole, id: String): InputLibrary {
+        require(!isGameOwnedBindings(id)) { "Game-owned mappings cannot be used as shared mappings" }
         val profile = profile(profileId)
         require(preset(id).compatible(layout(profileId, role)))
         return withProfile(profile.copy(parts = profile.parts + (role to profile.parts.getValue(role).copy(bindings = id))))

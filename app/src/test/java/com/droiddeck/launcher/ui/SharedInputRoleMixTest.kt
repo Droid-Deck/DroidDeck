@@ -55,4 +55,11 @@ class SharedInputRoleMixTest {
         assertNotEquals("mixed", quickMixedChoiceId(library))
         assertFalse(library.profiles.any { it.id == quickMixedChoiceId(library) })
     }
+    @Test fun gameOwnedPartsCannotBecomeSharedChoices() {
+        val library = InputLibraries.read(context)
+            .withGamePart(false, "game:private", "Private", InputRole.PHYSICAL, bindingsId = "private-physical")
+        assertFalse(quickRoleChoices(library, InputRole.PHYSICAL).any { it.first == "private-physical" })
+        assertTrue(runCatching { library.selectPart(false, InputRole.PHYSICAL, "private-physical") }.isFailure)
+        assertTrue(runCatching { library.chooseBindings("game", InputRole.PHYSICAL, "private-physical") }.isFailure)
+    }
 }

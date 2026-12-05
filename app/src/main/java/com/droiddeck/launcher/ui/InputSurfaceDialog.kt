@@ -203,17 +203,24 @@ private class SurfaceDraft(val layout: SavedInputLayout, val preset: SavedInputB
     }
 
     fun update(element: InputSurfaceElement) {
-        stored(element.id)
+        val existing = elements.firstOrNull { it.id == element.id }
+        if (existing == element) return
+        if (existing != null) checkpoint() else if (!stored(element.id)) return
         elements = elements.map { if (it.id == element.id) element else it }
     }
 
     /** A D-pad arm is part of one control and can't be copied on its own. */
-    fun canDuplicate(e: InputSurfaceElement) = !e.dpadPiece && elements.size < 64
+    fun canDuplicate(e: InputSurfaceElement): Boolean {
+        if (e.dpadPiece) return false
+        val frame = if (elements.any { it.id == e.id }) elements
+            else OnScreenLayout.editorFrame(layout.copy(elements = elements), shown)
+        return frame.size < 64 && frame.any { it.id == e.id }
+    }
 
     /** Adds a copy of [id] next to it, doing what the original does, and selects it. */
     fun duplicate(id: String) {
         val original = (elements.firstOrNull { it.id == id } ?: shown.firstOrNull { it.id == id })?.takeIf(::canDuplicate) ?: return
-        if (elements.any { it.id == id }) checkpoint() else stored(id)
+        if (elements.any { it.id == id }) checkpoint() else if (!stored(id)) return
         val copy = original.copy(id = newInputId(), control = original.kind.control,
             x = original.x + .03f, y = original.y + .03f).bounded()
         fun resolved(action: InputAction) = if (action is InputAction.Native && action.target == null && original.kind != InputElementKind.DPAD)

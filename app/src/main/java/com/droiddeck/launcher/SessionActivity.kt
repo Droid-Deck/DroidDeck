@@ -1422,6 +1422,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 com.droiddeck.launcher.ui.GestureFeedback(recognizedGesture)
                 val inputChanged = {
                     controllerSettings = ControllerPrefs.read(this@SessionActivity)
+                    applyOnScreenOpacity()
                     oscMode = SessionPrefs.oscMode(this@SessionActivity, SessionState.mode == SessionService.MODE_STEAM)
                     padBridge?.setStickDeadZone(ControllerPrefs.deadZone(this@SessionActivity))
                     joyConVr?.refresh()

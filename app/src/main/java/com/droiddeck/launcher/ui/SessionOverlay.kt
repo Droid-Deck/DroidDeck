@@ -816,7 +816,7 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
     SettingsGroup(stringResource(R.string.flow_touch_controls), key = "controller-osc", tag = noPadTag,
         detail = summary(sources.labelOf(source), if (source == TOUCH_DROIDDECK) shows.labelOf(oscValue) else null, c?.let { "${it.size}%" }, c?.let { "${it.onScreenOpacity}%" })) {
         ChoiceRow(host, "osc", stringResource(R.string.flow_touch_type), stringResource(R.string.flow_scope_every_game), sources, source, chipModifier = track("osc")) { picked ->
-            a.onOsc(touchMode(picked))
+            if (picked != source) a.onOsc(touchMode(picked))
         }
         if (source == TOUCH_DROIDDECK) ChoiceRow(host, "osc-show", stringResource(R.string.flow_show), stringResource(R.string.mode_osc_note), shows, oscValue,
             chipModifier = track("osc-show"), onPick = a.onOsc)

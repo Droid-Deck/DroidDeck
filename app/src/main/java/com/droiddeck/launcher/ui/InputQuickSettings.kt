@@ -47,11 +47,13 @@ internal fun quickMixedChoiceId(library: InputLibrary): String =
         candidate != InputProfiles.AUTO && library.profiles.none { it.id == candidate }
     }
 
-internal fun quickRoleChoices(library: InputLibrary, role: InputRole): List<Pair<String, String>> =
-    library.bindings.filter { binding ->
-        if (role == InputRole.PHYSICAL) binding.physical
-        else !binding.physical && library.layouts.any { it.id == binding.layoutId && it.supports(role) }
+internal fun quickRoleChoices(library: InputLibrary, role: InputRole): List<Pair<String, String>> {
+    val layoutIds = if (role == InputRole.PHYSICAL) emptySet() else library.sharedLayouts(role).map { it.id }.toSet()
+    return library.bindings.filter { binding ->
+        !library.isGameOwnedBindings(binding.id) && (if (role == InputRole.PHYSICAL) binding.physical
+        else !binding.physical && binding.layoutId?.let { it in layoutIds } == true)
     }.map { it.id to it.name }
+}
 
 /** Mode-local combinations belong to shared defaults, not to a game's pinned profile. */
 @Composable

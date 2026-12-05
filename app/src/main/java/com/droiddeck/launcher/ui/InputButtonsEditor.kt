@@ -30,6 +30,21 @@ import com.droiddeck.launcher.input.*
 /** A game edit reads its effective part until a real change needs a private copy. */
 internal data class GameInputEdit(val desktop: Boolean, val game: String, val name: String, val role: InputRole) {
     fun part(library: InputLibrary) = library.activePart(desktop, role, game)
+    fun inheritedPart(library: InputLibrary) = library.inheritedGamePart(desktop, role, game)
+
+    fun setPhysicalAction(library: InputLibrary, control: InputControl, action: InputAction): InputLibrary {
+        require(role == InputRole.PHYSICAL)
+        val current = library.preset(part(library).bindings)
+        if ((current.controls[control] ?: InputAction.Native()) == action) return library
+        val base = library.preset(inheritedPart(library).bindings)
+        val next = current.controls + (control to action)
+        if (current.keys == base.keys && (next.keys + base.controls.keys).all {
+                (next[it] ?: InputAction.Native()) == (base.controls[it] ?: InputAction.Native())
+            }) return library.resetGame(game, role)
+        return apply(library) { editable, part ->
+            editable.withPreset(editable.preset(part.bindings).copy(controls = next))
+        }
+    }
 
     fun apply(library: InputLibrary, change: (InputLibrary, InputPart) -> InputLibrary): InputLibrary {
         val editable = library.withGamePart(desktop, game, name, role)
@@ -48,7 +63,7 @@ internal fun InputEditorWindow(target: InputEditorTarget, onDismiss: () -> Unit,
         Surface(Modifier.fillMaxSize().systemBarsPadding().padding(8.dp), color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(18.dp)) {
             val library by rememberInputLibrary()
             val base = library.profiles.firstOrNull { it.id == target.profile }?.binding(InputRole.PHYSICAL)
-                ?.takeIf { target.gameEdit != null || it != target.bindings }
+                ?.takeIf { it != target.bindings }
             InputButtonsPane(target.bindings, target.scope, base, onDismiss, onChanged, gameEdit = target.gameEdit)
         }
     } else InputSurfaceDialog(target.profile, onDismiss, onChanged, role = target.role, layoutId = target.layout,
@@ -82,7 +97,8 @@ internal fun InputButtonsPane(bindingsId: String, scope: String, baseId: String?
     val library by rememberInputLibrary()
     val activeBindings = gameEdit?.part(library)?.bindings ?: bindingsId
     val preset = library.bindings.firstOrNull { it.id == activeBindings } ?: return
-    val base = baseId?.let { id -> library.bindings.firstOrNull { it.id == id } }
+    val base = (gameEdit?.inheritedPart(library)?.bindings ?: baseId)
+        ?.let { id -> library.bindings.firstOrNull { it.id == id } }
     var selected by remember { mutableStateOf(InputControl.A) }
     var capturing by remember { mutableStateOf(false) }
     var unknownKey by remember { mutableStateOf(false) }
@@ -97,7 +113,7 @@ internal fun InputButtonsPane(bindingsId: String, scope: String, baseId: String?
         runCatching {
             InputLibraries.update(context) { latest ->
                 if (gameEdit == null) change(latest, bindingsId)
-                else gameEdit.apply(latest) { editable, part -> change(editable, part.bindings) }
+                else gameEdit.setPhysicalAction(latest, selected, action)
             }
         }
             .onSuccess { onChanged() }.onFailure { draft.action = current; failure = it.message ?: context.getString(R.string.input_save_failed) }
