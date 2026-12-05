@@ -10,6 +10,9 @@ object PointerCapture {
 
     fun isTouchpad(event: MotionEvent): Boolean = event.isFromSource(InputDevice.SOURCE_TOUCHPAD)
 
+    fun isMouse(event: MotionEvent): Boolean =
+        event.isFromSource(InputDevice.SOURCE_MOUSE) || event.isFromSource(InputDevice.SOURCE_TOUCHPAD)
+
     fun delta(event: MotionEvent): FloatArray {
         var dx = event.x
         var dy = event.y
