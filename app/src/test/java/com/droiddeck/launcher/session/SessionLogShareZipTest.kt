@@ -8,6 +8,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipFile
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -182,6 +183,34 @@ class SessionLogShareZipTest {
             prefix.deleteRecursively()
             File(prefix.parentFile, "-1768546955").deleteRecursively()
             second.deleteRecursively()
+        }
+    }
+
+    @Test fun aDiscoveryFailureStaysInTheManifestWhenRecordsPassTheLimit() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val session = File(LinuxRuntime.logDir(app), "2026-12-05-10-steam").apply { mkdirs() }
+        val out = File(app.getExternalFilesDir(null), "agent-logs/manifest-limit")
+        val compatdata = File(SessionPrefs.steamRoot(app, SessionPrefs.activeSteamClientArch(app)), "steamapps/compatdata").apply { mkdirs() }
+        try {
+            repeat(300) {
+                File(session, "part-$it.log").writeText("line $it\n")
+                File(session, "wayland-$it.log").writeText("line $it\n")
+                File(session, "proton-$it.log").writeText("line $it\n")
+            }
+            assertTrue(compatdata.setReadable(false, false))
+            val zip = EnhancedSessionLogShare.createLegacy(app, session, outputDirectory = out)!!
+            ZipFile(zip).use { archive ->
+                val manifest = JSONObject(archive.getInputStream(archive.getEntry("diagnostics-manifest.json")).bufferedReader().readText())
+                val entries = manifest.getJSONArray("entries")
+                val reasons = (0 until entries.length()).map { entries.getJSONObject(it) }
+                    .filter { it.optString("origin") == "discovery" }.map { it.optString("reason") }
+                assertTrue(entries.length() > 512)
+                assertTrue(reasons.toString(), "filesystem-error" in reasons)
+            }
+        } finally {
+            compatdata.setReadable(true, false)
+            out.deleteRecursively()
+            session.deleteRecursively()
         }
     }
 

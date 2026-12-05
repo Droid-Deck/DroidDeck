@@ -617,7 +617,8 @@ internal object EnhancedSessionLogShare {
         redactionLearningComplete: Boolean,
     ) {
         val entries = JSONArray()
-        records.take(MAX_MANIFEST_RECORDS).forEach { record ->
+        val (discovery, rest) = records.partition { it.origin == "discovery" }
+        (discovery + rest).take(MAX_MANIFEST_RECORDS).forEach { record ->
             entries.put(JSONObject().apply {
                 put("entry", record.entry)
                 put("origin", record.origin)
