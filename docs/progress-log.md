@@ -7,7 +7,7 @@ the timeline, then lessons and backlog. Companion to the README (what the app *d
 
 ---
 
-## 2026-12-05 - `feat/neural-upscaler`: brought up to main, installed on the Red Magic; stall fix built
+## 2026-12-05 - `feat/neural-upscaler`: brought up to main, stall fix installed on the Red Magic (not game-tested)
 
 - **Why:** user 12-05 ~17:4x EST: "bring our npu upscaling branch up to main and install it". The branch was 56
   commits behind main. The phone's DroidDeck had been moved to the Preview build of main `423f600d` at 17:45 EST
@@ -25,8 +25,10 @@ the timeline, then lessons and backlog. Companion to the README (what the app *d
   `e8890a4f`), 24 bridge DLLs present. Proof level: installed, app not opened, no game run yet.
 - **Stall fix:** committed `69f4d4ad` (GPU waits on a host-set event in the next frame; Full + Lite NPU paths;
   `DROIDDECK_UPSCALE_NPU_CPU_WAIT=1` = old wait). Compiles clean (glibc build + Android-target clang syntax check).
-  Test branch `test/neural-upscaler-rm12-gpuwait` = `9aa10e10`, Build APK 47579674322 running. Not installed;
-  install = user word.
+  Test branch `test/neural-upscaler-rm12-gpuwait` = `9aa10e10`, Build APK 47579674322 green (both layer copies carry
+  the change). Installed on the Red Magic 12-05 18:30 EST (user: "install it"): `DroidDeck-upscale-rm12-9aa10e10-pubg.apk`,
+  sha256 `26d315a4...`, installed hash == staged, debuggable, crash buffer empty. No game run yet (user: "no
+  cyberpunk yet"). Proof level: installed, not device-tested.
 - **Resume point:** if the session dies, check the two runs above; `bash /root/src/npu-rm/sign-stage.sh <build run>
   f80d581e` (temp key dir must exist; delete it after signing). Rollback = `/sdcard/Download/DroidDeck-0.7.11-pubg-rollback.apk`
   or the pulled Preview APK `/root/src/npu-rm/installed/now-1745.apk` (`adb install -r`).
