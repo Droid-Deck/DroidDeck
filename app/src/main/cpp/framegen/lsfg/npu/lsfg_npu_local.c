@@ -634,12 +634,16 @@ static void server_free(server *s) {
     free(s->dsp_dir); free(s->params_dir); free(s->dll_path); free(s);
 }
 
-// The kill (see "A DSP call that does not return"), in the order remote.h asks for: no handle is opened between the kill
-// and the count of those that must be closed first, and none is being opened at the kill unless that open has run
-// LSFG_NPU_LOCAL_OPEN_STUCK_MS. 1: the kill was asked for (granted or refused); 0: put off for an open under way
-static int kill_session(server *s, long long ms) {
+// The kill (see "A DSP call that does not return") for the call that began at b, in the order remote.h asks for: no
+// handle is opened between the kill and the count of those that must be closed first, and none is being opened at the
+// kill unless that open has run LSFG_NPU_LOCAL_OPEN_STUCK_MS. Whether that call is still under way is read again under
+// the lock (a call that began later has a later time). 1: the kill was asked for (granted or refused); 0: not now, for
+// an open under way or because the call has returned
+static int kill_session(server *s, long long b) {
     lsfg_npu_rpc_process_kill k = {LSFG_NPU_RPC_CDSP};
     pthread_mutex_lock(&kill_mu);
+    const long long ms = now_ms() - b;
+    if (atomic_load(&s->busy_ms) != b) { pthread_mutex_unlock(&kill_mu); return 0; }
     if (open_ms && now_ms() - open_ms < LSFG_NPU_LOCAL_OPEN_STUCK_MS) {
         pthread_mutex_unlock(&kill_mu);
         if (!s->put_off) say(s, "a DSP call has not returned in %lld ms and its client has gone: the kill waits for a DSP open under way", ms);
@@ -665,7 +669,7 @@ static void *watch(void *arg) {
         if (r > 0 && p[0].revents) break;   // the serving thread is finishing
         if (r > 0 && !gone && (p[1].revents & (POLLRDHUP | POLLHUP | POLLERR))) gone = 1;
         const long long b = atomic_load(&s->busy_ms), ms = b ? now_ms() - b : 0;
-        if (gone && b && !s->killed && ms >= LSFG_NPU_LOCAL_STUCK_MS && kill_session(s, ms)) s->killed = 1;
+        if (gone && b && !s->killed && ms >= LSFG_NPU_LOCAL_STUCK_MS && kill_session(s, b)) s->killed = 1;
     }
     return NULL;
 }
