@@ -2368,7 +2368,6 @@
     <string name="adbpair_waiting_text">Включите отладку по Wi-Fi и нажмите «Сопряжение устройства с помощью кода».</string>
     <string name="adbpair_waiting_long">Включите отладку по Wi-Fi и нажмите «Сопряжение устройства с помощью кода». Не выходите из Настроек: код вводится в этом уведомлении.</string>
     <string name="adbpair_code_label">6-значный код сопряжения</string>
-    <string name="adbpair_code_hint">Нажмите «Ввести код» и введите 6 цифр, показанных в Настройках.</string>
     <string name="adbpair_title_code">Введите код сопряжения Wi-Fi</string>
     <string name="adbpair_title_retry">Введите код еще раз</string>
     <string name="adbpair_enter_code">Ввести код</string>

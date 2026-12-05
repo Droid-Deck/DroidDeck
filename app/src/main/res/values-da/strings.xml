@@ -2315,7 +2315,6 @@
     <string name="adbpair_waiting_text">Tænd Trådløs fejlretning, og tryk derefter på „Par enhed med parringskode“.</string>
     <string name="adbpair_waiting_long">Tænd Trådløs fejlretning, og tryk derefter på „Par enhed med parringskode“. Bliv i Indstillinger: koden vises i denne notifikation.</string>
     <string name="adbpair_code_label">6-cifret parringskode</string>
-    <string name="adbpair_code_hint">Tryk på Indtast kode, og skriv de 6 cifre, der vises i Indstillinger.</string>
     <string name="adbpair_title_code">Indtast Wi-Fi-parringskoden</string>
     <string name="adbpair_title_retry">Forsøg koden igen</string>
     <string name="adbpair_enter_code">Indtast kode</string>

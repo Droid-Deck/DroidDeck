@@ -2289,7 +2289,6 @@
     <string name="adbpair_waiting_text">開啟無線偵錯，然後輕按「使用配對碼配對裝置」。</string>
     <string name="adbpair_waiting_long">開啟無線偵錯，然後輕按「使用配對碼配對裝置」。請留在「設定」中：配對碼需在此通知中輸入。</string>
     <string name="adbpair_code_label">6 位數配對碼</string>
-    <string name="adbpair_code_hint">輕按「輸入配對碼」，然後輸入「系統設定」中顯示的 6 位數字。</string>
     <string name="adbpair_title_code">輸入 Wi-Fi 配對碼</string>
     <string name="adbpair_title_retry">請再次輸入配對碼</string>
     <string name="adbpair_enter_code">輸入配對碼</string>

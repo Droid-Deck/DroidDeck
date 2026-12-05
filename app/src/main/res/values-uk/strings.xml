@@ -2367,7 +2367,6 @@
     <string name="adbpair_waiting_text">Увімкніть бездротове налагодження, потім торкніться «Прив’язати пристрій за кодом прив’язки».</string>
     <string name="adbpair_waiting_long">Увімкніть бездротове налагодження, потім торкніться «Прив’язати пристрій за кодом прив’язки». Залишайтеся в «Налаштуваннях»: код з’явиться в цьому сповіщенні.</string>
     <string name="adbpair_code_label">6-значний код прив’язки</string>
-    <string name="adbpair_code_hint">Торкніться «Ввести код» і введіть 6 цифр, показаних у «Налаштуваннях».</string>
     <string name="adbpair_title_code">Введіть код прив’язки Wi-Fi</string>
     <string name="adbpair_title_retry">Спробуйте код ще раз</string>
     <string name="adbpair_enter_code">Ввести код</string>

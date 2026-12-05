@@ -181,6 +181,8 @@ class WirelessAdbPairingService : Service() {
         if (stage is Stage.CodeNeeded) {
             // A new high-priority notification can pop over Settings. Updating the
             // quiet foreground-service notification can leave the keypad in the shade.
+            // End any previous indeterminate progress even if this is a code retry.
+            if (!quietUpdate) manager.notify(NOTIFICATION_ID, notification(stage, foregroundCodeEntry = true))
             manager.notify(KEYPAD_NOTIFICATION_ID, notification(stage, quietUpdate))
         } else {
             manager.cancel(KEYPAD_NOTIFICATION_ID)
@@ -225,7 +227,9 @@ class WirelessAdbPairingService : Service() {
         super.onDestroy()
     }
 
-    private fun notification(stage: Stage, quietUpdate: Boolean = false): Notification {
+    private fun notification(
+        stage: Stage, quietUpdate: Boolean = false, foregroundCodeEntry: Boolean = false,
+    ): Notification {
         val manager = getSystemService(NotificationManager::class.java)
         manager?.createNotificationChannel(NotificationChannel(CHANNEL_ID, getString(R.string.adbpair_channel_name),
             NotificationManager.IMPORTANCE_HIGH).apply {
@@ -241,7 +245,7 @@ class WirelessAdbPairingService : Service() {
             PendingIntent.FLAG_IMMUTABLE)
         val cancel = PendingIntent.getService(this, 1,
             Intent(this, WirelessAdbPairingService::class.java).setAction(ACTION_CANCEL), PendingIntent.FLAG_IMMUTABLE)
-        val quiet = stage == Stage.Waiting || stage == Stage.Idle || stage is Stage.Working
+        val quiet = foregroundCodeEntry || stage == Stage.Waiting || stage == Stage.Idle || stage is Stage.Working
         val builder = Notification.Builder(this, if (quiet) PROGRESS_CHANNEL_ID else CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_session)
             .setContentIntent(open)
@@ -256,19 +260,31 @@ class WirelessAdbPairingService : Service() {
                 .setOnlyAlertOnce(true)
                 .addAction(Notification.Action.Builder(null, getString(R.string.common_cancel), cancel).build())
             is Stage.CodeNeeded -> {
-                val keys = pairingKeypad()
                 builder
-                    .setContentTitle(getString(if (stage.error == null) R.string.adbpair_title_code else R.string.adbpair_title_retry))
-                    .setContentText(stage.error)
+                    .setContentTitle(getString(if (foregroundCodeEntry) R.string.adbpair_title_pair
+                        else if (stage.error == null) R.string.adbpair_title_code else R.string.adbpair_title_retry))
                     .setContentIntent(null)
-                    .setStyle(Notification.DecoratedCustomViewStyle())
-                    .setCustomBigContentView(keys)
-                    .setCustomHeadsUpContentView(pairingKeypad(compact = true))
                     .setVisibility(Notification.VISIBILITY_SECRET)
                     .setLocalOnly(true)
                     .setOngoing(true)
-                    .setOnlyAlertOnce(quietUpdate)
-                    .addAction(Notification.Action.Builder(null, getString(R.string.common_cancel), cancel).build())
+                    .setOnlyAlertOnce(foregroundCodeEntry || quietUpdate)
+                if (!foregroundCodeEntry) {
+                    // Keep the keypad separate from status/install notifications. Android owns
+                    // the heads-up timeout; the drawer remains usable without expanding a group.
+                    builder.setGroup(KEYPAD_GROUP)
+                        .addAction(Notification.Action.Builder(null, getString(R.string.common_cancel), cancel).build())
+                    if (stage.error != null && pairingPort == null) {
+                        builder.setContentText(stage.error)
+                            .setStyle(Notification.BigTextStyle().bigText(stage.error))
+                    } else {
+                        builder.setStyle(Notification.DecoratedCustomViewStyle())
+                            .setCustomBigContentView(pairingKeypad())
+                            .setCustomHeadsUpContentView(pairingKeypad(keyHeightDp = 24))
+                        if (Build.VERSION.SDK_INT >= 31) {
+                            builder.setCustomContentView(pairingKeypad(keyHeightDp = 21))
+                        }
+                    }
+                }
             }
             is Stage.Working -> builder
                 .setContentTitle(getString(R.string.adbpair_title_working))
@@ -290,18 +306,17 @@ class WirelessAdbPairingService : Service() {
         return builder.build()
     }
 
-    private fun pairingKeypad(compact: Boolean = false): RemoteViews = RemoteViews(packageName, R.layout.wireless_pairing_keypad).apply {
+    private fun pairingKeypad(keyHeightDp: Int? = null): RemoteViews = RemoteViews(packageName, R.layout.wireless_pairing_keypad).apply {
         val ids = intArrayOf(R.id.pair_key_0, R.id.pair_key_1, R.id.pair_key_2, R.id.pair_key_3, R.id.pair_key_4,
             R.id.pair_key_5, R.id.pair_key_6, R.id.pair_key_7, R.id.pair_key_8, R.id.pair_key_9,
             R.id.pair_key_delete, R.id.pair_key_submit)
         ids.forEachIndexed { key, id ->
-            if (compact && Build.VERSION.SDK_INT >= 31) {
-                // The Thor gives the heads-up custom content only 56dp, not the
-                // full notification height. Keep both rows inside that space.
-                setViewLayoutHeight(id, 24f, TypedValue.COMPLEX_UNIT_DIP)
+            if (keyHeightDp != null && Build.VERSION.SDK_INT >= 31) {
+                // Fit both rows inside the system template's heads-up or collapsed height.
+                setViewLayoutHeight(id, keyHeightDp.toFloat(), TypedValue.COMPLEX_UNIT_DIP)
                 setViewLayoutMargin(id, RemoteViews.MARGIN_TOP, 1f, TypedValue.COMPLEX_UNIT_DIP)
                 setViewLayoutMargin(id, RemoteViews.MARGIN_BOTTOM, 1f, TypedValue.COMPLEX_UNIT_DIP)
-                setTextViewTextSize(id, TypedValue.COMPLEX_UNIT_SP, 15f)
+                setTextViewTextSize(id, TypedValue.COMPLEX_UNIT_SP, if (keyHeightDp < 24) 14f else 15f)
             }
             val intent = Intent(this@WirelessAdbPairingService, WirelessAdbPairingService::class.java)
                 .setAction(ACTION_KEYPAD)
@@ -320,6 +335,7 @@ class WirelessAdbPairingService : Service() {
         private const val PROGRESS_CHANNEL_ID = "wireless-adb-pairing-progress"
         private const val NOTIFICATION_ID = 3
         private const val KEYPAD_NOTIFICATION_ID = 3403
+        private const val KEYPAD_GROUP = "wireless-adb-keypad"
         private const val PAIRING_TYPE = "_adb-tls-pairing._tcp"
         private const val ACTION_KEYPAD = "com.droiddeck.launcher.action.WIRELESS_ADB_KEYPAD"
         private const val ACTION_CANCEL = "com.droiddeck.launcher.action.WIRELESS_ADB_CANCEL"

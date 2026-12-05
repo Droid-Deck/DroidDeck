@@ -2315,7 +2315,6 @@
     <string name="adbpair_waiting_text">Ota langaton virheenkorjaus käyttöön ja napauta ”Yhdistä laite paritunnuksella”.</string>
     <string name="adbpair_waiting_long">Ota langaton virheenkorjaus käyttöön ja napauta ”Yhdistä laite paritunnuksella”. Pysy Asetuksissa: koodi syötetään tähän ilmoitukseen.</string>
     <string name="adbpair_code_label">6-numeroinen paritunnus</string>
-    <string name="adbpair_code_hint">Napauta Syötä koodi ja kirjoita Asetuksissa näkyvät 6 numeroa.</string>
     <string name="adbpair_title_code">Anna Wi-Fi-paritunnus</string>
     <string name="adbpair_title_retry">Yritä koodia uudelleen</string>
     <string name="adbpair_enter_code">Syötä koodi</string>

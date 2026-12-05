@@ -2347,7 +2347,6 @@
     <string name="adbpair_waiting_text">Ative a depuração sem fios e toque em «Sincronizar dispositivo com código de sincronização».</string>
     <string name="adbpair_waiting_long">Ative a depuração sem fios e toque em «Sincronizar dispositivo com código de sincronização». Fique nas Definições: o código é introduzido nesta notificação.</string>
     <string name="adbpair_code_label">Código de sincronização de 6 dígitos</string>
-    <string name="adbpair_code_hint">Toque em Introduzir código e escreva os 6 dígitos mostrados nas Definições.</string>
     <string name="adbpair_title_code">Introduza o código de sincronização Wi-Fi</string>
     <string name="adbpair_title_retry">Introduza o código novamente</string>
     <string name="adbpair_enter_code">Introduzir código</string>

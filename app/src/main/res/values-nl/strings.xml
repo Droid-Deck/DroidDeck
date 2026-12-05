@@ -2315,7 +2315,6 @@
     <string name="adbpair_waiting_text">Schakel draadloze foutopsporing in en tik vervolgens op “Apparaat koppelen met koppelcode”.</string>
     <string name="adbpair_waiting_long">Schakel draadloze foutopsporing in en tik vervolgens op “Apparaat koppelen met koppelcode”. Blijf in Instellingen: de code komt in deze melding.</string>
     <string name="adbpair_code_label">Koppelcode van 6 cijfers</string>
-    <string name="adbpair_code_hint">Tik op Code invoeren en typ de 6 cijfers die in Instellingen worden getoond.</string>
     <string name="adbpair_title_code">Voer de Wi-Fi-koppelcode in</string>
     <string name="adbpair_title_retry">Probeer de code opnieuw</string>
     <string name="adbpair_enter_code">Code invoeren</string>
