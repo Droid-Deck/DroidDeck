@@ -83,7 +83,18 @@ the timeline, then lessons and backlog. Companion to the README (what the app *d
   creates DLSS features (795x360 -> 1590x720, title 5 -> 20 fps). The bridge's new log shows attach ok, seam ready,
   images found, dispatch 1, yet the layer upscaled nothing (status reason ok, api None, 0x0). `e5d7bddf` guessed a
   full buffer table (not confirmed); cause found after: the layer read doorbells from the last mailbox (the XeSS
-  bridge's), fixed by pairing markers with their mailbox (next commit). Device test pending.
+  bridge's), fixed by pairing markers with their mailbox (`e422ab68`).
+- **Device-proven 12-05 03:09-03:31 EST, Red Magic 12 Pro, signed test build 97188d37 (= feat 0cb6afbf + test
+  marker, CI 47496699289 green; unit tests 47495215764: 5515 tests, 0 failures):**
+  - Bright Memory: Infinite (D3D12, Unreal, Streamline): status `api=DLSS (DX12) 640x360 -> 1280x720`,
+    FSR 4.1 Full on the NPU, GPU 4.7 ms + NPU 4-6 ms, HUD "FSR4.1-Full-NPU 4.4ms", picture correct, no crash.
+    Its system32 holds the CI copies of nvapi64/_nvngx (placed by game-env `04a67aa7`).
+  - DLSS demo with NO signature-fix entry in its settings (default on, `d47ed325`): bridge log shows the hooks
+    (WinVerifyTrust/CryptQueryObject/nvngx redirect); D3D12 46.8-48.7 fps, D3D11 38.5-50.0 fps,
+    1280x720 -> 2560x1440, no crash.
+  - All-engine rounds (XeSS samples DX12 + Vulkan, 9 engine/sync specs each): every engine active with its own
+    tag, picture present, same flicker pattern as the rounds before this change, no crash.
+  - Open: Deep Rock Galactic not tested (the installed copy is a cracked build; not worked around).
 - **User decisions 12-05:** (1) signature fix ON by default in DLSS mode (switch stays, off is stored as `0`);
   (2) no PR yet: keep testing and fixing on the branch.
 
