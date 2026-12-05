@@ -4,6 +4,7 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.nio.charset.Charset
 import java.nio.file.Files
+import androidx.compose.ui.text.TextRange
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -194,13 +195,25 @@ class TextEditorLogicTest {
     }
 
     @Test
-    fun clampSelectionToWindowNarrowsAndOrders() {
+    fun clampSelectionToWindowNarrowsButKeepsDirection() {
         val window = EditorWindow(1, 3, 4, 8)
-        assertEquals(4..8, clampSelectionToWindow(window, -5, 99))
-        assertEquals(6..6, clampSelectionToWindow(window, 6, 6))
-        assertEquals(5..7, clampSelectionToWindow(window, 7, 5))
-        assertEquals(4..8, clampSelectionToWindow(window, 9, 2))
-        assertEquals(0..0, clampSelectionToWindow(EditorWindow(0, 0, 0, 0), 12, 12))
+        assertEquals(TextRange(4, 8), clampSelectionToWindow(window, -5, 99))
+        assertEquals(TextRange(6, 6), clampSelectionToWindow(window, 6, 6))
+        assertEquals(TextRange(7, 5), clampSelectionToWindow(window, 7, 5))
+        assertEquals(TextRange(8, 4), clampSelectionToWindow(window, 9, 2))
+        assertEquals(TextRange(0, 0), clampSelectionToWindow(EditorWindow(0, 0, 0, 0), 12, 12))
+    }
+
+    @Test
+    fun firstChangedLineFindsTheSharedPrefix() {
+        assertEquals(0, firstChangedLine("abc", "abd"))
+        assertEquals(1, firstChangedLine("ab\ncd", "ab\ncx"))
+        assertEquals(0, firstChangedLine("ab\ncd", "xb\ncd"))
+        assertEquals(2, firstChangedLine("ab\ncd\nef", "ab\ncd\neg"))
+        // One string a prefix of the other: the difference is past the last shared newline.
+        assertEquals(1, firstChangedLine("ab\ncd", "ab\ncd\nextra"))
+        assertEquals(0, firstChangedLine("ab", "ab\ncd"))
+        assertEquals(0, firstChangedLine("ab\ncd", "ab"))
     }
 
     @Test

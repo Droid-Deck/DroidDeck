@@ -75,8 +75,10 @@ import androidx.compose.ui.unit.sp
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.ui.focusGlide
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
@@ -249,6 +251,14 @@ private class EditorRowCounts {
         }
     }
 
+    /** Drops measurements from [from] on while resizing to [size]; the prefix stays valid. */
+    fun invalidateFrom(from: Int, size: Int) {
+        val preserved = from.coerceIn(0, minOf(size, counts.size))
+        counts = IntArray(size).also {
+            if (preserved > 0) counts.copyInto(it, 0, 0, preserved)
+        }
+    }
+
     operator fun get(index: Int): Int = counts[index]
 
     operator fun set(index: Int, value: Int) {
@@ -297,8 +307,10 @@ internal fun TextEditorScreen(
     val rowCounts = remember { EditorRowCounts() }
     val textMeasurer = rememberTextMeasurer()
 
-    val lineHeightDp = EDITOR_LINE_HEIGHT_SP.dp
-    val lineHeightPx = with(density) { lineHeightDp.toPx() }
+    // The field lays lines out from an sp line height, so every position has to come from the same
+    // px value or system font scaling shifts the window origin and the gutter.
+    val lineHeightPx = with(density) { EDITOR_LINE_HEIGHT_SP.sp.toPx() }
+    val lineHeightDp = with(density) { lineHeightPx.toDp() }
     val totalLines = remember(text) { lineCountOf(text) }
     val cursorLine = lineIndexOfOffset(text, selection.end)
     val cursorColumn = columnOfOffset(text, selection.end)
@@ -322,6 +334,10 @@ internal fun TextEditorScreen(
     } else {
         1000f
     }
+
+    // Documents the editor could fully edit before are laid out whole, which keeps select all,
+    // copy and search working document-wide; only the larger read-only ones are windowed.
+    fun isWindowed() = text.length > EDITOR_MAX_EDIT_BYTES
 
     fun measureRowSlice(from: Int, until: Int) {
         if (from >= until) return
@@ -348,7 +364,12 @@ internal fun TextEditorScreen(
             val nextBreak = text.indexOf('\n', at)
             at = if (nextBreak < 0) text.length else nextBreak + 1
             val lineEnd = at - start
-            rowCounts[line] = maxOf(1, result.getLineForOffset(lineEnd) - result.getLineForOffset(lineStart))
+            // The last character, not the offset past it: getLineForOffset(text.length) lands on the
+            // final row, which would undercount a wrapped final line by one.
+            rowCounts[line] = maxOf(
+                1,
+                result.getLineForOffset(maxOf(lineStart, lineEnd - 1)) - result.getLineForOffset(lineStart) + 1,
+            )
         }
     }
 
@@ -380,6 +401,15 @@ internal fun TextEditorScreen(
 
     fun yOfLine(line: Int): Double {
         if (window.isEmpty) return 0.0
+        // With the window anchored at line 0 the layout already holds absolute positions, which is
+        // how whole-document rendering reveals a line without measuring anything.
+        val layout = textLayout
+        if (layout != null && window.startLine == 0 && line in window.startLine until window.endLine) {
+            val local = lineStartOffset(text, line) - window.startOffset
+            if (local in 0..layout.layoutInput.text.length) {
+                return layout.getLineTop(layout.getLineForOffset(local)).toDouble()
+            }
+        }
         val target = line.coerceIn(0, maxOf(0, rowCounts.size - 1))
         val rowHeight = lineHeightPx.toDouble()
         if (target > window.startLine) {
@@ -402,13 +432,22 @@ internal fun TextEditorScreen(
      * viewports of wrapped rows, so neither the text field nor the gutter ever sees more than that.
      */
     fun rewindow(topLine: Int, topY: Double, caretLine: Int) {
-        if (totalLines <= 0) return
+        // rowCounts is resized in the same synchronous step as text, so it is always the live line
+        // count: a captured count goes stale the moment an edit changes the number of lines.
+        val rowCount = rowCounts.size
+        if (rowCount <= 0) return
+        if (!isWindowed()) {
+            val whole = editorWindow(text, 0, rowCount)
+            if (whole != window) window = whole
+            if (yTop != 0.0) yTop = 0.0
+            return
+        }
         val rowHeight = lineHeightPx.toDouble()
         val viewportRows = max(1, ceil(max(viewportHeight, 1200) / lineHeightPx).toInt())
         val above = viewportRows * 2
         val below = viewportRows * 3
 
-        var start = topLine.coerceIn(0, totalLines - 1)
+        var start = topLine.coerceIn(0, rowCount - 1)
         var y = topY
         var collected = 0
         while (start > 0 && collected < above) {
@@ -422,14 +461,14 @@ internal fun TextEditorScreen(
             }
         }
 
-        var end = min(totalLines, start + 1)
+        var end = min(rowCount, start + 1)
         var covered = 0
-        if (topLine in 0 until totalLines) {
-            ensureRows(topLine, min(totalLines, topLine + EDITOR_ROW_BATCH))
+        if (topLine in 0 until rowCount) {
+            ensureRows(topLine, min(rowCount, topLine + EDITOR_ROW_BATCH))
             covered = maxOf(1, rowCounts[topLine])
             end = topLine + 1
-            while (end < totalLines && covered < below) {
-                val to = min(totalLines, end + EDITOR_ROW_BATCH)
+            while (end < rowCount && covered < below) {
+                val to = min(rowCount, end + EDITOR_ROW_BATCH)
                 ensureRows(end, to)
                 while (end < to && covered < below) {
                     covered += maxOf(1, rowCounts[end])
@@ -441,15 +480,15 @@ internal fun TextEditorScreen(
         // The caret has to be part of the rendered text, but only when it is close: reaching any
         // further would grow the window back towards the whole document.
         if (caretLine >= end && caretLine < end + EDITOR_CARET_MARGIN_LINES) {
-            ensureRows(end, min(totalLines, caretLine + 1))
-            end = min(totalLines, caretLine + 1)
+            ensureRows(end, min(rowCount, caretLine + 1))
+            end = min(rowCount, caretLine + 1)
         } else if (caretLine < start && start - caretLine <= EDITOR_CARET_MARGIN_LINES) {
             ensureRows(caretLine, start)
             for (at in caretLine until start) y -= maxOf(1, rowCounts[at]) * rowHeight
             start = caretLine
         }
 
-        if (end <= start) end = min(totalLines, start + 1)
+        if (end <= start) end = min(rowCount, start + 1)
         val next = editorWindow(text, start, end)
         if (next != window) window = next
         if (y != yTop) yTop = y
@@ -465,8 +504,16 @@ internal fun TextEditorScreen(
             top < current -> top
             bottom > current + viewport -> bottom - viewport
             else -> return
+        }.roundToInt().coerceAtLeast(0)
+
+        if (scrollState.maxValue < target) {
+            // The window was just rebuilt around this line, so its content height is not laid out
+            // yet and scrollTo would clamp to the old range.
+            withTimeoutOrNull(1_000) {
+                snapshotFlow { scrollState.maxValue }.first { it >= target }
+            }
         }
-        val clamped = target.roundToInt().coerceIn(0, scrollState.maxValue)
+        val clamped = target.coerceAtMost(scrollState.maxValue)
         if (clamped != scrollState.value) scrollState.scrollTo(clamped)
     }
 
@@ -474,13 +521,38 @@ internal fun TextEditorScreen(
     // otherwise substring() runs on stale offsets.
     fun commitDocument(next: String, nextSelection: TextRange, nextComposing: TextRange? = null) {
         val lines = lineCountOf(next)
+        // The shared prefix wraps identically in both strings, so measurements before its line stay
+        // valid even when a replace-all changed lines above the window.
+        val keep = firstChangedLine(text, next).coerceAtMost(lines)
+        // A document rendered whole always starts at line 0, which is also what keeps yTop at 0.
+        val start = if (isWindowed()) {
+            window.startLine.coerceIn(0, (lines - 1).coerceAtLeast(0))
+        } else {
+            0
+        }
+        val end = if (isWindowed()) minOf(lines, maxOf(start + 1, window.endLine)) else lines
+        val oldCounts = rowCounts.counts.copyOf()
+        val rowHeight = lineHeightPx.toDouble()
+        // Only changes above the window move its absolute origin.
+        val shift = keep < start && oldCounts.size >= start
+
+        var oldAbove = 0.0
+        if (shift) {
+            for (line in keep until start) oldAbove += maxOf(1, oldCounts[line]) * rowHeight
+        }
+
         text = next
         selection = nextSelection
         composing = nextComposing
-        val start = window.startLine.coerceIn(0, (lines - 1).coerceAtLeast(0))
-        val end = minOf(lines, maxOf(start + 1, window.endLine))
-        // Everything before the new window start sits before the edit, so its row counts still hold.
-        if (rowCounts.size != lines) rowCounts.reset(lines, start)
+        rowCounts.invalidateFrom(keep, lines)
+
+        if (shift) {
+            ensureRows(keep, start)
+            var newAbove = 0.0
+            for (line in keep until start) newAbove += maxOf(1, rowCounts[line]) * rowHeight
+            yTop += newAbove - oldAbove
+        }
+
         window = editorWindow(next, start, end)
         editVersion++
     }
@@ -521,6 +593,21 @@ internal fun TextEditorScreen(
         loadState = EditorLoadState.READY
     }
 
+    // A width change rewraps every line, so both the measured row counts and the window's absolute
+    // origin have to be rebuilt from the new layout. Declared before the effect below because
+    // effects run in declaration order and this one does not suspend.
+    LaunchedEffect(fieldWidthPx) {
+        if (loadState != EditorLoadState.READY || fieldWidthPx <= 0f || rowCounts.size == 0) {
+            return@LaunchedEffect
+        }
+        val startLine = window.startLine
+        rowCounts.reset(rowCounts.size)
+        ensureRows(0, startLine)
+        var y = 0.0
+        for (line in 0 until startLine) y += maxOf(1, rowCounts[line]) * lineHeightPx
+        yTop = y
+    }
+
     LaunchedEffect(loadState, viewportHeight, viewportWidth) {
         if (loadState != EditorLoadState.READY || viewportHeight <= 0 || viewportWidth <= 0) {
             return@LaunchedEffect
@@ -533,9 +620,16 @@ internal fun TextEditorScreen(
                 val caretMoved = rawSelection != lastSelection
                 lastScroll = rawScroll
                 lastSelection = rawSelection
+                val caretLine = lineIndexOfOffset(text, rawSelection)
 
                 if (window.isEmpty) {
-                    rewindow(0, 0.0, lineIndexOfOffset(text, rawSelection))
+                    rewindow(0, 0.0, caretLine)
+                    return@collect
+                }
+
+                if (!isWindowed()) {
+                    // The whole document is rendered; only the caret has to be brought into view.
+                    if (caretMoved) revealLine(caretLine)
                     return@collect
                 }
 
@@ -553,10 +647,14 @@ internal fun TextEditorScreen(
                     topY -= maxOf(1, rowCounts[topLine]) * rowHeight
                 }
 
-                rewindow(topLine, topY, lineIndexOfOffset(text, rawSelection))
+                rewindow(topLine, topY, caretLine)
 
-                val caretLine = lineIndexOfOffset(text, rawSelection)
                 if (caretMoved) {
+                    if (caretLine < window.startLine || caretLine >= window.endLine) {
+                        // A jump far outside the window (a search hit) has to carry the window with
+                        // it: revealLine can only scroll as far as the current content height.
+                        rewindow(caretLine, yOfLine(caretLine), caretLine)
+                    }
                     revealLine(caretLine)
                 } else if (scrolled && (caretLine < window.startLine || caretLine >= window.endLine)) {
                     // Scrolling left the caret behind: follow what is on screen instead of growing
@@ -667,12 +765,12 @@ internal fun TextEditorScreen(
     val windowText = text.substring(window.startOffset, window.endOffset)
     val shownSelection = clampSelectionToWindow(window, selection.start, selection.end)
     val localSelection = TextRange(
-        shownSelection.first - window.startOffset,
-        shownSelection.last - window.startOffset,
+        shownSelection.start - window.startOffset,
+        shownSelection.end - window.startOffset,
     )
     val localComposition = composing?.let {
         val range = clampSelectionToWindow(window, it.start, it.end)
-        TextRange(range.first - window.startOffset, range.last - window.startOffset)
+        TextRange(range.start - window.startOffset, range.end - window.startOffset)
     }
 
     Column(
@@ -948,7 +1046,8 @@ internal fun TextEditorScreen(
                                             at = if (nextBreak < 0) windowText.length else nextBreak + 1
                                             counts[line] = maxOf(
                                                 1,
-                                                result.getLineForOffset(at) - result.getLineForOffset(lineStart),
+                                                result.getLineForOffset(maxOf(lineStart, at - 1)) -
+                                                    result.getLineForOffset(lineStart) + 1,
                                             )
                                         }
                                     }
@@ -1017,13 +1116,16 @@ private fun EditorGutter(
     modifier: Modifier = Modifier,
 ) {
     val top = yTop - scrollY
+    // top and viewportHeight are pixels; dividing by the dp number would skew the visible row range
+    // on any density other than 1.
+    val lineHeightPx = with(LocalDensity.current) { lineHeightDp.toPx() }
     val firstRow = if (layout.lineCount > 0) {
-        ((-top) / lineHeightDp.value).toInt().coerceIn(0, layout.lineCount - 1)
+        ((-top) / lineHeightPx).toInt().coerceIn(0, layout.lineCount - 1)
     } else {
         0
     }
     val lastRow = if (layout.lineCount > 0) {
-        ((viewportHeight - top) / lineHeightDp.value).toInt().coerceIn(firstRow, layout.lineCount - 1)
+        ((viewportHeight - top) / lineHeightPx).toInt().coerceIn(firstRow, layout.lineCount - 1)
     } else {
         -1
     }

@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.files
 
+import androidx.compose.ui.text.TextRange
+
 /** Offset of the first character of the zero-based [line], clamped to the end of the text. */
 internal fun lineStartOffset(text: String, line: Int): Int {
     var at = 0
@@ -47,11 +49,27 @@ internal fun applyWindowEdit(
     selectionEnd = window.startOffset + selectionEnd,
 )
 
-/** A selection expressed against the whole document, narrowed to what the window can show. */
-internal fun clampSelectionToWindow(window: EditorWindow, selectionStart: Int, selectionEnd: Int): IntRange {
-    val start = selectionStart.coerceIn(window.startOffset, window.endOffset)
-    val end = selectionEnd.coerceIn(window.startOffset, window.endOffset)
-    return if (start <= end) start..end else end..start
+/**
+ * A selection expressed against the whole document, narrowed to what the window can show. Endpoints
+ * are clamped but never swapped: a selection dragged right to left has to stay reversed.
+ */
+internal fun clampSelectionToWindow(window: EditorWindow, selectionStart: Int, selectionEnd: Int): TextRange =
+    TextRange(
+        selectionStart.coerceIn(window.startOffset, window.endOffset),
+        selectionEnd.coerceIn(window.startOffset, window.endOffset),
+    )
+
+/**
+ * Zero-based line where [old] and [new] first differ. The shared prefix before that point holds the
+ * same newlines in both strings, so measurements taken for earlier lines still describe [new].
+ */
+internal fun firstChangedLine(old: String, new: String): Int {
+    val limit = minOf(old.length, new.length)
+    var at = 0
+    while (at < limit && old[at] == new[at]) at++
+    var line = 0
+    for (index in 0 until at) if (old[index] == '\n') line++
+    return line
 }
 
 /**
