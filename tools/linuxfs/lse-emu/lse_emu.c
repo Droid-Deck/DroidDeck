@@ -561,9 +561,11 @@ static int patch_word(uintptr_t pc, uint32_t v) {
     __atomic_store_n((uint32_t *)pc, v, __ATOMIC_RELEASE);
     __builtin___clear_cache((char *)pc, (char *)pc + 4);
     if (sc(SYS_mprotect, page, page_size, PROT_READ | PROT_EXEC, 0, 0, 0)) {
+        if (!sc(SYS_mprotect, page, page_size, PROT_READ | PROT_EXEC, 0, 0, 0))
+            return 0;
         if (sc(SYS_mprotect, page, page_size, PROT_READ, 0, 0, 0))
             (void)sc(SYS_mprotect, page, page_size, PROT_NONE, 0, 0, 0);
-        return -1;
+        return -2;  // instruction was written, but execution permission could not be restored
     }
     return 0;
 }
@@ -603,9 +605,13 @@ static void try_patch(uintptr_t pc, uint32_t insn) {
 
     long off = (long)slot - (long)pc;
     uint32_t b = 0x14000000u | (((uint32_t)(off >> 2)) & 0x03FFFFFFu);
-    if (patch_word(pc, b)) {
-        logsite("mprotect-failed", pc, insn);
-        bad[(pc >> 2) & 255] = pc; st_failed++; goto out;
+    int patch_result = patch_word(pc, b);
+    if (patch_result) {
+        logsite(patch_result == -2 ? "rx-restore-failed" : "mprotect-failed", pc, insn);
+        bad[(pc >> 2) & 255] = pc; st_failed++;
+        if (patch_result == -2)
+            (void)sc(SYS_exit_group, 128 + SIGSEGV, 0, 0, 0, 0, 0);
+        goto out;
     }
     st_patched++;
     logsite("patched", pc, insn);
