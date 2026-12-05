@@ -64,6 +64,19 @@ object PhantomProcessLimit {
             PhantomProcessStatus.UNCOUNTED else status
     }
 
+    /** The limit as the device sets it, whether or not the session keeps its programs out of the count. */
+    fun setting(context: Context, sdk: Int = Build.VERSION.SDK_INT): PhantomProcessStatus =
+        if (sdk < Build.VERSION_CODES.S) PhantomProcessStatus.NOT_APPLICABLE else readSetting(context, sdk)
+
+    /**
+     * Whether the session should run its programs in worker processes. Each worker is a process of
+     * the app, and frontends that track the app's processes (Cocoon gives up above 32) lose a game
+     * that runs in dozens, so with the limit off they run as ordinary children. Producer acquire
+     * fences need gamescope in a worker.
+     */
+    fun workersWanted(setting: PhantomProcessStatus, producerFences: Boolean): Boolean =
+        setting != PhantomProcessStatus.DISABLED || producerFences
+
     private fun readSetting(context: Context, sdk: Int): PhantomProcessStatus {
         if (usesDeviceConfig(sdk)) {
             val off = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(PREF_ANDROID_12_OFF, false)

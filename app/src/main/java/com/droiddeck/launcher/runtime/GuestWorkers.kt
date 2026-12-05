@@ -407,7 +407,10 @@ object GuestWorkers {
     fun enabled(context: Context): Boolean = handoffAllowed(context) && NativeGuest.enabled(context)
 
     private fun handoffAllowed(context: Context): Boolean =
-        android.os.Build.VERSION.SDK_INT >= 30 && com.droiddeck.launcher.session.SessionPrefs.childProcessHandoff(context)
+        android.os.Build.VERSION.SDK_INT >= 30 && com.droiddeck.launcher.session.SessionPrefs.childProcessHandoff(context) &&
+            com.droiddeck.launcher.core.PhantomProcessLimit.workersWanted(
+                com.droiddeck.launcher.core.PhantomProcessLimit.setting(context),
+                com.droiddeck.launcher.session.SessionPrefs.producerAcquireFences(context))
 
     /** How the running session's root was started: in a worker (true) or counted (false); null with none running. */
     @Volatile var sessionRootUncounted: Boolean? = null
