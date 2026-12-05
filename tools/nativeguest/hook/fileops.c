@@ -422,6 +422,7 @@ static ssize_t copy_readlink_result(char *buf, size_t bufsiz, const char *out, s
     if (ret <= 0 || out == buf) return ret;
     size_t n = (size_t)ret < bufsiz ? (size_t)ret : bufsiz;
     memcpy(buf, out, n);
+    if (n < bufsiz) buf[n] = '\0';
     return (ssize_t)n;
 }
 
