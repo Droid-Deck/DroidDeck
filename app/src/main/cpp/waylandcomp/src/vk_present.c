@@ -2769,8 +2769,8 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
     const int upscale_w = (int)(scene_w * g_map.kx + 0.5f);
     const int upscale_h = (int)(scene_h * g_map.ky + 0.5f);
     const int post_upscale = fx && fg && !hf && !cb && vkp_effects_upscaling() &&
-                             vkp_effects_prepare_generated() &&
-                             (upscale_w > input_w || upscale_h > input_h);
+                             (upscale_w > input_w || upscale_h > input_h) &&
+                             vkp_effects_prepare_generated(input_w, input_h, upscale_w, upscale_h);
     if (post_upscale) {
         static int last_input_w, last_input_h, last_output_w, last_output_h;
         if (input_w != last_input_w || input_h != last_input_h ||
@@ -3545,7 +3545,8 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
 
     int mapped_w = (int)(scene_w * g_map.kx + 0.5f), mapped_h = (int)(scene_h * g_map.ky + 0.5f);
     g_pass.post_upscale = generate && !hf && vkp_effects_active() && vkp_effects_upscaling() &&
-                          vkp_effects_prepare_generated() && (mapped_w > input_w || mapped_h > input_h);
+                          (mapped_w > input_w || mapped_h > input_h) &&
+                          vkp_effects_prepare_generated(input_w, input_h, mapped_w, mapped_h);
     if (g_pass.post_upscale) {
         static int last_input_w, last_input_h, last_output_w, last_output_h;
         if (input_w != last_input_w || input_h != last_input_h || mapped_w != last_output_w || mapped_h != last_output_h) {

@@ -5,6 +5,7 @@
 #include <pthread.h>
 #include <sched.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,6 +19,9 @@
 #include <unistd.h>
 
 
+#ifndef PR_SET_SYSCALL_USER_DISPATCH
+#define PR_SET_SYSCALL_USER_DISPATCH 59
+#endif
 #ifndef MADV_PAGEOUT
 #define MADV_PAGEOUT 21
 #endif
@@ -538,13 +542,40 @@ static int zr_start(void) {
   return 0;
 }
 
+static __thread volatile unsigned char *zr_dispatch __attribute__((tls_model("initial-exec")));
+
+int prctl(int option, ...) {
+  va_list ap;
+  va_start(ap, option);
+  unsigned long arg2 = va_arg(ap, unsigned long);
+  unsigned long arg3 = va_arg(ap, unsigned long);
+  unsigned long arg4 = va_arg(ap, unsigned long);
+  unsigned long arg5 = va_arg(ap, unsigned long);
+  va_end(ap);
+  volatile unsigned char *dispatch = zr_dispatch;
+  unsigned char selector = dispatch != NULL ? *dispatch : 0;
+  if (selector) *dispatch = 0;
+  long result = zr_sys(SYS_prctl, option, arg2, arg3, arg4, arg5);
+  if (selector) *dispatch = selector;
+  if ((unsigned long)result > -4096UL) {
+    errno = (int)-result;
+    return -1;
+  }
+  if (option == PR_SET_SYSCALL_USER_DISPATCH) zr_dispatch = arg2 ? (volatile unsigned char *)arg5 : NULL;
+  return (int)result;
+}
+
 static void zr_handler(int sig, siginfo_t *info, void *context) {
   (void)sig;
   (void)context;
   if (info == NULL || info->si_code != SI_USER) return;
+  volatile unsigned char *dispatch = zr_dispatch;
+  unsigned char selector = dispatch != NULL ? *dispatch : 0;
+  if (selector) *dispatch = 0;
   int saved = errno;
   if (__atomic_fetch_add(&zr_requests, 1, __ATOMIC_ACQ_REL) == 0 && !zr_start()) zr_drain(0);
   errno = saved;
+  if (selector) *dispatch = selector;
 }
 
 static void zr_child(void) {
