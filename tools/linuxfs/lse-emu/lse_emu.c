@@ -329,52 +329,50 @@ static int in_arena(uintptr_t a) {
 static unsigned long hexv(const char **p);
 
 //Find a free 64 KiB-aligned hole within REACH of pc by walking /proc/self/maps called with the patch lock held, so the static buffers are safe
+// Use the constructor-time mapping snapshot in the SIGILL path. mmap with
+// MAP_FIXED_NOREPLACE remains the authority if another thread changes mappings.
 static uintptr_t find_gap(uintptr_t pc, const uintptr_t *tr, int ntr) {
-    static char buf[4096], line[512];
-    long fd = sc(SYS_openat, -100, (long)"/proc/self/maps", O_RDONLY | O_CLOEXEC, 0, 0, 0);
-    if (fd < 0) return 0;
     uintptr_t lo = pc > (uintptr_t)REACH + 0x100000 ? pc - REACH : 0x100000;
     uintptr_t hi = pc + REACH;
     uintptr_t prev = 0, best = 0, bestd = ~(uintptr_t)0;
-    int ll = 0; long n;
-    while ((n = sc(SYS_read, fd, (long)buf, sizeof buf, 0, 0, 0)) > 0)
-        for (long k = 0; k < n; k++) {
-            char c = buf[k];
-            if (c != '\n') { if (ll < 511) line[ll++] = c; continue; }
-            line[ll] = 0; ll = 0;
-            const char *p = line;
-            uintptr_t s0 = hexv(&p); if (*p != '-') continue; p++;
-            uintptr_t e0 = hexv(&p);
-            uintptr_t g0 = prev > lo ? prev : lo;
-            g0 = (g0 + 0xFFFF) & ~(uintptr_t)0xFFFF;
-            uintptr_t g1 = (s0 < hi ? s0 : hi) & ~(uintptr_t)0xFFFF;
-            if (g1 > g0 && g1 - g0 >= ARENA_SZ) {
-                uintptr_t rlo = g0, rhi = g1 - ARENA_SZ;          // valid block start range
-                uintptr_t cand = pc & ~(uintptr_t)0xFFFF;
-                if (cand < rlo) cand = rlo;
-                if (cand > rhi) cand = rhi;
-                // skip blocks a previous mmap refused, walking outwards inside this hole
-                for (int st = 0; st < 16; st++) {
-                    uintptr_t pick = 0; int found = 0;
-                    for (int w = 0; w < 2 && !found; w++) {
-                        if (w == 1 && st == 0) continue;
-                        uintptr_t c;
-                        if (w == 0) { if (cand + (uintptr_t)st * ARENA_SZ > rhi) continue; c = cand + (uintptr_t)st * ARENA_SZ; }
-                        else        { if (cand < rlo + (uintptr_t)st * ARENA_SZ) continue;  c = cand - (uintptr_t)st * ARENA_SZ; }
-                        int is_bad = 0;
-                        for (int t = 0; t < ntr; t++) if (tr[t] == c) is_bad = 1;
-                        if (!is_bad) { pick = c; found = 1; }
+    int count = __atomic_load_n(&nmap, __ATOMIC_ACQUIRE);
+    for (int i = 0; i <= count; i++) {
+        uintptr_t s0 = i < count ? maprng[i].lo : hi;
+        uintptr_t e0 = i < count ? maprng[i].hi : hi;
+        uintptr_t g0 = prev > lo ? prev : lo;
+        g0 = (g0 + 0xFFFF) & ~(uintptr_t)0xFFFF;
+        uintptr_t g1 = (s0 < hi ? s0 : hi) & ~(uintptr_t)0xFFFF;
+        if (g1 > g0 && g1 - g0 >= ARENA_SZ) {
+            uintptr_t rlo = g0, rhi = g1 - ARENA_SZ;
+            uintptr_t cand = pc & ~(uintptr_t)0xFFFF;
+            if (cand < rlo) cand = rlo;
+            if (cand > rhi) cand = rhi;
+            for (int st = 0; st < 16; st++) {
+                uintptr_t pick = 0; int found = 0;
+                for (int w = 0; w < 2 && !found; w++) {
+                    if (w == 1 && st == 0) continue;
+                    uintptr_t c;
+                    if (w == 0) {
+                        if (cand + (uintptr_t)st * ARENA_SZ > rhi) continue;
+                        c = cand + (uintptr_t)st * ARENA_SZ;
+                    } else {
+                        if (cand < rlo + (uintptr_t)st * ARENA_SZ) continue;
+                        c = cand - (uintptr_t)st * ARENA_SZ;
                     }
-                    if (found) {
-                        uintptr_t d = pick > pc ? pick - pc : pc - pick;
-                        if (d < bestd) { bestd = d; best = pick; }
-                        break;
-                    }
+                    int is_bad = 0;
+                    for (int t = 0; t < ntr; t++) if (tr[t] == c) is_bad = 1;
+                    if (!is_bad) { pick = c; found = 1; }
+                }
+                if (found) {
+                    uintptr_t d = pick > pc ? pick - pc : pc - pick;
+                    if (d < bestd) { bestd = d; best = pick; }
+                    break;
                 }
             }
-            if (e0 > prev) prev = e0;
         }
-    sc(SYS_close, fd, 0, 0, 0, 0, 0);
+        if (e0 > prev) prev = e0;
+        if (i == count || prev >= hi) break;
+    }
     return best;
 }
 
@@ -410,8 +408,10 @@ static uintptr_t alloc_slot(uintptr_t pc) {
 /* ---- known executable file-backed ranges (parsed from /proc/self/maps) ---- */
 
 #define MAX_RANGES 512
+#define MAX_MAPS 4096
 static struct { uintptr_t lo, hi; } rng[MAX_RANGES];
-static volatile int nrng;
+static struct { uintptr_t lo, hi; } maprng[MAX_MAPS];
+static volatile int nrng, nmap;
 
 static int in_ranges(uintptr_t pc) {
     for (int k = 0; k < nrng; k++) if (pc >= rng[k].lo && pc < rng[k].hi) return 1;
@@ -429,8 +429,12 @@ static unsigned long hexv(const char **p) {
     return v;
 }
 static void parse_line(const char *p) {
-    unsigned long lo = hexv(&p); if (*p != '-') return; p++;
-    unsigned long hi = hexv(&p); if (*p != ' ') return; p++;
+    uintptr_t lo = hexv(&p); if (*p != '-') return; p++;
+    uintptr_t hi = hexv(&p); if (*p != ' ') return; p++;
+    if (nmap < MAX_MAPS) {
+        maprng[nmap].lo = lo; maprng[nmap].hi = hi;
+        nmap = nmap + 1;
+    }
     if (!(p[0] == 'r' && p[1] == '-' && p[2] == 'x' && p[3] == 'p')) return;
     for (int f = 0; f < 4 && *p; f++) { while (*p && *p != ' ') p++; while (*p == ' ') p++; }
     if (*p != '/') return;
@@ -440,7 +444,7 @@ static void refresh_ranges(void) {
     static char buf[4096], line[512];
     long fd = sc(SYS_openat, -100, (long)"/proc/self/maps", O_RDONLY | O_CLOEXEC, 0, 0, 0);
     if (fd < 0) return;
-    nrng = 0;
+    nrng = 0; nmap = 0;
     int ll = 0; long n;
     while ((n = sc(SYS_read, fd, (long)buf, sizeof buf, 0, 0, 0)) > 0)
         for (long k = 0; k < n; k++) {
@@ -561,8 +565,7 @@ static void try_patch(uintptr_t pc, uint32_t insn) {
         }
     }
     if (*(volatile uint32_t *)pc != insn) goto out;      // already patched by another thread
-    // Refresh mapping identity before consulting the range cache.
-    refresh_ranges();
+    // Use the immutable constructor-time executable-range snapshot.
     if (!in_ranges(pc)) {
         logsite("not-file-backed", pc, insn);
         bad[(pc >> 2) & 255] = pc;
