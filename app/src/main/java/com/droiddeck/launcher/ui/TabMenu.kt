@@ -88,7 +88,9 @@ internal fun TabMenu(
                 .controllerConfirm(onClick = toggle)
                 .padding(start = 14.dp, end = 10.dp),
         ) {
-            if (selected in labels.indices) leading?.invoke(selected, false)
+            if (selected in labels.indices) androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides colors.onBackground) {
+                leading?.invoke(selected, false)
+            }
             Text(label, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = colors.onBackground, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             Icon(if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, contentDescription = null,
