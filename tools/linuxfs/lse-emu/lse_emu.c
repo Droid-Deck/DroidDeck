@@ -764,9 +764,12 @@ long syscall(long n, ...) {
             struct ksa *act = (struct ksa *)a[1], *old = (struct ksa *)a[2];
             struct ksa requested;
             if (act) requested = *act;
+            sigset_t requested_mask;
+            memset(&requested_mask, 0, sizeof requested_mask);
+            if (act) memcpy(&requested_mask, &requested.mask, sizeof requested.mask);
             struct app_action snapshot;
             if (act) {
-                if (publish_app_action(requested.h, requested.f, (const sigset_t *)&requested.mask, 1, &snapshot) < 0) return -1;
+                if (publish_app_action(requested.h, requested.f, &requested_mask, 1, &snapshot) < 0) return -1;
                 app_replaced = 1;
             } else {
                 load_app_action(&snapshot);
@@ -778,12 +781,7 @@ long syscall(long n, ...) {
                     memcpy(&old->mask, &snapshot.mask, sizeof old->mask);
                 }
             }
-            if (act) {
-                sigset_t mask;
-                memset(&mask, 0, sizeof mask);
-                memcpy(&mask, &requested.mask, sizeof requested.mask);
-                /* Publication above used a staged copy, so act/old may alias safely. */
-            }
+            /* act was staged before old was written, so aliased buffers are safe. */
             return 0;
         }
         if (n == SYS_rt_sigprocmask && a[1] && a[3] == 8 && a[0] != SIG_UNBLOCK) {
