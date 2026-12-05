@@ -545,6 +545,7 @@ static int zr_start(void) {
 static pthread_key_t zr_key;
 static int zr_key_ready;
 static pthread_mutex_t zr_key_lock = PTHREAD_MUTEX_INITIALIZER;
+static unsigned char zr_idle;
 
 static void zr_key_make(void) {
   if (__atomic_load_n(&zr_key_ready, __ATOMIC_ACQUIRE)) return;
@@ -590,16 +591,17 @@ int prctl(int option, ...) {
   volatile unsigned char *dispatch = zr_selector();
   unsigned char selector = dispatch != NULL ? *dispatch : 0;
   if (selector) *dispatch = 0;
-  if (arming && pthread_setspecific(zr_key, (void *)arg5) != 0) {
+  if (arming && pthread_setspecific(zr_key, dispatch != NULL ? (void *)dispatch : (void *)&zr_idle) != 0) {
     if (selector) *dispatch = selector;
     errno = ENOMEM;
     return -1;
   }
   long result = zr_sys(SYS_prctl, option, arg2, arg3, arg4, arg5);
+  int failed = (unsigned long)result > -4096UL;
+  if (arming) pthread_setspecific(zr_key, failed ? (void *)dispatch : (void *)arg5);
   if (selector) *dispatch = selector;
   int ready = __atomic_load_n(&zr_key_ready, __ATOMIC_ACQUIRE);
-  if ((unsigned long)result > -4096UL) {
-    if (arming) pthread_setspecific(zr_key, (void *)dispatch);
+  if (failed) {
     errno = (int)-result;
     return -1;
   }
