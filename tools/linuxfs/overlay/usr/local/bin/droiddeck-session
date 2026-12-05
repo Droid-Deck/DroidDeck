@@ -186,7 +186,7 @@ prepare_locale() {
 
 clear_stale_tmp() {
   local running names=() n
-  running=$(pgrep -af 'steamwebhelper|steamrtarm64/steam|steamrt64/steam|--type=|droiddeck-appimage-run|dbus-run-session|dbus-daemon.*--session|dbus-launch|kwin|plasmashell' 2>/dev/null)
+  running=$(pgrep -af 'steamwebhelper|steamrtarm64/steam|steamrt64/steam|--type=|droiddeck-appimage-run|dbus-run-session|dbus-daemon.*--session|dbus-launch|kwin|plasmashell|Xwayland|Xorg|Xvfb|Xvnc|gamescope' 2>/dev/null)
   case $running in
     *steamwebhelper* | *steamrtarm64/steam* | *steamrt64/steam*) ;;
     *) names+=(-o -name 'mangohud.????????' -o -name '.com.valvesoftware.Steam.??????'
@@ -201,6 +201,10 @@ clear_stale_tmp() {
   case $running in
     *kwin* | *plasmashell*) ;;
     *) names+=(-o \( -type d -empty -name 'plasma-csd-generator.??????' \)) ;;
+  esac
+  case $running in
+    *kwin* | *Xwayland* | *Xorg* | *Xvfb* | *Xvnc* | *gamescope*) ;;
+    *) names+=(-o \( -type f -name '.X[0-9]*-lock' \)) ;;
   esac
   [ ${#names[@]} -gt 0 ] || return 0
   n=$(find /tmp -mindepth 1 -maxdepth 1 \( "${names[@]:1}" \) -print -exec rm -rf {} + 2>/dev/null | wc -l)
