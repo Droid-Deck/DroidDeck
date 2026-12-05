@@ -192,6 +192,7 @@ object DeviceReport {
             val fs = StatFs(Environment.getExternalStorageDirectory().path)
             k("Shared storage free", FileUtils.sizeToString(fs.availableBlocksLong * fs.blockSizeLong))
         }
+        k("All files access", runCatching { com.droiddeck.launcher.files.AllFilesAccess.state() }.getOrNull())
 
         h("GPU")
         k("KGSL gpu_model", readSys("/sys/class/kgsl/kgsl-3d0/gpu_model"))
