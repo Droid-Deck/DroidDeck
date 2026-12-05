@@ -10,6 +10,7 @@ import java.util.concurrent.TimeUnit
 import java.util.zip.ZipFile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.After
 import org.junit.Before
@@ -112,6 +113,33 @@ class SessionLogShareZipTest {
             }
         } finally {
             SessionLogShare.clear(app)
+            session.deleteRecursively()
+        }
+    }
+
+    @Test fun theSessionsGameLogsAreSharedBeforeBulkySteamClientLogsUseTheBudget() {
+        val session = File(LinuxRuntime.logDir(app), "2026-12-05-08-steam").apply { mkdirs() }
+        val out = File(app.getExternalFilesDir(null), "agent-logs/budget")
+        try {
+            File(session, "session.log").writeText("booted\n")
+            val steam = File(session, "steam").apply { mkdirs() }
+            listOf("console_log.txt", "webhelper_js.txt", "cef_log.txt").forEach {
+                File(steam, it).writeText("client line\n".repeat(600))
+            }
+            File(session, "steam-1568590.log").writeText("Proton: x86-64\nerr:module:load\n")
+            File(session, "games").apply { mkdirs() }.resolve("dxvk.log").writeText("info: DXVK\n")
+            val limits = EnhancedShareLimits(maxFilesPerArchive = 512, maxBytesPerFile = 8192, maxBytesTotal = 6000)
+
+            val zip = EnhancedSessionLogShare.createLegacy(app, session, outputDirectory = out, limits = limits)!!
+            ZipFile(zip).use { archive ->
+                assertNotNull(archive.getEntry("${session.name}/session.log"))
+                val proton = archive.getEntry("${session.name}/steam-1568590.log")!!
+                assertTrue(archive.getInputStream(proton).bufferedReader().readText().contains("err:module:load"))
+                assertTrue(archive.entries().toList().any { it.name.startsWith("${session.name}/games/") })
+                assertTrue(archive.entries().toList().count { it.name.startsWith("${session.name}/steam/") } < 3)
+            }
+        } finally {
+            out.deleteRecursively()
             session.deleteRecursively()
         }
     }

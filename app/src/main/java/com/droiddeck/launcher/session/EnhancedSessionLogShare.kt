@@ -268,7 +268,7 @@ internal object EnhancedSessionLogShare {
         val out = outputDirectory.apply { deleteRecursively(); mkdirs() }
         val redactionLearningComplete = LogRedactor.learnFromRuntime(LinuxRuntime.rootDir(context))
         val discovery = collect(context, folder, limits.maxDiscoveredFiles, legacy = true)
-        val candidates = discovery.candidates.filter { it.linePrefix == null }
+        val candidates = discovery.candidates.filter { it.linePrefix == null }.sortedBy(::sharePriority)
         if (candidates.isEmpty()) {
             out.deleteRecursively()
             return null
@@ -743,6 +743,12 @@ internal object EnhancedSessionLogShare {
             add(file, folder, "${folder.name}/$relative", "session")
         }
         return CollectionResult(out.values.toList(), truncated, partial)
+    }
+
+    private fun sharePriority(candidate: Candidate): Int = when {
+        candidate.origin == "session-critical" -> 0
+        candidate.origin == "session" && candidate.category == Category.GAMES -> 1
+        else -> 2
     }
 
     private fun remaining(maxFiles: Int, found: Int): Int = (maxFiles - found + 1).coerceAtLeast(0)
