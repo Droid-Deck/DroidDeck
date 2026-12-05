@@ -144,6 +144,42 @@ class SessionLogShareZipTest {
         }
     }
 
+    @Test fun theEasyAntiCheatLauncherLogsFromGamePrefixesComeAlong() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val session = File(LinuxRuntime.logDir(app), "2026-12-05-09-steam").apply { mkdirs() }
+        val out = File(app.getExternalFilesDir(null), "agent-logs/anticheat")
+        val prefix = File(SessionPrefs.steamRoot(app, SessionPrefs.activeSteamClientArch(app)), "steamapps/compatdata/976730")
+        val second = File(app.getExternalFilesDir(null), "second-library-${UUID.randomUUID()}").apply { mkdirs() }
+        val library = SteamLibraries.add(app, second.path) as SteamLibraries.AddResult.Added
+        try {
+            File(session, "session.log").writeText("booted\n")
+            val eac = File(prefix, "pfx/drive_c/users/steamuser/AppData/Roaming/EasyAntiCheat/4815162342").apply { mkdirs() }
+            File(eac, "anticheatlauncher.log").writeText("[Error] Launch Error: 261\n")
+            File(eac, "old.log").apply {
+                writeText("stale\n")
+                setLastModified(System.currentTimeMillis() - TimeUnit.DAYS.toMillis(30))
+            }
+            val secondEac = File(second, "steamapps/compatdata/976730/pfx/drive_c/users/steamuser/AppData/Roaming/EasyAntiCheat/b1d0a8c3").apply { mkdirs() }
+            File(secondEac, "anticheatlauncher.log").writeText("[Error] Launch Error: 206\n")
+
+            val zip = EnhancedSessionLogShare.createLegacy(app, session, outputDirectory = out)!!
+            ZipFile(zip).use { archive ->
+                val logs = archive.entries().toList().filter { it.name.startsWith("anticheat/976730/") }
+                assertEquals(2, logs.size)
+                assertTrue(logs.all { it.name.endsWith("/anticheatlauncher.log") && !it.name.contains("4815162342") })
+                val texts = logs.map { archive.getInputStream(it).bufferedReader().readText() }
+                assertTrue(texts.any { it.contains("Launch Error: 261") })
+                assertTrue(texts.any { it.contains("Launch Error: 206") })
+            }
+        } finally {
+            SteamLibraries.remove(app, library.entry.id)
+            out.deleteRecursively()
+            session.deleteRecursively()
+            prefix.deleteRecursively()
+            second.deleteRecursively()
+        }
+    }
+
     @Test fun everyTextFileInTheZipIsScrubbedAndTheStoresAndToolsLogsComeAlong() {
         val logs = LinuxRuntime.logDir(app)
         val session = File(logs, "2026-10-08-01-steam").apply { mkdirs() }
