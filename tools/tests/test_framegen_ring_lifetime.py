@@ -20,7 +20,9 @@ class FramegenRingLifetimeTest(unittest.TestCase):
 #include <stdint.h>
 #include <string.h>
 #include <stddef.h>
-static int g_dev, g_engine_ok = 1, idle, forgotten[4], images, views, memory, engine;
+static int g_dev, g_engine_ok = 1, idle, forgotten[4], images, views, memory, engine, settled, unknown;
+static void vkp_queue_settle(void) { settled++; }
+static int vkp_completion_unknown(void) { return unknown; }
 static uint32_t g_ring_n = 3;
 static struct { int img, view, mem; } g_ring[3];
 static void wait_idle(int d) { idle++; }
@@ -44,7 +46,10 @@ static struct {
         code += r'''
 int main(void) {
     for (int i = 0; i < 3; i++) g_ring[i].img = g_ring[i].view = g_ring[i].mem = i + 1;
-    destroy_ring();
+    unknown = 1;
+    assert(destroy_ring() == 0 && settled == 1 && g_ring_n == 3 && idle == 0 && images == 0 && engine == 0);
+    unknown = 0;
+    assert(destroy_ring() == 1 && settled == 2);
     assert(g_ring_n == 0 && images == 3 && views == 3 && memory == 3 && engine == 1);
     for (int i = 0; i < 3; i++) assert(!g_ring[i].img && !g_ring[i].view && !g_ring[i].mem);
     destroy_ring();

@@ -3443,7 +3443,7 @@ int vkp_pass_begin(int scene_w, int scene_h, const struct vkp_draw *draws, int n
 int vkp_pass_begin_generate(int scene_w, int scene_h, const struct vkp_draw *draws, int n,
                             const struct vkp_hdr_frame *hf, int *rw, int *rh) {
     if (pass_begin_impl(scene_w, scene_h, draws, n, hf, 1, rw, rh) != 0) return -1;
-    g_pass.queueable = !hf && vkp_framegen_queues();
+    g_pass.queueable = !hf && vkp_framegen_pass_queues();
     return g_pass.ngen;
 }
 

@@ -257,7 +257,7 @@ static void refresh(void) {
 }
 
 /* ---------- the engine ---------- */
-static int engine_on, effects_on, waits, generations = 2, frame_number, engine_frames;
+static int engine_on, effects_on, waits, zerofg_pass, generations = 2, frame_number, engine_frames;
 int vkp_framegen_run(VkCommandBuffer c, VkImage s, VkImageView v, int w, int h, VkFormat f, VkImage gens[VKP_FG_MAX_GENERATIONS]) {
     record(c);
     tags[SCENE] = frame_number * 10 + 9;
@@ -267,6 +267,7 @@ int vkp_framegen_run(VkCommandBuffer c, VkImage s, VkImageView v, int w, int h, 
 }
 int vkp_framegen_queues(void) { return engine_on && !waits && vkp_queue_supported(); }
 void vkp_framegen_set_paced_route(int composed) {}
+int vkp_framegen_pass_queues(void) { return !zerofg_pass && vkp_framegen_queues(); }
 void vkp_framegen_presented(int n) {}
 
 /* ---------- what is not the subject ---------- */
@@ -456,6 +457,13 @@ static void off(void) {
     assert(vkp_queue_mark() == 0 && vkp_queue_passed(0) && sc_layer_queue_fd() < 0);
 }
 
+/* Frames recorded with another engine are waited for even while LSFG's queue is on. */
+static void off_queued(void) {
+    for (int i = 0; i < 50; i++) { frame(); between(0); vkp_queue_settle(); }
+    assert(submitted == 50 && blocked == 50 && exports == 0 && nshown == 150 && in_order() == 50);
+    assert(sc_layer_queue_fd() < 0);
+}
+
 /* A client's picture is marked until the GPU has read it. */
 static void marks(void) {
     frame();
@@ -515,6 +523,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "stopped")) stopped();
     else if (!strcmp(name, "no-room")) no_room();
     else if (!strcmp(name, "off")) off();
+    else if (!strcmp(name, "zerofg")) { zerofg_pass = 1; off_queued(); }
     else if (!strcmp(name, "marks")) marks();
     else if (!strcmp(name, "uneven")) uneven();
     else if (!strncmp(name, "refused-", 8)) refused(name + 8);

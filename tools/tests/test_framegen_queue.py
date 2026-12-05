@@ -110,6 +110,9 @@ class FramegenQueueTest(unittest.TestCase):
     def test_nothing_of_it_runs_while_no_frame_is_queued(self):
         self.check('off')
 
+    def test_a_frame_recorded_with_another_engine_is_waited_for(self):
+        self.check('zerofg')
+
     def test_a_client_picture_is_marked_until_the_gpu_has_read_it(self):
         self.check('marks')
 
