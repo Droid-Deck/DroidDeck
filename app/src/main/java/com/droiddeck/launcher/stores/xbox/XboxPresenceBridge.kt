@@ -13,10 +13,6 @@ import java.security.SecureRandom
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 
-/**
- * Per-launch loopback capability bridge implementing the Nexus NXSI protocol
- * (`NEXUS_INVITE_PORT` / `NEXUS_INVITE_KEY`) for Xbox title presence reporting.
- */
 internal class XboxPresenceBridge(
     private val titleId: String,
     private val current: () -> Boolean,
@@ -81,7 +77,6 @@ internal class XboxPresenceBridge(
                 flush()
             }
         } catch (_: Exception) {
-            // Connection failures are ignored; presence is strictly optional.
         } finally {
             synchronized(clients) { clients.remove(socket) }
             runCatching { socket.close() }
@@ -99,7 +94,6 @@ internal class XboxPresenceBridge(
                 else if (presence.accept(args[0], args[2], args[3], args[4])) S_OK
                 else E_ACCESSDENIED
             }
-            // Returning E_ACCESSDENIED lets xgameruntime's invite-event worker revoke and exit instead of polling every 500ms.
             "hello-events" -> E_ACCESSDENIED
             else -> E_NOTIMPL
         }

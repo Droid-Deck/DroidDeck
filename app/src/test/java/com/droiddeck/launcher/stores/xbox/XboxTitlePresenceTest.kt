@@ -65,7 +65,6 @@ class XboxTitlePresenceTest {
         assertEquals(removeSig, calls[1].headers["Signature"])
         assertEquals(auth, calls[1].headers["Authorization"])
 
-        // Idempotent stop and post-stop rejection.
         presence.stop()
         assertEquals(2, calls.size)
         assertFalse(presence.accept("42", auth, postSig, removeSig))
@@ -153,19 +152,16 @@ class XboxTitlePresenceTest {
         assertTrue(presence.accept("42", auth, postSig, removeSig))
         awaitCalls(calls, 1)
 
-        // While suspended, inactivity does not retire presence.
         time.addAndGet(120_000L)
         presence.watchTick()
         assertEquals(1, calls.size)
 
-        // Once resumed and awake for 90s without a heartbeat, DELETE fires.
         suspended.set(false)
         time.addAndGet(90_000L)
         presence.watchTick()
         awaitCalls(calls, 2)
         assertEquals(listOf("POST", "DELETE"), calls.map { it.method })
 
-        // Different user stays rejected; same user can resume.
         assertFalse(presence.accept("43", auth, postSig, removeSig))
         assertTrue(presence.accept("42", auth, postSig, removeSig))
         awaitCalls(calls, 3)
@@ -226,12 +222,10 @@ class XboxTitlePresenceTest {
         assertTrue(presence.accept("42", auth, postSig, removeSig))
         awaitCalls(calls, 1)
 
-        // Within 900s throttle window, accept succeeds locally (refreshes remove sig) without sending POST.
         time.addAndGet(300_000L)
         assertTrue(presence.accept("42", auth, postSig, removeSig))
         assertEquals(1, calls.size)
 
-        // After 900s, next POST fires; simulate HTTP 500 -> 60s backoff.
         time.addAndGet(600_000L)
         statusToReturn.set(500)
         assertTrue(presence.accept("42", auth, postSig, removeSig))
@@ -241,7 +235,6 @@ class XboxTitlePresenceTest {
         assertTrue(presence.accept("42", auth, postSig, removeSig))
         assertEquals(2, calls.size)
 
-        // Network exception is contained without leaking exception text.
         time.addAndGet(30_000L)
         statusToReturn.set(-1)
         assertTrue(presence.accept("42", auth, postSig, removeSig))
@@ -360,14 +353,12 @@ class XboxTitlePresenceTest {
         )
         val bridge = XboxPresenceBridge("123", { true }, presence)
         try {
-            // Wrong key disconnects without reply.
             Socket("127.0.0.1", bridge.port).use { bad ->
                 bad.soTimeout = 2_000
                 bad.getOutputStream().write(("0".repeat(64) + "NXSI").toByteArray(Charsets.US_ASCII) + byteArrayOf(4, 0, 0, 0, 0, 0, 0, 0))
                 assertEquals(-1, bad.getInputStream().read())
             }
 
-            // Protocol checks over real loopback TCP (without half-closing output, matching Bridge.cpp).
             assertEquals(XboxPresenceBridge.S_OK, sendNxsi(bridge.port, bridge.key, listOf("presence-ready")))
             assertEquals(XboxPresenceBridge.E_INVALIDARG, sendNxsi(bridge.port, bridge.key, listOf("presence", "42", "999", auth, postSig, removeSig)))
             assertEquals(XboxPresenceBridge.E_ACCESSDENIED, sendNxsi(bridge.port, bridge.key, listOf("hello-events", "42", "123")))

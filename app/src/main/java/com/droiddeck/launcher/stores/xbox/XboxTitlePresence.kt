@@ -48,7 +48,6 @@ internal class XboxTitlePresence(
         try {
             report(line)
         } catch (_: Throwable) {
-            // Optional presence must not fail a game because its log is unavailable.
         }
     }
 
@@ -70,7 +69,6 @@ internal class XboxTitlePresence(
             if (!postInFlight && currentTime >= nextAttempt) {
                 nextAttempt = currentTime + MIN_REFRESH_MS
                 postInFlight = true
-                // Even a timed-out POST may have reached Xbox Live, so still clean it up on exit.
                 sent = true
                 toSend = creds
                 exec = ensureHttpExecutorLocked()
@@ -166,7 +164,6 @@ internal class XboxTitlePresence(
                 if (abortNow) runCatching { cancel?.invoke() }
             }
             val success = if (method == "POST") result.status in POST_OK else result.status in DELETE_OK
-            // Never log responses, tokens, signatures or account identifiers.
             diagnostic("Xbox title presence $action: HTTP ${result.status}${if (success) "" else " (not confirmed)"}.")
             result
         } catch (_: Throwable) {
