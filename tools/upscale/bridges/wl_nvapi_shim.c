@@ -1,4 +1,4 @@
-// DroidDeck: modified from michaelisomer-cyber/Winlator-NeuralScale a0ab6b0f (see README.md).
+// DroidDeck: modified from michaelisomer-cyber/Winlator-NeuralScale 71c140d9 (see README.md).
 // Full OptiScaler/fakenvapi-parity nvapi64.dll shim for Winlator Ludashi FSR 4 NPU.
 // - Dynamically queries DXGI Adapter 0 LUID so NVIDIA Streamline (Cyberpunk 2077, etc.)
 //   matches the DXGI adapter to our spoofed NVIDIA GeForce RTX 2060 (Turing TU106).

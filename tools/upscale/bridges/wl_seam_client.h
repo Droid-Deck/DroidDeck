@@ -1,4 +1,4 @@
-// DroidDeck: modified from michaelisomer-cyber/Winlator-NeuralScale a0ab6b0f (see README.md).
+// DroidDeck: modified from michaelisomer-cyber/Winlator-NeuralScale 71c140d9 (see README.md).
 // Windows-side in-process Vulkan Seam Client for Winlator Ludashi FSR 4.1.1 HTP NPU Layer.
 // Allocates the host-coherent WlFsr4Mailbox + marker buffer on the game's VkDevice and
 // rings the vkCmdUpdateBuffer doorbell so libVkLayer_winlator_fsr4_npu.so records the

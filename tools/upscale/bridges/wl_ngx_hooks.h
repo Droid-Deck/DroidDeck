@@ -1,4 +1,4 @@
-// DroidDeck: modified from michaelisomer-cyber/Winlator-NeuralScale a0ab6b0f (see README.md).
+// DroidDeck: modified from michaelisomer-cyber/Winlator-NeuralScale 71c140d9 (see README.md).
 // ARM64EC / FEXCore / Box64 / Wine-safe IAT + GetProcAddress NGX hook engine.
 // Installed inside nvapi64.dll so that when nvsdk_ngx.lib (inside Cyberpunk 2077's
 // sl.common.dll, RDR2.exe, etc.) tries to locate, signature-verify, and load
