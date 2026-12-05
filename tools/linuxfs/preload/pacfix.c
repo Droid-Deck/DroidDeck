@@ -4,6 +4,7 @@
 #define _GNU_SOURCE
 #include <signal.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <ucontext.h>
@@ -65,8 +66,147 @@ static int pf_fix(int sig, ucontext_t *uc) {
   return 0;
 }
 
+static char pf_log_path[256];
+
+static long pf_sys(long n, long a, long b, long c, long d) {
+  register long x8 __asm__("x8") = n;
+  register long x0 __asm__("x0") = a;
+  register long x1 __asm__("x1") = b;
+  register long x2 __asm__("x2") = c;
+  register long x3 __asm__("x3") = d;
+  __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2), "r"(x3) : "memory");
+  return x0;
+}
+
+static void pf_write(int fd, const char *s, long n) { pf_sys(64, fd, (long)s, n, 0); }
+
+// One line on stderr for a fault this does not fix, before the program's own handling.
+// One line for a fault: fixed (F, the first few of a process) or passed on to the program (P).
+static void pf_report(char kind, int sig, const siginfo_t *si, const ucontext_t *uc) {
+  static const char hex[] = "0123456789abcdef";
+  char line[160] = "pacfix: X signal xx at pc 0000000000000000 address 0000000000000000 tp 0000000000000000 x0 0000000000000000\n";
+  line[8] = kind;
+  line[17] = (char)('0' + sig / 10);
+  line[18] = (char)('0' + sig % 10);
+  uint64_t pc = uc ? uc->uc_mcontext.pc : 0, addr = si ? (uint64_t)(uintptr_t)si->si_addr : 0, tp, x0 = uc ? uc->uc_mcontext.regs[0] : 0;
+  __asm__ volatile("mrs %0, tpidr_el0" : "=r"(tp));
+  for (int i = 0; i < 16; i++) {
+    line[26 + i] = hex[(pc >> (60 - 4 * i)) & 15];
+    line[51 + i] = hex[(addr >> (60 - 4 * i)) & 15];
+    line[71 + i] = hex[(tp >> (60 - 4 * i)) & 15];
+    line[91 + i] = hex[(x0 >> (60 - 4 * i)) & 15];
+  }
+  if (kind == 'P') pf_write(2, line, 108);
+  // and in the rootfs's /tmp, which outlives a session log whose writer is gone
+  long fd = pf_sys(56, -100, (long)pf_log_path, 02000 | 0100 | 01, 0600);  // openat(AT_FDCWD, O_APPEND|O_CREAT|O_WRONLY)
+  if (fd >= 0) {
+    pf_write((int)fd, line, 108);
+    pf_sys(57, fd, 0, 0, 0);  // close
+  }
+}
+
+static int pf_fixed_reported;
+
+// An abort: the process's name and its frames as library+offset, from /proc/self/maps.
+static char pf_maps[262144];
+
+static void pf_hex(char **o, uint64_t v) {
+  static const char hex[] = "0123456789abcdef";
+  char tmp[16];
+  int n = 0;
+  do tmp[n++] = hex[v & 15];
+  while ((v >>= 4) && n < 16);
+  while (n) *(*o)++ = tmp[--n];
+}
+
+static uint64_t pf_parse_hex(const char **p) {
+  uint64_t v = 0;
+  for (;; (*p)++) {
+    char c = **p;
+    int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+    if (d < 0) return v;
+    v = v * 16 + (uint64_t)d;
+  }
+}
+
+static void pf_where(char **o, uint64_t a, long len) {
+  for (const char *l = pf_maps; l < pf_maps + len;) {
+    const char *p = l;
+    uint64_t s = pf_parse_hex(&p);
+    p++;
+    uint64_t e = pf_parse_hex(&p);
+    const char *eol = l;
+    while (eol < pf_maps + len && *eol != '\n') eol++;
+    if (a >= s && a < e) {
+      p += 6;  // " rwxp "
+      uint64_t off = pf_parse_hex(&p);
+      const char *name = eol;
+      while (name > p && name[-1] != ' ' && name[-1] != '/') name--;
+      for (int k = 0; name < eol && k < 48; k++) *(*o)++ = *name++;
+      *(*o)++ = '+';
+      pf_hex(o, a - s + off);
+      return;
+    }
+    l = eol + 1;
+  }
+  *(*o)++ = '?';
+  pf_hex(o, a);
+}
+
+static void pf_report_abort(const ucontext_t *uc) {
+  static char line[2048];
+  long fd = pf_sys(56, -100, (long)"/proc/self/maps", 0, 0);
+  long len = 0, r;
+  while (fd >= 0 && len < (long)sizeof(pf_maps) && (r = pf_sys(63, fd, (long)pf_maps + len, (long)sizeof(pf_maps) - len, 0)) > 0) len += r;
+  if (fd >= 0) pf_sys(57, fd, 0, 0, 0);
+  char *o = line;
+  const char *head = "pacfix: A abort in ";
+  while (*head) *o++ = *head++;
+  long cf = pf_sys(56, -100, (long)"/proc/self/comm", 0, 0);
+  if (cf >= 0) {
+    long n = pf_sys(63, cf, (long)o, 15, 0);
+    if (n > 0) o += n - (o[n - 1] == '\n');
+    pf_sys(57, cf, 0, 0, 0);
+  }
+  *o++ = ':';
+  if (uc) {
+    uint64_t frames[16];
+    int nf = 0;
+    frames[nf++] = uc->uc_mcontext.pc;
+    frames[nf++] = uc->uc_mcontext.regs[30] & 0x7fffffffffULL;
+    const uint64_t *fp = (const uint64_t *)(uintptr_t)uc->uc_mcontext.regs[29];
+    while (fp && ((uintptr_t)fp & 7) == 0 && nf < 16) {
+      frames[nf++] = fp[1] & 0x7fffffffffULL;
+      if ((const uint64_t *)(uintptr_t)fp[0] <= fp) break;
+      fp = (const uint64_t *)(uintptr_t)fp[0];
+    }
+    for (int i = 0; i < nf && o < line + sizeof(line) - 128; i++) {
+      *o++ = ' ';
+      pf_where(&o, frames[i], len);
+    }
+  }
+  *o++ = '\n';
+  pf_write(2, line, o - line);
+  long lf = pf_sys(56, -100, (long)pf_log_path, 02000 | 0100 | 01, 0600);
+  if (lf >= 0) {
+    pf_write((int)lf, line, o - line);
+    pf_sys(57, lf, 0, 0, 0);
+  }
+}
+
 static void pf_trampoline(int sig, siginfo_t *si, void *ctx) {
-  if (ctx && pf_fix(sig, ctx)) return;
+  // a handler that returns to the faulting instruction loops: only the first reports are kept
+  static int passed_reported, aborts_reported;
+  if (sig == SIGABRT) {
+    if (__atomic_fetch_add(&aborts_reported, 1, __ATOMIC_RELAXED) < 20) pf_report_abort(ctx);
+  } else if (ctx && pf_fix(sig, ctx)) {
+    if (__atomic_fetch_add(&pf_fixed_reported, 1, __ATOMIC_RELAXED) < 20) pf_report('F', sig, si, ctx);
+    return;
+  } else {
+    int n = __atomic_fetch_add(&passed_reported, 1, __ATOMIC_RELAXED);
+    if (n < 20) pf_report('P', sig, si, ctx);
+    if (n < 3) pf_report_abort(ctx);  // where, too
+  }
   uintptr_t h = __atomic_load_n(&pf_handlers[sig], __ATOMIC_ACQUIRE);
   if (h == (uintptr_t)SIG_IGN) return;
   if (h == (uintptr_t)SIG_DFL) {
@@ -81,7 +221,7 @@ static void pf_trampoline(int sig, siginfo_t *si, void *ctx) {
 }
 
 int dd_pac_signal(int sig) __attribute__((visibility("hidden")));
-int dd_pac_signal(int sig) { return pf_canary != 0 && (sig == SIGILL || sig == SIGSEGV || sig == SIGBUS); }
+int dd_pac_signal(int sig) { return pf_canary != 0 && (sig == SIGILL || sig == SIGSEGV || sig == SIGBUS || sig == SIGABRT); }
 
 int dd_pac_sigaction(int sig, const struct sigaction *act, struct sigaction *old,
                      int (*real)(int, const struct sigaction *, struct sigaction *)) __attribute__((visibility("hidden")));
@@ -113,12 +253,14 @@ __attribute__((constructor)) static void pf_init(void) {
   // Only sessions that can be snapshotted get restored; elsewhere faults stay the programs' own.
   const char *on = getenv("DD_SNAPSHOTS");
   if (!on || strcmp(on, "1") != 0) return;
+  const char *root = getenv("DDNATV_ROOT");
+  snprintf(pf_log_path, sizeof(pf_log_path), "%s/tmp/.dd-faults.log", root ? root : "");
   pf_canary = pf_sign();
   if (pf_canary == 0x5ca1ab1e0dd5ea1ULL) {  // no pointer authentication: nothing to fix
     pf_canary = 0;
     return;
   }
-  int sigs[] = {SIGILL, SIGSEGV, SIGBUS};
+  int sigs[] = {SIGILL, SIGSEGV, SIGBUS, SIGABRT};
   for (unsigned i = 0; i < sizeof(sigs) / sizeof(sigs[0]); i++) {
     struct sigaction cur;
     if (sigaction(sigs[i], NULL, &cur) != 0) continue;
