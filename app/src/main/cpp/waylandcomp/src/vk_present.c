@@ -2826,6 +2826,10 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
         }
     }
     const int pass = deep || ((fx || fg || cb || (hf && n > 0)) && ensure_scene_image(input_w, input_h) == 0);
+    /* Preparing the scene image may settle the queued frames, and a wait that fails there leaves the GPU's completion
+     * unknown: nothing more is recorded or submitted. A scene image that cannot be allocated on a ready device still
+     * falls back to drawing straight to the screen. */
+    if (g_dev_state != 1) return -1;
     const int draw_n = pass ? pass_n : n;
     if (pass && fx && !hf && vkp_effects_upscaling())
         effects_source_note(scene_w, scene_h, draws, n, input_w, input_h,

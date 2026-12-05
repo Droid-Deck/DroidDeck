@@ -8,6 +8,9 @@ struct vkp_image *test_image(uintptr_t image, int dmabuf);
 void present_setup(void);
 void layer_setup(void);
 int layer_pool(void);
+struct vkp_draw;
+int present_render(int w, int h, const struct vkp_draw *draw);
+int present_quarantined(void);
 
 #ifdef PART_PRESENT
 #include "vk_present.c"
@@ -37,6 +40,15 @@ void present_setup(void) {
     g_vk.CreateFence(g_dev, &fi, NULL, &g_fence);
     g_vk.AllocateCommandBuffers(g_dev, &ai, g_cmds);
 }
+
+/* A frame through the screen swapchain (render_impl) */
+static VkResult acquire(VkDevice d, VkSwapchainKHR s, uint64_t t, VkSemaphore sem, VkFence f, uint32_t *i) { *i = 0; return VK_SUCCESS; }
+int present_render(int w, int h, const struct vkp_draw *draw) {
+    g_vk.AcquireNextImageKHR = acquire;
+    g_swap_extra = vkp_framegen_extra_images();
+    return vkp_render(w, h, draw, 1);
+}
+int present_quarantined(void) { return vkp_completion_unknown(); }
 
 #elif defined(PART_LAYER)
 #include <time.h>
@@ -122,7 +134,8 @@ static struct { int signalled, pending; } fences[HANDLES];
 static struct { int signalled, pending, imported, fd; } sems[HANDLES];
 static struct { uintptr_t cmd, fence, sem; } subs[SUBMITS];
 static int next_cmd = 1, next_fence = 1, next_sem = 1, submitted, completed;
-static int blocked, idles, exports, fail_export, fail_submit;
+static int blocked, idles, exports, fail_export, fail_submit, fail_idle;
+static int frozen;                            /* nothing may be recorded or submitted any more */
 static int tags[IMAGES], last_use[IMAGES];    /* what an image holds, and the submission that used it last */
 static struct { uintptr_t cmd; uintptr_t image; } uses[64];
 static int nuses;
@@ -167,12 +180,12 @@ static VkResult export_fd(VkDevice d, const VkSemaphoreGetFdInfoKHR *i, int *fd)
 }
 static PFN_vkVoidFunction proc(VkDevice d, const char *n) { return strcmp(n, "vkGetSemaphoreFdKHR") ? NULL : (PFN_vkVoidFunction)export_fd; }
 static VkResult reset_cmd(VkCommandBuffer c, VkCommandBufferResetFlags f) {
-    assert(!cmds[(uintptr_t)c].pending);
+    assert(!cmds[(uintptr_t)c].pending && !frozen);
     nuses = 0;
     return VK_SUCCESS;
 }
 static VkResult begin_cmd(VkCommandBuffer c, const VkCommandBufferBeginInfo *b) {
-    assert(!cmds[(uintptr_t)c].pending && !cmds[(uintptr_t)c].recording && history_cmd != (uintptr_t)c);
+    assert(!cmds[(uintptr_t)c].pending && !cmds[(uintptr_t)c].recording && history_cmd != (uintptr_t)c && !frozen);
     cmds[(uintptr_t)c].recording = 1;
     return VK_SUCCESS;
 }
@@ -189,7 +202,7 @@ static void blit(VkCommandBuffer c, VkImage s, VkImageLayout sl, VkImage d, VkIm
 }
 static VkResult submit(VkQueue q, uint32_t n, const VkSubmitInfo *s, VkFence f) {
     const uintptr_t c = (uintptr_t)s->pCommandBuffers[0], fence = (uintptr_t)f;
-    assert(n == 1 && s->commandBufferCount == 1 && !cmds[c].recording && !cmds[c].pending && submitted < SUBMITS);
+    assert(n == 1 && s->commandBufferCount == 1 && !cmds[c].recording && !cmds[c].pending && submitted < SUBMITS && !frozen);
     if (history_cmd == c) history_cmd = 0;
     if (fail_submit) return VK_ERROR_OUT_OF_HOST_MEMORY;
     if (s->waitSemaphoreCount) { const uintptr_t w = (uintptr_t)s->pWaitSemaphores[0]; assert(sems[w].imported); sems[w].imported = 0; }
@@ -221,7 +234,7 @@ static VkResult reset_fence(VkDevice d, uint32_t n, const VkFence *f) {
     fences[(uintptr_t)*f].signalled = 0;
     return VK_SUCCESS;
 }
-static VkResult idle(VkDevice d) { idles++; finish(SUBMITS); return VK_SUCCESS; }
+static VkResult idle(VkDevice d) { idles++; if (fail_idle) return VK_ERROR_UNKNOWN; finish(SUBMITS); return VK_SUCCESS; }
 static void destroy_image(VkDevice d, VkImage i, const VkAllocationCallbacks *a) { assert(last_use[(uintptr_t)i] <= completed); }
 static void free_memory(VkDevice d, VkDeviceMemory m, const VkAllocationCallbacks *a) {}
 
@@ -516,6 +529,18 @@ static void refused(const char *what) {
     assert(in_order() > 35 && shown[nshown - 1] == frame_number * 10 + 9);
 }
 
+/* The wait for the queued frames fails while the screen's scene image is resized: completion is unknown, so nothing more
+   is recorded or submitted, and the frame is not drawn straight to the screen instead. */
+static void scene_quarantine(void) {
+    for (int i = 0; i < 5; i++) { frame(); finish(3); sc_layer_queue_pump(0); refresh(); }
+    frame();
+    fail_idle = frozen = 1;
+    const int before = submitted, idles_before = idles;
+    assert(present_render(32, 32, &draw) == -1);
+    assert(idles == idles_before + 1 && present_quarantined() && submitted == before);
+    assert(present_render(32, 32, &draw) == -1 && submitted == before);
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     const char *name = argv[1];
@@ -539,6 +564,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "uneven")) uneven();
     else if (!strcmp(name, "no-engine")) no_engine();
     else if (!strncmp(name, "refused-", 8)) refused(name + 8);
+    else if (!strcmp(name, "scene-quarantine")) scene_quarantine();
     else return 2;
     return 0;
 }

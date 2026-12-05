@@ -116,6 +116,9 @@ class QueuedFramesTest(unittest.TestCase):
         for what in ('frame', 'pass', 'fence'):
             self.check('refused-' + what)
 
+    def test_nothing_is_drawn_to_the_screen_once_a_failed_wait_quarantines_the_gpu(self):
+        self.check('scene-quarantine')
+
 
 if __name__ == '__main__':
     unittest.main()
