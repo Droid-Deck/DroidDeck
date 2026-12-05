@@ -104,6 +104,7 @@ import com.droiddeck.launcher.input.AirTrigger
 import com.droiddeck.launcher.input.AirTriggerButtons
 import com.droiddeck.launcher.input.AirTriggerInput
 import com.droiddeck.launcher.input.AirTriggerPrefs
+import com.droiddeck.launcher.input.AirTriggerSetup
 import com.droiddeck.launcher.input.RedMagicAirTriggers
 import com.droiddeck.launcher.input.PenStream
 import com.droiddeck.launcher.input.PointerGestures
@@ -249,6 +250,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var airTriggerInput: AirTriggerInput? = null
     private var airTriggersOpen = false
     private var airTriggerMenu by mutableStateOf<com.droiddeck.launcher.ui.AirTriggerMenu?>(null)
+    private var airTriggerGlow: com.droiddeck.launcher.ui.AirTriggerGlow? = null
     private var inputSettingsOpen by mutableStateOf(false)
     @Volatile private var inputUsesLocalActions = false
     private var inputUsesPointer = false
@@ -983,7 +985,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         padBridge = bridge
         inputRouter = InputRouter(inputOutput).also { bridge.setInputRouter(it); DeckControls.setRouter(it); physicalInputBindings = com.droiddeck.launcher.input.PhysicalInputBindings(it) }
         if (RedMagicAirTriggers.supported(this)) {
-            airTriggerInput = AirTriggerInput(bridge, ::holdOnScreen, RedMagicAirTriggers::light)
+            airTriggerInput = AirTriggerInput(bridge, ::holdOnScreen, ::airTriggerTouched)
             RedMagicAirTriggers.restore(this)
         }
         refreshInputProfile()
@@ -1018,6 +1020,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             }
             root.addView(controls)
         }
+        if (airTriggerInput != null) airTriggerGlow = com.droiddeck.launcher.ui.AirTriggerGlow(this).also { root.addView(it) }
         keyboard = KeyboardHost(this, sendKeyEvent = ::dispatchImeKeyEvent, sendText = WaylandCompositor::textInputCommit).also { host ->
             host.onImeChanged = ::onPrimaryImeChanged
             root.addView(host)
@@ -1953,6 +1956,21 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onAirTriggers = { on -> AirTriggerPrefs.setEnabled(this@SessionActivity, on); refreshAirTriggers() },
             onAirTriggerButton = { trigger, id ->
                 AirTriggerPrefs.setButton(this@SessionActivity, primaryInputLayout?.id.orEmpty(), trigger, id)
+                refreshAirTriggers()
+            },
+            onAirTriggerAction = { trigger, action ->
+                AirTriggerPrefs.setAction(this@SessionActivity, primaryInputLayout?.id.orEmpty(), trigger, action)
+                refreshAirTriggers()
+            },
+            onAirTriggerRate = { trigger, rate ->
+                AirTriggerPrefs.setRate(this@SessionActivity, primaryInputLayout?.id.orEmpty(), trigger, rate)
+                refreshAirTriggers()
+            },
+            onAirTriggerVibration = { on -> AirTriggerPrefs.setVibration(this@SessionActivity, on); refreshAirTriggers() },
+            onAirTriggerScreenLight = { on -> AirTriggerPrefs.setScreenLight(this@SessionActivity, on); refreshAirTriggers() },
+            onAirTriggerLed = { led ->
+                AirTriggerPrefs.setLed(this@SessionActivity, led)
+                if (airTriggersOpen) RedMagicAirTriggers.open(this@SessionActivity)
                 refreshAirTriggers()
             },
             onControllerSize = { percent -> updateControllerPrefs { ControllerPrefs.setSize(this@SessionActivity, percent) } },
@@ -5154,16 +5172,27 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun refreshAirTriggers() {
         val input = airTriggerInput ?: return
         val layout = primaryInputLayout
+        val layoutId = layout?.id.orEmpty()
         val enabled = AirTriggerPrefs.enabled(this)
-        val chosen = AirTrigger.entries.associateWith { AirTriggerButtons.resolve(layout, it, AirTriggerPrefs.button(this, layout?.id.orEmpty(), it)) }
+        val chosen = AirTrigger.entries.associateWith {
+            AirTriggerSetup(AirTriggerButtons.resolve(layout, it, AirTriggerPrefs.button(this, layoutId, it)),
+                AirTriggerPrefs.action(this, layoutId, it), AirTriggerPrefs.rate(this, layoutId, it))
+        }
         val active = enabled && resumed && !ended && !SessionState.suspended
         input.configure(if (active) chosen else emptyMap())
         if (active != airTriggersOpen) {
             airTriggersOpen = active
             if (active) RedMagicAirTriggers.open(this) else RedMagicAirTriggers.restore(this)
         }
-        airTriggerMenu = com.droiddeck.launcher.ui.AirTriggerMenu(enabled, chosen.mapValues { it.value.id },
-            AirTriggerButtons.options(layout).map { it.id to it.name })
+        airTriggerMenu = com.droiddeck.launcher.ui.AirTriggerMenu(enabled, chosen.mapValues { it.value.element.id },
+            AirTriggerButtons.options(layout).map { it.id to it.name }, AirTriggerPrefs.vibration(this), AirTriggerPrefs.screenLight(this),
+            AirTriggerPrefs.led(this), chosen.mapValues { it.value.action }, chosen.mapValues { it.value.rate })
+    }
+
+    private fun airTriggerTouched(trigger: AirTrigger, down: Boolean) {
+        RedMagicAirTriggers.light(if (down) trigger.pressLight else trigger.releaseLight)
+        if (down && AirTriggerPrefs.vibration(this)) com.droiddeck.launcher.ui.ControllerHaptics.click(this)
+        airTriggerGlow?.show(trigger, down && AirTriggerPrefs.screenLight(this))
     }
 
     private fun tapQam() {
