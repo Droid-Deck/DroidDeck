@@ -839,8 +839,9 @@ internal object EnhancedSessionLogShare {
             prefixes.filter { !Files.isSymbolicLink(it.toPath()) }.mapNotNull { prefix ->
                 val appId = steamAppId(prefix.name) ?: return@mapNotNull null
                 val root = File(prefix, EAC_LOG_DIR).takeIf { it.isDirectory } ?: return@mapNotNull null
-                val key = if (library == 0) appId else "$appId/library${library + 1}"
-                if (seen.add(key)) key to root else { partial = true; null }
+                val base = if (library == 0) appId else "$appId/library${library + 1}"
+                val key = base.takeIf { seen.add(it) } ?: "$base/${prefix.name}".takeIf { seen.add(it) }
+                if (key != null) key to root else { partial = true; null }
             }
         }
         return AntiCheatRoots(roots, partial)

@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.session
 
+import com.droiddeck.launcher.assumeFilePermissionsEnforced
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import java.io.File
 import java.text.SimpleDateFormat
@@ -164,6 +165,8 @@ class SessionLogShareZipTest {
             File(secondEac, "anticheatlauncher.log").writeText("[Error] Launch Error: 206\n")
             val signedEac = File(prefix.parentFile, "-1768546955/pfx/drive_c/users/steamuser/AppData/Roaming/EasyAntiCheat/0a1b").apply { mkdirs() }
             File(signedEac, "anticheatlauncher.log").writeText("[Error] Launch Error: 30005\n")
+            val unsignedEac = File(prefix.parentFile, "2526420341/pfx/drive_c/users/steamuser/AppData/Roaming/EasyAntiCheat/0a1b").apply { mkdirs() }
+            File(unsignedEac, "anticheatlauncher.log").writeText("[Error] Launch Error: 30007\n")
 
             val zip = EnhancedSessionLogShare.createLegacy(app, session, outputDirectory = out)!!
             ZipFile(zip).use { archive ->
@@ -173,8 +176,11 @@ class SessionLogShareZipTest {
                 val texts = logs.map { archive.getInputStream(it).bufferedReader().readText() }
                 assertTrue(texts.any { it.contains("Launch Error: 261") })
                 assertTrue(texts.any { it.contains("Launch Error: 206") })
-                val signed = archive.entries().toList().single { it.name.startsWith("anticheat/2526420341/") }
-                assertTrue(archive.getInputStream(signed).bufferedReader().readText().contains("Launch Error: 30005"))
+                val aliases = archive.entries().toList().filter { it.name.startsWith("anticheat/2526420341/") }
+                assertEquals(2, aliases.size)
+                val aliasTexts = aliases.map { archive.getInputStream(it).bufferedReader().readText() }
+                assertTrue(aliasTexts.any { it.contains("Launch Error: 30005") })
+                assertTrue(aliasTexts.any { it.contains("Launch Error: 30007") })
             }
         } finally {
             SteamLibraries.remove(app, library.entry.id)
@@ -182,11 +188,13 @@ class SessionLogShareZipTest {
             session.deleteRecursively()
             prefix.deleteRecursively()
             File(prefix.parentFile, "-1768546955").deleteRecursively()
+            File(prefix.parentFile, "2526420341").deleteRecursively()
             second.deleteRecursively()
         }
     }
 
     @Test fun aDiscoveryFailureStaysInTheManifestWhenRecordsPassTheLimit() {
+        assumeFilePermissionsEnforced()
         SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
         val session = File(LinuxRuntime.logDir(app), "2026-12-05-10-steam").apply { mkdirs() }
         val out = File(app.getExternalFilesDir(null), "agent-logs/manifest-limit")
