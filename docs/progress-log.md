@@ -78,6 +78,8 @@ the timeline, then lessons and backlog. Companion to the README (what the app *d
   ("failed to load C:\windows\system32\_nvngx.dll", D3D12_Init FeatureNotSupported). Putting the DLLs into system32
   did not help (`73442ad3`, reverted in `bb5c53a7`). The game also picks its upscaler from its own menu.
 - **Not used:** a Deep Rock Galactic copy that carries a DRM-bypass DLL.
+- **User decisions 12-05:** (1) signature fix ON by default in DLSS mode (switch stays, off is stored as `0`);
+  (2) no PR yet: keep testing and fixing on the branch.
 
 ---
 
