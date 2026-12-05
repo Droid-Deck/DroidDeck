@@ -164,7 +164,7 @@ internal fun SteamHome(s: FrontEndState, a: FrontEndActions, modifier: Modifier)
             }
         },
         onOpen = a.onSteamSettings, onPrimary = a.onPlay,
-        modifier = modifier.clipToBounds(),
+        modifier = modifier.clipBesideRail(),
         start = if (narrow) 20.dp else 44.dp, bottom = 44.dp,
         onTextBounds = { words = it },
         background = {
@@ -241,7 +241,7 @@ internal fun Modifier.overhang(by: androidx.compose.ui.unit.Dp = 4.dp): Modifier
 }
 
 @Composable
-internal fun WallFade(modifier: Modifier = Modifier.fillMaxSize().overhang(), bottomWhenTall: Boolean = false) {
+internal fun WallFade(modifier: Modifier = Modifier.fillMaxSize().underRailStart().overhang(), bottomWhenTall: Boolean = false) {
     val colors = MaterialTheme.colorScheme
     BoxWithConstraints(modifier) {
         if (bottomWhenTall && maxHeight > maxWidth) {

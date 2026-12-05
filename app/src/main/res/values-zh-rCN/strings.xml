@@ -2696,6 +2696,8 @@
     <string name="stores_resume">继续</string>
     <string name="stores_refresh">刷新</string>
     <string name="stores_sort">排序</string>
+    <string name="setup_floating_tabs">悬浮标签栏</string>
+    <string name="setup_floating_tabs_hint">标签栏以磨砂胶囊的形式悬浮在页面上方，页面在其后方滚动。</string>
     <string name="setup_rail_labels">侧边栏标签</string>
     <string name="setup_rail_labels_hint">在侧边栏图标下方显示名称。关闭后侧边栏更窄。</string>
     <string name="setup_agent_pet">智能体宠物</string>

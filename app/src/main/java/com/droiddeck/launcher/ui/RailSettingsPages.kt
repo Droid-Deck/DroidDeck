@@ -54,7 +54,7 @@ internal object MoreTabs {
 
 @Composable
 internal fun StorageTabPage(s: FrontEndState, a: FrontEndActions, modifier: Modifier) {
-    Column(modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+    Column(modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp + railBottomRoom())) {
         PageHeader(stringResource(R.string.rail_storage))
         StoragePanel(s, a)
     }
@@ -69,7 +69,7 @@ internal fun SyncTabPage(s: FrontEndState, modifier: Modifier) {
         Box(modifier) { SyncAdvancedPage(host) { advanced = false } }
         return
     }
-    Column(modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+    Column(modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp + railBottomRoom())) {
         PageHeader(stringResource(R.string.rail_sync))
         SyncPanel(host, s.ready && !s.busy && !s.removalPending) { advanced = true }
     }
@@ -78,7 +78,7 @@ internal fun SyncTabPage(s: FrontEndState, modifier: Modifier) {
 @Composable
 internal fun SteamTabPage(key: String, a: FrontEndActions, modifier: Modifier) {
     LaunchedEffect(Unit) { a.onSteamSettings() }
-    Column(modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+    Column(modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp + railBottomRoom())) {
         PageHeader(stringResource(if (key == "decky") R.string.rail_decky else R.string.rail_boot_movies))
         a.modeSheet(
             com.droiddeck.launcher.session.SessionService.MODE_STEAM,

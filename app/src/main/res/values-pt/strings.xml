@@ -2686,6 +2686,8 @@
     <string name="stores_resume">Retomar</string>
     <string name="stores_refresh">Atualizar</string>
     <string name="stores_sort">Ordenar</string>
+    <string name="setup_floating_tabs">Abas flutuantes</string>
+    <string name="setup_floating_tabs_hint">A barra de abas flutua sobre a página como uma cápsula fosca, e as páginas rolam por trás dela.</string>
     <string name="setup_rail_labels">Rótulos da barra lateral</string>
     <string name="setup_rail_labels_hint">Mostra os nomes sob os ícones da barra lateral. Desative para uma barra lateral mais estreita.</string>
     <string name="setup_agent_pet">Mascote do agente</string>
