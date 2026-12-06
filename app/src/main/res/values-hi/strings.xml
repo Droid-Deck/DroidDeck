@@ -283,7 +283,6 @@
     <string name="mode_pen_touch">टच</string>
     <string name="mode_pen_button">साइड बटन</string>
     <string name="mode_osc">ऑन-स्क्रीन कंट्रोल</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">कोई कंट्रोलर कनेक्ट न होने पर ऑटो कंट्रोल दिखाता है।</string>
     <string name="osc_steam_touch">Steam टच (बीटा)</string>
     <string name="osc_style_next_session">Steam के टच कंट्रोल अगले Steam सेशन से शुरू होंगे</string>

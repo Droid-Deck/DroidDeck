@@ -65,7 +65,7 @@ private fun InputSettingsPane(onBack: () -> Unit, onChanged: () -> Unit) {
     }
 }
 
-private enum class InputPage { HOME, PROFILE, SOURCE, LAYOUTS, REUSE }
+private enum class InputPage { HOME, PROFILE, BUTTONS, SOURCE, LAYOUTS, REUSE }
 private data class InputBindingEdit(val preset: String, val control: InputControl, val element: InputSurfaceElement? = null, val key: PhysicalInputKey? = null, val click: Boolean = false)
 private data class InputNameRequest(val title: Int, val initial: String, val sources: List<Pair<String, String>> = emptyList(),
     val source: String = "", val offerSharing: Boolean = false, val save: (String, String, Boolean) -> Unit)
@@ -101,7 +101,6 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val controller = rememberControllerSettings()
-    var oscMode by remember { mutableStateOf(SessionPrefs.oscMode(context)) }
     fun update(change: (InputLibrary) -> InputLibrary): Boolean = runCatching { InputLibraries.update(context, change) }
         .onSuccess { library = it; onChanged() }.onFailure { error = it.message ?: context.getString(R.string.input_save_failed) }.isSuccess
     fun go(next: InputPage) { page = next; host.open = null }
@@ -110,7 +109,8 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
             edit != null -> edit = null
             page == InputPage.HOME -> onBack()
             page == InputPage.PROFILE -> go(InputPage.HOME)
-            page == InputPage.SOURCE -> go(InputPage.PROFILE)
+            page == InputPage.SOURCE && role == InputRole.PHYSICAL -> go(InputPage.BUTTONS)
+            page == InputPage.SOURCE || page == InputPage.BUTTONS -> go(InputPage.PROFILE)
             else -> go(InputPage.SOURCE)
         }
     }
@@ -124,9 +124,12 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
         scope.launch {
             val raw = withContext(Dispatchers.IO) { readLayoutFile(context, uri) }
             val metrics = inputDisplayMetrics(context, target)
-            val imported = raw?.let { InputLayoutFile.import(context, it, layoutFileName(context, uri) ?: context.getString(R.string.ctrl_layout),
-                if (target == InputRole.PRIMARY) InputLayoutScreen.MAIN else InputLayoutScreen.SECONDARY, layout?.style ?: InputSurfaceStyle(),
-                metrics.widthPixels, metrics.heightPixels, metrics.density) }
+            val screen = if (target == InputRole.PRIMARY) InputLayoutScreen.MAIN else InputLayoutScreen.SECONDARY
+            val name = layoutFileName(context, uri) ?: context.getString(R.string.ctrl_layout)
+            val imported = raw?.let {
+                if (WinlatorLayouts.isIcp(it) && WinlatorLayouts.needsConversion(it)) WinlatorLayouts.import(it, name, screen, metrics.widthPixels, metrics.heightPixels)
+                else InputLayoutFile.import(context, it, name, screen, layout?.style ?: InputSurfaceStyle(), metrics.widthPixels, metrics.heightPixels, metrics.density)
+            }
             if (imported == null) error = context.getString(R.string.input_layout_import_failed)
             else if (update { it.withLayout(imported.first).withPreset(imported.second).chooseLayout(profileId, target, imported.first.id) }) go(InputPage.SOURCE)
         }
@@ -144,7 +147,7 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
     }
     fun newProfile(copy: Boolean) {
         naming = InputNameRequest(if (copy) R.string.input_copy_profile else R.string.input_new_profile,
-            if (copy) profile.name else "", library.profiles.map { it.id to it.name }, profileId, offerSharing = true) { name, source, shared ->
+            if (copy) profileLabel(context, profile) else "", library.profiles.map { it.id to profileLabel(context, it) }, profileId, offerSharing = true) { name, source, shared ->
             val id = newInputId()
             if (update { it.duplicateProfile(source, name, id, sharePhysical = shared) }) { profileId = id; go(InputPage.PROFILE) }
         }
@@ -172,7 +175,7 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
             properties = { action -> if (!editing.click) elementProperties?.let { e -> InputElementProperties(e, action) { elementProperties = it } } },
             onBack = { edit = null }, element = editing.element, nativeTargets = editing.key == null, click = editing.click,
             detail = if (library.usersOfBindings(b.id).size > 1) stringResource(R.string.input_shared_detail, b.name, library.usersOfBindings(b.id).size)
-                else "${profile.name} · ${roleLabel(role)}", onSave = { action ->
+                else "${profileLabel(context, profile)} · ${roleLabel(role)}", onSave = { action ->
                 if (update { l ->
                     val currentPreset = l.preset(editing.preset)
                     val geometry = if (!editing.click && elementProperties != null && layout != null) l.withLayout(layout.copy(elements = layout.elements.map {
@@ -185,44 +188,70 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                     else -> currentPreset.copy(controls = currentPreset.controls + (editing.control to action))
                 }) }) edit = null
             })
+    } else if (!surface && page == InputPage.BUTTONS) {
+        InputButtonsPane(profile.binding(InputRole.PHYSICAL), profileLabel(context, profile), null, onBack = ::back, onChanged = { library = InputLibraries.read(context); onChanged() },
+            onMore = { role = InputRole.PHYSICAL; bindingsTab = 2; go(InputPage.SOURCE) })
     } else if (!surface) key(page, profileId, role) {
         SettingsPage(host, title = when (page) {
             InputPage.HOME -> if (embedded) null else stringResource(R.string.setup_controller)
-            InputPage.PROFILE -> profile.name
+            InputPage.PROFILE -> profileLabel(context, profile)
+            InputPage.BUTTONS -> stringResource(R.string.flow_buttons)
             InputPage.SOURCE -> roleLabel(role)
             InputPage.LAYOUTS -> stringResource(R.string.input_saved_layouts)
             InputPage.REUSE -> stringResource(R.string.input_use_settings_from)
         }, eyebrow = when (page) {
-                InputPage.SOURCE -> profile.name
-                InputPage.LAYOUTS, InputPage.REUSE -> "${profile.name} · ${roleLabel(role)}"
+                InputPage.SOURCE -> profileLabel(context, profile)
+                InputPage.LAYOUTS, InputPage.REUSE -> "${profileLabel(context, profile)} · ${roleLabel(role)}"
                 else -> null
             },
             onBack = ::back, showBack = !(embedded && page == InputPage.HOME), compactLayout = true) {
             when (page) {
                 InputPage.HOME -> {
-                    SettingsGroup(stringResource(R.string.input_default_profiles)) {
-                        ChoiceRow(host, "auto-desktop", stringResource(R.string.input_desktop_mode), null,
-                            library.profiles.map { it.id to it.name }, library.desktop) { id -> update { it.copy(desktop = id) } }
-                        ChoiceRow(host, "auto-game", stringResource(R.string.input_game_mode), null,
-                            library.profiles.map { it.id to it.name }, library.steam) { id -> update { it.copy(steam = id) } }
-                        for (desktop in listOf(true, false)) {
-                            val selection = library.selection(desktop)
-                            if (selection.profile != InputProfiles.AUTO || selection.parts.isNotEmpty()) InputHint(stringResource(R.string.input_quick_override_hint,
-                                stringResource(if (desktop) R.string.input_desktop_mode else R.string.input_game_mode)))
-                        }
-                    }
                     if (InputLibraries.hasPendingScreenKeyMigration(context)) InputHint(stringResource(R.string.input_import_failed))
                     if (InputLibraries.hasLibraryRecovery(context)) InputHint(stringResource(R.string.input_library_recovered))
                     if (library.profiles.any { it.id.startsWith("migrated.screenkeys.") }) Text(stringResource(R.string.input_imported_keys_hint),
                         Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     SettingsGroup(stringResource(R.string.input_profiles)) {
-                        for (p in library.profiles) InputNavigationRow(p.name, when {
-                            p.id == library.steam && p.id == library.desktop -> stringResource(R.string.input_default_both)
-                            p.id == library.steam -> stringResource(R.string.input_default_game)
-                            p.id == library.desktop -> stringResource(R.string.input_default_desktop)
-                            else -> null
-                        }, Modifier.testTag("input-profile-${p.id}")) { profileId = p.id; go(InputPage.PROFILE) }
+                        for (p in library.profiles) {
+                            val pinned = library.games.values.count { it.profile == p.id }
+                            val inGame = library.activeId(false) == p.id
+                            val inDesktop = library.activeId(true) == p.id
+                            val uses = listOfNotNull(when {
+                                inGame && inDesktop -> stringResource(R.string.flow_in_use_both)
+                                inGame -> stringResource(R.string.flow_in_use_game)
+                                inDesktop -> stringResource(R.string.flow_in_use_desktop)
+                                else -> null
+                            }, when {
+                                p.id == library.steam && p.id == library.desktop -> stringResource(R.string.input_default_both)
+                                p.id == library.steam -> stringResource(R.string.input_default_game)
+                                p.id == library.desktop -> stringResource(R.string.input_default_desktop)
+                                else -> null
+                            }, if (pinned > 0) stringResource(R.string.flow_used_games, pinned) else null)
+                            InputNavigationRow(profileLabel(context, p), uses.joinToString(" · ").ifEmpty { null }, Modifier.testTag("input-profile-${p.id}")) { profileId = p.id; go(InputPage.PROFILE) }
+                        }
+                        for (desktop in listOf(true, false)) {
+                            val selection = library.selection(desktop)
+                            if (selection.profile != InputProfiles.AUTO || selection.parts.isNotEmpty()) InputHint(stringResource(R.string.flow_mode_override_hint,
+                                stringResource(if (desktop) R.string.input_desktop_mode else R.string.input_game_mode)))
+                        }
                         PadTextButton(onClick = { newProfile(false) }, modifier = Modifier.padding(8.dp)) { Text(stringResource(R.string.input_new_profile)) }
+                    }
+                    if (library.games.isNotEmpty()) SettingsGroup(stringResource(R.string.flow_games)) {
+                        InputHint(stringResource(R.string.flow_games_hint))
+                        for ((key, game) in library.games.entries.sortedBy { it.value.name.lowercase() }) {
+                            val pinned = game.profile?.let { id -> library.profiles.firstOrNull { it.id == id }?.let { profileLabel(context, it) } }
+                            val changes = library.gameChanges(false, key)
+                            ActionRow(game.name, listOfNotNull(pinned, if (changes > 0) stringResource(R.string.flow_changes_count, changes) else null)
+                                .joinToString(" · ").ifEmpty { null }, stringResource(R.string.flow_clear), { confirmation = InputConfirmation(context.getString(R.string.flow_clear_title, game.name), context.getString(R.string.flow_clear_body, game.name)) { update { it.resetGame(key) } } },
+                                modifier = Modifier.testTag("input-game-$key"))
+                        }
+                    }
+                    SettingsGroup(stringResource(R.string.flow_touch_controls)) {
+                        var touch by remember { mutableStateOf(ControllerPrefs.read(context)) }
+                        SliderRow(stringResource(R.string.flow_size_overall), null, touch.size, ControllerPrefs.sizes.first()..ControllerPrefs.sizes.last(), step = 5,
+                            format = { "$it%" }) { ControllerPrefs.setSize(context, it); touch = ControllerPrefs.read(context); onChanged() }
+                        SliderRow(stringResource(R.string.ctrl_opacity), null, touch.onScreenOpacity, ControllerPrefs.onScreenOpacityRange, step = 5,
+                            format = { "$it%" }) { ControllerPrefs.setOnScreenOpacity(context, it); touch = ControllerPrefs.read(context); onChanged() }
                     }
                     SettingsGroup(stringResource(R.string.input_device_settings)) {
                         ToggleRow(host, "controller-rumble", stringResource(R.string.ctrl_rumble), null, controller.rumble) { ControllerPrefs.setRumble(context, it); onChanged() }
@@ -246,22 +275,49 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                     }
                 }
                 InputPage.PROFILE -> {
+                    val uses = when {
+                        library.steam == profileId && library.desktop == profileId -> "both"
+                        library.steam == profileId -> "game"
+                        library.desktop == profileId -> "desktop"
+                        else -> "none"
+                    }
+                    fun applyDefault(l: InputLibrary, pick: String) =
+                        l.copy(steam = if (pick == "game" || pick == "both") profileId else if (l.steam == profileId) InputProfile.GAME else l.steam,
+                            desktop = if (pick == "desktop" || pick == "both") profileId else if (l.desktop == profileId) InputProfile.DESKTOP else l.desktop)
+                    fun usesIn(l: InputLibrary) = when {
+                        l.steam == profileId && l.desktop == profileId -> "both"
+                        l.steam == profileId -> "game"
+                        l.desktop == profileId -> "desktop"
+                        else -> "none"
+                    }
+                    // A built-in profile is the fallback for its own mode, so it can't give that mode up.
+                    val defaults = listOf("game" to stringResource(R.string.input_game_mode), "desktop" to stringResource(R.string.input_desktop_mode),
+                        "both" to stringResource(R.string.flow_both_modes), "none" to stringResource(R.string.flow_no_mode))
+                        .filter { (pick, _) -> pick == uses || usesIn(applyDefault(library, pick)) == pick }
+                    SettingsGroup(stringResource(R.string.flow_default_for)) {
+                        ChoiceRow(host, "profile-default", stringResource(R.string.flow_default_for), null, defaults, uses) { pick ->
+                            update { applyDefault(it, pick) }
+                        }
+                    }
                     SettingsGroup(stringResource(R.string.input_profile_controls)) {
-                        for (r in InputRole.entries) InputNavigationRow(roleLabel(r),
-                            if (r == InputRole.PHYSICAL) stringResource(R.string.input_physical_hint) else library.layout(profileId, r)?.name,
-                            Modifier.testTag("input-part-${r.name.lowercase()}"), leading = {
-                                library.layout(profileId, r)?.let { InputLayoutThumbnail(it, r) }
-                            }) { editPart(r) }
+                        InputNavigationRow(stringResource(R.string.flow_buttons), stringResource(R.string.input_physical_hint),
+                            Modifier.testTag("input-part-physical")) { role = InputRole.PHYSICAL; go(InputPage.BUTTONS) }
+                        for (r in listOf(InputRole.PRIMARY, InputRole.SECONDARY)) {
+                            InputNavigationRow(if (r == InputRole.PRIMARY) stringResource(R.string.flow_layout) else roleLabel(r), library.layout(profileId, r)?.name,
+                                Modifier.testTag("input-part-${r.name.lowercase()}"), leading = {
+                                    library.layout(profileId, r)?.let { InputLayoutThumbnail(it, r) }
+                                }) { editPart(r) }
+                        }
                     }
                     Spacer(Modifier.height(16.dp))
                     Actions {
                         SecondaryButton(stringResource(R.string.input_rename)) { rename(R.string.input_rename, profile.name) { name -> update { it.withProfile(profile.copy(name = name)) } } }
                         SecondaryButton(stringResource(R.string.input_copy_profile)) { newProfile(true) }
                         SecondaryButton(stringResource(R.string.input_reset_actions)) {
-                            confirmation = InputConfirmation(context.getString(R.string.input_reset_actions), context.getString(R.string.input_reset_profile_detail, profile.name)) { update { it.resetProfile(profileId) } }
+                            confirmation = InputConfirmation(context.getString(R.string.input_reset_actions), context.getString(R.string.input_reset_profile_detail, profileLabel(context, profile))) { update { it.resetProfile(profileId) } }
                         }
                         if (profileId !in listOf(InputProfile.GAME, InputProfile.DESKTOP)) SecondaryButton(stringResource(R.string.input_delete)) {
-                            confirmation = InputConfirmation(context.getString(R.string.input_delete), context.getString(R.string.input_delete_profile_detail, profile.name)) {
+                            confirmation = InputConfirmation(context.getString(R.string.input_delete), context.getString(R.string.input_delete_profile_detail, profileLabel(context, profile))) {
                                 if (update { it.removeProfile(profileId) }) { profileId = InputProfile.GAME; go(InputPage.HOME) }
                             }
                         }
@@ -276,22 +332,22 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                             if (PadKit.forOverlay(context, layout).let { kit -> role != InputRole.PRIMARY || kit == null || layout.elements.any { !kit.artwork(it) } }) {
                                 InputColorRow(host, layout.style.tint) { color -> update { it.withLayout(layout.copy(style = layout.style.copy(tint = color))) } }
                             }
-                            SliderRow(stringResource(R.string.ctrl_opacity), null, layout.style.opacity, 1..100, step = 1,
-                                format = { "$it%" }) { opacity -> update { it.withLayout(layout.copy(style = layout.style.copy(opacity = opacity))) } }
-                            for (button in layout.quickButtons) ToggleRow(host, "quick-${button.name.lowercase()}", stringResource(quickButtonLabel(button)), null,
-                                button !in layout.style.hidden) { on -> update { it.withLayout(layout.withQuickButton(button, on)) } }
+                            if (!library.isGameOwnedLayout(layout.id)) {
+                                SliderRow(stringResource(R.string.ctrl_opacity), layout.name, layout.style.opacity, 1..100,
+                                    format = { "$it%" }, modifier = Modifier.testTag("input-layout-opacity")) { opacity ->
+                                    update { current ->
+                                        val saved = current.layouts.firstOrNull { it.id == layout.id }
+                                        if (saved == null || current.isGameOwnedLayout(saved.id)) current
+                                        else current.withLayout(saved.copy(style = saved.style.copy(opacity = opacity)))
+                                    }
+                                }
+                            }
                         }
-                        if (role == InputRole.SECONDARY) InputHint(stringResource(R.string.input_second_screen_enable))
-                    }
-                    if (role == InputRole.PRIMARY) SettingsGroup(stringResource(R.string.input_screen_visibility)) {
-                        ChoiceRow(host, "controller-osc", stringResource(R.string.mode_osc), stringResource(R.string.input_visibility_shared),
-                            listOf(SessionPrefs.OSC_AUTO to stringResource(R.string.common_auto), SessionPrefs.OSC_ALWAYS to stringResource(R.string.common_always),
-                                SessionPrefs.OSC_STEAM_TOUCH to stringResource(R.string.osc_steam_touch), SessionPrefs.OSC_STEAM_QAM to stringResource(R.string.mode_osc_qam), SessionPrefs.OSC_NEVER to stringResource(R.string.common_never)),
-                            oscMode) { SessionPrefs.setOscMode(context, it); oscMode = it; onChanged() }
+                        if (role == InputRole.SECONDARY) InputHint(stringResource(R.string.flow_second_screen_hint))
                     }
                     SettingsGroup(stringResource(R.string.input_assign_actions)) {
                         val users = library.usersOfBindings(preset.id)
-                        if (users.size > 1) InputHint(stringResource(R.string.input_shared_with, users.filterNot { it.id == profileId }.joinToString { it.name }))
+                        if (users.size > 1) InputHint(stringResource(R.string.input_shared_with, users.filterNot { it.id == profileId }.joinToString { profileLabel(context, it) }))
                         val elements = layout?.takeIf { it.editable }?.elements
                         if (elements != null) {
                             if (elements.isEmpty()) InputHint(stringResource(R.string.input_empty_elements))
@@ -324,10 +380,17 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                     }
                 }
                 InputPage.LAYOUTS -> {
-                    InputHint(stringResource(R.string.input_layout_geometry_hint))
-                    SettingsGroup(stringResource(R.string.input_saved_layouts)) {
+                    var community by remember { mutableStateOf(false) }
+                    Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        SheetChips(listOf(stringResource(R.string.flow_mine), stringResource(R.string.flow_community)), if (community) 1 else 0) { community = it == 1 }
+                    }
+                    if (community) CommunityLayouts(role) { imported ->
+                        if (update { it.withLayout(imported.first).withPreset(imported.second).chooseLayout(profileId, role, imported.first.id) }) go(InputPage.SOURCE)
+                    }
+                    else InputHint(stringResource(R.string.input_layout_geometry_hint))
+                    if (!community) SettingsGroup(stringResource(R.string.input_saved_layouts)) {
                         var showOther by remember { mutableStateOf(false) }
-                        val available = library.layouts.filter { it.supports(role) }
+                        val available = library.sharedLayouts(role)
                         val other = available.filter { saved -> !saved.id.startsWith("builtin.") && saved.id != layout?.id &&
                             library.usersOfLayout(saved.id).isEmpty() && library.bindings.none { it.layoutId == saved.id && library.selectedBindings(it.id) } }
                         for (saved in available.filter { showOther || it !in other }) {
@@ -350,11 +413,12 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                     }
 
                 }
+                InputPage.BUTTONS -> Unit
                 InputPage.REUSE -> {
                     InputHint(stringResource(R.string.input_reuse_explanation, roleLabel(role)))
                     SettingsGroup(stringResource(R.string.input_profiles)) {
-                        for (p in library.profiles.filterNot { it.id == profileId }) InputNavigationRow(p.name, library.layout(p.id, role)?.name) {
-                            reuse = InputReuseRequest(p.name, layoutOnly = false) { shared -> if (update { it.usePart(profileId, role, p.id, shared) }) go(InputPage.SOURCE) }
+                        for (p in library.profiles.filterNot { it.id == profileId }) InputNavigationRow(profileLabel(context, p), library.layout(p.id, role)?.name) {
+                            reuse = InputReuseRequest(profileLabel(context, p), layoutOnly = false) { shared -> if (update { it.usePart(profileId, role, p.id, shared) }) go(InputPage.SOURCE) }
                         }
                     }
                 }

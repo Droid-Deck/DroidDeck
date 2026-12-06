@@ -87,6 +87,7 @@ import com.droiddeck.launcher.input.InputProfiles
 import com.droiddeck.launcher.input.InputProfile
 import com.droiddeck.launcher.input.InputAction
 import com.droiddeck.launcher.input.InputRole
+import com.droiddeck.launcher.input.boundedInputGameKey
 import com.droiddeck.launcher.input.InputControl
 import com.droiddeck.launcher.input.InputMotion
 import com.droiddeck.launcher.input.HeldInput
@@ -253,6 +254,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var airTriggerMenu by mutableStateOf<com.droiddeck.launcher.ui.AirTriggerMenu?>(null)
     private var airTriggerGlow: com.droiddeck.launcher.ui.AirTriggerGlow? = null
     private var inputSettingsOpen by mutableStateOf(false)
+    /** Which editor the input window shows; none means the full controller settings. */
+    private var inputEditor by mutableStateOf<com.droiddeck.launcher.ui.InputEditorTarget?>(null)
     @Volatile private var inputUsesLocalActions = false
     private var inputUsesPointer = false
     private var inputProfile = InputProfile.defaults(InputProfile.GAME)
@@ -878,6 +881,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) SessionState.inputForAllGames = false
         com.droiddeck.launcher.session.xr.XrPanels.setMenuHost(this)
         AgentGuest.readyListener = agentReadyListener
         com.droiddeck.launcher.agent.AgentAttachments.gameFrame = gameFrame
@@ -1185,7 +1189,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 if (pipUi) return
                 when {
                     ::loading.isInitialized && loading.ended -> finish()
-                    inputSettingsOpen -> inputSettingsOpen = false
+                    inputSettingsOpen -> closeInputEditor()
                     dockedTouchOnly || backTaps.pending -> backTaps.tap()
                     drawerOpen -> drawerOpen = false
                     achievementsOpen -> closeAchievements()
@@ -1387,7 +1391,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                         if (nextGame != null) gameStarts++
                         gestureGame = nextGame
                         refreshGestureConfig()
+                        val inputChanges = inputGameKey() != SessionState.inputGame
+                        if (inputChanges) releasePads()
                         restoreGamePanel(nextGame)
+                        if (inputGameKey() != SessionState.inputGame) refreshInputProfile()
                     }
                     if (
                         SessionState.mode == SessionService.MODE_STEAM &&
@@ -1417,18 +1424,23 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     }
                 }
                 com.droiddeck.launcher.ui.GestureFeedback(recognizedGesture)
-                if (inputSettingsOpen) com.droiddeck.launcher.ui.InputSettingsDialog(
-                    onBack = { inputSettingsOpen = false; secondScreenPresentation?.refreshControls() },
-                    onChanged = {
-                        controllerSettings = ControllerPrefs.read(this@SessionActivity)
-                        oscMode = SessionPrefs.oscMode(this@SessionActivity, SessionState.mode == SessionService.MODE_STEAM)
-                        padBridge?.setStickDeadZone(ControllerPrefs.deadZone(this@SessionActivity))
-                        joyConVr?.refresh()
-                        onScreenControls?.reload()
-                        refreshInputProfile()
-                        refreshControls()
-                    },
-                )
+                val inputChanged = {
+                    controllerSettings = ControllerPrefs.read(this@SessionActivity)
+                    applyOnScreenOpacity()
+                    oscMode = SessionPrefs.oscMode(this@SessionActivity, SessionState.mode == SessionService.MODE_STEAM)
+                    padBridge?.setStickDeadZone(ControllerPrefs.deadZone(this@SessionActivity))
+                    joyConVr?.refresh()
+                    onScreenControls?.reload()
+                    refreshInputProfile()
+                    refreshControls()
+                }
+                if (inputSettingsOpen) when (val target = inputEditor) {
+                    null -> com.droiddeck.launcher.ui.InputSettingsDialog(
+                        onBack = { inputSettingsOpen = false; secondScreenPresentation?.refreshControls() },
+                        onChanged = inputChanged,
+                    )
+                    else -> com.droiddeck.launcher.ui.InputEditorWindow(target, onDismiss = { closeInputEditor() }, onChanged = inputChanged)
+                }
                 LaunchedEffect(Unit) {
                     val root = LinuxRuntime.rootDir(this@SessionActivity)
                     while (true) {
@@ -2047,10 +2059,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 if (v == SessionPrefs.OSC_STEAM_TOUCH && com.droiddeck.launcher.input.SteamTouchDevice.current == null)
                     Toast.makeText(this@SessionActivity, R.string.osc_style_next_session, Toast.LENGTH_LONG).show()
             },
-            onEditSteamTouch = if (steamTouchAvailable && oscMode == SessionPrefs.OSC_STEAM_TOUCH && onScreenButtonsVisible) ({
-                drawerOpen = false
-                steamTouchControls?.startEditing()
-            }) else null,
             onSuspendPolicy = { policy ->
                 SessionPrefs.setSuspendPolicy(this@SessionActivity, SessionState.mode, policy)
                 suspendPolicy = policy
@@ -2062,8 +2070,16 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 SessionService.suspendPolicyChanged(this@SessionActivity)
             },
             onTouch = { v -> SessionPrefs.setTouchMode(this@SessionActivity, v); readPrefs() },
-            onInputSettings = { leaveImmersiveForDialog(); releasePads(); drawerOpen = false; inputSettingsOpen = true },
+            onInputSettings = { leaveImmersiveForDialog(); releasePads(); drawerOpen = false; inputEditor = null; inputSettingsOpen = true },
             onInputSelection = { releasePads(); refreshInputProfile() },
+            inputGame = inputGameKey()?.let { it to inputGameName() },
+            onEditButtons = { openInputEditor(InputRole.PHYSICAL) },
+            onEditLayout = when {
+                oscMode == SessionPrefs.OSC_NEVER -> null
+                steamTouchAvailable && oscMode == SessionPrefs.OSC_STEAM_TOUCH && SessionState.mode == SessionService.MODE_STEAM ->
+                    if (onScreenButtonsVisible) ({ drawerOpen = false; steamTouchControls?.startEditing() }) else null
+                else -> ({ openInputEditor(InputRole.PRIMARY) })
+            },
             onGestureSettings = { leaveImmersiveForDialog(); drawerOpen = false; gestureSettingsOpen = true },
             touchActive = drawerTouchMode(),
             directHoldBehavior = directHoldBehavior,
@@ -4798,6 +4814,53 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (SessionState.mode == SessionService.MODE_RUN) SessionState.gameId?.takeIf { it.isNotBlank() }?.let { "game:$it" } ?: gestureGame
         else gestureGame
 
+    private fun inputGameKey(): String? = bottomGameKey()?.let(::boundedInputGameKey)
+
+    /** Opens the effective controls. Fork a per-game part only when the editor saves an actual change. */
+    private fun openInputEditor(role: InputRole) {
+        val desktop = loadingMode() == SessionService.MODE_DESKTOP
+        val game = inputGameKey()?.takeUnless { SessionState.inputForAllGames }
+        val name = inputGameName()
+        val opened = runCatching {
+            val library = com.droiddeck.launcher.input.InputLibraries.read(this)
+            val part = library.activePart(desktop, role, game)
+            val layout = part.layout?.let { id -> library.layouts.first { it.id == id } }
+            if (role != InputRole.PHYSICAL && layout?.editable != true) null
+            else com.droiddeck.launcher.ui.InputEditorTarget(
+                role, library.activeId(desktop, game), part.bindings, part.layout,
+                scope = if (game != null) name else getString(R.string.flow_shared_defaults_of,
+                    com.droiddeck.launcher.ui.profileLabel(this, library.profile(library.activeId(desktop, null)))),
+                gameEdit = game?.let { com.droiddeck.launcher.ui.GameInputEdit(desktop, it, name, role) },
+                wasInherited = game != null && library.games[game]?.parts?.containsKey(role) != true,
+            )
+        }.onFailure { Toast.makeText(this, it.message ?: getString(R.string.input_save_failed), Toast.LENGTH_LONG).show() }.getOrNull()
+        leaveImmersiveForDialog(); releasePads(); drawerOpen = false
+        inputEditor = opened
+        inputSettingsOpen = true
+    }
+
+    private fun closeInputEditor() {
+        val target = inputEditor
+        inputSettingsOpen = false
+        inputEditor = null
+        val edit = target?.takeIf { it.wasInherited }?.gameEdit
+        if (edit != null) runCatching {
+            val library = com.droiddeck.launcher.input.InputLibraries.read(this)
+            if (library.games[edit.game]?.parts?.containsKey(edit.role) == true &&
+                library.gameChanges(edit.desktop, edit.game, edit.role) == 0)
+                com.droiddeck.launcher.input.InputLibraries.update(this) { it.resetGame(edit.game, edit.role) }
+        }
+        releasePads()
+        refreshInputProfile()
+        secondScreenPresentation?.refreshControls()
+    }
+
+    private fun inputGameName(): String = when (SessionState.mode) {
+        SessionService.MODE_RUN -> com.droiddeck.launcher.frontend.Library.nameForProgram(SessionState.program)
+        SessionService.MODE_STEAM -> frameGenActiveGameName
+        else -> null
+    }?.takeIf { it.isNotBlank() }?.take(80) ?: getString(R.string.session_title_game)
+
     private fun settleDualScreenControls() {
         if (!dualControlsProvisional || pipUi || !started || (::loading.isInitialized && loading.visible)) return
         dualControlsProvisional = false
@@ -5147,13 +5210,15 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun refreshInputProfile() {
         val library = com.droiddeck.launcher.input.InputLibraries.read(this)
         val desktop = loadingMode() == SessionService.MODE_DESKTOP
-        inputProfile = library.compileActive(desktop, secondScreenMode.panel(this))
-        stockInputProfile = library.compileStock(desktop, secondScreenMode.panel(this))
-        primaryInputLayout = library.activeLayout(desktop, InputRole.PRIMARY)
+        val game = inputGameKey()
+        SessionState.inputGame = game
+        inputProfile = library.compileActive(desktop, secondScreenMode.panel(this), game)
+        stockInputProfile = library.compileStock(desktop, secondScreenMode.panel(this), game)
+        primaryInputLayout = library.activeLayout(desktop, InputRole.PRIMARY, game)
         adaptiveSticks = primaryInputLayout?.adaptiveSticks
         quickButtons = primaryInputLayout?.takeIf { it.editable }?.let { l -> l.quickButtons.associateWith { it !in l.style.hidden } }.orEmpty()
-        secondaryInputLayout = library.panelLayout(desktop, secondScreenMode.panel(this))
-        deckPanelLayouts = com.droiddeck.launcher.input.DeckPanel.entries.associateWith { library.panelLayout(desktop, it.bindings) }
+        secondaryInputLayout = library.panelLayout(desktop, secondScreenMode.panel(this), game)
+        deckPanelLayouts = com.droiddeck.launcher.input.DeckPanel.entries.associateWith { library.panelLayout(desktop, it.bindings, game) }
         inputUsesLocalActions = InputControl.padControls.any { inputProfile.action(InputRole.PHYSICAL, it) !is InputAction.Native }
         inputUsesPointer = inputProfile.bindings.values.any { bindings ->
             bindings.values.any { it is InputAction.Pointer || it is InputAction.MouseButton || it is InputAction.Scroll }

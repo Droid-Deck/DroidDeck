@@ -22,6 +22,25 @@ class InputLibraryTest {
         for (name in listOf("input-profiles", "input-surfaces", "controller")) context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
     }
 
+    @Test fun longDirectRunPathsCanSaveDistinctGameProfiles() {
+        val oldKey = "program:" + "x".repeat(120)
+        val common = "program:/games/" + "é".repeat(130)
+        val first = boundedInputGameKey("$common/one.exe")
+        val second = boundedInputGameKey("$common/two.exe")
+        assertEquals(oldKey, boundedInputGameKey(oldKey))
+        assertEquals("game:42", boundedInputGameKey("game:42"))
+        assertEquals("42", boundedInputGameKey("42"))
+        assertEquals(first, boundedInputGameKey("$common/one.exe"))
+        assertTrue(first.length <= 128)
+        assertNotEquals(first, second)
+        val library = InputLibraries.read(context)
+            .withGameProfile(first, "First", InputProfile.GAME)
+            .withGameProfile(second, "Second", InputProfile.DESKTOP).validate()
+        assertEquals(InputProfile.GAME, library.activeId(false, first))
+        assertEquals(InputProfile.DESKTOP, library.activeId(false, second))
+        assertTrue(library.games.keys.containsAll(listOf(first, second)))
+    }
+
     @Test fun freshLibraryHasTheMainGamepadAndTheStockLowerScreenLayouts() {
         val library = InputLibraries.read(context)
         assertEquals(listOf("game", "desktop"), library.profiles.map { it.id })
@@ -90,7 +109,7 @@ class InputLibraryTest {
         assertEquals("previous backup", prefs.getString(backup, null))
 
         assertEquals(original, InputLibraries.read(context))
-        assertEquals(14, JSONObject(prefs.getString("library", null)!!).getInt("version"))
+        assertEquals(17, JSONObject(prefs.getString("library", null)!!).getInt("version"))
         assertEquals(raw, prefs.getString(backup, null))
     }
 
@@ -447,9 +466,10 @@ class InputLibraryTest {
         assertEquals(true, overlay.adaptiveSticks)
     }
 
-    @Test fun onScreenOpacityDefaultsToFullAndClampsWithoutChangingLayoutStyle() {
+    @Test fun legacyLayoutOpacitySurvivesAndGlobalOpacityClampsIndependently() {
         ControllerPrefs.setOpacity(context, 60)
         val layout = InputLibraries.read(context).activeLayout(false, InputRole.PRIMARY)!!
+        assertEquals(60, layout.style.opacity)
         assertEquals(100, ControllerPrefs.read(context).onScreenOpacity)
         for ((requested, expected) in listOf(0 to 10, 45 to 45, 101 to 100)) {
             ControllerPrefs.setOnScreenOpacity(context, requested)
