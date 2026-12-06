@@ -367,16 +367,17 @@ object SessionFiles {
         if (!File(Environment.getExternalStorageDirectory(), NO_PAD_SWITCH).exists()) {
             preload.append("/usr/local/lib/libfakeinput.so\n")
         }
-        val nativeUserland = SessionPrefs.nativeUserland(context)
-        if (nativeUserland) com.droiddeck.launcher.runtime.NativeGuest.prepare(context, root)
-        if (ProotFastPath.enabled(context)) {
+        com.droiddeck.launcher.runtime.NativeGuest.prepare(context, root)
+        val native = com.droiddeck.launcher.runtime.NativeGuest.available(root)
+        val nativePreload = preload.toString()
+        if (ProotFastPath.enabled(context, native)) {
             val library = com.droiddeck.launcher.agent.AgentEnv.fastPathLibrary(context)
             preload.append(library + "\n")
             if (startsSession && library != ProotFastPath.LIBRARY) Log.i(TAG, "fast path preload: $library (debugging override)")
         }
         val etc = File(root, "etc").apply { mkdirs() }
         File(etc, "droiddeck").mkdirs()
-        FileUtils.writeString(File(etc, "droiddeck/native-preload"), preload.toString())
+        FileUtils.writeString(File(etc, "droiddeck/native-preload"), nativePreload)
         val staged = File(etc, "ld.so.preload.staged")
         if (!FileUtils.writeString(staged, preload.toString())
             || !staged.renameTo(File(etc, "ld.so.preload"))) {

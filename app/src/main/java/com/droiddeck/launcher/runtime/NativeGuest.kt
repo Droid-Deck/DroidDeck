@@ -22,15 +22,15 @@ object NativeGuest {
     }
 
     fun enabled(context: Context): Boolean =
-        SessionPrefs.nativeUserland(context) && available(LinuxRuntime.rootDir(context))
+        available(LinuxRuntime.rootDir(context))
 
     /**
      * Whether the next session will start natively. The session stages the hook from the APK before
-     * it starts, so only the setting and the rootfs's loader decide, and a runtime still to be
+     * it starts, so the rootfs's loader decides, and a runtime still to be
      * installed will have one.
      */
     fun nextSession(context: Context): Boolean =
-        SessionPrefs.nativeUserland(context) && willRun(LinuxRuntime.rootDir(context), LinuxRuntime.isInstalled(context))
+        willRun(LinuxRuntime.rootDir(context), LinuxRuntime.isInstalled(context))
 
     internal fun willRun(root: File, installed: Boolean): Boolean = !installed || loader(root) != null
 
@@ -39,7 +39,7 @@ object NativeGuest {
 
     /**
      * Whether a session's helpers (root commands, Flatpak sandboxes, installers) run natively: the
-     * session's own mode while one runs, as the setting can change under it and the rootfs is only
+     * session's own mode while one runs, as the rootfs is only
      * prepared for native programs at a session's start.
      */
     fun forSession(context: Context): Boolean = sessionMode ?: enabled(context)
