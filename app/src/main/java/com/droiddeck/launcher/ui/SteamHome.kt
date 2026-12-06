@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AcUnit
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.widthIn
@@ -169,6 +170,8 @@ internal fun SteamHome(s: FrontEndState, a: FrontEndActions, modifier: Modifier)
         onTextBounds = { words = it },
         background = {
             when {
+                // a session waiting in ice is what this page is about until it is thawed or discarded
+                s.frozen && s.frozenPicture != null -> FrozenPicture(s.frozenPicture, Modifier.fillMaxSize())
                 games.isEmpty() -> EmptyLibrary(
                     avoid = words,
                     wall = if (owned.isEmpty() && featured.isEmpty()) null else { { CapsuleWall(emptyList(), owned = owned, featured = featured) } },
@@ -177,7 +180,7 @@ internal fun SteamHome(s: FrontEndState, a: FrontEndActions, modifier: Modifier)
                 else -> CapsuleWall(games, owned = owned, featured = featured)
             }
         },
-        scrim = { if (games.size >= WALL_MIN_GAMES) WallFade(bottomWhenTall = true) },
+        scrim = { if (games.size >= WALL_MIN_GAMES || (s.frozen && s.frozenPicture != null)) WallFade(bottomWhenTall = true) },
         words = {
             val onboardingActive by com.droiddeck.launcher.session.Onboarding.active.collectAsState()
             val onboardingFailed by com.droiddeck.launcher.session.Onboarding.failed.collectAsState()
@@ -228,7 +231,11 @@ internal fun SteamHome(s: FrontEndState, a: FrontEndActions, modifier: Modifier)
                 stringResource(if (limitBlocks) R.string.onboarding_button_finish else R.string.onboarding_button_getting_ready, overall),
                 enabled = limitBlocks, main = true, large = true, progress = overall / 100f,
                 modifier = Modifier.testTag("play-steam"), onClick = { a.onQueuePlaySteam(); ChildProcessSetup.request?.invoke() ?: a.onShowPhantomGate() },
-            ) else PrimaryButton(stringResource(R.string.games_play_steam), enabled = !s.busy, main = true, large = true, icon = Icons.Filled.PlayArrow, modifier = Modifier.testTag("play-steam"), onClick = click)
+            ) else if (s.frozen && s.running != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                PrimaryButton(stringResource(R.string.frozen_thaw_named, s.running), enabled = !s.busy, main = true, large = true,
+                    icon = androidx.compose.material.icons.Icons.Outlined.AcUnit, modifier = Modifier.testTag("thaw-session"), onClick = a.onThaw)
+                SecondaryButton(stringResource(R.string.frozen_discard), modifier = Modifier.testTag("discard-frozen"), onClick = a.onResume)
+            } else PrimaryButton(stringResource(R.string.games_play_steam), enabled = !s.busy, main = true, large = true, icon = Icons.Filled.PlayArrow, modifier = Modifier.testTag("play-steam"), onClick = click)
         },
         rows = { tab -> a.modeSheet(mode, tab, extras) },
     )

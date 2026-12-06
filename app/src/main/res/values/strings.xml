@@ -357,6 +357,7 @@
     <string name="snapshot_thawing">Thawing…</string>
     <string name="frozen_session">Frozen</string>
     <string name="frozen_thaw">Thaw</string>
+    <string name="frozen_thaw_named">Thaw %1$s</string>
     <string name="frozen_discard">Discard</string>
     <string name="frozen_detail">Frozen %1$s · %2$s</string>
     <string name="frozen_replace_hint">Starting something else discards the frozen session.</string>

@@ -295,25 +295,46 @@ static void *xcalloc(size_t n, size_t size) {
 // A process's pages, written without the page cache holding gigabytes of them dirty: each window is sent to
 // storage as it fills and dropped from the cache once the next one has, so saving does not look like memory
 // pressure to the system (whose low-memory killer would end the session being saved).
-#define FLUSH_WINDOW (32ULL << 20)
+// Direct writes where the filesystem takes them (nothing of the pages passes through the cache at all).
+#define FLUSH_WINDOW (16ULL << 20)
+static uint64_t pages_written, pages_flushed;
+static int pages_direct;
+
+static int open_pages(const char *dir, const char *name) {
+  char path[PATH_LEN + 64];
+  snprintf(path, sizeof(path), "%s/%s", dir, name);
+  pages_written = pages_flushed = 0;
+  pages_direct = !getenv("DDSNAP_NO_DIRECT");
+  int fd = pages_direct ? (int)syscall(SYS_openat, AT_FDCWD, path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_DIRECT, 0600) : -1;
+  if (fd < 0) {
+    pages_direct = 0;
+    fd = (int)syscall(SYS_openat, AT_FDCWD, path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+  }
+  if (fd < 0) die("create %s: %d", path, fd);
+  return fd;
+}
+
 static void write_pages(int fd, const void *buf, size_t len) {
-  static int last_fd = -1;
-  static uint64_t written, flushed;
-  if (fd != last_fd) {
-    last_fd = fd;
-    written = flushed = 0;
+  if (pages_direct) {
+    long n = syscall(SYS_write, fd, buf, len);
+    if (n == (long)len) {
+      pages_written += len;
+      return;
+    }
+    // refused for this file after all: the rest goes through the cache
+    if (n > 0) die("short direct write: %ld of %zu", n, len);
+    int flags = (int)syscall(SYS_fcntl, fd, F_GETFL);
+    syscall(SYS_fcntl, fd, F_SETFL, flags & ~O_DIRECT);
+    pages_direct = 0;
+    pages_flushed = pages_written;
   }
   write_all(fd, buf, len);
-  written += len;
-  while (written - flushed >= FLUSH_WINDOW) {
-    syscall(SYS_sync_file_range, fd, (off_t)flushed, (off_t)FLUSH_WINDOW, SYNC_FILE_RANGE_WRITE);
-    if (flushed >= FLUSH_WINDOW) {
-      off_t before = (off_t)(flushed - FLUSH_WINDOW);
-      syscall(SYS_sync_file_range, fd, before, (off_t)FLUSH_WINDOW,
-              SYNC_FILE_RANGE_WAIT_BEFORE | SYNC_FILE_RANGE_WRITE | SYNC_FILE_RANGE_WAIT_AFTER);
-      posix_fadvise(fd, before, (off_t)FLUSH_WINDOW, POSIX_FADV_DONTNEED);
-    }
-    flushed += FLUSH_WINDOW;
+  pages_written += len;
+  while (pages_written - pages_flushed >= FLUSH_WINDOW) {
+    syscall(SYS_sync_file_range, fd, (off_t)pages_flushed, (off_t)FLUSH_WINDOW,
+            SYNC_FILE_RANGE_WAIT_BEFORE | SYNC_FILE_RANGE_WRITE | SYNC_FILE_RANGE_WAIT_AFTER);
+    posix_fadvise(fd, (off_t)pages_flushed, (off_t)FLUSH_WINDOW, POSIX_FADV_DONTNEED);
+    pages_flushed += FLUSH_WINDOW;
   }
 }
 
@@ -776,6 +797,14 @@ static void obj_append(struct snap_obj *o, const void *buf, size_t len) {
   write_all(objdata, buf, len);
   o->data_len += len;
   objdata_off += len;
+  // sent to storage and dropped from the cache as it grows, like the pages (see write_pages())
+  static uint64_t flushed;
+  while (objdata_off - flushed >= FLUSH_WINDOW) {
+    syscall(SYS_sync_file_range, objdata, (off_t)flushed, (off_t)FLUSH_WINDOW,
+            SYNC_FILE_RANGE_WAIT_BEFORE | SYNC_FILE_RANGE_WRITE | SYNC_FILE_RANGE_WAIT_AFTER);
+    posix_fadvise(objdata, (off_t)flushed, (off_t)FLUSH_WINDOW, POSIX_FADV_DONTNEED);
+    flushed += FLUSH_WINDOW;
+  }
 }
 
 #define MEMFILE_SPARSE 1  // OBJ_MEMFILE flags: its data is pieces, each an {offset, length} header and the bytes
@@ -1153,7 +1182,7 @@ static void dump_memory(struct snap_proc *p, int data) {
   if (!f || pagemap < 0) die("maps or pagemap of %d", target);
   long page = sysconf(_SC_PAGESIZE);
   uint64_t entries[512];
-  char *buf = malloc(CHUNK);
+  char *buf = aligned_alloc(4096, CHUNK);  // aligned for direct writes
   uint64_t off = 0;
   nvmas = 0;
   nruns = 0;
@@ -1750,7 +1779,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
     dump_fds(p, i);
     char name[64];
     snprintf(name, sizeof(name), "p%d.pages", target);
-    int data = open_out(dir, name);
+    int data = open_pages(dir, name);
     dump_memory(p, data);
     syscall(SYS_close, data);
     snprintf(name, sizeof(name), "p%d.idx", target);
