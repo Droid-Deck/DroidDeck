@@ -87,6 +87,7 @@ import com.droiddeck.launcher.input.InputProfiles
 import com.droiddeck.launcher.input.InputProfile
 import com.droiddeck.launcher.input.InputAction
 import com.droiddeck.launcher.input.InputRole
+import com.droiddeck.launcher.input.boundedInputGameKey
 import com.droiddeck.launcher.input.InputControl
 import com.droiddeck.launcher.input.InputMotion
 import com.droiddeck.launcher.input.HeldInput
@@ -4808,7 +4809,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (SessionState.mode == SessionService.MODE_RUN) SessionState.gameId?.takeIf { it.isNotBlank() }?.let { "game:$it" } ?: gestureGame
         else gestureGame
 
-    private fun inputGameKey(): String? = bottomGameKey()
+    private fun inputGameKey(): String? = bottomGameKey()?.let(::boundedInputGameKey)
 
     /** Opens the effective controls. Fork a per-game part only when the editor saves an actual change. */
     private fun openInputEditor(role: InputRole) {

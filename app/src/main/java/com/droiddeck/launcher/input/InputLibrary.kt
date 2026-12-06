@@ -1,6 +1,16 @@
 package com.droiddeck.launcher.input
 
+import java.security.MessageDigest
 import java.util.UUID
+
+private const val MAX_INPUT_GAME_KEY_LENGTH = 128
+
+/** Keep existing keys intact; long ad-hoc launch paths have no stable short game ID. */
+internal fun boundedInputGameKey(key: String): String {
+    if (key.length <= MAX_INPUT_GAME_KEY_LENGTH || !key.startsWith("program:")) return key
+    val digest = MessageDigest.getInstance("SHA-256").digest(key.toByteArray(Charsets.UTF_8))
+    return "program-sha256:" + digest.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+}
 
 enum class InputLayoutTemplate { CUSTOM, OVERLAY, DECK, TRACKPAD }
 
@@ -384,7 +394,7 @@ data class InputLibrary(
         }
         require(games.size <= 512)
         for ((key, game) in games) {
-            require(key.isNotBlank() && key.length <= 128)
+            require(key.isNotBlank() && key.length <= MAX_INPUT_GAME_KEY_LENGTH)
             inputName(game.name)
             require(game.profile == null || profiles.any { it.id == game.profile })
             require(game.profile != null || game.parts.isNotEmpty())
