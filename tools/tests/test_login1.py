@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import subprocess
@@ -330,10 +331,10 @@ class AsleepSteamTest(FakeAgentCase):
 class NativePrepareTest(FakeAgentCase):
     AGENT_EXIT = 0
 
-    def prepare_agent(self, delay, fail_first_wake=False, wake_delay=0, gated=False):
+    def prepare_agent(self, delay, fail_first_wake=False, gated=False):
         script = self.dir / "bin/droiddeck-agent"
         prepare = f'sleep {delay}'
-        failed_wake = f'sleep {wake_delay}'
+        failed_wake = ':'
         if gated:
             prepare = f'while [ ! -f "{self.dir / "release-prepare"}" ]; do sleep 0.025; done'
             failed_wake = f'while [ ! -f "{self.dir / "release-wake"}" ]; do sleep 0.025; done'
@@ -347,40 +348,56 @@ class NativePrepareTest(FakeAgentCase):
             "exit 0\n"
         )
 
+    @contextmanager
+    def gated_agent(self, fail_first_wake=False):
+        self.prepare_agent(0, fail_first_wake=fail_first_wake, gated=True)
+        release_prepare = self.dir / "release-prepare"
+        release_wake = self.dir / "release-wake"
+        try:
+            yield release_prepare, release_wake
+        finally:
+            release_prepare.touch()
+            release_wake.touch()
+
     def test_native_prepare_precedes_real_sleep_and_normal_wake_does_not_call_recovery(self):
-        self.prepare_agent(0.45)
-        token = self.request_native()
-        self.wait_for(lambda: "--steam-prepare-native-suspend" in self.asked())
-        self.assertEqual(self.signals, [])
-        self.wait_for(lambda: self.signals == [True])
-        self.wait_for(lambda: (self.dir / "steam-native-ready").exists())
-        self.state(token, "paused")
-        self.state(token, "awake")
-        self.wait_for(lambda: self.signals == [True, False])
-        self.assertNotIn("--steam-wake-native-suspend", self.asked())
+        with self.gated_agent() as (release_prepare, _):
+            token = self.request_native()
+            self.wait_for(lambda: "--steam-prepare-native-suspend" in self.asked())
+            self.assertEqual(self.signals, [])
+            release_prepare.touch()
+            self.wait_for(lambda: self.signals == [True])
+            self.wait_for(lambda: (self.dir / "steam-native-ready").exists())
+            self.state(token, "paused")
+            self.state(token, "awake")
+            self.wait_for(lambda: self.signals == [True, False])
+            self.assertNotIn("--steam-wake-native-suspend", self.asked())
 
     def test_awake_during_rpc_never_notifies_or_publishes_a_stale_pause(self):
-        self.prepare_agent(0.45)
-        token = self.request_native()
-        self.wait_for(lambda: "--steam-prepare-native-suspend" in self.asked())
-        self.state(token, "awake")
-        self.wait_for(lambda: "unsignaled" in self.asked())
-        time.sleep(0.6)
-        self.assertFalse((self.dir / "steam-native-ready").exists())
-        self.assertEqual(self.signals, [])
-        subsequent = self.request_native("3" * 32)
-        self.wait_for(lambda: (self.dir / "steam-native-ready").exists())
-        self.assertEqual((self.dir / "steam-native-ready").read_text().strip(), subsequent)
-        self.state(subsequent, "awake")
-        self.wait_for(lambda: self.signals == [True, False])
+        with self.gated_agent() as (release_prepare, _):
+            token = self.request_native()
+            self.wait_for(lambda: "--steam-prepare-native-suspend" in self.asked())
+            self.state(token, "awake")
+            self.wait_for(lambda: "unsignaled" in self.asked())
+            release_prepare.touch()
+            time.sleep(0.6)
+            self.assertFalse((self.dir / "steam-native-ready").exists())
+            self.assertEqual(self.signals, [])
+            subsequent = self.request_native("3" * 32)
+            self.wait_for(lambda: (self.dir / "steam-native-ready").exists())
+            self.assertEqual((self.dir / "steam-native-ready").read_text().strip(), subsequent)
+            self.state(subsequent, "awake")
+            self.wait_for(lambda: self.signals == [True, False])
 
     def test_ambiguous_wake_retries_transient_discovery_with_same_token(self):
-        self.prepare_agent(1.4, fail_first_wake=True)
-        token = self.request_native()
-        self.wait_for(lambda: "--steam-prepare-native-suspend" in self.asked())
-        self.state(token, "awake")
-        self.wait_for(lambda: self.asked().count("--steam-wake-native-suspend") == 2)
-        time.sleep(0.8)
+        with self.gated_agent(fail_first_wake=True) as (release_prepare, release_wake):
+            token = self.request_native()
+            self.wait_for(lambda: "--steam-prepare-native-suspend" in self.asked())
+            self.state(token, "awake")
+            self.wait_for(lambda: (self.dir / "wake-tried").exists())
+            release_prepare.touch()
+            release_wake.touch()
+            self.wait_for(lambda: self.asked().count("--steam-wake-native-suspend") == 2)
+            time.sleep(0.8)
         calls = (self.dir / "agent-calls").read_text().splitlines()
         wakes = [call.split() for call in calls if call.startswith("--steam-wake-native-suspend ")]
         self.assertEqual(len(wakes), 2)
@@ -391,22 +408,21 @@ class NativePrepareTest(FakeAgentCase):
         self.assertEqual(self.signals, [])
 
     def test_new_sleep_request_cancels_retry_of_older_wake(self):
-        self.prepare_agent(1.0, fail_first_wake=True, wake_delay=0.6)
-        first = self.request_native()
-        self.wait_for(lambda: "--steam-prepare-native-suspend" in self.asked())
-        self.state(first, "awake")
-        self.wait_for(lambda: (self.dir / "wake-tried").exists())
-        second = self.request_native("3" * 32)
-        self.wait_for(lambda: second in self.asked())
-        time.sleep(0.9)
-        self.assertEqual(self.asked().count("--steam-wake-native-suspend"), 1)
-        self.state(second, "awake")
+        with self.gated_agent(fail_first_wake=True) as (release_prepare, release_wake):
+            first = self.request_native()
+            self.wait_for(lambda: "--steam-prepare-native-suspend" in self.asked())
+            self.state(first, "awake")
+            self.wait_for(lambda: (self.dir / "wake-tried").exists())
+            second = self.request_native("3" * 32)
+            self.wait_for(lambda: second in self.asked())
+            release_prepare.touch()
+            release_wake.touch()
+            time.sleep(0.9)
+            self.assertEqual(self.asked().count("--steam-wake-native-suspend"), 1)
+            self.state(second, "awake")
 
     def test_idle_request_preserves_retry_of_older_wake(self):
-        self.prepare_agent(0, fail_first_wake=True, gated=True)
-        release_prepare = self.dir / "release-prepare"
-        release_wake = self.dir / "release-wake"
-        try:
+        with self.gated_agent(fail_first_wake=True) as (release_prepare, release_wake):
             first = self.request_native()
             self.wait_for(lambda: "--steam-prepare-native-suspend" in self.asked())
             self.state(first, "awake")
@@ -419,9 +435,6 @@ class NativePrepareTest(FakeAgentCase):
             self.state(idle, "awake")
             release_wake.touch()
             self.wait_for(lambda: self.asked().count("--steam-wake-native-suspend") == 2)
-        finally:
-            release_prepare.touch()
-            release_wake.touch()
         wakes = [call for call in (self.dir / "agent-calls").read_text().splitlines()
                  if call.startswith("--steam-wake-native-suspend ")]
         self.assertEqual(wakes[0], wakes[1])
