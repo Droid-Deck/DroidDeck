@@ -4,6 +4,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GameEnvironmentTest {
+    @Test
+    fun followSteamIsGlobalOnlyAndKeepsThePerformanceTsoFallbackAndGameOverrides() {
+        val preset = FexPreset.FOLLOW_STEAM
+        val config = GameEnvironment.withGameFexPreset(GameEnvironment.Config(), "42", "PERFORMANCE")
+        assertTrue(FexPreset.all.any { it.id == preset })
+        assertFalse(FexPreset.forGame.any { it.id == preset })
+        assertFalse(GameEnvironment.defaults(preset).containsKey("FEX_TSOENABLED"))
+        assertEquals(GameEnvironment.effective(config, "PERFORMANCE_TSO", "43"), GameEnvironment.effective(config, preset, "43"))
+        assertEquals("0", GameEnvironment.effective(config, preset, "42")["FEX_TSOENABLED"])
+    }
+
     @Test fun defaultsDetectGraphicsCapabilitiesAndKeepCaching() {
         val values = GameEnvironment.defaults("")
         assertEquals("false", values["MESA_SHADER_CACHE_DISABLE"])

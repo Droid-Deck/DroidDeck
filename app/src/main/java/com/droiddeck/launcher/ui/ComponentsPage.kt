@@ -1381,7 +1381,8 @@ internal fun FexPresetChip(
                     focusRequester = first,
                 ) { onPick(null); onDismiss() }
             }
-            FexPreset.all.forEachIndexed { index, option ->
+            val options = if (allowInheritance) FexPreset.forGame else FexPreset.all
+            options.forEachIndexed { index, option ->
                 MenuItem(
                     stringResource(option.label),
                     checked = !inherited && option.id == preset,

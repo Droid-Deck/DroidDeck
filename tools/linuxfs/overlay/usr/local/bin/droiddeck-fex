@@ -803,8 +803,9 @@ def game_environment(env, command, proton=None):
                 config = json.load(source)
         except FileNotFoundError:
             config = {"version": 1}
-        env = game_env["apply_config"](env, config, str(app), fixes)
-        if proton and len(proton) > 2 and proton[1] == "waitforexitandrun":
+        steam_proton = bool(proton and len(proton) > 2 and proton[1] == "waitforexitandrun")
+        env = game_env["apply_config"](env, config, str(app), fixes, steam_proton=steam_proton)
+        if steam_proton:
             logged = game_env["apply_game_debug_logs"](env, config)
             if logged is not env:
                 say("game debug logs enabled for this launch")
