@@ -36,7 +36,7 @@ HARNESS = r'''
 #include "lsfg_npu_local.h"
 
 /* ---- the stand-in transport ---- */
-enum { MAX_H = 32 };
+enum { MAX_H = 64 };
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
 static unsigned session;              /* the session's number: a kill starts the next */
@@ -50,6 +50,7 @@ static int open_calls;                         /* opens begun (counted as they e
 static int fail_alloc;                         /* the next shared block is refused */
 static int pause_alloc, alloc_paused, alloc_go;   /* the next shared block waits until alloc_go (the server has counted its handle) */
 static int unsigned_rc, unsigned_calls;        /* the unsigned-module session control's answer, and how often it was asked */
+static int pause_unsigned, unsigned_paused, unsigned_go;   /* the next unsigned-module request waits until unsigned_go */
 static int pause_params, params_paused, params_go;   /* the next parameter file's open waits until params_go */
 
 /* The engine reads its parameter file through fopen: this one can hold that read */
@@ -79,6 +80,11 @@ static int session_control(uint32_t req, void *data, uint32_t len) {
         assert(len == sizeof *u && u->domain == LSFG_NPU_RPC_CDSP && u->enable == 1);
         pthread_mutex_lock(&mu);
         unsigned_calls++;
+        if (pause_unsigned) {
+            pause_unsigned = 0; unsigned_paused = 1; pthread_cond_broadcast(&cv);
+            while (!unsigned_go) pthread_cond_wait(&cv, &mu);
+            unsigned_paused = 0; unsigned_go = 0;
+        }
         const int rc = unsigned_rc;
         pthread_mutex_unlock(&mu);
         return rc;
@@ -247,6 +253,8 @@ static void open_proceed(void) { pthread_mutex_lock(&mu); open_go = 1; pthread_c
 static int is_alloc_paused(void) { return count(&alloc_paused); }
 static void alloc_proceed(void) { pthread_mutex_lock(&mu); alloc_go = 1; pthread_cond_broadcast(&cv); pthread_mutex_unlock(&mu); }
 static int is_params_paused(void) { return count(&params_paused); }
+static int is_unsigned_paused(void) { return count(&unsigned_paused); }
+static void unsigned_proceed(void) { pthread_mutex_lock(&mu); unsigned_go = 1; pthread_cond_broadcast(&cv); pthread_mutex_unlock(&mu); }
 static void params_proceed(void) { pthread_mutex_lock(&mu); params_go = 1; pthread_cond_broadcast(&cv); pthread_mutex_unlock(&mu); }
 enum { WATCH_MS = 200 };   /* the watchdog's tick (LSFG_NPU_LOCAL_WATCH_MS) */
 
@@ -365,11 +373,51 @@ static void read_before_kill(void) {
 }
 
 /* The probe's open is waited for the same way */
+static lsfg_npu_local_status probe_st;   /* the last probe's answer (read after its thread is joined) */
 static void *probe_thread(void *arg) {
-    lsfg_npu_local_status st;
-    lsfg_npu_local_probe(&config, &st);
+    lsfg_npu_local_probe(&config, &probe_st);
     return arg;
 }
+/* An open held in the unsigned-domain request past LSFG_NPU_LOCAL_OPEN_STUCK_MS: the kill goes ahead, and the handle's
+   open after that request is not made while the killed session's handles are open. probe: the probe's open, not a
+   client's */
+static void held_before_open(int probe) {
+    pthread_mutex_lock(&mu); kills_asked = 0; pthread_mutex_unlock(&mu);
+    const int a = connect_hello();
+    assert(a >= 0 && run(a, 0, 1000) == LSFG_NPU_DONE);
+    pthread_mutex_lock(&mu); hang_next = 1; pthread_mutex_unlock(&mu);
+    assert(run(a, 1, 100) == 0 && wait_for(is_hanging, 2000));
+    const int b = probe ? -1 : connect_slot();
+    pthread_t t = 0;
+    pthread_mutex_lock(&mu); pause_unsigned = 1; pthread_mutex_unlock(&mu);
+    if (probe) assert(pthread_create(&t, NULL, probe_thread, NULL) == 0);
+    else { assert(b >= 0); put(b, LSFG_NPU_HELLO, 0, 0); }
+    assert(wait_for(is_unsigned_paused, 2000));   /* (the open is admitted and held before the handle's open) */
+    const int calls = count(&open_calls);
+    close(a);
+    nap(STUCK_MS + 3 * WATCH_MS);
+    assert(count(&kills_asked) == 0 && is_hanging());   /* the kill waits for the open under way */
+    assert(wait_for(killed_once, OPEN_STUCK_MS + 5 * STUCK_MS));   /* until that open has run its limit */
+    assert(!no_dead_open());   /* the hung call's handle from the killed session is still open */
+    unsigned_proceed();
+    lsfg_npu_msg r;
+    if (probe) {
+        assert(pthread_join(t, NULL) == 0);
+        assert(probe_st.state == LSFG_NPU_LOCAL_FAILED);
+    } else {
+        assert(answer(b, &r, 3000) && r.type == LSFG_NPU_FAIL);
+    }
+    assert(count(&open_calls) == calls);   /* no handle's open over the killed session's */
+    if (!probe) {
+        put(b, LSFG_NPU_HELLO, 0, 0);
+        assert(answer(b, &r, 3000) && r.type == LSFG_NPU_READY);
+        assert(no_dead_open() && !is_hanging());
+        assert(run(b, 1, 1000) == LSFG_NPU_DONE);
+        close(b);
+    }
+    assert(wait_for(settled, 2000) && count(&opened_over_dead) == 0 && count(&kills_asked) == 1);
+}
+
 static int open_waits;   /* opens that found another under way and began to wait */
 void open_wait_hook(void) { pthread_mutex_lock(&mu); open_waits++; pthread_mutex_unlock(&mu); }   /* (LSFG_NPU_LOCAL_OPEN_WAIT_HOOK) */
 static int an_open_waits(void) { return count(&open_waits) > 0; }
@@ -500,6 +548,8 @@ int main(int argc, char **argv) {
     open_during_kill(1);
     counted_before_kill();
     read_before_kill();
+    held_before_open(0);
+    held_before_open(1);
     probe_during_kill();
     two_opens_during_kill();
 

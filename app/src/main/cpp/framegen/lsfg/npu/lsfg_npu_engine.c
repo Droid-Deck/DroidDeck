@@ -67,16 +67,20 @@ int lsfg_npu_engine_set_power_opt(lsfg_npu_engine *f, const lsfg_npu_engine_opti
     return rc ? rc : (int)(res[0] ? res[0] : res[1]);
 }
 
-int lsfg_npu_engine_session_open(const lsfg_npu_rpc *p, uint64_t *h, char *err, size_t errlen) {
+static int session_open(const lsfg_npu_rpc *p, uint64_t *h, int (*gate)(void *ctx, int at), void *ctx, char *err, size_t errlen) {
     if (!p || !h || !p->session_control) return LSFG_NPU_AEE_EBADPARM;
     *h = 0;
     // the unsigned process domain on the compute DSP (harmless when this process already asked for it)
     lsfg_npu_rpc_unsigned u = {LSFG_NPU_RPC_CDSP, 1};
     int rc = p->session_control(LSFG_NPU_RPC_SESSION_UNSIGNED_MODULE, &u, (uint32_t)sizeof u);
     if (rc) { say(err, errlen, "unsigned PD refused (0x%x)", rc); return rc; }
+    if (gate && (rc = gate(ctx, LSFG_NPU_ENGINE_GATE_OPEN))) return rc;
     rc = lsfg_npu_thorflow_open(p, LSFG_NPU_THORFLOW_URI_CDSP, h);
     if (rc) { say(err, errlen, "thorflow_open failed (0x%x): is libthorflow_skel.so on ADSP_LIBRARY_PATH?", rc); *h = 0; return rc; }
     return 0;
+}
+int lsfg_npu_engine_session_open(const lsfg_npu_rpc *p, uint64_t *h, char *err, size_t errlen) {
+    return session_open(p, h, NULL, NULL, err, errlen);
 }
 
 int lsfg_npu_engine_query_dsp(const lsfg_npu_rpc *p, uint64_t h, lsfg_npu_dsp_info *info) {
@@ -117,7 +121,7 @@ static unsigned char *read_params(const char *path, long *len, int *err_no) {
 static uint32_t u32_at(const unsigned char *p) { uint32_t v; memcpy(&v, p, 4); return v; }
 
 static int open_frame(const lsfg_npu_rpc *p, lsfg_npu_engine **out, int flow_w, int flow_h, const char *params_path, const lsfg_npu_engine_options *opt,
-                      int (*before_session)(void *ctx), void *ctx, char *err, size_t errlen) {
+                      int (*gate)(void *ctx, int at), void *ctx, char *err, size_t errlen) {
     // every mip level must hold at least one pixel; the deepest sleep vote loses the pipeline's history between calls
     if (opt && opt->sleep_latency == 2) {
         say(err, errlen, "sleep_latency 2 (65535 us) loses the frame engine's VTCM history between calls: refused (%d)", 2);
@@ -167,8 +171,8 @@ static int open_frame(const lsfg_npu_rpc *p, lsfg_npu_engine **out, int flow_w, 
             off += 16 + body;
         }
     }
-    int rc = before_session ? before_session(ctx) : 0;
-    if (!rc) rc = lsfg_npu_engine_session_open(p, &t->h, err, errlen);
+    int rc = gate ? gate(ctx, LSFG_NPU_ENGINE_GATE_SESSION) : 0;
+    if (!rc) rc = session_open(p, &t->h, gate, ctx, err, errlen);
     if (rc) { free(t); free(blob); return rc; }
     t->open = 1;
     if (o.qos && p->handle_control) {
@@ -207,12 +211,12 @@ int lsfg_npu_engine_open_frame(const lsfg_npu_rpc *p, lsfg_npu_engine **out, int
     return open_frame(p, out, flow_w, flow_h, params_path, opt, NULL, NULL, err, errlen);
 }
 int lsfg_npu_engine_open_frame_gated(const lsfg_npu_rpc *p, lsfg_npu_engine **out, int flow_w, int flow_h, const char *params_path,
-                                     const lsfg_npu_engine_options *opt, int (*before_session)(void *ctx), void *ctx, char *err,
+                                     const lsfg_npu_engine_options *opt, int (*gate)(void *ctx, int at), void *ctx, char *err,
                                      size_t errlen) {
     if (!out) return LSFG_NPU_AEE_EBADPARM;
     *out = NULL;
     if (!p || !params_path) return LSFG_NPU_AEE_EBADPARM;
-    return open_frame(p, out, flow_w, flow_h, params_path, opt, before_session, ctx, err, errlen);
+    return open_frame(p, out, flow_w, flow_h, params_path, opt, gate, ctx, err, errlen);
 }
 
 // [lo, hi) grown to hold [b, b + n)
