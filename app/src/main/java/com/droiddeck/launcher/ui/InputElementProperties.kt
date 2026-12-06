@@ -71,6 +71,11 @@ internal fun InputElementProperties(element: InputSurfaceElement, action: InputA
         ToggleRow(host, "element-floating", stringResource(R.string.input_floating_stick), null, element.floating) {
             onChange(element.copy(floating = it, hideWhenIdle = element.hideStickAtRest, adaptiveCapture = adaptive))
         }
+        if (element.floating) {
+            ToggleRow(host, "element-adaptive-capture", stringResource(R.string.input_adaptive_capture), null, element.adaptiveStick) {
+                onChange(element.copy(hideWhenIdle = element.hideStickAtRest, adaptiveCapture = it))
+            }
+        }
         ToggleRow(host, "element-hide-idle", stringResource(R.string.input_hide_idle), null, element.hideStickAtRest) {
             onChange(element.copy(hideWhenIdle = it, adaptiveCapture = adaptive))
         }
