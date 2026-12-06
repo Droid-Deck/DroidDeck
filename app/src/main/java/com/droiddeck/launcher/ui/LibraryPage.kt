@@ -949,8 +949,9 @@ private fun LibraryHeader(
     if (s.steamGamesX64 && narrow) Box(Modifier.padding(top = 4.dp)) { ClientTag() }
 }
 
-private fun sourceChipsShown(sources: List<String>, manage: Boolean): Boolean =
-    (manage && sources.isNotEmpty()) || sources.size >= 2 || sources.singleOrNull() == LIBRARY_HIDDEN
+internal fun sourceChipsShown(sources: List<String>, manage: Boolean): Boolean =
+    (manage && sources.isNotEmpty()) || sources.size >= 2 ||
+        sources.singleOrNull().let { it == LIBRARY_HIDDEN || it == Library.SOURCE_ANDROID }
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable

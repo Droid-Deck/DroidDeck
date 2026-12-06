@@ -56,6 +56,15 @@ class LibraryAndroidTest {
         assertEquals(listOf("steam"), librarySources(listOf(steam), emptyList()))
     }
 
+    @Test fun androidOnlyShowsSourceChipsWithoutChangingOtherSingleSourceDefaults() {
+        assertTrue(sourceChipsShown(listOf(Library.SOURCE_ANDROID), manage = false))
+        assertFalse(sourceChipsShown(listOf(Library.SOURCE_STEAM), manage = false))
+        assertTrue(sourceChipsShown(listOf(LIBRARY_HIDDEN), manage = false))
+        assertTrue(sourceChipsShown(listOf(Library.SOURCE_STEAM), manage = true))
+        assertTrue(sourceChipsShown(listOf(Library.SOURCE_ANDROID, Library.SOURCE_STEAM), manage = false))
+        assertFalse(sourceChipsShown(emptyList(), manage = true))
+    }
+
     @Test fun aLibraryOfOnlyAndroidGamesStillHasItsSource() {
         val android = androidEntries(listOf(app("a.game", game = true)), emptySet(), emptySet())
         assertEquals(listOf("android"), librarySources(android, emptyList()))
