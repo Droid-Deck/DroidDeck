@@ -880,7 +880,7 @@ x64_exec() {
     export DD_WEBHELPER_ARGS="--ignore-gpu-blocklist --use-gl=angle --use-angle=gl --ozone-platform=x11"
     [ -x /usr/local/bin/droiddeck-x64-webhelper ] && export DD_X64_ARM_WEBHELPER=/usr/local/bin/droiddeck-x64-webhelper
   elif [ -z "${DD_X64_ARM_WEBHELPER:-}" ]; then
-    export DD_WEBHELPER_ARGS=stock
+    export DD_WEBHELPER_ARGS="--no-zygote --in-process-gpu -AudioServiceOutOfProcess"
   fi
   mkdir -p "$STEAM_X64/logs"
   touch "$STEAM_X64/logs/bootstrap_log.txt"
