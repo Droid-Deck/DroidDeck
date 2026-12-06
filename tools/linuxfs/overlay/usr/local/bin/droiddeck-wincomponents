@@ -479,7 +479,7 @@ def save_state(compat, state):
     os.replace(temp, compat / STATE)
 
 
-def foreign_component(rel, path, machines, dist=None):
+def foreign_component(rel, path, machines, dist=None, game=None):
     parts = Path(rel).parts
     folder = parts[2] if len(parts) > 2 and parts[:2] == ("drive_c", "windows") else None
     if not machines or folder not in PE_MACHINES or not rel.lower().endswith(".dll"):
@@ -487,7 +487,7 @@ def foreign_component(rel, path, machines, dist=None):
     machine = pe_machine(path)
     libdir, compatible = machines[folder]
     builtins = dist / libdir if dist else None
-    return machine is not None and not machine_compatible(path, compatible, machine, builtins)
+    return machine is not None and not machine_compatible(path, compatible, machine, builtins, game=game)
 
 
 def pending_for(app_id, pending=PENDING):
@@ -549,6 +549,7 @@ def apply(compat_path, app_id, selection=SELECTION, store=STORE, pending=PENDING
     placed_stems = set()
     machines = PE["proton_pe_machines"](proton, env) if proton else None
     dist = Path(proton).parent / "files/lib/wine" if proton else None
+    game = (env or {}).get("STEAM_COMPAT_INSTALL_PATH")
     saved_overrides = state.get("overrides") if isinstance(state.get("overrides"), dict) else {}
     saved_requires = state.get("requires") if isinstance(state.get("requires"), dict) else {}
     recorded = [c for c in state.get("components", []) if isinstance(c, str) and valid_id(c)]
@@ -588,7 +589,7 @@ def apply(compat_path, app_id, selection=SELECTION, store=STORE, pending=PENDING
             kept_requires[cid] = list(requires)
         values += [(cid, value) for value in registry]
         for rel, src in files:
-            foreign = foreign_component(rel, src, machines, dist)
+            foreign = foreign_component(rel, src, machines, dist, game)
             if foreign:
                 skipped.add(Path(rel).stem.lower())
                 changed = False
@@ -609,9 +610,10 @@ def apply(compat_path, app_id, selection=SELECTION, store=STORE, pending=PENDING
         path = existing(pfx / rel)
         saved = compat / BACKUP / rel
         if saved.is_file():
-            if foreign_component(rel, saved, machines, dist):
+            if foreign_component(rel, saved, machines, dist, game):
                 if path is not None and not path.is_symlink():
                     path.unlink()
+                keep[rel] = cid
                 continue
             target = path or (pfx / rel)
             os.replace(saved, target)
