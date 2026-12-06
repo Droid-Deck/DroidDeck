@@ -722,10 +722,14 @@ class SessionService : Service() {
         var ownWorkers = 0
         if (com.droiddeck.launcher.runtime.GuestWorkers.enabled(this)) {
             val fenceWorker = com.droiddeck.launcher.runtime.FrameAcquireWorkerProbe
-            val preparedFence = if (steamHere && !systemVulkan && !VenusComponent.wanted(this) &&
+            val preparedFence = if (!systemVulkan && !VenusComponent.wanted(this) &&
                 SessionPrefs.zeroCopy(this, MODE_STEAM) && SessionPrefs.producerAcquireFences(this) &&
                 nextAgentEnvironment.isSuccess && fenceWorker.validEnvironment(agentEnvironment, customEnvironment)
-            ) fenceWorker.prepare(this, launchSteamUrl, frontendSteamGame) else null
+            ) when {
+                steamHere -> fenceWorker.prepare(this, launchSteamUrl, frontendSteamGame)
+                noSteamGame -> fenceWorker.prepareDirect(this, SessionState.gameId, SessionState.program, SessionState.programArgs)
+                else -> null
+            } else null
             var fenceArmed = false
             // Under the lock a stop takes its number with: a stop either comes first (and this session
             // starts no workers) or owns them

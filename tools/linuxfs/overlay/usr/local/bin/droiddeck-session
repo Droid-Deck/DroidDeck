@@ -675,6 +675,11 @@ if [ -z "${DD_INSIDE:-}" ]; then
     /usr/local/bin/droiddeck-pipewire stop
     exit $_dd_status
   fi
+  if [ "$mode" = run ] && [ "${GAMESCOPE_DROIDDECK_PRODUCER_ACQUIRE:-0}" = 1 ]; then
+    # An exec replaces this shell and skips the worker start receipt used by the acquire grant.
+    gamescope "${args[@]}" -- "$0" "$mode" "$@"
+    exit $?
+  fi
   exec gamescope "${args[@]}" -- "$0" "$mode" "$@"
 fi
 
