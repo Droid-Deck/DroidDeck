@@ -28,7 +28,8 @@ object AutoComponents {
             else -> game.appId.takeIf { it > 0 }?.toString()
         }
 
-    fun autoPicks(findings: List<WinCompSources.Finding>, catalog: Map<String, WinComponents.Component>): Map<String, WinComponents.AutoReason> {
+    fun autoPicks(findings: List<WinCompSources.Finding>, catalog: Map<String, WinComponents.Component>,
+        user: Map<String, Boolean> = emptyMap()): Map<String, WinComponents.AutoReason> {
         val out = LinkedHashMap<String, WinComponents.AutoReason>()
         for (f in findings) {
             if (!f.auto || f.component == null) continue
@@ -36,6 +37,13 @@ object AutoComponents {
             val c = catalog[id] ?: continue
             if (WinComponents.support(c, catalog) != WinComponents.Support.READY) continue
             if (id !in out) out[id] = WinComponents.AutoReason(f.origin.name, listOf(f.original) + f.args)
+        }
+        if (user["d3dx9"] != false && (user["d3dx9"] == true || "d3dx9" in out)) {
+            val reason = out["d3dx9"] ?: WinComponents.AutoReason(WinCompSources.Origin.FOLDER.name, listOf("d3dx9"))
+            for (id in listOf("d3dcompiler_42", "d3dcompiler_43")) {
+                val c = catalog[id] ?: continue
+                if (WinComponents.support(c, catalog) == WinComponents.Support.READY) out.putIfAbsent(id, reason)
+            }
         }
         return out
     }
@@ -228,8 +236,8 @@ object AutoComponents {
         val findings = findings(context, game)
         val refreshed = if (knownCatalog == null && asked && online(context)) catalogOf(context, true) else null
         val catalog = knownCatalog ?: (refreshed ?: catalogOf(context, false) ?: catalogOf(context, true))?.associateBy { it.name } ?: return
-        val wanted = autoPicks(findings, catalog)
         val user = WinComponents.selection(context, key).user
+        val wanted = autoPicks(findings, catalog, user)
         val before = WinComponents.selection(context, key).auto
         val installed = installedOf(context)
         val kept = LinkedHashMap<String, WinComponents.AutoReason>()
@@ -373,7 +381,7 @@ object AutoComponents {
 
 
     private const val FINDINGS = "wincomp-findings.json"
-    private const val DETECTORS = "d3"
+    private const val DETECTORS = "d4"
 
     internal fun signature(context: Context, game: Library.SteamGame): String {
         val folder = game.gameFiles
@@ -452,9 +460,9 @@ object AutoComponents {
             }
             return pendingSaved && pending.isEmpty()
         }
-        val wanted = autoPicks(findings, catalog)
         val selection = WinComponents.selection(context, key)
         val user = selection.user
+        val wanted = autoPicks(findings, catalog, user)
         val installed = installedOf(context)
         val roots = selection.effective + wanted.keys.filter { user[it] != false }
         val required = withParts(roots.filter { WinComponents.validId(it) }, catalog)
