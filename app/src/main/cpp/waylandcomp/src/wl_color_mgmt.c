@@ -23,6 +23,7 @@ const char *droiddeck_ahb_format_name(uint32_t f) {
     case 2: return "RGBX8888 (8-bit)";
     case 3: return "RGB888 (8-bit)";
     case 4: return "RGB565";
+    case DROIDDECK_AHB_FORMAT_BGRA_8888: return "BGRA8888 (8-bit)";
     case 0x16: return "RGBA16F (16-bit float)";
     case 0x2b: return "RGBA1010102 (10-bit)";
     default: snprintf(other, sizeof(other), "format %#x", f); return other;
