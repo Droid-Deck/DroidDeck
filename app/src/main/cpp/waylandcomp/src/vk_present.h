@@ -17,6 +17,8 @@ void vk_present_set_window(ANativeWindow *window);
 int vkp_apply_window_request(void);
 /* Opt-in compositor GPU priority, read when the compositor creates its Vulkan device, once per app process. */
 void vkp_present_set_gpu_priority(int on);
+/* The switch the live device was created with: -1 before the first device, else 0 or 1. */
+int vkp_present_gpu_priority_live(void);
 
 int vkp_quest_layer_presentation(void);
 

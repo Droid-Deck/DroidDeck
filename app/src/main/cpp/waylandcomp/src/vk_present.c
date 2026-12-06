@@ -40,6 +40,10 @@
 /* Set from the Frame Generation menu before the compositor starts; read when its device is created. */
 static int g_gpu_priority_wanted;
 void vkp_present_set_gpu_priority(int on) { g_gpu_priority_wanted = on != 0; }
+/* The switch the live device was created with: -1 before the first device, else 0 or 1. The menu compares it with the
+ * switch to offer a restart. */
+static int g_gpu_priority_live = -1;
+int vkp_present_gpu_priority_live(void) { return g_gpu_priority_live; }
 
 enum vkp_image_source {
     VKP_IMAGE_SOURCE_NONE = 0,
@@ -1056,6 +1060,7 @@ static int dev_init_once(void) {
         set_fault("vkCreateDevice failed on %s (%s)", g_gpu_name[0] ? g_gpu_name : "the display GPU", vk_result_name(dr));
         return -1;
     }
+    g_gpu_priority_live = want_priority;
     vk_loader_load_device(g_dev);
     log_display_driver();
     g_vk.GetDeviceQueue(g_dev, g_qfam, 0, &g_queue);

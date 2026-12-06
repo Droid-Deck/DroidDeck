@@ -1,8 +1,11 @@
 package com.droiddeck.launcher.gpu
 
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.util.Log
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.wayland.WaylandCompositor
 
 object FrameGen {
@@ -90,6 +93,22 @@ object FrameGen {
 
     fun setGpuPriority(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("gpu_priority", enabled).apply()
+    }
+
+    /** True when the switch differs from what the compositor's live device was created with, so only a restart
+     *  applies it. False before the first device: that one reads the switch as it is. */
+    fun gpuPriorityNeedsRestart(context: Context): Boolean {
+        val live = runCatching { WaylandCompositor.nativeCompositorGpuPriorityLive() }.getOrDefault(-1)
+        return live >= 0 && (live == 1) != gpuPriorityEnabled(context)
+    }
+
+    /** Restarts DroidDeck so the compositor creates its device again; refused while a session runs, as for the display
+     *  driver. */
+    fun restartToApply(activity: Activity) {
+        if (SessionState.running) return
+        val launch = activity.packageManager.getLaunchIntentForPackage(activity.packageName) ?: return
+        activity.startActivity(Intent.makeRestartActivityTask(launch.component))
+        Runtime.getRuntime().exit(0)
     }
 
     fun clearGlobal(context: Context) {

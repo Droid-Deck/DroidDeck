@@ -473,6 +473,9 @@ public final class WaylandCompositor {
     /** Opt-in compositor GPU priority; read when the compositor creates its Vulkan device, so set it before it starts. */
     public static native void nativeSetCompositorGpuPriority(boolean on);
 
+    /** The switch the compositor's live device was created with: -1 before the first device, else 0 or 1. */
+    public static native int nativeCompositorGpuPriorityLive();
+
     public static native void nativeSetLsfgCachePath(String path);
 
     public static native void nativeSetLsfgNpu(boolean on, String dspDir, String paramsDir);
