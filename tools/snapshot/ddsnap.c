@@ -1763,6 +1763,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
     syscall(SYS_close, mem_fd);
     syscall(SYS_close, pid_fd);
     say("dumped %d (%s): %d threads, %d mappings, %d fds", target, p->comm, nthreads, nvmas, nfds);
+    fprintf(stderr, "ddsnap: progress %d %d\n", i + 1, count);
   }
   set.nprocs = count;
   set.root = -1;

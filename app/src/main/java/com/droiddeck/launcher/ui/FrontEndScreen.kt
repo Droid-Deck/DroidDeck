@@ -128,6 +128,7 @@ class FrontEndState(
     val steamGamesX64: Boolean = false,
     val emulators: List<Library.Emulator>,
     val running: String?,
+    val frozen: Boolean = false,
     val frameGen: FrameGen.Mode = FrameGen.Mode.OFF,
     val lossless: Lossless.State = Lossless.State.NONE,
     val shortcutPicker: Boolean = false,

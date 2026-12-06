@@ -19,8 +19,13 @@ object SessionSnapshots {
     const val GUEST_DIR = "/var/lib/droiddeck-snapshots"
     private const val NAME = "session"
     private const val DUMP_TIMEOUT_MS = 10 * 60_000L
+    private const val PROGRESS = "ddsnap: progress "
+    private const val FRAME = "frame.jpg"
 
-    data class Saved(val savedAt: Long, val spawnSession: Int, val gameId: String?, val gameTitle: String?, val bytes: Long)
+    data class Saved(val savedAt: Long, val spawnSession: Int, val gameId: String?, val gameTitle: String?, val bytes: Long, val frame: File?)
+
+    /** The session's last picture (JPEG), set before a save is asked for; the save keeps it beside the snapshot. */
+    @Volatile var pendingFrame: ByteArray? = null
 
     fun hostDir(context: Context): File = File(LinuxRuntime.rootDir(context), GUEST_DIR.removePrefix("/"))
 
@@ -39,7 +44,7 @@ object SessionSnapshots {
             Saved(
                 o.getLong("savedAt"), o.optInt("spawnSession", 0),
                 o.optString("gameId").takeIf { it.isNotEmpty() }, o.optString("gameTitle").takeIf { it.isNotEmpty() },
-                o.optLong("bytes", 0L),
+                o.optLong("bytes", 0L), File(dir, FRAME).takeIf { it.isFile },
             )
         }.getOrNull()
     }
@@ -57,7 +62,7 @@ object SessionSnapshots {
      * [spawnSession] the number its programs name when they ask the app for workers. Returns null on
      * success, else why it failed (the session is then still running, or partly ended).
      */
-    fun save(context: Context, root: Int, spawnSession: Int, gameId: String?, gameTitle: String?): String? {
+    fun save(context: Context, root: Int, spawnSession: Int, gameId: String?, gameTitle: String?, onProgress: (Float) -> Unit = {}): String? {
         val rootfs = LinuxRuntime.rootDir(context)
         if (!NativeGuest.available(rootfs)) return "the native userland is not available"
         val base = hostDir(context).apply { mkdirs() }
@@ -74,7 +79,10 @@ object SessionSnapshots {
         val output = StringBuilder()
         val reader = Thread {
             process.inputStream.bufferedReader().forEachLine { line ->
-                if (output.length < 64 * 1024) output.append(line).append('\n')
+                if (line.startsWith(PROGRESS)) {
+                    val counts = line.removePrefix(PROGRESS).trim().split(' ').mapNotNull { it.toIntOrNull() }
+                    if (counts.size == 2 && counts[1] > 0) onProgress(counts[0].toFloat() / counts[1])
+                } else if (output.length < 64 * 1024) output.append(line).append('\n')
             }
         }.apply { isDaemon = true; start() }
         val finished = process.waitFor(DUMP_TIMEOUT_MS, TimeUnit.MILLISECONDS)
@@ -100,6 +108,8 @@ object SessionSnapshots {
                 .put("bytes", bytes)
                 .toString(),
         )
+        pendingFrame?.let { runCatching { File(fresh, FRAME).writeBytes(it) } }
+        pendingFrame = null
         val current = File(base, NAME)
         current.deleteRecursively()
         if (!fresh.renameTo(current)) return "the snapshot could not be put in place"

@@ -136,6 +136,7 @@ import com.droiddeck.launcher.session.ProtonDefault
 import com.droiddeck.launcher.session.SelectedGameProfile
 import com.droiddeck.launcher.session.WinComponents
 import com.droiddeck.launcher.ui.CursorOverlay
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.droiddeck.launcher.ui.DrawerActions
 import com.droiddeck.launcher.ui.HudText
@@ -684,6 +685,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var pausedFrame by mutableStateOf<com.droiddeck.launcher.ui.PausedFrame?>(null)
     private var pausedFrameWanted = false
     private var pauseAnimated by mutableStateOf(false)
+    private var freezing by mutableStateOf(false)
+    private var thawing by mutableStateOf(false)
+    private var thawImage by mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
     private var trackingRecovery by mutableStateOf<TrackingRecovery?>(null)
     private var glasses3dForVr = false
     private var ended = false
@@ -1293,7 +1297,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     if (com.droiddeck.launcher.session.QuestExperimental.isSupported())
                         com.droiddeck.launcher.ui.DrawerEdgeSwipe { onBackPressedDispatcher.onBackPressed() }
                 }
-                if (loading.visible) LoadingOverlay(
+                if (freezing || SessionState.savingSnapshot || SessionState.snapshotSealed) com.droiddeck.launcher.ui.SessionFreezeOverlay(
+                    pausedFrame, SessionState.snapshotProgress, SessionState.snapshotSealed, "",
+                )
+                LaunchedEffect(SessionState.savingSnapshot) { if (!SessionState.savingSnapshot) freezing = false }
+                if (thawing) com.droiddeck.launcher.ui.SessionThawOverlay(thawImage, ready = !loading.visible, title = "") { thawing = false }
+                if (loading.visible && !(thawing && !loading.ended)) LoadingOverlay(
                     loading.step, loading.percent, loading.elapsed, loading.hint, loading.ended,
                     topic = loading.topic, readable = loading.readable,
                     title = loadingTitle(), steam = loadingMode() == SessionService.MODE_STEAM,
@@ -2047,7 +2056,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             paused = SessionState.suspended || SessionState.manualPause,
             snapshotsOn = SessionState.snapshotsOn,
             savingSnapshot = SessionState.savingSnapshot,
-            onSaveToStorage = { SessionService.saveToStorage(this@SessionActivity) },
+            onSaveToStorage = ::freezeSession,
             sessionSnapshots = sessionSnapshotsPref.takeIf { SessionState.mode == SessionService.MODE_STEAM },
             onSessionSnapshots = { on ->
                 SessionPrefs.setSessionSnapshots(this@SessionActivity, on)
@@ -3142,6 +3151,17 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         if (!SessionState.running) SessionEvents.record("compositor.started")
         if (!SessionState.running) {
+            if (intent.getBooleanExtra(SessionService.EXTRA_RESTORE_SNAPSHOT, false)) {
+                // the saved session's own picture, under ice, in place of the loading screen
+                val picture = com.droiddeck.launcher.session.SessionSnapshots.saved(this)?.frame
+                if (picture != null) {
+                    thawing = true
+                    Thread({
+                        val image = runCatching { android.graphics.BitmapFactory.decodeFile(picture.path)?.asImageBitmap() }.getOrNull()
+                        uiHandler.post { if (image != null) thawImage = image else thawing = false }
+                    }, "snapshot-picture").start()
+                }
+            }
             SessionEvents.transition(SessionPhase.STARTING_GUEST, "guest.starting")
             SessionService.start(
                 this, intent.getStringExtra(SessionService.EXTRA_MODE) ?: SessionService.MODE_STEAM,
@@ -6383,6 +6403,31 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         return lit >= 3
     }
 
+    /** Saves the session to storage: its picture is taken first, to freeze over while the save runs and to show for it later. */
+    private fun freezeSession() {
+        if (freezing || SessionState.savingSnapshot || !SessionState.running) return
+        freezing = true
+        drawerOpen = false
+        pausedFrame = null
+        var asked = false
+        val begin = Runnable {
+            if (!asked) {
+                asked = true
+                val picture = pausedFrame?.image?.asAndroidBitmap()
+                Thread({
+                    com.droiddeck.launcher.session.SessionSnapshots.pendingFrame = picture?.let { bitmap ->
+                        runCatching {
+                            java.io.ByteArrayOutputStream().also { bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, it) }.toByteArray()
+                        }.getOrNull()
+                    }
+                    uiHandler.post { SessionService.saveNow(this) }
+                }, "snapshot-frame").start()
+            }
+        }
+        capturePausedFrame(manual = true) { uiHandler.post(begin) }
+        uiHandler.postDelayed(begin, FREEZE_FRAME_WAIT_MS)
+    }
+
     private fun requestPausedFrame() {
         if (pausedFrame != null) return
         pausedFrameWanted = true
@@ -6554,6 +6599,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     override fun onResume() {
         super.onResume()
+        SessionState.freezeScreen = { uiHandler.post { freezeSession() } }
         com.droiddeck.launcher.agent.AgentAttachments.picking = false
         drawerGameInventoryRevision++
         com.droiddeck.launcher.input.SystemKeyCapture.attach(this, { hasWindowFocus() && !appUiOwnsPointer() && CompositorHost.isStarted }) { event ->
@@ -6627,6 +6673,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     override fun onPause() {
+        SessionState.freezeScreen = null
         uiHandler.removeCallbacks(questSteamVrRequest)
         departureCleanup()
         super.onPause()
@@ -7457,6 +7504,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         private const val LEAVE_TIMEOUT_MS = 1_500L
         private const val TEXT_FIELD_TAP_MS = 1_000L
         private const val PAUSED_FRAME_MAX_EDGE = 1920f
+        private const val FREEZE_FRAME_WAIT_MS = 700L
         private const val ZERO_COPY_SETTLE_MS = 150L
         private const val ZERO_COPY_RESTORE_MS = 1200L
         private const val BFI_PICTURE_SETTLE_MS = 50L

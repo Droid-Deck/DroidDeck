@@ -66,6 +66,11 @@ object SessionState {
     var manualPause by mutableStateOf(false)
     /** The session is being saved to storage (SessionSnapshots). */
     var savingSnapshot by mutableStateOf(false)
+    /** How far the save has got, 0..1, and whether it finished (until the session it ended is gone). */
+    var snapshotProgress by mutableStateOf(0f)
+    var snapshotSealed by mutableStateOf(false)
+    /** The session's screen, while it is up: asked to save, it takes the session's picture and then saves. */
+    @Volatile var freezeScreen: (() -> Unit)? = null
     /** Saves to storage that have finished, and why the last one failed (null when it worked). */
     @Volatile var snapshotSaves = 0
     @Volatile var snapshotFailure: String? = null

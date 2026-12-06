@@ -1660,7 +1660,10 @@ class SessionService : Service() {
         val spawnSession = guestWorkerSession
         val focusedApp = com.droiddeck.launcher.agent.AgentGuest.focus(this)?.optLong("focusedApp", 0L)?.takeIf { it > 0 }
         snapshotSaving = true
+        SessionState.snapshotProgress = 0f
+        SessionState.snapshotSealed = false
         SessionState.savingSnapshot = true
+        val progress = { done: Float -> mainHandler.post { SessionState.snapshotProgress = done }; Unit }
         Thread({
             // A sleeping session's threads are held (and its memory possibly written out) by the sleep's
             // own helper, which the dump cannot stop them through: wake it first.
@@ -1672,9 +1675,9 @@ class SessionService : Service() {
             snapshotSaved = true
             // A process that ends while it is being saved fails the save; the session goes on (its GPU state
             // built again), so a second attempt usually gets it.
-            val failure = SessionSnapshots.save(this, root, spawnSession, focusedApp?.toString(), null)?.let { first ->
+            val failure = SessionSnapshots.save(this, root, spawnSession, focusedApp?.toString(), null, progress)?.let { first ->
                 if (gen != sessionGen || !SessionState.running) first
-                else SessionSnapshots.save(this, root, spawnSession, focusedApp?.toString(), null)
+                else SessionSnapshots.save(this, root, spawnSession, focusedApp?.toString(), null, progress)
             }
             snapshotSaving = false
             SessionState.snapshotFailure = failure
@@ -1687,7 +1690,12 @@ class SessionService : Service() {
                     // the dump ends what it stopped even when it fails: the session cannot go on
                     if (gen == sessionGen && SessionState.running) stopSession(0, gen)
                 } else if (gen == sessionGen && SessionState.running) {
-                    stopSession(0, gen)
+                    // the frozen picture stays up for its closing flourish before the session's screen goes
+                    SessionState.snapshotSealed = true
+                    mainHandler.postDelayed({
+                        if (gen == sessionGen && SessionState.running) stopSession(0, gen)
+                        SessionState.snapshotSealed = false
+                    }, SNAPSHOT_SEALED_MS)
                 }
             }
         }, "snapshot-save").start()
@@ -2836,6 +2844,7 @@ class SessionService : Service() {
         private const val ACTION_SAVE_SNAPSHOT = "com.droiddeck.launcher.SAVE_SESSION"
         /** Restores the session saved to storage (SessionSnapshots) instead of starting a new one. */
         const val EXTRA_RESTORE_SNAPSHOT = "com.droiddeck.launcher.RESTORE_SNAPSHOT"
+        private const val SNAPSHOT_SEALED_MS = 900L
         const val ACTION_SUSPEND_NOW = "com.droiddeck.launcher.SUSPEND_NOW"
         private const val ACTION_PAUSE_NOW = "com.droiddeck.launcher.PAUSE_NOW"
         private const val ACTION_PIP_BEGIN = "com.droiddeck.launcher.PIP_BEGIN"
@@ -2919,7 +2928,13 @@ class SessionService : Service() {
         }
 
         /** Saves the running Steam session to storage and ends it. */
+        /** Saves the session to storage: through its screen when it has one up (which takes its picture first). */
         fun saveToStorage(context: Context) {
+            val screen = SessionState.freezeScreen
+            if (screen != null) screen() else saveNow(context)
+        }
+
+        fun saveNow(context: Context) {
             if (SessionState.running) context.startService(Intent(context, SessionService::class.java).setAction(ACTION_SAVE_SNAPSHOT))
         }
 
