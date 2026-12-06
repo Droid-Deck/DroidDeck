@@ -36,6 +36,15 @@ class RedmagicPerformanceTest {
         assertEquals(RedmagicPerformance.AppMode.NotListed, RedmagicPerformance.appMode(read("com.a.game+200,"), pkg))
     }
 
+    @Test fun aRestoreDiabloBlocksIsNotTakenForOneThatIsDone() {
+        val rise = read(RedmagicPerformance.withEntry(list, pkg, "300")!!, "$pkg,")
+        assertNull(RedmagicPerformance.change(rise, pkg, "200"))
+        assertTrue(RedmagicPerformance.heldBack(rise, pkg, "200"))
+        assertFalse(RedmagicPerformance.heldBack(read(diablo = "$pkg,"), pkg, "200"))
+        assertFalse(RedmagicPerformance.heldBack(read(RedmagicPerformance.withEntry(list, pkg, "300")!!), pkg, "200"))
+        assertFalse(RedmagicPerformance.heldBack(read("com.a.game+200,", "$pkg,"), pkg, "200"))
+    }
+
     @Test fun readingSplitsTheModeListFromTheDiabloList() {
         val got = RedmagicPerformance.parse("$list\n---droiddeck---\ncom.x.game,com.y.game,\n")
         assertEquals(list, got?.list)
