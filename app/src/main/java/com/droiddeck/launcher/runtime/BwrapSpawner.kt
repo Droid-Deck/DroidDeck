@@ -288,12 +288,26 @@ object BwrapSpawner {
     }
 
     private fun preload(session: List<Bind>, rootfs: String, env: MutableMap<String, String>): List<Bind> {
-        val libs = FileUtils.readString(File(rootfs, "etc/ld.so.preload"))?.lines()
-            ?.map { it.trim() }?.filter { it.startsWith("/") && File(rootfs + it).isFile } ?: return emptyList()
-        if (libs.isEmpty()) return emptyList()
+        val configured = FileUtils.readString(File(rootfs, "etc/ld.so.preload"))?.lines()
+            ?.map { it.trim() }?.filter { it.startsWith("/") && File(rootfs + it).isFile } ?: emptyList()
+        val lseDisabled = env["LSE_EMU"] == "0"
+        val libs = configured.filterNot { lseDisabled && it.endsWith("/liblse_emu.so") }
+        val inherited = env["LD_PRELOAD"]?.split(Regex("[\\s:]+"))
+            ?.filter { it.isNotEmpty() && !(lseDisabled && it.substringAfterLast('/') == "liblse_emu.so") }
+            ?: emptyList()
+        if (libs.isEmpty()) {
+            if (lseDisabled) {
+                if (inherited.isEmpty()) env.remove("LD_PRELOAD")
+                else env["LD_PRELOAD"] = inherited.joinToString(":")
+            }
+            return emptyList()
+        }
         val binds = ArrayList<Bind>()
         val paths = libs.map { lib -> "$PRELOAD_DIR/${lib.substringAfterLast('/')}".also { binds.add(Bind(rootfs + lib, it)) } }
-        env["LD_PRELOAD"] = (paths + listOfNotNull(env["LD_PRELOAD"]?.takeIf { it.isNotBlank() })).joinToString(":")
+        env["LD_PRELOAD"] = (paths + inherited).joinToString(":")
+        if (libs.any { it.endsWith("/liblse_emu.so") }) {
+            env.putIfAbsent("LSE_EMU", "1")
+        }
         File(rootfs, NET_LINK).takeIf { it.isFile }?.let { binds.add(Bind(it.path, "/$NET_LINK")) }
         env["FAKE_EVDEV_DIR"]?.let { File(it).parent }?.let { dev ->
             binds.addAll(bindsFor(session, rootfs, dev, dev))
