@@ -51,6 +51,12 @@ object StoreInstalls {
         try { StoreArt.fetchInto(folder, finished) } catch (e: Exception) { Log.w(TAG, "art for ${folder.name}: ${e.message}") }
         onStep?.invoke(2, STEPS)
         register(app)
+        if (finished.store == Store.EPIC) {
+            Thread({
+                runCatching { com.droiddeck.launcher.stores.epic.EpicPlaytime.downloaded(app, folder) }
+                    .onFailure { Log.w(TAG, "epic playtime seed failed", it) }
+            }, "epic-playtime-seed").start()
+        }
         AddedGames.single(app, folder.path)?.let { com.droiddeck.launcher.frontend.AutoComponents.refreshLater(app, Library.addedGame(app, it)) }
         onStep?.invoke(STEPS, STEPS)
     }
