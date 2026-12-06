@@ -48,6 +48,7 @@ pub struct Config {
     pub chunks: Vec<(u32, String)>,
     /// Owned products and their ownership type (0 game, 1 add-on).
     pub products: Vec<(u32, u32)>,
+    pub cd_key: String,
 }
 
 fn s(j: &Json, k: &str) -> String {
@@ -67,6 +68,10 @@ impl Config {
         if !saves.ends_with('/') {
             saves.push('/');
         }
+        let cd_key = j.get("products").and_then(|v| v.as_array())
+            .and_then(|a| a.iter().find(|p| p.get("id").and_then(|i| i.as_u64()) == Some(product as u64)))
+            .map(|p| s(p, "cdKey"))
+            .unwrap_or_default();
         let c = Config {
             product,
             exe: s(&j, "exe"),
@@ -90,6 +95,7 @@ impl Config {
             products: j.get("products").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|p| {
                 Some((p.get("id")?.as_u64()? as u32, p.get("type").and_then(|t| t.as_u64()).unwrap_or(0) as u32))
             }).collect()).unwrap_or_default(),
+            cd_key,
         };
         if c.exe.is_empty() || c.ticket.is_empty() {
             return Err("config: exe and ticket are required".into());
@@ -161,7 +167,7 @@ impl Config {
             body = body.uint(5, *id as u64);
         }
         body = body
-            .msg(6, Msg::new().uint(1, self.product as u64).text(2, ""))
+            .msg(6, Msg::new().uint(1, self.product as u64).text(2, &self.cd_key))
             .uint(7, 0)
             .text(8, &self.ticket);
         if wants.map_or(true, |w| w.install) {
@@ -395,6 +401,32 @@ mod tests {
         Config::parse(r#"{"productId":109,"exe":"Z:/games/sc/system/splintercell.exe","workdir":"Z:/games/sc","ticket":"T",
             "account":{"userId":"u1","username":"name","nameOnPlatform":"name","email":"e@x","country":"US"},
             "owned":[82],"appId":"a-b","saves":"Z:/saves/u1/109","chunks":[{"id":0,"tags":""},{"id":64,"tags":"custo05"}]}"#).unwrap()
+    }
+
+    fn game_cd_keys(rsp: &[u8]) -> Vec<(Option<u64>, Option<Vec<u8>>)> {
+        let init = pb::fields(pb::sub(&pb::fields(rsp).unwrap(), 1).unwrap()).unwrap();
+        init.iter().filter(|(n, _)| *n == 6).map(|(_, v)| {
+            let key = pb::fields(match v { Value::Bytes(b) => b, _ => panic!() }).unwrap();
+            (pb::num(&key, 1), pb::sub(&key, 2).map(|k| k.to_vec()))
+        }).collect()
+    }
+
+    #[test]
+    fn the_session_hands_the_game_its_own_cd_key() {
+        let c = Config::parse(r#"{"productId":46,"exe":"Z:/games/fc3/bin/farcry3.exe","ticket":"T",
+            "products":[{"id":82,"type":1,"cdKey":"ADDON-KEY"},{"id":46,"type":0,"cdKey":"GAME-KEY"}]}"#).unwrap();
+        assert_eq!(c.cd_key, "GAME-KEY");
+        assert_eq!(game_cd_keys(&c.session(None)), vec![(Some(46), Some(b"GAME-KEY".to_vec()))]);
+        assert_eq!(c.products, vec![(82, 1), (46, 0)]);
+    }
+
+    #[test]
+    fn a_game_without_a_cd_key_keeps_an_empty_entry() {
+        let c = config();
+        assert_eq!(c.cd_key, "");
+        assert_eq!(game_cd_keys(&c.session(None)), vec![(Some(109), Some(Vec::new()))]);
+        let other = Config::parse(r#"{"productId":109,"exe":"x.exe","ticket":"T","products":[{"id":82,"type":0,"cdKey":"OTHER"}]}"#).unwrap();
+        assert_eq!(game_cd_keys(&other.session(None)), vec![(Some(109), Some(Vec::new()))]);
     }
 
     #[test]
