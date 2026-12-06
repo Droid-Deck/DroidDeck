@@ -6,6 +6,9 @@ CDN=https://client-update.fastly.steamstatic.com
 X64_CHANNEL=steamdeck_publicbeta
 MANIFEST=steam_client_${X64_CHANNEL}_steamrt64
 
+# Experimental diagnostic: disable Steam CEF GPU acceleration for x86-64.
+export DD_X64_CEF_GPU=0
+
 REAL_HOME=${HOME:-/root}
 X64_HOME=${DD_X64_HOME:-$REAL_HOME/.droiddeck-x64}
 ROOTFS=$X64_HOME/rootfs
@@ -1087,7 +1090,7 @@ for attempt in 1 2 3 4 5; do
   echo "$X64_CHANNEL" > "$STEAM_X64/package/beta"
   step "starting the x86-64 SteamRT3 client under FEX (attempt $attempt): $*"
   rc=0
-  if [ "${DD_X64_X86_WEBHELPER:-0}" != 1 ] || x64_webhelper_gpu; then cef=(-cef-force-gpu -cef-ozone-platform=x11 -cef-use-gl=angle -cef-use-angle=vulkan); else cef=(-cef-disable-gpu); fi
+  if x64_webhelper_gpu; then cef=(-cef-force-gpu -cef-ozone-platform=x11 -cef-use-gl=angle -cef-use-angle=vulkan); else cef=(-cef-disable-gpu); fi
   ( x64_exec -clientbeta "$X64_CHANNEL" -no-cef-sandbox "${cef[@]}" "$@" ) >>"$LOG" 2>&1 || rc=$?
   step "client exited rc=$rc"
   [ "$rc" = 42 ] || break
