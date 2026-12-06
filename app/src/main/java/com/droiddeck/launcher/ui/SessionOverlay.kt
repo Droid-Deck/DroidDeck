@@ -327,6 +327,7 @@ class DrawerActions(
     val onHudExport: () -> Unit = {},
     val onFrameGenPick: (FrameGen.Mode) -> Unit,
     val onFrameGenReset: () -> Unit = {},
+    val onLsfgFlowScale: () -> Unit = {},
     val fpsLimit: Int = 0,
     val onFpsLimit: (Int) -> Unit = {},
     val cornerTap: Boolean = false,
@@ -992,6 +993,7 @@ private fun DrawerFrameGenSettings(host: MenuHost, a: DrawerActions, track: (Str
             gameProfileId = a.frameGenTargetGameId,
             hasGameOverride = a.hasGameOverride,
             onResetGame = a.onFrameGenReset,
+            onLsfgFlowScale = a.onLsfgFlowScale,
             focusModifier = track("frame-generation"),
             sessionHost = host,
         )

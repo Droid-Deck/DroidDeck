@@ -56,6 +56,8 @@
     <string name="frame_gen_lsfg_adaptive">LSFG アダプティブ %1$d</string>
     <string name="lsfg_needs_steam">Steam版のLossless Scalingが必要です</string>
     <string name="lsfg_problem_failed">LSFGはこのLossless.dllからシェーダーを準備できませんでした</string>
+    <string name="lsfg_flow_scale">フロースケール %1$d%%</string>
+    <string name="lsfg_flow_scale_hint">すべてのゲームに適用されます。高いほどアーティファクトが減り、GPU 負荷が増えます</string>
     <string name="hud_fg_unsupported">%1$s：サポート外</string>
     <string name="hud_fg_failed">%1$s：エンジンエラー</string>
     <string name="hud_fg_needs_lossless">%1$s：Lossless Scalingが必要です</string>
