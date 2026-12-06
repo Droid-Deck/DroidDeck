@@ -29,6 +29,13 @@ class RedmagicPerformanceTest {
         assertNull(RedmagicPerformance.entry("com.droiddeck.launcher+abc", pkg))
     }
 
+    @Test fun theModeRedmagicHoldsIsReadWithItsDiabloFlag() {
+        assertEquals(RedmagicPerformance.AppMode.Held("200", false), RedmagicPerformance.appMode(read(), pkg))
+        assertEquals(RedmagicPerformance.AppMode.Held("200", true), RedmagicPerformance.appMode(read(diablo = "com.x.game,$pkg,"), pkg))
+        assertEquals(RedmagicPerformance.AppMode.Held("340", false), RedmagicPerformance.appMode(read(), "$pkg.shortcuts"))
+        assertEquals(RedmagicPerformance.AppMode.NotListed, RedmagicPerformance.appMode(read("com.a.game+200,"), pkg))
+    }
+
     @Test fun readingSplitsTheModeListFromTheDiabloList() {
         val got = RedmagicPerformance.parse("$list\n---droiddeck---\ncom.x.game,com.y.game,\n")
         assertEquals(list, got?.list)

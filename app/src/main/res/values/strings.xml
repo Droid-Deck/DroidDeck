@@ -1594,6 +1594,23 @@
     <string name="air_trigger_rate_low">Low</string>
     <string name="air_trigger_rate_normal">Normal</string>
     <string name="air_trigger_rate_high">High</string>
+    <string name="redmagic_perf_title">RedMagic mode</string>
+    <string name="redmagic_perf_leave">Leave to RedMagic</string>
+    <string name="redmagic_perf_eco" translatable="false">Eco (60 Hz)</string>
+    <string name="redmagic_perf_balance" translatable="false">Balance</string>
+    <string name="redmagic_perf_rise" translatable="false">Rise</string>
+    <string name="redmagic_perf_default">Use the default (%1$s)</string>
+    <string name="redmagic_perf_selected">%1$s (selected)</string>
+    <string name="redmagic_perf_hint">RedMagic\'s performance mode while a game runs. It is put back when the session ends. Diablo stays in the RedMagic overlay.</string>
+    <string name="redmagic_perf_unpaired">Needs Wireless debugging to be paired. Until then the mode is left to RedMagic.</string>
+    <string name="redmagic_app_reading">Reading RedMagic\'s mode…</string>
+    <string name="redmagic_app_held">RedMagic has: %1$s</string>
+    <string name="redmagic_app_other">RedMagic\'s own value (%1$s)</string>
+    <string name="redmagic_app_failed">Couldn\'t read or set RedMagic\'s mode: %1$s</string>
+    <string name="redmagic_live_hint_game">Saved for this game, so its launch setting changes too. Applies now and is put back when the session ends.</string>
+    <string name="redmagic_live_hint_default">No game is running, so this changes the default for every game. Applies now.</string>
+    <string name="redmagic_live_diablo">Diablo is on for DroidDeck, so the mode is set in the RedMagic overlay.</string>
+    <string name="redmagic_live_not_listed">RedMagic has no mode listed for DroidDeck, so there is nothing to change.</string>
     <string name="ctrl_dead_zone">Stick dead zone</string>
     <string name="ctrl_steam_button">Steam button</string>
     <string name="ctrl_qam_button">QAM button</string>
