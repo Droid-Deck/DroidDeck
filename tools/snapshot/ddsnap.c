@@ -58,6 +58,7 @@
 #define MAX_EPOLL 16384
 #define PATH_LEN 512
 #define CHUNK (8UL << 20)
+#define SPARSE_WINDOW (1UL << 20)
 #define PM_PRESENT (1ULL << 63)
 #define PM_SWAPPED (1ULL << 62)
 #define PM_FILE (1ULL << 61)
@@ -214,7 +215,7 @@ static int vk_nasked, dump_committed;
 
 static void vk_rebuild_asked(void) {
   for (int i = 0; i < vk_nasked; i++) {
-    int32_t req[2] = {2, 0};
+    int32_t req[2] = {2, 5};  // state 5: rebuilding, until the shim reports 3 (or a failure)
     struct iovec local = {req, sizeof(req)}, remote = {(void *)(uintptr_t)vk_asked_ctl[i], sizeof(req)};
     rsys(SYS_process_vm_writev, vk_asked_pid[i], (long)&local, 1, (long)&remote, 1, 0);
   }
@@ -289,6 +290,31 @@ static void *xcalloc(size_t n, size_t size) {
   void *p = calloc(n, size);
   if (!p) die("out of memory");
   return p;
+}
+
+// A process's pages, written without the page cache holding gigabytes of them dirty: each window is sent to
+// storage as it fills and dropped from the cache once the next one has, so saving does not look like memory
+// pressure to the system (whose low-memory killer would end the session being saved).
+#define FLUSH_WINDOW (32ULL << 20)
+static void write_pages(int fd, const void *buf, size_t len) {
+  static int last_fd = -1;
+  static uint64_t written, flushed;
+  if (fd != last_fd) {
+    last_fd = fd;
+    written = flushed = 0;
+  }
+  write_all(fd, buf, len);
+  written += len;
+  while (written - flushed >= FLUSH_WINDOW) {
+    syscall(SYS_sync_file_range, fd, (off_t)flushed, (off_t)FLUSH_WINDOW, SYNC_FILE_RANGE_WRITE);
+    if (flushed >= FLUSH_WINDOW) {
+      off_t before = (off_t)(flushed - FLUSH_WINDOW);
+      syscall(SYS_sync_file_range, fd, before, (off_t)FLUSH_WINDOW,
+              SYNC_FILE_RANGE_WAIT_BEFORE | SYNC_FILE_RANGE_WRITE | SYNC_FILE_RANGE_WAIT_AFTER);
+      posix_fadvise(fd, before, (off_t)FLUSH_WINDOW, POSIX_FADV_DONTNEED);
+    }
+    flushed += FLUSH_WINDOW;
+  }
 }
 
 static int open_out(const char *dir, const char *name) {
@@ -1008,6 +1034,8 @@ static void dump_fds(struct snap_proc *p, int owner_index) {
 // A shared memory segment's contents from a mapping of it: the file's when it can be opened, else what the
 // mapping shows. A private view shows the file only where it was never written, and only its own range: an
 // object filled from one is filled again from the first shared mapping or descriptor of the file met later.
+static int gpu_mapping(const char *path) { return strstr(path, "kgsl-3d0") != NULL; }
+
 static void memfile_fill(struct snap_obj *o, const struct snap_vma *v, char *buf, int shared) {
   char mp[96];
   snprintf(mp, sizeof(mp), "/proc/%d/map_files/%" PRIx64 "-%" PRIx64, target, v->start, v->end);
@@ -1018,18 +1046,92 @@ static void memfile_fill(struct snap_obj *o, const struct snap_vma *v, char *buf
     syscall(SYS_close, mf);
     return;
   }
-  o->flags = shared ? 0 : MEMFILE_PARTIAL;
+  // Shared memory is kept as the pieces that hold something: what was never written stays a hole in the
+  // snapshot and in the memory a restore makes.
+  o->flags = shared ? MEMFILE_SPARSE : MEMFILE_PARTIAL;
   o->size = v->offset + (v->end - v->start);
-  for (uint64_t a = 0; a < v->offset; a += CHUNK) {
+  for (uint64_t a = 0; !shared && a < v->offset; a += CHUNK) {
     size_t step = v->offset - a > CHUNK ? CHUNK : v->offset - a;
     memset(buf, 0, step);
     obj_append(o, buf, step);
   }
+  // GPU memory (the driver's buffers, most of them abandoned by now): only the pages the process has in its
+  // page table. Reading the others would have the driver back them, with memory that cannot move and that a
+  // device may be short of; what the GPU alone wrote is the shim's to save.
+  int gpu = gpu_mapping(v->path);
+  int pagemap = -1;
+  if (gpu) {
+    snprintf(mp, sizeof(mp), "/proc/%d/pagemap", target);
+    pagemap = (int)syscall(SYS_openat, AT_FDCWD, mp, O_RDONLY | O_CLOEXEC, 0);
+  }
+  static uint64_t present[CHUNK / 4096];
+  // Pages of the memory that were swapped out are brought back first (asking does not make absent ones
+  // exist), so that what mincore() then reports absent was never written.
+  int sparse = 0;
+  uint64_t scratch = 0;
+  struct user_pt_regs at;
+  if (!gpu && svc_addr && v->end - v->start >= (1u << 20) && regs_get(target, NT_PRSTATUS, &at, sizeof(at)) == 0) {
+    scratch = (at.sp - 2048) & ~15ULL;
+    sparse = inject(target, SYS_madvise, (long)v->start, (long)(v->end - v->start), MADV_WILLNEED, 0) == 0;
+  }
   for (uint64_t a = v->start; a < v->end; a += CHUNK) {
     size_t step = v->end - a > CHUNK ? CHUNK : v->end - a;
-    if (!(v->prot & PROT_READ) || peek_mem(a, buf, step) != (long)step) memset(buf, 0, step);
-    obj_append(o, buf, step);
+    if (gpu) {
+      size_t pages = step / 4096;
+      memset(buf, 0, step);
+      if (pagemap >= 0 && (v->prot & PROT_READ) &&
+          syscall(SYS_pread64, pagemap, present, pages * 8, (off_t)(a / 4096 * 8)) == (long)(pages * 8))
+        for (size_t i = 0; i < pages;) {
+          if (!(present[i] >> 63)) {
+            i++;
+            continue;
+          }
+          size_t j = i;
+          while (j < pages && (present[j] >> 63)) j++;
+          if (peek_mem(a + i * 4096, buf + i * 4096, (j - i) * 4096) != (long)((j - i) * 4096)) memset(buf + i * 4096, 0, (j - i) * 4096);
+          i = j;
+        }
+    } else if (!(v->prot & PROT_READ)) {
+      memset(buf, 0, step);
+    } else if (sparse) {
+      // Shared memory through a process's mapping: only the pages that exist. Reading a page that was never
+      // written makes it exist, and a table mapped large and used little (the native hook's, 32 MB in every
+      // process) then costs gigabytes while the session is saved.
+      memset(buf, 0, step);
+      for (size_t w = 0; w < step; w += SPARSE_WINDOW) {
+        size_t wlen = step - w > SPARSE_WINDOW ? SPARSE_WINDOW : step - w, pages = wlen / 4096;
+        unsigned char vec[SPARSE_WINDOW / 4096];
+        if (inject(target, SYS_mincore, (long)(a + w), (long)wlen, (long)scratch, 0) != 0 ||
+            peek_mem(scratch, vec, pages) != (long)pages)
+          memset(vec, 1, pages);
+        for (size_t i = 0; i < pages;) {
+          if (!(vec[i] & 1)) {
+            i++;
+            continue;
+          }
+          size_t j = i;
+          while (j < pages && (vec[j] & 1)) j++;
+          if (peek_mem(a + w + i * 4096, buf + w + i * 4096, (j - i) * 4096) != (long)((j - i) * 4096))
+            memset(buf + w + i * 4096, 0, (j - i) * 4096);
+          i = j;
+        }
+      }
+    } else if (peek_mem(a, buf, step) != (long)step) {
+      memset(buf, 0, step);
+    }
+    if (!shared) {
+      obj_append(o, buf, step);
+      continue;
+    }
+    for (size_t b = 0; b < step; b += 65536) {
+      size_t len = step - b > 65536 ? 65536 : step - b;
+      if (all_zero(buf + b, len)) continue;
+      uint64_t head[2] = {v->offset + (a - v->start) + b, len};
+      obj_append(o, head, sizeof(head));
+      obj_append(o, buf + b, len);
+    }
   }
+  if (pagemap >= 0) syscall(SYS_close, pagemap);
 }
 
 // A shared memory segment nobody holds a descriptor to, made an object from a mapping of it.
@@ -1078,7 +1180,14 @@ static void dump_memory(struct snap_proc *p, int data) {
     int named_file = v->path[0] == '/' && ino != 0;
     if (!strcmp(v->path, "[vdso]")) v->kind = VMA_VDSO;
     else if (!strcmp(v->path, "[vvar]")) v->kind = VMA_VVAR;
-    else if (shared && ino != 0) {
+    else if (shared && gpu_mapping(v->path)) {
+      // The GPU's memory, mapped: kept as plain memory of its own (one kernel maps every buffer through the
+      // device's one inode, another gives each its own), which the shim maps the new buffer over.
+      static uint64_t serial;
+      v->offset = 0;  // the device's offset names the buffer
+      v->obj = memfile_of_mapping(v, (uint64_t)-1, ++serial, buf, 1);
+      v->kind = VMA_SHARED_OBJ;
+    } else if (shared && ino != 0) {
       v->obj = obj_find(devno, ino);
       if (v->obj < 0 && (strstr(v->path, "(deleted)") || !strncmp(v->path, "/memfd:", 7) || strstr(v->path, "/shm/") ||
                          !strncmp(v->path, "/dev/zero", 9)))
@@ -1125,7 +1234,7 @@ static void dump_memory(struct snap_proc *p, int data) {
       for (uint64_t done = 0; done < len;) {
         size_t step = len - done > CHUNK ? CHUNK : len - done;
         if (peek_mem(v->start + done, buf, step) != (long)step) memset(buf, 0, step);
-        write_all(data, buf, step);
+        write_pages(data, buf, step);
         done += step;
       }
       off += len;
@@ -1149,7 +1258,7 @@ static void dump_memory(struct snap_proc *p, int data) {
           for (uint64_t done = 0; done < len;) {
             size_t step = len - done > CHUNK ? CHUNK : len - done;
             if (!(v->prot & PROT_READ) || peek_mem(from + done, buf, step) != (long)step) memset(buf, 0, step);
-            write_all(data, buf, step);
+            write_pages(data, buf, step);
             done += step;
           }
           off += len;
@@ -1294,7 +1403,7 @@ static int vk_request(pid_t pid, uint64_t control) {
     int32_t now[2] = {0, 0};
     struct iovec l = {now, sizeof(now)}, r = {(void *)(uintptr_t)control, sizeof(now)};
     if (rsys(SYS_process_vm_readv, pid, (long)&l, 1, (long)&r, 1, 0) != sizeof(now)) break;
-    if (now[0] != 2 && now[1] != 2) break;
+    if (now[0] != 2 && now[1] != 5) break;
     struct timespec t = {0, 20000000};
     nanosleep(&t, NULL);
   }
@@ -1338,19 +1447,11 @@ static void describe_threads(pid_t pid) {
 
 // 2 for a process that listens on a Wayland socket (gamescope), 1 on an X11 one (Xwayland), 0 otherwise.
 static int display_server_wave(pid_t pid) {
-  static char *table;
-  if (!table) {
-    size_t cap = 1 << 20, len = 0;
-    table = malloc(cap);
-    int fd = open("/proc/net/unix", O_RDONLY | O_CLOEXEC);
-    long n;
-    while (fd >= 0 && len < cap - 1 && (n = read(fd, table + len, cap - 1 - len)) > 0) len += (size_t)n;
-    if (fd >= 0) close(fd);
-    table[len] = 0;
-  }
+  // From the process's own descriptors: /proc/net/unix is closed to apps on newer Android.
   char dir[64], link[64];
   snprintf(dir, sizeof(dir), "/proc/%d/fd", pid);
-  DIR *d = opendir(dir);
+  int pidfd = (int)syscall(SYS_pidfd_open, pid, 0);
+  DIR *d = pidfd >= 0 ? opendir(dir) : NULL;
   int wave = 0;
   struct dirent *e;
   while (d && (e = readdir(d))) {
@@ -1358,18 +1459,30 @@ static int display_server_wave(pid_t pid) {
     snprintf(path, sizeof(path), "%s/%s", dir, e->d_name);
     ssize_t n = readlink(path, link, sizeof(link) - 1);
     if (n <= 8 || strncmp(link, "socket:[", 8)) continue;
-    link[n - 1] = 0;  // the ']'
-    // "Num RefCount Protocol Flags Type St Inode Path": a listener's flags are 00010000
-    for (char *line = table; line && *line; line = strchr(line, '\n') ? strchr(line, '\n') + 1 : NULL) {
-      char flags[16], inode[32], name[256] = "";
-      if (sscanf(line, "%*s %*s %*s %15s %*s %*s %31s %255s", flags, inode, name) < 2) continue;
-      if (strcmp(inode, link + 8) || strcmp(flags, "00010000")) continue;
-      const char *base = strrchr(name, '/') ? strrchr(name, '/') + 1 : name;
+    int s = (int)syscall(SYS_pidfd_getfd, pidfd, atoi(e->d_name), 0);
+    if (s < 0) continue;
+    int listening = 0;
+    socklen_t len = sizeof(listening);
+    struct sockaddr_un name;
+    socklen_t namelen = sizeof(name);
+    memset(&name, 0, sizeof(name));
+    if (getsockopt(s, SOL_SOCKET, SO_ACCEPTCONN, &listening, &len) == 0 && listening &&
+        getsockname(s, (struct sockaddr *)&name, &namelen) == 0 && name.sun_family == AF_UNIX &&
+        namelen > offsetof(struct sockaddr_un, sun_path) + 1) {
+      char text[sizeof(name.sun_path) + 1];
+      size_t used = namelen - offsetof(struct sockaddr_un, sun_path);
+      int abstract = name.sun_path[0] == 0;
+      memcpy(text, name.sun_path + abstract, used - (size_t)abstract);
+      text[used - (size_t)abstract] = 0;
+      const char *base = strrchr(text, '/') ? strrchr(text, '/') + 1 : text;
       if (!strncmp(base, "wayland-", 8) || !strncmp(base, "gamescope-", 10)) wave = 2;
-      else if (strstr(name, ".X11-unix/") && wave < 1) wave = 1;
+      else if (strstr(text, ".X11-unix/") && wave < 1) wave = 1;
     }
+    close(s);
   }
   if (d) closedir(d);
+  if (pidfd >= 0) close(pidfd);
+  if (wave) say("process %d is a display server (wave %d)", pid, wave);
   return wave;
 }
 
@@ -3407,6 +3520,26 @@ int main(int argc, char **argv) {
   if (argc >= 3 && !strcmp(argv[1], "info")) {
     snapdir = argv[2];
     return cmd_info();
+  }
+  if (argc >= 4 && !strcmp(argv[1], "vk")) {
+    // one process's GPU state alone: "vk <pid> save" lets its driver go, "vk <pid> rebuild" builds it again
+    pid_t pid = (pid_t)atoi(argv[2]);
+    uint64_t control = vk_control_of(pid);
+    if (!control) die("process %d has no Vulkan shim running", pid);
+    int rebuild = !strcmp(argv[3], "rebuild");
+    int32_t req[2] = {rebuild ? 2 : 1, 0};
+    struct iovec local = {req, sizeof(req)}, remote = {(void *)(uintptr_t)control, sizeof(req)};
+    if (rsys(SYS_process_vm_writev, pid, (long)&local, 1, (long)&remote, 1, 0) != sizeof(req)) die("ask %d", pid);
+    for (int waited = 0; waited < 60000; waited += 20) {
+      int32_t s = vk_state(pid, control);
+      if (s != 0) {
+        printf("%d: state %d after %d ms\n", pid, s, waited);
+        return s == (rebuild ? 3 : 2) ? 0 : 1;
+      }
+      struct timespec t = {0, 20000000};
+      nanosleep(&t, NULL);
+    }
+    die("process %d did not answer", pid);
   }
   if (argc >= 3 && !strcmp(argv[1], "restore")) {
     snapdir = argv[2];

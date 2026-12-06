@@ -1172,7 +1172,7 @@ static int checkpoint(void) {
         shim_log("checkpoint: queue %p still busy; its pending work is left out", (void *)queues[i]);
   }
   pthread_mutex_lock(&recs_lock);
-  uint64_t saved_bytes = 0;
+  uint64_t saved_bytes = 0, read_bytes = 0, staged_bytes = 0;
   for (struct shim_rec *r = recs_head; r; r = r->next) {
     if (is_type(r, VK_OBJECT_TYPE_DEVICE_MEMORY) && r->made[0].live && !state_get(r->made[0].handle, 1)->host_import) {
       struct obj_state *st = state_get(r->made[0].handle, 1);
@@ -1189,6 +1189,7 @@ static int checkpoint(void) {
         if (!st->mapped && down.vkMapMemory(dev, mem, 0, VK_WHOLE_SIZE, 0, &p) == VK_SUCCESS && p) {
           memcpy(st->saved, p, st->alloc_size);
           down.vkUnmapMemory(dev, mem);
+          read_bytes += st->alloc_size;
         } else {
           struct helper h;
           if (helper_open(&h, r->owner) == 0) {
@@ -1196,7 +1197,12 @@ static int checkpoint(void) {
               shim_log("memory %llx not read back", (unsigned long long)r->made[0].handle);
             helper_close(&h);
           }
+          staged_bytes += st->alloc_size;
         }
+        // Reading a buffer makes the driver back all of it with pages that cannot move; with every buffer
+        // read and none released, a device short of such pages has its low-memory killer end the session.
+        // The device goes without its objects being destroyed anyway (below).
+        if (!st->mapped) down.vkFreeMemory(dev, mem, shim_allocator());
       }
       saved_bytes += st->alloc_size;
     }
@@ -1243,7 +1249,8 @@ static int checkpoint(void) {
   for (struct shim_rec *r = recs_head; r; r = r->next) nrec++;
   shim_log("checkpoint: %d records", nrec);
   pthread_mutex_unlock(&recs_lock);
-  shim_log("checkpoint: driver let go, %llu MB of device memory saved in %llu ms", (unsigned long long)(saved_bytes >> 20),
+  shim_log("checkpoint: driver let go, %llu MB of device memory saved (%llu MB read and released, %llu MB through the GPU) in %llu ms",
+           (unsigned long long)(saved_bytes >> 20), (unsigned long long)(read_bytes >> 20), (unsigned long long)(staged_bytes >> 20),
            (unsigned long long)((now_ns() - began) / 1000000));
   return 0;  // the gate stays closed: the process is about to be stopped
 }
@@ -1631,10 +1638,12 @@ static int restore_memory(struct shim_rec *r) {
     if (res != VK_SUCCESS || p != st->mapped) {
       shim_log("memory %llx mapped at %p instead of %p (%d)", (unsigned long long)h, p, st->mapped, res);
       ok = -1;
+    } else if (st->saved) {
+      // the shim's own copy: a kernel that maps buffers through the device lets nothing outside the process
+      // read them, and the restore's copy of the range is then zeros
+      memcpy(p, (char *)st->saved + st->map_offset, len);
     } else if (now) {
       memcpy(p, now, len);
-    } else if (st->saved) {
-      memcpy(p, (char *)st->saved + st->map_offset, len);
     }
     free(now);
     free(st->saved);

@@ -93,7 +93,9 @@ __attribute__((visibility("default"))) void ddnatv_rewatch(void) {
                 if (wd > 0) watch_syscall(__NR_inotify_rm_watch, fd, wd, 0);
             }
             if (wd <= 0) break;
-            next = (int)wd + 1;
+            // A path recorded under two numbers (its directory was replaced while watched) gets the first's
+            // again: past the recorded one either way, or this never ends.
+            next = (int)(wd > lowest->wd ? wd : lowest->wd) + 1;
         }
     }
 }
