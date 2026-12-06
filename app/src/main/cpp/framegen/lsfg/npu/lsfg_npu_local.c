@@ -155,8 +155,11 @@ static void sleep_us(long us) { struct timespec t = {us / 1000000, (us % 1000000
 // open runs across it. An open that has run LSFG_NPU_LOCAL_OPEN_STUCK_MS is taken for one that does not return: the
 // kill goes ahead. If it was held in the unsigned-domain request, its handle is not opened after that (checked again
 // under the lock, where the open's clock also starts again for the handle's open); if in the handle's open itself, that
-// handle is dead too. Until such an open returns or is killed, other opens fail after their wait. A kill that is refused
-// changes nothing.
+// handle is dead too. A thread suspended for LSFG_NPU_LOCAL_OPEN_STUCK_MS between that last check and the provider's
+// open (nothing runs there but the call) cannot be told from an open stuck inside it and is taken the same way: its
+// handle may then be opened while the killed session's handles are still being closed. Only holding the kill's lock
+// across the provider's open would close that, and a stuck open would then hold every kill off for good. Until such an
+// open returns or is killed, other opens fail after their wait. A kill that is refused changes nothing.
 #ifndef LSFG_NPU_LOCAL_STUCK_MS
 #define LSFG_NPU_LOCAL_STUCK_MS 5000          // a frame call takes milliseconds and the engine's open well under a second
 #endif
