@@ -2646,6 +2646,7 @@
     <string name="adbpair_waiting_text">Turn on Wireless debugging, then tap “Pair device with pairing code”.</string>
     <string name="adbpair_waiting_long">Turn on Wireless debugging, then tap “Pair device with pairing code”. Stay in Settings: the code goes in this notification.</string>
     <string name="adbpair_code_label">6-digit pairing code</string>
+    <string name="adbpair_reply_action">Enter code</string>
     <string name="adbpair_keypad_entered">%1$d of 6 digits entered</string>
     <string name="adbpair_keypad_delete">Delete last digit</string>
     <string name="adbpair_title_code">Enter the Wi-Fi pairing code</string>
