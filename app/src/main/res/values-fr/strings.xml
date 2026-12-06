@@ -3880,13 +3880,6 @@
     <string name="setup_clear_cached">Fermer les applis en cache avant une session</string>
     <string name="setup_clear_cached_hint">Au début d\'une session, ferme les applis qu\'Android garde en arrière-plan, pour laisser plus de mémoire au jeu. Le débogage sans fil doit être activé.</string>
     <string name="setup_clear_cached_unpaired">DroidDeck doit être associé au débogage sans fil (Associer, ci-dessous).</string>
-    <string name="setup_memory_hud">Indicateur de mémoire</string>
-    <string name="setup_memory_hud_hint">Mémoire et swap utilisés, sur l\'écran de la session. Avancé détaille le jeu, DroidDeck, Android et le GPU.</string>
-    <string name="setup_memory_hud_simple">Simple</string>
-    <string name="setup_memory_hud_advanced">Avancé</string>
-    <string name="memory_hud_simple">RAM %1$s/%2$s Go · swap %3$s/%4$s Go</string>
-    <string name="memory_hud_split">jeu %1$s · DroidDeck %2$s · Android %3$s Go</string>
-    <string name="memory_hud_gpu">GPU %1$s Go</string>
     <string name="setup_bg_limit">Applis en arrière-plan pendant une session</string>
     <string name="setup_bg_limit_hint">Pendant une session, Android garde au plus ce nombre d\'applis en cache et ferme les autres, pour laisser leur mémoire au jeu. Rétabli à la fin de la session. Le débogage sans fil doit être activé.</string>
     <string name="setup_bg_limit_4">4 au maximum</string>

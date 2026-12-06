@@ -3921,13 +3921,6 @@
     <string name="setup_clear_cached">Закрывать фоновые приложения перед сеансом</string>
     <string name="setup_clear_cached_hint">При запуске сеанса закрывает приложения, которые Android держит в фоне, чтобы игре досталось больше памяти. Отладка по Wi-Fi должна быть включена.</string>
     <string name="setup_clear_cached_unpaired">DroidDeck должен быть сопряжён через отладку по Wi-Fi (кнопка «Сопрячь» ниже).</string>
-    <string name="setup_memory_hud">Индикатор памяти</string>
-    <string name="setup_memory_hud_hint">Используемая память и подкачка на экране сеанса. «Дополнительно» показывает отдельно игру, DroidDeck, Android и GPU.</string>
-    <string name="setup_memory_hud_simple">Простой</string>
-    <string name="setup_memory_hud_advanced">Дополнительно</string>
-    <string name="memory_hud_simple">ОЗУ %1$s/%2$s ГБ · подкачка %3$s/%4$s ГБ</string>
-    <string name="memory_hud_split">игра %1$s · DroidDeck %2$s · Android %3$s ГБ</string>
-    <string name="memory_hud_gpu">GPU %1$s ГБ</string>
     <string name="setup_bg_limit">Фоновые приложения во время сеанса</string>
     <string name="setup_bg_limit_hint">Пока идёт сеанс, Android хранит в кэше не больше этого числа приложений и закрывает остальные, чтобы их память досталась игре. После сеанса всё возвращается как было. Отладка по Wi-Fi должна быть включена.</string>
     <string name="setup_bg_limit_4">Не больше 4</string>

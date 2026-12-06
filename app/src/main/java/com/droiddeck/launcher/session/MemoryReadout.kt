@@ -1,14 +1,6 @@
 package com.droiddeck.launcher.session
 
-import android.content.Context
-import android.os.Handler
-import android.os.Looper
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import com.droiddeck.launcher.R
 import java.io.File
-import java.util.Locale
 
 internal object MemoryReadout {
     data class Device(val totalKb: Long, val availableKb: Long, val swapTotalKb: Long, val swapFreeKb: Long) {
@@ -44,8 +36,6 @@ internal object MemoryReadout {
 
     fun androidKb(device: Device, split: Split): Long =
         (device.usedKb - split.gameKb - split.droiddeckKb - (split.gpuKb ?: 0)).coerceAtLeast(0)
-
-    fun gb(kb: Long): String = String.format(Locale.US, "%.1f", kb / (1024.0 * 1024.0))
 
     fun availableMb(): Long? = runCatching { parseMeminfo(File("/proc/meminfo").readText())?.availableKb?.div(1024) }.getOrNull()
 
@@ -114,62 +104,5 @@ object MemoryLog {
     fun stop() {
         thread?.interrupt()
         thread = null
-    }
-}
-
-class MemoryHud(context: Context) {
-    var text by mutableStateOf("")
-        private set
-
-    private val context = context.applicationContext
-    private val handler = Handler(Looper.getMainLooper())
-    @Volatile private var running = false
-    @Volatile private var generation = 0
-    private var thread: Thread? = null
-
-    fun refresh() {
-        if (SessionPrefs.memoryHud(context) == SessionPrefs.MEMORY_HUD_OFF) stop() else start()
-    }
-
-    fun start() {
-        if (running || SessionPrefs.memoryHud(context) == SessionPrefs.MEMORY_HUD_OFF) return
-        running = true
-        val token = ++generation
-        thread = Thread({
-            while (running && generation == token) {
-                val line = runCatching { sample() }.getOrDefault("")
-                handler.post { if (running && generation == token) text = line }
-                try { Thread.sleep(PERIOD_MS) } catch (e: InterruptedException) { break }
-            }
-        }, "memory-hud").apply { isDaemon = true; start() }
-    }
-
-    fun stop() {
-        running = false
-        generation++
-        thread?.interrupt()
-        thread = null
-        text = ""
-    }
-
-    private fun sample(): String {
-        val device = MemoryReadout.device() ?: return ""
-        val memory = context.getString(
-            R.string.memory_hud_simple,
-            MemoryReadout.gb(device.usedKb), MemoryReadout.gb(device.totalKb),
-            MemoryReadout.gb(device.swapUsedKb), MemoryReadout.gb(device.swapTotalKb),
-        )
-        if (SessionPrefs.memoryHud(context) != SessionPrefs.MEMORY_HUD_ADVANCED) return memory
-        val split = MemoryReadout.split()
-        val parts = context.getString(
-            R.string.memory_hud_split,
-            MemoryReadout.gb(split.gameKb), MemoryReadout.gb(split.droiddeckKb), MemoryReadout.gb(MemoryReadout.androidKb(device, split)),
-        )
-        val gpu = split.gpuKb?.let { context.getString(R.string.memory_hud_gpu, MemoryReadout.gb(it)) }
-        return listOfNotNull(memory, parts, gpu).joinToString("\n")
-    }
-
-    private companion object {
-        const val PERIOD_MS = 2000L
     }
 }
