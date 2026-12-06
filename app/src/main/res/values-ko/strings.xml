@@ -1803,6 +1803,8 @@
     <string name="theme_gradient_detail">직접 고른 기본색과 보조색이 버튼과 강조 표시에 섞여 적용됩니다.</string>
     <string name="theme_gradient_primary">기본색</string>
     <string name="theme_gradient_secondary">보조색</string>
+    <string name="theme_gradient_system">Android 색상 사용</string>
+    <string name="theme_gradient_system_hint">두 색상 모두 배경화면과 Android 색상 설정을 따릅니다.</string>
     <string name="theme_color_hue">색조</string>
     <string name="theme_color_saturation">채도</string>
     <string name="theme_color_brightness">명도</string>

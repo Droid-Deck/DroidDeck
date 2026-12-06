@@ -1859,6 +1859,8 @@
     <string name="theme_gradient_detail">Własny kolor podstawowy i dodatkowy, płynnie przechodzące na przyciskach i wyróżnieniach.</string>
     <string name="theme_gradient_primary">Podstawowy</string>
     <string name="theme_gradient_secondary">Dodatkowy</string>
+    <string name="theme_gradient_system">Użyj kolorów Androida</string>
+    <string name="theme_gradient_system_hint">Oba kolory dopasowują się do tapety i ustawień kolorów Androida.</string>
     <string name="theme_color_hue">Odcień</string>
     <string name="theme_color_saturation">Nasycenie</string>
     <string name="theme_color_brightness">Jasność</string>

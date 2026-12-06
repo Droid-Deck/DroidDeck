@@ -1831,6 +1831,8 @@
     <string name="theme_gradient_detail">I tuoi colori primario e secondario, sfumati su pulsanti ed evidenziazioni.</string>
     <string name="theme_gradient_primary">Primario</string>
     <string name="theme_gradient_secondary">Secondario</string>
+    <string name="theme_gradient_system">Usa i colori di Android</string>
+    <string name="theme_gradient_system_hint">Entrambi i colori seguono il tuo sfondo e le impostazioni dei colori di Android.</string>
     <string name="theme_color_hue">Tonalità</string>
     <string name="theme_color_saturation">Saturazione</string>
     <string name="theme_color_brightness">Luminosità</string>

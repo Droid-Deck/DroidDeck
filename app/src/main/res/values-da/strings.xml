@@ -1821,6 +1821,8 @@
     <string name="theme_gradient_detail">Dine egne primære og sekundære farver, blandet på knapper og fremhævninger.</string>
     <string name="theme_gradient_primary">Primær</string>
     <string name="theme_gradient_secondary">Sekundær</string>
+    <string name="theme_gradient_system">Brug Androids farver</string>
+    <string name="theme_gradient_system_hint">Begge farver følger dit baggrundsbillede og Androids farveindstillinger.</string>
     <string name="theme_color_hue">Farvetone</string>
     <string name="theme_color_saturation">Mætning</string>
     <string name="theme_color_brightness">Lysstyrke</string>

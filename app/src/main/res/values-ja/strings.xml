@@ -1803,6 +1803,8 @@
     <string name="theme_gradient_detail">自分で選んだプライマリとセカンダリの色を、ボタンやハイライトにグラデーションで使います。</string>
     <string name="theme_gradient_primary">プライマリ</string>
     <string name="theme_gradient_secondary">セカンダリ</string>
+    <string name="theme_gradient_system">Androidの色を使う</string>
+    <string name="theme_gradient_system_hint">どちらの色も、壁紙とAndroidの色の設定に合わせて変わります。</string>
     <string name="theme_color_hue">色相</string>
     <string name="theme_color_saturation">彩度</string>
     <string name="theme_color_brightness">明度</string>

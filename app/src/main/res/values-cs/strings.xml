@@ -1859,6 +1859,8 @@
     <string name="theme_gradient_detail">Vaše vlastní primární a sekundární barva, prolnuté na tlačítkách a zvýrazněních.</string>
     <string name="theme_gradient_primary">Primární</string>
     <string name="theme_gradient_secondary">Sekundární</string>
+    <string name="theme_gradient_system">Použít barvy Androidu</string>
+    <string name="theme_gradient_system_hint">Obě barvy se řídí vaší tapetou a nastavením barev v Androidu.</string>
     <string name="theme_color_hue">Odstín</string>
     <string name="theme_color_saturation">Sytost</string>
     <string name="theme_color_brightness">Jas</string>

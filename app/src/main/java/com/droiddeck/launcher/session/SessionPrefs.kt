@@ -1821,6 +1821,12 @@ object SessionPrefs {
         prefs(context).edit().putInt("gradientPrimary", primary).putInt("gradientSecondary", secondary).apply()
     }
 
+    fun gradientFromSystem(context: Context): Boolean = prefs(context).getBoolean("gradientFromSystem", false)
+
+    fun setGradientFromSystem(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("gradientFromSystem", on).apply()
+    }
+
     fun customThemeColors(context: Context): com.droiddeck.launcher.ui.CustomThemeColors =
         prefs(context).let { p ->
             val defaults = com.droiddeck.launcher.ui.CustomThemeColors()

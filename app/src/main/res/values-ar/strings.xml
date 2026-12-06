@@ -1897,6 +1897,8 @@
     <string name="theme_gradient_detail">لونك الأساسي والثانوي، ممزوجان على الأزرار وعناصر التمييز.</string>
     <string name="theme_gradient_primary">الأساسي</string>
     <string name="theme_gradient_secondary">الثانوي</string>
+    <string name="theme_gradient_system">استخدام ألوان Android</string>
+    <string name="theme_gradient_system_hint">يتبع اللونان خلفيتك وإعدادات الألوان في Android.</string>
     <string name="theme_color_hue">درجة اللون</string>
     <string name="theme_color_saturation">التشبع</string>
     <string name="theme_color_brightness">السطوع</string>
