@@ -7,11 +7,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -135,8 +138,12 @@ internal fun DrawerInputPrompt(
     cancelModifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    Surface(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), shape = MaterialTheme.shapes.medium,
-        tonalElevation = 3.dp) {
+    val reveal = remember { BringIntoViewRequester() }
+    var positioned by remember { mutableStateOf(false) }
+    LaunchedEffect(positioned) { if (positioned) reveal.bringIntoView() }
+    Surface(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
+        .bringIntoViewRequester(reveal).onGloballyPositioned { positioned = true },
+        shape = MaterialTheme.shapes.medium, tonalElevation = 3.dp) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(title, style = MaterialTheme.typography.titleSmall)
             content()

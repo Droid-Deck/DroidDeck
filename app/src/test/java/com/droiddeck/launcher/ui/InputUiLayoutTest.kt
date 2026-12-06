@@ -72,7 +72,7 @@ class InputUiLayoutTest {
         compose.onNodeWithTag("input-save-combination").performScrollTo().performClick()
         val confirm = compose.onNode(hasTestTag("input-save-combination-confirm") and
             hasAnyAncestor(hasTestTag("drawer-window")))
-        confirm.performScrollTo().assertIsNotEnabled()
+        confirm.assertIsDisplayed().assertIsNotEnabled()
         compose.onNodeWithTag("input-save-combination-name").performScrollTo().performTextInput("Drawer mix")
         confirm.performScrollTo().assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals("Drawer mix", saved.profile(saved.activeId(false)).name) }
