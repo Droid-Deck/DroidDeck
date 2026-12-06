@@ -333,6 +333,15 @@ class ComponentUpdatesTest {
         assertEquals(emptySet<String>(), ComponentUpdater.placed(JSONObject()))
     }
 
+    @Test fun theBuildsAutoAppliedAreListedPerProton() {
+        val state = JSONObject().put("lines", JSONObject()
+            .put("dxvk-arm64ec", JSONObject().put("current", "b.wcp").put("applied", JSONObject().put("dd-proton", "b.wcp").put("other", "")))
+            .put("fex", JSONObject().put("applied", JSONObject().put("dd-proton", "f.wcp")))
+            .put("vkd3d", JSONObject().put("current", "v.wcp")))
+        assertEquals(mapOf("dd-proton" to setOf("b.wcp", "f.wcp")), ComponentUpdater.applied(state))
+        assertEquals(emptyMap<String, Set<String>>(), ComponentUpdater.applied(JSONObject()))
+    }
+
     @Test fun aBuildAutoMovedPastStillCountsUntilTheHandBackCompletes() {
         val first = JSONObject().put("lines", JSONObject().put("dxvk", JSONObject().put("current", "a.wcp")))
         val remembered = ComponentUpdater.placed(first)
