@@ -59,6 +59,10 @@ The spawner also adds what the rootfs gives its own programs:
   Chromium and Electron apps use zypak's mimic strategy (`ZYPAK_ZYGOTE_STRATEGY_SPAWN=0`). The
   Flatpak portal's Spawn refuses a caller whose `/proc/<pid>/root` holds no `.flatpak-info`,
   and a proot sandbox's root is the host's.
+- **Audio.** The session's sound server is PulseAudio, and Flatpak binds its socket in for apps that ask
+  for it. An app that pins SDL to PipeWire (`SDL_AUDIODRIVER=pipewire`, as Chiaki-ng's does) gets
+  `pulseaudio` in its place when that socket is there. Otherwise SDL finds no PipeWire server and the
+  app quits at start.
 - **CPU.** `/proc/cpuinfo` without the cores' part numbers. Snapdragon's ARMv9 cores imply SVE2
   to LLVM, Qualcomm leaves SVE off, and llvmpipe's first shader died with SIGILL.
 
