@@ -339,7 +339,7 @@ object BwrapSpawner {
     private const val PRELOAD_DIR = "/run/droiddeck-preload"
     private const val NET_LINK = "etc/droiddeck-net"
 
-    private const val ZYPAK_SHIM = "#!/bin/sh\nprogram=\$1\nshift\nexec \"\$program\" --no-sandbox \"\$@\"\n"
+    private const val ZYPAK_SHIM = "#!/bin/sh\nprogram=\$1\nshift\nif [ -n \"\${ELECTRON_RUN_AS_NODE:-}\" ]; then\n  exec \"\$program\" \"\$@\"\nfi\nexec \"\$program\" --no-sandbox \"\$@\"\n"
 
     private fun zypakShims(binds: List<Bind>, root: File, dir: File): List<Bind> {
         val wrappers = listOf("/app/bin/zypak-wrapper.sh", "/app/bin/zypak-wrapper").filter { guest ->
