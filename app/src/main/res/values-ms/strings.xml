@@ -2012,6 +2012,8 @@
     <string name="swap_screens_unavailable">Skrin bawah tidak tersedia buat masa ini</string>
     <string name="swap_game_screen_group">Skrin permainan</string>
     <string name="swap_game_screen">Tunjukkan permainan pada</string>
+    <string name="monitor_mode">Mod monitor</string>
+    <string name="monitor_mode_default">Lalai monitor</string>
     <string name="swap_game_screen_top">Skrin atas</string>
     <string name="swap_game_screen_bottom">Skrin bawah</string>
     <string name="bottom_page_downloads">Muat turun</string>

@@ -2011,6 +2011,8 @@
     <string name="swap_screens_unavailable">下螢幕目前已被佔用</string>
     <string name="swap_game_screen_group">遊戲螢幕</string>
     <string name="swap_game_screen">遊戲顯示於</string>
+    <string name="monitor_mode">顯示器模式</string>
+    <string name="monitor_mode_default">顯示器預設</string>
     <string name="swap_game_screen_top">上螢幕</string>
     <string name="swap_game_screen_bottom">下螢幕</string>
     <string name="bottom_page_downloads">下載</string>

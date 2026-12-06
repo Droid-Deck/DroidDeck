@@ -2075,6 +2075,8 @@
     <string name="swap_screens_unavailable">A tela inferior está ocupada no momento</string>
     <string name="swap_game_screen_group">Tela do jogo</string>
     <string name="swap_game_screen">Exibir o jogo em</string>
+    <string name="monitor_mode">Modo do monitor</string>
+    <string name="monitor_mode_default">Padrão do monitor</string>
     <string name="swap_game_screen_top">Tela superior</string>
     <string name="swap_game_screen_bottom">Tela inferior</string>
     <string name="bottom_page_downloads">Downloads</string>

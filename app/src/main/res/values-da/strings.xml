@@ -2036,6 +2036,8 @@
     <string name="swap_screens_unavailable">Den nederste skærm er ikke ledig lige nu</string>
     <string name="swap_game_screen_group">Spilskærm</string>
     <string name="swap_game_screen">Vis spillet på</string>
+    <string name="monitor_mode">Skærmtilstand</string>
+    <string name="monitor_mode_default">Skærmens standard</string>
     <string name="swap_game_screen_top">Øverste skærm</string>
     <string name="swap_game_screen_bottom">Nederste skærm</string>
     <string name="bottom_page_downloads">Downloads</string>

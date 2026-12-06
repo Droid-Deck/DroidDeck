@@ -2061,6 +2061,8 @@
     <string name="swap_screens_unavailable">Ecranul de jos nu este liber momentan</string>
     <string name="swap_game_screen_group">Ecranul jocului</string>
     <string name="swap_game_screen">Afișează jocul pe</string>
+    <string name="monitor_mode">Modul monitorului</string>
+    <string name="monitor_mode_default">Implicit monitor</string>
     <string name="swap_game_screen_top">Ecranul de sus</string>
     <string name="swap_game_screen_bottom">Ecranul de jos</string>
     <string name="bottom_page_downloads">Descărcări</string>

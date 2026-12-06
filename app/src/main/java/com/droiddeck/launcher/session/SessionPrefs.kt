@@ -211,6 +211,19 @@ object SessionPrefs {
         prefs(context).edit().putString(secondScreenPanelKey(desktop), mode).apply()
     }
 
+    fun monitorMode(context: Context, monitor: String): String? = prefs(context).getString("monitorMode.$monitor", null)
+
+    fun setMonitorMode(context: Context, monitor: String, mode: String?) {
+        prefs(context).edit().putString("monitorMode.$monitor", mode).apply()
+    }
+
+    fun monitorResolution(context: Context, monitor: String): String =
+        prefs(context).getString("monitorResolution.$monitor", null) ?: SessionDisplay.DEFAULT_RESOLUTION
+
+    fun setMonitorResolution(context: Context, monitor: String, choice: String) {
+        prefs(context).edit().putString("monitorResolution.$monitor", choice).apply()
+    }
+
     private fun secondScreenPanelKey(desktop: Boolean) = if (desktop) "secondScreenPanel.desktop" else "secondScreenPanel.game"
 
     fun gameSecondScreenPanel(context: Context, game: String): String? = prefs(context).getString("secondScreenPanel.app.$game", null)

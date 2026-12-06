@@ -2036,6 +2036,8 @@
     <string name="swap_screens_unavailable">Η κάτω οθόνη δεν είναι διαθέσιμη αυτή τη στιγμή</string>
     <string name="swap_game_screen_group">Οθόνη παιχνιδιού</string>
     <string name="swap_game_screen">Εμφάνιση του παιχνιδιού στην</string>
+    <string name="monitor_mode">Λειτουργία οθόνης</string>
+    <string name="monitor_mode_default">Προεπιλογή οθόνης</string>
     <string name="swap_game_screen_top">Επάνω οθόνη</string>
     <string name="swap_game_screen_bottom">Κάτω οθόνη</string>
     <string name="bottom_page_downloads">Λήψεις</string>

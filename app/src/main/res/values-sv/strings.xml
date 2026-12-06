@@ -2036,6 +2036,8 @@
     <string name="swap_screens_unavailable">Den nedre skärmen är upptagen just nu</string>
     <string name="swap_game_screen_group">Spelskärm</string>
     <string name="swap_game_screen">Visa spelet på</string>
+    <string name="monitor_mode">Skärmläge</string>
+    <string name="monitor_mode_default">Skärmens standard</string>
     <string name="swap_game_screen_top">Övre skärmen</string>
     <string name="swap_game_screen_bottom">Nedre skärmen</string>
     <string name="bottom_page_downloads">Nedladdningar</string>

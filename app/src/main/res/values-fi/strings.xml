@@ -2036,6 +2036,8 @@
     <string name="swap_screens_unavailable">Alanäyttö ei ole juuri nyt vapaana</string>
     <string name="swap_game_screen_group">Pelinäyttö</string>
     <string name="swap_game_screen">Näytä peli</string>
+    <string name="monitor_mode">Näytön tila</string>
+    <string name="monitor_mode_default">Näytön oletus</string>
     <string name="swap_game_screen_top">Ylänäyttö</string>
     <string name="swap_game_screen_bottom">Alanäyttö</string>
     <string name="bottom_page_downloads">Lataukset</string>
