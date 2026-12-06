@@ -73,13 +73,11 @@ object OnScreenLayout {
             ControllerPrefs.layout(context, width, height).isEmpty()) {
             if (dock != null || height > width) {
                 val placed = ControllerPortraitGeometry(width.toFloat(), height.toFloat(), safe, context.resources.displayMetrics.density)
-                    .place(
-                        ordered, kit, dock != null, controllerScale, rearButtons == true, trackpads == true,
-                        portrait = dock?.portrait ?: (height > width),
-                    )
-                return if (dock != null) {
+                    .place(ordered, kit, dock != null, controllerScale, rearButtons == true, trackpads == true)
+                val sized = if (dock != null) {
                     scaleDocked(context, placed, ControllerPrefs.read(context).size / 100f, width, height, safe)
                 } else placed
+                return if (dock?.portrait == false) sized else sized.map(::shrinkDefaultPortraitStick)
             }
             return ControllerOverlayGeometry(width, height, safe, context.resources.displayMetrics, controllerScale)
                 .place(ordered, kit, rearButtons == true, trackpads == true)
@@ -90,6 +88,14 @@ object OnScreenLayout {
         }
         return FloatingSteamOverlay(width, height, safe, context.resources.displayMetrics.density)
             .place(ordered, lowerShortcuts = generated, rearButtons = rearButtons, trackpads = trackpads)
+    }
+
+    private fun shrinkDefaultPortraitStick(element: InputSurfaceElement): InputSurfaceElement {
+        if (element.kind != InputElementKind.STICK || element.id != "legacy:${element.control.id}") return element
+        val width = element.width * .88f
+        val height = element.height * .88f
+        return element.copy(x = element.x + (element.width - width) / 2f, y = element.y + (element.height - height) / 2f,
+            width = width, height = height)
     }
 
     private fun scaleDocked(context: Context, elements: List<InputSurfaceElement>, scale: Float, width: Int, height: Int, safe: Rect): List<InputSurfaceElement> {

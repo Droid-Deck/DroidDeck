@@ -520,25 +520,32 @@ class OnScreenLayoutTest {
         }
     }
 
-    @Test fun portraitStockSticksShrinkAroundTheirCenterWithoutMovingOtherControls() {
-        val w = 1080f
-        val h = 450f
-        val layout = InputStockLayouts.gamepad(leftPad = true, rightStick = true)
-        val geometry = ControllerPortraitGeometry(w, h, Rect(), density)
-        fun place(portrait: Boolean) = geometry.place(layout, PadKit.STEAM_DECK, docked = true, scale = 1f,
-            rearButtons = false, trackpads = true, portrait = portrait)
-        for ((other, portrait) in place(false).zip(place(true))) {
-            if (other.kind != InputElementKind.STICK) {
-                assertEquals(other, portrait)
-                continue
+    @Test fun portraitStockSticksShrinkAfterDockScalingWithoutMovingOtherControls() {
+        SessionPrefs.setSteamController(context, SessionPrefs.CONTROLLER_DECK)
+        val w = 720
+        val h = 1280
+        val stock = gamepad()
+        for (size in listOf(100, 125)) {
+            ControllerPrefs.setSize(context, size)
+            fun place(portrait: Boolean) = OnScreenLayout.elements(context, stock, w, h, Rect(),
+                dock = OnScreenLayout.Dock(portrait, grips = false, left = InputControl.LEFT_PAD))
+            val reference = place(false).associateBy { it.id }
+            val portrait = place(true).associateBy { it.id }
+            assertEquals(reference.keys, portrait.keys)
+            assertTrue(portrait.values.any { it.kind == InputElementKind.TRACKPAD })
+            assertTrue(portrait.values.any { it.kind == InputElementKind.STICK })
+            for ((id, old) in reference) {
+                val now = portrait.getValue(id)
+                if (old.kind != InputElementKind.STICK) {
+                    assertEquals(old, now)
+                    continue
+                }
+                assertEquals(old.width * .88f, now.width, .0001f)
+                assertEquals(old.height * .88f, now.height, .0001f)
+                assertEquals(old.x + old.width / 2f, now.x + now.width / 2f, .0001f)
+                assertEquals(old.y + old.height / 2f, now.y + now.height / 2f, .0001f)
             }
-            assertEquals(other.width * .88f, portrait.width, .0001f)
-            assertEquals(other.height * .88f, portrait.height, .0001f)
-            assertEquals(other.x + other.width / 2f, portrait.x + portrait.width / 2f, .0001f)
-            assertEquals(other.y + other.height / 2f, portrait.y + portrait.height / 2f, .0001f)
         }
-        assertTrue(place(true).any { it.kind == InputElementKind.STICK })
-        assertTrue(place(true).any { it.kind == InputElementKind.TRACKPAD })
     }
 
     @Test fun controlsBelowTheGameKeepRearButtonsAtTheEdgesAndSticksInView() {

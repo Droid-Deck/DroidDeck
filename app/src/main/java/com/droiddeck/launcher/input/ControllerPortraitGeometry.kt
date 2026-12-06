@@ -12,7 +12,7 @@ internal class ControllerPortraitGeometry(
 ) {
     fun place(
         elements: List<InputSurfaceElement>, kit: PadKit, docked: Boolean, scale: Float,
-        rearButtons: Boolean, trackpads: Boolean, portrait: Boolean,
+        rearButtons: Boolean, trackpads: Boolean,
     ): List<InputSurfaceElement> {
         val w = width - safe.left - safe.right
         val h = height - safe.top - safe.bottom
@@ -110,10 +110,7 @@ internal class ControllerPortraitGeometry(
             }
         }
         return presented.map { element ->
-            val stockBox = buttons[element.id]
-            val box = if (portrait && stockBox != null && element.kind == InputElementKind.STICK) {
-                stockBox.copy(width = stockBox.width * PORTRAIT_STICK_SCALE, height = stockBox.height * PORTRAIT_STICK_SCALE)
-            } else stockBox
+            val box = buttons[element.id]
             if (box == null) element else element.copy(
                 x = box.left / width, y = box.top / height, width = box.width / width, height = box.height / height,
             ).bounded()
@@ -132,7 +129,6 @@ internal class ControllerPortraitGeometry(
     private companion object {
         const val KEYBOARD = "builtin:keyboard"
         const val PANEL_DP = 504f
-        const val PORTRAIT_STICK_SCALE = .88f
         val REAR = listOf(InputControl.L4, InputControl.L5, InputControl.R5, InputControl.R4)
     }
 }
