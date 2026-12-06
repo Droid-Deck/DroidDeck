@@ -9,6 +9,15 @@
 #include <memory>
 
 #include <android/log.h>
+#include <sys/system_properties.h>
+#include <cstring>
+
+/* TEST ONLY (#3611 build, never in a DroidDeck PR): make Auto fail on purpose to watch the Compat fallback on device. */
+static bool test_fail_auto(const char *where) {
+    char prop[PROP_VALUE_MAX] = {0};
+    __system_property_get("debug.droiddeck.zfg_fail_auto", prop);
+    return std::strcmp(prop, where) == 0;
+}
 #include <zerofg/zerofg.h>
 
 #define ZFG_LOG(...) __android_log_print(ANDROID_LOG_INFO, "DroidDeckWayland", "ZeroFG: " __VA_ARGS__)
@@ -456,6 +465,11 @@ int zfg_start(void) {
     }
     zerofg::Status status = zerofg::Status::kSuccess;
     g_interpolator = zerofg::Interpolator::Create(info, &status);
+    if (test_fail_auto("create")) {
+        ZFG_ERR("TEST: Auto creation forced to fail (debug.droiddeck.zfg_fail_auto=create)");
+        g_interpolator.reset();
+        status = zerofg::Status::kUnsupported;
+    }
     if (!g_interpolator) {
         /* ZeroFG's contract: if Auto fails, try once more on Compat, the portable form that uses no optional feature. */
         ZFG_ERR("interpolator creation on Auto failed (%d); retrying on Compat", (int)status);
@@ -529,6 +543,10 @@ int zfg_prepare(uint32_t width, uint32_t height, VkFormat format) {
     if (g_DeviceWaitIdle) g_DeviceWaitIdle(g_device);
     destroy_history();
     zerofg::Status resized = g_interpolator->Resize(width, height, format, format);
+    if (g_create_info.backend == zerofg::Backend::kAuto && test_fail_auto("resize")) {
+        ZFG_ERR("TEST: Auto resize forced to fail (debug.droiddeck.zfg_fail_auto=resize)");
+        resized = zerofg::Status::kVulkanError;
+    }
     if (resized != zerofg::Status::kSuccess && g_create_info.backend == zerofg::Backend::kAuto) {
         /* Same contract as at creation: a Resize that fails on Auto gets one more try on a Compat engine. */
         ZFG_ERR("resize on Auto failed (%d); recreating the engine on Compat", (int)resized);
