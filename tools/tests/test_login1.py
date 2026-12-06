@@ -147,9 +147,9 @@ class SleepHandshakeTest(unittest.TestCase):
         staged.write_text("wake\n")
         staged.replace(self.dir / "steam-wake")
 
-    def request_native(self, token="1" * 32):
+    def request_native(self, token="1" * 32, idle=False):
         staged = self.dir / "steam-native-sleep.tmp"
-        staged.write_text(token + "\n")
+        staged.write_text(token + (" idle" if idle else "") + "\n")
         staged.replace(self.dir / "steam-native-sleep")
         return token
 
@@ -396,6 +396,25 @@ class NativePrepareTest(FakeAgentCase):
         time.sleep(0.9)
         self.assertEqual(self.asked().count("--steam-wake-native-suspend"), 1)
         self.state(second, "awake")
+
+    def test_idle_request_preserves_retry_of_older_wake(self):
+        self.prepare_agent(1.0, fail_first_wake=True, wake_delay=0.6)
+        first = self.request_native()
+        self.wait_for(lambda: "--steam-prepare-native-suspend" in self.asked())
+        self.state(first, "awake")
+        self.wait_for(lambda: (self.dir / "wake-tried").exists())
+        idle = self.request_native("3" * 32, idle=True)
+        ready = self.dir / "steam-native-ready"
+        self.wait_for(lambda: ready.exists() and ready.read_text().strip() == idle)
+        self.state(idle, "paused")
+        self.state(idle, "awake")
+        self.wait_for(lambda: self.asked().count("--steam-wake-native-suspend") == 2)
+        wakes = [call for call in (self.dir / "agent-calls").read_text().splitlines()
+                 if call.startswith("--steam-wake-native-suspend ")]
+        self.assertEqual(wakes[0], wakes[1])
+        self.assertEqual(wakes[0].split()[1:3], [first, "unsignaled"])
+        self.assertEqual(self.asked().count("--steam-prepare-native-suspend"), 1)
+        self.assertEqual(self.signals, [])
 
     def test_timed_out_rpc_allows_sleep_and_wake_recovers_that_token(self):
         self.prepare_agent(6)

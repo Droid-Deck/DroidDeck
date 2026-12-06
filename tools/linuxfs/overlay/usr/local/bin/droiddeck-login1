@@ -141,9 +141,12 @@ class LoginManager:
             return
         if self.read_state() == token + ":awake":
             return
-        self.cancel_native_wake()
         self.pending = token
         self.pending_idle = words[1:] == ["idle"]
+        # Idle requests never take ownership of Steam preparation. Preserve any
+        # earlier wake delivery so an in-flight prepare cannot outlive its wake.
+        if not self.pending_idle:
+            self.cancel_native_wake()
         self.waiting = {"hold"} if self.pending_idle else {"hold", "prepare"}
         self.hold(token, self.prepared, token, "hold")
         if self.pending_idle:
