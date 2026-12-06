@@ -4,41 +4,6 @@
 // Calls an app may not make (chown, mknod, capabilities, prctl, landlock, seccomp, namespaces,
 // close_range) and the generic syscall() entry point.
 
-// The ARM translator of x86 devices and emulators (ndk_translation, houdini) keeps memory files of
-// its own open in the process (ndk_translation at descriptor 3) and needs them whenever it
-// translates more code: a program that closes every descriptor it did not open (sshd at start,
-// closefrom(3)) made it abort later ("CHECK failed" in mmap_posix.cc). Its memory files open when
-// the hook starts survive close(), close_range() and closefrom(); phones that run ARM code
-// themselves have none.
-#define DDNATV_MAX_KEPT_FDS 4
-static int g_kept_fds[DDNATV_MAX_KEPT_FDS]; // ascending
-static int g_kept_fd_count = 0;
-
-static int is_kept_fd(int fd) {
-    for (int i = 0; i < g_kept_fd_count; i++) {
-        if (g_kept_fds[i] == fd) return 1;
-    }
-    return 0;
-}
-
-// Calls fn for each part of [first, last] that leaves out the descriptors in kept (ascending);
-// the first nonzero answer of fn is returned, else 0.
-static int for_each_range_without(unsigned int first, unsigned int last, const int *kept, int nkept,
-                                  int (*fn)(unsigned int, unsigned int, void *), void *arg) {
-    unsigned int from = first;
-    for (int i = 0; i < nkept && from <= last; i++) {
-        if (kept[i] < 0 || (unsigned int)kept[i] < from || (unsigned int)kept[i] > last) continue;
-        unsigned int k = (unsigned int)kept[i];
-        if (k > from) {
-            int r = fn(from, k - 1, arg);
-            if (r != 0) return r;
-        }
-        if (k == last) return 0;
-        from = k + 1;
-    }
-    return from <= last ? fn(from, last, arg) : 0;
-}
-
 #ifndef DDNATV_HOST_TEST
 
 // ndk_translation's file is "/memfd:child"; any memory file counts in a process whose executable is
@@ -270,8 +235,16 @@ static int sandbox_only_limit(int resource, const struct rlimit *rlim) {
     return 0;
 }
 
+// The kernel checks RLIMIT_RTTIME on a thread that is realtime or has a CPU-time timer armed, and a
+// limit of 0 is reached at once: SIGXCPU at the soft limit, SIGKILL at the hard one. SDL sets the
+// RTTimeUSecMax it reads from org.freedesktop.portal.Realtime before it asks for a realtime thread,
+// and xdg-desktop-portal reports 0 when it reaches no RealtimeKit, as in a session with no system bus.
+static int fatal_limit(int resource, const struct rlimit *rlim) {
+    return rlim && resource == RLIMIT_RTTIME && rlim->rlim_cur == 0;
+}
+
 int setrlimit(__rlimit_resource_t resource, const struct rlimit *rlim) {
-    if (sandbox_only_limit((int)resource, rlim)) return 0;
+    if (sandbox_only_limit((int)resource, rlim) || fatal_limit((int)resource, rlim)) return 0;
     static int (*orig_setrlimit)(__rlimit_resource_t, const struct rlimit *) = NULL;
 #if defined(__USE_FILE_OFFSET64) && !defined(__LP64__)
     // With 64-bit file offsets on a 32-bit system this function is setrlimit64
@@ -374,6 +347,13 @@ __asm__(".globl setrlimit64\n" ".set setrlimit64, setrlimit\n");
 #endif
 #endif
 
+#ifndef CLONE_PIDFD
+#define CLONE_PIDFD 0x00001000
+#endif
+#ifndef P_PIDFD
+#define P_PIDFD 3
+#endif
+
 #ifndef SECCOMP_SET_MODE_STRICT
 #define SECCOMP_SET_MODE_STRICT 0
 #endif
@@ -438,19 +418,67 @@ int setns(int fd, int nstype) {
 #ifndef CLOSE_RANGE_CLOEXEC
 #define CLOSE_RANGE_CLOEXEC (1U << 2)
 #endif
+#ifndef CLOSE_RANGE_UNSHARE
+#define CLOSE_RANGE_UNSHARE (1U << 1)
+#endif
 
 static int close_range_all(unsigned int first, unsigned int last, int flags);
 
+// Tests only ("IN OUT TID"): before each part it closes, once it has looked at the kept fds, thread
+// TID's close_range() writes a byte to OUT and waits for one on IN, as a thread descheduled there
+// would.
+static void close_range_test_gate(void) {
+    const char *gate = getenv("DDNATV_TEST_CLOSE_RANGE_GATE");
+    int in, out, tid;
+    if (!gate || sscanf(gate, "%d %d %d", &in, &out, &tid) != 3 || tid != (int)syscall(SYS_gettid)) return;
+    int saved = errno;
+    char c = 1;
+    syscall(SYS_write, out, &c, 1);
+    while (syscall(SYS_read, in, &c, 1) < 0 && errno == EINTR) {}
+    errno = saved;
+}
+
 static int close_range_part(unsigned int first, unsigned int last, void *flags) {
+    close_range_test_gate();
     return close_range_all(first, last, *(int *)flags);
 }
 
-int close_range(unsigned int first, unsigned int last, int flags) {
-    // Close-on-exec only (CLOSE_RANGE_CLOEXEC) leaves the translator's files open
-    if (g_kept_fd_count > 0 && !(flags & CLOSE_RANGE_CLOEXEC)) {
-        return for_each_range_without(first, last, g_kept_fds, g_kept_fd_count, close_range_part, &flags);
+// The system call itself on the one number no fd has (close_range_all() would emulate a missing call
+// by closing fds)
+static int close_range_unshare(void) {
+    static long (*raw_syscall)(long, ...) = NULL;
+    if (!raw_syscall) raw_syscall = (long (*)(long, ...))dlsym(RTLD_NEXT, "syscall");
+    if (!raw_syscall) {
+        errno = ENOSYS;
+        return -1;
     }
-    return close_range_all(first, last, flags);
+    return raw_syscall(__NR_close_range, ~0U, ~0U, CLOSE_RANGE_UNSHARE) == 0 ? 0 : -1;
+}
+
+static int close_range_kept(unsigned int first, unsigned int last, int flags) {
+    // The table is unshared first, once, even when every fd in the range is kept, and this thread
+    // goes on with its own copy of the kept list (kept_split()). Without the system call, it is
+    // emulated where nothing is kept, and refused otherwise.
+    if (flags & CLOSE_RANGE_UNSHARE) {
+        if (kept_split(close_range_unshare) == 0) flags &= ~CLOSE_RANGE_UNSHARE;
+        else if (errno != ENOSYS || kept_any() > 0) return -1;
+    }
+    // Close-on-exec only (CLOSE_RANGE_CLOEXEC) leaves the translator's files open
+    int snapshot[DDNATV_MAX_KEPT_FDS];
+    const int *kept = (flags & CLOSE_RANGE_CLOEXEC) ? g_cloexec_kept_fds : snapshot;
+    int kept_count = (flags & CLOSE_RANGE_CLOEXEC) ? g_cloexec_kept_count : kept_snapshot(snapshot);
+    if (kept_count == 0) return close_range_part(first, last, &flags);
+    return for_each_range_without(first, last, kept, kept_count, close_range_part, &flags);
+}
+
+int close_range(unsigned int first, unsigned int last, int flags) {
+    if (!(flags & CLOSE_RANGE_CLOEXEC)) forget_proc_root_range(first, last);
+    uint64_t ticket = kept_close_begin();
+    int r = close_range_kept(first, last, flags);
+    int saved = errno;
+    kept_close_end(ticket);
+    errno = saved;
+    return r;
 }
 
 // glibc's closefrom() makes the close_range system call itself, past the function above
@@ -524,6 +552,12 @@ static long nested_path_syscall(long number, unsigned long dirfd, unsigned long 
     const char *path = (const char *)pathname;
     if (path && path[0] == '/') path = rewrite_path(path, nested_buf, sizeof(nested_buf));
     return call_orig_syscall(number, dirfd, (unsigned long)path, arg3, arg4, 0, 0);
+}
+
+static long fake_root_ids(long number, unsigned int *real, unsigned int *effective, unsigned int *saved) {
+    long rc = call_orig_syscall(number, (unsigned long)real, (unsigned long)effective, (unsigned long)saved, 0, 0, 0);
+    if (rc == 0 && !app_user_mode()) *real = *effective = *saved = 0;
+    return rc;
 }
 
 long syscall(long number, ...) {
@@ -617,6 +651,33 @@ long syscall(long number, ...) {
 #ifdef __NR_setns
     if (number == __NR_setns) {
         return (long)setns((int)arg1, (int)arg2);
+    }
+#endif
+
+#ifdef __NR_clone
+    if (number == __NR_clone && (arg1 & CLONE_PIDFD)) {
+        errno = EINVAL;
+        return -1;
+    }
+#endif
+
+#ifdef __NR_waitid
+    if (number == __NR_waitid && (int)arg1 == P_PIDFD) {
+        errno = EINVAL;
+        return -1;
+    }
+#endif
+
+#ifdef __NR_execve
+    if (number == __NR_execve) {
+        return (long)execve((const char *)arg1, (char *const *)arg2, (char *const *)arg3);
+    }
+#endif
+
+#ifdef __NR_execveat
+    if (number == __NR_execveat && arg2 && ((const char *)arg2)[0] != '\0' &&
+        (((const char *)arg2)[0] == '/' || (int)arg1 == AT_FDCWD) && (arg5 & ~(unsigned long)AT_EMPTY_PATH) == 0) {
+        return (long)execve((const char *)arg2, (char *const *)arg3, (char *const *)arg4);
     }
 #endif
 
@@ -718,6 +779,21 @@ long syscall(long number, ...) {
             return (long)bind((int)arg1, (const struct sockaddr *)arg2, (socklen_t)arg3);
         }
 #endif
+#if defined(__NR_sendmsg)
+        if (number == __NR_sendmsg) {
+            return (long)sendmsg((int)arg1, (const struct msghdr *)arg2, (int)arg3);
+        }
+#endif
+#if defined(__NR_recvmsg)
+        if (number == __NR_recvmsg) {
+            return (long)recvmsg((int)arg1, (struct msghdr *)arg2, (int)arg3);
+        }
+#endif
+#if defined(__NR_getsockopt)
+        if (number == __NR_getsockopt) {
+            return (long)getsockopt((int)arg1, (int)arg2, (int)arg3, (void *)arg4, (socklen_t *)arg5);
+        }
+#endif
 #if defined(__NR_truncate)
         if (number == __NR_truncate) {
             return (long)truncate((const char *)arg1, (off_t)arg2);
@@ -799,126 +875,100 @@ long syscall(long number, ...) {
 #endif
 
 #if defined(__NR_setresuid)
-    if (number == __NR_setresuid) return 0;
+    if (number == __NR_setresuid) return (long)setresuid((uid_t)arg1, (uid_t)arg2, (uid_t)arg3);
 #endif
 #if defined(__NR_setresuid32)
-    if (number == __NR_setresuid32) return 0;
+    if (number == __NR_setresuid32) return (long)setresuid((uid_t)arg1, (uid_t)arg2, (uid_t)arg3);
 #endif
 #if defined(__NR_setresgid)
-    if (number == __NR_setresgid) return 0;
+    if (number == __NR_setresgid) return (long)setresgid((gid_t)arg1, (gid_t)arg2, (gid_t)arg3);
 #endif
 #if defined(__NR_setresgid32)
-    if (number == __NR_setresgid32) return 0;
+    if (number == __NR_setresgid32) return (long)setresgid((gid_t)arg1, (gid_t)arg2, (gid_t)arg3);
 #endif
 #if defined(__NR_setuid)
-    if (number == __NR_setuid) return 0;
+    if (number == __NR_setuid) return (long)setuid((uid_t)arg1);
 #endif
 #if defined(__NR_setuid32)
-    if (number == __NR_setuid32) return 0;
+    if (number == __NR_setuid32) return (long)setuid((uid_t)arg1);
 #endif
 #if defined(__NR_setgid)
-    if (number == __NR_setgid) return 0;
+    if (number == __NR_setgid) return (long)setgid((gid_t)arg1);
 #endif
 #if defined(__NR_setgid32)
-    if (number == __NR_setgid32) return 0;
+    if (number == __NR_setgid32) return (long)setgid((gid_t)arg1);
 #endif
 #if defined(__NR_setreuid)
-    if (number == __NR_setreuid) return 0;
+    if (number == __NR_setreuid) return (long)setreuid((uid_t)arg1, (uid_t)arg2);
 #endif
 #if defined(__NR_setreuid32)
-    if (number == __NR_setreuid32) return 0;
+    if (number == __NR_setreuid32) return (long)setreuid((uid_t)arg1, (uid_t)arg2);
 #endif
 #if defined(__NR_setregid)
-    if (number == __NR_setregid) return 0;
+    if (number == __NR_setregid) return (long)setregid((gid_t)arg1, (gid_t)arg2);
 #endif
 #if defined(__NR_setregid32)
-    if (number == __NR_setregid32) return 0;
+    if (number == __NR_setregid32) return (long)setregid((gid_t)arg1, (gid_t)arg2);
 #endif
 #if defined(__NR_setgroups)
-    if (number == __NR_setgroups) return 0;
+    if (number == __NR_setgroups) return (long)setgroups((size_t)arg1, (const gid_t *)arg2);
 #endif
 #if defined(__NR_setgroups32)
-    if (number == __NR_setgroups32) return 0;
+    if (number == __NR_setgroups32) return (long)setgroups((size_t)arg1, (const gid_t *)arg2);
 #endif
 #if defined(__NR_setfsuid)
-    if (number == __NR_setfsuid) return 0;
+    if (number == __NR_setfsuid) return (long)presented_uid();
 #endif
 #if defined(__NR_setfsuid32)
-    if (number == __NR_setfsuid32) return 0;
+    if (number == __NR_setfsuid32) return (long)presented_uid();
 #endif
 #if defined(__NR_setfsgid)
-    if (number == __NR_setfsgid) return 0;
+    if (number == __NR_setfsgid) return (long)presented_gid();
 #endif
 #if defined(__NR_setfsgid32)
-    if (number == __NR_setfsgid32) return 0;
+    if (number == __NR_setfsgid32) return (long)presented_gid();
 #endif
 #if defined(__NR_getuid)
-    if (number == __NR_getuid) return 0;
+    if (number == __NR_getuid) return (long)presented_uid();
 #endif
 #if defined(__NR_getuid32)
-    if (number == __NR_getuid32) return 0;
+    if (number == __NR_getuid32) return (long)presented_uid();
 #endif
 #if defined(__NR_geteuid)
-    if (number == __NR_geteuid) return 0;
+    if (number == __NR_geteuid) return (long)presented_uid();
 #endif
 #if defined(__NR_geteuid32)
-    if (number == __NR_geteuid32) return 0;
+    if (number == __NR_geteuid32) return (long)presented_uid();
 #endif
 #if defined(__NR_getgid)
-    if (number == __NR_getgid) return 0;
+    if (number == __NR_getgid) return (long)presented_gid();
 #endif
 #if defined(__NR_getgid32)
-    if (number == __NR_getgid32) return 0;
+    if (number == __NR_getgid32) return (long)presented_gid();
 #endif
 #if defined(__NR_getegid)
-    if (number == __NR_getegid) return 0;
+    if (number == __NR_getegid) return (long)presented_gid();
 #endif
 #if defined(__NR_getegid32)
-    if (number == __NR_getegid32) return 0;
+    if (number == __NR_getegid32) return (long)presented_gid();
 #endif
 #if defined(__NR_getresuid)
-    if (number == __NR_getresuid) {
-        uid_t *ruid = (uid_t *)arg1;
-        uid_t *euid = (uid_t *)arg2;
-        uid_t *suid = (uid_t *)arg3;
-        if (ruid) *ruid = 0;
-        if (euid) *euid = 0;
-        if (suid) *suid = 0;
-        return 0;
-    }
+    if (number == __NR_getresuid) return fake_root_ids(number, (unsigned int *)arg1, (unsigned int *)arg2, (unsigned int *)arg3);
 #endif
 #if defined(__NR_getresuid32)
-    if (number == __NR_getresuid32) {
-        uid_t *ruid = (uid_t *)arg1;
-        uid_t *euid = (uid_t *)arg2;
-        uid_t *suid = (uid_t *)arg3;
-        if (ruid) *ruid = 0;
-        if (euid) *euid = 0;
-        if (suid) *suid = 0;
-        return 0;
-    }
+    if (number == __NR_getresuid32) return fake_root_ids(number, (unsigned int *)arg1, (unsigned int *)arg2, (unsigned int *)arg3);
 #endif
 #if defined(__NR_getresgid)
-    if (number == __NR_getresgid) {
-        gid_t *rgid = (gid_t *)arg1;
-        gid_t *egid = (gid_t *)arg2;
-        gid_t *sgid = (gid_t *)arg3;
-        if (rgid) *rgid = 0;
-        if (egid) *egid = 0;
-        if (sgid) *sgid = 0;
-        return 0;
-    }
+    if (number == __NR_getresgid) return fake_root_ids(number, (unsigned int *)arg1, (unsigned int *)arg2, (unsigned int *)arg3);
 #endif
 #if defined(__NR_getresgid32)
-    if (number == __NR_getresgid32) {
-        gid_t *rgid = (gid_t *)arg1;
-        gid_t *egid = (gid_t *)arg2;
-        gid_t *sgid = (gid_t *)arg3;
-        if (rgid) *rgid = 0;
-        if (egid) *egid = 0;
-        if (sgid) *sgid = 0;
-        return 0;
-    }
+    if (number == __NR_getresgid32) return fake_root_ids(number, (unsigned int *)arg1, (unsigned int *)arg2, (unsigned int *)arg3);
+#endif
+#if defined(__NR_getgroups)
+    if (number == __NR_getgroups) return (long)getgroups((int)arg1, (gid_t *)arg2);
+#endif
+#if defined(__NR_fchown)
+    if (number == __NR_fchown) return (long)fchown((int)arg1, (uid_t)arg2, (gid_t)arg3);
 #endif
 
     return call_orig_syscall(number, arg1, arg2, arg3, arg4, arg5, arg6);

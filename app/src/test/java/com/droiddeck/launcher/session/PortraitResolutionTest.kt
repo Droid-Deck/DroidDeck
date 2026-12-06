@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.session
 
 import android.content.Context
+import android.content.pm.ActivityInfo
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -19,7 +20,18 @@ class PortraitResolutionTest {
         app.getSharedPreferences("session", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
-    @Test fun portraitFollowsLandscapeUntilItIsSet() {
+    @Test fun steamPortraitStartsWithA16By10PictureWithoutChangingLandscapeOrDesktop() {
+        assertEquals(SessionDisplay.DEFAULT_RESOLUTION, SessionPrefs.resolutionChoice(app, "steam", panel))
+        assertEquals(SessionDisplay.DEFAULT_STEAM_PORTRAIT_RESOLUTION, SessionPrefs.resolutionStored(app, "steam", panel, true))
+        val choice = SessionPrefs.resolutionChoice(app, "steam", panel, true)
+        assertEquals(1280 to 800, SessionDisplay.resolveChoice(panel, choice, portrait = true))
+        assertEquals(SessionDisplay.LINK_LANDSCAPE, SessionPrefs.resolutionStored(app, "lxqt", panel, true))
+        SessionPrefs.setResolutionChoice(app, "steam", "900p")
+        assertEquals(choice, SessionPrefs.resolutionChoice(app, "steam", panel, true))
+    }
+
+    @Test fun explicitlyLinkedPortraitKeepsFollowingLandscape() {
+        SessionPrefs.setResolutionChoice(app, "steam", SessionDisplay.LINK_LANDSCAPE, portrait = true)
         assertEquals(SessionDisplay.LINK_LANDSCAPE, SessionPrefs.resolutionStored(app, "steam", panel, true))
         SessionPrefs.setResolutionChoice(app, "steam", "900p")
         assertEquals("900p", SessionPrefs.resolutionChoice(app, "steam", panel, false))
@@ -44,6 +56,7 @@ class PortraitResolutionTest {
 
     @Test fun followingEachOtherNeverLoops() {
         SessionPrefs.setResolutionChoice(app, "steam", "900p")
+        SessionPrefs.setResolutionChoice(app, "steam", SessionDisplay.LINK_LANDSCAPE, portrait = true)
         SessionPrefs.setResolutionChoice(app, "steam", SessionDisplay.LINK_PORTRAIT)
         assertEquals("900p", SessionPrefs.resolutionChoice(app, "steam", panel, false))
         assertEquals("900p", SessionPrefs.resolutionChoice(app, "steam", panel, true))
@@ -52,6 +65,7 @@ class PortraitResolutionTest {
 
     @Test fun aGeneratedPortraitSizeSurvivesAReload() {
         SessionPrefs.setResolutionChoice(app, "steam", "2560x1440")
+        SessionPrefs.setResolutionChoice(app, "steam", SessionDisplay.LINK_LANDSCAPE, portrait = true)
         SessionPrefs.setResolutionChoice(app, "steam", SessionDisplay.LINK_PORTRAIT)
         assertEquals("1440x2560", SessionPrefs.resolutionStored(app, "steam", panel, true))
         assertEquals("2560x1440", SessionPrefs.resolutionChoice(app, "steam", panel, false))
@@ -72,6 +86,37 @@ class PortraitResolutionTest {
         assertNull(SessionPrefs.parseOrientedResolution("100x100"))
         SessionPrefs.setResolutionChoice(app, "steam", "1440x2560", portrait = true)
         assertEquals("1440x2560", SessionPrefs.resolutionStored(app, "steam", panel, true))
+    }
+
+    @Test fun followScreenInLandscapeLeavesAFixedPortraitSizeFixed() {
+        SessionPrefs.setResolutionChoice(app, "steam", SessionDisplay.FOLLOW_SCREEN)
+        SessionPrefs.setResolutionChoice(app, "steam", "1024x768", portrait = true)
+        assertEquals(1f to null, SessionPrefs.followScales(app, "steam", panel))
+    }
+
+    @Test fun followScreenInPortraitLeavesAFixedLandscapeSizeFixed() {
+        SessionPrefs.setResolutionChoice(app, "steam", "1080p")
+        SessionPrefs.setResolutionChoice(app, "steam", SessionDisplay.followScaled(2f), portrait = true)
+        assertEquals(null to 2f, SessionPrefs.followScales(app, "steam", panel))
+    }
+
+    @Test fun followScalesKeepLinkedAndFixedChoices() {
+        SessionPrefs.setResolutionChoice(app, "steam", SessionDisplay.followScaled(1.5f))
+        assertEquals(1.5f to null, SessionPrefs.followScales(app, "steam", panel))
+        SessionPrefs.setResolutionChoice(app, "steam", SessionDisplay.LINK_LANDSCAPE, portrait = true)
+        assertEquals(1.5f to 1.5f, SessionPrefs.followScales(app, "steam", panel))
+        SessionPrefs.setResolutionChoice(app, "steam", "1024x768", portrait = true)
+        SessionPrefs.setResolutionChoice(app, "steam", SessionDisplay.LINK_PORTRAIT)
+        assertEquals(null to null, SessionPrefs.followScales(app, "steam", panel))
+        app.getSharedPreferences("session", Context.MODE_PRIVATE).edit().clear().commit()
+        assertEquals(null to null, SessionPrefs.followScales(app, "steam", panel))
+    }
+
+    @Test fun anAutoOrientationIsNotChangedByFollowScreen() {
+        assertFalse(SessionPrefs.portrait(app))
+        SessionPrefs.setOrientation(app, ActivityInfo.SCREEN_ORIENTATION_USER)
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_USER, SessionPrefs.windowOrientation(app, true, 700))
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_USER, SessionPrefs.windowOrientation(app, false, 700))
     }
 
     @Test fun modesKeepSeparateChoices() {
