@@ -1132,9 +1132,37 @@ static int ddh_all_utf8(char *const v[]) {
     return 1;
 }
 
+// A Wine loader starting a Windows program from outside C:\windows: a game, its launcher or its tools,
+// as opposed to Wine's own services and Proton's steam.exe. Wine execs its loader with the program's
+// command line after the loader paths (dlls/ntdll/unix/process.c), so the first argument that is not an
+// absolute Linux path names the program. Such a program stays a child of the Wine process that started
+// it: Android samples an app process's RSS on its own, and some ROMs kill a background app process past
+// a fixed size whatever its importance (ZTE's DefendManagerService: 3.2 GB on a 16 GB device, checked
+// every 5 minutes), while a child's memory is in no app process's sample.
+static int ddh_windows_program_outside_wine(const char *filename, char *const argv[]) {
+    static const char *const loaders[] = {"wine", "wine64", "wine-preloader", "wine64-preloader"};
+    static const char windir[] = "c:\\windows\\";
+    const char *prog = ddh_base(filename);
+    size_t k = 0;
+    while (k < sizeof(loaders) / sizeof(loaders[0]) && (!prog || strcmp(prog, loaders[k]) != 0)) k++;
+    if (k == sizeof(loaders) / sizeof(loaders[0])) return 0;
+    for (int i = 1; argv && argv[i]; i++) {
+        const char *arg = argv[i];
+        if (arg[0] == '/') continue;
+        for (size_t j = 0; j < sizeof(windir) - 1; j++) {
+            char c = arg[j] >= 'A' && arg[j] <= 'Z' ? (char)(arg[j] - 'A' + 'a') : arg[j] == '/' ? '\\' : arg[j];
+            if (c != windir[j]) return 1;
+        }
+        return 0;
+    }
+    return 0;
+}
+
 static int ddh_program_listed(const char *list, const char *filename, char *const argv[]) {
     char shebang[256];
     const char *interp;
+    if (ddh_windows_program_outside_wine(filename, argv) || ddh_windows_program_outside_wine(argv ? argv[0] : NULL, argv))
+        return 0;
     // "python3 SCRIPT" and "sh SCRIPT" are matched by the script's name too (and only an
     // interpreter's: "pidof wineserver" is not wineserver)
     const char *prog = ddh_base(filename);
@@ -1248,6 +1276,8 @@ static int ddh_waiter(pid_t pid) {
 // (droiddeck-seed-redists alone about 17 within a second), and each would be an app process of its own,
 // a zygote fork and a bind, for a few milliseconds of work while the game starts. Counted for those
 // milliseconds instead. Only tools that end on their own: not tail (-f), tee, sleep, timeout or env.
+//
+// Nor a Windows program from outside C:\windows (ddh_windows_program_outside_wine).
 static int ddh_pressure_keeps(const char *filename, char *const argv[]) {
     static const char *const kept[] = {"steam", "steam.sh", "steamwebhelper", "droiddeck-steam-x64", "reaper",
                                        "steam-launch-wrapper", "pw-audio-namespace", "gamescope", "gamescopereaper"};
@@ -1255,6 +1285,7 @@ static int ddh_pressure_keeps(const char *filename, char *const argv[]) {
                                         "gawk", "grep", "head", "id", "jq", "ls", "mawk", "mkdir", "mktemp", "pgrep",
                                         "pidof", "printf", "ps", "readlink", "realpath", "rm", "sed", "seq", "sort",
                                         "stat", "touch", "tr", "uname", "uniq", "wc", "xprop"};
+    if (ddh_windows_program_outside_wine(filename, argv)) return 1;
     if (filename) {
         for (size_t k = 0; k < sizeof(quick) / sizeof(quick[0]); k++) {
             if (strcmp(ddh_base(filename), quick[k]) == 0) return 1;

@@ -952,6 +952,11 @@ int main(int argc, char **argv) {
       execv("/bin/target", args);
       _exit(127);
     }
+    if (strcmp(argv[1], "wine") == 0) {
+      // as Wine starts a Windows program: its loader's path, then the program's command line
+      execl("/bin/wine", "wine", "/opt/wine/bin/wine", argv[3], argv[2], (char *)NULL);
+      _exit(127);
+    }
     execl(argc > 3 ? argv[3] : "/bin/target", "target", argv[2], (char *)NULL);
     _exit(127);
   }
@@ -1582,6 +1587,9 @@ class NativeHookHandoffTest(unittest.TestCase):
     def run_parent(self, *argv, handoff="target", hook=True, reports=True, pressure=None, as_shell=False, terminal=False,
                    delay=0, extra_env=None, parent_name=None):
         name = "dd-handoff-test-%d-%s-%s-%d" % (os.getpid(), self.id().rsplit(".", 1)[-1], handoff, hook)
+        self.runs = getattr(self, "runs", 0) + 1  # subtests run the fixture again under the same test id
+        if self.runs > 1:
+            name += "-%d" % self.runs
         spawner = FakeSpawner(name, self.prefix or [], self.root, reports, delay)
         spawner.start()
         self.addCleanup(spawner.sock.close)
@@ -1901,6 +1909,32 @@ class NativeHookHandoffTest(unittest.TestCase):
         self.assertEqual([], requests)
         self.assertEqual("1", result.get("same"), out.stdout)
         self.assertEqual(self.child_status, result.get("exit"), out.stdout)
+
+    def run_wine(self, command_line, **kwargs):
+        wine = self.root / "bin/wine"
+        if not wine.exists():
+            shutil.copy(self.root / "bin/target", wine)
+        return self.run_parent("wine", "7", command_line, handoff="wine", **kwargs)
+
+    def test_wines_own_program_is_handed_off(self):
+        for command_line in ("C:\\windows\\system32\\services.exe", "c:\\windows\\system32\\steam.exe"):
+            with self.subTest(command_line):
+                result, requests, out = self.run_wine(command_line)
+                self.assertEqual(1, len(requests), out.stderr)
+                self.assertEqual(["wine", "/opt/wine/bin/wine", command_line, "7"], requests[0]["argv"])
+
+    def test_a_game_under_wine_is_not_handed_off(self):
+        # a game: Android would sample its memory as an app process's own
+        for command_line in ("LikeADragonPirates.exe", "S:\\steamapps\\common\\Game\\startup.exe",
+                             ".\\crashreport\\crashpad_handler.exe", "C:\\windowsapps\\game.exe"):
+            with self.subTest(command_line):
+                result, requests, out = self.run_wine(command_line)
+                self.assertEqual([], requests, out.stderr)
+                self.assertEqual("1", result.get("same"), out.stdout)
+
+    def test_near_the_limit_a_game_under_wine_is_not_handed_off(self):
+        result, requests, out = self.run_wine("LikeADragonPirates.exe", pressure=0, as_shell=True)
+        self.assertEqual([], requests, out.stderr)
 
     def test_a_wait_of_another_thread_with_wnothread_does_not_take_the_program(self):
         result, requests, out = self.run_parent("nothread", "7")
