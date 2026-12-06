@@ -13,7 +13,11 @@ export LD_LIBRARY_PATH=$arm:$arm/panorama LIBGL_KOPPER_DISABLE=true
 
 args=()
 for a in "$@"; do
-  case $a in --disable-gpu|--disable-gpu-compositing) ;; *) args+=("$a") ;; esac
+  if [ "${DD_X64_CEF_GPU:-1}" = 0 ]; then
+    args+=("$a")
+  else
+    case $a in --disable-gpu|--disable-gpu-compositing) ;; *) args+=("$a") ;; esac
+  fi
 done
 cd "$arm" || exit 1
 exec "$arm/steamwebhelper" "${args[@]}" --ignore-gpu-blocklist
