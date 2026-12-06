@@ -3,6 +3,7 @@ package com.droiddeck.launcher.frontend
 import android.content.Context
 import android.util.Log
 import com.droiddeck.launcher.runtime.LinuxRuntime
+import com.droiddeck.launcher.session.ComponentsManager
 import com.droiddeck.launcher.session.GameStorage
 import com.droiddeck.launcher.session.SessionState
 import java.io.File
@@ -59,6 +60,8 @@ object SessionInstalls {
         Library.SteamGame(m.appId, m.name.ifEmpty { m.appId.toString() }, null, m.steamapps.parentFile?.path ?: "steam",
             gameFiles = File(m.steamapps, "common/${m.installDir}"), source = Library.SOURCE_STEAM)
 
+    internal fun isProton(m: Manifest): Boolean = ComponentsManager.isProtonTree(File(m.steamapps, "common/${m.installDir}"))
+
     fun watch(context: Context) {
         val app = context.applicationContext
         Thread({
@@ -71,6 +74,7 @@ object SessionInstalls {
                 while (SessionState.running) {
                     for (m in watch.poll()) {
                         Log.i(TAG, "wincomp: ${m.name} (${m.appId}) finished installing in the session")
+                        if (isProton(m)) ComponentsManager.settleAutoDxvk(app)
                         AutoComponents.queueInSession(app, gameOf(m))
                     }
                     Thread.sleep(POLL_MS)
