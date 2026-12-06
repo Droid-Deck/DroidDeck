@@ -523,7 +523,7 @@ class OnScreenLayoutTest {
     }
 
     @Test fun portraitStockSticksShrinkAfterDockScalingWithoutMovingOtherControls() {
-        SessionPrefs.setSteamController(context, SessionPrefs.CONTROLLER_XBOX)
+        SessionPrefs.setSteamController(context, SessionPrefs.CONTROLLER_XBOX360)
         val w = 720
         val h = 1280
         val stock = gamepad().copy(elements = LegacyGamepadLayout(context, w, h).elements(),
