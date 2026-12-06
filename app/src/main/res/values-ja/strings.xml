@@ -4166,4 +4166,7 @@
     <string name="glasses_show_shortcut_hint">ゲーム画面上に Smart Glasses のフローティングボタンを表示します。</string>
     <string name="display_filter_game_profile">%1$s プロファイルを使用中: %2$s</string>
     <string name="display_filter_default_profile">デフォルトプロファイルを使用中: %1$s</string>
+    <string name="theme_custom_rgb">RGB モード</string>
+    <string name="theme_custom_rgb_hint">メインカラーと強調表示の色を虹色に切り替えます。</string>
+    <string name="theme_custom_rgb_locked">有効時は RGB モードによって制御されます。</string>
 </resources>

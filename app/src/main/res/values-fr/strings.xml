@@ -4235,4 +4235,7 @@
     <string name="glasses_show_shortcut_hint">Afficher le bouton flottant Smart Glasses par-dessus le jeu.</string>
     <string name="display_filter_game_profile">Profil %1$s utilisé : %2$s</string>
     <string name="display_filter_default_profile">Profil par défaut utilisé : %1$s</string>
+    <string name="theme_custom_rgb">Mode RGB</string>
+    <string name="theme_custom_rgb_hint">Fait défiler les couleurs principale et de mise en évidence dans tout l’arc-en-ciel.</string>
+    <string name="theme_custom_rgb_locked">Contrôlé par le mode RGB lorsqu’il est activé.</string>
 </resources>

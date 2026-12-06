@@ -4235,4 +4235,7 @@
     <string name="glasses_show_shortcut_hint">Mostra il pulsante mobile Smart Glasses sopra il gioco.</string>
     <string name="display_filter_game_profile">Profilo %1$s in uso: %2$s</string>
     <string name="display_filter_default_profile">Profilo predefinito in uso: %1$s</string>
+    <string name="theme_custom_rgb">Modalità RGB</string>
+    <string name="theme_custom_rgb_hint">Alterna i colori principale e di evidenziazione lungo tutto l’arcobaleno.</string>
+    <string name="theme_custom_rgb_locked">Controllato dalla modalità RGB quando è attiva.</string>
 </resources>

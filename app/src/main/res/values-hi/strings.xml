@@ -4196,4 +4196,7 @@
     <string name="glasses_show_shortcut_hint">गेम के ऊपर तैरता हुआ Smart Glasses बटन दिखाएँ।</string>
     <string name="display_filter_game_profile">%1$s प्रोफ़ाइल का उपयोग: %2$s</string>
     <string name="display_filter_default_profile">डिफ़ॉल्ट प्रोफ़ाइल का उपयोग: %1$s</string>
+    <string name="theme_custom_rgb">RGB मोड</string>
+    <string name="theme_custom_rgb_hint">मुख्य और हाइलाइट रंगों को इंद्रधनुष के रंगों में बदलता है।</string>
+    <string name="theme_custom_rgb_locked">सक्रिय रहने पर RGB मोड द्वारा नियंत्रित।</string>
 </resources>

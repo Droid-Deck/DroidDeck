@@ -4276,4 +4276,7 @@
     <string name="glasses_show_shortcut_hint">Zobrazit plovoucí tlačítko Smart Glasses nad hrou.</string>
     <string name="display_filter_game_profile">Používá se profil %1$s: %2$s</string>
     <string name="display_filter_default_profile">Používá se výchozí profil: %1$s</string>
+    <string name="theme_custom_rgb">Režim RGB</string>
+    <string name="theme_custom_rgb_hint">Mění hlavní barvu a barvu zvýraznění v celém spektru duhy.</string>
+    <string name="theme_custom_rgb_locked">Při zapnutí je řízeno režimem RGB.</string>
 </resources>

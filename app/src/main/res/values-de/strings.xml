@@ -4196,4 +4196,7 @@
     <string name="glasses_show_shortcut_hint">Die schwebende Smart-Glasses-Schaltfläche über dem Spiel anzeigen.</string>
     <string name="display_filter_game_profile">Profil %1$s wird verwendet: %2$s</string>
     <string name="display_filter_default_profile">Standardprofil wird verwendet: %1$s</string>
+    <string name="theme_custom_rgb">RGB-Modus</string>
+    <string name="theme_custom_rgb_hint">Lässt die Haupt- und Akzentfarbe durch das gesamte Farbspektrum wechseln.</string>
+    <string name="theme_custom_rgb_locked">Bei aktiviertem RGB-Modus gesteuert.</string>
 </resources>

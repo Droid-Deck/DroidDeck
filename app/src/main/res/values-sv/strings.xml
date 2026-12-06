@@ -4196,4 +4196,7 @@
     <string name="glasses_show_shortcut_hint">Visa den flytande Smart Glasses-knappen ovanpå spelet.</string>
     <string name="display_filter_game_profile">Använder profilen %1$s: %2$s</string>
     <string name="display_filter_default_profile">Använder standardprofilen: %1$s</string>
+    <string name="theme_custom_rgb">RGB-läge</string>
+    <string name="theme_custom_rgb_hint">Växlar huvudfärgen och markeringsfärgen genom regnbågens färger.</string>
+    <string name="theme_custom_rgb_locked">Styrs av RGB-läget när det är aktiverat.</string>
 </resources>

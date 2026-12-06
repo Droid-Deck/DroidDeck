@@ -4196,4 +4196,7 @@
     <string name="glasses_show_shortcut_hint">Εμφάνιση του αιωρούμενου κουμπιού Smart Glasses πάνω από το παιχνίδι.</string>
     <string name="display_filter_game_profile">Χρήση προφίλ %1$s: %2$s</string>
     <string name="display_filter_default_profile">Χρήση προεπιλεγμένου προφίλ: %1$s</string>
+    <string name="theme_custom_rgb">Λειτουργία RGB</string>
+    <string name="theme_custom_rgb_hint">Εναλλάσσει το βασικό χρώμα και το χρώμα επισήμανσης σε όλο το ουράνιο τόξο.</string>
+    <string name="theme_custom_rgb_locked">Ελέγχεται από τη λειτουργία RGB όταν είναι ενεργή.</string>
 </resources>

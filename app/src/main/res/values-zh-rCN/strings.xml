@@ -4164,4 +4164,7 @@
     <string name="glasses_show_shortcut_hint">在游戏画面上显示悬浮的 Smart Glasses 按钮。</string>
     <string name="display_filter_game_profile">正在使用 %1$s 配置：%2$s</string>
     <string name="display_filter_default_profile">正在使用默认配置：%1$s</string>
+    <string name="theme_custom_rgb">RGB 模式</string>
+    <string name="theme_custom_rgb_hint">让主色和强调色循环显示彩虹色谱。</string>
+    <string name="theme_custom_rgb_locked">启用时由 RGB 模式控制。</string>
 </resources>
