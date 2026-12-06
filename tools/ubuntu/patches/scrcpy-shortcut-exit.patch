@@ -1,0 +1,95 @@
+--- a/server/src/main/java/com/genymobile/scrcpy/control/Controller.java
++++ b/server/src/main/java/com/genymobile/scrcpy/control/Controller.java
+@@ -691,6 +691,9 @@
+
+         Ln.i("Starting app \"" + app.getName() + "\" [" + app.getPackageName() + "] on display " + startAppDisplayId + "...");
+         Device.startApp(app.getPackageName(), startAppDisplayId, forceStopBeforeStart);
++        if (displayId == Device.DISPLAY_ID_NONE && Build.VERSION.SDK_INT >= AndroidVersions.API_35_ANDROID_15) {
++            AndroidShortcutMonitor.start(startAppDisplayId);
++        }
+     }
+
+     private int getStartAppDisplayId() {
+--- /dev/null
++++ b/server/src/main/java/com/genymobile/scrcpy/control/AndroidShortcutMonitor.java
+@@ -0,0 +1,80 @@
++package com.genymobile.scrcpy.control;
++
++import com.genymobile.scrcpy.device.Device;
++import com.genymobile.scrcpy.util.Ln;
++
++import android.os.Handler;
++import android.os.Looper;
++
++import java.lang.reflect.Field;
++import java.lang.reflect.Method;
++import java.util.List;
++
++final class AndroidShortcutMonitor implements Runnable {
++    private static final int ACTIVITY_TYPE_HOME = 2;
++    private static final long POLL_MS = 1000;
++
++    private final Handler handler = new Handler(Looper.getMainLooper());
++    private final int displayId;
++    private final Object manager;
++    private final Method getTasks;
++    private final Field topActivity;
++    private final Field activityType;
++    private final Field visible;
++    private boolean opened;
++    private int emptyPolls;
++
++    static void start(int displayId) {
++        try {
++            AndroidShortcutMonitor monitor = new AndroidShortcutMonitor(displayId);
++            monitor.handler.post(monitor);
++        } catch (ReflectiveOperationException e) {
++            Ln.w("Could not watch Android shortcut tasks", e);
++        }
++    }
++
++    private AndroidShortcutMonitor(int displayId) throws ReflectiveOperationException {
++        this.displayId = displayId;
++        Class<?> taskManager = Class.forName("android.app.ActivityTaskManager");
++        Class<?> service = Class.forName("android.app.IActivityTaskManager");
++        Class<?> task = Class.forName("android.app.TaskInfo");
++        manager = taskManager.getMethod("getService").invoke(null);
++        getTasks = service.getMethod("getAllRootTaskInfosOnDisplay", int.class);
++        topActivity = task.getField("topActivity");
++        activityType = task.getField("topActivityType");
++        visible = task.getField("isVisible");
++    }
++
++    private boolean hasVisibleApp() throws ReflectiveOperationException {
++        for (Object task : (List<?>) getTasks.invoke(manager, displayId)) {
++            if (visible.getBoolean(task) && topActivity.get(task) != null && activityType.getInt(task) != ACTIVITY_TYPE_HOME) {
++                return true;
++            }
++        }
++        return false;
++    }
++
++    @Override
++    public void run() {
++        try {
++            if (!Device.isScreenOn(0)) {
++                emptyPolls = 0;
++            } else if (hasVisibleApp()) {
++                opened = true;
++                emptyPolls = 0;
++            } else if (++emptyPolls >= (opened ? 3 : 15)) {
++                if (opened) {
++                    Ln.i("DroidDeck Android shortcut ended");
++                } else {
++                    Ln.w("Android shortcut did not open a visible activity");
++                }
++                handler.getLooper().quitSafely();
++                return;
++            }
++        } catch (ReflectiveOperationException e) {
++            Ln.w("Could not watch Android shortcut tasks", e);
++            return;
++        }
++        handler.postDelayed(this, POLL_MS);
++    }
++}

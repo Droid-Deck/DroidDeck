@@ -34,8 +34,26 @@ jobs:
           retention-days: 7
           compression-level: 0
           path: out/debs/
+  scrcpy-server:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: |
+          sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+          tools/ubuntu/build-scrcpy-server.sh out/scrcpy-server.jar
+      - uses: actions/upload-artifact@v4
+        with:
+          name: droiddeck-scrcpy-server
+          path: out/scrcpy-server.jar
   rootfs:
-    needs: debs
+    needs: [debs, scrcpy-server]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 120
     steps:
@@ -46,6 +64,10 @@ jobs:
         with:
           name: ubuntu-runtime-debs
           path: out/debs
+      - uses: actions/download-artifact@v4
+        with:
+          name: droiddeck-scrcpy-server
+          path: out/server
       - uses: actions/create-github-app-token@v2
         id: components-token
         if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
@@ -68,7 +90,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq && sudo apt-get install -y -qq zstd gpgv ubuntu-keyring >/dev/null
           tag='${{ inputs.tag }}'
-          tools/ubuntu/build.sh out/debs out "${tag:-ubuntu-dev}"
+          tools/ubuntu/build.sh out/debs out "${tag:-ubuntu-dev}" out/server/scrcpy-server.jar
       - uses: actions/upload-artifact@v4
         with:
           name: ubuntu-runtime
