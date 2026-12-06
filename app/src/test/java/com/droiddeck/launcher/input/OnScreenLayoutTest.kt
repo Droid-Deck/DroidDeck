@@ -559,7 +559,11 @@ class OnScreenLayoutTest {
         for ((id, old) in reference) {
             val now = actual.getValue(id)
             if (old.kind != InputElementKind.STICK) {
-                assertEquals(old, now)
+                assertEquals(old.copy(x = now.x, y = now.y, width = now.width, height = now.height), now)
+                assertEquals(old.x, now.x, .0001f)
+                assertEquals(old.y, now.y, .0001f)
+                assertEquals(old.width, now.width, .0001f)
+                assertEquals(old.height, now.height, .0001f)
                 continue
             }
             assertEquals(old.width * .88f, now.width, .0001f)
