@@ -20,6 +20,7 @@ object RedmagicPerformance {
     private const val STATE = "redmagic-performance-state"
     private const val APPLIED = "applied"
     private const val PREVIOUS = "previous"
+    private const val WROTE = "wrote"
     private val SAFE = Regex("[A-Za-z0-9_.+,-]+")
     private val VALUE = Regex("[0-9]{1,5}")
 
@@ -86,6 +87,9 @@ object RedmagicPerformance {
 
     internal fun heldBack(read: Read, pkg: String, value: String): Boolean =
         inDiablo(read.diablo, pkg) && entry(read.list, pkg).let { it != null && it != value }
+
+    internal fun pickedElsewhere(read: Read, pkg: String, wrote: String?, previous: String): Boolean =
+        wrote != null && entry(read.list, pkg).let { it != null && it != wrote && it != previous }
 
     /** What REDMAGIC holds for an app, read back to show in the in-game menu. */
     sealed interface AppMode {
@@ -156,10 +160,14 @@ object RedmagicPerformance {
                 Log.i(TAG, "Diablo is on; the mode is left alone")
                 return
             }
-            if (!state(app).getBoolean(APPLIED, false)) {
-                check(state(app).edit().putBoolean(APPLIED, true).putString(PREVIOUS, current).commit()) { "previous mode not saved" }
+            val saved = state(app)
+            val owed = saved.getString(PREVIOUS, null)
+            val repicked = owed != null && pickedElsewhere(read, app.packageName, saved.getString(WROTE, null), owed)
+            if (!saved.getBoolean(APPLIED, false) || repicked) {
+                check(saved.edit().putBoolean(APPLIED, true).putString(PREVIOUS, current).commit()) { "previous mode not saved" }
             }
             change(read, app.packageName, mode.toString())?.let { WirelessAdbFix.shell(app, writeCommand(it)) }
+            state(app).edit().putString(WROTE, mode.toString()).commit()
         }.onSuccess { Log.i(TAG, "performance mode $mode while this game runs") }
             .onFailure {
                 wanted = null
@@ -171,15 +179,17 @@ object RedmagicPerformance {
     private fun restore(app: Context) {
         if (!state(app).getBoolean(APPLIED, false)) return
         val previous = state(app).getString(PREVIOUS, null)
+        val wrote = state(app).getString(WROTE, null)
         runCatching {
-            if (previous != null) {
-                val read = parse(WirelessAdbFix.shell(app, readCommand())) ?: error("the mode list could not be read")
-                check(!heldBack(read, app.packageName, previous)) { "Diablo is on" }
-                change(read, app.packageName, previous)?.let { WirelessAdbFix.shell(app, writeCommand(it)) }
-            }
-        }.onSuccess {
-            state(app).edit().putBoolean(APPLIED, false).remove(PREVIOUS).commit()
-            Log.i(TAG, "performance mode put back (${previous ?: "unchanged"})")
+            if (previous == null) return@runCatching false
+            val read = parse(WirelessAdbFix.shell(app, readCommand())) ?: error("the mode list could not be read")
+            if (pickedElsewhere(read, app.packageName, wrote, previous)) return@runCatching false
+            check(!heldBack(read, app.packageName, previous)) { "Diablo is on" }
+            change(read, app.packageName, previous)?.let { WirelessAdbFix.shell(app, writeCommand(it)) }
+            true
+        }.onSuccess { putBack ->
+            state(app).edit().putBoolean(APPLIED, false).remove(PREVIOUS).remove(WROTE).commit()
+            Log.i(TAG, if (putBack) "performance mode put back ($previous)" else "performance mode left as it is")
         }.onFailure { Log.w(TAG, "mode not put back yet: ${it.message}") }
     }
 }
