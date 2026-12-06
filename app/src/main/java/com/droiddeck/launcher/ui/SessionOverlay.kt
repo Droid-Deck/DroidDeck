@@ -283,6 +283,7 @@ class DrawerActions(
     val touchAuto: String,
     val pen: SessionPrefs.Pen? = null,
     val onPen: (key: String, value: String) -> Unit = { _, _ -> },
+    val onPenPalm: (Boolean) -> Unit = {},
     val fexPreset: String,
     val upscaler: Int = 0,
     val upscaleSharpness: Int = 75,
@@ -882,7 +883,7 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
                 a.directHoldBehavior, chipModifier = track("long-press"), onPick = a.onDirectHoldBehavior)
         }
     }
-    a.pen?.let { PenSettingsGroup(host, it, track = track, onPick = a.onPen) }
+    a.pen?.let { PenSettingsGroup(host, it, track = track, onPick = a.onPen, onPalm = a.onPenPalm) }
     SettingsGroup(stringResource(R.string.drawer_section_mouse), key = "controller-mouse",
         detail = "${stringResource(R.string.drawer_evdev_mouse)} ${if (a.evdevMouse) on else off}") {
         ToggleRow(host, "evdev-mouse", stringResource(R.string.drawer_evdev_mouse), null, a.evdevMouse,
