@@ -15,6 +15,7 @@ curl -fsSL --retry 3 --proto '=https' -o "$work/source.tar.gz" \
 echo "03b72d1f71ca7783cff2995ca7cd8c67b9b75038a3cc35e443a1913e951b49dd  $work/source.tar.gz" | sha256sum -c -
 tar xzf "$work/source.tar.gz" -C "$work" --strip-components=1
 git -C "$work" apply "$here/patches/scrcpy-display-focus.patch"
+git -C "$work" apply "$here/patches/scrcpy-shortcut-exit.patch"
 src=$work/server/src/main
 mkdir -p "$work/generated/com/genymobile/scrcpy" "$work/classes" "$(dirname "$out")"
 for file in "$src"/aidl/android/*/*.aidl; do
