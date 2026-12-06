@@ -24,16 +24,19 @@ object DirectControllerSwitch {
         }
     }.getOrNull()
 
+    /** One request after another, in call order: the last switch sets both the live mode and the saved choice. */
+    private val queue = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "dd-directcontroller") }
+
     /** Switches the running game now and remembers the choice for its next start. */
     fun set(context: Context, on: Boolean) {
         val app = context.applicationContext
-        Thread {
+        queue.execute {
             runCatching { file(app).takeIf { it.isFile }?.writeText(if (on) "1\n" else "0\n") }
             val scope = NoSteamLaunch.scopeOf(SessionState.program, SessionState.programArgs) { NoSteamLaunch.battleNetTitleScope(app, it) }
             if (!scope.isNullOrEmpty() && GameEnvironment.validScope(scope)) runCatching {
                 GameEnvironmentStore.setGameDirectController(app, scope, on)
             }
-        }.start()
+        }
     }
 
     /** A session starts without the file: only a launch that uses dd-directcontroller writes it again. */

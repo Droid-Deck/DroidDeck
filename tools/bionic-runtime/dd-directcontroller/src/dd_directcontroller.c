@@ -890,7 +890,9 @@ DWORD WINAPI XInputSetState(DWORD dwUserIndex, DDC_VIBRATION *pVibration) {
     if (changed || first) {
         rumble_wake();
         if (!__atomic_load_n(&g_rumble.wake, __ATOMIC_ACQUIRE) && conn && fwd_ready()) {
-            DDC_VIBRATION v = {l, r}; /* no worker: Wine's own synchronous way */
+            /* no worker: Wine's own synchronous way; XInputEnable reaches Wine's xinput too, which holds the
+             * speeds while disabled and sends the latest again when enabled */
+            DDC_VIBRATION v = {l, r};
             g_fwd.set_state(dwUserIndex, &v);
         }
     }
@@ -904,7 +906,11 @@ void WINAPI XInputEnable(BOOL enable) {
         return;
     }
     HANDLE w = __atomic_load_n(&g_rumble.wake, __ATOMIC_ACQUIRE);
-    if (was != (enable ? 1 : 0) && w) SetEvent(w);
+    if (w) {
+        if (was != (enable ? 1 : 0)) SetEvent(w);
+    } else if (__atomic_load_n(&g_fwd.ok, __ATOMIC_ACQUIRE)) {
+        g_fwd.enable(enable ? TRUE : FALSE); /* no worker: Wine's xinput stops and resumes the motors */
+    }
 }
 
 static void fill_caps(DDC_CAPABILITIES *c) {
