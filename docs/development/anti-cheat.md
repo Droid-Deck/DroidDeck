@@ -24,7 +24,9 @@ every tool in `compatibilitytools.d`) check each `run` and `waitforexitandrun` b
 
 Without the x86-64 tool or the runtime files the launch stays on ARM64 and the launcher logs why.
 `DROIDDECK_ANTICHEAT=off` in the game's launch options keeps it on ARM64. Picking the x86-64 tool for a
-game in Steam always runs it under FEX.
+game in Steam always runs it under FEX. When that game has anti-cheat files, the wrapper sets the runtime the
+same way as routing does. Proton's own lookup cannot set it here: the x86-64 `lsteamclient` cannot reach the
+ARM64 Steam client (`steamclient_init_registry Failed to connect to Steam`).
 
 ## Why the x86-64 build needs its own Wine patches
 
