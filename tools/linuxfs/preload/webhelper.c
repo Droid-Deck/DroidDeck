@@ -108,9 +108,9 @@ char *const *dd_webhelper_argv(const char *path, char *const argv[], char *const
   if (!spec || !*spec) spec = WEBHELPER_DEFAULT;
   const char *trace = getenv("DD_WEBHELPER_TRACE");
   int tracing = trace && !strcmp(trace, "1");
-  if (tracing) fprintf(stderr, "[DroidDeck webhelper] matched path=%s args=%s\\n", path, spec);
+  if (tracing) fprintf(stderr, "[DroidDeck webhelper] matched path=%s args=%s\n", path, spec);
   if (!strcmp(spec, "stock")) {
-    if (tracing) fprintf(stderr, "[DroidDeck webhelper] unchanged=stock\\n");
+    if (tracing) fprintf(stderr, "[DroidDeck webhelper] unchanged=stock\n");
     return argv;
   }
 
@@ -152,6 +152,6 @@ char *const *dd_webhelper_argv(const char *path, char *const argv[], char *const
   if (enable && (flag = malloc(strlen(enable) + 19))) out[n++] = strcat(strcpy(flag, "--enable-features="), enable);
   if (disable && (flag = malloc(strlen(disable) + 20))) out[n++] = strcat(strcpy(flag, "--disable-features="), disable);
   out[n] = NULL;
-  if (tracing) fprintf(stderr, "[DroidDeck webhelper] applied=1\\n");
+  if (tracing) fprintf(stderr, "[DroidDeck webhelper] applied=1\n");
   return out;
 }
