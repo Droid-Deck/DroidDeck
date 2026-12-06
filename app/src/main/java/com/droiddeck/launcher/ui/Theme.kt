@@ -238,33 +238,32 @@ fun DroidDeckTheme(theme: String? = null, appScale: Int = AppUiPrefs.DEFAULT_SCA
     val context = LocalContext.current
     remember(context) { Themes.loadGradient(context) }
     val id = theme ?: SessionPrefs.theme(context)
-    if (id == Themes.INNER_GAMER) {
-        InnerGamerTheme(Themes.rgbSpeed, appScale, frost, content)
+    val solid = if (id == Themes.INNER_GAMER) {
+        rememberInnerGamerPalette(Themes.rgbSpeed)
     } else {
-        DroidDeckThemePalette(Themes.byId(id), appScale, frost, content)
+        Themes.byId(id)
     }
+    DroidDeckThemePalette(solid, appScale, frost, content)
 }
 
 @Composable
-private fun InnerGamerTheme(speed: Int, appScale: Int, frost: FrostChoice?, content: @Composable () -> Unit) {
-    key(speed) {
-        val start = remember { Themes.rgbHue }
-        val animatedHue by rememberInfiniteTransition(label = "innerGamer").animateFloat(
-            start, start + 360f,
-            infiniteRepeatable(
-                tween(Themes.rgbCycleMillis(speed).coerceAtLeast(1), easing = LinearEasing),
-                RepeatMode.Restart,
-            ),
-            label = "hue",
-        )
-        val steppedHue by remember {
-            derivedStateOf {
-                ((animatedHue % 360f) / Themes.RGB_HUE_STEP).toInt() * Themes.RGB_HUE_STEP
-            }
+private fun rememberInnerGamerPalette(speed: Int): Palette = key(speed) {
+    val start = remember { Themes.rgbHue }
+    val animatedHue by rememberInfiniteTransition(label = "innerGamer").animateFloat(
+        start, start + 360f,
+        infiniteRepeatable(
+            tween(Themes.rgbCycleMillis(speed).coerceAtLeast(1), easing = LinearEasing),
+            RepeatMode.Restart,
+        ),
+        label = "hue",
+    )
+    val steppedHue by remember {
+        derivedStateOf {
+            ((animatedHue % 360f) / Themes.RGB_HUE_STEP).toInt() * Themes.RGB_HUE_STEP
         }
-        SideEffect { Themes.moveRgbHue(steppedHue) }
-        DroidDeckThemePalette(Themes.innerGamer(steppedHue), appScale, frost, content)
     }
+    SideEffect { Themes.moveRgbHue(steppedHue) }
+    Themes.innerGamer(steppedHue)
 }
 
 @Composable
