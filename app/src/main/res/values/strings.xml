@@ -83,6 +83,8 @@
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG Adaptive %1$d</string>
     <string name="lsfg_needs_steam">Needs Lossless Scaling on Steam</string>
+    <string name="frame_gen_gpu_priority">GPU priority</string>
+    <string name="frame_gen_gpu_priority_hint">Puts the compositor\'s GPU work, frame generation included, ahead of the game\'s. Applies after DroidDeck restarts.</string>
     <string name="lsfg_problem_failed">LSFG could not prepare its shaders from Lossless.dll</string>
     <string name="hud_fg_unsupported">%1$s: unsupported</string>
     <string name="hud_fg_failed">%1$s: engine failed</string>

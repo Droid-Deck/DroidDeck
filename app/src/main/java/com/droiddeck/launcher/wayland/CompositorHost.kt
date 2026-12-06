@@ -83,6 +83,7 @@ object CompositorHost {
             return false
         }
         com.droiddeck.launcher.gpu.TpUbwcHint.applyToProcess(context)
+        WaylandCompositor.nativeSetCompositorGpuPriority(com.droiddeck.launcher.gpu.FrameGen.gpuPriorityEnabled(context))
         WaylandCompositor.nativeStartWithSurface(
             surface, xdgRuntimeDir, driverPath, libraryName, nativeLibDir,
             SessionPrefs.displayDriverFromAuto(context),
