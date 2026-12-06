@@ -26,6 +26,7 @@ import java.nio.channels.SeekableByteChannel
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.StandardOpenOption
@@ -222,7 +223,7 @@ internal object EnhancedSessionLogShare {
             Category.values().map { category ->
                 val budget = budgets.getValue(category)
                 val records = ArrayList<Record>()
-                val selected = candidates.filter { it.category == category }
+                val selected = candidates.filter { it.category == category }.sortedBy(::sharePriority)
                 val zip = File(out, "DroidDeck-${folder.name}-${category.suffix}.zip")
                 ZipOutputStream(zip.outputStream().buffered()).use { archive ->
                     val names = HashSet<String>()
@@ -838,7 +839,16 @@ internal object EnhancedSessionLogShare {
             val prefixes = compatdata.listFiles() ?: run { partial = true; emptyArray() }
             prefixes.filter { !Files.isSymbolicLink(it.toPath()) }.mapNotNull { prefix ->
                 val appId = steamAppId(prefix.name) ?: return@mapNotNull null
-                val root = File(prefix, EAC_LOG_DIR).takeIf { it.isDirectory } ?: return@mapNotNull null
+                val root = File(prefix, EAC_LOG_DIR)
+                val directory = try {
+                    Files.readAttributes(root.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).isDirectory
+                } catch (_: NoSuchFileException) {
+                    false
+                } catch (_: Exception) {
+                    partial = true
+                    false
+                }
+                if (!directory) return@mapNotNull null
                 val base = "$appId/library${library + 1}"
                 val key = base.takeIf { seen.add(it) } ?: "$base-${prefix.name}".takeIf { seen.add(it) }
                 if (key != null) key to root else { partial = true; null }

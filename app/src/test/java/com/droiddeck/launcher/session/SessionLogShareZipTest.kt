@@ -249,6 +249,33 @@ class SessionLogShareZipTest {
         }
     }
 
+    @Test fun aPrefixThatDeniesTheAntiCheatFolderIsRecordedAsADiscoveryFailure() {
+        assumeFilePermissionsEnforced()
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val session = File(LinuxRuntime.logDir(app), "2026-12-05-12-steam").apply { mkdirs() }
+        val out = File(app.getExternalFilesDir(null), "agent-logs/anticheat-denied")
+        val compatdata = File(SessionPrefs.steamRoot(app, SessionPrefs.activeSteamClientArch(app)), "steamapps/compatdata")
+        val prefix = File(compatdata, "976731")
+        val users = File(prefix, "pfx/drive_c/users").apply { mkdirs() }
+        try {
+            File(session, "session.log").writeText("booted\n")
+            assertTrue(users.setExecutable(false, false))
+            val zip = EnhancedSessionLogShare.createLegacy(app, session, outputDirectory = out)!!
+            ZipFile(zip).use { archive ->
+                val manifest = JSONObject(archive.getInputStream(archive.getEntry("diagnostics-manifest.json")).bufferedReader().readText())
+                val entries = manifest.getJSONArray("entries")
+                val reasons = (0 until entries.length()).map { entries.getJSONObject(it) }
+                    .filter { it.optString("origin") == "discovery" }.map { it.optString("reason") }
+                assertTrue(reasons.toString(), "filesystem-error" in reasons)
+            }
+        } finally {
+            users.setExecutable(true, false)
+            out.deleteRecursively()
+            session.deleteRecursively()
+            prefix.deleteRecursively()
+        }
+    }
+
     @Test fun everyTextFileInTheZipIsScrubbedAndTheStoresAndToolsLogsComeAlong() {
         val logs = LinuxRuntime.logDir(app)
         val session = File(logs, "2026-10-08-01-steam").apply { mkdirs() }
