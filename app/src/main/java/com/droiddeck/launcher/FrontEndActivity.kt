@@ -52,6 +52,7 @@ import com.droiddeck.launcher.ui.ComponentsPage
 import com.droiddeck.launcher.session.GameSaves
 import com.droiddeck.launcher.session.SessionLogShare
 import com.droiddeck.launcher.session.SessionPaths
+import com.droiddeck.launcher.session.FullscreenMode
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.SteamRepair
 import com.droiddeck.launcher.session.LaunchCoordinator
@@ -190,9 +191,6 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var gamescopeRealtime by mutableStateOf(false)
     private var paceCores by mutableStateOf(true)
     private var gpuClockPin by mutableStateOf(false)
-    private var prootNoSeccomp by mutableStateOf(false)
-    private var prootFastPath by mutableStateOf(true)
-    private var nativeUserland by mutableStateOf(true)
     private var desktopAsUser by mutableStateOf(false)
     private var cursorComposite by mutableStateOf(true)
     private var guestHostname by mutableStateOf(SessionPrefs.DEFAULT_GUEST_HOSTNAME)
@@ -208,7 +206,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var orientation by mutableStateOf(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
     private var launcherOrientation by mutableStateOf(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER)
     private var homePage by mutableStateOf(com.droiddeck.launcher.core.AppUiPrefs.HOME_PAGE_STEAM)
-    private var launcherFullscreen by mutableStateOf(true)
+    private var launcherFullscreenMode by mutableStateOf(FullscreenMode.ALWAYS)
+    private var sessionFullscreenMode by mutableStateOf(FullscreenMode.ALWAYS)
     private var launcherFrost by mutableStateOf(false)
     private var frostWallpaper by mutableStateOf(true)
     private var frostCards by mutableStateOf(true)
@@ -1366,8 +1365,12 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         orientation = SessionPrefs.orientation(this)
         launcherOrientation = com.droiddeck.launcher.core.AppUiPrefs.orientation(this)
         requestedOrientation = launcherOrientation
+        launcherFullscreenMode = SessionPrefs.launcherFullscreenMode(this)
+        sessionFullscreenMode = SessionPrefs.sessionFullscreenMode(this)
+        applyLauncherFullscreen()
         homePage = com.droiddeck.launcher.core.AppUiPrefs.homePage(this)
-        launcherFullscreen = SessionPrefs.launcherFullscreen(this)
+        launcherFullscreenMode = SessionPrefs.launcherFullscreenMode(this)
+        sessionFullscreenMode = SessionPrefs.sessionFullscreenMode(this)
         launcherFrost = SessionPrefs.launcherFrost(this)
         frostWallpaper = SessionPrefs.frostWallpaper(this)
         frostCards = SessionPrefs.frostCards(this)
@@ -1482,7 +1485,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         orientation = orientation,
                         launcherOrientation = launcherOrientation,
                         homePage = homePage,
-                        launcherFullscreen = launcherFullscreen,
+                        launcherFullscreenMode = launcherFullscreenMode,
+                        sessionFullscreenMode = sessionFullscreenMode,
                         launcherFrost = launcherFrost,
                         frostWallpaper = frostWallpaper,
                         frostCards = frostCards,
@@ -1758,13 +1762,14 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                                 }
                             }, "delete-session-logs").start()
                         },
-                        onClearLogs = {
+                        onClearLogs = { done ->
                             Thread({
                                 val cleared = runCatching { SessionArtifacts.clearAll(this) }.getOrDefault(0)
                                 ui.post {
                                     android.widget.Toast.makeText(this,
                                         if (cleared == 0) getString(R.string.main_no_logs_to_clear) else resources.getQuantityString(R.plurals.main_logs_cleared, cleared, cleared),
                                         android.widget.Toast.LENGTH_SHORT).show()
+                                    done()
                                 }
                             }, "clear-logs").start()
                         },
@@ -1816,10 +1821,14 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                             homePage = value
                         },
                         onControllerHaptics = { on -> SessionPrefs.setControllerHaptics(this, on); controllerHaptics = on },
-                        onLauncherFullscreen = { on ->
-                            SessionPrefs.setLauncherFullscreen(this, on)
-                            launcherFullscreen = on
+                        onLauncherFullscreenMode = { mode ->
+                            SessionPrefs.setLauncherFullscreenMode(this, mode)
+                            launcherFullscreenMode = mode
                             applyLauncherFullscreen()
+                        },
+                        onSessionFullscreenMode = { mode ->
+                            SessionPrefs.setSessionFullscreenMode(this, mode)
+                            sessionFullscreenMode = mode
                         },
                         onLauncherFrost = { on ->
                             SessionPrefs.setLauncherFrost(this, on)
@@ -2152,7 +2161,13 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private fun frostShown(): Boolean =
         launcherFrost && frostWallpaper && frost.prepared && frost.available && theme != com.droiddeck.launcher.ui.Themes.TRUE_BLACK
 
-    private fun applyLauncherFullscreen() {
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyLauncherFullscreen(newConfig)
+    }
+
+    private fun applyLauncherFullscreen(config: android.content.res.Configuration = resources.configuration) {
+        val launcherFullscreen = launcherFullscreenMode.hidesSystemBars(config.orientation)
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = if (launcherFullscreen) {
             (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
@@ -3107,7 +3122,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             fsyncFirst = fsyncFirst,
             gamescopeRealtime = gamescopeRealtime,
             gpuClockPin = gpuClockPin,
-            prootNoSeccomp = prootNoSeccomp, prootFastPath = prootFastPath, nativeUserland = nativeUserland, desktopAsUser = desktopAsUser, cursorComposite = cursorComposite,
+            nativeDesktopAvailable = com.droiddeck.launcher.runtime.NativeGuest.nextSession(this), desktopAsUser = desktopAsUser, cursorComposite = cursorComposite,
             guestHostname = guestHostname, phantomWarning = phantomWarning,
             onClientOverride = { on -> SessionPrefs.setClientCpusOverride(this, on); clientOverride = on },
             onPaceCores = { on -> SessionPrefs.setPaceCores(this, on); paceCores = on },
@@ -3121,9 +3136,6 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             onFsyncFirst = { on -> SessionPrefs.setFsyncFirst(this, on); fsyncFirst = on },
             onGamescopeRealtime = { on -> SessionPrefs.setGamescopeRealtime(this, on); gamescopeRealtime = on },
             onGpuClockPin = { on -> SessionPrefs.setGpuClockPin(this, on); gpuClockPin = on },
-            onProotNoSeccomp = { on -> SessionPrefs.setProotNoSeccomp(this, on); prootNoSeccomp = on },
-            onProotFastPath = { on -> SessionPrefs.setProotFastPath(this, on); prootFastPath = on },
-            onNativeUserland = { on -> SessionPrefs.setNativeUserland(this, on); nativeUserland = on },
             onDesktopAsUser = { on -> SessionPrefs.setDesktopAsUser(this, on); desktopAsUser = on },
             onCursorComposite = { on -> SessionPrefs.setCursorComposite(this, on); cursorComposite = on },
             onGuestHostname = { name -> SessionPrefs.setGuestHostname(this, name) },
@@ -3446,9 +3458,6 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         gamescopeRealtime = SessionPrefs.gamescopeRealtime(this)
         paceCores = SessionPrefs.paceCores(this)
         gpuClockPin = SessionPrefs.gpuClockPin(this)
-        prootNoSeccomp = SessionPrefs.prootNoSeccomp(this)
-        prootFastPath = SessionPrefs.prootFastPath(this)
-        nativeUserland = SessionPrefs.nativeUserland(this)
         desktopAsUser = SessionPrefs.desktopAsUser(this)
         cursorComposite = SessionPrefs.cursorComposite(this)
         guestHostname = SessionPrefs.guestHostname(this)

@@ -878,7 +878,6 @@
     <string name="setup_game_debug_logs_hint">Neem bij de volgende gamestart diagnostiek van Proton, Wine en graphics op. Kan de prestaties verlagen en meer opslag gebruiken.</string>
     <string name="setup_game_debug_logs_restart">Start deze sessie opnieuw om debuglogs van games op te slaan</string>
     <string name="setup_logging_update_failed">Kan logging niet bijwerken. Controleer de schakelaar en probeer het opnieuw.</string>
-    <string name="setup_agent_commands">Hulpmiddelen voor debuggen</string>
     <string name="setup_graphics_logs">Gedetailleerde grafische logboeken</string>
     <string name="setup_steam_gpu_drawing">Steam-interface: GPU-tekenen</string>
     <string name="setup_steam_gpu_drawing_hint">Met het Xclipse-driverpaar tekent Steam zijn pagina\'s in software (GPU-tekenen liet gebroken tegels zien). Schakel dit in voor een snellere Steam-interface als het op deze telefoon goed uitziet.</string>
@@ -2314,7 +2313,6 @@
     <string name="adbpair_waiting_text">Schakel draadloze foutopsporing in en tik vervolgens op “Apparaat koppelen met koppelcode”.</string>
     <string name="adbpair_waiting_long">Schakel draadloze foutopsporing in en tik vervolgens op “Apparaat koppelen met koppelcode”. Blijf in Instellingen: de code komt in deze melding.</string>
     <string name="adbpair_code_label">Koppelcode van 6 cijfers</string>
-    <string name="adbpair_code_hint">Tik op Code invoeren en typ de 6 cijfers die in Instellingen worden getoond.</string>
     <string name="adbpair_title_code">Voer de Wi-Fi-koppelcode in</string>
     <string name="adbpair_title_retry">Probeer de code opnieuw</string>
     <string name="adbpair_enter_code">Code invoeren</string>

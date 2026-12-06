@@ -890,7 +890,6 @@
     <string name="setup_game_debug_logs_hint">تضمين بيانات تشخيص Proton وWine والرسومات عند تشغيل اللعبة التالية. قد يقلّل الأداء ويستهلك مساحة تخزين أكبر.</string>
     <string name="setup_game_debug_logs_restart">أعِد تشغيل هذه الجلسة لحفظ سجلات تصحيح الألعاب</string>
     <string name="setup_logging_update_failed">تعذّر تحديث التسجيل. تحقّق من المفتاح وحاول مرة أخرى.</string>
-    <string name="setup_agent_commands">أدوات تصحيح الأخطاء</string>
     <string name="setup_graphics_logs">سجلات رسوميات مفصلة</string>
     <string name="setup_steam_gpu_drawing">واجهة Steam: الرسم عبر GPU</string>
     <string name="setup_steam_gpu_drawing_hint">مع زوج مشغّلات Xclipse، ترسم Steam صفحاتها برمجيًا (أظهر الرسم عبر GPU مربعات مشوهة). شغّله للحصول على واجهة Steam أسرع إذا بدت الصورة سليمة على هذا الهاتف.</string>
@@ -2418,7 +2417,6 @@
     <string name="adbpair_waiting_text">فعِّل تصحيح الأخطاء اللاسلكي، ثم اضغط على «إقران الجهاز برمز الإقران».</string>
     <string name="adbpair_waiting_long">فعِّل تصحيح الأخطاء اللاسلكي، ثم اضغط على «إقران الجهاز برمز الإقران». ابقَ في الإعدادات: يُكتب الرمز في هذا الإشعار.</string>
     <string name="adbpair_code_label">رمز الإقران المكوَّن من 6 أرقام</string>
-    <string name="adbpair_code_hint">اضغط على «إدخال الرمز» وأدخِل الأرقام الستة الظاهرة في الإعدادات.</string>
     <string name="adbpair_title_code">أدخِل رمز إقران Wi-Fi</string>
     <string name="adbpair_title_retry">أعِد تجربة الرمز</string>
     <string name="adbpair_enter_code">إدخال الرمز</string>

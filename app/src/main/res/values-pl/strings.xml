@@ -884,7 +884,6 @@
     <string name="setup_game_debug_logs_hint">Dołącz diagnostykę Proton, Wine i grafiki przy następnym uruchomieniu gry. Może obniżyć wydajność i zająć więcej miejsca.</string>
     <string name="setup_game_debug_logs_restart">Uruchom ponownie tę sesję, aby zapisywać logi debugowania gier</string>
     <string name="setup_logging_update_failed">Nie udało się zmienić logowania. Sprawdź przełącznik i spróbuj ponownie.</string>
-    <string name="setup_agent_commands">Narzędzia debugowania</string>
     <string name="setup_graphics_logs">Szczegółowe logi graficzne</string>
     <string name="setup_steam_gpu_drawing">Interfejs Steam: rysowanie przez GPU</string>
     <string name="setup_steam_gpu_drawing_hint">Z parą sterowników Xclipse Steam rysuje swoje strony programowo (rysowanie przez GPU dawało uszkodzone kafelki). Włącz, aby przyspieszyć interfejs Steam, jeśli na tym telefonie wygląda poprawnie.</string>
@@ -2366,7 +2365,6 @@
     <string name="adbpair_waiting_text">Włącz Debugowanie bezprzewodowe, a potem dotknij „Sparuj urządzenie za pomocą kodu parowania”.</string>
     <string name="adbpair_waiting_long">Włącz Debugowanie bezprzewodowe, a potem dotknij „Sparuj urządzenie za pomocą kodu parowania”. Pozostań w Ustawieniach: kod wpiszesz w tym powiadomieniu.</string>
     <string name="adbpair_code_label">6-cyfrowy kod parowania</string>
-    <string name="adbpair_code_hint">Dotknij „Wpisz kod” i podaj 6 cyfr widocznych w Ustawieniach.</string>
     <string name="adbpair_title_code">Wpisz kod parowania Wi-Fi</string>
     <string name="adbpair_title_retry">Spróbuj wpisać kod ponownie</string>
     <string name="adbpair_enter_code">Wpisz kod</string>

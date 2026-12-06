@@ -177,6 +177,7 @@ import com.droiddeck.launcher.gpu.ScreenEffectLooks
 import com.droiddeck.launcher.gpu.Cardboard
 import com.droiddeck.launcher.gpu.SteamVr
 import com.droiddeck.launcher.gpu.ScreenEffects
+import com.droiddeck.launcher.session.FullscreenMode
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.ComponentsManager
 import com.droiddeck.launcher.input.PC_KEY_GROUP_IDS
@@ -409,6 +410,8 @@ class DrawerActions(
     val paused: Boolean = false,
     val orientation: Int = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
     val onOrientation: (Int) -> Unit = {},
+    val fullscreenMode: FullscreenMode = FullscreenMode.ALWAYS,
+    val onFullscreenMode: (FullscreenMode) -> Unit = {},
     val onResume: () -> Unit = {},
     val onPipAutoEnter: (Boolean) -> Unit = {},
     val unfoldedControls: Boolean? = null,
@@ -1010,6 +1013,10 @@ private fun DrawerDisplayPage(host: MenuHost, a: DrawerActions, track: (String) 
         if (a.gameZoomAvailable) GameZoomRow(a.gameZoom, track, a.onGameZoom)
         ChoiceRow(host, "orientation", stringResource(R.string.setup_session_orientation), null,
             orientations, a.orientation, chipModifier = track("orientation"), onPick = a.onOrientation)
+        ChoiceRow(host, "session-fullscreen", stringResource(R.string.setup_session_fullscreen),
+            stringResource(R.string.setup_fullscreen_on),
+            FullscreenMode.entries.map { it to stringResource(it.label) }, a.fullscreenMode,
+            chipModifier = track("session-fullscreen"), onPick = a.onFullscreenMode)
         if (a.steam) PicturePositionRow(host, a.picturePosition, track("picture-position"), onPick = a.onPicturePosition)
     }
     val filters = SessionPrefs.upscalerChoices(LocalContext.current)

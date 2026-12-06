@@ -875,7 +875,6 @@
     <string name="setup_game_debug_logs_hint">다음 게임 실행 시 Proton, Wine 및 그래픽 진단 정보를 포함합니다. 성능이 저하되고 저장 공간을 더 사용할 수 있습니다.</string>
     <string name="setup_game_debug_logs_restart">게임 디버그 로그를 저장하려면 이 세션을 다시 시작하세요</string>
     <string name="setup_logging_update_failed">로깅을 업데이트할 수 없습니다. 스위치를 확인하고 다시 시도하세요.</string>
-    <string name="setup_agent_commands">디버깅 도구</string>
     <string name="setup_graphics_logs">상세 그래픽 로그</string>
     <string name="setup_steam_gpu_drawing">Steam 인터페이스: GPU 렌더링</string>
     <string name="setup_steam_gpu_drawing_hint">Xclipse 드라이버 조합에서는 Steam 페이지를 소프트웨어로 그립니다(GPU 렌더링에서는 타일이 깨져 보였습니다). 이 기기에서 정상적으로 보인다면 더 빠른 Steam 인터페이스를 위해 켜세요.</string>
@@ -2289,7 +2288,6 @@
     <string name="adbpair_waiting_text">무선 디버깅을 켠 다음 “페어링 코드로 기기 페어링”을 탭하세요.</string>
     <string name="adbpair_waiting_long">무선 디버깅을 켠 다음 “페어링 코드로 기기 페어링”을 탭하세요. 코드는 이 알림에 입력하므로 설정 화면에 머물러 있으세요.</string>
     <string name="adbpair_code_label">6자리 페어링 코드</string>
-    <string name="adbpair_code_hint">\"코드 입력\"을 탭하고 설정에 표시된 6자리 숫자를 입력하세요.</string>
     <string name="adbpair_title_code">Wi-Fi 페어링 코드 입력</string>
     <string name="adbpair_title_retry">코드를 다시 입력하세요</string>
     <string name="adbpair_enter_code">코드 입력</string>

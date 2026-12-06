@@ -881,7 +881,6 @@
     <string name="setup_game_debug_logs_hint">Includi la diagnostica di Proton, Wine e grafica al prossimo avvio di un gioco. Può ridurre le prestazioni e occupare più spazio.</string>
     <string name="setup_game_debug_logs_restart">Riavvia questa sessione per salvare i log di debug dei giochi</string>
     <string name="setup_logging_update_failed">Impossibile aggiornare i log. Controlla l\'interruttore e riprova.</string>
-    <string name="setup_agent_commands">Strumenti di debug</string>
     <string name="setup_graphics_logs">Log grafici dettagliati</string>
     <string name="setup_steam_gpu_drawing">Interfaccia Steam: rendering GPU</string>
     <string name="setup_steam_gpu_drawing_hint">Con la coppia di driver Xclipse, Steam disegna le pagine via software (il rendering GPU mostrava riquadri danneggiati). Attivala per un\'interfaccia Steam più veloce, se su questo telefono appare corretta.</string>
@@ -2331,7 +2330,6 @@
     <string name="adbpair_waiting_text">Attiva Debug wireless, poi tocca “Accoppia dispositivo con codice di accoppiamento”.</string>
     <string name="adbpair_waiting_long">Attiva Debug wireless, poi tocca “Accoppia dispositivo con codice di accoppiamento”. Resta in Impostazioni: il codice va inserito in questa notifica.</string>
     <string name="adbpair_code_label">Codice di accoppiamento a 6 cifre</string>
-    <string name="adbpair_code_hint">Tocca Inserisci codice e digita le 6 cifre mostrate in Impostazioni.</string>
     <string name="adbpair_title_code">Inserisci il codice di accoppiamento Wi-Fi</string>
     <string name="adbpair_title_retry">Riprova con il codice</string>
     <string name="adbpair_enter_code">Inserisci codice</string>
