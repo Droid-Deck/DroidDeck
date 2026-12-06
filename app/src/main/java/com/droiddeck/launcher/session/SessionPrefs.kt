@@ -1817,6 +1817,13 @@ object SessionPrefs {
         prefs(context).edit().putInt("innerGamerSpeed", speed.coerceIn(1, com.droiddeck.launcher.ui.Themes.RGB_SPEEDS)).apply()
     }
 
+    fun customRgbEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("customThemeRgb", false)
+
+    fun setCustomRgbEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("customThemeRgb", enabled).apply()
+    }
+
     fun setGradientColors(context: Context, primary: Int, secondary: Int) {
         prefs(context).edit().putInt("gradientPrimary", primary).putInt("gradientSecondary", secondary).apply()
     }

@@ -4238,4 +4238,7 @@
     <string name="display_filter_default_profile">Profil par défaut utilisé : %1$s</string>
     <string name="settings_search_history">Historique de recherche</string>
     <string name="settings_search_history_clear">Effacer l\'historique de recherche</string>
+    <string name="theme_custom_rgb">Mode RGB</string>
+    <string name="theme_custom_rgb_hint">Fait défiler les couleurs principale et de mise en évidence dans tout l’arc-en-ciel.</string>
+    <string name="theme_custom_rgb_locked">Contrôlé par le mode RGB lorsqu’il est activé.</string>
 </resources>

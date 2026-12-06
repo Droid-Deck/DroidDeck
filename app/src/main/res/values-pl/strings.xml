@@ -4279,4 +4279,7 @@
     <string name="display_filter_default_profile">Używany profil domyślny: %1$s</string>
     <string name="settings_search_history">Historia wyszukiwania</string>
     <string name="settings_search_history_clear">Wyczyść historię wyszukiwania</string>
+    <string name="theme_custom_rgb">Tryb RGB</string>
+    <string name="theme_custom_rgb_hint">Zmienia kolor główny i kolor wyróżnienia przez wszystkie barwy tęczy.</string>
+    <string name="theme_custom_rgb_locked">Po włączeniu steruje tym tryb RGB.</string>
 </resources>

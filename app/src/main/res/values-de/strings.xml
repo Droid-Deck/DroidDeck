@@ -4199,4 +4199,7 @@
     <string name="display_filter_default_profile">Standardprofil wird verwendet: %1$s</string>
     <string name="settings_search_history">Suchverlauf</string>
     <string name="settings_search_history_clear">Suchverlauf löschen</string>
+    <string name="theme_custom_rgb">RGB-Modus</string>
+    <string name="theme_custom_rgb_hint">Lässt die Haupt- und Akzentfarbe durch das gesamte Farbspektrum wechseln.</string>
+    <string name="theme_custom_rgb_locked">Bei aktiviertem RGB-Modus gesteuert.</string>
 </resources>

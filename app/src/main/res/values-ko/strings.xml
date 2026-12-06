@@ -4169,4 +4169,7 @@
     <string name="display_filter_default_profile">기본 프로필 사용 중: %1$s</string>
     <string name="settings_search_history">검색 기록</string>
     <string name="settings_search_history_clear">검색 기록 지우기</string>
+    <string name="theme_custom_rgb">RGB 모드</string>
+    <string name="theme_custom_rgb_hint">기본 색상과 강조 색상을 무지개 색상으로 순환합니다.</string>
+    <string name="theme_custom_rgb_locked">활성화된 동안 RGB 모드로 제어됩니다.</string>
 </resources>

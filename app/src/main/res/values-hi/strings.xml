@@ -4199,4 +4199,7 @@
     <string name="display_filter_default_profile">डिफ़ॉल्ट प्रोफ़ाइल का उपयोग: %1$s</string>
     <string name="settings_search_history">खोज इतिहास</string>
     <string name="settings_search_history_clear">खोज इतिहास मिटाएं</string>
+    <string name="theme_custom_rgb">RGB मोड</string>
+    <string name="theme_custom_rgb_hint">मुख्य और हाइलाइट रंगों को इंद्रधनुष के रंगों में बदलता है।</string>
+    <string name="theme_custom_rgb_locked">सक्रिय रहने पर RGB मोड द्वारा नियंत्रित।</string>
 </resources>

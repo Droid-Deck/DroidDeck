@@ -4169,4 +4169,7 @@
     <string name="display_filter_default_profile">Menggunakan profil lalai: %1$s</string>
     <string name="settings_search_history">Sejarah carian</string>
     <string name="settings_search_history_clear">Kosongkan sejarah carian</string>
+    <string name="theme_custom_rgb">Mod RGB</string>
+    <string name="theme_custom_rgb_hint">Mengitar warna utama dan sorotan melalui seluruh spektrum pelangi.</string>
+    <string name="theme_custom_rgb_locked">Dikawal oleh mod RGB apabila diaktifkan.</string>
 </resources>

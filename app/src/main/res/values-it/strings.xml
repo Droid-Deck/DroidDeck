@@ -4238,4 +4238,7 @@
     <string name="display_filter_default_profile">Profilo predefinito in uso: %1$s</string>
     <string name="settings_search_history">Cronologia ricerche</string>
     <string name="settings_search_history_clear">Cancella cronologia ricerche</string>
+    <string name="theme_custom_rgb">Modalità RGB</string>
+    <string name="theme_custom_rgb_hint">Alterna i colori principale e di evidenziazione lungo tutto l’arcobaleno.</string>
+    <string name="theme_custom_rgb_locked">Controllato dalla modalità RGB quando è attiva.</string>
 </resources>

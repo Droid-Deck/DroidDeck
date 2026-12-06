@@ -4199,4 +4199,7 @@
     <string name="display_filter_default_profile">Χρήση προεπιλεγμένου προφίλ: %1$s</string>
     <string name="settings_search_history">Ιστορικό αναζήτησης</string>
     <string name="settings_search_history_clear">Εκκαθάριση ιστορικού αναζήτησης</string>
+    <string name="theme_custom_rgb">Λειτουργία RGB</string>
+    <string name="theme_custom_rgb_hint">Εναλλάσσει το βασικό χρώμα και το χρώμα επισήμανσης σε όλο το ουράνιο τόξο.</string>
+    <string name="theme_custom_rgb_locked">Ελέγχεται από τη λειτουργία RGB όταν είναι ενεργή.</string>
 </resources>

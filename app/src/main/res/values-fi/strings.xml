@@ -4199,4 +4199,7 @@
     <string name="display_filter_default_profile">Käytössä oletusprofiili: %1$s</string>
     <string name="settings_search_history">Hakuhistoria</string>
     <string name="settings_search_history_clear">Tyhjennä hakuhistoria</string>
+    <string name="theme_custom_rgb">RGB-tila</string>
+    <string name="theme_custom_rgb_hint">Vaihtaa pää- ja korostusväriä sateenkaaren koko värikirjossa.</string>
+    <string name="theme_custom_rgb_locked">RGB-tila ohjaa tätä, kun se on käytössä.</string>
 </resources>

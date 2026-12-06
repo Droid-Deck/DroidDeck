@@ -4199,4 +4199,7 @@
     <string name="display_filter_default_profile">Bruger standardprofilen: %1$s</string>
     <string name="settings_search_history">Søgehistorik</string>
     <string name="settings_search_history_clear">Ryd søgehistorik</string>
+    <string name="theme_custom_rgb">RGB-tilstand</string>
+    <string name="theme_custom_rgb_hint">Skifter primærfarven og fremhævningsfarven gennem regnbuen.</string>
+    <string name="theme_custom_rgb_locked">Styres af RGB-tilstand, når den er aktiveret.</string>
 </resources>

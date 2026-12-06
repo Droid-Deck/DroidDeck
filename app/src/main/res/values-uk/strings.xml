@@ -4279,4 +4279,7 @@
     <string name="display_filter_default_profile">Використовується профіль за замовчуванням: %1$s</string>
     <string name="settings_search_history">Історія пошуку</string>
     <string name="settings_search_history_clear">Очистити історію пошуку</string>
+    <string name="theme_custom_rgb">Режим RGB</string>
+    <string name="theme_custom_rgb_hint">Змінює основний колір і колір виділення в усьому спектрі веселки.</string>
+    <string name="theme_custom_rgb_locked">Керується режимом RGB, коли його ввімкнено.</string>
 </resources>

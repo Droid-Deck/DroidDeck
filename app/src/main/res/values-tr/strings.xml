@@ -4199,4 +4199,7 @@
     <string name="display_filter_default_profile">Varsayılan profil kullanılıyor: %1$s</string>
     <string name="settings_search_history">Arama geçmişi</string>
     <string name="settings_search_history_clear">Arama geçmişini temizle</string>
+    <string name="theme_custom_rgb">RGB modu</string>
+    <string name="theme_custom_rgb_hint">Ana rengi ve vurgu rengini gökkuşağının tüm renkleri arasında döndürür.</string>
+    <string name="theme_custom_rgb_locked">Etkin olduğunda RGB modu tarafından kontrol edilir.</string>
 </resources>

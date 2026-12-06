@@ -4199,4 +4199,7 @@
     <string name="display_filter_default_profile">Alapértelmezett profil használata: %1$s</string>
     <string name="settings_search_history">Keresési előzmények</string>
     <string name="settings_search_history_clear">Keresési előzmények törlése</string>
+    <string name="theme_custom_rgb">RGB mód</string>
+    <string name="theme_custom_rgb_hint">A fő- és kiemelőszínt végigváltja a szivárvány színein.</string>
+    <string name="theme_custom_rgb_locked">Bekapcsolt állapotban az RGB mód vezérli.</string>
 </resources>

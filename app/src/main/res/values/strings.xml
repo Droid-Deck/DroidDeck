@@ -2095,6 +2095,9 @@
     <string name="theme_color_hex">Hex color</string>
     <string name="theme_custom">Custom</string>
     <string name="theme_custom_detail">Choose each interface color independently.</string>
+    <string name="theme_custom_rgb">RGB mode</string>
+    <string name="theme_custom_rgb_hint">Cycle the primary and signal colors through the rainbow.</string>
+    <string name="theme_custom_rgb_locked">Controlled by RGB mode while enabled.</string>
     <string name="theme_custom_background">Background</string>
     <string name="theme_custom_surface">Panels</string>
     <string name="theme_custom_surface_variant">Raised panels</string>
