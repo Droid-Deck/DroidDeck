@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Usage: virustotal-scan.sh <file>...
 # Scans each file on VirusTotal and writes the verdicts to $GITHUB_STEP_SUMMARY.
-# Exits 1 when an engine flags a file and FAIL_ON_DETECTION=1.
+# With FAIL_ON_DETECTION=1, every file must have a usable report with zero detections.
 set -euo pipefail
 
 API=${VT_API:-https://www.virustotal.com/api/v3}
@@ -28,7 +28,7 @@ warn() {
 wait_for_analysis() {
   local id=$1 waited=0 status
   while :; do
-    status=$(vt "$API/analyses/$id" | jq -r .data.attributes.status)
+    status=$(vt "$API/analyses/$id" | jq -er .data.attributes.status) || return 1
     [ "$status" = completed ] && return 0
     [ "$waited" -ge "$TIMEOUT_SECONDS" ] && return 1
     sleep "$POLL_SECONDS"
@@ -36,7 +36,13 @@ wait_for_analysis() {
   done
 }
 
+if [ "$#" -eq 0 ]; then
+  echo "::error title=VirusTotal::no APKs to scan"
+  exit 1
+fi
+
 flagged_total=0
+unverified=0
 {
   echo "### VirusTotal"
   echo
@@ -63,18 +69,28 @@ for file in "$@"; do
     if ! wait_for_analysis "$id"; then
       warn "$name was still being analysed after ${TIMEOUT_SECONDS}s: $link"
       echo "| [$name]($link) | pending | | |" >> "$SUMMARY"
+      unverified=$((unverified + 1))
       continue
     fi
   fi
 
   report=$(vt "$API/files/$sha")
-  malicious=$(jq -r '.data.attributes.last_analysis_stats.malicious // 0' <<<"$report")
-  suspicious=$(jq -r '.data.attributes.last_analysis_stats.suspicious // 0' <<<"$report")
-  engines=$(jq -r '[(.data.attributes.last_analysis_stats // {})[]] | add // 0' <<<"$report")
+  if ! stats=$(jq -er '
+      def count: type == "number" and . >= 0 and floor == .;
+      .data.attributes.last_analysis_stats
+      | select(type == "object" and (.malicious | count) and (.suspicious | count) and all(.[]; count))
+      | select(.malicious + .suspicious + (.harmless // 0) + (.undetected // 0) > 0)
+      | [(.malicious + .suspicious), ([.[]] | add)] | @tsv
+      ' <<<"$report"); then
+    warn "$name has no usable VirusTotal verdict: $link"
+    echo "| [$name]($link) | unavailable | | |" >> "$SUMMARY"
+    unverified=$((unverified + 1))
+    continue
+  fi
+  IFS=$'\t' read -r flagged engines <<<"$stats"
   detections=$(jq -r '[(.data.attributes.last_analysis_results // {})[]
       | select(.category == "malicious" or .category == "suspicious")
       | "\(.engine_name): \(.result)"] | join("<br>")' <<<"$report")
-  flagged=$((malicious + suspicious))
   flagged_total=$((flagged_total + flagged))
   echo "$name: $flagged/$engines flagged $link"
   echo "| [$name]($link) | $flagged | $engines | ${detections:-none} |" >> "$SUMMARY"
@@ -83,7 +99,12 @@ for file in "$@"; do
   fi
 done
 
-if [ "$flagged_total" -gt 0 ] && [ "${FAIL_ON_DETECTION:-0}" = 1 ]; then
-  echo "::error::VirusTotal flagged the release"
-  exit 1
+if [ "${FAIL_ON_DETECTION:-0}" = 1 ]; then
+  if [ "$flagged_total" -gt 0 ]; then
+    echo "::error title=VirusTotal::At least one engine flagged an APK"
+  fi
+  if [ "$unverified" -gt 0 ]; then
+    echo "::error title=VirusTotal::At least one APK has no verified scan result"
+  fi
+  if [ "$flagged_total" -gt 0 ] || [ "$unverified" -gt 0 ]; then exit 1; fi
 fi

@@ -12,6 +12,7 @@ on:
         type: string
         default: '*'
       fail_on_detection:
+        description: Require a verified zero-detection report before publishing
         type: boolean
         default: false
 
@@ -43,7 +44,12 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "$VT_API_KEY" ]; then
+            if [ "$FAIL_ON_DETECTION" = 1 ]; then
+              echo "::error title=VirusTotal::VIRUSTOTAL_API_KEY is required for this build"
+              exit 1
+            fi
             echo "::warning title=VirusTotal::no VIRUSTOTAL_API_KEY secret; skipping the scan"
             exit 0
           fi
+          shopt -s nullglob
           bash tools/release/virustotal-scan.sh scan/*.apk

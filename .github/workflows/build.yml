@@ -955,6 +955,7 @@ jobs:
     with:
       artifact: droiddeck-signed
       variant: standard
+      fail_on_detection: true
     secrets: inherit
 
   packs:
@@ -967,7 +968,7 @@ jobs:
     secrets: inherit
 
   announce:
-    needs: [build, sign, packs]
+    needs: [build, sign, packs, scan]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
