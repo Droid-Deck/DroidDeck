@@ -218,6 +218,7 @@ NAME="DroidDeck-Bionic-$LAYER_VERSION-r${BUILD_NUMBER:-0}"
 T="$WORK/tool/$NAME"
 mkdir -p "$T/files" "$T/bionic"
 tar --zstd -xf "$WORK/layer.wcp" -C "$T/files" bin lib share prefixPack.txz
+python3 "$HERE/ntdll-47bit.py" "$T/files/lib/wine/aarch64-unix/ntdll.so"
 mkdir -p "$WORK/pfx" && tar -xJf "$T/files/prefixPack.txz" -C "$WORK/pfx" && rm "$T/files/prefixPack.txz"
 mv "$WORK/pfx/.wine" "$T/files/default_pfx"
 # No drives in the template: its links point into Winlator, and a Z: -> / link here once let DroidDeck's tool delete
