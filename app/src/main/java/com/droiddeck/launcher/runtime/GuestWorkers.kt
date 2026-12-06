@@ -316,10 +316,13 @@ object GuestWorkers {
     /**
      * The start of a handoff's guest shell: the program's fds again at their numbers, from the worker's
      * copies (GuestWorker.FDMAP_VAR), before anything else runs; the copies closed. One thread here,
-     * so nothing else can close a number in between.
+     * so nothing else can close a number in between. A copy the hook closed first (another handoff
+     * table) is skipped; the walk does not depend on IFS and uses only DDH_ names, which it unsets.
      */
     private const val FDMAP_SHELL =
-        "for m in \${${GuestWorker.FDMAP_VAR}-}; do eval \"exec \${m#*:}>&\${m%%:*} \${m%%:*}>&-\"; done; unset ${GuestWorker.FDMAP_VAR}; "
+        "DDH_R=\${${GuestWorker.FDMAP_VAR}-}; while [ -n \"\$DDH_R\" ]; do DDH_M=\${DDH_R%% *}; DDH_N=\${DDH_R#\"\$DDH_M\"}; " +
+            "DDH_R=\${DDH_N# }; if { true >&\${DDH_M%%:*}; } 2>/dev/null; then " +
+            "eval \"exec \${DDH_M#*:}>&\${DDH_M%%:*} \${DDH_M%%:*}>&-\"; fi; done; unset DDH_R DDH_M DDH_N ${GuestWorker.FDMAP_VAR}; "
     private val classes: List<Class<out GuestWorker>> = listOf(
         GuestWorker0::class.java, GuestWorker1::class.java, GuestWorker2::class.java,
         GuestWorker3::class.java, GuestWorker4::class.java, GuestWorker5::class.java,
