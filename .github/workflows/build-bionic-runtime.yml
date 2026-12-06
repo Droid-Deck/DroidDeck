@@ -23,6 +23,11 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends libwayland-bin libwayland-dev libx11-dev libx11-xcb-dev \
             libxcb1-dev libxcb-composite0-dev libglm-dev zstd
+      - name: llvm-mingw for dd-directcontroller
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/llvm-mingw-bylaws-20250920
+          key: llvm-mingw-bylaws-20250920-x86_64
       - name: Build
         run: |
           set -euo pipefail

@@ -1300,6 +1300,7 @@
     <string name="ctrl_size">Düğme boyutu</string>
     <string name="ctrl_adaptive">Uyarlanabilir çubuklar</string>
     <string name="ctrl_rumble">Oyun titreşimi</string>
+    <string name="ctrl_direct_controller">Doğrudan kumanda</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Aç</string>
     <string name="air_triggers_use">Air Triggers kullan</string>

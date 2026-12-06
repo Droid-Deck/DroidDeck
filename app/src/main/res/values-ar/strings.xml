@@ -1336,6 +1336,7 @@
     <string name="ctrl_size">حجم الأزرار</string>
     <string name="ctrl_adaptive">عصي تكيّفية</string>
     <string name="ctrl_rumble">اهتزاز اللعبة</string>
+    <string name="ctrl_direct_controller">وحدة تحكم مباشرة</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">فتح</string>
     <string name="air_triggers_use">استخدام Air Triggers</string>

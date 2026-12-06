@@ -1302,6 +1302,7 @@
     <string name="ctrl_size">Kích thước nút</string>
     <string name="ctrl_adaptive">Cần thích ứng</string>
     <string name="ctrl_rumble">Rung khi chơi game</string>
+    <string name="ctrl_direct_controller">Tay cầm trực tiếp</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Mở</string>
     <string name="air_triggers_use">Dùng Air Triggers</string>

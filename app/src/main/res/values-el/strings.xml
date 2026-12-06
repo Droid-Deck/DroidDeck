@@ -1308,6 +1308,7 @@
     <string name="ctrl_size">Μέγεθος κουμπιών</string>
     <string name="ctrl_adaptive">Προσαρμοστικοί μοχλοί</string>
     <string name="ctrl_rumble">Κραδασμός παιχνιδιού</string>
+    <string name="ctrl_direct_controller">Άμεσο χειριστήριο</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Άνοιγμα</string>
     <string name="air_triggers_use">Χρήση Air Triggers</string>

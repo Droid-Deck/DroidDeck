@@ -1301,6 +1301,7 @@
     <string name="ctrl_size">按鍵大小</string>
     <string name="ctrl_adaptive">自適應搖桿</string>
     <string name="ctrl_rumble">遊戲震動</string>
+    <string name="ctrl_direct_controller">直連控制器</string>
     <string name="air_triggers_title">紅魔肩鍵</string>
     <string name="air_triggers_open">開啟</string>
     <string name="air_triggers_use">使用肩鍵</string>

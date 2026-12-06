@@ -1302,6 +1302,7 @@
     <string name="ctrl_size">Ukuran tombol</string>
     <string name="ctrl_adaptive">Stik adaptif</string>
     <string name="ctrl_rumble">Getaran gim</string>
+    <string name="ctrl_direct_controller">Pengontrol langsung</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Buka</string>
     <string name="air_triggers_use">Gunakan Air Triggers</string>

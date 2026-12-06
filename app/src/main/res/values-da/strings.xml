@@ -1308,6 +1308,7 @@
     <string name="ctrl_size">Knapstørrelse</string>
     <string name="ctrl_adaptive">Adaptive styrepinde</string>
     <string name="ctrl_rumble">Spilvibration</string>
+    <string name="ctrl_direct_controller">Direkte controller</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Åbn</string>
     <string name="air_triggers_use">Brug Air Triggers</string>

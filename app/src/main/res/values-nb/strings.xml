@@ -1308,6 +1308,7 @@
     <string name="ctrl_size">Knappestørrelse</string>
     <string name="ctrl_adaptive">Adaptive stikker</string>
     <string name="ctrl_rumble">Spillvibrasjon</string>
+    <string name="ctrl_direct_controller">Direkte kontroller</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Åpne</string>
     <string name="air_triggers_use">Bruk Air Triggers</string>
