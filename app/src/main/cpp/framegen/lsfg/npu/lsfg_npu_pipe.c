@@ -228,9 +228,14 @@ static void ts_mismatch(const lsfg_npu_pipe *p, uint32_t asked, uint32_t got) {
 // The worker's word to the service, sent with every frame: how long it waited for this frame's inputs with the answer of the frame before in hand, and how long it had
 // nothing to do at all before the frame was handed over (the server --corner auto picks its DSP clock by it).
 // early: an answer in hand while the next frame's inputs are not there yet is converted before the wait for them, when the worker has lately had more than twice the
-// conversion's time to spare.
+// conversion's time to spare. A failed answer has nothing to convert: it is handed over before that wait whatever the time to spare, and it says nothing of
+// how long a conversion takes.
 // x3 and x4 (ng 2, 3): the frame's own RUN asks for the first timestamp, 1 / (ng + 1), and once it has answered with the motion, one AGAIN RUN for each further
 // k / (ng + 1), in order, each sent only after the set before it is copied out. Every answer must name the timestamp it was asked for: anything else fails the frame
+static void pipe_give(lsfg_npu_pipe *p, pipe_owed *o, int early, double *conv_ms) {
+    pipe_finish(p, o, early);
+    if (o->ok) *conv_ms = o->ms[3];
+}
 static void *pipe_main(void *arg) {
     lsfg_npu_pipe *p = arg;
     pipe_owed owed = {0};
@@ -238,7 +243,7 @@ static void *pipe_main(void *arg) {
     uint8_t *stash = NULL; size_t stash_cap = 0;
     pthread_mutex_lock(&p->mu);
     for (;;) {
-        if (owed.have && !p->job) { pthread_mutex_unlock(&p->mu); pipe_finish(p, &owed, 0); conv_ms = owed.ms[3]; pthread_mutex_lock(&p->mu); }
+        if (owed.have && !p->job) { pthread_mutex_unlock(&p->mu); pipe_give(p, &owed, 0, &conv_ms); pthread_mutex_lock(&p->mu); }
         double ti = mono_s();
         while (!p->job) pthread_cond_wait(&p->cv, &p->mu);
         double idle = mono_s() - ti;
@@ -248,7 +253,7 @@ static void *pipe_main(void *arg) {
         pthread_mutex_unlock(&p->mu);
         double t0 = mono_s(), t1, t2, t3; lsfg_npu_msg done = {0};
         int in_hand = owed.have;
-        if (in_hand && early && spare_ms > 2.0 * conv_ms + 0.5 && p->host.wait_inputs && !p->host.wait_inputs(p->host.ctx, token, 0)) { pipe_finish(p, &owed, 1); conv_ms = owed.ms[3]; }
+        if (in_hand && early && (!owed.ok || spare_ms > 2.0 * conv_ms + 0.5) && p->host.wait_inputs && !p->host.wait_inputs(p->host.ctx, token, 0)) pipe_give(p, &owed, 1, &conv_ms);
         int ok = p->host.wait_inputs ? p->host.wait_inputs(p->host.ctx, token, wait_ms) : 1;
         t1 = mono_s();
         if (in_hand) spare_ms = spare_ms * 0.9 + (t1 - t0) * 1e3 * 0.1;
@@ -257,7 +262,7 @@ static void *pipe_main(void *arg) {
             const size_t b = set_bytes(p);
             if (stash_cap < b) { uint8_t *q = realloc(stash, b); if (q) { stash = q; stash_cap = b; } }
             if (stash_cap >= b) { stash_set(p, stash); owed.stash = stash; owed.set_bytes = b; }
-            else { pipe_finish(p, &owed, 0); conv_ms = owed.ms[3]; }
+            else pipe_give(p, &owed, 0, &conv_ms);
         }
         t2 = mono_s();
         pthread_mutex_lock(&p->mu); p->put = number; pthread_cond_broadcast(&p->cv); pthread_mutex_unlock(&p->mu);
@@ -267,7 +272,7 @@ static void *pipe_main(void *arg) {
             uint32_t wus = (uint32_t)((t1 - t0 < 1.0 ? t1 - t0 : 1.0) * 1e6), ius = (uint32_t)((idle < 1.0 ? idle : 1.0) * 1e6);
             ok = ts1 ? lsfg_npu_send_ts(p->n, plan, (uint32_t)count, ts1, wus, ius) : lsfg_npu_send_word(p->n, plan, (uint32_t)count, wus, ius);
         }
-        if (owed.have) { pipe_finish(p, &owed, 0); conv_ms = owed.ms[3]; }   // the frame before, while the service works on this one
+        if (owed.have) pipe_give(p, &owed, 0, &conv_ms);   // the frame before, while the service works on this one
         if (ok) ok = lsfg_npu_recv(p->n, deadline_ms, &done);
         if (ok && done.status != ts1) { ts_mismatch(p, ts1, done.status); ok = 0; }
         int sets = ok && done.has_motion && done.history >= 3 ? 1 : 0;

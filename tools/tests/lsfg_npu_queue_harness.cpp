@@ -26,7 +26,7 @@ using namespace lsfg;
 static constexpr int kPlaces = 6;
 static std::atomic<int> signalled[kPlaces + 1], waiting[kPlaces + 1];
 static uint64_t sent, finished;
-static int supported = 1, supportedAsked, canQueue = 1, settles;
+static int supported = 1, supportedAsked, canQueue = 1, settles, lastFence;
 /* The host's clock (the build renames its clock_gettime to this one): a paused test machine is no pause of the game. */
 static double clockMs = 1000;
 extern "C" int clock_gettime(clockid_t, struct timespec* t) noexcept {
@@ -47,6 +47,7 @@ VkFence vkp_pass_queue(void) {
     while (sent - finished > kPlaces) gpu(1);
     assert(!waiting[f]);   // the worker is through with it
     signalled[f] = 0;
+    lastFence = f;
     return (VkFence)(uintptr_t)f;
 }
 void droiddeck_log(const char*, const char*, ...) {}
@@ -222,25 +223,27 @@ static void late() {
     assert(opened == before + 1 && generated.back() == 2);
 }
 
-/* A failed answer while the worker still waits for the next frame's inputs: the compositor does not wait for it. */
+/* A failed answer while the worker already has the next frame and waits for its inputs: the worker hands the failed answer over
+ * before that wait, and the compositor does not wait for it either. */
 static void stuck() {
     run(20);
     drain();
     failNext = 1;
-    const size_t shown = out.size();
-    assert(frame() && frame());
+    assert(frame());
+    // Once the worker waits for the first frame's inputs, the second frame is handed to it at once.
+    for (int i = 0; i < 2000 && !waiting[lastFence]; i++) usleep(500);
+    assert(waiting[lastFence]);
+    assert(frame());
     gpu(1);
-    // The worker hands the failed answer over before its wait for the next frame's inputs when its smoothed spare time allows
-    // it, and otherwise once that wait (kInputsMs, 500 ms) has run out, by when the next frame has failed as well. So wait
-    // well past that, and well short of the three seconds after which the worker asks for the engine again.
-    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    // Well short of the worker's wait for the second frame's inputs (kInputsMs, 500 ms).
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
     while (!host.queueReady(false) && std::chrono::steady_clock::now() < until) usleep(500);
     assert(host.queueReady(false));
     const auto before = std::chrono::steady_clock::now();
     take(false);
     assert(std::chrono::steady_clock::now() - before < std::chrono::milliseconds(100));
-    assert(out.size() > shown);   // the failed frame, and the next one only if it has failed too
-    for (size_t i = shown; i < generated.size(); i++) assert(generated[i] == 0);
+    assert(out.size() == in.size() - 1);   // the failed frame, and not the next one, whose inputs are not there yet
+    assert(generated.back() == 0);
     drain();
     assert(generated.back() == 0);
 }
