@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.unit.offset
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.Dp
@@ -95,19 +96,21 @@ internal fun Modifier.clipBesideRail(): Modifier = drawWithContent {
 @Composable
 internal fun Modifier.focusRoom(): Modifier {
     val density = androidx.compose.ui.platform.LocalDensity.current
+    val viewport = androidx.compose.runtime.remember { floatArrayOf(0f) }
     val responder = androidx.compose.runtime.remember(density) {
         object : androidx.compose.foundation.relocation.BringIntoViewResponder {
             override fun calculateRectForParent(localRect: androidx.compose.ui.geometry.Rect): androidx.compose.ui.geometry.Rect {
                 val max = with(density) { FocusRoomMax.toPx() }
-                val room = if (localRect.height > max * 2) 0f else minOf(localRect.height, max)
                 val rail = with(density) { RailFrost.bottomRoom.toPx() }
+                val fits = if (viewport[0] > 0f) (viewport[0] - localRect.height - rail) / 2 else if (localRect.height > max * 2) 0f else max
+                val room = minOf(localRect.height, max, fits).coerceAtLeast(0f)
                 return androidx.compose.ui.geometry.Rect(localRect.left, localRect.top - room, localRect.right, localRect.bottom + room + rail)
             }
 
             override suspend fun bringChildIntoView(localRect: () -> androidx.compose.ui.geometry.Rect?) {}
         }
     }
-    return bringIntoViewResponder(responder)
+    return onPlaced { viewport[0] = it.parentCoordinates?.size?.height?.toFloat() ?: 0f }.bringIntoViewResponder(responder)
 }
 
 private val FocusRoomMax = 160.dp
