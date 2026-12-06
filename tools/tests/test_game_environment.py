@@ -2081,6 +2081,42 @@ class GameEnvironmentTest(unittest.TestCase):
         self.assertTrue(notes)
         self.assertEqual(MODULE["engine_fixes"]("/game/Little Nightmares II/Moonlight/Binaries/Win64/LittleNightmaresII.exe", []), ({}, [], []))
 
+    def test_non_steam_redacted_spoofs_steaminput_vidpid(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "REDACTED"
+            shipping = root / "Redacted/Binaries/Win64/Redacted-Win64-Shipping.exe"
+            shipping.parent.mkdir(parents=True)
+            shipping.touch()
+            wrapper = root / "Redacted.exe"
+            wrapper.touch()
+            launcher = root / ".droiddeck-launch.bat"
+            launcher.touch()
+            (root / ".droiddeck-store.json").write_text(json.dumps({
+                "store": "epic", "id": "98614687b212444c9ff0d42095f56cb3", "title": "[REDACTED]",
+                "exe": "Redacted.exe", "launcher": ".droiddeck-launch.bat",
+            }))
+
+            for exe in (launcher, wrapper, shipping):
+                for app_id in ("", "2690122162"):
+                    env, extra, notes = MODULE["engine_fixes"](str(exe), [], app_id)
+                    self.assertEqual((env, extra), ({"PROTON_SPOOF_STEAMINPUT_VIDPID": "1"}, []), (exe, app_id))
+                    self.assertTrue(notes)
+
+            for exe in (wrapper, shipping):
+                self.assertEqual(MODULE["engine_fixes"](str(exe), [], "2229940"), ({}, [], []))
+
+            unrelated = Path(tmp) / "Other/Redacted.exe"
+            unrelated.parent.mkdir()
+            unrelated.touch()
+            self.assertEqual(MODULE["engine_fixes"](str(unrelated), [], "2690122162"), ({}, [], []))
+
+            config = {"version": 1, "shared": {"PROTON_SPOOF_STEAMINPUT_VIDPID": "0"}}
+            self.assertEqual(MODULE["apply_config"]({}, config, "2690122162", env)["PROTON_SPOOF_STEAMINPUT_VIDPID"], "1")
+            config["games"] = {"2690122162": {"PROTON_SPOOF_STEAMINPUT_VIDPID": "0"}}
+            self.assertEqual(MODULE["apply_config"]({}, config, "2690122162", env)["PROTON_SPOOF_STEAMINPUT_VIDPID"], "0")
+            config["games"] = {"2690122162": {"PROTON_SPOOF_STEAMINPUT_VIDPID": None}}
+            self.assertNotIn("PROTON_SPOOF_STEAMINPUT_VIDPID", MODULE["apply_config"]({}, config, "2690122162", env))
+
     def test_game_cores_are_parsed_from_lists_and_ranges(self):
         parse = MODULE["parse_cores"]
         self.assertEqual(parse("0-3,6"), {0, 1, 2, 3, 6})
