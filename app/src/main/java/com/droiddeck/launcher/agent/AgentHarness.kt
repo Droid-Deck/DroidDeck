@@ -80,7 +80,7 @@ interface AgentHarness {
         const val DONT_ASK = "dontask"
         const val FULL = "full"
 
-        val all: List<AgentHarness> = listOf(ClaudeCode, Codex, OpenCode)
+        val all: List<AgentHarness> = listOf(ClaudeCode, Codex, OpenCode, Hermes)
         fun byId(id: String?): AgentHarness = all.firstOrNull { it.id == id } ?: ClaudeCode
     }
 }
@@ -813,7 +813,265 @@ object OpenCode : AgentHarness {
 
     /** `opencode acp`: the Agent Client Protocol, JSON-RPC over stdio. */
     @VisibleForTesting
-    internal class Protocol : AgentProtocol {
+    internal class Protocol : AcpProtocol(
+        effortConfig = "effort",
+        modeConfig = "mode",
+        fatalConfigs = setOf("mode"),
+    )
+}
+
+/** Hermes Agent: `hermes acp`, whose gateway keeps the conversation between turns. */
+object Hermes : AgentHarness {
+    override val id = "hermes"
+    override val name = "Hermes"
+    override val binary = "/root/.local/bin/hermes"
+    override val files = listOf(binary, "/root/.hermes/hermes-agent", "/root/.hermes/tools")
+    override val skills = "root/.hermes/skills"
+    override val instructions = "root/.hermes/SOUL.md"
+    override val install = "curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash -s -- --non-interactive --skip-browser --skip-computer-use " +
+        "&& cd /root/.hermes/hermes-agent && python3 -c \"import pm; pm.sync_venv(['acp'], explicit=True)\" " +
+        "&& $binary acp --check"
+    private const val ENV = "root/.hermes/.env"
+    private const val CONFIG = "root/.hermes/config.yaml"
+    private const val CUSTOM = "custom"
+    override val signedIn = listOf("sh", "-c",
+        "grep -Eq '^(OPENROUTER_API_KEY|ANTHROPIC_API_KEY|OPENAI_API_KEY|GEMINI_API_KEY|DEEPSEEK_API_KEY|XAI_API_KEY|GLM_API_KEY)=.+' /root/.hermes/.env 2>/dev/null || " +
+            "grep -Eq '^[[:space:]]*api_key:[[:space:]]*[^#[:space:]]' /root/.hermes/config.yaml 2>/dev/null || " +
+            "(grep -Eq '^[[:space:]]*provider:[[:space:]]*\"?custom\"?[[:space:]]*$' /root/.hermes/config.yaml 2>/dev/null && " +
+            "grep -Eq '^[[:space:]]*base_url:[[:space:]]*\"?[^#]' /root/.hermes/config.yaml 2>/dev/null) || " +
+            "test -s /root/.hermes/auth.json")
+
+    /** A provider as Hermes names it, the env var its key lives in, and the models worth offering. */
+    private class Api(val provider: String, val env: String, val models: List<String>)
+
+    private val APIS = mapOf(
+        "openrouter" to Api("openrouter", "OPENROUTER_API_KEY", listOf(
+            "anthropic/claude-opus-4.6", "anthropic/claude-sonnet-4.6", "openai/gpt-5.4",
+            "google/gemini-3.1-pro-preview", "deepseek/deepseek-v4-pro", "x-ai/grok-4.7", "z-ai/glm-5.2",
+        )),
+        "anthropic" to Api("anthropic", "ANTHROPIC_API_KEY", listOf(
+            "claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-4-5-20251001",
+        )),
+        "openai" to Api("openai-api", "OPENAI_API_KEY", listOf("gpt-5.4", "gpt-5.4-mini", "gpt-5.3-codex")),
+        "gemini" to Api("gemini", "GEMINI_API_KEY", listOf("gemini-3.1-pro-preview", "gemini-3.8-flash", "gemini-3.5-flash")),
+        "deepseek" to Api("deepseek", "DEEPSEEK_API_KEY", listOf("deepseek-v4-pro", "deepseek-flash")),
+        "xai" to Api("xai", "XAI_API_KEY", listOf("grok-4.6", "grok-4.5", "grok-4.20-0309-reasoning", "grok-build-0.1")),
+        "zai" to Api("zai", "GLM_API_KEY", listOf("glm-5.3", "glm-5.2", "glm-5.1")),
+    )
+
+    override val providers = listOf(
+        AgentHarness.Provider("openrouter", "OpenRouter", "https://openrouter.ai/keys"),
+        AgentHarness.Provider("anthropic", "Anthropic", "https://console.anthropic.com/settings/keys"),
+        AgentHarness.Provider("openai", "OpenAI", "https://platform.openai.com/api-keys"),
+        AgentHarness.Provider("gemini", "Google Gemini", "https://aistudio.google.com/apikey"),
+        AgentHarness.Provider("deepseek", "DeepSeek", "https://platform.deepseek.com/api_keys"),
+        AgentHarness.Provider("xai", "xAI", "https://console.x.ai"),
+        AgentHarness.Provider("zai", "Z.AI", "https://z.ai/manage-apikey/apikey-list"),
+        AgentHarness.Provider(CUSTOM, "Other server", custom = true),
+    )
+    override val signIn = listOf("/root/.local/bin/android-open", "https://hermes-agent.nousresearch.com/docs/getting-started/quickstart")
+    override val plans = false
+    override val efforts = listOf("minimal", "low", "medium", "high", "xhigh", "max", "ultra")
+
+    override fun keys(rootfs: File): Set<String> {
+        val env = runCatching { File(rootfs, ENV).readLines() }.getOrDefault(emptyList())
+        val saved = APIS.filterValues { api -> env.any { it.trimStart().startsWith("${api.env}=") && it.substringAfter('=', "").isNotBlank() } }
+        val config = File(rootfs, CONFIG)
+        val custom = configValue(config, "provider") == CUSTOM && configValue(config, "base_url") != null
+        return saved.keys + if (custom) setOf(CUSTOM) else emptySet()
+    }
+
+    override fun saveKey(rootfs: File, provider: AgentHarness.Provider, key: String, endpoint: String?, get: (String, String?) -> String) {
+        val token = key.trim().takeIf { it.isNotEmpty() }
+        if (provider.custom) {
+            val base = endpoint(endpoint ?: "")
+            val models = modelIds(get("$base/models", token))
+            check(models.isNotEmpty()) { "No models at $base" }
+            updateConfig(rootfs, mapOf(
+                "provider" to CUSTOM, "default" to models.first(), "base_url" to base, "api_key" to token,
+            ))
+            return
+        }
+        val api = APIS.getValue(provider.id)
+        val current = configValue(File(rootfs, CONFIG), "provider")
+        updateConfig(rootfs, if (current == api.provider) mapOf("provider" to api.provider) else mapOf(
+            "provider" to api.provider, "default" to api.models.first(), "base_url" to null, "api_key" to null,
+        ))
+        if (token == null) removeEnv(rootfs, api.env) else setEnv(rootfs, api.env, token)
+    }
+
+    override fun removeKey(rootfs: File, provider: AgentHarness.Provider) {
+        if (provider.custom) {
+            updateConfig(rootfs, mapOf("provider" to "auto", "default" to null, "base_url" to null, "api_key" to null))
+        } else {
+            val api = APIS.getValue(provider.id)
+            removeEnv(rootfs, api.env)
+            if (configValue(File(rootfs, CONFIG), "provider") == api.provider) {
+                updateConfig(rootfs, mapOf("provider" to "auto", "default" to null))
+            }
+        }
+    }
+
+    /** Models of every provider with a saved key; the picker's id carries the provider, as Hermes's `/model` does. */
+    override fun models(rootfs: File): List<AgentHarness.Model> {
+        val config = File(rootfs, CONFIG)
+        val provider = configValue(config, "provider")
+        val current = configValue(config, "default")
+        val models = linkedSetOf<AgentHarness.Model>()
+        for (id in keys(rootfs)) {
+            if (id == CUSTOM) {
+                current?.let { models += AgentHarness.Model("$CUSTOM:$it", it) }
+                continue
+            }
+            val api = APIS[id] ?: continue
+            val names = api.models.toMutableList()
+            if (id == provider) current?.takeIf { it !in names }?.let { names.add(0, it) }
+            names.forEach { models += AgentHarness.Model("${api.provider}:$it", it) }
+        }
+        return models.toList()
+    }
+
+    override val permissions = listOf(
+        AgentHarness.Permission(AgentHarness.ASK, R.string.agent_permission_ask, R.string.agent_permission_ask_hint),
+        AgentHarness.Permission(AgentHarness.EDITS, R.string.agent_permission_edits, R.string.agent_permission_edits_hint),
+        AgentHarness.Permission(AgentHarness.DONT_ASK, R.string.agent_permission_dont_ask, R.string.agent_permission_dont_ask_hint),
+    )
+
+    override fun turn(message: String, conversation: String?, options: AgentHarness.Options) = withoutStderr("hermes", listOf(binary, "acp"))
+
+    override fun protocol(): AgentProtocol = Protocol()
+
+    /** `hermes acp`: ACP over its gateway, with reasoning effort and edit policy as config options. */
+    @VisibleForTesting
+    internal class Protocol : AcpProtocol(
+        effortConfig = "reasoning_effort",
+        modeConfig = null,
+        permissionConfig = "edit_approval_policy",
+        permissionValue = {
+            when (it) {
+                AgentHarness.EDITS -> "workspace_session"
+                AgentHarness.DONT_ASK, AgentHarness.FULL -> "session"
+                else -> "ask"
+            }
+        },
+        fatalConfigs = setOf("model"),
+        allowOption = "allow_once",
+        denyOption = "deny",
+    )
+
+    /** Writes [name] as [value], replacing any line for it; the file is made owner-only. */
+    private fun setEnv(rootfs: File, name: String, value: String) {
+        val file = File(rootfs, ENV).apply { parentFile?.mkdirs() }
+        val lines = if (file.exists()) file.readLines().toMutableList() else mutableListOf()
+        lines.removeAll { it.trimStart().startsWith("$name=") }
+        lines += "$name=$value"
+        writeSecret(file, lines.joinToString("\n", postfix = "\n"))
+    }
+
+    private fun removeEnv(rootfs: File, name: String) {
+        val file = File(rootfs, ENV)
+        if (!file.exists()) return
+        val lines = file.readLines().filterNot { it.trimStart().startsWith("$name=") }
+        writeSecret(file, lines.joinToString("\n", postfix = "\n"))
+    }
+
+    private fun writeSecret(file: File, text: String) {
+        file.parentFile?.mkdirs()
+        val temp = File(file.parentFile, ".${file.name}.tmp")
+        try {
+            temp.writeText(text)
+            temp.setReadable(false, false)
+            temp.setReadable(true, true)
+            java.nio.file.Files.move(temp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+        } finally {
+            temp.delete()
+        }
+    }
+
+    /** A top-level value of the `model` block, or null when it is missing or commented out. */
+    @VisibleForTesting
+    internal fun configValue(file: File, key: String): String? {
+        if (!file.exists()) return null
+        val lines = file.readLines()
+        val (start, end) = modelBlock(lines) ?: return null
+        return (start + 1 until end).firstNotNullOfOrNull { i ->
+            val line = lines[i]
+            val trimmed = line.trimStart()
+            if (trimmed.startsWith("#") || !trimmed.startsWith("$key:")) null else yamlScalar(trimmed.substringAfter(':')).takeIf { it.isNotEmpty() }
+        }
+    }
+
+    /** Replaces or removes [values] in the `model` block, keeping the rest of the file and its comments. */
+    private fun updateConfig(rootfs: File, values: Map<String, String?>) {
+        val file = File(rootfs, CONFIG).apply { parentFile?.mkdirs() }
+        val lines = if (file.exists()) file.readLines().toMutableList() else mutableListOf()
+        if (modelBlock(lines) == null) lines += "model:"
+        for ((key, value) in values) {
+            val (start, end) = modelBlock(lines) ?: continue
+            val at = (start + 1 until end).firstOrNull { lines[it].trimStart().let { line -> !line.startsWith("#") && line.startsWith("$key:") } }
+            if (value == null) {
+                if (at != null) lines.removeAt(at)
+            } else if (at != null) {
+                lines[at] = "  $key: ${JSONObject.quote(value)}"
+            } else {
+                lines.add(end, "  $key: ${JSONObject.quote(value)}")
+            }
+        }
+        val text = lines.joinToString("\n", postfix = "\n")
+        val temp = File(file.parentFile, ".${file.name}.tmp")
+        try {
+            temp.writeText(text)
+            java.nio.file.Files.move(temp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+        } finally {
+            temp.delete()
+        }
+    }
+
+    /** A YAML scalar as [JSONObject.quote] wrote it, with escapes such as `\/` undone. */
+    private fun yamlScalar(raw: String): String {
+        val value = raw.substringBefore(" #").trim()
+        if (!value.startsWith("\"")) return value
+        return runCatching { JSONObject("{\"v\":$value}").getString("v") }.getOrDefault(value.trim('"'))
+    }
+
+    private fun modelBlock(lines: List<String>): Pair<Int, Int>? {
+        val start = lines.indexOfFirst { it == "model:" }
+        if (start < 0) return null
+        var end = start + 1
+        while (end < lines.size) {
+            val line = lines[end]
+            if (line.isNotEmpty() && !line.startsWith(" ") && !line.startsWith("\t")) break
+            end++
+        }
+        return start to end
+    }
+
+    /** A server address as typed, made into the OpenAI-compatible base URL Hermes calls. */
+    @VisibleForTesting
+    internal fun endpoint(typed: String): String {
+        val url = typed.trim().trimEnd('/').let { if ("://" in it) it else "http://$it" }
+        require(url.substringAfter("://").isNotEmpty()) { "No server address" }
+        return if (url.substringAfter("://").contains('/')) url else "$url/v1"
+    }
+
+    @VisibleForTesting
+    internal fun modelIds(body: String): List<String> {
+        val json = body.substring(body.indexOf('{').coerceAtLeast(0), body.lastIndexOf('}') + 1)
+        val data = runCatching { JSONObject(json).optJSONArray("data") }.getOrNull() ?: return emptyList()
+        return (0 until data.length()).mapNotNull { data.optJSONObject(it)?.optString("id")?.takeIf { id -> id.isNotEmpty() } }.distinct()
+    }
+}
+
+/** The Agent Client Protocol, JSON-RPC over stdio, as OpenCode and Hermes serve it. */
+internal open class AcpProtocol(
+    private val effortConfig: String = "effort",
+    private val modeConfig: String? = "mode",
+    private val permissionConfig: String? = null,
+    private val permissionValue: (String) -> String = { it },
+    private val fatalConfigs: Set<String> = setOf("mode"),
+    private val allowOption: String = "once",
+    private val denyOption: String = "reject",
+) : AgentProtocol {
         private enum class Stage { INIT, SESSION, CONFIG, PROMPT, IDLE }
 
         private var next = 1
@@ -842,8 +1100,9 @@ object OpenCode : AgentHarness {
             if (!started && known != null && configured) return listOf(send(Stage.PROMPT, "session/prompt", prompt(known)))
             fun option(config: String, value: String) = { id: String -> JSONObject().put("sessionId", id).put("configId", config).put("value", value) }
             options.model?.let { queue += option("model", it) }
-            options.effort?.let { queue += option("effort", it) }
-            queue += option("mode", if (options.plan) "plan" else "build")
+            options.effort?.let { queue += option(effortConfig, it) }
+            permissionConfig?.let { queue += option(it, permissionValue(options.permission)) }
+            modeConfig?.let { queue += option(it, if (options.plan) "plan" else "build") }
             queue += prompt
             // A session whose options were refused sets them all again before its next prompt.
             if (!started && known != null) return listOf(advance(known))
@@ -874,7 +1133,7 @@ object OpenCode : AgentHarness {
         private var configured = false
 
         override fun answer(approval: AgentHost.Approval, allow: Boolean): String = JSONObject(approval.payload).put("jsonrpc", "2.0")
-            .put("result", JSONObject().put("outcome", JSONObject().put("outcome", "selected").put("optionId", if (allow) "once" else "reject"))).toString()
+            .put("result", JSONObject().put("outcome", JSONObject().put("outcome", "selected").put("optionId", if (allow) allowOption else denyOption))).toString()
 
         override fun parse(line: String): AgentEvent? {
             val o = runCatching { JSONObject(line) }.getOrNull() ?: return null
@@ -905,7 +1164,7 @@ object OpenCode : AgentHarness {
                 }
                 // A model without effort levels refuses one and the turn goes on with its default; a refused
                 // mode would run a plan turn as a build one, so it ends the turn instead.
-                Stage.CONFIG -> if (error != null && configuring == "mode") failed(error) else AgentEvent(reply = listOf(advance(session ?: return null)))
+                Stage.CONFIG -> if (error != null && configuring in fatalConfigs) failed(error) else AgentEvent(reply = listOf(advance(session ?: return null)))
                 Stage.PROMPT -> {
                     stage = Stage.IDLE
                     val usage = result.optJSONObject("usage")
@@ -999,8 +1258,6 @@ object OpenCode : AgentHarness {
             val list = u.optJSONArray("content") ?: return ""
             return (0 until list.length()).mapNotNull { list.optJSONObject(it)?.optJSONObject("content")?.optString("text") }.joinToString("\n")
         }
-    }
-
     private fun toolName(name: String) = name.replaceFirstChar { it.uppercase() }.ifEmpty { "Tool" }
 
     private fun tool(id: String, name: String, input: JSONObject): AgentHost.Entry.Used {

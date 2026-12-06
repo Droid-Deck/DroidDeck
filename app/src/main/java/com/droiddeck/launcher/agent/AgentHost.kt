@@ -70,7 +70,7 @@ object AgentHost {
     @VisibleForTesting
     internal const val BRIEF = "You run inside DroidDeck on the user's handheld, in its Linux userland (Ubuntu under proot, aarch64), " +
         "and the user talks to you from DroidDeck's Agent tab, often on a small screen, so keep replies short. " +
-        "DroidDeck's rules for working here are in your global instructions file (~/.claude/CLAUDE.md or ~/.codex/AGENTS.md); " +
+        "DroidDeck's rules for working here are in your harness's global instructions file; " +
         "if they are not loaded, read ${AgentSetup.CTL}/AGENTS.md before acting on the device. " +
         "Never kill by a command-line pattern (pkill -f, pgrep -f piped to kill): your own command line holds the user's message, so the pattern matches you. " +
         "Files the user attaches are listed at the end of their message, under /root/.cache/droiddeck/attachments. " +

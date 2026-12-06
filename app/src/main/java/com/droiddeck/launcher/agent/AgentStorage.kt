@@ -24,6 +24,7 @@ object AgentStorage {
         CLAUDE_CODE(listOf("/root/.local/share/claude", "/root/.local/bin/claude", "/root/cc")),
         CODEX(listOf("/root/.local/bin/codex", "/root/.local/bin/codex-code-mode-host")),
         OPENCODE(listOf("/root/.opencode")),
+        HERMES(listOf("/root/.hermes/hermes-agent", "/root/.hermes/tools", "/root/.local/bin/hermes")),
         BUILD_TOOLS(listOf("/root/android-sdk", "/root/aapt2", "/root/x86root", "/root/.gradle")),
         SOURCE(listOf("/root/DroidDeck")),
         CACHES(listOf("/root/.cache", "/root/.npm")),
