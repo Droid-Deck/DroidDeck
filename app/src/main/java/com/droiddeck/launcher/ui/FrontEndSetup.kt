@@ -1397,6 +1397,13 @@ private fun CustomColorRows() {
     val colors = Themes.customColors
     var picking by remember { mutableStateOf<String?>(null) }
 
+    SettingsRow(stringResource(R.string.theme_custom_rgb), stringResource(R.string.theme_custom_rgb_hint)) {
+        ToggleSwitch(Themes.customRgbEnabled, label = stringResource(R.string.theme_custom_rgb)) {
+            Themes.setCustomRgbEnabled(ctx, it)
+        }
+    }
+    if (Themes.customRgbEnabled) RgbSpeedRow()
+
     val rows = listOf(
         Triple("background", stringResource(R.string.theme_custom_background), colors.background),
         Triple("surface", stringResource(R.string.theme_custom_surface), colors.surface),
@@ -1414,8 +1421,13 @@ private fun CustomColorRows() {
     )
 
     rows.forEach { (key, label, argb) ->
-        SettingsRow(label, null) {
-            ColorCube(Color(argb), label) { picking = key }
+        val rgbDriven = Themes.customRgbEnabled && (key == "primary" || key == "signal")
+        SettingsRow(label, if (rgbDriven) stringResource(R.string.theme_custom_rgb_locked) else null) {
+            if (rgbDriven) {
+                Text(stringResource(R.string.theme_custom_rgb))
+            } else {
+                ColorCube(Color(argb), label) { picking = key }
+            }
         }
     }
 
