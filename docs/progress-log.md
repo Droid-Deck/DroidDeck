@@ -43,6 +43,11 @@ the timeline, then lessons and backlog. Companion to the README (what the app *d
   ~51-57 / 9.8; Lite NPU async ~57 / 6.6 / 5.9, sync ~52; Full GPU ~21 / 36.1; Full NPU async ~53-56 / 6.3 / 6.4, sync
   ~49. Stretch at the end 81 fps (battery 48 C, thermal drift). Game input stopped reaching the game after the round;
   closed by ending the process (no leftovers, no crash). Next: same scene with `DROIDDECK_UPSCALE_NPU_CPU_WAIT=1`.
+- **Hi-Fi RUSH old vs new NPU wait (20:13-20:25 EST, same scene, 2 cycles each, phone hot 48-50 C):** old
+  (`NPU_CPU_WAIT=1`): stretch 56-58, Full NPU 41-42, Lite NPU 40-43; new (default): stretch 60-61, Full NPU 40-41,
+  Lite NPU 42-44. No measurable difference: this scene is GPU-bound (GPU ~96 % in both modes), and FSR 4.1 NPU costs
+  6.3-7.6 ms of GPU passes here (FSR 3.1: 3.0 ms, SGSR 2: 1.4 ms). The stall seen in Cyberpunk (GPU 90-93 % with FSR
+  4.1) is not tested with the fix yet. No crash or GPU hang in 3 launches. Next: Hellblade (DLSS route).
 - **Resume point:** if the session dies, check the two runs above; `bash /root/src/npu-rm/sign-stage.sh <build run>
   f80d581e` (temp key dir must exist; delete it after signing). Rollback = `/sdcard/Download/DroidDeck-0.7.11-pubg-rollback.apk`
   or the pulled Preview APK `/root/src/npu-rm/installed/now-1745.apk` (`adb install -r`).
