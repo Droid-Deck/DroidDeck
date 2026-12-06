@@ -274,7 +274,10 @@ class WirelessAdbPairingService : Service() {
             PendingIntent.FLAG_IMMUTABLE)
         val cancel = PendingIntent.getService(this, 1,
             Intent(this, WirelessAdbPairingService::class.java).setAction(ACTION_CANCEL), PendingIntent.FLAG_IMMUTABLE)
-        val quiet = foregroundCodeEntry || stage == Stage.Waiting || stage == Stage.Idle || stage is Stage.Working
+        val terminalStatusFallback = (stage == Stage.Done || stage is Stage.Failed) &&
+            manager?.getNotificationChannel(CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE
+        val quiet = foregroundCodeEntry || stage == Stage.Waiting || stage == Stage.Idle ||
+            stage is Stage.Working || terminalStatusFallback
         val builder = Notification.Builder(this, if (quiet) PROGRESS_CHANNEL_ID else CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_session)
             .setContentIntent(open)
