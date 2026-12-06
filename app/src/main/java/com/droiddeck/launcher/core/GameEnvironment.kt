@@ -50,6 +50,17 @@ object GameEnvironment {
         return withScopeValue(config, scope, NO_STEAM, if (on) "1" else null)
     }
 
+    /** dd-directinput on DroidDeck-Bionic: "0" starts the game in pass-through (Wine's own xinput); unset = the pad state. */
+    const val DIRECT_INPUT = "DD_DIRECTINPUT"
+
+    fun gameDirectInput(config: Config, scope: String): Boolean =
+        scope.isEmpty() || config.games[scope]?.get(DIRECT_INPUT) != "0"
+
+    fun withGameDirectInput(config: Config, scope: String, on: Boolean): Config {
+        require(scope.isNotEmpty() && validScope(scope))
+        return withScopeValue(config, scope, DIRECT_INPUT, if (on) null else "0")
+    }
+
     const val GAME_RESOLUTION = "DROIDDECK_GAME_RESOLUTION"
 
     fun gameResolution(config: Config, scope: String): GameResolution.Choice? =
