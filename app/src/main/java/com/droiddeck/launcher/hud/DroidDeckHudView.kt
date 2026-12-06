@@ -434,8 +434,12 @@ class DroidDeckHudView(context: Context) : View(context) {
     }
 
     private fun startHueCycle() {
+        if (!isRgbThemeActive()) {
+            applyPalette(Themes.current(context))
+            rebuildAndInvalidate()
+            return
+        }
         if (hueJob?.isActive == true) return
-        if (!isRgbThemeActive()) return
         hueJob = scope.launch {
             var hue = Themes.rgbHue
             var shown = Float.NaN
