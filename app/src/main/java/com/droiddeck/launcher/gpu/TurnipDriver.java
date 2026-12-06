@@ -361,6 +361,8 @@ public final class TurnipDriver {
     static String chooseByModel(int model, int sdk) {
         if (model >= 800) return DRIVER_A8XX;
         if (model >= 700) return DRIVER_A7XX;
+        // On Android 16, tucana custom ROMs need the A7XX compositor build despite its A6XX GPU.
+        if (model == 618 && sdk >= 36) return DRIVER_A7XX;
         if (model >= 600) return DRIVER_A6XX;
         return sdk >= 36 ? DRIVER_A8XX : DRIVER_A7XX;
     }

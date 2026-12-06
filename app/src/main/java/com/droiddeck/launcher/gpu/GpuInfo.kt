@@ -52,7 +52,7 @@ data class GpuInfo(
             family == Family.NOT_ADRENO -> Support.UNSUPPORTED
             isA850 -> Support.UNTESTED
             verifiedDevice -> Support.TESTED
-            family == Family.A6XX && model == 650 -> Support.TESTED
+            family == Family.A6XX && model in setOf(618, 650) -> Support.TESTED
             family == Family.A8XX -> Support.TESTED
             family == Family.A7XX && model >= 725 -> Support.TESTED
             else -> Support.UNTESTED
@@ -68,7 +68,7 @@ data class GpuInfo(
                 family.mali -> "Experimental: open Mali driver (test builds)"
                 isA850 -> "Experimental Adreno 850 support: requires compatible experimental display and game drivers; not verified on this device"
                 family == Family.A7XX_LOW -> "Experimental: its drivers are test builds"
-                else -> "Outside tested hardware (Adreno 650, 725 and newer): it may not run"
+                else -> "Outside tested hardware (Adreno 618, 650, 725 and newer): it may not run"
             }
             Support.UNSUPPORTED -> "Not supported: no compatible graphics backend is available for this GPU"
         }
@@ -159,8 +159,17 @@ data class GpuInfo(
             platform: String = systemProperty("ro.board.platform"),
             qtiSocName: String = systemProperty("ro.vendor.qti.soc_name"),
             socModel: String = SocNames.model(),
-        ): Int = if (SocNames.normalizedModel(socModel) == "SM8975" || SocNames.normalizedModel(qtiSocName) == "SM8975") 850
-            else PLATFORMS[platform.lowercase()] ?: PLATFORMS[qtiSocName.lowercase()] ?: 0
+        ): Int {
+            val model = SocNames.normalizedModel(socModel)
+            val qti = SocNames.normalizedModel(qtiSocName)
+            if (model == "SM8975" || qti == "SM8975") return 850
+            // SM6150 is shared by Snapdragon 675 and 730/730G; only an exact 730-family SoC ID
+            // identifies the Adreno 618 safely. Do not infer it from ro.board.platform alone.
+            if (model in SNAPDRAGON_730_MODELS || qti in SNAPDRAGON_730_MODELS) return 618
+            return PLATFORMS[platform.lowercase()] ?: PLATFORMS[qtiSocName.lowercase()] ?: 0
+        }
+
+        private val SNAPDRAGON_730_MODELS = setOf("SM7150", "SM7150-AA", "SM7150-AB", "SDM730", "SDM730G")
 
         fun systemProperty(name: String): String = try {
             Class.forName("android.os.SystemProperties").getMethod("get", String::class.java).invoke(null, name) as? String ?: ""

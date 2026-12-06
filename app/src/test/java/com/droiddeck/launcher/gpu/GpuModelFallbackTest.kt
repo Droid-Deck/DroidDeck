@@ -9,6 +9,10 @@ class GpuModelFallbackTest {
         assertEquals(740, GpuInfo.platformModel("KALAMA"))
         assertEquals(830, GpuInfo.platformModel("sun"))
         assertEquals(0, GpuInfo.platformModel("somethingelse"))
+        assertEquals(618, GpuInfo.platformModel("unknown", "", "SM7150-AB"))
+        assertEquals(618, GpuInfo.platformModel("unknown", "SDM730G", ""))
+        assertEquals(618, GpuInfo.platformModel("unknown", "", "SDM730"))
+        assertEquals(0, GpuInfo.platformModel("sm6150", "", "SM6150"))
         assertEquals(GpuInfo.Family.A7XX, GpuInfo.familyOf(true, GpuInfo.platformModel("pineapple")))
     }
     @Test fun sm8975IsTheOnlyNewSocFallback() {
