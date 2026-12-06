@@ -221,6 +221,21 @@ class DroidDeckProtonDefaultTest(unittest.TestCase):
             {"default": X86["name"], "written": X86["name"], "source": "update"}, [("0", X86["name"])], [VALVE, X86])
         self.assertEqual((default, mapping), (TOOL, {"0": TOOL}))
 
+    def test_titles_an_older_app_moved_to_the_x86_64_build_return_to_arm64(self):
+        arm = dict(NEW, name="DroidDeck-Proton-11-14.2", display="DroidDeck-Proton 11-14.2", dir="DroidDeck-Proton 11-14.2")
+        unflagged = {k: v for k, v in X86.items() if k != "x86_64"}
+        left = {"default": X86["name"], "written": X86["name"], "source": "update", "owned": ["2596113170"],
+                "own_builds": [arm["name"], X86["name"]], "tools": [VALVE, unflagged],
+                "auto": {"42": X86["name"], "2596113170": X86["name"]}}
+        mapping = [("0", X86["name"]), ("42", X86["name"]), ("2596113170", X86["name"]), ("44", X86["name"]), ("45", GE["name"])]
+        default, mapping, state = self.run_default(left, mapping, [VALVE, X86, GE], ["42", "44", "45"])
+        self.assertEqual(default, TOOL)
+        self.assertEqual(mapping, {"0": TOOL, "42": TOOL, "2596113170": TOOL, "44": X86["name"], "45": GE["name"]})
+        default, mapping, state = self.run_default(state, [(app, name) for app, name in mapping.items()], [VALVE, arm, X86, GE],
+                                                   ["42", "44", "45"])
+        self.assertEqual(default, arm["name"])
+        self.assertEqual(mapping, {"0": arm["name"], "42": arm["name"], "2596113170": arm["name"], "44": X86["name"], "45": GE["name"]})
+
     def test_an_x86_64_default_the_user_picked_is_kept(self):
         for source in ("app", "steam"):
             default, mapping, _ = self.run_default(
