@@ -3,26 +3,22 @@ package com.droiddeck.launcher.runtime
 import android.content.Context
 import android.os.Build
 import android.util.Log
-import com.droiddeck.launcher.session.SessionPrefs
 import java.io.File
 import java.security.MessageDigest
 
 object ProotFastPath {
     private const val TAG = "ProotFastPath"
-    const val LIBRARY = "/usr/local/lib/libblfastpath.so"
+    const val LIBRARY = "/usr/local/lib/libddfastpath.so"
     const val MAX_BINDS = 256
 
-    fun allows(preference: Boolean, noSeccomp: Boolean, source: String, nativeUserland: Boolean = false): Boolean =
-        preference && !noSeccomp && !nativeUserland && source == LinuxRuntime.PROOT_PACK
+    internal fun allows(source: String, native: Boolean): Boolean =
+        !native && source == LinuxRuntime.PROOT_PACK
 
-    fun enabled(context: Context): Boolean {
-        val preference = SessionPrefs.prootFastPath(context)
-        val noSeccomp = SessionPrefs.prootNoSeccomp(context)
-        val nativeUserland = SessionPrefs.nativeUserland(context)
+    fun enabled(context: Context, native: Boolean = NativeGuest.forSession(context)): Boolean {
+        if (native) return false
         val source = LinuxRuntime.prootSource(context)
-        val on = allows(preference, noSeccomp, source, nativeUserland)
-        if (preference && !noSeccomp && !nativeUserland && !on)
-            Log.i(TAG, "proot: fast path off - binary is $source, not the patched proot")
+        val on = allows(source, native)
+        if (!on) Log.i(TAG, "proot: fast path off - binary is $source, not the patched proot")
         return on
     }
 

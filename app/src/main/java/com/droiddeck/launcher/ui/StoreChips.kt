@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -38,7 +39,7 @@ internal fun sourceColours(source: String): SourceColours = when (source) {
     Store.UBISOFT.id -> SourceColours(Color(0xFF0B1E44), Color(0xFFA8C6FF), Color(0xFF2E7DFF))
     Store.EA.id -> SourceColours(Color(0xFF3A0E12), Color(0xFFFF9A9A), Color(0xFFFF4747))
     Store.ROCKSTAR.id -> SourceColours(Color(0xFF3A2A06), Color(0xFFFFD780), Color(0xFFFCAF17))
-    Library.SOURCE_STEAM -> SourceColours(Color(0xFF16293D), Color(0xFF7CC4FF), Color(0xFF1A9FFF))
+    Library.SOURCE_STEAM, Store.STEAM.id -> SourceColours(Color(0xFF16293D), Color(0xFF7CC4FF), Color(0xFF1A9FFF))
     Library.SOURCE_COLLECTION -> SourceColours(Color(0xFF2B1A3D), Color(0xFFD2A8FF), Color(0xFFA25BFF))
     FLATHUB -> SourceColours(Color(0xFF0B2E2B), Color(0xFF9FE3DD), FlathubTeal)
     else -> SourceColours(Color(0xFF1A1D22), Color(0xFF9AA3AF), Color(0xFF9AA3AF))
@@ -46,7 +47,7 @@ internal fun sourceColours(source: String): SourceColours = when (source) {
 
 @Composable
 internal fun sourceLabel(source: String): String = when (source) {
-    Library.SOURCE_STEAM -> stringResource(R.string.source_steam)
+    Library.SOURCE_STEAM, Store.STEAM.id -> stringResource(R.string.source_steam)
     Library.SOURCE_COLLECTION -> stringResource(R.string.soundtracks_collections)
     Store.GOG.id -> Store.GOG.label
     Store.EPIC.id -> Store.EPIC.label
@@ -73,7 +74,7 @@ internal fun SourceChip(source: String, small: Boolean = false, modifier: Modifi
 }
 
 @Composable
-internal fun StateChip(text: String, tone: ChipTone, small: Boolean = false) {
+internal fun StateChip(text: String, tone: ChipTone, small: Boolean = false, fraction: Float? = null, key: Any? = null) {
     val pal = LocalPalette.current
     val (fill, ink) = when (tone) {
         ChipTone.OK -> Color(0xFF16321F) to pal.good
@@ -82,10 +83,14 @@ internal fun StateChip(text: String, tone: ChipTone, small: Boolean = false) {
         ChipTone.DEAL -> Color(0xFF1E3A1A) to Color(0xFF9BE27A)
         ChipTone.PLAIN -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
     }
-    Text(
-        text, fontSize = if (small) 9.sp else 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.3.sp, color = ink, maxLines = 1,
-        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(fill).padding(horizontal = if (small) 5.dp else 8.dp, vertical = if (small) 1.dp else 2.dp),
-    )
+    val shape = RoundedCornerShape(6.dp)
+    Box(Modifier.clip(shape).background(fill)) {
+        if (fraction != null) ChipFill(fraction, key, ink.copy(alpha = 0.26f))
+        Text(
+            text, fontSize = if (small) 9.sp else 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.3.sp, color = ink, maxLines = 1,
+            modifier = Modifier.padding(horizontal = if (small) 5.dp else 8.dp, vertical = if (small) 1.dp else 2.dp),
+        )
+    }
 }
 
 internal enum class ChipTone { OK, BUSY, WARN, DEAL, PLAIN }

@@ -319,7 +319,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
             refreshDrivers()
             return
         }
-        if (gpu.family.mali && DriverPairs.recommendedKey(gpu, emptyList()) == null &&
+        if (gpu.family.mali && !DriverPairs.autoEligible(gpu) &&
             com.droiddeck.launcher.gpu.VulkanInfo.cachedOrNull() == null) {
             releaseChecking = true
             autoStatus = activity.getString(R.string.drivers_checking_latest)
@@ -335,14 +335,14 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
             }, "gpu-name").start()
             return
         }
-        Log.i(TAG, "auto: ${gpu.name} (${gpu.family}) -> " + (DriverPairs.recommendedKey(gpu, emptyList()) ?: "no pair"))
-        if (gpu.family.mali && DriverPairs.recommendedKey(gpu, emptyList()) == null) {
+        Log.i(TAG, "auto: ${gpu.name} (${gpu.family}) eligible=${DriverPairs.autoEligible(gpu)}")
+        if (gpu.family.mali && !DriverPairs.autoEligible(gpu)) {
             // No PanVK build covers this Mali (e.g. the G1 series, arch v14): the phone's own driver.
             autoStatus = useMaliFallback(null)
             refreshDrivers()
             return
         }
-        if (DriverPairs.recommendedKey(gpu, emptyList()) == null) {
+        if (!DriverPairs.autoEligible(gpu)) {
             autoStatus = activity.getString(R.string.drivers_none_to_set, gpu.supportText(activity, com.droiddeck.launcher.core.DeviceSupport.vkBridge(activity)).lowercase())
             return
         }
@@ -372,7 +372,11 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                     }
                     gpu.family == GpuInfo.Family.POWERVR && (pair == null || !pair.complete) -> {
                         // RADV is not published right now: the Xclipse falls back to the system route.
-                        SessionPrefs.ensurePowerVrAutoDrivers(activity)
+                        if (gpu.name.contains("Xclipse", ignoreCase = true) && DriverPairs.xclipseNeedsUpstream(gpu.name)) {
+                            if (!SessionState.running) SessionPrefs.ensurePowerVrAutoDrivers(activity, powerVr = true, autoOwnedOnly = true)
+                        } else {
+                            SessionPrefs.ensurePowerVrAutoDrivers(activity)
+                        }
                         autoStatus = activity.getString(R.string.drivers_powervr_builtin)
                         refreshDrivers()
                     }
@@ -426,21 +430,28 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
      */
     private fun useMaliFallback(missing: String?): String {
         val oldVulkan = com.droiddeck.launcher.session.VenusComponent.hostVulkanTooOld(activity)
-        val venus = oldVulkan == null && com.droiddeck.launcher.session.VenusComponent.available(activity)
+        val venusByUser = venusExplicit()
+        val venus = MaliAutoRoute.venusStandsIn(
+            com.droiddeck.launcher.session.VenusComponent.available(activity), oldVulkan == null,
+            SessionPrefs.venus(activity), venusByUser, gpu.name,
+        )
         if (oldVulkan != null) Log.i(TAG, "auto: Mali driver reports Vulkan $oldVulkan; Venus needs 1.2, the bridge stands in")
         val ownership = MaliAutoRoute.fallbackOwnership(
             venus,
             SessionPrefs.vkBridge(activity), bridgeExplicit(),
-            SessionPrefs.venus(activity), venusExplicit(),
+            SessionPrefs.venus(activity), venusByUser,
         )
         if (venus && !SessionPrefs.venus(activity)) {
             SessionPrefs.setVenus(activity, true)
             if (SessionPrefs.vkBridge(activity) && !bridgeExplicit())
                 SessionPrefs.setVkBridge(activity, false)
             SessionPrefs.setMaliFallbackByAuto(activity, ownership)
-        } else if (!venus && !SessionPrefs.vkBridge(activity)) {
-            SessionPrefs.setVkBridge(activity, true)
-            SessionPrefs.setMaliFallbackByAuto(activity, ownership)
+        } else if (!venus) {
+            val venusOff = SessionPrefs.venus(activity) && !venusByUser
+            val bridgeOn = !SessionPrefs.vkBridge(activity)
+            if (venusOff) SessionPrefs.clearVenus(activity)
+            if (bridgeOn) SessionPrefs.setVkBridge(activity, true)
+            if (venusOff || bridgeOn || ownership != MaliAutoRoute.NONE) SessionPrefs.setMaliFallbackByAuto(activity, ownership)
         } else if (ownership != MaliAutoRoute.NONE) {
             SessionPrefs.setMaliFallbackByAuto(activity, ownership)
         }
@@ -463,7 +474,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
     /** A pair is installed for this Mali: the route Auto switched on in its place goes off again. */
     private fun endMaliFallback() {
         when (SessionPrefs.maliFallbackByAuto(activity)) {
-            "venus" -> SessionPrefs.setVenus(activity, false)
+            "venus" -> SessionPrefs.clearVenus(activity)
             "bridge" -> SessionPrefs.setVkBridge(activity, false)
             else -> return
         }

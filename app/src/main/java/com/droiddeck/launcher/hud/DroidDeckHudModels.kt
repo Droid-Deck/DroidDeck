@@ -40,7 +40,8 @@ enum class DroidDeckHudSize(val token: String, val label: String) {
     PILL("pill", "Pill"),
     MINIMAL("minimal", "Minimal"),
     MEGA("mega", "Mega"),
-    STRIP("strip", "Strip");
+    STRIP("strip", "Strip"),
+    SIDE_STRIP("side_strip", "Side strip");
 
     fun next(): DroidDeckHudSize {
         val all = values()
@@ -96,6 +97,11 @@ enum class DroidDeckHudSize(val token: String, val label: String) {
                 "showCPUUsage", "showTemp", "showVram", "showRAM", "showBattery", "showBatteryTemp", "showBatteryTime",
                 "showPower", "showDisplay", "showHdr", "showGpuModel",
             ),
+            SIDE_STRIP to listOf(
+                "showFPS", "showFPSGraph", "showAvg", "showLow1",
+                "showGPULoad", "showGpuTemp", "showCPUUsage", "showTemp", "showRAM", "showVram",
+                "showPower", "showBattery", "showBatteryTemp", "showBatteryTime",
+            ),
         )
 
 
@@ -110,6 +116,7 @@ enum class DroidDeckHudSize(val token: String, val label: String) {
             MEGA to DroidDeckHudStyle(row = 11.5f, unit = 11.5f * 0.62f, pad = 10f, lineGap = 3.5f, labelGap = 7f,
                 band = 9.5f, gutter = 16f),
             STRIP to DroidDeckHudStyle(row = 11.5f, unit = 11.5f * 0.8f, pad = 10f, lineGap = 0f, labelGap = 13f),
+            SIDE_STRIP to DroidDeckHudStyle(row = 11.5f, unit = 9f, pad = 8f, lineGap = 4f, labelGap = 4f, key = 9f),
         )
 
         fun rowsFor(size: DroidDeckHudSize, values: Map<String, String>): List<String> =
@@ -118,7 +125,7 @@ enum class DroidDeckHudSize(val token: String, val label: String) {
 }
 
 enum class DroidDeckHudDock(val token: String) {
-    NONE("none"), LEFT("left"), RIGHT("right"), TOP("top"), BOTTOM("bottom");
+    NONE("none"), LEFT("left"), RIGHT("right"), TOP("top"), BOTTOM("bottom"), FLOAT("float");
 
     companion object {
         fun from(token: String?): DroidDeckHudDock = values().firstOrNull { it.token == token } ?: NONE

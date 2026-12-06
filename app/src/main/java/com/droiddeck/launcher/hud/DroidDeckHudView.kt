@@ -92,8 +92,8 @@ class DroidDeckHudView(context: Context) : View(context) {
     private var showBatteryTemp = false
     private var showGraph = false
     private var showLow1 = true
-    private var showLow01 = true
-    private var showLow001 = true
+    private var showLow01 = false
+    private var showLow001 = false
     private var fpsDecimal = true
     private var showClockTime = true
     private var showLatency = true
@@ -187,10 +187,18 @@ class DroidDeckHudView(context: Context) : View(context) {
     private var graphRect: RectF? = null
     private var contentW = 0f
     private var contentH = 0f
+    private var viewportW = Float.POSITIVE_INFINITY
+    private var viewportH = Float.POSITIVE_INFINITY
+
+    private val panelFit: Float
+        get() = if (dPanel == null || contentW <= 0f || contentH <= 0f) 1f
+            else minOf(1f, viewportW / contentW, viewportH / contentH)
 
     private var onMovedListener: BiConsumer<Float, Float>? = null
     private var onSizeCycledListener: Consumer<String>? = null
     private var onLockChangedListener: Consumer<Boolean>? = null
+    private var onHoldListener: BiConsumer<Float, Float>? = null
+    fun setOnHoldListener(l: BiConsumer<Float, Float>?) { onHoldListener = l }
     fun setOnMovedListener(l: BiConsumer<Float, Float>?) { onMovedListener = l }
     fun setOnSizeCycledListener(l: Consumer<String>?) { onSizeCycledListener = l }
     fun setOnLockChangedListener(l: Consumer<Boolean>?) { onLockChangedListener = l }
@@ -209,6 +217,7 @@ class DroidDeckHudView(context: Context) : View(context) {
         override fun onDragged(rawX: Float, rawY: Float) { onDraggedListener?.accept(rawX, rawY) }
         override fun onFlung(velocityX: Float, velocityY: Float) { onFlungListener?.accept(velocityX, velocityY) }
         override fun onLockChanged(locked: Boolean) { onLockChangedListener?.accept(locked) }
+        override fun onHold(rawX: Float, rawY: Float) { onHoldListener?.accept(rawX, rawY) }
         override fun onPinch(factor: Float) {
             val next = (scale * factor).coerceIn(MIN_SCALE, MAX_SCALE)
             if (next == scale) return
@@ -224,6 +233,7 @@ class DroidDeckHudView(context: Context) : View(context) {
     private var tabStartX = 0f
     private var tabStartY = 0f
     private var tabDragging = false
+    private var tabPressed = false
     private var onTabDraggedListener: BiConsumer<Float, Float>? = null
     private var onTabDroppedListener: Runnable? = null
     private var onTabDragCancelledListener: Runnable? = null
@@ -237,19 +247,24 @@ class DroidDeckHudView(context: Context) : View(context) {
                 tabDownRawX = event.rawX; tabDownRawY = event.rawY
                 tabStartX = x; tabStartY = y
                 tabDragging = false
+                tabPressed = true
             }
-            MotionEvent.ACTION_MOVE -> {
+            MotionEvent.ACTION_MOVE -> if (tabPressed) {
                 val dx = event.rawX - tabDownRawX; val dy = event.rawY - tabDownRawY
                 if (!tabDragging && dx * dx + dy * dy > touchSlop * touchSlop) tabDragging = true
                 if (tabDragging) onTabDraggedListener?.accept(tabStartX + dx, tabStartY + dy)
             }
-            MotionEvent.ACTION_UP -> {
+            MotionEvent.ACTION_UP -> if (tabPressed) {
+                tabPressed = false
                 if (tabDragging) { tabDragging = false; onTabDroppedListener?.run() }
                 else onDockChangedListener?.accept(DroidDeckHudDock.NONE.token)
             }
-            MotionEvent.ACTION_CANCEL -> if (tabDragging) {
-                tabDragging = false
-                onTabDragCancelledListener?.run()
+            MotionEvent.ACTION_CANCEL -> {
+                tabPressed = false
+                if (tabDragging) {
+                    tabDragging = false
+                    onTabDragCancelledListener?.run()
+                }
             }
         }
         return true
@@ -340,7 +355,8 @@ class DroidDeckHudView(context: Context) : View(context) {
         showProton = switchOn("showProton")
         showSession = switchOn("showSession")
         tempDisplay = HudMetrics.TempDisplay.from(cfg)
-        lockController.setLocked(cfg.get("hudLocked", "1") == "1")
+        lockController.setLocked(cfg.get("hudLocked", "0") == "1")
+        lockController.setHoldLocks(cfg.get("hudHold", "collapse") == DroidDeckHudConfig.HOLD_LOCKS)
         dock = DroidDeckHudDock.from(cfg.get("hudDock", "none"))
 
         colorIntensity = when (cfg.get("hudColor", "vivid")) {
@@ -557,6 +573,7 @@ class DroidDeckHudView(context: Context) : View(context) {
         if (s == null) { contentW = 0f; contentH = 0f; return }
         if (dock != DroidDeckHudDock.NONE) { buildDockTab(); return }
         if (size == DroidDeckHudSize.STRIP) { buildStrip(s); return }
+        if (size == DroidDeckHudSize.SIDE_STRIP) { buildSideStrip(s); return }
         buildRows(s)
         if (contentW <= 0f || contentH <= 0f) return
         if (size == DroidDeckHudSize.PILL) addSubtleClock(sp(10f), leftAligned = true)
@@ -591,7 +608,7 @@ class DroidDeckHudView(context: Context) : View(context) {
             DroidDeckHudDock.RIGHT -> intArrayOf(1, 2)
             DroidDeckHudDock.TOP -> intArrayOf(0, 1)
             DroidDeckHudDock.BOTTOM -> intArrayOf(2, 3)
-            DroidDeckHudDock.NONE -> intArrayOf()
+            DroidDeckHudDock.NONE, DroidDeckHudDock.FLOAT -> intArrayOf()
         }
         for (corner in edge) { round[corner * 2] = 0f; round[corner * 2 + 1] = 0f }
         tabPath.rewind()
@@ -668,8 +685,8 @@ class DroidDeckHudView(context: Context) : View(context) {
         finishPanel(panel, halfRound = halfRound)
     }
 
-    private fun finishPanel(panel: RectF, halfRound: Boolean) {
-        val r = if (halfRound) panel.height() / 2f else min(panel.height() / 2f, sp(56f))
+    private fun finishPanel(panel: RectF, halfRound: Boolean, maxRadius: Float = sp(56f), inset: Float = panelInset()) {
+        val r = if (halfRound) panel.height() / 2f else min(panel.height() / 2f, maxRadius)
         val margin = outlineWidth() + sp(4f)
         fun curveIn(top: Float, bottom: Float): Float {
             val d = max(max(panel.top + r - top, bottom - (panel.bottom - r)), 0f)
@@ -687,8 +704,8 @@ class DroidDeckHudView(context: Context) : View(context) {
         for (t in tileRects) right = max(right, t.right + curveIn(t.top, t.bottom) + margin)
         panel.right = max(right, panel.left + sp(6f) + r)
         dPanel = panel; dRadius = r
-        contentW = panel.right + panelInset()
-        contentH = panel.bottom + panelInset()
+        contentW = panel.right + inset
+        contentH = panel.bottom + inset
     }
 
     private fun clockTimeString(): String = DateFormat.getTimeFormat(context).format(Date())
@@ -920,6 +937,58 @@ class DroidDeckHudView(context: Context) : View(context) {
         }
     }
 
+    private fun buildSideStrip(s: HudMetrics.Snapshot) {
+        val style = size.style
+        val inset = sp(5f)
+        val panelWidth = sp(86f)
+        val pad = sp(style.pad)
+        val left = inset + pad
+        val right = inset + panelWidth - pad
+        val markHeight = sp(12f)
+        val markTop = inset + sp(6f)
+        val markLeft = left - DroidDeckMark.inkLeftFor(markHeight)
+        headerMark = RectF(markLeft, markTop, markLeft + DroidDeckMark.widthFor(markHeight), markTop + markHeight)
+        dDividerTop = markTop + markHeight + sp(6f)
+
+        if (showClockTime) {
+            val clock = clockTimeString()
+            val clockPx = sp(8.5f)
+            val clockWidth = measure(clock, clockPx)
+            if (right - clockWidth >= markLeft + DroidDeckMark.inkRightFor(markHeight) + sp(4f)) {
+                val baseline = markTop + (markHeight + capHeight(clockPx)) / 2f
+                glyphs.add(Glyph(right - clockWidth, baseline, clock, blend(colDim), clockPx))
+            }
+        }
+
+        val labelPx = sp(style.key)
+        val rowPx = sp(style.row)
+        val unitPx = sp(style.unit)
+        val lineGap = sp(style.lineGap)
+        var y = dDividerTop + sp(6f)
+        for (key in size.rowsIn(storedOrder)) {
+            if (!switchOn(key)) continue
+            if (key == "showFPSGraph") {
+                val height = sp(15f)
+                graphRect = RectF(left, y, right, y + height)
+                y += height + lineGap
+                continue
+            }
+
+            val valuePx = if (key == "showFPS") sp(16f) else rowPx
+            val row = reading(key, s, labelPx, valuePx, unitPx)
+            val available = right - left - measure(row.label.text, labelPx) - sp(style.labelGap)
+            val fit = (available / runWidth(row.vals)).coerceIn(0f, 1f)
+            val values = row.vals.map { Span(it.text, it.color, it.sizePx * fit, it.glow) }
+            val baseline = y - ascent(valuePx)
+            placeRun(left, baseline, listOf(row.label))
+            placeRun(right - runWidth(values), baseline, values)
+            y += lineH(valuePx) + lineGap
+        }
+
+        val panel = RectF(inset, inset, inset + panelWidth, y + sp(7f))
+        finishPanel(panel, halfRound = false, maxRadius = sp(11f), inset = inset)
+    }
+
     private fun buildStrip(s: HudMetrics.Snapshot) {
         val rowPx = sp(11.5f); val unitPx = rowPx * 0.8f; val fpsPx = sp(15f)
         val padX = sp(10f); val groupGap = sp(13f)
@@ -983,12 +1052,19 @@ class DroidDeckHudView(context: Context) : View(context) {
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        viewportW = viewportLimit(widthMeasureSpec)
+        viewportH = viewportLimit(heightMeasureSpec)
         if (stripRect != null) { setMeasuredDimension(contentW.roundToInt(), resolveSize(contentH.roundToInt(), heightMeasureSpec)); return }
+        val fit = panelFit
         setMeasuredDimension(
-            resolveSize(contentW.roundToInt(), widthMeasureSpec),
-            resolveSize(contentH.roundToInt(), heightMeasureSpec),
+            resolveSize((contentW * fit).roundToInt(), widthMeasureSpec),
+            resolveSize((contentH * fit).roundToInt(), heightMeasureSpec),
         )
     }
+
+    private fun viewportLimit(spec: Int): Float =
+        if (MeasureSpec.getMode(spec) == MeasureSpec.UNSPECIFIED) Float.POSITIVE_INFINITY
+        else MeasureSpec.getSize(spec).toFloat()
 
     override fun onDraw(canvas: Canvas) {
         if (contentW <= 0f || contentH <= 0f) { lockController.drawBadge(canvas); return }
@@ -1024,8 +1100,10 @@ class DroidDeckHudView(context: Context) : View(context) {
     }
 
     private fun drawContent(canvas: Canvas) {
-
-        dPanel?.let { panel -> panelFrame(panel)?.let { canvas.drawBitmap(it, 0f, 0f, null) } }
+        val fit = panelFit
+        dPanel?.let { panel -> panelFrame(panel, fit)?.let { canvas.drawBitmap(it, 0f, 0f, null) } }
+        val saved = canvas.save()
+        if (fit != 1f) canvas.scale(fit, fit)
 
         if (tileRects.isNotEmpty()) {
             tilePaint.color = Color.argb((14 * bgOpacity).roundToInt().coerceIn(8, 40), 255, 255, 255)
@@ -1055,6 +1133,7 @@ class DroidDeckHudView(context: Context) : View(context) {
             if (stripRect != null && layerType != LAYER_TYPE_SOFTWARE) drawCachedGraph(canvas, it) else drawGraph(canvas, it)
         }
 
+        canvas.restoreToCount(saved)
         lockController.drawBadge(canvas)
     }
 
@@ -1167,13 +1246,14 @@ class DroidDeckHudView(context: Context) : View(context) {
         return if (dy <= 0f) p.right - stroke else if (dy >= r) cx else cx + sqrt(r * r - dy * dy)
     }
 
-    private fun panelFrame(panel: RectF): Bitmap? {
+    private fun panelFrame(panel: RectF, fit: Float): Bitmap? {
         if (width <= 0 || height <= 0) return null
         val stroke = outlineWidth()
-        val key = "$width,$height,$panel,$dRadius,$dDividerTop,$stroke,$accent,$surfaceRgb,$bgOpacity,${outlineColor()}"
+        val key = "$width,$height,$fit,$panel,$dRadius,$dDividerTop,$stroke,$accent,$surfaceRgb,$bgOpacity,${outlineColor()}"
         if (key == dFrameKey) dFrame?.let { return it }
         val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
+        c.scale(fit, fit)
         val corner = sp(6f)
         val body = dShape(panel.left, panel.top, panel.right, panel.bottom, dRadius, corner)
         bgPaint.color = panelColor()
@@ -1246,8 +1326,8 @@ class DroidDeckHudView(context: Context) : View(context) {
 
     internal val isStrip: Boolean get() = stripRect != null
 
-    internal val contentWidth: Float get() = contentW
-    internal val contentHeight: Float get() = contentH
+    internal val contentWidth: Float get() = contentW * panelFit
+    internal val contentHeight: Float get() = contentH * panelFit
 
     internal val isDragging: Boolean get() = lockController.isDragging() || tabDragging
 
