@@ -2138,8 +2138,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             com.droiddeck.launcher.ui.DualScreenPanel.yieldTo(taskId, true)
             window.decorView.postDelayed({ if (hasWindowFocus()) com.droiddeck.launcher.ui.DualScreenPanel.yieldTo(taskId, false) }, 1500)
         }
+        val launchDisplay = if (outside && options == null) com.droiddeck.launcher.ui.DualScreenPanel.outsideLaunchDisplay(ownDisplayId()) else null
         try {
-            super.startActivityForResult(intent, requestCode, options)
+            super.startActivityForResult(intent, requestCode, launchDisplay?.let { ActivityOptions.makeBasic().setLaunchDisplayId(it).toBundle() } ?: options)
         } catch (e: RuntimeException) {
             if (outside) com.droiddeck.launcher.ui.DualScreenPanel.yieldTo(taskId, false)
             throw e
@@ -2577,7 +2578,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     private fun refreshSecondScreenDisplays() {
         if (!::displayManager.isInitialized) return
-        val ownDisplayId = if (android.os.Build.VERSION.SDK_INT >= 30) display?.displayId ?: android.view.Display.DEFAULT_DISPLAY else @Suppress("DEPRECATION") windowManager.defaultDisplay.displayId
+        val ownDisplayId = ownDisplayId()
         dualScreenMode = SessionPrefs.dualScreenMode(this)
         secondScreenDisplays = SecondScreenDisplays.available(displayManager, ownDisplayId)
         ownScreen = ownDisplayId.takeIf { it != Display.DEFAULT_DISPLAY }?.let { id ->
@@ -2591,6 +2592,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         dualDisplayId = target?.displayId ?: -1
         syncDualPanel()
     }
+
+    private fun ownDisplayId(): Int =
+        if (android.os.Build.VERSION.SDK_INT >= 30) display?.displayId ?: android.view.Display.DEFAULT_DISPLAY else @Suppress("DEPRECATION") windowManager.defaultDisplay.displayId
 
     private fun syncDualPanel() {
         if (launchPending()) return
