@@ -596,6 +596,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 com.droiddeck.launcher.session.xr.XrPanels.hideMenu()
             }
             if (!value && drawerDocked) closeDockedMenu()
+            if (!value) restoreSessionInputFocus()
         }
     private val dockedMenuIdle: Boolean get() = com.droiddeck.launcher.input.DualScreen.menuIdleOnBottom(drawerOpen, drawerDocked, drawerPinned, dockedMenuController)
     private val dockedTouchOnly: Boolean get() = drawerOpen && drawerDocked && !dockedMenuController
@@ -3798,6 +3799,24 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         uiHandler.post { sessionOverlay.requestFocus() }
     }
 
+    /** Return focus to the session view after Compose has released the drawer. */
+    private fun restoreSessionInputFocus() {
+        if (!::sessionOverlay.isInitialized || isFinishing || isDestroyed) return
+        uiHandler.post {
+            if (!isFinishing && !isDestroyed && !drawerOpen) {
+                // Closing the drawer can race with a touch that started on the
+                // surface. Cancel that stream before releasing its source
+                // ownership; otherwise its eventual UP/CANCEL is rejected by
+                // the reset gate and DirectTouchHold can remain latched.
+                cancelTouchGestures()
+                sessionTouchDown = false
+                sessionOverlay.requestFocus()
+                gestureTouchStreamGate.reset()
+                updateKeyboardRoute()
+            }
+        }
+    }
+
     private fun repairRuntime() {
         val again = Intent(intent).putExtra(EXTRA_REPAIR_RUNTIME, true)
         closeAtOnce = true
@@ -5646,7 +5665,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         return PointerSpace.area(view.width, view.height, glassesOutputActive, drawnRect())
     }
 
-    private var ignoreGameTouch = false
     private var touchEditorOpen by mutableStateOf(false)
     private var lockedSwipeUsed = false
     private var touchSlop = 0f
@@ -5848,17 +5866,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun dispatchDirectTouch(event: MotionEvent): Boolean {
         val rect = drawnRect() ?: return false
-        if (event.actionMasked == MotionEvent.ACTION_DOWN)
-            ignoreGameTouch = topPictureMapped && !glassesOutputActive &&
-                !rect.contains(event.x, event.y)
-        if (ignoreGameTouch) {
-            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                directTouchHold.cancel()
-                WaylandCompositor.nativeSendTouch(3, -1, 0, 0)
-            }
-            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) ignoreGameTouch = false
-            return true
-        }
+        // Letterboxed borders are still part of the physical touch surface.
+        // sendDirectTouch() clamps them to the game picture, so rejecting the
+        // stream here would leave those pixels permanently untappable.
         // With an on-screen mouse button the press comes from the button, so the pointer has to be there before
         // the two-finger gesture buffer holds the touch-down.
         if (SessionState.mode == SessionService.MODE_DESKTOP && !screenTapsClick && !pointerLocked &&
