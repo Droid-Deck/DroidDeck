@@ -63,6 +63,7 @@ internal fun SharedInputRoleMix(
     library: InputLibrary,
     track: (String) -> Modifier,
     update: (InputRole?, (InputLibrary) -> InputLibrary) -> Unit,
+    inWindow: Boolean = false,
 ) {
     var expanded by rememberSaveable(desktop) { mutableStateOf(false) }
     var naming by rememberSaveable(desktop) { mutableStateOf(false) }
@@ -78,11 +79,27 @@ internal fun SharedInputRoleMix(
                 update(role) { it.selectPart(desktop, role, id) }
             }
         }
-        if (mixed) ActionRow(stringResource(R.string.input_save_combination), null,
+        if (mixed && !(inWindow && naming)) ActionRow(stringResource(R.string.input_save_combination), null,
             stringResource(R.string.gesture_save_changes), { naming = true },
             modifier = track("input-save-combination").testTag("input-save-combination"))
+        if (mixed && inWindow && naming) {
+            var name by rememberSaveable { mutableStateOf("") }
+            DrawerInputPrompt(
+                title = stringResource(R.string.input_save_combination),
+                button = stringResource(R.string.gesture_save_changes),
+                onConfirm = { update(null) { it.saveSelection(desktop, name) }; naming = false },
+                onCancel = { naming = false },
+                enabled = name.isNotBlank(),
+                confirmModifier = track("input-save-combination-confirm").testTag("input-save-combination-confirm"),
+                cancelModifier = track("input-save-combination-cancel").testTag("input-save-combination-cancel"),
+            ) {
+                OutlinedTextField(name, { name = it.take(80) }, singleLine = true,
+                    label = { Text(stringResource(R.string.input_name)) },
+                    modifier = track("input-save-combination-name").testTag("input-save-combination-name"))
+            }
+        }
     }
-    if (naming) {
+    if (naming && !inWindow) {
         var name by rememberSaveable { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { naming = false },

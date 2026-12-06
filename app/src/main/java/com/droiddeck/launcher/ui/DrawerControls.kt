@@ -2,13 +2,20 @@ package com.droiddeck.launcher.ui
 
 import android.content.Context
 import android.content.SharedPreferences
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.input.*
 import com.droiddeck.launcher.session.SessionPrefs
@@ -41,8 +48,8 @@ internal fun DrawerControlsGroup(host: MenuHost, a: DrawerActions, track: (Strin
     val library by rememberInputLibrary()
     var forAll by remember { mutableStateOf(com.droiddeck.launcher.session.SessionState.inputForAllGames) }
     var failure by remember { mutableStateOf<String?>(null) }
-    var clearing by remember { mutableStateOf<Pair<String, String>?>(null) }
     val game = a.inputGame
+    var clearing by remember(game?.first) { mutableStateOf(false) }
     val gameScope = game != null && !forAll
     fun update(role: InputRole? = null, change: (InputLibrary) -> InputLibrary) {
         runCatching { InputLibraries.update(context, change) }.onSuccess { a.onInputSelection(role) }
@@ -75,7 +82,7 @@ internal fun DrawerControlsGroup(host: MenuHost, a: DrawerActions, track: (Strin
             if (gameScope && game != null) update { it.withGameProfile(game.first, game.second, id.takeUnless { it == InputProfiles.AUTO }) }
             else if (id != mixedId) update { it.selectProfile(a.desktop, id) }
         }
-        if (!gameScope) SharedInputRoleMix(host, a.desktop, library, track, ::update)
+        if (!gameScope) SharedInputRoleMix(host, a.desktop, library, track, ::update, inWindow = true)
         val physical = if (gameScope && gameKey != null && own?.parts?.containsKey(InputRole.PHYSICAL) == true)
             stringResource(R.string.flow_game_changes, library.gameChanges(a.desktop, gameKey, InputRole.PHYSICAL))
             else profileLabel(context, active)
@@ -90,17 +97,55 @@ internal fun DrawerControlsGroup(host: MenuHost, a: DrawerActions, track: (Strin
             ActionRow(stringResource(R.string.flow_layout), layoutName, stringResource(R.string.touch_edit_layout), edit,
                 modifier = track("input-layout").testTag("input-edit-layout"))
         }
-        if (gameKey != null && own != null) ActionRow(stringResource(R.string.flow_clear_overrides), stringResource(R.string.flow_clear_overrides_hint, game.second),
-            stringResource(R.string.common_restore), { clearing = gameKey to game.second }, modifier = track("input-game-reset").testTag("input-game-reset"))
+        if (game != null && own != null) {
+            if (clearing) {
+                DrawerInputPrompt(
+                    title = stringResource(R.string.flow_clear_title, game.second),
+                    button = stringResource(R.string.common_restore),
+                    onConfirm = { clearing = false; update { it.resetGame(game.first) } },
+                    onCancel = { clearing = false },
+                    confirmModifier = track("input-game-reset-confirm").testTag("input-game-reset-confirm"),
+                    cancelModifier = track("input-game-reset-cancel").testTag("input-game-reset-cancel"),
+                ) { Text(stringResource(R.string.flow_clear_body, game.second)) }
+            } else {
+                ActionRow(stringResource(R.string.flow_clear_overrides), stringResource(R.string.flow_clear_overrides_hint, game.second),
+                    stringResource(R.string.common_restore), { clearing = true }, modifier = track("input-game-reset").testTag("input-game-reset"))
+            }
+        }
         ActionRow(stringResource(R.string.flow_all_settings), null, stringResource(R.string.ctrl_edit), a.onInputSettings,
             modifier = track("input-settings").testTag("input-profile-edit"))
+        failure?.let { message ->
+            DrawerInputPrompt(stringResource(R.string.input_save_failed), stringResource(R.string.common_ok),
+                onConfirm = { failure = null }, confirmModifier = track("input-save-error-ok")) {
+                Text(message)
+            }
+        }
     }
-    clearing?.let { (key, name) -> AlertDialog(onDismissRequest = { clearing = null },
-        title = { Text(stringResource(R.string.flow_clear_title, name)) },
-        text = { Text(stringResource(R.string.flow_clear_body, name)) },
-        confirmButton = { PadTextButton(onClick = { clearing = null; update { it.resetGame(key) } }, modifier = Modifier.testTag("input-game-reset-confirm")) {
-            Text(stringResource(R.string.common_restore)) } },
-        dismissButton = { PadTextButton(onClick = { clearing = null }) { Text(stringResource(R.string.common_cancel)) } }) }
-    failure?.let { message -> AlertDialog(onDismissRequest = { failure = null }, title = { Text(stringResource(R.string.input_save_failed)) },
-        text = { Text(message) }, confirmButton = { PadTextButton(onClick = { failure = null }) { Text(stringResource(R.string.common_ok)) } }) }
+}
+
+/** A docked drawer can live in a presentation window; it cannot host a platform dialog. */
+@Composable
+internal fun DrawerInputPrompt(
+    title: String,
+    button: String,
+    onConfirm: () -> Unit,
+    onCancel: (() -> Unit)? = null,
+    enabled: Boolean = true,
+    confirmModifier: Modifier = Modifier,
+    cancelModifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Surface(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), shape = MaterialTheme.shapes.medium,
+        tonalElevation = 3.dp) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            content()
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                onCancel?.let { cancel ->
+                    PadTextButton(onClick = cancel, modifier = cancelModifier) { Text(stringResource(R.string.common_cancel)) }
+                }
+                PadTextButton(onClick = onConfirm, modifier = confirmModifier, enabled = enabled) { Text(button) }
+            }
+        }
+    }
 }
