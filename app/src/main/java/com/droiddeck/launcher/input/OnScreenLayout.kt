@@ -73,7 +73,10 @@ object OnScreenLayout {
             ControllerPrefs.layout(context, width, height).isEmpty()) {
             if (dock != null || height > width) {
                 val placed = ControllerPortraitGeometry(width.toFloat(), height.toFloat(), safe, context.resources.displayMetrics.density)
-                    .place(ordered, kit, dock != null, controllerScale, rearButtons == true, trackpads == true)
+                    .place(
+                        ordered, kit, dock != null, controllerScale, rearButtons == true, trackpads == true,
+                        portrait = dock?.portrait ?: (height > width),
+                    )
                 return if (dock != null) {
                     scaleDocked(context, placed, ControllerPrefs.read(context).size / 100f, width, height, safe)
                 } else placed
