@@ -231,7 +231,10 @@ internal fun SetupPanel(
     }
     val chipFocus = remember { List(tabs.size) { FocusRequester() } }
     var tabTurned by remember { mutableStateOf(false) }
-    val pick: (Int) -> Unit = { i -> tab = i; tabTurned = true; searching = false; query = ""; if (i == DEVELOPER_TAB) logsRefresh++ }
+    remember { SettingsSearchHistory.load(ctx) }
+    var fromHistory by remember { mutableStateOf(false) }
+    val keepSearch = { if (searching && SettingsIndex.search(ctx, query, frostRow).isNotEmpty()) SettingsSearchHistory.add(ctx, query) }
+    val pick: (Int) -> Unit = { i -> keepSearch(); tab = i; tabTurned = true; searching = false; query = ""; if (i == DEVELOPER_TAB) logsRefresh++ }
     val inputModeManager = LocalInputModeManager.current
     LaunchedEffect(Unit) {
         while (true) {
@@ -258,8 +261,9 @@ internal fun SetupPanel(
         ) {
             val sectionBar: @Composable (Modifier) -> Unit = { m ->
                 SettingsPillSearch(
-                    m, searching, query, { query = it },
-                    onOpen = { searching = true }, onClose = { searching = false; query = "" },
+                    m, searching, query, { query = it; fromHistory = false },
+                    onOpen = { searching = true }, onClose = { keepSearch(); searching = false; query = "" },
+                    keepOpen = SettingsSearchHistory.items.isNotEmpty(), onSearch = keepSearch,
                 ) { SheetChips(tabs, tab, chipFocus, onPick = pick) }
             }
             val portrait = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
@@ -268,9 +272,11 @@ internal fun SetupPanel(
                 Row(Modifier.fillMaxWidth().padding(bottom = 10.dp)) { sectionBar(Modifier.weight(1f)) }
             } else PageHeader(stringResource(R.string.setup_title)) { sectionBar(Modifier.weight(1f)) }
             val listing = searching && query.isNotBlank()
-            val fixed = tab == CONTROLLER_TAB && !listing
+            val history = searching && query.isBlank() && SettingsSearchHistory.items.isNotEmpty()
+            val fixed = tab == CONTROLLER_TAB && !listing && !history
             Column(modifier = Modifier.weight(1f).fillMaxWidth().then(if (fixed) Modifier else Modifier.verticalScroll(rememberScrollState())).padding(bottom = if (fixed) 0.dp else 24.dp)) {
-                if (listing) SettingsSearchResults(query, frostRow) { section -> pick(section.ordinal) }
+                if (listing) SettingsSearchResults(query, frostRow, focusFirst = fromHistory, onSearched = keepSearch) { section -> pick(section.ordinal) }
+                else if (history) SettingsSearchHistoryList(onPick = { fromHistory = true; query = it }) { SettingsSearchHistory.clear(ctx) }
                 else when (tab) {
                     OVERVIEW_TAB -> {
                         OnboardingCard(limitBlocks, a.onShowPhantomGate)

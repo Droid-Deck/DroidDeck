@@ -4276,4 +4276,6 @@
     <string name="glasses_show_shortcut_hint">Pokaż pływający przycisk Smart Glasses nad grą.</string>
     <string name="display_filter_game_profile">Używany profil %1$s: %2$s</string>
     <string name="display_filter_default_profile">Używany profil domyślny: %1$s</string>
+    <string name="settings_search_history">Historia wyszukiwania</string>
+    <string name="settings_search_history_clear">Wyczyść historię wyszukiwania</string>
 </resources>

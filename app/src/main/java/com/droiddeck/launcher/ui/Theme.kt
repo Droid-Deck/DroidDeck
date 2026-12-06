@@ -14,6 +14,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.CompositionLocalProvider
@@ -88,7 +89,7 @@ object Themes {
     var rgbSpeed by mutableStateOf(DEFAULT_RGB_SPEED)
         private set
 
-    var rgbHue by mutableStateOf(0f)
+    @Volatile var rgbHue = 0f
         private set
 
     fun moveRgbHue(hue: Float) {
@@ -237,8 +238,36 @@ fun DroidDeckTheme(theme: String? = null, appScale: Int = AppUiPrefs.DEFAULT_SCA
     val context = LocalContext.current
     remember(context) { Themes.loadGradient(context) }
     val id = theme ?: SessionPrefs.theme(context)
-    if (id == Themes.INNER_GAMER) InnerGamerHue(Themes.rgbSpeed)
-    val solid = Themes.byId(id)
+    val solid = if (id == Themes.INNER_GAMER) {
+        rememberInnerGamerPalette(Themes.rgbSpeed)
+    } else {
+        Themes.byId(id)
+    }
+    DroidDeckThemePalette(solid, appScale, frost, content)
+}
+
+@Composable
+private fun rememberInnerGamerPalette(speed: Int): Palette = key(speed) {
+    val start = remember { Themes.rgbHue }
+    val animatedHue by rememberInfiniteTransition(label = "innerGamer").animateFloat(
+        start, start + 360f,
+        infiniteRepeatable(
+            tween(Themes.rgbCycleMillis(speed).coerceAtLeast(1), easing = LinearEasing),
+            RepeatMode.Restart,
+        ),
+        label = "hue",
+    )
+    val steppedHue by remember {
+        derivedStateOf {
+            ((animatedHue % 360f) / Themes.RGB_HUE_STEP).toInt() * Themes.RGB_HUE_STEP
+        }
+    }
+    SideEffect { Themes.moveRgbHue(steppedHue) }
+    Themes.innerGamer(steppedHue)
+}
+
+@Composable
+private fun DroidDeckThemePalette(solid: Palette, appScale: Int, frost: FrostChoice?, content: @Composable () -> Unit) {
     val look = frost?.let { frostLook(solid, it) }
     val p = if (look == null) solid else solid.frosted(look)
     val baseDensity = LocalDensity.current
@@ -286,17 +315,3 @@ private val ContentDirected = Typography().run {
     )
 }
 
-@Composable
-private fun InnerGamerHue(speed: Int) {
-    key(speed) { InnerGamerCycle(speed) }
-}
-
-@Composable
-private fun InnerGamerCycle(speed: Int) {
-    val start = remember { Themes.rgbHue }
-    val hue by rememberInfiniteTransition(label = "innerGamer").animateFloat(
-        start, start + 360f, infiniteRepeatable(tween(Themes.rgbCycleMillis(speed).coerceAtLeast(1), easing = LinearEasing), RepeatMode.Restart), label = "hue",
-    )
-    val stepped = ((hue % 360f) / Themes.RGB_HUE_STEP).toInt() * Themes.RGB_HUE_STEP
-    SideEffect { Themes.moveRgbHue(stepped) }
-}

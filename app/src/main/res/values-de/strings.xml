@@ -4196,4 +4196,6 @@
     <string name="glasses_show_shortcut_hint">Die schwebende Smart-Glasses-Schaltfläche über dem Spiel anzeigen.</string>
     <string name="display_filter_game_profile">Profil %1$s wird verwendet: %2$s</string>
     <string name="display_filter_default_profile">Standardprofil wird verwendet: %1$s</string>
+    <string name="settings_search_history">Suchverlauf</string>
+    <string name="settings_search_history_clear">Suchverlauf löschen</string>
 </resources>

@@ -336,6 +336,20 @@ class OnScreenLayoutTest {
         }
     }
 
+    @Test fun dockedSticksStayVisibleWithoutExpandingTheirTouchArea() {
+        val custom = InputSurfaceElement(InputControl.LS, .2f, .2f, .2f, .3f,
+            id = "custom-stick", hideWhenIdle = true, adaptiveCapture = true)
+        val layout = SavedInputLayout("custom", "Custom", listOf(custom), aspect = 1.5f)
+        val overlay = OnScreenLayout.elements(context, layout, 1200, 800, Rect()).single()
+        assertTrue(overlay.adaptiveStick)
+        assertTrue(overlay.hideStickAtRest)
+        val docked = OnScreenLayout.elements(context, layout, 1200, 800, Rect(),
+            dock = OnScreenLayout.Dock(false, false)).single()
+        assertFalse(docked.adaptiveStick)
+        assertFalse(docked.hideStickAtRest)
+        assertTrue(docked.floating)
+    }
+
     @Test fun dockedControlsStayInsideTheSafeAreaAtTheDefaultSizeWithoutAControllerKit() {
         SessionPrefs.setSteamController(context, SessionPrefs.CONTROLLER_NONE)
         ControllerPrefs.setSize(context, 100)
