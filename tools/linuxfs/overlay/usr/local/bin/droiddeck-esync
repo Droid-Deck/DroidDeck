@@ -832,7 +832,21 @@ def remember(root, env, tool, chosen):
 
     try:
         path = os.path.join(root, LIVE_FILE)
-        write_text(path, merge(read_text(path)))
+        # Serialize live choices without waiting on unrelated store reconciliation.
+        # This lock only covers one small read/replace, and never holds up a launch indefinitely.
+        deadline = time.monotonic() + 0.25
+        while True:
+            fd = try_lock(path + ".lock")
+            if fd is not None:
+                break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("live-choice records stayed locked")
+            time.sleep(min(0.01, remaining))
+        try:
+            write_text(path, merge(read_text(path)))
+        finally:
+            os.close(fd)
     except OSError as error:
         say("droiddeck-esync: sync choice not recorded (%s)" % error)
 
