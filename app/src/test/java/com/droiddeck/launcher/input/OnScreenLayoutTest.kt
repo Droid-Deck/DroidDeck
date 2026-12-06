@@ -90,7 +90,8 @@ class OnScreenLayoutTest {
         for ((w, h) in listOf(1200 to 540, 540 to 1200, 900 to 850)) {
             val placed = OnScreenLayout.elements(context, layout, w, h, Rect())
             assertEquals(layout.elements.map { it.id }, placed.map { it.id })
-            assertEquals(LegacyGamepadLayout(context, w, h).regenerate(layout.elements), placed)
+            val stock = LegacyGamepadLayout(context, w, h).regenerate(layout.elements)
+            if (h > w) assertPortraitStickReduction(stock, placed) else assertEquals(stock, placed)
             for (id in listOf("legacy:a", "legacy:up", "legacy:guide")) assertSquare(placed.first { it.id == id }, w, h)
             assertInside(placed, w, h)
         }
@@ -419,9 +420,10 @@ class OnScreenLayoutTest {
             val boxes = GamepadGeometry.layout(w.toFloat(), h.toFloat(), density, portrait)
             val ls = placed.first { it.id == "legacy:ls" }
             val box = boxes.getValue(GamepadGeometry.Slot.LEFT_MAIN)
-            assertEquals(box.left, ls.x * w, 1f)
-            assertEquals(box.width, ls.width * w, 1f)
-            assertEquals(box.height, ls.height * h, 1f)
+            val stickScale = if (portrait) .88f else 1f
+            assertEquals(box.cx, (ls.x + ls.width / 2f) * w, 1f)
+            assertEquals(box.width * stickScale, ls.width * w, 1f)
+            assertEquals(box.height * stickScale, ls.height * h, 1f)
             assertSquare(placed.first { it.id == "legacy:a" }, w, h)
             assertNull(placed.firstOrNull { it.control == InputControl.GUIDE || it.control == InputControl.QAM })
             assertEquals(portrait, placed.any { it.control == InputControl.L4 })
@@ -517,6 +519,41 @@ class OnScreenLayoutTest {
                     assertEquals(!steam, placed.any { it.control == InputControl.RS })
                 }
             }
+        }
+    }
+
+    @Test fun portraitDockWithNoControllerKitStillShrinksStockSticks() {
+        SessionPrefs.setSteamController(context, SessionPrefs.CONTROLLER_NONE)
+        val w = 720
+        val h = 1280
+        val generator = LegacyGamepadLayout(context, w, h)
+        val stock = gamepad().copy(elements = generator.elements(), aspect = w.toFloat() / h, rotated = emptyList())
+        val dock = OnScreenLayout.Dock(true, grips = false)
+        val raw = generator.dock(stock.elements, portrait = true, grips = false)
+            .map { if (it.kind == InputElementKind.STICK) it.copy(hideWhenIdle = false, adaptiveCapture = false) else it }
+        val actual = OnScreenLayout.elements(context, stock, w, h, Rect(), dock = dock)
+        assertPortraitStickReduction(raw, actual)
+    }
+
+    private fun assertPortraitStickReduction(before: List<InputSurfaceElement>, after: List<InputSurfaceElement>) {
+        val reference = before.associateBy { it.id }
+        val actual = after.associateBy { it.id }
+        assertEquals(reference.keys, actual.keys)
+        assertTrue(actual.values.any { it.kind == InputElementKind.STICK })
+        for ((id, old) in reference) {
+            val now = actual.getValue(id)
+            if (old.kind != InputElementKind.STICK) {
+                assertEquals(old.copy(x = now.x, y = now.y, width = now.width, height = now.height), now)
+                assertEquals(old.x, now.x, .0001f)
+                assertEquals(old.y, now.y, .0001f)
+                assertEquals(old.width, now.width, .0001f)
+                assertEquals(old.height, now.height, .0001f)
+                continue
+            }
+            assertEquals(old.width * .88f, now.width, .0001f)
+            assertEquals(old.height * .88f, now.height, .0001f)
+            assertEquals(old.x + old.width / 2f, now.x + now.width / 2f, .0001f)
+            assertEquals(old.y + old.height / 2f, now.y + now.height / 2f, .0001f)
         }
     }
 
