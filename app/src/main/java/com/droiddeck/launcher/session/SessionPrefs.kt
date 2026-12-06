@@ -10,6 +10,7 @@ import com.droiddeck.launcher.gpu.Cardboard
 import com.droiddeck.launcher.gpu.ScreenEffects
 import com.droiddeck.launcher.gpu.SystemVulkanDriver
 import com.droiddeck.launcher.gpu.TurnipDriver
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
@@ -315,6 +316,14 @@ object SessionPrefs {
 
     fun setTelemetryAuto(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("telemetryAuto", on).apply()
+    }
+
+    fun settingsSearches(context: Context): List<String> = runCatching {
+        JSONArray(prefs(context).getString("settingsSearches", null) ?: "[]").let { a -> List(a.length()) { a.getString(it) } }
+    }.getOrDefault(emptyList())
+
+    fun setSettingsSearches(context: Context, searches: List<String>) {
+        prefs(context).edit().putString("settingsSearches", JSONArray(searches).toString()).apply()
     }
 
     fun telemetryOff(context: Context): Set<String> = prefs(context).getStringSet("telemetryOff", null)?.toSet().orEmpty()

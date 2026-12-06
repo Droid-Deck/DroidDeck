@@ -4276,4 +4276,6 @@
     <string name="glasses_show_shortcut_hint">Zobrazit plovoucí tlačítko Smart Glasses nad hrou.</string>
     <string name="display_filter_game_profile">Používá se profil %1$s: %2$s</string>
     <string name="display_filter_default_profile">Používá se výchozí profil: %1$s</string>
+    <string name="settings_search_history">Historie hledání</string>
+    <string name="settings_search_history_clear">Vymazat historii hledání</string>
 </resources>

@@ -4166,4 +4166,6 @@
     <string name="glasses_show_shortcut_hint">Tampilkan tombol Smart Glasses mengambang di atas game.</string>
     <string name="display_filter_game_profile">Menggunakan profil %1$s: %2$s</string>
     <string name="display_filter_default_profile">Menggunakan profil default: %1$s</string>
+    <string name="settings_search_history">Riwayat pencarian</string>
+    <string name="settings_search_history_clear">Hapus riwayat pencarian</string>
 </resources>

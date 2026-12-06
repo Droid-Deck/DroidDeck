@@ -4166,4 +4166,6 @@
     <string name="glasses_show_shortcut_hint">게임 위에 떠 있는 Smart Glasses 버튼을 표시합니다.</string>
     <string name="display_filter_game_profile">%1$s 프로필 사용 중: %2$s</string>
     <string name="display_filter_default_profile">기본 프로필 사용 중: %1$s</string>
+    <string name="settings_search_history">검색 기록</string>
+    <string name="settings_search_history_clear">검색 기록 지우기</string>
 </resources>
