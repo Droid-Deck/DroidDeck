@@ -390,6 +390,7 @@ object LogRedactor {
                 if (count < 0) break
                 if (shouldStop()) return false
                 for (i in 0 until count) {
+                    if (shouldStop()) return false
                     val char = chunk[i]
                     if (pendingCarriageReturn) {
                         emit()

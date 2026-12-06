@@ -177,21 +177,27 @@ object GraphicsReport {
      * The end of the report, from the finished folder: the compositor's driver lines out of
      * app.log, and games/ held to its size limits. Never throws.
      */
-    fun finish(dir: File) {
+    fun finish(dir: File, shouldStop: () -> Boolean = { false }) {
         runCatching {
+            if (shouldStop()) return
             val report = File(dir, FILE)
             if (!report.isFile) return
-            val lines = File(dir, "app.log").takeIf { it.isFile }?.useLines { seq -> seq.filter { COMPOSITOR.containsMatchIn(it) }.take(400).toList() }.orEmpty()
+            val lines = File(dir, "app.log").takeIf { it.isFile }?.useLines { seq ->
+                seq.takeWhile { !shouldStop() }.filter { COMPOSITOR.containsMatchIn(it) }.take(400).toList()
+            }.orEmpty()
+            if (shouldStop()) return
             val games = File(dir, GAMES_DIR).listFiles()?.filter { it.isDirectory }?.sortedBy { it.name }.orEmpty()
             val guestLines = File(dir, "session.log").takeIf { it.isFile }?.useLines { seq ->
-                seq.filter { GUEST.containsMatchIn(it) }.take(200).toList()
+                seq.takeWhile { !shouldStop() }.filter { GUEST.containsMatchIn(it) }.take(200).toList()
             }.orEmpty()
+            if (shouldStop()) return
             val fallbackLines = File(dir, "vkbridge-fallback").takeIf { it.isFile }?.readLines()?.map { it.trim() }?.filter { it.isNotEmpty() }
             val fellBack = fallbackLines?.firstOrNull()
             val fallbackReason = fallbackLines?.getOrNull(1).orEmpty()
             runCatching { SessionPrefs.setBridgeFellBack(appContext ?: return@runCatching, fellBack != null, fallbackReason) }
             val limits = File(dir, "limits.txt").takeIf { it.isFile }?.readText()?.trim()
             val audio = File(dir, "audio.log").takeIf { it.isFile }?.readText().orEmpty()
+            if (shouldStop() || !report.isFile) return
             report.appendText(buildString {
                 limits?.let { appendLine("open files limit: $it") }
                 fellBack?.let {
