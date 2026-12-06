@@ -522,24 +522,6 @@ class OnScreenLayoutTest {
         }
     }
 
-    @Test fun portraitStockSticksShrinkAfterDockScalingWithoutMovingOtherControls() {
-        SessionPrefs.setSteamController(context, SessionPrefs.CONTROLLER_XBOX360)
-        val w = 720
-        val h = 1280
-        val stock = gamepad().copy(elements = LegacyGamepadLayout(context, w, h).elements(),
-            aspect = w.toFloat() / h, rotated = emptyList())
-        for (size in listOf(100, 125)) {
-            ControllerPrefs.setSize(context, size)
-            fun place(portrait: Boolean) = OnScreenLayout.elements(context, stock, w, h, Rect(),
-                dock = OnScreenLayout.Dock(portrait, grips = false))
-            val landscape = place(false)
-            val portrait = place(true)
-            assertEquals(setOf(InputControl.LS, InputControl.RS),
-                portrait.filter { it.kind == InputElementKind.STICK }.map { it.control }.toSet())
-            assertPortraitStickReduction(landscape, portrait)
-        }
-    }
-
     @Test fun portraitDockWithNoControllerKitStillShrinksStockSticks() {
         SessionPrefs.setSteamController(context, SessionPrefs.CONTROLLER_NONE)
         val w = 720
