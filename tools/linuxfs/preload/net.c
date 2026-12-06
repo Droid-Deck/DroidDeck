@@ -416,3 +416,27 @@ int posix_spawn(pid_t *pid, const char *path, const posix_spawn_file_actions_t *
   char *const *adjusted = dd_webhelper_argv(path, argv, envp);
   return dd_binfmt_spawn(pid, path, fa, attr, (char *const *)adjusted, envp, real);
 }
+
+#if !defined(__aarch64__) && !defined(BINFMT_TEST)
+/* The x86-64 preload does not build binfmt.c's wrappers, so cover the
+   spawn/exec variants that Steam may use to launch steamwebhelper. */
+int execvpe(const char *file, char *const argv[], char *const envp[]) {
+  char resolved[PATH_MAX];
+  const char *path = dd_program_lookup(file, resolved, sizeof resolved) ? resolved : file;
+  char *const *adjusted = dd_webhelper_argv(path, argv, envp);
+  static int (*real)(const char *, char *const[], char *const[]);
+  if (!real) real = (int (*)(const char *, char *const[], char *const[]))dlsym(RTLD_NEXT, "execvpe");
+  return real(file, (char *const *)adjusted, envp);
+}
+
+int posix_spawnp(pid_t *pid, const char *file, const posix_spawn_file_actions_t *fa,
+                 const posix_spawnattr_t *attr, char *const argv[], char *const envp[]) {
+  char resolved[PATH_MAX];
+  const char *path = dd_program_lookup(file, resolved, sizeof resolved) ? resolved : file;
+  char *const *adjusted = dd_webhelper_argv(path, argv, envp);
+  static spawn_fn real;
+  if (!real) real = (spawn_fn)dlsym(RTLD_NEXT, "posix_spawnp");
+  return real(pid, file, fa, attr, (char *const *)adjusted, envp);
+}
+#endif
+
