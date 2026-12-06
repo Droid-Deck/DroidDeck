@@ -133,6 +133,11 @@ class DroidDeckHudPanelTest {
         }
     }
 
+    @Test fun sideStripOffersOnlyTheOnePercentLow() {
+        val readings = DroidDeckHudSize.SIDE_STRIP.rows
+        assertEquals(listOf("showLow1"), readings.filter { it.startsWith("showLow") })
+    }
+
     @Test fun sideStripFitsOneSideOfAWideScreenAndUsesItsOwnReadingOrder() {
         val app = RuntimeEnvironment.getApplication()
         val view = DroidDeckHudView(app)

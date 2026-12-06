@@ -98,7 +98,7 @@ enum class DroidDeckHudSize(val token: String, val label: String) {
                 "showPower", "showDisplay", "showHdr", "showGpuModel",
             ),
             SIDE_STRIP to listOf(
-                "showFPS", "showFPSGraph", "showAvg", "showLow1", "showLow01", "showLow001",
+                "showFPS", "showFPSGraph", "showAvg", "showLow1",
                 "showGPULoad", "showGpuTemp", "showCPUUsage", "showTemp", "showRAM", "showVram",
                 "showPower", "showBattery", "showBatteryTemp", "showBatteryTime",
             ),
