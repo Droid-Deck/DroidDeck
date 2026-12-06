@@ -6647,10 +6647,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (!intent.hasExtra(EXTRA_LINK_TASK)) intent.putExtra(EXTRA_LINK_TASK, this.intent.getIntExtra(EXTRA_LINK_TASK, -1))
         setIntent(intent)
         if (::pip.isInitialized) pip.refresh(true)
-        if (intent.getBooleanExtra(EXTRA_STEAMVR, false) && SessionState.mode == SessionService.MODE_STEAM) {
-            SessionState.steamVr = true
-            steamVrAutoTried = false
-        }
+        if (intent.getBooleanExtra(EXTRA_STEAMVR, false) && SessionState.mode == SessionService.MODE_STEAM) requestSteamVr()
         if (intent.action == SessionService.ACTION_HOME_GUIDE) {
             handleHomeGuideIntent(intent)
         } else if (intent.action == SessionService.ACTION_RESUME) {
@@ -6744,7 +6741,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val questSteamVrRequest = object : Runnable {
         override fun run() {
             if (com.droiddeck.launcher.session.QuestSteamVrLaunch.takeRequest(this@SessionActivity) &&
-                SessionState.running && SessionState.mode == SessionService.MODE_STEAM) steamVrAction("start")
+                SessionState.running && SessionState.mode == SessionService.MODE_STEAM) {
+                if (com.droiddeck.launcher.session.QuestSteamVrLaunch.opensDirectly(steamVrStatus)) steamVrAction("start")
+                else requestSteamVr()
+            }
             uiHandler.postDelayed(this, 1000)
         }
     }
@@ -6802,6 +6802,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         SessionPrefs.sessionPrefs(this).unregisterOnSharedPreferenceChangeListener(screenEffectsProfilePrefListener)
         ControllerPrefs.prefs(this).unregisterOnSharedPreferenceChangeListener(shortcutPrefListener)
         updateHeadTracker()
+    }
+
+    private fun requestSteamVr() {
+        SessionState.steamVr = true
+        steamVrAutoTried = false
+        steamVrInstallTried = false
     }
 
     private fun steamVrAction(action: String) {
@@ -7284,6 +7290,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             SessionState.mode == SessionService.MODE_STEAM, steamVrAutoTried, steamVrInstallTried) ?: return
         if (action == "start") steamVrAutoTried = true else steamVrInstallTried = true
         Log.i(TAG, "requested SteamVR $action (glasses=${glasses.model}, output=$glassesOutputActive, control=${glasses.canControl})")
+        if (action == "install") Toast.makeText(this, R.string.cardboard_steamvr_installing, Toast.LENGTH_LONG).show()
         steamVrAction(action)
     }
 
