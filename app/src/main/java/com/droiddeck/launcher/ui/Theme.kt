@@ -252,55 +252,37 @@ fun DroidDeckTheme(theme: String? = null, appScale: Int = AppUiPrefs.DEFAULT_SCA
     val context = LocalContext.current
     remember(context) { Themes.loadGradient(context) }
     val id = theme ?: SessionPrefs.theme(context)
-    when {
-        id == Themes.INNER_GAMER -> InnerGamerTheme(Themes.rgbSpeed, appScale, frost, content)
-        id == Themes.CUSTOM && Themes.customRgbEnabled -> CustomThemeRgb(Themes.rgbSpeed, appScale, frost, content)
-        else -> DroidDeckThemePalette(Themes.byId(id), appScale, frost, content)
+    val animatedHue = when {
+        id == Themes.INNER_GAMER -> AnimatedThemeHue(Themes.rgbSpeed, "innerGamer")
+        id == Themes.CUSTOM && Themes.customRgbEnabled -> AnimatedThemeHue(Themes.rgbSpeed, "customThemeRgb")
+        else -> null
     }
+    val palette = when (id) {
+        Themes.INNER_GAMER -> Themes.innerGamer(animatedHue ?: Themes.rgbHue)
+        Themes.CUSTOM -> if (Themes.customRgbEnabled) Themes.customRgb(animatedHue ?: Themes.rgbHue) else Themes.byId(id)
+        else -> Themes.byId(id)
+    }
+    DroidDeckThemePalette(palette, appScale, frost, content)
 }
 
 @Composable
-private fun InnerGamerTheme(speed: Int, appScale: Int, frost: FrostChoice?, content: @Composable () -> Unit) {
-    key(speed) {
-        val start = remember { Themes.rgbHue }
-        val animatedHue by rememberInfiniteTransition(label = "innerGamer").animateFloat(
-            start, start + 360f,
-            infiniteRepeatable(
-                tween(Themes.rgbCycleMillis(speed).coerceAtLeast(1), easing = LinearEasing),
-                RepeatMode.Restart,
-            ),
-            label = "hue",
-        )
-        val steppedHue by remember {
-            derivedStateOf {
-                ((animatedHue % 360f) / Themes.RGB_HUE_STEP).toInt() * Themes.RGB_HUE_STEP
-            }
+private fun AnimatedThemeHue(speed: Int, label: String): Float = key(speed) {
+    val start = remember { Themes.rgbHue }
+    val animatedHue by rememberInfiniteTransition(label = label).animateFloat(
+        start, start + 360f,
+        infiniteRepeatable(
+            tween(Themes.rgbCycleMillis(speed).coerceAtLeast(1), easing = LinearEasing),
+            RepeatMode.Restart,
+        ),
+        label = "hue",
+    )
+    val steppedHue by remember {
+        derivedStateOf {
+            ((animatedHue % 360f) / Themes.RGB_HUE_STEP).toInt() * Themes.RGB_HUE_STEP
         }
-        SideEffect { Themes.moveRgbHue(steppedHue) }
-        DroidDeckThemePalette(Themes.innerGamer(steppedHue), appScale, frost, content)
     }
-}
-
-@Composable
-private fun CustomThemeRgb(speed: Int, appScale: Int, frost: FrostChoice?, content: @Composable () -> Unit) {
-    key(speed) {
-        val start = remember { Themes.rgbHue }
-        val animatedHue by rememberInfiniteTransition(label = "customThemeRgb").animateFloat(
-            start, start + 360f,
-            infiniteRepeatable(
-                tween(Themes.rgbCycleMillis(speed).coerceAtLeast(1), easing = LinearEasing),
-                RepeatMode.Restart,
-            ),
-            label = "hue",
-        )
-        val steppedHue by remember {
-            derivedStateOf {
-                ((animatedHue % 360f) / Themes.RGB_HUE_STEP).toInt() * Themes.RGB_HUE_STEP
-            }
-        }
-        SideEffect { Themes.moveRgbHue(steppedHue) }
-        DroidDeckThemePalette(Themes.customRgb(steppedHue), appScale, frost, content)
-    }
+    SideEffect { Themes.moveRgbHue(steppedHue) }
+    steppedHue
 }
 
 @Composable

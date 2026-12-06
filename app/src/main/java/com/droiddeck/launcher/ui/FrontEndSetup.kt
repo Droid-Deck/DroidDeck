@@ -1421,7 +1421,7 @@ private fun CustomColorRows() {
     )
 
     rows.forEach { (key, label, argb) ->
-        val rgbDriven = Themes.customRgbEnabled && (key == "primary" || key == "signal")
+        val rgbDriven = Themes.customRgbEnabled && (key == "primary" || key == "onPrimary" || key == "signal")
         SettingsRow(label, if (rgbDriven) stringResource(R.string.theme_custom_rgb_locked) else null) {
             if (rgbDriven) {
                 Text(stringResource(R.string.theme_custom_rgb))
