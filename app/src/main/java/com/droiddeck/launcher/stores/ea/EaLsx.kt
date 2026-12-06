@@ -67,7 +67,7 @@ object EaLsx {
     }
 
     @Volatile var game: Game? = null
-    @Volatile private var account: Account? = null
+    @Volatile internal var account: Account? = null
     /** The one session of the current launch that may act for the account. */
     /** Bumped whenever the launch changes; a connection accepted under an older one is not admitted. */
     @Volatile internal var generation = 0
@@ -333,10 +333,11 @@ object EaLsx {
 
     private fun now() = LocalDateTime.now(ZoneOffset.UTC).format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"))
 
-    private fun answer(session: Session, m: Message): String? {
+    internal fun answer(session: Session, m: Message): String? {
         val g = game
         val who = account
         val person = who?.takeIf { session.trusted }
+        val profile = who?.takeIf { session.trusted || session.claimed }
         val locale = g?.locale ?: "en_US"
         return when (m.name) {
             "ChallengeResponse" -> {
@@ -355,15 +356,16 @@ object EaLsx {
             "GetConfig" -> tag("GetConfigResponse", body = SERVICES.joinToString("") { tag("Service", "Name" to it.first, "Facility" to it.second) })
             "GetProfile" -> tag(
                 "GetProfileResponse",
-                "Persona" to person?.persona.orEmpty(), "SubscriberLevel" to 0, "CommerceCurrency" to "USD", "IsTrialSubscriber" to false,
-                "Country" to "US", "UserId" to person?.userId.orEmpty(), "GeoCountry" to "US", "AvatarId" to "", "IsSubscriber" to false,
-                "IsSteamSubscriber" to false, "PersonaId" to person?.personaId.orEmpty(), "IsUnderAge" to false, "UserIndex" to 0,
+                "Persona" to profile?.persona.orEmpty(), "SubscriberLevel" to 0, "CommerceCurrency" to "USD", "IsTrialSubscriber" to false,
+                "Country" to "US", "UserId" to profile?.userId.orEmpty(), "GeoCountry" to "US", "AvatarId" to "", "IsSubscriber" to false,
+                "IsSteamSubscriber" to false, "PersonaId" to profile?.personaId.orEmpty(), "IsUnderAge" to false, "UserIndex" to 0,
             )
             "GetSetting" -> tag("GetSettingResponse", "Setting" to when (m.attrs["SettingId"]) {
                 "ENVIRONMENT" -> "production"
                 "LANGUAGE" -> locale
                 else -> "false"
             })
+            "GetSettings" -> tag("GetSettingsResponse", "IsIGOAvailable" to false, "IsIGOEnabled" to false, "IsTelemetryEnabled" to false, "IsManualOffline" to false)
             "GetGameInfo" -> tag("GetGameInfoResponse", "GameInfo" to when (m.attrs["GameInfoId"]) {
                 "FREETRIAL" -> "false"
                 "LANGUAGES" -> LANGUAGES
@@ -403,7 +405,7 @@ object EaLsx {
                     )
                 })
             }
-            "GetPresence" -> tag("GetPresenceResponse", "UserId" to person?.userId.orEmpty(), "Presence" to "INGAME")
+            "GetPresence" -> tag("GetPresenceResponse", "UserId" to profile?.userId.orEmpty(), "Presence" to "INGAME")
             "QueryPresence" -> tag("QueryPresenceResponse", body = "")
             "QueryFriends" -> tag("QueryFriendsResponse", body = "")
             "GetBlockList" -> tag("GetBlockListResponse", "Return" to "Success", body = "")
