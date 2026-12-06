@@ -842,9 +842,24 @@ class KeyboardWatcher(threading.Thread):
 
 
 NATIVE_SUSPEND_JS = r"""/* Template arguments are inserted by Python after validation. */
-async (operation, token, value) => {
+async (operation, token, value, order) => {
     const root = globalThis;
-    const leases = root.__droiddeckNativeSleep ??= { current: null, canceled: new Map() };
+    const leases = root.__droiddeckNativeSleep ??= { current: null, order: 0n, canceled: false };
+    const sequence = BigInt(order);
+    if (sequence < leases.order) return operation === "wake" ? "miss" : "expired";
+    if (sequence > leases.order) {
+        // An older renderer evaluation can arrive after a newer one. Only
+        // the newest Android request may own a still-in-flight preparation,
+        // including when its own preparation cannot start before deadline.
+        leases.order = sequence;
+        leases.canceled = false;
+        if (leases.current && !leases.current.result) {
+            leases.current.owner = token;
+            leases.current.wake = false;
+        } else {
+            leases.current = null;
+        }
+    }
     const busy = () => root.SuspendResumeStore?.m_bSuspending === true;
     const user = root.SteamClient?.User;
     async function recover(lease) {
@@ -855,8 +870,7 @@ async (operation, token, value) => {
     }
 
     if (operation === "wake") {
-        leases.canceled.set(token, true);
-        if (leases.canceled.size > 32) leases.canceled.delete(leases.canceled.keys().next().value);
+        leases.canceled = true;
         const lease = leases.current;
         if (lease?.owner !== token) return "miss";
         lease.wake = true;
@@ -867,19 +881,15 @@ async (operation, token, value) => {
         return "ack";
     }
 
-    if (Date.now() >= value || leases.canceled.has(token)) return "expired";
+    if (leases.canceled) return "expired";
+    const active = leases.current;
+    // A reused in-flight call still requires wake recovery, even when
+    // this request is too late to issue its own call.
+    if (active && !active.result) return "coalesced";
+    if (Date.now() >= value) return "expired";
     if (typeof user?.PrepareForSystemSuspend !== "function") return "unavailable";
     if (busy()) return "steam-busy";
-    const active = leases.current;
-    if (active && !active.result) {
-        // Don't launch overlapping preparations. The most recent Android
-        // request owns any recovery, even if it had to take the fallback path.
-        if (active.owner !== token) {
-            active.owner = token;
-            active.wake = false;
-        }
-        return "coalesced";
-    }
+    if (active) return active.result;
     const lease = { owner: token, result: null, wake: false, recovered: false };
     leases.current = lease;
     try {
@@ -894,8 +904,8 @@ async (operation, token, value) => {
 """
 
 
-def native_suspend_lease(agent_dir, command, token, value):
-    expression = "(" + NATIVE_SUSPEND_JS + ")(" + ", ".join(map(json.dumps, (command, token, value))) + ")"
+def native_suspend_lease(agent_dir, command, token, value, order):
+    expression = "(" + NATIVE_SUSPEND_JS + ")(" + ", ".join(map(json.dumps, (command, token, value, order))) + ")"
     return cdp_eval(agent_dir, expression, timeout=1.45 if command == "prepare" else 0.75,
                     connect_timeout=0.35).get("value")
 
@@ -1378,7 +1388,8 @@ def main(argv):
         print({True: "yes", False: "no"}.get(value, "unknown"))
         return {True: 0, False: 5}.get(value, 1)
     if argv and argv[0] in ("--steam-prepare-native-suspend", "--steam-wake-native-suspend"):
-        if len(argv) != 3 or re.fullmatch(r"[0-9a-f]{32}", argv[1]) is None:
+        if (len(argv) != 4 or re.fullmatch(r"[0-9a-f]{32}", argv[1]) is None or
+                re.fullmatch(r"[1-9][0-9]{0,19}", argv[3]) is None):
             return 2
         prepare = argv[0] == "--steam-prepare-native-suspend"
         if prepare and (not argv[2].isascii() or not argv[2].isdigit() or len(argv[2]) > 14):
@@ -1388,11 +1399,11 @@ def main(argv):
         kind = "prepare" if prepare else "wake"
         value = int(argv[2]) if prepare else argv[2]
         try:
-            result = native_suspend_lease(Path(base) / "agent", kind, argv[1], value)
+            result = native_suspend_lease(Path(base) / "agent", kind, argv[1], value, argv[3])
         except (AgentError, OSError, ValueError):
             result = "uncertain"
         print(result or "uncertain")
-        return 0 if result in ("prepared", "ack") else 1
+        return 0 if result in ("prepared", "ack", "miss") else 1
     if argv and argv[0] == "--steam-asleep":
         expression = """(() => {
             const store = globalThis.SuspendResumeStore;

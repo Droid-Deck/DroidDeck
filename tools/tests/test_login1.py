@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 import subprocess
 import signal
+import shutil
 import tempfile
 import time
 import unittest
@@ -329,11 +330,15 @@ class AsleepSteamTest(FakeAgentCase):
 class NativePrepareTest(FakeAgentCase):
     AGENT_EXIT = 0
 
-    def prepare_agent(self, delay):
+    def prepare_agent(self, delay, fail_first_wake=False, wake_delay=0):
         script = self.dir / "bin/droiddeck-agent"
         script.write_text(
             f'#!/bin/sh\necho "$@" >> "{self.dir / "agent-calls"}"\n'
-            f'case "$1" in --steam-prepare-native-suspend) sleep {delay}; echo prepared;; esac\n'
+            f'case "$1" in --steam-prepare-native-suspend) sleep {delay}; echo prepared;;\n'
+            '--steam-wake-native-suspend)\n'
+            f'    if [ "{int(fail_first_wake)}" -eq 1 ] && [ ! -f "{self.dir / "wake-tried"}" ]; then\n'
+            f'        touch "{self.dir / "wake-tried"}"; sleep {wake_delay}; echo uncertain; exit 1; fi\n'
+            '    echo ack;; esac\n'
             "exit 0\n"
         )
 
@@ -364,6 +369,34 @@ class NativePrepareTest(FakeAgentCase):
         self.state(subsequent, "awake")
         self.wait_for(lambda: self.signals == [True, False])
 
+    def test_ambiguous_wake_retries_transient_discovery_with_same_token(self):
+        self.prepare_agent(1.4, fail_first_wake=True)
+        token = self.request_native()
+        self.wait_for(lambda: "--steam-prepare-native-suspend" in self.asked())
+        self.state(token, "awake")
+        self.wait_for(lambda: self.asked().count("--steam-wake-native-suspend") == 2)
+        time.sleep(0.8)
+        calls = (self.dir / "agent-calls").read_text().splitlines()
+        wakes = [call.split() for call in calls if call.startswith("--steam-wake-native-suspend ")]
+        self.assertEqual(len(wakes), 2)
+        self.assertEqual(wakes[0], wakes[1])
+        self.assertEqual(wakes[0][1:3], [token, "unsignaled"])
+        prepare = next(call.split() for call in calls if call.startswith("--steam-prepare-native-suspend "))
+        self.assertEqual(wakes[0][3], prepare[3])
+        self.assertEqual(self.signals, [])
+
+    def test_new_sleep_request_cancels_retry_of_older_wake(self):
+        self.prepare_agent(1.0, fail_first_wake=True, wake_delay=0.6)
+        first = self.request_native()
+        self.wait_for(lambda: "--steam-prepare-native-suspend" in self.asked())
+        self.state(first, "awake")
+        self.wait_for(lambda: (self.dir / "wake-tried").exists())
+        second = self.request_native("3" * 32)
+        self.wait_for(lambda: second in self.asked())
+        time.sleep(0.9)
+        self.assertEqual(self.asked().count("--steam-wake-native-suspend"), 1)
+        self.state(second, "awake")
+
     def test_timed_out_rpc_allows_sleep_and_wake_recovers_that_token(self):
         self.prepare_agent(6)
         token = self.request_native()
@@ -390,6 +423,115 @@ class WithNetworkManagerTest(SleepHandshakeTest):
             Gio.DBusCallFlags.NONE, 2000, None).unpack()[0])
         self.assertEqual(self.owner("org.freedesktop.NetworkManager"), self.process.pid)
         self.assertEqual(self.owner(NAME), self.process.pid)
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class NativeSleepLeaseTest(unittest.TestCase):
+    def test_wake_and_prepare_ordering_in_the_renderer(self):
+        result = subprocess.run(["node", "-e", NATIVE_LEASE_CASES, str(SCRIPT.with_name("droiddeck-agent"))],
+                                text=True, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+
+NATIVE_LEASE_CASES = r'''const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const text = fs.readFileSync(process.argv[1], "utf8").match(/NATIVE_SUSPEND_JS = r"""([\s\S]*?)"""/)[1];
+const call = eval("(" + text + ")");
+const run = (op, token, value) => call(op, token, value, token === a ? "100" : "200");
+const a = "1".repeat(32);
+const b = "2".repeat(32);
+const future = () => Date.now() + 5000;
+let invoked, resumes, result;
+function setup() {
+    delete globalThis.__droiddeckNativeSleep;
+    globalThis.SuspendResumeStore = { m_bSuspending: false };
+    invoked = resumes = 0;
+    globalThis.SteamClient = { User: {
+        PrepareForSystemSuspend() { invoked++; return new Promise(resolve => { result = resolve; }); },
+        ResumeSuspendedGames(kick) { assert.equal(kick, false); resumes++; return Promise.resolve({ result: 1 }); }
+    }};
+}
+(async () => {
+    setup();
+    assert.equal(await run("prepare", a, Date.now() - 1), "expired");
+    assert.equal(await run("wake", a, "unsignaled"), "miss");
+    assert.equal(await run("prepare", a, future()), "expired");
+    assert.equal(invoked, 0);
+
+    setup();
+    let prep = run("prepare", a, future());
+    result({result: 1});
+    assert.equal(await prep, "prepared");
+    await run("wake", a, "signaled");
+    assert.equal(resumes, 0);
+
+    setup();
+    prep = run("prepare", a, future());
+    await run("wake", a, "unsignaled");
+    result({result: 1});
+    assert.equal(await prep, "prepared");
+    await run("wake", a, "unsignaled");
+    assert.equal(resumes, 1);
+
+    setup();
+    prep = run("prepare", a, future());
+    result({result: 1});
+    await prep;
+    await run("wake", a, "uncertain");
+    assert.equal(resumes, 1);
+
+    setup();
+    prep = run("prepare", a, future());
+    await run("wake", a, "unsignaled");
+    assert.equal(await run("prepare", b, future()), "coalesced");
+    result({result: 1});
+    await prep;
+    assert.equal(invoked, 1);
+    assert.equal(resumes, 0);
+    await run("wake", b, "uncertain");
+    assert.equal(resumes, 1);
+
+    setup();
+    prep = run("prepare", a, future());
+    await run("wake", a, "unsignaled");
+    globalThis.SuspendResumeStore.m_bSuspending = true;
+    result({result: 1});
+    await prep;
+    assert.equal(resumes, 0);
+    assert.equal(await run("prepare", b, future()), "steam-busy");
+    assert.equal(invoked, 1);
+    setup();
+    prep = run("prepare", a, future());
+    assert.equal(await run("wake", a, "uncertain"), "ack");
+    assert.equal(await run("prepare", b, Date.now() - 1), "coalesced");
+    assert.equal(await run("wake", a, "uncertain"), "miss");
+    assert.equal(await run("prepare", a, future()), "expired");
+    result({result: 1});
+    await prep;
+    assert.equal(invoked, 1);
+    assert.equal(resumes, 0);
+    await run("wake", b, "uncertain");
+    assert.equal(resumes, 1);
+
+    setup();
+    prep = run("prepare", a, future());
+    assert.equal(await run("wake", b, "uncertain"), "ack");
+    assert.equal(await run("prepare", b, future()), "expired");
+    result({result: 1});
+    await prep;
+    assert.equal(invoked, 1);
+    assert.equal(resumes, 1);
+
+    setup();
+    prep = run("prepare", a, future());
+    result({result: 1});
+    await prep;
+    assert.equal(await run("wake", a, "uncertain"), "ack");
+    assert.equal(await run("wake", a, "uncertain"), "ack");
+    assert.equal(resumes, 1);
+    console.log("PASS nine native preparation lease sequences");
+})().catch(error => { console.error(error); process.exitCode = 1; });
+'''
 
 
 if __name__ == "__main__":

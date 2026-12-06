@@ -24,6 +24,7 @@ NATIVE_PREPARE_MS = 1500
 STEAM_PREPARE_WAIT = 1.95
 STEAM_PREPARE_START_MS = 850
 STEAM_WAKE_WAIT = 1.25
+STEAM_WAKE_RETRY_DELAYS = (0, 0.2, 0.5)
 AGENT = Path(__file__).resolve().with_name("droiddeck-agent")
 ASLEEP_WAIT = 6
 INHIBIT_WAIT = 12
@@ -61,6 +62,8 @@ class LoginManager:
         self.pending_idle = False
         self.native_preparation = None
         self.native_signaled = False
+        self.native_order = None
+        self.native_wake_work = None
         self.waiting = set()
         self.timeout = None
         self.preparation = None
@@ -96,6 +99,7 @@ class LoginManager:
             if self.pending:
                 reply.return_dbus_error(NAME + ".OperationInProgress", "The session is already pausing")
                 return
+            self.cancel_native_wake()
             self.pending = uuid.uuid4().hex
             self.pending_idle = False
             self.notify(True)
@@ -137,6 +141,7 @@ class LoginManager:
             return
         if self.read_state() == token + ":awake":
             return
+        self.cancel_native_wake()
         self.pending = token
         self.pending_idle = words[1:] == ["idle"]
         self.waiting = {"hold"} if self.pending_idle else {"hold", "prepare"}
@@ -144,10 +149,11 @@ class LoginManager:
         if self.pending_idle:
             return
         self.native_preparation = "pending"
+        order = self.native_order = str(time.monotonic_ns())
         deadline = int(time.time() * 1000) + STEAM_PREPARE_START_MS
 
         def prepare():
-            _, out = agent("--steam-prepare-native-suspend", token, str(deadline), timeout=STEAM_PREPARE_WAIT)
+            _, out = agent("--steam-prepare-native-suspend", token, str(deadline), order, timeout=STEAM_PREPARE_WAIT)
             GLib.idle_add(self.steam_prepared, token, out.strip() or "uncertain")
 
         threading.Thread(target=prepare, daemon=True).start()
@@ -297,6 +303,8 @@ class LoginManager:
         idle = self.pending_idle
         native = self.native_preparation
         signaled = self.native_signaled
+        order = self.native_order
+        self.native_order = None
         self.pending = None
         self.pending_idle = False
         self.native_preparation = None
@@ -311,9 +319,28 @@ class LoginManager:
             self.notify(False)
         if native in ("pending", "uncertain", "coalesced") or native == "prepared" and not signaled:
             phase = "uncertain" if signaled else "unsignaled"
-            threading.Thread(target=lambda: agent("--steam-wake-native-suspend", token, phase, timeout=STEAM_WAKE_WAIT),
-                             daemon=True).start()
+            self.deliver_native_wake(token, phase, order)
         self.release_later()
+
+    def cancel_native_wake(self):
+        if self.native_wake_work is not None:
+            self.native_wake_work.set()
+            self.native_wake_work = None
+
+    def deliver_native_wake(self, token, phase, order):
+        work = self.native_wake_work = threading.Event()
+
+        def deliver():
+            for delay in STEAM_WAKE_RETRY_DELAYS:
+                if work.wait(delay):
+                    return
+                code, outcome = agent("--steam-wake-native-suspend", token, phase, order, timeout=STEAM_WAKE_WAIT)
+                if code == 0 and outcome.strip() in ("ack", "miss"):
+                    return
+            if not work.is_set():
+                print("== login1: Steam native wake recovery not acknowledged", file=sys.stderr, flush=True)
+
+        threading.Thread(target=deliver, daemon=True).start()
 
     def finish_recovery(self, connection, result, _data):
         try:
