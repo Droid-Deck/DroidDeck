@@ -1314,6 +1314,7 @@
     <string name="ctrl_size">Taille des boutons</string>
     <string name="ctrl_adaptive">Joystick adaptatif</string>
     <string name="ctrl_rumble">Vibration du jeu</string>
+    <string name="ctrl_direct_controller">Manette directe</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Ouvrir</string>
     <string name="air_triggers_use">Utiliser les Air Triggers</string>

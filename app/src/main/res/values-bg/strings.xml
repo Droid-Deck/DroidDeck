@@ -1308,6 +1308,7 @@
     <string name="ctrl_size">Размер на бутоните</string>
     <string name="ctrl_adaptive">Адаптивни стикове</string>
     <string name="ctrl_rumble">Вибрация от играта</string>
+    <string name="ctrl_direct_controller">Директен контролер</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Отвори</string>
     <string name="air_triggers_use">Използвай Air Triggers</string>

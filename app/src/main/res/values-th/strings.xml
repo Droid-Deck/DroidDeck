@@ -1302,6 +1302,7 @@
     <string name="ctrl_size">ขนาดปุ่ม</string>
     <string name="ctrl_adaptive">สติ๊กแบบปรับอัตโนมัติ</string>
     <string name="ctrl_rumble">การสั่นของเกม</string>
+    <string name="ctrl_direct_controller">คอนโทรลเลอร์โดยตรง</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">เปิด</string>
     <string name="air_triggers_use">ใช้ Air Triggers</string>

@@ -1308,6 +1308,7 @@
     <string name="ctrl_size">Painikkeiden koko</string>
     <string name="ctrl_adaptive">Mukautuvat sauvat</string>
     <string name="ctrl_rumble">Pelin tärinä</string>
+    <string name="ctrl_direct_controller">Suora ohjain</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Avaa</string>
     <string name="air_triggers_use">Käytä Air Triggereitä</string>

@@ -1322,6 +1322,7 @@
     <string name="ctrl_size">Rozmiar przycisków</string>
     <string name="ctrl_adaptive">Adaptacyjne gałki</string>
     <string name="ctrl_rumble">Wibracje gry</string>
+    <string name="ctrl_direct_controller">Bezpośredni kontroler</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Otwórz</string>
     <string name="air_triggers_use">Używaj Air Triggers</string>

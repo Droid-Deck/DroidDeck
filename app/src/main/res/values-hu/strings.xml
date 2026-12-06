@@ -1308,6 +1308,7 @@
     <string name="ctrl_size">Gombméret</string>
     <string name="ctrl_adaptive">Adaptív karok</string>
     <string name="ctrl_rumble">Játékvibráció</string>
+    <string name="ctrl_direct_controller">Közvetlen kontroller</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Megnyitás</string>
     <string name="air_triggers_use">Air Triggers használata</string>

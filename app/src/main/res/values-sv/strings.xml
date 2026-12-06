@@ -1308,6 +1308,7 @@
     <string name="ctrl_size">Knappstorlek</string>
     <string name="ctrl_adaptive">Adaptiva spakar</string>
     <string name="ctrl_rumble">Spelvibration</string>
+    <string name="ctrl_direct_controller">Direkt handkontroll</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Öppna</string>
     <string name="air_triggers_use">Använd Air Triggers</string>

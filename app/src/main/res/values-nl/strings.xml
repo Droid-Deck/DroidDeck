@@ -1308,6 +1308,7 @@
     <string name="ctrl_size">Knopgrootte</string>
     <string name="ctrl_adaptive">Adaptieve sticks</string>
     <string name="ctrl_rumble">Trillen in games</string>
+    <string name="ctrl_direct_controller">Directe controller</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Openen</string>
     <string name="air_triggers_use">Air Triggers gebruiken</string>

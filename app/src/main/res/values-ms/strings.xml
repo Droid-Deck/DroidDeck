@@ -1302,6 +1302,7 @@
     <string name="ctrl_size">Saiz butang</string>
     <string name="ctrl_adaptive">Stik adaptif</string>
     <string name="ctrl_rumble">Getaran permainan</string>
+    <string name="ctrl_direct_controller">Pengawal terus</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Buka</string>
     <string name="air_triggers_use">Guna Air Triggers</string>
