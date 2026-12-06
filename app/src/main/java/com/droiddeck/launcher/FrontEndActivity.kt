@@ -1328,8 +1328,22 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         finish()
     }
 
+    private fun ownsTask(): Boolean = runCatching {
+        getSystemService(android.app.ActivityManager::class.java)?.appTasks.orEmpty().any { task ->
+            val info = task.taskInfo
+            @Suppress("DEPRECATION")
+            val id = if (Build.VERSION.SDK_INT >= 29) info.taskId else info.persistentId
+            id == taskId
+        }
+    }.getOrDefault(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (com.droiddeck.launcher.frontend.LauncherReopen.revealsTask(intent.action, intent.categories, isTaskRoot,
+                savedInstanceState != null, SessionState.pipActive, ::ownsTask)) {
+            finish()
+            return
+        }
         drivers.restartBlocked = ::runtimeChangesBlocked
         drivers.loadTpUbwcMode()
         val handoff = if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_RESTARTED, false)) LauncherHandoff.take() else null
