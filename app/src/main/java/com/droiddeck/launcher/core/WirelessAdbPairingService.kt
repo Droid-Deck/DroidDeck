@@ -298,10 +298,10 @@ class WirelessAdbPairingService : Service() {
                     .setOngoing(true)
                     .setOnlyAlertOnce(foregroundCodeEntry || quietUpdate)
                 if (foregroundCodeEntry) {
-                    if (pairingPort != null) {
-                        builder.setContentText(stage.error ?: getString(R.string.adbpair_title_code))
-                            .addAction(codeReplyAction())
-                    }
+                    val message = stage.error ?: getString(R.string.adbpair_title_code)
+                    builder.setContentText(message)
+                    if (stage.error != null) builder.setStyle(Notification.BigTextStyle().bigText(message))
+                    if (pairingPort != null) builder.addAction(codeReplyAction())
                 } else {
                     // Keep the keypad separate from status/install notifications. Android owns
                     // the heads-up timeout; the drawer remains usable without expanding a group.
