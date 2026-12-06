@@ -24,6 +24,7 @@ class SteamIntegrationGroupTest {
     @get:Rule val compose = createRobolectricComposeRule()
     private val focus = mutableStateOf<SteamIntegrationFocusRequest?>(null)
     private val state = mutableStateOf(SteamIntegration.State())
+    private val visible = mutableStateOf(true)
     private val requests = mutableListOf<Feature>()
     private var appInfo = 0
     private var location = 0
@@ -32,7 +33,7 @@ class SteamIntegrationGroupTest {
 
     private fun show(collapsible: Boolean = false) = compose.setContent {
         DroidDeckTheme {
-            SteamIntegrationGroup(
+            if (visible.value) SteamIntegrationGroup(
                 state.value, focus = focus.value, onFeature = { requests.add(it) },
                 onAppInfo = { appInfo++ }, onLocation = { location++ }, collapsible = collapsible,
             )
@@ -57,6 +58,20 @@ class SteamIntegrationGroupTest {
         wifi.assertDoesNotExist()
         compose.runOnIdle { focus.value = SteamIntegrationFocusRequest(null) }
         wifi.assertExists()
+    }
+
+    @Test fun returningToOverviewDoesNotReplayAHandledFeatureRequest() {
+        focus.value = SteamIntegrationFocusRequest(Feature.BLUETOOTH)
+        show(collapsible = true)
+        val bluetooth = compose.onNodeWithTag("integration-action-bluetooth")
+        bluetooth.assertExists()
+        compose.onNodeWithText("Close").performClick()
+        compose.runOnIdle { visible.value = false }
+        compose.waitForIdle()
+        compose.runOnIdle { visible.value = true }
+        bluetooth.assertDoesNotExist()
+        compose.onNodeWithText("Manage").performClick()
+        bluetooth.assertExists()
     }
 
     @Test fun everySwitchRequestsOnlyItsOwnFeature() {

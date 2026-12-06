@@ -68,7 +68,15 @@ internal fun SteamIntegration.State.enabled(feature: Feature) = when (feature) {
 
 internal fun SteamIntegration.State.enabledCount() = Feature.entries.count { enabled(it) }
 
-class SteamIntegrationFocusRequest(val feature: Feature?)
+class SteamIntegrationFocusRequest(val feature: Feature?) {
+    private var pending = true
+
+    internal fun consume(): Boolean {
+        if (!pending) return false
+        pending = false
+        return true
+    }
+}
 
 @Composable
 internal fun SteamIntegrationGroup(
@@ -79,8 +87,12 @@ internal fun SteamIntegrationGroup(
     onLocation: () -> Unit = {},
     collapsible: Boolean = false,
 ) {
-    var expanded by rememberSaveable { mutableStateOf(focus != null) }
-    LaunchedEffect(focus) { if (focus != null) expanded = true }
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    var revealRequest by remember { mutableStateOf<SteamIntegrationFocusRequest?>(null) }
+    LaunchedEffect(focus) {
+        revealRequest = focus?.takeIf { it.consume() }
+        if (revealRequest != null) expanded = true
+    }
     val count = stringResource(R.string.integration_count, state.enabledCount(), Feature.entries.size)
     SettingsGroup(
         stringResource(R.string.integration_title),
@@ -89,11 +101,14 @@ internal fun SteamIntegrationGroup(
         if (collapsible) ActionRow(
             count, stringResource(R.string.integration_manage_hint),
             stringResource(if (expanded) R.string.common_close else R.string.setup_manage),
-            onClick = { expanded = !expanded }, sideBySide = true,
+            onClick = {
+                revealRequest = null
+                expanded = !expanded
+            }, sideBySide = true,
         )
         if (!collapsible || expanded) {
             Feature.entries.forEachIndexed { i, feature ->
-                IntegrationRow(state, feature, focus?.takeIf { it.feature == feature }, i < Feature.entries.lastIndex, onFeature, onAppInfo, onLocation)
+                IntegrationRow(state, feature, revealRequest?.takeIf { it.feature == feature }, i < Feature.entries.lastIndex, onFeature, onAppInfo, onLocation)
             }
         }
     }
