@@ -577,12 +577,15 @@ object BwrapSpawner {
 
     private fun run(context: Context, plan: Plan, client: LocalSocket, out: DataOutputStream, id: Int) {
         val verbose = plan.env["DROIDDECK_PROOT_VERBOSE"]?.toIntOrNull()
-        val native = if (NativeGuest.forSession(context)) nativeLaunch(context, plan) else null
+        val nativeSession = NativeGuest.forSession(context)
+        val native = if (nativeSession) nativeLaunch(context, plan) else null
         val builder = if (native != null) {
             ProcessBuilder(native.first).redirectErrorStream(true)
                 .directory(File(hostPath(plan.binds, plan.root.path, plan.cwd)).takeIf { it.isDirectory } ?: plan.root)
                 .also { b -> b.environment().apply { clear(); putAll(native.second) } }
         } else {
+            val reason = if (nativeSession) "sandbox native launch unavailable" else "parent guest uses PRoot"
+            Log.i(TAG, "Flatpak: using PRoot ($reason)")
             val cmd = LinuxRuntime.prootPrefix(context, plan.root, plan.cwd)
             if (verbose != null) { cmd.add("-v"); cmd.add(verbose.toString()) }
             plan.binds.forEach { cmd.add("-b"); cmd.add(it.spec) }
@@ -599,7 +602,6 @@ object BwrapSpawner {
                     putAll(prootEnvironment(plan, envTool))
                     put("PROOT_LOADER", LinuxRuntime.prootLoader(context).path)
                     put("PROOT_TMP_DIR", LinuxRuntime.prootTempDir(context).path)
-                    if (SessionPrefs.prootNoSeccomp(context)) put("PROOT_NO_SECCOMP", "1")
                     LinuxRuntime.prootLibraryPath(context).takeIf { it.isNotEmpty() }?.let { put("LD_LIBRARY_PATH", it) }
                 }
             }
