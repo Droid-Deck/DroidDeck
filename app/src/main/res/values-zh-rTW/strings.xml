@@ -881,7 +881,6 @@
     <string name="setup_game_debug_logs_hint">在下次啟動遊戲時加入 Proton、Wine 和圖形診斷資訊。可能降低效能並佔用更多儲存空間。</string>
     <string name="setup_game_debug_logs_restart">重新啟動此工作階段以儲存遊戲偵錯日誌</string>
     <string name="setup_logging_update_failed">無法更新日誌設定。請檢查開關後再試一次。</string>
-    <string name="setup_agent_commands">偵錯工具</string>
     <string name="setup_graphics_logs">詳細圖形記錄</string>
     <string name="setup_steam_gpu_drawing">Steam 介面：GPU 繪製</string>
     <string name="setup_steam_gpu_drawing_hint">使用 Xclipse 驅動程式組合時，Steam 會改用軟體繪製頁面（GPU 繪製曾出現圖塊破損）。若這支手機上顯示正常，開啟此選項可加快 Steam 介面。</string>
@@ -2295,7 +2294,6 @@
     <string name="adbpair_waiting_text">開啟無線偵錯，然後點擊「使用配對碼配對裝置」。</string>
     <string name="adbpair_waiting_long">開啟無線偵錯，然後點擊「使用配對碼配對裝置」。請留在「設定」中：配對碼要輸入在這則通知裡。</string>
     <string name="adbpair_code_label">6 位數配對碼</string>
-    <string name="adbpair_code_hint">點擊「輸入配對碼」，然後輸入「Android 設定」中顯示的 6 位數字。</string>
     <string name="adbpair_title_code">輸入 Wi-Fi 配對碼</string>
     <string name="adbpair_title_retry">請再次輸入配對碼</string>
     <string name="adbpair_enter_code">輸入配對碼</string>

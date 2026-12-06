@@ -128,6 +128,7 @@ import com.droiddeck.launcher.session.GpuClockPin
 import com.droiddeck.launcher.session.GameProfileFollowState
 import com.droiddeck.launcher.session.GameProfileInventoryCache
 import com.droiddeck.launcher.session.GameProfileRefreshState
+import com.droiddeck.launcher.session.FullscreenMode
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.SessionEvents
 import com.droiddeck.launcher.session.SessionArtifacts
@@ -643,6 +644,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var drawerControllerActive by mutableStateOf(false)
     private var backHold by mutableStateOf(true)
     private var dockedMenuController by mutableStateOf(false)
+    private var sessionFullscreenMode by mutableStateOf(FullscreenMode.ALWAYS)
     private var sessionOrientation by mutableStateOf(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
     private var dualScreenSessionMode by mutableStateOf(com.droiddeck.launcher.input.DualScreen.MODE_AUTO)
     private var backActionsInverted by mutableStateOf(false)
@@ -940,7 +942,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         applyFollowChoice()
         applyFollowOrientation(resources.configuration)
-        goFullscreen()
+        sessionFullscreenMode = SessionPrefs.sessionFullscreenMode(this)
+        applySessionFullscreen()
         volumeControlStream = android.media.AudioManager.STREAM_MUSIC
         displayManager = getSystemService(DISPLAY_SERVICE) as DisplayManager
         refreshSecondScreenDisplays()
@@ -2103,6 +2106,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onPause = ::pauseNow,
             paused = SessionState.suspended || SessionState.manualPause,
             onResume = { SessionService.resume(this@SessionActivity) },
+            fullscreenMode = sessionFullscreenMode,
+            onFullscreenMode = { mode ->
+                SessionPrefs.setSessionFullscreenMode(this@SessionActivity, mode)
+                sessionFullscreenMode = mode
+                applySessionFullscreen()
+            },
             orientation = sessionOrientation,
             onOrientation = { value ->
                 when (SessionState.mode) {
@@ -3309,6 +3318,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
+        if (!pipUi && !isInPictureInPictureMode) applySessionFullscreen(newConfig)
         picturePosition = SessionPrefs.picturePosition(this, picturePortrait(newConfig))
         if (refreshActivityDisplayId() && started) {
             SessionService.setActivityDisplay(this, sessionActivityDisplayId)
@@ -3852,7 +3862,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         presentationFaultHint()?.let { return it }
         if (log == null || !log.isFile) return null
         return try {
-            var enosys = 0
             var fexMissing = false
             val size = log.length()
             val text = java.io.RandomAccessFile(log, "r").use { f ->
@@ -3863,7 +3872,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 String(bytes, Charsets.ISO_8859_1)
             }
             text.lineSequence().forEach { line ->
-                if (line.contains("Function not implemented")) enosys++
                 if (line.contains(FEX_MISSING)) fexMissing = true
             }
             val steamSetup = com.droiddeck.launcher.session.SteamClientSetupFailure.find(text.lineSequence())
@@ -3885,9 +3893,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             } else if (fexMissing) {
                 val what = com.droiddeck.launcher.frontend.Library.nameForProgram(SessionState.program) ?: getString(R.string.session_end_program)
                 EndHint(getString(R.string.session_end_fex_missing, what), evenOnSuccess = true)
-            } else if (enosys >= 8) {
-                EndHint(resources.getQuantityString(R.plurals.session_hint_enosys, enosys, enosys,
-                    getString(R.string.perf_title), getString(R.string.perf_seccomp), getString(R.string.perf_xalia)))
             } else null
         } catch (e: Exception) {
             null
@@ -6669,6 +6674,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         uiHandler.removeCallbacks(questSteamVrRequest)
         if (com.droiddeck.launcher.session.QuestExperimental.isSupported()) uiHandler.post(questSteamVrRequest)
         if (runtimeRemovalBlocked) return
+        sessionFullscreenMode = SessionPrefs.sessionFullscreenMode(this)
+        if (!pipUi && !isInPictureInPictureMode) applySessionFullscreen()
         if (!SessionState.suspended) pausedFrame = null
         com.droiddeck.launcher.ui.Motion.refresh(this)
         refreshHomeApp()
@@ -7382,7 +7389,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (hasFocus && airTriggersOpen) RedMagicAirTriggers.open(this)
         if (hasFocus && !pipUi) {
             retryFieldKeyboard(true)
-            goFullscreen()
+            applySessionFullscreen()
             refreshClipboard()
         }
         updatePointerCapture()
@@ -7392,19 +7399,24 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (resumed) sessionClipboard.refresh()
     }
 
-    private fun goFullscreen() {
+    private fun applySessionFullscreen(config: android.content.res.Configuration = resources.configuration) {
+        val fullscreen = sessionFullscreenMode.hidesSystemBars(config.orientation)
+        if (fullscreen) window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
         @Suppress("DEPRECATION")
-        window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        window.decorView.systemUiVisibility = if (fullscreen) (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                 or View.SYSTEM_UI_FLAG_FULLSCREEN
                 or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                 or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                 or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
+                or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION) else View.SYSTEM_UI_FLAG_LAYOUT_STABLE
         if (Build.VERSION.SDK_INT >= 28) {
             window.attributes = window.attributes.apply {
-                layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= 30)
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-                else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                layoutInDisplayCutoutMode = when {
+                    !fullscreen -> WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+                    Build.VERSION.SDK_INT >= 30 -> WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    else -> WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
             }
         }
     }

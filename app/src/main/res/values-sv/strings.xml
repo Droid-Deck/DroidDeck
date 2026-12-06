@@ -885,7 +885,6 @@
     <string name="setup_game_debug_logs_hint">Ta med diagnostik för Proton, Wine och grafik vid nästa spelstart. Kan sänka prestandan och använda mer lagringsutrymme.</string>
     <string name="setup_game_debug_logs_restart">Starta om sessionen för att spara felsökningsloggar för spel</string>
     <string name="setup_logging_update_failed">Det gick inte att uppdatera loggningen. Kontrollera reglaget och försök igen.</string>
-    <string name="setup_agent_commands">Felsökningsverktyg</string>
     <string name="setup_graphics_logs">Detaljerade grafikloggar</string>
     <string name="setup_steam_gpu_drawing">Steam-gränssnitt: GPU-ritning</string>
     <string name="setup_steam_gpu_drawing_hint">Med Xclipse-drivrutinsparet ritar Steam sina sidor i mjukvara (GPU-ritning gav trasiga rutor). Slå på för ett snabbare Steam-gränssnitt om det ser rätt ut på den här telefonen.</string>
@@ -2321,7 +2320,6 @@
     <string name="adbpair_waiting_text">Slå på trådlös felsökning och tryck sedan på ”Parkoppla enhet med parkopplingskod”.</string>
     <string name="adbpair_waiting_long">Slå på trådlös felsökning och tryck sedan på ”Parkoppla enhet med parkopplingskod”. Stanna kvar i Inställningar: koden skrivs in i den här aviseringen.</string>
     <string name="adbpair_code_label">6-siffrig parkopplingskod</string>
-    <string name="adbpair_code_hint">Tryck på Ange kod och skriv de 6 siffrorna som visas i Inställningar.</string>
     <string name="adbpair_title_code">Ange Wi-Fi-parkopplingskoden</string>
     <string name="adbpair_title_retry">Försök med koden igen</string>
     <string name="adbpair_enter_code">Ange kod</string>

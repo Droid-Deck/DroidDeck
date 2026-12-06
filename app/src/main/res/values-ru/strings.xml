@@ -891,7 +891,6 @@
     <string name="setup_game_debug_logs_hint">Добавлять диагностику Proton, Wine и графики при следующем запуске игры. Может снизить производительность и занять больше места.</string>
     <string name="setup_game_debug_logs_restart">Перезапустите сессию, чтобы сохранять журналы отладки игр</string>
     <string name="setup_logging_update_failed">Не удалось обновить журналирование. Проверьте переключатель и повторите попытку.</string>
-    <string name="setup_agent_commands">Инструменты отладки</string>
     <string name="setup_graphics_logs">Подробные журналы графики</string>
     <string name="setup_steam_gpu_drawing">Интерфейс Steam: отрисовка на GPU</string>
     <string name="setup_steam_gpu_drawing_hint">С парой драйверов Xclipse Steam отрисовывает страницы программно (при отрисовке на GPU появлялись битые тайлы). Включите, чтобы ускорить интерфейс Steam, если на этом телефоне он выглядит корректно.</string>
@@ -2374,7 +2373,6 @@
     <string name="adbpair_waiting_text">Включите отладку по Wi-Fi и нажмите «Сопряжение устройства с помощью кода».</string>
     <string name="adbpair_waiting_long">Включите отладку по Wi-Fi и нажмите «Сопряжение устройства с помощью кода». Не выходите из Настроек: код вводится в этом уведомлении.</string>
     <string name="adbpair_code_label">6-значный код сопряжения</string>
-    <string name="adbpair_code_hint">Нажмите «Ввести код» и введите 6 цифр, показанных в Настройках.</string>
     <string name="adbpair_title_code">Введите код сопряжения Wi-Fi</string>
     <string name="adbpair_title_retry">Введите код еще раз</string>
     <string name="adbpair_enter_code">Ввести код</string>

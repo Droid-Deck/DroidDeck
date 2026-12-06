@@ -885,7 +885,6 @@
     <string name="setup_game_debug_logs_hint">Beim nächsten Spielstart Diagnosen von Proton, Wine und Grafik einschließen. Kann die Leistung mindern und mehr Speicher belegen.</string>
     <string name="setup_game_debug_logs_restart">Starte diese Sitzung neu, um Spiel-Debug-Logs zu speichern</string>
     <string name="setup_logging_update_failed">Protokollierung konnte nicht aktualisiert werden. Prüfe den Schalter und versuch es erneut.</string>
-    <string name="setup_agent_commands">Debugging-Tools</string>
     <string name="setup_graphics_logs">Detaillierte Grafik-Protokolle</string>
     <string name="setup_steam_gpu_drawing">Steam-Oberfläche: Zeichnen mit der GPU</string>
     <string name="setup_steam_gpu_drawing_hint">Mit dem Xclipse-Treiberpaar zeichnet Steam seine Seiten per Software (Zeichnen mit der GPU zeigte fehlerhafte Kacheln). Für eine schnellere Steam-Oberfläche einschalten, wenn die Darstellung auf diesem Telefon stimmt.</string>
@@ -2313,7 +2312,6 @@
     <string name="adbpair_waiting_text">Aktiviere Debugging über WLAN und tippe dann auf „Gerät mit Kopplungscode koppeln“.</string>
     <string name="adbpair_waiting_long">Aktiviere Debugging über WLAN und tippe dann auf „Gerät mit Kopplungscode koppeln“. Bleib in den Einstellungen: Der Code wird in dieser Benachrichtigung eingegeben.</string>
     <string name="adbpair_code_label">6-stelliger Kopplungscode</string>
-    <string name="adbpair_code_hint">Tippe auf „Code eingeben“ und gib die 6 Ziffern aus den Einstellungen ein.</string>
     <string name="adbpair_title_code">WLAN-Kopplungscode eingeben</string>
     <string name="adbpair_title_retry">Code noch einmal eingeben</string>
     <string name="adbpair_enter_code">Code eingeben</string>

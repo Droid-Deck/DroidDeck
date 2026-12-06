@@ -885,7 +885,6 @@
     <string name="setup_game_debug_logs_hint">Sonraki oyun başlatmada Proton, Wine ve grafik tanılamalarını ekler. Performansı düşürebilir ve daha fazla depolama kullanabilir.</string>
     <string name="setup_game_debug_logs_restart">Oyun hata ayıklama günlüklerini kaydetmek için bu oturumu yeniden başlatın</string>
     <string name="setup_logging_update_failed">Günlük kaydı güncellenemedi. Anahtarı kontrol edip tekrar deneyin.</string>
-    <string name="setup_agent_commands">Hata ayıklama araçları</string>
     <string name="setup_graphics_logs">Ayrıntılı grafik günlükleri</string>
     <string name="setup_steam_gpu_drawing">Steam arayüzü: GPU ile çizim</string>
     <string name="setup_steam_gpu_drawing_hint">Xclipse sürücü ikilisi kullanıldığında Steam, sayfalarını yazılımla çizer (GPU ile çizimde bozuk döşemeler görüldü). Bu telefonda düzgün görünüyorsa daha hızlı bir Steam arayüzü için açın.</string>
@@ -2313,7 +2312,6 @@
     <string name="adbpair_waiting_text">Kablosuz hata ayıklamayı açın, sonra “Eşleştirme koduyla cihaz eşle” seçeneğine dokunun.</string>
     <string name="adbpair_waiting_long">Kablosuz hata ayıklamayı açın, sonra “Eşleştirme koduyla cihaz eşle” seçeneğine dokunun. Ayarlar\'dan çıkmayın: kod bu bildirime gelir.</string>
     <string name="adbpair_code_label">6 haneli eşleştirme kodu</string>
-    <string name="adbpair_code_hint">Kodu gir\'e dokunun ve Ayarlar\'da gösterilen 6 haneyi yazın.</string>
     <string name="adbpair_title_code">Wi-Fi eşleştirme kodunu girin</string>
     <string name="adbpair_title_retry">Kodu yeniden deneyin</string>
     <string name="adbpair_enter_code">Kodu gir</string>

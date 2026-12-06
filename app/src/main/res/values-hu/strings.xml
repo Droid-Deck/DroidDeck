@@ -885,7 +885,6 @@
     <string name="setup_game_debug_logs_hint">Proton-, Wine- és grafikai diagnosztika a következő játékindításkor. Csökkentheti a teljesítményt, és több tárhelyet használ.</string>
     <string name="setup_game_debug_logs_restart">Indítsa újra ezt a munkamenetet a játék-hibakeresési naplók mentéséhez</string>
     <string name="setup_logging_update_failed">Nem sikerült frissíteni a naplózást. Ellenőrizze a kapcsolót, és próbálja újra.</string>
-    <string name="setup_agent_commands">Hibakeresési eszközök</string>
     <string name="setup_graphics_logs">Részletes grafikai naplók</string>
     <string name="setup_steam_gpu_drawing">Steam felület: GPU-rajzolás</string>
     <string name="setup_steam_gpu_drawing_hint">Az Xclipse illesztőprogram-párral a Steam szoftveresen rajzolja az oldalait (a GPU-rajzolás hibás csempéket eredményezett). Kapcsolja be a gyorsabb Steam-felületért, ha ezen a telefonon jól néz ki.</string>
@@ -2321,7 +2320,6 @@
     <string name="adbpair_waiting_text">Kapcsolja be a vezeték nélküli hibakeresést, majd koppintson az „Eszköz párosítása párosítási kóddal” lehetőségre.</string>
     <string name="adbpair_waiting_long">Kapcsolja be a vezeték nélküli hibakeresést, majd koppintson az „Eszköz párosítása párosítási kóddal” lehetőségre. Maradjon a Beállításokban: a kód ebbe az értesítésbe kerül.</string>
     <string name="adbpair_code_label">6 számjegyű párosítási kód</string>
-    <string name="adbpair_code_hint">Koppintson a Kód megadására, és írja be a Beállításokban megjelenő 6 számjegyet.</string>
     <string name="adbpair_title_code">Adja meg a Wi-Fi párosítási kódot</string>
     <string name="adbpair_title_retry">Próbálja meg újra a kódot</string>
     <string name="adbpair_enter_code">Kód megadása</string>

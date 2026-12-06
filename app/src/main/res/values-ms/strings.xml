@@ -882,7 +882,6 @@
     <string name="setup_game_debug_logs_hint">Sertakan diagnostik Proton, Wine dan grafik pada pelancaran permainan seterusnya. Boleh mengurangkan prestasi dan menggunakan lebih banyak storan.</string>
     <string name="setup_game_debug_logs_restart">Mulakan semula sesi ini untuk menyimpan log nyahpepijat permainan</string>
     <string name="setup_logging_update_failed">Tidak dapat mengemas kini pengelogan. Semak suis dan cuba lagi.</string>
-    <string name="setup_agent_commands">Alatan penyahpepijatan</string>
     <string name="setup_graphics_logs">Log grafik terperinci</string>
     <string name="setup_steam_gpu_drawing">Antara muka Steam: pelukisan GPU</string>
     <string name="setup_steam_gpu_drawing_hint">Dengan pasangan pemacu Xclipse, Steam melukis halamannya melalui perisian (pelukisan GPU menghasilkan jubin yang cacat). Hidupkan untuk antara muka Steam yang lebih pantas jika hasilnya kelihatan betul pada telefon ini.</string>
@@ -2296,7 +2295,6 @@
     <string name="adbpair_waiting_text">Hidupkan Debugging Wayarles, kemudian ketik “Gandingkan peranti dengan kod gandingan”.</string>
     <string name="adbpair_waiting_long">Hidupkan Debugging Wayarles, kemudian ketik “Gandingkan peranti dengan kod gandingan”. Kekal dalam Tetapan: kod akan masuk dalam pemberitahuan ini.</string>
     <string name="adbpair_code_label">Kod gandingan 6 digit</string>
-    <string name="adbpair_code_hint">Ketik Masukkan kod dan taip 6 digit yang dipaparkan dalam Tetapan.</string>
     <string name="adbpair_title_code">Masukkan kod gandingan Wi-Fi</string>
     <string name="adbpair_title_retry">Cuba kod itu sekali lagi</string>
     <string name="adbpair_enter_code">Masukkan kod</string>

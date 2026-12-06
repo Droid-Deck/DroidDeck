@@ -882,7 +882,6 @@
     <string name="setup_game_debug_logs_hint">Sertakan diagnostik Proton, Wine, dan grafis pada peluncuran gim berikutnya. Dapat mengurangi performa dan memakai lebih banyak penyimpanan.</string>
     <string name="setup_game_debug_logs_restart">Mulai ulang sesi ini untuk menyimpan log debug gim</string>
     <string name="setup_logging_update_failed">Tidak dapat memperbarui pencatatan log. Periksa tombolnya lalu coba lagi.</string>
-    <string name="setup_agent_commands">Alat debug</string>
     <string name="setup_graphics_logs">Log grafis rinci</string>
     <string name="setup_steam_gpu_drawing">Antarmuka Steam: rendering GPU</string>
     <string name="setup_steam_gpu_drawing_hint">Dengan pasangan driver Xclipse, Steam menggambar halamannya secara perangkat lunak (rendering GPU menampilkan ubin yang rusak). Aktifkan untuk antarmuka Steam yang lebih cepat jika tampilannya terlihat benar di ponsel ini.</string>
@@ -2296,7 +2295,6 @@
     <string name="adbpair_waiting_text">Aktifkan Debugging nirkabel, lalu ketuk “Pasangkan perangkat dengan kode pemasangan”.</string>
     <string name="adbpair_waiting_long">Aktifkan Debugging nirkabel, lalu ketuk “Pasangkan perangkat dengan kode pemasangan”. Tetap di Setelan: kodenya akan muncul di notifikasi ini.</string>
     <string name="adbpair_code_label">Kode pemasangan 6 digit</string>
-    <string name="adbpair_code_hint">Ketuk Masukkan kode dan ketikkan 6 digit yang ditampilkan di Setelan.</string>
     <string name="adbpair_title_code">Masukkan kode pemasangan Wi-Fi</string>
     <string name="adbpair_title_retry">Coba kode lagi</string>
     <string name="adbpair_enter_code">Masukkan kode</string>

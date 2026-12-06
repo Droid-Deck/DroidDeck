@@ -882,7 +882,6 @@
     <string name="setup_game_debug_logs_hint">Thêm chẩn đoán Proton, Wine và đồ họa vào lần khởi chạy game tiếp theo. Có thể giảm hiệu năng và tốn thêm bộ nhớ.</string>
     <string name="setup_game_debug_logs_restart">Khởi động lại phiên này để lưu nhật ký gỡ lỗi game</string>
     <string name="setup_logging_update_failed">Không thể cập nhật ghi nhật ký. Hãy kiểm tra công tắc rồi thử lại.</string>
-    <string name="setup_agent_commands">Công cụ gỡ lỗi</string>
     <string name="setup_graphics_logs">Nhật ký đồ họa chi tiết</string>
     <string name="setup_steam_gpu_drawing">Giao diện Steam: vẽ bằng GPU</string>
     <string name="setup_steam_gpu_drawing_hint">Với cặp driver Xclipse, Steam vẽ các trang bằng phần mềm (vẽ bằng GPU làm vỡ các ô hiển thị). Bật để có giao diện Steam nhanh hơn nếu hình hiển thị đúng trên máy này.</string>
@@ -2296,7 +2295,6 @@
     <string name="adbpair_waiting_text">Bật Gỡ lỗi qua mạng không dây, rồi nhấn “Pair device with pairing code”.</string>
     <string name="adbpair_waiting_long">Bật Gỡ lỗi qua mạng không dây, rồi nhấn “Pair device with pairing code”. Ở lại trong Settings: mã sẽ hiện trong thông báo này.</string>
     <string name="adbpair_code_label">Mã ghép nối 6 số</string>
-    <string name="adbpair_code_hint">Nhấn Enter code và nhập 6 số hiện trong Settings.</string>
     <string name="adbpair_title_code">Nhập mã ghép nối Wi-Fi</string>
     <string name="adbpair_title_retry">Thử lại mã</string>
     <string name="adbpair_enter_code">Nhập mã</string>

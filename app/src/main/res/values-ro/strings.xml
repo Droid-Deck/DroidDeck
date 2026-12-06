@@ -888,7 +888,6 @@
     <string name="setup_game_debug_logs_hint">Include diagnosticare Proton, Wine și grafică la următoarea lansare a unui joc. Poate reduce performanța și folosește mai mult spațiu.</string>
     <string name="setup_game_debug_logs_restart">Repornește această sesiune pentru a salva jurnalele de depanare</string>
     <string name="setup_logging_update_failed">Jurnalizarea nu a putut fi actualizată. Verifică comutatorul și încearcă din nou.</string>
-    <string name="setup_agent_commands">Instrumente de depanare</string>
     <string name="setup_graphics_logs">Jurnale detaliate de grafică</string>
     <string name="setup_steam_gpu_drawing">Interfața Steam: desenare GPU</string>
     <string name="setup_steam_gpu_drawing_hint">Cu perechea de drivere Xclipse, Steam își desenează paginile în software (desenarea GPU a afișat dale stricate). Activează pentru o interfață Steam mai rapidă dacă arată corect pe acest telefon.</string>
@@ -2347,7 +2346,6 @@
     <string name="adbpair_waiting_text">Activează Depanarea wireless, apoi apasă „Asociază dispozitivul cu un cod de asociere”.</string>
     <string name="adbpair_waiting_long">Activează Depanarea wireless, apoi apasă „Asociază dispozitivul cu un cod de asociere”. Rămâi în Setări: codul apare în această notificare.</string>
     <string name="adbpair_code_label">Cod de asociere din 6 cifre</string>
-    <string name="adbpair_code_hint">Apasă Introdu codul și scrie cele 6 cifre arătate în Setări.</string>
     <string name="adbpair_title_code">Introdu codul de asociere Wi-Fi</string>
     <string name="adbpair_title_retry">Încearcă codul din nou</string>
     <string name="adbpair_enter_code">Introdu codul</string>
