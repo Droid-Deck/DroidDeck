@@ -119,7 +119,9 @@ class StoreGameSidecarTest {
         assertTrue(text.contains("set \"FOO=bar\"\r\n"))
         assertTrue(text.contains("\r\n%DD_P% \"%~dp0Binaries\\Win64\\Celeste.exe\" -EpicPortal -epicusername=\"Some One\" %*\r\n"))
         assertTrue(text.contains("set /p DD_X=<\"%~dp0.droiddeck-epic-code\""))
-        assertTrue(text.contains("set \"DD_X=\" & %DD_P% \"%~dp0Binaries\\Win64\\Celeste.exe\" -EpicPortal -epicusername=\"Some One\" -AUTH_LOGIN=unused -AUTH_PASSWORD=%DD_X% -AUTH_TYPE=exchangecode %*\r\n"))
+        assertTrue(text.contains("\r\n:signed\r\nset \"DD_O=\"\r\nif exist \"%~dp0.droiddeck-epic-ovt\" set DD_O=-epicovt=\"%~dp0.droiddeck-epic-ovt\"\r\n"))
+        assertTrue(text.contains("set \"DD_X=\" & set \"DD_O=\" & %DD_P% \"%~dp0Binaries\\Win64\\Celeste.exe\" -EpicPortal -epicusername=\"Some One\" -AUTH_LOGIN=unused -AUTH_PASSWORD=%DD_X% -AUTH_TYPE=exchangecode %DD_O% %*\r\n"))
+        assertEquals(1, text.split("\r\n").count { it.contains("%DD_O%") })
         assertFalse(text.contains("AUTH="))
         assertFalse(text.contains("DD_AUTH"))
     }

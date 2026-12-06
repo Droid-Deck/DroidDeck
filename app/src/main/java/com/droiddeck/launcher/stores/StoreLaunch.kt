@@ -11,6 +11,8 @@ object StoreLaunch {
     const val LAUNCHER = ".droiddeck-launch.bat"
     const val EPIC_CODE = ".droiddeck-epic-code"
     const val EPIC_ARGS = ".droiddeck-epic-args"
+    const val EPIC_OWNERSHIP = ".droiddeck-epic-ovt"
+    const val EPIC_OWNERSHIP_REQUIRED = "ownershipToken"
     const val UBISOFT_LAUNCH = ".droiddeck-ubisoft.json"
     /** DroidDeck-Bionic's Wine has Android's root on Z:; that tool sets this to the guest's root as its Wine names it. */
     const val GUEST_ROOT = "DROIDDECK_GUEST_ROOT"
@@ -70,7 +72,9 @@ object StoreLaunch {
             lines += "$game %*"
             lines += "goto :eof"
             lines += ":signed"
-            lines += "set \"$CODE_VAR=\" & $game -AUTH_LOGIN=unused -AUTH_PASSWORD=%$CODE_VAR% -AUTH_TYPE=exchangecode %*"
+            lines += "set \"$OWNERSHIP_VAR=\""
+            lines += "if exist \"%~dp0$EPIC_OWNERSHIP\" set $OWNERSHIP_VAR=-epicovt=\"%~dp0$EPIC_OWNERSHIP\""
+            lines += "set \"$CODE_VAR=\" & set \"$OWNERSHIP_VAR=\" & $game -AUTH_LOGIN=unused -AUTH_PASSWORD=%$CODE_VAR% -AUTH_TYPE=exchangecode %$OWNERSHIP_VAR% %*"
             lines += "goto :eof"
             lines += ":client"
             lines += "set \"$CLIENT_VAR=\""
@@ -131,6 +135,7 @@ object StoreLaunch {
     private const val CODE_VAR = "DD_X"
     private const val CLIENT_VAR = "DD_A"
     private const val PARENT_VAR = "DD_P"
+    private const val OWNERSHIP_VAR = "DD_O"
 
     fun installedGame(context: Context, store: Store, id: String): Library.SteamGame? {
         val folder = StoreInstallRoot.gameFolders(context).firstOrNull { folder ->
@@ -171,7 +176,7 @@ object StoreLaunch {
         }, "stores-launch-prep").start()
     }
 
-    class CodeResult(val written: Boolean, val reason: String)
+    class CodeResult(val written: Boolean, val reason: String, val ownership: Boolean = false)
 
     fun epicCode(context: Context, id: String): CodeResult {
         val app = context.applicationContext
@@ -183,15 +188,23 @@ object StoreLaunch {
             if (folder == null) CodeResult(false, "not-installed")
             else if (options != null && !options.wantsCode) {
                 File(folder, EPIC_CODE).delete()
+                File(folder, EPIC_OWNERSHIP).delete()
                 CodeResult(false, if (options.offline) "offline" else "eos-off")
             } else {
                 val file = File(folder, EPIC_CODE)
+                val ownershipFile = File(folder, EPIC_OWNERSHIP)
                 file.delete()
+                ownershipFile.delete()
                 val support = StoresState.backend(Store.EPIC) as? EpicLaunchSupport
                 val code = support?.exchangeCode(app)
                 when {
                     support == null -> CodeResult(false, "no-backend")
-                    code != null -> { file.writeText(code); CodeResult(true, "ok") }
+                    code != null -> {
+                        file.writeText(code)
+                        val ownership = sidecar?.let { runCatching { epicOwnership(app, folder, it, support) }.getOrNull() }
+                        ownership?.let { ownershipFile.writeBytes(it) }
+                        CodeResult(true, "ok", ownership != null)
+                    }
                     StoreAccounts.signedInAs(app, Store.EPIC) == null -> CodeResult(false, "signed-out")
                     support.signInExpired(app) -> { StoresState.markSignInExpired(Store.EPIC); CodeResult(false, "sign-in-expired") }
                     else -> CodeResult(false, "exchange-failed")
@@ -200,8 +213,20 @@ object StoreLaunch {
         } catch (e: Exception) {
             CodeResult(false, "error-" + e.javaClass.simpleName)
         }
-        Log.i(TAG, "epic launch id=$id code=${if (result.written) "yes" else "no"} reason=${result.reason}")
+        Log.i(TAG, "epic launch id=$id code=${if (result.written) "yes" else "no"} ownership=${if (result.ownership) "yes" else "no"} reason=${result.reason}")
         return result
+    }
+
+    private fun epicOwnership(context: Context, folder: File, sidecar: StoreGameSidecar, support: EpicLaunchSupport): ByteArray? {
+        val namespace = sidecar.extra["namespace"].orEmpty()
+        val item = sidecar.extra["catalogItemId"].orEmpty()
+        if (namespace.isEmpty() || item.isEmpty()) return null
+        val required = sidecar.extra[EPIC_OWNERSHIP_REQUIRED]?.toBooleanStrictOrNull()
+            ?: support.requiresOwnershipToken(context, namespace, item)?.also { known ->
+                StoreGameSidecar.read(folder)?.takeIf { it.store == Store.EPIC && it.id == sidecar.id }
+                    ?.let { it.copy(extra = it.extra + (EPIC_OWNERSHIP_REQUIRED to known.toString())).write(folder) }
+            }
+        return if (required == true) support.ownershipToken(context, namespace, item) else null
     }
 
     fun prepare(context: Context, game: Library.SteamGame, onReady: () -> Unit) {
@@ -214,5 +239,7 @@ object StoreLaunch {
 
 interface EpicLaunchSupport {
     fun exchangeCode(context: Context): String?
+    fun requiresOwnershipToken(context: Context, namespace: String, catalogItemId: String): Boolean?
+    fun ownershipToken(context: Context, namespace: String, catalogItemId: String): ByteArray?
     fun signInExpired(context: Context): Boolean
 }
