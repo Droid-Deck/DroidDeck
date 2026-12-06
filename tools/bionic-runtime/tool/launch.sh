@@ -447,7 +447,15 @@ if on "${DROIDDECK_NO_STEAM:-}" && [ -d "$DDC/arm64x" ] && [ -d "$DDC/i386" ]; t
   for a in arm64x:system32:aarch64-windows i386:syswow64:i386-windows; do
     src=$DDC/${a%%:*}; rest=${a#*:}; dir=$DDCW/${rest%%:*}; wine=$F/lib/wine/${rest#*:}
     [ -d "$dir" ] || continue
-    for n in $ddc_names; do ddc_put "$src/$n.dll" "$dir/$n.dll"; done
+    for n in $ddc_names; do
+      t=$dir/$n.dll
+      # a native DLL that is neither Wine's nor ours (a game's own or a tool's) stays, as link_dir keeps it
+      if [ -f "$t" ] && [ ! -L "$t" ] && ! is_builtin "$t" && ! ddc_ours "$t"; then
+        echo "$(date +%H:%M:%S) dd-directcontroller: kept ${dir##*/}/$n.dll (not Wine's)"
+        continue
+      fi
+      ddc_put "$src/$n.dll" "$t"
+    done
     ddc_put "$wine/xinput1_4.dll" "$dir/dd-directcontroller-wine-xinput.dll"
   done
   export WINEDLLOVERRIDES="$WINEDLLOVERRIDES;xinput1_1,xinput1_2,xinput1_3,xinput1_4,xinput9_1_0,xinputuap=n,b"

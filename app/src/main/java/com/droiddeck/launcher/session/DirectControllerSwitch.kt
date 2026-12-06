@@ -31,7 +31,7 @@ object DirectControllerSwitch {
             runCatching { file(app).takeIf { it.isFile }?.writeText(if (on) "1\n" else "0\n") }
             val scope = NoSteamLaunch.scopeOf(SessionState.program, SessionState.programArgs) { NoSteamLaunch.battleNetTitleScope(app, it) }
             if (!scope.isNullOrEmpty() && GameEnvironment.validScope(scope)) runCatching {
-                GameEnvironmentStore.save(app, GameEnvironment.withGameDirectController(GameEnvironmentStore.read(app), scope, on))
+                GameEnvironmentStore.setGameDirectController(app, scope, on)
             }
         }.start()
     }

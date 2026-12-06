@@ -144,6 +144,7 @@ class DirectController(unittest.TestCase):
     def run_step(self, **env):
         text = LAUNCH.read_text()
         on = re.search(r'^on\(\) \{.*\}$', text, re.M).group(0)
+        on += '\n' + re.search(r'^is_builtin\(\) \{.*\}$', text, re.M).group(0)
         start = text.index('# dd-directcontroller: a game set to start')
         end = text.index("dd-directcontroller off: Wine's xinput again\"\nfi\n") + len("dd-directcontroller off: Wine's xinput again\"\nfi\n")
         script = on + '\n' + text[start:end] + 'echo "overrides=$WINEDLLOVERRIDES"; echo "control=${DD_DIRECTCONTROLLER_CONTROL:-}"\n'
@@ -196,6 +197,19 @@ class DirectController(unittest.TestCase):
         text = self.run_step(DROIDDECK_NO_STEAM='1', FAKE_EVDEV_DIR='')
         self.assertIn('control=\n', text)
         self.assertIn('dd-directcontroller on (starts direct (no mode file))', text)
+
+    def test_a_foreign_native_xinput_is_kept_when_installing(self):
+        t = self.win / 'system32/xinput1_3.dll'
+        t.unlink()
+        t.write_bytes(b'MZ someone else')
+        copy = self.win / 'system32/xinput1_4.dll'
+        copy.unlink()
+        copy.write_bytes(b'MZ Wine builtin DLL copied by Proton')
+        out = self.run_step(DROIDDECK_NO_STEAM='1')
+        self.assertEqual('MZ someone else', t.read_text())
+        self.assertIn("kept system32/xinput1_3.dll (not Wine's)", out)
+        self.assertEqual('MZ dd-directcontroller: arm64x xinput1_4', copy.read_text())
+        self.builtins_untouched()
 
     def test_a_native_xinput_that_is_not_ours_stays(self):
         t = self.win / 'system32/xinput1_3.dll'

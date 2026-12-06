@@ -551,6 +551,7 @@ typedef DWORD(WINAPI *fx_caps_ex_fn)(DWORD, DWORD, DWORD, DDC_CAPABILITIES_EX *)
 typedef void(WINAPI *fx_enable_fn)(BOOL);
 typedef DWORD(WINAPI *fx_battery_fn)(DWORD, BYTE, DDC_BATTERY_INFORMATION *);
 typedef DWORD(WINAPI *fx_keystroke_fn)(DWORD, DWORD, DDC_KEYSTROKE *);
+typedef DWORD(WINAPI *fx_power_off_fn)(DWORD);
 
 static struct {
     INIT_ONCE once;
@@ -562,7 +563,8 @@ static struct {
     fx_enable_fn enable;
     fx_battery_fn battery;
     fx_keystroke_fn keystroke;
-} g_fwd = {INIT_ONCE_STATIC_INIT, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL};
+    fx_power_off_fn power_off;
+} g_fwd = {INIT_ONCE_STATIC_INIT, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL};
 
 /* 1 if the file at `path` is one of our own DLLs (it carries our marker). */
 static int file_is_ours(const WCHAR *path) {
@@ -619,6 +621,7 @@ static BOOL CALLBACK fwd_once(PINIT_ONCE once, PVOID param, PVOID *ctx) {
     g_fwd.keystroke = (fx_keystroke_fn)(void (*)(void))GetProcAddress(h, "XInputGetKeystroke");
     g_fwd.get_state_ex = (fx_state_fn)(void (*)(void))GetProcAddress(h, (LPCSTR)(ULONG_PTR)100);
     g_fwd.caps_ex = (fx_caps_ex_fn)(void (*)(void))GetProcAddress(h, (LPCSTR)(ULONG_PTR)108);
+    g_fwd.power_off = (fx_power_off_fn)(void (*)(void))GetProcAddress(h, (LPCSTR)(ULONG_PTR)103);
     if (!g_fwd.get_state || !g_fwd.set_state || !g_fwd.caps || !g_fwd.enable || !g_fwd.get_state_ex) {
         ddc_log("%s lacks XInputGetState/SetState/GetCapabilities/Enable/#100: no rumble, no pass-through", shown);
         FreeLibrary(h);
@@ -633,6 +636,24 @@ static BOOL CALLBACK fwd_once(PINIT_ONCE once, PVOID param, PVOID *ctx) {
 static int fwd_ready(void) {
     InitOnceExecuteOnce(&g_fwd.once, fwd_once, NULL, NULL);
     return __atomic_load_n(&g_fwd.ok, __ATOMIC_ACQUIRE) != 0;
+}
+
+/* Our worker threads run this DLL's code until the process ends, so the DLL stays mapped from the first one on:
+ * a game that loads XInput, calls it and frees it again must not leave a thread running unmapped code. */
+static BOOL CALLBACK pin_once(PINIT_ONCE once, PVOID param, PVOID *ctx) {
+    (void)once; (void)param; (void)ctx;
+    HMODULE self = NULL;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                            (LPCWSTR)(void *)&pin_once, &self)) {
+        ddc_log("cannot keep the DLL loaded (error %lu): no background threads", (unsigned long)GetLastError());
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static INIT_ONCE g_pin = INIT_ONCE_STATIC_INIT;
+static int pinned(void) {
+    return InitOnceExecuteOnce(&g_pin, pin_once, NULL, NULL) != 0;
 }
 
 /* Direct mode's rumble: XInputSetState records the speeds, a worker hands changes to Wine's xinput. */
@@ -685,7 +706,7 @@ static DWORD WINAPI rumble_worker(LPVOID param) {
 
 static BOOL CALLBACK rumble_once(PINIT_ONCE once, PVOID param, PVOID *ctx) {
     (void)once; (void)param; (void)ctx;
-    if (!fwd_ready()) return TRUE;
+    if (!fwd_ready() || !pinned()) return TRUE;
     HANDLE wake = CreateEventW(NULL, FALSE, FALSE, NULL);
     HANDLE t = wake ? CreateThread(NULL, 0, rumble_worker, NULL, 0, NULL) : NULL;
     if (!t) {
@@ -782,7 +803,7 @@ static BOOL CALLBACK watch_once(PINIT_ONCE once, PVOID param, PVOID *ctx) {
         if (m >= 0) apply_mode(m);
         ddc_log("start mode: %s", __atomic_load_n(&g_mode, __ATOMIC_ACQUIRE) == MODE_FORWARD ? "pass-through" : "direct");
     }
-    HANDLE t = CreateThread(NULL, 0, watch_thread, NULL, 0, NULL);
+    HANDLE t = pinned() ? CreateThread(NULL, 0, watch_thread, NULL, 0, NULL) : NULL;
     if (t) {
         CloseHandle(t);
         __atomic_store_n(&g_watching, 1, __ATOMIC_RELEASE);
@@ -866,7 +887,13 @@ DWORD WINAPI XInputSetState(DWORD dwUserIndex, DDC_VIBRATION *pVibration) {
         ddc_log("slot %u: first XInputSetState in this process (%s, %s): low %u, high %u -> %s", (unsigned)dwUserIndex,
                 g_dllname, DDC_BUILD, (unsigned)pVibration->wLeftMotorSpeed, (unsigned)pVibration->wRightMotorSpeed,
                 conn ? "ERROR_SUCCESS" : "ERROR_DEVICE_NOT_CONNECTED (no pad on this slot)");
-    if (changed || first) rumble_wake();
+    if (changed || first) {
+        rumble_wake();
+        if (!__atomic_load_n(&g_rumble.wake, __ATOMIC_ACQUIRE) && conn && fwd_ready()) {
+            DDC_VIBRATION v = {l, r}; /* no worker: Wine's own synchronous way */
+            g_fwd.set_state(dwUserIndex, &v);
+        }
+    }
     return conn ? ERROR_SUCCESS : ERROR_DEVICE_NOT_CONNECTED;
 }
 
@@ -1124,6 +1151,11 @@ DWORD WINAPI XInputCancelGuideButtonWait(DWORD dwUserIndex) {
 /* Ordinal 103. The pad is the device's own (or the app's); there is nothing to power off. */
 DWORD WINAPI XInputPowerOffController(DWORD dwUserIndex) {
     if (dwUserIndex >= DDC_SLOTS) return ERROR_BAD_ARGUMENTS;
+    if (forwarding()) {
+        if (g_fwd.power_off) return g_fwd.power_off(dwUserIndex);
+        DDC_STATE st; /* a Wine without #103: connected as Wine sees it */
+        return g_fwd.get_state(dwUserIndex, &st) == ERROR_SUCCESS ? ERROR_SUCCESS : ERROR_DEVICE_NOT_CONNECTED;
+    }
     return connected(dwUserIndex) ? ERROR_SUCCESS : ERROR_DEVICE_NOT_CONNECTED;
 }
 
