@@ -239,8 +239,8 @@ internal fun FrameGenMenu(
             Text("ZeroPacer" + if (pacerEnabled) " ✓" else "")
         }
 
-        // Opt-in, and only with frame generation on (it can always be switched off). The compositor reads it when
-        // a session starts, so the hint says when it takes effect.
+        // Opt-in, and only with frame generation on (it can always be switched off). The compositor keeps one device for
+        // the whole app process, so the hint says the change applies after DroidDeck restarts.
         val priorityEnabled = selectedEngine != null || gpuPriority
         val toggleGpuPriority = {
             val enabled = !gpuPriority

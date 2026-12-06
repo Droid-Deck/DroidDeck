@@ -966,8 +966,8 @@ static int dev_init_once(void) {
         dev_exts[n_dev_exts++] = VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME;
         dev_exts[n_dev_exts++] = VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME;
     }
-    /* Opt-in (Frame Generation menu, off by default, read when the session starts): the compositor's queue asks
-     * for high global priority, so its work (copy, upscale, frame generation) is not queued behind a game that
+    /* Opt-in (Frame Generation menu, off by default; read once per app process, when the compositor creates its
+     * device, so a change applies after DroidDeck restarts): the compositor's queue asks for high global priority, so its work (copy, upscale, frame generation) is not queued behind a game that
      * saturates the GPU. Turnip on KGSL accepts the Vulkan request without effect, so the KGSL context priority
      * hook does it there. KGSL is raised only together with an accepted Vulkan request: a driver without the
      * extension, or one that refuses it, gets neither. */

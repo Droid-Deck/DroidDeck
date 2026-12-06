@@ -79,7 +79,8 @@ object FrameGen {
         WaylandCompositor.nativeSetFrameGenPacer(enabled)
     }
 
-    /** The compositor GPU priority (opt-in, off by default). The compositor reads it when a session starts. */
+    /** The compositor GPU priority (opt-in, off by default). Read once per app process, when the compositor
+     *  creates its device: a change applies after DroidDeck restarts. */
     fun gpuPriorityEnabled(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("gpu_priority", false)
 
