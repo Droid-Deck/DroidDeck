@@ -42,6 +42,42 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirect(VkCommandBuffer cmd, VkBuffer 
         dev->CmdDrawIndexedIndirect(cmd, buffer, offset + (VkDeviceSize)i * stride, 1, stride);
 }
 
+#define EMPTY_PASS_SIZE 4096u
+
+static bool has_attachments(const VkRenderingInfo *info)
+{
+    for (uint32_t i = 0; i < info->colorAttachmentCount; i++) {
+        if (info->pColorAttachments[i].imageView != VK_NULL_HANDLE)
+            return true;
+    }
+    return (info->pDepthAttachment && info->pDepthAttachment->imageView != VK_NULL_HANDLE) ||
+           (info->pStencilAttachment && info->pStencilAttachment->imageView != VK_NULL_HANDLE);
+}
+
+VKAPI_ATTR void VKAPI_CALL CmdBeginRendering(VkCommandBuffer cmd, const VkRenderingInfo *info)
+{
+    struct device *dev = device_from_handle(cmd);
+    const VkExtent2D *extent = &info->renderArea.extent;
+    bool large = extent->width > EMPTY_PASS_SIZE || extent->height > EMPTY_PASS_SIZE ||
+                 (!info->viewMask && info->layerCount > 1);
+    if (!large || has_attachments(info)) {
+        dev->CmdBeginRendering(cmd, info);
+        return;
+    }
+    static bool told;
+    if (!__atomic_exchange_n(&told, true, __ATOMIC_RELAXED))
+        layer_log("a render pass without attachments of %ux%u with %u layers becomes at most %ux%u with one",
+                  extent->width, extent->height, info->layerCount, EMPTY_PASS_SIZE, EMPTY_PASS_SIZE);
+    VkRenderingInfo smaller = *info;
+    if (smaller.renderArea.extent.width > EMPTY_PASS_SIZE)
+        smaller.renderArea.extent.width = EMPTY_PASS_SIZE;
+    if (smaller.renderArea.extent.height > EMPTY_PASS_SIZE)
+        smaller.renderArea.extent.height = EMPTY_PASS_SIZE;
+    if (!smaller.viewMask)
+        smaller.layerCount = 1;
+    dev->CmdBeginRendering(cmd, &smaller);
+}
+
 /* --- nullDescriptor stand-ins --- */
 
 /* A template's entries, to find the null handles in the data it is given. */
