@@ -335,6 +335,10 @@ static int pm_map(int fd) {
 int dd_pidmap_arm(int fd) __attribute__((visibility("default")));
 int dd_pidmap_arm(int fd) { return pm_map(fd); }
 
+// The snapshot tool works with real ids only: one that equals a restored process's old id is still its own.
+void dd_pidmap_off(void) __attribute__((visibility("default")));
+void dd_pidmap_off(void) { __atomic_store_n(&pm, NULL, __ATOMIC_RELEASE); }
+
 // A process started after a restore maps the same table.
 __attribute__((constructor)) static void pm_init(void) {
   char path[256];

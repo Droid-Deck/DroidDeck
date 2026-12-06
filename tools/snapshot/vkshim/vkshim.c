@@ -386,6 +386,7 @@ struct obj_state {
   uint64_t pool;           // command buffers and descriptor sets: their pool
   struct shim_rec *writes; // descriptor sets: updates, newest last (through cb_next)
   uint64_t import_ino;     // device memory: the dma-buf it was imported from
+  int host_import;         // device memory: the process's own memory, imported (its contents come back with it)
   uint64_t export_ino;     // device memory: the dma-buf it was exported as
   int lost;                // swapchains: rebuilt by a restore, the application must recreate it
   // Work submitted before a checkpoint is not in the snapshot; a restore treats it as done, or the
@@ -598,6 +599,8 @@ void shim_created(struct shim_rec *r, VkResult res, const uint64_t *handles, siz
     st->alloc_size = m->pAllocateInfo->allocationSize;
     st->type_index = m->pAllocateInfo->memoryTypeIndex;
     st->import_ino = r->import_ino;
+    for (const VkBaseInStructure *s = m->pAllocateInfo->pNext; s; s = s->pNext)
+      if (s->sType == VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT) st->host_import = 1;
   } else if (type == VK_OBJECT_TYPE_COMMAND_BUFFER || type == VK_OBJECT_TYPE_DESCRIPTOR_SET) {
     uint64_t pool = create_info_pool(r);
     for (size_t i = 0; i < n; i++) state_get(handles[i], 1)->pool = pool;
@@ -1171,7 +1174,7 @@ static int checkpoint(void) {
   pthread_mutex_lock(&recs_lock);
   uint64_t saved_bytes = 0;
   for (struct shim_rec *r = recs_head; r; r = r->next) {
-    if (is_type(r, VK_OBJECT_TYPE_DEVICE_MEMORY) && r->made[0].live) {
+    if (is_type(r, VK_OBJECT_TYPE_DEVICE_MEMORY) && r->made[0].live && !state_get(r->made[0].handle, 1)->host_import) {
       struct obj_state *st = state_get(r->made[0].handle, 1);
       st->saved = malloc(st->alloc_size ? st->alloc_size : 1);
       if (st->mapped && st->map_offset == 0 && (st->map_size == VK_WHOLE_SIZE || st->map_size >= st->alloc_size)) {
@@ -1601,7 +1604,25 @@ static int restore_memory(struct shim_rec *r) {
     st->saved = NULL;
   }
   int ok = 0;
+  if (st->host_import) {
+    // The process's own memory, already back as it was when the process stopped: written to it now, the
+    // copy from the checkpoint would put older values over it (and over its neighbours on the same pages).
+    if (st->mapped) {
+      void *p = NULL;
+      if (down.vkMapMemory(dev, mem, st->map_offset, st->map_size, 0, &p) != VK_SUCCESS || p != st->mapped) {
+        shim_log("imported memory %llx mapped at %p instead of %p", (unsigned long long)h, p, st->mapped);
+        ok = -1;
+      }
+    }
+    helper_close(&hp);
+    return ok;
+  }
   if (st->mapped) {
+    // What the mapping held when the process stopped is back at its address (a copy the restore made): newer
+    // than the checkpoint's, which was taken while the process still ran.
+    uint64_t len = st->map_size == VK_WHOLE_SIZE ? st->alloc_size - st->map_offset : st->map_size;
+    void *now = malloc(len ? len : 1);
+    if (now) memcpy(now, st->mapped, len);
     VkMemoryMapPlacedInfoEXT placed = {VK_STRUCTURE_TYPE_MEMORY_MAP_PLACED_INFO_EXT, NULL, st->mapped};
     VkMemoryMapInfoKHR mi = {VK_STRUCTURE_TYPE_MEMORY_MAP_INFO_KHR, &placed, VK_MEMORY_MAP_PLACED_BIT_EXT, mem, st->map_offset,
                              st->map_size};
@@ -1610,9 +1631,12 @@ static int restore_memory(struct shim_rec *r) {
     if (res != VK_SUCCESS || p != st->mapped) {
       shim_log("memory %llx mapped at %p instead of %p (%d)", (unsigned long long)h, p, st->mapped, res);
       ok = -1;
+    } else if (now) {
+      memcpy(p, now, len);
     } else if (st->saved) {
-      memcpy(p, (char *)st->saved + st->map_offset, st->alloc_size - st->map_offset);
+      memcpy(p, (char *)st->saved + st->map_offset, len);
     }
+    free(now);
     free(st->saved);
     st->saved = NULL;
   }

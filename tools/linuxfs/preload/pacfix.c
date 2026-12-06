@@ -194,6 +194,68 @@ static void pf_report_abort(const ucontext_t *uc) {
   }
 }
 
+// A fault passed on: every register, the stack, and what each register points at, read without faulting.
+static long pf_peek(uint64_t at, uint64_t *out, long n) {
+  struct iovec {
+    void *base;
+    unsigned long len;
+  } local = {out, (unsigned long)n * 8}, remote = {(void *)(uintptr_t)at, (unsigned long)n * 8};
+  long me = pf_sys(172, 0, 0, 0, 0);  // getpid
+  register long x8 __asm__("x8") = 270;  // process_vm_readv
+  register long x0 __asm__("x0") = me;
+  register long x1 __asm__("x1") = (long)&local;
+  register long x2 __asm__("x2") = 1;
+  register long x3 __asm__("x3") = (long)&remote;
+  register long x4 __asm__("x4") = 1;
+  register long x5 __asm__("x5") = 0;
+  __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2), "r"(x3), "r"(x4), "r"(x5) : "memory");
+  return x0;
+}
+
+static void pf_dump_line(long fd, char *line, char *o) {
+  *o++ = '\n';
+  pf_write(2, line, o - line);
+  if (fd >= 0) pf_write((int)fd, line, o - line);
+}
+
+static void pf_report_state(const ucontext_t *uc) {
+  static char line[1024];
+  long fd = pf_sys(56, -100, (long)pf_log_path, 02000 | 0100 | 01, 0600);
+  const mcontext_t *mc = &uc->uc_mcontext;
+  for (int r = 0; r <= 31; r++) {
+    uint64_t v = r == 31 ? mc->sp : mc->regs[r];
+    char *o = line;
+    const char *head = "pacfix: R x";
+    while (*head) *o++ = *head++;
+    *o++ = (char)('0' + r / 10);
+    *o++ = (char)('0' + r % 10);
+    *o++ = ' ';
+    pf_hex(&o, v);
+    uint64_t words[4];
+    if (v > 4096 && pf_peek(v & ~7ULL, words, 4) == 32)
+      for (int k = 0; k < 4; k++) {
+        *o++ = ' ';
+        pf_hex(&o, words[k]);
+      }
+    pf_dump_line(fd, line, o);
+  }
+  for (int row = 0; row < 8; row++) {
+    uint64_t words[4];
+    uint64_t at = mc->sp + (uint64_t)row * 32;
+    if (pf_peek(at, words, 4) != 32) break;
+    char *o = line;
+    const char *head = "pacfix: S ";
+    while (*head) *o++ = *head++;
+    pf_hex(&o, at);
+    for (int k = 0; k < 4; k++) {
+      *o++ = ' ';
+      pf_hex(&o, words[k]);
+    }
+    pf_dump_line(fd, line, o);
+  }
+  if (fd >= 0) pf_sys(57, fd, 0, 0, 0);
+}
+
 static void pf_trampoline(int sig, siginfo_t *si, void *ctx) {
   // a handler that returns to the faulting instruction loops: only the first reports are kept
   static int passed_reported, aborts_reported;
@@ -206,6 +268,7 @@ static void pf_trampoline(int sig, siginfo_t *si, void *ctx) {
     int n = __atomic_fetch_add(&passed_reported, 1, __ATOMIC_RELAXED);
     if (n < 20) pf_report('P', sig, si, ctx);
     if (n < 3) pf_report_abort(ctx);  // where, too
+    if (n < 1 && ctx) pf_report_state(ctx);
   }
   uintptr_t h = __atomic_load_n(&pf_handlers[sig], __ATOMIC_ACQUIRE);
   if (h == (uintptr_t)SIG_IGN) return;

@@ -1670,7 +1670,12 @@ class SessionService : Service() {
                 while ((SessionState.suspended || SessionState.resuming) && android.os.SystemClock.elapsedRealtime() < until) Thread.sleep(100)
             }
             snapshotSaved = true
-            val failure = SessionSnapshots.save(this, root, spawnSession, focusedApp?.toString(), null)
+            // A process that ends while it is being saved fails the save; the session goes on (its GPU state
+            // built again), so a second attempt usually gets it.
+            val failure = SessionSnapshots.save(this, root, spawnSession, focusedApp?.toString(), null)?.let { first ->
+                if (gen != sessionGen || !SessionState.running) first
+                else SessionSnapshots.save(this, root, spawnSession, focusedApp?.toString(), null)
+            }
             snapshotSaving = false
             SessionState.snapshotFailure = failure
             SessionState.snapshotSaves++

@@ -7,6 +7,7 @@
 #include <asm/ptrace.h>
 #include <asm/sigcontext.h>
 #include <dirent.h>
+#include <dlfcn.h>
 #include <elf.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -205,6 +206,20 @@ static int nthreads, nvmas, nfds, nruns;
 // and the coordinator would otherwise wait for it forever.
 static int32_t *restore_failed_word, *restore_ready_word;
 
+// Processes whose Vulkan shim let the driver go for a save: a save that fails before it is committed has them
+// build their GPU state again, or they would go on without it.
+static pid_t vk_asked_pid[MAX_PROCS];
+static uint64_t vk_asked_ctl[MAX_PROCS];
+static int vk_nasked, dump_committed;
+
+static void vk_rebuild_asked(void) {
+  for (int i = 0; i < vk_nasked; i++) {
+    int32_t req[2] = {2, 0};
+    struct iovec local = {req, sizeof(req)}, remote = {(void *)(uintptr_t)vk_asked_ctl[i], sizeof(req)};
+    rsys(SYS_process_vm_writev, vk_asked_pid[i], (long)&local, 1, (long)&remote, 1, 0);
+  }
+}
+
 static void die(const char *fmt, ...) {
   char line[512];
   va_list ap;
@@ -217,6 +232,7 @@ static void die(const char *fmt, ...) {
   syscall(SYS_write, 2, "ddsnap: ", 8);
   syscall(SYS_write, 2, line, n);
   syscall(SYS_write, TRACE_FD, line, n);
+  if (vk_nasked && !dump_committed) vk_rebuild_asked();
   if (restore_failed_word) {
     __atomic_store_n(restore_failed_word, 1, __ATOMIC_RELEASE);
     syscall(SYS_futex, restore_ready_word, FUTEX_WAKE, 1, NULL, NULL, 0);
@@ -457,7 +473,7 @@ static int seize_process(pid_t pid) {
   return added;
 }
 
-static void find_svc(void) {
+static int find_svc(void) {
   char path[64], line[1024];
   snprintf(path, sizeof(path), "/proc/%d/maps", target);
   FILE *f = fopen(path, "r");
@@ -479,7 +495,7 @@ static void find_svc(void) {
     }
   }
   fclose(f);
-  if (!svc_addr) die("no svc instruction in %d", target);
+  return svc_addr != 0;
 }
 
 static uint64_t status_field(const char *path, const char *key, int base) {
@@ -1231,8 +1247,28 @@ static void pair_sockets(void) {
   }
 }
 
+// Whether the shim's control thread runs in the process: a child forked from a GPU process has the shim's
+// memory but not the thread (fork copies only the caller), so nothing there would ever answer.
+static int has_vk_control_thread(pid_t pid) {
+  char path[64];
+  snprintf(path, sizeof(path), "/proc/%d/task", pid);
+  DIR *d = opendir(path);
+  struct dirent *e;
+  int found = 0;
+  while (d && !found && (e = readdir(d))) {
+    if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
+    char comm_path[96], comm[32] = "";
+    snprintf(comm_path, sizeof(comm_path), "/proc/%d/task/%s/comm", pid, e->d_name);
+    read_text(comm_path, comm, sizeof(comm));
+    found = !strncmp(comm, "vkshim-control", 14);
+  }
+  if (d) closedir(d);
+  return found;
+}
+
 // The Vulkan snapshot shim's control word in a running process: {request, state, generation, failures}.
 static uint64_t vk_control_of(pid_t pid) {
+  if (!has_vk_control_thread(pid)) return 0;
   char path[64], line[1024 + PATH_LEN];
   snprintf(path, sizeof(path), "/proc/%d/maps", pid);
   FILE *f = fopen(path, "r");
@@ -1253,6 +1289,15 @@ static uint64_t vk_control_of(pid_t pid) {
 // Asks the process's shim to wait for the GPU, save what lives only there and release the driver, while
 // the process still runs; it answers state 2.
 static int vk_request(pid_t pid, uint64_t control) {
+  // A failed save before this one had the shim build its GPU state again: let that finish first.
+  for (int waited = 0; waited < 60000; waited += 20) {
+    int32_t now[2] = {0, 0};
+    struct iovec l = {now, sizeof(now)}, r = {(void *)(uintptr_t)control, sizeof(now)};
+    if (rsys(SYS_process_vm_readv, pid, (long)&l, 1, (long)&r, 1, 0) != sizeof(now)) break;
+    if (now[0] != 2 && now[1] != 2) break;
+    struct timespec t = {0, 20000000};
+    nanosleep(&t, NULL);
+  }
   int32_t req[2] = {1, 0};
   struct iovec local = {req, sizeof(req)}, remote = {(void *)(uintptr_t)control, sizeof(req)};
   return rsys(SYS_process_vm_writev, pid, (long)&local, 1, (long)&remote, 1, 0) == sizeof(req) ? 0 : -1;
@@ -1515,6 +1560,8 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
         continue;
       }
       asked[i] = vk_controls[i];
+      vk_asked_pid[vk_nasked] = list[i];
+      vk_asked_ctl[vk_nasked++] = vk_controls[i];
     }
     vk_await(list, asked, count);
   }
@@ -1559,7 +1606,17 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
     p->vk_control = vk_controls[i];
     pid_fd = (int)syscall(SYS_pidfd_open, target, 0);
     if (pid_fd < 0) die("pidfd of %d", target);
-    find_svc();
+    if (!find_svc()) {
+      // its memory went with it (it ended after being listed)
+      if (process_alive(target)) die("no svc instruction in %d", target);
+      say("process %d ended while being saved: left out", target);
+      close(mem_fd);
+      close(pid_fd);
+      list[i] = list[--count];
+      vk_controls[i] = vk_controls[count];
+      i--;
+      continue;
+    }
     // only this process's threads
     pid_t all[sizeof(seized) / sizeof(seized[0])];
     int nall = nseized;
@@ -1629,11 +1686,14 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
           "ddsnap: saved %d processes, %d objects (%d socket pairs, %d sockets leaving the set, %d IP sockets, %d TCP "
           "connections inside the set), %d epoll entries\n",
           set.nprocs, set.nobjs, pairs, external, ip, tcp_pairs, set.nepoll);
+  dump_committed = kill_after;
   for (int i = 0; i < count; i++) {
     if (kill_after) kill(list[i], SIGKILL);
   }
-  if (!kill_after)
+  if (!kill_after) {
+    vk_rebuild_asked();
     for (int i = 0; i < nseized; i++) ptrace(PTRACE_DETACH, seized[i], 0, 0);
+  }
   return 0;
 }
 
@@ -2330,6 +2390,14 @@ static void pm_register(int32_t virt, int32_t real) {
 static long reopen_pidfd(int32_t vpid) {
   int in_set = 0;
   for (int i = 0; i < set.nprocs && !in_set; i++) in_set = procs[i].vpid == vpid;
+  if (vpid > 0 && !in_set && set.root >= 0 && set.root < set.nprocs) {
+    // Left out of the snapshot while it ran (a program that exited but lingers to keep its worker's cgroup):
+    // it would have lasted as long as the session. Its number now belongs to whatever process got it, whose
+    // end would tell the watcher (wine's processes) its parent is gone.
+    say("pidfd of %d, which was left out: the session's root %d stands for it", vpid, procs[set.root].vpid);
+    vpid = procs[set.root].vpid;
+    in_set = 1;
+  }
   if (!in_set || !pm_table) return syscall(SYS_pidfd_open, vpid, 0);
   for (int waited = 0; waited < 20000; waited += 5) {
     int32_t n = __atomic_load_n(&pm_table->count, __ATOMIC_ACQUIRE);
@@ -3286,6 +3354,10 @@ static char *host_path(const char *path) {
 
 int main(int argc, char **argv) {
   self_argv = argv;
+  // The session preload's pid translation would turn a real pid that happens to equal a saved one into
+  // whatever now stands for that saved process.
+  void (*pidmap_off)(void) = (void (*)(void))dlsym(RTLD_DEFAULT, "dd_pidmap_off");
+  if (pidmap_off) pidmap_off();
   if (getenv("DDSNAP_PROC") && getenv("DDSNAP_DIR") && getenv("DDSNAP_SELF")) {
     // a restorer, running with the saved process's arguments (see restore-proc below)
     int persona = personality(0xffffffff);

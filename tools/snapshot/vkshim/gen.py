@@ -377,6 +377,25 @@ def param_copy(c, p):
     return f'dc_bytes(&r->base.dc, {p.name}, sizeof({p.type}) * (size_t)({cnt}))'
 
 
+def out_copy(c, p):
+    """After the call: a copy of what an output parameter received. A replay writes into it; the
+    application's own variable may be gone, or hold something else, by then."""
+    t = resolve(p.type)
+    if not p.ptr or p.const or t in ('VkAllocationCallbacks', 'char'):
+        return None
+    if created(c) is p and (kind(c) == 'CREATE' or c.name in HANDS_OUT):
+        return None
+    if t == 'void' and p.ptr < 2:
+        return None
+    n = len_expr(p, '') or '1'
+    ptrs = {q.name for q in c.params if q.ptr}
+    if n in ptrs:
+        n = f'*{n}'
+    elif not re.fullmatch(r'[A-Za-z0-9_]+', n):
+        n = '1'
+    return f'{p.name} ? dc_bytes(&r->base.dc, {p.name}, sizeof(*{p.name}) * (size_t)({n})) : NULL'
+
+
 def proto(c, prefix):
     args = ', '.join(p.decl for p in c.params) or 'void'
     return f'VKAPI_ATTR {c.ret} VKAPI_CALL {prefix}{c.name}({args})'
@@ -483,6 +502,11 @@ for n in core_names:
     else:
         out_c.append(f'  {c.ret} res = down.{n}({", ".join(call_args)});')
         res = 'res' if c.ret == 'VkResult' else 'VK_SUCCESS'
+    if copies(c):
+        for p in c.params:
+            oc = out_copy(c, p)
+            if oc:
+                out_c.append(f'  r->{p.name} = {oc};')
     if k == 'CREATE' or n in HANDS_OUT:
         cp = created(c)
         cnt = len_expr(cp, '') if cp.len else '1'
