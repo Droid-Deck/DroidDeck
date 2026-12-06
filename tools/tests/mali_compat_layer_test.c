@@ -245,6 +245,8 @@ static void VKAPI_CALL mock_properties(VkPhysicalDevice physical, VkPhysicalDevi
     bool arm = physical == (VkPhysicalDevice)&mock_arm || physical == (VkPhysicalDevice)&mock_zink_arm;
     properties->vendorID = arm ? 0x13b5 : 0;
     properties->limits.maxFragmentDualSrcAttachments = physical == (VkPhysicalDevice)&mock_capable;
+    properties->vendorID = physical == (VkPhysicalDevice)&mock_capable ? 0x5143u : 0x13B5u;
+    properties->limits.maxBoundDescriptorSets = 15;
 }
 
 static void VKAPI_CALL mock_properties2(VkPhysicalDevice physical, VkPhysicalDeviceProperties2 *properties)
@@ -485,6 +487,11 @@ static void test_lacking_device(void)
     ((PFN_vkGetPhysicalDeviceProperties)layer_gipa((VkInstance)&mock_instance, "vkGetPhysicalDeviceProperties"))(
         physical, &properties);
     assert(properties.limits.maxFragmentDualSrcAttachments == 1);
+    assert(properties.limits.maxBoundDescriptorSets == 8);
+    VkPhysicalDeviceProperties2 properties2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+    ((PFN_vkGetPhysicalDeviceProperties2)layer_gipa((VkInstance)&mock_instance, "vkGetPhysicalDeviceProperties2"))(
+        physical, &properties2);
+    assert(properties2.properties.limits.maxBoundDescriptorSets == 8);
 
     VkDevice device;
     VkPhysicalDeviceFeatures enabled = {.dualSrcBlend = VK_TRUE};
@@ -546,6 +553,7 @@ static void test_capable_device(void)
     ((PFN_vkGetPhysicalDeviceProperties)layer_gipa((VkInstance)&mock_instance, "vkGetPhysicalDeviceProperties"))(
         physical, &properties);
     assert(properties.limits.maxFragmentDualSrcAttachments == 1);
+    assert(properties.limits.maxBoundDescriptorSets == 15);
 
     VkDevice device;
     VkPhysicalDeviceFeatures enabled = {.dualSrcBlend = VK_TRUE};
