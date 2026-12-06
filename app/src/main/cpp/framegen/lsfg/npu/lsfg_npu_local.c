@@ -182,6 +182,10 @@ static int handle_begin(unsigned *gen) {
 // Called just before the open of the handle counted after the gen-th kill: marks it as the open under way (*opening,
 // until open_done). 0: a kill has come since the handle was counted, and the open must not be made; -1: another open
 // was still under way after the wait
+#ifdef LSFG_NPU_LOCAL_OPEN_WAIT_HOOK
+// (a test build names a function here: an open calls it once when it begins to wait for the one under way)
+void LSFG_NPU_LOCAL_OPEN_WAIT_HOOK(void);
+#endif
 static int open_begin(unsigned gen, int *opening) {
     for (int waited = 0;; waited += 50) {
         pthread_mutex_lock(&kill_mu);
@@ -189,6 +193,9 @@ static int open_begin(unsigned gen, int *opening) {
         if (r == 1) { open_ms = now_ms(); *opening = 1; }
         pthread_mutex_unlock(&kill_mu);
         if (r != -1 || waited >= LSFG_NPU_LOCAL_REOPEN_WAIT_MS) return r;
+#ifdef LSFG_NPU_LOCAL_OPEN_WAIT_HOOK
+        if (!waited) LSFG_NPU_LOCAL_OPEN_WAIT_HOOK();
+#endif
         sleep_us(50000);
     }
 }

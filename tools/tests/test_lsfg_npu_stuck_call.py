@@ -315,14 +315,14 @@ static void counted_before_kill(void) {
 }
 
 /* The probe's open is waited for the same way */
-static int probe_called;   /* the probe thread is about to call the probe (nothing in the probe waits before its open) */
 static void *probe_thread(void *arg) {
-    pthread_mutex_lock(&mu); probe_called = 1; pthread_mutex_unlock(&mu);
     lsfg_npu_local_status st;
     lsfg_npu_local_probe(&config, &st);
     return arg;
 }
-static int is_probe_called(void) { return count(&probe_called); }
+static int open_waits;   /* opens that found another under way and began to wait */
+void open_wait_hook(void) { pthread_mutex_lock(&mu); open_waits++; pthread_mutex_unlock(&mu); }   /* (LSFG_NPU_LOCAL_OPEN_WAIT_HOOK) */
+static int an_open_waits(void) { return count(&open_waits) > 0; }
 static void probe_during_kill(void) {
     pthread_mutex_lock(&mu); kills_asked = 0; pthread_mutex_unlock(&mu);
     const int a = connect_hello();
@@ -357,10 +357,10 @@ static void two_opens_during_kill(void) {
     put(b, LSFG_NPU_HELLO, 0, 0);
     assert(wait_for(is_open_paused, 2000));
     const int calls = count(&open_calls), sessions = count(&unsigned_calls);
-    pthread_mutex_lock(&mu); probe_called = 0; pthread_mutex_unlock(&mu);
+    pthread_mutex_lock(&mu); open_waits = 0; pthread_mutex_unlock(&mu);
     pthread_t t;
     assert(pthread_create(&t, NULL, probe_thread, NULL) == 0);
-    assert(wait_for(is_probe_called, 2000));
+    assert(wait_for(an_open_waits, 2000));   /* the probe has found B's open under way and waits for it */
     close(a);
     nap(STUCK_MS + 3 * WATCH_MS);
     assert(count(&kills_asked) == 0 && is_hanging());
@@ -502,6 +502,7 @@ class LsfgNpuStuckCallTest(unittest.TestCase):
             build = subprocess.run([compiler, '-std=gnu11', '-Wall', '-Wextra', '-Wno-unused-parameter', '-I', str(NPU),
                                     f'-DLSFG_NPU_LOCAL_STUCK_MS={STUCK_MS}', f'-DSTUCK_MS={STUCK_MS}',
                                     f'-DLSFG_NPU_LOCAL_OPEN_STUCK_MS={OPEN_STUCK_MS}', f'-DOPEN_STUCK_MS={OPEN_STUCK_MS}',
+                                    '-DLSFG_NPU_LOCAL_OPEN_WAIT_HOOK=open_wait_hook',
                                     str(folder / 'stuck.c')] + [str(NPU / name) for name in SOURCES] +
                                    ['-o', str(folder / 'stuck'), '-pthread', '-ldl', '-lm'],
                                    capture_output=True, text=True)
