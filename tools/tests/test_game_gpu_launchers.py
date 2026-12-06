@@ -30,9 +30,16 @@ class GameGpuLaunchersTest(unittest.TestCase):
                                % (" ".join(KEYS), self.out))
         self.report.chmod(0o755)
         flatpak = self.tools / "flatpak"
+        self.permissions = self.tmp / "permissions"
+        self.args = self.tmp / "args"
         flatpak.write_text("#!/bin/sh\n"
-                           "if [ \"$1\" = info ]; then [ \"$3\" = org.example.App ] && echo %s; exit 0; fi\n"
-                           "exec %s\n" % (self.app, self.report))
+                           "if [ \"$1\" = info ]; then\n"
+                           "  [ \"$3\" = org.example.App ] || exit 0\n"
+                           "  if [ \"$2\" = --show-permissions ]; then cat %s 2>/dev/null; else echo %s; fi\n"
+                           "  exit 0\n"
+                           "fi\n"
+                           "printf '%%s\\n' \"$@\" > %s\n"
+                           "exec %s\n" % (self.permissions, self.app, self.args, self.report))
         flatpak.chmod(0o755)
 
     def chromium(self):
@@ -99,6 +106,28 @@ class GameGpuLaunchersTest(unittest.TestCase):
 
     def test_a_flatpak_without_the_game_setting_is_unchanged(self):
         self.assertEqual("sysmem", self.flatpak({"TU_DEBUG": "sysmem"})["TU_DEBUG"])
+
+    def flatpak_filesystems(self, granted):
+        self.permissions.write_text("[Context]\nshared=network;ipc;\nfilesystems=%s\n" % granted)
+        self.flatpak()
+        return [a for a in self.args.read_text().splitlines() if a.startswith("--filesystem=")]
+
+    def test_host_access_reaches_the_home_folder_and_its_mounts(self):
+        self.assertEqual(["--filesystem=home:ro"],
+                         self.flatpak_filesystems("host:ro;xdg-run/gamescope-0:ro;xdg-desktop:create;"))
+        self.assertEqual(["--filesystem=home"], self.flatpak_filesystems("xdg-desktop;host;"))
+        self.assertEqual(["--filesystem=home"], self.flatpak_filesystems("host:create;"))
+
+    def test_apps_without_host_access_or_with_their_own_home_grant_are_unchanged(self):
+        self.assertEqual([], self.flatpak_filesystems("home:ro;host;"))
+        self.assertEqual([], self.flatpak_filesystems("host;home;"))
+        self.assertEqual([], self.flatpak_filesystems("host-os:ro;host-etc;xdg-download;"))
+        self.assertEqual([], self.flatpak_filesystems(""))
+        self.permissions.unlink()
+        self.flatpak()
+        args = self.args.read_text().splitlines()
+        self.assertEqual(["--command=app", "org.example.App"], args[-2:])
+        self.assertFalse([a for a in args if a.startswith("--filesystem=")])
 
     def test_a_snap_gets_the_game_setting_unless_it_is_chromium(self):
         try:
