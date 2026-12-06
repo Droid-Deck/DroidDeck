@@ -39,7 +39,7 @@ RUNTIMES = {SNIPER_APPID: ("sniper_platform_", "Steam Linux Runtime 3.0 (sniper"
             SLR4_APPID: ("steamrt4_platform_", "Steam Linux Runtime 4.0 (steamrt4")}
 MARKER = ".droiddeck-fex"
 LAYOUT = 1
-ROOTFS_LAYOUT = 10
+ROOTFS_LAYOUT = 11
 BLOB_DIRS = re.compile(r"^(?:\.ref|[0-9a-f]{2})$")
 ROOTFS_LIBRARY_DIRS = ("lib", "lib64")
 ARCH_DIRS = ("x86_64-linux-gnu", "i386-linux-gnu")
@@ -51,6 +51,7 @@ PROVIDED = frozenset((
     "libmemusage.so", "libpcprofile.so", "libc_malloc_debug.so.0", "gconv", "libstdc++.so.6", "libgcc_s.so.1",
     "libssl.so.3", "libcrypto.so.3",
     "libfreetype.so.6", "libpng16.so.16", "libbrotlidec.so.1", "libbrotlicommon.so.1", "libbz2.so.1.0", "libz.so.1",
+    "libharfbuzz.so.0",
     "libwayland-client.so.0", "libwayland-egl.so.1", "libwayland-server.so.0", "libffi.so.8",
     "libgbm.so.1", "libdrm.so.2", "libexpat.so.1", "libOpenGL.so.0",
 ))
@@ -58,6 +59,7 @@ PROVIDED_NEEDS = {
     "libwayland-client.so.0": ("libffi.so.8",),
     "libwayland-server.so.0": ("libffi.so.8",),
     "libgbm.so.1": ("libdrm.so.2", "libexpat.so.1"),
+    "libharfbuzz.so.0": ("libfreetype.so.6",),
 }
 GLIBC_BUILD = re.compile(r"^(?:ld|lib[A-Za-z_]+)-2\.[0-9]+\.so$|^libSegFault\.so$")
 GUEST_LIBDIRS = (("x86_64", "lib/x86_64-linux-gnu"), ("i386", "lib/i386-linux-gnu"))
