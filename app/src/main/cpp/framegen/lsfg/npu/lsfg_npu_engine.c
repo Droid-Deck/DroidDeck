@@ -117,7 +117,7 @@ static unsigned char *read_params(const char *path, long *len, int *err_no) {
 static uint32_t u32_at(const unsigned char *p) { uint32_t v; memcpy(&v, p, 4); return v; }
 
 static int open_frame(const lsfg_npu_rpc *p, lsfg_npu_engine **out, int flow_w, int flow_h, const char *params_path, const lsfg_npu_engine_options *opt,
-                      char *err, size_t errlen) {
+                      int (*before_session)(void *ctx), void *ctx, char *err, size_t errlen) {
     // every mip level must hold at least one pixel; the deepest sleep vote loses the pipeline's history between calls
     if (opt && opt->sleep_latency == 2) {
         say(err, errlen, "sleep_latency 2 (65535 us) loses the frame engine's VTCM history between calls: refused (%d)", 2);
@@ -167,7 +167,8 @@ static int open_frame(const lsfg_npu_rpc *p, lsfg_npu_engine **out, int flow_w, 
             off += 16 + body;
         }
     }
-    int rc = lsfg_npu_engine_session_open(p, &t->h, err, errlen);
+    int rc = before_session ? before_session(ctx) : 0;
+    if (!rc) rc = lsfg_npu_engine_session_open(p, &t->h, err, errlen);
     if (rc) { free(t); free(blob); return rc; }
     t->open = 1;
     if (o.qos && p->handle_control) {
@@ -203,7 +204,15 @@ int lsfg_npu_engine_open_frame(const lsfg_npu_rpc *p, lsfg_npu_engine **out, int
     if (!out) return LSFG_NPU_AEE_EBADPARM;
     *out = NULL;
     if (!p || !params_path) return LSFG_NPU_AEE_EBADPARM;
-    return open_frame(p, out, flow_w, flow_h, params_path, opt, err, errlen);
+    return open_frame(p, out, flow_w, flow_h, params_path, opt, NULL, NULL, err, errlen);
+}
+int lsfg_npu_engine_open_frame_gated(const lsfg_npu_rpc *p, lsfg_npu_engine **out, int flow_w, int flow_h, const char *params_path,
+                                     const lsfg_npu_engine_options *opt, int (*before_session)(void *ctx), void *ctx, char *err,
+                                     size_t errlen) {
+    if (!out) return LSFG_NPU_AEE_EBADPARM;
+    *out = NULL;
+    if (!p || !params_path) return LSFG_NPU_AEE_EBADPARM;
+    return open_frame(p, out, flow_w, flow_h, params_path, opt, before_session, ctx, err, errlen);
 }
 
 // [lo, hi) grown to hold [b, b + n)

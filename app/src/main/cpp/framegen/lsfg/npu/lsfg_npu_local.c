@@ -149,11 +149,12 @@ static void sleep_us(long us) { struct timespec t = {us / 1000000, (us % 1000000
 // thread's watchdog kills this process's session on the compute DSP (session control PROCESS_KILL, as remote.h of the
 // FastRPC project prescribes for "a remote invocation [that] does not return"). Every handle the process holds there is
 // dead then, and all of them must be closed before a new one is opened: each server closes its own when it next runs,
-// and opens wait for that (LSFG_NPU_LOCAL_REOPEN_WAIT_MS, then they fail). Just before the open itself, under the same
-// lock, a handle counted before a kill is turned away and the open is marked as the one under way. Opens go one at a
-// time, and a kill waits for the one under way to return, so that no open runs across it. An open that has run
-// LSFG_NPU_LOCAL_OPEN_STUCK_MS is taken for one that does not return: the kill goes ahead, and that open's handle is dead
-// too. Until such an open returns or is killed, other opens fail after their wait. A kill that is refused changes nothing.
+// and opens wait for that (LSFG_NPU_LOCAL_REOPEN_WAIT_MS, then they fail). Just before the open itself (the engine has
+// read its parameter file by then), under the same lock, a handle counted before a kill is turned away and the open is
+// marked as the one under way. Opens go one at a time, and a kill waits for the one under way to return, so that no
+// open runs across it. An open that has run LSFG_NPU_LOCAL_OPEN_STUCK_MS is taken for one that does not return: the
+// kill goes ahead, and that open's handle is dead too. Until such an open returns or is killed, other opens fail after
+// their wait. A kill that is refused changes nothing.
 #ifndef LSFG_NPU_LOCAL_STUCK_MS
 #define LSFG_NPU_LOCAL_STUCK_MS 5000          // a frame call takes milliseconds and the engine's open well under a second
 #endif
@@ -428,6 +429,16 @@ int lsfg_npu_local_check_dll(const lsfg_npu_local_config *cfg, char *why, size_t
     return ok;
 }
 
+// The engine's open, once its parameter file is read and just before its session: admitted (open_begin) and timed from here
+typedef struct { server *s; int entered; } open_gate;   // entered: open_begin's answer (2: the gate was not reached)
+static int net_open_gate(void *ctx) {
+    open_gate *g = ctx;
+    g->entered = open_begin(g->s->gen, &g->s->opening);
+    if (g->entered != 1) return LSFG_NPU_AEE_EFAILED;
+    call_begin(g->s);
+    return 0;
+}
+
 // Prepares w x h: the block, the engine, READY's layout
 static int net_make(server *s, uint32_t w, uint32_t h) {
     const double t0 = now_s();
@@ -490,15 +501,13 @@ static int net_make(server *s, uint32_t w, uint32_t h) {
     fo.corner = s->corner; fo.allow_sleep = s->allow_sleep;
     fo.sleep_latency = 0; fo.duty_active_ms = 0; fo.duty_period_ms = 0;
     char err[200] = {0};
-    const int entered = open_begin(s->gen, &s->opening);
-    if (entered != 1) {
-        say(s, entered ? "another DSP open is still under way: %ux%u not prepared" : "the DSP session was killed while %ux%u was being prepared: not opened", w, h);
+    open_gate g = {s, 2};
+    int rc = lsfg_npu_engine_open_frame_gated(s->rpc, &s->eng, (int)w, (int)h, params, &fo, net_open_gate, &g, err, sizeof err);
+    if (g.entered == 1) { call_end(s); open_done(&s->opening); }
+    if (g.entered == 0 || g.entered == -1) {
+        say(s, g.entered ? "another DSP open is still under way: %ux%u not prepared" : "the DSP session was killed while %ux%u was being prepared: not opened", w, h);
         return 0;
     }
-    call_begin(s);
-    int rc = lsfg_npu_engine_open_frame(s->rpc, &s->eng, (int)w, (int)h, params, &fo, err, sizeof err);
-    call_end(s);
-    open_done(&s->opening);
     if (rc) { say(s, "the engine's frame pipeline did not open for %ux%u (%d: %s)", w, h, rc, err); s->eng = NULL; return 0; }
     int fw[7], fh[7], bw[6], bh[6];
     lsfg_npu_engine_sizes(s->eng, fw, fh, bw, bh);

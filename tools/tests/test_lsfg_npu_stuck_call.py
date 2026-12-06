@@ -22,6 +22,7 @@ OPEN_STUCK_MS = 2000   # how long an open under way holds a due kill off in this
 HARNESS = r'''
 #define _GNU_SOURCE
 #include <assert.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -49,6 +50,24 @@ static int open_calls;                         /* opens begun (counted as they e
 static int fail_alloc;                         /* the next shared block is refused */
 static int pause_alloc, alloc_paused, alloc_go;   /* the next shared block waits until alloc_go (the server has counted its handle) */
 static int unsigned_rc, unsigned_calls;        /* the unsigned-module session control's answer, and how often it was asked */
+static int pause_params, params_paused, params_go;   /* the next parameter file's open waits until params_go */
+
+/* The engine reads its parameter file through fopen: this one can hold that read */
+FILE *fopen(const char *path, const char *mode) {
+    static FILE *(*real)(const char *, const char *);
+    if (!__atomic_load_n(&real, __ATOMIC_ACQUIRE))
+        __atomic_store_n(&real, (FILE *(*)(const char *, const char *))dlsym(RTLD_NEXT, "fopen"), __ATOMIC_RELEASE);
+    if (strstr(path, "/frame_params_")) {
+        pthread_mutex_lock(&mu);
+        if (pause_params) {
+            pause_params = 0; params_paused = 1; pthread_cond_broadcast(&cv);
+            while (!params_go) pthread_cond_wait(&cv, &mu);
+            params_paused = 0; params_go = 0;
+        }
+        pthread_mutex_unlock(&mu);
+    }
+    return __atomic_load_n(&real, __ATOMIC_ACQUIRE)(path, mode);
+}
 
 static int dead_open_locked(void) {
     for (int i = 1; i < next_h; i++) if (h_open[i] && h_session[i] != session) return 1;
@@ -227,6 +246,8 @@ static int no_dead_open(void) { pthread_mutex_lock(&mu); const int r = !dead_ope
 static void open_proceed(void) { pthread_mutex_lock(&mu); open_go = 1; pthread_cond_broadcast(&cv); pthread_mutex_unlock(&mu); }
 static int is_alloc_paused(void) { return count(&alloc_paused); }
 static void alloc_proceed(void) { pthread_mutex_lock(&mu); alloc_go = 1; pthread_cond_broadcast(&cv); pthread_mutex_unlock(&mu); }
+static int is_params_paused(void) { return count(&params_paused); }
+static void params_proceed(void) { pthread_mutex_lock(&mu); params_go = 1; pthread_cond_broadcast(&cv); pthread_mutex_unlock(&mu); }
 enum { WATCH_MS = 200 };   /* the watchdog's tick (LSFG_NPU_LOCAL_WATCH_MS) */
 
 /* Another client's engine is dead after the kill. Its next RUN is refused and closes it, or its next HELLO closes it; the
@@ -306,6 +327,35 @@ static void counted_before_kill(void) {
     lsfg_npu_msg r;
     assert(answer(b, &r, 3000) && r.type == LSFG_NPU_FAIL);
     assert(count(&open_calls) == calls);
+    put(b, LSFG_NPU_HELLO, 0, 0);
+    assert(answer(b, &r, 3000) && r.type == LSFG_NPU_READY);
+    assert(no_dead_open() && !is_hanging());
+    assert(run(b, 1, 1000) == LSFG_NPU_DONE);
+    close(b);
+    assert(wait_for(settled, 2000) && count(&opened_over_dead) == 0 && count(&kills_asked) == 1);
+}
+
+/* The engine reads its parameter file before the open is marked: a kill during that read is not held off, and the
+   open that follows it does not reach the transport while handles from the killed session are open */
+static void read_before_kill(void) {
+    pthread_mutex_lock(&mu); kills_asked = 0; pthread_mutex_unlock(&mu);
+    const int a = connect_hello();
+    assert(a >= 0 && run(a, 0, 1000) == LSFG_NPU_DONE);
+    pthread_mutex_lock(&mu); hang_next = 1; pthread_mutex_unlock(&mu);
+    assert(run(a, 1, 100) == 0 && wait_for(is_hanging, 2000));
+    const int b = connect_slot();
+    assert(b >= 0);
+    pthread_mutex_lock(&mu); pause_params = 1; pthread_mutex_unlock(&mu);
+    put(b, LSFG_NPU_HELLO, 0, 0);
+    assert(wait_for(is_params_paused, 2000));   /* (B's handle is counted, its parameter file not read yet) */
+    const int calls = count(&open_calls), sessions = count(&unsigned_calls);
+    close(a);
+    assert(wait_for(killed_once, 5 * STUCK_MS));   /* (sooner than OPEN_STUCK_MS: no open is under way) */
+    assert(!no_dead_open());   /* the hung call's handle from the killed session is still open */
+    params_proceed();
+    lsfg_npu_msg r;
+    assert(answer(b, &r, 3000) && r.type == LSFG_NPU_FAIL);
+    assert(count(&open_calls) == calls && count(&unsigned_calls) == sessions);   /* nothing reached the transport */
     put(b, LSFG_NPU_HELLO, 0, 0);
     assert(answer(b, &r, 3000) && r.type == LSFG_NPU_READY);
     assert(no_dead_open() && !is_hanging());
@@ -449,6 +499,7 @@ int main(int argc, char **argv) {
     open_during_kill(0);
     open_during_kill(1);
     counted_before_kill();
+    read_before_kill();
     probe_during_kill();
     two_opens_during_kill();
 
