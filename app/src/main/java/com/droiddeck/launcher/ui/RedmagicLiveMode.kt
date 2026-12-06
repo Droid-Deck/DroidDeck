@@ -56,7 +56,7 @@ internal fun RedmagicLiveGroup(host: MenuHost, chipModifier: Modifier) {
             chipModifier = chipModifier,
         ) { mode ->
             if (game != null) own = mode else default = mode ?: RedmagicPerformance.LEAVE
-            RedmagicPerformance.chooseNow(ctx, mode)
+            RedmagicPerformance.chooseNow(ctx, mode, game)
             held = null
             reads++
         }

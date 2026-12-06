@@ -36,13 +36,27 @@ class RedmagicPerformanceTest {
         assertEquals(RedmagicPerformance.AppMode.NotListed, RedmagicPerformance.appMode(read("com.a.game+200,"), pkg))
     }
 
-    @Test fun aRestoreDiabloBlocksIsNotTakenForOneThatIsDone() {
-        val rise = read(RedmagicPerformance.withEntry(list, pkg, "300")!!, "$pkg,")
-        assertNull(RedmagicPerformance.change(rise, pkg, "200"))
-        assertTrue(RedmagicPerformance.heldBack(rise, pkg, "200"))
-        assertFalse(RedmagicPerformance.heldBack(read(diablo = "$pkg,"), pkg, "200"))
-        assertFalse(RedmagicPerformance.heldBack(read(RedmagicPerformance.withEntry(list, pkg, "300")!!), pkg, "200"))
-        assertFalse(RedmagicPerformance.heldBack(read("com.a.game+200,", "$pkg,"), pkg, "200"))
+    @Test fun puttingTheEarlierModeBackWaitsForDiabloAndForAMissingEntry() {
+        val rise = RedmagicPerformance.withEntry(list, pkg, "300")!!
+        assertEquals(RedmagicPerformance.PutBack.Write(list), RedmagicPerformance.putBack(read(rise), pkg, "300", "200"))
+        assertEquals(RedmagicPerformance.PutBack.Wait("Diablo is on"), RedmagicPerformance.putBack(read(rise, "$pkg,"), pkg, "300", "200"))
+        assertEquals(RedmagicPerformance.PutBack.Done, RedmagicPerformance.putBack(read(diablo = "$pkg,"), pkg, "300", "200"))
+        assertEquals(RedmagicPerformance.PutBack.Wait("no entry for $pkg"), RedmagicPerformance.putBack(read("com.a.game+200,"), pkg, "300", "200"))
+        assertEquals(RedmagicPerformance.PutBack.Write(list), RedmagicPerformance.putBack(read(rise), pkg, null, "200"))
+    }
+
+    @Test fun aModePickedInTheOverlayIsLeftEvenWithDiabloOn() {
+        val eco = RedmagicPerformance.withEntry(list, pkg, "100")!!
+        assertEquals(RedmagicPerformance.PutBack.Leave, RedmagicPerformance.putBack(read(eco), pkg, "300", "200"))
+        assertEquals(RedmagicPerformance.PutBack.Leave, RedmagicPerformance.putBack(read(eco, "$pkg,"), pkg, "300", "200"))
+    }
+
+    @Test fun aWriteCutShortIsNotTakenForAPickInTheOverlay() {
+        val rise = read(RedmagicPerformance.withEntry(list, pkg, "300")!!)
+        val eco = read(RedmagicPerformance.withEntry(list, pkg, "100")!!)
+        assertFalse(RedmagicPerformance.pickedElsewhere(rise, pkg, "300,100", "200"))
+        assertFalse(RedmagicPerformance.pickedElsewhere(eco, pkg, "300,100", "200"))
+        assertEquals(RedmagicPerformance.PutBack.Write(list), RedmagicPerformance.putBack(rise, pkg, "300,100", "200"))
     }
 
     @Test fun aModePickedOutsideDroidDeckIsNotPutBackOver() {
