@@ -330,14 +330,19 @@ class AsleepSteamTest(FakeAgentCase):
 class NativePrepareTest(FakeAgentCase):
     AGENT_EXIT = 0
 
-    def prepare_agent(self, delay, fail_first_wake=False, wake_delay=0):
+    def prepare_agent(self, delay, fail_first_wake=False, wake_delay=0, gated=False):
         script = self.dir / "bin/droiddeck-agent"
+        prepare = f'sleep {delay}'
+        failed_wake = f'sleep {wake_delay}'
+        if gated:
+            prepare = f'while [ ! -f "{self.dir / "release-prepare"}" ]; do sleep 0.025; done'
+            failed_wake = f'while [ ! -f "{self.dir / "release-wake"}" ]; do sleep 0.025; done'
         script.write_text(
             f'#!/bin/sh\necho "$@" >> "{self.dir / "agent-calls"}"\n'
-            f'case "$1" in --steam-prepare-native-suspend) sleep {delay}; echo prepared;;\n'
+            f'case "$1" in --steam-prepare-native-suspend) {prepare}; echo prepared;;\n'
             '--steam-wake-native-suspend)\n'
             f'    if [ "{int(fail_first_wake)}" -eq 1 ] && [ ! -f "{self.dir / "wake-tried"}" ]; then\n'
-            f'        touch "{self.dir / "wake-tried"}"; sleep {wake_delay}; echo uncertain; exit 1; fi\n'
+            f'        touch "{self.dir / "wake-tried"}"; {failed_wake}; echo uncertain; exit 1; fi\n'
             '    echo ack;; esac\n'
             "exit 0\n"
         )
@@ -398,17 +403,25 @@ class NativePrepareTest(FakeAgentCase):
         self.state(second, "awake")
 
     def test_idle_request_preserves_retry_of_older_wake(self):
-        self.prepare_agent(1.0, fail_first_wake=True, wake_delay=0.6)
-        first = self.request_native()
-        self.wait_for(lambda: "--steam-prepare-native-suspend" in self.asked())
-        self.state(first, "awake")
-        self.wait_for(lambda: (self.dir / "wake-tried").exists())
-        idle = self.request_native("3" * 32, idle=True)
-        ready = self.dir / "steam-native-ready"
-        self.wait_for(lambda: ready.exists() and ready.read_text().strip() == idle)
-        self.state(idle, "paused")
-        self.state(idle, "awake")
-        self.wait_for(lambda: self.asked().count("--steam-wake-native-suspend") == 2)
+        self.prepare_agent(0, fail_first_wake=True, gated=True)
+        release_prepare = self.dir / "release-prepare"
+        release_wake = self.dir / "release-wake"
+        try:
+            first = self.request_native()
+            self.wait_for(lambda: "--steam-prepare-native-suspend" in self.asked())
+            self.state(first, "awake")
+            self.wait_for(lambda: (self.dir / "wake-tried").exists())
+            release_prepare.touch()
+            idle = self.request_native("3" * 32, idle=True)
+            ready = self.dir / "steam-native-ready"
+            self.wait_for(lambda: ready.exists() and ready.read_text().strip() == idle)
+            self.state(idle, "paused")
+            self.state(idle, "awake")
+            release_wake.touch()
+            self.wait_for(lambda: self.asked().count("--steam-wake-native-suspend") == 2)
+        finally:
+            release_prepare.touch()
+            release_wake.touch()
         wakes = [call for call in (self.dir / "agent-calls").read_text().splitlines()
                  if call.startswith("--steam-wake-native-suspend ")]
         self.assertEqual(wakes[0], wakes[1])
@@ -450,6 +463,7 @@ class NativeSleepLeaseTest(unittest.TestCase):
         result = subprocess.run(["node", "-e", NATIVE_LEASE_CASES, str(SCRIPT.with_name("droiddeck-agent"))],
                                 text=True, capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("PASS nine native preparation lease sequences", result.stdout)
 
 
 NATIVE_LEASE_CASES = r'''const assert = require("node:assert/strict");
