@@ -179,7 +179,7 @@ fun ComponentsPage(
     val density = LocalDensity.current
     val inputMode = LocalInputModeManager.current
     val layer = if (comp in LAYERS) comp else GPU_TAB
-    BackHandler(onBack = onBack)
+    BackHandler(enabled = !LocalRailPage.current, onBack = onBack)
     var scopeMenu by remember { mutableStateOf(false) }
     var selectedGameKey by remember(initialGameKey) { mutableStateOf(initialGameKey) }
     var fexMenu by remember { mutableStateOf(false) }
