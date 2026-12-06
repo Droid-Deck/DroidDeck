@@ -498,6 +498,9 @@ class SessionService : Service() {
         com.droiddeck.launcher.wayland.CompositorHost.newSession()
         SessionPrefs.backgroundAppLimit(this).takeIf { it != com.droiddeck.launcher.core.BackgroundAppLimit.OFF }
             ?.let { com.droiddeck.launcher.core.BackgroundAppLimit.applyAsync(this, it) }
+        com.droiddeck.launcher.core.RedmagicPerformance.onActiveGame(
+            this, resolvedGameId?.takeIf { SessionState.mode == MODE_RUN && it.toLongOrNull() != null },
+        )
         if (SessionPrefs.clearCachedApps(this)) clearCachedApps()
         cancelQueuedSteamGame(clearMailbox = false)
         clearSteamGameMailbox()
