@@ -2111,6 +2111,8 @@
     <string name="bottom_bar_show">Çubuğu göster</string>
     <string name="bottom_brightness">Alt ekran parlaklığı</string>
     <string name="bottom_screen_off">Alt ekranı kapat</string>
+    <string name="phone_screen_off">Bu ekranı kapat</string>
+    <string name="phone_screen_keep_on">Bu ekranı açık tut</string>
     <string name="bottom_page_guides">Rehberler</string>
     <string name="bottom_guides_no_game">Steam rehberlerini burada görmek için bir oyun başlatın.</string>
     <string name="bottom_guides_continue">Okumaya devam et</string>

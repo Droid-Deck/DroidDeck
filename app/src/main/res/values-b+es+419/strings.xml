@@ -2214,6 +2214,8 @@
     <string name="bottom_bar_show">Mostrar barra</string>
     <string name="bottom_brightness">Brillo de la pantalla inferior</string>
     <string name="bottom_screen_off">Apagar la pantalla inferior</string>
+    <string name="phone_screen_off">Apagar esta pantalla</string>
+    <string name="phone_screen_keep_on">Mantener esta pantalla encendida</string>
     <string name="bottom_page_guides">Guías</string>
     <string name="bottom_guides_no_game">Inicia un juego para ver aquí sus guías de Steam.</string>
     <string name="bottom_guides_continue">Seguir leyendo</string>

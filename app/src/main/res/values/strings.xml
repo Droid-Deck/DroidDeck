@@ -2432,6 +2432,8 @@
     <string name="bottom_bar_show">Show bar</string>
     <string name="bottom_brightness">Bottom screen brightness</string>
     <string name="bottom_screen_off">Turn off the bottom screen</string>
+    <string name="phone_screen_off">Turn off this screen</string>
+    <string name="phone_screen_keep_on">Keep this screen on</string>
     <string name="bottom_page_guides">Guides</string>
     <string name="bottom_guides_no_game">Start a game to see its Steam guides here.</string>
     <string name="bottom_guides_continue">Continue reading</string>

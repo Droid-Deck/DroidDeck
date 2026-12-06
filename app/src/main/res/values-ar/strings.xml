@@ -2219,6 +2219,8 @@
     <string name="bottom_bar_show">إظهار الشريط</string>
     <string name="bottom_brightness">سطوع الشاشة السفلية</string>
     <string name="bottom_screen_off">أطفئ الشاشة السفلية</string>
+    <string name="phone_screen_off">إيقاف تشغيل هذه الشاشة</string>
+    <string name="phone_screen_keep_on">إبقاء هذه الشاشة قيد التشغيل</string>
     <string name="bottom_page_guides">الأدلة</string>
     <string name="bottom_guides_no_game">ابدأ لعبة لترى أدلة Steam الخاصة بها هنا.</string>
     <string name="bottom_guides_continue">متابعة القراءة</string>

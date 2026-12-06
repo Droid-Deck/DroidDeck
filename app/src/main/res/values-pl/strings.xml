@@ -2169,6 +2169,8 @@
     <string name="bottom_bar_show">Pokaż pasek</string>
     <string name="bottom_brightness">Jasność dolnego ekranu</string>
     <string name="bottom_screen_off">Wyłącz dolny ekran</string>
+    <string name="phone_screen_off">Wyłącz ten ekran</string>
+    <string name="phone_screen_keep_on">Nie wyłączaj tego ekranu</string>
     <string name="bottom_page_guides">Poradniki</string>
     <string name="bottom_guides_no_game">Uruchom grę, aby zobaczyć tu jej poradniki ze Steam.</string>
     <string name="bottom_guides_continue">Czytaj dalej</string>

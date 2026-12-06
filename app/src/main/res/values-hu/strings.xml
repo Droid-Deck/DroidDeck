@@ -2119,6 +2119,8 @@
     <string name="bottom_bar_show">Sáv megjelenítése</string>
     <string name="bottom_brightness">Alsó kijelző fényereje</string>
     <string name="bottom_screen_off">Alsó képernyő kikapcsolása</string>
+    <string name="phone_screen_off">Képernyő kikapcsolása</string>
+    <string name="phone_screen_keep_on">Képernyő bekapcsolva tartása</string>
     <string name="bottom_page_guides">Útmutatók</string>
     <string name="bottom_guides_no_game">Indíts el egy játékot, hogy itt lásd a Steam-útmutatóit.</string>
     <string name="bottom_guides_continue">Olvasás folytatása</string>

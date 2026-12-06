@@ -2158,6 +2158,8 @@
     <string name="bottom_bar_show">Mostrar barra</string>
     <string name="bottom_brightness">Brilho da tela inferior</string>
     <string name="bottom_screen_off">Desligar a tela inferior</string>
+    <string name="phone_screen_off">Desligar esta tela</string>
+    <string name="phone_screen_keep_on">Manter esta tela ligada</string>
     <string name="bottom_page_guides">Guias</string>
     <string name="bottom_guides_no_game">Inicie um jogo para ver os guias Steam dele aqui.</string>
     <string name="bottom_guides_continue">Continuar lendo</string>

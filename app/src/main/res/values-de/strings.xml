@@ -2111,6 +2111,8 @@
     <string name="bottom_bar_show">Leiste einblenden</string>
     <string name="bottom_brightness">Helligkeit des unteren Bildschirms</string>
     <string name="bottom_screen_off">Unteren Bildschirm ausschalten</string>
+    <string name="phone_screen_off">Diesen Bildschirm ausschalten</string>
+    <string name="phone_screen_keep_on">Diesen Bildschirm eingeschaltet lassen</string>
     <string name="bottom_page_guides">Anleitungen</string>
     <string name="bottom_guides_no_game">Starte ein Spiel, um hier seine Steam-Anleitungen zu sehen.</string>
     <string name="bottom_guides_continue">Weiterlesen</string>

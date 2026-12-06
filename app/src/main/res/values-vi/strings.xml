@@ -2095,6 +2095,8 @@
     <string name="bottom_bar_show">Hiện thanh</string>
     <string name="bottom_brightness">Độ sáng màn hình dưới</string>
     <string name="bottom_screen_off">Tắt màn hình dưới</string>
+    <string name="phone_screen_off">Tắt màn hình này</string>
+    <string name="phone_screen_keep_on">Giữ màn hình này luôn bật</string>
     <string name="bottom_page_guides">Hướng dẫn</string>
     <string name="bottom_guides_no_game">Hãy mở một trò chơi để xem hướng dẫn Steam của nó tại đây.</string>
     <string name="bottom_guides_continue">Đọc tiếp</string>

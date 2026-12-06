@@ -2095,6 +2095,8 @@
     <string name="bottom_bar_show">แสดงแถบ</string>
     <string name="bottom_brightness">ความสว่างของหน้าจอล่าง</string>
     <string name="bottom_screen_off">ปิดหน้าจอล่าง</string>
+    <string name="phone_screen_off">ปิดหน้าจอนี้</string>
+    <string name="phone_screen_keep_on">เปิดหน้าจอนี้ค้างไว้</string>
     <string name="bottom_page_guides">คู่มือ</string>
     <string name="bottom_guides_no_game">เริ่มเกมเพื่อดูคู่มือ Steam ของเกมที่นี่</string>
     <string name="bottom_guides_continue">อ่านต่อ</string>

@@ -2119,6 +2119,8 @@
     <string name="bottom_bar_show">Vis linjen</string>
     <string name="bottom_brightness">Lysstyrke på nedre skjerm</string>
     <string name="bottom_screen_off">Slå av den nederste skjermen</string>
+    <string name="phone_screen_off">Slå av denne skjermen</string>
+    <string name="phone_screen_keep_on">Hold denne skjermen på</string>
     <string name="bottom_page_guides">Guider</string>
     <string name="bottom_guides_no_game">Start et spill for å se Steam-guidene her.</string>
     <string name="bottom_guides_continue">Fortsett å lese</string>
