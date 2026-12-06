@@ -119,6 +119,84 @@ class SteamBridge(unittest.TestCase):
         self.assertEqual('0', lsteamclient(WINE_LSTEAMCLIENT='0'))
 
 
+DDI_NAMES = ('xinput1_1', 'xinput1_2', 'xinput1_3', 'xinput1_4', 'xinput9_1_0', 'xinputuap')
+
+
+class DirectInput(unittest.TestCase):
+    """launch.sh's dd-directinput step on a prefix laid out as prepare_prefix leaves it (links to the tool)."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        self.tool, self.compat = self.root / 'tool', self.root / 'compat'
+        self.f = self.tool / 'files'
+        self.win = self.compat / 'pfx/drive_c/windows'
+        for ours, wine, pfx in (('arm64x', 'aarch64-windows', 'system32'), ('i386', 'i386-windows', 'syswow64')):
+            (self.tool / 'bionic/dd-directinput' / ours).mkdir(parents=True)
+            (self.f / 'lib/wine' / wine).mkdir(parents=True)
+            (self.win / pfx).mkdir(parents=True)
+            for n in DDI_NAMES:
+                (self.tool / 'bionic/dd-directinput' / ours / f'{n}.dll').write_bytes(f'MZ dd-directinput: {ours} {n}'.encode())
+                builtin = self.f / 'lib/wine' / wine / f'{n}.dll'
+                builtin.write_bytes(f'MZ Wine builtin DLL {wine} {n}'.encode())
+                (self.win / pfx / f'{n}.dll').symlink_to(builtin)
+
+    def run_step(self, **env):
+        text = LAUNCH.read_text()
+        on = re.search(r'^on\(\) \{.*\}$', text, re.M).group(0)
+        start = text.index('# dd-directinput: a game set to start')
+        end = text.index("dd-directinput off: Wine's xinput again\"\nfi\n") + len("dd-directinput off: Wine's xinput again\"\nfi\n")
+        script = on + '\n' + text[start:end] + 'echo "overrides=$WINEDLLOVERRIDES"\n'
+        base = dict(PATH=os.environ['PATH'], TOOL=str(self.tool), COMPAT=str(self.compat), F=str(self.f),
+                    WINEDLLOVERRIDES='d3d11=n,b')
+        result = subprocess.run(['sh', '-c', script], env=dict(base, **env), text=True, capture_output=True, check=True)
+        return result.stdout
+
+    def builtins_untouched(self):
+        for wine in ('aarch64-windows', 'i386-windows'):
+            for n in DDI_NAMES:
+                self.assertEqual(f'MZ Wine builtin DLL {wine} {n}', (self.f / 'lib/wine' / wine / f'{n}.dll').read_text())
+
+    def test_a_game_started_without_steam_gets_the_dlls_as_copies(self):
+        out = self.run_step(DROIDDECK_NO_STEAM='1')
+        for ours, pfx in (('arm64x', 'system32'), ('i386', 'syswow64')):
+            for n in DDI_NAMES:
+                t = self.win / pfx / f'{n}.dll'
+                self.assertFalse(t.is_symlink())
+                self.assertEqual(f'MZ dd-directinput: {ours} {n}', t.read_text())
+            self.assertIn('Wine builtin DLL', (self.win / pfx / 'dd-directinput-wine-xinput.dll').read_text())
+        self.builtins_untouched()
+        self.assertIn('overrides=d3d11=n,b;xinput1_1,xinput1_2,xinput1_3,xinput1_4,xinput9_1_0,xinputuap=n,b', out)
+        self.assertIn('dd-directinput on', out)
+
+    def test_switched_off_puts_wines_links_back(self):
+        self.run_step(DROIDDECK_NO_STEAM='1')
+        out = self.run_step()
+        for wine, pfx in (('aarch64-windows', 'system32'), ('i386-windows', 'syswow64')):
+            for n in DDI_NAMES:
+                t = self.win / pfx / f'{n}.dll'
+                self.assertTrue(t.is_symlink())
+                self.assertEqual(self.f / 'lib/wine' / wine / f'{n}.dll', Path(os.readlink(t)))
+            self.assertFalse((self.win / pfx / 'dd-directinput-wine-xinput.dll').exists())
+        self.builtins_untouched()
+        self.assertIn('overrides=d3d11=n,b\n', out)
+        self.assertIn("dd-directinput off: Wine's xinput again", out)
+
+    def test_dd_directinput_0_keeps_wines_own(self):
+        out = self.run_step(DROIDDECK_NO_STEAM='1', DD_DIRECTINPUT='0')
+        self.assertTrue((self.win / 'system32/xinput1_3.dll').is_symlink())
+        self.assertIn('overrides=d3d11=n,b\n', out)
+        self.assertNotIn('dd-directinput on', out)
+
+    def test_a_native_xinput_that_is_not_ours_stays(self):
+        t = self.win / 'system32/xinput1_3.dll'
+        t.unlink()
+        t.write_bytes(b'MZ someone else')
+        out = self.run_step()
+        self.assertEqual('MZ someone else', t.read_text())
+        self.assertNotIn('dd-directinput off', out)
+
+
 class SessionLogs(unittest.TestCase):
     SESSION = '/data/user/0/com.droiddeck.launcher/files/logs/2026-11-22-09-steam'
 
