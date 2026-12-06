@@ -531,7 +531,7 @@ class OnScreenLayoutTest {
         for (size in listOf(100, 125)) {
             ControllerPrefs.setSize(context, size)
             fun place(portrait: Boolean) = OnScreenLayout.elements(context, stock, w, h, Rect(),
-                dock = OnScreenLayout.Dock(portrait, grips = true, left = InputControl.LEFT_PAD))
+                dock = OnScreenLayout.Dock(portrait, grips = false, left = InputControl.LEFT_PAD))
             val landscape = place(false)
             val portrait = place(true)
             assertTrue(portrait.any { it.kind == InputElementKind.TRACKPAD })
