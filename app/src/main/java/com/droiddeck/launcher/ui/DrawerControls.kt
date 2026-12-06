@@ -127,6 +127,7 @@ internal fun DrawerControlsGroup(host: MenuHost, a: DrawerActions, track: (Strin
 }
 
 /** A docked drawer can live in a presentation window; it cannot host a platform dialog. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun DrawerInputPrompt(
     title: String,
