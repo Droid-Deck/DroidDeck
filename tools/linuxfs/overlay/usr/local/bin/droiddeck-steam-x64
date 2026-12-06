@@ -867,14 +867,14 @@ x64_exec() {
     fi
   fi
   if ! x64_webhelper_gpu; then
-    local a args=() soft=0
+    local a args=()
     for a in "$@"; do
       case $a in
-        -cef-force-gpu|-cef-ozone-platform=*|-cef-use-gl=*|-cef-use-angle=*) soft=1 ;;
+        -cef-force-gpu|-cef-ozone-platform=*|-cef-use-gl=*|-cef-use-angle=*) ;;
         *) args+=("$a") ;;
       esac
     done
-    [ "$soft" = 1 ] && set -- "${args[@]}" -cef-disable-gpu
+    set -- "${args[@]}" -cef-disable-gpu
   fi
   if [ -z "${DD_X64_ARM_WEBHELPER:-}" ] && x64_webhelper_gpu; then
     export DD_WEBHELPER_ARGS="--ignore-gpu-blocklist --use-gl=angle --use-angle=gl --ozone-platform=x11"
