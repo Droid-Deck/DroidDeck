@@ -1590,6 +1590,10 @@
     <string name="apps_add_to_folder">Add to folder</string>
     <string name="apps_new_folder">New folder</string>
     <string name="apps_remove_from_folder">Remove from folder</string>
+    <string name="apps_add_to_steam">Add to Steam</string>
+    <string name="apps_remove_from_steam">Remove from Steam</string>
+    <string name="apps_steam_restart">Restart Steam in DroidDeck to apply this change.</string>
+    <string name="apps_steam_pairing_required">Pair Wireless debugging in DroidDeck Settings → Diagnostics, then restart Steam.</string>
     <string name="apps_app_info">App info</string>
     <string name="apps_uninstall">Uninstall</string>
     <string name="apps_folder_rename">Rename</string>

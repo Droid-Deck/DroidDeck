@@ -46,10 +46,11 @@ class ShortcutsTest(unittest.TestCase):
         path = installed(GUEST + '/' + exe)
         return dict(name=name, exe=path, folder=GUEST, dir=path.rsplit('/', 1)[0], appid=appid, seen=seen)
 
-    def run_writer(self, *games):
+    def run_writer(self, *games, android_apps=None):
         self.listing.write_text(json.dumps(list(games)))
         subprocess.run(['python3', str(BIN / 'droiddeck-steam-shortcuts'), str(self.steam), str(self.listing)],
-                       check=True, capture_output=True)
+                       check=True, capture_output=True,
+                       env={**os.environ, 'DD_ANDROID_APPS': str(android_apps or '')})
         return self.entries()
 
     def entries(self):
@@ -88,6 +89,20 @@ class ShortcutsTest(unittest.TestCase):
         }
         entry, _ = shortcuts.merge(fresh, current, state, 0)
         return entry
+
+    def test_android_app_shortcut_is_added_and_removed_alongside_pc_games(self):
+        android_apps = self.root / 'android-apps.json'
+        android_id = APPID + 1
+        android_apps.write_text(json.dumps([dict(
+            name='Settings', exe='/usr/local/bin/droiddeck-android-app', dir='/usr/local/bin',
+            appid=android_id, launch='com.android.settings', native=True,
+        )]))
+        game = self.game()
+        entries = self.run_writer(game, android_apps=android_apps)
+        self.assertEqual(set(entries), {APPID, android_id})
+        self.assertEqual(entries[android_id]['LaunchOptions'], 'com.android.settings')
+        self.assertEqual(entries[android_id]['Exe'], '"/usr/local/bin/droiddeck-android-app"')
+        self.assertEqual(set(self.run_writer(game)), {APPID})
 
     def test_settings_changed_in_steam_survive_its_restart(self):
         self.run_writer(self.game())
