@@ -3,7 +3,9 @@ package com.droiddeck.launcher.core
 import android.content.Context
 import android.util.Log
 import com.droiddeck.launcher.HomeApp
+import com.droiddeck.launcher.session.SessionEvents
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 object RedmagicPerformance {
     private const val TAG = "RedmagicPerformance"
@@ -24,12 +26,14 @@ object RedmagicPerformance {
     private val SAFE = Regex("[A-Za-z0-9_.+,-]+")
     private val VALUE = Regex("[0-9]{1,5}")
 
-    private val worker = Executors.newSingleThreadExecutor { Thread(it, "redmagic-performance").apply { isDaemon = true } }
+    private val worker = Executors.newSingleThreadScheduledExecutor { Thread(it, "redmagic-performance").apply { isDaemon = true } }
     @Volatile private var supported: Boolean? = null
     @Volatile private var wanted: Int? = null
     @Volatile private var inSession = false
     @Volatile private var retryAfter = 0L
-    private const val RETRY_MS = 60_000L
+    @Volatile private var failures = 0
+    private val RETRY_MS = longArrayOf(3_000L, 10_000L, 30_000L, 60_000L)
+    private const val RESTORE_TRIES = 6
 
     fun supported(context: Context): Boolean =
         supported ?: runCatching { HomeApp.hasGameSpace(context.applicationContext) }.getOrDefault(false).also { supported = it }
@@ -53,6 +57,8 @@ object RedmagicPerformance {
     }
 
     internal fun pick(forGame: Int?, default: Int): Int = forGame ?: default
+
+    internal fun retryDelay(failures: Int): Long = RETRY_MS[(failures - 1).coerceIn(0, RETRY_MS.lastIndex)]
 
     internal fun readCommand() = "settings get global $MODES; echo $SPLIT; settings get global $DIABLO"
 
@@ -149,6 +155,7 @@ object RedmagicPerformance {
         if (game != null) setForGame(app, game, mode) else setDefault(app, mode ?: LEAVE)
         wanted = null
         retryAfter = 0L
+        failures = 0
         if (inSession) onActiveGame(app, activeGame)
     }
 
@@ -161,6 +168,7 @@ object RedmagicPerformance {
         inSession = false
         wanted = null
         retryAfter = 0L
+        failures = 0
         activeGame = null
         worker.execute { restore(app) }
     }
@@ -183,12 +191,33 @@ object RedmagicPerformance {
                 WirelessAdbFix.shell(app, writeCommand(it))
             }
             saved.edit().putString(WROTE, mode.toString()).commit()
-        }.onSuccess { Log.i(TAG, "performance mode $mode while this game runs") }
-            .onFailure {
-                wanted = null
-                retryAfter = System.currentTimeMillis() + RETRY_MS
-                Log.w(TAG, "mode not set: ${it.message}")
+        }.onSuccess {
+            failures = 0
+            Log.i(TAG, "performance mode $mode while this game runs")
+            SessionEvents.record("redmagic.mode_set", mapOf("mode" to mode, "game" to activeGame))
+        }.onFailure {
+            Log.w(TAG, "mode not set: ${it.message}")
+            if (failures == 0) SessionEvents.record("redmagic.mode_not_set", mapOf("mode" to mode, "why" to it.message))
+            retryLater(app)
+        }
+    }
+
+    private fun retryLater(app: Context) {
+        val wait = retryDelay(++failures)
+        if (inSession) {
+            wanted = null
+            retryAfter = System.currentTimeMillis() + wait
+        } else if (failures > RESTORE_TRIES) {
+            return
+        }
+        worker.schedule({
+            if (!inSession) {
+                restore(app)
+            } else if (wanted == null) {
+                retryAfter = 0L
+                onActiveGame(app, activeGame)
             }
+        }, wait, TimeUnit.MILLISECONDS)
     }
 
     private fun restore(app: Context) {
@@ -206,7 +235,13 @@ object RedmagicPerformance {
             }
         }.onSuccess { putBack ->
             state(app).edit().putBoolean(APPLIED, false).remove(PREVIOUS).remove(WROTE).commit()
+            failures = 0
             Log.i(TAG, if (putBack) "performance mode put back ($previous)" else "performance mode left as it is")
-        }.onFailure { Log.w(TAG, "mode not put back yet: ${it.message}") }
+            SessionEvents.record("redmagic.mode_put_back", mapOf("mode" to previous, "left" to !putBack))
+        }.onFailure {
+            Log.w(TAG, "mode not put back yet: ${it.message}")
+            if (failures == 0) SessionEvents.record("redmagic.mode_not_put_back", mapOf("why" to it.message))
+            retryLater(app)
+        }
     }
 }
