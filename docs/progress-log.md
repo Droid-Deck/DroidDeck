@@ -38,6 +38,11 @@ the timeline, then lessons and backlog. Companion to the README (what the app *d
   GPU/NPU ms, GPU load, temperatures and 2 screenshots per engine (phone Download/upscaler-test-20261205), then a
   relaunch with `DROIDDECK_UPSCALE_NPU_CPU_WAIT=1` for the NPU engines. Resume: rerun the round on a running game;
   restore settings from the backup at the end.
+- **Hi-Fi RUSH round 1 (20:00-20:09 EST, build `9aa10e10`, XeSS Performance 795x360 -> 1590x720, main-menu scene, GPU
+  96-99 %):** fps / GPU ms / NPU ms: stretch ~108; FSR 3.1 ~87 / 3.0; XeSS 3 ~58 / 11.0; SGSR 2 ~88 / 1.4; Lite GPU
+  ~51-57 / 9.8; Lite NPU async ~57 / 6.6 / 5.9, sync ~52; Full GPU ~21 / 36.1; Full NPU async ~53-56 / 6.3 / 6.4, sync
+  ~49. Stretch at the end 81 fps (battery 48 C, thermal drift). Game input stopped reaching the game after the round;
+  closed by ending the process (no leftovers, no crash). Next: same scene with `DROIDDECK_UPSCALE_NPU_CPU_WAIT=1`.
 - **Resume point:** if the session dies, check the two runs above; `bash /root/src/npu-rm/sign-stage.sh <build run>
   f80d581e` (temp key dir must exist; delete it after signing). Rollback = `/sdcard/Download/DroidDeck-0.7.11-pubg-rollback.apk`
   or the pulled Preview APK `/root/src/npu-rm/installed/now-1745.apk` (`adb install -r`).
