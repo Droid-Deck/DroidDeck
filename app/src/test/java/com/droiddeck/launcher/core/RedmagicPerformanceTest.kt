@@ -69,6 +69,11 @@ class RedmagicPerformanceTest {
         assertFalse(RedmagicPerformance.pickedElsewhere(read("com.a.game+200,"), pkg, "300", "200"))
     }
 
+    @Test fun aFailedTryIsRepeatedSoonAndThenAtMostOnceAMinute() {
+        assertEquals(listOf(3_000L, 10_000L, 30_000L, 60_000L, 60_000L), (1..5).map(RedmagicPerformance::retryDelay))
+        assertEquals(3_000L, RedmagicPerformance.retryDelay(0))
+    }
+
     @Test fun readingSplitsTheModeListFromTheDiabloList() {
         val got = RedmagicPerformance.parse("$list\n---droiddeck---\ncom.x.game,com.y.game,\n")
         assertEquals(list, got?.list)

@@ -1421,6 +1421,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                             }
                             id to activeGame
                         }
+                        target.first?.takeIf { SessionState.running }?.let {
+                            com.droiddeck.launcher.core.RedmagicPerformance.onActiveGame(this@SessionActivity, it.toString())
+                        }
                         if (target.first != frameGenActiveGameId) {
                             val previousActiveGameId = frameGenActiveGameId
                             frameGenActiveGameId = target.first
