@@ -930,7 +930,7 @@ fun <T> SegmentedTabs(options: List<Pair<T, String>>, selected: T?, modifier: Mo
                         contentAlignment = Alignment.Center,
                         modifier = tabModifier(value).width(segment).fillMaxHeight()
                             .clip(pillShape)
-                            .glideBorder(hot, pillShape, if (chosen) pal.onSignal else pal.signal)
+                            .glideBorder(hot, pillShape, if (chosen) colors.onBackground else pal.signal)
                             .hoverable(src)
                             .selectable(selected = chosen, role = Role.Tab, interactionSource = src, indication = LocalIndication.current, onClick = pick)
                             .controllerConfirm(onClick = pick),
