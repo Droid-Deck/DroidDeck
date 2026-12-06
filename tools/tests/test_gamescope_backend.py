@@ -63,7 +63,7 @@ class DesktopGamescopeBackendTest(unittest.TestCase):
             )
             gamescope.chmod(0o755)
             env = dict(os.environ)
-            for name in ("DD_GAMESCOPE_BACKEND", "DD_DEBUG_DIR", "DD_FPS", "DD_REFRESH", "DD_HDR"):
+            for name in ("DD_GAMESCOPE_BACKEND", "DD_DEBUG_DIR", "DD_FPS", "DD_REFRESH", "DD_HDR", "GAMESCOPE_WAYLAND_DISPLAY"):
                 env.pop(name, None)
             env.update(PATH=f"{root}{os.pathsep}{env.get('PATH', '')}",
                        GAMESCOPE_CAPTURE=str(capture), WAYLAND_DISPLAY="desktop-0", DD_DESKTOP_GPU_WINDOW="0",
