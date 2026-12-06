@@ -2649,6 +2649,8 @@
     <string name="library_display_smaller">Kleinere Karten</string>
     <string name="library_display_title">Titel anzeigen</string>
     <string name="library_display_size">Größe anzeigen</string>
+    <string name="library_display_row_picture">Miniaturbild</string>
+    <string name="library_display_row_banner">Volles Banner</string>
     <string name="stores_sort_last_played">Zuletzt gespielt</string>
     <string name="stores_sort_recently_installed">Zuletzt installiert</string>
     <string name="stores_sort_title_asc">Titel A–Z</string>

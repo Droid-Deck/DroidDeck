@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -249,8 +250,8 @@ internal fun GameDetail(
     val artModel: Any? = if (art is String) cardArtRequest(art, item?.tallImageUrl) else art
     val inset = LocalDetailInset.current
     GameBackdrop(artModel, art ?: game?.art, hueOf(title), fadeTop = inset.top < 8.dp, onArtPlaced = { StoresMotion.heroAt = it }) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = inset.horizontal).padding(top = inset.top).onFocusChanged { inPage = it.hasFocus }.bumpers(onPrevious = { cycle(-1) }, onNext = { cycle(1) })) {
-            Rise(0) {
+        Column(Modifier.fillMaxWidth().absolutePadding(left = inset.left, top = inset.top, right = inset.right).onFocusChanged { inPage = it.hasFocus }.bumpers(onPrevious = { cycle(-1) }, onNext = { cycle(1) })) {
+            Arrive(0) {
                 Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.glass(CircleShape)) { BackLink(backLabel, compact = true, onClick = onBack) }
                     Spacer(Modifier.weight(1f))
@@ -267,24 +268,28 @@ internal fun GameDetail(
             val header: @Composable () -> Unit = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Spacer(Modifier.height(if (narrow) 8.dp else 20.dp))
-                    GameTitle(title, game?.logo ?: item?.logoUrl, if (narrow) 30.sp else 40.sp)
-                    GameStatusLine(source, game, item, installed, download?.location ?: failed?.location)
+                    Box(Modifier.arrive(1)) { GameTitle(title, game?.logo ?: item?.logoUrl, if (narrow) 30.sp else 40.sp) }
+                    Box(Modifier.arrive(2)) { GameStatusLine(source, game, item, installed, download?.location ?: failed?.location) }
                     if (!failed?.error.isNullOrBlank()) Text(
                         failed!!.error!!, fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.error, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.error, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.arrive(2),
                     )
                     Spacer(Modifier.height(2.dp))
                     Column {
-                        CompositionLocalProvider(LocalPillButtons provides true, LocalGradientOutline provides true) {
-                            GameActions(store, id, game, item, installed, s, a, Modifier.focusRequester(lead), compactMenu = stacked, inStore = inStore, part = ActionPart.LEAD)
+                        Box(Modifier.arrive(3)) {
+                            CompositionLocalProvider(LocalPillButtons provides true, LocalGradientOutline provides true) {
+                                GameActions(store, id, game, item, installed, s, a, Modifier.focusRequester(lead), compactMenu = stacked, inStore = inStore, part = ActionPart.LEAD)
+                            }
                         }
                         Spacer(Modifier.height(LeadGap - ActionGap))
-                        GameCapsule(scores) { GameActions(store, id, game, item, installed, s, a, Modifier, compactMenu = stacked, inStore = inStore, part = ActionPart.REST) }
+                        Box(Modifier.arrive(4)) {
+                            GameCapsule(scores) { GameActions(store, id, game, item, installed, s, a, Modifier, compactMenu = stacked, inStore = inStore, part = ActionPart.REST) }
+                        }
                     }
                 }
             }
             if (StoresMotion.heroLands) header() else Rise(1) { header() }
-            if (tab != null) Rise(2) {
+            if (tab != null) Sections {
                 Column(Modifier.fillMaxWidth().padding(top = ActionGap), verticalArrangement = Arrangement.spacedBy(ActionGap)) {
                     val labels = tabs.map { t ->
                         when (t) {
@@ -299,10 +304,10 @@ internal fun GameDetail(
                         }
                     }
                     GameTabBar(
-                        labels, tabs.indexOf(tab), { picked = tabs[it] }, Modifier.onFocusChanged { onStrip = it.hasFocus },
+                        labels, tabs.indexOf(tab), { picked = tabs[it] }, Modifier.arrive(5).onFocusChanged { onStrip = it.hasFocus },
                         focusRequesters = tabs.map { tabFocus.getValue(it) }, bumpers = tabs.size > 1, compact = stacked,
                     )
-                    Box(Modifier.fillMaxWidth().onFocusChanged { if (inPanel && !it.hasFocus) dropped++; inPanel = it.hasFocus }.testTag("game-tab-${tab.name.lowercase()}")) {
+                    Box(Modifier.fillMaxWidth().arrive(6).onFocusChanged { if (inPanel && !it.hasFocus) dropped++; inPanel = it.hasFocus }.testTag("game-tab-${tab.name.lowercase()}")) {
                         CompositionLocalProvider(LocalRevealChecked provides false) {
                             when (tab) {
                                 GameTab.ABOUT -> AboutTab(developer, publisher, releaseDate, description, scores, stacked) {
@@ -320,6 +325,16 @@ internal fun GameDetail(
             }
         }
     }
+}
+
+@Composable
+private fun Arrive(index: Int, content: @Composable () -> Unit) {
+    if (StoresMotion.heroLands) Box(Modifier.arrive(index)) { content() } else Rise(index) { content() }
+}
+
+@Composable
+private fun Sections(content: @Composable () -> Unit) {
+    if (StoresMotion.heroLands) content() else Rise(2) { content() }
 }
 
 @Composable

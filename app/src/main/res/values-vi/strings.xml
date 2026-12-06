@@ -2632,6 +2632,8 @@
     <string name="library_display_smaller">Thẻ nhỏ hơn</string>
     <string name="library_display_title">Hiện tiêu đề</string>
     <string name="library_display_size">Hiện kích thước</string>
+    <string name="library_display_row_picture">Hình thu nhỏ</string>
+    <string name="library_display_row_banner">Biểu ngữ đầy đủ</string>
     <string name="stores_sort_last_played">Chơi gần đây</string>
     <string name="stores_sort_recently_installed">Cài gần đây</string>
     <string name="stores_sort_title_asc">Tên A–Z</string>

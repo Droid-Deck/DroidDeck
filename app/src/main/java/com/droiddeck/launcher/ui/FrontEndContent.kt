@@ -78,6 +78,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.geometry.Offset
@@ -110,7 +111,13 @@ internal fun Pane(
     onOpenDeveloperOptions: () -> Unit, onRequestWirelessAdb: (Boolean) -> Unit, onPairWirelessDebugging: () -> Unit,
 ) {
     BoxWithConstraints(modifier = modifier) {
-      CompositionLocalProvider(LocalNarrowPane provides (maxWidth < NarrowPaneWidth)) {
+      val fullscreen = s.launcherFullscreenMode.hidesSystemBars(androidx.compose.ui.platform.LocalConfiguration.current.orientation)
+      val cutout = if (fullscreen) paneCutout(besideRail = !s.dualScreen) else PaneCutout()
+      val edgeShade = edgeShade(
+          tall = maxHeight > maxWidth, fullscreen = fullscreen,
+          ltr = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Ltr,
+      )
+      CompositionLocalProvider(LocalNarrowPane provides (maxWidth < NarrowPaneWidth), LocalPaneCutout provides cutout, LocalEdgeShade provides edgeShade) {
         val backdropArt: File? = when {
             s.pageKey != null && page != null -> null
             selected.startsWith("app:") -> s.steamGames.firstOrNull { "app:${it.appId}" == selected }?.art
@@ -119,7 +126,11 @@ internal fun Pane(
             selected.startsWith("rom:") -> romFor(s, selected)?.second?.art
             else -> null
         }
-        Backdrop(backdropArt)
+        val ground = MaterialTheme.colorScheme.background
+        Box(
+            Modifier.fillMaxSize().underCutout(cutout)
+                .drawWithContent { drawContent(); drawEdgeShade(edgeShade, ground) },
+        ) { Backdrop(backdropArt) }
         val pal = LocalPalette.current
         val pages = remember { HashMap<String, @Composable () -> Unit>() }
         val origins = remember { HashMap<String, Origin>() }
@@ -149,7 +160,7 @@ internal fun Pane(
         }
         AnimatedContent(
             targetState = target,
-            modifier = Modifier.onGloballyPositioned { paneAt[0] = it.positionInRoot() },
+            modifier = Modifier.underCutout(cutout).onGloballyPositioned { paneAt[0] = it.positionInRoot() },
             transitionSpec = {
                 val swipe = PageSwipe.direction
                 when {
@@ -179,7 +190,7 @@ internal fun Pane(
                 if (Hops.sinking == key) 1f else 0f, Motion.tw(260), label = "hopSink",
             )
             val shown: @Composable () -> Unit = {
-                Box(Modifier.fillMaxSize().graphicsLayer { val k = 1f - 0.05f * hopSink; scaleX = k; scaleY = k; alpha = 1f - 0.35f * hopSink }) { drawn() }
+                Box(Modifier.fillMaxSize().graphicsLayer { val k = 1f - 0.05f * hopSink; scaleX = k; scaleY = k; alpha = 1f - 0.35f * hopSink }.clearOfCutout(cutout)) { drawn() }
             }
             run {
                 DisposableEffect(key) { onDispose { if (key != livePage && key != targetNow) { pages.remove(key); origins.remove(key) } } }

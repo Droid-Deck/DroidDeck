@@ -25,6 +25,13 @@ class LibraryDisplayTest {
         assertFalse(LibraryDisplay.size)
     }
 
+    @Test fun listRowsKeepTheirSmallPictureUntilChanged() {
+        assertFalse(LibraryDisplay.banner)
+        LibraryDisplay.showBanner(context, true)
+        LibraryDisplay.load(context)
+        assertTrue(LibraryDisplay.banner)
+    }
+
     @Test fun savedChoicesStillLoad() {
         LibraryDisplay.toggleTitle(context)
         LibraryDisplay.toggleSize(context)

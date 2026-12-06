@@ -2632,6 +2632,8 @@
     <string name="library_display_smaller">Kartu lebih kecil</string>
     <string name="library_display_title">Tampilkan judul</string>
     <string name="library_display_size">Tampilkan ukuran</string>
+    <string name="library_display_row_picture">Thumbnail</string>
+    <string name="library_display_row_banner">Banner penuh</string>
     <string name="stores_sort_last_played">Baru dimainkan</string>
     <string name="stores_sort_recently_installed">Baru dipasang</string>
     <string name="stores_sort_title_asc">Judul A–Z</string>

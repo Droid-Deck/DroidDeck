@@ -2657,6 +2657,8 @@
     <string name="library_display_smaller">Mindre kort</string>
     <string name="library_display_title">Vis titel</string>
     <string name="library_display_size">Vis størrelse</string>
+    <string name="library_display_row_picture">Miniature</string>
+    <string name="library_display_row_banner">Fuldt banner</string>
     <string name="stores_sort_last_played">Senest spillet</string>
     <string name="stores_sort_recently_installed">Senest installeret</string>
     <string name="stores_sort_title_asc">Titel A–Å</string>

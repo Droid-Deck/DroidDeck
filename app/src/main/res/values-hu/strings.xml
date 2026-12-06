@@ -2657,6 +2657,8 @@
     <string name="library_display_smaller">Kisebb kártyák</string>
     <string name="library_display_title">Cím megjelenítése</string>
     <string name="library_display_size">Méret megjelenítése</string>
+    <string name="library_display_row_picture">Bélyegkép</string>
+    <string name="library_display_row_banner">Teljes banner</string>
     <string name="stores_sort_last_played">Nemrég játszott</string>
     <string name="stores_sort_recently_installed">Nemrég telepített</string>
     <string name="stores_sort_title_asc">Cím A–Z</string>
