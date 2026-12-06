@@ -2697,6 +2697,7 @@
     <string name="bnet_dl_failed">توقفت أداة التنزيل من Blizzard: %1$s</string>
     <string name="bnet_dl_stalled">توقفت أداة التنزيل من Blizzard عن التقدم.</string>
     <string name="bnet_dl_agent_error">خطأ Blizzard %1$s</string>
+    <string name="bnet_dl_folder_access">تعذر على Blizzard الوصول إلى مجلد اللعبة (خطأ 703). تحقّق من أذوناته أو اختر مجلدًا مختلفًا.</string>
     <string name="bnet_update">تحديث</string>
     <string name="bnet_store">ألعاب Blizzard</string>
     <string name="stores_resume_install">استئناف التثبيت</string>

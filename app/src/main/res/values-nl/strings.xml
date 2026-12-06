@@ -2593,6 +2593,7 @@
     <string name="bnet_dl_failed">Blizzards downloader is gestopt: %1$s</string>
     <string name="bnet_dl_stalled">Blizzards downloader maakt geen voortgang meer.</string>
     <string name="bnet_dl_agent_error">Blizzard-fout %1$s</string>
+    <string name="bnet_dl_folder_access">Blizzard kon geen toegang krijgen tot de gamemap (fout 703). Controleer de machtigingen of kies een andere map.</string>
     <string name="bnet_update">Bijwerken</string>
     <string name="bnet_store">Blizzard-games</string>
     <string name="stores_resume_install">Installatie hervatten</string>

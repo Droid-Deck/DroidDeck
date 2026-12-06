@@ -2593,6 +2593,7 @@
     <string name="bnet_dl_failed">Blizzards nedladdare stoppades: %1$s</string>
     <string name="bnet_dl_stalled">Blizzards nedladdare slutade göra framsteg.</string>
     <string name="bnet_dl_agent_error">Blizzard-fel %1$s</string>
+    <string name="bnet_dl_folder_access">Blizzard kunde inte komma åt spelmappen (fel 703). Kontrollera behörigheterna eller välj en annan mapp.</string>
     <string name="bnet_update">Uppdatera</string>
     <string name="bnet_store">Blizzard-spel</string>
     <string name="stores_resume_install">Återuppta installation</string>

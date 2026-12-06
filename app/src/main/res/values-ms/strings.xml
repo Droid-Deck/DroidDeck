@@ -2568,6 +2568,7 @@
     <string name="bnet_dl_failed">Pemuat turun Blizzard berhenti: %1$s</string>
     <string name="bnet_dl_stalled">Pemuat turun Blizzard berhenti bergerak.</string>
     <string name="bnet_dl_agent_error">Ralat Blizzard %1$s</string>
+    <string name="bnet_dl_folder_access">Blizzard tidak dapat mengakses folder permainan (ralat 703). Semak kebenarannya atau pilih folder lain.</string>
     <string name="bnet_update">Kemas kini</string>
     <string name="bnet_store">Permainan Blizzard</string>
     <string name="stores_resume_install">Sambung pemasangan</string>

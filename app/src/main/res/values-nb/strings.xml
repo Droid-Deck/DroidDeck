@@ -2593,6 +2593,7 @@
     <string name="bnet_dl_failed">Blizzards nedlaster stoppet: %1$s</string>
     <string name="bnet_dl_stalled">Blizzards nedlaster sluttet å gjøre fremgang.</string>
     <string name="bnet_dl_agent_error">Blizzard-feil %1$s</string>
+    <string name="bnet_dl_folder_access">Blizzard fikk ikke tilgang til spillmappen (feil 703). Sjekk tillatelsene eller velg en annen mappe.</string>
     <string name="bnet_update">Oppdater</string>
     <string name="bnet_store">Blizzard-spill</string>
     <string name="stores_resume_install">Gjenoppta installasjon</string>

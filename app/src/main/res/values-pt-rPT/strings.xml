@@ -2625,6 +2625,7 @@
     <string name="bnet_dl_failed">O programa de transferência da Blizzard parou: %1$s</string>
     <string name="bnet_dl_stalled">O programa de transferência da Blizzard deixou de avançar.</string>
     <string name="bnet_dl_agent_error">Erro da Blizzard %1$s</string>
+    <string name="bnet_dl_folder_access">A Blizzard não conseguiu aceder à pasta do jogo (erro 703). Verifica as permissões ou escolhe outra pasta.</string>
     <string name="bnet_update">Atualizar</string>
     <string name="bnet_store">Jogos da Blizzard</string>
     <string name="stores_resume_install">Retomar instalação</string>

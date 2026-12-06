@@ -2585,6 +2585,7 @@
     <string name="bnet_dl_failed">Blizzard indiricisi durdu: %1$s</string>
     <string name="bnet_dl_stalled">Blizzard indiricisi ilerlemeyi durdurdu.</string>
     <string name="bnet_dl_agent_error">Blizzard hatası %1$s</string>
+    <string name="bnet_dl_folder_access">Blizzard oyun klasörüne erişemedi (hata 703). İzinlerini kontrol edin veya farklı bir klasör seçin.</string>
     <string name="bnet_update">Güncelle</string>
     <string name="bnet_store">Blizzard oyunları</string>
     <string name="stores_resume_install">Yüklemeyi sürdür</string>

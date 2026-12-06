@@ -2593,6 +2593,7 @@
     <string name="bnet_dl_failed">Το πρόγραμμα λήψης της Blizzard σταμάτησε: %1$s</string>
     <string name="bnet_dl_stalled">Το πρόγραμμα λήψης της Blizzard σταμάτησε να προχωρά.</string>
     <string name="bnet_dl_agent_error">Σφάλμα Blizzard %1$s</string>
+    <string name="bnet_dl_folder_access">Το Blizzard δεν μπόρεσε να αποκτήσει πρόσβαση στον φάκελο του παιχνιδιού (σφάλμα 703). Ελέγξτε τα δικαιώματά του ή επιλέξτε διαφορετικό φάκελο.</string>
     <string name="bnet_update">Ενημέρωση</string>
     <string name="bnet_store">Παιχνίδια της Blizzard</string>
     <string name="stores_resume_install">Συνέχιση εγκατάστασης</string>

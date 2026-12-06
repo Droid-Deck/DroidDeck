@@ -2619,6 +2619,7 @@
     <string name="bnet_dl_failed">Programul de descărcare Blizzard s-a oprit: %1$s</string>
     <string name="bnet_dl_stalled">Programul de descărcare Blizzard nu mai avansează.</string>
     <string name="bnet_dl_agent_error">Eroare Blizzard %1$s</string>
+    <string name="bnet_dl_folder_access">Blizzard nu a putut accesa folderul jocului (eroare 703). Verifică permisiunile acestuia sau alege un alt folder.</string>
     <string name="bnet_update">Actualizează</string>
     <string name="bnet_store">Jocuri Blizzard</string>
     <string name="stores_resume_install">Reia instalarea</string>

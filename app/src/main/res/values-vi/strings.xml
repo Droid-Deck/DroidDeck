@@ -2568,6 +2568,7 @@
     <string name="bnet_dl_failed">Trình tải xuống của Blizzard đã dừng: %1$s</string>
     <string name="bnet_dl_stalled">Trình tải xuống của Blizzard không còn tiến triển.</string>
     <string name="bnet_dl_agent_error">Lỗi Blizzard %1$s</string>
+    <string name="bnet_dl_folder_access">Blizzard không thể truy cập thư mục trò chơi (lỗi 703). Hãy kiểm tra quyền hoặc chọn một thư mục khác.</string>
     <string name="bnet_update">Cập nhật</string>
     <string name="bnet_store">Trò chơi Blizzard</string>
     <string name="stores_resume_install">Tiếp tục cài</string>

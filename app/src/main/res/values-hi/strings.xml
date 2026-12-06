@@ -2593,6 +2593,7 @@
     <string name="bnet_dl_failed">Blizzard का डाउनलोडर रुक गया: %1$s</string>
     <string name="bnet_dl_stalled">Blizzard का डाउनलोडर आगे नहीं बढ़ रहा।</string>
     <string name="bnet_dl_agent_error">Blizzard त्रुटि %1$s</string>
+    <string name="bnet_dl_folder_access">Blizzard गेम फ़ोल्डर तक नहीं पहुँच सका (त्रुटि 703)। इसकी अनुमतियाँ जाँचें या कोई दूसरा फ़ोल्डर चुनें।</string>
     <string name="bnet_update">अपडेट करें</string>
     <string name="bnet_store">Blizzard के गेम</string>
     <string name="stores_resume_install">इंस्टॉल फिर से शुरू करें</string>
