@@ -737,6 +737,8 @@
     <string name="hud_size_minimal">Minimal</string>
     <string name="hud_size_mega">Mega</string>
     <string name="hud_size_strip">Strip</string>
+    <string name="hud_size_side_strip">Side strip</string>
+    <string name="hud_size_side_strip_hint">Drag the column to either side of the game. Tap the HUD to cycle sizes.</string>
     <string name="hud_locked">Lock in place</string>
     <string name="hud_locked_hint">Drag the HUD to move it. While it is locked, on-screen controls under it still work.</string>
     <string name="hud_hold">Long press</string>
