@@ -165,7 +165,7 @@ class TurnipDriverAutoTest {
     @Test fun normalizedGpuModelsSelectExistingGenerationDrivers() {
         for (sdk in listOf(28, 36)) {
             assertEquals("turnip26.3.0-a6xx", TurnipDriver.chooseByModel(650, sdk))
-            assertEquals(if (sdk >= 36) "turnip25.1.0" else "turnip26.3.0-a6xx", TurnipDriver.chooseByModel(618, sdk))
+            assertEquals("turnip26.3.0-a6xx", TurnipDriver.chooseByModel(618, sdk))
             assertEquals("turnip25.1.0", TurnipDriver.chooseByModel(730, sdk))
             assertEquals("turnip-sdk36", TurnipDriver.chooseByModel(850, sdk))
         }
