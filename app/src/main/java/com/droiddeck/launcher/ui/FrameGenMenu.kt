@@ -36,6 +36,7 @@ import com.droiddeck.launcher.R
 import com.droiddeck.launcher.gpu.FrameGen
 import com.droiddeck.launcher.gpu.Lossless
 import com.droiddeck.launcher.gpu.LsfgNpu
+import com.droiddeck.launcher.session.SessionState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -63,6 +64,7 @@ internal fun FrameGenMenu(
     val context = LocalContext.current
     var pacerEnabled by remember { mutableStateOf(FrameGen.pacerEnabled(context)) }
     var gpuPriority by remember { mutableStateOf(FrameGen.gpuPriorityEnabled(context)) }
+    var priorityNeedsRestart by remember { mutableStateOf(FrameGen.gpuPriorityNeedsRestart(context)) }
     val engines = listOf(FrameGen.ENGINE_LSFG to "LSFG", FrameGen.ENGINE_DDFG to "DDFG", FrameGen.ENGINE_ZEROFG to "ZeroFG")
 
     if (legacyButtons) {
@@ -253,6 +255,7 @@ internal fun FrameGenMenu(
             val enabled = !gpuPriority
             FrameGen.setGpuPriority(context, enabled)
             gpuPriority = enabled
+            priorityNeedsRestart = FrameGen.gpuPriorityNeedsRestart(context)
         }
         OutlinedButton(
             onClick = toggleGpuPriority,
@@ -273,6 +276,29 @@ internal fun FrameGenMenu(
             color = colors.onSurfaceVariant,
             modifier = Modifier.fillMaxWidth().padding(start = 4.dp, top = 4.dp),
         )
+        // The live device still has the other setting: offer the restart, as the display driver does, and only when
+        // no session runs (a restart would end it).
+        if (priorityNeedsRestart) {
+            val canRestart = !SessionState.running
+            Text(
+                stringResource(if (canRestart) R.string.frame_gen_gpu_priority_restart else R.string.frame_gen_gpu_priority_restart_blocked),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.primary,
+                modifier = Modifier.fillMaxWidth().padding(start = 4.dp, top = 4.dp),
+            )
+            val activity = context.findActivity()
+            if (canRestart && activity != null) {
+                val restart = { FrameGen.restartToApply(activity) }
+                OutlinedButton(
+                    onClick = restart,
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                        .controllerConfirm(onClick = restart).frameGenFocus(sessionHost),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Text(stringResource(R.string.gpu_restart_now))
+                }
+            }
+        }
 
 
         if (selectedEngine == FrameGen.ENGINE_LSFG) {

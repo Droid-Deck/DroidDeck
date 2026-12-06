@@ -966,3 +966,9 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetCompositorGpuPrio
     (void)env; (void)clazz;
     vkp_present_set_gpu_priority(on ? 1 : 0);
 }
+
+JNIEXPORT jint JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeCompositorGpuPriorityLive(JNIEnv *env, jclass clazz) {
+    (void)env; (void)clazz;
+    return vkp_present_gpu_priority_live();
+}
