@@ -4,6 +4,8 @@
 #include "effects_chain.h"
 #include "vk_loader.h"
 #include "sc_layer.h"
+#include "framegen_fit.h"
+#include "vk_present.h"
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -110,6 +112,8 @@ static int64_t now_ns(void) {
  * compositor, the game moment each generated frame shows, and the refresh the pacer timed each for. */
 static _Atomic int g_pacer_on;
 static int g_layer_path;
+static float g_room, g_room_left;
+static int g_run_kind = -1;
 static int g_out_gens;
 static int64_t g_out_planned[VKP_FG_MAX_GENERATIONS + 1];
 static int64_t g_completion_issue;
@@ -189,6 +193,15 @@ void vkp_framegen_set_paced_route(int composed) {
                                        : "waits: the direct route presents the real frame on its own timing");
     }
 }
+
+int vkp_framegen_queues(void) {
+    return vkp_framegen_active() && atomic_load(&g_kind) == VKP_FG_ENGINE_LSFG && !atomic_load(&g_target) &&
+           vkp_queue_supported();
+}
+
+int vkp_framegen_pass_queues(void) { return g_run_kind == VKP_FG_ENGINE_LSFG && vkp_framegen_queues(); }
+
+void vkp_framegen_set_room(float refreshes) { g_room = refreshes; }
 
 void vkp_framegen_set_tuning(float flow_scale, float refresh_hz) {
     if (flow_scale < 0.25f) flow_scale = 0.25f;
@@ -311,8 +324,11 @@ void vkp_framegen_device_lost(void) {
 }
 
 
-static void destroy_ring(void) {
-    if (!g_ring_n) return;
+/* 0: the ring is kept, because it is not known whether queued frames are done with it. */
+static int destroy_ring(void) {
+    if (!g_ring_n) return 1;
+    vkp_queue_settle();
+    if (vkp_completion_unknown()) return 0;
     if (vk.DeviceWaitIdle) vk.DeviceWaitIdle(g_dev);
     for (uint32_t i = 0; i < g_ring_n; i++) {
         if (g_ring[i].view) vk.DestroyImageView(g_dev, g_ring[i].view, NULL);
@@ -325,6 +341,7 @@ static void destroy_ring(void) {
     }
     g_ring_n = 0;
     if (g_engine_ok) fge_forget_targets();
+    return 1;
 }
 
 static int memory_type(uint32_t bits, VkMemoryPropertyFlags want) {
@@ -336,7 +353,7 @@ static int memory_type(uint32_t bits, VkMemoryPropertyFlags want) {
 static int ensure_ring(uint32_t w, uint32_t h, VkFormat fmt, uint32_t n) {
     if (n > VKP_FG_MAX_GENERATIONS) n = VKP_FG_MAX_GENERATIONS;
     if (g_ring_n == n && g_ring_w == w && g_ring_h == h && g_ring_fmt == fmt) return 1;
-    destroy_ring();
+    if (!destroy_ring()) return 0;
     for (uint32_t i = 0; i < n; i++) {
         struct ring_image *r = &g_ring[i];
         VkImageCreateInfo ici = {
@@ -390,7 +407,7 @@ static void refuse_format(VkFormat fmt, int kind, int w, int h, const char *what
     if (g_refused_n < (int)(sizeof(g_refused_fmt) / sizeof(g_refused_fmt[0]))) g_refused_fmt[g_refused_n++] = fmt;
     FGLOG("%s could not %s in format %d (the HDR picture's FP16) at %dx%d: it restarts, and HDR frames go through "
           "it in 8 bits from the next frame", fge_engine_name(kind), what, (int)fmt, w, h);
-    destroy_ring();
+    if (!destroy_ring()) return;
     fge_stop();
     g_engine_ok = 0; g_engine_kind = -1;
 }
@@ -410,7 +427,12 @@ static int ensure_engine(int kind) {
     if (g_engine_ok && g_engine_kind == kind && (kind != VKP_FG_ENGINE_LSFG || g_engine_cache_gen == cache_gen))
         return 1;
     if (start_failed_for(kind)) return 0;
-    if (g_engine_ok) { destroy_ring(); fge_stop(); g_engine_ok = 0; g_engine_kind = -1; }
+    if (g_engine_ok) {
+        if (!destroy_ring()) return 0;
+        fge_stop();
+        g_engine_ok = 0;
+        g_engine_kind = -1;
+    }
     char *path = NULL;
     pthread_mutex_lock(&g_lock);
     if (g_cache_path) path = strdup(g_cache_path);
@@ -469,6 +491,7 @@ static void log_arm_transition(int armed, int kind, int mult) {
 int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view, int w, int h,
                      VkFormat fmt, VkImage gens[VKP_FG_MAX_GENERATIONS]) {
     int kind = atomic_load(&g_kind);
+    g_run_kind = kind;
     int armed = atomic_load(&g_armed);
     int mult = atomic_load(&g_mult);
     g_planned = 0;
@@ -504,6 +527,7 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
     }
     uint32_t want = (uint32_t)(mult - 1);
     const int ring = ensure_ring((uint32_t)w, (uint32_t)h, fmt, want);
+    if (!ring && vkp_completion_unknown()) return 0;
     if (!ring) {
         if (fmt != VK_FORMAT_R8G8B8A8_UNORM) { refuse_format(fmt, kind, w, h, "make its generation ring"); return 0; }
         FGLOG("no memory for the generation ring (%dx%d x%u); frame generation stays off", w, h, want);
@@ -520,6 +544,7 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
     const uint64_t planning_sequence = game_frames ? game_frames : g_source_frames;
     uint32_t n_gen = fge_plan(g_ring_n, planning_sequence, g_presented_rate);
     if (n_gen > g_ring_n) n_gen = g_ring_n;
+    if (g_layer_path && vkp_framegen_queues()) n_gen = framegen_fit(n_gen, g_room, &g_room_left);
     if (kind == VKP_FG_ENGINE_ZEROFG && n_gen > 0 && !scene_view) {
         scene_view = vkp_effects_framegen_image_view(scene, w, h, fmt);
         if (!scene_view) {

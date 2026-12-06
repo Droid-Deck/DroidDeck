@@ -112,6 +112,8 @@ void vkp_framegen_set_layer_timing(int layer) {}
 void vkp_framegen_completed(void) {}
 void zfg_discard_history_update(void) {}
 void zfg_commit_history_update(void) {}
+int vkp_framegen_queues(void) { return 0; }
+int vkp_framegen_pass_queues(void) { return 0; }
 void vkp_gpu_busy_device(VkPhysicalDevice p, VkDevice d, uint32_t f) {}
 void vkp_gpu_busy_device_lost(void) {}
 void hdrc_bind_device(VkDevice d, const VkPhysicalDeviceMemoryProperties *m) {}

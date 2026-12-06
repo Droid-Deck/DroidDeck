@@ -372,6 +372,7 @@ struct pending_release {
     struct surface *held_by;
     int64_t at_ns;
     int64_t since_ns;
+    uint64_t mark;   /* vkp_queue_mark */
     struct wl_list link;
 };
 static struct wl_list g_pending_releases;
@@ -533,9 +534,15 @@ static void arm_release_timer(void) {
     struct pending_release *pr;
     int64_t earliest = 0;
     if (g_release_timer_fd < 0) return;
-    wl_list_for_each(pr, &g_pending_releases, link)
-        if (!pr->held_by && !buffer_release_blocked(pr->buffer) && (!earliest || pr->at_ns < earliest))
-            earliest = pr->at_ns;
+    wl_list_for_each(pr, &g_pending_releases, link) {
+        if (pr->held_by || buffer_release_blocked(pr->buffer)) continue;
+        int64_t at = pr->at_ns;
+        if (!vkp_queue_passed(pr->mark)) {
+            const int64_t again = now_ns() + 1500000;
+            if (at < again) at = again;
+        }
+        if (!earliest || at < earliest) earliest = at;
+    }
     struct itimerspec its = {0};
     if (earliest) { its.it_value.tv_sec = earliest / 1000000000LL; its.it_value.tv_nsec = earliest % 1000000000LL; }
     timerfd_settime(g_release_timer_fd, TFD_TIMER_ABSTIME, &its, NULL);
@@ -545,7 +552,7 @@ static void release_due_buffers(void) {
     struct pending_release *pr, *tmp;
     int64_t now = now_ns() + 300000;
     wl_list_for_each_safe(pr, tmp, &g_pending_releases, link) {
-        if (!pr->held_by && pr->at_ns <= now && !buffer_release_blocked(pr->buffer)) {
+        if (!pr->held_by && pr->at_ns <= now && !buffer_release_blocked(pr->buffer) && vkp_queue_passed(pr->mark)) {
             /* Attached again since (to its surface or another): that surface releases it later. */
             if (buffer_shown_elsewhere(pr->buffer, NULL)) {
                 pending_release_free(pr);
@@ -586,7 +593,9 @@ static void release_buffer(struct surface *s, struct wl_resource *buffer, int64_
             s->release_pace_open = 1;
         }
     }
-    if (!paced && !holder) { send_buffer_release(buffer); perf_note_release(since_ns); return; }
+    if (g_release_timer_fd < 0) vkp_queue_settle();
+    const uint64_t mark = vkp_queue_mark();
+    if (!paced && !holder && !mark) { send_buffer_release(buffer); perf_note_release(since_ns); return; }
     int64_t now = now_ns();
     int64_t at = now;
     if (paced) {
@@ -597,12 +606,13 @@ static void release_buffer(struct surface *s, struct wl_resource *buffer, int64_
         s->next_release_ns = at;
     }
     struct pending_release *pr = calloc(1, sizeof(*pr));
-    if (!pr) { send_buffer_release(buffer); perf_note_release(since_ns); return; }
+    if (!pr) { vkp_queue_settle(); send_buffer_release(buffer); perf_note_release(since_ns); return; }
     pr->buffer = buffer;
     pr->surface = s;
     pr->held_by = holder;
     pr->at_ns = at;
     pr->since_ns = since_ns;
+    pr->mark = mark;
     pr->destroy.notify = on_pending_release_buffer_destroyed;
     wl_resource_add_destroy_listener(buffer, &pr->destroy);
     wl_list_insert(g_pending_releases.prev, &pr->link);
@@ -843,7 +853,7 @@ static void drop_dmabuf(struct surface *s, int paced) {
         if (buffer_shown_elsewhere(s->dmabuf, s)) {
         } else if (!ahb_swapchain_defer_release(s->dmabuf_buf, s->dmabuf, s, paced)) {
             if (paced) release_buffer(s, s->dmabuf, now_ns(), sync_holder(s));
-            else send_buffer_release(s->dmabuf);
+            else { vkp_queue_settle(); send_buffer_release(s->dmabuf); }
         }
         s->dmabuf = NULL;
     }
@@ -1186,7 +1196,7 @@ void droiddeck_dmabuf_unref(struct dmabuf_buffer *b) { dmabuf_buffer_unref(b); }
 void droiddeck_release_buffer(struct surface *s, struct wl_resource *buffer, int paced, int64_t since_ns) {
     if (buffer_release_blocked(buffer)) return;
     if (paced && s) release_buffer(s, buffer, since_ns, NULL);
-    else { send_buffer_release(buffer); perf_note_release(since_ns); }
+    else { vkp_queue_settle(); send_buffer_release(buffer); perf_note_release(since_ns); }
 }
 void droiddeck_surface_describe(const struct surface *s, char *out, size_t size) { describe(s, out, size); }
 const struct droiddeck_color *droiddeck_surface_color(const struct surface *s) {
@@ -3153,6 +3163,24 @@ static int64_t scene_next_due(int64_t now, int64_t due, int limit) {
     return due > 0 && now - due < interval ? due + interval : now + interval;
 }
 
+static struct wl_event_source *g_pictures_source;
+static int on_pictures_finished(int fd, uint32_t mask, void *data);
+
+static void watch_queued_frames(void) {
+    const int pictures = sc_layer_queue_fd();
+    if (!g_pictures_source && pictures >= 0)
+        g_pictures_source = wl_event_loop_add_fd(wl_display_get_event_loop(g_display), pictures, WL_EVENT_READABLE,
+                                                 on_pictures_finished, NULL);
+}
+
+static int on_pictures_finished(int fd, uint32_t mask, void *data) {
+    wl_event_source_remove(g_pictures_source);
+    g_pictures_source = NULL;
+    sc_layer_queue_pump();
+    watch_queued_frames();
+    return 0;
+}
+
 static void render_scene(void) {
     g_scene_due_ns = scene_next_due(now_ns(), g_scene_due_ns, g_fps_limit);
     if (atomic_load(&g_stream_on)) {
@@ -3280,7 +3308,10 @@ static void render_scene(void) {
     } else if (hdr_route == 0 || hdr_route == 3) {
     const int pass_on = fx_on || framegen;
     tell_overlay_planes();
-    const int fg_layer = framegen && !g_mirror_capture && hdr_route == 0 && framegen_fits_layer();
+    const int queues = framegen && vkp_framegen_queues();
+    vkp_framegen_set_room(queues && g_content_fps > 0
+                              ? (float)atomic_load(&g_output_refresh_mhz) / 1000.0f / (float)g_content_fps : 0.0f);
+    const int fg_layer = framegen && !g_mirror_capture && hdr_route == 0 && (queues || framegen_fits_layer());
     g_framegen_layer = fg_layer;
     int li = (g_zero_copy && !g_mirror_capture && (!framegen || fg_layer) && !bfi && !cardboard && !cursor_on) ? layer_candidate(&dl, w, h) : -1;
     int over = li >= 0 ? dl.n - 1 - li : 0;
@@ -3327,7 +3358,7 @@ static void render_scene(void) {
     if (li >= 0 || ls) {
         vkp_apply_window_request();
         int r = -1;
-        const int fg_pass = framegen && fx_on && li >= 0;
+        const int fg_pass = framegen && (fx_on || queues) && li >= 0;
         if (framegen && li >= 0) settle_unwaited();
         const int generated = (framegen && li >= 0)
                                   ? sc_layer_present_generated(&dl.d[li], 1, NULL, w, h, fg_pass,
@@ -3399,6 +3430,7 @@ static void render_scene(void) {
     }
     }
     free(hs.is_hdr);
+    watch_queued_frames();
     if (hdr_copy && rendered && droiddeck_color_hdr_open()) hdr_count_copied(&dl, hdr_copy);
     if (rendered) {
         int64_t t = presented_ns(t_scene);

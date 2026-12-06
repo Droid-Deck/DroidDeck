@@ -126,6 +126,18 @@ int vkp_pass_begin_generate(int scene_w, int scene_h, const struct vkp_draw *dra
 int vkp_pass_copy_generated(struct vkp_image *const *dsts, int n, struct vkp_image *real, int wait_fd);
 void vkp_pass_abort(void);
 
+/* Frame generation passes the GPU is not waited for. vkp_pass_copy_generated leaves one of them on its way when
+ * vkp_framegen_queues says so and the real frame comes from the pass: take_finished gives the sync fd that is signalled when
+ * its pictures are finished (-1: they are), and the caller closes it.
+ * settle waits for all of them before something they may use is destroyed, and does nothing when there are none. mark is the
+ * last client picture one of them may still be reading (0: none), and passed says that the GPU is through with it. */
+#define VKP_QUEUE_FRAMES 4
+int vkp_queue_supported(void);
+int vkp_pass_take_finished(void);
+void vkp_queue_settle(void);
+uint64_t vkp_queue_mark(void);
+int vkp_queue_passed(uint64_t mark);
+
 void droiddeck_log(const char *tag, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 
 #endif

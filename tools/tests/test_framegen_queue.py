@@ -1,0 +1,148 @@
+"""Frames sent to the GPU without a wait: vk_present.c and sc_layer.c as they are, without a GPU or a display."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+from test_vk_terminal_callers import vulkan_include
+
+ROOT = Path(__file__).resolve().parents[2]
+SRC = ROOT / 'app/src/main/cpp/waylandcomp/src'
+
+HEADERS = {
+    'android/native_window.h': '''#pragma once
+#include <stdint.h>
+typedef struct ANativeWindow ANativeWindow;
+int32_t ANativeWindow_getWidth(ANativeWindow *);
+int32_t ANativeWindow_getHeight(ANativeWindow *);
+void ANativeWindow_release(ANativeWindow *);
+''',
+    'android/rect.h': '''#pragma once
+#include <stdint.h>
+typedef struct ARect { int32_t left, top, right, bottom; } ARect;
+''',
+    'android/hardware_buffer.h': '''#pragma once
+#include <stdint.h>
+#include <stdbool.h>
+#include <android/rect.h>
+typedef struct AHardwareBuffer AHardwareBuffer;
+typedef struct AHardwareBuffer_Desc { uint32_t width, height, layers, format; uint64_t usage; uint32_t stride, rfu0; uint64_t rfu1; } AHardwareBuffer_Desc;
+#define AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM 1
+#define AHARDWAREBUFFER_FORMAT_R10G10B10A2_UNORM 0x2b
+#define AHARDWAREBUFFER_USAGE_CPU_READ_RARELY 2ULL
+#define AHARDWAREBUFFER_USAGE_CPU_WRITE_RARELY 32ULL
+#define AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE (1ULL << 8)
+#define AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT (1ULL << 9)
+#define AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY (1ULL << 11)
+#define AHARDWAREBUFFER_USAGE_PROTECTED_CONTENT (1ULL << 14)
+#define AHARDWAREBUFFER_USAGE_GPU_MIPMAP_COMPLETE (1ULL << 26)
+int AHardwareBuffer_allocate(const AHardwareBuffer_Desc *, AHardwareBuffer **);
+void AHardwareBuffer_describe(const AHardwareBuffer *, AHardwareBuffer_Desc *);
+int AHardwareBuffer_lock(AHardwareBuffer *, uint64_t, int32_t, const ARect *, void **);
+int AHardwareBuffer_unlock(AHardwareBuffer *, int32_t *);
+void AHardwareBuffer_acquire(AHardwareBuffer *);
+void AHardwareBuffer_release(AHardwareBuffer *);
+''',
+    'android/log.h': '''#pragma once
+#define ANDROID_LOG_INFO 4
+#define ANDROID_LOG_ERROR 6
+int __android_log_print(int, const char *, const char *, ...);
+''',
+    'sys/system_properties.h': '''#pragma once
+#define PROP_VALUE_MAX 92
+static inline int __system_property_get(const char *name, char *value) { (void)name; value[0] = 0; return 0; }
+''',
+    'wayland-server.h': 'struct wl_display; struct wl_resource; struct wl_client;\n',
+}
+
+
+class FramegenQueueTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        headers = vulkan_include()
+        compiler = shutil.which(os.environ.get('CC', 'cc'))
+        if headers is None or not compiler:
+            raise unittest.SkipTest('A host C compiler and Vulkan headers (NDK or system) are required')
+        cls.tmp = tempfile.TemporaryDirectory(prefix='droiddeck-framegen-queue-')
+        cls.addClassCleanup(cls.tmp.cleanup)
+        tmp = Path(cls.tmp.name)
+        for name, text in HEADERS.items():
+            (tmp / name).parent.mkdir(parents=True, exist_ok=True)
+            (tmp / name).write_text(text)
+        objects = []
+        for part in ('PRESENT', 'LAYER', 'CASES'):
+            objects.append(str(tmp / f'{part}.o'))
+            built = subprocess.run([compiler, '-std=gnu11', '-g', '-Wall', '-Wno-unused-function', '-UNDEBUG',
+                                    f'-DPART_{part}', '-I', str(tmp), '-idirafter', str(headers), '-I', str(SRC), '-c',
+                                    str(Path(__file__).with_name('framegen_queue_harness.c')), '-o', objects[-1]],
+                                   capture_output=True, text=True)
+            if built.returncode:
+                raise AssertionError(built.stdout + built.stderr)
+        cls.binary = tmp / 'framegen-queue'
+        linked = subprocess.run([compiler, *objects, '-pthread', '-lm', '-ldl', '-o', str(cls.binary)],
+                                capture_output=True, text=True)
+        if linked.returncode:
+            raise AssertionError(linked.stdout + linked.stderr)
+
+    def check(self, case):
+        ran = subprocess.run([str(self.binary), case], capture_output=True, text=True, timeout=30)
+        self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+
+    def test_frames_are_shown_in_order_and_nothing_waits_for_the_gpu(self):
+        for case in ('order', 'effects', 'behind'):
+            self.check(case)
+
+    def test_every_picture_has_a_refresh_of_its_own(self):
+        self.check('uneven')
+
+    def test_a_gpu_that_does_not_keep_up_holds_the_next_frame_up(self):
+        self.check('slow')
+        self.check('no-room')
+
+    def test_a_frame_that_is_waited_for_never_overtakes_one_that_is_queued(self):
+        self.check('mixed')
+
+    def test_nothing_on_its_way_is_shown_after_frame_generation_goes_off(self):
+        self.check('stopped')
+
+    def test_nothing_of_it_runs_while_no_frame_is_queued(self):
+        self.check('off')
+
+    def test_a_frame_recorded_with_another_engine_is_waited_for(self):
+        self.check('zerofg')
+
+    def test_a_client_picture_is_marked_until_the_gpu_has_read_it(self):
+        self.check('marks')
+
+    def test_frames_are_waited_for_after_the_gpu_refuses_one(self):
+        self.check('refused-pass')
+        self.check('refused-fence')
+
+    def test_no_more_images_than_the_panel_has_refreshes(self):
+        source = '''#include "framegen_fit.h"
+#include <stdio.h>
+static float left;
+static int rate(int planned, int fps, int seconds) {
+    long images = 0;
+    for (int i = 0; i < fps * seconds; i++) images += 1 + framegen_fit((uint32_t)planned, 120.0f / (float)fps, &left);
+    return (int)(images / seconds);
+}
+int main(void) {
+    printf("%d %d ", rate(2, 40, 5), rate(1, 60, 5));
+    printf("%d %d ", rate(2, 200, 60), rate(2, 50, 2));
+    printf("%d %d", rate(3, 45, 5), rate(2, 30, 5));
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            program = Path(tmp) / 'fit'
+            (Path(tmp) / 'fit.c').write_text(source)
+            subprocess.run([os.environ.get('CC', 'cc'), '-std=gnu11', '-I', str(SRC), str(Path(tmp) / 'fit.c'), '-o', str(program)], check=True)
+            at40, at60, menu, after_menu, at45, at30 = map(int, subprocess.run([str(program)], capture_output=True, text=True, check=True).stdout.split())
+        self.assertEqual((at40, at60, menu, at30), (120, 120, 200, 90))
+        self.assertTrue(118 <= after_menu <= 126 and 118 <= at45 <= 126, (after_menu, at45))
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -46,6 +46,11 @@ int sc_layer_queues(void);
 
 int sc_layer_present_overlay(struct vkp_image *src, const int geo[8], int translucent);
 
+/* Shows the queued frames (vk_present.h) the GPU has finished. queue_fd is readable when the next one is finished (-1: there
+ * is none). */
+void sc_layer_queue_pump(void);
+int sc_layer_queue_fd(void);
+
 void sc_layer_hide(void);
 int sc_layer_base_black(int width, int height);
 void sc_layer_hide_base(void);

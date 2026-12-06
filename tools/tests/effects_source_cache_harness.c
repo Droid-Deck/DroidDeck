@@ -5,6 +5,9 @@
 
 #define VK_PRESENT_H
 const char *vkp_gpu_name(void) { return "cache test"; }
+static unsigned settled;
+void vkp_queue_settle(void) { settled++; }
+int vkp_completion_unknown(void) { return 0; }
 void droiddeck_log(const char *tag, const char *fmt, ...) { (void)tag; (void)fmt; }
 #include "vk_loader.h"
 struct vk_api g_vk;
@@ -30,8 +33,9 @@ static void check_blend_cache_target_lifetime(void) {
     target_image = (VkImage)(uintptr_t)50;
     struct fx_target target = {.img = target_image};
     g_vk.DestroyImage = destroy_image;
+    const unsigned before = settled;
     target_destroy(&target);
-    assert(target_forgot_at == 1 && target_destroyed_at == 2);
+    assert(target_forgot_at == 1 && target_destroyed_at == 2 && settled == before + 1);
     assert(target.img == VK_NULL_HANDLE);
     target_destroy(&target);
     assert(target_events == 2);

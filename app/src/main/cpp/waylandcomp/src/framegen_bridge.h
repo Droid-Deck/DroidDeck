@@ -28,6 +28,13 @@ int vkp_framegen_active(void);
 int vkp_framegen_extra_images(void);
 /* 1 when the next run's frames are shown through the scene layer's timed group, 0 through the swapchain's FIFO. */
 void vkp_framegen_set_layer_timing(int layer);
+/* 1 when the display layer's frames may be left on the GPU instead of waited for (vk_present.h). */
+int vkp_framegen_queues(void);
+/* The same for the pass vkp_framegen_run recorded last: only one recorded with LSFG. */
+int vkp_framegen_pass_queues(void);
+/* How many refreshes the panel has for one game frame (0: not known). Queued frames ask for up to 3 % more images than
+ * fit (framegen_fit.h): the display layer leaves out what is over its reserve. */
+void vkp_framegen_set_room(float refreshes);
 /* ZeroFG's pacer (include/zerofg/inline_pacer.h) times the layer's frames instead of the layer's own spacing. */
 void vkp_framegen_set_pacer(int on);
 /* 1 when the layer pass presents the real frame itself after its generated frames (the composed route): only

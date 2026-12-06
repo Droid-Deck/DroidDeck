@@ -220,7 +220,7 @@ static struct { float kx, ky, off_x, off_y; int rx, ry, rw, rh; } g_map;
 static struct { VkImage img; int w, h; } g_scene;
 struct vkp_img_slot { VkImage img; int w, h; };
 static struct vkp_img_slot g_hdrscene, g_fgscene;
-static struct { int active, rw, rh, ow, oh, post_upscale, ngen; VkImage result; VkImage gens[VKP_FG_MAX_GENERATIONS]; } g_pass;
+static struct { int active, rw, rh, ow, oh, post_upscale, ngen, queueable; VkImage result; VkImage gens[VKP_FG_MAX_GENERATIONS]; } g_pass;
 static struct { int64_t present_ns, present_max_ns; unsigned presents; } g_perf;
 static int effects_active = 1, framegen, cardboard;
 struct fx_settings { int scaling, cas_on, cas_pct; };
@@ -252,6 +252,8 @@ static int vkp_effects_active(void) { return effects_active; }
 static int vkp_effects_sync(void) { return 0; }
 static int effect_count(const void *settings) { return postprocessing; }
 static int vkp_framegen_active(void) { return framegen; }
+static int send_queued_pass(int cmd, int gpu_wait) { return 0; }
+static int vkp_pass_take_finished(void) { return -1; }
 static int vkp_cardboard_active(void) { return cardboard; }
 static void vkp_cardboard_begin_frame(void) {}
 static int vkp_framegen_format_ok(VkFormat format) { return 0; }
