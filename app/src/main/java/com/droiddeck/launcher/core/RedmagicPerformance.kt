@@ -84,6 +84,9 @@ object RedmagicPerformance {
         return withEntry(read.list, pkg, value)
     }
 
+    internal fun heldBack(read: Read, pkg: String, value: String): Boolean =
+        inDiablo(read.diablo, pkg) && entry(read.list, pkg).let { it != null && it != value }
+
     /** What REDMAGIC holds for an app, read back to show in the in-game menu. */
     sealed interface AppMode {
         data class Held(val value: String, val diablo: Boolean) : AppMode
@@ -171,6 +174,7 @@ object RedmagicPerformance {
         runCatching {
             if (previous != null) {
                 val read = parse(WirelessAdbFix.shell(app, readCommand())) ?: error("the mode list could not be read")
+                check(!heldBack(read, app.packageName, previous)) { "Diablo is on" }
                 change(read, app.packageName, previous)?.let { WirelessAdbFix.shell(app, writeCommand(it)) }
             }
         }.onSuccess {
