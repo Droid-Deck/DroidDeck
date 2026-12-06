@@ -292,7 +292,7 @@ int fge_start(int kind, const char *cache_path) {
             return -1;
         }
         g_kind = 2;
-        std::snprintf(g_build, sizeof(g_build), "ZeroFG ReallyZero, Vulkan 1.3 Auto");
+        std::snprintf(g_build, sizeof(g_build), "ZeroFG ReallyZero, Vulkan 1.3 %s", zfg_backend_name());
         return 0;
     }
     if (kind == 1) {
@@ -573,6 +573,10 @@ void fge_idle(void) { if (g_kind == 0 && g_lsfg) g_lsfg->idle(); }
 const char *fge_engine_name(int kind) {
     return kind == 2 ? "ZeroFG" : kind == 1 ? "DD-FG Native" : "LSFG Native";
 }
-const char *fge_build_info(void) { return g_build; }
+const char *fge_build_info(void) {
+    /* ZeroFG can move from Auto to Compat after start (a failed Resize), so its label is read when shown. */
+    if (g_kind == 2) std::snprintf(g_build, sizeof(g_build), "ZeroFG ReallyZero, Vulkan 1.3 %s", zfg_backend_name());
+    return g_build;
+}
 
 }

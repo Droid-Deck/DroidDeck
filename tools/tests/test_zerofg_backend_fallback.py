@@ -55,6 +55,7 @@ class ZeroFGBackendFallbackTest(unittest.TestCase):
         events = next(l for l in lines if l.startswith("events="))[len("events="):].split(",")
         logs = [l[len("log="):] for l in lines if l.startswith("log=")]
         reason = next(l for l in lines if l.startswith("reason="))[len("reason="):]
+        values["backend"] = next(l for l in lines if l.startswith("backend="))[len("backend="):]
         return values, events, logs, reason
 
     def test_auto_that_works_is_kept_and_compat_is_never_asked_for(self):
@@ -64,6 +65,7 @@ class ZeroFGBackendFallbackTest(unittest.TestCase):
                          ("1", "1", "1", "0"))
         self.assertTrue(any("Auto -> Modern, patch pass q8" in l for l in logs), logs)
         self.assertFalse(any("Compat" in l for l in logs), logs)
+        self.assertEqual(values["backend"], "Auto")
 
     def test_auto_refused_at_creation_retries_once_on_compat(self):
         values, events, logs, _ = self.run_case("auto-create-fails")
@@ -72,6 +74,7 @@ class ZeroFGBackendFallbackTest(unittest.TestCase):
                          ("1", "1", "1", "0"))
         self.assertTrue(any("creation on Auto failed" in l and "retrying on Compat" in l for l in logs), logs)
         self.assertTrue(any("ready: Compat (fallback after Auto failed)" in l for l in logs), logs)
+        self.assertEqual(values["backend"], "Compat")
 
     def test_auto_refused_at_resize_recreates_the_engine_on_compat(self):
         values, events, logs, _ = self.run_case("auto-resize-fails")
@@ -81,18 +84,21 @@ class ZeroFGBackendFallbackTest(unittest.TestCase):
                          ("1", "1", "0", "1"))
         self.assertTrue(any("resize on Auto failed" in l for l in logs), logs)
         self.assertTrue(any("on Compat (fallback after Auto's resize failed)" in l for l in logs), logs)
+        self.assertEqual(values["backend"], "Compat")
 
     def test_a_new_session_asks_for_auto_again(self):
         values, events, _, _ = self.run_case("restart")
         self.assertEqual(events[:4], ["create:auto:ok", "resize:auto:fail", "create:compat:ok", "resize:compat:ok"])
         self.assertEqual(events[4:], ["create:auto:ok", "resize:auto:ok", "resize:auto:ok"])
         self.assertEqual((values["restarted"], values["unavailable"]), ("1", "0"))
+        self.assertEqual(values["backend"], "Auto")
 
     def test_compat_refused_too_reports_frame_generation_unavailable(self):
         values, events, logs, reason = self.run_case("both-create-fail")
         self.assertEqual(events, ["create:auto:fail", "create:compat:fail"])
         self.assertEqual((values["started"], values["unavailable"], values["live"]), ("0", "1", "0"))
         self.assertTrue(reason.startswith("interpolator creation failed"), reason)
+        self.assertEqual(values["backend"], "none")
 
     def test_compat_resize_refused_too_fails_without_a_third_engine(self):
         values, events, _, reason = self.run_case("both-resize-fail")

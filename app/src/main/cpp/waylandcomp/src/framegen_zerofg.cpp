@@ -497,6 +497,10 @@ void zfg_stop(void) {
     g_failed = false;
 }
 int zfg_unavailable(void) { return g_failed || !g_interpolator ? 1 : 0; }
+const char *zfg_backend_name(void) {
+    if (!g_interpolator) return "none";
+    return g_create_info.backend == zerofg::Backend::kCompat ? "Compat" : "Auto";
+}
 
 int zfg_format_ok(VkFormat format) {
     if (!g_supported || !g_GetPhysicalDeviceFormatProperties || format == VK_FORMAT_UNDEFINED) return 0;

@@ -172,6 +172,7 @@ int main(int argc, char **argv) {
               started, prepared, resized_again, restarted, zfg_unavailable(), live_engines);
   std::printf("events=%s\n", joined.c_str());
   std::printf("reason=%s\n", zfg_caps_reason());
+  std::printf("backend=%s\n", zfg_backend_name());
   for (const auto &line : logs) std::printf("log=%s\n", line.c_str());
   zfg_device_lost();
   if (live_engines != 0) {
