@@ -227,13 +227,20 @@ static void stuck() {
     run(20);
     drain();
     failNext = 1;
+    const size_t shown = out.size();
     assert(frame() && frame());
     gpu(1);
-    for (int i = 0; i < 1000 && !host.queueReady(false); i++) usleep(500);
+    // The worker hands the failed answer over before its wait for the next frame's inputs when its smoothed spare time allows
+    // it, and otherwise once that wait (kInputsMs, 500 ms) has run out, by when the next frame has failed as well. So wait
+    // well past that, and well short of the three seconds after which the worker asks for the engine again.
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (!host.queueReady(false) && std::chrono::steady_clock::now() < until) usleep(500);
+    assert(host.queueReady(false));
     const auto before = std::chrono::steady_clock::now();
     take(false);
     assert(std::chrono::steady_clock::now() - before < std::chrono::milliseconds(100));
-    assert(out.size() == in.size() - 1 && generated.back() == 0);
+    assert(out.size() > shown);   // the failed frame, and the next one only if it has failed too
+    for (size_t i = shown; i < generated.size(); i++) assert(generated[i] == 0);
     drain();
     assert(generated.back() == 0);
 }
