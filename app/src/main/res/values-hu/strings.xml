@@ -2644,6 +2644,8 @@
     <string name="stores_resume">Folytatás</string>
     <string name="stores_refresh">Frissítés</string>
     <string name="stores_sort">Rendezés</string>
+    <string name="setup_floating_tabs">Lebegő lapok</string>
+    <string name="setup_floating_tabs_hint">A lapsáv matt kapszulaként lebeg az oldal felett, és az oldalak mögötte görgetnek.</string>
     <string name="setup_rail_labels">Oldalsáv-feliratok</string>
     <string name="setup_rail_labels_hint">Nevek megjelenítése az oldalsáv ikonjai alatt. Kapcsolja ki a keskenyebb oldalsávhoz.</string>
     <string name="setup_agent_pet">Az ügynök kisállata</string>

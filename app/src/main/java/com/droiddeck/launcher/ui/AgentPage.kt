@@ -308,6 +308,7 @@ private fun AgentPageContent(
                 val hidden = !composer.focused && !composer.tray && !composer.hasUnconsumedFocusRequest() && readingBack && AgentHost.entries.isNotEmpty() &&
                     AgentHost.approvals.isEmpty()
                 var listHeight by remember { mutableIntStateOf(0) }
+                val railRoom = railBottomRoom()
                 Box(
                     Modifier.weight(1f).fillMaxWidth().clipToBounds().nestedScroll(dragBack).onGloballyPositioned {
                         // The editor sliding in or the keyboard rising shrinks the list from below; a list following the latest keeps it in view, even mid-drag.
@@ -329,15 +330,18 @@ private fun AgentPageContent(
                             }
                         },
                         list, following = !readingBack, onRevise = { composer.open() }, onSent = toLatest,
+                        bottom = if (hidden) railRoom else 0.dp,
                     )
                     androidx.compose.animation.AnimatedVisibility(
-                        hidden, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
+                        hidden, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp + railRoom),
                     ) {
                         AgentJumpPill(toLatest)
                     }
                 }
                 androidx.compose.animation.AnimatedVisibility(!hidden, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                    AgentComposer(composer, draft, visible && started, inlineControls, onPanel = { panel = it }, onSent = toLatest, hideAttach = inline && menuOpen)
+                    Column(Modifier.padding(bottom = railRoom)) {
+                        AgentComposer(composer, draft, visible && started, inlineControls, onPanel = { panel = it }, onSent = toLatest, hideAttach = inline && menuOpen)
+                    }
                 }
             }
         }
@@ -481,7 +485,7 @@ internal fun HeaderAction(
 }
 
 @Composable
-private fun AgentConversation(modifier: Modifier, list: LazyListState, following: Boolean, onRevise: () -> Unit, onSent: () -> Unit) {
+private fun AgentConversation(modifier: Modifier, list: LazyListState, following: Boolean, onRevise: () -> Unit, onSent: () -> Unit, bottom: androidx.compose.ui.unit.Dp = 0.dp) {
     val pal = LocalPalette.current
     val working = AgentHost.state == AgentHost.State.WORKING
     // A subagent's calls are shown inside the call that started it.
@@ -505,7 +509,7 @@ private fun AgentConversation(modifier: Modifier, list: LazyListState, following
         return
     }
     val start = AgentHost.entries.indexOfLast { it is Entry.Asked }
-    LazyColumn(modifier.fillMaxWidth(), state = list, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(modifier.fillMaxWidth(), state = list, verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = bottom)) {
         items(shown.size) { n ->
             val i = shown[n]
             val entry = AgentHost.entries[i]

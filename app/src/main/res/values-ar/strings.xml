@@ -2748,6 +2748,8 @@
     <string name="stores_resume">استئناف</string>
     <string name="stores_refresh">تحديث</string>
     <string name="stores_sort">ترتيب</string>
+    <string name="setup_floating_tabs">علامات تبويب عائمة</string>
+    <string name="setup_floating_tabs_hint">يطفو شريط علامات التبويب فوق الصفحة كشريط زجاجي مصنفر، وتمر الصفحات من خلفه عند التمرير.</string>
     <string name="setup_rail_labels">تسميات الشريط الجانبي</string>
     <string name="setup_rail_labels_hint">إظهار الأسماء أسفل رموز الشريط الجانبي. أوقفه للحصول على شريط جانبي أنحف.</string>
     <string name="setup_agent_pet">رفيق الوكيل</string>

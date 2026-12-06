@@ -2661,6 +2661,8 @@
     <string name="stores_resume">Riprendi</string>
     <string name="stores_refresh">Aggiorna</string>
     <string name="stores_sort">Ordina</string>
+    <string name="setup_floating_tabs">Schede fluttuanti</string>
+    <string name="setup_floating_tabs_hint">La barra delle schede fluttua sopra la pagina come una capsula smerigliata e le pagine scorrono dietro.</string>
     <string name="setup_rail_labels">Etichette della barra laterale</string>
     <string name="setup_rail_labels_hint">Mostra i nomi sotto le icone della barra laterale. Disattivalo per una barra laterale più sottile.</string>
     <string name="setup_agent_pet">Mascotte dell\'agente</string>

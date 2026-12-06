@@ -458,7 +458,7 @@ internal fun LiftHero(
 
         val foot = h
         val wallSink = { maxOf(sink.value, drop?.sink?.value ?: 0f) }
-        Box(Modifier.fillMaxSize().clipToBounds().graphicsLayer { val k = 1f - 0.05f * wallSink(); scaleX = k; scaleY = k }) { background() }
+        Box(Modifier.fillMaxSize().underRailStart().clipToBounds().graphicsLayer { val k = 1f - 0.05f * wallSink(); scaleX = k; scaleY = k }) { background() }
         scrim { sink.value }
         if (shown || open) Box(
             Modifier.fillMaxSize()
@@ -554,8 +554,8 @@ internal fun LiftHero(
                                 Modifier.fillMaxSize()
                                     .focusProperties { enter = { if (leavingNow.value) FocusRequester.Cancel else FocusRequester.Default } }
                                     .focusGroup()
-                                    .verticalScroll(rememberScrollState())
-                                    .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                                    .verticalScroll(rememberScrollState()).focusRoom()
+                                    .padding(start = 16.dp, end = 16.dp, bottom = 24.dp + railBottomRoom()),
                             ) { rows(tabs[t].first) }
                         }
                     }
@@ -575,7 +575,7 @@ internal fun LiftHero(
             }
         }
 
-        Column(Modifier.align(Alignment.BottomStart).padding(start = start, bottom = bottom, end = 20.dp).onGloballyPositioned { onTextBounds(it.boundsInRoot()) }) {
+        Column(Modifier.align(Alignment.BottomStart).padding(start = start, bottom = bottom + railBottomRoom(), end = 20.dp).onGloballyPositioned { onTextBounds(it.boundsInRoot()) }) {
             Box(Modifier.graphicsLayer { alpha = 1f - wallSink() }) { words() }
             Spacer(Modifier.height(18.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {

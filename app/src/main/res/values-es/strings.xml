@@ -2670,6 +2670,8 @@
     <string name="stores_resume">Reanudar</string>
     <string name="stores_refresh">Actualizar</string>
     <string name="stores_sort">Ordenar</string>
+    <string name="setup_floating_tabs">Pestañas flotantes</string>
+    <string name="setup_floating_tabs_hint">La barra de pestañas flota sobre la página como una cápsula esmerilada y las páginas se desplazan por detrás.</string>
     <string name="setup_rail_labels">Etiquetas de la barra lateral</string>
     <string name="setup_rail_labels_hint">Muestra los nombres debajo de los iconos de la barra lateral. Desactívalo para una barra lateral más estrecha.</string>
     <string name="setup_agent_pet">Mascota del agente</string>
