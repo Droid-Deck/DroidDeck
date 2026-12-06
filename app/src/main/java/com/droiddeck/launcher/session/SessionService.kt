@@ -112,6 +112,8 @@ class SessionService : Service() {
     private var suspendOperationPending = false
     private var pipTask = false
     private var suspendAttemptFailed = false
+    private val resumeRecovery = SuspendRecovery()
+    private val retryResume = Runnable { updateSuspendPolicy() }
     private var freezePending = false
     private var freezeCancelled = false
     private var pendingSteamGameId: String? = null
@@ -277,7 +279,7 @@ class SessionService : Service() {
             }
             ACTION_XR_ACTIVITY_VISIBLE -> {
                 xrActivityVisible = true
-                resumeSession(panelVisible = false)
+                resumeSession(panelVisible = false, restartRecovery = false)
                 return START_NOT_STICKY
             }
             ACTION_XR_ACTIVITY_HIDDEN -> {
@@ -381,6 +383,8 @@ class SessionService : Service() {
         suspendOperationPending = false
         freezePending = false
         suspendAttemptFailed = false
+        resumeRecovery.reset()
+        mainHandler.removeCallbacks(retryResume)
         suspendController = null
         SessionState.micAvailable = false
         SessionState.micEnabled = false
@@ -978,7 +982,7 @@ class SessionService : Service() {
                         SessionEvents.record("session.paged_out", mapOf(
                             "processes" to processes, "unacknowledged" to unacknowledged, "residentMb" to residentKb / 1024,
                             "swapMb" to swapKb / 1024, "swapBeforeMb" to swapBeforeKb / 1024, "ms" to millis,
-                        ))
+                        ), sessionDir)
                     }
                 },
                 pagedIn = { processes, swapKb, swapBeforeKb, availableKb, millis ->
@@ -991,7 +995,27 @@ class SessionService : Service() {
                         SessionEvents.record("session.paged_in", mapOf(
                             "processes" to processes, "swapMb" to swapKb / 1024, "swapBeforeMb" to swapBeforeKb / 1024,
                             "availableMb" to availableKb / 1024, "ms" to millis,
-                        ))
+                        ), sessionDir)
+                    }
+                },
+                spilled = { processes, spilledKb, residentKb, millis ->
+                    Log.i(TAG, "wrote $processes processes to storage in $millis ms: ${spilledKb / 1024} MB, " +
+                        "resident ${residentKb / 1024} MB")
+                    mainHandler.post {
+                        SessionEvents.record("session.spilled", mapOf(
+                            "processes" to processes, "spilledMb" to spilledKb / 1024, "residentMb" to residentKb / 1024,
+                            "ms" to millis,
+                        ), sessionDir)
+                    }
+                },
+                restored = { processes, unacknowledged, residentKb, millis ->
+                    Log.i(TAG, "restored $processes processes ($unacknowledged unacknowledged) from storage in $millis ms: " +
+                        "resident ${residentKb / 1024} MB")
+                    mainHandler.post {
+                        SessionEvents.record("session.restored", mapOf(
+                            "processes" to processes, "unacknowledged" to unacknowledged,
+                            "residentMb" to residentKb / 1024, "ms" to millis,
+                        ), sessionDir)
                     }
                 },
             )
@@ -1771,7 +1795,7 @@ class SessionService : Service() {
             return
         }
         if (SessionState.suspended) {
-            resumeSession()
+            resumeSession(restartRecovery = false)
             mainHandler.postDelayed(flushSteamGame, GAME_LAUNCH_RETRY_MS)
             return
         }
@@ -1940,8 +1964,10 @@ class SessionService : Service() {
     private fun steamGameRunning(gameId: String): Boolean =
         SteamGameProcess.running(gameId)
 
-    private fun resumeSession(panelVisible: Boolean = true) {
-        if (SessionState.suspended) SessionState.resumeRequested = true
+    private fun resumeSession(panelVisible: Boolean = true, restartRecovery: Boolean = true) {
+        if (SessionState.suspended && (restartRecovery || resumeRecovery.due(SystemClock.elapsedRealtime()))) {
+            SessionState.resumeRequested = true
+        }
         if (panelVisible) activityVisible = true
         screenOn = readScreenOn()
         manualPauseRequested = false
@@ -1952,6 +1978,7 @@ class SessionService : Service() {
         completeNativeSleep()
         completeSteamSleep()
         suspendAttemptFailed = false
+        if (restartRecovery) resumeRecovery.reset()
         updateSuspendPolicy()
     }
 
@@ -2170,7 +2197,12 @@ class SessionService : Service() {
             controller.cancelFreeze()
         }
         if (shouldSuspend && SessionState.suspended && !suspendOperationPending) SessionState.resumeRequested = false
-        if (suspendOperationPending || suspendAttemptFailed || shouldSuspend == SessionState.suspended) return
+        // A session still held after a failed suspend or resume is released by paced resumes, whatever clears or
+        // sets the latch; only an explicit resume (resumeSession) restarts the pacing.
+        val held = SessionState.suspended && SessionState.resumeFailed && !shouldSuspend
+        if (!suspendOperationPending && resumeRecovery.holds(held, SystemClock.elapsedRealtime())) return
+        val recovering = suspendAttemptFailed && held
+        if (suspendOperationPending || (suspendAttemptFailed && !recovering) || shouldSuspend == SessionState.suspended) return
         val gen = sessionGen
         suspendOperationPending = true
         SessionEvents.record(if (shouldSuspend) "session.suspend_requested" else "session.resume_requested", mapOf(
@@ -2185,9 +2217,9 @@ class SessionService : Service() {
             freezeCancelled = false
             val freezeSteamToken = steamSleepToken
             val freezeNativeToken = nativeSleepToken
-            controller.freeze(
-                pageOut = steamSleepToken != null || nativeSleepToken != null || !activityVisible || !screenOn,
-            ) { success ->
+            val pageOut = steamSleepToken != null || nativeSleepToken != null || !activityVisible || !screenOn
+            controller.freeze(pageOut = pageOut, spill = pageOut && SessionPrefs.diskSpill(this)) { success ->
+                val rollbackPending = !success && controller.rollbackPending
                 mainHandler.post {
                     if (gen != sessionGen || !SessionState.running) return@post
                     SessionState.suspending = false
@@ -2196,6 +2228,7 @@ class SessionService : Service() {
                     if (success) {
                         SessionState.suspended = true
                         SessionState.resumeFailed = false
+                        resumeRecovery.reset()
                         SessionEvents.transition(SessionPhase.SUSPENDED, "session.suspended")
                         releaseLocks()
                         refreshNotification()
@@ -2210,6 +2243,12 @@ class SessionService : Service() {
                             SessionState.manualPause = false
                             Log.w(TAG, "could not confirm that the session stopped")
                         }
+                        // Some processes are still held: only a resume can release them.
+                        if (rollbackPending) {
+                            SessionState.suspended = true
+                            SessionState.resumeFailed = true
+                            Log.w(TAG, "could not return the session to running after the suspend failed")
+                        }
                     }
                     updateSuspendPolicy()
                 }
@@ -2218,6 +2257,8 @@ class SessionService : Service() {
             acquireLocks()
             SessionState.resuming = true
             controller.resume { success ->
+                // A loss with another spill still reading back is retried for that one; the loss is kept.
+                val lost = !success && controller.guestLost && !controller.restoreOutstanding
                 mainHandler.post {
                     if (gen != sessionGen || !SessionState.running) return@post
                     suspendOperationPending = false
@@ -2226,13 +2267,28 @@ class SessionService : Service() {
                     if (success) {
                         SessionState.suspended = false
                         SessionState.resumeFailed = false
+                        suspendAttemptFailed = false
+                        resumeRecovery.reset()
+                        mainHandler.removeCallbacks(retryResume)
                         SessionEvents.transition(SessionEvents.resumePhase(), "session.resumed")
+                        refreshNotification()
+                    } else if (lost) {
+                        // Everything was continued, but a game ended without its memory back: no retry restores
+                        // it, and the failure stays reported.
+                        SessionState.suspended = false
+                        SessionState.resumeFailures++
+                        SessionState.resumeFailed = true
+                        resumeRecovery.reset()
+                        mainHandler.removeCallbacks(retryResume)
+                        SessionEvents.transition(SessionEvents.resumePhase(), "session.resume_lost_guest")
+                        Log.w(TAG, "a game ended before its memory was read back from storage")
                         refreshNotification()
                     } else {
                         suspendAttemptFailed = true
                         SessionState.resumeFailures++
                         SessionState.resumeFailed = true
                         Log.w(TAG, "could not confirm that the session resumed")
+                        resumeRecovery.failed(SystemClock.elapsedRealtime())?.let { mainHandler.postDelayed(retryResume, it) }
                     }
                     updateSuspendPolicy()
                 }
