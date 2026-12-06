@@ -10,6 +10,17 @@ add_subdirectory(adrenotools)
 
 add_subdirectory(thirdparty/dxbc)
 
+# Pin ZeroFG to a fixed revision instead of vendoring thousands of generated shader lines.
+include(FetchContent)
+set(ZEROFG_VULKAN_HEADERS_DIR "${CMAKE_SYSROOT}/usr/include" CACHE PATH "" FORCE)
+set(ZEROFG_PREBUILT_SHADERS ON CACHE STRING "" FORCE)
+FetchContent_Declare(zerofg
+    GIT_REPOSITORY https://github.com/hy300leosquizz-ctrl/ZeroFG.git
+    GIT_TAG e6ca7ef9f9765db89847b6d8eed352e458f1a8bb
+    GIT_PROGRESS TRUE
+)
+FetchContent_MakeAvailable(zerofg)
+
 set(DDFG_UPSTREAM "v0.3.0")
 set(DDFG_CHAIN_SRC
         framegen/ddfg/framegen.cpp
@@ -39,6 +50,12 @@ target_link_libraries(deviceinfo dl)
 add_library(gpuclock SHARED gpuclock/kgsl_clock.c gpuclock/kgsl_busy.c)
 
 add_library(termux SHARED termux/termux.c)
+
+# An executable packaged as a library: the only place a targetSdk 29+ app may execute files from.
+add_library(ddexec SHARED ddexec/ddexec.c)
+target_compile_options(ddexec PRIVATE -O2 -ffreestanding -fno-builtin -fno-stack-protector -fno-asynchronous-unwind-tables)
+target_link_options(ddexec PRIVATE -nostdlib -Wl,-e,_start -Wl,-z,noexecstack -Wl,--no-undefined -Wl,-Bsymbolic
+    -Wl,-z,max-page-size=16384)
 
 add_library(ddvenc SHARED venc/venc_server.cpp)
 target_compile_features(ddvenc PRIVATE cxx_std_17)

@@ -85,9 +85,9 @@ class DesktopUninstallTest {
                             ), FrontEndActions(
                                 onPlay = {}, onPlayDesktopUi = {}, onSteamGame = {}, onDesktop = {}, onEmulator = {}, onRom = {}, onResume = {},
                                 onSteamSettings = {}, onDesktopSettings = {}, onInstallPackage = {}, onRemovePackage = {},
-                                onRuntime = {}, onFrameGenPick = {}, onImportLossless = {}, onProtons = {}, onComponents = {},
+                                onRuntime = {}, onFrameGenPick = {}, onProtons = {}, onComponents = {},
                                 onPerformance = {}, onRoms = {}, onFiles = {}, onLogs = {}, onOffline = {},
-                                onWirelessAdbPair = { _, _, _, _ -> }, onWirelessAdbApply = { _, _, _, _ -> },
+                                
                                 onSetPhantomProcessLimit = { _, _ -> }, onRemoveDesktop = { removals++ },
                             ), Modifier.fillMaxSize(), onSelect = {})
                             StepsLayer(Offset.Zero)

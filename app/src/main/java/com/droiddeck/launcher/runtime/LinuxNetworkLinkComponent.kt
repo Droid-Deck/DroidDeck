@@ -106,13 +106,15 @@ class LinuxNetworkLinkComponent(
                 synchronized(lock) { writeNetworkState(currentProperties, currentCapabilities) }
             }
         }
-        appContext.registerReceiver(receiver, IntentFilter().apply {
+        val wifiFilter = IntentFilter().apply {
             addAction(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION)
             addAction(WifiManager.RSSI_CHANGED_ACTION)
             addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
             addAction(WifiManager.NETWORK_STATE_CHANGED_ACTION)
             addAction(LocationManager.MODE_CHANGED_ACTION)
-        })
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 33) appContext.registerReceiver(receiver, wifiFilter, Context.RECEIVER_NOT_EXPORTED)
+        else appContext.registerReceiver(receiver, wifiFilter)
         wifiReceiver = receiver
         scanRequestStamp = File(rootDir, "etc/droiddeck-wifi-scan-request").lastModified()
         scanHandler.post(scanRequests)
@@ -157,9 +159,7 @@ class LinuxNetworkLinkComponent(
         synchronized(lock) {
             try {
                 file.parentFile?.mkdirs()
-                val staged = File(file.path + ".staged")
-                staged.writeText(describe(properties, capabilities))
-                if (!staged.renameTo(file)) throw IOException("Could not replace $file")
+                replace(file, describe(properties, capabilities))
             } catch (e: IOException) {
                 Log.w(TAG, "Could not publish the network link", e)
             }
@@ -241,9 +241,7 @@ class LinuxNetworkLinkComponent(
         }
         try {
             val file = File(rootDir, "etc/droiddeck-network.json")
-            val staged = File(file.path + ".staged")
-            staged.writeText(state.toString())
-            if (!staged.renameTo(file)) throw IOException("Could not replace network state")
+            replace(file, state.toString())
         } catch (e: IOException) {
             Log.w(TAG, "Could not publish the network state", e)
         }
@@ -272,6 +270,22 @@ class LinuxNetworkLinkComponent(
         return Pair(servers.sortedWith(order), gateways.sortedWith(order))
     }
 
+    /**
+     * Writes [text] to [file] through a staged copy. The copy is synced before the rename, or a
+     * crash or power cut can keep the rename and lose the data, leaving a file of NUL bytes.
+     */
+    private fun replace(file: File, text: String) {
+        synchronized(WRITES) {
+            if (runCatching { file.isFile && file.readText() == text }.getOrDefault(false)) return
+            val staged = File(file.path + ".staged")
+            java.io.FileOutputStream(staged).use { out ->
+                out.write(text.toByteArray())
+                out.fd.sync()
+            }
+            if (!staged.renameTo(file)) throw IOException("Could not replace $file")
+        }
+    }
+
     private fun writeResolver(properties: LinkProperties?) {
         val own = properties?.dnsServers.orEmpty()
             .filter { !it.isLinkLocalAddress && !it.isLoopbackAddress && !it.isAnyLocalAddress }
@@ -286,13 +300,11 @@ class LinuxNetworkLinkComponent(
         }
         try {
             val etc = File(rootDir, "etc")
-            val staged = File(etc, "resolv.conf.staged")
-            staged.writeText(text)
-            if (!staged.renameTo(File(etc, "resolv.conf"))) throw IOException("Could not replace resolv.conf")
+            replace(File(etc, "resolv.conf"), text)
             val hosts = File(etc, "hosts")
-            if (!hosts.isFile || !hosts.readText().contains("localhost")) {
-                hosts.writeText("127.0.0.1 localhost\n::1 localhost\n")
-            }
+            val existing = if (hosts.isFile) hosts.readText() else null
+            val wanted = hostsText(existing)
+            if (wanted != existing) replace(hosts, wanted)
             Log.i(TAG, "resolver: " + servers.joinToString(" "))
         } catch (e: IOException) {
             Log.w(TAG, "Could not write the resolver", e)
@@ -324,6 +336,44 @@ class LinuxNetworkLinkComponent(
         seededMac { Settings.Secure.getString(appContext.contentResolver, Settings.Secure.ANDROID_ID) }
 
     companion object {
+        private val WRITES = Any()
+
+        private const val HOSTS_BLOCK_START = "# DroidDeck: Unity telemetry is refused (start)"
+        private const val HOSTS_BLOCK_END = "# DroidDeck: Unity telemetry is refused (end)"
+
+        // Unity 5's player seeds its bundled OpenSSL before its first HTTPS request, and that code jumps
+        // to a bad address under FEX (Windlands, 428370). Refusing these telemetry hosts makes the request
+        // fail before TLS starts; the games run without them.
+        internal val UNITY_TELEMETRY_HOSTS = listOf(
+            "config.uca.cloud.unity3d.com", "api.uca.cloud.unity3d.com", "cdp.cloud.unity3d.com",
+            "stats.unity3d.com", "perf-events.cloud.unity3d.com",
+        )
+
+        internal fun hostsText(existing: String?): String {
+            val kept = mutableListOf<String>()
+            var block: MutableList<String>? = null
+            for (line in existing.orEmpty().lines()) {
+                when {
+                    line == HOSTS_BLOCK_START -> {
+                        block?.let(kept::addAll)
+                        block = mutableListOf()
+                    }
+                    line == HOSTS_BLOCK_END -> block = null
+                    block != null -> block!!.add(line)
+                    else -> kept.add(line)
+                }
+            }
+            block?.let(kept::addAll)
+            kept.removeAll { it.isBlank() }
+            return buildString {
+                if (kept.none { it.substringBefore('#').contains("localhost") }) append("127.0.0.1 localhost\n::1 localhost\n")
+                kept.forEach { append(it).append('\n') }
+                append(HOSTS_BLOCK_START).append('\n')
+                append("0.0.0.0 ").append(UNITY_TELEMETRY_HOSTS.joinToString(" ")).append('\n')
+                append(HOSTS_BLOCK_END).append('\n')
+            }
+        }
+
         internal fun gateways(properties: LinkProperties?, capabilities: NetworkCapabilities?): List<InetAddress> =
             listOf(Inet4Address::class.java, Inet6Address::class.java).mapNotNull { family ->
                 properties?.routes.orEmpty()

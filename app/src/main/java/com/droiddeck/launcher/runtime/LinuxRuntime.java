@@ -2,6 +2,7 @@ package com.droiddeck.launcher.runtime;
 
 import com.droiddeck.launcher.core.AddonPack;
 import android.content.Context;
+import android.os.Build;
 import android.os.Process;
 import android.system.ErrnoException;
 import android.system.Os;
@@ -77,7 +78,18 @@ public final class LinuxRuntime {
     }
 
     private static boolean rootfsProotReady(Context context) {
-        return rootfsProot(context).isFile() && rootfsLoader(context).isFile();
+        return Build.VERSION.SDK_INT < 29 && rootfsProot(context).isFile() && rootfsLoader(context).isFile();
+    }
+
+    /** proot execs its loader, and targetSdk 29+ may exec only the APK's libraries, which hold the pack's matching loader. */
+    public static boolean stockProotAllowed(Context context) {
+        return Build.VERSION.SDK_INT < 29 && SessionPrefs.allowStockProot(context);
+    }
+
+    /** Android 10+ refuses to execute files from app data for targetSdk 29+, but executes the APK's extracted libraries. */
+    private static File bundledLoader(Context context) {
+        File file = new File(context.getApplicationInfo().nativeLibraryDir, "libproot-loader.so");
+        return file.isFile() ? file : null;
     }
 
     public static boolean patchedProot(Context context) {
@@ -86,22 +98,21 @@ public final class LinuxRuntime {
 
     public static File prootBinary(Context context) {
         if (AddonPack.PROOT.installed(context)) return AddonPack.PROOT.file(context, "libproot.so");
-        if (SessionPrefs.allowStockProot(context)) return rootfsProot(context);
+        if (stockProotAllowed(context)) return rootfsProot(context);
         return AddonPack.PROOT.file(context, "libproot.so");
     }
 
     public static File prootLoader(Context context) {
-        if (AddonPack.PROOT.installed(context)) return AddonPack.PROOT.file(context, "libproot-loader.so");
-        if (SessionPrefs.allowStockProot(context)) return rootfsLoader(context);
-        return AddonPack.PROOT.file(context, "libproot-loader.so");
+        File bundled = bundledLoader(context);
+        if (AddonPack.PROOT.installed(context)) return bundled != null ? bundled : AddonPack.PROOT.file(context, "libproot-loader.so");
+        if (stockProotAllowed(context)) return rootfsLoader(context);
+        return bundled != null ? bundled : AddonPack.PROOT.file(context, "libproot-loader.so");
     }
 
     public static String prootSource(Context context) {
         File bin = prootBinary(context);
         if (!bin.isFile()) return PROOT_MISSING;
-        if (AddonPack.PROOT.installed(context)
-                && bin.getPath().equals(AddonPack.PROOT.file(context, "libproot.so").getPath())) return PROOT_PACK;
-        return PROOT_ROOTFS;
+        return patchedProot(context) && !bin.equals(rootfsProot(context)) ? PROOT_PACK : PROOT_ROOTFS;
     }
 
     public static String prootLibraryPath(Context context) {
@@ -139,15 +150,26 @@ public final class LinuxRuntime {
     public static List<String> command(Context context, File sessionRoot, File runtimeDir,
                                        File externalStorage, List<String> extraBinds,
                                        List<String> guestCommand) {
+        return command(context, sessionRoot, runtimeDir, externalStorage, extraBinds, guestCommand, false);
+    }
+
+    public static List<String> command(Context context, File sessionRoot, File runtimeDir,
+                                       File externalStorage, List<String> extraBinds,
+                                       List<String> guestCommand, boolean fakeRoot) {
         File root = rootDir(context);
         List<String> binds = binds(context, sessionRoot, runtimeDir, externalStorage, extraBinds);
         if (sessionRoot != null) lastBinds = binds;
-        return commandWithBinds(context, root, binds, guestCommand);
+        return commandWithBinds(context, root, binds, guestCommand, fakeRoot);
     }
 
     public static List<String> commandWithBinds(Context context, File root, List<String> binds,
                                                 List<String> guestCommand) {
-        List<String> cmd = prootPrefix(context, root, "/root");
+        return commandWithBinds(context, root, binds, guestCommand, false);
+    }
+
+    public static List<String> commandWithBinds(Context context, File root, List<String> binds,
+                                                List<String> guestCommand, boolean fakeRoot) {
+        List<String> cmd = fakeRoot ? rootPrefix(context, root, "/root") : prootPrefix(context, root, "/root");
         for (String spec : binds) bind(cmd, spec);
         cmd.addAll(guestCommand);
         return cmd;
@@ -155,19 +177,36 @@ public final class LinuxRuntime {
 
     private static volatile List<String> lastBinds;
 
+    /** The mounts of a session started without proot, which sandboxes and root helpers see too. */
+    public static void rememberSessionBinds(List<String> binds) {
+        lastBinds = binds;
+    }
+
     public static List<String> lastBinds(Context context) {
         List<String> binds = lastBinds;
         if (binds != null) return binds;
-        return binds(context, null, null, android.os.Environment.getExternalStorageDirectory(), null);
+        return binds(context, null, null, sharedStorage(context), null);
+    }
+
+    /** The phone's shared storage, or null when it should stay out of the container. */
+    public static File sharedStorage(Context context) {
+        return SessionPrefs.mountSharedStorage(context) ? android.os.Environment.getExternalStorageDirectory() : null;
     }
 
     public static List<String> prootPrefix(Context context, File root, String cwd) {
         return prootPrefix(context, root, cwd, false);
     }
 
+    public static List<String> rootPrefix(Context context, File root, String cwd) {
+        List<String> cmd = prootPrefix(context, root, cwd, true);
+        cmd.add("--link2symlink");
+        return cmd;
+    }
+
     public static List<String> prootPrefix(Context context, File root, String cwd, boolean fakeRoot) {
+        NativeGuest.relinkAfterProot(root);
         List<String> cmd = new ArrayList<>();
-        cmd.add(prootBinary(context).getPath());
+        cmd.addAll(com.droiddeck.launcher.core.HostProcess.dataExecutable(prootBinary(context).getPath()));
         cmd.add("--kill-on-exit");
         cmd.add("--kernel-release=" + guestUtsname(SessionPrefs.guestHostname(context)));
         int uid = Process.myUid();
@@ -209,7 +248,7 @@ public final class LinuxRuntime {
         // A kernel that refuses to list /sys/class/thermal (Pixel 10, Android 17) made mangoapp abort
         // at start ("filesystem_error ... Permission denied: '/sys/class/thermal/'") until its
         // wrapper gave up: it lists the directory for CPU temperatures. Empty there instead.
-        if (new File("/sys/class/thermal").list() == null) bind(cmd, new File(root, "etc/droiddeck/empty").getPath() + ":/sys/class/thermal");
+        if (new File("/sys/class/thermal").list() == null) bind(cmd, new File(root, LegacyNames.NO_THERMAL).getPath() + ":/sys/class/thermal");
         bind(cmd, context.getFilesDir().getPath());
         bind(cmd, context.getCacheDir().getPath());
         bind(cmd, liveDir(context).getPath());
@@ -306,7 +345,17 @@ public final class LinuxRuntime {
 
     private static boolean unreadablePciDevice() {
         File[] devices = new File("/sys/bus/pci/devices").listFiles();
-        if (devices == null) return false;
+        if (devices == null) {
+            // The directory is there but the app may not list it (Android 13 on the AYN Thor): libpci then
+            // aborts the whole program with "Cannot open /sys/bus/pci/devices", which Chromium's GPU
+            // initialisation runs into. Not there at all (no PCI bus) is fine as it is.
+            try {
+                android.system.Os.stat("/sys/bus/pci/devices");
+                return true;
+            } catch (android.system.ErrnoException e) {
+                return e.errno == android.system.OsConstants.EACCES;
+            }
+        }
         for (File device : devices) {
             if (!new File(device, "vendor").canRead()) return true;
         }
@@ -468,7 +517,7 @@ public final class LinuxRuntime {
     public static List<File> cpuTempZones() {
         java.util.Map<String, String> replaced = replacedZoneTypes();
         List<File> zones = new ArrayList<>();
-        for (java.util.Map.Entry<String, File> zone : new java.util.TreeMap<>(thermalZones()).entrySet()) {
+        for (java.util.Map.Entry<String, File> zone : thermalZones().entrySet()) {
             String type = zone.getKey();
             if (type.contains("cpu") && !type.contains("gpu") && !replaced.containsKey(zone.getValue().getName())) {
                 zones.add(zone.getValue());
@@ -511,23 +560,31 @@ public final class LinuxRuntime {
     private static String thermalZone(String sensor) {
         java.util.Map<String, File> zones = thermalZones();
         File zone = zones.get(sensor);
-        for (java.util.Map.Entry<String, File> e : new java.util.TreeMap<>(zones).entrySet()) {
+        for (java.util.Map.Entry<String, File> e : zones.entrySet()) {
             if (zone == null && e.getKey().contains(sensor)) zone = e.getValue();
         }
         return zone != null ? new File(zone, "temp").getPath() : null;
     }
 
-    private static java.util.Map<String, File> thermalZones() {
+    private static volatile java.util.SortedMap<String, File> thermalZoneTypes;
+
+    private static java.util.SortedMap<String, File> thermalZones() {
+        java.util.SortedMap<String, File> known = thermalZoneTypes;
+        if (known != null) return known;
         java.util.Map<String, File> byType = new java.util.HashMap<>();
         File[] zones = new File("/sys/class/thermal").listFiles((dir, n) -> n.startsWith("thermal_zone"));
-        if (zones == null) return byType;
+        if (zones == null) return java.util.Collections.emptySortedMap();
+        boolean complete = true;
         for (File zone : zones) {
             try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader(new File(zone, "type")))) {
                 byType.putIfAbsent(String.valueOf(r.readLine()).trim().toLowerCase(java.util.Locale.ROOT), zone);
-            } catch (IOException ignored) {
+            } catch (IOException e) {
+                complete = false;
             }
         }
-        return byType;
+        java.util.SortedMap<String, File> sorted = java.util.Collections.unmodifiableSortedMap(new java.util.TreeMap<>(byType));
+        if (complete && !sorted.isEmpty()) thermalZoneTypes = sorted;
+        return sorted;
     }
 
     private static void bindSystemFonts(List<String> cmd, File root) {

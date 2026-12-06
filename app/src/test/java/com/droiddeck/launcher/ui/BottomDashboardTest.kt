@@ -16,7 +16,7 @@ class BottomDashboardTest {
     }
 
     @Test fun withNothingPickedTheStatsOpen() {
-        val ids = listOf("telemetry", "downloads", "notifications", "screenshots", "chat")
+        val ids = listOf("telemetry", "downloads", "screenshots", "chat")
         assertEquals("telemetry", pickBottomPage(null, ids))
         assertEquals("telemetry", pickBottomPage("gone", ids))
         assertEquals("chat", pickBottomPage("chat", ids))
@@ -27,6 +27,11 @@ class BottomDashboardTest {
     @Test fun aGameStartShowsTheInGameStats() {
         assertEquals("telemetry", pageForGameStart(listOf("telemetry", "downloads", "chat")))
         assertNull(pageForGameStart(listOf("downloads", "chat")))
+    }
+
+    @Test fun aGameStartShowsThePageLastPickedForThatGame() {
+        assertEquals("chat", pageForGameStart(listOf("telemetry", "downloads", "chat"), "chat"))
+        assertEquals("telemetry", pageForGameStart(listOf("telemetry", "downloads"), "chat"))
     }
 }
 

@@ -21,7 +21,7 @@ enum class InputControl(val id: String, val label: String, val dimensions: Int =
     }
 }
 
-enum class InputCommand { MENU, KEYBOARD, STEAM, QUICK_ACCESS }
+enum class InputCommand { MENU, KEYBOARD, STEAM, QUICK_ACCESS, GAME_ZOOM_IN, GAME_ZOOM_OUT }
 
 sealed interface InputAction {
     data class Native(val target: InputControl? = null) : InputAction
@@ -52,6 +52,16 @@ data class InputProfile(
 
     fun elementClickAction(role: InputRole, element: InputSurfaceElement): InputAction = clicks[role]?.get(element.id)
         ?: defaultElementClick(element, elementAction(role, element.id, element.control)) { action(role, it) }
+
+    fun showsLeftMouseButton(role: InputRole, shown: List<InputSurfaceElement>, stock: InputProfile): Boolean = shown.any { element ->
+        val action = elementAction(role, element.id, element.control).takeIf {
+            elements[role]?.get(element.id) != stock.elements[role]?.get(element.id) || it != stock.elementAction(role, element.id, element.control)
+        }
+        val click = elementClickAction(role, element).takeIf {
+            clicks[role]?.get(element.id) != stock.clicks[role]?.get(element.id) || it != stock.elementClickAction(role, element)
+        }
+        listOfNotNull(action, click).any { it is InputAction.MouseButton && it.code == PointerGestures.BTN_LEFT }
+    }
 
     companion object {
         const val GAME = "game"

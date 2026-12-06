@@ -2,10 +2,12 @@
 #include "vk_present.h"
 #include "vk_loader.h"
 #include "vk_external_image_sync.h"
+#include "vk_linear_dmabuf.h"
 #include "sc_layer.h"
 #include "effects_chain.h"
 #include "cardboard.h"
 #include "framegen_bridge.h"
+#include "framegen_zerofg.h"
 #include "hdr_compose.h"
 #include "blend_pass.h"
 #include "gpu_busy.h"
@@ -13,11 +15,14 @@
 #include "quest_device.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 #include <string.h>
 #include <sys/system_properties.h>
 #include <unistd.h>
 #include <errno.h>
 #include <poll.h>
+#include <linux/sync_file.h>
+#include <sys/ioctl.h>
 #include <time.h>
 #include <pthread.h>
 #include <stdarg.h>
@@ -28,6 +33,15 @@
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
 #define LOGE(...) droiddeck_log("error", __VA_ARGS__)
 #define MOD_INVALID VKP_MOD_INVALID
+
+enum vkp_image_source {
+    VKP_IMAGE_SOURCE_NONE = 0,
+    VKP_IMAGE_SOURCE_DMABUF,
+    VKP_IMAGE_SOURCE_AHB_WLEGL,
+    VKP_IMAGE_SOURCE_AHB_SOURCE,
+    VKP_IMAGE_SOURCE_AHB_TARGET,
+    VKP_IMAGE_SOURCE_SHM
+};
 
 struct vkp_image {
     VkImage image;
@@ -41,12 +55,65 @@ struct vkp_image {
     VkFormat fmt;
     int sampled;
     AHardwareBuffer *android_buffer;
+    int staged;
+    VkBuffer linear_buf;
+    VkDeviceMemory linear_mem;
+    VkBufferImageCopy linear_copy;
+    enum vkp_image_source source_type;
+    int source_fd;
+    uint32_t source_drm_format, source_stride, source_offset;
+    uint64_t source_modifier;
+    uint8_t *recovery_pixels;
+    struct vkp_image *next;
 };
+
+static struct vkp_image *g_client_images;
+static struct vkp_image *g_rb;
+static int g_recovery_attempted;
+
+static void image_register(struct vkp_image *img) {
+    if (!img) return;
+    img->next = g_client_images;
+    g_client_images = img;
+}
+
+static void image_unregister(struct vkp_image *img) {
+    struct vkp_image **p = &g_client_images;
+    while (*p && *p != img) p = &(*p)->next;
+    if (*p) *p = img->next;
+    if (img) img->next = NULL;
+}
+
+static void image_track_dmabuf(struct vkp_image *img, int fd, uint32_t drm_format,
+                               uint64_t modifier, uint32_t stride, uint32_t offset) {
+    img->source_fd = dup(fd);
+    img->source_type = img->source_fd >= 0 ? VKP_IMAGE_SOURCE_DMABUF : VKP_IMAGE_SOURCE_NONE;
+    img->source_drm_format = drm_format;
+    img->source_modifier = modifier;
+    img->source_stride = stride;
+    img->source_offset = offset;
+    image_register(img);
+    if (img->source_type == VKP_IMAGE_SOURCE_NONE)
+        droiddeck_log("gpu", "device recovery unavailable for one DMA-BUF: source FD could not be retained");
+}
+
+static void image_track_ahb(struct vkp_image *img, AHardwareBuffer *buffer,
+                            enum vkp_image_source source_type) {
+    AHardwareBuffer_acquire(buffer);
+    img->android_buffer = buffer;
+    img->source_type = source_type;
+    image_register(img);
+}
+
+static void destroy_image_objects(struct vkp_image *img);
 
 static ANativeWindow *g_window;
 static int g_ahb_import;
+static int g_drm_modifiers;
 static char *g_driver_path, *g_library_name, *g_native_lib_dir;
+static int g_allow_driver_fallback;
 static int g_dev_state;
+static int dev_init(void);
 static void device_lost(const char *where);
 static const char *vk_result_name(VkResult r);
 
@@ -97,7 +164,9 @@ static uint32_t g_qfam;
 static VkCommandPool g_pool;
 #define MAX_PRESENTS (1 + VKP_FG_MAX_GENERATIONS)
 static VkCommandBuffer g_cmds[MAX_PRESENTS];
-static VkSemaphore g_acqs[MAX_PRESENTS], g_rnds[MAX_PRESENTS];
+static VkSemaphore g_acqs[MAX_PRESENTS];
+static VkSemaphore *g_rnds;
+static uint32_t g_rnd_count;
 static VkFence g_fence;
 static int g_swap_extra;
 #define SCENE_FMT VK_FORMAT_R8G8B8A8_UNORM
@@ -166,6 +235,16 @@ static VkResult timed_wait(VkFence fence, uint64_t timeout) {
         return g_dev_state == -2 ? VK_ERROR_DEVICE_LOST : VK_ERROR_UNKNOWN;
     int64_t t0 = perf_now();
     VkResult r = g_vk.WaitForFences(g_dev, 1, &fence, VK_TRUE, timeout);
+    if (r == VK_TIMEOUT) {
+        droiddeck_log("gpu", "GPU fence delayed: retaining frame resources until completion");
+        /* A scheduling delay does not invalidate the device. Keep this submission's
+         * resources and call stack alive, as the main render path already does. */
+        do {
+            r = g_vk.WaitForFences(g_dev, 1, &fence, VK_TRUE, UINT64_MAX);
+        } while (r == VK_TIMEOUT);
+        if (r == VK_SUCCESS)
+            droiddeck_log("gpu", "GPU fence completed: continuing presentation");
+    }
     perf_add(&g_perf.wait_ns, &g_perf.wait_max_ns, &g_perf.waits, perf_now() - t0);
     if (r != VK_SUCCESS && r != VK_ERROR_DEVICE_LOST)
         quarantine_pending_work(r, "fence wait");
@@ -204,16 +283,19 @@ static pthread_cond_t g_req_condition = PTHREAD_COND_INITIALIZER;
 
 
 static volatile int g_mode = VKP_MODE_STRETCH, g_align = VKP_ALIGN_CENTER;
+static volatile float g_zoom = 1.0f;
 
 static struct {
     int scene_w, scene_h, out_w, out_h, mode, align;
     float kx, ky, off_x, off_y;
+    float base_kx, base_ky, base_off_x, base_off_y, zoom;
     int rx, ry, rw, rh;
     int valid;
 } g_map;
+static pthread_mutex_t g_map_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_game_picture_lock = PTHREAD_MUTEX_INITIALIZER;
 static float g_game_picture_rect[4];
-static int g_game_picture_top;
+static int g_game_picture_placed;
 
 static int64_t g_swap_retry_at_ns;
 static int g_swap_fail_logged;
@@ -250,14 +332,48 @@ void vk_present_set_driver(const char *driver_path, const char *library_name,
     g_native_lib_dir = native_lib_dir ? strdup(native_lib_dir) : NULL;
 }
 
+void vk_present_set_driver_fallback(int allow) { g_allow_driver_fallback = allow; }
+
 static void reset_sync(void) {
     VkSemaphoreCreateInfo semci = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
     for (int k = 0; k < MAX_PRESENTS; k++) {
         if (g_acqs[k]) g_vk.DestroySemaphore(g_dev, g_acqs[k], NULL);
-        if (g_rnds[k]) g_vk.DestroySemaphore(g_dev, g_rnds[k], NULL);
-        g_vk.CreateSemaphore(g_dev, &semci, NULL, &g_acqs[k]);
-        g_vk.CreateSemaphore(g_dev, &semci, NULL, &g_rnds[k]);
+        g_acqs[k] = VK_NULL_HANDLE;
+        if (g_vk.CreateSemaphore(g_dev, &semci, NULL, &g_acqs[k]) != VK_SUCCESS)
+            droiddeck_log("error", "present: failed to recreate acquire semaphore %d", k);
     }
+}
+
+static void destroy_present_semaphores(void) {
+    if (g_dev && g_vk.DestroySemaphore) {
+        for (uint32_t i = 0; i < g_rnd_count; i++)
+            if (g_rnds[i]) g_vk.DestroySemaphore(g_dev, g_rnds[i], NULL);
+    }
+    free(g_rnds);
+    g_rnds = NULL;
+    g_rnd_count = 0;
+}
+
+static int create_present_semaphores(void) {
+    if (!g_nimg) return -1;
+    VkSemaphore *sems = calloc(g_nimg, sizeof(*sems));
+    if (!sems) return -1;
+    VkSemaphoreCreateInfo semci = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+    for (uint32_t i = 0; i < g_nimg; i++) {
+        VkResult r = g_vk.CreateSemaphore(g_dev, &semci, NULL, &sems[i]);
+        if (r != VK_SUCCESS) {
+            droiddeck_log("error", "present: failed to create image semaphore %u (%s)",
+                          i, vk_result_name(r));
+            for (uint32_t j = 0; j < i; j++)
+                if (sems[j]) g_vk.DestroySemaphore(g_dev, sems[j], NULL);
+            free(sems);
+            return -1;
+        }
+    }
+    destroy_present_semaphores();
+    g_rnds = sems;
+    g_rnd_count = g_nimg;
+    return 0;
 }
 
 static void destroy_swapchain(void) {
@@ -269,10 +385,11 @@ static void destroy_swapchain(void) {
         else quarantine_pending_work(idle, "swapchain idle");
         return;
     }
-    reset_sync();
     for (uint32_t i = 0; i < g_nimg; i++) blendp_forget_image(g_images[i]);
     if (g_swapchain) g_vk.DestroySwapchainKHR(g_dev, g_swapchain, NULL);
     g_swapchain = VK_NULL_HANDLE;
+    destroy_present_semaphores();
+    reset_sync();
     g_swap_md_identity = 0;
     if (g_surface) g_vk.DestroySurfaceKHR(g_inst, g_surface, NULL);
     g_surface = VK_NULL_HANDLE;
@@ -362,9 +479,22 @@ int vkp_completion_unknown(void) { return g_dev_state == -3; }
 
 void vk_present_set_scale_mode(int mode, int alignment) {
     if (mode < VKP_MODE_OFF || mode > VKP_MODE_INTEGER) mode = VKP_MODE_FIT;
-    if (alignment < VKP_ALIGN_CENTER || alignment > VKP_ALIGN_PICTURE_BOTTOM) alignment = VKP_ALIGN_CENTER;
+    if (alignment < VKP_ALIGN_CENTER || alignment > VKP_ALIGN_PICTURE_RIGHT) alignment = VKP_ALIGN_CENTER;
+    pthread_mutex_lock(&g_map_lock);
     g_mode = mode;
     g_align = alignment;
+    pthread_mutex_unlock(&g_map_lock);
+}
+
+void vk_present_set_zoom(float zoom) {
+    if (!(zoom >= 1.0f)) zoom = 1.0f;
+    if (zoom > 3.0f) zoom = 3.0f;
+    zoom = 1.0f + roundf((zoom - 1.0f) * 4.0f) * 0.25f;
+    pthread_mutex_lock(&g_map_lock);
+    if (g_zoom != zoom) {
+        g_zoom = zoom;
+    }
+    pthread_mutex_unlock(&g_map_lock);
 }
 
 static const char *mode_name(int m) {
@@ -383,18 +513,25 @@ static const char *align_name(int a) {
     case VKP_ALIGN_BOTTOM: return "bottom";
     case VKP_ALIGN_PICTURE_TOP: return "picture top";
     case VKP_ALIGN_PICTURE_BOTTOM: return "picture bottom";
+    case VKP_ALIGN_PICTURE_LEFT: return "picture left";
+    case VKP_ALIGN_PICTURE_RIGHT: return "picture right";
     default: return "center";
     }
 }
 
 static void update_map(int scene_w, int scene_h) {
+    pthread_mutex_lock(&g_map_lock);
     int mode = g_mode, align = g_align;
+    float zoom = g_zoom;
     int W = (int)g_extent.width, H = (int)g_extent.height;
     if (g_map.valid && g_map.scene_w == scene_w && g_map.scene_h == scene_h && g_map.out_w == W &&
-        g_map.out_h == H && g_map.mode == mode && g_map.align == align)
+        g_map.out_h == H && g_map.mode == mode && g_map.align == align && g_map.zoom == zoom) {
+        pthread_mutex_unlock(&g_map_lock);
         return;
+    }
+    g_map.valid = 0;
     g_map.scene_w = scene_w; g_map.scene_h = scene_h; g_map.out_w = W; g_map.out_h = H;
-    g_map.mode = mode; g_map.align = align;
+    g_map.mode = mode; g_map.align = align; g_map.zoom = zoom;
 
     int half = H / 2;
     switch (align) {
@@ -411,8 +548,13 @@ static void update_map(int scene_w, int scene_h) {
         if (mode == VKP_MODE_FILL) aspect = sx > sy ? sx : sy;
         else if (mode == VKP_MODE_INTEGER) {
             float m = sx < sy ? sx : sy;
-            aspect = (float)(int)m;
-            if (aspect < 1.0f) aspect = 1.0f;
+            float nearest = roundf(m);
+            if (nearest >= 1.0f && nearest > m &&
+                nearest - m < 0.15f) {
+                aspect = nearest;
+            } else {
+                aspect = m >= 1.0f ? (float)(int)m : m;
+            }
         } else aspect = sx < sy ? sx : sy;
         g_map.kx = g_map.ky = aspect;
         g_map.off_x = (float)(g_map.rx + (int)((g_map.rw - scene_w * aspect) * 0.5f));
@@ -420,9 +562,91 @@ static void update_map(int scene_w, int scene_h) {
     }
     if (align == VKP_ALIGN_PICTURE_TOP) g_map.off_y = 0;
     else if (align == VKP_ALIGN_PICTURE_BOTTOM) g_map.off_y = H - scene_h * g_map.ky;
+    else if (align == VKP_ALIGN_PICTURE_LEFT) g_map.off_x = 0;
+    else if (align == VKP_ALIGN_PICTURE_RIGHT) g_map.off_x = W - scene_w * g_map.kx;
+
+    g_map.base_kx = g_map.kx;
+    g_map.base_ky = g_map.ky;
+    g_map.base_off_x = g_map.off_x;
+    g_map.base_off_y = g_map.off_y;
+
+    if (!(g_map.base_kx > 0.0f) || !(g_map.base_ky > 0.0f) ||
+        !isfinite(g_map.base_kx) || !isfinite(g_map.base_ky) ||
+        !isfinite(g_map.base_off_x) || !isfinite(g_map.base_off_y)) {
+        pthread_mutex_lock(&g_game_picture_lock);
+        g_game_picture_placed = 0;
+        pthread_mutex_unlock(&g_game_picture_lock);
+        pthread_mutex_unlock(&g_map_lock);
+        return;
+    }
+
+    if (zoom > 1.0f) {
+        float cx = (float)g_map.rx + (float)g_map.rw * 0.5f;
+        float cy = (float)g_map.ry + (float)g_map.rh * 0.5f;
+        float image_w, image_h;
+
+        g_map.kx = g_map.base_kx * zoom;
+        g_map.ky = g_map.base_ky * zoom;
+        image_w = scene_w * g_map.kx;
+        image_h = scene_h * g_map.ky;
+
+        g_map.off_x = cx + (g_map.base_off_x - cx) * zoom;
+        g_map.off_y = cy + (g_map.base_off_y - cy) * zoom;
+
+        if (image_w >= g_map.rw) {
+            float min_x = (float)g_map.rx + g_map.rw - image_w;
+            if (g_map.off_x < min_x) g_map.off_x = min_x;
+            if (g_map.off_x > g_map.rx) g_map.off_x = (float)g_map.rx;
+        } else {
+            g_map.off_x = (float)g_map.rx + (g_map.rw - image_w) * 0.5f;
+        }
+
+        if (image_h >= g_map.rh) {
+            float min_y = (float)g_map.ry + g_map.rh - image_h;
+            if (g_map.off_y < min_y) g_map.off_y = min_y;
+            if (g_map.off_y > g_map.ry) g_map.off_y = (float)g_map.ry;
+        } else if (align == VKP_ALIGN_PICTURE_TOP) {
+            g_map.off_y = 0;
+        } else if (align == VKP_ALIGN_PICTURE_BOTTOM) {
+            g_map.off_y = H - image_h;
+        } else {
+            g_map.off_y = (float)g_map.ry + (g_map.rh - image_h) * 0.5f;
+        }
+    }
+
+    if (zoom > 1.0f &&
+        (!(g_map.kx > 0.0f) || !(g_map.ky > 0.0f) ||
+         !isfinite(g_map.kx) || !isfinite(g_map.ky) ||
+         !isfinite(g_map.off_x) || !isfinite(g_map.off_y))) {
+        if (g_map.base_kx > 0.0f && g_map.base_ky > 0.0f &&
+            isfinite(g_map.base_kx) && isfinite(g_map.base_ky) &&
+            isfinite(g_map.base_off_x) && isfinite(g_map.base_off_y)) {
+            g_map.kx = g_map.base_kx;
+            g_map.ky = g_map.base_ky;
+            g_map.off_x = g_map.base_off_x;
+            g_map.off_y = g_map.base_off_y;
+        } else {
+            pthread_mutex_lock(&g_game_picture_lock);
+            g_game_picture_placed = 0;
+            pthread_mutex_unlock(&g_game_picture_lock);
+            pthread_mutex_unlock(&g_map_lock);
+            return;
+        }
+    }
+
+    if (!(g_map.kx > 0.0f) || !(g_map.ky > 0.0f) ||
+        !isfinite(g_map.kx) || !isfinite(g_map.ky) ||
+        !isfinite(g_map.off_x) || !isfinite(g_map.off_y)) {
+        pthread_mutex_lock(&g_game_picture_lock);
+        g_game_picture_placed = 0;
+        pthread_mutex_unlock(&g_game_picture_lock);
+        pthread_mutex_unlock(&g_map_lock);
+        return;
+    }
+
     g_map.valid = 1;
     pthread_mutex_lock(&g_game_picture_lock);
-    g_game_picture_top = align == VKP_ALIGN_PICTURE_TOP || align == VKP_ALIGN_PICTURE_BOTTOM;
+    g_game_picture_placed = mode == VKP_MODE_INTEGER || align == VKP_ALIGN_PICTURE_TOP || align == VKP_ALIGN_PICTURE_BOTTOM || align == VKP_ALIGN_PICTURE_LEFT || align == VKP_ALIGN_PICTURE_RIGHT;
     g_game_picture_rect[0] = g_map.off_x;
     g_game_picture_rect[1] = g_map.off_y;
     g_game_picture_rect[2] = g_map.off_x + scene_w * g_map.kx;
@@ -432,33 +656,137 @@ static void update_map(int scene_w, int scene_h) {
                mode_name(mode), align_name(align), scene_w, scene_h,
                (int)(scene_w * g_map.kx + 0.5f), (int)(scene_h * g_map.ky + 0.5f),
                (int)g_map.off_x, (int)g_map.off_y, W, H);
+    pthread_mutex_unlock(&g_map_lock);
 }
 
 int vkp_game_picture_rect(float rect[4]) {
     pthread_mutex_lock(&g_game_picture_lock);
-    int active = g_game_picture_top;
+    int active = g_game_picture_placed;
     if (active) memcpy(rect, g_game_picture_rect, sizeof(g_game_picture_rect));
     pthread_mutex_unlock(&g_game_picture_lock);
     return active;
 }
 
 int vkp_output_to_scene(double ox, double oy, double *sx, double *sy) {
-    if (!g_map.valid || g_map.kx <= 0 || g_map.ky <= 0) return 0;
+    pthread_mutex_lock(&g_map_lock);
+    if (!g_map.valid || g_map.kx <= 0 || g_map.ky <= 0) {
+        pthread_mutex_unlock(&g_map_lock);
+        return 0;
+    }
     *sx = (ox - g_map.off_x) / g_map.kx;
     *sy = (oy - g_map.off_y) / g_map.ky;
+    pthread_mutex_unlock(&g_map_lock);
     return 1;
 }
 
 int vkp_scene_to_output(double sx, double sy, double *ox, double *oy) {
-    if (!g_map.valid || g_map.kx <= 0 || g_map.ky <= 0) return 0;
+    pthread_mutex_lock(&g_map_lock);
+    if (!g_map.valid || g_map.kx <= 0 || g_map.ky <= 0) {
+        pthread_mutex_unlock(&g_map_lock);
+        return 0;
+    }
     *ox = sx * g_map.kx + g_map.off_x;
     *oy = sy * g_map.ky + g_map.off_y;
+    pthread_mutex_unlock(&g_map_lock);
     return 1;
 }
 
 void vkp_output_size(int *w, int *h) {
     *w = (int)g_extent.width;
     *h = (int)g_extent.height;
+}
+
+int vkp_zoom_pan_cursor(double ox, double oy) {
+    double cursor_x, cursor_y;
+    float next_x, next_y;
+    float image_w, image_h;
+    int changed;
+
+    pthread_mutex_lock(&g_map_lock);
+    if (!g_map.valid || g_map.zoom != g_zoom || g_map.mode != g_mode ||
+        g_map.align != g_align || g_zoom <= 1.0f || g_zoom > 3.0f ||
+        g_map.scene_w <= 0 || g_map.scene_h <= 0 ||
+        g_map.rw <= 0 || g_map.rh <= 0 ||
+        g_map.base_kx <= 0.0f || g_map.base_ky <= 0.0f ||
+        g_map.kx <= 0.0f || g_map.ky <= 0.0f ||
+        !isfinite(g_map.base_kx) || !isfinite(g_map.base_ky) ||
+        !isfinite(g_map.kx) || !isfinite(g_map.ky) ||
+        !isfinite(g_map.off_x) || !isfinite(g_map.off_y)) {
+        pthread_mutex_unlock(&g_map_lock);
+        return 0;
+    }
+
+    if (!isfinite(ox) || !isfinite(oy)) {
+        pthread_mutex_unlock(&g_map_lock);
+        return 0;
+    }
+
+    cursor_x = (ox - g_map.off_x) / g_map.kx;
+    cursor_y = (oy - g_map.off_y) / g_map.ky;
+
+    if (cursor_x < 0.0) cursor_x = 0.0;
+    if (cursor_y < 0.0) cursor_y = 0.0;
+    if (cursor_x > g_map.scene_w - 1) cursor_x = g_map.scene_w - 1;
+    if (cursor_y > g_map.scene_h - 1) cursor_y = g_map.scene_h - 1;
+
+    next_x = g_map.off_x;
+    next_y = g_map.off_y;
+    image_w = g_map.scene_w * g_map.kx;
+    image_h = g_map.scene_h * g_map.ky;
+
+    if (image_w > g_map.rw) {
+        float left = ((float)g_map.rx - g_map.off_x) / g_map.kx;
+        float right = ((float)(g_map.rx + g_map.rw) - g_map.off_x) / g_map.kx;
+        float margin = (right - left) * 0.2f;
+
+        if (cursor_x < left + margin)
+            next_x += (float)(left + margin - cursor_x) * g_map.kx * 0.5f;
+        else if (cursor_x > right - margin)
+            next_x -= (float)(cursor_x - (right - margin)) * g_map.kx * 0.5f;
+
+        float min_x = (float)g_map.rx + g_map.rw - image_w;
+        if (next_x < min_x) next_x = min_x;
+        if (next_x > g_map.rx) next_x = (float)g_map.rx;
+    }
+
+    if (image_h > g_map.rh) {
+        float top = ((float)g_map.ry - g_map.off_y) / g_map.ky;
+        float bottom = ((float)(g_map.ry + g_map.rh) - g_map.off_y) / g_map.ky;
+        float margin = (bottom - top) * 0.2f;
+
+        if (cursor_y < top + margin)
+            next_y += (float)(top + margin - cursor_y) * g_map.ky * 0.5f;
+        else if (cursor_y > bottom - margin)
+            next_y -= (float)(cursor_y - (bottom - margin)) * g_map.ky * 0.5f;
+
+        float min_y = (float)g_map.ry + g_map.rh - image_h;
+        if (next_y < min_y) next_y = min_y;
+        if (next_y > g_map.ry) next_y = (float)g_map.ry;
+    }
+
+    if (!isfinite(next_x) || !isfinite(next_y)) {
+        pthread_mutex_unlock(&g_map_lock);
+        return 0;
+    }
+
+    changed = fabsf(next_x - g_map.off_x) >= 0.5f ||
+              fabsf(next_y - g_map.off_y) >= 0.5f;
+    if (!changed) {
+        pthread_mutex_unlock(&g_map_lock);
+        return 0;
+    }
+
+    g_map.off_x = next_x;
+    g_map.off_y = next_y;
+
+    pthread_mutex_lock(&g_game_picture_lock);
+    g_game_picture_rect[0] = g_map.off_x;
+    g_game_picture_rect[1] = g_map.off_y;
+    g_game_picture_rect[2] = g_map.off_x + g_map.scene_w * g_map.kx;
+    g_game_picture_rect[3] = g_map.off_y + g_map.scene_h * g_map.ky;
+    pthread_mutex_unlock(&g_game_picture_lock);
+    pthread_mutex_unlock(&g_map_lock);
+    return 1;
 }
 
 static void init_black_image(void);
@@ -499,7 +827,7 @@ static void log_display_driver(void) {
                    g_library_name);
 }
 
-static int dev_init(void) {
+static int dev_init_once(void) {
     if (g_dev_state != 0) return g_dev_state == 1 ? 0 : -1;
 
     if (vk_loader_open(g_driver_path, g_library_name, g_native_lib_dir) != 0) {
@@ -545,6 +873,18 @@ static int dev_init(void) {
     uint32_t npd = 0;
     g_vk.EnumeratePhysicalDevices(g_inst, &npd, NULL);
     if (!npd) {
+        if (g_allow_driver_fallback && g_driver_path && g_library_name) {
+            LOGE("present: display driver exposed no physical devices; retrying the system Vulkan driver");
+            g_vk.DestroyInstance(g_inst, NULL);
+            g_inst = VK_NULL_HANDLE;
+            vk_loader_close();
+            free(g_driver_path); g_driver_path = NULL;
+            free(g_library_name); g_library_name = NULL;
+            g_allow_driver_fallback = 0;
+            g_colorspace_ext = 0;
+            g_dev_state = 0;
+            return dev_init();
+        }
         LOGE("present: no physical devices"); g_dev_state = -1;
         set_fault("the display driver exposed no GPU to the app");
         return -1;
@@ -603,6 +943,7 @@ static int dev_init(void) {
         if (has_ext(exts, ne, import_exts[i])) dev_exts[n_dev_exts++] = import_exts[i];
         else LOGE("present: driver MISSING %s (dmabuf import will fail)", import_exts[i]);
     }
+    g_drm_modifiers = has_ext(exts, ne, "VK_EXT_image_drm_format_modifier");
     int want_hdr_md = 0;
     if (droiddeck_color_requested()) {
         want_hdr_md = has_ext(exts, ne, VK_EXT_HDR_METADATA_EXTENSION_NAME);
@@ -685,6 +1026,189 @@ static int dev_init(void) {
     init_black_image();
     if (g_dev_state != 1) return -1;
     vkp_framegen_device_ready(g_dev, g_queue, g_qfam, fg_features != NULL);
+    return 0;
+}
+
+static void suspend_client_images(void) {
+    for (struct vkp_image *img = g_client_images; img; img = img->next) {
+        if (img->source_type == VKP_IMAGE_SOURCE_SHM && !img->recovery_pixels)
+            img->source_type = VKP_IMAGE_SOURCE_NONE;
+        if (img->map && g_vk.UnmapMemory && g_dev) g_vk.UnmapMemory(g_dev, img->mem);
+        img->map = NULL;
+        destroy_image_objects(img);
+    }
+}
+
+static int restore_client_image(struct vkp_image *img) {
+    if (!img || img->source_type == VKP_IMAGE_SOURCE_NONE) return -1;
+    struct vkp_image *replacement = NULL;
+    switch (img->source_type) {
+    case VKP_IMAGE_SOURCE_DMABUF:
+        if (img->source_fd >= 0)
+            replacement = vkp_image_import_dmabuf(img->source_fd, img->source_drm_format, img->source_modifier,
+                                                   img->w, img->h, img->source_stride, img->source_offset,
+                                                   img->blit_dst);
+        break;
+    case VKP_IMAGE_SOURCE_AHB_WLEGL:
+        replacement = vkp_image_from_android_buffer(img->android_buffer);
+        break;
+    case VKP_IMAGE_SOURCE_AHB_SOURCE:
+        replacement = vkp_image_from_ahb(img->android_buffer);
+        break;
+    case VKP_IMAGE_SOURCE_AHB_TARGET:
+        replacement = vkp_image_import_ahb(img->android_buffer, NULL, 0);
+        break;
+    case VKP_IMAGE_SOURCE_SHM:
+        replacement = vkp_image_create_shm(img->w, img->h);
+        break;
+    default:
+        break;
+    }
+    if (!replacement) return -1;
+
+    struct vkp_image *next = img->next;
+    const enum vkp_image_source old_type = img->source_type;
+    const int old_fd = img->source_fd;
+    AHardwareBuffer *old_ahb = img->android_buffer;
+    uint8_t *pixels = img->recovery_pixels;
+    image_unregister(replacement);
+    *img = *replacement;
+    img->next = next;
+    free(replacement);
+    if (old_type == VKP_IMAGE_SOURCE_DMABUF && old_fd >= 0) close(old_fd);
+    if (old_ahb) AHardwareBuffer_release(old_ahb);
+    if (old_type == VKP_IMAGE_SOURCE_SHM && pixels && img->map) {
+        const size_t row_bytes = (size_t)img->w * 4;
+        for (int y = 0; y < img->h; y++)
+            memcpy((uint8_t *)img->map + img->offset + (size_t)y * img->row_pitch,
+                   pixels + (size_t)y * row_bytes, row_bytes);
+        img->recovery_pixels = pixels;
+        pixels = NULL;
+    }
+    free(pixels);
+    return 0;
+}
+
+static int restore_client_images(void) {
+    int failed = 0;
+    for (struct vkp_image *img = g_client_images; img; ) {
+        struct vkp_image *next = img->next;
+        if (restore_client_image(img) != 0) {
+            failed++;
+            droiddeck_log("error", "GPU recovery: could not re-import a retained %dx%d client buffer",
+                          img->w, img->h);
+        }
+        img = next;
+    }
+    return failed ? -1 : 0;
+}
+
+static void release_lost_device(void) {
+    vkp_pass_abort();
+    blendp_destroy();
+    vkp_effects_destroy();
+    hdrc_destroy();
+    vkp_cardboard_destroy();
+    vkp_framegen_device_lost();
+    vkp_gpu_busy_device_lost();
+    suspend_client_images();
+
+    if (g_rb) {
+        vkp_image_destroy(g_rb);
+        g_rb = NULL;
+    }
+    if (g_scene.img) g_vk.DestroyImage(g_dev, g_scene.img, NULL);
+    if (g_scene.mem) g_vk.FreeMemory(g_dev, g_scene.mem, NULL);
+    memset(&g_scene, 0, sizeof(g_scene));
+    struct vkp_img_slot *slots[] = {&g_mixed, &g_hdrscene, &g_fgscene};
+    for (size_t i = 0; i < sizeof(slots) / sizeof(slots[0]); i++) {
+        if (slots[i]->img) g_vk.DestroyImage(g_dev, slots[i]->img, NULL);
+        if (slots[i]->mem) g_vk.FreeMemory(g_dev, slots[i]->mem, NULL);
+        memset(slots[i], 0, sizeof(*slots[i]));
+    }
+    if (g_black_img) g_vk.DestroyImage(g_dev, g_black_img, NULL);
+    if (g_black_mem) g_vk.FreeMemory(g_dev, g_black_mem, NULL);
+    g_black_img = VK_NULL_HANDLE;
+    g_black_mem = VK_NULL_HANDLE;
+    g_black_state = 0;
+
+    for (int i = 0; i < MAX_PRESENTS; i++) {
+        if (g_acqs[i]) g_vk.DestroySemaphore(g_dev, g_acqs[i], NULL);
+        if (g_rnds[i]) g_vk.DestroySemaphore(g_dev, g_rnds[i], NULL);
+        g_acqs[i] = g_rnds[i] = VK_NULL_HANDLE;
+    }
+    if (g_wait_sem) g_vk.DestroySemaphore(g_dev, g_wait_sem, NULL);
+    g_wait_sem = VK_NULL_HANDLE;
+    if (g_fence) g_vk.DestroyFence(g_dev, g_fence, NULL);
+    g_fence = VK_NULL_HANDLE;
+    if (g_pool) g_vk.DestroyCommandPool(g_dev, g_pool, NULL);
+    g_pool = VK_NULL_HANDLE;
+    memset(g_cmds, 0, sizeof(g_cmds));
+
+    if (g_swapchain) g_vk.DestroySwapchainKHR(g_dev, g_swapchain, NULL);
+    g_swapchain = VK_NULL_HANDLE;
+    free(g_images);
+    g_images = NULL;
+    g_nimg = 0;
+    if (g_surface) g_vk.DestroySurfaceKHR(g_inst, g_surface, NULL);
+    g_surface = VK_NULL_HANDLE;
+    if (g_dev) g_vk.DestroyDevice(g_dev, NULL);
+    g_dev = VK_NULL_HANDLE;
+    if (g_inst) g_vk.DestroyInstance(g_inst, NULL);
+    g_inst = VK_NULL_HANDLE;
+    vk_loader_close();
+
+    g_pd = VK_NULL_HANDLE;
+    g_queue = VK_NULL_HANDLE;
+    g_qfam = 0;
+    memset(&g_memprops, 0, sizeof(g_memprops));
+    memset(&g_map, 0, sizeof(g_map));
+    memset(&g_extent, 0, sizeof(g_extent));
+    memset(&g_caps_extent, 0, sizeof(g_caps_extent));
+    g_surface_transform_known = 0;
+    g_surface_checked_ns = 0;
+    g_ahb_import = 0;
+    g_drm_modifiers = 0;
+    g_colorspace_ext = 0;
+    g_import_sem_fd = NULL;
+    g_ahb_properties = NULL;
+    g_set_hdr_metadata = NULL;
+    g_swap_extra = 0;
+    g_swap_is_hdr = 0;
+    g_swap_fmt = VK_FORMAT_UNDEFINED;
+    g_swap_md_identity = 0;
+    g_swap_retry_at_ns = 0;
+    g_swap_fail_logged = 0;
+    g_base_black = 0;
+    g_dev_state = 0;
+}
+
+static int dev_init(void) {
+    if (g_dev_state != -2) return dev_init_once();
+    if (g_recovery_attempted) return -1;
+    g_recovery_attempted = 1;
+    droiddeck_log("gpu", "VK_ERROR_DEVICE_LOST: attempting one in-process compositor recovery");
+    release_lost_device();
+    if (dev_init_once() != 0) {
+        if (g_dev_state == -3) {
+            droiddeck_log("error", "GPU recovery initialization left completion unknown; retaining resources");
+            return -1;
+        }
+        release_lost_device();
+        g_dev_state = -2;
+        droiddeck_log("error", "GPU recovery failed while recreating the Vulkan device; restart the session");
+        set_fault("the display GPU was lost and in-process recovery failed");
+        return -1;
+    }
+    if (restore_client_images() != 0) {
+        release_lost_device();
+        g_dev_state = -2;
+        droiddeck_log("error", "GPU recovery could not restore every client buffer; restart the session");
+        set_fault("the display GPU was lost and some client buffers could not be restored");
+        return -1;
+    }
+    g_recovery_attempted = 0;
+    droiddeck_log("gpu", "Vulkan device and retained client buffers recovered");
     return 0;
 }
 
@@ -893,12 +1417,35 @@ static int swap_init_locked(void) {
         SWLOGE("present: vkCreateSwapchainKHR failed (%d)", (int)cr);
         return -1;
     }
-    g_vk.GetSwapchainImagesKHR(g_dev, g_swapchain, &g_nimg, NULL);
+    cr = g_vk.GetSwapchainImagesKHR(g_dev, g_swapchain, &g_nimg, NULL);
+    if (cr != VK_SUCCESS || !g_nimg) {
+        SWLOGE("present: vkGetSwapchainImagesKHR count failed (%s)", vk_result_name(cr));
+        g_nimg = 0;
+        return -1;
+    }
     g_images = calloc(g_nimg, sizeof(VkImage));
-    g_vk.GetSwapchainImagesKHR(g_dev, g_swapchain, &g_nimg, g_images);
+    if (!g_images) {
+        SWLOGE("present: failed to allocate swapchain image list");
+        g_nimg = 0;
+        return -1;
+    }
+    cr = g_vk.GetSwapchainImagesKHR(g_dev, g_swapchain, &g_nimg, g_images);
+    if (cr != VK_SUCCESS) {
+        SWLOGE("present: vkGetSwapchainImagesKHR failed (%s)", vk_result_name(cr));
+        free(g_images);
+        g_images = NULL;
+        g_nimg = 0;
+        return -1;
+    }
+    if (create_present_semaphores() != 0) {
+        SWLOGE("present: failed to initialize per-image present semaphores");
+        return -1;
+    }
 
     droiddeck_log("gpu", "screen output %ux%u, %u buffers, vsync%s", g_extent.width, g_extent.height, g_nimg,
                g_swap_extra ? " (frame generation: several presents per frame)" : "");
+    droiddeck_log("gpu", "present synchronization: %u render-finished semaphores, one per swapchain image",
+                  g_rnd_count);
     return 0;
 }
 
@@ -1063,6 +1610,10 @@ struct vkp_image *vkp_image_from_dmabuf(int fd, uint32_t drm_format, uint64_t mo
     return vkp_image_import_dmabuf(fd, drm_format, modifier, w, h, stride, offset, 0);
 }
 
+static int foreign_image(const struct vkp_image *img) {
+    return vkp_linear_dmabuf_foreign_image(img->dmabuf, img->staged);
+}
+
 /* Return client sources to FOREIGN after their final read. The consuming paths
  * wait for our fence before Wayland can release an ordinary dma-buf or an
  * android_wlegl AHardwareBuffer. Producer-fence synchronization is separate from
@@ -1070,7 +1621,7 @@ struct vkp_image *vkp_image_from_dmabuf(int fd, uint32_t drm_format, uint64_t mo
 static void release_external_client_image(VkCommandBuffer cmd, struct vkp_image *img) {
     struct vkp_external_client_barrier_pair pair;
     if (!img || !vkp_external_client_barrier_pair(
-                    img->image, g_qfam, img->dmabuf, img->blit_dst, &pair))
+                    img->image, g_qfam, foreign_image(img), img->blit_dst, &pair))
         return;
     g_vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                             VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, NULL, 0, NULL, 1, &pair.release);
@@ -1081,6 +1632,37 @@ static void release_external_client_draws(VkCommandBuffer cmd, const struct vkp_
         int seen = 0;
         for (int j = 0; j < i; j++) if (draws[j].img == draws[i].img) { seen = 1; break; }
         if (!seen) release_external_client_image(cmd, draws[i].img);
+    }
+}
+
+static void stage_linear_dmabuf(VkCommandBuffer cmd, const struct vkp_image *img) {
+    if (!img || !img->linear_buf) return;
+    const VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    VkBufferMemoryBarrier acquire = vkp_linear_dmabuf_ownership(img->linear_buf, g_qfam, VK_ACCESS_TRANSFER_READ_BIT, 1);
+    VkImageMemoryBarrier write = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+        .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .image = img->image, .subresourceRange = range, .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT};
+    g_vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+                            0, NULL, 1, &acquire, 1, &write);
+    g_vk.CmdCopyBufferToImage(cmd, img->linear_buf, img->image, VK_IMAGE_LAYOUT_GENERAL, 1, &img->linear_copy);
+    VkBufferMemoryBarrier release = vkp_linear_dmabuf_ownership(img->linear_buf, g_qfam, VK_ACCESS_TRANSFER_READ_BIT, 0);
+    VkImageMemoryBarrier read = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .oldLayout = VK_IMAGE_LAYOUT_GENERAL,
+        .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .image = img->image, .subresourceRange = range, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+        .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_SHADER_READ_BIT};
+    g_vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0,
+                            0, NULL, 1, &release, 1, &read);
+}
+
+static void stage_linear_dmabufs(VkCommandBuffer cmd, const struct vkp_draw *draws, int count) {
+    for (int i = 0; i < count; i++) {
+        int seen = 0;
+        for (int j = 0; j < i; j++) if (draws[j].img == draws[i].img) { seen = 1; break; }
+        if (!seen) stage_linear_dmabuf(cmd, draws[i].img);
     }
 }
 
@@ -1149,6 +1731,8 @@ struct vkp_image *vkp_image_from_android_buffer(AHardwareBuffer *buffer) {
     if (result != VK_SUCCESS) goto fail;
     AHardwareBuffer_acquire(buffer);
     img->android_buffer = buffer;
+    img->source_type = VKP_IMAGE_SOURCE_AHB_WLEGL;
+    image_register(img);
     return img;
 fail:
     LOGE("android_wlegl: Vulkan buffer import failed: %s", vk_result_name(result));
@@ -1156,18 +1740,122 @@ fail:
     return NULL;
 }
 
+static int optimal_sampled(VkFormat fmt) {
+    if (!g_vk.GetPhysicalDeviceFormatProperties2) return 0;
+    VkFormatProperties2 fp = {.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2};
+    g_vk.GetPhysicalDeviceFormatProperties2(g_pd, fmt, &fp);
+    const VkFormatFeatureFlags need = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+                                      VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+    return (fp.formatProperties.optimalTilingFeatures & need) == need;
+}
+
+static void destroy_image_objects(struct vkp_image *img) {
+    if (img->image) g_vk.DestroyImage(g_dev, img->image, NULL);
+    if (img->mem) g_vk.FreeMemory(g_dev, img->mem, NULL);
+    if (img->linear_buf) g_vk.DestroyBuffer(g_dev, img->linear_buf, NULL);
+    if (img->linear_mem) g_vk.FreeMemory(g_dev, img->linear_mem, NULL);
+    img->image = VK_NULL_HANDLE; img->mem = VK_NULL_HANDLE;
+    img->linear_buf = VK_NULL_HANDLE; img->linear_mem = VK_NULL_HANDLE;
+    img->staged = 0; img->in_general = 0;
+}
+
+static int import_linear_dmabuf(struct vkp_image *img, int fd, const VkBufferImageCopy *copy, VkDeviceSize need) {
+    int dupfd = dup(fd);
+    if (dupfd < 0) return -1;
+    VkDeviceSize size = need;
+    off_t end = lseek(dupfd, 0, SEEK_END);
+    if (end > 0 && (VkDeviceSize)end >= need) size = (VkDeviceSize)end;
+    lseek(dupfd, 0, SEEK_SET);
+    if (end > 0 && (VkDeviceSize)end < need) {
+        LOGE("dmabuf: the linear %dx%d buffer holds %lld bytes, its row pitch needs %llu", img->w, img->h,
+             (long long)end, (unsigned long long)need);
+        close(dupfd);
+        return -1;
+    }
+    VkExternalMemoryBufferCreateInfo ext = {
+        .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO,
+        .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT};
+    VkBufferCreateInfo bci = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .pNext = &ext, .size = size,
+                              .usage = img->blit_dst ? VK_BUFFER_USAGE_TRANSFER_DST_BIT : VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                              .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
+    VkResult r = g_vk.CreateBuffer(g_dev, &bci, NULL, &img->linear_buf);
+    if (r != VK_SUCCESS) goto fail;
+    uint32_t allowed = 0xffffffff;
+    if (g_vk.GetMemoryFdPropertiesKHR) {
+        VkMemoryFdPropertiesKHR fp = {.sType = VK_STRUCTURE_TYPE_MEMORY_FD_PROPERTIES_KHR};
+        if (g_vk.GetMemoryFdPropertiesKHR(g_dev, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
+                                          dupfd, &fp) == VK_SUCCESS)
+            allowed = fp.memoryTypeBits;
+    }
+    VkMemoryRequirements breq;
+    g_vk.GetBufferMemoryRequirements(g_dev, img->linear_buf, &breq);
+    int bidx = memory_type(breq.memoryTypeBits & allowed, 0);
+    r = VK_ERROR_FORMAT_NOT_SUPPORTED;
+    if (bidx < 0) goto fail;
+    VkImportMemoryFdInfoKHR imp = {.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR,
+                                   .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, .fd = dupfd};
+    VkMemoryDedicatedAllocateInfo ded = {.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO,
+                                         .pNext = &imp, .buffer = img->linear_buf};
+    VkMemoryAllocateInfo mai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = &ded,
+                                .allocationSize = breq.size, .memoryTypeIndex = (uint32_t)bidx};
+    r = g_vk.AllocateMemory(g_dev, &mai, NULL, &img->linear_mem);
+    if (r != VK_SUCCESS) goto fail;
+    dupfd = -1;
+    r = g_vk.BindBufferMemory(g_dev, img->linear_buf, img->linear_mem, 0);
+    if (r != VK_SUCCESS) goto fail;
+
+    VkImageCreateInfo ici = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = img->fmt,
+        .extent = {(uint32_t)img->w, (uint32_t)img->h, 1}, .mipLevels = 1, .arrayLayers = 1,
+        .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
+        .usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                 (img->sampled ? VK_IMAGE_USAGE_SAMPLED_BIT : 0),
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
+    r = g_vk.CreateImage(g_dev, &ici, NULL, &img->image);
+    if (r != VK_SUCCESS) goto fail;
+    VkMemoryRequirements ireq;
+    g_vk.GetImageMemoryRequirements(g_dev, img->image, &ireq);
+    int iidx = memory_type(ireq.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (iidx < 0) iidx = memory_type(ireq.memoryTypeBits, 0);
+    r = VK_ERROR_FORMAT_NOT_SUPPORTED;
+    if (iidx < 0) goto fail;
+    VkMemoryAllocateInfo iai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+                                .allocationSize = ireq.size, .memoryTypeIndex = (uint32_t)iidx};
+    r = g_vk.AllocateMemory(g_dev, &iai, NULL, &img->mem);
+    if (r != VK_SUCCESS) goto fail;
+    r = g_vk.BindImageMemory(g_dev, img->image, img->mem, 0);
+    if (r != VK_SUCCESS) goto fail;
+    img->linear_copy = *copy;
+    img->staged = 1;
+    img->in_general = 1;
+    return 0;
+fail:
+    LOGE("dmabuf: %s the linear %dx%d buffer at its row pitch failed (%s)",
+         img->blit_dst ? "writing" : "reading", img->w, img->h, vk_result_name(r));
+    if (dupfd >= 0) close(dupfd);
+    destroy_image_objects(img);
+    return -1;
+}
+
 struct vkp_image *vkp_image_import_dmabuf(int fd, uint32_t drm_format, uint64_t modifier, int w, int h,
                                           uint32_t stride, uint32_t offset, int as_blit_dst) {
     if (modifier == MOD_INVALID || w <= 0 || h <= 0) return NULL;
     if (dev_init() != 0) return NULL;
 
+    const VkFormat format = drm_to_vk(drm_format);
+    const int padded_target = as_blit_dst &&
+                              vkp_padded_linear_target_needs_layout(g_drm_modifiers, modifier, format, w, stride, offset);
+    if (padded_target && !g_vk.CmdCopyImageToBuffer) return NULL;
+
     struct vkp_image *img = calloc(1, sizeof(*img));
     if (!img) return NULL;
     img->w = w; img->h = h; img->dmabuf = 1; img->blit_dst = as_blit_dst ? 1 : 0;
-    img->fmt = drm_to_vk(drm_format);
+    img->fmt = format;
+    const int through_buffer = padded_target || vkp_linear_dmabuf_through_buffer(g_drm_modifiers, modifier, as_blit_dst);
     const VkImageUsageFlags sampled_usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-    img->sampled = !as_blit_dst && g_vk.GetPhysicalDeviceImageFormatProperties2 &&
-                   modifier_importable(img->fmt, modifier, sampled_usage);
+    const int modifier_sampled = !as_blit_dst && g_drm_modifiers && g_vk.GetPhysicalDeviceImageFormatProperties2 &&
+                                 modifier_importable(img->fmt, modifier, sampled_usage);
+    img->sampled = !as_blit_dst && (through_buffer ? optimal_sampled(img->fmt) : modifier_sampled);
     /* Each new format/modifier/size a client hands over, once, for the graphics report: a colour
      * or swizzle mismatch on a non-Adreno driver shows up as the pair it arrived as. */
     {
@@ -1178,10 +1866,11 @@ struct vkp_image *vkp_image_import_dmabuf(int fd, uint32_t drm_format, uint64_t 
             if (seen[i].fmt == drm_format && seen[i].mod == modifier && seen[i].w == w && seen[i].h == h) known = 1;
         if (!known && nseen < 32) {
             seen[nseen].fmt = drm_format; seen[nseen].mod = modifier; seen[nseen].w = w; seen[nseen].h = h; nseen++;
-            droiddeck_log("gpu", "dmabuf import: %c%c%c%c %s %dx%d stride %u offset %u -> vk format %d, %s%s",
+            droiddeck_log("gpu", "dmabuf import: %c%c%c%c %s %dx%d stride %u offset %u -> vk format %d, %s%s%s",
                           drm_format & 0xff, (drm_format >> 8) & 0xff, (drm_format >> 16) & 0xff, (drm_format >> 24) & 0xff,
                           vkp_modifier_name(modifier), w, h, stride, offset, (int)img->fmt,
-                          img->sampled ? "sampled" : "copied", as_blit_dst ? ", blit target" : "");
+                          img->sampled ? "sampled" : "copied", as_blit_dst ? ", blit target" : "",
+                          through_buffer ? ", trying a copy at its row pitch (no VK_EXT_image_drm_format_modifier)" : "");
         }
     }
 
@@ -1189,6 +1878,18 @@ struct vkp_image *vkp_image_import_dmabuf(int fd, uint32_t drm_format, uint64_t 
      * vkCreateImage, which left the whole window unshown (David Cimo). One packed, 64-byte aligned
      * row is what a linear buffer that small holds. */
     if (stride == 0 && modifier == 0) stride = ((uint32_t)w * 4 + 63) & ~63u;
+    if (through_buffer) {
+        VkBufferImageCopy linear_copy;
+        const VkDeviceSize linear_size = vkp_linear_dmabuf_copy(img->fmt, w, h, stride, offset, &linear_copy);
+        if (linear_size && import_linear_dmabuf(img, fd, &linear_copy, linear_size) == 0) {
+            if (padded_target) droiddeck_log("gpu", "linear layer target %dx%d writes at pitch %u via DMA-BUF",
+                                            w, h, stride);
+            image_track_dmabuf(img, fd, drm_format, modifier, stride, offset);
+            return img;
+        }
+        if (padded_target) { free(img); return NULL; }
+        img->sampled = modifier_sampled;
+    }
     VkSubresourceLayout plane = {.offset = offset, .rowPitch = stride};
     VkImageDrmFormatModifierExplicitCreateInfoEXT modInfo = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT,
@@ -1253,11 +1954,12 @@ struct vkp_image *vkp_image_import_dmabuf(int fd, uint32_t drm_format, uint64_t 
         g_vk.FreeMemory(g_dev, img->mem, NULL); g_vk.DestroyImage(g_dev, img->image, NULL);
         free(img); return NULL;
     }
+    image_track_dmabuf(img, fd, drm_format, modifier, stride, offset);
     return img;
 }
 
 void vkp_wait_idle(void) {
-    if (g_dev && g_vk.DeviceWaitIdle) g_vk.DeviceWaitIdle(g_dev);
+    if (g_dev_state == 1 && g_dev && g_vk.DeviceWaitIdle) g_vk.DeviceWaitIdle(g_dev);
 }
 
 struct vkp_image *vkp_image_from_ahb(AHardwareBuffer *ahb) {
@@ -1307,11 +2009,12 @@ struct vkp_image *vkp_image_from_ahb(AHardwareBuffer *ahb) {
         if (img->mem) g_vk.FreeMemory(g_dev, img->mem, NULL);
         g_vk.DestroyImage(g_dev, img->image, NULL); free(img); return NULL;
     }
+    image_track_ahb(img, ahb, VKP_IMAGE_SOURCE_AHB_SOURCE);
     return img;
 }
 
 int vkp_can_import_ahb(void) {
-    return dev_init() == 0 && g_vendor_id != VKP_VENDOR_QUALCOMM && g_ahb_import &&
+    return dev_init() == 0 && g_vendor_id != VKP_VENDOR_QUALCOMM && !g_library_name && g_ahb_import &&
            g_vk.GetAndroidHardwareBufferPropertiesANDROID;
 }
 
@@ -1402,6 +2105,7 @@ struct vkp_image *vkp_image_import_ahb(struct AHardwareBuffer *ahb, char *info, 
     if (info && info_n)
         snprintf(info, info_n, "VkFormat %d, %llu bytes, memory type %d of memoryTypeBits %#x", (int)fp.format,
                  (unsigned long long)hp.allocationSize, idx, hp.memoryTypeBits);
+    image_track_ahb(img, ahb, VKP_IMAGE_SOURCE_AHB_TARGET);
     return img;
 }
 
@@ -1455,13 +2159,34 @@ struct vkp_image *vkp_image_create_shm(int w, int h) {
     if (g_vk.MapMemory(g_dev, img->mem, 0, req.size, 0, &img->map) != VK_SUCCESS) {
         vkp_image_destroy(img); return NULL;
     }
+    img->source_type = VKP_IMAGE_SOURCE_SHM;
+    image_register(img);
     return img;
 }
 
 void vkp_image_upload_shm(struct vkp_image *img, const void *data, int stride) {
-    if (g_dev_state != 1 || !img || !img->map || !data) return;
-    size_t rowbytes = (size_t)img->w * 4;
+    if (!img || !data || img->w <= 0 || img->h <= 0 || stride <= 0 ||
+        (size_t)img->w > SIZE_MAX / 4)
+        return;
+
+    const size_t full_rowbytes = (size_t)img->w * 4;
+    size_t rowbytes = full_rowbytes;
     if ((size_t)stride < rowbytes) rowbytes = (size_t)stride;
+
+    if (img->source_type == VKP_IMAGE_SOURCE_SHM && !img->recovery_pixels) {
+        if ((size_t)img->h <= SIZE_MAX / full_rowbytes) {
+            const size_t bytes = full_rowbytes * (size_t)img->h;
+            img->recovery_pixels = calloc(1, bytes);
+        }
+        if (!img->recovery_pixels) img->source_type = VKP_IMAGE_SOURCE_NONE;
+    }
+    if (img->source_type == VKP_IMAGE_SOURCE_SHM && img->recovery_pixels) {
+        for (int y = 0; y < img->h; y++)
+            memcpy(img->recovery_pixels + (size_t)y * full_rowbytes,
+                   (const uint8_t *)data + (size_t)y * stride, rowbytes);
+    }
+
+    if (g_dev_state != 1 || !img->map) return;
     for (int y = 0; y < img->h; y++)
         memcpy((uint8_t *)img->map + img->offset + (size_t)y * img->row_pitch,
                (const uint8_t *)data + (size_t)y * stride, rowbytes);
@@ -1476,10 +2201,12 @@ void vkp_image_destroy(struct vkp_image *img) {
     if (g_dev) {
         blendp_forget_image(img->image);
         if (img->map) g_vk.UnmapMemory(g_dev, img->mem);
-        if (img->image) g_vk.DestroyImage(g_dev, img->image, NULL);
-        if (img->mem) g_vk.FreeMemory(g_dev, img->mem, NULL);
+        destroy_image_objects(img);
     }
+    image_unregister(img);
+    if (img->source_type == VKP_IMAGE_SOURCE_DMABUF && img->source_fd >= 0) close(img->source_fd);
     if (img->android_buffer) AHardwareBuffer_release(img->android_buffer);
+    free(img->recovery_pixels);
     free(img);
 }
 
@@ -1575,7 +2302,7 @@ static void effects_source_note(int scene_w, int scene_h, const struct vkp_draw 
 static void record_draw(VkCommandBuffer cmd, const struct vkp_draw *d, const VkImageBlit *blit, VkImage target,
                         VkFormat target_fmt, int target_w, int target_h, VkFilter filter) {
     const struct vkp_image *im = d->img;
-    const int external_client = vkp_image_is_dmabuf(im);
+    const int external_client = vkp_is_external_client_image(foreign_image(im), im->blit_dst);
     if (d->blend && im->sampled &&
         blendp_draw(cmd, im->image, im->fmt, im->w, im->h, !external_client,
                     target, target_fmt, target_w, target_h,
@@ -1709,6 +2436,11 @@ static int compose_hdr(VkCommandBuffer cmd, const struct vkp_draw *draws, int n,
 
     struct hdrc_params p = {.mode = mode, .sdr_white_nits = droiddeck_color_sdr_white(),
                             .peak_nits = hf->peak_nits > 0.0f ? hf->peak_nits : 1000.0f};
+    if (hf->convert) {
+        p.conv_linear = hf->convert->convert == 2;
+        p.conv_gain = hf->convert->gain;
+        memcpy(p.conv, hf->convert->to2020, sizeof(p.conv));
+    }
     int lowest_hdr = -1;
     for (int i = 0; i < n; i++) {
         VkImageBlit blit;
@@ -1725,6 +2457,7 @@ static int compose_hdr(VkCommandBuffer cmd, const struct vkp_draw *draws, int n,
             p.rects[p.count][0] = (float)blit.dstOffsets[0].x; p.rects[p.count][1] = (float)blit.dstOffsets[0].y;
             p.rects[p.count][2] = (float)blit.dstOffsets[1].x; p.rects[p.count][3] = (float)blit.dstOffsets[1].y;
             if (hf->is_hdr[i]) p.hdr_mask |= 1u << p.count;
+            if (hf->is_hdr[i] == 2 && hf->convert) p.conv_mask |= 1u << p.count;
             p.count++;
         }
         if (i >= lowest_hdr && !truncated_said) {
@@ -1737,14 +2470,23 @@ static int compose_hdr(VkCommandBuffer cmd, const struct vkp_draw *draws, int n,
 }
 
 static void device_lost(const char *where) {
-    if (g_dev_state == -2) return;
+    if (g_dev_state == -2 || g_dev_state == -3) return;
+
+    if (g_dev_state == 1) {
+        VkResult idle = g_vk.DeviceWaitIdle ? g_vk.DeviceWaitIdle(g_dev) : VK_ERROR_UNKNOWN;
+        if (idle != VK_SUCCESS && idle != VK_ERROR_DEVICE_LOST) {
+            quarantine_pending_work(idle, "device-loss idle");
+            return;
+        }
+    }
+
     g_dev_state = -2;
     g_base_black = 0;
     vkp_framegen_device_lost();
     vkp_gpu_busy_device_lost();
-    droiddeck_log("error", "GPU device lost (VK_ERROR_DEVICE_LOST in %s): the compositor has stopped presenting; "
-               "restart the session", where);
-    set_fault("the display GPU was lost (VK_ERROR_DEVICE_LOST in %s)", where);
+    droiddeck_log("error", "GPU device lost (VK_ERROR_DEVICE_LOST in %s): the compositor will try one in-process recovery",
+               where);
+    set_fault("the display GPU was lost (VK_ERROR_DEVICE_LOST in %s); recovery pending", where);
     for (uint32_t i = 0; i < g_nimg; i++) blendp_forget_image(g_images[i]);
     if (g_swapchain) g_vk.DestroySwapchainKHR(g_dev, g_swapchain, NULL);
     g_swapchain = VK_NULL_HANDLE;
@@ -1969,11 +2711,10 @@ static void send_hdr_metadata(const struct droiddeck_color *c) {
 static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, int n,
                        const struct vkp_hdr_frame *hf, int *how) {
     if (how) *how = 0;
-    if (g_dev_state < 0) return -1;
+    if (g_dev_state == -1 || g_dev_state == -3) return -1;
     vkp_apply_window_request();
     sc_layer_hide_base();
     check_surface_changed();
-    if (g_dev_state == -2) return -1;
     if (dev_init() != 0 || !g_window || scene_w <= 0 || scene_h <= 0) return -1;
 
     if (g_swapchain && vkp_framegen_extra_images() != g_swap_extra) {
@@ -1981,7 +2722,9 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
                    1 + vkp_framegen_extra_images(), vkp_framegen_extra_images() ? "s" : "");
         destroy_swapchain();
     }
-    const int want_hdr = hf && !hf->tonemap && g_colorspace_ext && !g_swap_hdr_unavailable;
+    /* A black refresh carries no HDR frame; it keeps the swapchain's colour mode rather than flipping it. */
+    const int want_hdr = (g_plain_frame && !hf) ? (g_swapchain && g_swap_is_hdr)
+                                                : (hf && !hf->tonemap && g_colorspace_ext && !g_swap_hdr_unavailable);
     if (g_swapchain && want_hdr != g_swap_is_hdr) {
         droiddeck_log("color", want_hdr ? "HDR frames with frame generation: rebuilding the screen swapchain as HDR10"
                             : hf     ? "HDR output switched off: rebuilding the screen swapchain as SDR (frames tone-mapped)"
@@ -2023,6 +2766,21 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
         pass_n = 1;
         overlay_start = source_end;
     }
+    const int upscale_w = (int)(scene_w * g_map.kx + 0.5f);
+    const int upscale_h = (int)(scene_h * g_map.ky + 0.5f);
+    const int post_upscale = fx && fg && !hf && !cb && vkp_effects_upscaling() &&
+                             (upscale_w > input_w || upscale_h > input_h) &&
+                             vkp_effects_prepare_generated(input_w, input_h, upscale_w, upscale_h);
+    if (post_upscale) {
+        static int last_input_w, last_input_h, last_output_w, last_output_h;
+        if (input_w != last_input_w || input_h != last_input_h ||
+            upscale_w != last_output_w || upscale_h != last_output_h) {
+            droiddeck_log("framegen", "post-upscale: interpolate %dx%d, spatial filter each present to %dx%d",
+                          input_w, input_h, upscale_w, upscale_h);
+            last_input_w = input_w; last_input_h = input_h;
+            last_output_w = upscale_w; last_output_h = upscale_h;
+        }
+    }
     const int deep = hf && n > 0 && fg && g_swap_is_hdr && !hf->tonemap && vkp_framegen_format_ok(FG_HDR_FMT) &&
                      ensure_img(&g_fgscene, scene_w, scene_h, FG_HDR_FMT,
                                 VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
@@ -2057,6 +2815,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
                                    .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
     g_vk.BeginCommandBuffer(cmd, &bi);
     blendp_begin_frame();
+    stage_linear_dmabufs(cmd, draws, n);
     VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
 
     VkImageMemoryBarrier *bars = calloc((size_t)n + 1, sizeof(*bars));
@@ -2074,7 +2833,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
         if (seen || !im) continue;
         struct vkp_external_client_barrier_pair pair;
         if (vkp_external_client_barrier_pair(
-                im->image, g_qfam, im->dmabuf, im->blit_dst, &pair)) {
+                im->image, g_qfam, foreign_image(im), im->blit_dst, &pair)) {
             bars[nb++] = pair.acquire;
         } else if (!im->blit_dst && !im->in_general) {
             bars[nb++] = (VkImageMemoryBarrier){
@@ -2118,11 +2877,15 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
 
     int drawn = 0;
     int hdr_how = 0;
-    if (hf && pass && n > 0 &&
+    const int hdr_compose_requested = hf && pass && n > 0;
+    int hdr_unconverted = 0;
+    if (hdr_compose_requested &&
         compose_hdr(cmd, draws, n, hf, scene_w, scene_h, scene_img, scene_fmt,
                     g_swap_is_hdr ? HDRC_OUT_PQ : HDRC_OUT_SDR) == 0) {
         hdr_how = g_swap_is_hdr ? 1 : 2;
         drawn = n;
+    } else if (hdr_compose_requested) {
+        hdr_unconverted = 1;
     }
     for (int i = 0; i < draw_n && !hdr_how; i++) {
         VkImageBlit blit;
@@ -2137,6 +2900,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
 
     if (!(pass && fx)) release_external_client_draws(cmd, draws, n);
     int ngen = 0;
+    int history_staged = 0;
     VkImage gens[VKP_FG_MAX_GENERATIONS] = {VK_NULL_HANDLE};
     VkImage result = scene_img;
     int rw = input_w, rh = input_h;
@@ -2152,9 +2916,12 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
         VkImageLayout result_layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
         if (fx) {
             int mapped_w = (int)(scene_w * g_map.kx + 0.5f), mapped_h = (int)(scene_h * g_map.ky + 0.5f);
-            if (fg) { mapped_w = scene_w; mapped_h = scene_h; }
-            vkp_effects_set_formats(scene_fmt, scene_fmt);
-            result = vkp_effects_run(cmd, scene_img, input_w, input_h, mapped_w, mapped_h, &rw, &rh);
+            if (fg && !vkp_effects_sharpening()) { mapped_w = scene_w; mapped_h = scene_h; }
+            if (post_upscale) { mapped_w = input_w; mapped_h = input_h; }
+            vkp_effects_set_formats(scene_fmt, scene_fmt, hdr_how == 1 || hdr_unconverted);
+            result = post_upscale
+                         ? vkp_effects_run_before_generated(cmd, scene_img, input_w, input_h, &rw, &rh)
+                         : vkp_effects_run(cmd, scene_img, input_w, input_h, mapped_w, mapped_h, &rw, &rh);
             effects_overlay_draws(cmd, result, rw, rh, scene_w, scene_h,
                                   draws ? draws + overlay_start : NULL, n - overlay_start);
             release_external_client_draws(cmd, draws, n);
@@ -2172,12 +2939,19 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
                                 0, 0, NULL, 0, NULL, 1, &b_general);
 
         if (fg) {
+            vkp_framegen_set_layer_timing(0);
+            history_staged = 1;
             ngen = vkp_framegen_run(cmd, result, VK_NULL_HANDLE, rw, rh, scene_fmt, gens);
             if (ngen < 0) ngen = 0;
             if (ngen > VKP_FG_MAX_GENERATIONS) ngen = VKP_FG_MAX_GENERATIONS;
         }
 
-        record_screen_blit(cmd, ngen ? gens[0] : result, rw, rh, scene_w, scene_h, img, blit_filter, cb);
+        VkImage screen = ngen ? gens[0] : result;
+        int screen_w = rw, screen_h = rh;
+        if (post_upscale)
+            screen = vkp_effects_run_generated(cmd, screen, rw, rh, upscale_w, upscale_h,
+                                               0, &screen_w, &screen_h);
+        record_screen_blit(cmd, screen, screen_w, screen_h, scene_w, scene_h, img, blit_filter, cb);
     }
     g_vk.EndCommandBuffer(cmd);
 
@@ -2192,7 +2966,10 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
                 /* Teardown may have retained this frame's pending work, or
                  * acquire may have reported real device loss. Neither permits
                  * a completion-marker submit or another fence wait. */
-                if (g_dev_state != 1) return -1;
+                if (g_dev_state != 1) {
+                    if (history_staged) zfg_discard_history_update();
+                    return -1;
+                }
                 droiddeck_log("framegen", "present %d/%d: no swapchain image; the frame ends early", k + 1, presents);
                 pr = VK_ERROR_OUT_OF_DATE_KHR;
                 break;
@@ -2201,44 +2978,80 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
             VkCommandBuffer ck = g_cmds[k];
             g_vk.ResetCommandBuffer(ck, 0);
             g_vk.BeginCommandBuffer(ck, &bi);
-            record_screen_blit(ck, k < ngen ? gens[k] : result, rw, rh, scene_w, scene_h, img, blit_filter, cb);
+            VkImage screen = k < ngen ? gens[k] : result;
+            int screen_w = rw, screen_h = rh;
+            if (post_upscale)
+                screen = vkp_effects_run_generated(ck, screen, rw, rh, upscale_w, upscale_h,
+                                                   k, &screen_w, &screen_h);
+            record_screen_blit(ck, screen, screen_w, screen_h, scene_w, scene_h, img, blit_filter, cb);
             g_vk.EndCommandBuffer(ck);
         }
         const int last = (k + 1 == presents);
         VkPipelineStageFlags wait = VK_PIPELINE_STAGE_TRANSFER_BIT;
+        /* A present-wait semaphore is reused only after this exact swapchain image
+         * has been acquired again; a frame-slot fence cannot prove present completion. */
+        if (img >= g_rnd_count || !g_rnds[img]) {
+            droiddeck_log("error", "present: image index %u exceeds semaphore count %u",
+                          img, g_rnd_count);
+            if (history_staged) zfg_discard_history_update();
+            destroy_swapchain();
+            return -1;
+        }
         VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .waitSemaphoreCount = 1,
                            .pWaitSemaphores = &g_acqs[k], .pWaitDstStageMask = &wait, .commandBufferCount = 1,
-                           .pCommandBuffers = &g_cmds[k], .signalSemaphoreCount = 1, .pSignalSemaphores = &g_rnds[k]};
+                           .pCommandBuffers = &g_cmds[k], .signalSemaphoreCount = 1, .pSignalSemaphores = &g_rnds[img]};
         VkResult qr = g_vk.QueueSubmit(g_queue, 1, &si, last ? g_fence : VK_NULL_HANDLE);
         if (qr != VK_SUCCESS) {
+            if (history_staged) zfg_discard_history_update();
             if (qr == VK_ERROR_DEVICE_LOST) device_lost("submit");
             else LOGE("present: submit %d/%d failed (%d)", k + 1, presents, (int)qr);
             if (g_dev_state != -2) destroy_swapchain();
             return -1;
         }
         fence_submitted = last;
+        if (k == 0 && history_staged) {
+            zfg_commit_history_update();
+            history_staged = 0;
+        }
         VkPresentInfoKHR pi = {.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .waitSemaphoreCount = 1,
-                               .pWaitSemaphores = &g_rnds[k], .swapchainCount = 1,
+                               .pWaitSemaphores = &g_rnds[img], .swapchainCount = 1,
                                .pSwapchains = &g_swapchain, .pImageIndices = &img};
         const int64_t t_pres = perf_now();
         pr = g_vk.QueuePresentKHR(g_queue, &pi);
         perf_add(&g_perf.present_ns, &g_perf.present_max_ns, &g_perf.presents, perf_now() - t_pres);
         if (k < ngen) presented_gen++;
-        if (pr == VK_ERROR_DEVICE_LOST) { device_lost("present"); return -1; }
+        if (pr == VK_ERROR_DEVICE_LOST) {
+            if (history_staged) zfg_discard_history_update();
+            device_lost("present");
+            return -1;
+        }
         if (pr == VK_ERROR_OUT_OF_DATE_KHR || pr == VK_ERROR_SURFACE_LOST_KHR) break;
     }
     if (!fence_submitted) {
         VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO};
         VkResult marker = g_vk.QueueSubmit(g_queue, 1, &si, g_fence);
         if (marker != VK_SUCCESS) {
+            if (history_staged) zfg_discard_history_update();
             if (marker == VK_ERROR_DEVICE_LOST) device_lost("frame completion submit");
             else quarantine_pending_work(marker, "frame completion submit");
             return -1; /* no fence was submitted; never wait on its unsignalled state */
         }
+        if (history_staged) {
+            zfg_discard_history_update();
+            history_staged = 0;
+        }
     }
     VkResult fr = timed_wait(g_fence, UINT64_MAX);
-    if (fr == VK_ERROR_DEVICE_LOST || pr == VK_ERROR_DEVICE_LOST) { device_lost("present"); return -1; }
-    if (fr != VK_SUCCESS) return -1;
+    if (fr == VK_ERROR_DEVICE_LOST || pr == VK_ERROR_DEVICE_LOST) {
+        if (history_staged) zfg_discard_history_update();
+        device_lost("present");
+        return -1;
+    }
+    if (fr != VK_SUCCESS) {
+        if (history_staged) zfg_discard_history_update();
+        return -1;
+    }
+    vkp_effects_release_generated_sources();
     if (fg) vkp_framegen_presented(presented_gen);
     if (pr == VK_ERROR_OUT_OF_DATE_KHR || pr == VK_ERROR_SURFACE_LOST_KHR) {
         droiddeck_log("gpu", "screen surface %s on present: rebuilding the swapchain", vk_result_name(pr));
@@ -2311,7 +3124,7 @@ void vkp_signal_first_frame(void) {
 }
 
 int vkp_update_map(int scene_w, int scene_h) {
-    if (g_dev_state == -2 || dev_init() != 0 || !g_window || scene_w <= 0 || scene_h <= 0) return -1;
+    if (dev_init() != 0 || !g_window || scene_w <= 0 || scene_h <= 0) return -1;
     if (vkp_quest_layer_presentation()) {
         int w = ANativeWindow_getWidth(g_window), h = ANativeWindow_getHeight(g_window);
         if (w <= 0 || h <= 0) return -1;
@@ -2326,9 +3139,9 @@ int vkp_update_map(int scene_w, int scene_h) {
     return g_map.valid ? 0 : -1;
 }
 
-int vkp_map_rect(int img_w, int img_h, int scene_w, int scene_h, int out[8]) {
+int vkp_map_rect(int img_w, int img_h, const int dst[4], int out[8]) {
     struct vkp_image tmp = {.w = img_w, .h = img_h};
-    struct vkp_draw d = {&tmp, 0, 0, (float)img_w, (float)img_h, 0, 0, scene_w, scene_h};
+    struct vkp_draw d = {&tmp, 0, 0, (float)img_w, (float)img_h, dst[0], dst[1], dst[2], dst[3]};
     return vkp_map_draw(&d, out);
 }
 
@@ -2342,8 +3155,80 @@ int vkp_map_draw(const struct vkp_draw *d, int out[8]) {
     return 1;
 }
 
-int vkp_blit_image(struct vkp_image *src, struct vkp_image *dst, int wait_fd) {
-    if (!src || src->blit_dst || !dst || !dst->blit_dst || g_dev_state == -2 || dev_init() != 0) {
+static void blit_to_layer(VkCommandBuffer cmd, VkImage src, VkImageLayout src_layout, struct vkp_image *dst,
+                          const VkImageBlit *blit, VkFilter filter) {
+    const VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    const VkImageMemoryBarrier acquire = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+        .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        .srcQueueFamilyIndex = dst->staged ? VK_QUEUE_FAMILY_IGNORED : VK_QUEUE_FAMILY_FOREIGN_EXT,
+        .dstQueueFamilyIndex = dst->staged ? VK_QUEUE_FAMILY_IGNORED : g_qfam,
+        .image = dst->image, .subresourceRange = range, .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT};
+    g_vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                            0, 0, NULL, 0, NULL, 1, &acquire);
+    g_vk.CmdBlitImage(cmd, src, src_layout, dst->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, blit, filter);
+    if (dst->staged) {
+        const VkImageMemoryBarrier read = {
+            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            .newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .image = dst->image, .subresourceRange = range, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+            .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT};
+        g_vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                0, 0, NULL, 0, NULL, 1, &read);
+        const VkBufferMemoryBarrier write = vkp_linear_dmabuf_ownership(dst->linear_buf, g_qfam, VK_ACCESS_TRANSFER_WRITE_BIT, 1);
+        g_vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                0, 0, NULL, 1, &write, 0, NULL);
+        VkBufferImageCopy copy = dst->linear_copy;
+        copy.imageExtent.width = (uint32_t)blit->dstOffsets[1].x;
+        copy.imageExtent.height = (uint32_t)blit->dstOffsets[1].y;
+        g_vk.CmdCopyImageToBuffer(cmd, dst->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst->linear_buf, 1, &copy);
+        const VkBufferMemoryBarrier release = vkp_linear_dmabuf_ownership(dst->linear_buf, g_qfam, VK_ACCESS_TRANSFER_WRITE_BIT, 0);
+        g_vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                                0, 0, NULL, 1, &release, 0, NULL);
+        return;
+    }
+    const VkImageMemoryBarrier release = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        .newLayout = VK_IMAGE_LAYOUT_GENERAL, .srcQueueFamilyIndex = g_qfam,
+        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_FOREIGN_EXT, .image = dst->image, .subresourceRange = range,
+        .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT};
+    g_vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                            0, 0, NULL, 0, NULL, 1, &release);
+}
+
+static int merge_wait_fds(int a, int b) {
+    if (a < 0) return b;
+    if (b < 0) return a;
+    struct sync_merge_data m = {.name = "droiddeck-layer-copy", .fd2 = b};
+    if (ioctl(a, SYNC_IOC_MERGE, &m) == 0) {
+        close(a);
+        close(b);
+        return m.fence;
+    }
+    struct pollfd p = {.fd = b, .events = POLLIN};
+    int r;
+    do { r = poll(&p, 1, 100); } while (r < 0 && errno == EINTR);
+    close(b);
+    if (r != 0) return a;
+    p.fd = a;
+    do { r = poll(&p, 1, 100); } while (r < 0 && errno == EINTR);
+    close(a);
+    return -2;
+}
+
+int vkp_blit_images(const struct vkp_blit *blits, int n) {
+    int wait_fd = -1;
+    for (int i = 0; i < n; i++) {
+        if (wait_fd == -2) { if (blits[i].wait_fd >= 0) close(blits[i].wait_fd); continue; }
+        wait_fd = merge_wait_fds(wait_fd, blits[i].wait_fd);
+    }
+    int valid = n > 0 && wait_fd != -2;
+    for (int i = 0; valid && i < n; i++) {
+        const struct vkp_image *src = blits[i].src, *dst = blits[i].dst;
+        if (!src || src->blit_dst || !dst || !dst->blit_dst) valid = 0;
+    }
+    if (!valid || dev_init() != 0) {
         if (wait_fd >= 0) close(wait_fd);
         return -1;
     }
@@ -2356,44 +3241,35 @@ int vkp_blit_image(struct vkp_image *src, struct vkp_image *dst, int wait_fd) {
     VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
                                    .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
     g_vk.BeginCommandBuffer(g_cmd, &bi);
-    struct vkp_external_client_barrier_pair src_pair;
-    const int src_external = vkp_external_client_barrier_pair(
-        src->image, g_qfam, src->dmabuf, src->blit_dst, &src_pair);
-    VkImageMemoryBarrier acq[2] = {
-        src_external ? src_pair.acquire : (VkImageMemoryBarrier){
-         .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-         .newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-         .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-         .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-         .image = src->image, .subresourceRange = range, .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT},
-        {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-         .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-         .srcQueueFamilyIndex = VK_QUEUE_FAMILY_FOREIGN_EXT, .dstQueueFamilyIndex = g_qfam,
-         .image = dst->image, .subresourceRange = range, .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT}};
-    if (!src_external) {
-        acq[0].oldLayout = src->in_general ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_PREINITIALIZED;
-        acq[0].newLayout = VK_IMAGE_LAYOUT_GENERAL;
-        acq[0].srcAccessMask = VK_ACCESS_HOST_WRITE_BIT;
-        src->in_general = 1;
+    for (int i = 0; i < n; i++) {
+        struct vkp_image *src = blits[i].src, *dst = blits[i].dst;
+        stage_linear_dmabuf(g_cmd, src);
+        struct vkp_external_client_barrier_pair src_pair;
+        const int src_external = vkp_external_client_barrier_pair(
+            src->image, g_qfam, foreign_image(src), src->blit_dst, &src_pair);
+        VkImageMemoryBarrier acq = src_external ? src_pair.acquire : (VkImageMemoryBarrier){
+             .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+             .newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+             .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+             .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+             .image = src->image, .subresourceRange = range, .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT};
+        if (!src_external) {
+            acq.oldLayout = src->in_general ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_PREINITIALIZED;
+            acq.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+            acq.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT;
+            src->in_general = 1;
+        }
+        g_vk.CmdPipelineBarrier(g_cmd, VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                                VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &acq);
+        int bw = src->w < dst->w ? src->w : dst->w, bh = src->h < dst->h ? src->h : dst->h;
+        VkImageBlit blit = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                            .srcOffsets = {{0, 0, 0}, {bw, bh, 1}},
+                            .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                            .dstOffsets = {{0, 0, 0}, {bw, bh, 1}}};
+        blit_to_layer(g_cmd, src->image, src_external ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL,
+                      dst, &blit, VK_FILTER_NEAREST);
+        release_external_client_image(g_cmd, src);
     }
-    g_vk.CmdPipelineBarrier(g_cmd, VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-                            VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 2, acq);
-    int bw = src->w < dst->w ? src->w : dst->w, bh = src->h < dst->h ? src->h : dst->h;
-    VkImageBlit blit = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
-                        .srcOffsets = {{0, 0, 0}, {bw, bh, 1}},
-                        .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
-                        .dstOffsets = {{0, 0, 0}, {bw, bh, 1}}};
-    g_vk.CmdBlitImage(g_cmd, src->image,
-                      src_external ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL,
-                      dst->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_NEAREST);
-    release_external_client_image(g_cmd, src);
-    VkImageMemoryBarrier rel = {
-        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-        .newLayout = VK_IMAGE_LAYOUT_GENERAL, .srcQueueFamilyIndex = g_qfam,
-        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_FOREIGN_EXT, .image = dst->image, .subresourceRange = range,
-        .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT};
-    g_vk.CmdPipelineBarrier(g_cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-                            0, 0, NULL, 0, NULL, 1, &rel);
     g_vk.EndCommandBuffer(g_cmd);
 
     VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
@@ -2418,11 +3294,9 @@ int vkp_blit_image(struct vkp_image *src, struct vkp_image *dst, int wait_fd) {
 
 
 
-static struct vkp_image *g_rb;
-
 int vkp_image_readback(struct vkp_image *src, uint32_t *out, int max_px) {
     if (!src || src->blit_dst || !out || src->w <= 0 || src->h <= 0 || src->w * src->h > max_px ||
-        g_dev_state == -2 || dev_init() != 0)
+        dev_init() != 0)
         return -1;
     if (g_rb && (g_rb->w != src->w || g_rb->h != src->h)) { vkp_image_destroy(g_rb); g_rb = NULL; }
     if (!g_rb) {
@@ -2462,22 +3336,26 @@ int vkp_image_readback(struct vkp_image *src, uint32_t *out, int max_px) {
     VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
                                    .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
     g_vk.BeginCommandBuffer(cmd, &bi);
+    stage_linear_dmabuf(cmd, src);
     struct vkp_external_client_barrier_pair src_pair;
     const int src_external = vkp_external_client_barrier_pair(
-        src->image, g_qfam, src->dmabuf, src->blit_dst, &src_pair);
+        src->image, g_qfam, foreign_image(src), src->blit_dst, &src_pair);
     VkImageMemoryBarrier acq[2] = {
         src_external ? src_pair.acquire : (VkImageMemoryBarrier){
-         .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+         .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+         .oldLayout = src->in_general ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_UNDEFINED,
          .newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
          .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
          .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-         .image = src->image, .subresourceRange = range, .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT},
+         .image = src->image, .subresourceRange = range,
+         .srcAccessMask = vkp_linear_dmabuf_readback_access(src->in_general),
+         .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT},
         {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
          .newLayout = VK_IMAGE_LAYOUT_GENERAL, .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
          .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = g_rb->image, .subresourceRange = range,
          .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT}};
-    g_vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                            0, 0, NULL, 0, NULL, 2, acq);
+    g_vk.CmdPipelineBarrier(cmd, vkp_linear_dmabuf_readback_stage(src->in_general),
+                            VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 2, acq);
     VkImageBlit blit = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
                         .srcOffsets = {{0, 0, 0}, {src->w, src->h, 1}},
                         .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
@@ -2524,24 +3402,36 @@ static struct {
     int active;
     VkImage result;
     int rw, rh;
+    /* The layer buffers' size: rw x rh, or the spatial filter's output when it runs on each frame after generation. */
+    int ow, oh;
+    int post_upscale;
+    int ngen;
+    VkImage gens[VKP_FG_MAX_GENERATIONS];
 } g_pass;
 
 static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draws, int n,
-                           const struct vkp_hdr_frame *hf, int *rw, int *rh);
+                           const struct vkp_hdr_frame *hf, int generate, int *rw, int *rh);
 
 int vkp_pass_begin(int scene_w, int scene_h, const struct vkp_draw *draws, int n, int *rw, int *rh) {
-    return pass_begin_impl(scene_w, scene_h, draws, n, NULL, rw, rh);
+    return pass_begin_impl(scene_w, scene_h, draws, n, NULL, 0, rw, rh);
+}
+
+int vkp_pass_begin_generate(int scene_w, int scene_h, const struct vkp_draw *draws, int n,
+                            const struct vkp_hdr_frame *hf, int *rw, int *rh) {
+    if (pass_begin_impl(scene_w, scene_h, draws, n, hf, 1, rw, rh) != 0) return -1;
+    return g_pass.ngen;
 }
 
 int vkp_pass_begin_hdr(int scene_w, int scene_h, const struct vkp_draw *draws, int n,
                        const struct vkp_hdr_frame *hf, int *rw, int *rh) {
     if (!hf) return -1;
-    return pass_begin_impl(scene_w, scene_h, draws, n, hf, rw, rh);
+    return pass_begin_impl(scene_w, scene_h, draws, n, hf, 0, rw, rh);
 }
 
 static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draws, int n,
-                           const struct vkp_hdr_frame *hf, int *rw, int *rh) {
+                           const struct vkp_hdr_frame *hf, int generate, int *rw, int *rh) {
     if (g_pass.active) vkp_pass_abort();
+    g_pass.ngen = 0;
     if (vkp_update_map(scene_w, scene_h) != 0) return -1;
     int input_w = scene_w, input_h = scene_h;
     int pass_n = n, overlay_start = n;
@@ -2561,13 +3451,31 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
         effects_source_note(scene_w, scene_h, draws, n, input_w, input_h,
                             (int)(scene_w * g_map.kx + 0.5f), (int)(scene_h * g_map.ky + 0.5f));
     }
-    if (hf) {
+    const int deep = hf && generate && !hf->tonemap && vkp_framegen_format_ok(FG_HDR_FMT) &&
+                     ensure_img(&g_fgscene, scene_w, scene_h, FG_HDR_FMT,
+                                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                                VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                                "HDR frame generation (scene)") == 0;
+    const int narrow = hf && generate && !deep;
+    if (hf && !deep && !narrow) {
         if (ensure_img(&g_hdrscene, scene_w, scene_h, HDR_FMT,
                        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                        VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                        "HDR composition (picture)") != 0)
             return -1;
-    } else if (ensure_scene_image(input_w, input_h) != 0) return -1;
+    } else if (!deep && ensure_scene_image(input_w, input_h) != 0) return -1;
+    const VkFormat scene_fmt = deep ? FG_HDR_FMT : narrow || !hf ? SCENE_FMT : HDR_FMT;
+    if (hf && generate) {
+        static int said = -1;
+        if (said != deep + 2 * hf->tonemap) {
+            said = deep + 2 * hf->tonemap;
+            droiddeck_log("color", hf->tonemap
+                ? "frame generation runs on the tone-mapped picture in 8 bits, onto the game's display layer"
+                : deep ? "frame generation runs on the HDR picture in FP16 (RGBA16F), onto the game's display layer"
+                       : "frame generation runs on the HDR picture in 8 bits (the engine cannot take FP16 here), onto "
+                         "the game's display layer: banding possible in smooth gradients");
+        }
+    }
 
     VkCommandBuffer cmd = g_cmds[0];
     g_vk.ResetCommandBuffer(cmd, 0);
@@ -2575,12 +3483,13 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
                                    .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
     g_vk.BeginCommandBuffer(cmd, &bi);
     blendp_begin_frame();
+    stage_linear_dmabufs(cmd, draws, n);
     VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
 
     VkImageMemoryBarrier *bars = calloc((size_t)n + 1, sizeof(*bars));
     if (!bars) { g_vk.EndCommandBuffer(cmd); return -1; }
     int nb = 0;
-    VkImage scene_img = hf ? g_hdrscene.img : g_scene.img;
+    VkImage scene_img = deep ? g_fgscene.img : narrow || !hf ? g_scene.img : g_hdrscene.img;
     bars[nb++] = (VkImageMemoryBarrier){
         .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
         .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
@@ -2593,7 +3502,7 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
         if (seen || !im) continue;
         struct vkp_external_client_barrier_pair pair;
         if (vkp_external_client_barrier_pair(
-                im->image, g_qfam, im->dmabuf, im->blit_dst, &pair)) {
+                im->image, g_qfam, foreign_image(im), im->blit_dst, &pair)) {
             bars[nb++] = pair.acquire;
         } else if (!im->blit_dst && !im->in_general) {
             bars[nb++] = (VkImageMemoryBarrier){
@@ -2611,12 +3520,12 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
     free(bars);
 
     if (hf) {
-        if (compose_hdr(cmd, draws, n, hf, scene_w, scene_h, g_hdrscene.img, HDR_FMT,
+        if (compose_hdr(cmd, draws, n, hf, scene_w, scene_h, scene_img, scene_fmt,
                         hf->tonemap ? HDRC_OUT_SDR : HDRC_OUT_PQ) != 0) {
             g_vk.EndCommandBuffer(cmd);
             return -1;
         }
-        if (vkp_effects_active()) vkp_effects_set_formats(HDR_FMT, HDR_FMT);
+        if (vkp_effects_active()) vkp_effects_set_formats(scene_fmt, scene_fmt, !hf->tonemap);
     } else {
         VkClearColorValue black = {.float32 = {0.0f, 0.0f, 0.0f, 1.0f}};
         g_vk.CmdClearColorImage(cmd, g_scene.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
@@ -2631,57 +3540,88 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
             record_draw(cmd, &pass_draws[i], &blit, g_scene.img, SCENE_FMT, input_w, input_h,
                         VK_FILTER_LINEAR);
         }
-        if (vkp_effects_active()) vkp_effects_set_formats(VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM);
+        if (vkp_effects_active()) vkp_effects_set_formats(VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM, 0);
     }
 
     int mapped_w = (int)(scene_w * g_map.kx + 0.5f), mapped_h = (int)(scene_h * g_map.ky + 0.5f);
+    g_pass.post_upscale = generate && !hf && vkp_effects_active() && vkp_effects_upscaling() &&
+                          (mapped_w > input_w || mapped_h > input_h) &&
+                          vkp_effects_prepare_generated(input_w, input_h, mapped_w, mapped_h);
+    if (g_pass.post_upscale) {
+        static int last_input_w, last_input_h, last_output_w, last_output_h;
+        if (input_w != last_input_w || input_h != last_input_h || mapped_w != last_output_w || mapped_h != last_output_h) {
+            droiddeck_log("framegen", "post-upscale on the display layer: interpolate %dx%d, spatial filter each "
+                          "frame to %dx%d", input_w, input_h, mapped_w, mapped_h);
+            last_input_w = input_w; last_input_h = input_h;
+            last_output_w = mapped_w; last_output_h = mapped_h;
+        }
+    }
+    if (generate && !vkp_effects_sharpening()) { mapped_w = scene_w; mapped_h = scene_h; }
     g_pass.rw = input_w; g_pass.rh = input_h;
-    g_pass.result = vkp_effects_run(cmd, scene_img, input_w, input_h, mapped_w, mapped_h,
-                                    &g_pass.rw, &g_pass.rh);
+    if (g_pass.post_upscale) {
+        g_pass.ow = (int)(scene_w * g_map.kx + 0.5f);
+        g_pass.oh = (int)(scene_h * g_map.ky + 0.5f);
+        g_pass.result = vkp_effects_run_before_generated(cmd, scene_img, input_w, input_h, &g_pass.rw, &g_pass.rh);
+    } else {
+        g_pass.result = vkp_effects_run(cmd, scene_img, input_w, input_h, mapped_w, mapped_h,
+                                        &g_pass.rw, &g_pass.rh);
+        g_pass.ow = g_pass.rw;
+        g_pass.oh = g_pass.rh;
+    }
     effects_overlay_draws(cmd, g_pass.result, g_pass.rw, g_pass.rh, scene_w, scene_h,
                           draws ? draws + overlay_start : NULL, n - overlay_start);
     release_external_client_draws(cmd, draws, n);
+    if (generate) {
+        VkImageMemoryBarrier b = {
+            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .image = g_pass.result, .subresourceRange = range,
+            .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
+            .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_SHADER_READ_BIT};
+        g_vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                                VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                0, 0, NULL, 0, NULL, 1, &b);
+        vkp_framegen_set_layer_timing(1);
+        int ngen = vkp_framegen_run(cmd, g_pass.result, VK_NULL_HANDLE, g_pass.rw, g_pass.rh, scene_fmt, g_pass.gens);
+        if (ngen < 0) ngen = 0;
+        g_pass.ngen = ngen > VKP_FG_MAX_GENERATIONS ? VKP_FG_MAX_GENERATIONS : ngen;
+    }
     g_pass.active = 1;
-    if (rw) *rw = g_pass.rw;
-    if (rh) *rh = g_pass.rh;
+    if (rw) *rw = g_pass.ow;
+    if (rh) *rh = g_pass.oh;
     return 0;
 }
 
-int vkp_pass_copy_to(struct vkp_image *dst, int wait_fd) {
-    if (!g_pass.active) { if (wait_fd >= 0) close(wait_fd); return -1; }
+static int pass_finish(const VkImage *srcs, VkImageLayout src_layout, struct vkp_image *const *dsts, int n,
+                       int wait_fd) {
+    if (!g_pass.active) { zfg_discard_history_update(); if (wait_fd >= 0) close(wait_fd); return -1; }
     g_pass.active = 0;
-    if (g_dev_state != 1) { if (wait_fd >= 0) close(wait_fd); return -1; }
+    if (g_dev_state != 1) { zfg_discard_history_update(); if (wait_fd >= 0) close(wait_fd); return -1; }
     VkCommandBuffer cmd = g_cmds[0];
-    if (!dst || !dst->blit_dst) {
+    for (int i = 0; i < n; i++) {
+        if (dsts[i] && dsts[i]->blit_dst) continue;
         if (wait_fd >= 0) close(wait_fd);
         g_vk.EndCommandBuffer(cmd);
+        zfg_discard_history_update();
         return -1;
     }
     const int gpu_wait = take_wait_fd(wait_fd);
-    if (gpu_wait < 0) { g_vk.EndCommandBuffer(cmd); return -1; }
-    VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-
-    VkImageMemoryBarrier acq = {
-        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-        .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, .srcQueueFamilyIndex = VK_QUEUE_FAMILY_FOREIGN_EXT,
-        .dstQueueFamilyIndex = g_qfam, .image = dst->image, .subresourceRange = range,
-        .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT};
-    g_vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                            0, 0, NULL, 0, NULL, 1, &acq);
-    VkImageBlit blit = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
-                        .srcOffsets = {{0, 0, 0}, {g_pass.rw, g_pass.rh, 1}},
-                        .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
-                        .dstOffsets = {{0, 0, 0}, {dst->w, dst->h, 1}}};
-    g_vk.CmdBlitImage(cmd, g_pass.result, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst->image,
-                      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit,
-                      (g_pass.rw == dst->w && g_pass.rh == dst->h) ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
-    VkImageMemoryBarrier rel = {
-        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-        .newLayout = VK_IMAGE_LAYOUT_GENERAL, .srcQueueFamilyIndex = g_qfam,
-        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_FOREIGN_EXT, .image = dst->image, .subresourceRange = range,
-        .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT};
-    g_vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-                            0, 0, NULL, 0, NULL, 1, &rel);
+    if (gpu_wait < 0) { zfg_discard_history_update(); g_vk.EndCommandBuffer(cmd); return -1; }
+    const int post_upscale = g_pass.post_upscale && src_layout == VK_IMAGE_LAYOUT_GENERAL;
+    for (int i = 0; i < n; i++) {
+        struct vkp_image *dst = dsts[i];
+        VkImage src = srcs[i];
+        int sw = g_pass.rw, sh = g_pass.rh;
+        if (post_upscale)
+            src = vkp_effects_run_generated(cmd, src, g_pass.rw, g_pass.rh, g_pass.ow, g_pass.oh, i, &sw, &sh);
+        VkImageBlit blit = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                            .srcOffsets = {{0, 0, 0}, {sw, sh, 1}},
+                            .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                            .dstOffsets = {{0, 0, 0}, {dst->w, dst->h, 1}}};
+        blit_to_layer(cmd, src, src_layout, dst, &blit,
+                      (sw == dst->w && sh == dst->h) ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
+    }
     g_vk.EndCommandBuffer(cmd);
 
     VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
@@ -2691,17 +3631,35 @@ int vkp_pass_copy_to(struct vkp_image *dst, int wait_fd) {
     g_vk.ResetFences(g_dev, 1, &g_fence);
     VkResult qr = g_vk.QueueSubmit(g_queue, 1, &si, g_fence);
     if (qr != VK_SUCCESS) {
+        zfg_discard_history_update();
         if (qr == VK_ERROR_DEVICE_LOST) device_lost("layer pass");
         else LOGE("layer: effects pass submit failed (%d)", (int)qr);
         return -1;
     }
+    zfg_commit_history_update();
     VkResult fr = timed_wait(g_fence, 1000000000ULL);
     if (fr == VK_ERROR_DEVICE_LOST) { device_lost("layer pass"); return -1; }
     if (fr != VK_SUCCESS) { LOGE("layer: effects pass fence wait -> %s", vk_result_name(fr)); return -1; }
+    if (post_upscale) vkp_effects_release_generated_sources();
+    vkp_framegen_completed();
     return 0;
 }
 
+int vkp_pass_copy_to(struct vkp_image *dst, int wait_fd) {
+    return pass_finish(&g_pass.result, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, &dst, 1, wait_fd);
+}
+
+int vkp_pass_copy_generated(struct vkp_image *const *dsts, int n, struct vkp_image *real, int wait_fd) {
+    VkImage srcs[VKP_FG_MAX_GENERATIONS + 1];
+    struct vkp_image *all[VKP_FG_MAX_GENERATIONS + 1];
+    if (n > g_pass.ngen) n = g_pass.ngen;
+    for (int i = 0; i < n; i++) { srcs[i] = g_pass.gens[i]; all[i] = dsts[i]; }
+    if (real) { srcs[n] = g_pass.result; all[n] = real; }
+    return pass_finish(srcs, VK_IMAGE_LAYOUT_GENERAL, all, n + (real ? 1 : 0), wait_fd);
+}
+
 void vkp_pass_abort(void) {
+    zfg_discard_history_update();
     if (!g_pass.active) return;
     g_pass.active = 0;
     if (g_dev_state == 1)

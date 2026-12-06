@@ -1,5 +1,6 @@
 add_library(droiddeckwayland SHARED
         src/compositor.c
+        src/clock_domain.c
         src/vk_present.c
         src/effects_chain.c
         src/cardboard.c
@@ -7,6 +8,7 @@ add_library(droiddeckwayland SHARED
         src/vk_loader.c
         src/sc_layer.c
         src/ahb_swapchain.c
+        src/display_buffers.c
         src/waylandcomp_jni.c
         src/gpu_clock_pin.c
         src/droiddeck_ext.c
@@ -25,7 +27,7 @@ add_library(droiddeckwayland SHARED
         generated/linux-dmabuf-v1-protocol.c
         generated/wayland-android-protocol.c
         generated/viewporter-protocol.c
-        generated/banner-desktop-v1-protocol.c
+        generated/droiddeck-desktop-v1-protocol.c
         generated/presentation-time-protocol.c
         generated/pointer-constraints-unstable-v1-protocol.c
         generated/relative-pointer-unstable-v1-protocol.c
@@ -33,12 +35,18 @@ add_library(droiddeckwayland SHARED
         generated/text-input-unstable-v3-protocol.c
         generated/xdg-toplevel-icon-v1-protocol.c
         generated/single-pixel-buffer-v1-protocol.c
-        generated/banner-ahb-v1-protocol.c
+        generated/droiddeck-ahb-v1-protocol.c
+        generated/droiddeck-refresh-v1-protocol.c
         src/framegen_bridge.c
         src/framegen_jni.c
         src/hudframes.c
         src/hudframes_jni.c
 )
+option(DROIDDECK_FRAME_ACQUIRE_PROBE "Build opt-in signaled producer acquire protocol support" ON)
+if (DROIDDECK_FRAME_ACQUIRE_PROBE)
+    target_sources(droiddeckwayland PRIVATE generated/droiddeck-frame-acquire-v1-protocol.c)
+    target_compile_definitions(droiddeckwayland PRIVATE DROIDDECK_FRAME_ACQUIRE_PROBE=1)
+endif()
 target_compile_options(droiddeckwayland PRIVATE
         $<$<COMPILE_LANGUAGE:C>:-Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers>)
 target_include_directories(droiddeckwayland PRIVATE
@@ -56,6 +64,7 @@ if (TARGET dxbc AND EXISTS ${DROIDDECK_FRAMEGEN_LSFG_DIR}/lsfg_engine.cpp
     message(STATUS "droiddeckwayland: frame-generation engines built in (LSFG Native, DD-FG Native)")
     target_sources(droiddeckwayland PRIVATE
             src/framegen_engine.cpp
+            src/framegen_zerofg.cpp
             ${DROIDDECK_FRAMEGEN_LSFG_DIR}/lsfg_probe.cpp
             ${DROIDDECK_FRAMEGEN_LSFG_DIR}/lsfg_dll.cpp
             ${DROIDDECK_FRAMEGEN_LSFG_DIR}/lsfg_dxbc.cpp
@@ -82,12 +91,12 @@ if (TARGET dxbc AND EXISTS ${DROIDDECK_FRAMEGEN_LSFG_DIR}/lsfg_engine.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/../framegen
     )
     target_compile_options(droiddeckwayland PRIVATE
-            $<$<COMPILE_LANGUAGE:CXX>:-std=c++17 -fvisibility=hidden>)
+            $<$<COMPILE_LANGUAGE:CXX>:-std=c++20 -fvisibility=hidden>)
     target_compile_definitions(droiddeckwayland PRIVATE
             DDFG_UPSTREAM="${DDFG_UPSTREAM}"
             DDFG_CHAIN_HASH="${DDFG_CHAIN_HASH}"
     )
-    target_link_libraries(droiddeckwayland dxbc atomic)
+    target_link_libraries(droiddeckwayland dxbc atomic zerofg::zerofg)
 else()
     message(STATUS "droiddeckwayland: frame-generation engines NOT built in (standalone build): stub")
     target_sources(droiddeckwayland PRIVATE src/framegen_engine_stub.c)
