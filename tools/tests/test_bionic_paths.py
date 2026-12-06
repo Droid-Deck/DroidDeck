@@ -66,6 +66,10 @@ class ToolArguments(unittest.TestCase):
     def test_wine_keeps_the_guest_root(self):
         self.assertIn('DROIDDECK_GUEST_ROOT) ;;', LAUNCH.read_text())
 
+    def test_winepath_is_translated_and_kept_for_bionic(self):
+        self.assertIn('for v in XODUS_MOUNT_ROOT XODUS_CONTENT_ROOTS WINEPATH; do', PROTON.read_text())
+        self.assertIn('WINEDLLOVERRIDES|WINEPATH) ;;', LAUNCH.read_text())
+
     def test_directaudio_settings_reach_the_built_in_driver(self):
         text = LAUNCH.read_text()
         block = text[text.index('KEEP="'):text.index('export PATH=/system/bin')]

@@ -98,7 +98,7 @@ case "$verb" in
       done
       echo "$out"
     }
-    for v in XODUS_MOUNT_ROOT XODUS_CONTENT_ROOTS; do
+    for v in XODUS_MOUNT_ROOT XODUS_CONTENT_ROOTS WINEPATH; do
       [ -n "${!v:-}" ] && { printf -v "$v" '%s' "$(zreal "${!v}")"; export "${v?}"; }
     done
     # The HUD's GPU-load folder is a guest path; the bionic game writes to it by its Android path.

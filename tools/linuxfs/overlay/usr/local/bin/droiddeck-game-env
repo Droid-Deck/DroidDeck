@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import platform
+import posixpath
 import re
 import runpy
 import signal
@@ -368,6 +369,52 @@ def little_nightmares_threads(game):
         return {"PROTONFIXES_DISABLE": "1"}, [], "Little Nightmares: umu-protonfixes off (its -onethread puts the game and renderer on one thread)"
 
 
+def dot_local_dll_dir(exe):
+    if not exe or not exe.startswith("/") or "\0" in exe or ";" in exe:
+        return None
+    base = os.path.basename(exe)
+    if not base.lower().endswith(".exe"):
+        return None
+    target = base.lower() + ".local"
+    local_dir = exe + ".local"
+    if not os.path.isdir(local_dir):
+        local_dir = None
+        try:
+            with os.scandir(os.path.dirname(exe)) as entries:
+                for entry in entries:
+                    if entry.name.lower() == target and entry.is_dir():
+                        local_dir = entry.path
+                        break
+        except OSError:
+            return None
+    if not local_dir or "\0" in local_dir or ";" in local_dir:
+        return None
+    try:
+        with os.scandir(local_dir) as entries:
+            if not any(entry.name.lower().endswith(".dll") and entry.is_file() for entry in entries):
+                return None
+    except OSError:
+        return None
+    return "Z:" + posixpath.normpath(local_dir).replace("/", "\\")
+
+
+def merge_winepath(existing, addition):
+    if not existing:
+        return addition
+    if not addition:
+        return existing
+    seen = {part.strip().lower() for part in existing.split(";") if part.strip()}
+    extra = [part for part in addition.split(";") if part.strip() and part.strip().lower() not in seen]
+    return existing + ";" + ";".join(extra) if extra else existing
+
+
+@fix
+def dot_local_dll_redirection(game):
+    local = dot_local_dll_dir(game.exe)
+    if local:
+        return {"WINEPATH": local}, [], "Dot-local DLL redirection: added %s.local to WINEPATH" % os.path.basename(game.exe)
+
+
 def names_module(overrides, names):
     for entry in (overrides or "").split(";"):
         if "=" in entry and names & {re.sub(r"^\*|\.dll$", "", name.lower()) for name in re.split(r"[, \t]", entry.split("=", 1)[0])}:
@@ -601,6 +648,8 @@ def engine_fixes(exe, args, app_id=""):
             for name, value in found[0].items():
                 if name == "WINEDLLOVERRIDES" and env.get(name):
                     value = env[name] + ";" + value
+                elif name == "WINEPATH" and env.get(name):
+                    value = merge_winepath(env[name], value)
                 env[name] = value
             extra += found[1]
             notes.append(found[2])
@@ -820,6 +869,16 @@ def apply_config(env, config, app_id, fixes=None):
     for name, value in (fixes or {}).items():
         if name == "WINEDLLOVERRIDES" and entries.get(name, env.get(name)):
             value = entries.get(name, env.get(name)) + ";" + value
+        elif name == "WINEPATH":
+            if name in entries and not isinstance(entries[name], str):
+                continue
+            own = entries.get(name, env.get(name))
+            if isinstance(own, str) and own:
+                combined = merge_winepath(own, value)
+                if len(combined) > 8192:
+                    print("droiddeck-game-env: WINEPATH too long to add DroidDeck's paths; using the shared value only", file=sys.stderr)
+                    combined = own
+                value = combined
         entries[name] = value
     game = split_game_gpu(config.get("games", {}).get(app_id, {}))
     fix = (fixes or {}).get("WINEDLLOVERRIDES")
@@ -830,6 +889,14 @@ def apply_config(env, config, app_id, fixes=None):
             print("droiddeck-game-env: game WINEDLLOVERRIDES too long to add DroidDeck's overrides; using the game value only", file=sys.stderr)
             combined = own
         game = dict(game, WINEDLLOVERRIDES=combined)
+    fix_path = (fixes or {}).get("WINEPATH")
+    if fix_path and isinstance(game.get("WINEPATH"), str):
+        own = game["WINEPATH"]
+        combined = merge_winepath(own, fix_path) if own else fix_path
+        if len(combined) > 8192:
+            print("droiddeck-game-env: game WINEPATH too long to add DroidDeck's paths; using the game value only", file=sys.stderr)
+            combined = own
+        game = dict(game, WINEPATH=combined)
     entries.update(game)
     for name, value in entries.items():
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):

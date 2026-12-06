@@ -4178,6 +4178,124 @@ class SharedDataHealTest(unittest.TestCase):
         self.assertEqual(([], []), MODULE["heal_shared_data"](str(Path(self.tmp.name) / "missing")))
 
 
+class DotLocalDllRedirectionTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def test_adds_dot_local_dll_directory_to_winepath(self):
+        exe = self.root / "Fahrenheit.exe"
+        exe.write_bytes(b"MZ")
+        local_dir = self.root / "Fahrenheit.exe.local"
+        local_dir.mkdir()
+        (local_dir / "Qt5Core.dll").write_bytes(b"MZ")
+
+        env, extra, notes = MODULE["engine_fixes"](str(exe), [], "312840")
+        expected = "Z:" + str(local_dir).replace("/", "\\")
+        self.assertEqual(expected, env.get("WINEPATH"))
+        self.assertEqual([], extra)
+        self.assertTrue(any("Fahrenheit.exe.local" in n for n in notes))
+
+    def test_matches_dot_local_directory_case_insensitively(self):
+        exe = self.root / "Fahrenheit.exe"
+        exe.write_bytes(b"MZ")
+        local_dir = self.root / "fahrenheit.exe.local"
+        local_dir.mkdir()
+        (local_dir / "SDL2.DLL").write_bytes(b"MZ")
+
+        env, _, _ = MODULE["engine_fixes"](str(exe), [], "312840")
+        self.assertEqual("Z:" + str(local_dir).replace("/", "\\"), env.get("WINEPATH"))
+
+    def test_ignores_empty_dir_file_and_non_exe(self):
+        empty_exe = self.root / "Empty.exe"
+        empty_exe.write_bytes(b"MZ")
+        (self.root / "Empty.exe.local").mkdir()
+        self.assertNotIn("WINEPATH", MODULE["engine_fixes"](str(empty_exe), [])[0])
+
+        file_exe = self.root / "File.exe"
+        file_exe.write_bytes(b"MZ")
+        (self.root / "File.exe.local").write_text("")
+        self.assertNotIn("WINEPATH", MODULE["engine_fixes"](str(file_exe), [])[0])
+
+        linux_bin = self.root / "Game"
+        linux_bin.write_bytes(b"\x7fELF")
+        local_dir = self.root / "Game.local"
+        local_dir.mkdir()
+        (local_dir / "foo.dll").write_bytes(b"MZ")
+        self.assertNotIn("WINEPATH", MODULE["engine_fixes"](str(linux_bin), [])[0])
+
+    def test_resolves_dot_local_through_store_launcher_sidecar(self):
+        launcher = self.root / MODULE["STORE_LAUNCHER"]
+        launcher.write_text("@echo off\n")
+        (self.root / MODULE["STORE_SIDECAR"]).write_text(json.dumps({"exe": "Fahrenheit.exe"}))
+        exe = self.root / "Fahrenheit.exe"
+        exe.write_bytes(b"MZ")
+        local_dir = self.root / "Fahrenheit.exe.local"
+        local_dir.mkdir()
+        (local_dir / "Qt5Widgets.dll").write_bytes(b"MZ")
+
+        env, _, _ = MODULE["engine_fixes"](str(launcher), [], "312840")
+        self.assertEqual("Z:" + str(local_dir).replace("/", "\\"), env.get("WINEPATH"))
+
+    def test_apply_config_merges_and_deduplicates_winepath_and_respects_unset(self):
+        fix_path = r"Z:\root\Kelvin\Fahrenheit.exe.local"
+        config = {"version": 1, "shared": {"WINEPATH": r"C:\shared"}, "games": {"312840": {"WINEPATH": r"S:\custom"}}}
+        got = MODULE["apply_config"]({}, config, "312840", {"WINEPATH": fix_path})
+        self.assertEqual(r"S:\custom;" + fix_path, got["WINEPATH"])
+
+        dedup = MODULE["apply_config"](
+            {},
+            {"version": 1, "games": {"312840": {"WINEPATH": fix_path.lower()}}},
+            "312840",
+            {"WINEPATH": fix_path},
+        )
+        self.assertEqual(fix_path.lower(), dedup["WINEPATH"])
+
+        unset = MODULE["apply_config"](
+            {},
+            {"version": 1, "games": {"312840": {"WINEPATH": None}}},
+            "312840",
+            {"WINEPATH": fix_path},
+        )
+        self.assertNotIn("WINEPATH", unset)
+
+        shared_unset = MODULE["apply_config"](
+            {"WINEPATH": r"C:\inherited"},
+            {"version": 1, "shared": {"WINEPATH": None}, "games": {}},
+            "312840",
+            {"WINEPATH": fix_path},
+        )
+        self.assertNotIn("WINEPATH", shared_unset)
+
+        game_overrides_shared_unset = MODULE["apply_config"](
+            {},
+            {"version": 1, "shared": {"WINEPATH": None}, "games": {"312840": {"WINEPATH": r"S:\custom"}}},
+            "312840",
+            {"WINEPATH": fix_path},
+        )
+        self.assertEqual(r"S:\custom;" + fix_path, game_overrides_shared_unset["WINEPATH"])
+
+    def test_apply_config_keeps_shared_winepath_when_merge_exceeds_limit(self):
+        fix_path = r"Z:\root\Kelvin\Fahrenheit.exe.local"
+        shared = "C:\\" + ("a" * 8180)
+        got_shared = MODULE["apply_config"](
+            {},
+            {"version": 1, "shared": {"WINEPATH": shared}, "games": {}},
+            "312840",
+            {"WINEPATH": fix_path},
+        )
+        self.assertEqual(shared, got_shared["WINEPATH"])
+
+        got_inherited = MODULE["apply_config"](
+            {"WINEPATH": shared},
+            {"version": 1, "shared": {}, "games": {}},
+            "312840",
+            {"WINEPATH": fix_path},
+        )
+        self.assertEqual(shared, got_inherited["WINEPATH"])
+
+
 if __name__ == "__main__":
     unittest.main()
 
