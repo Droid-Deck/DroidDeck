@@ -288,12 +288,26 @@ object BwrapSpawner {
     }
 
     private fun preload(session: List<Bind>, rootfs: String, env: MutableMap<String, String>): List<Bind> {
-        val libs = FileUtils.readString(File(rootfs, "etc/ld.so.preload"))?.lines()
-            ?.map { it.trim() }?.filter { it.startsWith("/") && File(rootfs + it).isFile } ?: return emptyList()
-        if (libs.isEmpty()) return emptyList()
+        val configured = FileUtils.readString(File(rootfs, "etc/ld.so.preload"))?.lines()
+            ?.map { it.trim() }?.filter { it.startsWith("/") && File(rootfs + it).isFile } ?: emptyList()
+        val lseDisabled = env["LSE_EMU"] == "0"
+        val libs = configured.filterNot { lseDisabled && it.endsWith("/liblse_emu.so") }
+        val inherited = env["LD_PRELOAD"]?.split(Regex("[\\s:]+"))
+            ?.filter { it.isNotEmpty() && !(lseDisabled && it.substringAfterLast('/') == "liblse_emu.so") }
+            ?: emptyList()
+        if (libs.isEmpty()) {
+            if (lseDisabled) {
+                if (inherited.isEmpty()) env.remove("LD_PRELOAD")
+                else env["LD_PRELOAD"] = inherited.joinToString(":")
+            }
+            return emptyList()
+        }
         val binds = ArrayList<Bind>()
         val paths = libs.map { lib -> "$PRELOAD_DIR/${lib.substringAfterLast('/')}".also { binds.add(Bind(rootfs + lib, it)) } }
-        env["LD_PRELOAD"] = (paths + listOfNotNull(env["LD_PRELOAD"]?.takeIf { it.isNotBlank() })).joinToString(":")
+        env["LD_PRELOAD"] = (paths + inherited).joinToString(":")
+        if (libs.any { it.endsWith("/liblse_emu.so") }) {
+            env.putIfAbsent("LSE_EMU", "1")
+        }
         File(rootfs, NET_LINK).takeIf { it.isFile }?.let { binds.add(Bind(it.path, "/$NET_LINK")) }
         env["FAKE_EVDEV_DIR"]?.let { File(it).parent }?.let { dev ->
             binds.addAll(bindsFor(session, rootfs, dev, dev))
@@ -436,6 +450,7 @@ object BwrapSpawner {
             "DDNATV_ROOT" to sandbox,
             "DDNATV_EXEC" to NativeGuest.execLoader.orEmpty(),
             "DDNATV_LINK_ROOT" to rootfs.path,
+            "DDNATV_REAL_EXE" to program.path,
             "DDNATV_BINDS" to plan.binds.joinToString("|") { "${it.host}:${it.guest}" },
             "DDNATV_HOSTNAME" to SessionPrefs.guestHostname(context),
             "LD_LIBRARY_PATH" to SANDBOX_LIB_DIRS.map(::host).filter { it.isDirectory }.joinToString(":") { it.path },
@@ -562,12 +577,15 @@ object BwrapSpawner {
 
     private fun run(context: Context, plan: Plan, client: LocalSocket, out: DataOutputStream, id: Int) {
         val verbose = plan.env["DROIDDECK_PROOT_VERBOSE"]?.toIntOrNull()
-        val native = if (NativeGuest.forSession(context)) nativeLaunch(context, plan) else null
+        val nativeSession = NativeGuest.forSession(context)
+        val native = if (nativeSession) nativeLaunch(context, plan) else null
         val builder = if (native != null) {
             ProcessBuilder(native.first).redirectErrorStream(true)
                 .directory(File(hostPath(plan.binds, plan.root.path, plan.cwd)).takeIf { it.isDirectory } ?: plan.root)
                 .also { b -> b.environment().apply { clear(); putAll(native.second) } }
         } else {
+            val reason = if (nativeSession) "sandbox native launch unavailable" else "parent guest uses PRoot"
+            Log.i(TAG, "Flatpak: using PRoot ($reason)")
             val cmd = LinuxRuntime.prootPrefix(context, plan.root, plan.cwd)
             if (verbose != null) { cmd.add("-v"); cmd.add(verbose.toString()) }
             plan.binds.forEach { cmd.add("-b"); cmd.add(it.spec) }
@@ -584,7 +602,6 @@ object BwrapSpawner {
                     putAll(prootEnvironment(plan, envTool))
                     put("PROOT_LOADER", LinuxRuntime.prootLoader(context).path)
                     put("PROOT_TMP_DIR", LinuxRuntime.prootTempDir(context).path)
-                    if (SessionPrefs.prootNoSeccomp(context)) put("PROOT_NO_SECCOMP", "1")
                     LinuxRuntime.prootLibraryPath(context).takeIf { it.isNotEmpty() }?.let { put("LD_LIBRARY_PATH", it) }
                 }
             }

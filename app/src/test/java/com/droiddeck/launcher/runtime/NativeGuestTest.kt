@@ -13,6 +13,14 @@ class NativeGuestTest {
     }
 
     @Test
+    fun aRuntimeStillToBeInstalledRunsTheNextSessionNatively() {
+        val empty = Files.createTempDirectory("native-root").toFile()
+        assertTrue(NativeGuest.willRun(empty, installed = false))
+        assertEquals(false, NativeGuest.willRun(empty, installed = true))
+        assertTrue(NativeGuest.willRun(rootWithLoader(), installed = true))
+    }
+
+    @Test
     fun theSeccompSwitchNamesAHelperAndItsArgumentsInTheRootfs() {
         val root = Files.createTempDirectory("rootfs").toFile()
         assertEquals(null, NativeGuest.simulator(root))
@@ -45,7 +53,7 @@ class NativeGuestTest {
         val command = NativeGuest.command(root, "/usr/bin/env", listOf("-i", "A=1"))
         assertEquals(File(root, "usr/lib/ld-linux-aarch64.so.1").path, command[0])
         assertEquals(listOf("--library-path", NativeGuest.libraryPath(root), "--argv0", "env", File(root, "usr/bin/env").path, "-i", "A=1"), command.drop(1))
-        assertTrue("LD_LIBRARY_PATH" !in NativeGuest.environment(root))
+        assertTrue("LD_LIBRARY_PATH" !in NativeGuest.environment(root, "/usr/bin/env"))
     }
 
     @Test
@@ -79,11 +87,41 @@ class NativeGuestTest {
     @Test
     fun mountsWithoutADestinationMapToThemselves() {
         val root = rootWithLoader()
-        val env = NativeGuest.sessionEnvironment(root, listOf("/dev", "/a:/b"))
+        val env = NativeGuest.sessionEnvironment(root, listOf("/dev", "/a:/b"), "/usr/bin/env")
         assertEquals("/dev:/dev|/a:/b", env["DDNATV_BINDS"])
         assertEquals(root.path, env["DDNATV_ROOT"])
         assertTrue("LD_LIBRARY_PATH" !in env)
         assertTrue(env.getValue("LD_PRELOAD").replace(File.separatorChar, '/').endsWith("usr/lib/libddnatv-hook.so"))
+    }
+
+    @Test
+    fun disablingLseKeepsItOutOfTheLoaderAndItsDescendants() {
+        val root = rootWithLoader()
+        val emulator = "/usr/lib/liblse_emu.so"
+        val session = "/usr/lib/libddsession.so"
+        listOf(emulator, session).forEach { File(root, it.removePrefix("/")).writeText("") }
+        File(root, "etc/droiddeck").mkdirs()
+        File(root, "etc/droiddeck/native-preload").writeText("$emulator\n$session\n")
+
+        val enabled = NativeGuest.sessionEnvironment(root, emptyList(), "/usr/bin/env")
+        assertEquals("1", enabled["LSE_EMU"])
+        assertEquals("$emulator:$session", enabled["DDNATV_PRELOAD"])
+        assertTrue(enabled.getValue("LD_PRELOAD").startsWith(File(root, emulator.removePrefix("/")).path + ":"))
+
+        val disabled = NativeGuest.sessionEnvironment(root, emptyList(), "/usr/bin/env", lseEmu = "0")
+        assertEquals("0", disabled["LSE_EMU"])
+        assertEquals(session, disabled["DDNATV_PRELOAD"])
+        assertEquals(listOf(File(root, session.removePrefix("/")).path, NativeGuest.hook(root).path),
+            disabled.getValue("LD_PRELOAD").split(':'))
+    }
+
+    @Test
+    fun theProgramTheLoaderRunsIsNamedInItsEnvironment() {
+        val root = rootWithLoader()
+        val program = NativeGuest.command(root, "/usr/bin/env", listOf("-i"))[5]
+        assertEquals(program, NativeGuest.sessionEnvironment(root, listOf("/dev"), "/usr/bin/env")["DDNATV_REAL_EXE"])
+        assertEquals(program, NativeGuest.environment(root, "/usr/bin/env")["DDNATV_REAL_EXE"])
+        assertEquals(program, NativeGuest.builder(root, "/", listOf("/usr/bin/env", "-i"), emptyMap()).environment()["DDNATV_REAL_EXE"])
     }
 
     private val linkRoot = "/data/user/0/app/files/linuxfs"

@@ -1,4 +1,5 @@
 #!/usr/bin/python3
+import fcntl
 import hashlib
 import json
 import os
@@ -6,13 +7,16 @@ import platform
 import re
 import runpy
 import signal
+import stat
+import struct
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+import xml.etree.ElementTree as ElementTree
 
 GAME_PREFIX = "DROIDDECK_GAME_"
-GAME_SPLIT_KEYS = ("TU_DEBUG", "MESA_NO_ERROR")
+GAME_SPLIT_KEYS = ("TU_DEBUG", "MESA_NO_ERROR", "DROIDDECK_GAME_FRAME_ACQUIRE")
 CHROMIUM_FILES = {"chrome-sandbox", "chrome_100_percent.pak", "v8_context_snapshot.bin"}
 SYNC_KEYS = ("DD_SYNC", "DD_SYNC_FALLBACK", "DD_FSYNC_FIRST", "DD_SYNC_MIN_NOFILE", "PROTON_NO_ESYNC", "PROTON_NO_FSYNC", "PROTON_NO_NTSYNC", "WINEESYNC")
 SEED_REDISTS = "/usr/local/bin/droiddeck-seed-redists"
@@ -63,6 +67,93 @@ DOTNET_FEX = {
     "FEX_HALFBARRIERTSOENABLED": "1",
     "FEX_X87REDUCEDPRECISION": "0",
 }
+STABILITY_FEX = dict(DOTNET_FEX, FEX_MULTIBLOCK="0")
+# Microsoft's original Xbox releases for PC run its emulator (Emu.exe). The switches turn on fixes in the builds of
+# DroidDeck-Bionic's Wine, FEX and VKD3D-Proton made for it, each off by default: Wine delivers the Windows 11 special
+# APCs the emulator interrupts its CPU threads with; FEX keeps the x87 state across those interrupts, checks for one in
+# a loop that branches back into its own block, and maps an image without a lock order that deadlocks; Wine gives the
+# boot video's types a display aperture and reports a 0 timer resolution (DXVK's vblank wait otherwise spins a core);
+# VKD3D-Proton presents frames DXVK drew through D3D11On12 and maps the packed 4:2:2 video formats. FEX keeps
+# DOTNET_FEX (the emulator's menu is .NET) without vector and memcpy TSO and with reduced x87 precision: on an
+# Adreno 750 the emulator's menus ran at ~58 fps instead of ~35.
+XBOX_BACK_COMPAT_IDENTITY = "xbox360backwardcompatibil"
+XBOX_BACK_COMPAT_ENV = dict(
+    DOTNET_FEX,
+    FEX_VECTORTSOENABLED="0",
+    FEX_MEMCPYSETTSOENABLED="0",
+    FEX_X87REDUCEDPRECISION="1",
+    WINE_SPECIAL_APC_INTERRUPT="1",
+    FEX_SYNCX87CONTEXT="1",
+    FEX_LOOPSUSPENDCHECK="1",
+    FEX_SAFEIMAGEMAP="1",
+    WINE_MF_DISPLAY_APERTURE="1",
+    WINE_PRECISE_SLEEP="1",
+    VKD3D_INTEROP_PRESENT="1",
+    VKD3D_PACKED_422="1",
+)
+PSPC_SDK_FILES = {"install_pspc_sdk_runtime.bat", "pspcsdkruntimeinstaller.msi", "pspcsdkruntimemanager.msi"}
+# Setup loader offset-table IDs, as innoextract's known_setup_loader_versions lists them. Loaders
+# from 5.1.5 keep the table in a resource; older ones also put "Inno" at file offset 0x30.
+INNO_LOADER_IDS = (b"rDlPtS", b"nS5W7dT\x83\xaa\x1b\x0fj")
+INNO_RESOURCE_LIMIT = 4 << 20
+
+
+def is_inno_setup(path):
+    try:
+        with open(path, "rb") as exe:
+            head = exe.read(4096)
+            if head[:2] != b"MZ":
+                return False
+            if head[0x30:0x34] == b"Inno":
+                return True
+            pe = int.from_bytes(head[0x3C:0x40], "little")
+            if head[pe:pe + 4] != b"PE\0\0" or int.from_bytes(head[pe + 4:pe + 6], "little") != 0x14C:
+                return False
+            count = int.from_bytes(head[pe + 6:pe + 8], "little")
+            table = pe + 24 + int.from_bytes(head[pe + 20:pe + 22], "little")
+            for entry in range(table, table + 40 * count, 40):
+                if head[entry:entry + 8].rstrip(b"\0") == b".rsrc":
+                    exe.seek(int.from_bytes(head[entry + 20:entry + 24], "little"))
+                    size = int.from_bytes(head[entry + 16:entry + 20], "little")
+                    resources = exe.read(min(size, INNO_RESOURCE_LIMIT))
+                    return any(marker in resources for marker in INNO_LOADER_IDS)
+    except OSError:
+        pass
+    return False
+
+
+STORE_LAUNCHER = ".droiddeck-launch.bat"
+STORE_SIDECAR = ".droiddeck-store.json"
+
+
+def store_game_exe(exe):
+    if os.path.basename(exe).lower() != STORE_LAUNCHER:
+        return exe
+    folder = os.path.dirname(exe)
+    try:
+        with open(os.path.join(folder, STORE_SIDECAR), encoding="utf-8") as source:
+            sidecar = json.load(source)
+    except (OSError, ValueError):
+        return exe
+    target = sidecar.get("exe") if isinstance(sidecar, dict) else None
+    if not isinstance(target, str) or not target.strip() or "\0" in target:
+        return exe
+    normalized = target.replace("\\", "/")
+    if ":" in normalized or normalized.startswith("/") or ".." in normalized.split("/"):
+        return exe
+    relative = os.path.normpath(normalized)
+    if os.path.isabs(relative) or relative in (".", "..") or relative.startswith(".." + os.sep):
+        return exe
+    candidate = os.path.join(folder, relative)
+    if not os.path.isfile(candidate):
+        return exe
+    root = os.path.realpath(folder)
+    try:
+        if os.path.commonpath((root, os.path.realpath(candidate))) != root:
+            return exe
+    except ValueError:
+        return exe
+    return candidate
 
 
 def game_files(exe):
@@ -83,14 +174,50 @@ def game_files(exe):
     return names
 
 
+def unreal_binary_files(exe):
+    project = os.path.splitext(os.path.basename(exe))[0]
+    try:
+        with os.scandir(os.path.join(os.path.dirname(exe), project, "Binaries", "Win64")) as folder:
+            return {entry.name.lower() for entry in folder}
+    except OSError:
+        return set()
+
+
+def xbox_identity(exe):
+    """The identity name in the MicrosoftGame.config of the Xbox package the executable is in, or ""."""
+    folder = os.path.dirname(exe)
+    for _ in range(4):
+        # The Xbox store accepts the file name in any case (XboxManifest.read).
+        name = "MicrosoftGame.config"
+        if not os.path.isfile(os.path.join(folder, name)):
+            try:
+                name = next((entry for entry in sorted(os.listdir(folder)) if entry.lower() == "microsoftgame.config"), name)
+            except OSError:
+                pass
+        try:
+            with open(os.path.join(folder, name), "rb") as source:
+                root = ElementTree.fromstring(source.read(1 << 20))
+        except (OSError, ElementTree.ParseError):
+            root = None
+        if root is not None:
+            return next((node.get("Name", "") for node in root.iter() if node.tag.rsplit("}", 1)[-1] == "Identity"), "")
+        parent = os.path.dirname(folder)
+        if parent == folder:
+            break
+        folder = parent
+    return ""
+
+
 class Game:
 
     def __init__(self, exe, args, app_id=""):
+        exe = store_game_exe(exe)
         self.exe = exe
         self.args = args
         self.app_id = app_id
         self.stem = os.path.splitext(os.path.basename(exe))[0].lower()
         self.files = game_files(exe)
+        self.xbox_back_compat = os.path.isabs(exe) and xbox_identity(exe).lower().startswith(XBOX_BACK_COMPAT_IDENTITY)
 
     def has_arg(self, name):
         return any(a == name or a.startswith(name + "=") for a in self.args)
@@ -110,8 +237,14 @@ def is_godot(game):
 
 @fix
 def dotnet_memory_ordering(game):
-    if "coreclr.dll" in game.files:
+    if "coreclr.dll" in game.files and not game.xbox_back_compat:
         return DOTNET_FEX, [], ".NET runtime: FEX with full TSO"
+
+
+@fix
+def xbox_back_compat(game):
+    if game.xbox_back_compat:
+        return XBOX_BACK_COMPAT_ENV, [], "Original Xbox game: emulator fixes on, FEX with load/store TSO and reduced x87 precision"
 
 
 @fix
@@ -182,6 +315,23 @@ def arkham_city_x87(game):
         return {"FEX_X87REDUCEDPRECISION": "0"}, [], "Batman: Arkham City: FEX with full x87 precision"
 
 
+@fix
+def playstation_pc_sdk_x87(game):
+    if PSPC_SDK_FILES & (game.files | unreal_binary_files(game.exe)):
+        return {"FEX_X87REDUCEDPRECISION": "0"}, [], "PlayStation PC SDK: FEX with full x87 precision"
+
+
+@fix
+def split_second_x87_fip(game):
+    if game.app_id == "297860" or game.stem == "splitsecond":
+        return {"FEX_JITFEATURES": "enablex87fip"}, [], "Split/Second: FEX x87 FIP emulation on (its SecuROM stops with error 8016 without it)"
+
+
+@fix
+def inno_setup_stability(game):
+    if is_inno_setup(game.exe):
+        return STABILITY_FEX, [], "Inno Setup installer: FEX Stability settings (under Performance + TSO the 32-bit setup stub corrupts its own paths)"
+
 
 @fix
 def doom_2016_swapchain_images(game):
@@ -240,6 +390,57 @@ def skip_red_launcher(command):
             print("droiddeck-game-env: REDlauncher skipped", file=sys.stderr)
             return command[:2] + [game] + command[3:]
     return command
+
+
+DQM4_MESH_DETAIL = {"r.SkeletalMeshLODBias": "-4", "r.SkeletalMeshLODRadiusScale": "0.25"}
+
+
+def with_system_settings(text, settings):
+    lines = text.splitlines()
+    try:
+        section = lines.index("[SystemSettings]")
+    except ValueError:
+        if lines and lines[-1].strip():
+            lines.append("")
+        lines.append("[SystemSettings]")
+        section = len(lines) - 1
+    end = next((i for i in range(section + 1, len(lines)) if lines[i].startswith("[")), len(lines))
+    block = [line for line in lines[section + 1:end] if line.split("=", 1)[0].strip() not in settings]
+    while block and not block[-1].strip():
+        block.pop()
+    block += ["%s=%s" % item for item in settings.items()]
+    tail = lines[end:]
+    return "\n".join(lines[:section + 1] + block + ([""] if tail else []) + tail) + "\n"
+
+
+# The game ignores -ini: overrides and deletes a writable Engine.ini after reading it, so this runs at every launch.
+def dragon_quest_monsters_4_mesh_detail(exe, env):
+    project = Path(store_game_exe(exe)).stem.split("-", 1)[0]
+    if not project.lower().startswith("dragonquestmonsters4"):
+        return
+    prefix = Path(env.get("STEAM_COMPAT_DATA_PATH", "/nonexistent")) / "pfx"
+    config = prefix / "drive_c/users/steamuser/AppData/Local" / project / "Saved/Config/Windows/Engine.ini"
+    try:
+        if not prefix.is_dir():
+            return
+        text = config.read_text(encoding="utf-8") if config.exists() else ""
+        updated = with_system_settings(text, DQM4_MESH_DETAIL)
+        if updated == text:
+            return
+        config.parent.mkdir(parents=True, exist_ok=True)
+        handle, staged = tempfile.mkstemp(prefix=".engine-", dir=config.parent)
+        try:
+            with os.fdopen(handle, "w", encoding="utf-8") as target:
+                target.write(updated)
+            if config.exists():
+                os.chmod(staged, config.stat().st_mode & 0o7777)
+            os.replace(staged, config)
+        except BaseException:
+            os.unlink(staged)
+            raise
+        print("droiddeck-game-env: Dragon Quest Monsters 4: full-detail monster meshes", file=sys.stderr)
+    except (OSError, UnicodeDecodeError) as error:
+        print("droiddeck-game-env: Dragon Quest Monsters 4 mesh detail left as is (%s)" % error, file=sys.stderr)
 
 
 UBISOFT_LAUNCHER = "drive_c/Program Files (x86)/Ubisoft/Ubisoft Game Launcher"
@@ -339,7 +540,7 @@ def zomboid_rewrite(node):
 def project_zomboid_jvm(command):
     if len(command) <= 2:
         return
-    exe = Path(command[2])
+    exe = Path(store_game_exe(command[2]))
     if not exe.stem.lower().startswith("projectzomboid"):
         return
     settings = exe.with_suffix(".json")
@@ -662,12 +863,15 @@ def apply_config(env, config, app_id, fixes=None):
 
 
 def render_path_defaults(command, env):
-    if len(command) < 3 or command[1] != "waitforexitandrun" or Path(command[2]).name.lower() != "spintires.exe":
+    if len(command) < 3 or command[1] != "waitforexitandrun":
+        return None
+    exe = Path(store_game_exe(command[2]))
+    if exe.name.lower() != "spintires.exe":
         return None
     own = env.get("DXVK_CONFIG", "")
     if re.search(r"(?:^|;)\s*dxvk\.tilerMode\s*=", own) or env.get("DXVK_CONFIG_FILE"):
         return None
-    if Path("dxvk.conf").is_file() or Path(command[2]).with_name("dxvk.conf").is_file():
+    if Path("dxvk.conf").is_file() or exe.with_name("dxvk.conf").is_file():
         return None
     driver = env.get("VK_DRIVER_FILES", env.get("VK_ICD_FILENAMES", ""))
     if Path(driver).parent.name != "DD-Turnip_v0.4.0":
@@ -825,6 +1029,8 @@ def read_vdf(text):
 
 
 def run_keys(items, appid=""):
+    # (hasrunkey, value name, MinimumHasRunValue) of each "run process" entry; Steam runs the process unless the
+    # value is a DWORD of at least that minimum (1 when the script does not say)
     appid = next((value for name, value in items if name.lower() == "appid" and isinstance(value, str)), appid)
     found = set()
     for name, value in items:
@@ -833,30 +1039,44 @@ def run_keys(items, appid=""):
         if any(isinstance(v, str) and re.fullmatch(r"process [0-9]+", n.lower()) for n, v in value):
             key = next((v for n, v in value if n.lower() == "hasrunkey" and isinstance(v, str)),
                        "HKEY_LOCAL_MACHINE\\Software\\Valve\\Steam\\Apps\\" + appid)
-            found.add((key.lower(), name.lower()))
+            minimum = next((v for n, v in value if n.lower() == "minimumhasrunvalue" and isinstance(v, str)), "1")
+            try:
+                minimum = int(minimum.strip(), 0)
+            except ValueError:
+                minimum = int(minimum.strip()) if minimum.strip().isdigit() else 1
+            found.add((key.lower(), name.lower(), minimum))
         found |= run_keys(value, appid)
     return found
 
 
 def registry_values(path):
-    found, section = set(), None
+    # {(key, value name): DWORD, or None for a value of another type}
+    found, section = {}, None
     with open(path, encoding="utf-8", errors="replace") as reg:
         for line in reg:
             if line.startswith("["):
                 section = line[1:line.find("]")].replace("\\\\", "\\").lower() if "]" in line else None
             elif section and line.startswith('"') and '"=' in line:
-                found.add((section, line[1:line.index('"=')].replace("\\\\", "\\").lower()))
+                name = line[1:line.index('"=')].replace("\\\\", "\\").lower()
+                data = line[line.index('"=') + 2:].strip()
+                dword = None
+                if data.lower().startswith("dword:"):
+                    try:
+                        dword = int(data[6:], 16)
+                    except ValueError:
+                        pass
+                found[(section, name)] = dword
     return found
 
 
-def has_run(key, value, values):
+def has_run(key, value, values, minimum=1):
     path = key[len("hkey_local_machine\\"):] if key.startswith("hkey_local_machine\\") else None
     if path is None:
         return False
     views = [path]
     if path.startswith("software\\"):
         views.append("software\\wow6432node\\" + path[len("software\\"):])
-    return any((view, value) in values for view in views)
+    return any(isinstance(values.get((view, value)), int) and values[(view, value)] >= minimum for view in views)
 
 
 def scripts_digest(scripts):
@@ -867,18 +1087,49 @@ def scripts_digest(scripts):
     return digest.hexdigest()
 
 
+def only_guarded_runs(items):
+    # True when every action in the scripts is a "run process" entry. With all their hasrunkeys set, Steam's
+    # evaluator would run nothing, so the scripts need no run even when Steam has rewritten the file (its
+    # SteamID, language, install path or order change between launches).
+    found = False
+    for _, entries in items:
+        if not isinstance(entries, list):
+            return False
+        for _, entry in entries:
+            if not isinstance(entry, list):
+                return False
+            for _, block in entry:
+                if not isinstance(block, list):
+                    continue
+                for section, actions in block:
+                    if section.lower() != "run process" or not isinstance(actions, list):
+                        return False
+                    for _, action in actions:
+                        if not isinstance(action, list) or not any(
+                                isinstance(v, str) and re.fullmatch(r"process [0-9]+", n.lower()) for n, v in action):
+                            return False
+                        found = True
+    return found
+
+
 def install_scripts_done(scripts, env):
     prefix = Path(env.get("STEAM_COMPAT_DATA_PATH", "/nonexistent")) / "pfx"
     try:
-        if (prefix / INSTALL_STAMP).read_text().strip() != scripts_digest(scripts):
-            return False
-        keys = set()
+        keys, parsed = set(), []
         for path in scripts:
-            keys |= run_keys(read_vdf(Path(path).read_text(encoding="utf-8", errors="replace")))
+            parsed.append(read_vdf(Path(path).read_text(encoding="utf-8", errors="replace")))
+            keys |= run_keys(parsed[-1])
         values = registry_values(prefix / "system.reg")
     except (OSError, ValueError):
         return False
-    return bool(keys) and all(has_run(key, value, values) for key, value in keys)
+    if not keys or not all(has_run(key, value, values, minimum) for key, value, minimum in keys):
+        return False
+    try:
+        if (prefix / INSTALL_STAMP).read_text().strip() == scripts_digest(scripts):
+            return True
+    except OSError:
+        pass
+    return all(only_guarded_runs(items) for items in parsed)
 
 
 def record_install_scripts(digest, env):
@@ -943,6 +1194,9 @@ WINE_DLL_DIRS = ("/lib/wine/i386-windows", "/lib/wine/x86_64-windows", "/lib/win
 
 
 FOREIGN_SUFFIX = ".foreign-arch"
+WINE_SD = "user.wine.sd"
+SHARED_DATA = "pfx/drive_c/ProgramData"
+MACHINE_ID = "/etc/machine-id"
 PE = runpy.run_path(str(Path(__file__).resolve().parent / "droiddeck-wine-pe"))
 pe_machine = PE["pe_machine"]
 
@@ -1041,6 +1295,124 @@ def repair_foreign_system_dlls(prefix, proton, env=None):
     return repaired
 
 
+def wine_user_sid():
+    try:
+        with open(MACHINE_ID, "rb") as handle:
+            text = handle.read(16)
+    except OSError:
+        return (21, 0, 0, 0, 1000)
+    if len(text) != 16:
+        return (21, 0, 0, 0, 1000)
+    sign, digits = re.match(rb"\s*([+-]?)(?:0[xX])?([0-9a-fA-F]*)", text).groups()
+    machine = int(digits, 16) if digits else 0
+    if sign == b"-":
+        machine = -machine % (1 << 64)
+    return (21, machine >> 32, machine & 0xffffffff, os.getuid(), 1000)
+
+
+def wine_sd_owner(path):
+    try:
+        data = os.getxattr(path, WINE_SD, follow_symlinks=False)
+    except OSError:
+        return None
+    if len(data) < 22:
+        return None
+    sid = data[22:22 + struct.unpack_from("<I", data, 6)[0]]
+    if len(sid) < 8 or len(sid) < 8 + 4 * sid[1]:
+        return None
+    return sid[0], int.from_bytes(sid[2:8], "big"), struct.unpack_from("<%dI" % sid[1], sid, 8)
+
+
+def is_stale_owner(owner, user):
+    if owner is None:
+        return False
+    revision, authority, subs = owner
+    return revision == 1 and authority == 5 and len(subs) == 5 and subs[0] == 21 and subs[4] == 1000 \
+        and subs != user
+
+
+def heal_wine_entry(path, is_dir, user):
+    try:
+        mode = stat.S_IMODE(os.lstat(path).st_mode)
+    except OSError:
+        return None, False
+    readable = mode
+    if not mode & stat.S_IRUSR:
+        readable = mode | stat.S_IRUSR
+        try:
+            os.chmod(path, readable)
+        except OSError:
+            return None, False
+    final = mode
+    stale = is_stale_owner(wine_sd_owner(path), user)
+    cleared = False
+    if stale and (not mode & stat.S_IRUSR or is_dir and not mode & stat.S_IXUSR):
+        final = mode | (stat.S_IRWXU if is_dir else stat.S_IRUSR | stat.S_IWUSR)
+    try:
+        if stale:
+            os.chmod(path, final | stat.S_IWUSR)
+            try:
+                os.removexattr(path, WINE_SD, follow_symlinks=False)
+                cleared = True
+            except OSError:
+                pass
+            if not final & stat.S_IWUSR:
+                os.chmod(path, final)
+        elif final != readable:
+            os.chmod(path, final)
+    except OSError:
+        return None, cleared
+    return (mode, final), cleared
+
+
+def heal_shared_data(prefix):
+    root = Path(prefix) / SHARED_DATA
+    if root.is_symlink() or not root.is_dir():
+        return [], []
+    try:
+        lock = os.open(root.parent.parent, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError:
+        return [], []
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return heal_shared_data_locked(root)
+    finally:
+        os.close(lock)
+
+
+def heal_shared_data_locked(root):
+    user = wine_user_sid()
+    unlocked = []
+    cleared = []
+    pending = [(str(root), True)]
+    while pending:
+        path, is_dir = pending.pop()
+        modes, was_cleared = heal_wine_entry(path, is_dir, user)
+        name = os.path.relpath(path, root)
+        if was_cleared:
+            cleared.append(name)
+        if modes is None:
+            continue
+        mode, final = modes
+        if final != mode:
+            unlocked.append(name)
+        if not is_dir or final & (stat.S_IRUSR | stat.S_IXUSR) != stat.S_IRUSR | stat.S_IXUSR:
+            continue
+        try:
+            with os.scandir(path) as entries:
+                for entry in entries:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            pending.append((entry.path, True))
+                        elif entry.is_file(follow_symlinks=False):
+                            pending.append((entry.path, False))
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return sorted(unlocked), sorted(cleared)
+
+
 def is_wine_dll_link(path):
     try:
         return os.path.islink(path) and os.path.dirname(os.readlink(path)).endswith(WINE_DLL_DIRS)
@@ -1063,7 +1435,7 @@ def dirt_ws2_wanted(command, env):
     prefix = env.get("STEAM_COMPAT_DATA_PATH", "").rstrip("/")
     if len(command) < 3 or not prefix or not os.path.isfile(DIRT_WS2):
         return None
-    game = DIRT_GAMES.get(os.path.splitext(os.path.basename(command[2]))[0].lower())
+    game = DIRT_GAMES.get(os.path.splitext(os.path.basename(store_game_exe(command[2])))[0].lower())
     if not game or not dirt_telemetry_on(prefix, game) or proton_has_dirt_fix(command[0]):
         return None
     return prefix if os.path.lexists(prefix_ws2(prefix)) else None
@@ -1120,7 +1492,7 @@ def ego_core_plan(command, env):
     count = windows_core_count(env)
     if not count or len(command) < 3:
         return None
-    folder = Path(command[2]).parent
+    folder = Path(store_game_exe(command[2])).parent
     path = folder / EGO_RESTRICTIONS
     try:
         raw = path.read_bytes()
@@ -1313,9 +1685,13 @@ def game_logs(command, env, app_id, now=None):
     except OSError as error:
         print("droiddeck-game-env: no game log folder (%s)" % error, file=sys.stderr)
         return env
+    proton_log = env.get("PROTON_LOG", "")
+    asked = proton_log not in ("", "0")
     result = dict(env)
+    if not asked:
+        result.setdefault("WINEDEBUG", "-all,err+all")
     result.update({
-        "PROTON_LOG": "1",
+        "PROTON_LOG": proton_log if asked else "1",
         "PROTON_LOG_DIR": str(folder),
         "DXVK_LOG_PATH": str(folder),
         "DXVK_LOG_LEVEL": env.get("DXVK_LOG_LEVEL", "info"),
@@ -1392,6 +1768,14 @@ def main():
         except OSError as error:
             restored = fixed = []
             print("droiddeck-game-env: prefix system DLL check skipped (%s)" % error, file=sys.stderr)
+        try:
+            unlocked, cleared = heal_shared_data(prefix_path)
+        except OSError as error:
+            unlocked = cleared = []
+            print("droiddeck-game-env: ProgramData owner check skipped (%s)" % error, file=sys.stderr)
+        if cleared:
+            print("droiddeck-game-env: cleared %d stale Windows owners in ProgramData; unlocked: %s"
+                  % (len(cleared), ", ".join(unlocked) or "none"), file=sys.stderr)
         if restored:
             print("droiddeck-game-env: restored system DLLs this Proton's own programs do not load: %s" % ", ".join(restored),
                   file=sys.stderr)
@@ -1421,6 +1805,7 @@ def main():
             command = skip_red_launcher(command)
             if len(command) > 2:
                 death_stranding_allocator(app_id, command[2])
+                dragon_quest_monsters_4_mesh_detail(command[2], effective_env)
             ubisoft_overlay_off(env)
             project_zomboid_jvm(command)
             fixes, extra, notes = engine_fixes(command[2], command[3:], app_id) if len(command) > 2 else ({}, [], [])
@@ -1445,14 +1830,26 @@ def main():
             if note:
                 print("droiddeck-game-env: " + note, file=sys.stderr)
         else:
+            # An installer started with the run verb gets the same Stability settings as one started with
+            # waitforexitandrun; explicit game settings still win over them in apply_config.
+            installer = {}
+            if len(command) > 2 and command[1] == "run" and is_inno_setup(command[2]):
+                installer = dict(STABILITY_FEX)
+                print("droiddeck-game-env: Inno Setup installer: FEX Stability settings", file=sys.stderr)
             path = Path.home() / ".config/droiddeck/game-environment.json"
             try:
                 with path.open(encoding="utf-8") as source:
                     config = json.load(source)
-                env = apply_config(env, sync_config(config, app_id), app_id)
+                synced = sync_config(config, app_id)
+                if installer:
+                    # A FEX preset chosen for the game itself still wins, as on every other launch path.
+                    game = config.get("games", {}).get(app_id, {})
+                    synced["games"][app_id].update({k: v for k, v in game.items() if k in STABILITY_FEX})
+                env = apply_config(env, synced, app_id, installer)
             except FileNotFoundError:
-                pass
+                env = dict(env, **installer)
             except (OSError, ValueError, TypeError, AttributeError):
+                env = dict(env, **installer)
                 print("droiddeck-game-env: invalid configuration; using inherited environment", file=sys.stderr)
         if waiting:
             before_debug = env
@@ -1517,6 +1914,8 @@ def main():
                 except OSError as undo:
                     print("droiddeck-game-env: DiRT telemetry fix: prefix ws2_32 not put back (%s); Wine uses its own copy "
                           "and the next launch puts the file back" % undo, file=sys.stderr)
+    if len(command) > 1 and command[1] == "waitforexitandrun":
+        GAME_DEBUG["cap_proton_log"](env)
     sync = load_sync()
     launch, launch_env = select_sync(command, env, sync)
     if launch[0] != command[0]:

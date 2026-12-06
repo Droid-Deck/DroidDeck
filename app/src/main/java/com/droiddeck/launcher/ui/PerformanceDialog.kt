@@ -46,9 +46,8 @@ fun PerformancePage(
     fsyncFirst: Boolean,
     gamescopeRealtime: Boolean,
     gpuClockPin: Boolean,
-    prootNoSeccomp: Boolean,
-    prootFastPath: Boolean,
-    nativeUserland: Boolean,
+    nativeDesktopAvailable: Boolean,
+    desktopAsUser: Boolean,
     cursorComposite: Boolean,
     guestHostname: String,
     phantomWarning: String?,
@@ -64,9 +63,7 @@ fun PerformancePage(
     onFsyncFirst: (Boolean) -> Unit,
     onGamescopeRealtime: (Boolean) -> Unit,
     onGpuClockPin: (Boolean) -> Unit,
-    onProotNoSeccomp: (Boolean) -> Unit,
-    onProotFastPath: (Boolean) -> Unit,
-    onNativeUserland: (Boolean) -> Unit,
+    onDesktopAsUser: (Boolean) -> Unit,
     onCursorComposite: (Boolean) -> Unit,
     onGuestHostname: (String) -> Unit,
     onClientCore: (Int, Boolean) -> Unit,
@@ -151,26 +148,6 @@ fun PerformancePage(
                 fastSync, onChange = onFastSync,
             )
             ToggleRow(
-                host, "seccomp", stringResource(R.string.perf_seccomp),
-                stringResource(R.string.perf_seccomp_hint),
-                prootNoSeccomp, onChange = onProotNoSeccomp,
-            )
-            ToggleRow(
-                host, "fastpath", stringResource(R.string.perf_fastpath),
-                when {
-                    nativeUserland -> stringResource(R.string.perf_fastpath_needs_proot)
-                    prootNoSeccomp -> stringResource(R.string.perf_fastpath_needs_seccomp)
-                    else -> stringResource(R.string.perf_fastpath_hint)
-                },
-                prootFastPath && !prootNoSeccomp && !nativeUserland, enabled = !prootNoSeccomp && !nativeUserland,
-                onChange = onProotFastPath,
-            )
-            ToggleRow(
-                host, "nativeuserland", stringResource(R.string.perf_native_userland),
-                stringResource(R.string.perf_native_userland_hint),
-                nativeUserland, onChange = onNativeUserland,
-            )
-            ToggleRow(
                 host, "cursorcomposite", stringResource(R.string.perf_cursor_composite),
                 stringResource(R.string.perf_cursor_composite_hint),
                 cursorComposite, onChange = onCursorComposite,
@@ -194,6 +171,12 @@ fun PerformancePage(
                     modifier = Modifier.width(220.dp).focusGlide(),
                 )
             }
+            ToggleRow(
+                host, "desktopasuser", stringResource(R.string.perf_desktop_as_user),
+                stringResource(R.string.perf_desktop_as_user_hint),
+                desktopAsUser && nativeDesktopAvailable, enabled = nativeDesktopAvailable,
+                onChange = onDesktopAsUser,
+            )
         }
         if (phantomWarning != null) {
             Spacer(Modifier.height(16.dp))
@@ -218,7 +201,7 @@ fun PerformancePage(
 
 @Composable
 internal fun GpuClockGroup(host: MenuHost, on: Boolean, chipModifier: Modifier = Modifier, onChange: (Boolean) -> Unit) {
-    SettingsGroup(stringResource(R.string.perf_gpu)) {
+    SettingsGroup(stringResource(R.string.perf_gpu), key = "performance-gpu") {
         ToggleRow(
             host, "gpuclock", stringResource(R.string.perf_gpuclock),
             null,
