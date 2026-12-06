@@ -7,7 +7,7 @@ the timeline, then lessons and backlog. Companion to the README (what the app *d
 
 ---
 
-## 2026-12-05 - `feat/neural-upscaler`: brought up to main, stall fix installed on the Red Magic (not game-tested)
+## 2026-12-05 - `feat/neural-upscaler`: brought up to main, stall fix device-proven in Hellblade (+10-12 %)
 
 - **Why:** user 12-05 ~17:4x EST: "bring our npu upscaling branch up to main and install it". The branch was 56
   commits behind main. The phone's DroidDeck had been moved to the Preview build of main `423f600d` at 17:45 EST
@@ -48,6 +48,18 @@ the timeline, then lessons and backlog. Companion to the README (what the app *d
   Lite NPU 42-44. No measurable difference: this scene is GPU-bound (GPU ~96 % in both modes), and FSR 4.1 NPU costs
   6.3-7.6 ms of GPU passes here (FSR 3.1: 3.0 ms, SGSR 2: 1.4 ms). The stall seen in Cyberpunk (GPU 90-93 % with FSR
   4.1) is not tested with the fix yet. No crash or GPU hang in 3 launches. Next: Hellblade (DLSS route).
+- **Hellblade (DLSS route, DX12, DLSS Performance 640x360 -> 1280x720), 20:30-21:21 EST:** DLSS selectable with the RTX
+  spoof; round 1 on the menu face scene, GPU 99 %, no drift: stretch ~104; FSR 3.1 ~90 / 1.4 ms; XeSS 3 ~61.5 / 6.8;
+  SGSR 2 ~94 / 1.1; Lite GPU ~53 / 9.7; Lite NPU async ~57, sync ~52; Full GPU ~22 / 35.6; Full NPU async ~53.7, sync ~48.
+  **Old vs new NPU wait, paired, same main-menu scene, stretch ~122 in both:** old: Full NPU 53-55 fps at GPU 84-87 %,
+  Lite NPU 59-61 at GPU 88-90 %; new: Full NPU 60.6-61.3 at GPU 98-99 %, Lite NPU ~66 at GPU 98-99 %. **The fix works
+  here: +12 % Full, +10 % Lite, GPU no longer idles.** (Hi-Fi RUSH showed no change: its GPU was already ~96 % busy.)
+  Device-proven on the Red Magic, build `9aa10e10`. Two Hellblade starts failed right after a killed session (guest
+  exits after 2 s, Xwayland "Broken pipe"); a later start worked (transient, cause unproven). In both games the game
+  stopped taking pad input after a while (Steam re-sets the virtual Deck controller features; cause unproven), so
+  games were closed by ending the process. Game settings changed for the tests: Hi-Fi RUSH V-Sync off, frame limit
+  120, Intel XeSS Performance; Hellblade V-Sync off, DLSS Performance. DroidDeck HUD went to the strip layout by an
+  on-screen Menu-button tap.
 - **Resume point:** if the session dies, check the two runs above; `bash /root/src/npu-rm/sign-stage.sh <build run>
   f80d581e` (temp key dir must exist; delete it after signing). Rollback = `/sdcard/Download/DroidDeck-0.7.11-pubg-rollback.apk`
   or the pulled Preview APK `/root/src/npu-rm/installed/now-1745.apk` (`adb install -r`).
