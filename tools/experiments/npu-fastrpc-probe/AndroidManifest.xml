@@ -1,0 +1,10 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.probe.npu">
+  <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="34"/>
+  <application android:label="npuprobe" android:hasCode="false" android:debuggable="true">
+    <uses-native-library android:name="libcdsprpc.so" android:required="false"/>
+    <activity android:name="android.app.NativeActivity" android:exported="true">
+      <meta-data android:name="android.app.lib_name" android:value="npuprobe"/>
+      <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+    </activity>
+  </application>
+</manifest>
