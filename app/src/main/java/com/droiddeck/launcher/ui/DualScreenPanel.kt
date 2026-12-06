@@ -333,6 +333,7 @@ class DualScreenActivity : ComponentActivity() {
     }
 
     override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+        PadHints.onTouch(event)
         if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN && topResumed && !DualScreenPanel.typingShown) {
             DualScreenPanel.returnFocus(this, fromPanel = true)
         }
@@ -353,6 +354,7 @@ class DualScreenActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        PadHints.onKey(event)
         if (DualScreenPanel.typingShown && event.keyCode == KeyEvent.KEYCODE_BUTTON_B) {
             if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) DualScreenPanel.finishTyping()
             return true

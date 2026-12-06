@@ -13,9 +13,11 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -37,6 +39,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -73,6 +76,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import com.droiddeck.launcher.session.SessionPrefs
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -112,22 +116,77 @@ internal fun BottomBar(
     remember { RailLabels.load(barContext) }
     val iconOnly = !RailLabels.shown
     Row(modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface), verticalAlignment = Alignment.CenterVertically) {
+        PadHint("LT", vertical = false)
         BoxWithConstraints(Modifier.weight(1f)) {
+            val viewport = maxWidth
             val itemWidth = (maxWidth / keys.size).coerceIn(56.dp, 88.dp)
-            Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).onPlaced { content[0] = it }) {
+            val scroll = rememberScrollState()
+            Box(Modifier.fillMaxWidth().edgeFade(scroll).horizontalScroll(scroll).onPlaced { content[0] = it }) {
                 if (shown in keys) ChipGlide(keys.indexOf(shown), bounds[shown], tint, GlideAxis.Horizontal, corner = 14.dp, fill = 0.14f, outline = 0f)
                 Row(Modifier.selectableGroup().padding(vertical = 4.dp), horizontalArrangement = Arrangement.Center) {
-                    NavigationItems(s, shown, compact = true, iconOnly = iconOnly, height = if (iconOnly) 48.dp else 56.dp, width = itemWidth,
+                    NavigationItems(s, shown, compact = true, iconOnly = iconOnly, height = if (iconOnly) 48.dp else 56.dp, width = itemWidth, vertical = false, viewport = viewport,
                         place = { key -> Modifier.onGloballyPositioned { item -> content[0]?.let { bounds[key] = it.localBoundingBoxOf(item) }; Hops.railBounds[key] = item.boundsInRoot() } },
                         onSelect = onSelect, onFocusSelect = onFocusSelect)
                 }
             }
         }
+        PadHint("RT", vertical = false)
         if (s.running != null) ResumeRailItem(s.running, compact = true, iconOnly = true, a.onResume)
     }
 }
 
 internal fun navigationKeys(s: FrontEndState) = NavTabs.bar(s)
+
+internal object PadHints {
+    var shown by mutableStateOf(false)
+
+    fun onKey(event: android.view.KeyEvent) {
+        if (event.action != android.view.KeyEvent.ACTION_DOWN) return
+        if (android.view.KeyEvent.isGamepadButton(event.keyCode) || ControllerHaptics.fromController(event)) shown = true
+    }
+
+    fun onMotion(event: android.view.MotionEvent, rightStickUsesRxRy: Boolean?) {
+        val rightStick = when (rightStickUsesRxRy) {
+            true -> intArrayOf(android.view.MotionEvent.AXIS_RX, android.view.MotionEvent.AXIS_RY)
+            false -> intArrayOf(android.view.MotionEvent.AXIS_Z, android.view.MotionEvent.AXIS_RZ)
+            null -> intArrayOf()
+        }
+        if ((MOTION_AXES + rightStick).any { kotlin.math.abs(event.getAxisValue(it)) >= MOTION_MIN }) shown = true
+    }
+
+    private const val MOTION_MIN = 0.5f
+    private val MOTION_AXES = intArrayOf(
+        android.view.MotionEvent.AXIS_X, android.view.MotionEvent.AXIS_Y,
+        android.view.MotionEvent.AXIS_HAT_X, android.view.MotionEvent.AXIS_HAT_Y,
+        android.view.MotionEvent.AXIS_LTRIGGER, android.view.MotionEvent.AXIS_RTRIGGER,
+        android.view.MotionEvent.AXIS_BRAKE, android.view.MotionEvent.AXIS_GAS,
+    )
+
+    fun onTouch(event: android.view.MotionEvent) {
+        val lifted = event.actionMasked == android.view.MotionEvent.ACTION_UP || event.actionMasked == android.view.MotionEvent.ACTION_CANCEL
+        if (lifted && event.isFromSource(android.view.InputDevice.SOURCE_TOUCHSCREEN)) shown = false
+    }
+}
+
+@Composable
+internal fun PadHint(label: String, vertical: Boolean, inset: Dp = 8.dp) {
+    val colors = MaterialTheme.colorScheme
+    val line = LocalPalette.current.line2
+    AnimatedVisibility(
+        PadHints.shown,
+        enter = (if (vertical) expandVertically(Motion.tw(220)) else expandHorizontally(Motion.tw(220))) + fadeIn(Motion.tw(220)),
+        exit = (if (vertical) shrinkVertically(Motion.tw(180)) else shrinkHorizontally(Motion.tw(180))) + fadeOut(Motion.tw(160)),
+    ) {
+        Text(
+            label, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = colors.onSurfaceVariant, maxLines = 1,
+            modifier = Modifier.padding(if (vertical) PaddingValues(vertical = 6.dp) else PaddingValues(horizontal = inset))
+                .clip(PadHintShape).background(colors.surfaceVariant).border(1.dp, line, PadHintShape)
+                .padding(horizontal = 8.dp, vertical = 3.dp),
+        )
+    }
+}
+
+private val PadHintShape = RoundedCornerShape(8.dp)
 
 internal object RailLabels {
     var shown by mutableStateOf(true)
@@ -157,15 +216,18 @@ internal fun SideRail(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier.width(if (iconOnly) 64.dp else 92.dp).background(colors.surface).padding(vertical = if (compact) 8.dp else 12.dp),
     ) {
+        PadHint("LT", vertical = true)
         val count = navigationKeys(s).size
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+        val viewport = maxHeight
         val fit = (maxHeight / count - 4.dp).coerceIn(44.dp, if (iconOnly) 48.dp else if (compact) 52.dp else 60.dp)
         val shown = Hops.railPreview ?: selected
         val keys = navigationKeys(s)
         val bounds = remember { androidx.compose.runtime.mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>() }
         val tint = androidx.compose.runtime.rememberUpdatedState(LocalPalette.current.signal)
         val content = remember { arrayOfNulls<LayoutCoordinates>(1) }
-        Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).onPlaced { content[0] = it }) {
+        val scroll = rememberScrollState()
+        Box(Modifier.fillMaxSize().edgeFade(scroll, vertical = true).verticalScroll(scroll).onPlaced { content[0] = it }) {
         if (shown in keys) ChipGlide(keys.indexOf(shown), bounds[shown], tint, GlideAxis.Vertical, corner = 14.dp, fill = 0.14f, outline = 0f)
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -178,10 +240,11 @@ internal fun SideRail(
                     Hops.railBounds[key] = item.boundsInRoot()
                 }
             }
-            NavigationItems(s, shown, compact, iconOnly, fit, if (iconOnly) 52.dp else 80.dp, place, onSelect, onFocusSelect)
+            NavigationItems(s, shown, compact, iconOnly, fit, if (iconOnly) 52.dp else 80.dp, vertical = true, viewport = viewport, place, onSelect, onFocusSelect)
         }
         }
         }
+        PadHint("RT", vertical = true)
         var lastRunning by remember { mutableStateOf("") }
         if (s.running != null) lastRunning = s.running
         AnimatedVisibility(
@@ -231,7 +294,7 @@ internal fun railCount(s: FrontEndState, key: String): Int = when (key) {
 
 @Composable
 private fun NavigationItems(
-    s: FrontEndState, shown: String, compact: Boolean, iconOnly: Boolean, height: Dp, width: Dp,
+    s: FrontEndState, shown: String, compact: Boolean, iconOnly: Boolean, height: Dp, width: Dp, vertical: Boolean, viewport: Dp,
     place: (String) -> Modifier, onSelect: (String) -> Unit, onFocusSelect: (String) -> Unit,
 ) {
     val setupNeedsAttention = setupNeedsAttention(s)
@@ -240,7 +303,7 @@ private fun NavigationItems(
         val (label, base) = railLabelIcon(key)
         val icon = if (key == NavTabs.MORE && MoreTabs.inside) Icons.AutoMirrored.Outlined.ArrowBack else base
         key(key) {
-            RailItem(stringResource(label), icon, key, shown == key, compact, iconOnly, height, width,
+            RailItem(stringResource(label), icon, key, shown == key, compact, iconOnly, height, width, vertical, viewport,
                 badge = railBadge(s, key, setupNeedsAttention),
                 count = railCount(s, key),
                 place = { k -> if (k == downloadsAt) place(k).onGloballyPositioned { StoresMotion.downloadsChip = it.boundsInRoot() } else place(k) },
@@ -252,7 +315,7 @@ private fun NavigationItems(
 @Composable
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 private fun RailItem(
-    label: String, icon: ImageVector, key: String, current: Boolean, compact: Boolean, iconOnly: Boolean, height: Dp, width: Dp,
+    label: String, icon: ImageVector, key: String, current: Boolean, compact: Boolean, iconOnly: Boolean, height: Dp, width: Dp, vertical: Boolean, viewport: Dp,
     badge: Boolean = false,
     count: Int = 0,
     place: (String) -> Modifier = { Modifier },
@@ -282,7 +345,21 @@ private fun RailItem(
     )
     val scale by animateFloatAsState(if (pressed) 0.95f else 1f, Motion.sp(0.5f, Spring.StiffnessMedium), label = "railScale")
     val bringIntoView = remember { BringIntoViewRequester() }
-    LaunchedEffect(current) { if (current) bringIntoView.bringIntoView() }
+    val density = LocalDensity.current
+    LaunchedEffect(current, focused, viewport) {
+        if (!current && !focused) return@LaunchedEffect
+        with(density) {
+            val w = width.toPx()
+            val h = height.toPx()
+            val gap = 4.dp.toPx()
+            val around = (if (vertical) h else w) * 3 + gap * 2
+            bringIntoView.bringIntoView(
+                if (around > viewport.toPx()) null
+                else if (vertical) androidx.compose.ui.geometry.Rect(0f, -h - gap, w, 2 * h + gap)
+                else androidx.compose.ui.geometry.Rect(-w - gap, 0f, 2 * w + gap, h),
+            )
+        }
+    }
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier

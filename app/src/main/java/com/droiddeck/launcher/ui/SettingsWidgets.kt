@@ -10,6 +10,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.semantics.role
@@ -83,10 +84,13 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.node.currentValueOf
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -195,6 +199,26 @@ internal object PageBumpers {
 
 internal val LocalRevealChecked = androidx.compose.runtime.compositionLocalOf { true }
 
+internal fun Modifier.onTouched(change: (Boolean) -> Unit): Modifier = pointerInput(Unit) {
+    awaitEachGesture {
+        try {
+            do {
+                val down = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial).changes.any { it.pressed }
+                change(down)
+            } while (down)
+        } finally { change(false) }
+    }
+}
+
+@Composable
+internal fun rememberWhileTouched(shown: Boolean, touched: Boolean): Boolean {
+    val was = remember { booleanArrayOf(shown) }
+    was[0] = shown || (was[0] && touched)
+    return was[0]
+}
+
+private val BumperKeysWidth = (44.dp + 6.dp) * 2
+
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun TabStrip(
@@ -206,14 +230,23 @@ internal fun TabStrip(
     val pal = LocalPalette.current
     val shape = RoundedCornerShape(12.dp)
     val scroll = rememberScrollState()
+    val bounds = remember(tabs) { androidx.compose.runtime.mutableStateMapOf<Int, androidx.compose.ui.geometry.Rect>() }
+    var ringAt by remember(tabs) { mutableStateOf<Int?>(null) }
+    val room = remember(tabs) { RoomTarget(selected, ringAt) }
+    KeepChipRoom(scroll, tabs.indices.toList(), room.of(selected, ringAt), ringAt, bounds)
     var tight by remember(tabs) { mutableStateOf(false) }
     LaunchedEffect(scroll.maxValue) { if (scroll.maxValue in 1 until Int.MAX_VALUE) tight = true }
     val tabPadding = if (compact) 10.dp else if (tight) 10.dp else 16.dp
+    val tabFocus = focusRequesters ?: remember(tabs.size) { List(tabs.size) { FocusRequester() } }
+    var within by remember { mutableStateOf(false) }
+    val keys = bumpers && PadHints.shown
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = modifier) {
-        if (bumpers) BumperKey("LB", stringResource(R.string.widgets_prev_tab)) { onSelect((selected + tabs.size - 1) % tabs.size) }
+        if (keys) BumperKey("LB", stringResource(R.string.widgets_prev_tab)) { onSelect((selected + tabs.size - 1) % tabs.size) }
         // Centred, the bumpers sit at the edges and the tabs in the middle, as in the bottom bar.
-        Box(if (centered) Modifier.weight(1f) else Modifier.weight(1f, fill = false), contentAlignment = Alignment.Center) { androidx.compose.foundation.layout.BoxWithConstraints {
-        if (tabsAsMenu(maxWidth, tabs.size)) TabMenu(tabs, selected, onSelect, focus = focusRequesters) else Row(
+        Box(if (centered) Modifier.weight(1f) else Modifier.weight(1f, fill = false), contentAlignment = Alignment.Center) { androidx.compose.foundation.layout.BoxWithConstraints(Modifier.onFocusChanged { within = it.hasFocus }) {
+        val menu = tabsAsMenu(if (bumpers && !keys) maxWidth - BumperKeysWidth else maxWidth, tabs.size)
+        KeepTabFocus(menu, { within }) { tabFocus.getOrNull(selected) }
+        if (menu) TabMenu(tabs, selected, onSelect, focus = tabFocus) else Row(
             modifier = Modifier.clip(shape).background(colors.surfaceVariant).border(1.dp, pal.line2, shape)
                 .horizontalScroll(scroll).selectableGroup().padding(3.dp),
         ) {
@@ -223,15 +256,15 @@ internal fun TabStrip(
                 val hot = src.collectIsFocusedAsState().value || src.collectIsHoveredAsState().value
                 val pick = { onSelect(i) }
                 val tabShape = RoundedCornerShape(9.dp)
-                val reveal = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
-                if (on) LaunchedEffect(Unit) { reveal.bringIntoView() }
+                val ringed = src.collectIsFocusedAsState().value
+                LaunchedEffect(ringed) { if (ringed) ringAt = i else if (ringAt == i) ringAt = null }
                 Text(
                     label, fontSize = if (compact) 12.sp else 14.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1,
                     color = if (on) pal.onSignal else if (hot) colors.onBackground else colors.onSurfaceVariant,
                     modifier = Modifier
-                        .bringIntoViewRequester(reveal)
+                        .onGloballyPositioned { bounds[i] = it.boundsInParent() }
                         .testTag("tab-$i")
-                        .then(focusRequesters?.getOrNull(i)?.let { Modifier.focusRequester(it) } ?: Modifier)
+                        .then(tabFocus.getOrNull(i)?.let { Modifier.focusRequester(it) } ?: Modifier)
                         .clip(tabShape)
                         .background(if (on) pal.signal else if (hot) pal.signal.copy(alpha = 0.16f) else Color.Transparent)
                         .glideBorder(hot, tabShape, if (on) colors.onBackground else pal.signal)
@@ -241,7 +274,7 @@ internal fun TabStrip(
                 )
             }
         } } }
-        if (bumpers) BumperKey("RB", stringResource(R.string.widgets_next_tab)) { onSelect((selected + 1) % tabs.size) }
+        if (keys) BumperKey("RB", stringResource(R.string.widgets_next_tab)) { onSelect((selected + 1) % tabs.size) }
     }
 }
 
@@ -304,7 +337,16 @@ private fun launcherOf(view: android.view.View) = view.context.findActivity() as
 
 // A popup is a window of its own, so controller input sent to it never reaches the launcher's.
 private fun Modifier.passSteps(host: android.view.View): Modifier = onPreviewKeyEvent { event ->
+    PadHints.onKey(event.nativeKeyEvent)
     event.nativeKeyEvent.keyCode in StepKeys && launcherOf(host) != null && host.rootView.dispatchKeyEvent(event.nativeKeyEvent)
+}.pointerInput(Unit) {
+    awaitEachGesture {
+        do {
+            val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+            val lifted = event.changes.none { it.pressed }
+            if (lifted && event.changes.any { it.type == androidx.compose.ui.input.pointer.PointerType.Touch }) PadHints.shown = false
+        } while (!lifted)
+    }
 }
 
 @Composable

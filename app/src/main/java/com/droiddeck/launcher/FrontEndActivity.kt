@@ -2195,6 +2195,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var touchDragged = false
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        com.droiddeck.launcher.ui.PadHints.onTouch(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 com.droiddeck.launcher.ui.ScreenTaps.count++
@@ -2221,6 +2222,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        com.droiddeck.launcher.ui.PadHints.onKey(event)
         if (com.droiddeck.launcher.ui.AgentPet.handleBack(this, event)) return true
         if (compatLaunch != null) {
             if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_BUTTON_B) {
@@ -2258,7 +2260,17 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     private val triggerKeys = com.droiddeck.launcher.input.TriggerKeys { dispatchKeyEvent(it) }
 
-    internal fun onMenuMotion(event: MotionEvent) = triggerKeys.onMotion(event)
+    internal fun onMenuMotion(event: MotionEvent) {
+        showPadHints(event)
+        triggerKeys.onMotion(event)
+    }
+
+    private fun showPadHints(event: MotionEvent) {
+        if (com.droiddeck.launcher.ui.PadHints.shown || event.actionMasked != MotionEvent.ACTION_MOVE ||
+            !com.droiddeck.launcher.input.PadBridge.isControllerMotionEvent(event)) return
+        val device = event.device ?: return
+        com.droiddeck.launcher.ui.PadHints.onMotion(event, com.droiddeck.launcher.input.PadBridge.rightStickUsesRxRy(event, device, rightStickLayouts))
+    }
 
     private val rightStickLayouts = HashMap<Int, Boolean>()
     private val rightStickScrollHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -2341,6 +2353,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     override fun dispatchGenericMotionEvent(event: android.view.MotionEvent): Boolean {
+        showPadHints(event)
         if (compatLaunch != null && !compatLaunch!!.loading.ended &&
             com.droiddeck.launcher.input.PadBridge.isControllerMotionEvent(event)) {
             stopRightStickScroll()

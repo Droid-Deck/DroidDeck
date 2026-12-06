@@ -49,8 +49,6 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.layout.boundsInParent
-import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -932,32 +930,41 @@ internal fun LibraryFilters(sources: List<String>, source: String, onSource: (St
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp),
         ) {
-            BoxWithConstraints(Modifier.weight(1f)) {
-                if (sourceTabsAsMenu(maxWidth, keys.size)) {
-                    TabMenu(
-                        keys.map { librarySourceChipLabel(it) }, keys.indexOf(source), { onSource(keys[it]) },
-                        chipModifier = Modifier.paneItem("libchip:$source"),
-                        leading = { i, _ -> LibrarySourceMark(sourceDot(keys[i])) },
-                    )
-                } else Box(Modifier.edgeFade(scroll).horizontalScroll(scroll)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.focusGroup()) {
-                        for (id in keys) {
-                            val dot = sourceDot(id)
-                            androidx.compose.runtime.key(id) {
-                                val reveal = remember { BringIntoViewRequester() }
-                                LaunchedEffect(source) { if (source == id) reveal.bringIntoView() }
-                                StoreChip(
-                                    label = librarySourceChipLabel(id), on = source == id, under = fillShown && highlighted == id, key = id, mark = dot ?: pal.signal,
-                                    modifier = Modifier.bringIntoViewRequester(reveal).testTag("library-source-$id")
-                                        .onGloballyPositioned { bounds[id] = it.boundsInParent() },
-                                    lead = { LibrarySourceMark(dot) },
-                                    onFocused = { focused = it },
-                                    paneKey = "libchip:$id",
-                                ) { onSource(id) }
+            var within by remember { mutableStateOf(false) }
+            val frontFocus = LocalFrontFocus.current
+            BoxWithConstraints(Modifier.weight(1f).onFocusChanged { within = it.hasFocus }) {
+                val menu = sourceTabsAsMenu(maxWidth, keys.size)
+                KeepTabFocus(menu, { within }) { frontFocus?.items?.get("libchip:$source") }
+                LaunchedEffect(menu) { if (menu) focused = null }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (keys.size > 1) PadHint("LB", vertical = false, inset = 0.dp)
+                    if (menu) {
+                        TabMenu(
+                            keys.map { librarySourceChipLabel(it) }, keys.indexOf(source), { onSource(keys[it]) },
+                            modifier = Modifier.weight(1f, fill = false),
+                            chipModifier = Modifier.paneItem("libchip:$source"),
+                            leading = { i, _ -> LibrarySourceMark(sourceDot(keys[i])) },
+                        )
+                    } else Box(Modifier.weight(1f).edgeFade(scroll).horizontalScroll(scroll)) {
+                        if (highlighted in keys) KeepChipRoom(scroll, keys, highlighted, focused, bounds)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.focusGroup()) {
+                            for (id in keys) {
+                                val dot = sourceDot(id)
+                                androidx.compose.runtime.key(id) {
+                                    StoreChip(
+                                        label = librarySourceChipLabel(id), on = source == id, under = fillShown && highlighted == id, key = id, mark = dot ?: pal.signal,
+                                        modifier = Modifier.testTag("library-source-$id")
+                                            .onGloballyPositioned { bounds[id] = it.boundsInParent() },
+                                        lead = { LibrarySourceMark(dot) },
+                                        onFocused = { focused = it },
+                                        paneKey = "libchip:$id",
+                                    ) { onSource(id) }
+                                }
                             }
                         }
+                        if (highlighted in keys) ChipGlide(keys.indexOf(highlighted), bounds[highlighted], tint, visible = fillShown)
                     }
-                    if (highlighted in keys) ChipGlide(keys.indexOf(highlighted), bounds[highlighted], tint, visible = fillShown)
+                    if (keys.size > 1) PadHint("RB", vertical = false, inset = 0.dp)
                 }
             }
             if (manage) ManageStoresChip()
