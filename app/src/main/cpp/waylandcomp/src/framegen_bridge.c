@@ -24,6 +24,8 @@ static _Atomic int   g_target;
 static _Atomic int   g_model = 3;
 static _Atomic int   g_preset = 2;
 static _Atomic int   g_cfg_dirty = 1;
+static _Atomic int   g_lsfg_npu;
+static char *g_npu_dsp_dir, *g_npu_params_dir;
 static float g_flow = 0.8f, g_refresh_hz;
 static char *g_cache_path;
 static _Atomic int   g_cache_gen;
@@ -188,6 +190,26 @@ void vkp_framegen_set_paced_route(int composed) {
         FGLOG("ZeroPacer %s", composed ? "times the layer's frames again (composed route)"
                                        : "waits: the direct route presents the real frame on its own timing");
     }
+}
+
+static int replace_text(char **slot, const char *text) {
+    if ((text == NULL) == (*slot == NULL) && (!text || strcmp(text, *slot) == 0)) return 0;
+    free(*slot);
+    *slot = text ? strdup(text) : NULL;
+    return 1;
+}
+
+void vkp_framegen_set_lsfg_npu(int on, const char *dsp_dir, const char *params_dir) {
+    pthread_mutex_lock(&g_lock);
+    int changed = replace_text(&g_npu_dsp_dir, dsp_dir);
+    changed |= replace_text(&g_npu_params_dir, params_dir);
+    pthread_mutex_unlock(&g_lock);
+    on = on ? 1 : 0;
+    if (atomic_exchange(&g_lsfg_npu, on) != on || changed) atomic_store(&g_cfg_dirty, 1);
+}
+
+int vkp_framegen_lsfg_npu(void) {
+    return atomic_load(&g_lsfg_npu) && atomic_load(&g_kind) == VKP_FG_ENGINE_LSFG;
 }
 
 void vkp_framegen_set_tuning(float flow_scale, float refresh_hz) {
@@ -466,8 +488,19 @@ static void log_arm_transition(int armed, int kind, int mult) {
     }
 }
 
+static void log_generating(int w, int h, VkFormat fmt) {
+    char mode[96];
+    if (g_generating_logged) return;
+    g_generating_logged = 1;
+    FGLOG("generating: %s %s at %dx%d%s", fge_engine_name(atomic_load(&g_kind)),
+          describe_mode(mode, sizeof(mode), atomic_load(&g_mult), atomic_load(&g_target)), w, h,
+          fmt == VK_FORMAT_R16G16B16A16_SFLOAT ? ", FP16: the HDR picture" : "");
+}
+
 int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view, int w, int h,
                      VkFormat fmt, VkImage gens[VKP_FG_MAX_GENERATIONS]) {
+    static uint32_t run_serial;
+    ++run_serial;
     int kind = atomic_load(&g_kind);
     int armed = atomic_load(&g_armed);
     int mult = atomic_load(&g_mult);
@@ -482,9 +515,17 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
 
     if (atomic_exchange(&g_cfg_dirty, 0)) {
         float flow, hz;
-        pthread_mutex_lock(&g_lock); flow = g_flow; hz = g_refresh_hz; pthread_mutex_unlock(&g_lock);
+        char *dsp_dir, *params_dir;
+        pthread_mutex_lock(&g_lock);
+        flow = g_flow; hz = g_refresh_hz;
+        dsp_dir = g_npu_dsp_dir ? strdup(g_npu_dsp_dir) : NULL;
+        params_dir = g_npu_params_dir ? strdup(g_npu_params_dir) : NULL;
+        pthread_mutex_unlock(&g_lock);
         fge_configure((uint32_t)mult, (uint32_t)atomic_load(&g_target), flow, hz,
                       atomic_load(&g_model), atomic_load(&g_preset));
+        fge_configure_lsfg_npu(atomic_load(&g_lsfg_npu), dsp_dir, params_dir);
+        free(dsp_dir);
+        free(params_dir);
     }
     const int size_changed = g_built_w != (uint32_t)w || g_built_h != (uint32_t)h || g_built_fmt != fmt;
     if (!fge_prepare((uint32_t)w, (uint32_t)h, fmt)) {
@@ -543,6 +584,10 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
         }
     }
     g_planned = n_gen;
+    /* On the compute DSP path the frames shown now were asked for a game frame ago: their number is the
+     * engine's to say. */
+    const int npu = fge_lsfg_npu_active();
+    const uint32_t n_ring = npu ? g_ring_n : n_gen;
 
     VkImageMemoryBarrier bars[1 + VKP_FG_MAX_GENERATIONS];
     uint32_t nb = 0;
@@ -553,7 +598,7 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
         .oldLayout = VK_IMAGE_LAYOUT_GENERAL, .newLayout = VK_IMAGE_LAYOUT_GENERAL,
         .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
         .image = scene, .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
-    for (uint32_t g = 0; g < n_gen; g++) {
+    for (uint32_t g = 0; g < n_ring; g++) {
         struct ring_image *r = &g_ring[g];
         bars[nb++] = (VkImageMemoryBarrier){
             .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
@@ -570,10 +615,20 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
                           0, 0, NULL, 0, NULL, nb, bars);
 
     if (n_gen) g_submitted_since_ready = 1;
-    fge_process(cmd, scene, scene_view, (uint32_t)w, (uint32_t)h, fmt, planning_sequence, n_gen);
-    for (uint32_t g = 0; g < n_gen; g++) {
-        fge_generate(cmd, g, n_gen, g_ring[g].img, g_ring[g].view, (uint32_t)w, (uint32_t)h);
-        gens[g] = g_ring[g].img;
+    if (npu) {
+        VkImage imgs[VKP_FG_MAX_GENERATIONS];
+        VkImageView views[VKP_FG_MAX_GENERATIONS];
+        for (uint32_t g = 0; g < g_ring_n; g++) { imgs[g] = g_ring[g].img; views[g] = g_ring[g].view; }
+        n_gen = fge_lsfg_npu_frame(cmd, scene, n_gen, imgs, views, g_ring_n, run_serial);
+        if (n_gen > g_ring_n) n_gen = g_ring_n;
+        g_planned = n_gen;
+        for (uint32_t g = 0; g < n_gen; g++) gens[g] = g_ring[g].img;
+    } else {
+        fge_process(cmd, scene, scene_view, (uint32_t)w, (uint32_t)h, fmt, planning_sequence, n_gen);
+        for (uint32_t g = 0; g < n_gen; g++) {
+            fge_generate(cmd, g, n_gen, g_ring[g].img, g_ring[g].view, (uint32_t)w, (uint32_t)h);
+            gens[g] = g_ring[g].img;
+        }
     }
     if (n_gen) {
         nb = 0;
@@ -590,20 +645,49 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
                 .image = g_ring[g].img, .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
         vk.CmdPipelineBarrier(cmd, generated_stage, VK_PIPELINE_STAGE_TRANSFER_BIT,
                               0, 0, NULL, 0, NULL, nb, bars);
-        if (!g_generating_logged) {
-            g_generating_logged = 1;
-            char mode[96];
-            FGLOG("generating: %s %s at %dx%d%s", fge_engine_name(kind),
-                  describe_mode(mode, sizeof(mode), mult, atomic_load(&g_target)), w, h,
-                  fmt == VK_FORMAT_R16G16B16A16_SFLOAT ? ", FP16: the HDR picture" : "");
-        }
+        log_generating(w, h, fmt);
     }
     g_out_gens = (int)n_gen;
     if (n_gen > 0) g_completion_issue = issue;
     return (int)n_gen;
 }
 
+int vkp_framegen_queues(void) { return vkp_framegen_active() && g_engine_ok && g_ring_n > 0 && fge_lsfg_npu_queues(); }
+
+int vkp_framegen_queue_ready(int make_room) {
+    return g_engine_ok && g_ring_n > 0 && fge_lsfg_npu_queue_ready(make_room);
+}
+
+int vkp_framegen_queue_out(VkCommandBuffer cmd, VkImage gens[VKP_FG_MAX_GENERATIONS], VkImage *real, int *w, int *h) {
+    VkImageView views[VKP_FG_MAX_GENERATIONS];
+    uint32_t rw = 0, rh = 0;
+    for (uint32_t g = 0; g < g_ring_n; g++) { gens[g] = g_ring[g].img; views[g] = g_ring[g].view; }
+    g_planned = fge_lsfg_npu_queue_out(cmd, gens, views, g_ring_n, real, &rw, &rh);
+    *w = (int)rw; *h = (int)rh;
+    if (g_planned) log_generating(*w, *h, g_ring_fmt);
+    return (int)g_planned;
+}
+
+void vkp_framegen_queue_drop(void) {
+    if (g_engine_ok) fge_lsfg_npu_queue_drop();
+}
+
+int vkp_framegen_answer_fd(void) { return fge_lsfg_npu_answer_fd(); }
+
+/* On the compute DSP path vkp_framegen_run queues the frame or leaves the previous one in the scene image. The picture to
+ * show as the real frame is never the game's own buffer. */
+int vkp_framegen_late_real(void) { return g_engine_ok && fge_lsfg_npu_active(); }
+
+void vkp_framegen_idle(void) {
+    if (g_engine_ok) fge_idle();
+}
+
 void vkp_framegen_presented(int generated) {
+    fge_frame_done();
+    vkp_framegen_queue_shown(generated);
+}
+
+void vkp_framegen_queue_shown(int generated) {
     if (generated < 0) generated = 0;
     int64_t now = now_ns();
     if (!g_window_start_ns) { g_window_start_ns = now; g_present_accum = 0; g_source_accum = 0; }

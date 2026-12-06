@@ -92,6 +92,7 @@ struct VkTable {
     PFN_vkCmdClearColorImage CmdClearColorImage;
     PFN_vkResetDescriptorPool ResetDescriptorPool;
     PFN_vkCmdCopyBufferToImage CmdCopyBufferToImage;
+    PFN_vkCmdCopyImageToBuffer CmdCopyImageToBuffer;
     PFN_vkCreateSampler CreateSampler;
     PFN_vkDestroySampler DestroySampler;
     PFN_vkCreateSemaphore CreateSemaphore;

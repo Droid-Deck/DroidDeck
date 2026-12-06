@@ -273,5 +273,19 @@
       "lld",
       "llvm"
     ]
+  },
+  "lsfg-npu": {
+    "script": "tools/components/recipes/lsfg-npu.sh",
+    "inputs": [
+      "tools/lsfg-npu",
+      "tools/components/recipes/lsfg-npu.sh"
+    ],
+    "outputs": [
+      "app/build/prepared-assets/lsfg-npu/libthorflow_skel.so"
+    ],
+    "packages": [
+      "clang-18",
+      "lld-18"
+    ]
   }
 }

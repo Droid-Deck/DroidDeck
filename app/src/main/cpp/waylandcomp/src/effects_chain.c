@@ -303,6 +303,8 @@ static VkImageView make_view(VkImage img, VkFormat fmt) {
 }
 
 static void target_destroy(struct fx_target *t) {
+    if (t->img) vkp_queue_settle();
+    if (t->img && vkp_completion_unknown()) return;
     if (t->img) blendp_forget_image(t->img);
     if (t->ds) g_vk.FreeDescriptorSets(g_dev, g_dpool, 1, &t->ds);
     if (t->fb) g_vk.DestroyFramebuffer(g_dev, t->fb, NULL);
@@ -322,6 +324,7 @@ static int target_ensure_format(struct fx_target *t, int w, int h,
                                 VkFormat format, VkRenderPass render_pass) {
     if (t->img && t->w == w && t->h == h) return 0;
     target_destroy(t);
+    if (t->img) return -1;
     VkImageCreateInfo ii = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
                             /* SMAA's own images need no views in other formats, and the GPU is faster without the flag. */
                             .flags = render_pass == g_rp ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0,
@@ -364,6 +367,8 @@ static int target_ensure(struct fx_target *t, int w, int h,
 }
 
 static void scene_release(void) {
+    if (g_scene.view) vkp_queue_settle();
+    if (g_scene.view && vkp_completion_unknown()) return;
     if (g_scene.ds) g_vk.FreeDescriptorSets(g_dev, g_dpool, 1, &g_scene.ds);
     if (g_scene.view) g_vk.DestroyImageView(g_dev, g_scene.view, NULL);
     memset(&g_scene, 0, sizeof(g_scene));
@@ -571,6 +576,8 @@ static int upscale_half_set(void) {
 
 static void objects_destroy(void) {
     if (!g_dev) return;
+    vkp_queue_settle();
+    if (vkp_completion_unknown()) return;
     int saved = g_context;
     for (g_context = 0; g_context < FX_CONTEXTS; g_context++) {
         scene_release();

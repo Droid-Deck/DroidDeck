@@ -25,7 +25,7 @@ constexpr uint32_t DISPATCH_TILE_SHIFT = 6;
 
 LsfgMipmaps::LsfgMipmaps(const Device& device, const LsfgShaders& shaders,
                          LsfgResources& resources, VkDescriptorPool descriptor_pool,
-                         LsfgImagePair& frames_, float flow_scale)
+                         LsfgImagePair& frames_, float flow_scale, VkExtent2D flow_override)
     : frames{&frames_} {
     pass = LsfgPass(device, shaders, LSFG_SHADER_MIPMAPS,
                     {{1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
@@ -40,6 +40,7 @@ LsfgMipmaps::LsfgMipmaps(const Device& device, const LsfgShaders& shaders,
         std::max(1u, static_cast<uint32_t>(static_cast<float>(input_extent.height) * flow_scale)),
     };
 
+    if (flow_override.width && flow_override.height) flow_extent = flow_override;
     for (size_t i = 0; i < LSFG_MIP_LEVELS; ++i) {
         const VkExtent2D level_extent{
             std::max(1u, flow_extent.width >> i),

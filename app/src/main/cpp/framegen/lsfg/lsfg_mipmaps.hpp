@@ -18,7 +18,8 @@ class LsfgMipmaps {
 public:
     LsfgMipmaps() = default;
     LsfgMipmaps(const Device& device, const LsfgShaders& shaders, LsfgResources& resources,
-                VkDescriptorPool descriptor_pool, LsfgImagePair& frames, float flow_scale);
+                VkDescriptorPool descriptor_pool, LsfgImagePair& frames, float flow_scale,
+                VkExtent2D flow_override = {});
 
     void Dispatch(VkCommandBuffer cmdbuf, uint64_t frame_count);
 

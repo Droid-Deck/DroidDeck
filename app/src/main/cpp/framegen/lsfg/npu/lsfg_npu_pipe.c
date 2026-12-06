@@ -1,0 +1,342 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// lsfg_npu_pipe.h: the service's connection as a host keeps it, the overlapped worker, the motion's conversion. The host's
+// GPU waits are behind two callbacks, its exchange buffer behind plain pointers.
+#include "lsfg_npu_pipe.h"
+#include <pthread.h>
+#include <stdarg.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
+
+typedef struct { int have, ok; lsfg_npu_msg done; const lsfg_npu_xfer *x; double ms[4]; int sets; const uint8_t *stash; size_t set_bytes; } pipe_owed;
+
+struct lsfg_npu_pipe {
+    lsfg_npu_host host;
+    // The service (present thread; the worker reads n and mo while a frame is inside)
+    lsfg_npu *n; uint32_t w, h; double retry_at; int fails, told;
+    int motion_ok; struct { const lsfg_npu_region *r; int img, ch0; } mo[LSFG_NPU_MOTIONS]; int nmo;
+    // Since the last log line
+    int frames, fallbacks, moved, early, gens; double wait_ms, in_ms, run_ms, exec_ms[2], out_ms, join_ms, mot_ms;
+    // The worker. Everything below is under mu
+    pthread_mutex_t mu; pthread_cond_t cv; int started;
+    int job; uint64_t job_token, job_count; const lsfg_npu_xfer *job_x; int job_wait_ms, job_deadline_ms, job_early, job_ng;
+    uint64_t posted, put;   // frames posted, and the last one whose inputs are out of x.mip
+    int res_ready; lsfg_npu_answer res;
+    int mot_free; uint64_t mot_token;
+    uint64_t mot_late;   // the worker's own: the GPU was still reading the motion area when its time was up
+    // how the engine is reached
+    lsfg_npu_connect_fn connect; void *connect_ctx;
+};
+
+static double mono_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec + (double)t.tv_nsec / 1e9; }
+static void say(const lsfg_npu_pipe *p, const char *fmt, ...) {
+    if (!p->host.log) return;
+    char line[768]; va_list ap; va_start(ap, fmt); vsnprintf(line, sizeof line, fmt, ap); va_end(ap);
+    p->host.log(p->host.ctx, line);
+}
+
+lsfg_npu_pipe *lsfg_npu_pipe_new(const lsfg_npu_host *host) {
+    lsfg_npu_pipe *p = calloc(1, sizeof *p);
+    if (!p) return NULL;
+    if (host) p->host = *host;
+    pthread_mutex_init(&p->mu, NULL); pthread_cond_init(&p->cv, NULL);
+    p->mot_free = 1;
+    return p;
+}
+
+// ---------- The service ----------
+int lsfg_npu_motion_place(const char *name, uint32_t ch, int *img, int *ch0) {
+    static const struct { const char *name; int img, ch0; uint32_t ch; } known[] = {{"g0m_xy", 0, 0, 2}, {"g0m_zw", 0, 2, 2}, {"g0m", 0, 0, 4}, {"d0o1_xy", 1, 0, 2}, {"d0o1_zw", 1, 2, 2}, {"d0o1", 1, 0, 4}, {"d0_o2", 2, 0, 4}};
+    for (size_t q = 0; q < sizeof known / sizeof known[0]; q++)
+        if (!strcmp(name, known[q].name) && ch == known[q].ch) { *img = known[q].img; *ch0 = known[q].ch0; return 1; }
+    return 0;
+}
+// Which channels of which image each motion region is; 1 when the regions fill all three images
+static int motion_map(lsfg_npu_pipe *p, const lsfg_npu_xfer *x) {
+    const lsfg_npu_msg *L = lsfg_npu_layout(p->n); unsigned have[LSFG_NPU_IMAGES] = {0};
+    p->nmo = 0;
+    for (uint32_t i = 0; i < L->nmotion; i++) {
+        const lsfg_npu_region *r = &L->motion[i]; int img, ch0;
+        if (r->w != x->ow || r->h != x->oh || !lsfg_npu_motion_place(r->name, r->ch, &img, &ch0)) continue;
+        p->mo[p->nmo].r = r; p->mo[p->nmo].img = img; p->mo[p->nmo].ch0 = ch0; p->nmo++;
+        have[img] |= ((1u << r->ch) - 1u) << ch0;
+    }
+    return have[0] == 15 && have[1] == 15 && have[2] == 15;
+}
+void lsfg_npu_pipe_close(lsfg_npu_pipe *p) {
+    if (p->n) { lsfg_npu_close(p->n); p->n = NULL; }
+    p->told = 0; p->motion_ok = 0; p->retry_at = 0;
+}
+void lsfg_npu_pipe_drop(lsfg_npu_pipe *p, const char *why, int only) {
+    if (p->n) { lsfg_npu_close(p->n); p->n = NULL; }
+    p->fails++; p->told = 0; p->motion_ok = 0; p->retry_at = mono_s() + (p->fails > 3 && !only ? 60.0 : 3.0);
+    say(p, "frame generation: NPU service dropped (%s); %s, next try in %d s", why, only ? "no frame is generated until it answers (NPU mode)" : "the GPU computes everything", p->fails > 3 && !only ? 60 : 3);
+}
+void lsfg_npu_pipe_set_connect(lsfg_npu_pipe *p, lsfg_npu_connect_fn fn, void *ctx) { p->connect = fn; p->connect_ctx = ctx; }
+int lsfg_npu_pipe_service(lsfg_npu_pipe *p, const lsfg_npu_xfer *x, int only, uint32_t *offer_w, uint32_t *offer_h) {
+    if (offer_w) *offer_w = 0;
+    if (offer_h) *offer_h = 0;
+    if (p->n && (p->w != x->w[0] || p->h != x->h[0])) { lsfg_npu_close(p->n); p->n = NULL; p->told = 0; p->motion_ok = 0; }
+    if (!p->n) {
+        double t = mono_s();
+        if (t < p->retry_at) return 0;
+        p->retry_at = t + 2.0;
+        if (!(p->n = p->connect ? p->connect(p->connect_ctx, x->w[0], x->h[0]) : NULL)) return 0;
+        p->w = x->w[0]; p->h = x->h[0];
+        say(p, "frame generation: NPU service found, asked for a %ux%u flow input", p->w, p->h);
+    }
+    int r = lsfg_npu_ready(p->n);
+    if (r < 0) {
+        // It has no parameters for this flow size and says which size it has: in the NPU mode the host makes its chain again with that flow, and asks at once
+        uint32_t ow = 0, oh = 0; lsfg_npu_offer(p->n, &ow, &oh);
+        if (ow && oh && (ow != x->w[0] || oh != x->h[0]) && only && offer_w && offer_h) {
+            say(p, "frame generation: the NPU service has no %ux%u flow and offers %ux%u: the chain is made again with that flow", x->w[0], x->h[0], ow, oh);
+            *offer_w = ow; *offer_h = oh;
+            lsfg_npu_pipe_close(p);
+            return 0;
+        }
+        lsfg_npu_pipe_drop(p, "it refused, or its layout does not fit", only); return 0;
+    }
+    if (r == 1 && !p->told) {
+        p->told = 1; p->fails = 0; p->motion_ok = motion_map(p, x);
+        say(p, "frame generation: NPU service ready (%ux%u, %llu bytes shared, plans %#x, %u motion regions%s)", p->w, p->h, (unsigned long long)lsfg_npu_layout(p->n)->mem_size, lsfg_npu_layout(p->n)->plan,
+            lsfg_npu_layout(p->n)->nmotion, p->motion_ok ? ": gamma and delta can come from it" : ": not the three images generate reads, so gamma and delta stay on the GPU");
+    }
+    return r == 1;
+}
+int lsfg_npu_pipe_connected(const lsfg_npu_pipe *p) { return p->n && p->told; }
+int lsfg_npu_pipe_motion_ok(const lsfg_npu_pipe *p) { return p->n && p->told && p->motion_ok; }
+// The generated frames a game frame the service can give (lsfg_npu.h, "Other timestamps"): 1 unless its READY offers AGAIN, then the most n for which it offers
+// every multiplier 2 .. n + 1, so that any number a pacer asks for up to n has its timestamps
+size_t lsfg_npu_pipe_gen_cap(const lsfg_npu_pipe *p) {
+    if (!p->n || !p->told) return 1;
+    const lsfg_npu_msg *L = lsfg_npu_layout(p->n);
+    if (!((L->plan >> LSFG_NPU_PLAN_AGAIN) & 1u)) return 1;
+    size_t n = 1;
+    while (n < LSFG_NPU_GENS && ((L->status >> (n + 2)) & 1u)) n++;
+    return n;
+}
+
+// ---------- Half floats (the motion images are RGBA16F) without the compiler's help where there is none ----------
+uint16_t lsfg_npu_half_of(float f) {
+#if defined(__aarch64__)
+    __fp16 h = (__fp16)f; uint16_t u; memcpy(&u, &h, 2); return u;
+#else
+    uint32_t b; memcpy(&b, &f, 4);
+    uint32_t sign = (b >> 16) & 0x8000u; int e = (int)((b >> 23) & 0xff) - 127 + 15; uint32_t mant = b & 0x7fffffu;
+    if (e >= 31) return (uint16_t)(sign | 0x7c00u);
+    if (e <= 0) { if (e < -10) return (uint16_t)sign; mant = (mant | 0x800000u) >> (1 - e); return (uint16_t)(sign | ((mant + 0x1000u) >> 13)); }
+    return (uint16_t)(sign | (((uint32_t)e << 10) + ((mant + 0x1000u) >> 13)));   // (added, not or-ed: a mantissa that rounds up to 2 carries into the exponent.
+#endif
+}
+float lsfg_npu_half_to(uint16_t u) {
+#if defined(__aarch64__)
+    __fp16 h; memcpy(&h, &u, 2); return (float)h;
+#else
+    uint32_t sign = (uint32_t)(u & 0x8000u) << 16, e = (u >> 10) & 31u, mant = u & 0x3ffu, b;
+    if (!e) { if (!mant) b = sign; else { e = 1; while (!(mant & 0x400u)) { mant <<= 1; e--; } b = sign | ((e + 112u) << 23) | ((mant & 0x3ffu) << 13); } }
+    else b = sign | ((e == 31 ? 255u : e + 112u) << 23) | (mant << 13);
+    float f; memcpy(&f, &b, 4); return f;
+#endif
+}
+void lsfg_npu_codes_to_half(const uint16_t *src, uint16_t *dst, size_t px, int ch, int ch0, int32_t zero, float scale) {
+    size_t i = 0;
+#if defined(__aarch64__)
+    const float32x4_t s = vdupq_n_f32(scale); const int32x4_t z = vdupq_n_s32(zero);
+    if (ch == 4) for (; i + 2 <= px; i += 2) {
+        uint16x8_t c = vld1q_u16(src + i * 4);
+        float16x4_t lo = vcvt_f16_f32(vmulq_f32(vcvtq_f32_s32(vaddq_s32(vreinterpretq_s32_u32(vmovl_u16(vget_low_u16(c))), z)), s));
+        float16x4_t hi = vcvt_f16_f32(vmulq_f32(vcvtq_f32_s32(vaddq_s32(vreinterpretq_s32_u32(vmovl_u16(vget_high_u16(c))), z)), s));
+        vst1q_u16(dst + i * 4, vcombine_u16(vreinterpret_u16_f16(lo), vreinterpret_u16_f16(hi)));
+    }
+    else if (ch == 2) for (; i + 2 <= px; i += 2) {   // two texels: x0 y0 x1 y1 into channels ch0, ch0 + 1 of two RGBA texels
+        uint16x4_t c = vld1_u16(src + i * 2);
+        uint16_t t[4]; vst1_u16(t, vreinterpret_u16_f16(vcvt_f16_f32(vmulq_f32(vcvtq_f32_s32(vaddq_s32(vreinterpretq_s32_u32(vmovl_u16(c)), z)), s))));
+        uint16_t *d = dst + i * 4 + ch0; d[0] = t[0]; d[1] = t[1]; d[4] = t[2]; d[5] = t[3];
+    }
+#endif
+    for (; i < px; i++) for (int c = 0; c < ch; c++) dst[i * 4 + (size_t)ch0 + (size_t)c] = lsfg_npu_half_of((float)((int32_t)src[i * (size_t)ch + (size_t)c] + zero) * scale);
+}
+
+// ---------- Between the host's memory and the service's ----------
+static void put(const lsfg_npu_pipe *p, const lsfg_npu_xfer *x) {
+    const lsfg_npu_msg *L = lsfg_npu_layout(p->n); uint8_t *m = lsfg_npu_mem(p->n);
+    for (int l = 0; l < LSFG_NPU_LEVELS; l++) memcpy(m + L->mip[l].off, x->mip[l], (size_t)x->w[l] * x->h[l]);
+}
+// x3 and x4: every answer of the service rewrites its one set of motion regions, so the worker copies a set's codes out (a plain copy, shorter than the conversion)
+// before it asks for the next timestamp, and converts all of a frame's sets at once. A set is the regions' codes back to back, in mo's order
+static size_t set_bytes(const lsfg_npu_pipe *p) {
+    size_t b = 0;
+    for (int i = 0; i < p->nmo; i++) b += (size_t)p->mo[i].r->w * p->mo[i].r->h * p->mo[i].r->ch * 2;
+    return b;
+}
+static void stash_set(const lsfg_npu_pipe *p, uint8_t *dst) {
+    const uint8_t *m = lsfg_npu_mem(p->n);
+    for (int i = 0; i < p->nmo; i++) { size_t b = (size_t)p->mo[i].r->w * p->mo[i].r->h * p->mo[i].r->ch * 2; memcpy(dst, m + p->mo[i].r->off, b); dst += b; }
+}
+// Generation g's set into its images: from a copy (stash_set), or from the service's regions themselves (src NULL)
+static void get_motion_set(const lsfg_npu_pipe *p, const lsfg_npu_xfer *x, int g, const uint8_t *src) {
+    const uint8_t *m = lsfg_npu_mem(p->n); size_t px = (size_t)x->ow * x->oh;
+    for (int i = 0; i < p->nmo; i++) {
+        lsfg_npu_codes_to_half((const uint16_t *)(src ? src : m + p->mo[i].r->off), x->mot[g][p->mo[i].img], px, (int)p->mo[i].r->ch, p->mo[i].ch0, p->mo[i].r->zero, p->mo[i].r->scale);
+        if (src) src += px * p->mo[i].r->ch * 2;
+    }
+}
+
+// ---------- The worker ----------
+// What it still owes for the frame the service has answered: the motion into the host's memory, and the answer to the present thread
+static void pipe_finish(lsfg_npu_pipe *p, pipe_owed *o, int early) {
+    int mot = 0; double mot_ms = 0;
+    if (o->ok && o->done.has_motion && o->done.history >= 3 && o->sets > 0) {
+        double tm = mono_s();
+        pthread_mutex_lock(&p->mu);
+        while (!p->mot_free) pthread_cond_wait(&p->cv, &p->mu);
+        uint64_t mt = p->mot_token; p->mot_free = 0;
+        pthread_mutex_unlock(&p->mu);
+        if (!mt) mt = p->mot_late;
+        const int free_now = !mt || !p->host.wait_motion || p->host.wait_motion(p->host.ctx, mt, 500);
+        p->mot_late = free_now ? 0 : mt;   // (not free in time: this frame has no motion, and the next one waits for the same read)
+        double t = mono_s();
+        mot_ms = (t - tm) * 1e3;   // (the generation submitted the frame before still reads the motion area: on a busy GPU this is a wait of its own)
+        for (int s = 0; free_now && s < o->sets; s++) get_motion_set(p, o->x, s, o->stash ? o->stash + (size_t)s * o->set_bytes : NULL);
+        mot = free_now ? o->sets : 0;
+        o->ms[3] = (mono_s() - t) * 1e3;
+    }
+    pthread_mutex_lock(&p->mu);
+    while (p->res_ready) pthread_cond_wait(&p->cv, &p->mu);   // (the answer before this one is always taken first)
+    p->res.ok = o->ok; p->res.sets = mot; p->res.done = o->done; memcpy(p->res.ms, o->ms, sizeof p->res.ms);
+    p->res.early = early; p->res.mot_ms = mot_ms;
+    p->res_ready = 1;
+    pthread_cond_broadcast(&p->cv);
+    pthread_mutex_unlock(&p->mu);
+    if (p->host.answered) p->host.answered(p->host.ctx);
+    o->have = 0;
+}
+static void ts_mismatch(const lsfg_npu_pipe *p, uint32_t asked, uint32_t got) {
+    static _Atomic int n;
+    if (atomic_fetch_add(&n, 1) < 4) say(p, "frame generation: the NPU service answered the timestamp %u/%u with %u/%u: that frame fails", lsfg_npu_ts_num(asked), lsfg_npu_ts_den(asked), lsfg_npu_ts_num(got), lsfg_npu_ts_den(got));
+}
+// The service is idle only for the copy in: when the next frame is already waiting as an answer arrives, that frame is copied in and sent first, and the motion of the
+// answered frame is converted while the service works (it writes its motion regions at the end of a run, a frame's time later). With no next frame waiting the answer
+// is converted and given at once.
+// The worker's word to the service, sent with every frame: how long it waited for this frame's inputs with the answer of the frame before in hand, and how long it had
+// nothing to do at all before the frame was handed over (the server --corner auto picks its DSP clock by it).
+// early: an answer in hand while the next frame's inputs are not there yet is converted before the wait for them, when the worker has lately had more than twice the
+// conversion's time to spare. A failed answer has nothing to convert: it is handed over before that wait whatever the time to spare, and it says nothing of
+// how long a conversion takes.
+// x3 and x4 (ng 2, 3): the frame's own RUN asks for the first timestamp, 1 / (ng + 1), and once it has answered with the motion, one AGAIN RUN for each further
+// k / (ng + 1), in order, each sent only after the set before it is copied out. Every answer must name the timestamp it was asked for: anything else fails the frame
+static void pipe_give(lsfg_npu_pipe *p, pipe_owed *o, int early, double *conv_ms) {
+    pipe_finish(p, o, early);
+    if (o->ok) *conv_ms = o->ms[3];
+}
+static void *pipe_main(void *arg) {
+    lsfg_npu_pipe *p = arg;
+    pipe_owed owed = {0};
+    double spare_ms = 0, conv_ms = 1.0;   // the wait for the inputs with an answer in hand, smoothed; the last conversion
+    uint8_t *stash = NULL; size_t stash_cap = 0;
+    pthread_mutex_lock(&p->mu);
+    for (;;) {
+        if (owed.have && !p->job) { pthread_mutex_unlock(&p->mu); pipe_give(p, &owed, 0, &conv_ms); pthread_mutex_lock(&p->mu); }
+        double ti = mono_s();
+        while (!p->job) pthread_cond_wait(&p->cv, &p->mu);
+        double idle = mono_s() - ti;
+        uint64_t token = p->job_token, count = p->job_count, number = p->posted; const lsfg_npu_xfer *x = p->job_x; int wait_ms = p->job_wait_ms, deadline_ms = p->job_deadline_ms, early = p->job_early;
+        int ng = p->job_ng < 1 ? 1 : p->job_ng > LSFG_NPU_GENS ? LSFG_NPU_GENS : p->job_ng;
+        p->job = 0;
+        pthread_mutex_unlock(&p->mu);
+        double t0 = mono_s(), t1, t2, t3; lsfg_npu_msg done = {0};
+        int in_hand = owed.have;
+        if (in_hand && early && (!owed.ok || spare_ms > 2.0 * conv_ms + 0.5) && p->host.wait_inputs && !p->host.wait_inputs(p->host.ctx, token, 0)) pipe_give(p, &owed, 1, &conv_ms);
+        int ok = p->host.wait_inputs ? p->host.wait_inputs(p->host.ctx, token, wait_ms) : 1;
+        t1 = mono_s();
+        if (in_hand) spare_ms = spare_ms * 0.9 + (t1 - t0) * 1e3 * 0.1;
+        if (ok) put(p, x);
+        if (ok && owed.have && owed.sets == 1 && !owed.stash) {   // x2: the next run rewrites the regions, and the conversion may have to wait for the motion area
+            const size_t b = set_bytes(p);
+            if (stash_cap < b) { uint8_t *q = realloc(stash, b); if (q) { stash = q; stash_cap = b; } }
+            if (stash_cap >= b) { stash_set(p, stash); owed.stash = stash; owed.set_bytes = b; }
+            else pipe_give(p, &owed, 0, &conv_ms);
+        }
+        t2 = mono_s();
+        pthread_mutex_lock(&p->mu); p->put = number; pthread_cond_broadcast(&p->cv); pthread_mutex_unlock(&p->mu);
+        uint32_t ts1 = ng > 1 ? LSFG_NPU_TS(1, ng + 1) : 0;   // 0: x2, as always
+        if (ok) {   // (only the motion is wanted here: a service that can leave alpha and beta unwritten is asked to)
+            uint32_t plan = (lsfg_npu_layout(p->n)->plan >> LSFG_NPU_PLAN_MOTION) & 1 ? LSFG_NPU_PLAN_MOTION : LSFG_NPU_PLAN_FULL;
+            uint32_t wus = (uint32_t)((t1 - t0 < 1.0 ? t1 - t0 : 1.0) * 1e6), ius = (uint32_t)((idle < 1.0 ? idle : 1.0) * 1e6);
+            ok = ts1 ? lsfg_npu_send_ts(p->n, plan, (uint32_t)count, ts1, wus, ius) : lsfg_npu_send_word(p->n, plan, (uint32_t)count, wus, ius);
+        }
+        if (owed.have) pipe_give(p, &owed, 0, &conv_ms);   // the frame before, while the service works on this one
+        if (ok) ok = lsfg_npu_recv(p->n, deadline_ms, &done);
+        if (ok && done.status != ts1) { ts_mismatch(p, ts1, done.status); ok = 0; }
+        int sets = ok && done.has_motion && done.history >= 3 ? 1 : 0;
+        size_t sb = 0;
+        if (sets && ng > 1) {   // the further timestamps, on the same pair
+            sb = set_bytes(p);
+            size_t need = sb * (size_t)ng;
+            if (stash_cap < need) { uint8_t *q = realloc(stash, need); if (q) { stash = q; stash_cap = need; } }
+            if (stash_cap < need) ok = 0;
+            for (int k = 2; ok && k <= ng; k++) {
+                stash_set(p, stash + (size_t)(k - 2) * sb);   // the set of timestamp (k - 1) / (ng + 1), before the next answer rewrites it
+                lsfg_npu_msg d2 = {0}; uint32_t ts = LSFG_NPU_TS(k, ng + 1);
+                ok = lsfg_npu_send_ts(p->n, LSFG_NPU_PLAN_AGAIN, (uint32_t)count, ts, 0, 0) && lsfg_npu_recv(p->n, deadline_ms, &d2);
+                if (ok && (d2.status != ts || !d2.has_motion)) { ts_mismatch(p, ts, d2.status); ok = 0; }
+                if (ok) { done.exec_us[1] += d2.exec_us[1]; sets++; }
+            }
+            if (ok) stash_set(p, stash + (size_t)(ng - 1) * sb);   // and the last set too (the conversion waits for the motion area, the service does not)
+            if (!ok) sets = 0;
+        }
+        t3 = mono_s();
+        owed = (pipe_owed){.have = 1, .ok = ok, .done = done, .x = x, .ms = {(t1 - t0) * 1e3, (t2 - t1) * 1e3, (t3 - t2) * 1e3, 0}, .sets = sets, .stash = sets > 1 ? stash : NULL, .set_bytes = sb};
+        pthread_mutex_lock(&p->mu);
+    }
+    return NULL;
+}
+int lsfg_npu_pipe_start(lsfg_npu_pipe *p) {
+    if (!p->started) { pthread_t t; p->started = pthread_create(&t, NULL, pipe_main, p) ? -1 : 1; if (p->started > 0) pthread_detach(t); }
+    return p->started > 0;
+}
+void lsfg_npu_pipe_post(lsfg_npu_pipe *p, uint64_t token, uint64_t count, const lsfg_npu_xfer *x, int wait_ms, int deadline_ms, int early, int ng) {
+    pthread_mutex_lock(&p->mu);
+    p->job_token = token; p->job_count = count; p->job_x = x; p->job_wait_ms = wait_ms; p->job_deadline_ms = deadline_ms; p->job_early = early; p->job_ng = ng; p->posted++; p->job = 1;
+    pthread_cond_broadcast(&p->cv);
+    pthread_mutex_unlock(&p->mu);
+}
+int lsfg_npu_pipe_room(lsfg_npu_pipe *p) { pthread_mutex_lock(&p->mu); int r = !p->job; pthread_mutex_unlock(&p->mu); return r; }
+int lsfg_npu_pipe_answered(lsfg_npu_pipe *p) { pthread_mutex_lock(&p->mu); int r = p->res_ready; pthread_mutex_unlock(&p->mu); return r; }
+void lsfg_npu_pipe_wait_put(lsfg_npu_pipe *p) { pthread_mutex_lock(&p->mu); while (p->put != p->posted) pthread_cond_wait(&p->cv, &p->mu); pthread_mutex_unlock(&p->mu); }
+int lsfg_npu_pipe_join(lsfg_npu_pipe *p, lsfg_npu_answer *a) {
+    pthread_mutex_lock(&p->mu);
+    while (!p->res_ready) pthread_cond_wait(&p->cv, &p->mu);
+    *a = p->res; p->res_ready = 0;
+    pthread_cond_broadcast(&p->cv);
+    pthread_mutex_unlock(&p->mu);
+    return a->ok;
+}
+void lsfg_npu_pipe_mot_release(lsfg_npu_pipe *p, uint64_t token) { pthread_mutex_lock(&p->mu); p->mot_token = token; p->mot_free = 1; pthread_cond_broadcast(&p->cv); pthread_mutex_unlock(&p->mu); }
+
+// ---------- The figures ----------
+void lsfg_npu_pipe_account(lsfg_npu_pipe *p, const lsfg_npu_answer *a, int generated, double join_ms) {
+    p->frames++;
+    if (!a->ok) { p->fallbacks++; return; }
+    p->wait_ms += a->ms[0]; p->in_ms += a->ms[1]; p->run_ms += a->ms[2]; p->out_ms += a->ms[3];
+    p->exec_ms[0] += a->done.exec_us[0] / 1e3; p->exec_ms[1] += a->done.exec_us[1] / 1e3;
+    p->moved += generated > 0; p->join_ms += join_ms; p->mot_ms += a->mot_ms; p->early += a->early; p->gens += generated;
+}
+int lsfg_npu_pipe_frames(const lsfg_npu_pipe *p) { return p->frames; }
+void lsfg_npu_pipe_log(lsfg_npu_pipe *p, int mode) {
+    if (!p->frames) return;
+    int g = p->frames - p->fallbacks; double d = g ? g : 1; char late[320] = "";
+    if (mode == 6) snprintf(late, sizeof late, "; overlapped, the present waited %.2f ms for the answer of the frame before (the worker %.2f ms of it for the motion area; %d converted early); %d frames generated from the NPU's motion, %.2f a game frame",
+                            p->join_ms / d, p->mot_ms / d, p->early, p->gens, (double)p->gens / d);
+    say(p, "frame generation: NPU service (mode %d), %d frames (%d without an answer, %d generated from its motion): waited %.2f ms for the GPU, copy in %.2f, service %.2f (alpha and beta %.2f, gamma and delta %.2f), copy out %.2f ms per frame%s",
+        mode, p->frames, p->fallbacks, p->moved, p->wait_ms / d, p->in_ms / d, p->run_ms / d, p->exec_ms[0] / d, p->exec_ms[1] / d, p->out_ms / d, late);
+    p->frames = p->fallbacks = p->moved = p->early = p->gens = 0;
+    p->wait_ms = p->in_ms = p->run_ms = p->exec_ms[0] = p->exec_ms[1] = p->out_ms = p->join_ms = p->mot_ms = 0;
+}

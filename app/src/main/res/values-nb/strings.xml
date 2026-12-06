@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG Adaptiv %1$d</string>
     <string name="lsfg_needs_steam">Krever Lossless Scaling på Steam</string>
     <string name="lsfg_problem_failed">LSFG kunne ikke forberede shaderne sine fra Lossless.dll</string>
+    <string name="lsfg_npu_title">Bruk NPU-en</string>
+    <string name="lsfg_npu_hint">Flytter LSFGs bevegelsesberegning fra GPU-en til NPU-en. Gir ett bildes ekstra forsinkelse.</string>
+    <string name="lsfg_npu_checking">Sjekker NPU-en</string>
+    <string name="lsfg_npu_unavailable">Apper kan ikke bruke NPU-en på denne enheten</string>
+    <string name="lsfg_npu_dll">Denne versjonen av Lossless Scaling fungerer ikke med NPU-en</string>
+    <string name="lsfg_npu_failed">NPU-motoren startet ikke</string>
     <string name="hud_fg_unsupported">%1$s: ikke støttet</string>
     <string name="hud_fg_failed">%1$s: motoren feilet</string>
     <string name="hud_fg_needs_lossless">%1$s: krever Lossless Scaling</string>

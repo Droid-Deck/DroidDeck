@@ -112,6 +112,9 @@ void vkp_framegen_set_layer_timing(int layer) {}
 void vkp_framegen_completed(void) {}
 void zfg_discard_history_update(void) {}
 void zfg_commit_history_update(void) {}
+int vkp_framegen_lsfg_npu(void) { return 0; }
+int vkp_framegen_queue_ready(int make_room) { return 0; }
+int vkp_framegen_queue_out(VkCommandBuffer c, VkImage g[VKP_FG_MAX_GENERATIONS], VkImage *r, int *w, int *h) { return 0; }
 void vkp_gpu_busy_device(VkPhysicalDevice p, VkDevice d, uint32_t f) {}
 void vkp_gpu_busy_device_lost(void) {}
 void hdrc_bind_device(VkDevice d, const VkPhysicalDeviceMemoryProperties *m) {}

@@ -22,7 +22,7 @@ constexpr uint32_t DESCRIPTOR_SETS_PER_SLOT = 112;
 }
 
 LsfgChain::LsfgChain(const Device& device, const LsfgShaders& shaders, VkExtent2D extent,
-                     VkFormat format, float flow_scale)
+                     VkFormat format, float flow_scale, VkExtent2D flow_override)
     : resources{device, flow_scale}, owner{device.Handle()} {
     descriptor_pool = CreateLsfgDescriptorPool(
         device, FIXED_DESCRIPTOR_SETS +
@@ -34,7 +34,8 @@ LsfgChain::LsfgChain(const Device& device, const LsfgShaders& shaders, VkExtent2
         if (!image.Valid()) return;
     }
 
-    mipmaps = LsfgMipmaps(device, shaders, resources, descriptor_pool, frames, flow_scale);
+    mipmaps = LsfgMipmaps(device, shaders, resources, descriptor_pool, frames, flow_scale,
+                          flow_override);
     if (!mipmaps.Valid()) return;
 
     alpha_passes = LsfgAlphaPasses(device, shaders);

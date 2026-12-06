@@ -6,6 +6,8 @@
 #define VK_PRESENT_H
 const char *vkp_gpu_name(void) { return "cache test"; }
 void droiddeck_log(const char *tag, const char *fmt, ...) { (void)tag; (void)fmt; }
+void vkp_queue_settle(void) {}
+int vkp_completion_unknown(void) { return 0; }
 #include "vk_loader.h"
 struct vk_api g_vk;
 #include "effects_chain.c"

@@ -56,6 +56,12 @@
     <string name="frame_gen_lsfg_adaptive">LSFG adaptív %1$d</string>
     <string name="lsfg_needs_steam">A Lossless Scaling szükséges a Steamen</string>
     <string name="lsfg_problem_failed">Az LSFG nem tudta előkészíteni a shadereket a Lossless.dll fájlból</string>
+    <string name="lsfg_npu_title">NPU használata</string>
+    <string name="lsfg_npu_hint">Az LSFG mozgásszámítását a GPU-ról az NPU-ra helyezi. Egy képkockányi késleltetést ad hozzá.</string>
+    <string name="lsfg_npu_checking">NPU ellenőrzése</string>
+    <string name="lsfg_npu_unavailable">Az alkalmazások nem használhatják az eszköz NPU-ját</string>
+    <string name="lsfg_npu_dll">A Lossless Scaling ezen verziója nem működik az NPU-val</string>
+    <string name="lsfg_npu_failed">Az NPU-motor nem indult el</string>
     <string name="hud_fg_unsupported">%1$s: nem támogatott</string>
     <string name="hud_fg_failed">%1$s: a motor hibát jelzett</string>
     <string name="hud_fg_needs_lossless">%1$s: a Lossless Scaling szükséges</string>

@@ -57,6 +57,9 @@ bool lsfgVkdInit(const VkTable& table) {
     COPY(UnmapMemory);
     COPY(UpdateDescriptorSets);
 #undef COPY
+    vkd.CmdCopyBufferToImage = table.CmdCopyBufferToImage;
+    vkd.CmdCopyImageToBuffer = table.CmdCopyImageToBuffer;
+    vkd.WaitForFences = table.WaitForFences;
 
     g_ready = ok;
     return ok;

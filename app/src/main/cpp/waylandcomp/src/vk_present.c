@@ -207,6 +207,19 @@ static int g_black_state;
 static PFN_vkImportSemaphoreFdKHR g_import_sem_fd;
 static VkSemaphore g_wait_sem;
 
+/* Frames sent to the GPU without a wait (framegen_bridge.h). What one of them uses changes places with the presenter's own
+ * when it is sent, so that g_cmds[0] and g_wait_sem are always ones the GPU is through with. */
+#define FLIGHTS VKP_QUEUE_FRAMES
+static PFN_vkGetSemaphoreFdKHR g_export_sem_fd;
+static struct {
+    VkCommandBuffer in, out;
+    VkFence in_done, out_done;
+    VkSemaphore wait, finished;
+} g_flight[FLIGHTS];
+static int g_flights_state;
+static int g_unsettled;
+static uint64_t g_flights_in, g_flights_out;
+
 #define VKP_VENDOR_QUALCOMM 0x5143
 static uint32_t g_vendor_id;
 
@@ -1139,6 +1152,14 @@ static void release_lost_device(void) {
     }
     if (g_wait_sem) g_vk.DestroySemaphore(g_dev, g_wait_sem, NULL);
     g_wait_sem = VK_NULL_HANDLE;
+    for (int i = 0; i < FLIGHTS; i++) {
+        if (g_flight[i].in_done) g_vk.DestroyFence(g_dev, g_flight[i].in_done, NULL);
+        if (g_flight[i].out_done) g_vk.DestroyFence(g_dev, g_flight[i].out_done, NULL);
+        if (g_flight[i].wait) g_vk.DestroySemaphore(g_dev, g_flight[i].wait, NULL);
+        if (g_flight[i].finished) g_vk.DestroySemaphore(g_dev, g_flight[i].finished, NULL);
+    }
+    memset(g_flight, 0, sizeof(g_flight));
+    g_flights_state = g_unsettled = 0;
     if (g_fence) g_vk.DestroyFence(g_dev, g_fence, NULL);
     g_fence = VK_NULL_HANDLE;
     if (g_pool) g_vk.DestroyCommandPool(g_dev, g_pool, NULL);
@@ -2197,6 +2218,7 @@ int vkp_image_height(const struct vkp_image *img) { return img ? img->h : 0; }
 
 void vkp_image_destroy(struct vkp_image *img) {
     if (!img) return;
+    vkp_queue_settle();
     if (g_dev_state == -3) return; /* completion unknown: retain GPU ownership */
     if (g_dev) {
         blendp_forget_image(img->image);
@@ -2342,6 +2364,8 @@ static void effects_overlay_draws(VkCommandBuffer cmd, VkImage result, int resul
 }
 
 static void destroy_scene_image(void) {
+    vkp_queue_settle();
+    if (vkp_completion_unknown()) return;
     if (g_scene.img) vkp_effects_forget_image(g_scene.img);
     if (g_scene.img) hdrc_forget_image(g_scene.img);
     if (g_scene.img) blendp_forget_image(g_scene.img);
@@ -2353,6 +2377,7 @@ static void destroy_scene_image(void) {
 static int ensure_scene_image(int w, int h) {
     if (g_scene.img && g_scene.w == w && g_scene.h == h) return 0;
     destroy_scene_image();
+    if (vkp_completion_unknown()) return -1;
     VkImageCreateInfo ici = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
         .format = VK_FORMAT_R8G8B8A8_UNORM, .extent = {(uint32_t)w, (uint32_t)h, 1}, .mipLevels = 1, .arrayLayers = 1,
@@ -2768,7 +2793,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
     }
     const int upscale_w = (int)(scene_w * g_map.kx + 0.5f);
     const int upscale_h = (int)(scene_h * g_map.ky + 0.5f);
-    const int post_upscale = fx && fg && !hf && !cb && vkp_effects_upscaling() &&
+    const int post_upscale = fx && fg && !hf && !cb && !vkp_framegen_lsfg_npu() && vkp_effects_upscaling() &&
                              (upscale_w > input_w || upscale_h > input_h) &&
                              vkp_effects_prepare_generated(input_w, input_h, upscale_w, upscale_h);
     if (post_upscale) {
@@ -2801,6 +2826,10 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
         }
     }
     const int pass = deep || ((fx || fg || cb || (hf && n > 0)) && ensure_scene_image(input_w, input_h) == 0);
+    /* Preparing the scene image may settle the queued frames, and a wait that fails there leaves the GPU's completion
+     * unknown: nothing more is recorded or submitted. A scene image that cannot be allocated on a ready device still
+     * falls back to drawing straight to the screen. */
+    if (g_dev_state != 1) return -1;
     const int draw_n = pass ? pass_n : n;
     if (pass && fx && !hf && vkp_effects_upscaling())
         effects_source_note(scene_w, scene_h, draws, n, input_w, input_h,
@@ -3407,7 +3436,9 @@ static struct {
     int post_upscale;
     int ngen;
     VkImage gens[VKP_FG_MAX_GENERATIONS];
-} g_pass;
+    int queueable, queued;
+    int from_queue, finished_fd;
+} g_pass = {.finished_fd = -1};
 
 static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draws, int n,
                            const struct vkp_hdr_frame *hf, int generate, int *rw, int *rh);
@@ -3418,7 +3449,12 @@ int vkp_pass_begin(int scene_w, int scene_h, const struct vkp_draw *draws, int n
 
 int vkp_pass_begin_generate(int scene_w, int scene_h, const struct vkp_draw *draws, int n,
                             const struct vkp_hdr_frame *hf, int *rw, int *rh) {
-    if (pass_begin_impl(scene_w, scene_h, draws, n, hf, 1, rw, rh) != 0) return -1;
+    g_pass.queueable = !hf;
+    g_pass.queued = 0;
+    const int begun = pass_begin_impl(scene_w, scene_h, draws, n, hf, 1, rw, rh);
+    g_pass.queueable = 0;
+    if (begun != 0) return -1;
+    if (g_pass.queued) { g_pass.active = 0; return VKP_PASS_QUEUED; }
     return g_pass.ngen;
 }
 
@@ -3426,6 +3462,149 @@ int vkp_pass_begin_hdr(int scene_w, int scene_h, const struct vkp_draw *draws, i
                        const struct vkp_hdr_frame *hf, int *rw, int *rh) {
     if (!hf) return -1;
     return pass_begin_impl(scene_w, scene_h, draws, n, hf, 0, rw, rh);
+}
+
+void vkp_queue_settle(void) {
+    if (!g_unsettled) return;
+    g_unsettled = 0;
+    if (g_dev_state != 1) return;
+    /* A lost device is reported by the next submission: an engine may be among the callers, and recovery destroys it. */
+    const VkResult idle = g_vk.DeviceWaitIdle(g_dev);
+    if (idle != VK_SUCCESS && idle != VK_ERROR_DEVICE_LOST) quarantine_pending_work(idle, "queued frames");
+}
+
+static void refuse_queue(void) {
+    g_flights_state = -1;
+    vkp_queue_settle();
+    droiddeck_log("framegen", "frames are no longer queued on the GPU: it refused one");
+}
+
+int vkp_queue_supported(void) {
+    if (g_flights_state || g_dev_state != 1) return g_flights_state > 0;
+    g_flights_state = -1;
+    if (!vkp_can_wait_sync_fd()) return 0;
+    g_export_sem_fd = (PFN_vkGetSemaphoreFdKHR)g_vk.GetDeviceProcAddr(g_dev, "vkGetSemaphoreFdKHR");
+    if (!g_export_sem_fd) return 0;
+    const VkCommandBufferAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = g_pool,
+                                            .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 2};
+    const VkFenceCreateInfo fi = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, .flags = VK_FENCE_CREATE_SIGNALED_BIT};
+    const VkExportSemaphoreCreateInfo ei = {.sType = VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO,
+                                            .handleTypes = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT};
+    const VkSemaphoreCreateInfo wait = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO},
+                                finished = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, .pNext = &ei};
+    for (int i = 0; i < FLIGHTS; i++) {
+        VkCommandBuffer cmds[2];
+        if (g_vk.AllocateCommandBuffers(g_dev, &ai, cmds) != VK_SUCCESS) return 0;
+        g_flight[i].in = cmds[0];
+        g_flight[i].out = cmds[1];
+        VkFence *in = &g_flight[i].in_done, *out = &g_flight[i].out_done;
+        VkSemaphore *w = &g_flight[i].wait, *f = &g_flight[i].finished;
+        if (g_vk.CreateFence(g_dev, &fi, NULL, in) != VK_SUCCESS) { *in = VK_NULL_HANDLE; return 0; }
+        if (g_vk.CreateFence(g_dev, &fi, NULL, out) != VK_SUCCESS) { *out = VK_NULL_HANDLE; return 0; }
+        if (g_vk.CreateSemaphore(g_dev, &wait, NULL, w) != VK_SUCCESS) { *w = VK_NULL_HANDLE; return 0; }
+        if (g_vk.CreateSemaphore(g_dev, &finished, NULL, f) != VK_SUCCESS) { *f = VK_NULL_HANDLE; return 0; }
+    }
+    g_flights_state = 1;
+    return 1;
+}
+
+int vkp_pass_can_queue(void) { return g_pass.queueable && vkp_queue_supported(); }
+
+/* Orders everything sent later after what is recorded here: none of it has been waited for, and its images are reused. */
+static void barrier_all(VkCommandBuffer cmd) {
+    const VkMemoryBarrier all = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
+                                 .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT};
+    g_vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                            0, 1, &all, 0, NULL, 0, NULL);
+}
+
+VkFence vkp_pass_queue(void) {
+    const int k = (int)(g_flights_in % FLIGHTS);
+    VkCommandBuffer cmd = g_cmds[0];
+    const VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd};
+    g_pass.queued = 1;
+    barrier_all(cmd);
+    if (g_vk.EndCommandBuffer(cmd) != VK_SUCCESS || timed_wait(g_flight[k].in_done, 1000000000ULL) != VK_SUCCESS ||
+        g_vk.ResetFences(g_dev, 1, &g_flight[k].in_done) != VK_SUCCESS ||
+        g_vk.QueueSubmit(g_queue, 1, &si, g_flight[k].in_done) != VK_SUCCESS) {
+        refuse_queue();
+        return VK_NULL_HANDLE;
+    }
+    g_cmds[0] = g_flight[k].in;
+    g_flight[k].in = cmd;
+    g_flights_in++;
+    g_unsettled = 1;
+    return g_flight[k].in_done;
+}
+
+int vkp_queue_passed(uint64_t mark) {
+    if (!mark || !g_unsettled || g_dev_state != 1 || g_flights_in - mark >= FLIGHTS) return 1;
+    const VkResult r = g_vk.WaitForFences(g_dev, 1, &g_flight[(mark - 1) % FLIGHTS].in_done, VK_TRUE, 0);
+    return r == VK_SUCCESS || r == VK_ERROR_DEVICE_LOST;   /* any other error is no answer */
+}
+
+uint64_t vkp_queue_mark(void) { return vkp_queue_passed(g_flights_in) ? 0 : g_flights_in; }
+
+int vkp_pass_begin_queued(int make_room, int *rw, int *rh) {
+    if (g_flights_state != 1 || g_dev_state != 1 || !vkp_framegen_queue_ready(make_room)) return -1;
+    if (g_pass.active) {
+        vkp_pass_abort();
+        if (g_dev_state != 1 || !vkp_framegen_queue_ready(make_room)) return -1;
+    }
+    VkCommandBuffer cmd = g_cmds[0];
+    const VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+                                         .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    g_vk.ResetCommandBuffer(cmd, 0);
+    g_vk.BeginCommandBuffer(cmd, &bi);
+    g_pass.ngen = vkp_framegen_queue_out(cmd, g_pass.gens, &g_pass.result, &g_pass.rw, &g_pass.rh);
+    barrier_all(cmd);
+    g_pass.active = g_pass.from_queue = 1;
+    g_pass.post_upscale = 0;
+    *rw = g_pass.rw;
+    *rh = g_pass.rh;
+    return g_pass.ngen;
+}
+
+int vkp_pass_take_finished(void) {
+    const int fd = g_pass.finished_fd;
+    g_pass.finished_fd = -1;
+    return fd;
+}
+
+static int send_queued_pass(VkCommandBuffer cmd, int gpu_wait) {
+    const int k = (int)(g_flights_out % FLIGHTS);
+    const VkPipelineStageFlags stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+    const VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd,
+                             .waitSemaphoreCount = gpu_wait ? 1u : 0u, .pWaitSemaphores = gpu_wait ? &g_wait_sem : NULL,
+                             .pWaitDstStageMask = gpu_wait ? &stage : NULL,
+                             .signalSemaphoreCount = 1, .pSignalSemaphores = &g_flight[k].finished};
+    barrier_all(cmd);
+    g_vk.EndCommandBuffer(cmd);
+    VkResult r = timed_wait(g_flight[k].out_done, 1000000000ULL);
+    if (r == VK_SUCCESS) r = g_vk.ResetFences(g_dev, 1, &g_flight[k].out_done);
+    if (r == VK_SUCCESS) r = g_vk.QueueSubmit(g_queue, 1, &si, g_flight[k].out_done);
+    if (r != VK_SUCCESS) {
+        refuse_queue();
+        if (r == VK_ERROR_DEVICE_LOST) device_lost("queued layer pass");
+        else LOGE("layer: queued pass submit failed (%d)", (int)r);
+        return -1;
+    }
+    g_cmds[0] = g_flight[k].out;
+    g_flight[k].out = cmd;
+    const VkSemaphore waited = g_wait_sem;
+    g_wait_sem = g_flight[k].wait;
+    g_flight[k].wait = waited;
+    g_flights_out++;
+    g_unsettled = 1;
+    const VkSemaphoreGetFdInfoKHR gi = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR,
+                                        .semaphore = g_flight[k].finished,
+                                        .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT};
+    if (g_export_sem_fd(g_dev, &gi, &g_pass.finished_fd) != VK_SUCCESS) {
+        g_pass.finished_fd = -1;
+        refuse_queue();   /* waits for the pass */
+        if (vkp_completion_unknown()) return -1;
+    }
+    return 0;
 }
 
 static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draws, int n,
@@ -3544,7 +3723,7 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
     }
 
     int mapped_w = (int)(scene_w * g_map.kx + 0.5f), mapped_h = (int)(scene_h * g_map.ky + 0.5f);
-    g_pass.post_upscale = generate && !hf && vkp_effects_active() && vkp_effects_upscaling() &&
+    g_pass.post_upscale = generate && !hf && !vkp_framegen_lsfg_npu() && vkp_effects_active() && vkp_effects_upscaling() &&
                           (mapped_w > input_w || mapped_h > input_h) &&
                           vkp_effects_prepare_generated(input_w, input_h, mapped_w, mapped_h);
     if (g_pass.post_upscale) {
@@ -3597,6 +3776,8 @@ static int pass_finish(const VkImage *srcs, VkImageLayout src_layout, struct vkp
                        int wait_fd) {
     if (!g_pass.active) { zfg_discard_history_update(); if (wait_fd >= 0) close(wait_fd); return -1; }
     g_pass.active = 0;
+    const int from_queue = g_pass.from_queue;
+    g_pass.from_queue = 0;
     if (g_dev_state != 1) { zfg_discard_history_update(); if (wait_fd >= 0) close(wait_fd); return -1; }
     VkCommandBuffer cmd = g_cmds[0];
     for (int i = 0; i < n; i++) {
@@ -3622,6 +3803,7 @@ static int pass_finish(const VkImage *srcs, VkImageLayout src_layout, struct vkp
         blit_to_layer(cmd, src, src_layout, dst, &blit,
                       (sw == dst->w && sh == dst->h) ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
     }
+    if (from_queue) return send_queued_pass(cmd, gpu_wait);
     g_vk.EndCommandBuffer(cmd);
 
     VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
@@ -3661,7 +3843,15 @@ int vkp_pass_copy_generated(struct vkp_image *const *dsts, int n, struct vkp_ima
 void vkp_pass_abort(void) {
     zfg_discard_history_update();
     if (!g_pass.active) return;
-    g_pass.active = 0;
-    if (g_dev_state == 1)
+    const int from_queue = g_pass.from_queue;
+    g_pass.active = g_pass.from_queue = 0;
+    if (g_dev_state != 1) return;
+    if (!from_queue) {
         g_vk.EndCommandBuffer(g_cmds[0]);
+        return;
+    }
+    /* Nothing of it is shown, but the next frame's generated images need the picture this one copies. */
+    send_queued_pass(g_cmds[0], 0);
+    const int fd = vkp_pass_take_finished();
+    if (fd >= 0) close(fd);
 }
