@@ -3,6 +3,7 @@ package com.droiddeck.launcher.input
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
+import android.graphics.Rect
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Before
@@ -428,23 +429,53 @@ class InputLibraryTest {
         assertTrue(left.width > left.height * 800f / 1200f && right.width > right.height * 800f / 1200f)
     }
 
+    @Test fun theFreshOverlayShowsBothSticksAtRestInEitherOrientation() {
+        val overlay = InputLibraries.read(context).activeLayout(false, InputRole.PRIMARY)!!
+        assertFalse(ControllerPrefs.read(context).adaptiveSticks)
+        assertEquals(false, overlay.adaptiveSticks)
+        for ((width, height) in listOf(1080 to 1920, 1920 to 1080)) {
+            val sticks = OnScreenLayout.elements(context, overlay, width, height, Rect())
+                .filter { it.kind == InputElementKind.STICK }
+            assertEquals(setOf(InputControl.LS, InputControl.RS), sticks.map { it.control }.toSet())
+            assertTrue(sticks.none { it.floating || it.hideWhenIdle })
+        }
+    }
+
+    @Test fun anExistingAdaptivePreferenceStillAppliesWhenImportingAnOverlay() {
+        ControllerPrefs.setAdaptiveSticks(context, true)
+        val overlay = InputLibraries.read(context).activeLayout(false, InputRole.PRIMARY)!!
+        assertEquals(true, overlay.adaptiveSticks)
+    }
+
+    @Test fun onScreenOpacityDefaultsToFullAndClampsWithoutChangingLayoutStyle() {
+        ControllerPrefs.setOpacity(context, 60)
+        val layout = InputLibraries.read(context).activeLayout(false, InputRole.PRIMARY)!!
+        assertEquals(100, ControllerPrefs.read(context).onScreenOpacity)
+        for ((requested, expected) in listOf(0 to 10, 45 to 45, 101 to 100)) {
+            ControllerPrefs.setOnScreenOpacity(context, requested)
+            assertEquals(expected, ControllerPrefs.read(context).onScreenOpacity)
+            assertEquals(60, ControllerPrefs.read(context).opacity)
+            assertEquals(layout, InputLibraries.read(context).activeLayout(false, InputRole.PRIMARY))
+        }
+    }
+
     @Test fun adaptiveSticksToggleChangesOnlyTheSticksOfThatLayout() {
         val library = InputLibraries.read(context)
         val overlay = library.layouts.single { it.id == InputLibraries.OVERLAY }
-        assertEquals(true, overlay.adaptiveSticks)
-        InputLibraries.setAdaptiveSticks(context, overlay.id, false)
-        val off = InputLibraries.read(context)
-        val changed = off.layouts.single { it.id == overlay.id }
-        assertEquals(false, changed.adaptiveSticks)
-        assertFalse(ControllerPrefs.read(context).adaptiveSticks)
-        assertEquals(overlay.elements.filter { it.kind != InputElementKind.STICK }, changed.elements.filter { it.kind != InputElementKind.STICK })
-        assertEquals(library.layouts.filter { it.id != overlay.id }, off.layouts.filter { it.id != overlay.id })
-        assertNull(off.layouts.single { it.id == InputLibraries.DECK }.adaptiveSticks)
+        assertEquals(false, overlay.adaptiveSticks)
         assertTrue(InputLibraries.setAdaptiveSticks(context, overlay.id, true))
-        assertEquals(true, InputLibraries.read(context).layouts.single { it.id == overlay.id }.adaptiveSticks)
-        prefs.edit().putString("library", JSONObject().put("version", 99).toString()).commit()
-        assertFalse(InputLibraries.setAdaptiveSticks(context, overlay.id, false))
+        val enabled = InputLibraries.read(context)
+        val changed = enabled.layouts.single { it.id == overlay.id }
+        assertEquals(true, changed.adaptiveSticks)
         assertTrue(ControllerPrefs.read(context).adaptiveSticks)
+        assertEquals(overlay.elements.filter { it.kind != InputElementKind.STICK }, changed.elements.filter { it.kind != InputElementKind.STICK })
+        assertEquals(library.layouts.filter { it.id != overlay.id }, enabled.layouts.filter { it.id != overlay.id })
+        assertNull(enabled.layouts.single { it.id == InputLibraries.DECK }.adaptiveSticks)
+        assertTrue(InputLibraries.setAdaptiveSticks(context, overlay.id, false))
+        assertEquals(false, InputLibraries.read(context).layouts.single { it.id == overlay.id }.adaptiveSticks)
+        prefs.edit().putString("library", JSONObject().put("version", 99).toString()).commit()
+        assertFalse(InputLibraries.setAdaptiveSticks(context, overlay.id, true))
+        assertFalse(ControllerPrefs.read(context).adaptiveSticks)
     }
 
     @Test fun savedGamepadsFromTheFirstUnifiedBuildGetTheRoundLookOnce() {

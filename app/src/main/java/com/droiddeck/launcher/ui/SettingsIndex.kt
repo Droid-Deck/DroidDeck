@@ -39,6 +39,7 @@ internal class SettingsEntry(
     val words: List<String> = emptyList(),
     val developer: Boolean = false,
     val tab: String? = null,
+    val frost: Boolean = false,
 ) {
     val within: Int? get() = section?.title ?: tab?.let { railLabelIcon(it).first } ?: group
 
@@ -89,6 +90,7 @@ internal object SettingsIndex {
         s(SettingsSection.PERFORMANCE, R.string.perf_native_userland, "proot"),
         s(SettingsSection.PERFORMANCE, R.string.perf_cursor_composite, "mouse", "cursor"),
         s(SettingsSection.PERFORMANCE, R.string.perf_hostname, "name"),
+        s(SettingsSection.PERFORMANCE, R.string.perf_desktop_as_user, "root", "user", "sudo", "fakeroot"),
 
         s(SettingsSection.CONTROLLER, R.string.setup_tab_controller, "gamepad", "buttons", "mapping", "profile", "remap"),
         SettingsEntry(SettingsPlace.TAB, R.string.rail_storage, tab = "storage", words = listOf("sd card", "space", "uninstall", "disk")),
@@ -99,6 +101,10 @@ internal object SettingsIndex {
         s(SettingsSection.GLASSES, R.string.setup_tab_glasses, "xreal", "viture", "vr", "ar"),
 
         s(SettingsSection.LAUNCHER, R.string.setup_theme, "color", "dark"),
+        SettingsEntry(
+            SettingsPlace.SETTINGS, R.string.setup_frosted_background, section = SettingsSection.LAUNCHER, frost = true,
+            words = listOf("blur", "wallpaper", "background", "cards", "transparent", "transparency", "opacity", "glass"),
+        ),
         s(SettingsSection.LAUNCHER, R.string.setup_app_scale, "size", "zoom"),
         s(SettingsSection.LAUNCHER, R.string.setup_launcher_icon),
         s(SettingsSection.LAUNCHER, R.string.setup_animations),
@@ -110,7 +116,8 @@ internal object SettingsIndex {
         s(SettingsSection.LAUNCHER, R.string.setup_home, "home screen", "launcher"),
         s(SettingsSection.LAUNCHER, R.string.setup_launcher_orientation, "rotate", "portrait"),
         s(SettingsSection.LAUNCHER, R.string.setup_session_orientation, "rotate", "portrait"),
-        s(SettingsSection.LAUNCHER, R.string.setup_fullscreen),
+        s(SettingsSection.LAUNCHER, R.string.setup_launcher_fullscreen, "status bar", "navigation bar", "portrait"),
+        s(SettingsSection.LAUNCHER, R.string.setup_session_fullscreen, "status bar", "navigation bar", "portrait"),
         s(SettingsSection.LAUNCHER, R.string.setup_page_swipe, "gesture"),
         s(SettingsSection.LAUNCHER, R.string.setup_controller_haptics, "vibration", "rumble"),
         s(SettingsSection.LAUNCHER, R.string.setup_dual_screen_launcher, "thor", "second screen", "bottom screen"),
@@ -124,7 +131,8 @@ internal object SettingsIndex {
         s(SettingsSection.DEVELOPER, R.string.setup_game_debug_logs, "logs", "wine", "proton"),
         SettingsEntry(SettingsPlace.SETTINGS, R.string.setup_enhanced_diagnostics, section = SettingsSection.DEVELOPER, words = listOf("logs"), developer = true),
         s(SettingsSection.DEVELOPER, R.string.setup_reset_settings, "default"),
-        s(SettingsSection.DEVELOPER, R.string.dev_tools_title, "agent", "ai", "claude", "codex"),
+        s(SettingsSection.DEVELOPER, R.string.dev_tools_show, "agent", "ai", "claude", "codex"),
+        SettingsEntry(SettingsPlace.SETTINGS, R.string.setup_agent_commands, section = SettingsSection.DEVELOPER, words = listOf("debugging tools", "cli"), developer = true),
         SettingsEntry(SettingsPlace.SETTINGS, R.string.setup_graphics_logs, section = SettingsSection.DEVELOPER, words = listOf("logs", "gpu"), developer = true),
 
         d(R.string.drawer_page_display, R.string.drawer_frame_limit, "fps", "cap", "limit", "non-steam", "desktop"),
@@ -150,6 +158,6 @@ internal object SettingsIndex {
         sh(R.string.stores_tab_library, R.string.stores_tab_library, "second library", "sd card", "steam library"),
     )
 
-    fun search(context: Context, query: String): List<SettingsEntry> =
-        entries.filter { (!it.developer || DeveloperTools.on) && it.matches(context, query) }
+    fun search(context: Context, query: String, frost: Boolean = false): List<SettingsEntry> =
+        entries.filter { (!it.developer || DeveloperTools.on) && (!it.frost || frost) && it.matches(context, query) }
 }

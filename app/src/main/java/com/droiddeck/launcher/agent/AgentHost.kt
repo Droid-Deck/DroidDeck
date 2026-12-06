@@ -75,7 +75,9 @@ object AgentHost {
         "Never kill by a command-line pattern (pkill -f, pgrep -f piped to kill): your own command line holds the user's message, so the pattern matches you. " +
         "Files the user attaches are listed at the end of their message, under /root/.cache/droiddeck/attachments. " +
         "To have the user pick between options, end your reply with a fenced code block whose language is choices, one short option per line, " +
-        "and end your turn: DroidDeck shows them as buttons and sends the one picked as the next message."
+        "and end your turn: DroidDeck shows them as buttons and sends the one picked as the next message. " +
+        "To show the user an image (a screenshot, a mockup, a chart), put ![what it shows](/absolute/path.png) on a line of its own: " +
+        "DroidDeck draws the file in the chat."
 
     val entries = mutableStateListOf<Entry>()
     val queue = mutableStateListOf<Queued>()

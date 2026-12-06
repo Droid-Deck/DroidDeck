@@ -44,8 +44,10 @@ from what tripped agents up on real devices.
   running makes Steam show "Game already running" and `launch` time out.
 - Session scripts are APK assets, copied into the rootfs at every session start over any local
   edit. A Lab build (`dd-lab-build`, see `docs/lab-builds.md`) carries app code and resources only:
-  session scripts, native code and assets need a new APK, such as the pull request's CI test build
-  (DroidDeck > Updates > Test builds).
+  session scripts, native code, assets and `AndroidManifest.xml` need a new APK, such as the pull
+  request's CI test build (DroidDeck > Updates > Test builds). `dd-lab-build` refuses changes to the
+  manifest, native code, Gradle files and a few startup classes, but builds session script and asset
+  changes without them. To try the rest of a branch, build a copy without those changes.
 
 ## Changing DroidDeck
 
@@ -56,10 +58,17 @@ The source is checked out at `/root/DroidDeck` once the Agent tab's build tools 
 - `dd-lab-build` builds the checkout as a Lab build and restarts DroidDeck on it. DroidDeck runs the
   build in a process of its own and shows its progress; `dd-lab-build` follows its log. Run it in
   the background and keep checking, so the user can talk to you meanwhile. The restart ends your
-  process, and the conversation continues on the new build.
+  process; DroidDeck starts you again on the new build, in the same conversation, so tell the user
+  what you will check then instead of asking them to message you.
+- To try a change, commit it and go straight to `dd-lab-build`: it compiles the app, so a Gradle
+  compile first only adds time. It refuses changes since the installed build (`apkCommit` in
+  `droiddeckctl state`) that need a new APK. For a branch from a newer `origin/main`, cherry-pick
+  its commits onto a branch from `apkCommit` and build that.
 - Python tests run from the repository root: `python3 -m unittest tools.tests.test_x`. Some fail on
   the device on `origin/main` too; run them on a worktree of `origin/main` before blaming a change.
-- Gradle unit tests rarely run on the device. Leave them to CI and say so rather than retrying.
+- Gradle runs on the device once the build tools are set up, but slowly: run the test classes that cover
+  your change, and leave full suites and native builds to CI. `PreviewRenderTest` cannot run here
+  (Robolectric's native graphics has no aarch64 Linux build).
 - If `git push` asks for credentials, run `gh auth setup-git` once.
 - Commits and pull requests you make are the user's own: no co-author line, AI credit or
   generated-by note.

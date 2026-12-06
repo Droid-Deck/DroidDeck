@@ -96,14 +96,14 @@ internal fun SettingsPillSearch(
 }
 
 @Composable
-internal fun SettingsSearchResults(query: String, onOpen: (SettingsSection) -> Unit) {
+internal fun SettingsSearchResults(query: String, frost: Boolean, onOpen: (SettingsSection) -> Unit) {
     val ctx = LocalContext.current
-    val found = remember(query) { SettingsIndex.search(ctx, query) }
+    val found = remember(query, frost) { SettingsIndex.search(ctx, query, frost) }
     if (found.isEmpty()) {
         Note(stringResource(R.string.settings_search_none, query.trim()))
         return
     }
-    Column {
+    androidx.compose.runtime.CompositionLocalProvider(LocalSearchTargets provides false) { Column {
         found.groupBy { it.place }.forEach { (place, entries) ->
             SettingsGroup(stringResource(place.title)) {
                 entries.forEach { entry ->
@@ -112,9 +112,10 @@ internal fun SettingsSearchResults(query: String, onOpen: (SettingsSection) -> U
                     val section = entry.section
                     val tab = entry.tab
                     if (section != null) {
-                        ActionRow(title, within, stringResource(R.string.store_open), onClick = { onOpen(section) })
+                        ActionRow(title, within, stringResource(R.string.store_open), onClick = { SettingsJump.to(title); onOpen(section) })
                     } else if (tab != null) {
                         ActionRow(title, within, stringResource(R.string.store_open), onClick = {
+                            SettingsJump.to(title)
                             if (tab == NavTabs.MORE) MoreTabs.editing = true
                             if (tab == "downloads") DownloadsNav.showSettings = true
                             RailRequest.key = tab
@@ -125,5 +126,5 @@ internal fun SettingsSearchResults(query: String, onOpen: (SettingsSection) -> U
                 }
             }
         }
-    }
+    } }
 }

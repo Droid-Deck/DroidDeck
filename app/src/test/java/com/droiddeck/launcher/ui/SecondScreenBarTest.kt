@@ -297,9 +297,23 @@ class SecondScreenBarTest {
         } finally { panel()?.closeControls() }
     }
 
-    @Test fun unfoldedControlsGetTheSessionBar() {
-        SessionState.mode = SessionService.MODE_STEAM
-        val activity = Robolectric.buildActivity(SessionActivity::class.java).get()
-        assertTrue(ReflectionHelpers.callInstanceMethod<View>(activity, "unfoldedBar") is ComposeView)
+    @Test fun unfoldedPadHasSteamQuickAccessAndDrawerWithoutTheSecondScreenBar() {
+        val actions = mutableListOf<String>()
+        compose.setContent { DroidDeckTheme { PadKeys(true, { actions += "menu" }, { actions += "steam" }, { actions += "qam" }) } }
+        compose.onNodeWithTag("bottom-bar-tabs").assertDoesNotExist()
+        compose.onNodeWithTag("bottom-bar-close").assertDoesNotExist()
+        compose.onNodeWithTag("bottom-bar-steam").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("bottom-bar-menu").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("bottom-bar-qam").assertIsDisplayed().performClick()
+        assertEquals(listOf("steam", "menu", "qam"), actions)
+    }
+
+    @Test fun unfoldedPadKeepsTheDrawerReachableOutsideSteam() {
+        var drawerOpened = false
+        compose.setContent { DroidDeckTheme { PadKeys(false, { drawerOpened = true }, {}, {}) } }
+        compose.onNodeWithTag("bottom-bar-steam").assertDoesNotExist()
+        compose.onNodeWithTag("bottom-bar-qam").assertDoesNotExist()
+        compose.onNodeWithTag("bottom-bar-menu").assertIsDisplayed().performClick()
+        assertTrue(drawerOpened)
     }
 }

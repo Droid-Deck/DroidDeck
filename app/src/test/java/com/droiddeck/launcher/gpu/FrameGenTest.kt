@@ -30,6 +30,16 @@ class FrameGenTest {
         assertEquals(FrameGen.Mode(FrameGen.ENGINE_LSFG, target = 90), FrameGen.mode(context))
     }
 
+    @Test fun zeroFgModeRoundTrips() {
+        FrameGen.set(context, FrameGen.Mode(FrameGen.ENGINE_ZEROFG, 3))
+        assertEquals(FrameGen.Mode(FrameGen.ENGINE_ZEROFG, 3), FrameGen.mode(context))
+    }
+
+    @Test fun zeroFgDoesNotKeepAdaptiveTarget() {
+        FrameGen.set(context, FrameGen.Mode(FrameGen.ENGINE_ZEROFG, multiplier = 4, target = 60))
+        assertEquals(FrameGen.Mode(FrameGen.ENGINE_ZEROFG, 4), FrameGen.mode(context))
+    }
+
     @Test fun fixedMultiplierReplacesATarget() {
         FrameGen.set(context, FrameGen.Mode(FrameGen.ENGINE_LSFG, target = 120))
         FrameGen.set(context, FrameGen.Mode(FrameGen.ENGINE_LSFG, 3))
