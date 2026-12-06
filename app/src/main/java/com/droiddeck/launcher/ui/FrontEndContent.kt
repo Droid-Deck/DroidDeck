@@ -535,6 +535,7 @@ private fun UserAppPage(app: UserApps.App, s: FrontEndState, a: FrontEndActions,
             PrimaryButton(stringResource(R.string.user_apps_open, app.name), enabled = !s.busy, main = true) { a.onUserApp(app) }
             BusyChip(s)
             SecondaryButton(stringResource(R.string.user_apps_edit), enabled = UserAppsState.working == null) { editing = true }
+            LinuxAppShortcutButton(app.key, enabled = !s.busy && UserAppsState.working == null)
             if (app.updatable) UpdateButton(app, s)
             RemoveAppButton(app, enabled = !s.busy && !s.sessionRunning && UserAppsState.working == null) {
                 UserAppsState.remove(ctx, app); onSelect("desktop")
