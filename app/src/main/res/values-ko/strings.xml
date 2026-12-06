@@ -1302,6 +1302,7 @@
     <string name="ctrl_size">버튼 크기</string>
     <string name="ctrl_adaptive">적응형 스틱</string>
     <string name="ctrl_rumble">게임 진동</string>
+    <string name="ctrl_direct_controller">다이렉트 컨트롤러</string>
     <string name="air_triggers_title">Redmagic 에어 트리거</string>
     <string name="air_triggers_open">열기</string>
     <string name="air_triggers_use">에어 트리거 사용</string>

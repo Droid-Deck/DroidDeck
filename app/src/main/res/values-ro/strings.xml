@@ -1315,6 +1315,7 @@
     <string name="ctrl_size">Dimensiunea butoanelor</string>
     <string name="ctrl_adaptive">Manșe adaptive</string>
     <string name="ctrl_rumble">Vibrații de joc</string>
+    <string name="ctrl_direct_controller">Controller direct</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Deschide</string>
     <string name="air_triggers_use">Folosește Air Triggers</string>
