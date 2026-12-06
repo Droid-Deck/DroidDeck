@@ -40,7 +40,7 @@ class SteamX64CpuTest(unittest.TestCase):
 
     def test_missing_atomics_keeps_x86_helper(self):
         result, _ = self.selection('Features : fp asimd aes crc32\n')
-        self.assertEqual(result, 'x86|stock')
+        self.assertEqual(result, 'x86|--no-zygote --in-process-gpu -AudioServiceOutOfProcess')
 
     def test_atomics_keeps_same_build_arm_helper(self):
         result, arm = self.selection('Features : fp asimd atomics aes\n')
@@ -48,15 +48,15 @@ class SteamX64CpuTest(unittest.TestCase):
 
     def test_exact_token_required(self):
         result, _ = self.selection('Features : fp noatomics atomics_extra\n')
-        self.assertEqual(result, 'x86|stock')
+        self.assertEqual(result, 'x86|--no-zygote --in-process-gpu -AudioServiceOutOfProcess')
 
     def test_any_explicit_core_without_atomics_keeps_x86_helper(self):
         result, _ = self.selection('processor : 0\nFeatures : fp atomics\nprocessor : 1\nFeatures : fp aes\n')
-        self.assertEqual(result, 'x86|stock')
+        self.assertEqual(result, 'x86|--no-zygote --in-process-gpu -AudioServiceOutOfProcess')
 
     def test_empty_features_is_explicitly_unsupported(self):
         result, _ = self.selection('Features : \n')
-        self.assertEqual(result, 'x86|stock')
+        self.assertEqual(result, 'x86|--no-zygote --in-process-gpu -AudioServiceOutOfProcess')
 
     def test_absent_features_preserves_existing_behavior(self):
         result, arm = self.selection('processor : 0\n')
@@ -68,11 +68,11 @@ class SteamX64CpuTest(unittest.TestCase):
 
     def test_forced_x86_still_wins(self):
         result, _ = self.selection('Features : atomics\n', forced=True)
-        self.assertEqual(result, 'x86|stock')
+        self.assertEqual(result, 'x86|--no-zygote --in-process-gpu -AudioServiceOutOfProcess')
 
     def test_supported_cpu_still_requires_same_build(self):
         result, _ = self.selection('Features : atomics\n', same_build=False)
-        self.assertEqual(result, 'x86|stock')
+        self.assertEqual(result, 'x86|--no-zygote --in-process-gpu -AudioServiceOutOfProcess')
 
 
 if __name__ == '__main__':
