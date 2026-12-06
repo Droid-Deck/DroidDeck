@@ -1308,6 +1308,7 @@
     <string name="ctrl_size">Knopgrootte</string>
     <string name="ctrl_adaptive">Adaptieve sticks</string>
     <string name="ctrl_rumble">Trillen in games</string>
+    <string name="ctrl_direct_controller">Directe controller</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Openen</string>
     <string name="air_triggers_use">Air Triggers gebruiken</string>
@@ -4196,4 +4197,6 @@
     <string name="glasses_show_shortcut_hint">Toon de zwevende Smart Glasses-knop boven het spel.</string>
     <string name="display_filter_game_profile">Profiel %1$s in gebruik: %2$s</string>
     <string name="display_filter_default_profile">Standaardprofiel in gebruik: %1$s</string>
+    <string name="settings_search_history">Zoekgeschiedenis</string>
+    <string name="settings_search_history_clear">Zoekgeschiedenis wissen</string>
 </resources>

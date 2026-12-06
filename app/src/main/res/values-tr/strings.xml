@@ -1300,6 +1300,7 @@
     <string name="ctrl_size">Düğme boyutu</string>
     <string name="ctrl_adaptive">Uyarlanabilir çubuklar</string>
     <string name="ctrl_rumble">Oyun titreşimi</string>
+    <string name="ctrl_direct_controller">Doğrudan kumanda</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Aç</string>
     <string name="air_triggers_use">Air Triggers kullan</string>
@@ -4196,4 +4197,6 @@
     <string name="glasses_show_shortcut_hint">Oyun üzerinde yüzen Smart Glasses düğmesini göster.</string>
     <string name="display_filter_game_profile">%1$s profili kullanılıyor: %2$s</string>
     <string name="display_filter_default_profile">Varsayılan profil kullanılıyor: %1$s</string>
+    <string name="settings_search_history">Arama geçmişi</string>
+    <string name="settings_search_history_clear">Arama geçmişini temizle</string>
 </resources>

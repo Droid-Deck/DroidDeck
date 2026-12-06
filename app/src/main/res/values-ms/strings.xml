@@ -1302,6 +1302,7 @@
     <string name="ctrl_size">Saiz butang</string>
     <string name="ctrl_adaptive">Stik adaptif</string>
     <string name="ctrl_rumble">Getaran permainan</string>
+    <string name="ctrl_direct_controller">Pengawal terus</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Buka</string>
     <string name="air_triggers_use">Guna Air Triggers</string>
@@ -4166,4 +4167,6 @@
     <string name="glasses_show_shortcut_hint">Tunjukkan butang Smart Glasses terapung di atas permainan.</string>
     <string name="display_filter_game_profile">Menggunakan profil %1$s: %2$s</string>
     <string name="display_filter_default_profile">Menggunakan profil lalai: %1$s</string>
+    <string name="settings_search_history">Sejarah carian</string>
+    <string name="settings_search_history_clear">Kosongkan sejarah carian</string>
 </resources>

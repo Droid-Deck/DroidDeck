@@ -143,7 +143,7 @@ class FrontEndState(
     val homeScreenEnabled: Boolean = false,
     val defaultHomeLabel: String? = null,
     val integration: com.droiddeck.launcher.core.SteamIntegration.State = com.droiddeck.launcher.core.SteamIntegration.State(suggested = false),
-    val integrationFocus: com.droiddeck.launcher.core.SteamIntegration.Feature? = null,
+    val integrationFocus: SteamIntegrationFocusRequest? = null,
     val androidApps: List<HomeApp.LaunchableApp> = emptyList(),
     val secondScreenDisplays: List<SecondScreenDisplay> = emptyList(),
     val ownScreen: SecondScreenDisplay? = null,

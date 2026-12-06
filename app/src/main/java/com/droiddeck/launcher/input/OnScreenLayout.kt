@@ -37,8 +37,10 @@ object OnScreenLayout {
         buttonsOnly: Boolean = false, dock: Dock? = null, rearButtons: Boolean? = null,
         trackpads: Boolean? = null): List<InputSurfaceElement> {
         val placed = placeElements(context, saved, width, height, safe, buttonsOnly, dock, rearButtons, trackpads)
-        // Below the game a stick covers nothing, so it keeps its base in view instead of appearing only under the thumb.
-        return if (dock == null) placed else placed.map { if (it.kind == InputElementKind.STICK) it.copy(hideWhenIdle = false) else it }
+        // Docked sticks stay visible and only pick up touches inside their own bounds.
+        return if (dock == null) placed else placed.map {
+            if (it.kind == InputElementKind.STICK) it.copy(hideWhenIdle = false, adaptiveCapture = false) else it
+        }
     }
 
     private fun placeElements(context: Context, saved: SavedInputLayout?, width: Int, height: Int, safe: Rect,

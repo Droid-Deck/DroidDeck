@@ -1322,6 +1322,7 @@
     <string name="ctrl_size">Размер кнопок</string>
     <string name="ctrl_adaptive">Адаптивные стики</string>
     <string name="ctrl_rumble">Вибрация в играх</string>
+    <string name="ctrl_direct_controller">Прямой контроллер</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Открыть</string>
     <string name="air_triggers_use">Использовать Air Triggers</string>
@@ -4277,4 +4278,6 @@
     <string name="glasses_show_shortcut_hint">Показывать плавающую кнопку Smart Glasses поверх игры.</string>
     <string name="display_filter_game_profile">Используется профиль %1$s: %2$s</string>
     <string name="display_filter_default_profile">Используется профиль по умолчанию: %1$s</string>
+    <string name="settings_search_history">История поиска</string>
+    <string name="settings_search_history_clear">Очистить историю поиска</string>
 </resources>

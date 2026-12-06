@@ -22,7 +22,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [33], qualifiers = "w960dp-h540dp-land")
 class SteamIntegrationGroupTest {
     @get:Rule val compose = createRobolectricComposeRule()
-    private val focus = mutableStateOf<Feature?>(null)
+    private val focus = mutableStateOf<SteamIntegrationFocusRequest?>(null)
     private val state = mutableStateOf(SteamIntegration.State())
     private val requests = mutableListOf<Feature>()
     private var appInfo = 0
@@ -47,7 +47,15 @@ class SteamIntegrationGroupTest {
         wifi.assertExists()
         compose.onNodeWithText("Close").performClick()
         wifi.assertDoesNotExist()
-        compose.runOnIdle { focus.value = Feature.WIFI }
+        compose.runOnIdle { focus.value = SteamIntegrationFocusRequest(Feature.WIFI) }
+        wifi.assertExists()
+        compose.onNodeWithText("Close").performClick()
+        wifi.assertDoesNotExist()
+        compose.runOnIdle { focus.value = SteamIntegrationFocusRequest(Feature.WIFI) }
+        wifi.assertExists()
+        compose.onNodeWithText("Close").performClick()
+        wifi.assertDoesNotExist()
+        compose.runOnIdle { focus.value = SteamIntegrationFocusRequest(null) }
         wifi.assertExists()
     }
 

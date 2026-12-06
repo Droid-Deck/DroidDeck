@@ -1306,6 +1306,7 @@
     <string name="ctrl_size">Dimensione dei tasti</string>
     <string name="ctrl_adaptive">Levette adattive</string>
     <string name="ctrl_rumble">Vibrazione di gioco</string>
+    <string name="ctrl_direct_controller">Controller diretto</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Apri</string>
     <string name="air_triggers_use">Usa gli Air Triggers</string>
@@ -4235,4 +4236,6 @@
     <string name="glasses_show_shortcut_hint">Mostra il pulsante mobile Smart Glasses sopra il gioco.</string>
     <string name="display_filter_game_profile">Profilo %1$s in uso: %2$s</string>
     <string name="display_filter_default_profile">Profilo predefinito in uso: %1$s</string>
+    <string name="settings_search_history">Cronologia ricerche</string>
+    <string name="settings_search_history_clear">Cancella cronologia ricerche</string>
 </resources>

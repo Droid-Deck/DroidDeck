@@ -48,9 +48,7 @@ fun PerformancePage(
     fsyncFirst: Boolean,
     gamescopeRealtime: Boolean,
     gpuClockPin: Boolean,
-    prootNoSeccomp: Boolean,
-    prootFastPath: Boolean,
-    nativeUserland: Boolean,
+    nativeDesktopAvailable: Boolean,
     desktopAsUser: Boolean,
     cursorComposite: Boolean,
     guestHostname: String,
@@ -67,9 +65,6 @@ fun PerformancePage(
     onFsyncFirst: (Boolean) -> Unit,
     onGamescopeRealtime: (Boolean) -> Unit,
     onGpuClockPin: (Boolean) -> Unit,
-    onProotNoSeccomp: (Boolean) -> Unit,
-    onProotFastPath: (Boolean) -> Unit,
-    onNativeUserland: (Boolean) -> Unit,
     onDesktopAsUser: (Boolean) -> Unit,
     onCursorComposite: (Boolean) -> Unit,
     onGuestHostname: (String) -> Unit,
@@ -83,11 +78,12 @@ fun PerformancePage(
     val colors = MaterialTheme.colorScheme
     val coreItems = cores.map { it.core to it.label }
     var showCompatibility by rememberSaveable { mutableStateOf(false) }
+    var hostnameDraft by remember(guestHostname) { mutableStateOf(guestHostname) }
     val jump = SettingsJump.target
     val compatibilityLabels = listOf(
         R.string.perf_glthread, R.string.perf_zink, R.string.perf_noglerror, R.string.perf_gsrealtime,
         R.string.perf_sysmem, R.string.perf_xalia, R.string.perf_esync, R.string.perf_fsync,
-        R.string.perf_fastsync, R.string.perf_seccomp, R.string.perf_fastpath, R.string.perf_native_userland,
+        R.string.perf_fastsync,
         R.string.perf_cursor_composite, R.string.perf_hostname, R.string.perf_desktop_as_user,
     ).map { stringResource(it) }
     LaunchedEffect(jump) {
@@ -179,53 +175,32 @@ fun PerformancePage(
                     fastSync, onChange = onFastSync,
                 )
                 ToggleRow(
-                    host, "seccomp", stringResource(R.string.perf_seccomp),
-                    stringResource(R.string.perf_seccomp_hint),
-                    prootNoSeccomp, onChange = onProotNoSeccomp,
-                )
-                ToggleRow(
-                    host, "fastpath", stringResource(R.string.perf_fastpath),
-                    when {
-                        nativeUserland -> stringResource(R.string.perf_fastpath_needs_proot)
-                        prootNoSeccomp -> stringResource(R.string.perf_fastpath_needs_seccomp)
-                        else -> stringResource(R.string.perf_fastpath_hint)
-                    },
-                    prootFastPath && !prootNoSeccomp && !nativeUserland, enabled = !prootNoSeccomp && !nativeUserland,
-                    onChange = onProotFastPath,
-                )
-                ToggleRow(
-                    host, "nativeuserland", stringResource(R.string.perf_native_userland),
-                    stringResource(R.string.perf_native_userland_hint),
-                    nativeUserland, onChange = onNativeUserland,
-                )
-                ToggleRow(
                     host, "cursorcomposite", stringResource(R.string.perf_cursor_composite),
                     stringResource(R.string.perf_cursor_composite_hint),
                     cursorComposite, onChange = onCursorComposite,
                 )
             }
             SettingsGroup(stringResource(R.string.perf_identity)) {
-                var draft by remember(guestHostname) { mutableStateOf(guestHostname) }
-                val valid = SessionPrefs.validGuestHostname(draft) != null
+                val valid = SessionPrefs.validGuestHostname(hostnameDraft) != null
                 SettingsRow(
                     stringResource(R.string.perf_hostname),
-                    if (valid || draft.isBlank()) stringResource(R.string.perf_hostname_hint, SessionPrefs.DEFAULT_GUEST_HOSTNAME)
+                    if (valid || hostnameDraft.isBlank()) stringResource(R.string.perf_hostname_hint, SessionPrefs.DEFAULT_GUEST_HOSTNAME)
                     else stringResource(R.string.perf_hostname_invalid),
                 ) {
                     OutlinedTextField(
-                        draft, { v ->
-                            draft = v.take(63)
-                            if (draft.isBlank() || SessionPrefs.validGuestHostname(draft) != null) onGuestHostname(draft)
+                        hostnameDraft, { v ->
+                            hostnameDraft = v.take(63)
+                            if (hostnameDraft.isBlank() || SessionPrefs.validGuestHostname(hostnameDraft) != null) onGuestHostname(hostnameDraft)
                         },
-                        singleLine = true, isError = !valid && draft.isNotBlank(),
+                        singleLine = true, isError = !valid && hostnameDraft.isNotBlank(),
                         placeholder = { Text(SessionPrefs.DEFAULT_GUEST_HOSTNAME) },
                         modifier = Modifier.width(220.dp).focusGlide(),
                     )
                 }
                 ToggleRow(
                     host, "desktopasuser", stringResource(R.string.perf_desktop_as_user),
-                    stringResource(if (nativeUserland) R.string.perf_desktop_as_user_hint else R.string.perf_desktop_as_user_needs_native),
-                    desktopAsUser && nativeUserland, enabled = nativeUserland,
+                    stringResource(R.string.perf_desktop_as_user_hint),
+                    desktopAsUser && nativeDesktopAvailable, enabled = nativeDesktopAvailable,
                     onChange = onDesktopAsUser,
                 )
             }

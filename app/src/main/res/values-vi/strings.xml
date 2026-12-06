@@ -1302,6 +1302,7 @@
     <string name="ctrl_size">Kích thước nút</string>
     <string name="ctrl_adaptive">Cần thích ứng</string>
     <string name="ctrl_rumble">Rung khi chơi game</string>
+    <string name="ctrl_direct_controller">Tay cầm trực tiếp</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Mở</string>
     <string name="air_triggers_use">Dùng Air Triggers</string>
@@ -4166,4 +4167,6 @@
     <string name="glasses_show_shortcut_hint">Hiển thị nút Smart Glasses nổi phía trên trò chơi.</string>
     <string name="display_filter_game_profile">Đang dùng hồ sơ %1$s: %2$s</string>
     <string name="display_filter_default_profile">Đang dùng hồ sơ mặc định: %1$s</string>
+    <string name="settings_search_history">Lịch sử tìm kiếm</string>
+    <string name="settings_search_history_clear">Xóa lịch sử tìm kiếm</string>
 </resources>

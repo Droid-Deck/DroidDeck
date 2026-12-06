@@ -68,10 +68,12 @@ internal fun SteamIntegration.State.enabled(feature: Feature) = when (feature) {
 
 internal fun SteamIntegration.State.enabledCount() = Feature.entries.count { enabled(it) }
 
+class SteamIntegrationFocusRequest(val feature: Feature?)
+
 @Composable
 internal fun SteamIntegrationGroup(
     state: SteamIntegration.State,
-    focus: Feature? = null,
+    focus: SteamIntegrationFocusRequest? = null,
     onFeature: (Feature) -> Unit,
     onAppInfo: () -> Unit,
     onLocation: () -> Unit = {},
@@ -91,7 +93,7 @@ internal fun SteamIntegrationGroup(
         )
         if (!collapsible || expanded) {
             Feature.entries.forEachIndexed { i, feature ->
-                IntegrationRow(state, feature, focus == feature, i < Feature.entries.lastIndex, onFeature, onAppInfo, onLocation)
+                IntegrationRow(state, feature, focus?.takeIf { it.feature == feature }, i < Feature.entries.lastIndex, onFeature, onAppInfo, onLocation)
             }
         }
     }
@@ -102,7 +104,7 @@ internal fun SteamIntegrationGroup(
 private fun IntegrationRow(
     state: SteamIntegration.State,
     feature: Feature,
-    focused: Boolean,
+    focus: SteamIntegrationFocusRequest?,
     divider: Boolean,
     onFeature: (Feature) -> Unit,
     onAppInfo: () -> Unit,
@@ -113,8 +115,8 @@ private fun IntegrationRow(
     val on = state.enabled(feature)
     var flash by remember { mutableStateOf(false) }
     val reveal = remember { BringIntoViewRequester() }
-    LaunchedEffect(focused) {
-        if (focused) try { flash = true; reveal.bringIntoView(); kotlinx.coroutines.delay(1600) } finally { flash = false }
+    LaunchedEffect(focus) {
+        if (focus != null) try { flash = true; reveal.bringIntoView(); kotlinx.coroutines.delay(1600) } finally { flash = false }
     }
     val bg by animateColorAsState(if (flash) pal.signal.copy(alpha = 0.12f) else Color.Transparent, Motion.tw(400), label = "integrationFlash")
     val wifiLocationOff = feature == Feature.WIFI && state.wifi && state.locationPermission && !state.locationOn

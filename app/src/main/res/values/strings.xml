@@ -737,6 +737,8 @@
     <string name="hud_size_minimal">Minimal</string>
     <string name="hud_size_mega">Mega</string>
     <string name="hud_size_strip">Strip</string>
+    <string name="hud_size_side_strip">Side strip</string>
+    <string name="hud_size_side_strip_hint">Drag the column to either side of the game. Tap the HUD to cycle sizes.</string>
     <string name="hud_locked">Lock in place</string>
     <string name="hud_locked_hint">Drag the HUD to move it. While it is locked, on-screen controls under it still work.</string>
     <string name="hud_hold">Long press</string>
@@ -1503,6 +1505,7 @@
     <string name="ctrl_size">Button size</string>
     <string name="ctrl_adaptive">Adaptive sticks</string>
     <string name="ctrl_rumble">Game vibration</string>
+    <string name="ctrl_direct_controller">Direct controller</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Open</string>
     <string name="air_triggers_use">Use Air Triggers</string>
@@ -3348,7 +3351,7 @@
     <string name="setup_performance_graphics">Graphics</string>
     <string name="setup_performance_advanced">Advanced compatibility</string>
     <string name="setup_performance_compatibility">Compatibility settings</string>
-    <string name="setup_performance_compatibility_hint">Wine synchronization, proot, and graphics workarounds.</string>
+    <string name="setup_performance_compatibility_hint">Wine synchronization and graphics workarounds.</string>
     <string name="integration_manage_hint">Wi-Fi names, brightness, Home, system keys, and Bluetooth.</string>
     <string name="setup_group_device">This device</string>
     <string name="setup_group_art">Library art</string>
@@ -4469,6 +4472,8 @@
     <string name="settings_search">Search settings</string>
     <string name="settings_search_none">No setting matches \"%1$s\"</string>
     <string name="settings_search_clear">Clear search</string>
+    <string name="settings_search_history">Search history</string>
+    <string name="settings_search_history_clear">Clear search history</string>
     <string name="settings_place_settings">Settings</string>
     <string name="settings_place_drawer">In-game menu</string>
     <string name="settings_place_sheet">Steam or Desktop options (swipe up)</string>
