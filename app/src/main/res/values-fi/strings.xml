@@ -2439,7 +2439,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK tulee järjestelmän PowerVR-ajonajalta. Muut DXVK-paketit voidaan tallentaa, mutta niitä ei oteta käyttöön tämän ajurin kanssa.</string>
     <string name="gpuinfo_supported">Tuettu</string>
     <string name="gpuinfo_experimental">Kokeellinen: sen ajurit ovat testiversioita</string>
-    <string name="gpuinfo_a850_experimental">Kokeellinen Adreno 850 -tuki: vaatii yhteensopivat kokeelliset näyttö- ja peliajurit; ei vahvistettu tällä laitteella</string>
     <string name="gpuinfo_below_tested">Testatun laitteiston alapuolella (Adreno 725 ja uudemmat): ei välttämättä toimi</string>
     <string name="gpuinfo_unsupported">Ei tuettu: tälle GPU:lle ei ole saatavilla yhteensopivaa grafiikkataustajärjestelmää</string>
     <string name="gpuinfo_bridge">Toimii Mali-sillan kautta puhelimen omalla Vulkan-ajurilla</string>

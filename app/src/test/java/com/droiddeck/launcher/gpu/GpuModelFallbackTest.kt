@@ -44,7 +44,7 @@ class GpuModelFallbackTest {
         assertEquals(0 to "", GpuInfo.modelFromNames(null, { null }, { 0 }))
     }
 
-    @Test fun sm8975StaysExperimentalWhenTheDriverReportsA840() {
+    @Test fun sm8975IsSupportedWhenTheDriverReportsA840() {
         val fallback = GpuInfo.platformModel("sun", "", "SM8975")
         for (kernel in listOf("Adreno", "Adreno (TM) 840")) {
             val (model, source) = GpuInfo.modelFromNames(kernel, { "Adreno (TM) 840" }, { fallback })
@@ -52,8 +52,8 @@ class GpuModelFallbackTest {
                 modelSource = source, platformGpuModel = fallback)
             assertEquals(840, gpu.model)
             assertEquals(if (kernel == "Adreno") "vulkan" else "kernel", gpu.modelSource)
-            assertEquals(GpuInfo.Support.UNTESTED, gpu.support)
-            assertEquals("Experimental Adreno 850 support: requires compatible experimental display and game drivers; not verified on this device", gpu.supportText)
+            assertEquals(GpuInfo.Support.TESTED, gpu.support)
+            assertEquals("Supported", gpu.supportText)
         }
     }
 

@@ -2543,7 +2543,6 @@
     <string name="cmgr_powervr_dxvk_managed">توفّر بيئة تشغيل PowerVR الخاصة بالنظام حزمة DXVK. يمكن تخزين حزم DXVK الأخرى، لكنها لا تُطبَّق مع برنامج التشغيل هذا.</string>
     <string name="gpuinfo_supported">مدعوم</string>
     <string name="gpuinfo_experimental">تجريبي: برامج تشغيله إصدارات اختبارية</string>
-    <string name="gpuinfo_a850_experimental">دعم تجريبي لـ Adreno 850: يتطلب برامج تشغيل تجريبية متوافقة للعرض والألعاب، ولم يُتحقَّق منه على هذا الجهاز</string>
     <string name="gpuinfo_below_tested">أقل من العتاد المُختبَر (Adreno 725 وأحدث): قد لا يعمل</string>
     <string name="gpuinfo_unsupported">غير مدعوم: لا تتوفر واجهة رسومات متوافقة مع وحدة معالجة الرسومات هذه</string>
     <string name="gpuinfo_bridge">يعمل عبر جسر Mali، على برنامج تشغيل Vulkan الخاص بالهاتف</string>
