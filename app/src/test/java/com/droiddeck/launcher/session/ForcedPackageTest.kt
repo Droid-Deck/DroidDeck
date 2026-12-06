@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.session
 
 import android.content.Context
+import com.droiddeck.launcher.gpu.AppVulkan
 import com.droiddeck.launcher.gpu.GpuInfo
 import com.droiddeck.launcher.core.Hashes
 import com.droiddeck.launcher.runtime.LinuxRuntime
@@ -575,6 +576,29 @@ class ForcedPackageTest {
         assertEquals(2, refreshes)
         val cached = item(dxvk2, "Dxvk-Linux")
         assertEquals(cached, ComponentsManager.resolveCatalogItem(dxvk2, "Dxvk-Linux", { listOf(cached) }, { error("refresh") }))
+    }
+
+    @Test fun anUnreachableListingStillFindsEveryForcedPackage() {
+        val rules = ComponentsManager.FORCED_PACKAGES.flatMap { listOfNotNull(it, it.autoRule()) } + listOf(
+            ComponentsManager.bridgeDxvk(AppVulkan(1, 1, shaderInt64 = false, maxPushConstants = 128, source = "driver"))!!,
+            ComponentsManager.bridgeDxvk(AppVulkan(1, 3, shaderInt64 = false, maxPushConstants = 256, source = "driver"))!!,
+        )
+        for (rule in rules) {
+            val found = ComponentsManager.resolveCatalogItem(rule.file, rule.release, { emptyList() }, { emptyList() })
+            assertNotNull(rule.file, found)
+            assertEquals(rule.comp, found!!.comp)
+            assertTrue(found.url, ComponentsManager.allowedDownload(found.url))
+            assertTrue(found.url.endsWith("/releases/download/${rule.release}/${rule.file}"))
+            assertTrue(Hashes.isGithubSha256(found.digest))
+            assertTrue(found.size > 0)
+        }
+    }
+
+    @Test fun theListingStillWinsOverThePinnedCopy() {
+        val listed = item(ComponentsManager.DXVK_FOR_VULKAN_1_3_NO_INT64, "Dxvk-Linux")
+        assertEquals(listed, ComponentsManager.resolveCatalogItem(listed.file, "Dxvk-Linux", { emptyList() }, { listOf(listed) }))
+        assertNull(ComponentsManager.resolveCatalogItem(listed.file, "Dxvk-gplasync-Linux", { emptyList() }, { emptyList() }))
+        assertNull(ComponentsManager.resolveCatalogItem("dxvk-3.1-linux.wcp", "Dxvk-Linux", { emptyList() }, { emptyList() }))
     }
 
     private fun gpu(model: Int, family: GpuInfo.Family) = GpuInfo("Adreno $model", model, family, "", false)

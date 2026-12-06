@@ -793,6 +793,17 @@ class WinCompSourcesTest {
         assertTrue(watch.poll().isEmpty())
     }
 
+    @Test fun aProtonFinishingInTheSessionIsToldApartFromAGame() {
+        val steamapps = tmp.newFolder("steamapps")
+        File(steamapps, "common/Proton Experimental (ARM64)/files/lib/wine").mkdirs()
+        File(steamapps, "common/Proton Experimental (ARM64)/proton").writeText("#!/bin/sh\n")
+        File(steamapps, "common/Audiosurf").mkdirs()
+        val proton = SessionInstalls.Manifest(4427310, "Proton Experimental (ARM64)", "Proton Experimental (ARM64)", true, steamapps)
+        assertTrue(SessionInstalls.isProton(proton))
+        assertFalse(SessionInstalls.isProton(SessionInstalls.Manifest(12900, "Audiosurf", "Audiosurf", true, steamapps)))
+        assertFalse(SessionInstalls.isProton(SessionInstalls.Manifest(1, "Gone", "Gone", true, steamapps)))
+    }
+
     @Test fun anInSessionJobWaitsWhileAGameRunsThenReadiesItsComponents() = withFakeWorker {
         val installed = payback()
         session = true
