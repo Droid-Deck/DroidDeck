@@ -707,7 +707,22 @@ def online_cores():
             cores = parse_cores(f.read().strip())
     except OSError:
         cores = None
-    return cores or os.sched_getaffinity(0) | set(range(os.cpu_count() or 0))
+    return cores or allowed_cores() | set(range(os.cpu_count() or 0))
+
+
+def allowed_cores(status="/proc/self/status"):
+    try:
+        with open(status) as f:
+            for line in f:
+                key, _, value = line.partition(":")
+                if key == "Cpus_allowed_list":
+                    cores = parse_cores(value.strip())
+                    if cores:
+                        return cores
+                    break
+    except OSError:
+        pass
+    return os.sched_getaffinity(0)
 
 
 def game_cores(env):
@@ -776,11 +791,11 @@ def cpu_topology(env, command=()):
     fastest = env.get("DROIDDECK_FASTEST_CORES", "").strip() != "0" and game_id(env) is not None
     if not (picked or fastest):
         return
+    online = online_cores()
     try:
-        cores = sorted(os.sched_getaffinity(0))
+        cores = sorted(allowed_cores() & online)
     except OSError:
         return
-    online = online_cores()
     if not cores or cores[-1] >= len(online):
         return
     picked = picked and not set(cores) >= online
