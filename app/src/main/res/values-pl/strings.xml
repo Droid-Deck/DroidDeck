@@ -4276,4 +4276,7 @@
     <string name="glasses_show_shortcut_hint">Pokaż pływający przycisk Smart Glasses nad grą.</string>
     <string name="display_filter_game_profile">Używany profil %1$s: %2$s</string>
     <string name="display_filter_default_profile">Używany profil domyślny: %1$s</string>
+    <string name="theme_custom_rgb">Tryb RGB</string>
+    <string name="theme_custom_rgb_hint">Zmienia kolor główny i kolor wyróżnienia przez wszystkie barwy tęczy.</string>
+    <string name="theme_custom_rgb_locked">Po włączeniu steruje tym tryb RGB.</string>
 </resources>

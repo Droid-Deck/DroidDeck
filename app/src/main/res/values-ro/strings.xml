@@ -4236,4 +4236,7 @@
     <string name="glasses_show_shortcut_hint">Afișează butonul plutitor Smart Glasses peste joc.</string>
     <string name="display_filter_game_profile">Se folosește profilul %1$s: %2$s</string>
     <string name="display_filter_default_profile">Se folosește profilul implicit: %1$s</string>
+    <string name="theme_custom_rgb">Mod RGB</string>
+    <string name="theme_custom_rgb_hint">Parcurge culorile curcubeului pentru culoarea principală și cea de evidențiere.</string>
+    <string name="theme_custom_rgb_locked">Este controlat de modul RGB cât timp este activat.</string>
 </resources>

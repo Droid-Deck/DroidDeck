@@ -4276,4 +4276,7 @@
     <string name="glasses_show_shortcut_hint">Показувати плаваючу кнопку Smart Glasses поверх гри.</string>
     <string name="display_filter_game_profile">Використовується профіль %1$s: %2$s</string>
     <string name="display_filter_default_profile">Використовується профіль за замовчуванням: %1$s</string>
+    <string name="theme_custom_rgb">Режим RGB</string>
+    <string name="theme_custom_rgb_hint">Змінює основний колір і колір виділення в усьому спектрі веселки.</string>
+    <string name="theme_custom_rgb_locked">Керується режимом RGB, коли його ввімкнено.</string>
 </resources>

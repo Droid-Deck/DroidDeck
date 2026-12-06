@@ -4196,4 +4196,7 @@
     <string name="glasses_show_shortcut_hint">Vis den flytende Smart Glasses-knappen over spillet.</string>
     <string name="display_filter_game_profile">Bruker profilen %1$s: %2$s</string>
     <string name="display_filter_default_profile">Bruker standardprofilen: %1$s</string>
+    <string name="theme_custom_rgb">RGB-modus</string>
+    <string name="theme_custom_rgb_hint">Veksler hovedfargen og fremhevingsfargen gjennom regnbuens farger.</string>
+    <string name="theme_custom_rgb_locked">Styres av RGB-modus når den er aktivert.</string>
 </resources>

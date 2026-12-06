@@ -4235,4 +4235,7 @@
     <string name="glasses_show_shortcut_hint">Mostrar o botão flutuante do Smart Glasses sobre o jogo.</string>
     <string name="display_filter_game_profile">Perfil %1$s em utilização: %2$s</string>
     <string name="display_filter_default_profile">Perfil predefinido em utilização: %1$s</string>
+    <string name="theme_custom_rgb">Modo RGB</string>
+    <string name="theme_custom_rgb_hint">Percorre as cores principal e de destaque por todo o arco-íris.</string>
+    <string name="theme_custom_rgb_locked">Controlado pelo modo RGB enquanto estiver ativado.</string>
 </resources>

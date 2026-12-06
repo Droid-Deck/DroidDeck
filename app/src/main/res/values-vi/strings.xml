@@ -4166,4 +4166,7 @@
     <string name="glasses_show_shortcut_hint">Hiển thị nút Smart Glasses nổi phía trên trò chơi.</string>
     <string name="display_filter_game_profile">Đang dùng hồ sơ %1$s: %2$s</string>
     <string name="display_filter_default_profile">Đang dùng hồ sơ mặc định: %1$s</string>
+    <string name="theme_custom_rgb">Chế độ RGB</string>
+    <string name="theme_custom_rgb_hint">Luân phiên màu chính và màu nhấn qua toàn bộ dải màu cầu vồng.</string>
+    <string name="theme_custom_rgb_locked">Được điều khiển bởi chế độ RGB khi bật.</string>
 </resources>

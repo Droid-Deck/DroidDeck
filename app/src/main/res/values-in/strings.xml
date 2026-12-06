@@ -4166,4 +4166,7 @@
     <string name="glasses_show_shortcut_hint">Tampilkan tombol Smart Glasses mengambang di atas game.</string>
     <string name="display_filter_game_profile">Menggunakan profil %1$s: %2$s</string>
     <string name="display_filter_default_profile">Menggunakan profil default: %1$s</string>
+    <string name="theme_custom_rgb">Mode RGB</string>
+    <string name="theme_custom_rgb_hint">Menggilir warna utama dan sorotan melalui seluruh spektrum pelangi.</string>
+    <string name="theme_custom_rgb_locked">Dikendalikan oleh mode RGB saat aktif.</string>
 </resources>
