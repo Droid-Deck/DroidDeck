@@ -420,9 +420,10 @@ class OnScreenLayoutTest {
             val boxes = GamepadGeometry.layout(w.toFloat(), h.toFloat(), density, portrait)
             val ls = placed.first { it.id == "legacy:ls" }
             val box = boxes.getValue(GamepadGeometry.Slot.LEFT_MAIN)
-            assertEquals(box.left, ls.x * w, 1f)
-            assertEquals(box.width, ls.width * w, 1f)
-            assertEquals(box.height, ls.height * h, 1f)
+            val stickScale = if (portrait) .88f else 1f
+            assertEquals(box.cx, (ls.x + ls.width / 2f) * w, 1f)
+            assertEquals(box.width * stickScale, ls.width * w, 1f)
+            assertEquals(box.height * stickScale, ls.height * h, 1f)
             assertSquare(placed.first { it.id == "legacy:a" }, w, h)
             assertNull(placed.firstOrNull { it.control == InputControl.GUIDE || it.control == InputControl.QAM })
             assertEquals(portrait, placed.any { it.control == InputControl.L4 })
