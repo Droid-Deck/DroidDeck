@@ -45,6 +45,16 @@ class RedmagicPerformanceTest {
         assertFalse(RedmagicPerformance.heldBack(read("com.a.game+200,", "$pkg,"), pkg, "200"))
     }
 
+    @Test fun aModePickedOutsideDroidDeckIsNotPutBackOver() {
+        val eco = read(RedmagicPerformance.withEntry(list, pkg, "100")!!)
+        assertTrue(RedmagicPerformance.pickedElsewhere(eco, pkg, "300", "200"))
+        assertTrue(RedmagicPerformance.pickedElsewhere(read(eco.list, "$pkg,"), pkg, "300", "200"))
+        assertFalse(RedmagicPerformance.pickedElsewhere(read(RedmagicPerformance.withEntry(list, pkg, "300")!!), pkg, "300", "200"))
+        assertFalse(RedmagicPerformance.pickedElsewhere(read(), pkg, "300", "200"))
+        assertFalse(RedmagicPerformance.pickedElsewhere(eco, pkg, null, "200"))
+        assertFalse(RedmagicPerformance.pickedElsewhere(read("com.a.game+200,"), pkg, "300", "200"))
+    }
+
     @Test fun readingSplitsTheModeListFromTheDiabloList() {
         val got = RedmagicPerformance.parse("$list\n---droiddeck---\ncom.x.game,com.y.game,\n")
         assertEquals(list, got?.list)
