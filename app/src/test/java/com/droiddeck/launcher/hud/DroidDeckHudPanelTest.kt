@@ -133,6 +133,33 @@ class DroidDeckHudPanelTest {
         }
     }
 
+    @Test fun sideStripFitsOneSideOfAWideScreenAndUsesItsOwnReadingOrder() {
+        val app = RuntimeEnvironment.getApplication()
+        val view = DroidDeckHudView(app)
+        val config = DroidDeckHudConfig.DEFAULTS + mapOf(
+            "hudSize" to "side_strip",
+            "hudOrder" to "strip:showCPUUsage|showRAM;side_strip:showRAM|showFPS|showFPSGraph",
+            "showClock" to "0",
+        )
+        view.applyConfig(DroidDeckHudConfig.encode(config))
+        view.showForTest(SNAPSHOT, "DXVK", 0L)
+
+        val density = app.resources.displayMetrics.density
+        val height = (360 * density).toInt()
+        val width = height * 21 / 9
+        val sideMargin = (width - height * 16 / 9) / 2
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.AT_MOST),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.AT_MOST),
+        )
+
+        assertTrue("HUD fits in one side margin", view.measuredWidth <= sideMargin)
+        assertTrue("HUD is taller than it is wide", view.measuredHeight > view.measuredWidth)
+        assertTrue("RAM is first", view.linesForTest().first().startsWith("RAM"))
+        assertTrue("FPS is second", view.linesForTest()[1].startsWith("FPS"))
+        assertTrue("The graph is inside the column", view.graphForTest()!!.right < view.measuredWidth)
+    }
+
     @Test fun everySizeDrawsTheDPanelWithEverythingInsideIt() {
         val stats = FrameStats()
         var now = 1_000_000_000L
