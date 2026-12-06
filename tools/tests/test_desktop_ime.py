@@ -1,6 +1,8 @@
 import json
 import os
 from pathlib import Path
+import runpy
+import select
 import socket
 import struct
 import subprocess
@@ -9,6 +11,7 @@ import time
 import unittest
 
 IME = Path(__file__).resolve().parents[1] / 'linuxfs/overlay/usr/local/bin/droiddeck-ime'
+HELPER = Path(__file__).resolve().parents[1] / 'linuxfs/overlay/usr/local/bin/droiddeck-text-input'
 
 
 def message(obj, opcode, payload=b''):
@@ -99,6 +102,87 @@ class DesktopImeTest(unittest.TestCase):
         self.server.sendall(message(1, 0, struct.pack('<II', 3, 1) + wl_string('bad request')))
         self.assertEqual(self.proc.wait(5), 1)
         self.assertFalse(self.state(2)['textField'])
+
+    def focus(self, context=100, serial=0):
+        self.server.sendall(message(3, 0, struct.pack('<I', context))
+                            + message(context, 4, struct.pack('<I', serial)))
+        self.assertTrue(self.state(1)['textField'])
+
+    def send_text(self, text):
+        data = text.encode('utf-8')
+        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            client.settimeout(5)
+            client.connect(str(self.session / 'ime-text.sock'))
+            client.sendall(struct.pack('>I', len(data)) + data)
+            return client.recv(1)
+        finally:
+            client.close()
+
+    def commit_message(self, context, serial, text):
+        return message(context, 1, struct.pack('<I', serial) + wl_string(text))
+
+    def assert_compositor_quiet(self):
+        readable, _, _ = select.select([self.server], [], [], 0.3)
+        self.assertEqual([], readable, 'the input method sent the compositor something')
+
+    def test_text_is_committed_to_the_focused_field(self):
+        self.focus(serial=5)
+        self.assertEqual(b'\x01', self.send_text('中文 abc😀'))
+        expected = self.commit_message(100, 5, '中文 abc😀')
+        self.assertEqual(expected, self.read(len(expected)))
+
+    def test_text_is_refused_without_a_focused_field(self):
+        self.assertEqual(b'\x00', self.send_text('abc'))
+        self.assert_compositor_quiet()
+        self.focus()
+        self.server.sendall(message(3, 1, struct.pack('<I', 100)))
+        self.assertEqual(self.read(8), message(100, 0))
+        self.assertEqual(b'\x00', self.send_text('abc'))
+        self.assert_compositor_quiet()
+
+    def test_soft_controls_are_left_to_key_events(self):
+        self.focus()
+        for text in ('\b', '\r', 'line\n', '\t'):
+            self.assertEqual(b'\x00', self.send_text(text), repr(text))
+        self.assert_compositor_quiet()
+
+    def test_long_text_is_split_on_character_boundaries(self):
+        self.focus(serial=2)
+        text = 'a' * 3071 + '中' + 'b' * 2000
+        self.assertEqual(b'\x01', self.send_text(text))
+        first = self.commit_message(100, 2, 'a' * 3071)
+        second = self.commit_message(100, 2, '中' + 'b' * 2000)
+        self.assertEqual(first + second, self.read(len(first) + len(second)))
+        self.assertLessEqual(max(len(first), len(second)), 4096)
+
+    def test_text_socket_is_private_and_removed_on_exit(self):
+        path = self.session / 'ime-text.sock'
+        self.assertEqual(oct(path.stat().st_mode & 0o777), '0o600')
+        self.server.close()
+        self.assertEqual(self.proc.wait(5), 0)
+        self.assertFalse(path.exists())
+
+    def test_x11_helper_hands_text_to_the_input_method_before_xtest(self):
+        helper = runpy.run_path(str(HELPER))
+        targets = []
+
+        class Bridge:
+            def target_display(self):
+                targets.append(True)
+                return None
+
+        path = str(self.session / 'ime-text.sock')
+        self.assertFalse(helper['deliver'](Bridge(), 'abc', None, path))
+        self.assertEqual([True], targets, 'without a focused field the text must fall back to X11')
+        self.focus(serial=1)
+        self.assertTrue(helper['deliver'](Bridge(), 'abc', None, path))
+        expected = self.commit_message(100, 1, 'abc')
+        self.assertEqual(expected, self.read(len(expected)))
+        self.assertEqual([True], targets, 'committed text must not also be typed through X11')
+        self.assertFalse(helper['deliver'](Bridge(), 'abc', None, str(self.session / 'missing.sock')))
+        self.assertEqual([True, True], targets)
+
 
 if __name__ == '__main__':
     unittest.main()

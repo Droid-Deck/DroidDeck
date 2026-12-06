@@ -36,6 +36,23 @@ object GuestKeys {
     fun isKeyboardEscape(keyCode: Int, scanCode: Int): Boolean =
         keyCode == KeyEvent.KEYCODE_BACK && scanCode == KEY_ESC
 
+    fun softControlKeys(text: String): IntArray? {
+        if (text.isEmpty()) return null
+        return IntArray(text.length) { i ->
+            when (text[i]) {
+                '\r', '\n' -> KEY_ENTER
+                '\b' -> KEY_BACKSPACE
+                '\u007f' -> KEY_DELETE
+                '\t' -> KEY_TAB
+                else -> return null
+            }
+        }
+    }
+
     private const val KEY_ESC = 1
+    private const val KEY_BACKSPACE = 14
+    private const val KEY_TAB = 15
+    private const val KEY_ENTER = 28
+    private const val KEY_DELETE = 111
     private const val KEY_LEFTSHIFT = 42
 }
