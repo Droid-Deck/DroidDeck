@@ -866,11 +866,7 @@ x64_exec() {
       echo "== x86-64 client build ${x86_build:-?}, arm64 web helper's ${arm_build:-?}: keeping the x86 web helper" >&2
     fi
   fi
-  if [ -z "${DD_X64_ARM_WEBHELPER:-}" ] && x64_webhelper_gpu; then
-    export DD_WEBHELPER_ARGS="--ignore-gpu-blocklist --use-gl=angle --use-angle=gl --ozone-platform=x11"
-    [ -x /usr/local/bin/droiddeck-x64-webhelper ] && export DD_X64_ARM_WEBHELPER=/usr/local/bin/droiddeck-x64-webhelper
-  elif [ -z "${DD_X64_ARM_WEBHELPER:-}" ]; then
-    export DD_WEBHELPER_ARGS=stock
+  if ! x64_webhelper_gpu; then
     local a args=() soft=0
     for a in "$@"; do
       case $a in
@@ -879,6 +875,12 @@ x64_exec() {
       esac
     done
     [ "$soft" = 1 ] && set -- "${args[@]}" -cef-disable-gpu
+  fi
+  if [ -z "${DD_X64_ARM_WEBHELPER:-}" ] && x64_webhelper_gpu; then
+    export DD_WEBHELPER_ARGS="--ignore-gpu-blocklist --use-gl=angle --use-angle=gl --ozone-platform=x11"
+    [ -x /usr/local/bin/droiddeck-x64-webhelper ] && export DD_X64_ARM_WEBHELPER=/usr/local/bin/droiddeck-x64-webhelper
+  elif [ -z "${DD_X64_ARM_WEBHELPER:-}" ]; then
+    export DD_WEBHELPER_ARGS=stock
   fi
   mkdir -p "$STEAM_X64/logs"
   touch "$STEAM_X64/logs/bootstrap_log.txt"
