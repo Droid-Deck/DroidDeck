@@ -46,6 +46,26 @@ cat() {
     def test_desktop_preserves_an_explicit_core_selection(self):
         self.assertEqual('0,1,2', self.cores('lxqt', '0,1,2'))
 
+    def client_pinned(self, cmdline, auto=None):
+        function = re.search(r'^client_pin_target\(\) \{\n.*?^\}\n', SESSION.read_text(), re.M | re.S).group(0)
+        env = dict(os.environ)
+        if auto is None:
+            env.pop('DD_CLIENT_CPUS_AUTO', None)
+        else:
+            env['DD_CLIENT_CPUS_AUTO'] = auto
+        result = subprocess.run(['bash', '-c', function + '\nclient_pin_target "$1"\n', '_', cmdline],
+                                env=env, capture_output=True, text=True, timeout=10)
+        return result.returncode == 0
+
+    def test_auto_client_isolation_skips_gamescope(self):
+        for cmd in ('/home/deck/steamwebhelper', '/usr/bin/steamrtarm64/steam', '/usr/bin/steamrt64/steam'):
+            self.assertTrue(self.client_pinned(cmd, auto='1'), cmd)
+            self.assertTrue(self.client_pinned(cmd, auto='0'), cmd)
+        self.assertFalse(self.client_pinned('/usr/local/bin/gamescope', auto='1'))
+        self.assertTrue(self.client_pinned('/usr/local/bin/gamescope', auto='0'))
+        self.assertTrue(self.client_pinned('/usr/local/bin/gamescope'))
+        self.assertFalse(self.client_pinned('Z:\\games\\SlimeRancher.exe', auto='1'))
+
 
 if __name__ == '__main__':
     unittest.main()
