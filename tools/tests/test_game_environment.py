@@ -2116,7 +2116,7 @@ class GameEnvironmentTest(unittest.TestCase):
         ]
         for env, affinity, expected, proton in cases:
             env["DROIDDECK_FASTEST_CORES"] = "0"
-            with mock.patch.dict(MODULE["cpu_topology"].__globals__, online), \
+            with mock.patch.dict(MODULE["cpu_topology"].__globals__, dict(online, allowed_cores=lambda affinity=affinity: affinity)), \
                     mock.patch.object(os_mod, "sched_getaffinity", return_value=affinity, create=True):
                 MODULE["cpu_topology"](env)
             self.assertEqual(env.get("WINE_CPU_TOPOLOGY"), expected, env)
@@ -2229,7 +2229,8 @@ class GameEnvironmentTest(unittest.TestCase):
             ]
             for env, affinity, speeds, expected, proton_topology in cases:
                 env.setdefault("STEAM_COMPAT_DATA_PATH", "/steam/compatdata/3608888694")
-                with mock.patch.dict(MODULE["cpu_topology"].__globals__, {"online_cores": lambda: every}), \
+                with mock.patch.dict(MODULE["cpu_topology"].__globals__, {"online_cores": lambda: every,
+                                                                          "allowed_cores": lambda affinity=affinity: affinity}), \
                         mock.patch.dict(MODULE["fastest_first"].__globals__, {"core_speeds": lambda cores, speeds=speeds: speeds}), \
                         mock.patch.object(os_mod, "sched_getaffinity", return_value=affinity, create=True):
                     MODULE["cpu_topology"](env, command)
@@ -2239,6 +2240,55 @@ class GameEnvironmentTest(unittest.TestCase):
             self.assertIsNone(MODULE["proton_cpu_limit"](command, {}))
             self.assertEqual(MODULE["proton_cpu_limit"](command, {"SteamGameId": "1038250"}), "P")
             self.assertEqual(MODULE["proton_cpu_limit"](command, {"SteamGameId": "618970"}), 4)
+
+    def test_allowed_cores_read_the_task_mask_the_kernel_keeps(self):
+        os_mod = MODULE["os"]
+        allowed = MODULE["allowed_cores"]
+        with tempfile.TemporaryDirectory() as tmp:
+            status = Path(tmp) / "status"
+            status.write_text("Name:\tproton\nCpus_allowed:\tff\nCpus_allowed_list:\t0-7\nMems_allowed_list:\t0\n")
+            with mock.patch.object(os_mod, "sched_getaffinity", return_value={0, 1, 2, 3, 4, 6}, create=True):
+                self.assertEqual(allowed(str(status)), set(range(8)))
+                status.write_text("Cpus_allowed_list:\t6-7\n")
+                self.assertEqual(allowed(str(status)), {6, 7})
+                for text in ("Name:\tproton\n", "Cpus_allowed_list:\tjunk\n"):
+                    status.write_text(text)
+                    self.assertEqual(allowed(str(status)), {0, 1, 2, 3, 4, 6}, text)
+                self.assertEqual(allowed(str(Path(tmp) / "missing")), {0, 1, 2, 3, 4, 6})
+
+    def test_cores_the_kernel_halts_for_now_stay_visible_to_windows(self):
+        os_mod = MODULE["os"]
+        thor = {0: 325, 1: 325, 2: 325, 3: 870, 4: 870, 5: 870, 6: 870, 7: 1024}
+        every = set(range(8))
+        halted = every - {5, 7}
+        with tempfile.TemporaryDirectory() as tmp:
+            proton = Path(tmp) / "proton"
+            proton.write_text('default_cpu_limit = {\n    "11440"     :  "4",\n    "1038250"   :  "P",\n}\n')
+            command = [str(proton), "waitforexitandrun", "/game/game.exe"]
+            cases = [
+                ({}, every, halted, "8:7,3,4,5,6,0,1,2"),
+                ({"DD_GAME_CPUS": "0-7"}, every, halted, "8:7,3,4,5,6,0,1,2"),
+                ({"DD_GAME_CPUS": "0-7", "DROIDDECK_FASTEST_CORES": "0"}, every, halted, "8:0,1,2,3,4,5,6,7"),
+                ({"DROIDDECK_FASTEST_CORES": "0"}, every, halted, "8:0,1,2,3,4,5,6,7"),
+                ({"STEAM_COMPAT_DATA_PATH": "/steam/compatdata/0"}, every, halted, "8:0,1,2,3,4,5,6,7"),
+                ({"SteamGameId": "11440"}, every, halted, "4:7,3,4,5"),
+                ({"DD_GAME_CPUS": "6,7", "DROIDDECK_FASTEST_CORES": "0"}, {6, 7}, {6}, "2:6,7"),
+                ({"SteamGameId": "1038250"}, every, halted, None),
+                ({"DROIDDECK_FASTEST_CORES": "0"}, {0, 1, 2, 3}, {0, 1, 2}, "4:0,1,2,3"),
+                ({"DROIDDECK_FASTEST_CORES": "0"}, {0, 1, 2, 3}, {0, 1, 2, 3}, None),
+                ({"DROIDDECK_FASTEST_CORES": "0"}, {9}, set(), None),
+                ({"DROIDDECK_FASTEST_CORES": "0"}, every, every, None),
+                ({"WINE_CPU_TOPOLOGY": "2:0,1"}, every, halted, "2:0,1"),
+                ({"WINE_CPU_TOPOLOGY": ""}, every, halted, ""),
+            ]
+            for env, allowed, visible, expected in cases:
+                env.setdefault("STEAM_COMPAT_DATA_PATH", "/steam/compatdata/3608888694")
+                with mock.patch.dict(MODULE["cpu_topology"].__globals__, {"online_cores": lambda: every,
+                                                                          "allowed_cores": lambda allowed=allowed: allowed}), \
+                        mock.patch.dict(MODULE["fastest_first"].__globals__, {"core_speeds": lambda cores: thor}), \
+                        mock.patch.object(os_mod, "sched_getaffinity", return_value=visible, create=True):
+                    MODULE["cpu_topology"](env, command)
+                self.assertEqual(env.get("WINE_CPU_TOPOLOGY"), expected, env)
 
     def test_core_speeds_read_capacity_then_top_clock(self):
         with tempfile.TemporaryDirectory() as tmp:
