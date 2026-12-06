@@ -885,7 +885,6 @@
     <string name="setup_game_debug_logs_hint">Při dalším spuštění hry zahrnout diagnostiku Protonu, Wine a grafiky. Může snížit výkon a zabrat více úložiště.</string>
     <string name="setup_game_debug_logs_restart">Pro ukládání ladicích protokolů her restartujte tuto relaci</string>
     <string name="setup_logging_update_failed">Protokolování se nepodařilo změnit. Zkontrolujte přepínač a zkuste to znovu.</string>
-    <string name="setup_agent_commands">Nástroje pro ladění</string>
     <string name="setup_graphics_logs">Podrobné protokoly grafiky</string>
     <string name="setup_steam_gpu_drawing">Rozhraní Steam: vykreslování na GPU</string>
     <string name="setup_steam_gpu_drawing_hint">S párem ovladačů Xclipse vykresluje Steam své stránky softwarově (vykreslování na GPU zobrazovalo poškozené dlaždice). Pokud na tomto telefonu vypadá správně, zapněte tuto možnost pro rychlejší rozhraní Steam.</string>
@@ -2367,7 +2366,6 @@
     <string name="adbpair_waiting_text">Zapněte bezdrátové ladění a pak klepněte na „Párování zařízení pomocí párovacího kódu“.</string>
     <string name="adbpair_waiting_long">Zapněte bezdrátové ladění a pak klepněte na „Párování zařízení pomocí párovacího kódu“. Zůstaňte v Nastavení: kód se zobrazí v tomto oznámení.</string>
     <string name="adbpair_code_label">6místný párovací kód</string>
-    <string name="adbpair_code_hint">Klepněte na Zadat kód a napište 6 číslic zobrazených v Nastavení.</string>
     <string name="adbpair_title_code">Zadejte párovací kód Wi-Fi</string>
     <string name="adbpair_title_retry">Zkusit kód znovu</string>
     <string name="adbpair_enter_code">Zadat kód</string>

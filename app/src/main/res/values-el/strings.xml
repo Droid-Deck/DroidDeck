@@ -879,7 +879,6 @@
     <string name="setup_game_debug_logs_hint">Συμπερίληψη διαγνωστικών Proton, Wine και γραφικών στην επόμενη εκκίνηση παιχνιδιού. Μπορεί να μειώσει την απόδοση και να χρησιμοποιήσει περισσότερο χώρο.</string>
     <string name="setup_game_debug_logs_restart">Επανεκκινήστε αυτή τη συνεδρία για να αποθηκεύσετε αρχεία καταγραφής εντοπισμού σφαλμάτων παιχνιδιών</string>
     <string name="setup_logging_update_failed">Δεν ήταν δυνατή η ενημέρωση της καταγραφής. Ελέγξτε τον διακόπτη και δοκιμάστε ξανά.</string>
-    <string name="setup_agent_commands">Εργαλεία εντοπισμού σφαλμάτων</string>
     <string name="setup_graphics_logs">Λεπτομερή αρχεία καταγραφής γραφικών</string>
     <string name="setup_steam_gpu_drawing">Διεπαφή Steam: σχεδίαση με GPU</string>
     <string name="setup_steam_gpu_drawing_hint">Με το ζεύγος προγραμμάτων οδήγησης Xclipse, το Steam σχεδιάζει τις σελίδες του μέσω λογισμικού (η σχεδίαση με GPU εμφάνιζε σπασμένα πλακίδια). Ενεργοποιήστε το για ταχύτερη διεπαφή Steam, αν φαίνεται σωστή σε αυτό το τηλέφωνο.</string>
@@ -2315,7 +2314,6 @@
     <string name="adbpair_waiting_text">Ενεργοποιήστε τον ασύρματο εντοπισμό σφαλμάτων και πατήστε «Σύζευξη συσκευής με κωδικό σύζευξης».</string>
     <string name="adbpair_waiting_long">Ενεργοποιήστε τον ασύρματο εντοπισμό σφαλμάτων και πατήστε «Σύζευξη συσκευής με κωδικό σύζευξης». Παραμείνετε στις Ρυθμίσεις: ο κωδικός εμφανίζεται σε αυτή την ειδοποίηση.</string>
     <string name="adbpair_code_label">Εξαψήφιος κωδικός σύζευξης</string>
-    <string name="adbpair_code_hint">Πατήστε Εισαγωγή κωδικού και πληκτρολογήστε τα 6 ψηφία που εμφανίζονται στις Ρυθμίσεις.</string>
     <string name="adbpair_title_code">Εισαγάγετε τον κωδικό σύζευξης Wi-Fi</string>
     <string name="adbpair_title_retry">Δοκιμάστε ξανά τον κωδικό</string>
     <string name="adbpair_enter_code">Εισαγωγή κωδικού</string>

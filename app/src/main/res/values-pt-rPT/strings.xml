@@ -882,7 +882,6 @@
     <string name="setup_game_debug_logs_hint">Inclui diagnósticos do Proton, do Wine e de gráficos no próximo arranque de um jogo. Pode reduzir o desempenho e ocupar mais armazenamento.</string>
     <string name="setup_game_debug_logs_restart">Reinicie esta sessão para guardar os registos de depuração dos jogos</string>
     <string name="setup_logging_update_failed">Não foi possível atualizar os registos. Verifique o interruptor e tente novamente.</string>
-    <string name="setup_agent_commands">Ferramentas de depuração</string>
     <string name="setup_graphics_logs">Registos gráficos detalhados</string>
     <string name="setup_steam_gpu_drawing">Interface do Steam: desenho pela GPU</string>
     <string name="setup_steam_gpu_drawing_hint">Com o par de controladores Xclipse, o Steam desenha as suas páginas por software (o desenho pela GPU mostrou mosaicos com falhas). Ative para uma interface do Steam mais rápida se esta parecer correta neste telemóvel.</string>
@@ -2347,7 +2346,6 @@
     <string name="adbpair_waiting_text">Ative a depuração sem fios e toque em «Sincronizar dispositivo com código de sincronização».</string>
     <string name="adbpair_waiting_long">Ative a depuração sem fios e toque em «Sincronizar dispositivo com código de sincronização». Fique nas Definições: o código é introduzido nesta notificação.</string>
     <string name="adbpair_code_label">Código de sincronização de 6 dígitos</string>
-    <string name="adbpair_code_hint">Toque em Introduzir código e escreva os 6 dígitos mostrados nas Definições.</string>
     <string name="adbpair_title_code">Introduza o código de sincronização Wi-Fi</string>
     <string name="adbpair_title_retry">Introduza o código novamente</string>
     <string name="adbpair_enter_code">Introduzir código</string>

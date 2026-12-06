@@ -976,7 +976,8 @@
     <string name="setup_game_debug_logs_hint">Include Proton, Wine and graphics diagnostics on the next game launch. Turns itself off when that session ends. Can reduce performance and use more storage.</string>
     <string name="setup_game_debug_logs_restart">Restart this session to save game debug logs</string>
     <string name="setup_logging_update_failed">Couldn\'t update logging. Check the switch and try again.</string>
-    <string name="setup_agent_commands">Debugging tools</string>
+    <string name="setup_agent_commands" translatable="false">droiddeckctl</string>
+    <string name="setup_agent_commands_hint">Allow command-line control of DroidDeck sessions, input, and logs.</string>
     <string name="setup_graphics_logs">Detailed graphics logs</string>
     <string name="setup_steam_gpu_drawing">Steam interface: GPU drawing</string>
     <string name="setup_steam_gpu_drawing_hint">With the Xclipse driver pair, Steam draws its pages in software (GPU drawing showed broken tiles). Turn on for a faster Steam interface if it looks right on this phone.</string>
@@ -1042,6 +1043,9 @@
     <string name="setup_orientation_landscape">Landscape</string>
     <string name="setup_orientation_reverse">Reverse landscape</string>
     <string name="setup_fullscreen">Fullscreen</string>
+    <string name="setup_launcher_fullscreen">Launcher fullscreen</string>
+    <string name="setup_session_fullscreen">Session fullscreen</string>
+    <string name="setup_fullscreen_landscape_only">Landscape only</string>
     <string name="setup_fullscreen_on">Hides the Android status and navigation bars</string>
     <string name="setup_fullscreen_off">Shows the Android status and navigation bars</string>
     <string name="setup_page_swipe">Swipe between pages</string>
@@ -1468,7 +1472,7 @@
     <string name="gate_needs_wifi">Wireless debugging needs Wi-Fi. Any network works; it doesn\'t need internet.</string>
     <string name="gate_step1">Open Settings → Developer options → Wireless debugging and turn it on</string>
     <string name="gate_step2">Tap “Pair device with pairing code”</string>
-    <string name="gate_step3">Type the code into the DroidDeck notification</string>
+    <string name="gate_step3">Tap ▼ to keep the keypad open. Swipe down if it closes.</string>
     <string name="pairguide_build_number">In About phone, tap Build number 7 times</string>
     <string name="pairguide_wireless">Turn on Wireless debugging</string>
     <string name="pairguide_pair">Open Wireless debugging, then tap “Pair device with pairing code”</string>
@@ -2639,10 +2643,11 @@
     <string name="adbpair_waiting_text">Turn on Wireless debugging, then tap “Pair device with pairing code”.</string>
     <string name="adbpair_waiting_long">Turn on Wireless debugging, then tap “Pair device with pairing code”. Stay in Settings: the code goes in this notification.</string>
     <string name="adbpair_code_label">6-digit pairing code</string>
-    <string name="adbpair_code_hint">Tap Enter code and type the 6 digits shown in Settings.</string>
+    <string name="adbpair_keypad_entered">%1$d of 6 digits entered</string>
+    <string name="adbpair_keypad_delete">Delete last digit</string>
     <string name="adbpair_title_code">Enter the Wi-Fi pairing code</string>
     <string name="adbpair_title_retry">Try the code again</string>
-    <string name="adbpair_enter_code">Enter code</string>
+    <string name="adbpair_enter_code">Tap ✓ to pair</string>
     <string name="adbpair_title_working">Setting up Steam</string>
     <string name="adbpair_title_done">Steam is ready</string>
     <string name="adbpair_done_text">Tap to go back to DroidDeck. You can turn Wireless debugging off now.</string>
@@ -4456,7 +4461,12 @@
     <string name="settings_place_drawer">In-game menu</string>
     <string name="settings_place_sheet">Steam or Desktop options (swipe up)</string>
     <string name="settings_place_steam_qam">Steam quick menu (•••)</string>
-    <string name="dev_group_logs">Logs</string>
+    <string name="dev_group_diagnostics">Diagnostics</string>
+    <string name="dev_group_previews">UI previews</string>
+    <string name="dev_group_log_files">Log files</string>
+    <string name="dev_group_reset">Reset</string>
+    <string name="dev_log_manage_hint">Share, save, or delete individual session logs.</string>
+    <string name="dev_harness_overlay_hint">Show Dev Harness over the launcher and games.</string>
     <string name="dev_ui_zoo">UI zoo</string>
     <string name="dev_ui_zoo_hint">Screens that are hard to reach, shown only when you pick one</string>
     <string name="dev_ui_zoo_open">Open</string>
@@ -4505,7 +4515,8 @@
     <string name="rail_sync">Syncthing</string>
     <string name="downloads_settings">Download settings</string>
     <string name="dev_tools_title">Developer tools</string>
-    <string name="dev_tools_hint">Agent, graphics logs and other tools for testing DroidDeck</string>
+    <string name="dev_tools_show">Show developer tools</string>
+    <string name="dev_tools_hint">Show advanced testing and diagnostics controls.</string>
     <string name="sheet_lip">Options</string>
     <string name="sheet_scope_steam">Steam defaults · used each time Steam starts</string>
     <string name="sheet_scope_desktop">Desktop defaults · used each time Desktop starts</string>

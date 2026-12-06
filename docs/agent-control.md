@@ -40,7 +40,7 @@ Player controls and observations work over authorized ADB on any build: `state`,
 `resume`, `wait`, `launch`, `quit`, `focus`, `input`, `ui`, `logs`, `screenshot`, `record`, `pacing`,
 `thermal`, `displays`, `wake`, `glasses` (except `glasses raw`), and `access`.
 
-**Setup > Developer > Debugging tools** is off by default in every build, including debug builds.
+**Setup > Developer > droiddeckctl** is off by default in every build, including debug builds.
 It enables `run`, `guest`, `cdp`, all `env` operations, `override`, `prefs`, and `glasses raw`. The
 toggle switches directly without a confirmation dialog. The bridge refuses to change it through `ui`
 or preference writes. The existing preference key, `setting-agent-commands` test tag, JSON command
@@ -233,7 +233,7 @@ and returns its exit code with the last 160 KiB of stdout and stderr (`--timeout
 `cloud down|up <store> <id>` syncs one game's cloud saves now, without launching it, with the
 `result`, `files`, `bytes`, `reason`, `conflicts` and `detail` the game page shows; `--force` takes
 that side over conflicts. The store id is the one in the game's install record (`library` shows
-it). Both need Setup > Developer > Debugging tools.
+it). Both need Setup > Developer > droiddeckctl.
 
 `input pad` writes to the session's virtual pad, the one the guest sees, and never reaches the app's
 own key handling. To test how DroidDeck's own screens treat a controller (menu focus and outlines,
@@ -243,13 +243,13 @@ controller, and presses the buttons in order: `a b x y lb rb select start guide 
 d-pad `up down left right`. `--hold` (120 ms) is how long each stays down and `--gap` (400 ms) the
 pause after it; a d-pad press always waits at least 20 ms, so Android sees each release before
 the next press. The device exists only while the command runs, takes about a second to appear, and
-works without a session or Setup > Developer > Debugging tools. Its name does not start with
+works without a session or Setup > Developer > droiddeckctl. Its name does not start with
 `uinput-`, which the app treats as a system virtual device. `UINPUT_UNAVAILABLE` and `UINPUT_FAILED`
 mean the same as for `input pen`.
 
 `input pen` does not go through the app. It registers a virtual pen with `adb shell uinput -`, so
 Android's own input reader makes the stylus events, as for a built-in pen, and it works on whatever
-is on screen, without a session or Setup > Developer > Debugging tools. Positions are fractions of
+is on screen, without a session or Setup > Developer > droiddeckctl. Positions are fractions of
 the screen as shown; `dumpsys input` gives the frame, rotation and size of the display Android maps
 internal touchscreens to. `hover` comes near and glides to `--to`; `tap`, `stroke` and `button`
 hover for `--hover-ms` (80) before and after the touch or the button press. Each takes

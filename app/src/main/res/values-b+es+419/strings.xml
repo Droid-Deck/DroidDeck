@@ -909,7 +909,6 @@
     <string name="setup_game_debug_logs_hint">Incluye diagnósticos de Proton, Wine y gráficos en el próximo inicio de un juego. Puede reducir el rendimiento y usar más almacenamiento.</string>
     <string name="setup_game_debug_logs_restart">Reinicia esta sesión para guardar los registros de depuración de juegos</string>
     <string name="setup_logging_update_failed">No se pudo actualizar el registro. Revisa el interruptor e inténtalo de nuevo.</string>
-    <string name="setup_agent_commands">Herramientas de depuración</string>
     <string name="setup_graphics_logs">Registros detallados de gráficos</string>
     <string name="setup_steam_gpu_drawing">Interfaz de Steam: dibujo con GPU</string>
     <string name="setup_steam_gpu_drawing_hint">Con el par de controladores Xclipse, Steam dibuja sus páginas por software (el dibujo con GPU mostraba mosaicos con errores). Actívalo para una interfaz de Steam más rápida si se ve bien en este teléfono.</string>
@@ -2411,7 +2410,6 @@
     <string name="adbpair_waiting_text">Activa la Depuración inalámbrica y toca “Vincular dispositivo con código de vinculación”.</string>
     <string name="adbpair_waiting_long">Activa la Depuración inalámbrica y toca “Vincular dispositivo con código de vinculación”. Quédate en Ajustes: el código se ingresa en esta notificación.</string>
     <string name="adbpair_code_label">Código de vinculación de 6 dígitos</string>
-    <string name="adbpair_code_hint">Toca Ingresar código y escribe los 6 dígitos que muestra Ajustes.</string>
     <string name="adbpair_title_code">Ingresa el código de vinculación Wi-Fi</string>
     <string name="adbpair_title_retry">Vuelve a probar el código</string>
     <string name="adbpair_enter_code">Ingresar código</string>

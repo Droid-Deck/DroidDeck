@@ -882,7 +882,6 @@
     <string name="setup_game_debug_logs_hint">Inclure les diagnostics Proton, Wine et graphiques au prochain lancement d\'un jeu. Peut réduire les performances et utiliser plus de stockage.</string>
     <string name="setup_game_debug_logs_restart">Redémarrez cette session pour enregistrer les journaux de débogage des jeux</string>
     <string name="setup_logging_update_failed">Impossible de modifier la journalisation. Vérifiez l\'interrupteur et réessayez.</string>
-    <string name="setup_agent_commands">Outils de débogage</string>
     <string name="setup_graphics_logs">Journaux graphiques détaillés</string>
     <string name="setup_steam_gpu_drawing">Interface Steam : rendu GPU</string>
     <string name="setup_steam_gpu_drawing_hint">Avec la paire de pilotes Xclipse, Steam dessine ses pages en logiciel : le rendu GPU produisait des tuiles corrompues. Activez cette option pour accélérer l\'interface Steam si l\'affichage est correct sur ce téléphone.</string>
@@ -2340,7 +2339,6 @@
     <string name="adbpair_waiting_text">Activez le débogage sans fil, puis appuyez sur « Associer l\'appareil avec un code d\'appairage ».</string>
     <string name="adbpair_waiting_long">Activez le débogage sans fil, puis appuyez sur « Associer l\'appareil avec un code d\'appairage ». Restez dans les paramètres : le code se saisit dans cette notification.</string>
     <string name="adbpair_code_label">Code d\'appairage à 6 chiffres</string>
-    <string name="adbpair_code_hint">Appuyez sur « Saisir le code » et tapez les 6 chiffres affichés dans les paramètres.</string>
     <string name="adbpair_title_code">Saisissez le code d\'appairage Wi-Fi</string>
     <string name="adbpair_title_retry">Saisissez à nouveau le code</string>
     <string name="adbpair_enter_code">Saisir le code</string>

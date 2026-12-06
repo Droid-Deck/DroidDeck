@@ -879,7 +879,6 @@
     <string name="setup_game_debug_logs_hint">Sisällytä Protonin, Winen ja grafiikan diagnostiikka seuraavaan pelin käynnistykseen. Voi heikentää suorituskykyä ja käyttää enemmän tallennustilaa.</string>
     <string name="setup_game_debug_logs_restart">Käynnistä tämä istunto uudelleen tallentaaksesi pelien vianmäärityslokit</string>
     <string name="setup_logging_update_failed">Lokitusta ei voitu päivittää. Tarkista kytkin ja yritä uudelleen.</string>
-    <string name="setup_agent_commands">Vianmääritystyökalut</string>
     <string name="setup_graphics_logs">Yksityiskohtaiset grafiikkalokit</string>
     <string name="setup_steam_gpu_drawing">Steam-käyttöliittymä: GPU-piirto</string>
     <string name="setup_steam_gpu_drawing_hint">Xclipse-ajuriparin kanssa Steam piirtää sivunsa ohjelmistollisesti (GPU-piirto näytti rikkinäisiä laattoja). Ota käyttöön nopeampaa Steam-käyttöliittymää varten, jos käyttöliittymä näyttää tässä puhelimessa virheettömältä.</string>
@@ -2315,7 +2314,6 @@
     <string name="adbpair_waiting_text">Ota langaton virheenkorjaus käyttöön ja napauta ”Yhdistä laite paritunnuksella”.</string>
     <string name="adbpair_waiting_long">Ota langaton virheenkorjaus käyttöön ja napauta ”Yhdistä laite paritunnuksella”. Pysy Asetuksissa: koodi syötetään tähän ilmoitukseen.</string>
     <string name="adbpair_code_label">6-numeroinen paritunnus</string>
-    <string name="adbpair_code_hint">Napauta Syötä koodi ja kirjoita Asetuksissa näkyvät 6 numeroa.</string>
     <string name="adbpair_title_code">Anna Wi-Fi-paritunnus</string>
     <string name="adbpair_title_retry">Yritä koodia uudelleen</string>
     <string name="adbpair_enter_code">Syötä koodi</string>

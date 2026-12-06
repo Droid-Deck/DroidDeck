@@ -879,7 +879,6 @@
     <string name="setup_game_debug_logs_hint">अगली बार गेम लॉन्च होने पर Proton, Wine और ग्राफ़िक्स डायग्नोस्टिक्स शामिल करें। परफ़ॉर्मेंस घटा सकता है और ज़्यादा स्टोरेज ले सकता है।</string>
     <string name="setup_game_debug_logs_restart">गेम डीबग लॉग सेव करने के लिए यह सेशन रीस्टार्ट करें</string>
     <string name="setup_logging_update_failed">लॉगिंग अपडेट नहीं हो सकी। स्विच जांचें और फिर कोशिश करें।</string>
-    <string name="setup_agent_commands">डिबगिंग टूल</string>
     <string name="setup_graphics_logs">विस्तृत ग्राफ़िक्स लॉग</string>
     <string name="setup_steam_gpu_drawing">Steam इंटरफ़ेस: GPU ड्रॉइंग</string>
     <string name="setup_steam_gpu_drawing_hint">Xclipse ड्राइवर जोड़ी के साथ, Steam अपने पेज सॉफ़्टवेयर से ड्रॉ करता है (GPU ड्रॉइंग में टाइलें टूटी हुई दिखीं)। अगर इस फ़ोन पर ठीक दिखे, तो तेज़ Steam इंटरफ़ेस के लिए इसे चालू करें।</string>
@@ -2315,7 +2314,6 @@
     <string name="adbpair_waiting_text">वायरलेस डीबगिंग चालू करें, फिर “Pair device with pairing code” पर टैप करें।</string>
     <string name="adbpair_waiting_long">वायरलेस डीबगिंग चालू करें, फिर “Pair device with pairing code” पर टैप करें। Settings में बने रहें: कोड इस नोटिफ़िकेशन में आता है।</string>
     <string name="adbpair_code_label">6 अंकों का पेयरिंग कोड</string>
-    <string name="adbpair_code_hint">Enter code पर टैप करें और Settings में दिखाए गए 6 अंक टाइप करें।</string>
     <string name="adbpair_title_code">Wi-Fi पेयरिंग कोड डालें</string>
     <string name="adbpair_title_retry">कोड फिर से आज़माएं</string>
     <string name="adbpair_enter_code">कोड डालें</string>
