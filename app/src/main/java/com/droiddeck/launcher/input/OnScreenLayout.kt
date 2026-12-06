@@ -47,7 +47,8 @@ object OnScreenLayout {
         buttonsOnly: Boolean, dock: Dock?, rearButtons: Boolean?, trackpads: Boolean?): List<InputSurfaceElement> {
         if (saved == null) return emptyList()
         if (width <= 0 || height <= 0) return saved.elements
-        val layout = oriented(saved, dock?.portrait ?: (height > width))
+        val portrait = dock?.portrait ?: (height > width)
+        val layout = oriented(saved, portrait)
         val stored = layout.elements
         val generator = LegacyGamepadLayout(context, width, height, safe, layout.scale)
         val (reference, matched) = reference(context, layout, width, height)
@@ -66,25 +67,31 @@ object OnScreenLayout {
         val placed = regenerated + gamepad.filter { g -> dock == null && optional(g) && regenerated.none { it.id == g.id } }
         val byId = (placed + others).associateBy { it.id }
         val ordered = stored.mapNotNull { byId[it.id] } + placed.filter { p -> stored.none { it.id == p.id } }
-        val kit = PadKit.forOverlay(context, layout) ?: return if (dock == null) ordered else scaleDocked(context, ordered, ControllerPrefs.read(context).size / 100f, width, height, safe)
-        val controllerScale = layout.scale * ControllerPrefs.read(context).size / 100f
-        if (generated &&
+        val size = ControllerPrefs.read(context).size / 100f
+        val defaultGeometry = generated &&
             ControllerPrefs.layout(context, reference.first.toInt(), reference.second.toInt()).isEmpty() &&
-            ControllerPrefs.layout(context, width, height).isEmpty()) {
+            ControllerPrefs.layout(context, width, height).isEmpty()
+        val kit = PadKit.forOverlay(context, layout)
+        if (kit == null) {
+            val sized = if (dock == null) ordered else scaleDocked(context, ordered, size, width, height, safe)
+            return if (portrait && defaultGeometry) sized.map(::shrinkDefaultPortraitStick) else sized
+        }
+        val controllerScale = layout.scale * size
+        if (defaultGeometry) {
             if (dock != null || height > width) {
                 val placed = ControllerPortraitGeometry(width.toFloat(), height.toFloat(), safe, context.resources.displayMetrics.density)
                     .place(ordered, kit, dock != null, controllerScale, rearButtons == true, trackpads == true)
                 val sized = if (dock != null) {
-                    scaleDocked(context, placed, ControllerPrefs.read(context).size / 100f, width, height, safe)
+                    scaleDocked(context, placed, size, width, height, safe)
                 } else placed
-                return if (dock?.portrait == false) sized else sized.map(::shrinkDefaultPortraitStick)
+                return if (portrait) sized.map(::shrinkDefaultPortraitStick) else sized
             }
             return ControllerOverlayGeometry(width, height, safe, context.resources.displayMetrics, controllerScale)
                 .place(ordered, kit, rearButtons == true, trackpads == true)
         }
         if (dock != null || !kit.steam) {
             if (dock == null) return ordered
-            return scaleDocked(context, ordered, ControllerPrefs.read(context).size / 100f, width, height, safe)
+            return scaleDocked(context, ordered, size, width, height, safe)
         }
         return FloatingSteamOverlay(width, height, safe, context.resources.displayMetrics.density)
             .place(ordered, lowerShortcuts = generated, rearButtons = rearButtons, trackpads = trackpads)
