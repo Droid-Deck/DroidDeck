@@ -1308,6 +1308,7 @@
     <string name="ctrl_size">Gombméret</string>
     <string name="ctrl_adaptive">Adaptív karok</string>
     <string name="ctrl_rumble">Játékvibráció</string>
+    <string name="ctrl_direct_controller">Közvetlen kontroller</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Megnyitás</string>
     <string name="air_triggers_use">Air Triggers használata</string>
@@ -4196,6 +4197,8 @@
     <string name="glasses_show_shortcut_hint">A játék fölött lebegő Smart Glasses gomb megjelenítése.</string>
     <string name="display_filter_game_profile">Használt profil: %1$s – %2$s</string>
     <string name="display_filter_default_profile">Alapértelmezett profil használata: %1$s</string>
+    <string name="settings_search_history">Keresési előzmények</string>
+    <string name="settings_search_history_clear">Keresési előzmények törlése</string>
     <string name="theme_custom_rgb">RGB mód</string>
     <string name="theme_custom_rgb_hint">A fő- és kiemelőszínt végigváltja a szivárvány színein.</string>
     <string name="theme_custom_rgb_locked">Bekapcsolt állapotban az RGB mód vezérli.</string>

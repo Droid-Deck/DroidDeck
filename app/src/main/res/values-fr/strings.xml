@@ -1314,6 +1314,7 @@
     <string name="ctrl_size">Taille des boutons</string>
     <string name="ctrl_adaptive">Joystick adaptatif</string>
     <string name="ctrl_rumble">Vibration du jeu</string>
+    <string name="ctrl_direct_controller">Manette directe</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Ouvrir</string>
     <string name="air_triggers_use">Utiliser les Air Triggers</string>
@@ -4235,6 +4236,8 @@
     <string name="glasses_show_shortcut_hint">Afficher le bouton flottant Smart Glasses par-dessus le jeu.</string>
     <string name="display_filter_game_profile">Profil %1$s utilisé : %2$s</string>
     <string name="display_filter_default_profile">Profil par défaut utilisé : %1$s</string>
+    <string name="settings_search_history">Historique de recherche</string>
+    <string name="settings_search_history_clear">Effacer l\'historique de recherche</string>
     <string name="theme_custom_rgb">Mode RGB</string>
     <string name="theme_custom_rgb_hint">Fait défiler les couleurs principale et de mise en évidence dans tout l’arc-en-ciel.</string>
     <string name="theme_custom_rgb_locked">Contrôlé par le mode RGB lorsqu’il est activé.</string>

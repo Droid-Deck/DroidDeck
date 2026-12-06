@@ -1302,6 +1302,7 @@
     <string name="ctrl_size">ボタンのサイズ</string>
     <string name="ctrl_adaptive">アダプティブスティック</string>
     <string name="ctrl_rumble">ゲームの振動</string>
+    <string name="ctrl_direct_controller">ダイレクトコントローラー</string>
     <string name="air_triggers_title">Redmagic エアトリガー</string>
     <string name="air_triggers_open">開く</string>
     <string name="air_triggers_use">エアトリガーを使う</string>
@@ -4166,6 +4167,8 @@
     <string name="glasses_show_shortcut_hint">ゲーム画面上に Smart Glasses のフローティングボタンを表示します。</string>
     <string name="display_filter_game_profile">%1$s プロファイルを使用中: %2$s</string>
     <string name="display_filter_default_profile">デフォルトプロファイルを使用中: %1$s</string>
+    <string name="settings_search_history">検索履歴</string>
+    <string name="settings_search_history_clear">検索履歴を消去</string>
     <string name="theme_custom_rgb">RGB モード</string>
     <string name="theme_custom_rgb_hint">メインカラーと強調表示の色を虹色に切り替えます。</string>
     <string name="theme_custom_rgb_locked">有効時は RGB モードによって制御されます。</string>

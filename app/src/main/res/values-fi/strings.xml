@@ -1308,6 +1308,7 @@
     <string name="ctrl_size">Painikkeiden koko</string>
     <string name="ctrl_adaptive">Mukautuvat sauvat</string>
     <string name="ctrl_rumble">Pelin tärinä</string>
+    <string name="ctrl_direct_controller">Suora ohjain</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Avaa</string>
     <string name="air_triggers_use">Käytä Air Triggereitä</string>
@@ -4196,6 +4197,8 @@
     <string name="glasses_show_shortcut_hint">Näytä pelin päällä kelluva Smart Glasses -painike.</string>
     <string name="display_filter_game_profile">Käytössä profiili %1$s: %2$s</string>
     <string name="display_filter_default_profile">Käytössä oletusprofiili: %1$s</string>
+    <string name="settings_search_history">Hakuhistoria</string>
+    <string name="settings_search_history_clear">Tyhjennä hakuhistoria</string>
     <string name="theme_custom_rgb">RGB-tila</string>
     <string name="theme_custom_rgb_hint">Vaihtaa pää- ja korostusväriä sateenkaaren koko värikirjossa.</string>
     <string name="theme_custom_rgb_locked">RGB-tila ohjaa tätä, kun se on käytössä.</string>

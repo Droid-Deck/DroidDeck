@@ -1322,6 +1322,7 @@
     <string name="ctrl_size">Rozmiar przycisków</string>
     <string name="ctrl_adaptive">Adaptacyjne gałki</string>
     <string name="ctrl_rumble">Wibracje gry</string>
+    <string name="ctrl_direct_controller">Bezpośredni kontroler</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Otwórz</string>
     <string name="air_triggers_use">Używaj Air Triggers</string>
@@ -4276,6 +4277,8 @@
     <string name="glasses_show_shortcut_hint">Pokaż pływający przycisk Smart Glasses nad grą.</string>
     <string name="display_filter_game_profile">Używany profil %1$s: %2$s</string>
     <string name="display_filter_default_profile">Używany profil domyślny: %1$s</string>
+    <string name="settings_search_history">Historia wyszukiwania</string>
+    <string name="settings_search_history_clear">Wyczyść historię wyszukiwania</string>
     <string name="theme_custom_rgb">Tryb RGB</string>
     <string name="theme_custom_rgb_hint">Zmienia kolor główny i kolor wyróżnienia przez wszystkie barwy tęczy.</string>
     <string name="theme_custom_rgb_locked">Po włączeniu steruje tym tryb RGB.</string>

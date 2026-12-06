@@ -1308,6 +1308,7 @@
     <string name="ctrl_size">बटन का आकार</string>
     <string name="ctrl_adaptive">एडैप्टिव स्टिक</string>
     <string name="ctrl_rumble">गेम वाइब्रेशन</string>
+    <string name="ctrl_direct_controller">डायरेक्ट कंट्रोलर</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">खोलें</string>
     <string name="air_triggers_use">Air Triggers इस्तेमाल करें</string>
@@ -4196,6 +4197,8 @@
     <string name="glasses_show_shortcut_hint">गेम के ऊपर तैरता हुआ Smart Glasses बटन दिखाएँ।</string>
     <string name="display_filter_game_profile">%1$s प्रोफ़ाइल का उपयोग: %2$s</string>
     <string name="display_filter_default_profile">डिफ़ॉल्ट प्रोफ़ाइल का उपयोग: %1$s</string>
+    <string name="settings_search_history">खोज इतिहास</string>
+    <string name="settings_search_history_clear">खोज इतिहास मिटाएं</string>
     <string name="theme_custom_rgb">RGB मोड</string>
     <string name="theme_custom_rgb_hint">मुख्य और हाइलाइट रंगों को इंद्रधनुष के रंगों में बदलता है।</string>
     <string name="theme_custom_rgb_locked">सक्रिय रहने पर RGB मोड द्वारा नियंत्रित।</string>

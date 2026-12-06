@@ -1302,6 +1302,7 @@
     <string name="ctrl_size">Ukuran tombol</string>
     <string name="ctrl_adaptive">Stik adaptif</string>
     <string name="ctrl_rumble">Getaran gim</string>
+    <string name="ctrl_direct_controller">Pengontrol langsung</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Buka</string>
     <string name="air_triggers_use">Gunakan Air Triggers</string>
@@ -4166,6 +4167,8 @@
     <string name="glasses_show_shortcut_hint">Tampilkan tombol Smart Glasses mengambang di atas game.</string>
     <string name="display_filter_game_profile">Menggunakan profil %1$s: %2$s</string>
     <string name="display_filter_default_profile">Menggunakan profil default: %1$s</string>
+    <string name="settings_search_history">Riwayat pencarian</string>
+    <string name="settings_search_history_clear">Hapus riwayat pencarian</string>
     <string name="theme_custom_rgb">Mode RGB</string>
     <string name="theme_custom_rgb_hint">Menggilir warna utama dan sorotan melalui seluruh spektrum pelangi.</string>
     <string name="theme_custom_rgb_locked">Dikendalikan oleh mode RGB saat aktif.</string>

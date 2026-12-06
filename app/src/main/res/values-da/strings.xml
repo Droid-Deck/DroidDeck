@@ -1308,6 +1308,7 @@
     <string name="ctrl_size">Knapstørrelse</string>
     <string name="ctrl_adaptive">Adaptive styrepinde</string>
     <string name="ctrl_rumble">Spilvibration</string>
+    <string name="ctrl_direct_controller">Direkte controller</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Åbn</string>
     <string name="air_triggers_use">Brug Air Triggers</string>
@@ -4196,6 +4197,8 @@
     <string name="glasses_show_shortcut_hint">Vis den flydende Smart Glasses-knap oven på spillet.</string>
     <string name="display_filter_game_profile">Bruger profilen %1$s: %2$s</string>
     <string name="display_filter_default_profile">Bruger standardprofilen: %1$s</string>
+    <string name="settings_search_history">Søgehistorik</string>
+    <string name="settings_search_history_clear">Ryd søgehistorik</string>
     <string name="theme_custom_rgb">RGB-tilstand</string>
     <string name="theme_custom_rgb_hint">Skifter primærfarven og fremhævningsfarven gennem regnbuen.</string>
     <string name="theme_custom_rgb_locked">Styres af RGB-tilstand, når den er aktiveret.</string>
