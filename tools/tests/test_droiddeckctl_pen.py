@@ -225,6 +225,30 @@ class PenUinputTest(FakeAdbTest):
                 self.assertIn(message, out["error"]["message"])
         self.assertFalse([c for c in self.calls() if c["args"][:2] == ["shell", "uinput"]])
 
+    def test_android_13_gets_numeric_codes_and_no_sync(self):
+        self.configure({}, dumpsys_input=dumpsys_input(), uinput_probe="sdk=33")
+        code, out = self.pen("tap", "0.5", "0.5")
+        self.assertEqual((0, True), (code, out["ok"]))
+        commands = self.script()
+        bits = {c["type"]: c["data"] for c in commands[0]["configuration"]}
+        # Android 13 has no virtual bus.
+        self.assertEqual("usb", commands[0]["bus"])
+        self.assertEqual({100: [1, 3], 101: [320, 321, 330, 331, 332], 103: [0, 1, 24, 25, 26, 27], 110: [1]}, bits)
+        self.assertEqual({0, 1, 24, 25, 26, 27}, {a["code"] for a in commands[0]["abs_info"]})
+        self.assertEqual([], [c for c in commands if c["command"] == "sync"])
+        self.assertFalse(any(isinstance(v, str) for c in commands for v in c.get("events", [])))
+
+    def test_android_14_before_qpr2_is_retried_with_numeric_codes_on_the_usb_bus(self):
+        self.configure({}, dumpsys_input=dumpsys_input(), uinput_probe="sdk=34", uinput_numeric_only=True)
+        code, out = self.pen("tap", "0.5", "0.5")
+        self.assertEqual((0, True), (code, out["ok"]))
+        named, numeric = [c for c in self.calls() if c["args"][:3] == ["shell", "uinput", "-"]]
+        register = named["stdin"].splitlines()[0]
+        # Its codes are read before the virtual bus, which an older `uinput` rejects without the retry message.
+        self.assertLess(register.index('"configuration"'), register.index('"bus": "virtual"'))
+        commands = [json.loads(line) for line in numeric["stdin"].splitlines()]
+        self.assertEqual(("usb", 100), (commands[0]["bus"], commands[0]["configuration"][0]["type"]))
+
     def test_uinput_that_stops_early_fails(self):
         self.configure({}, dumpsys_input=dumpsys_input(), uinput_stdout="")
         code, out = self.pen("tap", "0.5", "0.5")
