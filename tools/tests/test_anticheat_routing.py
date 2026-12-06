@@ -69,6 +69,62 @@ class AntiCheatRoutingTest(unittest.TestCase):
         routed = json.loads(self.record.read_text()) if self.record.exists() else None
         return result, routed
 
+    def chosen_x86_64(self, verb="waitforexitandrun", extra=None):
+        tool = self.tool("DroidDeck-Proton-11.0-1-x86_64")
+        wrapper = tool / "droiddeck-proton-wrap"
+        wrapper.write_text(COMPAT["extra_wrapper_sh"]("proton").replace("/usr/local/bin/droiddeck-fex", str(self.fex)))
+        wrapper.chmod(0o755)
+        env = {"PATH": os.environ["PATH"], "HOME": str(self.root), "DD_RECORD": str(self.record),
+               "STEAM_COMPAT_INSTALL_PATH": str(self.game), "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(self.steam)}
+        env.update(extra or {})
+        result = subprocess.run([str(wrapper), verb, str(self.game / "game.exe")], env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        routed = json.loads(self.record.read_text())
+        self.assertEqual(routed["argv"], ["proton", str(tool / "proton"), verb, str(self.game / "game.exe")])
+        return result, routed
+
+    def test_a_chosen_x86_64_tool_gets_the_eac_runtime(self):
+        self.file("Binaries/Win64/EasyAntiCheat/Settings.json")
+        runtime = self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+        result, routed = self.chosen_x86_64()
+        self.assertEqual((routed["eac"], routed["be"]), (str(runtime), None))
+        self.assertIn("anti-cheat files in Binaries/Win64/EasyAntiCheat/Settings.json; this x86-64 tool runs with its Proton runtime",
+                      result.stderr)
+
+    def test_a_chosen_x86_64_tool_gets_the_battleye_runtime(self):
+        self.file("BattlEye/BEService_x64.exe")
+        runtime = self.runtime("Proton BattlEye Runtime", "beclient_x64.so")
+        _, routed = self.chosen_x86_64()
+        self.assertEqual((routed["eac"], routed["be"]), (None, str(runtime)))
+
+    def test_a_chosen_x86_64_tool_keeps_a_runtime_already_set(self):
+        self.file("EasyAntiCheat/Settings.json")
+        self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+        own = self.root / "own-eac"
+        (own / "v2").mkdir(parents=True)
+        (own / "v2" / "easyanticheat_x64.so").write_text("")
+        _, routed = self.chosen_x86_64(extra={"PROTON_EAC_RUNTIME": str(own)})
+        self.assertEqual(routed["eac"], str(own))
+
+    def test_a_chosen_x86_64_tool_without_the_runtime_still_runs_under_fex(self):
+        self.file("EasyAntiCheat/Settings.json")
+        (self.common / "Proton EasyAntiCheat Runtime").mkdir(parents=True)
+        result, routed = self.chosen_x86_64()
+        self.assertEqual((routed["eac"], routed["be"]), (None, None))
+        self.assertIn("its Proton runtime is not installed", result.stderr)
+
+    def test_a_chosen_x86_64_tool_leaves_games_without_anti_cheat_and_other_verbs_alone(self):
+        self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+        self.runtime("Proton BattlEye Runtime", "beclient_x64.so")
+        self.file("Data/Settings.json")
+        result, routed = self.chosen_x86_64()
+        self.assertEqual((routed["eac"], routed["be"]), (None, None))
+        self.assertNotIn("anti-cheat", result.stderr)
+        self.file("EasyAntiCheat/Settings.json")
+        result, routed = self.chosen_x86_64(verb="getcompatpath")
+        self.assertEqual((routed["eac"], routed["be"]), (None, None))
+        self.assertNotIn("anti-cheat", result.stderr)
+
     def test_eos_easy_anti_cheat_runs_the_newest_x86_64_build_under_fex(self):
         self.file("EasyAntiCheat/Settings.json")
         self.tool("DroidDeck-Proton-11.0-1-x86_64")
