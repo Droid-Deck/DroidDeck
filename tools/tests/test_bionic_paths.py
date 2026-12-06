@@ -119,11 +119,11 @@ class SteamBridge(unittest.TestCase):
         self.assertEqual('0', lsteamclient(WINE_LSTEAMCLIENT='0'))
 
 
-DDI_NAMES = ('xinput1_1', 'xinput1_2', 'xinput1_3', 'xinput1_4', 'xinput9_1_0', 'xinputuap')
+DDC_NAMES = ('xinput1_1', 'xinput1_2', 'xinput1_3', 'xinput1_4', 'xinput9_1_0', 'xinputuap')
 
 
-class DirectInput(unittest.TestCase):
-    """launch.sh's dd-directinput step on a prefix laid out as prepare_prefix leaves it (links to the tool)."""
+class DirectController(unittest.TestCase):
+    """launch.sh's dd-directcontroller step on a prefix laid out as prepare_prefix leaves it (links to the tool)."""
 
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
@@ -132,11 +132,11 @@ class DirectInput(unittest.TestCase):
         self.f = self.tool / 'files'
         self.win = self.compat / 'pfx/drive_c/windows'
         for ours, wine, pfx in (('arm64x', 'aarch64-windows', 'system32'), ('i386', 'i386-windows', 'syswow64')):
-            (self.tool / 'bionic/dd-directinput' / ours).mkdir(parents=True)
+            (self.tool / 'bionic/dd-directcontroller' / ours).mkdir(parents=True)
             (self.f / 'lib/wine' / wine).mkdir(parents=True)
             (self.win / pfx).mkdir(parents=True)
-            for n in DDI_NAMES:
-                (self.tool / 'bionic/dd-directinput' / ours / f'{n}.dll').write_bytes(f'MZ dd-directinput: {ours} {n}'.encode())
+            for n in DDC_NAMES:
+                (self.tool / 'bionic/dd-directcontroller' / ours / f'{n}.dll').write_bytes(f'MZ dd-directcontroller: {ours} {n}'.encode())
                 builtin = self.f / 'lib/wine' / wine / f'{n}.dll'
                 builtin.write_bytes(f'MZ Wine builtin DLL {wine} {n}'.encode())
                 (self.win / pfx / f'{n}.dll').symlink_to(builtin)
@@ -144,9 +144,9 @@ class DirectInput(unittest.TestCase):
     def run_step(self, **env):
         text = LAUNCH.read_text()
         on = re.search(r'^on\(\) \{.*\}$', text, re.M).group(0)
-        start = text.index('# dd-directinput: a game set to start')
-        end = text.index("dd-directinput off: Wine's xinput again\"\nfi\n") + len("dd-directinput off: Wine's xinput again\"\nfi\n")
-        script = on + '\n' + text[start:end] + 'echo "overrides=$WINEDLLOVERRIDES"; echo "control=${DD_DIRECTINPUT_CONTROL:-}"\n'
+        start = text.index('# dd-directcontroller: a game set to start')
+        end = text.index("dd-directcontroller off: Wine's xinput again\"\nfi\n") + len("dd-directcontroller off: Wine's xinput again\"\nfi\n")
+        script = on + '\n' + text[start:end] + 'echo "overrides=$WINEDLLOVERRIDES"; echo "control=${DD_DIRECTCONTROLLER_CONTROL:-}"\n'
         (self.root / 'session/dev/input').mkdir(parents=True, exist_ok=True)
         base = dict(PATH=os.environ['PATH'], TOOL=str(self.tool), COMPAT=str(self.compat), F=str(self.f),
                     WINEDLLOVERRIDES='d3d11=n,b', FAKE_EVDEV_DIR=str(self.root / 'session/dev/input'))
@@ -155,47 +155,47 @@ class DirectInput(unittest.TestCase):
 
     def builtins_untouched(self):
         for wine in ('aarch64-windows', 'i386-windows'):
-            for n in DDI_NAMES:
+            for n in DDC_NAMES:
                 self.assertEqual(f'MZ Wine builtin DLL {wine} {n}', (self.f / 'lib/wine' / wine / f'{n}.dll').read_text())
 
     def test_a_game_started_without_steam_gets_the_dlls_as_copies(self):
         out = self.run_step(DROIDDECK_NO_STEAM='1')
         for ours, pfx in (('arm64x', 'system32'), ('i386', 'syswow64')):
-            for n in DDI_NAMES:
+            for n in DDC_NAMES:
                 t = self.win / pfx / f'{n}.dll'
                 self.assertFalse(t.is_symlink())
-                self.assertEqual(f'MZ dd-directinput: {ours} {n}', t.read_text())
-            self.assertIn('Wine builtin DLL', (self.win / pfx / 'dd-directinput-wine-xinput.dll').read_text())
+                self.assertEqual(f'MZ dd-directcontroller: {ours} {n}', t.read_text())
+            self.assertIn('Wine builtin DLL', (self.win / pfx / 'dd-directcontroller-wine-xinput.dll').read_text())
         self.builtins_untouched()
         self.assertIn('overrides=d3d11=n,b;xinput1_1,xinput1_2,xinput1_3,xinput1_4,xinput9_1_0,xinputuap=n,b', out)
-        mode = self.root / 'session/dev/dd-directinput.mode'
+        mode = self.root / 'session/dev/dd-directcontroller.mode'
         self.assertEqual('1', mode.read_text().strip())
         self.assertIn(f'control={mode}', out)
-        self.assertIn('dd-directinput on (starts direct)', out)
+        self.assertIn('dd-directcontroller on (starts direct)', out)
 
     def test_switched_off_puts_wines_links_back(self):
         self.run_step(DROIDDECK_NO_STEAM='1')
         out = self.run_step()
         for wine, pfx in (('aarch64-windows', 'system32'), ('i386-windows', 'syswow64')):
-            for n in DDI_NAMES:
+            for n in DDC_NAMES:
                 t = self.win / pfx / f'{n}.dll'
                 self.assertTrue(t.is_symlink())
                 self.assertEqual(self.f / 'lib/wine' / wine / f'{n}.dll', Path(os.readlink(t)))
-            self.assertFalse((self.win / pfx / 'dd-directinput-wine-xinput.dll').exists())
+            self.assertFalse((self.win / pfx / 'dd-directcontroller-wine-xinput.dll').exists())
         self.builtins_untouched()
         self.assertIn('overrides=d3d11=n,b\n', out)
-        self.assertIn("dd-directinput off: Wine's xinput again", out)
+        self.assertIn("dd-directcontroller off: Wine's xinput again", out)
 
-    def test_dd_directinput_0_starts_in_pass_through(self):
-        out = self.run_step(DROIDDECK_NO_STEAM='1', DD_DIRECTINPUT='0')
+    def test_dd_directcontroller_0_starts_in_pass_through(self):
+        out = self.run_step(DROIDDECK_NO_STEAM='1', DD_DIRECTCONTROLLER='0')
         self.assertFalse((self.win / 'system32/xinput1_3.dll').is_symlink())
-        self.assertEqual('0', (self.root / 'session/dev/dd-directinput.mode').read_text().strip())
-        self.assertIn('dd-directinput on (starts pass-through)', out)
+        self.assertEqual('0', (self.root / 'session/dev/dd-directcontroller.mode').read_text().strip())
+        self.assertIn('dd-directcontroller on (starts pass-through)', out)
 
     def test_without_a_controller_folder_it_stays_direct(self):
         text = self.run_step(DROIDDECK_NO_STEAM='1', FAKE_EVDEV_DIR='')
         self.assertIn('control=\n', text)
-        self.assertIn('dd-directinput on (starts direct (no mode file))', text)
+        self.assertIn('dd-directcontroller on (starts direct (no mode file))', text)
 
     def test_a_native_xinput_that_is_not_ours_stays(self):
         t = self.win / 'system32/xinput1_3.dll'
@@ -203,7 +203,7 @@ class DirectInput(unittest.TestCase):
         t.write_bytes(b'MZ someone else')
         out = self.run_step()
         self.assertEqual('MZ someone else', t.read_text())
-        self.assertNotIn('dd-directinput off', out)
+        self.assertNotIn('dd-directcontroller off', out)
 
 
 class SessionLogs(unittest.TestCase):

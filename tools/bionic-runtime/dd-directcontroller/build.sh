@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# dd-directinput: build the XInput DLLs DroidDeck-Bionic puts in a prefix for games set to start without Steam
+# dd-directcontroller: build the XInput DLLs DroidDeck-Bionic puts in a prefix for games set to start without Steam
 # (launch.sh). Used by tools/bionic-runtime/build.sh.
 #
 #   build.sh toolchain        fetch the pinned llvm-mingw into $LLVM_MINGW (default ~/.cache/...)
@@ -8,7 +8,7 @@
 #   build.sh host <outdir>    <outdir>/host_test (native, cc): the ring snapshot reader against a writer
 #
 # The PE side uses bylaws/llvm-mingw (its arm64ec target does not predefine __x86_64__, unlike upstream's).
-# One C source (src/dd_directinput.c) is linked once per DLL name with that name's .def file (def/), so each
+# One C source (src/dd_directcontroller.c) is linked once per DLL name with that name's .def file (def/), so each
 # DLL has exactly the exports and ordinals of the Windows DLL it stands in for. i386 .def files get stdcall
 # decorations here and the link strips them (--kill-at).
 #
@@ -38,10 +38,10 @@ LLVM_MINGW="${LLVM_MINGW:-$HOME/.cache/llvm-mingw-bylaws-${LLVM_MINGW_VER}${HOST
 
 DLLS="xinput1_1 xinput1_2 xinput1_3 xinput1_4 xinput9_1_0 xinputuap"
 ARCHES="arm64x i386"
-MARKER="dd-directinput: "
+MARKER="dd-directcontroller: "
 
-say() { printf '== dd-directinput: %s\n' "$*"; }
-die() { printf '::error::dd-directinput: %s\n' "$*" >&2; exit 1; }
+say() { printf '== dd-directcontroller: %s\n' "$*"; }
+die() { printf '::error::dd-directcontroller: %s\n' "$*" >&2; exit 1; }
 
 toolchain() {
   if [ ! -x "$LLVM_MINGW/bin/arm64ec-w64-mingw32-clang" ]; then
@@ -93,7 +93,7 @@ BEGIN
     BLOCK "040904b0"
     BEGIN
       VALUE "CompanyName", "DroidDeck"
-      VALUE "FileDescription", "dd-directinput controller API (DroidDeck)"
+      VALUE "FileDescription", "dd-directcontroller controller API (DroidDeck)"
       VALUE "FileVersion", "${ver//,/.}"
       VALUE "InternalName", "$2"
       VALUE "LegalCopyright", "GPL-3.0"
@@ -232,23 +232,23 @@ dlls() {
   for arch in $ARCHES; do
     mkdir -p "$out/$arch"
     if [ "$arch" = arm64x ]; then
-      arm64ec-w64-mingw32-clang $CFLAGS_COMMON -DDDI_HYBRID=1 -c "$HERE/src/dd_directinput.c" -o "$tmp/ddi-arm64ec.o"
-      aarch64-w64-mingw32-clang $CFLAGS_COMMON -DDDI_HYBRID=1 -c "$HERE/src/dd_directinput.c" -o "$tmp/ddi-aarch64.o"
+      arm64ec-w64-mingw32-clang $CFLAGS_COMMON -DDDC_HYBRID=1 -c "$HERE/src/dd_directcontroller.c" -o "$tmp/ddc-arm64ec.o"
+      aarch64-w64-mingw32-clang $CFLAGS_COMMON -DDDC_HYBRID=1 -c "$HERE/src/dd_directcontroller.c" -o "$tmp/ddc-aarch64.o"
       arm64ec-w64-mingw32-clang $CFLAGS_COMMON -c "$HERE/src/notls.c" -o "$tmp/notls-arm64ec.o"
       aarch64-w64-mingw32-clang $CFLAGS_COMMON -c "$HERE/src/notls.c" -o "$tmp/notls-aarch64.o"
       native_link_inputs "$tmp" >"$tmp/native-inputs"
       for name in $DLLS; do
-        link_arm64x "$out/$arch/$name.dll" "$HERE/def/$name.def" "$tmp/ddi-arm64ec.o" "$tmp/ddi-aarch64.o" "$tmp/native-inputs" \
+        link_arm64x "$out/$arch/$name.dll" "$HERE/def/$name.def" "$tmp/ddc-arm64ec.o" "$tmp/ddc-aarch64.o" "$tmp/native-inputs" \
           "$tmp/notls-arm64ec.o" "$tmp/notls-aarch64.o" "$(version_res "$arch" "$name" "$tmp")"
         check_dll "$arch" "$name" "$out/$arch/$name.dll"
       done
       continue
     fi
     # i386: SSE2 so a full fence is mfence
-    i686-w64-mingw32-clang $CFLAGS_COMMON -msse2 -mfpmath=sse -c "$HERE/src/dd_directinput.c" -o "$tmp/ddi-i386.o"
+    i686-w64-mingw32-clang $CFLAGS_COMMON -msse2 -mfpmath=sse -c "$HERE/src/dd_directcontroller.c" -o "$tmp/ddc-i386.o"
     for name in $DLLS; do
       def="$(def_for "$arch" "$name" "$tmp")"
-      i686-w64-mingw32-clang -shared -s -Wl,--no-insert-timestamp -Wl,--kill-at -o "$out/$arch/$name.dll" "$tmp/ddi-i386.o" \
+      i686-w64-mingw32-clang -shared -s -Wl,--no-insert-timestamp -Wl,--kill-at -o "$out/$arch/$name.dll" "$tmp/ddc-i386.o" \
         "$(version_res "$arch" "$name" "$tmp")" "$def" -lkernel32
       check_dll "$arch" "$name" "$out/$arch/$name.dll"
     done

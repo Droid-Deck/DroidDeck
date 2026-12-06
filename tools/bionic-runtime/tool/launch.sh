@@ -427,49 +427,49 @@ elif [ -L "$S/ddraw_.dll" ] || [ -e "$S/ddraw_.dll" ]; then
   echo "$(date +%H:%M:%S) D7VK off: Wine's ddraw again"
 fi
 
-# dd-directinput: a game set to start without Steam reads the controller through dd-directinput's XInput DLLs
-# (bionic/dd-directinput), which answer from the pad state DroidDeck keeps in each ring file instead of the queue
+# dd-directcontroller: a game set to start without Steam reads the controller through dd-directcontroller's XInput DLLs
+# (bionic/dd-directcontroller), which answer from the pad state DroidDeck keeps in each ring file instead of the queue
 # of HID reports Wine's xinput reads (a game that reads slower than the pad reports kept moving after the stick
 # was let go). They go into the prefix as copies, never through the links to this tool's builtins, with Wine's
-# xinput1_4 beside them as dd-directinput-wine-xinput.dll for rumble and pass-through. The mode file next to the
-# controller folder (DD_DIRECTINPUT_CONTROL, '1' direct / '0' pass-through to Wine's xinput) is read by the DLLs
-# while the game runs, so DroidDeck can switch it live; it starts as DD_DIRECTINPUT says (0 = pass-through). A game
+# xinput1_4 beside them as dd-directcontroller-wine-xinput.dll for rumble and pass-through. The mode file next to the
+# controller folder (DD_DIRECTCONTROLLER_CONTROL, '1' direct / '0' pass-through to Wine's xinput) is read by the DLLs
+# while the game runs, so DroidDeck can switch it live; it starts as DD_DIRECTCONTROLLER says (0 = pass-through). A game
 # no longer set to start without Steam gets Wine's links back.
-DDI=$TOOL/bionic/dd-directinput
-ddi_names="xinput1_1 xinput1_2 xinput1_3 xinput1_4 xinput9_1_0 xinputuap"
-ddi_put() { # src dst: dst becomes a copy of src; a link there is removed first, so the file it names stays as it was
+DDC=$TOOL/bionic/dd-directcontroller
+ddc_names="xinput1_1 xinput1_2 xinput1_3 xinput1_4 xinput9_1_0 xinputuap"
+ddc_put() { # src dst: dst becomes a copy of src; a link there is removed first, so the file it names stays as it was
   [ ! -L "$2" ] && cmp -s "$1" "$2" && return 0
   rm -f "$2" && cp "$1" "$2"
 }
-ddi_ours() { [ -f "$1" ] && [ ! -L "$1" ] && grep -qF "dd-directinput: " "$1"; }
-DDW=$COMPAT/pfx/drive_c/windows
-if on "${DROIDDECK_NO_STEAM:-}" && [ -d "$DDI/arm64x" ] && [ -d "$DDI/i386" ]; then
+ddc_ours() { [ -f "$1" ] && [ ! -L "$1" ] && grep -qF "dd-directcontroller: " "$1"; }
+DDCW=$COMPAT/pfx/drive_c/windows
+if on "${DROIDDECK_NO_STEAM:-}" && [ -d "$DDC/arm64x" ] && [ -d "$DDC/i386" ]; then
   for a in arm64x:system32:aarch64-windows i386:syswow64:i386-windows; do
-    src=$DDI/${a%%:*}; rest=${a#*:}; dir=$DDW/${rest%%:*}; wine=$F/lib/wine/${rest#*:}
+    src=$DDC/${a%%:*}; rest=${a#*:}; dir=$DDCW/${rest%%:*}; wine=$F/lib/wine/${rest#*:}
     [ -d "$dir" ] || continue
-    for n in $ddi_names; do ddi_put "$src/$n.dll" "$dir/$n.dll"; done
-    ddi_put "$wine/xinput1_4.dll" "$dir/dd-directinput-wine-xinput.dll"
+    for n in $ddc_names; do ddc_put "$src/$n.dll" "$dir/$n.dll"; done
+    ddc_put "$wine/xinput1_4.dll" "$dir/dd-directcontroller-wine-xinput.dll"
   done
   export WINEDLLOVERRIDES="$WINEDLLOVERRIDES;xinput1_1,xinput1_2,xinput1_3,xinput1_4,xinput9_1_0,xinputuap=n,b"
-  ddi_mode=1 ddi_name=direct
-  [ "${DD_DIRECTINPUT:-1}" = 0 ] && ddi_mode=0 ddi_name=pass-through
-  if [ -n "${FAKE_EVDEV_DIR:-}" ] && echo "$ddi_mode" > "${FAKE_EVDEV_DIR%/*}/dd-directinput.mode"; then
-    export DD_DIRECTINPUT_CONTROL="${FAKE_EVDEV_DIR%/*}/dd-directinput.mode"
+  ddc_mode=1 ddc_name=direct
+  [ "${DD_DIRECTCONTROLLER:-1}" = 0 ] && ddc_mode=0 ddc_name=pass-through
+  if [ -n "${FAKE_EVDEV_DIR:-}" ] && echo "$ddc_mode" > "${FAKE_EVDEV_DIR%/*}/dd-directcontroller.mode"; then
+    export DD_DIRECTCONTROLLER_CONTROL="${FAKE_EVDEV_DIR%/*}/dd-directcontroller.mode"
   else
-    ddi_name="direct (no mode file)"
+    ddc_name="direct (no mode file)"
   fi
-  echo "$(date +%H:%M:%S) dd-directinput on (starts $ddi_name)"
+  echo "$(date +%H:%M:%S) dd-directcontroller on (starts $ddc_name)"
 else
   back=0
   for a in system32:aarch64-windows syswow64:i386-windows; do
-    dir=$DDW/${a%%:*}; wine=$F/lib/wine/${a#*:}
-    for n in $ddi_names; do
-      ddi_ours "$dir/$n.dll" || continue
+    dir=$DDCW/${a%%:*}; wine=$F/lib/wine/${a#*:}
+    for n in $ddc_names; do
+      ddc_ours "$dir/$n.dll" || continue
       rm -f "$dir/$n.dll" && ln -s "$wine/$n.dll" "$dir/$n.dll" && back=$((back + 1))
     done
-    rm -f "$dir/dd-directinput-wine-xinput.dll"
+    rm -f "$dir/dd-directcontroller-wine-xinput.dll"
   done
-  [ $back -gt 0 ] && echo "$(date +%H:%M:%S) dd-directinput off: Wine's xinput again"
+  [ $back -gt 0 ] && echo "$(date +%H:%M:%S) dd-directcontroller off: Wine's xinput again"
 fi
 # A Windows path (an Xbox game on its own drive letter) starts in the folder Steam gave.
 case "$EXE" in [A-Za-z]:[\\/]*) ;; *) cd "$(dirname "$EXE")" || exit 1 ;; esac

@@ -240,11 +240,11 @@ cp "$WORK/FEX/system32/"*.dll "$T/files/runtime/fex/aarch64-windows/"
 install -m 755 "$HERE/tool/proton" "$T/proton"
 install -m 755 "$HERE/tool/launch.sh" "$T/bionic/launch.sh"
 cp "$HERE/tool/desktop.reg" "$HERE/tool/Xdefaults" "$T/bionic/"
-# dd-directinput: the XInput DLLs launch.sh puts in the prefix of a game set to start without Steam, and the
+# dd-directcontroller: the XInput DLLs launch.sh puts in the prefix of a game set to start without Steam, and the
 # host test of their ring reader
-"$HERE/dd-directinput/build.sh" host "$WORK/dd-directinput-host"
-"$WORK/dd-directinput-host/host_test"
-"$HERE/dd-directinput/build.sh" dlls "$T/bionic/dd-directinput"
+"$HERE/dd-directcontroller/build.sh" host "$WORK/dd-directcontroller-host"
+"$WORK/dd-directcontroller-host/host_test"
+"$HERE/dd-directcontroller/build.sh" dlls "$T/bionic/dd-directcontroller"
 cp "$HERE/tool/toolmanifest.vdf" "$T/"
 # The name Steam registers the tool under ends in -Proton: Steam maps Windows save folders (WinAppDataLocal, WinMyDocuments
 # ...) into compatdata/<app>/pfx only for tools whose name contains "proton" (a case-insensitive search in

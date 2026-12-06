@@ -414,9 +414,9 @@ class DrawerActions(
     val unfoldedControls: Boolean? = null,
     val adaptiveSticks: Boolean? = null,
     val onAdaptiveSticks: (Boolean) -> Unit = {},
-    /** dd-directinput's mode for the running game; null = the game does not use it. */
-    val directInput: Boolean? = null,
-    val onDirectInput: (Boolean) -> Unit = {},
+    /** dd-directcontroller's mode for the running game; null = the game does not use it. */
+    val directController: Boolean? = null,
+    val onDirectController: (Boolean) -> Unit = {},
     val showFloatingSteamControls: Boolean = false,
     val oscRearButtons: Boolean = false,
     val oscTrackpads: Boolean = false,
@@ -795,12 +795,12 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
     val rumbleLabel = stringResource(R.string.ctrl_rumble)
     val airTriggers = a.airTriggers
     val airTriggersLabel = stringResource(R.string.air_triggers_title)
-    val directInputLabel = stringResource(R.string.ctrl_direct_input)
-    if (a.padType != null || c != null || airTriggers != null || a.directInput != null) SettingsGroup(
+    val directControllerLabel = stringResource(R.string.ctrl_direct_controller)
+    if (a.padType != null || c != null || airTriggers != null || a.directController != null) SettingsGroup(
         stringResource(R.string.input_device_settings), key = "controller-pad", tag = padTag,
         detail = summary(a.padType?.let { padTypes.labelOf(it) }, c?.let { "$rumbleLabel ${if (it.rumble) on else off}" },
             airTriggers?.let { "$airTriggersLabel ${if (it.enabled) on else off}" },
-            a.directInput?.let { "$directInputLabel ${if (it) on else off}" }),
+            a.directController?.let { "$directControllerLabel ${if (it) on else off}" }),
     ) {
         a.padType?.let { type ->
             ChoiceRow(host, "pad-type", stringResource(R.string.input_virtual_controller), stringResource(R.string.input_virtual_controller_hint),
@@ -809,8 +809,8 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
         c?.let {
             ToggleRow(host, "rumble", rumbleLabel, null, it.rumble, chipModifier = track("rumble"), onChange = a.onRumble)
         }
-        a.directInput?.let {
-            ToggleRow(host, "direct-input", directInputLabel, null, it, chipModifier = track("direct-input"), onChange = a.onDirectInput)
+        a.directController?.let {
+            ToggleRow(host, "direct-controller", directControllerLabel, null, it, chipModifier = track("direct-controller"), onChange = a.onDirectController)
         }
         airTriggers?.let {
             ActionRow(airTriggersLabel, if (it.enabled) on else off, stringResource(R.string.air_triggers_open), onAirTriggers,

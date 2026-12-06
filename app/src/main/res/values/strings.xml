@@ -1505,7 +1505,7 @@
     <string name="ctrl_size">Button size</string>
     <string name="ctrl_adaptive">Adaptive sticks</string>
     <string name="ctrl_rumble">Game vibration</string>
-    <string name="ctrl_direct_input">Direct input</string>
+    <string name="ctrl_direct_controller">Direct controller</string>
     <string name="air_triggers_title">Redmagic Air Triggers</string>
     <string name="air_triggers_open">Open</string>
     <string name="air_triggers_use">Use Air Triggers</string>

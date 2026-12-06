@@ -185,7 +185,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var unfoldedControls by mutableStateOf(false)
     private var unfoldedControlsWithController by mutableStateOf(false)
     private var adaptiveSticks by mutableStateOf<Boolean?>(null)
-    private var directInput by mutableStateOf<Boolean?>(null)
+    private var directController by mutableStateOf<Boolean?>(null)
     private var quickButtons by mutableStateOf<Map<InputCommand, Boolean>>(emptyMap())
     private var picturePosition by mutableStateOf("center")
 
@@ -587,7 +587,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             drawerLayerOpen = false
             drawerPinned = false
             if (value) {
-                directInput = com.droiddeck.launcher.session.DirectInputSwitch.state(this)
+                directController = com.droiddeck.launcher.session.DirectControllerSwitch.state(this)
                 releaseHeldKeys()
                 drawerXr = com.droiddeck.launcher.session.xr.XrPanels.showMenu()
                 drawerDocked = !drawerXr && dockDrawer() && openDockedMenu()
@@ -2142,10 +2142,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 primaryInputLayout?.let { com.droiddeck.launcher.input.InputLibraries.setAdaptiveSticks(this@SessionActivity, it.id, on) }
                 refreshInputProfile()
             },
-            directInput = directInput,
-            onDirectInput = { on ->
-                com.droiddeck.launcher.session.DirectInputSwitch.set(this@SessionActivity, on)
-                directInput = on
+            directController = directController,
+            onDirectController = { on ->
+                com.droiddeck.launcher.session.DirectControllerSwitch.set(this@SessionActivity, on)
+                directController = on
             },
             showFloatingSteamControls = SessionState.mode == SessionService.MODE_STEAM && SessionState.deckPad && unfoldedPanel == null &&
                 oscMode != SessionPrefs.OSC_NEVER && oscMode != SessionPrefs.OSC_STEAM_QAM &&
