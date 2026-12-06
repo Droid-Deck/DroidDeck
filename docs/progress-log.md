@@ -29,6 +29,15 @@ the timeline, then lessons and backlog. Companion to the README (what the app *d
   the change). Installed on the Red Magic 12-05 18:30 EST (user: "install it"): `DroidDeck-upscale-rm12-9aa10e10-pubg.apk`,
   sha256 `26d315a4...`, installed hash == staged, debuggable, crash buffer empty. No game run yet (user: "no
   cyberpunk yet"). Proof level: installed, not device-tested.
+- **Test games + engine round (user 12-05 ~19:5x EST: "test each upscale, record metrics and acquire screenshots"):**
+  user installed Hi-Fi RUSH (DLSS + XeSS files) and Hellblade: Senua's Sacrifice (DLSS file) from DroidDeck's Xbox
+  store and ran both on DroidDeck-Bionic r104 (upscaler was off then). Set: Hellblade (game id 3789431815) mode
+  `dlss`, Hi-Fi RUSH (3167215550) mode `fsr` (XeSS route), engine `fsr4_1_full_npu`, log on; settings backup
+  `/root/src/npu-rm/game-environment.json.bak-1205e`. Plan per game: enable DLSS/XeSS in the game's options, then
+  `engine-round.sh` (live switch: off, fsr3_gpu, xess3_gpu, sgsr2_gpu, Lite GPU/NPU, Full GPU/NPU, NPU sync) with fps,
+  GPU/NPU ms, GPU load, temperatures and 2 screenshots per engine (phone Download/upscaler-test-20261205), then a
+  relaunch with `DROIDDECK_UPSCALE_NPU_CPU_WAIT=1` for the NPU engines. Resume: rerun the round on a running game;
+  restore settings from the backup at the end.
 - **Resume point:** if the session dies, check the two runs above; `bash /root/src/npu-rm/sign-stage.sh <build run>
   f80d581e` (temp key dir must exist; delete it after signing). Rollback = `/sdcard/Download/DroidDeck-0.7.11-pubg-rollback.apk`
   or the pulled Preview APK `/root/src/npu-rm/installed/now-1745.apk` (`adb install -r`).
