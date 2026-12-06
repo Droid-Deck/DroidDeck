@@ -1359,6 +1359,12 @@ case $mode in
           && echo "== scaling: applied the client's saved scaling filter $filter"
         return 0
       }
+      android_touch_mode() {
+        [ -n "$app" ] || return 0
+        case " ${DD_ANDROID_APP_IDS:-} " in
+          *" $app "*) xprop -root -f STEAM_TOUCH_CLICK_MODE 32c -set STEAM_TOUCH_CLICK_MODE 4 ;;
+        esac
+      }
       tmode= app= prev=
       while read -r line; do
         case $line in
@@ -1367,12 +1373,14 @@ case $mode in
             [ "$pv" = "$tmode" ] && continue
             tmode=$pv
             echo "== touch mode: $tmode (focused app ${app:-?}) at $(date +%T)"
+            [ "$tmode" = 4 ] || android_touch_mode
             ;;
           GAMESCOPE_FOCUSED_APP*)
             prop_value "$line" none
             if [ "$pv" != "$app" ]; then
               app=$pv
               echo "== focused app: $app (touch mode ${tmode:-unset}) at $(date +%T)"
+              [ "$tmode" = 4 ] || android_touch_mode
               if [ -n "${DD_LAUNCH_DIR:-}" ]; then
                 printf '%s\n' "$app" > "$DD_LAUNCH_DIR/steam-focused-app.tmp" && mv -f "$DD_LAUNCH_DIR/steam-focused-app.tmp" "$DD_LAUNCH_DIR/steam-focused-app"
               fi

@@ -13,7 +13,8 @@ case "${1:-}" in
     ''|*[!a-zA-Z0-9_.]*) fail "This shortcut has no valid Android app." ;;
 esac
 package=$1
-command -v scrcpy >/dev/null && command -v adb >/dev/null ||
+export SCRCPY_SERVER_PATH=/usr/share/droiddeck/scrcpy-server.jar
+command -v scrcpy >/dev/null && command -v adb >/dev/null && [ -r "$SCRCPY_SERVER_PATH" ] ||
     fail "Update the DroidDeck Linux runtime to launch Android apps."
 
 serial=${DD_ANDROID_ADB_SERIAL:-}
@@ -43,6 +44,6 @@ connected || connected ||
 export SDL_VIDEODRIVER=x11
 # Android plays audio on the handheld. Capturing it here would feed it back into Android again.
 scrcpy --serial "$serial" --new-display=1280x720/240 --start-app="$package" \
-    --window-title="Android app" --no-vd-system-decorations --no-clipboard-autosync \
+    --window-title="Android app" --no-vd-system-decorations --no-clipboard-autosync --no-mouse-hover \
     --mouse-bind=----:---- --gamepad=uhid --no-audio --max-fps=60 9>&- ||
     fail "The Android app window closed unexpectedly. Try launching it again."
