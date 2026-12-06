@@ -43,6 +43,8 @@ uint32_t fge_pacer_plan(uint32_t multiplier, int64_t period_ns, int64_t vsync_ns
 void fge_pacer_completed(int64_t issue_ns, int64_t done_ns);
 void fge_pacer_shown(int64_t planned_ns, int64_t shown_ns);
 void fge_pacer_reset(void);
+/* The last fge_pacer_plan's generated frames skipped and whether it held B one vsync for an early game frame. */
+void fge_pacer_last(uint32_t *skipped, int *held);
 void fge_telemetry(float *accepted, float *source_rate, float *thermal);
 const char *fge_engine_name(int kind);
 const char *fge_build_info(void);
