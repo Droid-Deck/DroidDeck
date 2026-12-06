@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -105,7 +106,13 @@ char *const *dd_webhelper_argv(const char *path, char *const argv[], char *const
   if (!is_webhelper_browser(path, argv)) return chromium_argv(path, argv, envp);
   const char *spec = getenv("DD_WEBHELPER_ARGS");
   if (!spec || !*spec) spec = WEBHELPER_DEFAULT;
-  if (!strcmp(spec, "stock")) return argv;
+  const char *trace = getenv("DD_WEBHELPER_TRACE");
+  int tracing = trace && !strcmp(trace, "1");
+  if (tracing) fprintf(stderr, "[DroidDeck webhelper] matched path=%s args=%s\\n", path, spec);
+  if (!strcmp(spec, "stock")) {
+    if (tracing) fprintf(stderr, "[DroidDeck webhelper] unchanged=stock\\n");
+    return argv;
+  }
 
   int argc = 0;
   while (argv[argc]) argc++;
@@ -145,5 +152,6 @@ char *const *dd_webhelper_argv(const char *path, char *const argv[], char *const
   if (enable && (flag = malloc(strlen(enable) + 19))) out[n++] = strcat(strcpy(flag, "--enable-features="), enable);
   if (disable && (flag = malloc(strlen(disable) + 20))) out[n++] = strcat(strcpy(flag, "--disable-features="), disable);
   out[n] = NULL;
+  if (tracing) fprintf(stderr, "[DroidDeck webhelper] applied=1\\n");
   return out;
 }
