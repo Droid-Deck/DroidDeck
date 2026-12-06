@@ -313,16 +313,20 @@ class GuestWorker127 : GuestWorker()
 /** The pool of [GuestWorker] processes, and the socket guests ask it through (`droiddeck-spawn`). */
 object GuestWorkers {
     private const val TAG = "GuestWorkers"
+    private const val BASH_ENV_VAR = "DDH_BASH_ENV"
     /**
      * The start of a handoff's guest shell: the program's fds again at their numbers, from the worker's
      * copies (GuestWorker.FDMAP_VAR), before anything else runs; the copies closed. One thread here,
      * so nothing else can close a number in between. A copy the hook closed first (another handoff
      * table) is skipped; the walk does not depend on IFS and uses only DDH_ names, which it unsets.
+     * The program's BASH_ENV comes as BASH_ENV_VAR and is exported again only for the program, so no
+     * startup file runs before the fds are in place or redefines what this uses.
      */
     private const val FDMAP_SHELL =
         "DDH_R=\${${GuestWorker.FDMAP_VAR}-}; while [ -n \"\$DDH_R\" ]; do DDH_M=\${DDH_R%% *}; DDH_N=\${DDH_R#\"\$DDH_M\"}; " +
-            "DDH_R=\${DDH_N# }; if { true >&\${DDH_M%%:*}; } 2>/dev/null; then " +
-            "eval \"exec \${DDH_M#*:}>&\${DDH_M%%:*} \${DDH_M%%:*}>&-\"; fi; done; unset DDH_R DDH_M DDH_N ${GuestWorker.FDMAP_VAR}; "
+            "DDH_R=\${DDH_N# }; if { builtin true >&\${DDH_M%%:*}; } 2>/dev/null; then " +
+            "eval \"exec \${DDH_M#*:}>&\${DDH_M%%:*} \${DDH_M%%:*}>&-\"; fi; done; unset DDH_R DDH_M DDH_N ${GuestWorker.FDMAP_VAR}; " +
+            "if [ -n \"\${$BASH_ENV_VAR+x}\" ]; then export BASH_ENV=\"\$$BASH_ENV_VAR\"; unset $BASH_ENV_VAR; fi; "
     private val classes: List<Class<out GuestWorker>> = listOf(
         GuestWorker0::class.java, GuestWorker1::class.java, GuestWorker2::class.java,
         GuestWorker3::class.java, GuestWorker4::class.java, GuestWorker5::class.java,
@@ -915,6 +919,7 @@ object GuestWorkers {
                 listOf("-c", "${FDMAP_SHELL}unset DDH_WRAPPER; cd -- \"\$1\" 2>/dev/null; shift; exec \"\$@\"", "droiddeck-spawn", cwd) + argv
             }
             env[GuestWorker.FDMAP_VAR] = ""
+            env.remove("BASH_ENV")?.let { env[BASH_ENV_VAR] = it }
             val command = NativeGuest.command(root, shell, args)
             env["DDNATV_REAL_EXE"] = File(root, shell.removePrefix("/")).path
             // The hook restores these in the program (tools/nativeguest/hook/handoff.c).
