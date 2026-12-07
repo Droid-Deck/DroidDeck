@@ -124,20 +124,26 @@ def is_inno_setup(path):
 
 STORE_LAUNCHER = ".droiddeck-launch.bat"
 STORE_SIDECAR = ".droiddeck-store.json"
+EPIC_ARGS = ".droiddeck-epic-args"
+
+
+def store_sidecar(exe):
+    if os.path.basename(exe).lower() != STORE_LAUNCHER:
+        return None
+    try:
+        with open(os.path.join(os.path.dirname(exe), STORE_SIDECAR), encoding="utf-8") as source:
+            sidecar = json.load(source)
+    except (OSError, ValueError):
+        return None
+    return sidecar if isinstance(sidecar, dict) else None
 
 
 def store_game_exe(exe):
-    if os.path.basename(exe).lower() != STORE_LAUNCHER:
-        return exe
-    folder = os.path.dirname(exe)
-    try:
-        with open(os.path.join(folder, STORE_SIDECAR), encoding="utf-8") as source:
-            sidecar = json.load(source)
-    except (OSError, ValueError):
-        return exe
-    target = sidecar.get("exe") if isinstance(sidecar, dict) else None
+    sidecar = store_sidecar(exe)
+    target = sidecar.get("exe") if sidecar else None
     if not isinstance(target, str) or not target.strip() or "\0" in target:
         return exe
+    folder = os.path.dirname(exe)
     normalized = target.replace("\\", "/")
     if ":" in normalized or normalized.startswith("/") or ".." in normalized.split("/"):
         return exe
@@ -154,6 +160,16 @@ def store_game_exe(exe):
     except ValueError:
         return exe
     return candidate
+
+
+def store_game_args(exe):
+    sidecar = store_sidecar(exe)
+    if not sidecar:
+        return []
+    if sidecar.get("store") == "epic" and os.path.isfile(os.path.join(os.path.dirname(exe), EPIC_ARGS)):
+        return []
+    raw = sidecar.get("args")
+    return [arg for arg in raw if isinstance(arg, str)] if isinstance(raw, list) else []
 
 
 def game_files(exe):
@@ -211,6 +227,7 @@ def xbox_identity(exe):
 class Game:
 
     def __init__(self, exe, args, app_id=""):
+        self.sidecar_args = store_game_args(exe)
         exe = store_game_exe(exe)
         self.exe = exe
         self.args = args
@@ -324,7 +341,7 @@ def playstation_pc_sdk_x87(game):
 @fix
 def arkham_origins_d3d9(game):
     if (game.app_id == "209000" or game.stem == "batmanorigins") and not any(
-        re.fullmatch(r"[-/]?d3d(?:9|10|11)", a, re.IGNORECASE) for a in game.args
+        re.fullmatch(r"[-/]?d3d(?:9|10|11)", a, re.IGNORECASE) for a in (*game.args, *game.sidecar_args)
     ):
         return {}, ["-d3d9"], "Batman: Arkham Origins: DirectX 9 renderer (D3D11 requests an R32G32B32_FLOAT texture unsupported by the driver)"
 
