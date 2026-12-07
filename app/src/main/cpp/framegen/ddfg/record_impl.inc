@@ -7,24 +7,63 @@ FrameGen::~FrameGen() { (void)destroy(); }
 static bool makeUbo(const ddfg::DeviceDispatch* dd, VkDevice dev,
                     const VkPhysicalDeviceMemoryProperties& mp,
                     VkDeviceSize size, VkBuffer& buf, VkDeviceMemory& mem, void*& ptr) {
+    buf = VK_NULL_HANDLE;
+    mem = VK_NULL_HANDLE;
+    ptr = nullptr;
     VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     bi.size = size; bi.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT; bi.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    if (dd->CreateBuffer(dev, &bi, nullptr, &buf) != VK_SUCCESS) return false;
-    VkMemoryRequirements mr; dd->GetBufferMemoryRequirements(dev, buf, &mr);
-    uint32_t idx = 0; VkMemoryPropertyFlags want = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-    for (uint32_t i = 0; i < mp.memoryTypeCount; ++i)
-        if ((mr.memoryTypeBits & (1u<<i)) && (mp.memoryTypes[i].propertyFlags & want) == want) { idx = i; break; }
-    VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO}; ai.allocationSize = mr.size; ai.memoryTypeIndex = idx;
-    if (dd->AllocateMemory(dev, &ai, nullptr, &mem) != VK_SUCCESS) return false;
-    if (dd->BindBufferMemory(dev, buf, mem, 0) != VK_SUCCESS) return false;
-    return dd->MapMemory(dev, mem, 0, size, 0, &ptr) == VK_SUCCESS;
+    if (dd->CreateBuffer(dev, &bi, nullptr, &buf) != VK_SUCCESS) {
+        buf = VK_NULL_HANDLE;
+        return false;
+    }
+    VkMemoryRequirements mr{};
+    dd->GetBufferMemoryRequirements(dev, buf, &mr);
+    uint32_t idx = mp.memoryTypeCount;
+    const VkMemoryPropertyFlags want = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    for (uint32_t i = 0; i < mp.memoryTypeCount; ++i) {
+        if ((mr.memoryTypeBits & (1u << i)) && (mp.memoryTypes[i].propertyFlags & want) == want) {
+            idx = i;
+            break;
+        }
+    }
+    if (idx == mp.memoryTypeCount) {
+        dd->DestroyBuffer(dev, buf, nullptr);
+        buf = VK_NULL_HANDLE;
+        return false;
+    }
+    VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    ai.allocationSize = mr.size; ai.memoryTypeIndex = idx;
+    if (dd->AllocateMemory(dev, &ai, nullptr, &mem) != VK_SUCCESS) {
+        dd->DestroyBuffer(dev, buf, nullptr);
+        buf = VK_NULL_HANDLE;
+        mem = VK_NULL_HANDLE;
+        return false;
+    }
+    if (dd->BindBufferMemory(dev, buf, mem, 0) != VK_SUCCESS) {
+        dd->FreeMemory(dev, mem, nullptr);
+        dd->DestroyBuffer(dev, buf, nullptr);
+        buf = VK_NULL_HANDLE;
+        mem = VK_NULL_HANDLE;
+        return false;
+    }
+    if (dd->MapMemory(dev, mem, 0, size, 0, &ptr) != VK_SUCCESS) {
+        dd->FreeMemory(dev, mem, nullptr);
+        dd->DestroyBuffer(dev, buf, nullptr);
+        buf = VK_NULL_HANDLE;
+        mem = VK_NULL_HANDLE;
+        ptr = nullptr;
+        return false;
+    }
+    return true;
 }
 
 static VkDescriptorSet allocSet(const ddfg::DeviceDispatch* dd, VkDevice dev,
                                 VkDescriptorPool pool, VkDescriptorSetLayout layout) {
     VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     ai.descriptorPool = pool; ai.descriptorSetCount = 1; ai.pSetLayouts = &layout;
-    VkDescriptorSet s = VK_NULL_HANDLE; dd->AllocateDescriptorSets(dev, &ai, &s); return s;
+    VkDescriptorSet s = VK_NULL_HANDLE;
+    if (dd->AllocateDescriptorSets(dev, &ai, &s) != VK_SUCCESS) return VK_NULL_HANDLE;
+    return s;
 }
 
 static void wImg(const ddfg::DeviceDispatch* dd, VkDevice dev, VkDescriptorSet set, uint32_t binding,
