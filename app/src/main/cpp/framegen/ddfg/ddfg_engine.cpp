@@ -118,19 +118,35 @@ void Engine::configure(uint32_t multiplier, uint32_t targetFps, float refreshHz,
     const float budgetFps = targetFps ? (float)targetFps : (refreshHz > 1.0f ? refreshHz : 60.0f);
     const float candidateBudgetMs = std::clamp(1000.0f / budgetFps, 4.0f, 50.0f);
     const int previousActivePreset = activePreset_;
-    if (!fg_.configure(effective) || (fg_.valid() == false && builtW_ != 0 && builtH_ != 0)) {
-        DDFG_LOGE("configure failed; retaining active preset=%d for retry", previousActivePreset);
+    if (!fg_.configure(effective) || (!fg_.valid() && builtW_ != 0 && builtH_ != 0)) {
+        pendingRequested_ = requested;
+        pendingEffectivePreset_ = candidatePreset;
+        pendingFrameBudgetMs_ = candidateBudgetMs;
+        configPending_ = true;
+        DDFG_LOGE("configure failed; retaining requested configuration for retry (active preset=%d)", previousActivePreset);
         return;
     }
 
     cfg_ = requested;
     activePreset_ = candidatePreset;
     if (requested.perfPreset == 3) frameBudgetMs_ = candidateBudgetMs;
+    configPending_ = false;
     DDFG_LOGI("configured preset=%d (requested=%d)", activePreset_, requested.perfPreset);
 }
 
 bool Engine::prepare(uint32_t w, uint32_t h, VkFormat fmt) {
     if (unavailable_ || w == 0 || h == 0 || fmt == VK_FORMAT_UNDEFINED) return false;
+    if (configPending_) {
+        Config effective = pendingRequested_;
+        effective.perfPreset = pendingEffectivePreset_;
+        if (!fg_.configure(effective)) return false;
+        cfg_ = pendingRequested_;
+        activePreset_ = pendingEffectivePreset_;
+        if (cfg_.perfPreset == 3) frameBudgetMs_ = pendingFrameBudgetMs_;
+        configPending_ = false;
+        DDFG_LOGI("configuration retry succeeded (active preset=%d, requested=%d)",
+                  activePreset_, cfg_.perfPreset);
+    }
     updateGpuTiming();
     if (builtW_ == w && builtH_ == h && builtFmt_ == fmt && fg_.valid()) return true;
 
@@ -320,10 +336,12 @@ void Engine::updateGpuTiming() {
                 DDFG_LOGI("auto preset: gpu=%.2fms avg budget=%.2fms -> preset=%d",
                           gpuMsAverage_, frameBudgetMs_, activePreset_);
             } else {
-                // Avoid rebuilding the same preset on every valid timing sample.
-                // Require a fresh hysteresis window before attempting again.
+                pendingRequested_ = cfg_;
+                pendingEffectivePreset_ = nextPreset;
+                pendingFrameBudgetMs_ = frameBudgetMs_;
+                configPending_ = true;
                 overBudgetSamples_ = underBudgetSamples_ = 0;
-                DDFG_LOGE("auto preset: rebuild to preset=%d failed; retaining preset=%d; retry after fresh sample window",
+                DDFG_LOGE("auto preset: rebuild to preset=%d failed; retaining preset=%d; retrying configuration",
                           nextPreset, activePreset_);
             }
         }
