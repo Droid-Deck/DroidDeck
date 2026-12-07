@@ -315,7 +315,7 @@ void Engine::reset() {
 uint32_t Engine::memType(uint32_t bits, VkMemoryPropertyFlags props) const {
     for (uint32_t i = 0; i < memProps_.memoryTypeCount; i++)
         if ((bits & (1u << i)) && (memProps_.memoryTypes[i].propertyFlags & props) == props) return i;
-    return UINT32_MAX;
+    return ~uint32_t{0};
 }
 
 bool Engine::makeSlot(Slot& s, uint32_t w, uint32_t h, VkFormat fmt) {
@@ -330,7 +330,7 @@ bool Engine::makeSlot(Slot& s, uint32_t w, uint32_t h, VkFormat fmt) {
     VkMemoryRequirements req{};
     dd_.GetImageMemoryRequirements(dev_, s.img, &req);
     const uint32_t type = memType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    if (type == UINT32_MAX) {
+    if (type == ~uint32_t{0}) {
         DDFG_LOGE("native: no compatible device-local memory type for input image");
         destroySlot(s);
         return false;
