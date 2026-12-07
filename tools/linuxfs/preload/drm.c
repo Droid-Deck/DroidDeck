@@ -48,7 +48,16 @@ static int is_kgsl(int fd) {
     if (kgsl_state > 0) kgsl_dev = st.st_rdev;
   }
   pthread_mutex_unlock(&lock);
-  return kgsl_state > 0 && fstat(fd, &st) == 0 && S_ISCHR(st.st_mode) && st.st_rdev == kgsl_dev;
+  if (kgsl_state <= 0 || fstat(fd, &st) != 0 || !S_ISCHR(st.st_mode)) return 0;
+  if (st.st_rdev == kgsl_dev) return 1;
+  /* The device's number is given out at boot: a session restored after a restart finds another one. */
+  struct stat node;
+  const char *standin = getenv("DD_DRM_STANDIN");
+  if ((stat("/dev/kgsl-3d0", &node) != 0 && !(standin && *standin && stat(standin, &node) == 0)) || node.st_rdev != st.st_rdev) return 0;
+  pthread_mutex_lock(&lock);
+  kgsl_dev = node.st_rdev;
+  pthread_mutex_unlock(&lock);
+  return 1;
 }
 
 /* Keep the opt-in separate from GPU detection: manual ICDs must retain native DRM behavior. */
