@@ -31,7 +31,9 @@ object SteamAppInfo {
         known?.let { o ->
             if (!o.optBoolean("miss")) {
                 val cachedType = o.optString("type")
-                if (cachedType.isNotBlank()) return Info(o.optString("name"), o.optJSONArray("depots").strings(), cachedType)
+                val cachedName = o.optString("name")
+                val needsGameTitle = cachedType.equals("game", ignoreCase = true) && cachedName.isBlank()
+                if (cachedType.isNotBlank() && !needsGameTitle) return Info(cachedName, o.optJSONArray("depots").strings(), cachedType)
                 val disk = runCatching { read(appinfo, appId) }.getOrNull()
                 if (disk != null) {
                     o.put("type", disk.type)
@@ -41,7 +43,7 @@ object SteamAppInfo {
                     try { out.write(cache.toString().toByteArray()); cacheFile.finishWrite(out) } catch (e: Exception) { cacheFile.failWrite(out) }
                     return disk
                 }
-                return Info(o.optString("name"), o.optJSONArray("depots").strings())
+                return Info(cachedName, o.optJSONArray("depots").strings(), cachedType)
             }
             if (now - o.optLong("at") < RETRY_AFTER_MS && o.optLong("mtime") == mtime) return null
         }
@@ -71,8 +73,10 @@ object SteamAppInfo {
             val known = cache.optJSONObject(key)
             if (known != null && !known.optBoolean("miss")) {
                 val type = known.optString("type")
-                if (type.isNotBlank()) {
-                    infos[id] = Info(known.optString("name"), known.optJSONArray("depots").strings(), type)
+                val name = known.optString("name")
+                val needsGameTitle = type.equals("game", ignoreCase = true) && name.isBlank()
+                if (type.isNotBlank() && !needsGameTitle) {
+                    infos[id] = Info(name, known.optJSONArray("depots").strings(), type)
                     continue
                 }
                 val disk = runCatching { read(appinfo, id) }.getOrNull()
@@ -81,7 +85,7 @@ object SteamAppInfo {
                     changed = true
                     infos[id] = disk
                 } else {
-                    infos[id] = Info(known.optString("name"), known.optJSONArray("depots").strings(), type)
+                    infos[id] = Info(name, known.optJSONArray("depots").strings(), type)
                 }
                 continue
             }
@@ -101,7 +105,8 @@ object SteamAppInfo {
 
         val needsPics = ids.filter { id ->
             val info = infos[id]
-            (info == null || info.type.isBlank()) && now - (cache.optJSONObject(id.toString())?.optLong("picsAt") ?: 0L) >= RETRY_AFTER_MS
+            (info == null || info.type.isBlank() || (info.type.equals("game", ignoreCase = true) && info.name.isBlank())) &&
+                now - (cache.optJSONObject(id.toString())?.optLong("picsAt") ?: 0L) >= RETRY_AFTER_MS
         }
         if (needsPics.isNotEmpty()) {
             val answers = pics(needsPics)
@@ -144,7 +149,11 @@ object SteamAppInfo {
     internal var pics: (List<Int>) -> Map<Int, Info?>? = { SteamPics.lookup(it) }
 
     fun needLookup(context: Context, appIds: List<Int>): List<Int> {
-        val wanted = appIds.distinct().filter { id -> id > 0 && info(context, id).let { it == null || it.type.isBlank() } }
+        val wanted = appIds.distinct().filter { id ->
+            id > 0 && info(context, id).let {
+                it == null || it.type.isBlank() || (it.type.equals("game", ignoreCase = true) && it.name.isBlank())
+            }
+        }
         if (wanted.isEmpty()) return emptyList()
         val cache = cache(context)
         val now = System.currentTimeMillis()

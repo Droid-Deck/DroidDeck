@@ -110,6 +110,31 @@ class SteamPicsTest {
         assertEquals("hit", SteamAppInfo.state(app, 991232))
     }
 
+    @Test fun aCachedGameWithoutATitleIsRetriedButANonGameIsNot() {
+        val cache = File(app.filesDir, "steam-appinfo.json")
+        val missingAppinfo = File(app.cacheDir, "missing-title-appinfo.vdf")
+        val gameId = 991233
+        val nonGameId = 991234
+        fun seed(id: Int, type: String) {
+            cache.writeText(JSONObject().put(id.toString(), JSONObject()
+                .put("at", 0).put("mtime", missingAppinfo.lastModified())
+                .put("name", "").put("depots", JSONArray()).put("type", type)).toString())
+        }
+        seed(gameId, "game")
+        seed(nonGameId, "dlc")
+        val calls = mutableListOf<List<Int>>()
+        SteamAppInfo.pics = { ids ->
+            calls += ids
+            ids.associateWith { id -> if (id == gameId) SteamAppInfo.Info("Recovered game", emptyList(), "game") else null }
+        }
+
+        val infos = SteamAppInfo.infoBatch(app, listOf(gameId, nonGameId), missingAppinfo)
+
+        assertEquals(listOf(listOf(gameId)), calls)
+        assertEquals("Recovered game", infos[gameId]?.name)
+        assertEquals("dlc", infos[nonGameId]?.type)
+    }
+
     @Test fun noNetworkWhenTheClientsCacheHasTheApp() {
         val file = SteamAppInfo.appinfoFile(app)
         WinCompSourcesTest.writeAppinfo(file, 1145360)

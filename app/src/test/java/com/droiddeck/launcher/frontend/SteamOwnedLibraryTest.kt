@@ -57,6 +57,12 @@ class SteamOwnedLibraryTest {
         assertFalse(steamOwnedCacheShouldInvalidateForIncompleteRefresh("account-a", "account-a", null, setOf(2, 3)))
     }
 
+    @Test fun anIncompleteSnapshotCanUseAnInMemoryCacheWhenSavingFails() {
+        assertTrue(steamOwnedPartialSnapshotUsable(snapshotSaved = true, cachedFallbackAvailable = false))
+        assertTrue(steamOwnedPartialSnapshotUsable(snapshotSaved = false, cachedFallbackAvailable = true))
+        assertFalse(steamOwnedPartialSnapshotUsable(snapshotSaved = false, cachedFallbackAvailable = false))
+    }
+
     @Before fun clearImportBlock() {
         app.getSharedPreferences("steam-owned-library", Context.MODE_PRIVATE).edit().clear().commit()
     }

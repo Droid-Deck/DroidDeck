@@ -328,7 +328,7 @@ object SteamOwnedLibrary {
                 true
             }
         }
-        val cachedSnapshot = metadataIncomplete && cachedSnapshotSaved
+        val cachedSnapshot = metadataIncomplete && steamOwnedPartialSnapshotUsable(cachedSnapshotSaved, usableSaved != null)
         val visibleGames = if (metadataIncomplete) {
             (freshGames + cachedSteamGamesForOwnedIds(usableSaved?.games.orEmpty(), ids)).distinctBy { it.first }.toSteamGames()
         } else freshGames.toSteamGames()
@@ -626,6 +626,9 @@ internal fun ownedLibraryAvailable(
 
 internal fun steamOwnedMetadataIncomplete(info: SteamAppInfo.Info?): Boolean =
     info == null || info.type.isBlank() || (info.type.equals("game", ignoreCase = true) && info.name.isBlank())
+
+internal fun steamOwnedPartialSnapshotUsable(snapshotSaved: Boolean, cachedFallbackAvailable: Boolean): Boolean =
+    snapshotSaved || cachedFallbackAvailable
 
 internal fun steamOwnedCacheShouldInvalidateForIncompleteRefresh(
     cachedSteamId: String?,
