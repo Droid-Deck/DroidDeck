@@ -2414,7 +2414,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK มาจากรันไทม์ PowerVR ของระบบ แพ็กเกจ DXVK อื่นจัดเก็บได้แต่จะไม่ถูกนำไปใช้กับไดรเวอร์นี้</string>
     <string name="gpuinfo_supported">รองรับ</string>
     <string name="gpuinfo_experimental">ทดลอง: ไดรเวอร์เป็นบิลด์ทดสอบ</string>
-    <string name="gpuinfo_a850_experimental">รองรับ Adreno 850 แบบทดลอง: ต้องใช้ไดรเวอร์จอแสดงผลและไดรเวอร์เกมแบบทดลองที่เข้ากันได้ ยังไม่ได้ตรวจสอบบนอุปกรณ์นี้</string>
     <string name="gpuinfo_below_tested">ต่ำกว่าฮาร์ดแวร์ที่ทดสอบแล้ว (Adreno 725 และรุ่นใหม่กว่า): อาจรันไม่ได้</string>
     <string name="gpuinfo_unsupported">ไม่รองรับ: ไม่มีแบ็กเอนด์กราฟิกที่เข้ากันได้สำหรับ GPU นี้</string>
     <string name="gpuinfo_bridge">ทำงานผ่านบริดจ์ Mali บนไดรเวอร์ Vulkan ของเครื่องเอง</string>

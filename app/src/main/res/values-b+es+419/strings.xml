@@ -2535,7 +2535,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK lo proporciona el entorno de ejecución PowerVR del sistema. Se pueden guardar otros paquetes de DXVK, pero no se aplican con este controlador.</string>
     <string name="gpuinfo_supported">Compatible</string>
     <string name="gpuinfo_experimental">Experimental: sus controladores son versiones de prueba</string>
-    <string name="gpuinfo_a850_experimental">Compatibilidad experimental con Adreno 850: requiere controladores experimentales de pantalla y de juegos compatibles; no verificada en este dispositivo</string>
     <string name="gpuinfo_below_tested">Por debajo del hardware probado (Adreno 725 y posteriores): puede que no funcione</string>
     <string name="gpuinfo_unsupported">No compatible: no hay un motor gráfico compatible disponible para esta GPU</string>
     <string name="gpuinfo_bridge">Funciona a través del puente Mali, sobre el controlador Vulkan del propio celular</string>

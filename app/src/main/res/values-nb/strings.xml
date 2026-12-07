@@ -2439,7 +2439,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK leveres av systemets PowerVR-kjøretidsmiljø. Andre DXVK-pakker kan lagres, men blir ikke tatt i bruk med denne driveren.</string>
     <string name="gpuinfo_supported">Støttet</string>
     <string name="gpuinfo_experimental">Eksperimentell: driverne er testbuilder</string>
-    <string name="gpuinfo_a850_experimental">Eksperimentell støtte for Adreno 850: krever kompatible eksperimentelle skjerm- og spilldrivere; ikke bekreftet på denne enheten</string>
     <string name="gpuinfo_below_tested">Under testet maskinvare (Adreno 725 og nyere): den kan ikke kjøre</string>
     <string name="gpuinfo_unsupported">Støttes ikke: ingen kompatibel grafikkbackend er tilgjengelig for denne GPU-en</string>
     <string name="gpuinfo_bridge">Kjører via Mali-broen, på telefonens egen Vulkan-driver</string>
