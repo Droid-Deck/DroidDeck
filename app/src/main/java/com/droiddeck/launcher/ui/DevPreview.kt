@@ -199,7 +199,6 @@ internal fun SessionDrawerPreview(secondScreens: List<SecondScreenDisplay>) {
         secondScreenDisplays = secondScreens,
         selectedSecondScreenDisplay = secondScreens.firstOrNull()?.id ?: -1,
         onSecondScreenDisplay = {},
-        onImportLossless = {},
         onKeyboard = {}, onHardwareKeyboard = {},
         onSteamMenu = if (steam) ({}) else null,
         onQam = if (steam) ({}) else null,

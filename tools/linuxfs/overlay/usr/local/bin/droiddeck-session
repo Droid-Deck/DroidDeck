@@ -11,8 +11,20 @@ if [ "${DD_RAISE_NOFILE:-0}" = 1 ] && [ -z "${DD_INSIDE:-}" ]; then
   unset dd_nofile_was
 fi
 export HOME=${HOME:-/root}
+if grep -qs '/liblse_emu\.so$' /etc/ld.so.preload; then
+  if [ "${LSE_EMU+x}" != x ]; then export LSE_EMU=1; fi
+  # Runtime instruction rewriting is opt-in; the SIGILL emulation path remains available.
+  export LSE_EMU_PATCH=${LSE_EMU_PATCH:-0}
+  [ -n "${DD_DEBUG_DIR:-}" ] && export LSE_EMU_LOG=${LSE_EMU_LOG:-$DD_DEBUG_DIR/lse_emu.log}
+fi
 mode=${1:-desktop}
 shift || true
+
+# Steam and its helpers share one session bus per session; an existing desktop bus is inherited.
+if [ "$mode" = steam ] && [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+  exec dbus-run-session -- "$0" "$mode" "$@"
+fi
+
 step() { echo "== STEP $(date -u +%H:%M:%S.%3N) $*"; }
 # Starts a long-lived program in its own Android process, which Android does not count against
 # the session's child processes (docs/phantom-processes.md); a normal background job otherwise.
@@ -66,8 +78,13 @@ if [ "${DD_SPAWN_DAEMONS:-1}" = 1 ] && [ -n "${DD_SPAWN:-}" ]; then
   export DD_HANDOFF=${DD_HANDOFF-xdg-desktop-portal:xdg-permission-store:xdg-desktop-portal-gtk:at-spi-bus-launcher:at-spi2-registryd:plasma_waitforname:bash+dd-job:droiddeck-log-writer:gamescope:gamescopereaper:droiddeck-session+steam:Xwayland:dbus-launch:droiddeck-agent:droiddeck-launcher-cores:droiddeck-pace-cores:droiddeck-documents:droiddeck-steam-games+watch:droiddeck-steam-compat:dbus-daemon+--nofork:proton:pipewire:wireplumber:PluginLoader:PluginLoader.real:xprop+-spy:gnudd:steamwebhelper+--type=renderer:wine:wine-preloader:wine64:wine64-preloader:wineserver:droiddeck-login1:droiddeck-snapd:droiddeck-polkitd:droiddeck-root+/usr/libexec/packagekitd:droiddeck-desktop-clipboard:droiddeck-ime:droiddeck-pad-defaults+--every:droiddeck-library-perms:droiddeck-clipboard:dbus-run-session:startplasma-wayland:plasma_session:kwin_wayland_wrapper:kwin_wayland:kded6:ksmserver:kglobalacceld:plasmashell:krunner:org_kde_powerdevil:xembedsniproxy:kaccess:xsettingsd:kdeconnectd:kunifiedpush-distributor:kactivitymanagerd:xdg-desktop-portal-kde:dconf-service:polkit-kde-authentication-agent-1:plasma-welcome:kioworker}
   # The programs these start for the user (an app from the panel, a file opened in Dolphin)
   export DD_HANDOFF_LAUNCHERS=${DD_HANDOFF_LAUNCHERS-plasmashell:krunner:dolphin}
+  # Each process's first parent, so that a process can reap the zombies it adopts as a subreaper, and
+  # the programs that reap them even while they leave SIGCHLD alone (hook/signals.c)
+  rm -f /run/droiddeck-parents.* 2>/dev/null
+  export DD_PARENTS=/run/droiddeck-parents.$$
+  export DD_REAP_ADOPTED=${DD_REAP_ADOPTED-plasmashell:plasma_session:kwin_wayland:kwin_wayland_wrapper:kaccess:ksmserver:kded6:krunner:dolphin:dbus-daemon:startplasma-wayland:gamescope:wine:wine64:wine-preloader:wine64-preloader:wineserver:PluginLoader:PluginLoader.real}
 else
-  unset DD_HANDOFF DD_HANDOFF_LAUNCHERS
+  unset DD_HANDOFF DD_HANDOFF_LAUNCHERS DD_PARENTS DD_REAP_ADOPTED
 fi
 steam_setup_failed() {
   echo "== steam: the Steam client could not be set up (status $1)"
@@ -89,6 +106,7 @@ if [ -n "${DD_LOG:-}" ] && [ -z "${DD_INSIDE:-}" ]; then
   echo "== uid=$(id -u) size=${DD_WIDTH:-?}x${DD_HEIGHT:-?} icd=${VK_ICD_FILENAMES:-none}"
   echo "== gamescope: $(gamescope --version 2>&1 | head -1) at $(command -v gamescope)"
   echo "== rootfs: $(cat /.version 2>/dev/null || echo unversioned)"
+  [ "${LSE_EMU:-}" = 1 ] && echo "== cpu: no LSE atomics (ARMv8.0); liblse_emu.so emulates them (log: ${LSE_EMU_LOG:-off})"
 fi
 
 start_diagnostic_inventory() {
@@ -705,6 +723,13 @@ reap_orphans() {
 
 if [ "${DD_DESKTOP:-}" != 1 ] && [ -n "${DD_ANDROID_CLIPBOARD:-}" ] && [ -x /usr/local/bin/droiddeck-clipboard ]; then
   dd_spawn /usr/local/bin/droiddeck-clipboard "$DD_ANDROID_CLIPBOARD"
+fi
+
+ime_text_pid=
+if [ "${DD_DESKTOP:-}" != 1 ] && [ -n "${DISPLAY:-}" ] && [ -n "${DD_LAUNCH_DIR:-}" ] \
+   && [ -x /usr/local/bin/droiddeck-text-input ]; then
+  /usr/local/bin/droiddeck-text-input "$DD_LAUNCH_DIR/text-input.sock" &
+  ime_text_pid=$!
 fi
 
 [ "${DD_DESKTOP:-}" = 1 ] || start_agent
@@ -1542,6 +1567,7 @@ case $mode in
           decky_exits=0
           # The guest has no "deck" user, which Decky otherwise requires at startup.
           export UNPRIVILEGED_USER=root
+          export LIVE_RELOAD=0
           while :; do
             if [ "$decky_arch" = x86_64 ]; then /usr/local/bin/droiddeck-fex run --mode on -- "$decky_loader" >>"$HOME/homebrew/services/PluginLoader.log" 2>&1 &
             else "$decky_loader" >>"$HOME/homebrew/services/PluginLoader.log" 2>&1 &
@@ -1973,6 +1999,46 @@ case $mode in
       fi
     fi
     rm -f "$HOME/.dd-restart-game" "$HOME/.dd-restarted-for"
+    unset IBUS_ADDRESS
+    ime_ibus_pid=
+    ime_ibus_socket=
+    stop_steam_ime() {
+      if [ -n "$ime_ibus_pid" ]; then
+        kill "$ime_ibus_pid" 2>/dev/null || true
+        wait "$ime_ibus_pid" 2>/dev/null || true
+        ime_ibus_pid=
+      fi
+      [ -S "$ime_ibus_socket" ] && rm -f "$ime_ibus_socket"
+      ime_ibus_socket=
+      unset IBUS_ADDRESS
+    }
+    if [ -x /usr/local/bin/droiddeck-steam-ime ] && [ -x /usr/local/lib/droiddeck-ime/ibus-engine-pinyin ] \
+       && [ -x /usr/bin/ibus-daemon ] && [ -x /usr/bin/ibus ]; then
+      ime_ibus_socket="${XDG_RUNTIME_DIR:-/run/droiddeck}/droiddeck-ibus-$$.sock"
+      export IBUS_ADDRESS="unix:path=$ime_ibus_socket"
+      /usr/local/bin/droiddeck-steam-ime &
+      ime_ibus_pid=$!
+      ime_ready=0
+      _ime_deadline=$((SECONDS + 5))
+      while [ "$SECONDS" -lt "$_ime_deadline" ]; do
+        if env -u LD_LIBRARY_PATH -u LD_PRELOAD -u GSETTINGS_SCHEMA_DIR -u DCONF_PROFILE \
+             timeout 1 /usr/bin/ibus list-engine --name-only 2>/dev/null | grep -qx 'pinyin'; then
+          ime_ready=1
+          break
+        fi
+        kill -0 "$ime_ibus_pid" 2>/dev/null || break
+        nap 0.1
+      done
+      unset _ime_deadline
+      if [ "$ime_ready" = 1 ]; then
+        echo "== ime: pinyin engine ready at $IBUS_ADDRESS"
+      else
+        echo "== ime: the pinyin engine did not start at $IBUS_ADDRESS; Steam starts without Chinese input"
+        stop_steam_ime
+      fi
+    elif [ -x /usr/local/bin/droiddeck-steam-ime ] && [ -x /usr/local/lib/droiddeck-ime/ibus-engine-pinyin ]; then
+      echo "== ime: the installed Linux runtime does not include IBus; Steam starts without pinyin"
+    fi
     while :; do
       rm -f "$HOME/.dd-restart-once" "$HOME/.dd-restart-lost"
       if [ -f "$steam_beta" ] && [ "$(cat "$steam_beta" 2>/dev/null)" != "$steam_channel" ]; then
@@ -2087,6 +2153,12 @@ case $mode in
     if [ -n "${games_watcher:-}" ]; then
       kill "$games_watcher" 2>/dev/null || true
       wait "$games_watcher" 2>/dev/null || true
+    fi
+    stop_steam_ime
+    if [ -n "${ime_text_pid:-}" ]; then
+      kill "$ime_text_pid" 2>/dev/null || true
+      wait "$ime_text_pid" 2>/dev/null || true
+      ime_text_pid=
     fi
     if [ -n "${DD_DESKTOP:-}" ]; then
       if [ -n "${decky_supervisor:-}" ]; then

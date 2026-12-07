@@ -499,7 +499,7 @@ handed-off daemons. With only the hook's handoffs off (`DD_SPAWN_DAEMONS=0`), RE
 runs in workers (`GuestWorkers.enabled`: the native userland, Android 11+, and the
 `childProcessHandoff` session preference, on by default). It does not block Steam. Turning the
 preference off (`droiddeckctl prefs set session childProcessHandoff false --type bool`, with
-Setup > Developer > Debugging tools on; see `docs/agent-control.md`) brings back
+Setup > Developer > droiddeckctl on; see `docs/agent-control.md`) brings back
 the old behavior and the old requirement.
 
 ### C. Plan
@@ -530,6 +530,35 @@ the old behavior and the old requirement.
    - a settings switch for `childProcessHandoff`.
 7. A (the isolated tier) only if B stops working on a future Android; it needs a file and socket
    broker and keeps the GPU outside.
+
+## Zombies
+
+Every session process is a child subreaper (`tools/linuxfs/preload/subreaper.c`, so that a
+double-forked Xwayland is not left to init, which some vendor kernels kill), and most programs
+never wait for a child they did not fork. What they adopted stayed a zombie: the grandchildren of
+Qt's `startDetached()` under Plasma's shell, KWin and kaccess, Wine's double-forked processes,
+wlroots' Xwayland under gamescope. A parent that never waits at all (Plasma's shell, for what it
+launches) also kept the forked child of each program it handed off. On the Thor, main had 4
+zombies in Steam mode at rest and 19 in Bully, and the desktop gained one per app closed.
+
+The hook now reaps them from SIGCHLD (`ddh_reap_unclaimed()`):
+
+- **Adopted:** each process records, at its pid, the parent that started it and its own start
+  time, in one file for the session (`DD_PARENTS`). A fork's child does it at the fork, any other
+  program at its start. A zombie child whose record names another parent was adopted. An own child
+  (recorded with this parent, or with no record, such as a static program a `vfork()` started) is
+  left for its program's wait.
+- **A handed-off program's forked child,** as a wait's look reaps it: the program's exit stays in
+  the table for the parent's wait.
+
+The program's SIGCHLD action runs first, and `sigaction()` shows it as the program set it.
+`SIG_IGN` and `SA_NOCLDWAIT` stay the kernel's. A program that leaves SIGCHLD alone gets the
+handler only when `DD_REAP_ADOPTED` names it (Plasma's programs, D-Bus, gamescope, Wine's
+launchers, Decky's loader): with a handler, `poll()`, `sleep()` and the like return `EINTR` when a
+child exits. With these changes there are no zombies left in either mode, Bully included.
+
+qemu-user has no `PR_SET_CHILD_SUBREAPER`, so the adoption tests skip under it (CI) and were run on
+the Thor's kernel.
 
 ## Robustness
 

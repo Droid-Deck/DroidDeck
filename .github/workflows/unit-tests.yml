@@ -128,14 +128,32 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p app/build
+          log=app/build/unit-tests.log
+          attempt_log=app/build/unit-tests-attempt.log
+          : > "$log"
+          mirror=()
+          central='https://(repo1\.maven\.org|repo\.maven\.apache\.org)/maven2/org/robolectric/'
+          gradle_error='((Caused by: )?org\.gradle\.internal\.resource\.transport\.http\.HttpErrorStatusCodeException: |>[[:space:]]+)?'
+          java_error='((Caused by: )?java\.io\.IOException: )?'
           # A Maven 429 fails every test class that needs the missing jar. The jars an attempt did get stay for the next.
           for wait in 60 180 0; do
             status=0
-            ./gradlew testReleaseUnitTest --console=plain --info --stacktrace -Drobolectric.logging=stderr -PskipRust=true -PunitTestsOnly=true -PndkVersion="$NDK_VERSION" 2>&1 | tee app/build/unit-tests.log || status=$?
-            if [ "$status" = 0 ] || [ "$wait" = 0 ] || ! grep -Eq '^[[:space:]]*(Caused by: org\.gradle\.internal\.resource\.transport\.http\.HttpErrorStatusCodeException: Could not GET .*https://(repo\.maven\.apache\.org|repo1\.maven\.org)/.*Received status code 429 from server|Caused by: java\.io\.IOException: Server returned HTTP response code: 429 for URL: https://(repo\.maven\.apache\.org|repo1\.maven\.org)/)' app/build/unit-tests.log; then
+            ./gradlew testReleaseUnitTest --console=plain --info --stacktrace -Drobolectric.logging=stderr -PskipRust=true -PunitTestsOnly=true -PndkVersion="$NDK_VERSION" "${mirror[@]}" 2>&1 | tee "$attempt_log" || status=$?
+            cat "$attempt_log" >> "$log"
+            if [ "$status" = 0 ] || [ "$wait" = 0 ]; then
               exit "$status"
             fi
-            echo "::warning::Maven Central answered 429; running the unit tests again in ${wait}s"
+            if [ "${#mirror[@]}" = 0 ] && grep -qE \
+                -e "^[[:space:]]*${gradle_error}Could not (GET|HEAD) '?${central}[^'[:space:]]+'?\. Received status code 429([[:space:]]|$)" \
+                -e "^[[:space:]]*${java_error}Server returned HTTP response code: 429 for URL: ${central}[^[:space:]]+" "$attempt_log"; then
+              mirror=(-ProbolectricMavenMirror=https://maven-central.storage-download.googleapis.com/maven2)
+              echo "::notice::Maven Central rate limited Robolectric. Retrying unit tests with the Google Cloud mirror." | tee -a "$log"
+              continue
+            fi
+            if ! grep -Eq '^[[:space:]]*(Caused by: org\.gradle\.internal\.resource\.transport\.http\.HttpErrorStatusCodeException: Could not GET .*https://(repo\.maven\.apache\.org|repo1\.maven\.org)/.*Received status code 429 from server|Caused by: java\.io\.IOException: Server returned HTTP response code: 429 for URL: https://(repo\.maven\.apache\.org|repo1\.maven\.org)/)' "$attempt_log"; then
+              exit "$status"
+            fi
+            echo "::warning::Maven Central answered 429; running the unit tests again in ${wait}s" | tee -a "$log"
             sleep "$wait"
           done
 
@@ -160,8 +178,10 @@ jobs:
           PY
           after=$(find "$GITHUB_WORKSPACE/../robolectric-jars" -name '*.jar' | wc -l)
           [ "$after" -gt "${ROBOLECTRIC_JARS_BEFORE:-0}" ] && echo "save=true" >> "$GITHUB_OUTPUT" || true
+      # A pull request's cache is visible only to that pull request, and each copy is hundreds of megabytes against the
+      # repository's 10 GB cache limit. Only main saves, so every pull request restores main's set.
       - name: Store Robolectric's Android jars
-        if: always() && steps.robolectric-jars-final.outputs.save == 'true'
+        if: always() && github.event_name != 'pull_request' && steps.robolectric-jars-final.outputs.save == 'true'
         uses: actions/cache/save@v4
         with:
           path: ${{ steps.robolectric-jars.outputs.path }}

@@ -2,7 +2,10 @@ package com.droiddeck.launcher.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import com.droiddeck.launcher.R
 
 
@@ -12,8 +15,26 @@ internal fun FrameGenGroup(s: FrontEndState, a: FrontEndActions) {
     SettingsGroup(stringResource(R.string.frame_gen_title)) {
         SettingsRow(stringResource(R.string.frame_gen_title), stringResource(R.string.frame_gen_hint), highlighted = host.open == "fg") {
             Box {
-                ValueChip(s.frameGenLabel, host.open == "fg") { host.open = if (host.open == "fg") null else "fg" }
-                if (host.open == "fg") FrameGenMenu(s.frameGen, s.lossless, a.onFrameGenPick, a.onImportLossless)
+                val open = host.open == "fg"
+                ValueChip(s.frameGenLabel, open) { host.open = if (open) null else "fg" }
+                AnchoredMenu(
+                    open = open,
+                    onDismiss = { if (host.open == "fg") host.open = null },
+                    title = stringResource(R.string.frame_gen_title),
+                    compact = true,
+                    minWidth = 220.dp,
+                ) { firstItemFocus ->
+                    FrameGenMenu(
+                        mode = s.frameGen,
+                        lossless = s.lossless,
+                        onPick = { mode ->
+                            a.onFrameGenPick(mode)
+                            host.open = null
+                        },
+                        focusModifier = Modifier.focusRequester(firstItemFocus),
+                        legacyButtons = true,
+                    )
+                }
             }
         }
     }

@@ -1025,6 +1025,19 @@ int main(int argc, char **argv) {
     errno = 0;
     printf("intmin\t%d\n", (int)waitpid(-2147483647 - 1, &status, WNOHANG) == -1 && errno == ESRCH);
   }
+  if (strcmp(argv[1], "nowait") == 0) {
+    // no wait until the program has long exited, as Plasma's shell never waits for what it launches
+    usleep(2000000);
+    char path[64], line[256] = "";
+    snprintf(path, sizeof(path), "/proc/%d/stat", (int)pid);
+    FILE *f = fopen(path, "r");
+    if (f) {
+      if (!fgets(line, sizeof(line), f)) line[0] = 0;
+      fclose(f);
+    }
+    char *s = strrchr(line, ')');
+    printf("zombie\t%d\n", s && s[1] == ' ' && s[2] == 'Z');
+  }
   int group = strcmp(argv[1], "group") == 0;
   if (group) {
     setpgid(pid, pid);
@@ -1135,6 +1148,93 @@ int main(void) {
   if (r == 0) _exit(7);
   int status = 0;
   printf("fork\t%d\n", r > 0 && waitpid((pid_t)r, &status, 0) == r && WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+  return 0;
+}
+"""
+
+# A child subreaper, as every session process is (preload/subreaper.c), that never waits for a child
+# it did not fork. adopt: a child that exits at once leaves a grandchild, which exits once the child is
+# gone; own: its own child, which it waits for only later; vfork: one vfork() made, its program static
+# (no hook, so no record of it); handler: as adopt, with a SIGCHLD handler of its own; ignore: SIGCHLD
+# ignored, so the kernel reaps.
+ORPHANS = r"""
+#define _GNU_SOURCE
+#include <errno.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/prctl.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+static volatile sig_atomic_t calls;
+static void counted(int sig) { (void)sig; calls++; }
+
+static void nap(long ms) {
+  struct timespec t = {ms / 1000, (ms % 1000) * 1000000L};
+  while (nanosleep(&t, &t) != 0 && errno == EINTR) {}
+}
+
+static int zombie(pid_t pid) {
+  char path[64], line[256] = "";
+  snprintf(path, sizeof(path), "/proc/%d/stat", (int)pid);
+  FILE *f = fopen(path, "r");
+  if (!f) return 0;
+  if (!fgets(line, sizeof(line), f)) line[0] = 0;
+  fclose(f);
+  char *s = strrchr(line, ')');
+  return s && s[1] == ' ' && s[2] == 'Z';
+}
+
+int main(int argc, char **argv) {
+  const char *mode = argv[1];
+  int subreaper = 0;
+  printf("subreaper\t%d\n", prctl(PR_SET_CHILD_SUBREAPER, 1) == 0 && prctl(PR_GET_CHILD_SUBREAPER, &subreaper) == 0 && subreaper);
+  fflush(stdout);
+  if (strcmp(mode, "handler") == 0) {
+    struct sigaction sa, seen;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = counted;
+    sa.sa_flags = SA_RESTART;
+    sigaction(SIGCHLD, &sa, NULL);
+    sigaction(SIGCHLD, NULL, &seen);
+    printf("view\t%d\n", seen.sa_handler == counted);
+  }
+  if (strcmp(mode, "ignore") == 0) signal(SIGCHLD, SIG_IGN);
+  if (strcmp(mode, "own") == 0 || strcmp(mode, "vfork") == 0) {
+    pid_t child = strcmp(mode, "vfork") == 0 ? vfork() : fork();
+    if (child == 0) {
+      if (argc > 2) execl(argv[2], "target", "7", (char *)NULL);
+      _exit(7);
+    }
+    nap(1500);
+    int status = 0;
+    pid_t r = waitpid(child, &status, 0);
+    printf("own\t%d\n", r == child && WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+    return 0;
+  }
+  int pipefd[2];
+  if (pipe(pipefd) != 0) return 1;
+  pid_t middle = fork();
+  if (middle == 0) {
+    pid_t grandchild = fork();
+    if (grandchild == 0) {
+      nap(300);  // its parent is gone by then
+      _exit(5);
+    }
+    if (write(pipefd[1], &grandchild, sizeof(grandchild)) != sizeof(grandchild)) _exit(1);
+    _exit(0);
+  }
+  pid_t grandchild = 0;
+  if (read(pipefd[0], &grandchild, sizeof(grandchild)) != sizeof(grandchild)) return 1;
+  int status = 0;
+  printf("middle\t%d\n", waitpid(middle, &status, 0) == middle);
+  nap(1500);
+  printf("orphan\t%d\n", zombie(grandchild));
+  printf("adopted\t%d\n", waitpid(grandchild, &status, WNOHANG) == grandchild);
+  if (strcmp(mode, "handler") == 0) printf("calls\t%d\n", calls > 0);
   return 0;
 }
 """
@@ -2279,6 +2379,79 @@ class NativeHookHandoffTest(unittest.TestCase):
         out = subprocess.run(["sh", "-c", "exec %s %s" % (runner, probe)], capture_output=True, text=True, timeout=60,
                              pass_fds=(table,))
         return parent, dict(line.split("\t", 1) for line in out.stdout.splitlines() if "\t" in line), out
+
+    def run_orphans(self, mode, named=True, parents=True, *args):
+        tmp = Path(self.tmp.name)
+        probe = tmp / "orphans"
+        if not probe.exists():
+            (tmp / "orphans.c").write_text(ORPHANS)
+            subprocess.run([self.cc, "-O1", "-o", str(probe), str(tmp / "orphans.c")], check=True)
+        (self.root / "run").mkdir(exist_ok=True)
+        env = {"LD_PRELOAD": str(self.hook), "DDNATV_ROOT": str(self.root)}
+        if parents:
+            env["DD_PARENTS"] = "/run/parents-%s" % self.id().rsplit(".", 1)[-1]
+        if named:
+            env["DD_REAP_ADOPTED"] = "other:orphans"
+        # not a session's own settings, when run inside one
+        inherited = {k: v for k, v in os.environ.items() if k not in ("DD_PARENTS", "DD_REAP_ADOPTED")}
+        if self.prefix:
+            cmd = list(self.prefix) + [arg for key, value in env.items() for arg in ("-E", f"{key}={value}")]
+            run_env = inherited
+        else:
+            cmd = []
+            run_env = dict(inherited, **env)
+        out = subprocess.run(cmd + [str(probe), mode, *args], env=run_env, capture_output=True, text=True, timeout=60)
+        result = dict(line.split("\t", 1) for line in out.stdout.splitlines() if "\t" in line)
+        if mode == "adopt" and result.get("subreaper") != "1":
+            self.skipTest("no child subreaper here (qemu-user has no PR_SET_CHILD_SUBREAPER)")
+        return result, out
+
+    def test_a_subreaper_reaps_the_zombie_it_adopted(self):
+        result, out = self.run_orphans("adopt")
+        self.assertEqual(0, out.returncode, out.stderr)
+        self.assertEqual("1", result.get("middle"), out.stdout)
+        self.assertEqual("0", result.get("orphan"), out.stdout + out.stderr)
+        self.assertEqual("0", result.get("adopted"), out.stdout)
+
+    def test_a_program_not_named_keeps_its_default_sigchld_and_its_adopted_zombie(self):
+        result, out = self.run_orphans("adopt", False)
+        self.assertEqual("1", result.get("orphan"), out.stdout + out.stderr)
+        self.assertEqual("1", result.get("adopted"), out.stdout)
+
+    def test_without_a_parents_file_nothing_is_reaped(self):
+        result, out = self.run_orphans("adopt", True, False)
+        self.assertEqual("1", result.get("orphan"), out.stdout + out.stderr)
+
+    def test_a_subreapers_own_child_waits_for_its_wait(self):
+        result, out = self.run_orphans("own")
+        self.assertEqual("7", result.get("own"), out.stdout + out.stderr)
+
+    def test_a_vfork_child_with_no_record_waits_for_its_parents_wait(self):
+        result, out = self.run_orphans("vfork", True, True, "/bin/target")
+        self.assertEqual("7", result.get("own"), out.stdout + out.stderr)
+
+    def test_a_programs_own_sigchld_handler_runs_and_shows_as_its_own(self):
+        result, out = self.run_orphans("handler", False)
+        self.assertEqual("1", result.get("view"), out.stdout + out.stderr)
+        self.assertEqual("1", result.get("calls"), out.stdout)
+        if result.get("subreaper") == "1":
+            self.assertEqual("0", result.get("orphan"), out.stdout)
+
+    def test_an_ignored_sigchld_stays_the_kernels(self):
+        result, out = self.run_orphans("ignore")
+        self.assertEqual(0, out.returncode, out.stderr)
+        self.assertEqual("0", result.get("orphan"), out.stdout + out.stderr)
+
+    def test_an_unwaited_handoffs_child_is_reaped(self):
+        # a parent that never waits until its program has long exited, as Plasma's shell
+        (self.root / "run").mkdir(exist_ok=True)
+        env = {"DD_PARENTS": "/run/parents-nowait", "DD_REAP_ADOPTED": "parent"}
+        result, requests, out = self.run_parent("nowait", "6", extra_env=env)
+        self.assertEqual(1, len(requests), out.stderr)
+        self.assertEqual("0", result.get("zombie"), out.stdout + out.stderr)
+        # its program's exit, still there for the wait that comes at last
+        self.assertEqual("1", result.get("same"), out.stdout)
+        self.assertEqual("6", result.get("exit"), out.stdout)
 
     def test_a_guest_sees_no_pidfd_support_so_its_waits_go_through_the_handoff(self):
         parent, result, out = self.run_worker_program("pidfd", PIDFD_PROBE)
