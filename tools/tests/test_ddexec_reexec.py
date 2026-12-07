@@ -182,7 +182,7 @@ class DdexecReexecTest(unittest.TestCase):
         env = self.env(self.fd_probe)
         if place is not None:
             env["DDH_PLACE_FDS"] = place
-        cmd = ["bash", "-c", 'exec 1000<"$0" 1001<"$1"; shift 2; exec "$@"', str(tmp / "first.txt"),
+        cmd = ["bash", "-c", 'exec 1000<"$0" 1001<"$1"; shift 1; exec "$@"', str(tmp / "first.txt"),
                str(tmp / "second.txt")] + self.qemu + [str(self.loader), str(ldso), "ld.so", "--library-path",
                                                        str(SYSROOT / "lib"), str(self.fd_probe)]
         return subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=120)
