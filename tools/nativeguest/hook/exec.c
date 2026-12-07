@@ -483,6 +483,11 @@ static int ddnatv_execve(const char *filename, char *const argv[], char *const e
                     return -1;
                 }
                 char **new_env = ensure_hook_in_envp(envp, elf_target, ld_lib_path);
+                if (!new_env) {
+                    free(new_argv);
+                    errno = ENOMEM;
+                    return -1;
+                }
                 int ret = run_execve(orig_execve, ld_so, new_argv, new_env);
                 if (errno == EACCES && chmod(ld_so, 0755) == 0) {
                     // ld.so without its exec bit (an unusual restore): fix it once and retry
@@ -507,6 +512,11 @@ static int ddnatv_execve(const char *filename, char *const argv[], char *const e
             if (new_argv) {
                 prepare_static_program(static_elf); // ld.so is a static program itself
                 char **ddnatv_env = prepare_ddnatv_env(envp, target, NULL);
+                if (!ddnatv_env) {
+                    free(new_argv);
+                    errno = ENOMEM;
+                    return -1;
+                }
                 int ret = run_execve(orig_execve, target, new_argv, ddnatv_env);
                 int saved_errno = errno;
                 free_modified_env(ddnatv_env, envp);
@@ -559,6 +569,10 @@ static int ddnatv_execve(const char *filename, char *const argv[], char *const e
 
     if (static_elf) prepare_static_program(static_elf);
     char **ddnatv_env = prepare_ddnatv_env(envp, target, NULL);
+    if (!ddnatv_env) {
+        errno = ENOMEM;
+        return -1;
+    }
     int ret = run_execve(orig_execve, target, argv, ddnatv_env);
     int saved_errno = errno;
     free_modified_env(ddnatv_env, envp);
@@ -1021,6 +1035,7 @@ static int ddnatv_posix_spawn(pid_t *pid, const char *path,
         build_ld_library_path(orig_ep, probe.runpath, probe.runpath_is_rpath, elf_target, ld_lib_path, sizeof(ld_lib_path));
     char **new_envp = in_root ? ensure_hook_in_envp(orig_ep, elf_target, via_ld_so ? ld_lib_path : NULL)
                               : clean_env_for_system(orig_ep);
+    if (in_root && !new_envp) return ENOMEM;
 
     int ret = -1;
     if (via_ld_so) {

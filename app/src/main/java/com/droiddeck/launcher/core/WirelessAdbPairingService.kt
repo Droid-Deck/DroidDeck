@@ -8,16 +8,21 @@ import android.app.RemoteInput
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.util.Log
+import android.util.TypedValue
+import android.widget.RemoteViews
 import com.droiddeck.launcher.FrontEndActivity
 import com.droiddeck.launcher.R
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import java.util.UUID
 
 class WirelessAdbPairingService : Service() {
     override fun attachBaseContext(newBase: android.content.Context) =
@@ -37,22 +42,46 @@ class WirelessAdbPairingService : Service() {
     private var discovery: NsdManager.DiscoveryListener? = null
     private var pairingHost: String? = null
     private var pairingPort: Int? = null
+    private val keypad = WirelessPairingKeypad()
+    private var keypadToken = UUID.randomUUID().toString()
     @Volatile private var working = false
     @Volatile private var limitEnabled = false
     @Volatile private var session = 0
-    private val timeout = Runnable { finish(Stage.Failed(getString(R.string.adbpair_timed_out))) }
+    private val timeout = Runnable {
+        Log.w(TAG, "Pairing timed out in ${current.value.javaClass.simpleName}")
+        finish(Stage.Failed(getString(R.string.adbpair_timed_out)))
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_CODE -> {
-                val code = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(KEY_CODE)
-                    ?.filter(Char::isDigit)?.toString().orEmpty()
-                onCode(code)
+            ACTION_KEYPAD -> {
+                if (intent.data?.host == keypadToken && current.value is Stage.CodeNeeded && !working) {
+                    val key = intent.data?.lastPathSegment?.toIntOrNull()
+                    if (key == WirelessPairingKeypad.SUBMIT) {
+                        if (keypad.ready && pairingPort != null) onCode(keypad.digits)
+                    } else if (key != null && keypad.press(key)) {
+                        show(current.value, quietUpdate = true)
+                    }
+                } else if (current.value == Stage.Idle) {
+                    stopSelf(startId)
+                }
+            }
+            ACTION_REPLY -> {
+                if (intent.data?.host == keypadToken && current.value is Stage.CodeNeeded && pairingPort != null && !working) {
+                    val reply = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(KEY_REPLY)
+                    val code = WirelessPairingKeypad.parseReply(reply)
+                    Log.i(TAG, "Standard pairing reply received; valid format=${code != null}")
+                    if (code == null) show(Stage.CodeNeeded(getString(R.string.adbpair_six_digits)))
+                    else onCode(code)
+                } else if (current.value == Stage.Idle) {
+                    stopSelf(startId)
+                }
             }
             ACTION_CANCEL -> finish(Stage.Idle)
-            else -> begin(intent?.getBooleanExtra(EXTRA_ENABLE_LIMIT, false) == true)
+            null -> begin(intent?.getBooleanExtra(EXTRA_ENABLE_LIMIT, false) == true)
+            else -> if (discovery == null && !working) stopSelf(startId)
         }
         return START_NOT_STICKY
     }
@@ -60,11 +89,13 @@ class WirelessAdbPairingService : Service() {
     private fun begin(enableLimit: Boolean) {
         if (working) return
         session++
+        resetKeypad()
         limitEnabled = enableLimit
         pairingHost = null
         pairingPort = null
         working = false
         publish(Stage.Waiting)
+        getSystemService(NotificationManager::class.java)?.cancel(KEYPAD_NOTIFICATION_ID)
         startForeground(NOTIFICATION_ID, notification(Stage.Waiting))
         startDiscovery()
         main.removeCallbacks(timeout)
@@ -76,34 +107,46 @@ class WirelessAdbPairingService : Service() {
         val owner = session
         val manager = getSystemService(Context.NSD_SERVICE) as NsdManager
         val listener = object : NsdManager.DiscoveryListener {
-            override fun onDiscoveryStarted(serviceType: String) = Unit
+            override fun onDiscoveryStarted(serviceType: String) { Log.i(TAG, "Pairing discovery started") }
             override fun onServiceFound(serviceInfo: NsdServiceInfo) {
                 if (serviceInfo.serviceType?.contains(PAIRING_TYPE) != true) return
                 runCatching { manager.resolveService(serviceInfo, resolveListener(owner)) }
+                    .onFailure { Log.w(TAG, "Could not start pairing service resolution") }
             }
             override fun onServiceLost(serviceInfo: NsdServiceInfo) = Unit
             override fun onDiscoveryStopped(serviceType: String) = Unit
             override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
-                main.post { finish(Stage.Failed(getString(R.string.adbpair_discovery_failed_code, errorCode))) }
+                Log.w(TAG, "Pairing discovery start failed: $errorCode")
+                main.post { if (owner == session) finish(Stage.Failed(getString(R.string.adbpair_discovery_failed_code, errorCode))) }
             }
             override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) = Unit
         }
         runCatching { manager.discoverServices("$PAIRING_TYPE.", NsdManager.PROTOCOL_DNS_SD, listener) }
             .onSuccess { nsd = manager; discovery = listener }
-            .onFailure { finish(Stage.Failed(getString(R.string.adbpair_discovery_failed, it.localizedMessage.toString()))) }
+            .onFailure {
+                Log.w(TAG, "Could not start pairing discovery")
+                finish(Stage.Failed(getString(R.string.adbpair_discovery_failed, it.localizedMessage.toString())))
+            }
     }
 
     private fun resolveListener(owner: Int): NsdManager.ResolveListener {
         return object : NsdManager.ResolveListener {
-        override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) = Unit
+        override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+            Log.w(TAG, "Pairing service resolution failed: $errorCode")
+        }
         override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
             val address = serviceInfo.host ?: return
             if (!WirelessAdbFix.isLocalAddress(address)) return
             main.post {
                 if (owner != session || working || current.value == Stage.Done) return@post
+                val endpointChanged = pairingHost != address.hostAddress || pairingPort != serviceInfo.port
                 pairingHost = address.hostAddress
                 pairingPort = serviceInfo.port
-                if (current.value !is Stage.CodeNeeded) show(Stage.CodeNeeded())
+                if (endpointChanged) {
+                    Log.i(TAG, "Local pairing service resolved; entering CodeNeeded")
+                    resetKeypad()
+                    show(Stage.CodeNeeded())
+                }
             }
         }
         }
@@ -117,11 +160,12 @@ class WirelessAdbPairingService : Service() {
             show(Stage.Waiting)
             return
         }
-        if (code.length != 6) {
+        if (code.length != WirelessPairingKeypad.LENGTH) {
             show(Stage.CodeNeeded(getString(R.string.adbpair_six_digits)))
             return
         }
         working = true
+        resetKeypad()
         val owner = session
         val enable = limitEnabled
         show(Stage.Working(getString(R.string.adbpair_pairing)))
@@ -155,17 +199,39 @@ class WirelessAdbPairingService : Service() {
         }, "wireless-adb-pairing").start()
     }
 
-    private fun show(stage: Stage) {
+    private fun show(stage: Stage, quietUpdate: Boolean = false) {
         publish(stage)
-        getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification(stage))
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        if (stage is Stage.CodeNeeded) {
+            // A new high-priority notification can pop over Settings. Updating the
+            // quiet foreground-service notification can leave the keypad in the shade.
+            // End any previous indeterminate progress even if this is a code retry.
+            if (!quietUpdate) {
+                manager.notify(NOTIFICATION_ID, notification(stage, foregroundCodeEntry = true))
+                val keypadImportance = manager.getNotificationChannel(CHANNEL_ID)?.importance
+                val statusImportance = manager.getNotificationChannel(PROGRESS_CHANNEL_ID)?.importance
+                Log.i(TAG, "CodeNeeded notifications: keypad importance=$keypadImportance, status importance=$statusImportance, reply=${pairingPort != null}")
+            }
+            manager.notify(KEYPAD_NOTIFICATION_ID, notification(stage, quietUpdate))
+        } else {
+            manager.cancel(KEYPAD_NOTIFICATION_ID)
+            manager.notify(NOTIFICATION_ID, notification(stage, quietUpdate))
+        }
+    }
+
+    private fun resetKeypad() {
+        keypad.clear()
+        keypadToken = UUID.randomUUID().toString()
     }
 
     private fun finish(stage: Stage) {
         session++
+        resetKeypad()
         main.removeCallbacks(timeout)
         stopDiscovery()
         publish(stage)
         val manager = getSystemService(NotificationManager::class.java)
+        manager?.cancel(KEYPAD_NOTIFICATION_ID)
         if (stage is Stage.Done || stage is Stage.Failed) {
             manager?.notify(NOTIFICATION_ID, notification(stage))
             stopForeground(STOP_FOREGROUND_DETACH)
@@ -183,13 +249,16 @@ class WirelessAdbPairingService : Service() {
     }
 
     override fun onDestroy() {
+        getSystemService(NotificationManager::class.java)?.cancel(KEYPAD_NOTIFICATION_ID)
         main.removeCallbacks(timeout)
         stopDiscovery()
         if (current.value.let { it is Stage.Waiting || it is Stage.CodeNeeded || it is Stage.Working }) publish(Stage.Idle)
         super.onDestroy()
     }
 
-    private fun notification(stage: Stage): Notification {
+    private fun notification(
+        stage: Stage, quietUpdate: Boolean = false, foregroundCodeEntry: Boolean = false,
+    ): Notification {
         val manager = getSystemService(NotificationManager::class.java)
         manager?.createNotificationChannel(NotificationChannel(CHANNEL_ID, getString(R.string.adbpair_channel_name),
             NotificationManager.IMPORTANCE_HIGH).apply {
@@ -205,7 +274,10 @@ class WirelessAdbPairingService : Service() {
             PendingIntent.FLAG_IMMUTABLE)
         val cancel = PendingIntent.getService(this, 1,
             Intent(this, WirelessAdbPairingService::class.java).setAction(ACTION_CANCEL), PendingIntent.FLAG_IMMUTABLE)
-        val quiet = stage == Stage.Waiting || stage == Stage.Idle || stage is Stage.Working
+        val terminalStatusFallback = (stage == Stage.Done || stage is Stage.Failed) &&
+            manager?.getNotificationChannel(CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE
+        val quiet = foregroundCodeEntry || stage == Stage.Waiting || stage == Stage.Idle ||
+            stage is Stage.Working || terminalStatusFallback
         val builder = Notification.Builder(this, if (quiet) PROGRESS_CHANNEL_ID else CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_session)
             .setContentIntent(open)
@@ -220,19 +292,37 @@ class WirelessAdbPairingService : Service() {
                 .setOnlyAlertOnce(true)
                 .addAction(Notification.Action.Builder(null, getString(R.string.common_cancel), cancel).build())
             is Stage.CodeNeeded -> {
-                val reply = PendingIntent.getService(this, 2,
-                    Intent(this, WirelessAdbPairingService::class.java).setAction(ACTION_CODE),
-                    if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-                    else PendingIntent.FLAG_UPDATE_CURRENT)
-                val input = RemoteInput.Builder(KEY_CODE).setLabel(getString(R.string.adbpair_code_label)).build()
-                val text = stage.error ?: getString(R.string.adbpair_code_hint)
                 builder
-                    .setContentTitle(getString(if (stage.error == null) R.string.adbpair_title_code else R.string.adbpair_title_retry))
-                    .setContentText(text)
-                    .setStyle(Notification.BigTextStyle().bigText(text))
+                    .setContentTitle(getString(if (foregroundCodeEntry) R.string.adbpair_title_pair
+                        else if (stage.error == null) R.string.adbpair_title_code else R.string.adbpair_title_retry))
+                    .setContentIntent(null)
+                    .setVisibility(Notification.VISIBILITY_SECRET)
+                    .setLocalOnly(true)
                     .setOngoing(true)
-                    .addAction(Notification.Action.Builder(null, getString(R.string.adbpair_enter_code), reply).addRemoteInput(input).build())
-                    .addAction(Notification.Action.Builder(null, getString(R.string.common_cancel), cancel).build())
+                    .setOnlyAlertOnce(foregroundCodeEntry || quietUpdate)
+                if (foregroundCodeEntry) {
+                    val message = stage.error ?: getString(R.string.adbpair_title_code)
+                    builder.setContentText(message)
+                    if (stage.error != null) builder.setStyle(Notification.BigTextStyle().bigText(message))
+                    if (pairingPort != null) builder.addAction(codeReplyAction())
+                    builder.addAction(Notification.Action.Builder(null, getString(R.string.common_cancel), cancel).build())
+                } else {
+                    // Keep the keypad separate from status/install notifications. Android owns
+                    // the heads-up timeout; the drawer remains usable without expanding a group.
+                    builder.setGroup(KEYPAD_GROUP)
+                        .addAction(Notification.Action.Builder(null, getString(R.string.common_cancel), cancel).build())
+                    if (stage.error != null && pairingPort == null) {
+                        builder.setContentText(stage.error)
+                            .setStyle(Notification.BigTextStyle().bigText(stage.error))
+                    } else {
+                        builder.setStyle(Notification.DecoratedCustomViewStyle())
+                            .setCustomBigContentView(pairingKeypad())
+                            .setCustomHeadsUpContentView(pairingKeypad(keyHeightDp = 24))
+                        if (Build.VERSION.SDK_INT >= 31) {
+                            builder.setCustomContentView(pairingKeypad(keyHeightDp = 21))
+                        }
+                    }
+                }
             }
             is Stage.Working -> builder
                 .setContentTitle(getString(R.string.adbpair_title_working))
@@ -254,14 +344,57 @@ class WirelessAdbPairingService : Service() {
         return builder.build()
     }
 
+    private fun codeReplyAction(): Notification.Action {
+        // SystemUI must fill in RemoteInput results. Keep the mutable intent explicit
+        // and bind it to this pairing attempt, just like the keypad's intents.
+        val intent = Intent(this, WirelessAdbPairingService::class.java)
+            .setAction(ACTION_REPLY)
+            .setData(Uri.Builder().scheme("droiddeck-pairing").authority(keypadToken).appendPath("reply").build())
+        val flags = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+        val reply = PendingIntent.getService(this, 2, intent, flags)
+        val input = RemoteInput.Builder(KEY_REPLY).setLabel(getString(R.string.adbpair_code_label)).build()
+        return Notification.Action.Builder(null, getString(R.string.adbpair_reply_action), reply)
+            .addRemoteInput(input)
+            .setAllowGeneratedReplies(false)
+            .build()
+    }
+
+    private fun pairingKeypad(keyHeightDp: Int? = null): RemoteViews = RemoteViews(packageName, R.layout.wireless_pairing_keypad).apply {
+        val ids = intArrayOf(R.id.pair_key_0, R.id.pair_key_1, R.id.pair_key_2, R.id.pair_key_3, R.id.pair_key_4,
+            R.id.pair_key_5, R.id.pair_key_6, R.id.pair_key_7, R.id.pair_key_8, R.id.pair_key_9,
+            R.id.pair_key_delete, R.id.pair_key_submit)
+        ids.forEachIndexed { key, id ->
+            if (keyHeightDp != null && Build.VERSION.SDK_INT >= 31) {
+                // Fit both rows inside the system template's heads-up or collapsed height.
+                setViewLayoutHeight(id, keyHeightDp.toFloat(), TypedValue.COMPLEX_UNIT_DIP)
+                setViewLayoutMargin(id, RemoteViews.MARGIN_TOP, 1f, TypedValue.COMPLEX_UNIT_DIP)
+                setViewLayoutMargin(id, RemoteViews.MARGIN_BOTTOM, 1f, TypedValue.COMPLEX_UNIT_DIP)
+                setTextViewTextSize(id, TypedValue.COMPLEX_UNIT_SP, if (keyHeightDp < 24) 14f else 15f)
+            }
+            val intent = Intent(this@WirelessAdbPairingService, WirelessAdbPairingService::class.java)
+                .setAction(ACTION_KEYPAD)
+                .setData(Uri.Builder().scheme("droiddeck-pairing").authority(keypadToken).appendPath(key.toString()).build())
+            val press = PendingIntent.getService(this@WirelessAdbPairingService, key, intent, PendingIntent.FLAG_IMMUTABLE)
+            setOnClickPendingIntent(id, press)
+        }
+        setTextViewText(R.id.pair_key_code, keypad.display)
+        setContentDescription(R.id.pair_key_code, getString(R.string.adbpair_keypad_entered, keypad.digits.length))
+        setBoolean(R.id.pair_key_delete, "setEnabled", keypad.digits.isNotEmpty())
+        setBoolean(R.id.pair_key_submit, "setEnabled", keypad.ready && pairingPort != null)
+    }
+
     companion object {
         private const val CHANNEL_ID = "wireless-adb-pairing"
         private const val PROGRESS_CHANNEL_ID = "wireless-adb-pairing-progress"
         private const val NOTIFICATION_ID = 3
+        private const val KEYPAD_NOTIFICATION_ID = 3403
+        private const val KEYPAD_GROUP = "wireless-adb-keypad"
         private const val PAIRING_TYPE = "_adb-tls-pairing._tcp"
-        private const val ACTION_CODE = "com.droiddeck.launcher.action.WIRELESS_ADB_CODE"
+        private const val ACTION_KEYPAD = "com.droiddeck.launcher.action.WIRELESS_ADB_KEYPAD"
+        private const val TAG = "WirelessAdbPairing"
+        private const val ACTION_REPLY = "com.droiddeck.launcher.action.WIRELESS_ADB_REPLY"
+        private const val KEY_REPLY = "pairing_code"
         private const val ACTION_CANCEL = "com.droiddeck.launcher.action.WIRELESS_ADB_CANCEL"
-        private const val KEY_CODE = "code"
         private const val EXTRA_ENABLE_LIMIT = "enable_limit"
         private const val TIMEOUT_MS = 5 * 60_000L
 
@@ -288,9 +421,12 @@ class WirelessAdbPairingService : Service() {
         fun notificationsEnabled(context: Context): Boolean =
             context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() != false && !channelBlocked(context)
 
-        /** The code is typed into a notification on this channel; a channel the user switched off leaves pairing with nothing to type into. */
-        fun channelBlocked(context: Context): Boolean =
-            context.getSystemService(NotificationManager::class.java)?.getNotificationChannel(CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE
+        /** Either the keypad or the standard reply channel can submit a pairing code. */
+        fun channelBlocked(context: Context): Boolean {
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+            return manager.getNotificationChannel(CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE &&
+                manager.getNotificationChannel(PROGRESS_CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE
+        }
 
         fun channelId(): String = CHANNEL_ID
     }

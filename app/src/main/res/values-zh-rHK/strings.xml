@@ -875,7 +875,6 @@
     <string name="setup_game_debug_logs_hint">在下次啟動遊戲時加入 Proton、Wine 和圖形診斷資訊。可能降低效能並佔用更多儲存空間。</string>
     <string name="setup_game_debug_logs_restart">重新啟動此會話以儲存遊戲偵錯記錄</string>
     <string name="setup_logging_update_failed">無法更新記錄設定。請檢查開關後再試一次。</string>
-    <string name="setup_agent_commands">偵錯工具</string>
     <string name="setup_graphics_logs">詳細圖形記錄</string>
     <string name="setup_steam_gpu_drawing">Steam 介面：GPU 繪製</string>
     <string name="setup_steam_gpu_drawing_hint">使用 Xclipse 驅動程式組合時，Steam 會以軟件繪製頁面（GPU 繪製曾出現圖塊破損）。若在這部手機上顯示正常，可開啟以加快 Steam 介面。</string>
@@ -1302,6 +1301,7 @@
     <string name="ctrl_size">按鍵大小</string>
     <string name="ctrl_adaptive">自動調整搖桿</string>
     <string name="ctrl_rumble">遊戲震動</string>
+    <string name="ctrl_direct_controller">直連控制器</string>
     <string name="air_triggers_title">紅魔肩鍵</string>
     <string name="air_triggers_open">開啟</string>
     <string name="air_triggers_use">使用肩鍵</string>
@@ -2289,7 +2289,6 @@
     <string name="adbpair_waiting_text">開啟無線偵錯，然後輕按「使用配對碼配對裝置」。</string>
     <string name="adbpair_waiting_long">開啟無線偵錯，然後輕按「使用配對碼配對裝置」。請留在「設定」中：配對碼需在此通知中輸入。</string>
     <string name="adbpair_code_label">6 位數配對碼</string>
-    <string name="adbpair_code_hint">輕按「輸入配對碼」，然後輸入「系統設定」中顯示的 6 位數字。</string>
     <string name="adbpair_title_code">輸入 Wi-Fi 配對碼</string>
     <string name="adbpair_title_retry">請再次輸入配對碼</string>
     <string name="adbpair_enter_code">輸入配對碼</string>
@@ -2414,7 +2413,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK 由系統 PowerVR 執行環境提供。其他 DXVK 套件可以儲存，但搭配此驅動程式時不會套用。</string>
     <string name="gpuinfo_supported">受支援</string>
     <string name="gpuinfo_experimental">實驗性：其驅動程式為測試版本</string>
-    <string name="gpuinfo_a850_experimental">Adreno 850 實驗性支援：需要相容的實驗版顯示驅動程式及遊戲驅動程式；尚未在此裝置上驗證</string>
     <string name="gpuinfo_below_tested">低於已測試的硬件（Adreno 725 或更新）：可能無法執行</string>
     <string name="gpuinfo_unsupported">不受支援：沒有適用於此 GPU 的兼容圖形後端</string>
     <string name="turnip_rate_limited">已達 GitHub 的速率限制 - 請稍後再試</string>
@@ -4166,4 +4164,9 @@
     <string name="glasses_show_shortcut_hint">在遊戲畫面上顯示浮動的 Smart Glasses 按鈕。</string>
     <string name="display_filter_game_profile">正在使用 %1$s 設定檔：%2$s</string>
     <string name="display_filter_default_profile">正在使用預設設定檔：%1$s</string>
+    <string name="settings_search_history">搜尋記錄</string>
+    <string name="settings_search_history_clear">清除搜尋記錄</string>
+    <string name="theme_custom_rgb">RGB 模式</string>
+    <string name="theme_custom_rgb_hint">讓主要顏色和強調色循環顯示彩虹色譜。</string>
+    <string name="theme_custom_rgb_locked">啟用時由 RGB 模式控制。</string>
 </resources>
