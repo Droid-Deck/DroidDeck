@@ -6,6 +6,9 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import com.droiddeck.launcher.HomeApp
 import com.droiddeck.launcher.session.SessionEvents
 import java.util.concurrent.Executors
@@ -42,6 +45,23 @@ object RedmagicPerformance {
     private var pending: ScheduledFuture<*>? = null
     private val watchLock = Any()
     private var diabloWatch: ContentObserver? = null
+    /**
+     * Held while the session's game is taken in and the work for it is queued, so two callers cannot queue
+     * their modes in the wrong order, and a retry cannot bring a session back that has just ended. Only
+     * settings are read under it; the phone is asked on the worker.
+     */
+    private val gameLock = Any()
+
+    /**
+     * Goes up when what REDMAGIC holds may have changed (a mode was set or put back, or the Diablo list
+     * changed), so a row that shows it reads it again.
+     */
+    var revision by mutableIntStateOf(0)
+        private set
+
+    private fun changed() {
+        Handler(Looper.getMainLooper()).post { revision++ }
+    }
 
     fun supported(context: Context): Boolean =
         supported ?: runCatching { HomeApp.hasGameSpace(context.applicationContext) }.getOrDefault(false).also { supported = it }
@@ -62,6 +82,18 @@ object RedmagicPerformance {
     fun setForGame(context: Context, game: String, mode: Int?) {
         require(mode == null || mode in CHOICES)
         settings(context).edit().apply { if (mode == null) remove("game.$game.mode") else putInt("game.$game.mode", mode) }.apply()
+    }
+
+    /**
+     * "Reset all settings": the default goes back to leaving the mode to REDMAGIC, and with [games] every
+     * game's own mode goes too. A mode still to be put back is kept, since that is owed to the phone.
+     */
+    fun reset(context: Context, games: Boolean) {
+        val prefs = settings(context)
+        prefs.edit().apply {
+            remove("mode")
+            if (games) prefs.all.keys.filter { it.startsWith("game.") }.forEach { remove(it) }
+        }.commit()
     }
 
     internal fun pick(forGame: Int?, default: Int): Int = forGame ?: default
@@ -141,14 +173,16 @@ object RedmagicPerformance {
 
     fun onActiveGame(context: Context, game: String?) {
         val app = context.applicationContext
-        activeGame = game?.takeIf { it.isNotBlank() }
-        if (!supported(app)) return
-        inSession = true
-        watchDiablo(app)
-        val want = pick(activeGame?.let { forGame(app, it) }, default(app))
-        if (want == wanted || System.currentTimeMillis() < retryAfter) return
-        wanted = want
-        worker.execute { if (want == LEAVE) restore(app) else apply(app, want) }
+        synchronized(gameLock) {
+            activeGame = game?.takeIf { it.isNotBlank() }
+            if (!supported(app)) return
+            inSession = true
+            watchDiablo(app)
+            val want = pick(activeGame?.let { forGame(app, it) }, default(app))
+            if (want == wanted || System.currentTimeMillis() < retryAfter) return
+            wanted = want
+            worker.execute { if (want == LEAVE) restore(app) else apply(app, want) }
+        }
     }
 
     /**
@@ -159,25 +193,29 @@ object RedmagicPerformance {
     fun chooseNow(context: Context, mode: Int?, game: String? = activeGame) {
         require(mode == null || mode in CHOICES)
         val app = context.applicationContext
-        if (game != null) setForGame(app, game, mode) else setDefault(app, mode ?: LEAVE)
-        wanted = null
-        retryAfter = 0L
-        failures = 0
-        if (inSession) onActiveGame(app, activeGame)
+        synchronized(gameLock) {
+            if (game != null) setForGame(app, game, mode) else setDefault(app, mode ?: LEAVE)
+            wanted = null
+            retryAfter = 0L
+            failures = 0
+            if (inSession) onActiveGame(app, activeGame)
+        }
     }
 
     fun recoverAsync(context: Context) {
-        if (!inSession) restoreAsync(context)
+        synchronized(gameLock) { if (!inSession) restoreAsync(context) }
     }
 
     fun restoreAsync(context: Context) {
         val app = context.applicationContext
-        inSession = false
-        wanted = null
-        retryAfter = 0L
-        failures = 0
-        activeGame = null
-        worker.execute { restore(app) }
+        synchronized(gameLock) {
+            inSession = false
+            wanted = null
+            retryAfter = 0L
+            failures = 0
+            activeGame = null
+            worker.execute { restore(app) }
+        }
     }
 
     private fun apply(app: Context, mode: Int) {
@@ -199,33 +237,41 @@ object RedmagicPerformance {
             if (failures == 0) SessionEvents.record("redmagic.mode_not_set", mapOf("mode" to mode, "why" to it.message))
             retryLater(app)
         }
+        changed()
     }
 
     private fun retryLater(app: Context) {
         val wait = retryDelay(++failures)
-        if (inSession) {
-            wanted = null
-            retryAfter = System.currentTimeMillis() + wait
-        } else if (failures > RESTORE_TRIES) {
-            return
+        val again = synchronized(gameLock) {
+            if (inSession) {
+                wanted = null
+                retryAfter = System.currentTimeMillis() + wait
+                true
+            } else {
+                failures <= RESTORE_TRIES
+            }
         }
+        if (!again) return
         pending?.cancel(false)
         pending = worker.schedule({ retryNow(app) }, wait, TimeUnit.MILLISECONDS)
     }
 
     private fun retryNow(app: Context) {
-        if (!inSession) {
-            restore(app)
-        } else if (wanted == null) {
-            retryAfter = 0L
-            onActiveGame(app, activeGame)
+        val sessionOver = synchronized(gameLock) {
+            if (inSession && wanted == null) {
+                retryAfter = 0L
+                onActiveGame(app, activeGame)
+            }
+            !inSession
         }
+        if (sessionOver) restore(app)
     }
 
     /**
      * REDMAGIC ignores an app's listed mode while the app is in Diablo. Watching the Diablo list lets a mode
      * that was waiting for Diablo be set, or put back, as soon as it is turned off, not at the next timed retry.
-     * The watch is kept for as long as a session runs or a mode is still to be put back.
+     * The watch is kept for as long as a session runs or a mode is still to be put back, which includes a mode
+     * left behind by a session the app did not survive.
      */
     private fun watchDiablo(app: Context) {
         synchronized(watchLock) {
@@ -234,6 +280,7 @@ object RedmagicPerformance {
                 override fun onChange(selfChange: Boolean) {
                     worker.execute {
                         Log.i(TAG, "the Diablo list changed")
+                        changed()
                         retryNow(app)
                     }
                 }
@@ -257,6 +304,7 @@ object RedmagicPerformance {
             unwatchDiablo(app)
             return
         }
+        watchDiablo(app)
         val previous = state(app).getString(PREVIOUS, null)
         runCatching {
             if (previous == null) return@runCatching
@@ -277,5 +325,6 @@ object RedmagicPerformance {
             if (failures == 0) SessionEvents.record("redmagic.mode_not_put_back", mapOf("why" to it.message))
             retryLater(app)
         }
+        changed()
     }
 }

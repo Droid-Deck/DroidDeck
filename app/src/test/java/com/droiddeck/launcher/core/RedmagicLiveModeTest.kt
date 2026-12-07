@@ -56,4 +56,14 @@ class RedmagicLiveModeTest {
         assertNull(RedmagicPerformance.forGame(ctx, "1245620"))
         assertEquals(RedmagicPerformance.RISE, RedmagicPerformance.default(ctx))
     }
+
+    @Test fun resettingAllSettingsClearsTheDefaultAndAGamesOwnModeOnlyWithGameProfiles() {
+        RedmagicPerformance.setDefault(ctx, RedmagicPerformance.RISE)
+        RedmagicPerformance.setForGame(ctx, "1245620", RedmagicPerformance.ECO)
+        RedmagicPerformance.reset(ctx, games = false)
+        assertEquals(RedmagicPerformance.LEAVE, RedmagicPerformance.default(ctx))
+        assertEquals(RedmagicPerformance.ECO, RedmagicPerformance.forGame(ctx, "1245620"))
+        RedmagicPerformance.reset(ctx, games = true)
+        assertNull(RedmagicPerformance.forGame(ctx, "1245620"))
+    }
 }

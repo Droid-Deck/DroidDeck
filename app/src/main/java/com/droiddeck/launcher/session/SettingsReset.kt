@@ -51,6 +51,7 @@ object SettingsReset {
         context.getSharedPreferences("steam_touch", Context.MODE_PRIVATE).edit()
             .apply { STEAM_TOUCH_KEYS.forEach { remove(it) } }.commit()
         DownloadSource.reset(context)
+        com.droiddeck.launcher.core.RedmagicPerformance.reset(context, gameProfiles)
         com.droiddeck.launcher.agent.AgentAccess.setCommandsEnabled(context, false)
 
         if (gameProfiles) {
