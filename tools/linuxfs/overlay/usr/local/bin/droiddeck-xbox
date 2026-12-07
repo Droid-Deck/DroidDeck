@@ -106,6 +106,19 @@ UWP_CLASSES = ('Windows.ApplicationModel.Core.CoreApplication', 'Windows.UI.Core
 # returns E_NOTIMPL and breaks every UWP cpprest/XSAPI Xbox Live REST call.
 COM_CLSID_KEY = 'Software\\Classes\\CLSID\\'
 UWP_COM_CLSIDS = ('{88d96a09-f192-11d4-a65f-0040963251e5}',)
+# Microsoft's original Xbox releases for PC install GameInputRedist.msi. The emulator needs the GameInput it installs
+# (Wine's builtin one lacks the interface it asks for), but through the GameInputService class it registers that
+# GameInput starts a service needing Windows notification calls Wine lacks, and the emulator then stops with "Gaming
+# Services must be installed". Without the class it runs the redistributable's GameInput in process.
+BACK_COMPAT_IDENTITY = 'xbox360backwardcompatibil'
+# droiddeck-game-env gives these games the emulator's switches and faster FEX settings. Their install actions run
+# without the switches and with FEX's full memory ordering and x87 precision: under the faster settings
+# GameInputRedist.msi's 32-bit msiexec spun a core and never finished.
+EMULATOR_SWITCHES = ('WINE_SPECIAL_APC_INTERRUPT', 'WINE_MF_DISPLAY_APERTURE', 'WINE_PRECISE_SLEEP', 'FEX_SYNCX87CONTEXT',
+                     'FEX_LOOPSUSPENDCHECK', 'FEX_SAFEIMAGEMAP', 'VKD3D_INTEROP_PRESENT', 'VKD3D_PACKED_422')
+INSTALLER_FEX = {'FEX_TSOENABLED': '1', 'FEX_VECTORTSOENABLED': '1', 'FEX_MEMCPYSETTSOENABLED': '1',
+                 'FEX_HALFBARRIERTSOENABLED': '1', 'FEX_X87REDUCEDPRECISION': '0'}
+GAMEINPUT_SERVICE = 'Software\\Classes\\CLSID\\{B773D0F8-01F8-41E7-9F23-6871DA0AACFF}'
 VIEW_DRIVES = 'xwvutsrqponmlkjihgfe'
 
 
@@ -345,8 +358,21 @@ def game_config(exe):
         return None
     for folder in list(path.parents)[:4]:
         config = folder / 'MicrosoftGame.config'
-        if config.is_file():
-            return config
+        if not config.is_file():
+            # The Xbox store accepts the file name in any case (XboxManifest.read).
+            try:
+                config = next((entry for entry in sorted(folder.iterdir())
+                               if entry.name.lower() == 'microsoftgame.config' and entry.is_file()), None)
+            except OSError:
+                config = None
+        if config is None:
+            continue
+        # As in droiddeck-game-env, a manifest that does not parse gives way to one in a parent folder.
+        try:
+            ElementTree.fromstring(config.read_bytes())
+        except (OSError, ElementTree.ParseError):
+            continue
+        return config
     return None
 
 
@@ -386,6 +412,40 @@ def windows_arguments(text):
     return arguments
 
 
+def back_compat(config):
+    try:
+        root = ElementTree.fromstring(config.read_bytes())
+    except (OSError, ElementTree.ParseError):
+        return False
+    return any(node.tag.rsplit('}', 1)[-1] == 'Identity' and node.get('Name', '').lower().startswith(BACK_COMPAT_IDENTITY)
+               for node in root.iter())
+
+
+def remove_gameinput_service(proton, prefix, env, installed=False):
+    # Just after an install action Wine may not have written system.reg yet; reg.exe sees its registry either way.
+    if not installed:
+        try:
+            registry = (prefix / 'system.reg').read_text(encoding='utf-8', errors='replace')
+        except OSError:
+            return
+        if '[%s]' % GAMEINPUT_SERVICE.replace('\\', '\\\\').lower() not in registry.lower():
+            return
+    try:
+        code = subprocess.run([proton, 'run', 'reg.exe', 'delete', 'HKLM\\' + GAMEINPUT_SERVICE, '/f'],
+                              stdout=sys.stderr, env=env, timeout=90).returncode
+    except subprocess.TimeoutExpired:
+        print('droiddeck-xbox: GameInput service class could not be removed (reg.exe timed out); launching with it',
+              file=sys.stderr)
+        return
+    except OSError as e:
+        print('droiddeck-xbox: GameInput service class could not be removed (%s); launching with it' % (e.strerror or e),
+              file=sys.stderr)
+        return
+    # reg.exe fails when the key is absent, which after an install action only means the action registered no class.
+    if code != 0 and not installed:
+        print('droiddeck-xbox: GameInput service class could not be removed; launching with it', file=sys.stderr)
+
+
 def install_actions(config):
     try:
         root = ElementTree.fromstring(config.read_bytes())
@@ -418,6 +478,10 @@ def run_install_actions(proton, prefix, exe, env):
     if config is None:
         return
     done = prefix / 'drive_c' / 'ProgramData' / 'DroidDeck' / 'install-actions'
+    original_xbox = back_compat(config)
+    if original_xbox:
+        env = dict({k: v for k, v in env.items() if k not in EMULATOR_SWITCHES}, **INSTALLER_FEX)
+    installed = False
     for name, target, arguments in install_actions(config):
         try:
             content = hashlib.sha256()
@@ -443,11 +507,14 @@ def run_install_actions(proton, prefix, exe, env):
         if code != 0:
             print('droiddeck-xbox: install action %s did not finish; launching without it' % name, file=sys.stderr)
             continue
+        installed = True
         try:
             done.mkdir(parents=True, exist_ok=True)
             marker.touch()
         except OSError as error:
             print('droiddeck-xbox: install action %s finished but could not be recorded (%s)' % (name, error), file=sys.stderr)
+    if original_xbox:
+        remove_gameinput_service(proton, prefix, env, installed)
 
 
 def view_drive(prefix, exe):

@@ -34,8 +34,8 @@ class DroidDeckHudPanelTest {
         assertEquals(DroidDeckHudSize.MINIMAL, DroidDeckHudSize.from(DroidDeckHudConfig.DEFAULTS["hudSize"]))
     }
 
-    @Test fun theHudStartsLocked() {
-        assertEquals("1", DroidDeckHudConfig.DEFAULTS["hudLocked"])
+    @Test fun theHudStartsUnlocked() {
+        assertEquals("0", DroidDeckHudConfig.DEFAULTS["hudLocked"])
     }
 
     @Test fun aLongPressCollapsesTheHudUnlessTheUserChoseToLockWithIt() {
@@ -133,6 +133,38 @@ class DroidDeckHudPanelTest {
         }
     }
 
+    @Test fun sideStripOffersOnlyTheOnePercentLow() {
+        val readings = DroidDeckHudSize.SIDE_STRIP.rows
+        assertEquals(listOf("showLow1"), readings.filter { it.startsWith("showLow") })
+    }
+
+    @Test fun sideStripFitsOneSideOfAWideScreenAndUsesItsOwnReadingOrder() {
+        val app = RuntimeEnvironment.getApplication()
+        val view = DroidDeckHudView(app)
+        val config = DroidDeckHudConfig.DEFAULTS + mapOf(
+            "hudSize" to "side_strip",
+            "hudOrder" to "strip:showCPUUsage|showRAM;side_strip:showRAM|showFPS|showFPSGraph",
+            "showClock" to "0",
+        )
+        view.applyConfig(DroidDeckHudConfig.encode(config))
+        view.showForTest(SNAPSHOT, "DXVK", 0L)
+
+        val density = app.resources.displayMetrics.density
+        val height = (360 * density).toInt()
+        val width = height * 21 / 9
+        val sideMargin = (width - height * 16 / 9) / 2
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.AT_MOST),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.AT_MOST),
+        )
+
+        assertTrue("HUD fits in one side margin", view.measuredWidth <= sideMargin)
+        assertTrue("HUD is taller than it is wide", view.measuredHeight > view.measuredWidth)
+        assertTrue("RAM is first", view.linesForTest().first().startsWith("RAM"))
+        assertTrue("FPS is second", view.linesForTest()[1].startsWith("FPS"))
+        assertTrue("The graph is inside the column", view.graphForTest()!!.right < view.measuredWidth)
+    }
+
     @Test fun everySizeDrawsTheDPanelWithEverythingInsideIt() {
         val stats = FrameStats()
         var now = 1_000_000_000L
@@ -204,6 +236,24 @@ class DroidDeckHudPanelTest {
         assertEquals(ramFirst.toString(), listOf("RAM", "FPS", "PWR"), ramFirst.map { it.take(3) })
     }
 
+    @Test fun optionalLowsCanBeSavedAndResetToOff() {
+        val app = RuntimeEnvironment.getApplication()
+        val defaults = DroidDeckHudConfig.load(app)
+        assertEquals("1", defaults["showFPS"])
+        assertEquals("1", defaults["showLow1"])
+        assertEquals("0", defaults["showLow01"])
+        assertEquals("0", defaults["showLow001"])
+
+        val switches = mapOf("showLow01" to true, "showLow001" to true)
+        DroidDeckHudConfig.choose(app, switches, emptyList())
+        val saved = DroidDeckHudConfig.load(app)
+        for (key in switches.keys) assertEquals("1", saved[key])
+
+        DroidDeckHudConfig.reset(app)
+        val reset = DroidDeckHudConfig.load(app)
+        for (key in switches.keys) assertEquals("0", reset[key])
+    }
+
     @Test fun aSaveKeepsTheLegacyOrderForTheOtherSizes() {
         val app = RuntimeEnvironment.getApplication()
         SessionPrefs.setDroidDeckHudConfig(app, "hudSize=strip,hudOrder=showRAM|showFPS")
@@ -251,7 +301,9 @@ class DroidDeckHudPanelTest {
         val lines = view.linesForTest()
         assertEquals(lines.toString(), 1, lines.size)
         val line = lines.single()
-        listOf("DXVK", "fps", "GPU", "CPU", "RAM", "BAT 79%").forEach { assertTrue(line, it in line) }
+        listOf("DXVK", "fps", "1%", "GPU", "CPU", "RAM", "BAT 79%").forEach { assertTrue(line, it in line) }
+        assertFalse(line, "0.1%" in line)
+        assertFalse(line, "0.01%" in line)
         assertTrue(line, line.indexOf("DXVK") < line.indexOf("GPU") && line.indexOf("GPU") < line.indexOf("BAT"))
 
         val bitmap = Bitmap.createBitmap(view.measuredWidth, view.measuredHeight, Bitmap.Config.ARGB_8888)

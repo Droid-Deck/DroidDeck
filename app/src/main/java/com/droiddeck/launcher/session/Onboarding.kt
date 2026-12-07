@@ -29,6 +29,10 @@ object Onboarding {
     /** The setup screens belong to the first run; later runtime, Proton and Steam client updates keep the usual Play button. */
     val firstRun = MutableStateFlow(true)
 
+    /** Called once, when this process finishes the first-run downloads itself; not when everything was already in place. */
+    @Volatile var onFirstRunReady: (() -> Unit)? = null
+    @Volatile private var worked = false
+
     fun attach(context: Context) {
         appContext = context.applicationContext
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -52,8 +56,10 @@ object Onboarding {
 
     private fun markFirstRunDone() {
         val context = appContext ?: return
+        val live = firstRun.value && worked
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_FIRST_RUN_DONE, true).apply()
         firstRun.value = false
+        if (live) onFirstRunReady?.invoke()
     }
 
     /** Keeps the process in the foreground, with one notification, while a step downloads and the runtime installer is not already doing so. */
@@ -90,6 +96,7 @@ object Onboarding {
     }
 
     fun report(step: Step, label: String, percent: Int) {
+        worked = true
         failed.value = failed.value - step
         active.value = active.value + (step to Progress(label, percent))
         keepAlive()

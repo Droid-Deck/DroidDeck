@@ -1,5 +1,5 @@
 name: Build APK
-run-name: ${{ github.event_name == 'pull_request' && format('building pr {0} on {1}', github.event.pull_request.number, github.event.pull_request.head.sha) || format('building {0} on {1}', github.ref_name, github.sha) }}
+run-name: ${{ github.event_name == 'pull_request' && format('building pr {0} on {1} against {2}', github.event.pull_request.number, github.event.pull_request.head.sha, github.event.pull_request.base.sha) || format('building {0} on {1}', github.ref_name, github.sha) }}
 
 on:
   push:
@@ -57,15 +57,18 @@ jobs:
       - name: Pin and merge the APK source
         id: merge
         if: github.event_name == 'pull_request'
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          git fetch --no-tags origin main
-          echo "base-sha=$(git rev-parse origin/main)" >> "$GITHUB_OUTPUT"
+          # Unit tests uses the same event snapshot, including when either workflow is rerun.
+          git fetch --no-tags origin "$PR_BASE_SHA"
+          echo "base-sha=$PR_BASE_SHA" >> "$GITHUB_OUTPUT"
           git config user.name "ci"
           git config user.email "ci@users.noreply.github.com"
           # Partial clone: a merged blob that only exists in a fork's history can't be lazily fetched (GitHub: "not our ref"); merge-tree writes it locally first.
-          git merge-tree --write-tree HEAD origin/main >/dev/null || true
-          git merge --no-ff --no-edit origin/main
+          git merge-tree --write-tree HEAD FETCH_HEAD >/dev/null || true
+          git merge --no-ff --no-edit FETCH_HEAD
       - name: Resolve trusted manifest base
         id: trusted
         if: github.event_name != 'pull_request'
@@ -304,6 +307,9 @@ jobs:
           aarch64-linux-gnu-gcc -O2 -Wall -o "$D/usr/local/bin/droiddeck-glprobe" tools/venus/glprobe.c -ldl
           aarch64-linux-gnu-strip --strip-unneeded "$D/usr/local/bin/droiddeck-glprobe"
 
+      - name: Build the LSE atomics emulator for ARMv8.0 CPUs
+        run: bash tools/linuxfs/lse-emu/build.sh app/src/main/assets/linuxfs
+
       - name: Check the preloads
         run: |
           set -euo pipefail
@@ -349,7 +355,7 @@ jobs:
 
   build:
     needs: [source, components, xbox, build-runner]
-    name: Compile APK and Android tests
+    name: Compile APK
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ${{ fromJSON(needs.build-runner.outputs.labels) }}
     timeout-minutes: 45
@@ -528,23 +534,7 @@ jobs:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BUILD_REF: ${{ github.ref_name }}
           BUILD_SHA: ${{ github.sha }}
-        run: |
-          if [[ -n "$(git status --porcelain)" ]]; then
-            tree_state=dirty
-          else
-            tree_state=clean
-          fi
-          echo "DROIDDECK_BUILD_TREE_STATE=$tree_state" >> "$GITHUB_ENV"
-          if [[ -n "$PR_NUMBER" ]]; then
-            label="pr${PR_NUMBER} at ${PR_HEAD_SHA:0:7}"
-          else
-            label="${BUILD_REF} at ${BUILD_SHA:0:7}"
-          fi
-          echo "label=$label" >> "$GITHUB_OUTPUT"
-          echo "DROIDDECK_SOURCE_COMMIT=${PR_HEAD_SHA:-$BUILD_SHA}" >> "$GITHUB_ENV"
-          echo "DROIDDECK_PR_NUMBER=${PR_NUMBER:-0}" >> "$GITHUB_ENV"
-          echo "DROIDDECK_PR_TITLE=${PR_TITLE//$'\n'/ }" >> "$GITHUB_ENV"
-          echo "Build: \`$label\`" >> "$GITHUB_STEP_SUMMARY"
+        run: bash tools/ci/build-label.sh
 
       - name: Rust toolchain for the store engines (aarch64-linux-android)
         id: rust
@@ -755,89 +745,6 @@ jobs:
           if-no-files-found: ignore
           overwrite: true
 
-      - name: Resolve the Robolectric version
-        id: robolectric
-        run: |
-          echo "version=$(grep -o "org.robolectric:robolectric:[0-9.]*" app/build.gradle | cut -d: -f3)" >> "$GITHUB_OUTPUT"
-      # Robolectric downloads these from Maven Central on first use without retrying, and 429s fail whole test classes.
-      # The cache path sits beside the workspace because runner homes are at different depths from it, and
-      # actions/cache stores paths relative to the workspace. Runners that keep their own ~/.m2 skip the cache.
-      - name: Place Robolectric's Android jars beside the workspace
-        id: robolectric-jars
-        run: |
-          set -euo pipefail
-          jars="$GITHUB_WORKSPACE/../robolectric-jars"
-          m2="$HOME/.m2/repository/org/robolectric/android-all-instrumented"
-          if [ -d "$m2" ] && [ ! -L "$m2" ]; then
-            echo "cache=false" >> "$GITHUB_OUTPUT"
-          else
-            mkdir -p "$jars" "$(dirname "$m2")"
-            ln -sfn "$(cd "$jars" && pwd)" "$m2"
-            echo "cache=true" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Restore Robolectric's Android jars
-        id: robolectric-cache
-        if: steps.robolectric-jars.outputs.cache == 'true'
-        uses: actions/cache/restore@v4
-        with:
-          path: ../robolectric-jars
-          key: robolectric-android-all-v3-${{ steps.robolectric.outputs.version }}-${{ github.run_id }}
-          restore-keys: robolectric-android-all-v3-${{ steps.robolectric.outputs.version }}-
-      - name: Count the restored Robolectric jars
-        if: steps.robolectric-jars.outputs.cache == 'true'
-        run: echo "ROBOLECTRIC_JARS_BEFORE=$(find "$GITHUB_WORKSPACE/../robolectric-jars" -name '*.jar' | wc -l)" >> "$GITHUB_ENV"
-      - name: Unit tests
-        id: unit-tests
-        env:
-          DROIDDECK_BUILD_LABEL: ${{ steps.build-label.outputs.label }}
-          SGDB_API_KEY: ${{ secrets.SGDB_API_KEY }}
-        run: |
-          set -o pipefail
-          mkdir -p app/build
-          ./gradlew testReleaseUnitTest --console=plain --info --stacktrace -Drobolectric.logging=stderr -PndkVersion="$NDK_VERSION" 2>&1 | tee app/build/unit-tests.log
-
-      # actions/cache only saves when the job succeeds, so a run whose tests died on a Maven 429 never filled the cache.
-      # Save the complete jars even after a failed test step, when this run added some; a partial download is dropped first.
-      - name: Save Robolectric's Android jars
-        id: robolectric-jars-final
-        if: always() && steps.robolectric-jars.outputs.cache == 'true'
-        run: |
-          python3 - <<'PY'
-          import glob, os, zipfile
-          root = os.path.join(os.environ['GITHUB_WORKSPACE'], '..', 'robolectric-jars')
-          for f in glob.glob(os.path.join(root, '**', '*'), recursive=True):
-              if not os.path.isfile(f):
-                  continue
-              try:
-                  ok = f.endswith('.jar') and zipfile.ZipFile(f).testzip() is None
-              except Exception:
-                  ok = False
-              if not ok:
-                  os.remove(f)
-          PY
-          after=$(find "$GITHUB_WORKSPACE/../robolectric-jars" -name '*.jar' | wc -l)
-          [ "$after" -gt "${ROBOLECTRIC_JARS_BEFORE:-0}" ] && echo "save=true" >> "$GITHUB_OUTPUT" || true
-      - name: Store Robolectric's Android jars
-        if: always() && steps.robolectric-jars-final.outputs.save == 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ../robolectric-jars
-          key: robolectric-android-all-v3-${{ steps.robolectric.outputs.version }}-${{ github.run_id }}
-
-      - name: Upload unit test diagnostics
-        id: unit-test-diagnostics
-        if: always() && steps.unit-tests.outcome != 'skipped'
-        uses: actions/upload-artifact@v4
-        with:
-          name: unit-test-results
-          path: |
-            app/build/unit-tests.log
-            app/build/test-results/testReleaseUnitTest/
-            app/build/reports/tests/testReleaseUnitTest/
-          if-no-files-found: ignore
-          retention-days: 14
-          overwrite: true
-
       - name: Sign with the testkey (v1 + v2 + v3)
         run: |
           set -euo pipefail
@@ -893,8 +800,6 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           BUILD_OUTCOME: ${{ steps.build.outcome }}
-          UNIT_TEST_OUTCOME: ${{ steps.unit-tests.outcome }}
-          TEST_DIAGNOSTICS_URL: ${{ steps.unit-test-diagnostics.outputs.artifact-url }}
           APK_OUTCOME: ${{ steps.apk-upload.outcome }}
         run: bash tools/release/report-build.sh
 
@@ -1071,6 +976,7 @@ jobs:
     with:
       artifact: droiddeck-signed
       variant: standard
+      fail_on_detection: true
     secrets: inherit
 
   packs:
