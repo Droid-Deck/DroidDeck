@@ -24,6 +24,7 @@ import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.droiddeck.launcher.input.ControllerPrefs
 import com.droiddeck.launcher.input.DeckPanel
+import com.droiddeck.launcher.input.DualScreen
 import com.droiddeck.launcher.input.KeyboardHost
 import com.droiddeck.launcher.input.PadBridge
 import com.droiddeck.launcher.wayland.WaylandCompositor
@@ -51,6 +52,7 @@ class SecondScreenPresentation(
     private val picker: ((SecondScreenMode) -> ScreenPicker?)? = null,
     private val panel: (SecondScreenMode) -> (@androidx.compose.runtime.Composable () -> Unit)? = { null },
 ) : Presentation(sessionActivity, display) {
+    private val usePanelDimmer = BottomLightOutput.usePanelDimmer(Build.MODEL, DualScreen.builtIn(display))
     private val frame = FrameLayout(context)
     private var menuView: androidx.compose.ui.platform.ComposeView? = null
     private var dashboardView: androidx.compose.ui.platform.ComposeView? = null
@@ -279,6 +281,7 @@ class SecondScreenPresentation(
 
     private val sleepView = View(context).apply {
         setBackgroundColor(Color.BLACK)
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         visibility = View.GONE
     }
     private var screen = BottomScreenLight.ON
@@ -307,16 +310,17 @@ class SecondScreenPresentation(
 
     private fun light(state: BottomScreenLight) {
         screen = state
-        sleepView.visibility = if (state == BottomScreenLight.OFF) View.VISIBLE else View.GONE
-        sleepView.alpha = 1f
-        val w = window ?: return
-        w.attributes = w.attributes.apply {
-            screenBrightness = when (state) {
-                BottomScreenLight.ON -> BottomBrightness.level(context) ?: state.brightness
-                BottomScreenLight.DIM -> BottomBrightness.dimmed(context, state.brightness)
-                BottomScreenLight.OFF -> state.brightness
-            }
+        val level = when (state) {
+            BottomScreenLight.ON -> BottomBrightness.level(context) ?: state.brightness
+            BottomScreenLight.DIM -> BottomBrightness.dimmed(context, state.brightness)
+            BottomScreenLight.OFF -> state.brightness
         }
+        val output = BottomLightOutput.resolve(usePanelDimmer, level, state == BottomScreenLight.OFF)
+        sleepView.alpha = output.overlayOpacity
+        sleepView.visibility = if (output.overlayOpacity > 0f) View.VISIBLE else View.GONE
+        val windowBrightness = output.windowBrightness ?: return
+        val w = window ?: return
+        w.attributes = w.attributes.apply { screenBrightness = windowBrightness }
     }
 
     private fun toggleBrightness() {
