@@ -460,6 +460,22 @@ class InputSettingsTest {
         com.droiddeck.launcher.input.ControllerPrefs.setSnap(context, true)
     }
 
+    @Test fun clearingAControlsNameStillSaves() {
+        val library = InputLibraries.read(context)
+        val layout = library.layout("game", InputRole.PRIMARY)!!
+        val target = layout.elements.first { !it.dpadPiece }
+        compose.setContent { DroidDeckTheme { InputSurfaceDialog("game", {}, {}, role = InputRole.PRIMARY, layoutId = layout.id,
+            bindingsId = library.profile("game").binding(InputRole.PRIMARY), initialSelection = target.id) } }
+        compose.onNodeWithTag("input-editor-appearance").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction()).performScrollTo().performTextClearance()
+        compose.onNodeWithTag("input-editor-done").performClick()
+        compose.onNodeWithText(context.getString(R.string.input_save_failed)).assertDoesNotExist()
+        compose.runOnIdle {
+            val saved = InputLibraries.read(context).layout("game", InputRole.PRIMARY)!!.elements.first { it.id == target.id }
+            assertEquals(target.name, saved.name)
+        }
+    }
+
     @Test fun undoRestoresAHiddenQuickButton() {
         val library = InputLibraries.read(context)
         val before = library.layout("game", InputRole.PRIMARY)!!

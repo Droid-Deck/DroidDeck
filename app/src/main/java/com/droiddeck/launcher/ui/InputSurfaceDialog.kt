@@ -294,7 +294,10 @@ internal fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChange
             val layout = library.layouts.first { it.id == layoutId }
             check(layout.editable)
             val bindings = library.preset(bindingsId)
-            return library.withLayout(OnScreenLayout.withFrame(context, layout, draft.elements, draft.aspect, draft.layoutScale)
+            // A name cleared while typing keeps the control's earlier name rather than failing the save.
+            val named = draft.elements.map { e -> if (e.name.isNotBlank()) e
+                else e.copy(name = savedLayout.elements.firstOrNull { it.id == e.id }?.name?.takeIf { it.isNotBlank() } ?: e.control.label) }
+            return library.withLayout(OnScreenLayout.withFrame(context, layout, named, draft.aspect, draft.layoutScale)
                 .let { it.copy(style = it.style.copy(hidden = draft.hidden)) }).withPreset(bindings.copy(
                     elements = draft.actions.filterKeys { id -> draft.elements.any { it.id == id } },
                     clicks = draft.clicks.filterKeys { id -> draft.elements.any { it.id == id && it.hasClick } },
