@@ -4593,5 +4593,5 @@
     <string name="steam_store_session_wait">Pause the Steam download first</string>
     <string name="steam_store_linux_build">This game installs its Linux build. Install it from Steam.</string>
     <string name="producer_acquire_fences">Direct game frames (experimental)</string>
-    <string name="producer_acquire_fences_summary">With Zero-copy enabled, compatible Steam games can avoid a frame copy. Takes effect next session.</string>
+    <string name="producer_acquire_fences_summary">With Zero-copy enabled, compatible Steam and direct-launch games can avoid a frame copy. Takes effect next session.</string>
 </resources>
