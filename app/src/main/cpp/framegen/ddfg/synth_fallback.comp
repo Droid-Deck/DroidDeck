@@ -126,16 +126,27 @@ void main() {
     // -> high importance.
     vec2 flowA = texture(uFlowBwd, pA).xy * flowScale * invDim;
     vec2 flowB = texture(uFlowFwd, pB).xy * flowScale * invDim;
-    float eA = abs(luma(C0) - luma(texture(uCurr, pA + flowA).rgb));
-    float eB = abs(luma(C1) - luma(texture(uPrev, pB + flowB).rgb));
+    vec2 qA = pA + flowA;
+    vec2 qB = pB + flowB;
+    bool validA = all(greaterThanEqual(qA, vec2(0.0))) && all(lessThanEqual(qA, vec2(1.0)));
+    bool validB = all(greaterThanEqual(qB, vec2(0.0))) && all(lessThanEqual(qB, vec2(1.0)));
+    float eA = 1.0;
+    float eB = 1.0;
+    float consistA = 0.0;
+    float consistB = 0.0;
 
-    // Score each warp independently so one bad direction cannot reject both.
-    vec2 backA = texture(uFlowFwd, pA + flowA).xy * flowScale * invDim;
-    vec2 backB = texture(uFlowBwd, pB + flowB).xy * flowScale * invDim;
-    float scaleA = length(flowA) + length(backA) + invDim.x;
-    float scaleB = length(flowB) + length(backB) + invDim.x;
-    float consistA = cf01 * exp(-length(flowA + backA) / scaleA);
-    float consistB = cf10 * exp(-length(flowB + backB) / scaleB);
+    if (validA) {
+        vec2 backA = texture(uFlowFwd, qA).xy * flowScale * invDim;
+        eA = abs(luma(C0) - luma(texture(uCurr, qA).rgb));
+        float scaleA = length(flowA) + length(backA) + invDim.x;
+        consistA = cf01 * exp(-length(flowA + backA) / scaleA);
+    }
+    if (validB) {
+        vec2 backB = texture(uFlowBwd, qB).xy * flowScale * invDim;
+        eB = abs(luma(C1) - luma(texture(uPrev, qB).rgb));
+        float scaleB = length(flowB) + length(backB) + invDim.x;
+        consistB = cf10 * exp(-length(flowB + backB) / scaleB);
+    }
     float insideA = step(0.0, pA.x) * step(pA.x, 1.0) * step(0.0, pA.y) * step(pA.y, 1.0);
     float insideB = step(0.0, pB.x) * step(pB.x, 1.0) * step(0.0, pB.y) * step(pB.y, 1.0);
 
