@@ -33,6 +33,7 @@ class AntiCheatRoutingTest(unittest.TestCase):
         self.fex.chmod(0o755)
         self.patches = self.root / "fex-patches"
         self.patches.write_text("openat2-enosys-fallback\nfixed-guest-memory-above-host-address-limit\n")
+        self.requests = self.root / ".dd-proton-extra"
 
     def tool(self, name, x86_64=True):
         tool = self.tools / name
@@ -56,7 +57,8 @@ class AntiCheatRoutingTest(unittest.TestCase):
 
     def launch(self, verb="waitforexitandrun", extra=None):
         script = SETUP.replace("/usr/local/bin/droiddeck-fex", str(self.fex)).replace(
-            "/usr/local/share/fex-emu/.droiddeck-patches", str(self.patches)) + (
+            "/usr/local/share/fex-emu/.droiddeck-patches", str(self.patches)).replace(
+            "/root/.dd-proton-extra", str(self.requests)) + (
             "dd_game_cpus() { :; }\n"
             "verb=$1; shift\n"
             "dd_anticheat \"$@\"\n"
@@ -136,6 +138,39 @@ class AntiCheatRoutingTest(unittest.TestCase):
         self.assertIsNone(routed)
         self.assertIn("stayed", result.stdout)
         self.assertIn("no x86-64 DroidDeck-Proton is installed", result.stderr)
+
+    def test_without_an_x86_64_build_the_launch_queues_it_once(self):
+        self.file("EasyAntiCheat/Settings.json")
+        self.tool("DroidDeck-Proton-11.0-20", x86_64=False)
+        self.requests.write_text("ge\n")
+        for verb in ("run", "waitforexitandrun"):
+            result, routed = self.launch(verb=verb)
+            self.assertIsNone(routed)
+            self.assertIn("the x86-64 build is queued for download", result.stderr)
+        self.assertEqual(self.requests.read_text(), "ge\nanticheat\n")
+
+    def test_only_a_launch_that_needs_the_x86_64_build_queues_it(self):
+        def case(name, files=("EasyAntiCheat/Settings.json",), x86_64=False, runtime=False, patches=True, verb="waitforexitandrun",
+                 extra=None):
+            with self.subTest(name):
+                self.setUp()
+                for found in files:
+                    self.file(found)
+                self.tool("DroidDeck-Proton-11.0-1-x86_64" if x86_64 else "DroidDeck-Proton-11.0-20", x86_64=x86_64)
+                if runtime:
+                    self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+                if not patches:
+                    self.patches.write_text("openat2-enosys-fallback\n")
+                self.launch(verb=verb, extra=extra)
+                self.assertFalse(self.requests.exists())
+
+        case("no anti-cheat files", files=("Data/Settings.json",))
+        case("x86-64 build installed", x86_64=True, runtime=True)
+        case("x86-64 build installed without the runtime", x86_64=True)
+        case("another tool chosen", extra={"DD_AC_TOOL": "GE-Proton11-15-aarch64"})
+        case("routing turned off", extra={"DROIDDECK_ANTICHEAT": "off"})
+        case("FEX cannot run anti-cheat", patches=False)
+        case("another verb", verb="getcompatpath")
 
     def test_without_the_runtime_files_the_launch_stays_on_arm64(self):
         self.file("EasyAntiCheat/Settings.json")

@@ -455,6 +455,7 @@ class SessionService : Service() {
         Thread({
             OrphanReaper.reap("session starting")
             ProtonExtras.awaitReplacement(120_000)
+            runCatching { ProtonExtras.dropDeclinedRequests(this) }.onFailure { Log.w(TAG, "declined Proton requests", it) }
             runSession(gen, launchSteamUrl, frontendSteamGame)
         }, "session-start").start()
         return START_NOT_STICKY

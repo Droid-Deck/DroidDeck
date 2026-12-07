@@ -27,7 +27,7 @@ def droiddeck_release(ver, prerelease=False, draft=False):
 
 class ProtonExtraTest(unittest.TestCase):
     def test_sources_and_their_arm64_assets(self):
-        self.assertEqual(list(EXTRA["SOURCES"]), ["ge", "cachyos", "droiddeck", "bionic"])
+        self.assertEqual(list(EXTRA["SOURCES"]), ["ge", "cachyos", "droiddeck", "bionic", "anticheat"])
         repo, pattern = EXTRA["SOURCES"]["droiddeck"]
         self.assertEqual(repo, "Droid-Deck/DroidDeck-Proton")
         self.assertTrue(pattern.search("DroidDeck-Proton-11-7.5-aarch64.tar.gz"))
@@ -39,6 +39,22 @@ class ProtonExtraTest(unittest.TestCase):
         self.assertEqual(repo, "Droid-Deck/DroidDeck-Proton")
         self.assertTrue(pattern.search("DroidDeck-Bionic-12.8-r3-aarch64.tar.xz"))
         self.assertFalse(pattern.search("DroidDeck-Proton-11-7.5-aarch64.tar.gz"))
+
+    def test_the_anticheat_source_takes_the_x86_64_build_of_the_same_release(self):
+        repo, pattern = EXTRA["SOURCES"]["anticheat"]
+        self.assertEqual(repo, "Droid-Deck/DroidDeck-Proton")
+        self.assertTrue(pattern.search("DroidDeck-Proton-11-14.5-x86_64.tar.gz"))
+        self.assertTrue(pattern.search("DroidDeck-Proton-11-14.5-x86_64.tar.xz"))
+        self.assertFalse(pattern.search("DroidDeck-Proton-11-14.5-x86_64.sha512sum"))
+        self.assertFalse(pattern.search("DroidDeck-Proton-11-14.5-aarch64.tar.gz"))
+        release = droiddeck_release("11-14.5")
+        stem = "DroidDeck-Proton-11-14.5-x86_64"
+        release["assets"] += [asset(stem + ".sha512sum"), asset(stem + ".tar.gz")]
+        with mock.patch.dict(GLOBALS, {"fetch_json": lambda url: [release]}):
+            tag, url, sums = EXTRA["pick_asset"]("anticheat")
+            self.assertEqual((tag, url.rsplit("/", 1)[1], sums.rsplit("/", 1)[1]),
+                             ("DroidDeck-Proton-11-14.5", stem + ".tar.gz", stem + ".sha512sum"))
+            self.assertEqual(EXTRA["pick_asset"]("droiddeck")[1].rsplit("/", 1)[1], "DroidDeck-Proton-11-14.5-aarch64.tar.gz")
 
     def test_bionic_takes_its_prerelease(self):
         stem = "DroidDeck-Bionic-12.8-r3-aarch64"

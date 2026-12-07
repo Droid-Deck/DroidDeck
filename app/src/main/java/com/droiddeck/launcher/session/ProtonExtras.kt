@@ -121,7 +121,7 @@ object ProtonExtras {
 
     internal fun missing(context: Context, tool: Tool, antiCheat: () -> Boolean): String? = when {
         declined(context, tool.id) || installedAll(context, tool).isNotEmpty() -> null
-        tool.id == OWN || tool.id == ANTICHEAT && antiCheat() -> cachedLatest(context, tool)
+        tool.id == OWN || tool.id == ANTICHEAT && (queued(context, tool) || antiCheat()) -> cachedLatest(context, tool)
         else -> null
     }
 
@@ -197,6 +197,10 @@ object ProtonExtras {
 
     fun queued(context: Context, tool: Tool): Boolean =
         requestLines(context).any { it.trim() == tool.id || it.trim().startsWith(tool.id + " ") }
+
+    fun dropDeclinedRequests(context: Context) {
+        tools.filter { declined(context, it.id) && queued(context, it) }.forEach { unqueue(context, it) }
+    }
 
     fun unqueue(context: Context, tool: Tool) {
         val lines = requestLines(context).filterNot { it.trim() == tool.id || it.trim().startsWith(tool.id + " ") }

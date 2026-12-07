@@ -224,6 +224,51 @@ class ProtonExtrasTest {
     }
 
     @Test
+    fun aLaunchRequestFetchesTheX86_64BuildWithoutARuntimeUnlessTheUserRemovedIt() {
+        val context = RuntimeEnvironment.getApplication()
+        val root = File(LinuxRuntime.rootDir(context), "root")
+        val tools = File(root, ".local/share/Steam/compatibilitytools.d")
+        val requests = File(root, ".dd-proton-extra")
+        tools.deleteRecursively()
+        root.mkdirs()
+        File(context.filesDir, "proton-latest.json").writeText(
+            """{"anticheat":{"tag":"DroidDeck-Proton-11-14.5","at":1},"ge":{"tag":"GE-Proton11-7","at":1}}""")
+        val antiCheat = tool("anticheat")
+        ProtonExtras.setDeclined(context, false, "anticheat")
+        requests.writeText("ge\n")
+        assertNull(ProtonExtras.missing(context, antiCheat) { false })
+        requests.writeText("ge\nanticheat\n")
+        assertEquals("DroidDeck-Proton-11-14.5", ProtonExtras.missing(context, antiCheat) { false })
+        assertNull(ProtonExtras.missing(context, tool("ge")) { false })
+        ProtonExtras.setDeclined(context, true, "anticheat")
+        assertNull(ProtonExtras.missing(context, antiCheat) { false })
+        ProtonExtras.setDeclined(context, false, "anticheat")
+        installTool(tools, "DroidDeck-Proton-11-14.5-x86_64")
+        File(tools, "DroidDeck-Proton-11-14.5-x86_64/files/lib/wine/x86_64-unix").mkdirs()
+        assertNull(ProtonExtras.missing(context, antiCheat) { false })
+        requests.delete()
+    }
+
+    @Test
+    fun aRemovedBuildIsNotInstalledFromALaunchRequestAtSessionStart() {
+        val context = RuntimeEnvironment.getApplication()
+        val root = File(LinuxRuntime.rootDir(context), "root").apply { mkdirs() }
+        val requests = File(root, ".dd-proton-extra")
+        ProtonExtras.setDeclined(context, false)
+        ProtonExtras.setDeclined(context, false, "anticheat")
+        requests.writeText("ge\nanticheat\n")
+        ProtonExtras.dropDeclinedRequests(context)
+        assertEquals("ge\nanticheat\n", requests.readText())
+        ProtonExtras.setDeclined(context, true, "anticheat")
+        ProtonExtras.dropDeclinedRequests(context)
+        assertEquals("ge\n", requests.readText())
+        assertTrue(ProtonExtras.queued(context, tool("ge")))
+        assertFalse(ProtonExtras.queued(context, tool("anticheat")))
+        ProtonExtras.setDeclined(context, false, "anticheat")
+        requests.delete()
+    }
+
+    @Test
     fun anAntiCheatRuntimeInAnyLibraryCounts() {
         val first = temp.newFolder("library-a")
         val second = temp.newFolder("library-b")
