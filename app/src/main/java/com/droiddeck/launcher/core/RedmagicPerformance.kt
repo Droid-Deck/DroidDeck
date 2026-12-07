@@ -272,10 +272,11 @@ object RedmagicPerformance {
         }.onSuccess { kept ->
             failures = 0
             synchronized(gameLock) {
-                if (mine == ticket) {
-                    seen = null
-                    insist = false
-                }
+                // Once this has set its own mode, what an earlier try saw is out of date for everyone: the worker
+                // runs one piece at a time, so newer work has not looked yet and must not take this write for
+                // an overlay pick. A newer pick's insist is only that pick's to drop.
+                if (kept == null || mine == ticket) seen = null
+                if (mine == ticket) insist = false
             }
             dropRetry()
             if (kept == null) {
