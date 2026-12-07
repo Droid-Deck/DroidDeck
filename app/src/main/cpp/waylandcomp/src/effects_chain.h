@@ -18,7 +18,7 @@ VkFilter vkp_effects_blit_filter(void);
 
 VkImage vkp_effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int scene_h,
                         int out_w, int out_h, int *res_w, int *res_h);
-int vkp_effects_prepare_generated(void);
+int vkp_effects_prepare_generated(int in_w, int in_h, int out_w, int out_h);
 void vkp_effects_release_generated_sources(void);
 VkImage vkp_effects_run_before_generated(VkCommandBuffer cmd, VkImage scene, int w, int h,
                                          int *res_w, int *res_h);

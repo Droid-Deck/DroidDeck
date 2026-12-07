@@ -668,6 +668,19 @@ long syscall(long number, ...) {
     }
 #endif
 
+#ifdef __NR_execve
+    if (number == __NR_execve) {
+        return (long)execve((const char *)arg1, (char *const *)arg2, (char *const *)arg3);
+    }
+#endif
+
+#ifdef __NR_execveat
+    if (number == __NR_execveat && arg2 && ((const char *)arg2)[0] != '\0' &&
+        (((const char *)arg2)[0] == '/' || (int)arg1 == AT_FDCWD) && (arg5 & ~(unsigned long)AT_EMPTY_PATH) == 0) {
+        return (long)execve((const char *)arg2, (char *const *)arg3, (char *const *)arg4);
+    }
+#endif
+
 #ifdef __NR_clone3
     if (number == __NR_clone3) {
         errno = ENOSYS;

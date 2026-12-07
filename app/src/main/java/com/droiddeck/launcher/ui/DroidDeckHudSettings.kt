@@ -39,7 +39,8 @@ internal fun DroidDeckHudSettings(host: MenuHost, a: DrawerActions, track: (Stri
         }
         if (!a.hudOn) return@SettingsGroup
         val size = DroidDeckHudSize.from(cfg["hudSize"])
-        ChoiceRow(host, "hud-size", stringResource(R.string.hud_size), stringResource(R.string.hud_size_hint),
+        ChoiceRow(host, "hud-size", stringResource(R.string.hud_size),
+            stringResource(if (size == DroidDeckHudSize.SIDE_STRIP) R.string.hud_size_side_strip_hint else R.string.hud_size_hint),
             listOf(
                 DroidDeckHudSize.FULL to stringResource(R.string.hud_size_full),
                 DroidDeckHudSize.TILES to stringResource(R.string.hud_size_tiles),
@@ -47,6 +48,7 @@ internal fun DroidDeckHudSettings(host: MenuHost, a: DrawerActions, track: (Stri
                 DroidDeckHudSize.MINIMAL to stringResource(R.string.hud_size_minimal),
                 DroidDeckHudSize.MEGA to stringResource(R.string.hud_size_mega),
                 DroidDeckHudSize.STRIP to stringResource(R.string.hud_size_strip),
+                DroidDeckHudSize.SIDE_STRIP to stringResource(R.string.hud_size_side_strip),
             ),
             size, chipModifier = track("hud-size")) { a.onHudSetting("hudSize", it.token) }
         ChoiceRow(host, "hud-hold", stringResource(R.string.hud_hold), null,

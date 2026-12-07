@@ -338,7 +338,8 @@ object BottomDesktop {
                 LinuxRuntime.commandWithBinds(context, current.root, binds, guest)
             }
             val environment = if (current.nativeUserland) {
-                com.droiddeck.launcher.runtime.NativeGuest.sessionEnvironment(current.root, binds, guest.first(), SessionPrefs.guestHostname(context))
+                val lseEmu = current.guest.lastOrNull { it.startsWith("LSE_EMU=") }?.substringAfter('=')
+                com.droiddeck.launcher.runtime.NativeGuest.sessionEnvironment(current.root, binds, guest.first(), SessionPrefs.guestHostname(context), lseEmu)
                     .map { (k, v) -> "$k=$v" }.toTypedArray()
             } else current.hostEnvironment
             val line = command.joinToString(" ") { it.replace("\\", "\\\\").replace(" ", "\\ ") }
