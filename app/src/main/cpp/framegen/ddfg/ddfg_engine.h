@@ -86,6 +86,10 @@ private:
     uint32_t underBudgetSamples_ = 0;
     int activePreset_ = 1;
     float frameBudgetMs_ = 16.667f;
+    Config pendingRequested_{};
+    int pendingEffectivePreset_ = 1;
+    float pendingFrameBudgetMs_ = 16.667f;
+    bool configPending_ = false;
 };
 
 }
