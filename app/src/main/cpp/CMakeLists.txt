@@ -10,6 +10,17 @@ add_subdirectory(adrenotools)
 
 add_subdirectory(thirdparty/dxbc)
 
+# Pin ZeroFG to a fixed revision instead of vendoring thousands of generated shader lines.
+include(FetchContent)
+set(ZEROFG_VULKAN_HEADERS_DIR "${CMAKE_SYSROOT}/usr/include" CACHE PATH "" FORCE)
+set(ZEROFG_PREBUILT_SHADERS ON CACHE STRING "" FORCE)
+FetchContent_Declare(zerofg
+    GIT_REPOSITORY https://github.com/hy300leosquizz-ctrl/ZeroFG.git
+    GIT_TAG e6ca7ef9f9765db89847b6d8eed352e458f1a8bb
+    GIT_PROGRESS TRUE
+)
+FetchContent_MakeAvailable(zerofg)
+
 set(DDFG_UPSTREAM "v0.3.0")
 set(DDFG_CHAIN_SRC
         framegen/ddfg/framegen.cpp

@@ -22,9 +22,11 @@ import androidx.compose.material.icons.outlined.Tune
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.droiddeck.launcher.input.ControllerPrefs
 import com.droiddeck.launcher.input.DeckPanel
 import com.droiddeck.launcher.input.KeyboardHost
 import com.droiddeck.launcher.input.PadBridge
+import com.droiddeck.launcher.wayland.WaylandCompositor
 import com.droiddeck.launcher.input.SecondScreenMode
 import com.droiddeck.launcher.SessionActivity
 import com.droiddeck.launcher.session.BottomDesktop
@@ -396,6 +398,7 @@ class SecondScreenPresentation(
                 val layout = panelLayout(mode)
                 val controls = InputSurfaceView(context, pad, layout?.elements.orEmpty(),
                     surfaceStyle = layout?.style ?: com.droiddeck.launcher.input.InputSurfaceStyle())
+                controls.alpha = ControllerPrefs.onScreenOpacity(context) / 100f
                 controlsView = controls
                 root.addView(controls, weightParams())
                 attachKeyboard()
@@ -490,12 +493,19 @@ class SecondScreenPresentation(
     }
 
     private fun attachKeyboard() {
-        val host = KeyboardHost(context) { event ->
-            val handled = sessionActivity.dispatchKeyEvent(event)
-            if (fieldKeyboard && event.action == KeyEvent.ACTION_UP &&
-                (event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)) root.post { closeFieldKeyboard() }
-            handled
-        }
+        val host = KeyboardHost(
+            context,
+            sendKeyEvent = { event ->
+                val handled = sessionActivity.dispatchImeKeyEvent(event)
+                if (fieldKeyboard && event.action == KeyEvent.ACTION_UP &&
+                    (event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)) root.post { closeFieldKeyboard() }
+                handled
+            },
+            sendText = { text ->
+                WaylandCompositor.textInputCommit(text)
+                if (fieldKeyboard && text == "\r") root.post { closeFieldKeyboard() }
+            },
+        )
         host.onImeChanged = { visible -> if (!visible && keyboardShown.value) keyboardClosed() }
         keyboardHost = host
         root.addView(host, ViewGroup.LayoutParams(1, 1))
