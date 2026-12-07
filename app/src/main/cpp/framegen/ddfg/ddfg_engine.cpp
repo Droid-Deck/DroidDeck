@@ -38,6 +38,8 @@ bool Engine::destroy() {
         DDFG_LOGE("native: could not release the input ring during teardown");
         return false;
     }
+    if (timingPool_ && dd_.DestroyQueryPool) dd_.DestroyQueryPool(dev_, timingPool_, nullptr);
+    timingPool_ = VK_NULL_HANDLE;
     dev_ = VK_NULL_HANDLE;
     unavailable_ = true;
     return true;
@@ -47,6 +49,8 @@ void Engine::abandon() {
     fg_.abandon();
     ring_[0] = Slot{};
     ring_[1] = Slot{};
+    timingPool_ = VK_NULL_HANDLE;
+    timingActive_ = false;
     dev_ = VK_NULL_HANDLE;
     queue_ = VK_NULL_HANDLE;
     phys_ = VK_NULL_HANDLE;
@@ -66,21 +70,55 @@ bool Engine::init(const VkTable& table, VkPhysicalDevice phys, VkDevice dev,
         unavailable_ = true;
         return false;
     }
+    VkPhysicalDeviceProperties props{};
+    if (id_.GetPhysicalDeviceProperties &&
+        id_.GetPhysicalDeviceQueueFamilyProperties &&
+        dd_.CreateQueryPool && dd_.DestroyQueryPool && dd_.CmdResetQueryPool &&
+        dd_.CmdWriteTimestamp && dd_.GetQueryPoolResults) {
+        id_.GetPhysicalDeviceProperties(phys_, &props);
+        uint32_t familyCount = 0;
+        id_.GetPhysicalDeviceQueueFamilyProperties(phys_, &familyCount, nullptr);
+        std::vector<VkQueueFamilyProperties> families(familyCount);
+        if (familyCount) id_.GetPhysicalDeviceQueueFamilyProperties(phys_, &familyCount, families.data());
+        if (qf_ < familyCount && families[qf_].timestampValidBits > 0 &&
+            props.limits.timestampComputeAndGraphics && props.limits.timestampPeriod > 0.0f) {
+            VkQueryPoolCreateInfo queryInfo{};
+            queryInfo.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+            queryInfo.queryType = VK_QUERY_TYPE_TIMESTAMP;
+            queryInfo.queryCount = kTimingSlots * 2;
+            if (dd_.CreateQueryPool(dev_, &queryInfo, nullptr, &timingPool_) == VK_SUCCESS) {
+                timestampPeriodNs_ = props.limits.timestampPeriod;
+                timestampValidBits_ = families[qf_].timestampValidBits;
+                DDFG_LOGI("native: GPU timing enabled (timestamp period %.3f ns)", timestampPeriodNs_);
+            }
+        }
+    }
+    if (!timingPool_) DDFG_LOGI("native: GPU timing unavailable; using fixed preset");
     DDFG_LOGI("native: chain ready (10 pipelines, embedded shaders)");
     return true;
 }
 
-void Engine::configure(uint32_t multiplier, int model, int perfPreset, float flowScale) {
+void Engine::configure(uint32_t multiplier, uint32_t targetFps, int model, int perfPreset, float flowScale) {
+    const int previousPreset = cfg_.perfPreset;
     cfg_.enabled    = true;
     cfg_.multiplier = (int)std::max<uint32_t>(2, multiplier);
     cfg_.model      = (model == 3) ? 3 : 4;
-    cfg_.perfPreset = std::clamp(perfPreset, 0, 2);
+    cfg_.perfPreset = std::clamp(perfPreset, 0, 3);
     cfg_.flowScale  = std::clamp(flowScale, 0.25f, 1.0f);
-    fg_.configure(cfg_);
+    if (cfg_.perfPreset == 3) {
+        if (previousPreset < 3) activePreset_ = previousPreset;
+        frameBudgetMs_ = targetFps ? std::clamp(1000.0f / (float)targetFps, 4.0f, 50.0f) : 16.667f;
+    } else {
+        activePreset_ = cfg_.perfPreset;
+    }
+    Config effective = cfg_;
+    effective.perfPreset = activePreset_;
+    fg_.configure(effective);
 }
 
 bool Engine::prepare(uint32_t w, uint32_t h, VkFormat fmt) {
     if (unavailable_ || w == 0 || h == 0 || fmt == VK_FORMAT_UNDEFINED) return false;
+    updateGpuTiming();
     if (builtW_ == w && builtH_ == h && builtFmt_ == fmt && fg_.valid()) return true;
 
     const bool formatChanged = fmt != builtFmt_;
@@ -123,8 +161,16 @@ uint32_t Engine::plan(uint32_t capacity) const {
 }
 
 void Engine::process(VkCommandBuffer cmd, VkImage source, uint32_t w, uint32_t h,
-                     uint32_t  ) {
+                     uint32_t generations) {
     if (!valid()) return;
+    timingActive_ = false;
+    if (timingPool_ && dd_.CmdResetQueryPool && dd_.CmdWriteTimestamp) {
+        activeTimingSlot_ = (uint32_t)(frames_ % kTimingSlots);
+        timingExpected_[activeTimingSlot_] = generations > 0;
+        dd_.CmdResetQueryPool(cmd, timingPool_, activeTimingSlot_ * 2, 2);
+        dd_.CmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, timingPool_, activeTimingSlot_ * 2);
+        timingActive_ = true;
+    }
     curr_ = 1 - curr_;
     Slot& dst = ring_[curr_];
 
@@ -156,6 +202,7 @@ void Engine::process(VkCommandBuffer cmd, VkImage source, uint32_t w, uint32_t h
         0, 0, nullptr, 0, nullptr, 2, post);
     dst.valid = true;
     if (history_ < 2) history_++;
+    if (generations == 0) writeTimingEnd(cmd);
     frames_++;
 }
 
@@ -173,12 +220,71 @@ void Engine::generateInto(VkCommandBuffer cmd, uint32_t generation, uint32_t cou
 
     fg_.record(cmd, prev.view, curr.view, targetView, alphaFor(generation, count), gmSlot_,
                generation, generation > 0);
-    if (generation + 1 == count) gmSlot_ = (gmSlot_ + 1) % (uint32_t)FrameGen::kGmSlots;
+    if (generation + 1 == count) {
+        writeTimingEnd(cmd);
+        gmSlot_ = (gmSlot_ + 1) % (uint32_t)FrameGen::kGmSlots;
+    }
 
     (void)w; (void)h;
 }
 
-void Engine::reset() { history_ = 0; frames_ = 0; }
+void Engine::writeTimingEnd(VkCommandBuffer cmd) {
+    if (!timingActive_ || !timingPool_ || !dd_.CmdWriteTimestamp) return;
+    dd_.CmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timingPool_, activeTimingSlot_ * 2 + 1);
+    timingActive_ = false;
+}
+
+void Engine::updateGpuTiming() {
+    if (cfg_.perfPreset != 3 || !timingPool_ || frames_ < 2 || !dd_.GetQueryPoolResults) return;
+    const uint32_t slot = (uint32_t)((frames_ - 2) % kTimingSlots);
+    if (!timingExpected_[slot]) return;
+    uint64_t values[4]{};
+    const VkResult result = dd_.GetQueryPoolResults(
+        dev_, timingPool_, slot * 2, 2, sizeof(values), values, 2 * sizeof(uint64_t),
+        VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+    if (result != VK_SUCCESS || !values[1] || !values[3]) return;
+    timingExpected_[slot] = false;
+    const uint64_t mask = timestampValidBits_ >= 64 ? UINT64_MAX : ((uint64_t{1} << timestampValidBits_) - 1);
+    const uint64_t ticks = (values[2] - values[0]) & mask;
+    const float gpuMs = (float)((double)ticks * timestampPeriodNs_ / 1000000.0);
+    if (!(gpuMs > 0.0f && gpuMs < 100.0f)) return;
+    gpuMsAverage_ = gpuTimingHaveAverage_ ? gpuMsAverage_ * 0.85f + gpuMs * 0.15f : gpuMs;
+    gpuTimingHaveAverage_ = true;
+
+    if (gpuMsAverage_ > frameBudgetMs_ * 0.80f) {
+        ++overBudgetSamples_;
+        underBudgetSamples_ = 0;
+    } else if (gpuMsAverage_ < frameBudgetMs_ * 0.58f) {
+        ++underBudgetSamples_;
+        overBudgetSamples_ = 0;
+    } else {
+        overBudgetSamples_ = underBudgetSamples_ = 0;
+    }
+
+    int nextPreset = activePreset_;
+    if (overBudgetSamples_ >= 12 && activePreset_ < 2) {
+        nextPreset = activePreset_ + 1;
+        overBudgetSamples_ = underBudgetSamples_ = 0;
+    } else if (underBudgetSamples_ >= 90 && activePreset_ > 0) {
+        nextPreset = activePreset_ - 1;
+        overBudgetSamples_ = underBudgetSamples_ = 0;
+    }
+    if (nextPreset != activePreset_) {
+        activePreset_ = nextPreset;
+        Config effective = cfg_;
+        effective.perfPreset = activePreset_;
+        DDFG_LOGI("auto preset: gpu=%.2fms avg budget=%.2fms -> preset=%d",
+                  gpuMsAverage_, frameBudgetMs_, activePreset_);
+        fg_.configure(effective);
+    }
+}
+
+void Engine::reset() {
+    history_ = 0;
+    frames_ = 0;
+    timingActive_ = false;
+    for (bool& expected : timingExpected_) expected = false;
+}
 
 
 uint32_t Engine::memType(uint32_t bits, VkMemoryPropertyFlags props) const {
