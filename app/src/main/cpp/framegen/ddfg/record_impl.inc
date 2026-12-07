@@ -611,6 +611,7 @@ static bool ensureScratch(ScratchState& S, FrameGen* fg, const DeviceDispatch* d
         for (int s = 0; s < FrameGen::kGmSlots; ++s) {
             if (!gmSsbo[s]) continue;
             S.sGmReduce[s] = allocSet(dd, dev, pool, pGmReduce.setLayout);
+            if (!S.sGmReduce[s]) return false;
             wUbo (dd, dev, S.sGmReduce[s], 1,  S.gmUbo[s], sizeof(GMUBO));
             wSsbo(dd, dev, S.sGmReduce[s], 16, gmSsbo[s], VK_WHOLE_SIZE);
             wImg (dd, dev, S.sGmReduce[s], 32, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, pyrB[FrameGen::kGmLevel].view, samp, GEN);
@@ -622,6 +623,7 @@ static bool ensureScratch(ScratchState& S, FrameGen* fg, const DeviceDispatch* d
         S.sGmPrewarp[s].assign(kLevels, VK_NULL_HANDLE);
         for (int l = fg->flowFinest(); l < kLevels; ++l) {
             S.sGmPrewarp[s][l] = allocSet(dd, dev, pool, pGmPrewarp.setLayout);
+            if (!S.sGmPrewarp[s][l]) return false;
             wUbo(dd, dev, S.sGmPrewarp[s][l], 1,  S.gmUbo[s], sizeof(GMUBO));
             wImg(dd, dev, S.sGmPrewarp[s][l], 32, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, pyrA[l].view, samp, GEN);
             wImg(dd, dev, S.sGmPrewarp[s][l], 48, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, pyrAs[l].view, VK_NULL_HANDLE, GEN);
@@ -634,6 +636,7 @@ static bool ensureScratch(ScratchState& S, FrameGen* fg, const DeviceDispatch* d
             S.sExpandRegA[s] = allocSet(dd, dev, pool, pExpand.setLayout),
             S.sExpandRegB[s] = allocSet(dd, dev, pool, pExpand.setLayout),
         };
+        if (!expandSets[0] || !expandSets[1] || !expandSets[2]) return false;
         const VkImageView flowSources[] = {
             flowLvl[fg->flowFinest()].view, flowRegA.view, flowRegB.view
         };
@@ -651,6 +654,7 @@ static bool ensureScratch(ScratchState& S, FrameGen* fg, const DeviceDispatch* d
         S.sFlowReg0  = allocSet(dd, dev, pool, pFlowReg.setLayout);
         S.sFlowRegAB = allocSet(dd, dev, pool, pFlowReg.setLayout);
         S.sFlowRegBA = allocSet(dd, dev, pool, pFlowReg.setLayout);
+        if (!S.sFlowReg0 || !S.sFlowRegAB || !S.sFlowRegBA) return false;
         VkDescriptorSet all3[3] = {S.sFlowReg0, S.sFlowRegAB, S.sFlowRegBA};
         for (VkDescriptorSet s : all3) {
             wUbo(dd, dev, s, 0,  S.flowRegUbo, sizeof(FlowRegUBO));
@@ -667,6 +671,7 @@ static bool ensureScratch(ScratchState& S, FrameGen* fg, const DeviceDispatch* d
 
     for (int s = 0; s < FrameGen::kSynthSlots; ++s) {
         S.sSynth[s] = allocSet(dd, dev, pool, pSynth.setLayout);
+        if (!S.sSynth[s]) return false;
         wUbo(dd, dev, S.sSynth[s], 0, S.synthUbo[s], sizeof(SynthUBO));
         wImg(dd, dev, S.sSynth[s], 34, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, expA.view, samp, GEN);
         wImg(dd, dev, S.sSynth[s], 35, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, expB.view, samp, GEN);
