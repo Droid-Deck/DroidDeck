@@ -86,6 +86,46 @@ class GamepadTest(FakeAdbTest):
         code, out = self.gamepad("a")
         self.assertEqual((3, "UINPUT_FAILED"), (code, out["error"]["code"]))
 
+    def test_android_13_gets_numeric_codes_and_no_sync(self):
+        self.configure({}, uinput_probe="sdk=33")
+        code, out = self.gamepad("guide", "down", "--hold", "50", "--gap", "100")
+        self.assertEqual((0, True), (code, out["ok"]))
+        commands = self.script()
+        register = commands[0]
+        bits = {c["type"]: c["data"] for c in register["configuration"]}
+        self.assertEqual([1, 3], bits[100])
+        self.assertIn(316, bits[101])
+        self.assertEqual({0, 1, 3, 4, 16, 17}, set(bits[103]))
+        self.assertEqual(set(bits[103]), {a["code"] for a in register["abs_info"]})
+        injected = [c["events"] for c in commands if c["command"] == "inject"]
+        self.assertEqual([[1, 316, 1, 0, 0, 0], [1, 316, 0, 0, 0, 0], [3, 17, 1, 0, 0, 0], [3, 17, 0, 0, 0, 0]], injected)
+        self.assertEqual([], [c for c in commands if c["command"] == "sync"])
+        self.assertFalse(any(isinstance(v, str) for c in commands for v in c.get("events", [])))
+
+    def test_android_13_uinput_that_rejects_the_script_fails(self):
+        self.configure({}, uinput_probe="sdk=33", uinput_stdout="Error reading in object, ignoring.")
+        code, out = self.gamepad("a")
+        self.assertEqual((3, "UINPUT_FAILED"), (code, out["error"]["code"]))
+        self.assertIn("Error reading in object", out["error"]["message"])
+
+    def test_android_14_before_qpr2_is_retried_with_numeric_codes(self):
+        self.configure({}, uinput_probe="sdk=34", uinput_numeric_only=True)
+        code, out = self.gamepad("guide")
+        self.assertEqual((0, True), (code, out["ok"]))
+        named, numeric = [c for c in self.calls() if c["args"][:3] == ["shell", "uinput", "-"]]
+        self.assertIn('"UI_SET_EVBIT"', named["stdin"])
+        commands = [json.loads(line) for line in numeric["stdin"].splitlines()]
+        self.assertEqual(100, commands[0]["configuration"][0]["type"])
+        self.assertEqual([], [c for c in commands if c["command"] == "sync"])
+
+    def test_android_14_keeps_named_codes_and_sync(self):
+        self.configure({}, uinput_probe="sdk=34")
+        code, _ = self.gamepad("a")
+        self.assertEqual(0, code)
+        commands = self.script()
+        self.assertEqual("UI_SET_EVBIT", commands[0]["configuration"][0]["type"])
+        self.assertEqual("sync", commands[-1]["command"])
+
 
 if __name__ == "__main__":
     unittest.main()

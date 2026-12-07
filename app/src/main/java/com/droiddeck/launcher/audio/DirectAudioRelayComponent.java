@@ -91,7 +91,7 @@ public class DirectAudioRelayComponent extends SessionPart {
         }
         final CappedLogWriter helperLog = out;
         log = out;
-        pid = HostProcess.start(command.toString(), env.toArray(new String[0]),
+        pid = HostProcess.startUncounted(command.toString(), env.toArray(new String[0]),
                 app().getFilesDir(), null,
                 line -> {
                     if (helperLog == null || helperLog.line(line)) Log.i(TAG, line);

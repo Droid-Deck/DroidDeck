@@ -27,12 +27,13 @@ object SessionLogCapture {
             out.line("")
             writer = out
             this.target = target
-            pid = HostProcess.start(
+            pid = HostProcess.startUncounted(
                 command(Process.myPid(), sinceMillis),
                 null, target.parentFile, null,
-            ) { line ->
-                synchronized(this) { writer?.line(line) }
-            }
+                onLine = { line ->
+                    synchronized(this) { writer?.line(line) }
+                },
+            )
             if (pid == -1) {
                 out.line("logcat could not be started; this ROM may not hand an app its own entries.")
             }

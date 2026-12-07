@@ -957,8 +957,9 @@ __attribute__((visibility("hidden"))) void dd_vdec_closed(int fd) {
 
 __attribute__((visibility("hidden"))) int dd_vdec_poll(struct pollfd *fds, nfds_t n, int timeout_ms,
                                                        int (*real)(struct pollfd *, nfds_t, int), int *ret) {
-    if (n != 1 || vd_find(fds[0].fd) == NULL) return 0;
+    if (n != 1 || __atomic_load_n(&vd_open_count, __ATOMIC_ACQUIRE) == 0) return 0;
     struct vdec *v = vd_find(fds[0].fd);
+    if (v == NULL) return 0;
     pthread_mutex_lock(&vd_lock);
     short ready = (v->n_cap_done ? POLLIN | POLLRDNORM : 0) | (v->n_out_done ? POLLOUT | POLLWRNORM : 0);
     pthread_mutex_unlock(&vd_lock);
