@@ -506,6 +506,7 @@ internal object SteamBackend : StoreBackend {
     private var clientCatalogSteamId: String? = null
     private var publishedCatalogSteamId: String? = null
     private var selectedSteamId: String? = null
+    private var clientCatalogGeneration = 0L
     private var clientItems = emptyList<CatalogItem>()
     private var ownedItems = emptyList<CatalogItem>()
     private var hasClientCatalog = false
@@ -524,6 +525,7 @@ internal object SteamBackend : StoreBackend {
             syncPreparationSequence.incrementAndGet()
             forcedSyncPreparationPending = false
             val request = syncSequence.incrementAndGet()
+            clientCatalogGeneration++
             catalogSteamId = null
             clientCatalogSteamId = null
             selectedSteamId = null
@@ -540,6 +542,7 @@ internal object SteamBackend : StoreBackend {
             SteamStore.clearAccountForSignOut(app)
         } finally {
             try {
+                SteamOwnedLibrary.blockCurrentClientSessionAtSignOut(app)
                 SteamOwnedLibrary.clear(app, blockClientImport = false)
             } finally {
                 synchronized(catalogLock) { signingOut = false }
@@ -606,15 +609,16 @@ internal object SteamBackend : StoreBackend {
                 return@execute
             }
             val pending = AtomicInteger(2)
+            val clientGeneration = synchronized(catalogLock) { clientCatalogGeneration }
             StoresState.post {
                 synchronized(catalogLock) {
                     if (syncSequence.get() == request) StoresState.status[store] = app.getString(R.string.stores_sync_library)
                 }
             }
             SteamStore.syncLibrary(app, preparedForce, clientSteamId, request, onCached = { cached ->
-                updateClientCatalog(request, clientSteamId, cached)
+                updateClientCatalog(request, clientGeneration, clientSteamId, cached)
             }) { items, error ->
-                if (items != null) updateClientCatalog(request, clientSteamId, items)
+                if (items != null) updateClientCatalog(request, clientGeneration, clientSteamId, items)
                 else if (error != null) StoresState.post {
                     synchronized(catalogLock) {
                         if (syncSequence.get() == request && !hasOwnedCatalog) StoresState.problems[store] = error
@@ -642,8 +646,9 @@ internal object SteamBackend : StoreBackend {
         }
     }
 
-    private fun updateClientCatalog(request: Long, steamId: String?, items: List<CatalogItem>) = synchronized(catalogLock) {
+    private fun updateClientCatalog(request: Long, expectedClientGeneration: Long, steamId: String?, items: List<CatalogItem>) = synchronized(catalogLock) {
         if (syncSequence.get() != request) return@synchronized
+        if (!steamClientCatalogResultCurrent(expectedClientGeneration, clientCatalogGeneration)) return@synchronized
         if (!steamCatalogResultMatchesSelection(selectedSteamId, steamId)) return@synchronized
         clientCatalogSteamId = steamId
         if (catalogSteamId != null && catalogSteamId != steamId) {
@@ -704,6 +709,7 @@ internal object SteamBackend : StoreBackend {
     internal fun resetCatalog(forgetEngine: Boolean = false) {
         val (request, revision) = synchronized(catalogLock) {
             val request = syncSequence.incrementAndGet()
+            clientCatalogGeneration++
             catalogSteamId = null
             clientCatalogSteamId = null
             clientItems = emptyList()
@@ -729,6 +735,7 @@ internal object SteamBackend : StoreBackend {
             val currentRequest = syncSequence.get()
             val request = steamCatalogRequestAfterClientReset(currentRequest, preserveOwnedRefresh)
             if (!preserveOwnedRefresh) syncSequence.incrementAndGet()
+            clientCatalogGeneration++
             clientItems = emptyList()
             hasClientCatalog = false
             clientCatalogSteamId = null
@@ -742,7 +749,10 @@ internal object SteamBackend : StoreBackend {
                 if (syncSequence.get() == request) {
                     StoresState.status.remove(store)
                 }
-                if (catalogRevision == revision) clearPublishedCatalogIfWrongAccountLocked()
+                if (catalogRevision == revision) {
+                    if (!hasClientCatalog && !hasOwnedCatalog) clearPublishedCatalogLocked()
+                    else clearPublishedCatalogIfWrongAccountLocked()
+                }
             }
         }
     }
@@ -751,18 +761,19 @@ internal object SteamBackend : StoreBackend {
         val revision = synchronized(catalogLock) {
             if (syncSequence.get() != request || signingOut) return false
             onCurrentFailure()
+            clientCatalogGeneration++
             clientItems = emptyList()
             hasClientCatalog = false
             clientCatalogSteamId = null
             SteamStore.cancelLibrarySync(forgetEngine = true)
-            val revision = ++catalogRevision
-            if (hasOwnedCatalog) publishCatalogLocked(request)
-            revision
+            if (hasOwnedCatalog) publishCatalogLocked(request) else catalogRevision++
+            catalogRevision
         }
         StoresState.post {
             synchronized(catalogLock) {
                 if (syncSequence.get() != request || catalogRevision != revision) return@synchronized
-                clearPublishedCatalogIfWrongAccountLocked()
+                if (!hasClientCatalog && !hasOwnedCatalog) clearPublishedCatalogLocked()
+                else clearPublishedCatalogIfWrongAccountLocked()
             }
         }
         return true
@@ -776,12 +787,15 @@ internal object SteamBackend : StoreBackend {
             val request = syncSequence.incrementAndGet()
             catalogSteamId = null
             clientCatalogSteamId = null
+            clientCatalogGeneration++
             clientItems = emptyList()
             ownedItems = emptyList()
             hasClientCatalog = false
             hasOwnedCatalog = false
             SteamStore.cancelLibrarySync(
-                forgetEngine = steamEngineShouldResetForAccountChange(previousSteamId, steamId, SteamEngine.signedInAccountId()),
+                forgetEngine = steamEngineShouldResetForAccountChange(
+                    previousSteamId, steamId, SteamEngine.signedInAccountId(), SteamEngine.isSigningIn(),
+                ),
             )
             ++catalogRevision
             request to steamAccountChangeShouldForgetCache(previousSteamId, steamId)
@@ -814,6 +828,11 @@ internal object SteamBackend : StoreBackend {
         publishedCatalogSteamId = null
     }
 
+    private fun clearPublishedCatalogLocked() {
+        StoresState.library.remove(store)
+        publishedCatalogSteamId = null
+    }
+
     override fun install(context: Context, item: CatalogItem, root: File) = SteamStore.restore(context, item)
 
     override fun uninstall(context: Context, game: InstalledStoreGame) {}
@@ -839,6 +858,9 @@ internal fun steamPublishedCatalogMatchesSelection(publishedSteamId: String?, se
 internal fun steamCatalogRequestAfterClientReset(currentRequest: Long, preserveOwnedRefresh: Boolean): Long =
     if (preserveOwnedRefresh) currentRequest else currentRequest + 1
 
+internal fun steamClientCatalogResultCurrent(expectedGeneration: Long, currentGeneration: Long): Boolean =
+    expectedGeneration == currentGeneration
+
 internal fun steamSyncPreparationIsCurrent(expected: Long, current: Long, signingOut: Boolean): Boolean =
     !signingOut && expected == current
 
@@ -857,8 +879,9 @@ internal fun steamAccountChangeShouldForgetCache(previousSteamId: String?, selec
     previousSteamId != null && previousSteamId != selectedSteamId
 
 internal fun steamEngineShouldResetForAccountChange(
-    previousSteamId: String?, selectedSteamId: String?, engineSteamId: String?,
-): Boolean = previousSteamId != selectedSteamId && engineSteamId != null && engineSteamId != selectedSteamId
+    previousSteamId: String?, selectedSteamId: String?, engineSteamId: String?, signingIn: Boolean = false,
+): Boolean = previousSteamId != selectedSteamId &&
+    (signingIn || (engineSteamId != null && engineSteamId != selectedSteamId))
 
 internal fun steamNativeInstallAvailable(signingOut: Boolean, selectedSteamId: String?, engineSteamId: String?): Boolean =
     !signingOut && !selectedSteamId.isNullOrBlank() && selectedSteamId == engineSteamId

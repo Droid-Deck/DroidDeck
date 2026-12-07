@@ -61,6 +61,13 @@ class SteamBackendCatalogTest {
         assertEquals(false, steamEngineShouldResetForAccountChange("account-a", "account-b", "account-b"))
         assertEquals(false, steamEngineShouldResetForAccountChange("account-a", "account-b", null))
         assertEquals(false, steamEngineShouldResetForAccountChange("account-a", "account-a", "account-a"))
+        assertEquals(true, steamEngineShouldResetForAccountChange(null, "account-b", null, signingIn = true))
+        assertEquals(false, steamEngineShouldResetForAccountChange("account-a", "account-a", null, signingIn = true))
+    }
+
+    @Test fun aCancelledClientGenerationCannotRestoreClearedRows() {
+        assertEquals(true, steamClientCatalogResultCurrent(7, 7))
+        assertEquals(false, steamClientCatalogResultCurrent(7, 8))
     }
 
     @Test fun steamClientResultsMustMatchTheAccountRequestedByTheSync() {

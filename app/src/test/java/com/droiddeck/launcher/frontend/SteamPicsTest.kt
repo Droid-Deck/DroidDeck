@@ -5,6 +5,8 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.zip.GZIPOutputStream
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Before
 import org.junit.Assert.assertEquals
@@ -27,6 +29,7 @@ class SteamPicsTest {
 
     @Before fun clearAppInfoCache() {
         File(app.filesDir, "steam-appinfo.json").delete()
+        File(app.filesDir, "steam-appinfo.json.bak").delete()
         File(app.filesDir, "steam-appinfo.json.new").delete()
     }
 
@@ -79,6 +82,32 @@ class SteamPicsTest {
         assertEquals(1, calls.size)
         assertEquals("hit", SteamAppInfo.state(context, 2054970))
         assertEquals("miss", SteamAppInfo.state(context, 7))
+    }
+
+    @Test fun anUnresolvedPicsAnswerKeepsCachedNamesAndDepots() {
+        val cache = File(app.filesDir, "steam-appinfo.json")
+        val missingAppinfo = File(app.cacheDir, "missing-appinfo.vdf")
+        fun seed(id: Int) {
+            cache.writeText(JSONObject().put(id.toString(), JSONObject()
+                .put("at", 0).put("mtime", missingAppinfo.lastModified())
+                .put("name", "Known $id").put("depots", JSONArray().put("228980")).put("type", "")).toString())
+        }
+        SteamAppInfo.pics = { ids -> ids.associateWith { null } }
+
+        seed(991231)
+        val batch = SteamAppInfo.infoBatch(app, listOf(991231), missingAppinfo).getValue(991231)
+        assertEquals("Known 991231", batch?.name)
+        assertEquals(listOf("228980"), batch?.sharedDepots)
+        assertEquals("", batch?.type)
+        assertEquals("hit", SteamAppInfo.state(app, 991231))
+
+        seed(991232)
+        assertTrue(SteamAppInfo.lookup(app, listOf(991232)))
+        val single = SteamAppInfo.info(app, 991232, missingAppinfo)
+        assertEquals("Known 991232", single?.name)
+        assertEquals(listOf("228980"), single?.sharedDepots)
+        assertEquals("", single?.type)
+        assertEquals("hit", SteamAppInfo.state(app, 991232))
     }
 
     @Test fun noNetworkWhenTheClientsCacheHasTheApp() {

@@ -39,21 +39,22 @@ class SteamOwnedLibraryTest {
         assertTrue(steamOwnedMetadataIncomplete(null))
         assertTrue(steamOwnedMetadataIncomplete(SteamAppInfo.Info("Game", emptyList())))
         assertFalse(steamOwnedMetadataIncomplete(SteamAppInfo.Info("Game", emptyList(), "game")))
+        assertTrue(steamOwnedMetadataIncomplete(SteamAppInfo.Info("", emptyList(), "game")))
+        assertFalse(steamOwnedMetadataIncomplete(SteamAppInfo.Info("", emptyList(), "dlc")))
     }
 
-    @Test fun aChangedForcedOwnershipSnapshotInvalidatesAnIncompleteCache() {
-        assertTrue(steamOwnedCacheShouldInvalidateForIncompleteRefresh(
-            true, "account-a", "account-a", setOf(1, 2), setOf(2, 3),
-        ))
-        assertFalse(steamOwnedCacheShouldInvalidateForIncompleteRefresh(
-            false, "account-a", "account-a", setOf(1, 2), setOf(2, 3),
-        ))
-        assertFalse(steamOwnedCacheShouldInvalidateForIncompleteRefresh(
-            true, "account-b", "account-a", setOf(1, 2), setOf(2, 3),
-        ))
-        assertFalse(steamOwnedCacheShouldInvalidateForIncompleteRefresh(
-            true, "account-a", "account-a", setOf(1, 2), setOf(1, 2),
-        ))
+    @Test fun anIncompleteRefreshKeepsOnlyCachedGamesStillOwned() {
+        assertEquals(
+            listOf(620 to "Portal 2"),
+            cachedSteamGamesForOwnedIds(listOf(550 to "Left 4 Dead 2", 620 to "Portal 2"), setOf(620, 730)),
+        )
+    }
+
+    @Test fun changedOwnershipInvalidatesAStaleCacheAfterAnIncompleteRefresh() {
+        assertTrue(steamOwnedCacheShouldInvalidateForIncompleteRefresh("account-a", "account-a", setOf(1, 2), setOf(2, 3)))
+        assertFalse(steamOwnedCacheShouldInvalidateForIncompleteRefresh("account-a", "account-a", setOf(1, 2), setOf(1, 2)))
+        assertFalse(steamOwnedCacheShouldInvalidateForIncompleteRefresh("account-b", "account-a", setOf(1, 2), setOf(2, 3)))
+        assertFalse(steamOwnedCacheShouldInvalidateForIncompleteRefresh("account-a", "account-a", null, setOf(2, 3)))
     }
 
     @Before fun clearImportBlock() {
@@ -76,8 +77,8 @@ class SteamOwnedLibraryTest {
     }
 
     @Test fun signOutWithoutAReadableCookieBlocksAnyClientImportUntilExplicitConnect() {
-        SteamOwnedLibrary.blockClientSessionImport(app, null)
-        SteamOwnedLibrary.blockClientSessionImport(app, null)
+        SteamOwnedLibrary.blockClientSessionImport(app, "steamLoginSecure=old-web-cookie")
+        SteamOwnedLibrary.blockClientSessionAtSignOut(app, null)
 
         assertTrue(SteamOwnedLibrary.isClientSessionBlocked(app, "steamLoginSecure=unknown"))
         assertTrue(SteamOwnedLibrary.clientSessionImportBlocked(app))
@@ -85,6 +86,17 @@ class SteamOwnedLibraryTest {
         SteamOwnedLibrary.allowClientSessionImport(app)
         assertFalse(SteamOwnedLibrary.isClientSessionBlocked(app, "steamLoginSecure=unknown"))
         assertFalse(SteamOwnedLibrary.clientSessionImportBlocked(app))
+    }
+
+    @Test fun signOutBlocksTheClientCookieInsteadOfTheDifferentStoredWebCookie() {
+        val webCookie = "steamLoginSecure=account-a%7C%7Cweb"
+        val clientCookie = "steamLoginSecure=account-b%7C%7Cclient"
+        val changedClientCookie = "steamLoginSecure=account-b%7C%7Cnew-client-session"
+        SteamOwnedLibrary.blockClientSessionImport(app, webCookie)
+        SteamOwnedLibrary.blockClientSessionAtSignOut(app, clientCookie)
+
+        assertTrue(SteamOwnedLibrary.isClientSessionBlocked(app, clientCookie))
+        assertFalse(SteamOwnedLibrary.isClientSessionBlocked(app, changedClientCookie))
     }
 
     @Test fun ownedLibraryAcceptsOnlyArrayOrObjectPayloads() {
@@ -124,13 +136,21 @@ class SteamOwnedLibraryTest {
     }
 
     @Test fun cachePersistsConfirmedOwnedIdsSeparatelyFromResolvedGameMetadata() {
-        val saved = SteamOwnedLibrary.Saved("account-a", 123L, listOf(550 to "Left 4 Dead 2"), setOf(550, 620))
+        val saved = SteamOwnedLibrary.Saved(
+            "account-a", 123L, listOf(550 to "Left 4 Dead 2"), setOf(550, 620), metadataComplete = false,
+        )
 
         assertTrue(SteamOwnedLibrary.writeSaved(app, saved))
-        val restored = SteamOwnedLibrary.readSaved(app)
+        val restored = SteamOwnedLibrary.readSaved(app)!!
 
         assertEquals(listOf(550 to "Left 4 Dead 2"), restored?.games)
         assertEquals(setOf(550, 620), restored?.confirmedOwnedIds)
+        assertEquals(false, restored?.metadataComplete)
+        assertFalse(ownedLibraryCompleteForExport(SteamOwnedLibrary.SyncResult(
+            1, "account-a", emptyList(),
+            available = true, confirmedOwnedIds = restored.confirmedOwnedIds.orEmpty(),
+            metadataComplete = restored.metadataComplete, cachedSnapshot = true,
+        )))
     }
 
     @Test fun legacyCacheWithoutConfirmedIdsCannotSatisfyAnOwnedCatalogRead() {

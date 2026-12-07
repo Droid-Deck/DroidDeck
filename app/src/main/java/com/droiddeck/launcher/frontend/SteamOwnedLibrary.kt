@@ -54,6 +54,7 @@ object SteamOwnedLibrary {
         val syncedAt: Long,
         val games: List<Pair<Int, String>>,
         val confirmedOwnedIds: Set<Int>?,
+        val metadataComplete: Boolean = true,
     )
     private data class Session(val steamId: String, val cookie: String)
     internal data class SyncResult(
@@ -116,6 +117,8 @@ object SteamOwnedLibrary {
                             cachedOwnershipComplete = saved?.confirmedOwnedIds != null,
                         ),
                         saved?.confirmedOwnedIds.orEmpty(),
+                        metadataComplete = saved?.metadataComplete == true,
+                        cachedSnapshot = saved?.confirmedOwnedIds != null && saved?.metadataComplete == false,
                     )
                 }
                 val currentAccount = accountSnapshot()
@@ -186,6 +189,8 @@ object SteamOwnedLibrary {
                     cachedOwnershipComplete = saved?.confirmedOwnedIds != null,
                 ),
                 saved?.confirmedOwnedIds.orEmpty(),
+                metadataComplete = saved?.metadataComplete == true,
+                cachedSnapshot = saved?.confirmedOwnedIds != null && saved?.metadataComplete == false,
             )
         }
         val runGeneration = bindAccount(session.steamId, credentialGeneration) ?: run {
@@ -203,6 +208,8 @@ object SteamOwnedLibrary {
             return@synchronized SyncResult(
                 runGeneration, session.steamId, saved!!.games.toSteamGames(), available = true,
                 confirmedOwnedIds = saved.confirmedOwnedIds.orEmpty(),
+                metadataComplete = saved.metadataComplete,
+                cachedSnapshot = !saved.metadataComplete,
             )
         }
 
@@ -226,6 +233,8 @@ object SteamOwnedLibrary {
                         cachedOwnershipComplete = cached?.confirmedOwnedIds != null,
                     ),
                     if (current) cached?.confirmedOwnedIds.orEmpty() else emptySet(),
+                    metadataComplete = cached?.metadataComplete == true,
+                    cachedSnapshot = current && cached?.confirmedOwnedIds != null && cached.metadataComplete == false,
                 )
             }
             try {
@@ -243,6 +252,8 @@ object SteamOwnedLibrary {
                         cachedOwnershipComplete = cached?.confirmedOwnedIds != null,
                     ),
                     if (current) cached?.confirmedOwnedIds.orEmpty() else emptySet(),
+                    metadataComplete = cached?.metadataComplete == true,
+                    cachedSnapshot = current && cached?.confirmedOwnedIds != null && cached.metadataComplete == false,
                 )
             }
         }
@@ -289,27 +300,37 @@ object SteamOwnedLibrary {
                 return@mapNotNull null
             }
             if (info == null) return@mapNotNull null
-            if (!info.type.equals("game", ignoreCase = true) || info.name.isBlank()) return@mapNotNull null
+            if (!info.type.equals("game", ignoreCase = true)) return@mapNotNull null
             id to info.name
         }
         val usableSaved = saved?.takeIf { it.steamId == session.steamId && it.confirmedOwnedIds != null }
         val sessionStillCurrent = accountStillCurrent(app, runGeneration, session.steamId)
+        var cachedSnapshotSaved = false
         val stillCurrent = synchronized(stateLock) {
             if (!sessionStillCurrent || generation != runGeneration || accountId != session.steamId) {
                 false
             } else {
-                if (!metadataIncomplete) writeSaved(app, Saved(session.steamId, System.currentTimeMillis(), freshGames, ids.toSet()))
-                else if (steamOwnedCacheShouldInvalidateForIncompleteRefresh(
-                        force, usableSaved?.steamId, session.steamId, usableSaved?.confirmedOwnedIds, ids.toSet(),
-                    )) {
-                    AtomicFile(File(app.filesDir, CACHE)).delete()
+                if (!metadataIncomplete) {
+                    writeSaved(app, Saved(session.steamId, System.currentTimeMillis(), freshGames, ids.toSet()))
+                } else {
+                    val filteredCachedGames = cachedSteamGamesForOwnedIds(usableSaved?.games.orEmpty(), ids)
+                    val partialGames = (freshGames + filteredCachedGames).distinctBy { it.first }
+                    cachedSnapshotSaved = writeSaved(
+                        app,
+                        Saved(session.steamId, System.currentTimeMillis(), partialGames, ids.toSet(), metadataComplete = false),
+                    )
+                    if (!cachedSnapshotSaved && steamOwnedCacheShouldInvalidateForIncompleteRefresh(
+                            usableSaved?.steamId, session.steamId, usableSaved?.confirmedOwnedIds, ids.toSet(),
+                        )) {
+                        AtomicFile(File(app.filesDir, CACHE)).delete()
+                    }
                 }
                 true
             }
         }
-        val cachedSnapshot = metadataIncomplete && usableSaved != null
+        val cachedSnapshot = metadataIncomplete && cachedSnapshotSaved
         val visibleGames = if (metadataIncomplete) {
-            cachedSteamGamesForOwnedIds(usableSaved?.games.orEmpty(), ids).toSteamGames()
+            (freshGames + cachedSteamGamesForOwnedIds(usableSaved?.games.orEmpty(), ids)).distinctBy { it.first }.toSteamGames()
         } else freshGames.toSteamGames()
         SyncResult(
             runGeneration,
@@ -363,6 +384,27 @@ object SteamOwnedLibrary {
             val edit = prefs.edit().putBoolean(CLIENT_IMPORT_BLOCKED, true)
             if (cookieHeader != null) edit.putString(BLOCKED_COOKIE_FINGERPRINT, cookieFingerprint(cookieHeader))
             else if (!wasBlocked) edit.remove(BLOCKED_COOKIE_FINGERPRINT)
+            edit.commit()
+        }
+    }
+
+    internal fun blockCurrentClientSessionAtSignOut(context: Context) {
+        val app = context.applicationContext
+        val cookie = if (LinuxRuntime.isInstalled(app)) {
+            runCatching { readClientSession(app)?.cookieHeader }.onFailure {
+                Log.w(TAG, "Steam web session is unavailable during sign-out (${it.javaClass.simpleName})")
+            }.getOrNull()
+        } else null
+        blockClientSessionAtSignOut(app, cookie)
+    }
+
+    internal fun blockClientSessionAtSignOut(context: Context, cookieHeader: String?) {
+        val app = context.applicationContext
+        synchronized(clientImportBlockLock) {
+            val edit = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putBoolean(CLIENT_IMPORT_BLOCKED, true)
+            if (cookieHeader == null) edit.remove(BLOCKED_COOKIE_FINGERPRINT)
+            else edit.putString(BLOCKED_COOKIE_FINGERPRINT, cookieFingerprint(cookieHeader))
             edit.commit()
         }
     }
@@ -536,6 +578,7 @@ object SteamOwnedLibrary {
                 item.optString("name").takeIf { it.isNotBlank() }?.let { id to it }
             },
             confirmedOwnedIds = ownedIds,
+            metadataComplete = json.optBoolean("metadataComplete", true),
         )
     }.getOrNull()
 
@@ -543,7 +586,8 @@ object SteamOwnedLibrary {
         val confirmedOwnedIds = saved.confirmedOwnedIds ?: return false
         val games = JSONArray().apply { saved.games.forEach { (id, name) -> put(JSONObject().put("appId", id).put("name", name)) } }
         val ownedIds = JSONArray().apply { confirmedOwnedIds.sorted().forEach(::put) }
-        val json = JSONObject().put("steamId", saved.steamId).put("syncedAt", saved.syncedAt).put("games", games).put("ownedIds", ownedIds)
+        val json = JSONObject().put("steamId", saved.steamId).put("syncedAt", saved.syncedAt)
+            .put("games", games).put("ownedIds", ownedIds).put("metadataComplete", saved.metadataComplete)
         val file = AtomicFile(File(context.filesDir, CACHE))
         val out = try {
             file.startWrite()
@@ -580,15 +624,15 @@ internal fun ownedLibraryAvailable(
     cachedOwnershipComplete: Boolean = false,
 ): Boolean = steamId != null && (fetched || (steamId == cachedSteamId && cachedOwnershipComplete))
 
-internal fun steamOwnedMetadataIncomplete(info: SteamAppInfo.Info?): Boolean = info == null || info.type.isBlank()
+internal fun steamOwnedMetadataIncomplete(info: SteamAppInfo.Info?): Boolean =
+    info == null || info.type.isBlank() || (info.type.equals("game", ignoreCase = true) && info.name.isBlank())
 
 internal fun steamOwnedCacheShouldInvalidateForIncompleteRefresh(
-    force: Boolean,
     cachedSteamId: String?,
     currentSteamId: String,
     cachedOwnedIds: Set<Int>?,
     currentOwnedIds: Set<Int>,
-): Boolean = force && cachedSteamId == currentSteamId && cachedOwnedIds != null && cachedOwnedIds != currentOwnedIds
+): Boolean = cachedSteamId == currentSteamId && cachedOwnedIds != null && cachedOwnedIds != currentOwnedIds
 
 internal data class SteamAccountObservation(
     val generation: Long,

@@ -21,6 +21,7 @@ internal object SteamEngine {
     private val lock = Any()
     @Volatile private var signedIn = false
     @Volatile private var signedInSteamId: String? = null
+    @Volatile private var signingIn = false
     /** The saved login the last sign-in attempt read, so a refusal rejects that login and not one saved since. */
     @Volatile var attempted: String? = null
         private set
@@ -28,6 +29,8 @@ internal object SteamEngine {
     private var failedAt = 0L
 
     fun signedInAccountId(): String? = signedInSteamId.takeIf { signedIn }
+
+    fun isSigningIn(): Boolean = signingIn
 
     fun failure(error: String): JSONObject = JSONObject().put("ok", false).put("error", error)
 
@@ -54,7 +57,12 @@ internal object SteamEngine {
                 .put(SessionPrefs.steamRoot(context, SteamClient.X86_64).absolutePath)
             val registry = SteamClient.registry(context).absolutePath
             attempted = SteamStore.fingerprint(context)
-            val answer = call("signIn") { SteamNative.nativeSignIn(roots.toString(), registry, "") }
+            signingIn = true
+            val answer = try {
+                call("signIn") { SteamNative.nativeSignIn(roots.toString(), registry, "") }
+            } finally {
+                signingIn = false
+            }
             signedIn = answer.optBoolean("ok")
             signedInSteamId = answer.optString("steamId").takeIf { signedIn && it.isNotBlank() }
             failed = if (signedIn) null else answer

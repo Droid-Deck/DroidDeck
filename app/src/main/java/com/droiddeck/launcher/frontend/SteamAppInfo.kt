@@ -108,11 +108,8 @@ object SteamAppInfo {
             if (answers != null) {
                 for (id in needsPics) {
                     val info = answers[id]
-                    val entry = JSONObject().put("at", now).put("mtime", mtime).put("picsAt", now)
-                    if (info == null) entry.put("miss", true)
-                    else entry.put("name", info.name).put("depots", JSONArray(info.sharedDepots)).put("type", info.type).put("source", "pics")
-                    cache.put(id.toString(), entry)
-                    infos[id] = info
+                    cache.put(id.toString(), picsEntry(cache.optJSONObject(id.toString()), info, now, mtime))
+                    if (info != null) infos[id] = info
                     changed = true
                 }
             }
@@ -136,6 +133,13 @@ object SteamAppInfo {
             .put("depots", JSONArray(info.sharedDepots)).put("type", info.type)
             .apply { if (picsAt > 0) put("picsAt", picsAt) }
 
+    private fun picsEntry(previous: JSONObject?, info: Info?, at: Long, mtime: Long): JSONObject = when {
+        info != null -> infoEntry(info, at, mtime, at).put("source", "pics")
+        previous != null && !previous.optBoolean("miss") -> JSONObject(previous.toString())
+            .put("at", at).put("mtime", mtime).put("picsAt", at)
+        else -> JSONObject().put("at", at).put("mtime", mtime).put("picsAt", at).put("miss", true)
+    }
+
     @androidx.annotation.VisibleForTesting
     internal var pics: (List<Int>) -> Map<Int, Info?>? = { SteamPics.lookup(it) }
 
@@ -157,9 +161,7 @@ object SteamAppInfo {
         val mtime = appinfoFile(context).lastModified()
         for (id in need) {
             val info = answers[id]
-            val entry = JSONObject().put("at", now).put("mtime", mtime).put("picsAt", now)
-            if (info == null) entry.put("miss", true) else entry.put("name", info.name).put("depots", JSONArray(info.sharedDepots)).put("type", info.type).put("source", "pics")
-            cache.put(id.toString(), entry)
+            cache.put(id.toString(), picsEntry(cache.optJSONObject(id.toString()), info, now, mtime))
         }
         val file = AtomicFile(File(context.filesDir, CACHE))
         val out = file.startWrite()
