@@ -23,7 +23,7 @@ int fge_engine_available(int kind);
 int fge_start(int kind, const char *cache_path);
 void fge_stop(void);
 int fge_unavailable(void);
-void fge_configure(uint32_t multiplier, uint32_t target_fps, float flow_scale, float refresh_hz,
+int fge_configure(uint32_t multiplier, uint32_t target_fps, float flow_scale, float refresh_hz,
                    int model, int perf_preset);
 int fge_prepare(uint32_t w, uint32_t h, VkFormat fmt);
 uint32_t fge_plan(uint32_t capacity, uint64_t source_frames, float presented_rate);
