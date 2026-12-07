@@ -1103,7 +1103,7 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
 }
 
 internal class GameSettingsState(private val appContext: android.content.Context, val scope: String) {
-    var config by mutableStateOf(runCatching { com.droiddeck.launcher.session.GameEnvironmentStore.read(appContext) }.getOrNull())
+    var config by mutableStateOf(if (lastScope == scope) lastConfig else runCatching { com.droiddeck.launcher.session.GameEnvironmentStore.read(appContext) }.getOrNull())
     var saving by mutableStateOf(false)
     val noSteam: Boolean get() = config?.let { com.droiddeck.launcher.core.GameEnvironment.gameNoSteam(it, scope) } == true
 
@@ -1115,6 +1115,8 @@ internal class GameSettingsState(private val appContext: android.content.Context
                 .onFailure { android.util.Log.w("GameSettingsCard", "could not save the settings of $scope: ${it.message}") }.getOrNull()
             val next = written ?: runCatching { com.droiddeck.launcher.session.GameEnvironmentStore.read(appContext) }.getOrNull()
             com.droiddeck.launcher.stores.StoresState.post {
+                lastScope = scope
+                lastConfig = next
                 config = next
                 saving = false
             }
@@ -1122,6 +1124,8 @@ internal class GameSettingsState(private val appContext: android.content.Context
     }
 
     companion object {
+        @Volatile private var lastScope: String? = null
+        @Volatile private var lastConfig: com.droiddeck.launcher.core.GameEnvironment.Config? = null
         private val worker = java.util.concurrent.Executors.newSingleThreadExecutor { task ->
             Thread(task, "game-settings").apply { isDaemon = true }
         }

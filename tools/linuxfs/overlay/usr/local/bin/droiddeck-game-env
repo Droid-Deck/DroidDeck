@@ -979,6 +979,9 @@ def game_locale(env, configured=False, fallback=None):
         print("droiddeck-game-env: locale %s ignored" % name, file=sys.stderr)
         return env
     if not locale_present(name):
+        if configured:
+            print("droiddeck-game-env: the runtime has no %s; the game's LANG stays" % name, file=sys.stderr)
+            return env
         print("droiddeck-game-env: the runtime has no %s; the session language stays" % name, file=sys.stderr)
         return dict(env, **fallback) if fallback else env
     print("droiddeck-game-env: locale %s" % name, file=sys.stderr)
