@@ -487,8 +487,10 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
     if (atomic_exchange(&g_cfg_dirty, 0)) {
         float flow, hz;
         pthread_mutex_lock(&g_lock); flow = g_flow; hz = g_refresh_hz; pthread_mutex_unlock(&g_lock);
-        fge_configure((uint32_t)mult, (uint32_t)atomic_load(&g_target), flow, hz,
-                      atomic_load(&g_model), atomic_load(&g_preset));
+        if (!fge_configure((uint32_t)mult, (uint32_t)atomic_load(&g_target), flow, hz,
+                           atomic_load(&g_model), atomic_load(&g_preset))) {
+            atomic_store(&g_cfg_dirty, 1);
+        }
     }
     const int size_changed = g_built_w != (uint32_t)w || g_built_h != (uint32_t)h || g_built_fmt != fmt;
     if (!fge_prepare((uint32_t)w, (uint32_t)h, fmt)) {
