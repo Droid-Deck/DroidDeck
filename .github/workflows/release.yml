@@ -47,6 +47,13 @@ jobs:
             echo "::error::main ${GITHUB_SHA::7} has no successful Build APK run yet: wait for it, then release"
             exit 1
           fi
+          tests=$(gh run list -R "$GITHUB_REPOSITORY" --workflow unit-tests.yml --branch main --commit "$GITHUB_SHA" \
+                    --json conclusion,event,headSha -L 20 |
+                  jq -r --arg sha "$GITHUB_SHA" '[.[] | select(.headSha == $sha and (.event == "push" or .event == "workflow_dispatch"))][0].conclusion // empty')
+          if [ "$tests" != success ]; then
+            echo "::error::main ${GITHUB_SHA::7} has no passing Unit tests run (${tests:-none yet}): fix or wait for it, then release"
+            exit 1
+          fi
           variants=$(awk '!/^#/ && NF { print $1 }' tools/release/variants.txt | jq -R . | jq -sc .)
           echo "run_id=$id" >> "$GITHUB_OUTPUT"
           echo "variants=$variants" >> "$GITHUB_OUTPUT"

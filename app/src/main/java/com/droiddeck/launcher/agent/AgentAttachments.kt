@@ -19,6 +19,15 @@ object AgentAttachments {
     /** Guest paths waiting to go with the next message. */
     val pending = mutableStateListOf<String>()
 
+    /** True while the file picker is open over a session: it answers the drawer's agent page, so the drawer must stay. */
+    @Volatile var picking = false
+
+    /** Launches a system screen that answers the agent page, keeping the drawer for it; the result callback clears [picking]. */
+    fun pick(launch: () -> Unit) {
+        picking = true
+        if (runCatching(launch).isFailure) picking = false
+    }
+
     private const val NEW = "new"
     private const val GUEST_DIR = "/root/.cache/droiddeck/attachments"
     private val IMAGE = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp")
@@ -35,14 +44,17 @@ object AgentAttachments {
         val folder = chat ?: NEW
         val dir = File(hostDir(app), folder).apply { mkdirs() }
         return uris.mapNotNull { uri ->
+            var target: File? = null
             runCatching {
                 val name = displayName(app, uri).replace(Regex("[^A-Za-z0-9._-]"), "_").ifEmpty { "file" }
-                var target = File(dir, name)
+                var candidate = File(dir, name)
                 var n = 1
-                while (target.exists()) target = File(dir, "${name.substringBeforeLast('.')}-${n++}${name.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }}")
-                app.contentResolver.openInputStream(uri)!!.use { input -> target.outputStream().use { input.copyTo(it) } }
-                "$GUEST_DIR/$folder/${target.name}"
-            }.getOrNull()
+                // Created atomically, so copies running side by side never pick the same name.
+                while (!candidate.createNewFile()) candidate = File(dir, "${name.substringBeforeLast('.')}-${n++}${name.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }}")
+                target = candidate
+                app.contentResolver.openInputStream(uri)!!.use { input -> candidate.outputStream().use { input.copyTo(it) } }
+                "$GUEST_DIR/$folder/${candidate.name}"
+            }.onFailure { target?.delete() }.getOrNull()
         }
     }
 

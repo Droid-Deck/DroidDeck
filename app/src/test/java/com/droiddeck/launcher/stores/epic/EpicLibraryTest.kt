@@ -108,6 +108,20 @@ class EpicLibraryTest {
         assertEquals(listOf("named"), EpicLibrary.fromCacheJson(cached.toString()).map { it.appName })
     }
 
+    @Test fun catalogTitlesEqualToAppNamesSurviveCacheAndLookupFailures() {
+        for (name in listOf("Fortnite", "370325fee5104176a6e5321234567890")) {
+            val record = JSONObject().put("appName", name)
+            val known = EpicLibrary.gameFrom(record, JSONObject().put("title", name), null)
+                .copy(version = "v2", installSize = 123L)
+            val cached = EpicLibrary.fromCacheJson(EpicLibrary.toCacheJson(listOf(known))).single()
+            assertTrue(EpicLibrary.hasCatalogTitle(null, cached))
+            val next = EpicLibrary.gameFrom(record, null, cached)
+            assertEquals(name, next.title)
+            assertEquals("v2", next.version)
+            assertEquals(123L, next.installSize)
+        }
+    }
+
     @Test fun syncedGamesKeepCachedValuesWhenDetailsAreMissing() {
         val record = JSONObject().put("appName", "Fig").put("namespace", "ns").put("catalogItemId", "cat")
         val before = EpicGame("Fig", "ns", "cat", "Cached Title", artCover = "c", version = "v1", installSize = 7L)

@@ -26,6 +26,8 @@ struct wl_listener { struct wl_list link; void (*notify)(struct wl_listener *, v
 struct wl_resource { struct wl_list listeners; int acquired, releases, errors; };
 struct dmabuf_buffer { int unused; };
 enum surface_role { ROLE_NONE, ROLE_TOPLEVEL, ROLE_SUBSURFACE };
+/* These release fixtures exercise legacy attachments, which own no acquire FD. */
+#define dd_frame_acquire_clear(slot) ((void)0)
 struct surface {
     struct wl_list link;
     struct wl_resource *dmabuf;
