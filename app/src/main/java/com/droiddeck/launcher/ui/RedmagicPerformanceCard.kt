@@ -12,15 +12,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.core.RedmagicPerformance
 
@@ -43,6 +47,18 @@ internal fun RedmagicPerformanceCard(
     var default by remember { mutableStateOf(RedmagicPerformance.default(ctx)) }
     var own by remember(game) { mutableStateOf(game?.let { RedmagicPerformance.forGame(ctx, it) }) }
     var open by remember { mutableStateOf(false) }
+    // A mode picked in the in-game menu is this same setting, so read it again on the way back from a session.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, game) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                default = RedmagicPerformance.default(ctx)
+                own = game?.let { RedmagicPerformance.forGame(ctx, it) }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val shown = if (game == null) default else own ?: default
     Box(modifier) { card(redmagicModeLabel(shown)) { open = true } }
     if (!open) return

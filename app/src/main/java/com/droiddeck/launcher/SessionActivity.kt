@@ -2307,6 +2307,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onHud = menuOnHud,
             onHudOnlyDuringGame = menuOnHudOnlyDuringGame,
             onGpuClockPin = menuOnGpuClockPin,
+            onRedmagicMode = { mode, game ->
+                com.droiddeck.launcher.core.RedmagicPerformance.chooseNow(this@SessionActivity, mode, game)
+            },
             onHudSetting = menuOnHudSetting,
             onHudOrder = menuOnHudOrder,
             onHudReset = menuOnHudReset,
@@ -4083,12 +4086,18 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }, 15_000L)
     }
 
-    private fun activeFrameGenProfile(request: Int): FrameGen.Profile {
+    /**
+     * The frame generation profile for the game in front, with that game for [applyFrameGen] to report once it
+     * knows this lookup is still the newest. [gameKnown] is false when a game holds the screen that the
+     * inventory does not list yet: that is not "no game", so nothing is reported for it.
+     */
+    private class FrameGenTarget(val profile: FrameGen.Profile, val game: String?, val gameKnown: Boolean = true)
+
+    private fun activeFrameGenTarget(request: Int): FrameGenTarget {
         if (SessionState.mode == SessionService.MODE_RUN) {
             val gameId = (SessionState.gameId?.toLongOrNull()
                 ?: intent.getStringExtra(SessionService.EXTRA_GAME_ID)?.toLongOrNull())?.toString()
-            if (SessionState.running) com.droiddeck.launcher.core.RedmagicPerformance.onActiveGame(this, gameId)
-            return FrameGen.profile(this, gameId)
+            return FrameGenTarget(FrameGen.profile(this, gameId), gameId)
         }
 
         val cachedIds = LibraryCache.load(this)
@@ -4196,7 +4205,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val activeAppId = AgentGuest.activeSteamAppId(
             this, cachedIds + (ids ?: emptySet())
         )
-        if (SessionState.running) com.droiddeck.launcher.core.RedmagicPerformance.onActiveGame(this, activeAppId?.toString())
         if (activeAppId == null) {
             val focusedAppId = AgentGuest.focus(this)?.optLong("focusedApp", 0L) ?: 0L
             val rescan = !scannedNow && focusedAppId > 0 && synchronized(frameGenInventoryLock) {
@@ -4213,10 +4221,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 }
             }
             if (rescan) uiHandler.post { if (!isFinishing && !isDestroyed) applyFrameGen() }
-            return FrameGen.Profile(null, FrameGen.Mode.OFF)
+            // 769 is Steam's own screen, which is what the guest reports once a game has ended.
+            return FrameGenTarget(
+                FrameGen.Profile(null, FrameGen.Mode.OFF), null, gameKnown = focusedAppId <= 0 || focusedAppId == 769L
+            )
         }
         val gameId = activeAppId.toString()
-        return FrameGen.profile(this, gameId)
+        return FrameGenTarget(FrameGen.profile(this, gameId), gameId)
     }
 
     private fun applyFrameGen(force: Boolean = false) {
@@ -4227,12 +4238,17 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val hz = refreshHz()
         val pip = pipUi && mirrorRefreshLimit() <= 0
         Thread({
-            val profile = if (pip) FrameGen.Profile(null, FrameGen.Mode.OFF) else activeFrameGenProfile(request)
+            val target = if (pip) null else activeFrameGenTarget(request)
+            val profile = target?.profile ?: FrameGen.Profile(null, FrameGen.Mode.OFF)
             val mode = profile.mode
             val needsApply = synchronized(frameGenGlobalLock) {
                 if (frameGenActivityGeneration != frameGenGlobalGeneration.get()) return@Thread
                 if (request != frameGenRequests.get()) return@Thread
                 if (!frameGenActivityActive || isFinishing || isDestroyed) return@Thread
+                // Reported under the lock, after the checks: a lookup that a newer one has overtaken says nothing.
+                if (target != null && target.gameKnown && SessionState.running) {
+                    com.droiddeck.launcher.core.RedmagicPerformance.onActiveGame(this, target.game)
+                }
                 val lastAppliedHz = appliedFrameGenHz
                 frameGenForcePending.get() || !profile.canReuse(appliedFrameGen) || lastAppliedHz == null ||
                     kotlin.math.abs(lastAppliedHz - hz) > 0.1f

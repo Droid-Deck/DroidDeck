@@ -17,10 +17,12 @@ import com.droiddeck.launcher.core.WirelessAdbFix
 
 /**
  * REDMAGIC's performance mode in the in-game menu. A pick is saved as the running game's own mode (the same
- * setting its launch menu shows) and applied at once. The row's hint is what REDMAGIC holds now, read back.
+ * setting its launch menu shows) and applied at once. The row's hint is what REDMAGIC holds now, read back,
+ * and read again whenever [RedmagicPerformance.revision] says it may have changed. [onPick] does the saving,
+ * so the menu's preview in the launcher can show the row without changing anything.
  */
 @Composable
-internal fun RedmagicLiveGroup(host: MenuHost, chipModifier: Modifier) {
+internal fun RedmagicLiveGroup(host: MenuHost, chipModifier: Modifier, onPick: (mode: Int?, game: String?) -> Unit) {
     val ctx = LocalContext.current
     val paired = remember { WirelessAdbFix.hasSavedPairing(ctx) }
     val game = RedmagicPerformance.activeGame
@@ -28,7 +30,7 @@ internal fun RedmagicLiveGroup(host: MenuHost, chipModifier: Modifier) {
     var own by remember(game) { mutableStateOf(game?.let { RedmagicPerformance.forGame(ctx, it) }) }
     var held by remember { mutableStateOf<AppMode?>(null) }
     var reads by remember { mutableIntStateOf(0) }
-    LaunchedEffect(paired, reads) {
+    LaunchedEffect(paired, reads, RedmagicPerformance.revision) {
         if (paired) RedmagicPerformance.readAppMode(ctx, ctx.packageName) { m -> liveMainThread.post { held = m } }
     }
 
@@ -56,7 +58,7 @@ internal fun RedmagicLiveGroup(host: MenuHost, chipModifier: Modifier) {
             chipModifier = chipModifier,
         ) { mode ->
             if (game != null) own = mode else default = mode ?: RedmagicPerformance.LEAVE
-            RedmagicPerformance.chooseNow(ctx, mode, game)
+            onPick(mode, game)
             held = null
             reads++
         }
