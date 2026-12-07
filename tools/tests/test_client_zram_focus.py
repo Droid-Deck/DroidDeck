@@ -1,5 +1,6 @@
 from pathlib import Path
 import subprocess
+import shlex
 import tempfile
 import unittest
 
@@ -28,7 +29,7 @@ STATE = state_source()
 
 
 def scan_source():
-    return function_source('dd_zram_scan') + '\n' + function_source('dd_game_windows')
+    return '\n'.join(function_source(name) for name in ('dd_zram_scan', 'dd_game_windows', 'dd_behind_game', 'dd_trim_group'))
 
 
 class ClientZramFocusTest(unittest.TestCase):
@@ -107,7 +108,7 @@ run() { for NOW in $(seq "$1" "$2"); do dd_memory_tick; done; }
     def tick(self, body):
         functions = '\n'.join(function_source(name) for name in (
             'dd_memory_need', 'dd_memory_relieve', 'dd_memory_note', 'dd_client_readback', 'dd_memory_tick',
-            'dd_largest_first'))
+            'dd_largest_first', 'dd_trim_group'))
         with tempfile.TemporaryDirectory() as tmp:
             script = (functions + self.TICK + body).replace('/tmp/.dd-zram', tmp + '/ctl')
             result = run_bash(('NOW=0\nset -u\n' + STATE + script).replace('SECONDS', 'NOW'))
@@ -195,7 +196,7 @@ check "" "" " 413150"
     BROWSER = 'C:\\Program Files\\Vendor\\Web\\WebHelper.exe'
     GAME = 'S:\\steamapps\\common\\Game\\Game.exe'
 
-    def scan_with_focus(self, tasks, focus):
+    def scan_with_focus(self, tasks, focus, later=None):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / 'proc'
             root.mkdir()
@@ -206,7 +207,10 @@ check "" "" " 413150"
             if focus is not None:
                 (launch / 'agent' / 'focus.json').write_text(focus)
             source = scan_source().replace('/proc/[0-9]*', str(root) + '/[0-9]*')
-            result = run_bash('DD_LAUNCH_DIR=%s\n%s\ndd_zram_scan\necho "${_dd_pids[*]}|${_dd_client[*]}|${_dd_others[*]}"' % (launch, source))
+            show = 'echo "${_dd_pids[*]}|${_dd_client[*]}|${_dd_others[*]}"'
+            if later is not None:
+                show = 'printf %%s %s > %s/agent/focus.json\ndd_trim_group\necho "${_dd_group[*]}"' % (shlex.quote(later), launch)
+            result = run_bash('DD_LAUNCH_DIR=%s\n%s\ndd_zram_scan\n%s' % (launch, source, show))
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual('', result.stderr)
         return result.stdout.strip()
@@ -226,13 +230,37 @@ check "" "" " 413150"
         ]
 
     @staticmethod
-    def focus(*windows):
+    def focus(*windows, focused=5):
         listed = ','.join('{"window":%d,"appId":%d,"pid":%d}' % entry for entry in windows)
-        return '{"t":1,"focusedApp":413150,"focusedWindow":5,"focusableApps":[413150,769],"focusableWindows":[%s],"baselayerAppIds":[]}\n' % listed
+        if focused is None:
+            return '{"t":1,"focusedApp":413150,"focusableWindows":[%s]}\n' % listed
+        return '{"t":1,"focusedApp":413150,"focusedWindow":' + str(focused) + ',"focusableApps":[413150,769],"focusableWindows":[%s],"baselayerAppIds":[]}\n' % listed
 
     def test_launchers_behind_the_running_game_are_compressed_with_the_client(self):
         self.assertEqual('7000010 7000014 7000015 7000016 7000017|7000010|7000012 7000013 7000018 7000019',
                          self.scan_with_focus(self.companion_tasks(), self.focus((5, 413150, 7000018), (6, 769, 7000010))))
+
+    def test_only_the_focused_window_protects_its_program(self):
+        windows = ((5, 413150, 7000018), (7, 413150, 7000014))
+        self.assertEqual('7000010 7000014 7000015 7000016 7000017|7000010|7000012 7000013 7000018 7000019',
+                         self.scan_with_focus(self.companion_tasks(), self.focus(*windows)))
+        self.assertEqual('7000010 7000015 7000016 7000017 7000018|7000010|7000012 7000013 7000014 7000019',
+                         self.scan_with_focus(self.companion_tasks(), self.focus(*windows, focused=7)))
+        self.assertEqual('7000010 7000015 7000016 7000017|7000010|7000012 7000013 7000014 7000018 7000019',
+                         self.scan_with_focus(self.companion_tasks(), self.focus(*windows, focused=None)))
+
+    def test_a_focus_change_after_the_scan_is_seen_before_the_trim(self):
+        game = self.focus((5, 413150, 7000018), (7, 413150, 7000014))
+        launcher = self.focus((5, 413150, 7000018), (7, 413150, 7000014), focused=7)
+        other = self.focus((5, 413150, 7000018), (6, 769, 7000010), focused=6)
+        self.assertEqual('7000010 7000014 7000015 7000016 7000017',
+                         self.scan_with_focus(self.companion_tasks(), game, later=game))
+        self.assertEqual('7000010 7000015 7000016 7000017',
+                         self.scan_with_focus(self.companion_tasks(), game, later=launcher))
+        self.assertEqual('7000010 7000015 7000016 7000017',
+                         self.scan_with_focus(self.companion_tasks(), launcher, later=game))
+        self.assertEqual('7000010', self.scan_with_focus(self.companion_tasks(), game, later=other))
+        self.assertEqual('7000010', self.scan_with_focus(self.companion_tasks(), game, later='{}'))
 
     def test_the_program_in_front_keeps_every_process_of_its_own(self):
         self.assertEqual('7000010 7000014 7000018|7000010|7000012 7000013 7000015 7000016 7000017 7000019',

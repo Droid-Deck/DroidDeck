@@ -127,11 +127,11 @@ dd_session_others() { echo others; _dd_session=(70 80); }
 dd_zram_usage() { _dd_anon=0; }
 dd_zram_trim() { echo "trim:$1:$(($2 / 1024)):${*:3}"; _dd_trimmed=${paged:-$2}; }
 relieve() { dd_memory_read; _dd_returned=${returned:-0}; _dd_rate=$((${2:-0} * 1024)) _dd_target=$((_dd_floor + ${2:-0} * 10240)); dd_memory_relieve; }
-_dd_pids=(10 20) _dd_game=1 _dd_focus=0 _dd_saving=500
+_dd_pids=(10 20) _dd_client=(10 20) _dd_game=1 _dd_focus=0 _dd_saving=500
 '''
 
     def relieve(self, body):
-        return self.run_policy(self.RELIEVE + body, 'dd_memory_relieve', 'dd_memory_note', 'dd_largest_first')
+        return self.run_policy(self.RELIEVE + body, 'dd_memory_relieve', 'dd_memory_note', 'dd_largest_first', 'dd_trim_group')
 
     def test_a_fall_trims_the_client_behind_a_game_by_what_zram_gives_back(self):
         self.assertEqual(['trim:2:326:10 20', f'{196 * MB} {334506 * 600 // 1000} 334506'], self.relieve(

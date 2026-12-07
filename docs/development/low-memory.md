@@ -42,8 +42,10 @@ larger, whatever the size of the fall and however much memory is available.
    a hard need. Without a hard need the client is left alone for 30 seconds after
    it was read back. While the running game has a window in front, every other Windows
    program the session started outside the Windows folder (a publisher launcher, its service,
-   its web helper) is compressed with the client, unless it is the program that owns that
-   window. The client group is trimmed largest first.
+   its web helper) is compressed with the client, unless it is the program that owns the
+   focused window (any window of the game when the focused one is not reported). Focus is read
+   again right before each trim, so a program that came to the front since the last scan is
+   left out. The client group is trimmed largest first.
 2. Processes of the session that loaded `libddsession.so` (the game, Wine and its services),
    largest first, only for the hard part that the client did not cover. One pass moves at
    most 256 MiB.
