@@ -27,7 +27,6 @@ object RedmagicPerformance {
     private const val STATE = "redmagic-performance-state"
     private const val APPLIED = "applied"
     private const val PREVIOUS = "previous"
-    private const val WROTE = "wrote"
     private val SAFE = Regex("[A-Za-z0-9_.+,-]+")
     private val VALUE = Regex("[0-9]{1,5}")
 
@@ -100,20 +99,18 @@ object RedmagicPerformance {
         return withEntry(read.list, pkg, value)
     }
 
-    /** [wrote] lists every value this app may have written last: two while a write is under way. */
-    internal fun pickedElsewhere(read: Read, pkg: String, wrote: String?, previous: String): Boolean =
-        wrote != null && entry(read.list, pkg).let { it != null && it !in wrote.split(',') && it != previous }
-
     internal sealed interface PutBack {
         data class Write(val list: String) : PutBack
         object Done : PutBack
-        object Leave : PutBack
         data class Wait(val why: String) : PutBack
     }
 
-    internal fun putBack(read: Read, pkg: String, wrote: String?, previous: String): PutBack {
+    /**
+     * The earlier mode goes back whatever the entry holds now: a mode picked in REDMAGIC's own overlay
+     * while a game runs lasts for that session, like the game's mode it replaced.
+     */
+    internal fun putBack(read: Read, pkg: String, previous: String): PutBack {
         val now = entry(read.list, pkg) ?: return PutBack.Wait("no entry for $pkg")
-        if (pickedElsewhere(read, pkg, wrote, previous)) return PutBack.Leave
         if (now == previous) return PutBack.Done
         if (inDiablo(read.diablo, pkg)) return PutBack.Wait("Diablo is on")
         return withEntry(read.list, pkg, previous)?.let { PutBack.Write(it) } ?: PutBack.Done
@@ -189,18 +186,10 @@ object RedmagicPerformance {
             val current = entry(read.list, app.packageName) ?: error("no entry for ${app.packageName}")
             check(!inDiablo(read.diablo, app.packageName)) { "Diablo is on" }
             val saved = state(app)
-            val owed = saved.getString(PREVIOUS, null)
-            val wrote = saved.getString(WROTE, null)
-            val repicked = owed != null && pickedElsewhere(read, app.packageName, wrote, owed)
-            if (!saved.getBoolean(APPLIED, false) || repicked) {
+            if (!saved.getBoolean(APPLIED, false)) {
                 check(saved.edit().putBoolean(APPLIED, true).putString(PREVIOUS, current).commit()) { "previous mode not saved" }
             }
-            change(read, app.packageName, mode.toString())?.let {
-                val either = (wrote?.split(',').orEmpty() + mode.toString()).distinct().joinToString(",")
-                check(saved.edit().putString(WROTE, either).commit()) { "written mode not saved" }
-                WirelessAdbFix.shell(app, writeCommand(it))
-            }
-            saved.edit().putString(WROTE, mode.toString()).commit()
+            change(read, app.packageName, mode.toString())?.let { WirelessAdbFix.shell(app, writeCommand(it)) }
         }.onSuccess {
             failures = 0
             Log.i(TAG, "performance mode $mode while this game runs")
@@ -269,22 +258,20 @@ object RedmagicPerformance {
             return
         }
         val previous = state(app).getString(PREVIOUS, null)
-        val wrote = state(app).getString(WROTE, null)
         runCatching {
-            if (previous == null) return@runCatching false
+            if (previous == null) return@runCatching
             val read = parse(WirelessAdbFix.shell(app, readCommand())) ?: error("the mode list could not be read")
-            when (val plan = putBack(read, app.packageName, wrote, previous)) {
-                is PutBack.Write -> true.also { WirelessAdbFix.shell(app, writeCommand(plan.list)) }
-                PutBack.Done -> true
-                PutBack.Leave -> false
+            when (val plan = putBack(read, app.packageName, previous)) {
+                is PutBack.Write -> WirelessAdbFix.shell(app, writeCommand(plan.list))
+                PutBack.Done -> Unit
                 is PutBack.Wait -> error(plan.why)
             }
-        }.onSuccess { putBack ->
-            state(app).edit().putBoolean(APPLIED, false).remove(PREVIOUS).remove(WROTE).commit()
+        }.onSuccess {
+            state(app).edit().putBoolean(APPLIED, false).remove(PREVIOUS).commit()
             failures = 0
             unwatchDiablo(app)
-            Log.i(TAG, if (putBack) "performance mode put back ($previous)" else "performance mode left as it is")
-            SessionEvents.record("redmagic.mode_put_back", mapOf("mode" to previous, "left" to !putBack))
+            Log.i(TAG, "performance mode put back ($previous)")
+            SessionEvents.record("redmagic.mode_put_back", mapOf("mode" to previous))
         }.onFailure {
             Log.w(TAG, "mode not put back yet: ${it.message}")
             if (failures == 0) SessionEvents.record("redmagic.mode_not_put_back", mapOf("why" to it.message))
