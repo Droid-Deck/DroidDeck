@@ -40,8 +40,8 @@ class NavTabsTest {
     }
 
     @Test fun aFreshInstallShowsTheDefaultBarMoreAndHiddenTabs() {
-        assertEquals(listOf("steam", "desktop", "games", "downloads", "setup", "updates", "stores", NavTabs.MORE), navigationKeys(state()))
-        assertEquals(listOf("soundtracks", "components", "storage", "sync", "decky", "boot-movies"), NavTabs.more(state()))
+        assertEquals(listOf("steam", "desktop", "games", "downloads", "setup", "updates", NavTabs.MORE), navigationKeys(state()))
+        assertEquals(listOf("stores", "soundtracks", "components", "storage", "sync", "decky", "boot-movies"), NavTabs.more(state()))
         assertEquals(TabPlace.HIDDEN, NavTabs.place(state(), "android-apps"))
         assertEquals(TabPlace.HIDDEN, NavTabs.place(state(), "agent"))
         assertFalse(com.droiddeck.launcher.agent.AgentTab.shown)
@@ -66,15 +66,26 @@ class NavTabsTest {
     @Test fun showingMusicOnceKeepsItShownAfterReload() {
         place("soundtracks", TabPlace.BAR)
         NavTabs.load(ctx)
-        assertEquals(listOf("steam", "desktop", "games", "downloads", "setup", "updates", "stores", "soundtracks", NavTabs.MORE), navigationKeys(state()))
+        assertEquals(listOf("steam", "desktop", "games", "downloads", "setup", "updates", "soundtracks", NavTabs.MORE), navigationKeys(state()))
     }
 
     @Test fun shelvedTabsLeaveTheBarAndAddMoreAtTheEnd() {
         place("desktop", TabPlace.MORE)
         val s = state()
-        assertEquals(listOf("desktop", "soundtracks", "components", "storage", "sync", "decky", "boot-movies"), NavTabs.more(s))
+        assertEquals(listOf("desktop", "stores", "soundtracks", "components", "storage", "sync", "decky", "boot-movies"), NavTabs.more(s))
         assertEquals(NavTabs.MORE, navigationKeys(s).last())
         assertFalse("desktop" in navigationKeys(s))
+    }
+
+    @Test fun moreStaysOnTheBarWhenNoTabIsShelvedSoTabsCanStillBeEdited() {
+        NavTabs.more(state()).forEach { place(it, TabPlace.HIDDEN) }
+        assertTrue(NavTabs.more(state()).isEmpty())
+        assertEquals(NavTabs.MORE, navigationKeys(state()).last())
+        NavTabs.reset(ctx)
+        NavTabs.more(state()).forEach { place(it, TabPlace.BAR) }
+        assertTrue(NavTabs.more(state()).isEmpty())
+        assertEquals(NavTabs.MORE, navigationKeys(state()).last())
+        assertEquals(1, navigationKeys(state()).count { it == NavTabs.MORE })
     }
 
     @Test fun appsAndTheDevHarnessCanBeShownWithoutHomeScreenOrDeveloperTools() {
@@ -85,14 +96,14 @@ class NavTabsTest {
     }
 
     @Test fun resettingPutsBackTheDefaultLayout() {
-        place("stores", TabPlace.MORE)
+        place("stores", TabPlace.BAR)
         place("updates", TabPlace.HIDDEN)
         moveTab("downloads", -1)
         assertFalse(NavTabs.isDefault())
         NavTabs.reset(ctx)
         NavTabs.load(ctx)
         assertTrue(NavTabs.isDefault())
-        assertEquals(listOf("steam", "desktop", "games", "downloads", "setup", "updates", "stores", NavTabs.MORE), navigationKeys(state()))
+        assertEquals(listOf("steam", "desktop", "games", "downloads", "setup", "updates", NavTabs.MORE), navigationKeys(state()))
     }
 
     @Test fun anOldLayoutKeepsWhatItsSwitchesShowed() {
@@ -275,7 +286,7 @@ class NavTabsTest {
     private fun actions() = FrontEndActions(
         onPlay = {}, onPlayDesktopUi = {}, onSteamGame = {}, onDesktop = {}, onEmulator = {}, onRom = {}, onResume = {},
         onSteamSettings = {}, onDesktopSettings = {}, onInstallPackage = {}, onRemovePackage = {},
-        onRuntime = {}, onFrameGenPick = {}, onImportLossless = {}, onProtons = {}, onComponents = {},
+        onRuntime = {}, onFrameGenPick = {}, onProtons = {}, onComponents = {},
         onPerformance = {}, onRoms = {}, onFiles = {}, onLogs = {}, onOffline = {},
         
         onSetPhantomProcessLimit = { _, _ -> }, onRemoveDesktop = {},

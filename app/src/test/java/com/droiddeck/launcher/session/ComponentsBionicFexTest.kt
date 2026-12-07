@@ -77,6 +77,16 @@ class ComponentsBionicFexTest {
         assertEquals("fex", ComponentsManager.assetComp("FexCore-Linux", "FEXCore-2611.1-linux.wcp"))
     }
 
+    @Test fun originalXboxFexIsListedButNeverAnAutomaticUpdate() {
+        assertEquals("fex", ComponentsManager.assetComp(ComponentsManager.DD_XBOX, "FEXCore-2611.1-xbox-bionic.wcp"))
+        fun item(file: String, release: String) = ComponentsManager.CatalogItem(file, "fex", release, "", 1L, "sha256:00")
+        val items = listOf(item("FEXCore-2611.1-bionic.wcp", ComponentsManager.DD_BIONIC),
+            item("FEXCore-2611.1-xbox-bionic.wcp", ComponentsManager.DD_XBOX), item("FEXCore-2611.1-PPA-bionic.wcp", ComponentsManager.DD_BIONIC))
+        val line = ComponentUpdates.fexLine(proton(bionicTool))
+        assertEquals("FEXCore-2611.1-bionic.wcp", ComponentUpdates.pick(items, line, emptySet())?.file)
+        assertTrue(ComponentsManager.bionicFex("FEXCore-2611.1-xbox-bionic.wcp"))
+    }
+
     @Test fun aGameFexChoiceKeepsItsTwinInUseWhileTheOtherFlavorIsInstalled() {
         val state = JSONObject().put("profiles", JSONObject().put("42", JSONObject().put("fex", "FEXCore-2611.1-linux.wcp")))
         assertEquals(setOf("FEXCore-2611.1-linux.wcp"), ComponentsManager.packagesInUse(state, listOf(proton(ownTool))))
