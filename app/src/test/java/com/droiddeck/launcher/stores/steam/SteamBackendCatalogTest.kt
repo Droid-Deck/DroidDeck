@@ -38,6 +38,17 @@ class SteamBackendCatalogTest {
         assertEquals(false, steamCatalogAccountMatches("account-a", null, null))
         assertEquals(true, steamCatalogAccountMatches("account-a", "account-a", "account-a"))
         assertEquals(true, steamCatalogAccountMatches(null, null, "account-b"))
+        assertEquals(false, steamCatalogSelectionMatches("account-a", null, null, "account-b"))
+        assertEquals(true, steamCatalogSelectionMatches("account-a", "account-a", "account-a", "account-a"))
+        assertEquals(true, steamCatalogSelectionMatches(null, null, null, null))
+    }
+
+    @Test fun nativeInstallerRequiresTheSteamEngineToBeSignedIntoTheSelectedAccount() {
+        assertEquals(true, steamNativeInstallAvailable(false, "account-a", "account-a"))
+        assertEquals(false, steamNativeInstallAvailable(true, "account-a", "account-a"))
+        assertEquals(false, steamNativeInstallAvailable(false, "account-a", "account-b"))
+        assertEquals(false, steamNativeInstallAvailable(false, "account-a", null))
+        assertEquals(false, steamNativeInstallAvailable(false, null, "account-a"))
     }
 
     @Test fun steamClientResultsMustMatchTheAccountRequestedByTheSync() {
@@ -58,6 +69,12 @@ class SteamBackendCatalogTest {
         assertEquals(true, steamSyncPreparationIsCurrent(4, 4, signingOut = false))
         assertEquals(false, steamSyncPreparationIsCurrent(4, 5, signingOut = false))
         assertEquals(false, steamSyncPreparationIsCurrent(4, 4, signingOut = true))
+    }
+
+    @Test fun aForcedSteamRefreshSurvivesPreparationSupersession() {
+        assertEquals(true, steamSyncForceForPreparation(pendingForce = true, requestedForce = false))
+        assertEquals(true, steamSyncForceForPreparation(pendingForce = false, requestedForce = true))
+        assertEquals(false, steamSyncForceForPreparation(pendingForce = false, requestedForce = false))
     }
 
     @Test fun updatingTheClientDisplayNameKeepsTheTransferredWebCookie() {

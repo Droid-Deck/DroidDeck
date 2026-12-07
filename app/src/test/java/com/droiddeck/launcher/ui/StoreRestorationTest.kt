@@ -27,6 +27,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -135,16 +136,37 @@ class StoreRestorationTest {
         compose.onNodeWithText(ctx.getString(R.string.stores_install)).assertDoesNotExist()
     }
 
-    @Test fun anOwnedSteamGameOpenedFromStoresUsesTheDroidDeckInstallPicker() {
+    @Test fun anOwnedSteamGameUsesTheSteamClientWhenNativeInstallIsUnavailable() {
         val game = Library.SteamGame(620, "Portal 2", null, Library.NOT_INSTALLED, installed = false)
         val item = CatalogItem(Store.STEAM, "620", "Portal 2", null, owned = true)
+        var sentToSteam = false
         compose.setContent {
-            DroidDeckTheme { GameActions(Store.STEAM, item.id, game, item, null, state(), actions(), Modifier, inStore = true) }
+            DroidDeckTheme {
+                GameActions(Store.STEAM, item.id, game, item, null, state(), actions { sentToSteam = it.appId == game.appId }, Modifier, inStore = true)
+            }
         }
 
         compose.onNodeWithText(ctx.getString(R.string.stores_install)).performClick()
 
-        compose.runOnIdle { assertEquals(item, StoresState.steamPicking) }
+        compose.runOnIdle {
+            assertTrue(sentToSteam)
+            assertNull(StoresState.steamPicking)
+        }
+        assertTrue(shouldUseDroidDeckSteamInstaller(item, nativeInstallAvailable = true))
+        assertEquals(false, shouldUseDroidDeckSteamInstaller(item, nativeInstallAvailable = false))
+    }
+
+    @Test fun anUnfinishedOwnedSteamGameKeepsResumeAndClearActions() {
+        val game = Library.SteamGame(620, "Portal 2", null, Library.NOT_INSTALLED, installed = false)
+        val item = CatalogItem(Store.STEAM, "620", "Portal 2", null, owned = true)
+        StoresState.unfinished = listOf(StoreInstallRoot.Unfinished(Store.STEAM, item.id, File(ctx.cacheDir, "partial-steam")))
+        compose.setContent {
+            DroidDeckTheme { GameActions(Store.STEAM, item.id, game, item, null, state(), actions(), Modifier) }
+        }
+
+        compose.onNodeWithText(ctx.getString(R.string.stores_resume_install)).assertExists()
+        compose.onNodeWithText(ctx.getString(R.string.stores_dl_clear)).assertExists()
+        compose.onNodeWithText(ctx.getString(R.string.stores_install)).assertDoesNotExist()
     }
 
     @Test fun aConsoleOnlyCloudGameDoesNotOfferAPcInstall() {
@@ -172,8 +194,9 @@ class StoreRestorationTest {
         pageKey = "test-game", navigate = "games",
     )
 
-    private fun actions() = FrontEndActions(
+    private fun actions(onSteamInstall: (Library.SteamGame) -> Unit = {}) = FrontEndActions(
         onPlay = {}, onPlayDesktopUi = {}, onSteamGame = {}, onDesktop = {}, onEmulator = {},
+        onSteamInstall = onSteamInstall,
         onRom = {}, onResume = {}, onSteamSettings = {}, onDesktopSettings = {},
         onInstallPackage = {}, onRemovePackage = {}, onRuntime = {}, onFrameGenPick = {},
         onProtons = {}, onComponents = {}, onPerformance = {},

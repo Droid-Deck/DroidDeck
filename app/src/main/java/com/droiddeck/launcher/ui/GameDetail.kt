@@ -536,6 +536,9 @@ private fun GameTitle(title: String, logo: Any?, titleSize: TextUnit) {
 
 internal enum class ActionPart { ALL, LEAD, REST }
 
+internal fun shouldUseDroidDeckSteamInstaller(item: CatalogItem, nativeInstallAvailable: Boolean): Boolean =
+    item.store == Store.STEAM && item.installable && nativeInstallAvailable
+
 @Composable
 internal fun GameActions(
     store: Store?, id: String?, game: Library.SteamGame?, item: CatalogItem?, installed: InstalledStoreGame?,
@@ -550,6 +553,11 @@ internal fun GameActions(
     val download = rawDownload?.takeIf { it.isActive }
     val failed = rawDownload?.takeIf { it.state == DownloadState.FAILED }
     val cloud = game?.library == Library.XBOX_CLOUD && installed == null
+    val unfinishedInstall = item?.let { it.installable && StoresState.isUnfinished(it) } == true
+    val nativeSteamInstallerAvailable = game?.let {
+        it.source == Library.SOURCE_STEAM && !it.installed &&
+            com.droiddeck.launcher.stores.steam.SteamBackend.canUseDroidDeckInstaller()
+    } == true
     val downloadBytes = catalogSize(item)
     Actions {
         when {
@@ -557,9 +565,9 @@ internal fun GameActions(
                 if (lead) PrimaryButton(stringResource(R.string.game_shortcut_choose), enabled = !s.busy, main = true, icon = Icons.Filled.PlayArrow, modifier = leadOn) { a.onSteamGame(game) }
                 if (rest) FileButtons(game, a)
             }
-            game != null && game.source == Library.SOURCE_STEAM && !game.installed && download == null && failed == null -> {
+            game != null && game.source == Library.SOURCE_STEAM && !game.installed && download == null && failed == null && !unfinishedInstall -> {
                 if (lead) InstallButton(stringResource(R.string.stores_install), leadOn) {
-                    val steamItem = item?.takeIf { it.store == Store.STEAM && it.installable }
+                    val steamItem = item?.takeIf { shouldUseDroidDeckSteamInstaller(it, nativeSteamInstallerAvailable) }
                     if (steamItem != null) StoresState.requestInstall(ctx, steamItem) else a.onSteamInstall(game)
                 }
                 if (rest) SecondaryButton(stringResource(R.string.stores_view_on, ctx.getString(R.string.source_steam))) {

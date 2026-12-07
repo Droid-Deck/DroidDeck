@@ -27,6 +27,8 @@ internal object SteamEngine {
     private var failed: JSONObject? = null
     private var failedAt = 0L
 
+    fun signedInAccountId(): String? = signedInSteamId.takeIf { signedIn }
+
     fun failure(error: String): JSONObject = JSONObject().put("ok", false).put("error", error)
 
     private fun call(op: String, block: () -> String): JSONObject {

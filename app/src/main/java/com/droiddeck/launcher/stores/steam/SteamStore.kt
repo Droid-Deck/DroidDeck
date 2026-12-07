@@ -499,9 +499,11 @@ internal object SteamBackend : StoreBackend {
     private val syncPreparationSequence = AtomicLong()
     private val syncPreparation = Executors.newSingleThreadExecutor { r -> Thread(r, "steam-store-account-sync") }
     @Volatile private var signingOut = false
+    private var forcedSyncPreparationPending = false
     private var catalogRevision = 0L
     private var catalogSteamId: String? = null
     private var clientCatalogSteamId: String? = null
+    private var selectedSteamId: String? = null
     private var clientItems = emptyList<CatalogItem>()
     private var ownedItems = emptyList<CatalogItem>()
     private var hasClientCatalog = false
@@ -519,9 +521,11 @@ internal object SteamBackend : StoreBackend {
         val reset = synchronized(catalogLock) {
             signingOut = true
             syncPreparationSequence.incrementAndGet()
+            forcedSyncPreparationPending = false
             val request = syncSequence.incrementAndGet()
             catalogSteamId = null
             clientCatalogSteamId = null
+            selectedSteamId = null
             clientItems = emptyList()
             ownedItems = emptyList()
             hasClientCatalog = false
@@ -565,6 +569,7 @@ internal object SteamBackend : StoreBackend {
         val app = context.applicationContext
         val preparation = synchronized(catalogLock) {
             if (signingOut) return
+            forcedSyncPreparationPending = steamSyncForceForPreparation(forcedSyncPreparationPending, force)
             syncPreparationSequence.incrementAndGet()
         }
         syncPreparation.execute {
@@ -573,10 +578,17 @@ internal object SteamBackend : StoreBackend {
                 SteamStore.syncAccount(app)
                 synchronized(catalogLock) {
                     if (!steamSyncPreparationIsCurrent(preparation, syncPreparationSequence.get(), signingOut)) return@synchronized null
-                    syncSequence.incrementAndGet() to StoreAccounts.read(app, Store.STEAM)?.optString("steam_id")?.takeIf { it.isNotBlank() }
+                    val steamId = StoreAccounts.read(app, Store.STEAM)?.optString("steam_id")?.takeIf { it.isNotBlank() }
+                    val preparedForce = forcedSyncPreparationPending
+                    forcedSyncPreparationPending = false
+                    Triple(
+                        syncSequence.incrementAndGet(),
+                        steamId,
+                        preparedForce,
+                    )
                 }
             }
-            val (request, clientSteamId) = prepared.getOrNull() ?: run {
+            val (request, clientSteamId, preparedForce) = prepared.getOrNull() ?: run {
                 val error = prepared.exceptionOrNull()
                 if (error != null) {
                     Log.w(TAG, "Steam account sync could not be prepared", error)
@@ -596,7 +608,7 @@ internal object SteamBackend : StoreBackend {
                     if (syncSequence.get() == request) StoresState.status[store] = app.getString(R.string.stores_sync_library)
                 }
             }
-            SteamStore.syncLibrary(app, force, clientSteamId, request, onCached = { cached ->
+            SteamStore.syncLibrary(app, preparedForce, clientSteamId, request, onCached = { cached ->
                 updateClientCatalog(request, clientSteamId, cached)
             }) { items, error ->
                 if (items != null) updateClientCatalog(request, clientSteamId, items)
@@ -607,7 +619,7 @@ internal object SteamBackend : StoreBackend {
                 }
                 finishSync(request, pending)
             }
-            SteamOwnedLibrary.syncAsyncResult(app, force) { result ->
+            SteamOwnedLibrary.syncAsyncResult(app, preparedForce) { result ->
                 if (result.available && result.metadataComplete && result.steamId != null) {
                     val items = result.games.map { game ->
                         CatalogItem(
@@ -748,7 +760,8 @@ internal object SteamBackend : StoreBackend {
 
     internal fun accountChanged(steamId: String?): Boolean {
         val (request, revision) = synchronized(catalogLock) {
-            if (steamCatalogAccountMatches(catalogSteamId, clientCatalogSteamId, steamId)) return false
+            if (steamCatalogSelectionMatches(selectedSteamId, catalogSteamId, clientCatalogSteamId, steamId)) return false
+            selectedSteamId = steamId
             val request = syncSequence.incrementAndGet()
             catalogSteamId = null
             clientCatalogSteamId = null
@@ -768,6 +781,10 @@ internal object SteamBackend : StoreBackend {
             }
         }
         return true
+    }
+
+    internal fun canUseDroidDeckInstaller(): Boolean = synchronized(catalogLock) {
+        steamNativeInstallAvailable(signingOut, selectedSteamId, SteamEngine.signedInAccountId())
     }
 
     internal fun isSigningOut(): Boolean = signingOut
@@ -796,9 +813,19 @@ internal fun steamClientLibraryRequestAuthorized(expectedSteamId: String?, store
 internal fun steamSyncPreparationIsCurrent(expected: Long, current: Long, signingOut: Boolean): Boolean =
     !signingOut && expected == current
 
+internal fun steamSyncForceForPreparation(pendingForce: Boolean, requestedForce: Boolean): Boolean =
+    pendingForce || requestedForce
+
 internal fun steamCatalogAccountMatches(ownedSteamId: String?, clientSteamId: String?, selectedSteamId: String?): Boolean =
     (ownedSteamId == null || ownedSteamId == selectedSteamId) &&
         (clientSteamId == null || clientSteamId == selectedSteamId)
+
+internal fun steamCatalogSelectionMatches(
+    previousSteamId: String?, ownedSteamId: String?, clientSteamId: String?, selectedSteamId: String?,
+): Boolean = previousSteamId == selectedSteamId && steamCatalogAccountMatches(ownedSteamId, clientSteamId, selectedSteamId)
+
+internal fun steamNativeInstallAvailable(signingOut: Boolean, selectedSteamId: String?, engineSteamId: String?): Boolean =
+    !signingOut && !selectedSteamId.isNullOrBlank() && selectedSteamId == engineSteamId
 
 internal fun updateSteamClientAccount(stored: JSONObject?, displayName: String, steamId: String): JSONObject {
     val updated = stored?.let { JSONObject(it.toString()) } ?: JSONObject()

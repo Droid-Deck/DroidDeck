@@ -139,7 +139,7 @@ class LibraryEntriesTest {
             LIBRARY_HIDDEN to Library.ADDED,
         )
         val (stores, places) = migrateLegacySteamTabPosition(
-            listOf("epic", "gog", Store.STEAM.id, "xbox"), legacyPlaces, steamStorePositionExplicit = false,
+            listOf("epic", "gog", "xbox", Store.STEAM.id), legacyPlaces, steamStorePositionExplicit = false,
         )
 
         assertEquals(listOf("epic", "gog", Store.STEAM.id, "xbox"), stores)
@@ -148,6 +148,16 @@ class LibraryEntriesTest {
             placeLibraryTabs(stores, places),
         )
         assertFalse(places.any { it.first == Library.SOURCE_STEAM })
+    }
+
+    @Test fun anExplicitLegacySteamPositionCustomizesAnOtherwiseDefaultOrder() {
+        val places = listOf(Library.SOURCE_STEAM to "xbox")
+        val order = listOf("epic", "xbox", Store.STEAM.id)
+        val (migratedOrder, _) = migrateLegacySteamTabPosition(order, places, steamStorePositionExplicit = false)
+
+        assertEquals(order, migratedOrder)
+        assertEquals(true, legacySteamPlacementRequiresCustomStoreOrder(places, steamStorePositionExplicit = false))
+        assertEquals(false, legacySteamPlacementRequiresCustomStoreOrder(places, steamStorePositionExplicit = true))
     }
 
     @Test fun anExplicitSteamStorePositionSurvivesLegacyPlacementMigration() {

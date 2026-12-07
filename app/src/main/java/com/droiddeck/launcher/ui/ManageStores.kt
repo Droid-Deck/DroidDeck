@@ -84,10 +84,14 @@ internal object StoreTabsState {
         val savedOrder = SessionPrefs.storesTabOrder(context)
         val savedPlaces = SessionPrefs.libraryTabPlaces(context)
         val order = arrangeStoreTabs(savedOrder, hidden).map { it.store.id }
+        val steamStorePositionExplicit = Store.STEAM.id in savedOrder
+        val preserveLegacySteamPosition = legacySteamPlacementRequiresCustomStoreOrder(savedPlaces.orEmpty(), steamStorePositionExplicit)
         val (migratedOrder, migratedPlaces) = migrateLegacySteamTabPosition(
-            order, savedPlaces.orEmpty(), Store.STEAM.id in savedOrder,
+            order, savedPlaces.orEmpty(), steamStorePositionExplicit,
         )
-        if (migratedOrder != order) SessionPrefs.saveStoresTabs(context, migratedOrder, hidden, arranged = true)
+        if (migratedOrder != order || preserveLegacySteamPosition) {
+            SessionPrefs.saveStoresTabs(context, migratedOrder, hidden, arranged = true)
+        }
         if (savedPlaces != null && migratedPlaces != savedPlaces) SessionPrefs.setLibraryTabPlaces(context, migratedPlaces)
         tabs = arrangeStoreTabs(migratedOrder, hidden)
         libraryPlaces = if (savedPlaces == null) DEFAULT_LIBRARY_PLACES else migratedPlaces
@@ -160,6 +164,10 @@ internal fun libraryPlacesOf(order: List<String>): List<Pair<String, String>> =
 internal fun migrateSteamLibraryTabPlaces(places: List<Pair<String, String>>): List<Pair<String, String>> =
     places.filterNot { it.first == Library.SOURCE_STEAM }
         .map { (id, after) -> id to (if (after == Library.SOURCE_STEAM) Store.STEAM.id else after) }
+
+internal fun legacySteamPlacementRequiresCustomStoreOrder(
+    places: List<Pair<String, String>>, steamStorePositionExplicit: Boolean,
+): Boolean = !steamStorePositionExplicit && places.any { it.first == Library.SOURCE_STEAM }
 
 internal fun migrateLegacySteamTabPosition(
     storeOrder: List<String>, places: List<Pair<String, String>>, steamStorePositionExplicit: Boolean,
