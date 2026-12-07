@@ -376,6 +376,7 @@ def names_module(overrides, names):
 
 
 def mono_runtime(exe):
+    exe = store_game_exe(exe)
     folder = os.path.dirname(exe)
     data = os.path.join(folder, os.path.splitext(os.path.basename(exe))[0] + "_Data")
     candidates = [os.path.join(base, "MonoBleedingEdge", "EmbedRuntime", name)

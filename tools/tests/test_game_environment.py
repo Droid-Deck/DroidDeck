@@ -2350,8 +2350,10 @@ class GameEnvironmentTest(unittest.TestCase):
             current = game("ULTRAKILL/ULTRAKILL.exe", "ULTRAKILL/UnityPlayer.dll",
                            "ULTRAKILL/MonoBleedingEdge/EmbedRuntime/mono-2.0-bdwgc.dll")
             legacy = game("Old/Old.exe", "Old/Old_Data/Mono/mono.dll")
+            store = game("Store/.droiddeck-launch.bat", "Store/Bin/Old.exe", "Store/Bin/Old_Data/Mono/mono.dll")
+            (Path(tmp) / "Store/.droiddeck-store.json").write_text('{"exe": "Bin\\\\Old.exe"}')
             il2cpp = game("Crab Game/Crab Game.exe", "Crab Game/UnityPlayer.dll", "Crab Game/GameAssembly.dll")
-            for exe in (current, legacy):
+            for exe in (current, legacy, store):
                 env = {"FEX_SMCCHECKS": "none", "FEX_TSOENABLED": "0"}
                 self.assertTrue(MODULE["mono_code_tracking"](exe, env), exe)
                 self.assertEqual(env, {"FEX_SMCCHECKS": "mtrack", "FEX_TSOENABLED": "0"})
