@@ -140,6 +140,9 @@ void vkp_framegen_completed(void) {
     g_completion_issue = 0;
 }
 
+void vkp_framegen_timing_submitted(void) { fge_timing_submitted(); }
+void vkp_framegen_timing_aborted(void) { fge_timing_aborted(); }
+
 void vkp_framegen_real_shown(int64_t planned_ns, int64_t shown_ns) { fge_pacer_shown(planned_ns, shown_ns); }
 
 
