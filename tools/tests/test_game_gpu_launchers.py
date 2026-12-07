@@ -32,14 +32,17 @@ class GameGpuLaunchersTest(unittest.TestCase):
         flatpak = self.tools / "flatpak"
         self.permissions = self.tmp / "permissions"
         self.args = self.tmp / "args"
+        self.overrides = self.tmp / "overrides"
+        self.overrides.mkdir()
         flatpak.write_text("#!/bin/sh\n"
+                           "if [ \"$1\" = override ]; then cat \"%s/${2#--}-${4:-global}\" 2>/dev/null; exit 0; fi\n"
                            "if [ \"$1\" = info ]; then\n"
                            "  [ \"$3\" = org.example.App ] || exit 0\n"
                            "  if [ \"$2\" = --show-permissions ]; then cat %s 2>/dev/null; else echo %s; fi\n"
                            "  exit 0\n"
                            "fi\n"
                            "printf '%%s\\n' \"$@\" > %s\n"
-                           "exec %s\n" % (self.permissions, self.app, self.args, self.report))
+                           "exec %s\n" % (self.overrides, self.permissions, self.app, self.args, self.report))
         flatpak.chmod(0o755)
 
     def chromium(self):
@@ -57,8 +60,9 @@ class GameGpuLaunchersTest(unittest.TestCase):
     def wrapper(self, *args, session=SESSION):
         return self.run_env([sys.executable, str(BIN / "droiddeck-game-gpu"), *args, "--", str(self.report)], session)
 
-    def flatpak(self, session=SESSION):
-        return self.run_env(["bash", str(BIN / "droiddeck-flatpak-run"), "--command=app", "org.example.App"], session)
+    def flatpak(self, session=SESSION, options=()):
+        return self.run_env(["bash", str(BIN / "droiddeck-flatpak-run"), *options, "--command=app", "org.example.App"],
+                            session)
 
     def test_the_wrapper_gives_a_program_the_game_setting(self):
         self.assertEqual({key: "unset" for key in KEYS}, self.wrapper())
@@ -107,9 +111,9 @@ class GameGpuLaunchersTest(unittest.TestCase):
     def test_a_flatpak_without_the_game_setting_is_unchanged(self):
         self.assertEqual("sysmem", self.flatpak({"TU_DEBUG": "sysmem"})["TU_DEBUG"])
 
-    def flatpak_filesystems(self, granted):
+    def flatpak_filesystems(self, granted, options=()):
         self.permissions.write_text("[Context]\nshared=network;ipc;\nfilesystems=%s\n" % granted)
-        self.flatpak()
+        self.flatpak(options=options)
         return [a for a in self.args.read_text().splitlines() if a.startswith("--filesystem=")]
 
     def test_host_access_reaches_the_home_folder_and_its_mounts(self):
@@ -128,6 +132,25 @@ class GameGpuLaunchersTest(unittest.TestCase):
         args = self.args.read_text().splitlines()
         self.assertEqual(["--command=app", "org.example.App"], args[-2:])
         self.assertFalse([a for a in args if a.startswith("--filesystem=")])
+
+    def override(self, layer, filesystems):
+        (self.overrides / layer).write_text("[Context]\nfilesystems=%s\n" % filesystems)
+
+    def test_a_stored_home_denial_keeps_the_home_folder_hidden(self):
+        for layer in ("system-global", "system-org.example.App", "user-global", "user-org.example.App"):
+            self.override(layer, "xdg-download;!home;")
+            self.assertEqual([], self.flatpak_filesystems("host:ro;"), layer)
+            (self.overrides / layer).unlink()
+
+    def test_stored_overrides_without_a_home_denial_keep_the_home_grant(self):
+        self.override("user-org.example.App", "xdg-download;!xdg-music;")
+        self.override("system-global", "!home-extra;")
+        self.assertEqual(["--filesystem=home:ro"], self.flatpak_filesystems("host:ro;"))
+
+    def test_a_launch_time_host_or_home_denial_keeps_the_home_folder_hidden(self):
+        for denial in ("--nofilesystem=host", "--nofilesystem=host:reset", "--nofilesystem=home", "--nofilesystem=home:ro"):
+            self.assertEqual([], self.flatpak_filesystems("host;", options=(denial,)), denial)
+        self.assertEqual(["--filesystem=home"], self.flatpak_filesystems("host;", options=("--nofilesystem=xdg-music",)))
 
     def test_a_snap_gets_the_game_setting_unless_it_is_chromium(self):
         try:

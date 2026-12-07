@@ -72,7 +72,9 @@ asks the render node it names for a DRM version, which KGSL cannot give, and abo
 launcher also starts a session bus when there is none. Flatpak's `host` permission skips `/root`,
 since a desktop's homes live under `/home`, but the session's home is `/root`. An app granted `host`
 and not `home` is therefore also given `home` in the same mode, which brings in the session's mounts
-there, such as `/root/ROMs`. On the Linux desktop, the apps' exported
+there, such as `/root/ROMs`. It is not given when a stored override (`flatpak override
+--nofilesystem=home`) or the launch arguments deny `home`, or the launch arguments deny `host`.
+On the Linux desktop, the apps' exported
 menu entries appear in Plasma's launcher. Games are wrapped through `droiddeck-gpu` like the
 rootfs's own, since the desktop composites in software.
 
