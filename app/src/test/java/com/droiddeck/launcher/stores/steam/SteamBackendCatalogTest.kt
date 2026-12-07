@@ -55,6 +55,14 @@ class SteamBackendCatalogTest {
         assertEquals(false, steamNativeInstallAvailable(false, null, "account-a"))
     }
 
+    @Test fun aSteamEngineSessionForThePreviousAccountIsResetOnSelectionChange() {
+        assertEquals(true, steamEngineShouldResetForAccountChange("account-a", "account-b", "account-a"))
+        assertEquals(true, steamEngineShouldResetForAccountChange(null, "account-b", "account-a"))
+        assertEquals(false, steamEngineShouldResetForAccountChange("account-a", "account-b", "account-b"))
+        assertEquals(false, steamEngineShouldResetForAccountChange("account-a", "account-b", null))
+        assertEquals(false, steamEngineShouldResetForAccountChange("account-a", "account-a", "account-a"))
+    }
+
     @Test fun steamClientResultsMustMatchTheAccountRequestedByTheSync() {
         assertEquals(true, steamLibraryBelongsToAccount("76561198000000001", "76561198000000001"))
         assertEquals(false, steamLibraryBelongsToAccount("76561198000000001", "76561198000000002"))
@@ -67,6 +75,16 @@ class SteamBackendCatalogTest {
         assertEquals(false, steamClientLibraryRequestAuthorized("account-a", "account-b"))
         assertEquals(false, steamClientLibraryRequestAuthorized("account-a", null))
         assertEquals(false, steamClientLibraryRequestAuthorized(null, "account-a"))
+    }
+
+    @Test fun nativeClientResetDoesNotInvalidateAnOwnedRefreshOrRetainAStaleAccountCatalog() {
+        assertEquals(12L, steamCatalogRequestAfterClientReset(12L, preserveOwnedRefresh = true))
+        assertEquals(13L, steamCatalogRequestAfterClientReset(12L, preserveOwnedRefresh = false))
+        assertEquals(true, steamCatalogResultMatchesSelection("account-b", "account-b"))
+        assertEquals(false, steamCatalogResultMatchesSelection("account-b", "account-a"))
+        assertEquals(false, steamCatalogResultMatchesSelection("account-b", null))
+        assertEquals(true, steamPublishedCatalogMatchesSelection("account-b", "account-b"))
+        assertEquals(false, steamPublishedCatalogMatchesSelection("account-a", "account-b"))
     }
 
     @Test fun steamSyncPreparationStopsWhenSupersededOrSigningOut() {

@@ -5,6 +5,7 @@ import android.content.Context
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -19,6 +20,42 @@ import org.json.JSONObject
 class SteamOwnedLibraryTest {
     private val app get() = RuntimeEnvironment.getApplication()
 
+    @Test fun aChangedClientAccountStartsAStoresCatalogRefresh() {
+        assertTrue(steamOwnedLibraryAccountHandoffNeedsCatalogRefresh("account-a", "account-b"))
+        assertTrue(steamOwnedLibraryAccountHandoffNeedsCatalogRefresh(null, "account-b"))
+        assertFalse(steamOwnedLibraryAccountHandoffNeedsCatalogRefresh("account-b", "account-b"))
+        assertFalse(steamOwnedLibraryAccountHandoffNeedsCatalogRefresh("account-b", null))
+    }
+
+    @Test fun aCredentialReadCannotBindAfterTheAccountGenerationChanges() {
+        assertNull(steamAccountBinding(4, 5, "account-b", "account-a"))
+        val initial = steamAccountBinding(4, 4, null, "account-a")
+        assertEquals(5L, initial?.generation)
+        assertEquals("account-a", initial?.accountId)
+        assertTrue(initial?.isExpectedAccount == true)
+    }
+
+    @Test fun blankSteamAppTypesRemainIncompleteMetadata() {
+        assertTrue(steamOwnedMetadataIncomplete(null))
+        assertTrue(steamOwnedMetadataIncomplete(SteamAppInfo.Info("Game", emptyList())))
+        assertFalse(steamOwnedMetadataIncomplete(SteamAppInfo.Info("Game", emptyList(), "game")))
+    }
+
+    @Test fun aChangedForcedOwnershipSnapshotInvalidatesAnIncompleteCache() {
+        assertTrue(steamOwnedCacheShouldInvalidateForIncompleteRefresh(
+            true, "account-a", "account-a", setOf(1, 2), setOf(2, 3),
+        ))
+        assertFalse(steamOwnedCacheShouldInvalidateForIncompleteRefresh(
+            false, "account-a", "account-a", setOf(1, 2), setOf(2, 3),
+        ))
+        assertFalse(steamOwnedCacheShouldInvalidateForIncompleteRefresh(
+            true, "account-b", "account-a", setOf(1, 2), setOf(2, 3),
+        ))
+        assertFalse(steamOwnedCacheShouldInvalidateForIncompleteRefresh(
+            true, "account-a", "account-a", setOf(1, 2), setOf(1, 2),
+        ))
+    }
+
     @Before fun clearImportBlock() {
         app.getSharedPreferences("steam-owned-library", Context.MODE_PRIVATE).edit().clear().commit()
     }
@@ -27,6 +64,7 @@ class SteamOwnedLibraryTest {
         val oldCookie = "steamLoginSecure=76561198000000001%7C%7Cold; sessionid=old"
         val newCookie = "steamLoginSecure=76561198000000001%7C%7Cnew; sessionid=new"
         SteamOwnedLibrary.blockClientSessionImport(app, oldCookie)
+        SteamOwnedLibrary.blockClientSessionImport(app, null)
 
         assertTrue(SteamOwnedLibrary.isClientSessionBlocked(app, oldCookie))
         assertFalse(SteamOwnedLibrary.isClientSessionBlocked(app, newCookie))
@@ -38,6 +76,7 @@ class SteamOwnedLibraryTest {
     }
 
     @Test fun signOutWithoutAReadableCookieBlocksAnyClientImportUntilExplicitConnect() {
+        SteamOwnedLibrary.blockClientSessionImport(app, null)
         SteamOwnedLibrary.blockClientSessionImport(app, null)
 
         assertTrue(SteamOwnedLibrary.isClientSessionBlocked(app, "steamLoginSecure=unknown"))
@@ -61,8 +100,27 @@ class SteamOwnedLibraryTest {
         assertTrue(ownedLibraryAvailable("account-a", fetched = true, cachedSteamId = null))
         assertTrue(ownedLibraryAvailable("account-a", fetched = false, cachedSteamId = "account-a", cachedOwnershipComplete = true))
         assertFalse(ownedLibraryAvailable("account-a", fetched = false, cachedSteamId = "account-a"))
-        assertFalse(ownedLibraryAvailable("account-a", fetched = false, cachedSteamId = "account-b"))
+        assertFalse(ownedLibraryAvailable("account-a", fetched = false, cachedSteamId = "account-b", cachedOwnershipComplete = true))
         assertFalse(ownedLibraryAvailable(null, fetched = true, cachedSteamId = null))
+    }
+
+    @Test fun appInfoBatchResolvesSeveralIdsWithOnePICSRequest() {
+        val cache = java.io.File(app.filesDir, "steam-appinfo.json").apply { delete() }
+        val previousPics = SteamAppInfo.pics
+        var requested = emptyList<Int>()
+        SteamAppInfo.pics = { ids ->
+            requested = ids
+            ids.associateWith { id -> SteamAppInfo.Info("Game $id", emptyList(), "game") }
+        }
+        try {
+            val infos = SteamAppInfo.infoBatch(app, listOf(12, 34, 12))
+            assertEquals(listOf(12, 34), requested)
+            assertEquals("Game 12", infos[12]?.name)
+            assertEquals("Game 34", infos[34]?.name)
+        } finally {
+            SteamAppInfo.pics = previousPics
+            cache.delete()
+        }
     }
 
     @Test fun cachePersistsConfirmedOwnedIdsSeparatelyFromResolvedGameMetadata() {

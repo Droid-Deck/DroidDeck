@@ -843,7 +843,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         if (isSessionIntent) sessionLaunchDisposition = SessionLaunchDisposition.REFUSED
         val compat = protons.protonBusyId != null || ProtonExtras.installInProgress
         if (isSessionIntent) {
-            if (compatLaunch != null) return
+            if (compatLaunch != null) {
+                if (isSteamStoreSignInIntent(intent)) android.widget.Toast.makeText(this, R.string.game_link_session_busy, android.widget.Toast.LENGTH_LONG).show()
+                return
+            }
             when {
                 busy || LinuxRuntimeInstaller.isBusy() -> {
                     android.widget.Toast.makeText(this, R.string.main_wait_runtime, android.widget.Toast.LENGTH_SHORT).show()
@@ -861,7 +864,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             }
         }
         if (intent?.component?.className == SessionActivity::class.java.name) {
-            if (flood != null) return
+            if (flood != null) {
+                if (isSteamStoreSignInIntent(intent)) android.widget.Toast.makeText(this, R.string.game_link_session_busy, android.widget.Toast.LENGTH_LONG).show()
+                return
+            }
             val from = com.droiddeck.launcher.ui.LaunchOrigin.take()
             if (from != null && !SessionState.running && com.droiddeck.launcher.ui.Motion.scale != 0f) {
                 flood = PendingFlood(from, intent)
@@ -2623,14 +2629,23 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     override fun startSteamStoreSignIn(): Boolean {
-        if (compatLaunch != null) return false
+        if (compatLaunch != null) {
+            android.widget.Toast.makeText(this, R.string.game_link_session_busy, android.widget.Toast.LENGTH_LONG).show()
+            return false
+        }
         if (SessionState.running) {
             if (SessionState.mode != SessionService.MODE_STEAM || SessionState.stopRequested) {
                 android.widget.Toast.makeText(this, R.string.game_link_session_busy, android.widget.Toast.LENGTH_LONG).show()
                 return false
             }
-            val sessionId = SessionState.sessionId ?: return false
-            if (!com.droiddeck.launcher.stores.steam.SteamClientSignIn.arm(this, targetSessionId = sessionId)) return false
+            val sessionId = SessionState.sessionId ?: run {
+                android.widget.Toast.makeText(this, R.string.game_link_session_busy, android.widget.Toast.LENGTH_LONG).show()
+                return false
+            }
+            if (!com.droiddeck.launcher.stores.steam.SteamClientSignIn.arm(this, targetSessionId = sessionId)) {
+                android.widget.Toast.makeText(this, R.string.stores_login_error_generic, android.widget.Toast.LENGTH_LONG).show()
+                return false
+            }
             val resume = Intent(this, SessionActivity::class.java).setAction(SessionService.ACTION_RESUME)
                 .putExtra(com.droiddeck.launcher.stores.steam.SteamClientSignIn.EXTRA_STORE_SIGN_IN, true)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -2641,6 +2656,14 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         }
         if (SessionState.phase !in SESSION_ENDED) {
             android.widget.Toast.makeText(this, R.string.game_link_session_busy, android.widget.Toast.LENGTH_LONG).show()
+            return false
+        }
+        if (busy || LinuxRuntimeInstaller.isBusy()) {
+            android.widget.Toast.makeText(this, R.string.main_wait_runtime, android.widget.Toast.LENGTH_LONG).show()
+            return false
+        }
+        if (SessionState.installing != null) {
+            android.widget.Toast.makeText(this, R.string.main_wait_desktop_install, android.widget.Toast.LENGTH_LONG).show()
             return false
         }
 
@@ -2656,7 +2679,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     private fun launchSteamStoreSignInSession(): Boolean {
-        if (!com.droiddeck.launcher.stores.steam.SteamClientSignIn.arm(this, baselineSessionId = SessionState.sessionId)) return false
+        if (!com.droiddeck.launcher.stores.steam.SteamClientSignIn.arm(this, baselineSessionId = SessionState.sessionId)) {
+            android.widget.Toast.makeText(this, R.string.stores_login_error_generic, android.widget.Toast.LENGTH_LONG).show()
+            return false
+        }
         val intent = Intent(this, SessionActivity::class.java)
             .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_STEAM)
             .putExtra(SessionActivity.EXTRA_RETURN_HOME, false)
@@ -3919,7 +3945,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     private fun startSession(intent: Intent, steamSession: Boolean = false, queueIfBlocked: Boolean = false): Boolean {
-        if (busy || LinuxRuntimeInstaller.isBusy()) return false
+        if (busy || LinuxRuntimeInstaller.isBusy()) {
+            if (isSteamStoreSignInIntent(intent)) android.widget.Toast.makeText(this, R.string.main_wait_runtime, android.widget.Toast.LENGTH_LONG).show()
+            return false
+        }
         if (SessionState.installing != null && !SessionState.running) {
             android.widget.Toast.makeText(this, R.string.main_wait_desktop_install, android.widget.Toast.LENGTH_SHORT).show()
             return false
@@ -3958,9 +3987,15 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         } catch (error: Exception) {
             cancelSteamStoreSignIn(intent)
             Log.w(TAG, "could not start a session (${error.javaClass.simpleName})")
+            if (isSteamStoreSignInIntent(intent)) {
+                android.widget.Toast.makeText(this, R.string.stores_login_error_generic, android.widget.Toast.LENGTH_LONG).show()
+            }
             SessionLaunchDisposition.REFUSED
         }
     }
+
+    private fun isSteamStoreSignInIntent(intent: Intent?): Boolean =
+        intent?.getBooleanExtra(com.droiddeck.launcher.stores.steam.SteamClientSignIn.EXTRA_STORE_SIGN_IN, false) == true
 
     private fun allowSteamStoreSignIn(intent: Intent?) {
         if (intent?.getBooleanExtra(com.droiddeck.launcher.stores.steam.SteamClientSignIn.EXTRA_STORE_SIGN_IN, false) == true) {

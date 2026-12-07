@@ -26,6 +26,7 @@ import com.droiddeck.launcher.stores.xbox.XboxContent
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -140,9 +141,14 @@ class StoreRestorationTest {
         val game = Library.SteamGame(620, "Portal 2", null, Library.NOT_INSTALLED, installed = false)
         val item = CatalogItem(Store.STEAM, "620", "Portal 2", null, owned = true)
         var sentToSteam = false
+        var nativeInstallAvailable = false
         compose.setContent {
             DroidDeckTheme {
-                GameActions(Store.STEAM, item.id, game, item, null, state(), actions { sentToSteam = it.appId == game.appId }, Modifier, inStore = true)
+                GameActions(
+                    Store.STEAM, item.id, game, item, null, state(),
+                    actions { sentToSteam = it.appId == game.appId }, Modifier, inStore = true,
+                    nativeInstallAvailable = { nativeInstallAvailable },
+                )
             }
         }
 
@@ -152,11 +158,15 @@ class StoreRestorationTest {
             assertTrue(sentToSteam)
             assertNull(StoresState.steamPicking)
         }
-        var nativeInstallAvailable = false
-        val isNativeInstallerAvailable = { nativeInstallAvailable }
-        assertEquals(false, shouldUseDroidDeckSteamInstaller(item, isNativeInstallerAvailable))
-        nativeInstallAvailable = true
-        assertTrue(shouldUseDroidDeckSteamInstaller(item, isNativeInstallerAvailable))
+        compose.runOnIdle {
+            sentToSteam = false
+            nativeInstallAvailable = true
+        }
+        compose.onNodeWithText(ctx.getString(R.string.stores_install)).performClick()
+        compose.runOnIdle {
+            assertFalse(sentToSteam)
+            assertEquals(item, StoresState.steamPicking)
+        }
     }
 
     @Test fun anUnfinishedOwnedSteamGameKeepsResumeAndClearActions() {

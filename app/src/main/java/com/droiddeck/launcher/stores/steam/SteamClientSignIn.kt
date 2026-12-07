@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.util.Log
+import android.widget.Toast
+import com.droiddeck.launcher.R
 import com.droiddeck.launcher.FrontEndActivity
 import com.droiddeck.launcher.session.SessionPhase
 import com.droiddeck.launcher.session.SessionState
@@ -37,7 +39,10 @@ internal object SteamClientSignIn {
         val request = UUID.randomUUID().toString()
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         synchronized(openRequestLock) {
-            if (!prefs.edit().putString(OPEN_REQUEST, request).commit()) return false
+            if (!prefs.edit().putString(OPEN_REQUEST, request).commit()) {
+                Toast.makeText(context.applicationContext, R.string.stores_login_error_generic, Toast.LENGTH_LONG).show()
+                return false
+            }
         }
         val intent = Intent(context, FrontEndActivity::class.java)
             .setAction(ACTION_OPEN)
@@ -51,6 +56,7 @@ internal object SteamClientSignIn {
         if (!started) synchronized(openRequestLock) {
             if (prefs.getString(OPEN_REQUEST, null) == request) prefs.edit().remove(OPEN_REQUEST).commit()
         }
+        if (!started) Toast.makeText(context.applicationContext, R.string.stores_login_error_generic, Toast.LENGTH_LONG).show()
         return started
     }
 

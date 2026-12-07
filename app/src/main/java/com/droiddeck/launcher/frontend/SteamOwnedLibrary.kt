@@ -13,8 +13,10 @@ import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.session.SteamWebLogin
 import com.droiddeck.launcher.stores.steam.SteamAccount
+import com.droiddeck.launcher.stores.steam.SteamBackend
 import com.droiddeck.launcher.stores.steam.SteamClientSignIn
 import com.droiddeck.launcher.stores.Store
+import com.droiddeck.launcher.stores.StoreAccounts
 import com.droiddeck.launcher.stores.StoresState
 import org.json.JSONArray
 import org.json.JSONObject
@@ -33,6 +35,7 @@ object SteamOwnedLibrary {
     private const val REFRESH_MS = 15 * 60 * 1000L
     private const val OWNED_URL = "https://store.steampowered.com/dynamicstore/userdata/?v=1"
     private val stateLock = Any()
+    private val clientImportBlockLock = Any()
     private var generation = 0L
     private var accountId: String? = null
     private val syncLock = Any()
@@ -131,11 +134,12 @@ object SteamOwnedLibrary {
                         forceAfterActive = false
                         true
                     } else {
+                        publish(result, completed)
                         asyncRunning = false
                         false
                     }.let { completed to it }
                 }
-                publish(result, completed)
+                if (runForcedPass) publish(result, completed)
                 if (!runForcedPass) break
                 forcePass = true
             }
@@ -165,6 +169,7 @@ object SteamOwnedLibrary {
         } == true
 
     private fun syncForCurrentAccount(app: Context, force: Boolean): SyncResult = synchronized(syncLock) {
+        val credentialGeneration = accountSnapshot().first
         val accountSession = SteamAccount.read(app)?.let { Session(it.steamId, it.cookieHeader) }
         val clientWebSession = readClientSessionOrNull(app)
         val clientSession = clientWebSession?.let { Session(it.steamId, it.cookieHeader) }
@@ -183,7 +188,13 @@ object SteamOwnedLibrary {
                 saved?.confirmedOwnedIds.orEmpty(),
             )
         }
-        val runGeneration = bindAccount(session.steamId)
+        val runGeneration = bindAccount(session.steamId, credentialGeneration) ?: run {
+            val (currentGeneration, currentSteamId) = accountSnapshot()
+            return@synchronized SyncResult(
+                currentGeneration, currentSteamId, emptyList(), available = false,
+                confirmedOwnedIds = emptySet(), metadataComplete = false,
+            )
+        }
         val saved = readSaved(app)
         val cacheIsFresh = !force && saved != null && saved.steamId == session.steamId && saved.confirmedOwnedIds != null &&
             System.currentTimeMillis() - saved.syncedAt < REFRESH_MS
@@ -237,6 +248,7 @@ object SteamOwnedLibrary {
         }
 
         if (authenticatedClient && clientWebSession != null) {
+            val previousStoreSteamId = StoreAccounts.read(app, Store.STEAM)?.optString("steam_id")?.takeIf { it.isNotBlank() }
             val sessionStillCurrent = accountStillCurrent(app, runGeneration, session.steamId)
             var saveFailed = false
             val savedClientSession = synchronized(stateLock) {
@@ -244,12 +256,7 @@ object SteamOwnedLibrary {
                     if (!SteamAccount.save(app, clientWebSession)) {
                         saveFailed = true
                         false
-                    } else {
-                        SteamClientSignIn.consumeClientAccountSwitchAuthorization(app)
-                        StoresState.markSignInValid(Store.STEAM)
-                        StoresState.refresh(app)
-                        true
-                    }
+                    } else true
                 }
             }
             if (!savedClientSession) {
@@ -265,29 +272,41 @@ object SteamOwnedLibrary {
                     metadataComplete = false,
                 )
             }
+            SteamClientSignIn.consumeClientAccountSwitchAuthorization(app)
+            StoresState.markSignInValid(Store.STEAM)
+            StoresState.refresh(app)
+            if (steamOwnedLibraryAccountHandoffNeedsCatalogRefresh(previousStoreSteamId, session.steamId)) {
+                SteamBackend.syncLibrary(app, force = true)
+            }
         }
 
-        SteamAppInfo.lookup(app, ids.toList())
+        val infoByAppId = SteamAppInfo.infoBatch(app, ids.toList())
         var metadataIncomplete = false
         val freshGames = ids.sorted().mapNotNull { id ->
-            val info = runCatching { SteamAppInfo.info(app, id) }.getOrNull()
-            if (info == null) {
+            val info = infoByAppId[id]
+            if (steamOwnedMetadataIncomplete(info)) {
                 metadataIncomplete = true
                 return@mapNotNull null
             }
+            if (info == null) return@mapNotNull null
             if (!info.type.equals("game", ignoreCase = true) || info.name.isBlank()) return@mapNotNull null
             id to info.name
         }
+        val usableSaved = saved?.takeIf { it.steamId == session.steamId && it.confirmedOwnedIds != null }
         val sessionStillCurrent = accountStillCurrent(app, runGeneration, session.steamId)
         val stillCurrent = synchronized(stateLock) {
             if (!sessionStillCurrent || generation != runGeneration || accountId != session.steamId) {
                 false
             } else {
                 if (!metadataIncomplete) writeSaved(app, Saved(session.steamId, System.currentTimeMillis(), freshGames, ids.toSet()))
+                else if (steamOwnedCacheShouldInvalidateForIncompleteRefresh(
+                        force, usableSaved?.steamId, session.steamId, usableSaved?.confirmedOwnedIds, ids.toSet(),
+                    )) {
+                    AtomicFile(File(app.filesDir, CACHE)).delete()
+                }
                 true
             }
         }
-        val usableSaved = saved?.takeIf { it.steamId == session.steamId && it.confirmedOwnedIds != null }
         val cachedSnapshot = metadataIncomplete && usableSaved != null
         val visibleGames = if (metadataIncomplete) {
             cachedSteamGamesForOwnedIds(usableSaved?.games.orEmpty(), ids).toSteamGames()
@@ -303,13 +322,13 @@ object SteamOwnedLibrary {
         )
     }
 
-    fun clear(context: Context) {
+    fun clear(context: Context, blockClientImport: Boolean = true) {
         val app = context.applicationContext
         val cookie = SteamAccount.read(app)?.cookieHeader
         val clearedGeneration = synchronized(stateLock) {
             generation += 1
             accountId = null
-            blockClientSessionImport(app, cookie)
+            if (blockClientImport) blockClientSessionImport(app, cookie)
             SteamAccount.clear(app)
             File(app.filesDir, CACHE).delete()
             generation
@@ -338,13 +357,14 @@ object SteamOwnedLibrary {
     }
 
     internal fun blockClientSessionImport(context: Context, cookieHeader: String?) {
-        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putBoolean(CLIENT_IMPORT_BLOCKED, true)
-            .apply {
-                cookieHeader?.let { putString(BLOCKED_COOKIE_FINGERPRINT, cookieFingerprint(it)) }
-                    ?: remove(BLOCKED_COOKIE_FINGERPRINT)
-            }
-            .commit()
+        synchronized(clientImportBlockLock) {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val wasBlocked = prefs.getBoolean(CLIENT_IMPORT_BLOCKED, false)
+            val edit = prefs.edit().putBoolean(CLIENT_IMPORT_BLOCKED, true)
+            if (cookieHeader != null) edit.putString(BLOCKED_COOKIE_FINGERPRINT, cookieFingerprint(cookieHeader))
+            else if (!wasBlocked) edit.remove(BLOCKED_COOKIE_FINGERPRINT)
+            edit.commit()
+        }
     }
 
     private fun publish(result: SyncResult, callbacks: List<PendingCallback>) {
@@ -375,14 +395,17 @@ object SteamOwnedLibrary {
 
     private fun accountSnapshot(): Pair<Long, String?> = synchronized(stateLock) { generation to accountId }
 
-    private fun bindAccount(steamId: String): Long {
-        val changedGeneration = synchronized(stateLock) {
-            if (accountId == steamId) return generation
-            accountId = steamId
-            ++generation
-        }
-        clearPublishedGames(changedGeneration, steamId)
-        return changedGeneration
+    private fun bindAccount(steamId: String, expectedGeneration: Long): Long? {
+        var changed = false
+        val boundGeneration = synchronized(stateLock) {
+            val binding = steamAccountBinding(expectedGeneration, generation, accountId, steamId) ?: return@synchronized null
+            changed = accountId != steamId
+            generation = binding.generation
+            accountId = binding.accountId
+            binding.generation
+        } ?: return null
+        if (changed) clearPublishedGames(boundGeneration, steamId)
+        return boundGeneration
     }
 
     private fun clearPublishedGames(expectedGeneration: Long, expectedSteamId: String?) {
@@ -557,11 +580,32 @@ internal fun ownedLibraryAvailable(
     cachedOwnershipComplete: Boolean = false,
 ): Boolean = steamId != null && (fetched || (steamId == cachedSteamId && cachedOwnershipComplete))
 
+internal fun steamOwnedMetadataIncomplete(info: SteamAppInfo.Info?): Boolean = info == null || info.type.isBlank()
+
+internal fun steamOwnedCacheShouldInvalidateForIncompleteRefresh(
+    force: Boolean,
+    cachedSteamId: String?,
+    currentSteamId: String,
+    cachedOwnedIds: Set<Int>?,
+    currentOwnedIds: Set<Int>,
+): Boolean = force && cachedSteamId == currentSteamId && cachedOwnedIds != null && cachedOwnedIds != currentOwnedIds
+
 internal data class SteamAccountObservation(
     val generation: Long,
     val accountId: String?,
     val isExpectedAccount: Boolean,
 )
+
+internal fun steamAccountBinding(
+    expectedGeneration: Long,
+    currentGeneration: Long,
+    currentAccountId: String?,
+    steamId: String,
+): SteamAccountObservation? {
+    if (expectedGeneration != currentGeneration) return null
+    val nextGeneration = if (currentAccountId == steamId) currentGeneration else currentGeneration + 1
+    return SteamAccountObservation(nextGeneration, steamId, isExpectedAccount = true)
+}
 
 internal fun observeSteamAccount(
     expectedGeneration: Long,
@@ -591,6 +635,9 @@ internal fun ownedLibraryCompleteForExport(result: SteamOwnedLibrary.SyncResult)
 
 internal fun ownedLibraryUsableForCatalog(result: SteamOwnedLibrary.SyncResult): Boolean =
     result.available && (result.metadataComplete || result.cachedSnapshot)
+
+internal fun steamOwnedLibraryAccountHandoffNeedsCatalogRefresh(previousSteamId: String?, currentSteamId: String?): Boolean =
+    !currentSteamId.isNullOrBlank() && previousSteamId != currentSteamId
 
 internal fun cachedSteamGamesForOwnedIds(
     cachedGames: List<Pair<Int, String>>, confirmedOwnedIds: Set<Int>,

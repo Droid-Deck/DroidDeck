@@ -544,6 +544,9 @@ internal fun GameActions(
     store: Store?, id: String?, game: Library.SteamGame?, item: CatalogItem?, installed: InstalledStoreGame?,
     s: FrontEndState, a: FrontEndActions, leadOn: Modifier, compactMenu: Boolean = false, inStore: Boolean = false,
     part: ActionPart = ActionPart.ALL,
+    nativeInstallAvailable: () -> Boolean = {
+        com.droiddeck.launcher.stores.steam.SteamBackend.canUseDroidDeckInstaller()
+    },
 ) {
     val ctx = LocalContext.current
     val lead = part != ActionPart.REST
@@ -564,9 +567,7 @@ internal fun GameActions(
             game != null && game.source == Library.SOURCE_STEAM && !game.installed && download == null && failed == null && !unfinishedInstall -> {
                 if (lead) InstallButton(stringResource(R.string.stores_install), leadOn) {
                     val steamItem = item?.takeIf {
-                        shouldUseDroidDeckSteamInstaller(it) {
-                            com.droiddeck.launcher.stores.steam.SteamBackend.canUseDroidDeckInstaller()
-                        }
+                        shouldUseDroidDeckSteamInstaller(it, nativeInstallAvailable)
                     }
                     if (steamItem != null) StoresState.requestInstall(ctx, steamItem) else a.onSteamInstall(game)
                 }
