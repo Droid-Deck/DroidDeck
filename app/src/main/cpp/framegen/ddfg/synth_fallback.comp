@@ -97,6 +97,14 @@ void main() {
     // Flow fields at this output pixel (px -> uv), scaled for tuning.
     vec4 sBwd = texture(uFlowBwd, uv);            // F01 prev->curr
     vec4 sFwd = texture(uFlowFwd, uv);            // F10 curr->prev
+
+    if (dbg) {
+        float mag = max(length(sBwd.xy * fs * invDim), length(sFwd.xy * fs * invDim));
+        float n = clamp(mag / 0.10, 0.0, 1.0);
+        float sat = step(0.10, mag);
+        imageStore(uOut, gid, vec4(sat, n, 0.0, 1.0));
+        return;
+    }
     vec2 F01  = sBwd.xy * fs * invDim;
     vec2 F10  = sFwd.xy * fs * invDim;
     float cf01 = clamp(sBwd.w, 0.0, 1.0);         // front-end confidence
@@ -208,17 +216,6 @@ void main() {
 
     vec3 outc = mix(crossfade, warped, trust);
 
-    // DEBUG flow visualiser (flowScale>5 sentinel): replace the generated frame with
-    // the raw solved flow so we can SEE its quality on device. black = static,
-    // green = healthy motion, red/yellow = flow saturating the 10% clamp (unreliable
-    // vectors -> the melt). If moving regions read red, the solver is the problem.
-    if (dbg) {
-        float mag = max(length(sBwd.xy * fs * invDim), length(sFwd.xy * fs * invDim));
-        float n   = clamp(mag / kMaxFlow, 0.0, 1.0);
-        float sat = step(kMaxFlow, mag);
-        imageStore(uOut, gid, vec4(sat, n, 0.0, 1.0));
-        return;
-    }
 
     imageStore(uOut, gid, vec4(outc, 1.0));
 }
