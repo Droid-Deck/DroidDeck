@@ -1650,6 +1650,27 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         )
     }
 
+    // The session menu's larger callbacks live outside it: the composable is close to the JVM's size limit for one method.
+    private fun launchAndroidApp(app: HomeApp.LaunchableApp, displayId: Int?) {
+        drawerOpen = false
+        try {
+            HomeApp.launch(this, app, displayId)
+        } catch (_: Exception) {
+            val label = secondScreenDisplays.firstOrNull { it.id == displayId }?.label
+            val message = when {
+                displayId == null || displayId == Display.DEFAULT_DISPLAY -> getString(R.string.android_app_open_failed_primary, app.label)
+                label != null -> getString(R.string.android_app_open_failed_on, app.label, label)
+                else -> getString(R.string.android_app_open_failed_display, app.label, displayId)
+            }
+            Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun setSessionSnapshots(on: Boolean) {
+        SessionPrefs.setSessionSnapshots(this, on)
+        sessionSnapshotsPref = on
+    }
+
     @androidx.compose.runtime.Composable
     private fun SessionMenu(
         docked: Boolean,
@@ -2099,20 +2120,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 pickSecondScreenMode(mode)
             },
             onSecondScreenDisplay = ::selectSecondScreenDisplay,
-            onLaunchAndroidApp = { app, displayId ->
-                drawerOpen = false
-                try {
-                    HomeApp.launch(this@SessionActivity, app, displayId)
-                } catch (_: Exception) {
-                    val label = secondScreenDisplays.firstOrNull { it.id == displayId }?.label
-                    val message = when {
-                        displayId == null || displayId == Display.DEFAULT_DISPLAY -> getString(R.string.android_app_open_failed_primary, app.label)
-                        label != null -> getString(R.string.android_app_open_failed_on, app.label, label)
-                        else -> getString(R.string.android_app_open_failed_display, app.label, displayId)
-                    }
-                    Toast.makeText(this@SessionActivity, message, Toast.LENGTH_SHORT).show()
-                }
-            },
+            onLaunchAndroidApp = ::launchAndroidApp,
             pipSupported = com.droiddeck.launcher.session.SessionPipController.supported(this@SessionActivity),
             pipAutoEnter = pipAutoEnter,
             onPip = { pip.enter() },
@@ -2122,10 +2130,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             savingSnapshot = SessionState.savingSnapshot,
             onSaveToStorage = ::freezeSession,
             sessionSnapshots = sessionSnapshotsPref.takeIf { SessionState.mode == SessionService.MODE_STEAM },
-            onSessionSnapshots = { on ->
-                SessionPrefs.setSessionSnapshots(this@SessionActivity, on)
-                sessionSnapshotsPref = on
-            },
+            onSessionSnapshots = ::setSessionSnapshots,
             onResume = { SessionService.resume(this@SessionActivity) },
             fullscreenMode = sessionFullscreenMode,
             onFullscreenMode = { mode ->
