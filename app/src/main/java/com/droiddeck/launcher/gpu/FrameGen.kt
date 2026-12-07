@@ -134,9 +134,10 @@ object FrameGen {
         }, "gpu-priority-restart").start()
     }
 
-    /** No session and no teardown left: FAILED alone can come from a late startup failure in the middle of a stop. */
+    /** No session, no startup and no teardown left: FAILED alone can come from a late startup failure in the middle
+     *  of a stop. */
     private fun sessionEnded() =
-        !SessionState.running && !SessionState.tearingDown && SessionState.phase in SESSION_ENDED
+        !SessionState.running && !SessionState.busy && SessionState.phase in SESSION_ENDED
 
     private val SESSION_ENDED = setOf(SessionPhase.IDLE, SessionPhase.FAILED)
 
