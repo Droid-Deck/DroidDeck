@@ -108,6 +108,16 @@ class InputSurfaceEditorViewTest {
         assertEquals(WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES, editorCutoutMode())
     }
 
+    @Test fun theEditorCanRestoreTheCutoutAndBarsWhenTheSessionIsNotFullscreen() {
+        val activity = Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
+        val window = android.app.Dialog(activity).window!!
+        window.prepareInputEditor()
+        window.prepareInputEditor(fullscreen = false)
+        assertEquals(WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT, window.attributes.layoutInDisplayCutoutMode)
+        assertEquals(0, window.attributes.flags and WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        assertEquals(View.SYSTEM_UI_FLAG_LAYOUT_STABLE, window.decorView.systemUiVisibility)
+    }
+
     @Test fun editingStartsInTheDisplayedFrame() {
         val view = view()
         var started: Pair<List<InputSurfaceElement>, Float>? = null

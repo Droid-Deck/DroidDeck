@@ -7407,8 +7407,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (resumed) sessionClipboard.refresh()
     }
 
+    internal fun hidesSessionSystemBars(orientation: Int): Boolean =
+        sessionFullscreenMode.hidesSystemBars(orientation)
+
     private fun applySessionFullscreen(config: android.content.res.Configuration = resources.configuration) {
-        val fullscreen = sessionFullscreenMode.hidesSystemBars(config.orientation)
+        val fullscreen = hidesSessionSystemBars(config.orientation)
         if (fullscreen) window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
         @Suppress("DEPRECATION")
