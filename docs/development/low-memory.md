@@ -40,7 +40,10 @@ larger, whatever the size of the fall and however much memory is available.
 1. The Steam client and hidden launchers, while a game is running and the client is not known
    to be in front (unreadable focus data counts as not in front), or at any time when there is
    a hard need. Without a hard need the client is left alone for 30 seconds after
-   it was read back.
+   it was read back. While the running game has a window in front, every other Windows
+   program the session started outside the Windows folder (a publisher launcher, its service,
+   its web helper) is compressed with the client, unless it is the program that owns that
+   window. The client group is trimmed largest first.
 2. Processes of the session that loaded `libddsession.so` (the game, Wine and its services),
    largest first, only for the hard part that the client did not cover. One pass moves at
    most 256 MiB.
@@ -87,10 +90,11 @@ is no longer compressed on a timer.
 
 ## Reading the client back
 
-Once the client has been compressed, it is read back in one request when the game has exited,
+Once the client has been compressed, Steam and its hidden launchers are read back in one request when the game has exited,
 or the client has been in front of the game for five seconds, and at least 30 seconds have
 passed since the last request, and available memory covers the client's swap plus the target
-and the floor. Missing or unreadable focus data never counts as the client in front. Demand
+and the floor. Launchers compressed with the client stay compressed and come back on demand.
+Missing or unreadable focus data never counts as the client in front. Demand
 paging alone left the Steam library and menus blank for about half a minute in that case.
 Suspending the session while it is asleep, hidden or the screen is off still pages everything
 out, and resuming reads it back when available memory is at least twice what those processes

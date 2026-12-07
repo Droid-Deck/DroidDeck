@@ -27,6 +27,10 @@ def state_source():
 STATE = state_source()
 
 
+def scan_source():
+    return function_source('dd_zram_scan') + '\n' + function_source('dd_game_windows')
+
+
 class ClientZramFocusTest(unittest.TestCase):
     def test_the_hidden_epic_launcher_is_compressed_with_the_client(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -46,7 +50,7 @@ class ClientZramFocusTest(unittest.TestCase):
             task(5000014, ['/e/WebKitWebProcess', '4'], ['DROIDDECK_EPIC_HIDDEN=1'])
             task(5000015, [fex, '/e/usr/bin/EpicGamesLauncher'], ['DROIDDECK_EPIC_HIDDEN=10'])
             task(5000016, ['/s/reaper', 'SteamLaunch', 'AppId=413150', '--', 'game'])
-            source = function_source('dd_zram_scan').replace('/proc/[0-9]*', tmp + '/[0-9]*')
+            source = scan_source().replace('/proc/[0-9]*', tmp + '/[0-9]*')
             result = run_bash(source + '\ndd_zram_scan\necho "${_dd_pids[*]}|${_dd_others[*]}|$_dd_game|$_dd_apps"')
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual('', result.stderr)
@@ -56,7 +60,7 @@ class ClientZramFocusTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             for pid, argv in tasks:
                 self.write_cmd(Path(tmp), pid, argv)
-            source = function_source('dd_zram_scan').replace('/proc/[0-9]*', tmp + '/[0-9]*')
+            source = scan_source().replace('/proc/[0-9]*', tmp + '/[0-9]*')
             return run_bash(source + '\ndd_zram_scan\necho "${_dd_pids[*]}|${_dd_others[*]}|$_dd_game"')
 
     def test_battlenet_is_compressed_with_the_client_while_one_of_its_games_runs(self):
@@ -88,11 +92,11 @@ class ClientZramFocusTest(unittest.TestCase):
         self.assertEqual('|6000021 6000022 6000020|0', result.stdout.strip())
 
     TICK = '''
-dd_zram_scan() { _dd_game=$game _dd_pids=(10) _dd_others=() _dd_apps=" 413150"; }
+dd_zram_scan() { _dd_game=$game _dd_pids=(10) _dd_client=(10) _dd_others=() _dd_apps=" 413150"; }
 dd_game_focused() { return $focus; }
 dd_memory_read() { _dd_available=$((available * 1024)) _dd_mem_total=$((7168 * 1024)) _dd_floor=$((896 * 1024)); _dd_target=$((target * 1024)) _dd_swap_room=$((4096 * 1024)) _dd_saving=500 _dd_rate=0 _dd_psi=0; }
 dd_zram_trim() { echo "trim:$NOW"; _dd_trimmed=$((64 * 1024)); }
-dd_zram_usage() { _dd_swap=$((64 * 1024)); }
+dd_zram_usage() { _dd_swap=$((64 * 1024)) _dd_anon=0; }
 dd_session_others() { :; }
 step() { :; }
 kill() { echo "back:$NOW"; }
@@ -102,7 +106,8 @@ run() { for NOW in $(seq "$1" "$2"); do dd_memory_tick; done; }
 
     def tick(self, body):
         functions = '\n'.join(function_source(name) for name in (
-            'dd_memory_need', 'dd_memory_relieve', 'dd_memory_note', 'dd_client_readback', 'dd_memory_tick'))
+            'dd_memory_need', 'dd_memory_relieve', 'dd_memory_note', 'dd_client_readback', 'dd_memory_tick',
+            'dd_largest_first'))
         with tempfile.TemporaryDirectory() as tmp:
             script = (functions + self.TICK + body).replace('/tmp/.dd-zram', tmp + '/ctl')
             result = run_bash(('NOW=0\nset -u\n' + STATE + script).replace('SECONDS', 'NOW'))
@@ -150,7 +155,7 @@ run() { for NOW in $(seq "$1" "$2"); do dd_memory_tick; done; }
         self.write_cmd(root, 30, ['/home/deck/.local/share/Steam/steamrtarm64/steam'])
         self.write_cmd(root, 40, ['/usr/bin/wine', 'game.exe'])
         self.write_cmd(root, 50, ['/usr/bin/FEXInterpreter', '/usr/bin/steamwebhelper'])
-        scan = function_source('dd_zram_scan').replace('for _d in /proc/[0-9]*', 'for _d in "$FAKE"/[0-9]*')
+        scan = scan_source().replace('for _d in /proc/[0-9]*', 'for _d in "$FAKE"/[0-9]*')
         result = run_bash('FAKE=%s\n%s\ndd_zram_scan\necho "game=$_dd_game"\necho "apps=${_dd_apps# }"\necho "pids=${_dd_pids[*]}"\necho "others=${_dd_others[*]}"' % (root, scan))
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(['game=1', 'apps=1245620', 'pids=30 50', 'others=40'], result.stdout.splitlines())
@@ -185,6 +190,70 @@ check "" "" " 413150"
         result = run_bash('dir=%s\n%s' % (launch, script))
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(['0', '1', '1', '1', '2', '2', '0', '0'], result.stdout.splitlines())
+
+    LAUNCHER = 'C:\\Program Files\\Vendor\\Launcher\\Launcher.exe'
+    BROWSER = 'C:\\Program Files\\Vendor\\Web\\WebHelper.exe'
+    GAME = 'S:\\steamapps\\common\\Game\\Game.exe'
+
+    def scan_with_focus(self, tasks, focus):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'proc'
+            root.mkdir()
+            for pid, argv in tasks:
+                self.write_cmd(root, pid, argv)
+            launch = Path(tmp) / 'launch'
+            (launch / 'agent').mkdir(parents=True)
+            if focus is not None:
+                (launch / 'agent' / 'focus.json').write_text(focus)
+            source = scan_source().replace('/proc/[0-9]*', str(root) + '/[0-9]*')
+            result = run_bash('DD_LAUNCH_DIR=%s\n%s\ndd_zram_scan\necho "${_dd_pids[*]}|${_dd_client[*]}|${_dd_others[*]}"' % (launch, source))
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual('', result.stderr)
+        return result.stdout.strip()
+
+    def companion_tasks(self):
+        return [
+            (7000010, ['/s/steamrtarm64/steam', '-gamepadui']),
+            (7000011, ['/s/reaper', 'SteamLaunch', 'AppId=413150', '--', 'proton']),
+            (7000012, ['C:\\windows\\system32\\services.exe']),
+            (7000013, ['c:\\windows\\system32\\steam.exe', 'game']),
+            (7000014, [self.LAUNCHER, '-skipCheck']),
+            (7000015, [self.BROWSER, '--disable-extensions']),
+            (7000016, [self.BROWSER, '--type=renderer']),
+            (7000017, ['/usr/bin/FEXInterpreter', self.BROWSER, '--type=gpu-process']),
+            (7000018, [self.GAME, '-fullscreen']),
+            (7000019, ['/usr/bin/wineserver']),
+        ]
+
+    @staticmethod
+    def focus(*windows):
+        listed = ','.join('{"window":%d,"appId":%d,"pid":%d}' % entry for entry in windows)
+        return '{"t":1,"focusedApp":413150,"focusedWindow":5,"focusableApps":[413150,769],"focusableWindows":[%s],"baselayerAppIds":[]}\n' % listed
+
+    def test_launchers_behind_the_running_game_are_compressed_with_the_client(self):
+        self.assertEqual('7000010 7000014 7000015 7000016 7000017|7000010|7000012 7000013 7000018 7000019',
+                         self.scan_with_focus(self.companion_tasks(), self.focus((5, 413150, 7000018), (6, 769, 7000010))))
+
+    def test_the_program_in_front_keeps_every_process_of_its_own(self):
+        self.assertEqual('7000010 7000014 7000018|7000010|7000012 7000013 7000015 7000016 7000017 7000019',
+                         self.scan_with_focus(self.companion_tasks(), self.focus((5, 413150, 7000015))))
+
+    def test_without_a_window_of_the_running_game_nothing_changes(self):
+        unchanged = '7000010|7000010|7000012 7000013 7000014 7000015 7000016 7000017 7000018 7000019'
+        self.assertEqual(unchanged, self.scan_with_focus(self.companion_tasks(), None))
+        self.assertEqual(unchanged, self.scan_with_focus(self.companion_tasks(), '{"t":1,"focusedApp":413150}\n'))
+        self.assertEqual(unchanged, self.scan_with_focus(self.companion_tasks(), self.focus((6, 769, 7000010), (7, 999, 7000018))))
+        tasks = [task for task in self.companion_tasks() if task[0] != 7000011]
+        self.assertEqual('7000010|7000010|7000012 7000013 7000014 7000015 7000016 7000017 7000018 7000019',
+                         self.scan_with_focus(tasks, self.focus((5, 413150, 7000018))))
+
+    def test_the_client_is_trimmed_largest_first(self):
+        source = function_source('dd_largest_first')
+        result = run_bash('declare -A anon=([10]=300 [20]=900 [30]=300 [40]=0)\n'
+                          'dd_zram_usage() { _dd_anon=${anon[$1]}; }\n%s\n'
+                          'dd_largest_first 10 20 30 40; echo "${_dd_sorted[*]}"\ndd_largest_first; echo "[${_dd_sorted[*]}]"' % source)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(['20 10 30 40', '[]'], result.stdout.splitlines())
 
     @staticmethod
     def write_cmd(root, pid, args):

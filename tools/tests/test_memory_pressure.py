@@ -124,13 +124,14 @@ class MemoryPressureTest(unittest.TestCase):
     RELIEVE = '''
 step() { echo "step:$*"; }
 dd_session_others() { echo others; _dd_session=(70 80); }
+dd_zram_usage() { _dd_anon=0; }
 dd_zram_trim() { echo "trim:$1:$(($2 / 1024)):${*:3}"; _dd_trimmed=${paged:-$2}; }
 relieve() { dd_memory_read; _dd_returned=${returned:-0}; _dd_rate=$((${2:-0} * 1024)) _dd_target=$((_dd_floor + ${2:-0} * 10240)); dd_memory_relieve; }
 _dd_pids=(10 20) _dd_game=1 _dd_focus=0 _dd_saving=500
 '''
 
     def relieve(self, body):
-        return self.run_policy(self.RELIEVE + body, 'dd_memory_relieve', 'dd_memory_note')
+        return self.run_policy(self.RELIEVE + body, 'dd_memory_relieve', 'dd_memory_note', 'dd_largest_first')
 
     def test_a_fall_trims_the_client_behind_a_game_by_what_zram_gives_back(self):
         self.assertEqual(['trim:2:326:10 20', f'{196 * MB} {334506 * 600 // 1000} 334506'], self.relieve(
@@ -320,7 +321,7 @@ step() { echo "step:$*"; }
 kill() { echo "signal:$*:$(< "$ROOT/ctl")"; }
 dd_zram_usage() { _dd_swap=$((swap * 1024)); }
 back() { dd_memory_read; _dd_rate=0 _dd_target=$_dd_floor; dd_client_readback; }
-_dd_pids=(10 20) _dd_game=0 _dd_client_out=4096 _dd_trim_at=0 swap=400 NOW=30
+_dd_pids=(10 20 30) _dd_client=(10 20) _dd_game=0 _dd_client_out=4096 _dd_trim_at=0 swap=400 NOW=30
 '''
 
     def readback(self, body):
