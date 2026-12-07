@@ -36,6 +36,13 @@ object AgentSetup {
     /** The provider and custom server picked in the key field, kept while a save is checked. */
     var provider by mutableStateOf<String?>(null)
     var server by mutableStateOf("")
+    /** The browser app's launch state, for a harness that has one. */
+    var webappBusy by mutableStateOf(false)
+        private set
+    var webappError by mutableStateOf<String?>(null)
+        private set
+    /** The Hermes gateway process the Webapp uses; it outlives the short link-minting command. */
+    @Volatile private var webappGateway: Process? = null
 
     /** Saves a pasted key for a harness that signs in with one, then checks the sign-in again. */
     fun saveKey(context: Context, provider: AgentHarness.Provider, key: String, endpoint: String? = null) = signInLocally(context) { harness, root ->
@@ -55,6 +62,95 @@ object AgentSetup {
     }
 
     fun useFree(context: Context) = signInLocally(context) { harness, root -> harness.useFree(root) }
+
+    /** Starts the harness's browser app; its last line of output is kept when it fails. */
+    fun openWebapp(context: Context) {
+        val app = context.applicationContext
+        val command = AgentHost.harness.webapp ?: return
+        if (webappBusy) return
+        webappBusy = true
+        webappError = null
+        Thread({
+            val result = runCatching {
+                installHelpers(app)
+                startWebappGateway(app)
+                val child = AgentHost.guest(app, command, connectAdb = false).start()
+                val pid = AgentProcesses.pidOf(child)
+                OrphanReaper.keep(pid)
+                try {
+                    child.outputStream.close()
+                    var last = ""
+                    File(app.filesDir, "agent/webapp.log").apply { parentFile?.mkdirs() }.bufferedWriter().use { log ->
+                        child.inputStream.bufferedReader().forEachLine { line ->
+                            log.appendLine(line)
+                            val text = line.trim()
+                            if (text.isNotEmpty() && !noise(text)) last = text
+                        }
+                        val exit = child.waitFor()
+                        log.appendLine("exit $exit")
+                        check(exit == 0) { last.ifEmpty { "Hermes could not open the web app" } }
+                    }
+                } finally {
+                    OrphanReaper.release(pid)
+                }
+            }
+            main.post {
+                webappBusy = false
+                result.exceptionOrNull()?.let { webappError = it.message ?: "failed" }
+            }
+        }, "agent-webapp").start()
+    }
+
+    /** Ends the Webapp gateway and waits for it; its reader thread then reports the end of the setup step. */
+    fun stopWebappGateway() {
+        val running = webappGateway ?: return
+        webappGateway = null
+        Thread({
+            runCatching { running.destroy() }
+            if (!runCatching { running.waitFor(5, TimeUnit.SECONDS) }.getOrDefault(false)) {
+                runCatching { running.destroyForcibly() }
+                runCatching { running.waitFor() }
+            }
+        }, "agent-webapp-gateway-stop").start()
+    }
+
+    /**
+     * Keeps a gateway proot alive for the Webapp. The link command starts and exits, and a gateway
+     * it started would die with that proot, leaving the page unable to fetch its socket ticket.
+     */
+    private fun startWebappGateway(app: Context) {
+        val running = webappGateway
+        if (running?.isAlive == true) return
+        AgentHostService.setupStarted(app)
+        val child = runCatching {
+            AgentHost.guest(app, listOf("/bin/sh", "-c",
+                "/root/.local/bin/hermes config set webapp.enabled true >/dev/null && exec /root/.local/bin/hermes gateway run"),
+                connectAdb = false).start()
+        }.getOrElse {
+            AgentHostService.setupEnded(app)
+            throw it
+        }
+        val pid = AgentProcesses.pidOf(child)
+        OrphanReaper.keep(pid)
+        webappGateway = child
+        Thread({
+            val read = runCatching {
+                child.outputStream.close()
+                File(app.filesDir, "agent/webapp-gateway.log").apply { parentFile?.mkdirs() }.bufferedWriter().use { log ->
+                    child.inputStream.bufferedReader().forEachLine { log.appendLine(it) }
+                }
+            }
+            read.onFailure { android.util.Log.w("AgentSetup", "could not read the Webapp gateway's output", it) }
+            if (read.isFailure && child.isAlive) runCatching {
+                child.destroy()
+                if (!child.waitFor(5, TimeUnit.SECONDS)) child.destroyForcibly().waitFor()
+            }.onFailure { android.util.Log.w("AgentSetup", "could not stop the Webapp gateway", it) }
+            if (child.isAlive) runCatching { child.waitFor() }
+            OrphanReaper.release(pid)
+            if (webappGateway === child) webappGateway = null
+            main.post { AgentHostService.setupEnded(app) }
+        }, "agent-webapp-gateway").start()
+    }
 
     private val signInLock = Any()
 

@@ -2,6 +2,7 @@ package com.droiddeck.launcher.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -76,7 +77,7 @@ internal fun AgentSetupView(modifier: Modifier, firstControl: Modifier = Modifie
             Note(stringResource(R.string.agent_setup_runtime))
             return@Column
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
             for (harness in AgentHarness.all) {
                 val chosen = harness == AgentHost.harness
                 if (chosen) PrimaryButton(harness.name, compact = true, modifier = firstControl) {} else SecondaryButton(harness.name, enabled = !AgentSetup.busy, compact = true) { AgentHost.choose(context, harness) }
@@ -156,6 +157,16 @@ internal fun AgentSetupView(modifier: Modifier, firstControl: Modifier = Modifie
             }
         }
         if (AgentSetup.ready || AgentSetup.completed(context)) PrimaryButton(stringResource(R.string.agent_setup_done), main = true, onClick = onDone)
+        if (AgentHost.harness.webapp != null && AgentSetup.status[Step.INSTALL] == Status.DONE) {
+            SecondaryButton(
+                stringResource(if (AgentSetup.webappBusy) R.string.agent_webapp_opening else R.string.agent_webapp_open),
+                enabled = !AgentSetup.busy && !AgentSetup.webappBusy,
+                modifier = Modifier.fillMaxWidth(),
+            ) { AgentSetup.openWebapp(context) }
+            AgentSetup.webappError?.let {
+                Text(stringResource(R.string.agent_failed, it), fontSize = 12.5.sp, color = AttentionAmber)
+            }
+        }
         StorageCard()
     }
 }
@@ -252,6 +263,7 @@ internal fun agentStorageTitle(item: AgentStorage.Item) = when (item) {
     AgentStorage.Item.CLAUDE_CODE -> R.string.agent_storage_claude
     AgentStorage.Item.CODEX -> R.string.agent_storage_codex
     AgentStorage.Item.OPENCODE -> R.string.agent_storage_opencode
+    AgentStorage.Item.HERMES -> R.string.agent_storage_hermes
     AgentStorage.Item.BUILD_TOOLS -> R.string.agent_step_build
     AgentStorage.Item.SOURCE -> R.string.agent_storage_source
     AgentStorage.Item.CACHES -> R.string.agent_storage_caches

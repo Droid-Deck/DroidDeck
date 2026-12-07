@@ -1305,6 +1305,7 @@
     <string name="agent_storage_claude">Claude Code</string>
     <string name="agent_storage_codex">Codex</string>
     <string name="agent_storage_opencode">OpenCode</string>
+    <string name="agent_storage_hermes">Hermes</string>
     <string name="agent_storage_source">DroidDeck source</string>
     <string name="agent_storage_caches">Download caches</string>
     <string name="agent_storage_source_warning">Changes that are not pushed are lost</string>
@@ -1377,6 +1378,7 @@
     <string name="agent_permission_auto_hint">A safety check decides, blocking risky actions</string>
     <string name="agent_permission_dont_ask">Don\'t ask</string>
     <string name="agent_permission_dont_ask_hint">Denies anything your settings don\'t allow</string>
+    <string name="agent_permission_dont_ask_hermes_hint">Edits files this session without asking; sensitive files still ask</string>
     <string name="agent_permission_full">Full access</string>
     <string name="agent_permission_full_hint">Runs everything without asking</string>
     <string name="agent_approval_title">Allow %1$s?</string>
@@ -1408,6 +1410,8 @@
     <string name="agent_setup_runtime">Install the Linux runtime in Setup first.</string>
     <string name="agent_setup_retry">Retry</string>
     <string name="agent_setup_done">Start chatting</string>
+    <string name="agent_webapp_open">Open web app</string>
+    <string name="agent_webapp_opening">Starting web app…</string>
     <string name="agent_step_connection">Device connection</string>
     <string name="agent_step_connection_hint">Wireless debugging, so the agent can see and drive DroidDeck</string>
     <string name="agent_step_install">Install %1$s</string>
