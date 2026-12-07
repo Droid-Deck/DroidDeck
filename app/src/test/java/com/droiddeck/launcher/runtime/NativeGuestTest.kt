@@ -170,4 +170,15 @@ class NativeGuestTest {
         assertFalse(NativeGuest.ldConfIncludes("include /etc/ld.so.conf.d/*.cfg", conf))
         assertFalse(NativeGuest.ldConfIncludes("include /usr/lib/ld.so.conf.d/*.conf", conf))
     }
+
+    @Test
+    fun anIncludeTheHookCannotExpandDoesNotCountAsReachingTheRunpathConf() {
+        val conf = "/etc/ld.so.conf.d/zz-droiddeck-native.conf"
+        assertFalse(NativeGuest.ldConfIncludes("include /etc/ld.so.conf*/*.conf", conf))
+        assertFalse(NativeGuest.ldConfIncludes("include /etc/*/zz-droiddeck-native.conf", conf))
+        assertFalse(NativeGuest.ldConfIncludes("include /etc/ld.so.conf.d/{zz-droiddeck-native,other}.conf", conf))
+        assertFalse(NativeGuest.ldConfIncludes("include /etc/ld.so.conf.d/", conf))
+        assertTrue(NativeGuest.ldConfIncludes("include /etc/ld.so.conf.d/zz-droiddeck-native.conf", conf))
+        assertTrue(NativeGuest.ldConfIncludes("include /etc//ld.so.conf.d/z[a-z]-*.conf", conf))
+    }
 }

@@ -160,12 +160,20 @@ object NativeGuest {
     }
 
     internal fun ldConfIncludes(text: String, file: String): Boolean {
-        val target = java.nio.file.Paths.get(file)
+        val targetDir = java.nio.file.Paths.get(file.substringBeforeLast('/'))
+        val targetName = java.nio.file.Paths.get(file.substringAfterLast('/'))
         return text.lineSequence().map { it.substringBefore('#').trim() }
             .filter { it.length > 8 && it.startsWith("include") && it[7].isWhitespace() }
             .flatMap { it.substring(8).trim().split(Regex("\\s+")).asSequence() }
             .map { if (it.startsWith("/")) it else "/etc/$it" }
-            .any { pattern -> runCatching { java.nio.file.FileSystems.getDefault().getPathMatcher("glob:$pattern").matches(target) }.getOrDefault(false) }
+            .any { pattern ->
+                val slash = pattern.lastIndexOf('/')
+                val dir = pattern.substring(0, slash)
+                val name = pattern.substring(slash + 1).replace("{", "\\{").replace("}", "\\}")
+                slash > 0 && dir.none { it in "*?[" } &&
+                    java.nio.file.Paths.get(dir).normalize() == targetDir &&
+                    runCatching { java.nio.file.FileSystems.getDefault().getPathMatcher("glob:$name").matches(targetName) }.getOrDefault(false)
+            }
     }
 
     /** What a rootfs needs before anything runs in it natively; cheap once done. */
