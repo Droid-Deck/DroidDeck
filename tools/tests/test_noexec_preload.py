@@ -180,14 +180,16 @@ WRITERS = r"""
 #include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <stdlib.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
-#include <time.h>
 #include <unistd.h>
 
 #define THREADS 4
 static volatile long *slots;
 static long written[THREADS];
-static atomic_long started[THREADS], progress[THREADS];
+static atomic_long progress[THREADS];
+static atomic_int tids[THREADS];
 static int windows;
 static atomic_int stop, running;
 static sigjmp_buf escape;
@@ -195,9 +197,9 @@ static volatile int faults;
 
 static void *writer(void *arg) {
   long self = (long)arg, count = 0;
+  atomic_store(&tids[self], (int)syscall(SYS_gettid));
   atomic_fetch_add(&running, 1);
   while (!atomic_load(&stop)) {
-    atomic_store(&started[self], count + 1);
     slots[self * 64]++;
     count++;
     atomic_store_explicit(&progress[self], count, memory_order_relaxed);
@@ -210,19 +212,16 @@ static atomic_int forked;
 static int stuck;
 
 void copy_window(void) {
-  struct timespec pause = {0, 200000};
-  long before[THREADS];
-  for (long t = 0; t < THREADS; t++) before[t] = atomic_load(&started[t]);
+  char path[64], line[32];
   for (;;) {
     for (long t = 0; t < THREADS; t++) {
-      long attempt = atomic_load(&started[t]);
-      if (attempt > before[t]) {
-        windows++;
-        return;
-      }
-      if (attempt > atomic_load(&progress[t])) {
-        nanosleep(&pause, NULL);
-        if (atomic_load(&started[t]) == attempt && attempt > atomic_load(&progress[t])) {
+      snprintf(path, sizeof path, "/proc/self/task/%d/syscall", atomic_load(&tids[t]));
+      int fd = open(path, O_RDONLY);
+      ssize_t got = fd < 0 ? -1 : read(fd, line, sizeof line - 1);
+      if (fd >= 0) close(fd);
+      if (got > 0) {
+        line[got] = 0;
+        if (atol(line) == SYS_futex) {
           windows++;
           return;
         }
