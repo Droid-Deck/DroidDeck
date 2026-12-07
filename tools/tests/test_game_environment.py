@@ -2290,6 +2290,28 @@ class GameEnvironmentTest(unittest.TestCase):
                     MODULE["cpu_topology"](env, command)
                 self.assertEqual(env.get("WINE_CPU_TOPOLOGY"), expected, env)
 
+    def test_offline_cores_stay_out_of_the_windows_cpu_topology(self):
+        os_mod = MODULE["os"]
+        thor = {0: 325, 1: 325, 2: 325, 3: 870, 4: 870, 5: 870, 6: 870, 7: 1024}
+        every = set(range(8))
+        online = every - {7}
+        halted = online - {5}
+        cases = [
+            ({}, every, online, "7:3,4,5,6,0,1,2"),
+            ({}, every, halted, "7:3,4,5,6,0,1,2"),
+            ({"DROIDDECK_FASTEST_CORES": "0"}, every, online, None),
+            ({"DROIDDECK_FASTEST_CORES": "0"}, every, halted, "7:0,1,2,3,4,5,6"),
+            ({"DROIDDECK_FASTEST_CORES": "0"}, {7}, set(), None),
+        ]
+        for env, allowed, visible, expected in cases:
+            env.setdefault("STEAM_COMPAT_DATA_PATH", "/steam/compatdata/3608888694")
+            with mock.patch.dict(MODULE["cpu_topology"].__globals__, {"online_cores": lambda: online,
+                                                                      "allowed_cores": lambda allowed=allowed: allowed}), \
+                    mock.patch.dict(MODULE["fastest_first"].__globals__, {"core_speeds": lambda cores: thor}), \
+                    mock.patch.object(os_mod, "sched_getaffinity", return_value=visible, create=True):
+                MODULE["cpu_topology"](env)
+            self.assertEqual(env.get("WINE_CPU_TOPOLOGY"), expected, env)
+
     def test_core_speeds_read_capacity_then_top_clock(self):
         with tempfile.TemporaryDirectory() as tmp:
             for core, capacity, clock in ((0, "379", "2265600"), (1, None, "3302400")):

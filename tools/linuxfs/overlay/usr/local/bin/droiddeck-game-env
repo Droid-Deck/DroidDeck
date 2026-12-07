@@ -807,6 +807,9 @@ def cpu_topology(env, command=()):
     except OSError:
         return
     online = online_cores()
+    allowed = allowed & online
+    if not allowed:
+        return
     cores = windows_cores(env, command, sorted(allowed), online)
     if cores is None:
         if proton_cpu_limit(command, env) is not None:
@@ -816,9 +819,7 @@ def cpu_topology(env, command=()):
                 return
         except OSError:
             return
-        cores = sorted(allowed & online)
-        if not cores:
-            return
+        cores = sorted(allowed)
     env["WINE_CPU_TOPOLOGY"] = env["PROTON_CPU_TOPOLOGY"] = "%d:%s" % (len(cores), ",".join(map(str, cores)))
     print("droiddeck-game-env: Windows sees %d cores (%s)" % (len(cores), env["WINE_CPU_TOPOLOGY"]), file=sys.stderr)
 
