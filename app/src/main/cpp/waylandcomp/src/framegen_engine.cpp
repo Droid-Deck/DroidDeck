@@ -294,12 +294,14 @@ int fge_unavailable(void) {
     return g_lsfg && g_lsfg->unavailable() ? 1 : 0;
 }
 
-void fge_configure(uint32_t multiplier, uint32_t target_fps, float flow_scale, float refresh_hz,
-                   int model, int perf_preset) {
+int fge_configure(uint32_t multiplier, uint32_t target_fps, float flow_scale, float refresh_hz,
+                  int model, int perf_preset) {
     if (multiplier < 2) multiplier = 2;
-    if (g_kind == 2) { zfg_configure(multiplier, refresh_hz); return; }
-    if (g_kind == 1 && g_ddfg) g_ddfg->configure(multiplier, target_fps, refresh_hz, model, perf_preset, flow_scale);
-    else if (g_lsfg) g_lsfg->configure(multiplier, target_fps, flow_scale, refresh_hz);
+    if (g_kind == 2) { zfg_configure(multiplier, refresh_hz); return 1; }
+    if (g_kind == 1) return g_ddfg && g_ddfg->configure(multiplier, target_fps, refresh_hz, model, perf_preset, flow_scale) ? 1 : 0;
+    if (!g_lsfg) return 0;
+    g_lsfg->configure(multiplier, target_fps, flow_scale, refresh_hz);
+    return 1;
 }
 
 int fge_prepare(uint32_t w, uint32_t h, VkFormat fmt) {
