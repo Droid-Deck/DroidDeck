@@ -373,8 +373,11 @@ void FrameGen::record(VkCommandBuffer cmd, VkImageView prevView, VkImageView cur
         if (!ensureScratch(S, this, dd_, device_, memProps_, descPool_, linear_, extent_,
                            pyrA_, pyrB_, pyrAs_, flowLvl_, flowExpA_, flowExpB_,
                            pLuma_, pDown_, flowP, expandP, pSynth_, pGmReduce_, pGmPrewarp_,
-                           pFlowReg_, flowRegA_, flowRegB_, gmSsbo_, kLevels, cfg_, imageGeneration_))
+                           pFlowReg_, flowRegA_, flowRegB_, gmSsbo_, kLevels, cfg_, imageGeneration_)) {
+            DDFG_LOGE("framegen record: scratch allocation or descriptor setup failed");
+            if (S.ownerDevice != VK_NULL_HANDLE) (void)destroyScratchResources();
             return;
+        }
     }
 
     if (S.ownerDevice != device_) return;
@@ -620,9 +623,18 @@ static bool ensureScratch(ScratchState& S, FrameGen* fg, const DeviceDispatch* d
         makeUbo(dd, dev, mp, sizeof(GMUBO), S.gmUbo[s], S.gmUboMem[s], S.gmUboPtr[s]);
         if (S.gmUboPtr[s]) { GMUBO g{}; std::memcpy(S.gmUboPtr[s], &g, sizeof(g)); }
     }
+    for (int s = 0; s < FrameGen::kSynthSlots; ++s)
+        if (!S.synthUboPtr[s]) return false;
+    if (!S.expandUboPtr || !S.flowRegUboPtr) return false;
+    for (int l = fg->flowFinest(); l < kLevels; ++l)
+        if (!S.flowUboPtr[l]) return false;
+    for (int s = 0; s < FrameGen::kGmSlots; ++s)
+        if (!S.gmUboPtr[s]) return false;
 
     S.sLumaCurr = allocSet(dd, dev, pool, pLuma.setLayout);
+    if (!S.sLumaCurr) return false;
     S.sLumaPrev = allocSet(dd, dev, pool, pLuma.setLayout);
+    if (!S.sLumaPrev) return false;
     wImg(dd, dev, S.sLumaCurr, 48, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, pyrA[0].view, VK_NULL_HANDLE, GEN);
     wImg(dd, dev, S.sLumaPrev, 48, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, pyrB[0].view, VK_NULL_HANDLE, GEN);
 
@@ -630,6 +642,7 @@ static bool ensureScratch(ScratchState& S, FrameGen* fg, const DeviceDispatch* d
     for (int l = 1; l < kLevels; ++l) {
         S.sDownA[l-1] = allocSet(dd, dev, pool, pDown.setLayout);
         S.sDownB[l-1] = allocSet(dd, dev, pool, pDown.setLayout);
+        if (!S.sDownA[l-1] || !S.sDownB[l-1]) return false;
         wImg(dd, dev, S.sDownA[l-1], 32, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, pyrA[l-1].view, samp, GEN);
         wImg(dd, dev, S.sDownA[l-1], 48, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, pyrA[l].view, VK_NULL_HANDLE, GEN);
         wImg(dd, dev, S.sDownB[l-1], 32, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, pyrB[l-1].view, samp, GEN);
@@ -639,6 +652,7 @@ static bool ensureScratch(ScratchState& S, FrameGen* fg, const DeviceDispatch* d
     S.sFlow.resize(kLevels);
     for (int l = fg->flowFinest(); l < kLevels; ++l) {
         S.sFlow[l] = allocSet(dd, dev, pool, pFlow.setLayout);
+        if (!S.sFlow[l]) return false;
         int pred = (l + 1 < kLevels) ? l + 1 : l;
         wUbo(dd, dev, S.sFlow[l], 0, S.flowUbo[l], sizeof(FlowUBO));
         wImg(dd, dev, S.sFlow[l], 32, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, pyrB[l].view, samp, GEN);
