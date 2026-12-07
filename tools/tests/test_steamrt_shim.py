@@ -122,12 +122,12 @@ class SessionChannelTest(unittest.TestCase):
 class SessionBetaFileTest(unittest.TestCase):
     BLOCK = re.search(r'\n( +_dd_beta=\$\(cat "\$steam_beta".*?\n +unset _dd_beta\n)', SESSION, re.S).group(1)
 
-    def run_block(self, package, existing=None):
+    def run_block(self, package, existing=None, steam_x64="0"):
         beta = package / 'beta'
         if existing is not None:
             package.mkdir(parents=True)
             beta.write_text(existing)
-        env = dict(os.environ, steam_beta=str(beta), steam_channel='steamdeck_publicbeta')
+        env = dict(os.environ, steam_beta=str(beta), steam_channel='steamdeck_publicbeta', steam_x64=steam_x64)
         result = subprocess.run(['bash', '-uc', self.BLOCK], env=env, capture_output=True, text=True, timeout=30)
         self.assertEqual(0, result.returncode, result.stderr)
         return beta, result.stdout
@@ -151,6 +151,19 @@ class SessionBetaFileTest(unittest.TestCase):
             beta, out = self.run_block(Path(temp) / 'package', 'steamdeck_publicbeta\n')
             self.assertEqual('steamdeck_publicbeta\n', beta.read_text())
             self.assertEqual('', out)
+
+    def test_missing_x86_branch_file_is_left_missing(self):
+        with tempfile.TemporaryDirectory() as temp:
+            package = Path(temp) / 'package'
+            package.mkdir()
+            beta, out = self.run_block(package, steam_x64='1')
+            self.assertFalse(beta.exists())
+            self.assertEqual('', out)
+
+    def test_existing_x86_branch_file_is_still_updated(self):
+        with tempfile.TemporaryDirectory() as temp:
+            beta, _ = self.run_block(Path(temp) / 'package', 'steamdeck_stable\n', steam_x64='1')
+            self.assertEqual('steamdeck_publicbeta\n', beta.read_text())
 
     def test_nothing_is_created_without_a_client(self):
         with tempfile.TemporaryDirectory() as temp:

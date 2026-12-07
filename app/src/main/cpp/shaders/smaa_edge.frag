@@ -1,29 +1,21 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
 layout(location = 0) in vec2 fragTexCoord;
 layout(location = 0) out vec4 outColor;
 layout(set = 0, binding = 0) uniform sampler2D InputTexture;
 layout(push_constant) uniform Constants {
     vec4 ndc;
-    vec2 resolution;
-    float extra;
-    float pad;
+    vec4 metrics; // 1/width, 1/height, width, height
 } pc;
 
-float luma(vec3 c) {
-    return dot(c, vec3(0.2126, 0.7152, 0.0722));
-}
+#define SMAA_RT_METRICS pc.metrics
+#define SMAA_GLSL_4
+#define SMAA_PRESET_HIGH
+#include "SMAA.hlsl"
 
 void main() {
-    vec2 px = 1.0 / max(pc.resolution, vec2(1.0));
-    vec2 uv = clamp(fragTexCoord, px * 0.5, vec2(1.0) - px * 0.5);
-    float center = luma(texture(InputTexture, uv).rgb);
-    float left = luma(texture(InputTexture, uv - vec2(px.x, 0.0)).rgb);
-    float right = luma(texture(InputTexture, uv + vec2(px.x, 0.0)).rgb);
-    float up = luma(texture(InputTexture, uv - vec2(0.0, px.y)).rgb);
-    float down = luma(texture(InputTexture, uv + vec2(0.0, px.y)).rgb);
-
-    // Store directional edge strengths for the weight pass.
-    outColor = vec4(abs(center - left), abs(center - right),
-                    abs(center - up), abs(center - down));
+    vec4 offset[3];
+    SMAAEdgeDetectionVS(fragTexCoord, offset);
+    outColor = vec4(SMAALumaEdgeDetectionPS(fragTexCoord, offset, InputTexture), 0.0, 0.0);
 }

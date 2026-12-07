@@ -16,6 +16,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -75,6 +77,7 @@ import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -84,6 +87,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -112,6 +116,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.droiddeck.launcher.HomeApp
+import com.droiddeck.launcher.input.AirTrigger
+import com.droiddeck.launcher.input.AirTriggerAction
+import com.droiddeck.launcher.input.AirTriggerLed
+import com.droiddeck.launcher.input.RapidFireRate
 import com.droiddeck.launcher.input.ControllerPrefs
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -169,6 +177,7 @@ import com.droiddeck.launcher.gpu.ScreenEffectLooks
 import com.droiddeck.launcher.gpu.Cardboard
 import com.droiddeck.launcher.gpu.SteamVr
 import com.droiddeck.launcher.gpu.ScreenEffects
+import com.droiddeck.launcher.session.FullscreenMode
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.ComponentsManager
 import com.droiddeck.launcher.input.PC_KEY_GROUP_IDS
@@ -233,6 +242,12 @@ private class DrawerFocus {
     fun request(key: String) = runCatching { requester(key).requestFocus() }
     fun forget(page: SessionDrawerPage) { last.remove(page) }
 }
+
+data class AirTriggerMenu(
+    val enabled: Boolean, val selected: Map<AirTrigger, String>, val buttons: List<Pair<String, String>>,
+    val vibration: Boolean = false, val screenLight: Boolean = false, val led: AirTriggerLed = AirTriggerLed.STEADY,
+    val actions: Map<AirTrigger, AirTriggerAction> = emptyMap(), val rates: Map<AirTrigger, RapidFireRate> = emptyMap(),
+)
 
 class DrawerActions(
     val steam: Boolean,
@@ -339,6 +354,14 @@ class DrawerActions(
     val onControllerSize: (Int) -> Unit = {},
     val onControllerOpacity: (Int) -> Unit = {},
     val onRumble: (Boolean) -> Unit = {},
+    val airTriggers: AirTriggerMenu? = null,
+    val onAirTriggers: (Boolean) -> Unit = {},
+    val onAirTriggerButton: (AirTrigger, String) -> Unit = { _, _ -> },
+    val onAirTriggerAction: (AirTrigger, AirTriggerAction) -> Unit = { _, _ -> },
+    val onAirTriggerRate: (AirTrigger, RapidFireRate) -> Unit = { _, _ -> },
+    val onAirTriggerVibration: (Boolean) -> Unit = {},
+    val onAirTriggerScreenLight: (Boolean) -> Unit = {},
+    val onAirTriggerLed: (AirTriggerLed) -> Unit = {},
     val onSuspendPolicy: (String) -> Unit,
     val onSteamDownloadsInBackground: (Boolean) -> Unit = {},
     val onBackActionsInverted: (Boolean) -> Unit,
@@ -384,11 +407,16 @@ class DrawerActions(
     val paused: Boolean = false,
     val orientation: Int = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
     val onOrientation: (Int) -> Unit = {},
+    val fullscreenMode: FullscreenMode = FullscreenMode.ALWAYS,
+    val onFullscreenMode: (FullscreenMode) -> Unit = {},
     val onResume: () -> Unit = {},
     val onPipAutoEnter: (Boolean) -> Unit = {},
     val unfoldedControls: Boolean? = null,
     val adaptiveSticks: Boolean? = null,
     val onAdaptiveSticks: (Boolean) -> Unit = {},
+    /** dd-directcontroller's mode for the running game; null = the game does not use it. */
+    val directController: Boolean? = null,
+    val onDirectController: (Boolean) -> Unit = {},
     val showFloatingSteamControls: Boolean = false,
     val oscRearButtons: Boolean = false,
     val oscTrackpads: Boolean = false,
@@ -452,6 +480,7 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
     remember { DrawerSectionState.load(drawerContext) }
     var appToChooseDisplay by remember { mutableStateOf<HomeApp.LaunchableApp?>(null) }
     var confirmStop by remember { mutableStateOf(false) }
+    var airTriggersShown by remember { mutableStateOf(false) }
     var sheetCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val widthContext = LocalContext.current
     var savedWidth by remember { mutableStateOf(SessionPrefs.drawerWidthDp(widthContext)) }
@@ -463,15 +492,17 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
     val focusManager = LocalFocusManager.current
     // A page kept inside More is one step deeper than the strip: back returns to More before it closes the menu.
     val insideMore = page in pages.inMore()
+    val airPanel = airTriggersShown && page == SessionDrawerPage.CONTROLLER && a.airTriggers != null
     BackHandler(enabled = open) {
         when {
             host.open != null -> host.open = null
+            airPanel -> airTriggersShown = false
             insideMore -> onPageChange(SessionDrawerPage.MORE)
             else -> a.onClose()
         }
     }
     BackHandler(enabled = open && confirmStop) { confirmStop = false }
-    val layerOpen = open && (host.open != null || appToChooseDisplay != null || confirmStop || insideMore)
+    val layerOpen = open && (host.open != null || appToChooseDisplay != null || confirmStop || insideMore || airPanel)
     LaunchedEffect(layerOpen) { onLayerChange(layerOpen) }
     var seenBackRequest by remember { mutableStateOf(backRequest) }
     LaunchedEffect(backRequest) {
@@ -481,10 +512,23 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
             confirmStop -> confirmStop = false
             appToChooseDisplay != null -> appToChooseDisplay = null
             host.open != null -> host.open = null
+            airPanel -> airTriggersShown = false
             insideMore -> onPageChange(SessionDrawerPage.MORE)
         }
     }
-    LaunchedEffect(page) { host.open = null; appToChooseDisplay = null; managing = false }
+    LaunchedEffect(page) { host.open = null; appToChooseDisplay = null; managing = false; airTriggersShown = false }
+    var airPanelFocused by remember { mutableStateOf(airPanel) }
+    LaunchedEffect(airPanel) {
+        val moved = airPanel != airPanelFocused
+        airPanelFocused = airPanel
+        if (!moved || !open || !controllerActive) return@LaunchedEffect
+        val target = if (airPanel) "air-triggers-toggle" else "air-triggers"
+        repeat(24) {
+            androidx.compose.runtime.withFrameNanos { }
+            focus.request(target)
+            if (focus.focused == target) return@LaunchedEffect
+        }
+    }
     LaunchedEffect(host.open) {
         if (host.open == "frame-generation") repeat(24) {
             androidx.compose.runtime.withFrameNanos { }
@@ -548,8 +592,8 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
     }
     androidx.compose.foundation.layout.BoxWithConstraints(modifier = Modifier.fillMaxSize().exposeTestTags(), contentAlignment = Alignment.CenterEnd) {
         val short = maxHeight < 440.dp
-        // The handle keeps a strip on the left free, so a sheet dragged wide can always be dragged back.
-        val maxSheet = (maxWidth - DRAWER_EDGE_GAP).coerceAtLeast(0.dp)
+        // At full width the handle's strip sits on the screen's left edge, so the sheet can still be dragged back.
+        val maxSheet = (maxWidth - DRAWER_HANDLE_STRIP).coerceAtLeast(0.dp)
         val minSheet = minOf(DRAWER_MIN_WIDTH, maxSheet)
         val defaultSheet = minOf(420.dp, maxWidth * 0.92f)
         val sheetWidth = if (docked) maxWidth else (savedWidth?.dp ?: defaultSheet).coerceIn(minSheet, maxSheet)
@@ -570,6 +614,7 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                     .controllerBack {
                         when {
                             host.open != null -> host.open = null
+                            airPanel -> airTriggersShown = false
                             managing -> DrawerPages.heldFrom?.let { held ->
                                 DrawerPages.rearrange(drawerContext, held)
                                 releaseSignal++
@@ -646,7 +691,9 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                         host.open = null; onPageChange(pages.strip().step(pages.tabFor(page), 1))
                     }
                 }
-                if (insideMore && !managing) DrawerMoreBack(stringResource(page.title), focus.track(page, "more-back")) { host.open = null; onPageChange(SessionDrawerPage.MORE) }
+                if (insideMore && !managing && !airPanel) DrawerMoreBack(stringResource(page.title), focus.track(page, "more-back")) { host.open = null; onPageChange(SessionDrawerPage.MORE) }
+                if (airPanel && !managing) DrawerMoreBack(stringResource(R.string.air_triggers_title), focus.track(page, "air-triggers-back"),
+                    parent = stringResource(page.title)) { host.open = null; airTriggersShown = false }
                 if (managing) ManageDrawerPages(
                     offeredDrawerPages(a.achievementsGame != null),
                     Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp, start = 14.dp, end = 14.dp),
@@ -665,8 +712,13 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                     val track: (String) -> Modifier = { key -> focus.track(page, key) }
                     val sections = remember(page) { DrawerSections(drawerContext, track) }
                     CompositionLocalProvider(LocalChipMinWidth provides 96.dp, LocalCompactSettings provides true, LocalDrawerSections provides sections) {
+                    DrawerColumns(two = sheetWidth >= DRAWER_TWO_COLUMN_WIDTH && page.inColumns) {
                     when (page) {
-                        SessionDrawerPage.CONTROLLER -> DrawerControllerPage(host, a, a.controllerConnected || controllerActive, track)
+                        SessionDrawerPage.CONTROLLER -> {
+                            val airTriggers = a.airTriggers
+                            if (airPanel && airTriggers != null) AirTriggersPanel(host, airTriggers, a, track)
+                            else DrawerControllerPage(host, a, a.controllerConnected || controllerActive, track) { host.open = null; airTriggersShown = true }
+                        }
                         SessionDrawerPage.HUD -> DrawerPerformancePage(host, a, track)
                         SessionDrawerPage.FRAMEGEN -> DrawerFrameGenPage(host, a, track)
                         SessionDrawerPage.DISPLAY -> DrawerDisplayPage(host, a, track)
@@ -680,6 +732,7 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                         SessionDrawerPage.MORE -> DrawerMorePage(host, pages.inMore(), a, { host.open = null; onPageChange(it) }, { host.open = null; managing = true }, track)
                         SessionDrawerPage.ACHIEVEMENTS -> a.achievementsGame?.let { DrawerAchievementsPage(it, a.achievementsTitle, track) }
                         SessionDrawerPage.AGENT -> Unit
+                    }
                     }
                 } }
                 }
@@ -725,7 +778,7 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
 }
 
 @Composable
-private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected: Boolean, track: (String) -> Modifier) {
+private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected: Boolean, track: (String) -> Modifier, onAirTriggers: () -> Unit) {
     val on = stringResource(R.string.widgets_on)
     val off = stringResource(R.string.widgets_off)
     val padTag = if (padConnected) stringResource(R.string.drawer_tag_controller) else null
@@ -740,9 +793,14 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
         SessionPrefs.CONTROLLER_DUALSENSE to stringResource(R.string.mode_controller_dualsense),
         SessionPrefs.CONTROLLER_XBOX360 to stringResource(R.string.mode_controller_x360))
     val rumbleLabel = stringResource(R.string.ctrl_rumble)
-    if (a.padType != null || c != null) SettingsGroup(
+    val airTriggers = a.airTriggers
+    val airTriggersLabel = stringResource(R.string.air_triggers_title)
+    val directControllerLabel = stringResource(R.string.ctrl_direct_controller)
+    if (a.padType != null || c != null || airTriggers != null || a.directController != null) SettingsGroup(
         stringResource(R.string.input_device_settings), key = "controller-pad", tag = padTag,
-        detail = summary(a.padType?.let { padTypes.labelOf(it) }, c?.let { "$rumbleLabel ${if (it.rumble) on else off}" }),
+        detail = summary(a.padType?.let { padTypes.labelOf(it) }, c?.let { "$rumbleLabel ${if (it.rumble) on else off}" },
+            airTriggers?.let { "$airTriggersLabel ${if (it.enabled) on else off}" },
+            a.directController?.let { "$directControllerLabel ${if (it) on else off}" }),
     ) {
         a.padType?.let { type ->
             ChoiceRow(host, "pad-type", stringResource(R.string.input_virtual_controller), stringResource(R.string.input_virtual_controller_hint),
@@ -750,6 +808,13 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
         }
         c?.let {
             ToggleRow(host, "rumble", rumbleLabel, null, it.rumble, chipModifier = track("rumble"), onChange = a.onRumble)
+        }
+        a.directController?.let {
+            ToggleRow(host, "direct-controller", directControllerLabel, null, it, chipModifier = track("direct-controller"), onChange = a.onDirectController)
+        }
+        airTriggers?.let {
+            ActionRow(airTriggersLabel, if (it.enabled) on else off, stringResource(R.string.air_triggers_open), onAirTriggers,
+                modifier = track("air-triggers"))
         }
     }
     val oscChoices = if (a.steam) listOf(SessionPrefs.OSC_AUTO to stringResource(R.string.common_auto), SessionPrefs.OSC_ALWAYS to stringResource(R.string.common_always), SessionPrefs.OSC_STEAM_TOUCH to stringResource(R.string.osc_steam_touch), SessionPrefs.OSC_STEAM_QAM to stringResource(R.string.mode_osc_qam), SessionPrefs.OSC_NEVER to stringResource(R.string.common_never))
@@ -955,6 +1020,10 @@ private fun DrawerDisplayPage(host: MenuHost, a: DrawerActions, track: (String) 
         if (a.gameZoomAvailable) GameZoomRow(a.gameZoom, track, a.onGameZoom)
         ChoiceRow(host, "orientation", stringResource(R.string.setup_session_orientation), null,
             orientations, a.orientation, chipModifier = track("orientation"), onPick = a.onOrientation)
+        ChoiceRow(host, "session-fullscreen", stringResource(R.string.setup_session_fullscreen),
+            stringResource(R.string.setup_fullscreen_on),
+            FullscreenMode.entries.map { it to stringResource(it.label) }, a.fullscreenMode,
+            chipModifier = track("session-fullscreen"), onPick = a.onFullscreenMode)
         if (a.steam) PicturePositionRow(host, a.picturePosition, track("picture-position"), onPick = a.onPicturePosition)
     }
     val filters = SessionPrefs.upscalerChoices(LocalContext.current)
@@ -1316,15 +1385,15 @@ private fun DrawerPageTabs(page: SessionDrawerPage, pages: List<SessionDrawerPag
 
 private const val LOOK_CUSTOM = "custom"
 
-/** The row above a page kept inside More that goes back to the More list. */
+/** The row above a page kept inside More, or a panel inside a page, that goes back to where it was opened from. */
 @Composable
-private fun DrawerMoreBack(title: String, modifier: Modifier, onBack: () -> Unit) {
+private fun DrawerMoreBack(title: String, modifier: Modifier, parent: String = stringResource(R.string.drawer_page_more), onBack: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
     val source = remember { MutableInteractionSource() }
     val hot = source.collectIsFocusedAsState().value || source.collectIsHoveredAsState().value
     val shape = RoundedCornerShape(12.dp)
-    val label = stringResource(R.string.drawer_more_back, stringResource(R.string.drawer_page_more))
+    val label = stringResource(R.string.drawer_more_back, parent)
     Row(
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = modifier.padding(top = 8.dp, start = 14.dp, end = 14.dp).fillMaxWidth().heightIn(min = 44.dp).clip(shape)
@@ -1338,9 +1407,102 @@ private fun DrawerMoreBack(title: String, modifier: Modifier, onBack: () -> Unit
             .padding(horizontal = 8.dp),
     ) {
         Icon(Icons.AutoMirrored.Outlined.ArrowBack, null, tint = colors.onSurfaceVariant, modifier = Modifier.size(22.dp))
-        Text(stringResource(R.string.drawer_page_more), fontSize = 13.sp, color = colors.onSurfaceVariant)
+        Text(parent, fontSize = 13.sp, color = colors.onSurfaceVariant)
         Text("·", fontSize = 13.sp, color = colors.onSurfaceVariant)
         Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground, maxLines = 1)
+    }
+}
+
+@Composable
+private fun AirTriggersPanel(host: MenuHost, t: AirTriggerMenu, a: DrawerActions, track: (String) -> Modifier) {
+    CompositionLocalProvider(LocalDrawerSections provides null) { SettingsGroup(stringResource(R.string.air_triggers_title)) {
+        ToggleRow(host, "air-triggers-toggle", stringResource(R.string.air_triggers_use), stringResource(R.string.air_triggers_use_hint), t.enabled,
+            chipModifier = track("air-triggers-toggle"), onChange = a.onAirTriggers)
+        ToggleRow(host, "air-triggers-vibration", stringResource(R.string.air_triggers_vibration), stringResource(R.string.air_triggers_vibration_hint),
+            t.vibration, enabled = t.enabled, chipModifier = track("air-triggers-vibration"), onChange = a.onAirTriggerVibration)
+        ToggleRow(host, "air-triggers-screen-light", stringResource(R.string.air_triggers_screen_light), stringResource(R.string.air_triggers_screen_light_hint),
+            t.screenLight, enabled = t.enabled, chipModifier = track("air-triggers-screen-light"), onChange = a.onAirTriggerScreenLight)
+        val leds = listOf(AirTriggerLed.OFF to R.string.air_triggers_led_off, AirTriggerLed.STEADY to R.string.air_triggers_led_steady,
+            AirTriggerLed.PULSE to R.string.air_triggers_led_pulse).map { (led, text) -> led to stringResource(text) }
+        ChoiceRow(host, "air-triggers-led", stringResource(R.string.air_triggers_led), null, leds, t.led,
+            enabled = t.enabled, chipModifier = track("air-triggers-led"), onPick = a.onAirTriggerLed)
+        for (trigger in AirTrigger.entries) {
+            val key = "air-trigger-${trigger.name.lowercase()}"
+            val left = trigger == AirTrigger.LEFT
+            val label = stringResource(if (left) R.string.air_trigger_left else R.string.air_trigger_right)
+            ChoiceRow(host, key, label, stringResource(R.string.air_trigger_button_hint), t.buttons, t.selected.getValue(trigger),
+                enabled = t.enabled, chipModifier = track(key)) { a.onAirTriggerButton(trigger, it) }
+            AirTriggerActionRow(host, "$key-action", stringResource(if (left) R.string.air_trigger_left_action else R.string.air_trigger_right_action),
+                t.actions[trigger] ?: AirTriggerAction.TAP, t.rates[trigger] ?: RapidFireRate.NORMAL, t.enabled, track("$key-action"),
+                onAction = { a.onAirTriggerAction(trigger, it) }, onRate = { a.onAirTriggerRate(trigger, it) })
+        }
+    } }
+}
+
+@Composable
+private fun AirTriggerActionRow(
+    host: MenuHost, key: String, label: String, action: AirTriggerAction, rate: RapidFireRate, enabled: Boolean, chipModifier: Modifier,
+    onAction: (AirTriggerAction) -> Unit, onRate: (RapidFireRate) -> Unit,
+) {
+    val open = host.open == key
+    var rateOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(open) { if (!open) rateOpen = false }
+    val actions = listOf(AirTriggerAction.TAP to R.string.air_trigger_action_tap, AirTriggerAction.LATCH to R.string.air_trigger_action_hold,
+        AirTriggerAction.RAPID to R.string.air_trigger_action_rapid).map { (value, text) -> value to stringResource(text) }
+    val rates = listOf(R.string.air_trigger_rate_low, R.string.air_trigger_rate_normal, R.string.air_trigger_rate_high).map { stringResource(it) }
+    val rapidLabel = actions.last().second
+    val frequency = stringResource(R.string.air_trigger_rapid_frequency)
+    SettingsRow(label, null, highlighted = open) { Box {
+        ValueChip(actions.first { it.first == action }.second, open, enabled, modifier = chipModifier.testTag("setting-$key")) {
+            host.open = if (open) null else key
+        }
+        AnchoredMenu(open, onDismiss = { if (host.open == key) host.open = null }, title = if (rateOpen) null else label) { first ->
+            val arrowFocus = remember { FocusRequester() }
+            val keyboard = LocalInputModeManager.current.inputMode == InputMode.Keyboard
+            var shown by remember { mutableStateOf(rateOpen) }
+            LaunchedEffect(rateOpen) {
+                if (shown == rateOpen) return@LaunchedEffect
+                shown = rateOpen
+                withFrameNanos { }
+                if (keyboard) runCatching { (if (rateOpen) first else arrowFocus).requestFocus() }
+            }
+            if (rateOpen) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 10.dp)) {
+                    Text(rapidLabel.uppercase(), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                    MenuGlyphButton("✕", stringResource(R.string.common_close), Modifier.testTag("$key-rate-close")) { rateOpen = false }
+                }
+                ValueSlider(rate.ordinal, 0..RapidFireRate.entries.lastIndex, 1, true, frequency, { rates[it] },
+                    modifier = Modifier.focusRequester(first).testTag("$key-rate")) { if (it != rate.ordinal) onRate(RapidFireRate.entries[it]) }
+            } else actions.forEachIndexed { index, (value, text) ->
+                val pick = { onAction(value); host.open = null }
+                if (value != AirTriggerAction.RAPID) MenuItem(text, checked = value == action, focusRequester = if (index == 0) first else null, onClick = pick)
+                else Row(verticalAlignment = Alignment.CenterVertically) {
+                    MenuItem(text, checked = value == action, modifier = Modifier.weight(1f), onClick = pick)
+                    MenuGlyphButton("›", stringResource(R.string.air_trigger_rapid_settings),
+                        Modifier.focusRequester(arrowFocus).testTag("$key-rate-open")) { rateOpen = true }
+                }
+            }
+        }
+    } }
+}
+
+@Composable
+private fun MenuGlyphButton(glyph: String, description: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val pal = LocalPalette.current
+    val src = remember { MutableInteractionSource() }
+    val hot = src.collectIsFocusedAsState().value || src.collectIsHoveredAsState().value
+    val shape = RoundedCornerShape(8.dp)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier.size(40.dp).clip(shape)
+            .background(if (hot) Color.White.copy(alpha = 0.07f) else Color.Transparent)
+            .glideBorder(hot, shape, pal.signal)
+            .hoverable(src).clickable(interactionSource = src, indication = LocalIndication.current, role = Role.Button, onClick = onClick)
+            .controllerConfirm(onClick = onClick)
+            .semantics { contentDescription = description },
+    ) {
+        Text(glyph, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
     }
 }
 
@@ -1556,7 +1718,44 @@ internal fun secondScreenModes(none: Boolean, deckPad: Boolean, dashboard: Boole
 
 private val DRAWER_MIN_WIDTH = 300.dp
 private val DRAWER_HANDLE_STRIP = 24.dp
-private val DRAWER_EDGE_GAP = 80.dp
+private val DRAWER_COLUMN_GAP = 10.dp
+// Two columns once each would be as wide as the narrowest single-column sheet.
+private val DRAWER_TWO_COLUMN_WIDTH = DRAWER_MIN_WIDTH * 2 + DRAWER_COLUMN_GAP
+
+private val SessionDrawerPage.inColumns: Boolean
+    get() = this != SessionDrawerPage.MORE && this != SessionDrawerPage.ACHIEVEMENTS
+
+/**
+ * On a wide sheet, lays a page's groups out in two columns, the first half on the left. The split is by count, not
+ * height, so a group keeps its column while others fold and unfold.
+ */
+@Composable
+internal fun DrawerColumns(two: Boolean, content: @Composable () -> Unit) {
+    // Keep a single composition so resizing only remeasures existing children.
+    Layout(content, Modifier.fillMaxWidth()) { measurables, constraints ->
+        val width = constraints.maxWidth
+        if (!two || measurables.size < 2) {
+            val placeables = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
+            return@Layout layout(width, placeables.sumOf { it.height }) {
+                var y = 0
+                placeables.forEach { it.placeRelative(0, y); y += it.height }
+            }
+        }
+        val gap = DRAWER_COLUMN_GAP.roundToPx()
+        val column = ((width - gap) / 2).coerceAtLeast(0)
+        val child = Constraints(maxWidth = column)
+        val placeables = measurables.map { it.measure(child) }
+        val half = (placeables.size + 1) / 2
+        val left = placeables.take(half)
+        val right = placeables.drop(half)
+        layout(width, maxOf(left.sumOf { it.height }, right.sumOf { it.height })) {
+            var y = 0
+            left.forEach { it.placeRelative(0, y); y += it.height }
+            y = 0
+            right.forEach { it.placeRelative(column + gap, y); y += it.height }
+        }
+    }
+}
 
 /** A grip on the sheet's left edge: dragging it, or pressing left and right on a controller, resizes the sheet. */
 @Composable
@@ -1578,6 +1777,8 @@ private fun DrawerResizeHandle(width: Dp, min: Dp, max: Dp, onWidth: (Dp) -> Uni
         contentAlignment = Alignment.Center,
         modifier = modifier.width(24.dp).height(96.dp)
             .onGloballyPositioned { coords = it }
+            // On the screen's edge, Android's back swipe would take the drag.
+            .systemGestureExclusion()
             .focusable(true, source)
             .onPreviewKeyEvent { event ->
                 val key = event.nativeKeyEvent
@@ -1891,7 +2092,7 @@ private fun ComponentsDrawerPage(host: MenuHost, a: DrawerActions, track: (Strin
             }
             return
         }
-        SettingsGroup(stringResource(R.string.drawer_page_components), key = "game-components") {
+        DrawerComponentSettingsGroup(stringResource(R.string.drawer_game_components_note, gameProfile.name)) {
             DrawerStackedChoice(
                 host = host,
                 key = "game-cmp-proton",
@@ -1934,12 +2135,6 @@ private fun ComponentsDrawerPage(host: MenuHost, a: DrawerActions, track: (Strin
                 )
             }
         }
-        Text(
-            stringResource(R.string.drawer_game_components_note, gameProfile.name),
-            fontSize = 12.sp,
-            color = colors.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 12.dp),
-        )
         return
     }
     val running = snap.protons.filter { it.inUseByGame }
@@ -1980,7 +2175,7 @@ private fun ComponentsDrawerPage(host: MenuHost, a: DrawerActions, track: (Strin
         return
     }
     val p = view.proton
-    SettingsGroup(stringResource(R.string.drawer_page_components), key = "game-components") {
+    DrawerComponentSettingsGroup(stringResource(R.string.drawer_components_note)) {
         DrawerStackedChoice(
             host, "cmp-proton", stringResource(R.string.comp_proton),
             listOfNotNull(
@@ -2016,10 +2211,16 @@ private fun ComponentsDrawerPage(host: MenuHost, a: DrawerActions, track: (Strin
             )
         }
     }
-    Text(
-        stringResource(R.string.drawer_components_note),
-        fontSize = 12.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp, vertical = 12.dp),
-    )
+}
+
+@Composable
+internal fun DrawerComponentSettingsGroup(note: String, content: @Composable ColumnScope.() -> Unit) {
+    // The note stays visible when collapsed, but both belong to one drawer column item.
+    Column(Modifier.fillMaxWidth()) {
+        SettingsGroup(stringResource(R.string.drawer_page_components), key = "game-components", content = content)
+        Text(note, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 12.dp))
+    }
 }
 
 @Composable

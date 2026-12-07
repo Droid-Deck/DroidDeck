@@ -11,6 +11,12 @@ if [ "${DD_RAISE_NOFILE:-0}" = 1 ] && [ -z "${DD_INSIDE:-}" ]; then
   unset dd_nofile_was
 fi
 export HOME=${HOME:-/root}
+if grep -qs '/liblse_emu\.so$' /etc/ld.so.preload; then
+  if [ "${LSE_EMU+x}" != x ]; then export LSE_EMU=1; fi
+  # Runtime instruction rewriting is opt-in; the SIGILL emulation path remains available.
+  export LSE_EMU_PATCH=${LSE_EMU_PATCH:-0}
+  [ -n "${DD_DEBUG_DIR:-}" ] && export LSE_EMU_LOG=${LSE_EMU_LOG:-$DD_DEBUG_DIR/lse_emu.log}
+fi
 mode=${1:-desktop}
 shift || true
 
@@ -100,6 +106,7 @@ if [ -n "${DD_LOG:-}" ] && [ -z "${DD_INSIDE:-}" ]; then
   echo "== uid=$(id -u) size=${DD_WIDTH:-?}x${DD_HEIGHT:-?} icd=${VK_ICD_FILENAMES:-none}"
   echo "== gamescope: $(gamescope --version 2>&1 | head -1) at $(command -v gamescope)"
   echo "== rootfs: $(cat /.version 2>/dev/null || echo unversioned)"
+  [ "${LSE_EMU:-}" = 1 ] && echo "== cpu: no LSE atomics (ARMv8.0); liblse_emu.so emulates them (log: ${LSE_EMU_LOG:-off})"
 fi
 
 start_diagnostic_inventory() {
@@ -1560,6 +1567,7 @@ case $mode in
           decky_exits=0
           # The guest has no "deck" user, which Decky otherwise requires at startup.
           export UNPRIVILEGED_USER=root
+          export LIVE_RELOAD=0
           while :; do
             if [ "$decky_arch" = x86_64 ]; then /usr/local/bin/droiddeck-fex run --mode on -- "$decky_loader" >>"$HOME/homebrew/services/PluginLoader.log" 2>&1 &
             else "$decky_loader" >>"$HOME/homebrew/services/PluginLoader.log" 2>&1 &
@@ -2037,7 +2045,9 @@ case $mode in
     while :; do
       rm -f "$HOME/.dd-restart-once" "$HOME/.dd-restart-lost"
       _dd_beta=$(cat "$steam_beta" 2>/dev/null || true)
-      if [ "$_dd_beta" != "$steam_channel" ] && [ -d "${steam_beta%/*}" ]; then
+      # Recover the deleted branch file only for the ARM client.
+      if [ "$_dd_beta" != "$steam_channel" ] && [ -d "${steam_beta%/*}" ] &&
+          { [ -f "$steam_beta" ] || [ "$steam_x64" = 0 ]; }; then
         echo "== steam: client branch on disk was '${_dd_beta:-missing}', set to '$steam_channel' to match -clientbeta"
         echo "$steam_channel" > "$steam_beta"
       fi
