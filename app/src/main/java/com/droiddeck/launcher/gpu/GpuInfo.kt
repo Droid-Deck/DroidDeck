@@ -163,13 +163,28 @@ data class GpuInfo(
             val model = SocNames.normalizedModel(socModel)
             val qti = SocNames.normalizedModel(qtiSocName)
             if (model == "SM8975" || qti == "SM8975") return 850
-            // SM6150 is shared by Snapdragon 675 and 730/730G; only an exact 730-family SoC ID
-            // identifies the Adreno 618 safely. Do not infer it from ro.board.platform alone.
-            if (model in SNAPDRAGON_730_MODELS || qti in SNAPDRAGON_730_MODELS) return 618
+            // Prefer exact SoC IDs; board platform names can be shared by different chips.
+            SOC_GPU_MODELS[model]?.let { return it }
+            SOC_GPU_MODELS[qti]?.let { return it }
             return PLATFORMS[platform.lowercase()] ?: PLATFORMS[qtiSocName.lowercase()] ?: 0
         }
 
-        private val SNAPDRAGON_730_MODELS = setOf("SM7150", "SM7150-AA", "SM7150-AB", "SDM730", "SDM730G")
+        /** Only unambiguous, exact SoC identifiers. This is detection, not a support claim. */
+        private val SOC_GPU_MODELS = mapOf(
+            "MSM8937" to 505,
+            "MSM8953" to 506, "SDM450" to 506,
+            "SDM630" to 508, "SDM636" to 509,
+            "SDM660" to 512, "SDM670" to 615, "SDM710" to 616,
+            "MSM8996" to 530, "MSM8998" to 540, "SDM845" to 630,
+            "SM6125" to 610, "SM6150" to 612,
+            "SM7125" to 618, "SM7150" to 618, "SM7150-AA" to 618,
+            "SM7150-AB" to 618, "SDM730" to 618, "SDM730G" to 618,
+            "SM7225" to 619, "SM6375" to 619,
+            "SM7250" to 620, "SM7250-AB" to 620,
+            "SM8150" to 640, "SM8150-AC" to 640,
+            "SM8250" to 650, "SM8250-AC" to 650,
+            "SM8350" to 660,
+        )
 
         fun systemProperty(name: String): String = try {
             Class.forName("android.os.SystemProperties").getMethod("get", String::class.java).invoke(null, name) as? String ?: ""
