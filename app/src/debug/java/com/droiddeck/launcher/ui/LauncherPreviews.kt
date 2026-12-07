@@ -96,7 +96,7 @@ private fun DockedMenu(page: SessionDrawerPage) = PreviewHost {
 /** The bottom screen's bar on a panel: the panel's name is the screen picker. */
 @Composable
 private fun BottomPanelBar() = PreviewHost {
-    val modes = secondScreenModes(false, deckPad = false, dashboard = true, desktop = false)
+    val modes = secondScreenModes(false, deckPad = false, sessionPanels = true, desktop = false)
     Column(Modifier.fillMaxSize().background(Color.Black)) {
         BottomScreenBar(BottomBarModel("Keyboard + trackpad", {}, {}, {}, {},
             listOf(BarExtra("Keyboard", icon = R.drawable.ic_bottom_keyboard) {}),

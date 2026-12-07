@@ -10,6 +10,7 @@ import com.droiddeck.launcher.gpu.Cardboard
 import com.droiddeck.launcher.gpu.ScreenEffects
 import com.droiddeck.launcher.gpu.SystemVulkanDriver
 import com.droiddeck.launcher.gpu.TurnipDriver
+import com.droiddeck.launcher.input.SecondScreenMode
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -213,16 +214,14 @@ object SessionPrefs {
 
     private fun secondScreenPanelKey(desktop: Boolean) = if (desktop) "secondScreenPanel.desktop" else "secondScreenPanel.game"
 
-    fun gameSecondScreenPanel(context: Context, game: String): String? = prefs(context).getString("secondScreenPanel.app.$game", null)
+    fun gameSecondScreenPanel(context: Context, game: String, global: String? = null): String? = prefs(context).let {
+        val saved = it.getString("secondScreenPanel.app.$game", null)
+        val legacy = it.getString("bottomPage.app.$game", null)
+        SecondScreenMode.gamePanelId(saved, global, legacy)
+    }
 
     fun setGameSecondScreenPanel(context: Context, game: String, mode: String) {
         prefs(context).edit().putString("secondScreenPanel.app.$game", mode).apply()
-    }
-
-    fun gameBottomPage(context: Context, game: String): String? = prefs(context).getString("bottomPage.app.$game", null)
-
-    fun setGameBottomPage(context: Context, game: String, page: String) {
-        prefs(context).edit().putString("bottomPage.app.$game", page).apply()
     }
 
     /** The bottom screen's brightness in percent, or null to follow the system. */
@@ -286,12 +285,6 @@ object SessionPrefs {
 
     fun setBottomHud(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("bottomHud", on).apply()
-    }
-
-    fun bottomStripOnTabs(context: Context): Boolean = prefs(context).getBoolean("bottomStripTabs", true)
-
-    fun setBottomStripOnTabs(context: Context, on: Boolean) {
-        prefs(context).edit().putBoolean("bottomStripTabs", on).apply()
     }
 
     fun statsHud(context: Context): String? = prefs(context).getString("statsHud", null)
