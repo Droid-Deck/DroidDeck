@@ -188,6 +188,15 @@ echo "== DroidDeck fake input (app/src/main/cpp/fakeinput_steam.cpp), heap-taggi
 "$CC" -shared -fPIC -O2 -Wall "$HERE/notag.c" -ldl -o "$PACK/preload/libnotag.so"
 "$CC" -shared -fPIC -O2 -Wall "$HERE/execshim.c" "$HERE/handoff.c" -ldl -o "$PACK/preload/libexecshim.so"
 "$CC" -shared -fPIC -O2 -Wall -Wextra -fvisibility=hidden "$HERE/steamshm.c" -ldl -o "$PACK/preload/libsteamshm.so"
+
+echo "== ARMv8.0 LSE emulator for Bionic Wine/FEX"
+"$CC" -shared -fPIC -O2 -march=armv8-a -mno-outline-atomics -Wall -Wextra -Wno-unused-parameter \
+  -pthread -Wl,-z,now,-z,max-page-size=16384 \
+  -o "$PACK/preload/liblse_emu.so" "$ROOT/tools/linuxfs/lse-emu/lse_emu.c" -ldl
+LSE_DISASSEMBLY=$("$TC/llvm-objdump" -d "$PACK/preload/liblse_emu.so")
+if grep -qE '[[:space:]](cas(p)?|swp|ld(add|clr|eor|set|smax|smin|umax|umin)|st(add|clr|eor|set)|ldapr)[a-z]*[[:space:]]' <<<"$LSE_DISASSEMBLY"; then
+  echo "::error::Bionic liblse_emu.so itself contains LSE/RCpc instructions"; exit 1
+fi
 "$CC" -O2 -Wall "$HERE/gstag.c" -o "$PACK/bin/gstag"
 "$STRIP" --strip-unneeded "$PACK/layer/"*.so "$PACK/preload/"*.so "$PACK/bin/gstag"
 

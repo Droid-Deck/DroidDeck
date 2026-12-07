@@ -63,12 +63,12 @@ internal class ProtonMenu(
         Thread({
             val problem = runCatching {
                 installer(tool) { label, value ->
-                    if (tool.id == ProtonExtras.OWN) Onboarding.report(Onboarding.Step.PROTON, label, value)
+                    if (tool.id == ProtonExtras.OWN || tool.id == ProtonExtras.CACHYOS_ARMV8) Onboarding.report(Onboarding.Step.PROTON, label, value)
                     ui.post { protonStage = label; protonPercent = value }
                 }
             }.getOrElse { it.message ?: it.javaClass.simpleName }
             if (problem == null && !automatic && tool.id in REMEMBERED) ProtonExtras.setDeclined(activity, false, tool.id)
-            if (tool.id == ProtonExtras.OWN) {
+            if (tool.id == ProtonExtras.OWN || tool.id == ProtonExtras.CACHYOS_ARMV8) {
                 if (problem == null) Onboarding.finish(Onboarding.Step.PROTON) else Onboarding.fail(Onboarding.Step.PROTON, problem)
                 Onboarding.recheck(activity)
             }

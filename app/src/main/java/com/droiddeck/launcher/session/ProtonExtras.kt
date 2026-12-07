@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.session
 
 import com.droiddeck.launcher.core.Hashes
+import com.droiddeck.launcher.core.CpuFeatures
 import com.droiddeck.launcher.R
 import android.content.Context
 import android.os.StatFs
@@ -47,10 +48,12 @@ object ProtonExtras {
     const val OWN = "droiddeck"
     const val BIONIC = "bionic"
     const val ANTICHEAT = "anticheat"
+    const val CACHYOS_ARMV8 = "cachyos-armv8"
 
     val tools = listOf(
         Tool("ge", "GE-Proton", "GE-Proton", "GloriousEggroll/proton-ge-custom", Regex("aarch64\\.tar\\.(gz|xz)$")),
         Tool("cachyos", "proton-cachyos", "proton-cachyos", "CachyOS/proton-cachyos", Regex("arm64\\.tar\\.(gz|xz)$")),
+        Tool(CACHYOS_ARMV8, "Proton-CachyOS ARMv8.0", "proton-cachyos-", "Droid-Deck/DroidDeck", Regex("^proton-cachyos-.*-armv8\\.tar\\.zst$")),
         Tool("droiddeck", "DroidDeck-Proton", "DroidDeck-Proton", "Droid-Deck/DroidDeck-Proton", Regex("^DroidDeck-Proton-.*aarch64\\.tar\\.(gz|xz)$")),
         Tool(ANTICHEAT, "DroidDeck-Proton x86-64", "DroidDeck-Proton", "Droid-Deck/DroidDeck-Proton", Regex("^DroidDeck-Proton-.*x86_64\\.tar\\.(gz|xz)$"), x86_64 = true, label = R.string.pextra_anticheat),
         // Bionic (Android libc) Proton started outside the Linux userland; test builds are prereleases. No-proot only.
@@ -58,7 +61,10 @@ object ProtonExtras {
     )
 
     /** The sources offered on this device: DroidDeck-Bionic only with Run without proot on. */
-    fun offered(context: Context): List<Tool> = tools.filter { it.id != BIONIC || NativeGuest.enabled(context) }
+    fun offered(context: Context): List<Tool> = tools.filter {
+        (it.id != BIONIC || NativeGuest.enabled(context)) &&
+            (it.id != CACHYOS_ARMV8 || CpuFeatures.needsArmv8Proton)
+    }
 
     private fun home(context: Context) = File(LinuxRuntime.rootDir(context), "root")
     private fun requests(context: Context) = File(home(context), ".dd-proton-extra")
@@ -72,7 +78,12 @@ object ProtonExtras {
 
     internal fun installedIn(dir: File, tool: Tool): List<String> =
         dir.listFiles()
-            ?.filter { it.isDirectory && it.name.startsWith(tool.prefix) && x86_64Build(it) == tool.x86_64 && usable(it) }
+            ?.filter {
+                it.isDirectory && it.name.startsWith(tool.prefix) &&
+                    (tool.id != "cachyos" || !it.name.endsWith("-armv8")) &&
+                    (tool.id != "cachyos-armv8" || it.name.endsWith("-armv8")) &&
+                    x86_64Build(it) == tool.x86_64 && usable(it)
+            }
             ?.map { it.name }
             ?.sortedWith { a, b -> compareVersions(a, b) }
             ?: emptyList()
@@ -88,7 +99,7 @@ object ProtonExtras {
             File(dir, command).isFile && File(dir, command).canExecute()
     }
 
-    private val ARCH = Regex("(?i)aarch64|arm64|x86_64|x86-64|amd64")
+    private val ARCH = Regex("(?i)aarch64|arm64|armv8(?:\\.1)?|x86_64|x86-64|amd64")
     private val NUMBER = Regex("\\d+")
 
     internal fun versionKey(name: String): List<Long> =
@@ -117,11 +128,16 @@ object ProtonExtras {
 
     fun update(context: Context, tool: Tool): String? = updateFor(installedTags(context, tool), cachedLatest(context, tool))
 
-    fun missing(context: Context, tool: Tool): String? = missing(context, tool) { antiCheatRuntimeInstalled(context) }
+    fun missing(context: Context, tool: Tool): String? =
+        missing(context, tool, CpuFeatures.needsArmv8Proton) { antiCheatRuntimeInstalled(context) }
 
-    internal fun missing(context: Context, tool: Tool, antiCheat: () -> Boolean): String? = when {
+    internal fun missing(context: Context, tool: Tool, antiCheat: () -> Boolean): String? =
+        missing(context, tool, CpuFeatures.needsArmv8Proton, antiCheat)
+
+    internal fun missing(context: Context, tool: Tool, armv8Needed: Boolean, antiCheat: () -> Boolean): String? = when {
         declined(context, tool.id) || installedAll(context, tool).isNotEmpty() -> null
-        tool.id == OWN || tool.id == ANTICHEAT && antiCheat() -> cachedLatest(context, tool)
+        tool.id == OWN || tool.id == ANTICHEAT && antiCheat() ||
+            tool.id == CACHYOS_ARMV8 && armv8Needed -> cachedLatest(context, tool)
         else -> null
     }
 

@@ -27,7 +27,11 @@ def droiddeck_release(ver, prerelease=False, draft=False):
 
 class ProtonExtraTest(unittest.TestCase):
     def test_sources_and_their_arm64_assets(self):
-        self.assertEqual(list(EXTRA["SOURCES"]), ["ge", "cachyos", "droiddeck", "bionic"])
+        self.assertEqual(list(EXTRA["SOURCES"]), ["ge", "cachyos", "cachyos-armv8", "droiddeck", "bionic"])
+        repo, pattern = EXTRA["SOURCES"]["cachyos-armv8"]
+        self.assertEqual(repo, "Droid-Deck/DroidDeck")
+        self.assertTrue(pattern.search("proton-cachyos-11.0-20261205-slr-armv8.tar.zst"))
+        self.assertFalse(pattern.search("proton-cachyos-11.0-20261205-slr-armv8.tar.zst.sha512"))
         repo, pattern = EXTRA["SOURCES"]["droiddeck"]
         self.assertEqual(repo, "Droid-Deck/DroidDeck-Proton")
         self.assertTrue(pattern.search("DroidDeck-Proton-11-7.5-aarch64.tar.gz"))
@@ -39,6 +43,23 @@ class ProtonExtraTest(unittest.TestCase):
         self.assertEqual(repo, "Droid-Deck/DroidDeck-Proton")
         self.assertTrue(pattern.search("DroidDeck-Bionic-12.8-r3-aarch64.tar.xz"))
         self.assertFalse(pattern.search("DroidDeck-Proton-11-7.5-aarch64.tar.gz"))
+
+    def test_cachyos_armv8_release_and_sha512_sidecar_are_selected(self):
+        stem = "proton-cachyos-11.0-20261205-slr-armv8"
+        release = {"tag_name": stem + "-r6", "prerelease": False, "draft": False,
+                   "assets": [asset(stem + ".tar.zst.sha512"), asset(stem + ".tar.zst")]}
+        with mock.patch.dict(GLOBALS, {"fetch_json": lambda url: [release]}):
+            tag, url, sums = EXTRA["pick_asset"]("cachyos-armv8")
+        self.assertEqual(tag, stem + "-r6")
+        self.assertTrue(url.endswith(stem + ".tar.zst"))
+        self.assertTrue(sums.endswith(stem + ".tar.zst.sha512"))
+
+    def test_zstd_tool_archives_use_tar_zstd_mode(self):
+        command = EXTRA["tar_extract_command"]
+        self.assertEqual(["tar", "--zstd", "-xf", "tool.tar.zst", "-C", "out"],
+                         command("tool.tar.zst", "out"))
+        self.assertEqual(["tar", "-xf", "tool.tar.gz", "-C", "out"],
+                         command("tool.tar.gz", "out"))
 
     def test_bionic_takes_its_prerelease(self):
         stem = "DroidDeck-Bionic-12.8-r3-aarch64"

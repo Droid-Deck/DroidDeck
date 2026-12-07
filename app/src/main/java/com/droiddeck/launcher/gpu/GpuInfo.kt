@@ -171,7 +171,7 @@ data class GpuInfo(
             "SDM630" to 508, "SDM636" to 509,
             "SDM660" to 512, "SDM670" to 615, "SDM710" to 616,
             "MSM8996" to 530, "MSM8998" to 540, "SDM845" to 630,
-            "SM6125" to 610, "SM6150" to 612,
+            "SM6115" to 610, "SM6125" to 610, "SM6150" to 612,
             "SM7125" to 618, "SM7150" to 618, "SM7150-AA" to 618,
             "SM7150-AB" to 618, "SDM730" to 618, "SDM730G" to 618,
             "SM7225" to 619, "SM6375" to 619,

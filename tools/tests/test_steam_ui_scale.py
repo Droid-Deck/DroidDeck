@@ -18,6 +18,10 @@ seed_no_screensaver_in_game = MODULE['seed_no_screensaver_in_game']
 initialize_screensaver = MODULE['initialize_screensaver']
 seed_bouncing_logo = MODULE['seed_bouncing_logo']
 initialize_screensaver_choice = MODULE['initialize_screensaver_choice']
+seed_library_performance = MODULE['seed_library_performance']
+seed_library_startup = MODULE['seed_library_startup']
+initialize_client_settings = MODULE['initialize_client_settings']
+LIBRARY_PERFORMANCE_DEFAULTS = MODULE['LIBRARY_PERFORMANCE_DEFAULTS']
 
 
 class SteamUiScaleTest(unittest.TestCase):
@@ -222,3 +226,67 @@ class SteamScreensaverTest(unittest.TestCase):
                 initialize_screensaver(self.root)
             self.assertEqual(text, self.config.read_text())
             self.assertFalse(self.marker.exists())
+
+
+
+class SteamLibraryPerformanceTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.user = self.root / 'userdata/123456'
+        self.config_dir = self.user / 'config'
+        self.config_dir.mkdir(parents=True)
+        self.local = self.config_dir / 'localconfig.vdf'
+        self.shared_dir = self.user / '7/remote'
+        self.shared_dir.mkdir(parents=True)
+        self.shared = self.shared_dir / 'sharedconfig.vdf'
+
+    def test_new_account_gets_low_resource_library_defaults(self):
+        self.assertTrue(initialize_client_settings(self.root))
+        local = parse(self.local.read_text()).get('UserLocalConfigStore')
+        for key, value in LIBRARY_PERFORMANCE_DEFAULTS:
+            self.assertEqual(value, local.get(key))
+
+    def test_existing_user_preferences_are_never_overwritten(self):
+        text = '''"UserLocalConfigStore" {
+            "LibraryLowBandwidthMode" "0"
+            "LibraryLowPerfMode" "0"
+        }'''
+        updated, changed = seed_library_performance(text)
+        self.assertTrue(changed)
+        local = parse(updated).get('UserLocalConfigStore')
+        self.assertEqual('0', local.get('LibraryLowBandwidthMode'))
+        self.assertEqual('0', local.get('LibraryLowPerfMode'))
+        self.assertEqual('1', local.get('LibraryDisableCommunityContent'))
+        self.assertEqual('0', local.get('LibraryDisplayIconInGameList'))
+
+    def test_library_startup_is_seeded_only_when_no_user_choice_exists(self):
+        text = '"UserRoamingConfigStore" { "Software" { "Valve" { "Steam" { "Keep" "1" } } } }'
+        updated, changed = seed_library_startup(text)
+        self.assertTrue(changed)
+        steam = parse(updated).get('UserRoamingConfigStore').get('Software').get('Valve').get('Steam')
+        self.assertEqual('#app_games', steam.get('SteamDefaultDialog'))
+        self.assertEqual('1', steam.get('Keep'))
+        chosen = updated.replace('"SteamDefaultDialog"\t\t"#app_games"', '"SteamDefaultDialog"\t\t"#app_store"')
+        again, did_change = seed_library_startup(chosen)
+        self.assertFalse(did_change)
+        self.assertEqual(chosen, again)
+
+    def test_initializer_handles_all_accounts_and_skips_non_user_folders(self):
+        self.local.write_text('"UserLocalConfigStore" { "Keep" "yes" }')
+        self.shared.write_text('"UserRoamingConfigStore" { }')
+        (self.root / 'userdata/not-an-account/config').mkdir(parents=True)
+        self.assertTrue(initialize_client_settings(self.root))
+        self.assertEqual('yes', parse(self.local.read_text()).get('UserLocalConfigStore').get('Keep'))
+        self.assertEqual('#app_games', parse(self.shared.read_text()).get('UserRoamingConfigStore')
+                         .get('Software').get('Valve').get('Steam').get('SteamDefaultDialog'))
+        self.assertFalse((self.root / 'userdata/not-an-account/config/localconfig.vdf').exists())
+        self.assertFalse(initialize_client_settings(self.root))
+
+    def test_malformed_local_config_is_not_rewritten(self):
+        malformed = '"UserLocalConfigStore" { "bad"'
+        self.local.write_text(malformed)
+        with self.assertRaises(ValueError):
+            seed_library_performance(malformed)
+        self.assertEqual(malformed, self.local.read_text())
