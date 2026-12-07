@@ -1359,7 +1359,7 @@
     <string name="air_trigger_rate_low">Lav</string>
     <string name="air_trigger_rate_normal">Normal</string>
     <string name="air_trigger_rate_high">Høy</string>
-    <string name="redmagic_perf_title">RedMagic-modus</string>
+    <string name="redmagic_perf_title">Ytelsesmodus</string>
     <string name="redmagic_perf_leave">Overlat til RedMagic</string>
     <string name="redmagic_perf_default">Bruk standarden (%1$s)</string>
     <string name="redmagic_perf_selected">%1$s (valgt)</string>

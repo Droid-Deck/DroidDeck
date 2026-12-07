@@ -1351,7 +1351,7 @@
     <string name="air_trigger_rate_low">Düşük</string>
     <string name="air_trigger_rate_normal">Normal</string>
     <string name="air_trigger_rate_high">Yüksek</string>
-    <string name="redmagic_perf_title">RedMagic modu</string>
+    <string name="redmagic_perf_title">Performans modu</string>
     <string name="redmagic_perf_leave">RedMagic\'e bırak</string>
     <string name="redmagic_perf_default">Varsayılanı kullan (%1$s)</string>
     <string name="redmagic_perf_selected">%1$s (seçili)</string>

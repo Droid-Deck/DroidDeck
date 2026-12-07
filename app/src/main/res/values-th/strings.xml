@@ -1353,7 +1353,7 @@
     <string name="air_trigger_rate_low">ต่ำ</string>
     <string name="air_trigger_rate_normal">ปกติ</string>
     <string name="air_trigger_rate_high">สูง</string>
-    <string name="redmagic_perf_title">โหมด RedMagic</string>
+    <string name="redmagic_perf_title">โหมดประสิทธิภาพ</string>
     <string name="redmagic_perf_leave">ปล่อยให้ RedMagic จัดการ</string>
     <string name="redmagic_perf_default">ใช้ค่าเริ่มต้น (%1$s)</string>
     <string name="redmagic_perf_selected">%1$s (เลือกอยู่)</string>

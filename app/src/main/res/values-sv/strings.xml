@@ -1359,7 +1359,7 @@
     <string name="air_trigger_rate_low">Låg</string>
     <string name="air_trigger_rate_normal">Normal</string>
     <string name="air_trigger_rate_high">Hög</string>
-    <string name="redmagic_perf_title">RedMagic-läge</string>
+    <string name="redmagic_perf_title">Prestandaläge</string>
     <string name="redmagic_perf_leave">Överlåt till RedMagic</string>
     <string name="redmagic_perf_default">Använd standard (%1$s)</string>
     <string name="redmagic_perf_selected">%1$s (valt)</string>

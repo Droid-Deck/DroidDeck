@@ -1352,7 +1352,7 @@
     <string name="air_trigger_rate_low">低</string>
     <string name="air_trigger_rate_normal">正常</string>
     <string name="air_trigger_rate_high">高</string>
-    <string name="redmagic_perf_title">紅魔模式</string>
+    <string name="redmagic_perf_title">效能模式</string>
     <string name="redmagic_perf_leave">交給紅魔</string>
     <string name="redmagic_perf_default">使用預設值（%1$s）</string>
     <string name="redmagic_perf_selected">%1$s（已選取）</string>

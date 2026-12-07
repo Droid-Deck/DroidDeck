@@ -1366,7 +1366,7 @@
     <string name="air_trigger_rate_low">Scăzută</string>
     <string name="air_trigger_rate_normal">Normală</string>
     <string name="air_trigger_rate_high">Ridicată</string>
-    <string name="redmagic_perf_title">Mod RedMagic</string>
+    <string name="redmagic_perf_title">Mod de performanță</string>
     <string name="redmagic_perf_leave">Lasă în seama RedMagic</string>
     <string name="redmagic_perf_default">Folosește valoarea implicită (%1$s)</string>
     <string name="redmagic_perf_selected">%1$s (selectat)</string>

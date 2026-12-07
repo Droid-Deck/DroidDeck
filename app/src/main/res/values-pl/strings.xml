@@ -1373,7 +1373,7 @@
     <string name="air_trigger_rate_low">Niska</string>
     <string name="air_trigger_rate_normal">Normalna</string>
     <string name="air_trigger_rate_high">Wysoka</string>
-    <string name="redmagic_perf_title">Tryb RedMagic</string>
+    <string name="redmagic_perf_title">Tryb wydajności</string>
     <string name="redmagic_perf_leave">Pozostaw RedMagic</string>
     <string name="redmagic_perf_default">Użyj domyślnego (%1$s)</string>
     <string name="redmagic_perf_selected">%1$s (wybrano)</string>

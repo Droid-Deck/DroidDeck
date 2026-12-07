@@ -1359,7 +1359,7 @@
     <string name="air_trigger_rate_low">Matala</string>
     <string name="air_trigger_rate_normal">Normaali</string>
     <string name="air_trigger_rate_high">Korkea</string>
-    <string name="redmagic_perf_title">RedMagic-tila</string>
+    <string name="redmagic_perf_title">Suorituskykytila</string>
     <string name="redmagic_perf_leave">Jätä RedMagicille</string>
     <string name="redmagic_perf_default">Käytä oletusta (%1$s)</string>
     <string name="redmagic_perf_selected">%1$s (valittu)</string>

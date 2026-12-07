@@ -1353,7 +1353,7 @@
     <string name="air_trigger_rate_low">낮음</string>
     <string name="air_trigger_rate_normal">보통</string>
     <string name="air_trigger_rate_high">높음</string>
-    <string name="redmagic_perf_title">RedMagic 모드</string>
+    <string name="redmagic_perf_title">성능 모드</string>
     <string name="redmagic_perf_leave">RedMagic에 맡기기</string>
     <string name="redmagic_perf_default">기본값 사용(%1$s)</string>
     <string name="redmagic_perf_selected">%1$s(선택됨)</string>

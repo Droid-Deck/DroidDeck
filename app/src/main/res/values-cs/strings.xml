@@ -1373,7 +1373,7 @@
     <string name="air_trigger_rate_low">Nízká</string>
     <string name="air_trigger_rate_normal">Normální</string>
     <string name="air_trigger_rate_high">Vysoká</string>
-    <string name="redmagic_perf_title">Režim RedMagic</string>
+    <string name="redmagic_perf_title">Režim výkonu</string>
     <string name="redmagic_perf_leave">Ponechat na RedMagic</string>
     <string name="redmagic_perf_default">Použít výchozí (%1$s)</string>
     <string name="redmagic_perf_selected">%1$s (vybráno)</string>

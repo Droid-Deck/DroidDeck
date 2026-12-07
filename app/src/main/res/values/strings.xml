@@ -1594,7 +1594,7 @@
     <string name="air_trigger_rate_low">Low</string>
     <string name="air_trigger_rate_normal">Normal</string>
     <string name="air_trigger_rate_high">High</string>
-    <string name="redmagic_perf_title">RedMagic mode</string>
+    <string name="redmagic_perf_title">Performance mode</string>
     <string name="redmagic_perf_leave">Leave to RedMagic</string>
     <string name="redmagic_perf_eco" translatable="false">Eco (60 Hz)</string>
     <string name="redmagic_perf_balance" translatable="false">Balance</string>

@@ -1359,7 +1359,7 @@
     <string name="air_trigger_rate_low">Alacsony</string>
     <string name="air_trigger_rate_normal">Normál</string>
     <string name="air_trigger_rate_high">Magas</string>
-    <string name="redmagic_perf_title">RedMagic mód</string>
+    <string name="redmagic_perf_title">Teljesítménymód</string>
     <string name="redmagic_perf_leave">A RedMagicre bízva</string>
     <string name="redmagic_perf_default">Alapértelmezett használata (%1$s)</string>
     <string name="redmagic_perf_selected">%1$s (kiválasztva)</string>

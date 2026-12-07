@@ -1387,7 +1387,7 @@
     <string name="air_trigger_rate_low">منخفض</string>
     <string name="air_trigger_rate_normal">عادي</string>
     <string name="air_trigger_rate_high">مرتفع</string>
-    <string name="redmagic_perf_title">وضع RedMagic</string>
+    <string name="redmagic_perf_title">وضع الأداء</string>
     <string name="redmagic_perf_leave">ترك الأمر لـ RedMagic</string>
     <string name="redmagic_perf_default">استخدام الافتراضي (%1$s)</string>
     <string name="redmagic_perf_selected">%1$s (محدد)</string>

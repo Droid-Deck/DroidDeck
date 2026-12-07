@@ -1353,7 +1353,7 @@
     <string name="air_trigger_rate_low">Rendah</string>
     <string name="air_trigger_rate_normal">Normal</string>
     <string name="air_trigger_rate_high">Tinggi</string>
-    <string name="redmagic_perf_title">Mode RedMagic</string>
+    <string name="redmagic_perf_title">Mode performa</string>
     <string name="redmagic_perf_leave">Serahkan ke RedMagic</string>
     <string name="redmagic_perf_default">Gunakan default (%1$s)</string>
     <string name="redmagic_perf_selected">%1$s (dipilih)</string>

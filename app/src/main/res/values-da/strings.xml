@@ -1359,7 +1359,7 @@
     <string name="air_trigger_rate_low">Lav</string>
     <string name="air_trigger_rate_normal">Normal</string>
     <string name="air_trigger_rate_high">Høj</string>
-    <string name="redmagic_perf_title">RedMagic-tilstand</string>
+    <string name="redmagic_perf_title">Ydelsestilstand</string>
     <string name="redmagic_perf_leave">Overlad til RedMagic</string>
     <string name="redmagic_perf_default">Brug standarden (%1$s)</string>
     <string name="redmagic_perf_selected">%1$s (valgt)</string>

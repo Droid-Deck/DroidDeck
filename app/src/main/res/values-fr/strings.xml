@@ -1365,7 +1365,7 @@
     <string name="air_trigger_rate_low">Faible</string>
     <string name="air_trigger_rate_normal">Normale</string>
     <string name="air_trigger_rate_high">Élevée</string>
-    <string name="redmagic_perf_title">Mode RedMagic</string>
+    <string name="redmagic_perf_title">Mode de performance</string>
     <string name="redmagic_perf_leave">Laisser faire RedMagic</string>
     <string name="redmagic_perf_default">Utiliser la valeur par défaut (%1$s)</string>
     <string name="redmagic_perf_selected">%1$s (sélectionné)</string>

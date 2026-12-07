@@ -1353,7 +1353,7 @@
     <string name="air_trigger_rate_low">Thấp</string>
     <string name="air_trigger_rate_normal">Bình thường</string>
     <string name="air_trigger_rate_high">Cao</string>
-    <string name="redmagic_perf_title">Chế độ RedMagic</string>
+    <string name="redmagic_perf_title">Chế độ hiệu năng</string>
     <string name="redmagic_perf_leave">Để RedMagic quyết định</string>
     <string name="redmagic_perf_default">Dùng mặc định (%1$s)</string>
     <string name="redmagic_perf_selected">%1$s (đã chọn)</string>

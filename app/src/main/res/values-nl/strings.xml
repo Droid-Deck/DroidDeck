@@ -1359,7 +1359,7 @@
     <string name="air_trigger_rate_low">Laag</string>
     <string name="air_trigger_rate_normal">Normaal</string>
     <string name="air_trigger_rate_high">Hoog</string>
-    <string name="redmagic_perf_title">RedMagic-modus</string>
+    <string name="redmagic_perf_title">Prestatiemodus</string>
     <string name="redmagic_perf_leave">Aan RedMagic overlaten</string>
     <string name="redmagic_perf_default">Standaard gebruiken (%1$s)</string>
     <string name="redmagic_perf_selected">%1$s (geselecteerd)</string>

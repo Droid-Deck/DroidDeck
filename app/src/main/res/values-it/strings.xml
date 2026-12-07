@@ -1357,7 +1357,7 @@
     <string name="air_trigger_rate_low">Bassa</string>
     <string name="air_trigger_rate_normal">Normale</string>
     <string name="air_trigger_rate_high">Alta</string>
-    <string name="redmagic_perf_title">Modalità RedMagic</string>
+    <string name="redmagic_perf_title">Modalità prestazioni</string>
     <string name="redmagic_perf_leave">Lascia a RedMagic</string>
     <string name="redmagic_perf_default">Usa il valore predefinito (%1$s)</string>
     <string name="redmagic_perf_selected">%1$s (selezionato)</string>

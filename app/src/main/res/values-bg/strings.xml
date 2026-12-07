@@ -1359,7 +1359,7 @@
     <string name="air_trigger_rate_low">Ниска</string>
     <string name="air_trigger_rate_normal">Нормална</string>
     <string name="air_trigger_rate_high">Висока</string>
-    <string name="redmagic_perf_title">Режим RedMagic</string>
+    <string name="redmagic_perf_title">Режим на производителност</string>
     <string name="redmagic_perf_leave">Оставяне на RedMagic</string>
     <string name="redmagic_perf_default">Използване на стандартния (%1$s)</string>
     <string name="redmagic_perf_selected">%1$s (избран)</string>

@@ -1359,7 +1359,7 @@
     <string name="air_trigger_rate_low">Χαμηλή</string>
     <string name="air_trigger_rate_normal">Κανονική</string>
     <string name="air_trigger_rate_high">Υψηλή</string>
-    <string name="redmagic_perf_title">Λειτουργία RedMagic</string>
+    <string name="redmagic_perf_title">Λειτουργία απόδοσης</string>
     <string name="redmagic_perf_leave">Να το ορίζει το RedMagic</string>
     <string name="redmagic_perf_default">Χρήση της προεπιλογής (%1$s)</string>
     <string name="redmagic_perf_selected">%1$s (επιλεγμένο)</string>
