@@ -38,7 +38,8 @@ object UbisoftLaunch {
         val appId = runCatching { UbisoftAuth.request(ENTITLEMENTS, "GET", auth, s.sessionId) }.getOrNull()?.takeIf { it.ok }
             ?.let { applicationId(it.body, product) } ?: sidecar.extra["appId"].orEmpty()
         StoresState.logLine("Ubisoft: launch ticket for $product ready (${native.optJSONArray("owned")?.length() ?: 0} products, appId ${if (appId.isEmpty()) "unknown" else "found"})")
-        val language = com.droiddeck.launcher.stores.StoreLanguage.localeFor(null, app).let { "${it.language}-${it.country}" }
+        val language = sidecar.extra[LANGUAGE]?.takeIf { it.isNotEmpty() }
+            ?: com.droiddeck.launcher.stores.StoreLanguage.ubisoftTag(com.droiddeck.launcher.stores.StoreLanguage.preferredCode(app))
         val cached = sidecar.extra[CHUNKS]?.let { runCatching { JSONArray(it) }.getOrNull() }
         var setup = sidecar.extra[SETUP]?.let { runCatching { JSONObject(it) }.getOrNull() }
         val chunks = if (cached != null && setup != null) cached else
@@ -73,6 +74,7 @@ object UbisoftLaunch {
 
     const val CHUNKS = "chunks"
     const val SETUP = "setup"
+    const val LANGUAGE = "language"
 
     /** The entitlement's `applicationId` for the product; the list sits under one of a few keys depending on the API version. */
     internal fun applicationId(body: String, product: Long): String? {

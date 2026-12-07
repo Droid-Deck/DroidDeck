@@ -34,6 +34,8 @@ pub struct Chunk {
 #[derive(Debug)]
 pub struct Manifest {
     pub compression: u64,
+    /// The language the install kept: the one asked for, or the fallback the manifest carries.
+    pub language: String,
     pub files: Vec<File>,
     pub chunks: Vec<Chunk>,
     /// Files of chunks left out: other languages, and add-ons the account does not own.
@@ -75,6 +77,19 @@ fn file(b: &[u8]) -> Result<File, String> {
     })
 }
 
+/// The language asked for, then the one that still reads as the same language when the manifest
+/// carries no chunks for it: Chinese ships as either script.
+fn language_tiers(wanted: &str) -> Vec<String> {
+    let sibling = match wanted {
+        "zh-cn" | "zh-hans" | "zh" => Some("zh-tw"),
+        "zh-tw" | "zh-hant" | "zh-hk" | "zh-mo" => Some("zh-cn"),
+        _ => None,
+    };
+    let mut tiers = vec![wanted.to_string()];
+    tiers.extend(sibling.map(str::to_string));
+    tiers
+}
+
 /// Files of the chunks to install: those for every language plus the language asked for, of the
 /// game itself or an optional add-on in `owned` (every add-on when `owned` is empty).
 pub fn parse(decoded: &[u8], language: &str) -> Result<Manifest, String> {
@@ -85,6 +100,16 @@ pub fn parse_owned(decoded: &[u8], language: &str, owned: &[u32]) -> Result<Mani
     let m = pb::fields(decoded)?;
     let wanted = language.to_ascii_lowercase();
     let prefix = wanted.split(['-', '_']).next().unwrap_or("").to_string();
+    let present: Vec<(String, String)> = pb::subs(&m, 4)
+        .into_iter()
+        .filter_map(|c| pb::fields(c).ok())
+        .filter_map(|c| pb::string(&c, 5))
+        .map(|l| (l.to_ascii_lowercase(), l))
+        .collect();
+    let kept_language = language_tiers(&wanted)
+        .into_iter()
+        .find_map(|tier| present.iter().find(|(lower, _)| lower == &tier).map(|(_, original)| original.clone()));
+    let kept_lower = kept_language.as_ref().map(|k| k.to_ascii_lowercase());
     let mut files = Vec::new();
     let mut chunks = Vec::new();
     let mut skipped = Vec::new();
@@ -93,7 +118,11 @@ pub fn parse_owned(decoded: &[u8], language: &str, owned: &[u32]) -> Result<Mani
         let lang = pb::string(&c, 5).unwrap_or_default().to_ascii_lowercase();
         let mut products: Vec<u32> = c.iter().filter_map(|(n, v)| match v { pb::Value::Varint(x) if *n == 8 => Some(*x as u32), _ => None }).collect();
         products.extend(pb::num(&c, 4).map(|v| v as u32));
-        let in_language = lang.is_empty() || lang == wanted || (!prefix.is_empty() && lang.split(['-', '_']).next() == Some(prefix.as_str()));
+        let in_language = lang.is_empty() || match &kept_lower {
+            // One Chinese script is installed, not both; a chunk tagged only `zh` is shared by them.
+            Some(chosen) if prefix == "zh" => &lang == chosen || lang == "zh",
+            _ => lang == wanted || (!prefix.is_empty() && lang.split(['-', '_']).next() == Some(prefix.as_str())),
+        };
         let optional = pb::num(&c, 2) == Some(1);
         let owned_product = !optional || owned.is_empty() || products.is_empty() || products.iter().any(|p| owned.contains(p));
         if !(in_language && owned_product) {
@@ -124,7 +153,15 @@ pub fn parse_owned(decoded: &[u8], language: &str, owned: &[u32]) -> Result<Mani
         }
         registry.push((pb::string(&r, 1).unwrap_or_default(), values));
     }
-    Ok(Manifest { compression: pb::num(&m, 21).unwrap_or(0), files, chunks, skipped, install_runs, registry })
+    Ok(Manifest {
+        compression: pb::num(&m, 21).unwrap_or(0),
+        language: kept_language.unwrap_or_else(|| language.to_string()),
+        files,
+        chunks,
+        skipped,
+        install_runs,
+        registry,
+    })
 }
 
 pub fn decode(downloaded: &[u8]) -> Result<Vec<u8>, String> {
@@ -200,6 +237,30 @@ mod tests {
         assert_eq!(names, ["Game/game.exe", "en.pak"]);
         assert_eq!(parsed.compression, ZSTD);
         assert_eq!(parsed.files[0].slices[0], Slice { size: 10, download_size: Some(4), download_sha1: vec![0xBB], content_sha1: vec![0xAA], offset: 0 });
+    }
+
+    #[test]
+    fn a_chinese_install_keeps_the_asked_script_and_falls_back_to_the_other() {
+        let f = |name: &str| Msg::new().text(1, name).uint(2, 10).flag(3, false)
+            .bytes(4, &[0xAA]).msg(7, Msg::new().uint(1, 10).uint(2, 4).bytes(3, &[0xBB]));
+        let both = Msg::new()
+            .msg(4, Msg::new().uint(1, 1).uint(2, 0).msg(3, f("shared.pak")))
+            .msg(4, Msg::new().uint(1, 2).uint(2, 1).msg(3, f("zh-cn.pak")).text(5, "zh-CN"))
+            .msg(4, Msg::new().uint(1, 3).uint(2, 1).msg(3, f("zh-tw.pak")).text(5, "zh-TW"))
+            .uint(21, ZSTD);
+        let parsed = parse(&both.0, "zh-CN").unwrap();
+        let names: Vec<_> = parsed.files.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["shared.pak", "zh-cn.pak"]);
+        assert_eq!(parsed.language, "zh-CN");
+
+        let traditional_only = Msg::new()
+            .msg(4, Msg::new().uint(1, 1).uint(2, 0).msg(3, f("shared.pak")))
+            .msg(4, Msg::new().uint(1, 3).uint(2, 1).msg(3, f("zh-tw.pak")).text(5, "zh-TW"))
+            .uint(21, ZSTD);
+        let parsed = parse(&traditional_only.0, "zh-CN").unwrap();
+        let names: Vec<_> = parsed.files.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["shared.pak", "zh-tw.pak"]);
+        assert_eq!(parsed.language, "zh-TW");
     }
 
     #[test]
