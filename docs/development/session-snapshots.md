@@ -74,7 +74,61 @@ Retail kernels are GKI: `CHECKPOINT_RESTORE` is off, so pids, tids, `PR_SET_MM_M
 Pids cannot be chosen: each process sees its old ids through the pid map, which also translates the
 pid arguments of raw `syscall()` calls and `process_vm_readv`/`process_vm_writev`.
 
+## Freezing a thawed session again
+
+A restored session differs from a new one in three ways the next save accounts for:
+
+- Its root, as the app knows it, is the restore's coordinator. The coordinator names itself
+  `ddroot:<pid of the restored root>`; a save reads the real root from that name and leaves the
+  coordinator out.
+- Its processes have new ids and see their old ones through the pid map. A save records the ids the
+  programs see (it reads `tmp/.dd-pidmap`), not the kernel's.
+- Each process still has its restorer's memory mapped: the tool, its libraries (a second copy of the
+  preloads among them) and its heap. The restorer lists those mappings in one named
+  `[anon:ddsnap-own]`, and a save leaves them out. Saved, they grew the snapshot with every round, and
+  the restorer's copy of the hook was taken for the program's.
+- Its programs name the session they were first started in when they ask the app for workers. The
+  save keeps that number (`spawnSession` in `meta.json`), and the game id when the agent cannot
+  report the focused app.
+
+## The session's clocks
+
+The monotonic and boot clocks are somewhere else when a session comes back: later when it was kept
+for hours (periodic timers then fire for every period missed, and Wine's threads spin through them),
+or days earlier when the device restarted (every deadline the programs hold is far ahead, and nothing
+wakes). A restored session's clocks go on from where they stopped instead. The restore writes the
+difference between what the session read when saved (`set.mono_ns`, `set.boot_ns`) and what the
+kernel reads now to `tmp/.dd-clock-shift`, and the native hook shifts the clocks in every restored
+process (`tools/nativeguest/hook/clockshift.c`): the vDSO's `clock_gettime` is routed through the
+hook, and a seccomp filter traps the calls that take an absolute deadline on those clocks (`futex`,
+`clock_nanosleep`, `timerfd_settime`, `futex_waitv`) so the hook's SIGSYS handler makes them with the
+deadline moved onto the kernel's timeline. Programs started later read the file at start-up. A new
+session deletes the file and has none of this.
+
+`ddsnap age <snapshot> <seconds>` makes a snapshot one whose session read its clocks that much later,
+which is what a restart leaves, without restarting.
+
+## Memory while saving and restoring
+
+A device's low-memory killer (the Thor's kills on any critical pressure event) ends a session whose
+save or restore makes memory move in a burst. What keeps that from happening:
+
+- The shim writes each allocation's contents to a file per process under
+  `/var/lib/droiddeck-snapshots/vk` (`DD_VKSHIM_STAGE`), past the page cache, and reads it back on a
+  rebuild. Held in the process, a game's GPU memory existed twice during a save.
+- Page files are written and read with `O_DIRECT`.
+- GPU mappings keep only their place, zero pages of plain memory are left out, and pages that were in
+  swap when saved are sent back there (`MADV_PAGEOUT`) as they are restored.
+- When the session's processes are gone, the page cache of the files they had open or mapped is let
+  go, so the memory is free before a restore asks for it.
+
 ## Known problems
+
+- A game that needs most of the device's memory to run (Sekiro on 12 GB) does not come back reliably.
+- The clock shift does not cover POSIX timers set to an absolute time, `FUTEX_WAIT_REQUEUE_PI`,
+  io_uring timeouts, or what `/proc/uptime` and `sysinfo()` report.
+- A snapshot whose thaw failed after its processes ran cannot be thawed again (they removed their
+  temporary files).
 
 - On the KPF the game's processes end a few seconds after about one restore in six (Steam stops
   tracking them); the cause is not known.

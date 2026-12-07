@@ -524,6 +524,27 @@ static uint32_t cl_of(struct conn *k, uint32_t u) {
 
 /* ------------------------------------------------------------- requests */
 
+// A session restored from a snapshot keeps its own monotonic clock, apart from the kernel's by what a
+// restore wrote to this file (tools/nativeguest/hook/clockshift.c). The compositor is outside the session
+// and stamps frames with the kernel's clock: its times are moved onto the session's on their way in, or
+// the client schedules its next frame as far ahead as the two clocks are apart.
+static int64_t clock_shift_ns(void) {
+  static int64_t shift;
+  static struct timespec read_at;
+  struct timespec now;
+  clock_gettime(CLOCK_REALTIME, &now);
+  if (now.tv_sec == read_at.tv_sec && (now.tv_nsec - read_at.tv_nsec) < 100000000L) return shift;
+  read_at = now;
+  int64_t both[2] = {0, 0};
+  int fd = open("/tmp/.dd-clock-shift", O_RDONLY | O_CLOEXEC);
+  if (fd >= 0) {
+    if (read(fd, both, sizeof(both)) != (ssize_t)sizeof(both)) both[0] = 0;
+    close(fd);
+  }
+  shift = both[0];
+  return shift;
+}
+
 static const struct wlp_iface *iface_wl_display, *iface_wl_registry, *iface_wl_callback, *iface_wl_surface, *iface_wl_buffer,
     *iface_feedback, *iface_wl_keyboard, *iface_wl_pointer;
 
@@ -719,6 +740,16 @@ static void on_event(struct conn *k, uint32_t *w, size_t nwords, int *fds, int n
     }
     for (int i = 0; i < p.nobj; i++) w[p.obj_at[i]] = cl_of(k, w[p.obj_at[i]]);
     if (o->iface == iface_wl_callback || o->iface == iface_feedback) o->pending = 0;
+    if (o->iface == iface_feedback && !strcmp(m->name, "presented") && nwords >= 5) {
+      // The compositor's time, onto the clock a restored session keeps (see clock_shift_ns).
+      int64_t at = (((int64_t)w[2] << 32) | w[3]) * 1000000000LL + w[4] + clock_shift_ns();
+      if (at < 0) at = 0;
+      w[2] = (uint32_t)((uint64_t)(at / 1000000000LL) >> 32);
+      w[3] = (uint32_t)(at / 1000000000LL);
+      w[4] = (uint32_t)(at % 1000000000LL);
+    }
+    if (o->iface == iface_wl_callback && !strcmp(m->name, "done") && nwords >= 3)
+      w[2] += (uint32_t)(clock_shift_ns() / 1000000LL);
     if (o->iface == iface_wl_buffer && !strcmp(m->name, "release")) o->busy = 0;
     if (o->iface == iface_wl_registry && !strcmp(m->name, "global")) {
       struct glob *g = glob_by(o, 1, w[2]);

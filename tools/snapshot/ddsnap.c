@@ -178,6 +178,7 @@ struct snap_proc {
   uint32_t auxv_len, layout_read;
   uint64_t arm_addr[4];  // dd_pidmap_arm in each copy of the session preload this process loaded
   uint64_t rewatch_addr;  // the native hook's ddnatv_rewatch, which adds its inotify watches again
+  uint64_t shift_addr;    // the native hook's ddh_clock_shift
   uint64_t curbrk_addr[4];  // __curbrk, glibc's cached break, in each libc the process loaded
   uint64_t vk_control;  // the Vulkan snapshot shim's control word, 0 when the process has no shim
   struct snap_sigaction act[65];
@@ -191,7 +192,55 @@ struct snap_proc {
 struct snap_set {
   uint64_t magic;
   int32_t nprocs, nobjs, nepoll, root;  // root: the process the session was started as, -1 if not named
+  int64_t mono_ns, boot_ns;             // the monotonic and boot clocks as the session's programs read them
 };
+
+// A restored session keeps its timeline: its clocks go on from where they stopped, whatever the kernel's
+// read by then (later after a long wait, days earlier after the device restarted). The native hook shifts
+// the clocks in each of its processes (tools/nativeguest/hook/clockshift.c), by what this file holds for
+// the programs started later.
+#define CLOCK_SHIFT_FILE "/tmp/.dd-clock-shift"
+static int64_t clock_shift[2];
+
+static int64_t clock_ns(clockid_t clock) {
+  struct timespec ts;
+  if (clock_gettime(clock, &ts) != 0) return 0;
+  return (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+}
+
+static void clock_shift_path(char *out, size_t size) {
+  const char *root = getenv("DDNATV_ROOT");
+  snprintf(out, size, "%s" CLOCK_SHIFT_FILE, root ? root : "");
+}
+
+static void read_clock_shift(int64_t shift[2]) {
+  char path[PATH_LEN];
+  clock_shift_path(path, sizeof(path));
+  shift[0] = shift[1] = 0;
+  long fd = syscall(SYS_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC, 0);
+  if (fd < 0) return;
+  if (syscall(SYS_read, fd, shift, 2 * sizeof(int64_t)) != (long)(2 * sizeof(int64_t))) shift[0] = shift[1] = 0;
+  syscall(SYS_close, fd);
+}
+
+// The shift a restore gives the session: what its clocks read when it was saved, less what the kernel's
+// read now.
+static void plan_clock_shift(int64_t saved_mono, int64_t saved_boot) {
+  int64_t mono = clock_ns(CLOCK_MONOTONIC), boot = clock_ns(CLOCK_BOOTTIME);
+  clock_shift[0] = saved_mono ? saved_mono - mono : 0;
+  clock_shift[1] = saved_boot ? saved_boot - boot : 0;
+  char path[PATH_LEN];
+  clock_shift_path(path, sizeof(path));
+  unlink(path);
+  if (!clock_shift[0] && !clock_shift[1]) return;
+  int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+  if (fd < 0 || write(fd, clock_shift, sizeof(clock_shift)) != (ssize_t)sizeof(clock_shift))
+    fprintf(stderr, "ddsnap: the clock shift could not be written: %s\n", strerror(errno));
+  if (fd >= 0) close(fd);
+  fprintf(stderr, "ddsnap: the session's clocks go on from where they stopped, %lld s %s the device's\n",
+          (long long)((clock_shift[0] < 0 ? -clock_shift[0] : clock_shift[0]) / 1000000000LL),
+          clock_shift[0] < 0 ? "behind" : "ahead of (it restarted)");
+}
 
 struct barrier {
   int32_t ready, go, failed, pad;
@@ -1318,6 +1367,38 @@ static int memfile_of_mapping(const struct snap_vma *v, uint64_t devno, unsigned
   return id;
 }
 
+// A restored process still has its restorer's own memory mapped: the tool, its libraries (a second copy of
+// the preloads among them), its heap. The restorer leaves a table of those mappings, in a mapping named
+// OWN_NAME, and the next save leaves them out. Saved, they would grow the snapshot with every round, and
+// the copies of the preloads would be taken for the program's.
+#define OWN_NAME "ddsnap-own"
+#define OWN_MAX 16384
+static uint64_t own_ranges[2 * OWN_MAX], nown;
+
+static void load_own_ranges(void) {
+  char path[64], line[1024 + PATH_LEN];
+  nown = 0;
+  snprintf(path, sizeof(path), "/proc/%d/maps", target);
+  FILE *f = fopen(path, "r");
+  while (f && fgets(line, sizeof(line), f)) {
+    if (!strstr(line, "[anon:" OWN_NAME "-table]")) continue;
+    uint64_t at = strtoull(line, NULL, 16), count = 0;
+    if (peek_mem(at, &count, sizeof(count)) != (long)sizeof(count) || count > OWN_MAX) break;
+    if (peek_mem(at + 8, own_ranges, count * 16) == (long)(count * 16)) nown = count;
+    break;
+  }
+  if (f) fclose(f);
+}
+
+// The mapping as the restorer left it: the same range, and still a file's, the heap, the first stack or
+// memory under the restorer's name. A program's later mapping where the restorer freed one is none of these.
+static int own_memory(uint64_t start, uint64_t end, const char *path) {
+  for (uint64_t i = 0; i < nown; i++)
+    if (start == own_ranges[2 * i] && end == own_ranges[2 * i + 1])
+      return path[0] == '/' || !strcmp(path, "[heap]") || !strcmp(path, "[stack]") || !strncmp(path, "[anon:" OWN_NAME, 6 + sizeof(OWN_NAME) - 1);
+  return 0;
+}
+
 static void dump_memory(struct snap_proc *p, int data) {
   char path[64], line[1024 + PATH_LEN];
   snprintf(path, sizeof(path), "/proc/%d/maps", target);
@@ -1332,6 +1413,7 @@ static void dump_memory(struct snap_proc *p, int data) {
   nvmas = 0;
   nruns = 0;
   memset(p->arm_addr, 0, sizeof(p->arm_addr));
+  load_own_ranges();
   while (fgets(line, sizeof(line), f)) {
     if (nvmas == MAX_VMAS) die("too many mappings");
     struct snap_vma *v = &vmas[nvmas];
@@ -1346,6 +1428,7 @@ static void dump_memory(struct snap_proc *p, int data) {
     char *nm = line + name;
     nm[strcspn(nm, "\n")] = 0;
     snprintf(v->path, sizeof(v->path), "%s", nm);
+    if (own_memory(v->start, v->end, v->path)) continue;
     unsigned maj = 0, min = 0;
     sscanf(dev, "%x:%x", &maj, &min);
     uint64_t devno = makedev(maj, min);
@@ -1385,8 +1468,11 @@ static void dump_memory(struct snap_proc *p, int data) {
             p->arm_addr[a] = elf_symbol(v->path, v->start, "dd_pidmap_arm");
             break;
           }
-      if (v->offset == 0 && !p->rewatch_addr && strstr(v->path, "libddnatv-hook.so"))
+      // the last copy found where no table tells them apart: a restorer's sit lower than the program's
+      if (v->offset == 0 && strstr(v->path, "libddnatv-hook.so")) {
         p->rewatch_addr = elf_symbol(v->path, v->start, "ddnatv_rewatch");
+        p->shift_addr = elf_symbol(v->path, v->start, "ddh_clock_shift");
+      }
       if (v->offset == 0 && strstr(v->path, "/libc.so.6"))
         for (int a = 0; a < 4; a++)
           if (!p->curbrk_addr[a]) {
@@ -1941,6 +2027,11 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
     if (count != before) again = 1;
   }
   set.magic = SNAP_MAGIC;
+  // as the session's programs read them, which is ahead of the kernel's in a session that runs shifted
+  int64_t shifted[2];
+  read_clock_shift(shifted);
+  set.mono_ns = clock_ns(CLOCK_MONOTONIC) + shifted[0];
+  set.boot_ns = clock_ns(CLOCK_BOOTTIME) + shifted[1];
   objdata = open_out(dir, "objects.data");
   for (int i = 0; i < count; i++) {
     struct snap_proc *p = &procs[i];
@@ -2888,8 +2979,56 @@ static void restore_process(int index) {
   restore_in_place(index);
 }
 
+// Every mapping of this process that is not one of the saved process's is the restorer's own: listed for
+// the next save (see load_own_ranges). No libc here beyond syscall(): the process's own is in place.
+static void mark_own_memory(void) {
+  size_t size = 16 + (size_t)OWN_MAX * 16;
+  long at = syscall(SYS_mmap, 0, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if ((unsigned long)at > -4096UL) return;
+  uint64_t *table = (uint64_t *)at, n = 0;
+  long fd = syscall(SYS_openat, AT_FDCWD, "/proc/self/maps", O_RDONLY | O_CLOEXEC, 0);
+  static char text[65536];
+  size_t have = 0;
+  while (fd >= 0) {
+    long got = syscall(SYS_read, fd, text + have, sizeof(text) - have);
+    if (got <= 0) break;
+    have += (size_t)got;
+    size_t line = 0;
+    for (size_t i = 0; i < have; i++) {
+      if (text[i] != 10) continue;
+      uint64_t range[2] = {0, 0};
+      int which = 0, file = 0;
+      for (size_t c = line; c < i; c++) {
+        char ch = text[c];
+        if (which >= 2) file |= ch == '/';
+        else if (ch >= '0' && ch <= '9') range[which] = range[which] * 16 + (uint64_t)(ch - '0');
+        else if (ch >= 'a' && ch <= 'f') range[which] = range[which] * 16 + (uint64_t)(ch - 'a' + 10);
+        else which++;
+      }
+      int saved = 0;
+      for (int v = 0; v < nvmas && !saved; v++) saved = range[0] < vmas[v].end && range[1] > vmas[v].start;
+      if (!saved && n < OWN_MAX) {
+        table[1 + 2 * n] = range[0];
+        table[2 + 2 * n] = range[1];
+        n++;
+        // by name, so that what a program maps later where this was freed is not taken for it
+        if (!file) syscall(SYS_prctl, 0x53564d41 /* PR_SET_VMA */, 0 /* PR_SET_VMA_ANON_NAME */, range[0], range[1] - range[0], OWN_NAME);
+      }
+      line = i + 1;
+    }
+    for (size_t i = line; i < have; i++) text[i - line] = text[i];
+    have -= line;
+    if (have == sizeof(text)) have = 0;
+  }
+  if (fd >= 0) syscall(SYS_close, fd);
+  table[0] = n;
+  syscall(SYS_prctl, 0x53564d41 /* PR_SET_VMA */, 0 /* PR_SET_VMA_ANON_NAME */, at, size, OWN_NAME "-table");
+}
+
 static void restore_in_place(int index) {
   struct snap_proc *p = &procs[index];
+  // while this process still has its own environment and libc: the shift is handed over after they are gone
+  read_clock_shift(clock_shift);
   int keep_trace = getenv("DDSNAP_KEEP_TRACE") != NULL;
   uint64_t vdso = 0, vdso_end = 0, vvar = 0, vvar_end = 0;
   if (collides(&vdso, &vdso_end, &vvar, &vvar_end)) {
@@ -3039,6 +3178,13 @@ static void restore_in_place(int index) {
 
   sigset_t all;
   sigfillset(&all);
+  // not SIGSYS: once the clocks are shifted a trapped call is answered by its handler, and the kernel ends
+  // a process that has it blocked
+  sigdelset(&all, SIGSYS);
+  // nor the faults: one in here is then reported by the process's own handler instead of ending it unseen
+  sigdelset(&all, SIGSEGV);
+  sigdelset(&all, SIGBUS);
+  sigdelset(&all, SIGILL);
   syscall(SYS_rt_sigprocmask, SIG_SETMASK, &all, NULL, 8);
   for (int sig = 1; sig <= 64; sig++) {
     if (sig == SIGKILL || sig == SIGSTOP) continue;
@@ -3073,6 +3219,8 @@ static void restore_in_place(int index) {
     if (arm(PIDMAP_FD) != 0) say("pid translation not armed in %d", p->vpid);
   }
   if (p->rewatch_addr) ((void (*)(void))p->rewatch_addr)();
+  if (p->shift_addr) ((int (*)(int64_t, int64_t))p->shift_addr)(clock_shift[0], clock_shift[1]);
+  mark_own_memory();
   // glibc's own idea of the break, made the kernel's (raised above the saved heap at the start, see
   // raise_break()): its heap then grows from there as from a foreign sbrk, and shrinks only what it grew.
   if (kernel_break)
@@ -3628,6 +3776,7 @@ static void open_trace(void) {
 
 static int cmd_restore(void) {
   load_set();
+  plan_clock_shift(set.mono_ns, set.boot_ns);
   struct rlimit nofile;
   getrlimit(RLIMIT_NOFILE, &nofile);
   nofile.rlim_cur = nofile.rlim_max;
@@ -3803,6 +3952,24 @@ int main(int argc, char **argv) {
     if (session) n = session_processes(roots, MAX_PROCS);
     if (!n) die("no processes to dump");
     return cmd_dump(argv[2], kill_after, roots, n);
+  }
+  if (argc >= 4 && !strcmp(argv[1], "age")) {
+    // makes a snapshot one of a session whose clocks read <seconds> later: what a device restart leaves, to try
+    snapdir = argv[2];
+    load_set();
+    set.mono_ns += atoll(argv[3]) * 1000000000LL;
+    set.boot_ns += atoll(argv[3]) * 1000000000LL;
+    int out = open_out(snapdir, "set.aged");
+    write_all(out, &set, sizeof(set));
+    int in = open_in(snapdir, "set");
+    char *rest = malloc(1 << 20);
+    off_t at = sizeof(set);
+    for (ssize_t n; rest && (n = pread(in, rest, 1 << 20, at)) > 0; at += n) write_all(out, rest, (size_t)n);
+    close(out);
+    char from[PATH_LEN + 16], to[PATH_LEN + 16];
+    snprintf(from, sizeof(from), "%s/set.aged", snapdir);
+    snprintf(to, sizeof(to), "%s/set", snapdir);
+    return rename(from, to) == 0 ? 0 : 1;
   }
   if (argc >= 3 && !strcmp(argv[1], "info")) {
     snapdir = argv[2];

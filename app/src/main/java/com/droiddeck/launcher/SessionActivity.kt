@@ -6535,9 +6535,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         drawerOpen = false
         pausedFrame = null
         var asked = false
+        // A game on its own display layer is not in the surface a capture copies: composed into it for the picture.
+        holdComposedOutput(true)
         val begin = Runnable {
             if (!asked) {
                 asked = true
+                holdComposedOutput(false)
                 val picture = pausedFrame?.image?.asAndroidBitmap()
                 Thread({
                     com.droiddeck.launcher.session.SessionSnapshots.pendingFrame = picture?.let { bitmap ->
@@ -6549,7 +6552,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 }, "snapshot-frame").start()
             }
         }
-        capturePausedFrame(manual = true) { uiHandler.post(begin) }
+        uiHandler.postDelayed({ if (!asked) capturePausedFrame(manual = true) { uiHandler.post(begin) } }, FREEZE_COMPOSE_MS)
         uiHandler.postDelayed(begin, FREEZE_FRAME_WAIT_MS)
     }
 
@@ -7647,6 +7650,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         private const val ZERO_COPY_SETTLE_MS = 150L
         private const val ZERO_COPY_RESTORE_MS = 1200L
         private const val BFI_PICTURE_SETTLE_MS = 50L
+        private const val FREEZE_COMPOSE_MS = 300L
         private const val PAUSED_FRAME_REDRAW_MS = 150L
         private const val BOTTOM_RECOVERY_MS = 1_000L
         private const val BOTTOM_RECOVERY_TRIES = 3

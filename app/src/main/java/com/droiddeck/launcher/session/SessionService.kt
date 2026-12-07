@@ -816,6 +816,8 @@ class SessionService : Service() {
         // A restored session's pid table: every guest process maps it as it starts, and a new session's
         // processes must see their own pids (tools/linuxfs/preload/pidmap.c).
         if (restoring == null) File(LinuxRuntime.rootDir(this), "tmp/.dd-pidmap").delete()
+        // and the clock shift of a session restored after a restart: a new session reads the kernel's clocks
+        if (restoring == null) File(LinuxRuntime.rootDir(this), "tmp/.dd-clock-shift").delete()
 
         val sharedStorage = LinuxRuntime.sharedStorage(this)
         val nativeUserland = NativeGuest.enabled(this)
@@ -1670,6 +1672,7 @@ class SessionService : Service() {
         // A thawed session's programs still name the session they were first started in.
         val spawnSession = restoreFrom?.spawnSession?.takeIf { it > 0 } ?: guestWorkerSession
         val focusedApp = com.droiddeck.launcher.agent.AgentGuest.focus(this)?.optLong("focusedApp", 0L)?.takeIf { it > 0 }
+        val gameId = focusedApp?.toString() ?: restoreFrom?.gameId?.takeIf { it.isNotEmpty() }
         snapshotSaving = true
         SessionState.snapshotProgress = 0f
         SessionState.snapshotSealed = false
@@ -1686,9 +1689,9 @@ class SessionService : Service() {
             snapshotSaved = true
             // A process that ends while it is being saved fails the save; the session goes on (its GPU state
             // built again), so a second attempt usually gets it.
-            val failure = SessionSnapshots.save(this, root, spawnSession, focusedApp?.toString(), null, progress)?.let { first ->
+            val failure = SessionSnapshots.save(this, root, spawnSession, gameId, null, progress)?.let { first ->
                 if (gen != sessionGen || !SessionState.running) first
-                else SessionSnapshots.save(this, root, spawnSession, focusedApp?.toString(), null, progress)
+                else SessionSnapshots.save(this, root, spawnSession, gameId, null, progress)
             }
             snapshotSaving = false
             SessionState.snapshotFailure = failure
@@ -2506,6 +2509,9 @@ class SessionService : Service() {
             return
         }
         completeNativeSleep()
+        // The clock shift of a thawed session is for its own programs: what the app runs in the guest afterwards
+        // reads the kernel's clocks.
+        File(LinuxRuntime.rootDir(this), "tmp/.dd-clock-shift").delete()
         // A thawed session that ran and ends without being frozen again has moved on from what was saved.
         // One that never came up keeps it, to be thawed again or discarded.
         if (restoreFrom != null && !snapshotSaved && SessionState.firstFrameSeen) {
