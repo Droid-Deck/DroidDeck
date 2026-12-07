@@ -98,7 +98,7 @@ bool Engine::init(const VkTable& table, VkPhysicalDevice phys, VkDevice dev,
     return true;
 }
 
-void Engine::configure(uint32_t multiplier, uint32_t targetFps, int model, int perfPreset, float flowScale) {
+void Engine::configure(uint32_t multiplier, uint32_t targetFps, float refreshHz, int model, int perfPreset, float flowScale) {
     const int previousPreset = cfg_.perfPreset;
     cfg_.enabled    = true;
     cfg_.multiplier = (int)std::max<uint32_t>(2, multiplier);
@@ -107,7 +107,8 @@ void Engine::configure(uint32_t multiplier, uint32_t targetFps, int model, int p
     cfg_.flowScale  = std::clamp(flowScale, 0.25f, 1.0f);
     if (cfg_.perfPreset == 3) {
         if (previousPreset < 3) activePreset_ = previousPreset;
-        frameBudgetMs_ = targetFps ? std::clamp(1000.0f / (float)targetFps, 4.0f, 50.0f) : 16.667f;
+        const float budgetFps = targetFps ? (float)targetFps : (refreshHz > 1.0f ? refreshHz : 60.0f);
+        frameBudgetMs_ = std::clamp(1000.0f / budgetFps, 4.0f, 50.0f);
     } else {
         activePreset_ = cfg_.perfPreset;
     }
@@ -147,6 +148,8 @@ bool Engine::prepare(uint32_t w, uint32_t h, VkFormat fmt) {
     }
     builtW_ = w; builtH_ = h; builtFmt_ = fmt;
     history_ = 0; curr_ = 0; frames_ = 0;
+    timingActive_ = false;
+    for (bool& expected : timingExpected_) expected = false;
     DDFG_LOGI("native: built %ux%u fmt=%d model=%d preset=%d flow=%.2f",
              w, h, (int)fmt, cfg_.model, cfg_.perfPreset, (double)cfg_.flowScale);
     return true;
