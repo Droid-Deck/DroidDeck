@@ -386,6 +386,10 @@ void fge_timing_submitted(void) {
     if (g_kind == 1 && g_ddfg) g_ddfg->timingSubmitted();
 }
 
+void fge_timing_completed(void) {
+    if (g_kind == 1 && g_ddfg) g_ddfg->timingCompleted();
+}
+
 void fge_timing_aborted(void) {
     if (g_kind == 1 && g_ddfg) g_ddfg->timingAborted();
 }
