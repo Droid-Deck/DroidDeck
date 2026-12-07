@@ -4201,4 +4201,8 @@
     <string name="theme_custom_rgb">RGB-läge</string>
     <string name="theme_custom_rgb_hint">Växlar huvudfärgen och markeringsfärgen genom regnbågens färger.</string>
     <string name="theme_custom_rgb_locked">Styrs av RGB-läget när det är aktiverat.</string>
+    <string name="theme_moss">Mossa</string>
+    <string name="theme_moss_detail">Ytor i skogsgrönt med mossackenter.</string>
+    <string name="theme_dusk">Skymning</string>
+    <string name="theme_dusk_detail">Ytor i skymningslila med violetta accenter.</string>
 </resources>

@@ -4201,4 +4201,8 @@
     <string name="theme_custom_rgb">RGB-modus</string>
     <string name="theme_custom_rgb_hint">Laat de primaire kleur en accentkleur door alle regenboogkleuren wisselen.</string>
     <string name="theme_custom_rgb_locked">Wordt geregeld door de RGB-modus zolang deze is ingeschakeld.</string>
+    <string name="theme_moss">Mos</string>
+    <string name="theme_moss_detail">Oppervlakken in bosgroen met mos-accenten.</string>
+    <string name="theme_dusk">Schemering</string>
+    <string name="theme_dusk_detail">Oppervlakken in schemerpaars met violette accenten.</string>
 </resources>

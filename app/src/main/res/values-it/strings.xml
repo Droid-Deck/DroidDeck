@@ -4240,4 +4240,8 @@
     <string name="theme_custom_rgb">Modalità RGB</string>
     <string name="theme_custom_rgb_hint">Alterna i colori principale e di evidenziazione lungo tutto l’arcobaleno.</string>
     <string name="theme_custom_rgb_locked">Controllato dalla modalità RGB quando è attiva.</string>
+    <string name="theme_moss">Muschio</string>
+    <string name="theme_moss_detail">Superfici verde bosco con accenti di muschio.</string>
+    <string name="theme_dusk">Crepuscolo</string>
+    <string name="theme_dusk_detail">Superfici viola crepuscolare con accenti viola.</string>
 </resources>

@@ -4169,4 +4169,8 @@
     <string name="theme_custom_rgb">RGB 模式</string>
     <string name="theme_custom_rgb_hint">让主色和强调色循环显示彩虹色谱。</string>
     <string name="theme_custom_rgb_locked">启用时由 RGB 模式控制。</string>
+    <string name="theme_moss">苔藓</string>
+    <string name="theme_moss_detail">森林绿底色配苔藓点缀。</string>
+    <string name="theme_dusk">暮色</string>
+    <string name="theme_dusk_detail">暮紫底色配紫罗兰点缀。</string>
 </resources>

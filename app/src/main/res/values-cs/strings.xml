@@ -4281,4 +4281,8 @@
     <string name="theme_custom_rgb">Režim RGB</string>
     <string name="theme_custom_rgb_hint">Mění hlavní barvu a barvu zvýraznění v celém spektru duhy.</string>
     <string name="theme_custom_rgb_locked">Při zapnutí je řízeno režimem RGB.</string>
+    <string name="theme_moss">Mech</string>
+    <string name="theme_moss_detail">Povrchy v lesní zeleni s akcenty mechu.</string>
+    <string name="theme_dusk">Soumrak</string>
+    <string name="theme_dusk_detail">Povrchy v soumrakové fialové s fialovými akcenty.</string>
 </resources>

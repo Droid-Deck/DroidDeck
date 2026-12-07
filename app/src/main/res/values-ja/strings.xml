@@ -4171,4 +4171,8 @@
     <string name="theme_custom_rgb">RGB モード</string>
     <string name="theme_custom_rgb_hint">メインカラーと強調表示の色を虹色に切り替えます。</string>
     <string name="theme_custom_rgb_locked">有効時は RGB モードによって制御されます。</string>
+    <string name="theme_moss">苔</string>
+    <string name="theme_moss_detail">森の緑のサーフェスに苔のアクセント。</string>
+    <string name="theme_dusk">黄昏</string>
+    <string name="theme_dusk_detail">黄昏紫のサーフェスにバイオレットのアクセント。</string>
 </resources>

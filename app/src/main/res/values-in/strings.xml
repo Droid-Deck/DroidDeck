@@ -4171,4 +4171,8 @@
     <string name="theme_custom_rgb">Mode RGB</string>
     <string name="theme_custom_rgb_hint">Menggilir warna utama dan sorotan melalui seluruh spektrum pelangi.</string>
     <string name="theme_custom_rgb_locked">Dikendalikan oleh mode RGB saat aktif.</string>
+    <string name="theme_moss">Lumut</string>
+    <string name="theme_moss_detail">Permukaan hijau hutan dengan aksen lumut.</string>
+    <string name="theme_dusk">Senja</string>
+    <string name="theme_dusk_detail">Permukaan ungu senja dengan aksen ungu muda.</string>
 </resources>

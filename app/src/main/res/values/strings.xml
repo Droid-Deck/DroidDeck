@@ -4594,4 +4594,8 @@
     <string name="steam_store_linux_build">This game installs its Linux build. Install it from Steam.</string>
     <string name="producer_acquire_fences">Direct game frames (experimental)</string>
     <string name="producer_acquire_fences_summary">With Zero-copy enabled, compatible Steam games can avoid a frame copy. Takes effect next session.</string>
+    <string name="theme_moss">Moss</string>
+    <string name="theme_moss_detail">Forest-green surfaces with moss accents.</string>
+    <string name="theme_dusk">Dusk</string>
+    <string name="theme_dusk_detail">Twilight-purple surfaces with violet accents.</string>
 </resources>

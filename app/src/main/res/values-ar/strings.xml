@@ -4361,4 +4361,8 @@
     <string name="theme_custom_rgb">وضع RGB</string>
     <string name="theme_custom_rgb_hint">تدوير اللونين الأساسي والإبراز عبر ألوان قوس قزح.</string>
     <string name="theme_custom_rgb_locked">يتم التحكم فيه بواسطة وضع RGB عند تفعيله.</string>
+    <string name="theme_moss">طحلب</string>
+    <string name="theme_moss_detail">أسطح بالأخضر الغابي مع لمسات طحلبية.</string>
+    <string name="theme_dusk">غروب</string>
+    <string name="theme_dusk_detail">أسطح بنفسجية وقت الغسق مع لمسات بنفسجية.</string>
 </resources>

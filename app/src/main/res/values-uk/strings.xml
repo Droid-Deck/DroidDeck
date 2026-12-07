@@ -4281,4 +4281,8 @@
     <string name="theme_custom_rgb">Режим RGB</string>
     <string name="theme_custom_rgb_hint">Змінює основний колір і колір виділення в усьому спектрі веселки.</string>
     <string name="theme_custom_rgb_locked">Керується режимом RGB, коли його ввімкнено.</string>
+    <string name="theme_moss">Мох</string>
+    <string name="theme_moss_detail">Поверхні у лісовій зелені з моховими акцентами.</string>
+    <string name="theme_dusk">Сутінки</string>
+    <string name="theme_dusk_detail">Поверхні у сутінковому пурпурі з фіолетовими акцентами.</string>
 </resources>

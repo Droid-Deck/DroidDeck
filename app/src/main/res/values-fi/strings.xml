@@ -4201,4 +4201,8 @@
     <string name="theme_custom_rgb">RGB-tila</string>
     <string name="theme_custom_rgb_hint">Vaihtaa pää- ja korostusväriä sateenkaaren koko värikirjossa.</string>
     <string name="theme_custom_rgb_locked">RGB-tila ohjaa tätä, kun se on käytössä.</string>
+    <string name="theme_moss">Sammal</string>
+    <string name="theme_moss_detail">Metsänvihreät pinnat sammalen vivahtein.</string>
+    <string name="theme_dusk">Hämärä</string>
+    <string name="theme_dusk_detail">Hämäränvioletit pinnat violetein vivahtein.</string>
 </resources>

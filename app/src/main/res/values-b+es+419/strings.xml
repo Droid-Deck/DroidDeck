@@ -4239,4 +4239,8 @@
     <string name="theme_custom_rgb">Modo RGB</string>
     <string name="theme_custom_rgb_hint">Alterna los colores principal y de resaltado por todo el arcoíris.</string>
     <string name="theme_custom_rgb_locked">Controlado por el modo RGB mientras esté activado.</string>
+    <string name="theme_moss">Musgo</string>
+    <string name="theme_moss_detail">Superficies verde bosque con acentos de musgo.</string>
+    <string name="theme_dusk">Crepúsculo</string>
+    <string name="theme_dusk_detail">Superficies púrpura crepuscular con acentos violeta.</string>
 </resources>

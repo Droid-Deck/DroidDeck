@@ -4171,4 +4171,8 @@
     <string name="theme_custom_rgb">Chế độ RGB</string>
     <string name="theme_custom_rgb_hint">Luân phiên màu chính và màu nhấn qua toàn bộ dải màu cầu vồng.</string>
     <string name="theme_custom_rgb_locked">Được điều khiển bởi chế độ RGB khi bật.</string>
+    <string name="theme_moss">Rêu</string>
+    <string name="theme_moss_detail">Bề mặt xanh rừng với điểm nhấn rêu.</string>
+    <string name="theme_dusk">Hoàng hôn</string>
+    <string name="theme_dusk_detail">Bề mặt tím hoàng hôn với điểm nhấn tím.</string>
 </resources>

@@ -4201,4 +4201,8 @@
     <string name="theme_custom_rgb">RGB-modus</string>
     <string name="theme_custom_rgb_hint">Veksler hovedfargen og fremhevingsfargen gjennom regnbuens farger.</string>
     <string name="theme_custom_rgb_locked">Styres av RGB-modus når den er aktivert.</string>
+    <string name="theme_moss">Mose</string>
+    <string name="theme_moss_detail">Flater i skoggrønn med mose-accenter.</string>
+    <string name="theme_dusk">Skumring</string>
+    <string name="theme_dusk_detail">Flater i skumringslilla med fiolette accenter.</string>
 </resources>

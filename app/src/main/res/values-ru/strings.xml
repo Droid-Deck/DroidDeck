@@ -4282,4 +4282,8 @@
     <string name="theme_custom_rgb">Режим RGB</string>
     <string name="theme_custom_rgb_hint">Переключает основной цвет и цвет выделения по всему спектру радуги.</string>
     <string name="theme_custom_rgb_locked">Управляется режимом RGB, пока он включён.</string>
+    <string name="theme_moss">Мох</string>
+    <string name="theme_moss_detail">Поверхности в лесной зелени с мшистыми акцентами.</string>
+    <string name="theme_dusk">Сумерки</string>
+    <string name="theme_dusk_detail">Поверхности в сумеречном пурпуре с фиолетовыми акцентами.</string>
 </resources>

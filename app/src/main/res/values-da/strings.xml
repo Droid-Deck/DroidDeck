@@ -4201,4 +4201,8 @@
     <string name="theme_custom_rgb">RGB-tilstand</string>
     <string name="theme_custom_rgb_hint">Skifter primærfarven og fremhævningsfarven gennem regnbuen.</string>
     <string name="theme_custom_rgb_locked">Styres af RGB-tilstand, når den er aktiveret.</string>
+    <string name="theme_moss">Mos</string>
+    <string name="theme_moss_detail">Overflader i skovgrøn med mos-accenter.</string>
+    <string name="theme_dusk">Skumring</string>
+    <string name="theme_dusk_detail">Overflader i skumringslilla med violette accenter.</string>
 </resources>

@@ -4240,4 +4240,8 @@
     <string name="theme_custom_rgb">Mode RGB</string>
     <string name="theme_custom_rgb_hint">Fait défiler les couleurs principale et de mise en évidence dans tout l’arc-en-ciel.</string>
     <string name="theme_custom_rgb_locked">Contrôlé par le mode RGB lorsqu’il est activé.</string>
+    <string name="theme_moss">Mousse</string>
+    <string name="theme_moss_detail">Surfaces vert forêt aux accents de mousse.</string>
+    <string name="theme_dusk">Crépuscule</string>
+    <string name="theme_dusk_detail">Surfaces pourpre crépusculaire aux accents violets.</string>
 </resources>

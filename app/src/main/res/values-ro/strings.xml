@@ -4241,4 +4241,8 @@
     <string name="theme_custom_rgb">Mod RGB</string>
     <string name="theme_custom_rgb_hint">Parcurge culorile curcubeului pentru culoarea principală și cea de evidențiere.</string>
     <string name="theme_custom_rgb_locked">Este controlat de modul RGB cât timp este activat.</string>
+    <string name="theme_moss">Mușchi</string>
+    <string name="theme_moss_detail">Suprafețe în verde de pădure cu accente de mușchi.</string>
+    <string name="theme_dusk">Amurg</string>
+    <string name="theme_dusk_detail">Suprafețe în purpuriu de amurg cu accente violete.</string>
 </resources>

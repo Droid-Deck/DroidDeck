@@ -4201,4 +4201,8 @@
     <string name="theme_custom_rgb">RGB mód</string>
     <string name="theme_custom_rgb_hint">A fő- és kiemelőszínt végigváltja a szivárvány színein.</string>
     <string name="theme_custom_rgb_locked">Bekapcsolt állapotban az RGB mód vezérli.</string>
+    <string name="theme_moss">Moha</string>
+    <string name="theme_moss_detail">Erdei zöld felületek moha-akcentusokkal.</string>
+    <string name="theme_dusk">Alkonyat</string>
+    <string name="theme_dusk_detail">Alkonyi lila felületek ibolya akcentusokkal.</string>
 </resources>

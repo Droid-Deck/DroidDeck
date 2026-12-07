@@ -4281,4 +4281,8 @@
     <string name="theme_custom_rgb">Tryb RGB</string>
     <string name="theme_custom_rgb_hint">Zmienia kolor główny i kolor wyróżnienia przez wszystkie barwy tęczy.</string>
     <string name="theme_custom_rgb_locked">Po włączeniu steruje tym tryb RGB.</string>
+    <string name="theme_moss">Mech</string>
+    <string name="theme_moss_detail">Powierzchnie w leśnej zieleni z akcentami mchu.</string>
+    <string name="theme_dusk">Zmierzch</string>
+    <string name="theme_dusk_detail">Powierzchnie w fiolecie zmierzchu z fioletowymi akcentami.</string>
 </resources>

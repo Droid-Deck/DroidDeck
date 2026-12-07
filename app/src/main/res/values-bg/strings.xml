@@ -4201,4 +4201,8 @@
     <string name="theme_custom_rgb">RGB режим</string>
     <string name="theme_custom_rgb_hint">Превключва основния цвят и цвета за акценти през дъгата.</string>
     <string name="theme_custom_rgb_locked">Управлява се от RGB режима, докато е включен.</string>
+    <string name="theme_moss">Мъх</string>
+    <string name="theme_moss_detail">Повърхности в горско зелено с мъхови акценти.</string>
+    <string name="theme_dusk">Сумрак</string>
+    <string name="theme_dusk_detail">Повърхности в пурпурно на здрач с виолетови акценти.</string>
 </resources>

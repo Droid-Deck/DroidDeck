@@ -4201,4 +4201,8 @@
     <string name="theme_custom_rgb">RGB-Modus</string>
     <string name="theme_custom_rgb_hint">Lässt die Haupt- und Akzentfarbe durch das gesamte Farbspektrum wechseln.</string>
     <string name="theme_custom_rgb_locked">Bei aktiviertem RGB-Modus gesteuert.</string>
+    <string name="theme_moss">Moos</string>
+    <string name="theme_moss_detail">Flächen in Waldgrün mit Moos-Akzenten.</string>
+    <string name="theme_dusk">Dämmerung</string>
+    <string name="theme_dusk_detail">Flächen in Dämmerungslila mit violetten Akzenten.</string>
 </resources>

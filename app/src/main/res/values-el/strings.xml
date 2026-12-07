@@ -4201,4 +4201,8 @@
     <string name="theme_custom_rgb">Λειτουργία RGB</string>
     <string name="theme_custom_rgb_hint">Εναλλάσσει το βασικό χρώμα και το χρώμα επισήμανσης σε όλο το ουράνιο τόξο.</string>
     <string name="theme_custom_rgb_locked">Ελέγχεται από τη λειτουργία RGB όταν είναι ενεργή.</string>
+    <string name="theme_moss">Βρύο</string>
+    <string name="theme_moss_detail">Επιφάνειες σε βαθύ πράσινο με πράσινες πινελιές.</string>
+    <string name="theme_dusk">Σούρουπο</string>
+    <string name="theme_dusk_detail">Επιφάνειες σε μωβ του σούρουπου με βιολετί πινελιές.</string>
 </resources>

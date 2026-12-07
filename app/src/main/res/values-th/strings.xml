@@ -4171,4 +4171,8 @@
     <string name="theme_custom_rgb">โหมด RGB</string>
     <string name="theme_custom_rgb_hint">เปลี่ยนสีหลักและสีเน้นวนไปตามสีรุ้ง</string>
     <string name="theme_custom_rgb_locked">ควบคุมโดยโหมด RGB ขณะเปิดใช้งาน</string>
+    <string name="theme_moss">มอสส์</string>
+    <string name="theme_moss_detail">พื้นผิวเขียวป่าแทงด้วยสีมอสส์</string>
+    <string name="theme_dusk">พลบค่ำ</string>
+    <string name="theme_dusk_detail">พื้นผิวม่วงพลบค่ำแทงด้วยสีม่วง</string>
 </resources>
