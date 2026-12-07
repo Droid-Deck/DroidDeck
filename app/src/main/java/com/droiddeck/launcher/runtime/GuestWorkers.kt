@@ -96,11 +96,17 @@ open class GuestWorker : Service() {
             // Out of the way first, so that placing one fd cannot overwrite another not yet placed.
             val above = maxOf(MOVED_FDS, top + 1, binderTop + 1)
             val moved = fds.map { pfd -> pfd?.let { Os.fcntlInt(it.fileDescriptor, OsConstants.F_DUPFD, above) } }
+            // A guest program's shell places the fds again from these copies (FDMAP_VAR): until the exec
+            // this is a process of the app, whose other threads may close the number an fd went to
+            // (seen with a Wine program's server socket at 5), and the copies above stay out of reach.
+            val replace = env.any { it.startsWith("$FDMAP_VAR=") }
+            val map = StringBuilder()
             moved.forEachIndexed { i, fd ->
                 if (fd == null || i >= targets.size) return@forEachIndexed
                 val source = ParcelFileDescriptor.adoptFd(fd).also { kept.add(it) }.fileDescriptor
                 Os.dup2(source, targets[i])
-                Os.fcntlInt(source, OsConstants.F_SETFD, OsConstants.FD_CLOEXEC)
+                if (replace) map.append(if (map.isEmpty()) "" else " ").append(fd).append(':').append(targets[i])
+                else Os.fcntlInt(source, OsConstants.F_SETFD, OsConstants.FD_CLOEXEC)
             }
             // A session of its own: in zygote's process group, a program signalling its group
             // (kill(0, sig)) would reach every process of the app.
@@ -120,9 +126,10 @@ open class GuestWorker : Service() {
             // BIND_IMPORTANT is scheduled as the top app); the program and its threads would keep it and
             // run ahead of the game. They get the asker's priority instead, as a forked child would.
             runCatching { Process.setThreadPriority(nice) }
+            val fdmap = if (replace) listOf("$FDMAP_VAR=$map") else emptyList()
             Os.execve(argv[0], argv.map(fill).toTypedArray(),
-                env.filterNot { it.startsWith("DDH_WORKER_PID=") }.map(fill).toTypedArray() + mask +
-                    "DDH_WORKER_PID=${Process.myPid()}")
+                env.filterNot { it.startsWith("DDH_WORKER_PID=") || it.startsWith("$FDMAP_VAR=") }.map(fill).toTypedArray() + mask +
+                    fdmap + "DDH_WORKER_PID=${Process.myPid()}")
         } catch (e: ErrnoException) {
             Log.e(TAG, "could not exec ${argv.firstOrNull()}", e)
         }
@@ -155,6 +162,11 @@ open class GuestWorker : Service() {
         const val RUN = IBinder.FIRST_CALL_TRANSACTION
         /** An argument, or a variable's whole value, in an app launch: replaced by the number of its kept binder fd. */
         const val BINDER_FD_TOKEN = "@DDH_WORKER_BINDER_FD@"
+        /**
+         * Asks the worker for the fds' copies above the program's numbers, kept open across the exec as
+         * "COPY:NUMBER ...": the guest shell of a handoff (GuestWorkers.FDMAP_SHELL) places them again.
+         */
+        const val FDMAP_VAR = "DDH_FDMAP"
         // Longer than the app may wait for the hook's "go" (GuestWorkers.ACK_TIMEOUT_MS) before it commits
         private const val GO_TIMEOUT_MS = 15000
         private val BINDER_DEVICES = setOf("/dev/binder", "/dev/hwbinder", "/dev/vndbinder")
@@ -301,6 +313,16 @@ class GuestWorker127 : GuestWorker()
 /** The pool of [GuestWorker] processes, and the socket guests ask it through (`droiddeck-spawn`). */
 object GuestWorkers {
     private const val TAG = "GuestWorkers"
+    /**
+     * The start of a handoff's guest shell: the program's fds again at their numbers, from the worker's
+     * copies (GuestWorker.FDMAP_VAR), before the rest of the command; the copies closed. One thread here,
+     * so nothing else can close a number in between. A copy the hook closed first (another handoff
+     * table) is skipped; the walk does not depend on IFS and uses only DDH_ names, which it unsets.
+     */
+    private const val FDMAP_SHELL =
+        "DDH_R=\${${GuestWorker.FDMAP_VAR}-}; while [ -n \"\$DDH_R\" ]; do DDH_M=\${DDH_R%% *}; DDH_N=\${DDH_R#\"\$DDH_M\"}; " +
+            "DDH_R=\${DDH_N# }; if { builtin true >&\${DDH_M%%:*}; } 2>/dev/null; then " +
+            "eval \"exec \${DDH_M#*:}>&\${DDH_M%%:*} \${DDH_M%%:*}>&-\"; fi; done; unset DDH_R DDH_M DDH_N ${GuestWorker.FDMAP_VAR}; "
     private val classes: List<Class<out GuestWorker>> = listOf(
         GuestWorker0::class.java, GuestWorker1::class.java, GuestWorker2::class.java,
         GuestWorker3::class.java, GuestWorker4::class.java, GuestWorker5::class.java,
@@ -887,11 +909,12 @@ object GuestWorkers {
             }
             val shell = listOf("/usr/bin/bash", "/bin/bash").first { File(root, it.removePrefix("/")).isFile }
             val args = if (file.isNotEmpty()) {
-                listOf("-c", "unset DDH_WRAPPER; cd -- \"\$1\" 2>/dev/null; a=\$2; f=\$3; shift 3; exec -a \"\$a\" \"\$f\" \"\$@\"",
+                listOf("-c", "${FDMAP_SHELL}unset DDH_WRAPPER; cd -- \"\$1\" 2>/dev/null; a=\$2; f=\$3; shift 3; exec -a \"\$a\" \"\$f\" \"\$@\"",
                     "droiddeck-spawn", cwd, argv[0], file) + argv.drop(1)
             } else {
-                listOf("-c", "unset DDH_WRAPPER; cd -- \"\$1\" 2>/dev/null; shift; exec \"\$@\"", "droiddeck-spawn", cwd) + argv
+                listOf("-c", "${FDMAP_SHELL}unset DDH_WRAPPER; cd -- \"\$1\" 2>/dev/null; shift; exec \"\$@\"", "droiddeck-spawn", cwd) + argv
             }
+            env[GuestWorker.FDMAP_VAR] = ""
             val command = NativeGuest.command(root, shell, args)
             env["DDNATV_REAL_EXE"] = File(root, shell.removePrefix("/")).path
             // The hook restores these in the program (tools/nativeguest/hook/handoff.c).
