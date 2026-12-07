@@ -10,6 +10,7 @@ import com.droiddeck.launcher.gpu.Cardboard
 import com.droiddeck.launcher.gpu.ScreenEffects
 import com.droiddeck.launcher.gpu.SystemVulkanDriver
 import com.droiddeck.launcher.gpu.TurnipDriver
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
@@ -112,10 +113,21 @@ object SessionPrefs {
         else -> false
     }
 
-    fun launcherFullscreen(context: Context): Boolean = prefs(context).getBoolean("launcherFullscreen", true)
+    fun launcherFullscreenMode(context: Context): FullscreenMode {
+        val preferences = prefs(context)
+        return FullscreenMode.fromStored(preferences.getString("launcherFullscreenMode", null))
+            ?: if (preferences.getBoolean("launcherFullscreen", true)) FullscreenMode.ALWAYS else FullscreenMode.OFF
+    }
 
-    fun setLauncherFullscreen(context: Context, on: Boolean) {
-        prefs(context).edit().putBoolean("launcherFullscreen", on).apply()
+    fun setLauncherFullscreenMode(context: Context, mode: FullscreenMode) {
+        prefs(context).edit().putString("launcherFullscreenMode", mode.name).apply()
+    }
+
+    fun sessionFullscreenMode(context: Context): FullscreenMode =
+        FullscreenMode.fromStored(prefs(context).getString("sessionFullscreenMode", null)) ?: FullscreenMode.ALWAYS
+
+    fun setSessionFullscreenMode(context: Context, mode: FullscreenMode) {
+        prefs(context).edit().putString("sessionFullscreenMode", mode.name).apply()
     }
 
     fun launcherFrost(context: Context): Boolean = prefs(context).getBoolean("launcherFrost", false)
@@ -304,6 +316,14 @@ object SessionPrefs {
 
     fun setTelemetryAuto(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("telemetryAuto", on).apply()
+    }
+
+    fun settingsSearches(context: Context): List<String> = runCatching {
+        JSONArray(prefs(context).getString("settingsSearches", null) ?: "[]").let { a -> List(a.length()) { a.getString(it) } }
+    }.getOrDefault(emptyList())
+
+    fun setSettingsSearches(context: Context, searches: List<String>) {
+        prefs(context).edit().putString("settingsSearches", JSONArray(searches).toString()).apply()
     }
 
     fun telemetryOff(context: Context): Set<String> = prefs(context).getStringSet("telemetryOff", null)?.toSet().orEmpty()
@@ -1170,32 +1190,14 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("mountSharedStorage", on).apply()
     }
 
-    fun prootNoSeccomp(context: Context): Boolean = prefs(context).getBoolean("prootNoSeccomp", false)
-
-    fun setProotNoSeccomp(context: Context, on: Boolean) {
-        prefs(context).edit().putBoolean("prootNoSeccomp", on).apply()
-    }
-
-    fun nativeUserland(context: Context): Boolean = prefs(context).getBoolean("nativeUserland", true)
-
     /** The session's long-lived programs run in worker processes Android does not count (GuestWorkers). */
     fun childProcessHandoff(context: Context): Boolean = prefs(context).getBoolean("childProcessHandoff", true)
-
-    fun setNativeUserland(context: Context, on: Boolean) {
-        prefs(context).edit().putBoolean("nativeUserland", on).apply()
-    }
 
     /** Whether the Plasma desktop, and so its apps and shells, runs as an ordinary user instead of root (native userland only). */
     fun desktopAsUser(context: Context): Boolean = prefs(context).getBoolean("desktopAsUser", false)
 
     fun setDesktopAsUser(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("desktopAsUser", on).apply()
-    }
-
-    fun prootFastPath(context: Context): Boolean = prefs(context).getBoolean("prootFastPath", true)
-
-    fun setProotFastPath(context: Context, on: Boolean) {
-        prefs(context).edit().putBoolean("prootFastPath", on).apply()
     }
 
     fun cursorComposite(context: Context): Boolean = prefs(context).getBoolean("cursorComposite", true)
@@ -1601,7 +1603,7 @@ object SessionPrefs {
     )
 
     fun bootMovie(context: Context): String =
-        prefs(context).getString("bootMovie", BootMovie.DROIDDECK_30) ?: BootMovie.DROIDDECK_30
+        prefs(context).getString("bootMovie", BootMovie.DEFAULT) ?: BootMovie.DEFAULT
     fun setBootMovie(context: Context, id: String) { prefs(context).edit().putString("bootMovie", id).apply() }
     fun bootMovieSound(context: Context): Boolean = prefs(context).getBoolean("bootMovieSound", true)
     fun setBootMovieSound(context: Context, on: Boolean) { prefs(context).edit().putBoolean("bootMovieSound", on).apply() }
@@ -1815,6 +1817,13 @@ object SessionPrefs {
         prefs(context).edit().putInt("innerGamerSpeed", speed.coerceIn(1, com.droiddeck.launcher.ui.Themes.RGB_SPEEDS)).apply()
     }
 
+    fun customRgbEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("customThemeRgb", false)
+
+    fun setCustomRgbEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("customThemeRgb", enabled).apply()
+    }
+
     fun setGradientColors(context: Context, primary: Int, secondary: Int) {
         prefs(context).edit().putInt("gradientPrimary", primary).putInt("gradientSecondary", secondary).apply()
     }
@@ -1905,12 +1914,8 @@ object SessionPrefs {
     const val FPS_LIMIT_OFF = 15
     const val FPS_LIMIT_MAX = 165
 
-    const val PIP_FPS = 30
-
-    fun compositorFpsLimit(mirrorRefreshLimit: Int, sessionLimit: Int = 0, pip: Boolean = false, hostCap: Int = 0): Int {
-        val limit = listOf(mirrorRefreshLimit, sessionLimit, hostCap).filter { it > 0 }.minOrNull() ?: FPS_UNPACED
-        return if (pip && mirrorRefreshLimit <= 0 && (limit <= 0 || limit > PIP_FPS)) PIP_FPS else limit
-    }
+    fun compositorFpsLimit(mirrorRefreshLimit: Int, sessionLimit: Int = 0, hostCap: Int = 0): Int =
+        listOf(mirrorRefreshLimit, sessionLimit, hostCap).filter { it > 0 }.minOrNull() ?: FPS_UNPACED
 
     fun layerFrameRate(ownLimit: Int, refreshHz: Float, blackFrameInsertion: Boolean): Float =
         if (ownLimit > 0 && !blackFrameInsertion) ownLimit.toFloat() else refreshHz
