@@ -343,7 +343,7 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                     listOf(TOUCH_STEAM to stringResource(R.string.osc_steam_touch), TOUCH_DROIDDECK to stringResource(R.string.flow_touch_droiddeck),
                         TOUCH_OFF to stringResource(R.string.widgets_off)), source,
                     note = stringResource(R.string.mode_osc_note),
-                ) { a.onOsc(touchMode(it)) }
+                ) { picked -> if (picked != source) a.onOsc(touchMode(picked)) }
                 if (source == TOUCH_DROIDDECK) ChoiceRow(
                     host, "osc-show", stringResource(R.string.flow_show), null,
                     listOf(SessionPrefs.OSC_AUTO to stringResource(R.string.common_auto), SessionPrefs.OSC_ALWAYS to stringResource(R.string.common_always),

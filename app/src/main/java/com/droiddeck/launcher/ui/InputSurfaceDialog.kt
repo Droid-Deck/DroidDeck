@@ -202,10 +202,10 @@ private class SurfaceDraft(val layout: SavedInputLayout, val preset: SavedInputB
         elements = elements.filterNot { it.id == id }; actions = actions - id; clicks = clicks - id; selected = null
     }
 
-    fun update(element: InputSurfaceElement) {
+    fun update(element: InputSurfaceElement, checkpointed: Boolean = false) {
         val existing = elements.firstOrNull { it.id == element.id }
         if (existing == element) return
-        if (existing != null) checkpoint() else if (!stored(element.id)) return
+        if (existing != null) { if (!checkpointed) { val key = "look/${element.id}"; if (lastAssigned != key) { checkpoint(); lastAssigned = key } } } else if (!stored(element.id)) return
         elements = elements.map { if (it.id == element.id) element else it }
     }
 
@@ -300,14 +300,19 @@ internal fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChange
                     clicks = draft.clicks.filterKeys { id -> draft.elements.any { it.id == id && it.hasClick } },
                 ))
         }
+        var forked: String? = null
         runCatching {
             InputLibraries.update(context) { latest ->
                 if (gameEdit == null) change(latest, savedLayout.id, savedBindings.id)
                 else gameEdit.apply(latest) { editable, part ->
+                    forked = requireNotNull(part.layout).takeIf { it != savedLayout.id }
                     change(editable, requireNotNull(part.layout), part.bindings)
                 }
             }
-        }.onSuccess { onChanged(); onDismiss() }.onFailure { failure = it.message ?: context.getString(R.string.input_save_failed) }
+        }.onSuccess {
+            forked?.let { com.droiddeck.launcher.input.AirTriggerPrefs.copyLayout(context, savedLayout.id, it) }
+            onChanged(); onDismiss()
+        }.onFailure { failure = it.message ?: context.getString(R.string.input_save_failed) }
     }
     DisposableEffect(manager) {
         val listener = object : DisplayManager.DisplayListener {
@@ -363,7 +368,7 @@ internal fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChange
                             else "${library.profile(profile).name} · ${roleLabel(role)}", onSave = { action ->
                             draft.checkpoint()
                             if (draft.clickProperties) draft.clicks = draft.clicks + (element.id to action) else draft.actions = draft.actions + (element.id to action)
-                            draft.update(properties.copy(name = properties.name.trim().ifBlank { element.name }))
+                            draft.update(properties.copy(name = properties.name.trim().ifBlank { element.name }), checkpointed = true)
                             draft.properties = false
                         })
                 }

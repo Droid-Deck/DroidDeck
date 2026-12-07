@@ -2078,8 +2078,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onEditButtons = { openInputEditor(InputRole.PHYSICAL) },
             onEditLayout = when {
                 oscMode == SessionPrefs.OSC_NEVER -> null
-                steamTouchAvailable && oscMode == SessionPrefs.OSC_STEAM_TOUCH && SessionState.mode == SessionService.MODE_STEAM ->
-                    if (onScreenButtonsVisible) ({ drawerOpen = false; steamTouchControls?.startEditing() }) else null
+                oscMode == SessionPrefs.OSC_STEAM_TOUCH && SessionState.mode == SessionService.MODE_STEAM ->
+                    if (steamTouchAvailable && onScreenButtonsVisible) ({ drawerOpen = false; steamTouchControls?.startEditing() }) else null
                 else -> ({ openInputEditor(InputRole.PRIMARY) })
             },
             onGestureSettings = { leaveImmersiveForDialog(); drawerOpen = false; gestureSettingsOpen = true },
