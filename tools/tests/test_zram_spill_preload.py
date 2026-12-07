@@ -35,6 +35,7 @@ struct shared {
   volatile int quiet;  // readers leave the blocks alone (a page-out they would undo is being measured)
   volatile int quieted;  // readers that have stopped reading
   volatile long touched;  // pages readers have looked at, counted as they go
+  volatile int masked;  // reader 0 has blocked every signal
 };
 
 static const char *ctl;
@@ -64,6 +65,7 @@ static void *work(void *arg) {
     sigset_t set;
     sigfillset(&set);
     pthread_sigmask(SIG_BLOCK, &set, NULL);
+    __atomic_store_n(&shared->masked, 1, __ATOMIC_RELEASE);
   }
   unsigned seed = (unsigned)id * 77u + 1u;
   int idle = 0;
@@ -220,6 +222,16 @@ int main(int argc, char **argv) {
     _exit(0);
   }
   while (shared->progress < 50) nap(10);
+  // the request must find reader 0 with every signal blocked already
+  for (int waited = 0; block_urg && !__atomic_load_n(&shared->masked, __ATOMIC_ACQUIRE); waited += 10) {
+    if (waited >= 5000) {
+      shared->stop = 1;
+      kill(child, SIGKILL);
+      waitpid(child, NULL, 0);
+      return 6;
+    }
+    nap(10);
+  }
   long before = rss_kb(child);
   if (undumpable) {
     shared->quiet = 1;
