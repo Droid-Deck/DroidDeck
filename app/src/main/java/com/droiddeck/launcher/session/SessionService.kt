@@ -2495,6 +2495,13 @@ class SessionService : Service() {
             return
         }
         completeNativeSleep()
+        // A thawed session that ran and ends without being frozen again has moved on from what was saved.
+        // One that never came up keeps it, to be thawed again or discarded.
+        if (restoreFrom != null && !snapshotSaved && SessionState.firstFrameSeen) {
+            restoreFrom = null
+            val app = applicationContext
+            Thread({ SessionSnapshots.purge(app) }, "snapshot-purge").start()
+        }
         var workers = 0
         val (ended, endedArch) = synchronized(stopLock) {
             if (gen != null && gen != sessionGen) return

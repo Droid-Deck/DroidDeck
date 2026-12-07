@@ -443,6 +443,7 @@ elif [ "${DD_SNAPSHOTS:-0}" = 1 ] && [ "${DD_VKBRIDGE:-0}" != 1 ] && [ -r "$dd_s
   if [ -n "$dd_icd_lib" ] && [ -r "$dd_icd_lib" ]; then
     # Mesa's shader cache database keeps a lock in memory that a restored process would find held.
     export DD_VKSHIM_DRIVER=$dd_icd_lib VK_DRIVER_FILES=$dd_shim_icd VK_ICD_FILENAMES=$dd_shim_icd MESA_DISK_CACHE_DATABASE=0
+    export DD_VKSHIM_STAGE=/var/lib/droiddeck-snapshots/vk
     [ -z "${DD_VKSHIM_LOG:-}" ] && [ -n "${DD_DEBUG_DIR:-}" ] && export DD_VKSHIM_LOG="$DD_DEBUG_DIR/vkshim.log"
     echo "== vulkan driver: through the snapshot shim ($dd_icd_lib)"
   else

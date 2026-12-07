@@ -67,6 +67,9 @@
 #define PIDMAP_FD 9997
 #define BARRIER_FD 9998
 #define OBJ_FD_BASE 10000
+// The restorer's own descriptors, above every number a process may have had (a game's wineserver holds
+// thousands) and above the objects
+#define RESTORER_FD_BASE (OBJ_FD_BASE + 2 * MAX_OBJS + 64)
 
 /* ------------------------------------------------------------- raw calls */
 
@@ -125,6 +128,9 @@ struct snap_vma {
 struct snap_run {
   uint64_t addr, len, data_off;
 };
+// In data_off: the pages were in swap when the process was saved. A restore sends them back there, or the
+// session comes back larger than it was (a game's by hundreds of megabytes) on a device that has no room.
+#define RUN_SWAPPED (1ULL << 63)
 
 struct snap_fd {
   int32_t fd, kind, obj, status_flags, cloexec, pad;
@@ -292,11 +298,47 @@ static void read_all(int fd, void *buf, size_t len, off_t off) {
 // pressure to the system, whose low-memory killer then ends the session being restored.
 static int pages_in_direct = -1;
 
+// A game's gigabytes come back faster than the kernel frees the memory for them (page cache, mostly), which
+// reads as critical pressure and has a device's low-memory killer end the session. Reading waits, briefly,
+// while almost nothing is free.
+#define PACE_EVERY (16u << 20)
+#define PACE_FREE_MB 128
+
+static long free_memory_mb(void) {
+  static int fd = -2;
+  if (fd == -2) {
+    long opened = syscall(SYS_openat, AT_FDCWD, "/proc/meminfo", O_RDONLY | O_CLOEXEC, 0);
+    fd = opened < 0 ? -1 : (int)syscall(SYS_fcntl, opened, F_DUPFD_CLOEXEC, RESTORER_FD_BASE + MAX_FDS + 96);
+    if (opened >= 0) syscall(SYS_close, opened);
+  }
+  char text[192];
+  long n = fd < 0 ? -1 : syscall(SYS_pread64, fd, text, sizeof(text) - 1, 0);
+  if (n <= 0) return -1;
+  text[n] = 0;
+  const char *at = strstr(text, "MemFree:");
+  return at ? atol(at + 8) / 1024 : -1;
+}
+
+static void pace_memory(size_t bytes) {
+  static size_t since;
+  since += bytes;
+  if (since < PACE_EVERY) return;
+  since = 0;
+  for (int i = 0; i < 50; i++) {
+    long mb = free_memory_mb();
+    if (mb < 0 || mb >= PACE_FREE_MB) return;
+    struct timespec nap = {0, 5000000};
+    syscall(SYS_nanosleep, &nap, NULL);
+  }
+}
+
 static void read_pages(int fd, void *buf, size_t len, off_t off) {
   char *p = buf;
   if (pages_in_direct >= 0 && !(((uintptr_t)p | len | (uint64_t)off) & 4095)) {
     while (len > 0) {
-      long n = syscall(SYS_pread64, pages_in_direct, p, len, off);
+      size_t step = len > PACE_EVERY ? PACE_EVERY : len;
+      pace_memory(step);
+      long n = syscall(SYS_pread64, pages_in_direct, p, step, off);
       if (n == -EINTR) continue;
       if (n <= 0 || (n & 4095)) break;
       p += n;
@@ -763,6 +805,80 @@ static void dump_process_info(struct snap_proc *p) {
   p->umask_value = (int)status_field(path, "Umask:", 8);
 }
 
+// The files the saved processes had open or mapped (a game's data, the libraries). Their pages stay in the
+// page cache after the processes are gone, and a restore would then have the kernel free gigabytes of them
+// while it allocates as much: critical memory pressure to a device's low-memory killer. They are let go when
+// the session has been saved, so that the memory is free before a restore asks for it.
+static char **used_files;
+static int nused, used_cap;
+static uint32_t used_seen[1 << 15];
+
+static void file_used(const char *path) {
+  if (path[0] != '/' || !strncmp(path, "/dev/", 5) || !strncmp(path, "/proc/", 6) || !strncmp(path, "/sys/", 5)) return;
+  uint32_t h = 2166136261u;
+  for (const char *c = path; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
+  if (!h) h = 1;
+  uint32_t mask = (uint32_t)(sizeof(used_seen) / sizeof(used_seen[0])) - 1;
+  for (uint32_t at = h & mask, tries = 0; tries < 64; at = (at + 1) & mask, tries++) {
+    if (used_seen[at] == h) return;
+    if (!used_seen[at]) {
+      used_seen[at] = h;
+      break;
+    }
+  }
+  if (nused == used_cap) {
+    used_cap = used_cap ? used_cap * 2 : 1024;
+    used_files = realloc(used_files, (size_t)used_cap * sizeof(*used_files));
+    if (!used_files) die("out of memory");
+  }
+  used_files[nused++] = strdup(path);
+}
+
+static long meminfo_mb(const char *key) {
+  char text[2048];
+  int fd = open("/proc/meminfo", O_RDONLY | O_CLOEXEC);
+  ssize_t n = fd < 0 ? -1 : read(fd, text, sizeof(text) - 1);
+  if (fd >= 0) close(fd);
+  if (n <= 0) return -1;
+  text[n] = 0;
+  const char *at = strstr(text, key);
+  return at ? atol(at + strlen(key)) / 1024 : -1;
+}
+
+static void drop_file_cache(const int *pids, int count) {
+  // their memory goes as they finish dying; pages still mapped are not let go
+  for (int waited = 0; waited < 300; waited++) {
+    int alive = 0;
+    for (int i = 0; i < count && !alive; i++) {
+      char path[64], text[32];
+      snprintf(path, sizeof(path), "/proc/%d/statm", pids[i]);
+      int fd = open(path, O_RDONLY | O_CLOEXEC);
+      ssize_t n = fd < 0 ? -1 : read(fd, text, sizeof(text) - 1);
+      if (fd >= 0) close(fd);
+      if (n > 0 && text[0] != '0') alive = 1;
+    }
+    if (!alive) break;
+    usleep(10000);
+  }
+  long before = meminfo_mb("Cached:");
+  int dropped = 0;
+  for (int i = 0; i < nused; i++) {
+    int fd = open(used_files[i], O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY);
+    if (fd < 0) continue;
+    struct stat st;
+    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED) == 0) dropped++;
+    close(fd);
+  }
+  fprintf(stderr, "ddsnap: page cache of %d files let go: %ld MB cached before, %ld MB after, %ld MB free\n",
+          dropped, before, meminfo_mb("Cached:"), meminfo_mb("MemFree:"));
+}
+
+static int page_is_zero(const char *p, size_t size) {
+  uint64_t first;
+  memcpy(&first, p, sizeof(first));
+  return first == 0 && memcmp(p, p + sizeof(first), size - sizeof(first)) == 0;
+}
+
 static int add_run(uint64_t addr, uint64_t len, uint64_t off) {
   if ((size_t)nruns == runs_cap) {
     runs_cap = runs_cap ? runs_cap * 2 : 4096;
@@ -1080,6 +1196,7 @@ static void dump_fds(struct snap_proc *p, int owner_index) {
     if (s->obj >= 0) s->kind = FD_OBJ;
     else if (s->path[0] == '/' && !strstr(s->path, "(deleted)")) s->kind = FD_FILE;
     else s->kind = FD_NULL;
+    if (s->kind == FD_FILE) file_used(s->path);
     nfds++;
   }
   closedir(d);
@@ -1236,12 +1353,11 @@ static void dump_memory(struct snap_proc *p, int data) {
     if (!strcmp(v->path, "[vdso]")) v->kind = VMA_VDSO;
     else if (!strcmp(v->path, "[vvar]")) v->kind = VMA_VVAR;
     else if (shared && gpu_mapping(v->path)) {
-      // The GPU's memory, mapped: kept as plain memory of its own (one kernel maps every buffer through the
-      // device's one inode, another gives each its own), which the shim maps the new buffer over.
-      static uint64_t serial;
-      v->offset = 0;  // the device's offset names the buffer
-      v->obj = memfile_of_mapping(v, (uint64_t)-1, ++serial, buf, 1);
-      v->kind = VMA_SHARED_OBJ;
+      // The GPU's memory, mapped: only its place is kept, as plain memory the shim maps the new buffer over
+      // and fills from its own copy. A game has thousands of these, a gigabyte and more.
+      v->offset = 0;
+      v->obj = -1;
+      v->kind = VMA_ANON;
     } else if (shared && ino != 0) {
       v->obj = obj_find(devno, ino);
       if (v->obj < 0 && (strstr(v->path, "(deleted)") || !strncmp(v->path, "/memfd:", 7) || strstr(v->path, "/shm/") ||
@@ -1280,6 +1396,7 @@ static void dump_memory(struct snap_proc *p, int data) {
     } else {
       v->kind = VMA_ANON;  // also private mappings of deleted files: their pages are copied below
     }
+    if (v->kind == VMA_FILE_PRIVATE || v->kind == VMA_FILE_SHARED) file_used(v->path);
     v->run_first = (uint64_t)nruns;
     // A small file shared with others (a virtual input device's state, between Steam and the game) is kept
     // too: the app's per-session files are gone when the session is restored, and it comes back from these.
@@ -1294,7 +1411,8 @@ static void dump_memory(struct snap_proc *p, int data) {
       }
       off += len;
     }
-    if (v->kind == VMA_ANON || v->kind == VMA_FILE_PRIVATE || v->kind == VMA_PRIVATE_OBJ) {
+    int place_only = shared && gpu_mapping(v->path);
+    if (!place_only && (v->kind == VMA_ANON || v->kind == VMA_FILE_PRIVATE || v->kind == VMA_PRIVATE_OBJ)) {
       for (uint64_t a = v->start; a < v->end;) {
         uint64_t count = (v->end - a) / (uint64_t)page;
         if (count > 512) count = 512;
@@ -1306,17 +1424,32 @@ static void dump_memory(struct snap_proc *p, int data) {
             continue;
           }
           uint64_t j = i;
-          while (j < count && WANT(entries[j])) j++;
+          uint64_t swapped = v->kind == VMA_ANON && (entries[i] & PM_SWAPPED) ? RUN_SWAPPED : 0;
+          while (j < count && WANT(entries[j]) && (!swapped) == !(v->kind == VMA_ANON && (entries[j] & PM_SWAPPED))) j++;
 #undef WANT
           uint64_t from = a + i * (uint64_t)page, len = (j - i) * (uint64_t)page;
-          add_run(from, len, off);
+          // Plain memory comes back as zeros where nothing is kept, so its zero pages are not: a game has
+          // hundreds of megabytes it only ever read, which share one page until a restore fills each in.
+          int drop_zeros = v->kind == VMA_ANON;
           for (uint64_t done = 0; done < len;) {
             size_t step = len - done > CHUNK ? CHUNK : len - done;
             if (!(v->prot & PROT_READ) || peek_mem(from + done, buf, step) != (long)step) memset(buf, 0, step);
-            write_pages(data, buf, step);
+            size_t pages = step / (size_t)page;
+            for (size_t k = 0; k < pages;) {
+              if (drop_zeros && page_is_zero(buf + k * (size_t)page, (size_t)page)) {
+                k++;
+                continue;
+              }
+              size_t m = k + 1;
+              while (m < pages && !(drop_zeros && page_is_zero(buf + m * (size_t)page, (size_t)page))) m++;
+              uint64_t kept = (uint64_t)(m - k) * (uint64_t)page;
+              add_run(from + done + k * (uint64_t)page, kept, off | swapped);
+              write_pages(data, buf + k * (size_t)page, kept);
+              off += kept;
+              k = m;
+            }
             done += step;
           }
-          off += len;
           i = j;
         }
         a += count * (uint64_t)page;
@@ -1859,6 +1992,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   for (int i = 0; i < count; i++) {
     if (kill_after) kill(list[i], SIGKILL);
   }
+  if (kill_after) drop_file_cache(list, count);
   if (!kill_after) {
     vk_rebuild_asked();
     for (int i = 0; i < nseized; i++) ptrace(PTRACE_DETACH, seized[i], 0, 0);
@@ -2429,7 +2563,7 @@ static void find_worker_binders(void) {
   if (d) closedir(d);
   for (int i = 0; i < n; i++) {
     worker_binder_at[nworker_binders] = found[i];
-    worker_binders[nworker_binders++] = (int)syscall(SYS_fcntl, found[i], F_DUPFD_CLOEXEC, 3000);
+    worker_binders[nworker_binders++] = (int)syscall(SYS_fcntl, found[i], F_DUPFD_CLOEXEC, RESTORER_FD_BASE);
   }
 }
 
@@ -2458,7 +2592,7 @@ static void restore_fds(void) {
     long fd = -1;
     if (s->kind == FD_OBJ && s->obj >= 0 && objs[s->obj].kind == OBJ_DEV && strstr(objs[s->obj].path, "binder") &&
         next_binder < nworker_binders) {
-      fd = syscall(SYS_fcntl, worker_binders[next_binder++], F_DUPFD_CLOEXEC, 3000);
+      fd = syscall(SYS_fcntl, worker_binders[next_binder++], F_DUPFD_CLOEXEC, RESTORER_FD_BASE);
     } else if (s->kind == FD_OBJ && s->obj >= 0 && objs[s->obj].kind == OBJ_PIDFD) {
       fd = reopen_pidfd(objs[s->obj].pidfd_vpid);
       if (fd >= 0 && (s->status_flags & O_NONBLOCK)) syscall(SYS_fcntl, fd, F_SETFL, O_NONBLOCK);
@@ -2473,13 +2607,13 @@ static void restore_fds(void) {
         snprintf(self_fd, sizeof(self_fd), "/proc/self/fd/%d", src);
         long opened = syscall(SYS_openat, AT_FDCWD, self_fd, (s->status_flags & O_ACCMODE) | O_CLOEXEC, 0);
         if (opened >= 0) {
-          fd = syscall(SYS_fcntl, opened, F_DUPFD_CLOEXEC, 3000);
+          fd = syscall(SYS_fcntl, opened, F_DUPFD_CLOEXEC, RESTORER_FD_BASE);
           syscall(SYS_close, opened);
         }
       } else {
         fd = -1;
       }
-      if (fd < 0) fd = syscall(SYS_fcntl, src, F_DUPFD_CLOEXEC, 3000);
+      if (fd < 0) fd = syscall(SYS_fcntl, src, F_DUPFD_CLOEXEC, RESTORER_FD_BASE);
       if (fd >= 0 && (s->status_flags & O_NONBLOCK)) syscall(SYS_fcntl, fd, F_SETFL, O_NONBLOCK);
     } else if (s->kind == FD_FILE) {
       int flags = (s->status_flags & ~(O_CREAT | O_TRUNC | O_EXCL | O_NOCTTY)) | O_CLOEXEC;
@@ -2487,7 +2621,7 @@ static void restore_fds(void) {
       if (fd >= 0 && s->pos > 0) syscall(SYS_lseek, fd, s->pos, SEEK_SET);
     }
     if (fd < 0) fd = syscall(SYS_openat, AT_FDCWD, "/dev/null", O_RDWR | O_CLOEXEC, 0);
-    temp[i] = (int)syscall(SYS_fcntl, fd, F_DUPFD_CLOEXEC, 3000);
+    temp[i] = (int)syscall(SYS_fcntl, fd, F_DUPFD_CLOEXEC, RESTORER_FD_BASE);
     syscall(SYS_close, fd);
   }
   for (int i = 0; i < nfds; i++) {
@@ -2498,7 +2632,7 @@ static void restore_fds(void) {
 }
 
 static void close_others(void) {
-  for (int fd = 0; fd < OBJ_FD_BASE + 2 * MAX_OBJS; fd++) {
+  for (int fd = 0; fd < RESTORER_FD_BASE + MAX_FDS + 128; fd++) {
     if (fd == TRACE_FD || fd == PIDMAP_FD || fd == BARRIER_FD) continue;
     int mine = 0;
     for (int i = 0; i < nkept_binders && !mine; i++)
@@ -2677,7 +2811,11 @@ static void map_vma(const struct snap_vma *v, long fd, int data, uint64_t at) {
         v->obj >= 0 ? syscall(SYS_fcntl, obj_fd(v->obj), F_GETFD) : -1L);
   if (v->kind != VMA_FILE_SHARED)
     for (uint64_t r = v->run_first; r < v->run_first + v->run_count; r++)
-      read_pages(data, (void *)(uintptr_t)(runs[r].addr - v->start + at), runs[r].len, (off_t)runs[r].data_off);
+    {
+      void *to = (void *)(uintptr_t)(runs[r].addr - v->start + at);
+      read_pages(data, to, runs[r].len, (off_t)(runs[r].data_off & ~RUN_SWAPPED));
+      if (runs[r].data_off & RUN_SWAPPED) syscall(SYS_madvise, to, runs[r].len, MADV_PAGEOUT);
+    }
   if (v->kind != VMA_SHARED_OBJ && v->kind != VMA_FILE_SHARED && syscall(SYS_mprotect, at, len, v->prot) != 0)
     die("protect %llx %s", (unsigned long long)v->start, v->path);
 }
@@ -2752,13 +2890,13 @@ static void restore_in_place(int index) {
   char name[64];
   snprintf(name, sizeof(name), "p%d.pages", p->vpid);
   int data = open_in(snapdir, name);
-  data = (int)syscall(SYS_fcntl, data, F_DUPFD_CLOEXEC, 4000);
+  data = (int)syscall(SYS_fcntl, data, F_DUPFD_CLOEXEC, RESTORER_FD_BASE + MAX_FDS + 32);
   if (!getenv("DDSNAP_NO_DIRECT")) {
     char direct[PATH_LEN + 64];
     snprintf(direct, sizeof(direct), "%s/%s", snapdir, name);
     long d = syscall(SYS_openat, AT_FDCWD, direct, O_RDONLY | O_CLOEXEC | O_DIRECT, 0);
     if (d >= 0) {
-      pages_in_direct = (int)syscall(SYS_fcntl, d, F_DUPFD_CLOEXEC, 4001);
+      pages_in_direct = (int)syscall(SYS_fcntl, d, F_DUPFD_CLOEXEC, RESTORER_FD_BASE + MAX_FDS + 64);
       syscall(SYS_close, d);
     }
   }
@@ -2792,7 +2930,7 @@ static void restore_in_place(int index) {
           for (uint64_t r = v->run_first; buf && r < v->run_first + v->run_count; r++)
             for (uint64_t done = 0; done < runs[r].len;) {
               size_t step = runs[r].len - done > (1u << 20) ? (1u << 20) : runs[r].len - done;
-              read_all(data, buf, step, (off_t)(runs[r].data_off + done));
+              read_all(data, buf, step, (off_t)((runs[r].data_off & ~RUN_SWAPPED) + done));
               syscall(SYS_pwrite64, fd, buf, step, (long)(v->offset + runs[r].addr - v->start + done));
               done += step;
             }
@@ -2861,8 +2999,6 @@ static void restore_in_place(int index) {
     if (sig == SIGKILL || sig == SIGSTOP) continue;
     syscall(SYS_rt_sigaction, sig, &p->act[sig], NULL, 8);
   }
-  for (int r = 0; r < RLIM_NLIMITS; r++)
-    if (p->limits_read & (1u << r)) syscall(SYS_prlimit64, 0, r, &p->limits[r], NULL);
   syscall(SYS_umask, p->umask_value);
   if (p->cwd[0]) syscall(SYS_chdir, p->cwd);
   int main_index = 0;
@@ -2873,6 +3009,9 @@ static void restore_in_place(int index) {
   restore_fds();
   restore_epolls(index);
   close_others();
+  // after the descriptors: the restorer's own sit above a limit the process may have lowered
+  for (int r = 0; r < RLIM_NLIMITS; r++)
+    if (p->limits_read & (1u << r)) syscall(SYS_prlimit64, 0, r, &p->limits[r], NULL);
   if (p->vk_control) {
     // the shim's control thread rebuilds the GPU state once the process runs again
     volatile int32_t *ctl = (volatile int32_t *)(uintptr_t)p->vk_control;
@@ -3011,7 +3150,8 @@ static void broker_reply(int conn, int fd) {
 // Pipes whose reader stayed out of the set (the session log's writer): their read ends, which the broker
 // copies to the new session's log (DD_LOG) or this process's output, so writers neither block on a full
 // pipe nor die of SIGPIPE.
-static int orphan_pipes[64];
+#define MAX_ORPHANS 1024
+static int orphan_pipes[MAX_ORPHANS];
 static int norphans, orphan_out = 1;
 
 static int keep_orphan_pipes(void) {
@@ -3021,22 +3161,27 @@ static int keep_orphan_pipes(void) {
     if (fd >= 0) orphan_out = fd;
   }
   char *read_by = xcalloc((size_t)set.nobjs + 1, 1);
+  int32_t *written_by = xcalloc((size_t)set.nobjs + 1, sizeof(int32_t));
   for (int i = 0; i < set.nprocs; i++) {
     load_proc(i);
     for (int f = 0; f < nfds; f++)
       if (fds[f].kind == FD_OBJ && objs[fds[f].obj].kind == OBJ_PIPE && (fds[f].status_flags & O_ACCMODE) != O_WRONLY)
         read_by[fds[f].obj] = 1;
+      else if (fds[f].kind == FD_OBJ && objs[fds[f].obj].kind == OBJ_PIPE && written_by[fds[f].obj] == 0)
+        written_by[fds[f].obj] = procs[i].vpid;
     free(vmas);
     free(runs);
   }
-  for (int i = 0; i < set.nobjs && norphans < 64; i++) {
+  for (int i = 0; i < set.nobjs && norphans < MAX_ORPHANS; i++) {
     if (objs[i].kind != OBJ_PIPE || read_by[i]) continue;
     int fd = (int)syscall(SYS_fcntl, obj_fd(i), F_DUPFD_CLOEXEC, 3);
     if (fd < 0) continue;
     syscall(SYS_fcntl, fd, F_SETFL, O_NONBLOCK);
+    if (norphans < 16) say("restore: pipe %d has no reader in the set; process %d writes it", i, written_by[i]);
     orphan_pipes[norphans++] = fd;
   }
   free(read_by);
+  free(written_by);
   return norphans;
 }
 
@@ -3063,7 +3208,7 @@ static void broker_run(int ls, int rootfd) {
   static struct { uint64_t ino; int conn, gpu; } asks[4096];
   int noffers = 0, nasks = 0, quiet = 0, finished = 0, gpu_waiting = 0;
   while (rootfd >= 0 || quiet < 5 || nasks > 0) {
-    struct pollfd pfd[2 + 64] = {{ls, POLLIN, 0}, {rootfd, POLLIN, 0}};
+    struct pollfd pfd[2 + MAX_ORPHANS] = {{ls, POLLIN, 0}, {rootfd, POLLIN, 0}};
     for (int i = 0; i < norphans; i++) pfd[2 + i] = (struct pollfd){orphan_pipes[i], POLLIN, 0};
     int ready = poll(pfd, (nfds_t)(2 + norphans), 1000);
     if (rootfd >= 0 && (pfd[1].revents & POLLIN)) break;  // the session ended

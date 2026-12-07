@@ -377,7 +377,8 @@ struct obj_state {
   void *mapped;            // device memory: where the application has it mapped
   uint64_t map_offset, map_size, alloc_size;
   uint32_t type_index;
-  void *saved;             // device memory: its contents at the checkpoint
+  void *saved;             // device memory: its contents at the checkpoint, when they could not be staged
+  uint64_t saved_at;       // device memory: where the staging file has them, plus one
   int64_t status;          // fences and events: signaled; timeline semaphores: value
   int sem_signaled;
   struct shim_rec *cb_first, *cb_last;  // command buffers: commands since begin
@@ -408,6 +409,109 @@ struct sent {
 };
 static struct sent *stab;
 static size_t scap, scount;
+
+/* ------------------------------------------------- checkpoint staging */
+
+// Device memory copied at a checkpoint goes to a file, past the page cache. Held in the process instead, a
+// game's gigabyte of buffers exists twice while it is saved, and a device's low-memory killer ends the session.
+#define STAGE_BLOCK (4u << 20)
+static int stage_fd = -1;
+static uint64_t stage_end;
+static void *stage_buf;
+
+static void stage_open(void) {
+  if (stage_fd >= 0) close(stage_fd);
+  stage_fd = -1;
+  stage_end = 0;
+  int fd = -1;
+  const char *dir = getenv("DD_VKSHIM_STAGE");
+  if (dir && *dir) {
+    char path[512];
+    mkdir(dir, 0700);
+    snprintf(path, sizeof(path), "%s/%d.bin", dir, (int)getpid());
+    fd = open(path, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC | O_DIRECT, 0600);
+    if (fd < 0) fd = open(path, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+  }
+  if (fd < 0) fd = memfd_create("vkshim-stage", MFD_CLOEXEC);
+  if (fd < 0) return;
+  stage_fd = fcntl(fd, F_DUPFD_CLOEXEC, 600);  // out of the way of programs that hand out low descriptors
+  if (stage_fd >= 0) close(fd);
+  else stage_fd = fd;
+  if (!stage_buf && posix_memalign(&stage_buf, 4096, STAGE_BLOCK) != 0) stage_buf = NULL;
+}
+
+// Returns where the bytes went plus one, 0 when they were not written.
+static uint64_t stage_write(const void *src, uint64_t len) {
+  if (stage_fd < 0 || !stage_buf) return 0;
+  uint64_t at = stage_end;
+  for (uint64_t done = 0; done < len;) {
+    uint64_t n = len - done < STAGE_BLOCK ? len - done : STAGE_BLOCK;
+    uint64_t padded = (n + 4095) & ~4095ULL;
+    memcpy(stage_buf, (const char *)src + done, n);
+    if (padded > n) memset((char *)stage_buf + n, 0, padded - n);
+    if (pwrite(stage_fd, stage_buf, padded, (off_t)(at + done)) != (ssize_t)padded) return 0;
+    done += n;
+  }
+  stage_end = at + ((len + 4095) & ~4095ULL);
+  return at + 1;
+}
+
+// Buffers filled again faster than the kernel frees memory for them read as critical pressure to a device's
+// low-memory killer: reading waits, briefly, while almost nothing is free.
+static void stage_pace(uint64_t bytes) {
+  static uint64_t since;
+  since += bytes;
+  if (since < (16u << 20)) return;
+  since = 0;
+  for (int i = 0; i < 50; i++) {
+    char text[192];
+    int fd = open("/proc/meminfo", O_RDONLY | O_CLOEXEC);
+    ssize_t n = fd < 0 ? -1 : read(fd, text, sizeof(text) - 1);
+    if (fd >= 0) close(fd);
+    if (n <= 0) return;
+    text[n] = 0;
+    const char *free_at = strstr(text, "MemFree:");
+    if (!free_at || atol(free_at + 8) >= 128 * 1024) return;
+    usleep(5000);
+  }
+}
+
+static int stage_read(uint64_t at, void *dst, uint64_t len) {
+  if (stage_fd < 0 || !stage_buf) return -1;
+  for (uint64_t done = 0; done < len;) {
+    stage_pace(STAGE_BLOCK);
+    uint64_t base = (at + done) & ~4095ULL, head = at + done - base;
+    uint64_t n = len - done < STAGE_BLOCK - head ? len - done : STAGE_BLOCK - head;
+    uint64_t span = (head + n + 4095) & ~4095ULL;
+    if (pread(stage_fd, stage_buf, span, (off_t)base) < (ssize_t)(head + n)) return -1;
+    memcpy((char *)dst + done, (char *)stage_buf + head, n);
+    done += n;
+  }
+  return 0;
+}
+
+// The checkpoint's copy of one allocation: staged, or kept in the process when staging failed.
+static void saved_keep(struct obj_state *st, const void *src) {
+  st->saved_at = stage_write(src, st->alloc_size);
+  if (st->saved_at) return;
+  st->saved = malloc(st->alloc_size ? st->alloc_size : 1);
+  if (st->saved) memcpy(st->saved, src, st->alloc_size);
+}
+
+static int saved_has(const struct obj_state *st) { return st->saved_at || st->saved; }
+
+static int saved_read(const struct obj_state *st, uint64_t offset, void *dst, uint64_t len) {
+  if (st->saved_at) return stage_read(st->saved_at - 1 + offset, dst, len);
+  if (!st->saved) return -1;
+  memcpy(dst, (char *)st->saved + offset, len);
+  return 0;
+}
+
+static void saved_drop(struct obj_state *st) {
+  free(st->saved);
+  st->saved = NULL;
+  st->saved_at = 0;
+}
 
 static struct obj_state *state_get(uint64_t h, int create) {
   if (!h) return NULL;
@@ -1173,30 +1277,35 @@ static int checkpoint(void) {
   }
   pthread_mutex_lock(&recs_lock);
   uint64_t saved_bytes = 0, read_bytes = 0, staged_bytes = 0;
+  stage_open();
   for (struct shim_rec *r = recs_head; r; r = r->next) {
     if (is_type(r, VK_OBJECT_TYPE_DEVICE_MEMORY) && r->made[0].live && !state_get(r->made[0].handle, 1)->host_import) {
       struct obj_state *st = state_get(r->made[0].handle, 1);
-      st->saved = malloc(st->alloc_size ? st->alloc_size : 1);
+      saved_drop(st);
       if (st->mapped && st->map_offset == 0 && (st->map_size == VK_WHOLE_SIZE || st->map_size >= st->alloc_size)) {
         // Mapped memory stays mapped and alive: threads outside Vulkan calls may still write to it until the
         // process is stopped.
-        memcpy(st->saved, st->mapped, st->alloc_size);
+        saved_keep(st, st->mapped);
       } else {
         // The GPU's memory is the CPU's here: a mapping reads it without queueing behind other work.
         void *p = NULL;
         VkDevice dev = (VkDevice)(uintptr_t)r->owner;
         VkDeviceMemory mem = (VkDeviceMemory)(uintptr_t)r->made[0].handle;
         if (!st->mapped && down.vkMapMemory(dev, mem, 0, VK_WHOLE_SIZE, 0, &p) == VK_SUCCESS && p) {
-          memcpy(st->saved, p, st->alloc_size);
+          saved_keep(st, p);
           down.vkUnmapMemory(dev, mem);
           read_bytes += st->alloc_size;
         } else {
           struct helper h;
-          if (helper_open(&h, r->owner) == 0) {
-            if (memory_copy(&h, mem, st->alloc_size, st->saved, 0) != 0)
+          void *copy = malloc(st->alloc_size ? st->alloc_size : 1);
+          if (copy && helper_open(&h, r->owner) == 0) {
+            if (memory_copy(&h, mem, st->alloc_size, copy, 0) != 0)
               shim_log("memory %llx not read back", (unsigned long long)r->made[0].handle);
+            else
+              saved_keep(st, copy);
             helper_close(&h);
           }
+          free(copy);
           staged_bytes += st->alloc_size;
         }
         // Reading a buffer makes the driver back all of it with pages that cannot move; with every buffer
@@ -1598,17 +1707,19 @@ static int restore_memory(struct shim_rec *r) {
   int host = (hp.props.memoryTypes[st->type_index].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0;
   // The mapped range is put back in place first; the writes go through the new mapping below.
   if (st->mapped) host = 0;
-  if (st->saved && !st->mapped) {
-    if (host) {
-      void *p = NULL;
-      down.vkMapMemory(dev, mem, 0, VK_WHOLE_SIZE, 0, &p);
-      memcpy(p, st->saved, st->alloc_size);
+  if (saved_has(st) && !st->mapped) {
+    void *p = NULL;
+    if (host && down.vkMapMemory(dev, mem, 0, VK_WHOLE_SIZE, 0, &p) == VK_SUCCESS && p) {
+      if (saved_read(st, 0, p, st->alloc_size) != 0)
+        shim_log("memory %llx: its saved contents could not be read", (unsigned long long)h);
       down.vkUnmapMemory(dev, mem);
-    } else if (memory_copy(&hp, mem, st->alloc_size, st->saved, 1) != 0) {
-      shim_log("memory %llx not written back", (unsigned long long)h);
+    } else {
+      void *copy = malloc(st->alloc_size ? st->alloc_size : 1);
+      if (!copy || saved_read(st, 0, copy, st->alloc_size) != 0 || memory_copy(&hp, mem, st->alloc_size, copy, 1) != 0)
+        shim_log("memory %llx not written back", (unsigned long long)h);
+      free(copy);
     }
-    free(st->saved);
-    st->saved = NULL;
+    saved_drop(st);
   }
   int ok = 0;
   if (st->host_import) {
@@ -1638,16 +1749,16 @@ static int restore_memory(struct shim_rec *r) {
     if (res != VK_SUCCESS || p != st->mapped) {
       shim_log("memory %llx mapped at %p instead of %p (%d)", (unsigned long long)h, p, st->mapped, res);
       ok = -1;
-    } else if (st->saved) {
+    } else if (saved_has(st)) {
       // the shim's own copy: a kernel that maps buffers through the device lets nothing outside the process
       // read them, and the restore's copy of the range is then zeros
-      memcpy(p, (char *)st->saved + st->map_offset, len);
+      if (saved_read(st, st->map_offset, p, len) != 0)
+        shim_log("memory %llx: its saved contents could not be read", (unsigned long long)h);
     } else if (now) {
       memcpy(p, now, len);
     }
     free(now);
-    free(st->saved);
-    st->saved = NULL;
+    saved_drop(st);
   }
   helper_close(&hp);
   return ok;

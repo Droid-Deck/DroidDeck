@@ -22,6 +22,9 @@ object SessionSnapshots {
     private const val PROGRESS = "ddsnap: progress "
     private const val FRAME = "frame.jpg"
 
+    /** Where the Vulkan shim of each process keeps the GPU memory it copied for the saved session. */
+    private const val STAGE = "vk"
+
     data class Saved(val savedAt: Long, val spawnSession: Int, val gameId: String?, val gameTitle: String?, val bytes: Long, val frame: File?)
 
     /** The session's last picture (JPEG), set before a save is asked for; the save keeps it beside the snapshot. */
@@ -54,6 +57,7 @@ object SessionSnapshots {
         val dir = hostDir(context)
         File(dir, NAME).deleteRecursively()
         File(dir, "$NAME.new").deleteRecursively()
+        File(dir, STAGE).deleteRecursively()
         Log.i(TAG, "saved session deleted")
     }
 
@@ -70,6 +74,7 @@ object SessionSnapshots {
         val argv = mutableListOf("/usr/local/bin/ddsnap", "dump", "$GUEST_DIR/$NAME.new", "--kill", "--session")
         if (root > 0) argv += listOf("--root", root.toString())
         val started = System.nanoTime()
+        val startedAt = System.currentTimeMillis()
         val process = try {
             NativeGuest.builder(rootfs, "/", argv, linkedMapOf("DDSNAP_VERBOSE" to "1"), emptyList())
                 .redirectErrorStream(true).start()
@@ -113,6 +118,7 @@ object SessionSnapshots {
         val current = File(base, NAME)
         current.deleteRecursively()
         if (!fresh.renameTo(current)) return "the snapshot could not be put in place"
+        File(base, STAGE).listFiles()?.filter { it.lastModified() < startedAt - 60_000 }?.forEach { it.delete() }
         Log.i(TAG, "session saved in $ms ms: ${bytes / (1024 * 1024)} MiB")
         return null
     }
