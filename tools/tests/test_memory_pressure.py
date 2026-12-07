@@ -81,7 +81,7 @@ class MemoryPressureTest(unittest.TestCase):
                 self.sample(zram=(512, 0), other=(0, 0)) + 'dd_memory_read; echo $((_dd_swap_room / 1024))\n' +
                 self.sample(zram=(0, 0), other=(4096, 1024)) + f'rm {self.root}/swaps\n' +
                 'dd_memory_read; echo $((_dd_swap_room / 1024))\n')
-        self.assertEqual(['4352', '-256', '-128', '384', '2560'], self.run_policy(body))
+        self.assertEqual(['2662', '-1945', '-128', '307', '1433'], self.run_policy(body))
 
     def test_memory_read_back_from_swap_is_remembered_for_half_a_minute(self):
         body = '_dd_page_kb=4\n' + ''.join(
@@ -214,8 +214,8 @@ _dd_pids=(10 20) _dd_client=(10 20) _dd_game=1 _dd_focus=0 _dd_saving=500
 
     def test_trims_stop_at_the_room_zram_has(self):
         self.assertEqual(['trim:2:100:10 20', 'step:memory: available 800 MB and zRAM has no room left'], self.relieve(
-            self.sample(available=800, zram=(6144, 5276)) + 'relieve 800\n' +
-            self.sample(available=800, zram=(6144, 5400)) + 'relieve 800\nNOW=30; relieve 800\n'))
+            self.sample(available=800, zram=(6144, 3586)) + 'relieve 800\n' +
+            self.sample(available=800, zram=(6144, 3710)) + 'relieve 800\nNOW=30; relieve 800\n'))
 
     def test_small_trims_are_not_logged(self):
         self.assertEqual(['step:memory: available 1000 MB, falling 30 MB/s, compressed 20 MB of the client and 0 MB of the session'],

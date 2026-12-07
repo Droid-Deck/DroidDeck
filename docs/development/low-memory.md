@@ -15,7 +15,7 @@ Each pass reads four things:
 - Memory stall: the change in the `some` total of `/proc/pressure/memory`, as a percentage of
   the time between passes. A missing PSI file reads as no stall.
 - zRAM room and saving: free space on the zRAM swap devices in `/proc/swaps` after a reserve
-  of one eighth of zRAM (at least 128 MiB), and the measured saving per compressed byte from
+  of two fifths of zRAM (at least 128 MiB), and the measured saving per compressed byte from
   `/sys/block/zram0/mm_stat` (bounded to 1.2:1–6:1, 2.5:1 before 64 MiB has been stored).
   Disk swap is not counted as room: paging to storage is what causes long stalls.
 
@@ -130,6 +130,16 @@ five seconds:
 
 No root settings, swap sizes, compression algorithms, Android process priorities or
 game-specific settings are changed.
+
+## Why two fifths of zRAM stays free
+
+Some device makers' memory managers judge pressure by the share of swap that is free, not by
+available RAM. One measured on a 16 GB phone (Android 17) treats under 30.5% free swap as
+critical (35% on 4 GB models) and then kills the largest app process outright: Android records
+`ApplicationExitInfo` reason `OTHER KILLS BY SYSTEM`, subreason `KILL PID`, and the game dies with
+`SIGKILL` while RAM is still available. With a reserve of one eighth, compressing the client took
+free swap to 21% during a load and the 2 GiB game process was killed. A reserve of two fifths
+keeps every such line out of reach and still leaves three fifths of zRAM for the client.
 
 ## Measurements behind the levels
 

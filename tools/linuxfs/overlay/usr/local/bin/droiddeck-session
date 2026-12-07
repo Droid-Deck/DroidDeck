@@ -1033,7 +1033,7 @@ case $mode in
             _total=$((_total + _size)) _room=$((_room + _size - _used))
           done 2>/dev/null < /proc/swaps
           [ "$_listed" = 1 ] || _total=$_swap_total _room=$_swap_free
-          _dd_swap_room=$((_total / 8))
+          _dd_swap_room=$((_total / 5 * 2))
           [ "$_dd_swap_room" -ge $((128 * 1024)) ] || _dd_swap_room=$((128 * 1024))
           _dd_swap_room=$((_room - _dd_swap_room))
           _dd_saving=600
