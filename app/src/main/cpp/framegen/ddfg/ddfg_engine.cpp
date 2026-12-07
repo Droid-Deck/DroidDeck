@@ -100,7 +100,7 @@ bool Engine::init(const VkTable& table, VkPhysicalDevice phys, VkDevice dev,
     return true;
 }
 
-void Engine::configure(uint32_t multiplier, uint32_t targetFps, float refreshHz, int model, int perfPreset, float flowScale) {
+bool Engine::configure(uint32_t multiplier, uint32_t targetFps, float refreshHz, int model, int perfPreset, float flowScale) {
     Config requested = cfg_;
     requested.enabled = true;
     requested.multiplier = (int)std::max<uint32_t>(2, multiplier);
@@ -124,7 +124,7 @@ void Engine::configure(uint32_t multiplier, uint32_t targetFps, float refreshHz,
         pendingFrameBudgetMs_ = candidateBudgetMs;
         configPending_ = true;
         DDFG_LOGE("configure failed; retaining requested configuration for retry (active preset=%d)", previousActivePreset);
-        return;
+        return false;
     }
 
     cfg_ = requested;
@@ -132,6 +132,7 @@ void Engine::configure(uint32_t multiplier, uint32_t targetFps, float refreshHz,
     if (requested.perfPreset == 3) frameBudgetMs_ = candidateBudgetMs;
     configPending_ = false;
     DDFG_LOGI("configured preset=%d (requested=%d)", activePreset_, requested.perfPreset);
+    return true;
 }
 
 bool Engine::prepare(uint32_t w, uint32_t h, VkFormat fmt) {
