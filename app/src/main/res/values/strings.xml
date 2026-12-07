@@ -86,7 +86,7 @@
     <string name="frame_gen_gpu_priority">GPU priority</string>
     <string name="frame_gen_gpu_priority_hint">Raises the compositor\'s GPU priority above the game\'s. May help frame generation performance. Applies after DroidDeck restarts.</string>
     <string name="frame_gen_gpu_priority_restart">Restart DroidDeck to apply the new GPU priority.</string>
-    <string name="frame_gen_gpu_priority_restart_blocked">Stop the running session, then restart DroidDeck to apply the new GPU priority.</string>
+    <string name="frame_gen_gpu_priority_restart_session">Restart DroidDeck to apply the new GPU priority. This ends the running session.</string>
     <string name="lsfg_problem_failed">LSFG could not prepare its shaders from Lossless.dll</string>
     <string name="lsfg_npu_title">Use the NPU</string>
     <string name="lsfg_npu_hint">Moves LSFG\'s motion work from the GPU to the NPU. Adds one frame of delay.</string>

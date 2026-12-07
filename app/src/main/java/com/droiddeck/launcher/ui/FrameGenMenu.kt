@@ -339,20 +339,19 @@ internal fun FrameGenMenu(
     }
 }
 
-// The live compositor device still has the other GPU priority: offer the restart, as the display driver does, and only
-// when no session runs (a restart would end it).
+// The live compositor device still has the other GPU priority: offer the restart, as the display driver does. In a
+// session the button ends it first (the text says so).
 @Composable
 private fun GpuPriorityRestart(sessionHost: MenuHost?) {
     val context = LocalContext.current
-    val canRestart = !SessionState.running
     Text(
-        stringResource(if (canRestart) R.string.frame_gen_gpu_priority_restart else R.string.frame_gen_gpu_priority_restart_blocked),
+        stringResource(if (SessionState.running) R.string.frame_gen_gpu_priority_restart_session else R.string.frame_gen_gpu_priority_restart),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.primary,
         modifier = Modifier.fillMaxWidth().padding(start = 4.dp, top = 4.dp),
     )
     val activity = context.findActivity()
-    if (canRestart && activity != null) {
+    if (activity != null) {
         val restart = { FrameGen.restartToApply(activity) }
         OutlinedButton(
             onClick = restart,
