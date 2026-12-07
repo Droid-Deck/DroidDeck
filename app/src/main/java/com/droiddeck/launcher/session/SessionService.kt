@@ -47,6 +47,7 @@ import com.droiddeck.launcher.input.SteamControllerBle
 import com.droiddeck.launcher.runtime.BwrapSpawner
 import com.droiddeck.launcher.runtime.LinuxNetworkLinkComponent
 import com.droiddeck.launcher.runtime.LinuxRuntime
+import com.droiddeck.launcher.runtime.NativeGuest
 import com.droiddeck.launcher.runtime.ProotFastPath
 import com.droiddeck.launcher.runtime.UserApps
 import com.droiddeck.launcher.wayland.WaylandCompositor
@@ -394,8 +395,10 @@ class SessionService : Service() {
         SessionState.program = intent?.getStringExtra(EXTRA_PROGRAM)
         SessionState.programArgs = intent?.getStringArrayExtra(EXTRA_PROGRAM_ARGS)?.toList().orEmpty()
         SessionState.steamUi = intent?.getStringExtra(EXTRA_STEAM_UI)
-        SessionState.steamUrl = intent?.getStringExtra(EXTRA_STEAM_URL)
-        val steamUrlGameId = SessionState.steamUrl
+        val launchSteamUrl = intent?.getStringExtra(EXTRA_STEAM_URL)
+        val frontendSteamGame = intent?.getBooleanExtra(EXTRA_FRONTEND_STEAM_GAME, false) == true
+        SessionState.steamUrl = launchSteamUrl
+        val steamUrlGameId = launchSteamUrl
             ?.let { url ->
                 when {
                     url.startsWith(GAME_URL_PREFIX) ->
@@ -417,13 +420,20 @@ class SessionService : Service() {
             SessionPrefs.screenEffectsProfileId(SessionState.mode, resolvedGameId, SessionState.program),
         )
         com.droiddeck.launcher.stores.battlenet.BattleNetClient.clearRequests(LinuxRuntime.sessionRoot(this))
+        QuestSteamVrLaunch.clearRequest(this)
         val gen = synchronized(SessionState.startLock) {
             synchronized(stopLock) {
                 SessionState.steamClientArch = null
+                SessionState.gameZoom = 1.0f
                 SessionState.running = true
                 ++sessionGen
             }
         }
+        val trimGen = gen
+        PageCacheTrim.start(
+            roots = { listOfNotNull(File(filesDir, "linuxfs"), GameStorage.effective(applicationContext)?.let { File(it.path) }).filter(File::isDirectory) },
+            alive = { SessionState.running && sessionGen == trimGen },
+        )
         if (SessionState.stopRequested) {
             stopSession(0)
             return START_NOT_STICKY
@@ -445,7 +455,7 @@ class SessionService : Service() {
         Thread({
             OrphanReaper.reap("session starting")
             ProtonExtras.awaitReplacement(120_000)
-            runSession(gen)
+            runSession(gen, launchSteamUrl, frontendSteamGame)
         }, "session-start").start()
         return START_NOT_STICKY
     }
@@ -498,7 +508,7 @@ class SessionService : Service() {
     }
 
 
-    private fun runSession(gen: Int) {
+    private fun runSession(gen: Int, launchSteamUrl: String?, frontendSteamGame: Boolean) {
         SessionPrefs.ensurePowerVrAutoDriversAfterGpuQuery(this)
         if (!com.droiddeck.launcher.core.DeviceSupport.adreno()) {
             com.droiddeck.launcher.gpu.VulkanInfo.query()["api"]?.let { SessionPrefs.setHostVulkanApi(this, it) }
@@ -553,9 +563,11 @@ class SessionService : Service() {
                 return
             }
         }
-        val agentEnvironment = runCatching { com.droiddeck.launcher.agent.AgentEnv.beginSession(this) }
+        val nextAgentEnvironment = runCatching { com.droiddeck.launcher.agent.AgentEnv.beginSession(this) }
             .onFailure { Log.w(TAG, "agent environment skipped", it) }
-            .getOrDefault(emptyList())
+        val agentEnvironment = nextAgentEnvironment.getOrDefault(emptyList())
+        val customEnvironment = extraEnv()
+        val lseEmu = (customEnvironment + agentEnvironment).lastOrNull { it.startsWith("LSE_EMU=") }?.substringAfter('=')
         try {
             if (systemVulkan) {
                 SystemVulkanDriver.prepare(this)
@@ -565,7 +577,7 @@ class SessionService : Service() {
                 }
                 pruneSystemVulkanRuntime()
             }
-            SessionFiles.stage(this, root, startsSession = true)
+            SessionFiles.stage(this, root, startsSession = true, lseEmu = lseEmu)
         } catch (error: Exception) {
             Log.e(TAG, "Could not prepare the session graphics runtime", error)
             failSession(gen, "GRAPHICS_RUNTIME_FAILED", getString(R.string.session_graphics_runtime_failed), -1)
@@ -612,6 +624,9 @@ class SessionService : Service() {
         val size = SessionState.outputSize
         val guest = ArrayList<String>()
         val steamHere = SessionState.mode == MODE_STEAM || SessionState.mode == MODE_DESKTOP
+        runCatching { SessionEvents.step("components-xbox") { XboxBackCompatComponents.ensure(this) } }
+            .onSuccess { if (it != null) Log.i(TAG, it) }
+            .onFailure { Log.w(TAG, "original Xbox components", it) }
         runCatching { SessionEvents.step("components-republish") { ComponentsManager.republish(this) } }
             .onSuccess { if (it) Log.i(TAG, "component selections published for the installed Proton builds") }
             .onFailure { Log.w(TAG, "component selections", it) }
@@ -621,7 +636,7 @@ class SessionService : Service() {
                 .onFailure { Log.w(TAG, "forced components", it) }
         }
         try {
-            SessionEvents.step("client-environment") { addClientEnvironment(guest, steamHere, agentEnvironment) }
+            SessionEvents.step("client-environment") { addClientEnvironment(guest, steamHere, agentEnvironment, customEnvironment) }
         } catch (e: IllegalStateException) {
             Log.e(TAG, "Could not resolve the selected Linux Vulkan driver", e)
             failSession(gen, "VULKAN_DRIVER_UNAVAILABLE", e.message ?: "Selected Linux Vulkan driver is unavailable", -1)
@@ -659,7 +674,7 @@ class SessionService : Service() {
             Log.i(TAG, "game resolution: ${w}x$h on a ${size.first}x${size.second} output")
         }
         if (SessionState.followScreen || size.first < size.second ||
-            SessionPrefs.orientation(this) == android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER)
+            SessionPrefs.orientation(this, SessionState.mode) == android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER)
             guest.add("DD_FOLLOW_OUTPUT=1")
         if (SessionState.hdr) {
             guest.add("DD_HDR=1")
@@ -669,6 +684,8 @@ class SessionService : Service() {
         guest.add("DROIDDECK_WSI_BYPASS_CHECK_MS=100")
         guest.add("WINE_OFFSCREEN_CHECK_MS=100")
         guest.add("DD_REFRESH=" + Math.round(SessionState.refreshHz))
+        guest.add("DD_DEVICE_NAME=" + android.os.Build.MODEL)
+        com.droiddeck.launcher.gpu.SocNames.plainName().takeIf { it.isNotEmpty() }?.let { guest.add("DD_SOC_NAME=$it") }
         guest.add("DD_LOG=" + sessionLog.path)
         guest.add("DD_DEBUG_DIR=" + sessionDir.path)
         if (EnhancedDiagnostics.isActive(this, sessionDir)) guest.add("DROIDDECK_ENHANCED_DIAGNOSTICS=1")
@@ -691,18 +708,48 @@ class SessionService : Service() {
                 .onFailure { Log.w(TAG, "Epic install directory setup failed", it) }
         }
         if (steamHere || noSteamGame) {
-            val added = SessionEvents.step("added-games-scan") { com.droiddeck.launcher.frontend.AddedGames.scan(this) }
-            val listing = SessionEvents.step("added-games-listing") { com.droiddeck.launcher.frontend.AddedGames.writeListing(this, added) }
+            val listing = if (steamHere) SessionEvents.step("added-games-listing") { com.droiddeck.launcher.frontend.AddedGamesPublisher.sessionListing(this) } else {
+                val added = SessionEvents.step("added-games-scan") { com.droiddeck.launcher.frontend.AddedGames.scan(this) }
+                com.droiddeck.launcher.frontend.AddedGamesPublisher.log(added)
+                SessionEvents.step("added-games-listing") { com.droiddeck.launcher.frontend.AddedGames.writeListing(this, added) }
+            }
             guest.add("DD_ADDED_GAMES=" + listing.path)
-            if (OfflineMode.enabled(this)) guest.add("DD_STEAM_OFFLINE=1")
+            if (OfflineMode.active(this)) guest.add("DD_STEAM_OFFLINE=1")
             if (com.droiddeck.launcher.gpu.Lossless.owned(this)) guest.add("DD_LOSSLESS_OWNED=1")
-            if (added.isNotEmpty()) Log.i(TAG, "added games: " + added.joinToString { "${it.name} (${it.exe.name})" })
         }
         guest.add("DD_LAUNCH_DIR=" + sessionRoot.path)
+        // this session's worker number: the shared field may be a newer session's by the time it is used
+        var ownWorkers = 0
+        if (com.droiddeck.launcher.runtime.GuestWorkers.enabled(this)) {
+            val fenceWorker = com.droiddeck.launcher.runtime.FrameAcquireWorkerProbe
+            val preparedFence = if (steamHere && !systemVulkan && !VenusComponent.wanted(this) &&
+                SessionPrefs.zeroCopy(this, MODE_STEAM) && SessionPrefs.producerAcquireFences(this) &&
+                nextAgentEnvironment.isSuccess && fenceWorker.validEnvironment(agentEnvironment, customEnvironment)
+            ) fenceWorker.prepare(this, launchSteamUrl, frontendSteamGame) else null
+            var fenceArmed = false
+            // Under the lock a stop takes its number with: a stop either comes first (and this session
+            // starts no workers) or owns them
+            ownWorkers = synchronized(stopLock) {
+                if (gen != sessionGen || !SessionState.running) 0
+                else com.droiddeck.launcher.runtime.GuestWorkers.serve(this).also {
+                    guestWorkerSession = it
+                    if (preparedFence != null) fenceArmed = fenceWorker.arm(it, preparedFence)
+                }
+            }
+            if (ownWorkers > 0) {
+                guest.add("DD_SPAWN=" + com.droiddeck.launcher.runtime.GuestWorkers.socketName(this))
+                guest.add("DD_SPAWN_SESSION=$ownWorkers")
+                if (fenceArmed) {
+                    guest.add(fenceWorker.GAMESCOPE_ENABLE)
+                    guest.add(fenceWorker.GAME_ENABLE)
+                }
+            }
+        }
         // Proton builds up to 11.12 report X11 text fields under this name.
         guest.add("BL_LAUNCH_DIR=" + sessionRoot.path)
         GameStorage.effective(this)?.let { guest.add("DD_LIBRARY_LABEL=" + it.label.replace('"', ' ')) }
         if (SessionState.mode == MODE_STEAM && SessionState.steamUi == "desktop") guest.add("DD_STEAM_UI=desktop")
+        if (SessionPrefs.desktopAsUser(this)) guest.add("DD_DESKTOP_USER=1")
         // Detailed graphics logs: per-game logs and the guest's Vulkan summary (a GPU that is not
         // an Adreno, or Setup's switch), and graphics-report.txt for every session.
         if (GraphicsReport.detailed(this)) guest.add("DD_GAME_LOGS=1")
@@ -717,7 +764,7 @@ class SessionService : Service() {
         val desktopGuest = ArrayList(guest)
         guest.add(LinuxRuntime.SESSION_SCRIPT)
         guest.add(SessionState.mode)
-        if (SessionState.mode == MODE_STEAM) SessionState.steamUrl?.takeIf { it.startsWith("steam://") }?.let {
+        if (SessionState.mode == MODE_STEAM) launchSteamUrl?.takeIf { it.startsWith("steam://") }?.let {
             guest.add(it)
             Log.i(TAG, "steam: handing the client $it")
         }
@@ -737,14 +784,16 @@ class SessionService : Service() {
 
         SessionEvents.step("shm-clear") { FileUtils.clear(File(LinuxRuntime.liveDir(this), "shm")) }
 
-        val binds = sessionBinds(controllersOn, fakeInputDir, sessionDir, guest, sessionRoot, runtimeDir)
-        val nativeUserland = com.droiddeck.launcher.runtime.NativeGuest.enabled(this)
+        val sharedStorage = LinuxRuntime.sharedStorage(this)
+        val nativeUserland = NativeGuest.enabled(this)
+        val fastPath = ProotFastPath.enabled(this, nativeUserland)
+        val binds = sessionBinds(controllersOn, fakeInputDir, sessionDir, guest, sessionRoot, runtimeDir, sharedStorage, fastPath)
         synchronized(stopLock) {
             if (gen == sessionGen && SessionState.running) com.droiddeck.launcher.runtime.NativeGuest.sessionMode = nativeUserland
         }
-        val fastPathKey = if (ProotFastPath.enabled(this)) {
+        val fastPathKey = if (fastPath) {
             val prootBinds = LinuxRuntime.binds(
-                this, sessionRoot, runtimeDir, Environment.getExternalStorageDirectory(), binds,
+                this, sessionRoot, runtimeDir, sharedStorage, binds,
             )
             val root = LinuxRuntime.rootDir(this)
             ProotFastPath.key(root, prootBinds)?.also { key ->
@@ -758,21 +807,19 @@ class SessionService : Service() {
             }
         } else null
 
-        val sessionBindSpecs = LinuxRuntime.binds(this, sessionRoot, runtimeDir, Environment.getExternalStorageDirectory(), binds)
+        val sessionBindSpecs = LinuxRuntime.binds(this, sessionRoot, runtimeDir, sharedStorage, binds)
         val command = if (nativeUserland) {
             LinuxRuntime.rememberSessionBinds(sessionBindSpecs)
             com.droiddeck.launcher.runtime.NativeGuest.command(root, guest.first(), guest.drop(1))
         } else {
-            LinuxRuntime.command(this, sessionRoot, runtimeDir, Environment.getExternalStorageDirectory(), binds, guest)
+            val reason = if (NativeGuest.loader(root) == null) "missing glibc loader" else "missing native hook"
+            Log.i(TAG, "guest runtime: using PRoot ($reason)")
+            LinuxRuntime.command(this, sessionRoot, runtimeDir, sharedStorage, binds, guest)
         }
 
         val prootEnv = HostEnvironment()
         prootEnv["PROOT_LOADER"] = LinuxRuntime.prootLoader(this).path
         prootEnv["PROOT_TMP_DIR"] = LinuxRuntime.prootTempDir(this).path
-        if (SessionPrefs.prootNoSeccomp(this)) {
-            prootEnv["PROOT_NO_SECCOMP"] = "1"
-            if (!nativeUserland) Log.i(TAG, "proot: seccomp acceleration off by request")
-        }
         fastPathKey?.let { ProotFastPath.hostEnv(it).let { (k, v) -> prootEnv[k] = v } }
         for (key in listOf("PROOT_PROFILE", "PROOT_PROFILE_SLOW_US")) {
             guest.lastOrNull { it.startsWith("$key=") }?.substringAfter('=')?.let { prootEnv[key] = it }
@@ -784,7 +831,7 @@ class SessionService : Service() {
         if (drives > 0) Log.i(TAG, "$drives Wine drive links given their guest paths back")
         val hostEnv = if (nativeUserland) HostEnvironment().also { env ->
             Log.i(TAG, "native userland: no proot (${sessionBindSpecs.size} mounts)")
-            com.droiddeck.launcher.runtime.NativeGuest.sessionEnvironment(root, sessionBindSpecs, SessionPrefs.guestHostname(this))
+            com.droiddeck.launcher.runtime.NativeGuest.sessionEnvironment(root, sessionBindSpecs, guest.first(), SessionPrefs.guestHostname(this), lseEmu)
                 .forEach { (k, v) -> env[k] = v }
         } else prootEnv
 
@@ -792,7 +839,7 @@ class SessionService : Service() {
         val terminalCommand = if (nativeUserland) {
             com.droiddeck.launcher.runtime.NativeGuest.command(root, shellGuest.first(), shellGuest.drop(1))
         } else {
-            LinuxRuntime.command(this, sessionRoot, runtimeDir, Environment.getExternalStorageDirectory(), binds, shellGuest)
+            LinuxRuntime.command(this, sessionRoot, runtimeDir, sharedStorage, binds, shellGuest)
         }
         val terminalHostEnvironment = LinkedHashMap(System.getenv())
         hostEnv.asArray().forEach { entry ->
@@ -803,7 +850,7 @@ class SessionService : Service() {
             SessionTerminal.prepare(terminalCommand, terminalHostEnvironment.map { (key, value) -> "$key=$value" }.toTypedArray(), root, gen)
             val (fastPathName, _) = ProotFastPath.hostEnv("")
             BottomDesktop.prepare(desktopGuest, binds, sessionRoot,
-                prootEnv.asArray().filterNot { it.startsWith("$fastPathName=") }.toTypedArray(), root, sessionDir, gen, nativeUserland,
+                prootEnv.asArray().filterNot { it.startsWith("$fastPathName=") }.toTypedArray(), root, sessionDir, gen, nativeUserland, sharedStorage,
             ) { gen == sessionGen && SessionState.running }
         }
 
@@ -813,6 +860,11 @@ class SessionService : Service() {
                 .onFailure { Log.w(TAG, "desktop language pack: $it") }
         }
 
+        if (SessionState.mode == MODE_STEAM || SessionState.mode == MODE_DESKTOP) {
+            val steamOffline = SteamOfflineFollow()
+            steamOffline.attach(this)
+            components.add(steamOffline)
+        }
         val networkLink = LinuxNetworkLinkComponent(this, root)
         networkLink.attach(this)
         networkLink.publish()
@@ -851,10 +903,10 @@ class SessionService : Service() {
         watchLaunchRequests(sessionRoot)
         watchSyncWanted(root)
         EsyncPacks.fetchInBackground(this, root)
-        val pid = SessionEvents.step("guest-launch") { HostProcess.start(line, hostEnv.asArray(), root, { status ->
+        val pid = SessionEvents.step("guest-launch") { HostProcess.startUncounted(line, hostEnv.asArray(), root, { status ->
             if (gen != sessionGen) {
                 Log.i(TAG, "an earlier session's process ended ($status); the current one carries on")
-                return@start
+                return@startUncounted
             }
             val program = programStatus(sessionRoot)
             Log.i(TAG, "session ended: $status" + if (program != null) " (program $program)" else "")
@@ -870,10 +922,19 @@ class SessionService : Service() {
                 syncWatcher = null
             }
             abandonStart(gen, sessionDir, started)
-            if (pid > 1) Thread({ teardown(pid) }, "session-teardown").start()
+            val workers = ownWorkers
+            if (pid > 1) Thread({ teardown(pid, workerSession = workers) }, "session-teardown").start()
+            else com.droiddeck.launcher.runtime.GuestWorkers.stopGuests(workers)
             return
         }
         sessionPid = pid
+        // Under the lock Stop clears it with, and only while this session still runs: a Stop since the
+        // check above has cleared it already, and this would set it again for no running session.
+        val uncounted = com.droiddeck.launcher.runtime.GuestWorkers.runsInWorker(pid)
+        synchronized(stopLock) {
+            if (gen == sessionGen && SessionState.running)
+                com.droiddeck.launcher.runtime.GuestWorkers.sessionRootUncounted = uncounted
+        }
         if (pid > 1) {
             raiseTracer(pid, gen)
             SessionEvents.guestStarted(pid)
@@ -885,11 +946,15 @@ class SessionService : Service() {
             return
         }
         if (gen == sessionGen && SessionState.running) {
+            val workers = ownWorkers
             suspendController = SessionSuspendController(
                 sessionRoot = { sessionPid },
+                // Programs handed off to worker processes are not descendants of the session root, and
+                // the clock shift applied at resume would move their monotonic time backwards.
                 helperRoots = {
                     components.mapNotNull { it.suspendPid().takeIf { pid -> pid > 1 } } +
-                        listOfNotNull(BottomDesktop.suspendPid.takeIf { it > 1 })
+                        listOfNotNull(BottomDesktop.suspendPid.takeIf { it > 1 }) +
+                        (if (workers > 0) com.droiddeck.launcher.runtime.GuestWorkers.guestPids(workers) else emptyList())
                 },
                 suspendAudio = {
                     if (!pulse.setSinkSuspended(true)) Log.w(TAG, "could not suspend audio sink")
@@ -981,7 +1046,8 @@ class SessionService : Service() {
         return com.droiddeck.launcher.input.GesturePrefs.read(this, game).relativeMouseMode
     }
 
-    private fun addClientEnvironment(guest: MutableList<String>, steamHere: Boolean, agentEnvironment: List<String>) {
+    private fun addClientEnvironment(guest: MutableList<String>, steamHere: Boolean,
+                                     agentEnvironment: List<String>, customEnvironment: List<String>) {
         guest.add("/usr/bin/env")
         guest.add("-i")
         guest.add("DROIDDECK_BWRAP_SOCKET=" + com.droiddeck.launcher.runtime.BwrapSpawner.socket(this))
@@ -1002,6 +1068,7 @@ class SessionService : Service() {
         ))
         guest.add("TZ=" + java.util.TimeZone.getDefault().id)
         if (SessionState.mode == MODE_STEAM) SessionPrefs.pendingShaderPrecache(this)?.let { guest.add("DD_SHADER_PRECACHE=" + if (it) "1" else "0") }
+        guest.add("DD_VALVE_PROTON=" + if (SessionPrefs.ownProtonFirst(this)) "0" else "1")
         guest.add("XDG_RUNTIME_DIR=" + LinuxRuntime.GUEST_RUNTIME_DIR)
         guest.add("XDG_SESSION_TYPE=wayland")
         guest.add("WAYLAND_DISPLAY=wayland-0")
@@ -1033,6 +1100,9 @@ class SessionService : Service() {
         )
         (if (bridge || venus) null else LinuxVulkanDriver.resolveIcdPath(this, linuxDriverId))
             ?.let { guest.add(LinuxVulkanDriver.ENV + "=" + it) }
+        // DroidDeck-Bionic games load an Android driver build; this is the one the display uses, for a runtime driver
+        // that has none.
+        guest.add("DROIDDECK_DISPLAY_DRIVER=" + com.droiddeck.launcher.gpu.TurnipDriver(this).effectiveId())
         if (!com.droiddeck.launcher.core.DeviceSupport.adreno() && lastXwaylandCrashed()) {
             guest.add("XWAYLAND_NO_GLAMOR=1")
             Log.w(TAG, "xwayland: the last session's Xwayland crashed; glamor off for this one (XWAYLAND_NO_GLAMOR=1)")
@@ -1095,7 +1165,7 @@ class SessionService : Service() {
             guest.add("DD_ZRAM=1")
         }
         guest.add("AUDIO_DIRECT_DECAY=0")
-        val extra = extraEnv() + agentEnvironment
+        val extra = customEnvironment + agentEnvironment
         guest.addAll(TurnipEnvironment.gameEnvironment(tuOverride, tuDriver, SessionPrefs.tuSysmem(this), extra))
         if (extra.none { it.startsWith("MESA_NO_ERROR=") }) guest.add("${GAME_PREFIX}MESA_NO_ERROR=")
         extra.forEach { guest.add(it) }
@@ -1179,6 +1249,7 @@ class SessionService : Service() {
     }
 
     private fun addControllerEnvironment(guest: MutableList<String>, fakeInputDir: File, sessionDir: File) {
+        DirectControllerSwitch.clear(this)
         FakeInputWriter.prepareRingSlots(fakeInputDir, 5)
         val builtinPad = SessionPrefs.builtinPad(this)
         val hiddenPad = SessionState.mode == MODE_STEAM && !builtinPad &&
@@ -1242,6 +1313,8 @@ class SessionService : Service() {
         guest: MutableList<String>,
         sessionRoot: File,
         runtimeDir: File,
+        sharedStorage: File?,
+        fastPath: Boolean,
     ): ArrayList<String> {
         val binds = ArrayList<String>()
         if (controllersOn) binds.add(fakeInputDir.path + ":/dev/input")
@@ -1264,6 +1337,7 @@ class SessionService : Service() {
             components.add(hwmon)
             binds.add(hwmon.dir.path + ":/sys/class/hwmon")
         }
+        binds.addAll(CpuCacheSysfs.binds(File(filesDir, "session/sys/cpu-cache")))
         val cpuStat = CpuStatComponent(File(filesDir, "session/proc-stat"))
         if (cpuStat.prepare()) {
             cpuStat.attach(this)
@@ -1284,7 +1358,24 @@ class SessionService : Service() {
         if (controllersOn) components.add(RumbleComponent().also { it.attach(this) })
         val home = File(LinuxRuntime.rootDir(this), "root")
         File(home, "Storage").mkdirs()
-        binds.add(Environment.getExternalStorageDirectory().path + ":/root/Storage")
+        val addedExeFolders = com.droiddeck.launcher.frontend.AddedExes.list(this).map { File(it.folder) }.distinctBy { it.path }
+        val addedGameRoots = com.droiddeck.launcher.frontend.AddedGames.roots(this)
+        val addedFolders = (addedExeFolders + addedGameRoots.map { it.host }).distinctBy { it.path }
+        for (folder in addedFolders) {
+            if (com.droiddeck.launcher.files.AllFilesAccess.mayHideFilesIn(folder.path))
+                Log.w(TAG, "added games: Android may hide .exe files in $folder because All files access is missing")
+        }
+        if (sharedStorage != null) {
+            binds.add(sharedStorage.path + ":/root/Storage")
+        } else {
+            for (folder in addedExeFolders) {
+                val guest = com.droiddeck.launcher.frontend.AddedGames.guestPath(this, folder) ?: continue
+                if (!guest.startsWith("/root/Storage/") || !folder.isDirectory) continue
+                File(LinuxRuntime.rootDir(this), guest.removePrefix("/")).mkdirs()
+                binds.add(folder.path + ":" + guest)
+                Log.i(TAG, "added game: $folder -> $guest (shared storage not mounted)")
+            }
+        }
         val library = GameStorage.effective(this)
         steamLibraryMounts = emptyMap()
         var storageDiagnosticLibrary: File? = null
@@ -1328,7 +1419,7 @@ class SessionService : Service() {
                 Log.w(TAG, "storage diagnostics: selected library could not be identified; metadata snapshot only")
             }
         }
-        for (root in com.droiddeck.launcher.frontend.AddedGames.roots(this)) {
+        for (root in addedGameRoots) {
             if (root.host.isDirectory && root.host.canRead()) {
                 File(LinuxRuntime.rootDir(this), root.guest.removePrefix("/")).mkdirs()
                 binds.add(root.host.path + ":" + root.guest)
@@ -1357,8 +1448,8 @@ class SessionService : Service() {
         if (storageDiagnosticLibrary != null && library != null) libraries.add(SecondaryLibrary.CARD_GUESTS[0] to library.label)
         val gamesLibraries = GameStorage.gamesFolderLibraries(this)
         if (gamesLibraries.isNotEmpty()) {
-            var room = if (ProotFastPath.enabled(this)) {
-                ProotFastPath.MAX_BINDS - LinuxRuntime.binds(this, sessionRoot, runtimeDir, Environment.getExternalStorageDirectory(), binds).size
+            var room = if (fastPath) {
+                ProotFastPath.MAX_BINDS - LinuxRuntime.binds(this, sessionRoot, runtimeDir, sharedStorage, binds).size
             } else Int.MAX_VALUE
             for (games in gamesLibraries) {
                 if (games.host.path + ":" + games.guest !in binds) continue
@@ -1399,8 +1490,8 @@ class SessionService : Service() {
                 continue
             }
             try {
-                val room = if (ProotFastPath.enabled(this)) {
-                    ProotFastPath.MAX_BINDS - LinuxRuntime.binds(this, sessionRoot, runtimeDir, Environment.getExternalStorageDirectory(), binds).size
+                val room = if (fastPath) {
+                    ProotFastPath.MAX_BINDS - LinuxRuntime.binds(this, sessionRoot, runtimeDir, sharedStorage, binds).size
                 } else Int.MAX_VALUE
                 val content = SecondaryLibrary.contentPath(entry.host)
                 val extra = SecondaryLibrary.binds(filesDir, entry.host, listOf(entry.guest), content = content)
@@ -1428,8 +1519,8 @@ class SessionService : Service() {
             if (problem != null) {
                 Log.w(TAG, "x86-64 steam library: $problem")
             } else try {
-                val room = if (ProotFastPath.enabled(this)) {
-                    ProotFastPath.MAX_BINDS - LinuxRuntime.binds(this, sessionRoot, runtimeDir, Environment.getExternalStorageDirectory(), binds).size
+                val room = if (fastPath) {
+                    ProotFastPath.MAX_BINDS - LinuxRuntime.binds(this, sessionRoot, runtimeDir, sharedStorage, binds).size
                 } else Int.MAX_VALUE
                 val extra = SecondaryLibrary.binds(filesDir, x64, listOf(GameStorage.X64_CARD_GUEST)).drop(1)
                 if (extra.size > room) {
@@ -1450,8 +1541,8 @@ class SessionService : Service() {
                 continue
             }
             try {
-                val room = if (ProotFastPath.enabled(this)) {
-                    ProotFastPath.MAX_BINDS - LinuxRuntime.binds(this, sessionRoot, runtimeDir, Environment.getExternalStorageDirectory(), binds).size
+                val room = if (fastPath) {
+                    ProotFastPath.MAX_BINDS - LinuxRuntime.binds(this, sessionRoot, runtimeDir, sharedStorage, binds).size
                 } else Int.MAX_VALUE
                 val extra = SecondaryLibrary.binds(filesDir, entry.x64Host, listOf(entry.x64Guest)).drop(1)
                 if (extra.size > room) {
@@ -1486,8 +1577,8 @@ class SessionService : Service() {
             try {
                 val listing = File(filesDir, "session/desktop-volumes.json").apply { parentFile?.mkdirs() }
                 val volumes = org.json.JSONArray()
-                var room = if (ProotFastPath.enabled(this)) {
-                    ProotFastPath.MAX_BINDS - LinuxRuntime.binds(this, sessionRoot, runtimeDir, Environment.getExternalStorageDirectory(), binds).size
+                var room = if (fastPath) {
+                    ProotFastPath.MAX_BINDS - LinuxRuntime.binds(this, sessionRoot, runtimeDir, sharedStorage, binds).size
                 } else Int.MAX_VALUE
                 for (root in com.droiddeck.launcher.files.StorageRoots.list(this)) {
                     if (!root.removable || !root.readable) continue
@@ -1507,10 +1598,15 @@ class SessionService : Service() {
         return binds
     }
 
-    private fun teardown(prootPid: Int, expectedStartTime: Long? = null) {
+    // The workers' session number of the session running now (GuestWorkers.serve)
+    @Volatile private var guestWorkerSession = 0
+
+    private fun teardown(prootPid: Int, expectedStartTime: Long? = null, workerSession: Int = guestWorkerSession) {
         fun stillSameProcess(): Boolean = expectedStartTime == null || readStat(prootPid)?.second == expectedStartTime
         if (!stillSameProcess()) return
-        val tree = descendants(prootPid)
+        // The session's programs that run in worker processes are not descendants of its root.
+        val workers = if (expectedStartTime == null) com.droiddeck.launcher.runtime.GuestWorkers.guestPids(workerSession) else emptyList()
+        val tree = descendants(prootPid) + workers.flatMap { pid -> listOfNotNull(readStat(pid)?.let { Pair(pid, it.second) }) + descendants(pid) }
         if (!stillSameProcess()) return
         saveWineRegistries(tree)
         android.os.Process.sendSignal(prootPid, 15)
@@ -1527,6 +1623,7 @@ class SessionService : Service() {
             killed++
         }
         if (killed > 0) Log.i(TAG, "swept $killed process(es) proot left behind")
+        if (expectedStartTime == null) com.droiddeck.launcher.runtime.GuestWorkers.stopGuests(workerSession)
     }
 
     private fun clearCachedApps() {
@@ -1701,6 +1798,7 @@ class SessionService : Service() {
         SessionEvents.record("steam.game_launch_requested", mapOf("gameId" to gameId, "generation" to gen))
         watchGameExit(gameId, gen, exitWatchToken, pendingSteamPreviousGameId)
         Log.i(TAG, "queued Steam game $gameId for the running client")
+        com.droiddeck.launcher.runtime.GuestWorkers.expectLaunch(this)
     }
 
     private fun watchGameExit(
@@ -1715,6 +1813,7 @@ class SessionService : Service() {
             var startupWasSuspended = false
             var seen = false
             var goneSince = 0L
+            var gamePid: String? = null
             while (token == gameExitWatchToken && gen == sessionGen && SessionState.running && !SessionState.stopRequested) {
                 val now = android.os.SystemClock.elapsedRealtime()
                 val startupSuspended = SessionState.suspended || SessionState.suspending || SessionState.phase != SessionPhase.READY
@@ -1730,7 +1829,8 @@ class SessionService : Service() {
                         lastStartupCheck = now
                     }
                 }
-                if (steamGameRunning(gameId)) {
+                gamePid = SteamGameProcess.runningPid(gameId, gamePid)
+                if (gamePid != null) {
                     if (!seen) {
                         Log.i(TAG, "game $gameId started; tracking its exit")
                         mainHandler.post {
@@ -1872,21 +1972,11 @@ class SessionService : Service() {
         File(directory, STEAM_GAME_REQUEST + ".tmp").delete()
     }
 
-    private fun killGuestLeftovers() {
-        val me = android.os.Process.myPid()
+    private fun killGuestLeftovers(ended: File?) {
         val rootfs = try { File(filesDir, "linuxfs").canonicalPath } catch (e: Exception) { return } + "/"
-        val procs = File("/proc").listFiles { f -> f.name.all { it.isDigit() } } ?: return
-        val spared = OrphanReaper.spared()
-        var killed = 0
-        for (proc in procs) {
-            val pid = proc.name.toIntOrNull() ?: continue
-            if (pid == me || pid in spared) continue
-            val exe = try { File(proc, "exe").canonicalPath } catch (e: Exception) { continue }
-            if (!exe.startsWith(rootfs)) continue
-            android.os.Process.killProcess(pid)
-            killed++
-        }
-        if (killed > 0) Log.w(TAG, "killed $killed guest process(es) proot no longer tracked")
+        val leftovers = GuestLeftovers.find(rootfs, ended, OrphanReaper.spared() + android.os.Process.myPid())
+        leftovers.forEach { android.os.Process.killProcess(it) }
+        if (leftovers.isNotEmpty()) Log.w(TAG, "killed ${leftovers.size} guest process(es) proot no longer tracked")
     }
 
     private fun killStragglers() {
@@ -2305,12 +2395,16 @@ class SessionService : Service() {
             return
         }
         completeNativeSleep()
+        var workers = 0
         val (ended, endedArch) = synchronized(stopLock) {
             if (gen != null && gen != sessionGen) return
+            // as it is when running is cleared: startup registers its workers under this lock too
+            workers = guestWorkerSession
             cancelQueuedSteamGame()
             gameExitWatchToken++
             // also when startup stopped before the guest ran
             com.droiddeck.launcher.runtime.NativeGuest.sessionMode = null
+            com.droiddeck.launcher.runtime.GuestWorkers.sessionRootUncounted = null
             if (!SessionState.running) return
             if (relaunch) SessionState.confirmRelaunchStop()
             SessionEvents.record("guest.exited", mapOf("status" to status))
@@ -2371,8 +2465,9 @@ class SessionService : Service() {
                     if (prootPid > 1 && steamClientMayRun) askSteamToExit(prootPid)
                     com.droiddeck.launcher.stores.gog.GogComet.end(stoppedSession)
                     auxiliary.forEach { (pid, started) -> teardown(pid, started) }
-                    if (prootPid > 1) teardown(prootPid)
-                    killGuestLeftovers()
+                    if (prootPid > 1) teardown(prootPid, workerSession = workers)
+                    else com.droiddeck.launcher.runtime.GuestWorkers.stopGuests(workers)
+                    killGuestLeftovers(ended)
                     pruneSystemVulkanRuntime()
                     finishSessionStop(status, stoppedGen, collectEnded)
                     if (launcherEnded) importLauncherGames()
@@ -2380,6 +2475,7 @@ class SessionService : Service() {
             } else {
                 Thread({ pruneSystemVulkanRuntime() }, "system-vulkan-prune").start()
                 Thread({
+                    com.droiddeck.launcher.runtime.GuestWorkers.stopGuests(workers)
                     com.droiddeck.launcher.stores.gog.GogComet.end(stoppedSession)
                     finishSessionStop(status, stoppedGen, collectEnded)
                     if (launcherEnded) importLauncherGames()
@@ -2698,6 +2794,9 @@ class SessionService : Service() {
         const val EXTRA_PROGRAM_ARGS = "programArgs"
         const val EXTRA_STEAM_UI = "steamUi"
         const val EXTRA_STEAM_URL = "steamUrl"
+        // Set by the first-party Library play action on the private SessionActivity/Service path.
+        // Never copied from an exported intent or Agent command.
+        internal const val EXTRA_FRONTEND_STEAM_GAME = "com.droiddeck.launcher.FRONTEND_STEAM_GAME"
         const val EXTRA_GAME_ID = "gameId"
 
         fun start(
@@ -2705,6 +2804,7 @@ class SessionService : Service() {
             steamUi: String? = null, steamUrl: String? = null, programArgs: Array<String>? = null,
             gameId: String? = null,
             displayId: Int = Display.DEFAULT_DISPLAY,
+            frontendSteamGame: Boolean = false,
         ) {
             SteamClientPrefetch.cancel()
             SessionState.activityDisplayId = displayId
@@ -2715,6 +2815,7 @@ class SessionService : Service() {
             if (programArgs != null) intent.putExtra(EXTRA_PROGRAM_ARGS, programArgs)
             if (steamUi != null) intent.putExtra(EXTRA_STEAM_UI, steamUi)
             if (steamUrl != null) intent.putExtra(EXTRA_STEAM_URL, steamUrl)
+            if (frontendSteamGame) intent.putExtra(EXTRA_FRONTEND_STEAM_GAME, true)
             if (gameId != null) intent.putExtra(EXTRA_GAME_ID, gameId)
             if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent)
             else context.startService(intent)

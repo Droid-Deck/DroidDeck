@@ -58,6 +58,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -87,6 +88,7 @@ import com.droiddeck.launcher.input.SecondScreenDisplay
 import com.droiddeck.launcher.core.DownloadSource
 import com.droiddeck.launcher.core.PhantomProcessLimit
 import com.droiddeck.launcher.core.PhantomProcessStatus
+import com.droiddeck.launcher.session.FullscreenMode
 import com.droiddeck.launcher.session.SessionPrefs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.withTimeoutOrNull
@@ -102,6 +104,7 @@ class FrontEndState(
     val desktopPresent: Boolean = desktopInstalled,
     val offlineAccount: String?,
     val offline: Boolean,
+    val offlineAuto: Boolean = true,
     val frameGenLabel: String,
     val romsDir: String?,
     val logsEnabled: Boolean,
@@ -140,7 +143,7 @@ class FrontEndState(
     val homeScreenEnabled: Boolean = false,
     val defaultHomeLabel: String? = null,
     val integration: com.droiddeck.launcher.core.SteamIntegration.State = com.droiddeck.launcher.core.SteamIntegration.State(suggested = false),
-    val integrationFocus: com.droiddeck.launcher.core.SteamIntegration.Feature? = null,
+    val integrationFocus: SteamIntegrationFocusRequest? = null,
     val androidApps: List<HomeApp.LaunchableApp> = emptyList(),
     val secondScreenDisplays: List<SecondScreenDisplay> = emptyList(),
     val ownScreen: SecondScreenDisplay? = null,
@@ -174,7 +177,14 @@ class FrontEndState(
     val orientation: Int = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
     val launcherOrientation: Int = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER,
     val homePage: String = com.droiddeck.launcher.core.AppUiPrefs.HOME_PAGE_STEAM,
-    val launcherFullscreen: Boolean = true,
+    val launcherFullscreenMode: FullscreenMode = FullscreenMode.ALWAYS,
+    val sessionFullscreenMode: FullscreenMode = FullscreenMode.ALWAYS,
+    val launcherFrost: Boolean = false,
+    val frostWallpaper: Boolean = true,
+    val frostCards: Boolean = true,
+    val frostTransparency: Int = FROST_WALLPAPER_DEFAULT,
+    val frostCardTransparency: Int = FROST_DEFAULT,
+    val frostSupported: Boolean = false,
     val controllerHaptics: Boolean = true,
     val downloadSource: String = DownloadSource.MODE_AUTO,
     val downloadMirror: String = "",
@@ -238,7 +248,6 @@ class FrontEndActions(
     val onVkBridgeSafe: (Boolean) -> Unit = {},
     val onBridgeProtonDxvk: (Boolean) -> Unit = {},
     val onFrameGenPick: (FrameGen.Mode) -> Unit,
-    val onImportLossless: () -> Unit,
     val onProtons: () -> Unit,
     val onComponents: (focusContent: Boolean) -> Unit,
     val onGameComponents: (Library.SteamGame) -> Unit = { onComponents(true) },
@@ -248,7 +257,7 @@ class FrontEndActions(
     val onAddonDelete: (com.droiddeck.launcher.runtime.WowAddons.Target, String) -> Unit = { _, _ -> },
     val onSaveExport: (Library.SteamGame, com.droiddeck.launcher.session.GameSaves.Layout) -> Unit = { _, _ -> },
     val onPerformance: () -> Unit,
-    val performancePanel: @Composable () -> Unit = {},
+    val performancePanel: @Composable (memory: @Composable () -> Unit) -> Unit = { memory -> memory() },
     val onRoms: () -> Unit,
     val onFiles: () -> Unit,
     val onBrowseFiles: (File) -> Unit = {},
@@ -269,9 +278,10 @@ class FrontEndActions(
     val onShareSessionLog: (File) -> Unit = {},
     val onSaveSessionLog: (File) -> Unit = {},
     val onDeleteSessionLog: (File, () -> Unit) -> Unit = { _, done -> done() },
-    val onClearLogs: () -> Unit = {},
+    val onClearLogs: (() -> Unit) -> Unit = {},
     val onResetSettings: () -> Unit = {},
     val onOffline: () -> Unit,
+    val onOfflineAuto: () -> Unit = {},
     val onPageBack: () -> Unit = {},
     val onTheme: (String) -> Unit = {},
     val onLanguage: (String) -> Unit = {},
@@ -280,7 +290,13 @@ class FrontEndActions(
     val onOrientation: (Int) -> Unit = {},
     val onLauncherOrientation: (Int) -> Unit = {},
     val onHomePage: (String) -> Unit = {},
-    val onLauncherFullscreen: (Boolean) -> Unit = {},
+    val onLauncherFullscreenMode: (FullscreenMode) -> Unit = {},
+    val onSessionFullscreenMode: (FullscreenMode) -> Unit = {},
+    val onLauncherFrost: (Boolean) -> Unit = {},
+    val onFrostWallpaper: (Boolean) -> Unit = {},
+    val onFrostCards: (Boolean) -> Unit = {},
+    val onFrostTransparency: (Int) -> Unit = {},
+    val onFrostCardTransparency: (Int) -> Unit = {},
     val onControllerHaptics: (Boolean) -> Unit = {},
     val onAnimationsEnabled: (Boolean) -> Unit = {},
     val onLowStorageWarning: (Boolean) -> Unit = {},
@@ -440,6 +456,15 @@ internal suspend fun focusWithinFrames(done: () -> Boolean, target: () -> FocusR
         androidx.compose.runtime.withFrameNanos { }
         if (done()) return
         if (runCatching { target().requestFocus() }.isSuccess && done()) return
+    }
+}
+
+internal suspend fun holdFocus(held: () -> Boolean, target: () -> FocusRequester?) {
+    val since = MainTabSteps.otherKeys
+    repeat(RAIL_HOLD_FRAMES) { frame ->
+        androidx.compose.runtime.withFrameNanos { }
+        if (MainTabSteps.otherKeys != since) return
+        if (frame == 0 || !held()) runCatching { target()?.requestFocus() }
     }
 }
 
@@ -655,6 +680,11 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
     LaunchedEffect(SetupTabs.openSection) {
         if (SetupTabs.openSection != null && (railSelection != "setup" || s.pageKey != null)) showRailPage("setup", true)
     }
+    LaunchedEffect(DevPreview.openSteam) {
+        if (!DevPreview.openSteam) return@LaunchedEffect
+        DevPreview.openSteam = false
+        showRailPage("steam", true)
+    }
     LaunchedEffect(DevPreview.openLibrary) {
         if (!DevPreview.openLibrary) return@LaunchedEffect
         DevPreview.openLibrary = false
@@ -684,9 +714,12 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
             if (anyFocused) return
         }
     }
+    val launcherFullscreen = s.launcherFullscreenMode.hidesSystemBars(
+        androidx.compose.ui.platform.LocalConfiguration.current.orientation,
+    )
     androidx.compose.foundation.layout.BoxWithConstraints(
-        modifier = Modifier.fillMaxSize().background(colors.background)
-            .windowInsetsPadding(if (s.launcherFullscreen) WindowInsets.displayCutout else WindowInsets.systemBars)
+        modifier = Modifier.fillMaxSize().background(if (LocalFrost.current != null) Color.Transparent else colors.background)
+            .windowInsetsPadding(if (launcherFullscreen) WindowInsets.displayCutout else WindowInsets.systemBars)
             .onFocusChanged { anyFocused = it.hasFocus },
     ) {
         val bottomNavigation = maxHeight > maxWidth
@@ -764,12 +797,34 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
             focusManager.clearFocus(force = true)
             onRailSelect(key)
         }, a)
+        val stepScope = androidx.compose.runtime.rememberCoroutineScope()
+        val pageKeyNow = androidx.compose.runtime.rememberUpdatedState(s.pageKey)
+        var railHold by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+        val stepView = androidx.compose.ui.platform.LocalView.current
         val tabStep = androidx.compose.runtime.rememberUpdatedState { step: Int ->
             if (!processSettingsPageVisible) {
                 val keys = navigationKeys(s)
                 keys.getOrNull(keys.indexOf(railSelectionNow.value) + step)?.let { key ->
+                    releaseFocusedTextField(stepView)
+                    OpenMenus.leaveAll(withPage = true)
                     PageSwipe.direction = step
-                    onRailSelect(key)
+                    if (s.dualScreen) { onRailSelect(key); return@let }
+                    showRailPage(key, false)
+                    if (inputModeManager.inputMode != InputMode.Keyboard) inputModeManager.requestInputMode(InputMode.Keyboard)
+                    val since = MainTabSteps.otherKeys
+                    val owner = selected
+                    val ownPage = if (key == "components") "components" else null
+                    railHold?.cancel()
+                    // Pages focus their own first control as they appear; the ring stays on the rail until another key moves it.
+                    railHold = stepScope.launch {
+                        var pageShown = false
+                        repeat(RAIL_HOLD_FRAMES) {
+                            withFrameNanos { }
+                            if (MainTabSteps.otherKeys != since || selected != owner) return@launch
+                            if (pageKeyNow.value == ownPage) pageShown = true else if (pageShown) return@launch
+                            if (frontFocus.focusedRail != key) runCatching { frontFocus.railFor(key).requestFocus() }
+                        }
+                    }
                 }
             }
         }
@@ -820,6 +875,7 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
         com.droiddeck.launcher.stores.StoresState.pendingInstall?.let { item -> StoreTheme(item.store) { InstallWhere(item) } }
         com.droiddeck.launcher.stores.StoresState.itchPicking?.let { item -> StoreTheme(item.store) { ItchBuildPicker(item) { com.droiddeck.launcher.stores.StoresState.itchPicking = null } } }
         com.droiddeck.launcher.stores.StoresState.gameJoltPicking?.let { item -> StoreTheme(item.store) { GameJoltBuildPicker(item) { com.droiddeck.launcher.stores.StoresState.gameJoltPicking = null } } }
+        com.droiddeck.launcher.stores.StoresState.steamPicking?.let { item -> StoreTheme(item.store) { SteamInstallWhereDialog(item) { com.droiddeck.launcher.stores.StoresState.steamPicking = null } } }
         StepsLayer(screenAt)
         UiZooSheet()
         SessionDrawerPreview(s.secondScreenDisplays)
@@ -900,4 +956,7 @@ internal object ChildProcessSetup {
 
 internal object MainTabSteps {
     @Volatile var handler: ((Int) -> Unit)? = null
+    @Volatile var otherKeys = 0
 }
+
+private const val RAIL_HOLD_FRAMES = 60

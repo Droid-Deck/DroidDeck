@@ -62,6 +62,7 @@ class ModeSettings(
     val hdrReason: String?,
     val hdrDisplay: Boolean = true,
     val zeroCopy: Boolean = true,
+    val producerAcquireFences: Boolean? = null,
     val gpuDrivers: String? = null,
     val upscaler: Int = 0,
     val upscaleSharpness: Int = 75,
@@ -86,13 +87,15 @@ class ModeSettings(
     val fexPreset: String? = null,
     val forceSsbs: Boolean = false,
     val syncBackend: String? = null,
-    val picturePosition: String? = null,
+    val picturePositionLandscape: String? = null,
+    val picturePositionPortrait: String? = null,
     val integerScaling: Boolean? = null,
     val stretch16x9: Boolean? = null,
     val avoidNotch: Boolean? = null,
     val steamClientArch: String? = null,
     val returnAfterGame: Boolean? = null,
     val shaderPrecache: Boolean? = null,
+    val valveProtonOnDemand: Boolean? = null,
     val steamRepairQueued: Boolean = false,
     val mangoapp: Boolean = true,
     val steamController: String? = null,
@@ -124,6 +127,7 @@ class ModeSettingsActions(
     val onResolutionPortrait: (String) -> Unit = {},
     val onHdr: (Boolean) -> Unit,
     val onZeroCopy: (Boolean) -> Unit = {},
+    val onProducerAcquireFences: (Boolean) -> Unit = {},
     val onGpuDrivers: () -> Unit = {},
     val onUpscaler: (Int) -> Unit = {},
     val onUpscaleSharpness: (Int) -> Unit = {},
@@ -149,7 +153,7 @@ class ModeSettingsActions(
     val onFexPreset: (String) -> Unit = {},
     val onForceSsbs: (Boolean) -> Unit = {},
     val onSyncBackend: (String) -> Unit = {},
-    val onPicturePosition: (String) -> Unit = {},
+    val onPicturePosition: (Boolean, String) -> Unit = { _, _ -> },
     val onIntegerScaling: (Boolean) -> Unit = {},
     val onStretch16x9: (Boolean) -> Unit = {},
     val onAvoidNotch: (Boolean) -> Unit = {},
@@ -158,6 +162,7 @@ class ModeSettingsActions(
     val onMangoapp: (Boolean) -> Unit = {},
     val onReturnAfterGame: (Boolean) -> Unit = {},
     val onShaderPrecache: (Boolean) -> Unit = {},
+    val onValveProtonOnDemand: (Boolean) -> Unit = {},
     val onSteamController: (String) -> Unit = {},
     val onUnfoldedControls: (Boolean) -> Unit = {},
     val onUnfoldedControlsWithController: (Boolean) -> Unit = {},
@@ -258,15 +263,16 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
             ResolutionRow(host, "resolution-portrait", stringResource(R.string.display_resolution_portrait), s.resolutionPortrait, portraitChoice,
                 com.droiddeck.launcher.session.SessionDisplay.LINK_LANDSCAPE,
                 if (sessionDisplay.isLink(s.resolution)) portraitChoice else sessionDisplay.orientCustom(s.resolution, true),
-                s.panelSize, a.onResolutionPortrait, portrait = true)
-            s.picturePosition?.let { position ->
-                ChoiceRow(host, "picture-position", stringResource(R.string.display_picture_position), null,
-                    listOf("top" to stringResource(R.string.display_position_top),
-                        "bottom" to stringResource(R.string.display_position_bottom),
-                        "left" to stringResource(R.string.display_position_left),
-                        "right" to stringResource(R.string.display_position_right),
-                        "center" to stringResource(R.string.display_position_center)),
-                    position, onPick = a.onPicturePosition)
+                s.panelSize, a.onResolutionPortrait, portrait = true,
+                defaultChoice = if (s.mode == SessionService.MODE_STEAM) sessionDisplay.DEFAULT_STEAM_PORTRAIT_RESOLUTION
+                    else sessionDisplay.DEFAULT_RESOLUTION)
+            s.picturePositionLandscape?.let { position ->
+                PicturePositionRow(host, position, key = "picture-position-landscape",
+                    labelRes = R.string.display_picture_position_landscape) { a.onPicturePosition(false, it) }
+            }
+            s.picturePositionPortrait?.let { position ->
+                PicturePositionRow(host, position, key = "picture-position-portrait",
+                    labelRes = R.string.display_picture_position_portrait) { a.onPicturePosition(true, it) }
             }
             if (s.stretch16x9 != null && (com.droiddeck.launcher.session.SessionDisplay.canStretch16x9(s.panelSize) ||
                     com.droiddeck.launcher.session.SessionDisplay.canStretch16x9(displaySize))) {
@@ -282,6 +288,11 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                     stringResource(R.string.display_avoid_notch_hint), checked = enabled, onChange = a.onAvoidNotch)
             }
             ToggleRow(host, "zero-copy", stringResource(R.string.display_zero_copy), null, checked = s.zeroCopy, onChange = a.onZeroCopy)
+            s.producerAcquireFences?.let { enabled ->
+                ToggleRow(host, "producer-acquire-fences", stringResource(R.string.producer_acquire_fences),
+                    stringResource(R.string.producer_acquire_fences_summary), checked = enabled,
+                    onChange = a.onProducerAcquireFences)
+            }
         }
         SettingsGroup(stringResource(R.string.display_image_scaling)) {
             s.integerScaling?.let { enabled ->
@@ -534,6 +545,10 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                 stringResource(R.string.mode_shader_precache_hint),
                 s.shaderPrecache, onChange = a.onShaderPrecache,
             )
+            if (s.valveProtonOnDemand != null) ToggleRow(
+                host, "valveprotonondemand", stringResource(R.string.mode_valve_proton_on_demand), null,
+                s.valveProtonOnDemand, onChange = a.onValveProtonOnDemand,
+            )
             SettingsRow(
                 stringResource(R.string.mode_steam_repair),
                 stringResource(if (s.steamRepairQueued) R.string.mode_steam_repair_queued else R.string.mode_steam_repair_hint),
@@ -728,4 +743,23 @@ internal fun CustomFollowScaleDialog(initial: Float?, onSave: (Float) -> Unit, o
         confirmButton = { androidx.compose.material3.TextButton(enabled = parsed != null, onClick = { parsed?.let(onSave) }, modifier = Modifier.focusGlide(CircleShape)) { Text(stringResource(R.string.common_use)) } },
         dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss, modifier = Modifier.focusGlide(CircleShape)) { Text(stringResource(R.string.common_cancel)) } },
     )
+}
+
+@Composable
+internal fun PicturePositionRow(
+    host: MenuHost, position: String,
+    chipModifier: Modifier = Modifier,
+    key: String = "picture-position",
+    @androidx.annotation.StringRes labelRes: Int = R.string.display_picture_position,
+    onPick: (String) -> Unit,
+) {
+    ChoiceRow(host, key, stringResource(labelRes), null,
+        listOf(
+            "center" to stringResource(R.string.display_position_center),
+            "top" to stringResource(R.string.display_position_top),
+            "bottom" to stringResource(R.string.display_position_bottom),
+            "left" to stringResource(R.string.display_position_left),
+            "right" to stringResource(R.string.display_position_right),
+        ),
+        position, chipModifier = chipModifier, onPick = onPick)
 }

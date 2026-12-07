@@ -10,6 +10,7 @@ import com.droiddeck.launcher.gpu.Cardboard
 import com.droiddeck.launcher.gpu.ScreenEffects
 import com.droiddeck.launcher.gpu.SystemVulkanDriver
 import com.droiddeck.launcher.gpu.TurnipDriver
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
@@ -63,6 +64,24 @@ object SessionPrefs {
             .takeIf { value -> orientationOptions.any { it.first == value } }
             ?: ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
 
+    fun orientation(context: Context, mode: String?): Int {
+        val key = when (mode) {
+            "steam", SessionService.MODE_STEAM, SessionService.MODE_RUN -> "orientation.steam"
+            "desktop", SessionService.MODE_DESKTOP -> "orientation.desktop"
+            else -> null
+        } ?: return orientation(context)
+        val stored = prefs(context).getInt(key, Int.MIN_VALUE)
+        return if (stored == Int.MIN_VALUE) orientation(context)
+            else stored.takeIf { value -> orientationOptions.any { it.first == value } } ?: orientation(context)
+    }
+
+    fun setOrientation(context: Context, mode: String, orientation: Int) {
+        require(mode == "steam" || mode == "desktop")
+        require(orientationOptions.any { it.first == orientation })
+        val key = if (mode == "steam") "orientation.steam" else "orientation.desktop"
+        prefs(context).edit().putInt(key, orientation).apply()
+    }
+
     /** The session menu's width in dp the user dragged it to; null keeps the default. */
     fun drawerWidthDp(context: Context): Int? = prefs(context).getInt("drawerWidthDp", 0).takeIf { it > 0 }
 
@@ -75,21 +94,73 @@ object SessionPrefs {
         prefs(context).edit().putInt("orientation", orientation).apply()
     }
 
-    fun windowOrientation(context: Context, followScreen: Boolean, smallestWidthDp: Int): Int =
-        if (followScreen && smallestWidthDp >= SessionDisplay.UNFOLDED_MIN_DP && !prefs(context).contains("orientation"))
+    fun windowOrientation(context: Context, followScreen: Boolean, smallestWidthDp: Int, mode: String? = null): Int {
+        val modeKey = when (mode) {
+            "steam", SessionService.MODE_STEAM, SessionService.MODE_RUN -> "orientation.steam"
+            "desktop", SessionService.MODE_DESKTOP -> "orientation.desktop"
+            else -> null
+        }
+        val preferences = prefs(context)
+        if (modeKey != null && preferences.contains(modeKey)) return orientation(context, mode)
+        return if (followScreen && smallestWidthDp >= SessionDisplay.UNFOLDED_MIN_DP && !preferences.contains("orientation"))
             ActivityInfo.SCREEN_ORIENTATION_USER else orientation(context)
+    }
 
-    fun portrait(context: Context): Boolean = when (orientation(context)) {
+    fun portrait(context: Context, mode: String? = null): Boolean = when (orientation(context, mode)) {
         ActivityInfo.SCREEN_ORIENTATION_PORTRAIT -> true
         ActivityInfo.SCREEN_ORIENTATION_USER ->
             context.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
         else -> false
     }
 
-    fun launcherFullscreen(context: Context): Boolean = prefs(context).getBoolean("launcherFullscreen", true)
+    fun launcherFullscreenMode(context: Context): FullscreenMode {
+        val preferences = prefs(context)
+        return FullscreenMode.fromStored(preferences.getString("launcherFullscreenMode", null))
+            ?: if (preferences.getBoolean("launcherFullscreen", true)) FullscreenMode.ALWAYS else FullscreenMode.OFF
+    }
 
-    fun setLauncherFullscreen(context: Context, on: Boolean) {
-        prefs(context).edit().putBoolean("launcherFullscreen", on).apply()
+    fun setLauncherFullscreenMode(context: Context, mode: FullscreenMode) {
+        prefs(context).edit().putString("launcherFullscreenMode", mode.name).apply()
+    }
+
+    fun sessionFullscreenMode(context: Context): FullscreenMode =
+        FullscreenMode.fromStored(prefs(context).getString("sessionFullscreenMode", null)) ?: FullscreenMode.ALWAYS
+
+    fun setSessionFullscreenMode(context: Context, mode: FullscreenMode) {
+        prefs(context).edit().putString("sessionFullscreenMode", mode.name).apply()
+    }
+
+    fun launcherFrost(context: Context): Boolean = prefs(context).getBoolean("launcherFrost", false)
+
+    fun setLauncherFrost(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("launcherFrost", on).apply()
+    }
+
+    fun frostWallpaper(context: Context): Boolean = prefs(context).getBoolean("frostWallpaper", true)
+
+    fun setFrostWallpaper(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("frostWallpaper", on).apply()
+    }
+
+    fun frostCards(context: Context): Boolean = prefs(context).getBoolean("frostCards", true)
+
+    fun setFrostCards(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("frostCards", on).apply()
+    }
+
+    fun frostTransparency(context: Context): Int = frostPercent(context, "frostTransparency", com.droiddeck.launcher.ui.FROST_WALLPAPER_DEFAULT)
+
+    fun setFrostTransparency(context: Context, percent: Int) = setFrostPercent(context, "frostTransparency", percent)
+
+    fun frostCardTransparency(context: Context): Int = frostPercent(context, "frostCardTransparency", com.droiddeck.launcher.ui.FROST_DEFAULT)
+
+    fun setFrostCardTransparency(context: Context, percent: Int) = setFrostPercent(context, "frostCardTransparency", percent)
+
+    private fun frostPercent(context: Context, key: String, default: Int): Int =
+        prefs(context).getInt(key, default).coerceIn(0, com.droiddeck.launcher.ui.FROST_MAX)
+
+    private fun setFrostPercent(context: Context, key: String, percent: Int) {
+        prefs(context).edit().putInt(key, percent.coerceIn(0, com.droiddeck.launcher.ui.FROST_MAX)).apply()
     }
 
     fun controllerHaptics(context: Context): Boolean = prefs(context).getBoolean("controllerHaptics", true)
@@ -141,6 +212,55 @@ object SessionPrefs {
     }
 
     private fun secondScreenPanelKey(desktop: Boolean) = if (desktop) "secondScreenPanel.desktop" else "secondScreenPanel.game"
+
+    fun gameSecondScreenPanel(context: Context, game: String): String? = prefs(context).getString("secondScreenPanel.app.$game", null)
+
+    fun setGameSecondScreenPanel(context: Context, game: String, mode: String) {
+        prefs(context).edit().putString("secondScreenPanel.app.$game", mode).apply()
+    }
+
+    fun gameBottomPage(context: Context, game: String): String? = prefs(context).getString("bottomPage.app.$game", null)
+
+    fun setGameBottomPage(context: Context, game: String, page: String) {
+        prefs(context).edit().putString("bottomPage.app.$game", page).apply()
+    }
+
+    /** The bottom screen's brightness in percent, or null to follow the system. */
+    fun bottomBrightness(context: Context): Int? = prefs(context).getInt("bottomBrightness", -1).takeIf { it >= 0 }
+
+    fun setBottomBrightness(context: Context, percent: Int) {
+        prefs(context).edit().putInt("bottomBrightness", percent).apply()
+    }
+
+    fun bottomAutoDim(context: Context): Boolean = prefs(context).getBoolean("bottomAutoDim", true)
+
+    fun setBottomAutoDim(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("bottomAutoDim", on).apply()
+    }
+
+    fun mirrorRegion(context: Context, game: String): String? = prefs(context).getString("mirrorRegion.app.$game", null)
+
+    fun setMirrorRegion(context: Context, game: String, region: String) {
+        prefs(context).edit().putString("mirrorRegion.app.$game", region).apply()
+    }
+
+    fun mirrorHide(context: Context, game: String): String = prefs(context).getString("mirrorHide.app.$game", null) ?: "off"
+
+    fun setMirrorHide(context: Context, game: String, mode: String) {
+        prefs(context).edit().putString("mirrorHide.app.$game", mode).apply()
+    }
+
+    /** How Steam's Quick Access menu sits on the bottom screen: full, left, center or right. */
+    fun quickAccessLayout(context: Context): String? = prefs(context).getString("bottomQamLayout", null)
+
+    fun setQuickAccessLayout(context: Context, id: String) {
+        prefs(context).edit().putString("bottomQamLayout", id).apply()
+    }
+
+    fun clearGameBottomScreen(context: Context, game: String) {
+        prefs(context).edit().remove("secondScreenPanel.app.$game").remove("bottomPage.app.$game").remove("mirrorRegion.app.$game")
+            .remove("mirrorHide.app.$game").apply()
+    }
 
     /** The bottom-screen desktop takes touch as a trackpad unless the user switched it to direct touch. */
     fun bottomDesktopDirectTouch(context: Context): Boolean = prefs(context).getBoolean("bottomDesktopDirectTouch", false)
@@ -196,6 +316,14 @@ object SessionPrefs {
 
     fun setTelemetryAuto(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("telemetryAuto", on).apply()
+    }
+
+    fun settingsSearches(context: Context): List<String> = runCatching {
+        JSONArray(prefs(context).getString("settingsSearches", null) ?: "[]").let { a -> List(a.length()) { a.getString(it) } }
+    }.getOrDefault(emptyList())
+
+    fun setSettingsSearches(context: Context, searches: List<String>) {
+        prefs(context).edit().putString("settingsSearches", JSONArray(searches).toString()).apply()
     }
 
     fun telemetryOff(context: Context): Set<String> = prefs(context).getStringSet("telemetryOff", null)?.toSet().orEmpty()
@@ -256,13 +384,13 @@ object SessionPrefs {
         prefs(context).edit().putInt("libraryCardLevel", level).apply()
     }
 
-    fun libraryShowTitle(context: Context): Boolean = prefs(context).getBoolean("libraryShowTitle", true)
+    fun libraryShowTitle(context: Context): Boolean = prefs(context).getBoolean("libraryShowTitle", false)
 
     fun setLibraryShowTitle(context: Context, show: Boolean) {
         prefs(context).edit().putBoolean("libraryShowTitle", show).apply()
     }
 
-    fun libraryShowSize(context: Context): Boolean = prefs(context).getBoolean("libraryShowSize", true)
+    fun libraryShowSize(context: Context): Boolean = prefs(context).getBoolean("libraryShowSize", false)
 
     fun setLibraryShowSize(context: Context, show: Boolean) {
         prefs(context).edit().putBoolean("libraryShowSize", show).apply()
@@ -444,8 +572,26 @@ object SessionPrefs {
         prefs(context).edit().putString("drawerPageHidden", keys.joinToString(",")).apply()
     }
 
+    fun drawerSections(context: Context): Map<String, Boolean> =
+        idList(prefs(context).getString("drawerSections", null)).mapNotNull { entry ->
+            val at = entry.lastIndexOf('=').takeIf { it > 0 } ?: return@mapNotNull null
+            entry.substring(0, at) to (entry.substring(at + 1) == "1")
+        }.toMap()
+
+    fun setDrawerSections(context: Context, sections: Map<String, Boolean>) {
+        prefs(context).edit().putString("drawerSections", sections.entries.filter { ',' !in it.key }
+            .joinToString(",") { "${it.key}=${if (it.value) 1 else 0}" }).apply()
+    }
+
     fun setNavTabHidden(context: Context, keys: Set<String>) {
         prefs(context).edit().putString("navTabHidden", keys.joinToString(",")).apply()
+    }
+
+    fun appsTabHomeSeen(context: Context): Boolean? =
+        prefs(context).takeIf { it.contains("appsTabHomeSeen") }?.getBoolean("appsTabHomeSeen", false)
+
+    fun setAppsTabHomeSeen(context: Context, seen: Boolean) {
+        prefs(context).edit().putBoolean("appsTabHomeSeen", seen).apply()
     }
 
     private fun idList(raw: String?): List<String> = raw.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
@@ -820,13 +966,21 @@ object SessionPrefs {
     }
 
 
-    fun picturePosition(context: Context): String =
-        prefs(context).getString("picturePosition", "center")
-            ?.takeIf { it in listOf("top", "bottom", "left", "right", "center") } ?: "center"
+    private val picturePositions = setOf("center", "top", "bottom", "left", "right")
 
-    fun setPicturePosition(context: Context, position: String) {
-        prefs(context).edit().putString("picturePosition",
-            position.takeIf { it in listOf("top", "bottom", "left", "right", "center") } ?: "center").apply()
+    private fun picturePositionKey(portrait: Boolean) =
+        if (portrait) "picturePosition.portrait" else "picturePosition.landscape"
+
+    fun picturePosition(context: Context, portrait: Boolean): String {
+        val preferences = prefs(context)
+        return preferences.getString(picturePositionKey(portrait), null)?.takeIf { it in picturePositions }
+            ?: preferences.getString("picturePosition", null)?.takeIf { it in picturePositions }
+            ?: if (portrait) "top" else "center"
+    }
+
+    fun setPicturePosition(context: Context, portrait: Boolean, position: String) {
+        require(position in picturePositions)
+        prefs(context).edit().putString(picturePositionKey(portrait), position).apply()
     }
 
     fun integerScaling(context: Context): Boolean =
@@ -837,6 +991,15 @@ object SessionPrefs {
     }
 
     fun returnAfterGame(context: Context): Boolean = prefs(context).getBoolean("returnAfterGame", true)
+
+    fun valveProtonOnDemand(context: Context): Boolean = prefs(context).getBoolean("valveProtonOnDemand", true)
+
+    fun setValveProtonOnDemand(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("valveProtonOnDemand", on).apply()
+    }
+
+    /** DroidDeck-Proton is the Proton placed before the client starts; Valve's ARM64 Proton waits for a title that needs it. */
+    fun ownProtonFirst(context: Context): Boolean = valveProtonOnDemand(context) && !ProtonExtras.declined(context)
 
     fun setReturnAfterGame(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("returnAfterGame", on).apply()
@@ -895,12 +1058,6 @@ object SessionPrefs {
 
     fun micAsked(context: Context): Boolean = prefs(context).getBoolean("micAsked", false)
 
-    fun allFilesAsked(context: Context): Boolean = prefs(context).getBoolean("allFilesAsked", false)
-
-    fun setAllFilesAsked(context: Context) {
-        prefs(context).edit().putBoolean("allFilesAsked", true).apply()
-    }
-
     fun bluetoothAsked(context: Context): Boolean = prefs(context).getBoolean("bluetoothAsked", false)
 
     fun setBluetoothAsked(context: Context) {
@@ -943,6 +1100,7 @@ object SessionPrefs {
 
     fun setGameCpus(context: Context, list: String) {
         prefs(context).edit().putString("gameCpus", list).apply()
+        GameEnvironmentStore.publishGameCores(context)
     }
 
     fun noXalia(context: Context): Boolean = prefs(context).getBoolean("noXalia", true)
@@ -1024,25 +1182,25 @@ object SessionPrefs {
 
     fun gameThreadHints(context: Context): Boolean = prefs(context).getBoolean("gameThreadHints", true)
 
-    fun prootNoSeccomp(context: Context): Boolean = prefs(context).getBoolean("prootNoSeccomp", false)
+    /** Whether the phone's shared storage (/sdcard) is mounted into the Linux container. */
+    @JvmStatic
+    fun mountSharedStorage(context: Context): Boolean = prefs(context).getBoolean("mountSharedStorage", true)
 
-    fun setProotNoSeccomp(context: Context, on: Boolean) {
-        prefs(context).edit().putBoolean("prootNoSeccomp", on).apply()
+    fun setMountSharedStorage(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("mountSharedStorage", on).apply()
     }
 
-    fun nativeUserland(context: Context): Boolean = prefs(context).getBoolean("nativeUserland", true)
+    /** The session's long-lived programs run in worker processes Android does not count (GuestWorkers). */
+    fun childProcessHandoff(context: Context): Boolean = prefs(context).getBoolean("childProcessHandoff", true)
 
-    fun setNativeUserland(context: Context, on: Boolean) {
-        prefs(context).edit().putBoolean("nativeUserland", on).apply()
+    /** Whether the Plasma desktop, and so its apps and shells, runs as an ordinary user instead of root (native userland only). */
+    fun desktopAsUser(context: Context): Boolean = prefs(context).getBoolean("desktopAsUser", false)
+
+    fun setDesktopAsUser(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("desktopAsUser", on).apply()
     }
 
-    fun prootFastPath(context: Context): Boolean = prefs(context).getBoolean("prootFastPath", true)
-
-    fun setProotFastPath(context: Context, on: Boolean) {
-        prefs(context).edit().putBoolean("prootFastPath", on).apply()
-    }
-
-    fun cursorComposite(context: Context): Boolean = prefs(context).getBoolean("cursorComposite", false)
+    fun cursorComposite(context: Context): Boolean = prefs(context).getBoolean("cursorComposite", true)
 
     fun setCursorComposite(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("cursorComposite", on).apply()
@@ -1161,6 +1319,11 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("venus", on).apply()
     }
 
+    /** Venus off with no choice stored, so that Auto turning it off does not read as the user's own choice. */
+    fun clearVenus(context: Context) {
+        prefs(context).edit().remove("venus").apply()
+    }
+
     fun setVkBridge(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("vkBridge", on).putBoolean("bridgeFellBack", false).apply()
     }
@@ -1212,7 +1375,7 @@ object SessionPrefs {
             oldValue = logsEnabled(context),
             newValue = on,
             newEffective = gameDebugLogsEffective(context, on, gameDebugLogsEnabled(context)),
-        )
+        ).also { if (it) BuildWatermarkSetting.notifyChanged(context) }
     }
 
     fun gameDebugLogsEnabled(context: Context): Boolean =
@@ -1225,7 +1388,13 @@ object SessionPrefs {
             oldValue = gameDebugLogsEnabled(context),
             newValue = on,
             newEffective = gameDebugLogsEffective(context, logsEnabled(context), on),
-        )
+        ).also { if (it) BuildWatermarkSetting.notifyChanged(context) }
+    }
+
+    /** The setting lasts for the session that started with it on; the next session's start republishes the environment. */
+    internal fun expireGameDebugLogs(context: Context) {
+        prefs(context).edit().putBoolean("gameDebugLogsEnabled", false).apply()
+        runCatching { BuildWatermarkSetting.notifyChanged(context) }
     }
 
     private fun setLogPreference(
@@ -1354,10 +1523,12 @@ object SessionPrefs {
 
     fun resolutionStored(context: Context, mode: String, panel: Pair<Int, Int>, portrait: Boolean): String {
         if (!portrait) return landscapeResolutionStored(context, mode, panel)
-        val value = prefs(context).getString("displayResolution.portrait.$mode", null) ?: return SessionDisplay.LINK_LANDSCAPE
+        val fallback = if (mode == SessionService.MODE_STEAM) SessionDisplay.DEFAULT_STEAM_PORTRAIT_RESOLUTION
+            else SessionDisplay.LINK_LANDSCAPE
+        val value = prefs(context).getString("displayResolution.portrait.$mode", null) ?: return fallback
         if (value == SessionDisplay.LINK_LANDSCAPE || value == SessionDisplay.MATCH_SCREEN || SessionDisplay.isFollow(value) ||
             SessionDisplay.presetHeight(value) != null) return value
-        return parseOrientedResolution(value)?.let { "${it.first}x${it.second}" } ?: SessionDisplay.LINK_LANDSCAPE
+        return parseOrientedResolution(value)?.let { "${it.first}x${it.second}" } ?: fallback
     }
 
     fun parseOrientedResolution(text: String): Pair<Int, Int>? =
@@ -1562,7 +1733,7 @@ object SessionPrefs {
     fun adoptAddedGameExe(context: Context, folderPath: String, expected: String, path: String, seen: Int): Boolean =
         synchronized(addedGameLock) {
             val unchanged = addedGameExe(context, folderPath) == expected
-            if (unchanged) prefs(context).edit().putString("addedExe:$folderPath", path).putInt("addedExeSeen:$folderPath", seen).apply()
+            if (unchanged) prefs(context).edit().putString("addedExe:$folderPath", path).putString("addedAdopted:Exe:$folderPath", path).putInt("addedExeSeen:$folderPath", seen).apply()
             unchanged
         }
 
@@ -1619,6 +1790,9 @@ object SessionPrefs {
             name.removeSuffix(from) + to to moved
         }
 
+    fun storedAddedGameAppId(context: Context, folderPath: String): Long? =
+        prefs(context).getLong("addedAppId:$folderPath", 0L).takeIf { it != 0L }
+
     fun addedGameAppId(context: Context, folderPath: String, first: Long): Long = synchronized(addedGameLock) {
         val p = prefs(context)
         p.getLong("addedAppId:$folderPath", 0L).takeIf { it != 0L }
@@ -1643,6 +1817,13 @@ object SessionPrefs {
         prefs(context).edit().putInt("innerGamerSpeed", speed.coerceIn(1, com.droiddeck.launcher.ui.Themes.RGB_SPEEDS)).apply()
     }
 
+    fun customRgbEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("customThemeRgb", false)
+
+    fun setCustomRgbEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("customThemeRgb", enabled).apply()
+    }
+
     fun setGradientColors(context: Context, primary: Int, secondary: Int) {
         prefs(context).edit().putInt("gradientPrimary", primary).putInt("gradientSecondary", secondary).apply()
     }
@@ -1663,6 +1844,7 @@ object SessionPrefs {
                 signal = p.getInt("customThemeSignal", defaults.signal),
                 good = p.getInt("customThemeGood", defaults.good),
                 error = p.getInt("customThemeError", defaults.error),
+                warning = p.getInt("customThemeWarning", defaults.warning),
             )
         }
 
@@ -1683,6 +1865,7 @@ object SessionPrefs {
             .putInt("customThemeSignal", colors.signal)
             .putInt("customThemeGood", colors.good)
             .putInt("customThemeError", colors.error)
+            .putInt("customThemeWarning", colors.warning)
             .apply()
     }
 
@@ -1713,10 +1896,17 @@ object SessionPrefs {
         prefs(context).edit().putBoolean(hdrKey(mode), on).apply()
     }
 
-    fun zeroCopy(context: Context, mode: String): Boolean = prefs(context).getBoolean("zeroCopy.$mode", true)
+    /** Restart-scoped opt-in; not inferred from Zero-copy (which defaults on). */
+    fun producerAcquireFences(context: Context): Boolean = prefs(context).getBoolean("producerAcquireFences", false)
+
+    fun setProducerAcquireFences(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("producerAcquireFences", on).apply()
+    }
+
+    fun zeroCopy(context: Context, mode: String): Boolean = prefs(context).getBoolean("zeroCopy.${prefMode(mode)}", true)
 
     fun setZeroCopy(context: Context, mode: String, on: Boolean) {
-        prefs(context).edit().putBoolean("zeroCopy.$mode", on).apply()
+        prefs(context).edit().putBoolean("zeroCopy.${prefMode(mode)}", on).apply()
     }
 
     const val FPS_UNPACED = -1
@@ -1726,15 +1916,17 @@ object SessionPrefs {
 
     const val PIP_FPS = 30
 
-    fun compositorFpsLimit(mirrorRefreshLimit: Int, sessionLimit: Int = 0, pip: Boolean = false): Int {
-        val limit = when {
-            mirrorRefreshLimit <= 0 && sessionLimit <= 0 -> FPS_UNPACED
-            mirrorRefreshLimit <= 0 -> sessionLimit
-            sessionLimit <= 0 -> mirrorRefreshLimit
-            else -> minOf(mirrorRefreshLimit, sessionLimit)
-        }
+    fun compositorFpsLimit(mirrorRefreshLimit: Int, sessionLimit: Int = 0, pip: Boolean = false, hostCap: Int = 0): Int {
+        val limit = listOf(mirrorRefreshLimit, sessionLimit, hostCap).filter { it > 0 }.minOrNull() ?: FPS_UNPACED
         return if (pip && mirrorRefreshLimit <= 0 && (limit <= 0 || limit > PIP_FPS)) PIP_FPS else limit
     }
+
+    fun layerFrameRate(ownLimit: Int, refreshHz: Float, blackFrameInsertion: Boolean): Float =
+        if (ownLimit > 0 && !blackFrameInsertion) ownLimit.toFloat() else refreshHz
+
+    /** The per-app rate Android holds this window to (Game Mode's FPS override), or 0 when the panel's rate applies. */
+    fun hostFrameCap(overrideHz: Float, panelHz: Float): Int =
+        if (overrideHz > 1f && panelHz - overrideHz > 1f) Math.round(overrideHz) else 0
 
     val upscalerChoices = listOf(
         2 to "Nearest", 0 to "Linear", 4 to "AMD FSR 1", 3 to "Snapdragon GSR",
@@ -1831,29 +2023,93 @@ object SessionPrefs {
         sessionPrefs.edit().putString(SCREEN_EFFECTS_PROFILES_KEY, profiles.toString()).apply()
     }
 
+    private const val GAME_UPSCALER_OVERRIDES_KEY = "upscaler.gameOverrides"
+
+    private fun gameUpscalerOverrides(context: Context): JSONObject = runCatching {
+        JSONObject(prefs(context).getString(GAME_UPSCALER_OVERRIDES_KEY, null) ?: "{}")
+    }.getOrDefault(JSONObject())
+
+    private fun legacyScreenEffectsUpscaler(context: Context, profileId: String): Int? =
+        runCatching {
+            val profiles = JSONObject(prefs(context).getString(SCREEN_EFFECTS_PROFILES_KEY, null) ?: "{}")
+            val profile = profiles.optJSONObject(profileId)
+            if (profile?.has(SCREEN_EFFECTS_PROFILE_UPSCALER_KEY) == true) {
+                profile.optInt(SCREEN_EFFECTS_PROFILE_UPSCALER_KEY, -1).takeIf { it >= 0 }
+            } else null
+        }.getOrNull()?.let(::canonicalUpscaler)
+
+    private fun clearLegacyScreenEffectsUpscaler(context: Context, profileId: String) {
+        val sessionPrefs = prefs(context)
+        val profiles = runCatching {
+            JSONObject(sessionPrefs.getString(SCREEN_EFFECTS_PROFILES_KEY, null) ?: "{}")
+        }.getOrNull() ?: return
+        val profile = profiles.optJSONObject(profileId) ?: return
+        if (!profile.has(SCREEN_EFFECTS_PROFILE_UPSCALER_KEY)) return
+        profile.remove(SCREEN_EFFECTS_PROFILE_UPSCALER_KEY)
+        if (profile.length() == 0) profiles.remove(profileId)
+        sessionPrefs.edit().apply {
+            if (profiles.length() == 0) remove(SCREEN_EFFECTS_PROFILES_KEY)
+            else putString(SCREEN_EFFECTS_PROFILES_KEY, profiles.toString())
+        }.apply()
+    }
+
+    fun hasGameUpscalerOverride(context: Context, gameId: String): Boolean {
+        if (gameId.isBlank()) return false
+        val stored = gameUpscalerOverrides(context)
+        return (stored.has(gameId) && stored.optInt(gameId, -1) >= 0) ||
+            legacyScreenEffectsUpscaler(context, "game:$gameId") != null
+    }
+
+    fun setGameUpscaler(context: Context, gameId: String, mode: Int) {
+        if (gameId.isBlank()) return
+        val overrides = gameUpscalerOverrides(context)
+        overrides.put(gameId, canonicalUpscaler(mode))
+        prefs(context).edit().putString(GAME_UPSCALER_OVERRIDES_KEY, overrides.toString()).apply()
+        clearLegacyScreenEffectsUpscaler(context, "game:$gameId")
+    }
+
+    fun clearGameUpscaler(context: Context, gameId: String) {
+        if (gameId.isBlank()) return
+        val sessionPrefs = prefs(context)
+        val overrides = gameUpscalerOverrides(context)
+        if (overrides.has(gameId)) {
+            overrides.remove(gameId)
+            sessionPrefs.edit().apply {
+                if (overrides.length() == 0) remove(GAME_UPSCALER_OVERRIDES_KEY)
+                else putString(GAME_UPSCALER_OVERRIDES_KEY, overrides.toString())
+            }.apply()
+        }
+        clearLegacyScreenEffectsUpscaler(context, "game:$gameId")
+    }
+
     fun hasScreenEffectsUpscalerOverride(context: Context, profileId: String?): Boolean {
         if (profileId.isNullOrBlank()) return false
-        return runCatching {
-            val profiles = JSONObject(prefs(context).getString(SCREEN_EFFECTS_PROFILES_KEY, null) ?: "{}")
-            profiles.optJSONObject(profileId)?.has(SCREEN_EFFECTS_PROFILE_UPSCALER_KEY) == true
-        }.getOrDefault(false)
+        if (profileId.startsWith("game:")) {
+            return hasGameUpscalerOverride(context, profileId.removePrefix("game:"))
+        }
+        return legacyScreenEffectsUpscaler(context, profileId) != null
     }
 
     fun screenEffectsUpscaler(context: Context, profileId: String?): Int {
         if (profileId.isNullOrBlank()) return upscaler(context)
-        val stored = runCatching {
-            val profiles = JSONObject(prefs(context).getString(SCREEN_EFFECTS_PROFILES_KEY, null) ?: "{}")
-            val profile = profiles.optJSONObject(profileId)
-            if (profile?.has(SCREEN_EFFECTS_PROFILE_UPSCALER_KEY) == true) {
-                profile.optInt(SCREEN_EFFECTS_PROFILE_UPSCALER_KEY, -1)
-            } else -1
-        }.getOrDefault(-1)
-        return if (stored >= 0) canonicalUpscaler(stored) else upscaler(context)
+        if (profileId.startsWith("game:")) {
+            val gameId = profileId.removePrefix("game:")
+            val overrides = gameUpscalerOverrides(context)
+            if (overrides.has(gameId)) {
+                val stored = overrides.optInt(gameId, -1)
+                if (stored >= 0) return canonicalUpscaler(stored)
+            }
+        }
+        return legacyScreenEffectsUpscaler(context, profileId) ?: upscaler(context)
     }
 
     fun setScreenEffectsUpscaler(context: Context, profileId: String?, mode: Int) {
         if (profileId.isNullOrBlank()) {
             setUpscaler(context, mode)
+            return
+        }
+        if (profileId.startsWith("game:")) {
+            setGameUpscaler(context, profileId.removePrefix("game:"), mode)
             return
         }
         val sessionPrefs = prefs(context)
@@ -1892,6 +2148,7 @@ object SessionPrefs {
         val profiles = runCatching {
             JSONObject(sessionPrefs.getString(SCREEN_EFFECTS_PROFILES_KEY, null) ?: "{}")
         }.getOrElse { JSONObject() }
+        if (profileId.startsWith("game:")) clearGameUpscaler(context, profileId.removePrefix("game:"))
         if (!profiles.has(profileId)) return
         profiles.remove(profileId)
         sessionPrefs.edit().apply {
@@ -2035,6 +2292,12 @@ object SessionPrefs {
         if (mode == SessionService.MODE_RUN && com.droiddeck.launcher.runtime.UserApps.launches(program) &&
             (resolutionChosen(context, SessionService.MODE_DESKTOP) || resolutionChosen(context, SessionService.MODE_DESKTOP, true))) SessionService.MODE_DESKTOP
         else prefMode(mode)
+
+    fun showGlassesShortcut(context: Context): Boolean = prefs(context).getBoolean("showGlassesShortcut", true)
+
+    fun setShowGlassesShortcut(context: Context, show: Boolean) {
+        prefs(context).edit().putBoolean("showGlassesShortcut", show).apply()
+    }
 
     fun pipAutoEnter(context: Context): Boolean = prefs(context).getBoolean("pipAutoEnter", true)
 

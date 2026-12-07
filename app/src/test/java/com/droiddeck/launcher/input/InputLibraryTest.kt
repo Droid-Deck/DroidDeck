@@ -3,6 +3,7 @@ package com.droiddeck.launcher.input
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
+import android.graphics.Rect
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Before
@@ -428,23 +429,54 @@ class InputLibraryTest {
         assertTrue(left.width > left.height * 800f / 1200f && right.width > right.height * 800f / 1200f)
     }
 
+    @Test fun theFreshOverlayShowsBothSticksAtRestInEitherOrientation() {
+        val overlay = InputLibraries.read(context).activeLayout(false, InputRole.PRIMARY)!!
+        assertFalse(ControllerPrefs.read(context).adaptiveSticks)
+        assertEquals(false, overlay.adaptiveSticks)
+        for ((width, height) in listOf(1080 to 1920, 1920 to 1080)) {
+            val sticks = OnScreenLayout.elements(context, overlay, width, height, Rect())
+                .filter { it.kind == InputElementKind.STICK }
+            assertEquals(setOf(InputControl.LS, InputControl.RS), sticks.map { it.control }.toSet())
+            assertTrue(sticks.none { it.floating || it.hideWhenIdle })
+        }
+    }
+
+    @Test fun anExistingAdaptivePreferenceStillAppliesWhenImportingAnOverlay() {
+        ControllerPrefs.setAdaptiveSticks(context, true)
+        val overlay = InputLibraries.read(context).activeLayout(false, InputRole.PRIMARY)!!
+        assertEquals(true, overlay.adaptiveSticks)
+    }
+
+    @Test fun onScreenOpacityDefaultsToFullAndClampsWithoutChangingLayoutStyle() {
+        ControllerPrefs.setOpacity(context, 60)
+        val layout = InputLibraries.read(context).activeLayout(false, InputRole.PRIMARY)!!
+        assertEquals(100, ControllerPrefs.read(context).onScreenOpacity)
+        for ((requested, expected) in listOf(0 to 10, 45 to 45, 101 to 100)) {
+            ControllerPrefs.setOnScreenOpacity(context, requested)
+            assertEquals(expected, ControllerPrefs.read(context).onScreenOpacity)
+            assertEquals(60, ControllerPrefs.read(context).opacity)
+            assertEquals(layout, InputLibraries.read(context).activeLayout(false, InputRole.PRIMARY))
+        }
+    }
+
     @Test fun adaptiveSticksToggleChangesOnlyTheSticksOfThatLayout() {
         val library = InputLibraries.read(context)
         val overlay = library.layouts.single { it.id == InputLibraries.OVERLAY }
-        assertEquals(true, overlay.adaptiveSticks)
-        InputLibraries.setAdaptiveSticks(context, overlay.id, false)
-        val off = InputLibraries.read(context)
-        val changed = off.layouts.single { it.id == overlay.id }
-        assertEquals(false, changed.adaptiveSticks)
-        assertFalse(ControllerPrefs.read(context).adaptiveSticks)
-        assertEquals(overlay.elements.filter { it.kind != InputElementKind.STICK }, changed.elements.filter { it.kind != InputElementKind.STICK })
-        assertEquals(library.layouts.filter { it.id != overlay.id }, off.layouts.filter { it.id != overlay.id })
-        assertNull(off.layouts.single { it.id == InputLibraries.DECK }.adaptiveSticks)
+        assertEquals(false, overlay.adaptiveSticks)
         assertTrue(InputLibraries.setAdaptiveSticks(context, overlay.id, true))
-        assertEquals(true, InputLibraries.read(context).layouts.single { it.id == overlay.id }.adaptiveSticks)
-        prefs.edit().putString("library", JSONObject().put("version", 99).toString()).commit()
-        assertFalse(InputLibraries.setAdaptiveSticks(context, overlay.id, false))
+        val enabled = InputLibraries.read(context)
+        val changed = enabled.layouts.single { it.id == overlay.id }
+        assertEquals(true, changed.adaptiveSticks)
+        assertTrue(changed.elements.filter { it.kind == InputElementKind.STICK }.all { !it.hideStickAtRest && it.adaptiveCapture == true })
         assertTrue(ControllerPrefs.read(context).adaptiveSticks)
+        assertEquals(overlay.elements.filter { it.kind != InputElementKind.STICK }, changed.elements.filter { it.kind != InputElementKind.STICK })
+        assertEquals(library.layouts.filter { it.id != overlay.id }, enabled.layouts.filter { it.id != overlay.id })
+        assertNull(enabled.layouts.single { it.id == InputLibraries.DECK }.adaptiveSticks)
+        assertTrue(InputLibraries.setAdaptiveSticks(context, overlay.id, false))
+        assertEquals(false, InputLibraries.read(context).layouts.single { it.id == overlay.id }.adaptiveSticks)
+        prefs.edit().putString("library", JSONObject().put("version", 99).toString()).commit()
+        assertFalse(InputLibraries.setAdaptiveSticks(context, overlay.id, true))
+        assertFalse(ControllerPrefs.read(context).adaptiveSticks)
     }
 
     @Test fun savedGamepadsFromTheFirstUnifiedBuildGetTheRoundLookOnce() {
@@ -694,22 +726,22 @@ class InputLibraryTest {
         for (desktop in listOf(false, true)) for (panel in listOf(null, InputStockLayouts.TRACKPAD) + DeckPanel.entries.map { it.bindings }) {
             val shown = library.panelLayout(desktop, panel)!!.elements
             assertTrue(shown.isNotEmpty())
-            assertFalse(library.compileActive(desktop, panel).showsMouseButton(InputRole.SECONDARY, shown, library.compileStock(desktop, panel)))
+            assertFalse(library.compileActive(desktop, panel).showsLeftMouseButton(InputRole.SECONDARY, shown, library.compileStock(desktop, panel)))
         }
     }
 
-    @Test fun userBoundSecondScreenMouseButtonIsDetected() {
+    @Test fun userBoundSecondScreenLeftMouseButtonIsDetected() {
         val stock = InputLibraries.read(context)
         val grips = DeckPanel.GRIPS.bindings
         val button = stock.panelLayout(false, grips)!!.elements.first { it.control.dimensions == 1 }
         val bound = stock.withPreset(stock.preset(grips).copy(elements = mapOf(button.id to InputAction.MouseButton(272))))
         for (desktop in listOf(false, true)) {
-            assertTrue(bound.compileActive(desktop, grips).showsMouseButton(InputRole.SECONDARY, listOf(button), bound.compileStock(desktop, grips)))
-            assertFalse(bound.compileActive(desktop, grips).showsMouseButton(InputRole.PRIMARY, listOf(button), bound.compileStock(desktop, grips)))
+            assertTrue(bound.compileActive(desktop, grips).showsLeftMouseButton(InputRole.SECONDARY, listOf(button), bound.compileStock(desktop, grips)))
+            assertFalse(bound.compileActive(desktop, grips).showsLeftMouseButton(InputRole.PRIMARY, listOf(button), bound.compileStock(desktop, grips)))
         }
         val pad = stock.panelLayout(true, InputStockLayouts.TRACKPAD)!!.elements.single()
         val rebound = stock.withPreset(stock.preset(InputStockLayouts.TRACKPAD).let { it.copy(clicks = it.clicks + (pad.id to InputAction.MouseButton(273))) })
-        assertTrue(rebound.compileActive(true).showsMouseButton(InputRole.SECONDARY, listOf(pad), rebound.compileStock(true)))
+        assertFalse(rebound.compileActive(true).showsLeftMouseButton(InputRole.SECONDARY, listOf(pad), rebound.compileStock(true)))
     }
 
     @Test fun copiedStockPanelsKeepTapsClickingUntilAMouseButtonIsAdded() {
@@ -720,13 +752,13 @@ class InputLibraryTest {
             val layout = copied.activeLayout(desktop, InputRole.SECONDARY)!!
             assertNotEquals(source.id, layout.id)
             assertEquals(source.id, layout.origin)
-            assertFalse(copied.compileActive(desktop).showsMouseButton(InputRole.SECONDARY, layout.elements, copied.compileStock(desktop)))
+            assertFalse(copied.compileActive(desktop).showsLeftMouseButton(InputRole.SECONDARY, layout.elements, copied.compileStock(desktop)))
             val added = InputSurfaceElement(InputControl.A, .4f, .4f, .1f, .1f, id = "custom:added")
             val grown = copied.withLayout(layout.copy(elements = layout.elements + added))
             val bindings = grown.activePart(desktop, InputRole.SECONDARY).bindings
             val bound = grown.withPreset(grown.preset(bindings).let { it.copy(elements = it.elements + (added.id to InputAction.MouseButton(272))) })
-            assertTrue(bound.compileActive(desktop).showsMouseButton(InputRole.SECONDARY, layout.elements + added, bound.compileStock(desktop)))
-            assertFalse(bound.compileActive(desktop).showsMouseButton(InputRole.SECONDARY, layout.elements, bound.compileStock(desktop)))
+            assertTrue(bound.compileActive(desktop).showsLeftMouseButton(InputRole.SECONDARY, layout.elements + added, bound.compileStock(desktop)))
+            assertFalse(bound.compileActive(desktop).showsLeftMouseButton(InputRole.SECONDARY, layout.elements, bound.compileStock(desktop)))
         }
     }
 }
