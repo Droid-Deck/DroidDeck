@@ -1917,12 +1917,8 @@ object SessionPrefs {
     const val FPS_LIMIT_OFF = 15
     const val FPS_LIMIT_MAX = 165
 
-    const val PIP_FPS = 30
-
-    fun compositorFpsLimit(mirrorRefreshLimit: Int, sessionLimit: Int = 0, pip: Boolean = false, hostCap: Int = 0): Int {
-        val limit = listOf(mirrorRefreshLimit, sessionLimit, hostCap).filter { it > 0 }.minOrNull() ?: FPS_UNPACED
-        return if (pip && mirrorRefreshLimit <= 0 && (limit <= 0 || limit > PIP_FPS)) PIP_FPS else limit
-    }
+    fun compositorFpsLimit(mirrorRefreshLimit: Int, sessionLimit: Int = 0, hostCap: Int = 0): Int =
+        listOf(mirrorRefreshLimit, sessionLimit, hostCap).filter { it > 0 }.minOrNull() ?: FPS_UNPACED
 
     fun layerFrameRate(ownLimit: Int, refreshHz: Float, blackFrameInsertion: Boolean): Float =
         if (ownLimit > 0 && !blackFrameInsertion) ownLimit.toFloat() else refreshHz

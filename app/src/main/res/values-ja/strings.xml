@@ -2414,7 +2414,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK はシステムの PowerVR ランタイムによって提供されます。他の DXVK パッケージは保存できますが、このドライバーでは適用されません。</string>
     <string name="gpuinfo_supported">サポート対象</string>
     <string name="gpuinfo_experimental">実験的：ドライバーはテストビルドです</string>
-    <string name="gpuinfo_a850_experimental">Adreno 850の実験的サポート：互換性のある実験版のディスプレイドライバーとゲームドライバーが必要です。このデバイスでは未検証です</string>
     <string name="gpuinfo_below_tested">テスト済みハードウェア（Adreno 725以降）未満：動作しない可能性があります</string>
     <string name="gpuinfo_unsupported">サポート対象外：このGPUで利用できる互換グラフィックスバックエンドがありません</string>
     <string name="gpuinfo_bridge">Mali ブリッジを経由して、端末内蔵の Vulkan ドライバー上で動作します</string>
