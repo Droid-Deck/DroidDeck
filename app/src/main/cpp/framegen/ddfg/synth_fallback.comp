@@ -101,8 +101,12 @@ void main() {
     // frame. Cap displacement to a fraction of the screen so a wrong vector can only
     // ever smear locally (and the photometric gate below then cross-fades it).
     const float kMaxFlow = 0.10;                  // <=10% of screen
-    float m01 = length(F01); if (m01 > kMaxFlow) F01 *= kMaxFlow / m01;
-    float m10 = length(F10); if (m10 > kMaxFlow) F10 *= kMaxFlow / m10;
+    float m01sq = dot(F01, F01);
+    if (m01sq > kMaxFlow * kMaxFlow)
+        F01 *= kMaxFlow * inversesqrt(m01sq);
+    float m10sq = dot(F10, F10);
+    if (m10sq > kMaxFlow * kMaxFlow)
+        F10 *= kMaxFlow * inversesqrt(m10sq);
 
     // ── Bidirectional backward-warp candidates ────────────────────────────────
     vec2 pA = uv - alpha        * F01;            // sample point in I0
@@ -153,7 +157,9 @@ void main() {
     // When neither candidate is trustworthy (newly revealed content that no flow
     // explains), degrade to a straight cross-fade of the untouched frames rather
     // than smear along a wrong vector. This is the ghosting fix.
-    vec3 crossfade = mix(texture(uPrev, uv).rgb, texture(uCurr, uv).rgb, alpha);
+    vec3 prevC = texture(uPrev, uv).rgb;
+    vec3 currC = texture(uCurr, uv).rgb;
+    vec3 crossfade = mix(prevC, currC, alpha);
     // Photometric gate: if even the better of the two warps disagrees badly with
     // the source pair (the flow is wrong here), distrust it and cross-fade. This is
     // what stops the "melting" — model 3 writes confidence=1 so it had no gate at
@@ -177,8 +183,6 @@ void main() {
     // on those specific pixels for that frame, but no visible ghost. The rest
     // of the frame keeps its interpolation. Soft switch so we don't create
     // hard seams around moving edges.
-    vec3 prevC = texture(uPrev, uv).rgb;
-    vec3 currC = texture(uCurr, uv).rgb;
     float contentDiff = length(currC - prevC);      // 0 = identical, ~1.7 = max diff
     float untrusted   = 1.0 - smoothstep(0.10, 0.25, trust);   // 1 when trust < ~0.15
     float bigDiff     = smoothstep(0.20, 0.40, contentDiff);    // 1 when diff > ~0.30
