@@ -138,8 +138,11 @@ available RAM. One measured on a 16 GB phone (Android 17) treats under 30.5% fre
 critical (35% on 4 GB models) and then kills the largest app process outright: Android records
 `ApplicationExitInfo` reason `OTHER KILLS BY SYSTEM`, subreason `KILL PID`, and the game dies with
 `SIGKILL` while RAM is still available. With a reserve of one eighth, compressing the client took
-free swap to 21% during a load and the 2 GiB game process was killed. A reserve of two fifths
-keeps every such line out of reach and still leaves three fifths of zRAM for the client.
+free swap to 21% during a load and the 2 GiB game process was killed. With a reserve of two
+fifths the monitor's own compression never takes free swap below 40%, which leaves a margin for
+the game and the system and still leaves three fifths of zRAM for the client. It does not stop
+other swap use from crossing those lines: a game and launcher with enough memory of their own can
+still take free swap below 30.5% on such a device.
 
 ## Measurements behind the levels
 
