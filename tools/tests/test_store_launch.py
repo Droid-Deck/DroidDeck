@@ -247,6 +247,47 @@ class Browser(unittest.TestCase):
             self.assertEqual({'op': 'open-url', 'url': 'https://www.epicgames.com/activate'}, json.loads(reqs[0].read_text()))
             self.assertEqual('https://www.epicgames.com', xdg.where('https://www.epicgames.com/activate?code=SECRET'))
 
+    def run_open(self, xdg, url, path):
+        calls = []
+        saved_exec, saved_path = os.execv, os.environ.get('PATH')
+        os.execv = lambda prog, args: calls.append((prog, args))
+        os.environ['PATH'] = path
+        try:
+            result = xdg.main([url])
+        finally:
+            os.execv = saved_exec
+            if saved_path is None:
+                del os.environ['PATH']
+            else:
+                os.environ['PATH'] = saved_path
+        return result, calls
+
+    def test_a_steam_link_goes_to_the_steam_client(self):
+        xdg = load_path(BIN / 'droiddeck-open-url', 'open_url_steam')
+        with tempfile.TemporaryDirectory() as root:
+            steam = Path(root) / 'steam'
+            steam.write_text('#!/bin/sh\n')
+            steam.chmod(0o755)
+            xdg.STEAM = str(steam)
+            result, calls = self.run_open(xdg, 'steam://install/1161040', root)
+        self.assertEqual([(str(steam), [str(steam), 'steam://install/1161040'])], calls)
+
+    def test_another_path_to_this_helper_is_never_run_again(self):
+        xdg = load_path(BIN / 'droiddeck-open-url', 'open_url_alias')
+        with tempfile.TemporaryDirectory() as root:
+            own, alias, real = (Path(root) / d for d in ('own', 'alias', 'real'))
+            for d in (own, alias, real):
+                d.mkdir()
+            (own / 'xdg-open').write_text((BIN / 'droiddeck-open-url').read_text())
+            (own / 'xdg-open').chmod(0o755)
+            os.link(own / 'xdg-open', alias / 'xdg-open')
+            (real / 'xdg-open').write_text('#!/bin/sh\n')
+            (real / 'xdg-open').chmod(0o755)
+            xdg.__file__ = str(own / 'xdg-open')
+            xdg.STEAM = str(Path(root) / 'missing')
+            result, calls = self.run_open(xdg, 'mailto:someone', os.pathsep.join(map(str, (alias, own, real))))
+        self.assertEqual([(str(real / 'xdg-open'), [str(real / 'xdg-open'), 'mailto:someone'])], calls)
+
 
 class ExeTarget(unittest.TestCase):
     def test_a_game_started_by_its_exe_is_found_from_a_subfolder(self):
@@ -626,6 +667,10 @@ def support_data(**arguments):
     return {'install': {'action': 'supportData', 'arguments': arguments}, 'name': 'supportData'}
 
 
+def save_path(**arguments):
+    return {'install': {'action': 'savePath', 'arguments': arguments}, 'name': 'saveFolders'}
+
+
 class GogSupportData(unittest.TestCase):
     def prefix(self, root):
         user = Path(root) / 'compat/pfx/drive_c/users/steamuser'
@@ -806,6 +851,117 @@ class GogSupportData(unittest.TestCase):
                 return 'created'
             with patch.object(store, 'create_prefix', side_effect=made):
                 self.assertEqual('copied=0', store.gog_support_data(folder, root + '/compat', '/proton'))
+            self.assertTrue((Path(root) / 'compat/pfx/drive_c/users/steamuser/Documents/My Games/G').is_dir())
+
+
+class GogSavePaths(unittest.TestCase):
+    def prefix(self, root):
+        user = Path(root) / 'compat/pfx/drive_c/users/steamuser'
+        user.mkdir(parents=True)
+        return user
+
+    def test_the_london_script_creates_its_save_path_and_keeps_player_settings(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = game(root, store_id='gog', ident='1897848199')
+            user = self.prefix(root)
+            support = folder / 'support/1897848199'
+            (support / 'docs').mkdir(parents=True)
+            (folder / '__AppData').mkdir()
+            (folder / '__AppData/save.dat').write_text('save')
+            for name in ('Fallout4Prefs.ini', 'Fallout4.ini'):
+                (support / 'docs' / name).write_text('[Archive]\n')
+            for name in ('DLCList.txt', 'Plugins.txt', 'UserDownloadedContent.txt'):
+                (support / name).write_text('*LondonWorldSpace.esm\n')
+            gog_script(folder, '1897848199', [
+                save_path(savePath='{userdocs}/My Games/Fallout4', type='folder'),
+                set_registry(root='HKLM', subkey='Software\\Bethesda Softworks\\Fallout4',
+                             valueName='Installed Path', valueData='{app}\\', valueType='string'),
+                support_data(type='folder', target='{userdocs}/My Games/Fallout4'),
+                support_data(type='folder', target='{localappdata}/Fallout4'),
+                support_data(type='file', overwrite=True, source='{supportDir}/docs/Fallout4Prefs.ini',
+                             target='{userdocs}/My Games/Fallout4/Fallout4Prefs.ini'),
+                support_data(type='file', overwrite=True, source='{supportDir}/docs/Fallout4.ini',
+                             target='{userdocs}/My Games/Fallout4/Fallout4.ini'),
+                support_data(type='file', overwrite=True, source='{supportDir}/DLCList.txt',
+                             target='{localappdata}/Fallout4/DLCList.txt'),
+                support_data(type='file', overwrite=True, source='{supportDir}/Plugins.txt',
+                             target='{localappdata}/Fallout4/Plugins.txt'),
+                support_data(type='file', overwrite=True, source='{supportDir}/UserDownloadedContent.txt',
+                             target='{localappdata}/Fallout4/UserDownloadedContent.txt'),
+                support_data(type='folder', overwrite=True, source='{app}/__AppData', target='{localappdata}/Fallout4'),
+            ])
+            with patch.object(store, 'create_prefix') as create:
+                self.assertEqual('copied=6', store.gog_support_data(folder, root + '/compat', '/proton'))
+                self.assertEqual('paths=1', store.gog_save_paths(folder, root + '/compat', '/proton'))
+                create.assert_not_called()
+            saves = user / 'Documents/My Games/Fallout4'
+            self.assertTrue(saves.is_dir())
+            self.assertEqual('[Archive]\n', (saves / 'Fallout4.ini').read_text())
+            self.assertEqual('*LondonWorldSpace.esm\n', (user / 'AppData/Local/Fallout4/Plugins.txt').read_text())
+            self.assertTrue((Path(root) / 'compat/pfx' / store.GOG_SAVE_PATH_MARK).is_file())
+            (saves / 'my settings.ini').write_text('player')
+            self.assertEqual('ready', store.gog_save_paths(folder, root + '/compat', '/proton'))
+            self.assertEqual('player', (saves / 'my settings.ini').read_text())
+
+    def test_existing_prefix_base_names_keep_their_actual_case(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = game(root, store_id='gog', ident='9')
+            user = self.prefix(root)
+            (user / 'documents' / 'fixture').mkdir(parents=True)
+            (user / 'aPPdATA' / 'roaming').mkdir(parents=True)
+            gog_script(folder, '9', [
+                save_path(savePath='{UserDocs}/Fixture/Saves'),
+                save_path(savePath='{UserAppData}/Fixture/Settings'),
+            ])
+            self.assertEqual('paths=2', store.gog_save_paths(folder, root + '/compat', '/proton'))
+            self.assertTrue((user / 'documents/fixture/Saves').is_dir())
+            self.assertTrue((user / 'aPPdATA/roaming/Fixture/Settings').is_dir())
+            self.assertEqual({'documents', 'aPPdATA'}, {p.name for p in user.iterdir()})
+            self.assertEqual({'roaming'}, {p.name for p in (user / 'aPPdATA').iterdir()})
+
+    def test_only_save_path_actions_create_known_folders(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = game(root, store_id='gog', ident='9')
+            user = self.prefix(root)
+            saves = user / 'Documents/My Games/Fallout4'
+            saves.mkdir(parents=True)
+            (saves / 'Fallout4Prefs.ini').write_text('player')
+            gog_script(folder, '9', [
+                set_registry(root='HKLM', subkey='Software\\Game', valueName='a', valueData='b', valueType='string'),
+                {'install': {'action': 'createFolder', 'arguments': {'savePath': '{userdocs}/Other'}}},
+                save_path(savePath='{windir}/evil'),
+                save_path(savePath='{userdocs}/../../escape'),
+                save_path(savePath='{userappdata}/Ubisoft/Anno1404/Config'),
+            ])
+            self.assertEqual('paths=1 skipped=2', store.gog_save_paths(folder, root + '/compat', '/proton'))
+            self.assertTrue((user / 'AppData/Roaming/Ubisoft/Anno1404/Config').is_dir())
+            self.assertFalse((user / 'Documents/Other').exists())
+            self.assertFalse((Path(root) / 'escape').exists())
+            self.assertEqual('player', (saves / 'Fallout4Prefs.ini').read_text())
+            self.assertFalse((Path(root) / 'compat/pfx' / store.GOG_SAVE_PATH_MARK).exists())
+
+    def test_without_save_paths_no_prefix_is_made(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = game(root, store_id='gog', ident='9')
+            gog_script(folder, '9', [set_registry(root='HKLM', subkey='Software\\Game', valueName='a',
+                                                   valueData='b', valueType='string')])
+            with patch.object(store, 'create_prefix') as create:
+                self.assertEqual('none', store.gog_save_paths(folder, root + '/compat', '/proton'))
+                create.assert_not_called()
+
+    def test_a_missing_prefix_is_made_first(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = game(root, store_id='gog', ident='9')
+            gog_script(folder, '9', [save_path(savePath='{userdocs}/My Games/G')])
+            with patch.object(store, 'create_prefix', return_value='failed') as create:
+                self.assertEqual('no-prefix', store.gog_save_paths(folder, root + '/compat', '/proton'))
+                create.assert_called_once_with(root + '/compat', '/proton')
+
+            def made(compat_data, proton):
+                self.prefix(root)
+                return 'created'
+            with patch.object(store, 'create_prefix', side_effect=made):
+                self.assertEqual('paths=1', store.gog_save_paths(folder, root + '/compat', '/proton'))
             self.assertTrue((Path(root) / 'compat/pfx/drive_c/users/steamuser/Documents/My Games/G').is_dir())
 
 

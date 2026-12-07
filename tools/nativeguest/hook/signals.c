@@ -10,6 +10,12 @@
 #define SYS_SECCOMP 1
 #endif
 
+#if defined(__aarch64__)
+#define DDNATV_HOST_AUDIT_ARCH 0xC00000B7U
+#else
+#define DDNATV_HOST_AUDIT_ARCH 0x40000028U
+#endif
+
 static int (*get_real_sigaction(void))(int, const struct sigaction *, struct sigaction *);
 
 // A program's own SIGSYS handler, for the traps of a seccomp filter it installed itself (Firefox's
@@ -57,7 +63,13 @@ static long sigsys_id_change(int nr, const unsigned long long *regs, long ret_va
 // Intercept SECCOMP blocked syscalls (SIGSYS), resolve sandbox/landlock gracefully, and advance PC
 static void ddnatv_sigsys_handler(int sig, siginfo_t *info, void *ctx) {
     if (!ctx || !info) return;
-    if (info->si_code != SYS_SECCOMP) {
+    int host_trap = info->si_code == SYS_SECCOMP && info->si_errno == 0 && info->si_arch == DDNATV_HOST_AUDIT_ARCH;
+    if (!host_trap && g_app_sigsys_set) {
+        if (g_app_sigsys.sa_flags & SA_SIGINFO) g_app_sigsys.sa_sigaction(sig, info, ctx);
+        else g_app_sigsys.sa_handler(sig);
+        return;
+    }
+    if (!host_trap) {
         int (*real_sig)(int, const struct sigaction *, struct sigaction *) = get_real_sigaction();
         if (real_sig) {
             struct sigaction sa_dfl;
@@ -67,11 +79,6 @@ static void ddnatv_sigsys_handler(int sig, siginfo_t *info, void *ctx) {
             real_sig(sig, &sa_dfl, NULL);
         }
         raise(sig);
-        return;
-    }
-    if (info->si_errno != 0 && g_app_sigsys_set) {
-        if (g_app_sigsys.sa_flags & SA_SIGINFO) g_app_sigsys.sa_sigaction(sig, info, ctx);
-        else g_app_sigsys.sa_handler(sig);
         return;
     }
     ucontext_t *uctx = (ucontext_t *)ctx;

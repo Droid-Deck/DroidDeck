@@ -286,7 +286,8 @@ static VkImage vkp_effects_run(int cmd, int source, int w, int h, int ow, int oh
     if (fail_effects) { *rw = w; *rh = h; return source; }
     *rw = ow; *rh = oh; return 4;
 }
-static int vkp_effects_prepare_generated(void) {
+static int vkp_effects_prepare_generated(int in_w, int in_h, int out_w, int out_h) {
+    (void)in_w; (void)in_h; (void)out_w; (void)out_h;
     return g_cur.scaling >= 3 && g_cur.scaling <= 8 && g_cur.scaling != 6 && !postprocessing;
 }
 static VkImage vkp_effects_run_before_generated(int cmd, int source, int w, int h, int *rw, int *rh) {

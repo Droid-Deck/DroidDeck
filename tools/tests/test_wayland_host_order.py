@@ -78,6 +78,7 @@ static int g_loop_stub;
 static int g_fallback_accept;
 static int g_fallback_token;
 static int g_hdr_count;
+static int g_mirror_count, g_mirror_capture;
 
 int text_input_host_commit(const char *u, size_t n)
 {
@@ -143,6 +144,7 @@ void toplevel_icon_init(struct wl_display *d) { (void)d; }
 void single_pixel_init(struct wl_display *d) { (void)d; }
 void ahb_swapchain_set_mode(int a, int b) { (void)a; (void)b; }
 void droiddeck_color_set_output(int a) { (void)a; g_hdr_count++; }
+void droiddeck_set_mirror_capture(int on) { g_mirror_capture = on; g_mirror_count++; }
 
 struct wl_display *droiddeck_get_display(void) { return (struct wl_display *)&g_display_stub; }
 void wl_display_flush_clients(struct wl_display *d) { (void)d; }
@@ -216,7 +218,10 @@ int main(void)
     droiddeck_host_key(29, 0);
     droiddeck_host_text_commit("later", 5);
     droiddeck_host_hdr_output(1);
+    droiddeck_host_mirror_capture(1);
+    CHECK(g_mirror_count == 0);
     CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_mirror_count == 1 && g_mirror_capture == 1);
     CHECK(g_n == saved);
     CHECK(g_hdr_count == 1);
     CHECK(g_fallback_token > 0);
@@ -259,7 +264,10 @@ int main(void)
     droiddeck_host_key(32, 1);
     droiddeck_host_key(32, 0);
     droiddeck_host_hdr_output(0);
+    droiddeck_host_mirror_capture(0);
+    CHECK(g_mirror_count == 1);
     CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_mirror_count == 2 && g_mirror_capture == 0);
     CHECK(g_n == saved + 1);
     CHECK(g_hdr_count == 2);
     CHECK(g_fallback_token > 0);
