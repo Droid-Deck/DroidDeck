@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -114,35 +115,48 @@ internal fun UpdatesPage(s: FrontEndState, a: FrontEndActions, modifier: Modifie
     Column(modifier = modifier) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val stacked = LocalNarrowPane.current || maxWidth < 600.dp
-            Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+            val context = LocalContext.current
+            val agentReady = com.droiddeck.launcher.agent.AgentHost.installed &&
+                (com.droiddeck.launcher.agent.AgentSetup.ready || com.droiddeck.launcher.agent.AgentSetup.completed(context))
+            val installed: @Composable () -> Unit = {
                 SectionLabel(stringResource(R.string.upd_installed_label))
                 InstalledCard(s, u, me)
                 CheckRow(u, ua)
-                SectionLabel(stringResource(R.string.upd_channel))
-                if (stacked) {
-                    ChannelPicker(u, ua)
-                    Box(Modifier.height(14.dp))
-                    StatusPanel(s, u, ua, me)
-                } else {
-                    Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                        Box(Modifier.weight(1f)) { ChannelPicker(u, ua) }
-                        Box(Modifier.weight(1.15f)) { StatusPanel(s, u, ua, me) }
-                    }
-                }
-                SectionLabel(stringResource(R.string.upd_testers), top = 22.dp)
-                ToggleRow(
-                    host, "build-watermark", stringResource(R.string.setup_build_watermark),
-                    stringResource(R.string.setup_build_watermark_hint), s.buildWatermark,
-                ) { a.onBuildWatermark() }
-                val context = LocalContext.current
-                val agentReady = com.droiddeck.launcher.agent.AgentHost.installed &&
-                    (com.droiddeck.launcher.agent.AgentSetup.ready || com.droiddeck.launcher.agent.AgentSetup.completed(context))
-                LabBuilds(s.sessionRunning, onRebuild = if (agentReady) { info ->
+                LabBuilds(s.sessionRunning, header = { SectionLabel(stringResource(R.string.lab_builds)) }, onRebuild = if (agentReady) { info ->
                     com.droiddeck.launcher.agent.AgentHost.send(context, context.getString(R.string.agent_rebuild_lab, info.label))
                     context.startActivity(android.content.Intent(context, com.droiddeck.launcher.FrontEndActivity::class.java)
                         .putExtra(com.droiddeck.launcher.stores.download.StoreDownloadService.EXTRA_NAV, "agent")
                         .addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
                 } else null)
+            }
+            val channel: @Composable () -> Unit = {
+                SectionLabel(stringResource(R.string.upd_channel))
+                ChannelPicker(u, ua) { StatusPanel(s, u, ua, me, embedded = it) }
+            }
+            val testers: @Composable () -> Unit = {
+                SectionLabel(stringResource(R.string.upd_testers), top = 22.dp)
+                ToggleRow(
+                    host, "build-watermark", stringResource(R.string.setup_build_watermark),
+                    stringResource(R.string.setup_build_watermark_hint), s.buildWatermark,
+                ) { a.onBuildWatermark() }
+            }
+            if (stacked) {
+                Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+                    installed()
+                    Box(Modifier.height(18.dp))
+                    channel()
+                    testers()
+                }
+            } else {
+                Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                    Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+                        installed()
+                        testers()
+                    }
+                    Column(Modifier.weight(1.15f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+                        channel()
+                    }
+                }
             }
         }
     }
@@ -266,7 +280,7 @@ private fun CheckRow(u: UpdatesState, ua: UpdatesActions) {
 }
 
 @Composable
-private fun StatusPanel(s: FrontEndState, u: UpdatesState, ua: UpdatesActions, me: AppUpdates.Installed) {
+private fun StatusPanel(s: FrontEndState, u: UpdatesState, ua: UpdatesActions, me: AppUpdates.Installed, embedded: Boolean = false) {
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
     val catalog = u.catalog
@@ -292,13 +306,14 @@ private fun StatusPanel(s: FrontEndState, u: UpdatesState, ua: UpdatesActions, m
         else -> Look(pal.good, stringResource(R.string.upd_current_status), stringResource(R.string.upd_current_headline, name), null)
     }
     Column(
-        modifier = Modifier.fillMaxWidth().clip(Shape16).background(colors.surface).border(1.dp, pal.line, Shape16).padding(18.dp),
+        modifier = if (embedded) Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 14.dp)
+        else Modifier.fillMaxWidth().clip(Shape16).background(colors.surface).border(1.dp, pal.line, Shape16).padding(18.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             Box(Modifier.size(7.dp).clip(CircleShape).background(look.tint))
             Text(look.status, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = look.tint)
         }
-        Text(look.headline, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = colors.onBackground, modifier = Modifier.padding(top = 4.dp))
+        if (!embedded) Text(look.headline, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = colors.onBackground, modifier = Modifier.padding(top = 4.dp))
         if (offered) {
             val size = release!!.apk?.size?.takeIf { it > 0 }?.let { megabytes(it) }
             Text(
@@ -419,7 +434,7 @@ private fun changeTitle(t: String): String =
 private fun megabytes(bytes: Long) = stringResource(R.string.upd_mb, ((bytes + 524_288) / 1_048_576).toInt())
 
 @Composable
-private fun ChannelPicker(u: UpdatesState, ua: UpdatesActions) {
+private fun ChannelPicker(u: UpdatesState, ua: UpdatesActions, status: @Composable (embedded: Boolean) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
     val catalog = u.catalog
@@ -455,8 +470,9 @@ private fun ChannelPicker(u: UpdatesState, ua: UpdatesActions) {
         }
         Text(hint, fontSize = 12.5.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
         if (tests.isEmpty() && catalog != null && showTests) Text(stringResource(R.string.upd_tests_none), fontSize = 12.5.sp, color = colors.onSurfaceVariant)
+        if (!listing) status(false)
         AnimatedVisibility(listing, enter = expandVertically(Motion.sp(1f)) + fadeIn(Motion.sp(1f)), exit = shrinkVertically(Motion.sp(1f)) + fadeOut(Motion.sp(1f))) {
-            TestList(tests, me, u, ua)
+            TestList(tests, me, u, ua, status)
         }
     }
 }
@@ -675,7 +691,7 @@ private fun LinkPill(label: String, url: String) {
 }
 
 @Composable
-private fun TestList(tests: List<Release>, me: AppUpdates.Installed, u: UpdatesState, ua: UpdatesActions) {
+private fun TestList(tests: List<Release>, me: AppUpdates.Installed, u: UpdatesState, ua: UpdatesActions, status: @Composable (embedded: Boolean) -> Unit) {
     val colors = MaterialTheme.colorScheme
     var query by rememberSaveable { mutableStateOf("") }
     val needle = query.trim().removePrefix("#").removePrefix("@")
@@ -686,18 +702,25 @@ private fun TestList(tests: List<Release>, me: AppUpdates.Installed, u: UpdatesS
     val (ready, old) = matches.partition { it.versionCode >= me.versionCode }
     val followedOld = u.follow.channel == Channel.TEST && old.any { it.pr == u.follow.pr }
     var showOld by rememberSaveable { mutableStateOf(false) }
-    Column(Modifier.padding(start = 18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (tests.size > 5 || query.isNotEmpty()) AdbTextField(
-            value = query, onValueChange = { query = it }, label = stringResource(R.string.upd_tests_find),
-            keyboardType = KeyboardType.Text, imeAction = ImeAction.Search, compact = true, showLabel = false,
-            placeholder = stringResource(R.string.upd_tests_find), modifier = Modifier.fillMaxWidth(),
-        )
-        if (matches.isEmpty()) Text(stringResource(R.string.upd_tests_no_match), fontSize = 12.5.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(4.dp))
-        ready.forEach { t -> TestRow(t, u.follow.pr == t.pr && u.follow.channel == Channel.TEST) { ua.onFollow(Follow(Channel.TEST, t.pr)) } }
-        if (old.isNotEmpty()) {
-            MoreLink(stringResource(R.string.upd_tests_old, old.size, me.versionCode), "tests:old") { showOld = !showOld }
-            if (showOld || followedOld || needle.isNotEmpty()) old.forEach { t ->
-                TestRow(t, u.follow.pr == t.pr && u.follow.channel == Channel.TEST, tooOld = true) { ua.onFollow(Follow(Channel.TEST, t.pr)) }
+    val oldShown = showOld || followedOld || needle.isNotEmpty()
+    val followed = u.follow.pr.takeIf { u.follow.channel == Channel.TEST }
+    val rowShown = followed != null && (ready.any { it.pr == followed } || (oldShown && old.any { it.pr == followed }))
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // A followed test's row carries the status; browsing Tests while following Stable or Preview shows it only for an install running or failed.
+        if (if (followed != null) !rowShown else u.stage != null || u.error != null) status(false)
+        Column(Modifier.padding(start = 18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (tests.size > 5 || query.isNotEmpty()) AdbTextField(
+                value = query, onValueChange = { query = it }, label = stringResource(R.string.upd_tests_find),
+                keyboardType = KeyboardType.Text, imeAction = ImeAction.Search, compact = true, showLabel = false,
+                placeholder = stringResource(R.string.upd_tests_find), modifier = Modifier.fillMaxWidth(),
+            )
+            if (matches.isEmpty()) Text(stringResource(R.string.upd_tests_no_match), fontSize = 12.5.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(4.dp))
+            ready.forEach { t -> TestRow(t, followed == t.pr, status = status) { ua.onFollow(Follow(Channel.TEST, t.pr)) } }
+            if (old.isNotEmpty()) {
+                MoreLink(stringResource(R.string.upd_tests_old, old.size, me.versionCode), "tests:old") { showOld = !showOld }
+                if (oldShown) old.forEach { t ->
+                    TestRow(t, followed == t.pr, tooOld = true, status = status) { ua.onFollow(Follow(Channel.TEST, t.pr)) }
+                }
             }
         }
     }
@@ -712,40 +735,46 @@ private fun RadioDot(selected: Boolean, size: androidx.compose.ui.unit.Dp = 22.d
 }
 
 @Composable
-private fun TestRow(t: Release, selected: Boolean, tooOld: Boolean = false, onClick: () -> Unit) {
+private fun TestRow(t: Release, selected: Boolean, tooOld: Boolean = false, status: @Composable (embedded: Boolean) -> Unit, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
     val src = remember { MutableInteractionSource() }
     val hot = rememberHot(src)
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier.fillMaxWidth().paneItem("test:${t.pr}")
-            .heightIn(min = 52.dp)
-            .clip(Shape12)
-            .background(colors.surface).background(if (hot) pal.signal.copy(alpha = 0.14f) else Color.Transparent)
-            .glideBorder(hot, Shape12, pal.signal, pal.line)
-            .alpha(if (tooOld && !selected) 0.6f else 1f)
-            .hoverable(src)
-            .clickable(interactionSource = src, indication = null, role = Role.RadioButton, onClick = onClick)
-            .controllerConfirm(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+    Column(
+        Modifier.fillMaxWidth().clip(Shape12).background(colors.surface)
+            .glideBorder(hot, Shape12, pal.signal, if (selected) pal.signal.copy(alpha = 0.5f) else pal.line),
     ) {
-        Text("#${t.pr}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = if (selected) pal.signal else colors.onSurfaceVariant)
-        Column(Modifier.weight(1f)) {
-            Text(changeTitle(t.title.ifBlank { stringResource(R.string.upd_pr, t.pr) }), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val detail = when {
-                t.apk == null -> stringResource(R.string.upd_not_built)
-                tooOld -> stringResource(R.string.upd_tests_old_row, t.versionCode)
-                else -> stringResource(R.string.upd_updated, ago(t.builtAt.takeIf { it > 0 } ?: t.publishedAt))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth().paneItem("test:${t.pr}")
+                .heightIn(min = 52.dp)
+                .background(if (hot) pal.signal.copy(alpha = 0.14f) else Color.Transparent)
+                .alpha(if (tooOld && !selected) 0.6f else 1f)
+                .hoverable(src)
+                .clickable(interactionSource = src, indication = null, role = Role.RadioButton, onClick = onClick)
+                .controllerConfirm(onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+        ) {
+            Text("#${t.pr}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = if (selected) pal.signal else colors.onSurfaceVariant)
+            Column(Modifier.weight(1f)) {
+                Text(changeTitle(t.title.ifBlank { stringResource(R.string.upd_pr, t.pr) }), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val detail = when {
+                    t.apk == null -> stringResource(R.string.upd_not_built)
+                    tooOld -> stringResource(R.string.upd_tests_old_row, t.versionCode)
+                    else -> stringResource(R.string.upd_updated, ago(t.builtAt.takeIf { it > 0 } ?: t.publishedAt))
+                }
+                Text(
+                    listOfNotNull(detail, t.author.takeIf { it.isNotEmpty() }?.let { "@$it" }, t.shortCommit).joinToString(" · "),
+                    fontSize = 12.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                if (t.newerCommitPushed) Text(stringResource(R.string.upd_newer_commit_short), fontSize = 12.sp, color = AttentionAmber, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Text(
-                listOfNotNull(detail, t.author.takeIf { it.isNotEmpty() }?.let { "@$it" }, t.shortCommit).joinToString(" · "),
-                fontSize = 12.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-            if (t.newerCommitPushed) Text(stringResource(R.string.upd_newer_commit_short), fontSize = 12.sp, color = AttentionAmber, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            RadioDot(selected, 20.dp)
         }
-        RadioDot(selected, 20.dp)
+        AnimatedVisibility(selected, enter = expandVertically(Motion.sp(1f)) + fadeIn(Motion.sp(1f)), exit = shrinkVertically(Motion.sp(1f)) + fadeOut(Motion.sp(1f))) {
+            status(true)
+        }
     }
 }
 

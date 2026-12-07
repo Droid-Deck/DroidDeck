@@ -377,10 +377,11 @@ private fun CodeBox(label: String, text: String, color: Color) {
 internal fun AttachmentChip(path: String, onRemove: (() -> Unit)?) {
     val context = LocalContext.current
     val pal = LocalPalette.current
+    var viewing by remember(path) { mutableStateOf(false) }
     Box {
         if (AgentAttachments.isImage(path)) AsyncImage(
             model = AgentAttachments.host(context, path), contentDescription = path.substringAfterLast('/'), contentScale = ContentScale.Crop,
-            modifier = Modifier.size(72.dp).clip(Shape12).background(pal.surfaceVariant),
+            modifier = Modifier.size(72.dp).clip(Shape12).background(pal.surfaceVariant).clickable { viewing = true },
         ) else Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.heightIn(min = 40.dp).clip(Shape12).background(pal.surfaceVariant).padding(horizontal = 10.dp, vertical = 8.dp),
@@ -396,4 +397,5 @@ internal fun AttachmentChip(path: String, onRemove: (() -> Unit)?) {
             Icon(Icons.Outlined.Close, stringResource(R.string.agent_remove_attachment), tint = pal.onSurfaceVariant, modifier = Modifier.size(14.dp))
         }
     }
+    if (viewing) PictureViewer(AgentAttachments.host(context, path), path.substringAfterLast('/')) { viewing = false }
 }

@@ -407,7 +407,7 @@ private fun GameCapsule(scores: GameScores?, actions: @Composable () -> Unit) {
 }
 
 @Composable
-private fun GameTabBar(
+internal fun GameTabBar(
     tabs: List<String>, selected: Int, onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier, focusRequesters: List<FocusRequester>? = null,
     bumpers: Boolean = true, compact: Boolean = false,
@@ -426,10 +426,6 @@ private fun GameTabBar(
         if (bumpers) TabBarBumper("LB", stringResource(R.string.widgets_prev_tab), leading = true) { onSelect((selected + tabs.size - 1) % tabs.size) }
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f).clip(if (bumpers) RoundedCornerShape(BumperFlat) else CircleShape).onSizeChanged { viewport = it.width }) {
             val share = maxWidth / tabs.size.coerceAtLeast(1)
-            if (tabsAsMenu(maxWidth, tabs.size)) {
-                TabMenu(tabs, selected, onSelect, focus = focusRequesters)
-                return@BoxWithConstraints
-            }
             Box(Modifier.horizontalScroll(scroll)) {
                 spans.getOrNull(selected)?.takeIf { tabHeight > 0 }?.let { span ->
                     TabHighlight(span, tabHeight, flatStart = bumpers && selected == 0, flatEnd = bumpers && selected == tabs.lastIndex)

@@ -333,6 +333,8 @@ public final class WaylandCompositor {
 
     public static native void nativeSetZeroCopy(boolean on);
 
+    public static native void nativeSetMirrorCapture(boolean on);
+
     public static native void nativeSetDisplayBufferDriver(boolean on);
 
     public static native int nativeZeroCopyFrames();
@@ -460,11 +462,13 @@ public final class WaylandCompositor {
     public static final int SCENE_BUTTON = 3, SCENE_WHEEL = 4, SCENE_POINTER_DELTA = 6, SCENE_AXIS = 11, SCENE_AXIS_FINGER = 12;
     public static final int WHEEL_STEP_UNITS = 120, POINTER_DELTA_SCALE = 256;
 
-    public static final int FG_ENGINE_LSFG = 0, FG_ENGINE_DDFG = 1;
+    public static final int FG_ENGINE_LSFG = 0, FG_ENGINE_DDFG = 1, FG_ENGINE_ZEROFG = 2;
 
     public static native void nativeSetFrameGenEngine(int kind);
 
     public static native void nativeSetFrameGenArmed(boolean armed, int multiplier, int targetFps);
+
+    public static native void nativeSetFrameGenPacer(boolean on);
 
     public static native void nativeSetLsfgCachePath(String path);
 

@@ -80,6 +80,10 @@ internal object XboxManifest {
             dependencies.singleOrNull().orEmpty(), ids, entries, entry.singleOrNull().orEmpty(), behavior.singleOrNull().orEmpty())
     }
 
+    /** Microsoft's original Xbox releases for PC, which run its emulator. */
+    fun backCompat(folder: File): Boolean =
+        runCatching { read(folder).name.startsWith(XboxCatalog.BACK_COMPAT_IDENTITY, ignoreCase = true) }.getOrDefault(false)
+
     /**
      * A full trust package starts its executable directly. Anything else is activated
      * through the Windows app model, which this runtime has no host for, so starting

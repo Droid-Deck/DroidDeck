@@ -52,6 +52,7 @@ class LibraryVisibilityTest {
         StoreAccounts.keys = CredentialCipher.KeyProvider { SecretKeySpec(ByteArray(32) { 7 }, "AES") }
         StoreAccounts.keystoreFailed = false
         ctx.getSharedPreferences("session", 0).edit().clear().commit()
+        SessionPrefs.setLibraryShowTitle(ctx, true)
         LibraryView.source = LIBRARY_ALL
         LibraryView.query = ""
         LibraryView.focusFirst = false
@@ -73,6 +74,7 @@ class LibraryVisibilityTest {
         StoresState.library.clear()
         StoresState.accounts.clear()
         ctx.getSharedPreferences("session", 0).edit().clear().commit()
+        SessionPrefs.setLibraryShowTitle(ctx, true)
         LibraryView.source = LIBRARY_ALL
         LibraryView.query = ""
         LibraryView.focusFirst = false

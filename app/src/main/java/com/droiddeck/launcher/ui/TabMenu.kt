@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.ui
 
+import android.content.res.Configuration
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -30,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -46,6 +48,11 @@ private val TAB_MIN_WIDTH = 96.dp
 /** Whether [count] tabs in [width] become a [TabMenu]: on a narrow page, when they would not fit side by side. */
 internal fun tabsAsMenu(width: Dp, count: Int): Boolean =
     count > 2 && width < TAB_MENU_BELOW && width / count < TAB_MIN_WIDTH
+
+@Composable
+internal fun sourceTabsAsMenu(width: Dp, count: Int): Boolean =
+    count > 1 && (LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT ||
+        (width < TAB_MENU_BELOW && width / count < TAB_MIN_WIDTH))
 
 /**
  * Tabs as one chip naming the shown tab, which opens the list of them, as the second screen's
@@ -81,7 +88,9 @@ internal fun TabMenu(
                 .controllerConfirm(onClick = toggle)
                 .padding(start = 14.dp, end = 10.dp),
         ) {
-            if (selected in labels.indices) leading?.invoke(selected, false)
+            if (selected in labels.indices) androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides colors.onBackground) {
+                leading?.invoke(selected, false)
+            }
             Text(label, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = colors.onBackground, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             Icon(if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, contentDescription = null,

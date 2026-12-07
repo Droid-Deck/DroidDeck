@@ -17,6 +17,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -222,9 +223,9 @@ internal object LibraryDisplay {
     val scales = listOf(0.75f, 0.875f, 1f, 1.2f, 1.45f)
     var level by mutableIntStateOf(DEFAULT_LEVEL)
         private set
-    var title by mutableStateOf(true)
+    var title by mutableStateOf(false)
         private set
-    var size by mutableStateOf(true)
+    var size by mutableStateOf(false)
         private set
 
     fun load(context: android.content.Context) {
@@ -960,7 +961,7 @@ private fun sourceChipsShown(sources: List<String>, manage: Boolean): Boolean =
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun LibraryFilters(sources: List<String>, source: String, onSource: (String) -> Unit, manage: Boolean) {
+internal fun LibraryFilters(sources: List<String>, source: String, onSource: (String) -> Unit, manage: Boolean) {
     val chips = sourceChipsShown(sources, manage)
     if (!chips && !manage) return
     val pal = LocalPalette.current
@@ -977,40 +978,52 @@ private fun LibraryFilters(sources: List<String>, source: String, onSource: (Str
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp),
         ) {
-            Box(Modifier.weight(1f).edgeFade(scroll).horizontalScroll(scroll)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.focusGroup()) {
-                    for (id in keys) {
-                        val store = Store.byId(id)
-                        val dot = sourceDot(id)
-                        val label = when (id) {
-                            LIBRARY_ALL -> stringResource(R.string.stores_tab_all)
-                            Library.ADDED -> stringResource(R.string.library_custom_games)
-                            LIBRARY_FAVORITES -> stringResource(R.string.soundtracks_favorites)
-                            LIBRARY_HIDDEN -> stringResource(R.string.apps_filter_hidden)
-                            else -> store?.shortLabel ?: sourceLabel(id)
-                        }
-                        androidx.compose.runtime.key(id) {
-                            val reveal = remember { BringIntoViewRequester() }
-                            LaunchedEffect(source) { if (source == id) reveal.bringIntoView() }
-                            StoreChip(
-                                label = label, on = source == id, under = fillShown && highlighted == id, key = id, mark = dot ?: pal.signal,
-                                modifier = Modifier.bringIntoViewRequester(reveal).testTag("library-source-$id")
-                                    .onGloballyPositioned { bounds[id] = it.boundsInParent() },
-                                lead = {
-                                    if (dot != null) Box(Modifier.size(9.dp).background(dot, CircleShape))
-                                    else Icon(Icons.Filled.GridView, null, modifier = Modifier.size(14.dp))
-                                },
-                                onFocused = { focused = it },
-                                paneKey = "libchip:$id",
-                            ) { onSource(id) }
+            BoxWithConstraints(Modifier.weight(1f)) {
+                if (sourceTabsAsMenu(maxWidth, keys.size)) {
+                    TabMenu(
+                        keys.map { librarySourceChipLabel(it) }, keys.indexOf(source), { onSource(keys[it]) },
+                        chipModifier = Modifier.paneItem("libchip:$source"),
+                        leading = { i, _ -> LibrarySourceMark(sourceDot(keys[i])) },
+                    )
+                } else Box(Modifier.edgeFade(scroll).horizontalScroll(scroll)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.focusGroup()) {
+                        for (id in keys) {
+                            val dot = sourceDot(id)
+                            androidx.compose.runtime.key(id) {
+                                val reveal = remember { BringIntoViewRequester() }
+                                LaunchedEffect(source) { if (source == id) reveal.bringIntoView() }
+                                StoreChip(
+                                    label = librarySourceChipLabel(id), on = source == id, under = fillShown && highlighted == id, key = id, mark = dot ?: pal.signal,
+                                    modifier = Modifier.bringIntoViewRequester(reveal).testTag("library-source-$id")
+                                        .onGloballyPositioned { bounds[id] = it.boundsInParent() },
+                                    lead = { LibrarySourceMark(dot) },
+                                    onFocused = { focused = it },
+                                    paneKey = "libchip:$id",
+                                ) { onSource(id) }
+                            }
                         }
                     }
+                    if (highlighted in keys) ChipGlide(keys.indexOf(highlighted), bounds[highlighted], tint, visible = fillShown)
                 }
-                if (highlighted in keys) ChipGlide(keys.indexOf(highlighted), bounds[highlighted], tint, visible = fillShown)
             }
             if (manage) ManageStoresChip()
         }
     }
+}
+
+@Composable
+private fun librarySourceChipLabel(id: String): String = when (id) {
+    LIBRARY_ALL -> stringResource(R.string.stores_tab_all)
+    Library.ADDED -> stringResource(R.string.library_custom_games)
+    LIBRARY_FAVORITES -> stringResource(R.string.soundtracks_favorites)
+    LIBRARY_HIDDEN -> stringResource(R.string.apps_filter_hidden)
+    else -> Store.byId(id)?.shortLabel ?: sourceLabel(id)
+}
+
+@Composable
+private fun LibrarySourceMark(dot: Color?) {
+    if (dot != null) Box(Modifier.size(9.dp).background(dot, CircleShape))
+    else Icon(Icons.Filled.GridView, null, modifier = Modifier.size(14.dp))
 }
 
 @Composable

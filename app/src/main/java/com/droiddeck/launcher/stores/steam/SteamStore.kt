@@ -20,6 +20,7 @@ import com.droiddeck.launcher.stores.StoreAccounts
 import com.droiddeck.launcher.stores.StoreBackend
 import com.droiddeck.launcher.stores.StoreInstallRoot
 import com.droiddeck.launcher.stores.StoreInstalls
+import com.droiddeck.launcher.stores.StoreLibraryCache
 import com.droiddeck.launcher.stores.StoreSizes
 import com.droiddeck.launcher.stores.StoresState
 import com.droiddeck.launcher.stores.download.DownloadEntry
@@ -66,7 +67,13 @@ internal object SteamStore {
     private val work = Executors.newSingleThreadExecutor { r -> Thread(r, "steam-store") }
     private val nativeLibraryLock = Any()
     private val syncGeneration = AtomicLong()
+    private val accountGeneration = AtomicInteger()
     @Volatile private var rejectedThisRun: String? = null
+
+    internal fun forgetLibrary(context: Context) {
+        accountGeneration.incrementAndGet()
+        StoreLibraryCache.clear(context, Store.STEAM)
+    }
 
     fun key(appId: Int): String = "${Store.STEAM.id}:$appId"
 
@@ -123,7 +130,7 @@ internal object SteamStore {
         }
         val keepWebAccount = shouldKeepStoredSteamWebAccount(storedId, webSession?.steamId, saved?.id)
         val currentSteamId = if (keepWebAccount) storedId else saved?.id ?: storedId.takeIf { it.isNotBlank() }
-        SteamBackend.accountChanged(currentSteamId)
+        if (SteamBackend.accountChanged(currentSteamId)) forgetLibrary(context)
         if (keepWebAccount) {
             val ownedSteamId = saved?.id?.takeIf { SteamClientSignIn.clientAccountSwitchAuthorized(context) } ?: storedId
             SteamOwnedLibrary.accountChanged(ownedSteamId)
@@ -156,6 +163,7 @@ internal object SteamStore {
             StoreAccounts.write(context, Store.STEAM, JSONObject().put("display_name", saved.name).put("steam_id", saved.id))
         }
         plans.clear()
+        forgetLibrary(context)
         SteamBackend.resetCatalog(forgetEngine = true)
         StoresState.post {
             StoresState.library.remove(Store.STEAM)
@@ -175,6 +183,7 @@ internal object SteamStore {
         val reject = {
             rejectedThisRun = print
             if (error in SIGNED_OUT) prefs(app).edit().putString("rejected", print).apply()
+            forgetLibrary(app)
             if (!hasWebSession) StoresState.post {
                 StoreAccounts.ifRevisionUnchanged(Store.STEAM, credentialRevision) {
                     StoresState.expired[Store.STEAM] = true
@@ -212,11 +221,21 @@ internal object SteamStore {
         force: Boolean,
         expectedSteamId: String?,
         request: Long,
+        onCached: (List<CatalogItem>) -> Unit = {},
         onResult: (List<CatalogItem>?, String?) -> Unit,
     ) {
         val app = context.applicationContext
         if (force) plans.clear()
         work.execute {
+            val cacheGeneration = accountGeneration.get()
+            if (clientRequestStillAuthorized(app, expectedSteamId, request, syncGeneration.get())) {
+                StoreLibraryCache.load(app, Store.STEAM)?.let { cached ->
+                    if (accountGeneration.get() == cacheGeneration &&
+                        clientRequestStillAuthorized(app, expectedSteamId, request, syncGeneration.get())) {
+                        onCached(cached)
+                    }
+                }
+            }
             val generation = syncGeneration.get()
             val answer = synchronized(nativeLibraryLock) {
                 val storedSteamId = StoreAccounts.read(app, Store.STEAM)?.optString("steam_id")?.takeIf { it.isNotBlank() }
@@ -246,6 +265,10 @@ internal object SteamStore {
                 return@execute
             }
             StoresState.logLine("Steam: library has ${items.size} games")
+            StoreLibraryCache.save(app, Store.STEAM, items) {
+                accountGeneration.get() == cacheGeneration &&
+                    clientRequestStillAuthorized(app, expectedSteamId, request, generation)
+            }
             onResult(items, null)
         }
     }
@@ -487,6 +510,7 @@ internal object SteamBackend : StoreBackend {
 
     override fun signOut(context: Context) {
         val app = context.applicationContext
+        SteamStore.forgetLibrary(app)
         val reset = synchronized(catalogLock) {
             signingOut = true
             val request = syncSequence.incrementAndGet()
@@ -545,7 +569,9 @@ internal object SteamBackend : StoreBackend {
                 if (syncSequence.get() == request) StoresState.status[store] = app.getString(R.string.stores_sync_library)
             }
         }
-        SteamStore.syncLibrary(app, force, clientSteamId, request) { items, error ->
+        SteamStore.syncLibrary(app, force, clientSteamId, request, onCached = { cached ->
+            updateClientCatalog(request, clientSteamId, cached)
+        }) { items, error ->
             if (items != null) updateClientCatalog(request, clientSteamId, items)
             else if (error != null) StoresState.post {
                 synchronized(catalogLock) {
@@ -692,9 +718,9 @@ internal object SteamBackend : StoreBackend {
         return true
     }
 
-    internal fun accountChanged(steamId: String?) {
+    internal fun accountChanged(steamId: String?): Boolean {
         val (request, revision) = synchronized(catalogLock) {
-            if (steamCatalogAccountMatches(catalogSteamId, clientCatalogSteamId, steamId)) return
+            if (steamCatalogAccountMatches(catalogSteamId, clientCatalogSteamId, steamId)) return false
             val request = syncSequence.incrementAndGet()
             catalogSteamId = null
             clientCatalogSteamId = null
@@ -713,6 +739,7 @@ internal object SteamBackend : StoreBackend {
                 }
             }
         }
+        return true
     }
 
     internal fun isSigningOut(): Boolean = signingOut
