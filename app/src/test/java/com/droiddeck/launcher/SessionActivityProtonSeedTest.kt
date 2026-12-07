@@ -1,0 +1,38 @@
+package com.droiddeck.launcher
+
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+class SessionActivityProtonSeedTest {
+    private fun body(file: String, signature: String): String {
+        val code = File("src/main/java/com/droiddeck/launcher/$file").readText()
+        val start = code.indexOf(signature)
+        assertTrue("$signature is missing from $file", start >= 0)
+        var depth = 0
+        var opened = false
+        for (i in code.indexOf('{', start) until code.length) {
+            when (code[i]) {
+                '{' -> { depth++; opened = true }
+                '}' -> if (--depth == 0 && opened) return code.substring(start, i + 1)
+            }
+        }
+        return code.substring(start)
+    }
+
+    @Test fun theSessionInstallsTheProtonItsStartCheckWaitsFor() {
+        val needed = File("src/main/java/com/droiddeck/launcher/runtime/DesktopCatalog.kt").readText()
+        assertTrue(Regex("""fun protonSeedNeeded[^=]*=\s*if \(\S*ownProtonFirst\(context\)\) ownProtonMissing\(context\)""").containsMatchIn(needed))
+
+        val install = body("SessionActivity.kt", "private fun installProton(")
+        val route = install.indexOf("ownProtonFirst(this)) return installOwnProton()")
+        assertTrue("installProton must install DroidDeck-Proton when ownProtonFirst is on", route >= 0)
+        assertTrue("the Valve Proton seed must only be fetched after the ownProtonFirst route",
+            route < install.indexOf("STEAM_SEED_URL"))
+
+        val own = body("SessionActivity.kt", "private fun installOwnProton(")
+        assertTrue(own.contains("DesktopCatalog.ownProtonMissing(this)) return null"))
+        assertTrue(own.contains("extras.tools.first { it.id == extras.OWN }"))
+        assertTrue(own.contains("cancellation"))
+    }
+}
