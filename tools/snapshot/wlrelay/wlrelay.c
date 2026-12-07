@@ -246,7 +246,7 @@ static struct rec *rec_add(struct conn *k, struct obj *target, uint16_t opcode, 
     char path[64], link[64];
     snprintf(path, sizeof(path), "/proc/self/fd/%d", fds[i]);
     ssize_t n = readlink(path, link, sizeof(link) - 1);
-    if (n > 0 && !strncmp(link, "/dmabuf:", 8) && fstat(fds[i], &st) == 0) r->inos[i] = st.st_ino;
+    if (n > 0 && !strncmp(link, "/dmabuf:", 8) && fstat(fds[i], &st) == 0) r->inos[i] = dmabuf_identity((uint64_t)st.st_ino);
     r->nfds++;
   }
   r->prev = k->head.prev;
@@ -523,6 +523,19 @@ static uint32_t cl_of(struct conn *k, uint32_t u) {
 }
 
 /* ------------------------------------------------------------- requests */
+
+// A dma-buf is known by its inode number, which the kernel counts from one again after a restart: the buffers
+// of a session saved before it and the ones made after it then share numbers, and a restore pairs the wrong
+// ones. The number is kept together with the boot it belongs to.
+static uint64_t dmabuf_identity(uint64_t ino) {
+  char id[64];
+  uint32_t boot = 2166136261u;
+  int fd = open("/proc/sys/kernel/random/boot_id", O_RDONLY | O_CLOEXEC);
+  ssize_t n = fd < 0 ? 0 : read(fd, id, sizeof(id));
+  if (fd >= 0) close(fd);
+  for (ssize_t i = 0; i < n; i++) boot = (boot ^ (uint8_t)id[i]) * 16777619u;
+  return (ino & 0xffffffffULL) | ((uint64_t)boot << 32);
+}
 
 // A session restored from a snapshot keeps its own monotonic clock, apart from the kernel's by what a
 // restore wrote to this file (tools/nativeguest/hook/clockshift.c). The compositor is outside the session

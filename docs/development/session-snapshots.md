@@ -105,6 +105,10 @@ hook, and a seccomp filter traps the calls that take an absolute deadline on tho
 deadline moved onto the kernel's timeline. Programs started later read the file at start-up. A new
 session deletes the file and has none of this.
 
+A restart also starts the kernel's count of dma-buf inodes again. The shim and the relay know a buffer
+by that number, so they keep it together with a hash of the boot id: the buffers a session had before
+a restart are then never taken for ones made after it.
+
 `ddsnap age <snapshot> <seconds>` makes a snapshot one whose session read its clocks that much later,
 which is what a restart leaves, without restarting.
 

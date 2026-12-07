@@ -410,6 +410,19 @@ struct sent {
 static struct sent *stab;
 static size_t scap, scount;
 
+// A dma-buf is known by its inode number, which the kernel counts from one again after a restart: the buffers
+// of a session saved before it and the ones made after it then share numbers, and a restore pairs the wrong
+// ones. The number is kept together with the boot it belongs to.
+static uint64_t dmabuf_identity(uint64_t ino) {
+  char id[64];
+  uint32_t boot = 2166136261u;
+  int fd = open("/proc/sys/kernel/random/boot_id", O_RDONLY | O_CLOEXEC);
+  ssize_t n = fd < 0 ? 0 : read(fd, id, sizeof(id));
+  if (fd >= 0) close(fd);
+  for (ssize_t i = 0; i < n; i++) boot = (boot ^ (uint8_t)id[i]) * 16777619u;
+  return (ino & 0xffffffffULL) | ((uint64_t)boot << 32);
+}
+
 /* ------------------------------------------------- checkpoint staging */
 
 // Device memory copied at a checkpoint goes to a file, past the page cache. Held in the process instead, a
@@ -584,7 +597,7 @@ static uint64_t import_ino_of(const void *chain, int *fd_out) {
       const VkImportMemoryFdInfoKHR *im = (const VkImportMemoryFdInfoKHR *)s;
       struct stat st;
       if (fd_out) *fd_out = im->fd;
-      if (im->fd >= 0 && fstat(im->fd, &st) == 0) return (uint64_t)st.st_ino;
+      if (im->fd >= 0 && fstat(im->fd, &st) == 0) return dmabuf_identity((uint64_t)st.st_ino);
     }
   return 0;
 }
@@ -877,7 +890,7 @@ void shim_recorded(struct shim_rec *r, VkResult res) {
       struct rec_vkGetMemoryFdKHR *g = (struct rec_vkGetMemoryFdKHR *)r;
       struct stat sb;
       if (g->pFd && *g->pFd >= 0 && fstat(*g->pFd, &sb) == 0)
-        state_get((uint64_t)(uintptr_t)g->pGetFdInfo->memory, 1)->export_ino = (uint64_t)sb.st_ino;
+        state_get((uint64_t)(uintptr_t)g->pGetFdInfo->memory, 1)->export_ino = dmabuf_identity((uint64_t)sb.st_ino);
       break;
     }
     case SHIM_vkUnmapMemory2:
