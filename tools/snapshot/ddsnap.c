@@ -332,12 +332,14 @@ static void write_all(int fd, const void *buf, size_t len) {
   }
 }
 
+static const char *reading_into = "";
+
 static void read_all(int fd, void *buf, size_t len, off_t off) {
   char *p = buf;
   while (len > 0) {
     long n = syscall(SYS_pread64, fd, p, len, off);
     if (n == -EINTR) continue;
-    if (n <= 0) die("read at %lld: %ld", (long long)off, n);
+    if (n <= 0) die("read at %lld into %p: %ld%s", (long long)off, (void *)p, n, reading_into);
     p += n;
     off += n;
     len -= (size_t)n;
@@ -2942,7 +2944,10 @@ static void map_vma(const struct snap_vma *v, long fd, int data, uint64_t at) {
     got = syscall(SYS_mmap, at, len, prot, MAP_PRIVATE | place, obj_fd(v->obj), v->offset);
   } else if (v->kind == VMA_FILE_PRIVATE || v->kind == VMA_FILE_SHARED) {
     int shared = v->kind == VMA_FILE_SHARED;
-    got = syscall(SYS_mmap, at, len, shared ? (int)v->prot : prot, (shared ? MAP_SHARED : MAP_PRIVATE) | place, fd, v->offset);
+    // An executable one is mapped executable at once: made so after its saved pages are written, it is a
+    // modified file mapping turning executable, which Android's policy refuses an app.
+    got = syscall(SYS_mmap, at, len, shared ? (int)v->prot : prot | (int)(v->prot & PROT_EXEC),
+                  (shared ? MAP_SHARED : MAP_PRIVATE) | place, fd, v->offset);
     syscall(SYS_close, fd);
   } else {
     got = syscall(SYS_mmap, at, len, prot, MAP_PRIVATE | MAP_ANONYMOUS | place, -1, 0);
@@ -2955,11 +2960,17 @@ static void map_vma(const struct snap_vma *v, long fd, int data, uint64_t at) {
     for (uint64_t r = v->run_first; r < v->run_first + v->run_count; r++)
     {
       void *to = (void *)(uintptr_t)(runs[r].addr - v->start + at);
+      static char what[400];
+      snprintf(what, sizeof(what), " (mapping %llx-%llx kind %u prot %x offset %llx of %s)", (unsigned long long)v->start,
+               (unsigned long long)v->end, v->kind, v->prot, (unsigned long long)v->offset, v->path);
+      reading_into = what;
       read_pages(data, to, runs[r].len, (off_t)(runs[r].data_off & ~RUN_SWAPPED));
       if (runs[r].data_off & RUN_SWAPPED) syscall(SYS_madvise, to, runs[r].len, MADV_PAGEOUT);
     }
-  if (v->kind != VMA_SHARED_OBJ && v->kind != VMA_FILE_SHARED && syscall(SYS_mprotect, at, len, v->prot) != 0)
-    die("protect %llx %s", (unsigned long long)v->start, v->path);
+  long protected = v->kind == VMA_SHARED_OBJ || v->kind == VMA_FILE_SHARED ? 0 : rsys(SYS_mprotect, (long)at, (long)len, v->prot, 0, 0, 0);
+  if (protected != 0)
+    die("protect %llx-%llx to %x: %s (kind %u, %s)", (unsigned long long)v->start, (unsigned long long)v->end, v->prot,
+        strerror((int)-protected), v->kind, v->path);
 }
 
 static void leave_kernel_stack(int index) __attribute__((noreturn));
@@ -3194,6 +3205,10 @@ static void restore_in_place(int index) {
   syscall(SYS_rt_sigprocmask, SIG_SETMASK, &all, NULL, 8);
   for (int sig = 1; sig <= 64; sig++) {
     if (sig == SIGKILL || sig == SIGSTOP) continue;
+    // A process without the hook (a program being started, not yet its own image) had no handler for
+    // SIGSYS, but it comes back under its parent's clock filter, whose first trapped call would end it:
+    // the restorer's own hook goes on answering those.
+    if (sig == SIGSYS && p->act[sig].handler <= 1) continue;
     syscall(SYS_rt_sigaction, sig, &p->act[sig], NULL, 8);
   }
   syscall(SYS_umask, p->umask_value);
@@ -3309,8 +3324,10 @@ static void spawn_process(int index) {
 // The Vulkan shims of restored processes exchange dma-bufs through this: an exporter offers its new buffer
 // under the old buffer's inode, an importer asks for it and may have to wait for the offer.
 struct broker_msg {
-  uint32_t op;     // 1 offer, 2 ask, 3 done offering; a reply to an ask is op 1 with a descriptor, or op 0
-  uint32_t flags;  // an ask: 1 when a process rebuilding its GPU state asks (it offers nothing while it waits)
+  uint32_t op;     // 1 offer, 2 ask, 3 done offering, 4 makes this buffer itself, 5 has said what it makes;
+                   // a reply to an ask is op 1 with a descriptor, or op 0
+  uint32_t flags;  // an ask: 1 when a process rebuilding its GPU state asks (it offers nothing while it
+                   // waits), 2 when it offers the buffer itself after making it anew
   uint64_t ino;
 };
 
@@ -3401,11 +3418,48 @@ static void drain_orphans(struct pollfd *pfd) {
 // Processes with GPU state to rebuild, which each say when they are done (op 3).
 static int broker_gpu_processes = 1 << 30;
 
+// Which process makes which buffer: told by the shims before they rebuild (op 4), and noted when an ask is
+// answered with nothing, since that process then makes the buffer anew and offers it.
+static struct { uint64_t ino; int pid; } broker_makers[8192];
+static int broker_nmakers;
+static struct { int pid, announced, done; } broker_peers[MAX_PROCS];
+static int broker_npeers;
+
+static int broker_peer(int pid) {
+  for (int i = 0; i < broker_npeers; i++)
+    if (broker_peers[i].pid == pid) return i;
+  if (broker_npeers == MAX_PROCS) return 0;
+  broker_peers[broker_npeers].pid = pid;
+  broker_peers[broker_npeers].announced = broker_peers[broker_npeers].done = 0;
+  return broker_npeers++;
+}
+
+static void broker_makes(uint64_t ino, int pid) {
+  if (broker_nmakers == 8192) return;
+  broker_makers[broker_nmakers].ino = ino;
+  broker_makers[broker_nmakers++].pid = pid;
+}
+
+// Whether a process other than the asker, still rebuilding, makes this buffer.
+static int broker_awaited(uint64_t ino, int asker) {
+  for (int i = 0; i < broker_nmakers; i++)
+    if (broker_makers[i].ino == ino && broker_makers[i].pid != asker && !broker_peers[broker_peer(broker_makers[i].pid)].done)
+      return 1;
+  return 0;
+}
+
+static int broker_all_announced(void) {
+  int n = 0;
+  for (int i = 0; i < broker_npeers; i++) n += broker_peers[i].announced || broker_peers[i].done;
+  return n >= broker_gpu_processes;
+}
+
 static void broker_run(int ls, int rootfd) {
   if (ls < 0) return;
   static struct { uint64_t ino; int fd; } offers[4096];
-  static struct { uint64_t ino; int conn, gpu; } asks[4096];
+  static struct { uint64_t ino; int conn, gpu, offers, pid; unsigned seq; } asks[4096];
   int noffers = 0, nasks = 0, quiet = 0, finished = 0, gpu_waiting = 0;
+  unsigned seq = 0;
   while (rootfd >= 0 || quiet < 5 || nasks > 0) {
     struct pollfd pfd[2 + MAX_ORPHANS] = {{ls, POLLIN, 0}, {rootfd, POLLIN, 0}};
     for (int i = 0; i < norphans; i++) pfd[2 + i] = (struct pollfd){orphan_pipes[i], POLLIN, 0};
@@ -3427,8 +3481,12 @@ static void broker_run(int ls, int rootfd) {
       close(conn);
       continue;
     }
-    say("broker: %s %llu (%d of %d done, %d waiting)", m.op == 1 ? "offer" : m.op == 2 ? "ask" : "done",
-        (unsigned long long)m.ino, finished, broker_gpu_processes, gpu_waiting);
+    struct ucred peer = {0};
+    socklen_t peer_len = sizeof(peer);
+    getsockopt(conn, SOL_SOCKET, SO_PEERCRED, &peer, &peer_len);
+    static const char *const ops[] = {"?", "offer", "ask", "done", "makes", "announced"};
+    say("broker: %s %llu from %d (%d of %d done, %d waiting)", m.op < 6 ? ops[m.op] : "?", (unsigned long long)m.ino,
+        (int)peer.pid, finished, broker_gpu_processes, gpu_waiting);
     if (m.op == 1) {
       int fd = -1;
       struct cmsghdr *c = CMSG_FIRSTHDR(&mh);
@@ -3437,48 +3495,59 @@ static void broker_run(int ls, int rootfd) {
       if (fd < 0 || noffers == 4096) continue;
       offers[noffers].ino = m.ino;
       offers[noffers++].fd = fd;
-      for (int i = 0; i < nasks;)
-        if (asks[i].ino == m.ino) {
-          broker_reply(asks[i].conn, fd);
-          gpu_waiting -= asks[i].gpu;
-          asks[i] = asks[--nasks];
-        } else {
-          i++;
-        }
-    } else if (m.op == 2) {
-      int fd = -1;
-      for (int i = 0; i < noffers; i++)
-        if (offers[i].ino == m.ino) fd = offers[i].fd;
-      if (fd >= 0) {
-        broker_reply(conn, fd);
-      } else if (nasks < 4096) {
-        asks[nasks++] = (typeof(asks[0])){m.ino, conn, m.flags & 1};
-        gpu_waiting += m.flags & 1;
-      } else {
-        close(conn);
-      }
-    } else if (m.op == 3) {
-      close(conn);
-      finished++;
+    } else if (m.op == 2 && nasks < 4096) {
+      asks[nasks++] = (typeof(asks[0])){m.ino, conn, m.flags & 1, m.flags & 2, (int)peer.pid, seq++};
+      gpu_waiting += m.flags & 1;
     } else {
       close(conn);
+      if (m.op == 3) {
+        finished++;
+        broker_peers[broker_peer((int)peer.pid)].done = 1;
+      } else if (m.op == 4) {
+        broker_makes(m.ino, (int)peer.pid);
+      } else if (m.op == 5) {
+        broker_peers[broker_peer((int)peer.pid)].announced = 1;
+      }
     }
-    // Every process that could still offer a buffer is done or itself waiting for one: those waiting get
-    // nothing and make theirs anew, which they then offer to the others still asking. Once all are done,
-    // what nobody offered never comes.
+    // An ask is answered with the buffer once it is offered. A rebuilding process's ask for a buffer that no
+    // other process still rebuilding makes is answered with nothing at once: it makes the buffer anew, and
+    // when it offers what it makes, is from then on the one the others asking for it wait for.
+    int all = broker_all_announced();
+    for (int i = 0; i < nasks;) {
+      int fd = -1, answer = 0;
+      for (int o = 0; o < noffers; o++)
+        if (offers[o].ino == asks[i].ino) fd = offers[o].fd;
+      if (fd >= 0) {
+        answer = 1;
+      } else if (asks[i].gpu && all && !broker_awaited(asks[i].ino, asks[i].pid)) {
+        answer = 1;
+        if (asks[i].offers) broker_makes(asks[i].ino, asks[i].pid);
+      }
+      if (!answer) {
+        i++;
+        continue;
+      }
+      broker_reply(asks[i].conn, fd);
+      gpu_waiting -= asks[i].gpu;
+      asks[i] = asks[--nasks];
+    }
+    // Every process that could still offer a buffer is done or itself waiting for one: the one that has
+    // waited longest gets nothing and makes its buffer anew. One only, so that the others still get what
+    // it goes on to offer.
     if (gpu_waiting && finished + gpu_waiting >= broker_gpu_processes) {
-      for (int i = 0; i < nasks;)
-        if (asks[i].gpu) {
-          broker_reply(asks[i].conn, -1);
-          asks[i] = asks[--nasks];
-        } else {
-          i++;
-        }
-      gpu_waiting = 0;
+      int oldest = -1;
+      for (int i = 0; i < nasks; i++)
+        if (asks[i].gpu && (oldest < 0 || asks[i].seq < asks[oldest].seq)) oldest = i;
+      say("broker: nobody left to offer %llu to %d", (unsigned long long)asks[oldest].ino, asks[oldest].pid);
+      if (asks[oldest].offers) broker_makes(asks[oldest].ino, asks[oldest].pid);
+      broker_reply(asks[oldest].conn, -1);
+      gpu_waiting--;
+      asks[oldest] = asks[--nasks];
     }
     if (finished >= broker_gpu_processes) {
       for (int i = 0; i < nasks; i++) broker_reply(asks[i].conn, -1);
       nasks = 0;
+      gpu_waiting = 0;
     }
   }
   for (int i = 0; i < nasks; i++) broker_reply(asks[i].conn, -1);
@@ -3866,7 +3935,10 @@ static int cmd_restore(void) {
   }
   broker_gpu_processes = 0;
   for (int i = 0; i < set.nprocs; i++)
-    if (procs[i].vk_control) broker_gpu_processes++;
+    if (procs[i].vk_control) {
+      broker_gpu_processes++;
+      say("broker: process %d (%s) rebuilds GPU state", procs[i].vpid, procs[i].comm);
+    }
   broker_run(broker, rootfd);
   if (rootfd >= 0) {
     say("restore: the session's root ended");

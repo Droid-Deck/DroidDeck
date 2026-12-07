@@ -385,7 +385,9 @@ struct obj_state {
   struct shim_rec *begin;
   int ended;
   uint64_t pool;           // command buffers and descriptor sets: their pool
-  struct shim_rec *writes; // descriptor sets: updates, newest last (through cb_next)
+  uint64_t layout;         // descriptor sets: the layout they were allocated with
+  uint32_t needed;         // set layouts: the live sets and pipeline layouts made with it
+  int doomed;              // set layouts: destroyed by the application while still needed
   uint64_t import_ino;     // device memory: the dma-buf it was imported from
   int host_import;         // device memory: the process's own memory, imported (its contents come back with it)
   uint64_t export_ino;     // device memory: the dma-buf it was exported as
@@ -637,6 +639,8 @@ static void add_child_handle(uint64_t parent, uint64_t child) {
 
 static uint64_t create_info_pool(struct shim_rec *r);
 
+static void handle_died(uint64_t h);
+
 void shim_created(struct shim_rec *r, VkResult res, const uint64_t *handles, size_t hsize, size_t n) {
   uint32_t calls = log_count;
   logging = 0;
@@ -705,6 +709,14 @@ void shim_created(struct shim_rec *r, VkResult res, const uint64_t *handles, siz
   r->out = dc_alloc(&r->dc, (n ? n : 1) * sizeof(uint64_t));
   rec_link(r);
   for (size_t i = 0; i < n; i++) {
+    // The driver gives out an address again only when what was there is gone: an object the records still
+    // hold at it died in a way they did not see, and a restore would make both in one place.
+    struct hent *held = hget(handles[i]);
+    if (held && held->rec != r) {
+      shim_log("%s made %llx, which a %s record (%llu) still held", shim_cmd_names[r->cmd], (unsigned long long)handles[i],
+               shim_cmd_names[held->rec->cmd], (unsigned long long)held->rec->seq);
+      handle_died(handles[i]);
+    }
     hput(handles[i], r, (uint32_t)i);
     struct obj_state *st = state_get(handles[i], 1);
     memset(st, 0, sizeof(*st));
@@ -721,8 +733,37 @@ void shim_created(struct shim_rec *r, VkResult res, const uint64_t *handles, siz
   } else if (type == VK_OBJECT_TYPE_COMMAND_BUFFER || type == VK_OBJECT_TYPE_DESCRIPTOR_SET) {
     uint64_t pool = create_info_pool(r);
     for (size_t i = 0; i < n; i++) state_get(handles[i], 1)->pool = pool;
+    if (type == VK_OBJECT_TYPE_DESCRIPTOR_SET) {
+      const VkDescriptorSetAllocateInfo *ai = ((struct rec_vkAllocateDescriptorSets *)r)->pAllocateInfo;
+      for (size_t i = 0; i < n && i < ai->descriptorSetCount; i++) {
+        uint64_t layout = (uint64_t)(uintptr_t)ai->pSetLayouts[i];
+        struct obj_state *ls = layout ? state_get(layout, 0) : NULL;
+        if (!ls) continue;
+        ls->needed++;
+        state_get(handles[i], 1)->layout = layout;
+      }
+    }
+  } else if (type == VK_OBJECT_TYPE_PIPELINE_LAYOUT) {
+    const VkPipelineLayoutCreateInfo *ci = ((struct rec_vkCreatePipelineLayout *)r)->pCreateInfo;
+    for (uint32_t i = 0; i < ci->setLayoutCount; i++) {
+      struct obj_state *ls = ci->pSetLayouts[i] ? state_get((uint64_t)(uintptr_t)ci->pSetLayouts[i], 0) : NULL;
+      if (ls) ls->needed++;
+    }
   }
   pthread_mutex_unlock(&recs_lock);
+}
+
+static uint64_t create_info_pool(struct shim_rec *r);
+
+static void pool_died(uint64_t pool);
+
+VKAPI_ATTR VkResult VKAPI_CALL shim_vkResetDescriptorPool(VkDevice device, VkDescriptorPool pool, VkDescriptorPoolResetFlags flags) {
+  // The pool's sets leave the records before the driver frees them: once it has, a set another thread
+  // allocates from another pool may be given one of their addresses.
+  pthread_mutex_lock(&recs_lock);
+  pool_died((uint64_t)(uintptr_t)pool);
+  pthread_mutex_unlock(&recs_lock);
+  return gen_vkResetDescriptorPool(device, pool, flags);
 }
 
 static uint64_t create_info_pool(struct shim_rec *r) {
@@ -744,13 +785,68 @@ static void cb_clear(struct obj_state *st) {
   st->ended = 0;
 }
 
-static void writes_clear(struct obj_state *st) {
-  // updates are shared by every set they wrote; each set holds its own copy
-  for (struct shim_rec *c = st->writes, *n; c; c = n) {
-    n = c->cb_next;
-    rec_free(c);
+// Descriptor updates in the order they were made (through cb_next). One update may write several sets,
+// which die at different times: an update is kept while any set it wrote lives, and replayed for those.
+static struct shim_rec *updates_head, *updates_tail;
+static size_t updates_count, updates_prune_at = 1024;
+
+static int set_written_before(uint64_t set, const struct shim_rec *r) {
+  struct hent *e = set ? hget(set) : NULL;
+  return e && e->rec->seq < r->seq;
+}
+
+static int update_lives(const struct shim_rec *r) {
+  const struct rec_vkUpdateDescriptorSets *u = (const struct rec_vkUpdateDescriptorSets *)r;
+  for (uint32_t i = 0; i < u->descriptorWriteCount; i++)
+    if (set_written_before((uint64_t)(uintptr_t)u->pDescriptorWrites[i].dstSet, r)) return 1;
+  for (uint32_t i = 0; i < u->descriptorCopyCount; i++)
+    if (set_written_before((uint64_t)(uintptr_t)u->pDescriptorCopies[i].dstSet, r)) return 1;
+  return 0;
+}
+
+static void updates_prune(void) {
+  struct shim_rec *kept = NULL, **tail = &kept;
+  updates_tail = NULL;
+  updates_count = 0;
+  for (struct shim_rec *r = updates_head, *n; r; r = n) {
+    n = r->cb_next;
+    if (!update_lives(r)) {
+      rec_free(r);
+      continue;
+    }
+    r->cb_next = NULL;
+    *tail = r;
+    tail = &r->cb_next;
+    updates_tail = r;
+    updates_count++;
   }
-  st->writes = NULL;
+  updates_head = kept;
+  updates_prune_at = updates_count * 2 + 1024;
+}
+
+static void handle_died(uint64_t h);
+
+// An application may destroy a set layout while sets and pipeline layouts made with it are in use: the
+// driver keeps its own reference. A restore makes those objects from the layout again, so the layout
+// stays, in the driver and in the records, until the last of them is gone.
+static void layout_unneeded(uint64_t layout) {
+  struct obj_state *ls = layout ? state_get(layout, 0) : NULL;
+  if (!ls || !ls->needed || --ls->needed || !ls->doomed) return;
+  struct hent *e = hget(layout);
+  if (!e) return;
+  uint64_t device = e->rec->owner;
+  handle_died(layout);
+  down.vkDestroyDescriptorSetLayout((VkDevice)(uintptr_t)device, (VkDescriptorSetLayout)(uintptr_t)layout, shim_allocator());
+}
+
+VKAPI_ATTR void VKAPI_CALL shim_vkDestroyDescriptorSetLayout(VkDevice device, VkDescriptorSetLayout layout,
+                                                             const VkAllocationCallbacks *a) {
+  pthread_mutex_lock(&recs_lock);
+  struct obj_state *ls = layout ? state_get((uint64_t)(uintptr_t)layout, 0) : NULL;
+  int keep = ls && ls->needed > 0;
+  if (keep) ls->doomed = 1;
+  pthread_mutex_unlock(&recs_lock);
+  if (!keep) gen_vkDestroyDescriptorSetLayout(device, layout, a);
 }
 
 // One handle of a record died. The record goes when none of its handles lives.
@@ -761,11 +857,18 @@ static void handle_died(uint64_t h) {
   if (e->index < r->nmade) r->made[e->index].live = 0;
   hdel(h);
   struct obj_state *st = state_get(h, 0);
+  uint64_t set_layout = st ? st->layout : 0;
   if (st) {
     cb_clear(st);
-    writes_clear(st);
     free(st->saved);
     memset(st, 0, sizeof(*st));
+  }
+  VkObjectType type = shim_cmd_objtype[r->cmd];
+  if (type == VK_OBJECT_TYPE_DESCRIPTOR_SET) {
+    layout_unneeded(set_layout);
+  } else if (type == VK_OBJECT_TYPE_PIPELINE_LAYOUT) {
+    const VkPipelineLayoutCreateInfo *ci = ((struct rec_vkCreatePipelineLayout *)r)->pCreateInfo;
+    for (uint32_t i = 0; i < ci->setLayoutCount; i++) layout_unneeded((uint64_t)(uintptr_t)ci->pSetLayouts[i]);
   }
   for (size_t i = 0; i < r->nmade; i++)
     if (r->made[i].live && r->made[i].handle) return;
@@ -897,18 +1000,13 @@ void shim_recorded(struct shim_rec *r, VkResult res) {
       state_get((uint64_t)(uintptr_t)((struct rec_vkUnmapMemory2 *)r)->pMemoryUnmapInfo->memory, 1)->mapped = NULL;
       break;
     case SHIM_vkUpdateDescriptorSets: {
-      // each set written keeps this update; it is replayed for the sets still alive
-      struct rec_vkUpdateDescriptorSets *u = (struct rec_vkUpdateDescriptorSets *)r;
-      uint64_t first = u->descriptorWriteCount ? (uint64_t)(uintptr_t)u->pDescriptorWrites[0].dstSet
-                                               : (u->descriptorCopyCount ? (uint64_t)(uintptr_t)u->pDescriptorCopies[0].dstSet : 0);
-      struct obj_state *st = state_get(first, 0);
-      if (st) {
-        r->cb_next = NULL;
-        struct shim_rec **tail = &st->writes;
-        while (*tail) tail = &(*tail)->cb_next;
-        *tail = r;
-        keep = 1;
-      }
+      r->seq = ++recs_seq;
+      r->cb_next = NULL;
+      if (updates_tail) updates_tail->cb_next = r;
+      else updates_head = r;
+      updates_tail = r;
+      keep = 1;
+      if (++updates_count >= updates_prune_at) updates_prune();
       break;
     }
     default: {
@@ -1382,8 +1480,9 @@ static int checkpoint(void) {
 // During a restore the snapshot coordinator brokers dma-bufs between processes: the process that exported
 // memory offers the new buffer under the old buffer's inode, the processes that imported it ask for it.
 struct broker_msg {
-  uint32_t op;     // 1 offer, 2 ask, 3 done offering
-  uint32_t flags;  // an ask: 1, from a process rebuilding its GPU state (the shim only asks then)
+  uint32_t op;     // 1 offer, 2 ask, 3 done offering, 4 makes this buffer itself, 5 has said what it makes
+  uint32_t flags;  // an ask: 1, from a process rebuilding its GPU state (the shim only asks then); 2, it
+                   // offers the buffer itself when it has to make it anew
   uint64_t ino;
 };
 
@@ -1401,8 +1500,8 @@ static int broker_connect(void) {
   return s;
 }
 
-static int broker_send(int s, uint32_t op, uint64_t ino, int fd) {
-  struct broker_msg m = {op, op == 2 ? 1u : 0u, ino};
+static int broker_send(int s, uint32_t op, uint32_t flags, uint64_t ino, int fd) {
+  struct broker_msg m = {op, flags, ino};
   struct iovec iov = {&m, sizeof(m)};
   char cbuf[CMSG_SPACE(sizeof(int))];
   struct msghdr mh = {.msg_iov = &iov, .msg_iovlen = 1};
@@ -1421,7 +1520,7 @@ static int broker_send(int s, uint32_t op, uint64_t ino, int fd) {
 static void broker_offer(uint64_t ino, int fd) {
   int s = broker_connect();
   if (s < 0) return;
-  broker_send(s, 1, ino, fd);
+  broker_send(s, 1, 0, ino, fd);
   close(s);
 }
 
@@ -1429,15 +1528,15 @@ static void broker_offer(uint64_t ino, int fd) {
 static void broker_done(void) {
   int s = broker_connect();
   if (s < 0) return;
-  broker_send(s, 3, 0, -1);
+  broker_send(s, 3, 0, 0, -1);
   close(s);
 }
 
-static int broker_ask(uint64_t ino) {
+static int broker_ask(uint64_t ino, int offers_it) {
   int s = broker_connect();
   if (s < 0) return -1;
   int fd = -1;
-  if (broker_send(s, 2, ino, -1) == 0) {
+  if (broker_send(s, 2, offers_it ? 3 : 1, ino, -1) == 0) {
     struct broker_msg m;
     struct iovec iov = {&m, sizeof(m)};
     char cbuf[CMSG_SPACE(sizeof(int))];
@@ -1456,7 +1555,8 @@ static int broker_ask(uint64_t ino) {
 static void reimport(struct shim_rec *r) {
   if (!r->import_ino) return;
   struct rec_vkAllocateMemory *m = (struct rec_vkAllocateMemory *)r;
-  int fd = broker_ask(r->import_ino);
+  struct obj_state *st = r->nmade ? state_get(r->made[0].handle, 0) : NULL;
+  int fd = broker_ask(r->import_ino, st && st->export_ino);
   VkBaseOutStructure *prev = (VkBaseOutStructure *)m->pAllocateInfo;
   for (VkBaseOutStructure *s = prev->pNext; s; prev = s, s = s->pNext) {
     if (s->sType != VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR) continue;
@@ -1638,6 +1738,57 @@ static int made_before(uint64_t h, const struct shim_rec *r) {
   return e && e->rec->seq < r->seq;
 }
 
+// What a write puts into a set, when it still exists: the driver reads the object while it writes.
+static int write_refers_to_live(const VkWriteDescriptorSet *w, const struct shim_rec *r) {
+  for (uint32_t j = 0; j < w->descriptorCount; j++) {
+    uint64_t h = 0;
+    switch (w->descriptorType) {
+      case VK_DESCRIPTOR_TYPE_SAMPLER:
+        if (w->pImageInfo) h = (uint64_t)(uintptr_t)w->pImageInfo[j].sampler;
+        break;
+      case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
+      case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+      case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
+      case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT:
+        if (w->pImageInfo) h = (uint64_t)(uintptr_t)w->pImageInfo[j].imageView;
+        break;
+      case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
+      case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
+        if (w->pTexelBufferView) h = (uint64_t)(uintptr_t)w->pTexelBufferView[j];
+        break;
+      case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
+      case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
+      case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC:
+      case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC:
+        if (w->pBufferInfo) h = (uint64_t)(uintptr_t)w->pBufferInfo[j].buffer;
+        break;
+      default:
+        break;
+    }
+    if (!made_before(h, r)) return 0;
+  }
+  return 1;
+}
+
+static void replay_update(struct shim_rec *r) {
+  struct rec_vkUpdateDescriptorSets *u = (struct rec_vkUpdateDescriptorSets *)r;
+  VkWriteDescriptorSet *writes = malloc((u->descriptorWriteCount + 1) * sizeof(*writes));
+  VkCopyDescriptorSet *copies = malloc((u->descriptorCopyCount + 1) * sizeof(*copies));
+  uint32_t nwrites = 0, ncopies = 0;
+  for (uint32_t i = 0; writes && copies && i < u->descriptorWriteCount; i++) {
+    const VkWriteDescriptorSet *w = &u->pDescriptorWrites[i];
+    if (set_written_before((uint64_t)(uintptr_t)w->dstSet, r) && write_refers_to_live(w, r)) writes[nwrites++] = *w;
+  }
+  for (uint32_t i = 0; writes && copies && i < u->descriptorCopyCount; i++) {
+    const VkCopyDescriptorSet *c = &u->pDescriptorCopies[i];
+    if (set_written_before((uint64_t)(uintptr_t)c->dstSet, r) && set_written_before((uint64_t)(uintptr_t)c->srcSet, r))
+      copies[ncopies++] = *c;
+  }
+  if (nwrites || ncopies) down.vkUpdateDescriptorSets((VkDevice)(uintptr_t)r->owner, nwrites, writes, ncopies, copies);
+  free(writes);
+  free(copies);
+}
+
 static void replay_bind_buffers(struct shim_rec *r) {
   struct rec_vkBindBufferMemory2 *b = (struct rec_vkBindBufferMemory2 *)r;
   VkBindBufferMemoryInfo keep[b->bindInfoCount ? b->bindInfoCount : 1];
@@ -1799,8 +1950,29 @@ static void restore_sync(struct shim_rec *r) {
   }
 }
 
+// Before anything is made again, the broker is told which buffers this process makes itself: an ask for
+// one of those waits for it, an ask for one nobody makes is answered at once.
+static void broker_announce(void) {
+  pthread_mutex_lock(&recs_lock);
+  for (struct shim_rec *r = recs_head; r; r = r->next) {
+    if (!is_type(r, VK_OBJECT_TYPE_DEVICE_MEMORY) || !r->nmade || !r->made[0].live || r->import_ino) continue;
+    struct obj_state *st = state_get(r->made[0].handle, 0);
+    if (!st || !st->export_ino) continue;
+    int s = broker_connect();
+    if (s < 0) break;
+    broker_send(s, 4, 0, st->export_ino, -1);
+    close(s);
+  }
+  pthread_mutex_unlock(&recs_lock);
+  int s = broker_connect();
+  if (s < 0) return;
+  broker_send(s, 5, 0, 0, -1);
+  close(s);
+}
+
 static int restore(void) {
   shim_log("restore: start");
+  broker_announce();
   pthread_mutex_lock(&arena_lock);
   memset(free_list, 0, sizeof(free_list));  // the old driver's blocks are garbage now; new ones go above
   free_big = NULL;
@@ -1835,6 +2007,13 @@ static int restore(void) {
       }
       shim_log("restore: %s (%zu handles, first %llx)", shim_cmd_names[r->cmd], r->nmade,
                (unsigned long long)(r->nmade ? r->made[0].handle : 0));
+      if (r->cmd == SHIM_vkAllocateDescriptorSets) {
+        const VkDescriptorSetAllocateInfo *ai = ((struct rec_vkAllocateDescriptorSets *)r)->pAllocateInfo;
+        for (uint32_t i = 0; i < ai->descriptorSetCount; i++)
+          if (!made_before((uint64_t)(uintptr_t)ai->pSetLayouts[i], r))
+            shim_log("restore: the layout %llx of set %llx is gone", (unsigned long long)(uintptr_t)ai->pSetLayouts[i],
+                     (unsigned long long)(i < r->nmade ? r->made[i].handle : 0));
+      }
       if (is_type(r, VK_OBJECT_TYPE_DEVICE_MEMORY)) reimport(r);
       if (replay_create(r) != 0) failures++;
       if (is_type(r, VK_OBJECT_TYPE_INSTANCE)) {
@@ -1860,11 +2039,8 @@ static int restore(void) {
     }
   }
   // descriptor writes and command buffers once every object exists
-  for (size_t i = 0; i < scap; i++) {
-    if (!stab[i].handle || !hget(stab[i].handle)) continue;
-    struct obj_state *st = &stab[i].st;
-    for (struct shim_rec *w = st->writes; w; w = w->cb_next) shim_replay(w);
-  }
+  updates_prune();
+  for (struct shim_rec *w = updates_head; w; w = w->cb_next) replay_update(w);
   for (size_t i = 0; i < scap; i++) {
     if (!stab[i].handle || !hget(stab[i].handle)) continue;
     struct obj_state *st = &stab[i].st;

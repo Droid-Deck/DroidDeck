@@ -153,6 +153,8 @@ static void pf_where(char **o, uint64_t a, long len) {
   pf_hex(o, a);
 }
 
+static long pf_peek(uint64_t at, uint64_t *out, long n);
+
 static void pf_report_abort(const ucontext_t *uc) {
   static char line[2048];
   long fd = pf_sys(56, -100, (long)"/proc/self/maps", 0, 0);
@@ -174,11 +176,13 @@ static void pf_report_abort(const ucontext_t *uc) {
     int nf = 0;
     frames[nf++] = uc->uc_mcontext.pc;
     frames[nf++] = uc->uc_mcontext.regs[30] & 0x7fffffffffULL;
-    const uint64_t *fp = (const uint64_t *)(uintptr_t)uc->uc_mcontext.regs[29];
-    while (fp && ((uintptr_t)fp & 7) == 0 && nf < 16) {
-      frames[nf++] = fp[1] & 0x7fffffffffULL;
-      if ((const uint64_t *)(uintptr_t)fp[0] <= fp) break;
-      fp = (const uint64_t *)(uintptr_t)fp[0];
+    // x29 is a frame pointer only in native code: under an emulator it is whatever the translated code
+    // keeps there, and reading through it must not fault (a fault in here ends a Wine process).
+    uint64_t fp = uc->uc_mcontext.regs[29], frame[2];
+    while (fp && (fp & 7) == 0 && nf < 16 && pf_peek(fp, frame, 2) == 16) {
+      frames[nf++] = frame[1] & 0x7fffffffffULL;
+      if (frame[0] <= fp) break;
+      fp = frame[0];
     }
     for (int i = 0; i < nf && o < line + sizeof(line) - 128; i++) {
       *o++ = ' ';
@@ -264,7 +268,8 @@ static void pf_trampoline(int sig, siginfo_t *si, void *ctx) {
   } else if (ctx && pf_fix(sig, ctx)) {
     if (__atomic_fetch_add(&pf_fixed_reported, 1, __ATOMIC_RELAXED) < 20) pf_report('F', sig, si, ctx);
     return;
-  } else {
+  } else if (pf_canary != 0 && pf_sign() != pf_canary) {
+    // only in a restored process: elsewhere a fault is the program's own business, and Wine's are routine
     int n = __atomic_fetch_add(&passed_reported, 1, __ATOMIC_RELAXED);
     if (n < 20) pf_report('P', sig, si, ctx);
     if (n < 3) pf_report_abort(ctx);  // where, too

@@ -339,7 +339,7 @@ HANDS_OUT = {'vkEnumeratePhysicalDevices', 'vkGetDeviceQueue', 'vkGetDeviceQueue
 
 # Commands the runtime writes itself; the generated version is emitted as gen_<name> for it to call.
 MANUAL = {
-    'vkGetInstanceProcAddr', 'vkGetDeviceProcAddr', 'vkCreateInstance', 'vkCreateDevice', 'vkCreateDescriptorPool',
+    'vkGetInstanceProcAddr', 'vkGetDeviceProcAddr', 'vkCreateInstance', 'vkCreateDevice', 'vkCreateDescriptorPool', 'vkResetDescriptorPool', 'vkDestroyDescriptorSetLayout',
     'vkEnumerateInstanceExtensionProperties', 'vkEnumerateInstanceLayerProperties', 'vkEnumerateInstanceVersion',
     'vkDestroyInstance', 'vkDestroyDevice', 'vkAcquireNextImageKHR', 'vkAcquireNextImage2KHR', 'vkQueuePresentKHR',
     'vkWaitForFences', 'vkWaitSemaphores', 'vkQueueWaitIdle', 'vkDeviceWaitIdle',
@@ -496,6 +496,7 @@ for n in core_names:
             out_c.append(f'  r->{p.name} = {param_copy(c, p)};')
     if k == 'CREATE' or n in HANDS_OUT:
         out_c.append('  shim_create_begin(&r->base);')
+    down_at = len(out_c)
     if c.ret == 'void':
         out_c.append(f'  down.{n}({", ".join(call_args)});')
         res = 'VK_SUCCESS'
@@ -516,17 +517,19 @@ for n in core_names:
             cnt = f'({cp.name} && {c.params[-2].name}) ? *{c.params[-2].name} : 0'
         out_c.append(f'  shim_created(&r->base, {res}, (const uint64_t *)(const void *){cp.name}, sizeof(*{cp.name}), (size_t)({cnt}));')
     elif k == 'DESTROY':
+        # The records let go before the driver does: once it has, another thread's create may be given the
+        # same address, and its new record would be taken for the one that died.
         # the handle(s) being destroyed: second parameter, or an array with a count
         hp = [p for p in c.params[1:] if resolve(p.type) in handles]
         if hp:
             h = hp[-1]
             if h.ptr:
                 cnt = len_expr(h, '') or '1'
-                out_c.append(f'  shim_destroyed({owner}, (const uint64_t *)(const void *){h.name}, sizeof(*{h.name}), (size_t)({cnt}));')
+                out_c.insert(down_at, f'  shim_destroyed({owner}, (const uint64_t *)(const void *){h.name}, sizeof(*{h.name}), (size_t)({cnt}));')
             else:
-                out_c.append(f'  {{ uint64_t h = (uint64_t)(uintptr_t){h.name}; shim_destroyed({owner}, &h, sizeof(h), 1); }}')
+                out_c.insert(down_at, f'  {{ uint64_t h = (uint64_t)(uintptr_t){h.name}; shim_destroyed({owner}, &h, sizeof(h), 1); }}')
         elif c.params and resolve(first_t) in handles:
-            out_c.append(f'  {{ uint64_t h = (uint64_t)(uintptr_t){first}; shim_destroyed(0, &h, sizeof(h), 1); }}')
+            out_c.insert(down_at, f'  {{ uint64_t h = (uint64_t)(uintptr_t){first}; shim_destroyed(0, &h, sizeof(h), 1); }}')
     elif k in ('CMD', 'STATE'):
         out_c.append(f'  shim_recorded(&r->base, {res});')
     if n in HANDS_OUT:

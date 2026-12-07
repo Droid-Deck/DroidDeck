@@ -1361,12 +1361,19 @@ def serve(agent_dir, focus=True, poll=0.1):
     announce(agent_dir, can_focus)
     log("serving %s (focus %s)" % (agent_dir, "on" if can_focus else "off"))
     taken = set()
+    # The client's DevTools port: the session script wrote it here at the start, and a restored session's
+    # client still listens on it. Its command line no longer names it.
+    known_port = os.environ.get("DD_CDP_PORT", "")
     while True:
+        try:
+            known_port = (agent_dir / "cdp-port").read_text().strip() or known_port
+        except OSError:
+            pass
         if not (agent_dir / "hello.json").exists():
             # A new session of the app adopted this one (restored from a snapshot) and cleared the
             # directory: announce again, with what the session script wrote there at its start.
             announce(agent_dir, can_focus)
-            port = steam_cdp_port()
+            port = steam_cdp_port() or (known_port if known_port.isdigit() else None)
             if port and not (agent_dir / "cdp-port").exists():
                 (agent_dir / "cdp-port").write_text(port + "\n")
             taken.clear()

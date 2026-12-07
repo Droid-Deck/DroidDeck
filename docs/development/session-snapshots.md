@@ -18,6 +18,9 @@ Retail kernels are GKI: `CHECKPOINT_RESTORE` is off, so pids, tids, `PR_SET_MM_M
   state of each rendering process after a restore.
 - `tools/snapshot/wlrelay`: `ddwlrelay` sits between gamescope and the app's compositor, records
   gamescope's requests and replays them on the compositor of the restored session, translating ids.
+- `tools/snapshot/build.sh <assets linuxfs>` builds the three into the runtime's assets (CI's
+  components job and `tools/build_local.sh` run it). It fetches the pinned Vulkan-Headers the shim is
+  generated from; `VULKAN_HEADERS_DIR` names a checkout to use instead.
 - The session preload (`tools/linuxfs/preload`): `pidmap.c` keeps old pids valid, `pacfix.c` repairs
   old signed return addresses.
 - The native hook (`tools/nativeguest/hook`): `/proc/<pid>` paths, inotify watches, lingering
