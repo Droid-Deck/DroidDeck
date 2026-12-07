@@ -921,11 +921,19 @@ object Hermes : AgentHarness {
             return
         }
         val api = APIS.getValue(provider.id)
-        val current = configValue(File(rootfs, CONFIG), "provider")
-        updateConfig(rootfs, if (current == api.provider) mapOf("provider" to api.provider) else mapOf(
-            "provider" to api.provider, "default" to api.models.first(), "base_url" to null, "api_key" to null,
-        ))
-        if (token == null) removeEnv(rootfs, api.env) else setEnv(rootfs, api.env, token)
+        val config = File(rootfs, CONFIG)
+        val current = configValue(config, "provider")
+        val before = if (config.exists()) config.readText() else null
+        try {
+            updateConfig(rootfs, if (current == api.provider) mapOf("provider" to api.provider) else mapOf(
+                "provider" to api.provider, "default" to api.models.first(), "base_url" to null, "api_key" to null,
+            ))
+            if (token == null) removeEnv(rootfs, api.env) else setEnv(rootfs, api.env, token)
+        } catch (e: Throwable) {
+            runCatching { if (before == null) config.delete() else config.writeText(before) }
+                .onFailure { e.addSuppressed(it) }
+            throw e
+        }
     }
 
     override fun removeKey(rootfs: File, provider: AgentHarness.Provider) {
@@ -1036,13 +1044,18 @@ object Hermes : AgentHarness {
         if (modelBlock(lines) == null) lines += "model:"
         for ((key, value) in values) {
             val (start, end) = modelBlock(lines) ?: continue
+            val indent = (start + 1 until end).firstNotNullOfOrNull { i ->
+                val line = lines[i]
+                if (line.isBlank() || line.trimStart().startsWith("#")) null else line.takeWhile { it == ' ' || it == '\t' }.ifEmpty { null }
+            } ?: "  "
             val at = (start + 1 until end).firstOrNull { lines[it].trimStart().let { line -> !line.startsWith("#") && line.startsWith("$key:") } }
             if (value == null) {
                 if (at != null) lines.removeAt(at)
             } else if (at != null) {
-                lines[at] = "  $key: ${JSONObject.quote(value)}"
+                val lead = lines[at].takeWhile { it == ' ' || it == '\t' }.ifEmpty { indent }
+                lines[at] = "$lead$key: ${JSONObject.quote(value)}"
             } else {
-                lines.add(end, "  $key: ${JSONObject.quote(value)}")
+                lines.add(end, "$indent$key: ${JSONObject.quote(value)}")
             }
         }
         val text = lines.joinToString("\n", postfix = "\n")
@@ -1055,9 +1068,12 @@ object Hermes : AgentHarness {
         }
     }
 
-    /** A YAML scalar as [JSONObject.quote] wrote it, with escapes such as `\/` undone. */
+    /** A YAML scalar with its quotes and escapes undone. */
     private fun yamlScalar(raw: String): String {
         val value = raw.substringBefore(" #").trim()
+        if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) {
+            return value.substring(1, value.length - 1).replace("''", "'")
+        }
         if (!value.startsWith("\"")) return value
         return runCatching { JSONObject("{\"v\":$value}").getString("v") }.getOrDefault(value.trim('"'))
     }

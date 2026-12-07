@@ -121,12 +121,18 @@ object AgentSetup {
         OrphanReaper.keep(pid)
         webappGateway = child
         Thread({
-            runCatching {
+            val read = runCatching {
                 child.outputStream.close()
                 File(app.filesDir, "agent/webapp-gateway.log").apply { parentFile?.mkdirs() }.bufferedWriter().use { log ->
                     child.inputStream.bufferedReader().forEachLine { log.appendLine(it) }
                 }
-            }.onFailure { android.util.Log.w("AgentSetup", "could not read the Webapp gateway's output", it) }
+            }
+            read.onFailure { android.util.Log.w("AgentSetup", "could not read the Webapp gateway's output", it) }
+            if (read.isFailure && child.isAlive) runCatching {
+                child.destroy()
+                if (!child.waitFor(5, TimeUnit.SECONDS)) child.destroyForcibly().waitFor()
+            }.onFailure { android.util.Log.w("AgentSetup", "could not stop the Webapp gateway", it) }
+            if (child.isAlive) runCatching { child.waitFor() }
             OrphanReaper.release(pid)
             if (webappGateway === child) webappGateway = null
             main.post { AgentHostService.setupEnded(app) }

@@ -191,6 +191,51 @@ class HermesTest {
         assertTrue(values.contains("edit_approval_policy" to "session"))
     }
 
+    @Test fun aFailedEnvWriteRestoresTheConfig() {
+        val root = Files.createTempDirectory("rootfs").toFile()
+        val hermes = File(root, "root/.hermes").apply { mkdirs() }
+        val config = File(hermes, "config.yaml")
+        val original = """
+            model:
+              default: "old"
+              provider: "auto"
+        """.trimIndent()
+        config.writeText(original)
+        File(hermes, ".env").mkdirs()
+        val error = runCatching { Hermes.saveKey(root, provider("openrouter"), "sk-or-1") }.exceptionOrNull()
+        assertTrue(error != null)
+        assertEquals(original, config.readText())
+    }
+
+    @Test fun singleQuotedScalarsAreDecoded() {
+        val root = Files.createTempDirectory("rootfs").toFile()
+        val config = File(root, "root/.hermes/config.yaml").apply { parentFile!!.mkdirs() }
+        config.writeText("""
+            model:
+              default: 'it''s'
+              provider: 'openai-api'
+        """.trimIndent())
+        assertEquals("it's", Hermes.configValue(config, "default"))
+        assertEquals("openai-api", Hermes.configValue(config, "provider"))
+    }
+
+    @Test fun configKeepsTheModelMappingsIndentation() {
+        val root = Files.createTempDirectory("rootfs").toFile()
+        val config = File(root, "root/.hermes/config.yaml").apply { parentFile!!.mkdirs() }
+        config.writeText("""
+            model:
+                default: "old"
+                provider: "auto"
+        """.trimIndent())
+        Hermes.saveKey(root, provider("custom"), "sk", "host:1234") { _, _ -> """{"data":[{"id":"m"}]}""" }
+        val lines = config.readLines()
+        assertTrue(lines.any { it.startsWith("    provider: ") })
+        assertTrue(lines.any { it.startsWith("    default: ") })
+        assertTrue(lines.any { it.startsWith("    base_url: ") })
+        assertTrue(lines.any { it.startsWith("    api_key: ") })
+        assertTrue(lines.none { it.startsWith("  provider: ") || it.startsWith("  default: ") || it.startsWith("  base_url: ") || it.startsWith("  api_key: ") })
+    }
+
     @Test fun aCustomServerIsSavedInConfigWithTheModelsItLists() {
         val root = Files.createTempDirectory("rootfs").toFile()
         val asked = mutableListOf<Pair<String, String?>>()
