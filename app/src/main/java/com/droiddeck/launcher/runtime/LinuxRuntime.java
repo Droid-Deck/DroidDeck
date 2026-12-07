@@ -185,7 +185,12 @@ public final class LinuxRuntime {
     public static List<String> lastBinds(Context context) {
         List<String> binds = lastBinds;
         if (binds != null) return binds;
-        return binds(context, null, null, android.os.Environment.getExternalStorageDirectory(), null);
+        return binds(context, null, null, sharedStorage(context), null);
+    }
+
+    /** The phone's shared storage, or null when it should stay out of the container. */
+    public static File sharedStorage(Context context) {
+        return SessionPrefs.mountSharedStorage(context) ? android.os.Environment.getExternalStorageDirectory() : null;
     }
 
     public static List<String> prootPrefix(Context context, File root, String cwd) {
@@ -243,7 +248,7 @@ public final class LinuxRuntime {
         // A kernel that refuses to list /sys/class/thermal (Pixel 10, Android 17) made mangoapp abort
         // at start ("filesystem_error ... Permission denied: '/sys/class/thermal/'") until its
         // wrapper gave up: it lists the directory for CPU temperatures. Empty there instead.
-        if (new File("/sys/class/thermal").list() == null) bind(cmd, new File(root, "etc/droiddeck/empty").getPath() + ":/sys/class/thermal");
+        if (new File("/sys/class/thermal").list() == null) bind(cmd, new File(root, LegacyNames.NO_THERMAL).getPath() + ":/sys/class/thermal");
         bind(cmd, context.getFilesDir().getPath());
         bind(cmd, context.getCacheDir().getPath());
         bind(cmd, liveDir(context).getPath());
