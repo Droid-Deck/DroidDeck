@@ -2296,16 +2296,21 @@ class GameEnvironmentTest(unittest.TestCase):
         every = set(range(8))
         online = every - {7}
         halted = online - {5}
+        gap = every - {6}
         cases = [
-            ({}, every, online, "7:3,4,5,6,0,1,2"),
-            ({}, every, halted, "7:3,4,5,6,0,1,2"),
-            ({"DROIDDECK_FASTEST_CORES": "0"}, every, online, None),
-            ({"DROIDDECK_FASTEST_CORES": "0"}, every, halted, "7:0,1,2,3,4,5,6"),
-            ({"DROIDDECK_FASTEST_CORES": "0"}, {7}, set(), None),
+            ({}, online, every, online, "7:3,4,5,6,0,1,2"),
+            ({}, online, every, halted, "7:3,4,5,6,0,1,2"),
+            ({"DROIDDECK_FASTEST_CORES": "0"}, online, every, online, None),
+            ({"DROIDDECK_FASTEST_CORES": "0"}, online, every, halted, "7:0,1,2,3,4,5,6"),
+            ({"DROIDDECK_FASTEST_CORES": "0"}, online, {7}, set(), None),
+            ({}, gap, every, gap, None),
+            ({}, gap, every, gap - {7}, None),
+            ({"DROIDDECK_FASTEST_CORES": "0"}, gap, every, gap - {7}, None),
+            ({"DD_GAME_CPUS": "0-3", "DROIDDECK_FASTEST_CORES": "0"}, gap, {0, 1, 2, 3}, {0, 1, 2}, "4:0,1,2,3"),
         ]
-        for env, allowed, visible, expected in cases:
+        for env, online, allowed, visible, expected in cases:
             env.setdefault("STEAM_COMPAT_DATA_PATH", "/steam/compatdata/3608888694")
-            with mock.patch.dict(MODULE["cpu_topology"].__globals__, {"online_cores": lambda: online,
+            with mock.patch.dict(MODULE["cpu_topology"].__globals__, {"online_cores": lambda online=online: online,
                                                                       "allowed_cores": lambda allowed=allowed: allowed}), \
                     mock.patch.dict(MODULE["fastest_first"].__globals__, {"core_speeds": lambda cores: thor}), \
                     mock.patch.object(os_mod, "sched_getaffinity", return_value=visible, create=True):

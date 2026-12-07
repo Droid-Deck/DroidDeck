@@ -782,7 +782,7 @@ def proton_cpu_limit(command, env):
 def windows_cores(env, command, cores, online):
     picked = bool(env.get("DROIDDECK_GAME_CORES", "").strip() or env.get("DD_GAME_CPUS", "").strip())
     fastest = env.get("DROIDDECK_FASTEST_CORES", "").strip() != "0" and game_id(env) is not None
-    if not (picked or fastest) or not cores or cores[-1] >= len(online):
+    if not (picked or fastest):
         return None
     picked = picked and not set(cores) >= online
     if fastest:
@@ -808,7 +808,7 @@ def cpu_topology(env, command=()):
         return
     online = online_cores()
     allowed = allowed & online
-    if not allowed:
+    if not allowed or max(allowed) >= len(online):
         return
     cores = windows_cores(env, command, sorted(allowed), online)
     if cores is None:
