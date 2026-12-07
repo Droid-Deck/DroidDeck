@@ -286,6 +286,28 @@ static void read_all(int fd, void *buf, size_t len, off_t off) {
   }
 }
 
+// A restored process's pages, read straight into its memory where the filesystem allows: through the page
+// cache every page is in memory twice while a process comes back, and gigabytes of that look like memory
+// pressure to the system, whose low-memory killer then ends the session being restored.
+static int pages_in_direct = -1;
+
+static void read_pages(int fd, void *buf, size_t len, off_t off) {
+  char *p = buf;
+  if (pages_in_direct >= 0 && !(((uintptr_t)p | len | (uint64_t)off) & 4095)) {
+    while (len > 0) {
+      long n = syscall(SYS_pread64, pages_in_direct, p, len, off);
+      if (n == -EINTR) continue;
+      if (n <= 0 || (n & 4095)) break;
+      p += n;
+      off += n;
+      len -= (size_t)n;
+    }
+    if (len == 0) return;
+  }
+  read_all(fd, p, len, off);
+  posix_fadvise(fd, off, (off_t)len, POSIX_FADV_DONTNEED);
+}
+
 static void *xcalloc(size_t n, size_t size) {
   void *p = calloc(n, size);
   if (!p) die("out of memory");
@@ -2644,7 +2666,7 @@ static void map_vma(const struct snap_vma *v, long fd, int data, uint64_t at) {
         v->obj >= 0 ? syscall(SYS_fcntl, obj_fd(v->obj), F_GETFD) : -1L);
   if (v->kind != VMA_FILE_SHARED)
     for (uint64_t r = v->run_first; r < v->run_first + v->run_count; r++)
-      read_all(data, (void *)(uintptr_t)(runs[r].addr - v->start + at), runs[r].len, (off_t)runs[r].data_off);
+      read_pages(data, (void *)(uintptr_t)(runs[r].addr - v->start + at), runs[r].len, (off_t)runs[r].data_off);
   if (v->kind != VMA_SHARED_OBJ && v->kind != VMA_FILE_SHARED && syscall(SYS_mprotect, at, len, v->prot) != 0)
     die("protect %llx %s", (unsigned long long)v->start, v->path);
 }
@@ -2720,6 +2742,15 @@ static void restore_in_place(int index) {
   snprintf(name, sizeof(name), "p%d.pages", p->vpid);
   int data = open_in(snapdir, name);
   data = (int)syscall(SYS_fcntl, data, F_DUPFD_CLOEXEC, 4000);
+  if (!getenv("DDSNAP_NO_DIRECT")) {
+    char direct[PATH_LEN + 64];
+    snprintf(direct, sizeof(direct), "%s/%s", snapdir, name);
+    long d = syscall(SYS_openat, AT_FDCWD, direct, O_RDONLY | O_CLOEXEC | O_DIRECT, 0);
+    if (d >= 0) {
+      pages_in_direct = (int)syscall(SYS_fcntl, d, F_DUPFD_CLOEXEC, 4001);
+      syscall(SYS_close, d);
+    }
+  }
 
   uint64_t t_vdso = 0, t_vdso_end = 0, t_vvar = 0, t_vvar_end = 0;
   for (int i = 0; i < nvmas; i++) {
@@ -2774,6 +2805,8 @@ static void restore_in_place(int index) {
     map_vma(v, fd, data, at);
   }
   syscall(SYS_close, data);
+  if (pages_in_direct >= 0) syscall(SYS_close, pages_in_direct);
+  pages_in_direct = -1;
   // The kernel's idea of the layout (the heap's break, where /proc/<pid>/cmdline and environ are read) is
   // still this restorer's: it is set to the saved process's, which an unprivileged process may do with
   // PR_SET_MM_MAP. Programs find their peers by command line.
