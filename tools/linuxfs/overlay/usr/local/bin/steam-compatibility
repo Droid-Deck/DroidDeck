@@ -338,10 +338,13 @@ dd_x86_64_proton() {
 dd_anticheat() {
   case ${verb:-} in waitforexitandrun | run) ;; *) return 0 ;; esac
   case ${DROIDDECK_ANTICHEAT:-auto} in off | 0 | false) return 0 ;; esac
-  local game=${STEAM_COMPAT_INSTALL_PATH:-} found tool runtime
+  local game=${STEAM_COMPAT_INSTALL_PATH:-} found markers eac battleye tool runtime=
   [ -d "$game" ] || return 0
-  found=$(find "$game" -maxdepth 3 \\( -ipath '*/easyanticheat/settings.json' -o -iname 'easyanticheat_x64.so' \\
-    -o -iname 'beclient_x64.so' -o -iname 'beservice_x64.exe' \\) -print -quit 2>/dev/null)
+  markers=$(find "$game" -maxdepth 5 \\( -ipath '*/easyanticheat/settings.json' -o -iname 'easyanticheat_x64.so' \\
+    -o -iname 'beclient_x64.so' -o -iname 'beservice_x64.exe' \\) -print 2>/dev/null)
+  eac=$(printf '%s\\n' "$markers" | grep -i easyanticheat | head -n 1)
+  battleye=$(printf '%s\\n' "$markers" | grep -iv easyanticheat | grep . | head -n 1)
+  found=${eac:-$battleye}
   [ -n "$found" ] || return 0
   case ${DD_AC_TOOL:-DroidDeck-Proton} in
     DroidDeck-Proton*) ;;
@@ -363,10 +366,15 @@ dd_anticheat() {
     echo "droiddeck-proton: anti-cheat files in ${found#$game/}; no x86-64 DroidDeck-Proton is installed, so this launch stays on ARM64" >&2
     return 0
   fi
-  case ${found,,} in
-    *easyanticheat*) runtime=$(dd_anticheat_runtime "${PROTON_EAC_RUNTIME:-}" "Proton EasyAntiCheat Runtime" easyanticheat_x64.so) && export PROTON_EAC_RUNTIME="$runtime" ;;
-    *) runtime=$(dd_anticheat_runtime "${PROTON_BATTLEYE_RUNTIME:-}" "Proton BattlEye Runtime" beclient_x64.so) && export PROTON_BATTLEYE_RUNTIME="$runtime" ;;
-  esac
+  if [ -n "$eac" ] && runtime=$(dd_anticheat_runtime "${PROTON_EAC_RUNTIME:-}" "Proton EasyAntiCheat Runtime" easyanticheat_x64.so); then
+    export PROTON_EAC_RUNTIME="$runtime"
+    found=$eac
+  elif [ -n "$battleye" ] && runtime=$(dd_anticheat_runtime "${PROTON_BATTLEYE_RUNTIME:-}" "Proton BattlEye Runtime" beclient_x64.so); then
+    export PROTON_BATTLEYE_RUNTIME="$runtime"
+    found=$battleye
+  else
+    runtime=
+  fi
   if [ -z "$runtime" ]; then
     echo "droiddeck-proton: anti-cheat files in ${found#$game/}; its Proton runtime is not installed, so this launch stays on ARM64" >&2
     return 0
@@ -1096,12 +1104,17 @@ def app_manifest(steam_root, app):
     return None
 
 
-def manifest_flags(tokens):
+def manifest_number(tokens, key):
+    quoted = '"%s"' % key.lower()
     for i in range(len(tokens) - 1):
-        if tokens[i].lower() == '"stateflags"':
+        if tokens[i].lower() == quoted:
             value = tokens[i + 1].strip('"')
             return int(value) if value.isdigit() else 0
     return 0
+
+
+def manifest_flags(tokens):
+    return manifest_number(tokens, "StateFlags")
 
 
 def installed_manifest(path):

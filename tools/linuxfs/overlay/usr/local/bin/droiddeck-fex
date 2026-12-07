@@ -784,7 +784,7 @@ def launch(command, env, mode, decide=None, keep_compat=False):
     return os.execve(fex["bin"], [fex["bin"], program] + command[1:], guest)
 
 
-def game_environment(env, command):
+def game_environment(env, command, proton=None):
     try:
         game_env = runpy.run_path(os.path.join(BIN_DIR, "droiddeck-game-env"))
         env = game_env["game_gpu"](env)
@@ -803,7 +803,14 @@ def game_environment(env, command):
                 config = json.load(source)
         except FileNotFoundError:
             config = {"version": 1}
-        return game_env["apply_config"](env, config, str(app), fixes)
+        env = game_env["apply_config"](env, config, str(app), fixes)
+        if proton and len(proton) > 2 and proton[1] == "waitforexitandrun":
+            logged = game_env["apply_game_debug_logs"](env, config)
+            if logged is not env:
+                say("game debug logs enabled for this launch")
+            env = game_env["game_logs"](proton, logged, str(app))
+            game_env["GAME_DEBUG"]["cap_proton_log"](env)
+        return env
     except FileNotFoundError:
         return env
     except Exception as error:
@@ -981,7 +988,7 @@ def main(argv):
     if action == "proton":
         if len(args) < 2:
             return 2
-        return launch(args, game_environment(dict(os.environ), args[2:] or args), "on", keep_compat=True)
+        return launch(args, game_environment(dict(os.environ), args[2:] or args, args), "on", keep_compat=True)
     if action == "run":
         try:
             mode, decide, command = parse_run(args)

@@ -91,6 +91,7 @@ XBOX_BACK_COMPAT_ENV = dict(
     VKD3D_INTEROP_PRESENT="1",
     VKD3D_PACKED_422="1",
 )
+PSPC_SDK_FILES = {"install_pspc_sdk_runtime.bat", "pspcsdkruntimeinstaller.msi", "pspcsdkruntimemanager.msi"}
 # Setup loader offset-table IDs, as innoextract's known_setup_loader_versions lists them. Loaders
 # from 5.1.5 keep the table in a resource; older ones also put "Inno" at file offset 0x30.
 INNO_LOADER_IDS = (b"rDlPtS", b"nS5W7dT\x83\xaa\x1b\x0fj")
@@ -171,6 +172,15 @@ def game_files(exe):
     except OSError:
         pass
     return names
+
+
+def unreal_binary_files(exe):
+    project = os.path.splitext(os.path.basename(exe))[0]
+    try:
+        with os.scandir(os.path.join(os.path.dirname(exe), project, "Binaries", "Win64")) as folder:
+            return {entry.name.lower() for entry in folder}
+    except OSError:
+        return set()
 
 
 def xbox_identity(exe):
@@ -303,6 +313,12 @@ def kcd2_feature_level(game):
 def arkham_city_x87(game):
     if "batmanac.exe" in game.files:
         return {"FEX_X87REDUCEDPRECISION": "0"}, [], "Batman: Arkham City: FEX with full x87 precision"
+
+
+@fix
+def playstation_pc_sdk_x87(game):
+    if PSPC_SDK_FILES & (game.files | unreal_binary_files(game.exe)):
+        return {"FEX_X87REDUCEDPRECISION": "0"}, [], "PlayStation PC SDK: FEX with full x87 precision"
 
 
 @fix
@@ -1642,6 +1658,16 @@ def system_graphics_launch(command, env):
     return [str(wrapper), *command], result
 
 
+AUDIO_STREAMS_PROBE = (
+    'folder=$1; launch=$2; shift 2; n=0; '
+    'for t in "$@"; do '
+    'while [ "$n" -lt "$t" ]; do kill -0 "$launch" 2>/dev/null || exit 0; sleep 1; n=$((n + 1)); done; '
+    'kill -0 "$launch" 2>/dev/null || exit 0; '
+    '{ echo "== $(date +%T)"; pactl list sink-inputs 2>&1 | head -80; } >> "$folder/audio-streams.txt"; '
+    'done'
+)
+
+
 def game_logs(command, env, app_id, now=None):
     """Detailed graphics logs for one game launch, in the session's log folder: Proton's own log,
     DXVK's and vkd3d-proton's, and the Vulkan driver's startup messages. The app turns this on
@@ -1687,8 +1713,7 @@ def game_logs(command, env, app_id, now=None):
         pass
     # Whether the game's sound reaches PulseAudio: the streams 20 s and 60 s in, without waiting.
     try:
-        subprocess.Popen(["sh", "-c", 'for t in 20 40; do sleep $t; { echo "== $(date +%T)"; '
-                          'pactl list sink-inputs 2>&1 | head -80; } >> "$1/audio-streams.txt"; done', "audio", str(folder)],
+        subprocess.Popen(["sh", "-c", AUDIO_STREAMS_PROBE, "audio", str(folder), str(os.getpid()), "20", "60"],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True)
     except OSError:

@@ -55,6 +55,15 @@ VkImage g_current = VK_NULL_HANDLE;
 VkImageView g_current_view = VK_NULL_HANDLE;
 uint64_t g_current_sequence = 0;
 bool g_pair_pending = false;
+// The interpolator keeps per-pair work and the prepared Real by sequence. A pass dropped after recording
+// Interpolate never ran on the GPU, so the next pair's A gets a fresh identity no record has seen: nothing the
+// dropped pass would have prepared is reused, nor its flow start. The identity is stable for the whole pair, so
+// its phases still share their work (and ReallyZero sees one pair, not a first picture per phase).
+bool g_interpolate_uncommitted = false;
+bool g_record_stale = false;
+uint64_t g_pair_anonymous = 0;  // the recovery pair's A identity, 0 for an ordinary pair
+uint64_t g_anonymous_count = 0;
+constexpr uint64_t kAnonymousSequence = 1ull << 63;  // above any frame sequence the compositor hands out
 
 // Pacing. The compositor presents a pair's generated frames and its real frame back to back in FIFO,
 // so they reach the panel on consecutive refreshes right after the tick that drew them.
@@ -475,6 +484,9 @@ int zfg_prepare(uint32_t width, uint32_t height, VkFormat format) {
         return 0;
     }
     if (g_width == width && g_height == height && g_format == format && g_history) return 1;
+    // ReallyZero's Resize accepts 64..16384 per side: refuse this frame only, before touching the
+    // engine's state, so a supported size later still generates.
+    if (width < 64 || height < 64 || width > 16384 || height > 16384) return 0;
     if (g_DeviceWaitIdle) g_DeviceWaitIdle(g_device);
     destroy_history();
     const zerofg::Status resized = g_interpolator->Resize(width, height, format, format);
@@ -540,6 +552,8 @@ void zfg_process(VkCommandBuffer cmd, VkImage source, VkImageView source_view,
     g_current_view = source_view;
     g_current_sequence = sequence;
     g_pair_pending = true;
+    g_pair_anonymous = g_record_stale ? (kAnonymousSequence | ++g_anonymous_count) : 0;
+    g_record_stale = false;
 }
 
 void zfg_generate(VkCommandBuffer cmd, uint32_t index, uint32_t count,
@@ -564,6 +578,8 @@ void zfg_generate(VkCommandBuffer cmd, uint32_t index, uint32_t count,
     result.width = width; result.height = height;
     result.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                    VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    if (g_pair_anonymous) previous.sequence = g_pair_anonymous;
+    g_interpolate_uncommitted = true;
 
     const zerofg::Status status =
         g_interpolator->Interpolate(cmd, index, previous, current, phase, result);
@@ -579,6 +595,7 @@ void zfg_generate(VkCommandBuffer cmd, uint32_t index, uint32_t count,
 }
 
 void zfg_commit_history_update(void) {
+    g_interpolate_uncommitted = false;
     if (!g_history_recorded_pending) return;
     g_history_layout_defined = true;
     g_history_valid = true;
@@ -589,10 +606,15 @@ void zfg_commit_history_update(void) {
 void zfg_discard_history_update(void) {
     g_history_recorded_pending = false;
     g_history_recorded_sequence = 0;
+    if (g_interpolate_uncommitted) g_record_stale = true;
+    g_interpolate_uncommitted = false;
+    g_pair_pending = false;
 }
 
 void zfg_forget_targets(void) {
     g_pair_pending = false;
+    if (g_interpolate_uncommitted) g_record_stale = true;
+    g_interpolate_uncommitted = false;
     g_history_recorded_pending = false;
     g_history_recorded_sequence = 0;
     g_history_valid = false;
