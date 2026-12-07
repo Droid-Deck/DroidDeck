@@ -245,7 +245,8 @@ program_drive() {
   done
   for x in d e f g h i j k l m n o p q r t u v w x y; do
     { [ -e "$dev/$x:" ] || [ -L "$dev/$x:" ]; } && continue
-    ln -s "$top" "$dev/$x:" && echo "$(date +%H:%M:%S) drive $x: -> $top (Android does not let Wine open Z:'s root)"
+    ln -sn "$top" "$dev/$x:" 2>/dev/null || continue
+    echo "$(date +%H:%M:%S) drive $x: -> $top (Android does not let Wine open Z:'s root)"
     return 0
   done
 }

@@ -237,6 +237,22 @@ class ProgramDrive(unittest.TestCase):
         self.assertNotIn('s:', self.links())
         self.assertEqual(str(self.storage), self.links()['t:'])
 
+    def test_a_letter_another_launch_takes_first_is_skipped_without_linking_into_its_folder(self):
+        other = self.storage.parent.parent / '1234-5678'
+        other.mkdir(parents=True)
+        ln = self.bin / 'ln'
+        ln.write_text('#!/bin/sh\n[ -L "$COMPAT/pfx/dosdevices/d:" ] || %s -s "$RACE" "$COMPAT/pfx/dosdevices/d:"\n'
+                      'exec %s "$@"\n' % (shutil.which('ln'), shutil.which('ln')))
+        ln.chmod(0o755)
+        os.environ['RACE'] = str(other)
+        self.addCleanup(os.environ.pop, 'RACE', None)
+        out = self.run_drive(self.game / 'Party Games.exe', self.storage)
+        self.assertIn('drive e: -> %s' % self.storage, out)
+        self.assertNotIn('drive d:', out)
+        self.assertEqual([], os.listdir(other))
+        self.assertEqual(str(other), self.links()['d:'])
+        self.assertEqual(str(self.storage), self.links()['e:'])
+
     def test_a_drive_that_already_holds_the_program_is_kept(self):
         os.symlink(str(self.storage / 'Windows Games'), self.drives / 's:')
         self.assertEqual('', self.run_drive(self.game / 'Party Games.exe', self.storage))
