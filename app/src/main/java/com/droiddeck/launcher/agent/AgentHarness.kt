@@ -840,7 +840,7 @@ object Hermes : AgentHarness {
     override val signedIn = listOf("sh", "-c",
         "grep -Eq '^(OPENROUTER_API_KEY|ANTHROPIC_API_KEY|OPENAI_API_KEY|GEMINI_API_KEY|DEEPSEEK_API_KEY|XAI_API_KEY|GLM_API_KEY)=.+' /root/.hermes/.env 2>/dev/null || " +
             "grep -Eq '^[[:space:]]*api_key:[[:space:]]*[^#[:space:]]' /root/.hermes/config.yaml 2>/dev/null || " +
-            "(grep -Eq '^[[:space:]]*provider:[[:space:]]*\"?custom\"?[[:space:]]*$' /root/.hermes/config.yaml 2>/dev/null && " +
+            "(grep -Eq \"^[[:space:]]*provider:[[:space:]]*['\\\"]?custom['\\\"]?[[:space:]]*$\" /root/.hermes/config.yaml 2>/dev/null && " +
             "grep -Eq '^[[:space:]]*base_url:[[:space:]]*\"?[^#]' /root/.hermes/config.yaml 2>/dev/null) || " +
             "test -s /root/.hermes/auth.json")
 

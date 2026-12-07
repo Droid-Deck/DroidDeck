@@ -46,6 +46,10 @@ class HermesTest {
         assertTrue(command.contains("exec /root/.local/bin/android-open"))
     }
 
+    @Test fun theSignInProbeRecognizesSingleAndDoubleQuotedCustomProviders() {
+        assertTrue(Hermes.signedIn.last().contains("""['\"]?custom['\"]?"""))
+    }
+
     @Test fun aNewProcessOpensItsSessionAndSetsModelEffortAndPermissionBeforeThePrompt() {
         val p = Hermes.Protocol()
         val init = json(p.input("hi", null,

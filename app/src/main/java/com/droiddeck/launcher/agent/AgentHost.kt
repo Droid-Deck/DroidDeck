@@ -508,6 +508,7 @@ object AgentHost {
     /** Ends the turn now: its process and everything it started, a build included. */
     fun stop(context: Context) {
         val app = context.applicationContext
+        AgentSetup.stopWebappGateway()
         val running = turn
         turn = null
         queue.clear()

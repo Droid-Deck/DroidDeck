@@ -101,6 +101,19 @@ object AgentSetup {
         }, "agent-webapp").start()
     }
 
+    /** Ends the Webapp gateway and waits for it; its reader thread then reports the end of the setup step. */
+    fun stopWebappGateway() {
+        val running = webappGateway ?: return
+        webappGateway = null
+        Thread({
+            runCatching { running.destroy() }
+            if (!runCatching { running.waitFor(5, TimeUnit.SECONDS) }.getOrDefault(false)) {
+                runCatching { running.destroyForcibly() }
+                runCatching { running.waitFor() }
+            }
+        }, "agent-webapp-gateway-stop").start()
+    }
+
     /**
      * Keeps a gateway proot alive for the Webapp. The link command starts and exits, and a gateway
      * it started would die with that proot, leaving the page unable to fetch its socket ticket.
