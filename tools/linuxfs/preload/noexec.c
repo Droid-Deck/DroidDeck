@@ -62,19 +62,66 @@ static struct {
 } retried[RETRIED_FAULTS];
 static atomic_uint copying, generation, retried_next;
 static atomic_flag guard_lock = ATOMIC_FLAG_INIT;
+static _Atomic uintptr_t guard_owner;
+static int guard_depth;
 static struct sigaction chained;
-static _Atomic uintptr_t chained_handler;
-static atomic_int chained_flags;
+static atomic_uint registration;
 
 static void guard_enter(uint64_t *saved) {
   uint64_t all = ~0ULL;
+  uintptr_t self = (uintptr_t)pthread_self();
   syscall(SYS_rt_sigprocmask, SIG_SETMASK, &all, saved, sizeof all);
+  if (atomic_load(&guard_owner) == self) {
+    guard_depth++;
+    return;
+  }
   while (atomic_flag_test_and_set(&guard_lock)) syscall(SYS_sched_yield);
+  atomic_store(&guard_owner, self);
+  guard_depth = 1;
 }
 
 static void guard_leave(const uint64_t *saved) {
-  atomic_flag_clear(&guard_lock);
+  if (!--guard_depth) {
+    atomic_store(&guard_owner, 0);
+    atomic_flag_clear(&guard_lock);
+  }
   syscall(SYS_rt_sigprocmask, SIG_SETMASK, saved, NULL, sizeof *saved);
+}
+
+static unsigned registered(struct sigaction *action) {
+  for (;;) {
+    unsigned seen = atomic_load(&registration);
+    if (!(seen & 1)) {
+      *action = chained;
+      if (atomic_load(&registration) == seen) return seen;
+    }
+    syscall(SYS_sched_yield);
+  }
+}
+
+static void reregister(const struct sigaction *action) {
+  for (;;) {
+    unsigned seen = atomic_load(&registration);
+    if (!(seen & 1) && atomic_compare_exchange_strong(&registration, &seen, seen + 1)) {
+      chained = *action;
+      atomic_store(&registration, seen + 2);
+      return;
+    }
+    syscall(SYS_sched_yield);
+  }
+}
+
+static int consume(unsigned seen) {
+  uint64_t all = ~0ULL, saved;
+  syscall(SYS_rt_sigprocmask, SIG_SETMASK, &all, &saved, sizeof all);
+  int claimed = atomic_compare_exchange_strong(&registration, &seen, seen + 1);
+  if (claimed) {
+    chained.sa_flags &= ~SA_SIGINFO;
+    chained.sa_handler = SIG_DFL;
+    atomic_store(&registration, seen + 2);
+  }
+  syscall(SYS_rt_sigprocmask, SIG_SETMASK, &saved, NULL, sizeof saved);
+  return claimed;
 }
 
 static int copied(unsigned slot, uintptr_t addr) {
@@ -110,8 +157,15 @@ static void on_fault(int sig, siginfo_t *info, void *context) {
   int handled = info->si_code == SEGV_ACCERR && absorb((uintptr_t)info->si_addr);
   errno = error;
   if (handled) return;
-  uintptr_t handler = atomic_load(&chained_handler);
-  int flags = atomic_load(&chained_flags), sent = info->si_code <= 0;
+  struct sigaction action;
+  uintptr_t handler;
+  int flags, sent = info->si_code <= 0;
+  for (;;) {
+    unsigned seen = registered(&action);
+    flags = action.sa_flags;
+    handler = (flags & SA_SIGINFO) ? (uintptr_t)action.sa_sigaction : (uintptr_t)action.sa_handler;
+    if (!(flags & SA_RESETHAND) || handler == (uintptr_t)SIG_DFL || handler == (uintptr_t)SIG_IGN || consume(seen)) break;
+  }
   if (handler == (uintptr_t)SIG_IGN && sent) return;
   if (handler == (uintptr_t)SIG_DFL || handler == (uintptr_t)SIG_IGN) {
     struct sigaction fallback;
@@ -122,7 +176,6 @@ static void on_fault(int sig, siginfo_t *info, void *context) {
     errno = error;
     return;
   }
-  if ((flags & SA_RESETHAND) && !atomic_compare_exchange_strong(&chained_handler, &handler, (uintptr_t)SIG_DFL)) return;
   if (flags & SA_SIGINFO)
     ((void (*)(int, siginfo_t *, void *))handler)(sig, info, context);
   else
@@ -138,16 +191,11 @@ static int guard(const struct sigaction *next) {
   struct sigaction mine = *next;
   mine.sa_sigaction = on_fault;
   mine.sa_flags = (next->sa_flags | SA_SIGINFO) & ~SA_RESETHAND;
-  struct sigaction before = chained;
-  int flags = atomic_load(&chained_flags);
-  uintptr_t handler = atomic_load(&chained_handler);
-  chained = *next;
-  atomic_store(&chained_flags, next->sa_flags);
-  atomic_store(&chained_handler, (next->sa_flags & SA_SIGINFO) ? (uintptr_t)next->sa_sigaction : (uintptr_t)next->sa_handler);
+  struct sigaction before;
+  registered(&before);
+  reregister(next);
   if (!real_sigaction(SIGSEGV, &mine, NULL)) return 0;
-  chained = before;
-  atomic_store(&chained_flags, flags);
-  atomic_store(&chained_handler, handler);
+  reregister(&before);
   return -1;
 }
 
@@ -297,11 +345,8 @@ __attribute__((visibility("hidden"))) int dd_fault_sigaction(const struct sigact
   if (!guarding()) {
     result = real_sigaction(SIGSEGV, act, old);
   } else {
-    struct sigaction previous = chained;
-    if ((previous.sa_flags & SA_RESETHAND) && atomic_load(&chained_handler) == (uintptr_t)SIG_DFL) {
-      previous.sa_flags &= ~SA_SIGINFO;
-      previous.sa_handler = SIG_DFL;
-    }
+    struct sigaction previous;
+    registered(&previous);
     result = act ? guard(act) : 0;
     if (!result && old) *old = previous;
   }
