@@ -8,10 +8,13 @@ import java.io.File
 
 object DeviceSupport {
     private val adrenoGpu by lazy {
-        File("/sys/class/kgsl/kgsl-3d0").exists() || File("/vendor/lib64/hw/vulkan.adreno.so").exists()
+        adreno(File("/dev/kgsl-3d0"), File("/sys/class/kgsl/kgsl-3d0"), File("/vendor/lib64/hw/vulkan.adreno.so"))
     }
 
     fun adreno(): Boolean = adrenoGpu
+
+    internal fun adreno(kgslNode: File, kgslSysfs: File, adrenoHal: File): Boolean =
+        kgslNode.exists() || kgslSysfs.exists() || adrenoHal.exists()
 
     fun graphicsAvailable(): Boolean = graphicsAvailable(adreno(), SystemVulkanDriver.isAvailable())
 
